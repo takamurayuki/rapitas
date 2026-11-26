@@ -12,7 +12,6 @@ import { createLogger } from '../../../config/logger';
 import { writeBlockedTask } from '../blocked-task-write';
 import { resolveTaskWorkflowState } from '../../task/task-resolver';
 import { WorkflowQueueService } from '../workflow-queue';
-import { readAutoRunHold } from './auto-run-hold-check';
 import { logCycleEvent } from '../../observability';
 import { COOLDOWN_MS, isAwaitingUserAnswer } from './auto-run-selection';
 import { liveOrQueuedBehind } from './queue-wait-exemption';
@@ -32,6 +31,7 @@ import { isCancelledCurrent, releaseCancelledCurrent } from './auto-run-terminal
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { selectAndEnqueueNextTask } from './auto-run-advance-select';
 import { hasRunawayCancelLoop, userActedAfter } from './auto-run-recovery-history';
+import { handleDeferredOrPreemptedOutcome, releaseIfHeldOut } from './ci-wait/ci-wait-outcome';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -59,6 +59,15 @@ export async function resolveCurrentTaskOutcome(
   // where a queue item failed after max retries but task.status was left
   // 'in-progress' (WorkflowRunner only sets task.status for subtasks) — the
   // theme used to hang here until the 45-min wall backstop.
+  // Every resolution that frees the slot continues into selection the same way.
+  const selectNext = () =>
+    selectAndEnqueueNextTask(
+      prisma,
+      themeId,
+      order,
+      Math.max(0, globalActive - 1),
+      barrierHoldSince,
+    );
   const terminalItem = await prisma.workflowQueueItem.findFirst({
     where: {
       themeId,
@@ -66,7 +75,7 @@ export async function resolveCurrentTaskOutcome(
       status: { in: ['completed', 'failed', 'cancelled'] },
     },
     orderBy: { completedAt: 'desc' },
-    select: { id: true, status: true, errorMessage: true, completedAt: true },
+    select: { id: true, status: true, errorMessage: true, completedAt: true, currentPhase: true },
   });
 
   const task = await resolveTaskWorkflowState(currentTaskId);
@@ -105,13 +114,7 @@ export async function resolveCurrentTaskOutcome(
       msg: 'task row confirmed absent — skipped without blocking',
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
+    await selectNext();
     return;
   }
 
@@ -120,13 +123,25 @@ export async function resolveCurrentTaskOutcome(
   if (isCancelledCurrent(task) && terminalItem?.status !== 'completed') {
     await releaseCancelledCurrent(prisma, themeId, currentTaskId);
     broadcastAutoRunUpdateImpl(themeId);
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
+    await selectNext();
+    return;
+  }
+
+  // Task 1554: an item released for CI / a conflict resolver / a review leaves
+  // the task open — free the slot without counting it as completed; a task
+  // force-stopped for a CI repair is requeued, not blocked.
+  const deferred = await handleDeferredOrPreemptedOutcome(
+    prisma,
+    themeId,
+    currentTaskId,
+    terminalItem,
+    task,
+  );
+  if (deferred) {
+    broadcastAutoRunUpdateImpl(themeId);
+    if (deferred === 'released') {
+      await selectNext();
+    }
     return;
   }
 
@@ -154,13 +169,7 @@ export async function resolveCurrentTaskOutcome(
       msg: 'task completed — advancing to next',
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
+    await selectNext();
     return;
   }
 
@@ -242,13 +251,7 @@ export async function resolveCurrentTaskOutcome(
       msg: errMsg.slice(0, 200),
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
+    await selectNext();
     return;
   }
 
@@ -295,44 +298,14 @@ export async function resolveCurrentTaskOutcome(
       });
     }
     broadcastAutoRunUpdateImpl(themeId);
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
+    await selectNext();
     return;
   }
 
-  // A task the operator parked must not be resumed. The selection side already
-  // refuses one (eligibleTopLevelTodoWhere), but this resume branch did not,
-  // so a hold stopped nothing: measured 2026-10-13, setting autoRunExcluded on
-  // #1214 was followed within seconds by a fresh queue item and a $8.86
-  // execution, and cancelling that item produced another. Release the theme's
-  // current task and move on, exactly as the runaway-cancel-loop branch above
-  // does — leaving currentTaskId pointing at a held task would retry every
-  // tick forever.
-  const hold = await readAutoRunHold(prisma, currentTaskId);
-  if (hold.held) {
-    log.warn(
-      `[ThemeAutoRunScheduler] Task ${currentTaskId} is held out of auto-run (${hold.reason}) — not resuming it (theme ${themeId})`,
-    );
-    logCycleEvent('task.skipped', {
-      theme: themeId,
-      task: currentTaskId,
-      cause: `held_${hold.reason}`,
-      msg: 'task is held out of auto-run — released so the theme can move on',
-    });
-    await releaseThemeSlot(prisma, themeId, currentTaskId, 'released');
+  // A task the operator parked must not be resumed (see releaseIfHeldOut).
+  if (await releaseIfHeldOut(prisma, themeId, currentTaskId)) {
     broadcastAutoRunUpdateImpl(themeId);
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
+    await selectNext();
     return;
   }
 

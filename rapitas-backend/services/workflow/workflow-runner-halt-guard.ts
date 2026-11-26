@@ -14,6 +14,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { parkItemIfThemeHalted } from './workflow-runner-theme-pause-guard';
+import { parkItemIfPreemptedForCiRepair } from './auto-run/ci-wait/ci-repair-preempt-park';
 
 const log = createLogger('workflow-runner');
 
@@ -99,9 +100,11 @@ export async function parkItemIfHalted(
   // NOTE: a paused theme hands its slot back before the next agent phase (task 1535). Kept here
   // rather than in workflow-runner.ts, which is over the line limit; same non-dispatch exemption.
   if (!haltReason) {
-    return NON_DISPATCH_PHASES.has(phase)
-      ? false
-      : parkItemIfThemeHalted(queue, item, phase, notify);
+    if (NON_DISPATCH_PHASES.has(phase)) return false;
+    // Task 1554: a task asked to yield to a red-CI repair parks here, at the
+    // phase boundary, keeping its workflowStatus and worktree.
+    if (await parkItemIfPreemptedForCiRepair(queue, item, phase, notify)) return true;
+    return parkItemIfThemeHalted(queue, item, phase, notify);
   }
   await queue.updateStatus(item.id, 'cancelled', {
     errorMessage: haltParkMessage(item.taskId, phase, haltReason),

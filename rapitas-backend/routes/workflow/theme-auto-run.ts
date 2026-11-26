@@ -28,6 +28,27 @@ import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:theme-auto-run');
 
+/**
+ * Task 1554: tag preempted tasks and append the theme's CI-waiting tasks for
+ * the progress strip. Lazy and fail-open — a lookup failure keeps the list as is.
+ *
+ * @param themeId - Theme / テーマID
+ * @param tasks - Head and companions / 先頭と同伴
+ * @returns The list with CI states / CI 状態付きの一覧
+ */
+async function withCiState<T extends { id: number; title: string; role: string }>(
+  themeId: number,
+  tasks: T[],
+): Promise<Array<T | { id: number; title: string; role: string; ciState?: string }>> {
+  try {
+    const { decorateActiveTasksWithCiState } =
+      await import('../../services/workflow/auto-run/ci-wait/ci-wait-status');
+    return await decorateActiveTasksWithCiState(prisma, themeId, tasks);
+  } catch {
+    return tasks;
+  }
+}
+
 export const themeAutoRunRoutes = new Elysia()
 
   /**
@@ -104,7 +125,7 @@ export const themeAutoRunRoutes = new Elysia()
             select: { id: true, title: true, status: true, workflowStatus: true },
           })
         : [];
-      const activeTasks = [
+      const activeTasks = await withCiState(themeId, [
         ...(currentTask
           ? [{ id: currentTask.id, title: currentTask.title, role: 'head' as const }]
           : []),
@@ -112,7 +133,7 @@ export const themeAutoRunRoutes = new Elysia()
           const row = companionRows.find((r) => r.id === id);
           return row ? [{ id: row.id, title: row.title, role: 'companion' as const }] : [];
         }),
-      ];
+      ]);
 
       return {
         success: true,

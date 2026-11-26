@@ -87,6 +87,13 @@ export type CycleEventName =
   | 'theme.waiting_for_slot'
   | 'theme.waiting_for_overlap_hold'
   | 'theme.waiting_for_merge'
+  // task 1554: CI-wait slot release and red-CI repair preemption
+  | 'theme.slot_released_for_ci'
+  | 'theme.ci_repair_admitted'
+  | 'theme.ci_repair_preempt_requested'
+  | 'theme.ci_repair_waiting_global_slot'
+  | 'task.preempted_for_ci_repair'
+  | 'task.resumed_after_ci_repair'
   // task 1174: current task waits at a calendar phase checkpoint
   | 'theme.waiting_for_calendar_slot'
   // A theme reporting running while it has selected NOTHING and has nothing

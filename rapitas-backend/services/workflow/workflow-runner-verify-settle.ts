@@ -69,6 +69,52 @@ export interface DeferrableQueue {
   ) => Promise<unknown>;
 }
 
+/** Why a verify_done item hands its slot back without completing the task. */
+export type DeferReason = 'conflict_resolution_pending' | 'review_hold' | 'ci_wait';
+
+/**
+ * Queue-item phase recorded per defer reason. `awaiting_ci` (task 1554) marks an
+ * item released while the task's PR waits for CI; the scheduler reads it to free
+ * the theme slot without counting the task as completed.
+ */
+export const DEFER_PHASE: Record<DeferReason, string> = {
+  conflict_resolution_pending: 'awaiting_merge',
+  review_hold: 'awaiting_review',
+  ci_wait: 'awaiting_ci',
+};
+
+/** Settle outcomes of {@link waitForVerifyCompletion}. */
+export type VerifySettleOutcome =
+  | 'completed'
+  | 'moved'
+  | 'stuck'
+  | 'deferred'
+  | 'held'
+  | 'awaiting_ci';
+
+/**
+ * Whether a settle outcome releases the item while the task stays verify_done.
+ *
+ * @param settled - Outcome of the settle wait. / 待機結果
+ * @returns True for deferred / held / awaiting_ci. / 手放す結果なら true
+ */
+export function isDeferredSettle(
+  settled: VerifySettleOutcome,
+): settled is 'deferred' | 'held' | 'awaiting_ci' {
+  return settled === 'deferred' || settled === 'held' || settled === 'awaiting_ci';
+}
+
+/**
+ * Defer reason recorded for a releasing settle outcome.
+ *
+ * @param settled - deferred / held / awaiting_ci. / 手放す待機結果
+ * @returns Reason written to the queue item. / キュー項目に記録する理由
+ */
+export function deferReasonFor(settled: 'deferred' | 'held' | 'awaiting_ci'): DeferReason {
+  if (settled === 'held') return 'review_hold';
+  return settled === 'awaiting_ci' ? 'ci_wait' : 'conflict_resolution_pending';
+}
+
 /**
  * Release a verify_done queue item whose PR conflicts and whose resolver task
  * now needs the theme's single slot. The item is marked completed-for-now
@@ -82,10 +128,10 @@ export interface DeferrableQueue {
 export async function deferVerifyItem(
   queue: DeferrableQueue,
   itemId: number,
-  why: 'conflict_resolution_pending' | 'review_hold' = 'conflict_resolution_pending',
+  why: DeferReason = 'conflict_resolution_pending',
 ): Promise<void> {
   await queue.updateStatus(itemId, 'completed', {
-    currentPhase: why === 'review_hold' ? 'awaiting_review' : 'awaiting_merge',
+    currentPhase: DEFER_PHASE[why],
     result: JSON.stringify({
       deferredAt: new Date().toISOString(),
       reason: why,
@@ -120,15 +166,15 @@ async function isUnderReviewHold(taskId: number): Promise<boolean> {
  *   window with no landed evidence (a real, persistent block), `deferred` when
  *   its PR conflicts and a resolver task now needs the slot this wait holds
  *   (the task stays verify_done for the merge watcher), `held` when it is parked
- *   for a human review decision (review-hold.ts). / 判定結果
+ *   for a human review decision (review-hold.ts), `awaiting_ci` when the PR
+ *   waits for CI before its required merge (task 1554). / 判定結果
  */
 export async function waitForVerifyCompletion(
   taskId: number,
   signal: AbortSignal,
-): Promise<'completed' | 'moved' | 'stuck' | 'deferred' | 'held'> {
+): Promise<VerifySettleOutcome> {
   const deadline = Date.now() + VERIFY_SETTLE_TIMEOUT_MS;
   const hardDeadline = Date.now() + VERIFY_SETTLE_HARD_CAP_MS;
-  const mergeDeadline = Date.now() + 90 * 60_000;
   // First check immediately — the automation often completes before this runs.
   for (;;) {
     const t = await resolveTaskWorkflowState(taskId);
@@ -173,15 +219,18 @@ export async function waitForVerifyCompletion(
       // A review hold waits for a human, not for automation: report it as such
       // instead of a stuck/failed item (the task stays verify_done, held).
       if (await isUnderReviewHold(taskId)) return 'held';
-      if (!(pendingMerge && Date.now() < mergeDeadline)) {
-        // Last check before blocking: the registry is an in-memory inference,
-        // but a PR row is a fact. Task 658 (task 660) sat unregistered while
-        // its jury deliberated and was blocked 3.5 minutes before PR #458
-        // landed — if the evidence of success is already on record, complete
-        // the task from it instead of parking a success as blocked. A task
-        // with no PR on record still fails here exactly as before.
-        return (await recoverFromLandedArtifact(taskId)) ? 'completed' : 'stuck';
-      }
+      // NOTE: task 1554 — a required merge used to keep this item running for
+      // up to 90 minutes while CI ran (task 1530 / PR #1746 held theme 49's
+      // slot 13+ min). The AutoMergeWatcher already owns completion and
+      // ci-self-repair owns a red CI, so hand the slot back instead.
+      if (pendingMerge) return 'awaiting_ci';
+      // Last check before blocking: the registry is an in-memory inference,
+      // but a PR row is a fact. Task 658 (task 660) sat unregistered while
+      // its jury deliberated and was blocked 3.5 minutes before PR #458
+      // landed — if the evidence of success is already on record, complete
+      // the task from it instead of parking a success as blocked. A task
+      // with no PR on record still fails here exactly as before.
+      return (await recoverFromLandedArtifact(taskId)) ? 'completed' : 'stuck';
     }
     await new Promise<void>((resolve) => {
       const finish = () => {

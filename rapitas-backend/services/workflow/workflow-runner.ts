@@ -16,7 +16,7 @@ import {
 } from './workflow-runner-events';
 import { isShutdownError } from '../agents/orchestrator/shutdown-error';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
-import { waitForVerifyCompletion, deferVerifyItem } from './workflow-runner-verify-settle';
+import * as settle from './workflow-runner-verify-settle';
 import {
   resolveMaxIterations,
   resolvePhaseTimeoutMs,
@@ -269,7 +269,7 @@ export class WorkflowRunner {
         if (currentStatus === 'verify_done') {
           // The async commit/PR/merge automation flips status→done (or bounces) after
           // verify.md lands; judging 'failed' first flashed a false "blocked" — wait.
-          const settled = await waitForVerifyCompletion(item.taskId, abortController.signal);
+          const settled = await settle.waitForVerifyCompletion(item.taskId, abortController.signal);
           if (settled === 'completed') {
             await this.queue.updateStatus(item.id, 'completed', {
               currentPhase: 'completed',
@@ -283,12 +283,8 @@ export class WorkflowRunner {
             // Left verify_done (e.g. self-repair bounce) — re-loop for the new phase.
             continue;
           }
-          if (settled === 'deferred' || settled === 'held') {
-            await deferVerifyItem(
-              this.queue,
-              item.id,
-              settled === 'held' ? 'review_hold' : 'conflict_resolution_pending',
-            );
+          if (settle.isDeferredSettle(settled)) {
+            await settle.deferVerifyItem(this.queue, item.id, settle.deferReasonFor(settled));
             this.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', 'verify_done');
             break;
           }

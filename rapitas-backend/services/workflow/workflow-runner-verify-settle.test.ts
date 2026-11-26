@@ -63,27 +63,32 @@ function state(overrides: Partial<TaskWorkflowState>): TaskWorkflowState {
 }
 
 describe('waitForVerifyCompletion — fresh-rejection guard on landed-artifact completion', () => {
-  test('releases abort listeners after ordinary merge polling completes', async () => {
+  test('releases abort listeners after ordinary polling completes', async () => {
     resolveWorkflowStateSequence = [
-      state({}),
       state({}),
       state({ status: 'done', workflowStatus: 'completed' }),
     ];
-    pendingMergeMock.mockResolvedValue(true);
     const controller = new AbortController();
     expect(await waitForVerifyCompletion(1, controller.signal)).toBe('completed');
     expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
   }, 10000);
-  test('keeps a required merge pending beyond the verification grace period', async () => {
+  // Task 1554 (2026-11-26): task 1530 held theme 49's slot for 13+ minutes
+  // after PR #1746 while CI ran. A required merge now hands the item back
+  // after the grace window instead of waiting up to 90 minutes.
+  test('CI 待ち（必須マージ待ち）は猶予後に awaiting_ci を返して枠を手放す', async () => {
+    resolveWorkflowStateSequence = [state({}), state({}), state({})];
+    pendingMergeMock.mockResolvedValue(true);
+    expect(await waitForVerifyCompletion(1, new AbortController().signal)).toBe('awaiting_ci');
+    expect(pendingMergeMock).toHaveBeenCalled();
+    expect(recoverFromLandedArtifactMock).not.toHaveBeenCalled();
+  }, 10000);
+  test('猶予内に完了すれば CI 待ちにせず completed を返す', async () => {
     resolveWorkflowStateSequence = [
-      state({}),
       state({}),
       state({ status: 'done', workflowStatus: 'completed' }),
     ];
     pendingMergeMock.mockResolvedValue(true);
     expect(await waitForVerifyCompletion(1, new AbortController().signal)).toBe('completed');
-    expect(pendingMergeMock).toHaveBeenCalled();
-    expect(recoverFromLandedArtifactMock).not.toHaveBeenCalled();
   }, 10000);
   // task 1053 (2026-09-25): PR #813 DIRTY, resolver #1078 filed, the runner
   // kept holding the theme's slot for the merge the resolver could not reach.

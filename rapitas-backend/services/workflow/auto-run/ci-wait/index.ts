@@ -1,0 +1,29 @@
+/**
+ * ci-wait
+ *
+ * Barrel for the CI-wait flow (task 1554): releasing a theme slot while a PR
+ * waits for CI, admitting red-CI repairs ahead of the next selection, and the
+ * phase-boundary preemption of a running task.
+ */
+export {
+  CI_WAIT_PHASE,
+  handleDeferredOrPreemptedOutcome,
+  isReleasedWithoutCompletion,
+  isTaskAwaitingCi,
+  releaseIfHeldOut,
+} from './ci-wait-outcome';
+export { admitCiRepairs } from './ci-repair-admission';
+export { parkItemIfPreemptedForCiRepair } from './ci-repair-preempt-park';
+export {
+  CI_REPAIR_PREEMPT_WAIT_MS,
+  getPreemptMark,
+  type PreemptMark,
+  type PreemptState,
+} from './ci-repair-preempt-state';
+export {
+  findTasksAwaitingCi,
+  isPreemptedForCiRepair,
+  listThemeTasksAwaitingCi,
+  type CiDisplayState,
+} from './ci-wait-status';
+export { notifyCiRepairPreempted, CI_REPAIR_PREEMPTED_TYPE } from './ci-wait-notifications';

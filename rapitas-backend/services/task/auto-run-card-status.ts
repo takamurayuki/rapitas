@@ -14,6 +14,10 @@
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
+import {
+  findTasksAwaitingCi,
+  isPreemptedForCiRepair,
+} from '../workflow/auto-run/ci-wait/ci-wait-status';
 
 /** Minimal shape this module needs from a task-list row. */
 export interface TaskLikeForAutoRunCardStatus {
@@ -34,6 +38,10 @@ export interface TaskLikeForAutoRunCardStatus {
    * global slot, so it cannot start until one of them finishes.
    */
   autoRunWaitingForSlot?: boolean;
+  /** True when the task's PR waits for CI and its slot was released (task 1554). */
+  autoRunAwaitingCi?: boolean;
+  /** True when a running task yields its slot to a red-CI repair (task 1554). */
+  autoRunPreemptedForCiRepair?: boolean;
   subtasks?: TaskLikeForAutoRunCardStatus[];
   [key: string]: unknown;
 }
@@ -127,6 +135,11 @@ async function currentPicksWaitingForSlot(
   }
 }
 
+/** Every task in the list, nested subtasks included. */
+function flatten<T extends TaskLikeForAutoRunCardStatus>(tasks: T[]): T[] {
+  return tasks.flatMap((t) => [t, ...flatten((t.subtasks ?? []) as T[])]);
+}
+
 /** Head + companion task ids of one ThemeAutoRun row (task 1552). */
 function runningTaskIds(row: {
   currentTaskId: number | null;
@@ -172,6 +185,9 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
     autoRuns.flatMap((a) => runningTaskIds(a)),
   );
 
+  // One query, and only when a verify_done candidate exists (task 1554).
+  const awaitingCi = await findTasksAwaitingCi(prisma, flatten(tasks));
+
   const apply = (list: T[]) => {
     for (const task of list) {
       const isAutoRunningTheme = task.themeId != null && currentTaskIdsByTheme.has(task.themeId);
@@ -184,10 +200,14 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
         task.autoRunCurrent = current;
         task.autoRunQueued = !current && looksAutoRunEligible(task);
         task.autoRunWaitingForSlot = current && waitingForSlot.has(task.id);
+        task.autoRunAwaitingCi = !current && awaitingCi.has(task.id);
+        task.autoRunPreemptedForCiRepair = current && isPreemptedForCiRepair(task.id);
       } else {
         task.autoRunCurrent = false;
         task.autoRunQueued = false;
         task.autoRunWaitingForSlot = false;
+        task.autoRunAwaitingCi = false;
+        task.autoRunPreemptedForCiRepair = false;
       }
       if (task.subtasks?.length) apply(task.subtasks as T[]);
     }
