@@ -50,6 +50,7 @@ import {
 } from './auto-run-lifecycle';
 import { advanceActiveTask } from './auto-run-advance-active';
 import { advanceCompanions } from './parallel/advance-companions';
+import { admitCiRepairsSafely } from './ci-wait/ci-repair-admit-safely';
 import { releaseThemeSlot } from './parallel/theme-active-set';
 import { stopAutoRunTaskOrTheme } from './parallel/per-task-stop';
 import { selectAndEnqueueNextTask } from './auto-run-advance-select';
@@ -292,6 +293,8 @@ export class ThemeAutoRunScheduler {
     // path was previously invisible to the watchdog's activeSections diagnostic).
     const releaseSection = markEventLoopSection('theme-auto-run-scheduler:advanceTheme');
     try {
+      // Task 1554: a red-CI repair is admitted before this tick selects anything.
+      await admitCiRepairsSafely(prisma, themeId);
       if (currentTaskId) {
         if (!(await this.haltIfIterationBudgetExceeded(themeId, currentTaskId))) {
           await advanceActiveTask(

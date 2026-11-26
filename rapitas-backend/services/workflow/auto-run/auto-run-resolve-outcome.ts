@@ -32,6 +32,7 @@ import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { selectAndEnqueueNextTask } from './auto-run-advance-select';
 import { hasRunawayCancelLoop, userActedAfter } from './auto-run-recovery-history';
 import { handleDeferredOrPreemptedOutcome, releaseIfHeldOut } from './ci-wait/ci-wait-outcome';
+import { admitCiRepairsSafely } from './ci-wait/ci-repair-admit-safely';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -60,14 +61,17 @@ export async function resolveCurrentTaskOutcome(
   // 'in-progress' (WorkflowRunner only sets task.status for subtasks) — the
   // theme used to hang here until the 45-min wall backstop.
   // Every resolution that frees the slot continues into selection the same way.
-  const selectNext = () =>
-    selectAndEnqueueNextTask(
+  // Task 1554: a red-CI repair is admitted before the slot this resolution frees is refilled.
+  const selectNext = async () => {
+    await admitCiRepairsSafely(prisma, themeId);
+    await selectAndEnqueueNextTask(
       prisma,
       themeId,
       order,
       Math.max(0, globalActive - 1),
       barrierHoldSince,
     );
+  };
   const terminalItem = await prisma.workflowQueueItem.findFirst({
     where: {
       themeId,

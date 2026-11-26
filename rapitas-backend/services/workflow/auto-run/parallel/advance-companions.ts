@@ -46,15 +46,8 @@ export async function advanceCompanions(
   barrierHoldSince: Map<number, number>,
   opts: AdvanceCompanionsOptions,
 ): Promise<void> {
-  // Task 1554: admit red-CI repairs before anything else in the tick — above the
-  // no-companion early path so a one-task theme admits them too. Lazy so tests
-  // mocking this module's neighbours never load it; a failure never stops the tick.
-  try {
-    const { admitCiRepairs } = await import('../ci-wait/ci-repair-admission');
-    await admitCiRepairs(prisma, themeId);
-  } catch (err) {
-    log.warn({ err, themeId }, '[ThemeAutoRunScheduler] CI repair admission failed');
-  }
+  // NOTE: task 1554 — red-CI repair admission moved to the start of advanceTheme
+  // so it runs before the head's selection too (it used to run only here).
   if (parseCompanions(companionTasksJson).length > 0) {
     // The head may have been released outside the scheduler (PATCH /tasks).
     await promoteHeadless(prisma, themeId).catch(() => false);

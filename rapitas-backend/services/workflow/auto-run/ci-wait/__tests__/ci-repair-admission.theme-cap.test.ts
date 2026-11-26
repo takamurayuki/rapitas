@@ -194,4 +194,22 @@ describe('テーマ内の上限を守る', () => {
     await admitCiRepairs(fakePrisma(db), THEME, deps(1, 1));
     expect(getPreemptMark(B)).toMatchObject({ repairTaskId: A, state: 'requested' });
   });
+
+  it('同じ tick で 2 回呼ばれても 1 回分しか効かない（選定前と解決前の二重呼び出し）', async () => {
+    // Parallel admission: one reservation and one admitted line.
+    await admitCiRepairs(fakePrisma(db), THEME, deps(2, 4));
+    await admitCiRepairs(fakePrisma(db), THEME, deps(2, 4));
+    expect(companions()).toEqual([{ taskId: A, since: T0 }]);
+    expect(events('theme.ci_repair_admitted')).toHaveLength(1);
+    // Theme-cap preemption: one request and one notification.
+    __resetPreemptMarksForTests();
+    __resetAdmissionLogForTests();
+    logCycleEvent.mockClear();
+    db = seedRedCi();
+    await admitCiRepairs(fakePrisma(db), THEME, deps(2, 1));
+    await admitCiRepairs(fakePrisma(db), THEME, deps(2, 1));
+    expect(events('theme.ci_repair_preempt_requested')).toHaveLength(1);
+    expect(notifyPreempted).toHaveBeenCalledTimes(1);
+    expect(stopTaskAgents).not.toHaveBeenCalled();
+  });
 });

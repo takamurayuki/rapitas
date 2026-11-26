@@ -9,6 +9,7 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma-postgres';
 import { UNMET_DEPENDENCIES_EXCLUDED } from '../../task/task-dependencies';
 import { resolveAutoRunMaxConcurrency } from './auto-run-concurrency';
 import type { ParallelFilter, ParallelRejection, ParallelVerdict } from './parallel/parallel-types';
+import { blocksCiWaitOverlap } from './ci-wait/ci-wait-overlap-guard';
 
 /** Minimum fields from Task used in selection logic. */
 export interface SelectableTask {
@@ -65,6 +66,8 @@ export type SelectionResult =
  */
 export interface ScopeOverlapContext {
   openPrFiles: string[];
+  /** Files of PRs whose task waits for CI (task 1554): never a fallback pick. */
+  ciWaitPrFiles?: string[];
   getPlanFiles: (taskId: number) => Promise<string[]>;
 }
 
@@ -411,6 +414,7 @@ export async function selectNextTask(
   // open auto-PR files; no plan = never deferred; all overlap = head, no deferral.
   if (scopeOverlap && scopeOverlap.openPrFiles.length > 0) {
     const deferred: number[] = [];
+    let fallbackId: number | null = null;
     for (const candidate of eligible) {
       // In-progress tasks own a worktree with partial work (task 905, 2026-09-13):
       // the deferral keeps NEW work off an open auto-PR's files, never strands them.
@@ -422,9 +426,14 @@ export async function selectNextTask(
         const hit = { found: true as const, taskId: candidate.id };
         return deferred.length > 0 ? { ...hit, deferred } : hit;
       }
+      if (fallbackId === null && !blocksCiWaitOverlap(planFiles, scopeOverlap)) {
+        fallbackId = candidate.id;
+      }
       deferred.push(candidate.id);
     }
-    return { found: true, taskId: eligible[0]!.id };
+    // Task 1554: the all-overlap fallback skips candidates overlapping a CI-waiting PR.
+    if (fallbackId === null) return { found: false, reason: 'parallel_conflict' };
+    return { found: true, taskId: fallbackId };
   }
 
   return { found: true, taskId: eligible[0]!.id };
@@ -477,7 +486,7 @@ async function pickWithParallelFilter(
     if (scopeOverlap && scopeOverlap.openPrFiles.length > 0 && candidate.status !== 'in-progress') {
       const planFiles = await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
       if (planFiles.length > 0 && hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
-        fallback ??= candidate.id;
+        if (!blocksCiWaitOverlap(planFiles, scopeOverlap)) fallback ??= candidate.id;
         deferred.push(candidate.id);
         continue;
       }

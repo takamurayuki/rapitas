@@ -13,6 +13,8 @@ export {
   releaseIfHeldOut,
 } from './ci-wait-outcome';
 export { admitCiRepairs } from './ci-repair-admission';
+export { admitCiRepairsSafely } from './ci-repair-admit-safely';
+export { blocksCiWaitOverlap, withCiWaitPrFiles } from './ci-wait-overlap-guard';
 export { parkItemIfPreemptedForCiRepair } from './ci-repair-preempt-park';
 export {
   countCiRepairsAwaitingThemeSlot,
