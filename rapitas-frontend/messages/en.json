@@ -686,7 +686,11 @@
       "autoRunNextUpTooltip": "Auto-run has picked this task, but no agent has started yet. The time shown is elapsed since the last update.",
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
-      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes"
+      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "autoRunAwaitingCi": "Awaiting CI",
+      "autoRunAwaitingCiTooltip": "Waiting for the PR's CI result. The run slot is freed for other tasks meanwhile; a green CI completes the task after the merge, a red one gets its fix run first",
+      "autoRunPreemptedForCiRepair": "Paused for CI fix",
+      "autoRunPreemptedForCiRepairTooltip": "Paused at the end of the current phase so another task's CI fix runs first. It resumes from the same phase afterwards, and worktree changes are kept"
     },
     "suggestionCard": {
       "category": {
@@ -1448,9 +1452,6 @@
       "maxConcurrencyLabel": "Auto-runs at the same time",
       "maxConcurrencyDescription": "How many auto-run tasks may run at once across all themes (1-4). When a slot frees up, the theme with the higher auto-run priority picks its next task first.",
       "maxConcurrencyEnvOverride": "Running with {value} because the AUTO_RUN_GLOBAL_MAX_CONCURRENCY environment variable is set. This setting takes effect once the variable is removed.",
-      "maxConcurrencyPerThemeLabel": "Auto-run tasks per theme",
-      "maxConcurrencyPerThemeDescription": "How many tasks one theme may run at once when their planned files do not collide (1–4, default 1). Never more than the limit above. A 2nd or later task is chosen only when its planned files, folders and dependencies do not overlap a running task.",
-      "maxConcurrencyPerThemeEnvOverride": "Running with {value} because the AUTO_RUN_THEME_MAX_CONCURRENCY environment variable is set. This setting takes effect once the variable is removed.",
       "backlogLimitLabel": "Auto-create from concerns/ideas (cap)",
       "backlogLimitDescription": "When auto-run runs out of tasks, automatically creates tasks from the concern backlog (or the idea box once resolved). Per-theme cap on simultaneous creation. 0 disables it.",
       "repairLimitLabel": "Verify-failure retry count (self-repair loop cap)",
@@ -3841,6 +3842,10 @@
         "title": "Auto-run: no progress (possible spin loop)",
         "message": "The theme keeps reporting running, but task #{taskId} \"{taskLabel}\" has produced zero executions (AgentExecution) for {elapsedMinutes} min. This may be an enqueue/cancel spin loop."
       },
+      "auto_run_ci_repair_preempted": {
+        "title": "Auto-run: pausing a task for a CI fix",
+        "message": "CI failed for \"{repairTitle}\", so its fix runs first. \"{taskTitle}\" pauses at the end of its current phase and resumes from the same phase after the fix. Worktree changes are kept."
+      },
       "auto_run_resource_hold": {
         "title": "Auto-run: held off starting the next task (resource pressure)",
         "message": "Held off starting the next task for theme \"{themeName}\" for one cycle (host-wide CPU busy {cpuBusyPercent}% exceeded the {thresholdPercent}% threshold). Will re-evaluate next scheduler tick — you can also start it now from the dashboard."
@@ -4621,11 +4626,14 @@
       "label": "Auto-run progress",
       "choosingNext": "Choosing the next task",
       "selectTask": "Choose a task to show",
+      "ciAwaiting": "Awaiting CI",
+      "ciAwaitingTitle": "Waiting for the PR's CI (its slot is handed to other tasks)",
+      "ciPreempted": "Paused for CI fix",
+      "ciPreemptedTitle": "Paused at a phase boundary so another task's CI fix runs first",
       "awaitingAnswer": "Awaiting answer",
       "rework": "Sent back {count}×",
       "reworkRoute": "({from} → {to})",
       "remaining": "{count} left",
-      "parallel": "{count} running in parallel",
       "elapsedMinutes": "{minutes}m",
       "elapsedHours": "{hours}h {minutes}m",
       "steps": {

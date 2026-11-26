@@ -686,7 +686,11 @@
       "autoRunNextUpTooltip": "自動実行がこのタスクを選択済みですが、まだエージェントは起動していません。表示中の時間は最終更新からの経過時間です",
       "autoRunQueued": "順番待ち",
       "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています",
-      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています"
+      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています",
+      "autoRunAwaitingCi": "CI 待ち",
+      "autoRunAwaitingCiTooltip": "PR の CI の結果を待っています。待っている間は枠を空けて他のタスクを進めます。CI が通ればマージを確かめて完了し、失敗すれば修正を優先して動かします",
+      "autoRunPreemptedForCiRepair": "CI 修正のため中断中",
+      "autoRunPreemptedForCiRepairTooltip": "別のタスクの CI 修正を先に動かすため、今のフェーズの区切りで中断しています。修正が終わると同じフェーズから再開し、作業ツリーの変更はそのまま残ります"
     },
     "suggestionCard": {
       "category": {
@@ -1448,9 +1452,6 @@
       "maxConcurrencyLabel": "同時に動かす自動実行の数",
       "maxConcurrencyDescription": "全テーマを合わせて、自動実行のタスクを同時にいくつ動かすかを決めます（1〜4）。枠が空くと、テーマの「自動実行の優先度」が高いテーマから先に次のタスクを選びます。",
       "maxConcurrencyEnvOverride": "環境変数 AUTO_RUN_GLOBAL_MAX_CONCURRENCY が設定されているため、{value} で動いています。この設定は環境変数を外すと有効になります。",
-      "maxConcurrencyPerThemeLabel": "1つのテーマで同時に動かす自動実行の数",
-      "maxConcurrencyPerThemeDescription": "同じテーマの中で、触るファイルが重ならないタスクを同時にいくつ動かすかを決めます（1〜4、既定 1）。上の「同時に動かす自動実行の数」を超えては動きません。2件目以降は、動いているタスクと計画のファイル・フォルダ・依存が重ならないものだけを選びます。",
-      "maxConcurrencyPerThemeEnvOverride": "環境変数 AUTO_RUN_THEME_MAX_CONCURRENCY が設定されているため、{value} で動いています。この設定は環境変数を外すと有効になります。",
       "backlogLimitLabel": "懸念・アイデアから自動起票（上限）",
       "backlogLimitDescription": "自動実行でタスクが無くなったとき、懸念バックログ（解決後はアイデアボックス）からタスクを自動起票します。テーマごとの同時起票上限。0で無効。",
       "repairLimitLabel": "検証失敗時のリトライ回数（自己改善ループ上限）",
@@ -3841,6 +3842,10 @@
         "title": "自動実行: 実行が進んでいません（空回りの疑い）",
         "message": "テーマは running を報告し続けていますが、タスク #{taskId}「{taskLabel}」の実行（AgentExecution）が {elapsedMinutes} 分間 1件も作成されていません。enqueue→cancel の反復など、実行が空回りしている可能性があります。"
       },
+      "auto_run_ci_repair_preempted": {
+        "title": "自動実行: CI 修正のためタスクを中断します",
+        "message": "「{repairTitle}」の CI が失敗したため、修正を先に動かします。「{taskTitle}」は今のフェーズの区切りで中断し、修正後に同じフェーズから再開します。作業ツリーの変更はそのまま残ります。"
+      },
       "auto_run_resource_hold": {
         "title": "自動実行: リソース逼迫のため次タスクの着手を見送りました",
         "message": "テーマ「{themeName}」の次タスク着手を1サイクル見送りました（ホスト全体のCPU使用率 {cpuBusyPercent}% がしきい値 {thresholdPercent}% を超過）。次回のスケジューラtickで再評価します。ダッシュボードから今すぐ実行できます。"
@@ -4621,11 +4626,14 @@
       "label": "自動実行の進み具合",
       "choosingNext": "次のタスクを選んでいます",
       "selectTask": "表示するタスクを選ぶ",
+      "ciAwaiting": "CI 待ち",
+      "ciAwaitingTitle": "PR の CI を待っています（枠は他のタスクに渡しています）",
+      "ciPreempted": "CI 修正のため中断中",
+      "ciPreemptedTitle": "別のタスクの CI 修正を先に動かすため、フェーズの区切りで中断しています",
       "awaitingAnswer": "回答待ち",
       "rework": "差し戻し {count}回",
       "reworkRoute": "（{from} → {to}）",
       "remaining": "残り {count}件",
-      "parallel": "並列で {count}件実行中",
       "elapsedMinutes": "{minutes}分",
       "elapsedHours": "{hours}時間{minutes}分",
       "steps": {

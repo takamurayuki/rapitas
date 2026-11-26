@@ -42,3 +42,4 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `ALargeSmall` | ノートの装飾ツールバーの「文字サイズ」（`WysiwygStyleMenus`、#1551） |
 | `Baseline` | ノートの装飾ツールバーの「文字色」（`WysiwygStyleMenus`、#1551） |
 | `Bold` / `Italic` / `Strikethrough` | ノートの装飾ツールバーの太字・斜体・取り消し線（`WysiwygToolbar`、#1551） |
+| `CircleDashed`            | CI 待ち（PR の CI の結果を待つ間テーマの枠を手放している状態。task 1554: `TaskCardAutoRunQueueBadge` の「CI 待ち」バッジと `AutoRunCiStateChips` の帯チップ — 同一概念の再利用。注: `CircleArrowRight`＝次に着手、`Layers3`＝順番待ち、`Hourglass`＝承認待ち／回答待ちとは別概念） |

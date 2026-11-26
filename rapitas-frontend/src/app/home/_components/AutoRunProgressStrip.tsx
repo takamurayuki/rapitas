@@ -25,6 +25,7 @@ import { FilterScopeLabel, ShowFilterButton, type FilterScope } from './HomeFilt
 import { HOME_CARD_FRAME } from './home-card-frame';
 import { AutoRunPhaseSteps } from './AutoRunPhaseSteps';
 import { AutoRunTaskSelect } from './AutoRunTaskSelect';
+import { AutoRunCiStateChips } from './AutoRunCiStateChips';
 import { useAutoRunTaskSelection } from './useAutoRunTaskSelection';
 import { useSelectedTaskStatus } from './useSelectedTaskStatus';
 
@@ -207,6 +208,9 @@ export function AutoRunProgressStrip({
           {status === 'paused' ? t('statusPaused') : t('progress.choosingNext')}
         </span>
       )}
+
+      {/* Task 1554: shown even without a head — a CI-waiting task holds no slot. */}
+      <AutoRunCiStateChips tasks={activeTasks} />
 
       <span className="ml-auto text-xs whitespace-nowrap text-zinc-500 dark:text-zinc-400">
         {t('progress.remaining', { count: remainingCount })}

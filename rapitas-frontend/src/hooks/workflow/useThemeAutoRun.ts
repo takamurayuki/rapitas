@@ -48,8 +48,13 @@ export interface CurrentTask {
 export interface ActiveTask {
   id: number;
   title: string;
-  /** `head` = currentTask, `companion` = a 2nd+ task running alongside it. */
-  role: 'head' | 'companion';
+  /**
+   * `head` = currentTask, `companion` = a 2nd+ task running alongside it,
+   * `awaiting_ci` = its PR waits for CI and its slot was released (task 1554).
+   */
+  role: 'head' | 'companion' | 'awaiting_ci';
+  /** CI-wait flow state (task 1554); absent for ordinary running tasks. */
+  ciState?: 'awaiting_ci' | 'preempted_for_ci_repair';
 }
 
 /** How often the task was sent back, and the most recent send-back. */

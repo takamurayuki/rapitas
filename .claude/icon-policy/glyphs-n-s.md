@@ -42,3 +42,4 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `Shapes` | ノートの装飾ツールバーの「ダイアグラム挿入（Mermaid）」（`WysiwygToolbar`、#1551。`Workflow`＝実行可視化ダッシュボードとは別概念） |
 | `SquareCheckBig` | ノートの装飾ツールバーの「チェックリスト」（`WysiwygToolbar`、#1551。`CircleCheckBig`＝一括選択の「すべて選択」、`ListTodo`＝サブタスクとは別概念） |
 | `SquareCode` | ノートの装飾ツールバーの「コードブロック挿入」（`WysiwygToolbar`、#1551） |
+| `OctagonPause`            | CI 修正のための中断（別タスクの CI 修正を先に動かすため、実行中のタスクがフェーズの区切りで枠を譲っている状態。task 1554: `TaskCardAutoRunQueueBadge` の「CI 修正のため中断中」、`AutoRunCiStateChips` の帯チップ、通知の種別 auto_run_ci_repair_preempted — 同一概念の再利用。注: `OctagonAlert`＝ブロック／対応待ち、`Play`＝再開とは別概念） |

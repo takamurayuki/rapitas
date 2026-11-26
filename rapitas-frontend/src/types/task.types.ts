@@ -179,6 +179,10 @@ export type Task = {
    * every global slot — it waits its turn instead of starting.
    */
   autoRunWaitingForSlot?: boolean;
+  /** PR waits for CI; the theme slot was released (task 1554). */
+  autoRunAwaitingCi?: boolean;
+  /** Yields its slot so a red-CI repair runs first (task 1554). */
+  autoRunPreemptedForCiRepair?: boolean;
   // Recurring task fields
   isRecurring?: boolean;
   recurrenceRule?: string | null;

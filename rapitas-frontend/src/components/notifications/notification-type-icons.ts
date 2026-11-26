@@ -31,6 +31,7 @@ import {
   Megaphone,
   MessageSquareWarning,
   OctagonAlert,
+  OctagonPause,
   PiggyBank,
   PlayCircle,
   PowerOff,
@@ -82,6 +83,8 @@ const typeColors: Record<string, string> = {
   auto_run_zero_progress: 'bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400',
   auto_run_resource_hold:
     'bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400',
+  auto_run_ci_repair_preempted:
+    'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400',
   auto_run_all_done: 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400',
   auto_run_idle_stopped: 'bg-zinc-100 dark:bg-zinc-800/60 text-zinc-600 dark:text-zinc-300',
   blocked_escalation: 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400',
@@ -154,6 +157,7 @@ const typeIconComponents: Record<string, LucideIcon> = {
   auto_run_queue_stalled: Layers3,
   auto_run_zero_progress: CircleOff,
   auto_run_resource_hold: Thermometer,
+  auto_run_ci_repair_preempted: OctagonPause,
   auto_run_all_done: CheckCircle2,
   auto_run_idle_stopped: PowerOff,
   blocked_escalation: OctagonAlert,
