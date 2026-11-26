@@ -20,6 +20,7 @@ vi.mock('lucide-react', async (importOriginal) => {
 
 const { AutoRunCiStateChips } = await import('../AutoRunCiStateChips');
 const { AutoRunProgressStrip } = await import('../AutoRunProgressStrip');
+const { AutoRunTaskSelect } = await import('../AutoRunTaskSelect');
 
 const tasks: ActiveTask[] = [
   { id: 1531, title: 'B', role: 'head', ciState: 'preempted_for_ci_repair' },
@@ -61,5 +62,15 @@ describe('AutoRunCiStateChips', () => {
     );
     expect(screen.getByTestId('auto-run-ci-awaiting')).toHaveTextContent('#1530');
     expect(screen.getByText('autoRun.progress.choosingNext')).toBeInTheDocument();
+  });
+
+  it('プルダウンでも CI 待ち・中断中のタスクを状態付きで選べる', () => {
+    render(<AutoRunTaskSelect tasks={tasks} selectedId={1531} onSelect={() => {}} />);
+    const options = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(options).toEqual([
+      '#1531 B (autoRun.progress.ciPreempted)',
+      '#1532 C',
+      '#1530 A (autoRun.progress.ciAwaiting)',
+    ]);
   });
 });

@@ -34,6 +34,9 @@ export function AutoRunTaskSelect({ tasks, selectedId, onSelect }: Props) {
       {tasks.map((a) => (
         <option key={a.id} value={a.id} title={a.title}>
           #{a.id} {a.title.length > MAX_TITLE ? a.title.slice(0, MAX_TITLE) + '…' : a.title}
+          {/* Task 1554: a CI-waiting / CI-fix-paused task says so in the list. */}
+          {a.ciState === 'awaiting_ci' && ` (${t('progress.ciAwaiting')})`}
+          {a.ciState === 'preempted_for_ci_repair' && ` (${t('progress.ciPreempted')})`}
         </option>
       ))}
     </Select>
