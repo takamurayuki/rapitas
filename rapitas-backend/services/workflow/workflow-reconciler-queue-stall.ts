@@ -232,7 +232,11 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
   };
   if (runningCount > 0 || queuedCount === 0) return notStarving();
   const waiters = await resolveQueuedWaiters(queuedCount);
-  if (waiters.working || waiters.dispatchable === 0) return notStarving();
+  // Task 1554: a red-CI repair waiting for its theme's reservation is held by the dequeue gate on purpose.
+  const held = await import('./auto-run/ci-wait/ci-repair-dequeue-gate')
+    .then((g) => g.countCiRepairsAwaitingThemeSlot(prisma))
+    .catch(() => 0);
+  if (waiters.working || waiters.dispatchable - held <= 0) return notStarving();
   if (starvationSinceMs === null) {
     // First observation of this episode — arm the timer, act only on persistence.
     starvationSinceMs = nowMs;

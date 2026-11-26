@@ -33,6 +33,7 @@ interface FakeDb {
   row: {
     themeId: number;
     status: string;
+    enabled: boolean;
     currentTaskId: number | null;
     companionTasksJson: string | null;
     lastRunAt: Date;
@@ -72,7 +73,13 @@ function fakePrisma(): PrismaClient {
     workflowQueueItem: {
       findMany: async () =>
         db.items.filter((i) => i.themeId === THEME && ['queued', 'running'].includes(i.status)),
-      count: async () => db.globalRunning,
+      // Per-task counts serve the dequeue gate; the bare count is the global running total.
+      count: async ({ where }: { where?: { taskId?: number } } = {}) =>
+        where?.taskId != null
+          ? db.items.filter(
+              (i) => i.taskId === where.taskId && ['queued', 'running'].includes(i.status),
+            ).length
+          : db.globalRunning,
     },
     workflowTransition: {
       findFirst: async ({ where }: { where: { taskId: number } }) => {
@@ -108,6 +115,7 @@ function seedRedCi(): void {
     row: {
       themeId: THEME,
       status: 'running',
+      enabled: true,
       currentTaskId: B,
       companionTasksJson: '[]',
       lastRunAt: new Date(T0 - 60_000),
@@ -159,10 +167,11 @@ describe('A の CI が赤、空き枠あり（例の表 4 行目）', () => {
     expect(events('theme.ci_repair_admitted')[0]).toMatchObject({ task: A, mode: 'parallel' });
   });
 
-  it('テーマ内の上限だけが埋まっていても受け入れ、overThemeCap を残す', async () => {
-    await admitCiRepairs(fakePrisma(), THEME, deps(2, 1));
-    expect(events('theme.ci_repair_admitted')[0]).toMatchObject({ overThemeCap: true });
-    expect(stopTaskAgents).not.toHaveBeenCalled();
+  it('テーマ内・全体ともに空きがあれば、中断の要求を出さず overThemeCap も残さない', async () => {
+    await admitCiRepairs(fakePrisma(), THEME, deps(2, 2));
+    expect(getPreemptMark(B)).toBeUndefined();
+    expect(events('theme.ci_repair_admitted')[0]).not.toHaveProperty('overThemeCap');
+    expect(events('theme.ci_repair_preempt_requested')).toHaveLength(0);
   });
 
   it('先頭が空のテーマでは A を先頭にする（同伴なしのテーマでも受け入れる）', async () => {

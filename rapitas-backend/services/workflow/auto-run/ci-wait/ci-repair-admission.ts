@@ -3,18 +3,19 @@
  *
  * Per-tick admission of red-CI repairs (task 1554). A task released while its
  * PR waited for CI is outside the theme's running set; when ci-self-repair
- * re-enqueues it (priority 60) this module brings it back into the set ahead
- * of the theme's next selection. With a free global slot the repair runs in
- * parallel; without one, the theme's newest running task is asked to yield at
- * its next phase boundary, and is stopped (never reverted) once the wait
- * ceiling passes. Marks are cleared, and the yielded task resumes, once the
- * repair item is no longer active.
+ * re-enqueues it (priority 60) this module reserves a theme slot for it — the
+ * dequeue gate (ci-repair-dequeue-gate) lets a repair through only once it
+ * holds that reservation — ahead of the theme's next selection. Both caps hold:
+ * the reservation is made only while the theme has room, and when either the
+ * theme or the global cap is full the theme's newest running task is asked to
+ * yield at its next phase boundary (stopped without revert after the wait
+ * ceiling, ci-repair-victim). Marks are cleared, and the yielded task resumes,
+ * once the repair item is no longer active.
  * Not responsible for parking the item (ci-repair-preempt-park) nor for the
  * repair itself (ci-self-repair).
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { logCycleEvent } from '../../../observability';
-import { CI_REPAIR_CAUSE } from '../../ci-self-repair';
 import {
   resolveAutoRunMaxConcurrency,
   resolveAutoRunMaxConcurrencyPerTheme,
@@ -24,19 +25,10 @@ import {
   addCompanion,
   casUpdate,
   loadThemeActiveSet,
-  model,
 } from '../parallel/theme-active-set';
-import {
-  CI_REPAIR_PREEMPT_WAIT_MS,
-  clearPreemptMark,
-  getPreemptMark,
-  listPreemptMarks,
-  setPreemptMark,
-  updatePreemptState,
-} from './ci-repair-preempt-state';
-
-/** A repair item queued at most this long before its ci_repair transition still counts. */
-const TRANSITION_SKEW_MS = 5_000;
+import { isRepairItem } from './ci-repair-dequeue-gate';
+import { clearPreemptMark, isYieldingForRepair, listPreemptMarks } from './ci-repair-preempt-state';
+import { requestYieldForRepair, type ActiveItem } from './ci-repair-victim';
 
 /** Injectable collaborators (tests replace the side effects). */
 export interface AdmissionDeps {
@@ -61,27 +53,12 @@ const defaultDeps: AdmissionDeps = {
   themeLimit: async (prisma) => (await resolveAutoRunMaxConcurrencyPerTheme(prisma)).effective,
 };
 
-type ActiveItem = { id: number; taskId: number; status: string; queuedAt: Date };
-
-// Repairs whose "waiting for another theme's slot" was already logged.
+// Repair items whose admission / global-slot wait was already logged (one line each).
+const admittedLogged = new Set<number>();
 const waitingLogged = new Set<number>();
 
-/**
- * Whether an active item is a red-CI repair: it was queued at/after the task's
- * latest ci_repair transition (later file-save transitions do not hide it).
- */
-async function isRepairItem(prisma: PrismaClient, item: ActiveItem): Promise<boolean> {
-  const t = await prisma.workflowTransition.findFirst({
-    where: { taskId: item.taskId, cause: CI_REPAIR_CAUSE },
-    orderBy: { createdAt: 'desc' },
-    select: { createdAt: true },
-  });
-  if (!t?.createdAt) return false;
-  return new Date(item.queuedAt).getTime() >= new Date(t.createdAt).getTime() - TRANSITION_SKEW_MS;
-}
-
-/** Put the repair task into the running set (head when empty, else companion). */
-async function admit(
+/** Reserve a theme slot for the repair task (head when empty, else companion). */
+async function reserve(
   prisma: PrismaClient,
   themeId: number,
   taskId: number,
@@ -99,24 +76,40 @@ async function admit(
   return addCompanion(prisma, themeId, taskId, now);
 }
 
-/** Tenure origin of a running-set member (head: lastRunAt, companion: since). */
-async function memberSince(
-  prisma: PrismaClient,
+/**
+ * Clear marks whose repair is over. A `forced` mark is kept until the stopped
+ * task has an active item again, so its terminal item's resolution can still
+ * read it and requeue instead of blocking.
+ */
+function releaseFinishedMarks(
   themeId: number,
-  taskId: number,
-  companions: Array<{ taskId: number; since: number }>,
-): Promise<number> {
-  const c = companions.find((x) => x.taskId === taskId);
-  if (c) return c.since;
-  const m = model(prisma);
-  const row = (await m.findFirst?.({ where: { themeId } }).catch(() => null)) as {
-    lastRunAt?: Date | string | null;
-  } | null;
-  return row?.lastRunAt ? new Date(row.lastRunAt).getTime() : 0;
+  activeTasks: ReadonlySet<number>,
+  runningTasks: ReadonlySet<number>,
+): void {
+  for (const [taskId, mark] of listPreemptMarks(themeId)) {
+    const repairGone = !activeTasks.has(mark.repairTaskId);
+    const done =
+      mark.state === 'requested'
+        ? repairGone || !runningTasks.has(taskId)
+        : mark.state === 'parked'
+          ? repairGone
+          : repairGone && activeTasks.has(taskId);
+    if (!done) continue;
+    clearPreemptMark(taskId);
+    if (mark.state !== 'requested') {
+      logCycleEvent('task.resumed_after_ci_repair', {
+        theme: themeId,
+        task: taskId,
+        repairTask: mark.repairTaskId,
+        msg: 'CI repair finished — yielded task resumes from its saved phase',
+      });
+    }
+  }
 }
 
 /**
- * Admit red-CI repairs of a theme for one scheduler tick. Never throws.
+ * Admit red-CI repairs of a theme for one scheduler tick. Never throws on its
+ * own logic; the caller also guards it.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param themeId - Theme / テーマID
@@ -128,8 +121,8 @@ export async function admitCiRepairs(
   deps: Partial<AdmissionDeps> = {},
 ): Promise<void> {
   const d = { ...defaultDeps, ...deps };
-  const set = await loadThemeActiveSet(prisma, themeId);
-  if (!set.readable) return;
+  const initial = await loadThemeActiveSet(prisma, themeId);
+  if (!initial.readable) return;
   const now = d.now();
   const items = (await prisma.workflowQueueItem.findMany({
     where: { themeId, status: { in: ['queued', 'running'] } },
@@ -137,102 +130,89 @@ export async function admitCiRepairs(
   })) as ActiveItem[];
   const activeTasks = new Set(items.map((i) => i.taskId));
   const runningTasks = new Set(items.filter((i) => i.status === 'running').map((i) => i.taskId));
+  releaseFinishedMarks(themeId, activeTasks, runningTasks);
 
-  // Resume: the repair this task yielded to is no longer active.
-  for (const [taskId, mark] of listPreemptMarks(themeId)) {
-    const repairGone = !activeTasks.has(mark.repairTaskId);
-    const staleRequest = mark.state === 'requested' && !runningTasks.has(taskId);
-    if (!repairGone && !staleRequest) continue;
-    clearPreemptMark(taskId);
-    if (mark.state !== 'requested') {
-      logCycleEvent('task.resumed_after_ci_repair', {
-        theme: themeId,
-        task: taskId,
-        repairTask: mark.repairTaskId,
-        msg: 'CI repair finished — yielded task resumes from its saved phase',
-      });
-    }
-  }
-
-  const members = activeTaskIds(set);
+  // A repair is evaluated while it is queued (reserved or not — the reservation
+  // can lose the global slot to another theme), or while it runs unreserved.
+  const initialMembers = activeTaskIds(initial);
   const repairs: ActiveItem[] = [];
   for (const item of items) {
-    if (!members.includes(item.taskId) && (await isRepairItem(prisma, item))) repairs.push(item);
+    const candidate = item.status === 'queued' || !initialMembers.includes(item.taskId);
+    if (candidate && (await isRepairItem(prisma, item))) repairs.push(item);
   }
   if (repairs.length === 0) return;
+  const repairTaskIds = new Set(repairs.map((r) => r.taskId));
 
   const globalLimit = await d.globalLimit(prisma);
   const themeLimit = await d.themeLimit(prisma);
   for (const repair of repairs) {
-    const running = await prisma.workflowQueueItem.count({ where: { status: 'running' } });
-    if (repair.status === 'running' || running < globalLimit) {
-      const size = activeTaskIds(await loadThemeActiveSet(prisma, themeId)).length;
-      if (!(await admit(prisma, themeId, repair.taskId, now))) continue;
+    const set = await loadThemeActiveSet(prisma, themeId);
+    const members = activeTaskIds(set);
+    const yielded = () =>
+      listPreemptMarks(themeId).filter(([, m]) => m.repairTaskId === repair.taskId);
+    const noteAdmitted = () => {
+      if (admittedLogged.has(repair.id)) return;
+      admittedLogged.add(repair.id);
       waitingLogged.delete(repair.id);
-      const yielded = listPreemptMarks(themeId).filter(([, m]) => m.repairTaskId === repair.taskId);
       // A request nobody acted on is moot once the repair has a slot of its own.
-      for (const [taskId, m] of yielded) if (m.state === 'requested') clearPreemptMark(taskId);
+      const marks = yielded();
+      for (const [taskId, m] of marks) if (m.state === 'requested') clearPreemptMark(taskId);
       logCycleEvent('theme.ci_repair_admitted', {
         theme: themeId,
         task: repair.taskId,
-        mode: yielded.some(([, m]) => m.state !== 'requested') ? 'after_preempt' : 'parallel',
-        overThemeCap: size >= themeLimit,
-        msg: 'red-CI repair joined the running set ahead of the next selection',
+        mode: marks.some(([, m]) => m.state !== 'requested') ? 'after_preempt' : 'parallel',
+        msg: 'red-CI repair holds a theme slot ahead of the next selection',
       });
+    };
+    if (repair.status === 'running') {
+      // The runner already dispatched it; keep the theme tracking it.
+      if (await reserve(prisma, themeId, repair.taskId, now)) noteAdmitted();
       continue;
     }
-    // No global slot. Yield the theme's newest running task (not another repair).
-    const repairTaskIds = new Set(repairs.map((r) => r.taskId));
-    const victims: Array<{ taskId: number; since: number }> = [];
-    for (const taskId of members) {
-      if (!runningTasks.has(taskId) || repairTaskIds.has(taskId)) continue;
-      const own = items.find((i) => i.taskId === taskId && i.status === 'running');
-      if (own && (await isRepairItem(prisma, own))) continue;
-      victims.push({ taskId, since: await memberSince(prisma, themeId, taskId, set.companions) });
-    }
-    if (victims.length === 0) {
-      if (!waitingLogged.has(repair.id)) {
-        waitingLogged.add(repair.id);
-        logCycleEvent('theme.ci_repair_waiting_global_slot', {
-          theme: themeId,
-          task: repair.taskId,
-          msg: 'red-CI repair waits for another theme to free a global slot',
-        });
-      }
+    const themeLoad = members.filter(
+      (id) => id !== repair.taskId && !isYieldingForRepair(id, activeTasks),
+    ).length;
+    const running = await prisma.workflowQueueItem.count({ where: { status: 'running' } });
+    const ctx = {
+      themeId,
+      repair,
+      members,
+      companions: set.companions,
+      items,
+      activeTasks,
+      repairTaskIds,
+      now,
+      stopTaskAgents: d.stopTaskAgents,
+      notifyPreempted: d.notifyPreempted,
+    };
+    if (themeLoad >= themeLimit) {
+      // Theme full: no reservation (the gate keeps it queued); the theme yields.
+      await requestYieldForRepair(prisma, { ...ctx, reason: 'theme_cap' });
       continue;
     }
-    const victim = victims.reduce((a, b) => (b.since > a.since ? b : a));
-    const mark = getPreemptMark(victim.taskId);
-    if (!mark) {
-      setPreemptMark(victim.taskId, {
-        repairTaskId: repair.taskId,
-        themeId,
-        requestedAt: now,
-        state: 'requested',
-      });
-      logCycleEvent('theme.ci_repair_preempt_requested', {
+    if (!(await reserve(prisma, themeId, repair.taskId, now))) continue;
+    if (running < globalLimit) {
+      noteAdmitted();
+      continue;
+    }
+    const asked = await requestYieldForRepair(prisma, {
+      ...ctx,
+      members: activeTaskIds(await loadThemeActiveSet(prisma, themeId)),
+      reason: 'global_slot',
+    });
+    if (!asked && !waitingLogged.has(repair.id)) {
+      waitingLogged.add(repair.id);
+      logCycleEvent('theme.ci_repair_waiting_global_slot', {
         theme: themeId,
-        task: victim.taskId,
-        repairTask: repair.taskId,
-        msg: 'asked the newest running task to yield at its next phase boundary',
+        task: repair.taskId,
+        msg: 'red-CI repair waits for another theme to free a global slot',
       });
-      await d.notifyPreempted(themeId, victim.taskId, repair.taskId).catch(() => {});
-    } else if (mark.state === 'requested' && now - mark.requestedAt >= CI_REPAIR_PREEMPT_WAIT_MS) {
-      // Mark first: the stopped item's resolution must see `forced` to requeue it.
-      updatePreemptState(victim.taskId, 'forced');
-      logCycleEvent('task.preempted_for_ci_repair', {
-        theme: themeId,
-        task: victim.taskId,
-        via: 'ceiling',
-        repairTask: repair.taskId,
-        msg: 'wait ceiling passed — agent stopped without revert so the repair runs first',
-      });
-      await d.stopTaskAgents(victim.taskId).catch(() => {});
     }
   }
 }
 
-/** Test helper: forget which repairs already logged their global-slot wait. */
+/** Test helper: forget which repairs already logged their admission / wait. */
 export function __resetAdmissionLogForTests(): void {
+  admittedLogged.clear();
   waitingLogged.clear();
 }

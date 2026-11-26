@@ -15,8 +15,16 @@ export {
 export { admitCiRepairs } from './ci-repair-admission';
 export { parkItemIfPreemptedForCiRepair } from './ci-repair-preempt-park';
 export {
+  countCiRepairsAwaitingThemeSlot,
+  isCiRepairAwaitingThemeSlot,
+  isRepairItem,
+  shouldHoldCiRepairDequeue,
+} from './ci-repair-dequeue-gate';
+export { requestYieldForRepair, type PreemptReason } from './ci-repair-victim';
+export {
   CI_REPAIR_PREEMPT_WAIT_MS,
   getPreemptMark,
+  isYieldingForRepair,
   type PreemptMark,
   type PreemptState,
 } from './ci-repair-preempt-state';

@@ -26,7 +26,11 @@ file-size and runtime-smoke checks. When the gate — or the verifier's own self
 task back to the **implementer** phase with the failure written into
 `verify.md` as feedback, instead of blocking outright. A sibling mechanism,
 `services/workflow/ci-self-repair.ts` (`cause: 'ci_repair'`), does the same
-for post-PR CI failures.
+for post-PR CI failures. While a PR waits for CI, its task hands the theme
+slot back so the theme can run the next task. A red-CI repair is then given a
+theme slot ahead of the next selection; when the theme cap or the global cap
+is full, the theme's newest running task yields at its next phase boundary and
+resumes from the same phase afterwards (`services/workflow/auto-run/ci-wait/`).
 
 Both loops are **bounded**: the retry count is derived from
 `WorkflowTransition` rows with `cause IN ('verify_repair','ci_repair')` since

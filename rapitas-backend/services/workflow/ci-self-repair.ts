@@ -27,6 +27,9 @@ const log = createLogger('workflow:ci-self-repair');
 /** WorkflowTransition.cause used to count + identify CI-repair bounces. */
 export const CI_REPAIR_CAUSE = 'ci_repair';
 
+/** Queue priority of a red-CI repair; the CI-wait dequeue gate keys on it (task 1554). */
+export const CI_REPAIR_PRIORITY = 60;
+
 /**
  * WorkflowTransition.cause recorded when the post-repair re-enqueue fails for
  * a reason OTHER than a race (`already in the queue`). Before this cause
@@ -289,7 +292,7 @@ export async function attemptCiRepair(
     await WorkflowQueueService.getInstance().enqueue({
       taskId,
       ...(ctask?.themeId != null ? { themeId: ctask.themeId } : {}),
-      priority: 60,
+      priority: CI_REPAIR_PRIORITY,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

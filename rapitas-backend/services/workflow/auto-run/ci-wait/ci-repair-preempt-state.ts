@@ -89,3 +89,24 @@ export function listPreemptMarks(themeId?: number): Array<[number, PreemptMark]>
 export function __resetPreemptMarksForTests(): void {
   marks.clear();
 }
+
+/**
+ * Whether a task currently yields its slot to an active CI repair: it parked
+ * at a boundary (or was stopped at the ceiling) and the repair task still has
+ * an active queue item. A mere `requested` task still runs and still counts.
+ *
+ * @param taskId - Task to check / 対象タスク
+ * @param activeTaskIds - Tasks with a queued/running item / active な項目を持つタスク
+ * @returns true while yielding / 譲っている最中なら true
+ */
+export function isYieldingForRepair(
+  taskId: number,
+  activeTaskIds: ReadonlySet<number> | readonly number[],
+): boolean {
+  const mark = marks.get(taskId);
+  if (!mark || mark.state === 'requested') return false;
+  const active = Array.isArray(activeTaskIds)
+    ? activeTaskIds.includes(mark.repairTaskId)
+    : (activeTaskIds as ReadonlySet<number>).has(mark.repairTaskId);
+  return active;
+}

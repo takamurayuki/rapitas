@@ -204,6 +204,11 @@ export async function tryDequeueCandidate(
         noteDequeueSkipIfOverlapHeld(candidate.taskId, 'theme_not_running');
         return null;
       }
+      // Task 1554: a red-CI repair waits for its theme's reservation, and a task
+      // yielding to one waits for it to finish (per-theme cap at dequeue time).
+      // Lazy + fail-open so tests mocking this module's neighbours are unaffected.
+      const gate = await import('./auto-run/ci-wait/ci-repair-dequeue-gate').catch(() => null);
+      if (gate && (await gate.shouldHoldCiRepairDequeue(tx, current))) return null;
 
       // Re-check concurrency limit
       const currentRunning = await tx.workflowQueueItem.count({

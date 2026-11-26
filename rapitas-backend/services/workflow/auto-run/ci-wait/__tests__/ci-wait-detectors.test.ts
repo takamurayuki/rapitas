@@ -17,8 +17,20 @@ const A = 1530;
 const B = 1531;
 const NOW = 1_800_000_000_000;
 
-type Item = { id: number; taskId: number; themeId: number; status: string; startedAt: Date };
+type Item = {
+  id: number;
+  taskId: number;
+  themeId: number;
+  status: string;
+  startedAt: Date;
+  priority?: number;
+  queuedAt?: Date;
+};
 let items: Item[] = [];
+// Rows for the starvation waiter weighing (task.findMany); [] = nothing halted.
+let taskRows: Array<{ id: number; status: string; workflowStatus: string; haltReason: null }> = [];
+// The theme's running set, read by the CI-repair gate (task 1554 re-plan).
+let setRow = { currentTaskId: B as number | null, companionTasksJson: '[]' };
 let currentTaskId = B;
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -52,8 +64,15 @@ const prisma = {
   },
   task: {
     // Nothing is halted or blocked: A sits at in-progress + verify_done.
-    findMany: async () => [],
+    findMany: async () => taskRows,
     findUnique: async () => ({ status: 'in-progress', workflowStatus: 'verify_done' }),
+  },
+  themeAutoRun: {
+    findFirst: async () => ({ themeId: THEME, enabled: true, status: 'running', ...setRow }),
+  },
+  workflowTransition: {
+    // A's latest ci_repair transition, just before its repair item was queued.
+    findFirst: async () => ({ createdAt: new Date(NOW - 1_000) }),
   },
   agentExecution: {
     count: async ({ where }: { where: { session: { config: { taskId: number } } } }) => {
@@ -134,6 +153,8 @@ beforeEach(() => {
   logCycleEvent.mockClear();
   executionCountCalls.length = 0;
   currentTaskId = B;
+  taskRows = [];
+  setRow = { currentTaskId: B, companionTasksJson: '[]' };
   seedCiWait();
 });
 
@@ -180,5 +201,48 @@ describe('CI 待ちの A について検知が 0 件（例の表 6 行目）', (
   test('stall（停滞ガード）: A は終端でなく active な項目もないので 0 件', async () => {
     expect(await releaseStaleActiveItems(prisma as never, THEME, A, [])).toBe(0);
     expect(notifyStallReleased).not.toHaveBeenCalled();
+  });
+
+  test('queue-stall（飢餓）: テーマ内の枠の予約を待つ CI 修正だけが queued なら飢餓にしない', async () => {
+    // Theme full (head is another task); A's repair waits at the gate, nothing runs.
+    setRow = { currentTaskId: 1599, companionTasksJson: '[]' };
+    items = [
+      {
+        id: 4700,
+        taskId: A,
+        themeId: THEME,
+        status: 'queued',
+        startedAt: new Date(NOW),
+        priority: 60,
+        queuedAt: new Date(NOW),
+      },
+    ];
+    taskRows = [
+      { id: A, status: 'in-progress', workflowStatus: 'plan_approved', haltReason: null },
+    ];
+    expect(await detectQueueStarvation(NOW)).toBe(0);
+    expect(await detectQueueStarvation(NOW + 3_600_000)).toBe(0);
+    expect(notifyQueueStarvation).not.toHaveBeenCalled();
+    expect(notifyQueueStalledRunnerAlive).not.toHaveBeenCalled();
+  });
+
+  test('対照: 予約済みで取り出せる修正が待ち続けるなら、従来どおり飢餓として扱う', async () => {
+    setRow = { currentTaskId: A, companionTasksJson: '[]' };
+    items = [
+      {
+        id: 4700,
+        taskId: A,
+        themeId: THEME,
+        status: 'queued',
+        startedAt: new Date(NOW),
+        priority: 60,
+        queuedAt: new Date(NOW),
+      },
+    ];
+    taskRows = [
+      { id: A, status: 'in-progress', workflowStatus: 'plan_approved', haltReason: null },
+    ];
+    expect(await detectQueueStarvation(NOW)).toBe(0);
+    expect(await detectQueueStarvation(NOW + 3_600_000)).toBe(1);
   });
 });
