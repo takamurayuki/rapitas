@@ -80,7 +80,13 @@ export async function buildImplementationSummary(
   const sectionMs = deps.sectionTimeoutMs ?? SECTION_TIMEOUT_MS;
   // Half each for the worktree read and the PR fallback that may follow it.
   const stepMs = sectionMs / 2;
-  const bounded = <T>(work: () => Promise<T>, ms = stepMs) => withDeadline(work(), ms);
+  // 取得元の解決やフォールバックでも締め切りを延ばさない。
+  const deadlineAt = performance.now() + sectionMs;
+  const bounded = async <T>(work: () => Promise<T>, ms = stepMs): Promise<T> => {
+    const remaining = deadlineAt - performance.now();
+    if (remaining <= 0) throw new Error('timeout');
+    return withDeadline(work(), Math.min(ms, remaining));
+  };
 
   const sessionPromise = bounded(() => deps.findWorktree(taskId)).catch(() => null);
   const prPromise = bounded(() => deps.findPullRequest(taskId)).then(

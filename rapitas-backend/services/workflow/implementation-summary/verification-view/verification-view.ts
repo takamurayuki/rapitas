@@ -13,6 +13,8 @@ export interface VerificationCheckView {
   name: string;
   ran: boolean;
   ok: boolean;
+  indeterminate: boolean;
+  unverifiable: boolean;
   errorCount: number;
   advisory: boolean;
   details: string;
@@ -86,6 +88,8 @@ export function buildVerificationView(
       name: c.name,
       ran: c.ran,
       ok: c.ok,
+      indeterminate: c.indeterminate ?? false,
+      unverifiable: c.unverifiable ?? false,
       errorCount: c.errorCount,
       advisory: c.advisory ?? false,
       details: redactPaths(c.details, roots),

@@ -11,8 +11,9 @@ const WARN = 'text-amber-600 dark:text-amber-400';
 type Check = ImplementationVerification['checks'][number];
 
 function checkResultKey(check: Check) {
-  if (!check.ran) return 'notRun';
-  return check.ok ? 'passed' : 'failed';
+  if (check.indeterminate || check.unverifiable) return 'verification.unverifiable';
+  if (!check.ran) return 'verification.result.notRun';
+  return check.ok ? 'verification.result.passed' : 'verification.result.failed';
 }
 
 /** Test case counts; failures are counted in execution units, not cases. */
@@ -76,7 +77,7 @@ export function ImplementationVerificationSection({
               className="rounded border border-zinc-200 dark:border-zinc-700"
             >
               <summary className="cursor-pointer px-2 py-1 text-xs">
-                {check.name}: {t(`verification.result.${checkResultKey(check)}`)}
+                {check.name}: {t(checkResultKey(check))}
                 {check.errorCount > 0 && ` (${check.errorCount})`}
                 {check.advisory && ` ${t('verification.advisory')}`}
               </summary>

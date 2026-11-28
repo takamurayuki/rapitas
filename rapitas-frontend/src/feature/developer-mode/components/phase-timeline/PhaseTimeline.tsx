@@ -117,18 +117,6 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
     }
   }, [runningPhase, phases, selectedPhase]);
 
-  // An outside request counts as manual navigation so auto-follow keeps it, and
-  // is cleared so a remount does not replay it. Declared after auto-follow: when
-  // both run in one commit, this one wins.
-  const focusRequest = usePhaseFocusStore((s) => s.request);
-  useEffect(() => {
-    if (focusRequest?.taskId !== taskId) return;
-    manualNavRef.current = true;
-    setSelectedPhase('implement');
-    setSelectedIteration(null);
-    usePhaseFocusStore.getState().clear();
-  }, [focusRequest, taskId]);
-
   // NOTE: Task.status vocabulary is done/todo/in-progress/blocked/cancelled
   // (hyphenated) — normalize before matching.
   const normalizedStatus = (taskStatus ?? '').replace('-', '_');
@@ -138,6 +126,20 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
     () => buildPhaseTabs(phases, plannedMode, isTerminalStatus),
     [phases, plannedMode, isTerminalStatus],
   );
+
+  // 表示できたときだけ要求を消費する。未取得・対象なしならリンク側で理由を表示する。
+  const canFocusImplement =
+    !(loading && phases.length === 0) &&
+    (phases.length > 0 || isRunning) &&
+    tabs.some((tab) => tab.phaseType === 'implement');
+  const focusRequest = usePhaseFocusStore((s) => s.request);
+  useEffect(() => {
+    if (focusRequest?.taskId !== taskId || !canFocusImplement) return;
+    manualNavRef.current = true;
+    setSelectedPhase('implement');
+    setSelectedIteration(null);
+    usePhaseFocusStore.getState().clear();
+  }, [focusRequest, taskId, canFocusImplement]);
 
   const currentPhase = phases.find((p) => p.phaseType === selectedPhase) ?? null;
   const iterations = currentPhase?.iterations ?? [];

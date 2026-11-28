@@ -27,6 +27,8 @@ export interface ImplementationVerification {
     name: string;
     ran: boolean;
     ok: boolean;
+    indeterminate?: boolean;
+    unverifiable?: boolean;
     errorCount: number;
     advisory: boolean;
     details: string;

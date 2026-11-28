@@ -33,6 +33,16 @@ const job = (over: Partial<VerificationJobRecord>): VerificationJobRecord => ({
 const context = { currentHead: 'aaa', worktreePaths: [] as string[] };
 
 describe('buildVerificationView', () => {
+  test('一覧にも判定不能の理由を保持する', () => {
+    const view = buildVerificationView(
+      job({ checks: [check({ indeterminate: true }), check({ unverifiable: true })] as never }),
+      context,
+    );
+    expect(view?.checks[0]).toMatchObject({ indeterminate: true, unverifiable: false });
+    expect(view?.checks[1]).toMatchObject({ indeterminate: false, unverifiable: true });
+    expect(view?.checkCounts).toEqual({ passed: 0, failed: 0, unknown: 2 });
+  });
+
   test('counts passed, failed and undecidable checks separately', () => {
     const view = buildVerificationView(
       job({

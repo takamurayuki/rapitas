@@ -69,9 +69,31 @@ const show = (
   );
 
 describe('ImplementationTab', () => {
+  it.each(['indeterminate', 'unverifiable'])('%s の検査を通過と表示しない', (flag) => {
+    show({
+      verification: {
+        ...summary.verification!,
+        checks: [
+          {
+            name: 'typecheck',
+            ran: true,
+            ok: true,
+            errorCount: 0,
+            advisory: false,
+            details: '',
+            [flag]: true,
+          },
+        ],
+      },
+    });
+    expect(screen.queryByText(/typecheck: verification.result.passed/)).toBeNull();
+    expect(screen.getByText(/typecheck: verification.unverifiable/)).toBeInTheDocument();
+  });
+
   beforeEach(() => usePhaseFocusStore.setState({ request: null }));
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     document.getElementById('td-execution')?.remove();
   });
 

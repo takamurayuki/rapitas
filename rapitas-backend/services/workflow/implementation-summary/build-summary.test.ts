@@ -41,6 +41,49 @@ function deps(over: Partial<SummaryDeps> = {}): SummaryDeps {
 }
 
 describe('buildImplementationSummary', () => {
+  test('取得元の解決からPRへの切替まで同じ時間予算を使う', async () => {
+    const readPrFiles = mock(() => new Promise<never>(() => {}));
+    const started = performance.now();
+    const result = await buildImplementationSummary(
+      1,
+      deps({
+        sectionTimeoutMs: 1000,
+        findWorktree: async () => {
+          await Bun.sleep(450);
+          return { worktreePath: '/home/u/wt', branchName: 'feature/session' };
+        },
+        readWorktree: async () => {
+          await Bun.sleep(450);
+          throw new Error('git failed');
+        },
+        readPrFiles,
+      }),
+    );
+    expect(performance.now() - started).toBeLessThan(1250);
+    expect(readPrFiles).toHaveBeenCalledTimes(1);
+    expect(result.files.error).toBe('pull_request_failed');
+    expect(result.plan.status).toBe('unknown');
+    expect(result.pullRequest?.ciStatus).toBe('pass');
+  });
+
+  test('PRの解決を含めてCIの時間予算を守り他区分の成功を残す', async () => {
+    const started = performance.now();
+    const result = await buildImplementationSummary(
+      1,
+      deps({
+        sectionTimeoutMs: 1000,
+        findPullRequest: async () => {
+          await Bun.sleep(450);
+          return pr;
+        },
+        readCiStatus: () => new Promise<never>(() => {}),
+      }),
+    );
+    expect(performance.now() - started).toBeLessThan(1250);
+    expect(result.pullRequest).toMatchObject({ number: 7, ciStatus: 'unknown' });
+    expect(result.files.source).toBe('worktree');
+  });
+
   test('reads the worktree and includes plan, commits, branch, PR number and CI', async () => {
     const result = await buildImplementationSummary(1, deps());
 
