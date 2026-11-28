@@ -19,12 +19,6 @@ import { isAwaitingMergeWithPr, sliceAfterLastSuccess } from './task-iteration-b
 import { submitConcern } from '../memory/concern-backlog-service';
 import type { IterationBudgetState } from './task-iteration-budget.types';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import {
-  isHaltSideTransitionCause,
-  iterationTimeBudgetMs,
-  resolveIterationBudgetState,
-  resolveIterationWindowStart,
-} from './task-iteration-budget';
 
 const log = createLogger('task-iteration-budget');
 
@@ -52,6 +46,14 @@ export async function resolveIterationBudgetForTask(
   nowMs: number = Date.now(),
 ): Promise<IterationBudgetState> {
   try {
+    // NOTE: Dynamic on purpose — task-iteration-budget.ts re-exports this
+    // function, so a static import back to it would be an import cycle.
+    const {
+      isHaltSideTransitionCause,
+      iterationTimeBudgetMs,
+      resolveIterationBudgetState,
+      resolveIterationWindowStart,
+    } = await import('./task-iteration-budget');
     const task = await prisma.task.findUnique({
       where: { id: taskId },
       select: { workflowStatus: true, createdAt: true, githubPrId: true },
