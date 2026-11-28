@@ -25,8 +25,7 @@ import {
 } from '../../theme-auto-run-scheduler.test-support';
 import { mockStopTaskTreeAgents } from '../../theme-auto-run-scheduler.test-support.collaborator-mocks';
 // Loaded after the harness so its mock.module() registrations apply first.
-const { __resetPreemptMarksForTests, getPreemptMark, setPreemptMark } =
-  await import('../ci-repair-preempt-state');
+const { __resetPreemptMarksForTests, setPreemptMark } = await import('../ci-repair-preempt-state');
 const { isReleasedWithoutCompletion } = await import('../ci-wait-outcome');
 
 const A = 1530;
@@ -141,22 +140,15 @@ describe('CI が緑でマージされた（例の表 3 行目）', () => {
   });
 });
 
-describe('CI 修正のために上限で止めた B', () => {
-  it('forced の印がある B の cancelled 項目は block せず priority 50 で再投入する', async () => {
-    setPreemptMark(A, { repairTaskId: 99, themeId: 1, requestedAt: 0, state: 'forced' });
-    mockQueueItemFindFirst.mockResolvedValue(terminalItem('cancelled'));
+describe('CI 修正のための譲り（強制停止は無い）', () => {
+  it('parked の印があっても failed の項目は通常どおり block 側へ進み、再投入しない', async () => {
+    setPreemptMark(A, { repairTaskId: 99, themeId: 1, requestedAt: 0, state: 'parked' });
+    mockQueueItemFindFirst.mockResolvedValue(terminalItem('failed'));
     mockResolveTaskWorkflowState.mockResolvedValue(taskState('in-progress', 'in_progress'));
 
     await internal(scheduler).advanceTheme(1, A, 'priority', 0, new Date().toISOString());
 
-    expect(mockEnqueue).toHaveBeenCalledWith({ taskId: A, themeId: 1, priority: 50 });
-    expect(cycleEvents('task.blocked')).toHaveLength(0);
-    expect(mockLogCycleEvent).toHaveBeenCalledWith(
-      'task.preempted_for_ci_repair',
-      expect.objectContaining({ via: 'ceiling', requeued: true }),
-    );
-    // Only the stop we caused is forgiven; a later real failure blocks as usual.
-    expect(getPreemptMark(A)?.state).toBe('parked');
+    expect(mockEnqueue).not.toHaveBeenCalledWith({ taskId: A, themeId: 1, priority: 50 });
   });
 });
 

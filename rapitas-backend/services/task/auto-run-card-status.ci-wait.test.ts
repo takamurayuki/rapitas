@@ -103,7 +103,7 @@ describe('進み具合の帯の activeTasks（decorateActiveTasksWithCiState）'
   test('中断中の先頭に ciState を付け、CI 待ちのタスクを awaiting_ci で末尾に足す', async () => {
     const { decorateActiveTasksWithCiState } =
       await import('../workflow/auto-run/ci-wait/ci-wait-status');
-    setPreemptMark(B, { repairTaskId: A, themeId: 49, requestedAt: 0, state: 'requested' });
+    setPreemptMark(B, { repairTaskId: A, themeId: 49, requestedAt: 0, state: 'parked' });
     const prisma = {
       task: {
         findMany: async () => [

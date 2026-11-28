@@ -7,25 +7,20 @@
  * Not responsible for deciding who to preempt (see ci-repair-admission).
  */
 
-/** Lifecycle of one preemption: asked, parked at a phase boundary, or force-stopped. */
-export type PreemptState = 'requested' | 'parked' | 'forced';
+/** Lifecycle of one preemption: asked, then parked at a phase boundary. */
+export type PreemptState = 'requested' | 'parked';
 
 /** One preempted task and the repair it yields to. */
 export interface PreemptMark {
   /** Task whose red-CI repair needs the slot. / 修正を待つタスク */
   repairTaskId: number;
   themeId: number;
+  /** Queue item id of the repair, to tell a later repair of the same task apart. / 修正の項目ID */
+  repairItemId?: number;
   /** Epoch ms the preemption was requested. / 要求時刻 */
   requestedAt: number;
   state: PreemptState;
 }
-
-/**
- * How long a preempted task may keep running before its agent is stopped
- * (half of one 10–20 minute CI run). Override with RAPITAS_CI_REPAIR_PREEMPT_WAIT_MS.
- */
-export const CI_REPAIR_PREEMPT_WAIT_MS =
-  Number(process.env.RAPITAS_CI_REPAIR_PREEMPT_WAIT_MS) || 10 * 60_000;
 
 const marks = new Map<number, PreemptMark>();
 
@@ -92,7 +87,7 @@ export function __resetPreemptMarksForTests(): void {
 
 /**
  * Whether a task currently yields its slot to an active CI repair: it parked
- * at a boundary (or was stopped at the ceiling) and the repair task still has
+ * at a boundary and the repair task still has
  * an active queue item. A mere `requested` task still runs and still counts.
  *
  * @param taskId - Task to check / 対象タスク

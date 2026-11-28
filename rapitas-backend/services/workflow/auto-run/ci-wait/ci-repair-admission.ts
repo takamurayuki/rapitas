@@ -8,8 +8,7 @@
  * holds that reservation — ahead of the theme's next selection. Both caps hold:
  * the reservation is made only while the theme has room, and when either the
  * theme or the global cap is full the theme's newest running task is asked to
- * yield at its next phase boundary (stopped without revert after the wait
- * ceiling, ci-repair-victim). Marks are cleared, and the yielded task resumes,
+ * yield at its next phase boundary (ci-repair-victim); nothing is force-stopped. Marks are cleared, and the yielded task resumes,
  * once the repair item is no longer active.
  * Not responsible for parking the item (ci-repair-preempt-park) nor for the
  * repair itself (ci-self-repair).
@@ -26,14 +25,14 @@ import {
   casUpdate,
   loadThemeActiveSet,
 } from '../parallel/theme-active-set';
-import { isRepairItem } from './ci-repair-dequeue-gate';
+import { reserveThemeSlot } from '../parallel/theme-slot-reservation';
+import { isRepairItem, isRepairPastImplementer } from './ci-repair-dequeue-gate';
 import { clearPreemptMark, isYieldingForRepair, listPreemptMarks } from './ci-repair-preempt-state';
 import { requestYieldForRepair, type ActiveItem } from './ci-repair-victim';
 
 /** Injectable collaborators (tests replace the side effects). */
 export interface AdmissionDeps {
   now: () => number;
-  stopTaskAgents: (taskId: number) => Promise<unknown>;
   notifyPreempted: (themeId: number, taskId: number, repairTaskId: number) => Promise<void>;
   globalLimit: (prisma: PrismaClient) => Promise<number>;
   themeLimit: (prisma: PrismaClient) => Promise<number>;
@@ -41,10 +40,6 @@ export interface AdmissionDeps {
 
 const defaultDeps: AdmissionDeps = {
   now: () => Date.now(),
-  stopTaskAgents: async (taskId) => {
-    const { stopTaskTreeAgents } = await import('../../../agents/stop-task-agents');
-    return stopTaskTreeAgents(taskId);
-  },
   notifyPreempted: async (themeId, taskId, repairTaskId) => {
     const { notifyCiRepairPreempted } = await import('./ci-wait-notifications');
     await notifyCiRepairPreempted(themeId, taskId, repairTaskId);
@@ -56,6 +51,8 @@ const defaultDeps: AdmissionDeps = {
 // Repair items whose admission / global-slot wait was already logged (one line each).
 const admittedLogged = new Set<number>();
 const waitingLogged = new Set<number>();
+// Yielded tasks whose parked notification went out (one per task and repair item).
+const parkedNotified = new Set<string>();
 
 /** Reserve a theme slot for the repair task (head when empty, else companion). */
 async function reserve(
@@ -76,24 +73,22 @@ async function reserve(
   return addCompanion(prisma, themeId, taskId, now);
 }
 
-/**
- * Clear marks whose repair is over. A `forced` mark is kept until the stopped
- * task has an active item again, so its terminal item's resolution can still
- * read it and requeue instead of blocking.
- */
+/** Clear marks whose repair is over. */
 function releaseFinishedMarks(
   themeId: number,
   activeTasks: ReadonlySet<number>,
   runningTasks: ReadonlySet<number>,
+  items: ActiveItem[],
 ): void {
   for (const [taskId, mark] of listPreemptMarks(themeId)) {
     const repairGone = !activeTasks.has(mark.repairTaskId);
+    // The repair's implementer is over: the yielded task resumes without waiting for the re-verify.
+    const repairItems = items.filter((i) => i.taskId === mark.repairTaskId);
+    const pastImplementer = repairItems.length > 0 && repairItems.every(isRepairPastImplementer);
     const done =
       mark.state === 'requested'
         ? repairGone || !runningTasks.has(taskId)
-        : mark.state === 'parked'
-          ? repairGone
-          : repairGone && activeTasks.has(taskId);
+        : repairGone || pastImplementer;
     if (!done) continue;
     clearPreemptMark(taskId);
     if (mark.state !== 'requested') {
@@ -126,11 +121,25 @@ export async function admitCiRepairs(
   const now = d.now();
   const items = (await prisma.workflowQueueItem.findMany({
     where: { themeId, status: { in: ['queued', 'running'] } },
-    select: { id: true, taskId: true, status: true, queuedAt: true },
+    select: {
+      id: true,
+      taskId: true,
+      status: true,
+      queuedAt: true,
+      currentPhase: true,
+      result: true,
+    },
   })) as ActiveItem[];
   const activeTasks = new Set(items.map((i) => i.taskId));
   const runningTasks = new Set(items.filter((i) => i.status === 'running').map((i) => i.taskId));
-  releaseFinishedMarks(themeId, activeTasks, runningTasks);
+  releaseFinishedMarks(themeId, activeTasks, runningTasks, items);
+  // NOTE: notify when the yield is CONFIRMED (parked), not when it is merely requested.
+  for (const [taskId, mark] of listPreemptMarks(themeId)) {
+    const key = `${taskId}:${mark.repairItemId ?? mark.repairTaskId}`;
+    if (mark.state !== 'parked' || parkedNotified.has(key)) continue;
+    parkedNotified.add(key);
+    await d.notifyPreempted(themeId, taskId, mark.repairTaskId).catch(() => {});
+  }
 
   // A repair is evaluated while it is queued (reserved or not — the reservation
   // can lose the global slot to another theme), or while it runs unreserved.
@@ -169,10 +178,6 @@ export async function admitCiRepairs(
       if (await reserve(prisma, themeId, repair.taskId, now)) noteAdmitted();
       continue;
     }
-    const themeLoad = members.filter(
-      (id) => id !== repair.taskId && !isYieldingForRepair(id, activeTasks),
-    ).length;
-    const running = await prisma.workflowQueueItem.count({ where: { status: 'running' } });
     const ctx = {
       themeId,
       repair,
@@ -182,15 +187,24 @@ export async function admitCiRepairs(
       activeTasks,
       repairTaskIds,
       now,
-      stopTaskAgents: d.stopTaskAgents,
-      notifyPreempted: d.notifyPreempted,
     };
-    if (themeLoad >= themeLimit) {
+    // NOTE: task 1554 R2 — count and write against the same row state (CAS), so a
+    // reservation that raced us cannot push the theme past its cap.
+    const reserved = await reserveThemeSlot(
+      prisma,
+      themeId,
+      repair.taskId,
+      now,
+      themeLimit,
+      (id) => id === repair.taskId || !isYieldingForRepair(id, activeTasks),
+    );
+    if (reserved === 'full') {
       // Theme full: no reservation (the gate keeps it queued); the theme yields.
       await requestYieldForRepair(prisma, { ...ctx, reason: 'theme_cap' });
       continue;
     }
-    if (!(await reserve(prisma, themeId, repair.taskId, now))) continue;
+    if (reserved === 'failed') continue;
+    const running = await prisma.workflowQueueItem.count({ where: { status: 'running' } });
     if (running < globalLimit) {
       noteAdmitted();
       continue;
@@ -215,4 +229,5 @@ export async function admitCiRepairs(
 export function __resetAdmissionLogForTests(): void {
   admittedLogged.clear();
   waitingLogged.clear();
+  parkedNotified.clear();
 }

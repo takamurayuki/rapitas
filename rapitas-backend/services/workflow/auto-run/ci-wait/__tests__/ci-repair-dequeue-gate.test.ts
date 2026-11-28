@@ -56,6 +56,12 @@ function tx() {
         guard();
         return db.activeItems.filter((i) => i.taskId === where.taskId).length;
       },
+      findMany: async ({ where }: { where: { taskId: number } }) => {
+        guard();
+        return db.activeItems
+          .map((i, idx) => ({ id: idx + 1, ...i }))
+          .filter((i) => i.taskId === where.taskId);
+      },
     },
   } as never;
 }

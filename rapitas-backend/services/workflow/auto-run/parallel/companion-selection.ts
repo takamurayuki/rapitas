@@ -139,6 +139,8 @@ export async function selectCompanionTask(
   ];
 
   const openPrs = await getOpenAutoPrsForRepository(prisma, themeId).catch(() => []);
+  // NOTE: task 1554 R1 — buildScopeOverlapContext also marks CI-waiting PR files, so this
+  // companion path skips candidates overlapping a CI-waiting PR just like the head path.
   const scopeOverlap = await buildScopeOverlapContext(prisma, themeId, openPrs).catch(
     () => undefined,
   );
@@ -158,7 +160,7 @@ export async function selectCompanionTask(
 
   const taskId = result.taskId;
   const now = (deps.now ?? Date.now)();
-  if (!(await addCompanion(prisma, themeId, taskId, now))) {
+  if (!(await addCompanion(prisma, themeId, taskId, now, perTheme.effective))) {
     return { selected: null, reason: 'companion_write_failed' };
   }
   const enqueue = deps.enqueue ?? ((item) => WorkflowQueueService.getInstance().enqueue(item));

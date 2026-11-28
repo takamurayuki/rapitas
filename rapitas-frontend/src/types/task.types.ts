@@ -161,11 +161,9 @@ export type Task = {
    */
   autoRunExcluded?: boolean | null;
   /**
-   * True when this exact task is the theme's current auto-run pick right
-   * now (batched server-side — see attachAutoRunCardStatus). An agent may
-   * not actually be dispatched yet (e.g. an overlap-guard hold); pair with
-   * the live execution-state store to tell "next up, still waiting" apart
-   * from "actually running".
+   * True when this task is the theme's current auto-run pick (batched server-side — see
+   * attachAutoRunCardStatus). An agent may not be dispatched yet (e.g. an overlap-guard
+   * hold); pair with the live execution-state store to tell "next up" from "running".
    */
   autoRunCurrent?: boolean;
   /**
@@ -179,10 +177,8 @@ export type Task = {
    * every global slot — it waits its turn instead of starting.
    */
   autoRunWaitingForSlot?: boolean;
-  /** PR waits for CI; the theme slot was released (task 1554). */
-  autoRunAwaitingCi?: boolean;
-  /** Yields its slot so a red-CI repair runs first (task 1554). */
-  autoRunPreemptedForCiRepair?: boolean;
+  autoRunAwaitingCi?: boolean; // PR waits for CI; the theme slot was released (task 1554)
+  autoRunPreemptedForCiRepair?: boolean; // yields its slot to a red-CI repair (task 1554)
   // Recurring task fields
   isRecurring?: boolean;
   recurrenceRule?: string | null;

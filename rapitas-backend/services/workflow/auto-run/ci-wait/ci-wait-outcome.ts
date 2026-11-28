@@ -12,10 +12,8 @@
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 import { logCycleEvent } from '../../../observability';
-import { WorkflowQueueService } from '../../workflow-queue';
 import { readAutoRunHold } from '../auto-run-hold-check';
-import { releaseThemeSlot, retrackThemeSlot } from '../parallel/theme-active-set';
-import { getPreemptMark, updatePreemptState } from './ci-repair-preempt-state';
+import { releaseThemeSlot } from '../parallel/theme-active-set';
 import { CI_WAIT_PHASE } from './ci-wait-status';
 
 const log = createLogger('theme-auto-run-scheduler');
@@ -72,7 +70,7 @@ export async function handleDeferredOrPreemptedOutcome(
   taskId: number,
   item: TerminalItemLike | null | undefined,
   task: TaskStateLike | null | undefined,
-): Promise<'released' | 'requeued' | null> {
+): Promise<'released' | null> {
   if (isReleasedWithoutCompletion(item, task)) {
     await releaseThemeSlot(prisma, themeId, taskId, 'released');
     logCycleEvent('theme.slot_released_for_ci', {
@@ -84,34 +82,8 @@ export async function handleDeferredOrPreemptedOutcome(
     });
     return 'released';
   }
-  const mark = getPreemptMark(taskId);
-  const stoppedForRepair =
-    mark?.state === 'forced' &&
-    (item?.status === 'failed' || item?.status === 'cancelled') &&
-    !!task &&
-    (task.status === 'in-progress' || task.status === 'todo');
-  if (!stoppedForRepair) return null;
-  try {
-    await WorkflowQueueService.getInstance().enqueue({ taskId, themeId, priority: 50 });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.includes('already in the queue')) {
-      log.warn({ err, taskId }, '[ci-wait] requeue of a preempted task failed');
-      return null;
-    }
-  }
-  // A later real failure of this run must block as usual — only this one was ours.
-  updatePreemptState(taskId, 'parked');
-  await retrackThemeSlot(prisma, themeId, taskId);
-  logCycleEvent('task.preempted_for_ci_repair', {
-    theme: themeId,
-    task: taskId,
-    via: 'ceiling',
-    requeued: true,
-    repairTask: mark?.repairTaskId,
-    msg: 'stopped for a CI repair — requeued instead of blocked',
-  });
-  return 'requeued';
+  // NOTE: no forced-stop branch — a yielding task is parked at its phase boundary, never stopped (operator decision 2026-11-27).
+  return null;
 }
 
 /**

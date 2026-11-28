@@ -31,6 +31,8 @@ import {
 } from './workflow-runner-item-helpers';
 import { taskVanishedMessage } from './queue-vanished-task-policy';
 import { parkItemIfHalted } from './workflow-runner-halt-guard';
+import { retryOrYield } from './auto-run/ci-wait/ci-repair-preempt-park';
+import { handOffAfterRepairImplementer } from './auto-run/ci-wait/ci-repair-handoff';
 import { markEventLoopSection } from '../system/event-loop-lag-watchdog';
 import * as staleActive from './workflow-runner-stale-active';
 import type { RunnerStatus, ActiveExecution } from './workflow-runner.types';
@@ -379,7 +381,7 @@ export class WorkflowRunner {
           // like "role has no agent assigned" behind a silent retry loop.
           logPhaseFailure(log, item.taskId, currentStatus, result);
           // Persist the reason on the queue item so it is visible after retries.
-          const retried = await this.queue.retryIfPossible(item.id, result.error ?? undefined);
+          const retried = await retryOrYield(this.queue, item, result.error ?? undefined);
           if (!retried) {
             this.broadcastItemUpdate(item.id, item.taskId, 'execution_failed', currentStatus);
           } else {
@@ -387,6 +389,8 @@ export class WorkflowRunner {
           }
           break;
         }
+        // Task 1554: a parked task resumes before this repair's verifier runs.
+        if (await handOffAfterRepairImplementer(this.queue, item, result)) break;
 
         // Stop here if the run was aborted (e.g. auto-run stopped) — even when
         // the phase just succeeded. Advancing / writing 'running' would resurrect
@@ -459,7 +463,7 @@ export class WorkflowRunner {
       await stopFailedPhaseAgents(item.taskId, errorMsg);
 
       try {
-        const retried = await this.queue.retryIfPossible(item.id, errorMsg);
+        const retried = await retryOrYield(this.queue, item, errorMsg);
         if (!retried) {
           await this.queue.updateStatus(item.id, 'failed', { errorMessage: errorMsg });
           // Terminal failure (no retry left) — let a split parent finalize.

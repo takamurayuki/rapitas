@@ -1,10 +1,9 @@
 /**
  * Notification type icons and i18n resolution
  *
- * Maps `Notification.type` (a free-form string from the backend — see
- * `NotificationType` in notification-service.ts) to a lucide glyph/color pair
- * and resolves the displayed title/message from `metadata.i18n` when present,
- * falling back to the stored (legacy) title/message otherwise.
+ * Maps `Notification.type` (a free-form backend string — see `NotificationType` in
+ * notification-service.ts) to a lucide glyph/color pair and resolves the title/message
+ * from `metadata.i18n` when present, else the stored (legacy) title/message.
  */
 import {
   BadgeCheck,
@@ -31,7 +30,6 @@ import {
   Megaphone,
   MessageSquareWarning,
   OctagonAlert,
-  OctagonPause,
   PiggyBank,
   PlayCircle,
   PowerOff,
@@ -51,6 +49,7 @@ import {
   Waves,
   type LucideIcon,
 } from 'lucide-react';
+import { CI_RUN_COLORS, CI_RUN_ICONS } from './ci-run-notification-icons';
 
 /** Color classes applied to the icon's circular background, keyed by notification type. */
 const typeColors: Record<string, string> = {
@@ -83,8 +82,6 @@ const typeColors: Record<string, string> = {
   auto_run_zero_progress: 'bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400',
   auto_run_resource_hold:
     'bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400',
-  auto_run_ci_repair_preempted:
-    'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400',
   auto_run_all_done: 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400',
   auto_run_idle_stopped: 'bg-zinc-100 dark:bg-zinc-800/60 text-zinc-600 dark:text-zinc-300',
   blocked_escalation: 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400',
@@ -157,7 +154,6 @@ const typeIconComponents: Record<string, LucideIcon> = {
   auto_run_queue_stalled: Layers3,
   auto_run_zero_progress: CircleOff,
   auto_run_resource_hold: Thermometer,
-  auto_run_ci_repair_preempted: OctagonPause,
   auto_run_all_done: CheckCircle2,
   auto_run_idle_stopped: PowerOff,
   blocked_escalation: OctagonAlert,
@@ -217,8 +213,8 @@ export interface NotificationIconResolution {
 export function resolveNotificationIcon(
   type: string | undefined | null,
 ): NotificationIconResolution {
-  const Icon = (type && typeIconComponents[type]) || Bell;
-  const colorClass = (type && typeColors[type]) || FALLBACK_COLOR;
+  const Icon = (type && (typeIconComponents[type] ?? CI_RUN_ICONS[type])) || Bell;
+  const colorClass = (type && (typeColors[type] ?? CI_RUN_COLORS[type])) || FALLBACK_COLOR;
   return { Icon, colorClass };
 }
 

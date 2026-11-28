@@ -143,6 +143,7 @@ export function activeTaskIds(set: ThemeActiveSet): number[] {
  * @param themeId - Theme / テーマID
  * @param taskId - Task to add / 追加するタスク
  * @param now - Tenure origin (epoch ms) / 在籍開始時刻
+ * @param cap - Per-theme cap re-checked on every re-read (task 1554 R2) / テーマ内の上限（再読込のたびに確認）
  * @returns Whether the task now holds a companion slot / 追加できたか
  */
 export async function addCompanion(
@@ -150,11 +151,14 @@ export async function addCompanion(
   themeId: number,
   taskId: number,
   now: number = Date.now(),
+  cap?: number,
 ): Promise<boolean> {
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
     const set = await loadThemeActiveSet(prisma, themeId);
     if (!set.readable) return false;
     if (activeTaskIds(set).includes(taskId)) return true;
+    // NOTE: a lost CAS means another reservation landed; re-count before retrying.
+    if (cap != null && activeTaskIds(set).length >= cap) return false;
     const next = serializeCompanions([...set.companions, { taskId, since: now }]);
     try {
       const where = { themeId, status: 'running', companionTasksJson: set.raw };

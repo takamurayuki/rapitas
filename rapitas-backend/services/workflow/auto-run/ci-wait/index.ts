@@ -24,7 +24,6 @@ export {
 } from './ci-repair-dequeue-gate';
 export { requestYieldForRepair, type PreemptReason } from './ci-repair-victim';
 export {
-  CI_REPAIR_PREEMPT_WAIT_MS,
   getPreemptMark,
   isYieldingForRepair,
   type PreemptMark,

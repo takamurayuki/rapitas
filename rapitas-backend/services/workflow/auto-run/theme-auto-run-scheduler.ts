@@ -79,12 +79,10 @@ export class ThemeAutoRunScheduler {
 
   /** Start the scheduler (idempotent). */
   start(processQueue = true): void {
-    // CRITICAL: the WorkflowRunner is what actually DEQUEUES and executes queued
-    // items (via advanceWorkflow → role agent). It is only auto-started by
-    // AIOrchestra.enqueueTask — which this scheduler bypasses by enqueuing
-    // through WorkflowQueueService directly. Without this, auto-run items sit at
-    // 'queued' forever and never run (observed: tasks enqueued but no agent ran).
-    // startProcessing() is idempotent, so calling it on every start() is safe.
+    // CRITICAL: the WorkflowRunner DEQUEUES and executes queued items (advanceWorkflow →
+    // role agent). Only AIOrchestra.enqueueTask auto-starts it, and this scheduler bypasses
+    // that by enqueuing via WorkflowQueueService directly; without this, auto-run items sit
+    // at 'queued' forever (observed). startProcessing() is idempotent, so calling it on every start() is safe.
     // Stop recovery needs the polling loop, never permission to dequeue work.
     if (processQueue) WorkflowRunner.getInstance().startProcessing();
 
@@ -288,9 +286,8 @@ export class ThemeAutoRunScheduler {
     companionTasksJson?: string | null,
   ): Promise<void> {
     const t0 = Date.now();
-    // NOTE(task 1040): registers this section so a concurrent event-loop-lag
-    // WARN names advanceTheme as the likely culprit (concern #1040 — this
-    // path was previously invisible to the watchdog's activeSections diagnostic).
+    // NOTE(task 1040): registers this section so an event-loop-lag WARN names advanceTheme
+    // (concern #1040 — it was invisible to the watchdog's activeSections diagnostic).
     const releaseSection = markEventLoopSection('theme-auto-run-scheduler:advanceTheme');
     try {
       // Task 1554: a red-CI repair is admitted before this tick selects anything.

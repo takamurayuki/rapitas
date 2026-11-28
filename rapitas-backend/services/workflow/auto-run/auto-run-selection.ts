@@ -9,7 +9,7 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma-postgres';
 import { UNMET_DEPENDENCIES_EXCLUDED } from '../../task/task-dependencies';
 import { resolveAutoRunMaxConcurrency } from './auto-run-concurrency';
 import type { ParallelFilter, ParallelRejection, ParallelVerdict } from './parallel/parallel-types';
-import { blocksCiWaitOverlap } from './ci-wait/ci-wait-overlap-guard';
+import { ciWaitBlocksCandidate } from './ci-wait/ci-wait-overlap-guard';
 
 /** Minimum fields from Task used in selection logic. */
 export interface SelectableTask {
@@ -47,11 +47,7 @@ export type SelectionResult =
   | {
       found: true;
       taskId: number;
-      /**
-       * Task ids passed over because their plan files overlap an open auto-PR's
-       * changed files (task 573 B). Present only when a LATER candidate was
-       * selected instead; the all-overlap fallback picks the head without it.
-       */
+      /** Ids passed over for overlapping an open auto-PR's files (task 573 B); only when a LATER candidate won. */
       deferred?: number[];
       /** Candidates refused by the parallel-safety filter before this one (task 1552). */
       rejected?: ParallelRejection[];
@@ -66,8 +62,8 @@ export type SelectionResult =
  */
 export interface ScopeOverlapContext {
   openPrFiles: string[];
-  /** Files of PRs whose task waits for CI (task 1554): never a fallback pick. */
-  ciWaitPrFiles?: string[];
+  ciWaitPrFiles?: string[]; // PRs of tasks waiting for CI (task 1554): never a fallback pick
+  ciWaitUnknown?: boolean; // a CI-waiting PR's diff is unreadable: select nothing this tick
   getPlanFiles: (taskId: number) => Promise<string[]>;
 }
 
@@ -112,13 +108,9 @@ export function priorityRank(priority: string | null | undefined): number {
 }
 
 /**
- * Learnable-band value score for priority ties (R6): prefer tasks whose
- * complexity sits in the band the theme can currently LEARN from — neither
- * trivial nor beyond its measured ability. Proposer rewards centered on an
- * intermediate success band drive the strongest self-improvement (AZR,
- * arXiv:2505.03335). The theme's recent success rate moves the target band:
- * succeeding often → reach for harder work; failing often → consolidate on
- * easier work. Pure and unit-testable.
+ * Learnable-band value score for priority ties (R6): prefer tasks whose complexity sits in
+ * the band the theme can currently LEARN from (AZR, arXiv:2505.03335). Recent success moves
+ * the target band: succeeding often → harder work; failing often → easier. Pure.
  *
  * @param complexityScore - Task complexity 0-100 (null = not yet assessed). / 複雑度
  * @param themeSuccessRate - Recent completion rate 0-1 (null = no data). / 直近成功率
@@ -131,8 +123,7 @@ export function valueBandScore(
   if (themeSuccessRate == null) return 0; // no signal — keep legacy ordering
   const rate = Math.max(0, Math.min(1, themeSuccessRate));
   const target = 20 + 60 * rate; // 20 (struggling) … 80 (cruising)
-  // Unassessed complexity = a fixed mid-distance penalty, so tasks with REAL
-  // in-band evidence outrank unknowns, but unknowns still beat far-out-of-band.
+  // Unassessed = a fixed mid-distance penalty: real in-band evidence outranks unknowns, which still beat far-out-of-band.
   if (complexityScore == null) return -0.3;
   const c = Math.max(0, Math.min(100, complexityScore));
   return -Math.abs(c - target) / 100;
@@ -408,6 +399,7 @@ export async function selectNextTask(
   }
   // order === 'created' keeps the DB createdAt-asc order as-is.
 
+  if (scopeOverlap?.ciWaitUnknown) return { found: false, reason: 'parallel_conflict' };
   if (parallelFilter) return pickWithParallelFilter(eligible, parallelFilter, scopeOverlap);
 
   // Scope-overlap deferral (task 573 B): first candidate whose plan files avoid
@@ -416,22 +408,19 @@ export async function selectNextTask(
     const deferred: number[] = [];
     let fallbackId: number | null = null;
     for (const candidate of eligible) {
-      // In-progress tasks own a worktree with partial work (task 905, 2026-09-13):
-      // the deferral keeps NEW work off an open auto-PR's files, never strands them.
-      const planFiles =
-        candidate.status === 'in-progress'
-          ? []
-          : await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length === 0 || !hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
+      // In-progress tasks own a worktree with partial work (task 905): the deferral keeps
+      // NEW work off an open auto-PR's files, never strands them — except a CI-waiting PR's.
+      const read = await scopeOverlap.getPlanFiles(candidate.id).catch(() => null);
+      const planFiles = read ?? [];
+      const ciBlocked = ciWaitBlocksCandidate(read, scopeOverlap);
+      const clear = candidate.status === 'in-progress' || planFiles.length === 0;
+      if (!ciBlocked && (clear || !hasScopeOverlap(planFiles, scopeOverlap.openPrFiles))) {
         const hit = { found: true as const, taskId: candidate.id };
         return deferred.length > 0 ? { ...hit, deferred } : hit;
       }
-      if (fallbackId === null && !blocksCiWaitOverlap(planFiles, scopeOverlap)) {
-        fallbackId = candidate.id;
-      }
+      fallbackId ??= ciBlocked ? null : candidate.id;
       deferred.push(candidate.id);
     }
-    // Task 1554: the all-overlap fallback skips candidates overlapping a CI-waiting PR.
     if (fallbackId === null) return { found: false, reason: 'parallel_conflict' };
     return { found: true, taskId: fallbackId };
   }
@@ -463,10 +452,9 @@ async function judgeCandidate(
 }
 
 /**
- * Candidate walk used when a parallel-safety filter is given (task 1552). Lazy
- * on purpose: the filter reads plans and files, so it stops at the first
- * accepted candidate that also clears the open-PR deferral. A refused candidate
- * is never the fallback — that is the whole point of the filter.
+ * Candidate walk used when a parallel-safety filter is given (task 1552). Lazy:
+ * stops at the first accepted candidate that also clears the open-PR deferral;
+ * a candidate the filter refused is never the fallback.
  */
 async function pickWithParallelFilter(
   eligible: Array<{ id: number; status: string }>,
@@ -483,10 +471,16 @@ async function pickWithParallelFilter(
       rejected.push({ taskId: candidate.id, reason: verdict.reason, detail: verdict.detail });
       continue;
     }
-    if (scopeOverlap && scopeOverlap.openPrFiles.length > 0 && candidate.status !== 'in-progress') {
-      const planFiles = await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length > 0 && hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
-        if (!blocksCiWaitOverlap(planFiles, scopeOverlap)) fallback ??= candidate.id;
+    if (scopeOverlap && scopeOverlap.openPrFiles.length > 0) {
+      const read = await scopeOverlap.getPlanFiles(candidate.id).catch(() => null);
+      const planFiles = read ?? [];
+      const ciBlocked = ciWaitBlocksCandidate(read, scopeOverlap);
+      const overlap =
+        candidate.status !== 'in-progress' &&
+        planFiles.length > 0 &&
+        hasScopeOverlap(planFiles, scopeOverlap.openPrFiles);
+      if (ciBlocked || overlap) {
+        if (!ciBlocked) fallback ??= candidate.id;
         deferred.push(candidate.id);
         continue;
       }

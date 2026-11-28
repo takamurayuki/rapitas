@@ -252,17 +252,13 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
       select: { taskId: true },
     })
     .catch(() => null);
-  // Two situations look identical from the queue table, and only one of them
-  // this function can fix. A STOPPED runner is what the kick is for. A runner
-  // that is alive but not claiming items is a different fault: the kick returns
-  // "Already running" and nothing changes, so reporting it as "restarted" every
-  // cycle is both false and endless — 78 such pairs on 2026-08-28 alone. That
-  // fix (noOpKickReported) rightly silenced the repeat LOG spam, but it also
-  // silenced the underlying signal entirely after the first cycle: nothing
-  // durable, no notification — a genuinely stuck task (e.g. an overlap-guard
-  // hold outliving its own ceiling) then had no path to a human except manual
-  // log-grepping (tasks 905/914/937, 2026-09-16/17). Detection and the kick's
-  // own action are separate concerns; only the latter should stay suppressed.
+  // Two situations look identical from the queue table; only one is fixable here.
+  // A STOPPED runner is what the kick is for. A live runner that claims nothing
+  // makes the kick return "Already running", so reporting "restarted" every cycle
+  // is false and endless (78 pairs on 2026-08-28). noOpKickReported silenced that
+  // LOG spam but also the signal itself: a genuinely stuck task then had no path
+  // to a human (tasks 905/914/937). Detection and the kick are separate concerns;
+  // only the kick's action stays suppressed.
   const runner = WorkflowRunner.getInstance();
   const wasRunning = runner.isProcessing();
   runner.startProcessing();

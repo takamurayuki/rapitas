@@ -19,8 +19,7 @@ mock.module('../../../../observability', () => ({ logCycleEvent }));
 
 const { admitCiRepairs, __resetAdmissionLogForTests } = await import('../ci-repair-admission');
 const { parkItemIfPreemptedForCiRepair } = await import('../ci-repair-preempt-park');
-const { CI_REPAIR_PREEMPT_WAIT_MS, __resetPreemptMarksForTests, getPreemptMark } =
-  await import('../ci-repair-preempt-state');
+const { __resetPreemptMarksForTests, getPreemptMark } = await import('../ci-repair-preempt-state');
 
 const THEME = 49;
 const A = 1530; // waiting for CI, now being repaired
@@ -195,8 +194,7 @@ describe('A の CI が赤、空き枠なし（例の表 5 行目）', () => {
     await admitCiRepairs(prisma, THEME, deps(1));
     await admitCiRepairs(prisma, THEME, deps(1));
     expect(getPreemptMark(B)).toMatchObject({ repairTaskId: A, state: 'requested' });
-    expect(notifyPreempted).toHaveBeenCalledTimes(1);
-    expect(notifyPreempted).toHaveBeenCalledWith(THEME, B, A);
+    expect(notifyPreempted).toHaveBeenCalledTimes(0);
 
     // Runner: B's next phase is about to dispatch.
     const notify = mock(() => {});
@@ -207,7 +205,10 @@ describe('A の CI が赤、空き枠なし（例の表 5 行目）', () => {
       notify,
     );
     expect(parked).toBe(true);
-    expect(queue.updateStatus).toHaveBeenCalledWith(10, 'queued', { currentPhase: 'in_progress' });
+    expect(queue.updateStatus).toHaveBeenCalledWith(10, 'queued', {
+      currentPhase: 'in_progress',
+      result: expect.stringContaining('"ciRepairYield"'),
+    });
     expect(getPreemptMark(B)?.state).toBe('parked');
     expect(events('task.preempted_for_ci_repair')[0]).toMatchObject({ via: 'boundary' });
 
@@ -234,16 +235,13 @@ describe('A の CI が赤、空き枠なし（例の表 5 行目）', () => {
     expect(stopTaskAgents).not.toHaveBeenCalled();
   });
 
-  it('待つ上限を超えても B が走っていれば、revert せずに止めて forced にする', async () => {
+  it('どれだけ待っても B の agent を止めない（強制停止は作らない: 2026-11-27 決定）', async () => {
     await admitCiRepairs(fakePrisma(), THEME, deps(1));
-    now = T0 + CI_REPAIR_PREEMPT_WAIT_MS - 1;
+    now = T0 + 24 * 3_600_000;
     await admitCiRepairs(fakePrisma(), THEME, deps(1));
+    expect(getPreemptMark(B)?.state).toBe('requested');
     expect(stopTaskAgents).not.toHaveBeenCalled();
-    now = T0 + CI_REPAIR_PREEMPT_WAIT_MS;
-    await admitCiRepairs(fakePrisma(), THEME, deps(1));
-    expect(getPreemptMark(B)?.state).toBe('forced');
-    expect(stopTaskAgents).toHaveBeenCalledWith(B);
-    expect(events('task.preempted_for_ci_repair')[0]).toMatchObject({ via: 'ceiling' });
+    expect(events('task.preempted_for_ci_repair')).toHaveLength(0);
     expect(readFileSync(join(worktree, 'wip.ts'), 'utf8')).toBe('export const wip = 1;\n');
   });
 

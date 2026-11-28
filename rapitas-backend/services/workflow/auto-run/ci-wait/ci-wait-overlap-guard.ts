@@ -14,6 +14,8 @@ export interface CiWaitOverlapContext {
   openPrFiles: string[];
   /** Changed files of open PRs whose task waits for CI (subset of openPrFiles). */
   ciWaitPrFiles?: string[];
+  /** A CI-waiting PR's diff could not be read: select nothing until the next tick. */
+  ciWaitUnknown?: boolean;
   getPlanFiles: (taskId: number) => Promise<string[]>;
 }
 
@@ -37,6 +39,22 @@ export function blocksCiWaitOverlap(
     const pr = norm(prFile);
     return plan.some((p) => p === pr || pr.endsWith(`/${p}`) || p.endsWith(`/${pr}`));
   });
+}
+
+/**
+ * Whether a candidate must not be picked because of CI-waiting PRs. A plan that could not
+ * be read (`null`) counts as overlapping while CI-waiting files exist.
+ *
+ * @param planFiles - Candidate's plan files, or null when unreadable / 計画ファイル（不明は null）
+ * @param ctx - Scope-overlap context / 重なりの文脈
+ * @returns true when the candidate must not be picked / 選んではいけないなら true
+ */
+export function ciWaitBlocksCandidate(
+  planFiles: string[] | null,
+  ctx: Pick<CiWaitOverlapContext, 'ciWaitPrFiles'> | undefined,
+): boolean {
+  if (planFiles === null) return (ctx?.ciWaitPrFiles?.length ?? 0) > 0;
+  return blocksCiWaitOverlap(planFiles, ctx);
 }
 
 /** Lookups for {@link withCiWaitPrFiles} (tests replace them). */
@@ -80,11 +98,13 @@ const defaultDeps: CiWaitPrDeps = {
 export async function withCiWaitPrFiles<T extends CiWaitOverlapContext>(
   prisma: PrismaClient,
   ctx: T | undefined,
-  prs: Array<{ prNumber: number; linkedTaskId: number | null }>,
+  prs: Array<{ prNumber: number; linkedTaskId?: number | null }>,
   deps: CiWaitPrDeps = defaultDeps,
   themeId?: number,
 ): Promise<T | undefined> {
   if (!ctx) return ctx;
+  // NOTE: an unreadable diff must never read as "no files" — it blocks selection this tick.
+  const unknown = { ...ctx, ciWaitUnknown: true };
   try {
     const waiting: number[] = [];
     for (const pr of prs) {
@@ -94,10 +114,10 @@ export async function withCiWaitPrFiles<T extends CiWaitOverlapContext>(
     }
     if (waiting.length === 0) return ctx;
     const cwd = await deps.cwd(prisma, themeId);
-    if (!cwd) return ctx;
+    if (!cwd) return unknown;
     const files = (await Promise.all(waiting.map((n) => deps.changedFiles(n, cwd)))).flat();
-    return { ...ctx, ciWaitPrFiles: [...new Set(files)] };
+    return files.length > 0 ? { ...ctx, ciWaitPrFiles: [...new Set(files)] } : unknown;
   } catch {
-    return ctx;
+    return unknown;
   }
 }

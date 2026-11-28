@@ -31,6 +31,11 @@ slot back so the theme can run the next task. A red-CI repair is then given a
 theme slot ahead of the next selection; when the theme cap or the global cap
 is full, the theme's newest running task yields at its next phase boundary and
 resumes from the same phase afterwards (`services/workflow/auto-run/ci-wait/`).
+No agent is force-stopped for a repair: the repair waits for the phase boundary,
+or for the existing phase timeout and its failure handling to settle the phase
+(`retryOrYield` parks the task before the retry requeues it). The wait is logged
+as `ci_repair.waiting_for_boundary`. The per-theme cap is enforced by one
+compare-and-set against the same state that was counted (`theme-slot-reservation.ts`).
 
 Both loops are **bounded**: the retry count is derived from
 `WorkflowTransition` rows with `cause IN ('verify_repair','ci_repair')` since

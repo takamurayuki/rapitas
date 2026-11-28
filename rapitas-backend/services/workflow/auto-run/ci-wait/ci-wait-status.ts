@@ -68,7 +68,8 @@ export async function findTasksAwaitingCi(
  * @returns true while preempted / 中断中なら true
  */
 export function isPreemptedForCiRepair(taskId: number): boolean {
-  return getPreemptMark(taskId) !== undefined;
+  // NOTE: only a CONFIRMED yield (parked) reads as paused; `requested` still runs.
+  return getPreemptMark(taskId)?.state === 'parked';
 }
 
 /**

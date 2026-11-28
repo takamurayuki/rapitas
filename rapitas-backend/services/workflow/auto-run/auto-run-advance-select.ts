@@ -31,7 +31,6 @@ import {
   checkMergeBarrierGate,
 } from './auto-run-advance-gates';
 import { buildScopeOverlapContext } from './auto-run-advance-scope';
-import { withCiWaitPrFiles } from './ci-wait/ci-wait-overlap-guard';
 import { setCurrentTask } from './theme-auto-run-service';
 import {
   getIdleStopMinutes,
@@ -167,14 +166,8 @@ export async function selectAndEnqueueNextTask(
     typeof openPrCache.getOpenAutoPrsForRepository === 'function'
       ? await openPrCache.getOpenAutoPrsForRepository(prisma, themeId).catch(() => openAutoPrs)
       : openAutoPrs;
-  // Task 1554: also mark which open PRs belong to a task waiting for CI, so even
-  // the all-overlap fallback never picks a candidate that collides with one.
-  const scopeOverlap = await withCiWaitPrFiles(
-    prisma,
-    await buildScopeOverlapContext(prisma, themeId, repositoryPrs).catch(() => undefined),
-    repositoryPrs,
-    undefined,
-    themeId,
+  const scopeOverlap = await buildScopeOverlapContext(prisma, themeId, repositoryPrs).catch(
+    () => undefined,
   );
   // Task 1552: tasks running in OTHER themes of the same repository (theme 49)
   // must not collide with the head either; undefined when there are none.

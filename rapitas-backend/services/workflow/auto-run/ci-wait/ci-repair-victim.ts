@@ -11,13 +11,7 @@ import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { logCycleEvent } from '../../../observability';
 import { model } from '../parallel/theme-active-set';
 import { isRepairItem } from './ci-repair-dequeue-gate';
-import {
-  CI_REPAIR_PREEMPT_WAIT_MS,
-  getPreemptMark,
-  isYieldingForRepair,
-  setPreemptMark,
-  updatePreemptState,
-} from './ci-repair-preempt-state';
+import { getPreemptMark, isYieldingForRepair, setPreemptMark } from './ci-repair-preempt-state';
 
 /** Why the repair cannot start yet. */
 export type PreemptReason = 'theme_cap' | 'global_slot';
@@ -28,6 +22,8 @@ export interface ActiveItem {
   taskId: number;
   status: string;
   queuedAt: Date;
+  currentPhase?: string | null;
+  result?: string | null;
 }
 
 /** Everything one preemption decision needs. */
@@ -41,8 +37,6 @@ export interface PreemptContext {
   activeTasks: ReadonlySet<number>;
   repairTaskIds: ReadonlySet<number>;
   now: number;
-  stopTaskAgents: (taskId: number) => Promise<unknown>;
-  notifyPreempted: (themeId: number, taskId: number, repairTaskId: number) => Promise<void>;
 }
 
 /** Tenure origin of a running-set member (head: lastRunAt, companion: since). */
@@ -61,8 +55,7 @@ async function memberSince(
 }
 
 /**
- * Ask the theme's newest running task to yield to the repair, or stop it once
- * the ceiling passes.
+ * Ask the theme's newest running task to yield to the repair at its next boundary.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param ctx - Decision inputs / 判断材料
@@ -88,6 +81,7 @@ export async function requestYieldForRepair(
   if (!mark) {
     setPreemptMark(victim.taskId, {
       repairTaskId: repair.taskId,
+      repairItemId: repair.id,
       themeId,
       requestedAt: ctx.now,
       state: 'requested',
@@ -99,22 +93,12 @@ export async function requestYieldForRepair(
       reason: ctx.reason,
       msg: 'asked the newest running task to yield at its next phase boundary',
     });
-    await ctx.notifyPreempted(themeId, victim.taskId, repair.taskId).catch(() => {});
-  } else if (
-    mark.state === 'requested' &&
-    ctx.now - mark.requestedAt >= CI_REPAIR_PREEMPT_WAIT_MS
-  ) {
-    // Mark first: the stopped item's resolution must see `forced` to requeue it.
-    updatePreemptState(victim.taskId, 'forced');
-    logCycleEvent('task.preempted_for_ci_repair', {
+    logCycleEvent('ci_repair.waiting_for_boundary', {
       theme: themeId,
-      task: victim.taskId,
-      via: 'ceiling',
-      repairTask: repair.taskId,
-      reason: ctx.reason,
-      msg: 'wait ceiling passed — agent stopped without revert so the repair runs first',
+      task: repair.taskId,
+      waitingOn: victim.taskId,
+      msg: 'red-CI repair waits for the running task to reach its phase boundary',
     });
-    await ctx.stopTaskAgents(victim.taskId).catch(() => {});
   }
   return true;
 }

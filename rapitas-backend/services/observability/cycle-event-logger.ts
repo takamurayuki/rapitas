@@ -91,6 +91,7 @@ export type CycleEventName =
   | 'theme.slot_released_for_ci'
   | 'theme.ci_repair_admitted'
   | 'theme.ci_repair_preempt_requested'
+  | 'ci_repair.waiting_for_boundary'
   | 'theme.ci_repair_waiting_global_slot'
   | 'task.preempted_for_ci_repair'
   | 'task.resumed_after_ci_repair'

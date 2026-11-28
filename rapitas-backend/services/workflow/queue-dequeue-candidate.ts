@@ -19,6 +19,7 @@ import { taskVanishedMessage } from './queue-vanished-task-policy';
 import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
+import { hasUnfinishedCiWaitDependency } from './auto-run/ci-wait/ci-wait-dependency';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -71,7 +72,10 @@ export async function tryDequeueCandidate(
         status: { notIn: ['completed', 'cancelled'] },
       },
     });
-    if (incompleteDeps > 0) {
+    if (
+      incompleteDeps > 0 ||
+      (await hasUnfinishedCiWaitDependency(deps, candidate.orchestraSessionId))
+    ) {
       noteDequeueSkipIfOverlapHeld(candidate.taskId, 'dependency_incomplete');
       return null;
     }

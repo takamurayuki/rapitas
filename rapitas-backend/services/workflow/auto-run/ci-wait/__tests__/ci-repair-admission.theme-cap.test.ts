@@ -9,7 +9,7 @@
  * Also reproduces the two races the verifier found (admission-race and
  * resume-mark-before-outcome).
  */
-import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,11 +28,9 @@ mock.module('../../../../observability', () => ({ logCycleEvent }));
 
 const { admitCiRepairs, __resetAdmissionLogForTests } = await import('../ci-repair-admission');
 const { parkItemIfPreemptedForCiRepair } = await import('../ci-repair-preempt-park');
-const { __resetPreemptMarksForTests, getPreemptMark, setPreemptMark } =
-  await import('../ci-repair-preempt-state');
+const { __resetPreemptMarksForTests, getPreemptMark } = await import('../ci-repair-preempt-state');
 const { shouldHoldCiRepairDequeue } = await import('../ci-repair-dequeue-gate');
-const { handleDeferredOrPreemptedOutcome } = await import('../ci-wait-outcome');
-const { WorkflowQueueService } = await import('../../../workflow-queue');
+const { retryOrYield } = await import('../ci-repair-preempt-park');
 
 let db: FakeDb;
 const stopTaskAgents = mock(async (_taskId: number) => ({}));
@@ -82,7 +80,7 @@ describe('テーマ内の上限を守る', () => {
       reason: 'theme_cap',
     });
     expect(events('theme.ci_repair_admitted')).toHaveLength(0);
-    expect(notifyPreempted).toHaveBeenCalledTimes(1);
+    expect(notifyPreempted).toHaveBeenCalledTimes(0);
   });
 
   it('B が境界で park したら、次の tick で A を予約する（譲っている B は数えない）', async () => {
@@ -103,40 +101,6 @@ describe('テーマ内の上限を守る', () => {
     expect(events('theme.ci_repair_preempt_requested')[0]).toMatchObject({
       reason: 'global_slot',
     });
-  });
-
-  it('resume-mark-before-outcome: forced の B は解決されるまで印を残し、block せず再投入される', async () => {
-    const C = 1599;
-    db.row.currentTaskId = C;
-    db.row.companionTasksJson = JSON.stringify([{ taskId: B, since: T0 - 30_000 }]);
-    setPreemptMark(B, { repairTaskId: A, themeId: THEME, requestedAt: T0, state: 'forced' });
-    // B's item ended as failed after the ceiling stop, and A's repair item has finished too.
-    db.items = [
-      { id: 10, taskId: B, status: 'failed', queuedAt: new Date(T0 - 120_000), themeId: THEME },
-    ];
-    await admitCiRepairs(fakePrisma(db), THEME, deps(1, 1));
-    expect(getPreemptMark(B)?.state).toBe('forced');
-
-    const enqueue = mock(async () => ({}));
-    const spy = spyOn(WorkflowQueueService, 'getInstance').mockReturnValue({ enqueue } as never);
-    try {
-      const out = await handleDeferredOrPreemptedOutcome(
-        fakePrisma(db),
-        THEME,
-        B,
-        { status: 'failed' },
-        { status: 'in-progress', workflowStatus: 'in_progress' },
-      );
-      expect(out).toBe('requeued');
-      expect(enqueue).toHaveBeenCalledWith({ taskId: B, themeId: THEME, priority: 50 });
-    } finally {
-      spy.mockRestore();
-    }
-    // B has an active item again: the next tick clears the mark and logs the resume.
-    db.items.push({ id: 12, taskId: B, status: 'queued', queuedAt: new Date(T0), themeId: THEME });
-    await admitCiRepairs(fakePrisma(db), THEME, deps(1, 1));
-    expect(getPreemptMark(B)).toBeUndefined();
-    expect(events('task.resumed_after_ci_repair')).toHaveLength(1);
   });
 
   it('取り出しを通した中断と再開: 門は譲った B を止めて A を通し、修正後に B を同じフェーズで通す', async () => {
@@ -209,7 +173,66 @@ describe('テーマ内の上限を守る', () => {
     await admitCiRepairs(fakePrisma(db), THEME, deps(2, 1));
     await admitCiRepairs(fakePrisma(db), THEME, deps(2, 1));
     expect(events('theme.ci_repair_preempt_requested')).toHaveLength(1);
-    expect(notifyPreempted).toHaveBeenCalledTimes(1);
+    expect(notifyPreempted).toHaveBeenCalledTimes(0);
     expect(stopTaskAgents).not.toHaveBeenCalled();
+  });
+});
+
+describe('R2: 上限は読んだ状態への条件付き書き込みで守る', () => {
+  it('上限確認の後に別経路が枠を取っても、テーマ内は上限 2 を超えない', async () => {
+    const p = fakePrisma(db);
+    const count = p.workflowQueueItem.count;
+    let injected = false;
+    // The global-running read sits between the old cap check and the old write:
+    // a companion lands exactly there.
+    p.workflowQueueItem.count = async (args?: { where?: { taskId?: number } }) => {
+      if (!injected && !args?.where?.taskId) {
+        injected = true;
+        db.row.companionTasksJson = JSON.stringify([{ taskId: 1599, since: T0 }]);
+        db.items.push({
+          id: 99,
+          taskId: 1599,
+          status: 'running',
+          queuedAt: new Date(T0),
+          themeId: THEME,
+        });
+      }
+      return count(args);
+    };
+    await admitCiRepairs(p, THEME, deps(3, 2));
+    expect(1 + companions().length).toBeLessThanOrEqual(2);
+    expect(companions().some((c: { taskId: number }) => c.taskId === A)).toBe(false);
+  });
+});
+
+describe('既存の失敗処理を境界とする（タイムアウト後の再試行）', () => {
+  it('requested の B は再試行で queued に戻る前に parked になり、A の門だけが開く', async () => {
+    await admitCiRepairs(fakePrisma(db), THEME, deps(1, 1));
+    expect(getPreemptMark(B)?.state).toBe('requested');
+    const retryIfPossible = mock(async (_id: number, _reason?: string) => {
+      expect(getPreemptMark(B)?.state).toBe('parked'); // already parked when B becomes queued
+      return true;
+    });
+    const retried = await retryOrYield({ retryIfPossible }, { id: 10, taskId: B }, 'timeout');
+    expect(retried).toBe(true);
+    expect(getPreemptMark(B)?.state).toBe('parked');
+    expect(events('task.preempted_for_ci_repair')[0]).toMatchObject({
+      via: 'phase_failure_boundary',
+    });
+    expect(stopTaskAgents).not.toHaveBeenCalled();
+  });
+
+  it('再試行できず終端になったら印は requested に戻る（枠は既存の終端処理が返す）', async () => {
+    await admitCiRepairs(fakePrisma(db), THEME, deps(1, 1));
+    const retryIfPossible = mock(async () => false);
+    expect(await retryOrYield({ retryIfPossible }, { id: 10, taskId: B }, 'x')).toBe(false);
+    expect(getPreemptMark(B)?.state).toBe('requested');
+  });
+
+  it('印が無い通常の失敗はそのまま retryIfPossible に委ねる', async () => {
+    const retryIfPossible = mock(async () => true);
+    await retryOrYield({ retryIfPossible }, { id: 10, taskId: 4242 }, 'boom');
+    expect(retryIfPossible).toHaveBeenCalledWith(10, 'boom');
+    expect(getPreemptMark(4242)).toBeUndefined();
   });
 });
