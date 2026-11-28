@@ -14,6 +14,16 @@ mock.module('../../config/logger', () => ({ createLogger: () => noopLogger, logg
 type Row = { metadata: string };
 let ledger: Row[] = [];
 let ledgerDown = false;
+/** How many upcoming ledger writes fail (the notice row is written with create). */
+let createFailures = 0;
+const createRow = mock(async (args: { data: Record<string, unknown> }) => {
+  if (createFailures > 0) {
+    createFailures -= 1;
+    throw new Error('write failed');
+  }
+  ledger.push({ metadata: String(args.data.metadata) });
+  return args.data;
+});
 mock.module('../../config/database', () => ({
   prisma: {
     workflowTransition: {
@@ -21,14 +31,25 @@ mock.module('../../config/database', () => ({
         if (ledgerDown) throw new Error('db down');
         return ledger;
       },
+      create: createRow,
     },
   },
 }));
+// NOTE: recordTransition swallows a twice-failed write, so the notice must not
+// use it; this mock records the ledger too, so a regression back to it would
+// hide write failures and the failure tests below go red.
 const recordTransition = mock(async (p: Record<string, unknown>) => {
   ledger.push({ metadata: JSON.stringify(p.metadata) });
 });
 mock.module('./transition-recorder', () => ({ recordTransition }));
-const createNotification = mock(async (_p: Record<string, unknown>) => ({ id: 1 }));
+/** Resolves the next createNotification call only when released (for ordering tests). */
+let holdNotification: Promise<void> | null = null;
+let notificationFails = false;
+const createNotification = mock(async (_p: Record<string, unknown>) => {
+  if (holdNotification) await holdNotification;
+  if (notificationFails) throw new Error('notify down');
+  return { id: 1 };
+});
 mock.module('../communication/notification-service', () => ({ createNotification }));
 let hardMultiple = 2;
 mock.module('./task-budget', () => ({
@@ -50,7 +71,11 @@ beforeEach(() => {
   ledger = [];
   ledgerDown = false;
   hardMultiple = 2;
+  createFailures = 0;
+  holdNotification = null;
+  notificationFails = false;
   recordTransition.mockClear();
+  createRow.mockClear();
   createNotification.mockClear();
 });
 
@@ -69,11 +94,18 @@ describe('reportBudgetStageNotices', () => {
     expect(await reportBudgetStageNotices({ ...base, spentUsd: 65 })).toEqual([]);
     await settle();
     expect(createNotification).toHaveBeenCalledTimes(1);
-    expect(recordTransition.mock.calls[0]?.[0]).toMatchObject({
+    const row = (createRow.mock.calls[0]?.[0] as { data: Record<string, unknown> }).data;
+    expect(row).toMatchObject({
+      taskId: 1568,
       cause: TASK_BUDGET_NOTICE_CAUSE,
       fromStatus: 'in_progress',
       toStatus: 'in_progress',
-      metadata: { stage: 'warn', budgetUsd: 40, spentUsd: 60 },
+      actor: 'system',
+    });
+    expect(JSON.parse(String(row.metadata))).toEqual({
+      stage: 'warn',
+      budgetUsd: 40,
+      spentUsd: 60,
     });
   });
 
@@ -145,5 +177,87 @@ describe('reportBudgetHoldNotice', () => {
     expect(String(n.message)).toContain('gpt-6-astra');
     // A later launch at the same budget must not send a separate hard notice.
     expect(await reportBudgetStageNotices({ ...base, spentUsd: 82.39, launch })).toEqual(['warn']);
+  });
+});
+
+describe('notice completion and ledger failures', () => {
+  test('the notice is stored before reportBudgetStageNotices returns', async () => {
+    let release = () => {};
+    holdNotification = new Promise<void>((r) => {
+      release = r;
+    });
+    let returned = false;
+    const pending = reportBudgetStageNotices({ ...base, spentUsd: 60 }).then((r) => {
+      returned = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // The caller (the dispatch guard) must not move on to launch while the
+    // notification is still being written.
+    expect(returned).toBe(false);
+    release();
+    expect(await pending).toEqual(['warn']);
+    const settledCalls = createNotification.mock.results.filter((r) => r.type === 'return');
+    expect(settledCalls).toHaveLength(1);
+    expect(await settledCalls[0]?.value).toEqual({ id: 1 });
+  });
+
+  test('a failed notification does not throw', async () => {
+    notificationFails = true;
+    expect(await reportBudgetStageNotices({ ...base, spentUsd: 60 })).toEqual(['warn']);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+  });
+
+  test('a ledger write that fails twice sends no notice and reports nothing', async () => {
+    createFailures = 2;
+    expect(await reportBudgetStageNotices({ ...base, spentUsd: 60 })).toEqual([]);
+    expect(createNotification).not.toHaveBeenCalled();
+    expect(ledger).toHaveLength(0);
+  });
+
+  test('a ledger write that fails once is retried and the notice goes out once', async () => {
+    createFailures = 1;
+    expect(await reportBudgetStageNotices({ ...base, spentUsd: 60 })).toEqual(['warn']);
+    expect(createRow).toHaveBeenCalledTimes(2);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+    // The stored row dedupes the next evaluation.
+    expect(await reportBudgetStageNotices({ ...base, spentUsd: 60 })).toEqual([]);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+  });
+
+  test('the hold notice is stored before reportBudgetHoldNotice returns', async () => {
+    let release = () => {};
+    holdNotification = new Promise<void>((r) => {
+      release = r;
+    });
+    let returned = false;
+    const pending = reportBudgetHoldNotice({
+      ...base,
+      spentUsd: 82.39,
+      role: 'verifier',
+      modelId: 'gpt-6.1-sol',
+      executorModelId: 'gpt-6-astra',
+      detail: 'below',
+    }).then(() => {
+      returned = true;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(returned).toBe(false);
+    release();
+    await pending;
+    expect(createNotification).toHaveBeenCalledTimes(1);
+  });
+
+  test('the hold notice still goes out when its hard row cannot be written', async () => {
+    createFailures = 2;
+    await reportBudgetHoldNotice({
+      ...base,
+      spentUsd: 82.39,
+      role: 'verifier',
+      modelId: 'gpt-6.1-sol',
+      executorModelId: 'gpt-6-astra',
+      detail: 'below',
+    });
+    expect(createNotification).toHaveBeenCalledTimes(1);
   });
 });

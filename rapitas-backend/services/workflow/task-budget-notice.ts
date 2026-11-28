@@ -15,7 +15,6 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { recordTransition } from './transition-recorder';
 import { taskBudgetHardMultiple } from './task-budget';
 
 const log = createLogger('workflow:task-budget-notice');
@@ -87,36 +86,68 @@ export function budgetOverrideProcedure(taskId: number, suggestedUsd: number): s
   );
 }
 
-/** Record the stage row; the notice is sent only when the row is written. */
+/**
+ * Record the stage row; the notice is sent only when the row is written.
+ *
+ * NOTE: Not recordTransition — it swallows a write that failed twice, so a
+ * missing row read as "recorded" and the same stage was notified again on the
+ * next dispatch. This writes directly, retries once, and throws on failure.
+ *
+ * @throws {Error} When both write attempts fail / 2回とも書き込みに失敗した場合
+ */
 async function recordStage(
   input: BudgetStageInput,
   stage: BudgetNoticeStage,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
   const status = input.workflowStatus ?? 'draft';
-  await recordTransition({
+  const data = {
     taskId: input.taskId,
     fromStatus: status,
     toStatus: status,
     actor: 'system',
     cause: TASK_BUDGET_NOTICE_CAUSE,
-    metadata: { stage, budgetUsd: input.budgetUsd, spentUsd: input.spentUsd, ...extra },
-  });
+    metadata: JSON.stringify({
+      stage,
+      budgetUsd: input.budgetUsd,
+      spentUsd: input.spentUsd,
+      ...extra,
+    }),
+  };
+  try {
+    await prisma.workflowTransition.create({ data });
+  } catch (err) {
+    log.warn(
+      { err, taskId: input.taskId, stage },
+      '[budget-notice] stage row write failed — retrying once',
+    );
+    await prisma.workflowTransition.create({ data });
+  }
 }
 
-/** Fire-and-forget notification: a notice must never fail a dispatch. */
-function notify(taskId: number, title: string, message: string, extra: Record<string, unknown>) {
-  import('../communication/notification-service')
-    .then(({ createNotification }) =>
-      createNotification({
-        type: 'system',
-        title,
-        message,
-        link: `/?panel=${taskId}`,
-        metadata: { taskId, ...extra, reason: TASK_BUDGET_NOTICE_CAUSE },
-      }),
-    )
-    .catch((err: unknown) => log.warn({ err, taskId }, '[budget-notice] notification failed'));
+/**
+ * Send one notification and wait until it is stored. Never throws: a failed
+ * notice must not fail the dispatch it precedes, but the caller must be able
+ * to wait for it before launching the model.
+ */
+async function notify(
+  taskId: number,
+  title: string,
+  message: string,
+  extra: Record<string, unknown>,
+): Promise<void> {
+  try {
+    const { createNotification } = await import('../communication/notification-service');
+    await createNotification({
+      type: 'system',
+      title,
+      message,
+      link: `/?panel=${taskId}`,
+      metadata: { taskId, ...extra, reason: TASK_BUDGET_NOTICE_CAUSE },
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, '[budget-notice] notification failed');
+  }
 }
 
 /**
@@ -155,14 +186,14 @@ export async function reportBudgetStageNotices(
     reported.push(stage);
     const procedure = budgetOverrideProcedure(input.taskId, input.budgetUsd * 2);
     if (stage === 'warn') {
-      notify(
+      await notify(
         input.taskId,
         `タスク #${input.taskId} の費用が予算の${BUDGET_WARN_RATIO}倍に達しました`,
         `費用 $${spent} / 実効予算 $${input.budgetUsd}。予算の${multiple}倍で以降のフェーズは economy のモデルに格下げされ、検証役が実装役の格を下回ると検証の前に止まります。${procedure}`,
         { stage, spentUsd: input.spentUsd, budgetUsd: input.budgetUsd },
       );
     } else {
-      notify(
+      await notify(
         input.taskId,
         `タスク #${input.taskId} は予算の${multiple}倍を超え、格下げしたモデルで起動します`,
         `費用 $${spent} / 実効予算 $${input.budgetUsd}。${input.launch?.role} を ${input.launch?.modelId ?? '既定のモデル'} で起動します。${procedure}`,
@@ -199,7 +230,7 @@ export async function reportBudgetHoldNotice(input: BudgetHoldNoticeInput): Prom
       log.warn({ err, taskId: input.taskId }, '[budget-notice] hard row write failed'),
     );
   }
-  notify(
+  await notify(
     input.taskId,
     `タスク #${input.taskId} の検証を起動前に止めました（予算による格下げ）`,
     `費用 $${input.spentUsd.toFixed(2)} / 実効予算 $${input.budgetUsd}。` +
