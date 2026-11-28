@@ -9,6 +9,8 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 let workflowStatus = 'plan_created';
 let autoApprove = true;
+let taskRowExists = true;
+const updatedAt = new Date(0);
 const updateMany = mock(
   async (args: { where: { workflowStatus?: string }; data: { workflowStatus: string } }) => {
     if (args.where.workflowStatus !== workflowStatus) return { count: 0 };
@@ -19,7 +21,8 @@ const updateMany = mock(
 const prisma = {
   task: {
     updateMany,
-    findUnique: async () => ({ title: 't', description: 'd', acceptanceCriteria: null }),
+    findUnique: async () =>
+      taskRowExists ? { title: 't', description: 'd', acceptanceCriteria: null, updatedAt } : null,
   },
   workflowTransition: { count: async () => 0, findFirst: async () => null },
   workflowFile: { findFirst: async () => null },
@@ -70,6 +73,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 beforeEach(() => {
   workflowStatus = 'plan_created';
   autoApprove = true;
+  taskRowExists = true;
   lensCalls = 0;
   updateMany.mockClear();
   updateStatus.mockClear();
@@ -116,10 +120,16 @@ describe('settlePlanCreated', () => {
   test('approves with a compare-and-swap on plan_created', async () => {
     expect(await step(3)).toBe('continue');
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 3, workflowStatus: 'plan_created' },
+      where: { id: 3, workflowStatus: 'plan_created', updatedAt },
       data: { workflowStatus: 'plan_approved', status: 'in-progress' },
     });
     expect(broadcast).toHaveBeenCalledWith(1, 3, 'phase_completed', 'plan_created');
+  });
+
+  test('waits when the task row is gone, never approving without its version', async () => {
+    taskRowExists = false;
+    expect(await step(7)).toBe('break');
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   test('does not overwrite a status that moved after it was read', async () => {

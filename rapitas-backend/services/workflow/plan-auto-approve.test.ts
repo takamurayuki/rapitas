@@ -50,6 +50,7 @@ mock.module('../../config/database', () => ({
       },
     },
     userSettings: { findFirst: () => Promise.resolve(userSettings) },
+    workflowFile: { findFirst: async () => null },
     task: {
       findUnique: () => Promise.resolve(taskRow),
       updateMany: (args: Record<string, unknown>) => {

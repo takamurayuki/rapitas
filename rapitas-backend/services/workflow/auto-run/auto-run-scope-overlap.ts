@@ -4,6 +4,7 @@
  * Pure file-overlap checks between a candidate's plan files and the changed files of open auto-PRs
  * (task 573 B). Split out of auto-run-selection.ts (file-size limit) and re-exported there.
  */
+import { globHits } from './parallel/conflict-prone-files';
 
 /**
  * Path-boundary-safe file match: equal, or one is the other's `/`-suffix.
@@ -11,8 +12,33 @@
  * (`rapitas-backend/services/a.ts` vs `services/a.ts`) without the false
  * positive of a bare endsWith (`foo/ab.ts` must NOT match `b.ts`).
  */
+// NOTE: A plan line that names only one of these names (no directory) says nothing
+// about WHICH file it means — there are hundreds of `index.ts`. Suffix matching it
+// against every `.../index.ts` refused every candidate next to a task whose plan
+// mentioned a bare `index.ts` (2026-11-29: six urgent tasks kept out of a slot).
+const GENERIC_BASENAMES = new Set([
+  'index.ts',
+  'index.tsx',
+  'index.js',
+  'index.cjs',
+  'index.mjs',
+  'types.ts',
+  'utils.ts',
+  'constants.ts',
+  'page.tsx',
+  'layout.tsx',
+  'route.ts',
+  'readme.md',
+]);
+
 function fileMatches(a: string, b: string): boolean {
   if (a === b) return true;
+  // NOTE: Plan files now come from the declaration fence when present, which may hold globs
+  // (`services/workflow/**`). Without this a declared directory would overlap nothing.
+  if (a.includes('*')) return globHits(a, b);
+  if (b.includes('*')) return globHits(b, a);
+  const bareGeneric = (p: string) => !p.includes('/') && GENERIC_BASENAMES.has(p.toLowerCase());
+  if (bareGeneric(a) || bareGeneric(b)) return false;
   return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }
 

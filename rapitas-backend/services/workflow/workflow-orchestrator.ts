@@ -27,6 +27,7 @@ import { runPreflightProbe } from './workflow-orchestrator-preflight-probe';
 import { guardPlanValidity } from './workflow-orchestrator-plan-guard';
 import { guardProtectedPathMode } from './workflow-orchestrator-protected-path-guard';
 import { guardParallelRecheck } from './auto-run/parallel/recheck/recheck-gate';
+import { guardBudgetBeforeDispatch } from './budget-dispatch-guard';
 import {
   buildExecutionContext,
   resolveEffectiveModel,
@@ -255,6 +256,20 @@ export class WorkflowOrchestrator {
       roleConfig,
       agentConfig,
     );
+    // Task 1588: stop a review role the budget cap pushed below the implementer.
+    const budget = await observeWorkflowStage(taskId, 'budget-guard', () =>
+      guardBudgetBeforeDispatch({
+        taskId,
+        role: transition.role,
+        modelId: effectiveModelId,
+        modelSource: 'routed',
+        source: 'orchestrator',
+      }),
+    );
+    if (!budget.proceed) {
+      const held = budget.detail; // the halt column makes the runner park the queue item
+      return { success: true, skipped: true, role: transition.role, status: currentStatus, held };
+    }
     assertOwnership();
     await observeWorkflowStage(taskId, 'status-reconcile', () =>
       reconcileTaskStatusBeforeRun(taskId, currentStatus),
