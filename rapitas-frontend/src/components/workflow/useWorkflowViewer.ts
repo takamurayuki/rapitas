@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import type { WorkflowFileType, WorkflowStatus, WorkflowRoleConfig } from '@/types';
+import type { WorkflowFileType, WorkflowStatus } from '@/types';
 import { useWorkflowFiles } from '@/hooks/workflow/useWorkflowFiles';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
@@ -12,6 +12,8 @@ import { sharedEventSource } from '@/lib/sse/shared-event-source';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import type { WorkflowMode } from './CompactWorkflowSelector';
+import { useEffectiveWorkflowStatus } from './viewer/useEffectiveWorkflowStatus';
+import { useWorkflowViewerSettings } from './viewer/useWorkflowViewerSettings';
 
 const ACTIVE_STATUSES = new Set<WorkflowStatus>([
   'draft',
@@ -20,16 +22,6 @@ const ACTIVE_STATUSES = new Set<WorkflowStatus>([
   'plan_approved',
   'in_progress',
 ]);
-
-const STATUS_ORDER: Record<string, number> = {
-  draft: 0,
-  research_done: 1,
-  plan_created: 2,
-  plan_approved: 3,
-  in_progress: 4,
-  verify_done: 5,
-  completed: 6,
-};
 
 // Auto-selection mapping for tabs corresponding to status
 const STATUS_TO_TAB: Partial<Record<WorkflowStatus, WorkflowFileType>> = {
@@ -85,72 +77,16 @@ export function useWorkflowViewer({
   } = useWorkflowFiles(taskId);
   const [isAdvancing, setIsAdvancing] = useState(false);
   const [advanceError, setAdvanceError] = useState<string | null>(null);
-  const [roles, setRoles] = useState<WorkflowRoleConfig[]>([]);
-  const [autoComplexityAnalysis, setAutoComplexityAnalysis] = useState(false);
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevStatusRef = useRef<WorkflowStatus | null>(null);
   const prevWorkflowStatusPropRef = useRef<WorkflowStatus | null | undefined>(workflowStatus);
   const prevFetchedStatusRef = useRef<WorkflowStatus | null>(null);
 
-  // A confirmed answer can move backwards. Once fetching catches up, ignore
-  // the pre-answer parent prop until it also changes; otherwise unpinning
-  // immediately resurrects the stale higher-ranked state (task 902).
-  const [questionResolution, setQuestionResolution] = useState<{
-    taskId: number;
-    status: WorkflowStatus;
-    fetchedBefore: WorkflowStatus | null;
-    propBefore: WorkflowStatus | null | undefined;
-    pendingFetch: boolean;
-  } | null>(null);
-
-  const applyResolvedQuestionStatus = useCallback(
-    (toStatus: WorkflowStatus) => {
-      setQuestionResolution({
-        taskId,
-        status: toStatus,
-        fetchedBefore: fetchedStatus ?? null,
-        propBefore: workflowStatus,
-        pendingFetch: true,
-      });
-    },
-    [taskId, fetchedStatus, workflowStatus],
-  );
-
-  useEffect(() => {
-    if (!questionResolution) return;
-    if (questionResolution.taskId !== taskId) {
-      setQuestionResolution(null);
-    } else if (
-      questionResolution.pendingFetch &&
-      fetchedStatus &&
-      (fetchedStatus === questionResolution.status ||
-        fetchedStatus !== questionResolution.fetchedBefore)
-    ) {
-      setQuestionResolution({ ...questionResolution, pendingFetch: false });
-    } else if (
-      !questionResolution.pendingFetch &&
-      workflowStatus !== questionResolution.propBefore
-    ) {
-      setQuestionResolution(null);
-    }
-  }, [taskId, fetchedStatus, workflowStatus, questionResolution]);
-
-  // Effective status: reflects prop updates immediately without waiting for fetch to catch up
-  // Uses prop when it's ahead based on StatusOrder comparison
-  const effectiveStatus = (() => {
-    if (questionResolution?.taskId === taskId) {
-      if (questionResolution.pendingFetch) return questionResolution.status;
-      if (workflowStatus === questionResolution.propBefore) {
-        return fetchedStatus ?? questionResolution.status;
-      }
-    }
-    if (!fetchedStatus && !workflowStatus) return null;
-    if (!fetchedStatus) return workflowStatus || null;
-    if (!workflowStatus) return fetchedStatus;
-    const propOrder = STATUS_ORDER[workflowStatus] ?? -1;
-    const fetchOrder = STATUS_ORDER[fetchedStatus] ?? -1;
-    return propOrder >= fetchOrder ? workflowStatus : fetchedStatus;
-  })();
+  const { effectiveStatus, applyResolvedQuestionStatus } = useEffectiveWorkflowStatus({
+    taskId,
+    workflowStatus,
+    fetchedStatus,
+  });
 
   // Notify parent when fetchedStatus changes
   useEffect(() => {
@@ -180,36 +116,7 @@ export function useWorkflowViewer({
     }
   }, [effectiveStatus]);
 
-  // Fetch role configuration
-  useEffect(() => {
-    const fetchRoles = async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/workflow-roles`);
-        if (res.ok) {
-          setRoles(await res.json());
-        }
-      } catch {
-        // ignore
-      }
-    };
-    fetchRoles();
-  }, []);
-
-  // Fetch auto-complexity analysis settings
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/settings`);
-        if (res.ok) {
-          const data = await res.json();
-          setAutoComplexityAnalysis(data.autoComplexityAnalysis ?? false);
-        }
-      } catch {
-        // ignore
-      }
-    };
-    fetchSettings();
-  }, []);
+  const { roles, autoComplexityAnalysis } = useWorkflowViewerSettings();
 
   const stopPolling = useCallback(() => {
     if (pollingRef.current) {
