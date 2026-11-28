@@ -32,6 +32,7 @@ import {
 import { logCycleEvent } from '../observability';
 import { QUEUE_STARVATION_THRESHOLD_MS } from './queue-stall-policy';
 import { collectSweepCandidates, finishedPhaseRecently } from './reconciler/sweep-candidates';
+import { readTaskAwaitingCi } from './awaiting-ci-lookup';
 
 const log = createLogger('workflow-reconciler-queue-stall');
 
@@ -40,8 +41,9 @@ const log = createLogger('workflow-reconciler-queue-stall');
  * RUNNING_ITEM_STALE_MS or residue of a task that cannot run at all (see
  * {@link collectSweepCandidates}), and that either belong to a terminal task or
  * have NO live (fresh-heartbeat) execution. A non-terminal task with a live
- * execution is a legitimately long phase and is left untouched. CAS on
- * status='running' so a concurrent stop/complete wins.
+ * execution is a legitimately long phase and is left untouched, and so is the item
+ * of a task waiting for CI. CAS on status='running' and the phase read with the
+ * candidate, so a concurrent stop/complete/hold wins.
  *
  * @param nowMs - Current time (ms), injected for testability. / 現在時刻
  * @returns Items cancelled this cycle. / キャンセル件数
@@ -63,6 +65,15 @@ export async function sweepStaleRunningItems(nowMs: number): Promise<number> {
       continue;
     }
 
+    // Task 1571: a CI wait runs no agent by design. Unreadable means "do not cancel".
+    if (
+      !terminal &&
+      task?.workflowStatus === 'verify_done' &&
+      (await readTaskAwaitingCi(item.taskId, prisma).catch(() => true))
+    ) {
+      continue;
+    }
+
     const cause = terminal
       ? 'terminal_task_running_residue'
       : item.unrunnable
@@ -70,7 +81,7 @@ export async function sweepStaleRunningItems(nowMs: number): Promise<number> {
         : 'stale_running_no_live_execution';
     const updated = await prisma.workflowQueueItem
       .updateMany({
-        where: { id: item.id, status: 'running' },
+        where: { id: item.id, status: 'running', currentPhase: item.currentPhase },
         data: {
           status: 'cancelled',
           completedAt: new Date(),

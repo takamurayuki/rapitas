@@ -11,6 +11,7 @@ import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
 import { MAX_ORPHAN_REQUEUE_AGE_MS, ORPHAN_REQUEUE_EXHAUSTED_CAUSE } from './blocked-task-policy';
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
+import { readTaskAwaitingCi } from './awaiting-ci-lookup';
 import { hasLiveExecution } from './workflow-reconciler-undispatchable';
 
 export { ACTIVE_EXEC, healUndispatchableTodo } from './workflow-reconciler-undispatchable';
@@ -63,9 +64,12 @@ export async function requeueOrphanTasks(
     // reset it to 'todo' mid-wait and dispatch a duplicate execution while the
     // original PR is still pending CI/merge. Fail-closed: an unreadable policy
     // must not be read as "not awaiting a merge".
+    // Task 1571: the shared CI-wait predicate comes first (it needs neither policy nor PR row);
+    // the policy check stays because it also covers waits whose latest cause moved on.
     if (
       t.workflowStatus === 'verify_done' &&
-      (await isAwaitingRequiredMerge(t.id).catch(() => true))
+      ((await readTaskAwaitingCi(t.id, prisma).catch(() => true)) ||
+        (await isAwaitingRequiredMerge(t.id).catch(() => true)))
     ) {
       continue;
     }

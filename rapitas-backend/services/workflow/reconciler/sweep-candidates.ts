@@ -12,6 +12,8 @@ type SweepCandidate = {
   id: number;
   taskId: number;
   themeId: number | null;
+  /** Phase read with the candidate; the cancel is refused once it changed. / 取得時のフェーズ */
+  currentPhase?: string;
   /** True when the task cannot legitimately be running (halted or blocked). / 実行しえないタスクの残骸 */
   unrunnable: boolean;
 };
@@ -31,8 +33,8 @@ type SweepCandidate = {
  * @returns Candidate items, de-duplicated. / 重複排除した候補
  */
 export async function collectSweepCandidates(nowMs: number): Promise<SweepCandidate[]> {
-  const select = { id: true, taskId: true, themeId: true } as const;
-  type Row = { id: number; taskId: number; themeId: number | null };
+  const select = { id: true, taskId: true, themeId: true, currentPhase: true } as const;
+  type Row = Omit<SweepCandidate, 'unrunnable'>;
   const stale = await prisma.workflowQueueItem
     .findMany({
       where: { status: 'running', startedAt: { lt: new Date(nowMs - RUNNING_ITEM_STALE_MS) } },

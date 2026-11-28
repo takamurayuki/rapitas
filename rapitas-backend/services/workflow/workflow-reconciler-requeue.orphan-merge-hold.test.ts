@@ -12,11 +12,16 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 const mockPrisma = {
   task: {
     findMany: mock(() => Promise.resolve([] as unknown[])),
+    // Read by the shared CI-wait predicate (task 1571): no row = not a CI wait.
+    findUnique: mock(() => Promise.resolve(null)),
     update: mock(() => Promise.resolve({})),
   },
   agentExecution: { findFirst: mock(() => Promise.resolve(null as unknown)) },
   workflowQueueItem: { findFirst: mock(async (): Promise<{ id: number } | null> => null) },
-  workflowTransition: { count: mock(() => Promise.resolve(0)) },
+  workflowTransition: {
+    count: mock(() => Promise.resolve(0)),
+    findFirst: mock(() => Promise.resolve(null)),
+  },
 };
 const recordTransition = mock(() => Promise.resolve());
 

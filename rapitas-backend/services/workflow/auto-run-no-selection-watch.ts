@@ -27,6 +27,7 @@ import {
   notifyParkedOncePerWindow,
   notifyOncePerWindow,
 } from './zero-progress/no-selection-notifications';
+import { listAwaitingCi } from './awaiting-ci-lookup';
 
 const log = createLogger('auto-run-no-selection-watch');
 
@@ -71,6 +72,7 @@ export type NoSelectionVerdict =
   | 'below-threshold'
   | 'reported'
   | 'parked'
+  | 'awaiting-ci'
   | 'slot-held-by-other-theme';
 
 /**
@@ -150,6 +152,13 @@ export async function checkNoSelectionProgress(
     return 'slot-held-by-other-theme';
   }
   slotWaitReported.delete(themeId);
+
+  // Task 1571: while a task of this theme waits for CI, selection is held by the strict overlap
+  // check on purpose. The episode is dropped so the wait's end does not alarm at once.
+  if ((await listAwaitingCi(themeId)).length > 0) {
+    resetNoSelectionEpisode(themeId);
+    return 'awaiting-ci';
+  }
 
   const anchor = sinceMs.get(themeId);
   if (anchor === undefined) {

@@ -8,6 +8,7 @@
 import { prisma } from '../../../config/database';
 import { logCycleEvent } from '../../observability';
 import { overlapHoldWithinCeiling, isWorkflowSettled } from './zero-progress-lookups';
+import { isTaskAwaitingCi } from '../awaiting-ci-lookup';
 
 /**
  * Whether the task is waiting on purpose.
@@ -24,6 +25,19 @@ export async function isQuietlyWaiting(
   since: number,
   nowMs: number,
 ): Promise<boolean> {
+  // Task 1571: first, so a CI wait never reaches the WARN-logging liveness check below.
+  if (await isTaskAwaitingCi(taskId, prisma)) {
+    logCycleEvent('theme.waiting_for_merge', {
+      theme: themeId,
+      task: taskId,
+      ok: true,
+      cause: 'awaiting_ci',
+      waitedMinutes: Math.round((nowMs - since) / 60000),
+      msg: 'current task waits for CI / the required merge, so no execution is expected',
+    });
+    return true;
+  }
+
   // Zero executions because the slot is occupied by another task's live
   // execution is WAITING, not spinning — task 856 drew 25 minutes of
   // zero-progress alarms while queued behind task 847's ci_repair

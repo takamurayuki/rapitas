@@ -24,6 +24,7 @@ import { isOverlapHeld } from '../workflow-orchestrator-overlap-guard';
 import { isTaskCalendarHeld } from '../../scheduling/calendar-slot/calendar-hold-state';
 import { isParallelRecheckHeld } from './parallel/recheck/recheck-state';
 import { handOffExhaustedMerge } from '../merge-exhausted-handoff';
+import { isTaskAwaitingCi } from '../awaiting-ci-lookup';
 import { isTaskTerminalForQueue } from '../queue-terminal-task-guard';
 import { forceStopOverWallBudget, requeueAndResetTenure } from './auto-run-hang-backstop-stop';
 import {
@@ -130,6 +131,9 @@ export async function applyTenureWall(
       );
       return true;
     }
+    // Task 1571: waiting for CI is not a hang. After the hand-off above so an exhausted merge
+    // still reaches the operator; false (not true) so the theme is not wedged on this tick.
+    if (await isTaskAwaitingCi(currentTaskId, prisma)) return false;
     // Measure time since PROGRESS, not tenure. A multi-phase task legitimately
     // outlives the task wall (the implementer alone may run 56 min against a
     // 45-min wall), and the liveness check below cannot see the phase seam
