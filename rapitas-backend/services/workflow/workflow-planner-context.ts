@@ -25,6 +25,7 @@ import { prisma } from '../../config/database';
 import { buildRequirementReplanContext } from './requirement-replan-context';
 import { buildReviewReplanContext } from './workflow-review-replan-context';
 import { buildGatePrecisionContext } from './workflow-gate-precision-context';
+import { buildTaskFitAnswerContext, type TaskFitQuestionDb } from './task-fit/task-fit-apply';
 
 /**
  * Build the planner role's prompt context.
@@ -57,6 +58,15 @@ export async function buildPlannerContext(
   // task back here instead of to the implementer (routing2a-fix1 item 4).
   const reviewReplan = await buildReviewReplanContext(taskId, language);
   if (reviewReplan) ctx += `\n\n${reviewReplan}`;
+
+  // The person's answer on size and undecided design (#1573).
+  const taskFitAnswer = await buildTaskFitAnswerContext(
+    prisma as unknown as TaskFitQuestionDb,
+    taskId,
+    language,
+    () => readWorkflowFile(taskId, 'question'),
+  );
+  if (taskFitAnswer) ctx += `\n\n${taskFitAnswer}`;
 
   // A human asked for a targeted change to THIS plan. Leads the context: it is
   // a direct instruction about the document being written, so it outranks the
