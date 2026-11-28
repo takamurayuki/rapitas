@@ -40,6 +40,23 @@ export async function findCompletionEventExecution(
 }
 
 /**
+ * Publish a CI-repair fix before the verifier (no-op outside a round). An
+ * unexpected error falls back to the pre-1599 order rather than stranding the task.
+ *
+ * @param taskId - Task whose implementer succeeded / 実装担当が終わったタスク
+ * @returns True when the next phase may start / 次の段階へ進んでよければ true
+ */
+async function publishCiRepairFixDefault(taskId: number): Promise<boolean> {
+  try {
+    const { publishCiRepairFixBeforeVerify } = await import('./ci-repair-round');
+    return await publishCiRepairFixBeforeVerify(taskId);
+  } catch (err) {
+    log.error({ err, taskId }, '[WorkflowCLIExecutor] CI-repair publication crashed');
+    return true;
+  }
+}
+
+/**
  * Run post-execution housekeeping: clean up stray root-level workflow files,
  * flip the AgentExecution row from post_processing to completed for
  * investigation phases, emit the deferred timeline event, and auto-advance
@@ -57,6 +74,8 @@ export async function runPostProcessing(params: {
   phaseStatus: WorkflowAdvanceResult['status'];
   isInvestigationPhase: boolean;
   advanceWorkflow: (taskId: number, language: 'ja' | 'en') => Promise<WorkflowAdvanceResult>;
+  /** CI-repair publication; false stops before the verifier (default: the real one). */
+  publishCiRepairFix?: (taskId: number) => Promise<boolean>;
 }): Promise<void> {
   const {
     taskId,
@@ -162,6 +181,14 @@ export async function runPostProcessing(params: {
       },
       '[WorkflowCLIExecutor] Next phase queued',
     );
+  }
+
+  // NOTE: Task 1599 — in a CI-repair round the fix must be on the PR head BEFORE the
+  // verifier starts, else it judges the stale failed head and bounces (1585). Placed
+  // before the queue-owner return: the runner starts the verifier as soon as we return.
+  if (effectiveSuccess && transition.role === 'implementer') {
+    const publish = params.publishCiRepairFix ?? publishCiRepairFixDefault;
+    if (!(await publish(taskId))) return;
   }
 
   const canAutoAdvance =
