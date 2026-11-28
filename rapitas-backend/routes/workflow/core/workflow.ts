@@ -31,6 +31,7 @@ import {
   handleDryRunHistory,
   handleDryRunDrift,
 } from '../handlers/workflow-handlers-dry-run';
+import { handleImplementationSummary } from '../handlers/implementation/summary-handler';
 import { computeRepairIterationMetrics } from '../../../services/workflow/repair-iteration-metrics';
 import { isValidEntityId } from '../../../utils/common/id-validation';
 
@@ -135,6 +136,11 @@ export const workflowRoutes = new Elysia({ prefix: '/workflow' })
 
   .get('/tasks/:taskId/run-verification/:runId', (ctx) =>
     handleRunVerificationStatus(ctx as Parameters<typeof handleRunVerificationStatus>[0]),
+  )
+
+  /** Read-only summary of what the implementation changed (the 実装 tab). */
+  .get('/tasks/:taskId/implementation', (ctx) =>
+    handleImplementationSummary(ctx as Parameters<typeof handleImplementationSummary>[0]),
   )
 
   /**
