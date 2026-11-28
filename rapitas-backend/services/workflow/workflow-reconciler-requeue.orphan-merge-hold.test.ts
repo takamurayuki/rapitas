@@ -12,11 +12,16 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 const mockPrisma = {
   task: {
     findMany: mock(() => Promise.resolve([] as unknown[])),
+    // Read by the shared CI-wait predicate (task 1571): no row = not a CI wait.
+    findUnique: mock(async (): Promise<Record<string, unknown> | null> => null),
     update: mock(() => Promise.resolve({})),
   },
   agentExecution: { findFirst: mock(() => Promise.resolve(null as unknown)) },
   workflowQueueItem: { findFirst: mock(async (): Promise<{ id: number } | null> => null) },
-  workflowTransition: { count: mock(() => Promise.resolve(0)) },
+  workflowTransition: {
+    count: mock(() => Promise.resolve(0)),
+    findFirst: mock(async (): Promise<{ cause: string } | null> => null),
+  },
 };
 const recordTransition = mock(() => Promise.resolve());
 
@@ -73,6 +78,24 @@ describe('requeueOrphanTasks — verify_done保留中タスクの保護', () => 
     expect(recordTransition).not.toHaveBeenCalled();
     // isAwaitingRequiredMerge だけで判定でき、live実行の有無は問わない。
     expect(mockPrisma.agentExecution.findFirst).not.toHaveBeenCalled();
+  });
+
+  // Task 1571: no autoMergePR / PR row, but the latest cause says it waits for CI.
+  test('方針の判定が偽でも、共有述語が CI 待ちなら todo へ戻さない', async () => {
+    mockPrisma.task.findUnique.mockResolvedValueOnce({
+      status: 'in-progress',
+      workflowStatus: 'verify_done',
+      haltReason: null,
+    });
+    mockPrisma.workflowTransition.findFirst.mockResolvedValueOnce({
+      cause: 'verify_awaiting_required_merge',
+    });
+    mockPrisma.task.findMany.mockResolvedValueOnce([
+      { id: 1571, title: 'CI待ち', workflowStatus: 'verify_done' },
+    ]);
+
+    expect(await requeueOrphanTasks(NOW)).toBe(0);
+    expect(mockPrisma.task.update).not.toHaveBeenCalled();
   });
 
   test('autoMergePR非要求の verify_done×in-progress は従来どおり回収する', async () => {

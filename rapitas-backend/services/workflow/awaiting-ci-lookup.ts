@@ -11,6 +11,9 @@
 import { prisma } from '../../config';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isAwaitingCiItem, isCiWaitTask } from './awaiting-ci';
 
+/** The two models the CI-wait predicate reads, so a caller can pass its own client. */
+type CiWaitDb = Pick<typeof prisma, 'task' | 'workflowTransition'>;
+
 /** One task that released its slot and now waits for CI / the required merge. */
 export interface AwaitingCiEntry {
   taskId: number;
@@ -26,16 +29,17 @@ export interface AwaitingCiEntry {
  * read as "not waiting" (anything that would then complete or re-run the task).
  *
  * @param taskId - Task to check. / 対象タスクID
+ * @param db - Client to read with. / 読み取りに使うクライアント
  * @returns True when it waits for CI, false when it was read and does not. / CI待ちなら true
  * @throws When either read fails: the answer is unknown. / 読み取り失敗時（不明）
  */
-export async function readTaskAwaitingCi(taskId: number): Promise<boolean> {
-  const task = await prisma.task.findUnique({
+export async function readTaskAwaitingCi(taskId: number, db: CiWaitDb = prisma): Promise<boolean> {
+  const task = await db.task.findUnique({
     where: { id: taskId },
     select: { status: true, workflowStatus: true, haltReason: true },
   });
   if (!isCiWaitTask(task) || task?.haltReason) return false;
-  const last = await prisma.workflowTransition.findFirst({
+  const last = await db.workflowTransition.findFirst({
     where: { taskId },
     orderBy: { createdAt: 'desc' },
     select: { cause: true },
@@ -48,11 +52,12 @@ export async function readTaskAwaitingCi(taskId: number): Promise<boolean> {
  * a read error answers false, i.e. "leave things as they are".
  *
  * @param taskId - Task to check. / 対象タスクID
+ * @param db - Client to read with. / 読み取りに使うクライアント
  * @returns True only on positive evidence of a CI wait. / CI待ちと確認できた場合のみ true
  */
-export async function isTaskAwaitingCi(taskId: number): Promise<boolean> {
+export async function isTaskAwaitingCi(taskId: number, db: CiWaitDb = prisma): Promise<boolean> {
   try {
-    return await readTaskAwaitingCi(taskId);
+    return await readTaskAwaitingCi(taskId, db);
   } catch {
     return false;
   }
