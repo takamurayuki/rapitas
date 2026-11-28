@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import type { WorkflowFileType, WorkflowStatus } from '@/types';
+import type { WorkflowStatus } from '@/types';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { type WorkflowMode } from './CompactWorkflowSelector';
 import { useWorkflowViewer } from './useWorkflowViewer';
@@ -19,6 +19,8 @@ import { WorkflowFileContent } from './WorkflowFileContent';
 import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
 import { parseIntakeQuestions, parseOptionsBlock } from './workflow-question-utils';
 import { selectWorkflowTabs } from './workflow-tab-selection';
+import { ImplementationTab } from './implementation/ImplementationTab';
+import { useImplementationSummary } from './implementation/useImplementationSummary';
 
 export interface WorkflowViewerProps {
   taskId: number;
@@ -92,6 +94,13 @@ export default function WorkflowViewer({
     workflowModeOverride,
   });
 
+  // Read here, not inside the tab: whether the tab shows depends on it.
+  const implementation = useImplementationSummary(taskId, effectiveStatus);
+  const handleRefetch = () => {
+    refetch();
+    void implementation.refetch();
+  };
+
   const resolvedMode = workflowMode || 'comprehensive';
   const tWorkflow = useTranslations('workflow');
   const allWorkflowTabs = getWorkflowTabs(resolvedMode, tWorkflow);
@@ -114,6 +123,8 @@ export default function WorkflowViewer({
     workflowDisabled,
     hasPendingQuestion,
     tabHasContent: tabStatus,
+    effectiveStatus,
+    changedFileCount: implementation.summary?.files.items.length ?? 0,
   });
 
   // Number badged on the Q&A tab: structured `json:options` question count when
@@ -136,7 +147,7 @@ export default function WorkflowViewer({
   // Fallback to first tab if activeTab doesn't exist in current mode
   const validActiveTab = workflowTabs.some((t) => t.id === activeTab)
     ? activeTab
-    : (workflowTabs[0]?.id ?? ('research' as WorkflowFileType));
+    : (workflowTabs[0]?.id ?? 'research');
 
   useEffect(() => {
     if (validActiveTab !== activeTab) {
@@ -238,8 +249,8 @@ export default function WorkflowViewer({
         questionCount={qaBadgeCount}
         onTabChange={setActiveTab}
         lastModified={activeFile?.exists ? activeFile.lastModified : undefined}
-        onRefetch={refetch}
-        isRefetching={isLoading}
+        onRefetch={handleRefetch}
+        isRefetching={isLoading || implementation.isLoading}
         regeneratingTab={criticRejectionPhase}
         taskId={taskId}
       />
@@ -255,7 +266,15 @@ export default function WorkflowViewer({
           refetch={refetch}
           setAdvanceError={setAdvanceError}
         />
-        {!showingQuestionPanel && (
+        {validActiveTab === 'implement' && (
+          <ImplementationTab
+            taskId={taskId}
+            summary={implementation.summary}
+            error={implementation.error}
+            isLoading={implementation.isLoading}
+          />
+        )}
+        {validActiveTab !== 'implement' && !showingQuestionPanel && (
           <WorkflowFileContent
             isLoading={isLoading}
             activeFile={activeFile}

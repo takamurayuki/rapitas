@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import type { WorkflowFileType, WorkflowStatus } from '@/types';
+import type { WorkflowStatus } from '@/types';
 import { useWorkflowFiles } from '@/hooks/workflow/useWorkflowFiles';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
@@ -12,6 +12,7 @@ import { sharedEventSource } from '@/lib/sse/shared-event-source';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import type { WorkflowMode } from './CompactWorkflowSelector';
+import type { WorkflowTabId } from './workflow-viewer-utils';
 import { useEffectiveWorkflowStatus } from './viewer/useEffectiveWorkflowStatus';
 import { useWorkflowViewerSettings } from './viewer/useWorkflowViewerSettings';
 
@@ -24,10 +25,10 @@ const ACTIVE_STATUSES = new Set<WorkflowStatus>([
 ]);
 
 // Auto-selection mapping for tabs corresponding to status
-const STATUS_TO_TAB: Partial<Record<WorkflowStatus, WorkflowFileType>> = {
+const STATUS_TO_TAB: Partial<Record<WorkflowStatus, WorkflowTabId>> = {
   research_done: 'research',
   plan_created: 'plan',
-  in_progress: 'plan',
+  in_progress: 'implement',
   awaiting_question: 'question',
   verify_done: 'verify',
   completed: 'verify',
@@ -58,7 +59,7 @@ export function useWorkflowViewer({
 }: UseWorkflowViewerOptions) {
   const t = useTranslations('workflow');
   const tc = useTranslations('common');
-  const [activeTab, setActiveTab] = useState<WorkflowFileType>('research');
+  const [activeTab, setActiveTab] = useState<WorkflowTabId>('research');
   const locale = useLocaleStore((s) => s.locale);
   // Live agent-execution flag for this task. While the agent runs it writes the
   // md files, so the viewer must poll regardless of the workflow status (which
@@ -140,14 +141,11 @@ export function useWorkflowViewer({
     return () => stopPolling();
   }, [stopPolling]);
 
-  // Keep the viewer live during an ACTIVE workflow so md files saved by the
-  // agent (research/plan/verify) reflect without a manual reload. Primary
-  // signal is the shared SSE connection (`phase_transition`/`item_update`,
-  // filtered to this task); 3s polling is only a fallback for whenever SSE is
-  // disconnected while the window is visible — never while hidden, since
-  // sharedEventSource itself closes the connection on hide and reopening a
-  // poller there would defeat the point of this effect (backend visibility
-  // hardening).
+  // Keep the viewer live during an ACTIVE workflow so saved artifacts reflect
+  // without a reload. Primary signal is the shared SSE connection (filtered to
+  // this task); 3s polling is only a fallback while SSE is disconnected and the
+  // window is visible — never while hidden, since sharedEventSource closes the
+  // connection on hide (backend visibility hardening).
   const status = (effectiveStatus ?? fetchedStatus ?? workflowStatus) as WorkflowStatus | null;
   const isTerminal = status === 'completed' || status === 'verify_done';
   const shouldTrack = !isTerminal && (isExecuting || (!!status && ACTIVE_STATUSES.has(status)));
@@ -238,7 +236,8 @@ export function useWorkflowViewer({
   }, [fetchedStatus, stopPolling, refetch]);
 
   const activeFile = useMemo(() => {
-    if (!files) return null;
+    // The implement tab has no artifact file.
+    if (!files || activeTab === 'implement') return null;
     return files[activeTab];
   }, [files, activeTab]);
 

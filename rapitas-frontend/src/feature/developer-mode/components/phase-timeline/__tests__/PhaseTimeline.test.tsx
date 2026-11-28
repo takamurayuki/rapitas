@@ -8,6 +8,7 @@
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { PhaseTimeline } from '../PhaseTimeline';
+import { usePhaseFocusStore } from '../phase-focus-store';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string, params?: Record<string, unknown>) =>
@@ -169,5 +170,34 @@ describe('PhaseTimeline', () => {
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
     await waitFor(() => expect(container).toBeEmptyDOMElement());
     expect(document.querySelector('.animate-spin')).toBeNull();
+  });
+
+  it('opens the implement tab on an outside request and does not auto-follow away', async () => {
+    mockFetch.mockReturnValue(
+      jsonResponse({
+        success: true,
+        workflowMode: 'standard',
+        phases: [
+          { phaseType: 'implement', iterations: [iterationFixture()] },
+          {
+            phaseType: 'verify',
+            iterations: [iterationFixture({ status: 'running', completedAt: null })],
+          },
+        ],
+      }),
+    );
+    const tab = (name: RegExp) => screen.getByRole('tab', { name });
+    render(<PhaseTimeline taskId={1608} isRunning liveLogs={[]} />);
+    await waitFor(() => expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true'));
+
+    // Another task's request is left alone.
+    act(() => usePhaseFocusStore.getState().requestImplement(1));
+    expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true');
+    expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 1 });
+
+    act(() => usePhaseFocusStore.getState().requestImplement(1608));
+
+    expect(tab(/phaseLabel.implement/)).toHaveAttribute('aria-selected', 'true');
+    expect(usePhaseFocusStore.getState().request).toBeNull();
   });
 });

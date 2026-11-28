@@ -90,13 +90,26 @@ describe('useWorkflowViewer', () => {
   it.each([
     ['research_done', 'research'],
     ['plan_created', 'plan'],
-    ['in_progress', 'plan'],
+    ['in_progress', 'implement'],
     ['verify_done', 'verify'],
     ['completed', 'verify'],
   ] as const)('keeps selecting %s -> %s tab (regression)', async (workflowStatus, expectedTab) => {
     const { result } = renderHook(() => useWorkflowViewer({ taskId: 1, workflowStatus }));
 
     await waitFor(() => expect(result.current.activeTab).toBe(expectedTab));
+  });
+
+  it('switches to the implement tab only once, keeping a later manual choice', async () => {
+    const { result, rerender } = renderHook(() =>
+      useWorkflowViewer({ taskId: 1, workflowStatus: 'in_progress' }),
+    );
+    await waitFor(() => expect(result.current.activeTab).toBe('implement'));
+    expect(result.current.activeFile).toBeNull();
+
+    act(() => result.current.setActiveTab('research'));
+    rerender();
+
+    expect(result.current.activeTab).toBe('research');
   });
 
   it('leaves activeTab at the initial research tab for a status with no mapping (regression)', () => {

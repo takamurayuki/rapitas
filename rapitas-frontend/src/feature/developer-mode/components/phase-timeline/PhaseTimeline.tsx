@@ -17,9 +17,11 @@ import { SimpleLogEntryList } from '../simple-log-entry/simple-log-entry';
 import { transformLogsToSimple } from '../../utils/log-message-transformer';
 import { usePhaseTimeline } from '../../hooks/usePhaseTimeline';
 import type { PhaseType } from '../../utils/phase-selector';
-import { PhaseTabBar, type PhaseTabInfo } from './PhaseTabBar';
+import { PhaseTabBar } from './PhaseTabBar';
+import { buildPhaseTabs } from './build-phase-tabs';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
+import { usePhaseFocusStore } from './phase-focus-store';
 
 const POLL_INTERVAL_MS = 5000;
 const SEARCH_DEBOUNCE_MS = 200;
@@ -115,45 +117,27 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
     }
   }, [runningPhase, phases, selectedPhase]);
 
+  // An outside request counts as manual navigation so auto-follow keeps it, and
+  // is cleared so a remount does not replay it. Declared after auto-follow: when
+  // both run in one commit, this one wins.
+  const focusRequest = usePhaseFocusStore((s) => s.request);
+  useEffect(() => {
+    if (focusRequest?.taskId !== taskId) return;
+    manualNavRef.current = true;
+    setSelectedPhase('implement');
+    setSelectedIteration(null);
+    usePhaseFocusStore.getState().clear();
+  }, [focusRequest, taskId]);
+
   // NOTE: Task.status vocabulary is done/todo/in-progress/blocked/cancelled
   // (hyphenated) — normalize before matching.
   const normalizedStatus = (taskStatus ?? '').replace('-', '_');
   const isTerminalStatus = ['done', 'completed', 'cancelled'].includes(normalizedStatus);
 
-  // Full expected tab strip from the planned mode (complexity staging):
-  // phases that haven't run yet appear as pending tabs while the task is
-  // still active, so the strip is visible from the moment complexity lands.
-  const tabs = useMemo<PhaseTabInfo[]>(() => {
-    const expected: PhaseType[] =
-      plannedMode === 'lightweight'
-        ? ['research', 'implement', 'verify']
-        : ['research', 'plan', 'implement', 'verify'];
-    const actual = new Map(phases.map((p) => [p.phaseType, p]));
-    const list: PhaseTabInfo[] = [];
-    for (const phaseType of expected) {
-      const seg = actual.get(phaseType);
-      if (seg) {
-        list.push({
-          phaseType,
-          latestStatus: seg.iterations[seg.iterations.length - 1]?.status ?? 'completed',
-          iterationCount: seg.iterations.length,
-        });
-      } else if (!isTerminalStatus) {
-        list.push({ phaseType, latestStatus: 'pending', iterationCount: 0 });
-      }
-    }
-    // Safety: keep any actual phase the expected list didn't predict.
-    for (const p of phases) {
-      if (!list.some((tab) => tab.phaseType === p.phaseType)) {
-        list.push({
-          phaseType: p.phaseType,
-          latestStatus: p.iterations[p.iterations.length - 1]?.status ?? 'completed',
-          iterationCount: p.iterations.length,
-        });
-      }
-    }
-    return list;
-  }, [phases, plannedMode, isTerminalStatus]);
+  const tabs = useMemo(
+    () => buildPhaseTabs(phases, plannedMode, isTerminalStatus),
+    [phases, plannedMode, isTerminalStatus],
+  );
 
   const currentPhase = phases.find((p) => p.phaseType === selectedPhase) ?? null;
   const iterations = currentPhase?.iterations ?? [];
@@ -210,8 +194,6 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
 
   // Header badge from TASK status: 進行中 until every flow is done — a phase
   // finishing must not flip the badge to 完了 (operator feedback).
-  // NOTE: Task.status vocabulary is done/todo/in-progress/blocked/cancelled
-  // (hyphenated) — normalize before matching.
   const effectiveStatus = taskStatus ? normalizedStatus : runningPhase ? 'in_progress' : 'done';
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900">
