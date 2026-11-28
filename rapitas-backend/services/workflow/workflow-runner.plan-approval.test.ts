@@ -21,6 +21,7 @@ import {
   taskUpdateManyMock,
   resolveTaskWorkflowStateMock,
   broadcastItemUpdateCalls,
+  recordedTransitions,
 } from './workflow-runner.phases.test-support';
 import { registerCritique } from './phase-critic/critic-inflight';
 
@@ -51,7 +52,11 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     await runAndSettle(WorkflowRunner.getInstance());
 
     expect(taskUpdateManyMock).toHaveBeenCalledWith({
-      where: { id: QUEUE_ITEM.taskId, workflowStatus: 'plan_created' },
+      where: {
+        id: QUEUE_ITEM.taskId,
+        workflowStatus: 'plan_created',
+        updatedAt: fixtures.updatedAt,
+      },
       data: { workflowStatus: 'plan_approved', status: 'in-progress' },
     });
     expect(broadcastItemUpdateCalls).toContainEqual({
@@ -120,6 +125,107 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     });
     // Only one resolveTaskWorkflowState read should occur — the loop must stop, not spin.
     expect(resolveTaskWorkflowStateMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WorkflowRunner — plans that need a human (task 1601)', () => {
+  const planFor = (path: string) => ['## 変更予定ファイル', '', `- ${path}`].join('\n');
+
+  beforeEach(() => {
+    resetMocks();
+    resetRunner();
+    fixtures.planApproval = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: null };
+    fixtures.userSettings = { autoApprovePlan: true };
+    fixtures.states = [
+      state({ workflowStatus: 'plan_created' }),
+      state({ workflowStatus: 'completed', status: 'done' }),
+    ];
+  });
+
+  test.each([
+    '`rapitas-backend/services/workflow/phase-critic/phase-critic.ts`',
+    '`rapitas-backend/prisma/schema/task.prisma`',
+  ])('waits for a human on %s despite the global setting', async (path) => {
+    fixtures.planContent = planFor(path);
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateManyMock).not.toHaveBeenCalled();
+    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
+      currentPhase: 'plan_created',
+    });
+    expect(recordedTransitions).toHaveLength(1);
+    expect(recordedTransitions[0].cause).toBe('plan_forbidden_change_hold');
+    expect(recordedTransitions[0].metadata.paths).toEqual([path.replace(/`/g, '')]);
+  });
+
+  test('still approves a plan that only leaves a protected path untouched', async () => {
+    fixtures.planContent = planFor('.husky/ は触れない');
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
+    expect(recordedTransitions).toHaveLength(0);
+  });
+
+  const declared = (files: string[], row: string) =>
+    [
+      '## 変更予定ファイル',
+      '',
+      row,
+      '',
+      '```json:plan-declaration',
+      JSON.stringify({ version: 1, files }),
+      '```',
+    ].join('\n');
+
+  test('approves a safe declaration even when the prose names a schema file', async () => {
+    fixtures.planContent = declared(
+      ['src/foo.ts'],
+      '| `rapitas-backend/prisma/schema/workflow.prisma` | スキーマ変更は不要 |',
+    );
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
+    expect(recordedTransitions).toHaveLength(0);
+  });
+
+  test('全体 glob 宣言は runner でも人の承認を待つ', async () => {
+    fixtures.planContent = declared(['**'], '- `src/foo.ts`');
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateManyMock).not.toHaveBeenCalled();
+    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
+      currentPhase: 'plan_created',
+    });
+    expect(recordedTransitions).toHaveLength(1);
+    expect(recordedTransitions[0].cause).toBe('plan_forbidden_change_hold');
+    expect(recordedTransitions[0].metadata.paths).toEqual(['**']);
+    expect(recordedTransitions[0].metadata.protectedPaths).toEqual(['**']);
+  });
+
+  test('holds a schema file listed only in the declaration, with the override steps', async () => {
+    fixtures.planContent = declared(
+      ['rapitas-backend/prisma/schema/workflow.prisma'],
+      '- `src/foo.ts`',
+    );
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateManyMock).not.toHaveBeenCalled();
+    expect(recordedTransitions[0].metadata.instruction).toContain('overrideForbiddenChange');
+  });
+
+  test('does not approve a version that changed while it was judged', async () => {
+    fixtures.planContent = planFor('`src/foo.ts`');
+    fixtures.onPlanRead = () => {
+      fixtures.updatedAt = new Date(1);
+    };
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(broadcastItemUpdateCalls).not.toContainEqual({
+      event: 'phase_completed',
+      phase: 'plan_created',
+    });
+    // The loop re-reads the status instead of assuming the approval happened.
+    expect(resolveTaskWorkflowStateMock).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -2,43 +2,14 @@
  * plan-auto-approve policy
  *
  * The read-only questions behind auto-approval (manual rejection hold, effective
- * setting) and the hold notice. Not responsible for flipping the task status
- * (plan-auto-approve.ts).
+ * setting). Not responsible for flipping the task status (plan-auto-approve.ts)
+ * or for recording a hold (plan-human-hold.ts).
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { resolveForbiddenChangePlanHold } from './forbidden-change-plan-hold';
+import { resolvePlanHumanHold } from './plan-human-hold';
 
 const log = createLogger('plan-auto-approve');
-
-/**
- * Tells a human once that a plan is parked for a forbidden-change override. Stagnation
- * detection now treats a fresh hold as a deliberate wait (#1205), so this notice is
- * what keeps the wait visible. Never throws — a notify problem must not alter the hold.
- *
- * @param taskId - Held task. / 保留中のタスク
- * @param themeId - Task's theme, null when none. / テーマID
- * @param instruction - Operator instruction (override steps). / 運用者向け指示
- */
-export async function notifyPlanHold(
-  taskId: number,
-  themeId: number | null,
-  instruction: string,
-): Promise<void> {
-  try {
-    const { notifyOnce, taskLabel } = await import('./auto-run/auto-run-notifications-shared');
-    const label = await taskLabel(taskId);
-    await notifyOnce({
-      type: 'auto_run_awaiting_approval',
-      themeId,
-      taskId,
-      title: '計画の承認待ち（人間の override が必要）',
-      message: `「${label}」の計画は禁止変更を宣言しているため自動承認されません。${instruction}`,
-    });
-  } catch (err) {
-    log.error({ err, taskId }, '[plan-auto-approve] plan-hold notification failed');
-  }
-}
 
 /**
  * Read-only check: does a manual rejection currently hold auto-approve for
@@ -88,9 +59,9 @@ export async function resolveEffectiveAutoApprovePlan(taskId: number): Promise<b
   // auto-approving it — the verify-time gate would refuse the result after the
   // whole implementation was paid for (task 1100: 41 files, task 1103: a full
   // implement+verify round). Hold here and let the human answer the same
-  // question for the price of one planner run.
-  const forbiddenHold = await resolveForbiddenChangePlanHold(taskId);
-  if (forbiddenHold) return false;
+  // question for the price of one planner run. A protected-path change waits too
+  // (task 1601): plan approval is the only human check it ever gets.
+  if (await resolvePlanHumanHold(taskId)) return false;
   const isSubtask = task.parentId !== null && task.parentId !== undefined;
   const settings = userSettings as Record<string, unknown> | null;
   return (

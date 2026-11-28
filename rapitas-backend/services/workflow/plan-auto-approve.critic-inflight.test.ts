@@ -41,6 +41,7 @@ mock.module('../../config/database', () => ({
       updateMany,
     },
     activityLog: { create: async () => ({}) },
+    workflowFile: { findFirst: async () => null },
   },
 }));
 mock.module('./transition-recorder', () => ({ recordTransition: async () => {} }));
