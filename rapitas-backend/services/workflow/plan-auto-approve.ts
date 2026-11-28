@@ -17,11 +17,8 @@ import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
 import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
-import {
-  resolveForbiddenChangePlanHold,
-  PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
-} from './forbidden-change-plan-hold';
-import { isManualPlanApprovalHeld, notifyPlanHold } from './plan-auto-approve.policy';
+import { resolvePlanHumanHold, recordPlanHumanHold } from './plan-human-hold';
+import { isManualPlanApprovalHeld } from './plan-auto-approve.policy';
 
 export {
   isManualPlanApprovalHeld,
@@ -114,34 +111,22 @@ export async function maybeAutoApprovePlan(
       });
     return { newStatus: 'plan_created', autoApproved: false };
   }
-  // Stop BEFORE the implementation is paid for (see forbidden-change-plan-hold).
-  // Recorded as a transition so the history says why the task is waiting rather
-  // than leaving a silent plan_created.
-  const forbiddenHold = await resolveForbiddenChangePlanHold(taskId);
-  if (forbiddenHold) {
-    // Read BEFORE recording: a re-save/heal re-records the hold, and must not re-notify.
-    const previous = await prisma.workflowTransition
-      .findFirst({
-        where: { taskId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { cause: true },
-      })
-      .catch(() => null);
-    await recordTransition({
-      taskId,
-      fromStatus: 'plan_created',
-      toStatus: 'plan_created',
-      actor: 'system',
-      cause: PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
-      phase: 'plan',
-      metadata: { paths: forbiddenHold.paths, instruction: forbiddenHold.instruction },
-    }).catch(() => {});
-    log.warn(
-      { taskId, paths: forbiddenHold.paths },
-      '[plan-auto-approve] auto-approval withheld — plan needs a human forbidden-change override',
-    );
-    if (previous?.cause !== PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE) {
-      await notifyPlanHold(taskId, task.themeId ?? null, forbiddenHold.instruction);
+  // Stop BEFORE the implementation is paid for (schema change), and before a
+  // protected-path change is approved by no human at all (see plan-human-hold).
+  const hold = await resolvePlanHumanHold(taskId);
+  if (hold) {
+    await recordPlanHumanHold(taskId, hold);
+    if (hold.schemaPaths.length > 0) {
+      // NOTE: A log-health suppression rule matches this text exactly.
+      log.warn(
+        { taskId, paths: hold.paths },
+        '[plan-auto-approve] auto-approval withheld — plan needs a human forbidden-change override',
+      );
+    } else {
+      log.info(
+        { taskId, paths: hold.paths, unreadable: hold.unreadable },
+        '[plan-auto-approve] auto-approval withheld — plan waits for a human',
+      );
     }
     return { newStatus: 'plan_created', autoApproved: false };
   }

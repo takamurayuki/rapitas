@@ -77,24 +77,27 @@ export async function resolvePhaseTimeoutMs(
 /**
  * Whether a `plan_created` task should skip the waiting_approval pause and
  * advance immediately — either the task itself or (for a subtask) the global
- * user setting opted into auto-approval.
+ * user setting opted into auto-approval. A plan that needs a human (schema or
+ * protected-path change, see plan-human-hold) is recorded and answers false.
  *
  * @param taskId - Task sitting at plan_created. / plan_created のタスクID
  * @returns true when the plan should auto-approve. / 自動承認すべきなら true
  */
 export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
   const taskForApproval = await resolveTaskForPlanApproval(taskId);
-  // A plan committing to a human-override-only change must wait for the human,
-  // not burn an implementation first (see forbidden-change-plan-hold).
-  const { resolveForbiddenChangePlanHold } = await import('./forbidden-change-plan-hold');
-  if (await resolveForbiddenChangePlanHold(taskId)) return false;
   const userSettings = await prisma.userSettings.findFirst();
   const isSubtask = taskForApproval?.parentId != null;
-  return !!(
+  const enabled = !!(
     taskForApproval?.autoApprovePlan ||
     userSettings?.autoApprovePlan ||
     (isSubtask && (userSettings as Record<string, unknown>)?.autoApproveSubtaskPlan)
   );
+  if (!enabled) return false;
+  const { resolvePlanHumanHold, recordPlanHumanHold } = await import('./plan-human-hold');
+  const hold = await resolvePlanHumanHold(taskId);
+  if (!hold) return true;
+  await recordPlanHumanHold(taskId, hold);
+  return false;
 }
 
 /**
