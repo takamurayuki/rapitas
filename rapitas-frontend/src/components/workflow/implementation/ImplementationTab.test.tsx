@@ -4,7 +4,8 @@
  * The 実装 tab must show the changed files, the plan correspondence, commits
  * and PR, the self-verification result and a working link to the execution log.
  */
-import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
+import { PhaseTimeline } from '@/feature/developer-mode/components/phase-timeline';
 import { ImplementationTab } from './ImplementationTab';
 import { usePhaseFocusStore } from '@/feature/developer-mode/components/phase-timeline/phase-focus-store';
 import type { ImplementationSummary } from './implementation-summary.types';
@@ -125,6 +126,36 @@ describe('ImplementationTab', () => {
 
     expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 5 });
     expect(target.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('selects the implement tab of the mounted execution log when pressed', async () => {
+    const phase = (phaseType: string, status: string) => ({
+      phaseType,
+      iterations: [{ iterationNumber: 1, executionIds: [1], status, logLineCount: 0, summary: {} }],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            success: true,
+            workflowMode: 'standard',
+            logs: [],
+            phases: [phase('implement', 'completed'), phase('verify', 'running')],
+          }),
+      }),
+    );
+    render(<PhaseTimeline taskId={5} isRunning liveLogs={[]} />);
+    show();
+    const tab = (name: RegExp) => screen.getByRole('tab', { name });
+    await waitFor(() => expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
+
+    expect(tab(/phaseLabel.implement/)).toHaveAttribute('aria-selected', 'true');
+    vi.unstubAllGlobals();
   });
 
   it('explains when no execution log can take the request, until one does', () => {
