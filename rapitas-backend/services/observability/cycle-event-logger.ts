@@ -89,6 +89,8 @@ export type CycleEventName =
   | 'theme.waiting_for_merge'
   // task 1174: current task waits at a calendar phase checkpoint
   | 'theme.waiting_for_calendar_slot'
+  // task 1592: current task is held at the pre-implementer parallel re-check
+  | 'theme.waiting_for_parallel_recheck'
   // A theme reporting running while it has selected NOTHING and has nothing
   // dispatchable — the state that produced a four-hour silent outage on
   // 2026-09-27, watched by auto-run-no-selection-watch.

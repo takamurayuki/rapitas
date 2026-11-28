@@ -41,6 +41,14 @@ mock.module('./completion-gate', () => ({
   researchConcludesNoChange: (c: string) => c.includes('## 結論: 修正不要'),
 }));
 mock.module('../memory/timeline', () => ({ appendEvent: () => Promise.resolve() }));
+// The CI-repair publication itself is covered in ci-repair-round/; here only its crash matters.
+let publishCrashes = false;
+mock.module('./ci-repair-round', () => ({
+  publishCiRepairFixBeforeVerify: async () => {
+    if (publishCrashes) throw new Error('publication crashed');
+    return true;
+  },
+}));
 
 const { runPostProcessing } = await import('./workflow-cli-executor-postprocess');
 
@@ -63,6 +71,7 @@ beforeEach(() => {
   transitions.length = 0;
   advances.length = 0;
   researchContent = null;
+  publishCrashes = false;
   findQueueOwner.mockReset();
   findQueueOwner.mockResolvedValue(null);
 });
@@ -101,6 +110,31 @@ test('owner lookup failure does not start a competing execution', async () => {
     ...base,
     transition: { role: 'implementer' } as never,
     phaseStatus: 'in_progress',
+  });
+  await Bun.sleep(1100);
+  expect(advances).toEqual([]);
+});
+
+// Task 1599 R1: a crashed CI-repair publication must not count as published.
+test('a crashing CI-repair publication does not start the verifier', async () => {
+  publishCrashes = true;
+  await runPostProcessing({
+    ...base,
+    transition: { role: 'implementer' } as never,
+    phaseStatus: 'in_progress',
+  });
+  await Bun.sleep(1100);
+  expect(advances).toEqual([]);
+});
+
+test('an injected publication that throws does not start the verifier either', async () => {
+  await runPostProcessing({
+    ...base,
+    transition: { role: 'implementer' } as never,
+    phaseStatus: 'in_progress',
+    publishCiRepairFix: async () => {
+      throw new Error('boom');
+    },
   });
   await Bun.sleep(1100);
   expect(advances).toEqual([]);

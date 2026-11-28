@@ -20,7 +20,9 @@ import {
   localDateStamp,
   type DailyReportRaw,
 } from './daily-report-core';
+import { PLAN_CRITIC_CAUSES, type RawCriticTransition } from './daily-report-critic';
 import { runBriefingHook } from './briefing/briefing-hook';
+import { appendSelfVerifyMissSection, loadSelfVerifyMissSummary } from './self-verify-miss-section';
 import {
   aiFormatDailyReport,
   formatDailyReport,
@@ -76,6 +78,22 @@ export async function countCycleLogRestarts(windowStart: Date, now: Date): Promi
     }
   }
   return count;
+}
+
+/** Best-effort: a failed lookup yields null so the report still ships. */
+async function collectCriticTransitions(
+  windowStart: Date,
+  now: Date,
+): Promise<RawCriticTransition[] | null> {
+  try {
+    return await prisma.workflowTransition.findMany({
+      where: { cause: { in: PLAN_CRITIC_CAUSES }, createdAt: { gte: windowStart, lte: now } },
+      select: { cause: true, metadata: true },
+    });
+  } catch (err) {
+    log.warn({ err }, '[daily-report] Plan critic lookup failed');
+    return null;
+  }
 }
 
 /**
@@ -167,6 +185,7 @@ export async function collectDailyReportData(
     restarts: { fromCycleLog, fromNotifications: restartNotifications },
     themes,
     queueCandidates,
+    criticTransitions: await collectCriticTransitions(windowStart, now),
   };
 }
 
@@ -194,7 +213,10 @@ export async function runDailyReport(): Promise<number> {
   }
 
   const windowStart = new Date(now.getTime() - DAILY_REPORT_WINDOW_MS);
+  // Task 1602: self-verify misses count as activity and get their own section.
+  const missSummary = await loadSelfVerifyMissSummary(windowStart, now);
   const raw = await collectDailyReportData(windowStart, now);
+  raw.selfVerifyMissCount = missSummary?.misses ?? 0;
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -212,6 +234,8 @@ export async function runDailyReport(): Promise<number> {
     }
   }
 
+  // After the AI polish, so the counts and rates are never rewritten.
+  reportMarkdown = appendSelfVerifyMissSection(reportMarkdown, missSummary);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -243,6 +267,8 @@ export async function runDailyReport(): Promise<number> {
         upcomingQueue: data.upcomingQueue,
         restartBreakdown: data.restartBreakdown,
         humanIntervention: data.humanIntervention,
+        planCritic: data.planCritic,
+        selfVerifyMisses: missSummary,
       },
       reportMarkdown,
     },

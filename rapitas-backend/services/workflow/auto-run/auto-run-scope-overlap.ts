@@ -11,8 +11,29 @@
  * (`rapitas-backend/services/a.ts` vs `services/a.ts`) without the false
  * positive of a bare endsWith (`foo/ab.ts` must NOT match `b.ts`).
  */
+// NOTE: A plan line that names only one of these names (no directory) says nothing
+// about WHICH file it means — there are hundreds of `index.ts`. Suffix matching it
+// against every `.../index.ts` refused every candidate next to a task whose plan
+// mentioned a bare `index.ts` (2026-11-29: six urgent tasks kept out of a slot).
+const GENERIC_BASENAMES = new Set([
+  'index.ts',
+  'index.tsx',
+  'index.js',
+  'index.cjs',
+  'index.mjs',
+  'types.ts',
+  'utils.ts',
+  'constants.ts',
+  'page.tsx',
+  'layout.tsx',
+  'route.ts',
+  'readme.md',
+]);
+
 function fileMatches(a: string, b: string): boolean {
   if (a === b) return true;
+  const bareGeneric = (p: string) => !p.includes('/') && GENERIC_BASENAMES.has(p.toLowerCase());
+  if (bareGeneric(a) || bareGeneric(b)) return false;
   return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 }
 
