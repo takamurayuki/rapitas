@@ -5,7 +5,31 @@
  * CiRepairPublishDeps. Not responsible for the publication order itself
  * (ci-repair-publish.ts).
  */
-import type { CiRepairPublishDeps } from './ci-repair-publish';
+import { prisma as defaultPrisma } from '../../../config';
+import type { CiRepairPublishDeps, CiRepairPublishOutcome } from './ci-repair-publish';
+
+/**
+ * Hand back the task's `running` queue item as `failed`, so the WorkflowRunner's
+ * per-pass isItemStillOwned check stops it before it starts the verifier.
+ * Conditional on `status: 'running'`, so a repeat call changes nothing.
+ *
+ * @param taskId - Task whose round failed / 失敗したタスク
+ * @param outcome - Publication outcome for the error message / 公開処理の結果
+ */
+export async function releaseRunningQueueItem(
+  taskId: number,
+  outcome: CiRepairPublishOutcome,
+): Promise<void> {
+  // NOTE: `failed`, not `cancelled` — cancelled means a stop, and the two must stay distinguishable.
+  await defaultPrisma.workflowQueueItem.updateMany({
+    where: { taskId, status: 'running' },
+    data: {
+      status: 'failed',
+      errorMessage: `ci_repair_publish_failed: ${outcome}`,
+      completedAt: new Date(),
+    },
+  });
+}
 
 /**
  * Build the production deps for the CI-repair publication.
@@ -48,8 +72,10 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
     readWorkflowStatus: async (id) =>
       (await prisma.task.findUnique({ where: { id }, select: { workflowStatus: true } }))
         ?.workflowStatus ?? null,
+    // writeBlockedTask reads the latest updatedAt on every call, so a retry is a fresh CAS.
     block: async (id) => {
       await blocked.writeBlockedTask(prisma, id);
     },
+    releaseQueueItem: releaseRunningQueueItem,
   };
 }

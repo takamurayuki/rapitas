@@ -41,7 +41,8 @@ export async function findCompletionEventExecution(
 
 /**
  * Publish a CI-repair fix before the verifier (no-op outside a round). An
- * unexpected error falls back to the pre-1599 order rather than stranding the task.
+ * unexpected error stops the round: the fix may be unpublished, and a verifier
+ * started anyway would judge the stale failed head (1585).
  *
  * @param taskId - Task whose implementer succeeded / 実装担当が終わったタスク
  * @returns True when the next phase may start / 次の段階へ進んでよければ true
@@ -52,7 +53,8 @@ async function publishCiRepairFixDefault(taskId: number): Promise<boolean> {
     return await publishCiRepairFixBeforeVerify(taskId);
   } catch (err) {
     log.error({ err, taskId }, '[WorkflowCLIExecutor] CI-repair publication crashed');
-    return true;
+    // NOTE: Task 1599 R1 — was `return true`, which let a crash start the verifier.
+    return false;
   }
 }
 
@@ -188,7 +190,11 @@ export async function runPostProcessing(params: {
   // before the queue-owner return: the runner starts the verifier as soon as we return.
   if (effectiveSuccess && transition.role === 'implementer') {
     const publish = params.publishCiRepairFix ?? publishCiRepairFixDefault;
-    if (!(await publish(taskId))) return;
+    const mayAdvance = await publish(taskId).catch((err: unknown) => {
+      log.error({ err, taskId }, '[WorkflowCLIExecutor] CI-repair publication crashed');
+      return false;
+    });
+    if (!mayAdvance) return;
   }
 
   const canAutoAdvance =

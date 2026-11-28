@@ -17,6 +17,7 @@ import {
   type CiRepairRoundRecord,
 } from './round-state';
 import type { GitRunner, PublishTarget } from './publish-target';
+import { pushToPrBranch, revParse } from './ci-repair-push-step';
 import { loadDefaultDeps } from './publish-default-deps';
 
 const log = createLogger('workflow:ci-repair-publish');
@@ -32,7 +33,8 @@ export type CiRepairPublishOutcome =
   | 'presave_failed'
   | 'commit_failed'
   | 'push_rejected'
-  | 'push_failed';
+  | 'push_failed'
+  | 'publish_crashed';
 
 /** Outcome plus the evidence recorded for it. */
 export interface CiRepairPublishResult {
@@ -70,10 +72,10 @@ export interface CiRepairPublishDeps {
   readWorkflowStatus(taskId: number): Promise<string | null>;
   /** Conditional `status: blocked` write; may throw when it loses the CAS. */
   block?(taskId: number): Promise<void>;
+  /** Hand back the task's `running` queue item so the runner stops advancing it. */
+  releaseQueueItem?(taskId: number, outcome: CiRepairPublishOutcome): Promise<void>;
 }
 
-const NON_FAST_FORWARD_RE = /non-fast-forward|fetch first|tip of your current branch is behind/i;
-const SHA_RE = /^[0-9a-f]{40}$/i;
 const PROCEEDING: ReadonlySet<CiRepairPublishOutcome> = new Set([
   'not_ci_repair_round',
   'canceled',
@@ -86,11 +88,6 @@ function done(
   extra: Omit<CiRepairPublishResult, 'outcome' | 'proceed'> = {},
 ): CiRepairPublishResult {
   return { outcome, proceed: PROCEEDING.has(outcome), ...extra };
-}
-
-async function revParse(git: GitRunner, cwd: string, ref: string): Promise<string | null> {
-  const out = (await git(['rev-parse', ref], cwd).catch(() => '')).trim();
-  return SHA_RE.test(out) ? out : null;
 }
 
 /**
@@ -168,33 +165,10 @@ export async function pushCiRepairFixIfDue(
   }
 
   if (localHead !== remoteHead) {
-    // Re-check right before the irreversible step: a stop may have landed meanwhile.
-    if (await d.isCancelled(taskId)) return done('canceled', evidence());
-    let pushed = await d.push(cwd, branch);
-    if (!pushed.success && NON_FAST_FORWARD_RE.test(pushed.error ?? '')) {
-      // update-branch moved only the remote; take it in once (no rebase: no history rewrite).
-      const merged = await d
-        .git(['merge', '--no-edit', `origin/${branch}`], cwd)
-        .then(() => true)
-        .catch(async (err: unknown) => {
-          await d.git(['merge', '--abort'], cwd).catch(() => '');
-          log.warn(
-            { err, taskId, branch },
-            '[ci-repair-publish] merge of the remote head conflicted',
-          );
-          return false;
-        });
-      if (!merged) return done('push_rejected', { ...evidence(), reason: 'merge conflict' });
-      pushed = await d.push(cwd, branch);
-      if (!pushed.success) return done('push_rejected', { ...evidence(), reason: pushed.error });
-    } else if (!pushed.success) {
-      return done('push_failed', { ...evidence(), reason: pushed.error });
-    }
-    localHead = await revParse(d.git, cwd, 'HEAD');
-    remoteHead = await revParse(d.git, cwd, remoteRef);
-    if (!localHead || localHead !== remoteHead) {
-      return done('push_failed', { ...evidence(), reason: 'remote head does not match HEAD' });
-    }
+    const step = await pushToPrBranch(d, { taskId, cwd, branch, remoteRef });
+    if (!step.ok) return done(step.outcome, { ...evidence(), reason: step.reason });
+    localHead = step.localHead;
+    remoteHead = step.remoteHead;
   }
 
   const ev = { ...evidence(), pushedSha: localHead };
@@ -263,12 +237,20 @@ export async function blockCiRepairRound(
       },
     ),
   );
-  try {
-    await d.block?.(taskId);
-  } catch (err) {
-    // Lost the updatedAt CAS: another path rewrote the task. The record stays; do not advance.
-    log.warn({ err, taskId }, '[ci-repair-publish] could not write blocked after publish failure');
+  // Lost the updatedAt CAS: another path rewrote the task. block re-reads the row, so retry once.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await d.block?.(taskId);
+      break;
+    } catch (err) {
+      log.warn({ err, taskId, attempt }, '[ci-repair-publish] could not write blocked');
+    }
   }
+  // NOTE: Task 1599 R3 — released whether or not blocked landed: the runner re-checks
+  // isItemStillOwned each pass, and this is a different row from the task's CAS.
+  await d.releaseQueueItem?.(taskId, result.outcome).catch((err: unknown) => {
+    log.warn({ err, taskId }, '[ci-repair-publish] could not release the queue item');
+  });
   log.warn({ taskId, ...result }, '[ci-repair-publish] CI repair round blocked');
 }
 
@@ -284,8 +266,18 @@ export async function publishCiRepairFixBeforeVerify(
   taskId: number,
   injected?: CiRepairPublishDeps,
 ): Promise<boolean> {
-  const result = await pushCiRepairFixIfDue(taskId, injected);
+  let result: CiRepairPublishResult;
+  try {
+    result = await pushCiRepairFixIfDue(taskId, injected);
+  } catch (err) {
+    // NOTE: Task 1599 R1 — a crash is not a success: the fix may be unpublished.
+    result = done('publish_crashed', { reason: err instanceof Error ? err.message : String(err) });
+  }
+  // A stop owns its own outcome: neither a publish failure nor a reason to start the verifier.
+  if (result.outcome === 'canceled') return false;
   if (result.proceed) return true;
-  await blockCiRepairRound(taskId, result, injected);
+  await blockCiRepairRound(taskId, result, injected).catch((err: unknown) => {
+    log.error({ err, taskId }, '[ci-repair-publish] settling the failed round crashed');
+  });
   return false;
 }

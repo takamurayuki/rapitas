@@ -31,6 +31,10 @@ export interface FakeRepo {
   /** Return values of successive isCancelled calls (last one repeats). */
   cancelled: boolean[];
   pushes: string[];
+  /** Every push call, successful or not. */
+  pushAttempts: number;
+  /** Task ids whose running queue item was released. */
+  released: number[];
   gitCalls: string[][];
   records: RecordTransitionInput[];
 }
@@ -50,6 +54,8 @@ export function makeRepo(over: Partial<FakeRepo> = {}): FakeRepo {
     commitFails: false,
     cancelled: [false],
     pushes: [],
+    pushAttempts: 0,
+    released: [],
     gitCalls: [],
     records: [],
     ...over,
@@ -114,6 +120,7 @@ export function fakeDeps(
       throw new Error(`unexpected git ${args.join(' ')}`);
     },
     push: async (_cwd, branch) => {
+      repo.pushAttempts++;
       if (repo.pushError) return { success: false, error: repo.pushError };
       if (repo.remoteAhead) {
         return { success: false, error: '! [rejected] (non-fast-forward)' };
@@ -126,5 +133,8 @@ export function fakeDeps(
       repo.records.push(input);
     },
     readWorkflowStatus: async () => 'in_progress',
+    releaseQueueItem: async (taskId) => {
+      repo.released.push(taskId);
+    },
   };
 }
