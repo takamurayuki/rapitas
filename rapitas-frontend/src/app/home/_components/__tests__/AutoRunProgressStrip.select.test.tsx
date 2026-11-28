@@ -206,7 +206,7 @@ describe('AutoRunProgressStrip — task dropdown', () => {
     expect(stateOf('research')).toBe('current');
   });
 
-  it('8秒ごとに更新し、失敗時は成功値を保ち、アンマウントで取得を止める', async () => {
+  it('通知が無ければ30秒ごとに更新し、失敗時は成功値を保ち、アンマウントで取得を止める', async () => {
     vi.useFakeTimers();
     const { unmount } = renderStrip(both);
     expect(fetch).not.toHaveBeenCalled();
@@ -214,19 +214,19 @@ describe('AutoRunProgressStrip — task dropdown', () => {
     await act(async () => {});
     expect(stateOf('implement')).toBe('current');
     vi.mocked(fetch).mockRejectedValueOnce(new Error('通信失敗'));
-    await act(async () => vi.advanceTimersByTime(8000));
+    await act(async () => vi.advanceTimersByTime(30000));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(stateOf('implement')).toBe('current');
     vi.mocked(fetch).mockResolvedValueOnce({
       ok: true,
       json: async () => ({ workflowStatus: 'in_progress', workflowMode: 'standard' }),
     } as Response);
-    await act(async () => vi.advanceTimersByTime(8000));
+    await act(async () => vi.advanceTimersByTime(30000));
     expect(stateOf('verify')).toBe('current');
     const signal = vi.mocked(fetch).mock.calls[2][1]?.signal;
     unmount();
     expect(signal?.aborted).toBe(true);
-    await act(async () => vi.advanceTimersByTime(16000));
+    await act(async () => vi.advanceTimersByTime(60000));
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
