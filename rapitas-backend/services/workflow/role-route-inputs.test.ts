@@ -74,6 +74,8 @@ describe('routeModelForRole', () => {
       inferProviderFromModelId: mock(() => null),
     }));
     mock.module('./task-budget', () => ({
+      resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+      taskBudgetHardMultiple: () => 2,
       resolveTaskBudgetCap: () =>
         Promise.resolve({
           spentUsd: 0,

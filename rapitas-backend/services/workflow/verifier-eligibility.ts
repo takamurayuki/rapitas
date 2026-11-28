@@ -23,9 +23,9 @@
  */
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import { findModelEntry, tierAtLeast } from '../ai/model-tier-table/tier-table';
 import type { ExecutorRef } from '../ai/model-tier-table/seat-planner';
 import { REVIEW_ROLES } from './review-floor';
+import { judgeModelForReview } from './verifier-model-eligibility';
 import type { CompletionCheckSource } from './verifier-completion-check';
 
 const log = createLogger('workflow:verifier-eligibility');
@@ -111,11 +111,6 @@ export type VerifierEligibility =
   /** The record could not be read; the gate stops. */
   | { status: 'lookup_failed'; role: null; model: null; executor: null; reason: string };
 
-/** A dated snapshot (`…-20261101`) is judged as the row it snapshots. */
-function entryOf(model: string) {
-  return findModelEntry(model) ?? findModelEntry(model.replace(/-\d{8}$/, ''));
-}
-
 /**
  * Judge the newest verifier-role run of a task.
  *
@@ -163,36 +158,11 @@ export async function judgeVerifierEligibility(
     }
     const { resolveExecutor } = await import('../ai/model-tier-table/executor-model');
     const executor = await resolveExecutor(taskId);
-    const entry = entryOf(model);
-    if (!entry) {
-      return {
-        status: 'ineligible',
-        role,
-        model,
-        executor,
-        reason: `${role} のモデル ${model} はティア表に登録がなく、レビューに置けない`,
-      };
-    }
-    if (entry.status !== 'current' || !entry.roles.review) {
-      return {
-        status: 'ineligible',
-        role,
-        model,
-        executor,
-        reason: `${role} のモデル ${model}（${entry.tier}）はティア表でレビュー不可`,
-      };
-    }
-    if (executor.tier !== 'free' && !tierAtLeast(entry.tier, executor.tier)) {
-      const who = executor.verified
-        ? `実行役 ${executor.modelId}（${executor.tier}）`
-        : '実行役（実行記録で未確認のため premium とみなす）';
-      return {
-        status: 'ineligible',
-        role,
-        model,
-        executor,
-        reason: `${role} のモデル ${model}（${entry.tier}）が${who}を下回る`,
-      };
+    // NOTE: The tier rule moved to verifier-model-eligibility.ts so the
+    // budget dispatch guard applies it before launch; wording is unchanged.
+    const verdict = judgeModelForReview(role, model, executor);
+    if (!verdict.ok) {
+      return { status: 'ineligible', role, model, executor, reason: verdict.reason };
     }
     return { status: 'eligible', role, model, executor };
   } catch (err) {
