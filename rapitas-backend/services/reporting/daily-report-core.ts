@@ -9,6 +9,11 @@
  */
 import { parseDecider, type DecisionActor } from '../memory/decision-journal';
 import type { TierLedger } from '../workflow/verifier-tier-relief/relief-ledger';
+import {
+  summarizePlanCritic,
+  type PlanCriticSummary,
+  type RawCriticTransition,
+} from './daily-report-critic';
 
 /** Aggregation window: the "last 24 hours" required by task #564. */
 export const DAILY_REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -84,6 +89,10 @@ export interface DailyReportRaw {
    * null / absent when it could not be read.
    */
   tierLedger?: TierLedger | null;
+  /** Plan-critic transitions; omitted = none, null = lookup failed. */
+  criticTransitions?: RawCriticTransition[] | null;
+  /** Self-verify misses in the window (task 1602); any miss makes the day non-empty. */
+  selfVerifyMissCount?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -120,6 +129,8 @@ export interface DailyReportData {
   satiatedReason: string | null;
   /** Cumulative verifier-tier ledger (not windowed), or null when unreadable. */
   tierLedger: TierLedger | null;
+  /** Plan-critic truncation counts. */
+  planCritic: PlanCriticSummary;
   /** True when every aggregated source is zero (skip the AI call). */
   empty: boolean;
 }
@@ -223,7 +234,8 @@ export function buildDailyReportData(raw: DailyReportRaw, now: Date): DailyRepor
     raw.prs.length === 0 &&
     raw.concerns.length === 0 &&
     decisions.length === 0 &&
-    restartCount === 0;
+    restartCount === 0 &&
+    (raw.selfVerifyMissCount ?? 0) === 0;
 
   return {
     date: localDateStamp(now),
@@ -241,6 +253,7 @@ export function buildDailyReportData(raw: DailyReportRaw, now: Date): DailyRepor
     satiated,
     satiatedReason,
     tierLedger: raw.tierLedger ?? null,
+    planCritic: summarizePlanCritic(raw.criticTransitions),
     empty,
   };
 }

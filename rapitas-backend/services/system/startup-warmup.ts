@@ -29,6 +29,7 @@ import { startCpuUsageMonitorIfEnabled } from './cpu-usage-monitor';
 import { startEventLoopLagWatchdog } from './event-loop-lag-watchdog';
 import { startResourceTelemetryIfEnabled } from './resource-telemetry';
 import { WorkflowQueueService } from '../workflow/workflow-queue';
+import { startHomeStateWatcher } from '../communication/home-state/home-state-watcher';
 
 const log = createLogger('server');
 
@@ -108,6 +109,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['supervision-heartbeat-scheduler', () => startSupervisionHeartbeatScheduler()],
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
     ['notes-jobs', () => startNotesJobsTask()],
+    ['home-state-watcher', () => startHomeStateWatcher()],
   ]);
   markWarmupComplete();
   log.info('Startup warm-up complete');
