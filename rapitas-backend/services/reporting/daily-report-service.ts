@@ -21,6 +21,8 @@ import {
   type DailyReportRaw,
 } from './daily-report-core';
 import { runBriefingHook } from './briefing/briefing-hook';
+import { loadTierLedger } from '../workflow/verifier-tier-relief/relief-ledger';
+import { notifyTierComparisonIfDue } from '../workflow/verifier-tier-relief/relief-notify';
 import {
   aiFormatDailyReport,
   formatDailyReport,
@@ -153,6 +155,8 @@ export async function collectDailyReportData(
     ]);
 
   const fromCycleLog = await countCycleLogRestarts(windowStart, now);
+  // Never throws: an unreadable ledger only drops its section (task 1589).
+  const tierLedger = await loadTierLedger(now);
 
   return {
     tasks: completed.map((t) => ({
@@ -167,6 +171,7 @@ export async function collectDailyReportData(
     restarts: { fromCycleLog, fromNotifications: restartNotifications },
     themes,
     queueCandidates,
+    tierLedger,
   };
 }
 
@@ -252,6 +257,9 @@ export async function runDailyReport(): Promise<number> {
     { date, aiFormatted, satiated: data.satiated, completed: data.completedTasks.length },
     '[daily-report] Daily report created',
   );
+  // The one-time per-tier comparison rides the morning run; it never throws,
+  // so a failure cannot take the report down (task 1589).
+  await notifyTierComparisonIfDue(data.tierLedger);
   // Fail-open audio briefing: runBriefingHook never throws and adds no
   // notification unless audio was actually produced.
   await runBriefingHook(

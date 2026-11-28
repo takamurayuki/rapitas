@@ -8,6 +8,7 @@
  * daily-report-format.
  */
 import { parseDecider, type DecisionActor } from '../memory/decision-journal';
+import type { TierLedger } from '../workflow/verifier-tier-relief/relief-ledger';
 
 /** Aggregation window: the "last 24 hours" required by task #564. */
 export const DAILY_REPORT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -78,6 +79,11 @@ export interface DailyReportRaw {
   restarts: RawRestartCounts;
   themes: RawThemeAutoRun[];
   queueCandidates: RawQueueTask[];
+  /**
+   * Below-tier verifier relief ledger since recording began (task 1589);
+   * null / absent when it could not be read.
+   */
+  tierLedger?: TierLedger | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +118,8 @@ export interface DailyReportData {
   upcomingQueue: Array<{ id: number; title: string; priority: string }>;
   satiated: boolean;
   satiatedReason: string | null;
+  /** Cumulative verifier-tier ledger (not windowed), or null when unreadable. */
+  tierLedger: TierLedger | null;
   /** True when every aggregated source is zero (skip the AI call). */
   empty: boolean;
 }
@@ -232,6 +240,7 @@ export function buildDailyReportData(raw: DailyReportRaw, now: Date): DailyRepor
     upcomingQueue,
     satiated,
     satiatedReason,
+    tierLedger: raw.tierLedger ?? null,
     empty,
   };
 }

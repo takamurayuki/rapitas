@@ -8,7 +8,7 @@
  * 公開処理が binding 不一致で再保留しても、古い override で 許可=true・
  * 保留読み取り0回・適格性検査0回 だった）。実物の verifier-eligibility を通す。
  */
-import { beforeEach, expect, mock, test } from 'bun:test';
+import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -35,7 +35,31 @@ mock.module('./review-hold', () => ({
 let currentSha: string | null = 'sha-A';
 let currentWorktree: string | null = '/wt/1471';
 let currentTree: string | null = 'tree-A';
-mock.module('./verify-jury-completion', () => ({ readVerifySha256: async () => currentSha }));
+mock.module('./verify-jury-completion', () => ({
+  readVerifySha256: async () => currentSha,
+  // Task 1589 relief: no jury completion matches the current diff in these tests.
+  findJuryGateCompletion: async () => null,
+}));
+// Task 1589: what the below-tier relief reads once the worktree is gone (or not).
+let reliefWorktree: string | null = null;
+let reliefFingerprint: string | null = null;
+let tierVerdicts: Array<{ payload: unknown }> = [];
+mock.module('../memory/timeline', () => ({
+  appendEvent: async () => ({ id: 1 }),
+  queryEvents: async (o: { eventType?: string }) => {
+    const events = o.eventType === 'verifier_tier_verdict' ? tierVerdicts : [];
+    return { events, total: events.length };
+  },
+}));
+mock.module('../agents/verification/review-diff-fingerprint', () => ({
+  currentDiffFingerprint: async () => reliefFingerprint,
+}));
+mock.module('../agents/verification/runtime-smoke/runtime-config', () => ({
+  resolveRuntimeConfig: async () => null,
+}));
+mock.module('../agents/verification/automated-verifier', () => ({
+  requiresTestsForTask: () => true,
+}));
 mock.module('./publish/workflow-auto-commit-binding', () => ({
   resolvePublishWorktree: async () => currentWorktree,
   publishBindingDrift: async () => null,
@@ -49,6 +73,7 @@ mock.module('./publish/workflow-auto-commit-tree-identity', () => ({
 }));
 
 let verifierModel: string | null = null;
+let implementerModel = 'claude-sonnet-5-5';
 const verifierLookup = mock(async () => ({
   modelName: verifierModel,
   status: 'completed',
@@ -71,7 +96,10 @@ mock.module('../../config/database', () => ({
     },
     agentExecution: {
       findFirst: verifierLookup,
-      findMany: async () => [{ modelName: 'claude-sonnet-5-5' }],
+      findMany: async () => [{ modelName: implementerModel }],
+    },
+    agentSession: {
+      findFirst: async () => (reliefWorktree ? { worktreePath: reliefWorktree } : null),
     },
     workflowTransition: {
       findFirst: async (a: { where?: { cause?: { in?: string[] } } }) => {
@@ -84,6 +112,12 @@ mock.module('../../config/database', () => ({
 }));
 
 const { verifierConfirmedForCompletion } = await import('./verifier-completion-check');
+const { computeCriteriaRevision } = await import('../task/task-criteria-revision');
+const CRITERIA_REVISION = computeCriteriaRevision({
+  goals: null,
+  constraints: null,
+  acceptanceCriteria: null,
+});
 
 beforeEach(() => {
   verifierModel = null; // the verifier never reported its model → re-judging refuses
@@ -93,6 +127,10 @@ beforeEach(() => {
   currentSha = 'sha-A';
   currentWorktree = '/wt/1471';
   currentTree = 'tree-A';
+  implementerModel = 'claude-sonnet-5-5';
+  reliefWorktree = null;
+  reliefFingerprint = null;
+  tierVerdicts = [];
   verifierLookup.mockClear();
   probeReviewHold.mockClear();
   stagedTreeIdentity.mockClear();
@@ -164,4 +202,40 @@ test('先送りの後に「解消」の記録があれば、検証役が適格�
   older = [{ cause: 'verifier_eligibility_deferred', metadata: {} }];
   verifierModel = 'claude-opus-5-5';
   expect(await verifierConfirmedForCompletion(1498, 'merge_recovery')).toBe(true);
+});
+
+// Task 1589: a below-tier verdict relieved at save time must not be held again
+// by the later completion paths (merge watcher etc.) — unless the diff moved.
+describe('格が下の検証を緩和して進めたタスクの、後の完了経路', () => {
+  beforeEach(() => {
+    implementerModel = 'claude-opus-5-5';
+    verifierModel = 'claude-sonnet-5-5';
+    latest = { cause: 'file_saved:verify', metadata: null };
+    tierVerdicts = [
+      {
+        payload: {
+          relieved: true,
+          verifySha256: 'sha-A',
+          criteriaRevision: CRITERIA_REVISION,
+        },
+      },
+    ];
+  });
+
+  test('緩和の記録があり、worktree が消えた後（マージ後）なら完了を許す', async () => {
+    expect(await verifierConfirmedForCompletion(1471, 'merge_watcher')).toBe(true);
+    expect(holdForHumanReview).not.toHaveBeenCalled();
+  });
+
+  test('緩和の記録があっても、差分が変わっていれば（同じ差分のレビュー記録がない）拒否する', async () => {
+    reliefWorktree = '/wt/1471';
+    reliefFingerprint = 'fp-new';
+    expect(await verifierConfirmedForCompletion(1471, 'merge_watcher')).toBe(false);
+    expect(holdForHumanReview.mock.calls[0][0].reason).toBe('ineligible_verifier');
+  });
+
+  test('verify.md が変わっていれば、緩和の記録を使わない', async () => {
+    currentSha = 'sha-B';
+    expect(await verifierConfirmedForCompletion(1471, 'merge_watcher')).toBe(false);
+  });
 });

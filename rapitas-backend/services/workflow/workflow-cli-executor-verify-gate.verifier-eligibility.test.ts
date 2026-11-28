@@ -7,7 +7,12 @@
  * ゲート）にしかなく、既存 PR の再検証では不適格な検証役でも完了へ進めた。
  * エピローグは実行後なので、実モデル未報告は未確認として保留する（指摘5）。
  */
-import { beforeEach, expect, mock, test } from 'bun:test';
+import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import {
+  installReliefEvidenceMocks,
+  reliefEvidence,
+  resetReliefEvidence,
+} from './verifier-tier-relief/relief-evidence.fixture';
 
 const noopLogger = { info() {}, error() {}, warn() {}, debug() {}, fatal() {} };
 mock.module('../../config/logger', () => ({
@@ -84,8 +89,12 @@ mock.module('../../config/database', () => ({
       findMany: async () => [{ modelName: 'claude-opus-5-5' }],
     },
     workflowRoleConfig: { findFirst: async () => ({ modelId: 'claude-opus-5-5' }) },
+    // Read by the tier relief (task 1589).
+    agentSession: { findFirst: async () => ({ worktreePath: '/wt' }) },
+    task: { findUnique: async () => ({ title: 'Implement requirement', description: null }) },
   },
 }));
+installReliefEvidenceMocks();
 const holdForHumanReview = mock(
   async (_p: Record<string, unknown>): Promise<'held' | 'cas_lost'> => 'held',
 );
@@ -110,8 +119,10 @@ beforeEach(() => {
   prLinked = true;
   completeReview.mockClear();
   fallbackJury.mockClear();
-  autoCommit.mockClear();
+  autoCommit.mockReset().mockResolvedValue({});
   holdForHumanReview.mockReset().mockResolvedValue('held');
+  fallbackJury.mockReset().mockResolvedValue({ stop: false });
+  resetReliefEvidence(true);
 });
 
 test('既存 PR があっても、不適格な検証役（Haiku）の判定では完了させず保留する', async () => {
@@ -147,4 +158,54 @@ test('PR がない場合も、陪審・commit/PR の前で止める', async () =
 test('適格な検証役なら、既存 PR の再検証はこれまでどおり完了する', async () => {
   expect(await resolveVerifyPhaseStatus(params())).toBe('completed');
   expect(holdForHumanReview).not.toHaveBeenCalled();
+});
+
+// Task 1589: Opus implementation, Sonnet verifier — below tier only. The
+// epilogue defers the decision until the fallback jury of this diff, then lets
+// the measured checks plus that review decide instead of a human.
+describe('格が下の検証役（standard）の緩和', () => {
+  beforeEach(() => {
+    verifierModel = 'claude-sonnet-5-5';
+  });
+
+  test('実測7種と差分レビューが揃えば、陪審の後で判定し直して commit/PR へ進める', async () => {
+    expect(await resolveVerifyPhaseStatus(params())).toBe('completed');
+    expect(fallbackJury).toHaveBeenCalledTimes(1);
+    expect(autoCommit).toHaveBeenCalledTimes(1);
+    expect(holdForHumanReview).not.toHaveBeenCalled();
+  });
+
+  test('coverage がなければ、陪審は走らせるが commit/PR の前で保留する', async () => {
+    const m = reliefEvidence.measurement!;
+    m.checks = m.checks.filter((c) => c.name !== 'coverage');
+    expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+    expect(fallbackJury).toHaveBeenCalledTimes(1);
+    expect(autoCommit).not.toHaveBeenCalled();
+    expect(holdForHumanReview.mock.calls[0][0].reason).toBe('ineligible_verifier');
+  });
+
+  test('差分レビューが止めたら判定し直さず、その状態を返す', async () => {
+    fallbackJury.mockResolvedValue({ stop: true, phaseStatus: 'in_progress' } as never);
+    expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
+    expect(holdForHumanReview).not.toHaveBeenCalled();
+    expect(autoCommit).not.toHaveBeenCalled();
+  });
+
+  test('autoCommit 無効でも、実測が揃っていれば進む', async () => {
+    autoCommit.mockResolvedValue({
+      requested: { autoCommit: false, autoCreatePR: false },
+    } as never);
+    expect(await resolveVerifyPhaseStatus(params())).toBe('completed');
+    expect(holdForHumanReview).not.toHaveBeenCalled();
+  });
+
+  test('autoCommit 無効で coverage がなければ止まる', async () => {
+    autoCommit.mockResolvedValue({
+      requested: { autoCommit: false, autoCreatePR: false },
+    } as never);
+    const m = reliefEvidence.measurement!;
+    m.checks = m.checks.filter((c) => c.name !== 'coverage');
+    expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+    expect(completeReview).not.toHaveBeenCalled();
+  });
 });

@@ -15,6 +15,7 @@ import { registerVerifyCompletion } from '../../../../services/workflow/verify-c
 import { runVerifyCompletionGate } from './verify-completion-gate';
 import { runAdversarialDiffReview } from './verify-adversarial-review';
 import { runVerifyCommitPrCompletion, type CommitPrCompletionOutcome } from './verify-commit-pr';
+import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
 
 /**
  * Runs the post-save automation for a verify.md that just reached `verify_done`.
@@ -70,6 +71,18 @@ export async function runVerifyPostSaveAutomation(params: {
       preferredBaseBranchForVerify,
     });
 
+    // NOTE: A below-tier verifier is judged again only now (task 1589): relief
+    // needs the jury's pass on this diff, which the gate above could not see.
+    let reliefBlocked = false;
+    if (completionGate.reliefPending && !adversarial.verifyGateBlocked) {
+      const relief = await holdIfVerifierIneligible({
+        taskId,
+        source: 'http_save',
+        phase: 'in_run',
+      });
+      reliefBlocked = relief.outcome !== 'ok';
+    }
+
     return runVerifyCommitPrCompletion({
       completionReceipt: params.completionReceipt,
       taskId,
@@ -79,7 +92,9 @@ export async function runVerifyPostSaveAutomation(params: {
       // lets the jury run above but never commit/PR/complete here — the run's
       // epilogue or the manual post-run settle decides once the model is known.
       verifyGateBlocked:
-        adversarial.verifyGateBlocked || completionGate.completionDeferred === true,
+        adversarial.verifyGateBlocked ||
+        completionGate.completionDeferred === true ||
+        reliefBlocked,
       staleVerifyRequest: adversarial.staleVerifyRequest,
       isConflictResolutionTask,
       conflictTask,
