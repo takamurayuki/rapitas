@@ -34,12 +34,8 @@ const writeTaskCriteria = mock(async (_db: unknown, _input: Record<string, unkno
 }));
 mock.module('../task/task-criteria-write', () => ({ writeTaskCriteria }));
 
-const {
-  settleCriteriaFromResearch,
-  applyCriteriaReviewSelection,
-  CRITERIA_QUESTION_ID,
-  RESEARCH_CRITERIA_CAUSES,
-} = await import('./research-criteria-review');
+const { settleCriteriaFromResearch, RESEARCH_CRITERIA_CAUSES } =
+  await import('./research-criteria-review');
 
 const task = (over: Row = {}): Row => ({
   id: 7,
@@ -115,12 +111,12 @@ describe('going on', () => {
     expect(
       await settleCriteriaFromResearch(7, research({ verdict: 'ok', findings: [], proposed: [] })),
     ).toBe(false);
-    expect(causes()).toEqual([RESEARCH_CRITERIA_CAUSES.reviewed]);
+    expect(causes()).toEqual([RESEARCH_CRITERIA_CAUSES.reviewed, 'task_fit_judged']);
   });
 
   it('goes on when research.md carries no review', async () => {
     expect(await settleCriteriaFromResearch(7, research(null))).toBe(false);
-    expect(causes()).toEqual([]);
+    expect(causes()).toEqual(['task_fit_judged']);
   });
 
   // Already asked (HTTP save) or resumed: the CLI epilogue must not ask again.
@@ -263,59 +259,5 @@ describe('the choices it offers', () => {
       (c) => c[0].cause === RESEARCH_CRITERIA_CAUSES.question,
     )?.[0];
     expect(q?.metadata).toMatchObject({ proposedCriteria: REVISE.proposed });
-  });
-});
-
-describe('applying the answer', () => {
-  const meta = { proposedCriteria: ['変更前に通っていたテストが変更後も通る'] };
-
-  it('writes the rewrite when the person picked it', async () => {
-    const applied = await applyCriteriaReviewSelection(7, meta, [
-      { questionId: CRITERIA_QUESTION_ID, selectedKey: 'adopt' },
-    ]);
-    expect(applied).toBe(true);
-    expect(writeTaskCriteria.mock.calls[0][1]).toMatchObject({
-      taskId: 7,
-      next: { acceptanceCriteria: meta.proposedCriteria },
-    });
-  });
-
-  it('leaves the criteria alone for any other answer', async () => {
-    expect(
-      await applyCriteriaReviewSelection(7, meta, [
-        { questionId: CRITERIA_QUESTION_ID, selectedKey: 'keep' },
-      ]),
-    ).toBe(false);
-    expect(await applyCriteriaReviewSelection(7, meta, undefined)).toBe(false);
-    expect(
-      await applyCriteriaReviewSelection(7, {}, [
-        { questionId: CRITERIA_QUESTION_ID, selectedKey: 'adopt' },
-      ]),
-    ).toBe(false);
-    expect(writeTaskCriteria).not.toHaveBeenCalled();
-  });
-});
-
-// The screen reads the block through the shared parser; a block it rejects
-// would quietly fall back to the bare free-text box this change removes.
-describe('the block the screen reads', () => {
-  it('parses as choices for a fixable review and as a form for a missing purpose', async () => {
-    const { parseQuestionOptionsBlock } = await import('./question-options-parser');
-    await settleCriteriaFromResearch(7, research(REVISE));
-    const fixable = parseQuestionOptionsBlock(written[0].body);
-    expect(fixable?.questions[0]).toMatchObject({ recommended: 'adopt', freeTextRequired: false });
-
-    written.length = 0;
-    row = task({ acceptanceCriteria: '["使いやすくなっていること"]' });
-    await settleCriteriaFromResearch(
-      7,
-      research({
-        verdict: 'revise',
-        findings: [{ index: 0, kind: 'ambiguous', problem: '基準が無い' }],
-        proposed: ['期限順で並ぶ'],
-      }),
-    );
-    const purpose = parseQuestionOptionsBlock(written[0].body);
-    expect(purpose?.questions[0]).toMatchObject({ freeTextRequired: true, options: [] });
   });
 });

@@ -14,6 +14,7 @@ import { buildCriticFeedback, buildCriticLessonsSection } from './phase-critic';
 import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import { researchModeDirective } from './workflow-mode-directives';
+import { TASK_FIT_INSTRUCTION } from './task-fit/task-fit';
 import type { ResearcherTexts } from './workflow-role-prompts';
 
 /**
@@ -80,5 +81,5 @@ export async function buildResearcherContext(
   const playbookBlock = playbook ? `\n\n${playbook}` : '';
   // prettier-ignore
   void recordContextMetrics(taskId, 'researcher', mode, { taskInfo, critic: criticBlock, lessons: lessonsBlock, repairRisk: repairRiskBlock, mode: modeBlock, memory: memoryBlock, playbook: playbookBlock, hypothesis: hypothesisBlock, styleRule });
-  return `${taskInfo}${criticBlock}${lessonsBlock}${repairRiskBlock}${modeBlock}${memoryBlock}${playbookBlock}${hypothesisBlock}\n\n${texts.instruction}\n\n${texts.premiseAudit}\n\n${texts.items}\n\n${texts.output}\n\n${questionFormat}\n\n${styleRule}`;
+  return `${taskInfo}${criticBlock}${lessonsBlock}${repairRiskBlock}${modeBlock}${memoryBlock}${playbookBlock}${hypothesisBlock}\n\n${texts.instruction}\n\n${texts.premiseAudit}\n\n${texts.items}\n\n${TASK_FIT_INSTRUCTION[language]}\n\n${texts.output}\n\n${questionFormat}\n\n${styleRule}`;
 }
