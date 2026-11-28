@@ -3,8 +3,8 @@
  *
  * The hang backstop of the auto-run scheduler's advance step: a task that has been the theme's
  * current task longer than MAX_TASK_WALL_MS is force-stopped and skipped — unless it is waiting
- * for a user answer, held by the overlap/calendar guard, parked with an exhausted merge, or still
- * making progress. Split out of auto-run-active-decision.ts (file-size limit); behaviour unchanged.
+ * for a user answer, held by the overlap/calendar guard, waiting for CI, parked with an exhausted
+ * merge, or still making progress. Split out of auto-run-active-decision.ts (file-size limit).
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
@@ -111,6 +111,11 @@ export async function applyTenureWall(
       );
       return true;
     }
+    // Task 1571: waiting for CI is not a hang. BEFORE the hand-off below: that one reads only
+    // merged / exhausted transitions, so an exhaustion older than the current CI wait would
+    // still park the task. A latest cause of exhaustion makes this false, so the hand-off keeps
+    // working. false (not true) so the theme is not wedged on this tick.
+    if (await isTaskAwaitingCi(currentTaskId, prisma)) return false;
     // A task parked at verify_done whose auto-merge candidate is EXHAUSTED has
     // no owner, so `workflowSettled` below would defer forever while this very
     // branch re-enqueues a queue item every tick. Resolve it here instead: park
@@ -131,9 +136,6 @@ export async function applyTenureWall(
       );
       return true;
     }
-    // Task 1571: waiting for CI is not a hang. After the hand-off above so an exhausted merge
-    // still reaches the operator; false (not true) so the theme is not wedged on this tick.
-    if (await isTaskAwaitingCi(currentTaskId, prisma)) return false;
     // Measure time since PROGRESS, not tenure. A multi-phase task legitimately
     // outlives the task wall (the implementer alone may run 56 min against a
     // 45-min wall), and the liveness check below cannot see the phase seam

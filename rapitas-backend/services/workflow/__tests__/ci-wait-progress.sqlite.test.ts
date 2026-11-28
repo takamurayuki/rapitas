@@ -126,8 +126,31 @@ describe('hang backstop', () => {
     await expectQuiet(before);
   });
 
+  test('枯渇の履歴があっても、最新が CI待ちなら引き渡さない', async () => {
+    const taskId = await seedHeldTask(themeId);
+    // Older than the hold seedHeldTask records (ten hours ago).
+    await db.workflowTransition.create({
+      data: {
+        taskId,
+        fromStatus: 'verify_done',
+        toStatus: 'verify_done',
+        actor: 'system',
+        cause: 'auto_merge_exhausted',
+        createdAt: new Date(Date.now() - 11 * 60 * 60 * 1000),
+      },
+    });
+    await seedItem(taskId, themeId, 'running', 'ci_wait');
+    await seedAutoRun(themeId, taskId);
+    const before = await snapshot();
+
+    expect(await apply()).toBe(false);
+    expect(forceStop).not.toHaveBeenCalled();
+    await expectQuiet(before);
+  });
+
   test('対照: 同じ配置で最新 cause が auto_merge_exhausted なら引き渡す', async () => {
     const taskId = await seedHeldTask(themeId, 'auto_merge_exhausted');
+    await seedItem(taskId, themeId, 'running', 'ci_wait');
     await seedAutoRun(themeId, taskId);
 
     expect(await apply()).toBe(true);
