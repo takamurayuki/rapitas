@@ -192,7 +192,7 @@ Preserve command exit codes before formatting output: piping a command into tail
     // crashes/skips, the verifier falls back to self-report (status quo).
     try {
       const [
-        { runAutomatedVerification, renderVerificationMarkdown },
+        { runAutomatedVerification, renderVerificationMarkdown, requiresTestsForTask },
         { resolveAcceptanceCriteria },
         planForGate,
         taskRowForGate,
@@ -217,6 +217,10 @@ Preserve command exit codes before formatting output: piping a command into tail
         taskId,
         acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
         taskText: `${task.title}\n${task.description ?? ''}`,
+        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
+        // coverage / red-state are measured here too and a below-tier relief
+        // (task 1589) rests on the same check set the gate would run.
+        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
       }).catch(() => null);
       if (measured) {
         // NOTE: Kept server-side as raw data so the adversarial jury can read

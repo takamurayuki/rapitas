@@ -29,6 +29,11 @@ export interface VerifyCompletionGateOutcome {
    * but commit/PR/completion must wait for the post-run re-judgement.
    */
   completionDeferred: boolean;
+  /**
+   * The verifier's only defect is a tier below the executor's (task 1589): the
+   * jury must run first, then the pipeline judges relief again before commit/PR.
+   */
+  reliefPending: boolean;
   conflictTask: { title: string | null; githubPrId: number | null } | null;
   isConflictResolutionTask: boolean;
   preferredBaseBranchForVerify: string | null;
@@ -66,6 +71,7 @@ export async function runVerifyCompletionGate(params: {
 
   let verifyGateBlocked = false;
   let completionDeferred = false;
+  let reliefPending = false;
 
   const conflictTask =
     fileType === 'verify' && newStatus === 'verify_done'
@@ -126,14 +132,17 @@ export async function runVerifyCompletionGate(params: {
       taskId,
       source: 'http_save',
       phase: 'in_run',
+      reliefMode: 'pending',
     });
     if (eligibility.outcome === 'deferred') completionDeferred = true;
+    else if (eligibility.outcome === 'relief_pending') reliefPending = true;
     else if (eligibility.outcome !== 'ok') verifyGateBlocked = true;
   }
 
   return {
     verifyGateBlocked,
     completionDeferred,
+    reliefPending,
     conflictTask,
     isConflictResolutionTask,
     preferredBaseBranchForVerify,
