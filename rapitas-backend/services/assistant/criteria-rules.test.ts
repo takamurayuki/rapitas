@@ -127,6 +127,16 @@ describe('a task whose deliverable is a report', () => {
   });
 });
 
+describe('a criterion that already says how to check it without the result', () => {
+  it('is not flagged as unreachable again', () => {
+    expect(
+      codes(
+        'CI がすべて緑になる（確かめ方: 該当する関数のユニットテストで示し、作業中に得られない結果は待たない）',
+      ),
+    ).not.toContain('unreachable');
+  });
+});
+
 describe('what the model is told', () => {
   // The same rules, in the prompts that write criteria, so a draft starts
   // out following them rather than being flagged afterwards.
@@ -149,12 +159,34 @@ describe('a criterion that asks a whole existing suite to pass', () => {
     expect(codes(text)).toContain('whole_suite');
   });
 
-  it('accepts the same check made against the state before the change', () => {
+  // #1590: comparing with "before the change" still asks for the whole suite —
+  // a verifier ran about 1,000 files twice to meet it (task #1542).
+  it.each([
+    '変更前に通っていたテストがすべて通る',
+    'すべてのテストが通る',
+    '全テストが通る',
+    '変更前に通っていたテストが変更後もすべて通る',
+  ])('flags %s', (text) => {
+    expect(codes(text)).toContain('whole_suite');
+  });
+
+  it('leaves a quoted phrase alone', () => {
     expect(
-      codes(
-        '`node --test dev-pull.test.cjs` を変更前と変更後で実行し、変更前に通っていたテストが変更後もすべて通る',
-      ),
+      codes('「全テストが通る」に置き換えが起きることをテストで示す（確認方法: a.test.ts）'),
     ).not.toContain('whole_suite');
+  });
+
+  it('accepts a range limited to the changed files', () => {
+    expect(codes('変更したファイルのテストがすべて通る')).not.toContain('whole_suite');
+  });
+
+  it.each([
+    ['suggestion', () => findCriterionIssues('全テストが通る', 'jury')[0]?.suggestion ?? ''],
+    ['prompt', () => CRITERIA_RULES_PROMPT],
+  ])('the example in the %s raises no issue when used as a criterion', (_name, read) => {
+    const examples = [...read().matchAll(/「([^」]+)」/g)].map((m) => m[1]);
+    const example = examples.find((e) => e.includes('直接 import'));
+    expect(findCriterionIssues(example ?? '', 'jury')).toEqual([]);
   });
 
   it('leaves the new tests alone', () => {

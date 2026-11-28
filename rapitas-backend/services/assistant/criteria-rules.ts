@@ -56,6 +56,60 @@ const WHOLE_SUITE =
 /** Wording that compares with the state before the change, or names only the new tests. */
 const BASELINE_RELATIVE = /変更前|ベース|baseline|新しく(?:足|追加)|追加した|足した/i;
 
+/** What replaces the subject of a demand for every test. */
+const SCOPED_TESTS =
+  '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルのうち、変更前から落ちていないもの';
+
+// NOTE: "Every test that passed before still passes" contains 変更前, so the
+// baseline exemption let it through — and 1542's verifier ran about 1,000 test
+// files twice to meet it. These subjects are replaced whatever else is said.
+// $1 is the particle; the following すべて / 変更後も are dropped. Used with
+// replace only: with the g flag, .test() would keep state between calls.
+const WHOLE_DEMAND =
+  /(?<!足した|追加した|新しい|新規の|ファイルの|するテストの|\.(?:test|spec)\.[cm]?[jt]sx?`?\s?の)(?:変更前(?:に|から)通っていた(?:既存の)?(?:すべての|全ての|全)?テスト|(?:既存の)?(?:(?:すべて|全て|全件|全部)の(?:既存の)?テスト|全テスト)|既存のテスト(?=[がはも](?:すべて|全て|全件|全部)))(?:ファイル|スイート)?([がはも])(?:変更後[もで]も?)?(?:すべて|全て|全件|全部)?(?=通|成功|パス|pass|green)/gi;
+
+// A criterion about the wording itself quotes it; quotes are not demands.
+const QUOTED = /(「[^」]*」|『[^』]*』)/;
+
+/** Wording that limits the tests to the ones the change touches. */
+const SCOPED_RANGE =
+  /変更し(?:た|ている)ファイル(?:の|を直接)|直接\s*import\s*(?:している|する)テスト/;
+
+/**
+ * Added to a criterion that needs a result an agent cannot get. A criterion
+ * carrying it is no longer reported as unreachable.
+ */
+export const REACHABLE_CHECK_CLAUSE =
+  '（確かめ方: 該当する関数のユニットテストで示し、作業中に得られない結果は待たない）';
+
+/**
+ * Replace "all the tests" as the subject of a pass demand with the tests the
+ * change touches. Text inside 「」 / 『』 is left as written.
+ *
+ * @param text - One criterion / 受け入れ条件1件
+ * @returns The scoped wording, or the same text / 範囲を限った文（対象外ならそのまま）
+ */
+export function replaceWholeTestDemand(text: string): string {
+  // split with a capture group puts the quoted parts at the odd positions
+  return text
+    .split(QUOTED)
+    .map((part, i) => (i % 2 ? part : part.replace(WHOLE_DEMAND, `${SCOPED_TESTS}$1`)))
+    .join('');
+}
+
+function demandsWholeSuite(text: string): boolean {
+  if (replaceWholeTestDemand(text) !== text) return true;
+  const bare = text
+    .split(QUOTED)
+    .filter((_, i) => i % 2 === 0)
+    .join('');
+  return WHOLE_SUITE.test(bare) && !BASELINE_RELATIVE.test(bare) && !SCOPED_RANGE.test(bare);
+}
+
+/** The scoped form the card and the drafting prompt both recommend. */
+const SCOPED_EXAMPLE =
+  '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）';
+
 /** A sentence that ends on a negation: "…しないこと", "…が出ない". */
 const NEGATION_END =
   /(?:しない|させない|されない|出ない|ない|壊さない|なくなる|禁止)(?:こと)?[。.]?\s*$/;
@@ -107,7 +161,7 @@ const UNCHANGED_ROUTE = /変更不要|修正不要|変更なし|対応不要|no\
 export const CRITERIA_RULES_PROMPT = `受け入れ条件（acceptanceCriteria）の書き方:
 - 1件ごとに確認方法を添える。テスト名・コマンド・ファイル・API・数値のどれかで、作業者が自分で確かめられる形にする（例:「GET /tasks?q=abc が該当タスクだけを返す（確認方法: tasks.test.ts）」）。
 - 作業中の担当者が確かめられないことは書かない。CI の結果、PR のマージ後、本番やデプロイ後の状態、人の操作は受け入れ条件にしない。必要なら「確認してほしいことを verify.md に書く」のように、作業者の成果物に言い換える。
-- 既存のテストファイルやテスト全体が「すべて通る」ことを条件にしない。変更前から落ちているテストまで背負うことになる。「変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない（変更前から落ちているテストは件数と原因を verify.md に書く）」と、範囲を絞って変更前と比べる形で書く。
+- 既存のテストファイルやテスト全体が「すべて通る」ことを条件にしない。変更前から落ちているテストまで背負うことになる。「${SCOPED_EXAMPLE}」と、範囲を絞って変更前と比べる形で書く。
 - 「〜しない」「〜が出ない」だけで終わる条件は書かない。何もしなくても満たせてしまうので、代わりに何がどうなるかを書く（例:「エラーは出さず、『タスクはありません』と表示する」）。
 - 調査・監査・報告が成果物のタスクには、「直す必要がなければ、変更不要とその根拠を書いて完了とする」という条件を必ず入れる。
 - 見た目の好みや使い心地など、人にしか判断できないことは受け入れ条件ではなく、本人が確かめる項目に分ける。`;
@@ -126,7 +180,7 @@ export const CRITERIA_RULES_PROMPT = `受け入れ条件（acceptanceCriteria）
 export function findCriterionIssues(text: string, verifier: CriterionVerifier): CriterionIssue[] {
   if (verifier === 'user') return [];
   const issues: CriterionIssue[] = [];
-  if (UNREACHABLE.test(text)) {
+  if (UNREACHABLE.test(text) && !text.includes(REACHABLE_CHECK_CLAUSE)) {
     issues.push({
       code: 'unreachable',
       message: 'CI・マージ後・本番の状態は、作業中には確かめられません。',
@@ -134,13 +188,12 @@ export function findCriterionIssues(text: string, verifier: CriterionVerifier): 
         'ローカルで確かめられる条件（該当テストが通る、など）に言い換えるか、確認してほしいことを verify.md に書く条件にしてください。',
     });
   }
-  if (WHOLE_SUITE.test(text) && !BASELINE_RELATIVE.test(text)) {
+  if (demandsWholeSuite(text)) {
     issues.push({
       code: 'whole_suite',
       message:
         '既存のテスト全体の成功を求めると、変更前から落ちているテストまで直さないと満たせません。',
-      suggestion:
-        '「変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない」と、範囲を絞って変更前と比べる形で書いてください。',
+      suggestion: `「${SCOPED_EXAMPLE}」と、範囲を絞って変更前と比べる形で書いてください。`,
     });
   }
   if (NEGATION_END.test(text) && !POSITIVE_CLAUSE.test(text)) {

@@ -8,17 +8,21 @@
  * its way in by being right there (docs/design/task-spec-writing.md).
  *
  * | rule | record | rewrite |
- * | unreachable | #1280, #1283 looped verify forever | moved to the handoff; verify.md must state it |
- * | whole_suite | trial task #1498 | compared with the state before the change |
+ * | unreachable | #1280, #1283 looped verify forever | kept, with how to check it by a unit test added |
+ * | whole_suite | #1498, #1542 | narrowed to the tests the change touches |
  * | no_unchanged_route | #1244 stopped after 6 repairs | the "nothing to change" ending added |
  *
  * Pure. Not responsible for writing the result (`intake-criteria-check.ts`).
  */
-import { findCriterionIssues, findSpecIssues } from '../assistant/criteria-rules';
+import {
+  findCriterionIssues,
+  findSpecIssues,
+  replaceWholeTestDemand,
+  REACHABLE_CHECK_CLAUSE,
+} from '../assistant/criteria-rules';
 
-/** Replaces the criteria moved to the handoff: the agent's part is to say what to check. */
-export const HANDOFF_CRITERION =
-  '作業中には確かめられない確認事項（説明の「申し送り」）を、確認してほしいこととして verify.md に書いている';
+// NOTE: Removed the move to a "handoff" section (HANDOFF_CRITERION, handoffs,
+// withHandoff): it silently dropped the core criteria of 1599 and 1600.
 
 /** Added to a report-shaped task with no ending for "nothing needs changing". */
 export const UNCHANGED_ROUTE_CRITERION =
@@ -56,40 +60,52 @@ export interface AutoFixInput {
   deliverable?: string | null;
 }
 
-/** The rewritten criteria, what moved to the handoff, and each change. */
+/** The rewritten criteria and each change. */
 export interface AutoFixResult {
   acceptanceCriteria: string[];
-  handoffs: string[];
   changes: CriteriaFix[];
+}
+
+function scopeTestCriterion(text: string): string {
+  if (!findCriterionIssues(text, 'jury').some((i) => i.code === 'whole_suite')) return text;
+  const replaced = replaceWholeTestDemand(text);
+  return replaced !== text ? replaced : `${text}${BASELINE_CLAUSE}`;
+}
+
+/**
+ * Narrow every criterion that asks a whole suite to pass to the tests the
+ * change touches; the others are returned as given. Idempotent.
+ *
+ * @param criteria - Acceptance criteria / 受け入れ条件
+ * @returns The criteria with the scoped wording / 範囲を限った受け入れ条件
+ */
+export function scopeTestCriteria(criteria: readonly string[]): string[] {
+  return criteria.map(scopeTestCriterion);
 }
 
 /**
  * Rewrite the evidence-backed mistakes in a task's acceptance criteria.
+ * No criterion is removed.
  *
  * @param spec - Title, description and the acceptance criteria / タスクの仕様
- * @returns The fixed criteria, the handoff items and the changes / 修正結果
+ * @returns The fixed criteria and the changes / 修正結果
  */
 export function autoFixCriteria(spec: AutoFixInput): AutoFixResult {
   const out: string[] = [];
-  const handoffs: string[] = [];
   const changes: CriteriaFix[] = [];
 
   for (const text of spec.acceptanceCriteria) {
-    const codes = findCriterionIssues(text, 'jury').map((i) => i.code);
-    if (codes.includes('unreachable') && !NAMES_A_TEST.test(text)) {
-      handoffs.push(text);
-      changes.push({ rule: 'unreachable', before: text, after: null });
-      continue;
+    let next = scopeTestCriterion(text);
+    if (next !== text) changes.push({ rule: 'whole_suite', before: text, after: next });
+    // Judged on the original text: the clause added above must not decide it.
+    const unreachable = findCriterionIssues(text, 'jury').some((i) => i.code === 'unreachable');
+    if (unreachable && !NAMES_A_TEST.test(text)) {
+      const before = next;
+      next = `${before}${REACHABLE_CHECK_CLAUSE}`;
+      changes.push({ rule: 'unreachable', before, after: next });
     }
-    if (codes.includes('whole_suite')) {
-      const after = `${text}${BASELINE_CLAUSE}`;
-      out.push(after);
-      changes.push({ rule: 'whole_suite', before: text, after });
-      continue;
-    }
-    out.push(text);
+    out.push(next);
   }
-  if (handoffs.length > 0 && !out.includes(HANDOFF_CRITERION)) out.push(HANDOFF_CRITERION);
 
   const specIssues = findSpecIssues({
     title: spec.title,
@@ -101,20 +117,5 @@ export function autoFixCriteria(spec: AutoFixInput): AutoFixResult {
     out.push(UNCHANGED_ROUTE_CRITERION);
     changes.push({ rule: 'no_unchanged_route', before: null, after: UNCHANGED_ROUTE_CRITERION });
   }
-  return { acceptanceCriteria: out, handoffs, changes };
-}
-
-/**
- * The description with the handoff items appended under their own heading.
- *
- * @param description - Current description / 現在の説明
- * @param handoffs - Items moved out of the criteria / 申し送りに移した項目
- * @returns The new description / 新しい説明
- */
-export function withHandoff(description: string | null, handoffs: string[]): string {
-  const block = [
-    '## 申し送り（作業中には確かめられないため、完了条件から外した確認事項）',
-    ...handoffs.map((h) => `- ${h}`),
-  ].join('\n');
-  return description && description.trim() ? `${description.trimEnd()}\n\n${block}` : block;
+  return { acceptanceCriteria: out, changes };
 }
