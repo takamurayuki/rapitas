@@ -151,7 +151,21 @@ function concernSource(tags: string): string {
   return tag ? tag.slice('source:'.length) : 'unknown';
 }
 
+/** Rows read per page of the cumulative verdict ledger. */
+export const LEDGER_PAGE_SIZE = 1000;
+
+/** Task ids per IN (...) query: keeps SQLite under its bound-variable limit. */
+const TASK_ID_CHUNK = 500;
+
 async function loadProblems(taskIds: number[], now: Date): Promise<TierProblem[]> {
+  const out: TierProblem[] = [];
+  for (let i = 0; i < taskIds.length; i += TASK_ID_CHUNK) {
+    out.push(...(await loadProblemsChunk(taskIds.slice(i, i + TASK_ID_CHUNK), now)));
+  }
+  return out;
+}
+
+async function loadProblemsChunk(taskIds: number[], now: Date): Promise<TierProblem[]> {
   const { prisma } = await import('../../../config/database');
   const { POST_COMPLETION_MISS_SOURCES } =
     await import('../../self-improvement/detection-miss-ledger');
@@ -218,12 +232,24 @@ async function loadProblems(taskIds: number[], now: Date): Promise<TierProblem[]
 export async function loadTierLedger(now: Date = new Date()): Promise<TierLedger | null> {
   try {
     const { prisma } = await import('../../../config/database');
-    const rows = await prisma.timelineEvent.findMany({
-      where: { eventType: TIER_VERDICT_EVENT },
-      orderBy: { createdAt: 'asc' },
-      select: { payload: true, createdAt: true },
-      take: 5000,
-    });
+    // NOTE: Paged by id until a short page — the ledger is cumulative, so a
+    // fixed cap silently dropped every verdict past it (verify R3, 2026-11-28).
+    const rows: Array<{ id?: number; payload: unknown; createdAt: Date }> = [];
+    let afterId = 0;
+    for (;;) {
+      const page = await prisma.timelineEvent.findMany({
+        where: { eventType: TIER_VERDICT_EVENT, id: { gt: afterId } },
+        orderBy: { id: 'asc' },
+        select: { id: true, payload: true, createdAt: true },
+        take: LEDGER_PAGE_SIZE,
+      });
+      rows.push(...page);
+      if (page.length < LEDGER_PAGE_SIZE) break;
+      const lastId = page[page.length - 1]?.id;
+      // A full page without a usable id cannot be continued; stop rather than loop.
+      if (typeof lastId !== 'number' || lastId <= afterId) break;
+      afterId = lastId;
+    }
     const verdicts = rows.map((r) => ({
       payload: (parseJson(r.payload) ?? {}) as Partial<TierVerdictRecord>,
       createdAt: r.createdAt,

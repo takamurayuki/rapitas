@@ -10,6 +10,7 @@
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import {
+  EXISTING_WORKTREE,
   installReliefEvidenceMocks,
   passingCompletion,
   recordedTierVerdicts,
@@ -25,7 +26,7 @@ let verifierRun: Run = null;
 let implementerRuns: string[] = [];
 let dbDown = false;
 let latestVerifyCause: string | null = null;
-let worktreePath: string | null = '/wt/1589';
+let worktreePath: string | null = EXISTING_WORKTREE;
 
 mock.module('../../config/database', () => ({
   prisma: {
@@ -71,7 +72,7 @@ beforeEach(() => {
   implementerRuns = ['claude-sonnet-5-5'];
   dbDown = false;
   latestVerifyCause = null;
-  worktreePath = '/wt/1589';
+  worktreePath = EXISTING_WORKTREE;
   resetReliefEvidence(true);
   holdForHumanReview.mockReset().mockResolvedValue('held');
   recordTransition.mockClear();
@@ -145,7 +146,10 @@ describe('格が下の検証の緩和', () => {
     ],
     [
       'レビュー席が1つ欠けている',
-      () => (reliefEvidence.reviewSeats = [{ seatId: 'reviewer-1', verdict: 'pass' }]),
+      () =>
+        (reliefEvidence.completion = passingCompletion({
+          seats: [{ seatId: 'reviewer-1', role: 'reviewer', verdict: 'pass' }],
+        })),
       'jury_seats',
     ],
   ])('%s なら ineligible_verifier で保留する', async (_label, breakIt, missing) => {

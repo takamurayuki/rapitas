@@ -144,8 +144,8 @@ export async function resolveVerifyPhaseStatus(params: {
       // NOTE: The verifier-eligibility check runs HERE, before the PR branch —
       // inside the fallback jury gate an existing-PR re-verify skipped it (G2
       // routing1 re-review item 3). The run has ended: unreported = unverified.
-      // A verifier only below the executor's tier is judged again AFTER the jury
-      // (task 1589): measured checks + a passing review of this diff may relieve it.
+      // Every verifier is judged again AFTER the jury (task 1589): a below-tier one
+      // may be relieved, and only then is a pass recorded for the tier ledger.
       const { holdIfVerifierIneligible } = await import('./verifier-eligibility');
       const eligibilityInput = {
         taskId,
@@ -185,9 +185,8 @@ export async function resolveVerifyPhaseStatus(params: {
         });
         if (jury.stop)
           return jury.phaseStatus ?? (currentWfStatus as WorkflowAdvanceResult['status']);
-        const relief = first.outcome === 'relief_pending';
-        if (relief && (await holdIfVerifierIneligible(eligibilityInput)).outcome !== 'ok')
-          return 'verify_done';
+        const after = { ...eligibilityInput, reliefMode: 'evaluate' as const };
+        if ((await holdIfVerifierIneligible(after)).outcome !== 'ok') return 'verify_done';
         // Shared commit/PR flow (pushes to an existing PR); a pre-existing PR is
         // re-confirmed via taskHasLinkedPr. Dynamic import avoids an import cycle.
         const { performAutoCommitAndPR, isNoChangeCompletion } =

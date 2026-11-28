@@ -9,6 +9,7 @@
  * 保留読み取り0回・適格性検査0回 だった）。実物の verifier-eligibility を通す。
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { join } from 'path';
 
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -228,10 +229,23 @@ describe('格が下の検証を緩和して進めたタスクの、後の完了�
   });
 
   test('緩和の記録があっても、差分が変わっていれば（同じ差分のレビュー記録がない）拒否する', async () => {
-    reliefWorktree = '/wt/1471';
+    // A worktree that still exists on disk (only a missing directory counts as "gone").
+    reliefWorktree = process.cwd();
     reliefFingerprint = 'fp-new';
     expect(await verifierConfirmedForCompletion(1471, 'merge_watcher')).toBe(false);
     expect(holdForHumanReview.mock.calls[0][0].reason).toBe('ineligible_verifier');
+  });
+
+  test('worktree が残っていて差分を読めないとき（指紋 null）は、緩和の記録があっても拒否する', async () => {
+    reliefWorktree = process.cwd();
+    reliefFingerprint = null;
+    expect(await verifierConfirmedForCompletion(1471, 'merge_watcher')).toBe(false);
+  });
+
+  test('記録された worktree のディレクトリが消えていれば、同じ verify.md と版の緩和で完了を許す', async () => {
+    reliefWorktree = join(process.cwd(), 'no-such-worktree-1589');
+    reliefFingerprint = null;
+    expect(await verifierConfirmedForCompletion(1471, 'merge_watcher')).toBe(true);
   });
 
   test('verify.md が変わっていれば、緩和の記録を使わない', async () => {

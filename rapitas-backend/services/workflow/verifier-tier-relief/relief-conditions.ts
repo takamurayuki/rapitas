@@ -95,7 +95,7 @@ export function evaluateJuryForRelief(
  * Whether both reviewer seats of a recorded review returned a verdict. The
  * verifier seat does not vote, so it never stands in for a reviewer.
  *
- * @param seats - `seats` of an `adversarial_review` timeline payload / 審査記録の席
+ * @param seats - `seats` of the jury completion record for this key (absent on older records) / 完了記録の席
  * @returns True only when reviewer-1 and reviewer-2 both answered pass/fail / 両席が回答したか
  */
 export function bothReviewerSeatsAnswered(seats: unknown): boolean {

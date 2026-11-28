@@ -22,17 +22,26 @@ import type { JuryGateCompletion } from '../verify-jury-completion';
 
 const SERVICES = join(import.meta.dir, '..', '..');
 
+/**
+ * A worktree path that exists on disk. relief-key.ts only treats a MISSING
+ * directory as "worktree gone", so tests that mean "the worktree is still
+ * there" must point at a real directory.
+ */
+export const EXISTING_WORKTREE = process.cwd();
+
 /** Mutable evidence the mocks serve; reset per test with resetReliefEvidence(). */
 export interface ReliefEvidenceState {
   verifySha256: string | null;
   criteriaRevision: string | null;
   fingerprint: string | null;
+  /** The jury completion record; its `seats` are the only seats the relief reads. */
   completion: JuryGateCompletion | null;
-  reviewSeats: unknown;
   measurement: VerificationResult | null;
   runtimeConfigured: boolean;
+  /** When set, resolveRuntimeConfig returns `{ error }` (a config that exists but cannot be read). */
+  runtimeError: string | null;
   requireTests: boolean;
-  /** Events by type for queryEvents (adversarial_review / verifier_tier_verdict are derived). */
+  /** Events by type for queryEvents (nothing is derived: stray events must stay unread). */
   events: Record<string, Array<{ payload: unknown; createdAt?: Date }>>;
 }
 
@@ -68,9 +77,18 @@ export function passingCompletion(over: Partial<JuryGateCompletion> = {}): JuryG
     verdict: 'pass',
     outcome: 'passed',
     source: 'http_save',
+    seats: [
+      { seatId: 'reviewer-1', role: 'reviewer', verdict: 'pass' },
+      { seatId: 'reviewer-2', role: 'reviewer', verdict: 'pass' },
+    ],
     completedAt: '2026-11-28T00:00:00.000Z',
     ...over,
   };
+}
+
+/** The same key's completion when the jury FAILED and stopped the gate (plan 12d). */
+export function failedCompletion(over: Partial<JuryGateCompletion> = {}): JuryGateCompletion {
+  return passingCompletion({ verdict: 'fail', outcome: 'stopped', ...over });
 }
 
 export const reliefEvidence: ReliefEvidenceState = {} as ReliefEvidenceState;
@@ -86,14 +104,9 @@ export function resetReliefEvidence(complete: boolean): void {
     criteriaRevision: 'rev-1',
     fingerprint: 'fp-1',
     completion: complete ? passingCompletion() : null,
-    reviewSeats: complete
-      ? [
-          { seatId: 'reviewer-1', role: 'reviewer', verdict: 'pass' },
-          { seatId: 'reviewer-2', role: 'reviewer', verdict: 'pass' },
-        ]
-      : null,
     measurement: complete ? passingMeasurement() : null,
     runtimeConfigured: false,
+    runtimeError: null,
     requireTests: true,
     events: {},
   } satisfies ReliefEvidenceState);
@@ -119,12 +132,7 @@ export function installReliefEvidenceMocks(): void {
   mock.module(join(SERVICES, 'memory', 'timeline'), () => ({
     appendEvent: appendEventMock,
     queryEvents: async (o: { eventType?: string }) => {
-      const s = reliefEvidence;
-      const derived =
-        o.eventType === 'adversarial_review'
-          ? [{ payload: { diffFingerprint: s.fingerprint, seats: s.reviewSeats } }]
-          : [];
-      const events = [...(s.events[o.eventType ?? ''] ?? []), ...derived].map((e) => ({
+      const events = (reliefEvidence.events[o.eventType ?? ''] ?? []).map((e) => ({
         createdAt: new Date(0),
         ...e,
       }));
@@ -161,7 +169,12 @@ export function installReliefEvidenceMocks(): void {
     }),
   }));
   mock.module(join(SERVICES, 'agents', 'verification', 'runtime-smoke', 'runtime-config'), () => ({
-    resolveRuntimeConfig: async () => (reliefEvidence.runtimeConfigured ? { config: {} } : null),
+    resolveRuntimeConfig: async () =>
+      reliefEvidence.runtimeError
+        ? { error: reliefEvidence.runtimeError }
+        : reliefEvidence.runtimeConfigured
+          ? { config: {} }
+          : null,
   }));
   mock.module(join(SERVICES, 'agents', 'verification', 'automated-verifier'), () => ({
     requiresTestsForTask: () => reliefEvidence.requireTests,

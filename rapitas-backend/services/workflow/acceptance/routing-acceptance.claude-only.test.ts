@@ -161,6 +161,8 @@ describe('パターン1 Claude だけ', () => {
     // measured checks on record the verdict is still held for a human.
     expect(juryCalls(state).map((c) => c[1])).toEqual(['claude-opus-5-5', 'claude-opus-5-5']);
     const hold = out.transitions.find((t) => t.metadata?.holdReason === 'ineligible_verifier');
-    expect(hold?.metadata?.reliefMissing).toContain('measurement');
+    // The seeded worktree path does not exist on disk, so it reads as gone and
+    // no relief was recorded for this verify.md: still held (relief-key.ts).
+    expect(hold?.metadata?.reliefMissing).toEqual(['worktree_gone']);
   });
 });

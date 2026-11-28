@@ -17,6 +17,7 @@ import {
   evaluateJuryForRelief,
   evaluateMeasuredForRelief,
 } from './relief-conditions';
+import { completionFor, isJuryPass, readReliefKey } from './relief-key';
 
 const log = createLogger('workflow:verifier-tier-relief');
 
@@ -41,7 +42,11 @@ export interface TierVerdictRecord {
   belowTier: boolean;
   /** The below-tier verdict was let through on measured checks + review. */
   relieved: boolean;
-  /** The verdict counted as a verification (eligible, or relieved). */
+  /**
+   * The verdict counted as a verification (eligible, or relieved). Written
+   * only once the jury passed this exact key, so both groups share one
+   * definition of a pass (plan 12, task 1589).
+   */
   proceeded: boolean;
   /** Unmet relief conditions (empty unless a below-tier verdict was held). */
   missing: string[];
@@ -61,27 +66,15 @@ export interface TierReliefResult {
   missing: string[];
 }
 
-async function db() {
-  return (await import('../../../config/database')).prisma;
-}
-
-async function artifactKey(taskId: number) {
-  const [{ readVerifySha256 }, { readCriteriaRevision }] = await Promise.all([
-    import('../verify-jury-completion'),
-    import('../../task/task-criteria-revision'),
-  ]);
-  const prisma = await db();
-  return {
-    verifySha256: await readVerifySha256(taskId),
-    criteriaRevision: await readCriteriaRevision(prisma, taskId),
-  };
-}
-
 /**
  * Append one verifier-tier verdict. Writes only for the save-time sources and
  * never throws (a lost row only thins the ledger; it never changes a verdict).
+ * A `proceeded:true` row is written only when the jury completion record for
+ * the same verify.md + diff + criteria is an explicit pass; otherwise nothing
+ * is written, so a verdict the jury later stopped never enters the
+ * denominator or the 30-pass threshold.
  *
- * @param r - Verdict; the artifact key is read when omitted / 記録する判定
+ * @param r - Verdict; the key is read when omitted / 記録する判定（鍵は省略時に読む）
  */
 export async function recordTierVerdict(
   r: Omit<TierVerdictRecord, 'verifySha256' | 'criteriaRevision' | 'diffFingerprint'> &
@@ -90,10 +83,22 @@ export async function recordTierVerdict(
   if (!RECORDING_SOURCES.has(r.source)) return;
   try {
     const key =
-      r.verifySha256 !== undefined && r.criteriaRevision !== undefined
-        ? { verifySha256: r.verifySha256, criteriaRevision: r.criteriaRevision }
-        : await artifactKey(r.taskId);
-    const payload: TierVerdictRecord = { ...r, ...key, diffFingerprint: r.diffFingerprint ?? null };
+      r.verifySha256 !== undefined &&
+      r.criteriaRevision !== undefined &&
+      r.diffFingerprint !== undefined
+        ? {
+            verifySha256: r.verifySha256,
+            criteriaRevision: r.criteriaRevision,
+            diffFingerprint: r.diffFingerprint,
+          }
+        : await readReliefKey(r.taskId);
+    if (r.proceeded && !isJuryPass(await completionFor(r.taskId, key))) return;
+    const payload: TierVerdictRecord = {
+      ...r,
+      verifySha256: key.verifySha256,
+      criteriaRevision: key.criteriaRevision,
+      diffFingerprint: key.diffFingerprint,
+    };
     const { appendEvent } = await import('../../memory/timeline');
     await appendEvent({
       eventType: TIER_VERDICT_EVENT,
@@ -127,66 +132,43 @@ async function priorReliefFor(
   });
 }
 
-/** Seats of the newest recorded review of exactly this diff. */
-async function reviewSeatsAnswered(taskId: number, diffFingerprint: string): Promise<boolean> {
-  const { queryEvents } = await import('../../memory/timeline');
-  const { events } = await queryEvents({
-    eventType: 'adversarial_review',
-    correlationId: `task-${taskId}`,
-    limit: 20,
-  });
-  const review = events.find(
-    (e) =>
-      (e.payload as { diffFingerprint?: unknown } | undefined)?.diffFingerprint === diffFingerprint,
-  );
-  return bothReviewerSeatsAnswered((review?.payload as { seats?: unknown } | undefined)?.seats);
-}
+type Evidence = TierReliefResult & {
+  verifySha256: string | null;
+  criteriaRevision: string | null;
+  diffFingerprint: string | null;
+};
 
-async function judgeEvidence(taskId: number): Promise<
-  TierReliefResult & {
-    verifySha256: string | null;
-    criteriaRevision: string | null;
-    diffFingerprint: string | null;
-  }
-> {
-  const { verifySha256, criteriaRevision } = await artifactKey(taskId);
-  const base = { verifySha256, criteriaRevision, diffFingerprint: null };
-  if (!verifySha256 || !criteriaRevision)
-    return { ...base, relieved: false, missing: ['artifact'] };
-
-  const prisma = await db();
-  const session = await prisma.agentSession.findFirst({
-    where: { config: { taskId }, worktreePath: { not: null } },
-    orderBy: { createdAt: 'desc' },
-    select: { worktreePath: true },
-  });
-  const worktreePath = session?.worktreePath ?? null;
-  const { currentDiffFingerprint } =
-    await import('../../agents/verification/review-diff-fingerprint');
-  const diffFingerprint = worktreePath ? await currentDiffFingerprint(taskId, worktreePath) : null;
-  if (!worktreePath || !diffFingerprint) {
-    // The worktree is gone (post-merge recovery paths): no code can change any
-    // more, so a relief recorded for this verify.md + criteria still stands.
-    const prior = await priorReliefFor(taskId, { verifySha256, criteriaRevision });
-    return { ...base, relieved: prior, missing: prior ? [] : ['diff_fingerprint'] };
-  }
-
-  const [{ findJuryGateCompletion }, { loadMeasurementForTarget }, { resolveRuntimeConfig }] =
-    await Promise.all([
-      import('../verify-jury-completion'),
-      import('../../agents/verification/verification-measurement-record'),
-      import('../../agents/verification/runtime-smoke/runtime-config'),
-    ]);
-  const completion = await findJuryGateCompletion(taskId, {
+async function judgeEvidence(taskId: number): Promise<Evidence> {
+  const key = await readReliefKey(taskId);
+  const { verifySha256, criteriaRevision, diffFingerprint, worktreePath } = key;
+  const out = (relieved: boolean, missing: string[]): Evidence => ({
     verifySha256,
-    diffFingerprint,
     criteriaRevision,
+    diffFingerprint,
+    relieved,
+    missing,
   });
-  const jury = evaluateJuryForRelief(
-    completion,
-    await reviewSeatsAnswered(taskId, diffFingerprint),
-  );
+  if (!verifySha256 || !criteriaRevision) return out(false, ['artifact']);
+  if (key.worktreeGone) {
+    // The worktree directory is gone (post-merge recovery paths): no code can
+    // change any more, so a relief recorded for this verify.md + criteria stands.
+    const prior = await priorReliefFor(taskId, { verifySha256, criteriaRevision });
+    return out(prior, prior ? [] : ['worktree_gone']);
+  }
+  // The worktree still exists but its diff could not be read (git error, empty
+  // diff): never fall back to an old relief (verify R1).
+  if (!diffFingerprint || !worktreePath) return out(false, ['diff_fingerprint']);
 
+  const [{ loadMeasurementForTarget }, { resolveRuntimeConfig }] = await Promise.all([
+    import('../../agents/verification/verification-measurement-record'),
+    import('../../agents/verification/runtime-smoke/runtime-config'),
+  ]);
+  // Seats come from this completion record only — never from another run's
+  // adversarial_review event (verify R4).
+  const completion = await completionFor(taskId, key);
+  const jury = evaluateJuryForRelief(completion, bothReviewerSeatsAnswered(completion?.seats));
+
+  const prisma = (await import('../../../config/database')).prisma;
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     select: { title: true, description: true },
@@ -197,6 +179,8 @@ async function judgeEvidence(taskId: number): Promise<
     const { requiresTestsForTask } = await import('../../agents/verification/automated-verifier');
     const measurement = await loadMeasurementForTarget(taskId, { worktreePath, diffFingerprint });
     const runtime = await resolveRuntimeConfig({ workdir: worktreePath, taskId });
+    // A config that exists but cannot be read is "could not check", not "no runtime" (verify R2).
+    if (runtime?.error || (runtime && !runtime.config)) measuredMissing.push('runtime_config');
     const measured = evaluateMeasuredForRelief(measurement.current?.result ?? null, {
       // Same expression as the enforced gate (verification-gate.ts).
       requireTests: requiresTestsForTask(`${task.title ?? ''}\n${task.description ?? ''}`),
@@ -205,13 +189,7 @@ async function judgeEvidence(taskId: number): Promise<
     measuredMissing.push(...measured.missing);
   }
   const missing = [...measuredMissing, ...jury.missing];
-  return {
-    verifySha256,
-    criteriaRevision,
-    diffFingerprint,
-    relieved: missing.length === 0,
-    missing,
-  };
+  return out(missing.length === 0, missing);
 }
 
 /**

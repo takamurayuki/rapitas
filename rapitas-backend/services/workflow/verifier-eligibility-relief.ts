@@ -47,6 +47,7 @@ export async function reliefFor(
 
 /**
  * Record an eligible verdict for the tier comparison (denominator). Never throws.
+ * recordTierVerdict writes it only when the jury passed the same key.
  *
  * @param taskId - Task / タスクID
  * @param source - Which gate judged / 判定したゲート

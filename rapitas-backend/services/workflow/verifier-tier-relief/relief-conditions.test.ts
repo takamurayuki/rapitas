@@ -193,6 +193,8 @@ describe('bothReviewerSeatsAnswered', () => {
     ).toBe(false);
     expect(bothReviewerSeatsAnswered([seat('reviewer-1', 'pass')])).toBe(false);
     expect(bothReviewerSeatsAnswered(null)).toBe(false);
+    // A completion record written before task 1589 has no seats at all.
+    expect(bothReviewerSeatsAnswered(undefined)).toBe(false);
     expect(bothReviewerSeatsAnswered('x')).toBe(false);
   });
 

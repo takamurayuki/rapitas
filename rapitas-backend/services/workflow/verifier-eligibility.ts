@@ -35,9 +35,8 @@ import { recordEligible, reliefFor } from './verifier-eligibility-relief';
 
 const log = createLogger('workflow:verifier-eligibility');
 
-// NOTE: The deferral causes and their settle write moved to
-// verifier-eligibility-deferral.ts (file-size limit, task 1589); re-exported
-// so every importer keeps reading them from here.
+// NOTE: Moved to verifier-eligibility-deferral.ts (file-size limit, task 1589);
+// re-exported so every importer keeps reading them from here.
 export {
   VERIFIER_ELIGIBILITY_DEFERRED_CAUSE,
   VERIFIER_ELIGIBILITY_SETTLED_CAUSE,
@@ -212,7 +211,9 @@ export async function holdIfVerifierIneligible(p: {
   reliefMode?: 'pending' | 'evaluate';
 }): Promise<{ outcome: EligibilityGateOutcome; judgement: VerifierEligibility }> {
   const judgement = await judgeVerifierEligibility(p.taskId, p.phase ?? 'after_run');
-  if (judgement.status === 'eligible') await recordEligible(p.taskId, p.source, judgement);
+  // Only the post-jury re-judgement records a pass (plan 12, task 1589).
+  if (judgement.status === 'eligible' && p.reliefMode !== 'pending')
+    await recordEligible(p.taskId, p.source, judgement);
   if (judgement.status === 'eligible' || judgement.status === 'no_verifier_run') {
     // Only the CLI epilogue: it judges the ENDED run and then goes on to the
     // PR, so its verdict is what the deferral was waiting for. The manual

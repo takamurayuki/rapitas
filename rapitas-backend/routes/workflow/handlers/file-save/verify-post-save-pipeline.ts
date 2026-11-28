@@ -71,14 +71,21 @@ export async function runVerifyPostSaveAutomation(params: {
       preferredBaseBranchForVerify,
     });
 
-    // NOTE: A below-tier verifier is judged again only now (task 1589): relief
-    // needs the jury's pass on this diff, which the gate above could not see.
+    // NOTE: The verifier is judged again only now, once the jury did not stop
+    // (task 1589): a below-tier relief needs the jury's pass on this diff, and
+    // the tier ledger records a pass — eligible or relieved — only after it.
+    // A deferred (model not reported) or stale save is not re-judged here.
     let reliefBlocked = false;
-    if (completionGate.reliefPending && !adversarial.verifyGateBlocked) {
+    const juryLetThrough =
+      !adversarial.verifyGateBlocked &&
+      !adversarial.staleVerifyRequest &&
+      completionGate.completionDeferred !== true;
+    if (juryLetThrough && !completionGate.verifyGateBlocked) {
       const relief = await holdIfVerifierIneligible({
         taskId,
         source: 'http_save',
         phase: 'in_run',
+        reliefMode: 'evaluate',
       });
       reliefBlocked = relief.outcome !== 'ok';
     }

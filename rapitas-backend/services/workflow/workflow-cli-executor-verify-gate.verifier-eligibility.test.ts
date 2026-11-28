@@ -9,7 +9,9 @@
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
+  EXISTING_WORKTREE,
   installReliefEvidenceMocks,
+  recordedTierVerdicts,
   reliefEvidence,
   resetReliefEvidence,
 } from './verifier-tier-relief/relief-evidence.fixture';
@@ -90,7 +92,7 @@ mock.module('../../config/database', () => ({
     },
     workflowRoleConfig: { findFirst: async () => ({ modelId: 'claude-opus-5-5' }) },
     // Read by the tier relief (task 1589).
-    agentSession: { findFirst: async () => ({ worktreePath: '/wt' }) },
+    agentSession: { findFirst: async () => ({ worktreePath: EXISTING_WORKTREE }) },
     task: { findUnique: async () => ({ title: 'Implement requirement', description: null }) },
   },
 }));
@@ -207,5 +209,22 @@ describe('格が下の検証役（standard）の緩和', () => {
     m.checks = m.checks.filter((c) => c.name !== 'coverage');
     expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
     expect(completeReview).not.toHaveBeenCalled();
+  });
+});
+
+// Task 1589 plan 12c (表 E の T5): an eligible verifier is judged again after the
+// fallback jury too, and only that post-jury judgement records the pass.
+describe('適格な検証役の合格の記録は差分レビューの後だけ', () => {
+  test('陪審が通れば、判定し直しで合格を1件だけ記録する', async () => {
+    expect(await resolveVerifyPhaseStatus(params())).toBe('completed');
+    expect(recordedTierVerdicts()).toEqual([
+      expect.objectContaining({ proceeded: true, belowTier: false, source: 'cli_epilogue' }),
+    ]);
+  });
+
+  test('陪審が止めたら判定し直さず、合格を記録しない', async () => {
+    fallbackJury.mockResolvedValue({ stop: true, phaseStatus: 'in_progress' } as never);
+    expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
+    expect(recordedTierVerdicts()).toEqual([]);
   });
 });

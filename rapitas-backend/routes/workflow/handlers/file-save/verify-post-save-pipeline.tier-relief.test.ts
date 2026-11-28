@@ -6,8 +6,14 @@
  * だけ commit/PR へ進めることを固定する。差分レビューが止めた回は判定し直さ
  * ない。判定し直しの結果が ok 以外なら、commit/PR には verifyGateBlocked:true
  * を渡す。
+ *
+ * 計画の改訂（項目12）: 適格な検証役でも、差分レビューが止めなかった後に
+ * `reliefMode:'evaluate'` で1回判定し直す（合格の記録はこの時点だけで書く）。
+ * 先送り・古い保存・差分レビューが止めた回は判定し直さない（表 E の T5）。
+ * 受領情報（completionReceipt）が commit/PR まで届くことも、ここで確かめる。
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
+import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
 
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -25,6 +31,7 @@ let gateOutcome = {
   preferredBaseBranchForVerify: 'develop',
 };
 let reviewBlocked = false;
+let reviewStale = false;
 const order: string[] = [];
 const gateMock = mock(async (_p: unknown) => {
   order.push('gate');
@@ -32,7 +39,11 @@ const gateMock = mock(async (_p: unknown) => {
 });
 const reviewMock = mock(async (_p: unknown) => {
   order.push('review');
-  return { newStatus: 'verify_done', verifyGateBlocked: reviewBlocked, staleVerifyRequest: false };
+  return {
+    newStatus: 'verify_done',
+    verifyGateBlocked: reviewBlocked,
+    staleVerifyRequest: reviewStale,
+  };
 });
 const commitPrMock = mock(async (_p: { verifyGateBlocked: boolean }) => {
   order.push('commit');
@@ -57,18 +68,20 @@ const { runVerifyPostSaveAutomation } = await import('./verify-post-save-pipelin
 const { resetVerifyCompletionRegistry } =
   await import('../../../../services/workflow/verify-completion-inflight');
 
-const run = () =>
+const run = (completionReceipt?: CompletionReviewReceipt) =>
   runVerifyPostSaveAutomation({
     taskId: 1589,
     fileType: 'verify',
     newStatus: 'verify_done',
     savedContent: '# 検証結果',
+    ...(completionReceipt ? { completionReceipt } : {}),
   });
 
 beforeEach(() => {
   resetVerifyCompletionRegistry();
-  gateOutcome = { ...gateOutcome, reliefPending: true };
+  gateOutcome = { ...gateOutcome, reliefPending: true, completionDeferred: false };
   reviewBlocked = false;
+  reviewStale = false;
   reliefOutcome = 'ok';
   order.length = 0;
   holdIfVerifierIneligible.mockClear();
@@ -84,7 +97,7 @@ test('持ち越し → 差分レビュー合格 → 判定し直して ok なら
     phase: 'in_run',
   });
   // The re-judgement evaluates relief now; it must not ask to defer again.
-  expect(holdIfVerifierIneligible.mock.calls[0][0].reliefMode).toBeUndefined();
+  expect(holdIfVerifierIneligible.mock.calls[0][0].reliefMode).toBe('evaluate');
   expect(commitPrMock.mock.calls[0][0].verifyGateBlocked).toBe(false);
 });
 
@@ -101,9 +114,49 @@ test('差分レビューが止めた回は判定し直さない', async () => {
   expect(commitPrMock.mock.calls[0][0].verifyGateBlocked).toBe(true);
 });
 
-test('持ち越していなければ判定し直さない', async () => {
+test('T5: 適格な検証役でも、差分レビューが止めなければ evaluate で1回判定し直す', async () => {
   gateOutcome = { ...gateOutcome, reliefPending: false };
   await run();
-  expect(holdIfVerifierIneligible).not.toHaveBeenCalled();
+  expect(order).toEqual(['gate', 'review', 'relief', 'commit']);
+  expect(holdIfVerifierIneligible).toHaveBeenCalledTimes(1);
+  expect(holdIfVerifierIneligible.mock.calls[0][0].reliefMode).toBe('evaluate');
   expect(commitPrMock.mock.calls[0][0].verifyGateBlocked).toBe(false);
+});
+
+test('T5: 適格でも差分レビューが止めた回は判定し直さない', async () => {
+  gateOutcome = { ...gateOutcome, reliefPending: false };
+  reviewBlocked = true;
+  await run();
+  expect(holdIfVerifierIneligible).not.toHaveBeenCalled();
+});
+
+test('モデル未報告で先送りした回と、古い保存は判定し直さない', async () => {
+  gateOutcome = { ...gateOutcome, reliefPending: false, completionDeferred: true };
+  await run();
+  expect(holdIfVerifierIneligible).not.toHaveBeenCalled();
+  expect(commitPrMock.mock.calls[0][0].verifyGateBlocked).toBe(true);
+  gateOutcome = { ...gateOutcome, completionDeferred: false };
+  reviewStale = true;
+  await run();
+  expect(holdIfVerifierIneligible).not.toHaveBeenCalled();
+});
+
+test('受領情報を非同期の審査をまたいで commit/PR まで保つ', async () => {
+  const receipt = {
+    taskId: 700,
+    executionId: 8,
+    evaluatedUpdatedAt: new Date(),
+    review: {
+      snapshotDigest: 'test',
+      durationMs: 1,
+      tokensUsed: 2,
+      modelName: null,
+      verdict: { kind: 'no_mismatch', reason: 'test' },
+    },
+  } satisfies CompletionReviewReceipt;
+  await run(receipt);
+  expect(gateMock).toHaveBeenCalledWith(expect.objectContaining({ completionReceipt: receipt }));
+  expect(commitPrMock).toHaveBeenCalledWith(
+    expect.objectContaining({ completionReceipt: receipt }),
+  );
 });

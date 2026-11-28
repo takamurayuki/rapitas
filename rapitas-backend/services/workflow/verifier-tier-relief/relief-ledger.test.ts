@@ -13,7 +13,7 @@ mock.module('../../../config/logger', () => ({
 }));
 
 type Row = Record<string, unknown>;
-let verdictRows: Array<{ payload: string; createdAt: Date }> = [];
+let verdictRows: Array<{ id?: number; payload: string; createdAt: Date }> = [];
 let transitionRows: Row[] = [];
 let gateRows: Array<{ payload: string; createdAt: Date }> = [];
 let concernRows: Row[] = [];
@@ -22,8 +22,13 @@ let notifiedEvent: { id: number } | null = null;
 mock.module('../../../config/database', () => ({
   prisma: {
     timelineEvent: {
-      findMany: async (a: { where: { eventType: string } }) =>
-        a.where.eventType === 'verifier_tier_verdict' ? verdictRows : gateRows,
+      // Honors the id cursor and page size the way the DB does (task 1589 R3).
+      findMany: async (a: { where: { eventType: string; id?: { gt: number } }; take?: number }) =>
+        a.where.eventType === 'verifier_tier_verdict'
+          ? verdictRows
+              .filter((r) => r.id === undefined || r.id > (a.where.id?.gt ?? 0))
+              .slice(0, a.take ?? Infinity)
+          : gateRows,
       findFirst: async () => notifiedEvent,
     },
     workflowTransition: { findMany: async () => transitionRows },
@@ -239,5 +244,33 @@ describe('notifyTierComparisonIfDue', () => {
 
   test('集計が読めなければ通知しない', async () => {
     expect(await notifyTierComparisonIfDue(null)).toBe(false);
+  });
+});
+
+// Verifier R3 (2026-11-28): the cumulative ledger stopped at the first 5,000
+// rows, so every pass and problem past it vanished from the report and notice.
+describe('loadTierLedger reads the whole cumulative ledger', () => {
+  test('5,001 standard passes across page boundaries are all counted, with a problem on the last', async () => {
+    verdictRows = Array.from({ length: 5001 }, (_, i) => ({
+      id: i + 1,
+      payload: JSON.stringify({
+        ...verdict(10_000 + i, { belowTier: false, relieved: false }).payload,
+      }),
+      createdAt: at(0),
+    }));
+    transitionRows = [{ taskId: 15_000, cause: 'ci_repair', metadata: null, createdAt: at(5) }];
+    const l = await loadTierLedger(at(30));
+    expect(l?.standardProceeded).toBe(5001);
+    expect(l?.byTier.standard).toMatchObject({ proceeded: 5001, withProblem: 1 });
+    expect(await notifyTierComparisonIfDue(l)).toBe(true);
+  });
+
+  test('exactly one full page (1,000 rows) is read once and stops', async () => {
+    verdictRows = Array.from({ length: 1000 }, (_, i) => ({
+      id: i + 1,
+      payload: JSON.stringify(verdict(20_000 + i).payload),
+      createdAt: at(0),
+    }));
+    expect((await loadTierLedger(at(30)))?.standardProceeded).toBe(1000);
   });
 });
