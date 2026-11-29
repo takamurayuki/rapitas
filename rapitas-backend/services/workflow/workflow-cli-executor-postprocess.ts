@@ -59,6 +59,23 @@ async function publishCiRepairFixDefault(taskId: number): Promise<boolean> {
 }
 
 /**
+ * The implementer's self-check handoff (task 1583). An import crash fails open:
+ * applySelfCheckHandoff already fails open on its own evaluation errors.
+ *
+ * @param taskId - Task whose implementer succeeded / 実装担当が終わったタスク
+ * @returns `stop` when the verifier must not start / 検証を始めないなら stop
+ */
+async function selfCheckHandoffDefault(taskId: number): Promise<'proceed' | 'stop'> {
+  try {
+    const { applySelfCheckHandoff } = await import('./self-check/self-check-apply');
+    return await applySelfCheckHandoff(taskId);
+  } catch (err) {
+    log.error({ err, taskId }, '[WorkflowCLIExecutor] Self-check handoff crashed — going on');
+    return 'proceed';
+  }
+}
+
+/**
  * Run post-execution housekeeping: clean up stray root-level workflow files,
  * flip the AgentExecution row from post_processing to completed for
  * investigation phases, emit the deferred timeline event, and auto-advance
@@ -78,6 +95,8 @@ export async function runPostProcessing(params: {
   advanceWorkflow: (taskId: number, language: 'ja' | 'en') => Promise<WorkflowAdvanceResult>;
   /** CI-repair publication; false stops before the verifier (default: the real one). */
   publishCiRepairFix?: (taskId: number) => Promise<boolean>;
+  /** Self-check handoff; `stop` keeps the verifier from starting (default: the real one). */
+  selfCheckHandoff?: (taskId: number) => Promise<'proceed' | 'stop'>;
 }): Promise<void> {
   const {
     taskId,
@@ -188,6 +207,18 @@ export async function runPostProcessing(params: {
   // NOTE: Task 1599 — in a CI-repair round the fix must be on the PR head BEFORE the
   // verifier starts, else it judges the stale failed head and bounces (1585). Placed
   // before the queue-owner return: the runner starts the verifier as soon as we return.
+  // NOTE: Task 1583 — before the CI-repair publication: a held implementer must
+  // neither publish its unfinished fix nor start the verifier. On `stop` the task
+  // is back at the implementer entry (or awaiting a question) and the runner re-reads it.
+  if (effectiveSuccess && transition.role === 'implementer') {
+    const handoff = params.selfCheckHandoff ?? selfCheckHandoffDefault;
+    const verdict = await handoff(taskId).catch((err: unknown) => {
+      log.error({ err, taskId }, '[WorkflowCLIExecutor] Self-check handoff crashed — going on');
+      return 'proceed' as const;
+    });
+    if (verdict === 'stop') return;
+  }
+
   if (effectiveSuccess && transition.role === 'implementer') {
     const publish = params.publishCiRepairFix ?? publishCiRepairFixDefault;
     const mayAdvance = await publish(taskId).catch((err: unknown) => {

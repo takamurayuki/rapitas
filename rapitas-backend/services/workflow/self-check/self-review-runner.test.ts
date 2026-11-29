@@ -1,0 +1,143 @@
+/**
+ * self-review-runner.test
+ *
+ * The cheap self-review (task 1583): never stops the job on a model failure,
+ * timeout or unparseable reply, bypasses jury seating and verifier
+ * eligibility, and gives each finding a key that survives reordering.
+ */
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+const {
+  SELF_REVIEW_MODEL,
+  buildSelfReviewPrompt,
+  findingKey,
+  parseSelfReviewReply,
+  runSelfReview,
+} = await import('./self-review-runner');
+import { SEVERITY_DEFINITION, buildScenarioRows } from '../../agents/verification/review-criteria';
+
+const input = {
+  taskTitle: 'T',
+  planContent: 'plan',
+  acceptanceCriteria: ['照会に失敗したら撤退する'],
+  diffText: '+code',
+};
+const notOff = async () => false;
+
+describe('runSelfReview', () => {
+  test('ok: parses findings and keeps the scenario rows', async () => {
+    let seenPrompt = '';
+    const r = await runSelfReview(input, {
+      isOff: notOff,
+      callModel: async (prompt) => {
+        seenPrompt = prompt;
+        return 'note ```json\n{"findings":[{"severity":"major","perspective":"read_failure","criterion":"受入基準1","summary":"照会の失敗","evidence":"a.ts:1","paths":["a.ts"]}]}\n```';
+      },
+    });
+    expect(r.status).toBe('ok');
+    expect(r.model).toBe(SELF_REVIEW_MODEL);
+    expect(r.findings).toHaveLength(1);
+    expect(r.findings[0]!.key).toBe('read_failure|AC1|a.ts');
+    expect(r.scenarioRows.map((x) => x.id)).toContain('AC1-read_failure');
+    expect(seenPrompt).toContain(SEVERITY_DEFINITION);
+    expect(seenPrompt).toContain('AC1-read_failure');
+  });
+
+  test('model failure is recorded, not thrown', async () => {
+    const r = await runSelfReview(input, {
+      isOff: notOff,
+      callModel: async () => {
+        throw new Error('cli exited 1');
+      },
+    });
+    expect(r.status).toBe('model_failed');
+    expect(r.error).toContain('cli exited 1');
+    expect(r.findings).toEqual([]);
+  });
+
+  test('unparseable reply is recorded', async () => {
+    const r = await runSelfReview(input, { isOff: notOff, callModel: async () => 'no json here' });
+    expect(r.status).toBe('unparseable');
+  });
+
+  test('off switch skips the call', async () => {
+    let called = false;
+    const r = await runSelfReview(input, {
+      isOff: async () => true,
+      callModel: async () => {
+        called = true;
+        return '{}';
+      },
+    });
+    expect(r.status).toBe('off');
+    expect(called).toBe(false);
+  });
+
+  test('empty diff skips the call', async () => {
+    const r = await runSelfReview(
+      { ...input, diffText: '  ' },
+      { isOff: notOff, callModel: async () => '{}' },
+    );
+    expect(r.status).toBe('no_diff');
+  });
+
+  // The verifier-eligibility tier rule and jury seating do not apply to the
+  // self-review (user decision 2026-11-27): the module must not reach them.
+  test('never imports jury seating, juror calls or verifier eligibility', () => {
+    const src = readFileSync(join(import.meta.dir, 'self-review-runner.ts'), 'utf8');
+    const imports = src.split(/\r?\n/).filter((l) => /\bimport\b|from '/.test(l));
+    expect(imports.join(' ')).not.toMatch(/jury-seats|juror-call|verifier-eligibility/);
+    expect(src).not.toContain('assignSeats(');
+    expect(src).toContain("'claude-haiku-4-5-20251001'");
+  });
+});
+
+describe('parseSelfReviewReply', () => {
+  test('missing fields get defaults; unknown perspective → main; empty summary dropped', () => {
+    const f = parseSelfReviewReply(
+      '{"findings":[{"summary":"x","perspective":"weird"},{"summary":""},{"severity":"minor","summary":"y"}]}',
+    )!;
+    expect(f).toHaveLength(2);
+    expect(f[0]).toMatchObject({
+      perspective: 'main',
+      severity: 'major',
+      paths: [],
+      key: 'main|-|-',
+    });
+    expect(f[1]!.severity).toBe('minor');
+  });
+
+  test('no findings array → null', () => {
+    expect(parseSelfReviewReply('{"verdict":"pass"}')).toBeNull();
+    expect(parseSelfReviewReply('{broken')).toBeNull();
+  });
+});
+
+describe('findingKey', () => {
+  test('is the same whatever the order or wording of the reply', () => {
+    const a = parseSelfReviewReply(
+      '{"findings":[{"summary":"A","perspective":"boundary","criterion":"受入基準2","paths":["b.ts"]},{"summary":"B","perspective":"duplicate","paths":["c.ts"]}]}',
+    )!;
+    const b = parseSelfReviewReply(
+      '{"findings":[{"summary":"言い換え","perspective":"duplicate","paths":["c.ts"]},{"summary":"別の言い方","perspective":"boundary","criterion":"AC2","paths":["b.ts","z.ts"]}]}',
+    )!;
+    expect(new Set(a.map((f) => f.key))).toEqual(new Set(b.map((f) => f.key)));
+  });
+
+  test('format', () => {
+    expect(findingKey({ perspective: 'ordering', criterion: null, paths: [] })).toBe(
+      'ordering|-|-',
+    );
+  });
+});
+
+describe('buildSelfReviewPrompt', () => {
+  test('carries the scenario table built from review-criteria', () => {
+    const rows = buildScenarioRows(input.acceptanceCriteria);
+    const p = buildSelfReviewPrompt(input, rows);
+    for (const r of rows) expect(p).toContain(r.id);
+    expect(p).toContain('合否は決めません');
+  });
+});

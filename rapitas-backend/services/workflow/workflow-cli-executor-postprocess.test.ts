@@ -50,6 +50,25 @@ mock.module('./ci-repair-round', () => ({
   },
 }));
 
+// Task 1583: the self-check handoff runs before the publication; its own logic
+// is covered in self-check/. Mirrors every export of the mocked module.
+let handoffVerdict: 'proceed' | 'stop' = 'proceed';
+const handoffCalls: number[] = [];
+const publishCalls: number[] = [];
+mock.module('./self-check/self-check-apply', () => ({
+  applySelfCheckHandoff: async (taskId: number) => {
+    handoffCalls.push(taskId);
+    return handoffVerdict;
+  },
+  defaultSelfCheckDeps: () => ({}),
+  evaluateHandoff: async () => ({
+    decision: { ready: true, blockers: [], notes: [] },
+    runId: null,
+  }),
+  loadSelfCheckRecord: async () => null,
+  saveSelfCheckRecord: async () => {},
+}));
+
 const { runPostProcessing } = await import('./workflow-cli-executor-postprocess');
 
 const advances: number[] = [];
@@ -72,6 +91,9 @@ beforeEach(() => {
   advances.length = 0;
   researchContent = null;
   publishCrashes = false;
+  handoffVerdict = 'proceed';
+  handoffCalls.length = 0;
+  publishCalls.length = 0;
   findQueueOwner.mockReset();
   findQueueOwner.mockResolvedValue(null);
 });
@@ -138,6 +160,62 @@ test('an injected publication that throws does not start the verifier either', a
   });
   await Bun.sleep(1100);
   expect(advances).toEqual([]);
+});
+
+// Task 1583: a self-check that is not ready keeps the verifier from starting.
+describe('self-check handoff before the verifier', () => {
+  test('stop: neither the publication nor the verifier starts', async () => {
+    handoffVerdict = 'stop';
+    await runPostProcessing({
+      ...base,
+      transition: { role: 'implementer' } as never,
+      phaseStatus: 'in_progress',
+      publishCiRepairFix: async (taskId) => {
+        publishCalls.push(taskId);
+        return true;
+      },
+    });
+    await Bun.sleep(1100);
+    expect(handoffCalls).toEqual([776]);
+    expect(publishCalls).toEqual([]);
+    expect(advances).toEqual([]);
+  });
+
+  test('proceed: the verifier starts as before', async () => {
+    await runPostProcessing({
+      ...base,
+      transition: { role: 'implementer' } as never,
+      phaseStatus: 'in_progress',
+    });
+    await Bun.sleep(1100);
+    expect(handoffCalls).toEqual([776]);
+    expect(advances).toEqual([776]);
+  });
+
+  test('an injected handoff that throws fails open', async () => {
+    await runPostProcessing({
+      ...base,
+      transition: { role: 'implementer' } as never,
+      phaseStatus: 'in_progress',
+      selfCheckHandoff: async () => {
+        throw new Error('boom');
+      },
+    });
+    await Bun.sleep(1100);
+    expect(advances).toEqual([776]);
+  });
+
+  test('non-implementer roles are not held', async () => {
+    handoffVerdict = 'stop';
+    await runPostProcessing({
+      ...base,
+      transition: { role: 'planner' } as never,
+      phaseStatus: 'plan_approved',
+    });
+    await Bun.sleep(1100);
+    expect(handoffCalls).toEqual([]);
+    expect(advances).toEqual([776]);
+  });
 });
 
 describe('runPostProcessing — research preserves completion gates', () => {

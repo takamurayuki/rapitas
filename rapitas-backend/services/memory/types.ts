@@ -94,6 +94,11 @@ export type TimelineEventType =
   // NOTE: task 1602 — a real gate failed after a passing self-verify run
   // (see workflow/self-verify-miss/ for the payload contract).
   | 'self_verify_miss'
+  // NOTE: task 1583 — the implementer's self-check record (scenario coverage
+  // and dismissed self-review findings) and one verifier round's scenario
+  // table with its late findings (see workflow/self-check/ and verify-round/).
+  | 'self_check_recorded'
+  | 'verify_round_recorded'
   // NOTE: task 904 — supervision acceptance evidence (intervention, monitor
   // liveness, observation gaps, acceptance snapshots, knowledge-reuse eval).
   // Recorded on TimelineEvent rather than dedicated tables so the same code

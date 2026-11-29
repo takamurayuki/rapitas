@@ -59,6 +59,9 @@ function toResponse(record: VerificationJobRecord) {
         markdown: record.markdown,
         finishedAt: record.finishedAt,
         durationMs: record.durationMs,
+        // Task 1583: advisory findings and the scenario rows the implementer
+        // answers via POST /self-check; never part of `ok`.
+        selfReview: record.selfReview,
       };
     case 'failed':
       return {

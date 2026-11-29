@@ -12,6 +12,7 @@ import { randomUUID } from 'crypto';
 import type { CommandEvidence } from '../agents/verification/command-evidence';
 import { appendEvent, queryEvents } from '../memory/timeline';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
+import type { SelfReviewResult } from './self-check/self-review-runner';
 
 /**
  * Generated once per process boot — doubles as the "executionCodeVersion"
@@ -63,6 +64,8 @@ export interface VerificationJobOutcome {
   commands?: CommandEvidence[];
   /** 後段の見落としに引き継ぐ、設定・文書・削除を含む全変更パス。 */
   changedFiles?: string[];
+  /** Advisory self-review (task 1583); never part of `ok`. */
+  selfReview?: SelfReviewResult;
 }
 
 /** Derived state of a verification job, ready for the GET status handler to shape into a response. */
@@ -84,6 +87,8 @@ export interface VerificationJobRecord {
   revision?: string | null;
   commands?: CommandEvidence[];
   changedFiles?: string[];
+  fingerprintAtFinish?: string | null;
+  selfReview?: SelfReviewResult;
 }
 
 /** Correlation id shared by every TimelineEvent of one task's verification jobs. */
@@ -163,6 +168,7 @@ export async function recordJobFinish(
       fingerprintAtFinish: outcome.fingerprintAtFinish,
       commands: outcome.commands,
       changedFiles: outcome.changedFiles?.slice(0, MAX_CHANGED_FILES),
+      selfReview: outcome.selfReview,
     },
   });
 }
@@ -194,6 +200,7 @@ interface FinishPayload {
   fingerprintAtFinish?: string | null;
   commands?: CommandEvidence[];
   changedFiles?: string[];
+  selfReview?: SelfReviewResult;
 }
 
 /** Derive `running`/`completed`/`failed`/`interrupted` from a job's start row and (if any) finish row. Never mutates either row. */
@@ -222,6 +229,8 @@ function deriveRecord(
       revision: start.revision,
       commands: finish.commands,
       changedFiles: finish.changedFiles,
+      fingerprintAtFinish: finish.fingerprintAtFinish,
+      selfReview: finish.selfReview,
     };
   }
   const startedAtMs = new Date(start.startedAt).getTime();

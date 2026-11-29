@@ -26,3 +26,29 @@ describe('buildImplementerConstraints failed-check rule', () => {
     expect(text).toContain('Only if it still fails after 3 re-runs');
   });
 });
+
+// Task 1583: the server holds the handoff until the self-check is recorded, so
+// the implementer is told the endpoint, the body shape and what to do when stuck.
+describe('buildImplementerConstraints self-check rule (task 1583)', () => {
+  test.each(['ja', 'en'] as const)(
+    '%s: names the endpoint, body fields, ready loop and the question fallback',
+    (l) => {
+      const text = buildImplementerConstraints(1583, l);
+      expect(text).toContain('http://127.0.0.1:3001/workflow/tasks/1583/self-check');
+      for (const field of [
+        '"runId"',
+        '"rows"',
+        '"dismissals"',
+        '"notApplicable"',
+        '"tests"',
+        'scenarioRows',
+        'findings',
+      ])
+        expect(text).toContain(field);
+      expect(text).toContain('ready');
+      expect(text).toContain('`fixed`');
+      expect(text).toContain('question.md');
+      expect(text).toContain('execution_continuation');
+    },
+  );
+});
