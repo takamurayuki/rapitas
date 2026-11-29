@@ -46,6 +46,16 @@ export async function canContinueAutoMerge(
     // execution counts, so a task stopped once and legitimately re-run is not
     // blocked forever by that history (task 895).
     if (await isLatestExecutionCancelled(taskId)) return false;
+    // NOTE: Task 1599 — a CI-repair fix is pushed BEFORE the verifier now, so CI can
+    // go green while the verify save's quality gate / adversarial review still runs.
+    // Read after the stop check so its findFirst calls stay first (existing tests).
+    if (
+      !opts.mergeLanded &&
+      ['in-progress', 'in_progress'].includes(task.status) &&
+      (await isCiRepairVerifyUnsettled(taskId))
+    ) {
+      return false;
+    }
     return true;
   } catch {
     return false;
@@ -124,4 +134,28 @@ export async function checkPreMergeDecision(
     return { ok: false, reason: 'lookup_failed' };
   }
   return { ok: true, headSha };
+}
+
+/**
+ * In a CI-repair round, whether the latest verification has not yet reached
+ * the merge hold: no hold newer than the newest `ci_repair`, or a verify save
+ * newer than the newest hold. Read from transitions so a restart cannot lose it.
+ *
+ * @param taskId - Candidate task / 対象タスクID
+ * @returns True when the merge must wait / マージを待つべきなら true
+ * @throws When the transition log cannot be read (the caller fails closed) / 読めない場合
+ */
+async function isCiRepairVerifyUnsettled(taskId: number): Promise<boolean> {
+  const latest = (cause: string) =>
+    prisma.workflowTransition.findFirst({
+      where: { taskId, cause },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+  const repair = await latest('ci_repair');
+  if (!repair) return false;
+  const hold = await latest('verify_awaiting_required_merge');
+  if (!hold || hold.createdAt.getTime() <= repair.createdAt.getTime()) return true;
+  const save = await latest('file_saved:verify');
+  return !!save && save.createdAt.getTime() > hold.createdAt.getTime();
 }

@@ -8,6 +8,11 @@
  */
 import { callClaudeForReview } from '../ai/weekly-review-service';
 import type { DailyReportData } from './daily-report-core';
+import { renderTierRows } from '../workflow/verifier-tier-relief/relief-notify';
+import { formatPlanCriticSection, stripPlanCriticSection } from './daily-report-critic';
+
+/** Heading of the verifier-tier section (also named in the AI keep-list). */
+export const TIER_RELIEF_SECTION_TITLE = '検証の格の緩和';
 
 /**
  * One-line summary used as the notification message (bell preview).
@@ -86,6 +91,20 @@ export function formatDailyReport(data: DailyReportData): string {
   );
 
   const orNone = (lines: string[]) => (lines.length === 0 ? ['- なし'] : lines);
+  const ledger = data.tierLedger;
+  // Cumulative since recording began (task 1589): 24h would be too few to compare.
+  const tierSection = ledger
+    ? [
+        `## ${TIER_RELIEF_SECTION_TITLE}`,
+        '',
+        `- 格が下で進めた回: ${ledger.belowTierRelieved.proceeded}（うち後で問題あり ${ledger.belowTierRelieved.withProblem}）`,
+        `- 格が下で保留した回: ${ledger.belowTierHeld}`,
+        `- standard の合格: ${ledger.standardProceeded}`,
+        '',
+        ...renderTierRows(ledger),
+        '',
+      ]
+    : [];
   return [
     ...head,
     ...satiatedSection,
@@ -113,10 +132,13 @@ export function formatDailyReport(data: DailyReportData): string {
     '',
     `- 合計 ${data.restartCount} 回（cycle log: ${data.restartBreakdown.fromCycleLog} / 通知: ${data.restartBreakdown.fromNotifications}）`,
     '',
+    ...formatPlanCriticSection(data.planCritic),
+    '',
     '## 次に着手予定のキュー先頭3件（プレビュー）',
     '',
     ...(queue.length === 0 ? ['- なし（実行可能なバックログが空です）'] : queue),
     '',
+    ...tierSection,
   ].join('\n');
 }
 
@@ -131,19 +153,28 @@ export function formatDailyReport(data: DailyReportData): string {
  * @throws {Error} When the aux AI is unavailable or returns nothing / 補助AI不可時
  */
 export async function aiFormatDailyReport(data: DailyReportData): Promise<string> {
-  const plain = formatDailyReport(data);
+  // The AI never sees the plan-critic section; it is attached after the rewrite.
+  const plain = stripPlanCriticSection(formatDailyReport(data));
   const prompt = `あなたは自律開発エージェントの活動を毎朝人間に報告するアシスタントです。
 以下の集計データ(markdown)を、人間が5分で監査できる読みやすい日次レポートに整形してください。
 
 制約:
 - 出力はmarkdownのみ（前置き・後書きの会話文は書かない）
 - 見出し「# デイリーレポート ${data.date}」から始める
-- 全セクション（完了タスク/マージ済みPR/懸念/学び/意思決定/自己再起動/人間介入/次のキュー${data.satiated ? '/静止していた理由' : ''}）の事実を保持する
+- 全セクション（完了タスク/マージ済みPR/懸念/学び/意思決定/自己再起動/人間介入/次のキュー${data.satiated ? '/静止していた理由' : ''}${data.tierLedger ? `/${TIER_RELIEF_SECTION_TITLE}` : ''}）の事実を保持する
 - 件数・番号（タスクID・PR番号）を改変しない
 - 冒頭に2〜3文の総括を加える
 
 ## 集計データ
 ${plain}`;
 
-  return callClaudeForReview(prompt);
+  const polished = await callClaudeForReview(prompt);
+  // NOTE: The counts (and a failed lookup) are what the operator reads each
+  // morning, so the section never depends on what the rewrite did with it.
+  return [
+    stripPlanCriticSection(polished),
+    '',
+    ...formatPlanCriticSection(data.planCritic),
+    '',
+  ].join('\n');
 }

@@ -11,7 +11,7 @@
  * buttons beside it. Buttons (開始 / 再開 / 停止) keep the toolbar's 2px bottom
  * ridge; one accent (indigo) for the control; 停止 is neutral until hovered.
  */
-import { Play, Square, Loader2, Pause } from 'lucide-react';
+import { Play, Square, Loader2, Pause, Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import {
   AUTO_RUN_ERROR_UNREACHABLE,
@@ -48,6 +48,20 @@ export function AutoExecutionMode({ theme, control }: AutoExecutionModeProps) {
   if (!theme?.isDevelopment) return null;
 
   const status = data?.autoRun?.status ?? 'idle';
+  // NOTE: During a restart wait the backend starts no new work (2026-11-29): a
+  // 開始 / 再開 click did nothing while the button looked usable, and the strip
+  // that names the wait is hidden while idle. Disable both and say why here.
+  const restartWaiting = data?.restartWait === true;
+  const pending = data?.pendingUpdateCount ?? 0;
+  const restartWaitBadge = restartWaiting ? (
+    // Hourglass = 承認待ち／回答待ち／待機 (ICON_POLICY): the same waiting concept.
+    <span className="inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap text-amber-600 dark:text-amber-400">
+      <Hourglass className="h-3.5 w-3.5" aria-hidden="true" />
+      {pending > 0
+        ? tAutoRun('progress.restartWaitCount', { count: pending })
+        : tAutoRun('progress.restartWait')}
+    </span>
+  ) : null;
 
   // NOTE: An unreachable server is said in words and not truncated
   // (2026-11-21): a resume lost to a backend restart showed only a clipped
@@ -78,8 +92,10 @@ export function AutoExecutionMode({ theme, control }: AutoExecutionModeProps) {
       >
         <button
           onClick={() => start('priority')}
-          disabled={actionLoading}
-          title={t('autoExecutionMode.startTitle')}
+          disabled={actionLoading || restartWaiting}
+          title={
+            restartWaiting ? tAutoRun('restartWaitStartTitle') : t('autoExecutionMode.startTitle')
+          }
           className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-sm font-medium text-indigo-600 shadow-[0_2px_0_0_#a5b4fc] select-none transition-all duration-75 hover:border-indigo-400 hover:bg-indigo-50 active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-700 dark:bg-zinc-900 dark:text-indigo-400 dark:shadow-[0_2px_0_0_#312e81] dark:hover:border-indigo-600 dark:hover:bg-indigo-950/40"
         >
           {actionLoading ? (
@@ -94,6 +110,7 @@ export function AutoExecutionMode({ theme, control }: AutoExecutionModeProps) {
           )}
           {reconnecting ? tAutoRun('reconnecting') : t('autoExecutionMode.start')}
         </button>
+        {restartWaitBadge}
         {errorBadge}
       </AutoRunPanel>
     );
@@ -170,8 +187,8 @@ export function AutoExecutionMode({ theme, control }: AutoExecutionModeProps) {
       {paused && (
         <button
           onClick={() => start('priority')}
-          disabled={actionLoading}
-          title={tAutoRun('resumeTitle')}
+          disabled={actionLoading || restartWaiting}
+          title={restartWaiting ? tAutoRun('restartWaitStartTitle') : tAutoRun('resumeTitle')}
           className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-sm font-medium text-indigo-600 shadow-[0_2px_0_0_#a5b4fc] select-none transition-all duration-75 hover:border-indigo-400 hover:bg-indigo-50 active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-700 dark:bg-zinc-900 dark:text-indigo-400 dark:shadow-[0_2px_0_0_#312e81] dark:hover:border-indigo-600 dark:hover:bg-indigo-950/40"
         >
           {actionLoading ? (

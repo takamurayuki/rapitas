@@ -52,6 +52,17 @@ describe('mergeSpecField', () => {
     expect(mergeSpecField([], ['a', 'b', 'c'], 2)).toEqual(['a', 'b']);
   });
 
+  // Task 1602 was filed with nine criteria and kept six.
+  it('keeps every existing item over the cap, and adds nothing derived', () => {
+    const nine = Array.from({ length: 9 }, (_, i) => `条件${i + 1}`);
+    expect(mergeSpecField(JSON.stringify(nine), ['導出'])).toEqual(nine);
+  });
+
+  it('fills only the room left under the cap with derived items', () => {
+    expect(mergeSpecField(['a', 'b'], ['c', 'd'], 3)).toEqual(['a', 'b', 'c']);
+    expect(mergeSpecField(['a', 'b', 'c'], ['d'], 3)).toEqual(['a', 'b', 'c']);
+  });
+
   it('ignores empty derived items', () => {
     expect(mergeSpecField(['a'], ['', '  ', 'b'])).toEqual(['a', 'b']);
   });

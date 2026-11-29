@@ -20,6 +20,7 @@ import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { claimStillAllowed, readClaimDecision } from './queue-dequeue-candidate-decision';
+import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -61,6 +62,8 @@ export async function tryDequeueCandidate(
   candidate: WorkflowQueueItemRow & { dependencies: string },
   maxConcurrency: number,
 ): Promise<QueueItem | null> {
+  // A restart wait is draining the running work so merged code can activate; nothing new may start.
+  if (isRestartWaitActive()) return null;
   const deps = JSON.parse(candidate.dependencies || '[]') as number[];
 
   // Check if all dependency tasks are completed (or cancelled)

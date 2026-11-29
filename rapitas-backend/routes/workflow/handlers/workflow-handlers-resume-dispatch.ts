@@ -10,11 +10,16 @@
  * 902) to stay under the file-size ratchet. Not responsible for validating
  * the HTTP request — callers do that before invoking this.
  */
-import { prisma, createLogger } from '../../../config';
-import { ConflictError, NotFoundError, ValidationError } from '../../../middleware/error-handler';
+import { prisma } from '../../../config';
+import { NotFoundError, ValidationError } from '../../../middleware/error-handler';
 import type { TransitionActor } from '../../../services/workflow/transition-recorder';
 import { withTaskLifecycleLock } from '../../../services/workflow/task-lifecycle-lock';
-import { isLatestExecutionCancelled } from '../../../services/workflow/publication-cancellation-guard';
+import {
+  assertTaskNotStopping,
+  assertQuestionNotOutdated,
+  claimQuestionAnswerSlot,
+  questionAlreadyAnswered,
+} from './workflow-handlers-resume-guards';
 import {
   resolveExplicitOrDefaultKind,
   resolveQuestionAnswerStrategy,
@@ -31,17 +36,18 @@ import {
   type AutoAnswerSnapshot,
 } from './workflow-handlers-resume-auto-answer-guard';
 import {
-  parseQuestionOptionsBlock,
-  resolvePlanRevisionSelection,
-  type ParsedQuestion,
-  type ParsedQuestionOption,
-} from '../../../services/workflow/question-options-parser';
+  decideAnswerRouting,
+  matchQuestionSelections,
+  type AnswerRoutingReason,
+  type SelectedOption,
+} from '../../../services/workflow/question-answer-routing';
 import {
   persistPlanRevisionCore,
   mapAnswerSourceLabelToRevisionSource,
 } from '../../../services/workflow/plan-revision-persistence';
 
-const log = createLogger('routes:workflow:resume-dispatch');
+// NOTE: The guards moved out for file size (task 1584); callers still import them from here.
+export { assertTaskNotStopping, assertQuestionNotOutdated, claimQuestionAnswerSlot };
 
 /**
  * The `kind` a routed answer resolves to. Extends {@link QuestionKind} (why
@@ -76,6 +82,8 @@ export interface ApplyQuestionAnswerByKindParams {
    * with `actor:'user'` on a task still in `awaiting_question`. / 停止の上書きを要求
    */
   stopOverride?: boolean;
+  /** 人の回答で旧改訂フラグの上書きを指定する。 */
+  resumeImplementer?: boolean;
   /**
    * Set only by the no-reply auto-answer (task 1537): what it decided from.
    * Re-checked inside the lock; the slot is claimed on the snapshot's
@@ -91,165 +99,13 @@ const VALID_KINDS = new Set<QuestionKind>([
 ]);
 
 /**
- * Guard 1/4: reject when the task's latest execution is cancelled/a stop is
- * on record. Called twice (before and after the reads below) — a stop may
- * land while those reads are in flight.
- *
- * `allowOverride` opens the one documented escape hatch (task 944). A stop
- * recorded while the task was ALREADY paused on a question seals the pause
- * shut: `isLatestExecutionCancelled` clears only once a newer execution
- * starts, and the scheduler never selects an `awaiting_question` task
- * (`heldAwaitingQuestion`), so no execution can start — both ways out of the
- * pause reject here forever and the task is stuck, invisible. A human
- * answering IS the instruction to continue, so it supersedes the stop; the
- * caller records that it did.
- *
- * @param taskId - Task being answered. / 対象タスク
- * @param override - The answer's actor/override request, when it may claim the escape hatch. / 上書き要求
- * @returns True when a stop was on record and was overridden. / 停止を上書きしたら true
- * @throws {ConflictError} `task_stopping` when a stop is on record and may not be overridden.
- */
-export async function assertTaskNotStopping(
-  taskId: number,
-  override?: Pick<ApplyQuestionAnswerByKindParams, 'actor' | 'stopOverride'>,
-): Promise<boolean> {
-  if (!(await isLatestExecutionCancelled(taskId))) return false;
-  // The task read behind this only happens once a stop is actually on record.
-  if (!override || !(await isStopOverrideAllowed(taskId, override))) {
-    throw new ConflictError('タスクの実行が停止されています', 'task_stopping');
-  }
-  log.warn({ taskId }, '[resume-dispatch] human answer supersedes an unresumed stop (task 944)');
-  return true;
-}
-
-/**
- * Whether this answer is entitled to override an on-record stop.
- *
- * Two conditions, both required. `actor==='user'` keeps the escape hatch away
- * from the unattended auto-answer heal pass, which answers as `system` and
- * must stay subject to the stop. Still being in `awaiting_question` is what
- * makes it the sealed-pause case at all — a task that already advanced out of
- * the pause is not stuck, so its stop still means what it says.
- *
- * @param taskId - Task being answered. / 対象タスク
- * @param params - The answer's actor and whether its caller asked to override. / 回答のactorと上書き要求
- * @returns True when the stop may be overridden. / 上書きを許す場合 true
- */
-async function isStopOverrideAllowed(
-  taskId: number,
-  params: Pick<ApplyQuestionAnswerByKindParams, 'actor' | 'stopOverride'>,
-): Promise<boolean> {
-  if (params.stopOverride !== true || params.actor !== 'user') return false;
-  const task = await prisma.task
-    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
-    .catch(() => null);
-  return task?.workflowStatus === 'awaiting_question';
-}
-
-/**
- * Guard 2/4: reject when a NEWER `awaiting_question` pause has superseded
- * the one this call captured (e.g. a heal pass re-paused after the caller
- * read the question).
- *
- * @param taskId - Task being answered. / 対象タスク
- * @param capturedTransitionId - `WorkflowTransition.id` of the pause the caller answered. / 捕捉した遷移ID
- * @throws {ConflictError} `question_outdated` when a newer pause exists.
- */
-export async function assertQuestionNotOutdated(
-  taskId: number,
-  capturedTransitionId: number,
-): Promise<void> {
-  const latestPause = await prisma.workflowTransition.findFirst({
-    where: { taskId, toStatus: 'awaiting_question' },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true },
-  });
-  if (latestPause?.id !== capturedTransitionId) {
-    throw new ConflictError('この質問は既に別の質問に置き換わっています', 'question_outdated');
-  }
-}
-
-/**
- * Guard 3/4: compare-and-swap claim on the pause — only proceed while
- * `task.workflowStatus` is still exactly `awaiting_question`. A concurrent
- * answer landing first flips the affected-row count to 0.
- *
- * @param taskId - Task being answered. / 対象タスク
- * @throws {ConflictError} `question_already_answered` when the CAS touch affects 0 rows.
- */
-export async function claimQuestionAnswerSlot(
-  taskId: number,
-  /** The auto-answer's snapshot of `Task.updatedAt`; any write since loses the slot. */
-  expectedUpdatedAt?: Date,
-): Promise<void> {
-  const cas = await prisma.task.updateMany({
-    where: {
-      id: taskId,
-      workflowStatus: 'awaiting_question',
-      ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
-    },
-    data: { updatedAt: new Date() },
-  });
-  if (cas.count === 0) {
-    throw new ConflictError('この質問は既に回答済みです', 'question_already_answered');
-  }
-}
-
-/** A selection that resolved to a `planRevision:true` option. */
-interface PlanRevisionMatch {
-  question: ParsedQuestion;
-  option: ParsedQuestionOption;
-}
-
-/**
- * Whether any of the caller's `selections` picked an option flagged
- * `planRevision:true` in the currently-saved question.md. Read/parse
- * failures — and the legacy `resume-from-question` shape, which never passes
- * `selections` — resolve to `undefined` (no plan-revision routing) rather
- * than throwing, so this can never block the normal resume path.
- *
- * @param taskId - Task whose question.md to read. / 対象タスク
- * @param selections - The answer's per-question selection audit, if any. / 選択監査
- * @returns The matched question+option, or undefined. / 一致した質問と選択肢
- */
-async function findPlanRevisionSelection(
-  taskId: number,
-  selections: AnswerSelection[] | undefined,
-): Promise<PlanRevisionMatch | undefined> {
-  if (!selections || selections.length === 0) return undefined;
-  try {
-    const content = await readWorkflowFile(taskId, 'question');
-    if (!content) return undefined;
-    const block = parseQuestionOptionsBlock(content);
-    if (!block) return undefined;
-    for (const sel of selections) {
-      const question = block.questions.find((q) => q.id === sel.questionId);
-      if (!question) continue;
-      const option = resolvePlanRevisionSelection(question.options, sel.selectedKey);
-      if (option) return { question, option };
-    }
-    return undefined;
-  } catch (err) {
-    log.warn(
-      { err, taskId },
-      '[resume-dispatch] failed to evaluate planRevision selection; falling back to resume',
-    );
-    return undefined;
-  }
-}
-
-/**
- * Compose the plan-revision instruction from the selected option's label +
- * consequence, plus the raw answer body.
+ * 改訂の起点となった選択肢と回答本文を指示に含める。
  *
  * @param match - The matched question/option. / 一致した質問と選択肢
  * @param answer - The raw answer body, if any. / 回答本文
  * @returns The instruction text persisted onto the transition. / 合成した指示文
  */
-function composePlanRevisionInstruction(
-  match: PlanRevisionMatch,
-  answer: string | undefined,
-): string {
+function composePlanRevisionInstruction(match: SelectedOption, answer: string | undefined): string {
   const consequencePart = match.option.consequence ? `（${match.option.consequence}）` : '';
   const answerBody = answer && answer.trim() ? answer.trim() : 'なし';
   return (
@@ -259,35 +115,28 @@ function composePlanRevisionInstruction(
 }
 
 /**
- * Attempt the plan-revision early-exit routing (task 933): when the answer
- * picked a `planRevision:true` option, persist a `plan_revision_requested`
- * transition and route to `research_done` instead of resuming the
- * implementer. Never throws — a CAS failure or missing task falls back to
- * `undefined` so the caller proceeds with its normal resume/reset strategy
- * (a plan-revision failure must never block the underlying answer).
+ * 質問待ちを確認し、改訂を既存の状態更新と同じトランザクションで記録する。
  *
  * @param taskId - Task being answered. / 対象タスク
- * @param selections - The answer's per-question selection audit, if any. / 選択監査
+ * @param match - The option that forced the revision. / 改訂の契機の選択肢
+ * @param reason - Routing reason recorded on the transition. / 振り分け理由
  * @param answer - The raw answer body, if any. / 回答本文
  * @param sourceLabel - Label describing who/what answered. / 回答元ラベル
- * @returns The routed result, or undefined when no routing applies. / 適用結果
+ * @returns 改訂への遷移結果。
  */
 async function tryRoutePlanRevision(
   taskId: number,
-  selections: AnswerSelection[] | undefined,
+  match: SelectedOption,
+  reason: AnswerRoutingReason,
   answer: string | undefined,
   sourceLabel: string | undefined,
-): Promise<
-  { taskId: number; ok: true; toStatus: WorkflowStatus; kind: QuestionAnswerKind } | undefined
-> {
-  const match = await findPlanRevisionSelection(taskId, selections);
-  if (!match) return undefined;
-
+): Promise<{ taskId: number; ok: true; toStatus: WorkflowStatus; kind: QuestionAnswerKind }> {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     select: { updatedAt: true, workflowStatus: true },
   });
-  if (!task) return undefined;
+  if (!task) throw new NotFoundError('Task not found');
+  if (task.workflowStatus !== 'awaiting_question') throw questionAlreadyAnswered();
 
   const instruction = composePlanRevisionInstruction(match, answer);
   const source = mapAnswerSourceLabelToRevisionSource(sourceLabel ?? 'ユーザー選択');
@@ -299,13 +148,12 @@ async function tryRoutePlanRevision(
       expectedWorkflowStatus: task.workflowStatus,
       instruction,
       source,
+      extraMetadata: { routing: 'revision', routingReason: reason },
     });
   } catch (err) {
-    log.warn(
-      { err, taskId },
-      '[resume-dispatch] planRevision persistence failed (stale CAS?); falling back to resume',
-    );
-    return undefined;
+    if (err instanceof Error && 'code' in err && err.code === 'P2025')
+      throw questionAlreadyAnswered();
+    throw err;
   }
 
   return { taskId, ok: true, toStatus: 'research_done', kind: 'plan_revision' };
@@ -322,16 +170,12 @@ async function tryRoutePlanRevision(
  *  3. `kind==='spec_change'` with no `answer` — 400 `ValidationError` (a
  *     resume-from-question caller must never silently treat an unconfirmed
  *     spec change as answered).
- *  4. {@link assertQuestionNotOutdated} — 409 `question_outdated`.
+ *  4. 選択肢を読んだ後に {@link assertQuestionNotOutdated} — 409 `question_outdated`。
  *  5. {@link assertTaskNotStopping} again (a stop may land while the above
  *     reads were in flight) — 409 `task_stopping`.
  *  6. {@link claimQuestionAnswerSlot} — 409 `question_already_answered`.
  *
- * After the guards pass, {@link tryRoutePlanRevision} (task 933) checks
- * whether the answer picked a `planRevision:true` option; if so this returns
- * `kind:'plan_revision'` WITHOUT calling either resume/reset applier below
- * (the implementer is never re-dispatched). Any non-match falls through to
- * the normal kind-based strategy unchanged.
+ * 改訂を要する回答は `kind:'plan_revision'` を返し、それ以外は質問種別に従う。
  *
  * @param params - Answer to apply. / 適用する回答
  * @returns The task id, resulting status, and the kind that was resolved. / 適用結果
@@ -344,6 +188,8 @@ export function applyQuestionAnswerByKind(params: ApplyQuestionAnswerByKindParam
   ok: true;
   toStatus: WorkflowStatus;
   kind: QuestionAnswerKind;
+  /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
+  waitingForSlot?: true;
 }> {
   return withTaskLifecycleLock(params.taskId, () => applyQuestionAnswerByKindLocked(params));
 }
@@ -353,6 +199,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   ok: true;
   toStatus: WorkflowStatus;
   kind: QuestionAnswerKind;
+  /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
+  waitingForSlot?: true;
 }> {
   const { taskId, answer, actor, sourceLabel, selections, extraMetadata } = params;
 
@@ -388,6 +236,11 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     );
   }
 
+  const dedicated = kind === 'spec_change' || target.cause === 'criteria_review_question';
+  const selected =
+    !dedicated && selections?.length
+      ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
+      : [];
   await assertQuestionNotOutdated(taskId, target.id);
   if (params.autoAnswer) await assertAutoAnswerStillCurrent(taskId, params.autoAnswer, target.id);
   // Must take the same override as guard 1. `isLatestExecutionCancelled`
@@ -407,13 +260,21 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       await import('../../../services/workflow/research-criteria-review');
     await applyCriteriaReviewSelection(taskId, meta, selections);
   }
+  const decision = decideAnswerRouting(selected, {
+    human: actor === 'user',
+    resumeImplementer: params.resumeImplementer,
+  });
+  if (decision.route === 'revision') {
+    return tryRoutePlanRevision(taskId, decision.trigger, decision.reason, answer, sourceLabel);
+  }
 
-  const planRevisionResult = await tryRoutePlanRevision(taskId, selections, answer, sourceLabel);
-  if (planRevisionResult) return planRevisionResult;
-
-  // Audit trail for the escape hatch — a reader of the transition history must
-  // be able to see that this answer ran despite a stop still on record.
-  const overrideMetadata = stopOverridden ? { stopOverridden: true } : {};
+  // Audit trail: the escape hatch (a stop still on record), and which way the
+  // answer was routed and why (task 1546).
+  const overrideMetadata = {
+    ...(stopOverridden ? { stopOverridden: true } : {}),
+    routing: 'resume',
+    routingReason: decision.reason,
+  };
 
   const strategy = resolveQuestionAnswerStrategy(kind);
   if (strategy === 'reset_draft') {
@@ -425,7 +286,12 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       actor,
       sourceLabel: sourceLabel ?? 'answer-question',
       selections,
-      extraMetadata: { ...(extraMetadata ?? {}), kind, ...overrideMetadata },
+      // Intake answers reset to draft; the plan-routing audit does not apply.
+      extraMetadata: {
+        ...(extraMetadata ?? {}),
+        kind,
+        ...(stopOverridden ? { stopOverridden: true } : {}),
+      },
     });
     return { ...result, kind };
   }
@@ -434,6 +300,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     taskId,
     actor,
     answer,
+    selections,
     recheckCompletionGate: strategy === 'resume_previous_no_gate',
     extraMetadata: {
       ...(extraMetadata ?? {}),

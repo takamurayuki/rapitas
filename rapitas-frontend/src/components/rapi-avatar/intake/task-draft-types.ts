@@ -40,6 +40,25 @@ export type DraftSource =
   /** The model was unavailable; fields were pattern-matched instead. */
   | 'patterns';
 
+/**
+ * The supervisor-grade sections of a draft (task 1604). Mirrors the backend's
+ * `SupervisorDraft` (rapitas-backend/services/assistant/supervisor-draft.ts).
+ */
+export interface SupervisorSections {
+  purpose: string;
+  background: string[];
+  doItems: string[];
+  outOfScope: string[];
+  cautions: string[];
+  /** Criteria every such task carries; shown locked and always filed. */
+  fixedCriteria: string[];
+  similar: Array<{ id: number; title: string; status: string; score: number; reason: string }>;
+  dependsOn: Array<{ id: number; title: string; reason: string }>;
+  priority: { value: 'high' | 'medium' | 'low'; reason: string };
+  /** The five prose sections as the task description. */
+  description: string;
+}
+
 /** A proposed task. Carries no id, because nothing has been created. */
 export interface TaskDraft {
   title: string;
@@ -62,6 +81,8 @@ export interface TaskDraft {
   acceptanceCriteria?: string[];
   /** What it could not work out and declined to guess. */
   unclear?: string[];
+  /** Present when the backend built the supervisor-grade sections. */
+  supervisor?: SupervisorSections;
 }
 
 /**
@@ -78,6 +99,8 @@ export interface EditableDraft {
   dueDate?: string;
   estimatedHours?: number;
   themeId?: number;
+  /** Prerequisite task ids, filed with the task (task 1604). */
+  dependsOn?: number[];
 }
 
 /**

@@ -108,11 +108,18 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
   .post(
     '/route',
     async ({ body }) => {
-      const routed = await routeIntent(body.text, body.hasOpenTask ?? false);
+      // NOTE: acceptsIntents (task 1604) lets the web ask for the status,
+      // reply and operate cards; a client that omits it (mobile) is routed
+      // exactly as before.
+      const routed = await routeIntent(body.text, body.hasOpenTask ?? false, body.acceptsIntents);
       await recordAction({
         capabilityId: 'assistant.route',
         status: routed ? 'executed' : 'refused',
-        args: { text: body.text, hasOpenTask: body.hasOpenTask ?? false },
+        args: {
+          text: body.text,
+          hasOpenTask: body.hasOpenTask ?? false,
+          ...(body.acceptsIntents ? { acceptsIntents: body.acceptsIntents } : {}),
+        },
         ...(routed ? { result: routed } : { errorMessage: 'no destination' }),
       });
       return routed ? { success: true, routed: true, ...routed } : { success: true, routed: false };
@@ -121,6 +128,7 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
       body: t.Object({
         text: t.String({ minLength: 1, maxLength: MAX_TEXT_LENGTH }),
         hasOpenTask: t.Optional(t.Boolean()),
+        acceptsIntents: t.Optional(t.Array(t.String({ maxLength: 20 }), { maxItems: 10 })),
       }),
     },
   )

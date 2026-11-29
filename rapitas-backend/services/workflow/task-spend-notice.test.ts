@@ -42,6 +42,8 @@ mock.module('./task-budget', () => ({
     if (lifetimeUsd instanceof Error) throw lifetimeUsd;
     return lifetimeUsd;
   },
+  resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+  taskBudgetHardMultiple: () => 2,
 }));
 
 const {

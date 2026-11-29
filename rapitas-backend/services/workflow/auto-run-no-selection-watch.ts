@@ -16,12 +16,18 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { createNotification } from '../communication/notification-service';
 import { logCycleEvent } from '../observability';
 import { hasLiveExecution } from './auto-run/auto-run-selection';
 import { resolveQueuedWaiters } from './queue-starvation-waiters';
 import { isCalendarHoldActive } from '../scheduling/calendar-slot/calendar-hold-state';
 import { classifyThemeWork } from './auto-run/auto-run-theme-parked';
+import { getGlobalAutoRunActiveCount } from './auto-run/auto-run-global-active-count';
+import { resolveAutoRunMaxConcurrency } from './auto-run/auto-run-concurrency';
+import {
+  notifyParkedOncePerWindow,
+  notifyOncePerWindow,
+} from './zero-progress/no-selection-notifications';
+import { listAwaitingCi } from './awaiting-ci-lookup';
 
 const log = createLogger('auto-run-no-selection-watch');
 
@@ -32,24 +38,20 @@ const log = createLogger('auto-run-no-selection-watch');
  */
 export const NO_SELECTION_THRESHOLD_MS = 10 * 60 * 1000;
 
-/** Re-notify window for the same theme. */
-const RENOTIFY_WINDOW_MS = 6 * 60 * 60 * 1000;
-
-const NOTIFY_TITLE = '自動実行が前進していません';
-
-/** Separate title: a parked theme is waiting for a person, not malfunctioning. */
-const PARKED_TITLE = '自動実行が人の対応を待っています';
-
 /** Episode anchors per theme; null entry = not currently in the state. */
 const sinceMs = new Map<number, number>();
 
 /** Themes already reported as parked in the CURRENT episode. */
 const parkedReported = new Set<number>();
 
+/** Themes already logged as waiting for a slot held by another theme in the CURRENT episode. */
+const slotWaitReported = new Set<number>();
+
 /** Reset the tracker. Test-only — never call from production code. */
 export function resetNoSelectionTracker(): void {
   sinceMs.clear();
   parkedReported.clear();
+  slotWaitReported.clear();
 }
 
 /**
@@ -60,6 +62,7 @@ export function resetNoSelectionTracker(): void {
 export function resetNoSelectionEpisode(themeId: number): void {
   sinceMs.delete(themeId);
   parkedReported.delete(themeId);
+  slotWaitReported.delete(themeId);
 }
 
 /** What the watch concluded for one theme. */
@@ -68,7 +71,9 @@ export type NoSelectionVerdict =
   | 'progressing'
   | 'below-threshold'
   | 'reported'
-  | 'parked';
+  | 'parked'
+  | 'awaiting-ci'
+  | 'slot-held-by-other-theme';
 
 /**
  * Decide whether a theme's "running with no current task" state is a stall.
@@ -120,7 +125,39 @@ export async function checkNoSelectionProgress(
   if (progressing) {
     sinceMs.delete(themeId);
     parkedReported.delete(themeId);
+    slotWaitReported.delete(themeId);
     return 'progressing';
+  }
+
+  // Every global slot is in use by another theme: selection is correctly waiting its turn,
+  // which is neither a stall nor a human-wait (task 1535).
+  const slot = await readSlotState(themeId);
+  if (slot === 'unreadable') {
+    // Same policy as the progress signals above: an unreadable signal never manufactures a stall report.
+    sinceMs.delete(themeId);
+    return 'progressing';
+  }
+  if (slot === 'held') {
+    sinceMs.delete(themeId);
+    parkedReported.delete(themeId);
+    if (!slotWaitReported.has(themeId)) {
+      slotWaitReported.add(themeId);
+      logCycleEvent('theme.waiting_for_slot', {
+        theme: themeId,
+        ok: true,
+        cause: 'slot_held_by_other_theme',
+        msg: 'theme selected nothing because every global auto-run slot is used by another theme — waiting for a slot, not stalled',
+      });
+    }
+    return 'slot-held-by-other-theme';
+  }
+  slotWaitReported.delete(themeId);
+
+  // Task 1571: while a task of this theme waits for CI, selection is held by the strict overlap
+  // check on purpose. The episode is dropped so the wait's end does not alarm at once.
+  if ((await listAwaitingCi(themeId)).length > 0) {
+    resetNoSelectionEpisode(themeId);
+    return 'awaiting-ci';
   }
 
   const anchor = sinceMs.get(themeId);
@@ -175,6 +212,31 @@ export async function checkNoSelectionProgress(
 }
 
 /**
+ * Whether the global slots are full and none of them belongs to this theme.
+ *
+ * A read error is reported as `unreadable` so the caller treats it as progressing,
+ * matching the other progress signals (no notification from an unreadable state).
+ *
+ * @param themeId - Theme that selected nothing. / 対象テーマ
+ * @returns held when another theme uses every slot, free otherwise, unreadable on error. / 枠の状態
+ */
+async function readSlotState(themeId: number): Promise<'held' | 'free' | 'unreadable'> {
+  try {
+    const [active, concurrency] = await Promise.all([
+      getGlobalAutoRunActiveCount(prisma),
+      resolveAutoRunMaxConcurrency(prisma),
+    ]);
+    if (active < concurrency.limit) return 'free';
+    const own = await prisma.workflowQueueItem.count({
+      where: { themeId, status: { in: ['running', 'waiting_approval'] } },
+    });
+    return own === 0 ? 'held' : 'free';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+/**
  * Classify the theme's own remaining backlog.
  *
  * Returns null on a read error so the caller falls through to the stall report
@@ -202,80 +264,4 @@ async function readThemeWork(
   if (!tasks) return null;
   const verdict = classifyThemeWork(tasks);
   return { parked: verdict.parked, pending: verdict.pending };
-}
-
-/**
- * Tell the operator the theme is waiting on them, at most once per window.
- *
- * A separate title and link from the stall notification on purpose: "auto-run
- * is not progressing" sends someone to debug the scheduler, and here the
- * scheduler is doing exactly the right thing.
- *
- * @param themeId - Parked theme. / 対象テーマ
- * @param pending - Non-terminal tasks, all of them held. / 保留中の件数
- * @param nowMs - Current time (ms). / 現在時刻
- */
-async function notifyParkedOncePerWindow(
-  themeId: number,
-  pending: number,
-  nowMs: number,
-): Promise<void> {
-  // NOTE: `/themes?edit=<id>` opens this theme on the theme list. `/themes/<id>`
-  // has no frontend page and every click on the notification was a 404
-  // (2026-11-24). The id stays in the link: the once-per-window lookup keys on it.
-  const link = `/themes?edit=${themeId}`;
-  const recent = await prisma.notification
-    .findFirst({
-      where: { link, title: PARKED_TITLE, createdAt: { gt: new Date(nowMs - RENOTIFY_WINDOW_MS) } },
-      select: { id: true },
-    })
-    .catch(() => null);
-  if (recent) return;
-  await createNotification({
-    type: 'system',
-    title: PARKED_TITLE,
-    message:
-      `テーマ #${themeId} は残り ${pending} 件のタスクすべてが保留（自動実行の対象外・無効化・halt）` +
-      `または回答待ちのため、選定できるタスクがありません。系の不具合ではなく、人の判断を待っている状態です。` +
-      `保留の解除、または質問への回答をしてください。`,
-    link,
-    metadata: { themeId, pending, reason: 'all_work_held_or_awaiting_answer' },
-  }).catch(() => {});
-}
-
-/**
- * Surface the stall to the operator, at most once per window per theme.
- * Uses a plain system notification (same mechanism as the reconciler's orphan
- * flag) so a brand-new signal needs no i18n catalogue entry to reach a human.
- *
- * @param themeId - Stalled theme. / 対象テーマ
- * @param stalledMinutes - How long the state has persisted. / 継続時間(分)
- * @param nowMs - Current time (ms). / 現在時刻
- */
-async function notifyOncePerWindow(
-  themeId: number,
-  stalledMinutes: number,
-  nowMs: number,
-): Promise<void> {
-  // NOTE: `/themes?edit=<id>` opens this theme on the theme list. `/themes/<id>`
-  // has no frontend page and every click on the notification was a 404
-  // (2026-11-24). The id stays in the link: the once-per-window lookup keys on it.
-  const link = `/themes?edit=${themeId}`;
-  const recent = await prisma.notification
-    .findFirst({
-      where: { link, title: NOTIFY_TITLE, createdAt: { gt: new Date(nowMs - RENOTIFY_WINDOW_MS) } },
-      select: { id: true },
-    })
-    .catch(() => null);
-  if (recent) return;
-  await createNotification({
-    type: 'system',
-    title: NOTIFY_TITLE,
-    message:
-      `テーマ #${themeId} は「実行中」を報告していますが、${stalledMinutes} 分間タスクを 1 件も選定しておらず、` +
-      `発行できるキュー項目も実行中のエージェントもありません。前進が止まっています。` +
-      `未終了のキュー項目を確認してください（halt / blocked のタスクの残骸が同時実行枠を占有していることがあります）。`,
-    link,
-    metadata: { themeId, stalledMinutes, reason: 'running_without_selection' },
-  }).catch(() => {});
 }

@@ -12,8 +12,6 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
-import { ArrowDown } from 'lucide-react';
-import { API_BASE_URL } from '@/utils/api';
 import { transformLogsToSimple } from '../../utils/log-message-transformer';
 import type { PhaseIteration } from '../../hooks/usePhaseTimeline';
 import { usePhaseLogStreaming } from '../../hooks/usePhaseLogStreaming';
@@ -23,6 +21,19 @@ import {
 } from '../execution-log-viewer/useResizableLogHeight';
 
 import { SimpleLogEntryList } from '../simple-log-entry/simple-log-entry';
+import {
+  ACTIVE_MARK_CLASSES,
+  MARK_CLASS,
+  buildSearchMatcher,
+  highlightMatches,
+  type SearchOpts,
+} from './phase-log-search';
+import type { LogScrollControls, LogScrollPosition } from './LogJumpButtons';
+import { fetchExecutionLogLines } from './phase-log-fetch';
+import { buildRunLogLines } from './run-log';
+
+// Re-exported: callers imported these from this file before the split.
+export { buildSearchMatcher, type SearchOpts } from './phase-log-search';
 
 // Speech bubbles live in SimpleLogEntryList (the pre-#785 renderer users
 // asked for); the virtualized PhaseLogViewer dropped them. Cap the tail so a
@@ -31,53 +42,6 @@ const MAX_RENDERED_ENTRIES = 1500;
 
 /** Default pane height (px) before the user drags the grip. */
 const DEFAULT_PANE_HEIGHT = 340;
-
-/** Marker class for match <mark>s — the navigation effect queries these. */
-const MARK_CLASS = 'pt-search-mark';
-const ACTIVE_MARK_CLASSES = ['!bg-orange-400', '!text-zinc-900'];
-
-/** VSCode-style independent search toggles. */
-export interface SearchOpts {
-  caseSensitive: boolean;
-  wholeWord: boolean;
-  useRegex: boolean;
-}
-
-interface ExecutionLogEntryRow {
-  logChunk: string;
-}
-
-async function fetchExecutionLogLines(executionId: number): Promise<string[]> {
-  const res = await fetch(`${API_BASE_URL}/agents/executions/${executionId}/logs?limit=2000`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = (await res.json()) as { success: boolean; logs?: ExecutionLogEntryRow[] };
-  if (!data.success || !data.logs) throw new Error('malformed response');
-  return data.logs.flatMap((l) => l.logChunk.split('\n'));
-}
-
-/**
- * Compile the search query into a matcher regex, or null when the query is
- * empty / an invalid user regex (both mean "no active search").
- *
- * @param query - Raw query text from the header search box / 検索クエリ
- * @param opts - VSCode-style match toggles / 検索トグル
- * @returns Matcher regex or null / マッチャ正規表現（無効時 null）
- */
-export function buildSearchMatcher(query: string, opts: SearchOpts): RegExp | null {
-  const q = opts.useRegex ? query : query.trim();
-  if (!q) return null;
-  try {
-    let src = opts.useRegex ? q : q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (opts.wholeWord) {
-      // Whole-token match: not embedded inside a longer word/number run.
-      // Unicode classes keep it meaningful for Japanese identifiers too.
-      src = `(?<![\\p{L}\\p{N}_])(?:${src})(?![\\p{L}\\p{N}_])`;
-    }
-    return new RegExp(src, `gu${opts.caseSensitive ? '' : 'i'}`);
-  } catch {
-    return null; // NOTE: invalid user regex is treated as "no search", not an error state.
-  }
-}
 
 export interface PhaseTabPaneProps {
   iteration: PhaseIteration;
@@ -95,6 +59,10 @@ export interface PhaseTabPaneProps {
   /** Real-time SSE lines for the CURRENT execution (sliced from its start
    * banner by the parent) — null when this iteration is not live. */
   liveLogLines: string[] | null;
+  /** Receives the pane's scroll actions for the tab-row jump buttons. */
+  scrollControlsRef?: React.MutableRefObject<LogScrollControls | null>;
+  /** Reports whether the pane is at its top / bottom. */
+  onScrollPosition?: (position: LogScrollPosition) => void;
 }
 
 /**
@@ -116,6 +84,8 @@ export function PhaseTabPane({
   onMatchCount,
   isLive,
   liveLogLines,
+  scrollControlsRef,
+  onScrollPosition,
 }: PhaseTabPaneProps) {
   const t = useTranslations('phaseTimeline');
   // Machine log lines (Starting execution / Result / tool markers …) localize
@@ -127,15 +97,17 @@ export function PhaseTabPane({
   // between them so multi-run logs stay readable (operator feedback).
   const [fetchedLogs, setFetchedLogs] = useState<string[][] | null>(null);
   const [fetchError, setFetchError] = useState(false);
-  // Whether the pane is scrolled to (near) the bottom — hides the 末尾へ button.
-  const [atBottom, setAtBottom] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // Reported up so the tab-row jump buttons disable themselves at either end.
   const updateAtBottom = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    setAtBottom(el.scrollTop + el.clientHeight >= el.scrollHeight - 24);
-  }, []);
+    onScrollPosition?.({
+      atTop: el.scrollTop <= 24,
+      atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 24,
+    });
+  }, [onScrollPosition]);
 
   // Iteration switched (tab / repair selector) — drop the previous logs.
   const iterKey = iteration.executionIds.join(',');
@@ -171,11 +143,8 @@ export function PhaseTabPane({
   const rawLogs = useMemo(() => {
     // Multi-execution iterations get a divider line between runs so the
     // concatenated logs stay readable per run.
-    const total = fetchedLogs?.length ?? 0;
-    // Divider only BETWEEN runs — a leading "実行 1/N" line is just noise.
-    const storedFlat = (fetchedLogs ?? []).flatMap((group, i) =>
-      total > 1 && i > 0 ? [t('runDivider', { n: i + 1, total }), ...group] : group,
-    );
+    const liveLines = (isLive && liveLogLines) || [];
+    const storedFlat = buildRunLogLines(fetchedLogs ?? [], iteration.runs, t, liveLines);
     // Live pane renders the SSE stream directly (real time). When the stream
     // contains this execution's start banner it is complete from the top;
     // otherwise (opened mid-run) prepend the stored catch-up base.
@@ -197,7 +166,7 @@ export function PhaseTabPane({
     const startIdx = logs.findIndex((l) => l.includes('Starting execution'));
     const at = startIdx >= 0 ? startIdx + 1 : 0;
     return [...logs.slice(0, at), `Model: ${iteration.modelName}`, ...logs.slice(at)];
-  }, [fetchedLogs, isLive, liveLogLines, iteration.modelName, t]);
+  }, [fetchedLogs, isLive, liveLogLines, iteration.modelName, iteration.runs, t]);
   const entries = useMemo(() => transformLogsToSimple(rawLogs, tLog), [rawLogs, tLog]);
 
   const matcher = useMemo(
@@ -216,28 +185,7 @@ export function PhaseTabPane({
 
   // Wraps matches in <mark> — MARK_CLASS lets the navigation effect find them.
   const highlightText = useCallback(
-    (text: string): React.ReactNode => {
-      if (!matcher) return text;
-      const g = new RegExp(matcher.source, matcher.flags);
-      const parts: React.ReactNode[] = [];
-      let last = 0;
-      for (const m of text.matchAll(g)) {
-        if (m.index === undefined || m[0] === '') break; // zero-length guard
-        if (m.index > last) parts.push(text.slice(last, m.index));
-        parts.push(
-          <mark
-            key={m.index}
-            className={`${MARK_CLASS} rounded bg-yellow-600/50 px-0.5 text-yellow-200`}
-          >
-            {m[0]}
-          </mark>,
-        );
-        last = m.index + m[0].length;
-      }
-      if (last === 0) return text;
-      parts.push(text.slice(last));
-      return parts;
-    },
+    (text: string): React.ReactNode => highlightMatches(text, matcher),
     [matcher],
   );
 
@@ -254,11 +202,24 @@ export function PhaseTabPane({
     if (active && matcher) active.scrollIntoView({ block: 'nearest' });
   }, [matcher, activeMatchIndex, filteredEntries, fetchedLogs, onMatchCount]);
 
-  const { autoScroll, handleScroll, handleScrollStart, handleScrollEnd, scrollToBottom } =
-    usePhaseLogStreaming(isLive ? rawLogs.length : 0, containerRef);
+  const { handleScroll, scrollToBottom } = usePhaseLogStreaming(
+    isLive ? rawLogs.length : 0,
+    containerRef,
+  );
   // Drag-to-resize (restored from the pre-#785 viewer, same hook): the grip
   // below the pane adjusts and persists the log height.
   const resize = useResizableLogHeight(DEFAULT_PANE_HEIGHT);
+
+  useEffect(() => {
+    if (!scrollControlsRef) return;
+    scrollControlsRef.current = {
+      toTop: () => containerRef.current?.scrollTo({ top: 0 }),
+      toBottom: scrollToBottom,
+    };
+    return () => {
+      scrollControlsRef.current = null;
+    };
+  }, [scrollControlsRef, scrollToBottom]);
 
   // Content or pane height changed — the bottom position may have moved.
   useEffect(() => {
@@ -307,18 +268,6 @@ export function PhaseTabPane({
       >
         <div className="h-0.5 w-12 rounded-full bg-zinc-600 opacity-40 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100" />
       </div>
-      {filteredEntries.length > 0 && !(isLive && autoScroll) && !atBottom && (
-        <button
-          type="button"
-          onClick={scrollToBottom}
-          onMouseDown={handleScrollStart}
-          onMouseUp={handleScrollEnd}
-          className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-1 text-[11px] text-white shadow-lg hover:bg-indigo-500"
-        >
-          <ArrowDown className="h-3 w-3" />
-          {t('scrollToBottom')}
-        </button>
-      )}
     </div>
   );
 }

@@ -31,7 +31,13 @@ export interface RerouteChoice {
 /** No replacement may run: the switch must not happen. */
 export interface RerouteRefusal {
   ok: false;
-  reason: 'task_unreadable' | 'role_routing_failed' | 'no_candidates' | 'excluded_provider';
+  reason:
+    | 'task_unreadable'
+    | 'role_routing_failed'
+    | 'no_candidates'
+    | 'excluded_provider'
+    // Task 1588: the budget cap pushed a review role below the implementer.
+    | 'budget_verifier_tier_hold';
   detail: string;
   shortfall?: RouteShortfall;
 }
@@ -102,6 +108,17 @@ export async function rerouteWithConstraints(
       shortfall,
     };
   }
+  // The switch launches a model too, so it passes the same budget guard as a
+  // normal phase start: a downgraded verifier must not run here either.
+  const { guardBudgetBeforeDispatch } = await import('./budget-dispatch-guard');
+  const budget = await guardBudgetBeforeDispatch({
+    taskId,
+    role,
+    modelId: routed.modelId,
+    modelSource: 'routed',
+    source: 'provider_reroute',
+  });
+  if (!budget.proceed) return { ok: false, reason: budget.reason, detail: budget.detail };
   return {
     ok: true,
     modelId: routed.modelId,

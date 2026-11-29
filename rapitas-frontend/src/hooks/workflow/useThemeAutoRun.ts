@@ -2,64 +2,51 @@
  * useThemeAutoRun
  *
  * Fetches and controls the auto-run state for a single theme.
- * Polls at 8s when auto-run is active (running/paused/stopping).
- * Falls back to manual refresh when idle.
+ * Re-fetches on the `home_state` change signal; polls only while it is lost.
  */
 'use client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
+import { useHomeStateSync } from '@/hooks/common/home-state-sync';
 
-export type AutoRunStatus = 'idle' | 'running' | 'paused' | 'stopping';
+import type {
+  ActiveTask,
+  AutoRunData,
+  CurrentTask,
+  ThemeAutoRunState,
+} from './theme-auto-run.types';
 
-export interface ThemeAutoRunState {
-  id: number;
-  themeId: number;
-  enabled: boolean;
-  status: AutoRunStatus;
-  order: 'priority' | 'created';
-  currentTaskId: number | null;
-  processedCount: number;
-  lastError: string | null;
-  lastRunAt: string | null;
-  startedAt: string | null;
-  updatedAt: string;
-}
+export type {
+  ActiveTask,
+  AutoRunData,
+  AutoRunStatus,
+  AwaitingCiEntry,
+  CurrentTask,
+  ReworkSummary,
+  ThemeAutoRunState,
+} from './theme-auto-run.types';
 
-/** The task auto-run is working on, as the state endpoint returns it. */
-export interface CurrentTask {
-  id: number;
-  title: string;
-  status: string;
-  workflowStatus: string | null;
-  /** lightweight / standard / comprehensive; absent from older backends. */
-  workflowMode?: string | null;
-  /** Send-backs to an earlier phase, or null when none. */
-  rework?: ReworkSummary | null;
-}
-
-/** How often the task was sent back, and the most recent send-back. */
-export interface ReworkSummary {
-  count: number;
-  lastFromStatus: string;
-  lastToStatus: string;
-  lastCause: string;
-  lastAt: string;
-}
-
-/** Auto-run state plus the current task and the remaining backlog count. */
-export interface AutoRunData {
-  autoRun: ThemeAutoRunState;
-  currentTask: CurrentTask | null;
-  remainingCount: number;
+/**
+ * Attach the companions to the head so the progress strip, which receives only
+ * the current task, can show parallel work.
+ *
+ * @param currentTask - Head task from the response / 先頭タスク
+ * @param activeTasks - Every running task / 動作中の全タスク
+ * @returns The head with its companions, or null / 同伴タスク付きの先頭
+ */
+export function withCompanions(
+  currentTask: CurrentTask | null,
+  activeTasks: ActiveTask[] | undefined,
+): CurrentTask | null {
+  if (!currentTask) return null;
+  const companions = (activeTasks ?? []).filter((a) => a.role === 'companion');
+  return companions.length > 0 ? { ...currentTask, companions } : currentTask;
 }
 
 /** What the hook returns, so one call can feed several components. */
 export type ThemeAutoRunControl = ReturnType<typeof useThemeAutoRun>;
-
-/** Minimum polling interval when auto-run is active (ms). */
-const ACTIVE_POLL_MS = 8_000;
 
 /**
  * How long an action keeps retrying while the backend cannot be reached (ms).
@@ -130,61 +117,68 @@ export function useThemeAutoRun(themeId: number | null | undefined, isDevelopmen
   // True while an action waits for a restarting backend to come back.
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestVersionRef = useRef(0);
 
-  const clearPoll = () => {
-    if (pollTimer.current) {
-      clearInterval(pollTimer.current);
-      pollTimer.current = null;
-    }
-  };
-
+  // Resolves true only when the response was applied, so a failed read is retried.
   const fetchState = useCallback(async () => {
-    if (!themeId || !isDevelopment) return;
+    if (!themeId || !isDevelopment) return false;
     // Skip while in tray — saves a network round-trip; useOnVisible re-checks on return.
     // getAppHidden() covers minimize, which occlusion-disabled WebView2 doesn't
     // report via document.hidden.
-    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return;
+    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return false;
+    const requestVersion = ++requestVersionRef.current;
     try {
       const res = await fetch(`${API_BASE_URL}/themes/${themeId}/auto-run`);
-      if (!res.ok) return;
+      if (!res.ok) return false;
       const json = (await res.json()) as { success: boolean } & Partial<AutoRunData>;
+      // 初回・復帰の遅い応答で、通知から取得した状態を巻き戻さない。
+      if (requestVersion !== requestVersionRef.current) return false;
       if (json.success && json.autoRun) {
         setData({
           autoRun: json.autoRun,
-          currentTask: json.currentTask ?? null,
+          currentTask: withCompanions(json.currentTask ?? null, json.activeTasks),
           remainingCount: json.remainingCount ?? 0,
+          activeTasks: json.activeTasks,
+          awaitingCi: json.awaitingCi,
+          restartWait: json.restartWait === true,
+          pendingUpdateCount:
+            typeof json.pendingUpdateCount === 'number' ? json.pendingUpdateCount : null,
         });
+        return true;
       }
     } catch {
-      // Network error — non-fatal, next poll will retry
+      // Network error — non-fatal, the next signal or poll retries
     }
+    return false;
   }, [themeId, isDevelopment]);
 
-  // Initial load and polling setup
+  // Initial load whenever the target theme changes.
   useEffect(() => {
-    clearPoll();
     if (!themeId || !isDevelopment) {
       setData(null);
       return;
     }
-
     setLoading(true);
     fetchState().finally(() => setLoading(false));
-
-    // Start polling; adjust interval based on active status
-    pollTimer.current = setInterval(fetchState, ACTIVE_POLL_MS);
-
-    return () => clearPoll();
+    const versions = requestVersionRef;
+    return () => {
+      versions.current++;
+    };
   }, [themeId, isDevelopment, fetchState]);
+
+  useHomeStateSync(fetchState, {
+    topics: ['tasks'],
+    enabled: !!themeId && !!isDevelopment,
+    resetKey: themeId,
+  });
 
   // Re-fetch immediately when the user returns from tray/another app.
   useOnVisible(fetchState);
 
   // Re-fetch immediately on restore from minimize. visibilitychange (behind
   // useOnVisible above) never fires for that transition because occlusion is
-  // intentionally disabled, so without this the 8s poll interval would be
-  // the only thing to pick it back up.
+  // intentionally disabled, so without this only the next signal or poll
+  // would pick it back up.
   useEffect(
     () =>
       subscribeAppHidden(() => {

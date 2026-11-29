@@ -5,17 +5,15 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL, fetchWithRetry } from '@/utils/api';
 import { useBackendHealth } from '@/hooks/common/useBackendHealth';
+import { useHomeStateSync } from '@/hooks/common/home-state-sync';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { createLogger } from '@/lib/logger';
-import { useToast } from '@/components/ui/toast/ToastContainer';
 import type { ResumableExecution } from './types';
+import { useResumableActions } from './useResumableActions';
 
 const logger = createLogger('useResumableExecutions');
-
-// Prevents auto-resume from firing more than once per browser session
-const AUTO_RESUME_SESSION_KEY = 'rapitas_auto_resume_triggered';
 
 export interface UseResumableExecutionsReturn {
   executions: ResumableExecution[];
@@ -39,48 +37,37 @@ export interface UseResumableExecutionsReturn {
 }
 
 /**
- * Provides all data-fetching, polling, and action logic for resumable executions.
+ * Provides the data of resumable executions and wires in their actions.
  *
  * @returns State, derived counts, and action handlers for the banner component.
  */
 export function useResumableExecutions(): UseResumableExecutionsReturn {
-  const tc = useTranslations('common');
   const tNotification = useTranslations('notification');
   const t = useTranslations('banner');
-  const { showToast } = useToast();
 
   const [executions, setExecutions] = useState<ResumableExecution[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDismissed, setIsDismissed] = useState(false);
-  const [resumingIds, setResumingIds] = useState<Set<number>>(new Set());
-  const [dismissingIds, setDismissingIds] = useState<Set<number>>(new Set());
-  const [autoResume, setAutoResume] = useState(false);
   const [connectionError, setConnectionError] = useState<Error | null>(null);
 
-  const autoResumeCheckedRef = useRef(false);
   const disconnectTimerRef = useRef<number | null>(null);
+  const requestVersionRef = useRef(0);
+  useEffect(
+    () => () => {
+      requestVersionRef.current++;
+    },
+    [],
+  );
   const executingTasksSize = useExecutionStateStore((state) => state.executingTasks.size);
 
-  const fetchAutoResumeSetting = useCallback(async () => {
-    try {
-      const res = await fetchWithRetry(`${API_BASE_URL}/settings`, undefined, 2, 500, 10000, {
-        silent: true,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setAutoResume(data.autoResumeInterruptedTasks ?? false);
-      }
-    } catch {
-      setAutoResume(false);
-    }
-  }, []);
-
-  const fetchResumableExecutions = useCallback(async () => {
+  // Resolves null when the list could not be read.
+  const loadExecutions = useCallback(async () => {
     // Skip while backgrounded; this is a global always-mounted poller, so it's a
     // steady drain when the user is in another app. useOnVisible refreshes on
     // return. getAppHidden() covers minimize, which occlusion-disabled WebView2
     // doesn't report via document.hidden.
-    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return [];
+    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return null;
+    const requestVersion = ++requestVersionRef.current;
     try {
       setConnectionError(null);
       const res = await fetchWithRetry(
@@ -91,8 +78,11 @@ export function useResumableExecutions(): UseResumableExecutionsReturn {
         5000,
         { silent: true },
       );
+      if (requestVersion !== requestVersionRef.current) return null;
       if (res.ok) {
         const data: ResumableExecution[] = await res.json();
+        // 初回・復帰の遅い応答や失敗で、通知取得の結果を消さない。
+        if (requestVersion !== requestVersionRef.current) return null;
         setExecutions((prev) => {
           const prevIds = new Set(prev.map((e) => e.id));
           // Reset dismissed only when genuinely new executions arrive
@@ -109,17 +99,24 @@ export function useResumableExecutions(): UseResumableExecutionsReturn {
           setConnectionError(new Error(t('backendDisconnected')));
         }
         setExecutions([]);
+        return null;
       }
     } catch (error) {
+      if (requestVersion !== requestVersionRef.current) return null;
       const errMsg = error instanceof Error ? error.message : String(error);
       logger.warn(`Failed to fetch resumable executions: ${errMsg}`);
       setConnectionError(error instanceof Error ? error : new Error(String(error)));
       setExecutions([]);
+      return null;
     } finally {
-      setIsLoading(false);
+      if (requestVersion === requestVersionRef.current) setIsLoading(false);
     }
-    return [];
   }, [t]);
+
+  const fetchResumableExecutions = useCallback(
+    async () => (await loadExecutions()) ?? [],
+    [loadExecutions],
+  );
 
   const { isConnected, isIntentionalRestart } = useBackendHealth({
     onReconnectAction: () => {
@@ -149,6 +146,16 @@ export function useResumableExecutions(): UseResumableExecutionsReturn {
     },
   });
 
+  const {
+    resumingIds,
+    dismissingIds,
+    fetchAutoResumeSetting,
+    handleResume,
+    handleDismiss,
+    handleDismissAll,
+    handleResumeAll,
+  } = useResumableActions({ executions, setExecutions, isLoading, setIsDismissed });
+
   // Run initial fetch once the backend connection is confirmed
   const initialFetchDoneRef = useRef(false);
   useEffect(() => {
@@ -166,20 +173,15 @@ export function useResumableExecutions(): UseResumableExecutionsReturn {
     prevExecutingTasksSizeRef.current = executingTasksSize;
   }, [executingTasksSize, isConnected, fetchResumableExecutions]);
 
-  // Periodic polling — 10 s while tasks are running, 15 s otherwise
-  useEffect(() => {
-    if (isDismissed || !isConnected) return;
-    const hasRunning = executions.some(
-      (e) => e.status === 'running' || e.status === 'waiting_for_input',
-    );
-    const interval = setInterval(
-      () => {
-        if (isConnected) fetchResumableExecutions();
-      },
-      hasRunning ? 10000 : 15000,
-    );
-    return () => clearInterval(interval);
-  }, [executions, isDismissed, isConnected, fetchResumableExecutions]);
+  // false when the list could not be read, so the signal hook retries.
+  const syncExecutions = useCallback(
+    async () => (await loadExecutions()) !== null,
+    [loadExecutions],
+  );
+  useHomeStateSync(syncExecutions, {
+    topics: ['executions', 'tasks'],
+    enabled: isConnected && !isDismissed,
+  });
 
   // Refresh immediately when the user returns to rapitas.
   useOnVisible(() => {
@@ -188,98 +190,13 @@ export function useResumableExecutions(): UseResumableExecutionsReturn {
 
   // Refresh immediately on restore from minimize. visibilitychange (behind
   // useOnVisible above) never fires for that transition because occlusion is
-  // intentionally disabled, so without this the poll interval (10-15s) would
-  // be the only thing to pick it back up.
+  // intentionally disabled, so without this only the next signal or poll
+  // would pick it back up.
   useEffect(() => {
     return subscribeAppHidden(() => {
       if (!getAppHidden() && !isDismissed && isConnected) fetchResumableExecutions();
     });
   }, [isDismissed, isConnected, fetchResumableExecutions]);
-
-  const handleResume = useCallback(
-    async (executionId: number, isAutoResume = false) => {
-      setResumingIds((prev) => new Set(prev).add(executionId));
-      try {
-        const res = await fetchWithRetry(
-          `${API_BASE_URL}/agents/executions/${executionId}/resume`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-          },
-        );
-        if (res.ok) {
-          const data = await res.json();
-          setExecutions((prev) => prev.filter((e) => e.id !== executionId));
-          if (!isAutoResume && data.taskId) {
-            // Brief delay to let the backend start processing before redirecting
-            await new Promise((resolve) => setTimeout(resolve, 500));
-            window.location.href = `/tasks/${data.taskId}?showHeader=true`;
-          }
-        } else {
-          logger.error(`Failed to resume execution: ${res.status} ${res.statusText}`);
-          if (!isAutoResume) showToast(`${tc('errorOccurred')}: ${res.status}`, 'error');
-        }
-      } catch (error) {
-        logger.warn('Error resuming execution:', error);
-      } finally {
-        setResumingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(executionId);
-          return next;
-        });
-      }
-    },
-    [tc, showToast],
-  );
-
-  // Auto-resume — runs at most once per session
-  useEffect(() => {
-    if (autoResumeCheckedRef.current || isLoading) return;
-    autoResumeCheckedRef.current = true;
-    const resumable = executions.filter((e) => e.canResume);
-    if (!autoResume || resumable.length === 0) return;
-    if (sessionStorage.getItem(AUTO_RESUME_SESSION_KEY) === 'true') return;
-    logger.info(`Starting auto-resume for ${resumable.length} executions`);
-    sessionStorage.setItem(AUTO_RESUME_SESSION_KEY, 'true');
-    (async () => {
-      for (const exec of resumable) await handleResume(exec.id, true);
-    })();
-  }, [autoResume, isLoading, executions, handleResume]);
-
-  const handleDismiss = async (executionId: number) => {
-    const exec = executions.find((e) => e.id === executionId);
-    if (exec && (exec.status === 'running' || exec.status === 'waiting_for_input')) {
-      // Running tasks are removed client-side only — do not acknowledge on the backend
-      setExecutions((prev) => prev.filter((e) => e.id !== executionId));
-      return;
-    }
-    setDismissingIds((prev) => new Set(prev).add(executionId));
-    try {
-      const res = await fetchWithRetry(
-        `${API_BASE_URL}/agents/executions/${executionId}/acknowledge`,
-        { method: 'POST' },
-      );
-      if (res.ok) setExecutions((prev) => prev.filter((e) => e.id !== executionId));
-      else logger.error(`Failed to dismiss execution: ${res.status} ${res.statusText}`);
-    } catch (error) {
-      logger.warn('Error dismissing execution:', error);
-    } finally {
-      setDismissingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(executionId);
-        return next;
-      });
-    }
-  };
-
-  const handleDismissAll = async () => {
-    for (const exec of executions) await handleDismiss(exec.id);
-    setIsDismissed(true);
-  };
-
-  const handleResumeAll = async () => {
-    for (const exec of executions) if (exec.canResume) await handleResume(exec.id, true);
-  };
 
   /**
    * Converts an ISO date string to a localised relative-time label.

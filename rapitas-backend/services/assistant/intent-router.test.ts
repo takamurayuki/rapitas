@@ -187,3 +187,80 @@ describe('the decision inbox question', () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+// Task 1604: status, reply and operate are decided by rule, before the model,
+// and only for a client that can draw them.
+describe('the supervisor sentences', () => {
+  const WEB = ['status', 'reply', 'operate'];
+
+  test.each([
+    ['いま何が動いている？', 'status'],
+    ['1600 はなぜ止まっている？', 'status'],
+    ['回答待ちの質問は？', 'status'],
+    ['差し戻しは減っている？', 'status'],
+    ['1588 の質問に A で答えて', 'reply'],
+    ['推奨で答えて', 'reply'],
+    ['1600 を止めて', 'operate'],
+    ['1600 の枠を空けて', 'operate'],
+    ['1600 の優先度を上げて', 'change'],
+    ['差し戻しを減らすタスクを起票して', 'create'],
+  ])('%s → %s, without asking the model', async (sentence, intent) => {
+    reply = says('consult');
+    const out = await routeIntent(sentence, true, WEB);
+    expect(out?.intent).toBe(intent);
+    expect(out?.reason).toBeTruthy();
+    expect(sent).toHaveLength(0);
+  });
+
+  test('without acceptsIntents the old routing is kept and the model decides', async () => {
+    reply = says('watch');
+    const out = await routeIntent('いま何が動いている？', false);
+    expect(out?.intent).toBe('watch');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a client that accepts only status does not get the reply card', async () => {
+    reply = says('consult');
+    const out = await routeIntent('1588 の質問に A で答えて', true, ['status']);
+    expect(out?.intent).toBe('consult');
+  });
+
+  test('the model may not return a rule-only destination', async () => {
+    reply = says('status');
+    expect(await routeIntent('なにか', true, WEB)).toBeNull();
+  });
+
+  test('an ordinary sentence still goes to the model', async () => {
+    reply = says('roadmap');
+    const out = await routeIntent('英語を続けられるようにしたい', false, WEB);
+    expect(out?.intent).toBe('roadmap');
+    expect(sent).toHaveLength(1);
+  });
+});
+
+// Verify R1 (task 1604): the plan's order puts reply, operate, change, create
+// and status before the idea tidy, so a request to FILE a task about ideas is
+// not taken for tidying them.
+describe('rule order against the idea tidy', () => {
+  const WEB = ['status', 'reply', 'operate'];
+
+  test.each([
+    ['アイデアを整理するタスクを起票して', 'create'],
+    ['アイデアの重複をまとめる仕組みを起票して', 'create'],
+    ['1600 のアイデア整理の優先度を上げて', 'change'],
+  ])('%s → %s', async (sentence, intent) => {
+    reply = says('consult');
+    expect((await routeIntent(sentence, false, WEB))?.intent).toBe(intent);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a plain idea tidy still goes to ideaTidy for the web', async () => {
+    expect((await routeIntent('アイデアを整理して', false, WEB))?.intent).toBe('ideaTidy');
+  });
+
+  test('without acceptsIntents the idea tidy rule still comes first', async () => {
+    expect((await routeIntent('アイデアを整理するタスクを起票して', false))?.intent).toBe(
+      'ideaTidy',
+    );
+  });
+});

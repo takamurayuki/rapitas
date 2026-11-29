@@ -24,6 +24,7 @@
  */
 import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
+import { classifyByRule } from './status/status-intent';
 
 const logger = createLogger('assistant-router');
 
@@ -45,7 +46,20 @@ export const ROUTABLE_INTENTS = [
   'ideaTidy',
 ] as const;
 
-export type RoutableIntent = (typeof ROUTABLE_INTENTS)[number];
+/**
+ * Destinations only the rules reach (task 1604): the status answer, the reply
+ * card and the operation card. Never offered to the model, and returned only
+ * to a client that says it can draw them (`acceptsIntents`) — the mobile app
+ * does not send that and keeps the eight destinations it knows.
+ */
+export const RULE_INTENTS = ['status', 'reply', 'operate'] as const;
+
+export type RuleIntent = (typeof RULE_INTENTS)[number];
+
+/** A destination the model may choose. */
+export type ModelIntent = (typeof ROUTABLE_INTENTS)[number];
+
+export type RoutableIntent = ModelIntent | RuleIntent;
 
 export interface RoutedIntent {
   intent: RoutableIntent;
@@ -137,6 +151,15 @@ function isDecisionInboxQuestion(utterance: string): boolean {
   return bare === DECISION_INBOX_UTTERANCE;
 }
 
+/** Reason shown when the status/reply/operate rules decided. */
+const RULE_REASON: Record<RuleIntent | 'change' | 'create', string> = {
+  status: '状況の問い合わせと判断しました。',
+  reply: '質問への回答の依頼と判断しました。',
+  operate: 'タスクの操作の依頼と判断しました。',
+  change: '優先度の変更の依頼と判断しました。',
+  create: '起票の依頼と判断しました。',
+};
+
 /** What the model returns, before any of it is believed. */
 interface RawRoute {
   intent?: unknown;
@@ -162,17 +185,33 @@ function extractJson(text: string): RawRoute | null {
  *
  * @param text - What the user typed / 入力された一文
  * @param hasOpenTask - Whether the open-task destination exists right now / 「このタスク」が成立するか
+ * @param acceptsIntents - Rule-only destinations the client can draw; absent keeps the old routing / 受け取れる追加の行き先
  * @returns The destination and why, or null when it will not guess / 行き先と理由（判断できなければ null）
  */
 export async function routeIntent(
   text: string,
   hasOpenTask: boolean,
+  acceptsIntents?: readonly string[],
 ): Promise<RoutedIntent | null> {
   const utterance = text.trim();
   if (!utterance) return null;
   if (isDecisionInboxQuestion(utterance)) {
     logger.info({ utterance }, 'routed to the decision inbox by rule');
     return { intent: 'watch', reason: DECISION_INBOX_REASON };
+  }
+  // NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
+  // 整理するタスクを起票して" asks to file a task, not to tidy ideas.
+  // Only for a client that can draw the new cards, so a client that cannot
+  // (mobile) sees exactly the routing it had before.
+  if (acceptsIntents && acceptsIntents.length > 0) {
+    const rule = classifyByRule(utterance);
+    if (
+      rule &&
+      (rule.intent === 'change' || rule.intent === 'create' || acceptsIntents.includes(rule.intent))
+    ) {
+      logger.info({ utterance, intent: rule.intent }, 'routed by rule');
+      return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
+    }
   }
   if (IDEA_TIDY_RE.test(utterance)) {
     logger.info({ utterance }, 'routed to the idea tidy by rule');

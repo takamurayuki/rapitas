@@ -11,6 +11,7 @@ import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { useThemeAutoRun } from '@/hooks/workflow/useThemeAutoRun';
 import { AutoExecutionMode } from './AutoExecutionMode';
 import { AutoRunProgressStrip } from './AutoRunProgressStrip';
+import { isProgressStripVisible } from './auto-run/strip-visibility';
 import { HomeFilterSummary, type FilterScope } from './HomeFilterSummary';
 
 interface HomeToolbarProps {
@@ -32,6 +33,8 @@ interface HomeToolbarProps {
   onToggleSelectionMode: () => void;
   /** The hidden filter's category and theme; null while the filter is shown. / 隠したフィルターの範囲 */
   filterScope?: FilterScope | null;
+  /** Shows a task picked in the auto-run strip in the list. / 自動実行の帯で選んだタスクを一覧で表示 */
+  onRevealTask?: (id: number) => void;
 }
 
 /**
@@ -55,6 +58,7 @@ export function HomeToolbar({
   onSelectAll,
   onToggleSelectionMode,
   filterScope,
+  onRevealTask,
 }: HomeToolbarProps) {
   const router = useRouter();
   const t = useTranslations('home');
@@ -71,8 +75,6 @@ export function HomeToolbar({
   // One poll for both the toolbar control and the progress strip under it.
   const autoRun = useThemeAutoRun(autoRunTheme?.id ?? null, autoRunTheme?.isDevelopment);
   const autoRunData = autoRunTheme?.isDevelopment ? autoRun.data : null;
-  const autoRunStatus = autoRunData?.autoRun.status;
-  const stripVisible = autoRunStatus === 'running' || autoRunStatus === 'paused';
 
   // NOTE: the row wraps instead of squeezing — at 390px the actions were
   // crushed into one-character-wide columns of vertical text. min-h-[62px] is
@@ -275,13 +277,19 @@ export function HomeToolbar({
         state, so the task, its phase and the backlog go here (2026-11-21). */}
       {/* With the filter hidden, its category and theme join this band
         instead of drawing a second one (2026-11-21). */}
-      {autoRunData && stripVisible ? (
+      {autoRunData && isProgressStripVisible(autoRunData) ? (
         <AutoRunProgressStrip
           status={autoRunData.autoRun.status}
           currentTask={autoRunData.currentTask}
           remainingCount={autoRunData.remainingCount}
+          restartWait={autoRunData.restartWait}
+          pendingUpdateCount={autoRunData.pendingUpdateCount}
           startedAt={autoRunData.autoRun.startedAt}
           scope={filterScope}
+          activeTasks={autoRunData.activeTasks}
+          awaitingCi={autoRunData.awaitingCi}
+          themeId={autoRunTheme?.id}
+          onTaskPicked={onRevealTask}
         />
       ) : (
         filterScope && <HomeFilterSummary {...filterScope} />

@@ -18,6 +18,7 @@ import { attemptCiRepair, CI_REPAIR_CAUSE } from './ci-self-repair';
 import { readMergeState, readHeadSha, updatePrBranch } from './auto-merge-checks';
 import type { Candidate } from './auto-merge-candidates';
 import { readBaseFailingJobs, splitInheritedFailures } from './auto-merge-ci-attribution';
+import { handleEnvFailureRerun } from './auto-merge-env-rerun';
 
 const log = createLogger('workflow:auto-merge-ci-failure');
 
@@ -152,8 +153,24 @@ async function isNoDiffSinceLastRepair(c: Candidate): Promise<boolean> {
 }
 
 /**
+ * File each failing CI job as a self-verify miss (task 1602). Never throws: the
+ * dynamic import keeps tests that mock the timeline from losing this module.
+ */
+async function fileCiMisses(taskId: number, jobs: string[]): Promise<void> {
+  try {
+    const { recordSelfVerifyMiss } = await import('./self-verify-miss');
+    for (const job of jobs) {
+      const reason = `CI の必須の検査「${job}」が失敗しました`;
+      await recordSelfVerifyMiss({ taskId, gate: `ci:${job}`, checkName: job, reason });
+    }
+  } catch (err) {
+    log.warn({ err, taskId }, '[auto-merge] Failed to file CI self-verify misses');
+  }
+}
+
+/**
  * Handle a candidate whose blocking CI checks failed. Ordered: base update
- * (BEHIND), conflict delegation (DIRTY), void-repair park (no diff since the
+ * (BEHIND), conflict delegation (DIRTY), one rerun of known environmental failures, void-repair park (no diff since the
  * last bounce), then a bounded ci_repair bounce with PR context for log
  * excerpts. Side effects: gh calls, WorkflowTransition rows, notifications.
  *
@@ -182,6 +199,12 @@ export async function handleCiFailure(
   // real conflict FIRST — same handling as the no-CI DIRTY branch in the
   // watcher — before falling through to CI self-repair.
   if (await tryHandleConflict(c, 'CI failed and merge state is DIRTY')) return;
+
+  // Known environmental failures (e.g. apt-get timeout on the runner) say
+  // nothing about the diff — re-run the failed jobs once per head SHA rather
+  // than spend an implementer run. After the DIRTY delegation: a conflicting
+  // branch needs its conflict handled first, a re-run cannot clear it.
+  if (await handleEnvFailureRerun(c, failedChecks)) return;
 
   // The previous repair bounce ended with no push — a re-run would be the same
   // no-op. Park honestly instead of burning the remaining repair budget.
@@ -216,6 +239,8 @@ export async function handleCiFailure(
     return;
   }
   const repairTargets = own.length > 0 ? own : failedChecks;
+  // Task 1602: the PR's own CI failures are what a self-verify run should have caught.
+  await fileCiMisses(c.taskId, repairTargets);
 
   // CI failed — try to self-repair: bounce the task back to the implementer
   // with the failing checks as feedback so it fixes them, pushes to the same

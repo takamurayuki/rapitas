@@ -16,9 +16,17 @@
     "statusPaused": "Paused",
     "statusStopping": "Stopping",
     "pillRunning": "Auto-running",
+    "awaitingCi": {
+      "label": "Awaiting CI",
+      "card": "Awaiting CI",
+      "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
     "progress": {
       "label": "Auto-run progress",
       "choosingNext": "Choosing the next task",
+      "restartWait": "Waiting to apply updates",
+      "restartWaitCount": "{count, plural, one {# update} other {# updates}} waiting to apply",
+      "selectTask": "Choose a task to show",
       "awaitingAnswer": "Awaiting answer",
       "rework": "Sent back {count}×",
       "reworkRoute": "({from} → {to})",
@@ -30,7 +38,9 @@
         "plan": "Plan",
         "implement": "Implement",
         "verify": "Verify"
-      }
-    }
+      },
+      "parallel": "{count} running in parallel"
+    },
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
   }
 }

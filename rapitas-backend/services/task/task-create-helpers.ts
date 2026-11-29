@@ -26,10 +26,8 @@ const createScope = (data: {
 import { isApiRecoveryMode } from '../system/api-recovery-mode';
 import { getInsensitiveMode } from '../../config/db-provider';
 import { UserBehaviorService } from '../../src/services/user-behavior-service';
-import {
-  analyzeTaskComplexityWithLearning,
-  type TaskComplexityInput,
-} from '../workflow/complexity-analyzer';
+import { scopeTestCriteria } from '../intake/criteria-autofix';
+import { assignInitialWorkflowMode } from './task-create-workflow-mode';
 import { inheritWorkspace } from '../tenancy/parent-workspace';
 import { TASK_FULL_INCLUDE } from './task-mutations';
 import type { CreateTaskInput } from './task-mutations';
@@ -54,6 +52,22 @@ function titleEqualsFilter(title: string) {
   return { equals: title, ...getInsensitiveMode() };
 }
 
+/** The create fields, with whole-suite demands in the criteria narrowed. */
+function withScopedCriteria<T extends { acceptanceCriteria?: string[] }>(
+  title: string,
+  data: T,
+): T {
+  const asked = data.acceptanceCriteria;
+  if (!asked) return data;
+  const scoped = scopeTestCriteria(asked);
+  if (scoped.every((text, i) => text === asked[i])) return data;
+  logger.info(
+    { title, before: asked, after: scoped },
+    '[task-create-helpers] Narrowed whole-suite criteria',
+  );
+  return { ...data, acceptanceCriteria: scoped };
+}
+
 /**
  * Creates a subtask under an existing parent, preventing duplicates via Serializable transaction.
  *
@@ -70,8 +84,9 @@ export async function createSubtask(
   parentId: number,
   title: string,
   labelIds: number[] | undefined,
-  data: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
+  input: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
 ) {
+  const data = withScopedCriteria(title, input);
   const parentTask = await prisma.task.findUnique({
     where: { id: parentId },
     select: { id: true, workspaceId: true },
@@ -162,8 +177,9 @@ export async function createParentTask(
   prisma: PrismaInstance,
   title: string,
   labelIds: number[] | undefined,
-  data: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
+  input: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
 ) {
+  const data = withScopedCriteria(title, input);
   const taskData = {
     title,
     ...(data.description && { description: data.description }),
@@ -229,82 +245,7 @@ export async function createParentTask(
   if (createdTask && !isApiRecoveryMode()) {
     await UserBehaviorService.recordTaskCreated(createdTask.id, createdTask);
 
-    // NOTE: Auto-assign workflow mode based on complexity analysis + learning history
-    try {
-      const complexityInput: TaskComplexityInput = {
-        title,
-        description: data.description || undefined,
-        estimatedHours: data.estimatedHours || undefined,
-        priority: (data.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium',
-        // Real label names + theme + structured spec so every factor (and the
-        // learning lookup) gets meaningful input instead of neutral defaults.
-        labels: createdTask.taskLabels?.map((tl) => tl.label.name) ?? [],
-        themeId: data.themeId,
-        goals: data.goals,
-        constraints: data.constraints,
-        acceptanceCriteria: data.acceptanceCriteria,
-      };
-      const analysis = await analyzeTaskComplexityWithLearning(complexityInput);
-
-      // Map the score to a mode via the DB-configured complexity ranges
-      // (UI-editable) instead of the hardcoded 35/70 split.
-      const { getAllModeSettings, recommendModeFromSettings } =
-        await import('../workflow/workflow-mode-config');
-      const settingsMode = recommendModeFromSettings(
-        analysis.complexityScore,
-        await getAllModeSettings(),
-      );
-
-      // Learned mode rules (nightly-generated from real outcomes) refine the
-      // settings-based default. Creation-time only — a user changing the mode
-      // later in the UI is the override and is never touched by rules.
-      const { applyModeRules } = await import('../workflow/learning/workflow-learning-optimizer');
-      const ruleDecision = await applyModeRules(
-        { themeId: data.themeId ?? null },
-        analysis.complexityScore,
-        settingsMode,
-      );
-      const recommendedMode = ruleDecision.mode;
-      if (ruleDecision.ruleIds.length > 0) {
-        // Surface the rule application in the task's activity log so the user
-        // can see WHY the mode differs from the complexity-range default.
-        await prisma.activityLog
-          .create({
-            data: {
-              taskId: createdTask.id,
-              action: 'workflow_mode_rule_applied',
-              metadata: JSON.stringify({
-                baseMode: settingsMode,
-                appliedMode: ruleDecision.mode,
-                ruleIds: ruleDecision.ruleIds,
-                reasons: ruleDecision.reasons,
-              }),
-            },
-          })
-          .catch(() => {});
-      }
-
-      // NOTE: The metadata heuristic score is used ONLY to pick the initial
-      // workflow mode — it is deliberately NOT persisted to complexityScore.
-      // That column now holds exclusively the code-grounded value the research
-      // agent assesses after inspecting the repo (applyResearchAssessedComplexity);
-      // the UI shows 複雑度"-" until then. Persisting the title/description
-      // heuristic here made a weak a-priori guess look like a measured value
-      // and fed model routing before research ever ran.
-      await prisma.task.update({
-        where: { id: createdTask.id },
-        data: { workflowMode: recommendedMode },
-      });
-      logger.info(
-        `[task-create-helpers] Auto-assigned workflow mode: ${recommendedMode} (heuristic score: ${analysis.complexityScore}, not persisted) for task ${createdTask.id}`,
-      );
-    } catch (err) {
-      // NOTE: Complexity analysis failure should not block task creation
-      logger.debug(
-        { err },
-        `[task-create-helpers] Complexity analysis failed for task ${createdTask.id}`,
-      );
-    }
+    await assignInitialWorkflowMode(prisma, createdTask, title, data);
   }
 
   return createdTask;

@@ -28,6 +28,11 @@ import {
   type QuestionAnswerKind,
 } from './workflow-handlers-resume-dispatch';
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import {
+  recordOperatorInput,
+  restoreStatusWithAnswer,
+  sendBackToPlanner,
+} from './workflow-handlers-resume-operator-input';
 
 const log = createLogger('routes:workflow:resume');
 
@@ -51,6 +56,8 @@ export interface ApplyResumeAnswerParams {
    * current behavior unchanged. / question.mdへ追記する回答本文
    */
   answer?: string;
+  /** Picked options; read only by the plan/decision question. / 選ばれた選択肢 */
+  selections?: { questionId: string; selectedKey: string | null }[];
   /**
    * Recorded in the transition's metadata only — no additional gate logic is
    * invoked. A `completion_confirmation` answer resumes to `previousStatus`
@@ -91,7 +98,7 @@ export async function applyResumeFromQuestionAnswerLocked(
   toStatus: WorkflowStatus;
   source: 'transition_metadata' | 'fallback';
 }> {
-  const { taskId, actor, answer, recheckCompletionGate, extraMetadata } = params;
+  const { taskId, actor, answer, selections, recheckCompletionGate, extraMetadata } = params;
 
   const task = await resolveTaskWorkflowState(taskId);
   if (!task) {
@@ -107,8 +114,8 @@ export async function applyResumeFromQuestionAnswerLocked(
   // 直近の awaiting_question 遷移ログから previousStatus を読み出す
   const lastWaitingTransition = await prisma.workflowTransition.findFirst({
     where: { taskId, toStatus: 'awaiting_question' },
-    orderBy: { createdAt: 'desc' },
-    select: { metadata: true, fromStatus: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { cause: true, metadata: true, fromStatus: true },
   });
 
   let resumeStatus: WorkflowStatus = 'in_progress';
@@ -133,16 +140,13 @@ export async function applyResumeFromQuestionAnswerLocked(
     `[Workflow:Resume] Task ${taskId}: awaiting_question → ${resumeStatus} (source=${source}, actor=${actor})`,
   );
 
-  // Append-only audit trail — mirrors applyIntakeQuestionAnswerLocked's
-  // question.md append, but NEVER archives: execution_continuation /
-  // completion_confirmation answers are not a spec change, so plan.md (and
-  // question.md itself) must survive the resume intact. Uses the internal
-  // writeWorkflowFile choke point directly (not the public PUT route) —
-  // going through the route would re-trigger the awaiting_question
-  // transition and loop.
+  let questionExcerpt = '';
+  // 回答は question.md に追記し、承認済みの計画を維持して復帰する。
+  // 公開 PUT は質問待ちへの遷移を再発火させるため、内部の保存関数を使う。
   if (answer) {
     const questionContent = await readWorkflowFile(taskId, 'question');
     if (questionContent != null) {
+      questionExcerpt = questionContent.slice(0, 500);
       const answerBlock = `\n\n## 回答\n${answer}`;
       await writeWorkflowFile(taskId, 'question', `${questionContent}${answerBlock}`).catch(
         () => {},
@@ -150,10 +154,42 @@ export async function applyResumeFromQuestionAnswerLocked(
     }
   }
 
-  await prisma.task.update({
-    where: { id: taskId },
-    data: { workflowStatus: resumeStatus, updatedAt: new Date() },
+  // NOTE: A `keep` override is written BEFORE the status moves, so an approval
+  // attempt that sees the resumed status also sees it (task 1584).
+  const input = await recordOperatorInput({
+    taskId,
+    actor,
+    answer,
+    selections,
+    questionExcerpt,
+    pause: lastWaitingTransition,
   });
+
+  const resolved = {
+    taskId,
+    fromStatus: 'awaiting_question',
+    toStatus: resumeStatus,
+    actor,
+    cause: 'question_resolved',
+    metadata: {
+      source,
+      ...(recheckCompletionGate ? { recheckCompletionGate: true } : {}),
+      ...input.metadata,
+      ...(extraMetadata ?? {}),
+    },
+  };
+
+  // NOTE: A person's answer constrains later plans, so it commits together with
+  // the status. recordTransition swallows write failures and cannot carry it.
+  const carriesDecision = input.metadata.operatorAnswer !== undefined;
+  if (carriesDecision) {
+    await restoreStatusWithAnswer(resolved);
+  } else {
+    await prisma.task.update({
+      where: { id: taskId },
+      data: { workflowStatus: resumeStatus, updatedAt: new Date() },
+    });
+  }
 
   // Status-desync backstop (task #804; mirrors the executor epilogue's #706
   // fix): this handler advances workflowStatus but left task.status alone,
@@ -165,18 +201,15 @@ export async function applyResumeFromQuestionAnswerLocked(
     data: { status: 'in-progress' },
   });
 
-  await recordTransition({
-    taskId,
-    fromStatus: 'awaiting_question',
-    toStatus: resumeStatus,
-    actor,
-    cause: 'question_resolved',
-    metadata: {
-      source,
-      ...(recheckCompletionGate ? { recheckCompletionGate: true } : {}),
-      ...(extraMetadata ?? {}),
-    },
-  });
+  // Recorded after the status moved, so a failed update leaves no resolved row.
+  if (!carriesDecision) await recordTransition(resolved);
+
+  // Free text on the decision question is a revision instruction, never approval.
+  let toStatus = resumeStatus;
+  if (input.reviseInstruction) {
+    await sendBackToPlanner(taskId, input.reviseInstruction, extraMetadata?.sourceLabel);
+    toStatus = 'research_done';
+  }
 
   // Errors are logged inside triggerRedispatchAfterResume and never thrown —
   // a failed nudge must not fail this response (the resume itself is already
@@ -186,7 +219,7 @@ export async function applyResumeFromQuestionAnswerLocked(
   return {
     taskId,
     fromStatus: 'awaiting_question',
-    toStatus: resumeStatus,
+    toStatus,
     source,
   };
 }

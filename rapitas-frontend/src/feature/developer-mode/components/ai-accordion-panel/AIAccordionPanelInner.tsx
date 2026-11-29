@@ -150,16 +150,11 @@ export function AIAccordionPanelInner({
           parallelSessionId={parallelSessionId}
           getSubtaskStatus={getSubtaskStatus}
           onRefreshSubtaskLogs={onRefreshSubtaskLogs}
-          continueInstruction={exec.continueInstruction}
-          onSetContinueInstruction={exec.setContinueInstruction}
-          onContinueExecution={exec.handleContinueExecution}
           optimizedPrompt={optimizedPrompt}
-          instruction={exec.instruction}
           branchName={exec.branchName}
           baseBranch={exec.baseBranch}
           baseBranches={exec.baseBranches}
           isGeneratingBranchName={exec.isGeneratingBranchName}
-          onSetInstruction={exec.setInstruction}
           onSetBranchName={exec.setBranchName}
           onSetBaseBranch={exec.setBaseBranch}
           onGenerateBranchName={exec.handleGenerateBranchName}
