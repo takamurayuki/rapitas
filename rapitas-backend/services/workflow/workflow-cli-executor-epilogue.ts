@@ -20,6 +20,7 @@ import { maybeAutoApprovePlan } from './plan-auto-approve';
 import { WF_STATUS_RANK } from './workflow-cli-executor-helpers';
 import { resolveVerifyPhaseStatus } from './workflow-cli-executor-verify-gate';
 import { requirementReplannedSince } from './requirement-replan-guard';
+import { reserveCritique } from './phase-critic/critic-inflight';
 import {
   loadPhaseArtifact,
   validatePhaseArtifact,
@@ -38,6 +39,31 @@ export { harvestInvestigationOutput } from './workflow-cli-executor-epilogue-art
 const log = createLogger('workflow-cli-executor');
 
 type ExecuteTaskResult = Awaited<ReturnType<AgentOrchestrator['executeTask']>>;
+
+/**
+ * The size check after the first plan (#1615), held under a critique
+ * reservation like the HTTP save so nothing approves the plan meanwhile.
+ * Fails open: a broken check leaves the plan to the usual approval.
+ *
+ * @returns True when the plan was withdrawn and must not be approved / 計画を退避した場合 true
+ */
+async function withdrawnForSplit(
+  taskId: number,
+  planContent: string,
+  language: 'ja' | 'en',
+): Promise<boolean> {
+  const release = reserveCritique(taskId);
+  try {
+    const { settleFirstPlanFit } = await import('./task-fit/task-fit-plan-split');
+    return (await settleFirstPlanFit({ taskId, planContent, language })).rolledBack;
+  } catch (err) {
+    log.warn({ err, taskId }, '[WorkflowCLIExecutor] First-plan size check threw — proceeding');
+    return false;
+  } finally {
+    // Released before maybeAutoApprovePlan, which treats a reservation as a pending critique.
+    release();
+  }
+}
 
 /**
  * Resolve the phase's resulting success/status/error after the agent run,
@@ -169,7 +195,14 @@ export async function runPhaseEpilogue(params: {
       // `userSettings.autoApprovePlan = true` is enabled, because the
       // auto-approve helper used to live exclusively in the HTTP file
       // handler that the orchestrator path bypasses.
-      if (!criticRejected && transition.nextStatus === 'plan_created') {
+      if (
+        !criticRejected &&
+        transition.nextStatus === 'plan_created' &&
+        (await withdrawnForSplit(taskId, fileContent, language))
+      ) {
+        // Withdrawn and split: the planner runs again on the narrowed scope.
+        phaseStatus = 'research_done' as WorkflowAdvanceResult['status'];
+      } else if (!criticRejected && transition.nextStatus === 'plan_created') {
         const approval = await maybeAutoApprovePlan(taskId, language).catch(() => null);
         if (approval?.autoApproved) {
           log.info(
