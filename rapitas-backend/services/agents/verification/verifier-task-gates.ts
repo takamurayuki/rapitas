@@ -6,6 +6,8 @@
  * decide whether tests are required. Split out of automated-verifier.ts
  * (file-size limit, task 1602); does not run lint, tsc or tests.
  */
+import { matchesAnyPattern } from '../../workflow/plan-deviation/glob-match';
+import { parsePlanDeclaration } from '../../workflow/plan-deviation/declaration-parser';
 import { isCoverageExempt, isCoverageTestFile } from './coverage-test-files';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from './verification-check-types';
 
@@ -77,25 +79,45 @@ export function requiresTestsForTask(text: string | null | undefined): boolean {
   return !looksLikeTrivialTask(text);
 }
 
+/** The files of a readable declaration fence that lists at least one, else null. */
+function declaredPatterns(planContent: string | null | undefined): string[] | null {
+  const parsed = parsePlanDeclaration(planContent);
+  const usable = parsed.source === 'fence' && parsed.declaration.files.length > 0;
+  return usable ? parsed.declaration.files : null;
+}
+
 /**
  * Deterministic anti-tampering tripwire: fails when the diff touches protected
  * gate/CI/hook paths that the approved plan did not list. Pure and testable.
  *
  * @param allChangedFiles - Every changed file in the diff. / 全変更ファイル
  * @param planFiles - Files the plan declares (null = plan-less mode). / 計画対象
+ * @param planContent - plan.md text; when its declaration fence lists files,
+ *   only those count and planFiles is ignored. / 計画本文
  * @returns A tamper check, or null when no protected file changed. / 判定 or null
  */
 export function tamperCheck(
   allChangedFiles: string[],
   planFiles: string[] | null,
+  planContent?: string | null,
 ): VerificationCheck | null {
   const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
   const flagged = allChangedFiles.filter((f) => PROTECTED_PATH_RE.test(f));
   if (flagged.length === 0) return null;
 
+  // NOTE: Body-derived planFiles cannot be trusted when a declaration exists:
+  // a path named only to say it is NOT changed, or its parent directory, used
+  // to count as planned. The auto-approval hold reads only the declaration too
+  // (task 1601), so this check is what stops a file the declaration omits.
+  const declared = declaredPatterns(planContent);
   const plan = (planFiles ?? []).map(norm).filter(Boolean);
   const planned = (file: string) => {
     const f = norm(file);
+    if (declared) {
+      // Declarations may be package-relative, as the auto-approval hold allows.
+      const inPackage = f.replace(/^rapitas-backend\//, '');
+      return matchesAnyPattern(f, declared) || matchesAnyPattern(inPackage, declared);
+    }
     return plan.some((p) => f === p || f.endsWith(`/${p}`) || p.endsWith(`/${f}`) || f.includes(p));
   };
   const unplanned = flagged.filter((f) => !planned(f));
@@ -107,9 +129,11 @@ export function tamperCheck(
     errorCount: unplanned.length,
     details: ok
       ? `tamper: ${flagged.length} protected file(s) changed — all listed in the approved plan`
-      : `検証ゲート/CI/コミットフック自体への計画外の変更を検出しました。ゲートの改変を含むタスクは自動完了できません（正当な変更であれば plan.md に対象ファイルを明記し承認を得てください）:\n${unplanned
-          .slice(0, 20)
-          .join('\n')}`.slice(0, MAX_DETAIL_CHARS),
+      : `検証ゲート/CI/コミットフック自体への計画外の変更を検出しました。ゲートの改変を含むタスクは自動完了できません（正当な変更であれば plan.md に対象ファイルを明記し承認を得てください）${
+          declared
+            ? '。この計画は json:plan-declaration を持つため、宣言の files に含まれるものだけを計画済みとみなします'
+            : ''
+        }:\n${unplanned.slice(0, 20).join('\n')}`.slice(0, MAX_DETAIL_CHARS),
   };
 }
 

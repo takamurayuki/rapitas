@@ -9,6 +9,7 @@
 import { isSchemaFilePath } from '../agents/verification/schema-change-gate';
 import { PLAN_FILES_SECTION_HEADINGS } from './plan-declared-files';
 import { parsePlanDeclaration } from './plan-deviation/declaration-parser';
+import { matchesAnyPattern, normalizePath } from './plan-deviation/glob-match';
 
 /** Directories protected as a whole. */
 const DIR_RE =
@@ -115,17 +116,26 @@ function normalize(raw: string): string {
 
 /** Whether a glob / directory token could cover a protected target. */
 function covers(path: string): boolean {
+  path = normalizePath(path).replace(/^\/+/, '');
+  // NOTE: 改ざん検知は末尾 / なしの宣言もディレクトリとして許可する。
+  // 同じ境界で照合し、親ディレクトリの宣言も必ず人の承認に回す。
+  if (!/[*?{]/.test(path)) {
+    return TARGETS.some(
+      (target) =>
+        matchesAnyPattern(target, [path]) || matchesAnyPattern(`rapitas-backend/${target}`, [path]),
+    );
+  }
   // 裸の ** も階層をまたぐため、スラッシュのない再帰 glob を除外しない。
   if (!path.includes('/') && !path.includes('**')) return false;
-  if (!(/[*{]/.test(path) || path.endsWith('/'))) return false;
-  const prefix = path.split(/[*{]/)[0].replace(/^rapitas-backend\//, '');
+  // NOTE: `?` is a glob for the tamper check too, so it must be held here as well.
+  const prefix = path.split(/[*?{]/)[0].replace(/^rapitas-backend\//, '');
   return TARGETS.some((target) => target.startsWith(prefix));
 }
 
 /** Record `raw` when it names (or, with `broad`, covers) a protected path. */
 function judge(raw: string, broad: boolean, out: Set<string>): void {
   const path = normalize(raw);
-  const lower = path.toLowerCase();
+  const lower = normalizePath(path);
   if (DIR_RE.test(lower) || PREFIX_RE.test(lower) || (broad && covers(lower))) out.add(path);
 }
 
@@ -259,9 +269,9 @@ export function findProtectedPlanPaths(planContent: string | null | undefined): 
   if (!planContent) return [];
   // NOTE: A fence with files is the plan's own statement of its change set; prose
   // such as "no change to <path> is needed" cannot be told apart reliably, so the
-  // body is not read (same rule as overlap-plan-files). Limit: a protected path
-  // left out of the fence is not held here, and the tamper check, which accepts
-  // body mentions, may not stop it either.
+  // body is not read (same rule as overlap-plan-files). A protected path left
+  // out of the fence is not held here; the verify-time tamper check reads the
+  // same fence and fails it.
   const files = declaredFiles(planContent);
   if (files) {
     // Every entry is a file to add or modify, so none is ever excluded.

@@ -107,7 +107,7 @@ export async function runAutomatedVerification(
   // even with no code file changed (a CI/hook-only diff is exactly the case).
   const allow = options.tamperAllowlist ?? [];
   const tamperPlan = allow.length ? [...(planFiles ?? []), ...allow] : planFiles;
-  const tamper = tamperCheck(allChanged, tamperPlan);
+  const tamper = tamperCheck(allChanged, tamperPlan, options.planContent);
   const forbiddenChangeOverride = await resolveForbiddenChangeOverride(options.taskId);
   const schemaGate = schemaChangeGateCheck(allChanged, planFiles, forbiddenChangeOverride);
   const hardGateChecks = collectHardGateChecks(scopeCheck, tamper, schemaGate);
