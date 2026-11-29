@@ -12,26 +12,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import {
-  Terminal,
-  Search,
-  X,
-  CheckCircle2,
-  OctagonAlert,
-  Square,
-  CaseSensitive,
-  WholeWord,
-  Regex,
-  ChevronUp,
-  ChevronDown,
-} from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { SimpleLogEntryList } from '../simple-log-entry/simple-log-entry';
 import { transformLogsToSimple } from '../../utils/log-message-transformer';
 import { usePhaseTimeline } from '../../hooks/usePhaseTimeline';
 import type { PhaseType } from '../../utils/phase-selector';
-import { PhaseTabBar, type PhaseTabInfo } from './PhaseTabBar';
+import { PhaseTabBar } from './PhaseTabBar';
+import { buildPhaseTabs } from './build-phase-tabs';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
+import { PhaseTimelineHeader } from './PhaseTimelineHeader';
+import { usePhaseFocusStore } from './phase-focus-store';
 
 const POLL_INTERVAL_MS = 5000;
 const SEARCH_DEBOUNCE_MS = 200;
@@ -50,9 +40,6 @@ export interface PhaseTimelineProps {
  */
 export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProps) {
   const t = useTranslations('phaseTimeline');
-  // Reuse the original log-viewer header title (実行ログ) so the tabbed view
-  // keeps the pre-#785 header composition.
-  const tHeader = useTranslations('devMode.logViewerHeader');
   // Localizes machine log lines in the flat fallback views (same translator
   // the pane uses — keeps bubble language uniform).
   const tLog = useTranslations('devMode.logTransformer');
@@ -135,40 +122,24 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
   const normalizedStatus = (taskStatus ?? '').replace('-', '_');
   const isTerminalStatus = ['done', 'completed', 'cancelled'].includes(normalizedStatus);
 
-  // Full expected tab strip from the planned mode (complexity staging):
-  // phases that haven't run yet appear as pending tabs while the task is
-  // still active, so the strip is visible from the moment complexity lands.
-  const tabs = useMemo<PhaseTabInfo[]>(() => {
-    const expected: PhaseType[] =
-      plannedMode === 'lightweight'
-        ? ['research', 'implement', 'verify']
-        : ['research', 'plan', 'implement', 'verify'];
-    const actual = new Map(phases.map((p) => [p.phaseType, p]));
-    const list: PhaseTabInfo[] = [];
-    for (const phaseType of expected) {
-      const seg = actual.get(phaseType);
-      if (seg) {
-        list.push({
-          phaseType,
-          latestStatus: seg.iterations[seg.iterations.length - 1]?.status ?? 'completed',
-          iterationCount: seg.iterations.length,
-        });
-      } else if (!isTerminalStatus) {
-        list.push({ phaseType, latestStatus: 'pending', iterationCount: 0 });
-      }
-    }
-    // Safety: keep any actual phase the expected list didn't predict.
-    for (const p of phases) {
-      if (!list.some((tab) => tab.phaseType === p.phaseType)) {
-        list.push({
-          phaseType: p.phaseType,
-          latestStatus: p.iterations[p.iterations.length - 1]?.status ?? 'completed',
-          iterationCount: p.iterations.length,
-        });
-      }
-    }
-    return list;
-  }, [phases, plannedMode, isTerminalStatus]);
+  const tabs = useMemo(
+    () => buildPhaseTabs(phases, plannedMode, isTerminalStatus),
+    [phases, plannedMode, isTerminalStatus],
+  );
+
+  // 表示できたときだけ要求を消費する。未取得・対象なしならリンク側で理由を表示する。
+  const canFocusImplement =
+    !(loading && phases.length === 0) &&
+    (phases.length > 0 || isRunning) &&
+    tabs.some((tab) => tab.phaseType === 'implement');
+  const focusRequest = usePhaseFocusStore((s) => s.request);
+  useEffect(() => {
+    if (focusRequest?.taskId !== taskId || !canFocusImplement) return;
+    manualNavRef.current = true;
+    setSelectedPhase('implement');
+    setSelectedIteration(null);
+    usePhaseFocusStore.getState().clear();
+  }, [focusRequest, taskId, canFocusImplement]);
 
   const currentPhase = phases.find((p) => p.phaseType === selectedPhase) ?? null;
   const iterations = currentPhase?.iterations ?? [];
@@ -225,166 +196,33 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
 
   // Header badge from TASK status: 進行中 until every flow is done — a phase
   // finishing must not flip the badge to 完了 (operator feedback).
-  // NOTE: Task.status vocabulary is done/todo/in-progress/blocked/cancelled
-  // (hyphenated) — normalize before matching.
   const effectiveStatus = taskStatus ? normalizedStatus : runningPhase ? 'in_progress' : 'done';
-  const statusBadge =
-    effectiveStatus === 'done' || effectiveStatus === 'completed' ? (
-      <span className="flex items-center gap-1 rounded bg-green-500/20 px-2 py-0.5 text-xs text-green-400">
-        <CheckCircle2 className="h-3 w-3" />
-        {t('statusLabel.completed')}
-      </span>
-    ) : effectiveStatus === 'blocked' ? (
-      <span className="flex items-center gap-1 rounded bg-orange-500/20 px-2 py-0.5 text-xs text-orange-400">
-        <OctagonAlert className="h-3 w-3" />
-        {t('statusLabel.blocked')}
-      </span>
-    ) : effectiveStatus === 'cancelled' ? (
-      <span className="flex items-center gap-1 rounded bg-zinc-500/20 px-2 py-0.5 text-xs text-zinc-400">
-        <Square className="h-3 w-3" />
-        {t('statusLabel.cancelled')}
-      </span>
-    ) : (
-      <span className="flex items-center gap-1.5 rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-400">
-        <span
-          className={`h-1.5 w-1.5 rounded-full bg-blue-400 ${runningPhase ? 'animate-pulse' : ''}`}
-        />
-        {t('statusLabel.inProgress')}
-      </span>
-    );
-
-  const searchToggles: Array<{
-    key: keyof SearchOpts;
-    Icon: typeof CaseSensitive;
-    label: string;
-  }> = [
-    { key: 'caseSensitive', Icon: CaseSensitive, label: t('searchToggle.caseSensitive') },
-    { key: 'wholeWord', Icon: WholeWord, label: t('searchToggle.wholeWord') },
-    { key: 'useRegex', Icon: Regex, label: t('searchToggle.regex') },
-  ];
-
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900">
-      {/* Header: 実行ログ title + task status badge, VSCode-style search right */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-700/70 bg-zinc-800 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Terminal className="h-4 w-4 shrink-0 text-green-400" />
-          <span className="text-sm font-medium text-zinc-200">{tHeader('title')}</span>
-          {statusBadge}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <div className="relative">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') setSearchQuery('');
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  if (e.shiftKey) goPrevMatch();
-                  else goNextMatch();
-                }
-              }}
-              placeholder={t('searchPlaceholder')}
-              aria-label={t('searchPlaceholder')}
-              className="w-64 rounded border border-zinc-600 bg-zinc-900 py-1 pl-7 pr-[5.5rem] text-xs text-zinc-200 transition-all placeholder:text-zinc-500 focus:w-80 focus:border-indigo-400 focus:outline-none"
-            />
-            <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
-            <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
-              {searchToggles.map(({ key, Icon, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => toggleOpt(key)}
-                  aria-pressed={searchOpts[key]}
-                  aria-label={label}
-                  title={label}
-                  className={`rounded p-0.5 ${
-                    searchOpts[key]
-                      ? 'bg-indigo-500/40 text-indigo-200'
-                      : 'text-zinc-500 hover:bg-zinc-700 hover:text-zinc-300'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                </button>
-              ))}
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label={t('clearSearch')}
-                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
-          {debouncedQuery.trim() !== '' && (
-            <span
-              className={`whitespace-nowrap font-mono text-[11px] ${
-                matchTotal > 0 ? 'text-zinc-400' : 'text-amber-400'
-              }`}
-            >
-              {matchTotal > 0 ? `${activeMatch + 1}/${matchTotal}` : t('noResults')}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={goPrevMatch}
-            disabled={matchTotal === 0}
-            aria-label={t('prevMatch')}
-            title={t('prevMatch')}
-            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200 disabled:opacity-30"
-          >
-            <ChevronUp className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={goNextMatch}
-            disabled={matchTotal === 0}
-            aria-label={t('nextMatch')}
-            title={t('nextMatch')}
-            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200 disabled:opacity-30"
-          >
-            <ChevronDown className="h-3.5 w-3.5" />
-          </button>
-          {manualNavRef.current && runningPhase && selectedPhase !== runningPhase && (
-            <button
-              type="button"
-              onClick={() => {
+      <PhaseTimelineHeader
+        effectiveStatus={effectiveStatus}
+        hasRunningPhase={!!runningPhase}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        debouncedQuery={debouncedQuery}
+        searchOpts={searchOpts}
+        onToggleOpt={toggleOpt}
+        matchTotal={matchTotal}
+        activeMatch={activeMatch}
+        onPrevMatch={goPrevMatch}
+        onNextMatch={goNextMatch}
+        onJumpToRunning={
+          manualNavRef.current && runningPhase && selectedPhase !== runningPhase
+            ? () => {
                 manualNavRef.current = false;
                 setSelectedPhase(runningPhase);
                 setSelectedIteration(null);
-              }}
-              className="rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-500"
-            >
-              {t('jumpToRunning')}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setFilterWarnOnly(false)}
-            aria-pressed={!filterWarnOnly}
-            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-              !filterWarnOnly ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:bg-zinc-800'
-            }`}
-          >
-            {t('filter.all')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterWarnOnly(true)}
-            aria-pressed={filterWarnOnly}
-            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-              filterWarnOnly ? 'bg-amber-500 text-white' : 'text-zinc-400 hover:bg-zinc-800'
-            }`}
-          >
-            {t('filter.warnOnly')}
-          </button>
-        </div>
-      </div>
+              }
+            : null
+        }
+        filterWarnOnly={filterWarnOnly}
+        onFilterWarnOnlyChange={setFilterWarnOnly}
+      />
 
       <div className="bg-zinc-900">
         <PhaseTabBar

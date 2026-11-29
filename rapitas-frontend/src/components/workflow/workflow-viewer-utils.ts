@@ -15,8 +15,11 @@ import type { WorkflowMode } from './CompactWorkflowSelector';
 // callers so these pure helpers stay side-effect-free yet i18n-aware.
 type WorkflowT = ReturnType<typeof useTranslations<'workflow'>>;
 
+/** Display-only tab id: the implement tab has no artifact file behind it. */
+export type WorkflowTabId = WorkflowFileType | 'implement';
+
 export interface WorkflowTab {
-  id: WorkflowFileType;
+  id: WorkflowTabId;
   label: string;
   icon: typeof Search;
   emptyText: string;
@@ -50,6 +53,13 @@ export const getWorkflowTabs = (workflowMode: string, t: WorkflowT): WorkflowTab
       emptyText: t('planEmpty'),
     },
     {
+      id: 'implement',
+      label: t('implementTab'),
+      // Same glyph as the 実行ログ implement phase (one meaning, one icon).
+      icon: Code,
+      emptyText: t('implementEmpty'),
+    },
+    {
       id: 'verify',
       label: t('verifyTab'),
       icon: FlaskConical,
@@ -68,16 +78,15 @@ export const getWorkflowTabs = (workflowMode: string, t: WorkflowT): WorkflowTab
       // regardless of mode, and dropping the tab here left a lightweight task
       // in awaiting_question with no question visible (task 857, 2026-09-06).
       // selectWorkflowTabs still hides Q&A until a question actually exists.
-      return allTabs.filter((tab) => ['research', 'question', 'verify'].includes(tab.id));
+      return allTabs.filter((tab) =>
+        ['research', 'question', 'implement', 'verify'].includes(tab.id),
+      );
     case 'standard':
-      // Standard: research + plan + Q&A + verify. Q&A stays available for
-      // clarifying questions (which can occur in any mode); the difference vs
-      // comprehensive is the plan-REVIEW phase, not the Q&A artifact view.
-      return allTabs.filter((tab) => ['research', 'question', 'plan', 'verify'].includes(tab.id));
     case 'comprehensive':
     default:
-      // Comprehensive: all tabs (Q&A holds clarifying questions; the reviewer
-      // role that once produced question.md was retired 2026-08).
+      // Both show every tab: the difference between them is the plan-REVIEW
+      // phase, not the artifact view. (The reviewer role that once produced
+      // question.md was retired 2026-08.)
       return allTabs;
   }
 };

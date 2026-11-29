@@ -5,14 +5,14 @@ import { Clock, RefreshCw, CheckCircle2, HelpCircle } from 'lucide-react';
 import { PlanRevisionRequest } from './PlanRevisionRequest';
 import { useTranslations } from 'next-intl';
 import type { WorkflowFileType, WorkflowStatus } from '@/types';
-import type { WorkflowTab } from './workflow-viewer-utils';
+import type { WorkflowTab, WorkflowTabId } from './workflow-viewer-utils';
 import { formatDateTime } from '@/utils/date';
 
 interface WorkflowTabBarProps {
   /** Tabs to display (filtered by the current workflow mode) */
   tabs: WorkflowTab[];
   /** Currently selected tab id */
-  activeTab: WorkflowFileType;
+  activeTab: WorkflowTabId;
   /** Whether each tab has a corresponding file */
   tabStatus: Record<WorkflowFileType, boolean>;
   /** Resolved effective status used to determine badge visibility */
@@ -20,7 +20,7 @@ interface WorkflowTabBarProps {
   /** Number of pending Q&A questions (badged on the Q&A tab). / Q&A質問数 */
   questionCount?: number;
   /** Called when user clicks a tab */
-  onTabChange: (tab: WorkflowFileType) => void;
+  onTabChange: (tab: WorkflowTabId) => void;
   /** Active file's last-modified time; undefined when no file is shown. */
   lastModified?: string | null;
   /** Manual reload trigger (rendered at the right of the tab row). */
@@ -77,7 +77,8 @@ export function WorkflowTabBar({
       <nav className="flex min-w-0 flex-1">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
-          const hasContent = tabStatus[tab.id];
+          // The implement tab has no artifact, so it never gets the done check.
+          const hasContent = tab.id !== 'implement' && tabStatus[tab.id];
           const TabIcon = tab.icon;
           // Attention badges: a plan awaiting approval, or a question awaiting the
           // user's answer. While awaiting an answer the Q&A tab must NOT show the
