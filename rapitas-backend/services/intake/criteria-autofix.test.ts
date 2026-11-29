@@ -15,8 +15,11 @@ const spec = (acceptanceCriteria: string[], title = 'ログに理由を残す') 
   acceptanceCriteria,
 });
 
-const CHECK_CLAUSE =
-  '（確かめ方: 該当する関数のユニットテストで示し、作業中に得られない結果は待たない）';
+// Per kind of result the agent cannot get, the check it runs instead.
+const CI_CLAUSE =
+  '（確かめ方: CI が走らせる検査のうち、変更したファイルに関わる lint と型検査、変更したファイルのテストと直接 import するテストを作業中に実行し、コマンドと結果を verify.md に書く。CI の実際の結果は、確認してほしいこととして verify.md に書く）';
+const STATE_CLAUSE =
+  '（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）';
 const SCOPED =
   '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルのうち、変更前から落ちていないもの';
 
@@ -24,17 +27,29 @@ const SCOPED =
 describe('a criterion the agent cannot reach (#1280, #1283)', () => {
   it('is kept, with how to check it added', () => {
     const out = autoFixCriteria(spec(['dev-pull.test.cjs が通る', 'CI がすべて緑になる']));
-    const after = `CI がすべて緑になる${CHECK_CLAUSE}`;
+    const after = `CI がすべて緑になる${CI_CLAUSE}`;
     expect(out.acceptanceCriteria).toEqual(['dev-pull.test.cjs が通る', after]);
     expect(out.changes).toEqual([{ rule: 'unreachable', before: 'CI がすべて緑になる', after }]);
   });
 
-  it('adds nothing the second time', () => {
-    const once = autoFixCriteria(spec(['CI が通る', 'マージ後に本番で動く']));
-    expect(once.acceptanceCriteria).toEqual([
-      `CI が通る${CHECK_CLAUSE}`,
-      `マージ後に本番で動く${CHECK_CLAUSE}`,
-    ]);
+  // The class the diff review found: each kind gets a check the agent can
+  // run, the warning is kept, and a second pass adds nothing.
+  it.each([
+    ['CI がすべて緑になる', CI_CLAUSE],
+    ['CI が通る', CI_CLAUSE],
+    ['GitHub Actions がすべて緑になる', CI_CLAUSE],
+    ['push 後に Lint Code ジョブが通る', CI_CLAUSE],
+    ['マージ後に本番で動く', STATE_CLAUSE],
+    ['PR がマージされた後に本番で動作する', STATE_CLAUSE],
+    ['デプロイ後に画面が表示される', STATE_CLAUSE],
+    ['レビューで承認される', STATE_CLAUSE],
+  ])('%s gets the check for its kind, once, and stays warned', (text, clause) => {
+    const once = autoFixCriteria(spec([text]));
+    expect(once.acceptanceCriteria).toEqual([`${text}${clause}`]);
+    const codes = findCriterionIssues(once.acceptanceCriteria[0], 'jury').map((i) => i.code);
+    expect(codes).toContain('unreachable');
+    expect(codes).not.toContain('whole_suite');
+    expect(codes).not.toContain('negation_only');
     expect(autoFixCriteria(spec(once.acceptanceCriteria)).changes).toEqual([]);
   });
 });
@@ -61,7 +76,7 @@ describe('a criterion that asks a whole suite to pass (#1498)', () => {
 
   it('applies both rules to one criterion', () => {
     const once = autoFixCriteria(spec(['CI で全テストが通る']));
-    expect(once.acceptanceCriteria).toEqual([`CI で${SCOPED}が通る${CHECK_CLAUSE}`]);
+    expect(once.acceptanceCriteria).toEqual([`CI で${SCOPED}が通る${CI_CLAUSE}`]);
     expect(once.changes.map((c) => c.rule)).toEqual(['whole_suite', 'unreachable']);
     expect(autoFixCriteria(spec(once.acceptanceCriteria)).changes).toEqual([]);
   });

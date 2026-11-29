@@ -127,13 +127,16 @@ describe('a task whose deliverable is a report', () => {
   });
 });
 
-describe('a criterion that already says how to check it without the result', () => {
-  it('is not flagged as unreachable again', () => {
-    expect(
-      codes(
-        'CI がすべて緑になる（確かめ方: 該当する関数のユニットテストで示し、作業中に得られない結果は待たない）',
-      ),
-    ).not.toContain('unreachable');
+// The diff review of #1590: a fixed phrase that only says "a unit test" must
+// not silence the warning. The warning stays, and points at the check written.
+describe('a criterion with a check clause added', () => {
+  it('is still reported as unreachable, pointing at that clause', () => {
+    const issues = findCriterionIssues(
+      'CI がすべて緑になる（確かめ方: 該当する関数のユニットテストで示し、作業中に得られない結果は待たない）',
+      'jury',
+    );
+    const unreachable = issues.find((i) => i.code === 'unreachable');
+    expect(unreachable?.suggestion).toContain('確かめ方');
   });
 });
 

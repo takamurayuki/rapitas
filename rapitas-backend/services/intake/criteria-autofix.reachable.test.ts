@@ -35,7 +35,8 @@ describe('a criterion checked by a test is kept, even when it mentions CI or mer
     const out = autoFixCriteria(spec(['CI がすべて緑になる']));
     expect(out.acceptanceCriteria).toHaveLength(1);
     expect(out.acceptanceCriteria[0]).toStartWith('CI がすべて緑になる（確かめ方:');
-    expect(out.acceptanceCriteria[0]).toContain('ユニットテストで示し');
+    expect(out.acceptanceCriteria[0]).toContain('lint と型検査');
+    expect(out.acceptanceCriteria[0]).toContain('コマンドと結果を verify.md に書く');
   });
 });
 

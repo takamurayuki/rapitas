@@ -75,12 +75,29 @@ const QUOTED = /(「[^」]*」|『[^』]*』)/;
 const SCOPED_RANGE =
   /変更し(?:た|ている)ファイル(?:の|を直接)|直接\s*import\s*(?:している|する)テスト/;
 
+/** Starts every check clause, so a criterion carrying one is not given a second. */
+export const CHECK_CLAUSE_MARKER = '（確かめ方:';
+
+/** Results that exist only after CI runs: the agent runs the same checks itself. */
+const CI_RESULT = /\bCI\b|GitHub\s*Actions|ワークフロー(?:が|の実行)|push\s*後|プッシュ後/i;
+
+// NOTE: The diff review of #1590 rejected one fixed "show it by a unit test"
+// phrase: it named no check and silenced the warning. Each kind now names the
+// check the agent runs, and the warning stays (findCriterionIssues).
+const CI_CHECK_CLAUSE = `${CHECK_CLAUSE_MARKER} CI が走らせる検査のうち、変更したファイルに関わる lint と型検査、変更したファイルのテストと直接 import するテストを作業中に実行し、コマンドと結果を verify.md に書く。CI の実際の結果は、確認してほしいこととして verify.md に書く）`;
+const STATE_CHECK_CLAUSE = `${CHECK_CLAUSE_MARKER} マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）`;
+
 /**
- * Added to a criterion that needs a result an agent cannot get. A criterion
- * carrying it is no longer reported as unreachable.
+ * The check an agent can run in place of a result it cannot get: the CI
+ * checks run locally for a CI result, a unit test with the state substituted
+ * for a merge, deploy or production state.
+ *
+ * @param text - A criterion reported as unreachable / 到達できない条件
+ * @returns The clause to append / 末尾に足す確かめ方
  */
-export const REACHABLE_CHECK_CLAUSE =
-  '（確かめ方: 該当する関数のユニットテストで示し、作業中に得られない結果は待たない）';
+export function reachableCheckClause(text: string): string {
+  return CI_RESULT.test(text) ? CI_CHECK_CLAUSE : STATE_CHECK_CLAUSE;
+}
 
 /**
  * Replace "all the tests" as the subject of a pass demand with the tests the
@@ -180,12 +197,13 @@ export const CRITERIA_RULES_PROMPT = `受け入れ条件（acceptanceCriteria）
 export function findCriterionIssues(text: string, verifier: CriterionVerifier): CriterionIssue[] {
   if (verifier === 'user') return [];
   const issues: CriterionIssue[] = [];
-  if (UNREACHABLE.test(text) && !text.includes(REACHABLE_CHECK_CLAUSE)) {
+  if (UNREACHABLE.test(text)) {
     issues.push({
       code: 'unreachable',
       message: 'CI・マージ後・本番の状態は、作業中には確かめられません。',
-      suggestion:
-        'ローカルで確かめられる条件（該当テストが通る、など）に言い換えるか、確認してほしいことを verify.md に書く条件にしてください。',
+      suggestion: text.includes(CHECK_CLAUSE_MARKER)
+        ? '結果は待たず、確かめ方の節に書かれた検査で判定してください。足りなければ、どの関数のテストで示すかに言い換えてください。'
+        : 'ローカルで確かめられる条件（該当テストが通る、など）に言い換えるか、確認してほしいことを verify.md に書く条件にしてください。',
     });
   }
   if (demandsWholeSuite(text)) {

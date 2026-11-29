@@ -8,7 +8,7 @@
  * its way in by being right there (docs/design/task-spec-writing.md).
  *
  * | rule | record | rewrite |
- * | unreachable | #1280, #1283 looped verify forever | kept, with how to check it by a unit test added |
+ * | unreachable | #1280, #1283 looped verify forever | kept, with the check for its kind added |
  * | whole_suite | #1498, #1542 | narrowed to the tests the change touches |
  * | no_unchanged_route | #1244 stopped after 6 repairs | the "nothing to change" ending added |
  *
@@ -18,7 +18,8 @@ import {
   findCriterionIssues,
   findSpecIssues,
   replaceWholeTestDemand,
-  REACHABLE_CHECK_CLAUSE,
+  reachableCheckClause,
+  CHECK_CLAUSE_MARKER,
 } from '../assistant/criteria-rules';
 
 // NOTE: Removed the move to a "handoff" section (HANDOFF_CRITERION, handoffs,
@@ -99,9 +100,9 @@ export function autoFixCriteria(spec: AutoFixInput): AutoFixResult {
     if (next !== text) changes.push({ rule: 'whole_suite', before: text, after: next });
     // Judged on the original text: the clause added above must not decide it.
     const unreachable = findCriterionIssues(text, 'jury').some((i) => i.code === 'unreachable');
-    if (unreachable && !NAMES_A_TEST.test(text)) {
+    if (unreachable && !NAMES_A_TEST.test(text) && !text.includes(CHECK_CLAUSE_MARKER)) {
       const before = next;
-      next = `${before}${REACHABLE_CHECK_CLAUSE}`;
+      next = `${before}${reachableCheckClause(text)}`;
       changes.push({ rule: 'unreachable', before, after: next });
     }
     out.push(next);
