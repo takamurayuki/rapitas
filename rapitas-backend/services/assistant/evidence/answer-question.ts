@@ -41,7 +41,12 @@ export interface AnswerQuestionInput {
 /** Outcome of one ラピ answer. */
 export interface RapiAnswer {
   outcome: 'answered' | 'escalate';
-  reason?: 'no_options_block' | 'needs_human' | 'model_unavailable' | 'invalid_choice';
+  reason?:
+    | 'no_options_block'
+    | 'needs_human'
+    | 'evidence_unavailable'
+    | 'model_unavailable'
+    | 'invalid_choice';
   selections: Array<{ questionId: string; selectedKey: string; reason: string }>;
   /** Human-readable decision with its evidence (refs, dates, relevance) or `根拠なし`. */
   decisionText: string;
@@ -54,6 +59,22 @@ const SYSTEM_PROMPT = [
   '出力は JSON のみ: {"selections":[{"questionId":"Q1","selectedKey":"A","reason":"1〜2文","refs":["K-12"]}]}',
   '根拠に使った過去の記録の番号を refs に入れ、使わなかったら空配列にする。',
 ].join('\n');
+
+/**
+ * Strip the parts of a question.md that already contain the answer: the
+ * appended `## 回答` section(s) and the `## 使用知識` declaration. The rest is
+ * what the question asked, so it is all the search may see (T1).
+ *
+ * @param md - question.md body. / 質問の本文
+ * @returns Text for the search. / 検索に使う文
+ */
+export function questionSearchText(md: string): string {
+  const cut = md.search(/^#{1,3}\s*回答\s*$/m);
+  const before = cut < 0 ? md : md.slice(0, cut);
+  return before
+    .replace(/^#{1,3}\s*(?:使用知識|Knowledge Used)\s*$[\s\S]*?(?=^#{1,3}\s|(?![\s\S]))/gim, '')
+    .trim();
+}
 
 const PATH_RE = /[\w.@-]+(?:\/[\w.@-]+)+\.[a-z]{1,5}\b/gi;
 
@@ -144,10 +165,10 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
     ? await gatherDecisionEvidence(
         {
           kind: 'question',
-          text: `${qText}\n${input.questionMarkdown.slice(0, 3000)}`,
+          text: `${qText}\n${questionSearchText(input.questionMarkdown).slice(0, 3000)}`,
           taskId: input.taskId,
           themeId: input.themeId,
-          files: [...(input.files ?? []), ...pathsIn(input.questionMarkdown)],
+          files: [...(input.files ?? []), ...pathsIn(questionSearchText(input.questionMarkdown))],
           questionKind: block.kind ?? null,
           asOf: input.asOf,
           excludeTransitionId: input.excludeTransitionId,
@@ -156,6 +177,22 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
       )
     : null;
   const evidenceText = evidenceSection(evidence, now);
+  // NOTE: a failed read is not 根拠なし. If the knowledge source (which also
+  // carries the contradiction check) or every source failed, the question goes
+  // to a person instead of being answered without the knowledge it needs.
+  if (
+    evidence &&
+    (evidence.status === 'unavailable' || evidence.failedSources.includes('knowledge'))
+  ) {
+    return {
+      outcome: 'escalate',
+      reason: 'evidence_unavailable',
+      selections: [],
+      decisionText: `過去の知識を読めなかったため人に回す（根拠なしではない）。\n${evidenceText}`,
+      evidence,
+      usedKnowledge,
+    };
+  }
   if (evidence?.needsHuman) {
     return {
       outcome: 'escalate',

@@ -94,7 +94,7 @@ describe('decidePair', () => {
 describe('buildKnowledgeUnits', () => {
   test('A 側・B 側どちらで引いても相手を読み、組として両方示す', () => {
     const cand = [k(1, '2026-10-01T00:00:00Z')];
-    const partner = k(2, '2026-11-01T00:00:00Z', { relevance: 0, channel: 'none' });
+    const partner = k(2, '2026-11-01T00:00:00Z', { relevance: 0.4, channel: 'none' });
     for (const row of [c(10, 1, 2), c(11, 2, 1)]) {
       const units = unitsOf(cand, [row], new Map([[2, partner]]));
       expect(units).toHaveLength(1);
@@ -123,13 +123,20 @@ describe('buildKnowledgeUnits', () => {
       new Map(),
     );
     expect(refsOf(units)).toEqual(['K-1']);
-    expect(discardedIds([c(1, 5, 6, { resolution: 'keep_b' })])).toEqual(new Set([5]));
+    expect(
+      discardedIds([
+        c(1, 5, 6, { resolution: 'keep_b', resolvedAt: new Date('2026-11-02T00:00:00Z') }),
+      ]),
+    ).toEqual(new Set([5]));
   });
 
   test('merge / dismiss は食い違いなし', () => {
     const units = unitsOf(
       [k(1, '2026-10-01T00:00:00Z'), k(2, '2026-11-01T00:00:00Z')],
-      [c(10, 1, 2, { resolution: 'dismiss' }), c(11, 1, 2, { resolution: 'merge' })],
+      [
+        c(10, 1, 2, { resolution: 'dismiss', resolvedAt: new Date('2026-11-02T00:00:00Z') }),
+        c(11, 1, 2, { resolution: 'merge', resolvedAt: new Date('2026-11-02T00:00:00Z') }),
+      ],
       new Map(),
     );
     expect(refsOf(units)).toEqual(['K-1', 'K-2']);
@@ -159,7 +166,7 @@ describe('buildKnowledgeUnits', () => {
     const units = unitsOf(
       cands,
       [c(10, 1, 2)],
-      new Map([[2, k(2, '2026-11-01T00:00:00Z', { relevance: 0 })]]),
+      new Map([[2, k(2, '2026-11-01T00:00:00Z', { relevance: 0.3 })]]),
     );
     const r = selectUnits(units, 5);
     expect(r.kept).toHaveLength(5);

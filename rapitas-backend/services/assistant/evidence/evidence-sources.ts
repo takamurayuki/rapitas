@@ -10,15 +10,13 @@
  * NOT responsible for selection (evidence-relevance.ts) or knowledge rows.
  */
 import { prisma } from '../../../config/database';
-import {
-  buildLexicalIndex,
-  prepareLexicalQuery,
-  scoreDocument,
-  toBigramCodes,
-} from '../../memory/recall/lexical-index';
 import { locateAnswers } from '../../supervision/question-answer-locator';
 import { readQuestionMetadata } from '../../workflow/question-kind-resolver';
 import { nonVectorRelevance } from './evidence-relevance';
+import { scoreTexts } from './evidence-scoring';
+
+// NOTE: re-exported so existing importers keep working after the split.
+export { scoreTexts };
 import { REF_PREFIX, type EvidenceItem, type EvidenceSource } from './evidence-types';
 
 /** Max rows read per source per decision. */
@@ -46,36 +44,6 @@ interface Doc {
 }
 
 const before = (asOf?: Date) => (asOf ? { createdAt: { lt: asOf } } : {});
-
-/**
- * Score documents against the query with the KB's bigram / idf scorer.
- *
- * @param query - Decision text. / 判断対象の文
- * @param docs - id + text. / 文書
- * @returns id → coverage 0..1. / スコア
- */
-export function scoreTexts(
-  query: string,
-  docs: { id: number; text: string }[],
-): Map<number, number> {
-  const out = new Map<number, number>();
-  const q = toBigramCodes(prepareLexicalQuery(query));
-  if (q.length === 0 || docs.length === 0) return out;
-  const index = buildLexicalIndex(
-    docs.map((d) => ({
-      id: d.id,
-      title: d.text.slice(0, 200),
-      content: d.text.slice(200),
-      forgettingStage: 'active',
-      validationStatus: 'pending',
-      themeId: null,
-      category: 'general',
-    })),
-  );
-  for (const doc of index.docs)
-    out.set(doc.id, scoreDocument(q, doc.codes, index.idf, index.unseenIdf));
-  return out;
-}
 
 function toItems(source: EvidenceSource, query: string, docs: Doc[]): EvidenceItem[] {
   const scores = scoreTexts(
@@ -112,7 +80,13 @@ function facetCount(q: SourceQuery, themeId: number | null, taskId: number | nul
  */
 export async function fetchDecisionItems(q: SourceQuery): Promise<EvidenceItem[]> {
   const rows = await prisma.decisionLog.findMany({
-    where: { ...before(q.asOf), status: { not: 'archived' } },
+    // NOTE: with asOf, a decision updated at/after it may already carry its
+    // actualOutcome / calibration, i.e. the answer being reproduced (T2).
+    where: {
+      ...before(q.asOf),
+      ...(q.asOf ? { updatedAt: { lt: q.asOf } } : {}),
+      status: { not: 'archived' },
+    },
     select: {
       id: true,
       decision: true,
@@ -252,7 +226,12 @@ export async function fetchSimilarTaskItems(q: SourceQuery): Promise<EvidenceIte
       .filter((x): x is string => typeof x === 'string' && x.trim() !== '')
       .map((x) => x.trim().slice(0, 200));
     const t = tasks.get(taskId);
-    const outcome = t ? `${t.status}${t.workflowStatus ? `/${t.workflowStatus}` : ''}` : '不明';
+    // NOTE: the task's CURRENT state is not its state at asOf, so it is left out then.
+    const outcome = q.asOf
+      ? '時点指定のため現在の状態は使わない'
+      : t
+        ? `${t.status}${t.workflowStatus ? `/${t.workflowStatus}` : ''}`
+        : '不明';
     return {
       id: taskId,
       title: t?.title ?? `タスク#${taskId}`,
@@ -284,7 +263,8 @@ export async function fetchEpisodeItems(q: SourceQuery): Promise<EvidenceItem[]>
     q.text,
     rows.map((r) => ({
       id: r.id,
-      title: `${r.phase}${r.outcome ? `（${r.outcome}）` : ''}`,
+      // NOTE: outcome may be filled in later and has no timestamp; dropped with asOf.
+      title: `${r.phase}${r.outcome && !q.asOf ? `（${r.outcome}）` : ''}`,
       body: r.content,
       scoreText: r.content,
       at: r.createdAt,

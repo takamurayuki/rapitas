@@ -16,7 +16,7 @@ mock.module('./gather-decision-evidence', () => ({
   EVIDENCE_MAX_CHARS: { question: 6000, task_draft: 2000, status: 6000, coordination: 6000 },
 }));
 
-const { answerQuestionWithEvidence } = await import('./answer-question');
+const { answerQuestionWithEvidence, questionSearchText } = await import('./answer-question');
 
 const NOW = new Date('2026-11-30T00:00:00Z');
 function item(id: number, at = '2026-11-20'): EvidenceItem {
@@ -57,6 +57,10 @@ function bundle(status: EvidenceBundle['status'], needsHuman = false): EvidenceB
     units,
     needsHuman,
     withheld: [],
+    missing: [],
+    failedSources:
+      status === 'unavailable' ? ['knowledge', 'decision', 'answer', 'task', 'episode'] : [],
+    recorded: true,
     text: status === 'none' ? '根拠なし' : 'K-12（2026-11-20、関連度 0.72） t12: b',
     belowFloor: 0,
     droppedByLimit: 0,
@@ -203,5 +207,71 @@ describe('answerQuestionWithEvidence', () => {
       now: NOW,
     });
     expect(none.reason).toBe('no_options_block');
+  });
+});
+
+describe('取得失敗と回答欄の除去（task 1606 C2/C4）', () => {
+  test('根拠を読めなかったら（unavailable）モデルを呼ばずに人に回し、根拠なしとは書かない', async () => {
+    mockGather.mockImplementation(async () => bundle('unavailable'));
+    let calls = 0;
+    const r = await answerQuestionWithEvidence({
+      questionMarkdown: QUESTION,
+      useKnowledge: true,
+      chooser: async () => {
+        calls += 1;
+        return answerJson;
+      },
+      now: NOW,
+    });
+    expect(calls).toBe(0);
+    expect(r.outcome).toBe('escalate');
+    expect(r.reason).toBe('evidence_unavailable');
+    expect(r.decisionText).toContain('根拠なしではない');
+  });
+
+  test('知識の出どころ（食い違いの照会を含む）だけ失敗しても人に回す（CX8）', async () => {
+    mockGather.mockImplementation(async () => ({ ...bundle('ok'), failedSources: ['knowledge'] }));
+    let calls = 0;
+    const r = await answerQuestionWithEvidence({
+      questionMarkdown: QUESTION,
+      useKnowledge: true,
+      chooser: async () => {
+        calls += 1;
+        return answerJson;
+      },
+      now: NOW,
+    });
+    expect(calls).toBe(0);
+    expect(r.reason).toBe('evidence_unavailable');
+  });
+
+  test('エピソードなど知識以外の失敗だけなら回答を続ける', async () => {
+    mockGather.mockImplementation(async () => ({ ...bundle('ok'), failedSources: ['episode'] }));
+    const r = await answerQuestionWithEvidence({
+      questionMarkdown: QUESTION,
+      useKnowledge: true,
+      chooser: async () => answerJson,
+      now: NOW,
+    });
+    expect(r.outcome).toBe('answered');
+  });
+
+  test('回答欄と使用知識欄は検索にも chooser にも渡さない（T1）', async () => {
+    const prompts: string[] = [];
+    const md = `${QUESTION}\n\n## 使用知識\n- K-999 LEAK_USAGE\n\n## 回答\nLEAK_ANSWER_BODY`;
+    expect(questionSearchText(md)).not.toContain('LEAK');
+    await answerQuestionWithEvidence({
+      questionMarkdown: md,
+      useKnowledge: true,
+      chooser: async ({ prompt }) => {
+        prompts.push(prompt);
+        return answerJson;
+      },
+      now: NOW,
+    });
+    const target = mockGather.mock.calls[0][0] as { text: string };
+    expect(target.text).not.toContain('LEAK_ANSWER_BODY');
+    expect(target.text).not.toContain('LEAK_USAGE');
+    expect(prompts[0]).not.toContain('LEAK');
   });
 });

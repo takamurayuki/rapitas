@@ -90,7 +90,11 @@ describe('食い違いの相手を読めない知識', () => {
     expect(b.status).toBe('none');
     expect(b.withheld).toEqual(['K-1']);
     expect(b.text).toContain(`${WITHHELD_PREFIX}K-1`);
-    expect(b.text).not.toContain('K-1（');
+    expect(b.text).not.toContain('K-1（2026');
+    // F1: a withheld group is not just left out, it goes to a person.
+    expect(b.needsHuman).toBe(true);
+    expect(b.missing).toEqual(['K-2']);
+    expect(b.text).toContain('読めない相手: K-2');
   });
 
   test('相手が存在しないとき（削除済み）も同じく保留', async () => {
@@ -101,6 +105,7 @@ describe('食い違いの相手を読めない知識', () => {
     mockHybrid.mockImplementation(async () => [hit(1)]);
     const b = await gatherDecisionEvidence({ kind: 'question', text: Q }, { now: NOW });
     expect(b.withheld).toEqual(['K-1']);
+    expect(b.needsHuman).toBe(true);
   });
 });
 
@@ -131,7 +136,7 @@ describe('教訓の日付と比較の時刻', () => {
           sourceRef: '監督の教訓 2026-11-28',
           updatedAt: at('2026-10-01'),
         }),
-        kbRow(2, { updatedAt: at('2026-11-10') }),
+        kbRow(2, { updatedAt: at('2026-11-10'), content: `${Q} 新しい手順` }),
       ]),
       knowledgeContradiction: fakeModel([contradiction(5, 1, 2)]),
     });
@@ -172,7 +177,9 @@ describe('食い違いの連鎖の上限', () => {
   test('上限の内側で閉じる連鎖は1つのまとまりとして判定する', async () => {
     setDb({
       knowledgeEntry: fakeModel(
-        [1, 2, 3].map((id) => kbRow(id, { updatedAt: at(`2026-11-0${id}`) })),
+        [1, 2, 3].map((id) =>
+          kbRow(id, { updatedAt: at(`2026-11-0${id}`), content: `${Q} ${id}` }),
+        ),
       ),
       knowledgeContradiction: fakeModel([contradiction(5, 1, 2), contradiction(6, 2, 3)]),
     });

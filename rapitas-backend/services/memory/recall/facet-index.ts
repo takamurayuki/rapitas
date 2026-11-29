@@ -201,12 +201,16 @@ export function resolveCandidates(
   query: Facet[],
   allIds: number[],
 ): CandidateResolution {
+  // NOTE: the facet DB can hold ids that have since been rejected or cut by
+  // asOf; only currently eligible ids may become candidates (R3).
+  const eligible = new Set(allIds);
   const types = new Map<number, Set<string>>();
   const stmt = store.query(
     'SELECT knowledge_entry_id AS id FROM knowledge_facets WHERE facet_type = ? AND facet_value = ?',
   );
   for (const f of query) {
     for (const r of stmt.all(f.type, f.value) as { id: number }[]) {
+      if (!eligible.has(r.id)) continue;
       const s = types.get(r.id) ?? new Set<string>();
       s.add(f.type);
       types.set(r.id, s);

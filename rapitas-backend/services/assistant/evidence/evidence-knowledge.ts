@@ -16,23 +16,28 @@ import {
   type FacetReadDb,
 } from '../../memory/recall/facet-index';
 import { dedupeFacets, pathFacets, type Facet } from '../../memory/recall/facet-derive';
+import { buildKnowledgeUnits, knowledgeDate } from './evidence-conflicts';
 import {
-  buildKnowledgeUnits,
-  isUnresolvedAt,
-  knowledgeDate,
-  type ContradictionRow,
-} from './evidence-conflicts';
+  loadConflictGraph,
+  MAX_CONFLICT_HOPS,
+  MAX_CONFLICT_PARTNERS,
+  MAX_CONFLICT_ROWS,
+} from './evidence-conflict-fetch';
+import { scoreTexts } from './evidence-scoring';
 import { RELEVANCE_FLOOR, knowledgeRelevance } from './evidence-relevance';
 import type { DecisionTarget, EvidenceItem, EvidenceUnit } from './evidence-types';
 
 const log = createLogger('assistant:evidence');
 
-/** Knowledge hits requested from hybrid recall before the floor / cap. */
-export const KNOWLEDGE_RECALL_LIMIT = 15;
+/**
+ * Knowledge hits requested from hybrid recall before the weighted relevance,
+ * floor and cap are applied. Deliberately wider than the 5 that are kept: an
+ * RRF rank of 16 can still be the best weighted relevance (R2).
+ */
+export const KNOWLEDGE_RECALL_LIMIT = 60;
 /** Facet rows indexed lazily per decision. */
 const FACET_INDEX_PER_CALL = 50;
-/** Contradiction links followed from the candidates; further partners stay unread (withheld). */
-export const MAX_CONFLICT_HOPS = 3;
+export { MAX_CONFLICT_HOPS, MAX_CONFLICT_PARTNERS, MAX_CONFLICT_ROWS };
 
 const LESSON_DATE_RE = /(\d{4}-\d{2}-\d{2})/;
 
@@ -50,21 +55,60 @@ function targetFacets(t: DecisionTarget): Facet[] {
 export interface KnowledgeResult {
   units: EvidenceUnit[];
   hits: HybridHit[];
-  /** Refs (clearing the floor) withheld because a contradiction partner could not be read. */
+  /** Candidate refs (clearing the floor) withheld because a contradiction could not be read. */
   withheld: string[];
+  /** Refs of contradiction partners that could not be read. */
+  missing: string[];
+}
+
+type MetaRow = { createdAt: Date; updatedAt: Date; sourceType: string; sourceRef: string | null };
+
+/** Display date: a lesson shows its own date, other knowledge its updatedAt. */
+function dateOf(m: MetaRow, asOf?: Date): Date {
+  const lesson =
+    m.sourceType === 'supervisor_lesson' ? LESSON_DATE_RE.exec(m.sourceRef ?? '') : null;
+  return lesson
+    ? new Date(`${lesson[1]}T00:00:00Z`)
+    : knowledgeDate(m.createdAt, m.updatedAt, asOf);
+}
+
+/**
+ * Structural candidates. With `asOf` the facet index is NOT used: it is
+ * derived from current plans and transitions, i.e. from the future (T3).
+ */
+async function structuralScope(
+  t: DecisionTarget,
+  allIds: number[],
+  rewritten: Set<number>,
+): Promise<{ scope: Set<number> | null; matchedTypes: Map<number, number> }> {
+  if (t.asOf) {
+    return { scope: new Set(allIds.filter((id) => !rewritten.has(id))), matchedTypes: new Map() };
+  }
+  const store = getFacetDb();
+  await indexPendingFacets({
+    db: prisma as unknown as FacetReadDb,
+    store,
+    allIds,
+    limit: FACET_INDEX_PER_CALL,
+  }).catch((err: unknown) => log.warn({ err }, '[evidence] facet indexing failed — continuing'));
+  const { candidateIds, matchedTypes } = resolveCandidates(store, targetFacets(t), allIds);
+  return { scope: candidateIds, matchedTypes };
 }
 
 /**
  * Knowledge (incl. supervisor lessons and concerns) as units for one decision.
  *
  * @param t - Decision target. / 判断の対象
- * @returns Units, raw hits and withheld refs. / 単位・検索結果・保留
+ * @returns Units, raw hits, withheld and unreadable refs. / 単位・検索結果・保留・読めない相手
+ * @throws When a query fails (incl. the contradiction lookup); the caller marks the source failed. / 照会失敗時
  */
 export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResult> {
   const asOf = t.asOf;
-  const createdBefore = asOf ? { createdAt: { lt: asOf } } : {};
+  // NOTE: with asOf, rows updated at/after it carry content that did not exist
+  // then; they are excluded rather than shown with their creation date (T2).
+  const timeFilter = asOf ? { createdAt: { lt: asOf }, updatedAt: { lt: asOf } } : {};
   const all = await prisma.knowledgeEntry.findMany({
-    where: { validationStatus: { not: 'rejected' }, ...createdBefore },
+    where: { validationStatus: { not: 'rejected' }, ...timeFilter },
     select: { id: true },
   });
   const allIds = all.map((r) => r.id);
@@ -79,57 +123,33 @@ export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResul
         ).map((r) => r.entryId),
       )
     : new Set<number>();
-  const store = getFacetDb();
-  await indexPendingFacets({
-    db: prisma as unknown as FacetReadDb,
-    store,
-    allIds,
-    limit: FACET_INDEX_PER_CALL,
-  }).catch((err: unknown) => log.warn({ err }, '[evidence] facet indexing failed — continuing'));
-  const { candidateIds, matchedTypes } = resolveCandidates(store, targetFacets(t), allIds);
-  let scope: Set<number> | null = candidateIds;
-  if (asOf || rewritten.size > 0)
-    scope = new Set([...(scope ?? allIds)].filter((id) => !rewritten.has(id)));
+  const { scope, matchedTypes } = await structuralScope(t, allIds, rewritten);
 
   const hits = await searchKnowledgeHybrid({
     query: t.text,
     limit: KNOWLEDGE_RECALL_LIMIT,
     ...(scope ? { candidateIds: scope } : {}),
   });
-  if (hits.length === 0) return { units: [], hits, withheld: [] };
+  if (hits.length === 0) return { units: [], hits, withheld: [], missing: [] };
   const meta = await prisma.knowledgeEntry.findMany({
     where: { id: { in: hits.map((h) => h.id) } },
     select: { id: true, createdAt: true, updatedAt: true, sourceType: true, sourceRef: true },
   });
   const metaById = new Map(meta.map((m) => [m.id, m]));
-  const dateOf = (m: {
-    createdAt: Date;
-    updatedAt: Date;
-    sourceType: string;
-    sourceRef: string | null;
-  }) => {
-    const lesson =
-      m.sourceType === 'supervisor_lesson' ? LESSON_DATE_RE.exec(m.sourceRef ?? '') : null;
-    return lesson
-      ? new Date(`${lesson[1]}T00:00:00Z`)
-      : knowledgeDate(m.createdAt, m.updatedAt, asOf);
-  };
-  // NOTE: a lesson SHOWS its own date but is compared by updatedAt like any
-  // other knowledge (D1-5), so display and comparison times are kept apart.
-  const comparedOf = (m: { createdAt: Date; updatedAt: Date }) =>
-    knowledgeDate(m.createdAt, m.updatedAt, asOf);
   const items: EvidenceItem[] = [];
   for (const h of hits) {
     const m = metaById.get(h.id);
-    if (!m || (asOf && m.createdAt >= asOf)) continue;
+    if (!m || rewritten.has(h.id)) continue;
+    if (asOf && (m.createdAt >= asOf || m.updatedAt >= asOf)) continue;
     items.push({
       ref: `K-${h.id}`,
       source: 'knowledge',
       id: h.id,
       title: h.title,
       body: h.content,
-      at: dateOf(m),
-      comparedAt: comparedOf(m),
+      at: dateOf(m, asOf),
+      // NOTE: display and comparison times are kept apart (a lesson shows its own date, D1-5).
+      comparedAt: knowledgeDate(m.createdAt, m.updatedAt, asOf),
       channel: h.channel,
       validationStatus: h.validationStatus,
       supervisorLesson: m.sourceType === 'supervisor_lesson',
@@ -140,84 +160,43 @@ export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResul
       }),
     });
   }
-  const ids = items.map((i) => i.id);
-  const select = {
-    id: true,
-    title: true,
-    content: true,
-    createdAt: true,
-    updatedAt: true,
-    validationStatus: true,
-    sourceType: true,
-    sourceRef: true,
-  } as const;
-  const toPartner = (r: {
-    id: number;
-    title: string;
-    content: string;
-    createdAt: Date;
-    updatedAt: Date;
-    validationStatus: string;
-    sourceType: string;
-    sourceRef: string | null;
-  }): EvidenceItem => ({
-    ref: `K-${r.id}`,
-    source: 'knowledge',
-    id: r.id,
-    title: r.title,
-    body: r.content,
-    at: dateOf(r),
-    comparedAt: comparedOf(r),
-    channel: 'none',
-    validationStatus: r.validationStatus,
-    supervisorLesson: r.sourceType === 'supervisor_lesson',
-    relevance: 0,
-    vecRel: 0,
-    lexRel: 0,
-    facetRel: 0,
-  });
-  // Follow unresolved contradictions hop by hop so a group is judged on ALL
-  // of its links. Beyond the hop cap the next partners stay unread, which
-  // makes buildKnowledgeUnits withhold the group instead of deciding blind.
-  const contradictions = new Map<number, ContradictionRow>();
+  const graph = await loadConflictGraph(
+    items.map((i) => i.id),
+    { asOf, excluded: rewritten },
+  );
+  // Partners are comparison material: their relevance is actually computed
+  // (lexical + structure, no vector) and recorded, never assumed (CX5).
+  const scores = scoreTexts(
+    t.text,
+    graph.partners.map((p) => ({ id: p.id, text: `${p.title}\n${p.content}` })),
+  );
   const partners = new Map<number, EvidenceItem>();
-  const seen = new Set<number>(ids);
-  let frontier = ids;
-  for (let hop = 0; hop < MAX_CONFLICT_HOPS && frontier.length > 0; hop++) {
-    const found = (await prisma.knowledgeContradiction.findMany({
-      where: { OR: [{ entryAId: { in: frontier } }, { entryBId: { in: frontier } }] },
-      select: {
-        id: true,
-        entryAId: true,
-        entryBId: true,
-        resolution: true,
-        resolvedAt: true,
-        needsReview: true,
-        createdAt: true,
-      },
-    })) as ContradictionRow[];
-    const next: number[] = [];
-    for (const c of found) {
-      contradictions.set(c.id, c);
-      const linked = isUnresolvedAt(c, asOf) && (!asOf || c.createdAt < asOf);
-      for (const id of [c.entryAId, c.entryBId]) {
-        if (linked && !seen.has(id)) {
-          seen.add(id);
-          next.push(id);
-        }
-      }
-    }
-    if (next.length === 0 || hop === MAX_CONFLICT_HOPS - 1) break;
-    const rows = await prisma.knowledgeEntry.findMany({
-      where: { id: { in: next }, validationStatus: { not: 'rejected' }, ...createdBefore },
-      select,
+  for (const r of graph.partners) {
+    const lexicalScore = scores.get(r.id) ?? 0;
+    partners.set(r.id, {
+      ref: `K-${r.id}`,
+      source: 'knowledge',
+      id: r.id,
+      title: r.title,
+      body: r.content,
+      at: dateOf(r, asOf),
+      comparedAt: knowledgeDate(r.createdAt, r.updatedAt, asOf),
+      channel: lexicalScore > 0 ? 'lexical' : 'none',
+      validationStatus: r.validationStatus,
+      supervisorLesson: r.sourceType === 'supervisor_lesson',
+      ...knowledgeRelevance({
+        similarity: 0,
+        lexicalScore,
+        matchedFacetTypes: matchedTypes.get(r.id) ?? 0,
+      }),
     });
-    for (const r of rows) if (!rewritten.has(r.id)) partners.set(r.id, toPartner(r));
-    frontier = next.filter((id) => partners.has(id));
   }
-  const built = buildKnowledgeUnits(items, [...contradictions.values()], partners, asOf);
+  const built = buildKnowledgeUnits(items, graph.contradictions, partners, asOf, {
+    incompleteIds: graph.incompleteIds,
+  });
   const relevant = new Set(
     items.filter((i) => i.relevance + 1e-9 >= RELEVANCE_FLOOR).map((i) => i.ref),
   );
-  return { units: built.units, hits, withheld: built.withheld.filter((r) => relevant.has(r)) };
+  const withheld = built.withheld.filter((r) => relevant.has(r));
+  return { units: built.units, hits, withheld, missing: withheld.length > 0 ? built.missing : [] };
 }

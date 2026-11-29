@@ -82,7 +82,13 @@ export interface ConflictGroup {
   /** Ref of the adopted (newest) member; null when a human must decide. */
   adoptedRef: string | null;
   needsHuman: boolean;
-  reason: 'newer' | 'both_validated' | 'same_time';
+  /**
+   * newer = adopted by updatedAt. The rest send the group to a person:
+   * both_validated, same_time, adopted_below_floor (the newest side is not
+   * relevant enough to adopt), discarded_link (a side discarded by keep_a /
+   * keep_b is still linked by an unresolved contradiction).
+   */
+  reason: 'newer' | 'both_validated' | 'same_time' | 'adopted_below_floor' | 'discarded_link';
 }
 
 /** A selection unit: one item, or a conflict group that counts as one slot. */
@@ -101,6 +107,12 @@ export interface EvidenceBundle {
   needsHuman: boolean;
   /** Knowledge left out because a contradiction partner could not be read (never used alone). */
   withheld: string[];
+  /** Refs of the contradiction partners that could not be read (missing, rejected, cut off). */
+  missing: string[];
+  /** Sources whose read failed; a failed `knowledge` read must not be taken as 根拠なし. */
+  failedSources: Array<'knowledge' | 'decision' | 'answer' | 'task' | 'episode'>;
+  /** Whether the `memory_recall_attempt` row was written (awaited, not assumed). */
+  recorded: boolean;
   /** Rendered evidence (never empty: `根拠なし` / failure sentence). */
   text: string;
   belowFloor: number;

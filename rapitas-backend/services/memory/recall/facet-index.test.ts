@@ -181,3 +181,30 @@ describe('indexPendingFacets / resolveCandidates', () => {
     expect(resolveCandidates(store, [], [1]).candidateIds).toBeNull();
   });
 });
+
+describe('resolveCandidates — 有効な ID との交差（task 1606 R3）', () => {
+  test('索引に残った取り消し済み・古い ID は候補に戻さない', async () => {
+    const store = tempDb();
+    await indexPendingFacets({
+      db: fakeDb([row({ id: 1, themeId: 4 }), row({ id: 2, themeId: 4 })]),
+      store,
+      allIds: [1, 2],
+      limit: 50,
+    });
+    // id 2 has since been rejected, so it is no longer in the eligible ids
+    const r = resolveCandidates(store, [{ type: 'theme', value: '4' }], [1]);
+    expect([...(r.candidateIds ?? [])]).toEqual([1]);
+    expect(r.matchedTypes.has(2)).toBe(false);
+  });
+
+  test('一致した ID が全て無効なら絞り込まない（null）', async () => {
+    const store = tempDb();
+    await indexPendingFacets({
+      db: fakeDb([row({ id: 2, themeId: 4 })]),
+      store,
+      allIds: [2],
+      limit: 5,
+    });
+    expect(resolveCandidates(store, [{ type: 'theme', value: '4' }], [1]).candidateIds).toBeNull();
+  });
+});

@@ -90,6 +90,7 @@ function fullDb() {
         actualOutcome: null,
         calibration: 'pending',
         status: 'open',
+        updatedAt: at('2026-11-15'),
         themeId: null,
         taskId: null,
         createdAt: at('2026-11-15'),
@@ -186,7 +187,8 @@ describe('受入条件5: 関連度の上限・下限と記録', () => {
     const refs = b.units.map((u) => (u.kind === 'single' ? u.item.ref : ''));
     expect(refs).toEqual(['K-1', 'K-2', 'K-3', 'K-4', 'K-5']);
     expect(b.droppedByLimit).toBe(15);
-    expect(mockHybrid.mock.calls[0][0].limit).toBe(15);
+    // NOTE: the pool is wider than the 5 kept so an RRF rank 16 can still win (R2).
+    expect(mockHybrid.mock.calls[0][0].limit).toBe(60);
     expect('telemetry' in mockHybrid.mock.calls[0][0]).toBe(false);
     expect(mockAppend).toHaveBeenCalledTimes(1);
     const payload = mockAppend.mock.calls[0][0].payload as Row;
@@ -232,7 +234,7 @@ describe('受入条件3: 食い違いの相手も読む', () => {
     setDb({
       knowledgeEntry: fakeModel([
         kbRow(1, { updatedAt: at('2026-10-01') }),
-        kbRow(2, { updatedAt: at('2026-11-25'), title: '新しい知識' }),
+        kbRow(2, { updatedAt: at('2026-11-25'), title: '新しい知識', content: `${Q} 新しい本文` }),
       ]),
       knowledgeContradiction: fakeModel([
         {
@@ -271,14 +273,15 @@ describe('時点の打ち切り', () => {
       { now: NOW },
     );
     const scope = mockHybrid.mock.calls[0][0].candidateIds as Set<number>;
-    expect([...scope].sort()).toEqual([12]);
+    // K-12 was updated after asOf (its body is newer), K-13 created after it, K-14 rewritten (T2).
+    expect([...scope].sort()).toEqual([]);
     expect(b.text).not.toContain('A-90');
     expect(b.text).not.toContain('T-60'); // bounce on 11-19 is after asOf
     expect(b.text).toContain('D-3（2026-11-15'); // decided before asOf
     expect(b.text).not.toContain('K-13');
   });
 
-  test('asOf より前の判断は残り、知識の日付は asOf 時点の値（updatedAt ≥ asOf なら createdAt）', async () => {
+  test('asOf より前の判断は残り、asOf 以後に更新された知識（本文が新しい）は使わない', async () => {
     fullDb();
     mockHybrid.mockImplementation(async () => [hit(12, 0.9)]);
     const b = await gatherDecisionEvidence(
@@ -286,7 +289,7 @@ describe('時点の打ち切り', () => {
       { now: NOW },
     );
     expect(b.text).toContain('D-3（2026-11-15');
-    expect(b.text).toContain('K-12（2026-11-01');
+    expect(b.text).not.toContain('K-12');
     expect(b.text).not.toContain('T-60'); // bounce on 11-19 is after asOf
     expect(b.text).not.toContain('A-90');
   });

@@ -13,7 +13,7 @@
  */
 import { createLogger } from '../../../config/logger';
 import { gatherKnowledge, KNOWLEDGE_RECALL_LIMIT } from './evidence-knowledge';
-import { EVIDENCE_LIMITS, selectUnits } from './evidence-relevance';
+import { EVIDENCE_LIMITS, RELEVANCE_FLOOR, selectUnits, unitRelevance } from './evidence-relevance';
 import { renderEvidence } from './evidence-render';
 import { recordEvidenceAttempt } from './evidence-telemetry';
 import {
@@ -75,14 +75,21 @@ export async function gatherDecisionEvidence(
     fetchEpisodeItems(sq),
   ]);
   const settled = [k, d, a, t, e];
-  const failures = settled.filter((s) => s.status === 'rejected').length;
+  const names = ['knowledge', 'decision', 'answer', 'task', 'episode'] as const;
+  const failedSources = names.filter((_, i) => settled[i].status === 'rejected');
+  const failures = failedSources.length;
   for (const s of settled) {
     if (s.status === 'rejected')
       log.warn({ err: s.reason }, '[evidence] a source failed — continuing');
   }
   const val = <T>(s: PromiseSettledResult<T>, empty: T): T =>
     s.status === 'fulfilled' ? s.value : empty;
-  const knowledge = val(k, { units: [], hits: [], withheld: [] as string[] });
+  const knowledge = val(k, {
+    units: [],
+    hits: [],
+    withheld: [] as string[],
+    missing: [] as string[],
+  });
   const picks = [
     selectUnits(knowledge.units, EVIDENCE_LIMITS.knowledge),
     selectUnits(singles([...val(d, []), ...val(a, [])]), EVIDENCE_LIMITS.decision),
@@ -92,28 +99,47 @@ export async function gatherDecisionEvidence(
   const selected = picks.flatMap((p) => p.kept);
   const status =
     failures === settled.length ? 'unavailable' : selected.length === 0 ? 'none' : 'ok';
+  const withheld = knowledge.withheld;
+  const missing = knowledge.missing;
+  const footer =
+    withheld.length > 0
+      ? `${WITHHELD_PREFIX}${withheld.join('・')}（読めない相手: ${missing.join('・') || '不明'}）`
+      : undefined;
   const rendered = renderEvidence(selected, status, {
     maxChars: EVIDENCE_MAX_CHARS[target.kind],
     now: opts.now ?? new Date(),
+    footer,
   });
   const units = rendered.kept;
-  // NOTE: needsHuman is taken from the SELECTED units, before the character
-  // cap, so a contradiction that must go to a person is never lost to trimming.
-  const needsHuman = selected.some((u) => u.kind === 'group' && u.group.needsHuman);
-  const withheld = knowledge.withheld;
+  // NOTE: needsHuman is decided from every knowledge unit that clears the
+  // floor, BEFORE the count and character caps, so a contradiction that must
+  // go to a person is never lost to trimming (CX3). A withheld group (partner
+  // unreadable) also goes to a person (F1).
+  const needsHuman =
+    withheld.length > 0 ||
+    knowledge.units.some(
+      (u) => u.kind === 'group' && u.group.needsHuman && unitRelevance(u) + 1e-9 >= RELEVANCE_FLOOR,
+    );
   const bundle: EvidenceBundle = {
     status,
     units,
     needsHuman,
     withheld,
-    text:
-      withheld.length > 0
-        ? `${rendered.text}\n\n${WITHHELD_PREFIX}${withheld.join('・')}`
-        : rendered.text,
+    missing,
+    failedSources: [...failedSources],
+    recorded: false,
+    text: rendered.text,
     belowFloor: picks.reduce((n, p) => n + p.belowFloor, 0),
     droppedByLimit: picks.reduce((n, p) => n + p.droppedByLimit, 0),
     droppedByChars: rendered.droppedByChars,
   };
-  recordEvidenceAttempt(target, bundle, knowledge.hits, failures, Date.now() - started);
+  // Awaited: a failed write is reported on the bundle, never assumed recorded.
+  bundle.recorded = await recordEvidenceAttempt(
+    target,
+    bundle,
+    knowledge.hits,
+    failures,
+    Date.now() - started,
+  );
   return bundle;
 }

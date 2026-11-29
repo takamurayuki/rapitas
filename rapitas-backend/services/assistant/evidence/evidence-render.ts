@@ -104,20 +104,24 @@ function renderUnits(units: EvidenceUnit[], now: Date, truncate: boolean): strin
 export function renderEvidence(
   units: EvidenceUnit[],
   status: EvidenceStatus,
-  opts: { maxChars: number; now: Date },
+  opts: { maxChars: number; now: Date; footer?: string },
 ): { text: string; kept: EvidenceUnit[]; droppedByChars: number } {
-  if (status === 'unavailable')
-    return { text: EVIDENCE_UNAVAILABLE_TEXT, kept: [], droppedByChars: 0 };
-  if (status === 'none' || units.length === 0) {
-    return { text: EVIDENCE_NONE_TEXT, kept: [], droppedByChars: 0 };
+  const tail = opts.footer ? `\n\n${opts.footer}` : '';
+  if (status === 'unavailable') {
+    return { text: `${EVIDENCE_UNAVAILABLE_TEXT}${tail}`, kept: [], droppedByChars: 0 };
   }
+  if (status === 'none' || units.length === 0) {
+    return { text: `${EVIDENCE_NONE_TEXT}${tail}`, kept: [], droppedByChars: 0 };
+  }
+  // NOTE: the footer (withheld refs) counts toward the cap, so the cap holds (CX4).
+  const maxChars = Math.max(0, opts.maxChars - tail.length);
   const full = renderUnits(units, opts.now, false);
-  if (full.length <= opts.maxChars) return { text: full, kept: units, droppedByChars: 0 };
+  if (full.length <= maxChars) return { text: `${full}${tail}`, kept: units, droppedByChars: 0 };
   let kept = [...units];
   let text = renderUnits(kept, opts.now, true);
   let dropped = 0;
   const suffix = () => `\n\nほか ${dropped} 件は字数上限で省略`;
-  while (kept.length > 0 && text.length + (dropped > 0 ? suffix().length : 0) > opts.maxChars) {
+  while (kept.length > 0 && text.length + (dropped > 0 ? suffix().length : 0) > maxChars) {
     // Drop the least relevant WHOLE unit (a conflict group goes as one), latest first on ties.
     let worst = kept.length - 1;
     for (let i = kept.length - 1; i >= 0; i--) {
@@ -127,7 +131,8 @@ export function renderEvidence(
     dropped += 1;
     text = renderUnits(kept, opts.now, true);
   }
-  return { text: `${text}${dropped > 0 ? suffix() : ''}`.trim(), kept, droppedByChars: dropped };
+  const body = `${text}${dropped > 0 ? suffix() : ''}`.trim();
+  return { text: `${body}${tail}`.trim(), kept, droppedByChars: dropped };
 }
 
 /**
