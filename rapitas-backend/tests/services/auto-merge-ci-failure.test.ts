@@ -79,6 +79,8 @@ const candidate = {
   threshold: 0,
   completedAt: new Date(),
   mode: 'merge' as const,
+  integrationId: 1,
+  repository: 'owner/repo1' as never,
 };
 
 const tryHandleConflictFalse = mock(() => Promise.resolve(false));

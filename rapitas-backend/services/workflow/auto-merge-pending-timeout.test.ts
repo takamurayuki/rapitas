@@ -23,6 +23,8 @@ function candidate(waitedMs: number): Candidate {
     threshold: 0,
     completedAt: new Date(NOW - waitedMs),
     mode: 'merge',
+    integrationId: 1,
+    repository: 'owner/repo1' as Candidate['repository'],
   };
 }
 

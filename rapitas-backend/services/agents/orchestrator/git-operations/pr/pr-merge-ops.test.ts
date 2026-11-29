@@ -162,3 +162,66 @@ describe('readAuthoritativeMergeState', () => {
     expect(await readAuthoritativeMergeState('C:\\repo', 621)).toBeNull();
   });
 });
+
+// Task 1537: the decision is confirmed at the send boundary and the merge is pinned to that head.
+describe('mergePullRequest — selected repository and pre-merge decision', () => {
+  const merged = JSON.stringify({
+    number: 9,
+    state: 'MERGED',
+    mergedAt: '2026-11-29T00:00:00Z',
+    baseRefName: 'develop',
+  });
+  const script = (mergeResult: { stdout: string } | Error) => (file: string, args: string[]) => {
+    if (file === 'gh' && args[1] === 'merge') return mergeResult;
+    if (file === 'gh' && args[1] === 'view' && args.includes('commits')) return { stdout: '1' };
+    if (file === 'gh' && args[1] === 'view') return { stdout: merged };
+    return { stdout: '' };
+  };
+
+  test('a refused confirmation sends no merge and reports held', async () => {
+    execScript = script({ stdout: '' });
+    const confirm = mock(async () => ({ ok: false as const, reason: 'awaiting_human_approval' }));
+    const result = await mergePullRequest('C:\wt', 9, 5, 'develop', undefined, {
+      repository: 'owner/repo2',
+      confirm,
+    });
+    expect(result).toMatchObject({ success: false, held: true });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(execCalls.filter((c) => c.args[1] === 'merge')).toHaveLength(0);
+  });
+
+  test('an allowed merge names the repository and the judged head', async () => {
+    execScript = script({ stdout: '' });
+    const result = await mergePullRequest('C:\wt', 9, 5, 'develop', undefined, {
+      repository: 'owner/repo2',
+      confirm: async () => ({ ok: true as const, headSha: 'abc123' }),
+    });
+    expect(result.success).toBe(true);
+    const merge = execCalls.find((c) => c.args[1] === 'merge')!;
+    expect(merge.args).toEqual(expect.arrayContaining(['--repo', 'owner/repo2']));
+    expect(merge.args).toEqual(expect.arrayContaining(['--match-head-commit', 'abc123']));
+    for (const c of execCalls.filter((x) => x.file === 'gh'))
+      expect(c.args).toEqual(expect.arrayContaining(['--repo', 'owner/repo2']));
+  });
+
+  test('a head pushed after the check: GitHub refuses, nothing is completed, held for the next tick', async () => {
+    const open = JSON.stringify({
+      number: 9,
+      state: 'OPEN',
+      mergedAt: null,
+      baseRefName: 'develop',
+    });
+    execScript = (file, args) => {
+      if (file === 'gh' && args[1] === 'merge')
+        return new Error('GraphQL: Head branch was modified. Review and try the merge again.');
+      if (file === 'gh' && args[1] === 'view' && args.includes('commits')) return { stdout: '1' };
+      if (file === 'gh' && args[1] === 'view') return { stdout: open };
+      return { stdout: '' };
+    };
+    const result = await mergePullRequest('C:\wt', 9, 5, 'develop', undefined, {
+      repository: 'owner/repo2',
+      confirm: async () => ({ ok: true as const, headSha: 'old' }),
+    });
+    expect(result).toMatchObject({ success: false, held: true });
+  });
+});
