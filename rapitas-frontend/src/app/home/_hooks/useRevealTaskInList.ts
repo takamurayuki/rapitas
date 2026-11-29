@@ -2,13 +2,11 @@
  * useRevealTaskInList
  *
  * Shows a task in the paginated home list: switches to the page that holds it,
- * scrolls its card into view and outlines it briefly. Used when a task is picked
- * in the auto-run strip. Not responsible for filtering or sorting the list.
+ * and scrolls its card into view. No outline (asked 2026-11-29). Used when a task
+ * is picked in the auto-run strip. Not responsible for filtering or sorting the list.
  */
 import { useCallback, useEffect, useRef } from 'react';
 
-const HIGHLIGHT_CLASSES = ['ring-2', 'ring-indigo-400', 'ring-offset-2', 'rounded-xl'];
-const HIGHLIGHT_MS = 1600;
 // The new page renders a frame or two after setCurrentPage; give up after ~0.5s.
 const MAX_FRAMES = 30;
 
@@ -46,11 +44,9 @@ export function useRevealTaskInList({
   setCurrentPage: (page: number) => void;
 }) {
   const frameRef = useRef<number | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
     },
     [],
   );
@@ -70,12 +66,6 @@ export function useRevealTaskInList({
         }
         frameRef.current = null;
         card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        card.classList.add(...HIGHLIGHT_CLASSES);
-        if (timerRef.current !== null) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(
-          () => card.classList.remove(...HIGHLIGHT_CLASSES),
-          HIGHLIGHT_MS,
-        );
       };
       frameRef.current = requestAnimationFrame(find);
       return true;

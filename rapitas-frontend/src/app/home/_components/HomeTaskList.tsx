@@ -124,7 +124,7 @@ export function HomeTaskList({
         {/* data-task-id: scroll target when a task is picked in the auto-run strip
             (useRevealTaskInList). min-w-0 keeps the grid's truncation working. */}
         {paginatedTasks.map((task) => (
-          <div key={task.id} data-task-id={task.id} className="min-w-0 transition-shadow">
+          <div key={task.id} data-task-id={task.id} className="min-w-0">
             <TaskCard
               task={task}
               isSelected={selectedTasks.has(task.id)}

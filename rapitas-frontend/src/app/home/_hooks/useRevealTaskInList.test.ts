@@ -19,7 +19,6 @@ describe('pageOfTask', () => {
 
 describe('useRevealTaskInList', () => {
   it('moves the list to the task page and scrolls to its card', () => {
-    vi.useFakeTimers();
     const raf = vi
       .spyOn(window, 'requestAnimationFrame')
       .mockImplementation((cb: FrameRequestCallback) => {
@@ -43,15 +42,11 @@ describe('useRevealTaskInList', () => {
     expect(found).toBe(true);
     expect(setCurrentPage).toHaveBeenCalledWith(2);
     expect(card.scrollIntoView).toHaveBeenCalled();
-    expect(card.classList.contains('ring-2')).toBe(true);
-    act(() => {
-      vi.advanceTimersByTime(2000);
-    });
-    expect(card.classList.contains('ring-2')).toBe(false);
+    // No outline: only the page switch and the scroll (asked 2026-11-29).
+    expect(card.className).toBe('');
 
     card.remove();
     raf.mockRestore();
-    vi.useRealTimers();
   });
 
   it('leaves the page alone for a task the filters hide', () => {
