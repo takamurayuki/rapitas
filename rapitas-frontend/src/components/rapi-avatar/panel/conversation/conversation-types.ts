@@ -30,6 +30,11 @@ export interface RapiMessage {
   /** Why it was routed there, from the router. / 振り分けた理由 */
   reason?: string;
   /**
+   * The task last named in the thread before this sentence, for a reply card
+   * whose sentence names none ("推奨で答えて"). / 直前に出たタスク
+   */
+  recentTaskId?: number;
+  /**
    * Whether the line is part of the history sent to `/copilot/chat`.
    * The greeting and failure notes are not; neither are the routed
    * sentences' cards.

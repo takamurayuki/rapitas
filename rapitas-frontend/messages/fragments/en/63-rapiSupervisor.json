@@ -1,0 +1,95 @@
+{
+  "rapiSupervisor": {
+    "status": {
+      "title": "Current status",
+      "loading": "Reading the database and logs…",
+      "error": "Could not get the status",
+      "failed": "Could not be read",
+      "section": {
+        "slots": "Tasks in slots",
+        "awaitingCi": "Waiting for CI",
+        "task": "Task",
+        "hold": "Why it is stopped",
+        "questions": "Waiting questions",
+        "ci": "CI results",
+        "bounces": "Recent bounces",
+        "bounceRate": "Bounces per phase"
+      }
+    },
+    "reply": {
+      "title": "Reply to a question",
+      "loading": "Reading the question…",
+      "error": "Could not read the question",
+      "choose": "Which task's question do you want to answer?",
+      "none": "No question is waiting",
+      "notAwaiting": "#{id} is not waiting for an answer (stage: {stage})",
+      "notFound": "Task #{id} was not found",
+      "noBlock": "#{id} has no choices. Answer it on the task screen",
+      "inputHint": "If a running agent is waiting for input, answer it in the task screen's input box",
+      "recommended": "Recommended",
+      "noRecommendation": "No recommendation. Pick one",
+      "keyMissing": "That option does not exist. Pick one",
+      "freeText": "Free text",
+      "freeTextPlaceholder": "Type your answer",
+      "mutatesGate": "Changes a gate condition",
+      "requiresOperatorAction": "Needs a person's work",
+      "confirm": "Send this answer",
+      "sending": "Sending…",
+      "sent": "Answered",
+      "failed": "Could not answer (HTTP {status})",
+      "unselected": "Some questions have no answer yet"
+    },
+    "operate": {
+      "title": "Operate on a task",
+      "loading": "Reading the task…",
+      "error": "Could not read the task",
+      "needsTask": "Name the task by number (e.g. stop 1600)",
+      "notFound": "Task #{id} was not found",
+      "dependency": {
+        "title": "Add a dependency",
+        "current": "Current dependencies",
+        "adding": "Adding",
+        "missing": "Unknown ids",
+        "none": "None"
+      },
+      "freeSlot": {
+        "title": "Free the slot",
+        "holds": "Why it is held",
+        "queued": "It has a queue item",
+        "notQueued": "It has no queue item",
+        "notHeld": "No hold is recorded. Free it anyway?",
+        "caution": "The task status and working tree stay. If the hold is not resolved it may be picked again; registering a dependency is recommended",
+        "inFlight": "It is running and cannot be released"
+      },
+      "stop": {
+        "title": "Stop the task",
+        "losses": "Stopping loses the following",
+        "understood": "I understand what is lost",
+        "loss": {
+          "uncommittedChanges": "Uncommitted changes in the working directory (reverted)",
+          "worktree": "The task worktree (removed)",
+          "statusToTodo": "The task status (back to todo)",
+          "queueItems": "Queue items (cancelled)",
+          "themeAutoRun": "This theme's auto-run (stopped)"
+        }
+      },
+      "confirm": "Confirm and run",
+      "sending": "Running…",
+      "done": "Done",
+      "failed": "Could not run (HTTP {status})"
+    },
+    "draft": {
+      "purpose": "Purpose",
+      "background": "Background",
+      "doItems": "To do",
+      "outOfScope": "Out of scope",
+      "cautions": "Cautions",
+      "fixedCriteria": "Criteria always included",
+      "fixedHint": "These two cannot be removed",
+      "similar": "Similar tasks",
+      "dependsOn": "Dependencies (comma-separated ids)",
+      "priorityReason": "Suggested priority: {reason}",
+      "dependencyError": "Filed, but the dependencies could not be registered: {error}"
+    }
+  }
+}

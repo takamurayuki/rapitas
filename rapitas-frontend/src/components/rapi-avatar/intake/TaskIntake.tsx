@@ -30,6 +30,7 @@ export interface TaskIntakeProps {
 
 export function TaskIntake({ handedOver }: TaskIntakeProps = {}) {
   const t = useTranslations('rapiAvatar.intake');
+  const ts = useTranslations('rapiSupervisor.draft');
   const [text, setText] = useState(handedOver ?? '');
   const {
     draft,
@@ -39,6 +40,7 @@ export function TaskIntake({ handedOver }: TaskIntakeProps = {}) {
     filing,
     error,
     filedTaskId,
+    dependencyError,
     fileable,
     propose,
     edit,
@@ -124,6 +126,12 @@ export function TaskIntake({ handedOver }: TaskIntakeProps = {}) {
           <a href={filedTaskHref(filedTaskId)} className="underline">
             {t('openFiled')}
           </a>
+        </p>
+      )}
+
+      {dependencyError && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+          {ts('dependencyError', { error: dependencyError })}
         </p>
       )}
 

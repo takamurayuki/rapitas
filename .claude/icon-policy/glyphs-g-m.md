@@ -43,3 +43,6 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `Link` | ノートの装飾ツールバーの「リンク挿入」（`WysiwygToolbar`、#1551） |
 | `ListOrdered` | ノートの装飾ツールバーの「番号付きリスト」（`WysiwygToolbar`、#1551） |
 | `ListTree` | ノートの装飾ツールバーの「箇条書き」（`WysiwygToolbar`、#1551。`List` は目次表示で使われているため別グリフ） |
+| `Joystick` | ラピのチャットでの監督の操作（依存の追加・枠を空ける・タスクを止める確認カード `OperationConfirmCard` と、その行き先 `operate` のモードアイコン、#1604） |
+| `LockKeyhole` | 削除できない固定の完了条件（ラピの監督粒度の下書き `SupervisorDraftSections` のテスト範囲・300行分割の2件、#1604。`Lock` はタスクのロック表示などで使われているため別グリフ） |
+| `MessageSquareReply` | ラピのチャットからの質問への回答（確認カード `ReplyConfirmCard` と、その行き先 `reply` のモードアイコン、#1604。`MessageSquarePlus`＝エージェントへの追加指示とは別概念） |
