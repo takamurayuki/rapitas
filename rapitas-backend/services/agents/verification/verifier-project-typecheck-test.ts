@@ -7,7 +7,16 @@
  */
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'fs';
 import { extname, join, relative } from 'path';
-import { buildScopedTestCommands, findRelatedTestFiles, TEST_FILE_RE } from './related-tests';
+import { isNodeTestCommand, isNodeTestFile } from './node-test-runner';
+import {
+  buildScopedTestCommands,
+  findNotRunTests,
+  findRelatedTestFiles,
+  findUnsafeTestPaths,
+  TEST_FILE_RE,
+} from './related-tests';
+import { isShellSafePath } from './shell-safe-path';
+import { annotateTestCheck } from './test-check-notes';
 import { triageTestFailures } from './test-triage';
 import { buildTriagedTestCheck } from './test-triage-report';
 import { runCmd } from './verify-command-runner';
@@ -207,15 +216,18 @@ export async function typecheckProject(
  * tests related to its changed sources (see related-tests.ts) — so the gate
  * catches "changed foo.ts, broke foo.test.ts" without gating on pre-existing
  * red tests or live-env collisions. Returns null when tests are disabled
- * (RAPITAS_VERIFY_TESTS=0), there's no `test` script, or nothing is in scope.
+ * (RAPITAS_VERIFY_TESTS=0) or nothing is in scope. Without a `test` script only
+ * `node:test` files run; a node run whose count cannot be read never passes, and
+ * tests in scope that cannot run beside them are recorded in `notRunTests`.
  */
 export async function testProject(
   projectRoot: string,
   workdir: string,
   relFiles: string[],
 ): Promise<VerificationCheck | null> {
-  const commands = buildScopedTestCommands(projectRoot, workdir, relFiles);
-  if (!commands || commands.length === 0) return null;
+  const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
+  const unsafePaths = findUnsafeTestPaths(projectRoot, workdir, relFiles);
+  if (commands.length === 0 && unsafePaths.length === 0) return null;
   // One `--isolate` run per command gives every file its own module registry (no mock leaks).
   const failures: string[] = [];
   // NOTE: heavy: true (from develop) keeps the scoped test runs in the heavy-command lane.
@@ -234,6 +246,10 @@ export async function testProject(
     failures.push(`${command} failed:\n${detail}`);
   }
   const ok = failures.length === 0;
+  const notRunTests = findNotRunTests(projectRoot, workdir, relFiles);
+  const failed = new Set(measured.runs.filter((r) => r.res.code !== 0).map((r) => r.command));
+  const annotate = (check: VerificationCheck, isCounted = (c: string) => failed.has(c)) =>
+    annotateTestCheck(check, measured.runs, notRunTests, isCounted, unsafePaths);
   // When tests fail, triage pre-existing vs. new failures so the gate doesn't
   // block on tests that were already red before this change (RAPITAS_TEST_TRIAGE
   // defaults on; set to '0' or 'false' to disable).
@@ -244,7 +260,11 @@ export async function testProject(
     );
     const changedTests = projectRel.filter((f) => TEST_FILE_RE.test(f));
     const related = findRelatedTestFiles(projectRoot, projectRel);
-    const scopedFiles = [...new Set([...changedTests, ...related])];
+    const candidates = [...new Set([...changedTests, ...related])].filter(isShellSafePath);
+    // Triage only what ran: non-node files are not run when every command is node.
+    const scopedFiles = commands.every(isNodeTestCommand)
+      ? candidates.filter((f) => isNodeTestFile(projectRoot, f))
+      : candidates;
     if (scopedFiles.length > 0) {
       // NOTE: null triage = indeterminate; never fall through to the raw fail-closed return (task 659).
       const triage = await triageTestFailures(projectRoot, workdir, scopedFiles);
@@ -255,10 +275,13 @@ export async function testProject(
         commandCount: commands.length,
         maxDetailChars: MAX_DETAIL_CHARS,
       });
-      return { ...triaged, passedCount: measured.passedCount }; // keep the count (task 1542 D6)
+      // After triage only new failures are counted (node: one command per file).
+      const isNew = (c: string) => !!triage?.newFailures.some((f) => c.endsWith(` "${f}"`));
+      // keep the count (task 1542 D6)
+      return annotate({ ...triaged, passedCount: measured.passedCount }, isNew);
     }
   }
-  return {
+  return annotate({
     name: 'test',
     ran: true,
     ok,
@@ -267,5 +290,5 @@ export async function testProject(
     details: ok
       ? `${commands.length} test command(s): passed`
       : failures.join('\n\n').slice(0, MAX_DETAIL_CHARS),
-  };
+  });
 }
