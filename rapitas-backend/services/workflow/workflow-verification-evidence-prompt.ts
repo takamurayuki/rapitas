@@ -45,6 +45,33 @@ export function shellExitCodeSafetyRule(language: 'ja' | 'en'): string {
 }
 
 /**
+ * Add the past review findings related to this task to the self-check section,
+ * before its closing "skip what does not apply" line (task 1586).
+ *
+ * @param constraints - Text containing the self-check section / 自己点検の節を含む文
+ * @param lines - One line per viewpoint / 観点の行
+ * @param language - Prompt language / プロンプトの言語
+ * @returns The text with the findings; unchanged when there are none / 観点を足した文
+ */
+export function appendViewpointProbes(
+  constraints: string,
+  lines: readonly string[],
+  language: 'ja' | 'en',
+): string {
+  if (lines.length === 0) return constraints;
+  const heading =
+    language === 'ja'
+      ? '- 過去に指摘された観点（このタスクの変更範囲に関係するもの。同じ指摘を受けないよう確かめる）:'
+      : '- Past review findings related to what you are changing (check each one):';
+  const block = `${heading}\n${lines.map((l) => `  - ${l}`).join('\n')}\n`;
+  const at = constraints.indexOf(
+    language === 'ja' ? '- 当てはまらない観点は省いてよい' : '- Skip probes that do not apply',
+  );
+  if (at < 0) return `${constraints}\n${block}`;
+  return constraints.slice(0, at) + block + constraints.slice(at);
+}
+
+/**
  * The probes the verifier runs on every task, handed to the implementer so the
  * gaps they find are fixed in the first round instead of after a bounce.
  *
