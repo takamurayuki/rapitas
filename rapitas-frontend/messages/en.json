@@ -7187,7 +7187,24 @@
         "failed": "failed",
         "notRun": "not run"
       },
-      "advisory": "(advisory)"
+      "advisory": "(advisory)",
+      "commandsTitle": "Commands run",
+      "checksTitle": "Checks",
+      "exit": "exit {code}",
+      "exitNone": "no exit code",
+      "fileCount": "{count} files",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier (format)",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "Type check",
+        "other": "Other"
+      },
+      "package": {
+        "backend": "backend",
+        "frontend": "frontend"
+      }
     }
   }
 }
