@@ -1,0 +1,226 @@
+/**
+ * task-fit-split.test
+ *
+ * Building the parts of a purpose split and filing them (#1614): order,
+ * cycles, the common criteria, what the follow-ups carry, the declared
+ * dependencies, running twice or at once, and a split that fails half-way.
+ */
+import { describe, it, expect, mock, beforeEach } from 'bun:test';
+
+type Row = Record<string, unknown>;
+const ORIGINAL = 7;
+let original: Row = {};
+let nextId = 100;
+const filed: Row[] = [];
+let splitApplied: Row | null = null;
+const byId = (id: number) => (id === ORIGINAL ? original : filed.find((t) => t.id === id));
+const update = mock(async (a: { where: { id: number }; data: Row }) => {
+  Object.assign(byId(a.where.id) ?? {}, a.data);
+  return {};
+});
+mock.module('../../../../config', () => ({
+  prisma: {
+    task: {
+      findUnique: async (a: { where: { id: number } }) => byId(a.where.id) ?? null,
+      findFirst: async (a: { where: { description: { contains: string } } }) =>
+        filed.find((t) => String(t.description).includes(a.where.description.contains)) ?? null,
+      update,
+    },
+    workflowTransition: { findFirst: async () => splitApplied },
+  },
+}));
+mock.module('../../../../config/logger', () => ({
+  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
+}));
+const recordTransition = mock(async (p: { cause: string; metadata: Row }) => {
+  if (p.cause === 'task_fit_split_applied') splitApplied = { id: 1 };
+  return undefined;
+});
+mock.module('../../transition-recorder', () => ({ recordTransition }));
+const writeTaskCriteria = mock(async (_db: unknown, _input: { next: Row }) => ({ ok: true }));
+mock.module('../../../task/task-criteria-write', () => ({ writeTaskCriteria }));
+let createDelay = 0;
+const createTask = mock(async (_db: unknown, input: Row) => {
+  if (createDelay) await new Promise((r) => setTimeout(r, createDelay));
+  const task = { id: nextId++, ...input };
+  filed.push(task);
+  return task;
+});
+mock.module('../../../task/task-mutations', () => ({ createTask }));
+const setPrerequisites = mock(async (_id: number, ids: number[]) => ({ ok: true, ids }));
+mock.module('../../../task/task-dependencies', () => ({ setPrerequisites }));
+
+const { runTaskFitSplit } = await import('./task-fit-split');
+const {
+  buildSplitParts,
+  assignLeftoverCriteria,
+  withCommonCriteria,
+  TEST_SCOPE_CRITERION,
+  LINE_LIMIT_CRITERION,
+} = await import('./task-fit-split-parts');
+const { groupPurposes } = await import('./task-fit-measure');
+
+const purpose = (id: string, dependsOn: string[] = []) => ({
+  id,
+  title: `${id}の目的`,
+  scope: `${id}の範囲`,
+  files: [`rapitas-backend/services/${id}/x.ts`],
+  acceptanceCriteria: [`${id} が通る`],
+  dependsOn,
+});
+const build = (ps: ReturnType<typeof purpose>[], plannedFiles: string[] = []) =>
+  buildSplitParts({ plannedFiles, purposes: ps }, groupPurposes(ps));
+
+beforeEach(() => {
+  original = {
+    id: ORIGINAL,
+    description: '元の説明',
+    acceptanceCriteria: JSON.stringify(['a が通る', 'b が通る', 'c が通る']),
+    themeId: 3,
+    priority: 'high',
+    projectId: 9,
+    constraints: JSON.stringify(['制約']),
+    outOfScope: JSON.stringify(['範囲外']),
+    workspaceId: 4,
+    autoRunExcluded: false,
+  };
+  nextId = 100;
+  filed.length = 0;
+  splitApplied = null;
+  createDelay = 0;
+  for (const m of [update, recordTransition, writeTaskCriteria, createTask, setPrerequisites]) {
+    m.mockClear();
+  }
+});
+
+describe('building the parts', () => {
+  it('puts a depended-on purpose first even when declared later', () => {
+    const { parts } = build([purpose('a', ['b']), purpose('b')]);
+    expect(parts.map((p) => p.purposeIds)).toEqual([['b'], ['a']]);
+    expect(parts[1].dependsOn).toEqual([0]);
+  });
+
+  it('drops the edge that closes a cycle and keeps every part', () => {
+    const { parts, droppedDependencies } = build([purpose('a', ['b']), purpose('b', ['a'])]);
+    expect(parts).toHaveLength(2);
+    expect(droppedDependencies).toEqual([{ from: 'a', to: 'b' }]);
+  });
+
+  it('folds a sixth group into the fifth part', () => {
+    const { parts } = build(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => purpose(id)));
+    expect(parts).toHaveLength(5);
+    expect(parts[4].purposeIds).toEqual(['e', 'f']);
+    expect(parts[4].acceptanceCriteria).toEqual(['e が通る', 'f が通る']);
+  });
+
+  it('keeps files no purpose names in part 1', () => {
+    const { parts } = build([purpose('a'), purpose('b')], ['loose.ts']);
+    expect(parts[0].files).toContain('loose.ts');
+  });
+
+  it('adds the common criteria once', () => {
+    expect(withCommonCriteria(['x'])).toEqual(['x', TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION]);
+    expect(withCommonCriteria(['x', TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION])).toHaveLength(3);
+  });
+
+  it('keeps a criterion no purpose took in part 1', () => {
+    const { parts } = build([purpose('a'), purpose('b')]);
+    const left = assignLeftoverCriteria(parts, ['a が通る', ' b が 通る', '誰も取らない']);
+    expect(left.unassigned).toEqual(['誰も取らない']);
+    expect(left.parts[0].acceptanceCriteria).toEqual(['a が通る', '誰も取らない']);
+  });
+});
+
+describe('filing', () => {
+  const parts = () => build([purpose('a'), purpose('b'), purpose('c', ['b'])]).parts;
+
+  it('files follow-ups that carry the task and wait only as declared', async () => {
+    const result = await runTaskFitSplit(ORIGINAL, parts());
+    expect(result).toMatchObject({ ok: true, followUpTaskIds: [100, 101] });
+    expect(filed[0]).toMatchObject({
+      title: 'bの目的',
+      themeId: 3,
+      priority: 'high',
+      projectId: 9,
+      constraints: ['制約'],
+      outOfScope: ['範囲外'],
+      workspaceId: 4,
+      autoRunExcluded: false,
+    });
+    const body = String(filed[0].description);
+    expect(body.split('\n')[0]).toBe('分割元: #7 / 2');
+    expect(body).toContain('## このタスクの範囲');
+    expect(body).toContain('## 元のタスク #7 の説明（参考）\n元の説明');
+    expect(filed[0].acceptanceCriteria).toEqual([
+      'b が通る',
+      TEST_SCOPE_CRITERION,
+      LINE_LIMIT_CRITERION,
+    ]);
+    expect(setPrerequisites.mock.calls).toEqual([[101, [100]]]);
+    expect(writeTaskCriteria.mock.calls[0][1].next.acceptanceCriteria).toEqual([
+      'a が通る',
+      TEST_SCOPE_CRITERION,
+      LINE_LIMIT_CRITERION,
+    ]);
+    expect(String(original.description)).toContain('- 分割: このタスクは1部目「aの目的」');
+    const applied = recordTransition.mock.calls.find(
+      (c) => c[0].cause === 'task_fit_split_applied',
+    );
+    expect(applied?.[0].metadata).toMatchObject({ stage: 'research', unassignedCriteria: [] });
+  });
+
+  it('keeps follow-ups excluded when the task itself is excluded', async () => {
+    original.autoRunExcluded = true;
+    await runTaskFitSplit(ORIGINAL, parts());
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([true, true]);
+  });
+
+  it('files nothing more when run again', async () => {
+    await runTaskFitSplit(ORIGINAL, parts());
+    expect(await runTaskFitSplit(ORIGINAL, parts())).toMatchObject({
+      ok: false,
+      skipped: 'already_split',
+    });
+    expect(createTask).toHaveBeenCalledTimes(2);
+  });
+
+  it('files each part once when two runs overlap', async () => {
+    createDelay = 5;
+    await Promise.all([runTaskFitSplit(ORIGINAL, parts()), runTaskFitSplit(ORIGINAL, parts())]);
+    expect(createTask).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not split a task a split filed', async () => {
+    original.description = '分割元: #3 / 2\n\n本文';
+    expect(await runTaskFitSplit(ORIGINAL, parts())).toMatchObject({
+      ok: false,
+      skipped: 'split_child',
+    });
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it('refuses a marker that belongs to another title', async () => {
+    filed.push({ id: 50, title: '別のタスク', description: '分割元: #7 / 2' });
+    const result = await runTaskFitSplit(ORIGINAL, parts());
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('marker_conflict');
+    expect(writeTaskCriteria).not.toHaveBeenCalled();
+  });
+
+  it('leaves follow-ups excluded and the criteria whole when a link fails, then resumes', async () => {
+    setPrerequisites.mockImplementationOnce(async () => ({ ok: false, ids: [] }) as never);
+    const failed = await runTaskFitSplit(ORIGINAL, parts());
+    expect(failed).toMatchObject({ ok: false, followUpTaskIds: [100, 101] });
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([true, true]);
+    expect(writeTaskCriteria).not.toHaveBeenCalled();
+    expect(recordTransition.mock.calls.map((c) => c[0].cause)).toEqual(['task_fit_split_failed']);
+    expect(await runTaskFitSplit(ORIGINAL, parts())).toMatchObject({ ok: true });
+    expect(createTask).toHaveBeenCalledTimes(2);
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([false, false]);
+  });
+
+  it('files nothing for fewer than two parts', async () => {
+    expect((await runTaskFitSplit(ORIGINAL, parts().slice(0, 1))).ok).toBe(false);
+    expect(createTask).not.toHaveBeenCalled();
+  });
+});

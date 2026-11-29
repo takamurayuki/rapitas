@@ -8,6 +8,7 @@
  * the workflow and applying answers live elsewhere.
  */
 import { PLAN_MAX_CHANGED_FILES } from '../plan-size-policy';
+import { parsePurposes, type FitPurpose } from './auto-split/task-fit-measure';
 
 /** The fence label of the researcher's machine-readable block. */
 export const TASK_FIT_BLOCK_LABEL = 'task-fit';
@@ -33,7 +34,11 @@ export const TASK_FIT_MIXED_FILE_LIMIT = 13;
 /** Number of kinds that counts as "several". */
 export const TASK_FIT_MIXED_KINDS = 3;
 
-const MAX_PARTS = 4;
+// NOTE: Raised from 4 for #1614 — task 1575 had five independent purposes and
+// the fifth was folded into the fourth.
+/** Most parts a split files; surplus parts are folded into the last. */
+export const TASK_FIT_MAX_PARTS = 5;
+const MAX_PARTS = TASK_FIT_MAX_PARTS;
 const MAX_OPTIONS = 4;
 
 /** One part of a proposed split. */
@@ -68,6 +73,12 @@ export interface TaskFit {
   /** Empty when no valid split was proposed. */
   split: FitSplitPart[];
   openDecisions: FitDecision[];
+  /** Independent purposes (#1614); empty in an older report. */
+  purposes: FitPurpose[];
+  /** Why splitting would leave a part that cannot work alone; '' when none. */
+  indivisibleReason: string;
+  /** Set when one kind of mechanical change is applied to many files. */
+  mechanicalChange: { reason: string } | null;
 }
 
 /** The verdict on a report. */
@@ -138,6 +149,11 @@ function parseDecisions(raw: unknown): FitDecision[] {
   });
 }
 
+function parseMechanical(raw: unknown): { reason: string } | null {
+  const reason = typeof raw === 'string' ? text(raw) : text((raw as { reason?: unknown })?.reason);
+  return reason ? { reason } : null;
+}
+
 /**
  * The researcher's report in research.md.
  *
@@ -165,6 +181,9 @@ export function extractTaskFit(researchMd: string): TaskFit | null {
     kinds: strings(raw.kinds).filter((k) => TASK_FIT_KINDS.includes(k)),
     split: parseSplit(raw.split),
     openDecisions: parseDecisions(raw.openDecisions),
+    purposes: parsePurposes(raw.purposes),
+    indivisibleReason: text(raw.indivisibleReason),
+    mechanicalChange: parseMechanical(raw.mechanicalChange),
   };
 }
 
@@ -187,7 +206,7 @@ export function judgeTaskFit(fit: TaskFit): TaskFitVerdict {
 }
 
 const EXAMPLE = `\`\`\`json ${TASK_FIT_BLOCK_LABEL}
-{"plannedFiles":["path"],"kinds":["api"],"split":[{"title":"..","scope":"..","acceptanceCriteria":[".."]}],"openDecisions":[{"id":"d1","summary":"..","options":[{"key":"A","label":"..","consequence":".."}],"recommended":"A","recommendedReason":".."}]}
+{"plannedFiles":["path"],"kinds":["api"],"purposes":[{"id":"p1","title":"..","scope":"..","files":["path"],"acceptanceCriteria":["完了条件の一字一句の写し"],"dependsOn":[]}],"indivisibleReason":"","mechanicalChange":null,"split":[],"openDecisions":[{"id":"d1","summary":"..","options":[{"key":"A","label":"..","consequence":".."}],"recommended":"A","recommendedReason":".."}]}
 \`\`\``;
 
 /** What the researcher is told to add to research.md. */
@@ -196,14 +215,20 @@ export const TASK_FIT_INSTRUCTION: Readonly<Record<'ja' | 'en', string>> = {
 research.md に \`## 決めていない設計\` の節を作り、実装の担当が途中で決めることになる判断を列挙してください（誰が何を書くか、書き込みの条件、順序が入れ替わったときの挙動など）。最後に次の \`json ${TASK_FIT_BLOCK_LABEL}\` ブロックを必ず付けてください。
 - plannedFiles: 変更・新規作成するファイルのパス全部（テストを含む）。
 - kinds: ${TASK_FIT_KINDS.join(' / ')} のうち当てはまるもの。
-- split: 変更予定が ${TASK_FIT_MIXED_FILE_LIMIT} 件以上になる場合は、2〜${MAX_PARTS}部の分け方（各部に title、scope、1件以上の acceptanceCriteria。1部目がこのタスクに残る）。それ未満は空配列。
+- purposes: 完了条件の独立した目的ごとに1件。id、title、scope、files（その目的で触るファイル。テストを含む）、acceptanceCriteria（担当する元の完了条件を**一字一句そのまま**写す。完了条件の点検で proposed を出すときは proposed の文言で写す）、dependsOn（先に終わる必要がある目的の id）。依存される側を先に並べ、1件目がこのタスクに残ります。触る製品コードのファイルが重ならない目的が2つ以上あると、質問せずに目的ごとのタスクに分けます。
+- indivisibleReason: 分けると片方が単独で動かないときだけ、その理由。それ以外は空文字。ファイルが25件を超えると、この理由があっても分けます。
+- mechanicalChange: 目的が1つで、同じ種類の機械的な変更を多くのファイルに当てるときだけ {"reason": ".."}。それ以外は null。
+- split: 古い形式です。purposes を書いたときは空配列。
 - openDecisions: 上の判断のうち、**選び方で振る舞いが変わり、かつタスクの説明に書かれていないもの**だけ。各件に2〜${MAX_OPTIONS}個の options と recommended、recommendedReason を付けます。説明に書かれている判断や実装の細部は入れません。無ければ空配列。
 ${EXAMPLE}`,
   en: `## Size and undecided design (required)
 Add a \`## 決めていない設計\` section to research.md listing the decisions the implementer would have to make mid-work (who writes what, the condition of each write, what happens when the order changes). End with this \`json ${TASK_FIT_BLOCK_LABEL}\` block.
 - plannedFiles: every path you expect to change or create, tests included.
 - kinds: those that apply among ${TASK_FIT_KINDS.join(' / ')}.
-- split: with ${TASK_FIT_MIXED_FILE_LIMIT} or more planned files, 2 to ${MAX_PARTS} parts (each with title, scope and at least one acceptanceCriteria; part 1 stays in this task). Otherwise an empty array.
+- purposes: one entry per independent purpose of the completion criteria: id, title, scope, files (the files that purpose touches, tests included), acceptanceCriteria (the task's criteria it covers, **copied word for word**; when the criteria review proposes a rewrite, copy the proposed wording) and dependsOn (ids of purposes that must finish first). List depended-on purposes first; the first stays in this task. Two or more purposes whose product files do not overlap are split into separate tasks without a question.
+- indivisibleReason: only when a part could not work alone after splitting, the reason; otherwise ''. Over 25 files the task is split anyway.
+- mechanicalChange: only for one purpose applying one kind of mechanical change to many files, {"reason": ".."}; otherwise null.
+- split: the older form; an empty array when purposes are given.
 - openDecisions: only decisions that **change behaviour and are not stated in the task description**, each with 2 to ${MAX_OPTIONS} options, recommended and recommendedReason. Leave out stated decisions and implementation details. Empty array when none.
 ${EXAMPLE}`,
 };

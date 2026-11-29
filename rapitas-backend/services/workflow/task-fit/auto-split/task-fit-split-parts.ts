@@ -1,0 +1,191 @@
+/**
+ * task-fit-split-parts
+ *
+ * Turns groups of purposes into the parts a split files (#1614): ordered so a
+ * part comes after those it depends on, at most TASK_FIT_MAX_PARTS, with the
+ * criteria every task carries. Pure — filing lives in task-fit-split.ts.
+ */
+import { TASK_FIT_MAX_PARTS as MAX_PARTS, type FitSplitPart, type TaskFit } from '../task-fit';
+import { allFitFiles, normalizeFitPath, type FitPurpose } from './task-fit-measure';
+
+// NOTE: Same sentence as SCOPED_EXAMPLE (services/assistant/criteria-rules.ts:127),
+// copied so task-fit does not depend on services/assistant.
+/** The test-scope criterion every split task carries. */
+export const TEST_SCOPE_CRITERION =
+  '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）';
+/** The 300-line criterion every split task carries. */
+export const LINE_LIMIT_CRITERION =
+  '変更するファイルは300行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない';
+
+/** One part a split files; part 0 stays in the task. */
+export interface SplitPart {
+  title: string;
+  scope: string;
+  files: string[];
+  purposeIds: string[];
+  acceptanceCriteria: string[];
+  /** Indexes of earlier parts this one waits for; 0 is the original task. */
+  dependsOn: number[];
+}
+
+/** A dependency dropped because it closed a cycle. */
+export interface DroppedDependency {
+  from: string;
+  to: string;
+}
+
+const squash = (s: string) => s.replace(/\s+/g, '');
+const unique = <T>(xs: T[]) => [...new Set(xs)];
+
+/**
+ * The criteria with the test-scope and 300-line criteria added unless a
+ * criterion already says the same.
+ *
+ * @param criteria - A part's criteria / 部の完了条件
+ * @returns Criteria with the common ones / 共通条件を足した完了条件
+ */
+export function withCommonCriteria(criteria: string[]): string[] {
+  const out = [...criteria];
+  if (!out.some((c) => c.includes('直接 import しているテスト'))) out.push(TEST_SCOPE_CRITERION);
+  if (!out.some((c) => c.includes('300行'))) out.push(LINE_LIMIT_CRITERION);
+  return out;
+}
+
+/**
+ * Criteria of the task no purpose took, kept in part 1 so none is dropped.
+ *
+ * @param parts - Parts of a purpose split / 部
+ * @param current - The task's criteria now / 現在の完了条件
+ * @returns Parts with part 1 extended, and what was added / 1部目を広げた部と追加した条件
+ */
+export function assignLeftoverCriteria(
+  parts: SplitPart[],
+  current: string[],
+): { parts: SplitPart[]; unassigned: string[] } {
+  const taken = new Set(parts.flatMap((p) => p.acceptanceCriteria).map(squash));
+  const unassigned = current.filter((c) => !taken.has(squash(c)));
+  if (unassigned.length === 0 || parts.length === 0) return { parts, unassigned };
+  const [first, ...rest] = parts;
+  return {
+    parts: [
+      { ...first, acceptanceCriteria: [...first.acceptanceCriteria, ...unassigned] },
+      ...rest,
+    ],
+    unassigned,
+  };
+}
+
+function mergeGroup(group: FitPurpose[]): Omit<SplitPart, 'dependsOn'> {
+  return {
+    title: group[0].title,
+    scope: group.map((p) => p.scope).join(' / '),
+    files: unique(group.flatMap((p) => p.files)),
+    purposeIds: group.map((p) => p.id),
+    acceptanceCriteria: unique(group.flatMap((p) => p.acceptanceCriteria)),
+  };
+}
+
+/** Stable topological order of the groups; an edge closing a cycle is dropped. */
+function orderGroups(groups: FitPurpose[][]): {
+  order: number[];
+  deps: Map<number, Set<number>>;
+  dropped: DroppedDependency[];
+} {
+  const groupOf = new Map<string, number>();
+  groups.forEach((g, i) => g.forEach((p) => groupOf.set(p.id, i)));
+  const deps = new Map<number, Set<number>>();
+  const edges = new Map<number, DroppedDependency[]>();
+  groups.forEach((g, i) => {
+    deps.set(i, new Set());
+    edges.set(i, []);
+    for (const p of g) {
+      for (const d of p.dependsOn) {
+        const j = groupOf.get(d);
+        if (j === undefined || j === i) continue;
+        deps.get(i)!.add(j);
+        edges.get(i)!.push({ from: p.id, to: d });
+      }
+    }
+  });
+  const order: number[] = [];
+  const placed = new Set<number>();
+  const dropped: DroppedDependency[] = [];
+  while (order.length < groups.length) {
+    const left = groups.map((_, i) => i).filter((i) => !placed.has(i));
+    let next = left.find((i) => [...deps.get(i)!].every((j) => placed.has(j)));
+    if (next === undefined) {
+      // A cycle: place the earliest group and drop its edges to unplaced ones.
+      next = left[0];
+      const open = new Set([...deps.get(next)!].filter((j) => !placed.has(j)));
+      dropped.push(...edges.get(next)!.filter((e) => open.has(groupOf.get(e.to)!)));
+      for (const j of open) deps.get(next)!.delete(j);
+    }
+    order.push(next);
+    placed.add(next);
+  }
+  return { order, deps, dropped };
+}
+
+/**
+ * The parts of a purpose split. Files no purpose names stay in part 1.
+ *
+ * @param fit - The researcher's report / 調査の申告
+ * @param groups - Groups of purposes sharing product files / 群
+ * @returns Parts in filing order and the dependencies dropped / 部と捨てた依存
+ */
+export function buildSplitParts(
+  fit: Pick<TaskFit, 'plannedFiles' | 'purposes'>,
+  groups: FitPurpose[][],
+): { parts: SplitPart[]; droppedDependencies: DroppedDependency[] } {
+  const { order, deps, dropped } = orderGroups(groups);
+  const partOf = new Map<number, number>();
+  order.forEach((g, i) => partOf.set(g, Math.min(i, MAX_PARTS - 1)));
+  const parts: SplitPart[] = [];
+  order.forEach((g) => {
+    const index = partOf.get(g)!;
+    const merged = mergeGroup(groups[g]);
+    const waits = [...deps.get(g)!].map((j) => partOf.get(j)!).filter((j) => j !== index);
+    const existing = parts[index];
+    if (!existing) {
+      parts[index] = { ...merged, dependsOn: unique(waits).sort((a, b) => a - b) };
+      return;
+    }
+    // Surplus groups are folded into the last part so no requirement is lost.
+    parts[index] = {
+      title: existing.title,
+      scope: `${existing.scope} / ${merged.scope}`,
+      files: unique([...existing.files, ...merged.files]),
+      purposeIds: [...existing.purposeIds, ...merged.purposeIds],
+      acceptanceCriteria: unique([...existing.acceptanceCriteria, ...merged.acceptanceCriteria]),
+      dependsOn: unique([...existing.dependsOn, ...waits]).sort((a, b) => a - b),
+    };
+  });
+  const named = new Set(parts.flatMap((p) => p.files));
+  const loose = allFitFiles({ plannedFiles: fit.plannedFiles, purposes: [] }).filter(
+    (f) => !named.has(normalizeFitPath(f)),
+  );
+  if (parts[0] && loose.length > 0)
+    parts[0] = { ...parts[0], files: [...parts[0].files, ...loose] };
+  return { parts, droppedDependencies: dropped };
+}
+
+/**
+ * Parts as stored in a question's metadata: an older split (no dependencies)
+ * makes every part wait for the original task, as before #1614.
+ *
+ * @param stored - `split` of the stored task-fit / 保存された分割案
+ * @returns Parts to file / 起票する部
+ */
+export function toSplitParts(stored: Array<FitSplitPart | SplitPart>): SplitPart[] {
+  return stored.map((p, i) => {
+    const s = p as Partial<SplitPart> & FitSplitPart;
+    return {
+      title: s.title,
+      scope: s.scope,
+      files: Array.isArray(s.files) ? s.files : [],
+      purposeIds: Array.isArray(s.purposeIds) ? s.purposeIds : [],
+      acceptanceCriteria: Array.isArray(s.acceptanceCriteria) ? s.acceptanceCriteria : [],
+      dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : i > 0 ? [0] : [],
+    };
+  });
+}
