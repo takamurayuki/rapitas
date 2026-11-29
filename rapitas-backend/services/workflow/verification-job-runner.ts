@@ -31,7 +31,8 @@ import { failedCheckNamesOf } from './verification-job-record';
 import { withCommandEvidence, type CommandEvidence } from '../agents/verification/command-evidence';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
-import { runSelfReviewForJob, type SelfReviewResult } from './self-check/self-review-runner';
+import { runSelfReviewForJob } from './self-check/self-review-once';
+import type { SelfReviewResult } from './self-check/self-review-runner';
 
 // NOTE: Re-exported so existing importers and mock.module of this file keep working after the split.
 export {
@@ -142,7 +143,9 @@ export async function runVerificationGateAndRecord(
     // NOTE: Task 1583 — the advisory self-review runs beside the gate so it adds
     // no wall time; it never throws and never changes `ok` (self-verify-miss
     // counts misses after a machine-check pass, so `ok` stays machine-only).
+    // Task 1587: the panel itself runs once per task; later jobs carry its findings.
     const selfReviewPromise: Promise<SelfReviewResult | undefined> = runSelfReviewForJob(
+      taskId,
       worktreePath,
       cacheInputsBefore,
     ).catch(() => undefined);

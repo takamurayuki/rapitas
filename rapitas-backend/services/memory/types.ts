@@ -99,6 +99,11 @@ export type TimelineEventType =
   // table with its late findings (see workflow/self-check/ and verify-round/).
   | 'self_check_recorded'
   | 'verify_round_recorded'
+  // NOTE: task 1587 — the once-per-task self-review panel: its claim, its result
+  // and which findings were resolved later (workflow/self-check/self-review-once.ts).
+  | 'self_review_panel_claimed'
+  | 'self_review_panel_finished'
+  | 'self_review_panel_resolution'
   // NOTE: task 904 — supervision acceptance evidence (intervention, monitor
   // liveness, observation gaps, acceptance snapshots, knowledge-reuse eval).
   // Recorded on TimelineEvent rather than dedicated tables so the same code
