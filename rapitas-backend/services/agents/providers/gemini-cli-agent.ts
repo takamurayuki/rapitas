@@ -18,6 +18,7 @@ import { AbstractAgent } from '../abstraction/abstract-agent';
 import { generateAgentId } from '../abstraction';
 import type { GeminiCliConfig } from './gemini-cli-types';
 import { runGeminiCli, type RunState } from './gemini-cli-runner';
+import { killChildTreeVerified } from '../process-kill/verified-kill';
 
 export { resolveCliPathAsync as resolveCliPath } from '../../../utils/common/cli-path-resolver';
 import { resolveCliPathAsync } from '../../../utils/common/cli-path-resolver';
@@ -195,19 +196,8 @@ export class GeminiCliAgentV2 extends AbstractAgent {
       const isWindows = process.platform === 'win32';
 
       if (isWindows) {
-        try {
-          const pid = this.runState.process.pid;
-          if (pid) {
-            const { execSync } = require('child_process');
-            execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-          }
-        } catch {
-          try {
-            this.runState.process.kill();
-          } catch {
-            // Final fallback kill failed - process may already be terminated
-          }
-        }
+        // NOTE: Identity-verified tree kill instead of `taskkill /T /F` by PID (task 1575).
+        killChildTreeVerified(this.runState.process, 'gemini-provider:stop', 'stop requested');
       } else {
         this.runState.process.kill('SIGTERM');
       }

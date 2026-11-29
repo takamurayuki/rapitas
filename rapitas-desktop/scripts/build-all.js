@@ -26,25 +26,29 @@ try {
   if (!isCI) {
     try {
       if (process.platform === 'win32') {
-        execSync('taskkill /F /IM bun.exe >NUL 2>&1', { shell: true, stdio: 'ignore' });
-        execSync('taskkill /F /IM rapitas-backend.exe >NUL 2>&1', { shell: true, stdio: 'ignore' });
+        // NOTE: Was `taskkill /F /IM bun.exe` — every bun on the machine, the
+        // running backend included. Now: the same names, each killed by its own
+        // birth, and never the 3001 listener (task 1575).
+        stopBuildBlockers(['bun.exe', 'rapitas-backend.exe']);
         execSync('ping -n 2 127.0.0.1 >NUL 2>&1', { shell: true, stdio: 'ignore' });
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      /* ignore */
+    }
 
     // データベーススキーマを同期
     console.log('Syncing database schema...');
     execSync('bunx prisma db push --skip-generate', {
       cwd: BACKEND_DIR,
       stdio: 'inherit',
-      shell: true
+      shell: true,
     });
     console.log('Database schema synced.');
 
     execSync('bun run db:generate', {
       cwd: BACKEND_DIR,
       stdio: 'inherit',
-      shell: true
+      shell: true,
     });
     console.log('Prisma Client generated.\n');
   } else {
@@ -66,8 +70,8 @@ try {
         shell: true,
         env: {
           ...process.env,
-          TARGET: process.env.TARGET || ''
-        }
+          TARGET: process.env.TARGET || '',
+        },
       });
     } else {
       // 他のプラットフォームでは通常のビルドを試みる
@@ -77,8 +81,8 @@ try {
           shell: true,
           env: {
             ...process.env,
-            TARGET: process.env.TARGET || ''
-          }
+            TARGET: process.env.TARGET || '',
+          },
         });
       } catch (error) {
         console.log('Backend build failed, using placeholder for CI continuation...');
@@ -87,8 +91,8 @@ try {
           shell: true,
           env: {
             ...process.env,
-            TARGET: process.env.TARGET || ''
-          }
+            TARGET: process.env.TARGET || '',
+          },
         });
       }
     }
@@ -99,8 +103,8 @@ try {
       shell: true,
       env: {
         ...process.env,
-        TARGET: process.env.TARGET || ''
-      }
+        TARGET: process.env.TARGET || '',
+      },
     });
   }
 
@@ -115,14 +119,41 @@ try {
     env: {
       ...process.env,
       // Tauri向けビルドでは常にlocalhostのバックエンドを使用
-      NEXT_PUBLIC_API_BASE_URL: 'http://127.0.0.1:3001'
-    }
+      NEXT_PUBLIC_API_BASE_URL: 'http://127.0.0.1:3001',
+    },
   });
   console.log('Frontend build complete.\n');
 
   console.log('=== All builds complete! ===');
-
 } catch (error) {
   console.error('Build failed:', error.message);
   process.exit(1);
+}
+
+/**
+ * Stop processes with the given image names that would lock the build output,
+ * through the identity-verified kill. The backend on port 3001 is protected.
+ *
+ * @param {string[]} names - Image names / 実行ファイル名
+ */
+function stopBuildBlockers(names) {
+  const vk = require('../../scripts/process-kill/verified-kill.cjs');
+  let table;
+  try {
+    table = vk.readTableSync({ withPort: true, timeoutMs: 10_000 });
+  } catch {
+    console.warn('  Could not list processes; nothing stopped.');
+    return;
+  }
+  const wanted = new Set(names.map((n) => vk.normExe(n)));
+  const targets = table.rows
+    .filter((r) => wanted.has(vk.normExe(r.exe)))
+    .map((r) => ({ pid: r.pid, birth: r.birth, exe: r.exe }));
+  vk.verifiedKillSync({
+    targets,
+    table,
+    source: 'build-all:stop-blockers',
+    reason: `stop ${names.join(', ')} before the build`,
+    timeoutMs: 10_000,
+  });
 }

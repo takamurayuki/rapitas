@@ -142,7 +142,7 @@ export async function runClaudeExecution(
         startedAt: new Date().toISOString(),
         parentPid: process.pid,
       });
-      startResourceSampling(agent.process.pid);
+      startResourceSampling(agent.process.pid, { workdir: workDir });
     }
 
     writePromptToStdin(agent, prompt).catch((err) => {

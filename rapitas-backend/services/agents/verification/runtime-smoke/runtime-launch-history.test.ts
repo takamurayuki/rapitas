@@ -31,6 +31,7 @@ const row = (pid: number, command = `"${'C:/w'}/app.exe" --serve`) => ({
   pid,
   parentPid: 1,
   birth: String(1000 + pid),
+  exe: 'app.exe',
   command,
 });
 
@@ -69,7 +70,13 @@ describe('launch history', () => {
   test('records survive and carry the split argv', async () => {
     expect(await recordLaunchProcesses(dir, [row(10)], 'root')).toBe(true);
     const [first] = await readLaunchHistory(dir);
-    expect(first).toMatchObject({ kind: 'process', pid: 10, birth: '1010', role: 'root' });
+    expect(first).toMatchObject({
+      kind: 'process',
+      pid: 10,
+      birth: '1010',
+      exe: 'app.exe',
+      role: 'root',
+    });
     expect(first.argv).toEqual(['C:/w/app.exe', '--serve']);
   });
 

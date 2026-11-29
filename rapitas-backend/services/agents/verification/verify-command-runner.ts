@@ -7,9 +7,10 @@
  * granted, so time spent waiting behind another task never trips the cap.
  * Not responsible for interpreting the output.
  */
-import { execFile, type ChildProcess, type SpawnOptions } from 'child_process';
+import type { ChildProcess, SpawnOptions } from 'child_process';
 import { createLogger } from '../../../config/logger';
 import { spawnQuiet } from './quiet-verification';
+import { killChildTreeVerifiedAsync } from '../process-kill/verified-kill';
 import {
   acquireHeavyCheckSlot,
   recordHeavySlotException,
@@ -57,24 +58,27 @@ export interface RunCmdOptions {
 /**
  * Stops a timed-out command and everything it started. With `shell: true` the
  * child is cmd.exe, so SIGKILL alone would leave the tsc/bun grandchildren
- * running; on Windows `taskkill /T` takes the whole tree. Async and
- * best-effort: errors are logged at debug level.
+ * running; on Windows the whole tree is stopped through the identity-verified
+ * kill. Async and best-effort: errors are logged at debug level.
  *
- * NOTE: Not killProcessTreeSafely (agent-process-tracker.ts) — it calls
- * execSync for up to 15 s, which would stall the backend event loop.
+ * NOTE: Was `taskkill /PID <pid> /T /F` by PID alone. The shared kill checks
+ * that the PID is still this child (exact birth and exe, recorded at spawn by
+ * process-priority.ts, which spawnQuiet goes through), walks the tree by birth
+ * order, and records the kill in the audit (task 1575). When the PID cannot be
+ * verified, nothing is killed by PID: a live child is stopped through its own
+ * handle and its descendants are audited as unresolved, for the phase-end
+ * sweep and the owner watch to collect. It stays async so the backend event
+ * loop is never blocked; playwright-worker-client.ts reaches it through this
+ * same function.
  *
  * @param child - The timed-out child. / タイムアウトした子プロセス
  */
 export function killProcessTree(child: ChildProcess): void {
   try {
     if (process.platform === 'win32' && child.pid) {
-      execFile(
-        'taskkill',
-        ['/PID', String(child.pid), '/T', '/F'],
-        { windowsHide: true },
-        (err) => {
-          if (err) log.debug({ err, pid: child.pid }, '[verify-command-runner] taskkill failed');
-        },
+      void killChildTreeVerifiedAsync(child, 'verify-command-runner', 'command timed out').catch(
+        (err: unknown) =>
+          log.debug({ err, pid: child.pid }, '[verify-command-runner] verified kill failed'),
       );
     } else {
       child.kill('SIGKILL');
@@ -168,7 +172,7 @@ export async function runCmd(
         releaseOnce();
       }, killGraceMs);
       // NOTE: Deliberately not unref'd — the slot's next waiter depends on it firing.
-      if (exited) return; // Windows では終了済みの PID に taskkill しない。
+      if (exited) return; // Windows では終了済みの PID を止めに行かない。
       try {
         killTree(child);
       } catch (err) {

@@ -152,6 +152,7 @@ app.get('/health', async () => {
 // before listen stalled open pages past the 30s request timeout.
 import { startWarmupUnlessRecovering } from './services/system/startup-warmup';
 import { shutdownMemorySystem } from './services/memory';
+import { startOwnerOrParentWatch } from './services/system/owner-watch';
 
 // Start server
 const PORT = parseInt(process.env.PORT || '3001', 10);
@@ -361,39 +362,18 @@ process.on('unhandledRejection', (reason) => {
 // paths) the parent kills this process WITHOUT delivering SIGINT/SIGTERM — so the
 // graceful handler above never runs and the frontend's persistent connections
 // orphan as CLOSE_WAIT zombie sockets on port 3001 (the lockup that needed a
-// reboot). Polling the parent PID guarantees we still run the graceful shutdown
-// (which force-closes every connection) the instant the parent disappears, with
-// no dependency on signal delivery.
-const PARENT_PID = process.ppid;
-// Skip the watchdog in CI / test runs: there the backend is intentionally
-// launched as a detached background job (`bun run index.ts & sleep 5`) and
-// measured in a LATER step, so the launching shell exits between steps. The
-// watchdog would then see its parent gone and self-shut-down before the health
-// check — exactly the spurious shutdown that fails the Performance job. Ephemeral
-// runners have no zombie-socket concern, so disabling it there is safe.
-const isCiOrTest = process.env.CI === 'true' || process.env.NODE_ENV === 'test';
-if (PARENT_PID && PARENT_PID > 1 && !isCiOrTest) {
-  const parentWatch = setInterval(() => {
-    let parentAlive = true;
-    try {
-      // signal 0 only probes existence; it never actually signals the process.
-      process.kill(PARENT_PID, 0);
-    } catch (err) {
-      // EPERM = process exists but we lack permission (still alive). Anything
-      // else (ESRCH) = the parent is gone.
-      parentAlive = (err as NodeJS.ErrnoException).code === 'EPERM';
-    }
-    if (!parentAlive && !isShuttingDown) {
-      clearInterval(parentWatch);
-      log.warn(
-        `Parent process ${PARENT_PID} exited — initiating graceful shutdown to avoid zombie sockets`,
-      );
-      handleProcessSignal('parent-exit');
-    }
-  }, 3000);
-  // Don't keep the event loop alive solely for this watchdog.
-  parentWatch.unref?.();
-}
+// reboot). Watching the launcher guarantees we still run the graceful shutdown.
+// NOTE: Moved to services/system/owner-watch.ts (task 1575). Launched by dev.js
+// it now watches dev.js itself by identity (RAPITAS_DEV_OWNER) and cleans up its
+// own descendants; otherwise it keeps the direct-parent watch. Skipped in CI /
+// test runs, where the backend is a detached job whose launching shell exits
+// between steps (the spurious shutdown that failed the Performance job).
+startOwnerOrParentWatch({
+  ppid: process.ppid,
+  skipParentWatch: process.env.CI === 'true' || process.env.NODE_ENV === 'test',
+  isShuttingDown: () => isShuttingDown,
+  shutdown: (reason) => handleProcessSignal(reason),
+});
 
 // Startup recovery: mark stale running/pending executions as interrupted
 // and update related Task/Session statuses, then auto-resume if enabled

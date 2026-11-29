@@ -14,6 +14,7 @@
  * kept its LISTEN ghosted for 30 minutes (task #996).
  */
 const { execSync } = require('child_process');
+const { forceKillPid } = require('./dev-owner.cjs');
 
 /**
  * Pure selection of client PIDs connected to dead server-side owners.
@@ -86,8 +87,10 @@ function makeIsKillable(deps = {}) {
   return (pid) => isCurl(pid) || isRapitasOwned(pid);
 }
 
+// NOTE: Identity-verified (task 1575): the peer must have been born before it
+// was selected, so a PID reused after the netstat listing is refused.
 function defaultKill(pid) {
-  execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
+  forceKillPid(pid, { source: 'dev:dead-backend-peer' });
 }
 
 /**

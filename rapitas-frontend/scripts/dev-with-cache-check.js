@@ -3,13 +3,16 @@
  * dev-with-cache-check.js
  *
  * Automatically clears .next cache when package.json or pnpm-lock.yaml changes.
- * Prevents stale dependency issues after upgrades.
+ * Prevents stale dependency issues after upgrades. When dev.js started it
+ * (RAPITAS_DEV_OWNER), it also stops `next dev` and its workers once dev.js is
+ * gone or its PID was reused (task 1575).
  */
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execSync } = require('child_process');
+const { spawn } = require('child_process');
+const vk = require('../../scripts/process-kill/verified-kill.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const CACHE_DIR = path.join(ROOT, '.next');
@@ -43,12 +46,8 @@ const HASH_FILE = path.join(ROOT, 'node_modules', '.cache', '.deps-hash');
 const INLINED_ENV_VARS = ['NEXT_PUBLIC_API_BASE_URL'];
 
 function calculateDepsHash() {
-  const lockContent = fs.existsSync(LOCK_FILE)
-    ? fs.readFileSync(LOCK_FILE, 'utf8')
-    : '';
-  const pkgContent = fs.existsSync(PACKAGE_JSON)
-    ? fs.readFileSync(PACKAGE_JSON, 'utf8')
-    : '';
+  const lockContent = fs.existsSync(LOCK_FILE) ? fs.readFileSync(LOCK_FILE, 'utf8') : '';
+  const pkgContent = fs.existsSync(PACKAGE_JSON) ? fs.readFileSync(PACKAGE_JSON, 'utf8') : '';
   const envContent = INLINED_ENV_VARS.map((name) => `${name}=${process.env[name] || ''}`).join(
     '\n',
   );
@@ -160,7 +159,9 @@ function main() {
 
   // Start Next.js dev server
   console.log('🚀 Starting Next.js dev server...\n');
-  try {
+  // Read and remove the owner first so `next dev` and its workers do not inherit it.
+  const owner = vk.takeOwnerFromEnv(process.env);
+  {
     // NOTE: --hostname is not optional. Without it Next binds the wildcard
     // [::]:3000, and on Windows a LATER address-specific bind to
     // 127.0.0.1:3000 by another program wins for that address while our
@@ -172,10 +173,83 @@ function main() {
     // gets the EADDRINUSE instead of silently stealing the port. The
     // backend has bound 127.0.0.1:3001 this way since the 2026-07
     // takeover, and every client in this repo addresses the IP literal.
-    execSync(`next dev --hostname ${DEV_HOSTNAME}`, { stdio: 'inherit', cwd: ROOT });
-  } catch (err) {
-    process.exit(err.status || 1);
+    // NOTE: spawn, not execSync: execSync blocked the event loop, so no timer
+    // (the owner watch) could run while next dev was up.
+    const child = spawn(`next dev --hostname ${DEV_HOSTNAME}`, {
+      stdio: 'inherit',
+      cwd: ROOT,
+      shell: true,
+    });
+    vk.recordSpawnIdentity(child);
+    child.on('error', () => process.exit(1));
+    child.on('exit', (code) => process.exit(code ?? 1));
+    if (owner) watchOwnerAndCleanup({ owner });
   }
 }
 
-main();
+/**
+ * Watch the owning dev.js; when it is gone, kill this wrapper's descendants
+ * (next dev, postcss workers) by identity and exit.
+ *
+ * @param {object} opts - Options / オプション
+ * @param {{pid: number, birth: string}} opts.owner - Owner identity / 持ち主
+ * @param {object} [deps] - Injectable reader, kill, scheduler, exit / 注入
+ * @returns {{tick: () => Promise<void>, stop: () => void}} Watch handle / 見張りの操作
+ */
+function watchOwnerAndCleanup(opts, deps = {}) {
+  const d = {
+    readIdentity: vk.readIdentity,
+    readTableSync: () => vk.readTableSync({ withPort: true, timeoutMs: 8000 }),
+    killSync: (req) => vk.verifiedKillSync(req),
+    auditUnavailable: (table) =>
+      vk.verifiedKillSync({
+        targets: [],
+        table,
+        requirePortOwners: true,
+        source: 'frontend:owner-exit',
+        reason: '3001 の待受所有者を確認できません',
+      }),
+    exit: (code) => process.exit(code),
+    schedule: undefined,
+    ...deps,
+  };
+  return vk.createOwnerWatch({
+    owner: opts.owner,
+    readIdentity: d.readIdentity,
+    schedule: d.schedule,
+    onGone: (reason) => {
+      const deadlineMs = Date.now() + 8000;
+      let table;
+      try {
+        table = d.readTableSync();
+      } catch {
+        table = undefined;
+      }
+      if (!vk.knownPortOwners(table)) {
+        d.auditUnavailable(table);
+        return;
+      }
+      console.warn(`[dev-with-cache-check] owning dev.js is gone (${reason}); stopping next dev`);
+      const targets = vk
+        .listDescendants(table.rows, process.pid)
+        .filter((t) => !table.portOwners.includes(t.pid))
+        .map((t) => ({ ...t, spec: 'descendant' }));
+      if (targets.length > 0) {
+        d.killSync({
+          targets,
+          strictBirth: true,
+          requirePortOwners: true,
+          deadlineMs,
+          source: 'frontend:owner-exit',
+          reason: `owning dev.js is gone (${reason})`,
+          timeoutMs: 8000,
+        });
+      }
+      d.exit(1);
+    },
+  });
+}
+
+module.exports = { watchOwnerAndCleanup };
+
+if (require.main === module) main();

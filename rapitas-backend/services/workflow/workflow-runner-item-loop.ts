@@ -27,7 +27,9 @@ import {
   claimAdvance,
   handOffAfterAdvance,
   isClaimStillOwned,
+  runIfOwned,
 } from './workflow-runner-item-claim';
+import { finishRepairImplementation } from './auto-run/ci-wait/ci-repair-handoff';
 import { guardQueueWrites } from './workflow-runner-queue-guard';
 import { settlePlanCreated } from './workflow-runner-plan-approval';
 import type { ActiveExecution } from './workflow-runner.types';
@@ -247,6 +249,22 @@ export async function runItemPhaseLoop(
 
     // Phase completion notification + logging
     await deps.logPhaseTransition(item.taskId, currentStatus, result.status);
+    if (result.role === 'implementer' && result.status !== currentStatus) {
+      let handedOff = false;
+      const owned = await runIfOwned(
+        claim,
+        item.taskId,
+        null,
+        async () => null,
+        true,
+        async (tx) => {
+          handedOff = await finishRepairImplementation(tx, claim, item.taskId, result.status);
+        },
+      );
+      if (handedOff)
+        deps.broadcastItemUpdate(item.id, item.taskId, 'phase_completed', result.status);
+      if (!owned.ran || handedOff) break;
+    }
     if (await queue.updateStatus(item.id, 'running', { currentPhase: result.status })) {
       deps.broadcastItemUpdate(item.id, item.taskId, 'phase_completed', result.status);
     }

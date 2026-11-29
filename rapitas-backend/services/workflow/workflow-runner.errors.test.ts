@@ -1,13 +1,10 @@
-/**
- * workflow-runner.errors.test
- *
- * Covers WorkflowRunner error paths not already exercised by
- * workflow-runner-shutdown.test.ts (which covers the shutdown-vs-non-shutdown
- * classification in the catch block): terminal-failure propagation to a subtask's
- * parent, processQueue's concurrency-limited dequeue loop, and processQueue
- * swallowing a dequeue error instead of crashing the poll cycle.
- */
+/** Covers the runner's terminal failures, vanished tasks and dequeue loop. */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { prepareRepairAcquisition } from './auto-run/ci-wait/ci-repair-preempt-park';
+import {
+  fakeThemeAutoRun,
+  runningRow,
+} from './auto-run/parallel/__tests__/fake-theme-auto-run.test-support';
 import type { QueueItem } from './workflow-queue';
 import type { WorkflowAdvanceResult } from './workflow-types';
 import type { TaskWorkflowState } from '../task/task-resolver';
@@ -40,13 +37,14 @@ mock.module('../../config', () => ({
   getProjectRoot: () => '/tmp/rapitas-test',
 }));
 
-let taskRow: TaskWorkflowState | null = {
+const initialTaskRow: TaskWorkflowState = {
   id: 9,
   status: 'in-progress',
   workflowStatus: 'in_progress',
   workflowMode: null,
   parentId: 77,
 };
+let taskRow: TaskWorkflowState | null = initialTaskRow;
 const resolveTaskWorkflowStateMock = mock(
   (): Promise<TaskWorkflowState | null> => Promise.resolve(taskRow),
 );
@@ -82,23 +80,16 @@ const updateStatusMock = mock(
     extra?: { currentPhase?: string; errorMessage?: string; result?: string },
   ) =>
     Promise.resolve({
-      id,
-      taskId: 1,
+      ...queueItem(id, 1),
       status,
-      currentPhase: extra?.currentPhase ?? 'in_progress',
-      priority: 0,
-      dependencies: [],
-      retryCount: 0,
-      maxRetries: 3,
-      errorMessage: extra?.errorMessage ?? null,
-      queuedAt: new Date(),
       startedAt: null,
-      completedAt: null,
-      orchestraSessionId: null,
+      currentPhase: extra?.currentPhase ?? 'in_progress',
+      errorMessage: extra?.errorMessage ?? null,
     }),
 );
 const retryIfPossibleMock = mock(() => Promise.resolve(false));
 let maxConcurrency = 2;
+let phaseTimeoutMs = 5_000;
 
 const queueMock = {
   getMaxConcurrency: () => maxConcurrency,
@@ -119,23 +110,12 @@ const advanceWorkflowMock = mock((taskId: number) => advanceWorkflowImpl(taskId)
 
 mock.module('./workflow-orchestrator', () => ({
   WorkflowOrchestrator: { getInstance: () => ({ advanceWorkflow: advanceWorkflowMock }) },
-  resolveWorkflowDir: mock(() => ''),
-  readWorkflowFile: mock(() => Promise.resolve(null)),
-  writeWorkflowFile: mock(() => Promise.resolve()),
-  buildRoleContext: mock(() => ({})),
-  callAnthropicAPI: mock(() => Promise.resolve('')),
-  callOpenAIAPI: mock(() => Promise.resolve('')),
-  decryptApiKey: mock(() => ''),
-  resolveSystemPromptContent: mock(() => Promise.resolve('')),
 }));
 
-// A rejecting advanceWorkflow leaves a brief unhandled-rejection window between
-// creating executionPromise and Promise.race attaching its handler (the code
-// awaits a dynamic import in between). Mocking this module (vs. real
-// filesystem-backed resolution) keeps that window short and deterministic.
+// Keep phase timing independent of the workstation's settings.
 mock.module('../agents/execution-timeouts', () => ({
   DEFAULT_PHASE_TIMEOUT_MS: 30 * 60 * 1000,
-  getPhaseTimeoutMs: () => 5000,
+  getPhaseTimeoutMs: () => phaseTimeoutMs,
   getWorkflowLockTtlMs: () => 10000,
   getAgentTimeoutMs: () => 4000,
 }));
@@ -165,10 +145,6 @@ mock.module('./subtask-completion-handler', () => ({
 
 const { WorkflowRunner } = await import('./workflow-runner');
 
-function resetRunner(): void {
-  (WorkflowRunner as unknown as { instance: unknown }).instance = undefined;
-}
-
 function resetMocks(): void {
   errorMock.mockClear();
   warnMock.mockClear();
@@ -184,14 +160,9 @@ function resetMocks(): void {
   taskRowConfirmedAbsentMock.mockReset().mockResolvedValue(false);
   dequeueSequence = [];
   maxConcurrency = 2;
+  phaseTimeoutMs = 5_000;
   advanceWorkflowImpl = () => new Promise(() => {});
-  taskRow = {
-    id: 9,
-    status: 'in-progress',
-    workflowStatus: 'in_progress',
-    workflowMode: null,
-    parentId: 77,
-  };
+  taskRow = initialTaskRow;
 }
 
 async function waitUntil(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -220,26 +191,28 @@ function queueItem(id: number, taskId: number): QueueItem {
   };
 }
 
-describe('WorkflowRunner — terminal failure propagation', () => {
-  beforeEach(() => {
-    resetMocks();
-    resetRunner();
-  });
+beforeEach(() => {
+  resetMocks();
+  (WorkflowRunner as unknown as { instance: unknown }).instance = undefined;
+});
 
+async function runQueuedItem(item: QueueItem | Error): Promise<void> {
+  const runner = WorkflowRunner.getInstance();
+  dequeueSequence = [item];
+  runner.startProcessing(60_000);
+  // Give registration a turn before testing for an empty active set.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitUntil(() => runner.getStatus().activeItems === 0);
+  await runner.stopProcessing();
+}
+
+describe('WorkflowRunner — terminal failure propagation', () => {
   test('a subtask that exhausts its retry budget is marked failed and its parent notified', async () => {
     advanceWorkflowImpl = () => Promise.reject(new Error('agent crashed hard'));
     retryIfPossibleMock.mockResolvedValueOnce(false);
     const item = queueItem(50, taskRow.id);
 
-    const runner = WorkflowRunner.getInstance();
-    dequeueSequence = [item];
-    runner.startProcessing(60_000);
-    // A short head start: all deps resolve instantly, so the whole pass can finish
-    // inside one microtask burst — polling for activeItems===0 too early would
-    // race stopProcessing() against the item registering (see other *.test.ts files).
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await waitUntil(() => runner.getStatus().activeItems === 0);
-    await runner.stopProcessing();
+    await runQueuedItem(item);
 
     expect(updateStatusMock).toHaveBeenCalledWith(item.id, 'failed', {
       errorMessage: 'agent crashed hard',
@@ -257,12 +230,7 @@ describe('WorkflowRunner — terminal failure propagation', () => {
     retryIfPossibleMock.mockResolvedValueOnce(false);
     const item = queueItem(51, taskRow.id);
 
-    const runner = WorkflowRunner.getInstance();
-    dequeueSequence = [item];
-    runner.startProcessing(60_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await waitUntil(() => runner.getStatus().activeItems === 0);
-    await runner.stopProcessing();
+    await runQueuedItem(item);
 
     expect(taskUpdateMock).not.toHaveBeenCalled();
     expect(onSubtaskCompletedMock).not.toHaveBeenCalled();
@@ -270,22 +238,12 @@ describe('WorkflowRunner — terminal failure propagation', () => {
 });
 
 describe('WorkflowRunner — vanished-task guard (task 651)', () => {
-  beforeEach(() => {
-    resetMocks();
-    resetRunner();
-  });
-
   test('a confirmed-absent task row is cancelled without consuming a retry', async () => {
     taskRow = null;
     taskRowConfirmedAbsentMock.mockResolvedValueOnce(true);
     const item = queueItem(70, 648);
 
-    const runner = WorkflowRunner.getInstance();
-    dequeueSequence = [item];
-    runner.startProcessing(60_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await waitUntil(() => runner.getStatus().activeItems === 0);
-    await runner.stopProcessing();
+    await runQueuedItem(item);
 
     expect(updateStatusMock).toHaveBeenCalledWith(
       item.id,
@@ -301,12 +259,7 @@ describe('WorkflowRunner — vanished-task guard (task 651)', () => {
     retryIfPossibleMock.mockResolvedValueOnce(false);
     const item = queueItem(71, 9);
 
-    const runner = WorkflowRunner.getInstance();
-    dequeueSequence = [item];
-    runner.startProcessing(60_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await waitUntil(() => runner.getStatus().activeItems === 0);
-    await runner.stopProcessing();
+    await runQueuedItem(item);
 
     expect(updateStatusMock).toHaveBeenCalledWith(item.id, 'failed', {
       errorMessage: 'Task 9 not found',
@@ -315,11 +268,6 @@ describe('WorkflowRunner — vanished-task guard (task 651)', () => {
 });
 
 describe('WorkflowRunner — non-runnable phase result is a skip, not a failure', () => {
-  beforeEach(() => {
-    resetMocks();
-    resetRunner();
-  });
-
   async function runOnePhase(error: string, itemId: number): Promise<void> {
     advanceWorkflowImpl = () =>
       Promise.resolve({ success: false, error } as unknown as WorkflowAdvanceResult);
@@ -348,11 +296,6 @@ describe('WorkflowRunner — non-runnable phase result is a skip, not a failure'
 });
 
 describe('WorkflowRunner — processQueue dequeue loop', () => {
-  beforeEach(() => {
-    resetMocks();
-    resetRunner();
-  });
-
   test('stops dequeuing once activeExecutions reaches maxConcurrency', async () => {
     maxConcurrency = 2;
     const itemA = queueItem(60, 1);
@@ -372,11 +315,8 @@ describe('WorkflowRunner — processQueue dequeue loop', () => {
   });
 
   test('a dequeue error is logged and does not start any execution', async () => {
-    dequeueSequence = [new Error('db connection lost')];
-
     const runner = WorkflowRunner.getInstance();
-    runner.startProcessing(60_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await runQueuedItem(new Error('db connection lost'));
 
     expect(runner.getStatus().activeItems).toBe(0);
     expect(
@@ -385,7 +325,67 @@ describe('WorkflowRunner — processQueue dequeue loop', () => {
         return obj?.err instanceof Error && obj.err.message === 'db connection lost';
       }),
     ).toBe(true);
+  });
+});
 
-    await runner.stopProcessing();
+test('既存のタイムアウトが B を再試行にすると CI 修正 A を先に取り出せる', async () => {
+  phaseTimeoutMs = 80;
+  taskRow = { ...taskRow, parentId: null };
+  const victim = { ...queueItem(90, taskRow.id), themeId: 1, result: null as string | null };
+  const repair = {
+    ...queueItem(91, 12),
+    themeId: 1,
+    status: 'queued',
+    result: JSON.stringify({
+      ciRepairAdmission: { transitionId: 3, attempt: 1, state: 'pending', victimItemId: victim.id },
+    }),
+  };
+  const { model } = fakeThemeAutoRun([runningRow({ currentTaskId: victim.taskId })]);
+  const task = { themeId: 1, status: 'in-progress', workflowStatus: 'in_progress', parentId: null };
+  const tx = {
+    userSettings: { findFirst: async () => null },
+    themeAutoRun: model,
+    task: { findUnique: async () => task },
+    agentSession: { findFirst: async () => null },
+    workflowTransition: {
+      findFirst: async () => ({
+        id: 3,
+        cause: 'ci_repair',
+        toStatus: 'in_progress',
+        metadata: '{"attempt":1}',
+      }),
+    },
+    workflowQueueItem: {
+      count: async () => 0,
+      findMany: async ({
+        where,
+      }: {
+        where: { taskId?: unknown; status?: unknown; OR?: unknown };
+      }) => (where.taskId ? [victim] : where.OR ? [{ ...repair, dependencies: '[]' }] : []),
+      findUnique: async ({ where }: { where: { id: number } }) =>
+        where.id === victim.id ? victim : repair,
+      findUniqueOrThrow: async () => repair,
+      updateMany: async ({ where, data }: { where: { id: number }; data: object }) => {
+        Object.assign(where.id === victim.id ? victim : repair, data);
+        return { count: 1 };
+      },
+    },
+  };
+  retryIfPossibleMock.mockImplementationOnce(async () => {
+    Object.assign(victim, { status: 'queued', startedAt: null, retryCount: 1 });
+    for (const candidate of [victim, repair]) {
+      if ((await prepareRepairAcquisition(tx as never, candidate, 1)).allowed) {
+        dequeueSequence.push(candidate);
+        break;
+      }
+    }
+    return true;
+  });
+  await runQueuedItem(victim);
+  expect(retryIfPossibleMock).toHaveBeenCalledWith(victim.id, expect.stringMatching(/timeout/i));
+  expect(dequeueSequence.map((item) => item.id)).toEqual([repair.id]);
+  expect(JSON.parse(victim.result ?? '{}').ciRepairYield).toMatchObject({
+    phase: 'in_progress',
+    state: 'parked',
   });
 });
