@@ -212,7 +212,7 @@ async function seed() {
 test.each([60, 90])(
   '通常候補の優先度が %i でも空き枠では CI 修正を先に取得する',
   async (priority) => {
-    const { c, running, repair, themeId } = await seed();
+    const { a, c, run, running, repair, themeId } = await seed();
     await db.workflowQueueItem.create({
       data: { themeId, taskId: c.id, priority, queuedAt: new Date(2_000) },
     });
@@ -221,6 +221,10 @@ test.each([60, 90])(
       status: 'running',
     });
     expect(picked?.id).toBe(repair.id);
+    const saved = await db.themeAutoRun.findUniqueOrThrow({ where: { id: run.id } });
+    expect(JSON.parse(saved.companionTasksJson ?? '[]')).toEqual([
+      { taskId: a.id, since: expect.any(Number) },
+    ]);
     expect(await db.workflowQueueItem.findUnique({ where: { id: running.id } })).toEqual(running);
   },
   15_000,
@@ -256,18 +260,19 @@ test('テーマ枠だけが満員のときも実行中の B が境界へ到達�
 }, 15_000);
 
 test('予約を譲った通常候補は、修正中に全体枠だけが空いても取得されない', async () => {
-  const { c, run, repair, running, themeId } = await seed();
+  const { a, c, run, repair, running, themeId } = await seed();
   await db.userSettings.updateMany({ data: { autoRunMaxConcurrencyPerTheme: 1 } });
   await db.workflowQueueItem.update({ where: { id: running.id }, data: { status: 'completed' } });
   await db.themeAutoRun.update({ where: { id: run.id }, data: { currentTaskId: c.id } });
   const normal = await queue.enqueue({ taskId: c.id, themeId, priority: 90 });
   expect((await queue.dequeue())?.id).toBe(repair.id);
+  const saved = await db.themeAutoRun.findUnique({ where: { id: run.id } });
+  expect(saved?.currentTaskId).toBe(a.id);
   expect(await queue.dequeue()).toBeNull();
   expect(await db.workflowQueueItem.findUnique({ where: { id: normal.id } })).toMatchObject({
     status: 'queued',
   });
 }, 15_000);
-
 test.each([true, false])(
   '同じ空きを読んだ予約の後着は CAS が0件となる（修正が先=%s）',
   async (repairFirst) => {

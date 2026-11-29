@@ -10,6 +10,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { WorkflowQueueService } from './workflow-queue';
+import { themeGate } from './workflow-direct-theme-gate';
 import { prepareRepairAcquisition } from './auto-run/ci-wait/ci-repair-preempt-park';
 import { withReservationTransaction } from './auto-run/ci-wait/ci-repair-admission';
 import { narrowWorkflowStatus } from './workflow-types.guards.generated';
@@ -284,24 +285,4 @@ export async function runWithDirectSlotIfPaused<T extends { success?: boolean; h
   const started = await startWithDirectSlotIfPaused(taskId, fn);
   if (started.status === 'deferred') return started;
   return { status: 'ran', value: await started.done };
-}
-
-/**
- * 稼働中・idle・未設定は open、一時停止は gated、読取失敗は unreadable。
- * unreadable は空き枠の有無にかかわらず直接実行を見送る。
- */
-async function themeGate(taskId: number): Promise<'open' | 'gated' | 'unreadable'> {
-  try {
-    const task = await prisma.task.findUnique({ where: { id: taskId }, select: { themeId: true } });
-    if (task?.themeId == null) return 'open';
-    const run = await prisma.themeAutoRun.findFirst({
-      where: { themeId: task.themeId },
-      select: { status: true },
-    });
-    const status = run?.status ?? '';
-    return status.startsWith('paused') || status === 'stopping' ? 'gated' : 'open';
-  } catch (err) {
-    log.warn({ taskId, err }, '[DirectSlot] テーマ状態を読めないため直接実行を待機');
-    return 'unreadable';
-  }
 }

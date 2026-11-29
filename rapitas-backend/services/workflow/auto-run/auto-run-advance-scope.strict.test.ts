@@ -159,6 +159,26 @@ test('CI 待ち PR の差分が不明なら予約しない', async () => {
   expect(enqueue).not.toHaveBeenCalled();
 });
 
+test('CI 待ちの PR が未登録なら同伴候補の予約と投入を保留する', async () => {
+  waiting = [{ taskId: 7 }];
+  openPrs = [];
+  const { result, writes, enqueue } = select('todo');
+  expect(await result).toEqual({ selected: null, reason: 'all_overlap_deferred' });
+  expect(writes).toHaveLength(0);
+  expect(enqueue).not.toHaveBeenCalled();
+});
+
+test('CI 待ちのタスクが実完了した後は通常 PR のフォールバックで同伴を投入する', async () => {
+  waiting = [{ taskId: 7 }];
+  expect((await select('todo').result).selected).toBeNull();
+
+  waiting = [];
+  const { result, writes, enqueue } = select('todo');
+  expect(await result).toEqual({ selected: 9 });
+  expect(writes).toHaveLength(1);
+  expect(enqueue).toHaveBeenCalledTimes(1);
+});
+
 test('CI 待ちの遷移照会に失敗した場合は予約を保留し、次の選定で再評価する', async () => {
   waiting = [{ taskId: 7 }];
   files = ['desktop/src/window.ts'];

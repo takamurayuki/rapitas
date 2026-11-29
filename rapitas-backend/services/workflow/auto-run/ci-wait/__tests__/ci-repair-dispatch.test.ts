@@ -51,12 +51,9 @@ const queue = WorkflowQueueService.getInstance();
 
 afterAll(async () => {
   await db.$disconnect();
-  if (
-    realpathSync(dir)
-      .toLowerCase()
-      .startsWith(realpathSync(tmpdir()).toLowerCase() + '\\') ||
-    realpathSync(dir).startsWith(realpathSync(tmpdir()) + '/')
-  )
+  const actual = realpathSync(dir);
+  const temp = realpathSync(tmpdir());
+  if (actual.toLowerCase().startsWith(temp.toLowerCase() + '\\') || actual.startsWith(temp + '/'))
     rmSync(dir, { recursive: true, force: true });
 });
 
@@ -164,8 +161,22 @@ async function round(
     await db.task.update({ where: { id }, data: { workflowStatus: next } });
     return { success: true, role: 'researcher', status: next };
   });
+  if (retry) {
+    const before = await db.workflowQueueItem.findUnique({ where: { id: item.id } });
+    await db.$executeRaw`CREATE TRIGGER reject_repair_slot AFTER UPDATE OF currentTaskId ON ThemeAutoRun
+      BEGIN UPDATE ThemeAutoRun SET currentTaskId = OLD.currentTaskId WHERE id = NEW.id; END`;
+    try {
+      expect(await queue.dequeue()).toBeNull();
+      expect(await db.workflowQueueItem.findUnique({ where: { id: item.id } })).toEqual(before);
+      expect(cycleEvents).not.toContain('task.preempted_for_ci_repair');
+    } finally {
+      await db.$executeRaw`DROP TRIGGER reject_repair_slot`;
+    }
+  }
   const repair = await queue.dequeue();
   expect(repair?.taskId).toBe(a);
+  const head = async () => (await db.themeAutoRun.findFirst({ where: { themeId } }))?.currentTaskId;
+  expect(await head()).toBe(a);
   const parked = await db.workflowQueueItem.findUniqueOrThrow({ where: { id: item.id } });
   expect(yieldOf(parked as never)).toMatchObject({ state: 'parked', phase: next });
   expect(parked.retryCount).toBe(retry ? 1 : 0);
@@ -176,6 +187,7 @@ async function round(
   });
   const resumed = await queue.dequeue();
   expect(resumed?.id).toBe(item.id);
+  expect(await head()).toBe(b);
   return resumed!;
 }
 
@@ -214,6 +226,7 @@ test('修正遷移を照会できない間は通常項目も取得せず、復�
     await db.$executeRaw`ALTER TABLE "UnavailableTransition" RENAME TO "WorkflowTransition"`;
   }
   expect((await queue.dequeue())?.taskId).toBe(a);
+  expect((await db.themeAutoRun.findFirst({ where: { themeId } }))?.currentTaskId).toBe(a);
 }, 30_000);
 
 test.each([
