@@ -1,10 +1,6 @@
 /**
- * task-fit-plan-split テスト
- *
- * 最初の計画の後の判定（#1615）: 7通りの結果で段階 plan の記録と4指標が残ること、
- * 1タスク1回だけ判定すること、分けるときは条件付きの巻き戻し → 巻き戻しの記録 →
- * 退避 → 分割 → 判定の記録 → 再ディスパッチの順になること、退避した計画の再保存を
- * 見分けられること、計画後の分割を planner に伝える文言を確かめる。
+ * task-fit-plan-split テスト（#1615）: 7通りの結果の記録と4指標、1回だけの判定、
+ * 巻き戻しのトランザクションと処理順、再保存の照合、planner への通知を確かめる。
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
@@ -28,16 +24,40 @@ const recordTransition = mock(async (t: { cause: string; metadata?: Record<strin
   });
 });
 
-mock.module('../../../config', () => ({
-  prisma: {
+let createFails = false;
+let archiveFails = false;
+const prismaTask = { findUnique: async () => task };
+// The rollback's state change and record are staged and applied only when the
+// transaction body returns, so a failed create leaves both unchanged (Q1).
+const $transaction = async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+  let staged: typeof task | null = null;
+  const created: Row[] = [];
+  const tx = {
     task: {
-      findUnique: async () => task,
       updateMany: async (args: { where: { workflowStatus: string } }) => {
         calls.push(`updateMany:${args.where.workflowStatus}`);
-        if (rolledCount === 1) task = { ...task, workflowStatus: 'research_done' };
+        if (rolledCount === 1) staged = { ...task, workflowStatus: 'research_done' };
         return { count: rolledCount };
       },
     },
+    workflowTransition: {
+      create: async (args: { data: { cause: string; metadata: string } }) => {
+        if (createFails) throw new Error('write failed');
+        calls.push(`record:${args.data.cause}`);
+        created.push({ cause: args.data.cause, metadata: args.data.metadata, createdAt: 0 });
+        return {};
+      },
+    },
+  };
+  const out = await fn(tx);
+  if (staged) task = staged;
+  transitions.push(...created.map((r) => ({ ...r, createdAt: transitions.length })));
+  return out;
+};
+mock.module('../../../config', () => ({
+  prisma: {
+    task: prismaTask,
+    $transaction,
     workflowTransition: {
       findFirst: async (args: { where: { cause: string } }) =>
         [...transitions].reverse().find((t) => t.cause === args.where.cause) ?? null,
@@ -52,6 +72,7 @@ mock.module('../transition-recorder', () => ({ recordTransition }));
 mock.module('../workflow-file-utils', () => ({
   readWorkflowFile: async () => research,
   archiveWorkflowFile: async (_id: number, type: string) => {
+    if (archiveFails) throw new Error('archive failed');
     calls.push(`archive:${type}`);
     return true;
   },
@@ -100,24 +121,18 @@ beforeEach(() => {
   rolledCount = 1;
   research = twoPurposes;
   splitOk = true;
+  createFails = false;
+  archiveFails = false;
   recordTransition.mockClear();
   runTaskFitSplit.mockClear();
   redispatch.mockClear();
 });
 
 describe('4指標と結果の記録（受入条件1）', () => {
+  const KEYS = ['fileCount', 'independentPurposeCount', 'subsystemCount', 'protectedPathCount'];
   const expectMetrics = (result: string) => {
-    const meta = lastJudged();
-    expect(meta.stage).toBe('plan');
-    expect(meta.result).toBe(result);
-    for (const key of [
-      'fileCount',
-      'independentPurposeCount',
-      'subsystemCount',
-      'protectedPathCount',
-    ]) {
-      expect(meta.metrics).toHaveProperty(key);
-    }
+    expect(lastJudged()).toMatchObject({ stage: 'plan', result });
+    expect(Object.keys(lastJudged().metrics)).toEqual(expect.arrayContaining(KEYS));
   };
 
   test('split: 2目的の計画を分け、巻き戻して記録する', async () => {
@@ -197,6 +212,26 @@ describe('1回だけの判定と処理順（受入条件2、d2・d3）', () => {
     ]);
   });
 
+  test('巻き戻しの記録が保存できなければ状態も戻らず、退避も分割もしない（Q1）', async () => {
+    createFails = true;
+    expect(await run(planWith([A, B]))).toMatchObject({ result: null, rolledBack: false });
+    expect(task.workflowStatus).toBe('plan_created');
+    expect(transitions.filter((t) => t.cause === TASK_FIT_PLAN_CAUSES.rollback)).toHaveLength(0);
+    expect(calls.some((c) => c.startsWith('archive'))).toBe(false);
+    expect(runTaskFitSplit).not.toHaveBeenCalled();
+    // Nothing was judged, so the next save of a plan is checked again.
+    expect(judged()).toHaveLength(0);
+    createFails = false;
+    expect(await run(planWith([A, B]))).toMatchObject({ result: 'split', rolledBack: true });
+  });
+
+  test('確定後に退避が失敗しても承認を止める（rolledBack: true）', async () => {
+    archiveFails = true;
+    expect(await run(planWith([A, B]))).toMatchObject({ rolledBack: true });
+    expect(task.workflowStatus).toBe('research_done');
+    expect(await isSupersededPlanResave(1615, planWith([A, B]))).toBe(true);
+  });
+
   test('判定記録があれば2回目は判定も記録もしない', async () => {
     await run(planWith([A]));
     task = { ...task, workflowStatus: 'plan_created' };
@@ -204,14 +239,10 @@ describe('1回だけの判定と処理順（受入条件2、d2・d3）', () => {
     expect(judged()).toHaveLength(1);
   });
 
-  test('plan_created でなければ何もしない', async () => {
+  test('plan_created でない、または開発テーマでなければ何もしない', async () => {
     task = { ...task, workflowStatus: 'research_done' };
     expect(await run(planWith([A, B]))).toMatchObject({ result: null, rolledBack: false });
-    expect(transitions).toHaveLength(0);
-  });
-
-  test('開発テーマでなければ何もしない', async () => {
-    task = { ...task, theme: { isDevelopment: false } };
+    task = { ...task, workflowStatus: 'plan_created', theme: { isDevelopment: false } };
     expect(await run(planWith([A, B]))).toMatchObject({ result: null });
     expect(transitions).toHaveLength(0);
   });
@@ -222,10 +253,8 @@ describe('1回だけの判定と処理順（受入条件2、d2・d3）', () => {
     expect(second).toMatchObject({ result: null, rolledBack: false });
     expect(runTaskFitSplit).toHaveBeenCalledTimes(1);
   });
-});
 
-describe('ファイル一覧の読み方（d4）', () => {
-  test('宣言フェンスが無ければ本文の変更予定ファイルを数える', async () => {
+  test('d4: 宣言フェンスが無ければ本文の変更予定ファイルを数える', async () => {
     const body = `# 計画\n\n## 変更予定ファイル\n\n| ファイル | 内容 |\n| --- | --- |\n| \`${A}\` | x |\n| \`${B}\` | y |\n`;
     expect(await run(body)).toMatchObject({ result: 'split' });
     expect(lastJudged().metrics.fileCount).toBe(2);
@@ -256,17 +285,15 @@ describe('planner への範囲の通知（チェックリスト5）', () => {
     },
   });
 
-  test('段階 plan なら計画後の見出しと退避済みの1行が出る', async () => {
+  test('段階 plan なら計画後の見出しと退避済みの1行が出て、調査段階の文言は変わらない', async () => {
     const ja = await buildTaskFitSplitContext(db('plan'), 1615, 'ja');
     expect(ja).toContain('## このタスクの範囲（計画後の自動分割）');
     expect(ja).toContain('分割前の計画は退避済み');
-    const en = await buildTaskFitSplitContext(db('plan'), 1615, 'en');
-    expect(en).toContain('after the first plan');
-  });
-
-  test('調査段階の文言は変わらない', async () => {
-    const ja = await buildTaskFitSplitContext(db('research'), 1615, 'ja');
-    expect(ja).toContain('## このタスクの範囲（調査後の自動分割）');
-    expect(ja).not.toContain('退避済み');
+    expect(await buildTaskFitSplitContext(db('plan'), 1615, 'en')).toContain(
+      'after the first plan',
+    );
+    const research = await buildTaskFitSplitContext(db('research'), 1615, 'ja');
+    expect(research).toContain('## このタスクの範囲（調査後の自動分割）');
+    expect(research).not.toContain('退避済み');
   });
 });

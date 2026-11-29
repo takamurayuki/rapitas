@@ -175,11 +175,34 @@ async function splitAfterPlan(
   auto: AutoSplitJudgement,
 ): Promise<PlanFitOutcome> {
   const { metrics } = auto.decision;
-  const rolled = await prisma.task.updateMany({
-    where: { id: taskId, workflowStatus: 'plan_created' },
-    data: { workflowStatus: 'research_done', updatedAt: new Date() },
+  // NOTE: The state change and the guard's record commit together (Q1).
+  // recordTransition swallows write failures, so a separate record could be
+  // lost and leave research_done with nothing for the harvest guard or the
+  // re-save check to read — the withdrawn plan was then saved and approved.
+  // A failed create rolls the state back too and throws to the fail-open catch.
+  const rolled = await prisma.$transaction(async (tx) => {
+    const moved = await tx.task.updateMany({
+      where: { id: taskId, workflowStatus: 'plan_created' },
+      data: { workflowStatus: 'research_done', updatedAt: new Date() },
+    });
+    if (moved.count === 0) return false;
+    await tx.workflowTransition.create({
+      data: {
+        taskId,
+        fromStatus: 'plan_created',
+        toStatus: 'research_done',
+        actor: 'system',
+        cause: TASK_FIT_PLAN_CAUSES.rollback,
+        phase: 'plan',
+        metadata: JSON.stringify({
+          contentHash: hashOf(planContent),
+          reasons: auto.decision.reasons,
+        }),
+      },
+    });
+    return true;
   });
-  if (rolled.count === 0) {
+  if (!rolled) {
     // Approved, bounced or answered meanwhile: the moved state is kept.
     const now = await prisma.task
       .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
@@ -190,16 +213,6 @@ async function splitAfterPlan(
     });
     return { result: 'status_moved', rolledBack: false, metrics };
   }
-  // The guard's record goes first so a harvest of this plan stops as early as possible.
-  await recordTransition({
-    taskId,
-    fromStatus: 'plan_created',
-    toStatus: 'research_done',
-    actor: 'system',
-    cause: TASK_FIT_PLAN_CAUSES.rollback,
-    phase: 'plan',
-    metadata: { contentHash: hashOf(planContent), reasons: auto.decision.reasons },
-  }).catch((err) => log.warn({ err, taskId }, '[task-fit-plan] could not record the rollback'));
   await archiveWorkflowFile(taskId, 'plan');
   const done = await runTaskFitSplit(taskId, auto.parts, {
     stage: 'plan',

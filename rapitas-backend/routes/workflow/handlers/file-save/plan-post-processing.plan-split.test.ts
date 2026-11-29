@@ -18,20 +18,30 @@ const matches = (where: Record<string, unknown>) =>
   Object.entries(where).every(([k, v]) =>
     k === 'id' ? true : v instanceof Date ? task.updatedAt === v : task[k] === v,
   );
+const fakeUpdateMany = async (args: { where: Record<string, unknown>; data: Task }) => {
+  if (args.data.workflowStatus === 'plan_approved') runnerApprovals.push(args);
+  if (!matches(args.where)) return { count: 0 };
+  task = { ...task, ...args.data };
+  return { count: 1 };
+};
+let createFails = false;
+const rollbackCreate = async (args: { data: { cause: string; metadata: string } }) => {
+  if (createFails) throw new Error('write failed');
+  transitions.push({ cause: args.data.cause, metadata: args.data.metadata });
+  return {};
+};
 mock.module('../../../../config/database', () => ({
   prisma: {
+    // The rollback runs in a transaction; the same fakes stand in for tx.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ task: { updateMany: fakeUpdateMany }, workflowTransition: { create: rollbackCreate } }),
     task: {
       findUnique: async () => task,
       update: async (args: { data: Record<string, unknown> }) => {
         task = { ...task, ...args.data };
         return task;
       },
-      updateMany: async (args: { where: Record<string, unknown>; data: Task }) => {
-        if (args.data.workflowStatus === 'plan_approved') runnerApprovals.push(args);
-        if (!matches(args.where)) return { count: 0 };
-        task = { ...task, ...args.data };
-        return { count: 1 };
-      },
+      updateMany: (args: { where: Record<string, unknown>; data: Task }) => fakeUpdateMany(args),
     },
     workflowTransition: {
       findFirst: async (args: { where: { cause: string } }) =>
@@ -75,8 +85,9 @@ mock.module('../../../../services/workflow/workflow-file-utils', () => ({
 mock.module('../../../../services/workflow/workflow-redispatch', () => ({
   scheduleWorkflowRedispatch: () => {},
 }));
+const runTaskFitSplit = mock(async (..._args: unknown[]) => ({ ok: true, followUpTaskIds: [200] }));
 mock.module('../../../../services/workflow/task-fit/auto-split/task-fit-split', () => ({
-  runTaskFitSplit: async () => ({ ok: true, followUpTaskIds: [200] }),
+  runTaskFitSplit,
   noteSplitFailure: async () => {},
 }));
 mock.module('../../../../services/workflow/phase-critic/critic-rejection-guard', () => ({
@@ -143,6 +154,8 @@ beforeEach(() => {
   researchGate = Promise.resolve();
   maybeAutoApprovePlan.mockClear();
   writeWorkflowFile.mockClear();
+  runTaskFitSplit.mockClear();
+  createFails = false;
 });
 
 describe('分けると判定した計画（受入条件2、HTTP）', () => {
@@ -186,6 +199,26 @@ describe('分けると判定した計画（受入条件2、HTTP）', () => {
     const revised = await prepareAndPersistContent({ ...params, body: planWith([A]) });
     expect(revised.ok).toBe(true);
     expect(writeWorkflowFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('巻き戻しの記録の保存失敗（受入条件2、Q1）', () => {
+  test('状態は plan_created のまま分割せず、同一本文の再保存は次の判定で分ける', async () => {
+    const plan = planWith([A, B]);
+    createFails = true;
+    await post(plan);
+    expect(runTaskFitSplit).not.toHaveBeenCalled();
+    expect(transitions.map((t) => t.cause)).not.toContain('task_fit_plan_split_rollback');
+    expect(judged()).toHaveLength(0);
+    // No split happened, so the unchanged plan may take the usual approval path.
+    expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
+
+    createFails = false;
+    task = { ...task, workflowStatus: 'plan_created' };
+    maybeAutoApprovePlan.mockClear();
+    expect(await post(plan)).toMatchObject({ newStatus: 'research_done', autoApproved: false });
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(runTaskFitSplit).toHaveBeenCalledTimes(1);
   });
 });
 

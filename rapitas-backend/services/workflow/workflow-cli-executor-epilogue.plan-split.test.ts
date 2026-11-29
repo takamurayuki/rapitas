@@ -18,19 +18,27 @@ type Where = { cause?: string | { in: string[] }; createdAt?: { gte: Date } };
 const hit = (t: Row, w: Where) =>
   (typeof w.cause === 'string' ? t.cause === w.cause : !w.cause || w.cause.in.includes(t.cause)) &&
   (!w.createdAt || t.createdAt.getTime() >= w.createdAt.gte.getTime());
+const fakeUpdateMany = async (args: { where: Record<string, unknown>; data: Task }) => {
+  const ok = Object.entries(args.where).every(([k, v]) => k === 'id' || task[k] === v);
+  if (ok) task = { ...task, ...args.data };
+  return { count: ok ? 1 : 0 };
+};
+const rollbackCreate = async (args: { data: { cause: string; metadata: string } }) => {
+  transitions.push({ cause: args.data.cause, metadata: args.data.metadata, createdAt: new Date() });
+  return {};
+};
 mock.module('../../config/database', () => ({
   prisma: {
+    // The rollback runs in a transaction; the same fakes stand in for tx.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ task: { updateMany: fakeUpdateMany }, workflowTransition: { create: rollbackCreate } }),
     task: {
       findUnique: async () => task,
       update: async (args: { data: Record<string, unknown> }) => {
         task = { ...task, ...args.data };
         return task;
       },
-      updateMany: async (args: { where: Record<string, unknown>; data: Task }) => {
-        const ok = Object.entries(args.where).every(([k, v]) => k === 'id' || task[k] === v);
-        if (ok) task = { ...task, ...args.data };
-        return { count: ok ? 1 : 0 };
-      },
+      updateMany: (args: { where: Record<string, unknown>; data: Task }) => fakeUpdateMany(args),
     },
     workflowTransition: {
       findFirst: async (args: { where: Where }) =>
