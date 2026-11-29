@@ -6,7 +6,8 @@
  * Not responsible for checking that the directory is still a worktree, for
  * fetching, or for patch bodies.
  */
-import { lstat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runGitCommand } from '../../github/git-exec';
 import { assertSafeGitRef } from '../../../utils/common/branch-name-generator';
@@ -117,17 +118,26 @@ async function readTracked(git: Git, base: string): Promise<ChangedFile[]> {
 }
 
 async function countLines(file: string): Promise<number | null> {
+  // NOTE: Check and read the SAME open handle. A path-based lstat followed by a
+  // path-based readFile lets the file be swapped in between (CodeQL
+  // js/file-system-race). O_NOFOLLOW keeps a symlink from leading the read
+  // outside the worktree; it is 0 on Windows, where git rarely checks out links.
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(
+    () => null,
+  );
+  if (!handle) return null;
   try {
-    // lstat: a symlink must not lead the read outside the worktree.
-    const info = await lstat(file);
+    const info = await handle.stat();
     if (!info.isFile() || info.size > MAX_COUNTED_BYTES) return null;
-    const content = await readFile(file);
+    const content = await handle.readFile();
     if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return null;
     let lines = 0;
     for (const byte of content) if (byte === 10) lines++;
     return content.length > 0 && content[content.length - 1] !== 10 ? lines + 1 : lines;
   } catch {
     return null;
+  } finally {
+    await handle.close().catch(() => {});
   }
 }
 
