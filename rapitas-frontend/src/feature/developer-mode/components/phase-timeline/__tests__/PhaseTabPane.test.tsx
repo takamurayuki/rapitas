@@ -2,7 +2,12 @@ import { render, screen } from '@testing-library/react';
 import { PhaseTabPane } from '../PhaseTabPane';
 import type { PhaseIteration } from '../../../hooks/usePhaseTimeline';
 
-vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
+// Embeds n/total so that dividers of different runs stay distinct strings
+// (identical ones would be merged into one ×N entry).
+vi.mock('next-intl', () => ({
+  useTranslations: () => (key: string, params?: { n?: number; total?: number }) =>
+    params?.n ? `${key} ${params.n}/${params.total}` : key,
+}));
 vi.mock('@/utils/api', () => ({ API_BASE_URL: 'http://test:3001' }));
 
 const iteration: PhaseIteration = {
@@ -28,7 +33,37 @@ const response = (logs: string[]) => ({
   ok: true,
   json: async () => ({ success: true, logs: logs.map((logChunk) => ({ logChunk })) }),
 });
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
 afterEach(() => vi.unstubAllGlobals());
+
+// Adjacent dividers render inside ONE element, so count occurrences in the text.
+const dividers = (container: HTMLElement) =>
+  container.textContent?.match(/runDivider \d+\/\d+/g) ?? [];
+
+function renderRuns(runLogs: string[][], extra: Partial<PhaseIteration> = {}) {
+  const fetch = vi.fn();
+  runLogs.forEach((logs) => fetch.mockResolvedValueOnce(response(logs)));
+  vi.stubGlobal('fetch', fetch);
+  return render(
+    <PhaseTabPane
+      {...props}
+      iteration={{
+        ...iteration,
+        status: 'completed',
+        executionIds: runLogs.map((_, i) => i + 1),
+        ...extra,
+      }}
+    />,
+  );
+}
 
 it('loads new planning logs when the timeline grows without live SSE', async () => {
   const fetch = vi
@@ -82,7 +117,75 @@ it('labels a diff-review juror run and shows its verdict instead of an empty run
       }}
     />,
   );
-  expect(await screen.findByText('reviewRunDivider')).toBeTruthy();
-  expect(screen.getByText('reviewRunResult')).toBeTruthy();
-  expect(screen.queryByText('runDivider')).toBeNull();
+  expect(await screen.findByText(/reviewRunDivider 2\/2/)).toBeTruthy();
+  expect(screen.getByText(/reviewRunResult/)).toBeTruthy();
+  expect(dividers(document.body)).toEqual([]);
+});
+
+it('adds no divider before a run whose lines are all removed from the view', async () => {
+  const view = renderRuns([['alpha progress note'], ['', '   ', 'ok']]);
+  await screen.findByText(/alpha progress note/);
+  expect(dividers(view.container)).toEqual([]);
+});
+
+it('adds no divider before a run that has no log lines', async () => {
+  const view = renderRuns([['alpha progress note'], []]);
+  await screen.findByText(/alpha progress note/);
+  expect(dividers(view.container)).toEqual([]);
+});
+
+it('keeps the original run numbers on the dividers of runs that have lines', async () => {
+  const view = renderRuns([
+    ['alpha progress note'],
+    [],
+    ['bravo progress note'],
+    ['', 'ok'],
+    ['charlie progress note'],
+  ]);
+  await screen.findByText(/charlie progress note/);
+  expect(dividers(view.container)).toEqual(['runDivider 3/5', 'runDivider 5/5']);
+});
+
+it('numbers the first visible run by its own position when earlier runs are empty', async () => {
+  const view = renderRuns([[], ['bravo progress note']]);
+  await screen.findByText(/bravo progress note/);
+  expect(dividers(view.container)).toEqual(['runDivider 2/2']);
+});
+
+it('shows the empty state when every run of a multi-run iteration is empty', async () => {
+  const view = renderRuns([[], [], []], { modelName: 'some-model' });
+  await screen.findByText('noLogsYet');
+  expect(dividers(view.container)).toEqual([]);
+});
+
+it('keeps the heading of a juror run that has no log lines', async () => {
+  const view = renderRuns([['alpha progress note'], []], {
+    runs: [
+      { executionId: 1 },
+      { executionId: 2, review: { seatId: null, model: null, verdict: 'pass', findings: 0 } },
+    ],
+  });
+  await screen.findByText(/reviewRunDivider 2\/2/);
+  expect(view.container.textContent).toContain('reviewRunResult');
+  expect(dividers(view.container)).toEqual([]);
+});
+
+it('puts the divider before live lines when the running run has nothing stored yet', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(response(['alpha progress note']))
+    .mockResolvedValueOnce(response([]));
+  vi.stubGlobal('fetch', fetch);
+  const view = render(
+    <PhaseTabPane
+      {...props}
+      iteration={{ ...iteration, executionIds: [1, 2] }}
+      isLive
+      liveLogLines={['bravo live note']}
+    />,
+  );
+  await screen.findByText(/alpha progress note/);
+  const text = view.container.textContent ?? '';
+  expect(dividers(view.container)).toEqual(['runDivider 2/2']);
+  expect(text.indexOf('runDivider 2/2')).toBeLessThan(text.indexOf('bravo live note'));
 });
