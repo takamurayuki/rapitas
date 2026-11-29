@@ -75,13 +75,9 @@ let selfReviewImpl: () => Promise<unknown> = async () => ({
   scenarioRows: [{ id: 'AC1-main' }],
 });
 const runSelfReviewForJobMock = mock(() => selfReviewImpl());
-mock.module('./self-check/self-review-runner', () => ({
-  SELF_REVIEW_MODEL: 'm',
-  SELF_REVIEW_TIMEOUT_MS: 1,
-  findingKey: () => 'k',
-  buildSelfReviewPrompt: () => '',
-  parseSelfReviewReply: () => [],
-  runSelfReview: async () => ({}),
+mock.module('./self-check/self-review-once', () => ({
+  PANEL_EVENTS: {},
+  panelCorrelationId: () => 'c',
   runSelfReviewForJob: runSelfReviewForJobMock,
 }));
 

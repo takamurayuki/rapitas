@@ -73,13 +73,9 @@ let selfReviewImpl: () => Promise<unknown> = async () => ({
   scenarioRows: [{ id: 'AC1-main' }],
 });
 const runSelfReviewForJobMock = mock(() => selfReviewImpl());
-mock.module('./self-review-runner', () => ({
-  SELF_REVIEW_MODEL: 'm',
-  SELF_REVIEW_TIMEOUT_MS: 1,
-  findingKey: () => 'k',
-  buildSelfReviewPrompt: () => '',
-  parseSelfReviewReply: () => [],
-  runSelfReview: async () => ({}),
+mock.module('./self-review-once', () => ({
+  PANEL_EVENTS: {},
+  panelCorrelationId: () => 'c',
   runSelfReviewForJob: runSelfReviewForJobMock,
 }));
 
@@ -152,6 +148,40 @@ describe('self-review beside the gate (task 1583)', () => {
       Record<string, unknown>,
     ];
     expect(outcome).toMatchObject({ ok: false });
+  });
+});
+
+// Task 1587 (acceptance 2 and 4): the panel's findings reach the job record only.
+describe('panel findings never decide pass/fail (task 1587)', () => {
+  const run = async (taskId: number) => {
+    const { cacheInputsBefore, keyBefore } = await beginVerificationRun(taskId, 'C:/wt/t');
+    await runVerificationGateAndRecord(taskId, 'run-p', 'C:/wt/t', cacheInputsBefore, keyBefore);
+    return recordJobFinishMock.mock.calls[0]![2] as Record<string, unknown>;
+  };
+
+  it('a blocker finding leaves ok:true and is not passed to the gate', async () => {
+    runSelfReviewForJobMock.mockClear();
+    selfReviewImpl = async () => ({
+      status: 'ok',
+      model: 'm',
+      findings: [{ key: 'PANEL-KEY', severity: 'blocker', summary: 'PANEL-SUMMARY' }],
+      scenarioRows: [],
+    });
+    const outcome = await run(12);
+    expect(outcome).toMatchObject({ ok: true, machineChecksOk: true });
+    expect(JSON.stringify(runAutomatedVerificationMock.mock.calls)).not.toContain('PANEL-');
+    // Task 1587: the once-per-task limit needs the task id.
+    expect((runSelfReviewForJobMock.mock.calls[0] as unknown[])[0]).toBe(12);
+  });
+
+  it('no findings leaves a failing check failed', async () => {
+    selfReviewImpl = async () => ({ status: 'ok', model: 'm', findings: [], scenarioRows: [] });
+    runAutomatedVerificationMock.mockImplementationOnce(async () => ({
+      ok: false,
+      summary: 'x',
+      checks: [],
+    }));
+    expect(await run(13)).toMatchObject({ ok: false, machineChecksOk: false });
   });
 });
 

@@ -115,6 +115,35 @@ describe('parseSelfReviewReply', () => {
   });
 });
 
+// Task 1587: the panel needs a verifiable location for every finding.
+describe('file and line (task 1587)', () => {
+  const parse = (item: Record<string, unknown>) =>
+    parseSelfReviewReply(JSON.stringify({ findings: [{ summary: 's', ...item }] }))![0]!;
+
+  test('are kept, with the path normalized; a digit string line is accepted', () => {
+    expect(parse({ file: './src\\a.ts', line: 12 })).toMatchObject({ file: 'src/a.ts', line: 12 });
+    expect(parse({ file: 'a.ts', line: '7' }).line).toBe(7);
+  });
+
+  test.each([0, -1, 1.5, '5e2', '0x10', '5abc', '', null, undefined])(
+    'line %p becomes null',
+    (line) => {
+      expect(parse({ file: 'a.ts', line }).line).toBeNull();
+    },
+  );
+
+  test('missing file is null; the prompt asks for both and carries the lens focus', () => {
+    expect(parse({}).file).toBeNull();
+    const rows = buildScenarioRows(input.acceptanceCriteria);
+    const p = buildSelfReviewPrompt({ ...input, focus: '順番の観点だけ' }, rows);
+    expect(p).toContain('"file"');
+    expect(p).toContain('"line"');
+    expect(p).toContain('示せない指摘は書かない');
+    expect(p).toContain('順番の観点だけ');
+    expect(buildSelfReviewPrompt(input, rows)).not.toContain('今回見る観点');
+  });
+});
+
 describe('findingKey', () => {
   test('is the same whatever the order or wording of the reply', () => {
     const a = parseSelfReviewReply(

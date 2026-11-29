@@ -173,7 +173,14 @@ export function decideHandoff(input: HandoffInput): HandoffDecision {
   }
 
   const review = job.selfReview;
-  if (review && review.status !== 'ok') {
+  // NOTE: Task 1587 — the carried findings could not be read. As a note they would
+  // vanish and the task would pass, so it is held until a re-run reads them.
+  if (review?.status === 'carry_unavailable') {
+    blockers.push({
+      kind: 'unprocessed_findings',
+      detail: '持ち越した指摘を読み出せない。run-verification をやり直す',
+    });
+  } else if (review && review.status !== 'ok') {
     notes.push({ kind: 'self_review_unavailable', detail: `自己レビューは ${review.status}` });
   } else if (!review) {
     notes.push({ kind: 'self_review_unavailable', detail: '自己レビューの結果がない' });
