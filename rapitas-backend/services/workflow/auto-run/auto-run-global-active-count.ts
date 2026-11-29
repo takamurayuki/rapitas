@@ -6,6 +6,7 @@
  * Paused/stopping themes stop holding a slot once their agent has finished.
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
+import { PARK_RESULT_PREFIX } from './parallel/parked-mark';
 
 /** Theme statuses that will not dispatch a next phase on their own (pause family and stopping). */
 function isHaltedThemeStatus(status: string): boolean {
@@ -82,13 +83,41 @@ export async function getGlobalAutoRunActiveCount(prisma: PrismaClient): Promise
       ],
     },
   });
+  const counted = total - (await countParkedQueuedItems(prisma, inactiveThemeIds));
   const haltedThemeIds = inactive
     .filter((r) => isHaltedThemeStatus(r.status))
     .map((r) => r.themeId);
-  if (haltedThemeIds.length === 0) return total;
+  if (haltedThemeIds.length === 0) return counted;
   try {
-    return Math.max(0, total - (await countIdleRunningItems(prisma, haltedThemeIds)));
+    return Math.max(0, counted - (await countIdleRunningItems(prisma, haltedThemeIds)));
   } catch {
-    return total;
+    return counted;
+  }
+}
+
+/**
+ * Count the parked `queued` items the total above included (task 1600). A parked item gave its
+ * theme slot back and is not dispatched, so it must not hold a global slot either: on 2026-11-28
+ * the parked 1590 kept the limit (2) full while its slot sat empty. A failed lookup subtracts
+ * nothing, so the limit is never under-reported.
+ *
+ * @param prisma - Prisma client instance
+ * @param inactiveThemeIds - Themes whose queued items were not counted / 数えなかったテーマ
+ * @returns number of parked queued items to subtract / 差し引く待機中の件数
+ */
+async function countParkedQueuedItems(
+  prisma: PrismaClient,
+  inactiveThemeIds: number[],
+): Promise<number> {
+  try {
+    return await prisma.workflowQueueItem.count({
+      where: {
+        themeId: inactiveThemeIds.length > 0 ? { notIn: inactiveThemeIds } : { not: null },
+        status: 'queued',
+        result: { startsWith: PARK_RESULT_PREFIX },
+      },
+    });
+  } catch {
+    return 0;
   }
 }

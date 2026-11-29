@@ -8,6 +8,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { parseCompanions } from './companion-json';
+import { isParkedResult } from './parked-mark';
 
 /**
  * Normalize a working directory for "same repository" comparison: `\` → `/`,
@@ -69,7 +70,8 @@ export interface PeerActiveTask {
 
 /**
  * Running tasks of the OTHER themes on the same repository: each theme's head
- * and companions, plus any theme-tagged active queue item. Read errors → [].
+ * and companions, plus any theme-tagged active queue item that is not parked
+ * (task 1600). Read errors → [].
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param themeId - Theme being advanced / 対象テーマ
@@ -101,9 +103,12 @@ export async function loadRepositoryPeerActiveTasks(
     }
     const items = await prisma.workflowQueueItem.findMany({
       where: { themeId: { in: peers }, status: { in: ['queued', 'running', 'waiting_approval'] } },
-      select: { taskId: true, themeId: true },
+      select: { taskId: true, themeId: true, result: true },
     });
     for (const i of items) {
+      // Task 1600: a parked item gave its slot back and runs nothing — it is no peer.
+      // A task in a slot (above) stays one regardless of its item's mark.
+      if (isParkedResult(i.result)) continue;
       if (i.themeId != null && !out.has(i.taskId)) {
         out.set(i.taskId, { themeId: i.themeId, taskId: i.taskId });
       }

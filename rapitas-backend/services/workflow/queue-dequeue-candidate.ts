@@ -20,6 +20,7 @@ import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
+import { isParkedResult } from './auto-run/parallel/parked-mark';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -63,6 +64,8 @@ export async function tryDequeueCandidate(
 ): Promise<QueueItem | null> {
   // A restart wait is draining the running work so merged code can activate; nothing new may start.
   if (isRestartWaitActive()) return null;
+  // Task 1600: a parked item gave its theme slot back; it waits queued until selection unparks it.
+  if (isParkedResult((candidate as { result?: string | null }).result)) return null;
   const deps = JSON.parse(candidate.dependencies || '[]') as number[];
 
   // Check if all dependency tasks are completed (or cancelled)
@@ -180,6 +183,9 @@ export async function tryDequeueCandidate(
       if (!current || current.status !== 'queued') {
         return null; // Already acquired by another worker
       }
+      // Re-read inside the transaction: a park may have landed after the candidate list was read.
+      // Checked before the repair admission, which would cancel a non-receipt result.
+      if (isParkedResult(current.result)) return null;
       if (!(await canAcquireRepairQueue(tx, current))) {
         // Overlap-held tasks never write a repair receipt (task 954: this
         // admission check is orthogonal to guardImplementOverlap), so
