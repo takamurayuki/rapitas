@@ -12,23 +12,34 @@ import type { ActiveExecution } from './workflow-runner.types';
 const log = createLogger('workflow-runner-stale-active');
 
 /**
- * Pure: entries whose id is not in the DB-running set.
+ * Registry key of one claim: a re-claimed item gets its own entry (task 1618).
+ *
+ * @param itemId - Queue item id. / キュー項目ID
+ * @param claimedAt - The item's startedAt at claim time. / 取得時の startedAt
+ * @returns Map key. / Map のキー
+ */
+export function executionKey(itemId: number, claimedAt: Date | null | undefined): string {
+  return `${itemId}:${claimedAt?.getTime() ?? 'none'}`;
+}
+
+/**
+ * Pure: entries whose claim is not in the DB-running set.
  *
  * @param entries - Current activeExecutions values. / 現在のメモリ上の実行
- * @param dbRunningIds - Queue item ids that are running in the DB. / DB上でrunningのitem id
+ * @param dbRunningKeys - {@link executionKey}s of the running DB items. / DB上でrunningの取得キー
  * @returns Stale entries, oldest first. / 古い順の滞留エントリ
  */
 export function findStaleActiveEntries(
   entries: Iterable<ActiveExecution>,
-  dbRunningIds: ReadonlySet<number>,
+  dbRunningKeys: ReadonlySet<string>,
 ): ActiveExecution[] {
   return [...entries]
-    .filter((e) => !dbRunningIds.has(e.queueItemId))
+    .filter((e) => !dbRunningKeys.has(executionKey(e.queueItemId, e.claimedAt)))
     .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
 }
 
 /**
- * Remove one activeExecutions entry (its item was cancelled/failed in the DB).
+ * Remove every activeExecutions entry of an item (it was cancelled/failed in the DB).
  * NOTE: deliberately does NOT abort the controller — an abort would make the still-attached
  * worker run its catch path, which can write queued/failed over the cancelled row.
  *
@@ -37,17 +48,20 @@ export function findStaleActiveEntries(
  * @returns true if an entry was removed. / エントリを除去したら true
  */
 export function releaseActiveExecution(
-  active: Map<number, ActiveExecution>,
+  active: Map<string, ActiveExecution>,
   queueItemId: number,
 ): boolean {
-  const exec = active.get(queueItemId);
-  if (!exec) return false;
-  active.delete(queueItemId);
-  log.warn(
-    { queueItemId, taskId: exec.taskId },
-    '[WorkflowRunner] Released activeExecutions entry after external cancel',
-  );
-  return true;
+  let released = false;
+  for (const [key, exec] of active) {
+    if (exec.queueItemId !== queueItemId) continue;
+    active.delete(key);
+    released = true;
+    log.warn(
+      { queueItemId, taskId: exec.taskId },
+      '[WorkflowRunner] Released activeExecutions entry after external cancel',
+    );
+  }
+  return released;
 }
 
 /**
@@ -57,7 +71,7 @@ export function releaseActiveExecution(
  * @param taskId - Task whose executions are aborted. / 中断対象タスクID
  * @returns Number of executions aborted. / 中断した実行数
  */
-export function abortTaskExecutions(active: Map<number, ActiveExecution>, taskId: number): number {
+export function abortTaskExecutions(active: Map<string, ActiveExecution>, taskId: number): number {
   let aborted = 0;
   for (const exec of active.values()) {
     if (exec.taskId === taskId && !exec.abortController.signal.aborted) {
@@ -72,8 +86,10 @@ export function abortTaskExecutions(active: Map<number, ActiveExecution>, taskId
 }
 
 /**
- * Remove activeExecutions entries that the DB no longer lists as running. Entries with a
- * running DB row are kept (healthy work). Fail-open: a DB error leaves the Map untouched.
+ * Remove activeExecutions entries that the DB no longer lists as running under their claim.
+ * Entries with a matching running row are kept (healthy work). Fail-open: a DB error leaves the
+ * Map untouched. Only entries present BEFORE the query are judged: one registered while it ran is
+ * not described by its result.
  * NOTE: no abort here either (see releaseActiveExecution); no age grace — a Map entry whose
  * row is not running holds a slot for nothing, so it is dropped on the first detection.
  *
@@ -81,27 +97,33 @@ export function abortTaskExecutions(active: Map<number, ActiveExecution>, taskId
  * @returns Number of entries dropped. / 落としたエントリ数
  */
 export async function dropStaleActiveExecutions(
-  active: Map<number, ActiveExecution>,
+  active: Map<string, ActiveExecution>,
 ): Promise<number> {
   if (active.size === 0) return 0;
-  let dbRunningIds: Set<number>;
+  const snapshot = [...active.values()];
+  let dbRunningKeys: Set<string>;
   try {
     const rows = await prisma.workflowQueueItem.findMany({
-      where: { id: { in: [...active.keys()] }, status: 'running' },
-      select: { id: true },
+      where: { id: { in: snapshot.map((e) => e.queueItemId) }, status: 'running' },
+      select: { id: true, startedAt: true },
     });
-    dbRunningIds = new Set(rows.map((r: { id: number }) => r.id));
+    dbRunningKeys = new Set(
+      rows.map((r: { id: number; startedAt: Date | null }) => executionKey(r.id, r.startedAt)),
+    );
   } catch (error) {
     log.warn({ err: error }, '[WorkflowRunner] stale-active check failed; keeping entries');
     return 0;
   }
-  const stale = findStaleActiveEntries(active.values(), dbRunningIds);
-  for (const exec of stale) {
+  let dropped = 0;
+  for (const exec of findStaleActiveEntries(snapshot, dbRunningKeys)) {
+    const key = executionKey(exec.queueItemId, exec.claimedAt);
+    if (active.get(key) !== exec) continue; // already gone or replaced during the query
     log.warn(
       { queueItemId: exec.queueItemId, taskId: exec.taskId },
       '[WorkflowRunner] activeExecutions entry has no running DB item — dropping (self-heal)',
     );
-    active.delete(exec.queueItemId);
+    active.delete(key);
+    dropped++;
   }
-  return stale.length;
+  return dropped;
 }
