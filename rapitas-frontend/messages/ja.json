@@ -2977,7 +2977,9 @@
         "changeSet": "変更ファイル {files}件（+{additions}/-{deletions}）",
         "changeSetNone": "コミットデータなし",
         "unavailableNote": "テスト成功率の上昇幅・学習速度は現行データでは算出できません（推測値・ダミー値は表示していません）"
-      }
+      },
+      "complexityPending": "複雑度 -",
+      "complexityPendingTooltip": "複雑度はまだ算出されていません（調査の担当が算出します）"
     },
     "planRevision": {
       "cta": "修正を依頼",
@@ -6918,7 +6920,24 @@
         "failed": "失敗",
         "notRun": "未実行"
       },
-      "advisory": "（参考）"
+      "advisory": "（参考）",
+      "commandsTitle": "実行したコマンド",
+      "checksTitle": "チェックの内訳",
+      "exit": "終了コード {code}",
+      "exitNone": "終了コード記録なし",
+      "fileCount": "{count} ファイル",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier（書式）",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "型チェック",
+        "other": "その他"
+      },
+      "package": {
+        "backend": "バックエンド",
+        "frontend": "フロントエンド"
+      }
     }
   },
   "rapiAvatar": {
