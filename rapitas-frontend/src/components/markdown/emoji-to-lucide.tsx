@@ -148,7 +148,10 @@ export function EmojiIcon({ emoji, collapsedLabel }: EmojiIconProps) {
  * @param text - Raw text node content. / 対象テキスト
  * @returns Mixed array of strings and icon elements. / 文字列とアイコンの混在配列
  */
-function substituteString(text: string): ReactNode {
+function substituteString(raw: string): ReactNode {
+  // NOTE: The heavy-minus emoji is written as a plain hyphen (2026-11-29), so an
+  // agent's 「➖」 and 「-」 read the same.
+  const text = raw.replace(HEAVY_MINUS_RE, '-');
   if (!EMOJI_TEST_RE.test(text)) return text;
   const parts = text.split(EMOJI_SPLIT_RE);
   const out: ReactNode[] = [];
@@ -227,7 +230,9 @@ export function flattenNodeText(node: ReactNode): string {
 
 // A cell whose ENTIRE content is an N/A dash placeholder (em/horizontal-bar
 // dashes or `--`). A single `-` is left alone — it can be a literal minus.
-const DASH_PLACEHOLDER_RE = /^\s*(?:—+|―+|-{2,})\s*$/;
+const DASH_PLACEHOLDER_RE = /^\s*(?:—+|―+|-{2,}|(?:➖️?)+)\s*$/;
+/** Heavy-minus emoji, with or without the emoji variation selector. */
+const HEAVY_MINUS_RE = /➖️?/g;
 
 /**
  * Whether a table cell's entire content is a dash "N/A" placeholder.
@@ -265,7 +270,7 @@ export function isIconOnlyText(text: string): boolean {
 
 /**
  * Renders a table cell's (already quote-unwrapped) content: dash placeholders
- * become a short muted en dash; everything else goes through the emoji→icon
+ * become a short muted hyphen; everything else goes through the emoji→icon
  * substitution. Dashes inside prose are untouched (whole-cell match only).
  *
  * @param node - Cell children after unwrapFullQuotes. / 引用符処理後のセル子ノード
@@ -273,7 +278,7 @@ export function isIconOnlyText(text: string): boolean {
  */
 export function renderTableCellContent(node: ReactNode): ReactNode {
   if (isDashPlaceholderCell(node)) {
-    return <span className="text-zinc-500">–</span>;
+    return <span className="text-zinc-500">-</span>;
   }
   return renderTextWithEmojiIcons(node);
 }

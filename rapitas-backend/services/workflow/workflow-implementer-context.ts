@@ -22,6 +22,7 @@ import { buildGoalAnchor } from './workflow-goal-anchor';
 import type { ImplementerTexts } from './workflow-role-prompts';
 import { liveProcessGuidance } from './live-process-guidance';
 import { planIdentityLine } from './plan-identity';
+import { buildSelfCheckHoldSection } from './self-check/self-check-record';
 
 /**
  * Builds the TDD protocol instruction block appended to the implementer
@@ -260,6 +261,8 @@ export async function buildImplementerContext(
         : '# Verification / CI feedback (previous failure — must address)';
     ctx += `\n\n${header}\n\n${feedbackBody}`;
   }
+  const hold = await buildSelfCheckHoldSection(taskId, language).catch(() => ''); // 1583: why the last self-check was held
+  if (hold) ctx += `\n\n${hold}`;
   const implementerLead = plan ? texts.leadWithPlan : texts.leadNoPlan;
   ctx += `\n\n${implementerLead}\n\n${texts.constraints}\n\n${questionFormat}\n\n${styleRule}`;
   const tddSection = await buildTddProtocolSection(

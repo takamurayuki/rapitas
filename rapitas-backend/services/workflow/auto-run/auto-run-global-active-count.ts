@@ -6,6 +6,7 @@
  * Paused/stopping themes stop holding a slot once their agent has finished.
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
+import { countAwaitingThemeSlotItems } from './parallel/slot/theme-slot-policy';
 
 /** Theme statuses that will not dispatch a next phase on their own (pause family and stopping). */
 function isHaltedThemeStatus(status: string): boolean {
@@ -58,7 +59,8 @@ async function countIdleRunningItems(
  * paused/stopping theme is likewise not counted once no live agent execution backs it
  * (task 1535); an idle theme's `running` item is still counted because a verified
  * repair can legitimately run there. `waiting_approval` is always counted. Lookup
- * failures count everything, so the limit is never under-reported.
+ * failures count everything, so the limit is never under-reported. A `queued` item that only
+ * waits for a theme slot (task 1574) is not counted: it would keep selection from giving it one.
  * Themes without a ThemeAutoRun row are counted as before.
  *
  * @param prisma - Prisma client instance
@@ -85,10 +87,17 @@ export async function getGlobalAutoRunActiveCount(prisma: PrismaClient): Promise
   const haltedThemeIds = inactive
     .filter((r) => isHaltedThemeStatus(r.status))
     .map((r) => r.themeId);
-  if (haltedThemeIds.length === 0) return total;
-  try {
-    return Math.max(0, total - (await countIdleRunningItems(prisma, haltedThemeIds)));
-  } catch {
-    return total;
+  let idle = 0;
+  if (haltedThemeIds.length > 0) {
+    idle = await countIdleRunningItems(prisma, haltedThemeIds).catch(() => 0);
   }
+  if (total === 0) return 0;
+  const waiting = await countAwaitingThemeSlotItems(prisma, {
+    status: 'queued',
+    themeId: {
+      not: null,
+      ...(inactiveThemeIds.length > 0 ? { notIn: inactiveThemeIds } : {}),
+    },
+  });
+  return Math.max(0, total - idle - waiting);
 }

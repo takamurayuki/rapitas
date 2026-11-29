@@ -20,6 +20,7 @@ import { createLogger } from '../../../config/logger';
 import { VALID_FILE_TYPES, resolveWorkflowDir, getFileInfo } from '../core/workflow-helpers';
 import { withTaskLifecycleLock } from '../../../services/workflow/task-lifecycle-lock';
 import { reserveCritique } from '../../../services/workflow/phase-critic/critic-inflight';
+import { recordVerifyRoundInBackground } from '../../../services/workflow/verify-round';
 import {
   validateFileType,
   resolveTargetTask,
@@ -131,6 +132,8 @@ export async function handleSaveFile({
       return prep.body;
     }
     const { content, fileLanguage, savedContent } = prep;
+    // Task 1583: one verifier round per verify.md save (late findings); never blocks the save.
+    if (fileType === 'verify') recordVerifyRoundInBackground(taskId, savedContent);
 
     const currentStatus = resolved.task.workflowStatus;
 

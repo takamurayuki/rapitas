@@ -20,6 +20,7 @@ import { hasLiveExecution } from './auto-run/auto-run-selection';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { isTaskCalendarHeld } from '../scheduling/calendar-slot/calendar-hold-state';
 import { isParallelRecheckHeldFresh } from './auto-run/parallel/recheck/recheck-state';
+import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
 
 /** How many queued items to weigh before giving up on the scan. */
 const WAITER_SCAN_LIMIT = 20;
@@ -111,6 +112,8 @@ export async function resolveQueuedWaiters(queuedCount: number): Promise<QueuedW
     // Likewise a companion waiting at the pre-implementer re-check; the runner
     // re-queues it on purpose, and a hold it stops refreshing counts again.
     if (isParallelRecheckHeldFresh(item.taskId)) continue;
+    // Likewise an implementer waiting for selection to give it a theme slot (task 1574).
+    if (await isAwaitingThemeSlot(prisma, item.taskId)) continue;
     // A vanished task is the vanished-task policy's business, not ours.
     if (!task || isDispatchableWaiter(task)) dispatchable++;
   }

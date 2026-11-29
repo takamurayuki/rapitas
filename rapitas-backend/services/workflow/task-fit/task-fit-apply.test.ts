@@ -133,6 +133,8 @@ describe('split', () => {
     expect(await applyTaskFitSelections(7, STORED, [pick('split', 'keep')])).toBe(false);
     expect(createTask).not.toHaveBeenCalled();
     expect(description).toBe('元の説明');
+    // The choice is kept on record so the check after the plan does not split it (#1615).
+    expect(causes()).toEqual(['task_fit_split_declined']);
   });
 });
 

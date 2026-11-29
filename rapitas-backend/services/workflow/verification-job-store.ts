@@ -9,9 +9,23 @@
  * running the verification gate itself — see verification-job-runner.ts.
  */
 import { randomUUID } from 'crypto';
-import type { CommandEvidence } from '../agents/verification/command-evidence';
 import { appendEvent, queryEvents } from '../memory/timeline';
-import type { VerificationCheck } from '../agents/verification/automated-verifier';
+import {
+  buildFinishPayload,
+  deriveRecord,
+  type FinishPayload,
+  type StartPayload,
+  type VerificationJobOutcome,
+  type VerificationJobRecord,
+} from './verification-job-record';
+
+// NOTE: Task 1583 — payload shapes and derivation moved to verification-job-record.ts
+// (line limit). Types only are re-exported, so mock.module of this store is unaffected.
+export type {
+  UnverifiableReason,
+  VerificationJobOutcome,
+  VerificationJobRecord,
+} from './verification-job-record';
 
 /**
  * Generated once per process boot — doubles as the "executionCodeVersion"
@@ -28,14 +42,6 @@ export const PROCESS_INSTANCE_ID = randomUUID();
  */
 export const STALE_RUNNING_MS = Number(process.env.RAPITAS_VERIFY_JOB_STALE_MS) || 30 * 60 * 1000;
 
-const MAX_CHECK_DETAILS_CHARS = 4_000;
-const MAX_MARKDOWN_CHARS = 8_000;
-const MAX_CHANGED_FILES = 200;
-
-function truncate(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…(truncated)` : text;
-}
-
 /**
  * Identity of the job's execution target (task 916): which command was run,
  * against which worktree and git revision. Recorded on both the start and
@@ -46,44 +52,6 @@ export interface VerificationJobContext {
   operation: string;
   worktreePath: string;
   revision: string | null;
-}
-
-/** Outcome of a completed background verification run, persisted as the finish event. */
-export interface VerificationJobOutcome {
-  status: 'completed' | 'failed';
-  ok?: boolean;
-  unverifiable?: boolean;
-  checks?: VerificationCheck[];
-  summary?: unknown;
-  markdown?: string;
-  error?: string;
-  durationMs?: number;
-  fingerprintAtFinish?: string | null;
-  /** Actual observed subprocess outcomes, independent of the gate verdict. */
-  commands?: CommandEvidence[];
-  /** 後段の見落としに引き継ぐ、設定・文書・削除を含む全変更パス。 */
-  changedFiles?: string[];
-}
-
-/** Derived state of a verification job, ready for the GET status handler to shape into a response. */
-export interface VerificationJobRecord {
-  runId: string;
-  taskId: number;
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
-  startedAt: string;
-  finishedAt?: string;
-  ok?: boolean;
-  unverifiable?: boolean;
-  checks?: VerificationCheck[];
-  summary?: unknown;
-  markdown?: string;
-  error?: string;
-  durationMs?: number;
-  operation?: string;
-  worktreePath?: string;
-  revision?: string | null;
-  commands?: CommandEvidence[];
-  changedFiles?: string[];
 }
 
 /** Correlation id shared by every TimelineEvent of one task's verification jobs. */
@@ -139,103 +107,12 @@ export async function recordJobFinish(
   runId: string,
   outcome: VerificationJobOutcome,
 ): Promise<void> {
-  const checks = outcome.checks?.map((check) => ({
-    ...check,
-    details: truncate(check.details, MAX_CHECK_DETAILS_CHARS),
-  }));
   await appendEvent({
     eventType: 'verification_job_finished',
     actorType: 'system',
     correlationId: correlationIdFor(taskId),
-    payload: {
-      runId,
-      taskId,
-      status: outcome.status,
-      ok: outcome.ok,
-      unverifiable: outcome.unverifiable,
-      checks,
-      summary: outcome.summary,
-      markdown:
-        outcome.markdown !== undefined ? truncate(outcome.markdown, MAX_MARKDOWN_CHARS) : undefined,
-      error: outcome.error,
-      finishedAt: new Date().toISOString(),
-      durationMs: outcome.durationMs,
-      fingerprintAtFinish: outcome.fingerprintAtFinish,
-      commands: outcome.commands,
-      changedFiles: outcome.changedFiles?.slice(0, MAX_CHANGED_FILES),
-    },
+    payload: { ...buildFinishPayload(taskId, runId, outcome, new Date().toISOString()) },
   });
-}
-
-interface StartPayload {
-  runId: string;
-  taskId: number;
-  fingerprint: string | null;
-  processInstanceId: string;
-  executionCodeVersion: string;
-  startedAt: string;
-  operation?: string;
-  worktreePath?: string;
-  revision?: string | null;
-}
-
-interface FinishPayload {
-  runId: string;
-  taskId: number;
-  status: 'completed' | 'failed';
-  ok?: boolean;
-  unverifiable?: boolean;
-  checks?: VerificationCheck[];
-  summary?: unknown;
-  markdown?: string;
-  error?: string;
-  finishedAt: string;
-  durationMs?: number;
-  fingerprintAtFinish?: string | null;
-  commands?: CommandEvidence[];
-  changedFiles?: string[];
-}
-
-/** Derive `running`/`completed`/`failed`/`interrupted` from a job's start row and (if any) finish row. Never mutates either row. */
-function deriveRecord(
-  taskId: number,
-  runId: string,
-  start: StartPayload,
-  finish: FinishPayload | null,
-): VerificationJobRecord {
-  if (finish) {
-    return {
-      runId,
-      taskId,
-      status: finish.status,
-      startedAt: start.startedAt,
-      finishedAt: finish.finishedAt,
-      ok: finish.ok,
-      unverifiable: finish.unverifiable,
-      checks: finish.checks,
-      summary: finish.summary,
-      markdown: finish.markdown,
-      error: finish.error,
-      durationMs: finish.durationMs,
-      operation: start.operation,
-      worktreePath: start.worktreePath,
-      revision: start.revision,
-      commands: finish.commands,
-      changedFiles: finish.changedFiles,
-    };
-  }
-  const startedAtMs = new Date(start.startedAt).getTime();
-  const isStale = !Number.isFinite(startedAtMs) || Date.now() - startedAtMs >= STALE_RUNNING_MS;
-  const isSameProcess = start.processInstanceId === PROCESS_INSTANCE_ID;
-  return {
-    runId,
-    taskId,
-    status: isSameProcess && !isStale ? 'running' : 'interrupted',
-    startedAt: start.startedAt,
-    operation: start.operation,
-    worktreePath: start.worktreePath,
-    revision: start.revision,
-  };
 }
 
 /**
@@ -265,6 +142,7 @@ export async function getJobByRunId(
     runId,
     start.payload as StartPayload,
     (finish?.payload as FinishPayload | undefined) ?? null,
+    { processInstanceId: PROCESS_INSTANCE_ID, staleRunningMs: STALE_RUNNING_MS },
   );
 }
 

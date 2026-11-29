@@ -30,6 +30,7 @@ import {
 } from './phase-log-search';
 import type { LogScrollControls, LogScrollPosition } from './LogJumpButtons';
 import { fetchExecutionLogLines } from './phase-log-fetch';
+import { buildRunLogLines } from './run-log';
 
 // Re-exported: callers imported these from this file before the split.
 export { buildSearchMatcher, type SearchOpts } from './phase-log-search';
@@ -142,29 +143,8 @@ export function PhaseTabPane({
   const rawLogs = useMemo(() => {
     // Multi-execution iterations get a divider line between runs so the
     // concatenated logs stay readable per run.
-    const total = fetchedLogs?.length ?? 0;
-    // Divider only BETWEEN runs — a leading "実行 1/N" line is just noise.
-    // NOTE: A diff-review juror run writes no log lines (its result is one JSON
-    // line in `output`), so its divider names the seat and model and the
-    // verdict follows, instead of an empty 「実行 2/3」 (2026-11-26).
-    const storedFlat = (fetchedLogs ?? []).flatMap((group, i) => {
-      const review = iteration.runs?.[i]?.review;
-      if (!review) {
-        return total > 1 && i > 0 ? [t('runDivider', { n: i + 1, total }), ...group] : group;
-      }
-      const unknown = t('reviewRunUnknown');
-      const header = t('reviewRunDivider', {
-        n: i + 1,
-        total,
-        seat: review.seatId ?? unknown,
-        model: review.model ?? unknown,
-      });
-      const result = t('reviewRunResult', {
-        verdict: review.verdict ?? unknown,
-        findings: review.findings ?? unknown,
-      });
-      return [header, result, ...group];
-    });
+    const liveLines = (isLive && liveLogLines) || [];
+    const storedFlat = buildRunLogLines(fetchedLogs ?? [], iteration.runs, t, liveLines);
     // Live pane renders the SSE stream directly (real time). When the stream
     // contains this execution's start banner it is complete from the top;
     // otherwise (opened mid-run) prepend the stored catch-up base.
