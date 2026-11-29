@@ -144,6 +144,18 @@ export async function releaseDirectSlot(
   }
 }
 
+/** The advance was held before doing any work: the task keeps waiting `queued` (task 1574). */
+async function requeueHeldSlot(itemId: number): Promise<void> {
+  try {
+    await prisma.workflowQueueItem.updateMany({
+      where: { id: itemId, status: 'running' },
+      data: { status: 'queued', startedAt: null, completedAt: null },
+    });
+  } catch (err) {
+    log.warn({ itemId, err }, '[DirectSlot] Requeue failed — stale-running sweep will reclaim');
+  }
+}
+
 /** Outcome of {@link startWithDirectSlotIfPaused}. */
 export type DirectStartResult<T> = { status: 'started'; done: Promise<T> } | { status: 'deferred' };
 
@@ -159,7 +171,7 @@ export type DirectStartResult<T> = { status: 'started'; done: Promise<T> } | { s
  * @param fn - The advance to run. / 実行する advance
  * @returns started (with the completion promise) or deferred. / 開始したか見送ったか
  */
-export async function startWithDirectSlotIfPaused<T extends { success?: boolean }>(
+export async function startWithDirectSlotIfPaused<T extends { success?: boolean; held?: string }>(
   taskId: number,
   fn: () => Promise<T>,
 ): Promise<DirectStartResult<T>> {
@@ -174,7 +186,8 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
   const done = (async () => {
     try {
       const value = await fn();
-      await releaseDirectSlot(slot.itemId, value?.success === false ? 'failed' : 'completed');
+      if (value?.held) await requeueHeldSlot(slot.itemId);
+      else await releaseDirectSlot(slot.itemId, value?.success === false ? 'failed' : 'completed');
       return value;
     } catch (err) {
       await releaseDirectSlot(
@@ -195,7 +208,7 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
  * @param fn - The advance to run. / 実行する advance
  * @returns ran (with fn's value) or deferred. / 実行したか見送ったか
  */
-export async function runWithDirectSlotIfPaused<T extends { success?: boolean }>(
+export async function runWithDirectSlotIfPaused<T extends { success?: boolean; held?: string }>(
   taskId: number,
   fn: () => Promise<T>,
 ): Promise<{ status: 'ran'; value: T } | { status: 'deferred' }> {

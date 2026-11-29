@@ -20,6 +20,7 @@ import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
+import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -168,6 +169,14 @@ export async function tryDequeueCandidate(
         }
       }
     }
+  }
+
+  // Task 1574: an implementer without a theme slot would only be held again; leave it queued
+  // until selection gives it one. Read outside the Serializable transaction on purpose.
+  if (await isAwaitingThemeSlot(prisma, candidate.taskId)) {
+    const { noteAwaitingSlot } = await import('./auto-run/parallel/slot/slot-gate');
+    await noteAwaitingSlot(prisma, candidate.taskId);
+    return null;
   }
 
   // Start execution (transaction prevents race conditions)
