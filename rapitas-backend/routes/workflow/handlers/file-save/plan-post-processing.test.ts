@@ -152,3 +152,16 @@ describe('runPlanPostProcessing — 計画の大きさ警告（task 1540）', ()
     expect(warnings()).toHaveLength(0);
   });
 });
+
+describe('runPlanPostProcessing — オペレーターの決定との食い違い（task 1584）', () => {
+  test('質問に回った状態を保存応答の newStatus に反映する', async () => {
+    maybeAutoApprovePlan.mockResolvedValueOnce({
+      autoApproved: false,
+      newStatus: 'awaiting_question',
+    } as never);
+    const result = await runPlanPostProcessing({ ...baseParams, content: 'plan' });
+
+    expect(result.newStatus).toBe('awaiting_question');
+    expect(result.autoApproved).toBe(false);
+  });
+});

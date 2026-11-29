@@ -77,7 +77,8 @@ export async function resolvePhaseTimeoutMs(
 /**
  * Whether a `plan_created` task should skip the waiting_approval pause and
  * advance immediately — either the task itself or (for a subtask) the global
- * user setting opted into auto-approval.
+ * user setting opted into auto-approval, and the plan follows the operator's
+ * decisions.
  *
  * @param taskId - Task sitting at plan_created. / plan_created のタスクID
  * @returns true when the plan should auto-approve. / 自動承認すべきなら true
@@ -90,11 +91,16 @@ export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
   if (await resolveForbiddenChangePlanHold(taskId)) return false;
   const userSettings = await prisma.userSettings.findFirst();
   const isSubtask = taskForApproval?.parentId != null;
-  return !!(
+  const enabled = !!(
     taskForApproval?.autoApprovePlan ||
     userSettings?.autoApprovePlan ||
     (isSubtask && (userSettings as Record<string, unknown>)?.autoApproveSubtaskPlan)
   );
+  if (!enabled) return false;
+  // NOTE: Evaluate only, never ask: the runner writes waiting_approval right after
+  // this, so the question is left to maybeAutoApprovePlan (reconciler heal).
+  const { evaluatePlanDecisions } = await import('./plan-decision');
+  return (await evaluatePlanDecisions(taskId)).status === 'pass';
 }
 
 /**

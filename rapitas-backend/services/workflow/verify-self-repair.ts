@@ -24,7 +24,6 @@ import {
   MAX_VERIFY_REPAIR_LIFETIME,
 } from './blocked-task-policy';
 import {
-  REPAIR_CAUSE,
   resolveMaxRepairs,
   countPriorRepairs,
   countLifetimeRepairs,
@@ -33,63 +32,21 @@ import {
 } from './verify-self-repair-budget';
 import { ensureRunnerResumes, resolveRepairCaller } from './verify-self-repair-resume';
 import { buildUnchangedUnresolvedDetail } from './verify-unresolved-issues';
-import { attemptInvariantCutoff, INVARIANT_NON_CONVERGENCE_CAUSE } from './verify-invariant-repair';
+import { attemptInvariantCutoff } from './verify-invariant-repair';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { isTamperOnlyVerdict, type VerifyRepairResult } from './verify-self-repair-entry';
+
+export {
+  isTamperOnlyVerdict,
+  resolveImplementEntryStatus,
+  type VerifyRepairResult,
+} from './verify-self-repair-entry';
+export { hasFreshVerifyRejection } from './verify-self-repair-rejection';
 
 const log = createLogger('workflow:verify-self-repair');
 
 /** Transition cause recorded when a verdict is cut off as not repairable by the implementer. */
 export const VERIFY_NON_REPAIRABLE_CAUSE = 'verify_repair_non_repairable';
-
-/**
- * A verdict whose ONLY failing gate is the anti-tampering tripwire. The
- * implementer cannot make a protected path unprotected, so bouncing it back
- * repeats the identical failure: task 867 (2026-09-06) looped 8 times over
- * three hours on `tamper=NG(1)` with lint/type/test/format all green.
- *
- * @param reason - Verdict summary as recorded on the verify transition / 判定要約
- * @returns True when tamper is the sole failing gate / tamper 単独失敗なら true
- */
-export function isTamperOnlyVerdict(reason: string): boolean {
-  if (!/tamper=NG/.test(reason)) return false;
-  return !/\b(lint|typecheck|test|format|coverage|scope|runtime|schema-change)=NG/.test(reason);
-}
-
-export interface VerifyRepairResult {
-  /** True when the workflow was bounced back to implement (caller must NOT block). */
-  bounced: boolean;
-  /** The workflowStatus to set so the implementer re-runs (when bounced). */
-  newStatus?: string;
-  /** 1-based attempt number for this bounce. */
-  attempt?: number;
-  /**
-   * True when the bounce was skipped because the workflow already moved past
-   * the evaluated status (stale verdict — e.g. a re-verify passed meanwhile).
-   * Callers must treat this as "do nothing": neither bounce NOR block.
-   */
-  stale?: boolean;
-  /** True when this call already recorded its own terminal transition (non-convergence cutoff) — callers must skip their own `verify_validation_failed` record to avoid double-recording (task 705). */
-  cutoffRecorded?: boolean;
-}
-
-/**
- * Resolve the implementer's ENTRY status for a task: `plan_approved` when a
- * plan.md exists (standard/comprehensive), else `research_done` (lightweight) —
- * matching buildTransitions(). Setting workflowStatus to this makes the runner
- * re-run implement → verify.
- *
- * @param taskId - Task id / タスクID
- * @returns The status to bounce to / 戻す先のstatus
- */
-export async function resolveImplementEntryStatus(
-  taskId: number,
-): Promise<'plan_approved' | 'research_done'> {
-  const plan = await prisma.workflowFile.findFirst({
-    where: { taskId, fileType: 'plan' },
-    select: { id: true },
-  });
-  return plan ? 'plan_approved' : 'research_done';
-}
 
 /**
  * Attempt a verify→implement self-repair bounce. Returns `bounced:false` (caller
@@ -333,47 +290,4 @@ export async function attemptVerifyRepair(
     '[verify-repair] Bounced verify failure back to implementer',
   );
   return { bounced: true, newStatus, attempt };
-}
-
-/**
- * Whether the most recent transition for this task is a fresh verify-phase
- * rejection (bounce / adversarial-review FAIL / non-convergence cutoff /
- * failed PR-creation — see rejectionCauses). The CLI executor's epilogue runs
- * AFTER the agent's HTTP verify.md save, so a bounce recorded during that save
- * must veto commit/PR/complete — without this, task 485's epilogue completed
- * seconds after the jury bounced it. The freshness window guards against stale
- * rows from a save that bypassed the HTTP handler.
- *
- * @param taskId - Task id / タスクID
- * @param windowMs - Max age for the rejection to count. / 有効期間
- * @returns True when completion must be skipped. / 完了処理を止めるべきか
- */
-export async function hasFreshVerifyRejection(
-  taskId: number,
-  windowMs = 30 * 60_000,
-): Promise<boolean> {
-  const last = await prisma.workflowTransition
-    .findFirst({
-      where: { taskId },
-      orderBy: { createdAt: 'desc' },
-      select: { cause: true, createdAt: true },
-    })
-    .catch(() => null);
-  if (!last) return false;
-  // NOTE: VERIFY_NON_CONVERGENCE_CAUSE / INVARIANT_NON_CONVERGENCE_CAUSE also
-  // count — a cutoff task (619, 794) must not be completed by a late epilogue
-  // either. 'verify_pr_not_created' too: the HTTP gate already failed to
-  // produce a PR, so without it here the epilogue retries the same doomed PR
-  // attempt (task 673).
-  const rejectionCauses = [
-    REPAIR_CAUSE,
-    'adversarial_review_failed',
-    VERIFY_NON_CONVERGENCE_CAUSE,
-    INVARIANT_NON_CONVERGENCE_CAUSE,
-    'verify_pr_not_created',
-    // A review hold owns the next step until a human resolves it.
-    'adversarial_review_awaiting_human',
-  ];
-  if (!rejectionCauses.includes(last.cause)) return false;
-  return Date.now() - last.createdAt.getTime() <= windowMs;
 }

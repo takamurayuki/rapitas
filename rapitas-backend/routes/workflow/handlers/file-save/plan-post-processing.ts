@@ -146,6 +146,8 @@ export async function runPlanPostProcessing(params: {
       const approval = await maybeAutoApprovePlan(taskId, fileLanguage, {
         autoAdvance: !splitResult,
       });
+      // The plan contradicted an operator decision and was turned into a question.
+      if (approval.newStatus === 'awaiting_question') newStatus = approval.newStatus;
       if (approval.autoApproved) {
         newStatus = 'plan_approved';
         autoApproved = true;

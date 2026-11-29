@@ -6,156 +6,20 @@
  * auto-approve precedence (task-level > user-level > per-subtask) vs. the
  * wait-for-approval path.
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, beforeEach } from 'bun:test';
 import type { QueueItem } from './workflow-queue';
-import type { WorkflowAdvanceResult } from './workflow-types';
-import type { TaskWorkflowState, TaskForPlanApproval } from '../task/task-resolver';
-
-const warnMock = mock((..._a: unknown[]) => {});
-const loggerMock = { info: () => {}, warn: warnMock, error: () => {}, debug: () => {} };
-
-mock.module('../../config/logger', () => ({
-  createLogger: () => loggerMock,
-  logger: loggerMock,
-  getBackendLogFilePath: () => '/tmp/fake-backend.log',
-}));
-
-let userSettingsRow: Record<string, unknown> | null = null;
-const taskUpdateMock = mock((_args: { where: { id: number }; data: Record<string, unknown> }) =>
-  Promise.resolve({}),
-);
-const prismaMock = {
-  task: { findUnique: mock(() => Promise.resolve(null)), update: taskUpdateMock },
-  userSettings: { findFirst: mock(() => Promise.resolve(userSettingsRow)) },
-};
-
-mock.module('../../config', () => ({
-  prisma: prismaMock,
-  ensureDatabaseConnection: () => Promise.resolve(),
-  logger: loggerMock,
-  createLogger: () => loggerMock,
-  getDbProvider: () => 'postgresql',
-  getInsensitiveMode: () => 'default',
-  getProjectRoot: () => '/tmp/rapitas-test',
-}));
-
-let resolveWorkflowStateSequence: (TaskWorkflowState | null)[] = [];
-const resolveTaskWorkflowStateMock = mock(
-  (): Promise<TaskWorkflowState | null> =>
-    Promise.resolve(resolveWorkflowStateSequence.shift() ?? null),
-);
-let planApprovalRow: TaskForPlanApproval | null = null;
-const resolveTaskForPlanApprovalMock = mock(() => Promise.resolve(planApprovalRow));
-
-mock.module('../task/task-resolver', () => ({
-  resolveTaskWorkflowState: resolveTaskWorkflowStateMock,
-  resolveTaskForPlanApproval: resolveTaskForPlanApprovalMock,
-  resolveTaskWithTheme: mock(() => Promise.resolve(null)),
-  resolveTaskWithThemeAndCategory: mock(() => Promise.resolve(null)),
-  resolveTaskForExecution: mock(() => Promise.resolve(null)),
-  resolveTaskWorkingDirectory: mock(() => Promise.resolve(null)),
-  resolveTaskTitle: mock(() => Promise.resolve(null)),
-  resolveTaskThemeId: mock(() => Promise.resolve(null)),
-  resolveTaskForComplexityAnalysis: mock(() => Promise.resolve(null)),
-  resolveTaskSubtaskInfo: mock(() => Promise.resolve(null)),
-  resolveTaskForAutoMerge: mock(() => Promise.resolve(null)),
-  resolveTaskForLearning: mock(() => Promise.resolve(null)),
-  taskRowConfirmedAbsent: mock(() => Promise.resolve(false)),
-}));
-
-let dequeueSequence: QueueItem[] = [];
-const dequeueMock = mock(async (): Promise<QueueItem | null> => dequeueSequence.shift() ?? null);
-const updateStatusMock = mock(
-  (
-    id: number,
-    status: string,
-    extra?: { currentPhase?: string; errorMessage?: string; result?: string },
-  ) =>
-    Promise.resolve({
-      id,
-      taskId: 1,
-      status,
-      currentPhase: extra?.currentPhase ?? 'in_progress',
-      priority: 0,
-      dependencies: [],
-      retryCount: 0,
-      maxRetries: 3,
-      errorMessage: extra?.errorMessage ?? null,
-      queuedAt: new Date(),
-      startedAt: null,
-      completedAt: null,
-      orchestraSessionId: null,
-    }),
-);
-
-const queueMock = {
-  getMaxConcurrency: () => 2,
-  dequeue: dequeueMock,
-  updateStatus: updateStatusMock,
-  retryIfPossible: mock(() => Promise.resolve(false)),
-  findByTaskId: mock(() => Promise.resolve(null)),
-  notifyItemUpdate: () => {},
-};
-
-mock.module('./workflow-queue', () => ({
-  WorkflowQueueService: { getInstance: () => queueMock },
-}));
-
-const advanceWorkflowMock = mock(
-  (): Promise<WorkflowAdvanceResult> =>
-    Promise.resolve({ success: true, role: 'researcher', status: 'in_progress', skipped: false }),
-);
-
-mock.module('./workflow-orchestrator', () => ({
-  WorkflowOrchestrator: { getInstance: () => ({ advanceWorkflow: advanceWorkflowMock }) },
-  resolveWorkflowDir: mock(() => ''),
-  readWorkflowFile: mock(() => Promise.resolve(null)),
-  writeWorkflowFile: mock(() => Promise.resolve()),
-  buildRoleContext: mock(() => ({})),
-  callAnthropicAPI: mock(() => Promise.resolve('')),
-  callOpenAIAPI: mock(() => Promise.resolve('')),
-  decryptApiKey: mock(() => ''),
-  resolveSystemPromptContent: mock(() => Promise.resolve('')),
-}));
-
-const broadcastItemUpdateCalls: { event: string; phase: string }[] = [];
-const broadcastItemUpdateMock = mock(
-  (_itemId: number, _taskId: number, event: string, phase: string) => {
-    broadcastItemUpdateCalls.push({ event, phase });
-  },
-);
-
-mock.module('./workflow-runner-events', () => ({
-  logPhaseTransition: mock(() => Promise.resolve()),
-  broadcastRunnerStatus: mock(() => {}),
-  broadcastItemUpdate: broadcastItemUpdateMock,
-}));
-
-mock.module('../agents/stop-task-agents', () => ({
-  stopTaskAgents: mock(() => Promise.resolve({ stoppedCount: 0, executionIds: [] })),
-  stopThemeAgents: mock(() => Promise.resolve({ stoppedCount: 0, executionIds: [] })),
-}));
-
-const onSubtaskCompletedMock = mock(() => Promise.resolve());
-
-mock.module('./subtask-completion-handler', () => ({
-  onSubtaskCompleted: onSubtaskCompletedMock,
-  isSubtaskFinished: () => true,
-  isSubtaskFailed: () => false,
-  isSubtaskPassed: () => true,
-  isParentFinalizable: () => true,
-}));
-
-// NOTE: shouldAutoApprovePlan consults this module, which imports prisma from
-// config/database directly — NOT the '../../config' mocked above. Unmocked, every
-// auto-approve test opened a real PostgreSQL connection and waited for it to
-// fail: instant in CI, ~5s on a dev machine, past runAndSettle's 3s deadline
-// (#1208). The hold itself is covered by plan-auto-approve.plan-hold-notify.
-mock.module('./forbidden-change-plan-hold', () => ({
-  PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE: 'plan_forbidden_change_hold',
-  buildOverrideInstruction: () => '',
-  resolveForbiddenChangePlanHold: () => Promise.resolve(null),
-}));
+import type { TaskWorkflowState } from '../task/task-resolver';
+import {
+  fixtures,
+  taskUpdateMock,
+  resolveTaskWorkflowStateMock,
+  updateStatusMock,
+  queueMock,
+  advanceWorkflowMock,
+  broadcastItemUpdateCalls,
+  onSubtaskCompletedMock,
+  raiseDecisionQuestionMock,
+} from '../../tests/helpers/workflow-runner-phases-mocks';
 
 const { WorkflowRunner } = await import('./workflow-runner');
 
@@ -170,10 +34,12 @@ function resetMocks(): void {
   onSubtaskCompletedMock.mockClear();
   resolveTaskWorkflowStateMock.mockClear();
   broadcastItemUpdateCalls.length = 0;
-  dequeueSequence = [];
-  resolveWorkflowStateSequence = [];
-  planApprovalRow = null;
-  userSettingsRow = null;
+  fixtures.dequeueSequence = [];
+  fixtures.resolveWorkflowStateSequence = [];
+  fixtures.planApprovalRow = null;
+  fixtures.userSettingsRow = null;
+  fixtures.decisionStatus = 'pass';
+  raiseDecisionQuestionMock.mockClear();
 }
 
 const QUEUE_ITEM: QueueItem = {
@@ -211,7 +77,7 @@ function state(overrides: Partial<TaskWorkflowState>): TaskWorkflowState {
  * would otherwise force a "Runner shutdown" abort instead of natural completion).
  */
 async function runAndSettle(runner: InstanceType<typeof WorkflowRunner>): Promise<void> {
-  dequeueSequence = [QUEUE_ITEM, null];
+  fixtures.dequeueSequence = [QUEUE_ITEM, null];
   runner.startProcessing(60_000);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const deadline = Date.now() + 3000;
@@ -229,7 +95,9 @@ describe('WorkflowRunner — completion', () => {
   });
 
   test('completed status finalizes the queue item as completed', async () => {
-    resolveWorkflowStateSequence = [state({ workflowStatus: 'completed', status: 'done' })];
+    fixtures.resolveWorkflowStateSequence = [
+      state({ workflowStatus: 'completed', status: 'done' }),
+    ];
     const runner = WorkflowRunner.getInstance();
     await runAndSettle(runner);
 
@@ -246,7 +114,7 @@ describe('WorkflowRunner — completion', () => {
   });
 
   test('completed subtask propagates completion to its parent', async () => {
-    resolveWorkflowStateSequence = [
+    fixtures.resolveWorkflowStateSequence = [
       state({ workflowStatus: 'completed', status: 'done', parentId: 99 }),
     ];
     const runner = WorkflowRunner.getInstance();
@@ -265,8 +133,8 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
   });
 
   test('task-level autoApprovePlan advances without waiting', async () => {
-    planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
-    resolveWorkflowStateSequence = [
+    fixtures.planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
+    fixtures.resolveWorkflowStateSequence = [
       state({ workflowStatus: 'plan_created' }),
       state({ workflowStatus: 'completed', status: 'done' }),
     ];
@@ -284,9 +152,9 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
   });
 
   test('user-level autoApprovePlan advances when the task flag is unset', async () => {
-    planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: null };
-    userSettingsRow = { autoApprovePlan: true };
-    resolveWorkflowStateSequence = [
+    fixtures.planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: null };
+    fixtures.userSettingsRow = { autoApprovePlan: true };
+    fixtures.resolveWorkflowStateSequence = [
       state({ workflowStatus: 'plan_created' }),
       state({ workflowStatus: 'completed', status: 'done' }),
     ];
@@ -297,9 +165,9 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
   });
 
   test('per-subtask autoApproveSubtaskPlan advances a subtask when other flags are off', async () => {
-    planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: 99 };
-    userSettingsRow = { autoApprovePlan: false, autoApproveSubtaskPlan: true };
-    resolveWorkflowStateSequence = [
+    fixtures.planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: 99 };
+    fixtures.userSettingsRow = { autoApprovePlan: false, autoApproveSubtaskPlan: true };
+    fixtures.resolveWorkflowStateSequence = [
       state({ workflowStatus: 'plan_created', parentId: 99 }),
       state({ workflowStatus: 'completed', status: 'done', parentId: 99 }),
     ];
@@ -309,10 +177,23 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     expect(taskUpdateMock).toHaveBeenCalledTimes(1);
   });
 
+  test('a plan contradicting an operator decision is not approved, and the runner does not ask', async () => {
+    fixtures.planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
+    fixtures.decisionStatus = 'conflict';
+    fixtures.resolveWorkflowStateSequence = [state({ workflowStatus: 'plan_created' })];
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateMock).not.toHaveBeenCalled();
+    expect(raiseDecisionQuestionMock).not.toHaveBeenCalled();
+    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
+      currentPhase: 'plan_created',
+    });
+  });
+
   test('no auto-approve flag set waits for manual approval', async () => {
-    planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: null };
-    userSettingsRow = { autoApprovePlan: false };
-    resolveWorkflowStateSequence = [state({ workflowStatus: 'plan_created' })];
+    fixtures.planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: false, parentId: null };
+    fixtures.userSettingsRow = { autoApprovePlan: false };
+    fixtures.resolveWorkflowStateSequence = [state({ workflowStatus: 'plan_created' })];
     const runner = WorkflowRunner.getInstance();
     await runAndSettle(runner);
 
@@ -340,7 +221,9 @@ describe('WorkflowRunner — iteration budget', () => {
     const previous = process.env.RAPITAS_RUNNER_MAX_ITERATIONS;
     process.env.RAPITAS_RUNNER_MAX_ITERATIONS = '1';
     try {
-      resolveWorkflowStateSequence = [state({ workflowStatus: 'completed', status: 'done' })];
+      fixtures.resolveWorkflowStateSequence = [
+        state({ workflowStatus: 'completed', status: 'done' }),
+      ];
       await runAndSettle(WorkflowRunner.getInstance());
     } finally {
       if (previous === undefined) delete process.env.RAPITAS_RUNNER_MAX_ITERATIONS;
@@ -360,8 +243,8 @@ describe('WorkflowRunner — iteration budget', () => {
     const previous = process.env.RAPITAS_RUNNER_MAX_ITERATIONS;
     process.env.RAPITAS_RUNNER_MAX_ITERATIONS = '1';
     try {
-      planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
-      resolveWorkflowStateSequence = [
+      fixtures.planApprovalRow = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
+      fixtures.resolveWorkflowStateSequence = [
         state({ workflowStatus: 'plan_created' }),
         state({ workflowStatus: 'completed', status: 'done' }),
       ];

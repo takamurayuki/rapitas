@@ -16,41 +16,11 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
 import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lock';
-import {
-  resolveForbiddenChangePlanHold,
-  PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
-} from './forbidden-change-plan-hold';
+import { resolveForbiddenChangePlanHold } from './forbidden-change-plan-hold';
+import { recordForbiddenChangeHold } from './plan-auto-approve-hold';
+import { evaluatePlanDecisions, raiseDecisionQuestion } from './plan-decision';
 
 const log = createLogger('plan-auto-approve');
-
-/**
- * Tells a human once that a plan is parked for a forbidden-change override. Stagnation
- * detection now treats a fresh hold as a deliberate wait (#1205), so this notice is
- * what keeps the wait visible. Never throws — a notify problem must not alter the hold.
- *
- * @param taskId - Held task. / 保留中のタスク
- * @param themeId - Task's theme, null when none. / テーマID
- * @param instruction - Operator instruction (override steps). / 運用者向け指示
- */
-async function notifyPlanHold(
-  taskId: number,
-  themeId: number | null,
-  instruction: string,
-): Promise<void> {
-  try {
-    const { notifyOnce, taskLabel } = await import('./auto-run/auto-run-notifications-shared');
-    const label = await taskLabel(taskId);
-    await notifyOnce({
-      type: 'auto_run_awaiting_approval',
-      themeId,
-      taskId,
-      title: '計画の承認待ち（人間の override が必要）',
-      message: `「${label}」の計画は禁止変更を宣言しているため自動承認されません。${instruction}`,
-    });
-  } catch (err) {
-    log.error({ err, taskId }, '[plan-auto-approve] plan-hold notification failed');
-  }
-}
 
 /**
  * Read-only check: does a manual rejection currently hold auto-approve for
@@ -114,7 +84,7 @@ export async function resolveEffectiveAutoApprovePlan(taskId: number): Promise<b
 
 export interface PlanAutoApproveResult {
   /** Effective status after this helper runs. */
-  newStatus: 'plan_created' | 'plan_approved';
+  newStatus: 'plan_created' | 'plan_approved' | 'awaiting_question';
   /** True when status was flipped from plan_created → plan_approved. */
   autoApproved: boolean;
   /** Reason recorded in the transition log when autoApproved=true. */
@@ -177,35 +147,20 @@ export async function maybeAutoApprovePlan(
     return { newStatus: 'plan_created', autoApproved: false };
   }
   // Stop BEFORE the implementation is paid for (see forbidden-change-plan-hold).
-  // Recorded as a transition so the history says why the task is waiting rather
-  // than leaving a silent plan_created.
   const forbiddenHold = await resolveForbiddenChangePlanHold(taskId);
   if (forbiddenHold) {
-    // Read BEFORE recording: a re-save/heal re-records the hold, and must not re-notify.
-    const previous = await prisma.workflowTransition
-      .findFirst({
-        where: { taskId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { cause: true },
-      })
-      .catch(() => null);
-    await recordTransition({
-      taskId,
-      fromStatus: 'plan_created',
-      toStatus: 'plan_created',
-      actor: 'system',
-      cause: PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
-      phase: 'plan',
-      metadata: { paths: forbiddenHold.paths, instruction: forbiddenHold.instruction },
-    }).catch(() => {});
-    log.warn(
-      { taskId, paths: forbiddenHold.paths },
-      '[plan-auto-approve] auto-approval withheld — plan needs a human forbidden-change override',
-    );
-    if (previous?.cause !== PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE) {
-      await notifyPlanHold(taskId, task.themeId ?? null, forbiddenHold.instruction);
-    }
+    await recordForbiddenChangeHold(taskId, task.themeId ?? null, forbiddenHold);
     return { newStatus: 'plan_created', autoApproved: false };
+  }
+  // A plan contradicting an operator decision becomes a question, also after the
+  // plan critic gave up on it (task 1584).
+  const decisions = await evaluatePlanDecisions(taskId);
+  if (decisions.status !== 'pass') {
+    const stopped = () => getTaskExecutionCancellationVersion(taskId) !== cancellationVersion;
+    const asked =
+      decisions.status !== 'hold' &&
+      (await raiseDecisionQuestion(taskId, decisions, task, stopped));
+    return { newStatus: asked ? 'awaiting_question' : 'plan_created', autoApproved: false };
   }
 
   const reason = taskLevel

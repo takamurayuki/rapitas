@@ -12,6 +12,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { ADVANCING_PHASE, CI_WAIT_PHASE } from './awaiting-ci';
 import { recordTransition, type TransitionActor } from './transition-recorder';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('workflow:required-merge-hold');
 
@@ -38,7 +39,7 @@ async function isAlreadyHeld(taskId: number): Promise<boolean> {
     });
     if (task?.status !== 'in-progress' || task.workflowStatus !== 'verify_done') return false;
     const last = await prisma.workflowTransition.findFirst({
-      where: { taskId },
+      where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
       orderBy: { createdAt: 'desc' },
       select: { cause: true, toStatus: true },
     });
