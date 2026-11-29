@@ -105,3 +105,25 @@ describe('WorkflowTabBar implement tab done check', () => {
     expect(renderImplement('in_progress').container.querySelector('svg.text-green-500')).toBeNull();
   });
 });
+
+describe('WorkflowTabBar implement tab and self-verification', () => {
+  const renderWith = (implementationVerified: boolean) =>
+    render(
+      <WorkflowTabBar
+        tabs={[IMPLEMENT_TAB]}
+        activeTab="implement"
+        tabStatus={{ research: true, question: false, plan: true, verify: false }}
+        effectiveStatus="in_progress"
+        onTabChange={() => {}}
+        implementationVerified={implementationVerified}
+      />,
+    );
+
+  it('shows the done check while in progress once self-verification passed on the current code', () => {
+    expect(renderWith(true).container.querySelector('svg.text-green-500')).not.toBeNull();
+  });
+
+  it('shows no done check while in progress without a fresh passing self-verification', () => {
+    expect(renderWith(false).container.querySelector('svg.text-green-500')).toBeNull();
+  });
+});

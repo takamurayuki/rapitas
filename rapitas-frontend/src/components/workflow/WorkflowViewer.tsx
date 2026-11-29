@@ -21,6 +21,7 @@ import { parseIntakeQuestions, parseOptionsBlock } from './workflow-question-uti
 import { selectWorkflowTabs } from './workflow-tab-selection';
 import { ImplementationTab } from './implementation/ImplementationTab';
 import { useImplementationSummary } from './implementation/useImplementationSummary';
+import { isSelfVerificationPassedOnCurrentCode } from './implementation/implementation-done';
 
 export interface WorkflowViewerProps {
   taskId: number;
@@ -253,6 +254,9 @@ export default function WorkflowViewer({
         isRefetching={isLoading || implementation.isLoading}
         regeneratingTab={criticRejectionPhase}
         taskId={taskId}
+        implementationVerified={isSelfVerificationPassedOnCurrentCode(
+          implementation.summary?.verification,
+        )}
       />
 
       {/* Content area */}
