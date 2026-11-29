@@ -2,9 +2,16 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import TaskCardAutoRunQueueBadge from './TaskCardAutoRunQueueBadge';
 import type { Task } from '@/types';
+import ja from '../../../../../messages/fragments/ja/36-autoRun.json';
 
+// 保留の文言だけは日本語 fragment から引き、画面に出る文そのものを確かめる。
 vi.mock('next-intl', () => ({
-  useTranslations: () => (key: string) => key,
+  useTranslations: () => (key: string, values?: Record<string, string | number>) => {
+    const [group, name] = key.split('.');
+    if (group !== 'ciRepairHold') return key;
+    const text = (ja.autoRun.ciRepairHold as Record<string, string>)[name];
+    return text.replace(/\{(\w+)\}/g, (_, v: string) => String(values?.[v]));
+  },
 }));
 
 const createMockTask = (overrides: Partial<Task> = {}): Task =>
@@ -119,5 +126,66 @@ describe('TaskCardAutoRunQueueBadge', () => {
     );
     expect(screen.getByText('taskCard.autoRunNextUp')).toBeInTheDocument();
     expect(screen.queryByText('taskCard.autoRunQueued')).not.toBeInTheDocument();
+  });
+
+  // task 1619: CI の修正の割り込みで保留中のタスク。
+  it('保留中は「CIの修正の割り込みで保留中」と対象タスクを、他の状態より優先して表示する', () => {
+    render(
+      <TaskCardAutoRunQueueBadge
+        task={createMockTask({
+          autoRunCiRepairHold: { repairTaskId: 1554 },
+          autoRunAwaitingCi: true,
+          autoRunCurrent: true,
+          autoRunQueued: true,
+        })}
+        isExecuting={false}
+      />,
+    );
+    const badge = screen.getByText(/CIの修正の割り込みで保留中/);
+    expect(badge).toHaveTextContent('#1554');
+    expect(badge.closest('[title]')?.getAttribute('title')).toBe(
+      ja.autoRun.ciRepairHold.cardTooltip,
+    );
+    expect(screen.queryByText('taskCard.autoRunNextUp')).toBeNull();
+    expect(screen.queryByText('awaitingCi.card')).toBeNull();
+  });
+
+  it('再開後のデータ(null)で再描画すると保留の表示が消える', () => {
+    const { container, rerender } = render(
+      <TaskCardAutoRunQueueBadge
+        task={createMockTask({ autoRunCiRepairHold: { repairTaskId: 1554 } })}
+        isExecuting={false}
+      />,
+    );
+    expect(screen.getByText(/CIの修正の割り込みで保留中/)).toBeInTheDocument();
+
+    rerender(
+      <TaskCardAutoRunQueueBadge
+        task={createMockTask({ autoRunCiRepairHold: null })}
+        isExecuting={false}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('待ち先が分からない保留は番号なしで表示する', () => {
+    render(
+      <TaskCardAutoRunQueueBadge
+        task={createMockTask({ autoRunCiRepairHold: { repairTaskId: null } })}
+        isExecuting={false}
+      />,
+    );
+    expect(screen.getByText(ja.autoRun.ciRepairHold.card)).toBeInTheDocument();
+    expect(screen.queryByText(/#/)).toBeNull();
+  });
+
+  it('保留中でもエージェント実行中は何も表示しない', () => {
+    const { container } = render(
+      <TaskCardAutoRunQueueBadge
+        task={createMockTask({ autoRunCiRepairHold: { repairTaskId: 1554 } })}
+        isExecuting={true}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });

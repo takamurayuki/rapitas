@@ -23,6 +23,8 @@ import {
   attachBlockedCauses,
   attachAutoRunCardStatus,
 } from '../../services/task/task-service';
+import { attachCiRepairHold } from '../../services/task/ci-repair-hold-status';
+import { buildTaskSinceConditions } from '../../services/task/task-since-filter';
 import { warnIfSubtaskCreatedDuringDisabledSplit } from '../../services/workflow/subtask-split-guard';
 import { getProjectRoot } from '../../config';
 import { cleanupCompletedTasks } from '../../services/task/completed-task-cleanup';
@@ -171,20 +173,11 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       // instead: a row written during the query may come back twice, and a
       // merge by id is idempotent. Only skipping loses data.
       const nextSince = new Date().toISOString();
+      const changed = await buildTaskSinceConditions(prisma, sinceDate);
 
       const [updated, totalCount, allIds] = await Promise.all([
         prisma.task.findMany({
-          where: {
-            ...baseWhere,
-            // Surface a parent when EITHER it changed OR any of its subtasks
-            // changed. A subtask status change does not bump the parent's
-            // updatedAt, so without the subtask clause the parent's nested
-            // `subtasks` (and the card's progress bar / status) never refreshed.
-            OR: [
-              { updatedAt: { gt: sinceDate } },
-              { subtasks: { some: { updatedAt: { gt: sinceDate } } } },
-            ],
-          },
+          where: { ...baseWhere, OR: changed },
           include: {
             subtasks: {
               orderBy: { createdAt: 'asc' },
@@ -313,6 +306,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
     // is exactly the shape that makes "is it gone?" unanswerable without
     // parsing. The status is part of the answer.
     if (!task) throw new NotFoundError(`Task ${id} not found`);
+    await attachCiRepairHold(prisma, [task]);
     // What PATCH needs as expectedCriteriaRevision to edit the spec (#1555).
     const criteriaRevision = computeCriteriaRevision(task);
 
