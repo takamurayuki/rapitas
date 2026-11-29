@@ -188,9 +188,12 @@ describe('isIconOnlyCellContent', () => {
     { input: '--', expected: true },
     // Icon + kept status word has visible text → left-aligned.
     { input: '✅ 完了', expected: false },
-    // Text-only tiny markers (grade cells) center; 3+ chars stay left.
-    { input: '高', expected: true },
-    { input: '低', expected: true },
+    // Text stays left-aligned however short (2026-11-29): a lone 2-character
+    // cell centred between left-aligned cells was hard to read.
+    { input: '高', expected: false },
+    { input: '低', expected: false },
+    { input: 'OK', expected: false },
+    { input: '12', expected: false },
     { input: '100', expected: false },
     { input: '22 / 22', expected: false },
     { input: '説明テキストの長いセルです', expected: false },
