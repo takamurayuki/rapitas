@@ -21,6 +21,9 @@ export const TASK_FIT_CAUSES = {
   judged: 'task_fit_judged',
   splitApplied: 'task_fit_split_applied',
   splitFailed: 'task_fit_split_failed',
+  // NOTE: Added for #1615: the check after the first plan reads it so a task a
+  // person chose to keep whole is not split behind their back.
+  splitDeclined: 'task_fit_split_declined',
 } as const;
 
 /** Heading of the section the decisions are written under. */
@@ -182,6 +185,9 @@ export async function applyTaskFitSelections(
     const wantsSplit = picked.get(SPLIT_QUESTION_ID) === SPLIT_OPTION.split && parts.length >= 2;
     const dropped = Array.isArray(fit.droppedDependencies) ? fit.droppedDependencies : [];
     const split = wantsSplit ? await applySplit(taskId, parts, dropped) : null;
+    if (picked.get(SPLIT_QUESTION_ID) === SPLIT_OPTION.keep && parts.length >= 2) {
+      await recordTaskFit(taskId, TASK_FIT_CAUSES.splitDeclined, { stage: 'research' });
+    }
     const design = (Array.isArray(fit.openDecisions) ? fit.openDecisions : []).flatMap((d) =>
       decided(d, picked.get(`${DESIGN_QUESTION_PREFIX}${d.id}`) ?? ''),
     );

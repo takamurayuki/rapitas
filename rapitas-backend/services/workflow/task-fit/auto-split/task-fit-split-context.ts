@@ -52,13 +52,25 @@ export async function buildTaskFitSplitContext(
       select: { cause: true, metadata: true },
     });
     if (row?.cause !== CAUSE) return '';
-    const meta = JSON.parse(row.metadata ?? '{}') as { kept?: Scope; moved?: Scope[] };
+    const meta = JSON.parse(row.metadata ?? '{}') as {
+      kept?: Scope;
+      moved?: Scope[];
+      stage?: string;
+    };
     if (!meta.kept || !Array.isArray(meta.moved)) return '';
     const moved = meta.moved;
     const list = (s: Scope) => files(s).join(', ') || '-';
+    // NOTE: A split after the first plan (#1615) archived that plan; the
+    // planner is told so it does not rebuild the withdrawn scope from it.
+    const afterPlan = meta.stage === 'plan';
     if (language === 'en') {
       return [
-        '## Scope of this task (split by purpose after research)',
+        afterPlan
+          ? '## Scope of this task (split by purpose after the first plan)'
+          : '## Scope of this task (split by purpose after research)',
+        ...(afterPlan
+          ? ['The plan made before the split was archived. Plan again for the scope below.']
+          : []),
         `This task keeps: ${meta.kept.title ?? ''} (${meta.kept.scope ?? ''})`,
         `- Files: ${list(meta.kept)}`,
         'Moved to follow-up tasks (do not plan these):',
@@ -67,7 +79,10 @@ export async function buildTaskFitSplitContext(
       ].join('\n');
     }
     return [
-      '## このタスクの範囲（調査後の自動分割）',
+      afterPlan
+        ? '## このタスクの範囲（計画後の自動分割）'
+        : '## このタスクの範囲（調査後の自動分割）',
+      ...(afterPlan ? ['分割前の計画は退避済み。下の範囲で計画を作り直す。'] : []),
       `このタスクに残した目的: ${meta.kept.title ?? ''}（${meta.kept.scope ?? ''}）`,
       `- 対象ファイル: ${list(meta.kept)}`,
       '後続のタスクへ移した範囲（この計画に含めない）:',
