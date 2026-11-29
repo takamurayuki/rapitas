@@ -4,7 +4,7 @@
  * Renders evidence units as text for ラピ's decisions and as the wire view
  * for the UI: `K-12（2026-11-20、関連度 0.72）`, the `根拠なし` / failure
  * sentences, the stale mark and the character cap (truncate bodies, then drop
- * the least relevant units; a conflict pair is never split).
+ * the least relevant units; a conflict group is never split).
  * Pure functions only. NOT responsible for choosing the units.
  */
 import { unitRelevance } from './evidence-relevance';
@@ -13,7 +13,7 @@ import type {
   EvidenceStatus,
   EvidenceUnit,
   EvidenceView,
-  ConflictPair,
+  ConflictGroup,
 } from './evidence-types';
 
 /** Text when nothing cleared the floor (acceptance criterion 2). */
@@ -47,17 +47,25 @@ function isStale(at: Date, now: Date): boolean {
   return now.getTime() - at.getTime() >= STALE_DAYS * 86_400_000;
 }
 
-/** Conflict note for one member of a pair, or null. */
-function noteFor(item: EvidenceItem, pair: ConflictPair | null): string | null {
-  if (!pair) return null;
-  const other = pair.first.ref === item.ref ? pair.second : pair.first;
-  if (pair.needsHuman) return `${other.ref} と食い違い・人の判断が必要`;
-  return pair.adoptedRef === item.ref
-    ? `${other.ref} と食い違い・新しいほうとして採用`
-    : `新しい ${pair.adoptedRef} と食い違い・不採用`;
+/** Conflict note for one member of a group, or null. */
+function noteFor(item: EvidenceItem, group: ConflictGroup | null): string | null {
+  if (!group) return null;
+  const others = group.members
+    .filter((m) => m.ref !== item.ref)
+    .map((m) => m.ref)
+    .join('・');
+  if (group.needsHuman) return `${others} と食い違い・人の判断が必要`;
+  return group.adoptedRef === item.ref
+    ? `${others} と食い違い・新しいほうとして採用`
+    : `新しい ${group.adoptedRef} と食い違い・不採用`;
 }
 
-function line(item: EvidenceItem, pair: ConflictPair | null, now: Date, truncate: boolean): string {
+function line(
+  item: EvidenceItem,
+  pair: ConflictGroup | null,
+  now: Date,
+  truncate: boolean,
+): string {
   const body =
     truncate && item.body.length > BODY_CHARS ? `${item.body.slice(0, BODY_CHARS)}…` : item.body;
   const marks = [
@@ -69,7 +77,7 @@ function line(item: EvidenceItem, pair: ConflictPair | null, now: Date, truncate
 }
 
 function unitSource(u: EvidenceUnit): EvidenceItem['source'] {
-  return u.kind === 'single' ? u.item.source : u.pair.first.source;
+  return u.kind === 'single' ? u.item.source : u.group.members[0].source;
 }
 
 function renderUnits(units: EvidenceUnit[], now: Date, truncate: boolean): string {
@@ -79,7 +87,7 @@ function renderUnits(units: EvidenceUnit[], now: Date, truncate: boolean): strin
     const lines =
       u.kind === 'single'
         ? [line(u.item, null, now, truncate)]
-        : [line(u.pair.first, u.pair, now, truncate), line(u.pair.second, u.pair, now, truncate)];
+        : u.group.members.map((m) => line(m, u.group, now, truncate));
     sections.set(title, [...(sections.get(title) ?? []), ...lines]);
   }
   return [...sections].map(([title, lines]) => `### ${title}\n${lines.join('\n')}`).join('\n\n');
@@ -110,7 +118,7 @@ export function renderEvidence(
   let dropped = 0;
   const suffix = () => `\n\nほか ${dropped} 件は字数上限で省略`;
   while (kept.length > 0 && text.length + (dropped > 0 ? suffix().length : 0) > opts.maxChars) {
-    // Drop the least relevant WHOLE unit (a pair goes as one), latest first on ties.
+    // Drop the least relevant WHOLE unit (a conflict group goes as one), latest first on ties.
     let worst = kept.length - 1;
     for (let i = kept.length - 1; i >= 0; i--) {
       if (unitRelevance(kept[i]) < unitRelevance(kept[worst])) worst = i;
@@ -150,7 +158,7 @@ export function toEvidenceView(
   now: Date,
 ): EvidenceView {
   const items: EvidenceView['items'] = [];
-  const push = (i: EvidenceItem, pair: ConflictPair | null) =>
+  const push = (i: EvidenceItem, pair: ConflictGroup | null) =>
     items.push({
       ref: i.ref,
       title: i.title,
@@ -161,10 +169,7 @@ export function toEvidenceView(
     });
   for (const u of bundle.units) {
     if (u.kind === 'single') push(u.item, null);
-    else {
-      push(u.pair.first, u.pair);
-      push(u.pair.second, u.pair);
-    }
+    else for (const m of u.group.members) push(m, u.group);
   }
   return { status: bundle.status, needsHuman: bundle.needsHuman, items };
 }

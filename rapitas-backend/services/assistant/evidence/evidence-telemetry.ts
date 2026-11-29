@@ -14,7 +14,7 @@ import type { DecisionTarget, EvidenceBundle, EvidenceItem, EvidenceUnit } from 
 const log = createLogger('assistant:evidence');
 
 function flatItems(units: EvidenceUnit[]): EvidenceItem[] {
-  return units.flatMap((u) => (u.kind === 'single' ? [u.item] : [u.pair.first, u.pair.second]));
+  return units.flatMap((u) => (u.kind === 'single' ? [u.item] : u.group.members));
 }
 
 /**

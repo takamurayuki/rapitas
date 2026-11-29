@@ -2,12 +2,14 @@
  * evidence-conflicts
  *
  * Turns KnowledgeContradiction rows into evidence units (operator decision
- * D1-5): an unresolved pair is shown with BOTH sides as one slot; the newer
- * `updatedAt` wins unless both are validated or the times are equal, in which
- * case a human decides. Resolved keep_a / keep_b drop the discarded side.
+ * D1-5): entries linked by unresolved contradictions form ONE group shown with
+ * every member as one slot. The newest `updatedAt` wins unless any linked pair
+ * is both validated or the newest time is shared, in which case a human
+ * decides. A group with a partner that cannot be read is withheld, never used
+ * alone. Resolved keep_a / keep_b drop the discarded side.
  * Pure functions only. NOT responsible for loading the rows.
  */
-import type { EvidenceItem, EvidenceUnit, ConflictPair } from './evidence-types';
+import type { EvidenceItem, EvidenceUnit, ConflictGroup } from './evidence-types';
 
 /** The KnowledgeContradiction columns used here. */
 export interface ContradictionRow {
@@ -70,69 +72,124 @@ export function discardedIds(rows: ContradictionRow[], asOf?: Date): Set<number>
   return out;
 }
 
+type Decision = Pick<ConflictGroup, 'adoptedRef' | 'needsHuman' | 'reason'>;
+
+const timeOf = (i: EvidenceItem) => (i.comparedAt ?? i.at).getTime();
+
 /**
- * Decide one unresolved pair. The both-validated check runs FIRST so two
- * verified entries are never settled by date.
+ * Decide a group. Validated-vs-validated edges are checked FIRST so two
+ * verified entries are never settled by date; then the newest member wins
+ * unless the newest time is shared.
+ *
+ * @param members - Group members. / まとまりの知識
+ * @param edges - Contradicting member pairs. / 食い違う組
+ * @returns Adopted ref (or null), whether a human must decide, and why. / 判定
+ */
+export function decideGroup(
+  members: EvidenceItem[],
+  edges: Array<[EvidenceItem, EvidenceItem]>,
+): Decision {
+  const validated = (i: EvidenceItem) => i.validationStatus === 'validated';
+  if (edges.some(([a, b]) => validated(a) && validated(b))) {
+    return { adoptedRef: null, needsHuman: true, reason: 'both_validated' };
+  }
+  const newest = Math.max(...members.map(timeOf));
+  const top = members.filter((m) => timeOf(m) === newest);
+  if (top.length !== 1) return { adoptedRef: null, needsHuman: true, reason: 'same_time' };
+  return { adoptedRef: top[0].ref, needsHuman: false, reason: 'newer' };
+}
+
+/**
+ * Decide one unresolved pair (a two-member group).
  *
  * @param a - One side. / 片方
  * @param b - Other side. / もう片方
  * @returns Adopted ref (or null), whether a human must decide, and why. / 判定
  */
-export function decidePair(
-  a: EvidenceItem,
-  b: EvidenceItem,
-): Pick<ConflictPair, 'adoptedRef' | 'needsHuman' | 'reason'> {
-  if (a.validationStatus === 'validated' && b.validationStatus === 'validated') {
-    return { adoptedRef: null, needsHuman: true, reason: 'both_validated' };
-  }
-  const diff = a.at.getTime() - b.at.getTime();
-  if (diff === 0) return { adoptedRef: null, needsHuman: true, reason: 'same_time' };
-  return { adoptedRef: diff > 0 ? a.ref : b.ref, needsHuman: false, reason: 'newer' };
+export function decidePair(a: EvidenceItem, b: EvidenceItem): Decision {
+  return decideGroup([a, b], [[a, b]]);
 }
 
 /**
- * Build selection units from knowledge candidates: discarded sides removed,
- * each candidate in an unresolved pair joined with its partner (from the
- * candidates or the loaded partner rows) into one unit.
+ * Build selection units from knowledge candidates. Discarded sides are
+ * removed; every candidate reachable through unresolved contradictions joins
+ * one group (all its contradictions, not just the first). A group that touches
+ * a partner which could not be read (missing, rejected, after asOf) is
+ * withheld entirely, because showing only one side would adopt it unseen.
  *
  * @param candidates - Knowledge candidates in rank order. / 候補
  * @param rows - Contradictions touching them (either side). / 食い違い
  * @param partners - Loaded partner rows not among the candidates. / 相手の行
  * @param asOf - Optional cut-off. / 時点
- * @returns Units (singles and pairs). / 単位
+ * @returns Units (singles and groups) and the refs withheld. / 単位と保留
  */
 export function buildKnowledgeUnits(
   candidates: EvidenceItem[],
   rows: ContradictionRow[],
   partners: Map<number, EvidenceItem>,
   asOf?: Date,
-): EvidenceUnit[] {
+): { units: EvidenceUnit[]; withheld: string[] } {
   const discarded = discardedIds(rows, asOf);
   const live = candidates.filter((c) => !discarded.has(c.id));
-  const byId = new Map(live.map((c) => [c.id, c]));
+  const byId = new Map<number, EvidenceItem>(live.map((c) => [c.id, c]));
+  const lookup = (id: number) => byId.get(id) ?? partners.get(id);
   const open = visible(rows, asOf)
-    .filter((c) => isUnresolvedAt(c, asOf))
+    .filter((c) => isUnresolvedAt(c, asOf) && c.entryAId !== c.entryBId)
+    .filter((c) => !discarded.has(c.entryAId) && !discarded.has(c.entryBId))
     .sort((x, y) => x.id - y.id);
-  const used = new Set<number>();
-  const units: EvidenceUnit[] = [];
-  for (const cand of live) {
-    if (used.has(cand.id)) continue;
-    let paired: EvidenceUnit | null = null;
-    for (const c of open) {
-      if (c.entryAId !== cand.id && c.entryBId !== cand.id) continue;
-      const otherId = c.entryAId === cand.id ? c.entryBId : c.entryAId;
-      if (otherId === cand.id || used.has(otherId) || discarded.has(otherId)) continue;
-      const other = byId.get(otherId) ?? partners.get(otherId);
-      if (!other) continue;
-      paired = {
-        kind: 'pair',
-        pair: { contradictionId: c.id, first: cand, second: other, ...decidePair(cand, other) },
-      };
-      used.add(otherId);
-      break;
-    }
-    used.add(cand.id);
-    units.push(paired ?? { kind: 'single', item: cand });
+  const adj = new Map<number, ContradictionRow[]>();
+  for (const c of open) {
+    adj.set(c.entryAId, [...(adj.get(c.entryAId) ?? []), c]);
+    adj.set(c.entryBId, [...(adj.get(c.entryBId) ?? []), c]);
   }
-  return units;
+  const done = new Set<number>();
+  const units: EvidenceUnit[] = [];
+  const withheld: string[] = [];
+  for (const cand of live) {
+    if (done.has(cand.id)) continue;
+    if (!adj.has(cand.id)) {
+      done.add(cand.id);
+      units.push({ kind: 'single', item: cand });
+      continue;
+    }
+    // Walk the whole connected component before deciding anything.
+    const ids: number[] = [];
+    const edges = new Map<number, ContradictionRow>();
+    const stack = [cand.id];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (ids.includes(id)) continue;
+      ids.push(id);
+      for (const c of adj.get(id) ?? []) {
+        edges.set(c.id, c);
+        const other = c.entryAId === id ? c.entryBId : c.entryAId;
+        if (!ids.includes(other)) stack.push(other);
+      }
+    }
+    for (const id of ids) done.add(id);
+    const found = ids.map((id) => lookup(id));
+    if (found.some((m) => !m)) {
+      for (const m of found) if (m) withheld.push(m.ref);
+      continue;
+    }
+    const items = found as EvidenceItem[];
+    const rank = (m: EvidenceItem) => {
+      const r = live.findIndex((c) => c.id === m.id);
+      return r < 0 ? live.length + m.id : r;
+    };
+    const members = [...items].sort((a, b) => rank(a) - rank(b));
+    const sortedEdges = [...edges.values()].sort((x, y) => x.id - y.id);
+    const pairs = sortedEdges.map(
+      (c) => [lookup(c.entryAId)!, lookup(c.entryBId)!] as [EvidenceItem, EvidenceItem],
+    );
+    units.push({
+      kind: 'group',
+      group: {
+        contradictionIds: sortedEdges.map((c) => c.id),
+        members,
+        ...decideGroup(members, pairs),
+      },
+    });
+  }
+  return { units, withheld };
 }

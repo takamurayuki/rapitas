@@ -13,7 +13,9 @@ mock.module('../../../config/logger', () => ({ createLogger: () => noop, logger:
 const {
   EVAL_BIAS_NOTE,
   aggregateEval,
+  collectEvalQuestions,
   extractGoldIds,
+  formatEvalJson,
   formatEvalReport,
   hitAtK,
   reciprocalRank,
@@ -94,5 +96,52 @@ describe('sampleCorpusIds / formatEvalReport', () => {
     expect(r).toContain('| m | hybrid | 2 | 1 | 0.500 | 0.250 |');
     expect(r).toContain(EVAL_BIAS_NOTE);
     expect(formatEvalReport([])).toContain(EVAL_BIAS_NOTE);
+  });
+});
+
+describe('collectEvalQuestions / formatEvalJson（評価CLIの出力の契約）', () => {
+  const withGold = (n: number) => `# 質問${n}
+使用知識 K-${n}
+`;
+  const options = [
+    '```json:options',
+    '{"kind":"execution_continuation","questions":[{"id":"Q1","summary":"s","options":[{"key":"A","label":"a"}],"recommended":"A","recommendedReason":"r"}]}',
+    '```',
+  ].join('\n');
+
+  test('正解のない質問は落とさず数え、同じ質問は1回だけ数える', () => {
+    const r = collectEvalQuestions(
+      [
+        { taskId: 1, content: withGold(10) },
+        { taskId: 2, content: '# 正解なし' },
+        { taskId: 2, content: '# 正解なし' },
+        { taskId: 3, content: `${withGold(11)}${options}` },
+      ],
+      (id) => (id === 3 ? 7 : null),
+      10,
+    );
+    expect(r.questions.map((q) => q.gold)).toEqual([[10], [11]]);
+    expect(r.noGold).toBe(1);
+    expect(r.questions[1]).toMatchObject({ themeId: 7, questionKind: 'execution_continuation' });
+    expect(r.questions[0].query).not.toMatch(/K-\d/);
+  });
+
+  test('上限に達したら残りは読まない', () => {
+    const r = collectEvalQuestions(
+      [
+        { taskId: 1, content: withGold(1) },
+        { taskId: 2, content: withGold(2) },
+      ],
+      () => null,
+      1,
+    );
+    expect(r.questions).toHaveLength(1);
+  });
+
+  test('JSON にも偏りの注記と正解なしの件数を必ず入れる', () => {
+    const json = JSON.parse(formatEvalJson({ questions: 2, noGold: 1, corpus: 5 }, []));
+    expect(json.note).toBe(EVAL_BIAS_NOTE);
+    expect(json.noGold).toBe(1);
+    expect(json.results).toEqual([]);
   });
 });

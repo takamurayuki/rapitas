@@ -215,3 +215,26 @@ describe('revokeSupervisorLesson', () => {
     expect(h.rows[0].validationStatus).toBe('pending');
   });
 });
+
+describe('読み取りの失敗', () => {
+  test('既存行の照会が失敗したら取り込みを止め、行もキューも残さない', async () => {
+    const h = harness();
+    h.deps.db.knowledgeEntry.findFirst = async () => {
+      throw new Error('db down');
+    };
+    await expect(importSupervisorLessons([lesson], h.deps)).rejects.toThrow('db down');
+    expect(h.rows).toHaveLength(0);
+    expect(h.queued).toHaveLength(0);
+  });
+
+  test('取り消しの照会が失敗したら何も書き換えない', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    h.deps.db.knowledgeEntry.findFirst = async () => {
+      throw new Error('db down');
+    };
+    await expect(revokeSupervisorLesson(lesson.slug, h.deps)).rejects.toThrow('db down');
+    expect(h.rows[0].validationStatus).toBe('pending');
+    expect(h.deleted).toEqual([]);
+  });
+});

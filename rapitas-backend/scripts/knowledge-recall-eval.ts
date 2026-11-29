@@ -29,13 +29,13 @@ import {
   toBigramCodes,
 } from '../services/memory/recall/lexical-index';
 import { getFacetDb, resolveCandidates, type Facet } from '../services/memory/recall/facet-index';
-import { parseQuestionOptionsBlock } from '../services/workflow/question-options-parser';
 import {
   aggregateEval,
-  extractGoldIds,
+  collectEvalQuestions,
+  formatEvalJson,
   formatEvalReport,
   sampleCorpusIds,
-  stripKnowledgeRefs,
+  type EvalQuestion,
   type EvalSummary,
 } from '../services/memory/recall/recall-eval-scoring';
 
@@ -44,14 +44,6 @@ const TOP = 20;
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
-}
-
-interface EvalQuestion {
-  taskId: number;
-  themeId: number | null;
-  query: string;
-  gold: number[];
-  facets: Facet[];
 }
 
 /** Cached passage embeddings per model, keyed by entry id + content hash. */
@@ -88,22 +80,16 @@ async function main(): Promise<void> {
       t.themeId,
     ]),
   );
-  const questions: EvalQuestion[] = [];
-  const seen = new Set<string>();
-  for (const f of files) {
-    const gold = extractGoldIds(f.content);
-    const query = stripKnowledgeRefs(f.content).slice(0, 3000);
-    if (gold.length === 0 || seen.has(query)) continue;
-    seen.add(query);
-    const themeId = tasks.get(f.taskId) ?? null;
-    const kind = parseQuestionOptionsBlock(f.content)?.kind;
-    const facets: Facet[] = [
-      ...(themeId != null ? [{ type: 'theme' as const, value: String(themeId) }] : []),
-      ...(kind ? [{ type: 'question_kind' as const, value: kind }] : []),
-    ];
-    questions.push({ taskId: f.taskId, themeId, query, gold, facets });
-    if (questions.length >= maxQ) break;
-  }
+  const { questions, noGold } = collectEvalQuestions(files, (id) => tasks.get(id) ?? null, maxQ);
+  const facetsOf = (q: EvalQuestion): Facet[] => [
+    ...(q.themeId != null ? [{ type: 'theme' as const, value: String(q.themeId) }] : []),
+    ...(q.questionKind ? [{ type: 'question_kind' as const, value: q.questionKind }] : []),
+  ];
+  // NOTE: questions without gold are left out of the denominator but reported.
+  const summarize = (cases: Array<{ gold: number[]; ranked: number[] }>) => {
+    const s = aggregateEval(cases);
+    return { ...s, skippedNoGold: s.skippedNoGold + noGold };
+  };
   const allIds = (
     await prisma.knowledgeEntry.findMany({
       where: { validationStatus: { not: 'rejected' } },
@@ -145,7 +131,7 @@ async function main(): Promise<void> {
     gold: q.gold,
     ranked: lexRank(q.query).slice(0, TOP),
   }));
-  out.push({ model: '-', method: 'lexical', ...aggregateEval(lexicalCases) });
+  out.push({ model: '-', method: 'lexical', ...summarize(lexicalCases) });
 
   for (const model of models) {
     const embed = await createModelEmbedder(model);
@@ -180,7 +166,7 @@ async function main(): Promise<void> {
       const lex = lexRank(q.query);
       const fuse = (a: number[], b: number[]) =>
         fuseRankings(a.slice(0, TOP * 2), b.slice(0, TOP * 2)).map((f) => f.id);
-      const cand = resolveCandidates(facetStore, q.facets, corpusIds).candidateIds;
+      const cand = resolveCandidates(facetStore, facetsOf(q), corpusIds).candidateIds;
       const keep = (ids: number[]) => (cand ? ids.filter((id) => cand.has(id)) : ids);
       byMethod.vector.push({ gold: q.gold, ranked: vec.slice(0, TOP) });
       byMethod.hybrid.push({ gold: q.gold, ranked: fuse(vec, lex).slice(0, TOP) });
@@ -190,13 +176,13 @@ async function main(): Promise<void> {
       });
     }
     for (const [method, cases] of Object.entries(byMethod))
-      out.push({ model, method, ...aggregateEval(cases) });
+      out.push({ model, method, ...summarize(cases) });
     store.close();
   }
   console.log(
     process.argv.includes('--json')
-      ? JSON.stringify({ questions: questions.length, corpus: rows.length, results: out }, null, 2)
-      : `質問 ${questions.length} 件 / コーパス ${rows.length} 件\n\n${formatEvalReport(out)}`,
+      ? formatEvalJson({ questions: questions.length, noGold, corpus: rows.length }, out)
+      : `質問 ${questions.length} 件（正解なし ${noGold} 件は除外） / コーパス ${rows.length} 件\n\n${formatEvalReport(out)}`,
   );
 }
 

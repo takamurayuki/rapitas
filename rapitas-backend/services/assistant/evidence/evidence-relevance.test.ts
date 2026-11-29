@@ -99,11 +99,10 @@ describe('selectUnits', () => {
 
   test('組の関連度は2つのうち高いほう', () => {
     const pair: EvidenceUnit = {
-      kind: 'pair',
-      pair: {
-        contradictionId: 1,
-        first: item(1, 0.1),
-        second: item(2, 0.6),
+      kind: 'group',
+      group: {
+        contradictionIds: [1],
+        members: [item(1, 0.1), item(2, 0.6)],
         adoptedRef: 'K-2',
         needsHuman: false,
         reason: 'newer',

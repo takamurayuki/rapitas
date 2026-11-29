@@ -41,11 +41,10 @@ function bundle(status: EvidenceBundle['status'], needsHuman = false): EvidenceB
       : needsHuman
         ? [
             {
-              kind: 'pair',
-              pair: {
-                contradictionId: 1,
-                first: item(1),
-                second: item(2),
+              kind: 'group',
+              group: {
+                contradictionIds: [1],
+                members: [item(1), item(2)],
                 adoptedRef: null,
                 needsHuman: true,
                 reason: 'both_validated',
@@ -57,6 +56,7 @@ function bundle(status: EvidenceBundle['status'], needsHuman = false): EvidenceB
     status,
     units,
     needsHuman,
+    withheld: [],
     text: status === 'none' ? '根拠なし' : 'K-12（2026-11-20、関連度 0.72） t12: b',
     belowFloor: 0,
     droppedByLimit: 0,

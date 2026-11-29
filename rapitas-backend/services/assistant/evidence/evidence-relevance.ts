@@ -14,7 +14,7 @@ export const RELEVANCE_WEIGHTS = { vector: 0.6, lexical: 0.3, facet: 0.1 } as co
 /** Items below this relevance are never used. */
 export const RELEVANCE_FLOOR = 0.2;
 
-/** Max units per source for one decision (pairs count as one). */
+/** Max units per source for one decision (a conflict group counts as one). */
 export const EVIDENCE_LIMITS = { knowledge: 5, decision: 5, task: 3, episode: 2 } as const;
 
 // NOTE: same floors as recall-config.ts (vector 0.55, lexical 0.15) so a
@@ -105,7 +105,7 @@ export function nonVectorRelevance(input: {
 }
 
 /**
- * Relevance of a unit (a pair counts as its better member).
+ * Relevance of a unit (a conflict group counts as its best member).
  *
  * @param u - Unit. / 単位
  * @returns Relevance. / 関連度
@@ -113,17 +113,17 @@ export function nonVectorRelevance(input: {
 export function unitRelevance(u: EvidenceUnit): number {
   return u.kind === 'single'
     ? u.item.relevance
-    : Math.max(u.pair.first.relevance, u.pair.second.relevance);
+    : Math.max(...u.group.members.map((m) => m.relevance));
 }
 
 function unitAt(u: EvidenceUnit): number {
   return u.kind === 'single'
     ? u.item.at.getTime()
-    : Math.max(u.pair.first.at.getTime(), u.pair.second.at.getTime());
+    : Math.max(...u.group.members.map((m) => m.at.getTime()));
 }
 
 function unitId(u: EvidenceUnit): number {
-  return u.kind === 'single' ? u.item.id : Math.min(u.pair.first.id, u.pair.second.id);
+  return u.kind === 'single' ? u.item.id : Math.min(...u.group.members.map((m) => m.id));
 }
 
 /**

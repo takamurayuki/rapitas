@@ -55,8 +55,13 @@ export interface EvidenceItem extends RelevanceParts {
   id: number;
   title: string;
   body: string;
-  /** The date the item is shown and compared with. */
+  /** The date the item is shown with. */
   at: Date;
+  /**
+   * Time used to decide which side of a contradiction is newer, when it differs
+   * from `at` (a supervisor lesson shows its own date but compares by updatedAt).
+   */
+  comparedAt?: Date;
   channel: 'vector' | 'lexical' | 'both' | 'none';
   /** Knowledge only: current validation state. */
   validationStatus?: string;
@@ -64,21 +69,26 @@ export interface EvidenceItem extends RelevanceParts {
   supervisorLesson?: boolean;
 }
 
-/** An unresolved KnowledgeContradiction pair shown together. */
-export interface ConflictPair {
-  contradictionId: number;
-  first: EvidenceItem;
-  second: EvidenceItem;
-  /** Ref of the adopted (newer) side; null when a human must decide. */
+/**
+ * Knowledge entries linked by unresolved KnowledgeContradiction rows, shown
+ * together as one slot. Every contradiction touching any member is part of the
+ * group, so a decision is never taken on only some of them.
+ */
+export interface ConflictGroup {
+  /** Unresolved contradictions inside the group, ascending. */
+  contradictionIds: number[];
+  /** Candidates first in rank order, then partners by id. */
+  members: EvidenceItem[];
+  /** Ref of the adopted (newest) member; null when a human must decide. */
   adoptedRef: string | null;
   needsHuman: boolean;
   reason: 'newer' | 'both_validated' | 'same_time';
 }
 
-/** A selection unit: one item, or a conflict pair that counts as one slot. */
+/** A selection unit: one item, or a conflict group that counts as one slot. */
 export type EvidenceUnit =
   | { kind: 'single'; item: EvidenceItem }
-  | { kind: 'pair'; pair: ConflictPair };
+  | { kind: 'group'; group: ConflictGroup };
 
 /** ok = at least one item; none = nothing cleared the floor; unavailable = every source failed. */
 export type EvidenceStatus = 'ok' | 'none' | 'unavailable';
@@ -87,8 +97,10 @@ export type EvidenceStatus = 'ok' | 'none' | 'unavailable';
 export interface EvidenceBundle {
   status: EvidenceStatus;
   units: EvidenceUnit[];
-  /** True when any conflict pair must go to a human. */
+  /** True when any conflict group must go to a human. */
   needsHuman: boolean;
+  /** Knowledge left out because a contradiction partner could not be read (never used alone). */
+  withheld: string[];
   /** Rendered evidence (never empty: `根拠なし` / failure sentence). */
   text: string;
   belowFloor: number;

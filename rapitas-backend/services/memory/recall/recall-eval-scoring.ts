@@ -9,6 +9,7 @@
  * NOT responsible for reading the DB or embedding (scripts/knowledge-recall-eval.ts).
  */
 import { parseKnowledgeUsage } from '../outcome-reinforcement';
+import { parseQuestionOptionsBlock } from '../../workflow/question-options-parser';
 
 /** Printed with every report: the gold set favours the current model. */
 export const EVAL_BIAS_NOTE =
@@ -149,4 +150,68 @@ export function formatEvalReport(
     );
   }
   return `${lines.join('\n')}\n\n${EVAL_BIAS_NOTE}`;
+}
+
+/** One past question usable as an evaluation case. */
+export interface EvalQuestion {
+  taskId: number;
+  themeId: number | null;
+  /** Question text with the answer refs removed. */
+  query: string;
+  gold: number[];
+  questionKind: string | null;
+}
+
+/**
+ * Turn question.md versions into evaluation cases. Versions without a gold
+ * set are COUNTED (not silently dropped) so the report can say how many were
+ * left out; duplicates of the same query are counted once.
+ *
+ * @param files - question.md versions, newest first. / 質問の版
+ * @param themeOf - taskId → themeId. / テーマ
+ * @param maxQ - Max cases with gold. / 上限
+ * @returns Cases and the number of distinct questions without gold. / 評価の組と正解なしの件数
+ */
+export function collectEvalQuestions(
+  files: Array<{ taskId: number; content: string }>,
+  themeOf: (taskId: number) => number | null,
+  maxQ: number,
+): { questions: EvalQuestion[]; noGold: number } {
+  const questions: EvalQuestion[] = [];
+  const seen = new Set<string>();
+  let noGold = 0;
+  for (const f of files) {
+    if (questions.length >= maxQ) break;
+    const query = stripKnowledgeRefs(f.content).slice(0, 3000);
+    if (seen.has(query)) continue;
+    seen.add(query);
+    const gold = extractGoldIds(f.content);
+    if (gold.length === 0) {
+      noGold += 1;
+      continue;
+    }
+    const kind = parseQuestionOptionsBlock(f.content)?.kind;
+    questions.push({
+      taskId: f.taskId,
+      themeId: themeOf(f.taskId),
+      query,
+      gold,
+      questionKind: typeof kind === 'string' ? kind : null,
+    });
+  }
+  return { questions, noGold };
+}
+
+/**
+ * JSON report, always carrying the bias note and the questions left out.
+ *
+ * @param meta - Case, no-gold and corpus counts. / 件数
+ * @param rows - One row per (model, method). / 結果
+ * @returns JSON text. / JSON
+ */
+export function formatEvalJson(
+  meta: { questions: number; noGold: number; corpus: number },
+  rows: Array<{ model: string; method: string } & EvalSummary>,
+): string {
+  return JSON.stringify({ ...meta, note: EVAL_BIAS_NOTE, results: rows }, null, 2);
 }

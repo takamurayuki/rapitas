@@ -76,11 +76,13 @@ describe('renderEvidence', () => {
 
   test('組は分割しない（両方残すか両方消す）', () => {
     const pair: EvidenceUnit = {
-      kind: 'pair',
-      pair: {
-        contradictionId: 1,
-        first: k(1, 0.25, '2026-10-01T00:00:00Z', 'い'.repeat(300)),
-        second: k(2, 0, '2026-11-01T00:00:00Z', 'う'.repeat(300)),
+      kind: 'group',
+      group: {
+        contradictionIds: [1],
+        members: [
+          k(1, 0.25, '2026-10-01T00:00:00Z', 'い'.repeat(300)),
+          k(2, 0, '2026-11-01T00:00:00Z', 'う'.repeat(300)),
+        ],
         adoptedRef: 'K-2',
         needsHuman: false,
         reason: 'newer',
@@ -97,13 +99,34 @@ describe('renderEvidence', () => {
     expect(full).toContain('新しい K-2 と食い違い・不採用');
   });
 
+  test('3件のまとまりも分割せず、全員に注記を付ける', () => {
+    const group: EvidenceUnit = {
+      kind: 'group',
+      group: {
+        contradictionIds: [1, 2],
+        members: [
+          k(1, 0.3, '2026-10-01T00:00:00Z'),
+          k(2, 0, '2026-10-02T00:00:00Z'),
+          k(3, 0, '2026-11-01T00:00:00Z'),
+        ],
+        adoptedRef: 'K-3',
+        needsHuman: false,
+        reason: 'newer',
+      },
+    };
+    const full = renderEvidence([group], 'ok', { maxChars: 5000, now: NOW }).text;
+    expect(full.match(/新しい K-3 と食い違い・不採用/g)).toHaveLength(2);
+    expect(full).toContain('K-1・K-2 と食い違い・新しいほうとして採用');
+    const view = toEvidenceView({ status: 'ok', units: [group], needsHuman: false }, NOW);
+    expect(view.items.map((i) => i.ref)).toEqual(['K-1', 'K-2', 'K-3']);
+  });
+
   test('人に回す組は判断が必要と書く', () => {
     const pair: EvidenceUnit = {
-      kind: 'pair',
-      pair: {
-        contradictionId: 1,
-        first: k(1, 0.5),
-        second: k(2, 0.5),
+      kind: 'group',
+      group: {
+        contradictionIds: [1],
+        members: [k(1, 0.5), k(2, 0.5)],
         adoptedRef: null,
         needsHuman: true,
         reason: 'both_validated',

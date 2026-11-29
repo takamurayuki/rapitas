@@ -239,31 +239,22 @@ describe('searchKnowledge', () => {
   });
 });
 
+const kbRow = (id: number, over: Record<string, unknown> = {}) => ({
+  ...{ id, title: 't', content: 'c', category: 'x', confidence: 1, forgettingStage: 'active' },
+  ...{ tags: '[]', createdAt: new Date(), taskId: null, validationStatus: 'pending', ...over },
+});
+
 describe('searchKnowledge — candidateIds (task 1606)', () => {
   test('passes the candidate set to the vector scan so it applies BEFORE the top-N cut', async () => {
     mockSearchSimilar.mockClear();
     mockSearchSimilar.mockReturnValueOnce([
       { knowledgeEntryId: 42, similarity: 0.7, textPreview: null },
     ]);
-    mockFindMany.mockResolvedValueOnce([
-      {
-        id: 42,
-        title: 'small theme',
-        content: 'c',
-        category: 'x',
-        confidence: 1,
-        forgettingStage: 'active',
-        tags: '[]',
-        createdAt: new Date(),
-        taskId: null,
-        validationStatus: 'pending',
-      },
-    ]);
+    mockFindMany.mockResolvedValueOnce([kbRow(42)]);
     const candidates = new Set([42]);
     const result = await searchKnowledge({ query: 'q', limit: 1, candidateIds: candidates });
     expect(result.map((r) => r.id)).toEqual([42]);
-    const call = mockSearchSimilar.mock.calls[0] as unknown[];
-    expect(call[5]).toBe(candidates);
+    expect((mockSearchSimilar.mock.calls[0] as unknown[])[5]).toBe(candidates);
   });
 
   test('embeds the query with purpose=query', async () => {
@@ -280,20 +271,7 @@ describe('searchKnowledge — supervisor lessons are not excluded by default (ta
     mockSearchSimilar.mockReturnValueOnce([
       { knowledgeEntryId: 7, similarity: 0.9, textPreview: null },
     ]);
-    mockFindMany.mockResolvedValueOnce([
-      {
-        id: 7,
-        title: '除外は進行中の作業を止めない',
-        content: 'c',
-        category: 'procedure',
-        confidence: 1,
-        forgettingStage: 'active',
-        tags: '["supervisor_lesson"]',
-        createdAt: new Date(),
-        taskId: null,
-        validationStatus: 'pending',
-      },
-    ]);
+    mockFindMany.mockResolvedValueOnce([kbRow(7, { tags: '["supervisor_lesson"]' })]);
     const result = await searchKnowledge({ query: 'q' });
     expect(result.map((r) => r.id)).toEqual([7]);
     const where = (mockFindMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0]
