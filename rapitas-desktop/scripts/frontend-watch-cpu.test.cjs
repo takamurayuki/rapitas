@@ -66,6 +66,21 @@ test('exactly the threshold counts', () => {
   assert.equal(run([60, 60, 60, 60, 60]).at(-1), 'restart');
 });
 
+for (const name of ['RAPITAS_FRONTEND_CPU_SPIN_PCT', 'RAPITAS_FRONTEND_CPU_SPIN_BREACHES']) {
+  test(`数値でない ${name} では旧実装と同様に再起動しない`, () => {
+    const invalid = cpuSpinConfig({ [name]: 'invalid' });
+    const decision = nextCpuSpin(
+      { breaches: 3, last: { cpuSeconds: 0, at: T0 } },
+      { now: T0 + cfg.intervalMs, startedAt: START, cpuSeconds: 150 },
+      invalid,
+    );
+    assert.equal(decision.action, 'none');
+    if (name === 'RAPITAS_FRONTEND_CPU_SPIN_PCT') {
+      assert.equal(decision.state.breaches, 0);
+    }
+  });
+}
+
 test('one calm sample resets the run', () => {
   assert.ok(run([90, 90, 90, 90, 5, 90, 90, 90]).every((a) => a === 'none'));
 });

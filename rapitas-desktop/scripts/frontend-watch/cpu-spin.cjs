@@ -58,7 +58,8 @@ function nextCpuSpin(state, obs, cfg = CPU_SPIN_DEFAULTS) {
     return { state: { ...state, last }, action: 'none' };
   }
   const pct = ((obs.cpuSeconds - state.last.cpuSeconds) / elapsedSec) * 100;
-  if (pct < cfg.pct) return { state: { breaches: 0, last }, action: 'none' };
+  // 旧実装と同じ比較にし、数値でないしきい値を超過扱いにしない。
+  if (!(pct >= cfg.pct)) return { state: { breaches: 0, last }, action: 'none' };
   const breaches = state.breaches + 1;
   return {
     state: { breaches, last },
