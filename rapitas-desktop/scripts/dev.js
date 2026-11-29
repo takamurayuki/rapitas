@@ -57,7 +57,15 @@ const crypto = require('crypto');
 const { killDeadPidEstablishedPeers } = require('./dev-established-cleanup.cjs');
 const { waitForFrontendReady, DEFAULT_TIMEOUT_MS } = require('./wait-for-frontend-ready.cjs');
 const { createDevSessionLog } = require('./dev-session-log.cjs');
-const { nextLiveness, initialLiveness, LIVENESS_DEFAULTS } = require('./frontend-liveness.cjs');
+const { LIVENESS_DEFAULTS } = require('./frontend-liveness.cjs');
+const {
+  probePortListening,
+  createLivenessTick,
+  holdFrontendDown,
+  cpuSpinConfig,
+  createWatchdogTick,
+  createProcessSampler,
+} = require('./frontend-watch/index.cjs');
 const { classifyOccupancy, describePortConflict } = require('./port-ownership.cjs');
 const {
   GHOST_HOLDER_NAMES,
@@ -132,9 +140,19 @@ function sleepSync(ms) {
 // ─── ポート管理ユーティリティ ───
 
 /**
- * netstat でポートが LISTEN 状態のプロセスが存在するかチェック
+ * ポートが接続を受け付けるかを TCP 接続で確認する(定期監視用。プロセスを起動しない)
  */
 function isPortListening(port) {
+  return probePortListening(port);
+}
+
+/**
+ * netstat でポートが LISTEN 状態のプロセスが存在するかチェック
+ *
+ * NOTE: 起動・停止・再起動の経路専用の同期版。exit ハンドラは非同期の接続確認を
+ * 待てず、接続を受け付けないゴーストソケットも LISTEN 行には残る。
+ */
+function hasListenEntry(port) {
   try {
     const result = execSync(`netstat -aon | findstr ":${port} " | findstr "LISTEN"`, {
       encoding: 'utf-8',
@@ -286,7 +304,7 @@ function waitForPortRelease(port, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     const startTime = Date.now();
     function check() {
-      if (!isPortListening(port)) {
+      if (!hasListenEntry(port)) {
         resolve();
       } else if (Date.now() - startTime > timeoutMs) {
         reject(new Error(`Port ${port} still occupied`));
@@ -446,7 +464,7 @@ async function ensurePortAvailable(port) {
     killZombieSocketOwners(port);
   }
 
-  if (!isPortListening(port)) return port;
+  if (!hasListenEntry(port)) return port;
 
   console.log(`  Port ${port} is in use, attempting cleanup...`);
 
@@ -483,7 +501,7 @@ async function ensurePortAvailable(port) {
   }
 
   // バックエンドポートの場合、まずエージェント実行中かチェック
-  if (port === BACKEND_PORT && isPortListening(port)) {
+  if (port === BACKEND_PORT && hasListenEntry(port)) {
     console.log(`  Checking if agent is active on port ${port}...`);
     const agentActive = await isAgentExecutionActive();
     if (agentActive && !forceStop) {
@@ -632,7 +650,7 @@ async function ensurePortAvailable(port) {
 
     sleepSync(2000);
 
-    if (!isPortListening(port)) {
+    if (!hasListenEntry(port)) {
       console.log(`  Port ${port} is now available (after Stop-Process kill).`);
       return port;
     }
@@ -742,7 +760,7 @@ $killed -join ','
 
 /**
  * Best-effort, read-only diagnostic snapshot for a confirmed "ghost socket"
- * (a LISTEN entry whose owning PID no longer exists — `isPortListening()`
+ * (a LISTEN entry whose owning PID no longer exists — `hasListenEntry()`
  * true but `getListeningPids()` empty). No app-level fix can make this go
  * away (the owning process is already gone; there's nothing left to kill),
  * and it has previously only cleared via a full OS restart. Rather than
@@ -979,7 +997,7 @@ function forceKillAllOnPort(port, maxRetries = 5) {
     // 判定前にnetstatキャッシュが更新されるのを待つ
     if (attempt > 0) sleepSync(500);
 
-    if (!isPortListening(port)) return true;
+    if (!hasListenEntry(port)) return true;
 
     const pids = getListeningPids(port);
     if (pids.size === 0) {
@@ -991,7 +1009,7 @@ function forceKillAllOnPort(port, maxRetries = 5) {
       // used to sweep once and report success, and the new backend then bound
       // beside the ghost (2026-11-20, three outages).
       const recovery = recoverGhostSocket(port, {
-        isPortListening,
+        isPortListening: hasListenEntry,
         liveListeningPids: getListeningPids,
         sweep: killGhostHandleHolders,
         sleep: sleepSync,
@@ -1051,7 +1069,7 @@ function forceKillAllOnPort(port, maxRetries = 5) {
     return true;
   }
 
-  return !isPortListening(port);
+  return !hasListenEntry(port);
 }
 
 /**
@@ -2058,7 +2076,7 @@ function startBackend(retryCount = 0) {
   // 出すほうが、黙って4つ目を作るより回復が早い。
   // A ghost (listening, owner dead) is not in getListeningPids, so the check
   // below used to pass and the new backend bound beside it (2026-11-20).
-  if (isPortListening(actualBackendPort) && getListeningPids(actualBackendPort).size === 0) {
+  if (hasListenEntry(actualBackendPort) && getListeningPids(actualBackendPort).size === 0) {
     if (!forceKillAllOnPort(actualBackendPort)) {
       console.error(
         `❌ Refusing to start the backend: a ghost socket still holds port ${actualBackendPort}.`,
@@ -2324,7 +2342,7 @@ function runDependencySync(phase) {
       console.log('  Stopping the frontend so its dependencies can be reinstalled...');
       killProcessTree(frontend);
       sleepSync(1000);
-      if (isPortListening(actualFrontendPort)) forceKillAllOnPort(actualFrontendPort);
+      if (hasListenEntry(actualFrontendPort)) forceKillAllOnPort(actualFrontendPort);
     },
   });
   if (result.frontendStopped && phase === 'restart') frontendStoppedForDeps = true;
@@ -2872,7 +2890,7 @@ async function main() {
 
   // Reclaim the local-LLM sidecar port so a llama-server orphaned by a previous
   // crash/restart (which keeps a CPU core busy) is killed before we start again.
-  if (isPortListening(LLAMA_SERVER_PORT)) {
+  if (hasListenEntry(LLAMA_SERVER_PORT)) {
     console.log(`  Port ${LLAMA_SERVER_PORT} (llama-server) in use, killing leftover...`);
     forceKillAllOnPort(LLAMA_SERVER_PORT);
   }
@@ -3038,7 +3056,6 @@ const FRONTEND_RSS_LIMIT_MB = Number(process.env.RAPITAS_FRONTEND_RSS_LIMIT_MB |
 const FRONTEND_MIN_UPTIME_MS = Number(
   process.env.RAPITAS_FRONTEND_MIN_UPTIME_MS || 6 * 60 * 60 * 1000,
 );
-const FRONTEND_WATCHDOG_INTERVAL_MS = 60_000;
 // 連続超過回数。瞬間的なコンパイルスパイクでの誤リサイクルを防ぐ。
 const FRONTEND_WATCHDOG_BREACH_LIMIT = 2;
 let frontendWatchdogTimer = null;
@@ -3055,15 +3072,30 @@ let isFrontendRestarting = false;
 const FRONTEND_CPU_WATCHDOG_ENABLED =
   process.env.RAPITAS_FRONTEND_CPU_WATCHDOG !== '0' &&
   process.env.RAPITAS_FRONTEND_CPU_WATCHDOG !== 'false';
-// 1 コア換算の使用率(%)。60 秒サンプル毎にこの値以上なら「スピンの疑い」1 回。
-const FRONTEND_CPU_SPIN_PCT = Number(process.env.RAPITAS_FRONTEND_CPU_SPIN_PCT || 60);
-// 連続超過サンプル数。60 秒 × 10 = 10 分持続で確定(コンパイルはここまで続かない)。
-const FRONTEND_CPU_SPIN_BREACHES = Number(process.env.RAPITAS_FRONTEND_CPU_SPIN_BREACHES || 10);
-// 起動直後の初回コンパイルを判定対象から外す uptime ガード。
-const FRONTEND_CPU_MIN_UPTIME_MS = 10 * 60 * 1000;
-let frontendCpuBreachCount = 0;
-// 前回サンプルの累積 CPU 秒(デルタ計算用)。リサイクル/取得失敗で null に戻す。
-let frontendCpuLastSample = null;
+// 間隔・回数・しきい値は frontend-watch/cpu-spin.cjs。
+const FRONTEND_CPU_SPIN = cpuSpinConfig(process.env);
+// NOTE: PowerShell の起動は AMSI スキャンを伴い高くつくため、1 つを起動したまま使う。
+const frontendSampler = createProcessSampler({ log: { warn: (m) => log.warn(m) } });
+// 1 回の取得を RSS 監視と CPU スピン監視で共有する。
+const frontendWatchdogTick = createWatchdogTick({
+  sampler: frontendSampler,
+  cfg: FRONTEND_CPU_SPIN,
+  cpuEnabled: FRONTEND_CPU_WATCHDOG_ENABLED,
+  observe: () => ({
+    skip: isCleaningUp || isFrontendRestarting || !frontend || !frontend.pid,
+    child: frontend,
+    pid: frontend?.pid,
+    startedAt: frontendStartedAt,
+  }),
+  onStats: (stats) => {
+    if (FRONTEND_RSS_LIMIT_MB > 0) checkFrontendRss(stats);
+  },
+  // スピン確定 = キャッシュ破損の実績あり。HEAD が動いていなくても強制削除。
+  onSpin: () =>
+    restartFrontend('cpu-spin', { forceClearCache: true }).catch((err) =>
+      console.error('❌ Frontend auto-recycle failed:', err.message || err),
+    ),
+});
 
 // .next-build-ref: 最後に .next をビルドした git HEAD を記録するマーカー。
 // .next 自体ではなく gitignore 済みの .data 配下に置くことで、.next を削除しても残り、
@@ -3196,82 +3228,6 @@ function startFrontendProcess() {
 }
 
 /**
- * フロントエンドツリーの PID 一覧・合計 RSS(MB)・合計 CPU 秒を、
- * PowerShell **1回** の呼び出しで取得する (Windows 専用)。
- *
- * NOTE: 以前は子孫探索を PID ごとの `queryWin32Processes(ParentProcessId=...)`
- * で行っており、1 tick あたり PowerShell を 11 回起動していた(実測: 子孫9 +
- * RSS 1 + CPU 1)。PowerShell の起動は AMSI スクリプトスキャンを伴うため
- * Defender(MsMpEng) に極めて高くつく — 実測 2026-08-24、毎秒4回の起動で
- * MsMpEng が 4.9% → 32.6% に上昇した(git.exe は毎秒28回でも 13.2%)。
- * このバーストが60秒ごとに走るのが「Antimalware が時々重い」の正体だった。
- * スナップショットは1回だけ取り、BFS と集計は JS 側で行う。
- *
- * @param {number} rootPid 起点PID / ツリーの根
- * @returns {{pids:number[], rssMb:number, cpuSeconds:number}|null} 失敗時 null
- */
-function getFrontendTreeStats(rootPid) {
-  const script =
-    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress';
-  let out = '';
-  try {
-    out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 15000,
-    });
-  } catch {
-    return null;
-  }
-  let rows;
-  try {
-    const parsed = JSON.parse((out || '').trim() || '[]');
-    rows = Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return null;
-  }
-
-  const byPid = new Map();
-  const childrenByParent = new Map();
-  for (const r of rows) {
-    const pid = Number(r.ProcessId);
-    if (!Number.isInteger(pid)) continue;
-    const ppid = Number(r.ParentProcessId);
-    byPid.set(pid, r);
-    if (!childrenByParent.has(ppid)) childrenByParent.set(ppid, []);
-    childrenByParent.get(ppid).push(pid);
-  }
-
-  const pids = [];
-  const seen = new Set();
-  const queue = [rootPid];
-  while (queue.length) {
-    const pid = queue.shift();
-    if (seen.has(pid) || !byPid.has(pid)) continue;
-    seen.add(pid);
-    pids.push(pid);
-    for (const child of childrenByParent.get(pid) || []) {
-      if (!seen.has(child)) queue.push(child);
-    }
-  }
-  if (!pids.length) return null;
-
-  let bytes = 0;
-  let hundredNs = 0;
-  for (const pid of pids) {
-    const r = byPid.get(pid);
-    bytes += Number(r.WorkingSetSize) || 0;
-    // KernelModeTime/UserModeTime は 100ns 単位 → 1e7 で秒に換算。
-    hundredNs += (Number(r.KernelModeTime) || 0) + (Number(r.UserModeTime) || 0);
-  }
-  return {
-    pids,
-    rssMb: Math.round(bytes / (1024 * 1024)),
-    cpuSeconds: hundredNs / 1e7,
-  };
-}
-
-/**
  * フロントエンド dev サーバーのみを再起動する。バックエンド(:3001)には一切触れない。
  *
  * @param {string} reason リサイクル理由(ログ用) / リサイクルのトリガー理由
@@ -3284,19 +3240,21 @@ async function restartFrontend(reason, opts = {}) {
   try {
     console.log(`\n🔄 Recycling frontend dev server (reason: ${reason})...`);
     killProcessTree(frontend);
+    const killedAt = Date.now();
     sleepSync(1000);
     // フロントエンドポートのみ確実に解放(バックエンドポートは対象外)
-    if (isPortListening(actualFrontendPort)) {
+    if (hasListenEntry(actualFrontendPort)) {
       forceKillAllOnPort(actualFrontendPort);
     }
     // リサイクルは常にキャッシュ整合性を確認してから起動する。放置すると
     // 「プロセスは新しいがキャッシュは腐ったまま」でスピンが再発する
     // (2026-08-05 の実例: 再起動しても 70%+ が続き .next 手動削除で解消)。
     maybeClearStaleNextCache(opts.forceClearCache === true);
+    // デスクトップ側が停止に気づくまで待つ。その間の終了や依存同期の失敗では起動しない。
+    if (!(await holdFrontendDown(killedAt, () => isCleaningUp || dependencySyncBlocked))) return;
     startFrontendProcess();
     frontendBreachCount = 0;
-    frontendCpuBreachCount = 0;
-    frontendCpuLastSample = null;
+    frontendWatchdogTick.reset();
     // Same reason as the startup wait: a recycle also leaves the screen
     // unreachable for a full recompile, and announcing it as recycled before
     // it serves anything is what sends someone to an unreachable page.
@@ -3338,48 +3296,6 @@ function checkFrontendRss(stats) {
 }
 
 /**
- * CPU スピン watchdog の 1 サンプル分の判定(有効時のみ呼ばれる)。
- * ツリー累積 CPU 秒のデルタから 1 コア換算使用率を計算し、閾値以上が
- * 規定回数「連続」したらキャッシュ強制削除つきでリサイクルする。
- */
-function checkFrontendCpuSpin(stats) {
-  if (Date.now() - frontendStartedAt < FRONTEND_CPU_MIN_UPTIME_MS) {
-    frontendCpuLastSample = null; // 起動直後はベースラインも捨てる
-    return;
-  }
-  if (!stats) {
-    frontendCpuLastSample = null; // 取得失敗 → デルタ計算をリセット
-    return;
-  }
-  const cpuSeconds = stats.cpuSeconds;
-  const prev = frontendCpuLastSample;
-  frontendCpuLastSample = { cpuSeconds, at: Date.now() };
-  if (!prev) return; // 初回サンプルはベースラインのみ
-
-  const elapsedSec = (Date.now() - prev.at) / 1000;
-  if (elapsedSec <= 0) return;
-  // プロセス入れ替わりで累積値が下がった場合はベースラインを取り直す。
-  const deltaSec = cpuSeconds - prev.cpuSeconds;
-  if (deltaSec < 0) return;
-  const pctOfOneCore = (deltaSec / elapsedSec) * 100;
-
-  if (pctOfOneCore >= FRONTEND_CPU_SPIN_PCT) {
-    frontendCpuBreachCount += 1;
-    console.log(
-      `⚠️  Frontend CPU ${Math.round(pctOfOneCore)}% of one core sustained (breach ${frontendCpuBreachCount}/${FRONTEND_CPU_SPIN_BREACHES}).`,
-    );
-    if (frontendCpuBreachCount >= FRONTEND_CPU_SPIN_BREACHES) {
-      // スピン確定 = キャッシュ破損の実績あり。HEAD が動いていなくても強制削除。
-      restartFrontend('cpu-spin', { forceClearCache: true }).catch((err) =>
-        console.error('❌ Frontend auto-recycle failed:', err.message || err),
-      );
-    }
-  } else if (frontendCpuBreachCount > 0) {
-    frontendCpuBreachCount = 0; // 一度でも平常値に戻ったら「持続」ではない
-  }
-}
-
-/**
  * フロントエンドの健全性を定期監視し、異常時に自動リサイクルする。
  * - CPU スピン監視(既定 ON、RAPITAS_FRONTEND_CPU_WATCHDOG=0 で無効化)
  * - RSS 監視(既定 OFF、RAPITAS_FRONTEND_RSS_LIMIT_MB ≥ 6144 で有効化)
@@ -3400,28 +3316,19 @@ function startFrontendWatchdog() {
   }
   if (FRONTEND_CPU_WATCHDOG_ENABLED) {
     console.log(
-      `🩺 Frontend CPU-spin watchdog active (≥${FRONTEND_CPU_SPIN_PCT}% of one core for ${FRONTEND_CPU_SPIN_BREACHES} consecutive minutes → clear .next + recycle).`,
+      `🩺 Frontend CPU-spin watchdog active (≥${FRONTEND_CPU_SPIN.pct}% of one core in ${FRONTEND_CPU_SPIN.breaches} consecutive samples ${FRONTEND_CPU_SPIN.intervalMs / 1000}s apart → clear .next + recycle).`,
     );
   }
   if (!rssEnabled && !FRONTEND_CPU_WATCHDOG_ENABLED) return;
 
-  frontendWatchdogTimer = setInterval(() => {
-    if (isCleaningUp || isFrontendRestarting || !frontend || !frontend.pid) {
-      return;
-    }
-    // One snapshot per tick, shared by both checks — see getFrontendTreeStats
-    // for why PowerShell launches are the expensive part.
-    const stats = getFrontendTreeStats(frontend.pid);
-    if (rssEnabled) checkFrontendRss(stats);
-    if (FRONTEND_CPU_WATCHDOG_ENABLED) checkFrontendCpuSpin(stats);
-  }, FRONTEND_WATCHDOG_INTERVAL_MS);
+  frontendWatchdogTimer = setInterval(frontendWatchdogTick, FRONTEND_CPU_SPIN.intervalMs);
 }
 
 // ---- Liveness (#1230) ----
 // Set by the spawned child's 'exit'; see startFrontendProcess.
 let frontendExited = false;
 let frontendLivenessTimer = null;
-// One netstat per tick; the decision itself lives in frontend-liveness.cjs.
+// One TCP connect per tick; the decision itself lives in frontend-liveness.cjs.
 const FRONTEND_LIVENESS_INTERVAL_MS = 30_000;
 
 /**
@@ -3439,39 +3346,36 @@ function startFrontendLiveness() {
     ...LIVENESS_DEFAULTS,
     graceMs: Math.max(LIVENESS_DEFAULTS.graceMs, FRONTEND_READY_TIMEOUT_MS),
   };
-  let state = initialLiveness();
   console.log(
     `🩺 Frontend liveness check active (every ${FRONTEND_LIVENESS_INTERVAL_MS / 1000}s on :${actualFrontendPort}).`,
   );
-  frontendLivenessTimer = setInterval(() => {
-    const busy = isCleaningUp || isFrontendRestarting || dependencySyncBlocked;
-    const decision = nextLiveness(
-      state,
-      {
-        now: Date.now(),
-        startedAt: frontendStartedAt,
-        listening: busy ? true : isPortListening(actualFrontendPort),
-        exited: frontendExited,
-        busy,
-      },
-      cfg,
-    );
-    state = decision.state;
-    if (decision.action === 'restart') {
-      log.warn(`Frontend is down (${decision.reason}) — restarting it; backend untouched.`);
-      restartFrontend(decision.reason).catch((err) =>
-        console.error('❌ Frontend liveness restart failed:', err.message || err),
-      );
-    } else if (decision.action === 'report') {
-      log.warn(
-        `Frontend process exited but :${actualFrontendPort} is held by another process — not touching it.`,
-      );
-    } else if (decision.action === 'give-up') {
-      log.error(
-        `Frontend keeps dying: ${cfg.maxRestarts} restarts within ${cfg.windowMs / 60000} min. Stopped retrying — check its output above and restart dev.js.`,
-      );
-    }
-  }, FRONTEND_LIVENESS_INTERVAL_MS);
+  const tick = createLivenessTick({
+    cfg,
+    probe: () => isPortListening(actualFrontendPort),
+    observe: () => ({
+      busy: isCleaningUp || isFrontendRestarting || dependencySyncBlocked,
+      child: frontend,
+      startedAt: frontendStartedAt,
+      exited: frontendExited,
+    }),
+    act: (decision) => {
+      if (decision.action === 'restart') {
+        log.warn(`Frontend is down (${decision.reason}) — restarting it; backend untouched.`);
+        restartFrontend(decision.reason).catch((err) =>
+          console.error('❌ Frontend liveness restart failed:', err.message || err),
+        );
+      } else if (decision.action === 'report') {
+        log.warn(
+          `Frontend process exited but :${actualFrontendPort} is held by another process — not touching it.`,
+        );
+      } else if (decision.action === 'give-up') {
+        log.error(
+          `Frontend keeps dying: ${cfg.maxRestarts} restarts within ${cfg.windowMs / 60000} min. Stopped retrying — check its output above and restart dev.js.`,
+        );
+      }
+    },
+  });
+  frontendLivenessTimer = setInterval(tick, FRONTEND_LIVENESS_INTERVAL_MS);
 }
 
 // プロセス終了時のクリーンアップ
@@ -3510,6 +3414,7 @@ function cleanupSync() {
     clearInterval(frontendLivenessTimer);
     frontendLivenessTimer = null;
   }
+  frontendSampler.stop();
 
   // ファイルウォッチャーを先に閉じてリスタート競合を防止
   for (const watcher of fileWatchers) {
@@ -3532,7 +3437,7 @@ function cleanupSync() {
 
   // Step 0: バックエンドにグレースフルシャットダウンを要求
   // これによりリスニングソケットが正しく閉じられ、次回起動時のポート競合を防止
-  if (isPortListening(actualBackendPort)) {
+  if (hasListenEntry(actualBackendPort)) {
     console.log('  Step 0: Requesting graceful shutdown via HTTP...');
     const shutdownOk = tryGracefulShutdownSync(actualBackendPort);
     if (shutdownOk) {
@@ -3540,7 +3445,7 @@ function cleanupSync() {
       // バックエンドがグレースフルに終了するまで最大4秒待機
       console.log('  Waiting for backend to complete graceful shutdown...');
       sleepSync(4000);
-      if (!isPortListening(actualBackendPort)) {
+      if (!hasListenEntry(actualBackendPort)) {
         console.log('  Backend shut down gracefully, port released.');
         // フロントエンドも停止
         killProcessTree(frontend);
@@ -3577,7 +3482,7 @@ function cleanupSync() {
   for (const port of portsToClean) {
     // CLOSE_WAIT/FIN_WAIT_2 のゾンビソケット所有プロセスもkill
     killZombieSocketOwners(port);
-    if (isPortListening(port)) {
+    if (hasListenEntry(port)) {
       console.log(`  Port ${port} still in use, force killing...`);
       forceKillAllOnPort(port);
     }
@@ -3587,7 +3492,7 @@ function cleanupSync() {
   console.log('  Step 3: Final verification...');
   let allClean = true;
   for (const port of portsToClean) {
-    if (isPortListening(port)) {
+    if (hasListenEntry(port)) {
       allClean = false;
       const pids = getListeningPids(port);
       for (const pid of pids) {
@@ -3598,7 +3503,7 @@ function cleanupSync() {
         } catch {}
       }
       sleepSync(1000);
-      if (isPortListening(port)) {
+      if (hasListenEntry(port)) {
         console.log(
           `  ⚠️  Port ${port} could not be released (zombie socket, will auto-clear in ~2min).`,
         );
