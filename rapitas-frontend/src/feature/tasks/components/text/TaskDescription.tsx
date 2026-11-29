@@ -1,4 +1,5 @@
 'use client';
+import { rehypeTableColumnAlign } from '@/components/markdown/table-column-align';
 import { useState, useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
@@ -84,6 +85,7 @@ export default function TaskDescription({
       >
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkBreaks]}
+          rehypePlugins={[rehypeTableColumnAlign]}
           components={createMarkdownComponents()}
           urlTransform={(url) =>
             url.startsWith('rapitas-note://') ? url : defaultUrlTransform(url)

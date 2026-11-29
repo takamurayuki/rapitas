@@ -71,6 +71,11 @@ mock.module('../../../../services/workflow/workflow-file-utils', () => ({
   readWorkflowFile: () => Promise.resolve(null),
 }));
 
+// The first-plan size check (#1615) is covered by plan-post-processing.plan-split.test.ts.
+mock.module('../../../../services/workflow/task-fit/task-fit-plan-split', () => ({
+  settleFirstPlanFit: async () => ({ result: 'passed', rolledBack: false, metrics: null }),
+}));
+
 const { runPlanPostProcessing } = await import('./plan-post-processing');
 
 beforeEach(() => {

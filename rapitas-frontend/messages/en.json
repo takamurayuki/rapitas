@@ -4407,7 +4407,8 @@
         "verify": "Verify"
       },
       "parallel": "{count} running in parallel"
-    }
+    },
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
   },
   "quickCapture": {
     "modeIdea": "Idea",
@@ -5270,7 +5271,9 @@
       "branchNameHint": "(auto-generated if left blank)",
       "branchNamePlaceholder": "Will be auto-generated",
       "baseBranchLabel": "Base branch",
-      "baseBranchHint": "(PR target / branch source)"
+      "baseBranchHint": "(PR target / branch source)",
+      "settingsTitle": "Run settings",
+      "instructionsInTask": "Write instructions for the agent in the task description."
     },
     "executionRunningPanel": {
       "questionTitle": "Question from Claude Code",
@@ -6414,7 +6417,8 @@
     "runDivider": "─────── run {n}/{total} ───────",
     "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
     "reviewRunResult": "verdict: {verdict}, {findings} findings",
-    "reviewRunUnknown": "unknown"
+    "reviewRunUnknown": "unknown",
+    "scrollToTop": "Jump to start"
   },
   "testCorrelation": {
     "pageTitle": "Test Failure Correlation Heatmap",

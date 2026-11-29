@@ -42,6 +42,8 @@ export interface TaskFitSplitOptions {
   /** Who narrows the criteria, for the activity record. */
   actor?: string;
   droppedDependencies?: DroppedDependency[];
+  /** When the split is made: after research (default) or after the first plan (#1615). */
+  stage?: 'research' | 'plan';
 }
 
 // One split at a time per task: the HTTP save and the CLI epilogue can both
@@ -206,7 +208,7 @@ async function split(
     const text = decisionText(parts, followUps);
     await writeDecisionLine(taskId, text);
     await recordTaskFit(taskId, TASK_FIT_CAUSES.splitApplied, {
-      stage: 'research',
+      stage: opts.stage ?? 'research',
       before,
       after: parts[0].acceptanceCriteria,
       followUpTaskIds: followUps,
@@ -221,7 +223,7 @@ async function split(
     log.warn({ err, taskId, followUps }, '[task-fit] split failed — follow-ups stay excluded');
     const restored = await undoPartialSplit(taskId, followUps, narrowed ? before : null);
     await recordTaskFit(taskId, TASK_FIT_CAUSES.splitFailed, {
-      stage: 'research',
+      stage: opts.stage ?? 'research',
       error,
       followUpTaskIds: followUps,
       ...(narrowed ? { criteriaRestored: restored } : {}),

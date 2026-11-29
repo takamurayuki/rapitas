@@ -206,26 +206,29 @@ describe('hand-back versus a runner that claims its item', () => {
 
   test('the claim goes first: the hand-back after it is lost; the claim after a hand-back is lost', async () => {
     const { claimQueueItem } = await import('./workflow-runner-item-claim');
-    expect(await claimQueueItem(itemId, taskId, 'implement')).toBe('claimed');
+    const claim = { itemId, claimedAt: (await itemRow()).startedAt };
+    expect(await claimQueueItem(claim, taskId, 'implement')).toBe('claimed');
     expect(await handBackAwaitingCiItems(db as never, taskId, [itemId])).toEqual({
       result: 'lost',
     });
 
     await db.workflowQueueItem.update({ where: { id: itemId }, data: { currentPhase: 'ci_wait' } });
     await handBack();
-    expect(await claimQueueItem(itemId, taskId, 'implement')).toBe('lost');
+    expect(await claimQueueItem(claim, taskId, 'implement')).toBe('lost');
     expect(await itemRow()).toMatchObject({ status: 'completed', currentPhase: 'awaiting_ci' });
   });
 
   test('a progress write keeps a CI-wait item in its phase instead of overwriting it', async () => {
     const { claimQueueItem } = await import('./workflow-runner-item-claim');
-    expect(await claimQueueItem(itemId, taskId, null, true)).toBe('keep');
+    const claim = { itemId, claimedAt: (await itemRow()).startedAt };
+    expect(await claimQueueItem(claim, taskId, null, true)).toBe('keep');
     expect((await itemRow()).currentPhase).toBe('ci_wait');
   });
 
   test('a missing item row is not ours (lost), never a free pass', async () => {
     const { claimQueueItem } = await import('./workflow-runner-item-claim');
-    expect(await claimQueueItem(itemId + 999, taskId, 'implement')).toBe('lost');
+    const missing = { itemId: itemId + 999, claimedAt: null };
+    expect(await claimQueueItem(missing, taskId, 'implement')).toBe('lost');
   });
 });
 
