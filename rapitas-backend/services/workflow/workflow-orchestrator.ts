@@ -21,6 +21,7 @@ import {
 } from '../agents/task-execution-lock';
 import { narrowWorkflowStatus } from './workflow-types.guards.generated';
 import { admitAdvance } from '../scheduling/auto-restart-merged-code/guarded-start';
+import { getOrCreateDevConfig } from './workflow-orchestrator-dev-config';
 import { runPreflight } from './workflow-orchestrator-preflight';
 import { guardImplementOverlap } from './workflow-orchestrator-overlap-guard';
 import { guardCalendarPhaseBoundary } from './workflow-orchestrator-calendar-guard';
@@ -61,22 +62,6 @@ export class WorkflowOrchestrator {
       WorkflowOrchestrator.instance = new WorkflowOrchestrator();
     }
     return WorkflowOrchestrator.instance;
-  }
-
-  /**
-   * Get or create the DeveloperModeConfig required for AgentSession creation.
-   *
-   * @param taskId - The task ID. / タスクID
-   * @returns The DeveloperModeConfig record. / DeveloperModeConfigレコード
-   */
-  private async getOrCreateDevConfig(taskId: number) {
-    let devConfig = await prisma.developerModeConfig.findUnique({ where: { taskId } });
-    if (!devConfig) {
-      devConfig = await prisma.developerModeConfig.create({
-        data: { taskId, isEnabled: true },
-      });
-    }
-    return devConfig;
   }
 
   /**
@@ -296,7 +281,7 @@ export class WorkflowOrchestrator {
       effectiveModelId,
       currentStatus,
       advanceFn,
-      devConfigFn: this.getOrCreateDevConfig.bind(this),
+      devConfigFn: getOrCreateDevConfig,
     });
   }
 }

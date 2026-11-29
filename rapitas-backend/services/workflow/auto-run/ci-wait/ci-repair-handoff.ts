@@ -9,7 +9,10 @@ import { createLogger } from '../../../../config/logger';
 import { logCycleEvent } from '../../../observability';
 import type { Capacity } from './ci-repair-admission';
 import type { ItemClaim } from '../../workflow-runner.types';
-import { reservationMembers, writeThemeReservation } from '../parallel/theme-active-set';
+import {
+  reservationMembers,
+  writeThemeReservation,
+} from '../parallel/theme-active-set-reservation';
 
 export type RepairAdmission = {
   transitionId: number;

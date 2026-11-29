@@ -105,7 +105,6 @@ export async function selectAndEnqueueNextTask(
       ? await openPrCache.getOpenAutoPrsForRepository(prisma, themeId).catch(() => openAutoPrs)
       : openAutoPrs;
   const skipIds: number[] = [];
-  // Get blocked task IDs to skip
   const blockedTasks = await prisma.task.findMany({
     where: { themeId, status: 'blocked' },
     select: { id: true },
@@ -257,7 +256,6 @@ export async function selectAndEnqueueNextTask(
     );
   }
 
-  // Enqueue via WorkflowQueueService with themeId set
   try {
     await WorkflowQueueService.getInstance().enqueue({ taskId, themeId, priority: 50 });
     if (!transactional) await setCurrentTask(themeId, taskId);

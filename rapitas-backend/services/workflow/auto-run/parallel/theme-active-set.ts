@@ -7,13 +7,17 @@
  * only its own slot. 単独実行も対象タスクIDを条件に解放する。
  * Not responsible for choosing companions (see companion-selection).
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma-postgres';
+import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 // NOTE: namespace import on purpose — tests mock theme-auto-run-service with
 // only the functions they use, and a named import of a missing one fails at load.
 import * as service from '../theme-auto-run-service';
 import type { ThemeActiveSet } from './parallel-types';
 import { parseCompanions, serializeCompanions, isValidCompanionJson } from './companion-json';
+import { reservationMembers, writeThemeReservation } from './theme-active-set-reservation';
+
+export { reservationMembers, writeThemeReservation } from './theme-active-set-reservation';
+export type { ThemeReservation } from './theme-active-set-reservation';
 
 const log = createLogger('theme-active-set');
 
@@ -132,40 +136,6 @@ export async function loadThemeActiveSet(
 export function activeTaskIds(set: ThemeActiveSet): number[] {
   const ids = set.companions.map((c) => c.taskId);
   return set.headTaskId != null ? [set.headTaskId, ...ids] : ids;
-}
-
-export type ThemeReservation = NonNullable<
-  Awaited<ReturnType<PrismaClient['themeAutoRun']['findFirst']>>
->;
-
-/** 上限判断に使った先頭・同伴・稼働状態が揃う行だけを書き換える。 */
-export async function writeThemeReservation(
-  db: Pick<Prisma.TransactionClient, 'themeAutoRun'>,
-  row: ThemeReservation,
-  members: Array<{ taskId: number; since: number }>,
-): Promise<boolean> {
-  const { themeId, status, enabled, currentTaskId, companionTasksJson } = row;
-  const [head, ...companions] = members;
-  const changed = await db.themeAutoRun.updateMany({
-    where: { themeId, status, enabled, currentTaskId, companionTasksJson },
-    data: {
-      status: head ? 'running' : status,
-      currentTaskId: head?.taskId ?? null,
-      companionTasksJson: serializeCompanions(companions),
-      ...(head?.taskId !== currentTaskId && head ? { lastRunAt: new Date(head.since) } : {}),
-    },
-  });
-  return changed.count === 1;
-}
-
-/** 既存の先頭と同伴を読み取り順のまま返す。 */
-export function reservationMembers(row: ThemeReservation) {
-  const companions = parseCompanions(row.companionTasksJson).filter(
-    (c) => c.taskId !== row.currentTaskId,
-  );
-  return row.currentTaskId == null
-    ? companions
-    : [{ taskId: row.currentTaskId, since: row.lastRunAt?.getTime() ?? Date.now() }, ...companions];
 }
 
 /** 稼働中のテーマに同伴を予約する。競合したら上限の読取から再試行する。 */

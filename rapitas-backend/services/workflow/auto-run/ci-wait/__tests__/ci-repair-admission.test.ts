@@ -31,7 +31,7 @@ mock.module('../../../../scheduling/auto-restart-merged-code/restart-wait', () =
 
 const { WorkflowQueueService } = await import('../../../workflow-queue');
 const { acquireDirectSlot } = await import('../../../workflow-direct-slot');
-const { writeThemeReservation } = await import('../../parallel/theme-active-set');
+const { writeThemeReservation } = await import('../../parallel/theme-active-set-reservation');
 const { checkThemeRepairBeforeSelection } = await import('../ci-repair-admission');
 const queue = WorkflowQueueService.getInstance();
 

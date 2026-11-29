@@ -6,7 +6,10 @@ import type {
 } from '../../../../generated/prisma-postgres';
 import { isRestartWaitActive } from '../../../scheduling/auto-restart-merged-code/restart-wait';
 import * as concurrency from '../auto-run-concurrency';
-import { reservationMembers, writeThemeReservation } from '../parallel/theme-active-set';
+import {
+  reservationMembers,
+  writeThemeReservation,
+} from '../parallel/theme-active-set-reservation';
 import { isValidCompanionJson } from '../parallel/companion-json';
 import {
   recoverLegacyAdmission,
