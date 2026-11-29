@@ -26,13 +26,12 @@ import {
   notifyTaskVanished,
 } from './auto-run-notifications';
 import { isTaskVanishedMessage } from '../queue-vanished-task-policy';
-import { isTaskTerminalForQueue } from '../queue-terminal-task-guard';
 import { isCancelledCurrent, releaseCancelledCurrent } from './auto-run-terminal-current';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { selectAndEnqueueNextTask } from './auto-run-advance-select';
-import { hasRunawayCancelLoop, userActedAfter } from './auto-run-recovery-history';
-import { handleDeferredOrPreemptedOutcome, releaseIfHeldOut } from './ci-wait/ci-wait-outcome';
-import { admitCiRepairsSafely } from './ci-wait/ci-repair-admit-safely';
+import { userActedAfter } from './auto-run-recovery-history';
+import { resumeOrReleaseVanishedItem } from './auto-run-resolve-reenqueue';
+import { isAwaitingCiItem } from '../awaiting-ci';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -60,18 +59,6 @@ export async function resolveCurrentTaskOutcome(
   // where a queue item failed after max retries but task.status was left
   // 'in-progress' (WorkflowRunner only sets task.status for subtasks) — the
   // theme used to hang here until the 45-min wall backstop.
-  // Every resolution that frees the slot continues into selection the same way.
-  // Task 1554: a red-CI repair is admitted before the slot this resolution frees is refilled.
-  const selectNext = async () => {
-    await admitCiRepairsSafely(prisma, themeId);
-    await selectAndEnqueueNextTask(
-      prisma,
-      themeId,
-      order,
-      Math.max(0, globalActive - 1),
-      barrierHoldSince,
-    );
-  };
   const terminalItem = await prisma.workflowQueueItem.findFirst({
     where: {
       themeId,
@@ -79,7 +66,7 @@ export async function resolveCurrentTaskOutcome(
       status: { in: ['completed', 'failed', 'cancelled'] },
     },
     orderBy: { completedAt: 'desc' },
-    select: { id: true, status: true, errorMessage: true, completedAt: true, currentPhase: true },
+    select: { id: true, status: true, currentPhase: true, errorMessage: true, completedAt: true },
   });
 
   const task = await resolveTaskWorkflowState(currentTaskId);
@@ -97,6 +84,30 @@ export async function resolveCurrentTaskOutcome(
       await releaseThemeSlot(prisma, themeId, currentTaskId, 'released');
       broadcastAutoRunUpdateImpl(themeId);
     }
+    return;
+  }
+
+  // Task 1568: the runner handed this task's item back for a CI wait (`awaiting_ci`) and the task
+  // is not finished. Its slot is freed WITHOUT counting a completed task, and the stale item must
+  // not stand in for the task's completion — that also covers the window where ci-self-repair has
+  // already moved the task out of verify_done but has not queued its repair item yet. Never
+  // re-enqueue it below: that would take the slot straight back.
+  if (isAwaitingCiItem(terminalItem) && task?.status === 'in-progress') {
+    await releaseThemeSlot(prisma, themeId, currentTaskId, 'released');
+    broadcastAutoRunUpdateImpl(themeId);
+    logCycleEvent('task.skipped', {
+      theme: themeId,
+      task: currentTaskId,
+      cause: 'awaiting_ci_slot_released',
+      msg: 'task waits for CI / merge — slot released so the theme can start the next task',
+    });
+    await selectAndEnqueueNextTask(
+      prisma,
+      themeId,
+      order,
+      Math.max(0, globalActive - 1),
+      barrierHoldSince,
+    );
     return;
   }
 
@@ -118,7 +129,13 @@ export async function resolveCurrentTaskOutcome(
       msg: 'task row confirmed absent — skipped without blocking',
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
-    await selectNext();
+    await selectAndEnqueueNextTask(
+      prisma,
+      themeId,
+      order,
+      Math.max(0, globalActive - 1),
+      barrierHoldSince,
+    );
     return;
   }
 
@@ -127,25 +144,13 @@ export async function resolveCurrentTaskOutcome(
   if (isCancelledCurrent(task) && terminalItem?.status !== 'completed') {
     await releaseCancelledCurrent(prisma, themeId, currentTaskId);
     broadcastAutoRunUpdateImpl(themeId);
-    await selectNext();
-    return;
-  }
-
-  // Task 1554: an item released for CI / a conflict resolver / a review leaves
-  // the task open — free the slot without counting it as completed; a task
-  // force-stopped for a CI repair is requeued, not blocked.
-  const deferred = await handleDeferredOrPreemptedOutcome(
-    prisma,
-    themeId,
-    currentTaskId,
-    terminalItem,
-    task,
-  );
-  if (deferred) {
-    broadcastAutoRunUpdateImpl(themeId);
-    if (deferred === 'released') {
-      await selectNext();
-    }
+    await selectAndEnqueueNextTask(
+      prisma,
+      themeId,
+      order,
+      Math.max(0, globalActive - 1),
+      barrierHoldSince,
+    );
     return;
   }
 
@@ -173,7 +178,13 @@ export async function resolveCurrentTaskOutcome(
       msg: 'task completed — advancing to next',
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
-    await selectNext();
+    await selectAndEnqueueNextTask(
+      prisma,
+      themeId,
+      order,
+      Math.max(0, globalActive - 1),
+      barrierHoldSince,
+    );
     return;
   }
 
@@ -255,82 +266,22 @@ export async function resolveCurrentTaskOutcome(
       msg: errMsg.slice(0, 200),
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
-    await selectNext();
-    return;
-  }
-
-  // No active AND no terminal queue item, and the task is not terminal:
-  // the item vanished (e.g. cleared) while the task is still mid-workflow.
-  // Re-enqueue the SAME task so it resumes — never silently stall. The
-  // WorkflowRunner picks up from the task's current workflowStatus.
-  //
-  // Bounded, though: if the same task keeps coming straight back as a cancelled
-  // item, re-enqueueing spins. Measured 2026-08-24 on task 635 (todo +
-  // awaiting_question, which the orchestrator refuses to dispatch): 106 queue
-  // items in 21 minutes while auto-run reported itself as running. The selector
-  // no longer picks that state, but any future "enqueued then immediately
-  // abandoned" cause would loop the same way, so release the task instead.
-  if (await hasRunawayCancelLoop(prisma, currentTaskId)) {
-    log.warn(
-      `[ThemeAutoRunScheduler] Task ${currentTaskId} keeps being cancelled without running — releasing it (theme ${themeId})`,
-    );
-    logCycleEvent('task.skipped', {
-      theme: themeId,
-      task: currentTaskId,
-      cause: 'runaway_cancel_loop',
-      msg: 'enqueue-cancel loop detected — task released so the theme can move on',
-    });
-    await releaseThemeSlot(prisma, themeId, currentTaskId, 'released');
-    broadcastAutoRunUpdateImpl(themeId);
-    return;
-  }
-
-  // Re-check right before re-enqueueing: the task may have turned terminal since the
-  // snapshot above. Never log "re-enqueued" for a terminal task (task 1009).
-  const latest = await resolveTaskWorkflowState(currentTaskId);
-  if (isTaskTerminalForQueue(latest)) {
-    if (isCancelledCurrent(latest)) {
-      await releaseCancelledCurrent(prisma, themeId, currentTaskId);
-    } else {
-      await releaseThemeSlot(prisma, themeId, currentTaskId, 'completed'); // done/completed: same bookkeeping as isCompleted above
-      logCycleEvent('task.completed', {
-        theme: themeId,
-        task: currentTaskId,
-        ok: true,
-        via: 'task_status_recheck',
-        msg: 'task completed before re-enqueue — advancing to next',
-      });
-    }
-    broadcastAutoRunUpdateImpl(themeId);
-    await selectNext();
-    return;
-  }
-
-  // A task the operator parked must not be resumed (see releaseIfHeldOut).
-  if (await releaseIfHeldOut(prisma, themeId, currentTaskId)) {
-    broadcastAutoRunUpdateImpl(themeId);
-    await selectNext();
-    return;
-  }
-
-  try {
-    // NOTE: getInstance() replaces the former scheduler `queue` field — same singleton (task 628).
-    await WorkflowQueueService.getInstance().enqueue({
-      taskId: currentTaskId,
+    await selectAndEnqueueNextTask(
+      prisma,
       themeId,
-      priority: 50,
-    });
-    await retrackThemeSlot(prisma, themeId, currentTaskId);
-    broadcastAutoRunUpdateImpl(themeId);
-    log.warn(
-      `[ThemeAutoRunScheduler] Task ${currentTaskId} had no queue item; re-enqueued to resume (theme ${themeId})`,
+      order,
+      Math.max(0, globalActive - 1),
+      barrierHoldSince,
     );
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    // 'already in the queue' means a race re-created it — fine, just wait.
-    if (!msg.includes('already in the queue')) {
-      log.error({ err }, `[ThemeAutoRunScheduler] Failed to re-enqueue task ${currentTaskId}`);
-    }
+    return;
   }
-  return;
+
+  await resumeOrReleaseVanishedItem(
+    prisma,
+    themeId,
+    currentTaskId,
+    order,
+    globalActive,
+    barrierHoldSince,
+  );
 }

@@ -19,7 +19,7 @@ import { taskVanishedMessage } from './queue-vanished-task-policy';
 import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
-import { hasUnfinishedCiWaitDependency } from './auto-run/ci-wait/ci-wait-dependency';
+import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -61,6 +61,8 @@ export async function tryDequeueCandidate(
   candidate: WorkflowQueueItemRow & { dependencies: string },
   maxConcurrency: number,
 ): Promise<QueueItem | null> {
+  // A restart wait is draining the running work so merged code can activate; nothing new may start.
+  if (isRestartWaitActive()) return null;
   const deps = JSON.parse(candidate.dependencies || '[]') as number[];
 
   // Check if all dependency tasks are completed (or cancelled)
@@ -72,10 +74,7 @@ export async function tryDequeueCandidate(
         status: { notIn: ['completed', 'cancelled'] },
       },
     });
-    if (
-      incompleteDeps > 0 ||
-      (await hasUnfinishedCiWaitDependency(deps, candidate.orchestraSessionId))
-    ) {
+    if (incompleteDeps > 0) {
       noteDequeueSkipIfOverlapHeld(candidate.taskId, 'dependency_incomplete');
       return null;
     }
@@ -208,11 +207,6 @@ export async function tryDequeueCandidate(
         noteDequeueSkipIfOverlapHeld(candidate.taskId, 'theme_not_running');
         return null;
       }
-      // Task 1554: a red-CI repair waits for its theme's reservation, and a task
-      // yielding to one waits for it to finish (per-theme cap at dequeue time).
-      // Lazy + fail-open so tests mocking this module's neighbours are unaffected.
-      const gate = await import('./auto-run/ci-wait/ci-repair-dequeue-gate').catch(() => null);
-      if (gate && (await gate.shouldHoldCiRepairDequeue(tx, current))) return null;
 
       // Re-check concurrency limit
       const currentRunning = await tx.workflowQueueItem.count({

@@ -7,6 +7,7 @@
  *   A 'pause' response additionally carries `stillRunning` / `heldQueueItems` /
  *   `unknown` / `note` — what the pause did NOT stop (see theme-pause-inflight).
  * GET  /themes/:id/auto-run  → ThemeAutoRunState + currentTask (head) + activeTasks (head and companions, task 1552)
+ *   + awaitingCi (tasks waiting for CI without holding a slot, task 1570; also while idle)
  */
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../config';
@@ -22,32 +23,24 @@ import { ThemeAutoRunScheduler } from '../../services/workflow/auto-run/theme-au
 import { describePauseScope } from '../../services/workflow/auto-run/theme-pause-inflight';
 import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
 import { parseCompanions } from '../../services/workflow/auto-run/parallel/companion-json';
+import { listAwaitingCi } from '../../services/workflow/awaiting-ci-lookup';
 import { logCycleEvent } from '../../services/observability';
+import { isRestartWaitActive } from '../../services/scheduling/auto-restart-merged-code/restart-wait';
 import { HTTP_STATUS } from '../../utils/common/http-status';
+
+// Dynamic import so route tests that never load the scheduler stay unaffected.
+async function readPendingUpdateCount(): Promise<number | null> {
+  try {
+    const mod =
+      await import('../../services/scheduling/auto-restart-merged-code/pending-update-count');
+    return await mod.getPendingUpdateCount();
+  } catch {
+    return null;
+  }
+}
 import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:theme-auto-run');
-
-/**
- * Task 1554: tag preempted tasks and append the theme's CI-waiting tasks for
- * the progress strip. Lazy and fail-open — a lookup failure keeps the list as is.
- *
- * @param themeId - Theme / テーマID
- * @param tasks - Head and companions / 先頭と同伴
- * @returns The list with CI states / CI 状態付きの一覧
- */
-async function withCiState<T extends { id: number; title: string; role: string }>(
-  themeId: number,
-  tasks: T[],
-): Promise<Array<T | { id: number; title: string; role: string; ciState?: string }>> {
-  try {
-    const { decorateActiveTasksWithCiState } =
-      await import('../../services/workflow/auto-run/ci-wait/ci-wait-status');
-    return await decorateActiveTasksWithCiState(prisma, themeId, tasks);
-  } catch {
-    return tasks;
-  }
-}
 
 export const themeAutoRunRoutes = new Elysia()
 
@@ -125,7 +118,7 @@ export const themeAutoRunRoutes = new Elysia()
             select: { id: true, title: true, status: true, workflowStatus: true },
           })
         : [];
-      const activeTasks = await withCiState(themeId, [
+      const activeTasks = [
         ...(currentTask
           ? [{ id: currentTask.id, title: currentTask.title, role: 'head' as const }]
           : []),
@@ -133,14 +126,27 @@ export const themeAutoRunRoutes = new Elysia()
           const row = companionRows.find((r) => r.id === id);
           return row ? [{ id: row.id, title: row.title, role: 'companion' as const }] : [];
         }),
-      ]);
+      ];
 
+      // Task 1570: CI waits that hold no slot. An idle theme holds none, so a
+      // currentTaskId left over from before must not hide its task.
+      const heldIds = new Set(
+        state.status === 'idle' ? [] : [state.currentTaskId, ...companionIds],
+      );
+      const awaitingCi = (await listAwaitingCi(themeId)).filter((e) => !heldIds.has(e.taskId));
+
+      // Auto-run is holding back new work so merged code can activate (task 1562).
+      const restartWait = isRestartWaitActive();
       return {
         success: true,
         autoRun: toPublicAutoRunState(state),
         currentTask,
         activeTasks,
+        awaitingCi,
         remainingCount,
+        restartWait,
+        // For 「更新の取り込み待ち N件」; null when the count is unknown.
+        pendingUpdateCount: restartWait ? await readPendingUpdateCount() : null,
       };
     } catch (err) {
       log.error({ err, themeId }, '[theme-auto-run] Failed to get state');

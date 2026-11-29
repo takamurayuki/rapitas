@@ -7,7 +7,6 @@ import { PhaseTimeline } from '../phase-timeline';
 import { DeviationTimeline } from '../deviation-timeline';
 import type { Task } from '@/types';
 import type { ParallelExecutionStatus } from '@/feature/tasks/components/status/SubtaskExecutionStatus';
-import { ContinuationForm } from './ContinuationForm';
 import { IdleExecutionForm } from './idle-execution-form';
 import { AgentQuestionCard } from './agent-question-card';
 
@@ -52,18 +51,12 @@ export type ExecutionBodyProps = {
   hasSubtasks: boolean;
   getSubtaskStatus?: (subtaskId: number) => ParallelExecutionStatus | undefined;
   onRefreshSubtaskLogs?: (taskId?: number) => void;
-  // Continuation
-  continueInstruction: string;
-  onSetContinueInstruction: (v: string) => void;
-  onContinueExecution: () => Promise<void>;
   // Initial form
   optimizedPrompt?: string | null;
-  instruction: string;
   branchName: string;
   baseBranch: string;
   baseBranches: string[];
   isGeneratingBranchName: boolean;
-  onSetInstruction: (v: string) => void;
   onSetBranchName: (v: string) => void;
   onSetBaseBranch: (v: string) => void;
   onGenerateBranchName: () => Promise<void>;
@@ -102,16 +95,11 @@ export function ExecutionBody({
   hasSubtasks,
   getSubtaskStatus,
   onRefreshSubtaskLogs,
-  continueInstruction,
-  onSetContinueInstruction,
-  onContinueExecution,
   optimizedPrompt,
-  instruction,
   branchName,
   baseBranch,
   baseBranches,
   isGeneratingBranchName: _isGeneratingBranchName,
-  onSetInstruction,
   onSetBranchName,
   onSetBaseBranch,
   onGenerateBranchName: _onGenerateBranchName,
@@ -167,12 +155,6 @@ export function ExecutionBody({
           <PhaseTimeline taskId={taskId} isRunning={false} liveLogs={logs} />
         ) : null}
         {showLogs && <DeviationTimeline taskId={taskId} />}
-        <ContinuationForm
-          continueInstruction={continueInstruction}
-          onSetContinueInstruction={onSetContinueInstruction}
-          onContinueExecution={onContinueExecution}
-          isExecuting={isExecuting}
-        />
       </div>
     );
   }
@@ -207,11 +189,9 @@ export function ExecutionBody({
       {showLogs && <PhaseTimeline taskId={taskId} isRunning={false} liveLogs={logs} />}
       <IdleExecutionForm
         optimizedPrompt={optimizedPrompt}
-        instruction={instruction}
         branchName={branchName}
         baseBranch={baseBranch}
         baseBranches={baseBranches}
-        onSetInstruction={onSetInstruction}
         onSetBranchName={onSetBranchName}
         onSetBaseBranch={onSetBaseBranch}
       />

@@ -142,9 +142,22 @@ describe('POST /assistant/task-draft', () => {
     expect(writes).toEqual([AUDIT_WRITE]);
   });
 
-  test('reads the themes and writes only its own record', async () => {
+  // NOTE: task 1604 added one read — the open tasks, for the supervisor-grade
+  // draft's similar-task search. Still reads only, and still one write.
+  test('reads the themes and the open tasks, and writes only its own record', async () => {
     await postDraft({ text: 'rapitas のアバターを直す' });
-    expect(calls).toEqual(['theme.findMany', AUDIT_WRITE]);
+    expect(calls).toEqual(['theme.findMany', 'task.findMany', AUDIT_WRITE]);
+  });
+
+  test('returns the supervisor-grade sections with the two fixed criteria', async () => {
+    const { json } = await postDraft({ text: 'rapitas のアバターを直すタスクを起票して' });
+    const supervisor = json.draft.supervisor;
+    expect(supervisor.purpose).toBe('「rapitas のアバターを直すタスクを起票して」');
+    expect(supervisor.fixedCriteria).toHaveLength(2);
+    expect(supervisor.fixedCriteria[1]).toContain('300行');
+    for (const h of ['## 目的', '## 背景', '## やること', '## 範囲外', '## 注意']) {
+      expect(supervisor.description).toContain(h);
+    }
   });
 
   test('records the proposal, so a draft the user walked away from still shows', async () => {

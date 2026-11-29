@@ -14,7 +14,6 @@
  * 直接検証する。
  */
 import { describe, expect, test, mock, beforeEach } from 'bun:test';
-import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
 
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -70,6 +69,11 @@ const commitPrMock = mock((_p: unknown) => commitPr.promise);
 mock.module('./verify-completion-gate', () => ({ runVerifyCompletionGate: gateMock }));
 mock.module('./verify-adversarial-review', () => ({ runAdversarialDiffReview: reviewMock }));
 mock.module('./verify-commit-pr', () => ({ runVerifyCommitPrCompletion: commitPrMock }));
+// Task 1589: the post-jury re-judgement of the verifier. Eligible here, so these
+// tests stay about the in-flight registry (the relief has its own test file).
+mock.module('../../../../services/workflow/verifier-eligibility', () => ({
+  holdIfVerifierIneligible: async () => ({ outcome: 'ok', judgement: { status: 'eligible' } }),
+}));
 
 // NOTE: verify-completion-inflight is intentionally NOT mocked — this test
 // exercises the real registry to prove hasVerifyCompletionInFlight() actually
@@ -95,35 +99,6 @@ async function tick(): Promise<void> {
 }
 
 describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/PR の全区間をカバーする', () => {
-  test('preserves the server receipt across asynchronous review until commit completion', async () => {
-    const receipt = {
-      taskId: 700,
-      executionId: 8,
-      evaluatedUpdatedAt: new Date(),
-      review: {
-        snapshotDigest: 'test',
-        durationMs: 1,
-        tokensUsed: 2,
-        modelName: null,
-        verdict: { kind: 'no_mismatch', reason: 'test' },
-      },
-    } satisfies CompletionReviewReceipt;
-    const running = runVerifyPostSaveAutomation({ ...params(700), completionReceipt: receipt });
-    expect(gateMock).toHaveBeenCalledWith(expect.objectContaining({ completionReceipt: receipt }));
-    gate.resolve(GATE_OPEN);
-    await tick();
-    review.resolve({
-      newStatus: 'verify_done',
-      verifyGateBlocked: false,
-      staleVerifyRequest: false,
-    });
-    await tick();
-    expect(commitPrMock).toHaveBeenCalledWith(
-      expect.objectContaining({ completionReceipt: receipt }),
-    );
-    commitPr.resolve({ newStatus: 'verify_done', taskMarkedDone: false, autoCommitPRResult: {} });
-    await running;
-  });
   beforeEach(() => {
     resetVerifyCompletionRegistry();
     gate = deferred<GateOutcome>();

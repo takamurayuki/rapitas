@@ -27,15 +27,15 @@ const log = createLogger('workflow:ci-self-repair');
 /** WorkflowTransition.cause used to count + identify CI-repair bounces. */
 export const CI_REPAIR_CAUSE = 'ci_repair';
 
-/** Queue priority of a red-CI repair; the CI-wait dequeue gate keys on it (task 1554). */
-export const CI_REPAIR_PRIORITY = 60;
-
 /**
- * WorkflowTransition.cause recorded when the post-repair re-enqueue fails for a
- * reason OTHER than a race (`already in the queue`). Without it the task kept
- * status 'in-progress' with no queue item — an orphan only the 45-minute
- * `requeueOrphanTasks` poll noticed (task 786 / #785); reverting to 'todo'
- * lets the next 60s reconcile pass pick it back up.
+ * WorkflowTransition.cause recorded when the post-repair re-enqueue fails for
+ * a reason OTHER than a race (`already in the queue`). Before this cause
+ * existed, that failure left `task.status='in-progress'` with nobody holding a
+ * `WorkflowQueueItem` — an orphan that only `requeueOrphanTasks` (45-minute
+ * poll, `workflow-reconciler-requeue.ts`) would eventually notice (task 786 /
+ * #785: the 16:50:13 reconciler_requeue matched this exact enqueue-failure
+ * shape). Reverting `status` to 'todo' immediately lets the next reconcile
+ * pass (60s) pick it back up instead of waiting 45 minutes.
  */
 export const ENQUEUE_FAILED_CAUSE = 'workflow_queue_enqueue_failed';
 
@@ -289,7 +289,7 @@ export async function attemptCiRepair(
     await WorkflowQueueService.getInstance().enqueue({
       taskId,
       ...(ctask?.themeId != null ? { themeId: ctask.themeId } : {}),
-      priority: CI_REPAIR_PRIORITY,
+      priority: 60,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

@@ -68,18 +68,12 @@ export type ExecutionSectionProps = {
   parallelSessionId?: string | null;
   getSubtaskStatus?: (subtaskId: number) => ParallelExecutionStatus | undefined;
   onRefreshSubtaskLogs?: (taskId?: number) => void;
-  // Continuation (after completed)
-  continueInstruction: string;
-  onSetContinueInstruction: (v: string) => void;
-  onContinueExecution: () => Promise<void>;
   // Initial form (before execution)
   optimizedPrompt?: string | null;
-  instruction: string;
   branchName: string;
   baseBranch: string;
   baseBranches: string[];
   isGeneratingBranchName: boolean;
-  onSetInstruction: (v: string) => void;
   onSetBranchName: (v: string) => void;
   onSetBaseBranch: (v: string) => void;
   onGenerateBranchName: () => Promise<void>;
@@ -139,16 +133,11 @@ export function ExecutionSection({
   parallelSessionId,
   getSubtaskStatus,
   onRefreshSubtaskLogs,
-  continueInstruction,
-  onSetContinueInstruction,
-  onContinueExecution,
   optimizedPrompt,
-  instruction,
   branchName,
   baseBranch,
   baseBranches,
   isGeneratingBranchName,
-  onSetInstruction,
   onSetBranchName,
   onSetBaseBranch,
   onGenerateBranchName,
@@ -402,16 +391,11 @@ export function ExecutionSection({
             hasSubtasks={hasSubtasks}
             getSubtaskStatus={getSubtaskStatus}
             onRefreshSubtaskLogs={onRefreshSubtaskLogs}
-            continueInstruction={continueInstruction}
-            onSetContinueInstruction={onSetContinueInstruction}
-            onContinueExecution={onContinueExecution}
             optimizedPrompt={optimizedPrompt}
-            instruction={instruction}
             branchName={branchName}
             baseBranch={baseBranch}
             baseBranches={baseBranches}
             isGeneratingBranchName={isGeneratingBranchName}
-            onSetInstruction={onSetInstruction}
             onSetBranchName={onSetBranchName}
             onSetBaseBranch={onSetBaseBranch}
             onGenerateBranchName={onGenerateBranchName}

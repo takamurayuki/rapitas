@@ -19,3 +19,4 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `UserCheck` | 通知の種別「タスクの担当割り当て」（task_assigned。`NotificationBell`、#1510） |
 | `Table` | ノートの装飾ツールバーの「テーブル挿入」（`WysiwygToolbar`、#1551） |
 | `Underline` | ノートの装飾ツールバーの「下線」（`WysiwygToolbar`、#1551） |
+| `Telescope` | ラピのチャットでの状況の確認（枠のタスク・保留の理由・回答待ちの質問・CI・差し戻しの回答カード `StatusAnswerCard` と、その行き先 `status` のモードアイコン、#1604。`Radar`＝プリフライトprobeメトリクス、`OctagonAlert`＝見守り(watch)とは別。カテゴリアイコンピッカーの登録は中立的な再掲） |

@@ -1,9 +1,10 @@
 /**
  * Notification type icons and i18n resolution
  *
- * Maps `Notification.type` (a free-form backend string — see `NotificationType` in
- * notification-service.ts) to a lucide glyph/color pair and resolves the title/message
- * from `metadata.i18n` when present, else the stored (legacy) title/message.
+ * Maps `Notification.type` (a free-form string from the backend — see
+ * `NotificationType` in notification-service.ts) to a lucide glyph/color pair
+ * and resolves the displayed title/message from `metadata.i18n` when present,
+ * falling back to the stored (legacy) title/message otherwise.
  */
 import {
   BadgeCheck,
@@ -26,6 +27,7 @@ import {
   Hourglass,
   Layers3,
   Library,
+  MessageSquareHeart,
   ListPlus,
   Megaphone,
   MessageSquareWarning,
@@ -49,7 +51,6 @@ import {
   Waves,
   type LucideIcon,
 } from 'lucide-react';
-import { CI_RUN_COLORS, CI_RUN_ICONS } from './ci-run-notification-icons';
 
 /** Color classes applied to the icon's circular background, keyed by notification type. */
 const typeColors: Record<string, string> = {
@@ -66,6 +67,8 @@ const typeColors: Record<string, string> = {
   github_sync_complete: 'bg-gray-100 dark:bg-gray-900/30 text-gray-600 dark:text-gray-400',
   knowledge_extracted: 'bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400',
   knowledge_reminder: 'bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400',
+  goal_reflection_prompt:
+    'bg-violet-100 dark:bg-violet-900/30 text-violet-600 dark:text-violet-400',
   worker_health_deviation: 'bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400',
   usage_budget_threshold: 'bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400',
   daily_report: 'bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400',
@@ -139,6 +142,7 @@ const typeIconComponents: Record<string, LucideIcon> = {
   pr_review_requested: Eye,
   knowledge_extracted: Library,
   knowledge_reminder: BookOpen,
+  goal_reflection_prompt: MessageSquareHeart,
   worker_health_deviation: Waves,
   usage_budget_threshold: PiggyBank,
   agent_execution_started: PlayCircle,
@@ -213,8 +217,8 @@ export interface NotificationIconResolution {
 export function resolveNotificationIcon(
   type: string | undefined | null,
 ): NotificationIconResolution {
-  const Icon = (type && (typeIconComponents[type] ?? CI_RUN_ICONS[type])) || Bell;
-  const colorClass = (type && (typeColors[type] ?? CI_RUN_COLORS[type])) || FALLBACK_COLOR;
+  const Icon = (type && typeIconComponents[type]) || Bell;
+  const colorClass = (type && typeColors[type]) || FALLBACK_COLOR;
   return { Icon, colorClass };
 }
 

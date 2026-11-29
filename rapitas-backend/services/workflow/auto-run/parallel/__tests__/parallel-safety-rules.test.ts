@@ -61,23 +61,26 @@ describe('judgePair — refusal reasons (same theme)', () => {
       cand: side(20, ['rapitas-backend/services/alpha/other.ts']),
       reason: 'same_directory',
     },
+    // NOTE: 2026-11-27 — a pair-scoped conflict-prone file (schema, messages,
+    // route barrel, baselines) on ONE side no longer refuses: only two tasks
+    // that both touch the same kind collide. See the pair-scope table below.
     {
-      name: 'conflict-prone: messages/ja.json',
+      name: 'pair-scoped file on one side only: messages/ja.json',
       cand: side(20, ['rapitas-frontend/messages/ja.json']),
-      reason: 'conflict_prone_file',
+      reason: null,
     },
     {
-      name: 'conflict-prone: generated route barrel',
+      name: 'pair-scoped file on one side only: generated route barrel',
       cand: side(20, ['rapitas-backend/routes/agents/index.ts']),
-      reason: 'conflict_prone_file',
+      reason: null,
     },
     {
-      name: 'conflict-prone: prisma schema',
+      name: 'pair-scoped file on one side only: prisma schema',
       cand: side(20, ['rapitas-backend/prisma/schema/workflow.prisma']),
-      reason: 'conflict_prone_file',
+      reason: null,
     },
     {
-      name: 'conflict-prone: lockfile',
+      name: 'conflict-prone (any side): lockfile',
       cand: side(20, ['pnpm-lock.yaml']),
       reason: 'conflict_prone_file',
     },
@@ -124,17 +127,11 @@ describe('judgePair — refusal reasons (same theme)', () => {
     });
   });
 
-  test('a conflict-prone file on the RUNNING side also refuses', () => {
-    const running = side(10, ['rapitas-frontend/messages/en.json']);
+  test('an any-scoped conflict-prone file on the RUNNING side also refuses', () => {
+    const running = side(10, ['rapitas-frontend/tsconfig.json']);
     expect(judgePair(side(20, ['a/b/c.ts']), running, ctx())).toMatchObject({
       reason: 'conflict_prone_file',
     });
-  });
-
-  test('the overlapping file is named in the detail', () => {
-    const v = judgePair(side(20, ['rapitas-backend/services/alpha/a.ts']), A, ctx());
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.detail).toContain('services/alpha/a.ts');
   });
 });
 

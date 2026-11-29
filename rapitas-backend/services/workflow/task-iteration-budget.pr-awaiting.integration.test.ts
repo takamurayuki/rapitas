@@ -50,6 +50,8 @@ mock.module('../../config/logger', () => ({
 mock.module('./task-budget', () => ({
   getTaskSpendUsd: () => Promise.resolve(0),
   getTaskSpendUsdSince: () => Promise.resolve(0),
+  resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+  taskBudgetHardMultiple: () => 2,
 }));
 mock.module('../memory/concern-backlog-service', () => ({
   submitConcern: () => Promise.resolve({ id: 1, outcome: 'created' as const }),

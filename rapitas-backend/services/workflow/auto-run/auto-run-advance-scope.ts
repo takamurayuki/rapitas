@@ -10,16 +10,14 @@
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { getPrChangedFiles } from './open-pr-files-cache';
 import { type ScopeOverlapContext } from './auto-run-selection';
-import { withCiWaitPrFiles } from './ci-wait/ci-wait-overlap-guard';
+import { listAwaitingCi } from '../awaiting-ci-lookup';
 
 /**
  * Build the scope-overlap selection context (task 573 B): the union of
  * changed files across the theme's open auto-PRs (gh, TTL-cached) plus a
  * plan-file loader (WorkflowFile plan → parsePlanFiles). Returns undefined
  * whenever there is nothing to compare (no open PRs, no cwd, no files) so
- * selection keeps its legacy path. Files of PRs whose task waits for CI are
- * marked (ciWaitPrFiles, task 1554) so neither the head nor a companion
- * selection picks a candidate overlapping one.
+ * selection keeps its legacy path.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param themeId - Theme being advanced / 対象テーマ
@@ -28,7 +26,7 @@ import { withCiWaitPrFiles } from './ci-wait/ci-wait-overlap-guard';
 export async function buildScopeOverlapContext(
   prisma: PrismaClient,
   themeId: number,
-  openAutoPrs: Array<{ prNumber: number; linkedTaskId?: number | null }>,
+  openAutoPrs: Array<{ prNumber: number }>,
 ): Promise<ScopeOverlapContext | undefined> {
   if (openAutoPrs.length === 0) return undefined;
   const theme = await prisma.theme
@@ -39,20 +37,23 @@ export async function buildScopeOverlapContext(
 
   const fileSets = await Promise.all(openAutoPrs.map((pr) => getPrChangedFiles(cwd, pr.prNumber)));
   const openPrFiles = [...new Set(fileSets.flat())];
+  if (openPrFiles.length === 0) return undefined; // gh failed for all → fail-open
 
-  const ctx: ScopeOverlapContext = {
+  // Task 1568: a CI-waiting task of this theme keeps its PR open until the merge or the repair, so
+  // a candidate that overlaps must wait for that outcome instead of taking the starvation fallback.
+  const strict = (await listAwaitingCi(themeId)).length > 0;
+
+  return {
     openPrFiles,
+    strict,
     getPlanFiles: async (taskId: number) => {
       // Lazy import keeps the workflow-file module graph out of this
       // scheduler's static test surface.
       const { readWorkflowFile } = await import('../workflow-file-utils');
-      const { parsePlanFiles } = await import('../../agents/verification/scope-check');
+      const { overlapPlanFiles } = await import('../overlap-plan-files');
       const plan = await readWorkflowFile(taskId, 'plan').catch(() => null);
       if (!plan) return []; // no plan (lightweight) → never deferred
-      return parsePlanFiles(plan);
+      return overlapPlanFiles(plan);
     },
   };
-  const marked = (await withCiWaitPrFiles(prisma, ctx, openAutoPrs, undefined, themeId)) ?? ctx;
-  // gh failed for every PR → fail-open, unless a CI-waiting PR's diff is the unknown part.
-  return openPrFiles.length === 0 && !marked.ciWaitUnknown ? undefined : marked;
 }

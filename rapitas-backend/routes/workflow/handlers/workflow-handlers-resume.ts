@@ -13,40 +13,25 @@ import type { TransitionActor } from '../../../services/workflow/transition-reco
 import { ValidationError, NotFoundError, ConflictError } from '../../../middleware/error-handler';
 import { createLogger } from '../../../config';
 import type { WorkflowStatus } from '../../../services/workflow/workflow-types';
-import {
-  archiveWorkflowFile,
-  readWorkflowFile,
-  writeWorkflowFile,
-} from '../../../services/workflow/workflow-file-utils';
 import { triggerReExecutionAfterAnswer } from './workflow-handlers-resume-redispatch';
 import {
   applyQuestionAnswerByKind,
   type QuestionAnswerKind,
 } from './workflow-handlers-resume-dispatch';
 import { isValidEntityId } from '../../../utils/common/id-validation';
-import {
-  writeTaskCriteria,
-  type CriteriaWriteDb,
-} from '../../../services/task/task-criteria-write';
-import { computeCriteriaRevision } from '../../../services/task/task-criteria-revision';
-import { humanSourceLabel } from '../../../utils/common/human-source';
-import { isMalformedSelections, parseSelections, type AnswerSelection } from './answer-selections';
+import type { AnswerSelection } from './answer-selections';
+import { readAnswerRequest } from './workflow-handlers-resume-answer-request';
+import { persistIntakeAnswer } from './workflow-handlers-resume-intake-writes';
 import { releaseHaltOnHumanAnswer } from '../../../services/workflow/halt-release';
 
 const log = createLogger('routes:workflow:resume');
 
 interface AnswerContext {
   params: { taskId: string };
-  body?: { answer?: string; selections?: unknown } | unknown;
+  body?: { answer?: string; selections?: unknown; resumeImplementer?: boolean } | unknown;
   set: { status?: number };
   headers?: Record<string, string | undefined>;
 }
-
-/** Callers permitted to answer a spec question, and how each is labelled. */
-const ANSWER_SOURCE_LABELS: Record<string, string> = {
-  ui: 'ユーザー選択',
-  operator: 'オペレーター代理回答',
-};
 
 // Moved to answer-selections.ts to keep this file under the size limit; the
 // type is re-exported so existing imports keep working.
@@ -102,95 +87,14 @@ export async function applyIntakeQuestionAnswerLocked(params: ApplyIntakeAnswerP
       acceptanceCriteria: true,
       workflowStatus: true,
       status: true,
+      workspaceId: true,
     },
   });
   if (!task) {
     throw new NotFoundError('Task not found');
   }
 
-  // Seed the structured goals so the intake gate sees a non-empty spec (else it
-  // re-asks the same question on the re-run).
-  let goals: string[] = [];
-  try {
-    const parsed = JSON.parse(task.goals ?? '[]');
-    if (Array.isArray(parsed)) goals = parsed.filter((g): g is string => typeof g === 'string');
-  } catch {
-    /* malformed goals JSON — start fresh */
-  }
-  if (!goals.includes(answer)) goals.push(answer);
-
-  const clarified = `${task.description ?? ''}\n\n## 仕様補足（${sourceLabel}）\n${answer}`.trim();
-
-  // This intake pause never had a live agent session (question.md was saved
-  // then the process exited) — the researcher's own execution loop
-  // misreported that pause as a phase failure, which left task.status
-  // stuck at 'blocked' (see workflow-cli-executor.ts's awaiting_question
-  // handling). Answering only resets workflowStatus; without also clearing
-  // a stale 'blocked' here, the task stays permanently unschedulable even
-  // after the user answers (WorkflowOrchestrator refuses to advance any
-  // 'blocked' task). Only touch it when 'blocked' — never override a
-  // status set for an unrelated reason.
-  const statusUpdate = task.status === 'blocked' ? { status: 'todo' as const } : {};
-
-  // NOTE: goals are part of the completion criteria, so they go through
-  // writeTaskCriteria (companion design 4.5.1) — never next to other columns.
-  // The appended list was built from the read above, so the write is bound to
-  // that read's revision: a goals edit that lands in between is kept, and the
-  // seeding is dropped (criteria_changed_since) rather than overwriting it.
-  // A refusal (a jury lock left over, for one) only skips the seeding; the
-  // answer itself still lands in the description below.
-  const seeded = await writeTaskCriteria(prisma as unknown as CriteriaWriteDb, {
-    taskId,
-    next: { goals },
-    expectedCriteriaRevision: computeCriteriaRevision(task),
-    actor: 'user:answer_question',
-    recordActivity: false,
-  });
-  if (!seeded.ok) {
-    log.warn({ taskId, reason: seeded.reason }, '[answer-question] Goal seeding refused');
-  }
-
-  await prisma.task.update({
-    where: { id: taskId },
-    data: {
-      description: clarified,
-      workflowStatus: 'draft',
-      updatedAt: new Date(),
-      ...statusUpdate,
-    },
-  });
-
-  // Append the answer to question.md BEFORE archiving, so the archived
-  // WorkflowFileVersion keeps an audit trail of what was actually answered
-  // (writeWorkflowFile itself moves the pre-append content into
-  // WorkflowFileVersion, then archiveWorkflowFile moves the appended version
-  // there too — archiveWorkflowFile's own signature is unchanged).
-  const questionContent = await readWorkflowFile(taskId, 'question');
-  if (questionContent != null) {
-    const answerBlock = `\n\n## 回答（${sourceLabel}）\n${answer}`;
-    await writeWorkflowFile(taskId, 'question', `${questionContent}${answerBlock}`).catch(() => {});
-  }
-
-  // Archive question.md so it is no longer a pending question.
-  await archiveWorkflowFile(taskId, 'question').catch(() => {});
-
-  // The plan was derived from the spec as it stood BEFORE this answer, so it
-  // now contradicts it. Archive it too and let the planner regenerate.
-  //
-  // Task 662 is what this costs otherwise: an operator answer widened the scope
-  // to include a UI card, the implementer built exactly that, and the
-  // adversarial reviewer — which reads plan.md, not the task description —
-  // rejected the diff four times in a row for violating the stale plan's
-  // 「非対象（やらないこと）: UIカードの新規追加」. The planner tried to rewrite it
-  // and was refused (`transition_rejected`: plan is not an allowed file type at
-  // plan_approved), so nothing could break the loop. Keeping the plan is not
-  // even the cheap option: one planner re-run cost ~$1 on that task, the four
-  // wasted implement+verify cycles cost ~$8.
-  //
-  // Unconditional on purpose. Detecting whether an answer 'materially' changes
-  // scope is the same kind of guess that keeps being wrong; regenerating one
-  // cheap phase is the reliable option.
-  await archiveWorkflowFile(taskId, 'plan').catch(() => {});
+  await persistIntakeAnswer(taskId, task, answer, sourceLabel);
 
   await recordTransition({
     taskId,
@@ -228,7 +132,7 @@ export async function applyIntakeQuestionAnswerLocked(params: ApplyIntakeAnswerP
  * answer path (the interactive panel only handled live mid-execution questions),
  * so the user could not actually answer the agent.
  *
- * @param ctx - Elysia handler context with { answer, selections? } body. / 回答ボディ
+ * @param ctx - Handler context with answer, optional selections and resumeImplementer. / 回答ボディ
  * @returns The task id and the status it was reset to. / 反映後の状態
  * @throws {ValidationError} taskId 不正 / answer 未指定
  * @throws {NotFoundError} タスクが見つからない場合
@@ -255,59 +159,11 @@ export async function handleAnswerWorkflowQuestion({
   }
   const taskId = Number(params.taskId);
 
-  // A spec question is a decision the WORKFLOW is not entitled to make for
-  // itself. Task 662 asked whether its 「視覚的に区別できる」 acceptance criterion
-  // could be met with no UI, then answered itself 「UI追加なし」 through a shell
-  // curl — and the archive recorded it as 「ユーザー選択」. The verifier then
-  // correctly failed that criterion twice (it says 視覚的に; the diff had no UI)
-  // and the task blocked on non-convergence. The escalation was right; the
-  // scope waiver behind it was never granted by anyone.
-  //
-  // Mirrors the guard on PUT /tasks/:id/status (workflow-handlers-plan.ts):
-  // server-internal callers never go through HTTP, so legitimate traffic here
-  // always carries the header.
-  const rawSource = headers?.['x-rapitas-source'];
-  const sourceLabel = humanSourceLabel(rawSource, ANSWER_SOURCE_LABELS);
-  if (!sourceLabel) {
-    log.warn(
-      { taskId, source: rawSource ?? null, ua: headers?.['user-agent'] ?? null },
-      '[Workflow:Answer] Rejected spec answer: missing X-Rapitas-Source header (likely an agent shell-call)',
-    );
-    await recordTransition({
-      taskId,
-      fromStatus: null,
-      toStatus: 'awaiting_question',
-      actor: 'system',
-      cause: 'spec_answer_blocked',
-      metadata: { reason: 'missing X-Rapitas-Source header', source: rawSource ?? null },
-      invariantViolation: true,
-      invariantMessage: 'Agent attempted to answer its own spec question',
-    }).catch(() => {});
-    set.status = 400;
-    throw new ValidationError(
-      '仕様質問への回答には X-Rapitas-Source ヘッダ(ui|operator)が必要です。' +
-        'エージェントが自身の仕様質問に回答することは許可されていません。',
-    );
-  }
-
-  const answer =
-    typeof (body as { answer?: string })?.answer === 'string'
-      ? (body as { answer: string }).answer.trim()
-      : '';
-  if (!answer) {
-    set.status = 400;
-    throw new ValidationError('answer is required');
-  }
-  const rawSelections = (body as { selections?: unknown })?.selections;
-  // NOTE: Refuse an unreadable shape instead of answering without the choice;
-  // see isMalformedSelections for the 2026-11-26 criteria that never changed.
-  if (isMalformedSelections(rawSelections)) {
-    set.status = 400;
-    throw new ValidationError(
-      'selections must be an array of {"questionId": string, "selectedKey": string | null}',
-    );
-  }
-  const selections = parseSelections(rawSelections);
+  const { answer, sourceLabel, selections } = await readAnswerRequest(taskId, {
+    body,
+    set,
+    headers,
+  });
 
   try {
     const result = await applyQuestionAnswerByKind({
@@ -320,6 +176,8 @@ export async function handleAnswerWorkflowQuestion({
       // human decision, which is what entitles it to supersede a stop that
       // sealed the pause shut (task 944). No other caller may pass this.
       stopOverride: true,
+      // Operator's explicit "keep the plan, resume the implementer" (task 1546).
+      resumeImplementer: (body as { resumeImplementer?: unknown })?.resumeImplementer === true,
     });
     // NOTE: plan revision only persists research_done; nothing else starts the planner, so the
     // task would sit with no agent and no queue item (task 1310). Runs outside the task lock.
@@ -344,6 +202,7 @@ export async function handleAnswerWorkflowQuestion({
   } catch (err) {
     if (err instanceof NotFoundError) set.status = 404;
     else if (err instanceof ConflictError) set.status = 409;
+    else if (err instanceof ValidationError) set.status = 400;
     throw err;
   }
 }

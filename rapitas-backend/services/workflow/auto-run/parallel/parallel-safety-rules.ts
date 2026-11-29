@@ -4,13 +4,14 @@
  * Pure pair rules that decide whether a candidate task may run at the same time
  * as a task already running (task 1552): dependency (table or text), plan
  * presence, conflict-prone files, file overlap, same folder and import relation.
- * Not responsible for reading plans, the database or the file system — callers
- * pass everything in, so the rules are table-testable.
+ * Not responsible for reading plans, the DB or files — callers pass all in.
  */
 import { parsePlanFiles } from '../../../agents/verification/scope-check';
 import { parsePlanDeclaration } from '../../plan-deviation/declaration-parser';
 import { overlappingFiles } from '../auto-run-selection';
 import type { ParallelVerdict } from './parallel-types';
+import { isLikelyFile } from './plan-file-tokens';
+import { sharedDirectories } from './shared-directories';
 import {
   CONFLICT_PRONE_FILE_RULES,
   MIN_PATTERN_PREFIX_SEGMENTS,
@@ -18,7 +19,16 @@ import {
   globHits,
   globToSuffixRegex,
   normPath as norm,
+  type ConflictProneScope,
 } from './conflict-prone-files';
+
+/** A plan entry that matched a conflict-prone rule. */
+export interface ConflictProneHit {
+  file: string;
+  reason: string;
+  kind: string;
+  scope: ConflictProneScope;
+}
 
 // Re-exported so callers and tests keep one import site for the pair rules.
 export { CONFLICT_PRONE_FILE_RULES, globToSuffixRegex };
@@ -58,10 +68,18 @@ export function collectPlanFiles(plan: string | null | undefined): PlanFileSet {
     // directory is a deliberate scope claim, so the derived ones are dropped.
     else if (p.endsWith('/')) {
       if (fromDeclaration) patterns.add(`${p}**`);
-    } else files.add(p);
+    } else if (fromDeclaration || isLikelyFile(p)) files.add(p);
   };
-  for (const f of parsePlanFiles(plan)) add(f, false);
-  for (const f of parsePlanDeclaration(plan).declaration.files) add(f, true);
+  const { declaration, source } = parsePlanDeclaration(plan);
+  // NOTE: A plan with a declaration fence is judged by it alone — its prose also names files it
+  // promises NOT to touch, which made one plan collide with every candidate (2026-11-29).
+  if (source === 'fence' && declaration.files.length > 0) {
+    for (const f of declaration.files) add(f, true);
+  } else {
+    for (const f of parsePlanFiles(plan)) add(f, false);
+    // A fallback declaration is scraped from prose, so it gets the prose filter.
+    for (const f of declaration.files) add(f, source !== 'fallback');
+  }
   for (const p of patterns) {
     const segments = literalPrefix(p).replace(PACKAGE_DIR_RE, 'pkg/').split('/').filter(Boolean);
     // A filename glob (`dir/name*.ts`) keeps its directory depth; a pure
@@ -85,8 +103,8 @@ export function isEmptyPlanFileSet(set: PlanFileSet): boolean {
  * @param set - File set / ファイル集合
  * @returns Matching entries with the rule reason / 該当と理由
  */
-export function conflictProneHits(set: PlanFileSet): Array<{ file: string; reason: string }> {
-  const hits: Array<{ file: string; reason: string }> = [];
+export function conflictProneHits(set: PlanFileSet): ConflictProneHit[] {
+  const hits: ConflictProneHit[] = [];
   const probes = [
     ...set.files,
     // A directory glob claims every file below it: probe one synthetic child.
@@ -94,9 +112,34 @@ export function conflictProneHits(set: PlanFileSet): Array<{ file: string; reaso
   ];
   for (const file of probes) {
     const rule = CONFLICT_PRONE_FILE_RULES.find((r) => globHits(r.pattern, file));
-    if (rule) hits.push({ file: file.replace(/__any__$/, '**'), reason: rule.reason });
+    if (rule) {
+      hits.push({
+        file: file.replace(/__any__$/, '**'),
+        reason: rule.reason,
+        kind: rule.kind,
+        scope: rule.scope,
+      });
+    }
   }
   return hits;
+}
+
+/**
+ * The conflict-prone hits that make a pair unsafe: every any-scoped hit on
+ * either side, plus pair-scoped hits whose kind both sides touch.
+ *
+ * @param a - One side / 片方
+ * @param b - Other side / もう片方
+ * @returns Hits that refuse the pair / 並列を拒む該当
+ */
+export function blockingConflictProneHits(a: PlanFileSet, b: PlanFileSet): ConflictProneHit[] {
+  const ha = conflictProneHits(a);
+  const hb = conflictProneHits(b);
+  const pairKinds = (hits: ConflictProneHit[]) =>
+    new Set(hits.filter((h) => h.scope === 'pair').map((h) => h.kind));
+  const ka = pairKinds(ha);
+  const kb = pairKinds(hb);
+  return [...ha, ...hb].filter((h) => h.scope === 'any' || (ka.has(h.kind) && kb.has(h.kind)));
 }
 
 /**
@@ -121,31 +164,6 @@ export function overlappingEntries(a: PlanFileSet, b: PlanFileSet): string[] {
       const la = literalPrefix(pa).replace(PACKAGE_DIR_RE, '');
       const lb = literalPrefix(pb).replace(PACKAGE_DIR_RE, '');
       if (la.startsWith(lb) || lb.startsWith(la)) out.add(`${pa} ~ ${pb}`);
-    }
-  }
-  return [...out];
-}
-
-function dirOf(file: string): string {
-  const i = file.lastIndexOf('/');
-  return i > 0 ? file.slice(0, i) : '';
-}
-
-/**
- * Folders both sides touch (parent folder only, suffix-matched like files).
- *
- * @param a - One side / 片方
- * @param b - Other side / もう片方
- * @returns Shared folders / 共通フォルダ
- */
-export function sharedDirectories(a: PlanFileSet, b: PlanFileSet): string[] {
-  const out = new Set<string>();
-  for (const fa of a.files) {
-    const da = dirOf(fa);
-    if (!da) continue;
-    for (const fb of b.files) {
-      const db = dirOf(fb);
-      if (db && (da === db || da.endsWith(`/${db}`) || db.endsWith(`/${da}`))) out.add(da);
     }
   }
   return [...out];
@@ -192,6 +210,8 @@ export interface PairContext {
   incompleteTaskIds: ReadonlySet<number>;
   /** Import relation between the two sides' files; undefined = not checked. */
   importRelated?: boolean;
+  /** Folders too broad for sharing them to refuse; undefined = none. / 広すぎるフォルダ */
+  isBroadDirectory?: (dir: string) => boolean;
 }
 
 const reject = (reason: string, detail: string): ParallelVerdict => ({ ok: false, reason, detail });
@@ -246,13 +266,13 @@ export function judgePair(
       : reject('active_plan_missing', `running task ${active.taskId} has no plan files`);
   }
 
-  const prone = [...conflictProneHits(cand), ...conflictProneHits(act)];
+  const prone = blockingConflictProneHits(cand, act);
   if (prone.length > 0) {
     return reject('conflict_prone_file', list(prone.map((h) => `${h.file} (${h.reason})`)));
   }
   const overlap = overlappingEntries(cand, act);
   if (overlap.length > 0) return reject('file_overlap', list(overlap));
-  const dirs = sharedDirectories(cand, act);
+  const dirs = sharedDirectories(cand, act).filter((d) => !ctx.isBroadDirectory?.(d));
   if (dirs.length > 0) return reject('same_directory', list(dirs));
   if (ctx.importRelated) {
     return reject(

@@ -4,10 +4,12 @@
     "researchTab": "Research",
     "qaTab": "Q&A",
     "planTab": "Plan",
+    "implementTab": "Implementation",
     "verifyTab": "Verify",
     "researchEmpty": "AI agent will generate research.md when research is executed",
     "questionEmpty": "AI agent will generate question.md if there are unclear points",
     "planEmpty": "AI agent will generate plan.md after research is complete",
+    "implementEmpty": "Changed files appear here once implementation starts",
     "verifyEmpty": "AI agent will generate verify.md after implementation is complete",
     "startImplementation": "Start implementation",
     "runAutoVerification": "Run auto verification",
@@ -356,7 +358,9 @@
         "changeSet": "{files} file(s) changed (+{additions}/-{deletions})",
         "changeSetNone": "No commit data",
         "unavailableNote": "Test pass-rate delta and learning velocity cannot be computed with current data (no guessed or placeholder values are shown)"
-      }
+      },
+      "complexityPending": "Complexity -",
+      "complexityPendingTooltip": "Complexity is not assessed yet (the researcher assesses it)"
     },
     "planRevision": {
       "cta": "Request a revision",
@@ -366,6 +370,32 @@
       "submit": "Send request",
       "submitting": "Sending...",
       "failed": "Could not send the revision request"
+    },
+    "statusChange": {
+      "cta": "Change status",
+      "title": "Change the workflow status",
+      "current": "Current status",
+      "next": "New status",
+      "selectPlaceholder": "Select a status",
+      "reason": "Reason (required)",
+      "noteRunning": "A running phase is not stopped. Its result may overwrite the status.",
+      "noteVerifyDone": "Setting \"Verified\" does not run the commit or create a PR.",
+      "submit": "Apply change",
+      "submitting": "Applying...",
+      "failed": "Could not change the status",
+      "syncFailed": "The status was saved, but auto-run could not be updated. Press \"Apply change\" again.",
+      "missingFiles": "Files required by the new status are missing",
+      "status": {
+        "draft": "Draft",
+        "research_done": "Research done",
+        "plan_created": "Plan created",
+        "plan_approved": "Plan approved",
+        "in_progress": "In progress",
+        "awaiting_question": "Awaiting answer",
+        "verify_done": "Verified",
+        "completed": "Completed",
+        "blocked": "Blocked"
+      }
     },
     "dryRun": {
       "title": "Dry run",

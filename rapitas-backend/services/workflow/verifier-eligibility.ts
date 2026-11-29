@@ -23,66 +23,24 @@
  */
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import { findModelEntry, tierAtLeast } from '../ai/model-tier-table/tier-table';
 import type { ExecutorRef } from '../ai/model-tier-table/seat-planner';
 import { REVIEW_ROLES } from './review-floor';
+import { judgeModelForReview } from './verifier-model-eligibility';
 import type { CompletionCheckSource } from './verifier-completion-check';
+import {
+  VERIFIER_ELIGIBILITY_DEFERRED_CAUSE,
+  settleDeferral,
+} from './verifier-eligibility-deferral';
+import { recordEligible, reliefFor } from './verifier-eligibility-relief';
 
 const log = createLogger('workflow:verifier-eligibility');
 
-/** Transition cause of a completion withheld until the verifier's model is reported. */
-export const VERIFIER_ELIGIBILITY_DEFERRED_CAUSE = 'verifier_eligibility_deferred';
-
-/**
- * Transition cause recorded when the CLI epilogue judges the ended run
- * eligible after a deferral. Without it the deferral stayed the newest verify
- * record and every completion path refused, even once the PR merged
- * (trial task #1498, #1553).
- */
-export const VERIFIER_ELIGIBILITY_SETTLED_CAUSE = 'verifier_eligibility_settled';
-
-/**
- * Record that a deferral is settled, when the newest verify record is one.
- * Never throws: a failed write leaves the deferral, which only withholds.
- */
-async function settleDeferral(
-  taskId: number,
-  fromStatus: string | undefined,
-  sessionId: number | undefined,
-  verifierModel: string | null,
-): Promise<void> {
-  try {
-    const { prisma } = await import('../../config/database');
-    const latest = await prisma.workflowTransition.findFirst({
-      where: {
-        taskId,
-        cause: {
-          in: [
-            'file_saved:verify',
-            VERIFIER_ELIGIBILITY_DEFERRED_CAUSE,
-            VERIFIER_ELIGIBILITY_SETTLED_CAUSE,
-          ],
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { cause: true },
-    });
-    if (latest?.cause !== VERIFIER_ELIGIBILITY_DEFERRED_CAUSE) return;
-    const { recordTransition } = await import('./transition-recorder');
-    await recordTransition({
-      taskId,
-      fromStatus: fromStatus ?? 'verify_done',
-      toStatus: fromStatus ?? 'verify_done',
-      actor: 'system',
-      cause: VERIFIER_ELIGIBILITY_SETTLED_CAUSE,
-      phase: 'verify',
-      sessionId,
-      metadata: { source: 'cli_epilogue', verifierModel },
-    });
-  } catch (err) {
-    log.warn({ err, taskId }, '[verifier-eligibility] could not record the deferral settled');
-  }
-}
+// NOTE: Moved to verifier-eligibility-deferral.ts (file-size limit, task 1589);
+// re-exported so every importer keeps reading them from here.
+export {
+  VERIFIER_ELIGIBILITY_DEFERRED_CAUSE,
+  VERIFIER_ELIGIBILITY_SETTLED_CAUSE,
+} from './verifier-eligibility-deferral';
 
 /** Run statuses in which a missing modelName only means "not reported YET". */
 const LIVE_RUN_STATUSES = new Set(['pending', 'running', 'waiting_for_input']);
@@ -97,7 +55,13 @@ export type EligibilityPhase = 'in_run' | 'after_run';
 export type VerifierEligibility =
   /** No verifier-role run exists (e.g. verify.md written by a human): nothing to judge. */
   | { status: 'no_verifier_run' }
-  | { status: 'eligible'; role: string; model: string; executor: ExecutorRef }
+  | {
+      status: 'eligible';
+      role: string;
+      model: string;
+      executor: ExecutorRef;
+      verifierTier?: string;
+    }
   /** The run is live and has not reported its model yet: judge again after it ends. */
   | { status: 'unreported'; role: string; model: null; executor: null; reason: string }
   | {
@@ -107,13 +71,21 @@ export type VerifierEligibility =
       executor: ExecutorRef | null;
       /** One-line reason shown on the hold. */
       reason: string;
+      /** The ONLY defect is a verifier below the executor's tier (task 1589 relief). */
+      belowTierOnly?: boolean;
+      verifierTier?: string;
     }
   /** The record could not be read; the gate stops. */
   | { status: 'lookup_failed'; role: null; model: null; executor: null; reason: string };
 
-/** A dated snapshot (`…-20261101`) is judged as the row it snapshots. */
-function entryOf(model: string) {
-  return findModelEntry(model) ?? findModelEntry(model.replace(/-\d{8}$/, ''));
+/**
+ * Tier of a review-capable model, read through the shared tier rule: judged
+ * against a premium (top) executor, it either passes or names its tier.
+ */
+function verifierTierOf(role: string, model: string, executor: ExecutorRef): string | undefined {
+  const probe = judgeModelForReview(role, model, { ...executor, tier: 'premium' });
+  if (probe.ok) return 'premium';
+  return /（([^（）]+)）が/.exec(probe.reason)?.[1];
 }
 
 /**
@@ -163,38 +135,30 @@ export async function judgeVerifierEligibility(
     }
     const { resolveExecutor } = await import('../ai/model-tier-table/executor-model');
     const executor = await resolveExecutor(taskId);
-    const entry = entryOf(model);
-    if (!entry) {
+    // NOTE: The tier rule moved to verifier-model-eligibility.ts so the
+    // budget dispatch guard applies it before launch; wording is unchanged.
+    const verdict = judgeModelForReview(role, model, executor);
+    if (!verdict.ok) {
+      // Below-tier only = the same model passes once no executor tier is required.
+      const belowTierOnly = judgeModelForReview(role, model, { ...executor, tier: 'free' }).ok;
       return {
         status: 'ineligible',
         role,
         model,
         executor,
-        reason: `${role} のモデル ${model} はティア表に登録がなく、レビューに置けない`,
+        reason: verdict.reason,
+        ...(belowTierOnly
+          ? { belowTierOnly: true, verifierTier: verifierTierOf(role, model, executor) }
+          : {}),
       };
     }
-    if (entry.status !== 'current' || !entry.roles.review) {
-      return {
-        status: 'ineligible',
-        role,
-        model,
-        executor,
-        reason: `${role} のモデル ${model}（${entry.tier}）はティア表でレビュー不可`,
-      };
-    }
-    if (executor.tier !== 'free' && !tierAtLeast(entry.tier, executor.tier)) {
-      const who = executor.verified
-        ? `実行役 ${executor.modelId}（${executor.tier}）`
-        : '実行役（実行記録で未確認のため premium とみなす）';
-      return {
-        status: 'ineligible',
-        role,
-        model,
-        executor,
-        reason: `${role} のモデル ${model}（${entry.tier}）が${who}を下回る`,
-      };
-    }
-    return { status: 'eligible', role, model, executor };
+    return {
+      status: 'eligible',
+      role,
+      model,
+      executor,
+      verifierTier: verifierTierOf(role, model, executor),
+    };
   } catch (err) {
     log.warn({ err, taskId }, '[verifier-eligibility] run record unreadable — gate stops');
     return {
@@ -208,7 +172,14 @@ export async function judgeVerifierEligibility(
 }
 
 /** What the caller must do: only 'ok' lets the verdict proceed to completion. */
-export type EligibilityGateOutcome = 'ok' | 'held' | 'cas_lost' | 'deferred' | 'unreadable';
+export type EligibilityGateOutcome =
+  | 'ok'
+  | 'held'
+  | 'cas_lost'
+  | 'deferred'
+  | 'unreadable'
+  /** Below-tier only, and the caller asked to judge relief after the diff review. */
+  | 'relief_pending';
 
 /**
  * Stop the verdict from counting unless its verifier is confirmed eligible:
@@ -221,6 +192,9 @@ export type EligibilityGateOutcome = 'ok' | 'held' | 'cas_lost' | 'deferred' | '
  * @param p.source - Which gate / どのゲートか
  * @param p.sessionId - Session for the transition record / セッションID
  * @param p.phase - in_run (HTTP save) or after_run (default) / 実行中か実行後か
+ * @param p.reliefMode - `pending` returns relief_pending for a below-tier-only verdict
+ *   so the caller can judge it after the diff review; `evaluate` (default) judges now /
+ *   格のみ不適格の判定を後回しにするか
  * @returns 'ok' only when the verdict may be used; anything else means stop / 結果
  */
 export async function holdIfVerifierIneligible(p: {
@@ -229,8 +203,12 @@ export async function holdIfVerifierIneligible(p: {
   source: 'http_save' | 'cli_epilogue' | 'manual_settle' | CompletionCheckSource;
   sessionId?: number;
   phase?: EligibilityPhase;
+  reliefMode?: 'pending' | 'evaluate';
 }): Promise<{ outcome: EligibilityGateOutcome; judgement: VerifierEligibility }> {
   const judgement = await judgeVerifierEligibility(p.taskId, p.phase ?? 'after_run');
+  // Only the post-jury re-judgement records a pass (plan 12, task 1589).
+  if (judgement.status === 'eligible' && p.reliefMode !== 'pending')
+    await recordEligible(p.taskId, p.source, judgement);
   if (judgement.status === 'eligible' || judgement.status === 'no_verifier_run') {
     // Only the CLI epilogue: it judges the ENDED run and then goes on to the
     // PR, so its verdict is what the deferral was waiting for. The manual
@@ -264,6 +242,24 @@ export async function holdIfVerifierIneligible(p: {
     }).catch(() => {});
     return { outcome: 'deferred', judgement };
   }
+  // Task 1589: a verdict whose only defect is the verifier's tier proceeds when
+  // the measured checks and the diff review of this same diff both passed.
+  let reliefMissing: string[] | null = null;
+  if (judgement.status === 'ineligible' && judgement.belowTierOnly) {
+    if (p.reliefMode === 'pending') return { outcome: 'relief_pending', judgement };
+    const relief = await reliefFor(p.taskId, p.source, judgement);
+    if (relief.relieved) {
+      log.info(
+        { taskId: p.taskId, model: judgement.model, source: p.source },
+        '[verifier-eligibility] below-tier verifier relieved by measured checks + diff review',
+      );
+      if (p.source === 'cli_epilogue') {
+        await settleDeferral(p.taskId, p.fromStatus, p.sessionId, judgement.model);
+      }
+      return { outcome: 'ok', judgement };
+    }
+    reliefMissing = relief.missing;
+  }
   log.warn(
     { taskId: p.taskId, ...judgement, source: p.source },
     '[verifier-eligibility] verify verdict is not an eligible verification — holding for a human',
@@ -273,7 +269,9 @@ export async function holdIfVerifierIneligible(p: {
     taskId: p.taskId,
     fromStatus: p.fromStatus,
     reason: 'ineligible_verifier',
-    detail: judgement.reason,
+    detail: reliefMissing
+      ? `${judgement.reason}（緩和の条件が不足: ${reliefMissing.join(', ')}）`
+      : judgement.reason,
     findings: [],
     source: p.source,
     sessionId: p.sessionId,
@@ -282,6 +280,7 @@ export async function holdIfVerifierIneligible(p: {
       verifierModel: judgement.model,
       executorModel: judgement.executor?.modelId ?? null,
       executorVerified: judgement.executor?.verified ?? null,
+      ...(reliefMissing ? { reliefMissing } : {}),
     },
   }).catch((err: unknown) => {
     log.warn(

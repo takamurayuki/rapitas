@@ -149,3 +149,33 @@ describe('GET /assistant/capabilities', () => {
     }
   });
 });
+
+// Task 1604: the web says which rule-only cards it can draw; a client that
+// does not say (mobile) keeps the routing it had.
+describe('POST /assistant/route with acceptsIntents', () => {
+  const route = async (body: Record<string, unknown>) => {
+    const res = await assistantQueryRoutes.handle(
+      new Request('http://localhost/assistant/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+    return (await res.json()) as Record<string, unknown>;
+  };
+
+  test('a status question goes to status for a client that accepts it', async () => {
+    modelReply = JSON.stringify({ intent: 'watch', reason: 'model' });
+    const json = await route({
+      text: 'いま何が動いている？',
+      acceptsIntents: ['status', 'reply', 'operate'],
+    });
+    expect(json).toMatchObject({ routed: true, intent: 'status' });
+  });
+
+  test('without acceptsIntents the model decides as before', async () => {
+    modelReply = JSON.stringify({ intent: 'watch', reason: 'model' });
+    const json = await route({ text: 'いま何が動いている？' });
+    expect(json).toMatchObject({ routed: true, intent: 'watch' });
+  });
+});

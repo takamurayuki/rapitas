@@ -24,7 +24,14 @@ export interface WorkflowTabSelectionOptions {
    * tab whose artifact EXISTS — see selectWorkflowTabs. / 実ファイルの有無
    */
   tabHasContent?: Record<string, boolean>;
+  /** Effective workflow status; decides the implement tab. / 実効状態 */
+  effectiveStatus?: string | null;
+  /** Changed files in the implementation summary. / 変更ファイル数 */
+  changedFileCount?: number;
 }
+
+// Statuses at which implementation has started even before any file changed.
+const IMPLEMENTING_STATUSES = new Set(['in_progress', 'verify_done', 'completed']);
 
 /**
  * Narrow the workflow tabs to the ones that can hold content for this task.
@@ -46,9 +53,20 @@ export interface WorkflowTabSelectionOptions {
  */
 export function selectWorkflowTabs<T extends WorkflowTabLike>(
   allTabs: T[],
-  { workflowDisabled, hasPendingQuestion, tabHasContent }: WorkflowTabSelectionOptions,
+  {
+    workflowDisabled,
+    hasPendingQuestion,
+    tabHasContent,
+    effectiveStatus,
+    changedFileCount = 0,
+  }: WorkflowTabSelectionOptions,
 ): T[] {
   return allTabs.filter((t) => {
+    // One rule for every mode, disabled tasks included: they implement too. A
+    // task sent back to an earlier status still shows what was already changed.
+    if (t.id === 'implement') {
+      return IMPLEMENTING_STATUSES.has(effectiveStatus ?? '') || changedFileCount > 0;
+    }
     if (t.id === 'question') return hasPendingQuestion;
     if (!workflowDisabled) return true;
     // Disabled ⇒ verify is the only tab a FUTURE run will fill. But a task can

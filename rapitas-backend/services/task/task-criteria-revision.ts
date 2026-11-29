@@ -27,6 +27,26 @@ export interface CriteriaLists {
 const normalise = (items: string[]): string[] =>
   items.map((s) => s.trim()).filter((s) => s.length > 0);
 
+/** One list's change, for the card. */
+export interface ListDiff {
+  added: string[];
+  removed: string[];
+}
+
+/**
+ * What a change adds to and removes from one list.
+ *
+ * @param before - Current items / 変更前
+ * @param after - Proposed items / 変更後
+ * @returns Added and removed items / 追加と削除
+ */
+export function diffList(before: string[], after: string[]): ListDiff {
+  return {
+    added: after.filter((x) => !before.includes(x)),
+    removed: before.filter((x) => !after.includes(x)),
+  };
+}
+
 /**
  * Parse and normalise the stored criteria columns.
  *

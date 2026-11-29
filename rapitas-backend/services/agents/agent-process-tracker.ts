@@ -18,6 +18,8 @@ import {
   type ProcessSnapshotEntry,
 } from './process-tree-kill';
 import { ancestorPids, parseListenerPids } from './backend-process-identity';
+import { namePidsWithTasklist, partitionKillTargets } from './safe-kill-targets';
+import { isPidAlive } from '../../utils/common/pid-alive';
 
 // Re-exported so agent runners get the capture + kill pair from one module. The
 // capture includes descendants recorded during the run (descendant-tracker.ts).
@@ -53,21 +55,8 @@ function ensurePidDir(): void {
  * @returns true if the process is alive / 生存していれば true
  */
 function isProcessAlive(pid: number): boolean {
-  try {
-    if (process.platform === 'win32') {
-      const result = execSync(`tasklist /FI "PID eq ${pid}" /NH`, {
-        stdio: 'pipe',
-        timeout: 5000,
-      }).toString();
-      // NOTE: tasklist returns a Japanese message when no matching process is found
-      return result.includes(String(pid));
-    }
-    // Unix: signal 0 checks if process is alive without sending a real signal
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  // NOTE: In-process; this used to run a blocking execSync tasklist per PID file.
+  return isPidAlive(pid);
 }
 
 /**
@@ -296,6 +285,19 @@ export function cleanupZombieProcesses(): number {
         logger.info({ pid: info.pid, role: info.role }, '[ProcessTracker] Killing zombie process');
         try {
           if (process.platform === 'win32') {
+            // NOTE: Same PID-reuse guard as killProcessTreeSafely (2026-11-29).
+            const named = namePidsWithTasklist([info.pid], (c) =>
+              execSync(c, { stdio: 'pipe', timeout: 5000 }).toString(),
+            );
+            const { refused } = partitionKillTargets(named, [info.pid]);
+            if (refused.length > 0) {
+              logger.warn(
+                { refused },
+                '[ProcessTracker] Not killing — PID is not an agent process now',
+              );
+              unlinkSync(filepath);
+              continue;
+            }
             execSync(`taskkill /F /T /PID ${info.pid}`, { stdio: 'pipe', timeout: 5000 });
           } else {
             process.kill(info.pid, 'SIGKILL');
@@ -411,6 +413,22 @@ export function killProcessTreeSafely(
     if (targets.size === 0) return false;
 
     if (process.platform === 'win32') {
+      // NOTE: A recorded PID can now belong to explorer.exe or a session svchost;
+      // `taskkill /T` on it killed the desktop on 2026-11-27 and 2026-11-29.
+      // Only agent-started executables may be a root (see safe-kill-targets).
+      const named =
+        snapshot.length > 0
+          ? snapshot
+          : namePidsWithTasklist(targets, (c) =>
+              execSync(c, { stdio: 'pipe', timeout: 5000 }).toString(),
+            );
+      const { safe, refused } = partitionKillTargets(named, targets);
+      if (refused.length > 0) {
+        logger.warn({ pid, refused }, '[ProcessTracker] Refusing to kill non-agent processes');
+      }
+      if (safe.length === 0) return false;
+      targets.clear();
+      for (const t of safe) targets.add(t);
       // /T still covers children spawned after the snapshot; the explicit
       // /PID list covers members /T cannot reach through dead parents.
       const pidArgs = [...targets].map((t) => `/PID ${t}`).join(' ');

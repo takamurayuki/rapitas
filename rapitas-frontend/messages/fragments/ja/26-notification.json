@@ -109,10 +109,6 @@
         "title": "自動実行: 実行が進んでいません（空回りの疑い）",
         "message": "テーマは running を報告し続けていますが、タスク #{taskId}「{taskLabel}」の実行（AgentExecution）が {elapsedMinutes} 分間 1件も作成されていません。enqueue→cancel の反復など、実行が空回りしている可能性があります。"
       },
-      "auto_run_ci_repair_preempted": {
-        "title": "自動実行: CI 修正のためタスクを中断します",
-        "message": "「{repairTitle}」の CI が失敗したため、修正を先に動かします。「{taskTitle}」は今のフェーズの区切りで中断し、修正後に同じフェーズから再開します。作業ツリーの変更はそのまま残ります。"
-      },
       "auto_run_resource_hold": {
         "title": "自動実行: リソース逼迫のため次タスクの着手を見送りました",
         "message": "テーマ「{themeName}」の次タスク着手を1サイクル見送りました（ホスト全体のCPU使用率 {cpuBusyPercent}% がしきい値 {thresholdPercent}% を超過）。次回のスケジューラtickで再評価します。ダッシュボードから今すぐ実行できます。"
@@ -152,6 +148,10 @@
       "knowledge_extracted": {
         "title": "ナレッジ自動抽出完了",
         "message": "タスク「{taskTitle}」から{count}件のナレッジを抽出しました"
+      },
+      "goal_reflection_prompt": {
+        "title": "今週の前進を振り返りませんか",
+        "message": "進行中のゴール {count} 件について、1〜5 の評価と一言を残せます（1分ほどです）。"
       },
       "knowledge_reminder": {
         "title": "忘れかけているナレッジ（{count}件）",

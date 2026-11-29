@@ -2,7 +2,8 @@
 /**
  * AutoRunProgressStrip
  *
- * Full-width strip under the home toolbar, shown only while auto-run is on:
+ * Full-width strip under the home toolbar, shown while auto-run is on (or while
+ * tasks still wait for CI, task 1570):
  * the task being worked on (a link to its detail page), its phase, the
  * remaining backlog and the time since the run started. With several tasks
  * running in the theme (task 1552) it also lists the others. The toolbar panel
@@ -10,10 +11,17 @@
  * Not responsible for controlling the run or for fetching its state.
  */
 import Link from 'next/link';
-import { Repeat } from 'lucide-react';
+import { Hourglass, Repeat } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useElapsedTime } from '@/hooks/common/useElapsedTime';
-import type { ActiveTask, AutoRunStatus, CurrentTask } from '@/hooks/workflow/useThemeAutoRun';
+import type {
+  ActiveTask,
+  AutoRunStatus,
+  AwaitingCiEntry,
+  CurrentTask,
+} from '@/hooks/workflow/useThemeAutoRun';
+import { AutoRunAwaitingCi } from './auto-run/AutoRunAwaitingCi';
+import { isProgressStripVisible } from './auto-run/strip-visibility';
 import {
   phaseOfStatus,
   phaseSendBackLeft,
@@ -25,12 +33,11 @@ import { FilterScopeLabel, ShowFilterButton, type FilterScope } from './HomeFilt
 import { HOME_CARD_FRAME } from './home-card-frame';
 import { AutoRunPhaseSteps } from './AutoRunPhaseSteps';
 import { AutoRunTaskSelect } from './AutoRunTaskSelect';
-import { AutoRunCiStateChips } from './AutoRunCiStateChips';
 import { useAutoRunTaskSelection } from './useAutoRunTaskSelection';
 import { useSelectedTaskStatus } from './useSelectedTaskStatus';
 
 interface AutoRunProgressStripProps {
-  /** Auto-run status; the strip renders only while running or paused. / 自動実行の状態 */
+  /** Auto-run status; while idle or stopping only the CI wait shows. / 自動実行の状態 */
   status: AutoRunStatus;
   /** Task being worked on, or null between tasks. / 処理中のタスク */
   currentTask: CurrentTask | null;
@@ -38,6 +45,10 @@ interface AutoRunProgressStripProps {
   remainingCount: number;
   /** When the run started (ISO), or null. / 開始時刻 */
   startedAt: string | null;
+  /** True while no new work starts until merged code activates (task 1562). / 取り込み待ち */
+  restartWait?: boolean;
+  /** Updates waiting to activate, when known. / 取り込み待ちの件数 */
+  pendingUpdateCount?: number | null;
   /**
    * The hidden filter's category and theme, merged in rather than drawn as a
    * second band (2026-11-21); null while the filter is shown. / 隠したフィルターの範囲
@@ -47,6 +58,10 @@ interface AutoRunProgressStripProps {
   activeTasks?: ActiveTask[];
   /** Theme the choice in the dropdown is remembered under. / 選択の記憶先テーマ */
   themeId?: number | null;
+  /** Tasks waiting for CI without a slot. / CI待ちのタスク */
+  awaitingCi?: AwaitingCiEntry[];
+  /** Called after a task is picked in the dropdown, to show it in the list. / 一覧で表示 */
+  onTaskPicked?: (id: number) => void;
 }
 
 const SEPARATOR = (
@@ -63,16 +78,21 @@ const SEPARATOR = (
  * @param props.scope - Hidden filter's category and theme / 隠したフィルターの範囲
  * @param props.activeTasks - Running tasks of the theme / 動作中の全タスク
  * @param props.themeId - Theme for remembering the choice / テーマID
- * @returns The strip, or null while auto-run is idle or stopping / 帯（停止時は null）
+ * @param props.awaitingCi - Tasks waiting for CI / CI待ちのタスク
+ * @returns The strip, or null while auto-run is off with no CI wait / 帯（表示なしは null）
  */
 export function AutoRunProgressStrip({
   status,
   currentTask,
   remainingCount,
   startedAt,
+  restartWait,
+  pendingUpdateCount,
   scope,
   activeTasks,
   themeId,
+  awaitingCi,
+  onTaskPicked,
 }: AutoRunProgressStripProps) {
   const t = useTranslations('autoRun');
   const showSelect = (activeTasks?.length ?? 0) >= 2;
@@ -80,9 +100,11 @@ export function AutoRunProgressStrip({
   // The head's state is already in currentTask; only others are fetched.
   const otherId = showSelect && selectedId !== null && selectedId !== headId ? selectedId : null;
   const otherStatus = useSelectedTaskStatus(otherId);
-  const visible = status === 'running' || status === 'paused';
+  // Idle or stopping: no task is being worked on, so only the wait and backlog show.
+  const active = status === 'running' || status === 'paused';
+  const visible = isProgressStripVisible({ autoRun: { status }, awaitingCi });
   // Only re-renders the strip while running; the text below is minute-grained.
-  useElapsedTime(startedAt, visible && status === 'running');
+  useElapsedTime(startedAt, status === 'running');
 
   if (!visible) return null;
 
@@ -126,7 +148,7 @@ export function AutoRunProgressStrip({
     ? null
     : Math.max(0, Math.floor((Date.now() - startMs) / 60_000));
   const elapsed =
-    minutes === null
+    !active || minutes === null
       ? null
       : minutes >= 60
         ? t('progress.elapsedHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
@@ -139,7 +161,9 @@ export function AutoRunProgressStrip({
     <div
       data-testid="auto-run-progress-strip"
       aria-label={t('progress.label')}
-      className={`${HOME_CARD_FRAME} mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-2 text-[13px]`}
+      // NOTE: overflow-visible overrides the frame's overflow-hidden so the task menu
+      // can drop below the strip instead of being clipped (2026-11-27).
+      className={`${HOME_CARD_FRAME} !overflow-visible mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-2 text-[13px]`}
     >
       {scope && (
         <>
@@ -147,21 +171,29 @@ export function AutoRunProgressStrip({
           {SEPARATOR}
         </>
       )}
-      {currentTask && shown && view ? (
+      {!active ? null : currentTask && shown && view ? (
         <>
-          {showSelect && activeTasks && (
-            <AutoRunTaskSelect tasks={activeTasks} selectedId={selectedId} onSelect={select} />
+          {showSelect && activeTasks ? (
+            <AutoRunTaskSelect
+              tasks={activeTasks}
+              shown={shown}
+              onSelect={(id) => {
+                select(id);
+                onTaskPicked?.(id);
+              }}
+            />
+          ) : (
+            // NOTE: Only the id shows (asked 2026-11-21); the title stays in
+            // title / aria-label for hover and screen readers.
+            <Link
+              href={`/tasks/${shown.id}?showHeader=true`}
+              title={shown.title}
+              aria-label={`#${shown.id} ${shown.title}`}
+              className="shrink-0 text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              #{shown.id}
+            </Link>
           )}
-          {/* NOTE: Only the id shows (asked 2026-11-21); the title stays in
-              title / aria-label for hover and screen readers. */}
-          <Link
-            href={`/tasks/${shown.id}?showHeader=true`}
-            title={shown.title}
-            aria-label={`#${shown.id} ${shown.title}`}
-            className="shrink-0 text-indigo-600 hover:underline dark:text-indigo-400"
-          >
-            #{shown.id}
-          </Link>
 
           <AutoRunPhaseSteps view={view} />
 
@@ -209,8 +241,20 @@ export function AutoRunProgressStrip({
         </span>
       )}
 
-      {/* Task 1554: shown even without a head — a CI-waiting task holds no slot. */}
-      <AutoRunCiStateChips tasks={activeTasks} />
+      <AutoRunAwaitingCi entries={awaitingCi ?? []} />
+
+      {active && restartWait && (
+        // Hourglass = 承認待ち／回答待ち／待機 (ICON_POLICY): the same "waiting" concept.
+        <span
+          data-testid="auto-run-restart-wait"
+          className="inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap text-amber-600 dark:text-amber-400"
+        >
+          <Hourglass className="h-3.5 w-3.5" aria-hidden="true" />
+          {pendingUpdateCount && pendingUpdateCount > 0
+            ? t('progress.restartWaitCount', { count: pendingUpdateCount })
+            : t('progress.restartWait')}
+        </span>
+      )}
 
       <span className="ml-auto text-xs whitespace-nowrap text-zinc-500 dark:text-zinc-400">
         {t('progress.remaining', { count: remainingCount })}

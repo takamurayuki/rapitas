@@ -30,9 +30,11 @@ import {
   computeCriteriaRevision,
   criteriaListsOf,
   revisionOfLists,
+  diffList,
   type CriteriaLists,
 } from '../../services/task/task-criteria-revision';
 import { CRITERIA_REFUSAL_MESSAGES } from '../../services/task/task-criteria-messages';
+import { scopeTestCriteria } from '../../services/intake/criteria-autofix';
 
 const db = prisma as unknown as CriteriaWriteDb;
 
@@ -55,19 +57,6 @@ const patchFields = {
   reason: t.String({ minLength: 1, maxLength: 1000 }),
 };
 
-/** One list's change, for the card. */
-interface ListDiff {
-  added: string[];
-  removed: string[];
-}
-
-function diffList(before: string[], after: string[]): ListDiff {
-  return {
-    added: after.filter((x) => !before.includes(x)),
-    removed: before.filter((x) => !after.includes(x)),
-  };
-}
-
 function patchOf(body: {
   goals?: string[];
   constraints?: string[];
@@ -76,7 +65,10 @@ function patchOf(body: {
   const patch: CriteriaPatch = {};
   if (body.goals) patch.goals = body.goals;
   if (body.constraints) patch.constraints = body.constraints;
-  if (body.acceptanceCriteria) patch.acceptanceCriteria = body.acceptanceCriteria;
+  // Narrowed here too, so the card shows the text that will be saved.
+  if (body.acceptanceCriteria) {
+    patch.acceptanceCriteria = scopeTestCriteria(body.acceptanceCriteria);
+  }
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
@@ -255,6 +247,7 @@ export const assistantCriteriaRoutes = new Elysia({ prefix: '/assistant' })
       const written = await writeTaskCriteria(db, {
         taskId: action.taskId,
         next: record.before,
+        keepWording: true,
         expectedCriteriaRevision: record.revision,
         actor: ASSISTANT_ACTOR,
         reason: `取り消し（操作 #${body.actionId}）`,

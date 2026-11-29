@@ -12,114 +12,19 @@ import {
   extractStartPorts,
   fixedPortOf,
   extractFixedPorts,
-  type StaleCleanupDeps,
 } from './runtime-stale-cleanup';
-import { normalizeForMatch, tokenizeCommandLine } from './runtime-command-match';
-import type { LaunchRecord } from './runtime-launch-history';
-import type { RuntimeProcessIdentity } from './runtime-process-identity';
 import type { RuntimeProcessSnapshot } from './runtime-process-snapshot';
-
-const WORKDIR = 'C:/w/task-15';
-const LOCK_PATH = `${WORKDIR}/.next/dev/lock`;
-const proc = (pid: number, command: string, parentPid = 1): RuntimeProcessIdentity => ({
-  pid,
-  parentPid,
-  birth: String(1000 + pid),
-  command,
-});
-/** A history record exactly as the launch would have written it for `row`. */
-const rec = (row: RuntimeProcessIdentity, role: 'root' | 'observed' = 'root'): LaunchRecord => ({
-  key: `process:${row.pid}:${row.birth}`,
-  kind: 'process',
-  workdir: normalizeForMatch(WORKDIR),
-  pid: row.pid,
-  birth: row.birth,
-  role,
-  command: row.command,
-  argv: tokenizeCommandLine(row.command),
-  recordedAt: '2026-11-25T00:00:00.000Z',
-});
-const lockRec = (pid: number, birth: string): LaunchRecord => ({
-  key: `lock:${LOCK_PATH}`,
-  kind: 'lock',
-  workdir: normalizeForMatch(WORKDIR),
-  pid,
-  birth,
-  role: 'lock',
-  command: '',
-  argv: null,
-  lockPath: LOCK_PATH,
-  recordedAt: '2026-11-25T00:00:00.000Z',
-});
-const SERVER = proc(40, `"${WORKDIR}/server.exe" --serve`);
-const CFG = { url: 'http://127.0.0.1:8090', start: 'server' };
-const NO_PORT = { url: 'http://127.0.0.1:{port}', start: 'server {port}' };
-
-interface WorldOptions {
-  history?: LaunchRecord[];
-  protectedPids?: number[];
-  /** Pid named by a live runtime lock; `unknown` = a lock the directory check cannot attribute. */
-  lock?: { pid?: number; unknown?: boolean };
-  /** PID the lock FILE currently names (for stale removal). */
-  lockFilePid?: number | null;
-  unkillable?: boolean;
-  excludePids?: number[];
-}
-
-/** Simulated OS: a mutable process table where stopping removes the process. */
-function world(
-  initial: RuntimeProcessIdentity[],
-  listeners: Array<{ port: number; pid: number }>,
-  opts: WorldOptions = {},
-) {
-  let rows = [...initial];
-  let time = 0;
-  const killed: number[] = [];
-  const removed: string[] = [];
-  const view = (): RuntimeProcessSnapshot => ({
-    processes: rows,
-    protectedPids: new Set(opts.protectedPids ?? []),
-    listeners: listeners.filter((l) => rows.some((r) => r.pid === l.pid)),
-  });
-  const deps: StaleCleanupDeps = {
-    snapshot: async () => view(),
-    inspectDirectory: async (_dir, processes) => {
-      if (opts.lock?.unknown) return { free: false, reason: 'Unknown runtime lock owner' };
-      const holder = opts.lockFilePid ?? opts.lock?.pid;
-      if (holder !== undefined && holder !== null && !removed.includes(LOCK_PATH)) {
-        return {
-          free: !processes.some((p) => p.pid === holder),
-          reason: `occupied by PID ${holder}`,
-          pid: holder,
-          path: LOCK_PATH,
-        };
-      }
-      return { free: true };
-    },
-    readHistory: async () => opts.history ?? [],
-    readLockPid: async () =>
-      removed.includes(LOCK_PATH) ? null : (opts.lockFilePid ?? opts.lock?.pid ?? null),
-    removeLock: async (path, expected) => {
-      if ((opts.lockFilePid ?? opts.lock?.pid) !== expected) return false;
-      removed.push(path);
-      return true;
-    },
-    excludePids: new Set(opts.excludePids ?? []),
-    stopTimeoutMs: 50,
-    stopDeps: {
-      snapshot: async () => view(),
-      terminate: async (p) => {
-        killed.push(p.pid);
-        if (!opts.unkillable) rows = rows.filter((r) => r.pid !== p.pid);
-      },
-      wait: async () => {
-        time += 10;
-      },
-      now: () => time,
-    },
-  };
-  return { deps, killed, removed };
-}
+import {
+  CFG,
+  LOCK_PATH,
+  NO_PORT,
+  SERVER,
+  WORKDIR,
+  lockRec,
+  proc,
+  rec,
+  world,
+} from './runtime-stale-cleanup.fixtures';
 
 describe('fixedPortOf / extractStartPorts', () => {
   test('read pinned ports and ignore placeholders', () => {
@@ -287,14 +192,145 @@ describe('cleanupStaleRuntime — only what the launch history proves', () => {
     expect(killed).toEqual([]);
   });
 
-  test('a child that only holds the port is stopped through its live recorded root', async () => {
+  test('生存する根の子孫は observed の保存が終わってから停止する', async () => {
     const root = proc(40, `cmd /c "${WORKDIR}/start.bat"`);
     const child = proc(45, 'server.exe', 40);
     const { deps, killed } = world([root, child], [{ port: 8090, pid: 45 }], {
       history: [rec(root, 'root')],
     });
-    expect(await cleanupStaleRuntime(WORKDIR, CFG, deps)).toMatchObject({ ok: true });
+    const recordProcesses = deps.recordProcesses;
+    let started!: () => void;
+    let resume!: () => void;
+    const writeStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const writeBarrier = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    deps.recordProcesses = async (dir, identities, role) => {
+      started();
+      await writeBarrier;
+      expect(dir).toBe(WORKDIR);
+      expect(identities).toEqual([child]);
+      expect(role).toBe('observed');
+      return recordProcesses(dir, identities, role);
+    };
+
+    const cleanup = cleanupStaleRuntime(WORKDIR, CFG, deps);
+    try {
+      expect(await Promise.race([writeStarted.then(() => true), cleanup.then(() => false)])).toBe(
+        true,
+      );
+      expect(killed).toEqual([]);
+    } finally {
+      resume();
+    }
+    expect(await cleanup).toMatchObject({ ok: true });
     expect(killed).toContain(45);
+    expect(await deps.readHistory(WORKDIR)).toContainEqual(rec(child, 'observed'));
+  });
+
+  test.each(['書き込み拒否', '書き込み例外', '読み戻し欠落', '保存中の birth 変更'])(
+    '%s では停止もロック削除も行わない',
+    async (interruption) => {
+      const child = proc(45, 'server.exe', SERVER.pid);
+      const { deps, killed, removed } = world([SERVER, child], [{ port: 8090, pid: child.pid }], {
+        history: [rec(SERVER), lockRec(60, '1060')],
+        lockFilePid: 60,
+      });
+      const { recordProcesses, snapshot } = deps;
+      deps.recordProcesses = async (dir, identities, role) => {
+        if (interruption === '書き込み拒否') return false;
+        if (interruption === '書き込み例外') throw new Error('履歴へ書き込めません');
+        if (interruption === '読み戻し欠落') return true;
+        deps.snapshot = async () => {
+          const current = await snapshot();
+          return {
+            ...current,
+            processes: current.processes.map((row) =>
+              row.pid === child.pid ? { ...row, birth: '7777' } : row,
+            ),
+          };
+        };
+        return recordProcesses(dir, identities, role);
+      };
+
+      expect(await cleanupStaleRuntime(WORKDIR, CFG, deps)).toMatchObject({
+        ok: false,
+        cause: 'foreign_process',
+      });
+      expect(killed).toEqual([]);
+      expect(removed).toEqual([]);
+    },
+  );
+
+  test('引数を分解できない子孫が固定ポートを使用している場合は停止しない', async () => {
+    const child = proc(45, 'server.exe "未閉じ', SERVER.pid);
+    const { deps, killed } = world([SERVER, child], [{ port: 8090, pid: child.pid }], {
+      history: [rec(SERVER)],
+    });
+    expect(await cleanupStaleRuntime(WORKDIR, CFG, deps)).toMatchObject({
+      ok: false,
+      cause: 'foreign_process',
+    });
+    expect(killed).toEqual([]);
+  });
+
+  test('候補確定後に現れた未記録の子孫は停止集合に加えない', async () => {
+    const child = proc(45, 'server.exe', SERVER.pid);
+    const { deps, killed } = world([SERVER], [{ port: 8090, pid: SERVER.pid }], {
+      history: [rec(SERVER)],
+    });
+    const stopDeps = deps.stopDeps!;
+    const snapshot = stopDeps.snapshot;
+    stopDeps.snapshot = async () => {
+      const current = await snapshot();
+      return { ...current, processes: [...current.processes, child] };
+    };
+
+    expect(await cleanupStaleRuntime(WORKDIR, CFG, deps)).toMatchObject({ ok: true });
+    expect(killed).toEqual([SERVER.pid]);
+    expect(await deps.readHistory(WORKDIR)).toEqual([rec(SERVER)]);
+  });
+
+  test.each([
+    ['身元を確認できる', true, 'port_in_use'],
+    ['身元を確認できない', false, 'foreign_process'],
+  ])('停止直前に現れた固定ポートの別所有者を分類する（%s）', async (_name, identified, cause) => {
+    const holder = proc(75, 'other-server');
+    const { deps, killed } = world([SERVER], [{ port: 8090, pid: SERVER.pid }], {
+      history: [rec(SERVER)],
+    });
+    const stopDeps = deps.stopDeps!;
+    const snapshot = stopDeps.snapshot;
+    stopDeps.snapshot = async () => {
+      const current = await snapshot();
+      return {
+        ...current,
+        processes: identified ? [...current.processes, holder] : current.processes,
+        listeners: [{ port: 8090, pid: holder.pid }],
+      };
+    };
+
+    expect(await cleanupStaleRuntime(WORKDIR, CFG, deps)).toMatchObject({ ok: false, cause });
+    expect(killed).toEqual([]);
+  });
+
+  test('停止後に待受一覧を取得できなければ固定ポートの解放を確定しない', async () => {
+    const { deps, killed } = world([SERVER], [{ port: 8090, pid: SERVER.pid }], {
+      history: [rec(SERVER)],
+    });
+    const snapshot = deps.snapshot;
+    deps.snapshot = async () => {
+      const current = await snapshot();
+      return killed.length === 0 ? current : { ...current, listeners: undefined };
+    };
+
+    expect(await cleanupStaleRuntime(WORKDIR, CFG, deps)).toMatchObject({
+      ok: false,
+      cause: 'foreign_process',
+    });
+    expect(killed).toEqual([SERVER.pid]);
   });
 
   test('an observed child is stopped even after its root died', async () => {

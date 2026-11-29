@@ -20,14 +20,35 @@ import { invokeQuietly } from './tauri-bus';
 export const HIT_SELECTOR =
   '[data-rapi-avatar="true"], [data-speech-bubble="true"], [role="listbox"]';
 
+/** Floor between two measurements while changes keep coming. */
+const MIN_MEASURE_GAP_MS = 100;
+
 /**
- * How often her rectangles are re-measured.
- *
- * Polled rather than observed: she moves by inline style, opens by
- * `display`, and animates, and no one observer sees all three. Each pass is
- * three `getBoundingClientRect` calls and a send only when something moved.
+ * Attributes whose change can move, show or hide her: she moves by inline
+ * style (which resizes nothing) and opens by `display`.
  */
-const MEASURE_MS = 100;
+const WATCHED_ATTRIBUTES = [
+  'style',
+  'class',
+  'hidden',
+  'role',
+  'data-speech-bubble',
+  'data-rapi-avatar',
+];
+
+/**
+ * Start and end of her motions. No `animationiteration`: a looping animation
+ * would turn this back into a clock.
+ */
+const MOTION_EVENTS = [
+  'animationstart',
+  'animationend',
+  'animationcancel',
+  'transitionrun',
+  'transitionend',
+  'transitioncancel',
+  'scroll',
+];
 
 /** Shadows reach a few pixels past the boxes; a click there should be hers. */
 const PAD_PX = 4;
@@ -38,7 +59,8 @@ type Send = (rects: HitRect[]) => void;
 const sendToRust: Send = (rects) => invokeQuietly('set_rapi_float_hit_rects', { rects });
 
 /**
- * Keep the Rust side's copy of her rectangles current.
+ * Keep the Rust side's copy of her rectangles current. Measured when the DOM,
+ * a box size, an animation or the window changes — nothing runs while idle.
  *
  * While a press that started on her is held, the whole window is reported
  * instead: a drag carries the pointer off her faster than she follows, and
@@ -52,8 +74,30 @@ export function useFloatHitRects(active: boolean, send: Send = sendToRust): void
   useEffect(() => {
     let last = '';
     let holding = false;
+    let measuredAt = 0;
+    let pending: number | null = null;
+    let resizeObserver: ResizeObserver | null = null;
+    const observed = new Set<Element>();
+
+    // ResizeObserver watches elements, so newly appeared ones are added here.
+    const observeSizes = () => {
+      if (!resizeObserver) return;
+      const current = new Set(document.querySelectorAll(HIT_SELECTOR));
+      for (const el of observed) {
+        if (current.has(el)) continue;
+        resizeObserver.unobserve(el);
+        observed.delete(el);
+      }
+      for (const el of current) {
+        if (observed.has(el)) continue;
+        resizeObserver.observe(el);
+        observed.add(el);
+      }
+    };
 
     const report = () => {
+      measuredAt = Date.now();
+      observeSizes();
       // Hidden by `visibility`, she still has boxes; reporting them would
       // swallow clicks meant for a dialog drawn under her.
       const rects = !active
@@ -67,6 +111,20 @@ export function useFloatHitRects(active: boolean, send: Send = sendToRust): void
       send(rects);
     };
 
+    if (!active) {
+      report();
+      return;
+    }
+
+    const schedule = () => {
+      if (pending !== null) return;
+      const delay = Math.max(0, measuredAt + MIN_MEASURE_GAP_MS - Date.now());
+      pending = window.setTimeout(() => {
+        pending = null;
+        report();
+      }, delay);
+    };
+
     const onDown = (e: PointerEvent) => {
       if (!(e.target instanceof Element) || !e.target.closest(HIT_SELECTOR)) return;
       holding = true;
@@ -78,13 +136,27 @@ export function useFloatHitRects(active: boolean, send: Send = sendToRust): void
       report();
     };
 
+    if (typeof ResizeObserver !== 'undefined') resizeObserver = new ResizeObserver(schedule);
+    const mutations = new MutationObserver(schedule);
+    mutations.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: WATCHED_ATTRIBUTES,
+    });
+
     report();
-    const timer = window.setInterval(report, MEASURE_MS);
+    for (const type of MOTION_EVENTS) document.addEventListener(type, schedule, true);
+    window.addEventListener('resize', schedule);
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('pointerup', onUp, true);
     document.addEventListener('pointercancel', onUp, true);
     return () => {
-      window.clearInterval(timer);
+      if (pending !== null) window.clearTimeout(pending);
+      mutations.disconnect();
+      resizeObserver?.disconnect();
+      for (const type of MOTION_EVENTS) document.removeEventListener(type, schedule, true);
+      window.removeEventListener('resize', schedule);
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('pointerup', onUp, true);
       document.removeEventListener('pointercancel', onUp, true);

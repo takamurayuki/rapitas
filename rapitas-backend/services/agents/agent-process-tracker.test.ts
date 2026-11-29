@@ -56,17 +56,46 @@ function resolveExecOutcome(outcome: ExecOutcome): string {
   return outcome;
 }
 
+/**
+ * The snapshot now carries Win32_Process.Name, and only agent executables may be
+ * killed (safe-kill-targets). Fixtures name every PID the fake tasklist reports as
+ * `node.exe`, which is what those tests mean; a row that already has a Name keeps it.
+ */
+function namedSnapshot(raw: string): string {
+  let rows: Record<string, unknown>[] = [];
+  try {
+    const parsed: unknown = JSON.parse(raw || '[]');
+    rows = (Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[];
+  } catch {
+    return raw;
+  }
+  const seen = new Set(rows.map((r) => r.ProcessId));
+  const alive =
+    tasklistOutcome instanceof Error
+      ? []
+      : [...tasklistOutcome.matchAll(/node\.exe\s+(\d+)/g)].map((m) => Number(m[1]));
+  for (const pid of alive) {
+    if (!seen.has(pid)) rows.push({ ProcessId: pid, ParentProcessId: 0, CommandLine: 'node' });
+  }
+  return JSON.stringify(rows.map((r) => ({ Name: 'node.exe', ...r })));
+}
+
 const execSyncMock = mock((command: string, _opts?: unknown): string => {
   if (command.startsWith('tasklist')) return resolveExecOutcome(tasklistOutcome);
   if (command.startsWith('netstat')) return resolveExecOutcome(netstatOutcome);
   if (command.startsWith('taskkill')) return resolveExecOutcome(taskkillOutcome);
-  if (command.startsWith('powershell')) return resolveExecOutcome(snapshotOutcome);
+  if (command.startsWith('powershell')) return namedSnapshot(resolveExecOutcome(snapshotOutcome));
   throw new Error(`unexpected exec command in test: ${command}`);
 });
 
 mock.module('child_process', () => ({
   ...realChildProcess,
   execSync: execSyncMock,
+}));
+// Liveness is now checked in-process (utils/common/pid-alive); keep the tasklist script as its source.
+mock.module('../../utils/common/pid-alive', () => ({
+  isPidAlive: (pid: number) =>
+    !(tasklistOutcome instanceof Error) && tasklistOutcome.includes(String(pid)),
 }));
 
 const infoMock = mock((..._args: unknown[]) => {});
@@ -389,7 +418,9 @@ describe('cleanupZombieProcesses', () => {
       return JSON.stringify({ pid: 901, role: 'cli-agent', startedAt: 't', parentPid: 1 });
     });
     // Both PIDs are alive and not on port 3001 for every tasklist/netstat call in this test.
-    tasklistOutcome = 'PID 900 901 both alive';
+    // Real tasklist shape: the image name is what the PID-reuse guard reads (2026-11-29).
+    tasklistOutcome =
+      'Image Name  PID Session Name\nnode.exe    900 Console\nnode.exe    901 Console';
     netstatOutcome = new Error('no match');
     expect(cleanupZombieProcesses()).toBe(2);
   });
@@ -408,11 +439,34 @@ describe('cleanupZombieProcesses', () => {
 });
 
 describe('killProcessTreeSafely', () => {
+  // 2026-11-29 10:15: a reused PID belonged to the session; taskkill /F /T on it
+  // killed explorer.exe, the terminal, the desktop app and ten user services.
+  test('does not kill a recorded PID that the OS has given to explorer.exe', () => {
+    tasklistOutcome = 'Image Name  PID Session Name\nexplorer.exe    4242 Console';
+    netstatOutcome = new Error('findstr: no match (exit 1)');
+    snapshotOutcome = '[]';
+    expect(killProcessTreeSafely(4242, { knownTargets: [4242] })).toBe(false);
+    expect(execSyncMock).not.toHaveBeenCalledWith(
+      expect.stringContaining('taskkill'),
+      expect.anything(),
+    );
+  });
+
+  test('still kills a recorded PID that is an agent process (node.exe)', () => {
+    makePidAliveNotListening(4343);
+    snapshotOutcome = '[]';
+    expect(killProcessTreeSafely(4343, { knownTargets: [4343] })).toBe(true);
+    expect(execSyncMock).toHaveBeenCalledWith(
+      expect.stringContaining('taskkill /F /T /PID 4343'),
+      expect.anything(),
+    );
+  });
+
   test('returns false without attempting a kill when the process is already gone', () => {
     makePidDead();
     expect(killProcessTreeSafely(1000)).toBe(false);
-    // tasklist check + snapshot enumeration, but no taskkill
-    expect(execSyncMock).toHaveBeenCalledTimes(2);
+    // Snapshot enumeration only: the liveness check no longer launches tasklist, and no taskkill.
+    expect(execSyncMock).toHaveBeenCalledTimes(1);
     expect(execSyncMock).not.toHaveBeenCalledWith(
       expect.stringContaining('taskkill'),
       expect.anything(),

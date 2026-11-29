@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react';
 import { ExecutionBody, type ExecutionBodyProps } from './ExecutionBody';
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
-vi.mock('./ContinuationForm', () => ({ ContinuationForm: () => null }));
 vi.mock('./idle-execution-form', () => ({ IdleExecutionForm: () => null }));
 vi.mock('@/utils/api', () => ({ API_BASE_URL: 'http://test:3001' }));
 
@@ -26,15 +25,10 @@ const base: ExecutionBodyProps = {
   onSetUserResponse: vi.fn(),
   onSendResponse: vi.fn(),
   hasSubtasks: false,
-  continueInstruction: '',
-  onSetContinueInstruction: vi.fn(),
-  onContinueExecution: vi.fn(),
-  instruction: '',
   branchName: '',
   baseBranch: '',
   baseBranches: [],
   isGeneratingBranchName: false,
-  onSetInstruction: vi.fn(),
   onSetBranchName: vi.fn(),
   onSetBaseBranch: vi.fn(),
   onGenerateBranchName: vi.fn(),
@@ -92,6 +86,15 @@ it('respects hidden logs after completion', () => {
   vi.stubGlobal('fetch', fetchMock);
   render(<ExecutionBody {...base} isCompleted showLogs={false} />);
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+// 2026-11-29: the post-completion instruction box and its run button were
+// removed — follow-up work is filed as a task instead.
+it('shows no follow-up instruction box or run button after completion', () => {
+  vi.stubGlobal('fetch', vi.fn());
+  const { container } = render(<ExecutionBody {...base} isCompleted showLogs={false} />);
+  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.querySelector('button')).toBeNull();
 });
 
 it('shows the plan deviation timeline after completion (task #1218)', async () => {

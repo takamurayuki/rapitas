@@ -32,6 +32,23 @@
     "reject": "Reject and record",
     "submitting": "Recording…",
     "saved": "Saved to the audit record",
-    "saveError": "Failed to save the audit record"
+    "saveError": "Failed to save the audit record",
+    "lead": "Compares the plan declaration with what the agent actually did. Click a row to open the log around it.",
+    "editCount": "{n} edits",
+    "groups": {
+      "outFiles": {
+        "title": "Files changed outside the plan",
+        "hint": "Not in the plan declaration. A needed change should have its reason in verify.md."
+      },
+      "missing": {
+        "title": "Planned files left unchanged",
+        "hint": "Declared, but no recorded change touched them.",
+        "scriptNote": "Note: files rewritten by a script inside Bash (node, python, …) are not counted as changes yet, so some of these may actually be changed (fixed by #1624)."
+      },
+      "outOps": {
+        "title": "Out-of-plan commands and HTTP calls",
+        "hint": "Only the first line is shown. Hover a row for the full text, or click it to see the log."
+      }
+    }
   }
 }

@@ -109,10 +109,6 @@
         "title": "Auto-run: no progress (possible spin loop)",
         "message": "The theme keeps reporting running, but task #{taskId} \"{taskLabel}\" has produced zero executions (AgentExecution) for {elapsedMinutes} min. This may be an enqueue/cancel spin loop."
       },
-      "auto_run_ci_repair_preempted": {
-        "title": "Auto-run: pausing a task for a CI fix",
-        "message": "CI failed for \"{repairTitle}\", so its fix runs first. \"{taskTitle}\" pauses at the end of its current phase and resumes from the same phase after the fix. Worktree changes are kept."
-      },
       "auto_run_resource_hold": {
         "title": "Auto-run: held off starting the next task (resource pressure)",
         "message": "Held off starting the next task for theme \"{themeName}\" for one cycle (host-wide CPU busy {cpuBusyPercent}% exceeded the {thresholdPercent}% threshold). Will re-evaluate next scheduler tick — you can also start it now from the dashboard."
@@ -152,6 +148,10 @@
       "knowledge_extracted": {
         "title": "Knowledge auto-extraction complete",
         "message": "Extracted {count} knowledge entries from task \"{taskTitle}\""
+      },
+      "goal_reflection_prompt": {
+        "title": "Reflect on this week's progress",
+        "message": "You can leave a 1-5 rating and a short note for {count} goal(s) in progress (about a minute)."
       },
       "knowledge_reminder": {
         "title": "Knowledge you might be forgetting ({count})",

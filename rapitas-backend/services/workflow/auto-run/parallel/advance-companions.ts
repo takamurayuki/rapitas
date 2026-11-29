@@ -46,8 +46,6 @@ export async function advanceCompanions(
   barrierHoldSince: Map<number, number>,
   opts: AdvanceCompanionsOptions,
 ): Promise<void> {
-  // NOTE: task 1554 — red-CI repair admission moved to the start of advanceTheme
-  // so it runs before the head's selection too (it used to run only here).
   if (parseCompanions(companionTasksJson).length > 0) {
     // The head may have been released outside the scheduler (PATCH /tasks).
     await promoteHeadless(prisma, themeId).catch(() => false);

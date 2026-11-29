@@ -156,7 +156,13 @@ describe('パターン1 Claude だけ', () => {
     const out = await readOutcome(db, held, state.decisions);
     expect(out.workflowStatus).not.toBe('completed');
     expect(state.commits).toEqual([ok]);
-    // The completion gate stops before the jury: nobody is asked.
-    expect(juryCalls(state)).toEqual([]);
+    // NOTE: Task 1589 — a verifier only below the executor's tier is judged
+    // after the jury (relief needs its pass), so the jury is asked; with no
+    // measured checks on record the verdict is still held for a human.
+    expect(juryCalls(state).map((c) => c[1])).toEqual(['claude-opus-5-5', 'claude-opus-5-5']);
+    const hold = out.transitions.find((t) => t.metadata?.holdReason === 'ineligible_verifier');
+    // The seeded worktree path does not exist on disk, so it reads as gone and
+    // no relief was recorded for this verify.md: still held (relief-key.ts).
+    expect(hold?.metadata?.reliefMissing).toEqual(['worktree_gone']);
   });
 });

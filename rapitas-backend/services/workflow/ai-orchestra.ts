@@ -11,6 +11,7 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { WorkflowQueueService, type EnqueueOptions } from './workflow-queue';
 import { WorkflowRunner } from './workflow-runner';
+import { isCountedAsCompleted } from './awaiting-ci';
 import { realtimeService } from '../communication/realtime-service';
 
 const log = createLogger('ai-orchestra');
@@ -57,32 +58,6 @@ export class AIOrchestra {
   }
 
   /**
-   * Count completed tasks of a session. An item released for CI (phase
-   * `awaiting_ci`) ends as `completed` while its task is still open, so it
-   * counts only once the task itself is done (task 1554 R3).
-   *
-   * @param items - Session queue items / セッションのキュー項目
-   * @returns Completed task count / 完了件数
-   */
-  private async countCompletedTasks(
-    items: Array<{ status: string; taskId?: number; currentPhase?: string | null }>,
-  ): Promise<number> {
-    const done = items.filter((i) => i.status === 'completed');
-    const real = done.filter((i) => i.currentPhase !== 'awaiting_ci');
-    const released = done.filter((i) => i.currentPhase === 'awaiting_ci');
-    if (released.length === 0) return real.length;
-    const counted = new Set(real.map((i) => i.taskId));
-    const ids = [...new Set(released.map((i) => i.taskId))].filter(
-      (id): id is number => typeof id === 'number' && !counted.has(id),
-    );
-    if (ids.length === 0) return real.length;
-    const rows = await prisma.task
-      .findMany({ where: { id: { in: ids }, status: 'done' }, select: { id: true } })
-      .catch(() => [] as Array<{ id: number }>);
-    return real.length + rows.length;
-  }
-
-  /**
    * Get the current orchestra state.
    */
   async getState(): Promise<OrchestraState> {
@@ -95,7 +70,7 @@ export class AIOrchestra {
       if (session) {
         // Get latest counts
         const items = await this.queue.getSessionItems(this.currentSessionId);
-        const completed = await this.countCompletedTasks(items);
+        const completed = items.filter(isCountedAsCompleted).length;
         const failed = items.filter((i) => i.status === 'failed').length;
 
         sessionData = {

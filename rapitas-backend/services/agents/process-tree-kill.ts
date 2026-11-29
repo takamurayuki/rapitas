@@ -21,6 +21,8 @@ export interface ProcessSnapshotEntry {
   pid: number;
   ppid: number;
   cmd: string;
+  /** Executable name (Win32_Process.Name); absent when the source did not report it. */
+  name?: string;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface ProcessSnapshotEntry {
 export function listWindowsProcessSnapshot(): ProcessSnapshotEntry[] {
   try {
     const raw = execSync(
-      'powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"',
+      'powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,Name | ConvertTo-Json -Compress"',
       // NOTE: 15s timeout + 16MB buffer — a full snapshot with command lines
       // is large, and a truncated/killed enumeration must degrade to [] rather
       // than leave a half-parsed target set.
@@ -51,6 +53,7 @@ export function listWindowsProcessSnapshot(): ProcessSnapshotEntry[] {
         pid,
         ppid: Number.isFinite(ppid) ? ppid : 0,
         cmd: typeof r.CommandLine === 'string' ? r.CommandLine : '',
+        ...(typeof r.Name === 'string' ? { name: r.Name } : {}),
       });
     }
     return entries;

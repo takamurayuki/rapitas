@@ -200,3 +200,74 @@ describe('starting over', () => {
     expect(result.current.draft).toBeNull();
   });
 });
+
+// Task 1604: a supervisor-grade draft files the fixed criteria first, with
+// the proposed prerequisites and priority, and only after file().
+describe('a supervisor-grade draft', () => {
+  const FIXED = ['テストの範囲の条件', '300行の分割の条件'];
+  const SUPERVISOR: TaskDraft = {
+    ...DRAFT,
+    acceptanceCriteria: ['提案された条件'],
+    supervisor: {
+      purpose: '「〜を起票して」',
+      background: ['#1600 …'],
+      doItems: ['やる'],
+      outOfScope: ['指定なし'],
+      cautions: ['保護パス'],
+      fixedCriteria: FIXED,
+      similar: [],
+      dependsOn: [{ id: 1600, title: '枠', reason: '依頼文で番号が挙がっている' }],
+      priority: { value: 'high', reason: '至急' },
+      description: '## 目的\n「〜を起票して」',
+    },
+  };
+
+  it('is not filed by proposing, and files with priority, prerequisites and the fixed criteria', async () => {
+    draftResponse = { ok: true, body: { draft: SUPERVISOR } };
+    const { result } = renderHook(() => useTaskDraft());
+    await act(async () => {
+      await result.current.propose('1600 の続きを至急起票して');
+    });
+    expect(writes()).toEqual([]);
+    // The person removes every editable criterion; the fixed ones still go.
+    act(() => result.current.edit({ acceptanceCriteria: [] }));
+    await act(async () => {
+      await result.current.file();
+    });
+    expect(writes()).toHaveLength(1);
+    const task = writes()[0].body?.task as Record<string, unknown>;
+    expect(task.acceptanceCriteria).toEqual(FIXED);
+    expect(task.dependsOn).toEqual([1600]);
+    expect(task.priority).toBe('high');
+    expect(task.draftKind).toBe('supervisor');
+    expect(task.description).toBe('## 目的\n「〜を起票して」');
+  });
+
+  it('reports a refused dependency without losing the filed task', async () => {
+    draftResponse = { ok: true, body: { draft: SUPERVISOR } };
+    fileResponse = { ok: true, body: { id: 9, dependencyError: '循環になります' } };
+    const { result } = renderHook(() => useTaskDraft());
+    await act(async () => {
+      await result.current.propose('1600 の続きを起票して');
+    });
+    await act(async () => {
+      await result.current.file();
+    });
+    expect(result.current.filedTaskId).toBe(9);
+    expect(result.current.dependencyError).toBe('循環になります');
+  });
+});
+
+// Verify R5 (task 1604): two presses in the same frame must file one task.
+describe('filing twice at once', () => {
+  it('sends one create, whatever the button state was', async () => {
+    const { result } = renderHook(() => useTaskDraft());
+    await act(async () => {
+      await result.current.propose('rapitas のアバターを直す 2時間');
+    });
+    await act(async () => {
+      await Promise.all([result.current.file(), result.current.file()]);
+    });
+    expect(writes()).toHaveLength(1);
+  });
+});
