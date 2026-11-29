@@ -215,3 +215,30 @@ describe('the supervisor sentences', () => {
     expect(sent).toHaveLength(1);
   });
 });
+
+// Verify R1 (task 1604): the plan's order puts reply, operate, change, create
+// and status before the idea tidy, so a request to FILE a task about ideas is
+// not taken for tidying them.
+describe('rule order against the idea tidy', () => {
+  const WEB = ['status', 'reply', 'operate'];
+
+  test.each([
+    ['アイデアを整理するタスクを起票して', 'create'],
+    ['アイデアの重複をまとめる仕組みを起票して', 'create'],
+    ['1600 のアイデア整理の優先度を上げて', 'change'],
+  ])('%s → %s', async (sentence, intent) => {
+    reply = says('consult');
+    expect((await routeIntent(sentence, false, WEB))?.intent).toBe(intent);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a plain idea tidy still goes to ideaTidy for the web', async () => {
+    expect((await routeIntent('アイデアを整理して', false, WEB))?.intent).toBe('ideaTidy');
+  });
+
+  test('without acceptsIntents the idea tidy rule still comes first', async () => {
+    expect((await routeIntent('アイデアを整理するタスクを起票して', false))?.intent).toBe(
+      'ideaTidy',
+    );
+  });
+});

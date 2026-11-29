@@ -13,7 +13,7 @@
 // record should read the same proposal; replace with 1603 when merged.
 import { classifyByRule } from './status-intent';
 import { digestQuestion, type QuestionOptionPoint } from './status-questions';
-import type { StatusSource, StatusTask } from './status-source';
+import { MAX_WAITING_TASKS, type StatusSource, type StatusTask } from './status-source';
 
 /** Why a question was left unselected. */
 export type ReplyNote = 'keyMissing' | 'noRecommendation' | 'freeText';
@@ -71,7 +71,9 @@ async function resolveTask(
   if (waiting.length === 1) return { task: waiting[0] };
   const recentTask = waiting.find((t) => t.id === recent);
   if (recentTask) return { task: recentTask };
-  return { status: 'choose', candidates: waiting.map((t) => ({ id: t.id, title: t.title })) };
+  // The source returns one more than is listed; the card lists the oldest ones.
+  const listed = waiting.slice(0, MAX_WAITING_TASKS);
+  return { status: 'choose', candidates: listed.map((t) => ({ id: t.id, title: t.title })) };
 }
 
 /**

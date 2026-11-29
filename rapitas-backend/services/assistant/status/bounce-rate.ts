@@ -13,16 +13,25 @@ import { summarizeBounces, toBounceItem } from '../../self-improvement/bounce-br
 import type { StatusTransition } from './status-source';
 
 // NOTE: No daily "bounces per phase" definition exists in the repository to
-// check against. This one is the operator's (task 1604 question answer, 7):
-// phase_completed:* over the bounce causes, today in JST. Change both the
-// constant and DEFINITION together if a canonical one appears.
+// check against. This is the operator's (task 1604 question answer 7, with
+// the adopted criterion's verify_repair and ci_repair): phase_completed:*
+// over exactly these five causes, today in JST. The weekly loop metrics count
+// more (research critics, exhausted plan critic); those are listed in the
+// definition as not counted, so the two numbers can be told apart.
 
-/** Causes counted as one bounce: the weekly set plus the two the operator added. */
+/** Causes counted as one bounce, exactly as confirmed. */
 export const BOUNCE_NUMERATOR_CAUSES: readonly string[] = [
-  ...BOUNCE_CAUSES,
+  'verify_repair',
+  'ci_repair',
   'requirement_evidence_replan',
   'adversarial_review_failed',
+  'plan_critic_failed',
 ];
+
+/** Causes the weekly metrics count and this rate does not. */
+export const WEEKLY_ONLY_CAUSES: readonly string[] = BOUNCE_CAUSES.filter(
+  (c) => !BOUNCE_NUMERATOR_CAUSES.includes(c),
+);
 
 /** Cause prefix of one completed phase. */
 export const PHASE_COMPLETED_PREFIX = 'phase_completed:';
@@ -37,7 +46,7 @@ const DAY_MS = 86_400_000;
 const JST_OFFSET_MS = 9 * 3_600_000;
 
 /** The sentence shown with every answer, so the number can be read. */
-export const DEFINITION = `段階1つあたりの差し戻し数 = 差し戻しの遷移（${BOUNCE_NUMERATOR_CAUSES.join('、')}）の数 ÷ 段階を終えた遷移（${PHASE_COMPLETED_PREFIX}*）の数。期間は当日（JST）、比較の基準は前の${BASELINE_DAYS}日間。どちらかの段階数が${MIN_PHASES}未満なら判断しない。`;
+export const DEFINITION = `段階1つあたりの差し戻し数 = 差し戻しの遷移（${BOUNCE_NUMERATOR_CAUSES.join('、')}）の数 ÷ 段階を終えた遷移（${PHASE_COMPLETED_PREFIX}*）の数。期間は当日（JST）、比較の基準は前の${BASELINE_DAYS}日間。どちらかの段階数が${MIN_PHASES}未満なら判断しない。週次集計にだけある ${WEEKLY_ONLY_CAUSES.join('、')} は数えない。`;
 
 /** One window's counts. */
 export interface BounceWindow {

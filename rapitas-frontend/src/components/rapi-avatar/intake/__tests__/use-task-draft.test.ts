@@ -257,3 +257,17 @@ describe('a supervisor-grade draft', () => {
     expect(result.current.dependencyError).toBe('循環になります');
   });
 });
+
+// Verify R5 (task 1604): two presses in the same frame must file one task.
+describe('filing twice at once', () => {
+  it('sends one create, whatever the button state was', async () => {
+    const { result } = renderHook(() => useTaskDraft());
+    await act(async () => {
+      await result.current.propose('rapitas のアバターを直す 2時間');
+    });
+    await act(async () => {
+      await Promise.all([result.current.file(), result.current.file()]);
+    });
+    expect(writes()).toHaveLength(1);
+  });
+});

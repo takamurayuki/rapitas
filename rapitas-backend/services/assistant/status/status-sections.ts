@@ -6,6 +6,7 @@
  * choosing what an answer contains — see status-answer.ts.
  */
 import type { StatusFocus } from './status-intent';
+import { MAX_TRANSITIONS } from './status-source';
 import type { StatusSource, StatusTask, StatusTransition } from './status-source';
 
 export type StatusSectionKey =
@@ -115,4 +116,17 @@ export async function awaitingCi(
         : ['CI 待ちのタスクはありません'],
     };
   });
+}
+
+/**
+ * The note a transition read needs when it came back at its ceiling: the
+ * source kept the newest rows, so older ones are missing (verify R4).
+ *
+ * @param rows - What the read returned / 読み取った遷移
+ * @returns The note, or none / 注記
+ */
+export function incompleteNotes(rows: readonly unknown[]): string[] {
+  return rows.length >= MAX_TRANSITIONS
+    ? [`遷移が上限の${MAX_TRANSITIONS}件に達しました。古い分は数えておらず、集計は不完全です`]
+    : [];
 }

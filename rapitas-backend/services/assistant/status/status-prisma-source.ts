@@ -19,6 +19,7 @@ import type {
   ThemeSlots,
   TransitionQuery,
 } from './status-source';
+import { MAX_TRANSITIONS, MAX_WAITING_TASKS } from './status-source';
 
 const TASK_SELECT = {
   id: true,
@@ -31,9 +32,6 @@ const TASK_SELECT = {
   priority: true,
   updatedAt: true,
 } as const;
-
-/** Most transitions one answer reads; a status answer is not an export. */
-const MAX_TRANSITIONS = 2000;
 
 /** Most candidates the similarity search weighs. */
 const MAX_SIMILAR_CANDIDATES = 500;
@@ -98,12 +96,15 @@ export function createPrismaStatusSource(): StatusSource {
         where: { workflowStatus, status: { notIn: ['done', 'cancelled'] } },
         select: TASK_SELECT,
         orderBy: { updatedAt: 'asc' },
-        take: 20,
+        // One more than is shown, so the answer can say there were more.
+        take: MAX_WAITING_TASKS + 1,
       })) as StatusTask[];
     },
 
     async listTransitions(q: TransitionQuery): Promise<StatusTransition[]> {
-      return prisma.workflowTransition.findMany({
+      // NOTE: newest first, then reversed: a capped read must drop the OLDEST
+      // rows, not today's (verify R4 — ascending order kept 2000 old rows).
+      const rows = await prisma.workflowTransition.findMany({
         where: transitionWhere(q),
         select: {
           taskId: true,
@@ -113,9 +114,10 @@ export function createPrismaStatusSource(): StatusSource {
           metadata: true,
           createdAt: true,
         },
-        orderBy: { createdAt: 'asc' },
+        orderBy: { createdAt: 'desc' },
         take: MAX_TRANSITIONS,
       });
+      return rows.reverse();
     },
 
     async readQuestion(taskId: number): Promise<string | null> {

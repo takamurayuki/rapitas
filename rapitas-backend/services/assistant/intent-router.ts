@@ -182,10 +182,8 @@ export async function routeIntent(
 ): Promise<RoutedIntent | null> {
   const utterance = text.trim();
   if (!utterance) return null;
-  if (IDEA_TIDY_RE.test(utterance)) {
-    logger.info({ utterance }, 'routed to the idea tidy by rule');
-    return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
-  }
+  // NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
+  // 整理するタスクを起票して" asks to file a task, not to tidy ideas.
   // Only for a client that can draw the new cards, so a client that cannot
   // (mobile) sees exactly the routing it had before.
   if (acceptsIntents && acceptsIntents.length > 0) {
@@ -197,6 +195,10 @@ export async function routeIntent(
       logger.info({ utterance, intent: rule.intent }, 'routed by rule');
       return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
     }
+  }
+  if (IDEA_TIDY_RE.test(utterance)) {
+    logger.info({ utterance }, 'routed to the idea tidy by rule');
+    return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
   }
 
   // Stated rather than left for the model to infer: `consult` is the one

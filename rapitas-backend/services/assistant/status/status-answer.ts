@@ -13,13 +13,19 @@
  */
 import { toBounceItem } from '../../self-improvement/bounce-breakdown';
 import { BOUNCE_NUMERATOR_CAUSES } from './bounce-rate';
-import { OVERLAP_EVENTS, HOLD_LOOKBACK_MS, describeHolds, holdLine } from './status-hold';
+import {
+  OVERLAP_EVENTS,
+  HOLD_LOOKBACK_MS,
+  describeHolds,
+  failedReadNote,
+  holdLine,
+} from './status-hold';
+import { MAX_WAITING_TASKS } from './status-source';
 import { digestQuestion, questionLines } from './status-questions';
 import { bounces, ci } from './status-answer-metrics';
 import {
   CYCLE_LOG_UNAVAILABLE,
   DAY_MS,
-  FETCH_FAILED,
   awaitingCi,
   ciLine,
   ciQuery,
@@ -53,6 +59,9 @@ async function running(
     ]);
     const tasks = await source.getTasks(ids);
     const lines: string[] = [];
+    // NOTE: a failed read is noted per task (verify R3); without it a slot
+    // whose hold could not be read looked like a slot with no hold.
+    const notes: string[] = events === null ? [CYCLE_LOG_UNAVAILABLE] : [];
     for (const theme of themes) {
       const order = [
         ...(theme.currentTaskId ? [theme.currentTaskId] : []),
@@ -67,11 +76,12 @@ async function running(
           continue;
         }
         const holds = await describeHolds(source, t, events);
+        notes.push(...holds.failed.map((f) => failedReadNote(t.id, f)));
         const why = holds.reasons.map(holdLine).join(' / ');
         lines.push(`テーマ「${theme.themeName}」${slot}: ${taskLabel(t)}${why ? ` — ${why}` : ''}`);
       }
     }
-    return { lines, ...(events === null ? { notes: [CYCLE_LOG_UNAVAILABLE] } : {}) };
+    return { lines, ...(notes.length ? { notes } : {}) };
   });
   return [slots, await awaitingCi(source, themes)];
 }
@@ -95,7 +105,7 @@ async function oneTask(
       const report = await describeHolds(source, t, events);
       const notes = [
         ...(report.cycleLogUnavailable ? [CYCLE_LOG_UNAVAILABLE] : []),
-        ...report.failed.map((f) => `${f} の${FETCH_FAILED}`),
+        ...report.failed.map((f) => failedReadNote(t.id, f)),
       ];
       return {
         lines: report.reasons.length ? report.reasons.map(holdLine) : ['保留の記録はありません'],
@@ -141,8 +151,11 @@ async function oneTask(
 async function questions(source: StatusSource): Promise<StatusSection[]> {
   return [
     await section('questions', async () => {
-      const waiting = await source.listTasksByWorkflowStatus('awaiting_question');
-      if (waiting.length === 0) return { lines: ['回答待ちの質問はありません'] };
+      const found = await source.listTasksByWorkflowStatus('awaiting_question');
+      if (found.length === 0) return { lines: ['回答待ちの質問はありません'] };
+      // The source returns one more than is shown, so a cut list is said to be
+      // cut instead of passing for the whole queue (verify R4).
+      const waiting = found.slice(0, MAX_WAITING_TASKS);
       const lines: string[] = [];
       for (const t of waiting) {
         lines.push(`#${t.id} ${t.title}`);
@@ -152,7 +165,12 @@ async function questions(source: StatusSource): Promise<StatusSection[]> {
           ),
         );
       }
-      return { lines };
+      return found.length > MAX_WAITING_TASKS
+        ? {
+            lines,
+            notes: [`ほかにも回答待ちがあります（古い順に先頭${MAX_WAITING_TASKS}件を表示）`],
+          }
+        : { lines };
     }),
   ];
 }

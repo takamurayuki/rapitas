@@ -122,3 +122,34 @@ describe('computeBounceRate', () => {
     expect(r.topKinds[0].count).toBe(1);
   });
 });
+
+// Verify R7 (task 1604): the numerator is exactly the operator's answer 7 —
+// verify_repair, ci_repair (the adopted criterion) and the three it added —
+// so the weekly set's research_critic_* and plan_critic_exhausted are not
+// counted.
+describe('the numerator is the confirmed definition', () => {
+  test('is exactly the five confirmed causes', () => {
+    expect([...BOUNCE_NUMERATOR_CAUSES].sort()).toEqual(
+      [
+        'adversarial_review_failed',
+        'ci_repair',
+        'plan_critic_failed',
+        'requirement_evidence_replan',
+        'verify_repair',
+      ].sort(),
+    );
+  });
+
+  test('weekly-only causes are left out of the count and named in the definition', () => {
+    const rows = [
+      ...many(5, 'phase_completed:implementer', inToday),
+      row('research_critic_failed', inToday),
+      row('research_critic_exhausted', inToday),
+      row('plan_critic_exhausted', inToday),
+    ];
+    const r = computeBounceRate(rows, NOW);
+    expect(r.today.bounces).toBe(0);
+    expect(r.definition).toContain('research_critic_failed');
+    expect(r.definition).toContain('数えない');
+  });
+});

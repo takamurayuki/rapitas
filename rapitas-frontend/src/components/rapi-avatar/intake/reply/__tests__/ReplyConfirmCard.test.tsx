@@ -6,7 +6,14 @@
  * through the human route with the human header and `selections` as an array.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, configure } from '@testing-library/react';
+
+// NOTE: under the self-verification load a single test here took 1.5-3.4 s
+// (run 0a5eb001), past testing-library's 1 s default wait, and the file
+// failed with no assertion wrong (task 1604, verify R8). The waits only wait
+// longer; what they wait for is unchanged.
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 20000 });
 
 vi.mock('next-intl', () => ({
   useTranslations: (ns: string) => (key: string, vals?: Record<string, unknown>) =>

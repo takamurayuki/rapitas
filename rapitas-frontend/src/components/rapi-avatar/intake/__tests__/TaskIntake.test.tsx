@@ -249,3 +249,18 @@ describe('a supervisor-grade draft', () => {
     expect(writes()).toEqual([]);
   });
 });
+
+// Verify R5 (task 1604): a double click on the file button files one task.
+describe('a double click on file', () => {
+  it('creates one task', async () => {
+    render(<TaskIntake handedOver="rapitas のアバターを直す" />);
+    await waitFor(() => expect(screen.getByText('rapiAvatar.intake.file')).toBeTruthy());
+    const button = screen
+      .getByText('rapiAvatar.intake.file')
+      .closest('button') as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByText('rapiAvatar.intake.filed')).toBeTruthy());
+    expect(writes()).toHaveLength(1);
+  });
+});

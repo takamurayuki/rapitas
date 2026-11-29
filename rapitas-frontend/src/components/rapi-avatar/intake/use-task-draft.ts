@@ -12,7 +12,7 @@
  *
  * Not responsible for drawing any of it.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
 import {
@@ -95,6 +95,9 @@ export function useTaskDraft(): UseTaskDraft {
   const [error, setError] = useState(false);
   const [filedTaskId, setFiledTaskId] = useState<number | null>(null);
   const [dependencyError, setDependencyError] = useState<string | null>(null);
+  // A ref, not `filing`: two presses in one frame both still see filing=false,
+  // and the second would file the same draft again (task 1604, verify R5).
+  const filingNow = useRef(false);
 
   const reset = useCallback(() => {
     setDraft(null);
@@ -142,7 +145,8 @@ export function useTaskDraft(): UseTaskDraft {
   const file = useCallback(async () => {
     // Guarded here as well as in the UI: a draft missing its theme must not
     // become a task with a guessed one, whatever path reaches this.
-    if (!edited || !isFileable(edited)) return;
+    if (!edited || !isFileable(edited) || filingNow.current) return;
+    filingNow.current = true;
     setFiling(true);
     setError(false);
     try {
@@ -178,6 +182,7 @@ export function useTaskDraft(): UseTaskDraft {
       logger.warn({ err }, 'filing the draft failed');
       setError(true);
     } finally {
+      filingNow.current = false;
       setFiling(false);
     }
   }, [draft, edited]);

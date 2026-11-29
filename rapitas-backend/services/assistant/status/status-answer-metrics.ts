@@ -17,6 +17,7 @@ import {
   awaitingCi,
   ciLine,
   ciQuery,
+  incompleteNotes,
   reasonOf,
   section,
   type StatusSection,
@@ -43,7 +44,7 @@ export async function bounces(source: StatusSource): Promise<StatusSection[]> {
           ? [`多い理由: ${r.topKinds.map((k) => `${k.kind} ${k.count}件`).join('、')}`]
           : []),
       ],
-      notes: [r.definition],
+      notes: [r.definition, ...incompleteNotes(rows)],
     };
   });
   const recent = await section('bounces', async () => {
@@ -57,6 +58,7 @@ export async function bounces(source: StatusSource): Promise<StatusSection[]> {
             .slice(-5)
             .map((r) => `#${r.taskId} ${r.cause}: ${reasonOf(r.metadata) || '理由の記録なし'}`)
         : ['直近24時間の差し戻しはありません'],
+      ...(incompleteNotes(rows).length ? { notes: incompleteNotes(rows) } : {}),
     };
   });
   return [rate, recent];
@@ -70,6 +72,7 @@ export async function ci(source: StatusSource): Promise<StatusSection[]> {
       const rows = await source.listTransitions(ciQuery(new Date(now.getTime() - DAY_MS)));
       return {
         lines: rows.length ? rows.slice(-10).map(ciLine) : ['直近24時間の CI の記録はありません'],
+        ...(incompleteNotes(rows).length ? { notes: incompleteNotes(rows) } : {}),
       };
     }),
   ];

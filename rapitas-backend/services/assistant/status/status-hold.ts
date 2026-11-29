@@ -22,7 +22,11 @@ export const OVERLAP_EVENTS = [
   'task.deferred',
 ] as const;
 
-/** How far back a hold is looked for. */
+/**
+ * How far back the cycle log is read for an open-PR hold. A live hold
+ * re-logs itself every few minutes (`task.implement_overlap_holding`), so a
+ * day covers it; the pre-implement hold is read from the whole history.
+ */
 export const HOLD_LOOKBACK_MS = 24 * 3_600_000;
 
 /** One reason a task is not moving. */
@@ -129,10 +133,11 @@ export async function describeHolds(
 ): Promise<HoldReport> {
   const reasons: HoldReason[] = [];
   const failed: string[] = [];
-  const since = new Date(source.now().getTime() - HOLD_LOOKBACK_MS);
-
   try {
-    const rows = await source.listTransitions({ since, taskId: task.id });
+    // NOTE: the task's whole history, not the last 24 hours: the hold is
+    // written once per signature (recheck-hold.ts) and stays live for as long
+    // as nothing moves the task, so a lookback hid long holds (verify R2).
+    const rows = await source.listTransitions({ since: new Date(0), taskId: task.id });
     const recheck = liveRecheckHold(rows);
     if (recheck) reasons.push(recheck);
   } catch {
@@ -155,6 +160,20 @@ export async function describeHolds(
   if (task.autoRunExcluded) reasons.push({ kind: 'excluded' });
   if (task.status === 'blocked') reasons.push({ kind: 'blocked' });
   return { reasons, cycleLogUnavailable: events === null, failed };
+}
+
+/** Read names as the answer shows them. */
+const FAILED_READ: Record<string, string> = { transitions: '遷移', prerequisites: '依存' };
+
+/**
+ * A failed read of one task's holds, as a note.
+ *
+ * @param taskId - The task / タスクID
+ * @param read - Which read failed / 失敗した読み取り
+ * @returns The note / 注記
+ */
+export function failedReadNote(taskId: number, read: string): string {
+  return `#${taskId}: ${FAILED_READ[read] ?? read}の取得に失敗しました（保留の理由は未確認）`;
 }
 
 const list = (files: string[]) =>
