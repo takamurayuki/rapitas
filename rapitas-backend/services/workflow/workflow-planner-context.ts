@@ -26,6 +26,10 @@ import { buildRequirementReplanContext } from './requirement-replan-context';
 import { buildReviewReplanContext } from './workflow-review-replan-context';
 import { buildGatePrecisionContext } from './workflow-gate-precision-context';
 import { buildTaskFitAnswerContext, type TaskFitQuestionDb } from './task-fit/task-fit-apply';
+import {
+  buildTaskFitSplitContext,
+  type TaskFitSplitContextDb,
+} from './task-fit/auto-split/task-fit-split-context';
 
 /**
  * Build the planner role's prompt context.
@@ -67,6 +71,14 @@ export async function buildPlannerContext(
     () => readWorkflowFile(taskId, 'question'),
   );
   if (taskFitAnswer) ctx += `\n\n${taskFitAnswer}`;
+  // What an automatic split by purpose kept here and moved out (#1614):
+  // research.md still lists every purpose's files.
+  const taskFitSplit = await buildTaskFitSplitContext(
+    prisma as unknown as TaskFitSplitContextDb,
+    taskId,
+    language,
+  );
+  if (taskFitSplit) ctx += `\n\n${taskFitSplit}`;
 
   // A human asked for a targeted change to THIS plan. Leads the context: it is
   // a direct instruction about the document being written, so it outranks the
