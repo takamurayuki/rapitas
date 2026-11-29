@@ -85,6 +85,7 @@ export {
   routeIntent,
   ROUTABLE_INTENTS,
   RULE_INTENTS,
+  type ModelIntent,
   type RoutableIntent,
   type RuleIntent,
   type RoutedIntent,

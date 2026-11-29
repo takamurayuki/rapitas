@@ -56,7 +56,10 @@ export const RULE_INTENTS = ['status', 'reply', 'operate'] as const;
 
 export type RuleIntent = (typeof RULE_INTENTS)[number];
 
-export type RoutableIntent = (typeof ROUTABLE_INTENTS)[number] | RuleIntent;
+/** A destination the model may choose. */
+export type ModelIntent = (typeof ROUTABLE_INTENTS)[number];
+
+export type RoutableIntent = ModelIntent | RuleIntent;
 
 export interface RoutedIntent {
   intent: RoutableIntent;

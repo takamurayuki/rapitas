@@ -12,7 +12,7 @@ import { BOUNCE_CAUSES } from '../../self-improvement/loop-metrics';
 import { summarizeBounces, toBounceItem } from '../../self-improvement/bounce-breakdown';
 import type { StatusTransition } from './status-source';
 
-// FIXME: No daily "bounces per phase" definition exists in the repository to
+// NOTE: No daily "bounces per phase" definition exists in the repository to
 // check against. This one is the operator's (task 1604 question answer, 7):
 // phase_completed:* over the bounce causes, today in JST. Change both the
 // constant and DEFINITION together if a canonical one appears.
