@@ -158,3 +158,26 @@ describe('when the model is unavailable', () => {
     expect(await readTaskIntent('なにか', THEMES)).toBeNull();
   });
 });
+
+describe('the steps and the out-of-scope list (task 1604)', () => {
+  test('are read, capped and cleaned; absent means empty', async () => {
+    reply = JSON.stringify({
+      ...JSON.parse(GOOD),
+      doItems: ['一', ' ', '二', '三', '四', '五', '六', '七', '八'],
+      outOfScope: ['新しい画面', 42],
+    });
+    const draft = await readTaskIntent('なにか', THEMES);
+    expect(draft?.doItems).toEqual(['一', '二', '三', '四', '五', '六', '七']);
+    expect(draft?.outOfScope).toEqual(['新しい画面']);
+    reply = GOOD;
+    const plain = await readTaskIntent('なにか', THEMES);
+    expect(plain?.doItems).toEqual([]);
+    expect(plain?.outOfScope).toEqual([]);
+  });
+
+  test('are asked for in the prompt', async () => {
+    await readTaskIntent('なにか', THEMES);
+    expect(sent[0].systemPrompt).toContain('doItems');
+    expect(sent[0].systemPrompt).toContain('outOfScope');
+  });
+});
