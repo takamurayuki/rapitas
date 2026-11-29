@@ -20,6 +20,10 @@ import { appendSelfVerifyMissSection, loadSelfVerifyMissSummary } from './self-v
 import { appendTaskSplitSection, loadTaskSplitSummary } from './task-split-section';
 import { loadViewpointReportSection } from '../self-improvement/review-viewpoints';
 import {
+  appendSelfReviewPanelSection,
+  loadSelfReviewPanelSummary,
+} from './self-review-panel-section';
+import {
   aiFormatDailyReport,
   formatDailyReport,
   formatDailyReportSummary,
@@ -75,6 +79,7 @@ export async function runDailyReport(): Promise<number> {
   raw.selfVerifyMissCount = missSummary?.misses ?? 0;
   // After collect, so the plan-critic lookup stays the first transition query.
   const splitSummary = await loadTaskSplitSummary(windowStart, now);
+  const panelSummary = await loadSelfReviewPanelSummary(windowStart, now);
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -97,6 +102,7 @@ export async function runDailyReport(): Promise<number> {
   // Task 1586: viewpoint counts and recurrences; never throws.
   reportMarkdown = `${reportMarkdown}\n\n${await loadViewpointReportSection(now)}`;
   reportMarkdown = appendTaskSplitSection(reportMarkdown, splitSummary);
+  reportMarkdown = appendSelfReviewPanelSection(reportMarkdown, panelSummary);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -131,6 +137,7 @@ export async function runDailyReport(): Promise<number> {
         planCritic: data.planCritic,
         selfVerifyMisses: missSummary,
         taskSplit: splitSummary,
+        selfReviewPanel: panelSummary,
       },
       reportMarkdown,
     },
