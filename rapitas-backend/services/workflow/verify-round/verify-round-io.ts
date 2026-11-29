@@ -74,30 +74,12 @@ export function defaultVerifyRoundDeps(): VerifyRoundDeps {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { worktreePath: true },
       });
+      // NOTE: Task 1583 F4 — no worktree means nothing was read: unknown, not "no changes".
       const wt = session?.worktreePath;
-      if (!wt) return {};
+      if (!wt) throw new Error(`verify-round: no worktree session for task ${taskId}`);
       const { resolvePreferredBaseBranch } = await import('../../task/task-resolver');
-      const { getDiff } =
-        await import('../../agents/orchestrator/git-operations/core/diff-structured');
-      const { runGitCommand } = await import('../../github/git-exec');
-      const records = await getDiff(
-        wt,
-        undefined,
-        (await resolvePreferredBaseBranch(taskId)) ?? undefined,
-      );
-      const out: Record<string, string> = {};
-      for (const r of records.slice(0, 300)) {
-        out[r.filename] =
-          r.status === 'removed' || r.status === 'deleted'
-            ? 'deleted'
-            : (await runGitCommand(['hash-object', '--', r.filename], wt, {
-                timeoutMs: 5_000,
-                skipLog: true,
-              })
-                .then((s) => s.trim())
-                .catch(() => 'unreadable')) || 'unreadable';
-      }
-      return out;
+      const { computeChangedFileHashes } = await import('./changed-file-hashes');
+      return computeChangedFileHashes(wt, (await resolvePreferredBaseBranch(taskId)) ?? null);
     },
     loadRounds: async (taskId) =>
       (

@@ -62,6 +62,10 @@ function toResponse(record: VerificationJobRecord) {
         // Task 1583: advisory findings and the scenario rows the implementer
         // answers via POST /self-check; never part of `ok`.
         selfReview: record.selfReview,
+        // Task 1583 F6: why the run is unconfirmed and the gate's own verdict.
+        unverifiableReason: record.unverifiableReason,
+        machineChecksOk: record.machineChecksOk,
+        failedCheckNames: record.failedCheckNames,
       };
     case 'failed':
       return {
