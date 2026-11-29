@@ -91,6 +91,13 @@ describe('guardImplementOverlap', () => {
     expect(r.result.status).toBe('research_done');
     expect(r.result.held).toContain('#533');
     expect(r.result.held).toContain('log-health-suppressions.ts');
+    // Task 1600: kind, PR numbers, files and the ceiling are returned for the runner's park.
+    expect(r.result).toMatchObject({
+      holdKind: 'overlap',
+      holdPeerPrNumbers: [533],
+      holdFiles: [SUPPRESSIONS],
+    });
+    expect(r.result.holdUntil).toBe(new Date(nowMs + MAX_HOLD_MS).toISOString());
     expect(events.map((e) => e.evt)).toEqual(['task.implement_overlap_hold']);
     expect(events[0]?.fields.prs).toEqual([533]);
   });
