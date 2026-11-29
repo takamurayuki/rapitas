@@ -10,7 +10,6 @@ import { createLogger } from '../../config/logger';
 import { isTaskExecutionLocked } from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { shouldAutoApprovePlan } from './workflow-runner-item-helpers';
-import type { WorkflowQueueService } from './workflow-queue';
 
 const log = createLogger('workflow-runner');
 
@@ -23,7 +22,9 @@ const log = createLogger('workflow-runner');
  * @returns 'continue' to re-read the status, 'break' to leave the loop. / ループの次の動き
  */
 export async function settlePlanCreated(
-  queue: Pick<WorkflowQueueService, 'updateStatus'>,
+  queue: {
+    updateStatus(id: number, status: string, extra?: { currentPhase?: string }): Promise<unknown>;
+  },
   item: { id: number; taskId: number },
   broadcast: (itemId: number, taskId: number, event: string, phase: string) => void,
 ): Promise<'continue' | 'break'> {

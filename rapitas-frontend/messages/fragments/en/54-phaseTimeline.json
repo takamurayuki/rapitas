@@ -52,6 +52,7 @@
     "runDivider": "─────── run {n}/{total} ───────",
     "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
     "reviewRunResult": "verdict: {verdict}, {findings} findings",
-    "reviewRunUnknown": "unknown"
+    "reviewRunUnknown": "unknown",
+    "scrollToTop": "Jump to start"
   }
 }

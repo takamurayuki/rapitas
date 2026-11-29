@@ -5270,7 +5270,9 @@
       "branchNameHint": "（空欄で自動生成）",
       "branchNamePlaceholder": "自動生成されます",
       "baseBranchLabel": "ベースブランチ",
-      "baseBranchHint": "（PR作成先 / 分岐元）"
+      "baseBranchHint": "（PR作成先 / 分岐元）",
+      "settingsTitle": "実行の設定",
+      "instructionsInTask": "エージェントへの指示は、タスクの説明に書いてください。"
     },
     "executionRunningPanel": {
       "questionTitle": "Claude Codeからの質問",
@@ -6414,7 +6416,8 @@
     "runDivider": "─────── 実行 {n}/{total} ───────",
     "reviewRunDivider": "─────── 差分レビュー {seat}（{model}） {n}/{total} ───────",
     "reviewRunResult": "判定: {verdict}・指摘 {findings} 件",
-    "reviewRunUnknown": "不明"
+    "reviewRunUnknown": "不明",
+    "scrollToTop": "先頭へ"
   },
   "testCorrelation": {
     "pageTitle": "テスト失敗相関ヒートマップ",

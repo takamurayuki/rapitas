@@ -160,17 +160,20 @@ describe('the claim is fail-closed', () => {
   }, 15000);
 });
 
+/** The claim the item row was seeded with. */
+const claimNow = async () => ({ itemId, claimedAt: (await itemRow()).startedAt });
+
 describe('short writes live inside the claim transaction', () => {
   test('a progress write after a re-hold keeps the CI-wait phase', async () => {
-    const { guardQueueWrites } = await import('./workflow-runner-item-claim');
-    const queue = guardQueueWrites({} as never, itemId, taskId, () => 'verify_done');
+    const { guardQueueWrites } = await import('./workflow-runner-queue-guard');
+    const queue = guardQueueWrites({} as never, await claimNow(), taskId, () => 'verify_done');
     await queue.updateStatus(itemId, 'running', { currentPhase: 'verify_done' });
     expect(await itemRow()).toMatchObject({ status: 'running', currentPhase: 'ci_wait' });
   });
 
   test('a claimed write lands in the same transaction: phase and status move together', async () => {
-    const { guardQueueWrites } = await import('./workflow-runner-item-claim');
-    const queue = guardQueueWrites({} as never, itemId, taskId, () => 'implement');
+    const { guardQueueWrites } = await import('./workflow-runner-queue-guard');
+    const queue = guardQueueWrites({} as never, await claimNow(), taskId, () => 'implement');
     await queue.updateStatus(itemId, 'completed', { currentPhase: 'completed' });
     expect(await itemRow()).toMatchObject({ status: 'completed', currentPhase: 'completed' });
   });
@@ -178,7 +181,7 @@ describe('short writes live inside the claim transaction', () => {
   test('a write that fails rolls the claim back with it', async () => {
     const { claimQueueItem } = await import('./workflow-runner-item-claim');
     await expect(
-      claimQueueItem(itemId, taskId, 'implement', false, async () => {
+      claimQueueItem(await claimNow(), taskId, 'implement', false, async () => {
         throw new Error('write rejected');
       }),
     ).rejects.toThrow('write rejected');
@@ -190,12 +193,14 @@ describe('shutdown', () => {
   const stopWith = async (): Promise<void> => {
     const runner = WorkflowRunner.getInstance() as unknown as {
       running: boolean;
-      activeExecutions: Map<number, unknown>;
+      activeExecutions: Map<string, unknown>;
       stopProcessing(): Promise<void>;
     };
     runner.running = true;
-    runner.activeExecutions.set(itemId, {
+    const { claimedAt } = await claimNow();
+    runner.activeExecutions.set(`${itemId}:${claimedAt!.getTime()}`, {
       queueItemId: itemId,
+      claimedAt,
       taskId,
       startedAt: new Date(),
       currentPhase: 'verify_done',

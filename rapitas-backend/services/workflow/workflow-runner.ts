@@ -17,7 +17,8 @@ import { markEventLoopSection } from '../system/event-loop-lag-watchdog';
 import * as staleActive from './workflow-runner-stale-active';
 import { dequeueAndStart } from './workflow-runner-dequeue-gate';
 import { runItemPhaseLoop, type ItemLoopDeps } from './workflow-runner-item-loop';
-import { guardQueueWrites } from './workflow-runner-item-claim';
+import { claimOf } from './workflow-runner-item-claim';
+import { guardQueueWrites } from './workflow-runner-queue-guard';
 import { settleItemError } from './workflow-runner-item-errors';
 import type { RunnerStatus, ActiveExecution } from './workflow-runner.types';
 
@@ -33,7 +34,9 @@ export class WorkflowRunner {
   // of inter-phase latency which is imperceptible but halves idle DB query rate.
   private pollIntervalMs = 10_000;
   private processedTotal = 0;
-  private activeExecutions = new Map<number, ActiveExecution>();
+  // NOTE: Keyed by claim (staleActive.executionKey) so an old run of a re-claimed item cannot
+  // remove or hide the newer registration (task 1618).
+  private activeExecutions = new Map<string, ActiveExecution>();
   private queue: WorkflowQueueService;
   private orchestrator: WorkflowOrchestrator;
 
@@ -102,7 +105,8 @@ export class WorkflowRunner {
     // phase keeps running until killed. stopTaskAgents kills every in-flight
     // agent for the task so shutdown actually halts work in progress.
     const { stopTaskAgents } = await import('../agents/stop-task-agents');
-    for (const [itemId, exec] of this.activeExecutions) {
+    for (const exec of this.activeExecutions.values()) {
+      const itemId = exec.queueItemId;
       exec.abortController.abort();
       await stopTaskAgents(exec.taskId, { errorMessage: 'Runner shutdown' }).catch((e) => {
         log.warn({ err: e, taskId: exec.taskId }, '[WorkflowRunner] Failed to stop agents');
@@ -112,7 +116,7 @@ export class WorkflowRunner {
         // scheduler handed the item back must not turn a `completed` item into `queued` again.
         await guardQueueWrites(
           this.queue,
-          itemId,
+          { itemId, claimedAt: exec.claimedAt },
           exec.taskId,
           () => exec.currentPhase,
         ).updateStatus(itemId, 'queued', {
@@ -194,15 +198,17 @@ export class WorkflowRunner {
   /** dequeue区間内で同期登録し、再起動判定から直ちに観測できるようにする。 */
   private registerExecution(item: QueueItem): ActiveExecution {
     const abortController = new AbortController();
+    const { claimedAt } = claimOf(item);
     const execution: ActiveExecution = {
       queueItemId: item.id,
+      claimedAt,
       taskId: item.taskId,
       startedAt: new Date(),
       currentPhase: item.currentPhase,
       abortController,
     };
 
-    this.activeExecutions.set(item.id, execution);
+    this.activeExecutions.set(staleActive.executionKey(item.id, claimedAt), execution);
     this.broadcastItemUpdate(item.id, item.taskId, 'execution_started', item.currentPhase);
     return execution;
   }
@@ -219,7 +225,8 @@ export class WorkflowRunner {
     } catch (error) {
       await settleItemError(this.loopDeps(), item, execution, error);
     } finally {
-      this.activeExecutions.delete(item.id);
+      const key = staleActive.executionKey(execution.queueItemId, execution.claimedAt);
+      if (this.activeExecutions.get(key) === execution) this.activeExecutions.delete(key);
       this.processedTotal++;
     }
   }
