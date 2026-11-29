@@ -70,10 +70,16 @@ export function collectPlanFiles(plan: string | null | undefined): PlanFileSet {
       if (fromDeclaration) patterns.add(`${p}**`);
     } else if (fromDeclaration || isLikelyFile(p)) files.add(p);
   };
-  for (const f of parsePlanFiles(plan)) add(f, false);
-  // A fallback declaration is scraped from prose, so it gets the prose filter.
   const { declaration, source } = parsePlanDeclaration(plan);
-  for (const f of declaration.files) add(f, source !== 'fallback');
+  // NOTE: A plan with a declaration fence is judged by it alone — its prose also names files it
+  // promises NOT to touch, which made one plan collide with every candidate (2026-11-29).
+  if (source === 'fence' && declaration.files.length > 0) {
+    for (const f of declaration.files) add(f, true);
+  } else {
+    for (const f of parsePlanFiles(plan)) add(f, false);
+    // A fallback declaration is scraped from prose, so it gets the prose filter.
+    for (const f of declaration.files) add(f, source !== 'fallback');
+  }
   for (const p of patterns) {
     const segments = literalPrefix(p).replace(PACKAGE_DIR_RE, 'pkg/').split('/').filter(Boolean);
     // A filename glob (`dir/name*.ts`) keeps its directory depth; a pure

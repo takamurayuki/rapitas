@@ -28,13 +28,15 @@ describe('a criterion checked by a test is kept, even when it mentions CI or mer
   ])('%s', (criterion) => {
     const out = autoFixCriteria(spec([criterion]));
     expect(out.acceptanceCriteria).toContain(criterion);
-    expect(out.handoffs).toEqual([]);
     expect(out.changes.filter((c) => c.rule === 'unreachable')).toEqual([]);
   });
 
-  it('a criterion that needs a real CI run, with no test named, is still moved', () => {
+  it('a criterion that needs a real CI run, with no test named, is kept and told how', () => {
     const out = autoFixCriteria(spec(['CI がすべて緑になる']));
-    expect(out.handoffs).toEqual(['CI がすべて緑になる']);
+    expect(out.acceptanceCriteria).toHaveLength(1);
+    expect(out.acceptanceCriteria[0]).toStartWith('CI がすべて緑になる（確かめ方:');
+    expect(out.acceptanceCriteria[0]).toContain('lint と型検査');
+    expect(out.acceptanceCriteria[0]).toContain('コマンドと結果を verify.md に書く');
   });
 });
 

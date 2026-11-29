@@ -13,9 +13,7 @@
  * performAutoCommitAndPR on that path.
  */
 import { prisma } from '../../config';
-import { createLogger } from '../../config/logger';
-import { recordTransition, type TransitionActor } from './transition-recorder';
-import { writeBlockedTask } from './blocked-task-write';
+import type { TransitionActor } from './transition-recorder';
 import type { WorkflowAdvanceResult } from './workflow-types';
 import {
   withTaskJuryGate,
@@ -32,9 +30,8 @@ import {
   type JuryRunHandle,
   type JuryRunSeen,
 } from './jury-review-run';
-import { capFindingsForStorage } from '../agents/verification/review-findings';
-
-const log = createLogger('workflow-cli-executor');
+import { completionSeats } from './jury-completion-seats';
+import { applyFallbackFail } from './verify-fallback-jury-fail';
 
 /** Same title shape verify-completion-gate.ts uses to skip the jury for conflict fixes. */
 const CONFLICT_RESOLUTION_TITLE_RE = /^PR #\d+ の競合を解消/;
@@ -217,6 +214,8 @@ async function reviewAndApplyLocked(
       verdict: review.verdict,
       outcome,
       source: 'cli_epilogue',
+      // The seats of this exact review, read by the below-tier relief (task 1589).
+      seats: completionSeats(review.seats),
     });
   };
   if (review?.verdict === 'hold') {
@@ -245,64 +244,15 @@ async function reviewAndApplyLocked(
     return { result: { stop: false }, seen: seen('passed') };
   }
 
-  // Same reason builder as the HTTP path (verify-adversarial-review.ts, task 1547).
-  const { buildJuryRepairReasonForTask } = await import('./jury-repair-history');
-  const reason = await buildJuryRepairReasonForTask(taskId, review);
-  const { attemptVerifyRepair } = await import('./verify-self-repair');
-  const { juryBounceGrounds } = await import('./repair-cause');
-  // Grounds ride on the bounce row (see verify-adversarial-review.ts).
-  const repair = await attemptVerifyRepair(
+  // Extracted to verify-fallback-jury-fail.ts (file-size split); unchanged.
+  return applyFallbackFail({
     taskId,
     currentWfStatus,
-    reason,
     verifyContent,
-    juryBounceGrounds(reason, capFindingsForStorage(review.findings)),
-  );
-  if (repair.stale) {
-    // The workflow moved past the evaluated status meanwhile — neither
-    // bounce nor block (same CAS rule as the hard-fail branch), and no
-    // completion record: this verdict was not acted on.
-    return {
-      result: { stop: true, phaseStatus: currentWfStatus as WorkflowAdvanceResult['status'] },
-      seen: seen(null),
-    };
-  }
-
-  const { markLatestExecutionFailed } = await import('./publish/mark-latest-execution-failed');
-  await markLatestExecutionFailed(taskId, reason);
-  let phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-  if (repair.bounced && repair.newStatus) {
-    phaseStatus = repair.newStatus as WorkflowAdvanceResult['status'];
-    log.warn(
-      { taskId, attempt: repair.attempt, severity: review.severity },
-      '[WorkflowCLIExecutor] Adversarial review FAILED on the epilogue path — bounced to implementer',
-    );
-  } else {
-    await writeBlockedTask(prisma, taskId).catch(() => {});
-    log.warn(
-      { taskId, severity: review.severity },
-      '[WorkflowCLIExecutor] Adversarial review FAILED on the epilogue path and repairs exhausted — blocked',
-    );
-  }
-  if (!repair.cutoffRecorded) {
-    await recordTransition({
-      taskId,
-      fromStatus: currentWfStatus,
-      toStatus: phaseStatus,
-      actor,
-      cause: 'adversarial_review_failed',
-      phase: 'verify',
-      sessionId,
-      metadata: {
-        severity: review.severity,
-        reasons: review.reasons.slice(0, 5),
-        findings: capFindingsForStorage(review.findings),
-        source: 'cli_epilogue',
-      },
-      invariantViolation: true,
-      invariantMessage: reason,
-    }).catch(() => {});
-  }
-  await complete('stopped', phaseStatus);
-  return { result: { stop: true, phaseStatus }, seen: seen('stopped') };
+    actor,
+    sessionId,
+    review,
+    complete,
+    seen,
+  });
 }

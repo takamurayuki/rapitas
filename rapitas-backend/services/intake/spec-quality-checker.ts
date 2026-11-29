@@ -87,25 +87,44 @@ export function parseSpecArray(value: unknown): string[] {
 }
 
 /**
- * Merge an existing spec value with newly-derived items (union, de-duplicated,
- * order-preserving, capped). Used to enrich a thin spec without losing what the
- * user already wrote.
+ * Merge like {@link mergeSpecField}, also returning the derived items that did
+ * not fit. Every existing item is kept, however many there are: the cap only
+ * limits what is added (task 1602 was cut from nine criteria to six).
  *
  * @param existing - Current stored value (JSON string / array / null). / 既存値
  * @param derived - Newly derived items. / 新規導出値
- * @param cap - Maximum number of items to keep. / 上限件数
+ * @param cap - Size up to which derived items are added. / 追加を認める上限件数
+ * @returns Merged list and the derived items left out. / マージ結果と採らなかった項目
+ */
+export function mergeSpecFieldWithDropped(
+  existing: unknown,
+  derived: string[],
+  cap = 6,
+): { merged: string[]; dropped: string[] } {
+  const seen = new Set<string>();
+  const unseen = (item: string) => {
+    if (!item || seen.has(item)) return false;
+    seen.add(item);
+    return true;
+  };
+  const kept = parseSpecArray(existing).filter(unseen);
+  const additions = derived.map((s) => s.trim()).filter(unseen);
+  const room = Math.max(0, cap - kept.length);
+  return { merged: [...kept, ...additions.slice(0, room)], dropped: additions.slice(room) };
+}
+
+/**
+ * Merge an existing spec value with newly-derived items (union, de-duplicated,
+ * order-preserving). Used to enrich a thin spec without losing what the user
+ * already wrote.
+ *
+ * @param existing - Current stored value (JSON string / array / null). / 既存値
+ * @param derived - Newly derived items. / 新規導出値
+ * @param cap - Size up to which derived items are added. / 追加を認める上限件数
  * @returns Merged unique item list. / マージ済みの一意な配列
  */
 export function mergeSpecField(existing: unknown, derived: string[], cap = 6): string[] {
-  const merged: string[] = [];
-  const seen = new Set<string>();
-  for (const item of [...parseSpecArray(existing), ...derived.map((s) => s.trim())]) {
-    if (!item || seen.has(item)) continue;
-    seen.add(item);
-    merged.push(item);
-    if (merged.length >= cap) break;
-  }
-  return merged;
+  return mergeSpecFieldWithDropped(existing, derived, cap).merged;
 }
 
 /**

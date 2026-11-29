@@ -50,10 +50,10 @@ export async function buildScopeOverlapContext(
       // Lazy import keeps the workflow-file module graph out of this
       // scheduler's static test surface.
       const { readWorkflowFile } = await import('../workflow-file-utils');
-      const { parsePlanFiles } = await import('../../agents/verification/scope-check');
+      const { overlapPlanFiles } = await import('../overlap-plan-files');
       const plan = await readWorkflowFile(taskId, 'plan').catch(() => null);
       if (!plan) return []; // no plan (lightweight) → never deferred
-      return parsePlanFiles(plan);
+      return overlapPlanFiles(plan);
     },
   };
 }

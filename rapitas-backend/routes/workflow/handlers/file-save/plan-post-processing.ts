@@ -15,8 +15,15 @@ import { maybeAutoApprovePlan } from '../../../../services/workflow/plan-auto-ap
 // and this auto-split trigger read the SAME flag logic (task 545).
 import { isSubtaskSplitEnabled } from '../../../../services/workflow/subtask-split-policy';
 import { parsePlanFiles } from '../../../../services/agents/verification/scope-check';
-import { isSchemaFilePath } from '../../../../services/agents/verification/schema-change-gate';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
+import {
+  findProtectedPlanPaths,
+  selectDeclaredSchemaPaths,
+} from '../../../../services/workflow/protected-plan-paths';
+import {
+  resolvePlanHumanHold,
+  recordPlanHumanHold,
+} from '../../../../services/workflow/plan-human-hold';
 import {
   PLAN_MAX_CHANGED_FILES,
   PLAN_MAX_CHECKLIST_ITEMS,
@@ -126,7 +133,7 @@ export async function runPlanPostProcessing(params: {
     } catch (warnErr) {
       log.warn({ err: warnErr }, `[Workflow] Plan size warning failed for task ${taskId}`);
     }
-    const declaredSchemaFiles = parsePlanFiles(content).filter(isSchemaFilePath);
+    const declaredSchemaFiles = selectDeclaredSchemaPaths(content, parsePlanFiles);
     if (declaredSchemaFiles.length > 0) {
       await prisma.task.update({
         where: { id: taskId },
@@ -141,6 +148,12 @@ export async function runPlanPostProcessing(params: {
         phase: 'plan',
         metadata: { declaredSchemaFiles },
       });
+      // A protected path beside the schema change must also be on record, and
+      // the hold must be the newest cause (notification and stagnation exclusion).
+      if (findProtectedPlanPaths(content).some((p) => !p.includes('prisma/schema'))) {
+        const hold = await resolvePlanHumanHold(taskId);
+        if (hold) await recordPlanHumanHold(taskId, hold);
+      }
     } else {
       const task = await prisma.task.findUnique({
         where: { id: taskId },

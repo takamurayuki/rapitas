@@ -209,8 +209,15 @@ describe('パターン2 Codex だけ', () => {
     state.calls.length = 0;
     const held = await seed('gpt-6-astra', 'gpt-6.1-sol');
     await runPostSave(runVerifyPostSaveAutomation, db, held);
-    expect((await readOutcome(db, held)).workflowStatus).not.toBe('completed');
-    expect(juryCalls(state)).toEqual([]);
+    const out = await readOutcome(db, held);
+    expect(out.workflowStatus).not.toBe('completed');
+    // NOTE: Task 1589 — the below-tier verdict is judged after the jury; with no
+    // measured checks on record it is still held for a human.
+    expect(juryCalls(state).map((c) => c[1])).toEqual(['gpt-6-astra', 'gpt-6-astra']);
+    const hold = out.transitions.find((t) => t.metadata?.holdReason === 'ineligible_verifier');
+    // The seeded worktree path does not exist on disk, so it reads as gone and
+    // no relief was recorded for this verify.md: still held (relief-key.ts).
+    expect(hold?.metadata?.reliefMissing).toEqual(['worktree_gone']);
     expect(state.commits).toEqual([ok]);
   });
 });
