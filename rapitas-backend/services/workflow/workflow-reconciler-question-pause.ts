@@ -10,6 +10,7 @@ import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
 import type { WorkflowStatus } from './workflow-types';
 import { readQuestionMetadata } from './question-kind-resolver';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('workflow-reconciler');
 
@@ -81,7 +82,7 @@ export async function healOrphanedQuestionPause(nowMs: number): Promise<number> 
 
     const latest = await prisma.workflowTransition
       .findFirst({
-        where: { taskId },
+        where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
         orderBy: { createdAt: 'desc' },
         select: { toStatus: true, metadata: true },
       })

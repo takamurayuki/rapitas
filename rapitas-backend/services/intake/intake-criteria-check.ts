@@ -15,7 +15,7 @@ import { createLogger } from '../../config/logger';
 import { recordTransition } from '../workflow/transition-recorder';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
 import { parseSpecArray } from './spec-quality-checker';
-import { autoFixCriteria, withHandoff } from './criteria-autofix';
+import { autoFixCriteria } from './criteria-autofix';
 
 const log = createLogger('intake-criteria-check');
 
@@ -68,12 +68,8 @@ export async function applyCriteriaRuleFixes(taskId: number): Promise<string[]> 
     );
     return [];
   }
-  if (fix.handoffs.length > 0) {
-    await prisma.task.update({
-      where: { id: taskId },
-      data: { description: withHandoff(row.description, fix.handoffs) },
-    });
-  }
+  // NOTE: Removed the append of moved criteria to the description — no
+  // criterion is moved out any more (criteria-autofix.ts).
   const fromStatus = row.workflowStatus ?? 'draft';
   await recordTransition({
     taskId,

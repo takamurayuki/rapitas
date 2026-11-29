@@ -27,9 +27,12 @@ import {
   type VerificationCacheInputs,
 } from './verification-cache-key';
 import { recordJobStart, recordJobFinish } from './verification-job-store';
+import { failedCheckNamesOf } from './verification-job-record';
 import { withCommandEvidence, type CommandEvidence } from '../agents/verification/command-evidence';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
+import { runSelfReviewForJob } from './self-check/self-review-once';
+import type { SelfReviewResult } from './self-check/self-review-runner';
 
 // NOTE: Re-exported so existing importers and mock.module of this file keep working after the split.
 export {
@@ -137,9 +140,19 @@ export async function runVerificationGateAndRecord(
       acceptanceCriteria: cacheInputsBefore.acceptanceCriteria,
       taskText: cacheInputsBefore.taskText,
     };
+    // NOTE: Task 1583 — the advisory self-review runs beside the gate so it adds
+    // no wall time; it never throws and never changes `ok` (self-verify-miss
+    // counts misses after a machine-check pass, so `ok` stays machine-only).
+    // Task 1587: the panel itself runs once per task; later jobs carry its findings.
+    const selfReviewPromise: Promise<SelfReviewResult | undefined> = runSelfReviewForJob(
+      taskId,
+      worktreePath,
+      cacheInputsBefore,
+    ).catch(() => undefined);
     const result = await withCommandEvidence(commands, () =>
       runAutomatedVerification(worktreePath, verificationOptions),
     );
+    const selfReview = await selfReviewPromise;
     log.info(
       { taskId, runId, ok: result.ok, checks: result.checks.length },
       '[self-verification] gate run complete',
@@ -159,12 +172,20 @@ export async function runVerificationGateAndRecord(
     const cacheInputsAfter = await buildCacheInputs(taskId, worktreePath);
     const keyAfter = await computeVerificationCacheKey(cacheInputsAfter);
     const counts = countChecks(result.checks);
+    // NOTE: Task 1583 (F2) — the gate's verdict and why the run is unconfirmed are
+    // recorded in every branch; `ok` keeps its "confirmed verdict" meaning.
+    const verdict = {
+      machineChecksOk: result.ok,
+      failedCheckNames: failedCheckNamesOf(result.checks),
+    };
     if (!keyBefore || !keyAfter || keyBefore !== keyAfter) {
       outcome = { ok: false, unverifiable: true, ...counts };
       await recordJobFinish(taskId, runId, {
         status: 'completed',
         ok: false,
         unverifiable: true,
+        unverifiableReason: !keyBefore || !keyAfter ? 'fingerprint_unavailable' : 'inputs_changed',
+        ...verdict,
         summary:
           'Verification inputs changed or could not be identified; verification is unconfirmed.',
         markdown:
@@ -173,6 +194,7 @@ export async function runVerificationGateAndRecord(
         durationMs,
         fingerprintAtFinish: keyAfter,
         commands,
+        selfReview,
       });
       return;
     }
@@ -181,6 +203,7 @@ export async function runVerificationGateAndRecord(
       status: 'completed',
       ok: result.ok,
       unverifiable: false,
+      ...verdict,
       checks: result.checks,
       changedFiles: result.changedFiles,
       summary: result.summary,
@@ -188,6 +211,7 @@ export async function runVerificationGateAndRecord(
       durationMs,
       fingerprintAtFinish: keyAfter,
       commands,
+      selfReview,
     });
   } catch (err) {
     log.warn({ err, taskId, runId }, '[self-verification] gate run failed');

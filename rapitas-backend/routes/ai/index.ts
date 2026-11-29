@@ -18,6 +18,7 @@ import assistantProfileRoute from './assistant-profile.routes';
 import assistantQueryRoute from './assistant-query.routes';
 import assistantResearchRoute from './assistant-research.routes';
 import assistantRoadmapRoute from './assistant-roadmap.routes';
+import assistantStatusRoute from './assistant-status.routes';
 import assistantUpdateRoute from './assistant-update.routes';
 import rapiChatSpacesRoute from './rapi-chat-spaces.routes';
 
@@ -39,5 +40,6 @@ export const aiDomainRoutes = new Elysia()
   .use(assistantQueryRoute)
   .use(assistantResearchRoute)
   .use(assistantRoadmapRoute)
+  .use(assistantStatusRoute)
   .use(assistantUpdateRoute)
   .use(rapiChatSpacesRoute);

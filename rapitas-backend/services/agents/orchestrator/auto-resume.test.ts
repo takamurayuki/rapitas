@@ -138,10 +138,15 @@ describe('auto-resume after the workflow moved on', () => {
     expect(isWorkflowProgressCause(cause)).toBe(true);
   });
 
-  it.each(['agent_lifecycle_shutdown_revert', 'auto_run_stop_revert', 'task_spend_notice'])(
-    'does not count %s, which only records the interruption',
-    (cause) => {
-      expect(isWorkflowProgressCause(cause)).toBe(false);
-    },
-  );
+  it.each([
+    'agent_lifecycle_shutdown_revert',
+    'auto_run_stop_revert',
+    'task_spend_notice',
+    // Task 1588: budget ledger rows and the budget guard's stop record no work.
+    'task_budget_override',
+    'task_budget_notice',
+    'budget_verifier_tier_held',
+  ])('does not count %s, which only records the interruption', (cause) => {
+    expect(isWorkflowProgressCause(cause)).toBe(false);
+  });
 });

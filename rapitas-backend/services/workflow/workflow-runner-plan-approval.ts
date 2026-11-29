@@ -10,7 +10,6 @@ import { createLogger } from '../../config/logger';
 import { isTaskExecutionLocked } from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { shouldAutoApprovePlan } from './workflow-runner-item-helpers';
-import type { WorkflowQueueService } from './workflow-queue';
 
 const log = createLogger('workflow-runner');
 
@@ -23,11 +22,19 @@ const log = createLogger('workflow-runner');
  * @returns 'continue' to re-read the status, 'break' to leave the loop. / ループの次の動き
  */
 export async function settlePlanCreated(
-  queue: Pick<WorkflowQueueService, 'updateStatus'>,
+  queue: {
+    updateStatus(id: number, status: string, extra?: { currentPhase?: string }): Promise<unknown>;
+  },
   item: { id: number; taskId: number },
   broadcast: (itemId: number, taskId: number, event: string, phase: string) => void,
 ): Promise<'continue' | 'break'> {
-  if (!(await shouldAutoApprovePlan(item.taskId))) {
+  // NOTE: Read BEFORE the plan is judged: a plan saved while judging moves the
+  // task row, and the conditional approval below must then miss (task 1601).
+  const judged = await prisma.task.findUnique({
+    where: { id: item.taskId },
+    select: { updatedAt: true },
+  });
+  if (!judged || !(await shouldAutoApprovePlan(item.taskId))) {
     await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
     broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
     return 'break';
@@ -48,12 +55,12 @@ export async function settlePlanCreated(
     await awaitCriticSettled(item.taskId);
     return 'continue';
   }
-  // NOTE: Conditional on plan_created so a bounce or a human decision made since
-  // the status was read is not overwritten. Keep task.status in sync with the
-  // workflow phase so the subtask-completion handler (which reads both fields)
-  // never sees a stale status and strands the parent.
+  // NOTE: Conditional on plan_created and the judged version so a bounce, a re-saved
+  // plan or a human decision made since the status was read is not overwritten.
+  // Keep task.status in sync with the workflow phase so the subtask-completion handler
+  // (which reads both fields) never sees a stale status and strands the parent.
   const approved = await prisma.task.updateMany({
-    where: { id: item.taskId, workflowStatus: 'plan_created' },
+    where: { id: item.taskId, workflowStatus: 'plan_created', updatedAt: judged.updatedAt },
     data: { workflowStatus: 'plan_approved', status: 'in-progress' },
   });
   if (approved.count === 1) {

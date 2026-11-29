@@ -43,6 +43,19 @@ export default function WorkflowModeChip({ task }: { task: Task }) {
     ? (MODE_LABELS[task.workflowMode] ?? task.workflowMode)
     : null;
   if (!modeLabel && complexity == null) return null;
+  // NOTE: Not yet assessed — the score comes only from the researcher's
+  // code-grounded evaluation. Show a muted 「複雑度 -」 and no difficulty: a mode
+  // label beside an unknown score read as an assessed difficulty (2026-11-29).
+  if (complexity == null) {
+    return (
+      <span
+        className="flex shrink-0 items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500"
+        title={t('taskWorkflowSection.complexityPendingTooltip')}
+      >
+        {t('taskWorkflowSection.complexityPending')}
+      </span>
+    );
+  }
   const modeStyle = task?.workflowMode ? MODE_STYLES[task.workflowMode] : undefined;
   // Brand-coloured fallback keeps the chip visible when the mode is unknown.
   const complexityChipClass =
@@ -62,12 +75,7 @@ export default function WorkflowModeChip({ task }: { task: Task }) {
     >
       <ComplexityIcon className="h-3.5 w-3.5" />
       {modeLabel ?? t('title')}
-      {complexity != null
-        ? t('taskWorkflowSection.complexitySuffix', { score: Math.round(complexity) })
-        : // Not yet assessed: the score now comes exclusively from the
-          // research agent's code-grounded evaluation — show a pending
-          // "-" instead of hiding the field (or a heuristic guess).
-          t('taskWorkflowSection.complexityPendingSuffix')}
+      {t('taskWorkflowSection.complexitySuffix', { score: Math.round(complexity) })}
       {task?.workflowModeOverride ? t('taskWorkflowSection.manualSuffix') : ''}
     </span>
   );

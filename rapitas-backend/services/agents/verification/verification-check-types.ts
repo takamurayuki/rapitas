@@ -59,6 +59,8 @@ export interface VerificationCheck {
   indeterminate?: boolean;
   /** Scoped test files left unattributed. Only set with `indeterminate` (task 659). */
   indeterminateFailures?: string[];
+  /** Tests in scope that were not run (task 1610); never counted as passed. */
+  notRunTests?: string[];
   /**
    * Out-of-plan changed files (repo-relative). Only set on failing 'scope'
    * checks — structured input for the history-contamination classifier

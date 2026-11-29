@@ -18,7 +18,7 @@ import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import type { VerifierTexts } from './workflow-role-prompts';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import { buildPreviousRoundSection } from './verify-previous-round';
+import { buildVerifyRoundContext } from './verify-round';
 import { withInterleavingCheck } from './planner-interleaving-guidance';
 import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
@@ -121,9 +121,9 @@ Preserve command exit codes before formatting output: piping a command into tail
   if (gatePrecision) {
     ctx += `\n\n${gatePrecision}`;
   }
-  // The model can change between rounds; hand over what the last one decided.
-  const previousRound = await buildPreviousRoundSection(taskId, language).catch(() => '');
-  if (previousRound) ctx += `\n\n${previousRound}`;
+  // Carry-over, then the scenario table (round 1) or narrowed scope, plus the self-check (1583).
+  const round = await buildVerifyRoundContext(taskId, language).catch(() => '');
+  if (round) ctx += `\n\n${round}`;
   if (plan) {
     ctx += `\n\n${texts.planHeader}\n\n${plan}`;
   }
@@ -192,7 +192,7 @@ Preserve command exit codes before formatting output: piping a command into tail
     // crashes/skips, the verifier falls back to self-report (status quo).
     try {
       const [
-        { runAutomatedVerification, renderVerificationMarkdown },
+        { runAutomatedVerification, renderVerificationMarkdown, requiresTestsForTask },
         { resolveAcceptanceCriteria },
         planForGate,
         taskRowForGate,
@@ -217,6 +217,10 @@ Preserve command exit codes before formatting output: piping a command into tail
         taskId,
         acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
         taskText: `${task.title}\n${task.description ?? ''}`,
+        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
+        // coverage / red-state are measured here too and a below-tier relief
+        // (task 1589) rests on the same check set the gate would run.
+        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
       }).catch(() => null);
       if (measured) {
         // NOTE: Kept server-side as raw data so the adversarial jury can read

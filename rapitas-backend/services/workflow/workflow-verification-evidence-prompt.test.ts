@@ -61,3 +61,22 @@ describe('implementerSelfCheckPrompt', () => {
     },
   );
 });
+
+// Task 1583: the implementer's perspectives come from the shared review criteria.
+describe('implementerSelfCheckPrompt perspectives (task 1583)', () => {
+  test.each(['ja', 'en'] as const)(
+    '%s lists every shared perspective and the severity definition',
+    async (l) => {
+      const { implementerSelfCheckPrompt } =
+        await import('./workflow-verification-evidence-prompt');
+      const { PERSPECTIVE_LABELS, SCENARIO_PERSPECTIVES, SEVERITY_DEFINITION } =
+        await import('../agents/verification/review-criteria');
+      const text = implementerSelfCheckPrompt(l);
+      for (const p of SCENARIO_PERSPECTIVES) {
+        expect(text).toContain(`\`${p}\``);
+        expect(text).toContain(PERSPECTIVE_LABELS[p][l]);
+      }
+      expect(text).toContain(SEVERITY_DEFINITION);
+    },
+  );
+});

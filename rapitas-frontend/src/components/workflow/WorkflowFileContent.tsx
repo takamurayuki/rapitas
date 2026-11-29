@@ -7,6 +7,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useTranslations } from 'next-intl';
 import type { WorkflowTab } from './workflow-viewer-utils';
 import { MarkdownView } from '../markdown/MarkdownView';
+import { stripRepairFeedback } from './strip-repair-feedback';
 
 /** A heading extracted from markdown for the in-file table of contents. */
 interface TocHeading {
@@ -127,7 +128,13 @@ export function WorkflowFileContent({
 }: WorkflowFileContentProps) {
   const t = useTranslations('workflow');
   const tc = useTranslations('common');
-  const headings = useMemo(() => extractHeadings(activeFile?.content ?? ''), [activeFile?.content]);
+  // NOTE: The repair-feedback block is the backend's note to the repair agent, not
+  // part of the report; showing it printed raw markers and a duplicate heading.
+  const displayContent = useMemo(
+    () => stripRepairFeedback(activeFile?.content ?? ''),
+    [activeFile?.content],
+  );
+  const headings = useMemo(() => extractHeadings(displayContent), [displayContent]);
 
   // The TOC is sticky and vertical, so its height varies with the heading count.
   // Measure it and feed the value into each <h2>'s scroll-margin-top so clicked
@@ -249,7 +256,7 @@ export function WorkflowFileContent({
       {/* Markdown body — shared renderer (see MarkdownView); getHeadingId +
           scroll margin wire this viewer's in-file table of contents. */}
       <MarkdownView
-        content={activeFile.content || ''}
+        content={displayContent}
         getHeadingId={headingId}
         headingScrollMarginTop={scrollMarginTop}
       />

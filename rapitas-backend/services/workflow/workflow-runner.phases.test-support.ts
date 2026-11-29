@@ -23,15 +23,41 @@ export const fixtures = {
   states: [] as (TaskWorkflowState | null)[],
   planApproval: null as TaskForPlanApproval | null,
   userSettings: null as Record<string, unknown> | null,
+  planContent: null as string | null,
+  updatedAt: new Date(0),
+  /** Runs while the plan is being read, to race a concurrent write. */
+  onPlanRead: null as (() => void) | null,
+  /** What the operator-decision gate answers (task 1584). */
+  decisionStatus: 'pass' as 'pass' | 'conflict' | 'hold',
 };
 
+export const recordedTransitions: Array<{ cause: string; metadata: Record<string, unknown> }> = [];
+
 export const taskUpdateManyMock = mock(
-  (_args: { where: Record<string, unknown>; data: Record<string, unknown> }) =>
-    Promise.resolve({ count: 1 }),
+  (args: { where: Record<string, unknown>; data: Record<string, unknown> }) =>
+    Promise.resolve({ count: args.where.updatedAt === fixtures.updatedAt ? 1 : 0 }),
 );
 const prismaMock = {
-  task: { findUnique: mock(() => Promise.resolve(null)), updateMany: taskUpdateManyMock },
+  task: {
+    findUnique: mock(() =>
+      Promise.resolve({
+        updatedAt: fixtures.updatedAt,
+        themeId: null,
+        forbiddenChangeOverride: false,
+      }),
+    ),
+    updateMany: taskUpdateManyMock,
+  },
   userSettings: { findFirst: mock(() => Promise.resolve(fixtures.userSettings)) },
+  workflowFile: {
+    findFirst: mock(() => {
+      fixtures.onPlanRead?.();
+      return Promise.resolve(
+        fixtures.planContent === null ? null : { content: fixtures.planContent },
+      );
+    }),
+  },
+  workflowTransition: { findFirst: mock(() => Promise.resolve(null)) },
 };
 
 // The execution lock imports config/database directly; keep it off a real database.
@@ -154,15 +180,30 @@ mock.module('./subtask-completion-handler', () => ({
   isParentFinalizable: () => true,
 }));
 
-// NOTE: shouldAutoApprovePlan consults this module, which imports prisma from
-// config/database directly — NOT the '../../config' mocked above. Unmocked, every
-// auto-approve test opened a real PostgreSQL connection and waited for it to
-// fail: instant in CI, ~5s on a dev machine, past runAndSettle's 3s deadline
-// (#1208). The hold itself is covered by plan-auto-approve.plan-hold-notify.
-mock.module('./forbidden-change-plan-hold', () => ({
-  PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE: 'plan_forbidden_change_hold',
-  buildOverrideInstruction: () => '',
-  resolveForbiddenChangePlanHold: () => Promise.resolve(null),
+// The plan-hold modules stay real: they read prismaMock above (an unmocked database
+// would open a real connection, #1208). Only their side effects are doubled.
+mock.module('./transition-recorder', () => ({
+  recordTransition: mock((input: { cause: string; metadata: Record<string, unknown> }) => {
+    recordedTransitions.push(input);
+    return Promise.resolve();
+  }),
+}));
+
+mock.module('./auto-run/auto-run-notifications-shared', () => ({
+  notifyOnce: mock(() => Promise.resolve()),
+  taskLabel: mock(() => Promise.resolve('task')),
+}));
+
+export const raiseDecisionQuestionMock = mock(() => Promise.resolve(true));
+mock.module('./plan-decision', () => ({
+  buildOperatorDecisionSection: () => '',
+  collectOperatorDecisions: () => Promise.resolve([]),
+  evaluatePlanDecisions: () => Promise.resolve({ status: fixtures.decisionStatus }),
+  PLAN_DECISION_CHECKED_CAUSE: 'plan_decision_checked',
+  PLAN_DECISION_OVERRIDE_CAUSE: 'plan_decision_override',
+  applyPlanDecisionAnswer: () => Promise.resolve(null),
+  raiseDecisionQuestion: raiseDecisionQuestionMock,
+  PLAN_DECISION_QUESTION_CAUSE: 'plan_decision_conflict_question',
 }));
 
 const { WorkflowRunner } = await import('./workflow-runner');
@@ -186,6 +227,12 @@ export function resetMocks(): void {
   fixtures.states = [];
   fixtures.planApproval = null;
   fixtures.userSettings = null;
+  fixtures.planContent = null;
+  fixtures.updatedAt = new Date(0);
+  fixtures.onPlanRead = null;
+  fixtures.decisionStatus = 'pass';
+  raiseDecisionQuestionMock.mockClear();
+  recordedTransitions.length = 0;
 }
 
 export const QUEUE_ITEM: QueueItem = {

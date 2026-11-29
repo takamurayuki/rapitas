@@ -13,6 +13,7 @@
  */
 import { useTranslations } from 'next-intl';
 import { ListPlus } from 'lucide-react';
+import { SupervisorDraftSections } from './SupervisorDraftSections';
 import {
   DRAFT_PRIORITIES,
   type DraftField,
@@ -176,6 +177,12 @@ export function TaskDraftCard({
             }
           />
         </Row>
+      )}
+
+      {/* The supervisor-grade sections (task 1604): purpose, background, steps,
+          out of scope, cautions, the locked criteria and the proposals. */}
+      {draft.supervisor && (
+        <SupervisorDraftSections sections={draft.supervisor} edited={edited} onEdit={onEdit} />
       )}
 
       {draft.unclear !== undefined && draft.unclear.length > 0 && (

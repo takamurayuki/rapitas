@@ -1,66 +1,57 @@
 /**
- * IdleExecutionForm tests
+ * IdleExecutionForm tests — the settings shown before a task's first run.
  *
- * The instruction box on a task that has not been run yet.
- *
- * This is the field labelled 「追加指示があれば入力...（任意）」 — the one
- * actually on screen when the idle panel was reported on 2026-10-23, and a
- * different component from ContinuationForm despite the shared name. It takes
- * free-text guidance for the run, and it was a one-line input showing about
- * eight characters of it.
- *
- * It earns its place: steering a run by editing the task's own description
- * instead makes the plan oscillate against the spec, so a per-run instruction
- * that leaves the spec alone is the safer path, not a redundant one.
+ * 2026-11-29: the per-run instruction box was removed (instructions live in the
+ * task description) and the branch settings, once hidden behind 詳細設定, are
+ * always visible.
  */
-import { describe, test, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { IdleExecutionForm } from './idle-execution-form';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
 }));
 
-function renderForm(instruction = '', onSetInstruction = vi.fn<(v: string) => void>()) {
-  render(
-    <IdleExecutionForm
-      instruction={instruction}
-      branchName=""
-      baseBranch="develop"
-      baseBranches={['develop']}
-      onSetInstruction={onSetInstruction}
-      onSetBranchName={vi.fn()}
-      onSetBaseBranch={vi.fn()}
-    />,
-  );
-  return onSetInstruction;
+function renderForm(overrides: Partial<Parameters<typeof IdleExecutionForm>[0]> = {}) {
+  const props = {
+    optimizedPrompt: null,
+    branchName: '',
+    baseBranch: 'develop',
+    baseBranches: ['develop', 'main'],
+    onSetBranchName: vi.fn<(v: string) => void>(),
+    onSetBaseBranch: vi.fn<(v: string) => void>(),
+    ...overrides,
+  };
+  render(<IdleExecutionForm {...props} />);
+  return props;
 }
 
-/** The instruction field, by its aria label — the branch inputs are hidden behind 詳細設定. */
-const box = () => screen.getByLabelText('instructionAriaLabel') as HTMLTextAreaElement;
-
-describe('the instruction field', () => {
-  test('is a textarea, so a multi-sentence instruction is visible', () => {
+describe('IdleExecutionForm', () => {
+  test('has no instruction box: instructions are written in the task', () => {
     renderForm();
-    expect(box().tagName).toBe('TEXTAREA');
+    expect(screen.queryByRole('textbox', { name: 'instructionAriaLabel' })).toBeNull();
+    expect(screen.getByText('instructionsInTask')).toBeInTheDocument();
   });
 
-  test('grows with the text instead of hiding it in one line', () => {
-    renderForm('前提を調べて\n設計を書いて\nテストから実装して');
-    expect(box().rows).toBeGreaterThan(1);
+  test('shows the base branch and branch name without opening anything', () => {
+    renderForm();
+    expect(screen.queryByText('detailsToggle')).toBeNull();
+    expect(screen.getByLabelText('baseBranchLabel')).toBeInTheDocument();
+    expect(screen.getByLabelText('branchNameLabel')).toBeInTheDocument();
   });
 
-  test('keeps a newline rather than losing it', () => {
-    // In a one-line input Enter had nowhere to go. Here it is content, and
-    // the parent must receive it intact.
-    const onSet = renderForm();
-    fireEvent.change(box(), { target: { value: '一行目\n二行目' } });
-    expect(onSet).toHaveBeenCalledWith('一行目\n二行目');
+  test('passes branch edits up', () => {
+    const props = renderForm();
+    fireEvent.change(screen.getByLabelText('baseBranchLabel'), { target: { value: 'main' } });
+    fireEvent.change(screen.getByLabelText('branchNameLabel'), {
+      target: { value: 'feature/x' },
+    });
+    expect(props.onSetBaseBranch).toHaveBeenCalledWith('main');
+    expect(props.onSetBranchName).toHaveBeenCalledWith('feature/x');
   });
 
-  test('passes an ordinary edit straight up', () => {
-    const onSet = renderForm();
-    fireEvent.change(box(), { target: { value: 'テストを先に' } });
-    expect(onSet).toHaveBeenCalledWith('テストを先に');
+  test('marks an applied optimized prompt', () => {
+    renderForm({ optimizedPrompt: 'optimized' });
+    expect(screen.getByText('optimizedPromptApplied')).toBeInTheDocument();
   });
 });

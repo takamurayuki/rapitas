@@ -12,6 +12,7 @@ import { ACTIVE_EXEC } from './workflow-reconciler-requeue';
 import type { RepeatLoopTransition } from './incident-signature-detectors';
 import { PLAN_HOLD_CAUSE } from './plan-hold-exclusion';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 /** One workflow transition rendered into the evidence timeline. */
 export interface TransitionEvidenceRow {
@@ -80,7 +81,7 @@ export async function gatherTaskState(
 ): Promise<GatheredTaskState> {
   const recentTransitions = await prisma.workflowTransition
     .findMany({
-      where: { taskId: task.id },
+      where: { taskId: task.id, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
       orderBy: { createdAt: 'desc' },
       take: 10,
       select: {
@@ -106,7 +107,11 @@ export async function gatherTaskState(
 
   const windowed = await prisma.workflowTransition
     .findMany({
-      where: { taskId: task.id, createdAt: { gte: new Date(nowMs - windowMs) } },
+      where: {
+        taskId: task.id,
+        NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE },
+        createdAt: { gte: new Date(nowMs - windowMs) },
+      },
       select: { cause: true, createdAt: true, actor: true, invariantViolation: true },
     })
     .catch(

@@ -39,7 +39,10 @@ export function isResetTransitionCause(cause: string | null | undefined): boolea
  * verifier-eligibility settle. Task 514 was counted twice for two
  * plan_critic_incomplete records — the critic's limit, not the task's.
  */
-const BOOKKEEPING_CAUSE = /_critic_incomplete$|^task_spend_notice$|^verifier_eligibility_/;
+// NOTE: task_budget_* and budget_verifier_tier_held are task 1588's budget
+// ledger rows (override, notice) and the budget guard's stop record.
+const BOOKKEEPING_CAUSE =
+  /_critic_incomplete$|^task_spend_notice$|^verifier_eligibility_|^task_budget_(override|notice)$|^budget_verifier_tier_held$/;
 
 /** Minimal transition shape needed by {@link countNonAdvancingTransitions}. */
 export interface StatusTransitionSample {

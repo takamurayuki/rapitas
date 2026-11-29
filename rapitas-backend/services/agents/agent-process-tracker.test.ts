@@ -56,11 +56,35 @@ function resolveExecOutcome(outcome: ExecOutcome): string {
   return outcome;
 }
 
+/**
+ * The snapshot now carries Win32_Process.Name, and only agent executables may be
+ * killed (safe-kill-targets). Fixtures name every PID the fake tasklist reports as
+ * `node.exe`, which is what those tests mean; a row that already has a Name keeps it.
+ */
+function namedSnapshot(raw: string): string {
+  let rows: Record<string, unknown>[] = [];
+  try {
+    const parsed: unknown = JSON.parse(raw || '[]');
+    rows = (Array.isArray(parsed) ? parsed : [parsed]) as Record<string, unknown>[];
+  } catch {
+    return raw;
+  }
+  const seen = new Set(rows.map((r) => r.ProcessId));
+  const alive =
+    tasklistOutcome instanceof Error
+      ? []
+      : [...tasklistOutcome.matchAll(/node\.exe\s+(\d+)/g)].map((m) => Number(m[1]));
+  for (const pid of alive) {
+    if (!seen.has(pid)) rows.push({ ProcessId: pid, ParentProcessId: 0, CommandLine: 'node' });
+  }
+  return JSON.stringify(rows.map((r) => ({ Name: 'node.exe', ...r })));
+}
+
 const execSyncMock = mock((command: string, _opts?: unknown): string => {
   if (command.startsWith('tasklist')) return resolveExecOutcome(tasklistOutcome);
   if (command.startsWith('netstat')) return resolveExecOutcome(netstatOutcome);
   if (command.startsWith('taskkill')) return resolveExecOutcome(taskkillOutcome);
-  if (command.startsWith('powershell')) return resolveExecOutcome(snapshotOutcome);
+  if (command.startsWith('powershell')) return namedSnapshot(resolveExecOutcome(snapshotOutcome));
   throw new Error(`unexpected exec command in test: ${command}`);
 });
 

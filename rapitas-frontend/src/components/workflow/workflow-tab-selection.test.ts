@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { selectWorkflowTabs } from './workflow-tab-selection';
+import { getWorkflowTabs } from './workflow-viewer-utils';
 
 const ALL = [{ id: 'research' }, { id: 'question' }, { id: 'plan' }, { id: 'verify' }];
 const ids = (tabs: { id: string }[]) => tabs.map((t) => t.id);
@@ -60,5 +61,67 @@ describe('selectWorkflowTabs', () => {
       hasPendingQuestion: true,
     });
     expect(ids(tabs)).toEqual(['verify', 'question']);
+  });
+});
+
+describe('selectWorkflowTabs — implement tab (task 1608)', () => {
+  const t = ((key: string) => key) as unknown as Parameters<typeof getWorkflowTabs>[1];
+  const select = (
+    mode: string,
+    effectiveStatus: string | null,
+    changedFileCount?: number,
+    workflowDisabled = false,
+  ) =>
+    ids(
+      selectWorkflowTabs(getWorkflowTabs(mode, t), {
+        workflowDisabled,
+        hasPendingQuestion: false,
+        effectiveStatus,
+        changedFileCount,
+      }),
+    );
+
+  it('sits between plan and verify, and between Q&A and verify in lightweight mode', () => {
+    expect(select('standard', 'in_progress')).toEqual(['research', 'plan', 'implement', 'verify']);
+    expect(select('comprehensive', 'in_progress')).toEqual([
+      'research',
+      'plan',
+      'implement',
+      'verify',
+    ]);
+    expect(select('lightweight', 'in_progress')).toEqual(['research', 'implement', 'verify']);
+  });
+
+  it.each(['in_progress', 'verify_done', 'completed'])('shows at %s without changes', (status) => {
+    expect(select('standard', status, 0)).toContain('implement');
+    expect(select('standard', status)).toContain('implement');
+  });
+
+  const before = [
+    'draft',
+    'research_done',
+    'plan_created',
+    'plan_approved',
+    'blocked',
+    'awaiting_question',
+    null,
+  ];
+
+  it.each(before)('is hidden at %s with no changed file', (status) => {
+    for (const mode of ['standard', 'lightweight']) {
+      expect(select(mode, status)).not.toContain('implement');
+      expect(select(mode, status, 0)).not.toContain('implement');
+    }
+  });
+
+  it.each(before)('shows at %s once a file changed', (status) => {
+    expect(select('standard', status, 1)).toContain('implement');
+    expect(select('lightweight', status, 1)).toContain('implement');
+  });
+
+  it('applies the same rule to a workflow-disabled task', () => {
+    expect(select('standard', 'in_progress', 0, true)).toEqual(['implement', 'verify']);
+    expect(select('standard', 'draft', 0, true)).toEqual(['verify']);
+    expect(select('standard', 'draft', 2, true)).toEqual(['implement', 'verify']);
   });
 });

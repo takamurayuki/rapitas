@@ -2,15 +2,16 @@
  * verification-test-measurement
  *
  * Runs one scoped test command with a machine-readable reporter attached and
- * reads back how many test CASES passed (Bun JUnit / Vitest JSON). Not
- * responsible for choosing commands, judging pass/fail or triaging failures —
- * that stays in automated-verifier.ts; this only adds the structured count.
+ * reads back how many test CASES passed (Bun JUnit / Vitest JSON / node TAP).
+ * Not responsible for choosing commands, judging pass/fail or triaging failures
+ * — that stays in the verifier; this only adds the structured count.
  */
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
+import { isNodeTestCommand, parseNodeTapReport, withNodeReporter } from './node-test-runner';
 
-export type MeasuredRunner = 'bun' | 'vitest';
+export type MeasuredRunner = 'bun' | 'vitest' | 'node';
 
 /** Result shape of the verifier's command runner (structural, to avoid a cycle). */
 export interface MeasuredCmdResult {
@@ -21,6 +22,19 @@ export interface MeasuredCmdResult {
 
 type RunCmd = (command: string, cwd: string, timeoutMs: number) => Promise<MeasuredCmdResult>;
 
+/** One measured run; `unreadableReason` is set only for node runs without a count. */
+interface MeasuredRun {
+  res: MeasuredCmdResult;
+  passedCount?: number;
+  unreadableReason?: string;
+}
+
+const REPORT_FILES: Record<MeasuredRunner, string> = {
+  bun: 'report.xml',
+  vitest: 'report.json',
+  node: 'report.tap',
+};
+
 /**
  * Detect the runner of a scoped test command built by related-tests.ts.
  *
@@ -28,6 +42,7 @@ type RunCmd = (command: string, cwd: string, timeoutMs: number) => Promise<Measu
  * @returns The runner, or null for commands whose report format is unknown / ランナー。不明なら null
  */
 export function detectMeasuredRunner(command: string): MeasuredRunner | null {
+  if (isNodeTestCommand(command)) return 'node';
   if (/^bun test\b/.test(command)) return 'bun';
   if (/\bvitest run\b/.test(command)) return 'vitest';
   return null;
@@ -48,6 +63,7 @@ function shellPath(p: string): string {
  * @returns Command with reporter flags / レポーター付きコマンド
  */
 export function withReporter(command: string, runner: MeasuredRunner, outFile: string): string {
+  if (runner === 'node') return withNodeReporter(command, outFile);
   return runner === 'bun'
     ? `${command} --reporter=junit --reporter-outfile=${shellPath(outFile)}`
     : `${command} --reporter=default --reporter=json --outputFile.json=${shellPath(outFile)}`;
@@ -142,7 +158,7 @@ function bunReport(raw: string): Report | undefined {
   };
 }
 
-function readReport(runner: MeasuredRunner, raw: string): Report | undefined {
+function readReport(runner: 'bun' | 'vitest', raw: string): Report | undefined {
   try {
     return runner === 'bun' ? bunReport(raw) : vitestReport(raw);
   } catch {
@@ -160,7 +176,7 @@ function readReport(runner: MeasuredRunner, raw: string): Report | undefined {
  * @param raw - Report file content / レポート本文
  * @returns Passed case count, or undefined when not trustworthy / 通過ケース数。信頼できなければ undefined
  */
-export function parsePassedCount(runner: MeasuredRunner, raw: string): number | undefined {
+export function parsePassedCount(runner: 'bun' | 'vitest', raw: string): number | undefined {
   return readReport(runner, raw)?.passed;
 }
 
@@ -173,42 +189,54 @@ export function parsePassedCount(runner: MeasuredRunner, raw: string): number | 
  * @param cwd - Working directory / 実行ディレクトリ
  * @param timeoutMs - Timeout / タイムアウト
  * @param run - The verifier's command runner / コマンド実行器
- * @returns Raw result plus the count (undefined when not measurable) / 実行結果と通過件数
+ * @returns Raw result plus the count (undefined when not measurable); node runs
+ *   without a count also say why / 実行結果と通過件数。node で読めない場合は理由つき
  */
 export async function runMeasuredTest(
   command: string,
   cwd: string,
   timeoutMs: number,
   run: RunCmd,
-): Promise<{ res: MeasuredCmdResult; passedCount?: number }> {
+): Promise<MeasuredRun> {
   const runner = detectMeasuredRunner(command);
   if (!runner) return { res: await run(command, cwd, timeoutMs) };
+  // Only node runs fail on a missing count, so only they carry the reason.
+  const unread = (res: MeasuredCmdResult, reason: string): MeasuredRun =>
+    runner === 'node' ? { res, unreadableReason: reason } : { res };
   let dir: string | undefined;
   try {
     dir = mkdtempSync(join(tmpdir(), 'rapitas-verify-test-'));
   } catch {
-    return { res: await run(command, cwd, timeoutMs) }; // cannot measure; still run the gate
+    // cannot measure; still run the gate
+    return unread(await run(command, cwd, timeoutMs), 'no report directory could be created');
   }
   try {
-    const outFile = join(dir, runner === 'bun' ? 'report.xml' : 'report.json');
+    const outFile = join(dir, REPORT_FILES[runner]);
     const res = await run(withReporter(command, runner, outFile), cwd, timeoutMs);
-    if (res.code === 124) return { res }; // timed out: the report is incomplete
+    if (res.code === 124) return unread(res, 'the run timed out'); // the report is incomplete
     try {
-      const report = readReport(runner, readFileSync(outFile, 'utf8'));
+      const raw = readFileSync(outFile, 'utf8');
       const args =
-        command.replace(/^.*?(?:bun test|vitest run)\b/, '').match(/"[^"]*"|[^\s]+/g) ?? [];
+        command.replace(/^.*?(?:bun test|vitest run|node --test)\b/, '').match(/"[^"]*"|[^\s]+/g) ??
+        [];
       // NOTE: Every runner flag (e.g. `--max-concurrency=2`, which the scoped
       // command always carries) is skipped, not just `--isolate`. Counting a
       // flag as a selected file voided the count on every real job (2026-11-28).
       const selected = args
         .map((arg) => arg.replace(/^"|"$/g, ''))
         .filter((arg) => !arg.startsWith('-'));
+      if (runner === 'node') {
+        if (selected.length !== 1) return unread(res, 'a TAP report covers one file only');
+        const tap = parseNodeTapReport(raw, cwd, selected[0]!);
+        return 'passed' in tap ? { res, passedCount: tap.passed } : unread(res, tap.reason);
+      }
+      const report = readReport(runner, raw);
       const canonical = (file: string) => resolve(cwd, file.replace(/\\/g, '/'));
       const files = new Set(report?.files.map(canonical));
       const complete = selected.length > 0 && selected.every((file) => files.has(canonical(file)));
       return { res, passedCount: complete ? report?.passed : undefined };
     } catch {
-      return { res };
+      return unread(res, 'no report was written');
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -244,12 +272,15 @@ export async function runMeasuredTests(
   cwd: string,
   timeoutMs: number,
   run: RunCmd,
-): Promise<{ runs: Array<{ command: string; res: MeasuredCmdResult }>; passedCount?: number }> {
-  const runs: Array<{ command: string; res: MeasuredCmdResult }> = [];
+): Promise<{
+  runs: Array<{ command: string; res: MeasuredCmdResult; unreadableReason?: string }>;
+  passedCount?: number;
+}> {
+  const runs: Array<{ command: string; res: MeasuredCmdResult; unreadableReason?: string }> = [];
   let passedCount: number | undefined = commands.length ? 0 : undefined;
   for (const command of commands) {
     const m = await runMeasuredTest(command, cwd, timeoutMs, run);
-    runs.push({ command, res: m.res });
+    runs.push({ command, res: m.res, unreadableReason: m.unreadableReason });
     passedCount =
       passedCount === undefined || m.passedCount === undefined
         ? undefined

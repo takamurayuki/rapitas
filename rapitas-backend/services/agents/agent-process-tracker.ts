@@ -21,6 +21,7 @@ import {
   backendProtectedPids,
   warnIfShadowingBackendPort,
 } from './agent-process-tracker-protection';
+import { partitionKillTargets } from './safe-kill-targets';
 import { isPidAlive } from '../../utils/common/pid-alive';
 import {
   killVerifiedSync,
@@ -374,6 +375,25 @@ export function killProcessTreeSafely(
       }
     }
     if (targets.length === 0) return false;
+
+    // NOTE: Second guard after the identity walk (e16d421c0, 2026-11-29): only an
+    // agent-started executable may be killed. On 2026-11-30 a reaped root PID
+    // matched the stale parent PID of wininit's tree, and 195 system processes
+    // became targets; the frontend and worker died with them.
+    if (process.platform === 'win32' && snapshot.length > 0) {
+      const { safe, refused } = partitionKillTargets(
+        snapshot,
+        targets.map((t) => t.pid),
+      );
+      if (refused.length > 0) {
+        logger.warn({ pid, refused }, '[ProcessTracker] Refusing to kill non-agent processes');
+      }
+      const keep = new Set(safe);
+      for (let i = targets.length - 1; i >= 0; i--) {
+        if (!keep.has(targets[i].pid)) targets.splice(i, 1);
+      }
+      if (targets.length === 0) return false;
+    }
 
     // NOTE: No pre-built table: the shared kill re-reads it WITH the backend
     // port owners, so the 3001 listener stays protected (task 1575, R1). An

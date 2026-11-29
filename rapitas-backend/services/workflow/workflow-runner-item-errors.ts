@@ -13,7 +13,8 @@ import {
   notifyParentOnSubtaskFailure,
   stopFailedPhaseAgents,
 } from './workflow-runner-item-helpers';
-import { guardQueueWrites, handOffAfterAdvance } from './workflow-runner-item-claim';
+import { claimOf, handOffAfterAdvance } from './workflow-runner-item-claim';
+import { guardQueueWrites } from './workflow-runner-queue-guard';
 import type { ItemLoopDeps } from './workflow-runner-item-loop';
 import type { ActiveExecution } from './workflow-runner.types';
 
@@ -34,15 +35,19 @@ export async function settleItemError(
   error: unknown,
 ): Promise<void> {
   const errorMsg = error instanceof Error ? error.message : String(error);
-  // Task 1568: an item handed back for a CI wait is never rewritten by the runner that lost it.
-  const queue = guardQueueWrites(deps.queue, item.id, item.taskId, () => execution.currentPhase);
+  // Tasks 1568/1618: an item handed back or taken again is never rewritten by the runner that
+  // lost it, and none of the follow-up side effects run for it.
+  const claim = claimOf(item);
+  const queue = guardQueueWrites(deps.queue, claim, item.taskId, () => execution.currentPhase);
 
   // NOTE: Shutdown errors are graceful interruptions — requeue without consuming retry budget.
   // Mirrors stopProcessing() at line 99 which also uses updateStatus(..., 'queued', ...).
   if (isShutdownError(error)) {
     log.warn(`[WorkflowRunner] Task ${item.taskId} interrupted by shutdown — requeued`);
+    // A write that throws leaves ownership unknown: broadcast as before.
+    let applied = true;
     try {
-      await queue.updateStatus(item.id, 'queued', {
+      applied = await queue.updateStatus(item.id, 'queued', {
         errorMessage: 'Shutdown - returned to queue',
       });
     } catch (requeueError) {
@@ -51,7 +56,9 @@ export async function settleItemError(
         `[WorkflowRunner] Failed to requeue item ${item.id} after shutdown`,
       );
     }
-    deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
+    if (applied) {
+      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
+    }
     return;
   }
 
@@ -64,8 +71,9 @@ export async function settleItemError(
   // task 'failed'. Mirror the shutdown-error handling above.
   if (error instanceof ExecutionCancelledError) {
     log.warn(`[WorkflowRunner] Task ${item.taskId} cancelled — requeued: ${errorMsg}`);
+    let applied = true;
     try {
-      await queue.updateStatus(item.id, 'queued', {
+      applied = await queue.updateStatus(item.id, 'queued', {
         errorMessage: 'Shutdown - returned to queue',
       });
     } catch (requeueError) {
@@ -74,19 +82,24 @@ export async function settleItemError(
         `[WorkflowRunner] Failed to requeue item ${item.id} after cancellation`,
       );
     }
-    deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
+    if (applied) {
+      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
+    }
     return;
   }
 
   log.error(`[WorkflowRunner] Execution error for task ${item.taskId}: ${errorMsg}`);
 
-  if (await handOffAfterAdvance(item.id, item.taskId)) return;
+  if (await handOffAfterAdvance(claim, item.taskId)) return;
 
   await stopFailedPhaseAgents(item.taskId, errorMsg);
 
   try {
-    const retried = await queue.retryIfPossible(item.id, errorMsg);
-    if (!retried) {
+    const outcome = await queue.retryIfPossible(item.id, errorMsg);
+    if (outcome === 'superseded') return;
+    if (outcome === 'not_retried') {
+      // NOTE: A retry-exhausted item is already `failed`, so this write is skipped; the parent
+      // must still be told, which is why the outcome (not the write) decides.
       await queue.updateStatus(item.id, 'failed', { errorMessage: errorMsg });
       // Terminal failure (no retry left) — let a split parent finalize.
       await notifyParentOnSubtaskFailure(item.taskId);

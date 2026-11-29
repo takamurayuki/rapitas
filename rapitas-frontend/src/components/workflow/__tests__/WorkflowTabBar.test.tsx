@@ -64,3 +64,66 @@ describe('WorkflowTabBar regenerating indicator', () => {
     expect(queryByText('tabBar.regenerating')).toBeNull();
   });
 });
+
+const IMPLEMENT_TAB: WorkflowTab = {
+  id: 'implement',
+  label: 'Implement',
+  icon: () => null,
+  emptyText: 'empty',
+} as unknown as WorkflowTab;
+
+/**
+ * The implement tab has no artifact file, so its done check follows the status
+ * (2026-11-29, user request): checked once verify passed, not while a repair
+ * round is reworking the code even though verify.md still exists.
+ */
+describe('WorkflowTabBar implement tab done check', () => {
+  const renderImplement = (effectiveStatus: 'in_progress' | 'verify_done' | 'completed') =>
+    render(
+      <WorkflowTabBar
+        tabs={[IMPLEMENT_TAB]}
+        activeTab="implement"
+        tabStatus={{ research: true, question: false, plan: true, verify: true }}
+        effectiveStatus={effectiveStatus}
+        onTabChange={() => {}}
+      />,
+    );
+
+  it('shows the done check once verify passed', () => {
+    expect(
+      renderImplement('verify_done').container.querySelector('svg.text-green-500'),
+    ).not.toBeNull();
+  });
+
+  it('shows the done check when the task is completed', () => {
+    expect(
+      renderImplement('completed').container.querySelector('svg.text-green-500'),
+    ).not.toBeNull();
+  });
+
+  it('shows no done check while implementation is still in progress, even with a verify.md', () => {
+    expect(renderImplement('in_progress').container.querySelector('svg.text-green-500')).toBeNull();
+  });
+});
+
+describe('WorkflowTabBar implement tab and self-verification', () => {
+  const renderWith = (implementationVerified: boolean) =>
+    render(
+      <WorkflowTabBar
+        tabs={[IMPLEMENT_TAB]}
+        activeTab="implement"
+        tabStatus={{ research: true, question: false, plan: true, verify: false }}
+        effectiveStatus="in_progress"
+        onTabChange={() => {}}
+        implementationVerified={implementationVerified}
+      />,
+    );
+
+  it('shows the done check while in progress once self-verification passed on the current code', () => {
+    expect(renderWith(true).container.querySelector('svg.text-green-500')).not.toBeNull();
+  });
+
+  it('shows no done check while in progress without a fresh passing self-verification', () => {
+    expect(renderWith(false).container.querySelector('svg.text-green-500')).toBeNull();
+  });
+});

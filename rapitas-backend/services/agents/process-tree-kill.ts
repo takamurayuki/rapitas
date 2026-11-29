@@ -27,6 +27,8 @@ export interface ProcessSnapshotEntry {
   birth?: string;
   /** Executable name, e.g. `bun.exe`. */
   exe?: string;
+  /** Same as `exe`; the name safe-kill-targets checks (Win32_Process.Name). */
+  name?: string;
 }
 
 /**
@@ -55,6 +57,7 @@ export function listWindowsProcessSnapshot(): ProcessSnapshotEntry[] {
       cmd: r.cmd,
       birth: r.birth,
       exe: r.exe,
+      ...(r.exe ? { name: r.exe } : {}),
     }));
   } catch (err) {
     logger.debug({ err }, '[process-tree-kill] snapshot enumeration failed');

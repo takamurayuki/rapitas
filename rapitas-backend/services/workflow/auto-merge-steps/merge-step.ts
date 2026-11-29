@@ -1,0 +1,133 @@
+/**
+ * auto-merge green step
+ *
+ * What the AutoMergeWatcher does once a PR is green: complete the task (pr mode)
+ * or merge and complete (merge mode). Also owns the transition mark. NOT
+ * responsible for deciding whether the PR is green.
+ */
+import { prisma } from '../../../config/database';
+import { createLogger } from '../../../config/logger';
+import { mergePullRequest } from '../../agents/orchestrator/git-operations/pr/branch-pr-ops';
+import { resolveIntegrationId } from '../../github/pr-link';
+import { recordTransition } from '../transition-recorder';
+import { notify } from '../auto-merge-notify';
+import { canContinueAutoMerge } from '../auto-merge-task-guard';
+import { verifierConfirmedForCompletion } from '../verifier-completion-check';
+import { completeTaskRow } from '../auto-merge-completion';
+import type { Candidate } from '../auto-merge-candidates';
+
+const log = createLogger('workflow:auto-merge-watcher');
+
+/** Record a terminal auto-merge outcome so the candidate is not reprocessed. */
+export async function mark(taskId: number, cause: string, reason: string): Promise<void> {
+  await recordTransition({
+    taskId,
+    fromStatus: 'completed',
+    toStatus: 'completed',
+    actor: 'system',
+    cause,
+    phase: 'verify',
+    metadata: { reason },
+  }).catch(() => {});
+}
+
+/**
+ * Complete or merge a green PR.
+ *
+ * @param c - The auto-merge candidate. / 自動マージ候補
+ * @param tryHandleConflict - DIRTY-conflict handler for a failed merge. / 競合処理
+ */
+export async function handleGreenPr(
+  c: Candidate,
+  tryHandleConflict: (c: Candidate, reason?: string) => Promise<boolean>,
+): Promise<void> {
+  // PR mode: CI is green and we DO NOT merge — completion is reaching green.
+  if (c.mode === 'pr') {
+    if (!(await completeTaskRow(c.taskId))) return;
+    await mark(c.taskId, 'pr_ci_completed', `PR #${c.prNumber} CI green`);
+    await notify({
+      taskId: c.taskId,
+      type: 'pr_ci_completed',
+      title: 'CI通過で完了',
+      message: `PR #${c.prNumber} のCIが通過したためタスクを完了にしました（マージは手動）。`,
+    });
+    log.info(
+      { taskId: c.taskId, prNumber: c.prNumber },
+      '[auto-merge] PR CI green — task completed (no merge, pr mode)',
+    );
+    return;
+  }
+
+  // A merge cannot be undone, so an unconfirmed verifier must not reach it
+  // either — completeTaskRow's re-check would only fire after the fact.
+  if (!(await verifierConfirmedForCompletion(c.taskId, 'merge_watcher'))) return;
+  const res = await mergePullRequest(c.cwd, c.prNumber, c.threshold, c.baseBranch, () =>
+    canContinueAutoMerge(c.taskId),
+  );
+  if (!(await canContinueAutoMerge(c.taskId))) return;
+  if (res.success) {
+    // Under staged completion the task is still in-progress at verify_done;
+    // completing on merge is the merge-mode completion point. Idempotent for
+    // the legacy path where the task was already done.
+    if (!(await completeTaskRow(c.taskId))) return;
+    // Sync the LOCAL PR mirror to merged. The watcher merged on GitHub, but
+    // nothing else updates the local GitHubPullRequest row (there is no webhook
+    // in dev), so it kept showing 'open' even though the PR was merged — the
+    // "PR won't merge" the user saw was actually a stale local state.
+    // MUST scope by the repo behind c.cwd: prNumber collides across the
+    // repos sharing this table, so an unscoped update also flipped ANOTHER
+    // project's same-numbered open PR to merged, silently removing it from
+    // its own auto-merge candidacy. Fail-closed on an unresolvable
+    // integration — a stale-open local row self-heals on the next GitHub
+    // sync, a clobbered foreign row does not.
+    const syncIntegrationId = await resolveIntegrationId(prisma, null, c.cwd).catch(() => null);
+    if (syncIntegrationId == null) {
+      log.warn(
+        { taskId: c.taskId, prNumber: c.prNumber, cwd: c.cwd },
+        "[auto-merge] Could not resolve this candidate's GitHub integration — skipping the local PR mirror sync to avoid clobbering another repo's same-numbered PR",
+      );
+    } else {
+      await prisma.gitHubPullRequest
+        .updateMany({
+          where: { integrationId: syncIntegrationId, prNumber: c.prNumber, state: 'open' },
+          data: { state: 'merged', updatedAt: new Date() },
+        })
+        .catch((err) =>
+          log.warn(
+            { err, prNumber: c.prNumber },
+            '[auto-merge] Failed to sync local PR row to merged',
+          ),
+        );
+    }
+    await mark(c.taskId, 'auto_merged', `strategy=${res.mergeStrategy}`);
+    await notify({
+      taskId: c.taskId,
+      type: 'auto_merge_success',
+      title: '自動マージ完了',
+      message: `PR #${c.prNumber} をCI通過後に自動マージしました（${res.mergeStrategy}）`,
+    });
+    log.info({ taskId: c.taskId, prNumber: c.prNumber }, '[auto-merge] Merged after CI pass');
+  } else if (res.retriable) {
+    // Head branch was behind base; mergePullRequest updated it. Do NOT mark
+    // terminal — the branch update triggers a fresh CI run; the next tick
+    // re-evaluates and merges once checks are green and the branch is current.
+    log.info(
+      { taskId: c.taskId, prNumber: c.prNumber, reason: res.error },
+      '[auto-merge] Head behind base — updated branch, will retry next tick',
+    );
+  } else if (await tryHandleConflict(c, res.error)) {
+    // A real merge conflict — handled by auto-filing a resolution task (or
+    // waiting on an in-flight one / parking after the bound). Either way the
+    // candidate is NOT marked terminal here so a later tick re-merges once the
+    // conflict task pushes its fix and the PR goes CLEAN.
+    return;
+  } else {
+    await mark(c.taskId, 'auto_merge_blocked', `merge failed: ${res.error}`);
+    await notify({
+      taskId: c.taskId,
+      type: 'auto_merge_failed',
+      title: '自動マージ失敗',
+      message: `PR #${c.prNumber} はCI通過後のマージに失敗しました。手動で確認してください: ${res.error ?? ''}`,
+    });
+  }
+}

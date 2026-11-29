@@ -15,6 +15,7 @@ import { registerVerifyCompletion } from '../../../../services/workflow/verify-c
 import { runVerifyCompletionGate } from './verify-completion-gate';
 import { runAdversarialDiffReview } from './verify-adversarial-review';
 import { runVerifyCommitPrCompletion, type CommitPrCompletionOutcome } from './verify-commit-pr';
+import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
 
 /**
  * Runs the post-save automation for a verify.md that just reached `verify_done`.
@@ -70,6 +71,25 @@ export async function runVerifyPostSaveAutomation(params: {
       preferredBaseBranchForVerify,
     });
 
+    // NOTE: The verifier is judged again only now, once the jury did not stop
+    // (task 1589): a below-tier relief needs the jury's pass on this diff, and
+    // the tier ledger records a pass — eligible or relieved — only after it.
+    // A deferred (model not reported) or stale save is not re-judged here.
+    let reliefBlocked = false;
+    const juryLetThrough =
+      !adversarial.verifyGateBlocked &&
+      !adversarial.staleVerifyRequest &&
+      completionGate.completionDeferred !== true;
+    if (juryLetThrough && !completionGate.verifyGateBlocked) {
+      const relief = await holdIfVerifierIneligible({
+        taskId,
+        source: 'http_save',
+        phase: 'in_run',
+        reliefMode: 'evaluate',
+      });
+      reliefBlocked = relief.outcome !== 'ok';
+    }
+
     return runVerifyCommitPrCompletion({
       completionReceipt: params.completionReceipt,
       taskId,
@@ -79,7 +99,9 @@ export async function runVerifyPostSaveAutomation(params: {
       // lets the jury run above but never commit/PR/complete here — the run's
       // epilogue or the manual post-run settle decides once the model is known.
       verifyGateBlocked:
-        adversarial.verifyGateBlocked || completionGate.completionDeferred === true,
+        adversarial.verifyGateBlocked ||
+        completionGate.completionDeferred === true ||
+        reliefBlocked,
       staleVerifyRequest: adversarial.staleVerifyRequest,
       isConflictResolutionTask,
       conflictTask,

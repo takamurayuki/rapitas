@@ -8,6 +8,8 @@
 import { observeWorkflowStage } from './workflow-stage-timing';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
+import { ownedPhase, resumedPhase } from './auto-run/ci-wait/ci-repair-handoff';
+import * as directSlot from './workflow-direct-slot';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
 import { type WorkflowAdvanceResult } from './workflow-agent-executor';
 import {
@@ -19,6 +21,7 @@ import {
 } from '../agents/task-execution-lock';
 import { narrowWorkflowStatus } from './workflow-types.guards.generated';
 import { admitAdvance } from '../scheduling/auto-restart-merged-code/guarded-start';
+import { getOrCreateDevConfig } from './workflow-orchestrator-dev-config';
 import { runPreflight } from './workflow-orchestrator-preflight';
 import { guardImplementOverlap } from './workflow-orchestrator-overlap-guard';
 import { guardCalendarPhaseBoundary } from './workflow-orchestrator-calendar-guard';
@@ -27,6 +30,7 @@ import { runPreflightProbe } from './workflow-orchestrator-preflight-probe';
 import { guardPlanValidity } from './workflow-orchestrator-plan-guard';
 import { guardProtectedPathMode } from './workflow-orchestrator-protected-path-guard';
 import { guardParallelRecheck } from './auto-run/parallel/recheck/recheck-gate';
+import { guardBudgetBeforeDispatch } from './budget-dispatch-guard';
 import {
   buildExecutionContext,
   resolveEffectiveModel,
@@ -58,22 +62,6 @@ export class WorkflowOrchestrator {
       WorkflowOrchestrator.instance = new WorkflowOrchestrator();
     }
     return WorkflowOrchestrator.instance;
-  }
-
-  /**
-   * Get or create the DeveloperModeConfig required for AgentSession creation.
-   *
-   * @param taskId - The task ID. / タスクID
-   * @returns The DeveloperModeConfig record. / DeveloperModeConfigレコード
-   */
-  private async getOrCreateDevConfig(taskId: number) {
-    let devConfig = await prisma.developerModeConfig.findUnique({ where: { taskId } });
-    if (!devConfig) {
-      devConfig = await prisma.developerModeConfig.create({
-        data: { taskId, isEnabled: true },
-      });
-    }
-    return devConfig;
   }
 
   /**
@@ -113,6 +101,10 @@ export class WorkflowOrchestrator {
       };
     }
     try {
+      const held =
+        ownedPhase.getStore()?.taskId !== taskId &&
+        (await directSlot.getCiRepairAdvanceHold?.(taskId));
+      if (held) return held;
       return await this.advanceAdmitted(taskId, language);
     } finally {
       admission.release();
@@ -149,7 +141,9 @@ export class WorkflowOrchestrator {
       if (getTaskExecutionCancellationVersion(taskId) !== cancellationVersion) {
         throw new ExecutionCancelledError('Workflow continuation cancelled by stop request');
       }
-      return this.advanceWorkflow(nextTaskId, nextLanguage);
+      return ownedPhase.exit(() =>
+        resumedPhase.exit(() => this.advanceWorkflow(nextTaskId, nextLanguage)),
+      );
     };
     const assertOwnership = () => {
       if (!owner || getTaskExecutionLockOwner(taskId) !== owner) {
@@ -255,6 +249,20 @@ export class WorkflowOrchestrator {
       roleConfig,
       agentConfig,
     );
+    // Task 1588: stop a review role the budget cap pushed below the implementer.
+    const budget = await observeWorkflowStage(taskId, 'budget-guard', () =>
+      guardBudgetBeforeDispatch({
+        taskId,
+        role: transition.role,
+        modelId: effectiveModelId,
+        modelSource: 'routed',
+        source: 'orchestrator',
+      }),
+    );
+    if (!budget.proceed) {
+      const held = budget.detail; // the halt column makes the runner park the queue item
+      return { success: true, skipped: true, role: transition.role, status: currentStatus, held };
+    }
     assertOwnership();
     await observeWorkflowStage(taskId, 'status-reconcile', () =>
       reconcileTaskStatusBeforeRun(taskId, currentStatus),
@@ -273,11 +281,7 @@ export class WorkflowOrchestrator {
       effectiveModelId,
       currentStatus,
       advanceFn,
-      devConfigFn: this.getOrCreateDevConfig.bind(this),
+      devConfigFn: getOrCreateDevConfig,
     });
   }
 }
-
-// NOTE: tryProviderFallback / hasProviderErrorInOutput moved verbatim to
-// workflow-provider-fallback.ts (file-size ratchet) and instrumented there
-// with recovery-metrics recording (task 641). Behavior is unchanged.
