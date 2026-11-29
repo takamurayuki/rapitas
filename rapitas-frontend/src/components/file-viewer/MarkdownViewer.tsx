@@ -8,6 +8,7 @@
  * emoji→icon substitution) live in ./markdown-viewer-components.
  */
 
+import { rehypeTableColumnAlign } from '../markdown/table-column-align';
 import { useEffect, useState, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
@@ -144,7 +145,11 @@ export default function MarkdownViewer({
       )}
 
       <div ref={contentRef} className="prose prose-zinc dark:prose-invert max-w-none">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeTableColumnAlign]}
+          components={components}
+        >
           {content}
         </ReactMarkdown>
       </div>

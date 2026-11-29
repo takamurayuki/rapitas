@@ -254,7 +254,11 @@ export function isIconOnlyCellContent(node: ReactNode): boolean {
   // NOTE: Limited to icon-only cells (2026-11-29). Centring 1-2 character text
   // (低/中/高, "OK"), dash placeholders and empty cells left them floating
   // mid-cell between left-aligned neighbours and was hard to read.
-  const text = flattenNodeText(node);
+  return isIconOnlyText(flattenNodeText(node));
+}
+
+/** Text form of isIconOnlyCellContent, for the table column-alignment plugin. */
+export function isIconOnlyText(text: string): boolean {
   if (!EMOJI_TEST_RE.test(text)) return false;
   return text.replace(EMOJI_SPLIT_RE, '').replace(/️/g, '').replace(/\s+/g, '').length === 0;
 }
