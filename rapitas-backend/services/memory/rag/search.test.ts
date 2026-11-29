@@ -28,7 +28,7 @@ describe('vectorSearch', () => {
     ]);
     const result = await vectorSearch({ query: 'test query' });
     expect(result).toEqual([{ knowledgeEntryId: 1, similarity: 0.9, textPreview: 'preview' }]);
-    expect(mockGenerateEmbedding).toHaveBeenCalledWith('test query');
+    expect(mockGenerateEmbedding).toHaveBeenCalledWith('test query', 'query');
   });
 
   test('applies default limit/minSimilarity/excludeIds', async () => {
@@ -236,5 +236,40 @@ describe('searchKnowledge', () => {
     ]);
     const result = await searchKnowledge({ query: 'q', limit: 1 });
     expect(result).toHaveLength(1);
+  });
+});
+
+describe('searchKnowledge — candidateIds (task 1606)', () => {
+  test('passes the candidate set to the vector scan so it applies BEFORE the top-N cut', async () => {
+    mockSearchSimilar.mockClear();
+    mockSearchSimilar.mockReturnValueOnce([
+      { knowledgeEntryId: 42, similarity: 0.7, textPreview: null },
+    ]);
+    mockFindMany.mockResolvedValueOnce([
+      {
+        id: 42,
+        title: 'small theme',
+        content: 'c',
+        category: 'x',
+        confidence: 1,
+        forgettingStage: 'active',
+        tags: '[]',
+        createdAt: new Date(),
+        taskId: null,
+        validationStatus: 'pending',
+      },
+    ]);
+    const candidates = new Set([42]);
+    const result = await searchKnowledge({ query: 'q', limit: 1, candidateIds: candidates });
+    expect(result.map((r) => r.id)).toEqual([42]);
+    const call = mockSearchSimilar.mock.calls[0] as unknown[];
+    expect(call[5]).toBe(candidates);
+  });
+
+  test('embeds the query with purpose=query', async () => {
+    mockGenerateEmbedding.mockClear();
+    mockSearchSimilar.mockReturnValueOnce([]);
+    await vectorSearch({ query: 'q2' });
+    expect(mockGenerateEmbedding).toHaveBeenCalledWith('q2', 'query');
   });
 });

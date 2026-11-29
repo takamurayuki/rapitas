@@ -12,6 +12,7 @@
  */
 import { createLogger } from '../../../config/logger';
 import type { EmbeddingResult } from '../types';
+import { applyEmbeddingPrefix, type EmbeddingPurpose } from './embedding-multi';
 import { existsSync } from 'fs';
 import { join } from 'path';
 
@@ -254,16 +255,25 @@ export async function ensureEmbeddingReady(): Promise<string> {
 
 /**
  * Generate an embedding from text.
+ *
+ * @param text - Text to embed. / 埋め込む文
+ * @param purpose - `query` for search queries, `passage` for stored rows; only
+ *   e5-family models change their input by it. / 用途（e5 系のみ接頭辞が変わる）
+ * @returns Embedding and the model that produced it. / 埋め込みとモデル名
  */
-export async function generateEmbedding(text: string): Promise<EmbeddingResult> {
+export async function generateEmbedding(
+  text: string,
+  purpose: EmbeddingPurpose = 'passage',
+): Promise<EmbeddingResult> {
   const model = await ensureEmbeddingReady();
+  const input = applyEmbeddingPrefix(model, text, purpose);
 
   let embedding: number[];
 
   if (useSubprocess) {
-    embedding = await generateEmbeddingSubprocess(text, model);
+    embedding = await generateEmbeddingSubprocess(input, model);
   } else {
-    const output = await pipeline!(text, { pooling: 'mean', normalize: true });
+    const output = await pipeline!(input, { pooling: 'mean', normalize: true });
     embedding = Array.from(output.data as Float32Array);
   }
 

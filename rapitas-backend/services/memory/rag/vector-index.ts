@@ -116,6 +116,7 @@ export function searchSimilar(
   minSimilarity = 0.5,
   excludeIds: number[] = [],
   model?: string,
+  candidateIds?: ReadonlySet<number>,
 ): VectorSearchResult[] {
   const database = getDb();
 
@@ -148,6 +149,9 @@ export function searchSimilar(
 
   for (const row of rows) {
     if (excludeIds.includes(row.knowledge_entry_id)) continue;
+    // NOTE: the candidate set must apply before the top-`limit` cut below,
+    // otherwise a small theme's rows are crowded out by other themes (task 1606).
+    if (candidateIds && !candidateIds.has(row.knowledge_entry_id)) continue;
 
     const storedEmbedding = blobToEmbedding(row.embedding);
     const similarity = cosineSimilarity(queryEmbedding, storedEmbedding);

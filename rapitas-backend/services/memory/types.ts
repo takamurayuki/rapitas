@@ -11,7 +11,8 @@ export type KnowledgeSourceType =
   | 'user_learning'
   | 'task_pattern'
   | 'distilled_procedure'
-  | 'consolidated';
+  | 'consolidated'
+  | 'supervisor_lesson';
 
 export type KnowledgeCategory =
   | 'procedure'
@@ -223,6 +224,8 @@ export interface KnowledgeSearchOptions {
   stageWeights?: Partial<Record<ForgettingStage, number>>;
   /** Vector candidate pool = limit × multiplier (defaults to recall config). */
   candidateMultiplier?: number;
+  /** Only these entry ids are eligible; applied before the top-N cut (task 1606). */
+  candidateIds?: ReadonlySet<number>;
 }
 
 export interface KnowledgeListOptions {

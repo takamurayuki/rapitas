@@ -137,3 +137,21 @@ describe('model-scoped search / countEmbeddingsByModel / getEmbeddingModels', ()
     expect(getEmbeddingModels([]).size).toBe(0);
   });
 });
+
+describe('searchSimilar — candidateIds (task 1606)', () => {
+  test('filters by the candidate set before truncating to limit', () => {
+    const big = [TEST_ID_BASE + 61, TEST_ID_BASE + 62, TEST_ID_BASE + 63];
+    const small = TEST_ID_BASE + 64;
+    for (const id of big) {
+      testIds.push(id);
+      upsertEmbedding(id, [1, 0, 0], 'other theme', 'cand-test-model');
+    }
+    testIds.push(small);
+    upsertEmbedding(small, [0.8, 0.6, 0], 'small theme', 'cand-test-model');
+    // Without candidates the top-1 is one of the higher-similarity other rows.
+    const all = searchSimilar([1, 0, 0], 1, 0.5, [], 'cand-test-model');
+    expect(all[0].knowledgeEntryId).not.toBe(small);
+    const scoped = searchSimilar([1, 0, 0], 1, 0.5, [], 'cand-test-model', new Set([small]));
+    expect(scoped.map((r) => r.knowledgeEntryId)).toEqual([small]);
+  });
+});

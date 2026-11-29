@@ -32,7 +32,9 @@ const log = createLogger('memory:recall:hybrid');
  * exposing the base over MCP is used at all. Folding it into `api` would hide
  * that behind the app's own traffic.
  */
-export type RecallSource = 'workflow' | 'task_rag' | 'api' | 'mcp';
+// NOTE: `rapi` (task 1606) is ラピ's decision evidence; it is outside
+// AGENT_SOURCES so it shows in `bySource` only and never in agent recall rate.
+export type RecallSource = 'workflow' | 'task_rag' | 'api' | 'mcp' | 'rapi';
 
 /** Options for {@link searchKnowledgeHybrid}. */
 export interface HybridSearchOptions {
@@ -48,6 +50,8 @@ export interface HybridSearchOptions {
   lexicalMinScore?: number;
   /** Retry without themeId when the theme-scoped search returns nothing. */
   themeFallback?: boolean;
+  /** Only these entry ids are eligible on every channel (structural pre-filter). */
+  candidateIds?: ReadonlySet<number>;
   /** When set, one `memory_recall_attempt` event is recorded (fire-and-forget). */
   telemetry?: { source: RecallSource; taskId?: number };
 }
@@ -87,8 +91,10 @@ async function hydrate(
   stages: ForgettingStage[],
   themeId: number | undefined,
   category: KnowledgeCategory | undefined,
+  candidateIds?: ReadonlySet<number>,
 ): Promise<Map<number, VectorRow>> {
   const out = new Map<number, VectorRow>();
+  if (candidateIds) ids = ids.filter((id) => candidateIds.has(id));
   if (ids.length === 0) return out;
   const where: Record<string, unknown> = {
     id: { in: ids },
@@ -141,7 +147,9 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
     lexicalMinScore = cfg.lexicalMinScore,
     themeFallback = false,
     telemetry,
+    candidateIds,
   } = options;
+  const scope = candidateIds ? { candidateIds } : {};
   const started = Date.now();
 
   const runPass = async (themeId: number | undefined): Promise<PassResult> => {
@@ -154,6 +162,7 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
         stageWeights,
         themeId,
         category,
+        ...scope,
       }).catch((err: unknown): VectorRow[] => {
         log.warn({ err }, '[recall] vector channel failed — continuing with lexical only');
         return [];
@@ -166,6 +175,7 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
             stageWeights,
             themeId,
             category,
+            ...scope,
           }).catch((err: unknown): LexicalHit[] => {
             log.warn({ err }, '[recall] lexical channel failed — continuing with vector only');
             return [];
@@ -184,6 +194,7 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
       stages,
       themeId,
       category,
+      candidateIds,
     );
 
     const hits: HybridHit[] = [];
