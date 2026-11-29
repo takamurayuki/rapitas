@@ -172,12 +172,14 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       // after a moment that had already passed. Stamping early overlaps
       // instead: a row written during the query may come back twice, and a
       // merge by id is idempotent. Only skipping loses data.
-      const nextSince = new Date().toISOString();
+      const stamped = new Date().toISOString();
       const changed = await buildTaskSinceConditions(prisma, sinceDate);
+      // Advancing past an unread queue would drop a hold's removal for good.
+      const nextSince = changed.complete ? stamped : sinceDate.toISOString();
 
       const [updated, totalCount, allIds] = await Promise.all([
         prisma.task.findMany({
-          where: { ...baseWhere, OR: changed },
+          where: { ...baseWhere, OR: changed.conditions },
           include: {
             subtasks: {
               orderBy: { createdAt: 'asc' },

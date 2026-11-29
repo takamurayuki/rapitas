@@ -41,7 +41,7 @@ const oldItem = (taskId: number, result: string | null = null) =>
 /** GET /tasks?since= と同じ形(親だけ + OR)で行を引く。 */
 async function changedIds(since: Date = SINCE) {
   const rows = await db.task.findMany({
-    where: { parentId: null, OR: await buildTaskSinceConditions(client, since) },
+    where: { parentId: null, OR: (await buildTaskSinceConditions(client, since)).conditions },
     select: { id: true },
     orderBy: { id: 'asc' },
   });
@@ -105,13 +105,20 @@ describe('buildTaskSinceConditions', () => {
     expect(await changedIds()).toEqual([task.id]);
   });
 
-  test('キューの読み取りに失敗したら従来の2条件だけを返す', async () => {
+  test('読み取れた場合は complete(境界を進めてよい)', async () => {
+    expect((await buildTaskSinceConditions(client, SINCE)).complete).toBe(true);
+  });
+
+  test('キューの読み取りに失敗したら従来の2条件と complete=false を返す', async () => {
     const failing = {
       workflowQueueItem: { findMany: () => Promise.reject(new Error('db down')) },
     } as unknown as PostgresClient;
-    expect(await buildTaskSinceConditions(failing, SINCE)).toEqual([
-      { updatedAt: { gt: SINCE } },
-      { subtasks: { some: { updatedAt: { gt: SINCE } } } },
-    ]);
+    expect(await buildTaskSinceConditions(failing, SINCE)).toEqual({
+      conditions: [
+        { updatedAt: { gt: SINCE } },
+        { subtasks: { some: { updatedAt: { gt: SINCE } } } },
+      ],
+      complete: false,
+    });
   });
 });

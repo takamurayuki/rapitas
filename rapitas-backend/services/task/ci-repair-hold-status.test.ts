@@ -205,4 +205,29 @@ describe('タスクの応答に載ること', () => {
     expect(body.tasks).toHaveLength(1);
     expect(body.tasks[0]).toMatchObject({ id: victim.id, autoRunCiRepairHold: null });
   });
+
+  test('キューを読めなかった差分取得は境界を進めず、次の取得で消去を届け直す', async () => {
+    const theme = await db.theme.create({ data: { name: 't' } });
+    const { victim, item } = await seed();
+    await db.task.update({ where: { id: victim.id }, data: { themeId: theme.id } });
+    await Bun.sleep(5);
+    const since = new Date().toISOString();
+    await Bun.sleep(5);
+    await db.workflowQueueItem.update({ where: { id: item.id }, data: { status: 'cancelled' } });
+
+    const delegate = db.workflowQueueItem;
+    const original = delegate.findMany;
+    delegate.findMany = (() => Promise.reject(new Error('db busy'))) as unknown as typeof original;
+    let failed: { nextSince: string; tasks: unknown[] };
+    try {
+      failed = await get(`/tasks?since=${since}`);
+    } finally {
+      delegate.findMany = original;
+    }
+    expect(failed.tasks).toEqual([]);
+    expect(failed.nextSince).toBe(since);
+
+    const retried = await get(`/tasks?since=${failed.nextSince}`);
+    expect(retried.tasks).toMatchObject([{ id: victim.id, autoRunCiRepairHold: null }]);
+  });
 });

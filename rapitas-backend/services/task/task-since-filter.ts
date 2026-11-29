@@ -18,12 +18,14 @@ import type { Prisma, PrismaClient } from '../../generated/prisma-postgres';
  *
  * @param prisma - Prisma client. / Prismaクライアント
  * @param since - Boundary of the previous fetch. / 前回取得の境界
- * @returns Conditions to pass as `where.OR`. / where.OR に渡す条件
+ * @returns Conditions to pass as `where.OR`, and `complete: false` when the queue
+ *   could not be read — the caller must then keep the old boundary. / where.OR の
+ *   条件と、キューを読めたか(false なら境界を進めない)
  */
 export async function buildTaskSinceConditions(
   prisma: PrismaClient,
   since: Date,
-): Promise<Prisma.TaskWhereInput[]> {
+): Promise<{ conditions: Prisma.TaskWhereInput[]; complete: boolean }> {
   const base: Prisma.TaskWhereInput[] = [
     { updatedAt: { gt: since } },
     { subtasks: { some: { updatedAt: { gt: since } } } },
@@ -35,10 +37,12 @@ export async function buildTaskSinceConditions(
       select: { taskId: true },
     });
     const ids = [...new Set(items.map((item) => item.taskId))];
-    if (ids.length === 0) return base;
-    return [...base, { id: { in: ids } }, { subtasks: { some: { id: { in: ids } } } }];
+    if (ids.length === 0) return { conditions: base, complete: true };
+    const queued = [{ id: { in: ids } }, { subtasks: { some: { id: { in: ids } } } }];
+    return { conditions: [...base, ...queued], complete: true };
   } catch {
-    // Losing the queue clause only delays the badge; the list must still load.
-    return base;
+    // The list must still load. A queue-only change in this window is not lost
+    // as long as the caller asks for the same window again.
+    return { conditions: base, complete: false };
   }
 }
