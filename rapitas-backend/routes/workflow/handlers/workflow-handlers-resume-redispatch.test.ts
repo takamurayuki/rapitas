@@ -14,6 +14,14 @@ const mockPrisma = {
     findFirst: mockFindFirstExecution,
   },
 };
+// Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
+const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
+const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
+mock.module('./workflow-handlers-resume-decision-hold', () => ({
+  redispatchHeldByDecision: decisionHeld,
+  reconcileDecisionsAfterAnswer: decisionReconcile,
+}));
+
 mock.module('../../../config', () => ({
   prisma: mockPrisma,
   createLogger: () => ({ info: () => {}, error: () => {}, warn: () => {}, debug: () => {} }),
@@ -199,5 +207,36 @@ describe('intake answer under AutoRun', () => {
     await triggerReExecutionAfterAnswer(894);
     expect(mockSetCurrentTask).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+});
+
+// Task 1537: the re-dispatch after an answer waits while the task still waits on a person.
+describe('decision hold before re-dispatch', () => {
+  beforeEach(() => {
+    decisionHeld.mockReset().mockResolvedValue(false);
+  });
+
+  test('a held task is not enqueued or claimed on the auto-run path', async () => {
+    mockResolveTaskThemeId.mockResolvedValue({ id: 829, themeId: 42 });
+    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: null });
+    decisionHeld.mockResolvedValue(true);
+    await triggerRedispatchAfterResume(829);
+    expect(decisionHeld).toHaveBeenCalledWith(829, true);
+    expect(mockEnqueue).not.toHaveBeenCalled();
+    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+  });
+
+  test('a held task is not advanced on the manual path, which ignores the exclusion flag', async () => {
+    decisionHeld.mockResolvedValue(true);
+    await triggerReExecutionAfterAnswer(512);
+    expect(decisionHeld).toHaveBeenCalledWith(512, false);
+    expect(mockAdvance).not.toHaveBeenCalled();
+  });
+
+  test('not held: the auto-run re-dispatch enqueues as before', async () => {
+    mockResolveTaskThemeId.mockResolvedValue({ id: 829, themeId: 42 });
+    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: null });
+    await triggerRedispatchAfterResume(829);
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
   });
 });

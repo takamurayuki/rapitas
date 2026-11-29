@@ -19,6 +19,7 @@ import { taskVanishedMessage } from './queue-vanished-task-policy';
 import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
+import { claimStillAllowed, readClaimDecision } from './queue-dequeue-candidate-decision';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -167,6 +168,19 @@ export async function tryDequeueCandidate(
     }
   }
 
+  // Human-decision check (task 1537): a task that came to wait on a person —
+  // or that a person excluded — after it was selected is not started. GitHub
+  // is read here, outside the transaction; the item stays queued for a later pass.
+  const decision = await readClaimDecision(candidate.taskId);
+  if (decision.blocked) {
+    logCycleEvent('task.dequeue_skipped', {
+      task: candidate.taskId,
+      reason: decision.reason,
+      msg: 'claim refused: the task waits on a human decision or is excluded',
+    });
+    return null;
+  }
+
   // Start execution (transaction prevents race conditions)
   const updated = await prisma.$transaction(
     async (tx) => {
@@ -177,6 +191,8 @@ export async function tryDequeueCandidate(
       if (!current || current.status !== 'queued') {
         return null; // Already acquired by another worker
       }
+      // The verdict above is stale if the task was excluded or changed since.
+      if (!(await claimStillAllowed(tx, candidate.taskId, decision))) return null;
       if (!(await canAcquireRepairQueue(tx, current))) {
         // Overlap-held tasks never write a repair receipt (task 954: this
         // admission check is orthogonal to guardImplementOverlap), so

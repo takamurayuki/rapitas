@@ -1,7 +1,7 @@
 /**
  * Supervision services barrel
  *
- * Public API of the supervision acceptance gate (task 904).
+ * Public API of the supervision acceptance gate (task 904) and the human-decision inbox (task 1537).
  */
 export * from './supervision-events';
 export {
@@ -46,3 +46,14 @@ export {
   startSupervisionHeartbeatScheduler,
   stopSupervisionHeartbeatScheduler,
 } from './supervision-heartbeat-scheduler';
+export { listDecisions, collectDecisions } from './decision-inbox';
+export {
+  getDecisionList,
+  requestDecisionInboxReconcile,
+  startDecisionInboxScheduler,
+  stopDecisionInboxScheduler,
+  syncDecisionInbox,
+} from './decision-inbox-service';
+export { findPendingDecisionKinds } from './decision-inbox-task-check';
+export { questionNeedsHuman } from './decision-inbox-question';
+export { DECISION_KINDS, type DecisionItem, type DecisionKind, type DecisionList } from './decision-inbox-types';

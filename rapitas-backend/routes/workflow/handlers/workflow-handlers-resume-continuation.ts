@@ -21,6 +21,7 @@ import {
   writeWorkflowFile,
 } from '../../../services/workflow/workflow-file-utils';
 import { triggerRedispatchAfterResume } from './workflow-handlers-resume-redispatch';
+import { reconcileDecisionsAfterAnswer } from './workflow-handlers-resume-decision-hold';
 import { readQuestionMetadata } from '../../../services/workflow/question-kind-resolver';
 import {
   applyQuestionAnswerByKind,
@@ -214,6 +215,8 @@ export async function handleResumeFromQuestion({ params, set }: ResumeContext): 
 
   try {
     const result = await applyResumeFromQuestionAnswer({ taskId, actor: 'user' });
+    // Task 1537: the person's resume may settle the inbox's decision.
+    await reconcileDecisionsAfterAnswer(result.taskId, 'resume');
     return {
       taskId: result.taskId,
       ok: true,

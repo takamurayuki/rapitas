@@ -326,6 +326,7 @@ export async function updateTask(prisma: PrismaInstance, taskId: number, input: 
     completing,
     completionAt,
     workspaceId: currentTask.workspaceId ?? null,
+    explicitAutoRunExcluded: fields.autoRunExcluded, // ends the decision inbox's ownership (#1537)
   });
   followTheme();
 

@@ -17,6 +17,8 @@ import {
   setCurrentTask,
 } from '../../../services/workflow/auto-run/theme-auto-run-service';
 
+import { redispatchHeldByDecision } from './workflow-handlers-resume-decision-hold';
+
 const log = createLogger('routes:workflow:resume');
 
 /**
@@ -41,7 +43,10 @@ export async function triggerReExecutionAfterAnswer(taskId: number): Promise<voi
   try {
     const theme = await resolveTaskThemeId(taskId);
     const state = theme?.themeId ? await getAutoRunState(theme.themeId) : null;
-    if (state?.enabled && state.status === 'running') {
+    const autoRunActive = !!state?.enabled && state.status === 'running';
+    // Task 1537: a task still waiting on a person (or excluded, on the auto-run path) is not re-run.
+    if (await redispatchHeldByDecision(taskId, autoRunActive)) return;
+    if (autoRunActive) {
       // The manual execute route rejects AUTO_RUN_ACTIVE. Queue through the
       // scheduler instead; a successful claim also rebases lastRunAt so the
       // question's waiting time cannot trip the resumed run's hard ceiling.
@@ -116,6 +121,9 @@ export async function triggerRedispatchAfterResume(taskId: number): Promise<void
       // backlog selection once that task completes.
       return;
     }
+
+    // Task 1537: reconcile first; a remaining decision or a person's exclusion holds the nudge.
+    if (await redispatchHeldByDecision(taskId, true)) return;
 
     try {
       await WorkflowQueueService.getInstance().enqueue({ taskId, themeId, priority: 50 });

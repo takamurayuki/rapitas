@@ -25,6 +25,14 @@ const mockPrisma = {
     findFirst: mockFindFirstTransition,
   },
 };
+// Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
+const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
+const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
+mock.module('./workflow-handlers-resume-decision-hold', () => ({
+  redispatchHeldByDecision: decisionHeld,
+  reconcileDecisionsAfterAnswer: decisionReconcile,
+}));
+
 mock.module('../../../config', () => ({
   prisma: mockPrisma,
   createLogger: () => ({ info: () => {}, error: () => {}, warn: () => {}, debug: () => {} }),

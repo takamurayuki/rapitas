@@ -397,6 +397,32 @@ describe('updateTask — フィールドマッピング', () => {
     };
     expect(call.data.autoRunExcluded).toBe(true);
   });
+
+  test('明示した autoRunExcluded は受付箱の失効記録と同じトランザクションで書く (#1537)', async () => {
+    setupFindUnique({ status: 'todo', parentId: null }, { id: 1, status: 'todo', parentId: null });
+    const create = mock((args: unknown) => ({ op: 'create', args }));
+    const tx = mock(async (ops: unknown[]) => ops);
+    const db = {
+      ...mockPrisma,
+      assistantAction: { findMany: mock(async () => []), create },
+      $transaction: tx,
+    };
+    await updateTask(db as never, 1, { autoRunExcluded: true });
+    expect(tx).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
+    const data = (create.mock.calls[0]![0] as { data: { capabilityId: string; resultJson: string } })
+      .data;
+    expect(data.capabilityId).toBe('decision-inbox.invalidate');
+    expect(JSON.parse(data.resultJson)).toMatchObject({ value: true, source: 'PATCH /tasks/:id' });
+  });
+
+  test('autoRunExcluded を省略した更新は失効記録を書かない (#1537)', async () => {
+    setupFindUnique({ status: 'todo', parentId: null }, { id: 1, status: 'todo', parentId: null });
+    const create = mock(() => ({}));
+    const db = { ...mockPrisma, assistantAction: { findMany: mock(async () => []), create } };
+    await updateTask(db as never, 1, { title: 'x' });
+    expect(create).not.toHaveBeenCalled();
+  });
 });
 
 describe('manual hold revision', () => {

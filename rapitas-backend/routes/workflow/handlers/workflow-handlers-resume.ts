@@ -19,6 +19,7 @@ import {
   writeWorkflowFile,
 } from '../../../services/workflow/workflow-file-utils';
 import { triggerReExecutionAfterAnswer } from './workflow-handlers-resume-redispatch';
+import { reconcileDecisionsAfterAnswer } from './workflow-handlers-resume-decision-hold';
 import {
   applyQuestionAnswerByKind,
   type QuestionAnswerKind,
@@ -305,6 +306,8 @@ export async function handleAnswerWorkflowQuestion({
     // task would sit with no agent and no queue item (task 1310). Runs outside the task lock.
     // A person's answer is the new hypothesis a no-progress halt waits for (task 520).
     await releaseHaltOnHumanAnswer(result.taskId, answer, sourceLabel).catch(() => false);
+    // Task 1537: the answer may settle the inbox's decision; put back an exclusion it owns.
+    await reconcileDecisionsAfterAnswer(result.taskId, 'answer');
     if (result.kind === 'plan_revision') await triggerReExecutionAfterAnswer(result.taskId);
     return {
       taskId: result.taskId,
