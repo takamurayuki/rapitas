@@ -56,13 +56,18 @@ type ModelPipeline = (
  * Build an embedder bound to one model (in-process, single WASM thread).
  *
  * @param model - Model id to load. / 読み込むモデル
+ * @param deps - Optional module loader (tests). / モジュールの読み込み
  * @returns Function embedding a text for a purpose. / 埋め込み関数
  * @throws {Error} When the model or the ONNX config cannot be loaded. / 読み込み失敗時
  */
 export async function createModelEmbedder(
   model: string,
+  deps: { loadModule?: () => Promise<unknown> } = {},
 ): Promise<(text: string, purpose: EmbeddingPurpose) => Promise<number[]>> {
-  const mod = (await import('@xenova/transformers')) as unknown as {
+  // NOTE: the loader is injectable so the evaluation path (factory → pipeline
+  // → prefix) is tested without downloading a model (M1).
+  const load = deps.loadModule ?? (() => import('@xenova/transformers'));
+  const mod = (await load()) as {
     pipeline: (task: string, model: string) => Promise<unknown>;
     env?: { backends?: { onnx?: { wasm?: Record<string, unknown> } } };
   };

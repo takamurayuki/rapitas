@@ -6,7 +6,7 @@
  */
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 
-type Row = { id: number; title: string; content: string };
+type Row = { id: number; title: string; content: string; validationStatus?: string };
 let rows: Row[] = [];
 let storedModels = new Map<number, string>();
 let byModel: Record<string, number> = {};
@@ -31,8 +31,26 @@ mock.module('../../../../config/database', () => ({
   prisma: {
     knowledgeEntry: {
       count: () => Promise.resolve(rows.length),
-      findMany: ({ where, take }: { where: { id: { gt: number } }; take: number }) =>
-        Promise.resolve(rows.filter((r) => r.id > where.id.gt).slice(0, take)),
+      findMany: ({
+        where,
+        take,
+      }: {
+        where: { id: { gt: number }; validationStatus?: { not: string } };
+        take: number;
+      }) =>
+        Promise.resolve(
+          rows
+            .filter((r) => r.id > where.id.gt)
+            .filter(
+              (r) => !where.validationStatus || r.validationStatus !== where.validationStatus.not,
+            )
+            .slice(0, take)
+            .map((r) => ({ ...r })), // copies, like a real DB read
+        ),
+      findFirst: ({ where }: { where: { id: number } }) =>
+        Promise.resolve(rows.find((r) => r.id === where.id) ?? null).then((r) =>
+          r ? { ...r } : null,
+        ),
     },
     memoryTaskQueue: { findFirst: () => Promise.resolve(existingJob) },
   },
@@ -170,5 +188,34 @@ describe('maybeEnqueueReindex', () => {
     process.env.RAPITAS_KB_REINDEX_AUTO = '0';
     expect(await maybeEnqueueReindex(fakeQueue)).toBeNull();
     expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe('runReindexBatch — 本文の更新・取り消しとの競合（task 1606 M4/再索引）', () => {
+  test('取り消し済み（rejected）の行は埋め込み直さない', async () => {
+    rows[0].validationStatus = 'rejected';
+    const r = await runReindexBatch({ pauseMs: 0 });
+    expect(mockUpsert.mock.calls.map((c) => c[0])).toEqual([3]);
+    expect(r.reembedded).toBe(1);
+  });
+
+  test('埋め込みの生成中に本文が変わった・取り消された行は保存しない', async () => {
+    mockGenerateEmbedding.mockImplementation((text: string) => {
+      if (text.startsWith('A')) rows[0].content = 'a (edited)';
+      if (text.startsWith('C')) rows[2].validationStatus = 'rejected';
+      return Promise.resolve({ embedding: [1, 0, 0], model: 'new-model', dimension: 3 });
+    });
+    const r = await runReindexBatch({ pauseMs: 0 });
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(r.skippedStale).toBe(2);
+    expect(r.reembedded).toBe(0);
+  });
+
+  test('保存は生成結果の実モデル名で行う（フォールバック時も設定名で偽らない）', async () => {
+    mockGenerateEmbedding.mockImplementation(() =>
+      Promise.resolve({ embedding: [1, 0, 0], model: 'fallback-model', dimension: 3 }),
+    );
+    await runReindexBatch({ pauseMs: 0 });
+    expect(mockUpsert.mock.calls.every((c) => c[3] === 'fallback-model')).toBe(true);
   });
 });

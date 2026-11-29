@@ -84,7 +84,7 @@ export function upsertEmbedding(
     INSERT INTO embeddings (knowledge_entry_id, embedding, embedding_model, dimension, text_preview)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(knowledge_entry_id)
-    DO UPDATE SET embedding = ?, embedding_model = ?, text_preview = ?, created_at = datetime('now')
+    DO UPDATE SET embedding = ?, embedding_model = ?, dimension = ?, text_preview = ?, created_at = datetime('now')
   `);
 
   stmt.run(
@@ -95,6 +95,8 @@ export function upsertEmbedding(
     textPreview?.slice(0, 200) ?? null,
     blob,
     model,
+    // NOTE: the dimension follows the new vector; a model switch can change it (M4).
+    embedding.length,
     textPreview?.slice(0, 200) ?? null,
   );
 }
@@ -154,6 +156,8 @@ export function searchSimilar(
     if (candidateIds && !candidateIds.has(row.knowledge_entry_id)) continue;
 
     const storedEmbedding = blobToEmbedding(row.embedding);
+    // Vectors of a different length come from another model: never compare them.
+    if (storedEmbedding.length !== queryEmbedding.length) continue;
     const similarity = cosineSimilarity(queryEmbedding, storedEmbedding);
 
     if (similarity >= minSimilarity) {

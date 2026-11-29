@@ -155,3 +155,28 @@ describe('searchSimilar — candidateIds (task 1606)', () => {
     expect(scoped.map((r) => r.knowledgeEntryId)).toEqual([small]);
   });
 });
+
+describe('異なる次元のベクトル（task 1606 M4）', () => {
+  test('upsert で次元を更新し、次元の違うベクトルとは比較しない', async () => {
+    const { Database } = await import('bun:sqlite');
+    const { join } = await import('path');
+    const id = TEST_ID_BASE + 71;
+    testIds.push(id);
+    upsertEmbedding(id, [1, 0, 0], 'dim3', 'dim-test-model');
+    upsertEmbedding(id, [1, 0, 0, 0], 'dim4', 'dim-test-model');
+    const raw = new Database(join(__dirname, '../../../data/knowledge-vectors.db'), {
+      readonly: true,
+    });
+    const row = raw
+      .query('SELECT dimension FROM embeddings WHERE knowledge_entry_id = ?')
+      .get(id) as {
+      dimension: number;
+    };
+    raw.close();
+    expect(row.dimension).toBe(4);
+    // a 3-dim query must not be compared with the stored 4-dim vector
+    const hits = searchSimilar([1, 0, 0], 10, 0, [], 'dim-test-model');
+    expect(hits.find((h) => h.knowledgeEntryId === id)).toBeUndefined();
+    expect(searchSimilar([1, 0, 0, 0], 10, 0.9, [], 'dim-test-model')[0].knowledgeEntryId).toBe(id);
+  });
+});

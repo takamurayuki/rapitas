@@ -4,7 +4,12 @@
  * e5 系のモデルにだけ `query: ` / `passage: ` が付き、MiniLM 系の既存の入力は変わらないことを確かめる。
  */
 import { describe, expect, test } from 'bun:test';
-import { applyEmbeddingPrefix, isE5Model, EVAL_EMBEDDING_MODELS } from './embedding-multi';
+import {
+  applyEmbeddingPrefix,
+  createModelEmbedder,
+  isE5Model,
+  EVAL_EMBEDDING_MODELS,
+} from './embedding-multi';
 
 describe('applyEmbeddingPrefix', () => {
   test('e5 系は用途に応じて接頭辞を付ける', () => {
@@ -35,5 +40,38 @@ describe('applyEmbeddingPrefix', () => {
       'Xenova/multilingual-e5-small',
       'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
     ]);
+  });
+});
+
+describe('createModelEmbedder（task 1606 M1）', () => {
+  const fakeModule = (seen: string[], models: string[]) => ({
+    env: { backends: { onnx: { wasm: {} as Record<string, unknown> } } },
+    pipeline: async (_task: string, model: string) => {
+      models.push(model);
+      return async (text: string) => {
+        seen.push(text);
+        return { data: new Float32Array([1, 2, 3]) };
+      };
+    },
+  });
+
+  test('指定したモデルで生成し、e5 には用途の接頭辞を1回だけ付ける', async () => {
+    const seen: string[] = [];
+    const models: string[] = [];
+    const embed = await createModelEmbedder('Xenova/multilingual-e5-small', {
+      loadModule: async () => fakeModule(seen, models),
+    });
+    expect(await embed('質問', 'query')).toEqual([1, 2, 3]);
+    await embed('本文', 'passage');
+    expect(models).toEqual(['Xenova/multilingual-e5-small']);
+    expect(seen).toEqual(['query: 質問', 'passage: 本文']);
+  });
+
+  test('ONNX の設定が見つからなければ失敗を明示する（別モデルで成功扱いにしない）', async () => {
+    await expect(
+      createModelEmbedder('Xenova/all-MiniLM-L6-v2', {
+        loadModule: async () => ({ pipeline: async () => async () => ({ data: [] }) }),
+      }),
+    ).rejects.toThrow('ONNX');
   });
 });
