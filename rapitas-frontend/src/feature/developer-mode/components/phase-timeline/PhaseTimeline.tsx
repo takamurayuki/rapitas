@@ -20,6 +20,7 @@ import type { PhaseType } from '../../utils/phase-selector';
 import { PhaseTabBar } from './PhaseTabBar';
 import { buildPhaseTabs } from './build-phase-tabs';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
+import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
 import { usePhaseFocusStore } from './phase-focus-store';
 
@@ -59,6 +60,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
   // Once the user picks a tab by hand, stop auto-following the running phase
   // until they jump back ("実行中へ").
   const manualNavRef = useRef(false);
+  const { scrollControls, scrollPosition, handleScrollPosition } = useLogJumpState();
 
   const hasRunningPhase = phases.some((phase) =>
     phase.iterations.some((iteration) => iteration.status === 'running'),
@@ -224,7 +226,9 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
         onFilterWarnOnlyChange={setFilterWarnOnly}
       />
 
-      <div className="bg-zinc-900">
+      {/* Jump buttons sit at the right end of the tab row (2026-11-29), not
+          floating over the log. */}
+      <div className="flex items-center justify-between bg-zinc-900">
         <PhaseTabBar
           tabs={tabs}
           selected={selectedPhase ?? tabs[0]?.phaseType ?? 'research'}
@@ -234,6 +238,9 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
             setSelectedIteration(null);
           }}
         />
+        {activeIteration && (
+          <LogJumpButtons controlsRef={scrollControls} position={scrollPosition} />
+        )}
       </div>
 
       {iterations.length > 1 && (
@@ -266,6 +273,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
           onMatchCount={handleMatchCount}
           isLive={paneIsLive === true}
           liveLogLines={paneIsLive ? liveTail : null}
+          scrollControlsRef={scrollControls}
+          onScrollPosition={handleScrollPosition}
         />
       ) : (
         // Pending tab, or the pre-first-execution window: show the live
