@@ -16,6 +16,12 @@ describe('stampGlyphFor', () => {
       expect(stampGlyphFor(i)).toBe('👌');
     }
   });
+
+  it('task 1604: reply and operate are taken on, status is watching', () => {
+    expect(stampGlyphFor('reply')).toBe('🫡');
+    expect(stampGlyphFor('operate')).toBe('🫡');
+    expect(stampGlyphFor('status')).toBe('👀');
+  });
 });
 
 describe('intentOfRoutingNote', () => {

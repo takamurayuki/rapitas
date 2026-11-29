@@ -26,15 +26,38 @@ const logger = createLogger('rapi-intake');
 
 /** Turn a draft into the form the user edits. */
 function toEditable(draft: TaskDraft): EditableDraft {
+  const s = draft.supervisor;
   return {
     title: draft.title,
-    description: draft.description,
-    priority: draft.priority,
+    // The supervisor-grade description is the five sections the card shows;
+    // the plain one is the utterance and the model's summary.
+    description: s ? s.description : draft.description,
+    priority: draft.priority ?? s?.priority.value,
+    ...(s && s.dependsOn.length > 0 ? { dependsOn: s.dependsOn.map((d) => d.id) } : {}),
     dueDate: draft.dueDate,
     estimatedHours: draft.estimatedHours,
     themeId: draft.themeId,
     acceptanceCriteria: draft.acceptanceCriteria,
   };
+}
+
+/**
+ * The criteria to file: the fixed ones of a supervisor-grade draft first —
+ * they are not on the editable list, so they cannot be deleted there — then
+ * the ones the person kept.
+ *
+ * @param edited - The draft as edited / 編集後の下書き
+ * @param draft - The proposal / 提案
+ * @returns The acceptanceCriteria field, or nothing / 送る完了条件
+ */
+export function criteriaToFile(
+  edited: EditableDraft,
+  draft: TaskDraft | null,
+): { acceptanceCriteria?: string[] } {
+  const fixed = draft?.supervisor?.fixedCriteria ?? [];
+  const kept = (edited.acceptanceCriteria ?? []).filter((c) => !fixed.includes(c));
+  const all = [...fixed, ...kept];
+  return all.length ? { acceptanceCriteria: all.slice(0, 10) } : {};
 }
 
 export interface UseTaskDraft {
@@ -49,6 +72,8 @@ export interface UseTaskDraft {
   error: boolean;
   /** Set once a task has been created, so the UI can link to it. */
   filedTaskId: number | null;
+  /** The task was filed but its prerequisites were refused (task 1604). */
+  dependencyError: string | null;
   fileable: boolean;
   propose: (text: string) => Promise<void>;
   edit: (patch: Partial<EditableDraft>) => void;
@@ -69,6 +94,7 @@ export function useTaskDraft(): UseTaskDraft {
   const [filing, setFiling] = useState(false);
   const [error, setError] = useState(false);
   const [filedTaskId, setFiledTaskId] = useState<number | null>(null);
+  const [dependencyError, setDependencyError] = useState<string | null>(null);
 
   const reset = useCallback(() => {
     setDraft(null);
@@ -76,6 +102,7 @@ export function useTaskDraft(): UseTaskDraft {
     setEdited(null);
     setError(false);
     setFiledTaskId(null);
+    setDependencyError(null);
   }, []);
 
   const propose = useCallback(async (text: string) => {
@@ -134,15 +161,17 @@ export function useTaskDraft(): UseTaskDraft {
             ...(edited.priority ? { priority: edited.priority } : {}),
             ...(edited.dueDate ? { dueDate: edited.dueDate } : {}),
             ...(edited.estimatedHours ? { estimatedHours: edited.estimatedHours } : {}),
-            ...(edited.acceptanceCriteria?.length
-              ? { acceptanceCriteria: edited.acceptanceCriteria }
-              : {}),
+            ...criteriaToFile(edited, draft),
+            ...(edited.dependsOn?.length ? { dependsOn: edited.dependsOn } : {}),
+            // Tells the server to keep the fixed criteria whatever the card sent.
+            ...(draft?.supervisor ? { draftKind: 'supervisor' } : {}),
           },
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const created = (await res.json()) as { id?: number };
+      const created = (await res.json()) as { id?: number; dependencyError?: string };
       setFiledTaskId(created.id ?? null);
+      setDependencyError(created.dependencyError ?? null);
       setDraft(null);
       setEdited(null);
     } catch (err) {
@@ -151,7 +180,7 @@ export function useTaskDraft(): UseTaskDraft {
     } finally {
       setFiling(false);
     }
-  }, [edited]);
+  }, [draft, edited]);
 
   return {
     draft,
@@ -161,6 +190,7 @@ export function useTaskDraft(): UseTaskDraft {
     filing,
     error,
     filedTaskId,
+    dependencyError,
     fileable,
     propose,
     edit,
