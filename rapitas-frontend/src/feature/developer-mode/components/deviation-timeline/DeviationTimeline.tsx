@@ -4,7 +4,7 @@
  * DeviationTimeline
  *
  * Plan-vs-execution deviation view (task #1218). Lists only the deviations
- * (計画外 / 計画にあるが未実行) in chronological order, opens the surrounding
+ * grouped by what to decide (DeviationGroupsView), opens the surrounding
  * log on click, and records the reviewer's decision + comment as an audit
  * record. An ambiguous plan (no file patterns) shows a warning instead of any
  * judgement.
@@ -13,14 +13,10 @@
 import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, TriangleAlert, Waypoints } from 'lucide-react';
-import Pagination from '@/components/ui/pagination/Pagination';
-import { DeviationItem } from './DeviationItem';
+import { DeviationGroupsView } from './DeviationGroupsView';
 import { DeviationContextDialog } from './DeviationContextDialog';
 import { useDeviationTimeline } from './useDeviationTimeline';
 import type { DeviationDecision, DeviationEntry } from './deviation-timeline.types';
-
-/** Paginate once the deviation list grows past this many rows. */
-const PAGINATE_THRESHOLD = 10;
 
 export interface DeviationTimelineProps {
   taskId: number;
@@ -33,8 +29,6 @@ export function DeviationTimeline({ taskId }: DeviationTimelineProps) {
   const t = useTranslations('deviationTimeline');
   const { timeline, loading, error, fetchContext, submitAudit, submitting, submitError } =
     useDeviationTimeline(taskId);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(PAGINATE_THRESHOLD);
   const [selected, setSelected] = useState<DeviationEntry | null>(null);
   const [comment, setComment] = useState('');
   const [saved, setSaved] = useState(false);
@@ -47,11 +41,6 @@ export function DeviationTimeline({ taskId }: DeviationTimelineProps) {
       ),
     [timeline],
   );
-  const totalPages = Math.max(1, Math.ceil(deviations.length / itemsPerPage));
-  const visible =
-    deviations.length > PAGINATE_THRESHOLD
-      ? deviations.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)
-      : deviations;
 
   const handleDecision = async (decision: DeviationDecision) => {
     setSaved(false);
@@ -121,29 +110,17 @@ export function DeviationTimeline({ taskId }: DeviationTimelineProps) {
 
         {timeline?.status === 'ok' && timeline.counts && (
           <>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('lead')}</p>
             {deviations.length === 0 ? (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('noDeviations')}</p>
             ) : (
-              <div className="space-y-1">
-                {visible.map((entry, i) => (
-                  <DeviationItem
-                    key={`${entry.seq ?? 'd'}-${entry.declaredItem ?? ''}-${i}`}
-                    entry={entry}
-                    onSelect={(entry.executionId ?? timeline.executionId) ? setSelected : undefined}
-                  />
-                ))}
-              </div>
-            )}
-            {deviations.length > PAGINATE_THRESHOLD && (
-              <Pagination
-                currentPage={currentPage}
-                totalPages={totalPages}
-                itemsPerPage={itemsPerPage}
-                onPageChange={setCurrentPage}
-                onItemsPerPageChange={(n) => {
-                  setItemsPerPage(n);
-                  setCurrentPage(1);
-                }}
+              <DeviationGroupsView
+                entries={deviations}
+                onSelect={
+                  timeline.executionId || deviations.some((d) => d.executionId)
+                    ? setSelected
+                    : undefined
+                }
               />
             )}
           </>
