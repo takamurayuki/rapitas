@@ -5,6 +5,13 @@ import type { ChildProcess } from 'node:child_process';
 const childProcess = await import('node:child_process');
 const killTree = mock(() => Buffer.from(''));
 mock.module('child_process', () => ({ ...childProcess, execSync: killTree }));
+// NOTE: Task 1575 — the Windows stop is the identity-verified tree kill.
+const verifiedKill = mock(() => null);
+const realVerifiedKill = await import('../process-kill/verified-kill');
+mock.module('../process-kill/verified-kill', () => ({
+  ...realVerifiedKill,
+  killChildTreeVerified: verifiedKill,
+}));
 let state: ProcessRunnerState;
 let finish: (result: AgentExecutionResult) => void;
 let ready: () => void;
@@ -47,9 +54,10 @@ test('stop sees the running child before execute resolves', async () => {
   await spawned;
   await agent.stop();
   expect(state!.cancelRequested).toBe(true);
-  if (process.platform === 'win32')
-    expect(killTree).toHaveBeenCalledWith('taskkill /PID 12345 /T /F', { stdio: 'ignore' });
-  else expect(child.kill).toHaveBeenCalledWith('SIGINT');
+  if (process.platform === 'win32') {
+    expect(verifiedKill).toHaveBeenCalledWith(child, 'codex:stop', 'stop requested');
+    expect(killTree).not.toHaveBeenCalled();
+  } else expect(child.kill).toHaveBeenCalledWith('SIGINT');
   finish!({ success: false, output: '', failureType: 'cancelled' });
   expect((await execution).failureType).toBe('cancelled');
 });

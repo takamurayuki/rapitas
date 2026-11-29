@@ -74,13 +74,16 @@ mock.module('./runtime-process-snapshot', () => ({
     const holder = fixedPortHolder;
     return {
       processes: [
-        ...(rootPresent ? [{ pid: 999, parentPid: 1, birth: '100', command: 'owned' }] : []),
+        ...(rootPresent
+          ? [{ pid: 999, parentPid: 1, birth: '100', exe: 'node.exe', command: 'owned' }]
+          : []),
         ...(holder
           ? [
               {
                 pid: holder.pid,
                 parentPid: holder.parentPid ?? 1,
                 birth: '200',
+                exe: 'node.exe',
                 command: holder.command,
               },
             ]
@@ -157,6 +160,7 @@ const stoppedIdentities: RuntimeProcessIdentity[][] = [];
 // Stub the OS-level stop so quarantine cleanup never shells out to PowerShell
 // against the fake PID 999 used by this harness.
 mock.module('./runtime-process-stop', () => ({
+  auditRuntimeIdentityMismatch: () => {},
   terminateRuntimeIdentities: async () => ({ stopped: true, reason: '' }),
   stopRuntimeProcesses: async (
     identities: RuntimeProcessIdentity[],
@@ -331,7 +335,7 @@ test('履歴保存中に停止要求が重なっても同じ停止処理を共�
     configFingerprint: 'fp',
     leases: new Set<string>(),
     generation: 1,
-    identities: [{ pid: 40, parentPid: 1, birth: '100', command: 'owned' }],
+    identities: [{ pid: 40, parentPid: 1, birth: '100', exe: 'node.exe', command: 'owned' }],
   };
   registry.set(dir, entry);
   let resume!: () => void;
@@ -359,6 +363,7 @@ test('所有記録を削除しても履歴一致の固定ポートを回収し�
         pid: 40,
         parentPid: 1,
         birth: '200',
+        exe: 'node.exe',
         command: fixedPortHolder.command,
       },
     ],
@@ -419,6 +424,7 @@ test('残存ポートを掃除する並行取得は起動を一度だけ行う',
         pid: 40,
         parentPid: 1,
         birth: '200',
+        exe: 'node.exe',
         command: fixedPortHolder.command,
       },
     ],
@@ -534,7 +540,7 @@ test('子孫の履歴保存に失敗した場合は停止も起動もせず fore
   temporaryWorkdirs.push(dir);
   await historyModule.recordLaunchProcesses(
     dir,
-    [{ pid: 999, parentPid: 1, birth: '100', command: 'owned' }],
+    [{ pid: 999, parentPid: 1, birth: '100', exe: 'node.exe', command: 'owned' }],
     'root',
   );
   rootPresent = true;

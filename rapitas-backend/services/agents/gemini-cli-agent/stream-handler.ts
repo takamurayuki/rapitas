@@ -19,11 +19,9 @@ import {
   type MonitorClock,
 } from '../../workflow/self-verification-activity/activity-reporter';
 import type { ActivityStore } from '../../workflow/self-verification-activity/activity-store';
-import {
-  unregisterProcess,
-  killProcessTreeSafely,
-  captureDescendants,
-} from '../agent-process-tracker';
+import { unregisterProcess } from '../agent-process-tracker';
+import { scheduleAgentReap } from '../agent-reap';
+import { getSpawnIdentity } from '../../../../scripts/process-kill/verified-kill.cjs';
 
 const logger = createLogger('gemini-cli-agent:stream-handler');
 
@@ -220,16 +218,15 @@ export function attachStreamHandlers(
       unregisterProcess(closedPid);
       // On Windows, 'close' (stdio closed) does NOT guarantee the process
       // exited — mirrors claude-execution-runner.ts's same reap-after-grace.
-      // killProcessTreeSafely refuses to touch a port-3001 (backend) process.
-      // Capture descendants NOW, while the parent links are still live — a
-      // command the agent launched can outlive both the agent and the shell
-      // that started it, and is then unreachable from the root.
-      const known = captureDescendants(closedPid);
-      const reap = setTimeout(
-        () => killProcessTreeSafely(closedPid, { knownTargets: known }),
-        3000,
+      // NOTE: Now the shared scheduleAgentReap (task 1575): it captures the
+      // descendants with their identity, sweeps the worktree (the Gemini reap
+      // used to omit it) and runs the phase-end residue sweep.
+      scheduleAgentReap(
+        closedPid,
+        selfVerification?.workDir ?? config.workingDirectory,
+        undefined,
+        getSpawnIdentity(proc)?.identity ?? null,
       );
-      (reap as { unref?: () => void }).unref?.();
     }
 
     // Flush any remaining line buffer content
