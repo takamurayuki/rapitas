@@ -105,7 +105,10 @@ mock.module('../../services/assistant/evidence', () => ({
     return evidenceResult;
   },
   answerQuestionWithEvidence: async () => ({}),
-  toEvidenceView: () => EVIDENCE_VIEW,
+  toEvidenceView: (b: { needsHuman?: boolean }) => ({
+    ...EVIDENCE_VIEW,
+    needsHuman: b.needsHuman === true,
+  }),
   wrapEvidenceForPrompt: (t: string) => `<evidence> ${t} </evidence>`,
   EVIDENCE_NONE_TEXT: '根拠なし',
   EVIDENCE_UNAVAILABLE_TEXT: '根拠の取得に失敗（根拠なしではない）',
@@ -267,6 +270,29 @@ describe('POST /assistant/task-draft — past knowledge (task 1606)', () => {
         droppedByLimit: 0,
         droppedByChars: 0,
       };
+    }
+  });
+});
+
+describe('POST /assistant/task-draft — 人への回付（task 1606 C6）', () => {
+  test('根拠が人の判断を要するとき、下書きの evidence.needsHuman が true で届き、根拠の本文はモデルに渡る', async () => {
+    const saved = evidenceResult;
+    evidenceResult = {
+      status: 'ok',
+      units: [],
+      needsHuman: true,
+      text: 'K-3（2026-11-01、関連度 0.50）（K-4 と食い違い・人の判断が必要）',
+      belowFloor: 0,
+      droppedByLimit: 0,
+      droppedByChars: 0,
+    };
+    modelInputs.length = 0;
+    try {
+      const { json } = await postDraft({ text: 'rapitas のアバターを直す' });
+      expect(json.draft.evidence.needsHuman).toBe(true);
+      expect(modelInputs.some((m) => m.includes('人の判断が必要'))).toBe(true);
+    } finally {
+      evidenceResult = saved;
     }
   });
 });

@@ -27,7 +27,12 @@ const mockGather = mock(async (_t: Record<string, unknown>) => ({
 mock.module('../../services/assistant/evidence', () => ({
   gatherDecisionEvidence: mockGather,
   answerQuestionWithEvidence: async () => ({}),
-  toEvidenceView: () => VIEW,
+  // Pass status / needsHuman through so the test sees what the route forwards.
+  toEvidenceView: (b: { status: string; needsHuman: boolean }) => ({
+    ...VIEW,
+    status: b.status,
+    needsHuman: b.needsHuman,
+  }),
   wrapEvidenceForPrompt: (t: string) => `<evidence>\n${t}\n</evidence>`,
   EVIDENCE_NONE_TEXT: '根拠なし',
   EVIDENCE_UNAVAILABLE_TEXT: '根拠の取得に失敗（根拠なしではない）',
@@ -125,5 +130,46 @@ describe('GET /assistant/supervision の根拠', () => {
     expect(json.evidence.omitted).toBe(2);
     expect(mockGather).toHaveBeenCalledTimes(5);
     expect(mockGather.mock.calls[0][0]).toMatchObject({ kind: 'status', taskId: 1, themeId: 1 });
+  });
+});
+
+describe('人への回付と取得不能を隠さない（task 1606 C6）', () => {
+  test('/ask: 根拠が人の判断を要するとき evidence.needsHuman が true で届く', async () => {
+    mockGather.mockImplementationOnce(async () => ({
+      status: 'ok',
+      units: [],
+      needsHuman: true,
+      text: 'K-1',
+      belowFloor: 0,
+      droppedByLimit: 0,
+      droppedByChars: 0,
+    }));
+    const { json } = await call('/assistant/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'ブロック中のタスクは何件？' }),
+    });
+    expect(json.evidence.needsHuman).toBe(true);
+    expect(json.total).toBe(1); // the DB count is still answered
+  });
+
+  test('/supervision: 一部のタスクで根拠を読めなくても、そのタスクだけ取得不能になる', async () => {
+    let n = 0;
+    mockGather.mockImplementation(async () => {
+      n += 1;
+      if (n === 2) throw new Error('down');
+      return {
+        status: 'ok',
+        units: [],
+        needsHuman: false,
+        text: 'K-12',
+        belowFloor: 0,
+        droppedByLimit: 0,
+        droppedByChars: 0,
+      };
+    });
+    const { json } = await call('/assistant/supervision');
+    expect(json.evidence.byTask[2].status).toBe('unavailable');
+    expect(json.evidence.byTask[1].status).toBe('ok');
   });
 });
