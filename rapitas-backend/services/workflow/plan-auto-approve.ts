@@ -16,71 +16,17 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
 import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lock';
-import { resolveForbiddenChangePlanHold } from './forbidden-change-plan-hold';
-import { recordForbiddenChangeHold } from './plan-auto-approve-hold';
+import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
+import { resolvePlanHumanHold, recordPlanHumanHold } from './plan-human-hold';
+import { isManualPlanApprovalHeld } from './plan-auto-approve.policy';
 import { evaluatePlanDecisions, raiseDecisionQuestion } from './plan-decision';
 
+export {
+  isManualPlanApprovalHeld,
+  resolveEffectiveAutoApprovePlan,
+} from './plan-auto-approve.policy';
+
 const log = createLogger('plan-auto-approve');
-
-/**
- * Read-only check: does a manual rejection currently hold auto-approve for
- * this task? A manual rejection remains a human gate until a later manual
- * approval. Does not mutate state.
- *
- * @param taskId - Task to check. / 対象タスク
- * @returns True while a manual rejection is in effect. / 却下保留中かどうか
- */
-export async function isManualPlanApprovalHeld(taskId: number): Promise<boolean> {
-  try {
-    const decision = await prisma.workflowTransition.findFirst({
-      where: { taskId, cause: { in: ['manual_plan_rejected', 'manual_plan_approved'] } },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { cause: true },
-    });
-    return decision?.cause === 'manual_plan_rejected';
-  } catch (err) {
-    log.warn({ err, taskId }, '[plan-auto-approve] Cannot verify manual approval; holding');
-    return true;
-  }
-}
-
-/**
- * Resolves whether the plan WILL be auto-approved for this task: task-level flag
- * OR the global userSettings flag OR (for subtasks) the subtask flag — the SAME
- * condition maybeAutoApprovePlan uses to flip the status.
- *
- * NOTE: the agent prompt must branch on this EFFECTIVE value, not just the
- * task-level flag. Otherwise, with only the global setting enabled, the prompt
- * tells the agent to "stop and wait for approval" while the plan is silently
- * auto-approved — so the run ends at plan.md and never implements.
- *
- * @param taskId - Task whose plan policy is being resolved. / 対象タスク
- * @returns True when the plan will be auto-approved. / 自動承認されるか
- */
-export async function resolveEffectiveAutoApprovePlan(taskId: number): Promise<boolean> {
-  const [userSettings, task] = await Promise.all([
-    prisma.userSettings.findFirst().catch(() => null),
-    prisma.task
-      .findUnique({ where: { id: taskId }, select: { autoApprovePlan: true, parentId: true } })
-      .catch(() => null),
-  ]);
-  if (!task) return false;
-  if (await isManualPlanApprovalHeld(taskId)) return false;
-  // A plan that commits to a human-override-only change cannot be completed by
-  // auto-approving it — the verify-time gate would refuse the result after the
-  // whole implementation was paid for (task 1100: 41 files, task 1103: a full
-  // implement+verify round). Hold here and let the human answer the same
-  // question for the price of one planner run.
-  const forbiddenHold = await resolveForbiddenChangePlanHold(taskId);
-  if (forbiddenHold) return false;
-  const isSubtask = task.parentId !== null && task.parentId !== undefined;
-  const settings = userSettings as Record<string, unknown> | null;
-  return (
-    !!task.autoApprovePlan ||
-    !!settings?.autoApprovePlan ||
-    (isSubtask && !!settings?.autoApproveSubtaskPlan)
-  );
-}
 
 export interface PlanAutoApproveResult {
   /** Effective status after this helper runs. */
@@ -103,12 +49,15 @@ export interface PlanAutoApproveResult {
  * @param opts.autoAdvance - When true (default), schedule the next
  *   workflow phase via WorkflowOrchestrator after a 1s delay. Pass false
  *   when the caller wants to drive advance themselves.
+ * @param opts.onHeldApproval - Runs when an approval held for an in-flight
+ *   critique is granted later, since the caller only saw autoApproved=false.
+ *   / 保留後に承認されたときの後続処理
  * @returns Resulting status + flag. / 結果ステータスとフラグ
  */
 export async function maybeAutoApprovePlan(
   taskId: number,
   language: 'ja' | 'en' = 'ja',
-  opts: { autoAdvance?: boolean } = {},
+  opts: { autoAdvance?: boolean; onHeldApproval?: () => Promise<void> } = {},
 ): Promise<PlanAutoApproveResult> {
   const cancellationVersion = getTaskExecutionCancellationVersion(taskId);
   const userSettings = await prisma.userSettings.findFirst().catch(() => null);
@@ -146,10 +95,40 @@ export async function maybeAutoApprovePlan(
   if (await isManualPlanApprovalHeld(taskId)) {
     return { newStatus: 'plan_created', autoApproved: false };
   }
-  // Stop BEFORE the implementation is paid for (see forbidden-change-plan-hold).
-  const forbiddenHold = await resolveForbiddenChangePlanHold(taskId);
-  if (forbiddenHold) {
-    await recordForbiddenChangeHold(taskId, task.themeId ?? null, forbiddenHold);
+  // NOTE: The save handler stops waiting for the plan critique after 90s. Approving
+  // while it still runs makes its late bounce miss the status check and be
+  // discarded (task 1593). Every caller is held; one with follow-up work passes
+  // onHeldApproval.
+  if (hasCritiqueInFlight(taskId)) {
+    log.info({ taskId }, '[plan-auto-approve] Plan critique in flight — holding auto-approval');
+    void awaitCriticSettled(taskId)
+      .then(async () => {
+        if (getTaskExecutionCancellationVersion(taskId) !== cancellationVersion) return;
+        const later = await maybeAutoApprovePlan(taskId, language, opts);
+        if (later.autoApproved) await opts.onHeldApproval?.();
+      })
+      .catch((err) => {
+        log.warn({ err, taskId }, '[plan-auto-approve] Held auto-approval failed');
+      });
+    return { newStatus: 'plan_created', autoApproved: false };
+  }
+  // Stop BEFORE the implementation is paid for (schema change), and before a
+  // protected-path change is approved by no human at all (see plan-human-hold).
+  const hold = await resolvePlanHumanHold(taskId);
+  if (hold) {
+    await recordPlanHumanHold(taskId, hold);
+    if (hold.schemaPaths.length > 0) {
+      // NOTE: A log-health suppression rule matches this text exactly.
+      log.warn(
+        { taskId, paths: hold.paths },
+        '[plan-auto-approve] auto-approval withheld — plan needs a human forbidden-change override',
+      );
+    } else {
+      log.info(
+        { taskId, paths: hold.paths, unreadable: hold.unreadable },
+        '[plan-auto-approve] auto-approval withheld — plan waits for a human',
+      );
+    }
     return { newStatus: 'plan_created', autoApproved: false };
   }
   // A plan contradicting an operator decision becomes a question, also after the

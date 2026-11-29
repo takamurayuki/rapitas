@@ -1705,275 +1705,6 @@
     "newGroupName": "新しいグループ",
     "groupNamePlaceholder": "グループ名"
   },
-  "rapiAvatar": {
-    "name": "ラピ",
-    "idle": "待機中",
-    "thinking": "思考中",
-    "running": "実行中",
-    "waiting": "承認待ち",
-    "done": "完了",
-    "error": "エラー",
-    "message": {
-      "thinking": "進め方を検討しています。",
-      "running": "{count, plural, =1 {エージェントが実行中です。} other {#件のエージェントが並列で実行中です。}}",
-      "waiting": "承認待ちのタスクがあります。",
-      "done": "タスクが完了しました。",
-      "error": "タスクがブロックされました。"
-    },
-    "intake": {
-      "title": "ラピに頼む",
-      "placeholder": "やりたいことを書いてください（例: 緊急 rapitas のアバターを直す 2時間）",
-      "propose": "下書きを作る",
-      "proposing": "読み取っています…",
-      "draftHeading": "この内容で起票しますか",
-      "file": "この内容で起票",
-      "filing": "起票しています…",
-      "filed": "起票しました",
-      "openFiled": "開く",
-      "discard": "やめる",
-      "error": "うまくいきませんでした。もう一度試してください。",
-      "chooseTheme": "テーマを選んでください",
-      "unset": "未設定",
-      "field": {
-        "title": "タイトル",
-        "description": "説明",
-        "theme": "テーマ",
-        "priority": "優先度",
-        "dueDate": "期日",
-        "estimatedHours": "見積もり（時間）",
-        "acceptanceCriteria": "完了条件"
-      },
-      "reason": {
-        "matchedThemeName": "「{value}」と書かれていたため",
-        "parsedFromText": "文章から読み取りました"
-      },
-      "priority": {
-        "urgent": "緊急",
-        "high": "高",
-        "medium": "中",
-        "low": "低"
-      },
-      "unclear": "ラピが判断できなかったこと",
-      "fellBackToPatterns": "うまく読み取れなかったので、書き方のパターンから推定しました。内容をよく確認してください。"
-    },
-    "cleanup": {
-      "title": "不要なタスクを片付ける",
-      "placeholder": "消したいものを書いてください（例: 重複しているタスク、終わった調査タスク）",
-      "propose": "候補を探す",
-      "looking": "探しています…",
-      "weighed": "直近 {considered} 件から選びました",
-      "remove": "{count}件を削除",
-      "removing": "削除しています…",
-      "cancel": "やめる",
-      "removed": "{count}件を削除しました",
-      "keptBack": "{count}件は削除できませんでした（保護されたタスクなど）",
-      "undo": "元に戻す",
-      "unavailable": "候補を挙げられませんでした。条件で絞るほうを試してみてください。",
-      "error": "うまくいきませんでした。もう一度試してください。"
-    },
-    "mode": {
-      "chat": "対話",
-      "watch": "要対応",
-      "create": "タスクを作る",
-      "ask": "タスクを探す",
-      "consult": "このタスク",
-      "tidy": "片付ける",
-      "roadmap": "計画を立てる",
-      "change": "変更する",
-      "ideaTidy": "アイデアを整理"
-    },
-    "roadmap": {
-      "title": "計画を立てる",
-      "thinking": "考えています…",
-      "unavailable": "計画を組めませんでした。もう少し具体的に書いてみてください。",
-      "failedDrafting": "計画を作れませんでした（{detail}）",
-      "failedCreating": "タスクを作れませんでした（{detail}）",
-      "retry": "もう一度試す",
-      "placement": "テーマ: {theme} ・ プロジェクト: {project}",
-      "isNew": "（新規）",
-      "noProject": "なし",
-      "research": "候補を調べる",
-      "researching": "調べています…（1分ほどかかります）",
-      "foundCandidates": "{count}件見つかりました（出典リンク付き。分からなかった欄は空欄のままです）",
-      "unresolvedAxes": "調べても分からなかった観点: {axes}",
-      "refine": "この回答で計画を作る",
-      "deadline": "期限: {date}",
-      "create": "この計画で{count}件作る",
-      "creating": "作っています…",
-      "created": "{count}件作りました。",
-      "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
-      "noteWritten": "前提と決めたことをノートに書きました。",
-      "progress": "{current} / {total}"
-    },
-    "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
-    "prompt": {
-      "label": "ラピに言う",
-      "placeholder": "やりたいことをそのまま書いてください",
-      "thinking": "読んでいます…",
-      "cancel": "やめる",
-      "ratherPlan": "計画として考える",
-      "send": "送る",
-      "hint": "Enter で送信、Shift+Enter で改行",
-      "failed": "送信できませんでした。少し待ってからもう一度送ってください。"
-    },
-    "tidy": {
-      "byCondition": "条件で",
-      "byJudgement": "おまかせ",
-      "conditionHint": "状態と期間で絞って、一覧から選んで消します。",
-      "judgementHint": "直近のタスクを見て、重複や不要そうなものを挙げます。"
-    },
-    "watch": {
-      "title": "手当てが要るもの",
-      "looking": "見ています…",
-      "again": "もう一度見る",
-      "failed": "見に行けませんでした。",
-      "allClear": "いま手当てが要るものはありません。",
-      "needHand": "{count}件が手当てを待っています",
-      "waitingDays": "{days}日",
-      "showing": "うち{shown}件を表示",
-      "category": {
-        "held": "自動実行の対象外",
-        "noTheme": "テーマ未設定",
-        "blocked": "ブロック中",
-        "stalled": "進行中のまま停滞",
-        "overdue": "期限切れ",
-        "awaitingAnswer": "回答待ち",
-        "halted": "停止中"
-      },
-      "why": {
-        "held": "選定されないので、解除するまで動きません",
-        "noTheme": "自動実行から見えないため、永久に選ばれません",
-        "blocked": "設計上ブラインド再試行されず、手動の再試行が脱出口です",
-        "stalled": "進行中ですが、しばらく何も動いていません",
-        "overdue": "期限を過ぎていて、まだ終わっていません",
-        "awaitingAnswer": "質問に答えるまで止まっているタスクです",
-        "halted": "停止の理由が残っていて、自動実行に選ばれないタスクです"
-      }
-    },
-    "consult": {
-      "about": "「{title}」について",
-      "noTask": "タスクを開くと、そのタスクについて相談できます。",
-      "loading": "読み込んでいます…",
-      "loadFailed": "タスクを読み込めませんでした。"
-    },
-    "bulk": {
-      "title": "条件で絞って片付ける",
-      "theme": "テーマ",
-      "anyTheme": "すべてのテーマ",
-      "status": "状態",
-      "statusLabel": {
-        "cancelled": "中止",
-        "done": "完了",
-        "blocked": "ブロック",
-        "todo": "未着手"
-      },
-      "age": "最終更新",
-      "anyAge": "期間を問わない",
-      "olderThan": "{days}日以上前",
-      "preview": "該当件数を見る",
-      "counting": "数えています…",
-      "matched": "{total}件が該当しました",
-      "noMatches": "該当するタスクはありませんでした。条件をゆるめてみてください。",
-      "truncated": "うち{shown}件を表示しています。残りは削除後にもう一度実行してください。",
-      "protectedExcluded": "保護された{count}件は対象外です",
-      "remove": "{count}件を削除",
-      "removingBatch": "削除中… {done}/{of}",
-      "cancel": "やめる",
-      "removed": "{count}件を削除しました",
-      "keptBack": "{count}件は削除できませんでした",
-      "undo": "{count}件を元に戻す",
-      "error": "うまくいきませんでした。もう一度試してください。"
-    },
-    "ask": {
-      "title": "ラピに聞く",
-      "placeholder": "例: rapitasでブロックされているタスクは？ / 90日触っていない完了タスクは何件？",
-      "ask": "聞く",
-      "asking": "調べています…",
-      "found": "{total}件 見つかりました",
-      "readAs": "条件: {as}",
-      "withinDays": "{days}日以内",
-      "beforeDays": "{days}日以上前",
-      "showing": "うち{shown}件を表示",
-      "unavailable": "うまく読み取れませんでした。言い方を変えてみてください。",
-      "error": "うまくいきませんでした。もう一度試してください。"
-    },
-    "change": {
-      "title": "タスクを変更する",
-      "thinking": "読み取っています…",
-      "hint": "例「ログインのバグを完了にして」「CSV出力の優先度を上げて」",
-      "unclear": "読み取れなかったこと",
-      "error": "うまくいきませんでした。もう一度試してください。",
-      "task": "対象",
-      "apply": "この内容で変更する",
-      "applying": "変更しています…",
-      "cancel": "やめる",
-      "applied": "変更しました。",
-      "undo": "元に戻す",
-      "undone": "元に戻しました。",
-      "conflict": "その後に変更された項目があるため元に戻せません: {fields}",
-      "field": {
-        "status": "状態",
-        "priority": "優先度",
-        "themeId": "テーマ",
-        "dueDate": "期限"
-      },
-      "value": {
-        "todo": "未着手",
-        "in-progress": "進行中",
-        "done": "完了",
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "urgent": "緊急",
-        "none": "なし"
-      }
-    },
-    "spaces": {
-      "untitled": "新しい会話",
-      "switch": "会話を切り替える",
-      "startNew": "新しい会話を始める",
-      "archived": "{kind}のカード（モバイルの記録）",
-      "kind": {
-        "answer": "回答",
-        "change": "変更",
-        "roadmap": "計画",
-        "tidy": "片付け",
-        "companion": "伴走"
-      },
-      "problem": {
-        "load": "この会話を読み込めませんでした。",
-        "save": "会話を保存できませんでした。続けて話すと保存を試します。",
-        "limit": "会話の数が上限に達しています。古い会話を消すと保存できます。"
-      }
-    },
-    "ideaTidy": {
-      "title": "アイデアを整理",
-      "looking": "アイデアを見ています…",
-      "nothing": "まとめたり片付けたりするアイデアはありません。",
-      "duplicates": "似ているアイデアをまとめる",
-      "mergeInto": "「{title}」をまとめる",
-      "unneeded": "片付けるアイデア",
-      "reason": {
-        "used": "タスクにしたもの",
-        "stale": "90日以上前の低優先"
-      },
-      "apply": "{count}件を整理する",
-      "working": "整理しています…",
-      "note": "まとめたアイデアと片付けたアイデアはアーカイブされ、一覧から外れます。元に戻せます。",
-      "done": "{merged}件をまとめ、{archived}件をアーカイブしました。",
-      "undone": "元に戻しました。",
-      "undo": "元に戻す",
-      "error": "うまくいきませんでした。もう一度試してください。",
-      "byCondition": "条件で",
-      "byJudgement": "おまかせ",
-      "conditionHint": "文面がほぼ同じアイデアと、タスクにしたもの・古い低優先のものを挙げます。",
-      "judgementHint": "AI がアイデアを読み、言い回しが違っても同じ発想のものや、残す価値が低いものを挙げます。",
-      "reading": "アイデアを読んでいます…",
-      "unavailable": "AI が答えを返せませんでした。少し待ってからもう一度試してください。",
-      "nothingTryJudgement": "条件に当てはまるアイデアはありません。「おまかせ」なら、意味の近いアイデアも探します。",
-      "considered": "{count}件のアイデアを読みました。"
-    }
-  },
   "shortcuts": {
     "title": "ショートカット設定",
     "description": "グローバルショートカットとアプリ内ショートカットを管理できます",
@@ -2892,10 +2623,12 @@
     "researchTab": "調査",
     "qaTab": "Q&A",
     "planTab": "計画",
+    "implementTab": "実装",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",
     "planEmpty": "調査完了後にAIエージェントがplan.mdを生成します",
+    "implementEmpty": "実装が始まると、変わったファイルなどがここに出ます",
     "verifyEmpty": "実装完了後にAIエージェントがverify.mdを生成します",
     "startImplementation": "実装開始",
     "runAutoVerification": "自動検証実行",
@@ -3244,7 +2977,9 @@
         "changeSet": "変更ファイル {files}件（+{additions}/-{deletions}）",
         "changeSetNone": "コミットデータなし",
         "unavailableNote": "テスト成功率の上昇幅・学習速度は現行データでは算出できません（推測値・ダミー値は表示していません）"
-      }
+      },
+      "complexityPending": "複雑度 -",
+      "complexityPendingTooltip": "複雑度はまだ算出されていません（調査の担当が算出します）"
     },
     "planRevision": {
       "cta": "修正を依頼",
@@ -3254,6 +2989,32 @@
       "submit": "依頼する",
       "submitting": "依頼中...",
       "failed": "修正依頼を送信できませんでした"
+    },
+    "statusChange": {
+      "cta": "状態を変更",
+      "title": "ワークフローの状態を変更",
+      "current": "現在の状態",
+      "next": "変更後の状態",
+      "selectPlaceholder": "状態を選択",
+      "reason": "理由（必須）",
+      "noteRunning": "実行中の工程は停止しません。工程の結果で状態が上書きされることがあります。",
+      "noteVerifyDone": "「検証完了」にしても、コミットや PR の作成は実行されません。",
+      "submit": "変更する",
+      "submitting": "変更中...",
+      "failed": "状態を変更できませんでした",
+      "syncFailed": "状態は保存しましたが、自動実行への反映に失敗しました。もう一度「変更する」を押してください。",
+      "missingFiles": "変更先の状態に必要なファイルがありません",
+      "status": {
+        "draft": "下書き",
+        "research_done": "調査完了",
+        "plan_created": "計画作成済み",
+        "plan_approved": "計画承認済み",
+        "in_progress": "進行中",
+        "awaiting_question": "回答待ち",
+        "verify_done": "検証完了",
+        "completed": "完了",
+        "blocked": "ブロック"
+      }
     },
     "dryRun": {
       "title": "ドライラン",
@@ -4622,6 +4383,11 @@
     "statusPaused": "一時停止",
     "statusStopping": "停止中",
     "pillRunning": "自動実行中",
+    "awaitingCi": {
+      "label": "CI 待ち",
+      "card": "CI 待ち",
+      "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+    },
     "progress": {
       "label": "自動実行の進み具合",
       "choosingNext": "次のタスクを選んでいます",
@@ -5682,6 +5448,10 @@
       "providerError": "{provider} エラー: {detail}",
       "executionCompleted": "実行完了",
       "executionFailed": "実行失敗 ({status})",
+      "selfVerificationWaiting": "自己検証の結果待ちです",
+      "selfVerificationPassed": "自己検証: 合格（通過 {passed} / 失敗 {failed}）",
+      "selfVerificationFailed": "自己検証: 不合格（通過 {passed} / 失敗 {failed}）",
+      "selfVerificationUnverified": "自己検証: 確認できず（通過 {passed} / 失敗 {failed}）",
       "toolRead": "読込 {path}",
       "toolEdit": "編集 {path}",
       "toolWrite": "作成 {path}",
@@ -7082,6 +6852,457 @@
         "note": "未到達は期日前の節目を含みます。件数と最終更新日は期間にかかわらず現在の状態です。"
       },
       "limits": "履歴の記録が無いため、停滞と再開は各行の最終更新時刻から推定しています。取り消しの記録が始まる前に取り消された節目は、成果の品質に含まれません。"
+    }
+  },
+  "workflowImplementation": {
+    "openExecutionLog": "実行ログの実装を開く",
+    "noExecutionLog": "この画面には実行ログが表示されていないため開けません",
+    "loading": "実装の要約を読み込んでいます",
+    "loadFailed": "実装の要約を取得できませんでした",
+    "none": "なし",
+    "filesTitle": "変わったファイル",
+    "source": {
+      "worktree": "作業用の場所の差分",
+      "pull_request": "PR の変更ファイル"
+    },
+    "errors": {
+      "base_not_found": "比較の基準になる分岐点が見つかりません",
+      "worktree_failed": "作業用の場所を読み取れませんでした",
+      "pull_request_failed": "PR の情報を取得できませんでした",
+      "record_failed": "コミットの記録を読み取れませんでした"
+    },
+    "noFiles": "変更されたファイルはありません",
+    "linesUnknown": "行数は未計測",
+    "fileStatus": {
+      "added": "追加",
+      "modified": "変更",
+      "deleted": "削除",
+      "renamed": "改名"
+    },
+    "planTitle": "計画との対応",
+    "untouched": "計画にあって触っていないファイル",
+    "unplanned": "計画にないのに触ったファイル",
+    "planStatus": {
+      "no_plan": "計画がないため、対応は比べません",
+      "no_files": "計画にファイルの記載がないため、対応は比べません",
+      "unknown": "変更ファイルを読み取れないため、対応は不明です"
+    },
+    "commitsTitle": "コミットとPR",
+    "branch": "ブランチ",
+    "noPullRequest": "PR はありません",
+    "noCommits": "コミットはありません",
+    "ci": {
+      "pass": "成功",
+      "fail": "失敗",
+      "pending": "実行中",
+      "unknown": "不明",
+      "no_checks": "チェックなし"
+    },
+    "verification": {
+      "title": "自己検証の結果",
+      "none": "自己検証の記録はありません",
+      "status": {
+        "running": "実行中",
+        "completed": "完了",
+        "failed": "実行に失敗",
+        "interrupted": "中断"
+      },
+      "unverifiable": "検証は未確定です",
+      "stale": "古い結果です（この後に HEAD が進んでいます）",
+      "checkCounts": "チェック: 通過 {passed}、失敗 {failed}、判定不能 {unknown}",
+      "testPassed": "テストの通過ケース数: {count}",
+      "testPassedUnrecorded": "テストの通過ケース数: 記録なし",
+      "testFailed": "テストの失敗した実行単位の数: {count}",
+      "testNotRun": "テストは実行なし",
+      "testUndecided": "テストの失敗件数は判定不能",
+      "result": {
+        "passed": "通過",
+        "failed": "失敗",
+        "notRun": "未実行"
+      },
+      "advisory": "（参考）",
+      "commandsTitle": "実行したコマンド",
+      "checksTitle": "チェックの内訳",
+      "exit": "終了コード {code}",
+      "exitNone": "終了コード記録なし",
+      "fileCount": "{count} ファイル",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier（書式）",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "型チェック",
+        "other": "その他"
+      },
+      "package": {
+        "backend": "バックエンド",
+        "frontend": "フロントエンド"
+      }
+    }
+  },
+  "rapiAvatar": {
+    "name": "ラピ",
+    "idle": "待機中",
+    "thinking": "思考中",
+    "running": "実行中",
+    "waiting": "承認待ち",
+    "done": "完了",
+    "error": "エラー",
+    "message": {
+      "thinking": "進め方を検討しています。",
+      "running": "{count, plural, =1 {エージェントが実行中です。} other {#件のエージェントが並列で実行中です。}}",
+      "waiting": "承認待ちのタスクがあります。",
+      "done": "タスクが完了しました。",
+      "error": "タスクがブロックされました。"
+    },
+    "intake": {
+      "title": "ラピに頼む",
+      "placeholder": "やりたいことを書いてください（例: 緊急 rapitas のアバターを直す 2時間）",
+      "propose": "下書きを作る",
+      "proposing": "読み取っています…",
+      "draftHeading": "この内容で起票しますか",
+      "file": "この内容で起票",
+      "filing": "起票しています…",
+      "filed": "起票しました",
+      "openFiled": "開く",
+      "discard": "やめる",
+      "error": "うまくいきませんでした。もう一度試してください。",
+      "chooseTheme": "テーマを選んでください",
+      "unset": "未設定",
+      "field": {
+        "title": "タイトル",
+        "description": "説明",
+        "theme": "テーマ",
+        "priority": "優先度",
+        "dueDate": "期日",
+        "estimatedHours": "見積もり（時間）",
+        "acceptanceCriteria": "完了条件"
+      },
+      "reason": {
+        "matchedThemeName": "「{value}」と書かれていたため",
+        "parsedFromText": "文章から読み取りました"
+      },
+      "priority": {
+        "urgent": "緊急",
+        "high": "高",
+        "medium": "中",
+        "low": "低"
+      },
+      "unclear": "ラピが判断できなかったこと",
+      "fellBackToPatterns": "うまく読み取れなかったので、書き方のパターンから推定しました。内容をよく確認してください。"
+    },
+    "cleanup": {
+      "title": "不要なタスクを片付ける",
+      "placeholder": "消したいものを書いてください（例: 重複しているタスク、終わった調査タスク）",
+      "propose": "候補を探す",
+      "looking": "探しています…",
+      "weighed": "直近 {considered} 件から選びました",
+      "remove": "{count}件を削除",
+      "removing": "削除しています…",
+      "cancel": "やめる",
+      "removed": "{count}件を削除しました",
+      "keptBack": "{count}件は削除できませんでした（保護されたタスクなど）",
+      "undo": "元に戻す",
+      "unavailable": "候補を挙げられませんでした。条件で絞るほうを試してみてください。",
+      "error": "うまくいきませんでした。もう一度試してください。"
+    },
+    "mode": {
+      "chat": "対話",
+      "watch": "要対応",
+      "create": "タスクを作る",
+      "ask": "タスクを探す",
+      "consult": "このタスク",
+      "tidy": "片付ける",
+      "roadmap": "計画を立てる",
+      "change": "変更する",
+      "ideaTidy": "アイデアを整理",
+      "status": "状況の確認",
+      "reply": "質問への回答",
+      "operate": "タスクの操作"
+    },
+    "roadmap": {
+      "title": "計画を立てる",
+      "thinking": "考えています…",
+      "unavailable": "計画を組めませんでした。もう少し具体的に書いてみてください。",
+      "failedDrafting": "計画を作れませんでした（{detail}）",
+      "failedCreating": "タスクを作れませんでした（{detail}）",
+      "retry": "もう一度試す",
+      "placement": "テーマ: {theme} ・ プロジェクト: {project}",
+      "isNew": "（新規）",
+      "noProject": "なし",
+      "research": "候補を調べる",
+      "researching": "調べています…（1分ほどかかります）",
+      "foundCandidates": "{count}件見つかりました（出典リンク付き。分からなかった欄は空欄のままです）",
+      "unresolvedAxes": "調べても分からなかった観点: {axes}",
+      "refine": "この回答で計画を作る",
+      "deadline": "期限: {date}",
+      "create": "この計画で{count}件作る",
+      "creating": "作っています…",
+      "created": "{count}件作りました。",
+      "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
+      "noteWritten": "前提と決めたことをノートに書きました。",
+      "progress": "{current} / {total}"
+    },
+    "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
+    "prompt": {
+      "label": "ラピに言う",
+      "placeholder": "やりたいことをそのまま書いてください",
+      "thinking": "読んでいます…",
+      "cancel": "やめる",
+      "ratherPlan": "計画として考える",
+      "send": "送る",
+      "hint": "Enter で送信、Shift+Enter で改行",
+      "failed": "送信できませんでした。少し待ってからもう一度送ってください。"
+    },
+    "tidy": {
+      "byCondition": "条件で",
+      "byJudgement": "おまかせ",
+      "conditionHint": "状態と期間で絞って、一覧から選んで消します。",
+      "judgementHint": "直近のタスクを見て、重複や不要そうなものを挙げます。"
+    },
+    "watch": {
+      "title": "手当てが要るもの",
+      "looking": "見ています…",
+      "again": "もう一度見る",
+      "failed": "見に行けませんでした。",
+      "allClear": "いま手当てが要るものはありません。",
+      "needHand": "{count}件が手当てを待っています",
+      "waitingDays": "{days}日",
+      "showing": "うち{shown}件を表示",
+      "category": {
+        "held": "自動実行の対象外",
+        "noTheme": "テーマ未設定",
+        "blocked": "ブロック中",
+        "stalled": "進行中のまま停滞",
+        "overdue": "期限切れ",
+        "awaitingAnswer": "回答待ち",
+        "halted": "停止中"
+      },
+      "why": {
+        "held": "選定されないので、解除するまで動きません",
+        "noTheme": "自動実行から見えないため、永久に選ばれません",
+        "blocked": "設計上ブラインド再試行されず、手動の再試行が脱出口です",
+        "stalled": "進行中ですが、しばらく何も動いていません",
+        "overdue": "期限を過ぎていて、まだ終わっていません",
+        "awaitingAnswer": "質問に答えるまで止まっているタスクです",
+        "halted": "停止の理由が残っていて、自動実行に選ばれないタスクです"
+      }
+    },
+    "consult": {
+      "about": "「{title}」について",
+      "noTask": "タスクを開くと、そのタスクについて相談できます。",
+      "loading": "読み込んでいます…",
+      "loadFailed": "タスクを読み込めませんでした。"
+    },
+    "bulk": {
+      "title": "条件で絞って片付ける",
+      "theme": "テーマ",
+      "anyTheme": "すべてのテーマ",
+      "status": "状態",
+      "statusLabel": {
+        "cancelled": "中止",
+        "done": "完了",
+        "blocked": "ブロック",
+        "todo": "未着手"
+      },
+      "age": "最終更新",
+      "anyAge": "期間を問わない",
+      "olderThan": "{days}日以上前",
+      "preview": "該当件数を見る",
+      "counting": "数えています…",
+      "matched": "{total}件が該当しました",
+      "noMatches": "該当するタスクはありませんでした。条件をゆるめてみてください。",
+      "truncated": "うち{shown}件を表示しています。残りは削除後にもう一度実行してください。",
+      "protectedExcluded": "保護された{count}件は対象外です",
+      "remove": "{count}件を削除",
+      "removingBatch": "削除中… {done}/{of}",
+      "cancel": "やめる",
+      "removed": "{count}件を削除しました",
+      "keptBack": "{count}件は削除できませんでした",
+      "undo": "{count}件を元に戻す",
+      "error": "うまくいきませんでした。もう一度試してください。"
+    },
+    "ask": {
+      "title": "ラピに聞く",
+      "placeholder": "例: rapitasでブロックされているタスクは？ / 90日触っていない完了タスクは何件？",
+      "ask": "聞く",
+      "asking": "調べています…",
+      "found": "{total}件 見つかりました",
+      "readAs": "条件: {as}",
+      "withinDays": "{days}日以内",
+      "beforeDays": "{days}日以上前",
+      "showing": "うち{shown}件を表示",
+      "unavailable": "うまく読み取れませんでした。言い方を変えてみてください。",
+      "error": "うまくいきませんでした。もう一度試してください。"
+    },
+    "change": {
+      "title": "タスクを変更する",
+      "thinking": "読み取っています…",
+      "hint": "例「ログインのバグを完了にして」「CSV出力の優先度を上げて」",
+      "unclear": "読み取れなかったこと",
+      "error": "うまくいきませんでした。もう一度試してください。",
+      "task": "対象",
+      "apply": "この内容で変更する",
+      "applying": "変更しています…",
+      "cancel": "やめる",
+      "applied": "変更しました。",
+      "undo": "元に戻す",
+      "undone": "元に戻しました。",
+      "conflict": "その後に変更された項目があるため元に戻せません: {fields}",
+      "field": {
+        "status": "状態",
+        "priority": "優先度",
+        "themeId": "テーマ",
+        "dueDate": "期限"
+      },
+      "value": {
+        "todo": "未着手",
+        "in-progress": "進行中",
+        "done": "完了",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "urgent": "緊急",
+        "none": "なし"
+      }
+    },
+    "spaces": {
+      "untitled": "新しい会話",
+      "switch": "会話を切り替える",
+      "startNew": "新しい会話を始める",
+      "archived": "{kind}のカード（モバイルの記録）",
+      "kind": {
+        "answer": "回答",
+        "change": "変更",
+        "roadmap": "計画",
+        "tidy": "片付け",
+        "companion": "伴走"
+      },
+      "problem": {
+        "load": "この会話を読み込めませんでした。",
+        "save": "会話を保存できませんでした。続けて話すと保存を試します。",
+        "limit": "会話の数が上限に達しています。古い会話を消すと保存できます。"
+      }
+    },
+    "ideaTidy": {
+      "title": "アイデアを整理",
+      "looking": "アイデアを見ています…",
+      "nothing": "まとめたり片付けたりするアイデアはありません。",
+      "duplicates": "似ているアイデアをまとめる",
+      "mergeInto": "「{title}」をまとめる",
+      "unneeded": "片付けるアイデア",
+      "reason": {
+        "used": "タスクにしたもの",
+        "stale": "90日以上前の低優先"
+      },
+      "apply": "{count}件を整理する",
+      "working": "整理しています…",
+      "note": "まとめたアイデアと片付けたアイデアはアーカイブされ、一覧から外れます。元に戻せます。",
+      "done": "{merged}件をまとめ、{archived}件をアーカイブしました。",
+      "undone": "元に戻しました。",
+      "undo": "元に戻す",
+      "error": "うまくいきませんでした。もう一度試してください。",
+      "byCondition": "条件で",
+      "byJudgement": "おまかせ",
+      "conditionHint": "文面がほぼ同じアイデアと、タスクにしたもの・古い低優先のものを挙げます。",
+      "judgementHint": "AI がアイデアを読み、言い回しが違っても同じ発想のものや、残す価値が低いものを挙げます。",
+      "reading": "アイデアを読んでいます…",
+      "unavailable": "AI が答えを返せませんでした。少し待ってからもう一度試してください。",
+      "nothingTryJudgement": "条件に当てはまるアイデアはありません。「おまかせ」なら、意味の近いアイデアも探します。",
+      "considered": "{count}件のアイデアを読みました。"
+    }
+  },
+  "rapiSupervisor": {
+    "status": {
+      "title": "いまの状況",
+      "loading": "DB とログを読んでいます…",
+      "error": "状況を取得できませんでした",
+      "failed": "取得に失敗しました",
+      "section": {
+        "slots": "枠のタスク",
+        "awaitingCi": "CI 待ち",
+        "task": "タスク",
+        "hold": "止まっている理由",
+        "questions": "回答待ちの質問",
+        "ci": "CI の結果",
+        "bounces": "最近の差し戻し",
+        "bounceRate": "段階1つあたりの差し戻し"
+      }
+    },
+    "reply": {
+      "title": "質問への回答",
+      "loading": "質問を読んでいます…",
+      "error": "質問を読めませんでした",
+      "choose": "どのタスクの質問に答えますか",
+      "none": "回答待ちの質問はありません",
+      "notAwaiting": "#{id} は回答待ちではありません（段階: {stage}）",
+      "notFound": "#{id} のタスクは見つかりません",
+      "noBlock": "#{id} の質問には選択肢がありません。タスク画面で答えてください",
+      "inputHint": "実行中のエージェントが入力を待っている場合は、タスク画面の入力欄で答えてください",
+      "recommended": "推奨",
+      "noRecommendation": "推奨がありません。選んでください",
+      "keyMissing": "指定の選択肢がありません。選んでください",
+      "freeText": "自由入力",
+      "freeTextPlaceholder": "回答を入力",
+      "mutatesGate": "ゲートの条件を変えます",
+      "requiresOperatorAction": "人の作業が必要です",
+      "confirm": "この内容で回答する",
+      "sending": "送信しています…",
+      "sent": "回答しました",
+      "failed": "回答できませんでした（HTTP {status}）",
+      "unselected": "未選択の質問があります"
+    },
+    "operate": {
+      "title": "タスクの操作",
+      "loading": "タスクを読んでいます…",
+      "error": "タスクを読めませんでした",
+      "needsTask": "どのタスクか番号で指定してください（例: 1600 を止めて）",
+      "notFound": "#{id} のタスクは見つかりません",
+      "dependency": {
+        "title": "依存の追加",
+        "current": "今の依存",
+        "adding": "追加する依存",
+        "missing": "見つからない番号",
+        "none": "なし"
+      },
+      "freeSlot": {
+        "title": "枠を空ける",
+        "holds": "保留の理由",
+        "queued": "キューの項目があります",
+        "notQueued": "キューの項目はありません",
+        "notHeld": "保留の記録がありません。本当に空けますか",
+        "caution": "タスクの状態と作業ツリーは残ります。保留が解けていなければ再び選ばれることがあります。その場合は依存の登録を勧めます",
+        "inFlight": "実行中のため解放できません"
+      },
+      "stop": {
+        "title": "タスクを止める",
+        "losses": "止めると次のものが失われます",
+        "understood": "失われるものを理解した",
+        "loss": {
+          "uncommittedChanges": "作業ディレクトリの未コミットの変更（取り消されます）",
+          "worktree": "作業用の worktree（削除されます）",
+          "statusToTodo": "タスクの状態（todo に戻ります）",
+          "queueItems": "キューの項目（取り消されます）",
+          "themeAutoRun": "このテーマの自動実行（止まります）"
+        }
+      },
+      "confirm": "確認して実行する",
+      "sending": "実行しています…",
+      "done": "実行しました",
+      "failed": "実行できませんでした（HTTP {status}）"
+    },
+    "draft": {
+      "purpose": "目的",
+      "background": "背景",
+      "doItems": "やること",
+      "outOfScope": "範囲外",
+      "cautions": "注意",
+      "fixedCriteria": "必ず入る完了条件",
+      "fixedHint": "この2件は削除できません",
+      "similar": "似たタスク",
+      "dependsOn": "依存（番号をカンマ区切り）",
+      "priorityReason": "優先度の案: {reason}",
+      "dependencyError": "起票しましたが、依存を登録できませんでした: {error}"
     }
   }
 }

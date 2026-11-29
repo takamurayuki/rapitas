@@ -9,6 +9,7 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 const taskUpdates: Array<Record<string, unknown>> = [];
 let taskRow: { forbiddenChangeOverride: boolean } | null = { forbiddenChangeOverride: false };
+let savedPlan: string | null = null;
 
 mock.module('../../../../config/database', () => ({
   prisma: {
@@ -19,6 +20,10 @@ mock.module('../../../../config/database', () => ({
         return Promise.resolve({});
       },
     },
+    workflowFile: {
+      findFirst: async () => (savedPlan === null ? null : { content: savedPlan }),
+    },
+    workflowTransition: { findFirst: async () => null },
   },
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
@@ -28,6 +33,11 @@ mock.module('../../../../config/logger', () => {
   return { createLogger: () => noop, logger: noop, getBackendLogFilePath: () => '/tmp/b.log' };
 });
 
+mock.module('../../../../services/workflow/auto-run/auto-run-notifications-shared', () => ({
+  notifyOnce: async () => {},
+  taskLabel: async () => 'task',
+}));
+
 const recorded: Array<Record<string, unknown>> = [];
 mock.module('../../../../services/workflow/transition-recorder', () => ({
   recordTransition: (t: Record<string, unknown>) => {
@@ -36,13 +46,25 @@ mock.module('../../../../services/workflow/transition-recorder', () => ({
   },
 }));
 
-const maybeAutoApprovePlan = mock(async () => ({ autoApproved: false }));
+type ApproveOpts = { autoAdvance?: boolean; onHeldApproval?: () => Promise<void> };
+const maybeAutoApprovePlan = mock(async (_taskId: number, _lang: string, _opts: ApproveOpts) => ({
+  autoApproved: false,
+}));
 mock.module('../../../../services/workflow/plan-auto-approve', () => ({
   maybeAutoApprovePlan,
 }));
 
+let splitEnabled = false;
 mock.module('../../../../services/workflow/subtask-split-policy', () => ({
-  isSubtaskSplitEnabled: () => false,
+  isSubtaskSplitEnabled: () => splitEnabled,
+}));
+mock.module('../../../../services/workflow/subtask-splitter', () => ({
+  analyzePlanForSplitting: () => ({ shouldSplit: true, reason: 'large' }),
+  createSubtasksFromPlan: async () => ({ success: true, subtasksCreated: 1, subtaskIds: [11] }),
+}));
+const enqueueSubtasks = mock(async (_taskId: number) => {});
+mock.module('../../../../services/workflow/ai-orchestra', () => ({
+  AIOrchestra: { getInstance: () => ({ enqueueSubtasksForExecution: enqueueSubtasks }) },
 }));
 
 mock.module('../../../../services/workflow/workflow-file-utils', () => ({
@@ -55,7 +77,10 @@ beforeEach(() => {
   taskUpdates.length = 0;
   recorded.length = 0;
   maybeAutoApprovePlan.mockClear();
+  enqueueSubtasks.mockClear();
+  splitEnabled = false;
   taskRow = { forbiddenChangeOverride: false };
+  savedPlan = null;
 });
 
 const baseParams = {
@@ -87,6 +112,62 @@ describe('runPlanPostProcessing — スキーマ変更を宣言したplan', () =
   });
 });
 
+describe('runPlanPostProcessing — スキーマと保護パスを併せて変えるplan（task 1601）', () => {
+  test('スキーマの記録の後に、保護パスを含む保留を最新の記録として残す', async () => {
+    savedPlan = [
+      '## 変更予定ファイル',
+      '',
+      '- `rapitas-backend/prisma/schema/pause.prisma`',
+      '- `.husky/pre-commit`',
+    ].join('\n');
+    const result = await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(result.autoApproved).toBe(false);
+    expect(recorded.map((r) => r.cause)).toEqual([
+      'auto_approve_blocked_forbidden_change',
+      'plan_forbidden_change_hold',
+    ]);
+    expect(recorded[1]?.metadata).toMatchObject({
+      protectedPaths: ['rapitas-backend/prisma/schema/pause.prisma', '.husky/pre-commit'],
+    });
+  });
+});
+
+describe('runPlanPostProcessing — 宣言を本文より先に読む（task 1601）', () => {
+  const declared = (files: string[], row: string) =>
+    [
+      '## 変更予定ファイル',
+      '',
+      row,
+      '',
+      '```json:plan-declaration',
+      JSON.stringify({ version: 1, files }),
+      '```',
+    ].join('\n');
+
+  test('安全な宣言があれば、本文のスキーマ名では止めずに自動承認へ進む', async () => {
+    savedPlan = declared(
+      ['src/foo.ts'],
+      '| `rapitas-backend/prisma/schema/workflow.prisma` | スキーマ変更は不要 |',
+    );
+    maybeAutoApprovePlan.mockResolvedValueOnce({ autoApproved: true });
+    const result = await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
+    expect(result.autoApproved).toBe(true);
+    expect(recorded).toHaveLength(0);
+  });
+
+  test('宣言にだけスキーマがあれば、自動承認を呼ばずに記録する', async () => {
+    savedPlan = declared(['rapitas-backend/prisma/schema/workflow.prisma'], '- `src/foo.ts`');
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_blocked_forbidden_change']);
+  });
+});
+
 describe('runPlanPostProcessing — スキーマ変更を含まないplan（回帰確認）', () => {
   test('従来通り maybeAutoApprovePlan が呼ばれる', async () => {
     const content = '対象ファイル: `src/foo.ts`';
@@ -113,6 +194,25 @@ describe('runPlanPostProcessing — スキーマ変更を含まないplan（回�
 
     expect(taskUpdates).toHaveLength(0);
     expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runPlanPostProcessing — 保留された承認の後の子タスク投入', () => {
+  const content = '対象ファイル: `src/foo.ts`';
+
+  test('分割があれば onHeldApproval が子タスクを投入する', async () => {
+    splitEnabled = true;
+    await runPlanPostProcessing({ ...baseParams, content });
+    const opts = maybeAutoApprovePlan.mock.calls[0]?.[2];
+    expect(opts?.autoAdvance).toBe(false);
+    expect(enqueueSubtasks).not.toHaveBeenCalled();
+    await opts?.onHeldApproval?.();
+    expect(enqueueSubtasks).toHaveBeenCalledWith(1059);
+  });
+
+  test('分割がなければ onHeldApproval を渡さない', async () => {
+    await runPlanPostProcessing({ ...baseParams, content });
+    expect(maybeAutoApprovePlan.mock.calls[0]?.[2]?.onHeldApproval).toBeUndefined();
   });
 });
 

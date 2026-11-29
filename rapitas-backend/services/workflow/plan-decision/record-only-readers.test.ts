@@ -28,7 +28,7 @@ const { wasNonConvergenceCutoffJustRecorded } =
 const { gatherTaskState } = await import('../self-incident-evidence');
 const { isWorkflowProgressCause } = await import('../../agents/orchestrator/auto-resume');
 const { resolveLastProgressAt } = await import('../auto-run/auto-run-liveness');
-const { recordForbiddenChangeHold } = await import('../plan-auto-approve-hold');
+const { recordPlanHumanHold } = await import('../plan-human-hold');
 const { resolveIterationBudgetForTask } = await import('../task-iteration-budget');
 const { VERIFY_NON_CONVERGENCE_CAUSE } = await import('../blocked-task-policy');
 
@@ -114,10 +114,16 @@ describe('"just recorded" readers still see the real latest step', () => {
 
   test('the forbidden-change hold is notified once', async () => {
     const taskId = await seedTask({ workflowStatus: 'plan_created' });
-    const hold = { paths: ['prisma/schema'], instruction: 'x' };
-    await recordForbiddenChangeHold(taskId, null, hold);
+    const hold = {
+      paths: ['prisma/schema'],
+      schemaPaths: ['prisma/schema'],
+      protectedPaths: [],
+      instruction: 'x',
+      unreadable: false,
+    };
+    await recordPlanHumanHold(taskId, hold);
     await addRecord(taskId);
-    await recordForbiddenChangeHold(taskId, null, hold);
+    await recordPlanHumanHold(taskId, hold);
     expect(notifyOnce).toHaveBeenCalledTimes(1);
   });
 });

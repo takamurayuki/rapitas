@@ -215,3 +215,16 @@ test('bookkeeping records never count, however often they repeat', () => {
   ];
   expect(countNonAdvancingTransitions(seq)).toBe(0);
 });
+
+// Task 1588: the budget override and the budget notices are ledger rows. A
+// person raising the budget twice is not the task going round in circles.
+test('budget override and budget notice rows never count, however often they repeat', () => {
+  const seq = [
+    t('in_progress', 'in_progress', 'task_budget_override'),
+    t('in_progress', 'in_progress', 'task_budget_override'),
+    t('in_progress', 'in_progress', 'task_budget_notice'),
+    t('in_progress', 'in_progress', 'task_budget_notice'),
+    t('in_progress', 'in_progress', 'task_budget_notice'),
+  ];
+  expect(countNonAdvancingTransitions(seq)).toBe(0);
+});

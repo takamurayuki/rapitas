@@ -40,7 +40,11 @@ mock.module('./role-provider-resolver', () => ({
 }));
 /** Budget state the next resolveTaskBudgetCap returns (null = under budget). */
 let budgetState: Record<string, unknown> | null = null;
-mock.module('./task-budget', () => ({ resolveTaskBudgetCap: () => Promise.resolve(budgetState) }));
+mock.module('./task-budget', () => ({
+  resolveTaskBudgetCap: () => Promise.resolve(budgetState),
+  resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+  taskBudgetHardMultiple: () => 2,
+}));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: () => Promise.resolve(null) }));
 
 let routeReturn: Record<string, unknown> = {};

@@ -9,15 +9,13 @@
  * from WorkflowTransition rows — no schema change); once exhausted the caller
  * blocks as before. Not responsible for spawning agents.
  *
- * Split into verify-self-repair-{budget,feedback,resume}.ts (task 764) — this
- * file keeps only the orchestration surface (attemptVerifyRepair /
- * hasFreshVerifyRejection / resolveImplementEntryStatus) that external callers
- * import.
+ * Split into verify-self-repair-{budget,feedback,resume}.ts (task 764) and
+ * verify-tamper-verdict.ts (task 1602) — this file keeps the orchestration
+ * (attemptVerifyRepair) and re-exports what external callers import.
  */
 import { prisma } from '../../config/database';
 import { commitVerifyRepair, type RepairRoute } from './verify-repair-commit';
 import { createLogger } from '../../config/logger';
-import { recordTransition } from './transition-recorder';
 import {
   VERIFY_NON_CONVERGENCE_CAUSE,
   VERIFY_REPAIR_LIFETIME_CAUSE,
@@ -34,19 +32,61 @@ import { ensureRunnerResumes, resolveRepairCaller } from './verify-self-repair-r
 import { buildUnchangedUnresolvedDetail } from './verify-unresolved-issues';
 import { attemptInvariantCutoff } from './verify-invariant-repair';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import { isTamperOnlyVerdict, type VerifyRepairResult } from './verify-self-repair-entry';
+import { isTamperOnlyVerdict, recordRepairCutoff } from './verify-tamper-verdict';
 
 export {
   isTamperOnlyVerdict,
   resolveImplementEntryStatus,
-  type VerifyRepairResult,
-} from './verify-self-repair-entry';
-export { hasFreshVerifyRejection } from './verify-self-repair-rejection';
+  hasFreshVerifyRejection,
+} from './verify-tamper-verdict';
 
 const log = createLogger('workflow:verify-self-repair');
 
 /** Transition cause recorded when a verdict is cut off as not repairable by the implementer. */
 export const VERIFY_NON_REPAIRABLE_CAUSE = 'verify_repair_non_repairable';
+
+export interface VerifyRepairResult {
+  /** True when the workflow was bounced back to implement (caller must NOT block). */
+  bounced: boolean;
+  /** The workflowStatus to set so the implementer re-runs (when bounced). */
+  newStatus?: string;
+  /** 1-based attempt number for this bounce. */
+  attempt?: number;
+  /**
+   * True when the bounce was skipped because the workflow already moved past
+   * the evaluated status (stale verdict — e.g. a re-verify passed meanwhile).
+   * Callers must treat this as "do nothing": neither bounce NOR block.
+   */
+  stale?: boolean;
+  /** True when this call already recorded its own terminal transition (non-convergence cutoff) — callers must skip their own `verify_validation_failed` record to avoid double-recording (task 705). */
+  cutoffRecorded?: boolean;
+}
+
+/** Grounds stored with the bounce, plus how the self-verify miss is filed. */
+export interface VerifyRepairGrounds {
+  findings?: unknown[];
+  route?: RepairRoute;
+  /** 'none': this rejection is not a self-verify miss (e.g. a GitHub merge conflict). */
+  missGate?: 'none';
+}
+
+/**
+ * File the rejection as a self-verify miss when a passing self-verify run
+ * preceded it (task 1602). Never throws: the dynamic import keeps a test that
+ * mocks the timeline module from losing this file to a missing export.
+ */
+async function fileSelfVerifyMiss(
+  taskId: number,
+  reason: string,
+  grounds: VerifyRepairGrounds | undefined,
+): Promise<void> {
+  try {
+    const { recordRepairMisses } = await import('./self-verify-miss');
+    await recordRepairMisses(taskId, reason, grounds);
+  } catch (err) {
+    log.warn({ err, taskId }, '[verify-repair] Failed to file the self-verify miss');
+  }
+}
 
 /**
  * Attempt a verify→implement self-repair bounce. Returns `bounced:false` (caller
@@ -65,11 +105,8 @@ export async function attemptVerifyRepair(
   currentStatus: string | null,
   reason: string,
   verifyContent: string,
-  grounds?: { findings?: unknown[]; route?: RepairRoute },
+  grounds?: VerifyRepairGrounds,
 ): Promise<VerifyRepairResult> {
-  const max = await resolveMaxRepairs();
-  if (max === 0) return { bounced: false };
-
   // A completed task is never rolled back — completion means a newer verify
   // already passed (typically with a PR); this verdict is stale by definition.
   if (currentStatus === 'completed') {
@@ -79,6 +116,13 @@ export async function attemptVerifyRepair(
     );
     return { bounced: false, stale: true };
   }
+
+  // NOTE: task 1602 — filed before the repair-cap check (which used to come
+  // first) so a miss counts even when repairs are disabled or exhausted.
+  await fileSelfVerifyMiss(taskId, reason, grounds);
+
+  const max = await resolveMaxRepairs();
+  if (max === 0) return { bounced: false };
 
   const evaluatedTask = await prisma.task.findUnique({
     where: { id: taskId },
@@ -111,35 +155,14 @@ export async function attemptVerifyRepair(
   // run can change that verdict — escalate on the first sighting instead of
   // spending the whole repair budget on identical bounces.
   if (isTamperOnlyVerdict(reason)) {
-    const detail =
-      '検証失敗が tamper ゲート（保護パスの計画外変更）のみで、実装者には解消できません。保護パス配下の変更は plan.md（またはタスク仕様）に明記して承認するか、人が差分を確認してコミットしてください。';
-    const taskRow = await prisma.task
-      .findUnique({ where: { id: taskId }, select: { title: true, themeId: true } })
-      .catch(() => null);
-    try {
-      const { escalateBlockedTask } = await import('./blocked-task-escalation');
-      await escalateBlockedTask(
-        prisma,
-        { id: taskId, title: taskRow?.title ?? `#${taskId}`, themeId: taskRow?.themeId ?? null },
-        'verify_no_convergence',
-        Date.now(),
-        detail,
-        currentStatus ?? null,
-      );
-    } catch (err) {
-      log.warn({ err, taskId }, '[verify-repair] Non-repairable escalation failed');
-    }
-    await recordTransition({
+    await recordRepairCutoff({
       taskId,
-      fromStatus: currentStatus ?? null,
-      toStatus: currentStatus ?? 'blocked',
-      actor: 'system',
+      currentStatus,
+      detail:
+        '検証失敗が tamper ゲート（保護パスの計画外変更）のみで、実装者には解消できません。保護パス配下の変更は plan.md（またはタスク仕様）に明記して承認するか、人が差分を確認してコミットしてください。',
       cause: VERIFY_NON_REPAIRABLE_CAUSE,
-      phase: 'verify',
       metadata: { reason },
-    }).catch((err) =>
-      log.warn({ err, taskId }, '[verify-repair] Failed to record non-repairable transition'),
-    );
+    });
     log.warn({ taskId }, '[verify-repair] Tamper-only verdict — not repairable, cutting off');
     return { bounced: false, cutoffRecorded: true };
   }
@@ -153,32 +176,11 @@ export async function attemptVerifyRepair(
       : verdict.repeatedEvidence
         ? `同じ検証指摘「${verdict.repeatedEvidence.split('\n')[0]}」が${verdict.count}回の差し戻しで繰り返され、実装側で解消されていません。実装者では直せない指摘（存在しない前提・環境で実行不能な項目・計画の誤り）の可能性が高く、計画または仕様の見直しが必要です。`
         : `受入基準${verdict.criterionIndex}が${verdict.count}回の差し戻しで指摘され、指摘集合が減っていません。タスク分割または仕様の見直しが必要です。`;
-    const taskRow = await prisma.task
-      .findUnique({ where: { id: taskId }, select: { title: true, themeId: true } })
-      .catch(() => null);
-    try {
-      // Dynamic import: keeps the escalation module out of this module's static graph.
-      const { escalateBlockedTask } = await import('./blocked-task-escalation');
-      await escalateBlockedTask(
-        prisma,
-        { id: taskId, title: taskRow?.title ?? `#${taskId}`, themeId: taskRow?.themeId ?? null },
-        'verify_no_convergence',
-        Date.now(),
-        detail,
-        currentStatus ?? null,
-      );
-    } catch (err) {
-      log.warn({ err, taskId }, '[verify-repair] Non-convergence escalation failed');
-    }
-    // Recorded LAST so it is the latest transition — hasFreshVerifyRejection
-    // reads only the newest row, and this cause must veto the executor epilogue.
-    await recordTransition({
+    await recordRepairCutoff({
       taskId,
-      fromStatus: currentStatus ?? null,
-      toStatus: currentStatus ?? 'blocked',
-      actor: 'system',
+      currentStatus,
+      detail,
       cause: VERIFY_NON_CONVERGENCE_CAUSE,
-      phase: 'verify',
       metadata: {
         criterionIndex: verdict.criterionIndex,
         count: verdict.count,
@@ -188,9 +190,7 @@ export async function attemptVerifyRepair(
         unchangedUnresolved: verdict.unchangedUnresolved,
         reason,
       },
-    }).catch((err) =>
-      log.warn({ err, taskId }, '[verify-repair] Failed to record non-convergence transition'),
-    );
+    });
     log.warn(
       {
         taskId,
@@ -213,34 +213,13 @@ export async function attemptVerifyRepair(
   // window boundary.
   const lifetimeCount = await countLifetimeRepairs(taskId);
   if (lifetimeCount >= MAX_VERIFY_REPAIR_LIFETIME) {
-    const detail = `累計${lifetimeCount}回の修復差し戻しが上限（${MAX_VERIFY_REPAIR_LIFETIME}）を超えました。窓リセットにより個々の予算は消費されていませんが、タスク全体としては収束していません。`;
-    const taskRow = await prisma.task
-      .findUnique({ where: { id: taskId }, select: { title: true, themeId: true } })
-      .catch(() => null);
-    try {
-      const { escalateBlockedTask } = await import('./blocked-task-escalation');
-      await escalateBlockedTask(
-        prisma,
-        { id: taskId, title: taskRow?.title ?? `#${taskId}`, themeId: taskRow?.themeId ?? null },
-        'verify_no_convergence',
-        Date.now(),
-        detail,
-        currentStatus ?? null,
-      );
-    } catch (err) {
-      log.warn({ err, taskId }, '[verify-repair] Lifetime-cap escalation failed');
-    }
-    await recordTransition({
+    await recordRepairCutoff({
       taskId,
-      fromStatus: currentStatus ?? null,
-      toStatus: currentStatus ?? 'blocked',
-      actor: 'system',
+      currentStatus,
+      detail: `累計${lifetimeCount}回の修復差し戻しが上限（${MAX_VERIFY_REPAIR_LIFETIME}）を超えました。窓リセットにより個々の予算は消費されていませんが、タスク全体としては収束していません。`,
       cause: VERIFY_REPAIR_LIFETIME_CAUSE,
-      phase: 'verify',
       metadata: { lifetimeCount, max: MAX_VERIFY_REPAIR_LIFETIME, reason },
-    }).catch((err) =>
-      log.warn({ err, taskId }, '[verify-repair] Failed to record lifetime-cap transition'),
-    );
+    });
     log.warn(
       { taskId, lifetimeCount, max: MAX_VERIFY_REPAIR_LIFETIME },
       '[verify-repair] Lifetime repair cap exceeded — cutting off (caller should block)',

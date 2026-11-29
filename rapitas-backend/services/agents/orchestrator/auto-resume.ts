@@ -68,6 +68,9 @@ const NON_PROGRESS_CAUSES = new Set([
   'manual_execution_stop_revert',
   'theme_stop_execution_requested',
   'task_spend_notice',
+  'task_budget_override',
+  'task_budget_notice',
+  'budget_verifier_tier_held',
   TASK_DESCRIPTION_UPDATED_CAUSE,
 ]);
 

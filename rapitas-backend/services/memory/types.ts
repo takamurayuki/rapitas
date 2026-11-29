@@ -57,6 +57,10 @@ export type TimelineEventType =
   // A jury gate finished acting on a verdict, bound to verify.md's sha256 and
   // the reviewed diff — see workflow/verify-jury-completion.ts.
   | 'adversarial_review_gate_completed'
+  // One verifier-eligibility verdict on a save / epilogue (tier, relief) and
+  // the one-time tier comparison notice — see workflow/verifier-tier-relief/.
+  | 'verifier_tier_verdict'
+  | 'verifier_tier_comparison_notified'
   // A review could not be settled and the task was held for a human, and the
   // human's resolution — see workflow/review-hold.ts.
   | 'review_hold'
@@ -87,6 +91,9 @@ export type TimelineEventType =
   // without a new table (see verification-job-store.ts).
   | 'verification_job_started'
   | 'verification_job_finished'
+  // NOTE: task 1602 — a real gate failed after a passing self-verify run
+  // (see workflow/self-verify-miss/ for the payload contract).
+  | 'self_verify_miss'
   // NOTE: task 904 — supervision acceptance evidence (intervention, monitor
   // liveness, observation gaps, acceptance snapshots, knowledge-reuse eval).
   // Recorded on TimelineEvent rather than dedicated tables so the same code

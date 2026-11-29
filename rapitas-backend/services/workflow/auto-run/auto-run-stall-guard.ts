@@ -15,6 +15,7 @@ import { isTaskTerminalForQueue } from '../workflow-queue';
 import { logCycleEvent } from '../../observability';
 import { notifyStallReleased } from './auto-run-notifications';
 import { releaseCurrentTaskIfMatches } from '../../task/task-terminal-current-release';
+import { isTaskAwaitingCi } from '../awaiting-ci-lookup';
 
 const log = createLogger('auto-run-stall-guard');
 
@@ -61,6 +62,13 @@ export async function releaseStaleActiveItems(
   currentTaskId: number,
   currentItems: Array<{ id: number; taskId: number; status: string }>,
 ): Promise<number> {
+  // Task 1571: the items of a CI-waiting task are not residue. A read error falls through —
+  // releasing still needs the positive terminal evidence below.
+  if (await isTaskAwaitingCi(currentTaskId, prisma)) {
+    clearResidue(themeId, currentTaskId);
+    return 0;
+  }
+
   const task = await resolveTaskWorkflowState(currentTaskId);
   // Positive terminal evidence only — a null lookup can be a transient DB
   // error and must never cancel a live task's items.

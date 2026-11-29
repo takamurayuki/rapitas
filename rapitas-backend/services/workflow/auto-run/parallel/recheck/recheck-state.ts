@@ -16,6 +16,9 @@ export const RECHECK_HELD_CAUSE = 'parallel_recheck_held';
 /** Written when the gate let the implementer through; consumes the mark. */
 export const RECHECK_PASSED_CAUSE = 'parallel_recheck_passed';
 
+/** How long an exempt hold stays trusted by the stall detectors after its last evaluation. */
+const RECHECK_HOLD_FRESH_MS = 3 * 60 * 1000;
+
 /** Workflow states that carry no plan yet and change no files (null = never started). */
 const PLANLESS_WORKFLOW_STATUSES: ReadonlyArray<string> = ['draft', 'research_done'];
 
@@ -177,6 +180,8 @@ export function heldSignature(
 export interface RecheckHold {
   /** When the current hold began (ms). / 保留開始 */
   since: number;
+  /** When the gate last recorded this hold (ms). / 最終評価時刻 */
+  lastEvaluatedAt: number;
   /** Waiting on another task (exempt from the tenure wall). / 時間上限の免除 */
   exempt: boolean;
   /** Last reason signature written to the cycle log, or null. / ログ済みの署名 */
@@ -200,6 +205,7 @@ export function setRecheckHold(taskId: number, exempt: boolean, now: number): vo
   const prev = holds.get(taskId);
   holds.set(taskId, {
     since: prev?.since ?? now,
+    lastEvaluatedAt: now,
     exempt,
     loggedSignature: prev?.loggedSignature ?? null,
   });
@@ -241,6 +247,23 @@ export function getRecheckHold(taskId: number): RecheckHold | undefined {
  */
 export function isParallelRecheckHeld(taskId: number): boolean {
   return holds.get(taskId)?.exempt === true;
+}
+
+/**
+ * {@link isParallelRecheckHeld}, limited to holds the gate evaluated recently,
+ * for the zero-progress and queue-starvation detectors.
+ *
+ * NOTE: the entry is only removed when the gate passes an implementer. A task
+ * that changed role, stopped or lost its runner keeps it, so an unrefreshed
+ * entry must not silence those alarms for good.
+ *
+ * @param taskId - Task / タスクID
+ * @param now - Current time (ms) / 現在時刻
+ * @returns True when exempt-held and evaluated recently / 直近に評価された免除つき保留なら true
+ */
+export function isParallelRecheckHeldFresh(taskId: number, now: number = Date.now()): boolean {
+  const hold = holds.get(taskId);
+  return hold?.exempt === true && now - hold.lastEvaluatedAt <= RECHECK_HOLD_FRESH_MS;
 }
 
 /** Clears the hold table between tests. */

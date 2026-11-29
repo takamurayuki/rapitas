@@ -67,7 +67,7 @@ export interface LoopMetrics {
 }
 
 /** Transition causes the metrics read (plus completion arrivals). */
-const BOUNCE_CAUSES = [
+export const BOUNCE_CAUSES = [
   'research_critic_failed',
   'research_critic_exhausted',
   'plan_critic_failed',

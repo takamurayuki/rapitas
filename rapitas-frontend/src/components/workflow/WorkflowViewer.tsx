@@ -1,10 +1,9 @@
 'use client';
 // WorkflowViewer
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import type { WorkflowFileType, WorkflowStatus } from '@/types';
-import { API_BASE_URL } from '@/utils/api';
+import type { WorkflowStatus } from '@/types';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { type WorkflowMode } from './CompactWorkflowSelector';
 import { useWorkflowViewer } from './useWorkflowViewer';
@@ -17,17 +16,12 @@ import {
 } from './WorkflowBanners';
 import { WorkflowTabBar } from './WorkflowTabBar';
 import { WorkflowFileContent } from './WorkflowFileContent';
-import { WorkflowQuestionPanel } from './WorkflowQuestionPanel';
-import { IntakeQuestionFlow } from './IntakeQuestionFlow';
-import { StructuredQuestionFlow } from './StructuredQuestionFlow';
-import {
-  splitIntakeQuestion,
-  parseIntakeQuestions,
-  parseOptionsBlock,
-  stripOptionsBlock,
-  type StructuredSelection,
-} from './workflow-question-utils';
+import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
+import { parseIntakeQuestions, parseOptionsBlock } from './workflow-question-utils';
 import { selectWorkflowTabs } from './workflow-tab-selection';
+import { ImplementationTab } from './implementation/ImplementationTab';
+import { useImplementationSummary } from './implementation/useImplementationSummary';
+import { isSelfVerificationPassedOnCurrentCode } from './implementation/implementation-done';
 
 export interface WorkflowViewerProps {
   taskId: number;
@@ -101,6 +95,13 @@ export default function WorkflowViewer({
     workflowModeOverride,
   });
 
+  // Read here, not inside the tab: whether the tab shows depends on it.
+  const implementation = useImplementationSummary(taskId, effectiveStatus);
+  const handleRefetch = () => {
+    refetch();
+    void implementation.refetch();
+  };
+
   const resolvedMode = workflowMode || 'comprehensive';
   const tWorkflow = useTranslations('workflow');
   const allWorkflowTabs = getWorkflowTabs(resolvedMode, tWorkflow);
@@ -108,9 +109,6 @@ export default function WorkflowViewer({
   // Live agent question (published by the execution layer). Rendered in the Q&A
   // tab; the interactive prompt was relocated here from the execution log.
   const liveQuestion = useExecutionStateStore((s) => s.liveQuestions.get(taskId) ?? null);
-  const markQuestionAnswered = useExecutionStateStore((s) => s.markQuestionAnswered);
-  const [submittingAnswer, setSubmittingAnswer] = useState(false);
-
   // The Q&A tab is only worth showing when a question actually exists — agents
   // ask rarely, so a permanently-empty Q&A tab is noise. Surface it ONLY when
   // there is a live question, a saved question.md, or the workflow is paused
@@ -126,6 +124,8 @@ export default function WorkflowViewer({
     workflowDisabled,
     hasPendingQuestion,
     tabHasContent: tabStatus,
+    effectiveStatus,
+    changedFileCount: implementation.summary?.files.items.length ?? 0,
   });
 
   // Number badged on the Q&A tab: structured `json:options` question count when
@@ -148,7 +148,7 @@ export default function WorkflowViewer({
   // Fallback to first tab if activeTab doesn't exist in current mode
   const validActiveTab = workflowTabs.some((t) => t.id === activeTab)
     ? activeTab
-    : (workflowTabs[0]?.id ?? ('research' as WorkflowFileType));
+    : (workflowTabs[0]?.id ?? 'research');
 
   useEffect(() => {
     if (validActiveTab !== activeTab) {
@@ -171,71 +171,21 @@ export default function WorkflowViewer({
     if (!isAwaitingAnswer) announcedQuestionRef.current = false;
   }, [isAwaitingAnswer, hasQAtab, setActiveTab]);
 
-  /** POST the answer to the agent, then optimistically clear the live question. */
-  const handleAnswerQuestion = async (answer: string) => {
-    setSubmittingAnswer(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/tasks/${taskId}/agent-respond`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ response: answer }),
-      });
-      if (res.ok) markQuestionAnswered(taskId);
-    } catch {
-      /* leave the question visible so the user can retry */
-    } finally {
-      setSubmittingAnswer(false);
-    }
-  };
-
-  /**
-   * POST an answer to a workflow QUESTION FILE (the intake gate's question.md,
-   * or any other kind-based pause — see workflow-handlers-resume-dispatch.ts).
-   * The backend resolves the recorded kind (spec_change/execution_continuation/
-   * completion_confirmation) and returns the confirmed `toStatus` it applied;
-   * this is read and applied immediately (task 902 AC3) via
-   * `applyResolvedQuestionStatus` (pins `effectiveStatus`, sidestepping any
-   * stale `workflowStatus` prop) and `onStatusChange` (propagates the same
-   * value to the parent so the prop itself catches up), alongside the normal
-   * `refetch()` so the resolved question.md (archived only for spec_change)
-   * disappears. `selections` is the optional audit payload from a structured
-   * `json:options` question (see StructuredQuestionFlow) — omitted for legacy
-   * intake/free-text answers, which existing callers pass as a single string.
-   */
-  const handleAnswerIntakeQuestion = async (answer: string, selections?: StructuredSelection[]) => {
-    setSubmittingAnswer(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/workflow/tasks/${taskId}/answer-question`, {
-        method: 'POST',
-        // A spec answer is a decision only a person may make: the backend
-        // rejects this call without the source header so an agent cannot answer
-        // its own question through a shell curl (task 662).
-        headers: { 'Content-Type': 'application/json', 'X-Rapitas-Source': 'ui' },
-        body: JSON.stringify(selections ? { answer, selections } : { answer }),
-      });
-      const data = (await res.json().catch(() => null)) as {
-        toStatus?: WorkflowStatus;
-        error?: string;
-      } | null;
-      // A rejected answer (409 task_stopping, 400, …) is a response, not a
-      // thrown error: without this branch the call failed in total silence —
-      // no message, no status change — and the question just sat there (#944).
-      if (!res.ok) {
-        setAdvanceError(data?.error || tWorkflow('viewer.advanceFailed'));
-        return;
-      }
-      if (data?.toStatus) {
-        applyResolvedQuestionStatus(data.toStatus);
-        onStatusChange?.(data.toStatus);
-      }
-      refetch();
-    } catch {
-      // Leave the question visible so the user can retry — but say so.
-      setAdvanceError(tWorkflow('viewer.advanceFailed'));
-    } finally {
-      setSubmittingAnswer(false);
-    }
-  };
+  // An intake / spec-clarification question.md is answerable here even
+  // though there is no live agent session (the panel was previously
+  // live-question-only). When EITHER kind of question panel renders, the
+  // question text is already shown in the panel, so the raw question.md
+  // file body is NOT re-rendered below (it duplicated the panel).
+  // Answer form only while paused on the question; afterwards the
+  // (answer-appended) question.md renders as a plain file below.
+  const showingIntakeQuestion =
+    validActiveTab === 'question' &&
+    !liveQuestion &&
+    tabStatus.question &&
+    effectiveStatus === 'awaiting_question' &&
+    !!activeFile?.content;
+  const showingQuestionPanel =
+    validActiveTab === 'question' && (!!liveQuestion || showingIntakeQuestion);
 
   // Show the approval banner/button during plan_created — UNLESS auto-approve is
   // effective, in which case the plan is approved automatically and no manual
@@ -300,105 +250,44 @@ export default function WorkflowViewer({
         questionCount={qaBadgeCount}
         onTabChange={setActiveTab}
         lastModified={activeFile?.exists ? activeFile.lastModified : undefined}
-        onRefetch={refetch}
-        isRefetching={isLoading}
+        onRefetch={handleRefetch}
+        isRefetching={isLoading || implementation.isLoading}
         regeneratingTab={criticRejectionPhase}
         taskId={taskId}
+        implementationVerified={isSelfVerificationPassedOnCurrentCode(
+          implementation.summary?.verification,
+        )}
       />
 
       {/* Content area */}
       <div className="p-5">
-        {(() => {
-          // An intake / spec-clarification question.md is answerable here even
-          // though there is no live agent session (the panel was previously
-          // live-question-only). When EITHER kind of question panel renders, the
-          // question text is already shown in the panel, so the raw question.md
-          // file body is NOT re-rendered below (it duplicated the panel).
-          // Answer form only while paused on the question; afterwards the
-          // (answer-appended) question.md renders as a plain file below.
-          const showingIntakeQuestion =
-            validActiveTab === 'question' &&
-            !liveQuestion &&
-            tabStatus.question &&
-            effectiveStatus === 'awaiting_question' &&
-            !!activeFile?.content;
-          const showingQuestionPanel =
-            validActiveTab === 'question' && (!!liveQuestion || showingIntakeQuestion);
-          return (
-            <>
-              {validActiveTab === 'question' && liveQuestion && (
-                <div className="mb-4">
-                  <WorkflowQuestionPanel
-                    question={liveQuestion}
-                    submitting={submittingAnswer}
-                    onAnswer={handleAnswerQuestion}
-                  />
-                </div>
-              )}
-              {showingIntakeQuestion &&
-                (() => {
-                  const content = activeFile?.content ?? '';
-                  // Machine-readable `json:options` questions take priority — see
-                  // plan.md's "パーサのフォールバック契約". Only a successfully
-                  // parsed, non-empty block short-circuits to the new UI; a
-                  // missing or malformed block falls through to the legacy chain
-                  // below so a bad agent output never blanks the Q&A tab.
-                  const structuredBlock = parseOptionsBlock(content);
-                  if (structuredBlock) {
-                    return (
-                      <div className="mb-4">
-                        <StructuredQuestionFlow
-                          questions={structuredBlock.questions}
-                          submitting={submittingAnswer}
-                          onSubmitAll={handleAnswerIntakeQuestion}
-                          // Prose context (headings/tables) around the options
-                          // block would otherwise be dropped entirely.
-                          body={stripOptionsBlock(content)}
-                        />
-                      </div>
-                    );
-                  }
-                  // 1問1答: parse the `## 質問N` blocks and present them one at a
-                  // time. Legacy single-question files (no 質問 blocks) fall back to
-                  // the single panel with its `### 選択肢`.
-                  const { intro, questions } = parseIntakeQuestions(content);
-                  if (questions.length > 0) {
-                    return (
-                      <div className="mb-4">
-                        <IntakeQuestionFlow
-                          intro={intro}
-                          questions={questions}
-                          submitting={submittingAnswer}
-                          onSubmitAll={handleAnswerIntakeQuestion}
-                        />
-                      </div>
-                    );
-                  }
-                  const { text, options } = splitIntakeQuestion(content);
-                  return (
-                    <div className="mb-4">
-                      <WorkflowQuestionPanel
-                        question={{ taskId, text, options }}
-                        submitting={submittingAnswer}
-                        onAnswer={handleAnswerIntakeQuestion}
-                        freeTextOnly={options.length === 0}
-                      />
-                    </div>
-                  );
-                })()}
-              {!showingQuestionPanel && (
-                <WorkflowFileContent
-                  isLoading={isLoading}
-                  activeFile={activeFile}
-                  activeTabConfig={activeTabConfig ?? workflowTabs[0]}
-                  showApprovalButton={!!showApprovalButton}
-                  onPlanApprovalRequest={onPlanApprovalRequest}
-                  isRegenerating={criticRejectionPhase === validActiveTab}
-                />
-              )}
-            </>
-          );
-        })()}
+        <WorkflowQuestionContent
+          taskId={taskId}
+          liveQuestion={validActiveTab === 'question' ? liveQuestion : null}
+          intakeContent={showingIntakeQuestion ? (activeFile?.content ?? '') : null}
+          applyResolvedQuestionStatus={applyResolvedQuestionStatus}
+          onStatusChange={onStatusChange}
+          refetch={refetch}
+          setAdvanceError={setAdvanceError}
+        />
+        {validActiveTab === 'implement' && (
+          <ImplementationTab
+            taskId={taskId}
+            summary={implementation.summary}
+            error={implementation.error}
+            isLoading={implementation.isLoading}
+          />
+        )}
+        {validActiveTab !== 'implement' && !showingQuestionPanel && (
+          <WorkflowFileContent
+            isLoading={isLoading}
+            activeFile={activeFile}
+            activeTabConfig={activeTabConfig ?? workflowTabs[0]}
+            showApprovalButton={!!showApprovalButton}
+            onPlanApprovalRequest={onPlanApprovalRequest}
+            isRegenerating={criticRejectionPhase === validActiveTab}
+          />
+        )}
       </div>
     </div>
   );

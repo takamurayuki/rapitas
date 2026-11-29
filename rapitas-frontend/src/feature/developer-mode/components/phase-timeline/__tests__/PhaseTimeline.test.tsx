@@ -6,8 +6,10 @@
  * design explicitly rejected those), and a task with no phase data falls
  * back to the flat log list instead of rendering nothing.
  */
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ImplementationTab } from '@/components/workflow/implementation/ImplementationTab';
 import { PhaseTimeline } from '../PhaseTimeline';
+import { usePhaseFocusStore } from '../phase-focus-store';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string, params?: Record<string, unknown>) =>
@@ -43,6 +45,7 @@ function iterationFixture(overrides: Record<string, unknown> = {}) {
 
 describe('PhaseTimeline', () => {
   beforeEach(() => {
+    usePhaseFocusStore.getState().clear();
     mockFetch.mockReset();
     vi.stubGlobal('fetch', mockFetch);
   });
@@ -50,6 +53,59 @@ describe('PhaseTimeline', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it.each([false, true])(
+    '対象段階がない実行ログでは理由を表示する（終了済み=%s）',
+    async (terminal) => {
+      mockFetch.mockReturnValue(
+        jsonResponse({
+          success: true,
+          workflowMode: 'standard',
+          taskStatus: terminal ? 'done' : 'todo',
+          logs: [],
+          phases: terminal ? [{ phaseType: 'verify', iterations: [iterationFixture()] }] : [],
+        }),
+      );
+      render(<PhaseTimeline taskId={5} isRunning={false} liveLogs={[]} />);
+      render(<ImplementationTab taskId={5} summary={null} error={false} isLoading={false} />);
+      await waitFor(() => expect(screen.queryByText('loadingDetail')).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
+      await waitFor(() => expect(screen.getByText('noExecutionLog')).toBeInTheDocument());
+      expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 5 });
+    },
+  );
+
+  it('取得中の要求は保持し、段階が届いたら実装タブを開く', async () => {
+    let resolve!: (value: Awaited<ReturnType<typeof jsonResponse>>) => void;
+    const pending = new Promise<Awaited<ReturnType<typeof jsonResponse>>>((r) => {
+      resolve = r;
+    });
+    mockFetch.mockImplementation((url: string) =>
+      url.includes('phase-timeline') ? pending : jsonResponse({ success: true, logs: [] }),
+    );
+    render(<PhaseTimeline taskId={6} isRunning liveLogs={[]} />);
+    act(() => usePhaseFocusStore.getState().requestImplement(6));
+    expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 6 });
+    await act(async () =>
+      resolve(
+        await jsonResponse({
+          success: true,
+          workflowMode: 'standard',
+          phases: [
+            { phaseType: 'implement', iterations: [iterationFixture()] },
+            { phaseType: 'verify', iterations: [iterationFixture({ status: 'running' })] },
+          ],
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /phaseLabel.implement/ })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      ),
+    );
+    expect(usePhaseFocusStore.getState().request).toBeNull();
   });
 
   it('discovers a planner starting between phases while the parent remains idle', async () => {
@@ -169,5 +225,34 @@ describe('PhaseTimeline', () => {
     await waitFor(() => expect(mockFetch).toHaveBeenCalled());
     await waitFor(() => expect(container).toBeEmptyDOMElement());
     expect(document.querySelector('.animate-spin')).toBeNull();
+  });
+
+  it('opens the implement tab on an outside request and does not auto-follow away', async () => {
+    mockFetch.mockReturnValue(
+      jsonResponse({
+        success: true,
+        workflowMode: 'standard',
+        phases: [
+          { phaseType: 'implement', iterations: [iterationFixture()] },
+          {
+            phaseType: 'verify',
+            iterations: [iterationFixture({ status: 'running', completedAt: null })],
+          },
+        ],
+      }),
+    );
+    const tab = (name: RegExp) => screen.getByRole('tab', { name });
+    render(<PhaseTimeline taskId={1608} isRunning liveLogs={[]} />);
+    await waitFor(() => expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true'));
+
+    // Another task's request is left alone.
+    act(() => usePhaseFocusStore.getState().requestImplement(1));
+    expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true');
+    expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 1 });
+
+    act(() => usePhaseFocusStore.getState().requestImplement(1608));
+
+    expect(tab(/phaseLabel.implement/)).toHaveAttribute('aria-selected', 'true');
+    expect(usePhaseFocusStore.getState().request).toBeNull();
   });
 });
