@@ -8,6 +8,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { parseCompanions } from './companion-json';
+import { isAwaitingThemeSlot } from './slot/theme-slot-policy';
 
 /**
  * Normalize a working directory for "same repository" comparison: `\` → `/`,
@@ -30,13 +31,20 @@ type ThemeRow = { id: number; workingDirectory: string | null };
  * @param prisma - Prisma client / Prismaクライアント
  * @param themeId - Theme / テーマID
  * @param cwd - Known working directory (skips one read) / 既知の作業ディレクトリ
+ * @param options - `strict` rethrows read errors instead of returning itself / 厳密モード
  * @returns Theme ids and the normalized directory / テーマID一覧
+ * @throws {Error} In strict mode when a read fails / 厳密モードで読み取り失敗時
  */
 export async function repositoryThemeIds(
   prisma: PrismaClient,
   themeId: number,
   cwd?: string | null,
+  options: PeerReadOptions = {},
 ): Promise<{ themeIds: number[]; cwd: string | null }> {
+  // A client without the theme model (partial test doubles) has no peers to find.
+  if (options.strict && typeof prisma.theme?.findMany !== 'function') {
+    return { themeIds: [themeId], cwd: cwd ?? null };
+  }
   try {
     let dir = cwd ?? null;
     if (dir == null) {
@@ -56,9 +64,19 @@ export async function repositoryThemeIds(
       .filter((t) => normalizeWorkingDirectory(t.workingDirectory) === key)
       .map((t) => t.id);
     return { themeIds: [...new Set([themeId, ...ids])], cwd: dir };
-  } catch {
+  } catch (err) {
+    if (options.strict) throw err;
     return { themeIds: [themeId], cwd: cwd ?? null };
   }
+}
+
+/** How peer reads treat failures. */
+export interface PeerReadOptions {
+  /**
+   * Rethrow read errors (task 1574). The pre-implementer gate must tell an
+   * unreadable peer list from an empty one; selection keeps the lenient default.
+   */
+  strict?: boolean;
 }
 
 /** A task running in another theme of the same repository. */
@@ -69,18 +87,22 @@ export interface PeerActiveTask {
 
 /**
  * Running tasks of the OTHER themes on the same repository: each theme's head
- * and companions, plus any theme-tagged active queue item. Read errors → [].
+ * and companions, plus any theme-tagged active queue item. A queued item that only waits for a
+ * theme slot is not running (task 1574). Read errors → [] unless `strict`.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param themeId - Theme being advanced / 対象テーマ
+ * @param options - `strict` rethrows read errors / 厳密モード
  * @returns Peer tasks / 他テーマの動作中タスク
+ * @throws {Error} In strict mode when a read fails / 厳密モードで読み取り失敗時
  */
 export async function loadRepositoryPeerActiveTasks(
   prisma: PrismaClient,
   themeId: number,
+  options: PeerReadOptions = {},
 ): Promise<PeerActiveTask[]> {
   try {
-    const { themeIds } = await repositoryThemeIds(prisma, themeId);
+    const { themeIds } = await repositoryThemeIds(prisma, themeId, undefined, options);
     const peers = themeIds.filter((id) => id !== themeId);
     if (peers.length === 0) return [];
     const out = new Map<number, PeerActiveTask>();
@@ -101,15 +123,17 @@ export async function loadRepositoryPeerActiveTasks(
     }
     const items = await prisma.workflowQueueItem.findMany({
       where: { themeId: { in: peers }, status: { in: ['queued', 'running', 'waiting_approval'] } },
-      select: { taskId: true, themeId: true },
+      select: { taskId: true, themeId: true, status: true },
     });
     for (const i of items) {
       if (i.themeId != null && !out.has(i.taskId)) {
+        if (i.status === 'queued' && (await isAwaitingThemeSlot(prisma, i.taskId))) continue;
         out.set(i.taskId, { themeId: i.themeId, taskId: i.taskId });
       }
     }
     return [...out.values()];
-  } catch {
+  } catch (err) {
+    if (options.strict) throw err;
     return [];
   }
 }
