@@ -11,11 +11,10 @@ import { createLogger } from '../../config/logger';
 import type { QueueItem, WorkflowQueueService } from './workflow-queue';
 import type { WorkflowOrchestrator } from './workflow-orchestrator';
 import { resolveTaskWorkflowState, taskRowConfirmedAbsent } from '../task/task-resolver';
-import { waitForVerifyCompletion, deferVerifyItem } from './workflow-runner-verify-settle';
+import { settleVerifyDone } from './workflow-runner-item-verify';
 import {
   resolveMaxIterations,
   resolvePhaseTimeoutMs,
-  notifyParentOnSubtaskFailure,
   raceWorkflowAdvance,
   waitBeforeNextPhase,
   logPhaseFailure,
@@ -23,8 +22,13 @@ import {
 } from './workflow-runner-item-helpers';
 import { taskVanishedMessage } from './queue-vanished-task-policy';
 import { startPhaseUnlessHalted } from './workflow-runner-halt-guard';
-import { isItemStillOwned } from './awaiting-ci-lookup';
-import { guardQueueWrites, claimAdvance, handOffAfterAdvance } from './workflow-runner-item-claim';
+import {
+  claimOf,
+  claimAdvance,
+  handOffAfterAdvance,
+  isClaimStillOwned,
+} from './workflow-runner-item-claim';
+import { guardQueueWrites } from './workflow-runner-queue-guard';
 import { settlePlanCreated } from './workflow-runner-plan-approval';
 import type { ActiveExecution } from './workflow-runner.types';
 
@@ -54,8 +58,10 @@ export async function runItemPhaseLoop(
 ): Promise<void> {
   // Progress workflow from current phase to completion (with infinite loop prevention)
   const maxIterations = resolveMaxIterations();
-  // Task 1568: every item write and advance below is skipped once the item was handed back.
-  const queue = guardQueueWrites(deps.queue, item.id, item.taskId, () => execution.currentPhase);
+  // Tasks 1568/1618: every item write and advance below is skipped once the item was handed back
+  // or taken again. The claim is the dequeued item's own startedAt, never re-read.
+  const claim = claimOf(item);
+  const queue = guardQueueWrites(deps.queue, claim, item.taskId, () => execution.currentPhase);
   let iterationCount = 0;
 
   while (!abortController.signal.aborted) {
@@ -70,7 +76,7 @@ export async function runItemPhaseLoop(
     // back for a CI wait (or anything else took it from us), the task belongs to someone else —
     // the watcher may have completed it, ci-self-repair may have sent it back to implement — so
     // this runner must neither advance it nor rewrite the item.
-    if (!(await isItemStillOwned(item.id))) {
+    if (!(await isClaimStillOwned(claim))) {
       log.info(
         { taskId: item.taskId, itemId: item.id },
         '[WorkflowRunner] Queue item is no longer ours — withdrawing without advancing',
@@ -88,14 +94,16 @@ export async function runItemPhaseLoop(
       // so previously wrote a meaningless task.blocked (task 651: task
       // 648). Not a `throw`: this must not go through retryIfPossible.
       if (await taskRowConfirmedAbsent(item.taskId)) {
-        await queue.updateStatus(item.id, 'cancelled', {
+        const applied = await queue.updateStatus(item.id, 'cancelled', {
           errorMessage: taskVanishedMessage(item.taskId),
           currentPhase: execution.currentPhase,
         });
         log.warn(
           `[WorkflowRunner] Task ${item.taskId} row confirmed absent — cancelling item ${item.id} without retry`,
         );
-        deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
+        if (applied) {
+          deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
+        }
         break;
       }
       throw new Error(`Task ${item.taskId} not found`);
@@ -112,61 +120,27 @@ export async function runItemPhaseLoop(
       currentStatus === 'completed' ||
       (currentStatus === 'verify_done' && task.status === 'done')
     ) {
-      await queue.updateStatus(item.id, 'completed', {
+      const applied = await queue.updateStatus(item.id, 'completed', {
         currentPhase: currentStatus,
         result: JSON.stringify({ completedAt: new Date().toISOString() }),
       });
-      deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', currentStatus);
-      propagateSubtaskCompletion(item.taskId, task.parentId);
+      if (applied) {
+        deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', currentStatus);
+        propagateSubtaskCompletion(item.taskId, task.parentId);
+      }
       break;
     }
 
     if (currentStatus === 'verify_done') {
-      // The async commit/PR/merge automation flips status→done (or bounces) after
-      // verify.md lands; judging 'failed' first flashed a false "blocked" — wait.
-      const settled = await waitForVerifyCompletion(item.taskId, abortController.signal, item.id);
-      if (settled === 'completed') {
-        await queue.updateStatus(item.id, 'completed', {
-          currentPhase: 'completed',
-          result: JSON.stringify({ completedAt: new Date().toISOString() }),
-        });
-        deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', 'completed');
-        propagateSubtaskCompletion(item.taskId, task.parentId);
-        break;
-      }
-      if (settled === 'moved') {
-        // Left verify_done (e.g. self-repair bounce) — re-loop for the new phase.
-        continue;
-      }
-      if (settled === 'deferred' || settled === 'held') {
-        await deferVerifyItem(
-          queue,
-          item.id,
-          settled === 'held' ? 'review_hold' : 'conflict_resolution_pending',
-        );
-        deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', 'verify_done');
-        break;
-      }
-      if (settled === 'awaiting_ci') {
-        // Task 1568: the scheduler already completed this item (`awaiting_ci`) and freed the
-        // slot — only stop waiting; rewriting it would overwrite its completion record.
-        deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', 'verify_done');
-        break;
-      }
-      if (abortController.signal.aborted) {
-        // The grace window ended because auto-run was STOPPED, not because the
-        // task failed — don't mark it failed; the stop path owns the outcome.
-        break;
-      }
-      // 'stuck': still verify_done after the grace window — a real, persistent
-      // completion-gate failure, so surfacing it as failed is now correct.
-      await queue.updateStatus(item.id, 'failed', {
-        currentPhase: currentStatus,
-        errorMessage:
-          'verify.md was saved, but the task did not pass the completion gate. Check commit/PR/merge automation results.',
+      const next = await settleVerifyDone({
+        deps,
+        item,
+        queue,
+        claim,
+        signal: abortController.signal,
+        parentId: task.parentId,
       });
-      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_failed', currentStatus);
-      await notifyParentOnSubtaskFailure(item.taskId);
+      if (next === 'continue') continue;
       break;
     }
 
@@ -195,7 +169,7 @@ export async function runItemPhaseLoop(
         // Claimed before the call so advanceWorkflow starts synchronously (see claimAdvance).
         const orchestrator = await claimAdvance(
           deps.orchestrator,
-          item.id,
+          claim,
           item.taskId,
           currentStatus,
         );
@@ -209,10 +183,11 @@ export async function runItemPhaseLoop(
     if (abortController.signal.aborted) {
       break;
     }
-    if (await handOffAfterAdvance(item.id, item.taskId)) break;
+    if (await handOffAfterAdvance(claim, item.taskId)) break;
     if (result.superseded) {
-      await queue.updateStatus(item.id, 'queued', { currentPhase: result.status });
-      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', result.status);
+      if (await queue.updateStatus(item.id, 'queued', { currentPhase: result.status })) {
+        deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', result.status);
+      }
       break;
     }
 
@@ -227,8 +202,9 @@ export async function runItemPhaseLoop(
           ? `[WorkflowRunner] Implementer held (${result.held}) — re-queuing item`
           : '[WorkflowRunner] Phase already running elsewhere — re-queuing item',
       );
-      await queue.updateStatus(item.id, 'queued', { currentPhase: currentStatus });
-      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', currentStatus);
+      if (await queue.updateStatus(item.id, 'queued', { currentPhase: currentStatus })) {
+        deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', currentStatus);
+      }
       break;
     }
 
@@ -238,11 +214,10 @@ export async function runItemPhaseLoop(
       // like "role has no agent assigned" behind a silent retry loop.
       logPhaseFailure(log, item.taskId, currentStatus, result);
       // Persist the reason on the queue item so it is visible after retries.
-      const retried = await queue.retryIfPossible(item.id, result.error ?? undefined);
-      if (!retried) {
-        deps.broadcastItemUpdate(item.id, item.taskId, 'execution_failed', currentStatus);
-      } else {
-        deps.broadcastItemUpdate(item.id, item.taskId, 'execution_retrying', currentStatus);
+      const outcome = await queue.retryIfPossible(item.id, result.error ?? undefined);
+      if (outcome !== 'superseded') {
+        const event = outcome === 'retried' ? 'execution_retrying' : 'execution_failed';
+        deps.broadcastItemUpdate(item.id, item.taskId, event, currentStatus);
       }
       break;
     }
@@ -262,7 +237,7 @@ export async function runItemPhaseLoop(
     // Task 1568: the phase may have ended with the task parked for CI and the item handed back; the
     // write below would turn that completed item back into `running` and revive a slot we no longer
     // hold.
-    if (!(await isItemStillOwned(item.id))) {
+    if (!(await isClaimStillOwned(claim))) {
       log.info(
         { taskId: item.taskId, itemId: item.id },
         '[WorkflowRunner] Queue item was handed back during the phase — not writing it back',
@@ -272,10 +247,9 @@ export async function runItemPhaseLoop(
 
     // Phase completion notification + logging
     await deps.logPhaseTransition(item.taskId, currentStatus, result.status);
-    await queue.updateStatus(item.id, 'running', {
-      currentPhase: result.status,
-    });
-    deps.broadcastItemUpdate(item.id, item.taskId, 'phase_completed', result.status);
+    if (await queue.updateStatus(item.id, 'running', { currentPhase: result.status })) {
+      deps.broadcastItemUpdate(item.id, item.taskId, 'phase_completed', result.status);
+    }
 
     // Brief wait before next phase (DB update stabilization + abort check)
     await waitBeforeNextPhase(abortController.signal);
