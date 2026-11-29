@@ -11,6 +11,7 @@ import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { recordTransition } from '../transition-recorder';
 import type { FitDecision, FitSplitPart, TaskFit } from './task-fit';
+import type { DroppedDependency } from './auto-split/task-fit-split-parts';
 import { DESIGN_QUESTION_PREFIX, SPLIT_OPTION, SPLIT_QUESTION_ID } from './task-fit-question';
 
 const log = createLogger('task-fit-apply');
@@ -32,6 +33,8 @@ export const DECISION_HEADING = '## 決定事項（調査の判定）';
  */
 export type StoredTaskFit = Pick<TaskFit, 'split' | 'openDecisions'> & {
   mode?: 'deferred' | 'retry';
+  /** Dependencies dropped for closing a cycle, kept for the split's record (R3). */
+  droppedDependencies?: DroppedDependency[];
 };
 
 /** One answered question. */
@@ -144,10 +147,17 @@ export async function adoptTaskFitRecommendations(taskId: number, fit: TaskFit):
  * and the automatic split file the same way. Imported here: a static import
  * would form a cycle (task-fit-split imports this module).
  */
-async function applySplit(taskId: number, parts: FitSplitPart[]): Promise<Decision | null> {
+async function applySplit(
+  taskId: number,
+  parts: FitSplitPart[],
+  droppedDependencies: DroppedDependency[] = [],
+): Promise<Decision | null> {
   const { runTaskFitSplit } = await import('./auto-split/task-fit-split');
   const { toSplitParts } = await import('./auto-split/task-fit-split-parts');
-  const result = await runTaskFitSplit(taskId, toSplitParts(parts), { actor: 'user:task-fit' });
+  const result = await runTaskFitSplit(taskId, toSplitParts(parts), {
+    actor: 'user:task-fit',
+    droppedDependencies,
+  });
   return result.ok && result.decision ? result.decision : null;
 }
 
@@ -170,7 +180,8 @@ export async function applyTaskFitSelections(
     const picked = new Map(selections.map((s) => [s.questionId, s.selectedKey]));
     const parts = Array.isArray(fit.split) ? fit.split : [];
     const wantsSplit = picked.get(SPLIT_QUESTION_ID) === SPLIT_OPTION.split && parts.length >= 2;
-    const split = wantsSplit ? await applySplit(taskId, parts) : null;
+    const dropped = Array.isArray(fit.droppedDependencies) ? fit.droppedDependencies : [];
+    const split = wantsSplit ? await applySplit(taskId, parts, dropped) : null;
     const design = (Array.isArray(fit.openDecisions) ? fit.openDecisions : []).flatMap((d) =>
       decided(d, picked.get(`${DESIGN_QUESTION_PREFIX}${d.id}`) ?? ''),
     );

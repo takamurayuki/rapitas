@@ -119,7 +119,11 @@ export async function settleByPurpose(input: SettleInput, hooks: SettleHooks): P
       parts: auto.parts,
       error: done.error,
     });
-    await hooks.ask(shown, { split: auto.parts, openDecisions: [], mode: 'retry' }, false);
+    await hooks.ask(
+      shown,
+      { split: auto.parts, openDecisions: [], mode: 'retry', ...dropped },
+      false,
+    );
     return true;
   }
   const result = splits ? 'deferred' : resultOf(auto, null);
@@ -132,7 +136,7 @@ export async function settleByPurpose(input: SettleInput, hooks: SettleHooks): P
     splits ? { mode: 'deferred', parts: auto.parts } : {},
   );
   const stored: StoredTaskFit = splits
-    ? { split: auto.parts, openDecisions: fit.openDecisions, mode: 'deferred' }
+    ? { split: auto.parts, openDecisions: fit.openDecisions, mode: 'deferred', ...dropped }
     : { split: [], openDecisions: fit.openDecisions };
   await hooks.ask(shown, stored, revise);
   return true;
@@ -163,7 +167,12 @@ export async function applyDeferredAnswer(
     selections,
   );
   const parts = toSplitParts(Array.isArray(stored.split) ? stored.split : []);
-  const done = await runTaskFitSplit(taskId, parts, { actor: 'user:task-fit' });
+  const done = await runTaskFitSplit(taskId, parts, {
+    actor: 'user:task-fit',
+    droppedDependencies: Array.isArray(stored.droppedDependencies)
+      ? stored.droppedDependencies
+      : [],
+  });
   if (!done.ok && !done.skipped) await noteSplitFailure(taskId, done);
   return rewrote || done.ok;
 }

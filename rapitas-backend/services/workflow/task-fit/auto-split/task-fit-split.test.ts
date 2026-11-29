@@ -106,6 +106,16 @@ describe('building the parts', () => {
     expect(droppedDependencies).toEqual([{ from: 'a', to: 'b' }]);
   });
 
+  it('keeps a dependency outside the cycle (R1)', () => {
+    const ps = [purpose('a', ['b']), purpose('b', ['c']), purpose('c', ['b'])];
+    const { parts, droppedDependencies } = build(ps);
+    expect(droppedDependencies).toEqual([{ from: 'b', to: 'c' }]);
+    // b first (a waits on it); a before c by the declared order once b is placed.
+    expect(parts.map((p) => p.purposeIds[0])).toEqual(['b', 'a', 'c']);
+    expect(parts[1].dependsOn).toEqual([0]);
+    expect(parts[2].dependsOn).toEqual([0]);
+  });
+
   it('folds a sixth group into the fifth part', () => {
     const { parts } = build(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => purpose(id)));
     expect(parts).toHaveLength(5);
@@ -217,6 +227,26 @@ describe('filing', () => {
     expect(await runTaskFitSplit(ORIGINAL, parts())).toMatchObject({ ok: true });
     expect(createTask).toHaveBeenCalledTimes(2);
     expect(filed.map((t) => t.autoRunExcluded)).toEqual([false, false]);
+  });
+
+  it('restores the criteria and the exclusion when a late step fails (R2)', async () => {
+    let releases = 0;
+    update.mockImplementation(async (a: { where: { id: number }; data: Row }) => {
+      if (a.data.autoRunExcluded === false && ++releases === 2) throw new Error('late failure');
+      Object.assign(byId(a.where.id) ?? {}, a.data);
+      return {};
+    });
+    const failed = await runTaskFitSplit(ORIGINAL, parts());
+    update.mockImplementation(async (a: { where: { id: number }; data: Row }) => {
+      Object.assign(byId(a.where.id) ?? {}, a.data);
+      return {};
+    });
+    expect(failed).toMatchObject({ ok: false, error: 'late failure' });
+    expect(filed.map((t) => t.autoRunExcluded)).toEqual([true, true]);
+    const last = writeTaskCriteria.mock.calls.at(-1)?.[1].next.acceptanceCriteria;
+    expect(last).toEqual(['a が通る', 'b が通る', 'c が通る']);
+    expect(await runTaskFitSplit(ORIGINAL, parts())).toMatchObject({ ok: true });
+    expect(createTask).toHaveBeenCalledTimes(2);
   });
 
   it('files nothing for fewer than two parts', async () => {

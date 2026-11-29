@@ -110,18 +110,34 @@ function orderGroups(groups: FitPurpose[][]): {
   const order: number[] = [];
   const placed = new Set<number>();
   const dropped: DroppedDependency[] = [];
+  // Whether `to` can reach `target` through dependencies not yet placed.
+  const reaches = (to: number, target: number): boolean => {
+    const seen = new Set<number>();
+    const stack = [to];
+    while (stack.length > 0) {
+      const at = stack.pop()!;
+      if (at === target) return true;
+      if (seen.has(at) || placed.has(at)) continue;
+      seen.add(at);
+      stack.push(...deps.get(at)!);
+    }
+    return false;
+  };
   while (order.length < groups.length) {
     const left = groups.map((_, i) => i).filter((i) => !placed.has(i));
-    let next = left.find((i) => [...deps.get(i)!].every((j) => placed.has(j)));
-    if (next === undefined) {
-      // A cycle: place the earliest group and drop its edges to unplaced ones.
-      next = left[0];
-      const open = new Set([...deps.get(next)!].filter((j) => !placed.has(j)));
-      dropped.push(...edges.get(next)!.filter((e) => open.has(groupOf.get(e.to)!)));
-      for (const j of open) deps.get(next)!.delete(j);
+    const next = left.find((i) => [...deps.get(i)!].every((j) => placed.has(j)));
+    if (next !== undefined) {
+      order.push(next);
+      placed.add(next);
+      continue;
     }
-    order.push(next);
-    placed.add(next);
+    // NOTE: A cycle (R1). Only the edges of the earliest group on a cycle that
+    // lead back to it are dropped; a dependency into the cycle from outside
+    // (a -> b with b <-> c) is a real ordering and is kept.
+    const onCycle = left.find((i) => [...deps.get(i)!].some((j) => reaches(j, i)))!;
+    const closing = new Set([...deps.get(onCycle)!].filter((j) => reaches(j, onCycle)));
+    dropped.push(...edges.get(onCycle)!.filter((e) => closing.has(groupOf.get(e.to)!)));
+    for (const j of closing) deps.get(onCycle)!.delete(j);
   }
   return { order, deps, dropped };
 }

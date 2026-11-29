@@ -13,6 +13,7 @@ import { writeTaskCriteria, type CriteriaWriteDb } from '../../../task/task-crit
 import { parseSpecArray } from '../../../intake/spec-quality-checker';
 import { recordTaskFit, TASK_FIT_CAUSES, withDecisions } from '../task-fit-apply';
 import { hasBeenSplit, isSplitChild, SPLIT_MARKER_PREFIX } from './task-fit-split-judge';
+import { undoPartialSplit } from './task-fit-split-undo';
 import {
   assignLeftoverCriteria,
   withCommonCriteria,
@@ -160,6 +161,8 @@ async function split(
   opts: TaskFitSplitOptions,
 ): Promise<TaskFitSplitResult> {
   const followUps: number[] = [];
+  let before: string[] = [];
+  let narrowed = false;
   try {
     const current = await prisma.task.findUnique({
       where: { id: taskId },
@@ -170,7 +173,7 @@ async function split(
       return { ok: false, skipped: 'split_child', followUpTaskIds: [] };
     if (await hasBeenSplit(taskId))
       return { ok: false, skipped: 'already_split', followUpTaskIds: [] };
-    const before = parseSpecArray(current.acceptanceCriteria);
+    before = parseSpecArray(current.acceptanceCriteria);
     const byPurpose = input.length > 0 && input.every((p) => p.purposeIds.length > 0);
     const leftover = byPurpose
       ? assignLeftoverCriteria(input, before)
@@ -194,6 +197,7 @@ async function split(
       actor: opts.actor ?? 'system:task-fit',
     });
     if (!written.ok) throw new Error(`criteria refused: ${written.reason}`);
+    narrowed = true;
     if (!task.autoRunExcluded) {
       for (const id of followUps) {
         await prisma.task.update({ where: { id }, data: { autoRunExcluded: false } });
@@ -215,10 +219,12 @@ async function split(
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     log.warn({ err, taskId, followUps }, '[task-fit] split failed — follow-ups stay excluded');
+    const restored = await undoPartialSplit(taskId, followUps, narrowed ? before : null);
     await recordTaskFit(taskId, TASK_FIT_CAUSES.splitFailed, {
       stage: 'research',
       error,
       followUpTaskIds: followUps,
+      ...(narrowed ? { criteriaRestored: restored } : {}),
     });
     return { ok: false, error, followUpTaskIds: followUps };
   }
