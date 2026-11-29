@@ -16,6 +16,7 @@
  * route's) nor for HTTP mapping.
  */
 import { createLogger } from '../../config/logger';
+import { scopeTestCriteria } from '../intake/criteria-autofix';
 import {
   computeCriteriaRevision,
   criteriaListsOf,
@@ -60,6 +61,11 @@ export interface CriteriaWriteInput {
   reason?: string;
   /** Record acceptance_criteria_changed when any of the three lists changed (default true). */
   recordActivity?: boolean;
+  /**
+   * Save acceptance criteria exactly as given. For an undo only, which restores
+   * what was there; every other write has whole-suite demands narrowed.
+   */
+  keepWording?: boolean;
 }
 
 /** Outcome of writeTaskCriteria. */
@@ -172,8 +178,16 @@ export async function writeTaskCriteria(
   if (input.next.constraints !== undefined) {
     data.constraints = JSON.stringify(input.next.constraints);
   }
-  if (input.next.acceptanceCriteria !== undefined) {
-    data.acceptanceCriteria = JSON.stringify(input.next.acceptanceCriteria);
+  const asked = input.next.acceptanceCriteria;
+  if (asked !== undefined) {
+    const saved = input.keepWording ? asked : scopeTestCriteria(asked);
+    if (!sameList(asked, saved)) {
+      log.info(
+        { taskId: input.taskId, actor: input.actor, before: asked, after: saved },
+        '[criteria] Narrowed whole-suite criteria',
+      );
+    }
+    data.acceptanceCriteria = JSON.stringify(saved);
   }
   const stored = { ...row, ...data } as StoredCriteria;
   const after = criteriaListsOf(stored);
