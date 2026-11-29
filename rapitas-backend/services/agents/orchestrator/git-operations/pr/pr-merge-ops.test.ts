@@ -181,7 +181,7 @@ describe('mergePullRequest — selected repository and pre-merge decision', () =
   test('a refused confirmation sends no merge and reports held', async () => {
     execScript = script({ stdout: '' });
     const confirm = mock(async () => ({ ok: false as const, reason: 'awaiting_human_approval' }));
-    const result = await mergePullRequest('C:\wt', 9, 5, 'develop', undefined, {
+    const result = await mergePullRequest('C:/wt', 9, 5, 'develop', undefined, {
       repository: 'owner/repo2',
       confirm,
     });
@@ -192,7 +192,7 @@ describe('mergePullRequest — selected repository and pre-merge decision', () =
 
   test('an allowed merge names the repository and the judged head', async () => {
     execScript = script({ stdout: '' });
-    const result = await mergePullRequest('C:\wt', 9, 5, 'develop', undefined, {
+    const result = await mergePullRequest('C:/wt', 9, 5, 'develop', undefined, {
       repository: 'owner/repo2',
       confirm: async () => ({ ok: true as const, headSha: 'abc123' }),
     });
@@ -218,7 +218,7 @@ describe('mergePullRequest — selected repository and pre-merge decision', () =
       if (file === 'gh' && args[1] === 'view') return { stdout: open };
       return { stdout: '' };
     };
-    const result = await mergePullRequest('C:\wt', 9, 5, 'develop', undefined, {
+    const result = await mergePullRequest('C:/wt', 9, 5, 'develop', undefined, {
       repository: 'owner/repo2',
       confirm: async () => ({ ok: true as const, headSha: 'old' }),
     });

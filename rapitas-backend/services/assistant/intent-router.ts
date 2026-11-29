@@ -124,6 +124,19 @@ const IDEA_TIDY_RE =
 /** Reason shown when the rule, not the model, decided. */
 const IDEA_TIDY_REASON = 'アイデアの整理を頼まれたため。';
 
+/**
+ * The decision inbox question (task 1537), decided by rule so the answer does
+ * not depend on the model: 「判断が必要なものは？」, ignoring spaces and the
+ * trailing punctuation. `watch` is the card that shows the inbox.
+ */
+const DECISION_INBOX_UTTERANCE = '判断が必要なものは';
+const DECISION_INBOX_REASON = '人の判断が必要な項目を尋ねられたため。';
+
+function isDecisionInboxQuestion(utterance: string): boolean {
+  const bare = utterance.replace(/[\s\u3000]+/g, '').replace(/[?？。.!！、,]+$/u, '');
+  return bare === DECISION_INBOX_UTTERANCE;
+}
+
 /** What the model returns, before any of it is believed. */
 interface RawRoute {
   intent?: unknown;
@@ -157,6 +170,10 @@ export async function routeIntent(
 ): Promise<RoutedIntent | null> {
   const utterance = text.trim();
   if (!utterance) return null;
+  if (isDecisionInboxQuestion(utterance)) {
+    logger.info({ utterance }, 'routed to the decision inbox by rule');
+    return { intent: 'watch', reason: DECISION_INBOX_REASON };
+  }
   if (IDEA_TIDY_RE.test(utterance)) {
     logger.info({ utterance }, 'routed to the idea tidy by rule');
     return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };

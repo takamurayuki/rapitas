@@ -51,6 +51,57 @@ mock.module('../../config/database', () => ({
   ensureDatabaseConnection: async () => {},
 }));
 
+/** Task 1537: what the decision inbox returns (an Error = the read failed). */
+const FOUR_KINDS = {
+  items: [
+    {
+      taskId: 11,
+      kind: 'protectedPathPr',
+      summary: '.husky/pre-commit',
+      recommended: '',
+      recommendedReason: '',
+    },
+    {
+      taskId: 12,
+      kind: 'specDecision',
+      summary: 'Q1 閾値を変えるか',
+      recommended: 'A',
+      recommendedReason: 'plan.md の通り',
+    },
+    {
+      taskId: 13,
+      kind: 'securitySpec',
+      summary: '[Security] token',
+      recommended: '',
+      recommendedReason: '',
+    },
+    {
+      taskId: 14,
+      kind: 'budgetHalt',
+      summary: '費用の上限で停止',
+      recommended: '',
+      recommendedReason: '',
+    },
+  ],
+  counts: { protectedPathPr: 1, specDecision: 1, securitySpec: 1, budgetHalt: 1 },
+};
+let decisionList: typeof FOUR_KINDS | Error = FOUR_KINDS;
+// NOTE: every runtime export mirrored — bun's mock.module replaces the whole module.
+mock.module('../../services/supervision/decision-inbox-service', () => ({
+  ghPrStateFetcher: async () => ({}),
+  getDecisionList: async () => {
+    if (decisionList instanceof Error) throw decisionList;
+    return decisionList;
+  },
+  runDecisionInboxSync: async () => undefined,
+  syncDecisionInbox: async () => undefined,
+  requestDecisionInboxReconcile: () => undefined,
+  requestDecisionInboxReconcileOn: () => undefined,
+  listInboxHeldTaskIds: async () => [],
+  startDecisionInboxScheduler: () => undefined,
+  stopDecisionInboxScheduler: () => undefined,
+}));
+
 const { assistantQueryRoutes } = await import('./assistant-query.routes');
 
 const ask = async (text: string) => {
@@ -147,5 +198,44 @@ describe('GET /assistant/capabilities', () => {
       expect(typeof capability.requiresConfirmation).toBe('boolean');
       expect(typeof capability.undo).toBe('string');
     }
+  });
+});
+
+// Task 1537: 「判断が必要なものは？」 → watch → GET /assistant/supervision carries the inbox.
+describe('the decision inbox through ラピ', () => {
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await assistantQueryRoutes.handle(
+      new Request(`http://localhost/assistant${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+    );
+    return { status: res.status, json: await res.json() };
+  };
+
+  test('POST /route sends the inbox question to watch', async () => {
+    modelReply = JSON.stringify({ intent: 'create', reason: 'x' });
+    const { json } = await call('POST', '/route', { text: '判断が必要なものは？' });
+    expect(json).toMatchObject({ success: true, routed: true, intent: 'watch' });
+  });
+
+  test('GET /supervision returns the four kinds as decisions beside the survey', async () => {
+    decisionList = FOUR_KINDS;
+    const { status, json } = await call('GET', '/supervision');
+    expect(status).toBe(200);
+    expect(json.decisions).toEqual(FOUR_KINDS);
+    expect(json.categories).toBeDefined();
+    expect(audited.some((a) => a.capabilityId === 'task.supervise')).toBe(true);
+  });
+
+  test('an inbox read failure is decisions: null, and the survey and audit still come back', async () => {
+    decisionList = new Error('gh down');
+    const { status, json } = await call('GET', '/supervision');
+    expect(status).toBe(200);
+    expect(json.decisions).toBeNull();
+    expect(json.categories).toBeDefined();
+    expect(audited.some((a) => a.capabilityId === 'task.supervise')).toBe(true);
+    decisionList = FOUR_KINDS;
   });
 });

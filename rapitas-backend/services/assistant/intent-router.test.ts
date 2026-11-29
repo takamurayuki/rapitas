@@ -165,3 +165,25 @@ describe('tidying the idea box', () => {
     expect(sent[0].systemPrompt).toContain('ideaTidy');
   });
 });
+
+// Task 1537: 「判断が必要なものは？」 reaches the watch card (the decision inbox) by rule.
+describe('the decision inbox question', () => {
+  test.each([
+    '判断が必要なものは？',
+    '判断が必要なものは?',
+    ' 判断が 必要なものは ',
+    '判断が必要なものは。',
+  ])('%s goes to watch without asking the model', async (text) => {
+    reply = says('create');
+    const out = await routeIntent(text, false);
+    expect(out?.intent).toBe('watch');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('other sentences still go through the model', async () => {
+    reply = says('ask');
+    const out = await routeIntent('判断が必要なものは何件？', false);
+    expect(out?.intent).toBe('ask');
+    expect(sent).toHaveLength(1);
+  });
+});
