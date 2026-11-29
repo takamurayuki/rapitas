@@ -145,3 +145,51 @@ describe('collectEvalQuestions / formatEvalJson（評価CLIの出力の契約）
     expect(json.results).toEqual([]);
   });
 });
+
+describe('decideModelSwitch（task 1606 E3/E4）', () => {
+  const row = (model: string, hitAt5: number, mrr: number, cases = 30) => ({
+    model,
+    method: 'hybrid',
+    cases,
+    skippedNoGold: 0,
+    hitAt5,
+    mrr,
+  });
+  const BASE = 'Xenova/all-MiniLM-L6-v2';
+
+  test('30問以上・hit@5 が5ポイント以上改善・MRR が悪化しないときだけ切り替える', async () => {
+    const { decideModelSwitch } = await import('./recall-eval-scoring');
+    const d = decideModelSwitch([row(BASE, 0.5, 0.4), row('e5', 0.55, 0.4)], {
+      baseline: BASE,
+      complete: true,
+    });
+    expect(d).toMatchObject({ switchTo: 'e5', reason: 'improved' });
+  });
+
+  test('境界: 29問・4.9ポイント・MRR の悪化は切り替えない', async () => {
+    const { decideModelSwitch } = await import('./recall-eval-scoring');
+    const opts = { baseline: BASE, complete: true };
+    expect(decideModelSwitch([row(BASE, 0.5, 0.4, 29), row('e5', 0.6, 0.5, 29)], opts).reason).toBe(
+      'insufficient_questions',
+    );
+    expect(
+      decideModelSwitch([row(BASE, 0.5, 0.4), row('e5', 0.549, 0.5)], opts).switchTo,
+    ).toBeNull();
+    expect(
+      decideModelSwitch([row(BASE, 0.5, 0.4), row('e5', 0.6, 0.39)], opts).switchTo,
+    ).toBeNull();
+  });
+
+  test('一部のモデルが失敗した・現行の結果がないときは比較未完了で切り替えない', async () => {
+    const { decideModelSwitch } = await import('./recall-eval-scoring');
+    expect(
+      decideModelSwitch([row(BASE, 0.5, 0.4), row('e5', 0.9, 0.9)], {
+        baseline: BASE,
+        complete: false,
+      }),
+    ).toMatchObject({ switchTo: null, reason: 'incomplete' });
+    expect(
+      decideModelSwitch([row('e5', 0.9, 0.9)], { baseline: BASE, complete: true }).reason,
+    ).toBe('incomplete');
+  });
+});

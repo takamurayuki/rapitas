@@ -205,13 +205,53 @@ export function collectEvalQuestions(
 /**
  * JSON report, always carrying the bias note and the questions left out.
  *
- * @param meta - Case, no-gold and corpus counts. / 件数
+ * @param meta - Case, no-gold and corpus counts, plus extra fields (failures, decision). / 件数と追加の項目
  * @param rows - One row per (model, method). / 結果
  * @returns JSON text. / JSON
  */
 export function formatEvalJson(
-  meta: { questions: number; noGold: number; corpus: number },
+  meta: { questions: number; noGold: number; corpus: number } & Record<string, unknown>,
   rows: Array<{ model: string; method: string } & EvalSummary>,
 ): string {
   return JSON.stringify({ ...meta, note: EVAL_BIAS_NOTE, results: rows }, null, 2);
+}
+
+/** Minimum evaluated questions before a switch is even considered. */
+export const SWITCH_MIN_QUESTIONS = 30;
+/** Required hit@5 gain over the current model (5 percentage points). */
+export const SWITCH_MIN_HIT_GAIN = 0.05;
+/** Method the decision compares (the production retrieval path). */
+export const SWITCH_METHOD = 'hybrid';
+
+/** Outcome of {@link decideModelSwitch}. */
+export interface SwitchDecision {
+  switchTo: string | null;
+  reason: 'improved' | 'no_improvement' | 'insufficient_questions' | 'incomplete';
+}
+
+/**
+ * Decide whether a candidate model should replace the current one. Never
+ * switches on an incomplete comparison (a model failed, or no baseline row).
+ *
+ * @param rows - Summaries per (model, method) on the SAME questions. / 評価結果
+ * @param opts - Current model and whether every model completed. / 現行モデルと完了状況
+ * @returns Model to switch to (or null) and why. / 切り替え先と理由
+ */
+export function decideModelSwitch(
+  rows: Array<{ model: string; method: string } & EvalSummary>,
+  opts: { baseline: string; complete: boolean },
+): SwitchDecision {
+  const at = rows.filter((r) => r.method === SWITCH_METHOD);
+  const base = at.find((r) => r.model === opts.baseline);
+  if (!opts.complete || !base) return { switchTo: null, reason: 'incomplete' };
+  if (base.cases < SWITCH_MIN_QUESTIONS)
+    return { switchTo: null, reason: 'insufficient_questions' };
+  const eps = 1e-9;
+  const better = at
+    .filter((r) => r.model !== opts.baseline && r.cases === base.cases)
+    .filter((r) => r.hitAt5 - base.hitAt5 + eps >= SWITCH_MIN_HIT_GAIN && r.mrr + eps >= base.mrr)
+    .sort((a, b) => b.hitAt5 - a.hitAt5 || b.mrr - a.mrr || a.model.localeCompare(b.model));
+  return better.length > 0
+    ? { switchTo: better[0].model, reason: 'improved' }
+    : { switchTo: null, reason: 'no_improvement' };
 }

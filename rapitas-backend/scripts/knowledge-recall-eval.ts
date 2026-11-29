@@ -4,9 +4,10 @@
  *
  * Read-only evaluation of knowledge recall (task 1606): for past questions
  * whose answers declared the knowledge they used, measures hit@5 and MRR per
- * embedding model × retrieval method (vector / lexical / hybrid /
- * hybrid+facet). Embeddings go to data/eval/<model>.vectors.db, never the
- * production index. Prints the bias note with every report.
+ * embedding model × retrieval method and decides whether a switch is
+ * justified. This file only wires the live DB, the per-model SQLite cache
+ * (data/eval/<model>.vectors.db, never the production index) and the facet
+ * index into services/memory/recall/recall-eval-runner.ts.
  *
  * Usage: bun scripts/knowledge-recall-eval.ts [--models a,b] [--max-questions 200] [--extra 2000] [--json]
  *
@@ -20,55 +21,56 @@ import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { createModelEmbedder, EVAL_EMBEDDING_MODELS } from '../services/memory/rag/embedding-multi';
-import { cosineSimilarity, createContentHash } from '../services/memory/utils';
-import { fuseRankings } from '../services/memory/recall/rank-fusion';
-import {
-  buildLexicalIndex,
-  prepareLexicalQuery,
-  scoreDocument,
-  toBigramCodes,
-} from '../services/memory/recall/lexical-index';
-import { getFacetDb, resolveCandidates, type Facet } from '../services/memory/recall/facet-index';
-import {
-  aggregateEval,
-  collectEvalQuestions,
-  formatEvalJson,
-  formatEvalReport,
-  sampleCorpusIds,
-  type EvalQuestion,
-  type EvalSummary,
-} from '../services/memory/recall/recall-eval-scoring';
-
-const TOP = 20;
+import { getConfiguredEmbeddingModel } from '../services/memory/rag/embedding';
+import { getFacetDb, resolveCandidates } from '../services/memory/recall/facet-index';
+import { formatEvalJson, formatEvalReport } from '../services/memory/recall/recall-eval-scoring';
+import { runRecallEval, type EvalCache } from '../services/memory/recall/recall-eval-runner';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-/** Cached passage embeddings per model, keyed by entry id + content hash. */
-function openEvalStore(model: string): Database {
+/** Per-model SQLite cache of passage embeddings, separate from the production index. */
+function sqliteEvalCache(): EvalCache & { close(): void } {
   const dir = join(__dirname, '../data/eval');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const db = new Database(join(dir, `${model.replace(/[^\w.-]+/g, '_')}.vectors.db`));
-  db.run(
-    'CREATE TABLE IF NOT EXISTS v (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, vec TEXT NOT NULL)',
-  );
-  return db;
+  const dbs = new Map<string, Database>();
+  const open = (model: string) => {
+    let db = dbs.get(model);
+    if (!db) {
+      db = new Database(join(dir, `${model.replace(/[^\w.-]+/g, '_')}.vectors.db`));
+      db.run(
+        'CREATE TABLE IF NOT EXISTS v (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, vec TEXT NOT NULL)',
+      );
+      dbs.set(model, db);
+    }
+    return db;
+  };
+  return {
+    get: (model, id, hash) => {
+      const row = open(model).query('SELECT hash, vec FROM v WHERE id = ?').get(id) as {
+        hash: string;
+        vec: string;
+      } | null;
+      return row && row.hash === hash ? (JSON.parse(row.vec) as number[]) : null;
+    },
+    set: (model, id, hash, vec) => {
+      open(model).run('INSERT OR REPLACE INTO v (id, hash, vec) VALUES (?, ?, ?)', [
+        id,
+        hash,
+        JSON.stringify(vec),
+      ]);
+    },
+    close: () => {
+      for (const db of dbs.values()) db.close();
+    },
+  };
 }
-
-const rankBy = (scores: Map<number, number>) =>
-  [...scores]
-    .filter(([, s]) => s > 0)
-    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
-    .map(([id]) => id);
 
 async function main(): Promise<void> {
   const models = arg('--models')?.split(',').filter(Boolean) ?? [...EVAL_EMBEDDING_MODELS];
-  const maxQ = Number(arg('--max-questions') ?? 200);
-  const extra = Number(arg('--extra') ?? 2000);
   const { prisma } = await import('../config/database');
-
   const files = await prisma.workflowFileVersion.findMany({
     where: { fileType: 'question' },
     select: { taskId: true, content: true },
@@ -80,110 +82,58 @@ async function main(): Promise<void> {
       t.themeId,
     ]),
   );
-  const { questions, noGold } = collectEvalQuestions(files, (id) => tasks.get(id) ?? null, maxQ);
-  const facetsOf = (q: EvalQuestion): Facet[] => [
-    ...(q.themeId != null ? [{ type: 'theme' as const, value: String(q.themeId) }] : []),
-    ...(q.questionKind ? [{ type: 'question_kind' as const, value: q.questionKind }] : []),
-  ];
-  // NOTE: questions without gold are left out of the denominator but reported.
-  const summarize = (cases: Array<{ gold: number[]; ranked: number[] }>) => {
-    const s = aggregateEval(cases);
-    return { ...s, skippedNoGold: s.skippedNoGold + noGold };
-  };
   const allIds = (
     await prisma.knowledgeEntry.findMany({
       where: { validationStatus: { not: 'rejected' } },
       select: { id: true },
     })
   ).map((r) => r.id);
-  const corpusIds = sampleCorpusIds(
-    allIds,
-    questions.flatMap((q) => q.gold),
-    extra,
-  );
-  const rows = await prisma.knowledgeEntry.findMany({
-    where: { id: { in: corpusIds } },
-    select: { id: true, title: true, content: true },
-  });
-  const lexIndex = buildLexicalIndex(
-    rows.map((r) => ({
-      ...r,
-      forgettingStage: 'active',
-      validationStatus: 'pending',
-      themeId: null,
-      category: 'general',
-    })),
-  );
-  const lexRank = (q: string) => {
-    const codes = toBigramCodes(prepareLexicalQuery(q));
-    return rankBy(
-      new Map(
-        lexIndex.docs.map((d) => [
-          d.id,
-          scoreDocument(codes, d.codes, lexIndex.idf, lexIndex.unseenIdf),
-        ]),
-      ),
-    );
-  };
   const facetStore = getFacetDb();
-  const out: Array<{ model: string; method: string } & EvalSummary> = [];
-  const lexicalCases = questions.map((q) => ({
-    gold: q.gold,
-    ranked: lexRank(q.query).slice(0, TOP),
-  }));
-  out.push({ model: '-', method: 'lexical', ...summarize(lexicalCases) });
-
-  for (const model of models) {
-    const embed = await createModelEmbedder(model);
-    const store = openEvalStore(model);
-    const vectors = new Map<number, number[]>();
-    for (const r of rows) {
-      const hash = createContentHash(`${r.title}\n${r.content}`);
-      const cached = store.query('SELECT hash, vec FROM v WHERE id = ?').get(r.id) as {
-        hash: string;
-        vec: string;
-      } | null;
-      if (cached?.hash === hash) {
-        vectors.set(r.id, JSON.parse(cached.vec));
-        continue;
-      }
-      const v = await embed(`${r.title}\n${r.content}`, 'passage');
-      store.run('INSERT OR REPLACE INTO v (id, hash, vec) VALUES (?, ?, ?)', [
-        r.id,
-        hash,
-        JSON.stringify(v),
-      ]);
-      vectors.set(r.id, v);
-    }
-    const byMethod: Record<string, Array<{ gold: number[]; ranked: number[] }>> = {
-      vector: [],
-      hybrid: [],
-      'hybrid+facet': [],
-    };
-    for (const q of questions) {
-      const qv = await embed(q.query, 'query');
-      const vec = rankBy(new Map([...vectors].map(([id, v]) => [id, cosineSimilarity(qv, v)])));
-      const lex = lexRank(q.query);
-      const fuse = (a: number[], b: number[]) =>
-        fuseRankings(a.slice(0, TOP * 2), b.slice(0, TOP * 2)).map((f) => f.id);
-      const cand = resolveCandidates(facetStore, facetsOf(q), corpusIds).candidateIds;
-      const keep = (ids: number[]) => (cand ? ids.filter((id) => cand.has(id)) : ids);
-      byMethod.vector.push({ gold: q.gold, ranked: vec.slice(0, TOP) });
-      byMethod.hybrid.push({ gold: q.gold, ranked: fuse(vec, lex).slice(0, TOP) });
-      byMethod['hybrid+facet'].push({
-        gold: q.gold,
-        ranked: fuse(keep(vec), keep(lex)).slice(0, TOP),
-      });
-    }
-    for (const [method, cases] of Object.entries(byMethod))
-      out.push({ model, method, ...summarize(cases) });
-    store.close();
+  const cache = sqliteEvalCache();
+  try {
+    const run = await runRecallEval({
+      files,
+      themeOf: (id) => tasks.get(id) ?? null,
+      allIds,
+      loadRows: (ids) =>
+        prisma.knowledgeEntry.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, title: true, content: true },
+        }),
+      createEmbedder: (model) => createModelEmbedder(model),
+      cache,
+      resolveFacetCandidates: (facets, corpusIds) =>
+        resolveCandidates(facetStore, facets, corpusIds).candidateIds,
+      models,
+      baseline: getConfiguredEmbeddingModel(),
+      maxQuestions: Number(arg('--max-questions') ?? 200),
+      extra: Number(arg('--extra') ?? 2000),
+    });
+    const failed = run.failedModels.map((f) => `- ${f.model}: ${f.error}`).join('\n');
+    console.log(
+      process.argv.includes('--json')
+        ? formatEvalJson(
+            {
+              questions: run.questions,
+              noGold: run.noGold,
+              corpus: run.corpus,
+              failedModels: run.failedModels,
+              decision: run.decision,
+            },
+            run.results,
+          )
+        : [
+            `質問 ${run.questions} 件（正解なし ${run.noGold} 件は除外） / コーパス ${run.corpus} 件`,
+            '',
+            formatEvalReport(run.results),
+            '',
+            failed ? `読み込めなかったモデル（比較は未完了）:\n${failed}` : '全モデルの比較が完了',
+            `切り替えの判定: ${run.decision.switchTo ?? 'なし'}（${run.decision.reason}）`,
+          ].join('\n'),
+    );
+  } finally {
+    cache.close();
   }
-  console.log(
-    process.argv.includes('--json')
-      ? formatEvalJson({ questions: questions.length, noGold, corpus: rows.length }, out)
-      : `質問 ${questions.length} 件（正解なし ${noGold} 件は除外） / コーパス ${rows.length} 件\n\n${formatEvalReport(out)}`,
-  );
 }
 
 if (import.meta.main) {

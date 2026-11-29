@@ -130,6 +130,7 @@ const tagsOf = (row: KbRow): string[] => {
 
 /** Queue embed → validate → contradiction (same priorities as createKnowledgeEntry), then clear the marker. */
 async function queueChecks(deps: SupervisorLessonDeps, row: KbRow): Promise<boolean> {
+  const queuedHash = row.contentHash; // the version these jobs are for
   try {
     await deps.queue.enqueue(
       'embed',
@@ -141,6 +142,10 @@ async function queueChecks(deps: SupervisorLessonDeps, row: KbRow): Promise<bool
   } catch {
     return false; // the pending marker stays, so the next import re-queues
   }
+  // NOTE: clear the marker only if the row is still the version that was just
+  // queued. A newer import that raced in owns the marker of its own version.
+  const latest = await deps.db.knowledgeEntry.findFirst({ where: { id: row.id } });
+  if (!latest || latest.contentHash !== queuedHash) return true;
   await deps.db.knowledgeEntry.update({
     where: { id: row.id },
     data: { tags: JSON.stringify([BASE_TAG]) },
@@ -188,7 +193,8 @@ async function importOne(
           pinnedUntil,
           tags: pending,
           entryVersion: { increment: 1 },
-          ...(existing.validationStatus === 'rejected' ? { validationStatus: 'pending' } : {}),
+          // NOTE: a changed text is not the text that was validated; back to pending.
+          validationStatus: 'pending',
         },
       })
     : await deps.db.knowledgeEntry.create({

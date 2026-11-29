@@ -238,3 +238,42 @@ describe('読み取りの失敗', () => {
     expect(h.deleted).toEqual([]);
   });
 });
+
+describe('再検証と版の確認（task 1606 C5）', () => {
+  test('検証済みの教訓でも本文を変えたら検証待ちに戻す（旧本文の validated を流用しない）', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    h.rows[0].validationStatus = 'validated';
+    await importSupervisorLessons([{ ...lesson, content: `${lesson.content} 変更` }], h.deps);
+    expect(h.rows[0].validationStatus).toBe('pending');
+  });
+
+  test('同じ本文の再取り込みでは検証済みを保つ', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    h.rows[0].validationStatus = 'validated';
+    const r = await importSupervisorLessons([lesson], h.deps);
+    expect(r.results[0].status).toBe('unchanged');
+    expect(h.rows[0].validationStatus).toBe('validated');
+  });
+
+  test('キュー投入中に別の版へ更新されたら、古い処理は新しい版の保留の印を外さない', async () => {
+    const h = harness();
+    let nested = false;
+    const original = h.deps.queue.enqueue;
+    h.deps.queue.enqueue = async (type, payload, priority) => {
+      if (type === 'detect_contradiction' && !nested) {
+        nested = true;
+        // a second import with new content runs here and its queueing fails
+        h.setFailQueue(true);
+        await importSupervisorLessons([{ ...lesson, content: `${lesson.content} 版2` }], h.deps);
+        h.setFailQueue(false);
+      }
+      return original(type, payload, priority);
+    };
+    await importSupervisorLessons([lesson], h.deps);
+    expect(h.rows[0].content).toContain('版2');
+    // the version-2 jobs were never queued, so its marker must survive for the next import
+    expect(JSON.parse(h.rows[0].tags as string)).toContain('supervisor_lesson:pending_queue');
+  });
+});
