@@ -65,6 +65,18 @@ describe('DeviationTimeline', () => {
     expect(screen.getByText('counts.outOfPlan:{"n":1}')).toBeInTheDocument();
   });
 
+  // 2026-11-29: the open list and audit form took over the log view, so the
+  // section starts folded and its one-line summary carries the counts.
+  test('starts folded, with the counts in its one-line summary', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(okTimeline));
+    render(<DeviationTimeline taskId={5} />);
+    const section = await screen.findByTestId('deviation-timeline');
+    expect(section.tagName).toBe('DETAILS');
+    expect(section.hasAttribute('open')).toBe(false);
+    const summary = section.querySelector('summary');
+    await waitFor(() => expect(summary?.textContent).toContain('counts.outOfPlan:{"n":1}'));
+  });
+
   test('ambiguous plan shows only the warning — no rows, no counts', async () => {
     mockFetch.mockReturnValueOnce(
       jsonResponse({ ...okTimeline, status: 'ambiguous', entries: [], counts: null, byKind: null }),
