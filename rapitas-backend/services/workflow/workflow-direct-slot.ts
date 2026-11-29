@@ -10,6 +10,10 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { WorkflowQueueService } from './workflow-queue';
+import { prepareRepairAcquisition } from './auto-run/ci-wait/ci-repair-preempt-park';
+import { withReservationTransaction } from './auto-run/ci-wait/ci-repair-admission';
+import { narrowWorkflowStatus } from './workflow-types.guards.generated';
+import type { WorkflowAdvanceResult } from './workflow-types';
 
 const log = createLogger('workflow-direct-slot');
 
@@ -69,7 +73,18 @@ export async function acquireDirectSlot(
           where: { id: taskId },
           select: { themeId: true, workflowStatus: true },
         });
-        if (running >= maxConcurrency) {
+        const gate = await prepareRepairAcquisition(
+          tx,
+          own ?? {
+            id: 0,
+            taskId,
+            themeId: task?.themeId ?? null,
+            result: null,
+          },
+          maxConcurrency,
+          true,
+        );
+        if (!gate.allowed || running >= maxConcurrency) {
           if (!own) {
             await tx.workflowQueueItem.create({ data: itemData(taskId, task, 'queued') });
           }
@@ -164,7 +179,13 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
   fn: () => Promise<T>,
 ): Promise<DirectStartResult<T>> {
   const gate = await themeGate(taskId);
-  if (gate === 'open') return { status: 'started', done: fn() };
+  if (gate === 'open') {
+    if (await shouldDeferDirectForCiRepair(taskId)) {
+      await requeueForLater(taskId);
+      return { status: 'deferred' };
+    }
+    return { status: 'started', done: fn() };
+  }
   if (gate === 'unreadable') {
     await requeueForLater(taskId);
     return { status: 'deferred' };
@@ -186,6 +207,54 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
     }
   })();
   return { status: 'started', done };
+}
+
+/** CI 修正と再開対象は、通常予約や遅延コールバックから追い越さずキューに委ねる。 */
+export async function shouldDeferDirectForCiRepair(taskId: number): Promise<boolean> {
+  if (
+    typeof prisma.$transaction !== 'function' ||
+    typeof prisma.workflowQueueItem?.findMany !== 'function'
+  )
+    return false;
+  try {
+    return await withReservationTransaction(prisma, async (tx) => {
+      const own = await tx.workflowQueueItem.findFirst({
+        where: { taskId, orchestraSessionId: null, status: { in: OPEN_STATUSES } },
+      });
+      const task = await tx.task.findUnique({ where: { id: taskId }, select: { themeId: true } });
+      const gate = await prepareRepairAcquisition(
+        tx,
+        own ?? {
+          id: 0,
+          taskId,
+          themeId: task?.themeId ?? null,
+          result: null,
+        },
+        WorkflowQueueService.getInstance().getMaxConcurrency(),
+        true,
+      );
+      return !gate.allowed;
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, 'CI 修正の順番を確認できないため直接実行を待機');
+    return true;
+  }
+}
+
+export async function getCiRepairAdvanceHold(
+  taskId: number,
+): Promise<WorkflowAdvanceResult | null> {
+  if (!(await shouldDeferDirectForCiRepair(taskId))) return null;
+  const task = await prisma.task
+    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
+    .catch(() => null);
+  return {
+    success: true,
+    skipped: true,
+    role: 'implementer',
+    status: narrowWorkflowStatus(task?.workflowStatus),
+    held: 'CI 修正の順番待ち',
+  };
 }
 
 /**

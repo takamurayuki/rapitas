@@ -16,7 +16,7 @@ import {
 } from '../auto-run-concurrency';
 import { selectNextTask } from '../auto-run-selection';
 import { getOpenAutoPrsForRepository } from '../open-pr-files-cache';
-import { buildScopeOverlapContext } from '../auto-run-advance-scope';
+import { buildScopeOverlapContext, filterCiWaitOverlap } from '../auto-run-advance-scope';
 import { loadRepositoryPeerActiveTasks } from './repository-peers';
 import {
   activeTaskIds,
@@ -36,6 +36,10 @@ import {
 import { countGlobalActiveSlots } from './global-active-slots';
 import { writePendingMark } from './recheck/recheck-state';
 import type { PlanlessAdmission } from './parallel-filter';
+import {
+  checkThemeRepairBeforeSelection,
+  reserveNormalSelection,
+} from '../ci-wait/ci-repair-admission';
 
 const log = createLogger('companion-selection');
 
@@ -92,6 +96,8 @@ export async function selectCompanionTask(
   order: 'priority' | 'created',
   deps: CompanionSelectionDeps = {},
 ): Promise<CompanionSelectionResult> {
+  if (await checkThemeRepairBeforeSelection(prisma, themeId))
+    return { selected: null, reason: 'ci_repair' };
   const perTheme = await resolveAutoRunMaxConcurrencyPerTheme(prisma);
   if (perTheme.effective < 2) return { selected: null, reason: 'per_theme_limit' };
   const set = await loadThemeActiveSet(prisma, themeId);
@@ -148,9 +154,10 @@ export async function selectCompanionTask(
   ];
 
   const openPrs = await getOpenAutoPrsForRepository(prisma, themeId).catch(() => []);
-  const scopeOverlap = await buildScopeOverlapContext(prisma, themeId, openPrs).catch(
-    () => undefined,
-  );
+  const scopeOverlap = await buildScopeOverlapContext(prisma, themeId, openPrs).catch(() => null);
+  if (scopeOverlap === null || scopeOverlap?.ciWaitUnknown) {
+    return { selected: null, reason: 'all_overlap_deferred' };
+  }
   // Per-call verdicts of the candidates the filter admitted (task 1572, F1).
   const admissions = new Map<number, PlanlessAdmission>();
   const filter = buildParallelFilter(prisma, opponents, theme?.workingDirectory ?? null, {
@@ -165,7 +172,7 @@ export async function selectCompanionTask(
     globalActive,
     null,
     scopeOverlap,
-    filter,
+    filterCiWaitOverlap(scopeOverlap, filter),
   );
   logParallelRejections(themeId, result.rejected, 'companion');
   if (!result.found) return { selected: null, reason: result.reason, rejected: result.rejected };
@@ -177,7 +184,11 @@ export async function selectCompanionTask(
   if (!(await markPlanlessCompanion(prisma, themeId, taskId, admissions.get(taskId), deps))) {
     return { selected: null, reason: 'recheck_mark_failed' };
   }
-  if (!(await addCompanion(prisma, themeId, taskId, now))) {
+  const reserved =
+    typeof prisma.$transaction === 'function'
+      ? await reserveNormalSelection(prisma, themeId, taskId, true)
+      : await addCompanion(prisma, themeId, taskId, now, perTheme.effective);
+  if (!reserved) {
     return { selected: null, reason: 'companion_write_failed' };
   }
   const enqueue = deps.enqueue ?? ((item) => WorkflowQueueService.getInstance().enqueue(item));
@@ -194,10 +205,7 @@ export async function selectCompanionTask(
   }
   // 投入と停止が競合したら、停止処理より遅れて作られたキューも取り消す。
   const latest = await prisma.themeAutoRun.findFirst({ where: { themeId } });
-  if (
-    latest?.status !== 'running' ||
-    !activeTaskIds(await readThemeActiveSet(prisma, themeId)).includes(taskId)
-  ) {
+  if (latest?.status !== 'running' || latest.enabled === false) {
     await prisma.workflowQueueItem.updateMany({
       where: { themeId, taskId, status: { in: ['queued', 'running', 'waiting_approval'] } },
       data: {
@@ -216,6 +224,10 @@ export async function selectCompanionTask(
       '停止要求により投入を取り消し、プロセスを停止した',
     );
     return { selected: null, reason: 'theme_stopped' };
+  }
+  // CI 修正が未取得の予約を譲り受けた場合、同伴は queued のまま再評価する。
+  if (!activeTaskIds(await readThemeActiveSet(prisma, themeId)).includes(taskId)) {
+    return { selected: null, reason: 'reservation_replaced' };
   }
   log.info({ themeId, taskId, running: ids }, 'companion task selected and enqueued');
   logCycleEvent('task.enqueued', {

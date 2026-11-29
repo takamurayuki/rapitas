@@ -8,6 +8,8 @@
 import { observeWorkflowStage } from './workflow-stage-timing';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
+import { ownedPhase, resumedPhase } from './auto-run/ci-wait/ci-repair-handoff';
+import * as directSlot from './workflow-direct-slot';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
 import { type WorkflowAdvanceResult } from './workflow-agent-executor';
 import {
@@ -114,6 +116,10 @@ export class WorkflowOrchestrator {
       };
     }
     try {
+      const held =
+        ownedPhase.getStore()?.taskId !== taskId &&
+        (await directSlot.getCiRepairAdvanceHold?.(taskId));
+      if (held) return held;
       return await this.advanceAdmitted(taskId, language);
     } finally {
       admission.release();
@@ -150,7 +156,9 @@ export class WorkflowOrchestrator {
       if (getTaskExecutionCancellationVersion(taskId) !== cancellationVersion) {
         throw new ExecutionCancelledError('Workflow continuation cancelled by stop request');
       }
-      return this.advanceWorkflow(nextTaskId, nextLanguage);
+      return ownedPhase.exit(() =>
+        resumedPhase.exit(() => this.advanceWorkflow(nextTaskId, nextLanguage)),
+      );
     };
     const assertOwnership = () => {
       if (!owner || getTaskExecutionLockOwner(taskId) !== owner) {
@@ -292,7 +300,3 @@ export class WorkflowOrchestrator {
     });
   }
 }
-
-// NOTE: tryProviderFallback / hasProviderErrorInOutput moved verbatim to
-// workflow-provider-fallback.ts (file-size ratchet) and instrumented there
-// with recovery-metrics recording (task 641). Behavior is unchanged.

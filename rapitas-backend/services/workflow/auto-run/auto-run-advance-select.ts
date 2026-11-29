@@ -5,7 +5,6 @@
  * global concurrency gate, resource/calendar-slot/merge-barrier holds (auto-run-advance-
  * gates.ts), self-deploy restart checks, next-task selection, all_done/
  * all_blocked idling with gated backlog refill (task 784), and enqueue.
- * Extracted verbatim from ThemeAutoRunScheduler.advanceTheme (task 628).
  * Not responsible for resolving the CURRENT task (see auto-run-advance-active).
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
@@ -30,7 +29,7 @@ import {
   checkCalendarSlotGate,
   checkMergeBarrierGate,
 } from './auto-run-advance-gates';
-import { buildScopeOverlapContext } from './auto-run-advance-scope';
+import * as overlap from './auto-run-advance-scope';
 import { setCurrentTask } from './theme-auto-run-service';
 import {
   getIdleStopMinutes,
@@ -46,6 +45,11 @@ import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { WorkflowQueueService } from '../workflow-queue';
 import { recordTransition } from '../transition-recorder';
 import { isRestartWaitActive } from '../../scheduling/auto-restart-merged-code/restart-wait';
+import {
+  checkThemeRepairBeforeSelection,
+  reserveNormalSelection,
+} from './ci-wait/ci-repair-admission';
+import { releaseThemeSlot } from './parallel/theme-active-set';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -68,13 +72,13 @@ export async function selectAndEnqueueNextTask(
 ): Promise<void> {
   // Restart wait: no new task (head or companion) until merged code has activated.
   if (isRestartWaitActive()) return;
+  if (await checkThemeRepairBeforeSelection(prisma, themeId)) return;
   // Task 1552: while the theme already runs a task (per-theme limit >= 2), a
   // free slot is a companion slot. A completion path calls this right after
   // promoting a companion to head, so selecting a head here would overwrite it.
   if (await delegateToCompanionSelection(prisma, themeId, order)) return;
   globalActive = await countGlobalActiveSlots(prisma, globalActive);
 
-  // No current task — select and enqueue the next one
   const { limit } = await resolveAutoRunMaxConcurrency(prisma);
   if (globalActive >= limit) {
     // Refused only for want of a slot: record it so a lower-priority theme
@@ -96,8 +100,10 @@ export async function selectAndEnqueueNextTask(
   if (await checkCalendarSlotGate(prisma, themeId)) return;
 
   const openAutoPrs = await openPrCache.getOpenAutoPrsForTheme(prisma, themeId).catch(() => []);
-  if (checkMergeBarrierGate(themeId, openAutoPrs, barrierHoldSince)) return;
-
+  const repositoryPrs =
+    typeof openPrCache.getOpenAutoPrsForRepository === 'function'
+      ? await openPrCache.getOpenAutoPrsForRepository(prisma, themeId).catch(() => openAutoPrs)
+      : openAutoPrs;
   const skipIds: number[] = [];
   // Get blocked task IDs to skip
   const blockedTasks = await prisma.task.findMany({
@@ -112,9 +118,6 @@ export async function selectAndEnqueueNextTask(
   // their own skip query. No resume-condition evaluation here (out of this
   // task's scope — see plan.md §実行世代ID…呼び出し箇所): re-selection stays
   // excluded until a future task clears haltReason on manual resume.
-  // Task.haltReason was just added to prisma/schema/core.prisma — the
-  // generated client is pending regen until the next server restart (CLAUDE.md
-  // forbids running `prisma generate` manually). Narrow cast on the model only.
   const taskModelWithHalt = prisma.task as unknown as {
     findMany: (args: {
       where: { themeId: number; haltReason: { not: null } };
@@ -126,6 +129,15 @@ export async function selectAndEnqueueNextTask(
     select: { id: true },
   });
   skipIds.push(...haltedTasks.map((t) => t.id));
+
+  const scopeOverlap = await overlap
+    .buildScopeOverlapContext(prisma, themeId, repositoryPrs)
+    .catch(() => null);
+  if (scopeOverlap === null || scopeOverlap?.ciWaitUnknown) return;
+  const barrierPrs = openAutoPrs.filter(
+    (pr) => !scopeOverlap?.confirmedCiWaitPrs?.has(pr.prNumber),
+  );
+  if (checkMergeBarrierGate(themeId, barrierPrs, barrierHoldSince)) return;
 
   // Self-deploy at the TASK BOUNDARY (event-driven). We reach here only between
   // tasks — the prior one finished and the next is not yet selected — so it is a
@@ -159,22 +171,12 @@ export async function selectAndEnqueueNextTask(
   // complexity band; ties within a priority pick the task closest to it.
   const successRate = await recentThemeSuccessRate(prisma, themeId).catch(() => null);
 
-  // Scope-overlap context (task 573 B): the union of changed files across the
-  // theme's open auto-PRs, so selection can defer a candidate whose plan
-  // touches the same files. Every failure path degrades to "no context"
-  // (legacy selection) — a broken gh/DB must never stop the scheduler.
-  // Task 1552: compare with the open PRs of every theme on the repository (a
-  // theme split must not hide them); the merge barrier above stays theme-only.
-  const repositoryPrs =
-    typeof openPrCache.getOpenAutoPrsForRepository === 'function'
-      ? await openPrCache.getOpenAutoPrsForRepository(prisma, themeId).catch(() => openAutoPrs)
-      : openAutoPrs;
-  const scopeOverlap = await buildScopeOverlapContext(prisma, themeId, repositoryPrs).catch(
-    () => undefined,
-  );
   // Task 1552: tasks running in OTHER themes of the same repository (theme 49)
   // must not collide with the head either; undefined when there are none.
-  const parallelFilter = await buildHeadParallelFilter(prisma, themeId).catch(() => undefined);
+  const peerFilter = await buildHeadParallelFilter(prisma, themeId).catch(() => undefined);
+  const parallelFilter = scopeOverlap?.ciWaitPrFiles?.length
+    ? overlap.filterCiWaitOverlap(scopeOverlap, peerFilter)
+    : peerFilter;
   const selectArgs = [
     prisma,
     themeId,
@@ -220,6 +222,8 @@ export async function selectAndEnqueueNextTask(
   }
 
   const taskId = result.taskId;
+  const transactional = typeof prisma.$transaction === 'function';
+  if (transactional && !(await reserveNormalSelection(prisma, themeId, taskId, false))) return;
 
   // A re-run (a 'todo' task whose workflowStatus is a stale terminal state from
   // a prior run) has no forward transition from verify_done/completed — reset
@@ -255,9 +259,8 @@ export async function selectAndEnqueueNextTask(
 
   // Enqueue via WorkflowQueueService with themeId set
   try {
-    // NOTE: getInstance() replaces the former scheduler `queue` field — same singleton (task 628).
     await WorkflowQueueService.getInstance().enqueue({ taskId, themeId, priority: 50 });
-    await setCurrentTask(themeId, taskId);
+    if (!transactional) await setCurrentTask(themeId, taskId);
     broadcastAutoRunUpdateImpl(themeId);
     log.info(`[ThemeAutoRunScheduler] Enqueued task ${taskId} for theme ${themeId}`);
     logCycleEvent('task.enqueued', {
@@ -268,11 +271,10 @@ export async function selectAndEnqueueNextTask(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes('already in the queue')) {
-      // Race: already queued (e.g. by a previous tick that was slightly slow)
-      // Set currentTaskId without re-enqueuing
-      await setCurrentTask(themeId, taskId);
+      if (!transactional) await setCurrentTask(themeId, taskId);
       log.warn(`[ThemeAutoRunScheduler] Task ${taskId} was already queued; tracking it`);
     } else {
+      if (transactional) await releaseThemeSlot(prisma, themeId, taskId, 'released');
       log.error({ err }, `[ThemeAutoRunScheduler] Failed to enqueue task ${taskId}`);
     }
   }

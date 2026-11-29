@@ -1,4 +1,8 @@
-import { canAcquireRepairQueue, clearAcquiredRepairReceipt } from './repair-queue-acquire';
+import {
+  canAcquireRepairQueue,
+  clearAcquiredRepairReceipt,
+  hasUnfinishedCiDependency,
+} from './repair-queue-acquire';
 /**
  * queue-dequeue-candidate
  *
@@ -9,6 +13,7 @@ import { canAcquireRepairQueue, clearAcquiredRepairReceipt } from './repair-queu
  * workflow-queue.ts calls this once per candidate and moves to the next one
  * when it returns null.
  */
+import type { Prisma, WorkflowQueueItem } from '../../generated/prisma-postgres';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { logCycleEvent } from '../observability';
@@ -20,6 +25,12 @@ import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { isQueueThemeRunning } from './queue-theme-guard';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
+import { withReservationTransaction } from './auto-run/ci-wait/ci-repair-admission';
+import { admissionOf } from './auto-run/ci-wait/ci-repair-handoff';
+import {
+  logRepairAcquisition,
+  prepareRepairAcquisition,
+} from './auto-run/ci-wait/ci-repair-preempt-park';
 
 /**
  * Emits `task.dequeue_skipped` only for a candidate currently held by the
@@ -171,68 +182,111 @@ export async function tryDequeueCandidate(
   }
 
   // Start execution (transaction prevents race conditions)
-  const updated = await prisma.$transaction(
-    async (tx) => {
-      // Re-check status (another worker may have acquired it)
-      const current = await tx.workflowQueueItem.findUnique({
-        where: { id: candidate.id },
-      });
-      if (!current || current.status !== 'queued') {
-        return null; // Already acquired by another worker
-      }
-      if (!(await canAcquireRepairQueue(tx, current))) {
-        // Overlap-held tasks never write a repair receipt (task 954: this
-        // admission check is orthogonal to guardImplementOverlap), so
-        // cancelling here would permanently stop a candidate the overlap
-        // guard still expects to re-evaluate. Leave it 'queued' instead.
-        if (isOverlapHeld(candidate.taskId)) {
-          noteDequeueSkipIfOverlapHeld(candidate.taskId, 'repair_admission_denied');
-          return null;
-        }
-        await tx.workflowQueueItem.update({
-          where: { id: current.id },
-          data: {
-            status: 'cancelled',
-            completedAt: new Date(),
-            errorMessage: 'Repair admission expired or was stopped before dispatch',
-          },
-        });
+  const acquired = await withReservationTransaction(prisma, async (tx) => {
+    // Re-check status (another worker may have acquired it)
+    const current = await tx.workflowQueueItem.findUnique({
+      where: { id: candidate.id },
+    });
+    if (!current || current.status !== 'queued') {
+      return null; // Already acquired by another worker
+    }
+    if (!(await canAcquireRepairQueue(tx, current))) {
+      // Overlap-held tasks never write a repair receipt (task 954: this
+      // admission check is orthogonal to guardImplementOverlap), so
+      // cancelling here would permanently stop a candidate the overlap
+      // guard still expects to re-evaluate. Leave it 'queued' instead.
+      if (isOverlapHeld(candidate.taskId)) {
+        noteDequeueSkipIfOverlapHeld(candidate.taskId, 'repair_admission_denied');
         return null;
       }
-      // Only a receipt just validated against the current task/execution/stop
-      // can continue a single task while the theme scheduler is disabled.
-      const validatedRepair =
-        !!current.result && clearAcquiredRepairReceipt(current.result) === null;
-      if (!(await isQueueThemeRunning(candidate.taskId, tx, validatedRepair))) {
-        noteDequeueSkipIfOverlapHeld(candidate.taskId, 'theme_not_running');
-        return null;
-      }
-
-      // Re-check concurrency limit
-      const currentRunning = await tx.workflowQueueItem.count({
-        where: { status: 'running' },
-      });
-      if (currentRunning >= maxConcurrency) {
-        return null; // Concurrency limit reached
-      }
-
-      return tx.workflowQueueItem.update({
-        where: { id: candidate.id },
+      await tx.workflowQueueItem.update({
+        where: { id: current.id },
         data: {
-          status: 'running',
-          startedAt: new Date(),
-          ...(current.result && clearAcquiredRepairReceipt(current.result) === null
-            ? { result: null }
-            : {}),
+          status: 'cancelled',
+          completedAt: new Date(),
+          errorMessage: 'Repair admission expired or was stopped before dispatch',
         },
       });
-    },
-    { isolationLevel: 'Serializable' },
-  );
+      return null;
+    }
+    // Only a receipt just validated against the current task/execution/stop
+    // can continue a single task while the theme scheduler is disabled.
+    const validatedRepair = clearAcquiredRepairReceipt(current.result) !== current.result;
+    if (
+      !admissionOf(current) &&
+      !(await isQueueThemeRunning(candidate.taskId, tx, validatedRepair))
+    ) {
+      noteDequeueSkipIfOverlapHeld(candidate.taskId, 'theme_not_running');
+      return null;
+    }
 
+    if (
+      deps.length > 0 &&
+      (await hasUnfinishedCiDependency(tx, deps, candidate.orchestraSessionId))
+    )
+      return null;
+    // Re-check concurrency limit
+    const currentRunning = await tx.workflowQueueItem.count({
+      where: { status: 'running' },
+    });
+    if (currentRunning >= maxConcurrency) {
+      return null; // Concurrency limit reached
+    }
+    const gate = await prepareRepairAcquisition(tx, current, maxConcurrency);
+    if (!gate.allowed) return { updated: null, changes: gate.changes };
+
+    const updated = await tx.workflowQueueItem.update({
+      where: { id: candidate.id },
+      data: {
+        status: 'running',
+        startedAt: new Date(),
+        ...(gate.changes.result !== current.result || validatedRepair
+          ? { result: clearAcquiredRepairReceipt(gate.changes.result) }
+          : {}),
+      },
+    });
+    return { updated, changes: gate.changes };
+  });
+
+  if (acquired) logRepairAcquisition(acquired.changes);
+  const updated = acquired?.updated;
   if (updated) {
     log.info(`[WorkflowQueue] Dequeued task ${candidate.taskId} (item ${candidate.id})`);
     return mapToQueueItem(updated);
   }
   return null;
+}
+
+export async function dependenciesReady(
+  tx: Prisma.TransactionClient,
+  item: Pick<WorkflowQueueItem, 'taskId' | 'dependencies' | 'orchestraSessionId'>,
+  parentId: number | null,
+) {
+  const ids = JSON.parse(item.dependencies || '[]') as number[];
+  if (ids.length > 0) {
+    const incomplete = await tx.task.count({ where: { id: { in: ids }, status: { not: 'done' } } });
+    if (incomplete) return false;
+  }
+  if (parentId == null) return true;
+  const siblings = await tx.task.findMany({
+    where: { parentId, id: { not: item.taskId } },
+    select: { id: true },
+  });
+  return (
+    (await tx.workflowQueueItem.count({
+      where: {
+        orchestraSessionId: item.orchestraSessionId,
+        OR: [
+          {
+            taskId: { in: siblings.map((s) => s.id) },
+            status: { in: ['running', 'waiting_approval'] },
+          },
+          {
+            taskId: { in: siblings.map((s) => s.id).filter((id) => id < item.taskId) },
+            status: 'queued',
+          },
+        ],
+      },
+    })) === 0
+  );
 }
