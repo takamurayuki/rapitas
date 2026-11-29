@@ -182,10 +182,10 @@ describe('isIconOnlyCellContent', () => {
   it.each([
     { input: '✅', expected: true },
     { input: '⚠️ ', expected: true },
-    { input: '', expected: true },
-    // Dash placeholders center like lone icons.
-    { input: '—', expected: true },
-    { input: '--', expected: true },
+    // Only icon-only cells centre: empty cells and dash placeholders stay left.
+    { input: '', expected: false },
+    { input: '—', expected: false },
+    { input: '--', expected: false },
     // Icon + kept status word has visible text → left-aligned.
     { input: '✅ 完了', expected: false },
     // Text stays left-aligned however short (2026-11-29): a lone 2-character
@@ -261,7 +261,7 @@ describe('table cell rendering via MarkdownView', () => {
     expect(container.querySelector('tr')?.className).toContain('divide-x');
   });
 
-  it('renders verdict cells as icon + word (left) and dash placeholders as muted en dash (centered)', () => {
+  it('renders verdict cells as icon + word (left), dash placeholders as a muted en dash (left) and a lone icon centred', () => {
     const verdictMd = [
       '| 判定 | 補足 | 状態 |',
       '| --- | --- | --- |',
@@ -274,10 +274,11 @@ describe('table cell rendering via MarkdownView', () => {
     expect(cells[0].textContent).toContain('合格');
     expect(cells[0].querySelector('svg')).not.toBeNull();
     expect(cells[0].className).not.toContain('text-center');
-    // Dash placeholder: short muted en dash, centered.
+    // Dash placeholder: short muted en dash, left-aligned (2026-11-29: only
+    // icon-only cells centre).
     expect(cells[1].textContent).toBe('–');
     expect(cells[1].querySelector('span')?.className).toContain('text-zinc-500');
-    expect(cells[1].className).toContain('text-center');
+    expect(cells[1].className).not.toContain('text-center');
     // Lone icon still centers.
     expect(cells[2].className).toContain('text-center');
   });
