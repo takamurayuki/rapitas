@@ -637,6 +637,20 @@
         "blocked": "Not retried blindly by design — a manual retry is the way out",
         "stalled": "In progress, but nothing has touched it for days",
         "overdue": "Past its due date and not finished"
+      },
+      "decisions": {
+        "title": "Needs your decision",
+        "none": "Nothing is waiting on your decision.",
+        "failed": "Could not read the decisions.",
+        "task": "#{id}",
+        "recommended": "Recommended: {key}",
+        "showing": "Showing {shown} of them",
+        "kind": {
+          "protectedPathPr": "PR changing a protected path",
+          "specDecision": "Spec decision",
+          "securitySpec": "Security-related spec",
+          "budgetHalt": "Halted at the cost cap"
+        }
       }
     },
     "consult": {

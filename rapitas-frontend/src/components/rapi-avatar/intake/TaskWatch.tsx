@@ -16,6 +16,9 @@
  * watchers disagree with her.
  *
  * Changes nothing. The only thing a click does is open a task.
+ *
+ * The same response carries the decision inbox (task 1537): what only a
+ * person can decide, with the server's per-kind counts.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -39,9 +42,30 @@ interface Finding {
   tasks: WatchedTask[];
 }
 
+/** The four kinds of the decision inbox, in display order. */
+const DECISION_KINDS = ['protectedPathPr', 'specDecision', 'securitySpec', 'budgetHalt'] as const;
+type DecisionKind = (typeof DECISION_KINDS)[number];
+
+/** Mirrors the backend `DecisionItem`. */
+interface DecisionItem {
+  taskId: number;
+  kind: DecisionKind;
+  summary: string;
+  recommended: string;
+  recommendedReason: string;
+}
+
+/** Mirrors the backend `DecisionList` (`GET /supervision/decisions`). */
+interface DecisionList {
+  items: DecisionItem[];
+  counts: Record<DecisionKind, number>;
+}
+
 interface Survey {
   total: number;
   categories: Finding[];
+  /** null = the inbox could not be read; absent = an older backend without it. */
+  decisions?: DecisionList | null;
 }
 
 /** Where a task opens from here. Headered, per the task-link rule. */
@@ -49,6 +73,73 @@ const taskHref = (id: number) => `/tasks/${id}?showHeader=true`;
 
 /** How long ago, in whole days, as a number the caller can phrase. */
 const daysSince = (iso: string) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+
+/** The decision inbox section. Counts come from the server, never from the rows held. */
+function DecisionInbox({ decisions }: { decisions: DecisionList | null }) {
+  const t = useTranslations('rapiAvatar.watch.decisions');
+  if (decisions === null)
+    return <p className="text-[11px] text-red-600 dark:text-red-400">{t('failed')}</p>;
+  const pending = DECISION_KINDS.filter((k) => (decisions.counts[k] ?? 0) > 0);
+  return (
+    <div className="space-y-1">
+      <h4 className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">{t('title')}</h4>
+      {pending.length === 0 && (
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('none')}</p>
+      )}
+      {pending.map((kind) => {
+        const rows = decisions.items.filter((i) => i.kind === kind);
+        return (
+          <div
+            key={kind}
+            className="space-y-1 rounded-lg border border-amber-200 p-2 dark:border-amber-800"
+          >
+            <p className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-zinc-700 dark:text-zinc-200">
+                {t(`kind.${kind}`)}
+              </span>
+              <span
+                data-testid={`decision-count-${kind}`}
+                className="shrink-0 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400"
+              >
+                {decisions.counts[kind]}
+              </span>
+            </p>
+            <ul className="space-y-1">
+              {rows.map((item, i) => (
+                <li key={`${item.taskId}-${i}`} className="space-y-0.5">
+                  <p className="flex items-baseline gap-2">
+                    <a
+                      href={taskHref(item.taskId)}
+                      className="shrink-0 text-[11px] tabular-nums text-zinc-700 hover:underline dark:text-zinc-200"
+                    >
+                      {t('task', { id: item.taskId })}
+                    </a>
+                    <span className="min-w-0 flex-1 break-words text-[11px] text-zinc-600 dark:text-zinc-300">
+                      {item.summary}
+                    </span>
+                  </p>
+                  {item.recommended !== '' && (
+                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                      {t('recommended', { key: item.recommended })}
+                    </p>
+                  )}
+                  {item.recommendedReason !== '' && (
+                    <p className="text-[10px] text-zinc-400 dark:text-zinc-500">
+                      {item.recommendedReason}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {decisions.counts[kind] > rows.length && (
+              <p className="text-[10px] text-zinc-400">{t('showing', { shown: rows.length })}</p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function TaskWatch() {
   const t = useTranslations('rapiAvatar.watch');
@@ -100,6 +191,8 @@ export function TaskWatch() {
           <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
             {survey.total === 0 ? t('allClear') : t('needHand', { count: survey.total })}
           </p>
+
+          {survey.decisions !== undefined && <DecisionInbox decisions={survey.decisions} />}
 
           {needing.map((finding) => (
             <div

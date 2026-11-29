@@ -1840,6 +1840,20 @@
         "blocked": "設計上ブラインド再試行されず、手動の再試行が脱出口です",
         "stalled": "進行中ですが、しばらく何も動いていません",
         "overdue": "期限を過ぎていて、まだ終わっていません"
+      },
+      "decisions": {
+        "title": "人の判断が必要なもの",
+        "none": "いま人の判断を待っているものはありません。",
+        "failed": "判断の一覧を読み込めませんでした。",
+        "task": "#{id}",
+        "recommended": "推奨: {key}",
+        "showing": "うち{shown}件を表示",
+        "kind": {
+          "protectedPathPr": "保護パスを変更するPR",
+          "specDecision": "仕様の判断",
+          "securitySpec": "セキュリティに関わる仕様",
+          "budgetHalt": "費用の上限で停止"
+        }
       }
     },
     "consult": {
