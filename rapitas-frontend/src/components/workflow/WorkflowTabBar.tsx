@@ -77,8 +77,13 @@ export function WorkflowTabBar({
       <nav className="flex min-w-0 flex-1">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
-          // The implement tab has no artifact, so it never gets the done check.
-          const hasContent = tab.id !== 'implement' && tabStatus[tab.id];
+          // The implement tab has no artifact, so its done check follows the status:
+          // implementation is done once verify passed. NOT verify.md's existence —
+          // that stays during a repair round while the code is being reworked.
+          const hasContent =
+            tab.id === 'implement'
+              ? effectiveStatus === 'verify_done' || effectiveStatus === 'completed'
+              : tabStatus[tab.id];
           const TabIcon = tab.icon;
           // Attention badges: a plan awaiting approval, or a question awaiting the
           // user's answer. While awaiting an answer the Q&A tab must NOT show the
