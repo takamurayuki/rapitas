@@ -111,7 +111,9 @@ describe('collectProtectedPathPrs', () => {
         prCandidate({ taskId: 22, prNumber: 8, integrationId: 2 }), // githubPrId fallback
       ],
     });
-    const { items } = await collectProtectedPathPrs(store, async () => openPr(['.github/workflows/ci.yml']));
+    const { items } = await collectProtectedPathPrs(store, async () =>
+      openPr(['.github/workflows/ci.yml']),
+    );
     expect(items.map((i) => i.taskId)).toEqual([21, 22]);
   });
 

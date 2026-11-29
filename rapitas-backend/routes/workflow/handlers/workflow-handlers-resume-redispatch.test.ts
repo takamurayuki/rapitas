@@ -218,7 +218,11 @@ describe('decision hold before re-dispatch', () => {
 
   test('a held task is not enqueued or claimed on the auto-run path', async () => {
     mockResolveTaskThemeId.mockResolvedValue({ id: 829, themeId: 42 });
-    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: null });
+    mockGetAutoRunState.mockResolvedValue({
+      enabled: true,
+      status: 'running',
+      currentTaskId: null,
+    });
     decisionHeld.mockResolvedValue(true);
     await triggerRedispatchAfterResume(829);
     expect(decisionHeld).toHaveBeenCalledWith(829, true);
@@ -235,7 +239,11 @@ describe('decision hold before re-dispatch', () => {
 
   test('not held: the auto-run re-dispatch enqueues as before', async () => {
     mockResolveTaskThemeId.mockResolvedValue({ id: 829, themeId: 42 });
-    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: null });
+    mockGetAutoRunState.mockResolvedValue({
+      enabled: true,
+      status: 'running',
+      currentTaskId: null,
+    });
     await triggerRedispatchAfterResume(829);
     expect(mockEnqueue).toHaveBeenCalledTimes(1);
   });

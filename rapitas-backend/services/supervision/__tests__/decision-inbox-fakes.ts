@@ -18,14 +18,17 @@ export function fakeInboxStore(overrides: Partial<InboxStore> = {}): InboxStore 
     countBudgetHalts: async () =>
       (await store.findHaltedTasks()).filter((t) => t.haltReason === 'budget_cost_exceeded').length,
     countSecurityTitledTasks: async () =>
-      (await store.findSecurityTitledTasks()).filter((t) => t.title.startsWith('[Security]')).length,
+      (await store.findSecurityTitledTasks()).filter((t) => t.title.startsWith('[Security]'))
+        .length,
     ...overrides,
   };
   return store;
 }
 
 /** A PR candidate with defaults for the fields a test does not care about. */
-export function prCandidate(over: Partial<PrCandidate> & { taskId: number; prNumber: number }): PrCandidate {
+export function prCandidate(
+  over: Partial<PrCandidate> & { taskId: number; prNumber: number },
+): PrCandidate {
   return { integrationId: 1, repository: 'o/r', cwd: '/repo', ...over };
 }
 

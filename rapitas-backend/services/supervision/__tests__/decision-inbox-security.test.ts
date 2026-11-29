@@ -53,7 +53,14 @@ describe('collectSecuritySpecs', () => {
           title: 'intake',
           content: questionBody(
             [{ options: [{ key: 'A' }] }],
-            ['# 仕様の確認', '', '以下に答えてください。', '', '## 質問1: 公開範囲', 'OAuth トークンを使いますか'].join('\n'),
+            [
+              '# 仕様の確認',
+              '',
+              '以下に答えてください。',
+              '',
+              '## 質問1: 公開範囲',
+              'OAuth トークンを使いますか',
+            ].join('\n'),
           ),
         },
       ],
@@ -62,10 +69,10 @@ describe('collectSecuritySpecs', () => {
   });
 
   test('an explicit spec_change kind marks an intake question without the heading', async () => {
-    const body = questionBody([{ options: [{ key: 'A' }] }], ['# 確認', '認証方式'].join('\n')).replace(
-      '{"questions"',
-      '{"kind":"spec_change","questions"',
-    );
+    const body = questionBody(
+      [{ options: [{ key: 'A' }] }],
+      ['# 確認', '認証方式'].join('\n'),
+    ).replace('{"questions"', '{"kind":"spec_change","questions"');
     const store = fakeInboxStore({
       findAwaitingQuestions: async () => [{ taskId: 9, title: 'k', content: body }],
     });

@@ -40,7 +40,9 @@ mock.module('../supervision/decision-inbox-task-check', () => ({
     return pendingKinds;
   },
 }));
-mock.module('../supervision/decision-inbox-service', () => ({ ghPrStateFetcher: async () => ({}) }));
+mock.module('../supervision/decision-inbox-service', () => ({
+  ghPrStateFetcher: async () => ({}),
+}));
 
 /** Task row the claim reads; `onTx` lets a test change it between the check and the transaction. */
 let taskRow = { autoRunExcluded: false, updatedAt: new Date(1000) };
@@ -53,7 +55,13 @@ const prisma = {
     findUnique: async () => ({ id: 1, taskId: 10, status: 'queued', result: null }),
     update: async (args: { data: { status: string } }) => {
       if (args.data.status === 'running') runningUpdates.push(args);
-      return { id: 1, taskId: 10, status: args.data.status, dependencies: '[]', queuedAt: new Date() };
+      return {
+        id: 1,
+        taskId: 10,
+        status: args.data.status,
+        dependencies: '[]',
+        queuedAt: new Date(),
+      };
     },
   },
   $transaction: async (cb: (tx: unknown) => unknown) => {

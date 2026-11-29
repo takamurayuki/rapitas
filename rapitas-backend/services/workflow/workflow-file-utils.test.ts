@@ -128,8 +128,12 @@ mock.module('fs/promises', () => ({
       : Promise.reject(new Error('ENOENT')),
 }));
 
-const { readWorkflowFile, writeWorkflowFile, archiveWorkflowFile, WorkflowFileVersionConflictError } =
-  await import('./workflow-file-utils');
+const {
+  readWorkflowFile,
+  writeWorkflowFile,
+  archiveWorkflowFile,
+  WorkflowFileVersionConflictError,
+} = await import('./workflow-file-utils');
 
 beforeEach(() => {
   store = new Map();

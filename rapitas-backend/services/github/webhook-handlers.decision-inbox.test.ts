@@ -35,7 +35,10 @@ const repository = { name: 'r', owner: { login: 'o' }, html_url: 'https://github
 describe('decision inbox reconcile from GitHub webhooks', () => {
   test('pull_request events reconcile on the handler client', async () => {
     reconciles.length = 0;
-    await handlePullRequestEvent(db as never, { action: 'closed', pull_request: pr, repository } as never);
+    await handlePullRequestEvent(
+      db as never,
+      { action: 'closed', pull_request: pr, repository } as never,
+    );
     expect(reconciles).toEqual([{ db, reason: 'pull_request.closed' }]);
   });
 

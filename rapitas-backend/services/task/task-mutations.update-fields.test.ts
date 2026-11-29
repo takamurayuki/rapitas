@@ -410,8 +410,9 @@ describe('updateTask — フィールドマッピング', () => {
     await updateTask(db as never, 1, { autoRunExcluded: true });
     expect(tx).toHaveBeenCalledTimes(1);
     expect(create).toHaveBeenCalledTimes(1);
-    const data = (create.mock.calls[0]![0] as { data: { capabilityId: string; resultJson: string } })
-      .data;
+    const data = (
+      create.mock.calls[0]![0] as { data: { capabilityId: string; resultJson: string } }
+    ).data;
     expect(data.capabilityId).toBe('decision-inbox.invalidate');
     expect(JSON.parse(data.resultJson)).toMatchObject({ value: true, source: 'PATCH /tasks/:id' });
   });

@@ -33,7 +33,10 @@ export async function reconcileDecisionsAfterAnswer(taskId: number, reason: stri
       fetchState: ghPrStateFetcher,
     });
   } catch (err) {
-    log.warn({ err, taskId, reason }, 'decision inbox reconcile failed — the periodic sync retries');
+    log.warn(
+      { err, taskId, reason },
+      'decision inbox reconcile failed — the periodic sync retries',
+    );
   }
 }
 
@@ -64,7 +67,10 @@ export async function redispatchHeldByDecision(
         return true;
       }
     }
-    const kinds = await findPendingDecisionKinds(taskId, { db: prisma, fetchState: ghPrStateFetcher });
+    const kinds = await findPendingDecisionKinds(taskId, {
+      db: prisma,
+      fetchState: ghPrStateFetcher,
+    });
     if (kinds.length > 0) {
       log.info({ taskId, kinds }, 'answer re-dispatch held — another decision is still pending');
       return true;

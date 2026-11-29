@@ -24,7 +24,14 @@ const body = (
 ): string =>
   `${heading}\n\n${FENCE}json:options\n${JSON.stringify({
     questions: [
-      { id: 'Q1', summary: 's', options, freeTextRequired: false, recommended, recommendedReason: 'plan.md §1 による' },
+      {
+        id: 'Q1',
+        summary: 's',
+        options,
+        freeTextRequired: false,
+        recommended,
+        recommendedReason: 'plan.md §1 による',
+      },
     ],
   })}\n${FENCE}`;
 
@@ -49,7 +56,14 @@ let questionContent = PLAIN;
 const prisma = {
   task: {
     findMany: async () => [
-      { id: 1, title: 't', status: 'todo', workflowStatus: 'awaiting_question', themeId: null, updatedAt: OLD },
+      {
+        id: 1,
+        title: 't',
+        status: 'todo',
+        workflowStatus: 'awaiting_question',
+        themeId: null,
+        updatedAt: OLD,
+      },
     ],
   },
   workflowFile: {
@@ -58,7 +72,8 @@ const prisma = {
   workflowTransition: {
     findFirst: async (args: { where?: { toStatus?: string; metadata?: unknown } }) => {
       if (args.where?.metadata) return null;
-      if (args.where?.toStatus === 'awaiting_question') return { id: 99, cause: 'file_saved:question' };
+      if (args.where?.toStatus === 'awaiting_question')
+        return { id: 99, cause: 'file_saved:question' };
       return { createdAt: OLD };
     },
   },
@@ -78,7 +93,9 @@ mock.module('../../routes/workflow/handlers/workflow-handlers-resume-dispatch', 
   applyQuestionAnswerByKind: answers,
 }));
 const notices = mock(async () => {});
-mock.module('../communication/notification-service', () => ({ notifyQuestionAutoAnswered: notices }));
+mock.module('../communication/notification-service', () => ({
+  notifyQuestionAutoAnswered: notices,
+}));
 mock.module('./question-auto-answer-override-gate', () => ({
   resolveHumanOverrideHold: async () => ({ hold: false }),
 }));
@@ -110,7 +127,10 @@ describe('no-reply auto-answer and the decision inbox', () => {
     const r = await healStaleQuestionAutoAnswer(new Date(NOW));
     expect(r.autoAnswered).toBe(1);
     expect(answers).toHaveBeenCalledTimes(1);
-    const params = answers.mock.calls[0]![0] as { actor: string; autoAnswer: Record<string, unknown> };
+    const params = answers.mock.calls[0]![0] as {
+      actor: string;
+      autoAnswer: Record<string, unknown>;
+    };
     expect(params.actor).toBe('system');
     expect(params.autoAnswer).toMatchObject({
       pauseTransitionId: 99,

@@ -6,7 +6,11 @@ import {
   syncDecisionInbox,
   type DecisionInboxDeps,
 } from '../decision-inbox-service';
-import { BUDGET_COST_HALT_REASON, MAX_INBOX_ROWS, type ExclusionStore } from '../decision-inbox-types';
+import {
+  BUDGET_COST_HALT_REASON,
+  MAX_INBOX_ROWS,
+  type ExclusionStore,
+} from '../decision-inbox-types';
 import { fakeInboxStore, openPr, prCandidate } from './decision-inbox-fakes';
 
 /** Exclusion store that records calls; `owned` is what listOwnedTaskIds reports. */
@@ -22,7 +26,11 @@ function recordingStore(owned: number[] = []) {
 }
 
 const halted = (n: number) =>
-  Array.from({ length: n }, (_, i) => ({ id: i + 1, title: `t${i}`, haltReason: BUDGET_COST_HALT_REASON }));
+  Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    title: `t${i}`,
+    haltReason: BUDGET_COST_HALT_REASON,
+  }));
 
 describe('runDecisionInboxSync', () => {
   test('excludes every pending task, including those beyond the display cap', async () => {

@@ -51,7 +51,9 @@ const productionDeps: DecisionInboxDeps = {
  * @param deps - Collaborators (tests) / 依存
  * @returns Items (capped per kind) and full per-kind counts / 項目と種類別件数
  */
-export async function getDecisionList(deps: DecisionInboxDeps = productionDeps): Promise<DecisionList> {
+export async function getDecisionList(
+  deps: DecisionInboxDeps = productionDeps,
+): Promise<DecisionList> {
   return listDecisions(deps.inbox, deps.fetchState);
 }
 

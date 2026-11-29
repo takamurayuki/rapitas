@@ -51,7 +51,10 @@ export async function readClaimDecision(taskId: number): Promise<ClaimDecision> 
     });
     const updatedAt = task?.updatedAt ? task.updatedAt.getTime() : null;
     if (task?.autoRunExcluded) return { blocked: true, reason: 'auto_run_excluded', updatedAt };
-    const kinds = await findPendingDecisionKinds(taskId, { db: prisma, fetchState: ghPrStateFetcher });
+    const kinds = await findPendingDecisionKinds(taskId, {
+      db: prisma,
+      fetchState: ghPrStateFetcher,
+    });
     if (kinds.length > 0) {
       log.info({ taskId, kinds }, 'claim refused — the task waits on a person');
       return { blocked: true, reason: 'awaiting_human_decision', updatedAt };

@@ -56,4 +56,9 @@ export {
 } from './decision-inbox-service';
 export { findPendingDecisionKinds } from './decision-inbox-task-check';
 export { questionNeedsHuman } from './decision-inbox-question';
-export { DECISION_KINDS, type DecisionItem, type DecisionKind, type DecisionList } from './decision-inbox-types';
+export {
+  DECISION_KINDS,
+  type DecisionItem,
+  type DecisionKind,
+  type DecisionList,
+} from './decision-inbox-types';

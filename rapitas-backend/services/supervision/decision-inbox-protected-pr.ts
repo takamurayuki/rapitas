@@ -7,12 +7,7 @@
  */
 import { createLogger } from '../../config/logger';
 import { protectedFilesAwaitingDecision } from './decision-inbox-pr-state';
-import type {
-  DecisionItem,
-  InboxStore,
-  PrCandidate,
-  PrStateFetcher,
-} from './decision-inbox-types';
+import type { DecisionItem, InboxStore, PrCandidate, PrStateFetcher } from './decision-inbox-types';
 
 export { matchProtectedPaths } from './decision-inbox-pr-state';
 
@@ -49,7 +44,10 @@ export async function collectProtectedPathPrs(
       hit = protectedFilesAwaitingDecision(await fetchState(pr));
     } catch (err) {
       // Unknown is not "no protected files": the task keeps any exclusion it has.
-      logger.warn({ err, prNumber: pr.prNumber, taskId: pr.taskId }, 'PR lookup failed — not judged');
+      logger.warn(
+        { err, prNumber: pr.prNumber, taskId: pr.taskId },
+        'PR lookup failed — not judged',
+      );
       unknownTaskIds.add(pr.taskId);
       continue;
     }

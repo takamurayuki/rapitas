@@ -109,7 +109,13 @@ async function askedTask(title = 'asked') {
     data: { title, themeId, workflowStatus: 'awaiting_question' },
   });
   await db.workflowFile.create({
-    data: { taskId: t.id, fileType: 'question', content: markedQuestion, sha256: 'x', sizeBytes: 1 },
+    data: {
+      taskId: t.id,
+      fileType: 'question',
+      content: markedQuestion,
+      sha256: 'x',
+      sizeBytes: 1,
+    },
   });
   return t.id;
 }
@@ -138,8 +144,9 @@ beforeEach(async () => {
       data: { repositoryUrl: 'https://github.com/o/r', repositoryName: 'r', ownerName: 'o' },
     })
   ).id;
-  themeId = (await db.theme.create({ data: { name: 't', repositoryUrl: 'https://github.com/o/r' } }))
-    .id;
+  themeId = (
+    await db.theme.create({ data: { name: 't', repositoryUrl: 'https://github.com/o/r' } })
+  ).id;
 });
 
 describe('protected-path PRs: auto-created, registered by hand, and through githubPrId', () => {
@@ -150,7 +157,11 @@ describe('protected-path PRs: auto-created, registered by hand, and through gith
     await prRow(10, direct);
     await prRow(20, manual); // a manual link writes the same linkedTaskId column
     await prRow(30, null); // only Task.githubPrId points here
-    github = { 10: { files: ['.husky/x'] }, 20: { files: ['.github/workflows/a.yml'] }, 30: { files: ['scripts/primary-guard-hook.cjs'] } };
+    github = {
+      10: { files: ['.husky/x'] },
+      20: { files: ['.github/workflows/a.yml'] },
+      30: { files: ['scripts/primary-guard-hook.cjs'] },
+    };
 
     expect((await sync()).excluded).toEqual([direct, manual, fallback]);
     for (const id of [direct, manual, fallback]) expect(await flag(id)).toBe(true);

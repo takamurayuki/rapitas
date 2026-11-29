@@ -48,7 +48,10 @@ async function pageAll<T extends { id: number }>(
 /** A write conflict or a busy SQLite file: the whole transaction is safe to run again. */
 function isRetryable(err: unknown): boolean {
   const e = err as { code?: string; message?: string };
-  return e?.code === 'P2034' || /database is locked|SQLITE_BUSY|write conflict|deadlock/i.test(e?.message ?? '');
+  return (
+    e?.code === 'P2034' ||
+    /database is locked|SQLITE_BUSY|write conflict|deadlock/i.test(e?.message ?? '')
+  );
 }
 
 async function withTxRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
@@ -134,7 +137,12 @@ export async function findOpenPrCandidates(
 ): Promise<PrCandidate[]> {
   const direct = await db.gitHubPullRequest.findMany({
     where: { state: 'open', linkedTaskId: onlyTaskId ?? { not: null } },
-    select: { integrationId: true, prNumber: true, linkedTaskId: true, integration: INTEGRATION_SELECT },
+    select: {
+      integrationId: true,
+      prNumber: true,
+      linkedTaskId: true,
+      integration: INTEGRATION_SELECT,
+    },
   });
   const fallbackTasks = await db.task.findMany({
     where: {
@@ -176,7 +184,12 @@ export async function findOpenPrCandidates(
     if (integrationId == null) continue;
     const row = await db.gitHubPullRequest.findFirst({
       where: { integrationId, prNumber: t.githubPrId, state: 'open' },
-      select: { integrationId: true, prNumber: true, linkedTaskId: true, integration: INTEGRATION_SELECT },
+      select: {
+        integrationId: true,
+        prNumber: true,
+        linkedTaskId: true,
+        integration: INTEGRATION_SELECT,
+      },
     });
     // A row linked to another task belongs to that task, not to this fallback.
     if (!row || (row.linkedTaskId != null && row.linkedTaskId !== t.id)) continue;
@@ -244,7 +257,10 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
               taskId,
               capabilityId: INBOX_RELEASE_CAPABILITY,
               status: 'executed',
-              resultJson: JSON.stringify({ excludeId, reason: cleared ? reason : 'already-cleared' }),
+              resultJson: JSON.stringify({
+                excludeId,
+                reason: cleared ? reason : 'already-cleared',
+              }),
             },
           });
           return cleared;
@@ -268,7 +284,9 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
  * @param db - Prisma client / Prismaクライアント
  * @returns Task ids / タスクID
  */
-export async function listInboxHeldTaskIdsFrom(db: PrismaInstance = defaultPrisma): Promise<number[]> {
+export async function listInboxHeldTaskIdsFrom(
+  db: PrismaInstance = defaultPrisma,
+): Promise<number[]> {
   const owned = await createPrismaExclusionStore(db).listOwnedTaskIds();
   if (owned.length === 0) return [];
   const rows = await db.task.findMany({
