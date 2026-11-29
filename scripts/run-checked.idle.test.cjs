@@ -93,12 +93,12 @@ test('idle cutoff preserves refused and unresolved root decisions without sendin
   }
 });
 
-function run(args, env = process.env) {
+function run(args, env = process.env, timeout = 15000) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'run-checked-idle-'));
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd,
     encoding: 'utf8',
-    timeout: 15000,
+    timeout,
     env,
   });
 }
@@ -111,21 +111,26 @@ test('a command silent past the idle limit is stopped with exit 124', () => {
   const fixture = path.join(auditDir, 'silent.cjs');
   fs.writeFileSync(
     fixture,
+    // NOTE: The idle limit here is 8 s, not 3 s. The identity read before the
+    // header is a PowerShell CIM query that took over 3 s on the Windows CI
+    // runner, so a 3 s limit stopped the fixture before it printed anything
+    // (PR #1795, 2026-11-30).
     `
     const row = require(${JSON.stringify(require.resolve('./process-kill/verified-kill.cjs'))}).readIdentitySync(process.pid);
     if (!row?.birth || !row.exe || !row.cmd) throw new Error('missing process identity');
     require('node:fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify(row));
     console.log('header:' + process.pid);
-    setTimeout(() => {}, 12000);
+    setTimeout(() => {}, 30000);
   `,
   );
   const silent = `${NODE} "${fixture}"`;
-  const { status, stdout } = run(['--idle-timeout-ms', '3000', '--', silent], {
-    ...process.env,
-    RAPITAS_KILL_AUDIT_DIR: auditDir,
-  });
+  const { status, stdout } = run(
+    ['--idle-timeout-ms', '8000', '--', silent],
+    { ...process.env, RAPITAS_KILL_AUDIT_DIR: auditDir },
+    40000,
+  );
   assert.equal(status, 124);
-  assert.match(stdout, /no output for 3000ms/);
+  assert.match(stdout, /no output for 8000ms/);
   assert.match(stdout, /exitCode=124 \(idle\)/);
   const identity = JSON.parse(fs.readFileSync(record, 'utf8'));
   assert.match(stdout, new RegExp(`header:${identity.pid}\\b`));

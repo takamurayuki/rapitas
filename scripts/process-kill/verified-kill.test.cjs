@@ -441,10 +441,20 @@ test('reads within 200 ms share one table read', async () => {
       portOwners: [],
     };
   };
-  const [a, b] = await Promise.all([
-    vk.readIdentityBatched(5001, { readTable }),
-    vk.readIdentityBatched(5002, { readTable }),
-  ]);
+  // NOTE: The batching timer is unref()'d on purpose (it must not keep a real
+  // process alive), so this test keeps the loop alive itself. Without it the
+  // Windows CI runner ended the loop first and cancelled the rest of the file.
+  const keepAlive = setInterval(() => {}, 50);
+  let a;
+  let b;
+  try {
+    [a, b] = await Promise.all([
+      vk.readIdentityBatched(5001, { readTable }),
+      vk.readIdentityBatched(5002, { readTable }),
+    ]);
+  } finally {
+    clearInterval(keepAlive);
+  }
   assert.equal(reads, 1);
   assert.equal(a.pid, 5001);
   assert.equal(b.pid, 5002);

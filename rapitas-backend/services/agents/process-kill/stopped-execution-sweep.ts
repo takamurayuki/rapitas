@@ -35,7 +35,10 @@ export type ResidueSweeper = (
  * @returns Phase end reason / フェーズの終わり方
  */
 export function phaseEndReasonFor(reason: string): PhaseEndReason {
-  return /^Phase failed|timed? ?out|time limit|hang/i.test(reason) ? 'timeout' : 'operator-stop';
+  // NOTE: Two patterns, not one alternation: `^` bound only the first branch of
+  // `/^Phase failed|timed? ?out|.../`, which CodeQL flagged as misleading (PR #1795).
+  const timedOut = /^Phase failed/i.test(reason) || /timed? ?out|time limit|hang/i.test(reason);
+  return timedOut ? 'timeout' : 'operator-stop';
 }
 
 /**
