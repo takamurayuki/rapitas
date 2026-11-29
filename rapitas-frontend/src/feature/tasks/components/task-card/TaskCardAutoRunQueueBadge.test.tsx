@@ -1,8 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import TaskCardAutoRunQueueBadge from './TaskCardAutoRunQueueBadge';
 import type { Task } from '@/types';
 import ja from '../../../../../messages/fragments/ja/36-autoRun.json';
+import HomeClientPage from '@/app/home/_components/HomeClientPage';
+import { ToastProvider } from '@/components/ui/toast/ToastContainer';
+import { ConfirmDialogProvider } from '@/components/ui/dialog/ConfirmDialogProvider';
+import { useTaskCacheStore } from '@/stores/task-cache-store';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+// 閉じた詳細パネルだけを省く。ホーム、絞り込み、一覧、カード、ストアは実物。
+vi.mock('@/feature/tasks/components/detail/TaskSlidePanel', () => ({ default: () => null }));
 
 // 保留の文言だけは日本語 fragment から引き、画面に出る文そのものを確かめる。
 vi.mock('next-intl', () => ({
@@ -26,6 +37,75 @@ const createMockTask = (overrides: Partial<Task> = {}): Task =>
   }) as Task;
 
 describe('TaskCardAutoRunQueueBadge', () => {
+  it('ホーム全体で差分取得から保留を表示し、通信失敗では維持、再開で消去する', async () => {
+    const task = createMockTask({ id: 1619, title: '保留表示の確認', subtasks: [] });
+    let hold: Task['autoRunCiRepairHold'] = null;
+    let failed = false;
+    const requests: string[] = [];
+    useTaskCacheStore.setState({ tasks: [], initialized: false, lastFetchedAt: null });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(String(input));
+        requests.push(url.pathname + url.search);
+        if (url.pathname === '/tasks' && failed) return new Response('', { status: 503 });
+        const tasks = [{ ...task, autoRunCiRepairHold: hold }];
+        const body =
+          url.pathname === '/tasks'
+            ? url.searchParams.has('since')
+              ? {
+                  tasks,
+                  totalCount: 1,
+                  activeIds: [task.id],
+                  incremental: true,
+                  nextSince: '2026-11-30T00:00:01.000Z',
+                }
+              : tasks
+            : url.pathname === '/settings' || url.pathname === '/tasks/statistics'
+              ? {}
+              : [];
+        return Response.json(body);
+      }),
+    );
+    const view = render(
+      <ToastProvider>
+        <ConfirmDialogProvider>
+          <HomeClientPage />
+        </ConfirmDialogProvider>
+      </ToastProvider>,
+    );
+    try {
+      await screen.findByText(task.title);
+      expect(screen.queryByText(/CIの修正の割り込みで保留中/)).toBeNull();
+      hold = { repairTaskId: 1554 };
+      await act(() => useTaskCacheStore.getState().fetchUpdates());
+      const badge = screen.getByText(/CIの修正の割り込みで保留中/);
+      expect(badge).toHaveTextContent('#1554');
+      expect(badge.closest('[data-task-id]')).toHaveAttribute('data-task-id', '1619');
+      expect(requests.some((url) => url.startsWith('/tasks?since='))).toBe(true);
+      failed = true;
+      await act(() => useTaskCacheStore.getState().fetchUpdates());
+      expect(badge).toBeInTheDocument();
+      failed = false;
+      hold = null; // resuming の API 応答。Task.updatedAt は変更しない。
+      await act(() => useTaskCacheStore.getState().fetchUpdates());
+      await waitFor(() => expect(screen.queryByText(/CIの修正の割り込みで保留中/)).toBeNull());
+      expect(screen.getByText(task.title)).toBeInTheDocument();
+      await act(() => useTaskCacheStore.getState().fetchUpdates());
+      expect(screen.queryByText(/CIの修正の割り込みで保留中/)).toBeNull();
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('エージェント実行中は何も表示しない（既存の実行中バッジとの重複防止）', () => {
     const { container } = render(
       <TaskCardAutoRunQueueBadge
