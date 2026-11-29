@@ -117,7 +117,8 @@ export function changedSince(
  *
  * A finding is `late` when this is round 2 or later, its id was not unmet in
  * any earlier round of the same criteria, it names at least one file, and
- * every named file is unchanged since the previous round.
+ * every named file is unchanged since the previous round. When either
+ * round's hashes are unknown (null), round 2+ rows are all unattributed.
  *
  * @param p - Round number, this round's rows, earlier unmet ids, file hashes / 分類の入力
  * @returns Unmet scenarios with their class / 未達の場面と分類
@@ -126,10 +127,14 @@ export function classifyRoundFindings(p: {
   round: number;
   rows: readonly ScenarioVerdictRow[];
   priorOpenIds: ReadonlySet<string>;
-  previousFileHashes: Readonly<Record<string, string>>;
-  fileHashes: Readonly<Record<string, string>>;
+  /** null = could not be read (task 1583 F4). */
+  previousFileHashes: Readonly<Record<string, string>> | null;
+  fileHashes: Readonly<Record<string, string>> | null;
 }): ClassifiedFinding[] {
-  const changed = changedSince(p.previousFileHashes, p.fileHashes);
+  // NOTE: Task 1583 F4 — with either side unknown nothing can be told unchanged,
+  // so every unmet row of round 2+ is unattributed (never late).
+  const unknown = p.previousFileHashes === null || p.fileHashes === null;
+  const changed = unknown ? [] : changedSince(p.previousFileHashes!, p.fileHashes!);
   // A report may name `services/x.ts` for git's `rapitas-backend/services/x.ts`.
   const isChanged = (file: string) => {
     const f = normalizePath(file);
@@ -143,13 +148,15 @@ export function classifyRoundFindings(p: {
     const cls: RoundFindingClass =
       p.round <= 1
         ? 'initial'
-        : p.priorOpenIds.has(row.id)
-          ? 'repeat'
-          : row.files.length === 0
-            ? 'unattributed'
-            : row.files.every((f) => !isChanged(f))
-              ? 'late'
-              : 'new_on_changed_code';
+        : unknown
+          ? 'unattributed'
+          : p.priorOpenIds.has(row.id)
+            ? 'repeat'
+            : row.files.length === 0
+              ? 'unattributed'
+              : row.files.every((f) => !isChanged(f))
+                ? 'late'
+                : 'new_on_changed_code';
     out.push({ id: row.id, files: row.files, class: cls });
   }
   return out;

@@ -221,15 +221,26 @@ export function renderScenarioTable(rows: readonly ScenarioRow[]): string {
  */
 export function renderSelfReviewCriteria(): string {
   return [
+    renderClassificationCriteria(),
+    '',
+    '## 場面の観点（各指摘の perspective にどれか1つを書く）',
+    renderPerspectiveList('ja'),
+  ].join('\n');
+}
+
+// NOTE: Task 1583 F3 — the one rendering of the classification basis (rubric,
+// severity, impact) every role receives. The texts exist in Japanese only, so
+// the English renderings embed the same text: two versions would not be "the
+// same criteria". The diff review keeps its own layout (renderDiffReviewRubric /
+// renderDiffReviewJudgingRules) built from the same constants.
+function renderClassificationCriteria(): string {
+  return [
     renderDiffReviewRubric(),
     '',
     '## 指摘の分類（差分のレビューと同じ基準）',
     `- ${SEVERITY_DEFINITION}`,
     `- ${IMPACT_DEFINITION_HEAD}`,
     ...IMPACT_DEFINITION_ITEMS.map((s) => `  - ${s}`),
-    '',
-    '## 場面の観点（各指摘の perspective にどれか1つを書く）',
-    renderPerspectiveList('ja'),
   ].join('\n');
 }
 
@@ -237,24 +248,24 @@ export function renderSelfReviewCriteria(): string {
  * The criteria block the implementer's self-check reads.
  *
  * @param language - Output language / 出力言語
- * @returns Perspectives and severity definition / 観点と分類の基準
+ * @returns Perspectives and the classification basis / 観点と分類の基準
  */
 export function renderImplementerCriteria(language: 'ja' | 'en'): string {
   return language === 'ja'
-    ? `- 場面の観点（検証の担当・差分のレビューと同じ一覧）:\n${indent(renderPerspectiveList('ja'))}\n- 指摘の分類（差分のレビューと同じ基準）: ${SEVERITY_DEFINITION}\n`
-    : `- Scenario perspectives (the same list the verifier and the diff review use):\n${indent(renderPerspectiveList('en'))}\n- Finding severity (the diff review's own definition): ${SEVERITY_DEFINITION}\n`;
+    ? `- 場面の観点（検証の担当・差分のレビューと同じ一覧）:\n${indent(renderPerspectiveList('ja'))}\n- 指摘の分類（差分のレビューと同じ基準）: ${SEVERITY_DEFINITION}\n- 差分のレビューが使う評価観点と分類の基準（そのまま）:\n\n${renderClassificationCriteria()}\n\n`
+    : `- Scenario perspectives (the same list the verifier and the diff review use):\n${indent(renderPerspectiveList('en'))}\n- Finding severity (the diff review's own definition): ${SEVERITY_DEFINITION}\n- The diff review's rubric and classification basis, verbatim:\n\n${renderClassificationCriteria()}\n\n`;
 }
 
 /**
  * The criteria block the verifier reads with its scenario table.
  *
  * @param language - Output language / 出力言語
- * @returns Perspectives and severity definition / 観点と分類の基準
+ * @returns Perspectives and the classification basis / 観点と分類の基準
  */
 export function renderVerifierCriteria(language: 'ja' | 'en'): string {
   return language === 'ja'
-    ? `### 場面の観点（実装の担当・差分のレビューと同じ一覧）\n${renderPerspectiveList('ja')}\n\n### 指摘の分類（差分のレビューと同じ基準）\n- ${SEVERITY_DEFINITION}`
-    : `### Scenario perspectives (the same list the implementer and the diff review use)\n${renderPerspectiveList('en')}\n\n### Finding severity (the diff review's own definition)\n- ${SEVERITY_DEFINITION}`;
+    ? `### 場面の観点（実装の担当・差分のレビューと同じ一覧）\n${renderPerspectiveList('ja')}\n\n### 評価観点と分類の基準（差分のレビューと同じもの）\n${renderClassificationCriteria()}`
+    : `### Scenario perspectives (the same list the implementer and the diff review use)\n${renderPerspectiveList('en')}\n\n### Rubric and classification basis (the diff review's own text)\n${renderClassificationCriteria()}`;
 }
 
 function indent(block: string): string {

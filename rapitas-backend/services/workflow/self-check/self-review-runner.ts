@@ -191,7 +191,12 @@ export function parseSelfReviewReply(text: string): SelfReviewFinding[] | null {
  */
 export async function runSelfReview(
   input: SelfReviewInput,
-  deps: { callModel?: SelfReviewModelCall; isOff?: () => Promise<boolean> } = {},
+  deps: {
+    callModel?: SelfReviewModelCall;
+    isOff?: () => Promise<boolean>;
+    /** Time limit for the one call (default {@link SELF_REVIEW_TIMEOUT_MS}); tests shorten it. */
+    timeoutMs?: number;
+  } = {},
 ): Promise<SelfReviewResult> {
   const scenarioRows = buildScenarioRows(input.acceptanceCriteria);
   const base = { model: SELF_REVIEW_MODEL, scenarioRows, findings: [] as SelfReviewFinding[] };
@@ -199,12 +204,13 @@ export async function runSelfReview(
     if (await (deps.isOff ?? auxAiOff)()) return { ...base, status: 'off' };
     if (!input.diffText.trim()) return { ...base, status: 'no_diff' };
     const call = deps.callModel ?? defaultModelCall;
+    const limit = deps.timeoutMs ?? SELF_REVIEW_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), SELF_REVIEW_TIMEOUT_MS);
+      timer = setTimeout(() => resolve('timeout'), limit);
     });
     const reply = await Promise.race([
-      call(buildSelfReviewPrompt(input, scenarioRows), SELF_REVIEW_TIMEOUT_MS),
+      call(buildSelfReviewPrompt(input, scenarioRows), limit),
       timeout,
     ]).finally(() => clearTimeout(timer));
     if (reply === 'timeout') return { ...base, status: 'timeout' };

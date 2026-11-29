@@ -144,3 +144,32 @@ describe('hashes and paths', () => {
     expect(normalizePath('.\\services\\a.ts:42')).toBe('services/a.ts');
   });
 });
+
+// Task 1583 F4: when either round's hashes are unknown, nothing is counted as late.
+describe('unknown hashes (F4)', () => {
+  test.each([
+    ['previous unknown', null, { 'a.ts': 'h' }],
+    ['current unknown', { 'a.ts': 'h' }, null],
+  ] as const)('%s → unmet rows are unattributed, never late', (_l, previous, now) => {
+    const f = classifyRoundFindings({
+      round: 2,
+      rows: [row('AC1-main', ['a.ts']), row('AC1-boundary', [])],
+      priorOpenIds: new Set(),
+      previousFileHashes: previous,
+      fileHashes: now,
+    });
+    expect(f.map((x) => x.class)).toEqual(['unattributed', 'unattributed']);
+    expect(countByClass(f).late).toBe(0);
+  });
+
+  test('round 1 stays initial even with unknown hashes', () => {
+    const f = classifyRoundFindings({
+      round: 1,
+      rows: [row('AC1-main', ['a.ts'])],
+      priorOpenIds: new Set(),
+      previousFileHashes: null,
+      fileHashes: null,
+    });
+    expect(f[0]!.class).toBe('initial');
+  });
+});

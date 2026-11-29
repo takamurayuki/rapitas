@@ -53,11 +53,13 @@ mock.module('./ci-repair-round', () => ({
 // Task 1583: the self-check handoff runs before the publication; its own logic
 // is covered in self-check/. Mirrors every export of the mocked module.
 let handoffVerdict: 'proceed' | 'stop' = 'proceed';
+let handoffCrash = false;
 const handoffCalls: number[] = [];
 const publishCalls: number[] = [];
 mock.module('./self-check/self-check-apply', () => ({
   applySelfCheckHandoff: async (taskId: number) => {
     handoffCalls.push(taskId);
+    if (handoffCrash) throw new Error('module failure');
     return handoffVerdict;
   },
   defaultSelfCheckDeps: () => ({}),
@@ -92,6 +94,7 @@ beforeEach(() => {
   researchContent = null;
   publishCrashes = false;
   handoffVerdict = 'proceed';
+  handoffCrash = false;
   handoffCalls.length = 0;
   publishCalls.length = 0;
   findQueueOwner.mockReset();
@@ -192,7 +195,9 @@ describe('self-check handoff before the verifier', () => {
     expect(advances).toEqual([776]);
   });
 
-  test('an injected handoff that throws fails open', async () => {
+  // NOTE: Task 1583 F1 — a crashing handoff used to fail open; it now fails closed.
+  test('an injected handoff that throws: no publication, no verifier, failed closed once', async () => {
+    const closed: number[] = [];
     await runPostProcessing({
       ...base,
       transition: { role: 'implementer' } as never,
@@ -200,9 +205,34 @@ describe('self-check handoff before the verifier', () => {
       selfCheckHandoff: async () => {
         throw new Error('boom');
       },
+      selfCheckFailClosed: async (taskId) => {
+        closed.push(taskId);
+      },
+      publishCiRepairFix: async (taskId) => {
+        publishCalls.push(taskId);
+        return true;
+      },
     });
     await Bun.sleep(1100);
-    expect(advances).toEqual([776]);
+    expect(advances).toEqual([]);
+    expect(publishCalls).toEqual([]);
+    expect(closed).toEqual([776]);
+  });
+
+  test('the default handoff crashing (module failure) also stops the verifier', async () => {
+    handoffCrash = true;
+    const closed: number[] = [];
+    await runPostProcessing({
+      ...base,
+      transition: { role: 'implementer' } as never,
+      phaseStatus: 'in_progress',
+      selfCheckFailClosed: async (taskId) => {
+        closed.push(taskId);
+      },
+    });
+    await Bun.sleep(1100);
+    expect(advances).toEqual([]);
+    expect(closed).toEqual([776]);
   });
 
   test('non-implementer roles are not held', async () => {

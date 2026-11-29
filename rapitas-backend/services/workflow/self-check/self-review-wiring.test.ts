@@ -89,6 +89,14 @@ const { beginVerificationRun, runVerificationGateAndRecord } =
 beforeEach(() => {
   recordJobFinishMock.mockClear();
   runAutomatedVerificationMock.mockClear();
+  runGitCommandMock.mockImplementation(async (args: string[]) =>
+    args[0] === 'rev-parse' ? 'head-1' : '',
+  );
+  runAutomatedVerificationMock.mockImplementation(async () => ({
+    ok: true,
+    summary: 'ok',
+    checks: [],
+  }));
 });
 
 describe('self-review beside the gate (task 1583)', () => {
@@ -144,5 +152,112 @@ describe('self-review beside the gate (task 1583)', () => {
       Record<string, unknown>,
     ];
     expect(outcome).toMatchObject({ ok: false });
+  });
+});
+
+// Task 1583 F5: a timed-out self-review still lets the job finish on the machine checks.
+describe('self-review timeout beside the gate (F5)', () => {
+  it('records the gate verdict and the timeout status', async () => {
+    selfReviewImpl = async () => ({
+      status: 'timeout',
+      model: 'm',
+      findings: [],
+      scenarioRows: [],
+    });
+    try {
+      const { cacheInputsBefore, keyBefore } = await beginVerificationRun(11, 'C:/wt/task-11');
+      await runVerificationGateAndRecord(
+        11,
+        'run-to',
+        'C:/wt/task-11',
+        cacheInputsBefore,
+        keyBefore,
+      );
+      const [, , outcome] = recordJobFinishMock.mock.calls[0] as [
+        number,
+        string,
+        Record<string, unknown>,
+      ];
+      expect(outcome).toMatchObject({
+        status: 'completed',
+        ok: true,
+        selfReview: { status: 'timeout' },
+      });
+    } finally {
+      selfReviewImpl = async () => ({ status: 'ok', model: 'm', findings: [], scenarioRows: [] });
+    }
+  });
+});
+
+// NOTE: Kept here, not in verification-job-runner.test.ts (300-line limit); same mocks.
+// Task 1583 (F2, review 1): an unconfirmed run still records why and the gate's own verdict.
+describe('unverifiable reason and machine-check verdict (task 1583)', () => {
+  const finishedOutcome = () => recordJobFinishMock.mock.calls[0]![2] as Record<string, unknown>;
+  it('a null fingerprint with a failing lint is readable back as fingerprint_unavailable + lint', async () => {
+    const { deriveRecord, buildFinishPayload } = await import('../verification-job-record');
+    runAutomatedVerificationMock.mockImplementationOnce(async () => ({
+      ok: false,
+      summary: 'ng',
+      checks: [
+        { name: 'lint', ran: true, ok: false, details: 'x' },
+        { name: 'test', ran: true, ok: true, details: '' },
+      ],
+    }));
+    const { cacheInputsBefore } = await beginVerificationRun(8, 'C:/wt/task-8');
+    await runVerificationGateAndRecord(8, 'run-n', 'C:/wt/task-8', cacheInputsBefore, null);
+    const start = {
+      runId: 'run-n',
+      taskId: 8,
+      fingerprint: null,
+      processInstanceId: 'p',
+      executionCodeVersion: 'p',
+      startedAt: new Date().toISOString(),
+    };
+    const payload = buildFinishPayload(
+      8,
+      'run-n',
+      finishedOutcome() as never,
+      new Date().toISOString(),
+    );
+    const rec = deriveRecord(8, 'run-n', start, payload, {
+      processInstanceId: 'p',
+      staleRunningMs: 1e9,
+    });
+    expect(rec).toMatchObject({
+      ok: false,
+      unverifiable: true,
+      unverifiableReason: 'fingerprint_unavailable',
+      machineChecksOk: false,
+      failedCheckNames: ['lint'],
+    });
+  });
+
+  it('fingerprints that differ give inputs_changed, with the verdict kept', async () => {
+    let diffCall = 0;
+    runGitCommandMock.mockImplementation(async (args: string[]) => {
+      if (args[0] === 'diff') return ++diffCall === 1 ? 'before' : 'after';
+      return args[0] === 'rev-parse' ? 'head-1' : '';
+    });
+    const { cacheInputsBefore, keyBefore } = await beginVerificationRun(9, 'C:/wt/task-9');
+    await runVerificationGateAndRecord(9, 'run-c', 'C:/wt/task-9', cacheInputsBefore, keyBefore);
+    expect(finishedOutcome()).toMatchObject({
+      ok: false,
+      unverifiable: true,
+      unverifiableReason: 'inputs_changed',
+      machineChecksOk: true,
+      failedCheckNames: [],
+    });
+  });
+
+  it('a confirmed run records the verdict without a reason', async () => {
+    const { cacheInputsBefore, keyBefore } = await beginVerificationRun(10, 'C:/wt/task-10');
+    await runVerificationGateAndRecord(10, 'run-ok', 'C:/wt/task-10', cacheInputsBefore, keyBefore);
+    expect(finishedOutcome()).toMatchObject({
+      ok: true,
+      unverifiable: false,
+      machineChecksOk: true,
+      failedCheckNames: [],
+    });
+    expect(finishedOutcome().unverifiableReason).toBeUndefined();
   });
 });

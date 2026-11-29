@@ -23,6 +23,10 @@ import {
   type SelfCheckRecord,
 } from './self-check-handoff';
 import { buildHoldQuestion } from './self-check-question';
+import { failClosedHandoff, type FailClosedStage } from './self-check-block';
+
+/** Fail-closed stop applied when the handoff cannot be decided (self-check-block.ts). */
+type FailClosed = (taskId: number, stage: FailClosedStage, err: unknown) => Promise<void>;
 
 export { loadSelfCheckRecord, saveSelfCheckRecord } from './self-check-record';
 
@@ -148,16 +152,26 @@ export async function evaluateHandoff(
 /**
  * Hold the task before the verifier when its self-check is not ready.
  * Called from the implementer's post-processing; `stop` means the verifier
- * must not start. Fails open on unexpected errors only before any write.
+ * must not start. Never throws: an error while evaluating or applying the
+ * hold fails closed (queue item released, task blocked) and returns `stop`.
  *
  * @param taskId - Task whose implementer just succeeded / 実装担当が終わったタスク
  * @param deps - Collaborators (default: the DB) / 協調オブジェクト
+ * @param failClosed - Stop used when the hold cannot be decided / 判定できない時の停止
  * @returns `proceed` to start the verifier, `stop` to stay out of it / 進めるか止めるか
  */
 export async function applySelfCheckHandoff(
   taskId: number,
   deps: SelfCheckDeps = defaultSelfCheckDeps(),
+  failClosed: FailClosed = failClosedHandoff,
 ): Promise<'proceed' | 'stop'> {
+  // NOTE: Task 1583 F1 — an error before the hold used to return `proceed`, which
+  // started the verifier over a known machine-check failure. It now fails closed.
+  const stopClosed = async (stage: FailClosedStage, err: unknown): Promise<'stop'> => {
+    log.warn({ err, taskId, stage }, '[self-check] handoff failed — failing closed');
+    await failClosed(taskId, stage, err).catch(() => {});
+    return 'stop';
+  };
   if ((process.env.RAPITAS_SELF_CHECK_HANDOFF ?? 'on').toLowerCase() === 'off') return 'proceed';
   let decision: HandoffDecision;
   let runId: string | null;
@@ -172,8 +186,7 @@ export async function applySelfCheckHandoff(
     if (!worktreePath) return 'proceed';
     ({ decision, runId } = await evaluateHandoff(taskId, worktreePath, deps, task));
   } catch (err) {
-    log.warn({ err, taskId }, '[self-check] handoff could not be evaluated — going on');
-    return 'proceed';
+    return stopClosed('evaluate', err);
   }
   if (decision.ready) return 'proceed';
 
@@ -188,9 +201,7 @@ export async function applySelfCheckHandoff(
       return 'stop';
     }
   } catch (err) {
-    // Nothing was written yet: fail open rather than strand the task.
-    log.warn({ err, taskId }, '[self-check] hold could not be applied — going on');
-    return 'proceed';
+    return stopClosed('hold', err);
   }
   try {
     return await holdOrAsk(taskId, deps, { decision, runId, title, causes, holds, entry, at });

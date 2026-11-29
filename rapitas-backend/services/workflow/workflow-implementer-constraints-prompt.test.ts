@@ -52,3 +52,16 @@ describe('buildImplementerConstraints self-check rule (task 1583)', () => {
     },
   );
 });
+
+// Task 1583 F2: an edit during the check leaves the run unconfirmed and holds the task.
+describe('buildImplementerConstraints no-edit-during-check rule (task 1583)', () => {
+  test.each(['ja', 'en'] as const)('%s tells not to edit while run-verification runs', (l) => {
+    const text = buildImplementerConstraints(1583, l);
+    expect(text).toContain('inputs_changed_during_check');
+    expect(text).toContain(
+      l === 'ja'
+        ? '実行中はコードを書き換えない'
+        : 'Do not edit code while run-verification is running',
+    );
+  });
+});

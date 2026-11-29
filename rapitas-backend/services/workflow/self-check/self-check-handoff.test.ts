@@ -139,8 +139,20 @@ describe('decideHandoff', () => {
     expect(d.notes.map((n) => n.kind)).toContain('self_review_unavailable');
   });
 
+  // NOTE: Task 1583 F2 — only a missing fingerprint with passing checks is a note;
+  // an unconfirmed run without a reason is now held (self-check-handoff.inputs-changed.test.ts).
   test('environment-unverifiable with a matching fingerprint is a note only', () => {
-    const d = decideHandoff(input({ job: job({ ok: false, unverifiable: true }) }));
+    const d = decideHandoff(
+      input({
+        job: job({
+          ok: false,
+          unverifiable: true,
+          unverifiableReason: 'fingerprint_unavailable',
+          machineChecksOk: true,
+          failedCheckNames: [],
+        }),
+      }),
+    );
     expect(d.ready).toBe(true);
     expect(d.notes.map((n) => n.kind)).toContain('environment_unverifiable');
   });

@@ -13,7 +13,8 @@ mock.module('../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
 
-const { buildVerifyRoundContext, recordVerifyRound } = await import('./verify-round-io');
+const { recordVerifyRound } = await import('./verify-round-io');
+const { buildVerifyRoundContext } = await import('./verify-round-context');
 import type { VerifyRoundDeps, VerifyRoundRecord } from './verify-round-io';
 import { buildScenarioRows, renderScenarioTable } from '../../agents/verification/review-criteria';
 import { rowsToCover } from '../self-check/self-check-handoff';
@@ -154,6 +155,7 @@ describe('recordVerifyRound', () => {
     expect(r).toMatchObject({ scenarioTableMissing: true, openIds: [] });
   });
 
+  // NOTE: Task 1583 F4 — an unreadable hash is recorded as unknown (null), not as "no files".
   test('a failure to read hashes still records the round', async () => {
     const h = harness({
       changedFileHashes: async () => {
@@ -164,7 +166,7 @@ describe('recordVerifyRound', () => {
       await recordVerifyRound(1, verifyMd('| AC1-main | a.ts | ✅ | x |'), h.deps),
     ).toMatchObject({
       round: 1,
-      fileHashes: {},
+      fileHashes: null,
     });
   });
 
@@ -175,5 +177,53 @@ describe('recordVerifyRound', () => {
       },
     });
     expect(await recordVerifyRound(1, verifyMd('| AC1-main | a.ts | ❌ | x |'), h.deps)).toBeNull();
+  });
+});
+
+// Task 1583 F4: an unreadable file hash must not narrow round 2 to "nothing changed".
+describe('unknown file hashes do not narrow the scope (F4)', () => {
+  const firstRound = verifyMd('| AC1-read_failure | services/a.ts | ❌ | x |');
+  const notNarrowed = (ctx: string) => {
+    expect(ctx).toContain('取得できなかった');
+    expect(ctx).toContain('範囲を絞らず');
+    expect(ctx).not.toContain('### 前回から変わったファイル\n\n- なし');
+  };
+
+  test('the current hashes cannot be read', async () => {
+    const h = harness();
+    await recordVerifyRound(1, firstRound, h.deps);
+    const failing = {
+      ...h.deps,
+      changedFileHashes: async (): Promise<Record<string, string>> => {
+        throw new Error('git');
+      },
+    };
+    notNarrowed(await buildVerifyRoundContext(1, 'ja', failing));
+  });
+
+  test('the previous round stored null hashes', async () => {
+    const h = harness({
+      changedFileHashes: async () => {
+        throw new Error('git');
+      },
+    });
+    await recordVerifyRound(1, firstRound, h.deps);
+    expect(h.rounds[0]!.fileHashes).toBeNull();
+    const readable = { ...h.deps, changedFileHashes: async () => ({ 'services/a.ts': 'h1' }) };
+    notNarrowed(await buildVerifyRoundContext(1, 'ja', readable));
+  });
+
+  test('en wording also says the scope is not narrowed', async () => {
+    const h = harness();
+    await recordVerifyRound(1, firstRound, h.deps);
+    const failing = {
+      ...h.deps,
+      changedFileHashes: async (): Promise<Record<string, string>> => {
+        throw new Error('git');
+      },
+    };
+    const ctx = await buildVerifyRoundContext(1, 'en', failing);
+    expect(ctx).toContain('could not be read');
+    expect(ctx).not.toContain('- なし');
   });
 });

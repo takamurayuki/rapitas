@@ -133,3 +133,32 @@ describe('classifyPerspective', () => {
     expect(classifyPerspective(text)).toBe(expected);
   });
 });
+
+// Task 1583 F3: the verifier and the implementer receive the whole classification
+// basis (rubric, severity, impact), not just the perspectives and severity.
+describe('every role receives the same classification basis (F3)', () => {
+  test('rubric, severity and every impact line are in all four renderings', async () => {
+    const m = await import('./review-criteria');
+    const renderings = {
+      'verifier ja': m.renderVerifierCriteria('ja'),
+      'verifier en': m.renderVerifierCriteria('en'),
+      'implementer ja': m.renderImplementerCriteria('ja'),
+      'implementer en': m.renderImplementerCriteria('en'),
+      'self-review': m.renderSelfReviewCriteria(),
+    };
+    const required = [
+      m.renderDiffReviewRubric(),
+      m.SEVERITY_DEFINITION,
+      m.IMPACT_DEFINITION_HEAD,
+      ...m.IMPACT_DEFINITION_ITEMS,
+    ];
+    for (const [name, text] of Object.entries(renderings)) {
+      for (const part of required)
+        expect({ name, has: text.includes(part) }).toEqual({ name, has: true });
+    }
+  });
+
+  test('the diff review prompt is still byte-identical to the baseline', () => {
+    expect(buildDiffReviewPrompt(FIXED_INPUT)).toBe(BASELINE);
+  });
+});

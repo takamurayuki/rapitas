@@ -27,6 +27,7 @@ import {
   type VerificationCacheInputs,
 } from './verification-cache-key';
 import { recordJobStart, recordJobFinish } from './verification-job-store';
+import { failedCheckNamesOf } from './verification-job-record';
 import { withCommandEvidence, type CommandEvidence } from '../agents/verification/command-evidence';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
@@ -168,12 +169,20 @@ export async function runVerificationGateAndRecord(
     const cacheInputsAfter = await buildCacheInputs(taskId, worktreePath);
     const keyAfter = await computeVerificationCacheKey(cacheInputsAfter);
     const counts = countChecks(result.checks);
+    // NOTE: Task 1583 (F2) — the gate's verdict and why the run is unconfirmed are
+    // recorded in every branch; `ok` keeps its "confirmed verdict" meaning.
+    const verdict = {
+      machineChecksOk: result.ok,
+      failedCheckNames: failedCheckNamesOf(result.checks),
+    };
     if (!keyBefore || !keyAfter || keyBefore !== keyAfter) {
       outcome = { ok: false, unverifiable: true, ...counts };
       await recordJobFinish(taskId, runId, {
         status: 'completed',
         ok: false,
         unverifiable: true,
+        unverifiableReason: !keyBefore || !keyAfter ? 'fingerprint_unavailable' : 'inputs_changed',
+        ...verdict,
         summary:
           'Verification inputs changed or could not be identified; verification is unconfirmed.',
         markdown:
@@ -191,6 +200,7 @@ export async function runVerificationGateAndRecord(
       status: 'completed',
       ok: result.ok,
       unverifiable: false,
+      ...verdict,
       checks: result.checks,
       changedFiles: result.changedFiles,
       summary: result.summary,

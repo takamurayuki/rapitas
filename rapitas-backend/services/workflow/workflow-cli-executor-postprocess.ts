@@ -58,20 +58,19 @@ async function publishCiRepairFixDefault(taskId: number): Promise<boolean> {
   }
 }
 
-/**
- * The implementer's self-check handoff (task 1583). An import crash fails open:
- * applySelfCheckHandoff already fails open on its own evaluation errors.
- *
- * @param taskId - Task whose implementer succeeded / 実装担当が終わったタスク
- * @returns `stop` when the verifier must not start / 検証を始めないなら stop
- */
+/** The implementer's self-check handoff (task 1583); a crash is failed closed by the caller. */
 async function selfCheckHandoffDefault(taskId: number): Promise<'proceed' | 'stop'> {
+  const { applySelfCheckHandoff } = await import('./self-check/self-check-apply');
+  return applySelfCheckHandoff(taskId);
+}
+
+/** Fail closed after a handoff crash (task 1583 F1): release + block. Never throws. */
+async function selfCheckFailClosedDefault(taskId: number, err: unknown): Promise<void> {
   try {
-    const { applySelfCheckHandoff } = await import('./self-check/self-check-apply');
-    return await applySelfCheckHandoff(taskId);
-  } catch (err) {
-    log.error({ err, taskId }, '[WorkflowCLIExecutor] Self-check handoff crashed — going on');
-    return 'proceed';
+    const { failClosedHandoff } = await import('./self-check/self-check-block');
+    await failClosedHandoff(taskId, 'postprocess', err);
+  } catch (closeErr) {
+    log.error({ err: closeErr, taskId }, '[WorkflowCLIExecutor] Self-check fail-closed crashed');
   }
 }
 
@@ -97,6 +96,8 @@ export async function runPostProcessing(params: {
   publishCiRepairFix?: (taskId: number) => Promise<boolean>;
   /** Self-check handoff; `stop` keeps the verifier from starting (default: the real one). */
   selfCheckHandoff?: (taskId: number) => Promise<'proceed' | 'stop'>;
+  /** Stop used when the handoff crashed (default: self-check-block's fail-closed). */
+  selfCheckFailClosed?: (taskId: number, err: unknown) => Promise<void>;
 }): Promise<void> {
   const {
     taskId,
@@ -212,9 +213,12 @@ export async function runPostProcessing(params: {
   // is back at the implementer entry (or awaiting a question) and the runner re-reads it.
   if (effectiveSuccess && transition.role === 'implementer') {
     const handoff = params.selfCheckHandoff ?? selfCheckHandoffDefault;
-    const verdict = await handoff(taskId).catch((err: unknown) => {
-      log.error({ err, taskId }, '[WorkflowCLIExecutor] Self-check handoff crashed — going on');
-      return 'proceed' as const;
+    // NOTE: Task 1583 F1 — a crash was `proceed`; it now fails closed and stops.
+    const verdict = await handoff(taskId).catch(async (err: unknown) => {
+      log.error({ err, taskId }, '[WorkflowCLIExecutor] Self-check handoff crashed');
+      const close = params.selfCheckFailClosed ?? selfCheckFailClosedDefault;
+      await close(taskId, err).catch(() => {});
+      return 'stop' as const;
     });
     if (verdict === 'stop') return;
   }

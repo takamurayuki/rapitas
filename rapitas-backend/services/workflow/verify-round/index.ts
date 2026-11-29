@@ -5,8 +5,8 @@
  * scope on later rounds, and the late-finding count recorded on every save.
  */
 export * from './verify-round';
+export { buildVerifyRoundContext } from './verify-round-context';
 export {
-  buildVerifyRoundContext,
   defaultVerifyRoundDeps,
   recordVerifyRound,
   recordVerifyRoundInBackground,

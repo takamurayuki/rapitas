@@ -141,3 +141,32 @@ describe('buildSelfReviewPrompt', () => {
     expect(p).toContain('合否は決めません');
   });
 });
+
+// Task 1583 F5: a model call that never returns ends as `timeout`, not a hang or a throw.
+describe('runSelfReview time limit (F5)', () => {
+  test('a never-resolving call with timeoutMs 20 → status timeout, no throw', async () => {
+    const started = Date.now();
+    const r = await runSelfReview(input, {
+      isOff: notOff,
+      timeoutMs: 20,
+      callModel: () => new Promise<string>(() => {}),
+    });
+    expect(r.status).toBe('timeout');
+    expect(r.findings).toEqual([]);
+    expect(r.scenarioRows.length).toBeGreaterThan(0);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  test('the time limit is passed to the model call', async () => {
+    let seen = 0;
+    await runSelfReview(input, {
+      isOff: notOff,
+      timeoutMs: 50,
+      callModel: async (_p, t) => {
+        seen = t;
+        return '{"findings":[]}';
+      },
+    });
+    expect(seen).toBe(50);
+  });
+});

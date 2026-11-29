@@ -182,13 +182,19 @@ describe('applySelfCheckHandoff', () => {
     expect(await applySelfCheckHandoff(1, h.deps)).toBe('proceed');
   });
 
-  test('evaluation failure before any write → proceed (fails open)', async () => {
+  // NOTE: Task 1583 F1 — this used to fail open; it now fails closed (self-check-block.test.ts).
+  test('evaluation failure before any write → stop, failed closed', async () => {
     const h = harness({
       latestJob: async () => {
         throw new Error('db');
       },
     });
-    expect(await applySelfCheckHandoff(1, h.deps)).toBe('proceed');
+    const stages: string[] = [];
+    const failClosed = async (_t: number, stage: string) => {
+      stages.push(stage);
+    };
+    expect(await applySelfCheckHandoff(1, h.deps, failClosed)).toBe('stop');
+    expect(stages).toEqual(['evaluate']);
     expect(h.log.cas).toEqual([]);
   });
 

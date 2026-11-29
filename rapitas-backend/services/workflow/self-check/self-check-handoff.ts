@@ -18,6 +18,7 @@ export type HandoffBlockerKind =
   | 'no_self_verification'
   | 'stale_self_verification'
   | 'machine_checks_failed'
+  | 'inputs_changed_during_check'
   | 'no_self_check_record'
   | 'stale_self_check_record'
   | 'missing_coverage'
@@ -65,6 +66,11 @@ export interface HandoffJob {
   status: 'running' | 'completed' | 'failed' | 'interrupted';
   ok?: boolean;
   unverifiable?: boolean;
+  /** Why the run is unconfirmed (task 1583); absent on records written before it. */
+  unverifiableReason?: 'inputs_changed' | 'fingerprint_unavailable';
+  /** The gate's own verdict, recorded even when the run is unconfirmed. */
+  machineChecksOk?: boolean;
+  failedCheckNames?: string[];
   fingerprintAtFinish?: string | null;
   selfReview?: SelfReviewResult;
 }
@@ -123,15 +129,46 @@ export function decideHandoff(input: HandoffInput): HandoffDecision {
     });
   }
 
-  if (job.ok === false && job.unverifiable !== true) {
+  // NOTE: Task 1583 (F2, review 1–2) — the machine-check failure is judged first and
+  // independently of whether the run was confirmed, so a missing fingerprint can
+  // never hide a failed check. Only a run whose checks all passed is a note.
+  const failedNames = job.failedCheckNames ?? [];
+  const machineFailed =
+    (job.unverifiable !== true && job.ok === false) ||
+    job.machineChecksOk === false ||
+    failedNames.length > 0;
+  const verdictMissing =
+    job.unverifiable === true &&
+    job.unverifiableReason === 'fingerprint_unavailable' &&
+    job.machineChecksOk === undefined;
+  if (machineFailed) {
     blockers.push({
       kind: 'machine_checks_failed',
-      detail: '機械の検査（lint・型・テスト等）が落ちている。直して run-verification をやり直す',
+      detail: failedNames.length
+        ? `機械の検査（${failedNames.join('、')}）が落ちている。直して run-verification をやり直す`
+        : '機械の検査（lint・型・テスト等）が落ちている。直して run-verification をやり直す',
     });
-  } else if (job.unverifiable === true && job.fingerprintAtFinish === input.currentFingerprint) {
+  } else if (verdictMissing) {
+    blockers.push({
+      kind: 'machine_checks_failed',
+      detail: '検査の合否が記録されていない。run-verification をやり直す',
+    });
+  }
+  if (job.unverifiable === true && job.unverifiableReason !== 'fingerprint_unavailable') {
+    blockers.push({
+      kind: 'inputs_changed_during_check',
+      detail:
+        '検査中にコードか計画が変わり、自己検証が確定しなかった。書き換えを止めて run-verification をやり直す',
+    });
+  } else if (
+    job.unverifiable === true &&
+    !machineFailed &&
+    !verdictMissing &&
+    job.fingerprintAtFinish === input.currentFingerprint
+  ) {
     notes.push({
       kind: 'environment_unverifiable',
-      detail: '環境の要因で自己検証が確定しなかった。検証の担当が測り直す',
+      detail: '指紋を計算できず自己検証が確定しなかった（検査は通過）。検証の担当が測り直す',
     });
   }
 
