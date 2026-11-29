@@ -26,6 +26,11 @@ import { applyIntakeQuestionAnswerLocked, type AnswerSelection } from './workflo
 import { applyResumeFromQuestionAnswerLocked } from './workflow-handlers-resume-continuation';
 import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils';
 import {
+  appendAutoAnswerNote,
+  assertAutoAnswerStillCurrent,
+  type AutoAnswerSnapshot,
+} from './workflow-handlers-resume-auto-answer-guard';
+import {
   parseQuestionOptionsBlock,
   resolvePlanRevisionSelection,
   type ParsedQuestion,
@@ -71,6 +76,12 @@ export interface ApplyQuestionAnswerByKindParams {
    * with `actor:'user'` on a task still in `awaiting_question`. / 停止の上書きを要求
    */
   stopOverride?: boolean;
+  /**
+   * Set only by the no-reply auto-answer (task 1537): what it decided from.
+   * Re-checked inside the lock; the slot is claimed on the snapshot's
+   * `Task.updatedAt`, and the 自動採用 note is appended only after that.
+   */
+  autoAnswer?: AutoAnswerSnapshot;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
@@ -166,9 +177,17 @@ export async function assertQuestionNotOutdated(
  * @param taskId - Task being answered. / 対象タスク
  * @throws {ConflictError} `question_already_answered` when the CAS touch affects 0 rows.
  */
-export async function claimQuestionAnswerSlot(taskId: number): Promise<void> {
+export async function claimQuestionAnswerSlot(
+  taskId: number,
+  /** The auto-answer's snapshot of `Task.updatedAt`; any write since loses the slot. */
+  expectedUpdatedAt?: Date,
+): Promise<void> {
   const cas = await prisma.task.updateMany({
-    where: { id: taskId, workflowStatus: 'awaiting_question' },
+    where: {
+      id: taskId,
+      workflowStatus: 'awaiting_question',
+      ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+    },
     data: { updatedAt: new Date() },
   });
   if (cas.count === 0) {
@@ -370,13 +389,15 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   }
 
   await assertQuestionNotOutdated(taskId, target.id);
+  if (params.autoAnswer) await assertAutoAnswerStillCurrent(taskId, params.autoAnswer, target.id);
   // Must take the same override as guard 1. `isLatestExecutionCancelled`
   // cannot tell "the stop guard 1 already saw" from "a stop that landed since"
   // — it answers one boolean about the latest execution. Leaving this one
   // absolute would therefore re-seal the very dead end the override exists to
   // open, for every sealed pause, not just for the mid-answer race.
   stopOverridden = (await assertTaskNotStopping(taskId, params)) || stopOverridden;
-  await claimQuestionAnswerSlot(taskId);
+  await claimQuestionAnswerSlot(taskId, params.autoAnswer?.taskUpdatedAt);
+  if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
 
   // NOTE: The criteria question's 「推奨の完了条件に書き換える」 writes the
   // rewrite here, before the resume: the planner that runs next must read the

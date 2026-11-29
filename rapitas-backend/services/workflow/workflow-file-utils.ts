@@ -113,10 +113,31 @@ export class OpenSubtasksError extends Error {
   }
 }
 
+/** Error thrown when a versioned write finds the file changed since the caller read it. */
+export class WorkflowFileVersionConflictError extends Error {
+  constructor(taskId: number, fileType: string) {
+    super(`${fileType}.md of task ${taskId} changed since it was read — write refused`);
+    this.name = 'WorkflowFileVersionConflictError';
+  }
+}
+
+/** The version a caller read, for {@link writeWorkflowFile}'s optional compare-and-swap. */
+export interface WorkflowFileExpectedVersion {
+  id: number;
+  sha256: string;
+  updatedAt: Date;
+}
+
 export async function writeWorkflowFile(
   taskId: number,
   fileType: WorkflowFileType,
   content: string,
+  /**
+   * When given, the write (and its version-history row) happens only if the
+   * stored file is still exactly this version — the no-reply auto-answer
+   * must not append to a question a person replaced meanwhile (task 1537).
+   */
+  expected?: WorkflowFileExpectedVersion,
 ): Promise<string> {
   // Split-parent guard at the UNIVERSAL choke point. The HTTP save route has
   // the same check (with a friendlier 400), but executor harvests and service
@@ -165,6 +186,15 @@ export async function writeWorkflowFile(
     const existing = await tx.workflowFile.findUnique({
       where: { taskId_fileType: { taskId, fileType } },
     });
+    if (
+      expected &&
+      (!existing ||
+        existing.id !== expected.id ||
+        existing.sha256 !== expected.sha256 ||
+        existing.updatedAt.getTime() !== expected.updatedAt.getTime())
+    ) {
+      throw new WorkflowFileVersionConflictError(taskId, fileType);
+    }
     if (existing) {
       await tx.workflowFileVersion.create({
         data: {
@@ -175,6 +205,15 @@ export async function writeWorkflowFile(
           sizeBytes: existing.sizeBytes,
         },
       });
+    }
+    if (expected) {
+      // Conditional on the same version, so a write landing after the read above still loses the race.
+      const cas = await tx.workflowFile.updateMany({
+        where: { id: expected.id, sha256: expected.sha256, updatedAt: expected.updatedAt },
+        data: { content: sanitizeResult.content, sha256, sizeBytes },
+      });
+      if (cas.count !== 1) throw new WorkflowFileVersionConflictError(taskId, fileType);
+      return;
     }
     await tx.workflowFile.upsert({
       where: { taskId_fileType: { taskId, fileType } },

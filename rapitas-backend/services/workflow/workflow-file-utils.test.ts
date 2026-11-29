@@ -43,6 +43,26 @@ const txWorkflowFile = {
       return Promise.resolve({});
     },
   ),
+  // Task 1537: the versioned (compare-and-swap) write path.
+  updateMany: mock(
+    (args: {
+      where: { id: number; sha256: string; updatedAt: Date };
+      data: { content: string; sha256: string; sizeBytes: number };
+    }) => {
+      for (const [k, v] of store) {
+        const row = v as StoredFile & { id?: number; updatedAt?: Date };
+        if (
+          row.id === args.where.id &&
+          row.sha256 === args.where.sha256 &&
+          row.updatedAt?.getTime() === args.where.updatedAt.getTime()
+        ) {
+          store.set(k, { ...row, ...args.data });
+          return Promise.resolve({ count: 1 });
+        }
+      }
+      return Promise.resolve({ count: 0 });
+    },
+  ),
   delete: mock((args: { where: { taskId_fileType: { taskId: number; fileType: string } } }) => {
     store.delete(key(args.where.taskId_fileType.taskId, args.where.taskId_fileType.fileType));
     return Promise.resolve({});
@@ -108,7 +128,7 @@ mock.module('fs/promises', () => ({
       : Promise.reject(new Error('ENOENT')),
 }));
 
-const { readWorkflowFile, writeWorkflowFile, archiveWorkflowFile } =
+const { readWorkflowFile, writeWorkflowFile, archiveWorkflowFile, WorkflowFileVersionConflictError } =
   await import('./workflow-file-utils');
 
 beforeEach(() => {
@@ -177,6 +197,44 @@ describe('writeWorkflowFile', () => {
     await writeWorkflowFile(541, 'research', '# 調査結果');
     expect(store.get('541:research')?.content).toBe('# 調査結果');
     expect(taskFindMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('writeWorkflowFile — expected version (task 1537)', () => {
+  const at = new Date(5000);
+  const seed = () =>
+    store.set('7:question', {
+      content: 'q',
+      sha256: 'v1',
+      sizeBytes: 1,
+      ...({ id: 70, updatedAt: at } as object),
+    } as StoredFile);
+
+  test('the same version: appended, with one history row', async () => {
+    seed();
+    await writeWorkflowFile(7, 'question', 'q+note', { id: 70, sha256: 'v1', updatedAt: at });
+    expect(store.get('7:question')?.content).toBe('q+note');
+    expect(versions).toHaveLength(1);
+  });
+
+  test('a replaced question (other sha, other id, newer time, gone): refused, nothing written', async () => {
+    for (const expected of [
+      { id: 70, sha256: 'v0', updatedAt: at },
+      { id: 71, sha256: 'v1', updatedAt: at },
+      { id: 70, sha256: 'v1', updatedAt: new Date(6000) },
+    ]) {
+      seed();
+      versions = [];
+      await expect(writeWorkflowFile(7, 'question', 'stale', expected)).rejects.toThrow(
+        WorkflowFileVersionConflictError,
+      );
+      expect(store.get('7:question')?.content).toBe('q');
+      expect(versions).toHaveLength(0);
+    }
+    store.delete('7:question');
+    await expect(
+      writeWorkflowFile(7, 'question', 'stale', { id: 70, sha256: 'v1', updatedAt: at }),
+    ).rejects.toThrow(WorkflowFileVersionConflictError);
   });
 });
 
