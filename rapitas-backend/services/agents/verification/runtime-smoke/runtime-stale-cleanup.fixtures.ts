@@ -17,6 +17,7 @@ export const proc = (pid: number, command: string, parentPid = 1): RuntimeProces
   pid,
   parentPid,
   birth: String(1000 + pid),
+  exe: 'node.exe',
   command,
 });
 /** A history record exactly as the launch would have written it for `row`. */
@@ -29,6 +30,7 @@ export const rec = (
   workdir: normalizeForMatch(WORKDIR),
   pid: row.pid,
   birth: row.birth,
+  exe: row.exe,
   role,
   command: row.command,
   argv: tokenizeCommandLine(row.command),

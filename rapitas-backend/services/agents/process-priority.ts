@@ -14,6 +14,9 @@ import {
 } from 'child_process';
 import { createLogger } from '../../config/logger';
 import { queueWindowsPriority } from './windows-process-priority';
+import { getSpawnIdentity, recordSpawnIdentity } from './process-kill/verified-kill';
+
+export { getSpawnIdentity, recordSpawnIdentity };
 
 const log = createLogger('agents:process-priority');
 
@@ -68,6 +71,8 @@ interface PriorityDeps {
 
 interface SpawnDeps extends PriorityDeps {
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+  /** Test injection for the spawn-time identity read. */
+  readIdentity: (pid: number) => Promise<{ birth: string; exe?: string } | null>;
 }
 
 /** How a command is actually started: the executable, its argv and options. */
@@ -164,9 +169,15 @@ export function spawnLowPriorityUntracked(
   deps: Partial<SpawnDeps> = {},
 ): ChildProcess {
   const start = deps.spawn ?? spawn;
-  return startLowPriority(command, args, options, flag, deps, (launch) =>
-    start(launch.file, launch.args, launch.options),
-  );
+  // NOTE: Every agent CLI, verification command and app under test starts
+  // here, so its exact identity (birth, exe) is read once, in the background,
+  // while our handle keeps the PID from being reused. Every later kill checks
+  // the PID against it (task 1575: PID reuse).
+  return startLowPriority(command, args, options, flag, deps, (launch) => {
+    const child = start(launch.file, launch.args, launch.options);
+    recordSpawnIdentity(child, deps.readIdentity ? { read: deps.readIdentity } : {});
+    return child;
+  });
 }
 
 /**

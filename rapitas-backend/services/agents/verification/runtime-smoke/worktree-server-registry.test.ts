@@ -25,11 +25,18 @@ let rootPresent = true;
 let snapshotFailed = false;
 let allocate: () => Promise<number> = async () => 45678;
 let healthUrl: string | undefined;
-let extraProcesses: Array<{ pid: number; parentPid: number; birth: string; command: string }> = [];
+let extraProcesses: Array<{
+  pid: number;
+  parentPid: number;
+  birth: string;
+  exe?: string;
+  command: string;
+}> = [];
 const originalFetch = globalThis.fetch;
 const temporaryWorkdirs: string[] = [];
 let testWorkdir: string;
 mock.module('./runtime-process-stop', () => ({
+  auditRuntimeIdentityMismatch: () => {},
   terminateRuntimeIdentities: async () => {},
   stopRuntimeProcesses: async (identities: unknown[]) => {
     stopCount++;
@@ -58,7 +65,9 @@ mock.module('./runtime-process-snapshot', () => ({
     if (snapshotFailed) throw new Error('snapshot timeout');
     return {
       processes: [
-        ...(rootPresent ? [{ pid: 123, parentPid: 1, birth, command: 'owned' }] : []),
+        ...(rootPresent
+          ? [{ pid: 123, parentPid: 1, birth, exe: 'node.exe', command: 'owned' }]
+          : []),
         ...extraProcesses,
       ],
       protectedPids: new Set(),
@@ -225,13 +234,13 @@ function persistedServer() {
     baseUrl: 'http://127.0.0.1:45678',
     pid: 123,
     startedAt: new Date().toISOString(),
-    identities: [{ pid: 123, parentPid: 1, birth: '100', command: 'owned' }],
+    identities: [{ pid: 123, parentPid: 1, birth: '100', exe: 'node.exe', command: 'owned' }],
   };
 }
 
 test('restart reuses a proven healthy server and persists discovered children', async () => {
   rows = [persistedServer()];
-  extraProcesses = [{ pid: 124, parentPid: 123, birth: '101', command: 'child' }];
+  extraProcesses = [{ pid: 124, parentPid: 123, birth: '101', exe: 'node.exe', command: 'child' }];
   expect((await acquireRuntimeServer(testWorkdir, cfg)).ok).toBe(true);
   expect(spawnCount).toBe(0);
   expect(stopCount).toBe(0);
@@ -545,7 +554,9 @@ test('children born during health polling are recorded before startup finishes',
     });
   const starting = acquireRuntimeServer(testWorkdir, cfg);
   for (let i = 0; i < 20 && !finish; i++) await new Promise((r) => setTimeout(r, 1));
-  extraProcesses = [{ pid: 124, parentPid: 123, birth: '101', command: 'late child' }];
+  extraProcesses = [
+    { pid: 124, parentPid: 123, birth: '101', exe: 'node.exe', command: 'late child' },
+  ];
   await new Promise((r) => setTimeout(r, 2700));
   expect(rows[0].state).toBe('starting');
   expect(rows[0].identities.map((p: { pid: number }) => p.pid)).toEqual([123, 124]);
@@ -555,10 +566,12 @@ test('children born during health polling are recorded before startup finishes',
 
 // Task 520: 起動中に終了した子プロセスの PID 再利用で正常な起動を隔離しない。
 test('a helper whose PID is reused during startup does not abort the launch', async () => {
-  extraProcesses = [{ pid: 124, parentPid: 123, birth: '101', command: 'helper' }];
+  extraProcesses = [{ pid: 124, parentPid: 123, birth: '101', exe: 'node.exe', command: 'helper' }];
   ready = async () => {
     await new Promise((r) => setTimeout(r, 3200)); // first tracker tick adopts the helper
-    extraProcesses = [{ pid: 124, parentPid: 1, birth: '900', command: 'unrelated' }];
+    extraProcesses = [
+      { pid: 124, parentPid: 1, birth: '900', exe: 'node.exe', command: 'unrelated' },
+    ];
     await new Promise((r) => setTimeout(r, 2800)); // second tick sees the reuse
     return true;
   };

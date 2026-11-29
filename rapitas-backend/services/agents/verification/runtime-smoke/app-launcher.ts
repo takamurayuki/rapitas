@@ -11,6 +11,7 @@ import { existsSync, realpathSync } from 'fs';
 import { dirname, join } from 'path';
 import { createLogger } from '../../../../config/logger';
 import { killProcessTreeSafely } from '../../agent-process-tracker';
+import { getSpawnIdentity } from '../../../../../scripts/process-kill/verified-kill.cjs';
 import { buildSanitizedSpawnEnv } from '../../../../utils/agent/sanitize-cli-env';
 import { spawnLowPriorityUntracked } from '../../process-priority';
 
@@ -139,7 +140,10 @@ export function launchApp(command: string, cwd: string, port: number): LaunchedA
     // generated app squatting the backend's port is still reaped. Passing cwd
     // lets it sweep subtrees orphaned by a dead intermediate parent (tauri-cli's
     // BeforeDevCommand leak) that `taskkill /T` cannot reach.
-    killProcessTreeSafely(proc.pid, { workdir: cwd });
+    killProcessTreeSafely(proc.pid, {
+      workdir: cwd,
+      rootIdentity: getSpawnIdentity(proc)?.identity ?? null,
+    });
   };
 
   proc.on('exit', (code) => {

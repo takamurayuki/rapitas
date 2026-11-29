@@ -15,6 +15,7 @@ import {
 import type { QuestionWaitingState } from '../question-detection';
 import { parseStreamEvent, isNoiseLine } from './output-parser';
 import { createLogger } from '../../../config/logger';
+import { auditToolInput } from '../process-kill/kill-command-audit';
 import { shouldHideRawCliLine } from '../cli-output-filter';
 import type { StreamHandlerCallbacks } from './stream-handler';
 
@@ -44,6 +45,14 @@ export function handleGeminiStreamLine(line: string, ctx: StreamLineContext): vo
     const json = JSON.parse(line) as GeminiStreamEvent;
     const timestamp = new Date().toISOString();
     logger.info(`${logPrefix} [${timestamp}] Event type: ${json.type}`);
+
+    // NOTE: Task 1575 — shell commands that can kill a process go to the kill audit in full.
+    if (json.type === 'assistant' && json.message?.content) {
+      for (const block of json.message.content) {
+        if (block.type === 'tool_use')
+          auditToolInput({ agent: 'gemini' }, block.name ?? '', block.input);
+      }
+    }
 
     // Handle AskUserQuestion tool specially — pause and emit question
     if (json.type === 'assistant' && json.message?.content) {

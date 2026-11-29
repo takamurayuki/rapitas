@@ -4,7 +4,7 @@
  * 停止時にタスクの「全」実行中エージェントを、worker とメインプロセス両方の
  * オーケストレータへ停止要求して止め、ロックを解放することを検証する。
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
 
 const workerStopMock = mock((_id: number) => Promise.resolve(true));
 const mainStopMock = mock((_id: number) => Promise.resolve(true));
@@ -287,5 +287,37 @@ test('timeout settles memory-owned execution after its status leaves the active 
   expect(mockPrisma.agentExecution.update).toHaveBeenCalledWith({
     where: { id: 91 },
     data: { status: 'cancelled', completedAt: expect.any(Date), errorMessage: 'Task timed out' },
+  });
+});
+
+// Task 1575: a time-limit or operator stop sweeps the stopped execution's
+// worktree for leftover processes (identity-checked; see phase-residue-sweep).
+describe('stopExecutions — phase-end residue sweep (task 1575)', () => {
+  test.each([
+    ['Phase failed: timed out', 'timeout'],
+    ['Operator stop', 'operator-stop'],
+  ])('sweeps after %s with the time from before the worktree lookup', async (reason, category) => {
+    resetMocks();
+    const { stopExecutions } = await import('./stop-task-agents');
+    const worktreePath = 'D:/w/.worktrees/task-1575-x';
+    let now = 1234;
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const findMany = mock(async () => {
+      now += 3000;
+      return [{ worktreePath }];
+    });
+    (mockPrisma.agentSession as Record<string, unknown>).findMany = findMany;
+    let stoppedBeforeSweep: number[] = [];
+    const sweep = mock(async (_workdir: string, _options: unknown) => {
+      stoppedBeforeSweep = [...workerStopMock.mock.calls, ...mainStopMock.mock.calls].flat();
+    });
+    try {
+      await stopExecutions([77], reason, sweep);
+    } finally {
+      clock.mockRestore();
+      delete (mockPrisma.agentSession as Record<string, unknown>).findMany;
+    }
+    expect(stoppedBeforeSweep).toEqual([77, 77]);
+    expect(sweep.mock.calls).toEqual([[worktreePath, { reason: category, phaseEndedAt: 1234 }]]);
   });
 });

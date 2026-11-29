@@ -9,6 +9,8 @@
  */
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import type { ChildProcess } from 'child_process';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { childProcessModuleFactory } from '../../../tests/helpers/mock-child-process';
 
 // --- モックセットアップ（動的 import より先に定義すること） ---
@@ -54,6 +56,18 @@ mock.module('child_process', childProcessFactory);
 mock.module('node:child_process', childProcessFactory);
 
 // モック確定後に動的 import
+// NOTE: Task 1575 — the Windows stop is the identity-verified tree kill, not
+// `taskkill` by PID. The real wrapper runs (it falls back to the child handle
+// for these spawn-less fakes); the spy only records the call. Audit lines go
+// to a temp dir.
+process.env.RAPITAS_KILL_AUDIT_DIR ??= join(tmpdir(), 'rapitas-kill-audit-test');
+const realVerifiedKill = await import('../process-kill/verified-kill');
+const verifiedKillSpy = mock(realVerifiedKill.killChildTreeVerified);
+mock.module('../process-kill/verified-kill', () => ({
+  ...realVerifiedKill,
+  killChildTreeVerified: verifiedKillSpy,
+}));
+
 const { ClaudeCodeAgent } = await import('./agent-core');
 
 // --- テストヘルパー ---
@@ -64,6 +78,8 @@ function makeFakeProcess(pid = 4242): { proc: ChildProcess; killCalls: Array<str
   const proc = {
     pid,
     killed: false,
+    exitCode: null,
+    signalCode: null,
     kill(signal?: string) {
       killCalls.push(signal);
       return true;
@@ -85,6 +101,7 @@ afterEach(() => {
   }
   execSyncMock.mockClear();
   execSyncMock.mockImplementation(() => Buffer.from(''));
+  verifiedKillSpy.mockClear();
 });
 
 // --- テストスイート ---
@@ -98,7 +115,7 @@ describe('ClaudeCodeAgent.stop — プロセス無し', () => {
 });
 
 describe('ClaudeCodeAgent.stop — win32', () => {
-  test('taskkill が実行され、status=cancelled・process=null になる', async () => {
+  test('身元確認つきの木の停止が呼ばれ、status=cancelled・process=null になる', async () => {
     setPlatform('win32');
     const agent = new ClaudeCodeAgent('s2', 'agent-s2');
     const { proc } = makeFakeProcess(1111);
@@ -106,8 +123,10 @@ describe('ClaudeCodeAgent.stop — win32', () => {
 
     await agent.stop();
 
-    expect(execSyncMock).toHaveBeenCalledTimes(1);
-    expect(execSyncMock.mock.calls[0]?.[0]).toContain('taskkill /PID 1111 /T /F');
+    expect(verifiedKillSpy).toHaveBeenCalledTimes(1);
+    expect(verifiedKillSpy.mock.calls[0]?.[0]).toBe(proc);
+    expect(verifiedKillSpy.mock.calls[0]?.[1]).toBe('claude-code:stop');
+    expect(execSyncMock).not.toHaveBeenCalled();
     expect(agent.getStatus()).toBe('cancelled');
     expect(agent.process).toBeNull();
   });
@@ -123,7 +142,8 @@ describe('ClaudeCodeAgent.stop — win32', () => {
 
     await agent.stop();
 
-    expect(killCalls).toEqual([undefined]); // process.kill() は引数なしで呼ばれる
+    // No spawn record for the fake: the verified kill uses the child handle.
+    expect(killCalls).toEqual(['SIGKILL']);
     expect(agent.getStatus()).toBe('cancelled');
     expect(agent.process).toBeNull();
   });
@@ -256,7 +276,7 @@ describe('ClaudeCodeAgent.killProcessForQuestionInternal', () => {
     expect(killCalls).toEqual([]);
   });
 
-  test('win32: taskkill が実行され、status は変更されない（cancelled にしない）', () => {
+  test('win32: 身元確認つきの木の停止が呼ばれ、status は変更されない（cancelled にしない）', () => {
     setPlatform('win32');
     const agent = new ClaudeCodeAgent('k3', 'agent-k3');
     agent.setStatusInternal('waiting_for_input');
@@ -265,8 +285,9 @@ describe('ClaudeCodeAgent.killProcessForQuestionInternal', () => {
 
     agent.killProcessForQuestionInternal();
 
-    expect(execSyncMock).toHaveBeenCalledTimes(1);
-    expect(execSyncMock.mock.calls[0]?.[0]).toContain('taskkill /PID 1212 /T /F');
+    expect(verifiedKillSpy).toHaveBeenCalledTimes(1);
+    expect(verifiedKillSpy.mock.calls[0]?.[1]).toBe('claude-code:question');
+    expect(execSyncMock).not.toHaveBeenCalled();
     // stop() と異なり waiting_for_input を維持する（cancelled にしない）
     expect(agent.getStatus()).toBe('waiting_for_input');
   });
@@ -282,7 +303,7 @@ describe('ClaudeCodeAgent.killProcessForQuestionInternal', () => {
 
     agent.killProcessForQuestionInternal();
 
-    expect(killCalls).toEqual([undefined]);
+    expect(killCalls).toEqual(['SIGKILL']);
   });
 
   test('unix: SIGTERM を送る', () => {
