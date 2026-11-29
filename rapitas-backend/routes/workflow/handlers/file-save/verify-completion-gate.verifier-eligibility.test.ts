@@ -80,12 +80,20 @@ beforeEach(() => {
   taskRow = { title: 'Implement requirement', githubPrId: null };
 });
 
-test('premium の実装を standard が検証した判定は、完了ゲートで止めて人間に回す', async () => {
+// NOTE: Task 1589 — a verifier whose only defect is a tier below the executor
+// is no longer held here: the decision waits for the jury of this diff, and
+// the pipeline judges relief again after it (verify-post-save-pipeline.ts).
+test('premium の実装を standard が検証した判定は、ここでは止めず差分レビューの後まで持ち越す', async () => {
   verifierModel = 'claude-sonnet-5-5';
   const out = await runVerifyCompletionGate(params);
-  expect(out.verifyGateBlocked).toBe(true);
-  expect(holdForHumanReview).toHaveBeenCalledTimes(1);
-  expect(holdForHumanReview.mock.calls[0][0].reason).toBe('ineligible_verifier');
+  expect(out.reliefPending).toBe(true);
+  expect(out.verifyGateBlocked).toBe(false);
+  expect(out.completionDeferred).toBe(false);
+  expect(holdForHumanReview).not.toHaveBeenCalled();
+});
+
+test('適格な検証役なら持ち越さない', async () => {
+  expect((await runVerifyCompletionGate(params)).reliefPending).toBe(false);
 });
 
 test('ティア表でレビュー不可（Haiku）の判定も止める', async () => {

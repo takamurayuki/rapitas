@@ -8,6 +8,7 @@
  * research-criteria-review.ts.
  */
 import type { CriteriaReview } from './criteria-review';
+import type { TaskFitQuestions } from './task-fit/task-fit-question';
 
 /** The id of the one question in the options block; the answer is matched on it. */
 export const CRITERIA_QUESTION_ID = 'criteria';
@@ -64,7 +65,7 @@ export function purposeUnclear(criteria: string[], review: CriteriaReview): bool
  * free-text question, and a guess at the goal is not something to adopt with
  * one click anyway.
  */
-function optionsBlock(review: CriteriaReview, unclear: boolean): string {
+function criteriaQuestion(review: CriteriaReview, unclear: boolean): object {
   const adopt = {
     key: CRITERIA_OPTION.adopt,
     label: '推奨の完了条件に書き換える',
@@ -75,7 +76,7 @@ function optionsBlock(review: CriteriaReview, unclear: boolean): string {
     label: '今の完了条件のまま進める',
     consequence: '完了条件は変えずに計画から進む。指摘された点で差し戻されることがある',
   };
-  const question = unclear
+  return unclear
     ? {
         id: CRITERIA_QUESTION_ID,
         summary: '何を良くしたいか',
@@ -95,10 +96,32 @@ function optionsBlock(review: CriteriaReview, unclear: boolean): string {
         recommended: CRITERIA_OPTION.adopt,
         recommendedReason: `調査の点検で ${review.findings.length} 件の指摘があり、書き直しの案はその指摘を解消するように作られています。`,
       };
+}
+
+/** The one `json:options` block of a question.md. */
+function optionsBlock(questions: object[]): string {
   return [
     '```json:options',
-    JSON.stringify({ kind: 'execution_continuation', questions: [question] }, null, 2),
+    JSON.stringify({ kind: 'execution_continuation', questions }, null, 2),
     '```',
+  ].join('\n');
+}
+
+/**
+ * The question when only the task-fit judgement stops the task (#1573).
+ *
+ * @param title - Task title / タスク名
+ * @param fit - Sections and questions of the judgement / 判定の本文と質問
+ * @returns question.md body / 質問の本文
+ */
+export function taskFitOnlyQuestion(title: string, fit: TaskFitQuestions): string {
+  return [
+    '# 仕様確認: 大きさと決めていない設計の確認',
+    '',
+    `タスク「${title}」を調査したところ、このままエージェントに任せると途中で何度も止まりそうな点がありました。計画の前で止めています。回答すると、調査はやり直さずに計画から進みます。`,
+    '',
+    ...fit.sections,
+    optionsBlock(fit.questions),
   ].join('\n');
 }
 
@@ -115,6 +138,7 @@ function optionsBlock(review: CriteriaReview, unclear: boolean): string {
  * @param criteria - The criteria as they stand / 現在の受入条件
  * @param review - The researcher's review / 点検結果
  * @param openItems - Items under research.md's 未確定事項 / 調査で残った未確定事項
+ * @param fit - Task-fit sections and questions asked in the same stop / 同時に聞く判定の内容
  * @returns question.md body / 質問の本文
  */
 export function reviewQuestion(
@@ -122,6 +146,7 @@ export function reviewQuestion(
   criteria: string[],
   review: CriteriaReview,
   openItems: string[] = [],
+  fit: TaskFitQuestions = { sections: [], questions: [] },
 ): string {
   const findings = review.findings.map((f) => {
     const which = f.index !== null && criteria[f.index] ? `「${criteria[f.index]}」` : '条件全体';
@@ -149,7 +174,8 @@ export function reviewQuestion(
       '',
       '何を良くしたいかを入力欄に書いて回答してください。タスクの詳細で目的と完了条件を書き換えてから回答しても構いません。回答すると、調査はやり直さずに計画から進みます。',
       '',
-      optionsBlock(review, true),
+      ...fit.sections,
+      optionsBlock([criteriaQuestion(review, true), ...fit.questions]),
     ].join('\n');
   }
   return [
@@ -165,6 +191,7 @@ export function reviewQuestion(
     '',
     '「推奨の完了条件に書き換える」を選ぶと、完了条件を上の案に書き換えます。いまの条件のままでよければ「今の完了条件のまま進める」を選んでください。どちらも、調査はやり直さずに計画から進みます。',
     '',
-    optionsBlock(review, false),
+    ...fit.sections,
+    optionsBlock([criteriaQuestion(review, false), ...fit.questions]),
   ].join('\n');
 }

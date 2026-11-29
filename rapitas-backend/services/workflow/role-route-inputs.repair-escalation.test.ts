@@ -44,7 +44,11 @@ mock.module('./role-provider-resolver', () => ({
   resolveRoleProviderPreferences: () => Promise.resolve({}),
   inferProviderFromModelId: mock(() => null),
 }));
-mock.module('./task-budget', () => ({ resolveTaskBudgetCap: () => Promise.resolve(null) }));
+mock.module('./task-budget', () => ({
+  resolveTaskBudgetCap: () => Promise.resolve(null),
+  resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+  taskBudgetHardMultiple: () => 2,
+}));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: () => Promise.resolve(null) }));
 
 const getStableSmartRoute = mock((_t: number, _r: string, _o: Record<string, unknown>) =>

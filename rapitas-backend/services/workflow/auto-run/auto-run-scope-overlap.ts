@@ -4,6 +4,7 @@
  * Pure file-overlap checks between a candidate's plan files and the changed files of open auto-PRs
  * (task 573 B). Split out of auto-run-selection.ts (file-size limit) and re-exported there.
  */
+import { globHits } from './parallel/conflict-prone-files';
 
 /**
  * Path-boundary-safe file match: equal, or one is the other's `/`-suffix.
@@ -32,6 +33,10 @@ const GENERIC_BASENAMES = new Set([
 
 function fileMatches(a: string, b: string): boolean {
   if (a === b) return true;
+  // NOTE: Plan files now come from the declaration fence when present, which may hold globs
+  // (`services/workflow/**`). Without this a declared directory would overlap nothing.
+  if (a.includes('*')) return globHits(a, b);
+  if (b.includes('*')) return globHits(b, a);
   const bareGeneric = (p: string) => !p.includes('/') && GENERIC_BASENAMES.has(p.toLowerCase());
   if (bareGeneric(a) || bareGeneric(b)) return false;
   return a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
