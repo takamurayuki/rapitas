@@ -214,7 +214,8 @@ test('rows written by the real writers are counted', async () => {
       runSelfReviewForJob(
         7,
         wt,
-        { acceptanceCriteria: ['c'], taskText: 'T' },
+        // NOTE: A plan with no declared files keeps past-viewpoint lookups off the real DB.
+        { acceptanceCriteria: ['c'], taskText: 'T', planContent: '# plan' },
         {
           latest: async (type, id) => {
             const found = events.findLast((e) => e.eventType === type && e.correlationId === id);

@@ -224,7 +224,8 @@ describe('handleSelfCheck with the once-per-task panel', () => {
       const selfReview = await runSelfReviewForJob(
         taskId,
         panelWt,
-        { acceptanceCriteria: CRITERIA, taskText: 'T' },
+        // NOTE: A plan with no declared files keeps past-viewpoint lookups off the real DB.
+        { acceptanceCriteria: CRITERIA, taskText: 'T', planContent: '# plan' },
         panelDeps,
       );
       const base = deps();
