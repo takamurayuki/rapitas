@@ -67,6 +67,10 @@ export async function writeTaskStatusUpdate(
     if (typeof prisma.themeAutoRun.findMany === 'function') {
       const recorded = await prisma.$transaction(async (tx) => {
         await tx.task.update(updateArgs);
+        // NOTE: The person's mark goes in this transaction too (task 1537). It was only in
+        // the batch branch below, so a terminal status with the flag lost the mark once
+        // this interactive branch became the real client's path.
+        if (invalidation) await tx.assistantAction.create(invalidation);
         await releaseCurrentTaskIfMatches(tx, taskId, status === 'done' ? 'completed' : 'released');
         const ops =
           completing && tx.taskDeliverableCompletion

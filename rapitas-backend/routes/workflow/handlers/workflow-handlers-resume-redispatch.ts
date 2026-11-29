@@ -50,7 +50,8 @@ export async function triggerReExecutionAfterAnswer(
     const state = theme?.themeId ? await getAutoRunState(theme.themeId) : null;
     const autoRunActive = !!state?.enabled && state.status === 'running';
     // Task 1537: a task still waiting on a person (or excluded, on the auto-run path) is not re-run.
-    if (await redispatchHeldByDecision(taskId, autoRunActive)) return;
+    // 'started', not 'waiting_slot': the answer is saved and nothing waits for a slot.
+    if (await redispatchHeldByDecision(taskId, autoRunActive)) return 'started';
     if (autoRunActive) {
       // The manual execute route rejects AUTO_RUN_ACTIVE. Queue through the
       // scheduler instead; a successful claim also rebases lastRunAt so the

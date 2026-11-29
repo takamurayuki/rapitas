@@ -1,108 +1,5 @@
-<<<<<<< HEAD
-/**
- * workflow-handlers-resume.test
- *
- * Tests for handleAnswerWorkflowQuestion (intake question.md answer -> reset to
- * draft, plus clearing a stale task.status='blocked'). The auto re-trigger/re-dispatch
- * helpers themselves are covered by workflow-handlers-resume-redispatch.test.ts —
- * here they are mocked as a single collaborator boundary. handleResumeFromQuestion
- * (task 902: now a thin delegator to applyQuestionAnswerByKind) is covered in
- * workflow-handlers-resume-continuation.test.ts, where it is implemented.
- */
-import { describe, expect, test, mock, beforeEach } from 'bun:test';
-
-// ---- prisma mock ----
-const mockFindUnique = mock(() => Promise.resolve<Record<string, unknown> | null>(null));
-const mockUpdate = mock(() => Promise.resolve({}));
-const mockUpdateMany = mock(() => Promise.resolve({ count: 0 }));
-const mockFindFirstTransition = mock(() => Promise.resolve<Record<string, unknown> | null>(null));
-const mockPrisma = {
-  task: {
-    findUnique: mockFindUnique,
-    update: mockUpdate,
-    updateMany: mockUpdateMany,
-  },
-  workflowTransition: {
-    findFirst: mockFindFirstTransition,
-  },
-};
-// Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
-const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
-const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
-mock.module('./workflow-handlers-resume-decision-hold', () => ({
-  redispatchHeldByDecision: decisionHeld,
-  reconcileDecisionsAfterAnswer: decisionReconcile,
-}));
-
-mock.module('../../../config', () => ({
-  prisma: mockPrisma,
-  createLogger: () => ({ info: () => {}, error: () => {}, warn: () => {}, debug: () => {} }),
-}));
-
-// ---- recordTransition mock ----
-const mockRecordTransition = mock(() => Promise.resolve());
-mock.module('../../../services/workflow/transition-recorder', () => ({
-  recordTransition: mockRecordTransition,
-}));
-
-// ---- workflow-file-utils mock (archive/read/write) ----
-const mockArchiveWorkflowFile = mock(() => Promise.resolve());
-const mockReadWorkflowFile = mock(() => Promise.resolve<string | null>(null));
-const mockWriteWorkflowFile = mock(() => Promise.resolve(''));
-mock.module('../../../services/workflow/workflow-file-utils', () => ({
-  archiveWorkflowFile: mockArchiveWorkflowFile,
-  readWorkflowFile: mockReadWorkflowFile,
-  writeWorkflowFile: mockWriteWorkflowFile,
-}));
-
-// ---- task-resolver mock ----
-const mockResolveTaskWorkflowState = mock(() =>
-  Promise.resolve<Record<string, unknown> | null>(null),
-);
-mock.module('../../../services/task/task-resolver', () => ({
-  resolveTaskWorkflowState: mockResolveTaskWorkflowState,
-}));
-
-// ---- publication-cancellation-guard mock (task 902 dispatcher's stop check) ----
-const mockIsLatestExecutionCancelled = mock(() => Promise.resolve(false));
-mock.module('../../../services/workflow/publication-cancellation-guard', () => ({
-  isLatestExecutionCancelled: mockIsLatestExecutionCancelled,
-}));
-
-// ---- redispatch collaborator mock (task 830; see workflow-handlers-resume-redispatch.test.ts) ----
-const mockTriggerReExecutionAfterAnswer = mock(() => Promise.resolve());
-const mockTriggerRedispatchAfterResume = mock(() => Promise.resolve());
-mock.module('./workflow-handlers-resume-redispatch', () => ({
-  triggerReExecutionAfterAnswer: mockTriggerReExecutionAfterAnswer,
-  triggerRedispatchAfterResume: mockTriggerRedispatchAfterResume,
-}));
-
-// ---- middleware mock ----
-mock.module('../../../middleware/error-handler', () => ({
-  ValidationError: class ValidationError extends Error {
-    constructor(msg: string) {
-      super(msg);
-      this.name = 'ValidationError';
-    }
-  },
-  NotFoundError: class NotFoundError extends Error {
-    constructor(msg: string) {
-      super(msg);
-      this.name = 'NotFoundError';
-    }
-  },
-  ConflictError: class ConflictError extends Error {
-    code?: string;
-    constructor(msg: string, code?: string) {
-      super(msg);
-      this.name = 'ConflictError';
-      this.code = code;
-    }
-  },
-}));
-=======
 /** 回答の保存・計画修正・枠待ち応答を実ハンドラで検証する。 */
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { describe, expect, test, beforeEach, mock } from 'bun:test';
 import {
   mockFindUnique,
   mockUpdate,
@@ -117,7 +14,13 @@ import {
   mockTriggerRedispatchAfterResume,
   resetAnswerMocks,
 } from './workflow-handlers-resume.test-helpers';
->>>>>>> origin/develop
+// Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
+const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
+const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
+mock.module('./workflow-handlers-resume-decision-hold', () => ({
+  redispatchHeldByDecision: decisionHeld,
+  reconcileDecisionsAfterAnswer: decisionReconcile,
+}));
 
 const { handleAnswerWorkflowQuestion } = await import('./workflow-handlers-resume');
 

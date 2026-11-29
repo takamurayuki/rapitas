@@ -8,7 +8,7 @@
  * `resume-from-question` shares the same kind-based routing and
  * competing-answer guards as `answer-question`.
  */
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { describe, expect, test, beforeEach, mock } from 'bun:test';
 import {
   mockFindFirstTransition,
   mockUpdate,
@@ -19,7 +19,6 @@ import {
   resetContinuationMocks,
 } from './workflow-handlers-resume-continuation.test-helpers';
 
-<<<<<<< HEAD
 // Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
 const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
 const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
@@ -28,32 +27,8 @@ mock.module('./workflow-handlers-resume-decision-hold', () => ({
   reconcileDecisionsAfterAnswer: decisionReconcile,
 }));
 
-mock.module('../../../middleware/error-handler', () => ({
-  ValidationError: class ValidationError extends Error {
-    constructor(msg: string) {
-      super(msg);
-      this.name = 'ValidationError';
-    }
-  },
-  NotFoundError: class NotFoundError extends Error {
-    constructor(msg: string) {
-      super(msg);
-      this.name = 'NotFoundError';
-    }
-  },
-  ConflictError: class ConflictError extends Error {
-    code?: string;
-    constructor(msg: string, code?: string) {
-      super(msg);
-      this.name = 'ConflictError';
-      this.code = code;
-    }
-  },
-}));
-=======
 const { applyResumeFromQuestionAnswerLocked } =
   await import('./workflow-handlers-resume-continuation');
->>>>>>> origin/develop
 
 beforeEach(resetContinuationMocks);
 
