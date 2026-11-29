@@ -10,6 +10,24 @@ import { answerStatus } from './status-answer';
 import { ago, source, task, text } from './status-source.fixture';
 import { MAX_TRANSITIONS, MAX_WAITING_TASKS, type StatusTransition } from './status-source';
 
+/** A question.md with one question whose summary is `summary`. */
+const QUESTION_BLOCK = (summary: string) =>
+  [
+    '```json:options',
+    JSON.stringify({
+      questions: [
+        {
+          id: 'Q1',
+          summary,
+          options: [{ key: 'A', label: 'A案' }],
+          recommended: 'A',
+          recommendedReason: 'r',
+        },
+      ],
+    }),
+    '```',
+  ].join('\n');
+
 const held = (minutesAgo: number): StatusTransition => ({
   taskId: 1601,
   cause: 'parallel_recheck_held',
@@ -71,23 +89,66 @@ describe('a read that fails while listing the slots', () => {
 });
 
 describe('a list cut at its ceiling', () => {
-  test(`more than ${MAX_WAITING_TASKS} waiting questions are cut with a note`, async () => {
-    const tasks = Array.from({ length: MAX_WAITING_TASKS + 1 }, (_, i) =>
-      task(2000 + i, { workflowStatus: 'awaiting_question' }),
+  // Plan R4: "回答待ちの質問は？" lists every waiting task. The stand-in source
+  // keeps the real contract — capped at MAX_WAITING_TASKS + 1 unless asked
+  // for all — so a fix that only drops the display cut still fails at 22.
+  function waitingSource(n: number) {
+    const tasks = Array.from({ length: n }, (_, i) =>
+      task(2000 + i, { workflowStatus: 'awaiting_question', title: `質問タスク${i}` }),
     );
-    const a = await answerStatus(source({ tasks }), { focus: 'questions', taskId: null });
-    const q = a.sections.find((s) => s.key === 'questions');
-    expect(q?.lines.join('\n')).toContain(`#${2000 + MAX_WAITING_TASKS - 1}`);
-    expect(q?.lines.join('\n')).not.toContain(`#${2000 + MAX_WAITING_TASKS} `);
-    expect((q?.notes ?? []).join('\n')).toContain('先頭');
-  });
+    const questions = Object.fromEntries(tasks.map((t, i) => [t.id, QUESTION_BLOCK(`要点${i}`)]));
+    const base = source({ tasks, questions });
+    const calls: Array<{ all?: boolean } | undefined> = [];
+    const read: number[] = [];
+    return {
+      calls,
+      read,
+      src: {
+        ...base,
+        listTasksByWorkflowStatus: async (ws: string, opts?: { all?: boolean }) => {
+          calls.push(opts);
+          const all = await base.listTasksByWorkflowStatus(ws);
+          return opts?.all ? all : all.slice(0, MAX_WAITING_TASKS + 1);
+        },
+        readQuestion: async (id: number) => {
+          read.push(id);
+          return base.readQuestion(id);
+        },
+      },
+    };
+  }
 
-  test('exactly the ceiling of waiting questions carries no note', async () => {
-    const tasks = Array.from({ length: MAX_WAITING_TASKS }, (_, i) =>
-      task(2000 + i, { workflowStatus: 'awaiting_question' }),
+  for (const n of [MAX_WAITING_TASKS, MAX_WAITING_TASKS + 1, MAX_WAITING_TASKS + 2]) {
+    test(`${n} waiting questions are all listed, each once, with no cut note`, async () => {
+      const w = waitingSource(n);
+      const a = await answerStatus(w.src, { focus: 'questions', taskId: null });
+      const q = a.sections.find((s) => s.key === 'questions');
+      const body = q?.lines.join('\n') ?? '';
+      for (let i = 0; i < n; i++) {
+        expect(body.split(`#${2000 + i} `).length - 1).toBe(1);
+        // The summary as the question line shows it, so 要点1 does not match 要点10.
+        expect(body.split(`Q1: 要点${i} /`).length - 1).toBe(1);
+      }
+      expect(q?.notes).toBeUndefined();
+      expect(w.calls).toEqual([{ all: true }]);
+      expect(w.read).toHaveLength(n);
+    });
+  }
+
+  test('a failed list read is a failure, not "no questions"', async () => {
+    const base = source();
+    const a = await answerStatus(
+      {
+        ...base,
+        listTasksByWorkflowStatus: async () => {
+          throw new Error('db down');
+        },
+      },
+      { focus: 'questions', taskId: null },
     );
-    const a = await answerStatus(source({ tasks }), { focus: 'questions', taskId: null });
-    expect(a.sections.find((s) => s.key === 'questions')?.notes).toBeUndefined();
+    const q = a.sections.find((s) => s.key === 'questions');
+    expect(q?.failed).toBe(true);
+    expect(q?.lines.join('\n')).not.toContain('回答待ちの質問はありません');
   });
 
   test('a transition read that hit its ceiling says the count is incomplete', async () => {

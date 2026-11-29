@@ -95,3 +95,43 @@ describe('POST /assistant/operate-draft', () => {
     expect(audited[0]).toMatchObject({ capabilityId: 'task.operate-draft', status: 'proposed' });
   });
 });
+
+// Plan R4: "回答待ちの質問は？" through the route reaches the 21st question.
+// The stand-in keeps the real cap unless the answer asks for all.
+describe('POST /assistant/status with 21 waiting questions', () => {
+  test('the 21st task and its question summary are in the answer', async () => {
+    const tasks = Array.from({ length: 21 }, (_, i) =>
+      task(4000 + i, { workflowStatus: 'awaiting_question' }),
+    );
+    const questions = Object.fromEntries(
+      tasks.map((t, i) => [t.id, QUESTION.replace('"方式"', `"論点${i}"`)]),
+    );
+    const base = source({ tasks, questions });
+    const many = createAssistantStatusRoutes({
+      source: () => ({
+        ...base,
+        listTasksByWorkflowStatus: async (ws, opts) => {
+          const all = await base.listTasksByWorkflowStatus(ws);
+          return opts?.all ? all : all.slice(0, 21);
+        },
+      }),
+      record: async () => 1,
+    });
+    const res = await many.handle(
+      new Request('http://localhost/assistant/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: '回答待ちの質問は？' }),
+      }),
+    );
+    const json = (await res.json()) as {
+      focus: string;
+      sections: Array<{ key: string; lines: string[] }>;
+    };
+    expect(json.focus).toBe('questions');
+    const lines = json.sections.find((s) => s.key === 'questions')?.lines.join('\n') ?? '';
+    expect(lines).toContain('#4020 ');
+    expect(lines).toContain('Q1: 論点20 /');
+    expect(lines).toContain('#4000 ');
+  });
+});

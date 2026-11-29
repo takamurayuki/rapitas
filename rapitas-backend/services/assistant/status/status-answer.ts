@@ -20,7 +20,6 @@ import {
   failedReadNote,
   holdLine,
 } from './status-hold';
-import { MAX_WAITING_TASKS } from './status-source';
 import { digestQuestion, questionLines } from './status-questions';
 import { bounces, ci } from './status-answer-metrics';
 import {
@@ -151,11 +150,10 @@ async function oneTask(
 async function questions(source: StatusSource): Promise<StatusSection[]> {
   return [
     await section('questions', async () => {
-      const found = await source.listTasksByWorkflowStatus('awaiting_question');
-      if (found.length === 0) return { lines: ['回答待ちの質問はありません'] };
-      // The source returns one more than is shown, so a cut list is said to be
-      // cut instead of passing for the whole queue (verify R4).
-      const waiting = found.slice(0, MAX_WAITING_TASKS);
+      // NOTE: every waiting task (plan R4). A capped read with a "there are
+      // more" note still left the 21st question unreachable from the chat.
+      const waiting = await source.listTasksByWorkflowStatus('awaiting_question', { all: true });
+      if (waiting.length === 0) return { lines: ['回答待ちの質問はありません'] };
       const lines: string[] = [];
       for (const t of waiting) {
         lines.push(`#${t.id} ${t.title}`);
@@ -165,12 +163,7 @@ async function questions(source: StatusSource): Promise<StatusSection[]> {
           ),
         );
       }
-      return found.length > MAX_WAITING_TASKS
-        ? {
-            lines,
-            notes: [`ほかにも回答待ちがあります（古い順に先頭${MAX_WAITING_TASKS}件を表示）`],
-          }
-        : { lines };
+      return { lines };
     }),
   ];
 }

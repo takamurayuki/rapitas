@@ -17,8 +17,10 @@
 export const MAX_TRANSITIONS = 2000;
 
 /**
- * Most waiting tasks an answer lists. The real source returns one more than
- * this, so the answer can tell "exactly 20" from "more than 20".
+ * Most waiting tasks a capped read returns, for the reply proposal's
+ * candidate list. The real source returns one more than this so the caller
+ * can tell "exactly 20" from "more". The status answer asks for all instead
+ * (plan R4), so this is not a ceiling on "回答待ちの質問は？".
  */
 export const MAX_WAITING_TASKS = 20;
 
@@ -100,8 +102,14 @@ export interface StatusSource {
   now(): Date;
   listActiveThemes(): Promise<ThemeSlots[]>;
   getTasks(ids: number[]): Promise<StatusTask[]>;
-  /** Up to {@link MAX_WAITING_TASKS} + 1 tasks, oldest first. / 該当タスク */
-  listTasksByWorkflowStatus(workflowStatus: string): Promise<StatusTask[]>;
+  /**
+   * Unfinished tasks in a workflow status, oldest first: up to
+   * {@link MAX_WAITING_TASKS} + 1, or every match with `{ all: true }`. / 該当タスク
+   */
+  listTasksByWorkflowStatus(
+    workflowStatus: string,
+    options?: { all?: boolean },
+  ): Promise<StatusTask[]>;
   /** The newest {@link MAX_TRANSITIONS} matching rows, returned oldest first. / 遷移 */
   listTransitions(query: TransitionQuery): Promise<StatusTransition[]>;
   /** question.md's content, or null when the task has none. / question.md の本文 */

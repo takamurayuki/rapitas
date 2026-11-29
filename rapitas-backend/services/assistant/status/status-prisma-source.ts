@@ -91,13 +91,18 @@ export function createPrismaStatusSource(): StatusSource {
       })) as StatusTask[];
     },
 
-    async listTasksByWorkflowStatus(workflowStatus: string): Promise<StatusTask[]> {
+    async listTasksByWorkflowStatus(
+      workflowStatus: string,
+      options?: { all?: boolean },
+    ): Promise<StatusTask[]> {
       return (await prisma.task.findMany({
         where: { workflowStatus, status: { notIn: ['done', 'cancelled'] } },
         select: TASK_SELECT,
         orderBy: { updatedAt: 'asc' },
-        // One more than is shown, so the answer can say there were more.
-        take: MAX_WAITING_TASKS + 1,
+        // One more than is shown, so a capped caller can say there were more.
+        // `all` (the status answer, plan R4) sets no take at all: a larger
+        // number would only move where the list is cut.
+        ...(options?.all ? {} : { take: MAX_WAITING_TASKS + 1 }),
       })) as StatusTask[];
     },
 
