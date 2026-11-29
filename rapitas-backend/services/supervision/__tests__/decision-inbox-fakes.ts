@@ -7,7 +7,7 @@ import type { InboxStore, PrCandidate, PrDecisionState } from '../decision-inbox
 
 /**
  * Builds an {@link InboxStore} with every list empty unless overridden. The
- * two counts default to the length of the matching list, as the DB would.
+ * DB counts default to "every classified record still exists".
  */
 export function fakeInboxStore(overrides: Partial<InboxStore> = {}): InboxStore {
   const store: InboxStore = {
@@ -15,11 +15,10 @@ export function fakeInboxStore(overrides: Partial<InboxStore> = {}): InboxStore 
     findSecurityTitledTasks: async () => [],
     findAwaitingQuestions: async () => [],
     findOpenPrCandidates: async () => [],
-    countBudgetHalts: async () =>
-      (await store.findHaltedTasks()).filter((t) => t.haltReason === 'budget_cost_exceeded').length,
-    countSecurityTitledTasks: async () =>
-      (await store.findSecurityTitledTasks()).filter((t) => t.title.startsWith('[Security]'))
-        .length,
+    // The classified records always exist in the fake, as they do in a quiet DB.
+    countTasksById: async (ids) => ids.length,
+    questionTaskIdsPresent: async (ids) => new Set(ids),
+    countOpenPrs: async (prs) => prs.length,
     ...overrides,
   };
   return store;

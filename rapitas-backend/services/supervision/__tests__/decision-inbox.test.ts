@@ -76,7 +76,7 @@ describe('listDecisions', () => {
     }));
     const store = fakeInboxStore({
       findHaltedTasks: async () => halted,
-      countBudgetHalts: async () => n, // the DB count
+      countTasksById: async (ids) => ids.length, // the DB count over the classified ids
     });
     const list = await listDecisions(store, async () => openPr([]));
     expect(list.items).toHaveLength(MAX_INBOX_ROWS);

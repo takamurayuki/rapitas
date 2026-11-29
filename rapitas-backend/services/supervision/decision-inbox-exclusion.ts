@@ -8,7 +8,12 @@
  * one transaction with its mark by the {@link ExclusionStore}.
  */
 import { createLogger } from '../../config/logger';
-import type { DecisionCollection, DecisionItem, ExclusionStore } from './decision-inbox-types';
+import type {
+  DecisionCollection,
+  DecisionItem,
+  ExclusionStore,
+  PrStateFetcher,
+} from './decision-inbox-types';
 
 const logger = createLogger('decision-inbox-exclusion');
 
@@ -40,14 +45,23 @@ export async function applyInboxExclusions(
  * @param taskId - Task whose decision is done / 判断が済んだタスク
  * @param store - Exclusion store / 除外ストア
  * @param reason - Why it is released / 復帰理由
+ * @param fetchState - PR lookup for the store's pre-release re-check (task 1537 verify, F1) / PR状態取得
  * @returns True only when this call cleared an inbox-owned exclusion / 受付箱の除外を戻した場合のみ true
  */
 export async function releaseInboxExclusion(
   taskId: number,
   store: ExclusionStore,
   reason = 'decided',
+  fetchState?: PrStateFetcher,
 ): Promise<boolean> {
-  const cleared = await store.releaseIfOwned(taskId, reason);
+  let expected: string | undefined;
+  if (fetchState && store.confirmReleasable) {
+    // The collection this release is based on may be stale: re-judge the PRs now.
+    const material = await store.confirmReleasable(taskId, fetchState);
+    if (material == null) return false;
+    expected = material;
+  }
+  const cleared = await store.releaseIfOwned(taskId, reason, expected);
   if (cleared) logger.info({ taskId, reason }, 'inbox released its auto-run exclusion');
   return cleared;
 }
@@ -59,17 +73,19 @@ export async function releaseInboxExclusion(
  *
  * @param collection - The uncapped inbox / 全項目
  * @param store - Exclusion store / 除外ストア
+ * @param fetchState - PR lookup for the pre-release re-check / PR状態取得
  * @returns Task ids released / 戻したタスクID
  */
 export async function reconcileInboxExclusions(
   collection: Pick<DecisionCollection, 'items' | 'unknownTaskIds'>,
   store: ExclusionStore,
+  fetchState?: PrStateFetcher,
 ): Promise<number[]> {
   const stillPending = new Set(collection.items.map((i) => i.taskId));
   const released: number[] = [];
   for (const taskId of await store.listOwnedTaskIds()) {
     if (stillPending.has(taskId) || collection.unknownTaskIds.has(taskId)) continue;
-    if (await releaseInboxExclusion(taskId, store)) released.push(taskId);
+    if (await releaseInboxExclusion(taskId, store, 'decided', fetchState)) released.push(taskId);
   }
   return released;
 }

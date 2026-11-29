@@ -12,6 +12,7 @@ import {
   DECISION_KINDS,
   MAX_INBOX_ROWS,
   type DecisionCollection,
+  type DecisionItem,
   type DecisionKind,
   type DecisionList,
   type InboxStore,
@@ -21,10 +22,10 @@ import {
 /**
  * Every pending human decision, uncapped — the set the sync acts on.
  *
- * Counts for the kinds the database can judge on its own (cost halts and
- * `[Security]` titles) come from a DB `count`; the kinds judged from a
- * question body or a PR's files count the matching records the collectors
- * scanned (every candidate, never only the displayed ones).
+ * Every count is a DB `count` over the records the collectors classified —
+ * the PR rows, question files and tasks behind the items (every candidate,
+ * never only the displayed ones). A spec question counts once per question
+ * file however many of its options are marked.
  *
  * @param store - Inbox read store / 読み取りストア
  * @param fetchState - PR state lookup / PR状態取得
@@ -40,14 +41,19 @@ export async function collectDecisions(
   const specs = await collectSpecDecisions(store);
   const securities = await collectSecuritySpecs(store);
   const budgets = await collectBudgetHalts(store);
-  const budgetCount = await store.countBudgetHalts();
-  const securityTitleCount = await store.countSecurityTitledTasks();
   const items = [...prs.items, ...specs, ...securities.titled, ...securities.questions, ...budgets];
+  const ids = (list: DecisionItem[]) => [...new Set(list.map((i) => i.taskId))];
+  const withQuestion = await store.questionTaskIdsPresent(ids([...specs, ...securities.questions]));
+  const ofPresentQuestions = (list: DecisionItem[]) =>
+    list.filter((i) => withQuestion.has(i.taskId)).length;
+  // Counts are taken over the classified records, never through a separate DB filter.
   const counts: Record<DecisionKind, number> = {
-    protectedPathPr: prs.items.length,
-    specDecision: specs.length,
-    securitySpec: securityTitleCount + securities.questions.length,
-    budgetHalt: budgetCount,
+    protectedPathPr: await store.countOpenPrs(prs.prs),
+    specDecision: ofPresentQuestions(specs),
+    securitySpec:
+      (await store.countTasksById(ids(securities.titled))) +
+      ofPresentQuestions(securities.questions),
+    budgetHalt: await store.countTasksById(ids(budgets)),
   };
   return { items, counts, unknownTaskIds: prs.unknownTaskIds };
 }

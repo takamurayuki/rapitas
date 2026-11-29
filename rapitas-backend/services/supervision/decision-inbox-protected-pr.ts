@@ -30,13 +30,19 @@ function dedupe(candidates: PrCandidate[]): PrCandidate[] {
  *
  * @param store - Inbox read store / 読み取りストア
  * @param fetchState - PR state lookup (gh in production) / PR状態取得
- * @returns Items, plus the tasks whose PR could not be judged / 項目と判定不能タスク
+ * @returns Items with their PR rows, plus the tasks whose PR could not be judged / 項目・PR行・判定不能タスク
  */
 export async function collectProtectedPathPrs(
   store: InboxStore,
   fetchState: PrStateFetcher,
-): Promise<{ items: DecisionItem[]; unknownTaskIds: Set<number> }> {
+): Promise<{
+  items: DecisionItem[];
+  /** The PR rows behind `items`, one each, for the DB count. */
+  prs: Array<{ integrationId: number; prNumber: number }>;
+  unknownTaskIds: Set<number>;
+}> {
   const items: DecisionItem[] = [];
+  const prs: Array<{ integrationId: number; prNumber: number }> = [];
   const unknownTaskIds = new Set<number>();
   for (const pr of dedupe(await store.findOpenPrCandidates())) {
     let hit: string[];
@@ -52,6 +58,7 @@ export async function collectProtectedPathPrs(
       continue;
     }
     if (hit.length === 0) continue;
+    prs.push({ integrationId: pr.integrationId, prNumber: pr.prNumber });
     items.push({
       taskId: pr.taskId,
       kind: 'protectedPathPr',
@@ -60,5 +67,5 @@ export async function collectProtectedPathPrs(
       recommendedReason: '',
     });
   }
-  return { items, unknownTaskIds };
+  return { items, prs, unknownTaskIds };
 }

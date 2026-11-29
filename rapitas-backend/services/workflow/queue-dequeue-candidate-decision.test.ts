@@ -47,9 +47,14 @@ mock.module('../supervision/decision-inbox-service', () => ({
 /** Task row the claim reads; `onTx` lets a test change it between the check and the transaction. */
 let taskRow = { autoRunExcluded: false, updatedAt: new Date(1000) };
 let onTx: () => void = () => {};
+/** Open PR rows linked to the task, and its question file — the claim's decision material. */
+let prRows: Array<{ id: number; updatedAt: Date }> = [];
+let questionFile: { id: number; updatedAt: Date } | null = null;
 const runningUpdates: unknown[] = [];
 const prisma = {
-  task: { findUnique: async () => ({ ...taskRow }) },
+  task: { findUnique: async () => ({ githubPrId: null, ...taskRow }) },
+  gitHubPullRequest: { findMany: async () => prRows.map((r) => ({ ...r, state: 'open' })) },
+  workflowFile: { findFirst: async () => (questionFile ? { ...questionFile } : null) },
   workflowQueueItem: {
     count: async () => 0,
     findUnique: async () => ({ id: 1, taskId: 10, status: 'queued', result: null }),
@@ -99,6 +104,8 @@ beforeEach(() => {
   checkThrows = false;
   taskRow = { autoRunExcluded: false, updatedAt: new Date(1000) };
   onTx = () => {};
+  prRows = [];
+  questionFile = null;
   runningUpdates.length = 0;
   events.length = 0;
 });
@@ -131,6 +138,39 @@ describe('claim refuses a task waiting on a person', () => {
     };
     expect(await tryDequeueCandidate(candidate, 4)).toBeNull();
     expect(runningUpdates).toHaveLength(0);
+  });
+
+  // Verify repro 3: linking a PR does not touch Task.updatedAt, so the row time alone missed it.
+  test('a PR linked between the check and the transaction: not claimed', async () => {
+    onTx = () => {
+      prRows = [{ id: 77, updatedAt: new Date(5000) }];
+    };
+    expect(await tryDequeueCandidate(candidate, 4)).toBeNull();
+    expect(runningUpdates).toHaveLength(0);
+  });
+
+  test('a linked PR updated (new head) between the check and the transaction: not claimed', async () => {
+    prRows = [{ id: 77, updatedAt: new Date(5000) }];
+    onTx = () => {
+      prRows = [{ id: 77, updatedAt: new Date(6000) }];
+    };
+    expect(await tryDequeueCandidate(candidate, 4)).toBeNull();
+    expect(runningUpdates).toHaveLength(0);
+  });
+
+  test('a question written between the check and the transaction: not claimed', async () => {
+    onTx = () => {
+      questionFile = { id: 5, updatedAt: new Date(7000) };
+    };
+    expect(await tryDequeueCandidate(candidate, 4)).toBeNull();
+    expect(runningUpdates).toHaveLength(0);
+  });
+
+  test('unchanged PR and question material: claimed', async () => {
+    prRows = [{ id: 77, updatedAt: new Date(5000) }];
+    questionFile = { id: 5, updatedAt: new Date(7000) };
+    expect(await tryDequeueCandidate(candidate, 4)).not.toBeNull();
+    expect(runningUpdates).toHaveLength(1);
   });
 
   test('a failed check blocks rather than starting the task', async () => {

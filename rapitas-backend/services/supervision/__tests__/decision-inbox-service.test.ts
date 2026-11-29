@@ -1,8 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test } from 'bun:test';
 import {
   getDecisionList,
   requestDecisionInboxReconcile,
   runDecisionInboxSync,
+  startDecisionInboxScheduler,
+  stopDecisionInboxScheduler,
   syncDecisionInbox,
   type DecisionInboxDeps,
 } from '../decision-inbox-service';
@@ -89,7 +93,6 @@ describe('syncDecisionInbox', () => {
           running -= 1;
           return [];
         },
-        countBudgetHalts: async () => 0,
       }),
       exclusions: recordingStore().store,
       fetchState: async () => openPr([]),
@@ -112,7 +115,6 @@ describe('syncDecisionInbox', () => {
           if (calls === 1) throw new Error('db down');
           return [];
         },
-        countBudgetHalts: async () => 0,
       }),
       exclusions: recordingStore().store,
       fetchState: async () => openPr([]),
@@ -121,5 +123,73 @@ describe('syncDecisionInbox', () => {
     await new Promise((r) => setTimeout(r, 10));
     await syncDecisionInbox(deps);
     expect(calls).toBe(2);
+  });
+});
+
+// Task 1537 verify F6: the timer itself, with injected collaborators.
+describe('startDecisionInboxScheduler', () => {
+  afterEach(() => stopDecisionInboxScheduler());
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const counting = (failFirst = false) => {
+    let passes = 0;
+    const deps: DecisionInboxDeps = {
+      inbox: fakeInboxStore({
+        findHaltedTasks: async () => {
+          passes += 1;
+          if (failFirst && passes === 1) throw new Error('db down');
+          return [];
+        },
+      }),
+      exclusions: recordingStore().store,
+      fetchState: async () => openPr([]),
+    };
+    return { deps, passes: () => passes };
+  };
+
+  test('runs one pass at once, then on every tick; a second start adds no timer', async () => {
+    const c = counting();
+    startDecisionInboxScheduler(40, c.deps);
+    startDecisionInboxScheduler(40, c.deps);
+    await sleep(10);
+    expect(c.passes()).toBe(1);
+    // The second start ran no pass of its own: one immediate pass, one timer.
+    await sleep(150);
+    expect(c.passes()).toBeGreaterThanOrEqual(2);
+  });
+
+  test('a failed pass does not stop the timer, and stop() ends it', async () => {
+    const c = counting(true);
+    startDecisionInboxScheduler(30, c.deps);
+    await sleep(150);
+    const seen = c.passes();
+    expect(seen).toBeGreaterThanOrEqual(2);
+    stopDecisionInboxScheduler();
+    await sleep(70);
+    expect(c.passes()).toBe(seen);
+  });
+
+  test('the production startup registers the scheduler', () => {
+    const src = readFileSync(join(import.meta.dir, '../../system/startup-warmup.ts'), 'utf8');
+    expect(src).toContain("['decision-inbox-scheduler', () => startDecisionInboxScheduler()]");
+  });
+});
+
+// Task 1537 verify F1: the release re-judges PRs right before it, and passes what it saw.
+describe('the pre-release confirmation', () => {
+  test('a PR that now waits on a person (or cannot be judged) keeps the exclusion', async () => {
+    const released: Array<[number, string | undefined]> = [];
+    const store: ExclusionStore = {
+      exclude: async () => true,
+      releaseIfOwned: async (id, _r, expected) => (released.push([id, expected]), true),
+      listOwnedTaskIds: async () => [1, 2],
+      confirmReleasable: async (id) => (id === 1 ? null : 'material-2'),
+    };
+    const r = await runDecisionInboxSync({
+      inbox: fakeInboxStore(),
+      exclusions: store,
+      fetchState: async () => openPr([]),
+    });
+    expect(r.released).toEqual([2]);
+    expect(released).toEqual([[2, 'material-2']]);
   });
 });

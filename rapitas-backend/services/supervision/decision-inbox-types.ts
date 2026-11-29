@@ -93,16 +93,25 @@ export type PrStateFetcher = (pr: PrCandidate) => Promise<PrDecisionState>;
 export interface InboxStore {
   /** Unfinished top-level tasks halted by the cost cap (collector re-checks the reason). */
   findHaltedTasks(): Promise<Array<{ id: number; title: string; haltReason: string | null }>>;
-  /** DB count of the cost-halted tasks. */
-  countBudgetHalts(): Promise<number>;
   /** Unfinished tasks whose title starts with `[Security]` (collector re-checks). */
   findSecurityTitledTasks(): Promise<Array<{ id: number; title: string }>>;
-  /** DB count of the `[Security]` tasks. */
-  countSecurityTitledTasks(): Promise<number>;
   /** Tasks waiting on an answer, with their question body. */
   findAwaitingQuestions(): Promise<Array<{ taskId: number; title: string; content: string }>>;
   /** Open PRs tied to an unfinished task. */
   findOpenPrCandidates(): Promise<PrCandidate[]>;
+  /**
+   * DB counts of the records the collectors classified (task 1537 verify, F4/F5):
+   * the count is taken over the classified ids, so a DB filter that differs from
+   * the in-code rule (SQLite's case-insensitive LIKE) can never inflate it.
+   */
+  countTasksById(ids: number[]): Promise<number>;
+  /**
+   * Which of these tasks still have a question file. One question file can
+   * yield several marked questions, so the caller counts its items per file.
+   */
+  questionTaskIdsPresent(taskIds: number[]): Promise<Set<number>>;
+  /** DB count of these open PR rows, by `(integrationId, prNumber)`. */
+  countOpenPrs(prs: Array<{ integrationId: number; prNumber: number }>): Promise<number>;
 }
 
 /** Write side: the exclusion flag and the record of who set it, each written atomically. */
@@ -117,7 +126,14 @@ export interface ExclusionStore {
    * its exclusion, nothing released or invalidated it since, flag is true),
    * recording the release in the same transaction. True when this call cleared it.
    */
-  releaseIfOwned(taskId: number, reason: string): Promise<boolean>;
+  releaseIfOwned(taskId: number, reason: string, expectedPrMaterial?: string): Promise<boolean>;
+  /**
+   * Right before a release: re-read the task's PR material, then judge its open
+   * PRs on GitHub. Returns the material when no PR waits on a person, null when
+   * one does or could not be judged. The release then refuses if the material
+   * moved (task 1537 verify, F1). Optional: in-memory stores skip it.
+   */
+  confirmReleasable?(taskId: number, fetchState: PrStateFetcher): Promise<string | null>;
   /** Tasks whose latest inbox mark is a live exclusion. */
   listOwnedTaskIds(): Promise<number[]>;
 }

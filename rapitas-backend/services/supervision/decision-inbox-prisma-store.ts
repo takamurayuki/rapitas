@@ -10,7 +10,11 @@
 import { prisma as defaultPrisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import type { PrismaClient } from '../../generated/prisma-postgres';
-import { resolveIntegrationIdForTask } from '../github/pr-lookup';
+import {
+  findDbPendingKinds,
+  readPrMaterial,
+  type DecisionDbReader,
+} from './decision-inbox-db-check';
 import {
   activeInboxExcludes,
   INBOX_EXCLUDE_CAPABILITY,
@@ -21,8 +25,12 @@ import {
   BUDGET_COST_HALT_REASON,
   type ExclusionStore,
   type InboxStore,
-  type PrCandidate,
+  type PrStateFetcher,
 } from './decision-inbox-types';
+import { protectedFilesAwaitingDecision } from './decision-inbox-pr-state';
+import { findOpenPrCandidates } from './decision-inbox-pr-candidates';
+
+export { findOpenPrCandidates } from './decision-inbox-pr-candidates';
 
 type PrismaInstance = InstanceType<typeof PrismaClient>;
 
@@ -65,10 +73,6 @@ async function withTxRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
   }
 }
 
-function repoOf(integration: { ownerName: string; repositoryName: string } | null): string | null {
-  return integration ? `${integration.ownerName}/${integration.repositoryName}` : null;
-}
-
 /**
  * Read store backed by Prisma.
  *
@@ -88,7 +92,6 @@ export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): Inbo
           take: PAGE,
         }),
       ),
-    countBudgetHalts: () => db.task.count({ where: budgetWhere }),
     findSecurityTitledTasks: () =>
       pageAll((afterId) =>
         db.task.findMany({
@@ -98,7 +101,6 @@ export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): Inbo
           take: PAGE,
         }),
       ),
-    countSecurityTitledTasks: () => db.task.count({ where: securityWhere }),
 
     async findAwaitingQuestions() {
       const tasks = await pageAll((afterId) =>
@@ -119,89 +121,33 @@ export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): Inbo
     },
 
     findOpenPrCandidates: () => findOpenPrCandidates(db),
+
+    countTasksById: (ids) =>
+      ids.length === 0 ? Promise.resolve(0) : db.task.count({ where: { id: { in: ids } } }),
+
+    async questionTaskIdsPresent(taskIds) {
+      if (taskIds.length === 0) return new Set<number>();
+      const rows = await db.workflowFile.findMany({
+        where: { fileType: 'question', taskId: { in: taskIds } },
+        select: { taskId: true },
+      });
+      return new Set(rows.map((r) => r.taskId));
+    },
+
+    async countOpenPrs(prs) {
+      if (prs.length === 0) return 0;
+      const rows = await db.gitHubPullRequest.findMany({
+        where: {
+          state: 'open',
+          OR: prs.map((p) => ({ integrationId: p.integrationId, prNumber: p.prNumber })),
+        },
+        select: { integrationId: true, prNumber: true },
+      });
+      const present = new Set(rows.map((r) => `${r.integrationId}|${r.prNumber}`));
+      // One per listed PR: a PR tied to two tasks is two decisions, as in the list.
+      return prs.filter((p) => present.has(`${p.integrationId}|${p.prNumber}`)).length;
+    },
   };
-}
-
-const INTEGRATION_SELECT = { select: { ownerName: true, repositoryName: true } } as const;
-
-/**
- * Open PRs tied to an unfinished task: the direct `linkedTaskId` link, then the `githubPrId` fallback.
- *
- * @param db - Prisma client / Prismaクライアント
- * @param onlyTaskId - Restrict to one task (the claim check) / 対象タスクを限定
- * @returns PR candidates, possibly the same PR twice (the collector dedupes) / PR候補
- */
-export async function findOpenPrCandidates(
-  db: PrismaInstance,
-  onlyTaskId?: number,
-): Promise<PrCandidate[]> {
-  const direct = await db.gitHubPullRequest.findMany({
-    where: { state: 'open', linkedTaskId: onlyTaskId ?? { not: null } },
-    select: {
-      integrationId: true,
-      prNumber: true,
-      linkedTaskId: true,
-      integration: INTEGRATION_SELECT,
-    },
-  });
-  const fallbackTasks = await db.task.findMany({
-    where: {
-      githubPrId: { not: null },
-      status: UNFINISHED,
-      ...(onlyTaskId != null && { id: onlyTaskId }),
-    },
-    select: { id: true, githubPrId: true },
-  });
-  const taskIds = [
-    ...new Set([
-      ...direct.flatMap((p) => (p.linkedTaskId == null ? [] : [p.linkedTaskId])),
-      ...fallbackTasks.map((t) => t.id),
-    ]),
-  ];
-  if (taskIds.length === 0) return [];
-  const tasks = await db.task.findMany({
-    where: { id: { in: taskIds }, status: UNFINISHED },
-    select: { id: true, workingDirectory: true, theme: { select: { workingDirectory: true } } },
-  });
-  const cwdOf = new Map(
-    tasks.map((t) => [t.id, t.theme?.workingDirectory ?? t.workingDirectory ?? null]),
-  );
-  const out: PrCandidate[] = [];
-  for (const p of direct) {
-    if (p.linkedTaskId == null || !cwdOf.has(p.linkedTaskId)) continue;
-    out.push({
-      taskId: p.linkedTaskId,
-      integrationId: p.integrationId,
-      prNumber: p.prNumber,
-      repository: repoOf(p.integration),
-      cwd: cwdOf.get(p.linkedTaskId) ?? null,
-    });
-  }
-  for (const t of fallbackTasks) {
-    if (t.githubPrId == null || !cwdOf.has(t.id)) continue;
-    // PR numbers are unique only per repository, so the number is looked up in the task's own integration.
-    const integrationId = await resolveIntegrationIdForTask(db, t.id).catch(() => null);
-    if (integrationId == null) continue;
-    const row = await db.gitHubPullRequest.findFirst({
-      where: { integrationId, prNumber: t.githubPrId, state: 'open' },
-      select: {
-        integrationId: true,
-        prNumber: true,
-        linkedTaskId: true,
-        integration: INTEGRATION_SELECT,
-      },
-    });
-    // A row linked to another task belongs to that task, not to this fallback.
-    if (!row || (row.linkedTaskId != null && row.linkedTaskId !== t.id)) continue;
-    out.push({
-      taskId: t.id,
-      integrationId: row.integrationId,
-      prNumber: row.prNumber,
-      repository: repoOf(row.integration),
-      cwd: cwdOf.get(t.id) ?? null,
-    });
-  }
-  return out;
 }
 
 /**
@@ -233,7 +179,7 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
         }),
       ),
 
-    releaseIfOwned: (taskId, reason) =>
+    releaseIfOwned: (taskId, reason, expectedPrMaterial) =>
       withTxRetry(() =>
         db.$transaction(async (tx) => {
           // Same-value write first: it takes the Task row's write order before the marks are read.
@@ -247,6 +193,17 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
           });
           const excludeId = activeInboxExcludes(rows).get(taskId);
           if (excludeId == null) return false; // a person took it over, or it was never ours
+          // Task 1537 verify F1: the collection is already stale here. Re-check, under
+          // the row's write order, what the DB alone can tell, and that no PR row
+          // appeared or moved since GitHub was last asked; otherwise keep the exclusion.
+          const reader = tx as unknown as DecisionDbReader;
+          if ((await findDbPendingKinds(reader, taskId)).length > 0) return false;
+          if (
+            expectedPrMaterial !== undefined &&
+            (await readPrMaterial(reader, taskId)) !== expectedPrMaterial
+          ) {
+            return false;
+          }
           const cleared = lock.count === 1;
           if (cleared) {
             await tx.task.update({ where: { id: taskId }, data: { autoRunExcluded: false } });
@@ -266,6 +223,20 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
           return cleared;
         }),
       ),
+
+    async confirmReleasable(taskId: number, fetchState: PrStateFetcher) {
+      // Material first: anything linked while GitHub is asked below makes the release refuse.
+      const material = await readPrMaterial(db as unknown as DecisionDbReader, taskId);
+      if (material == null) return null;
+      for (const pr of await findOpenPrCandidates(db, taskId)) {
+        try {
+          if (protectedFilesAwaitingDecision(await fetchState(pr)).length > 0) return null;
+        } catch {
+          return null; // could not judge: keep the exclusion
+        }
+      }
+      return material;
+    },
 
     async listOwnedTaskIds() {
       const rows = await db.assistantAction.findMany({

@@ -21,18 +21,72 @@ const log = createLogger('workflow-queue:decision');
 export interface ClaimDecision {
   blocked: boolean;
   reason: 'auto_run_excluded' | 'awaiting_human_decision' | 'decision_check_failed' | null;
-  /** Task.updatedAt at the check; the transaction refuses the claim if it moved. */
-  updatedAt: number | null;
+  /**
+   * The task's decision material at the check — its row, its question file and
+   * the open PR rows tied to it. The transaction refuses the claim if any moved.
+   */
+  fingerprint: string | null;
 }
 
-/** The Task delegate the in-transaction re-check reads. */
-interface TaskReader {
+/** The delegates the decision fingerprint reads (the client or a transaction). */
+interface DecisionReader {
   task: {
     findUnique(args: {
       where: { id: number };
-      select: { autoRunExcluded: true; updatedAt: true };
-    }): Promise<{ autoRunExcluded: boolean; updatedAt: Date } | null>;
+      select: { autoRunExcluded: true; updatedAt: true; githubPrId: true };
+    }): Promise<{ autoRunExcluded: boolean; updatedAt: Date; githubPrId: number | null } | null>;
   };
+  workflowFile: {
+    findFirst(args: {
+      where: { taskId: number; fileType: 'question' };
+      select: { id: true; updatedAt: true };
+    }): Promise<{ id: number; updatedAt: Date } | null>;
+  };
+  gitHubPullRequest: {
+    findMany(args: {
+      where: {
+        state: 'open';
+        OR: Array<{ linkedTaskId: number } | { prNumber: number }>;
+      };
+      select: { id: true; updatedAt: true };
+      orderBy: { id: 'asc' };
+    }): Promise<Array<{ id: number; updatedAt: Date }>>;
+  };
+}
+
+/**
+ * Everything the decision verdict was read from, as one comparable string.
+ * Linking a PR or replacing a question does not touch `Task.updatedAt`, so the
+ * row time alone let a claim through on a stale verdict (task 1537 verify, F3).
+ *
+ * @returns The fingerprint, or null when the task row is gone / 判断材料の指紋
+ */
+async function readDecisionFingerprint(db: DecisionReader, taskId: number): Promise<string | null> {
+  const task = await db.task.findUnique({
+    where: { id: taskId },
+    select: { autoRunExcluded: true, updatedAt: true, githubPrId: true },
+  });
+  if (!task) return null;
+  const question = await db.workflowFile.findFirst({
+    where: { taskId, fileType: 'question' },
+    select: { id: true, updatedAt: true },
+  });
+  const prs = await db.gitHubPullRequest.findMany({
+    where: {
+      state: 'open',
+      OR: [
+        { linkedTaskId: taskId },
+        ...(task.githubPrId != null ? [{ prNumber: task.githubPrId }] : []),
+      ],
+    },
+    select: { id: true, updatedAt: true },
+    orderBy: { id: 'asc' },
+  });
+  return JSON.stringify({
+    t: [task.updatedAt.getTime(), task.autoRunExcluded, task.githubPrId],
+    q: question ? [question.id, question.updatedAt.getTime()] : null,
+    p: prs.map((r) => [r.id, r.updatedAt.getTime()]),
+  });
 }
 
 /**
@@ -45,31 +99,32 @@ interface TaskReader {
  */
 export async function readClaimDecision(taskId: number): Promise<ClaimDecision> {
   try {
+    // Read first, so any change made while GitHub is consulted below shows in the transaction.
+    const fingerprint = await readDecisionFingerprint(prisma as unknown as DecisionReader, taskId);
     const task = await prisma.task.findUnique({
       where: { id: taskId },
-      select: { autoRunExcluded: true, updatedAt: true },
+      select: { autoRunExcluded: true },
     });
-    const updatedAt = task?.updatedAt ? task.updatedAt.getTime() : null;
-    if (task?.autoRunExcluded) return { blocked: true, reason: 'auto_run_excluded', updatedAt };
+    if (task?.autoRunExcluded) return { blocked: true, reason: 'auto_run_excluded', fingerprint };
     const kinds = await findPendingDecisionKinds(taskId, {
       db: prisma,
       fetchState: ghPrStateFetcher,
     });
     if (kinds.length > 0) {
       log.info({ taskId, kinds }, 'claim refused — the task waits on a person');
-      return { blocked: true, reason: 'awaiting_human_decision', updatedAt };
+      return { blocked: true, reason: 'awaiting_human_decision', fingerprint };
     }
-    return { blocked: false, reason: null, updatedAt };
+    return { blocked: false, reason: null, fingerprint };
   } catch (err) {
     log.warn({ err, taskId }, 'decision check failed — claim refused until the next pass');
-    return { blocked: true, reason: 'decision_check_failed', updatedAt: null };
+    return { blocked: true, reason: 'decision_check_failed', fingerprint: null };
   }
 }
 
 /**
- * Re-check inside the claim transaction: still not excluded, and the task row
- * unchanged since {@link readClaimDecision} (an answer, a new question or a
- * halt in between means the earlier verdict is stale).
+ * Re-check inside the claim transaction: still not excluded, and none of the
+ * decision material (task row, question file, open PR rows) changed since
+ * {@link readClaimDecision} — a change means the earlier verdict is stale.
  *
  * @param tx - Transaction client / トランザクションクライアント
  * @param taskId - Candidate task / 候補タスク
@@ -77,15 +132,12 @@ export async function readClaimDecision(taskId: number): Promise<ClaimDecision> 
  * @returns True when the claim may proceed / 取得してよければtrue
  */
 export async function claimStillAllowed(
-  tx: TaskReader,
+  tx: unknown,
   taskId: number,
   decision: ClaimDecision,
 ): Promise<boolean> {
-  if (decision.blocked) return false;
-  const row = await tx.task.findUnique({
-    where: { id: taskId },
-    select: { autoRunExcluded: true, updatedAt: true },
-  });
-  if (!row || row.autoRunExcluded) return false;
-  return row.updatedAt.getTime() === decision.updatedAt;
+  if (decision.blocked || decision.fingerprint == null) return false;
+  const now = await readDecisionFingerprint(tx as DecisionReader, taskId);
+  if (now == null || (JSON.parse(now) as { t: [number, boolean] }).t[1]) return false;
+  return now === decision.fingerprint;
 }

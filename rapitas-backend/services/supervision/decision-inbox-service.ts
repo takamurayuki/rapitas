@@ -70,7 +70,7 @@ export async function runDecisionInboxSync(
 ): Promise<{ excluded: number[]; released: number[] }> {
   const collection = await collectDecisions(deps.inbox, deps.fetchState);
   const excluded = await applyInboxExclusions(collection.items, deps.exclusions);
-  const released = await reconcileInboxExclusions(collection, deps.exclusions);
+  const released = await reconcileInboxExclusions(collection, deps.exclusions, deps.fetchState);
   return { excluded, released };
 }
 
@@ -156,10 +156,18 @@ export async function listInboxHeldTaskIds(): Promise<number[]> {
 const SYNC_INTERVAL_MS = 60_000;
 let timer: ReturnType<typeof setInterval> | null = null;
 
-/** Start the periodic sync (one pass now, then every minute); a failed pass never stops the timer. */
-export function startDecisionInboxScheduler(intervalMs: number = SYNC_INTERVAL_MS): void {
+/**
+ * Start the periodic sync (one pass now, then every minute); a failed pass never stops the timer.
+ *
+ * @param intervalMs - Period / 周期
+ * @param deps - Collaborators (tests) / 依存
+ */
+export function startDecisionInboxScheduler(
+  intervalMs: number = SYNC_INTERVAL_MS,
+  deps: DecisionInboxDeps = productionDeps,
+): void {
   if (timer) return;
-  const run = () => requestDecisionInboxReconcile('timer');
+  const run = () => requestDecisionInboxReconcile('timer', deps);
   run();
   timer = setInterval(run, intervalMs);
 }

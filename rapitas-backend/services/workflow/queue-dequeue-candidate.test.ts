@@ -108,7 +108,7 @@ const taskRowConfirmedAbsentMock = mock((_taskId: number) => Promise.resolve(fal
 
 // Task 1537's claim decision reads the DB and GitHub; this file's fake prisma has neither, so it is stubbed to "not blocked".
 mock.module('./queue-dequeue-candidate-decision', () => ({
-  readClaimDecision: async () => ({ blocked: false, reason: null, updatedAt: null }),
+  readClaimDecision: async () => ({ blocked: false, reason: null, fingerprint: '' }),
   claimStillAllowed: async () => true,
 }));
 
