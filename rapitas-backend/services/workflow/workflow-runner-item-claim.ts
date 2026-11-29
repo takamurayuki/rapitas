@@ -19,6 +19,17 @@ import { AWAITING_REQUIRED_MERGE_CAUSE } from './required-merge-hold';
 import { isItemStillOwned } from './awaiting-ci-lookup';
 import type { ItemClaim } from './workflow-runner.types';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import {
+  canResumeYield,
+  ownedPhase,
+  resumedPhase,
+  withQueueResult,
+  yieldOf,
+} from './auto-run/ci-wait/ci-repair-handoff';
+import {
+  parkAtPhaseBoundary,
+  reportPhaseBoundary,
+} from './auto-run/ci-wait/ci-repair-preempt-park';
 
 const log = createLogger('workflow-runner');
 
@@ -226,8 +237,56 @@ export async function claimAdvance(
   taskId: number,
   currentStatus: string,
 ): Promise<Advancer> {
-  const owned = await runIfOwned(claim, taskId, ADVANCING_PHASE, async () => null);
-  if (owned.ran) return orchestrator;
+  let boundary: Awaited<ReturnType<typeof parkAtPhaseBoundary>> = null;
+  let resume: Parameters<typeof resumedPhase.run>[0] | undefined;
+  let allowed = true;
+  const owned = await runIfOwned(
+    claim,
+    taskId,
+    ADVANCING_PHASE,
+    async () => null,
+    false,
+    async (tx) => {
+      const item = await tx.workflowQueueItem.findUnique({ where: { id: claim.itemId } });
+      if (item?.themeId == null) return;
+      const entry = yieldOf(item);
+      if (entry) {
+        allowed =
+          entry.state === 'resuming' &&
+          entry.phase === currentStatus &&
+          (await canResumeYield(tx, entry));
+        if (allowed) resume = { claim, taskId, themeId: item.themeId, entry };
+        return;
+      }
+      boundary = await parkAtPhaseBoundary(tx, claim, taskId, currentStatus);
+      if (boundary?.parked) {
+        allowed = false;
+        return;
+      }
+      await tx.workflowQueueItem.updateMany({
+        where: ownedWhere(claim),
+        data: { result: withQueueResult(item, { ciRepairBoundaryPhase: currentStatus }) },
+      });
+    },
+  );
+  if (owned.ran) reportPhaseBoundary(boundary, currentStatus);
+  if (owned.ran && allowed)
+    return {
+      advanceWorkflow: (...args) =>
+        ownedPhase.run({ claim, taskId }, () => {
+          const advance = () => orchestrator.advanceWorkflow(...args);
+          const phase = resume;
+          if (!phase) return advance();
+          return resumedPhase.run(phase, async () => {
+            try {
+              return await advance();
+            } finally {
+              phase.removeListener?.();
+              await phase.recorded;
+            }
+          });
+        }),
+    };
   // Handed back: report "someone else owns it" — the loop's skip branch then only re-queues
   // through the guarded writer, which is a no-op for a handed-back item.
   return {

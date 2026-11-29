@@ -14,6 +14,10 @@ import { createLogger } from '../../../../config/logger';
 import * as service from '../theme-auto-run-service';
 import type { ThemeActiveSet } from './parallel-types';
 import { parseCompanions, serializeCompanions, isValidCompanionJson } from './companion-json';
+import { reservationMembers, writeThemeReservation } from './theme-active-set-reservation';
+
+export { reservationMembers, writeThemeReservation } from './theme-active-set-reservation';
+export type { ThemeReservation } from './theme-active-set-reservation';
 
 const log = createLogger('theme-active-set');
 
@@ -134,31 +138,29 @@ export function activeTaskIds(set: ThemeActiveSet): number[] {
   return set.headTaskId != null ? [set.headTaskId, ...ids] : ids;
 }
 
-/**
- * Add a companion with a compare-and-set on the JSON read, while the theme is
- * running. Returns false when the column is unwritable (old client) or the
- * write kept losing races.
- *
- * @param prisma - Prisma client / Prismaクライアント
- * @param themeId - Theme / テーマID
- * @param taskId - Task to add / 追加するタスク
- * @param now - Tenure origin (epoch ms) / 在籍開始時刻
- * @returns Whether the task now holds a companion slot / 追加できたか
- */
+/** 稼働中のテーマに同伴を予約する。競合したら上限の読取から再試行する。 */
 export async function addCompanion(
   prisma: PrismaClient,
   themeId: number,
   taskId: number,
   now: number = Date.now(),
+  maxMembers = Number.POSITIVE_INFINITY,
 ): Promise<boolean> {
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
-    const set = await loadThemeActiveSet(prisma, themeId);
-    if (!set.readable) return false;
-    if (activeTaskIds(set).includes(taskId)) return true;
-    const next = serializeCompanions([...set.companions, { taskId, since: now }]);
     try {
-      const where = { themeId, status: 'running', companionTasksJson: set.raw };
-      if (await casUpdate(prisma, where, { companionTasksJson: next })) return true;
+      const row = await prisma.themeAutoRun.findFirst({ where: { themeId } });
+      if (
+        !row ||
+        row.status !== 'running' ||
+        row.enabled === false ||
+        !isValidCompanionJson(row.companionTasksJson)
+      )
+        return false;
+      const members = reservationMembers(row);
+      if (members.some((member) => member.taskId === taskId)) return true;
+      if (members.length >= maxMembers) return false;
+      if (await writeThemeReservation(prisma, row, [...members, { taskId, since: now }]))
+        return true;
     } catch (err) {
       log.warn({ err, themeId, taskId }, 'companion add failed — staying one at a time');
       return false;
