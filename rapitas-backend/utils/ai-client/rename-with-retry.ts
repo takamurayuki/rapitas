@@ -12,7 +12,7 @@ const TRANSIENT_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 /** A rename that still failed with a transient code after every retry. */
 export class TransientRenameError extends Error {
-  constructor(readonly cause: unknown) {
+  constructor(override readonly cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause));
     this.name = 'TransientRenameError';
   }
