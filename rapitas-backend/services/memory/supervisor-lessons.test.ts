@@ -1,0 +1,217 @@
+/**
+ * supervisor-lessons テスト（DB とキューの代わりを使う）
+ *
+ * 受入条件4: 監督の教訓を出どころ（supervisor_lesson と sourceRef「監督の教訓 YYYY-MM-DD」）と日付つきで取り込める。
+ * 似た既存行があっても別の行になる、30日の固定、検証キュー、再実行の冪等、本文変更で版を上げる、
+ * 不正入力の拒否、キュー投入失敗からの回復、取り消しで rejected になることを確かめる。
+ */
+import { describe, expect, test } from 'bun:test';
+import {
+  SUPERVISOR_LESSON_PIN_DAYS,
+  importSupervisorLessons,
+  revokeSupervisorLesson,
+  validateSupervisorLesson,
+  type SupervisorLessonDeps,
+} from './supervisor-lessons';
+
+type Row = Record<string, unknown> & { id: number };
+const NOW = new Date('2026-11-30T00:00:00Z');
+
+function harness(seed: Row[] = [], opts: { failQueue?: boolean } = {}) {
+  const rows: Row[] = [...seed];
+  const queued: Array<{ type: string; payload: Record<string, unknown>; priority: number }> = [];
+  const deleted: number[] = [];
+  let invalidated = 0;
+  let failQueue = opts.failQueue ?? false;
+  const match = (r: Row, where: Record<string, unknown>) =>
+    Object.entries(where).every(([k, v]) => r[k] === v);
+  const deps: SupervisorLessonDeps = {
+    db: {
+      knowledgeEntry: {
+        findFirst: async ({ where }) => rows.find((r) => match(r, where)) ?? null,
+        create: async ({ data }) => {
+          const row = {
+            id: rows.length + 100,
+            entryVersion: 1,
+            validationStatus: 'pending',
+            ...data,
+          };
+          rows.push(row as Row);
+          return row as Row;
+        },
+        update: async ({ where, data }) => {
+          const row = rows.find((r) => r.id === where.id)!;
+          for (const [k, v] of Object.entries(data)) {
+            row[k] =
+              v && typeof v === 'object' && 'increment' in (v as object)
+                ? (row[k] as number) + (v as { increment: number }).increment
+                : v;
+          }
+          return row;
+        },
+      },
+    },
+    queue: {
+      enqueue: async (type, payload, priority) => {
+        if (failQueue) throw new Error('queue down');
+        queued.push({ type, payload, priority });
+      },
+    },
+    deleteEmbedding: (id) => {
+      deleted.push(id);
+    },
+    invalidateLexicalIndex: () => {
+      invalidated += 1;
+    },
+    now: () => NOW,
+  };
+  return {
+    rows,
+    queued,
+    deleted,
+    deps,
+    invalidated: () => invalidated,
+    setFailQueue: (v: boolean) => {
+      failQueue = v;
+    },
+  };
+}
+
+const lesson = {
+  slug: 'exclusion-does-not-stop-inflight',
+  title: '除外は進行中の作業を止めない',
+  content:
+    'autoRunExcluded だけでは列の作業が自動マージまで進む。session stop と stop-execution まで行う。',
+  date: '2026-11-28',
+};
+
+describe('importSupervisorLessons', () => {
+  test('出どころと日付つきで保存し、30日固定し、検証を積む', async () => {
+    const h = harness();
+    const r = await importSupervisorLessons([lesson], h.deps);
+    expect(r.ok).toBe(true);
+    expect(r.results[0].status).toBe('created');
+    const row = h.rows[0];
+    expect(row.sourceType).toBe('supervisor_lesson');
+    expect(row.sourceId).toBe('supervisor_lesson:exclusion-does-not-stop-inflight');
+    expect(row.sourceRef).toBe('監督の教訓 2026-11-28');
+    expect(row.category).toBe('procedure');
+    expect(row.validationStatus).toBe('pending');
+    expect((row.pinnedUntil as Date).getTime()).toBe(
+      NOW.getTime() + SUPERVISOR_LESSON_PIN_DAYS * 86_400_000,
+    );
+    expect(h.queued.map((q) => [q.type, q.priority])).toEqual([
+      ['embed', 10],
+      ['validate', 5],
+      ['detect_contradiction', 3],
+    ]);
+    expect(JSON.parse(row.tags as string)).toEqual(['supervisor_lesson']);
+    expect(h.invalidated()).toBeGreaterThan(0);
+  });
+
+  test('本文の似た既存の知識があっても別の行になる（吸収されない）', async () => {
+    const h = harness([
+      {
+        id: 1,
+        sourceType: 'task_pattern',
+        sourceId: null,
+        title: lesson.title,
+        content: lesson.content,
+      },
+    ]);
+    await importSupervisorLessons([lesson], h.deps);
+    expect(h.rows).toHaveLength(2);
+    expect(h.rows[1].sourceType).toBe('supervisor_lesson');
+  });
+
+  test('同じ slug・同じ本文の再実行では何もしない', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    const before = h.queued.length;
+    const r = await importSupervisorLessons([lesson], h.deps);
+    expect(r.results[0].status).toBe('unchanged');
+    expect(h.rows).toHaveLength(1);
+    expect(h.queued.length).toBe(before);
+  });
+
+  test('本文を変えて再実行すると版を上げ、30日を設定し直し、検証を積み直す', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    const r = await importSupervisorLessons(
+      [{ ...lesson, content: `${lesson.content} 追記`, date: '2026-11-29' }],
+      h.deps,
+    );
+    expect(r.results[0].status).toBe('updated');
+    expect(h.rows).toHaveLength(1);
+    expect(h.rows[0].entryVersion).toBe(2);
+    expect(h.rows[0].sourceRef).toBe('監督の教訓 2026-11-29');
+    expect(h.queued.filter((q) => q.type === 'validate')).toHaveLength(2);
+  });
+
+  test('キューへの投入が失敗しても行は残り、再実行で積まれる', async () => {
+    const h = harness([], { failQueue: true });
+    const r = await importSupervisorLessons([lesson], h.deps);
+    expect(r.results[0].status).toBe('queue_failed');
+    expect(h.rows).toHaveLength(1);
+    h.setFailQueue(false);
+    const again = await importSupervisorLessons([lesson], h.deps);
+    expect(again.results[0].status).toBe('requeued');
+    expect(h.queued.map((q) => q.type)).toContain('validate');
+    expect(JSON.parse(h.rows[0].tags as string)).toEqual(['supervisor_lesson']);
+  });
+
+  test('1件でも不正なら何も書かない', async () => {
+    const h = harness();
+    const r = await importSupervisorLessons([lesson, { ...lesson, slug: 'Bad Slug' }], h.deps);
+    expect(r.ok).toBe(false);
+    expect(h.rows).toHaveLength(0);
+  });
+});
+
+describe('validateSupervisorLesson', () => {
+  test.each([
+    ['slug の形式', { slug: 'A_b' }],
+    ['日付の形式', { date: '2026/11/28' }],
+    ['存在しない日付', { date: '2026-13-40' }],
+    ['題名が長すぎる', { title: 'あ'.repeat(201) }],
+    ['本文が長すぎる', { content: 'あ'.repeat(4001) }],
+    ['空の本文', { content: '  ' }],
+    ['秘密らしい文字列', { content: 'token sk-abcdefghijklmnopqrstuvwxyz を使う' }],
+    ['ユーザー名を含む Windows の絶対パス', { content: 'C:\\Users\\someone\\notes.md を見る' }],
+    ['ユーザー名を含む POSIX の絶対パス', { content: '/home/someone/notes.md を見る' }],
+  ])('%s を拒否する', (_name, over) => {
+    expect(validateSupervisorLesson({ ...lesson, ...over }).ok).toBe(false);
+  });
+
+  test('正しい入力は通る', () => {
+    expect(validateSupervisorLesson(lesson).ok).toBe(true);
+    expect(validateSupervisorLesson(null).ok).toBe(false);
+  });
+});
+
+describe('revokeSupervisorLesson', () => {
+  test('rejected にし、固定を外し、埋め込みと語の索引から外す', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    const id = h.rows[0].id;
+    const r = await revokeSupervisorLesson(lesson.slug, h.deps);
+    expect(r).toEqual({ revoked: true, id });
+    expect(h.rows[0].validationStatus).toBe('rejected');
+    expect(h.rows[0].pinnedUntil).toBeNull();
+    expect(h.deleted).toEqual([id]);
+  });
+
+  test('存在しない slug は revoked:false', async () => {
+    const h = harness();
+    expect(await revokeSupervisorLesson('nope', h.deps)).toEqual({ revoked: false });
+  });
+
+  test('取り消した教訓を同じ本文で再取り込みすると検証からやり直す', async () => {
+    const h = harness();
+    await importSupervisorLessons([lesson], h.deps);
+    await revokeSupervisorLesson(lesson.slug, h.deps);
+    const r = await importSupervisorLessons([lesson], h.deps);
+    expect(r.results[0].status).toBe('updated');
+    expect(h.rows[0].validationStatus).toBe('pending');
+  });
+});

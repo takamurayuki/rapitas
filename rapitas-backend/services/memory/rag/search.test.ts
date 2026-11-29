@@ -273,3 +273,32 @@ describe('searchKnowledge — candidateIds (task 1606)', () => {
     expect(mockGenerateEmbedding).toHaveBeenCalledWith('q2', 'query');
   });
 });
+
+describe('searchKnowledge — supervisor lessons are not excluded by default (task 1606, D1-3)', () => {
+  test('where に sourceType の絞り込みがなく、教訓の行もそのまま返る', async () => {
+    mockFindMany.mockClear();
+    mockSearchSimilar.mockReturnValueOnce([
+      { knowledgeEntryId: 7, similarity: 0.9, textPreview: null },
+    ]);
+    mockFindMany.mockResolvedValueOnce([
+      {
+        id: 7,
+        title: '除外は進行中の作業を止めない',
+        content: 'c',
+        category: 'procedure',
+        confidence: 1,
+        forgettingStage: 'active',
+        tags: '["supervisor_lesson"]',
+        createdAt: new Date(),
+        taskId: null,
+        validationStatus: 'pending',
+      },
+    ]);
+    const result = await searchKnowledge({ query: 'q' });
+    expect(result.map((r) => r.id)).toEqual([7]);
+    const where = (mockFindMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0]
+      .where;
+    expect('sourceType' in where).toBe(false);
+    expect(where.validationStatus).toEqual({ not: 'rejected' });
+  });
+});
