@@ -62,7 +62,7 @@ type ModelPipeline = (
 export async function createModelEmbedder(
   model: string,
 ): Promise<(text: string, purpose: EmbeddingPurpose) => Promise<number[]>> {
-  const mod = (await import('@xenova/transformers')) as {
+  const mod = (await import('@xenova/transformers')) as unknown as {
     pipeline: (task: string, model: string) => Promise<unknown>;
     env?: { backends?: { onnx?: { wasm?: Record<string, unknown> } } };
   };

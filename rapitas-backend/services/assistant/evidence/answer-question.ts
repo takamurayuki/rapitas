@@ -1,0 +1,205 @@
+/**
+ * answer-question
+ *
+ * ラピ's entry point for answering a question.md (task 1606). With
+ * `useKnowledge: true` it gathers decision evidence and passes it to the model
+ * as fenced DATA; with `false` it answers without any evidence section, so
+ * task 1603's shadow answers can compare the two. A contradiction that needs a
+ * human escalates WITHOUT calling the model. The decision text always carries
+ * the evidence refs / dates / relevance, or `根拠なし`.
+ * NOT responsible for saving the answer or for shadow-answer bookkeeping (1603).
+ */
+import { createLogger } from '../../../config/logger';
+import { sendAIMessage } from '../../../utils/ai-client';
+import {
+  parseQuestionOptionsBlock,
+  type ParsedQuestionBlock,
+} from '../../workflow/question-options-parser';
+import { gatherDecisionEvidence } from './gather-decision-evidence';
+import { EVIDENCE_NONE_TEXT, toEvidenceView, wrapEvidenceForPrompt } from './evidence-render';
+import type { EvidenceBundle } from './evidence-types';
+
+const log = createLogger('assistant:answer-question');
+
+/** Calls a model; returns its raw text. Injected in tests. */
+export type AnswerChooser = (input: { systemPrompt: string; prompt: string }) => Promise<string>;
+
+/** Input of {@link answerQuestionWithEvidence}. */
+export interface AnswerQuestionInput {
+  /** question.md body (must contain a `json:options` block). */
+  questionMarkdown: string;
+  taskId?: number | null;
+  themeId?: number | null;
+  files?: string[];
+  useKnowledge: boolean;
+  asOf?: Date;
+  excludeTransitionId?: number;
+  chooser?: AnswerChooser;
+  now?: Date;
+}
+
+/** Outcome of one ラピ answer. */
+export interface RapiAnswer {
+  outcome: 'answered' | 'escalate';
+  reason?: 'no_options_block' | 'needs_human' | 'model_unavailable' | 'invalid_choice';
+  selections: Array<{ questionId: string; selectedKey: string; reason: string }>;
+  /** Human-readable decision with its evidence (refs, dates, relevance) or `根拠なし`. */
+  decisionText: string;
+  evidence: EvidenceBundle | null;
+  usedKnowledge: boolean;
+}
+
+const SYSTEM_PROMPT = [
+  'あなたは開発タスクの監督「ラピ」です。question.md の各質問に対し、選択肢の key を1つ選びます。',
+  '出力は JSON のみ: {"selections":[{"questionId":"Q1","selectedKey":"A","reason":"1〜2文","refs":["K-12"]}]}',
+  '根拠に使った過去の記録の番号を refs に入れ、使わなかったら空配列にする。',
+].join('\n');
+
+const PATH_RE = /[\w.@-]+(?:\/[\w.@-]+)+\.[a-z]{1,5}\b/gi;
+
+/** Paths mentioned in the question, for the structural facet filter. */
+function pathsIn(text: string): string[] {
+  return [...new Set(text.match(PATH_RE) ?? [])].slice(0, 20);
+}
+
+function questionText(block: ParsedQuestionBlock): string {
+  return block.questions
+    .map((q) => {
+      const opts = q.options.map(
+        (o) => `  - ${o.key}: ${o.label}${o.consequence ? `（${o.consequence}）` : ''}`,
+      );
+      return `${q.id}: ${q.summary}\n${opts.join('\n')}`;
+    })
+    .join('\n\n');
+}
+
+const defaultChooser: AnswerChooser = async ({ systemPrompt, prompt }) => {
+  // 'ollama' is the house routing for auxiliary work (local model, then the subscription CLI).
+  const res = await sendAIMessage({
+    provider: 'ollama',
+    systemPrompt,
+    maxTokens: 1024,
+    messages: [{ role: 'user', content: prompt }],
+  });
+  return res.content;
+};
+
+function parseChoices(raw: string, block: ParsedQuestionBlock): RapiAnswer['selections'] | null {
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[0]) as { selections?: unknown };
+    if (!Array.isArray(parsed.selections)) return null;
+    const out: RapiAnswer['selections'] = [];
+    for (const q of block.questions) {
+      const s = (parsed.selections as Record<string, unknown>[]).find(
+        (x) => x?.questionId === q.id,
+      );
+      const key = typeof s?.selectedKey === 'string' ? s.selectedKey : null;
+      if (!key || !q.options.some((o) => o.key === key)) return null;
+      out.push({
+        questionId: q.id,
+        selectedKey: key,
+        reason: typeof s?.reason === 'string' ? s.reason.slice(0, 300) : '',
+      });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function evidenceSection(evidence: EvidenceBundle | null, now: Date): string {
+  if (!evidence) return `根拠: ${EVIDENCE_NONE_TEXT}（知識を引かない回答）`;
+  if (evidence.status !== 'ok') return `根拠: ${evidence.text}`;
+  const lines = toEvidenceView(evidence, now).items.map(
+    (i) =>
+      `- ${i.ref}（${i.date}、関連度 ${i.relevance.toFixed(2)}）${i.note ? `（${i.note}）` : ''}`,
+  );
+  return `根拠:\n${lines.join('\n')}`;
+}
+
+/**
+ * Answer a question.md as ラピ, with or without past knowledge.
+ *
+ * @param input - Question, scope, knowledge switch, cut-off. / 質問と条件
+ * @returns The answer or an escalation, with the decision text. / 回答または人への回付
+ */
+export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Promise<RapiAnswer> {
+  const now = input.now ?? new Date();
+  const block = parseQuestionOptionsBlock(input.questionMarkdown);
+  const usedKnowledge = input.useKnowledge;
+  if (!block) {
+    return {
+      outcome: 'escalate',
+      reason: 'no_options_block',
+      selections: [],
+      decisionText: '選択肢のブロックがないため人に回す',
+      evidence: null,
+      usedKnowledge,
+    };
+  }
+  const qText = questionText(block);
+  const evidence = input.useKnowledge
+    ? await gatherDecisionEvidence(
+        {
+          kind: 'question',
+          text: `${qText}\n${input.questionMarkdown.slice(0, 3000)}`,
+          taskId: input.taskId,
+          themeId: input.themeId,
+          files: [...(input.files ?? []), ...pathsIn(input.questionMarkdown)],
+          questionKind: block.kind ?? null,
+          asOf: input.asOf,
+          excludeTransitionId: input.excludeTransitionId,
+        },
+        { now },
+      )
+    : null;
+  const evidenceText = evidenceSection(evidence, now);
+  if (evidence?.needsHuman) {
+    return {
+      outcome: 'escalate',
+      reason: 'needs_human',
+      selections: [],
+      decisionText: `食い違う知識があり、どちらを採るかを人が決める必要がある。\n${evidenceText}`,
+      evidence,
+      usedKnowledge,
+    };
+  }
+  const prompt = evidence ? `${qText}\n\n${wrapEvidenceForPrompt(evidence.text)}` : qText;
+  let raw: string;
+  try {
+    raw = await (input.chooser ?? defaultChooser)({ systemPrompt: SYSTEM_PROMPT, prompt });
+  } catch (err) {
+    log.info({ err }, '[answer-question] model unavailable — escalating');
+    return {
+      outcome: 'escalate',
+      reason: 'model_unavailable',
+      selections: [],
+      decisionText: `モデルを呼べないため人に回す。\n${evidenceText}`,
+      evidence,
+      usedKnowledge,
+    };
+  }
+  const selections = parseChoices(raw, block);
+  if (!selections) {
+    return {
+      outcome: 'escalate',
+      reason: 'invalid_choice',
+      selections: [],
+      decisionText: `選択肢にない回答だったため人に回す。\n${evidenceText}`,
+      evidence,
+      usedKnowledge,
+    };
+  }
+  const chosen = selections.map(
+    (s) => `${s.questionId}: ${s.selectedKey}${s.reason ? `（${s.reason}）` : ''}`,
+  );
+  return {
+    outcome: 'answered',
+    selections,
+    decisionText: `${chosen.join('\n')}\n${evidenceText}`,
+    evidence,
+    usedKnowledge,
+  };
+}
