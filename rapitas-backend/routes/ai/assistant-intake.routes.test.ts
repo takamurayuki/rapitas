@@ -66,7 +66,8 @@ let modelReply: string | Error = JSON.stringify({
 // process-wide, and a one-export stub broke every other importer (#1286).
 mock.module('../../utils/ai-client', () =>
   aiClientStub({
-    sendAIMessage: async () => {
+    sendAIMessage: async (options: { messages?: { content: string }[] }) => {
+      modelInputs.push((options?.messages ?? []).map((m) => m.content).join(' '));
       if (modelReply instanceof Error) throw modelReply;
       return { content: modelReply, tokensUsed: 0 };
     },
@@ -76,6 +77,43 @@ mock.module('../../utils/ai-client', () =>
 mock.module('../../config/database', () => ({
   prisma: recordingPrisma,
   ensureDatabaseConnection: async () => {},
+}));
+
+/** What the evidence stand-in returns (task 1606), or the error it throws. */
+let evidenceResult: Record<string, unknown> | Error = {
+  status: 'ok',
+  units: [],
+  needsHuman: false,
+  text: 'K-12（2026-11-20、関連度 0.72） 吹き出しの幅',
+  belowFloor: 0,
+  droppedByLimit: 0,
+  droppedByChars: 0,
+};
+const evidenceTargets: Record<string, unknown>[] = [];
+const EVIDENCE_VIEW = {
+  status: 'ok',
+  needsHuman: false,
+  items: [
+    { ref: 'K-12', title: 't', date: '2026-11-20', relevance: 0.72, stale: false, note: null },
+  ],
+};
+const modelInputs: string[] = [];
+mock.module('../../services/assistant/evidence', () => ({
+  gatherDecisionEvidence: async (target: Record<string, unknown>) => {
+    evidenceTargets.push(target);
+    if (evidenceResult instanceof Error) throw evidenceResult;
+    return evidenceResult;
+  },
+  answerQuestionWithEvidence: async () => ({}),
+  toEvidenceView: () => EVIDENCE_VIEW,
+  wrapEvidenceForPrompt: (t: string) => `<evidence> ${t} </evidence>`,
+  EVIDENCE_NONE_TEXT: '根拠なし',
+  EVIDENCE_UNAVAILABLE_TEXT: '根拠の取得に失敗（根拠なしではない）',
+  EVIDENCE_MAX_CHARS: { question: 6000, task_draft: 2000, status: 6000, coordination: 6000 },
+  KNOWLEDGE_RECALL_LIMIT: 15,
+  RELEVANCE_FLOOR: 0.2,
+  RELEVANCE_WEIGHTS: { vector: 0.6, lexical: 0.3, facet: 0.1 },
+  EVIDENCE_LIMITS: { knowledge: 5, decision: 5, task: 3, episode: 2 },
 }));
 
 const { assistantIntakeRoutes } = await import('./assistant-intake.routes');
@@ -196,5 +234,39 @@ describe('POST /assistant/task-draft', () => {
   test('rejects text beyond the length cap', async () => {
     const { status } = await postDraft({ text: 'あ'.repeat(2001) });
     expect(status).not.toBe(200);
+  });
+});
+
+describe('POST /assistant/task-draft — past knowledge (task 1606)', () => {
+  test('下書きの前に根拠を集め、モデルの入力と応答の evidence に付ける', async () => {
+    evidenceTargets.length = 0;
+    modelInputs.length = 0;
+    const { json } = await postDraft({ text: 'rapitas のアバターを直す' });
+    expect(evidenceTargets[0]).toMatchObject({
+      kind: 'task_draft',
+      text: 'rapitas のアバターを直す',
+    });
+    expect(json.draft.evidence).toEqual(EVIDENCE_VIEW);
+    expect(modelInputs.some((m) => m.includes('<evidence>') && m.includes('K-12'))).toBe(true);
+  });
+
+  test('根拠の取得が失敗しても下書きは出て、evidence は取得失敗になる', async () => {
+    evidenceResult = new Error('down');
+    try {
+      const { status, json } = await postDraft({ text: 'rapitas のアバターを直す' });
+      expect(status).toBe(200);
+      expect(json.draft.title.length).toBeGreaterThan(0);
+      expect(json.draft.evidence).toEqual({ status: 'unavailable', needsHuman: false, items: [] });
+    } finally {
+      evidenceResult = {
+        status: 'ok',
+        units: [],
+        needsHuman: false,
+        text: 'K-12',
+        belowFloor: 0,
+        droppedByLimit: 0,
+        droppedByChars: 0,
+      };
+    }
   });
 });
