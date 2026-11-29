@@ -69,6 +69,10 @@ export function WorkflowTabBar({
 }: WorkflowTabBarProps) {
   const t = useTranslations('workflow');
   const tAutoRun = useTranslations('autoRun');
+  const updatedLabel =
+    lastModified === undefined
+      ? null
+      : `${t('tabBar.updated')} ${lastModified ? formatDateTime(lastModified) : t('planApprovalModal.unknown')}`;
   return (
     // Sticky below the task-detail toolbar (top-11) so the tabs stay reachable
     // while scrolling the file; the in-file TOC sticks just beneath this bar.
@@ -113,7 +117,7 @@ export function WorkflowTabBar({
             <button
               key={tab.id}
               onClick={() => onTabChange(tab.id)}
-              className={`relative flex items-center gap-2 py-3 px-5 border-b-2 text-sm font-medium transition-colors ${
+              className={`relative flex items-center gap-2 whitespace-nowrap py-3 px-3 lg:px-5 border-b-2 text-sm font-medium transition-colors ${
                 isActive
                   ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 hover:border-zinc-300'
@@ -161,16 +165,16 @@ export function WorkflowTabBar({
           {activeTab === 'plan' && tabStatus.plan && typeof taskId === 'number' && (
             <PlanRevisionRequest taskId={taskId} onRequested={onRefetch} />
           )}
-          {lastModified !== undefined && (
-            <span>
-              {t('tabBar.updated')}{' '}
-              {lastModified ? formatDateTime(lastModified) : t('planApprovalModal.unknown')}
-            </span>
+          {/* Hidden on narrow widths so it does not squeeze the tabs; the reload
+              button's tooltip still carries it. */}
+          {updatedLabel && (
+            <span className="hidden whitespace-nowrap xl:inline">{updatedLabel}</span>
           )}
           <button
             onClick={onRefetch}
             disabled={isRefetching}
-            title={t('tabBar.reload')}
+            title={updatedLabel ? `${t('tabBar.reload')} · ${updatedLabel}` : t('tabBar.reload')}
+            aria-label={t('tabBar.reload')}
             className="text-zinc-500 transition-colors hover:text-zinc-600 disabled:opacity-50 dark:hover:text-zinc-300"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
