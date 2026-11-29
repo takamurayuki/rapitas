@@ -14,31 +14,16 @@
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
-import {
-  resolveWorkflowDir,
-  readWorkflowFile,
-  writeWorkflowFile,
-} from '../workflow/workflow-file-utils';
+import { resolveWorkflowDir, writeWorkflowFile } from '../workflow/workflow-file-utils';
 import { recordTransition } from '../workflow/transition-recorder';
-import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
-import { computeCriteriaRevision } from '../task/task-criteria-revision';
-import { deriveTaskSpec, generateIntakeQuestions } from '../task/task-spec-deriver';
+import { generateIntakeQuestions } from '../task/task-spec-deriver';
 import {
   createNotification,
   notifyIntakeQuestionPending,
 } from '../communication/notification-service';
-import {
-  extractReferencedTaskIds,
-  findContaminatedCriteria,
-  type ContaminatedCriterion,
-} from './spec-coherence-checker';
-import {
-  checkSpecQuality,
-  mergeSpecField,
-  parseSpecArray,
-  type SpecQualityInput,
-  type SpecQualityResult,
-} from './spec-quality-checker';
+import { checkSpecQuality, type SpecQualityResult } from './spec-quality-checker';
+import { findLiftedCriteria, raiseContaminationQuestion } from './intake-contamination';
+import { enrichSpec, type IntakeTaskRow } from './intake-enrich';
 import { resolveIntakePolicy, decideIntake } from './intake-policy';
 import { buildIntakeQuestion } from './intake-question-template';
 import { holdForRequiredSpec } from './intake-required-spec';
@@ -56,17 +41,6 @@ export interface IntakeOutcome {
   status: 'ready' | 'awaiting_question' | 'proceed_low_confidence';
   /** Optional human-readable note for the caller's result/output. */
   message?: string;
-}
-
-/** The task fields the gate reads — typed loosely so a pre-migration Prisma
- * client (no goals/constraints/acceptanceCriteria columns) degrades gracefully
- * to "fields absent → treated as missing" instead of crashing. */
-interface IntakeTaskRow extends SpecQualityInput {
-  id: number;
-  title: string;
-  workflowStatus: string | null;
-  /** Backlog-promoted (auto-filed) task — its intake question may be auto-adopted. */
-  autoCreatedFromBacklog?: boolean | null;
 }
 
 /**
@@ -164,164 +138,6 @@ async function checkSpec(taskId: number): Promise<IntakeOutcome> {
     status: 'proceed_low_confidence',
     message: '仕様が不十分ですが、ポリシーにより best-guess で実行を継続します',
   };
-}
-
-/**
- * Criteria on this task that carry another task's subject matter.
- *
- * Only tasks this spec actually cites are considered, and never the task
- * itself — a task may legitimately quote its own title.
- *
- * The task's own text is passed through as well, because the second detection
- * path needs no lookup: a title of the form `#666「…」` carries the other
- * task's subject inside this one, and criteria drawn from that quoted span are
- * about the cited task by construction.
- */
-async function findLiftedCriteria(task: IntakeTaskRow): Promise<ContaminatedCriterion[]> {
-  const criteria = parseSpecArray(task.acceptanceCriteria);
-  if (criteria.length === 0) return [];
-
-  const ownText = `${task.title} ${task.description ?? ''}`;
-  const ids = extractReferencedTaskIds(ownText).filter((id) => id !== task.id);
-  if (ids.length === 0) return [];
-
-  const referenced = await prisma.task.findMany({
-    where: { id: { in: ids } },
-    select: { id: true, title: true },
-  });
-  return findContaminatedCriteria(criteria, referenced, ownText);
-}
-
-/**
- * Pause the task and say which criteria belong to which other task.
- *
- * Deliberately concrete: it names the criterion, the phrase, and the task the
- * phrase came from, because that is what a reader needs to decide whether to
- * rewrite the criteria or keep them. The generic 「仕様が不十分」 question would
- * not have helped here — the spec was not insufficient, it was misdirected.
- */
-async function raiseContaminationQuestion(
-  task: IntakeTaskRow,
-  contaminated: ContaminatedCriterion[],
-): Promise<void> {
-  const resolved = await resolveWorkflowDir(task.id);
-  if (!resolved) {
-    log.warn({ taskId: task.id }, '[intake-gate] cannot resolve workflow dir — skipping question');
-    return;
-  }
-  const lines = [
-    '# 仕様確認: 受入基準が別タスクの内容を含んでいます',
-    '',
-    `タスク「${task.title}」の受入基準に、参照している別タスクが導入した用語がそのまま現れています。`,
-    'ゴールアンカー生成が観測元タスクの内容を取り込んだ可能性があります。',
-    '',
-    '## 該当する受入基準',
-    '',
-  ];
-  for (const c of contaminated) {
-    lines.push(`- 受入基準${c.index}: ${c.criterion}`);
-    lines.push(
-      `  - タスク #${c.sourceTaskId} の用語: ${c.phrases.map((p) => `「${p}」`).join(' ')}`,
-    );
-  }
-  lines.push(
-    '',
-    '## 判断してください',
-    '',
-    `- **A: 受入基準はこのタスクのものではない** — 基準を書き直してください。このタスク（${task.title}）が実際に達成すべきことを基準にします`,
-    '- **B: 受入基準は正しい** — 参照タスクと同じ用語を使うのが妥当な場合はこちらを選んでください。このまま実行します',
-    '',
-    'A の場合、受入基準を訂正してから回答してください（訂正すると修復予算もリセットされます）。',
-  );
-  await writeWorkflowFile(task.id, 'question', lines.join('\n'));
-
-  const fromStatus = task.workflowStatus ?? 'draft';
-  await prisma.task.update({
-    where: { id: task.id },
-    data: { workflowStatus: 'awaiting_question', updatedAt: new Date() },
-  });
-  await recordTransition({
-    taskId: task.id,
-    fromStatus,
-    toStatus: 'awaiting_question',
-    actor: 'system',
-    cause: 'intake_question',
-    phase: 'question',
-    metadata: {
-      previousStatus: fromStatus,
-      kind: 'spec_change',
-      reason: 'criteria_contamination',
-      criteria: contaminated.map((c) => c.index),
-      sourceTaskIds: [...new Set(contaminated.map((c) => c.sourceTaskId))],
-    },
-  });
-  await notifyIntakeQuestionPending({ taskId: task.id, taskTitle: task.title }).catch(() => {});
-}
-
-/** A criteria column as read (typed loosely in IntakeTaskRow) back in its stored form. */
-const storedColumn = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-
-/**
- * Derive a spec from the description (+ prior answer) and persist any net-new
- * items. Returns the post-merge spec view, or null when nothing was added.
- */
-async function enrichSpec(taskId: number, task: IntakeTaskRow): Promise<SpecQualityInput | null> {
-  const priorAnswer = await readWorkflowFile(taskId, 'question');
-  const basis = [task.description ?? '', priorAnswer ?? ''].join('\n\n').trim();
-  if (!basis) return null;
-
-  const { spec, source } = await deriveTaskSpec(basis);
-  if (source !== 'ai') return null;
-
-  const goals = mergeSpecField(task.goals, spec.goals);
-  const constraints = mergeSpecField(task.constraints, spec.constraints);
-  const acceptanceCriteria = mergeSpecField(task.acceptanceCriteria, spec.acceptanceCriteria);
-
-  const grew =
-    goals.length > parseSpecArray(task.goals).length ||
-    constraints.length > parseSpecArray(task.constraints).length ||
-    acceptanceCriteria.length > parseSpecArray(task.acceptanceCriteria).length;
-  if (!grew) return null;
-
-  // NOTE: Through writeTaskCriteria like every criteria write on an existing
-  // task (companion design 4.5.1): it refuses while a jury holds the lock or a
-  // verdict is pending. The merge above was built on the criteria read at the
-  // START of the gate, and the AI call in between can take a while — so the
-  // write is bound to THAT read's revision. A person who changed the criteria
-  // meanwhile wins: criteria_changed_since discards the enrichment instead of
-  // writing a merge of the old lists over their edit.
-  // No activity: bound to the read it merged from, an enrichment only
-  // appends, so criterion numbers don't shift.
-  const written = await writeTaskCriteria(prisma as unknown as CriteriaWriteDb, {
-    taskId,
-    next: { goals, constraints, acceptanceCriteria },
-    expectedCriteriaRevision: computeCriteriaRevision({
-      goals: storedColumn(task.goals),
-      constraints: storedColumn(task.constraints),
-      acceptanceCriteria: storedColumn(task.acceptanceCriteria),
-    }),
-    actor: 'system:intake',
-    recordActivity: false,
-  });
-  if (!written.ok) {
-    log.info({ taskId, reason: written.reason }, '[intake] Spec enrichment not written');
-    return null;
-  }
-  await recordTransition({
-    taskId,
-    fromStatus: task.workflowStatus ?? null,
-    toStatus: task.workflowStatus ?? 'draft',
-    actor: 'system',
-    cause: 'intake_enriched',
-    phase: 'research',
-    metadata: {
-      goals: goals.length,
-      constraints: constraints.length,
-      acceptanceCriteria: acceptanceCriteria.length,
-    },
-  });
-
-  return { description: task.description, goals, constraints, acceptanceCriteria };
 }
 
 /**

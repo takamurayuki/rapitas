@@ -6,7 +6,8 @@
  * fixed form, without a person, before any tokens are spent.
  */
 import { describe, it, expect } from 'bun:test';
-import { autoFixCriteria, HANDOFF_CRITERION, UNCHANGED_ROUTE_CRITERION } from './criteria-autofix';
+import { findCriterionIssues } from '../assistant/criteria-rules';
+import { autoFixCriteria, UNCHANGED_ROUTE_CRITERION } from './criteria-autofix';
 
 const spec = (acceptanceCriteria: string[], title = 'ログに理由を残す') => ({
   title,
@@ -14,26 +15,82 @@ const spec = (acceptanceCriteria: string[], title = 'ログに理由を残す') 
   acceptanceCriteria,
 });
 
+// Per kind of result the agent cannot get, the check it runs instead.
+const CI_CLAUSE =
+  '（確かめ方: CI が走らせる検査のうち、変更したファイルに関わる lint と型検査、変更したファイルのテストと直接 import するテストを作業中に実行し、コマンドと結果を verify.md に書く。CI の実際の結果は、確認してほしいこととして verify.md に書く）';
+const STATE_CLAUSE =
+  '（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）';
+const SCOPED =
+  '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルのうち、変更前から落ちていないもの';
+
+// 2026-11-28: moving such a criterion out removed the core of task 1600.
 describe('a criterion the agent cannot reach (#1280, #1283)', () => {
-  it('is moved to the handoff, and replaced by writing the handoff in verify.md', () => {
+  it('is kept, with how to check it added', () => {
     const out = autoFixCriteria(spec(['dev-pull.test.cjs が通る', 'CI がすべて緑になる']));
-    expect(out.acceptanceCriteria).toEqual(['dev-pull.test.cjs が通る', HANDOFF_CRITERION]);
-    expect(out.handoffs).toEqual(['CI がすべて緑になる']);
-    expect(out.changes.map((c) => c.rule)).toEqual(['unreachable']);
+    const after = `CI がすべて緑になる${CI_CLAUSE}`;
+    expect(out.acceptanceCriteria).toEqual(['dev-pull.test.cjs が通る', after]);
+    expect(out.changes).toEqual([{ rule: 'unreachable', before: 'CI がすべて緑になる', after }]);
   });
 
-  it('adds the handoff criterion once however many are moved', () => {
-    const out = autoFixCriteria(spec(['CI が通る', 'マージ後に本番で動く']));
-    expect(out.acceptanceCriteria).toEqual([HANDOFF_CRITERION]);
-    expect(out.handoffs).toHaveLength(2);
+  // The class the diff review found: each kind gets a check the agent can
+  // run, the warning is kept, and a second pass adds nothing.
+  it.each([
+    ['CI がすべて緑になる', CI_CLAUSE],
+    ['CI が通る', CI_CLAUSE],
+    ['GitHub Actions がすべて緑になる', CI_CLAUSE],
+    ['push 後に Lint Code ジョブが通る', CI_CLAUSE],
+    ['マージ後に本番で動く', STATE_CLAUSE],
+    ['PR がマージされた後に本番で動作する', STATE_CLAUSE],
+    ['デプロイ後に画面が表示される', STATE_CLAUSE],
+    ['レビューで承認される', STATE_CLAUSE],
+  ])('%s gets the check for its kind, once, and stays warned', (text, clause) => {
+    const once = autoFixCriteria(spec([text]));
+    expect(once.acceptanceCriteria).toEqual([`${text}${clause}`]);
+    const codes = findCriterionIssues(once.acceptanceCriteria[0], 'jury').map((i) => i.code);
+    expect(codes).toContain('unreachable');
+    expect(codes).not.toContain('whole_suite');
+    expect(codes).not.toContain('negation_only');
+    expect(autoFixCriteria(spec(once.acceptanceCriteria)).changes).toEqual([]);
   });
 });
 
 describe('a criterion that asks a whole suite to pass (#1498)', () => {
-  it('is rewritten to compare with the state before the change', () => {
+  it('has the clause appended when only a named run is asked to pass', () => {
     const out = autoFixCriteria(spec(['`node --test dev-pull.test.cjs` がすべて成功する']));
     expect(out.acceptanceCriteria[0]).toContain('変更したファイルを直接 import しているテスト');
     expect(out.changes[0]).toMatchObject({ rule: 'whole_suite' });
+    expect(autoFixCriteria(spec(out.acceptanceCriteria)).changes).toEqual([]);
+  });
+
+  it.each([
+    '変更前に通っていたテストがすべて通る',
+    '変更前に通っていたテストが変更後もすべて通る',
+    'すべてのテストが通る',
+    '全テストが通る',
+  ])('%s is replaced by the scoped wording, once', (text) => {
+    const once = autoFixCriteria(spec([text]));
+    expect(once.acceptanceCriteria).toEqual([`${SCOPED}が通る`]);
+    expect(findCriterionIssues(once.acceptanceCriteria[0], 'jury')).toEqual([]);
+    expect(autoFixCriteria(spec(once.acceptanceCriteria)).changes).toEqual([]);
+  });
+
+  it('applies both rules to one criterion', () => {
+    const once = autoFixCriteria(spec(['CI で全テストが通る']));
+    expect(once.acceptanceCriteria).toEqual([`CI で${SCOPED}が通る${CI_CLAUSE}`]);
+    expect(once.changes.map((c) => c.rule)).toEqual(['whole_suite', 'unreachable']);
+    expect(autoFixCriteria(spec(once.acceptanceCriteria)).changes).toEqual([]);
+  });
+
+  it.each([
+    '「全テストが通る」に置き換えが起きることをテストで示す',
+    '追加した全テストが通る',
+    '新しく足した dev-pull.test.cjs のテストがすべて通る',
+  ])('leaves %s alone', (text) => {
+    expect(autoFixCriteria(spec([text])).acceptanceCriteria).toEqual([text]);
+  });
+
+  it('changes nothing for an empty list', () => {
+    expect(autoFixCriteria(spec([]))).toEqual({ acceptanceCriteria: [], changes: [] });
   });
 });
 
@@ -51,7 +108,6 @@ describe('what is left alone', () => {
       spec(['GET /tasks?q=abc が該当タスクを返す（確認方法: tasks.test.ts）']),
     );
     expect(out.changes).toEqual([]);
-    expect(out.handoffs).toEqual([]);
   });
 
   // Not yet backed by failed runs: left to the AI review (layer 2).
