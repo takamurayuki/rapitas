@@ -34,6 +34,35 @@ const FAILED_CHECKS_RULE_JA =
 const FAILED_CHECKS_RULE_EN =
   '- **fix every failed check before re-running self-verification, and finish only when it passes**: when the self-verify response is `ok:false`, fix every check in `checks` with `ok:false`, using its `failureFiles` (where), `gateMessage` (what the real gate reports) and `fixHint` (how to fix). Then re-run self-verification from the POST, and finish only once it returns `ok:true`. Only if it still fails after 3 re-runs, end with the remaining check names and why in your final summary.\n';
 
+// NOTE: Task 1583 — the server holds the handoff to the verifier until the
+// self-check record for the latest run is complete (self-check-apply.ts), so
+// the implementer must know the procedure and the request shape.
+function selfCheckRuleJa(taskId: number): string {
+  return (
+    '- **検証に出す前の自己確認（必須・POST /self-check）**: 自己検証が `completed` になったら、応答の `selfReview`（`scenarioRows` と `findings`）を読んで次を行ってください。`selfReview` は差分のレビューと同じ基準で安いモデルが見た参考の指摘で、合否は決めません。\n' +
+    '  1. 機械の検査が落ちていれば、直して自己検証をやり直す。\n' +
+    '  2. `findings` の指摘は、本物なら直して自己検証をやり直す（直したことは再実行で示す。`fixed` は受け付けられません）。外れなら根拠（10文字以上）を書いて却下する。minor は直さなくてよい。\n' +
+    '  3. `scenarioRows` の各行（場面ID `AC{n}-{観点}`）に、その場面を示すテストファイルのパスか、対象外の理由（10文字以上）を対応づける。\n' +
+    `  4. \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/workflow/tasks/${taskId}/self-check -H "Content-Type: application/json; charset=utf-8" --data-binary @<UTF-8 で書いた JSON ファイル>\` を送る。本文の例: \`{"runId":"<最新の runId>","rows":[{"id":"AC1-main","tests":["services/x.test.ts"]},{"id":"AC1-duplicate","notApplicable":"一度しか呼ばれない読み取り専用の関数"}],"dismissals":[{"key":"<findings[].key>","reason":"services/x.test.ts:12 で既に確かめている"}]}\`\n` +
+    '  5. 応答 `{"ready":true|false,"blockers":[...],"notes":[...]}` の `ready` が `true` になるまで、`blockers` を直して 1〜4 をやり直す。コードを直したら自己検証からやり直し、新しい runId で記録する。\n' +
+    '- **run-verification の実行中はコードを書き換えないでください**。検査中に変わると自己検証が確定せず（`inputs_changed_during_check`）、検証に進めません。直すのは結果が出てからにし、直したら自己検証をやり直してください。\n' +
+    '- `ready:false` のまま終えると、検証には進まず実装に戻されます（2回続くと質問になります）。どうしても直せない場合は、終える前に question.md で質問してください（`kind: execution_continuation`）。\n'
+  );
+}
+
+function selfCheckRuleEn(taskId: number): string {
+  return (
+    "- **Self-check before handing off (REQUIRED — POST /self-check)**: once self-verification is `completed`, read `selfReview` (`scenarioRows` and `findings`) in the response. `selfReview` is advisory: a cheap model reviewing your diff by the diff review's own criteria; it decides nothing.\n" +
+    '  1. If a machine check failed, fix it and re-run self-verification.\n' +
+    '  2. For each finding: if it is real, fix it and re-run self-verification (a fix is shown by the re-run; `fixed` is not accepted). If it is wrong, dismiss it with a reason of 10+ characters. Minor findings need no fix.\n' +
+    '  3. Map every `scenarioRows` row (scenario id `AC{n}-{perspective}`) to the test file that shows it, or to a not-applicable reason of 10+ characters.\n' +
+    `  4. Send \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/workflow/tasks/${taskId}/self-check -H "Content-Type: application/json; charset=utf-8" --data-binary @<UTF-8 JSON file>\`. Body example: \`{"runId":"<latest runId>","rows":[{"id":"AC1-main","tests":["services/x.test.ts"]},{"id":"AC1-duplicate","notApplicable":"read-only function called once"}],"dismissals":[{"key":"<findings[].key>","reason":"already covered by services/x.test.ts:12"}]}\`\n` +
+    '  5. Repeat 1–4, fixing the `blockers`, until the response `{"ready":true|false,"blockers":[...],"notes":[...]}` says `ready:true`. After any code change, re-run self-verification first and record against the new runId.\n' +
+    '- **Do not edit code while run-verification is running**: a change mid-check leaves the run unconfirmed (`inputs_changed_during_check`) and the task is held before the verifier. Wait for the result, then fix and re-run.\n' +
+    '- Finishing with `ready:false` sends the task back to you instead of the verifier (twice in a row becomes a question). If you cannot clear it, ask via question.md before finishing (`kind: execution_continuation`).\n'
+  );
+}
+
 /**
  * Build the implementer constraints block for one task.
  *
@@ -56,6 +85,7 @@ export function buildImplementerConstraints(taskId: number, language: 'ja' | 'en
       ) +
       FOREGROUND_WAIT_RULE_JA +
       FAILED_CHECKS_RULE_JA +
+      selfCheckRuleJa(taskId) +
       verificationEvidencePrompt('ja') +
       shellExitCodeSafetyRule('ja') +
       implementerSelfCheckPrompt('ja') +
@@ -80,6 +110,7 @@ export function buildImplementerConstraints(taskId: number, language: 'ja' | 'en
     ) +
     FOREGROUND_WAIT_RULE_EN +
     FAILED_CHECKS_RULE_EN +
+    selfCheckRuleEn(taskId) +
     verificationEvidencePrompt('en') +
     shellExitCodeSafetyRule('en') +
     implementerSelfCheckPrompt('en') +
