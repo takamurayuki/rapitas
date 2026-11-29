@@ -10,6 +10,7 @@
 // and must not fall through to a real database when this module is consulted every pass.
 import { prisma } from '../../config';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isAwaitingCiItem, isCiWaitTask } from './awaiting-ci';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 /** The two models the CI-wait predicate reads, so a caller can pass its own client. */
 type CiWaitDb = Pick<typeof prisma, 'task' | 'workflowTransition'>;
@@ -40,7 +41,7 @@ export async function readTaskAwaitingCi(taskId: number, db: CiWaitDb = prisma):
   });
   if (!isCiWaitTask(task) || task?.haltReason) return false;
   const last = await db.workflowTransition.findFirst({
-    where: { taskId },
+    where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
     orderBy: { createdAt: 'desc' },
     select: { cause: true },
   });

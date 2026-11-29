@@ -13,6 +13,7 @@ import {
   PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
 } from './forbidden-change-plan-hold';
 import { findProtectedPlanPaths } from './protected-plan-paths';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('workflow:plan-human-hold');
 
@@ -124,7 +125,7 @@ export async function recordPlanHumanHold(taskId: number, hold: PlanHumanHold): 
     // Read BEFORE recording: a re-save/heal re-records the hold, and must not re-notify.
     const previous = await prisma.workflowTransition
       .findFirst({
-        where: { taskId },
+        where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { cause: true },
       })
