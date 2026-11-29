@@ -10,12 +10,14 @@ const root: RuntimeProcessIdentity = {
   pid: 100,
   parentPid: 1,
   birth: '1000',
+  exe: 'node.exe',
   command: 'owned shell',
 };
 const child: RuntimeProcessIdentity = {
   pid: 101,
   parentPid: 100,
   birth: '1001',
+  exe: 'node.exe',
   command: 'owned server',
 };
 
@@ -38,7 +40,7 @@ test('a reused child counts as exited and does not block stopping the rest', () 
 });
 
 test('captured orphans can extend their own live lineage after root exit', () => {
-  const grandchild = { pid: 102, parentPid: 101, birth: '1002', command: 'worker' };
+  const grandchild = { pid: 102, parentPid: 101, birth: '1002', exe: 'bun.exe', command: 'worker' };
   const owned = extendOwnedRuntimeTree([root, child], [child, grandchild]);
   expect(owned).toEqual([root, child, grandchild]);
   expect(inspectOwnedRuntimeTree(owned, [child, grandchild], new Set()).alive).toEqual([
@@ -59,6 +61,22 @@ test('same-workdir unrelated process is never adopted without lineage', () => {
   const external = { pid: 200, parentPid: 1, birth: '1003', command: 'owned server same-workdir' };
   expect(extendOwnedRuntimeTree([root], [root, external])).toEqual([root]);
 });
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows roots require an observed executable name',
+  () => {
+    expect(extendOwnedRuntimeTree([{ ...root, exe: undefined }], [root, child])).toEqual([
+      { ...root, exe: undefined },
+    ]);
+    expect(extendOwnedRuntimeTree([root], [{ ...root, exe: 'notepad.exe' }, child])).toEqual([
+      root,
+    ]);
+    expect(extendOwnedRuntimeTree([root], [{ ...root, exe: 'NODE' }, child])).toEqual([
+      root,
+      child,
+    ]);
+  },
+);
 
 test('a stale parent id on an older process does not establish ownership', () => {
   expect(extendOwnedRuntimeTree([root], [root, { ...child, birth: '999' }])).toEqual([root]);

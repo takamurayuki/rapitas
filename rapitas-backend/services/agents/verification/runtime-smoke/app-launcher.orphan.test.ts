@@ -20,6 +20,10 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import * as realChildProcess from 'child_process';
+import {
+  recordSpawnIdentitySync,
+  type ProcessIdentity,
+} from '../../../../../scripts/process-kill/verified-kill.cjs';
 
 class FakeProc extends EventEmitter {
   pid = 4321;
@@ -37,12 +41,14 @@ const spawnMock = mock((_command: string, _opts?: unknown) => {
 mock.module('child_process', () => ({ ...realChildProcess, spawn: spawnMock }));
 
 /** Calls to killProcessTreeSafely: [pid, opts]. */
-let kills: Array<{ pid: number; workdir?: string }> = [];
+let kills: Array<{ pid: number; workdir?: string; rootIdentity?: ProcessIdentity | null }> = [];
 mock.module('../../agent-process-tracker', () => ({
-  killProcessTreeSafely: mock((pid: number, opts?: { workdir?: string }) => {
-    kills.push({ pid, workdir: opts?.workdir });
-    return true;
-  }),
+  killProcessTreeSafely: mock(
+    (pid: number, opts?: { workdir?: string; rootIdentity?: ProcessIdentity | null }) => {
+      kills.push({ pid, workdir: opts?.workdir, rootIdentity: opts?.rootIdentity });
+      return true;
+    },
+  ),
   captureDescendants: mock(() => new Set<number>()),
   registerProcess: mock(() => {}),
   unregisterProcess: mock(() => {}),
@@ -79,7 +85,16 @@ describe('launchApp — orphan sweep on unexpected exit', () => {
   test('予期しない終了でも生き残ったサブツリーを掃く（この事故の核心）', () => {
     launchApp('pnpm dev -p 3100', CWD, 3100);
     spawned[0].emit('exit', 0);
-    expect(kills).toEqual([{ pid: 4321, workdir: CWD }]);
+    expect(kills).toEqual([{ pid: 4321, workdir: CWD, rootIdentity: null }]);
+  });
+
+  test('終了後に同じ PID が登録されても、ランチャーが保持した子の身元を渡す', () => {
+    launchApp('pnpm dev -p 3100', CWD, 3100);
+    const original = recordSpawnIdentitySync(spawned[0], () => ({ birth: '1000', exe: 'cmd.exe' }));
+    expect(original).toMatchObject({ pid: 4321, birth: '1000', exe: 'cmd.exe' });
+    recordSpawnIdentitySync(new FakeProc(), () => ({ birth: '1001', exe: 'other.exe' }));
+    spawned[0].emit('exit', 1);
+    expect(kills).toEqual([{ pid: 4321, workdir: CWD, rootIdentity: original }]);
   });
 
   test('掃除は worktree を指定して呼ぶ（親リンクが切れた孤児に届かせるため）', () => {

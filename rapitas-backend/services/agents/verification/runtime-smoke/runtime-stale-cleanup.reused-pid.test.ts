@@ -21,6 +21,30 @@ describe('cleanupStaleRuntime — a recorded PID reused by an unrelated process'
     expect(killed).toEqual([]);
   });
 
+  test.skipIf(process.platform !== 'win32')(
+    'a live matching history record without an executable remains unresolved',
+    async () => {
+      const { deps, killed } = world([SERVER], [], {
+        history: [{ ...rec(SERVER), exe: undefined }],
+      });
+      const result = await cleanupStaleRuntime('C:/w/task-15', NO_PORT, deps);
+      expect(result).toMatchObject({ ok: false, cause: 'foreign_process' });
+      expect(killed).toEqual([]);
+    },
+  );
+
+  test.skipIf(process.platform !== 'win32')(
+    'an executable replaced within the handle tolerance is never selected from the history',
+    async () => {
+      const recorded = { ...SERVER, birth: '639314064000000000' };
+      const reused = { ...recorded, birth: '639314064005000000', exe: 'different.exe' };
+      const { deps, killed } = world([reused], [], { history: [rec(recorded)] });
+      const result = await cleanupStaleRuntime('C:/w/task-15', NO_PORT, deps);
+      expect(result.ok).toBe(true);
+      expect(killed).toEqual([]);
+    },
+  );
+
   const refusals = [
     {
       name: 'the recorded port',

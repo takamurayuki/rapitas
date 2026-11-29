@@ -36,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $rows = @(Get-CimInstance Win32_Process | ForEach-Object {
-  [pscustomobject]@{pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; birth=([string]$_.CreationDate.ToUniversalTime().Ticks); command=[string]$_.CommandLine}
+  [pscustomobject]@{pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; birth=([string]$_.CreationDate.ToUniversalTime().Ticks); exe=[string]$_.Name; command=[string]$_.CommandLine}
 })
 $listeners = @(Get-NetTCPConnection -State Listen | ForEach-Object { [pscustomobject]@{port=[int]$_.LocalPort; pid=[int]$_.OwningProcess} })
 $protected = @($listeners | Where-Object port -eq 3001 | ForEach-Object {$_.pid})
@@ -54,7 +54,8 @@ export function parseWindowsRuntimeSnapshot(raw: string): RuntimeProcessSnapshot
       !Number.isInteger(row?.parentPid) ||
       typeof row.birth !== 'string' ||
       !/^\d+$/.test(row.birth) ||
-      typeof row.command !== 'string'
+      typeof row.command !== 'string' ||
+      (row.exe !== undefined && typeof row.exe !== 'string')
     ) {
       throw new Error('Invalid OS process identity');
     }
@@ -97,7 +98,13 @@ export function parseLinuxRuntimeStat(stat: string, command: string): RuntimePro
     !Number.isInteger(Number(fields[1]))
   )
     throw new Error('Invalid Linux process identity');
-  return { pid, parentPid: Number(fields[1]), birth: fields[19], command };
+  return {
+    pid,
+    parentPid: Number(fields[1]),
+    birth: fields[19],
+    exe: stat.slice(stat.indexOf('(') + 1, end),
+    command,
+  };
 }
 
 /** Parse `ss -H -ltnp`; anonymous listener owners are explicitly unknown (PID 0). */

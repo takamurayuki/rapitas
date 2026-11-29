@@ -6,7 +6,6 @@
  * to sub-modules in this directory.
  */
 
-import { execSync } from 'child_process';
 import type { ChildProcess } from 'child_process';
 import { BaseAgent } from '../base-agent';
 import type {
@@ -29,6 +28,7 @@ import { handleWorkerMessage } from './worker-message-handler';
 import type { WorkerResultUsageSnapshot } from './worker-message-handler';
 import { buildResolveAfterParse } from './execution-resolver';
 import { runClaudeExecution } from './claude-execution-runner';
+import { killChildTreeVerified } from '../process-kill/verified-kill';
 
 const logger = createLogger('claude-code-agent');
 
@@ -310,33 +310,19 @@ export class ClaudeCodeAgent extends BaseAgent {
 
   /**
    * Gracefully stops the process when a question is detected.
-   * Uses taskkill on Windows, SIGTERM on Unix.
+   * Uses the identity-verified tree kill on Windows, SIGTERM on Unix.
    * Unlike stop(), does not set status to cancelled (preserves waiting_for_input).
    */
   private killProcessForQuestion(): void {
     if (!this.process || this.process.killed) return;
 
     if (process.platform === 'win32') {
-      try {
-        const pid = this.process.pid;
-        if (pid) {
-          execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-          logger.info(`${this.logPrefix} Process ${pid} killed via taskkill (question detected)`);
-        }
-      } catch (e) {
-        // taskkill fails most often because the target PID already exited between
-        // the null-check and the call (idle-monitor.ts:129 treats the identical
-        // failure the same way) — the process.kill() fallback below recovers it.
-        logger.warn({ err: e }, `${this.logPrefix} taskkill failed (question detected)`);
-        try {
-          this.process.kill();
-        } catch (killErr) {
-          logger.warn(
-            { err: killErr },
-            `${this.logPrefix} process.kill() also failed (question detected)`,
-          );
-        }
-      }
+      // NOTE: Was `taskkill /PID <pid> /T /F` by PID alone (task 1575). The
+      // shared kill checks the PID is still this child (spawn window) and walks
+      // the tree by birth order; it falls back to the child handle itself.
+      const pid = this.process.pid;
+      killChildTreeVerified(this.process, 'claude-code:question', 'question detected');
+      logger.info(`${this.logPrefix} Process ${pid} stopped (question detected)`);
     } else {
       this.process.kill('SIGTERM');
     }
@@ -348,24 +334,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       this.emitOutput(`\n${this.logPrefix} Stopping execution...\n`);
 
       if (process.platform === 'win32') {
-        try {
-          const pid = this.process.pid;
-          if (pid) {
-            // /T terminates the entire process tree, /F forces termination
-            execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-            logger.info(`${this.logPrefix} Process ${pid} killed via taskkill`);
-          }
-        } catch (e) {
-          // Same benign race as killProcessForQuestion() above — the fallback
-          // below recovers it, and idle-monitor.ts already logs the identical
-          // failure at warn.
-          logger.warn({ err: e }, `${this.logPrefix} taskkill failed`);
-          try {
-            this.process.kill();
-          } catch (killErr) {
-            logger.warn({ err: killErr }, `${this.logPrefix} process.kill() also failed`);
-          }
-        }
+        // NOTE: Identity-verified tree kill instead of `taskkill /T /F` by PID (task 1575).
+        const pid = this.process.pid;
+        killChildTreeVerified(this.process, 'claude-code:stop', 'stop requested');
+        logger.info(`${this.logPrefix} Process ${pid} stopped`);
       } else {
         // On Unix, send SIGINT for graceful shutdown
         this.process.kill('SIGINT');

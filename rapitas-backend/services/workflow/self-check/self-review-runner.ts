@@ -63,6 +63,8 @@ export interface SelfReviewResult {
   model: string;
   findings: SelfReviewFinding[];
   scenarioRows: ScenarioRow[];
+  /** Past review findings related to this task (task 1586); advisory, not table rows. */
+  pastViewpoints?: string[];
   error?: string;
 }
 
@@ -72,6 +74,8 @@ export interface SelfReviewInput {
   planContent?: string | null;
   acceptanceCriteria: string[];
   diffText: string;
+  /** Past review findings related to this task, one line each (task 1586). */
+  pastViewpoints?: string[];
   /** The lens this reviewer mainly looks through. */
   focus?: string;
 }
@@ -125,6 +129,10 @@ export function buildSelfReviewPrompt(input: SelfReviewInput, rows: ScenarioRow[
     ? input.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
     : '(明示的な受入基準なし)';
   const focus = input.focus ? `## 今回見る観点\n主にこの観点で確かめる: ${input.focus}\n\n` : '';
+  const pastLines = (input.pastViewpoints ?? []).map((l) => `- ${l}\n`).join('');
+  const past = pastLines
+    ? `\n## 過去に指摘された観点（このタスクの変更範囲に関係するもの。差分が同じ指摘を受けないか確かめる）\n${pastLines}`
+    : '';
   return `あなたは実装の担当の手伝いです。検証に出す前の差分を、差分のレビューと同じ基準で見て、抜けを指摘してください。合否は決めません。指摘は実装の担当が根拠を見て直すか捨てます。
 
 ## タスク
@@ -138,7 +146,7 @@ ${ac}
 
 ## 場面の表（受入基準ごとに各観点を当てる）
 ${renderScenarioTable(rows) || '(受入基準なし)'}
-
+${past}
 ${renderSelfReviewCriteria()}
 
 ${focus}## 差分
