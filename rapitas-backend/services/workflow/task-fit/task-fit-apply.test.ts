@@ -17,10 +17,16 @@ mock.module('../../../config', () => ({
       findUnique: async () => ({ description, themeId: 1, acceptanceCriteria: '["全部やる"]' }),
       findFirst: async (a: { where: { description: { contains: string } } }) =>
         filed.find((t) => String(t.description).includes(a.where.description.contains)) ?? null,
-      update: async (a: { data: { description: string } }) => {
-        description = a.data.description;
+      // Only the original's description is kept; follow-ups get flag updates.
+      update: async (a: { where: { id: number }; data: Row }) => {
+        if (a.where.id === 7 && typeof a.data.description === 'string') {
+          description = a.data.description;
+        }
+        const follow = filed.find((t) => t.id === a.where.id);
+        if (follow) Object.assign(follow, a.data);
       },
     },
+    workflowTransition: { findFirst: async () => null },
   },
 }));
 mock.module('../../../config/logger', () => ({
@@ -43,6 +49,9 @@ const { applyTaskFitSelections, buildTaskFitAnswerContext, withDecisions, DECISI
   await import('./task-fit-apply');
 const { summarizeTaskFit } = await import('./task-fit-metrics');
 const { applyCriteriaReviewSelection } = await import('../research-criteria-review');
+const { TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION } =
+  await import('./auto-split/task-fit-split-parts');
+const COMMON = [TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION];
 
 const part = (title: string) => ({ title, scope: `${title}の範囲`, acceptanceCriteria: [title] });
 const STORED = {
@@ -83,7 +92,9 @@ describe('split', () => {
       [100, [7]],
       [101, [7]],
     ]);
-    expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({ acceptanceCriteria: ['芯'] });
+    expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({
+      acceptanceCriteria: ['芯', ...COMMON],
+    });
     expect(recordTransition.mock.calls[0][0].metadata).toMatchObject({
       before: ['全部やる'],
       followUpTaskIds: [100, 101],
@@ -134,7 +145,39 @@ describe('through the criteria answer', () => {
       pick('split', 'split'),
     ]);
     expect(writeTaskCriteria).toHaveBeenCalledTimes(1);
-    expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({ acceptanceCriteria: ['芯'] });
+    expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({
+      acceptanceCriteria: ['芯', ...COMMON],
+    });
+  });
+
+  it('after a deferred split: rewrite, then the design choice, then the split', async () => {
+    const deferred = {
+      proposedCriteria: ['書き直した条件'],
+      taskFit: { ...STORED, mode: 'deferred' },
+    };
+    expect(
+      await applyCriteriaReviewSelection(7, deferred, [
+        pick('criteria', 'adopt'),
+        pick('design:d1', 'A'),
+      ]),
+    ).toBe(true);
+    expect(writeTaskCriteria.mock.calls.map((c) => c[1].next)).toEqual([
+      { acceptanceCriteria: ['書き直した条件'] },
+      { acceptanceCriteria: ['芯', ...COMMON] },
+    ]);
+    expect(filed.map((t) => t.title)).toEqual(['表示', '検知']);
+    expect(description).toContain('- 誰が書くか: 監視役（1つになる）');
+    expect(description).toContain('- 分割: ');
+  });
+
+  it('notes a deferred split that fails and leaves the criteria whole', async () => {
+    createTask.mockImplementationOnce(async () => {
+      throw new Error('db down');
+    });
+    const deferred = { proposedCriteria: [], taskFit: { ...STORED, mode: 'deferred' } };
+    expect(await applyCriteriaReviewSelection(7, deferred, [pick('design:d1', 'A')])).toBe(false);
+    expect(writeTaskCriteria).not.toHaveBeenCalled();
+    expect(description).toContain('- 分割: 自動の分割に失敗（db down）');
   });
 
   it('writes the design choice into the description', async () => {

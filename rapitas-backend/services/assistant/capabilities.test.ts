@@ -14,6 +14,19 @@ describe('the registry', () => {
     expect(isCapabilityId('task.create')).toBe(true);
   });
 
+  // Task 1604: the status answer and the two proposals ラピ prepares for a
+  // person to confirm. All three are reads; the act is the screen's.
+  test('declares the supervision reads as reads', () => {
+    for (const id of ['task.status', 'question.reply-draft', 'task.operate-draft']) {
+      expect(isCapabilityId(id)).toBe(true);
+      expect(ASSISTANT_CAPABILITIES.find((c) => c.id === id)).toMatchObject({
+        writes: false,
+        requiresConfirmation: false,
+        undo: 'nothing-to-undo',
+      });
+    }
+  });
+
   test('has no duplicate ids', () => {
     const ids = ASSISTANT_CAPABILITIES.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);

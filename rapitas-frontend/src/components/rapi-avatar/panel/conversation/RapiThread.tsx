@@ -36,21 +36,44 @@ const MarkdownView = dynamic(
 );
 
 /**
+ * The supervisor cards (task 1604), loaded on demand for the same reason as
+ * the Markdown renderer below: ラピ is in the root layout, and these are
+ * drawn only after a status, reply or operate sentence.
+ */
+const StatusAnswerCard = dynamic(
+  () => import('../../intake/status/StatusAnswerCard').then((m) => m.StatusAnswerCard),
+  { loading: () => null },
+);
+const ReplyConfirmCard = dynamic(
+  () => import('../../intake/reply/ReplyConfirmCard').then((m) => m.ReplyConfirmCard),
+  { loading: () => null },
+);
+const OperationConfirmCard = dynamic(
+  () => import('../../intake/operate/OperationConfirmCard').then((m) => m.OperationConfirmCard),
+  { loading: () => null },
+);
+
+/**
  * What each mode's card draws.
  *
  * `watch`, `tidy` and `consult` are places rather than questions, so they
- * are not handed the sentence; the others act on it.
+ * are not handed the sentence; the others act on it. The reply card is also
+ * handed the task last named in the thread (task 1604).
  */
-const CARDS: Record<PromptDestination, (handedOver?: string) => ReactNode> = {
-  watch: () => <TaskWatch />,
-  create: (h) => <TaskIntake handedOver={h} />,
-  ask: (h) => <TaskAsk handedOver={h} />,
-  consult: () => <TaskConsult />,
-  tidy: () => <TaskTidy />,
-  roadmap: (h) => <TaskRoadmap handedOver={h} />,
-  change: (h) => <TaskChange handedOver={h} />,
-  ideaTidy: () => <IdeaTidy />,
-};
+const CARDS: Record<PromptDestination, (handedOver?: string, recentTaskId?: number) => ReactNode> =
+  {
+    watch: () => <TaskWatch />,
+    create: (h) => <TaskIntake handedOver={h} />,
+    ask: (h) => <TaskAsk handedOver={h} />,
+    consult: () => <TaskConsult />,
+    tidy: () => <TaskTidy />,
+    roadmap: (h) => <TaskRoadmap handedOver={h} />,
+    change: (h) => <TaskChange handedOver={h} />,
+    ideaTidy: () => <IdeaTidy />,
+    status: (h) => <StatusAnswerCard handedOver={h} />,
+    reply: (h, recent) => <ReplyConfirmCard handedOver={h} recentTaskId={recent} />,
+    operate: (h) => <OperationConfirmCard handedOver={h} />,
+  };
 
 interface Props {
   messages: RapiMessage[];
@@ -152,7 +175,7 @@ function RoutedLine({
         )}
       </div>
       <div className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
-        {CARDS[intent](message.handedOver)}
+        {CARDS[intent](message.handedOver, message.recentTaskId)}
       </div>
     </div>
   );

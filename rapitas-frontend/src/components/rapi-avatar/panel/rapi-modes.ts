@@ -12,11 +12,14 @@ import {
   Combine,
   Eraser,
   ListFilter,
+  Joystick,
   ListPlus,
   Locate,
+  MessageSquareReply,
   OctagonAlert,
   Pencil,
   Signpost,
+  Telescope,
   type LucideIcon,
 } from 'lucide-react';
 import type { PromptDestination } from './RapiPrompt';
@@ -42,4 +45,10 @@ export const MODE_ICONS: Record<PanelMode, LucideIcon> = {
   // Tidying the idea box (2026-11-17): merging near-duplicates is its main
   // act, and each mode keeps a glyph of its own (rapi-modes.test.ts).
   ideaTidy: Combine,
+  // Task 1604: the supervisor's status answer, a reply to a waiting
+  // question, and an operation on a task. Each new here; recorded in
+  // .claude/icon-policy/.
+  status: Telescope,
+  reply: MessageSquareReply,
+  operate: Joystick,
 };
