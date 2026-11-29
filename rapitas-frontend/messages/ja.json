@@ -6416,7 +6416,8 @@
     "runDivider": "─────── 実行 {n}/{total} ───────",
     "reviewRunDivider": "─────── 差分レビュー {seat}（{model}） {n}/{total} ───────",
     "reviewRunResult": "判定: {verdict}・指摘 {findings} 件",
-    "reviewRunUnknown": "不明"
+    "reviewRunUnknown": "不明",
+    "scrollToTop": "先頭へ"
   },
   "testCorrelation": {
     "pageTitle": "テスト失敗相関ヒートマップ",
