@@ -1,11 +1,12 @@
 /**
- * 共通ランチャーで起動した実プロセスとシェルの孫が、期限内に低優先度へ到達することを確認する。
+ * 共通ランチャーで起動した実プロセスの優先度を確認する。シェル経由は内側のプロセスと
+ * 孫の最初の観測、直接起動は起動関数が戻った直後の値を見る。
  */
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { execFile, type ExecFileOptions } from 'child_process';
+import { join } from 'node:path';
 import { spawnLowPriority, execFileLowPriority, LOW_PRIORITY } from './process-priority';
-import { createWindowsPriorityQueue } from './windows-process-priority';
 import {
   awaitSpawnIdentity,
   birthsMatch,
@@ -31,27 +32,39 @@ afterAll(() => {
   else process.env.RAPITAS_VERIFY_QUIET = previousFlag;
 });
 
-function probe(watchedParent: boolean, expected: number): string {
+function probe(expected: number): string {
   return `const os = require('node:os');
     const deadline = Date.now() + 12000;
-    const parent = ${watchedParent};
     const timer = setInterval(() => {
       const childNice = os.getPriority();
-      const parentNice = parent ? os.getPriority(process.ppid) : null;
-      if ((childNice !== ${expected} || (parent && parentNice !== ${expected})) && Date.now() < deadline) return;
-      console.log(JSON.stringify({ childNice, parentNice, pid: process.pid, parentPid: process.ppid }));
+      if (childNice !== ${expected} && Date.now() < deadline) return;
+      console.log(JSON.stringify({ childNice }));
       clearInterval(timer);
     }, 40);`.replace(/\s+/g, ' ');
 }
 
+/** Reports priorities at the very first moment, with no waiting or retry. */
+const FIRST_OBSERVATION = `const os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const childNice = os.getPriority();
+const parentNice = os.getPriority(process.ppid);
+const grand = 'console.log(require("node:os").getPriority())';
+const grandchildNice = Number(execFileSync(process.execPath, ['-e', grand]).toString());
+console.log(JSON.stringify({ childNice, parentNice, grandchildNice, parentPid: process.ppid }));`;
+
 interface Observation {
   childNice: number;
-  parentNice: number | null;
-  pid: number;
+  parentNice: number;
+  grandchildNice: number;
   parentPid: number;
 }
 
-function runSpawn(command: string, args: string[], shell: boolean): Promise<Observation> {
+function runSpawn(
+  command: string,
+  args: string[],
+  shell: boolean,
+  onSpawn: (pid: number) => void = () => {},
+): Promise<Observation> {
   return new Promise((resolve, reject) => {
     const child = spawnLowPriority(
       command,
@@ -60,6 +73,7 @@ function runSpawn(command: string, args: string[], shell: boolean): Promise<Obse
       'RAPITAS_VERIFY_QUIET',
       { platform: process.platform },
     );
+    onSpawn(child.pid as number);
     let out = '';
     let stderr = '';
     child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
@@ -81,27 +95,47 @@ function expectedChild(parent: number): number {
 }
 
 describe('実プロセスの優先度', () => {
-  test('直接起動した子は期限内に低優先度へ到達する', async () => {
+  test('直接起動の子は、起動関数が戻った直後に低優先度になっている', async () => {
     const parent = os.getPriority(SELF);
     const expected = expectedChild(parent);
-    const observation = await runSpawn(process.execPath, ['-e', probe(false, expected)], false);
-    console.log('直接起動の観測', observation);
+    let atReturn: number | null = null;
+    const observation = await runSpawn(process.execPath, ['-e', probe(expected)], false, (pid) => {
+      // POSIX applies nice inside the child, so only Windows is set on return.
+      if (WINDOWS) atReturn = os.getPriority(pid);
+    });
+    console.log('直接起動の観測', { atReturn, ...observation });
+    if (WINDOWS) expect(atReturn as number | null).toBe(LOW_PRIORITY);
     expect(observation.childNice).toBe(expected);
     expect(os.getPriority(SELF)).toBe(parent);
   }, 17_000);
 
-  test('シェルとその孫が期限内に低優先度へ到達する', async () => {
+  test('シェル経由の内側のプロセスと孫は、最初の観測から低優先度', async () => {
     const parent = os.getPriority(SELF);
     const expected = expectedChild(parent);
-    const code = probe(true, expected);
-    // POSIX のシェルが末尾コマンドを自分自身に置き換えないよう後続処理を残す。
-    const suffix = WINDOWS ? '' : '; exit $?';
-    const observation = await runSpawn(`"${process.execPath}" -e "${code}"${suffix}`, [], true);
-    console.log('シェルと孫の観測', observation);
-    expect(observation.parentPid).not.toBe(SELF);
-    expect(observation.parentNice).toBe(expected);
-    expect(observation.childNice).toBe(expected);
-    expect(os.getPriority(SELF)).toBe(parent);
+    const dir = mkdtempSync(join(os.tmpdir(), 'prio-first-'));
+    try {
+      const script = join(dir, 'first.js');
+      writeFileSync(script, FIRST_OBSERVATION);
+      // POSIX のシェルが末尾コマンドを自分自身に置き換えないよう後続処理を残す。
+      const suffix = WINDOWS ? '' : '; exit $?';
+      let shellPid = 0;
+      const observation = await runSpawn(
+        `"${process.execPath}" "${script}"${suffix}`,
+        [],
+        true,
+        (pid) => (shellPid = pid),
+      );
+      // 1 shell layer when the observed parent is the spawned process itself.
+      const shellLayers = observation.parentPid === shellPid ? 1 : 2;
+      console.log('シェルと孫の最初の観測', { shellLayers, ...observation });
+      expect(observation.parentPid).not.toBe(SELF);
+      expect(observation.parentNice).toBe(expected);
+      expect(observation.childNice).toBe(expected);
+      expect(observation.grandchildNice).toBe(expected);
+      expect(os.getPriority(SELF)).toBe(parent);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   }, 17_000);
 
   test('execFile の子も期限内に低優先度へ到達する', async () => {
@@ -109,7 +143,7 @@ describe('実プロセスの優先度', () => {
     const expected = expectedChild(parent);
     const res = await execFileLowPriority(
       process.execPath,
-      ['-e', probe(false, expected)],
+      ['-e', probe(expected)],
       { windowsHide: true },
       'RAPITAS_VERIFY_QUIET',
       { platform: process.platform },
@@ -152,89 +186,10 @@ describe('実プロセスの優先度', () => {
     const parent = os.getPriority(SELF);
     process.env.RAPITAS_VERIFY_QUIET = 'off';
     try {
-      const observation = await runSpawn(process.execPath, ['-e', probe(false, parent)], false);
+      const observation = await runSpawn(process.execPath, ['-e', probe(parent)], false);
       expect(observation.childNice).toBe(parent);
     } finally {
       delete process.env.RAPITAS_VERIFY_QUIET;
     }
   }, 17_000);
 });
-
-test.skipIf(!WINDOWS)(
-  'Windows のツリー適用は親と再利用 PID を対象から外し、所有する子孫を順に降格する',
-  async () => {
-    const fixture = String.raw`
-$birth = [DateTimeOffset]::FromUnixTimeMilliseconds(1000).UtcDateTime
-function New-Row($id, $parent, $created) {
-  [pscustomobject]@{ ProcessId = $id; ParentProcessId = $parent; CreationDate = $created }
-}
-$rows = @(
-  (New-Row 80 81 $birth),
-  (New-Row 81 80 $birth),
-  (New-Row 82 81 $birth.AddTicks(10)),
-  (New-Row 83 82 $birth.AddTicks(20)),
-  (New-Row 84 81 $birth.AddTicks(30)),
-  (New-Row 85 81 $birth.AddTicks(-10)),
-  (New-Row 86 80 $birth.AddMilliseconds(-17)),
-  (New-Row 87 99 $birth),
-  (New-Row 88 81 $birth.AddTicks(40)),
-  (New-Row 89 81 $birth.AddTicks(50)),
-  (New-Row 90 80 $birth.AddMilliseconds(-8)),
-  (New-Row 91 80 $birth.AddMilliseconds(18))
-)
-function Get-CimInstance { $rows }
-function Get-Process {
-  param([int]$Id)
-  if ($Id -eq 88) { throw 'access denied' }
-  $sample = ($rows | Where-Object { $_.ProcessId -eq $Id }).CreationDate
-  if ($Id -eq 84) { $sample = $sample.AddTicks(100000) }
-  $p = [pscustomobject]@{ Id = $Id; Birth = $sample.AddTicks(8); Opened = $false; HasExited = ($Id -eq 89) }
-  Add-Member -InputObject $p -MemberType ScriptProperty -Name Handle -Value { $this.Opened = $true; 1 }
-  Add-Member -InputObject $p -MemberType ScriptProperty -Name StartTime -Value {
-    if (!$this.Opened) { throw 'handle was not opened' }
-    $this.Birth
-  }
-  Add-Member -InputObject $p -MemberType ScriptProperty -Name PriorityClass -Value { $null } -SecondValue {
-    [Console]::WriteLine("set $($this.Id) $args")
-  }
-  Add-Member -InputObject $p -MemberType ScriptMethod -Name Dispose -Value {}
-  $p
-}
-`;
-    const stdout = await new Promise<string>((resolve, reject) => {
-      const run = (
-        file: string,
-        args: string[],
-        options: ExecFileOptions,
-        done: (err: Error | null, output: string) => void,
-      ) => {
-        const encoded = args.at(-1)!;
-        const script = Buffer.from(encoded, 'base64').toString('utf16le');
-        const input = Buffer.from(fixture + script, 'utf16le').toString('base64');
-        return execFile(file, [...args.slice(0, -1), input], options, (err, output) => {
-          const text = String(output);
-          done(err, text);
-          if (err) reject(err);
-          else resolve(text);
-        });
-      };
-      const queue = createWindowsPriorityQueue(run as typeof execFile, () => 1001);
-      for (const pid of [80, 81, 86, 87, 90, 91]) {
-        queue({ pid, parentPid: 80, startedAt: 1000, returnedAt: 1001 });
-      }
-    });
-    expect(stdout.match(/set \d+ BelowNormal/g)).toEqual([
-      'set 81 BelowNormal',
-      'set 82 BelowNormal',
-      'set 83 BelowNormal',
-      'set 90 BelowNormal',
-    ]);
-    expect(stdout).toContain('skip 84: process ended or identity changed');
-    expect(stdout).toContain('skip 86: creation time outside launch window');
-    expect(stdout).toContain('skip 87: child absent or parent changed');
-    expect(stdout).toContain('skip 88: process unavailable');
-    expect(stdout).toContain('skip 89: process ended or identity changed');
-    expect(stdout).toContain('skip 91: creation time outside launch window');
-  },
-  15_000,
-);

@@ -6,11 +6,7 @@
  */
 import { describe, test, expect, mock, beforeEach, afterAll } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import type { ChildProcess, SpawnOptions, execFile } from 'child_process';
-import {
-  createWindowsPriorityQueue,
-  type WindowsPriorityRequest,
-} from './windows-process-priority';
+import type { ChildProcess, SpawnOptions } from 'child_process';
 
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -85,54 +81,75 @@ function fakeChild(pid?: number): ChildProcess {
   return Object.assign(new EventEmitter(), { pid }) as unknown as ChildProcess;
 }
 
+const fakeSpawn = () =>
+  mock((_file: string, _args: string[], _options: SpawnOptions) => fakeChild(4242));
+
 describe('共通ランチャー', () => {
-  test('Windows の起動引数を保ち、起動後にだけ所有情報を渡す', () => {
-    const calls: string[] = [];
-    const queueWindowsPriority = mock((_request: WindowsPriorityRequest) => calls.push('queue'));
+  test('Windows の直接起動は引数を保ち、戻る前に setPriority(child.pid) を1回呼ぶ', () => {
+    const calls: unknown[] = [];
     const proc = fakeChild(4242);
     const spawn = mock((_file: string, _args: string[], _options: SpawnOptions) => {
       calls.push('spawn');
       return proc;
     });
-    const deps = {
-      platform: 'win32' as const,
-      spawn,
-      setPriority: () => calls.push('set'),
-      getPriority: () => 0,
-      queueWindowsPriority,
-    };
-    const before = Date.now();
-    const options = { shell: true, windowsHide: true, cwd: process.cwd() };
+    const options = { windowsHide: true };
     expect(
-      spawnLowPriorityUntracked('claude', ['--print'], options, 'RAPITAS_AGENT_QUIET', deps),
+      spawnLowPriorityUntracked('node', ['a.js'], options, 'RAPITAS_AGENT_QUIET', {
+        platform: 'win32',
+        spawn,
+        setPriority: (pid, priority) => calls.push([pid, priority]),
+      }),
     ).toBe(proc);
-    expect(spawn).toHaveBeenCalledWith('claude', ['--print'], options);
-    expect(calls).toEqual(['spawn', 'queue']);
-    const [request] = queueWindowsPriority.mock.calls[0]!;
-    expect(request).toMatchObject({ pid: 4242, parentPid: process.pid });
-    expect(request.startedAt).toBeGreaterThanOrEqual(before);
-    expect(request.returnedAt).toBeGreaterThanOrEqual(request.startedAt);
-    expect(request.returnedAt).toBeLessThanOrEqual(Date.now());
+    expect(spawn).toHaveBeenCalledWith('node', ['a.js'], options);
+    expect(calls).toEqual(['spawn', [4242, LOW_PRIORITY]]);
   });
 
-  test('デフォルトのランチャーにコマンドと引数を渡す', () => {
+  test('Windows のシェル起動は書き換えて args を空にし、setPriority を呼ばない', () => {
+    const spawn = fakeSpawn();
+    const setPriority = mock(() => {});
+    const options = { shell: true };
+    spawnLowPriorityUntracked('claude', ['--print'], options, 'RAPITAS_AGENT_QUIET', {
+      platform: 'win32',
+      spawn,
+      setPriority,
+    });
+    const [file, args, passed] = spawn.mock.calls[0]!;
+    expect(file).toStartWith('start "" /b /wait /belownormal ');
+    expect(file).toContain('^"claude --print^"');
+    expect(args).toEqual([]);
+    expect(passed).toBe(options);
+    expect(setPriority).not.toHaveBeenCalled();
+  });
+
+  test('包めない形状のシェル起動は元の引数のまま、直後に setPriority する', () => {
+    const spawn = fakeSpawn();
+    const setPriority = mock((_pid: number, _priority: number) => {});
+    spawnLowPriorityUntracked('echo a\necho b', [], { shell: true }, 'RAPITAS_VERIFY_QUIET', {
+      platform: 'win32',
+      spawn,
+      setPriority,
+    });
+    expect(spawn.mock.calls[0]![0]).toBe('echo a\necho b');
+    expect(setPriority.mock.calls).toEqual([[4242, LOW_PRIORITY]]);
+  });
+
+  test('NODE_ENV=test で platform 未指定なら argv も優先度も変えない', () => {
+    const setPriority = mock(() => {});
     const child = spawnLowPriorityUntracked(
       'claude',
       ['--print'],
       { shell: true },
       'RAPITAS_AGENT_QUIET',
-      {
-        platform: 'win32',
-        queueWindowsPriority: () => {},
-      },
+      { setPriority },
     );
     expect(spawnCalls).toEqual([{ command: 'claude', args: ['--print'] }]);
     expect(child.pid).toBe(777);
+    expect(setPriority).not.toHaveBeenCalled();
   });
 
-  test('起動失敗と PID がない場合は Windows の適用要求を送らない', () => {
-    const queueWindowsPriority = mock(() => {});
-    const deps = { platform: 'win32' as const, queueWindowsPriority };
+  test('起動失敗と PID がない場合は優先度を設定しない', () => {
+    const setPriority = mock(() => {});
+    const deps = { platform: 'win32' as const, setPriority };
     expect(() =>
       spawnLowPriority('claude', [], {}, 'RAPITAS_AGENT_QUIET', {
         ...deps,
@@ -145,44 +162,44 @@ describe('共通ランチャー', () => {
       ...deps,
       spawn: () => fakeChild(),
     });
-    expect(queueWindowsPriority).not.toHaveBeenCalled();
+    expect(setPriority).not.toHaveBeenCalled();
   });
 
-  test('Windows の設定要求が失敗しても起動結果を返す', () => {
+  test('Windows の優先度設定が失敗しても起動結果を返す', () => {
     const proc = fakeChild(555);
     expect(
       spawnLowPriorityUntracked('node', [], {}, 'RAPITAS_VERIFY_QUIET', {
         platform: 'win32',
         spawn: () => proc,
-        queueWindowsPriority: () => {
+        setPriority: () => {
           throw new Error('EPERM');
         },
       }),
     ).toBe(proc);
   });
 
-  test('無効値ではシェルと引数を維持し Windows の適用要求を送らない', () => {
-    const queueWindowsPriority = mock(() => {});
-    const spawn = mock(() => fakeChild(4242));
+  test('無効値ではシェルと引数を維持し優先度を設定しない', () => {
+    const setPriority = mock(() => {});
+    const spawn = fakeSpawn();
     const options = { shell: true };
     for (const value of ['off', '0', 'false']) {
       process.env.RAPITAS_VERIFY_QUIET = value;
       spawnLowPriorityUntracked('node', ['-v'], options, 'RAPITAS_VERIFY_QUIET', {
         platform: 'win32',
         spawn,
-        queueWindowsPriority,
+        setPriority,
       });
     }
     expect(spawn).toHaveBeenCalledTimes(3);
     expect(spawn).toHaveBeenCalledWith('node', ['-v'], options);
-    expect(queueWindowsPriority).not.toHaveBeenCalled();
+    expect(setPriority).not.toHaveBeenCalled();
   });
 
   test('追跡は対象の子の exit と error で解除し、非追跡起動を数えない', () => {
     const first = fakeChild(501);
     const second = fakeChild(502);
     const untracked = fakeChild(503);
-    const options = { platform: 'win32' as const, queueWindowsPriority: () => {} };
+    const options = { platform: 'win32' as const, setPriority: () => {} };
     const initial = countActiveHelperChildren();
     spawnLowPriority('claude', [], {}, 'RAPITAS_AGENT_QUIET', { ...options, spawn: () => first });
     spawnLowPriority('codex', [], {}, 'RAPITAS_AGENT_QUIET', { ...options, spawn: () => second });
@@ -198,10 +215,9 @@ describe('共通ランチャー', () => {
   });
 
   test('POSIX の既定シェル、カスタムシェル、直接実行に nice を一度だけ渡す', () => {
-    const spawn = mock((_file: string, _args: string[], _options: SpawnOptions) => fakeChild(4242));
-    const queueWindowsPriority = mock(() => {});
+    const spawn = fakeSpawn();
     const setPriority = mock(() => {});
-    const deps = { platform: 'linux' as const, spawn, setPriority, queueWindowsPriority };
+    const deps = { platform: 'linux' as const, spawn, setPriority };
     spawnLowPriority('claude --print', [], { shell: true, cwd: '/w' }, 'RAPITAS_AGENT_QUIET', deps);
     spawnLowPriorityUntracked(
       'bun run dev',
@@ -216,7 +232,6 @@ describe('共通ランチャー', () => {
       ['nice', ['-n', '10', '/bin/zsh', '-c', 'bun run dev'], {}],
       ['nice', ['-n', '10', 'node', 'a b.js'], {}],
     ]);
-    expect(queueWindowsPriority).not.toHaveBeenCalled();
     expect(setPriority).not.toHaveBeenCalled();
   });
 
@@ -255,62 +270,15 @@ describe('共通ランチャー', () => {
     ]);
   });
 
-  test('Windows は優先度設定用のラッパーを付けずに起動する', () => {
-    expect(buildLowPriorityLaunch('a', ['b'], { shell: true }, 'win32')).toEqual({
-      file: 'a',
-      args: ['b'],
-      options: { shell: true },
-    });
+  test('Windows は shell: true だけを書き換え、直接起動と文字列指定のシェルは保つ', () => {
+    for (const options of [{}, { shell: false }, { shell: 'pwsh' }]) {
+      expect(buildLowPriorityLaunch('a', ['b'], options, 'win32')).toEqual({
+        file: 'a',
+        args: ['b'],
+        options,
+      });
+    }
+    expect(buildLowPriorityLaunch('a', ['b'], { shell: true }, 'win32').args).toEqual([]);
     expect(LOW_PRIORITY).toBe(10);
-  });
-});
-
-describe('Windows の非同期適用キュー', () => {
-  test('新規要求をまとめ、処理中の要求を次に回し、親 PID を除く', async () => {
-    const callbacks: Array<(err: Error | null, stdout: string) => void> = [];
-    const run = mock(
-      (_file: string, _args: string[], _opts: unknown, cb: (typeof callbacks)[number]) => {
-        callbacks.push(cb);
-      },
-    );
-    const queue = createWindowsPriorityQueue(run as unknown as typeof execFile, () => 1000);
-    const request = (pid: number) => ({ pid, parentPid: 1, startedAt: 900, returnedAt: 950 });
-    queue(request(1));
-    queue(request(10));
-    queue(request(11));
-    expect(run).not.toHaveBeenCalled();
-    await Promise.resolve();
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0]![0]).toBe('powershell.exe');
-    expect(run.mock.calls[0]![2]).toMatchObject({
-      timeout: 10_000,
-      windowsHide: true,
-      env: { RAPITAS_WINDOWS_PRIORITY_REQUESTS: JSON.stringify([request(10), request(11)]) },
-    });
-    queue(request(12));
-    await Promise.resolve();
-    expect(run).toHaveBeenCalledTimes(1);
-    callbacks[0]!(new Error('時間切れ'), '');
-    await Promise.resolve();
-    expect(run).toHaveBeenCalledTimes(2);
-    expect(run.mock.calls[1]![2]).toMatchObject({
-      env: { RAPITAS_WINDOWS_PRIORITY_REQUESTS: JSON.stringify([request(12)]) },
-    });
-    callbacks[1]!(null, 'skip 12');
-  });
-
-  test('補助プロセスの起動に失敗しても次の要求を処理し、期限切れは実行しない', async () => {
-    const run = mock(() => {
-      throw new Error('ENOENT');
-    });
-    const queue = createWindowsPriorityQueue(run as unknown as typeof execFile, () => 30_000);
-    queue({ pid: 2, parentPid: 1, startedAt: 8_000, returnedAt: 9_000 });
-    await Promise.resolve();
-    expect(run).not.toHaveBeenCalled();
-    queue({ pid: 3, parentPid: 1, startedAt: 28_000, returnedAt: 29_000 });
-    await Promise.resolve();
-    queue({ pid: 4, parentPid: 1, startedAt: 28_000, returnedAt: 29_000 });
-    await Promise.resolve();
-    expect(run).toHaveBeenCalledTimes(2);
   });
 });
