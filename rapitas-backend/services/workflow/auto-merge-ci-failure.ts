@@ -178,11 +178,13 @@ async function fileCiMisses(taskId: number, jobs: string[]): Promise<void> {
  * @param failedChecks - Names of the failing blocking checks. / 失敗チェック名
  * @param tryHandleConflict - The watcher's DIRTY-conflict handler; returns true
  *   when the conflict path handled this candidate. / 競合処理コールバック
+ * @param appendix - Section passed to the repair feedback in full. / 指示に添える節
  */
 export async function handleCiFailure(
   c: Candidate,
   failedChecks: string[],
   tryHandleConflict: (c: Candidate, reason: string) => Promise<boolean>,
+  appendix?: string,
 ): Promise<void> {
   // Cheapest first: a BEHIND branch often fails CI purely from base drift —
   // pull base in and let the fresh CI run decide before spending anything.
@@ -249,6 +251,7 @@ export async function handleCiFailure(
   const repair = await attemptCiRepair(c.taskId, repairTargets, '', {
     cwd: c.cwd,
     prNumber: c.prNumber,
+    ...(appendix ? { appendix } : {}),
   });
   if (repair.bounced) {
     await notify({
