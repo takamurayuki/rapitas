@@ -36,6 +36,17 @@ export const state = {
   createFails: null as string | null,
   casCount: null as number | null,
   calls: [] as string[],
+  /** WorkflowModeConfig rows; empty means the built-in defaults. */
+  modeRows: [] as Row[],
+  createTaskFails: false,
+  /** Runs when the worktree session is looked up (an interruption point). */
+  beforeProbe: null as (() => void) | null,
+  /** Interruption points and failures for the remaining interleavings. */
+  onRead: null as ((type: string) => void) | null,
+  onTaskRead: null as ((args: unknown) => void) | null,
+  writeFails: null as string | null,
+  notifyFails: false,
+  createTaskFailAt: null as number | null,
 };
 
 export function resetState(): void {
@@ -68,8 +79,29 @@ export function resetState(): void {
     createFails: null,
     casCount: null,
     calls: [],
+    modeRows: [],
+    createTaskFails: false,
+    beforeProbe: null,
+    onRead: null,
+    onTaskRead: null,
+    writeFails: null,
+    notifyFails: false,
+    createTaskFailAt: null,
   });
 }
+
+/** Store one mode's includePlan as the settings page would. */
+export const setIncludePlan = (mode: string, includePlan: boolean): void => {
+  state.modeRows = state.modeRows.filter((r) => r.mode !== mode);
+  state.modeRows.push({
+    id: state.modeRows.length + 1,
+    mode,
+    stepDefinitions: JSON.stringify({ phases: { includePlan, autoVerify: false } }),
+    complexityMin: 0,
+    complexityMax: 100,
+    isEnabled: true,
+  });
+};
 
 export const addTransition = (t: Partial<Transition> & { cause: string }): void => {
   const id = state.transitions.length + 1;
@@ -100,8 +132,17 @@ const matches = (where: Row) =>
   });
 
 const taskDelegate = {
-  findUnique: async () => ({ ...state.task }),
-  findFirst: async () => null,
+  findUnique: async (args?: unknown) => {
+    state.onTaskRead?.(args);
+    return { ...state.task };
+  },
+  // Split markers find the follow-ups filed before, as the real query does.
+  findFirst: async (args?: { where?: { description?: { contains?: string } } }) => {
+    const marker = args?.where?.description?.contains;
+    return marker
+      ? (state.created.find((t) => String(t.description).includes(marker)) ?? null)
+      : null;
+  },
   update: async (args: { where: { id: number }; data: Row }) => {
     if (args.where.id === TASK_ID) {
       if (args.where && !matches(args.where as unknown as Row)) {
@@ -124,7 +165,8 @@ const prisma = {
   workflowTransition: {
     findFirst: async (args: { where: Where }) =>
       [...state.transitions].reverse().find((t) => hits(t, args.where)) ?? null,
-    findMany: async (args: { where: Where }) => state.transitions.filter((t) => hits(t, args.where)),
+    findMany: async (args: { where: Where }) =>
+      state.transitions.filter((t) => hits(t, args.where)),
     create: async (args: { data: Transition }) => {
       if (state.createFails === args.data.cause) throw new Error('write failed');
       state.calls.push(`record:${args.data.cause}`);
@@ -133,9 +175,14 @@ const prisma = {
     },
   },
   workflowQueueItem: { updateMany: async () => ({ count: 0 }) },
+  workflowModeConfig: {
+    findMany: async () => state.modeRows.map((r) => ({ ...r })),
+    createMany: async () => ({ count: 0 }),
+  },
   workflowFile: { findFirst: async () => null },
   agentSession: {
     findFirst: async () => {
+      state.beforeProbe?.();
       if (state.sessionFails) throw new Error('db down');
       return state.worktree ? { worktreePath: state.worktree } : null;
     },
@@ -164,8 +211,12 @@ mock.module('../../../transition-recorder', () => ({
   },
 }));
 mock.module('../../../workflow-file-utils', () => ({
-  readWorkflowFile: async (_id: number, type: string) => state.files[type] ?? null,
+  readWorkflowFile: async (_id: number, type: string) => {
+    state.onRead?.(type);
+    return state.files[type] ?? null;
+  },
   writeWorkflowFile: async (_id: number, type: string, content: string) => {
+    if (state.writeFails === type) throw new Error('file write failed');
     state.files[type] = content;
     return content;
   },
@@ -180,11 +231,16 @@ mock.module('../../../workflow-file-utils', () => ({
 }));
 mock.module('../../../workflow-redispatch', () => ({ scheduleWorkflowRedispatch: () => {} }));
 mock.module(`${ROOT}/services/communication/notification-service`, () => ({
-  notifyIntakeQuestionPending: async () => undefined,
+  notifyIntakeQuestionPending: async () => {
+    if (state.notifyFails) throw new Error('notify failed');
+  },
   createNotification: async () => undefined,
 }));
 mock.module(`${ROOT}/services/task/task-mutations`, () => ({
   createTask: async (_db: unknown, input: Row) => {
+    if (state.createTaskFails || state.createTaskFailAt === state.created.length) {
+      throw new Error('create failed');
+    }
     state.calls.push('createTask');
     const filed = { id: 200 + state.created.length, ...input };
     state.created.push(filed);
@@ -195,8 +251,16 @@ mock.module(`${ROOT}/services/task/task-dependencies`, () => ({
   setPrerequisites: async () => ({ ok: true }),
 }));
 mock.module(`${ROOT}/services/task/task-criteria-write`, () => ({
-  writeTaskCriteria: async (_db: unknown, input: { next: { acceptanceCriteria: string[] } }) => {
+  JURY_RESULT_DISCARDED_HALT_REASON: 'jury_result_discarded',
+  criteriaFreezeReason: () => null,
+  writeTaskCriteria: async (
+    _db: unknown,
+    input: { taskId: number; next: { acceptanceCriteria: string[] } },
+  ) => {
     state.criteriaWrites.push(input.next.acceptanceCriteria);
+    if (input.taskId === TASK_ID) {
+      state.task.acceptanceCriteria = JSON.stringify(input.next.acceptanceCriteria);
+    }
     return { ok: true };
   },
 }));

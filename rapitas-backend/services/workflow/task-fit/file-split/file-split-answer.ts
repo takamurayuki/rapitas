@@ -46,11 +46,7 @@ export function readFileSplitChoice(input: {
   return key === 'keep' || key === offered ? (key as FileSplitChoice) : null;
 }
 
-const resolvedRow = (
-  taskId: number,
-  toStatus: string,
-  metadata: Record<string, unknown>,
-) => ({
+const resolvedRow = (taskId: number, toStatus: string, metadata: Record<string, unknown>) => ({
   taskId,
   fromStatus: 'awaiting_question',
   toStatus,
@@ -60,17 +56,22 @@ const resolvedRow = (
   metadata: JSON.stringify(metadata),
 });
 
-/** Leave the pause, recording the answer (and a "keep") in the same transaction. */
+/**
+ * Leave the pause, recording the answer (and a "keep", and any task fields
+ * such as a revise instruction) in the same transaction: a failed record
+ * leaves the question waiting to be answered again.
+ */
 function leavePause(
   taskId: number,
   toStatus: 'plan_created' | 'research_done',
   metadata: Record<string, unknown>,
   declined = false,
+  data: { description?: string } = {},
 ) {
   return prisma.$transaction(async (tx) => {
     const moved = await tx.task.updateMany({
       where: { id: taskId, workflowStatus: 'awaiting_question' },
-      data: { workflowStatus: toStatus, updatedAt: new Date() },
+      data: { ...data, workflowStatus: toStatus, updatedAt: new Date() },
     });
     if (moved.count !== 1) return null;
     if (declined) {
@@ -93,7 +94,10 @@ function leavePause(
 
 // A resumed task must not stay at todo (same backstop as the other answers).
 const resumeTodo = (taskId: number) =>
-  prisma.task.updateMany({ where: { id: taskId, status: 'todo' }, data: { status: 'in-progress' } });
+  prisma.task.updateMany({
+    where: { id: taskId, status: 'todo' },
+    data: { status: 'in-progress' },
+  });
 
 async function revise(
   taskId: number,
@@ -103,20 +107,16 @@ async function revise(
 ): Promise<'research_done' | null> {
   const instruction = `大きさの確認への回答により、範囲と分け方の見直しが要求されました。回答本文: ${answer?.trim() || 'なし'}`;
   if (previousStatus === 'research_done') {
-    // A lightweight task has no planner: every later role reads the description.
+    // No planner comes next: every later role reads the description.
     const task = await prisma.task.findUnique({
       where: { id: taskId },
       select: { description: true },
     });
-    await prisma.task.update({
-      where: { id: taskId },
-      data: {
-        description: withDecisions(task?.description ?? '', [
-          { summary: '大きさの確認', text: instruction },
-        ]),
-      },
-    });
-    return (await leavePause(taskId, 'research_done', metadata)) ? 'research_done' : null;
+    const description = withDecisions(task?.description ?? '', [
+      { summary: '大きさの確認', text: instruction },
+    ]);
+    const left = await leavePause(taskId, 'research_done', metadata, false, { description });
+    return left ? 'research_done' : null;
   }
   const task = await prisma.task.findUnique({ where: { id: taskId }, select: { updatedAt: true } });
   if (!task) return null;
@@ -156,7 +156,8 @@ export async function applyFileSplitAnswer(
   input: ApplyFileSplitAnswerInput,
 ): Promise<'plan_created' | 'research_done' | null> {
   const { taskId, choice, answer, meta } = input;
-  const previousStatus = meta?.previousStatus === 'research_done' ? 'research_done' : 'plan_created';
+  const previousStatus =
+    meta?.previousStatus === 'research_done' ? 'research_done' : 'plan_created';
   const metadata = { choice, ...(input.extraMetadata ?? {}) };
   const stored = storedOf(meta);
   if (answer) {
@@ -181,9 +182,21 @@ export async function applyFileSplitAnswer(
 
   const parts = toSplitParts(Array.isArray(stored.parts) ? stored.parts : []);
   if (previousStatus === 'research_done') {
-    if (!(await leavePause(taskId, 'research_done', metadata))) return null;
+    // Filed while the task still waits: nothing resumes on a half-done split.
+    // A failure keeps the question open; the markers let a second answer
+    // reuse what was filed.
     const done = await runTaskFitSplit(taskId, parts, { actor: 'user:task-fit' });
-    if (!done.ok && !done.skipped) await noteSplitFailure(taskId, done);
+    if (!done.ok && !done.skipped) {
+      await noteSplitFailure(taskId, done);
+      throw new Error(
+        `分割に失敗しました（${done.error ?? '理由不明'}）。もう一度回答してください。`,
+      );
+    }
+    const left = await leavePause(taskId, 'research_done', {
+      ...metadata,
+      followUpTaskIds: done.followUpTaskIds,
+    });
+    if (!left) return null;
     await resumeTodo(taskId);
     return 'research_done';
   }

@@ -11,3 +11,5 @@ export * from './plan-rollback';
 export * from './file-split-settle';
 export * from './file-split-question';
 export * from './file-split-answer';
+export * from './research-file-fit';
+export * from './research-file-fit-answer';

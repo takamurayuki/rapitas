@@ -8,7 +8,7 @@
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import { withTaskLifecycleLock } from '../../task-lifecycle-lock';
-import { writeWorkflowFile } from '../../workflow-file-utils';
+import { readWorkflowFile, writeWorkflowFile } from '../../workflow-file-utils';
 import type { TaskFitMetrics } from '../auto-split/task-fit-measure';
 import type { SplitPart } from '../auto-split/task-fit-split-parts';
 import { FILE_SPLIT_BASIS, FILE_SPLIT_CAUSES, TASK_FIT_PLAN_CAUSES } from './file-split-causes';
@@ -28,9 +28,20 @@ export interface FileSplitAsk {
   stage: FileSplitStage;
   parts: SplitPart[];
   reasons: string[];
-  metrics: TaskFitMetrics;
+  /** Null when the file list could not be read: the size is unknown. */
+  metrics: TaskFitMetrics | null;
   purposeUnreadable: string;
   progress: ImplementationProgress;
+  /** Settings and list source the judgement used (research stage). */
+  extra?: Record<string, unknown>;
+}
+
+/** `moved`: the task had moved on; `budget`: the question budget ran out meanwhile. */
+export type RaiseResult = 'asked' | 'moved' | 'budget';
+
+/** Answering another question: resolve it and ask this one in its place. */
+export interface QuestionSwitch {
+  resolvedMetadata: Record<string, unknown>;
 }
 
 const PROGRESS_TEXT: Record<ImplementationProgress, string> = {
@@ -73,8 +84,9 @@ function render(ask: FileSplitAsk): string {
         freeTextRequired: false,
         freeTextReason: null,
         recommended,
-        recommendedReason:
-          recommended === 'revise'
+        recommendedReason: !metrics
+          ? '宣言ファイルの一覧が読めず、大きさを確かめられないためです。'
+          : recommended === 'revise'
             ? `実装の変更が無く、${metrics.fileCount} ファイルが目安を超えているためです。`
             : '実装中の作業を分けると、書いた変更が分割先とずれるおそれがあるためです。',
       },
@@ -83,8 +95,14 @@ function render(ask: FileSplitAsk): string {
   return [
     '# 仕様確認: 大きさの確認',
     '',
-    `目的の申告が読めないため、ファイルの数とまとまりで判定しました。変更予定は ${metrics.fileCount} ファイル、サブシステムは ${metrics.subsystemCount} 件です。`,
-    splittable ? PROGRESS_TEXT[progress] : 'まとまりが1つ以下のため、自動では分けられません。',
+    metrics
+      ? `目的の申告が読めないため、ファイルの数とまとまりで判定しました。変更予定は ${metrics.fileCount} ファイル、サブシステムは ${metrics.subsystemCount} 件です。`
+      : '目的の申告も変更予定のファイルの一覧も読めないため、大きさを確かめられません。',
+    splittable
+      ? PROGRESS_TEXT[progress]
+      : metrics
+        ? 'まとまりが1つ以下のため、自動では分けられません。'
+        : '件数が分からないまま実装へ進めないため、確認します。',
     '',
     ...(splittable
       ? parts.flatMap((p, i) => [`### ${i + 1}部目: ${p.title}`, `範囲: ${p.scope}`, ''])
@@ -100,64 +118,137 @@ function render(ask: FileSplitAsk): string {
  * transaction. Takes the task lifecycle lock (not re-entrant).
  *
  * @param ask - What to ask about / 質問の材料
- * @returns False when the task had moved on / 状態が動いていれば false
+ * @returns asked, moved, or budget when the budget ran out meanwhile / 結果
  * @throws Whatever the question file or database write throws / 保存失敗
  */
-export async function raiseFileSplitQuestion(ask: FileSplitAsk): Promise<boolean> {
+export async function raiseFileSplitQuestion(ask: FileSplitAsk): Promise<RaiseResult> {
+  return settled(ask.taskId, await withTaskLifecycleLock(ask.taskId, () => parkLocked(ask)));
+}
+
+/**
+ * The same, for a caller that already holds the lifecycle lock — the answer
+ * dispatch. With `switchFrom` the task is answering another question: that
+ * one is resolved and this one is asked in its place, in one transaction.
+ *
+ * @param ask - What to ask about / 質問の材料
+ * @param switchFrom - The question being answered, if any / 回答中の質問
+ * @returns asked, moved, or budget when the budget ran out meanwhile / 結果
+ * @throws Whatever the question file or database write throws / 保存失敗
+ */
+export async function raiseFileSplitQuestionLocked(
+  ask: FileSplitAsk,
+  switchFrom?: QuestionSwitch,
+): Promise<RaiseResult> {
+  return settled(ask.taskId, await parkLocked(ask, switchFrom));
+}
+
+async function settled(taskId: number, raised: { title: string } | Exclude<RaiseResult, 'asked'>) {
+  if (typeof raised === 'string') return raised;
+  await notify(taskId, raised.title);
+  return 'asked' as const;
+}
+
+async function parkLocked(
+  ask: FileSplitAsk,
+  switchFrom?: QuestionSwitch,
+): Promise<{ title: string } | Exclude<RaiseResult, 'asked'>> {
+  const { taskId, stage } = ask;
+  const expected = switchFrom
+    ? 'awaiting_question'
+    : stage === 'plan'
+      ? 'plan_created'
+      : 'research_done';
+  // Kept to be put back if the pause is not committed: the screen must never
+  // show options the pending pause would not accept.
+  const earlier = await readWorkflowFile(taskId, 'question').catch(() => null);
+  const current = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: { workflowStatus: true, updatedAt: true, title: true },
+  });
+  if (current?.workflowStatus !== expected) return 'moved';
+  // NOTE: Checked again under the lock: another question may have been saved
+  // since the judgement read the budget.
+  const { checkPlanQuestionBudget } = await import('../../workflow-plan-question-guard');
+  if (!(await checkPlanQuestionBudget(taskId)).allowed) return 'budget';
+  // Written before the status moves: a pause without a question could not be answered.
+  await writeWorkflowFile(taskId, 'question', render(ask));
+  const restore = async () => {
+    if (earlier === null) return;
+    await writeWorkflowFile(taskId, 'question', earlier).catch((err: unknown) =>
+      log.warn({ err, taskId }, '[task-fit] could not restore the earlier question'),
+    );
+  };
+  let committed: { title: string } | null;
+  try {
+    committed = await commitPause(ask, expected, current.updatedAt, current.title, switchFrom);
+  } catch (err) {
+    await restore();
+    throw err;
+  }
+  if (!committed) await restore();
+  return committed ?? 'moved';
+}
+
+function commitPause(
+  ask: FileSplitAsk,
+  expected: string,
+  updatedAt: Date,
+  title: string,
+  switchFrom?: QuestionSwitch,
+) {
   const { taskId, stage, parts, reasons, metrics, purposeUnreadable, progress } = ask;
   const previousStatus = stage === 'plan' ? 'plan_created' : 'research_done';
-  const basis = { basis: FILE_SPLIT_BASIS, purposeUnreadable, progress };
-  const raised = await withTaskLifecycleLock(taskId, async () => {
-    const current = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: { workflowStatus: true, updatedAt: true, title: true },
+  const basis = { basis: FILE_SPLIT_BASIS, purposeUnreadable, progress, ...(ask.extra ?? {}) };
+  return prisma.$transaction(async (tx) => {
+    const moved = await tx.task.updateMany({
+      where: { id: taskId, workflowStatus: expected, updatedAt },
+      data: { workflowStatus: 'awaiting_question', updatedAt: new Date() },
     });
-    if (current?.workflowStatus !== previousStatus) return null;
-    // Written before the status moves: a question.md without a pause is simply
-    // overwritten next time, a pause without a question could not be answered.
-    await writeWorkflowFile(taskId, 'question', render(ask));
-    return prisma.$transaction(async (tx) => {
-      const moved = await tx.task.updateMany({
-        where: { id: taskId, workflowStatus: previousStatus, updatedAt: current.updatedAt },
-        data: { workflowStatus: 'awaiting_question', updatedAt: new Date() },
+    if (moved.count !== 1) return null;
+    const row = (cause: string, from: string, to: string, metadata: Record<string, unknown>) =>
+      tx.workflowTransition.create({
+        data: {
+          taskId,
+          fromStatus: from,
+          toStatus: to,
+          actor: switchFrom && cause === 'question_resolved' ? 'user' : 'system',
+          cause,
+          phase: stage,
+          metadata: JSON.stringify(metadata),
+        },
       });
-      if (moved.count !== 1) return null;
-      const row = (cause: string, toStatus: string, metadata: Record<string, unknown>) =>
-        tx.workflowTransition.create({
-          data: {
-            taskId,
-            fromStatus: previousStatus,
-            toStatus,
-            actor: 'system',
-            cause,
-            phase: stage,
-            metadata: JSON.stringify(metadata),
-          },
-        });
-      await row(FILE_SPLIT_CAUSES.question, 'awaiting_question', {
-        previousStatus,
-        kind: 'execution_continuation',
-        fileSplit: { stage, parts, reasons, metrics, ...basis },
+    if (switchFrom) {
+      // The earlier question is answered; this one takes its place, so no
+      // role is dispatched between the two.
+      await row('question_resolved', 'awaiting_question', previousStatus, {
+        ...switchFrom.resolvedMetadata,
+        followedBy: FILE_SPLIT_CAUSES.question,
       });
-      if (stage === 'plan') {
-        // One judgement per task: this is also what keeps it from asking again.
-        const judged = { stage, result: 'asked', reasons, metrics, ...basis };
-        await row(TASK_FIT_PLAN_CAUSES.judged, previousStatus, judged);
-      }
-      await tx.workflowQueueItem.updateMany({
-        where: { taskId, status: 'waiting_approval' },
-        data: { status: 'queued' },
-      });
-      return { title: current.title };
+    }
+    await row(FILE_SPLIT_CAUSES.question, previousStatus, 'awaiting_question', {
+      previousStatus,
+      kind: 'execution_continuation',
+      fileSplit: { stage, parts, reasons, metrics, ...basis },
     });
+    if (stage === 'plan') {
+      // One judgement per task: this is also what keeps it from asking again.
+      const judged = { stage, result: 'asked', reasons, metrics, ...basis };
+      await row(TASK_FIT_PLAN_CAUSES.judged, previousStatus, previousStatus, judged);
+    }
+    await tx.workflowQueueItem.updateMany({
+      where: { taskId, status: 'waiting_approval' },
+      data: { status: 'queued' },
+    });
+    return { title };
   });
-  if (!raised) return false;
+}
+
+async function notify(taskId: number, taskTitle: string) {
   try {
     const { notifyIntakeQuestionPending } =
       await import('../../../communication/notification-service');
-    await notifyIntakeQuestionPending({ taskId, taskTitle: raised.title });
+    await notifyIntakeQuestionPending({ taskId, taskTitle });
   } catch (err) {
     log.warn({ err, taskId }, '[task-fit] question notification failed');
   }
-  return true;
 }

@@ -13,6 +13,7 @@ import {
   planWith,
   researchWith,
   resetState,
+  setIncludePlan,
   state,
   TASK_ID,
 } from './file-split-fixture';
@@ -29,6 +30,7 @@ mock.module('../../../../../routes/workflow/handlers/file-save/critic-gate', () 
 mock.module('../../../workflow-invariants', () => ({ checkWorkflowInvariants: async () => [] }));
 
 const { settleFirstPlanFit } = await import('../../task-fit-plan-split');
+const { invalidateModeConfigCache } = await import('../../../workflow-mode-config');
 const { settleCriteriaFromResearch } = await import('../../../research-criteria-review');
 const { runPlanPostProcessing } =
   await import('../../../../../routes/workflow/handlers/file-save/plan-post-processing');
@@ -49,6 +51,7 @@ const UNRELATED = researchWith({
 
 beforeEach(() => {
   resetState();
+  invalidateModeConfigCache();
   maybeAutoApprovePlan.mockClear();
 });
 
@@ -160,6 +163,7 @@ describe('調査段階（受入条件5）', () => {
 
   test('軽量モードは目的の申告が無くても件数で分け、2回目は何もしない', async () => {
     state.task.workflowMode = 'lightweight';
+    setIncludePlan('lightweight', false);
     expect(await settleCriteriaFromResearch(TASK_ID, research)).toBe(false);
     expect(state.created).toHaveLength(1);
     expect(metaOf('task_fit_file_judged')[0]).toMatchObject({ result: 'split' });
@@ -169,6 +173,7 @@ describe('調査段階（受入条件5）', () => {
 
   test('軽量モードの利用者タスクで実装があれば research_done で聞く', async () => {
     state.task.workflowMode = 'lightweight';
+    setIncludePlan('lightweight', false);
     state.task.agentGenerated = false;
     state.worktree = '/wt';
     state.diff = [{ filename: 'a.ts' }];
@@ -178,7 +183,8 @@ describe('調査段階（受入条件5）', () => {
     expect(state.created).toHaveLength(0);
   });
 
-  test('標準モードは計画段階に持ち越し、何も分けない', async () => {
+  test('計画を含む設定（標準・includePlan=true）は計画段階に持ち越し、何も分けない', async () => {
+    setIncludePlan('standard', true);
     expect(await settleCriteriaFromResearch(TASK_ID, research)).toBe(false);
     expect(state.created).toHaveLength(0);
     expect(metaOf('task_fit_file_judged')).toHaveLength(0);
