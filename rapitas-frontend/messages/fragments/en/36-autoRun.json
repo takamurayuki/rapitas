@@ -40,6 +40,7 @@
         "verify": "Verify"
       },
       "parallel": "{count} running in parallel"
-    }
+    },
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
   }
 }

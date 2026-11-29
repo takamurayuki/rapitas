@@ -4407,7 +4407,8 @@
         "verify": "検証"
       },
       "parallel": "並列で {count}件実行中"
-    }
+    },
+    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。"
   },
   "quickCapture": {
     "modeIdea": "アイデア",
