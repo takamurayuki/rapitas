@@ -1,10 +1,7 @@
 /**
  * verified-kill
  *
- * The one place rapitas force-kills a process by PID. Every kill names the
- * target's identity (exact birth, or a birth window, plus optionally the
- * executable name and command line); a target whose current identity does not
- * match is refused and logged, never killed. Also writes the kill audit.
+ * 停止対象の PID・起動時刻・実行ファイル名を照合し、結果を監査に記録する。
  *
  * Why: a PID remembered earlier can be handed to an unrelated process after
  * the original exits. On 2026-11-27 explorer.exe was killed with its whole
@@ -123,6 +120,12 @@ function outcomeOf(spec, pid, row, result, why) {
   };
 }
 
+function usesStrictBirth(request) {
+  return (
+    request.strictBirth ?? request.targets?.some((target) => target.spec === 'pid-file') ?? false
+  );
+}
+
 /**
  * Decide which targets may be killed. Pure.
  *
@@ -174,6 +177,7 @@ function decideKillTargets(request, rows, protectedPids = new Set(), portOwners 
   const kill = [];
   const outcomes = [];
   const expected = new Map();
+  const strictBirth = usesStrictBirth(request);
   for (const t of targets) {
     const spec = t.spec || 'target';
     if (expected.has(t.pid)) continue;
@@ -182,13 +186,12 @@ function decideKillTargets(request, rows, protectedPids = new Set(), portOwners 
       outcomes.push(outcomeOf(spec, t.pid, null, 'gone'));
       continue;
     }
-    const mismatch = identityMismatch(t, row, request.strictBirth);
-    // A missing expectation still cannot authorize a stop. If the current
-    // process is protected independently, report that reason.
+    const mismatch = identityMismatch(t, row, strictBirth);
+    const mayBeOwned = !mismatch || mismatch === 'missing-exe';
+    // 身元の不一致を理由に子ハンドルへ切り替える場合も、backend の保護を優先する。
     const protectedWhy =
-      !mismatch || mismatch === 'missing-exe'
-        ? protectionReason(row, byPid, prot, spare) || backendReason(row)
-        : null;
+      (mayBeOwned ? protectionReason(row, byPid, prot, spare) : null) ||
+      (mayBeOwned || policy === backendPolicy.PROTECT ? backendReason(row) : null);
     if (protectedWhy || mismatch) {
       outcomes.push(
         outcomeOf(
@@ -376,7 +379,7 @@ function executionTargets(decision) {
 
 function executionOptions(request) {
   return {
-    strictBirth: request.strictBirth === true,
+    strictBirth: usesStrictBirth(request),
     requirePortOwners: request.requirePortOwners === true || request.source === 'runtime-smoke',
     recheckPortPerTarget: request.requirePortOwners === true,
     unresolvedIdentity: request.unverifiedAs === 'unresolved',

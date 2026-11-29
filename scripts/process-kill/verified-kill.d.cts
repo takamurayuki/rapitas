@@ -72,6 +72,7 @@ export interface KillRequest {
   backendPolicy?: BackendPolicy;
   /** Strict callers record "could not verify" as unresolved instead of refused. */
   unverifiedAs?: 'refused' | 'unresolved';
+  /** 起動時刻を厳密に比較する。既定では PID ファイル由来の停止に適用する。 */
   strictBirth?: boolean;
   requirePortOwners?: boolean;
   deadlineMs?: number;

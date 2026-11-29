@@ -140,7 +140,8 @@ export function trackDescendants(
   const now = deps.now ?? Date.now;
   const seen = new Map<string, TrackedProcess>();
   const spawnRecord = spawnRecordForPid(rootPid);
-  const root = () => deps.rootIdentity ?? spawnRecord?.identity ?? null;
+  let rootIdentity = deps.rootIdentity ?? spawnRecord?.identity ?? null;
+  const root = () => rootIdentity;
 
   const sample = (): ProcessSnapshotEntry[] => {
     if (!isWindows) return [];
@@ -158,12 +159,13 @@ export function trackDescendants(
     return snap;
   };
 
-  if (spawnRecord?.promise && !root())
-    void spawnRecord.promise.then(() => {
+  let stopped = false;
+  if (spawnRecord?.promise && !rootIdentity)
+    void spawnRecord.promise.then((identity) => {
+      rootIdentity = identity;
       if (!stopped) sample();
     });
   else sample();
-  let stopped = false;
   const cancel = (deps.schedule ?? defaultSchedule)(() => {
     sample();
   });

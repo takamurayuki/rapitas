@@ -63,6 +63,21 @@ test('strict identity rejects a same-name PID reused within a second', () => {
   assert.equal(calls.executed.length, 0);
 });
 
+test('開発環境の PID ファイルと同名でも起動時刻が変われば停止しない', () => {
+  const { deps, calls } = harness([row(100, 1, T0 + 500, 'node.exe')]);
+  const result = vk.verifiedKillSync(
+    {
+      targets: [{ pid: 100, birth: at(T0), exe: 'node.exe', spec: 'pid-file' }],
+      selfPid: 9,
+      source: 'dev:agent-pid-file',
+    },
+    deps,
+  );
+  assert.deepEqual(calls.executed, []);
+  assert.equal(result.targets[0].why, 'birth-mismatch');
+  assert.equal(calls.warns.length, 1);
+});
+
 test('owner cleanup refreshes cached listeners and requires a definitive result', () => {
   const rows = [row(100, 1, T0, 'node.exe')];
   const { deps, calls } = harness(rows);
@@ -89,6 +104,22 @@ test('a failed listener lookup does not authorize a normal protected stop', () =
   const report = vk.verifiedKillSync({ targets: rows, source: 'run-checked', selfPid: 9 }, deps);
   assert.deepEqual(calls.executed, []);
   assert.equal(report.targets[0].why, 'port-owners-unavailable');
+});
+
+test('起動時刻が一致しない場合も 3001 の待受を保護する', () => {
+  const current = row(100, 1, T0 + 2_000, 'bun.exe');
+  const { deps, calls } = harness([current], { portOwners: [100] });
+  const report = vk.verifiedKillSync(
+    {
+      targets: [{ ...current, birth: at(T0), spec: 'root' }],
+      source: 'verify-command-runner',
+      selfPid: 9,
+    },
+    deps,
+  );
+  assert.deepEqual(calls.executed, []);
+  assert.equal(report.targets[0].why, 'protected-backend');
+  assert.equal(calls.warns.length, 1);
 });
 
 test('a backend stop source must verify a command-line marker for the port owner', () => {

@@ -9,6 +9,7 @@
  * that took the whole app down.
  */
 import { describe, expect, test } from 'bun:test';
+import { recordSpawnIdentity } from '../../../scripts/process-kill/verified-kill.cjs';
 import { trackDescendants } from './descendant-tracker';
 import type { ProcessSnapshotEntry } from './process-tree-kill';
 
@@ -43,6 +44,32 @@ function harness(snapshots: ProcessSnapshotEntry[][]) {
 }
 
 describe('trackDescendants', () => {
+  test('取得待ちの起動記録を使い、再利用された起点とその子を追跡しない', async () => {
+    const pid = 42534;
+    const original = { ...proc(pid, 1, 'codex exec'), birth: '1000', exe: 'codex.exe' };
+    const child = { pid, exitCode: null, signalCode: null };
+    let finishRead!: (identity: typeof original) => void;
+    const ready = recordSpawnIdentity(child, {
+      read: () =>
+        new Promise((resolve) => {
+          finishRead = resolve;
+        }),
+    });
+    const known = { ...proc(42535, pid, 'bun test'), birth: '1010' };
+    let snapshot = [original, known];
+    const tracker = trackDescendants(pid, { snapshot: () => snapshot, schedule: () => () => {} });
+    expect(tracker.root()).toBeNull();
+
+    finishRead(original);
+    await ready;
+    expect(tracker.root()).toEqual({ pid, birth: original.birth, exe: original.exe });
+
+    const reused = { ...original, birth: '2000' };
+    const unrelated = { ...proc(42536, pid, 'bun test'), birth: '2010' };
+    snapshot = [reused, known, unrelated];
+    expect(tracker.stop().map(({ pid: trackedPid }) => trackedPid)).toEqual([known.pid]);
+  });
+
   test('keeps a process whose intermediate shell exited before the agent closed', () => {
     const { tracker, next } = harness([
       // mid-run: agent → bash → node dev-all → server.exe

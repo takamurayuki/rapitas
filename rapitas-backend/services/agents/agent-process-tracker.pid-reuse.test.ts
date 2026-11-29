@@ -188,6 +188,26 @@ describe('PID reuse (task 1575)', () => {
     expect(executed).toEqual([4242]);
   });
 
+  test('旧 PID ファイルと同名でも、500 ms 後に起動したプロセスを停止しない', () => {
+    const pid = 42533;
+    files.set(
+      `cli-agent-${pid}.pid`,
+      JSON.stringify({
+        pid,
+        role: 'cli-agent',
+        startedAt: new Date(TWO_HOURS_AGO).toISOString(),
+        parentPid: 1,
+        birth: ticks(TWO_HOURS_AGO),
+        exe: 'claude.exe',
+      }),
+    );
+    rows = [{ pid, ppid: 1, birth: ticks(TWO_HOURS_AGO + 500), exe: 'claude.exe', cmd: 'claude' }];
+
+    expect(tracker.cleanupZombieProcesses()).toBe(0);
+    expect(executed).toEqual([]);
+    expect(warnings.some((msg) => msg.includes('refused to kill'))).toBe(true);
+  });
+
   test('a spawn record whose PID now belongs to explorer.exe is not reaped', () => {
     remember(5000, TWO_HOURS_AGO + 500, 'cmd.exe');
     rows = [explorer(5000)];
