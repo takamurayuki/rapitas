@@ -18,6 +18,7 @@ import { ADVANCING_PHASE, CI_WAIT_PHASE, isCiWaitTask } from './awaiting-ci';
 import { AWAITING_REQUIRED_MERGE_CAUSE } from './required-merge-hold';
 import { isItemStillOwned } from './awaiting-ci-lookup';
 import type { ItemClaim } from './workflow-runner.types';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('workflow-runner');
 
@@ -73,7 +74,7 @@ export async function taskParkedForCi(tx: ClaimTx, taskId: number): Promise<bool
   });
   if (!isCiWaitTask(task) || task?.haltReason) return false;
   const last = await tx.workflowTransition.findFirst({
-    where: { taskId },
+    where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
     orderBy: { createdAt: 'desc' },
     select: { cause: true },
   });

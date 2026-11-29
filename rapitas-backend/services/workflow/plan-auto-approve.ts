@@ -19,6 +19,7 @@ import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lo
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { resolvePlanHumanHold, recordPlanHumanHold } from './plan-human-hold';
 import { isManualPlanApprovalHeld } from './plan-auto-approve.policy';
+import { evaluatePlanDecisions, raiseDecisionQuestion } from './plan-decision';
 
 export {
   isManualPlanApprovalHeld,
@@ -29,7 +30,7 @@ const log = createLogger('plan-auto-approve');
 
 export interface PlanAutoApproveResult {
   /** Effective status after this helper runs. */
-  newStatus: 'plan_created' | 'plan_approved';
+  newStatus: 'plan_created' | 'plan_approved' | 'awaiting_question';
   /** True when status was flipped from plan_created → plan_approved. */
   autoApproved: boolean;
   /** Reason recorded in the transition log when autoApproved=true. */
@@ -129,6 +130,16 @@ export async function maybeAutoApprovePlan(
       );
     }
     return { newStatus: 'plan_created', autoApproved: false };
+  }
+  // A plan contradicting an operator decision becomes a question, also after the
+  // plan critic gave up on it (task 1584).
+  const decisions = await evaluatePlanDecisions(taskId);
+  if (decisions.status !== 'pass') {
+    const stopped = () => getTaskExecutionCancellationVersion(taskId) !== cancellationVersion;
+    const asked =
+      decisions.status !== 'hold' &&
+      (await raiseDecisionQuestion(taskId, decisions, task, stopped));
+    return { newStatus: asked ? 'awaiting_question' : 'plan_created', autoApproved: false };
   }
 
   const reason = taskLevel

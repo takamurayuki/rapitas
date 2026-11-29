@@ -14,6 +14,12 @@ mock.module('./workflow-orchestrator', () => ({
   WorkflowOrchestrator: { getInstance: () => ({ advanceWorkflow }) },
 }));
 
+// The operator-decision gate has its own tests (plan-auto-approve.plan-decision).
+mock.module('./plan-decision', () => ({
+  evaluatePlanDecisions: async () => ({ status: 'pass' }),
+  raiseDecisionQuestion: async () => false,
+}));
+
 const syncAndNotify = mock(async (_taskId: number) => ({ released: 1 }));
 mock.module('./plan-approval-queue-sync', () => ({
   syncAfterPlanApprovalAndNotifyTheme: syncAndNotify,

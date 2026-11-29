@@ -20,6 +20,7 @@ import {
 import { generateSummary } from '../../services/workflow/phase-summary-metrics';
 import { describePhaseRun, type PhaseRunLabel } from './phase-run-label';
 import { isValidEntityId } from '../../utils/common/id-validation';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../../services/workflow/plan-decision/plan-decision-causes';
 
 const log = createLogger('routes:phase-timeline');
 
@@ -50,7 +51,7 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
           },
         }),
         prisma.workflowTransition.findMany({
-          where: { taskId },
+          where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
           select: { cause: true, createdAt: true, fromStatus: true, toStatus: true },
           orderBy: { createdAt: 'asc' },
         }),

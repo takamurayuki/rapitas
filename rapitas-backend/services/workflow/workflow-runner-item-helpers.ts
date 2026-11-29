@@ -77,8 +77,9 @@ export async function resolvePhaseTimeoutMs(
 /**
  * Whether a `plan_created` task should skip the waiting_approval pause and
  * advance immediately — either the task itself or (for a subtask) the global
- * user setting opted into auto-approval. A plan that needs a human (schema or
- * protected-path change, see plan-human-hold) is recorded and answers false.
+ * user setting opted into auto-approval, and the plan follows the operator's
+ * decisions. A plan that needs a human (schema or protected-path change, see
+ * plan-human-hold) is recorded and answers false.
  *
  * @param taskId - Task sitting at plan_created. / plan_created のタスクID
  * @returns true when the plan should auto-approve. / 自動承認すべきなら true
@@ -95,9 +96,14 @@ export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
   if (!enabled) return false;
   const { resolvePlanHumanHold, recordPlanHumanHold } = await import('./plan-human-hold');
   const hold = await resolvePlanHumanHold(taskId);
-  if (!hold) return true;
-  await recordPlanHumanHold(taskId, hold);
-  return false;
+  if (hold) {
+    await recordPlanHumanHold(taskId, hold);
+    return false;
+  }
+  // NOTE: Evaluate only, never ask: the runner writes waiting_approval right after
+  // this, so the question is left to maybeAutoApprovePlan (reconciler heal).
+  const { evaluatePlanDecisions } = await import('./plan-decision');
+  return (await evaluatePlanDecisions(taskId)).status === 'pass';
 }
 
 /**

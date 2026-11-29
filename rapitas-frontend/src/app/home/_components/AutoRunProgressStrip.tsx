@@ -60,6 +60,8 @@ interface AutoRunProgressStripProps {
   themeId?: number | null;
   /** Tasks waiting for CI without a slot. / CI待ちのタスク */
   awaitingCi?: AwaitingCiEntry[];
+  /** Called after a task is picked in the dropdown, to show it in the list. / 一覧で表示 */
+  onTaskPicked?: (id: number) => void;
 }
 
 const SEPARATOR = (
@@ -90,6 +92,7 @@ export function AutoRunProgressStrip({
   activeTasks,
   themeId,
   awaitingCi,
+  onTaskPicked,
 }: AutoRunProgressStripProps) {
   const t = useTranslations('autoRun');
   const showSelect = (activeTasks?.length ?? 0) >= 2;
@@ -171,7 +174,14 @@ export function AutoRunProgressStrip({
       {!active ? null : currentTask && shown && view ? (
         <>
           {showSelect && activeTasks ? (
-            <AutoRunTaskSelect tasks={activeTasks} shown={shown} onSelect={select} />
+            <AutoRunTaskSelect
+              tasks={activeTasks}
+              shown={shown}
+              onSelect={(id) => {
+                select(id);
+                onTaskPicked?.(id);
+              }}
+            />
           ) : (
             // NOTE: Only the id shows (asked 2026-11-21); the title stays in
             // title / aria-label for hover and screen readers.

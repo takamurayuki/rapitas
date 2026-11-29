@@ -16,6 +16,7 @@ import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { isTaskExecutionLocked } from '../task-execution-lock';
 import { NOT_REVIEW_COST_ROW } from '../review-cost-rows';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../../workflow/plan-decision/plan-decision-causes';
 
 const log = createLogger('orchestrator:auto-resume');
 
@@ -70,6 +71,7 @@ const NON_PROGRESS_CAUSES = new Set([
   'task_budget_override',
   'task_budget_notice',
   'budget_verifier_tier_held',
+  TASK_DESCRIPTION_UPDATED_CAUSE,
 ]);
 
 /**

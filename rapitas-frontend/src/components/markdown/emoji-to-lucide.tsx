@@ -241,25 +241,22 @@ export function isDashPlaceholderCell(node: ReactNode): boolean {
 }
 
 /**
- * Whether a table cell's content is visually just an icon or a tiny marker:
- * nothing but mapped emoji / whitespace remains after stripping, the cell is a
- * dash placeholder, or the cell is a 1-2 character text-only marker (低/中/高
- * grade cells — user request). Such cells read better centered — a lone glyph
- * sitting left-aligned between the column dividers looks off-center. Icon+word
- * verdicts, counts, and prose stay left-aligned.
+ * Whether a table cell holds only an icon (a check, a warning sign, …): nothing
+ * but mapped emoji / whitespace remains after stripping. Only such cells are
+ * centred — a lone glyph sitting left-aligned between the column dividers looks
+ * off-center. Text of any length, dash placeholders and empty cells stay
+ * left-aligned with their neighbours.
  *
  * @param node - Cell children from a td/th override. / セルの子ノード
  * @returns True when the cell should be center-aligned. / 中央寄せすべきなら true
  */
 export function isIconOnlyCellContent(node: ReactNode): boolean {
-  if (isDashPlaceholderCell(node)) return true;
+  // NOTE: Limited to icon-only cells (2026-11-29). Centring 1-2 character text
+  // (低/中/高, "OK"), dash placeholders and empty cells left them floating
+  // mid-cell between left-aligned neighbours and was hard to read.
   const text = flattenNodeText(node);
-  const hasIcon = EMOJI_TEST_RE.test(text);
-  const stripped = text.replace(EMOJI_SPLIT_RE, '').replace(/️/g, '').replace(/\s+/g, '');
-  if (hasIcon) return stripped.length === 0;
-  // NOTE: ≤2 not ≤3 — icon+word pairs are excluded above, and 2 covers ja
-  // grade markers (低/中/高) and 2-digit counts without catching real words.
-  return stripped.length <= 2;
+  if (!EMOJI_TEST_RE.test(text)) return false;
+  return text.replace(EMOJI_SPLIT_RE, '').replace(/️/g, '').replace(/\s+/g, '').length === 0;
 }
 
 /**

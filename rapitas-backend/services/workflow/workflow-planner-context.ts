@@ -14,6 +14,7 @@ import { buildMemoryContext } from './workflow-memory-context';
 import { snapshotSection } from './workflow-context-snapshot';
 import { buildRejectedPlanContext } from './workflow-rejected-plan-context';
 import { buildPlanRevisionContext } from './workflow-plan-revision-context';
+import { buildOperatorDecisionSection } from './plan-decision/operator-decisions';
 import { buildCaseContext } from './workflow-case-context';
 import { buildPlaybookContext } from '../memory/playbook/playbook-inject';
 import { buildCriticFeedback, buildCriticLessonsSection } from './phase-critic';
@@ -95,6 +96,13 @@ export async function buildPlannerContext(
 
 ${planRevision}`;
   }
+  // NOTE: Independent of the plan row, so it survives a critic bounce that deleted
+  // plan.md (which drops the revision section above).
+  const decisions = await buildOperatorDecisionSection(taskId, language);
+  if (decisions)
+    ctx += `
+
+${decisions}`;
   // On a critic-gate bounce, lead with the issues the prior plan missed.
   const planCritic = await buildCriticFeedback(taskId, 'plan', language);
   if (planCritic) {
