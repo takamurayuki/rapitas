@@ -1,0 +1,97 @@
+/**
+ * assistant-status.routes tests
+ *
+ * The three supervisor routes over a fixed StatusSource: each answers from
+ * the source, records its own audit row under its declared capability, and
+ * performs nothing.
+ */
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { createAssistantStatusRoutes } from './assistant-status.routes';
+import { source, task } from '../../services/assistant/status/status-source.fixture';
+import type { RecordActionInput } from '../../services/assistant/action-log';
+
+let audited: RecordActionInput[] = [];
+
+const QUESTION = [
+  '```json:options',
+  JSON.stringify({
+    questions: [
+      {
+        id: 'Q1',
+        summary: '方式',
+        options: [{ key: 'A', label: '方式A' }],
+        recommended: 'A',
+        recommendedReason: '計画どおり',
+      },
+    ],
+  }),
+  '```',
+].join('\n');
+
+const app = createAssistantStatusRoutes({
+  source: () =>
+    source({
+      tasks: [task(1600), task(1588, { workflowStatus: 'awaiting_question' })],
+      questions: { 1588: QUESTION },
+    }),
+  record: async (input) => {
+    audited.push(input);
+    return audited.length;
+  },
+});
+
+async function post(path: string, body: unknown) {
+  const res = await app.handle(
+    new Request(`http://localhost/assistant/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  );
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+}
+
+beforeEach(() => {
+  audited = [];
+});
+
+describe('POST /assistant/status', () => {
+  test('answers the question the sentence asks and records task.status', async () => {
+    const { status, json } = await post('status', { text: '1600 はなぜ止まっている？' });
+    expect(status).toBe(200);
+    expect(json).toMatchObject({ success: true, focus: 'task', taskId: 1600 });
+    expect(audited[0]).toMatchObject({ capabilityId: 'task.status', status: 'executed' });
+  });
+
+  test('a sentence without a status rule is answered as what is running', async () => {
+    const { json } = await post('status', { text: 'こんにちは' });
+    expect(json.focus).toBe('running');
+  });
+
+  test('rejects an empty sentence', async () => {
+    const res = await app.handle(
+      new Request('http://localhost/assistant/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: '' }),
+      }),
+    );
+    expect(res.status).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe('POST /assistant/reply-draft', () => {
+  test('proposes the selection and records it as a proposal', async () => {
+    const { json } = await post('reply-draft', { text: '1588 の質問に A で答えて' });
+    expect(json.draft).toMatchObject({ status: 'ready', taskId: 1588 });
+    expect(audited[0]).toMatchObject({ capabilityId: 'question.reply-draft', status: 'proposed' });
+  });
+});
+
+describe('POST /assistant/operate-draft', () => {
+  test('proposes the stop with what is lost', async () => {
+    const { json } = await post('operate-draft', { text: '1600 を止めて' });
+    expect(json.draft).toMatchObject({ kind: 'stop', taskId: 1600 });
+    expect(audited[0]).toMatchObject({ capabilityId: 'task.operate-draft', status: 'proposed' });
+  });
+});

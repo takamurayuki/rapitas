@@ -1,0 +1,172 @@
+/**
+ * StatusPrismaSource
+ *
+ * The real {@link StatusSource}: the database, the cycle log and the overlap
+ * guard's memory. Reads only.
+ *
+ * The scheduler-side helpers (CI lookup, overlap guard) are imported lazily,
+ * so loading ラピ's routes does not pull the whole auto-run graph in with them.
+ */
+import { prisma } from '../../../config/database';
+import { parseCompanions } from '../../workflow/auto-run/parallel/companion-json';
+import { listPrerequisites, openPrerequisites } from '../../task/task-dependencies';
+import { cycleLogPathsSince, readCycleEventsFrom } from './cycle-log-reader';
+import type {
+  SimilarCandidate,
+  StatusSource,
+  StatusTask,
+  StatusTransition,
+  ThemeSlots,
+  TransitionQuery,
+} from './status-source';
+
+const TASK_SELECT = {
+  id: true,
+  title: true,
+  status: true,
+  workflowStatus: true,
+  haltReason: true,
+  autoRunExcluded: true,
+  themeId: true,
+  priority: true,
+  updatedAt: true,
+} as const;
+
+/** Most transitions one answer reads; a status answer is not an export. */
+const MAX_TRANSITIONS = 2000;
+
+/** Most candidates the similarity search weighs. */
+const MAX_SIMILAR_CANDIDATES = 500;
+
+/**
+ * Build the Prisma `where` for a transition query.
+ *
+ * @param q - What to read / 読む条件
+ * @returns The where clause / 検索条件
+ */
+export function transitionWhere(q: TransitionQuery): Record<string, unknown> {
+  const causeOr = [
+    ...(q.causes && q.causes.length > 0 ? [{ cause: { in: [...q.causes] } }] : []),
+    ...(q.causePrefixes ?? []).map((p) => ({ cause: { startsWith: p } })),
+  ];
+  return {
+    createdAt: { gte: q.since },
+    ...(q.taskId !== undefined ? { taskId: q.taskId } : {}),
+    ...(causeOr.length > 0 ? { OR: causeOr } : {}),
+  };
+}
+
+/**
+ * The status source backed by the running system.
+ *
+ * @returns A source that reads the database and the cycle log / 実データを読むソース
+ */
+export function createPrismaStatusSource(): StatusSource {
+  return {
+    now: () => new Date(),
+
+    async listActiveThemes(): Promise<ThemeSlots[]> {
+      const rows = await prisma.themeAutoRun.findMany({
+        // An idle theme holds no slot; a currentTaskId it kept is a leftover.
+        where: { status: { not: 'idle' } },
+        select: { themeId: true, currentTaskId: true, companionTasksJson: true },
+        orderBy: { themeId: 'asc' },
+      });
+      if (rows.length === 0) return [];
+      const themes = await prisma.theme.findMany({
+        where: { id: { in: rows.map((r) => r.themeId) } },
+        select: { id: true, name: true },
+      });
+      return rows.map((r) => ({
+        themeId: r.themeId,
+        themeName: themes.find((t) => t.id === r.themeId)?.name ?? `#${r.themeId}`,
+        currentTaskId: r.currentTaskId,
+        companionTaskIds: parseCompanions(r.companionTasksJson).map((c) => c.taskId),
+      }));
+    },
+
+    async getTasks(ids: number[]): Promise<StatusTask[]> {
+      if (ids.length === 0) return [];
+      return (await prisma.task.findMany({
+        where: { id: { in: [...new Set(ids)] } },
+        select: TASK_SELECT,
+      })) as StatusTask[];
+    },
+
+    async listTasksByWorkflowStatus(workflowStatus: string): Promise<StatusTask[]> {
+      return (await prisma.task.findMany({
+        where: { workflowStatus, status: { notIn: ['done', 'cancelled'] } },
+        select: TASK_SELECT,
+        orderBy: { updatedAt: 'asc' },
+        take: 20,
+      })) as StatusTask[];
+    },
+
+    async listTransitions(q: TransitionQuery): Promise<StatusTransition[]> {
+      return prisma.workflowTransition.findMany({
+        where: transitionWhere(q),
+        select: {
+          taskId: true,
+          cause: true,
+          fromStatus: true,
+          toStatus: true,
+          metadata: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'asc' },
+        take: MAX_TRANSITIONS,
+      });
+    },
+
+    async readQuestion(taskId: number): Promise<string | null> {
+      const row = await prisma.workflowFile.findFirst({
+        where: { taskId, fileType: 'question' },
+        select: { content: true },
+      });
+      return row?.content ?? null;
+    },
+
+    async listAwaitingCi(themeId: number) {
+      const { listAwaitingCi } = await import('../../workflow/awaiting-ci-lookup');
+      // NOTE: listAwaitingCi answers [] on its own errors, so "none" and "could
+      // not read" are indistinguishable here (a known limit, see verify).
+      return (await listAwaitingCi(themeId)).map((e) => ({
+        taskId: e.taskId,
+        title: e.title,
+        since: e.since,
+      }));
+    },
+
+    openPrerequisites: (taskId: number) => openPrerequisites(taskId),
+
+    listPrerequisites: (taskId: number) => listPrerequisites(taskId),
+
+    async hasActiveQueueItem(taskId: number): Promise<boolean> {
+      const n = await prisma.workflowQueueItem.count({
+        where: { taskId, status: { in: ['queued', 'running', 'waiting_approval'] } },
+      });
+      return n > 0;
+    },
+
+    readCycleEvents: (since: Date, evts: readonly string[]) =>
+      readCycleEventsFrom(cycleLogPathsSince(since, new Date()), since, evts),
+
+    async isOverlapHeld(taskId: number): Promise<boolean> {
+      const { isOverlapHeld } = await import('../../workflow/workflow-orchestrator-overlap-guard');
+      return isOverlapHeld(taskId);
+    },
+
+    async listOpenTasksSince(since: Date): Promise<SimilarCandidate[]> {
+      return prisma.task.findMany({
+        where: {
+          updatedAt: { gte: since },
+          status: { notIn: ['done', 'cancelled'] },
+          parentId: null,
+        },
+        select: { id: true, title: true, description: true, status: true, workflowStatus: true },
+        orderBy: { updatedAt: 'desc' },
+        take: MAX_SIMILAR_CANDIDATES,
+      });
+    },
+  };
+}

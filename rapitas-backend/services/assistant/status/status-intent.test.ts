@@ -1,0 +1,62 @@
+/**
+ * status-intent tests
+ *
+ * The rule layer that decides status, reply, operate, change and create
+ * before any model sees the sentence. Table-driven over the sentences the
+ * task names, plus the wording variants a person actually types.
+ */
+import { describe, expect, test } from 'bun:test';
+import { classifyByRule } from './status-intent';
+
+describe('classifyByRule', () => {
+  const cases: Array<[string, Record<string, unknown> | null]> = [
+    ['いま何が動いている？', { intent: 'status', focus: 'running' }],
+    ['今何が動いてる?', { intent: 'status', focus: 'running' }],
+    ['現在のタスクの状況は', { intent: 'status', focus: 'running' }],
+    ['1600 はなぜ止まっている？', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['#1600の状況は？', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['１６００はなぜ止まってるの', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['回答待ちの質問は？', { intent: 'status', focus: 'questions' }],
+    ['差し戻しは減っている？', { intent: 'status', focus: 'bounces' }],
+    ['CI はどうなった？', { intent: 'status', focus: 'ci' }],
+    ['ｃｉの結果は', { intent: 'status', focus: 'ci' }],
+    ['1588 の質問に A で答えて', { intent: 'reply', taskId: 1588, key: 'A' }],
+    ['1588の質問にＢで回答して', { intent: 'reply', taskId: 1588, key: 'B' }],
+    ['推奨で答えて', { intent: 'reply', taskId: null, useRecommended: true }],
+    ['1600 を止めて', { intent: 'operate', kind: 'stop', taskId: 1600 }],
+    ['1600を停止してください', { intent: 'operate', kind: 'stop', taskId: 1600 }],
+    ['1600 の枠を空けて', { intent: 'operate', kind: 'free-slot', taskId: 1600 }],
+    [
+      '1600 を 1588 に依存させて',
+      { intent: 'operate', kind: 'dependency', taskId: 1600, dependsOn: [1588] },
+    ],
+    ['1600 の優先度を上げて', { intent: 'change' }],
+    ['差し戻しを減らすタスクを起票して', { intent: 'create' }],
+    ['英語を続けられるようにしたい', null],
+    ['アイデアを整理して', null],
+    ['', null],
+  ];
+
+  for (const [text, expected] of cases) {
+    test(`${text || '(empty)'}`, () => {
+      const got = classifyByRule(text);
+      if (expected === null) expect(got).toBeNull();
+      else expect(got).toMatchObject(expected);
+    });
+  }
+
+  test('a stop request without a task id still routes to operate with no id', () => {
+    expect(classifyByRule('止めて')).toMatchObject({
+      intent: 'operate',
+      kind: 'stop',
+      taskId: null,
+    });
+  });
+
+  test('"止まっている" is a question, never a stop command', () => {
+    expect(classifyByRule('1600 は止まっている？')).toMatchObject({
+      intent: 'status',
+      focus: 'task',
+    });
+  });
+});
