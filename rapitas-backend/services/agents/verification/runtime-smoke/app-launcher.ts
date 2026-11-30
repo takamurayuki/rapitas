@@ -99,7 +99,7 @@ export function launchApp(command: string, cwd: string, port: number): LaunchedA
 
   const turbopackRoot = computeTurbopackRootOverride(cwd);
   log.info({ command, cwd, port, turbopackRoot }, '[runtime-smoke] launching app under test');
-  // Windows は起動後にツリーへ BelowNormal を適用し、POSIX は nice で起動する。
+  // Windows は start か中継プロセス、POSIX は nice で、シェルを生成時から低優先度にする。
   // プレビューのサーバーを再起動ゲートの追跡対象に含めない。
   const proc: ChildProcess = spawnLowPriorityUntracked(
     command,
