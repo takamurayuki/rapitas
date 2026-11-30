@@ -26,6 +26,19 @@ import { isAppShellHidden } from '@/utils/app-shell';
 import { RapiFloatBridge } from './float/RapiFloatBridge';
 import { useRapiEnvironment } from './float/rapi-environment';
 import { isTauriDesktop } from './float/rapi-float-protocol';
+import { RapiSplitPane } from './split/RapiSplitPane';
+import { useRapiSplitMode } from './split/useRapiSplitMode';
+
+/** A rectangle measured just before switching views, for the walk over. */
+type FlyRect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
+
+/** Where she is drawn right now, in whichever view. */
+function measure(selector: string): FlyRect | null {
+  const el = document.querySelector(selector);
+  if (!el) return null;
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return { left, top, width, height };
+}
 
 /**
  * How wide the panel is on a window with room for it.
@@ -90,6 +103,21 @@ export function RapiAvatarResident() {
 
   const close = useCallback(() => setOpen(false), []);
 
+  // The split view, laid out after the mobile app's ラピ screen. Measured
+  // before switching so she walks over from wherever she was drawn.
+  const [split, setSplit] = useRapiSplitMode();
+  const [flyFrom, setFlyFrom] = useState<FlyRect | null>(null);
+  const toggleSplit = useCallback(() => {
+    setFlyFrom(measure(split ? '[data-rapi-split-avatar="true"]' : '[data-rapi-avatar="true"]'));
+    setEverOpened(true);
+    setOpen(true);
+    setSplit(!split);
+  }, [split, setSplit]);
+  // Opened straight into the pane after a reload, the panel must exist.
+  useEffect(() => {
+    if (split) setEverOpened(true);
+  }, [split]);
+
   // Silent while idle — the bubble is for saying something, and the spec
   // keeps movement and speech for when something is actually happening.
   // NOTE: Also silent while agents run or think (2026-11-21). The home page's
@@ -101,9 +129,21 @@ export function RapiAvatarResident() {
 
   return (
     <>
+      {split && (
+        <RapiSplitPane
+          state={state}
+          agents={agents}
+          dark={isDarkMode}
+          message={message}
+          flyFrom={flyFrom}
+        />
+      )}
+      {/* Kept at this position in both views, so switching never remounts it. */}
       {everOpened && (
         <RapiAvatarPanel
-          open={open}
+          split={split}
+          onToggleSplit={toggleSplit}
+          open={open || split}
           executions={executions}
           resumingIds={resumingIds}
           dismissingIds={dismissingIds}
@@ -118,16 +158,19 @@ export function RapiAvatarResident() {
           dark={isDarkMode}
         />
       )}
-      <RapiAvatarDock
-        state={state}
-        agents={agents}
-        theme={isDarkMode ? 'dark' : 'light'}
-        // The bubble steps aside while the panel is up; two things
-        // speaking at once in one corner is what this change removed.
-        message={open ? undefined : message}
-        onClick={toggle}
-        drag={drag}
-      />
+      {!split && (
+        <RapiAvatarDock
+          flyFrom={flyFrom}
+          state={state}
+          agents={agents}
+          theme={isDarkMode ? 'dark' : 'light'}
+          // The bubble steps aside while the panel is up; two things
+          // speaking at once in one corner is what this change removed.
+          message={open ? undefined : message}
+          onClick={toggle}
+          drag={drag}
+        />
+      )}
     </>
   );
 }

@@ -86,7 +86,10 @@ export default function AppContent({ children }: { children: React.ReactNode }) 
     <div
       className="app-page-content transition-[padding] duration-200 ease-out"
       style={{
-        paddingRight: rightVw ? `${rightVw}vw` : undefined,
+        // NOTE: ラピ's split pane reserves its width through a CSS variable,
+        // because on the desktop she is drawn in another window and tells this
+        // one by event (rapi-split-layout.ts). 0px when the split is off.
+        paddingRight: `calc(${rightVw}vw + var(--rapi-split-width, 0px))`,
         paddingLeft: leftVw ? `${leftVw}vw` : undefined,
       }}
     >
