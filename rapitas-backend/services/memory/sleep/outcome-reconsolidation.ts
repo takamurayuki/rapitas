@@ -17,13 +17,21 @@ import {
   type UsageUnit,
 } from './outcome-collect';
 import { applyMissStreak } from './outcome-miss-streak';
-import { MERGED_INTO_PREFIX, SLEEP_SOURCE_TYPES, yieldToLoop } from './sleep-config';
+import {
+  MERGED_INTO_PREFIX,
+  OUTCOME_TRIGGER_PREFIX,
+  SLEEP_SOURCE_TYPES,
+  confidenceChangeText,
+  parseOutcomeTrigger,
+  yieldToLoop,
+} from './sleep-config';
 import type { RunSleepTx, SleepDb } from './sleep-db';
 
 const log = createLogger('memory:sleep:outcome');
 
-/** Ledger `triggerSource` prefix of an outcome row. */
-export const OUTCOME_TRIGGER_PREFIX = 'sleep:outcome:';
+// NOTE: the trigger format and change wording moved to sleep-config (task 1653)
+// so the daily report reads rows with the same code that writes them.
+export { OUTCOME_TRIGGER_PREFIX, parseOutcomeTrigger } from './sleep-config';
 
 /** Cumulative confidence change per class; a worsening adds only the difference. */
 export const OUTCOME_CUMULATIVE: Record<OutcomeClass, number> = {
@@ -41,8 +49,6 @@ const LABEL: Record<OutcomeClass, string> = {
 const MIN_CONFIDENCE = 0.1;
 const MAX_CONFIDENCE = 1.0;
 const DAY_MS = 86_400_000;
-
-const TRIGGER_RE = /^sleep:outcome:k(\d+):t(\d+):(completed|bounced|recurred)$/;
 
 /** Result of one stage run. */
 export interface OutcomeReconResult {
@@ -63,14 +69,6 @@ function severity(c: OutcomeClass | undefined): number {
 
 function heavier(a: OutcomeClass | undefined, b: OutcomeClass): OutcomeClass {
   return severity(b) > severity(a) ? b : (a as OutcomeClass);
-}
-
-/** Parse an outcome row's trigger source. */
-export function parseOutcomeTrigger(
-  trigger: string | null,
-): { entryId: number; taskId: number; cls: OutcomeClass } | null {
-  const m = trigger ? TRIGGER_RE.exec(trigger) : null;
-  return m ? { entryId: Number(m[1]), taskId: Number(m[2]), cls: m[3] as OutcomeClass } : null;
 }
 
 function round(v: number): number {
@@ -252,10 +250,7 @@ async function applyOutcome(
     const origin = u.sources
       .map((s) => (s === 'worker' ? '担当の使用申告' : 'ラピの採用'))
       .join('・');
-    const change =
-      next === entry.confidence
-        ? `確かさ ${entry.confidence} のまま（${delta > 0 ? '上限' : '下限'}のため変化なし）`
-        : `確かさ ${entry.confidence} → ${next}`;
+    const change = confidenceChangeText(entry.confidence, next, delta);
     const was = prev ? `（前回の区分: ${LABEL[prev]}）` : '';
     await tx.knowledgeReconsolidation.create({
       data: {

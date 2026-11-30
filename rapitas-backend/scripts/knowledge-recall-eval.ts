@@ -2,10 +2,12 @@
 /**
  * knowledge-recall-eval.ts
  *
- * Read-only evaluation of knowledge recall (task 1606): for past questions
- * whose answers declared the knowledge they used, measures hit@5 and MRR per
+ * Evaluation of knowledge recall (task 1606): for past questions whose
+ * answers declared the knowledge they used, measures hit@5 and MRR per
  * embedding model × retrieval method and decides whether a switch is
- * justified. This file only wires the live DB, the per-model SQLite cache
+ * justified. Its only write is one TimelineEvent with the configured model's
+ * hybrid hit@5, read by the daily report (task 1653); a run that did not
+ * measure it writes nothing. This file only wires the live DB, the per-model SQLite cache
  * (data/eval/<model>.vectors.db, never the production index) and the facet
  * index into services/memory/recall/recall-eval-runner.ts.
  *
@@ -74,6 +76,7 @@ async function main(): Promise<void> {
     { openReadOnlyFacetDb, resolveCandidates },
     { formatEvalJson, formatEvalReport },
     { runRecallEval },
+    { recordKnowledgeRecallEval },
   ] = await Promise.all([
     import('../config/database'),
     import('../services/memory/rag/embedding-multi'),
@@ -81,6 +84,9 @@ async function main(): Promise<void> {
     import('../services/memory/recall/facet-index'),
     import('../services/memory/recall/recall-eval-scoring'),
     import('../services/memory/recall/recall-eval-runner'),
+    // Dynamic like the rest: a static import would load the DB before
+    // DATABASE_URL / LOG_LEVEL are applied.
+    import('../services/reporting/knowledge-quality-section'),
   ]);
   const models = arg('--models')?.split(',').filter(Boolean) ?? [...EVAL_EMBEDDING_MODELS];
   const files = await prisma.workflowFileVersion.findMany({
@@ -145,6 +151,13 @@ async function main(): Promise<void> {
             failed,
             `切り替えの判定: ${run.decision.switchTo ?? 'なし'}（${run.decision.reason}）`,
           ].join('\n'),
+    );
+    // stderr keeps --json's stdout pure JSON; a failed write throws (exit 1).
+    const saved = await recordKnowledgeRecallEval(run, getConfiguredEmbeddingModel());
+    console.error(
+      saved.recorded
+        ? '[knowledge-recall-eval] saved hit@5 for the daily report'
+        : `[knowledge-recall-eval] not saved: ${saved.reason}`,
     );
   } finally {
     cache.close();
