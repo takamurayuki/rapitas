@@ -1,140 +1,67 @@
 /**
- * Windows でランチャーが起動した子と、所有を確認できる子孫の優先度を下げる。
- * 子の起動は待たせず、PowerShell での列挙は一度に1件だけ実行する。
+ * WindowsProcessPriority
+ *
+ * Chooses how a shell command starts at BELOW_NORMAL from birth: a simple
+ * command goes through `start /belownormal`; anything a second cmd.exe parse
+ * could change goes through the relay in windows-shell-priority-bootstrap.ts.
+ * It does not spawn anything itself.
  */
-import { execFile } from 'child_process';
-import { createLogger } from '../../config/logger';
+import {
+  buildBootstrapLaunch,
+  type BootstrapLaunch,
+  type RelayableOptions,
+} from './windows-shell-priority-bootstrap';
 
-const log = createLogger('agents:windows-process-priority');
-const APPLY_TIMEOUT_MS = 10_000;
-// 次の列挙にまとめる要求には、先行する補助プロセス1件分の待ち時間を許す。
-const MAX_REQUEST_AGE_MS = 2 * APPLY_TIMEOUT_MS;
-// PowerShell に渡す単一の環境変数を Windows の長さ上限以内に保つ。
-const MAX_BATCH_SIZE = 128;
-const REQUEST_ENV = 'RAPITAS_WINDOWS_PRIORITY_REQUESTS';
-// カーネルの作成時刻は Date.now() より最大1クロック刻み古く観測され得る。
-const CREATION_CLOCK_TICK_MS = 16;
+// Plain characters, or quoted text without anything cmd.exe could expand or act
+// on. Spaces separate tokens; newlines, tabs and redirections never match.
+const TOKEN = String.raw`(?:[\p{L}\p{N}_.\\/:=,@+*?~#-]|"[^"%!^&|<>()\r\n]*")+`;
+const SIMPLE_COMMAND = new RegExp(`^${TOKEN}(?: +${TOKEN})*$`, 'u');
+// The ComSpec path is written unquoted into the line.
+const PLAIN_PATH = /^[A-Za-z]:\\[A-Za-z0-9_.\\-]+$/;
+// cmd.exe line limit is 8191; leave room for the `cmd.exe /d /s /c "` prefix.
+const MAX_LINE_LENGTH = 8100;
 
-export interface WindowsPriorityRequest {
-  pid: number;
-  parentPid: number;
-  startedAt: number;
-  returnedAt: number;
+/** The standard cmd.exe path when `start` may use it, otherwise null. */
+function standardShell(): string | null {
+  const standard = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\cmd.exe`;
+  // Absolute path: a bare `cmd.exe` could resolve to a file in the working directory.
+  const shell = process.env.ComSpec ?? standard;
+  if (!PLAIN_PATH.test(shell) || shell.toLowerCase() !== standard.toLowerCase()) return null;
+  return shell;
 }
 
-// CIM の CreationDate はマイクロ秒精度。Process のハンドルを開いてから
-// StartTime を照合し、同じハンドルを保持したまま PriorityClass を設定する。
-const SCRIPT = String.raw`
-$ErrorActionPreference = 'Stop'
-$requests = ConvertFrom-Json $env:RAPITAS_WINDOWS_PRIORITY_REQUESTS
-$byPid = @{}
-$byParent = @{}
-foreach ($row in (Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate)) {
-  if ($null -eq $row.CreationDate) { continue }
-  $id = [int]$row.ProcessId
-  $parent = [int]$row.ParentProcessId
-  $byPid[$id] = $row
-  if (!$byParent.ContainsKey($parent)) {
-    $byParent[$parent] = [System.Collections.Generic.List[object]]::new()
-  }
-  $byParent[$parent].Add($row)
+function startLine(command: string, env: NodeJS.ProcessEnv): string | null {
+  const shell = standardShell();
+  if (shell === null || !SIMPLE_COMMAND.test(command)) return null;
+  // A real variable of that name would replace the exit code read by `call`.
+  if (Object.keys(env).some((name) => name.toUpperCase() === 'ERRORLEVEL')) return null;
+  // Only quotes are left to escape; one caret layer is removed by the outer parse.
+  const escaped = command.replace(/"/g, '^"');
+  // NOTE: `""` is the window title `start` would otherwise take from the first
+  // quoted token. The inner `cmd /c` is explicit because `start` runs batch files
+  // with `/K`, which never exits. `call` expands %errorlevel% a second time, after
+  // `start /wait` finished, to hand the inner exit code to our caller.
+  const line = `start "" /b /wait /belownormal ${shell} /d /s /c ^"${escaped}^" & call exit %^errorlevel%`;
+  return line.length > MAX_LINE_LENGTH ? null : line;
 }
 
-function Set-OwnedTree($row, $ownerPid) {
-  $id = [int]$row.ProcessId
-  if ($id -eq $ownerPid -or $id -le 0) { return }
-  $birth = $row.CreationDate.ToUniversalTime().Ticks
-  $proc = $null
-  try {
-    $proc = Get-Process -Id $id -ErrorAction Stop
-    $null = $proc.Handle
-    if ($proc.HasExited -or [Math]::Abs($proc.StartTime.ToUniversalTime().Ticks - $birth) -gt 9) {
-      Write-Output "skip $($id): process ended or identity changed"
-      return
-    }
-    try {
-      $proc.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal
-    } catch {
-      Write-Output "skip $($id): priority change failed ($($_.Exception.Message))"
-    }
-    foreach ($child in $byParent[$id]) {
-      if ([int]$child.ProcessId -ne $id -and $child.CreationDate.ToUniversalTime().Ticks -ge $birth) {
-        Set-OwnedTree $child $ownerPid
-      }
-    }
-  } catch {
-    Write-Output "skip $($id): process unavailable ($($_.Exception.Message))"
-  } finally {
-    if ($null -ne $proc) { $proc.Dispose() }
+/**
+ * Describe how to start a shell launch so the shell is BELOW_NORMAL from birth.
+ *
+ * @param command - Command as `spawn` would receive it. / シェルに渡すコマンド
+ * @param args - Arguments `spawn` would join to the command. / 引数
+ * @param options - spawn / execFile options with `shell` set. / shell を指定したオプション
+ * @returns The `start` line (same options, no args), or the relay launch. / start の行、または中継の起動内容
+ */
+export function buildWindowsShellLaunch<O extends RelayableOptions>(
+  command: string,
+  args: string[],
+  options: O,
+): BootstrapLaunch<O> {
+  if (options.shell === true) {
+    // Joined with spaces exactly as the runtime does for `shell: true`.
+    const line = startLine([command, ...args].join(' '), options.env ?? process.env);
+    if (line !== null) return { file: line, args: [], options };
   }
+  return buildBootstrapLaunch(command, args, options);
 }
-
-foreach ($request in $requests) {
-  $id = [int]$request.pid
-  $root = $byPid[$id]
-  $earliest = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$request.startedAt - ${CREATION_CLOCK_TICK_MS}).UtcDateTime.Ticks
-  $latest = [DateTimeOffset]::FromUnixTimeMilliseconds(1 + [long]$request.returnedAt).UtcDateTime.Ticks
-  if ($null -eq $root -or [int]$root.ParentProcessId -ne $request.parentPid) {
-    Write-Output "skip $($id): child absent or parent changed"
-    continue
-  }
-  $birth = $root.CreationDate.ToUniversalTime().Ticks
-  if ($birth -lt $earliest -or $birth -ge $latest) {
-    Write-Output "skip $($id): creation time outside launch window (ticks from start=$($birth - $earliest), ticks from return=$($birth - $latest))"
-    continue
-  }
-  Set-OwnedTree $root $request.parentPid
-}
-`;
-const ENCODED_SCRIPT = Buffer.from(SCRIPT, 'utf16le').toString('base64');
-
-/** PowerShell の起動を直列化する。引数の差し替えは試験用。 */
-export function createWindowsPriorityQueue(run: typeof execFile = execFile, now = Date.now) {
-  const pending: WindowsPriorityRequest[] = [];
-  let busy = false;
-
-  function drain(): void {
-    const current = now();
-    const requests = pending.splice(0, MAX_BATCH_SIZE).filter((request) => {
-      if (current - request.returnedAt <= MAX_REQUEST_AGE_MS) return true;
-      log.debug({ pid: request.pid }, 'Windows 優先度の適用要求が期限切れ');
-      return false;
-    });
-    if (requests.length === 0) {
-      advance();
-      return;
-    }
-    try {
-      run(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-EncodedCommand', ENCODED_SCRIPT],
-        {
-          env: { ...process.env, [REQUEST_ENV]: JSON.stringify(requests) },
-          windowsHide: true,
-          timeout: APPLY_TIMEOUT_MS,
-          maxBuffer: 256 * 1024,
-        },
-        (err, stdout) => {
-          if (err || stdout.trim()) log.debug({ err, stdout }, 'Windows 優先度の適用結果');
-          advance();
-        },
-      );
-    } catch (err) {
-      log.debug({ err }, 'Windows 優先度の補助プロセスを起動できなかった');
-      advance();
-    }
-  }
-
-  function advance(): void {
-    busy = pending.length > 0;
-    if (busy) queueMicrotask(drain);
-  }
-
-  return (request: WindowsPriorityRequest): void => {
-    if (request.pid <= 0 || request.pid === request.parentPid) return;
-    pending.push(request);
-    if (!busy) advance();
-  };
-}
-
-export const queueWindowsPriority = createWindowsPriorityQueue();
