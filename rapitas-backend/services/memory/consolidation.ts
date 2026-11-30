@@ -162,11 +162,11 @@ export async function runConsolidation(): Promise<{
       where: {
         createdAt: { gte: since },
         forgettingStage: 'active',
-        // NOTE: 'playbook' is excluded for semantic separation, not tags shape
-        // (its tags stay a plain string[]): a procedure doc summarised together
-        // with unrelated task_pattern entries loses exactly what makes it a
-        // playbook — the concrete file list and step ordering.
-        sourceType: { notIn: ['consolidated', 'hypothesis', 'playbook'] },
+        // NOTE: 'playbook' is excluded for semantic separation (a merged procedure
+        // loses its file list and step order). 'supervisor_lesson' (task 1606) would
+        // lose its origin and date in a summary and could no longer be revoked.
+        // Both keep plain string[] tags; the exclusion is about meaning, not shape.
+        sourceType: { notIn: ['consolidated', 'hypothesis', 'playbook', 'supervisor_lesson'] },
       },
       orderBy: { createdAt: 'asc' },
     });

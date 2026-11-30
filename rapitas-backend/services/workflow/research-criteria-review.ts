@@ -9,6 +9,13 @@
  * changed, so it is not run again. A task the system filed adopts the
  * proposal and goes on (approved 2026-11-16).
  *
+ * The same stop also asks how to split a task that is too large and the
+ * design choices its description leaves open (#1573, task-fit/), because the
+ * research is not run again and a later stop would never be reached. A task
+ * whose report names two or more independent purposes is split by purpose
+ * without a question (#1614, task-fit/auto-split/); after a rewrite or design
+ * question the split waits for the answer, so it carries the rewritten criteria.
+ *
  * Every review is recorded as `criteria_reviewed` with its finding kinds,
  * the evidence for moving a kind into the rule layer (criteria-autofix.ts).
  * Runs only on a task just settled at research_done, so a resumed task is
@@ -28,7 +35,21 @@ import {
   CRITERIA_OPTION,
   CRITERIA_QUESTION_ID,
   reviewQuestion,
+  taskFitOnlyQuestion,
 } from './research-criteria-question';
+import { extractTaskFit, judgeTaskFit } from './task-fit/task-fit';
+import { taskFitQuestions, type TaskFitQuestions } from './task-fit/task-fit-question';
+import {
+  adoptTaskFitRecommendations,
+  applyTaskFitSelections,
+  type StoredTaskFit,
+} from './task-fit/task-fit-apply';
+import { judgeAutoSplit } from './task-fit/auto-split/task-fit-split-judge';
+import {
+  applyDeferredAnswer,
+  recordTaskFitJudgement as recordJudgement,
+  settleByPurpose,
+} from './task-fit/auto-split/task-fit-settle';
 
 export { CRITERIA_QUESTION_ID, reviewQuestion } from './research-criteria-question';
 
@@ -44,7 +65,9 @@ export const RESEARCH_CRITERIA_CAUSES = {
 type Row = {
   id: number;
   title: string;
+  description?: string | null;
   workflowStatus: string | null;
+  workflowMode?: string | null;
   acceptanceCriteria: unknown;
   autoCreatedFromBacklog?: boolean | null;
   agentGenerated?: boolean | null;
@@ -54,7 +77,7 @@ type Row = {
 const db = prisma as unknown as CriteriaWriteDb;
 
 /**
- * Settle the criteria from the researcher's review before the plan is made.
+ * Settle the criteria and the task-fit judgement before the plan is made.
  *
  * @param taskId - Task whose research.md was just saved / research.md を保存したタスク
  * @param researchMd - The saved research.md / 保存した調査結果
@@ -71,28 +94,80 @@ export async function settleCriteriaFromResearch(
     })) as unknown as Row | null;
     if (!row?.theme?.isDevelopment || row.workflowStatus !== 'research_done') return false;
     const criteria = parseSpecArray(row.acceptanceCriteria);
-    if (criteria.length === 0) return false;
-    const review = extractResearchCriteriaReview(researchMd, criteria.length);
-    if (!review) {
+    const review =
+      criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria.length) : null;
+    if (review) {
+      await record(taskId, RESEARCH_CRITERIA_CAUSES.reviewed, {
+        verdict: review.verdict,
+        findings: review.findings.map((f) => ({ index: f.index, kind: f.kind })),
+      });
+    } else if (criteria.length > 0) {
       log.info({ taskId }, '[research-criteria] research.md carries no criteria review');
-      return false;
     }
-    await record(taskId, RESEARCH_CRITERIA_CAUSES.reviewed, {
-      verdict: review.verdict,
-      findings: review.findings.map((f) => ({ index: f.index, kind: f.kind })),
+    const revise = review?.verdict === 'revise' ? review : null;
+    const system = row.autoCreatedFromBacklog === true || row.agentGenerated === true;
+    const fit = extractTaskFit(researchMd);
+    const auto = fit ? await judgeAutoSplit(taskId, row.description, fit) : null;
+    if (fit && auto && auto.decision.action !== 'legacy') {
+      return await settleByPurpose(
+        { taskId, fit, auto, revise: revise !== null, system },
+        {
+          adoptRewrite: () => (revise ? adopt(row, criteria, revise) : Promise.resolve()),
+          ask: (shown, stored, withRewrite) =>
+            ask(
+              row,
+              criteria,
+              withRewrite ? revise : null,
+              shown,
+              stored,
+              listOpenItems(researchMd),
+            ),
+        },
+      );
+    }
+    // NOTE: #1632 — when the effective settings run no planner, a report
+    // without purposes is judged by its declared files here: no plan stage
+    // will ever judge it. The older size question then gives way to that check.
+    const fileFitMod = await import('./task-fit/file-split/research-file-fit');
+    const fileFit = await fileFitMod.resolveResearchFileFit({
+      researchMd,
+      fit,
+      workflowMode: row.workflowMode,
     });
-    if (review.verdict === 'ok') return false;
-    if (row.autoCreatedFromBacklog === true || row.agentGenerated === true) {
-      await adopt(row, criteria, review);
-      return false;
+    const byFiles = async () => {
+      if (!fileFit) return false;
+      const { settleResearchByFiles } = await import('./task-fit/file-split/file-split-settle');
+      return settleResearchByFiles(taskId, fileFit);
+    };
+    const stoppedFit = fit && judgeTaskFit(fit).stop ? fit : null;
+    if (system) {
+      if (revise) await adopt(row, criteria, revise);
+      const unresolved = stoppedFit ? await adoptTaskFitRecommendations(taskId, stoppedFit) : [];
+      await recordJudgement(taskId, fit, 'adopted', unresolved);
+      return await byFiles();
     }
-    await ask(row, criteria, review, listOpenItems(researchMd));
+    await recordJudgement(taskId, fit, 'stopped');
+    const fitAsk = fileFit
+      ? fileFitMod.designOnlyQuestions(stoppedFit)
+      : stoppedFit && {
+          shown: taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit)),
+          stored: { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions },
+        };
+    if (!revise && !fitAsk) return await byFiles();
+    const shown = fitAsk?.shown ?? { sections: [], questions: [] };
+    await ask(row, criteria, revise, shown, fitAsk?.stored ?? null, listOpenItems(researchMd), {
+      // Judged after the answer, against the criteria it settles.
+      ...(fileFit ? { fileFitPending: fileFit } : {}),
+    });
     return true;
   } catch (err) {
     log.warn({ err, taskId }, '[research-criteria] could not settle the criteria — going on');
     return false;
   }
 }
+
+// NOTE: recordJudgement moved to task-fit/auto-split/task-fit-settle.ts
+// (#1614), where the purpose split records its four measures the same way.
 
 async function adopt(row: Row, before: string[], review: CriteriaReview) {
   const written = await writeTaskCriteria(db, {
@@ -111,11 +186,21 @@ async function adopt(row: Row, before: string[], review: CriteriaReview) {
   });
 }
 
-async function ask(row: Row, criteria: string[], review: CriteriaReview, openItems: string[]) {
+async function ask(
+  row: Row,
+  criteria: string[],
+  review: CriteriaReview | null,
+  fitQuestions: TaskFitQuestions,
+  storedFit: StoredTaskFit | null,
+  openItems: string[],
+  extra: Record<string, unknown> = {},
+) {
   await writeWorkflowFile(
     row.id,
     'question',
-    reviewQuestion(row.title, criteria, review, openItems),
+    review
+      ? reviewQuestion(row.title, criteria, review, openItems, fitQuestions)
+      : taskFitOnlyQuestion(row.title, fitQuestions),
   );
   await prisma.task.update({
     where: { id: row.id },
@@ -130,9 +215,11 @@ async function ask(row: Row, criteria: string[], review: CriteriaReview, openIte
     {
       previousStatus: 'research_done',
       kind: 'execution_continuation',
-      findings: review.findings,
+      findings: review?.findings ?? [],
       // Kept for applyCriteriaReviewSelection: the button applies this rewrite.
-      proposedCriteria: review.proposed,
+      proposedCriteria: review?.proposed ?? [],
+      ...(storedFit ? { taskFit: storedFit } : {}),
+      ...extra,
     },
     'awaiting_question',
   );
@@ -140,8 +227,10 @@ async function ask(row: Row, criteria: string[], review: CriteriaReview, openIte
 }
 
 /**
- * Apply the person's answer to a criteria question: write the rewrite when
- * they chose it.
+ * Apply the person's answer to a criteria question: the task-fit choices, then
+ * the rewrite when they chose it. A split that was applied wins over the
+ * rewrite. A question asked before a purpose split (`mode: 'deferred'`,
+ * #1614) applies the rewrite first, then the design choices, then the split.
  *
  * Collected input must reach the result (lesson 2026-11): picking 「推奨の完了
  * 条件に書き換える」 has to change the criteria the plan is made against, not
@@ -153,6 +242,18 @@ async function ask(row: Row, criteria: string[], review: CriteriaReview, openIte
  * @returns True when the criteria were rewritten / 書き換えた場合 true
  */
 export async function applyCriteriaReviewSelection(
+  taskId: number,
+  questionMeta: Record<string, unknown> | null | undefined,
+  selections: { questionId: string; selectedKey: string | null }[] | undefined,
+): Promise<boolean> {
+  const stored = questionMeta?.taskFit as StoredTaskFit | undefined;
+  const rewrite = () => adoptChosenRewrite(taskId, questionMeta, selections);
+  if (stored?.mode === 'deferred') return applyDeferredAnswer(taskId, stored, selections, rewrite);
+  if (await applyTaskFitSelections(taskId, stored, selections)) return true;
+  return rewrite();
+}
+
+async function adoptChosenRewrite(
   taskId: number,
   questionMeta: Record<string, unknown> | null | undefined,
   selections: { questionId: string; selectedKey: string | null }[] | undefined,

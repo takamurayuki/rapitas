@@ -42,6 +42,46 @@ function hardMultiple(): number {
   return Number.isFinite(v) && v >= 1 ? v : 2;
 }
 
+/**
+ * Multiple of the budget at which the cap drops to economy, for the budget
+ * notices that must fire at the same point.
+ *
+ * @returns The hard multiple (default 2) / 格下げの倍率
+ */
+export function taskBudgetHardMultiple(): number {
+  return hardMultiple();
+}
+
+/** The budget a task is held to, and where it came from. */
+export interface EffectiveTaskBudget {
+  budgetUsd: number;
+  source: 'env' | 'override';
+}
+
+/**
+ * The task's effective budget: its newest per-task override, else the env
+ * budget. Shared by the routing cap and the iteration budget's cost halt so a
+ * raised budget never lifts one and leaves the other at the old figure.
+ *
+ * An unreadable override falls back to the env budget — a DB blip must not
+ * change routing — and is logged.
+ *
+ * @param taskId - Task to resolve / 対象タスクID
+ * @returns Budget in USD and its source / 予算額とその出どころ
+ */
+export async function resolveTaskBudgetUsd(taskId: number): Promise<EffectiveTaskBudget> {
+  try {
+    // Lazy: the override module records and resumes as well, and this module
+    // is loaded by role routing under many partial test mocks.
+    const { readTaskBudgetOverride } = await import('./task-budget-override');
+    const override = await readTaskBudgetOverride(taskId);
+    if (override !== null) return { budgetUsd: override, source: 'override' };
+  } catch (err) {
+    log.warn({ err, taskId }, '[task-budget] override lookup failed — using the env budget');
+  }
+  return { budgetUsd: budgetUsd(), source: 'env' };
+}
+
 /** A task's spend and the ceiling it implies. */
 export interface TaskBudgetState {
   spentUsd: number;
@@ -57,6 +97,8 @@ export interface TaskBudgetState {
   spendUnknown?: boolean;
   /** Failure reason plus the resume condition. Set only when spendUnknown is true. */
   unknownReason?: string;
+  /** Whether `budgetUsd` is the env budget or the task's own override. */
+  budgetSource?: 'env' | 'override';
 }
 
 /**
@@ -150,7 +192,7 @@ export async function getTaskSpendUsdSince(taskId: number, since: Date | null): 
  * @returns Spend state, including a capTier once the budget is exceeded. / 予算状態
  */
 export async function resolveTaskBudgetCap(taskId: number): Promise<TaskBudgetState> {
-  const budget = budgetUsd();
+  const { budgetUsd: budget, source: budgetSource } = await resolveTaskBudgetUsd(taskId);
 
   let spentUsd: number;
   try {
@@ -170,15 +212,16 @@ export async function resolveTaskBudgetCap(taskId: number): Promise<TaskBudgetSt
       { err, taskId },
       '[task-budget] spend lookup failed — deferring tier judgement, not treating as $0 spend',
     );
-    return { spentUsd: 0, budgetUsd: budget, spendUnknown: true, unknownReason };
+    return { spentUsd: 0, budgetUsd: budget, budgetSource, spendUnknown: true, unknownReason };
   }
 
-  if (budget <= 0) return { spentUsd, budgetUsd: budget };
+  if (budget <= 0) return { spentUsd, budgetUsd: budget, budgetSource };
 
   if (spentUsd >= budget * hardMultiple()) {
     const state: TaskBudgetState = {
       spentUsd,
       budgetUsd: budget,
+      budgetSource,
       capTier: 'economy',
       reason: `タスク予算の${hardMultiple()}倍超過($${spentUsd.toFixed(2)}/$${budget})`,
     };
@@ -190,6 +233,7 @@ export async function resolveTaskBudgetCap(taskId: number): Promise<TaskBudgetSt
     const state: TaskBudgetState = {
       spentUsd,
       budgetUsd: budget,
+      budgetSource,
       capTier: 'standard',
       reason: `タスク予算超過($${spentUsd.toFixed(2)}/$${budget})`,
     };
@@ -197,5 +241,5 @@ export async function resolveTaskBudgetCap(taskId: number): Promise<TaskBudgetSt
     return state;
   }
 
-  return { spentUsd, budgetUsd: budget };
+  return { spentUsd, budgetUsd: budget, budgetSource };
 }

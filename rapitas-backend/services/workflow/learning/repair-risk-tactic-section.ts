@@ -40,7 +40,8 @@ export interface RepairRiskPredictionSnapshot extends RepairRiskClassification {
 
 type Tactic = 'detail' | 'examples' | 'constraints';
 
-const TACTIC_TEXT: Record<'ja' | 'en', Record<Tactic, Record<RepairRiskStream, string>>> = {
+/** Tactic wording per language, tactic and phase; exported for the wording tests. */
+export const TACTIC_TEXT: Record<'ja' | 'en', Record<Tactic, Record<RepairRiskStream, string>>> = {
   ja: {
     detail: {
       research:
@@ -58,9 +59,13 @@ const TACTIC_TEXT: Record<'ja' | 'en', Record<Tactic, Record<RepairRiskStream, s
     },
     constraints: {
       research: '制約明示: 未確認の前提は「未確認」と明記し、スコープ外の調査に広げない。',
-      plan: '制約明示: 変更予定ファイル表に無いファイルを触らないこと、受入条件を縮小しないことを明記する。',
+      // NOTE: Do not forbid files outside the plan here. The base implementer prompt
+      // lets a needed file be changed if it is recorded in verify.md; forbidding it
+      // only for high-risk tasks made them stop on every new file and bounce more
+      // (1554, 1575 on 2026-11-29).
+      plan: '制約明示: 受入条件を縮小しないことを明記する。計画外のファイルが要りそうな箇所は、その理由を計画に書く。',
       implement:
-        '制約明示: 計画外ファイルの変更・受入条件の無言縮小・テストのモックによる欠落隠しをしない。',
+        '制約明示: 受入条件の無言縮小・テストのモックによる欠落隠しをしない。計画外のファイルが要ったら変えてよいが、黙って変えず、ファイルと理由を verify.md に書く。',
       verify: '制約明示: 実測と矛盾する合格判定や、未実施の工程を完了扱いにしない。',
     },
   },
@@ -82,9 +87,9 @@ const TACTIC_TEXT: Record<'ja' | 'en', Record<Tactic, Record<RepairRiskStream, s
     constraints: {
       research:
         'Explicit constraints: mark unverified premises as unverified; do not widen the investigation.',
-      plan: 'Explicit constraints: state that files outside the change table are off-limits and criteria are not narrowed.',
+      plan: 'Explicit constraints: state that criteria are not narrowed; where a file outside the change table may be needed, say why in the plan.',
       implement:
-        'Explicit constraints: no out-of-plan files, no silent narrowing of criteria, no mocks hiding gaps.',
+        'Explicit constraints: no silent narrowing of criteria, no mocks hiding gaps. A needed file outside the plan may be changed, never silently: list it and the reason in verify.md.',
       verify:
         'Explicit constraints: never report a pass that contradicts measurements or count unrun steps as done.',
     },

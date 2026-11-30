@@ -2,15 +2,14 @@
  * useThemeAutoRun
  *
  * Fetches and controls the auto-run state for a single theme.
- * Polls at 8s when auto-run is active (running/paused/stopping).
- * Falls back to manual refresh when idle.
+ * Re-fetches on the `home_state` change signal; polls only while it is lost.
  */
 'use client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
-import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
+import { useHomeStateSync } from '@/hooks/common/home-state-sync';
 
 import type {
   ActiveTask,
@@ -48,9 +47,6 @@ export function withCompanions(
 
 /** What the hook returns, so one call can feed several components. */
 export type ThemeAutoRunControl = ReturnType<typeof useThemeAutoRun>;
-
-/** Minimum polling interval when auto-run is active (ms). */
-const ACTIVE_POLL_MS = 8_000;
 
 /**
  * How long an action keeps retrying while the backend cannot be reached (ms).
@@ -121,26 +117,22 @@ export function useThemeAutoRun(themeId: number | null | undefined, isDevelopmen
   // True while an action waits for a restarting backend to come back.
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const hidden = usePollHidden();
+  const requestVersionRef = useRef(0);
 
-  const clearPoll = () => {
-    if (pollTimer.current) {
-      clearInterval(pollTimer.current);
-      pollTimer.current = null;
-    }
-  };
-
+  // Resolves true only when the response was applied, so a failed read is retried.
   const fetchState = useCallback(async () => {
-    if (!themeId || !isDevelopment) return;
+    if (!themeId || !isDevelopment) return false;
     // Skip while in tray — saves a network round-trip; useOnVisible re-checks on return.
     // getAppHidden() covers minimize, which occlusion-disabled WebView2 doesn't
     // report via document.hidden.
-    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return;
+    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return false;
+    const requestVersion = ++requestVersionRef.current;
     try {
       const res = await fetch(`${API_BASE_URL}/themes/${themeId}/auto-run`);
-      if (!res.ok) return;
+      if (!res.ok) return false;
       const json = (await res.json()) as { success: boolean } & Partial<AutoRunData>;
+      // 初回・復帰の遅い応答で、通知から取得した状態を巻き戻さない。
+      if (requestVersion !== requestVersionRef.current) return false;
       if (json.success && json.autoRun) {
         setData({
           autoRun: json.autoRun,
@@ -152,10 +144,12 @@ export function useThemeAutoRun(themeId: number | null | undefined, isDevelopmen
           pendingUpdateCount:
             typeof json.pendingUpdateCount === 'number' ? json.pendingUpdateCount : null,
         });
+        return true;
       }
     } catch {
-      // Network error — non-fatal, next poll will retry
+      // Network error — non-fatal, the next signal or poll retries
     }
+    return false;
   }, [themeId, isDevelopment]);
 
   // Initial load whenever the target theme changes.
@@ -166,25 +160,25 @@ export function useThemeAutoRun(themeId: number | null | undefined, isDevelopmen
     }
     setLoading(true);
     fetchState().finally(() => setLoading(false));
+    const versions = requestVersionRef;
+    return () => {
+      versions.current++;
+    };
   }, [themeId, isDevelopment, fetchState]);
 
-  // Polling: 8 s while visible, stretched while backgrounded (task 1553). Kept
-  // apart from the initial load so going to / returning from the background
-  // only re-arms the timer instead of flashing the loading state.
-  useEffect(() => {
-    clearPoll();
-    if (!themeId || !isDevelopment) return;
-    pollTimer.current = setInterval(fetchState, resolvePollInterval(ACTIVE_POLL_MS, hidden));
-    return () => clearPoll();
-  }, [themeId, isDevelopment, fetchState, hidden]);
+  useHomeStateSync(fetchState, {
+    topics: ['tasks'],
+    enabled: !!themeId && !!isDevelopment,
+    resetKey: themeId,
+  });
 
   // Re-fetch immediately when the user returns from tray/another app.
   useOnVisible(fetchState);
 
   // Re-fetch immediately on restore from minimize. visibilitychange (behind
   // useOnVisible above) never fires for that transition because occlusion is
-  // intentionally disabled, so without this the 8s poll interval would be
-  // the only thing to pick it back up.
+  // intentionally disabled, so without this only the next signal or poll
+  // would pick it back up.
   useEffect(
     () =>
       subscribeAppHidden(() => {

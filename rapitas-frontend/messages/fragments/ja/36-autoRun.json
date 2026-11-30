@@ -21,6 +21,11 @@
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
     },
+    "ciRepairHold": {
+      "card": "CIの修正の割り込みで保留中",
+      "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
+      "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
+    },
     "progress": {
       "label": "自動実行の進み具合",
       "choosingNext": "次のタスクを選んでいます",
@@ -40,6 +45,7 @@
         "verify": "検証"
       },
       "parallel": "並列で {count}件実行中"
-    }
+    },
+    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。"
   }
 }

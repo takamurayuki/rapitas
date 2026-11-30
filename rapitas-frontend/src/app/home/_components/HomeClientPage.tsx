@@ -26,6 +26,7 @@ import { useHomeInit } from '../_hooks/useHomeInit';
 import { useHomeKeyboard } from '../_hooks/useHomeKeyboard';
 import { useHomeSyncEffects } from '../_hooks/useHomeSyncEffects';
 import { useHomeFilterHidden } from '../_hooks/useHomeFilterHidden';
+import { useRevealTaskInList } from '../_hooks/useRevealTaskInList';
 import { HomeToolbar } from './HomeToolbar';
 import { HomeFilterPanel } from './HomeFilterPanel';
 import { HomeTaskList } from './HomeTaskList';
@@ -230,6 +231,9 @@ function HomeClientPage() {
     currentPage * itemsPerPage,
   );
 
+  const orderedIds = useMemo(() => sortedTasks.map((task) => task.id), [sortedTasks]);
+  const revealTask = useRevealTaskInList({ orderedIds, itemsPerPage, setCurrentPage });
+
   const visibleCategories = useMemo(() => {
     return categories.filter((cat) => {
       if (appMode === 'all') return true;
@@ -359,6 +363,7 @@ function HomeClientPage() {
               themeFilter={themeFilter}
               defaultThemeId={defaultTheme?.id}
               autoRunTheme={autoRunTheme}
+              onRevealTask={revealTask}
               onBulkUpdateStatus={bulkUpdateStatus}
               onBulkDelete={bulkDelete}
               onSelectAll={handleSelectAll}

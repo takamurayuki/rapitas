@@ -18,6 +18,7 @@ import { useWorkflowDisabledToggle } from '../hooks/useWorkflowDisabledToggle';
 import { useBlockedCauseLabel } from '../hooks/useBlockedCauseLabel';
 import { useCriticRejection } from '../hooks/useCriticRejection';
 import CriticRejectionBanner from './workflow-section/CriticRejectionBanner';
+import CiRepairHoldBanner from './workflow-section/CiRepairHoldBanner';
 import WorkflowModeChip from './workflow-section/WorkflowModeChip';
 
 // Statuses where a worktree is likely to exist — DryRunPanel is not shown
@@ -212,6 +213,8 @@ export default function TaskWorkflowSection({
           </div>
         </div>
       </div>
+
+      <CiRepairHoldBanner key={taskId} taskId={taskId} hold={task?.autoRunCiRepairHold} />
 
       <WorkflowViewer
         taskId={taskId}

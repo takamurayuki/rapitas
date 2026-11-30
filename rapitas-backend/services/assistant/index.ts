@@ -84,9 +84,22 @@ export {
 export {
   routeIntent,
   ROUTABLE_INTENTS,
+  RULE_INTENTS,
+  type ModelIntent,
   type RoutableIntent,
+  type RuleIntent,
   type RoutedIntent,
 } from './intent-router';
+
+export {
+  buildSupervisorDraft,
+  withFixedCriteria,
+  FIXED_CRITERIA,
+  TEST_SCOPE_CRITERION,
+  SPLIT_CRITERION,
+  type SupervisorDraft,
+  type SupervisorDraftInput,
+} from './supervisor-draft';
 
 export {
   surveyBacklog,

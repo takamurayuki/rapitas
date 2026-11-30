@@ -53,6 +53,9 @@ mock.module('../process-priority', () => ({
     running--;
     return { stdout: '', stderr: '' };
   },
+  // Task 1575 added these exports; mirrored so the mock stays complete.
+  recordSpawnIdentity: () => null,
+  getSpawnIdentity: () => null,
 }));
 
 const { ciParityChecks } = await import('./generated-sync-check');

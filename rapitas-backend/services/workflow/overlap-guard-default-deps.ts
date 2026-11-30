@@ -5,7 +5,7 @@
  * workflow-orchestrator-overlap-guard.ts for the file-size limit; each one
  * resolves lazily to stay out of the scheduler's static import graph.
  */
-import { parsePlanFiles } from '../agents/verification/scope-check';
+import { overlapPlanFiles } from './overlap-plan-files';
 import { isTaskHaltActive } from './queue-terminal-task-guard';
 import { makeLinkedPrStateReader } from './overlap-guard-merge-state';
 import type { OverlapGuardDeps } from './workflow-orchestrator-overlap-guard';
@@ -25,7 +25,8 @@ export const defaultOverlapGuardDeps: OverlapGuardDeps = {
     const { readWorkflowFile } = await import('./workflow-file-utils');
     return readWorkflowFile(taskId, fileType);
   },
-  parseFiles: parsePlanFiles,
+  // NOTE: Declared scope, not every path the plan's prose names (see overlap-plan-files).
+  parseFiles: overlapPlanFiles,
   overlap: async (planFiles, prFiles) => {
     const { overlappingFiles } = await import('./auto-run/auto-run-selection');
     return overlappingFiles(planFiles, prFiles);

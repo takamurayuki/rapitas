@@ -9,6 +9,7 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 const taskUpdates: Array<Record<string, unknown>> = [];
 let taskRow: { forbiddenChangeOverride: boolean } | null = { forbiddenChangeOverride: false };
+let savedPlan: string | null = null;
 
 mock.module('../../../../config/database', () => ({
   prisma: {
@@ -19,6 +20,10 @@ mock.module('../../../../config/database', () => ({
         return Promise.resolve({});
       },
     },
+    workflowFile: {
+      findFirst: async () => (savedPlan === null ? null : { content: savedPlan }),
+    },
+    workflowTransition: { findFirst: async () => null },
   },
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
@@ -27,6 +32,11 @@ mock.module('../../../../config/logger', () => {
   const noop = { info() {}, warn() {}, error() {}, debug() {}, fatal() {} };
   return { createLogger: () => noop, logger: noop, getBackendLogFilePath: () => '/tmp/b.log' };
 });
+
+mock.module('../../../../services/workflow/auto-run/auto-run-notifications-shared', () => ({
+  notifyOnce: async () => {},
+  taskLabel: async () => 'task',
+}));
 
 const recorded: Array<Record<string, unknown>> = [];
 mock.module('../../../../services/workflow/transition-recorder', () => ({
@@ -61,6 +71,11 @@ mock.module('../../../../services/workflow/workflow-file-utils', () => ({
   readWorkflowFile: () => Promise.resolve(null),
 }));
 
+// The first-plan size check (#1615) is covered by plan-post-processing.plan-split.test.ts.
+mock.module('../../../../services/workflow/task-fit/task-fit-plan-split', () => ({
+  settleFirstPlanFit: async () => ({ result: 'passed', rolledBack: false, metrics: null }),
+}));
+
 const { runPlanPostProcessing } = await import('./plan-post-processing');
 
 beforeEach(() => {
@@ -70,6 +85,7 @@ beforeEach(() => {
   enqueueSubtasks.mockClear();
   splitEnabled = false;
   taskRow = { forbiddenChangeOverride: false };
+  savedPlan = null;
 });
 
 const baseParams = {
@@ -98,6 +114,62 @@ describe('runPlanPostProcessing — スキーマ変更を宣言したplan', () =
 
     expect(taskUpdates).toHaveLength(1);
     expect(taskUpdates[0]?.data).toEqual({ forbiddenChangeOverride: false });
+  });
+});
+
+describe('runPlanPostProcessing — スキーマと保護パスを併せて変えるplan（task 1601）', () => {
+  test('スキーマの記録の後に、保護パスを含む保留を最新の記録として残す', async () => {
+    savedPlan = [
+      '## 変更予定ファイル',
+      '',
+      '- `rapitas-backend/prisma/schema/pause.prisma`',
+      '- `.husky/pre-commit`',
+    ].join('\n');
+    const result = await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(result.autoApproved).toBe(false);
+    expect(recorded.map((r) => r.cause)).toEqual([
+      'auto_approve_blocked_forbidden_change',
+      'plan_forbidden_change_hold',
+    ]);
+    expect(recorded[1]?.metadata).toMatchObject({
+      protectedPaths: ['rapitas-backend/prisma/schema/pause.prisma', '.husky/pre-commit'],
+    });
+  });
+});
+
+describe('runPlanPostProcessing — 宣言を本文より先に読む（task 1601）', () => {
+  const declared = (files: string[], row: string) =>
+    [
+      '## 変更予定ファイル',
+      '',
+      row,
+      '',
+      '```json:plan-declaration',
+      JSON.stringify({ version: 1, files }),
+      '```',
+    ].join('\n');
+
+  test('安全な宣言があれば、本文のスキーマ名では止めずに自動承認へ進む', async () => {
+    savedPlan = declared(
+      ['src/foo.ts'],
+      '| `rapitas-backend/prisma/schema/workflow.prisma` | スキーマ変更は不要 |',
+    );
+    maybeAutoApprovePlan.mockResolvedValueOnce({ autoApproved: true });
+    const result = await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
+    expect(result.autoApproved).toBe(true);
+    expect(recorded).toHaveLength(0);
+  });
+
+  test('宣言にだけスキーマがあれば、自動承認を呼ばずに記録する', async () => {
+    savedPlan = declared(['rapitas-backend/prisma/schema/workflow.prisma'], '- `src/foo.ts`');
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_blocked_forbidden_change']);
   });
 });
 
@@ -183,5 +255,18 @@ describe('runPlanPostProcessing — 計画の大きさ警告（task 1540）', ()
       content: sizedPlan(30, 30),
     });
     expect(warnings()).toHaveLength(0);
+  });
+});
+
+describe('runPlanPostProcessing — オペレーターの決定との食い違い（task 1584）', () => {
+  test('質問に回った状態を保存応答の newStatus に反映する', async () => {
+    maybeAutoApprovePlan.mockResolvedValueOnce({
+      autoApproved: false,
+      newStatus: 'awaiting_question',
+    } as never);
+    const result = await runPlanPostProcessing({ ...baseParams, content: 'plan' });
+
+    expect(result.newStatus).toBe('awaiting_question');
+    expect(result.autoApproved).toBe(false);
   });
 });

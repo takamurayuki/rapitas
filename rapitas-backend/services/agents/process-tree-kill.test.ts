@@ -9,11 +9,24 @@ import {
   collectKillTargets,
   withDescendants,
   needsProcessSnapshot,
+  verifiedWalkRoot,
   type ProcessSnapshotEntry,
 } from './process-tree-kill';
 
 const snap = (rows: Array<[number, number, string?]>): ProcessSnapshotEntry[] =>
-  rows.map(([pid, ppid, cmd]) => ({ pid, ppid, cmd: cmd ?? '' }));
+  rows.map(([pid, ppid, cmd]) => ({ pid, ppid, cmd: cmd ?? '', birth: '1000', exe: 'node.exe' }));
+
+test('根は記録済みの時刻と実行ファイル名が一致するときだけ探索できる', () => {
+  const [root] = snap([[200, 1]]);
+  expect(verifiedWalkRoot([root], root.pid, root)).toBe(root.pid);
+  expect(verifiedWalkRoot([root], root.pid)).toBe(-1);
+  expect(verifiedWalkRoot([], root.pid, root)).toBe(-1);
+  expect(verifiedWalkRoot([{ ...root, birth: '1001' }], root.pid, root)).toBe(-1);
+  expect(verifiedWalkRoot([{ ...root, exe: 'explorer.exe' }], root.pid, root)).toBe(-1);
+  expect([
+    ...collectKillTargets([root, { pid: 201, ppid: root.pid, cmd: 'child' }], root.pid),
+  ]).toEqual([]);
+});
 
 describe('collectKillTargets', () => {
   test('親リンクが生きていれば孫まで辿る', () => {
@@ -120,9 +133,9 @@ describe('collectKillTargets', () => {
 test('excludes launch ancestors from the final BFS set', () => {
   const result = collectKillTargets(
     [
-      { pid: 100, ppid: 50, cmd: 'app' },
-      { pid: 50, ppid: 100, cmd: 'ancestor' },
-      { pid: 101, ppid: 100, cmd: 'child' },
+      { pid: 100, ppid: 50, cmd: 'app', birth: '1000', exe: 'node.exe' },
+      { pid: 50, ppid: 100, cmd: 'ancestor', birth: '1000', exe: 'node.exe' },
+      { pid: 101, ppid: 100, cmd: 'child', birth: '1001', exe: 'node.exe' },
     ],
     100,
   );
@@ -173,5 +186,24 @@ describe('needsProcessSnapshot', () => {
   });
   test('never on other platforms (no Windows snapshot there)', () => {
     expect(needsProcessSnapshot('linux', { workdir: '/x/.worktrees/t-1' })).toBe(false);
+  });
+});
+
+describe('birth ordering (task 1575: a reused parent PID)', () => {
+  // NOTE: Parent ids survive the parent's exit. PID 50's first holder started
+  // 60; a new process later received PID 50. 60 is older than the new 50, so it
+  // is not its child and must not be collected.
+  const s: ProcessSnapshotEntry[] = [
+    { pid: 50, ppid: 1, cmd: 'cmd.exe', birth: '639000000000100000', exe: 'cmd.exe' },
+    { pid: 51, ppid: 50, cmd: 'bun', birth: '639000000000200000', exe: 'bun.exe' },
+    { pid: 60, ppid: 50, cmd: 'code', birth: '639000000000000000', exe: 'Code.exe' },
+  ];
+
+  test('a child older than its parent is not a descendant', () => {
+    expect([...collectKillTargets(s, 50)]).toEqual([51]);
+  });
+
+  test('withDescendants applies the same rule', () => {
+    expect([...withDescendants(s, [50])].sort()).toEqual([50, 51]);
   });
 });

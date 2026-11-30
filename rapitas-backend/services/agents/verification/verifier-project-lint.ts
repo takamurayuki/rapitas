@@ -199,9 +199,13 @@ export function mergeChecks(
   const errorCount = ran.reduce((s, p) => s + p.errorCount, 0);
   // Any unverifiable part fails the merged check (fail closed).
   const ok = unverifiable.length === 0 && errorCount === 0;
+  // A part with not-run tests keeps its details even when it passed (task 1610).
+  const noted = ran.filter((p) => p.notRunTests?.length);
+  const notRunTests = noted.flatMap((p) => p.notRunTests ?? []);
   const details = [
+    ...noted.map((p) => p.details),
     ...unverifiable.map((p) => p.details),
-    ...ran.filter((p) => !p.ok).map((p) => p.details),
+    ...ran.filter((p) => !p.ok && !noted.includes(p)).map((p) => p.details),
   ]
     .join('\n\n')
     .slice(0, MAX_DETAIL_CHARS);
@@ -219,5 +223,6 @@ export function mergeChecks(
     preExistingFailures: allPreExisting.length > 0 ? allPreExisting : undefined,
     indeterminate: parts.some((p) => p.indeterminate) || undefined,
     indeterminateFailures: allIndeterminate.length > 0 ? allIndeterminate : undefined,
+    notRunTests: notRunTests.length > 0 ? notRunTests : undefined,
   };
 }

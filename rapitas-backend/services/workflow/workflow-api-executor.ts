@@ -14,7 +14,8 @@ import { resolveTaskWithTheme } from '../task/task-resolver';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { assessComplexity } from '../local-llm/complexity-assessor';
 import { sendAIMessage } from '../../utils/ai-client';
-import { writeBlockedStatusDurable } from './durable-blocked-write';
+import { finalizeExecution } from './workflow-api-executor-finalize';
+import { runCriticRejectionGate, runVerifyOutputGate } from './workflow-api-executor-gates';
 
 const log = createLogger('workflow-api-executor');
 
@@ -33,32 +34,6 @@ const log = createLogger('workflow-api-executor');
  * @returns Phase execution result. / フェーズ実行結果
  * @throws Re-throws API errors after recording the failure in the DB. / DB記録後にAPIエラーを再スロー
  */
-/**
- * Write an execution's terminal state AND record it in the learning ledger.
- *
- * Every terminal write in this file goes through here. The API path updates the
- * execution row directly and never calls `saveExecutionResult`, so a bare update
- * leaves the run absent from `WorkflowLearningRecord` — an outcome that happened
- * but was never learned from.
- *
- * @param executionId - Execution reaching its terminal state. / 終端に達する実行ID
- * @param status - Terminal status to write. / 書き込む終端ステータス
- * @param data - Additional columns to write alongside it. / 併せて書き込む列
- */
-async function finalizeExecution(
-  executionId: number,
-  status: 'completed' | 'failed',
-  data: Record<string, unknown>,
-): Promise<void> {
-  await prisma.agentExecution.update({ where: { id: executionId }, data: { status, ...data } });
-  try {
-    const { recordExecutionOutcome } = await import('../self-learning/workflow-learning-recorder');
-    await recordExecutionOutcome(prisma as never, executionId, status);
-  } catch {
-    // Ledger bookkeeping must never fail the run it is describing.
-  }
-}
-
 export async function executeAPIAgent(
   taskId: number,
   task: { title: string; description: string | null },
@@ -186,40 +161,22 @@ export async function executeAPIAgent(
     const executionTimeMs = Date.now() - startTime;
     assertOwnership?.();
     let repairEntryStatus: WorkflowAdvanceResult['status'] | undefined;
+    const gateRun = {
+      taskId,
+      transition,
+      output,
+      executionTimeMs,
+      executionId: execution.id,
+      sessionId: session.id,
+    };
 
     if (transition.outputFile && output.trim()) {
-      // Critic-rejection guard: mirror the CLI executor — if the phase critic
-      // already bounced this phase's artifact while the API call was running,
-      // saving the output would resurrect the rejected content.
-      const { criticRejectedSince } = await import('./phase-critic/critic-rejection-guard');
-      if (await criticRejectedSince(taskId, transition.outputFile, new Date(startTime))) {
-        log.warn(
-          { taskId, role: transition.role, outputFile: transition.outputFile },
-          '[WorkflowAPIExecutor] Critic rejected this artifact mid-run — skipping save (would resurrect the rejected content)',
-        );
-        await finalizeExecution(execution.id, 'completed', {
-          output: output.substring(0, 10000),
-          executionTimeMs,
-        }).catch(() => {});
-        await prisma.agentSession
-          .update({
-            where: { id: session.id },
-            data: {
-              status: 'completed',
-              completedAt: new Date(),
-              errorMessage:
-                '品質批評ゲートが成果物を差し戻したため、この実行の保存はスキップされました。',
-            },
-          })
-          .catch(() => {});
-        return {
-          success: false,
-          role: transition.role,
-          status: transition.nextStatus,
-          error: 'Phase critic rejected the artifact; a regeneration run will replace it.',
-          executionId: execution.id,
-        };
-      }
+      const rejected = await runCriticRejectionGate({
+        ...gateRun,
+        outputFile: transition.outputFile,
+        startTime,
+      });
+      if (rejected) return rejected;
       // Strip any stray ANSI/log noise before persisting. API agents return text
       // directly (not stdout), so contamination is rare — fall back to the raw
       // output when the sanitiser finds no report rather than dropping a valid
@@ -234,97 +191,15 @@ export async function executeAPIAgent(
       // advance a hallucinated "all pass" verify.md straight to verify_done and
       // auto-PR. Mirror the CLI path: validate, and on failure bounce back to
       // the implementer (bounded) instead of advancing.
-      let resolvedNextStatus: string = transition.nextStatus;
-      if (transition.outputFile === 'verify') {
-        const { validateVerify } = await import('./phase-output-validator');
-        const { loadPlanContentForVerify } = await import('./plan-for-verify');
-        const { loadMeasuredVerification } = await import('./verify-claim-loader');
-        const verifyValidation = validateVerify(
-          persistedOutput,
-          await loadPlanContentForVerify(taskId),
-          await loadMeasuredVerification(taskId, persistedOutput),
-        );
-        assertOwnership?.();
-        if (!verifyValidation.ok && verifyValidation.severity >= 80) {
-          const { attemptVerifyRepair } = await import('./verify-self-repair');
-          // CAS snapshot: the repair's compare-and-swap needs the status the
-          // task is ACTUALLY at right now (the verifier's entry status —
-          // transition.nextStatus is not persisted yet at this point, so
-          // passing it would make every legitimate bounce read as stale).
-          const live = await prisma.task
-            .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
-            .catch(() => null);
-          const repair = await attemptVerifyRepair(
-            taskId,
-            live?.workflowStatus ?? null,
-            verifyValidation.summary,
-            persistedOutput,
-          );
-          if (repair.bounced && repair.newStatus) {
-            resolvedNextStatus = repair.newStatus;
-            repairEntryStatus = repair.newStatus as WorkflowAdvanceResult['status'];
-          } else if (repair.stale) {
-            // The workflow moved past the evaluated status while this verdict
-            // was computed — do not advance to verify_done AND do not block.
-            log.warn(
-              { taskId, summary: verifyValidation.summary },
-              '[WorkflowAPIExecutor] stale verify failure — workflow moved on; skipping block',
-            );
-            await finalizeExecution(execution.id, 'completed', {
-              output: output.substring(0, 10000),
-              executionTimeMs,
-            }).catch(() => {});
-            return {
-              success: false,
-              role: transition.role,
-              status: transition.nextStatus,
-              error: '検証結果が古いため適用しませんでした（ワークフローは先へ進んでいます）',
-            };
-          } else {
-            // Exhausted — block; do NOT advance to verify_done. This write is
-            // what actually STOPS the verify self-repair loop, so a swallowed
-            // failure here (mirroring the workflow-orchestrator plan-replan
-            // incident) could let it re-enter on the next poll. Retry once,
-            // then notify a human on continued failure.
-            await writeBlockedStatusDurable({
-              taskId,
-              log,
-              source: 'WorkflowAPIExecutor',
-              notification: {
-                title: 'ブロック処理の書き込みに失敗',
-                message: `タスク #${taskId} を blocked にする更新が2回失敗しました（検証自己修復の上限到達）。手動確認が必要です。`,
-              },
-            });
-            await finalizeExecution(execution.id, 'completed', {
-              output: output.substring(0, 10000),
-              executionTimeMs,
-            }).catch(() => {});
-            await prisma.agentSession
-              .update({
-                where: { id: session.id },
-                data: {
-                  status: 'failed',
-                  completedAt: new Date(),
-                  errorMessage: `検証に失敗したためブロックしました: ${verifyValidation.summary}`,
-                },
-              })
-              .catch(() => {});
-            return {
-              success: false,
-              role: transition.role,
-              status: transition.nextStatus,
-              error: verifyValidation.summary,
-              executionId: execution.id,
-            };
-          }
-        }
-      }
+      const verdict = await runVerifyOutputGate({ ...gateRun, persistedOutput, assertOwnership });
+      if (verdict.blockedResult) return verdict.blockedResult;
+      repairEntryStatus = verdict.repairEntryStatus;
 
       // The repair transaction already committed this exact version and its queue receipt.
       if (!repairEntryStatus)
         await prisma.task.update({
           where: { id: taskId },
-          data: { workflowStatus: resolvedNextStatus },
+          data: { workflowStatus: verdict.nextStatus },
         });
     } else if (transition.outputFile) {
       throw new Error(`${transition.outputFile}.md was not generated`);

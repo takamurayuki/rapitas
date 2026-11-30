@@ -25,9 +25,10 @@ import { findByStatuses } from './auto-run/theme-auto-run-service';
 import { notifyZeroProgressWhileRunning } from './auto-run/auto-run-notifications';
 import { logCycleEvent } from '../observability';
 import { ZERO_PROGRESS_THRESHOLD_MS } from './queue-stall-policy';
-import { isTaskTerminalForQueue } from './queue-terminal-task-guard';
 import { checkNoSelectionProgress, resetNoSelectionEpisode } from './auto-run-no-selection-watch';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { lastExecutionOf } from './zero-progress/zero-progress-lookups';
+import { isQuietlyWaiting } from './zero-progress/zero-progress-wait-reasons';
+import { isParallelRecheckHeldFresh } from './auto-run/parallel/recheck/recheck-state';
 
 const log = createLogger('workflow-reconciler-zero-progress');
 
@@ -44,72 +45,6 @@ const zeroProgressSinceMs = new Map<number, { taskId: number; since: number }>()
 /** Reset the zero-progress tracker. Test-only — never call from production code. */
 export function resetZeroProgressTracker(): void {
   zeroProgressSinceMs.clear();
-}
-
-/**
- * The task's most recent execution, for alarm diagnosis only.
- *
- * NOTE: Added after the 2026-10-06 20:18Z alarm, whose log could not tell "never ran"
- * from "ran, then stopped". Any lookup failure yields null — it must never block the alarm.
- *
- * @param taskId - Task under evaluation. / 評価対象タスク
- * @returns Latest execution's createdAt and status, or null. / 直近の実行、無い/取得失敗なら null
- */
-async function lastExecutionOf(
-  taskId: number,
-): Promise<{ createdAt: Date; status: string } | null> {
-  try {
-    return await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true, status: true },
-    });
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The task's overlap-hold age while it is still inside the hold ceiling.
- *
- * Fails toward ALERTING: if either lookup throws, the caller treats the task as
- * not held and the zero-progress alarm proceeds.
- *
- * @param taskId - Task under evaluation. / 評価対象タスク
- * @param nowMs - Current time (ms). / 現在時刻
- * @returns Hold age in ms, or null when not held or past the ceiling. / 保留経過ms、非保留/上限超なら null
- */
-async function overlapHoldWithinCeiling(taskId: number, nowMs: number): Promise<number | null> {
-  try {
-    const { overlapHoldAgeMs } = await import('./workflow-orchestrator-overlap-guard');
-    const held = overlapHoldAgeMs(taskId, nowMs);
-    if (held == null) return null;
-    const { getMergeBarrierMaxHoldMs } = await import('../scheduling/merge-barrier/merge-barrier');
-    return held < getMergeBarrierMaxHoldMs() ? held : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Whether the task has finished its workflow (terminal, or verify_done awaiting merge).
- * Mirrors `workflowSettled` in auto-run-active-decision.ts.
- *
- * Fails toward ALERTING: a lookup failure or missing row is "not settled".
- *
- * @param taskId - Task under evaluation. / 評価対象タスク
- * @returns true only on positive evidence of a settled workflow. / 完了待ちと確認できた場合のみ true
- */
-async function isWorkflowSettled(taskId: number): Promise<boolean> {
-  try {
-    const task = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: { status: true, workflowStatus: true },
-    });
-    return isTaskTerminalForQueue(task) || task?.workflowStatus === 'verify_done';
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -187,79 +122,30 @@ export async function detectZeroProgressWhileRunning(nowMs: number): Promise<num
       continue;
     }
 
-    // Zero executions because the slot is occupied by another task's live
-    // execution is WAITING, not spinning — task 856 drew 25 minutes of
-    // zero-progress alarms while queued behind task 847's ci_repair
-    // (2026-09-05). Log it as a distinct, quiet cycle event.
-    const { liveOrQueuedBehind } = await import('./auto-run/queue-wait-exemption');
-    if (await liveOrQueuedBehind(prisma, taskId)) {
-      logCycleEvent('theme.waiting_for_slot', {
-        theme: theme.themeId,
-        task: taskId,
-        ok: true,
-        cause: 'slot_occupied_by_other_task',
-        waitedMinutes: Math.round((nowMs - tracked.since) / 60000),
-        msg: 'current task has no execution yet because another task holds the runner slot',
-      });
-      continue;
-    }
+    if (await isQuietlyWaiting(theme.themeId, taskId, tracked.since, nowMs)) continue;
 
-    // Same shape again, one layer up: the overlap guard deliberately runs no
-    // execution while a file this task will touch is still open in another
-    // auto-PR. Task 1111 drew 17 zero-progress alarms across one 30-minute hold
-    // (2026-09-27 15:00-15:15Z) before the ceiling released it and the task
-    // finished in 10 minutes. But a hold that OUTLIVES its ceiling is exactly
-    // the 905/914/937 bug this detector exists to catch, so only a hold still
-    // inside its ceiling is quiet — past it, the alarm below still fires.
-    const holdMs = await overlapHoldWithinCeiling(taskId, nowMs);
-    if (holdMs != null) {
-      logCycleEvent('theme.waiting_for_overlap_hold', {
-        theme: theme.themeId,
-        task: taskId,
-        ok: true,
-        cause: 'implement_overlap_hold_active',
-        holdMs,
-        msg: 'current task has no execution because the overlap guard is holding its implementer',
-      });
-      continue;
-    }
+    // Looked up before the re-check hold below, so no await separates that
+    // check from the alarm.
+    const last = await lastExecutionOf(taskId);
 
-    // A task stopped at its phase checkpoint by the calendar (task 1174) runs
-    // no execution until the meeting ends; the hold mark expires then, so an
-    // over-long wait still alarms below.
-    const { isTaskCalendarHeld } = await import('../scheduling/calendar-slot/calendar-hold-state');
-    if (isTaskCalendarHeld(taskId, new Date(nowMs))) {
-      logCycleEvent('theme.waiting_for_calendar_slot', {
+    // A companion held at the pre-implementer re-check runs no execution by
+    // design. The anchor slides so the gap between the hold clearing and its
+    // first execution row does not alarm.
+    if (isParallelRecheckHeldFresh(taskId, nowMs)) {
+      zeroProgressSinceMs.set(theme.themeId, { taskId, since: nowMs });
+      logCycleEvent('theme.waiting_for_parallel_recheck', {
         theme: theme.themeId,
         task: taskId,
         ok: true,
-        cause: 'calendar_phase_hold_active',
+        cause: 'parallel_recheck_hold_active',
         waitedMinutes: Math.round((nowMs - tracked.since) / 60000),
-        msg: 'current task has no execution because it waits at a calendar checkpoint',
-      });
-      continue;
-    }
-
-    // Past verify the task runs no agent by design: the PR is open and CI /
-    // auto-merge decide the rest. 143 alarms on 2026-10-08 were all this shape
-    // (tasks 1142/1145/1107 after verify_done). A task that sits there for good
-    // is the stale-queue-item sweep's job (terminal_task_active_item_residue),
-    // not this spin detector's.
-    if (await isWorkflowSettled(taskId)) {
-      logCycleEvent('theme.waiting_for_merge', {
-        theme: theme.themeId,
-        task: taskId,
-        ok: true,
-        cause: 'workflow_settled_awaiting_merge',
-        waitedMinutes: Math.round((nowMs - tracked.since) / 60000),
-        msg: 'current task finished verification and awaits CI / auto-merge, so no execution is expected',
+        msg: 'current task has no execution because the parallel re-check is holding its implementer',
       });
       continue;
     }
 
     detected++;
     const elapsedMinutes = Math.round((nowMs - tracked.since) / 60000);
-    const last = await lastExecutionOf(taskId);
     log.warn(
       {
         themeId: theme.themeId,

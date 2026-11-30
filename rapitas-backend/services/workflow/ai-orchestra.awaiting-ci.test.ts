@@ -23,10 +23,11 @@ mock.module('../../config', () => ({
 }));
 mock.module('../../config/logger', () => ({ createLogger: () => noopLog }));
 
-const items = [
-  { id: 1, status: 'completed', currentPhase: 'verify_done' },
+const waitItems = [
   { id: 2, status: 'completed', currentPhase: 'awaiting_ci' },
+  { id: 3, status: 'completed', currentPhase: 'awaiting_ci' },
 ];
+let items = waitItems;
 mock.module('./workflow-queue', () => ({
   WorkflowQueueService: {
     getInstance: () => ({
@@ -35,7 +36,9 @@ mock.module('./workflow-queue', () => ({
         queued: [],
         running: [],
         waitingApproval: [],
-        completed: [items[0]],
+        completed: items.filter(
+          (item) => item.status === 'completed' && item.currentPhase !== 'awaiting_ci',
+        ),
         failed: [],
       }),
     }),
@@ -54,12 +57,25 @@ mock.module('../communication/realtime-service', () => ({
 
 const { AIOrchestra } = await import('./ai-orchestra');
 
-test('does not count a CI-wait item as a completed session task', async () => {
+test.each([
+  ['CI 待ち', waitItems, 0],
+  ['修正実行中', [...waitItems, { id: 4, status: 'running', currentPhase: 'plan_approved' }], 0],
+  ['実完了', [...waitItems, { id: 4, status: 'completed', currentPhase: 'verify_done' }], 1],
+  [
+    '既存のマージ・レビュー保留',
+    [
+      { id: 1, status: 'completed', currentPhase: 'awaiting_merge' },
+      { id: 2, status: 'completed', currentPhase: 'awaiting_review' },
+    ],
+    2,
+  ],
+] as const)('%s のセッション完了数を集計する', async (_state, rows, expected) => {
+  items = [...rows];
   const orchestra = AIOrchestra.getInstance();
   (orchestra as unknown as { currentSessionId: number }).currentSessionId = 3;
 
   const state = await orchestra.getState();
 
-  expect(state.session?.completedTasks).toBe(1);
-  expect(state.queue.completed).toBe(1);
+  expect(state.session?.completedTasks).toBe(expected);
+  expect(state.queue.completed).toBe(expected);
 });

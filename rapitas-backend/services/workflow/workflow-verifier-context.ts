@@ -18,10 +18,11 @@ import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import type { VerifierTexts } from './workflow-role-prompts';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import { buildPreviousRoundSection } from './verify-previous-round';
+import { buildVerifyRoundContext } from './verify-round';
 import { withInterleavingCheck } from './planner-interleaving-guidance';
 import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
+import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
@@ -72,6 +73,14 @@ export async function buildVerifierContext(
 Report technical verification and downstream publication (push, CI, merge) separately. An unattempted publication step is pending, not a failed test and not completed. Use a pending marker for it; never claim 100% or M/M completion when the same checklist contains unfinished items. Include unfinished items in the denominator, or explicitly label a separate implementation-only count.
 For each CI result, record the commit SHA it tested. A failure on an older commit is historical evidence, not the current commit's result; query the current PR head and checks. Unknown or pending checks remain unverified. Actual failing tests/checks must remain failures. A passing technical report does not authorize task completion before all required publication gates succeed.
 Preserve command exit codes before formatting output: piping a command into tail and reading $? reports tail's status. Save the original command status and full output; do not claim success from the pipe's status.`;
+  // Task 1599: in a CI-repair round, name the one head SHA whose CI may be judged.
+  const ciRepairJudge = await loadCiRepairJudgeSection(taskId).catch(() => '');
+  if (ciRepairJudge) ctx += `\n\n${ciRepairJudge}`;
+  // Task 1622: name the follow-ups a grown plan was carved out to, for verify.md.
+  const carveOut = await import('./plan-growth/plan-carve-out')
+    .then((m) => m.buildCarveOutVerifierSection(taskId, language))
+    .catch(() => '');
+  if (carveOut) ctx += `\n\n${carveOut}`;
   // Recall prior knowledge for the verifier too — failure lessons from
   // similar tasks tell it exactly which regressions to probe for.
   const verifierMemory = await observeWorkflowStage(taskId, 'context.buildMemoryContext', () =>
@@ -117,9 +126,9 @@ Preserve command exit codes before formatting output: piping a command into tail
   if (gatePrecision) {
     ctx += `\n\n${gatePrecision}`;
   }
-  // The model can change between rounds; hand over what the last one decided.
-  const previousRound = await buildPreviousRoundSection(taskId, language).catch(() => '');
-  if (previousRound) ctx += `\n\n${previousRound}`;
+  // Carry-over, then the scenario table (round 1) or narrowed scope, plus the self-check (1583).
+  const round = await buildVerifyRoundContext(taskId, language).catch(() => '');
+  if (round) ctx += `\n\n${round}`;
   if (plan) {
     ctx += `\n\n${texts.planHeader}\n\n${plan}`;
   }
@@ -188,7 +197,7 @@ Preserve command exit codes before formatting output: piping a command into tail
     // crashes/skips, the verifier falls back to self-report (status quo).
     try {
       const [
-        { runAutomatedVerification, renderVerificationMarkdown },
+        { runAutomatedVerification, renderVerificationMarkdown, requiresTestsForTask },
         { resolveAcceptanceCriteria },
         planForGate,
         taskRowForGate,
@@ -213,6 +222,10 @@ Preserve command exit codes before formatting output: piping a command into tail
         taskId,
         acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
         taskText: `${task.title}\n${task.description ?? ''}`,
+        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
+        // coverage / red-state are measured here too and a below-tier relief
+        // (task 1589) rests on the same check set the gate would run.
+        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
       }).catch(() => null);
       if (measured) {
         // NOTE: Kept server-side as raw data so the adversarial jury can read

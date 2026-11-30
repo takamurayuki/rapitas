@@ -173,7 +173,7 @@ export async function spawnCodexProcess(
           startedAt: new Date().toISOString(),
           parentPid: process.pid,
         });
-        startResourceSampling(state.process.pid);
+        startResourceSampling(state.process.pid, { workdir: workDir });
       }
 
       // Write prompt to stdin for investigation mode

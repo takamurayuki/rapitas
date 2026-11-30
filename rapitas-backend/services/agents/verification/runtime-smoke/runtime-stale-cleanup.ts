@@ -30,9 +30,14 @@ import {
 import {
   stopRuntimeProcesses,
   terminateRuntimeIdentities,
+  auditRuntimeIdentityMismatch,
   type RuntimeStopDependencies,
 } from './runtime-process-stop';
-import { extendOwnedRuntimeTree, type RuntimeProcessIdentity } from './runtime-process-identity';
+import {
+  extendOwnedRuntimeTree,
+  runtimeExecutableMismatch,
+  type RuntimeProcessIdentity,
+} from './runtime-process-identity';
 import {
   readRuntimeProcessSnapshot,
   type RuntimeProcessSnapshot,
@@ -191,13 +196,18 @@ export async function cleanupStaleRuntime(
     pid === process.pid ||
     ancestorsOf(process.pid, snap.processes).has(pid) ||
     deps.excludePids?.has(pid) === true;
-  const matchesRecord = (row: RuntimeProcessIdentity, rec: LaunchRecord): boolean =>
+  const matchesRecordedLaunch = (row: RuntimeProcessIdentity, rec: LaunchRecord): boolean =>
     rec.pid === row.pid &&
     rec.birth === row.birth &&
     sameArgv(rec.argv, tokenizeCommandLine(row.command));
+  const matchesRecord = (row: RuntimeProcessIdentity, rec: LaunchRecord): boolean =>
+    matchesRecordedLaunch(row, rec) && !runtimeExecutableMismatch(rec, row);
 
   const matchingProcesses = (snap: RuntimeProcessSnapshot, records: LaunchRecord[]) =>
-    snap.processes.filter((row) => records.some((rec) => matchesRecord(row, rec)));
+    snap.processes.flatMap((row) => {
+      const record = records.find((rec) => matchesRecord(row, rec));
+      return record ? [{ ...row, exe: record.exe }] : [];
+    });
   const liveRootTree = (snap: RuntimeProcessSnapshot, records: LaunchRecord[]) =>
     extendOwnedRuntimeTree(
       matchingProcesses(
@@ -225,6 +235,16 @@ export async function cleanupStaleRuntime(
 
   const initialRecords = history.filter((rec) => rec.kind === 'process');
   const initiallyMatched = matchingProcesses(before, initialRecords);
+  const audited = new Set<number>();
+  for (const row of before.processes) {
+    if (initiallyMatched.some((p) => p.pid === row.pid)) continue;
+    const record = initialRecords.find((rec) => rec.pid === row.pid);
+    const why = record && runtimeExecutableMismatch(record, row);
+    if (why) {
+      auditRuntimeIdentityMismatch(row, why);
+      audited.add(row.pid);
+    }
+  }
   const discovered = liveRootTree(before, initialRecords).filter(
     (row) => !initiallyMatched.some((known) => known.pid === row.pid),
   );
@@ -350,11 +370,8 @@ export async function cleanupStaleRuntime(
     return failure('port_in_use', '固定ポートの所有者はバックエンドの保護対象です');
   if (candidates.some((row) => isExcluded(before, row.pid)))
     return failure('foreign_process', '停止候補に保護対象または別の借り手が含まれています');
-  // NOTE: A recorded PID now owned by an unrelated process means the recorded
-  // process has exited; that record is stale. The reused process is never stopped
-  // (it is not in `candidates`), and if it holds our port or lock it was already
-  // refused above (refuseStrangers / the lock check). Failing the whole check here
-  // kept the task's PR from ever being created (2026-11-27, task 1568).
+  // A reused PID without the port or lock is left alone so an unrelated
+  // process does not block startup (task 1568).
   let after = before;
   if (candidates.length > 0) {
     let stopPortRefusal: StaleCleanupFailure | undefined;
@@ -371,6 +388,11 @@ export async function cleanupStaleRuntime(
         throw new Error('停止直前に固定ポートの使用状況を確認できません');
       for (const target of candidates) {
         const row = snap.processes.find((p) => p.pid === target.pid);
+        const why = row && runtimeExecutableMismatch(target, row);
+        if (row && why) {
+          auditRuntimeIdentityMismatch(row, why);
+          throw new Error(`PID ${row.pid}: ${why}`);
+        }
         if (
           row &&
           (row.birth !== target.birth ||
@@ -440,6 +462,15 @@ export async function cleanupStaleRuntime(
         reason: `ポート ${[...new Set(remaining.map((h) => h.port))].join(',')} は停止後も PID ${remaining.map((h) => h.pid).join(',')} が使用中です`,
       };
     }
+  }
+
+  for (const row of after.processes) {
+    const records = processRecords.filter((rec) => matchesRecordedLaunch(row, rec));
+    if (!records.length || records.some((rec) => matchesRecord(row, rec))) continue;
+    const why = 'missing-exe';
+    if (!records.some((rec) => runtimeExecutableMismatch(rec, row) === why)) continue;
+    if (!audited.has(row.pid)) auditRuntimeIdentityMismatch(row, why);
+    return failure('foreign_process', `PID ${row.pid}: ${why}`);
   }
 
   // A lock written by a launch of ours whose holder is gone is stale. Only a lock

@@ -9,6 +9,8 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 let workflowStatus = 'plan_created';
 let autoApprove = true;
+let taskRowExists = true;
+const updatedAt = new Date(0);
 const updateMany = mock(
   async (args: { where: { workflowStatus?: string }; data: { workflowStatus: string } }) => {
     if (args.where.workflowStatus !== workflowStatus) return { count: 0 };
@@ -17,11 +19,19 @@ const updateMany = mock(
   },
 );
 const prisma = {
+  $transaction: async (
+    fn: (tx: Pick<typeof prisma, 'task' | 'workflowTransition'>) => Promise<unknown>,
+  ): Promise<unknown> => fn(prisma),
   task: {
     updateMany,
-    findUnique: async () => ({ title: 't', description: 'd', acceptanceCriteria: null }),
+    findUnique: async () =>
+      taskRowExists ? { title: 't', description: 'd', acceptanceCriteria: null, updatedAt } : null,
   },
-  workflowTransition: { count: async () => 0, findFirst: async () => null },
+  workflowTransition: {
+    count: async () => 0,
+    findFirst: async () => null,
+    create: async () => ({}),
+  },
   workflowFile: { findFirst: async () => null },
 };
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -56,6 +66,21 @@ mock.module('./workflow-redispatch', () => ({
   scheduleWorkflowRedispatch: () => {},
 }));
 
+type GrowthVerdict =
+  | { verdict: 'pass'; content: string | null }
+  | { verdict: 'carved'; followUpTaskIds: number[] }
+  | { verdict: 'hold'; reason: 'replan_limit' | 'unreadable' }
+  | { verdict: 'status_moved' };
+let growth: GrowthVerdict = { verdict: 'pass', content: null };
+mock.module('./plan-growth/plan-growth-gate', () => ({
+  PLAN_GROWTH_HOLD_CAUSE: 'plan_growth_hold',
+  MAX_CARVE_OUTS: 2,
+  evaluatePlanGrowth: async () => growth,
+}));
+const realBaseline = { ...(await import('./plan-growth/plan-baseline')) };
+const recordPlanBaseline = mock(async (..._args: unknown[]) => true);
+mock.module('./plan-growth/plan-baseline', () => ({ ...realBaseline, recordPlanBaseline }));
+
 const { settlePlanCreated } = await import('./workflow-runner-plan-approval');
 const { applyPhaseCriticGate } = await import('./phase-critic/phase-critic-gate');
 const { reserveCritique } = await import('./phase-critic/critic-inflight');
@@ -70,7 +95,10 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 beforeEach(() => {
   workflowStatus = 'plan_created';
   autoApprove = true;
+  taskRowExists = true;
   lensCalls = 0;
+  growth = { verdict: 'pass', content: null };
+  recordPlanBaseline.mockClear();
   updateMany.mockClear();
   updateStatus.mockClear();
   broadcast.mockClear();
@@ -116,10 +144,16 @@ describe('settlePlanCreated', () => {
   test('approves with a compare-and-swap on plan_created', async () => {
     expect(await step(3)).toBe('continue');
     expect(updateMany).toHaveBeenCalledWith({
-      where: { id: 3, workflowStatus: 'plan_created' },
+      where: { id: 3, workflowStatus: 'plan_created', updatedAt },
       data: { workflowStatus: 'plan_approved', status: 'in-progress' },
     });
     expect(broadcast).toHaveBeenCalledWith(1, 3, 'phase_completed', 'plan_created');
+  });
+
+  test('waits when the task row is gone, never approving without its version', async () => {
+    taskRowExists = false;
+    expect(await step(7)).toBe('break');
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   test('does not overwrite a status that moved after it was read', async () => {
@@ -148,5 +182,28 @@ describe('settlePlanCreated', () => {
       currentPhase: 'plan_created',
     });
     expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  test('task 1622: a carved-out plan is not approved and the loop re-reads the status', async () => {
+    growth = { verdict: 'carved', followUpTaskIds: [99] };
+    expect(await step(8)).toBe('continue');
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(recordPlanBaseline).not.toHaveBeenCalled();
+  });
+
+  test('task 1622: a held plan waits for a person', async () => {
+    growth = { verdict: 'hold', reason: 'replan_limit' };
+    expect(await step(9)).toBe('break');
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(updateStatus).toHaveBeenCalledWith(1, 'waiting_approval', {
+      currentPhase: 'plan_created',
+    });
+  });
+
+  test('task 1622: an approval records the judged plan as the baseline', async () => {
+    growth = { verdict: 'pass', content: '# plan' };
+    expect(await step(10)).toBe('continue');
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(recordPlanBaseline).toHaveBeenCalledWith(10, '# plan', 'runner');
   });
 });

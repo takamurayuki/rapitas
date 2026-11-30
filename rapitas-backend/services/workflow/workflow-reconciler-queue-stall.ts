@@ -13,7 +13,9 @@
  *     keeps declining to claim (e.g. an overlap-guard hold outliving its own
  *     ceiling) — the kick is a no-op there, but the stall is just as real and
  *     is now recorded/notified either way (2026-09-17: it previously went
- *     fully silent after one log line — tasks 905/914/937).
+ *     fully silent after one log line — tasks 905/914/937). While a restart
+ *     wait stops dispatch on purpose, the record says so (`restart_wait`) with
+ *     the wait's reason and age (task 1662).
  * Deliberately cancel-only (never requeue): a false-negative liveness read must
  * not double-start an agent — requeueBlockedTasks re-tries cancelled work.
  */
@@ -30,101 +32,21 @@ import {
   notifyQueueStalledRunnerAlive,
 } from './auto-run/auto-run-notifications';
 import { logCycleEvent } from '../observability';
-import {
-  RUNNING_ITEM_STALE_MS,
-  QUEUE_STARVATION_THRESHOLD_MS,
-  POST_PHASE_GRACE_MS,
-} from './queue-stall-policy';
+import { QUEUE_STARVATION_THRESHOLD_MS } from './queue-stall-policy';
+import { collectSweepCandidates, finishedPhaseRecently } from './reconciler/sweep-candidates';
+import { readTaskAwaitingCi } from './awaiting-ci-lookup';
+import { describeRestartHold } from '../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 
 const log = createLogger('workflow-reconciler-queue-stall');
-
-/** One 'running' queue item considered by the sweep. */
-type SweepCandidate = {
-  id: number;
-  taskId: number;
-  themeId: number | null;
-  /** True when the task cannot legitimately be running (halted or blocked). / 実行しえないタスクの残骸 */
-  unrunnable: boolean;
-};
-
-/**
- * Collect the 'running' items this sweep may cancel: the long-stale ones, plus
- * residue of a task that CANNOT legitimately be running at all.
- *
- * The second set exists because the age filter alone wedges the queue. A halted
- * or blocked task has no legitimate long phase, yet its residue held the only
- * runner slot for the full 40-minute window — measured 2026-09-27, when task
- * 1105's item kept the slot while task 1106 waited 20+ minutes, and each stop
- * attempt pushed `startedAt` forward and so postponed the release further.
- * Liveness is still consulted per item below, so a live agent is never cut.
- *
- * @param nowMs - Current time (ms). / 現在時刻
- * @returns Candidate items, de-duplicated. / 重複排除した候補
- */
-async function collectSweepCandidates(nowMs: number): Promise<SweepCandidate[]> {
-  const select = { id: true, taskId: true, themeId: true } as const;
-  type Row = { id: number; taskId: number; themeId: number | null };
-  const stale = await prisma.workflowQueueItem
-    .findMany({
-      where: { status: 'running', startedAt: { lt: new Date(nowMs - RUNNING_ITEM_STALE_MS) } },
-      select,
-    })
-    .catch(() => [] as Row[]);
-
-  const unrunnable = await prisma.task
-    .findMany({
-      where: { OR: [{ haltReason: { not: null } }, { status: 'blocked' }] },
-      select: { id: true },
-    })
-    .catch(() => [] as { id: number }[]);
-  const residue =
-    unrunnable.length === 0
-      ? []
-      : await prisma.workflowQueueItem
-          .findMany({
-            where: { status: 'running', taskId: { in: unrunnable.map((t) => t.id) } },
-            select,
-          })
-          .catch(() => [] as Row[]);
-
-  const byId = new Map<number, SweepCandidate>();
-  for (const item of stale) byId.set(item.id, { ...item, unrunnable: false });
-  // Residue wins the merge: its cause is the more specific explanation.
-  for (const item of residue) byId.set(item.id, { ...item, unrunnable: true });
-  return [...byId.values()];
-}
-
-/**
- * Whether one of the task's agents finished within {@link POST_PHASE_GRACE_MS}:
- * the item is then running the agent-less epilogue (commit, push, PR), not
- * stalled. A failed lookup answers false, keeping the sweep's old behaviour.
- *
- * @param taskId - Task of the candidate item / 対象タスクID
- * @param nowMs - Current time (ms) / 現在時刻
- * @returns true when an agent of the task finished recently / 直近に終了した実行があれば true
- */
-async function finishedPhaseRecently(taskId: number, nowMs: number): Promise<boolean> {
-  try {
-    const recent = await prisma.agentExecution.findFirst({
-      where: {
-        session: { config: { taskId } },
-        completedAt: { gte: new Date(nowMs - POST_PHASE_GRACE_MS) },
-      },
-      select: { id: true },
-    });
-    return recent != null;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Cancel 'running' queue items that are either stale beyond
  * RUNNING_ITEM_STALE_MS or residue of a task that cannot run at all (see
  * {@link collectSweepCandidates}), and that either belong to a terminal task or
  * have NO live (fresh-heartbeat) execution. A non-terminal task with a live
- * execution is a legitimately long phase and is left untouched. CAS on
- * status='running' so a concurrent stop/complete wins.
+ * execution is a legitimately long phase and is left untouched, and so is the item
+ * of a task waiting for CI. CAS on status='running' and the phase read with the
+ * candidate, so a concurrent stop/complete/hold wins.
  *
  * @param nowMs - Current time (ms), injected for testability. / 現在時刻
  * @returns Items cancelled this cycle. / キャンセル件数
@@ -146,6 +68,15 @@ export async function sweepStaleRunningItems(nowMs: number): Promise<number> {
       continue;
     }
 
+    // Task 1571: a CI wait runs no agent by design. Unreadable means "do not cancel".
+    if (
+      !terminal &&
+      task?.workflowStatus === 'verify_done' &&
+      (await readTaskAwaitingCi(item.taskId, prisma).catch(() => true))
+    ) {
+      continue;
+    }
+
     const cause = terminal
       ? 'terminal_task_running_residue'
       : item.unrunnable
@@ -153,7 +84,7 @@ export async function sweepStaleRunningItems(nowMs: number): Promise<number> {
         : 'stale_running_no_live_execution';
     const updated = await prisma.workflowQueueItem
       .updateMany({
-        where: { id: item.id, status: 'running' },
+        where: { id: item.id, status: 'running', currentPhase: item.currentPhase },
         data: {
           status: 'cancelled',
           completedAt: new Date(),
@@ -194,15 +125,15 @@ export async function sweepStaleRunningItems(nowMs: number): Promise<number> {
 // is correct — startup runs recoverStaleItems and restarts the runner anyway.
 let starvationSinceMs: number | null = null;
 
-// True once this episode has reported that the runner was already processing.
-// Reset with the episode: the condition persists by design, so without this the
-// same unactionable line repeats every reconciler cycle.
-let noOpKickReported = false;
+// Cause last recorded in this episode. A persisting stall is recorded once per
+// cause (otherwise the same unactionable line repeats every reconciler cycle),
+// and again when the cause or the restart wait's reason changes.
+let lastReportedCause: string | null = null;
 
 /** Reset the starvation tracker. Test-only — never call from production code. */
 export function resetQueueStarvationTracker(): void {
   starvationSinceMs = null;
-  noOpKickReported = false;
+  lastReportedCause = null;
 }
 
 /**
@@ -227,7 +158,7 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
 
   const notStarving = (): number => {
     starvationSinceMs = null;
-    noOpKickReported = false;
+    lastReportedCause = null;
     return 0;
   };
   if (runningCount > 0 || queuedCount === 0) return notStarving();
@@ -253,7 +184,7 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
   // that is alive but not claiming items is a different fault: the kick returns
   // "Already running" and nothing changes, so reporting it as "restarted" every
   // cycle is both false and endless — 78 such pairs on 2026-08-28 alone. That
-  // fix (noOpKickReported) rightly silenced the repeat LOG spam, but it also
+  // fix (once per episode) rightly silenced the repeat LOG spam, but it also
   // silenced the underlying signal entirely after the first cycle: nothing
   // durable, no notification — a genuinely stuck task (e.g. an overlap-guard
   // hold outliving its own ceiling) then had no path to a human except manual
@@ -262,13 +193,42 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
   const runner = WorkflowRunner.getInstance();
   const wasRunning = runner.isProcessing();
   runner.startProcessing();
+  // A restart wait stops dispatch by design, whatever the runner's state.
+  const restartHold = describeRestartHold(nowMs);
+  if (restartHold) {
+    const { waitReason, restartWaitMs } = restartHold;
+    const cause = `restart_wait:${waitReason}`;
+    if (lastReportedCause !== cause) {
+      lastReportedCause = cause;
+      // info: the wait is intended; the cycle log and notification are the durable record.
+      log.info(
+        { queuedCount, waitedMinutes, waitReason, restartWaitMs },
+        '[reconciler] Queue is held by a restart wait',
+      );
+      logCycleEvent('queue.starvation_detected', {
+        task: oldest?.taskId,
+        ok: false,
+        cause: 'restart_wait',
+        waitReason,
+        restartWaitMs,
+        queued: queuedCount,
+        waitedMinutes,
+        msg: 'running=0 with queued>0 persisted while a restart wait stops dispatch',
+      });
+      await notifyQueueStalledRunnerAlive(oldest?.taskId ?? null, waitedMinutes, {
+        waitReason,
+        restartWaitMinutes: Math.round(restartWaitMs / 60000),
+      });
+    }
+    return 1;
+  }
   if (wasRunning) {
     // Side effects (log/cycle-event/notification) fire once per episode, same
     // cadence as before — only their CONTENT changed (durable + user-visible
     // instead of a log line nobody reads). The return value is honest every
     // cycle regardless: the stall is real for as long as this branch runs.
-    if (!noOpKickReported) {
-      noOpKickReported = true;
+    if (lastReportedCause !== 'runner_alive_not_dispatching') {
+      lastReportedCause = 'runner_alive_not_dispatching';
       log.warn(
         { queuedCount, waitedMinutes, oldestTaskId: oldest?.taskId ?? null },
         '[reconciler] Queue has items while the runner is already processing — a kick cannot help; recording the stall instead',
@@ -298,6 +258,7 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
     msg: 'running=0 with queued>0 persisted — runner kicked',
   });
   await notifyQueueStarvation(oldest?.taskId ?? null, waitedMinutes);
+  lastReportedCause = 'running_zero_queue_nonzero';
   // Keep the episode armed: if the kick did not resolve it, the next cycles
   // keep reporting (notifyOnce dedups the user-facing noise).
   return 1;

@@ -52,6 +52,8 @@ const MAX_CRITERION_LENGTH = 200;
  * chosen with a confident reason. Three, most important first.
  */
 const MAX_UNCLEAR = 3;
+/** Cap on past-knowledge evidence in the prompt (task 1606). */
+const MAX_EVIDENCE_CHARS = 2000;
 
 const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリのアシスタント「ラピ」です。
 ユーザーの発話から「何をしたいのか」を読み取り、1件のタスクの下書きを作ります。
@@ -64,6 +66,7 @@ const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリの
 5. 発話に書かれていないことを埋めない。優先度・期日・見積もりは、発話から読み取れないなら null にする。
 6. acceptanceCriteria は「何がどうなったら完了か」を検証可能な文で3〜7件。「使いやすい」「きちんと」のような確かめられない言葉は使わず、数・操作・結果で書く。判断材料が無ければ空配列にする。ソフトウェアの作業では、末尾の「受け入れ条件の書き方」にも従う。
 7. unclear は「ユーザーに聞かないと決まらないこと」だけを重要な順に最大3件。自分で決めた項目（選んだテーマなど）を蒸し返さない。細かすぎる確認は書かない。
+8. doItems は「やること」を手順の順に最大7件。outOfScope は発話が「やらない」「範囲外」と言ったことだけを最大5件（無ければ空配列）。
 
 JSON の形:
 {
@@ -75,7 +78,9 @@ JSON の形:
   "dueDate": "YYYY-MM-DD" | null,
   "estimatedHours": number | null,
   "acceptanceCriteria": string[],
-  "unclear": string[]
+  "unclear": string[],
+  "doItems": string[],
+  "outOfScope": string[]
 }
 
 ${CRITERIA_RULES_PROMPT}`;
@@ -91,6 +96,8 @@ interface RawIntent {
   estimatedHours?: unknown;
   acceptanceCriteria?: unknown;
   unclear?: unknown;
+  doItems?: unknown;
+  outOfScope?: unknown;
 }
 
 /** A draft read from meaning rather than from patterns. */
@@ -101,6 +108,10 @@ export interface IntentDraft extends TaskDraft {
   acceptanceCriteria: string[];
   /** What it could not work out and would otherwise have guessed. */
   unclear: string[];
+  /** The steps of the work, in order (supervisor-grade draft, task 1604). / やること */
+  doItems: string[];
+  /** What the user said is out of scope. / 範囲外 */
+  outOfScope: string[];
 }
 
 /**
@@ -142,11 +153,13 @@ function asDueDate(value: unknown): string | undefined {
  *
  * @param text - What the user said / ユーザーの発話
  * @param themes - Every theme it may choose from / 選択肢となる全テーマ
+ * @param evidence - Past knowledge already fenced as data (optional) / 過去の知識（データとして区切り済み）
  * @returns The draft, or null when nothing usable came back / 下書き（不成立時 null）
  */
 export async function readTaskIntent(
   text: string,
   themes: ThemeChoice[],
+  evidence?: string,
 ): Promise<IntentDraft | null> {
   const utterance = text.trim();
   if (!utterance) return null;
@@ -166,7 +179,10 @@ export async function readTaskIntent(
       messages: [
         {
           role: 'user',
-          content: `テーマ一覧:\n${themeList}\n\nユーザーの発話:\n${utterance}`,
+          // NOTE: evidence is capped so past records never outweigh the utterance (task 1606).
+          content:
+            `テーマ一覧:\n${themeList}\n\nユーザーの発話:\n${utterance}` +
+            (evidence ? `\n\n関係する過去の記録:\n${evidence.slice(0, MAX_EVIDENCE_CHARS)}` : ''),
         },
       ],
     });
@@ -223,6 +239,14 @@ export async function readTaskIntent(
         .slice(0, MAX_UNCLEAR)
     : [];
 
+  const textList = (v: unknown, max: number): string[] =>
+    Array.isArray(v)
+      ? v
+          .map((x) => asText(x, 200))
+          .filter((x): x is string => !!x)
+          .slice(0, max)
+      : [];
+
   const summary = asText(raw.summary, 500);
 
   return {
@@ -240,5 +264,7 @@ export async function readTaskIntent(
     reasons: {},
     acceptanceCriteria,
     unclear,
+    doItems: textList(raw.doItems, 7),
+    outOfScope: textList(raw.outOfScope, 5),
   };
 }

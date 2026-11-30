@@ -207,7 +207,11 @@ export function HeaderToolbar({
           <EllipsisVertical className="w-5 h-5" />
         </button>
         {isMoreMenuOpen && (
-          <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 z-50">
+          <div
+            // ラピ's split pane leaves a hole here instead of covering it (rapi-cutouts.ts).
+            data-rapi-cutout="true"
+            className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg py-1 z-50"
+          >
             {/* NOTE: The "App settings" item was removed — settings open from
                 the gear in the side-nav footer. */}
             {/* Stand-ins for the toolbar switches hidden below sm. */}

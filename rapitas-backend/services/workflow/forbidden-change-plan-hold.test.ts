@@ -99,6 +99,46 @@ describe('resolveForbiddenChangePlanHold', () => {
   });
 });
 
+describe('resolveForbiddenChangePlanHold: 宣言を先に見る (task 1601)', () => {
+  const fence = (body: string) => ['', '```json:plan-declaration', body, '```', ''].join('\n');
+  const declaring = (...files: string[]) => fence(JSON.stringify({ version: 1, files }));
+
+  test('does not hold for a schema file the prose names but the declaration omits', async () => {
+    planContent = planWith([SCHEMA]) + declaring('src/foo.ts');
+
+    expect(await resolveForbiddenChangePlanHold(1601)).toBeNull();
+  });
+
+  test.each([
+    SCHEMA,
+    'rapitas-backend/prisma/schema/',
+    'rapitas-backend/prisma/schema/**',
+    'rapitas-backend\\prisma\\schema\\system.prisma',
+  ])('holds for the declared schema path %s', async (file) => {
+    planContent = planWith(['src/foo.ts']) + declaring(file);
+
+    const hold = await resolveForbiddenChangePlanHold(1601);
+
+    expect(hold?.paths).toHaveLength(1);
+    expect(hold?.instruction).toContain('overrideForbiddenChange');
+  });
+
+  test('does not hold for a declared generated desktop schema', async () => {
+    planContent = declaring('rapitas-backend/prisma/schema.desktop/system.prisma');
+
+    expect(await resolveForbiddenChangePlanHold(1601)).toBeNull();
+  });
+
+  test.each([
+    ['files が空', fence('{"version":1,"files":[]}')],
+    ['JSON が壊れている', fence('{"version":1,"files":[')],
+  ])('falls back to the prose when the declaration is unusable: %s', async (_label, broken) => {
+    planContent = planWith([SCHEMA]) + broken;
+
+    expect((await resolveForbiddenChangePlanHold(1601))?.paths).toEqual([SCHEMA]);
+  });
+});
+
 describe('buildOverrideInstruction', () => {
   test('names the endpoint, the flag, and the restart consequence', () => {
     const text = buildOverrideInstruction(1100, [SCHEMA]);

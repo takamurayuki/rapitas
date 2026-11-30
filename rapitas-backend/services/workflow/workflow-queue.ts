@@ -8,7 +8,7 @@ import { createLogger } from '../../config/logger';
 import { resolveTaskWorkflowState } from '../task/task-resolver';
 import { narrowWorkflowStatus } from './workflow-types.guards.generated';
 import { hasUsableProvider } from './queue-provider-gate';
-import { retryQueueItem } from './queue/queue-retry';
+import { retryQueueItem, type RetryClaim } from './queue/queue-retry';
 import { isCountedAsCompleted } from './awaiting-ci';
 import { tryDequeueCandidate } from './queue-dequeue-candidate';
 import { mapToQueueItem } from './queue-item-mapper';
@@ -202,10 +202,9 @@ export class WorkflowQueueService {
   /**
    * Check if retry is possible and execute retry.
    */
-  async retryIfPossible(itemId: number, reason?: string): Promise<boolean> {
-    return retryQueueItem(itemId, reason, (errorMessage) =>
-      this.updateStatus(itemId, 'failed', { errorMessage }),
-    );
+  async retryIfPossible(itemId: number, reason?: string, claim?: RetryClaim): Promise<boolean> {
+    const fail = (errorMessage: string) => this.updateStatus(itemId, 'failed', { errorMessage });
+    return retryQueueItem(itemId, reason, fail, claim);
   }
 
   /**

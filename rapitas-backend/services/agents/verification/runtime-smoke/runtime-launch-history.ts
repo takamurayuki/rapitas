@@ -34,6 +34,7 @@ export interface LaunchRecord {
   workdir: string;
   pid: number;
   birth: string;
+  exe?: string;
   /** `root` = spawned by the launch itself; `observed` = a descendant/listener seen alive. */
   role: 'root' | 'observed' | 'lock';
   command: string;
@@ -85,6 +86,7 @@ function isLaunchRecord(value: unknown): value is LaunchRecord {
     v.pid > 0 &&
     typeof v.birth === 'string' &&
     /^\d+$/.test(v.birth) &&
+    (v.exe === undefined || (v.kind === 'process' && typeof v.exe === 'string')) &&
     ['root', 'observed', 'lock'].includes(v.role) &&
     (v.kind === 'lock' ? v.role === 'lock' : v.role !== 'lock') &&
     typeof v.command === 'string' &&
@@ -254,6 +256,7 @@ export function recordLaunchProcesses(
       workdir: normalizeForMatch(workdir),
       pid: p.pid,
       birth: p.birth,
+      exe: p.exe,
       role,
       command: p.command,
       argv: tokenizeCommandLine(p.command),

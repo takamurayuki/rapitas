@@ -58,7 +58,7 @@ const CRITICAL_GUARDS: GuardEntry[] = [
   // #3 — Kills a process tree while refusing to kill the backend port
   {
     name: 'killProcessTreeSafely',
-    sourceFile: 'services/agents/agent-process-tracker.ts',
+    sourceFile: 'services/agents/process-reap/reap-process-tree.ts',
     severity: 'highest',
     skipReason:
       'OS-dependent (tasklist/netstat/lsof via execSync) — DI refactor + platform-mocked test pending',

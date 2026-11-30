@@ -11,8 +11,10 @@
  * Not responsible for issuing the kill or the port-3001 guard — see
  * agent-process-tracker.ts.
  */
-import { execSync } from 'child_process';
 import { createLogger } from '../../config/logger';
+import './process-kill/child-process-binding';
+import { identityMismatch, readTableSync } from '../../../scripts/process-kill/verified-kill.cjs';
+import type { ProcessIdentity } from './process-kill/verified-kill';
 
 const logger = createLogger('process-tree-kill');
 
@@ -21,6 +23,22 @@ export interface ProcessSnapshotEntry {
   pid: number;
   ppid: number;
   cmd: string;
+  /** Creation time as UTC ticks (verified-kill.cjs unit); absent in old fixtures. */
+  birth?: string;
+  /** Executable name, e.g. `bun.exe`. */
+  exe?: string;
+  /** Same as `exe`; the name safe-kill-targets checks (Win32_Process.Name). */
+  name?: string;
+}
+
+/**
+ * Whether `child` may be a child of `parent`: a child born before its parent
+ * belongs to an earlier holder of the parent's PID.
+ */
+function plausibleChild(child: ProcessSnapshotEntry, parent: ProcessSnapshotEntry | undefined) {
+  if (!parent?.birth || !child.birth) return false;
+  if (!/^\d+$/.test(child.birth) || !/^\d+$/.test(parent.birth)) return false;
+  return BigInt(child.birth) >= BigInt(parent.birth);
 }
 
 /**
@@ -31,29 +49,16 @@ export interface ProcessSnapshotEntry {
  */
 export function listWindowsProcessSnapshot(): ProcessSnapshotEntry[] {
   try {
-    const raw = execSync(
-      'powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"',
-      // NOTE: 15s timeout + 16MB buffer — a full snapshot with command lines
-      // is large, and a truncated/killed enumeration must degrade to [] rather
-      // than leave a half-parsed target set.
-      { stdio: 'pipe', timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
-    ).toString();
-    const parsed: unknown = JSON.parse(raw);
-    const rows = Array.isArray(parsed) ? parsed : [parsed];
-    const entries: ProcessSnapshotEntry[] = [];
-    for (const row of rows) {
-      if (typeof row !== 'object' || row === null) continue;
-      const r = row as Record<string, unknown>;
-      const pid = typeof r.ProcessId === 'number' ? r.ProcessId : NaN;
-      const ppid = typeof r.ParentProcessId === 'number' ? r.ParentProcessId : NaN;
-      if (!Number.isFinite(pid)) continue;
-      entries.push({
-        pid,
-        ppid: Number.isFinite(ppid) ? ppid : 0,
-        cmd: typeof r.CommandLine === 'string' ? r.CommandLine : '',
-      });
-    }
-    return entries;
+    // NOTE: Now read through verified-kill.cjs so every entry carries birth
+    // and exe; a kill decided from this snapshot can then be verified.
+    return readTableSync({ timeoutMs: 15_000 }).rows.map((r) => ({
+      pid: r.pid,
+      ppid: r.ppid,
+      cmd: r.cmd,
+      birth: r.birth,
+      exe: r.exe,
+      ...(r.exe ? { name: r.exe } : {}),
+    }));
   } catch (err) {
     logger.debug({ err }, '[process-tree-kill] snapshot enumeration failed');
     return [];
@@ -122,20 +127,22 @@ export function collectKillTargets(
 ): Set<number> {
   const targets = new Set<number>();
 
-  const childrenByParent = new Map<number, number[]>();
+  const byPid = new Map(snapshot.map((e) => [e.pid, e]));
+  const childrenByParent = new Map<number, ProcessSnapshotEntry[]>();
   for (const e of snapshot) {
     const siblings = childrenByParent.get(e.ppid);
-    if (siblings) siblings.push(e.pid);
-    else childrenByParent.set(e.ppid, [e.pid]);
+    if (siblings) siblings.push(e);
+    else childrenByParent.set(e.ppid, [e]);
   }
   const queue = [rootPid];
   while (queue.length > 0) {
     const cur = queue.shift();
     if (cur === undefined) break;
     for (const child of childrenByParent.get(cur) ?? []) {
-      if (targets.has(child)) continue; // PID-reuse cycle guard
-      targets.add(child);
-      queue.push(child);
+      if (targets.has(child.pid)) continue; // PID-reuse cycle guard
+      if (!plausibleChild(child, byPid.get(cur))) continue;
+      targets.add(child.pid);
+      queue.push(child.pid);
     }
   }
 
@@ -184,13 +191,80 @@ export function collectKillTargets(
  *
  * @param rootPid - Process whose descendants should be remembered. / 対象プロセス
  * @param workdir - Optional launch cwd for command-line orphan matching. / 起動時cwd
- * @returns Descendant pids known at call time. / 呼び出し時点の子孫PID
+ * @returns Descendant identities known at call time. / 呼び出し時点の子孫の身元
  */
-export function captureDescendants(rootPid: number, workdir?: string): Set<number> {
-  if (process.platform !== 'win32') return new Set();
+export function captureDescendants(
+  rootPid: number,
+  workdir?: string,
+  rootIdentity?: ProcessIdentity | null,
+): ProcessIdentity[] {
+  if (process.platform !== 'win32') return [];
   const snapshot = listWindowsProcessSnapshot();
-  if (snapshot.length === 0) return new Set();
-  return collectKillTargets(snapshot, rootPid, workdir);
+  if (snapshot.length === 0) return [];
+  return toIdentities(
+    snapshot,
+    collectKillTargets(snapshot, verifiedWalkRoot(snapshot, rootPid, rootIdentity), workdir),
+  );
+}
+
+/**
+ * The root to walk descendants from: `rootPid`, unless its spawn record no
+ * longer matches the snapshot (the PID was reused), then -1 so only the
+ * command-line matches remain. A reused root's children belong to someone
+ * else (task 1575, R2).
+ *
+ * @param snapshot - Process snapshot / プロセス一覧
+ * @param rootPid - Agent CLI pid / エージェント CLI の PID
+ * @returns Root pid to walk, or -1 / 辿る起点の PID
+ */
+export function verifiedWalkRoot(
+  snapshot: ProcessSnapshotEntry[],
+  rootPid: number,
+  recorded?: ProcessIdentity | null,
+): number {
+  const row = snapshot.find((e) => e.pid === rootPid);
+  const mismatch =
+    !recorded || recorded.pid !== rootPid
+      ? 'no-identity'
+      : !row
+        ? snapshot.length
+          ? 'gone'
+          : 'table-unavailable'
+        : identityMismatch(
+            recorded,
+            {
+              ...row,
+              birth: row.birth ?? '',
+              exe: row.exe ?? '',
+            },
+            true,
+          );
+  if (mismatch && mismatch !== 'gone')
+    logger.warn(
+      { pid: rootPid, result: 'unresolved', why: mismatch },
+      '[process-tree-kill] root not verified',
+    );
+  return mismatch === null ? rootPid : -1;
+}
+
+/**
+ * Identities for snapshot pids, so a later kill can verify them.
+ *
+ * @param snapshot - Snapshot the pids came from / 取得元の一覧
+ * @param pids - Selected pids / 選んだ PID
+ * @returns Identities with birth and exe / 起動時刻と実行ファイル名つきの身元
+ */
+export function toIdentities(
+  snapshot: ProcessSnapshotEntry[],
+  pids: Iterable<number>,
+): ProcessIdentity[] {
+  const byPid = new Map(snapshot.map((e) => [e.pid, e]));
+  const out: ProcessIdentity[] = [];
+  for (const pid of pids) {
+    const e = byPid.get(pid);
+    if (e?.birth && e.exe) out.push({ pid, birth: e.birth, exe: e.exe, cmd: e.cmd, spec: 'known' });
+  }
+  return out;
 }
 
 /**
@@ -205,11 +279,12 @@ export function withDescendants(
   snapshot: ProcessSnapshotEntry[],
   roots: Iterable<number>,
 ): Set<number> {
-  const children = new Map<number, number[]>();
+  const byPid = new Map(snapshot.map((e) => [e.pid, e]));
+  const children = new Map<number, ProcessSnapshotEntry[]>();
   for (const e of snapshot) {
     const list = children.get(e.ppid);
-    if (list) list.push(e.pid);
-    else children.set(e.ppid, [e.pid]);
+    if (list) list.push(e);
+    else children.set(e.ppid, [e]);
   }
   const out = new Set<number>();
   const queue = [...roots];
@@ -217,7 +292,11 @@ export function withDescendants(
     const cur = queue.shift()!;
     if (out.has(cur)) continue;
     out.add(cur);
-    queue.push(...(children.get(cur) ?? []));
+    for (const child of children.get(cur) ?? []) {
+      // 保護対象は親の時刻を確認できない場合も除外する。
+      const parent = byPid.get(cur);
+      if (!parent?.birth || !child.birth || plausibleChild(child, parent)) queue.push(child.pid);
+    }
   }
   return out;
 }

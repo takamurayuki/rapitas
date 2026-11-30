@@ -148,7 +148,10 @@ export function EmojiIcon({ emoji, collapsedLabel }: EmojiIconProps) {
  * @param text - Raw text node content. / 対象テキスト
  * @returns Mixed array of strings and icon elements. / 文字列とアイコンの混在配列
  */
-function substituteString(text: string): ReactNode {
+function substituteString(raw: string): ReactNode {
+  // NOTE: The heavy-minus emoji is written as a plain hyphen (2026-11-29), so an
+  // agent's 「➖」 and 「-」 read the same.
+  const text = raw.replace(HEAVY_MINUS_RE, '-');
   if (!EMOJI_TEST_RE.test(text)) return text;
   const parts = text.split(EMOJI_SPLIT_RE);
   const out: ReactNode[] = [];
@@ -227,7 +230,9 @@ export function flattenNodeText(node: ReactNode): string {
 
 // A cell whose ENTIRE content is an N/A dash placeholder (em/horizontal-bar
 // dashes or `--`). A single `-` is left alone — it can be a literal minus.
-const DASH_PLACEHOLDER_RE = /^\s*(?:—+|―+|-{2,})\s*$/;
+const DASH_PLACEHOLDER_RE = /^\s*(?:—+|―+|-{2,}|(?:➖️?)+)\s*$/;
+/** Heavy-minus emoji, with or without the emoji variation selector. */
+const HEAVY_MINUS_RE = /➖️?/g;
 
 /**
  * Whether a table cell's entire content is a dash "N/A" placeholder.
@@ -241,30 +246,31 @@ export function isDashPlaceholderCell(node: ReactNode): boolean {
 }
 
 /**
- * Whether a table cell's content is visually just an icon or a tiny marker:
- * nothing but mapped emoji / whitespace remains after stripping, the cell is a
- * dash placeholder, or the cell is a 1-2 character text-only marker (低/中/高
- * grade cells — user request). Such cells read better centered — a lone glyph
- * sitting left-aligned between the column dividers looks off-center. Icon+word
- * verdicts, counts, and prose stay left-aligned.
+ * Whether a table cell holds only an icon (a check, a warning sign, …): nothing
+ * but mapped emoji / whitespace remains after stripping. Only such cells are
+ * centred — a lone glyph sitting left-aligned between the column dividers looks
+ * off-center. Text of any length, dash placeholders and empty cells stay
+ * left-aligned with their neighbours.
  *
  * @param node - Cell children from a td/th override. / セルの子ノード
  * @returns True when the cell should be center-aligned. / 中央寄せすべきなら true
  */
 export function isIconOnlyCellContent(node: ReactNode): boolean {
-  if (isDashPlaceholderCell(node)) return true;
-  const text = flattenNodeText(node);
-  const hasIcon = EMOJI_TEST_RE.test(text);
-  const stripped = text.replace(EMOJI_SPLIT_RE, '').replace(/️/g, '').replace(/\s+/g, '');
-  if (hasIcon) return stripped.length === 0;
-  // NOTE: ≤2 not ≤3 — icon+word pairs are excluded above, and 2 covers ja
-  // grade markers (低/中/高) and 2-digit counts without catching real words.
-  return stripped.length <= 2;
+  // NOTE: Limited to icon-only cells (2026-11-29). Centring 1-2 character text
+  // (低/中/高, "OK"), dash placeholders and empty cells left them floating
+  // mid-cell between left-aligned neighbours and was hard to read.
+  return isIconOnlyText(flattenNodeText(node));
+}
+
+/** Text form of isIconOnlyCellContent, for the table column-alignment plugin. */
+export function isIconOnlyText(text: string): boolean {
+  if (!EMOJI_TEST_RE.test(text)) return false;
+  return text.replace(EMOJI_SPLIT_RE, '').replace(/️/g, '').replace(/\s+/g, '').length === 0;
 }
 
 /**
  * Renders a table cell's (already quote-unwrapped) content: dash placeholders
- * become a short muted en dash; everything else goes through the emoji→icon
+ * become a short muted hyphen; everything else goes through the emoji→icon
  * substitution. Dashes inside prose are untouched (whole-cell match only).
  *
  * @param node - Cell children after unwrapFullQuotes. / 引用符処理後のセル子ノード
@@ -272,7 +278,7 @@ export function isIconOnlyCellContent(node: ReactNode): boolean {
  */
 export function renderTableCellContent(node: ReactNode): ReactNode {
   if (isDashPlaceholderCell(node)) {
-    return <span className="text-zinc-500">–</span>;
+    return <span className="text-zinc-500">-</span>;
   }
   return renderTextWithEmojiIcons(node);
 }

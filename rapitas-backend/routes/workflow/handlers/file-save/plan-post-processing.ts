@@ -1,7 +1,8 @@
 /**
  * FileSave Plan Post-Processing
  *
- * Post-save processing for plan.md: subtask auto-splitting (feature-gated) and
+ * Post-save processing for plan.md: the size check after the first plan
+ * (task-fit-plan-split.ts, #1615), subtask auto-splitting (feature-gated) and
  * plan auto-approval (with subtask enqueueing when split).
  * Not responsible for the critic gate or verify-phase processing.
  */
@@ -15,14 +16,22 @@ import { maybeAutoApprovePlan } from '../../../../services/workflow/plan-auto-ap
 // and this auto-split trigger read the SAME flag logic (task 545).
 import { isSubtaskSplitEnabled } from '../../../../services/workflow/subtask-split-policy';
 import { parsePlanFiles } from '../../../../services/agents/verification/scope-check';
-import { isSchemaFilePath } from '../../../../services/agents/verification/schema-change-gate';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
+import {
+  findProtectedPlanPaths,
+  selectDeclaredSchemaPaths,
+} from '../../../../services/workflow/protected-plan-paths';
+import {
+  resolvePlanHumanHold,
+  recordPlanHumanHold,
+} from '../../../../services/workflow/plan-human-hold';
 import {
   PLAN_MAX_CHANGED_FILES,
   PLAN_MAX_CHECKLIST_ITEMS,
   isPlanOversized,
   measurePlanSize,
 } from '../../../../services/workflow/plan-size-policy';
+import { reserveCritique } from '../../../../services/workflow/phase-critic/critic-inflight';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -64,6 +73,40 @@ export async function runPlanPostProcessing(params: {
 }): Promise<PlanPostProcessingOutcome> {
   const { taskId, fileType, content, fileLanguage } = params;
   let newStatus = params.newStatus;
+
+  // The size check after the first plan (#1615) runs before anything can
+  // approve this plan. The critique reservation is taken again before the
+  // first await: the save handler released its own one synchronously just
+  // before calling here, and the runner must not approve in between.
+  if (fileType === 'plan' && newStatus === 'plan_created') {
+    const releaseCheck = reserveCritique(taskId);
+    try {
+      const { settleFirstPlanFit } =
+        await import('../../../../services/workflow/task-fit/task-fit-plan-split');
+      const fit = await settleFirstPlanFit({
+        taskId,
+        planContent: content,
+        language: fileLanguage,
+      });
+      // Withdrawn and split: the planner runs again; the old plan is never approved.
+      if (fit.rolledBack)
+        return { newStatus: 'research_done', autoApproved: false, splitResult: null };
+      // Asked whether to split (#1632): the plan waits for the answer, and a
+      // stale override must not carry over to whatever plan comes next.
+      if (fit.asked) {
+        await prisma.task.update({
+          where: { id: taskId },
+          data: { forbiddenChangeOverride: false },
+        });
+        return { newStatus: 'awaiting_question', autoApproved: false, splitResult: null };
+      }
+    } catch (fitErr) {
+      log.warn({ err: fitErr }, `[Workflow] First-plan size check failed for task ${taskId}`);
+    } finally {
+      // Released before maybeAutoApprovePlan, which treats a reservation as a pending critique.
+      releaseCheck();
+    }
+  }
 
   // Auto-split into subtasks when plan.md is saved and task is large enough.
   // Gated OFF by default — see isSubtaskSplitEnabled for why.
@@ -126,7 +169,7 @@ export async function runPlanPostProcessing(params: {
     } catch (warnErr) {
       log.warn({ err: warnErr }, `[Workflow] Plan size warning failed for task ${taskId}`);
     }
-    const declaredSchemaFiles = parsePlanFiles(content).filter(isSchemaFilePath);
+    const declaredSchemaFiles = selectDeclaredSchemaPaths(content, parsePlanFiles);
     if (declaredSchemaFiles.length > 0) {
       await prisma.task.update({
         where: { id: taskId },
@@ -141,6 +184,12 @@ export async function runPlanPostProcessing(params: {
         phase: 'plan',
         metadata: { declaredSchemaFiles },
       });
+      // A protected path beside the schema change must also be on record, and
+      // the hold must be the newest cause (notification and stagnation exclusion).
+      if (findProtectedPlanPaths(content).some((p) => !p.includes('prisma/schema'))) {
+        const hold = await resolvePlanHumanHold(taskId);
+        if (hold) await recordPlanHumanHold(taskId, hold);
+      }
     } else {
       const task = await prisma.task.findUnique({
         where: { id: taskId },
@@ -164,6 +213,10 @@ export async function runPlanPostProcessing(params: {
         autoAdvance: !splitResult,
         onHeldApproval: enqueueSubtasks,
       });
+      // The plan contradicted an operator decision and was turned into a question.
+      if (approval.newStatus === 'awaiting_question') newStatus = approval.newStatus;
+      // A grown plan was carved out and sent back to the planner (task 1622).
+      if (approval.newStatus === 'research_done') newStatus = approval.newStatus;
       if (approval.autoApproved) {
         newStatus = 'plan_approved';
         autoApproved = true;

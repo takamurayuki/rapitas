@@ -14,8 +14,119 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
+const vk = require('./process-kill/verified-kill.cjs');
 
 const SCRIPT = path.join(__dirname, 'run-checked.cjs');
+
+test('S2 keeps protection and unresolved decisions final for the root', () => {
+  const sent = [];
+  const request = [];
+  const root = { pid: 42551, birth: '1000', exe: 'node.exe' };
+  const child = { ...root, exitCode: null, signalCode: null, kill: (signal) => sent.push(signal) };
+  const shared = {
+    ...vk,
+    spawnIdentity: () => root,
+    getSpawnIdentity: () => ({ identity: root }),
+    appendKillAudit: () => {},
+    verifiedKillSync: (input) => {
+      request.push(input);
+      return { killed: [42552], targets: [{ pid: root.pid, result }] };
+    },
+  };
+  const source = fs
+    .readFileSync(SCRIPT, 'utf8')
+    .replace(/main\(\);\s*$/, '({ killTree, captureTree })');
+  const { killTree } = vm.runInNewContext(source, {
+    require: (id) => (id === './process-kill/verified-kill.cjs' ? shared : require(id)),
+    process,
+  });
+  let result = 'refused';
+  killTree(child, [{ pid: 42552, birth: '1001', exe: 'node.exe' }]);
+  result = 'unresolved';
+  killTree(child);
+  assert.equal(request.length, 2);
+  assert.deepEqual(sent, []);
+});
+
+test('S2 does not rediscover a rejected root PID through a remembered child', () => {
+  const root = { pid: 42551, birth: '1000', exe: 'cmd.exe' };
+  const child = { ...root, kill: () => assert.fail('拒否後に子ハンドルで停止した') };
+  const remembered = { pid: 42552, ppid: 1, birth: '1001', exe: 'bun.exe', cmd: '' };
+  const reused = { pid: root.pid, ppid: remembered.pid, birth: '1002', exe: 'node.exe', cmd: '' };
+  const executed = [];
+  const audit = [];
+  const shared = {
+    getSpawnIdentity: () => ({ identity: root }),
+    verifiedKillSync: (request) =>
+      vk.verifiedKillSync(request, {
+        readTableSync: () => ({ rows: [remembered, reused], portOwners: [] }),
+        executeSync: (targets) => {
+          executed.push(...targets.map(({ pid }) => pid));
+          return targets.map(({ pid }) => ({ pid, result: 'killed' }));
+        },
+        warn: () => {},
+        audit: (entry) => audit.push(entry),
+      }),
+  };
+  const source = fs.readFileSync(SCRIPT, 'utf8').replace(/main\(\);\s*$/, 'killTree');
+  const killTree = vm.runInNewContext(source, {
+    require: (id) => (id === './process-kill/verified-kill.cjs' ? shared : require(id)),
+    process,
+  });
+  killTree(child, [remembered]);
+  assert.deepEqual(executed, [remembered.pid]);
+  const rootOutcomes = audit[0].targets.filter(({ pid }) => pid === root.pid);
+  assert.equal(rootOutcomes.length, 1);
+  assert.equal(rootOutcomes[0].result, 'unresolved');
+  assert.equal(rootOutcomes[0].why, 'birth-mismatch');
+});
+
+test('S2 requires the recorded parent identity before selecting POSIX descendants', () => {
+  const root = { pid: 42551, ppid: 1, birth: '1000', exe: 'node.exe', cmd: '' };
+  const child = { pid: 42552, ppid: root.pid, birth: '1010', exe: 'bun.exe', cmd: '' };
+  let observedRoot = root;
+  let record = root;
+  const shared = {
+    ...vk,
+    getSpawnIdentity: () => ({ identity: record }),
+    readTableSync: () => ({ rows: [observedRoot, child], portOwners: [] }),
+  };
+  const source = fs.readFileSync(SCRIPT, 'utf8').replace(/main\(\);\s*$/, 'captureTree');
+  const capture = vm.runInNewContext(source, {
+    require: (id) => (id === './process-kill/verified-kill.cjs' ? shared : require(id)),
+    process: { platform: 'linux' },
+  });
+  for (const current of [
+    { ...root, birth: '1001' },
+    { ...root, exe: 'other.exe' },
+  ]) {
+    observedRoot = current;
+    assert.equal(capture(root).length, 0);
+  }
+  observedRoot = root;
+  record = null;
+  assert.equal(capture(root).length, 0);
+  record = root;
+  const candidates = capture(root);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].exe, child.exe);
+  let stops = 0;
+  const report = vk.verifiedKillSync(
+    { targets: candidates, selfPid: 42 },
+    {
+      readTableSync: () => ({ rows: [{ ...child, exe: 'other.exe' }], portOwners: [] }),
+      executeSync: () => {
+        stops++;
+        return [];
+      },
+      audit: () => {},
+      warn: () => {},
+    },
+  );
+  assert.equal(report.targets[0].why, 'exe-mismatch');
+  assert.equal(stops, 0);
+});
 
 test(
   'shell spawn failure retains exit 127 without writing to a closed log',
@@ -175,23 +286,58 @@ test('newline-free output is bounded on console but retained in full log', () =>
 });
 
 test('timeout terminates a grandchild, including one ignoring SIGTERM', () => {
+  // Task 1575 (Q3): the kill goes through the shared identity-verified kill,
+  // is audited as killed, and leaves nothing the test started alive.
+  const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-checked-audit-'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-checked-tree-'));
-  const pidFile = path.join(dir, 'child.pid');
+  const grandchildRecord = path.join(dir, 'child.json');
+  const parentRecord = path.join(dir, 'parent.json');
+  const shared = JSON.stringify(require.resolve('./process-kill/verified-kill.cjs'));
+  const record = (filename) =>
+    `const row = require(${shared}).readIdentitySync(process.pid); if (!row?.birth || !row.exe || !row.cmd) throw new Error('missing process identity'); require('node:fs').writeFileSync(${JSON.stringify(filename)}, JSON.stringify(row));`;
   const grandchild = path.join(dir, 'grandchild.cjs');
   const parent = path.join(dir, 'parent.cjs');
   fs.writeFileSync(
     grandchild,
-    `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);`,
+    `${record(grandchildRecord)} process.on('SIGTERM', () => {}); setTimeout(() => {}, 18000);`,
   );
   fs.writeFileSync(
     parent,
-    `require('node:child_process').spawn(process.execPath, [${JSON.stringify(grandchild)}], {stdio: 'inherit'}); setInterval(() => {}, 1000);`,
+    `${record(parentRecord)} require('node:child_process').spawn(process.execPath, [${JSON.stringify(grandchild)}], {stdio: 'inherit'}); setTimeout(() => {}, 18000);`,
   );
-  const result = run(['--timeout-ms', '2000', '--', `"${process.execPath}" "${parent}"`], {
-    timeout: 15000,
+  const result = run(['--timeout-ms', '6000', '--', `"${process.execPath}" "${parent}"`], {
+    timeout: 24000,
+    env: { ...process.env, RAPITAS_KILL_AUDIT_DIR: auditDir },
   });
   assert.equal(result.status, 124);
-  assert.ok(fs.existsSync(pidFile), 'grandchild must have started before timeout');
-  const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  const owned = [parentRecord, grandchildRecord].map((file) =>
+    JSON.parse(fs.readFileSync(file, 'utf8')),
+  );
+  const after = vk.readTableSync({ pids: owned.map((row) => row.pid) });
+  const killed = auditTargets(auditDir).filter((t) => t.result === 'killed');
+  for (const identity of owned) {
+    assert.ok(
+      killed.some(
+        (t) =>
+          t.pid === identity.pid &&
+          t.birth === identity.birth &&
+          vk.normExe(t.name) === vk.normExe(identity.exe),
+      ),
+    );
+    for (const row of after.rows.filter((current) => current.pid === identity.pid)) {
+      assert.ok(row.birth && row.exe && row.cmd, '再観測で身元を確認できません');
+      assert.notEqual(vk.identityMismatch(identity, row, true), null);
+    }
+  }
 });
+
+/** Every audit target run-checked wrote under `dir`. */
+function auditTargets(dir) {
+  return fs
+    .readdirSync(dir)
+    .flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').trim().split('\n'))
+    .filter(Boolean)
+    .map((l) => JSON.parse(l))
+    .filter((e) => e.source === 'run-checked')
+    .flatMap((e) => e.targets);
+}

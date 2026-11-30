@@ -17,7 +17,9 @@ test.skipIf(process.platform !== 'win32')(
     });
     try {
       const snapshot = await readRuntimeProcessSnapshot();
-      expect(snapshot.processes.find((row) => row.pid === child.pid)?.command).toContain(marker);
+      const row = snapshot.processes.find((item) => item.pid === child.pid);
+      expect(row?.command).toContain(marker);
+      expect(row?.exe).toMatch(/bun.*\.exe$/i);
     } finally {
       child.kill();
       await child.exited;
@@ -56,6 +58,7 @@ test('Linux stat parser handles parentheses inside the process name', () => {
     pid: 12,
     parentPid: 9,
     birth: '123456',
+    exe: 'name (with) spaces',
     command: 'server',
   });
 });

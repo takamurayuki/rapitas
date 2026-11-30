@@ -2,7 +2,8 @@
  * ProcessPriority
  *
  * エージェントCLIと検証コマンドの優先度を下げ、画面とAPIの応答性を保つ。
- * Windows では起動後にツリーへ BelowNormal を適用し、POSIX では nice で起動する。
+ * Windows のシェル経由は生成時から低優先度（`start /belownormal` か中継プロセス）、
+ * 直接起動は起動直後の setPriority、POSIX は nice で下げる。
  */
 import os from 'node:os';
 import {
@@ -13,7 +14,10 @@ import {
   type SpawnOptions,
 } from 'child_process';
 import { createLogger } from '../../config/logger';
-import { queueWindowsPriority } from './windows-process-priority';
+import { buildWindowsShellLaunch } from './windows-process-priority';
+import { getSpawnIdentity, recordSpawnIdentity } from './process-kill/verified-kill';
+
+export { getSpawnIdentity, recordSpawnIdentity };
 
 const log = createLogger('agents:process-priority');
 
@@ -63,11 +67,13 @@ export function lowerProcessPriority(
 /** Collaborators of spawnLowPriority, injectable for tests. */
 interface PriorityDeps {
   platform?: NodeJS.Platform;
-  queueWindowsPriority?: typeof queueWindowsPriority;
+  setPriority?: (pid: number, priority: number) => void;
 }
 
 interface SpawnDeps extends PriorityDeps {
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
+  /** Test injection for the spawn-time identity read. */
+  readIdentity: (pid: number) => Promise<{ birth: string; exe?: string } | null>;
 }
 
 /** How a command is actually started: the executable, its argv and options. */
@@ -79,11 +85,12 @@ export interface LowPriorityLaunch<O> {
 
 /**
  * POSIX では nice -n 10 で起動し、子孫も変更後の優先度を継承する。
- * シェルを使う場合は nice の引数へ移す。Windows の起動引数はそのまま渡す。
+ * シェルを使う場合は nice の引数へ移す。Windows はシェル起動を生成時から低優先度の
+ * 起動内容に置き換え、直接起動はそのまま渡す。
  *
  * @param command - Executable or shell command line. / コマンド
  * @param args - Arguments. / 引数
- * @param options - spawn / execFile options (only `shell` is rewritten). / オプション
+ * @param options - spawn / execFile options. / オプション
  * @param platform - Target platform (injectable for tests). / 対象プラットフォーム
  * @returns What to actually spawn. / 実際に起動する内容
  */
@@ -93,7 +100,11 @@ export function buildLowPriorityLaunch<O extends { shell?: boolean | string }>(
   options: O,
   platform: NodeJS.Platform = process.platform,
 ): LowPriorityLaunch<O> {
-  if (platform === 'win32') return { file: command, args, options };
+  if (platform === 'win32') {
+    return options.shell
+      ? buildWindowsShellLaunch(command, args, options)
+      : { file: command, args, options };
+  }
   const rest: O = { ...options };
   delete rest.shell;
   const nice = ['-n', String(LOW_PRIORITY)];
@@ -105,13 +116,12 @@ export function buildLowPriorityLaunch<O extends { shell?: boolean | string }>(
 }
 
 /**
- * True when the POSIX nice wrapper must be skipped: under `bun test` with no
- * explicit platform. Dozens of tests mock child_process.spawn and assert the
- * command/argv a runner passed; on a Linux CI the wrapper would turn every one
- * of those into `nice ...`. Tests of the wrapper itself pass `platform`, and
- * production never runs with NODE_ENV=test.
+ * True when the launch must be neither rewritten nor re-prioritised: under
+ * `bun test` with no explicit platform. Dozens of tests mock spawn and assert
+ * the command/argv a runner passed, with fake pids that may belong to a real
+ * process. Tests of the launcher pass `platform`; production is never `test`.
  */
-function skipPosixWrap(deps: { platform?: NodeJS.Platform }): boolean {
+function skipRewrite(deps: { platform?: NodeJS.Platform }): boolean {
   return deps.platform === undefined && process.env.NODE_ENV === 'test';
 }
 
@@ -124,30 +134,22 @@ function startLowPriority<O extends { shell?: boolean | string }>(
   deps: PriorityDeps,
   start: (launch: LowPriorityLaunch<O>) => ChildProcess,
 ): ChildProcess {
-  const original = { file: command, args, options };
-  if (!isLowPriorityEnabled(flag)) return start(original);
-  const platform = deps.platform ?? process.platform;
-  if (platform !== 'win32') {
-    return start(
-      skipPosixWrap(deps) ? original : buildLowPriorityLaunch(command, args, options, platform),
-    );
+  if (!isLowPriorityEnabled(flag) || skipRewrite(deps)) {
+    return start({ file: command, args, options });
   }
-  const startedAt = Date.now();
-  const child = start(original);
-  const returnedAt = Date.now();
-  if (child.pid !== undefined) {
-    try {
-      const queue = deps.queueWindowsPriority ?? queueWindowsPriority;
-      queue({ pid: child.pid, parentPid: process.pid, startedAt, returnedAt });
-    } catch (err) {
-      log.debug({ err, pid: child.pid }, 'Windows 優先度の適用要求を登録できなかった');
-    }
+  const platform = deps.platform ?? process.platform;
+  const launch = buildLowPriorityLaunch(command, args, options, platform);
+  const child = start(launch);
+  // A direct launch was not born low: lower it before returning. A shell launch
+  // must not be touched here: its shell is already low, the waiter need not be.
+  if (platform === 'win32' && !options.shell) {
+    lowerProcessPriority(child.pid, flag, deps.setPriority);
   }
   return child;
 }
 
 /**
- * Windows では子と子孫を起動後に BelowNormal にし、POSIX では nice を一度加算する。
+ * 子プロセスを低優先度で起動する。OS 別の方法は buildLowPriorityLaunch を参照。
  *
  * @param command - Executable or shell command line. / コマンド
  * @param args - Arguments, as for `spawn()`. / 引数
@@ -164,9 +166,15 @@ export function spawnLowPriorityUntracked(
   deps: Partial<SpawnDeps> = {},
 ): ChildProcess {
   const start = deps.spawn ?? spawn;
-  return startLowPriority(command, args, options, flag, deps, (launch) =>
-    start(launch.file, launch.args, launch.options),
-  );
+  // NOTE: Every agent CLI, verification command and app under test starts
+  // here, so its exact identity (birth, exe) is read once, in the background,
+  // while our handle keeps the PID from being reused. Every later kill checks
+  // the PID against it (task 1575: PID reuse).
+  return startLowPriority(command, args, options, flag, deps, (launch) => {
+    const child = start(launch.file, launch.args, launch.options);
+    recordSpawnIdentity(child, deps.readIdentity ? { read: deps.readIdentity } : {});
+    return child;
+  });
 }
 
 /**
@@ -177,7 +185,7 @@ export function spawnLowPriorityUntracked(
  * @param args - Arguments, as for `spawn()`. / 引数
  * @param options - Passed to `spawn()` unchanged. / spawn オプション
  * @param flag - Env switch for this process family. / 対象プロセス群の環境変数名
- * @param deps - Test overrides for spawn, priority queue and platform. / テスト用差し替え
+ * @param deps - Test overrides for spawn, setPriority and platform. / テスト用差し替え
  * @returns The child process. / 子プロセス
  */
 export function spawnLowPriority(
