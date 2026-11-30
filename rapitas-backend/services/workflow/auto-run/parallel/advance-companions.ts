@@ -14,6 +14,7 @@ import { advanceActiveTask } from '../auto-run-advance-active';
 import { loadThemeActiveSet, parseCompanions, releaseThemeSlot } from './theme-active-set';
 import { delegateToCompanionSelection } from './companion-entry';
 import { promoteHeadless } from './theme-active-set-cleanup';
+import { timeStage } from '../tick/tick-stage-timer';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -59,14 +60,16 @@ export async function advanceCompanions(
           await releaseThemeSlot(prisma, themeId, c.taskId, 'released');
           continue;
         }
-        await advanceActiveTask(
-          prisma,
-          themeId,
-          c.taskId,
-          order,
-          globalActive,
-          new Date(c.since).toISOString(),
-          barrierHoldSince,
+        await timeStage('active_advance', () =>
+          advanceActiveTask(
+            prisma,
+            themeId,
+            c.taskId,
+            order,
+            globalActive,
+            new Date(c.since).toISOString(),
+            barrierHoldSince,
+          ),
         );
       } catch (err) {
         log.error(

@@ -4,7 +4,8 @@
  * Builds the parallel-safety filter selectNextTask applies (task 1552): reads
  * each side's plan and description, the dependency table and the import
  * relation, then asks judgePair. Also records refused candidates. Split out of
- * companion-selection.ts for the file-size limit. Not responsible for choosing.
+ * companion-selection.ts for the file-size limit. Also records the facts it
+ * read for the selection reuse (task 1673). Not responsible for choosing.
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { logCycleEvent } from '../../../observability';
@@ -19,6 +20,15 @@ import { isPlanlessCandidate } from './recheck/recheck-state';
 import { createBroadDirectoryCheck } from './shared-directories';
 import { findImportRelation } from './import-relation';
 import type { ParallelFilter, ParallelRejection } from './parallel-types';
+import { readFile } from 'node:fs/promises';
+import { timeStage, timeStageSync } from '../tick/tick-stage-timer';
+import {
+  emptyFilterFacts,
+  type FilterReuseContext,
+} from '../selection-reuse/selection-reuse-types';
+
+/** A parallel filter that may carry the context its result can be reused on (task 1673). */
+export type ReusableFilter = ParallelFilter & { reuseContext?: FilterReuseContext };
 
 /** A running task to compare candidates against. */
 export interface Opponent {
@@ -72,37 +82,52 @@ export function buildParallelFilter(
   opponents: Opponent[],
   cwd: string | null,
   deps: Partial<ParallelFilterDeps> = {},
-): ParallelFilter {
+): ReusableFilter {
   const d: ParallelFilterDeps = { ...defaultFilterDeps, ...deps };
-  const isBroadDirectory = cwd ? createBroadDirectoryCheck(cwd) : undefined;
+  // Task 1673: what this run read, so a saved "nothing selectable" result can
+  // be re-validated without judging again (selection-reuse/).
+  const facts = emptyFilterFacts();
+  const degrade = <T>(fallback: T) => {
+    facts.degraded = true;
+    return fallback;
+  };
+  const broadCheck = cwd ? createBroadDirectoryCheck(cwd) : undefined;
+  const isBroadDirectory = broadCheck
+    ? (dir: string) => {
+        const broad = broadCheck(dir);
+        facts.broadDirectories.set(dir, broad);
+        return broad;
+      }
+    : undefined;
   const sides = new Map<number, Promise<PairSide & { workflowStatus: string | null }>>();
   const side = (taskId: number) => {
     if (!sides.has(taskId)) {
       sides.set(
         taskId,
-        (async () => {
+        timeStage('plan_read', async () => {
           const [plan, task] = await Promise.all([
-            d.readPlan(taskId).catch(() => null),
+            d.readPlan(taskId).catch(() => degrade(null)),
             prisma.task
               .findUnique({
                 where: { id: taskId },
                 select: { description: true, workflowStatus: true },
               })
-              .catch(() => null),
+              .catch(() => degrade(null)),
           ]);
+          if (plan == null) facts.planNullTaskIds.add(taskId);
           return {
             taskId,
             plan,
             description: task?.description ?? null,
             workflowStatus: task?.workflowStatus ?? null,
           };
-        })(),
+        }),
       );
     }
     return sides.get(taskId)!;
   };
 
-  return async (candidate) => {
+  const filter: ReusableFilter = async (candidate) => {
     const cand = await side(candidate.id);
     const refs = [
       ...extractDependencyRefs(cand.description, cand.taskId),
@@ -112,9 +137,13 @@ export function buildParallelFilter(
     if (refs.length > 0) {
       const rows = await prisma.task
         .findMany({ where: { id: { in: refs } }, select: { id: true, status: true } })
-        .catch(() => [] as Array<{ id: number; status: string }>);
+        .catch(() => degrade([] as Array<{ id: number; status: string }>));
+      for (const id of refs) facts.dependencyStatuses.set(id, null);
       // Same meaning of "done" as UNMET_DEPENDENCIES_EXCLUDED.
-      for (const r of rows) if (r.status !== 'done') incomplete.add(r.id);
+      for (const r of rows) {
+        facts.dependencyStatuses.set(r.id, r.status);
+        if (r.status !== 'done') incomplete.add(r.id);
+      }
     }
     // Task 1572: a candidate that has not planned yet (and changes no files
     // before its implementer) is compared on dependencies only; the
@@ -138,7 +167,7 @@ export function buildParallelFilter(
               },
               select: { id: true },
             })
-            .catch(() => null)
+            .catch(() => degrade(null))
         : null;
       const ctx = {
         requirePlans: o.sameTheme && !planless,
@@ -146,26 +175,45 @@ export function buildParallelFilter(
         incompleteTaskIds: incomplete,
         isBroadDirectory,
       };
-      const verdict = judgePair(cand, act, ctx);
+      const verdict = timeStageSync('overlap_judge', () => judgePair(cand, act, ctx));
       if (!verdict.ok) return { ...verdict, detail: `vs task ${o.taskId}: ${verdict.detail}` };
       const a = collectPlanFiles(cand.plan).files;
       const b = collectPlanFiles(act.plan).files;
-      if (
-        cwd &&
-        a.length > 0 &&
-        b.length > 0 &&
-        (await d.importRelated(cwd, a, b).catch(() => false))
-      ) {
-        return {
-          ok: false,
-          reason: 'import_relation',
-          detail: `vs task ${o.taskId}: planned files import each other`,
-        };
+      if (cwd && a.length > 0 && b.length > 0) {
+        const related = await timeStage('overlap_judge', () =>
+          d.importRelated(cwd, a, b).catch(() => degrade(false)),
+        );
+        facts.imports.push({ cwd, a, b, related });
+        if (related) {
+          return {
+            ok: false,
+            reason: 'import_relation',
+            detail: `vs task ${o.taskId}: planned files import each other`,
+          };
+        }
       }
     }
     d.onAdmit?.(candidate.id, { planless, workflowStatus: cand.workflowStatus });
     return { ok: true };
   };
+  // An injected plan reader (tests) reads plans the fingerprint cannot see,
+  // so such a filter is never reused.
+  if (deps.readPlan) return filter;
+  filter.reuseContext = {
+    opponents: opponents.map((o) => ({ taskId: o.taskId, sameTheme: o.sameTheme })),
+    cwd,
+    facts,
+    // An injected import check (tests) is also the re-check; the default one
+    // re-reads the files without the 60 s source cache.
+    recheckImport: deps.importRelated ?? recheckImportUncached,
+    recheckBroad: createBroadDirectoryCheck,
+  };
+  return filter;
+}
+
+async function recheckImportUncached(cwd: string, a: string[], b: string[]): Promise<boolean> {
+  const read = (absPath: string) => readFile(absPath, 'utf8').catch(() => null);
+  return (await findImportRelation(cwd, a, b, read)) != null;
 }
 
 /**
