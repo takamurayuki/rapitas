@@ -37,6 +37,7 @@ mock.module('../../config/database', () => ({
 }));
 
 const { gatherSharedKnowledge } = await import('./agent-knowledge-sharing');
+const { findRelevantKnowledgeForAgent } = await import('./agent-knowledge-sharing-lookup');
 
 type StringFilter = { contains: string; mode?: string };
 
@@ -96,6 +97,19 @@ describe('gatherSharedKnowledge → findRelevantKnowledgeForAgent — mode guard
     const innerOr = where.OR[0].OR;
     expect((innerOr[0] as { title: StringFilter }).title).not.toHaveProperty('mode');
     expect((innerOr[1] as { content: StringFilter }).content).not.toHaveProperty('mode');
+  });
+
+  it('取消済みの教訓を担当への共有検索から除く', async () => {
+    await findRelevantKnowledgeForAgent({
+      title: 'agent knowledge',
+      description: 'relevant to the task',
+      themeId: null,
+    });
+    expect(mockKnowledgeEntryFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ validationStatus: { not: 'rejected' } }),
+      }),
+    );
   });
 });
 

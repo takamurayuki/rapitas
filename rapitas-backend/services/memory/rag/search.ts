@@ -21,13 +21,18 @@ export async function vectorSearch(options: {
   limit?: number;
   minSimilarity?: number;
   excludeIds?: number[];
+  /** Restrict the scan to these entry ids (applied before the top-N cut). */
+  candidateIds?: ReadonlySet<number>;
 }): Promise<VectorSearchResult[]> {
-  const { query, limit = 10, minSimilarity = 0.5, excludeIds = [] } = options;
+  const { query, limit = 10, minSimilarity = 0.5, excludeIds = [], candidateIds } = options;
 
-  const { embedding, model } = await generateEmbedding(query);
+  // NOTE: 'query' lets e5-family models add their required `query: ` prefix.
+  const { embedding, model } = await generateEmbedding(query, 'query');
   // NOTE: scope the scan to rows embedded by the SAME model — during a model
   // migration, cosine against another model's vectors is meaningless.
-  return searchSimilar(embedding, limit, minSimilarity, excludeIds, model);
+  return candidateIds
+    ? searchSimilar(embedding, limit, minSimilarity, excludeIds, model, candidateIds)
+    : searchSimilar(embedding, limit, minSimilarity, excludeIds, model);
 }
 
 /**
@@ -59,6 +64,7 @@ export async function searchKnowledge(options: KnowledgeSearchOptions): Promise<
     themeId,
     stageWeights,
     candidateMultiplier,
+    candidateIds,
   } = options;
 
   // Fetch extra candidates via vector search for post-filtering. The pool
@@ -69,6 +75,7 @@ export async function searchKnowledge(options: KnowledgeSearchOptions): Promise<
     query,
     limit: limit * multiplier,
     minSimilarity,
+    ...(candidateIds ? { candidateIds } : {}),
   });
 
   if (vectorResults.length === 0) return [];

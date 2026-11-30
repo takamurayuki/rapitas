@@ -54,6 +54,17 @@ export function calculateDecay(
   return Math.max(0, Math.min(1, decay));
 }
 
+/** Highest decayScore a `stale` entry may reach: just below active (0.5). */
+const STALE_DECAY_CAP = 0.49;
+
+/**
+ * NOTE: task 1607 — an entry folded into a merged entry is archived and
+ * rejected on purpose; reinforcement must not resurrect it next to its merge.
+ */
+function isMergedAway(entry: { validationMethod: string | null }): boolean {
+  return entry.validationMethod?.startsWith('merged_into:') ?? false;
+}
+
 /**
  * Determine forgetting stage from decay score.
  */
@@ -146,12 +157,15 @@ export async function runForgettingSweep(): Promise<{
 export async function boostDecayOnAccess(entryId: number, delta = 0.3): Promise<void> {
   const entry = await prisma.knowledgeEntry.findUnique({
     where: { id: entryId },
-    select: { decayScore: true },
+    select: { decayScore: true, validationStatus: true, validationMethod: true },
   });
 
-  if (!entry) return;
+  if (!entry || isMergedAway(entry)) return;
 
-  const newDecay = Math.min(1.0, entry.decayScore + delta);
+  // NOTE: a stale-referenced entry may be reinforced but stays below active
+  // (decay is capped too, or the next sweep would re-derive 'active' from it).
+  const ceiling = entry.validationStatus === 'stale' ? STALE_DECAY_CAP : 1.0;
+  const newDecay = Math.min(ceiling, entry.decayScore + delta);
   const newStage = determineStage(newDecay);
 
   await prisma.knowledgeEntry.update({
@@ -178,9 +192,9 @@ export async function boostDecayOnAccess(entryId: number, delta = 0.3): Promise<
 export async function penalizeOnFailure(entryId: number, delta = 0.2): Promise<void> {
   const entry = await prisma.knowledgeEntry.findUnique({
     where: { id: entryId },
-    select: { decayScore: true },
+    select: { decayScore: true, validationStatus: true, validationMethod: true },
   });
-  if (!entry) return;
+  if (!entry || isMergedAway(entry)) return;
 
   const newDecay = Math.max(0, entry.decayScore - delta);
   await prisma.knowledgeEntry.update({

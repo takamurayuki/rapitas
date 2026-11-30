@@ -8,13 +8,22 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { sendAIMessage } from '../../utils/ai-client';
 import { vectorSearch } from './rag/search';
+import {
+  activeLessonVersion,
+  isCurrentLesson,
+  SUPERVISOR_LESSON_SOURCE,
+  type LessonVersion,
+} from './supervisor-lesson-version';
 
 const log = createLogger('memory:validation');
 
 /**
  * Validate a knowledge entry against duplicates and conflicts.
  */
-export async function validateEntry(entryId: number): Promise<{
+export async function validateEntry(
+  entryId: number,
+  expected?: LessonVersion,
+): Promise<{
   status: 'validated' | 'rejected' | 'conflict' | 'skipped';
   reason: string;
   duplicateOf?: number;
@@ -34,6 +43,25 @@ export async function validateEntry(entryId: number): Promise<{
     };
   }
 
+  const lesson = entry.sourceType === SUPERVISOR_LESSON_SOURCE;
+  const stale = { status: 'skipped', reason: '教訓が取り消されたか更新されました' } as const;
+  if ((expected && !lesson) || (lesson && !isCurrentLesson(entry, expected))) return stale;
+  const save = async (
+    validationStatus: 'validated' | 'rejected' | 'conflict',
+    validationMethod: string,
+  ) => {
+    const data = { validationStatus, validationMethod, validatedAt: new Date() };
+    if (!lesson) {
+      await prisma.knowledgeEntry.update({ where: { id: entryId }, data });
+      return true;
+    }
+    const result = await prisma.knowledgeEntry.updateMany({
+      where: activeLessonVersion(entryId, entry),
+      data,
+    });
+    return result.count === 1;
+  };
+
   // Stage 1: Heuristic - exact duplicate detection by contentHash
   const duplicateByHash = await prisma.knowledgeEntry.findFirst({
     where: {
@@ -43,14 +71,7 @@ export async function validateEntry(entryId: number): Promise<{
   });
 
   if (duplicateByHash) {
-    await prisma.knowledgeEntry.update({
-      where: { id: entryId },
-      data: {
-        validationStatus: 'rejected',
-        validatedAt: new Date(),
-        validationMethod: 'hash_duplicate',
-      },
-    });
+    if (!(await save('rejected', 'hash_duplicate'))) return stale;
     log.info({ entryId, duplicateOf: duplicateByHash.id }, 'Entry rejected: hash duplicate');
     return {
       status: 'rejected',
@@ -75,14 +96,7 @@ export async function validateEntry(entryId: number): Promise<{
 
       if (topMatch.similarity > 0.92) {
         // Very high similarity: reject as duplicate
-        await prisma.knowledgeEntry.update({
-          where: { id: entryId },
-          data: {
-            validationStatus: 'rejected',
-            validatedAt: new Date(),
-            validationMethod: 'vector_duplicate',
-          },
-        });
+        if (!(await save('rejected', 'vector_duplicate'))) return stale;
         log.info(
           { entryId, duplicateOf: topMatch.knowledgeEntryId, similarity: topMatch.similarity },
           'Entry rejected: vector duplicate',
@@ -131,14 +145,7 @@ export async function validateEntry(entryId: number): Promise<{
           const responseText = response.content;
 
           if (responseText.includes('DUPLICATE')) {
-            await prisma.knowledgeEntry.update({
-              where: { id: entryId },
-              data: {
-                validationStatus: 'rejected',
-                validatedAt: new Date(),
-                validationMethod: 'llm_duplicate',
-              },
-            });
+            if (!(await save('rejected', 'llm_duplicate'))) return stale;
             return {
               status: 'rejected',
               reason: 'LLM判定: 実質的な重複',
@@ -147,14 +154,7 @@ export async function validateEntry(entryId: number): Promise<{
           }
 
           if (responseText.includes('CONFLICT')) {
-            await prisma.knowledgeEntry.update({
-              where: { id: entryId },
-              data: {
-                validationStatus: 'conflict',
-                validatedAt: new Date(),
-                validationMethod: 'llm_conflict',
-              },
-            });
+            if (!(await save('conflict', 'llm_conflict'))) return stale;
             return { status: 'conflict', reason: 'LLM判定: 既存エントリと矛盾' };
           }
         } catch (error) {
@@ -168,14 +168,7 @@ export async function validateEntry(entryId: number): Promise<{
   }
 
   // Validation passed
-  await prisma.knowledgeEntry.update({
-    where: { id: entryId },
-    data: {
-      validationStatus: 'validated',
-      validatedAt: new Date(),
-      validationMethod: 'auto',
-    },
-  });
+  if (!(await save('validated', 'auto'))) return stale;
 
   log.debug({ entryId }, 'Entry validated');
   return { status: 'validated', reason: '検証通過' };

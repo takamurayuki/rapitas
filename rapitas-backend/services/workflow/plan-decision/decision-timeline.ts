@@ -33,6 +33,11 @@ export interface TimelineRow {
 /** Transition causes that carry operator input. */
 export const ANSWER_CAUSE = 'question_resolved';
 export const REVISION_CAUSE = 'plan_revision_requested';
+/**
+ * A growth carved out to a follow-up task (task 1622). Read as a later decision
+ * so it overrides an earlier answer that had widened the scope (d3).
+ */
+export const CARVE_OUT_CAUSE = 'plan_growth_carved_out';
 
 /** Revision source written by the unattended auto-adopt path. */
 const AUTO_ADOPTED_SOURCE = 'システム（自動採用）';
@@ -48,6 +53,10 @@ function parseMetadata(raw: string | null): Record<string, unknown> {
 
 function fromTransition(row: TimelineRow): UnnumberedDecision | null {
   const meta = parseMetadata(row.metadata);
+  if (row.cause === CARVE_OUT_CAUSE) {
+    const text = typeof meta.instruction === 'string' ? meta.instruction.trim() : '';
+    return text ? { source: 'revision', text } : null;
+  }
   if (row.cause === REVISION_CAUSE) {
     if (meta.source === AUTO_ADOPTED_SOURCE) return null;
     const text = typeof meta.instruction === 'string' ? meta.instruction.trim() : '';
