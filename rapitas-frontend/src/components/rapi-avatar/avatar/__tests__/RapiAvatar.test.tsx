@@ -2,7 +2,8 @@
  * RapiAvatar.test
  *
  * The acceptance conditions from `rapi-avatar-spec.md` that can be checked
- * without eyes: what animates, what does not, and what colour it is.
+ * without eyes: what turns, what bobs, and what colour it is. The timing of
+ * the motion itself is held in `RapiAvatarMotion.test`.
  *
  * Deliberately asserts the spec's VALUES, not just that something rendered.
  * The design is the contract here, so a silent drift in a colour or a
@@ -17,9 +18,6 @@ vi.mock('next-intl', () => ({
 
 import { RapiAvatar, RAPI_AVATAR_TOKENS } from '../RapiAvatar';
 import { RapiAvatarDock } from '../RapiAvatarDock';
-
-/** Every `<animate>` / `<animateTransform>` in the rendered avatar. */
-const animations = (el: HTMLElement) => el.querySelectorAll('animate, animateTransform');
 
 /**
  * The comet strokes, which only exist while running.
@@ -101,10 +99,11 @@ describe('the "+"', () => {
     'does not rotate in %s',
     (state) => {
       const { container } = render(<RapiAvatar state={state} />);
-      const rotations = Array.from(animations(container)).filter(
-        (a) => a.getAttribute('type') === 'rotate',
-      );
-      expect(rotations).toHaveLength(0);
+      expect(container.querySelectorAll('animateTransform')).toHaveLength(0);
+      // The CSS loops move and fade only; the startle rules live in the first sheet.
+      const loops = container.querySelectorAll('style')[1].textContent ?? '';
+      expect(loops).toContain('translate(');
+      expect(loops).not.toContain('rotate');
     },
   );
 
@@ -128,10 +127,9 @@ describe('the "+"', () => {
 
   it('stops bobbing on error', () => {
     const { container } = render(<RapiAvatar state="error" />);
-    const translates = Array.from(animations(container)).filter(
-      (a) => a.getAttribute('type') === 'translate',
-    );
-    expect(translates).toHaveLength(0);
+    const bob = container.querySelector<HTMLElement>('[data-rapi-motion="bob"]');
+    expect(bob).not.toBeNull();
+    expect(bob?.style.animationName).toBe('');
   });
 });
 
@@ -143,15 +141,6 @@ describe('dark theme', () => {
     );
     const ring = container.querySelector('ellipse[stroke-width="1"]');
     expect(ring?.getAttribute('opacity')).toBe(String(RAPI_AVATAR_TOKENS.trackOpacity.dark));
-  });
-});
-
-describe('reduced motion', () => {
-  it('holds everything still', () => {
-    const { container } = render(<RapiAvatar state="running" reducedMotion />);
-    expect(animations(container)).toHaveLength(0);
-    // Still drawn, just not moving.
-    expect(comets(container)).toHaveLength(8);
   });
 });
 
@@ -203,42 +192,6 @@ describe('the dock', () => {
     const { container } = render(<RapiAvatarDock state="waiting" message="approve me" />);
     expect(container.querySelector('[aria-live="polite"]')).toBeTruthy();
     expect(container.querySelector('svg')?.getAttribute('role')).toBe('img');
-  });
-});
-
-/**
- * A face that stops blinking the moment it gets busy reads as frozen, so
- * blinking is not limited to `idle` the way the spec has it. The arc and
- * line eyes are different shapes and keep their own expression instead.
- */
-describe('blinking', () => {
-  /** The `ry` animation on an eye, if the state has one. */
-  const blink = (el: HTMLElement) =>
-    Array.from(el.querySelectorAll('animate')).filter(
-      (a) => a.getAttribute('attributeName') === 'ry',
-    );
-
-  it.each(['idle', 'thinking', 'running', 'waiting'] as const)('blinks while %s', (state) => {
-    const { container } = render(<RapiAvatar state={state} />);
-    // One per eye.
-    expect(blink(container)).toHaveLength(2);
-  });
-
-  it.each(['done', 'error'] as const)('does not blink while %s', (state) => {
-    const { container } = render(<RapiAvatar state={state} />);
-    expect(blink(container)).toHaveLength(0);
-  });
-
-  it('squashes the eye almost shut and back, every 4.5s', () => {
-    const { container } = render(<RapiAvatar state="running" />);
-    const [eye] = blink(container);
-    expect(eye.getAttribute('dur')).toBe('4.5s');
-    expect(eye.getAttribute('values')?.split(';')[2]).toBe('0.6');
-  });
-
-  it('holds still when motion is reduced', () => {
-    const { container } = render(<RapiAvatar state="idle" reducedMotion />);
-    expect(blink(container)).toHaveLength(0);
   });
 });
 
