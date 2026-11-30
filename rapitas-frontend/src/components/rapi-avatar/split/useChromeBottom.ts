@@ -46,13 +46,30 @@ export function useMeasuredChromeBottom(active: boolean, trigger?: unknown): num
     const update = () => setPx(measureChromeBottom());
     update();
     window.addEventListener('resize', update);
-    const header = document.querySelector('.app-main-header');
-    const observer =
-      header && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
-    if (header) observer?.observe(header);
+    // NOTE: The header's SIZE does not change when the desktop caption is added
+    // above it — only its position does. Measured once at mount, the main window
+    // sent 65 (header only) while the header really ended at 97 (caption 32 +
+    // header 65), and the pane covered the header (2026-11-30). So the caption is
+    // observed too, the frame attribute that adds it, and a few late passes catch
+    // chrome that mounts after this effect.
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    for (const sel of ['.app-main-header', '[data-desktop-titlebar]']) {
+      const el = document.querySelector(sel);
+      if (el) resize?.observe(el);
+    }
+    const frame = typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null;
+    frame?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-desktop-frame', 'class'],
+    });
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(update) : 0;
+    const late = [300, 1000, 3000].map((ms) => setTimeout(update, ms));
     return () => {
       window.removeEventListener('resize', update);
-      observer?.disconnect();
+      resize?.disconnect();
+      frame?.disconnect();
+      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+      late.forEach(clearTimeout);
     };
   }, [active, trigger]);
   return px;
