@@ -182,15 +182,18 @@ describe('isIconOnlyCellContent', () => {
   it.each([
     { input: '✅', expected: true },
     { input: '⚠️ ', expected: true },
-    { input: '', expected: true },
-    // Dash placeholders center like lone icons.
-    { input: '—', expected: true },
-    { input: '--', expected: true },
+    // Only icon-only cells centre: empty cells and dash placeholders stay left.
+    { input: '', expected: false },
+    { input: '—', expected: false },
+    { input: '--', expected: false },
     // Icon + kept status word has visible text → left-aligned.
     { input: '✅ 完了', expected: false },
-    // Text-only tiny markers (grade cells) center; 3+ chars stay left.
-    { input: '高', expected: true },
-    { input: '低', expected: true },
+    // Text stays left-aligned however short (2026-11-29): a lone 2-character
+    // cell centred between left-aligned cells was hard to read.
+    { input: '高', expected: false },
+    { input: '低', expected: false },
+    { input: 'OK', expected: false },
+    { input: '12', expected: false },
     { input: '100', expected: false },
     { input: '22 / 22', expected: false },
     { input: '説明テキストの長いセルです', expected: false },
@@ -201,7 +204,8 @@ describe('isIconOnlyCellContent', () => {
 });
 
 describe('dash placeholder cells', () => {
-  it.each(['—', ' ― ', '--', '———'])('detects placeholder %j', (input) => {
+  // 2026-11-29: a lone heavy-minus emoji is the same N/A placeholder.
+  it.each(['—', ' ― ', '--', '———', '➖', '➖️'])('detects placeholder %j', (input) => {
     expect(isDashPlaceholderCell(input)).toBe(true);
   });
 
@@ -209,11 +213,17 @@ describe('dash placeholder cells', () => {
     expect(isDashPlaceholderCell(input)).toBe(false);
   });
 
-  it('renders a short muted en dash for a placeholder-only cell', () => {
-    const { container } = render(<div>{renderTableCellContent('—')}</div>);
+  // 2026-11-29: unified to a plain hyphen (was an en dash).
+  it.each(['—', '➖'])('renders a short muted hyphen for the placeholder-only cell %j', (input) => {
+    const { container } = render(<div>{renderTableCellContent(input)}</div>);
     const span = container.querySelector('span');
-    expect(span?.textContent).toBe('–');
+    expect(span?.textContent).toBe('-');
     expect(span?.className).toContain('text-zinc-500');
+  });
+
+  it('writes a heavy-minus emoji in prose as a plain hyphen', () => {
+    const { container } = renderText('差分 ➖ なし');
+    expect(container.textContent).toBe('差分 - なし');
   });
 
   it('leaves dashes inside prose untouched', () => {
@@ -258,7 +268,7 @@ describe('table cell rendering via MarkdownView', () => {
     expect(container.querySelector('tr')?.className).toContain('divide-x');
   });
 
-  it('renders verdict cells as icon + word (left) and dash placeholders as muted en dash (centered)', () => {
+  it('renders verdict cells as icon + word (left), dash placeholders as a muted en dash (left) and a lone icon centred', () => {
     const verdictMd = [
       '| 判定 | 補足 | 状態 |',
       '| --- | --- | --- |',
@@ -271,10 +281,11 @@ describe('table cell rendering via MarkdownView', () => {
     expect(cells[0].textContent).toContain('合格');
     expect(cells[0].querySelector('svg')).not.toBeNull();
     expect(cells[0].className).not.toContain('text-center');
-    // Dash placeholder: short muted en dash, centered.
-    expect(cells[1].textContent).toBe('–');
+    // Dash placeholder: short muted en dash, left-aligned (2026-11-29: only
+    // icon-only cells centre).
+    expect(cells[1].textContent).toBe('-');
     expect(cells[1].querySelector('span')?.className).toContain('text-zinc-500');
-    expect(cells[1].className).toContain('text-center');
+    expect(cells[1].className).not.toContain('text-center');
     // Lone icon still centers.
     expect(cells[2].className).toContain('text-center');
   });

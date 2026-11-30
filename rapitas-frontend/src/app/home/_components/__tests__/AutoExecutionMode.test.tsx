@@ -235,3 +235,32 @@ describe('the auto-run status panel', () => {
     expect(divider.nextElementSibling).toBe(panel());
   });
 });
+
+// 2026-11-29: during a restart wait the backend starts no new work, so a 開始 /
+// 再開 click did nothing while the button looked usable.
+describe('during a restart wait', () => {
+  const renderWaiting = (status: AutoRunStatus) => {
+    autoRun.status = status;
+    const c = control() as unknown as { data: Record<string, unknown> };
+    c.data = { autoRun: { status }, restartWait: true, pendingUpdateCount: 9 };
+    return render(
+      <AutoExecutionMode
+        theme={theme}
+        control={c as unknown as ComponentProps<typeof AutoExecutionMode>['control']}
+      />,
+    );
+  };
+
+  it('disables 開始 while idle and says why', () => {
+    renderWaiting('idle');
+    const button = screen.getByRole('button', { name: /home\.autoExecutionMode\.start/ });
+    expect(button).toBeDisabled();
+    expect(button.getAttribute('title')).toBe('autoRun.restartWaitStartTitle');
+    expect(screen.getByText(/autoRun\.progress\.restartWait/)).toBeTruthy();
+  });
+
+  it('disables 再開 while paused', () => {
+    renderWaiting('paused');
+    expect(screen.getByRole('button', { name: /autoRun\.resume/ })).toBeDisabled();
+  });
+});

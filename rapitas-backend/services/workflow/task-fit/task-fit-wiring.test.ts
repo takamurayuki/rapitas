@@ -11,10 +11,18 @@ const none = async () => '';
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config', () => ({ prisma: {} }));
 mock.module('../../../config/logger', () => ({ createLogger: () => logger, logger }));
+const SPLIT_META = JSON.stringify({
+  kept: { title: '残す目的', scope: '残す範囲', files: ['kept.ts'] },
+  moved: [{ taskId: 501, title: '移した目的', scope: '移した範囲', files: ['moved.ts'] }],
+});
 mock.module('../../../config/database', () => ({
   prisma: {
     workflowTransition: {
-      findFirst: async () => ({ cause: 'criteria_review_question', metadata: '{"taskFit":{}}' }),
+      // The split context asks by cause; the answer context by toStatus.
+      findFirst: async (a: { where: { cause?: string } }) =>
+        a.where.cause === 'task_fit_split_applied'
+          ? { cause: 'task_fit_split_applied', metadata: SPLIT_META }
+          : { cause: 'criteria_review_question', metadata: '{"taskFit":{}}' },
     },
   },
 }));
@@ -121,13 +129,26 @@ describe('the block', () => {
     expect(parse({ split: [part(1), { title: 't', scope: 's' }] }).split).toEqual([]);
   });
 
-  it('folds surplus parts into the fourth without losing criteria', () => {
-    const split = parse({ split: [1, 2, 3, 4, 5, 6].map(part) }).split;
-    expect(split).toHaveLength(4);
-    expect(split[3]).toMatchObject({
-      scope: 's4 / s5 / s6',
-      acceptanceCriteria: ['c4', 'c5', 'c6'],
+  it('folds surplus parts into the fifth without losing criteria', () => {
+    const split = parse({ split: [1, 2, 3, 4, 5, 6, 7].map(part) }).split;
+    expect(split).toHaveLength(5);
+    expect(split[4]).toMatchObject({
+      scope: 's5 / s6 / s7',
+      acceptanceCriteria: ['c5', 'c6', 'c7'],
     });
+  });
+
+  it('reads purposes, the indivisible reason and the mechanical change', () => {
+    const fit = parse({
+      purposes: [{ id: 'p', title: 't', scope: 's', files: ['a.ts'], acceptanceCriteria: ['c'] }],
+      indivisibleReason: '一緒でないと動かない',
+      mechanicalChange: { reason: '同じ条件を当てる' },
+    });
+    expect(fit.purposes.map((p) => p.id)).toEqual(['p']);
+    expect(fit.indivisibleReason).toBe('一緒でないと動かない');
+    expect(fit.mechanicalChange).toEqual({ reason: '同じ条件を当てる' });
+    expect(parse({}).purposes).toEqual([]);
+    expect(parse({}).mechanicalChange).toBeNull();
   });
 
   it('asks how to split in free text when a large task has no valid split', () => {
@@ -158,6 +179,9 @@ describe('wiring', () => {
       );
       expect(ctx).toContain('```json task-fit');
       expect(ctx).toContain('## 決めていない設計');
+      expect(ctx).toContain('"purposes"');
+      expect(ctx).toContain('indivisibleReason');
+      expect(ctx).toContain('mechanicalChange');
     });
   }
 
@@ -170,6 +194,20 @@ describe('wiring', () => {
     } as PlannerTextsArg;
     const ctx = await buildPlannerContext(7, task, 'ja', 'standard', 'INFO', texts, 'Q', 'STYLE');
     expect(ctx).toContain('自由記述の回答');
+  });
+
+  it('tells the planner what the split kept and moved', async () => {
+    const texts = {
+      researchHeader: 'RESEARCH_HEADER',
+      instruction: 'I',
+      premortem: 'P',
+      selfContainment: 'S',
+    } as PlannerTextsArg;
+    const ctx = await buildPlannerContext(7, task, 'ja', 'standard', 'INFO', texts, 'Q', 'STYLE');
+    expect(ctx).toContain('## このタスクの範囲（調査後の自動分割）');
+    expect(ctx).toContain('#501');
+    expect(ctx).toContain('moved.ts');
+    expect(ctx).toContain('kept.ts');
   });
 
   it('carries decisions in the description into every role’s task info', () => {

@@ -11,7 +11,8 @@ export type KnowledgeSourceType =
   | 'user_learning'
   | 'task_pattern'
   | 'distilled_procedure'
-  | 'consolidated';
+  | 'consolidated'
+  | 'supervisor_lesson';
 
 export type KnowledgeCategory =
   | 'procedure'
@@ -94,6 +95,20 @@ export type TimelineEventType =
   // NOTE: task 1602 — a real gate failed after a passing self-verify run
   // (see workflow/self-verify-miss/ for the payload contract).
   | 'self_verify_miss'
+  // NOTE: task 1586 — one rejection finding sorted into a viewpoint type, and
+  // one type shown to a task (see self-improvement/review-viewpoints/).
+  | 'review_viewpoint_observed'
+  | 'review_viewpoint_injected'
+  // NOTE: task 1583 — the implementer's self-check record (scenario coverage
+  // and dismissed self-review findings) and one verifier round's scenario
+  // table with its late findings (see workflow/self-check/ and verify-round/).
+  | 'self_check_recorded'
+  | 'verify_round_recorded'
+  // NOTE: task 1587 — the once-per-task self-review panel: its claim, its result
+  // and which findings were resolved later (workflow/self-check/self-review-once.ts).
+  | 'self_review_panel_claimed'
+  | 'self_review_panel_finished'
+  | 'self_review_panel_resolution'
   // NOTE: task 904 — supervision acceptance evidence (intervention, monitor
   // liveness, observation gaps, acceptance snapshots, knowledge-reuse eval).
   // Recorded on TimelineEvent rather than dedicated tables so the same code
@@ -218,6 +233,8 @@ export interface KnowledgeSearchOptions {
   stageWeights?: Partial<Record<ForgettingStage, number>>;
   /** Vector candidate pool = limit × multiplier (defaults to recall config). */
   candidateMultiplier?: number;
+  /** Only these entry ids are eligible; applied before the top-N cut (task 1606). */
+  candidateIds?: ReadonlySet<number>;
 }
 
 export interface KnowledgeListOptions {

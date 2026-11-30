@@ -14,6 +14,7 @@ import { buildMemoryContext } from './workflow-memory-context';
 import { snapshotSection } from './workflow-context-snapshot';
 import { buildRejectedPlanContext } from './workflow-rejected-plan-context';
 import { buildPlanRevisionContext } from './workflow-plan-revision-context';
+import { buildOperatorDecisionSection } from './plan-decision/operator-decisions';
 import { buildCaseContext } from './workflow-case-context';
 import { buildPlaybookContext } from '../memory/playbook/playbook-inject';
 import { buildCriticFeedback, buildCriticLessonsSection } from './phase-critic';
@@ -26,6 +27,10 @@ import { buildRequirementReplanContext } from './requirement-replan-context';
 import { buildReviewReplanContext } from './workflow-review-replan-context';
 import { buildGatePrecisionContext } from './workflow-gate-precision-context';
 import { buildTaskFitAnswerContext, type TaskFitQuestionDb } from './task-fit/task-fit-apply';
+import {
+  buildTaskFitSplitContext,
+  type TaskFitSplitContextDb,
+} from './task-fit/auto-split/task-fit-split-context';
 
 /**
  * Build the planner role's prompt context.
@@ -67,6 +72,14 @@ export async function buildPlannerContext(
     () => readWorkflowFile(taskId, 'question'),
   );
   if (taskFitAnswer) ctx += `\n\n${taskFitAnswer}`;
+  // What an automatic split by purpose kept here and moved out (#1614):
+  // research.md still lists every purpose's files.
+  const taskFitSplit = await buildTaskFitSplitContext(
+    prisma as unknown as TaskFitSplitContextDb,
+    taskId,
+    language,
+  );
+  if (taskFitSplit) ctx += `\n\n${taskFitSplit}`;
 
   // A human asked for a targeted change to THIS plan. Leads the context: it is
   // a direct instruction about the document being written, so it outranks the
@@ -83,6 +96,13 @@ export async function buildPlannerContext(
 
 ${planRevision}`;
   }
+  // NOTE: Independent of the plan row, so it survives a critic bounce that deleted
+  // plan.md (which drops the revision section above).
+  const decisions = await buildOperatorDecisionSection(taskId, language);
+  if (decisions)
+    ctx += `
+
+${decisions}`;
   // On a critic-gate bounce, lead with the issues the prior plan missed.
   const planCritic = await buildCriticFeedback(taskId, 'plan', language);
   if (planCritic) {

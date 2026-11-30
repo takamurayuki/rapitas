@@ -8,6 +8,7 @@
 'use strict';
 
 const { spawn, spawnSync } = require('node:child_process');
+const vk = require('../process-kill/verified-kill.cjs');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
@@ -42,6 +43,7 @@ function startChild(name, cmd, args, opts) {
   // detached on POSIX gives the child its own process group so killTree can
   // signal the whole group (bun spawns workers; next start forks).
   const child = spawn(cmd, args, { ...opts, detached: !IS_WIN, windowsHide: true });
+  vk.recordSpawnIdentity(child);
   child.stdout.on('data', (d) => log.append(d.toString()));
   child.stderr.on('data', (d) => log.append(d.toString()));
   child.on('error', (err) => log.append(`\n[${name}] spawn error: ${err.message}\n`));
@@ -186,22 +188,32 @@ async function killTree(handle) {
   const child = handle?.child;
   if (!child || child.exitCode !== null || child.pid === undefined) return;
   const exited = new Promise((r) => child.once('exit', r));
-  if (IS_WIN) {
-    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-  } else {
+  // NOTE: Was `taskkill /T /F` / `process.kill(-pid)` by PID; now the shared
+  // identity-verified tree kill, with our own handle as the fallback (task 1575).
+  // The identity is read in the background right after spawn; wait for it
+  // (bounded) so the tree is killed by identity, not only through the handle.
+  const { identity } = await vk.awaitSpawnIdentity(child, 5000);
+  let killed = false;
+  if (identity) {
     try {
-      process.kill(-child.pid, 'SIGTERM');
+      const report = vk.verifiedKillSync({
+        targets: [{ ...identity, spec: 'root' }],
+        tree: true,
+        source: 'browser-e2e',
+        reason: 'stop a server the e2e runner started',
+        timeoutMs: 5000,
+      });
+      killed = report.killed.includes(child.pid);
     } catch {
-      // Group already gone.
+      // Fall back to the handle below.
     }
-    const force = setTimeout(() => {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        // Already exited.
-      }
-    }, 5000);
-    force.unref();
+  }
+  if (!killed && child.exitCode === null) {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      // Already exited.
+    }
   }
   await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
 }

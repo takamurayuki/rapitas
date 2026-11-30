@@ -74,6 +74,12 @@ const {
   backendStartRetryPlan,
 } = require('./ghost-socket-recovery.cjs');
 const { findOrphanWorktreeTrees } = require('./orphan-worktree-trees.cjs');
+// NOTE: Every force-kill below goes through the identity-verified kill (task 1575).
+const devOwner = require('./dev-owner.cjs');
+const { forceKillPid, killRow, queryWin32Processes, killProcessTree: killChildTree } = devOwner;
+// Only the restart, exit cleanup and port-freeing paths may stop our own backend.
+const OWN_BACKEND = devOwner.ALLOW_OWN_BACKEND;
+const own = (source, reason, extra) => ({ source, backendPolicy: OWN_BACKEND, reason, ...extra });
 const { maybeRebuildTauri } = require('./tauri-rebuild.cjs');
 const { syncForLaunch } = require('./dep-sync.cjs');
 const { pullOnLaunch, describePull, isPullEnabled, recordPullOnLaunch } = require('./dev-pull.cjs');
@@ -253,7 +259,7 @@ function killZombieSocketOwners(port) {
         continue;
       }
       try {
-        execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
+        forceKillPid(pid, own('dev-port-free', `zombie-socket-owner port ${port}`));
         console.log(`  Killed zombie socket owner PID ${pid}`);
       } catch (err) {
         const errMsg = err.message || err.stderr?.toString() || '';
@@ -572,7 +578,7 @@ async function ensurePortAvailable(port) {
       continue;
     }
     try {
-      execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
+      forceKillPid(pid, own('dev-port-free', `port-direct ${port}`));
       console.log(`  Direct-killed PID ${pid} on port ${port}`);
     } catch (err) {
       const errMsg = err.message || err.stderr?.toString() || '';
@@ -619,39 +625,29 @@ async function ensurePortAvailable(port) {
     console.log(
       `  ⚠️  Port ${port} still has active listener(s): PID ${[...remainingPids].join(', ')}`,
     );
-    console.log(`  → Attempting one final kill with PowerShell Stop-Process...`);
+    console.log(`  → Attempting one final kill...`);
 
-    // 最終手段: PowerShell の Stop-Process を試行。taskkill とは別 API なので、
-    // taskkill で落とせなかったプロセスを倒せることがある。
+    // 最終手段: 身元確認つきの停止（ハンドルの Kill）をもう一度試す。
     for (const pid of remainingPids) {
       // Last-resort kill path — still gated by the same identity guard.
       if (!isRapitasOwnedProcess(pid)) {
         console.warn(
-          `  PID ${pid} on port ${port} does not look rapitas-related — skipping Stop-Process kill.`,
+          `  PID ${pid} on port ${port} does not look rapitas-related — skipping last-resort kill.`,
         );
         continue;
       }
       try {
-        execFileSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            `Stop-Process -Id ${pid} -Force -ErrorAction Stop`,
-          ],
-          { stdio: 'pipe', timeout: 5000 },
-        );
-        console.log(`  Killed PID ${pid} via Stop-Process.`);
+        forceKillPid(pid, own('dev-port-free', `port-last-resort ${port}`));
+        console.log(`  Killed PID ${pid} (last resort).`);
       } catch {
-        console.log(`  Stop-Process kill failed for PID ${pid}.`);
+        console.log(`  Last-resort kill failed for PID ${pid}.`);
       }
     }
 
     sleepSync(2000);
 
     if (!hasListenEntry(port)) {
-      console.log(`  Port ${port} is now available (after Stop-Process kill).`);
+      console.log(`  Port ${port} is now available (after last-resort kill).`);
       return port;
     }
 
@@ -666,37 +662,7 @@ async function ensurePortAvailable(port) {
 
 // ─── プロセス管理ユーティリティ ───
 
-/**
- * Win32_Process を PowerShell の Get-CimInstance で列挙する (Windows 専用)。
- *
- * NOTE: かつて使っていた `wmic` は Windows 11 (24H2 以降) で既定では同梱されず、
- * "Command failed" で落ちる。CIM コマンドはその公式後継で PowerShell 5.1+ 標準。
- *
- * @param {string} filter WQL の WHERE 句 (例: "Name='bun.exe'", "ParentProcessId=123")
- * @returns {Array<{ProcessId:number, Name:string|null, CommandLine:string|null, ExecutablePath:string|null}>}
- */
-function queryWin32Processes(filter) {
-  const script = `Get-CimInstance Win32_Process -Filter "${filter}" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress`;
-  let out = '';
-  try {
-    out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch {
-    return [];
-  }
-  const trimmed = (out || '').trim();
-  if (!trimmed) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return [];
-  }
-  // ConvertTo-Json は要素 1 件だと配列ではなくオブジェクトを返す。
-  return Array.isArray(parsed) ? parsed : [parsed];
-}
+// NOTE: queryWin32Processes moved to dev-owner.cjs; its rows now carry Birth.
 
 // Ports a ghost-socket diagnostic snapshot has already been captured for in
 // THIS dev.js run — avoids writing a near-duplicate entry every time a retry
@@ -736,7 +702,8 @@ foreach ($p in $live.Values) {
   if ($p.Name -eq 'claude.exe' -and $cl -notmatch '--print') { continue }
   if ($p.Name -eq 'bun.exe' -and ($cl -match 'dev:stable|index\.ts|agent-worker')) { continue }
   if ($p.Name -match 'msedge' -and $cl -notmatch 'rapitas|--headless|smoke') { continue }
-  try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $killed += "$($p.Name):$($p.ProcessId)" } catch {}
+  $b = ''; if ($p.CreationDate) { $t = $p.CreationDate.ToUniversalTime().Ticks; $t -= $t % 10; $b = [string]$t }
+  $killed += "$($p.Name):$($p.ProcessId):$b"
 }
 $killed -join ','
 `.trim();
@@ -747,9 +714,16 @@ $killed -join ','
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
       { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 20000 },
     );
-    const killed = (out || '').trim();
-    if (killed) {
-      console.log(`  🧹 Killed ghost handle holder(s) for port ${port}: ${killed}`);
+    const killed = [];
+    for (const item of (out || '').trim().split(',').filter(Boolean)) {
+      const [Name, pid, Birth] = item.split(':');
+      try {
+        killRow({ ProcessId: Number(pid), Name, Birth }, { source: 'dev:ghost-holder' });
+        killed.push(`${Name}:${pid}`);
+      } catch {}
+    }
+    if (killed.length) {
+      console.log(`  🧹 Killed ghost handle holder(s) for port ${port}: ${killed.join(',')}`);
     } else {
       console.log(`  🧹 Ghost sweep for port ${port}: no orphan holders matched.`);
     }
@@ -955,35 +929,12 @@ function hasAgentShellAncestor(pid, maxDepth = 10) {
 }
 
 /**
- * プロセスツリーごとクリーンに終了させる (Windows: taskkill /T)
- * shell: true でspawnした場合、cmd.exe → 実プロセスの二段構造になるため、
- * ツリーkillに加えて子プロセスの列挙による補完も行う。
+ * プロセスツリーごとクリーンに終了させる。
+ * NOTE: 本体は dev-owner.cjs（task 1575）。spawn 時刻の幅で PID がまだ自分の子か
+ * 確かめ、起動時刻の順に木を辿る。確かめられなければ子のハンドルで止める。
  */
-function killProcessTree(childProcess) {
-  if (!childProcess || childProcess.killed) return;
-  const pid = childProcess.pid;
-  if (!pid) return;
-
-  // Step 1: ツリーkillで一括停止
-  try {
-    execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-  } catch {
-    // ツリーkill失敗時は直接killを試行
-    try {
-      childProcess.kill('SIGKILL');
-    } catch {}
-  }
-
-  // Step 2: 子プロセスを列挙し、残っていれば個別にkill
-  // shell: true の場合、cmd.exe の子として実際のbun/nodeプロセスが起動される
-  for (const proc of queryWin32Processes(`ParentProcessId=${pid}`)) {
-    const childPid = Number(proc.ProcessId);
-    if (!Number.isInteger(childPid)) continue;
-    try {
-      execSync(`taskkill /F /T /PID ${childPid}`, { stdio: 'pipe' });
-      console.log(`  Killed child process PID ${childPid} (parent: ${pid})`);
-    } catch {}
-  }
+function killProcessTree(childProcess, source = 'dev:child-tree', backendPolicy) {
+  killChildTree(childProcess, { source, backendPolicy });
 }
 
 /**
@@ -1032,7 +983,7 @@ function forceKillAllOnPort(port, maxRetries = 5) {
         continue;
       }
       try {
-        execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
+        forceKillPid(pid, own('dev-port-free', `port-owner ${port}`, { tree: true }));
         console.log(`  Killed PID ${pid} on port ${port} (attempt ${attempt + 1})`);
         killedAny = true;
       } catch (err) {
@@ -1180,7 +1131,7 @@ function killStrayBunWindows() {
     const inspectable = `${proc.CommandLine || ''} ${proc.ExecutablePath || ''}`;
     if (!/rapitas[-_/\\]/i.test(inspectable)) continue;
     try {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
+      killRow(proc, own('dev-restart-backend', 'stray-bun', { tree: true }));
       console.log(`  Killed bun PID ${pid} (rapitas-related)`);
       killed++;
     } catch (err) {
@@ -1206,6 +1157,7 @@ function killStrayBunPosix() {
     console.warn(`  Could not list processes: ${err.message}`);
     return 0;
   }
+  const selectedAt = Date.now();
   const targets = stdout.split('\n').filter((l) => /\bbun\b/.test(l) && /rapitas[-_/\\]/i.test(l));
   let killed = 0;
   for (const line of targets) {
@@ -1213,12 +1165,11 @@ function killStrayBunPosix() {
     if (!m) continue;
     const pid = parseInt(m[1], 10);
     try {
-      process.kill(pid, 'SIGKILL');
+      forceKillPid(pid, own('dev-restart-backend', 'stray-bun', { selectedAt }));
       console.log(`  Killed bun PID ${pid} (rapitas-related)`);
       killed++;
     } catch (err) {
-      // ESRCH = already dead
-      if (err.code !== 'ESRCH') {
+      if (!/not found/.test(err.message)) {
         console.warn(`  Failed to kill PID ${pid}: ${err.message}`);
       }
     }
@@ -1264,7 +1215,7 @@ function killStrayPlaywrightWorkersWindows() {
     const inspectable = `${proc.CommandLine || ''} ${proc.ExecutablePath || ''}`;
     if (!/playwright-worker\.mjs/i.test(inspectable)) continue;
     try {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
+      killRow(proc, { source: 'dev:stray-playwright', tree: true });
       console.log(`  Killed playwright-worker PID ${pid}`);
       killed++;
     } catch (err) {
@@ -1288,6 +1239,7 @@ function killStrayPlaywrightWorkersPosix() {
     console.warn(`  Could not list processes: ${err.message}`);
     return 0;
   }
+  const selectedAt = Date.now();
   const targets = stdout.split('\n').filter((l) => /playwright-worker\.mjs/i.test(l));
   let killed = 0;
   for (const line of targets) {
@@ -1295,11 +1247,11 @@ function killStrayPlaywrightWorkersPosix() {
     if (!m) continue;
     const pid = parseInt(m[1], 10);
     try {
-      process.kill(pid, 'SIGKILL');
+      forceKillPid(pid, { source: 'dev:stray-playwright', selectedAt });
       console.log(`  Killed playwright-worker PID ${pid}`);
       killed++;
     } catch (err) {
-      if (err.code !== 'ESRCH') {
+      if (!/not found/.test(err.message)) {
         console.warn(`  Failed to kill PID ${pid}: ${err.message}`);
       }
     }
@@ -1366,8 +1318,9 @@ function killOrphanWorktreeTrees(snapshot) {
   if (backend && backend.pid) keep.add(backend.pid);
   let killed = 0;
   for (const root of findOrphanWorktreeTrees(all, keep)) {
+    const row = all.find((p) => Number(p.ProcessId) === root) || { ProcessId: root };
     try {
-      execSync(`taskkill /F /T /PID ${root}`, { stdio: 'pipe' });
+      killRow(row, { source: 'dev:orphan-worktree-tree', tree: true });
       console.log(`  Killed orphaned worktree process tree PID ${root}`);
       killed++;
     } catch {
@@ -1409,7 +1362,7 @@ function killStrayBackendHelpersWindows() {
           ? 'orphaned worktree helper'
           : 'orphaned CLI agent';
     try {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
+      killRow(proc, own('dev-restart-backend', `stray-helper ${label}`, { tree: true }));
       console.log(`  Killed ${label} PID ${pid}`);
       killed++;
     } catch (err) {
@@ -1441,6 +1394,7 @@ function killStrayBackendHelpersPosix() {
     .filter(Boolean)
     .map((m) => ({ pid: parseInt(m[1], 10), ppid: parseInt(m[2], 10), args: m[3] }));
   const alivePids = new Set(rows.map((r) => r.pid));
+  const selectedAt = Date.now();
   let killed = 0;
   for (const r of rows) {
     if (r.pid === process.pid) continue;
@@ -1457,11 +1411,11 @@ function killStrayBackendHelpersPosix() {
     if (!isWhisper && !isOrphanPlaywrightBrowser && !isOrphanWorktreeHelper && !isOrphanCliAgent)
       continue;
     try {
-      process.kill(r.pid, 'SIGKILL');
+      forceKillPid(r.pid, own('dev-restart-backend', 'stray-helper', { selectedAt }));
       console.log(`  Killed stray backend helper PID ${r.pid}`);
       killed++;
     } catch (err) {
-      if (err.code !== 'ESRCH') {
+      if (!/not found/.test(err.message)) {
         console.warn(`  Failed to kill PID ${r.pid}: ${err.message}`);
       }
     }
@@ -1488,47 +1442,19 @@ function cleanupAgentPidFiles() {
       const info = JSON.parse(content);
       const pid = info.pid;
 
-      // プロセスが生存しているかチェック
-      let alive = false;
-      try {
-        const result = execSync(`tasklist /FI "PID eq ${pid}" /NH`, {
-          stdio: 'pipe',
-          timeout: 5000,
-        }).toString();
-        alive = result.includes(String(pid));
-      } catch {
-        // tasklist失敗 → 非生存扱い
-      }
-
-      if (alive) {
-        // ポート3001のLISTENプロセスでないことを確認してからkill
-        let isBackend = false;
-        try {
-          const netResult = execSync(`netstat -aon | findstr ":3001 " | findstr "LISTEN"`, {
-            stdio: 'pipe',
-            timeout: 5000,
-          }).toString();
-          isBackend = netResult.includes(String(pid));
-        } catch {
-          // netstat失敗 → 安全側に倒してskip しない
-        }
-
-        if (isBackend) {
-          console.log(`  Skipping PID ${pid} (listening on port 3001)`);
-        } else {
-          try {
-            execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe', timeout: 5000 });
-            console.log(`  Killed zombie agent process PID ${pid} (${info.role})`);
-          } catch (killErr) {
-            const msg = killErr.message || '';
-            if (msg.includes('not found') || msg.includes('見つかりません')) {
-              console.log(`  PID ${pid} already terminated.`);
-            } else {
-              console.log(`  Failed to kill PID ${pid}: ${msg}`);
-            }
-          }
-        }
-      }
+      // NOTE: Task 1575 — killed only while the PID is still the recorded
+      // process (spawn time or birth in the file); a legacy file without one
+      // is removed without killing. 3001 stays protected: the backend may be
+      // running from another dev.js.
+      const outcome = devOwner.killPidFileProcess(info, {
+        source: 'dev:agent-pid-file',
+      });
+      if (outcome === 'killed')
+        console.log(`  Killed zombie agent process PID ${pid} (${info.role})`);
+      else if (outcome === 'legacy')
+        console.log(`  PID file for ${pid} has no identity — removed without killing.`);
+      else if (outcome === 'refused')
+        console.log(`  PID ${pid} is no longer the recorded process — skipped.`);
 
       // PIDファイルを削除（生存有無に関わらず）
       fs.unlinkSync(filepath);
@@ -1551,7 +1477,7 @@ function writeBackendPidFile(pid) {
     fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
     fs.writeFileSync(
       BACKEND_PID_FILE,
-      JSON.stringify({ pid, startedAt: new Date().toISOString() }),
+      JSON.stringify({ pid, startedAt: new Date().toISOString(), ...devOwner.identityFields(pid) }),
     );
   } catch {
     // ベストエフォート — 書き込めなくても次回起動時はポートスキャンにフォールバックする
@@ -1589,11 +1515,14 @@ function cleanupPreviousBackendPidFile() {
       log.info(
         `Found backend PID file from a previous run (PID ${pid}, still running) — cleaning up...`,
       );
-      try {
-        execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
+      if (
+        devOwner.killPidFileProcess(info, own('dev-port-free', 'previous-backend')) === 'killed'
+      ) {
         log.info(`Killed leftover backend PID ${pid}`);
         sleepSync(1000);
-      } catch {}
+      } else {
+        log.warn(`Leftover backend PID ${pid} could not be identified — not killed.`);
+      }
     } else {
       log.warn(
         `Backend PID file points at PID ${pid}, which no longer looks rapitas-related — leaving it alone.`,
@@ -1612,7 +1541,7 @@ function writeFrontendPidFile(pid) {
     fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
     fs.writeFileSync(
       FRONTEND_PID_FILE,
-      JSON.stringify({ pid, startedAt: new Date().toISOString() }),
+      JSON.stringify({ pid, startedAt: new Date().toISOString(), ...devOwner.identityFields(pid) }),
     );
   } catch {
     // ベストエフォート — 書き込めなくても次回起動時はポートスキャンにフォールバックする
@@ -1651,11 +1580,12 @@ function cleanupPreviousFrontendPidFile() {
       log.info(
         `Found frontend PID file from a previous run (PID ${pid}, still running) — cleaning up...`,
       );
-      try {
-        execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
+      if (devOwner.killPidFileProcess(info, { source: 'dev:previous-frontend' }) === 'killed') {
         log.info(`Killed leftover frontend PID ${pid}`);
         sleepSync(1000);
-      } catch {}
+      } else {
+        log.warn(`Leftover frontend PID ${pid} could not be identified — not killed.`);
+      }
     } else {
       log.warn(
         `Frontend PID file points at PID ${pid}, which no longer looks rapitas-related — leaving it alone.`,
@@ -2055,6 +1985,13 @@ function scheduleBackendStartRetry() {
   }, plan.delayMs);
 }
 
+let cachedOwnerToken;
+/** This dev.js's identity for the servers it starts; read once (dev-owner.cjs). */
+function ownerToken() {
+  if (cachedOwnerToken === undefined) cachedOwnerToken = devOwner.resolveOwnerToken();
+  return cachedOwnerToken;
+}
+
 function startBackend(retryCount = 0) {
   // 二重 spawn の最後の歯止め。`backend` は単一変数なので、生きているプロセスを
   // 上書きすると前のプロセスが追跡不能のまま :3001 を LISTEN し続ける
@@ -2106,19 +2043,26 @@ function startBackend(retryCount = 0) {
     console.log(`\n🔄 Crash recovery attempt ${retryCount}/${MAX_CRASH_RETRIES}...`);
   }
 
+  // NOTE: The owner token lets the backend stop itself when this dev.js is gone
+  // (task 1575). Every start, including the exit-75 restart, comes through here.
   backend = spawn('bun', ['run', backendScript], {
     cwd: BACKEND_DIR,
     stdio: 'inherit',
     shell: true,
-    env: {
-      ...process.env,
-      TAURI_BUILD: 'true',
-      RAPITAS_DB_PROVIDER: 'sqlite',
-      DATABASE_URL: `file:${DESKTOP_DB_PATH}`,
-      RAPITAS_DATA_DIR: DESKTOP_DATA_DIR,
-      PORT: String(actualBackendPort),
-    },
+    env: devOwner.buildOwnedEnv(
+      {
+        ...process.env,
+        TAURI_BUILD: 'true',
+        RAPITAS_DB_PROVIDER: 'sqlite',
+        DATABASE_URL: `file:${DESKTOP_DB_PATH}`,
+        RAPITAS_DATA_DIR: DESKTOP_DATA_DIR,
+        PORT: String(actualBackendPort),
+      },
+      ownerToken(),
+    ),
   });
+  // Exact birth for the restart path; falls back to the spawn window.
+  devOwner.recordSpawnIdentitySync(backend);
 
   if (backend.pid) {
     writeBackendPidFile(backend.pid);
@@ -2281,7 +2225,7 @@ async function stopBackendCompletely(skipShutdownApi = false) {
       const exited = await waitForProcessExit(backend, 20000);
       if (!exited) {
         console.log('  Backend did not exit in time, forcing stop...');
-        killProcessTree(backend);
+        killProcessTree(backend, 'dev-restart-backend', OWN_BACKEND);
         // 強制終了後、ソケットクリーンアップのために追加待機
         sleepSync(1500);
       } else {
@@ -2292,7 +2236,7 @@ async function stopBackendCompletely(skipShutdownApi = false) {
     } catch {
       // シャットダウンAPIが応答しない場合はフォールバック: 強制終了
       if (isRunning) {
-        killProcessTree(backend);
+        killProcessTree(backend, 'dev-restart-backend', OWN_BACKEND);
         console.log('  Backend force-stopped.');
       }
     }
@@ -3196,21 +3140,25 @@ function startFrontendProcess() {
     cwd: FRONTEND_DIR,
     stdio: 'inherit',
     shell: true,
-    env: {
-      ...process.env,
-      PORT: String(actualFrontendPort),
-      // 127.0.0.1, NOT "localhost": a `localhost` target made the webview try
-      // [::1]:3001 first, and Windows silently drops that SYN (no RST), so
-      // every API call paid the ~200-300ms happy-eyeballs fallback — the
-      // "notifications load slowly" symptom (2026-09-06, measured 210ms vs
-      // 1ms connect). The IP literal makes writes from the localhost:3000
-      // page Sec-Fetch-Site: cross-site; createCrossSiteGuard() (middleware/
-      // local-auth.ts) now accepts those when the Origin is allow-listed, so
-      // POST/PUT/PATCH/DELETE keep working. Changing this value changes the
-      // deps-hash and clears the .next cache once (dev-with-cache-check.js).
-      NEXT_PUBLIC_API_BASE_URL: `http://127.0.0.1:${actualBackendPort}`,
-    },
+    env: devOwner.buildOwnedEnv(
+      {
+        ...process.env,
+        PORT: String(actualFrontendPort),
+        // 127.0.0.1, NOT "localhost": a `localhost` target made the webview try
+        // [::1]:3001 first, and Windows silently drops that SYN (no RST), so
+        // every API call paid the ~200-300ms happy-eyeballs fallback — the
+        // "notifications load slowly" symptom (2026-09-06, measured 210ms vs
+        // 1ms connect). The IP literal makes writes from the localhost:3000
+        // page Sec-Fetch-Site: cross-site; createCrossSiteGuard() (middleware/
+        // local-auth.ts) now accepts those when the Origin is allow-listed, so
+        // POST/PUT/PATCH/DELETE keep working. Changing this value changes the
+        // deps-hash and clears the .next cache once (dev-with-cache-check.js).
+        NEXT_PUBLIC_API_BASE_URL: `http://127.0.0.1:${actualBackendPort}`,
+      },
+      ownerToken(),
+    ),
   });
+  devOwner.recordSpawnIdentitySync(frontend);
   frontend.on('error', (err) => console.error('Frontend error:', err));
   // NOTE: Bound to THIS child: restartFrontend kills the old one right before
   // spawning, and its late 'exit' must not mark the replacement dead (#1230).
@@ -3425,7 +3373,24 @@ function cleanupSync() {
   fileWatchers = [];
 
   console.log('\nStopping development servers...');
+  // NOTE: Identity-verified kills share a 4 s budget (a closing console gives
+  // the exit handler ~5 s). Past it, only our own child handles are used; the
+  // servers' owner watch cleans up whatever is left (task 1575).
+  const { exceeded } = devOwner.withKillBudget(devOwner.CLEANUP_KILL_BUDGET_MS, cleanupSyncSteps);
+  if (exceeded) {
+    console.warn('  Kill budget exceeded — stopping our own child handles only.');
+    for (const child of [backend, frontend]) {
+      if (child && child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+      }
+    }
+  }
+}
 
+/** The kill steps of {@link cleanupSync}, run under its kill budget. */
+function cleanupSyncSteps() {
   // Step -1: エージェントCLIプロセス(claude/codex/gemini)・残留bunプロセスの
   // クリーンアップ。以前は起動時(main())にしか呼ばれておらず、停止時にはPIDファイル
   // 追跡済みのゾンビが残ったまま次回起動を待つ形になっていた — 停止のたびに
@@ -3462,7 +3427,7 @@ function cleanupSync() {
 
   // Step 1: 子プロセスツリーを停止
   console.log('  Step 1: Killing child process trees...');
-  killProcessTree(backend);
+  killProcessTree(backend, 'dev-cleanup', OWN_BACKEND);
   killProcessTree(frontend);
 
   // 子プロセスkill後、ソケット解放を少し待つ
@@ -3497,8 +3462,8 @@ function cleanupSync() {
       const pids = getListeningPids(port);
       for (const pid of pids) {
         try {
-          // /T なしで直接PIDのみkill（ツリーkillが失敗した場合の補完）
-          execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
+          // ツリーではなく PID のみ（ツリー停止が失敗した場合の補完）
+          forceKillPid(pid, own('dev-cleanup', `cleanup-direct ${port}`));
           console.log(`  Direct-killed PID ${pid} on port ${port}`);
         } catch {}
       }

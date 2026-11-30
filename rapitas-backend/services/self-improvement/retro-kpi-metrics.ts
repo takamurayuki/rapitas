@@ -67,8 +67,8 @@ const MINUTE_MS = 60 * 1000;
 
 // NOTE: No exported constant exists for these three causes; the literals are
 // pinned here so a typo cannot silently zero a series. Definition sites:
-//   auto_merged                → services/workflow/auto-merge-watcher.ts:338
-//   auto_merge_conflict_filed  → services/workflow/auto-merge-watcher.ts:226,229
+//   auto_merged                → services/workflow/auto-merge-steps/merge-step.ts
+//   auto_merge_conflict_filed  → services/workflow/auto-merge-steps/conflict.ts
 //   verify_no_change_confirmed → routes/workflow/handlers/file-save/verify-completion-gate.ts:118
 export const AUTO_MERGED_CAUSE = 'auto_merged';
 export const CONFLICT_FILED_CAUSE = 'auto_merge_conflict_filed';

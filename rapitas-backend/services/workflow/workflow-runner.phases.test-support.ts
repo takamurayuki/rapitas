@@ -27,6 +27,8 @@ export const fixtures = {
   updatedAt: new Date(0),
   /** Runs while the plan is being read, to race a concurrent write. */
   onPlanRead: null as (() => void) | null,
+  /** What the operator-decision gate answers (task 1584). */
+  decisionStatus: 'pass' as 'pass' | 'conflict' | 'hold',
 };
 
 export const recordedTransitions: Array<{ cause: string; metadata: Record<string, unknown> }> = [];
@@ -192,6 +194,18 @@ mock.module('./auto-run/auto-run-notifications-shared', () => ({
   taskLabel: mock(() => Promise.resolve('task')),
 }));
 
+export const raiseDecisionQuestionMock = mock(() => Promise.resolve(true));
+mock.module('./plan-decision', () => ({
+  buildOperatorDecisionSection: () => '',
+  collectOperatorDecisions: () => Promise.resolve([]),
+  evaluatePlanDecisions: () => Promise.resolve({ status: fixtures.decisionStatus }),
+  PLAN_DECISION_CHECKED_CAUSE: 'plan_decision_checked',
+  PLAN_DECISION_OVERRIDE_CAUSE: 'plan_decision_override',
+  applyPlanDecisionAnswer: () => Promise.resolve(null),
+  raiseDecisionQuestion: raiseDecisionQuestionMock,
+  PLAN_DECISION_QUESTION_CAUSE: 'plan_decision_conflict_question',
+}));
+
 const { WorkflowRunner } = await import('./workflow-runner');
 export { WorkflowRunner };
 
@@ -216,6 +230,8 @@ export function resetMocks(): void {
   fixtures.planContent = null;
   fixtures.updatedAt = new Date(0);
   fixtures.onPlanRead = null;
+  fixtures.decisionStatus = 'pass';
+  raiseDecisionQuestionMock.mockClear();
   recordedTransitions.length = 0;
 }
 

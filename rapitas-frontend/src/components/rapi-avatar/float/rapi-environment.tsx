@@ -15,6 +15,7 @@
  */
 import { createContext, useContext, type ReactNode } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
+import type { HitRect } from './rapi-float-protocol';
 
 /** Where the main window is, and how she is drawn. */
 export interface RapiEnvironment {
@@ -30,6 +31,10 @@ export interface RapiEnvironment {
    * / 専用ウィンドウで描画中か
    */
   floating: boolean;
+  /** Where the main window's header ends, in px (her window only). / ヘッダーの下端 */
+  chromeBottomPx?: number;
+  /** The main window's open menus to cut out of her pane (her window only). / くり抜く矩形 */
+  cutouts?: HitRect[];
 }
 
 const RapiEnvironmentContext = createContext<RapiEnvironment | null>(null);

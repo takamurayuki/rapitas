@@ -33,6 +33,8 @@ interface HomeToolbarProps {
   onToggleSelectionMode: () => void;
   /** The hidden filter's category and theme; null while the filter is shown. / 隠したフィルターの範囲 */
   filterScope?: FilterScope | null;
+  /** Shows a task picked in the auto-run strip in the list. / 自動実行の帯で選んだタスクを一覧で表示 */
+  onRevealTask?: (id: number) => void;
 }
 
 /**
@@ -56,6 +58,7 @@ export function HomeToolbar({
   onSelectAll,
   onToggleSelectionMode,
   filterScope,
+  onRevealTask,
 }: HomeToolbarProps) {
   const router = useRouter();
   const t = useTranslations('home');
@@ -286,6 +289,7 @@ export function HomeToolbar({
           activeTasks={autoRunData.activeTasks}
           awaitingCi={autoRunData.awaitingCi}
           themeId={autoRunTheme?.id}
+          onTaskPicked={onRevealTask}
         />
       ) : (
         filterScope && <HomeFilterSummary {...filterScope} />

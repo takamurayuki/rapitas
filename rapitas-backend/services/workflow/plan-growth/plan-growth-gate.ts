@@ -1,0 +1,243 @@
+/**
+ * Plan Growth Gate
+ *
+ * The one check every plan approval path runs right before approving (task
+ * 1622): auto-approval, the runner's auto-approval and the approve-plan button.
+ * A version grown past its baseline is not approved unless a person approved
+ * it from the UI, a person's own input widened it, or the model judged the
+ * growth a fix of the task's purpose; otherwise the growth is carved out, or,
+ * after two carve-outs, held for a person. Recording the baseline after an
+ * approval is the caller's (recordPlanBaseline).
+ */
+import { prisma } from '../../../config';
+import { createLogger } from '../../../config/logger';
+import { ANSWER_CAUSE, REVISION_CAUSE } from '../plan-decision/decision-timeline';
+import {
+  planFilesOf,
+  planSha,
+  readGrowthState,
+  recordGrowthAllowed,
+  recordGrowthJudged,
+  type RecordedJudgement,
+} from './plan-baseline';
+import {
+  carveOutGrowth,
+  recoverPendingCarveOutsInLock,
+  withGrowthLock,
+  type GrowthOrigin,
+} from './plan-carve-out';
+import { judgePlanGrowth } from './plan-growth-judge';
+import { judgePurposeDefect } from './purpose-defect-judge';
+
+const log = createLogger('plan-growth-gate');
+
+/** Cause of a hold; plan_created → plan_created. */
+export const PLAN_GROWTH_HOLD_CAUSE = 'plan_growth_hold';
+/** Carve-outs after which a further growth waits for a person (d4). */
+export const MAX_CARVE_OUTS = 2;
+
+/** Who is approving. */
+export type GrowthApprover = 'system' | 'ui' | 'operator';
+
+/** Verdict of evaluatePlanGrowth. */
+export type PlanGrowthGateVerdict =
+  | { verdict: 'pass'; content: string | null }
+  | { verdict: 'carved'; followUpTaskIds: number[] }
+  | { verdict: 'hold'; reason: 'replan_limit' | 'unreadable' }
+  | { verdict: 'status_moved' };
+
+/** Options of evaluatePlanGrowth. */
+export interface PlanGrowthGateOptions {
+  approver: GrowthApprover;
+  redispatch: boolean;
+  language?: 'ja' | 'en';
+}
+
+function parse(raw: string | null): Record<string, unknown> {
+  try {
+    const v = JSON.parse(raw ?? '{}') as unknown;
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The latest scope-changing input since the last approval (d2), and whether a
+ * person gave it. Strict allow-list: an unknown label is not a person.
+ */
+async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUser: boolean }> {
+  const approved = await prisma.workflowTransition.findFirst({
+    where: { taskId, toStatus: 'plan_approved' },
+    orderBy: { id: 'desc' },
+    select: { id: true },
+  });
+  const row = await prisma.workflowTransition.findFirst({
+    where: {
+      taskId,
+      cause: { in: [ANSWER_CAUSE, REVISION_CAUSE] },
+      ...(approved ? { id: { gt: approved.id } } : {}),
+    },
+    orderBy: { id: 'desc' },
+    select: { cause: true, metadata: true },
+  });
+  if (!row) return { origin: { kind: 'none', label: null, text: '' }, byUser: false };
+  const meta = parse(row.metadata);
+  if (row.cause === REVISION_CAUSE) {
+    const label = typeof meta.source === 'string' ? meta.source : null;
+    const text = typeof meta.instruction === 'string' ? meta.instruction : '';
+    return { origin: { kind: 'revision', label, text }, byUser: label === 'ユーザー' };
+  }
+  const label = typeof meta.sourceLabel === 'string' ? meta.sourceLabel : null;
+  const answer = meta.operatorAnswer as { answer?: unknown } | undefined;
+  const text = typeof answer?.answer === 'string' ? answer.answer : '';
+  return { origin: { kind: 'question_answer', label, text }, byUser: label === 'ユーザー選択' };
+}
+
+async function recordHold(taskId: number, sha256: string, reason: string): Promise<void> {
+  try {
+    const last = await prisma.workflowTransition.findFirst({
+      where: { taskId, cause: PLAN_GROWTH_HOLD_CAUSE },
+      orderBy: { id: 'desc' },
+      select: { metadata: true },
+    });
+    const meta = parse(last?.metadata ?? null);
+    if (meta.sha256 === sha256 && meta.reason === reason) return;
+    await prisma.workflowTransition.create({
+      data: {
+        taskId,
+        fromStatus: 'plan_created',
+        toStatus: 'plan_created',
+        actor: 'system',
+        cause: PLAN_GROWTH_HOLD_CAUSE,
+        phase: 'plan',
+        metadata: JSON.stringify({ sha256, reason }),
+      },
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, '[plan-growth-gate] could not record the hold');
+  }
+}
+
+function goalsOf(raw: string | null): string[] {
+  try {
+    const v = JSON.parse(raw ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((g): g is string => typeof g === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+async function evaluate(
+  taskId: number,
+  opts: PlanGrowthGateOptions,
+): Promise<PlanGrowthGateVerdict> {
+  await recoverPendingCarveOutsInLock(taskId).catch((err: unknown) => {
+    log.warn({ err, taskId }, '[plan-growth-gate] recovery of a carve-out failed');
+  });
+  let read;
+  try {
+    const task = await prisma.task.findUnique({
+      where: { id: taskId },
+      select: {
+        title: true,
+        description: true,
+        goals: true,
+        workflowStatus: true,
+        updatedAt: true,
+      },
+    });
+    // A person's UI approval is never stopped (d7), not even by a row it cannot read.
+    if (!task && opts.approver === 'ui') return { verdict: 'pass', content: null };
+    // A task that moved on (bounced, split, approved) has nothing left to approve.
+    if (!task || (opts.approver === 'system' && task.workflowStatus !== 'plan_created')) {
+      return { verdict: 'status_moved' };
+    }
+    const { readWorkflowFile } = await import('../workflow-file-utils');
+    const [content, state, origin] = await Promise.all([
+      readWorkflowFile(taskId, 'plan'),
+      readGrowthState(taskId),
+      readOrigin(taskId),
+    ]);
+    // 読み取り関数はDB失敗や本文欠落をnullで返す。空の計画として承認しない。
+    if (content == null) {
+      return opts.approver === 'ui'
+        ? { verdict: 'pass', content: null }
+        : { verdict: 'hold', reason: 'unreadable' };
+    }
+    read = { task, content, state, origin };
+  } catch (err) {
+    log.warn({ err, taskId }, '[plan-growth-gate] could not read the growth state');
+    // d7: a person's UI approval goes through; anything else waits (d6).
+    if (opts.approver === 'ui') return { verdict: 'pass', content: null };
+    return { verdict: 'hold', reason: 'unreadable' };
+  }
+  const { task, content, state, origin } = read;
+  if (!state.baseline) return { verdict: 'pass', content };
+  const sha256 = planSha(content);
+  const growth = judgePlanGrowth({
+    baselineFiles: state.baseline.files,
+    allowedFiles: state.allowedFiles,
+    currentFiles: planFilesOf(content),
+    versionShasAfterBaseline: state.versionShasAfterBaseline,
+    baselineSha: state.baseline.sha256,
+  });
+  if (!growth.grown) return { verdict: 'pass', content };
+  const allow = async (basis: string, reason: string): Promise<PlanGrowthGateVerdict> => {
+    await recordGrowthAllowed(taskId, { sha256, files: growth.added, basis, reason });
+    return { verdict: 'pass', content };
+  };
+  if (opts.approver === 'ui') return allow('ui_approval', 'approved by a person from the UI');
+  if (origin.byUser) return allow('user_input', `${origin.origin.kind}: ${origin.origin.label}`);
+  let judged: RecordedJudgement | undefined = state.judged.get(sha256);
+  if (!judged) {
+    judged = await judgePurposeDefect({
+      title: task.title,
+      description: task.description,
+      goals: goalsOf(task.goals),
+      addedFiles: growth.added,
+      originText: origin.origin.text,
+    });
+    await recordGrowthJudged(taskId, { sha256, addedFiles: growth.added, ...judged });
+  }
+  if (judged.verdict === 'purpose_defect') return allow('purpose_defect', judged.reason);
+  if (state.carveOuts.length >= MAX_CARVE_OUTS) {
+    await recordHold(taskId, sha256, 'replan_limit');
+    return { verdict: 'hold', reason: 'replan_limit' };
+  }
+  const carved = await carveOutGrowth({
+    taskId,
+    fromStatus: task.workflowStatus ?? 'plan_created',
+    expectedUpdatedAt: task.updatedAt,
+    sha256,
+    baselineFiles: state.baseline.files,
+    addedFiles: growth.added,
+    origin: origin.origin,
+    redispatch: opts.redispatch,
+    language: opts.language ?? 'ja',
+  }).catch((err: unknown) => {
+    log.warn({ err, taskId }, '[plan-growth-gate] carve-out failed before the move');
+    return null;
+  });
+  if (!carved) return { verdict: 'hold', reason: 'unreadable' };
+  if (carved.result === 'status_moved') return { verdict: 'status_moved' };
+  log.info(
+    { taskId, reasons: growth.reasons, added: growth.added.length },
+    '[plan-growth-gate] grown plan carved out instead of approved',
+  );
+  return { verdict: 'carved', followUpTaskIds: carved.followUpTaskIds };
+}
+
+/**
+ * Judge the current plan against its baseline before an approval.
+ *
+ * @param taskId - Task being approved / 承認するタスク
+ * @param opts - Approver, whether to redispatch the planner, language / 承認者・再依頼の要否・言語
+ * @returns pass (approve; content is the judged plan), carved, hold or status_moved / 判定
+ */
+export function evaluatePlanGrowth(
+  taskId: number,
+  opts: PlanGrowthGateOptions,
+): Promise<PlanGrowthGateVerdict> {
+  return withGrowthLock(taskId, () => evaluate(taskId, opts));
+}

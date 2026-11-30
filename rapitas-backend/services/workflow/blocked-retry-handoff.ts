@@ -20,6 +20,7 @@ import {
   MAX_RETRY_REDISPATCH,
   RETRY_REDISPATCH_GRACE_MS,
 } from './blocked-task-policy';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('blocked-retry-handoff');
 
@@ -73,7 +74,7 @@ async function settleOne(
 ): Promise<boolean> {
   // Only drafts our own retry path produced; other draft origins are not ours.
   const latest = await prisma.workflowTransition.findFirst({
-    where: { taskId: task.id },
+    where: { taskId: task.id, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
     orderBy: { createdAt: 'desc' },
     select: { cause: true, createdAt: true },
   });

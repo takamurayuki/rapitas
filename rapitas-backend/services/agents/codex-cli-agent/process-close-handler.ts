@@ -10,6 +10,7 @@ import type { AgentArtifact, AgentExecutionResult, GitCommitInfo } from '../base
 import { createLogger } from '../../../config/logger';
 import { unregisterProcess } from '../agent-process-tracker';
 import { scheduleAgentReap } from '../agent-reap';
+import { getSpawnIdentity } from '../../../../scripts/process-kill/verified-kill.cjs';
 import { stopResourceSampling } from '../process-resource-sampler';
 import type { SelfVerificationReporter } from '../../workflow/self-verification-activity/activity-reporter';
 import { buildCloseResult, isSuccessfulClose } from './process-runner-close-result';
@@ -79,7 +80,12 @@ export function createCodexCloseHandler(
       // command the agent launched can outlive both the agent and the shell
       // that started it, and is then unreachable from the root.
       // Also sweeps detached processes naming the task worktree (agent-reap.ts).
-      scheduleAgentReap(closedPid, workDir);
+      scheduleAgentReap(
+        closedPid,
+        workDir,
+        undefined,
+        getSpawnIdentity(state.process)?.identity ?? null,
+      );
     }
 
     // Process any remaining buffered line

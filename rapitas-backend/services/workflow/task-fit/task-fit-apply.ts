@@ -9,10 +9,9 @@
  */
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
-import { writeTaskCriteria, type CriteriaWriteDb } from '../../task/task-criteria-write';
-import { parseSpecArray } from '../../intake/spec-quality-checker';
 import { recordTransition } from '../transition-recorder';
 import type { FitDecision, FitSplitPart, TaskFit } from './task-fit';
+import type { DroppedDependency } from './auto-split/task-fit-split-parts';
 import { DESIGN_QUESTION_PREFIX, SPLIT_OPTION, SPLIT_QUESTION_ID } from './task-fit-question';
 
 const log = createLogger('task-fit-apply');
@@ -22,13 +21,24 @@ export const TASK_FIT_CAUSES = {
   judged: 'task_fit_judged',
   splitApplied: 'task_fit_split_applied',
   splitFailed: 'task_fit_split_failed',
+  // NOTE: Added for #1615: the check after the first plan reads it so a task a
+  // person chose to keep whole is not split behind their back.
+  splitDeclined: 'task_fit_split_declined',
 } as const;
 
 /** Heading of the section the decisions are written under. */
 export const DECISION_HEADING = '## 決定事項（調査の判定）';
 
-/** What the question's metadata keeps so the answer can be applied. */
-export type StoredTaskFit = Pick<TaskFit, 'split' | 'openDecisions'>;
+/**
+ * What the question's metadata keeps so the answer can be applied. `deferred`:
+ * split after the rewrite and design answers; `retry`: an automatic split
+ * failed and the person is asked whether to try again (#1614).
+ */
+export type StoredTaskFit = Pick<TaskFit, 'split' | 'openDecisions'> & {
+  mode?: 'deferred' | 'retry';
+  /** Dependencies dropped for closing a cycle, kept for the split's record (R3). */
+  droppedDependencies?: DroppedDependency[];
+};
 
 /** One answered question. */
 export interface QuestionSelection {
@@ -117,8 +127,9 @@ const decided = (d: FitDecision, key: string): Decision[] =>
     }));
 
 /**
- * Adopt the recommended choices for a task the system filed. It is never split
- * unattended: filing tasks and narrowing criteria need a person.
+ * Adopt the recommended design choices for a task the system filed. A split
+ * by purpose is filed separately (auto-split/, #1614); an older size-only
+ * report is never split unattended.
  *
  * @param taskId - Task id / タスクID
  * @param fit - The researcher's report / 調査の申告
@@ -132,63 +143,25 @@ export async function adoptTaskFitRecommendations(taskId: number, fit: TaskFit):
   return fit.openDecisions.filter((d) => !d.recommended).map((d) => d.summary);
 }
 
-/** File parts 2.. as follow-ups waiting on the task, then narrow it to part 1. */
-async function applySplit(taskId: number, parts: FitSplitPart[]): Promise<Decision | null> {
-  const followUps: number[] = [];
-  try {
-    // NOTE: Imported here so that loading this module (the planner context
-    // does) does not pull the whole task service in.
-    const { createTask } = await import('../../task/task-mutations');
-    const { setPrerequisites } = await import('../../task/task-dependencies');
-    const task = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: { themeId: true, acceptanceCriteria: true },
-    });
-    if (!task) throw new Error('task not found');
-    for (const [i, part] of parts.slice(1).entries()) {
-      // The marker finds a follow-up filed by an earlier, interrupted attempt.
-      const marker = `分割元: #${taskId} / ${i + 2}`;
-      const existing = await prisma.task.findFirst({
-        where: { description: { contains: marker } },
-        select: { id: true },
-      });
-      const filed =
-        existing ??
-        (await createTask(prisma, {
-          title: part.title,
-          description: `${marker}\n\n${part.scope}`,
-          themeId: task.themeId ?? undefined,
-          acceptanceCriteria: part.acceptanceCriteria,
-        }));
-      if (!filed) throw new Error(`could not file part ${i + 2}`);
-      followUps.push(filed.id);
-      const linked = await setPrerequisites(filed.id, [taskId]);
-      if (!linked.ok) throw new Error(`dependency of #${filed.id} refused`);
-    }
-    const written = await writeTaskCriteria(prisma as unknown as CriteriaWriteDb, {
-      taskId,
-      next: { acceptanceCriteria: parts[0].acceptanceCriteria },
-      actor: 'user:task-fit',
-    });
-    if (!written.ok) throw new Error(`criteria refused: ${written.reason}`);
-    await recordTaskFit(taskId, TASK_FIT_CAUSES.splitApplied, {
-      before: parseSpecArray(task.acceptanceCriteria),
-      after: parts[0].acceptanceCriteria,
-      followUpTaskIds: followUps,
-    });
-    const rest = followUps.map((id) => `#${id}`).join('、');
-    return {
-      summary: '分割',
-      text: `このタスクは1部目「${parts[0].title}」（${parts[0].scope}）に絞る。残りは ${rest}`,
-    };
-  } catch (err) {
-    log.warn({ err, taskId, followUps }, '[task-fit] split failed — the task is left as it was');
-    await recordTaskFit(taskId, TASK_FIT_CAUSES.splitFailed, {
-      error: err instanceof Error ? err.message : String(err),
-      followUpTaskIds: followUps,
-    });
-    return null;
-  }
+/**
+ * File parts 2.. as follow-ups, then narrow the task to part 1.
+ *
+ * NOTE: Delegates to auto-split/task-fit-split.ts (#1614) so a person's answer
+ * and the automatic split file the same way. Imported here: a static import
+ * would form a cycle (task-fit-split imports this module).
+ */
+async function applySplit(
+  taskId: number,
+  parts: FitSplitPart[],
+  droppedDependencies: DroppedDependency[] = [],
+): Promise<Decision | null> {
+  const { runTaskFitSplit } = await import('./auto-split/task-fit-split');
+  const { toSplitParts } = await import('./auto-split/task-fit-split-parts');
+  const result = await runTaskFitSplit(taskId, toSplitParts(parts), {
+    actor: 'user:task-fit',
+    droppedDependencies,
+  });
+  return result.ok && result.decision ? result.decision : null;
 }
 
 /**
@@ -210,7 +183,11 @@ export async function applyTaskFitSelections(
     const picked = new Map(selections.map((s) => [s.questionId, s.selectedKey]));
     const parts = Array.isArray(fit.split) ? fit.split : [];
     const wantsSplit = picked.get(SPLIT_QUESTION_ID) === SPLIT_OPTION.split && parts.length >= 2;
-    const split = wantsSplit ? await applySplit(taskId, parts) : null;
+    const dropped = Array.isArray(fit.droppedDependencies) ? fit.droppedDependencies : [];
+    const split = wantsSplit ? await applySplit(taskId, parts, dropped) : null;
+    if (picked.get(SPLIT_QUESTION_ID) === SPLIT_OPTION.keep && parts.length >= 2) {
+      await recordTaskFit(taskId, TASK_FIT_CAUSES.splitDeclined, { stage: 'research' });
+    }
     const design = (Array.isArray(fit.openDecisions) ? fit.openDecisions : []).flatMap((d) =>
       decided(d, picked.get(`${DESIGN_QUESTION_PREFIX}${d.id}`) ?? ''),
     );

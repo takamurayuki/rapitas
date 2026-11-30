@@ -22,7 +22,11 @@ mock.module('./rag/search', () => ({
 }));
 
 let aiResponse = '判定: NO_CONTRADICTION';
-const sendAIMessage = mock(() => Promise.resolve({ content: aiResponse }));
+let beforeVerdict: (() => void) | undefined;
+const sendAIMessage = mock(() => {
+  beforeVerdict?.();
+  return Promise.resolve({ content: aiResponse });
+});
 mock.module('../../utils/ai-client', () => ({ sendAIMessage }));
 
 interface EntryLike {
@@ -31,6 +35,9 @@ interface EntryLike {
   content: string;
   decayScore: number;
   contentHash: string;
+  sourceType?: string;
+  validationStatus?: string;
+  entryVersion?: number;
 }
 
 // Distinct wording per id so isNearDuplicatePair's bigram-Jaccard check does
@@ -58,30 +65,49 @@ const contradictionDeleteCalls: Array<{ where: { id: number } }> = [];
 let existingContradiction: Record<string, unknown> | null = null;
 let openCount = 0;
 
-const entryUpdateMany = mock(() => Promise.resolve({ count: 2 }));
-
-mock.module('../../config/database', () => ({
-  prisma: {
-    knowledgeEntry: {
-      findUnique: mock((args: { where: { id: number } }) =>
-        Promise.resolve(entries.get(args.where.id) ?? null),
-      ),
-      update: mock(() => Promise.resolve({})),
-      updateMany: entryUpdateMany,
-    },
-    knowledgeContradiction: {
-      count: mock(() => Promise.resolve(openCount)),
-      findFirst: mock(() => Promise.resolve(existingContradiction)),
-      create: mock((args: { data: Record<string, unknown> }) => {
-        contradictionCreateCalls.push(args.data);
-        return Promise.resolve({ id: 1, ...args.data });
-      }),
-      delete: mock((args: { where: { id: number } }) => {
-        contradictionDeleteCalls.push(args);
-        return Promise.resolve({ id: args.where.id });
-      }),
-    },
+const entryUpdateMany = mock(
+  ({
+    where,
+  }: {
+    where: {
+      id: number | { in: number[] };
+      entryVersion?: number;
+      validationStatus?: { not: string };
+    };
+  }) => {
+    if (typeof where.id !== 'number') return Promise.resolve({ count: 2 });
+    const row = entries.get(where.id);
+    const current =
+      row &&
+      row.entryVersion === where.entryVersion &&
+      row.validationStatus !== where.validationStatus?.not;
+    return Promise.resolve({ count: current ? 1 : 0 });
   },
+);
+
+const models = {
+  knowledgeEntry: {
+    findUnique: mock((args: { where: { id: number } }) =>
+      Promise.resolve(entries.get(args.where.id) ?? null),
+    ),
+    update: mock(() => Promise.resolve({})),
+    updateMany: entryUpdateMany,
+  },
+  knowledgeContradiction: {
+    count: mock(() => Promise.resolve(openCount)),
+    findFirst: mock(() => Promise.resolve(existingContradiction)),
+    create: mock((args: { data: Record<string, unknown> }) => {
+      contradictionCreateCalls.push(args.data);
+      return Promise.resolve({ id: 1, ...args.data });
+    }),
+    delete: mock((args: { where: { id: number } }) => {
+      contradictionDeleteCalls.push(args);
+      return Promise.resolve({ id: args.where.id });
+    }),
+  },
+};
+mock.module('../../config/database', () => ({
+  prisma: { ...models, $transaction: async (fn: (tx: typeof models) => unknown) => fn(models) },
 }));
 
 /** Structured CONTRADICTION response with both claims well over the length gate. */
@@ -115,11 +141,34 @@ beforeEach(() => {
   existingContradiction = null;
   openCount = 0;
   aiResponse = '判定: NO_CONTRADICTION';
+  beforeVerdict = undefined;
   sendAIMessage.mockClear();
   entryUpdateMany.mockClear();
 });
 
 describe('detectContradictions', () => {
+  test('矛盾の照会中に教訓を取り消したら旧判定を保存しない', async () => {
+    entries.set(
+      2,
+      entry(2, { sourceType: 'supervisor_lesson', entryVersion: 1, validationStatus: 'pending' }),
+    );
+    aiResponse = structuredContradiction(0.9);
+    beforeVerdict = () => {
+      entries.get(2)!.validationStatus = 'rejected';
+    };
+    expect(await detectContradictions(1)).toBe(0);
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    expect(contradictionCreateCalls).toEqual([]);
+  });
+
+  test('取消済みの教訓を矛盾の候補として使わない', async () => {
+    entries.set(2, entry(2, { sourceType: 'supervisor_lesson', validationStatus: 'rejected' }));
+    aiResponse = structuredContradiction(0.9);
+    expect(await detectContradictions(1)).toBe(0);
+    expect(sendAIMessage).not.toHaveBeenCalled();
+    expect(contradictionCreateCalls).toEqual([]);
+  });
+
   test('LLM verdict NO_CONTRADICTION does not create a record', async () => {
     aiResponse = '判定: NO_CONTRADICTION';
 

@@ -661,7 +661,9 @@
       "branchNameHint": "（空欄で自動生成）",
       "branchNamePlaceholder": "自動生成されます",
       "baseBranchLabel": "ベースブランチ",
-      "baseBranchHint": "（PR作成先 / 分岐元）"
+      "baseBranchHint": "（PR作成先 / 分岐元）",
+      "settingsTitle": "実行の設定",
+      "instructionsInTask": "エージェントへの指示は、タスクの説明に書いてください。"
     },
     "executionRunningPanel": {
       "questionTitle": "Claude Codeからの質問",

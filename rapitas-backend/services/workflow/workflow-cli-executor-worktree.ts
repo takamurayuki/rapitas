@@ -7,6 +7,12 @@
  * theme directory or, when it is off the base tip, a base-branch snapshot. Not responsible for prompt building or execution.
  */
 import { execSync } from 'child_process';
+import { prisma } from '../../config';
+import {
+  observeResumeDispatch,
+  resumedPhase,
+  verifyResumeLocation,
+} from './auto-run/ci-wait/ci-repair-handoff';
 import {
   resolvePreferredBaseBranch,
   resolveTaskTitle,
@@ -53,23 +59,37 @@ export async function resolveExecutionWorkdir(params: {
   const themeWorkDir = taskWithTheme?.theme?.workingDirectory || null;
   const isImplementationRole = transition.role === 'implementer';
   const isVerifierRole = transition.role === 'verifier' || transition.role === 'auto_verifier';
-  // CRITICAL: implementer / verifier must run inside the per-task git worktree
-  // that the original execute-route call created via executeSetup. Without
-  // this, code edits land directly on the dev project root, no branch is
-  // produced, and the auto-commit/PR pipeline can't fire (no diff to compare,
-  // no branch to push). Earlier code defaulted to `themeWorkDir` which is the
-  // dev project ROOT — the user reported "worktree が作成されない / コミット
-  // も PR も作られない" exactly because of this regression.
-  // Look up the most recent session for THIS task that already has a
-  // worktreePath. The execute-route's research mode setup or a prior
-  // implementer run is the usual source. We resolve this BEFORE creating
-  // the new session so the new session can inherit the worktree path
-  // immediately (and the agent runs inside it).
   let resolvedWorktreePath: string | null = null;
   let resolvedBranchName: string | null = null;
+  const resume = resumedPhase.getStore();
+  if (resume?.taskId === taskId) {
+    try {
+      const worktree = await verifyResumeLocation(prisma, resume, taskWithTheme?.workflowStatus);
+      resolvedWorktreePath = worktree?.path ?? null;
+      resolvedBranchName = worktree?.branch ?? null;
+    } catch (err) {
+      const held = err instanceof Error ? err.message : String(err);
+      log.warn(
+        { taskId, held, itemId: resume.claim.itemId },
+        '作業場所を確認できないため CI 修正後の再開を保留',
+      );
+      return {
+        resolvedWorktreePath,
+        resolvedBranchName,
+        effectiveWorkDir: process.cwd(),
+        abort: {
+          success: true,
+          skipped: true,
+          held,
+          role: transition.role,
+          status: resume.entry.phase as WorkflowAdvanceResult['status'],
+        },
+      };
+    }
+  }
   // A revised plan must inspect the implementation that was actually verified,
   // including uncommitted files. Reuse only; planning must not recreate it.
-  if (transition.role === 'planner') {
+  if (!resolvedWorktreePath && transition.role === 'planner') {
     const prior = await resolveLatestSessionWorktree(taskId);
     if (prior?.worktreePath && canReuseWorktree(prior.worktreePath)) {
       resolvedWorktreePath = prior.worktreePath;
@@ -96,7 +116,7 @@ export async function resolveExecutionWorkdir(params: {
       );
     }
   }
-  if (isImplementationRole || isVerifierRole) {
+  if (!resolvedWorktreePath && (isImplementationRole || isVerifierRole)) {
     const sessionWithWorktree = await resolveLatestSessionWorktree(taskId);
     // Only REUSE a recorded worktree if it still exists ON DISK. A prior
     // session may record a worktreePath that was later removed (a stop/cleanup,
@@ -207,11 +227,6 @@ export async function resolveExecutionWorkdir(params: {
       }
     }
   }
-  // CRITICAL: implementer / verifier must run inside the per-task git
-  // worktree. Earlier code defaulted to `themeWorkDir` which is the dev
-  // project ROOT — the user reported "worktree が作成されない / コミット
-  // も PR も作られない" exactly because of this regression.
-  //
   // Investigation roles (researcher / planner) get themeWorkDir, NOT the
   // backend's own cwd. They previously always ran in C:\...\rapitas-backend,
   // so every non-rapitas theme had its codebase investigated against RAPITAS:
@@ -271,5 +286,6 @@ export async function resolveExecutionWorkdir(params: {
     };
   }
 
+  if (resume?.taskId === taskId) observeResumeDispatch(prisma, orchestrator, resume);
   return { resolvedWorktreePath, resolvedBranchName, effectiveWorkDir };
 }

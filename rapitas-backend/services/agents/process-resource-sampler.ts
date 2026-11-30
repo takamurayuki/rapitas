@@ -211,11 +211,13 @@ async function sampleOnce(pid: number): Promise<void> {
  * the same PID is a no-op (the existing timer keeps running).
  *
  * @param pid - Target process ID / 対象PID
+ * @param opts.workdir - Worktree the agent runs in; its descendants are kept for
+ *        the phase-end residue sweep (task 1575) / エージェントの作業ディレクトリ
  */
-export function startResourceSampling(pid: number): void {
+export function startResourceSampling(pid: number, opts: { workdir?: string } = {}): void {
   if (registry.has(pid)) return;
   // Every agent run comes through here, so its descendants are recorded too.
-  startTrackingDescendants(pid);
+  startTrackingDescendants(pid, opts.workdir ? { workdir: opts.workdir } : {});
 
   // Chained rather than setInterval: the gap changes between samples, and a
   // one-shot chain also guarantees two samples never overlap — a Windows

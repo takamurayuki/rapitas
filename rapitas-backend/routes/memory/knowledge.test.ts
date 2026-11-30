@@ -152,3 +152,30 @@ describe('POST /knowledge/:id/pin', () => {
     expect(mockPinKnowledgeEntry).not.toHaveBeenCalled();
   });
 });
+
+describe('監督の教訓の口（task 1606）', () => {
+  beforeEach(resetMocks);
+
+  it('汎用の POST /knowledge では sourceType supervisor_lesson を名乗れず 400', async () => {
+    const res = await knowledgeRoutes.handle(
+      new Request(BASE, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceType: 'supervisor_lesson', title: 't', content: 'c' }),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(mockCreateKnowledgeEntry).not.toHaveBeenCalled();
+  });
+
+  it('教訓の API が /knowledge/supervisor-lessons に載り、ヘッダーなしは 403', async () => {
+    const res = await knowledgeRoutes.handle(
+      new Request(`${BASE}/supervisor-lessons`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lessons: [] }),
+      }),
+    );
+    expect(res.status).toBe(403);
+  });
+});

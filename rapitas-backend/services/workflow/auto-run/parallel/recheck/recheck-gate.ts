@@ -7,6 +7,8 @@
  * repository right before its implementer starts. It proceeds when nothing
  * collides and is held (the runner re-queues it) when something does; the
  * reason goes to WorkflowTransition metadata and the cycle log once per change.
+ * Since task 1574 it first requires the theme slot and a running queue item of
+ * any task whose theme has auto-run enabled (see ../slot).
  * Not responsible for selection or for the open-PR overlap hold.
  */
 import { createLogger } from '../../../../../config/logger';
@@ -22,6 +24,10 @@ import {
   type RecheckOpponent,
 } from './recheck-opponents';
 import { holdImplementer as hold, noOpponent } from './recheck-hold';
+import { findCollision } from './recheck-judge';
+import { resolveThemeSlot } from '../slot/theme-slot-policy';
+import { guardSlotRequirements } from '../slot/slot-gate';
+import { guardEnrolledParallel } from '../slot/enrolled-parallel';
 
 const log = createLogger('workflow:parallel-recheck');
 
@@ -41,6 +47,10 @@ export interface RecheckGateDeps {
     readPlan: (taskId: number) => Promise<string | null>,
   ) => Promise<ParallelVerdict>;
   now: () => number;
+  /** Queue a held task with its themeId. */
+  enqueue: (item: { taskId: number; themeId: number; priority: number }) => Promise<unknown>;
+  /** Release an approved task's waiting_approval item back to queued. */
+  syncApproval: (taskId: number, prisma: unknown) => Promise<unknown>;
 }
 
 type Client = Parameters<typeof import('../parallel-filter').buildParallelFilter>[0];
@@ -49,8 +59,11 @@ const defaultDeps: RecheckGateDeps = {
   getPrisma: async () => (await import('../../../../../config')).prisma,
   readActiveSet: async (prisma, themeId) =>
     (await import('../theme-active-set')).readThemeActiveSet(prisma as Client, themeId),
+  // Strict: an unreadable peer list must reach the gate as a failure, not as "no peers".
   loadPeers: async (prisma, themeId) =>
-    (await import('../repository-peers')).loadRepositoryPeerActiveTasks(prisma as Client, themeId),
+    (await import('../repository-peers')).loadRepositoryPeerActiveTasks(prisma as Client, themeId, {
+      strict: true,
+    }),
   readMode: async (prisma, taskId) => {
     const row = await (prisma as Client).task.findUnique({
       where: { id: taskId },
@@ -73,6 +86,13 @@ const defaultDeps: RecheckGateDeps = {
     return filter({ id: candidateId, status: 'todo' });
   },
   now: () => Date.now(),
+  enqueue: async (item) =>
+    (await import('../../../workflow-queue')).WorkflowQueueService.getInstance().enqueue(item),
+  syncApproval: async (taskId, prisma) =>
+    (await import('../../../plan-approval-queue-sync')).syncQueueAfterPlanApproval(
+      taskId,
+      prisma as Client,
+    ),
 };
 
 /** The slice of the resolved task the gate needs. */
@@ -84,7 +104,7 @@ export interface RecheckGateTask {
 export type RecheckGateOutcome = { done: true; result: WorkflowAdvanceResult } | { done: false };
 
 /**
- * Re-check a planless-selected companion right before its implementer.
+ * Gate the implementer: theme slot and running item, then the parallel judgement.
  *
  * @param taskId - Task about to run its implementer / 実装に入るタスク
  * @param transition - Resolved role transition / 遷移
@@ -114,7 +134,16 @@ export async function guardParallelRecheck(
     log.warn({ err, taskId }, '[parallel-recheck] mark read failed — holding');
     return hold(ctx, null, noOpponent('mark_read_failed', 'could not read the re-check mark'));
   }
+  const slot = await resolveThemeSlot(prisma, taskId);
+  const input = { ctx, d, cwd: task.theme?.workingDirectory ?? null, workflowMode };
+  if (slot.kind !== 'not_required') {
+    const missing = await guardSlotRequirements(input, slot, mark.pending ? mark.markAt : null);
+    if (missing) return missing;
+  }
   if (!mark.pending || mark.markAt == null) {
+    if (slot.kind === 'enrolled') {
+      return (await guardEnrolledParallel(input, slot)) ?? { done: false };
+    }
     clearRecheckHold(taskId);
     return { done: false };
   }
@@ -154,32 +183,11 @@ export async function guardParallelRecheck(
     return hold(ctx, markAt, noOpponent('candidate_files_missing', 'no planned files to compare'));
   }
 
-  const cwd = task.theme?.workingDirectory ?? null;
-  for (const o of opponents) {
-    const verdict = await d.judge(prisma, o, taskId, cwd, readPlan).catch(
-      (err): ParallelVerdict => ({
-        ok: false,
-        reason: 'judge_failed',
-        detail: err instanceof Error ? err.message : String(err),
-      }),
-    );
-    if (verdict.ok) continue;
-    const actFiles = rules.collectPlanFiles(await readPlan(o.taskId));
-    const files =
-      verdict.reason === 'file_overlap'
-        ? rules.overlappingEntries(candFiles, actFiles)
-        : verdict.reason === 'conflict_prone_file'
-          ? [...new Set(rules.blockingConflictProneHits(candFiles, actFiles).map((h) => h.file))]
-          : [];
-    return hold(ctx, markAt, {
-      opponentTaskId: o.taskId,
-      reason: verdict.reason,
-      detail: verdict.detail,
-      files,
-      // A lookup error is not a wait on the opponent; let the backstop see it.
-      exempt: verdict.reason !== 'judge_failed',
-    });
-  }
+  const collision = await findCollision(
+    { judge: d.judge, prisma, taskId, cwd: input.cwd, readPlan },
+    opponents,
+  );
+  if (collision) return hold(ctx, markAt, collision);
 
   clearRecheckHold(taskId);
   const model = (prisma as { workflowTransition?: { create?: (a: unknown) => Promise<unknown> } })

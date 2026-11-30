@@ -67,6 +67,20 @@ mock.module('./self-verification-activity', () => ({
   getActivityStore: () => ({ markStarted: markStartedMock, markFinished: markFinishedMock }),
 }));
 
+// Task 1583: the advisory self-review runs beside the gate. Mirrors every value export.
+let selfReviewImpl: () => Promise<unknown> = async () => ({
+  status: 'ok',
+  model: 'm',
+  findings: [{ key: 'boundary|AC1|a.ts', severity: 'major' }],
+  scenarioRows: [{ id: 'AC1-main' }],
+});
+const runSelfReviewForJobMock = mock(() => selfReviewImpl());
+mock.module('./self-check/self-review-once', () => ({
+  PANEL_EVENTS: {},
+  panelCorrelationId: () => 'c',
+  runSelfReviewForJob: runSelfReviewForJobMock,
+}));
+
 const { beginVerificationRun, runVerificationGateAndRecord } =
   await import('./verification-job-runner');
 

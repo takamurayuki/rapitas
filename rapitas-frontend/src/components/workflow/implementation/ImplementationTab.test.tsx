@@ -125,6 +125,9 @@ describe('ImplementationTab', () => {
     expect(within(verification).getByText(/testPassed.*40/)).toBeInTheDocument();
     expect(within(verification).getByText(/testFailed.*2/)).toBeInTheDocument();
     expect(within(verification).getByText('bun test a.test.ts')).toBeInTheDocument();
+    // The long command folds away behind a short tool / package / file-count label.
+    expect(within(verification).getByText('verification.tool.bunTest')).toBeInTheDocument();
+    expect(within(verification).getByText(/verification\.fileCount.*1/)).toBeInTheDocument();
     expect(within(verification).getByText('verification.stale')).toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: 'openExecutionLog' })).toBeInTheDocument();

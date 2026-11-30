@@ -18,7 +18,7 @@ import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import type { VerifierTexts } from './workflow-role-prompts';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
-import { buildPreviousRoundSection } from './verify-previous-round';
+import { buildVerifyRoundContext } from './verify-round';
 import { withInterleavingCheck } from './planner-interleaving-guidance';
 import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
@@ -76,6 +76,11 @@ Preserve command exit codes before formatting output: piping a command into tail
   // Task 1599: in a CI-repair round, name the one head SHA whose CI may be judged.
   const ciRepairJudge = await loadCiRepairJudgeSection(taskId).catch(() => '');
   if (ciRepairJudge) ctx += `\n\n${ciRepairJudge}`;
+  // Task 1622: name the follow-ups a grown plan was carved out to, for verify.md.
+  const carveOut = await import('./plan-growth/plan-carve-out')
+    .then((m) => m.buildCarveOutVerifierSection(taskId, language))
+    .catch(() => '');
+  if (carveOut) ctx += `\n\n${carveOut}`;
   // Recall prior knowledge for the verifier too — failure lessons from
   // similar tasks tell it exactly which regressions to probe for.
   const verifierMemory = await observeWorkflowStage(taskId, 'context.buildMemoryContext', () =>
@@ -121,9 +126,9 @@ Preserve command exit codes before formatting output: piping a command into tail
   if (gatePrecision) {
     ctx += `\n\n${gatePrecision}`;
   }
-  // The model can change between rounds; hand over what the last one decided.
-  const previousRound = await buildPreviousRoundSection(taskId, language).catch(() => '');
-  if (previousRound) ctx += `\n\n${previousRound}`;
+  // Carry-over, then the scenario table (round 1) or narrowed scope, plus the self-check (1583).
+  const round = await buildVerifyRoundContext(taskId, language).catch(() => '');
+  if (round) ctx += `\n\n${round}`;
   if (plan) {
     ctx += `\n\n${texts.planHeader}\n\n${plan}`;
   }

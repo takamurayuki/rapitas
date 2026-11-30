@@ -10,7 +10,6 @@ import { createLogger } from '../../config/logger';
 import { isTaskExecutionLocked } from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { shouldAutoApprovePlan } from './workflow-runner-item-helpers';
-import type { WorkflowQueueService } from './workflow-queue';
 
 const log = createLogger('workflow-runner');
 
@@ -23,7 +22,9 @@ const log = createLogger('workflow-runner');
  * @returns 'continue' to re-read the status, 'break' to leave the loop. / ループの次の動き
  */
 export async function settlePlanCreated(
-  queue: Pick<WorkflowQueueService, 'updateStatus'>,
+  queue: {
+    updateStatus(id: number, status: string, extra?: { currentPhase?: string }): Promise<unknown>;
+  },
   item: { id: number; taskId: number },
   broadcast: (itemId: number, taskId: number, event: string, phase: string) => void,
 ): Promise<'continue' | 'break'> {
@@ -38,6 +39,21 @@ export async function settlePlanCreated(
     broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
     return 'break';
   }
+  // Task 1622: a version grown past the first approved one is carved out, not approved.
+  // The loop drives the planner itself, so no redispatch; held versions wait for a person.
+  // A plan still under critique may be bounced, so it is not judged until the verdict.
+  if (hasCritiqueInFlight(item.taskId)) {
+    await awaitCriticSettled(item.taskId);
+    return 'continue';
+  }
+  const { evaluatePlanGrowth } = await import('./plan-growth/plan-growth-gate');
+  const growth = await evaluatePlanGrowth(item.taskId, { approver: 'system', redispatch: false });
+  if (growth.verdict === 'hold') {
+    await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
+    broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
+    return 'break';
+  }
+  if (growth.verdict !== 'pass') return 'continue';
 
   // NOTE: No await may be added between these two checks and the update below.
   // The CLI harvest path writes plan_created and registers its critique while
@@ -58,13 +74,33 @@ export async function settlePlanCreated(
   // plan or a human decision made since the status was read is not overwritten.
   // Keep task.status in sync with the workflow phase so the subtask-completion handler
   // (which reads both fields) never sees a stale status and strands the parent.
-  const approved = await prisma.task.updateMany({
-    where: { id: item.taskId, workflowStatus: 'plan_created', updatedAt: judged.updatedAt },
-    data: { workflowStatus: 'plan_approved', status: 'in-progress' },
+  const approved = await prisma.$transaction(async (tx) => {
+    const result = await tx.task.updateMany({
+      where: { id: item.taskId, workflowStatus: 'plan_created', updatedAt: judged.updatedAt },
+      data: { workflowStatus: 'plan_approved', status: 'in-progress' },
+    });
+    // 承認と起点の境界を不可分に保存し、古い回答による次版の許可を防ぐ。
+    if (result.count === 1)
+      await tx.workflowTransition.create({
+        data: {
+          taskId: item.taskId,
+          fromStatus: 'plan_created',
+          toStatus: 'plan_approved',
+          actor: 'system',
+          cause: 'auto_approve_plan',
+          phase: 'plan',
+          metadata: JSON.stringify({ source: 'runner' }),
+        },
+      });
+    return result;
   });
   if (approved.count === 1) {
     broadcast(item.id, item.taskId, 'phase_completed', 'plan_created');
     log.info(`[WorkflowRunner] Plan auto-approved for task ${item.taskId}`);
+    if (growth.content != null) {
+      const { recordPlanBaseline } = await import('./plan-growth/plan-baseline');
+      await recordPlanBaseline(item.taskId, growth.content, 'runner');
+    }
   }
   return 'continue';
 }

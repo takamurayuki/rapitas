@@ -10,6 +10,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../plan-decision/plan-decision-causes';
 
 /**
  * Whether a task is parked WAITING FOR A USER'S ANSWER, which
@@ -87,7 +88,11 @@ export async function resolveLastProgressAt(
 ): Promise<number> {
   const [lastTransition, lastBeat] = await Promise.all([
     prisma.workflowTransition
-      .findFirst({ where: { taskId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } })
+      .findFirst({
+        where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      })
       .catch(() => null),
     prisma.agentExecution
       .findFirst({

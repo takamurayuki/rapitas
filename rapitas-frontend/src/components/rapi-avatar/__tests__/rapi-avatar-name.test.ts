@@ -12,7 +12,9 @@ import { join } from 'node:path';
 /** Where the avatar's strings live, per locale. */
 const fragment = (locale: string) =>
   JSON.parse(
-    readFileSync(join(process.cwd(), 'messages/fragments', locale, '07-settings.json'), 'utf8'),
+    // NOTE: rapiAvatar moved from 07-settings to its own fragment in #1786; this kept
+    // reading the old file and failed unnoticed (it is not in ci-gate-tests.txt).
+    readFileSync(join(process.cwd(), 'messages/fragments', locale, '62-rapiAvatar.json'), 'utf8'),
   ) as { rapiAvatar?: { name?: string } };
 
 describe('the character has a name in every locale', () => {

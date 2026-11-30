@@ -123,6 +123,7 @@ export async function findRelevantKnowledgeForAgent(task: {
   const entries = await prisma.knowledgeEntry.findMany({
     where: {
       forgettingStage: { in: ['active', 'dormant'] },
+      validationStatus: { not: 'rejected' },
       confidence: { gte: 0.5 },
       OR: keywords.slice(0, 4).map((kw) => ({
         OR: [

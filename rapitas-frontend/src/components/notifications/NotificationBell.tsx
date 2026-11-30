@@ -104,6 +104,8 @@ export default function NotificationBell() {
       {isOpen && (
         <div
           role="menu"
+          // ラピ's split pane leaves a hole here instead of covering it (rapi-cutouts.ts).
+          data-rapi-cutout="true"
           aria-label={t('title')}
           className="absolute right-0 mt-2 w-80 bg-white dark:bg-indigo-dark-900 rounded-xl shadow-lg border border-zinc-200 dark:border-zinc-700 overflow-hidden z-50"
         >

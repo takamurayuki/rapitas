@@ -173,3 +173,41 @@ describe('generateEmbeddings', () => {
     expect(await generateEmbeddings([])).toEqual([]);
   });
 });
+
+describe('同時の初期化と reset（task 1606 M5）', () => {
+  test('初期化中に届いた2つ目の呼び出しも同じ初期化を待ち、無効扱いにならない', async () => {
+    const [a, b] = await Promise.all([ensureEmbeddingReady(), ensureEmbeddingReady()]);
+    expect(a).toBe(LEGACY_EMBEDDING_MODEL);
+    expect(b).toBe(LEGACY_EMBEDDING_MODEL);
+  });
+
+  test('初期化の途中で reset されたら、古い初期化の結果で新しい状態を上書きしない', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    mockCreatePipeline.mockImplementationOnce(async (_task: string, _model: string) => {
+      await gate;
+      return (text: string) => Promise.resolve({ data: new Float32Array(4).fill(text.length) });
+    });
+    const stale = ensureEmbeddingReady().catch(() => 'stale-failed');
+    await Promise.resolve();
+    resetEmbeddingPipeline();
+    process.env.RAPITAS_EMBEDDING_MODEL = 'Xenova/multilingual-e5-small';
+    const fresh = await ensureEmbeddingReady();
+    release();
+    await stale;
+    expect(fresh).toBe('Xenova/multilingual-e5-small');
+    expect(getActiveEmbeddingModel()).toBe('Xenova/multilingual-e5-small');
+  });
+
+  test('e5 では検索文に query: を1回だけ付けて生成する', async () => {
+    process.env.RAPITAS_EMBEDDING_MODEL = 'Xenova/multilingual-e5-small';
+    const seen: string[] = [];
+    mockCreatePipeline.mockImplementationOnce(async () => (text: string) => {
+      seen.push(text);
+      return Promise.resolve({ data: new Float32Array(4) });
+    });
+    const r = await generateEmbedding('質問', 'query');
+    expect(r.model).toBe('Xenova/multilingual-e5-small');
+    expect(seen).toEqual(['query: 質問']);
+  });
+});

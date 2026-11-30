@@ -65,7 +65,24 @@
         "failed": "失敗",
         "notRun": "未実行"
       },
-      "advisory": "（参考）"
+      "advisory": "（参考）",
+      "commandsTitle": "実行したコマンド",
+      "checksTitle": "チェックの内訳",
+      "exit": "終了コード {code}",
+      "exitNone": "終了コード記録なし",
+      "fileCount": "{count} ファイル",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier（書式）",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "型チェック",
+        "other": "その他"
+      },
+      "package": {
+        "backend": "バックエンド",
+        "frontend": "フロントエンド"
+      }
     }
   }
 }

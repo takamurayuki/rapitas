@@ -37,7 +37,10 @@ import {
 } from './workflow-reconciler-requeue';
 import { flagOrphanTasks } from './workflow-reconciler-orphan-flag';
 import { clearStaleHalts } from './workflow-reconciler-stale-halt';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+// NOTE: The zombie-session heal moved to workflow-reconciler-zombie (file-size limit);
+// its decision and threshold stay re-exported for existing importers.
+import { healZombieSessions } from './workflow-reconciler-zombie';
+export { STALE_SESSION_MS, shouldFinalizeSession } from './workflow-reconciler-zombie';
 
 export { STALE_TASK_MS } from './workflow-reconciler-requeue';
 
@@ -45,12 +48,6 @@ const log = createLogger('workflow-reconciler');
 
 const RECONCILE_INTERVAL_MS = 60_000;
 const STARTUP_DELAY_MS = 30_000;
-/**
- * A session active with NO activity for this long cannot be a legitimate phase:
- * it exceeds the WorkflowRunner phase timeout (30m) + margin, so it is abandoned.
- * Kept above the phase timeout deliberately to avoid finalizing a live long run.
- */
-export const STALE_SESSION_MS = 45 * 60 * 1000;
 /**
  * Settle window before healing a status=in-progress / workflowStatus=completed
  * desync. Short (the workflow is already terminal) but non-zero so we never race
@@ -62,95 +59,6 @@ const PHANTOM_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let inFlight = false;
-
-/**
- * Pure decision: should an active session be finalized as abandoned?
- * Stale beyond the threshold AND not legitimately waiting on the user.
- *
- * @param args.lastActivityAtMs - Session lastActivityAt (ms). / 最終活動時刻
- * @param args.nowMs - Current time (ms). / 現在時刻
- * @param args.latestExecStatus - Latest execution status, if any. / 最新実行status
- * @param args.taskWorkflowStatus - Owning task's workflowStatus. / タスクのworkflowStatus
- * @param args.staleMs - Staleness threshold. / 陳腐化閾値
- * @returns true when safe to finalize. / 終端化してよいか
- */
-export function shouldFinalizeSession(args: {
-  lastActivityAtMs: number;
-  nowMs: number;
-  latestExecStatus?: string | null;
-  taskWorkflowStatus?: string | null;
-  staleMs?: number;
-}): boolean {
-  const stale = args.nowMs - args.lastActivityAtMs >= (args.staleMs ?? STALE_SESSION_MS);
-  if (!stale) return false;
-  if (args.latestExecStatus === 'waiting_for_input') return false; // awaiting user answer
-  if (args.taskWorkflowStatus === 'awaiting_question') return false; // awaiting clarification
-  return true;
-}
-
-/** Finalize abandoned active sessions (and their stuck executions). */
-async function healZombieSessions(nowMs: number): Promise<number> {
-  const cutoff = new Date(nowMs - STALE_SESSION_MS);
-  const sessions = await prisma.agentSession
-    .findMany({
-      // Heal BOTH 'active' AND 'running' zombies. verification-retry sets a
-      // session to status:'running'; if that run then crashes/is interrupted, the
-      // session stays 'running' forever — the reconciler used to only finalize
-      // 'active', so a 'running' zombie blocked auto-run permanently (it waits on
-      // the dead session and never advances; e.g. task 253 stuck at plan_approved
-      // with a running session but no live agent process).
-      where: { status: { in: ['active', 'running'] }, lastActivityAt: { lt: cutoff } },
-      select: {
-        id: true,
-        lastActivityAt: true,
-        config: { select: { taskId: true } },
-        agentExecutions: {
-          where: NOT_REVIEW_COST_ROW,
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-          select: { status: true },
-        },
-      },
-    })
-    .catch(() => []);
-
-  let healed = 0;
-  for (const s of sessions) {
-    const taskId = s.config?.taskId;
-    const task = taskId
-      ? await prisma.task
-          .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
-          .catch(() => null)
-      : null;
-    if (
-      !shouldFinalizeSession({
-        lastActivityAtMs: s.lastActivityAt.getTime(),
-        nowMs,
-        latestExecStatus: s.agentExecutions[0]?.status,
-        taskWorkflowStatus: task?.workflowStatus,
-      })
-    ) {
-      continue;
-    }
-    await prisma.agentSession
-      .update({
-        where: { id: s.id },
-        data: {
-          status: 'cancelled',
-          errorMessage: 'Reconciler: abandoned active session (>45m idle)',
-        },
-      })
-      .catch(() => {});
-    await prisma.agentExecution
-      .updateMany({
-        where: { sessionId: s.id, status: { in: ACTIVE_EXEC } },
-        data: { status: 'failed', completedAt: new Date(), errorMessage: 'Reconciler: abandoned' },
-      })
-      .catch(() => {});
-    healed++;
-  }
-  return healed;
-}
 
 /** Clear worktreePath on terminal sessions whose worktree no longer exists. */
 async function clearPhantomWorktrees(nowMs: number): Promise<number> {

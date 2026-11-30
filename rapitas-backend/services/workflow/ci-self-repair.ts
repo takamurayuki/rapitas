@@ -10,44 +10,29 @@
  * verify-self-repair, but triggered by CI failure AFTER completion rather than a
  * self-contradicting verify.md DURING the workflow.
  */
-import { exec } from 'node:child_process';
-import { promisify } from 'node:util';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { readWorkflowFile, writeWorkflowFile } from './workflow-file-utils';
 import { recordTransition } from './transition-recorder';
 import { WorkflowQueueService } from './workflow-queue';
 import { countWithFailClosed } from '../../utils/database/fail-closed-count';
-import { ghPath, readPrChecks, readHeadSha } from './auto-merge-checks';
+import { readHeadSha } from './auto-merge-checks';
 import { DEFAULT_MAX_CI_REPAIRS } from './blocked-task-policy';
 import { CI_REPAIR_WORKTREE_GUIDANCE } from './ci-repair-guidance';
-const execAsync = promisify(exec);
+import { fetchFailedCheckLogExcerpt } from './ci-repair-feedback';
+
 const log = createLogger('workflow:ci-self-repair');
 
-/** WorkflowTransition.cause used to count + identify CI-repair bounces. */
-export const CI_REPAIR_CAUSE = 'ci_repair';
-
-/**
- * WorkflowTransition.cause recorded when the post-repair re-enqueue fails for
- * a reason OTHER than a race (`already in the queue`). Before this cause
- * existed, that failure left `task.status='in-progress'` with nobody holding a
- * `WorkflowQueueItem` — an orphan that only `requeueOrphanTasks` (45-minute
- * poll, `workflow-reconciler-requeue.ts`) would eventually notice (task 786 /
- * #785: the 16:50:13 reconciler_requeue matched this exact enqueue-failure
- * shape). Reverting `status` to 'todo' immediately lets the next reconcile
- * pass (60s) pick it back up instead of waiting 45 minutes.
- */
-export const ENQUEUE_FAILED_CAUSE = 'workflow_queue_enqueue_failed';
-
-/** Per-check tail budget for CI log excerpts injected into the feedback. */
-const MAX_LOG_LINES_PER_CHECK = 50;
-/** Total byte budget (across all checks) for CI log excerpts. */
-const MAX_LOG_EXCERPT_BYTES = 8 * 1024;
+import { CI_REPAIR_CAUSE, enqueueAutoRunCiRepair } from './auto-run/ci-wait/ci-repair-admission';
+import { enqueueLegacyCiRepair, ENQUEUE_FAILED_CAUSE } from './repair-queue-acquire';
+export { CI_REPAIR_CAUSE, ENQUEUE_FAILED_CAUSE };
 
 /** PR coordinates for reading CI logs. Optional — omitted by direct/test callers. */
 export interface CiRepairContext {
   cwd: string;
   prNumber: number;
+  /** Extra section appended in full to the feedback (e.g. CodeQL alerts). */
+  appendix?: string;
 }
 
 export interface CiRepairResult {
@@ -80,71 +65,6 @@ async function resolveImplementEntryStatus(
     .findFirst({ where: { taskId, fileType: 'plan' }, select: { id: true } })
     .catch(() => null);
   return plan ? 'plan_approved' : 'research_done';
-}
-
-/**
- * Fetch the failed-step log tails for the given failing checks via the gh CLI.
- * Fully fail-open: any gh error (per check or for the whole listing) degrades to
- * a smaller — possibly empty — excerpt, never an exception. The excerpt exists
- * because a bounced implementer previously got only check NAMES, leaving it
- * blind to CI-only failures it cannot reproduce locally (task 537 / PR #339).
- *
- * @param cwd - Repo working directory / リポジトリ作業ディレクトリ
- * @param prNumber - PR number / PR番号
- * @param failedChecks - Names of the failing checks. / 失敗チェック名
- * @returns Markdown sections (max 50 lines/check, 8KB total), '' when nothing
- *   could be fetched. / ログ抜粋（取得不能時は空文字列）
- */
-async function fetchFailedCheckLogExcerpt(
-  cwd: string,
-  prNumber: number,
-  failedChecks: string[],
-): Promise<string> {
-  const checks = await readPrChecks(cwd, prNumber).catch(() => null);
-  if (!checks) return '';
-  const linkByName = new Map(checks.filter((c) => c.link).map((c) => [c.name, c.link as string]));
-
-  const sections: string[] = [];
-  let usedBytes = 0;
-  for (const name of failedChecks) {
-    const link = linkByName.get(name);
-    // Only GitHub Actions details URLs (.../actions/runs/<runId>/job/<jobId>)
-    // carry a job id we can feed to `gh run view --job` — skip external CI apps.
-    const jobId = link?.match(/\/job\/(\d+)/)?.[1];
-    if (!jobId) continue;
-
-    let stdout: string;
-    try {
-      ({ stdout } = await execAsync(`${ghPath()} run view --job ${jobId} --log-failed`, {
-        cwd,
-        encoding: 'utf8',
-      }));
-    } catch {
-      continue; // fail-open per check — one unreadable job must not drop the rest
-    }
-
-    const tail = stdout
-      .split('\n')
-      .map((l) => l.trimEnd())
-      .filter(Boolean)
-      .slice(-MAX_LOG_LINES_PER_CHECK)
-      .join('\n');
-    if (!tail) continue;
-    let section = `### ${name}\n\`\`\`\n${tail}\n\`\`\``;
-    const bytes = Buffer.byteLength(section, 'utf8');
-    if (usedBytes + bytes > MAX_LOG_EXCERPT_BYTES) {
-      // Trim the overflowing section into the remaining budget, then stop.
-      const remaining = MAX_LOG_EXCERPT_BYTES - usedBytes;
-      if (remaining > 0) {
-        section = `${Buffer.from(section, 'utf8').subarray(0, remaining).toString('utf8')}\n…(truncated)`;
-        sections.push(section);
-      }
-      break;
-    }
-    usedBytes += bytes;
-    sections.push(section);
-  }
-  return sections.join('\n\n');
 }
 
 /**
@@ -192,6 +112,8 @@ async function writeCiFeedback(
       '',
       detail ? `## CI 失敗の詳細\n${detail.slice(0, 1500)}` : '',
       excerpt ? `## CI ログ抜粋（チェックごと最大50行、合計8KB上限）\n${excerpt}` : '',
+      // NOTE: Not sliced like `detail` — every code-scanning alert must reach the agent.
+      ciContext?.appendix ?? '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -257,6 +179,30 @@ export async function attemptCiRepair(
   // re-run (head unchanged since this bounce = the implementer never pushed).
   const headSha = ciContext ? await readHeadSha(ciContext.cwd, ciContext.prNumber) : null;
 
+  const metadata = {
+    attempt,
+    max: DEFAULT_MAX_CI_REPAIRS,
+    failedChecks,
+    ...(headSha ? { headSha } : {}),
+  };
+  if (ctask?.themeId != null) {
+    try {
+      const accepted = await enqueueAutoRunCiRepair(
+        prisma,
+        taskId,
+        ctask.themeId,
+        newStatus,
+        attempt,
+        metadata,
+      );
+      if (accepted !== 'legacy')
+        return accepted === 'queued' ? { bounced: true, attempt } : { bounced: false };
+    } catch (err) {
+      log.warn({ err, taskId }, '自動実行の CI 修正を確定できませんでした');
+      return { bounced: false };
+    }
+  }
+
   // Re-open the workflow: implementer entry status + non-terminal task status.
   await prisma.task
     .update({
@@ -272,69 +218,16 @@ export async function attemptCiRepair(
     actor: 'system',
     cause: CI_REPAIR_CAUSE,
     phase: 'verify',
-    metadata: {
-      attempt,
-      max: DEFAULT_MAX_CI_REPAIRS,
-      failedChecks,
-      ...(headSha ? { headSha } : {}),
-    },
+    metadata,
   });
 
-  // Re-enqueue so the status-driven WorkflowRunner re-runs implement → verify.
-  // NOTE: carry the task's themeId — the theme scheduler only sees queue items
-  // tagged with its themeId (getThemeActiveQueueItems), so an untagged repair
-  // item left the theme reading the task's OLD terminal item as "completed"
-  // and re-selecting the same task every 12s (tasks 909/907/881, 2026-09-20).
-  try {
-    await WorkflowQueueService.getInstance().enqueue({
-      taskId,
-      ...(ctask?.themeId != null ? { themeId: ctask.themeId } : {}),
-      priority: 60,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('already in the queue')) {
-      // A tick raced us — fine, the existing queue item covers this run.
-    } else {
-      // enqueue() failed before a WorkflowQueueItem was created, so nobody will
-      // ever dispatch this task — revert to 'todo' (keeping workflowStatus) so
-      // the next reconcile pass (60s) re-queues it instead of the 45-minute
-      // orphan sweep having to catch it.
-      log.warn(
-        { err, taskId },
-        '[ci-repair] Failed to re-enqueue task — reverting to todo for immediate reconciler pickup',
-      );
-      await prisma.task
-        .update({ where: { id: taskId }, data: { status: 'todo', updatedAt: new Date() } })
-        .catch((updateErr) =>
-          log.warn(
-            { err: updateErr, taskId },
-            '[ci-repair] Failed to revert status to todo after enqueue failure',
-          ),
-        );
-      // fromStatus/toStatus record WORKFLOW status (schema.prisma:134-137), which
-      // is unchanged here — only task.status flips ('in-progress' -> 'todo'), the
-      // same convention as the sibling revert causes (see lifecycle-manager.ts's
-      // agent_lifecycle_shutdown_revert). isWithinRecoveryGrace only keys off
-      // `cause` + timestamp (incident-signature-detectors.ts:219-229), so this
-      // does not affect Pattern-B exclusion. The actual task.status change is
-      // recorded explicitly in metadata for audit-trail completeness.
-      await recordTransition({
-        taskId,
-        fromStatus: newStatus,
-        toStatus: newStatus,
-        actor: 'system',
-        cause: ENQUEUE_FAILED_CAUSE,
-        phase: 'verify',
-        metadata: {
-          reason: 'enqueue_failed',
-          error: msg,
-          taskStatusFrom: 'in-progress',
-          taskStatusTo: 'todo',
-        },
-      });
-    }
-  }
+  await enqueueLegacyCiRepair(
+    prisma,
+    WorkflowQueueService.getInstance(),
+    taskId,
+    ctask?.themeId,
+    newStatus,
+  );
 
   log.info(
     { taskId, attempt, max: DEFAULT_MAX_CI_REPAIRS, newStatus, failedChecks },

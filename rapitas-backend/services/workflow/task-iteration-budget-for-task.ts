@@ -19,6 +19,7 @@ import { isAwaitingMergeWithPr, sliceAfterLastSuccess } from './task-iteration-b
 import { submitConcern } from '../memory/concern-backlog-service';
 import type { IterationBudgetState } from './task-iteration-budget.types';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('task-iteration-budget');
 
@@ -85,7 +86,11 @@ export async function resolveIterationBudgetForTask(
           select: { startedAt: true },
         }),
         prisma.workflowTransition.findMany({
-          where: { taskId, createdAt: { gte: new Date(nowMs - REPEAT_LOOP_WINDOW_MS) } },
+          where: {
+            taskId,
+            NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE },
+            createdAt: { gte: new Date(nowMs - REPEAT_LOOP_WINDOW_MS) },
+          },
           select: {
             cause: true,
             createdAt: true,

@@ -2,8 +2,20 @@ import { expect, test } from 'bun:test';
 import { stopRuntimeProcesses, type RuntimeStopDependencies } from './runtime-process-stop';
 import type { RuntimeProcessIdentity } from './runtime-process-identity';
 
-const root: RuntimeProcessIdentity = { pid: 10, parentPid: 1, birth: '100', command: 'owned' };
-const child: RuntimeProcessIdentity = { pid: 11, parentPid: 10, birth: '101', command: 'child' };
+const root: RuntimeProcessIdentity = {
+  pid: 10,
+  parentPid: 1,
+  birth: '100',
+  exe: 'node.exe',
+  command: 'owned',
+};
+const child: RuntimeProcessIdentity = {
+  pid: 11,
+  parentPid: 10,
+  birth: '101',
+  exe: 'node.exe',
+  command: 'child',
+};
 function fixture(rows: RuntimeProcessIdentity[]) {
   let time = 0;
   const killed: number[] = [];
@@ -87,6 +99,25 @@ test('snapshot failure cannot be interpreted as successful termination', async (
   expect((await stopRuntimeProcesses([root], async () => {}, 20, deps)).stopped).toBe(false);
   expect(killed).toEqual([]);
 });
+
+test.skipIf(process.platform !== 'win32')(
+  'an old record without an executable stays unresolved after a verified sibling exits',
+  async () => {
+    const { deps, killed } = fixture([]);
+    deps.snapshot = async () => ({
+      processes: killed.length ? [root] : [root, child],
+      protectedPids: new Set(),
+    });
+    const result = await stopRuntimeProcesses(
+      [{ ...root, exe: undefined }, child],
+      async () => {},
+      20,
+      deps,
+    );
+    expect(result).toMatchObject({ stopped: false, reason: 'pid 10: missing-exe' });
+    expect(killed).toEqual([child.pid]);
+  },
+);
 
 test('child disappearing after root stop is confirmed by a fresh snapshot', async () => {
   const { deps } = fixture([root, child]);
@@ -196,12 +227,14 @@ test('stops the live tree when a helper PID was reused, never signalling the new
     pid: 12,
     parentPid: 10,
     birth: '102',
+    exe: 'node.exe',
     command: 'helper',
   };
   const stranger: RuntimeProcessIdentity = {
     pid: 12,
     parentPid: 1,
     birth: '900',
+    exe: 'node.exe',
     command: 'other',
   };
   const { deps, killed } = fixture([root, stranger]);

@@ -10,6 +10,11 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { WorkflowQueueService } from './workflow-queue';
+import { themeGate } from './workflow-direct-theme-gate';
+import { prepareRepairAcquisition } from './auto-run/ci-wait/ci-repair-preempt-park';
+import { withReservationTransaction } from './auto-run/ci-wait/ci-repair-admission';
+import { narrowWorkflowStatus } from './workflow-types.guards.generated';
+import type { WorkflowAdvanceResult } from './workflow-types';
 
 const log = createLogger('workflow-direct-slot');
 
@@ -69,7 +74,18 @@ export async function acquireDirectSlot(
           where: { id: taskId },
           select: { themeId: true, workflowStatus: true },
         });
-        if (running >= maxConcurrency) {
+        const gate = await prepareRepairAcquisition(
+          tx,
+          own ?? {
+            id: 0,
+            taskId,
+            themeId: task?.themeId ?? null,
+            result: null,
+          },
+          maxConcurrency,
+          true,
+        );
+        if (!gate.allowed || running >= maxConcurrency) {
           if (!own) {
             await tx.workflowQueueItem.create({ data: itemData(taskId, task, 'queued') });
           }
@@ -144,6 +160,18 @@ export async function releaseDirectSlot(
   }
 }
 
+/** The advance was held before doing any work: the task keeps waiting `queued` (task 1574). */
+async function requeueHeldSlot(itemId: number): Promise<void> {
+  try {
+    await prisma.workflowQueueItem.updateMany({
+      where: { id: itemId, status: 'running' },
+      data: { status: 'queued', startedAt: null, completedAt: null },
+    });
+  } catch (err) {
+    log.warn({ itemId, err }, '[DirectSlot] Requeue failed — stale-running sweep will reclaim');
+  }
+}
+
 /** Outcome of {@link startWithDirectSlotIfPaused}. */
 export type DirectStartResult<T> = { status: 'started'; done: Promise<T> } | { status: 'deferred' };
 
@@ -159,12 +187,18 @@ export type DirectStartResult<T> = { status: 'started'; done: Promise<T> } | { s
  * @param fn - The advance to run. / 実行する advance
  * @returns started (with the completion promise) or deferred. / 開始したか見送ったか
  */
-export async function startWithDirectSlotIfPaused<T extends { success?: boolean }>(
+export async function startWithDirectSlotIfPaused<T extends { success?: boolean; held?: string }>(
   taskId: number,
   fn: () => Promise<T>,
 ): Promise<DirectStartResult<T>> {
   const gate = await themeGate(taskId);
-  if (gate === 'open') return { status: 'started', done: fn() };
+  if (gate === 'open') {
+    if (await shouldDeferDirectForCiRepair(taskId)) {
+      await requeueForLater(taskId);
+      return { status: 'deferred' };
+    }
+    return { status: 'started', done: fn() };
+  }
   if (gate === 'unreadable') {
     await requeueForLater(taskId);
     return { status: 'deferred' };
@@ -174,7 +208,8 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
   const done = (async () => {
     try {
       const value = await fn();
-      await releaseDirectSlot(slot.itemId, value?.success === false ? 'failed' : 'completed');
+      if (value?.held) await requeueHeldSlot(slot.itemId);
+      else await releaseDirectSlot(slot.itemId, value?.success === false ? 'failed' : 'completed');
       return value;
     } catch (err) {
       await releaseDirectSlot(
@@ -188,6 +223,54 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
   return { status: 'started', done };
 }
 
+/** CI 修正と再開対象は、通常予約や遅延コールバックから追い越さずキューに委ねる。 */
+export async function shouldDeferDirectForCiRepair(taskId: number): Promise<boolean> {
+  if (
+    typeof prisma.$transaction !== 'function' ||
+    typeof prisma.workflowQueueItem?.findMany !== 'function'
+  )
+    return false;
+  try {
+    return await withReservationTransaction(prisma, async (tx) => {
+      const own = await tx.workflowQueueItem.findFirst({
+        where: { taskId, orchestraSessionId: null, status: { in: OPEN_STATUSES } },
+      });
+      const task = await tx.task.findUnique({ where: { id: taskId }, select: { themeId: true } });
+      const gate = await prepareRepairAcquisition(
+        tx,
+        own ?? {
+          id: 0,
+          taskId,
+          themeId: task?.themeId ?? null,
+          result: null,
+        },
+        WorkflowQueueService.getInstance().getMaxConcurrency(),
+        true,
+      );
+      return !gate.allowed;
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, 'CI 修正の順番を確認できないため直接実行を待機');
+    return true;
+  }
+}
+
+export async function getCiRepairAdvanceHold(
+  taskId: number,
+): Promise<WorkflowAdvanceResult | null> {
+  if (!(await shouldDeferDirectForCiRepair(taskId))) return null;
+  const task = await prisma.task
+    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
+    .catch(() => null);
+  return {
+    success: true,
+    skipped: true,
+    role: 'implementer',
+    status: narrowWorkflowStatus(task?.workflowStatus),
+    held: 'CI 修正の順番待ち',
+  };
+}
+
 /**
  * Run `fn` holding a global slot when the task's theme is paused/stopping, and wait for it.
  *
@@ -195,31 +278,11 @@ export async function startWithDirectSlotIfPaused<T extends { success?: boolean 
  * @param fn - The advance to run. / 実行する advance
  * @returns ran (with fn's value) or deferred. / 実行したか見送ったか
  */
-export async function runWithDirectSlotIfPaused<T extends { success?: boolean }>(
+export async function runWithDirectSlotIfPaused<T extends { success?: boolean; held?: string }>(
   taskId: number,
   fn: () => Promise<T>,
 ): Promise<{ status: 'ran'; value: T } | { status: 'deferred' }> {
   const started = await startWithDirectSlotIfPaused(taskId, fn);
   if (started.status === 'deferred') return started;
   return { status: 'ran', value: await started.done };
-}
-
-/**
- * 稼働中・idle・未設定は open、一時停止は gated、読取失敗は unreadable。
- * unreadable は空き枠の有無にかかわらず直接実行を見送る。
- */
-async function themeGate(taskId: number): Promise<'open' | 'gated' | 'unreadable'> {
-  try {
-    const task = await prisma.task.findUnique({ where: { id: taskId }, select: { themeId: true } });
-    if (task?.themeId == null) return 'open';
-    const run = await prisma.themeAutoRun.findFirst({
-      where: { themeId: task.themeId },
-      select: { status: true },
-    });
-    const status = run?.status ?? '';
-    return status.startsWith('paused') || status === 'stopping' ? 'gated' : 'open';
-  } catch (err) {
-    log.warn({ taskId, err }, '[DirectSlot] テーマ状態を読めないため直接実行を待機');
-    return 'unreadable';
-  }
 }

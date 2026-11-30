@@ -22,6 +22,7 @@ import {
   resolveTaskWorkflowStateMock,
   broadcastItemUpdateCalls,
   recordedTransitions,
+  raiseDecisionQuestionMock,
 } from './workflow-runner.phases.test-support';
 import { registerCritique } from './phase-critic/critic-inflight';
 
@@ -107,6 +108,19 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     await settleItem(runner);
     expect(taskUpdateManyMock).not.toHaveBeenCalled();
     expect(resolveTaskWorkflowStateMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('a plan contradicting an operator decision is not approved, and the runner does not ask', async () => {
+    fixtures.planApproval = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
+    fixtures.decisionStatus = 'conflict';
+    fixtures.states = [state({ workflowStatus: 'plan_created' })];
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(taskUpdateManyMock).not.toHaveBeenCalled();
+    expect(raiseDecisionQuestionMock).not.toHaveBeenCalled();
+    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
+      currentPhase: 'plan_created',
+    });
   });
 
   test('no auto-approve flag set waits for manual approval', async () => {
