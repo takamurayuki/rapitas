@@ -11,7 +11,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { getCycleLogFilePath } from '../../observability/cycle-event-logger';
 import { maskDeviationText } from './deviation-mask';
-import { extractOperations } from './operation-extractor';
+import { normalizePath } from './glob-match';
+import { extractOperations, type ExtractedOperation } from './operation-extractor';
 import type { OperationRecord } from './types';
 
 /** Default per-execution line cap; later operations are dropped and reported. */
@@ -38,6 +39,16 @@ export interface OperationStore {
     input: unknown,
     logSequence?: number,
   ): number;
+  /**
+   * Add `file_change` records for files git reports as changed, skipping files
+   * this execution already has a `file_change` for.
+   *
+   * @param executionId - Execution that changed the files / 実行ID
+   * @param paths - Changed paths relative to workDir / 作業場所からの相対パス
+   * @param workDir - Worktree root, to match absolute tool paths / worktree のルート
+   * @returns Number of records appended / 追記した件数
+   */
+  recordChangedFiles(executionId: number, paths: readonly string[], workDir: string): number;
   readOperations(executionId: number): ReadOperationsResult;
   hasOperations(executionId: number): boolean;
 }
@@ -107,42 +118,69 @@ export function createOperationStore(options: OperationStoreOptions = {}): Opera
     return { operations, warnings };
   }
 
+  /** Mask, number and append operations, honouring the line cap. */
+  function appendOperations(
+    executionId: number,
+    extracted: readonly ExtractedOperation[],
+    logSequence?: number,
+  ): number {
+    if (extracted.length === 0) return 0;
+    const counter = counterFor(executionId);
+    mkdirSync(dir, { recursive: true });
+    const file = fileFor(executionId);
+    let written = 0;
+    for (const op of extracted) {
+      if (counter.count >= maxLines) {
+        if (!counter.truncated) {
+          const marker: TruncationMarker = { truncated: true, maxLines };
+          appendFileSync(file, `${JSON.stringify(marker)}\n`, 'utf-8');
+          counter.truncated = true;
+        }
+        break;
+      }
+      counter.count += 1;
+      const record: OperationRecord = {
+        seq: counter.count,
+        occurredAt: new Date().toISOString(),
+        kind: op.kind,
+        tool: op.tool,
+        features: {
+          ...op.features,
+          ...(op.features.path ? { path: maskDeviationText(op.features.path) } : {}),
+        },
+        displayMasked: maskDeviationText(`${op.tool}: ${op.summary}`),
+        ...(typeof logSequence === 'number' ? { logSequence } : {}),
+      };
+      // One JSON object per appendFileSync call keeps each line intact even
+      // if two executions write concurrently (they use separate files anyway).
+      appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf-8');
+      written++;
+    }
+    return written;
+  }
+
   return {
     recordToolUse(executionId, toolName, input, logSequence) {
-      const extracted = extractOperations(toolName, input);
-      if (extracted.length === 0) return 0;
-      const counter = counterFor(executionId);
-      mkdirSync(dir, { recursive: true });
-      const file = fileFor(executionId);
-      let written = 0;
-      for (const op of extracted) {
-        if (counter.count >= maxLines) {
-          if (!counter.truncated) {
-            const marker: TruncationMarker = { truncated: true, maxLines };
-            appendFileSync(file, `${JSON.stringify(marker)}\n`, 'utf-8');
-            counter.truncated = true;
-          }
-          break;
+      return appendOperations(executionId, extractOperations(toolName, input), logSequence);
+    },
+    recordChangedFiles(executionId, paths, workDir) {
+      // NOTE: Read and append stay synchronous (no await) so a tool record
+      // cannot slip in between the duplicate check and the write.
+      const seen = new Set<string>();
+      for (const op of readOperations(executionId).operations) {
+        if (op.kind === 'file_change' && op.features.path) {
+          seen.add(normalizePath(op.features.path, workDir));
         }
-        counter.count += 1;
-        const record: OperationRecord = {
-          seq: counter.count,
-          occurredAt: new Date().toISOString(),
-          kind: op.kind,
-          tool: op.tool,
-          features: {
-            ...op.features,
-            ...(op.features.path ? { path: maskDeviationText(op.features.path) } : {}),
-          },
-          displayMasked: maskDeviationText(`${op.tool}: ${op.summary}`),
-          ...(typeof logSequence === 'number' ? { logSequence } : {}),
-        };
-        // One JSON object per appendFileSync call keeps each line intact even
-        // if two executions write concurrently (they use separate files anyway).
-        appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf-8');
-        written++;
       }
-      return written;
+      const fresh: ExtractedOperation[] = [];
+      for (const path of paths) {
+        // Compare in the stored (masked) form, as existing records are masked.
+        const key = normalizePath(maskDeviationText(path));
+        if (seen.has(key)) continue;
+        seen.add(key);
+        fresh.push({ kind: 'file_change', tool: 'git', summary: path, features: { path } });
+      }
+      return appendOperations(executionId, fresh);
     },
     readOperations,
     hasOperations(executionId) {
