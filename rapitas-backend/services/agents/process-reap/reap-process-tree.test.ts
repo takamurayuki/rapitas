@@ -140,9 +140,41 @@ describe('killProcessTreeSafely: name guard on the table the kill is decided fro
   test('a row without an executable name is not killed', () => {
     rows = [row(5351, 1, ''), row(5352, 1, 'node.exe')];
     failingReads = firstReadFails;
+    // The recorded identity names an agent; the row's own (empty) name decides.
     const targets = [{ ...known(rows[0]), exe: 'node.exe' }, known(rows[1])];
     expect(killProcessTreeSafely(5350, { knownTargets: targets })).toBe(true);
     expect(executed).toEqual([5352]);
+    // Refused by the name guard (spared), not by the identity comparison.
+    expect(refusedWarnings().map((w) => w.detail)).toEqual([
+      { pid: 5350, refused: [{ pid: 5351, name: '' }] },
+    ]);
+  });
+
+  test('only the read before the kill fails: nothing is killed', () => {
+    remember(5450);
+    rows = tree(5450);
+    failingReads = (read) => read === 2;
+    expect(killProcessTreeSafely(5450, { knownTargets: rows.map(known) })).toBe(false);
+    expect(executed).toEqual([]);
+  });
+
+  test('the table is readable but empty: nothing is killed', () => {
+    remember(5460);
+    const gone = tree(5460);
+    failingReads = firstReadFails;
+    expect(killProcessTreeSafely(5460, { knownTargets: gone.map(known) })).toBe(false);
+    expect(executed).toEqual([]);
+  });
+
+  test('reaping the same tree twice kills it once', () => {
+    remember(5470);
+    rows = tree(5470);
+    failingReads = firstReadFails;
+    expect(killProcessTreeSafely(5470)).toBe(true);
+    rows = rows.filter((r) => !executed.includes(r.pid));
+    executed.length = 0;
+    expect(killProcessTreeSafely(5470)).toBe(false);
+    expect(executed).toEqual([]);
   });
 
   test('no table is readable: nothing is killed', () => {
