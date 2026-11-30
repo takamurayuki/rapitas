@@ -165,29 +165,54 @@ describe('入力が変わらなければ判定しない', () => {
     expect(after.result).toMatchObject({ reason: 'workflow_disabled_globally' });
   });
 
-  test('読み取りに失敗した判定は保存しない', async () => {
-    let fail = true;
-    const flaky = new Proxy(db, {
+  /** The real client, with `hook` run (once) in place of the filter's first task read. */
+  const withHook = (hook: () => Promise<void>) => {
+    let pending = true;
+    return new Proxy(db, {
       get(target, prop, receiver) {
         if (prop !== 'task') return Reflect.get(target, prop, receiver);
         return new Proxy(target.task, {
           get(t, p, r) {
-            if (p === 'findUnique' && fail) {
-              fail = false;
-              return async () => {
-                throw new Error('injected read failure');
-              };
-            }
             const v = Reflect.get(t, p, r);
-            return typeof v === 'function' ? v.bind(t) : v;
+            if (p !== 'findUnique' || !pending || typeof v !== 'function') {
+              return typeof v === 'function' ? v.bind(t) : v;
+            }
+            pending = false;
+            return async (args: unknown) => {
+              await hook();
+              return v.call(t, args);
+            };
           },
         });
       },
+    });
+  };
+
+  test('読み取りに失敗した判定は保存しない', async () => {
+    const flaky = withHook(async () => {
+      throw new Error('injected read failure');
     });
     const first = await judged(flaky);
     expect(first.result).toMatchObject({ reason: 'parallel_conflict' });
     expect((await judged(flaky)).calls).toBeGreaterThan(0);
     expect((await judged(flaky)).calls).toBe(0);
+  });
+
+  test('判定の途中で計画が保存されたら、その判定は保存しない', async () => {
+    const racing = withHook(() => savePlan(k(1), smallPlan([FILES[0]!], 'rewritten')));
+    expect((await judged(racing)).calls).toBeGreaterThan(0);
+    expect((await judged(racing)).calls).toBeGreaterThan(0);
+    expect((await judged(racing)).calls).toBe(0);
+  });
+
+  test('判定の途中で除外を切り替えて戻しても、その判定は保存しない', async () => {
+    const flip = withHook(async () => {
+      await db.task.update({ where: { id: k(0) }, data: { autoRunExcluded: true } });
+      await db.task.update({ where: { id: k(0) }, data: { autoRunExcluded: false } });
+    });
+    expect((await judged(flip)).calls).toBeGreaterThan(0);
+    expect((await judged(flip)).calls).toBeGreaterThan(0);
+    expect((await judged(flip)).calls).toBe(0);
   });
 });
 
