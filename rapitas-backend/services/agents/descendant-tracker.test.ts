@@ -22,15 +22,20 @@ const proc = (pid: number, ppid: number, cmd: string): ProcessSnapshotEntry => (
   exe: 'bun.exe',
 });
 
-/** A clock-free tracker: samples are taken when the test calls `tick`. */
+/**
+ * A clock-free tracker on a fake shared feed: the first snapshot is delivered
+ * on subscribe (the feed's immediate first read), later ones when the test
+ * calls `next`. `snapshot` is only the synchronous read `stop` takes.
+ */
 function harness(snapshots: ProcessSnapshotEntry[][]) {
   let i = 0;
-  let tick: () => void = () => {};
+  let push: (snap: ProcessSnapshotEntry[]) => void = () => {};
   const tracker = trackDescendants(ROOT, {
     snapshot: () => snapshots[Math.min(i, snapshots.length - 1)],
     rootIdentity: snapshots[0][0],
-    schedule: (fn) => {
-      tick = fn;
+    subscribe: (fn) => {
+      push = fn;
+      fn(snapshots[0]);
       return () => {};
     },
   });
@@ -38,10 +43,18 @@ function harness(snapshots: ProcessSnapshotEntry[][]) {
     tracker,
     next: () => {
       i += 1;
-      tick();
+      push(snapshots[Math.min(i, snapshots.length - 1)]);
     },
+    push: (snap: ProcessSnapshotEntry[]) => push(snap),
   };
 }
+
+/** Delivers `snap()` once on subscribe, like the feed's first read. */
+const deliverOnce =
+  (snap: () => ProcessSnapshotEntry[]) => (fn: (s: ProcessSnapshotEntry[]) => void) => {
+    fn(snap());
+    return () => {};
+  };
 
 describe('trackDescendants', () => {
   test('取得待ちの起動記録を使い、再利用された起点とその子を追跡しない', async () => {
@@ -57,7 +70,12 @@ describe('trackDescendants', () => {
     });
     const known = { ...proc(42535, pid, 'bun test'), birth: '1010' };
     let snapshot = [original, known];
-    const tracker = trackDescendants(pid, { snapshot: () => snapshot, schedule: () => () => {} });
+    // The first shared read arrives before the spawn identity is known: it is
+    // held, not dropped, and taken in once the identity resolves.
+    const tracker = trackDescendants(pid, {
+      snapshot: () => snapshot,
+      subscribe: deliverOnce(() => snapshot),
+    });
     expect(tracker.root()).toBeNull();
 
     finishRead(original);
@@ -108,12 +126,66 @@ describe('trackDescendants', () => {
     let cancelled = false;
     const tracker = trackDescendants(ROOT, {
       snapshot: () => [proc(ROOT, 1, 'codex exec')],
-      schedule: () => () => {
+      subscribe: () => () => {
         cancelled = true;
       },
     });
     tracker.stop();
     expect(cancelled).toBe(true);
+  });
+
+  test('a snapshot delivered after stop changes nothing (task 1578)', async () => {
+    const mod = await import('./descendant-tracker');
+    mod.resetDescendantTrackerState();
+    const wt = 'C:/r/.worktrees/task-1578-late';
+    let push: (s: ProcessSnapshotEntry[]) => void = () => {};
+    const tracker = mod.trackDescendants(ROOT, {
+      snapshot: () => [proc(ROOT, 1, 'codex exec')],
+      rootIdentity: proc(ROOT, 1, 'codex exec'),
+      workdir: wt,
+      subscribe: (fn) => {
+        push = fn;
+        return () => {};
+      },
+    });
+    expect(tracker.stop()).toEqual([]);
+    push([proc(ROOT, 1, 'codex exec'), proc(300, ROOT, 'bun test')]);
+    expect(mod.takeWorktreeRecord(wt, Date.now())).toEqual([]);
+  });
+
+  test('a read held for a pending identity is dropped when the tracker stops first', async () => {
+    const mod = await import('./descendant-tracker');
+    mod.resetDescendantTrackerState();
+    const pid = 42600;
+    const wt = 'C:/r/.worktrees/task-1578-pending';
+    const original = { ...proc(pid, 1, 'codex exec'), exe: 'codex.exe' };
+    let finishRead!: (identity: typeof original) => void;
+    const ready = recordSpawnIdentity(
+      { pid, exitCode: null, signalCode: null },
+      { read: () => new Promise((resolve) => (finishRead = resolve)) },
+    );
+    const tracker = mod.trackDescendants(pid, {
+      snapshot: () => [],
+      workdir: wt,
+      subscribe: deliverOnce(() => [original, proc(42601, pid, 'bun test')]),
+    });
+    tracker.stop();
+    finishRead(original);
+    await ready;
+    await Promise.resolve();
+    expect(mod.takeWorktreeRecord(wt, Date.now())).toEqual([]);
+  });
+
+  test('does not take a synchronous snapshot when it starts — the shared feed delivers', () => {
+    let syncReads = 0;
+    const tracker = trackDescendants(ROOT, {
+      snapshot: () => (syncReads++, [proc(ROOT, 1, 'codex exec')]),
+      rootIdentity: proc(ROOT, 1, 'codex exec'),
+      subscribe: () => () => {},
+    });
+    expect(syncReads).toBe(0);
+    tracker.stop(); // the teardown read stays synchronous (D1)
+    expect(syncReads).toBe(1);
   });
 });
 
@@ -122,21 +194,22 @@ describe('captureTrackedDescendants', () => {
     const { startTrackingDescendants, stopTrackingDescendants, captureTrackedDescendants } =
       await import('./descendant-tracker');
     const PID = 987_654; // no such process: the fresh capture finds nothing
-    let tick: () => void = () => {};
+    let push: (s: ProcessSnapshotEntry[]) => void = () => {};
     let phase = 0;
     const identity = proc(PID, 1, 'codex exec');
+    const snapshot = () =>
+      phase === 0
+        ? [identity, proc(5000, PID, 'node scripts/dev-all.mjs 3100')]
+        : [proc(5000, 4242, 'node scripts/dev-all.mjs 3100')];
     startTrackingDescendants(PID, {
       rootIdentity: identity,
-      snapshot: () =>
-        phase === 0
-          ? [identity, proc(5000, PID, 'node scripts/dev-all.mjs 3100')]
-          : [proc(5000, 4242, 'node scripts/dev-all.mjs 3100')],
-      schedule: (fn) => {
-        tick = fn;
+      snapshot,
+      subscribe: (fn) => {
+        push = fn;
         return () => {};
       },
     });
-    tick();
+    push(snapshot());
     phase = 1;
     stopTrackingDescendants(PID);
     expect(captureTrackedDescendants(PID, undefined, identity).map((p) => p.pid)).toContain(5000);
@@ -182,14 +255,19 @@ describe('identity and the worktree record (task 1575)', () => {
     const mod = await import('./descendant-tracker');
     mod.resetDescendantTrackerState();
     let now = Date.parse('2026-11-28T00:00:00Z');
-    const start = (n: number, pid: number) =>
-      mod.trackDescendants(ROOT, {
-        snapshot: () => [withBirth(ROOT, 1, 'codex', B1), withBirth(pid, ROOT, 'bun test', B1)],
+    const start = (n: number, pid: number) => {
+      const snapshot = () => [
+        withBirth(ROOT, 1, 'codex', B1),
+        withBirth(pid, ROOT, 'bun test', B1),
+      ];
+      return mod.trackDescendants(ROOT, {
+        snapshot,
         rootIdentity: withBirth(ROOT, 1, 'codex', B1),
-        schedule: () => () => {},
+        subscribe: deliverOnce(snapshot),
         workdir: WT(n),
         now: () => now,
       });
+    };
     start(1, 300).stop();
     expect(mod.getRecentSnapshot(30_000, now)?.entries.length).toBe(2);
     const records = mod.takeWorktreeRecord(`${WT(1)}/`, now, now);
