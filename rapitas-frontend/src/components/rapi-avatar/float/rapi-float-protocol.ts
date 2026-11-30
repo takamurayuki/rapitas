@@ -46,6 +46,12 @@ export interface MainLocation {
    * a main window still on the old frontend reads as "pressable".
    */
   inert?: boolean;
+  /**
+   * Where the main window's caption and header end, in px. Her window has
+   * neither, so she cannot measure it herself; the split pane starts here.
+   * Optional so an old main window reads as "unknown". / ヘッダーの下端
+   */
+  chromeBottomPx?: number;
 }
 
 /** A rectangle she is drawn in, in CSS pixels. Mirrors `HitRect` in Rust. */

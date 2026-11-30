@@ -1317,6 +1317,13 @@ iframe:not([src='']) + .iframe-loading {
    an actual POST success — not this ambient header flash). Not a revert of
    this removal — see ui-design-language.md §5, 2026-07-25. */
 
+/* ラピ's split pane (rapi-split-layout.ts) reserves its width on the right of
+   the page content. A variable rather than AppContent's inline padding: on the
+   desktop she is drawn in her own window, which sets it here by event. */
+.app-page-content > div {
+  margin-right: var(--rapi-split-width, 0px);
+}
+
 /* One shared geometry for the caption, header, navigation and content.
    The 32px caption includes its divider; only page content can scroll. */
 html[data-desktop-frame] {

@@ -30,6 +30,8 @@ export interface RapiEnvironment {
    * / 専用ウィンドウで描画中か
    */
   floating: boolean;
+  /** Where the main window's header ends, in px (her window only). / ヘッダーの下端 */
+  chromeBottomPx?: number;
 }
 
 const RapiEnvironmentContext = createContext<RapiEnvironment | null>(null);

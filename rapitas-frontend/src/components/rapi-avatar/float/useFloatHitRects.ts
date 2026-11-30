@@ -18,7 +18,7 @@ import { invokeQuietly } from './tauri-bus';
  * panel's edge on a short window.
  */
 export const HIT_SELECTOR =
-  '[data-rapi-avatar="true"], [data-speech-bubble="true"], [role="listbox"]';
+  '[data-rapi-avatar="true"], [data-speech-bubble="true"], [data-rapi-pane="true"], [role="listbox"]';
 
 /** Floor between two measurements while changes keep coming. */
 const MIN_MEASURE_GAP_MS = 100;
@@ -34,6 +34,7 @@ const WATCHED_ATTRIBUTES = [
   'role',
   'data-speech-bubble',
   'data-rapi-avatar',
+  'data-rapi-pane',
 ];
 
 /**
