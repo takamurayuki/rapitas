@@ -1,12 +1,22 @@
 /**
- * 共通ランチャーで起動した実プロセスの優先度を確認する。シェル経由は内側のプロセスと
- * 孫の最初の観測、直接起動は起動関数が戻った直後の値を見る。
+ * 共通ランチャーで起動した実プロセスの優先度を確認する。シェル経由は全形状の内側の
+ * シェル・処理本体・孫の最初の観測、直接起動は起動関数が戻った直後の値を見る。
  */
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'child_process';
 import { spawnLowPriority, execFileLowPriority, LOW_PRIORITY } from './process-priority';
+import {
+  CASE_VALUE,
+  RUNTIME,
+  SHAPES,
+  compileFixture,
+  createWorkspace,
+  runShape,
+  type Workspace,
+} from './__tests__/windows-priority-cases';
 import {
   awaitSpawnIdentity,
   birthsMatch,
@@ -18,18 +28,25 @@ const SELF = process.pid;
 const WINDOWS = process.platform === 'win32';
 let originalPriority = 0;
 let previousFlag: string | undefined;
+let ws: Workspace;
 
 beforeAll(() => {
   previousFlag = process.env.RAPITAS_VERIFY_QUIET;
   delete process.env.RAPITAS_VERIFY_QUIET;
   originalPriority = os.getPriority(SELF);
-  if (WINDOWS) os.setPriority(SELF, 0);
-});
+  if (!WINDOWS) return;
+  os.setPriority(SELF, 0);
+  process.env[CASE_VALUE] = 'expanded';
+  ws = createWorkspace();
+}, 60_000);
 
 afterAll(() => {
-  if (WINDOWS) os.setPriority(SELF, originalPriority);
   if (previousFlag === undefined) delete process.env.RAPITAS_VERIFY_QUIET;
   else process.env.RAPITAS_VERIFY_QUIET = previousFlag;
+  if (!WINDOWS) return;
+  os.setPriority(SELF, originalPriority);
+  delete process.env[CASE_VALUE];
+  ws.remove();
 });
 
 function probe(expected: number): string {
@@ -43,28 +60,12 @@ function probe(expected: number): string {
     }, 40);`.replace(/\s+/g, ' ');
 }
 
-/** Reports priorities at the very first moment, with no waiting or retry. */
-const FIRST_OBSERVATION = `const os = require('node:os');
-const { execFileSync } = require('node:child_process');
-const childNice = os.getPriority();
-const parentNice = os.getPriority(process.ppid);
-const grand = 'console.log(require("node:os").getPriority())';
-const grandchildNice = Number(execFileSync(process.execPath, ['-e', grand]).toString());
-console.log(JSON.stringify({ childNice, parentNice, grandchildNice, parentPid: process.ppid }));`;
-
-interface Observation {
-  childNice: number;
-  parentNice: number;
-  grandchildNice: number;
-  parentPid: number;
-}
-
 function runSpawn(
   command: string,
   args: string[],
   shell: boolean,
   onSpawn: (pid: number) => void = () => {},
-): Promise<Observation> {
+): Promise<{ childNice: number }> {
   return new Promise((resolve, reject) => {
     const child = spawnLowPriority(
       command,
@@ -82,7 +83,7 @@ function runSpawn(
     child.on('close', (code) => {
       try {
         if (code !== 0) throw new Error(`優先度の観測プロセスが終了 (${code}): ${stderr}`);
-        resolve(JSON.parse(out) as Observation);
+        resolve(JSON.parse(out) as { childNice: number });
       } catch (err) {
         reject(err);
       }
@@ -99,44 +100,71 @@ describe('実プロセスの優先度', () => {
     const parent = os.getPriority(SELF);
     const expected = expectedChild(parent);
     let atReturn: number | null = null;
-    const observation = await runSpawn(process.execPath, ['-e', probe(expected)], false, (pid) => {
+    const seen = await runSpawn(process.execPath, ['-e', probe(expected)], false, (pid) => {
       // POSIX applies nice inside the child, so only Windows is set on return.
       if (WINDOWS) atReturn = os.getPriority(pid);
     });
-    console.log('直接起動の観測', { atReturn, ...observation });
+    console.log('直接起動の観測', { atReturn, ...seen });
     if (WINDOWS) expect(atReturn as number | null).toBe(LOW_PRIORITY);
-    expect(observation.childNice).toBe(expected);
+    expect(seen.childNice).toBe(expected);
     expect(os.getPriority(SELF)).toBe(parent);
   }, 17_000);
 
-  test('シェル経由の内側のプロセスと孫は、最初の観測から低優先度', async () => {
-    const parent = os.getPriority(SELF);
-    const expected = expectedChild(parent);
-    const dir = mkdtempSync(join(os.tmpdir(), 'prio-first-'));
-    try {
-      const script = join(dir, 'first.js');
-      writeFileSync(script, FIRST_OBSERVATION);
-      // POSIX のシェルが末尾コマンドを自分自身に置き換えないよう後続処理を残す。
-      const suffix = WINDOWS ? '' : '; exit $?';
-      let shellPid = 0;
-      const observation = await runSpawn(
-        `"${process.execPath}" "${script}"${suffix}`,
-        [],
-        true,
-        (pid) => (shellPid = pid),
-      );
-      // 1 shell layer when the observed parent is the spawned process itself.
-      const shellLayers = observation.parentPid === shellPid ? 1 : 2;
-      console.log('シェルと孫の最初の観測', { shellLayers, ...observation });
-      expect(observation.parentPid).not.toBe(SELF);
-      expect(observation.parentNice).toBe(expected);
-      expect(observation.childNice).toBe(expected);
-      expect(observation.grandchildNice).toBe(expected);
+  test.skipIf(WINDOWS)('POSIX のシェルは親の値に10を足した優先度になる', async () => {
+    const expected = expectedChild(os.getPriority(SELF));
+    // 後続処理を残し、シェルが末尾コマンドへ置き換わらないようにする。
+    const command = `"${process.execPath}" -e "${probe(expected)}"; exit $?`;
+    expect((await runSpawn(command, [], true)).childNice).toBe(expected);
+  });
+
+  test.skipIf(!WINDOWS).each(SHAPES.map((shape) => [shape.name, shape] as const))(
+    'シェル経由の最初の観測が低優先度: %s',
+    async (name, shape) => {
+      const parent = os.getPriority(SELF);
+      // 起動後の降格は注入で抑えてあるので、生まれたときの値だけが残る。
+      const res = await runShape(ws, shape.command(`${RUNTIME} observe.js 0`), { shape });
+      expect(res.code).toBe(0);
+      const seen = JSON.parse(res.stdout) as {
+        shells: number[];
+        body: number;
+        grandchild: number;
+      };
+      console.log('最初の観測', name, JSON.stringify(seen));
+      expect(seen.shells).toEqual(seen.shells.map(() => LOW_PRIORITY));
+      expect([seen.body, seen.grandchild]).toEqual([LOW_PRIORITY, LOW_PRIORITY]);
       expect(os.getPriority(SELF)).toBe(parent);
-    } finally {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    }
-  }, 17_000);
+    },
+    30_000,
+  );
+
+  test.skipIf(!WINDOWS)(
+    'コンパイル済みの実行ファイルからも、例外形状は生まれたときから低優先度',
+    async () => {
+      const entry = join(ws.dir, 'host.ts');
+      const builder = join(import.meta.dir, 'windows-process-priority.ts').replace(/\\/g, '/');
+      writeFileSync(
+        entry,
+        `import { spawnSync } from 'node:child_process';
+import { buildWindowsShellLaunch } from ${JSON.stringify(builder)};
+const launch = buildWindowsShellLaunch(process.argv[2]!, [], { shell: true, cwd: process.cwd() });
+const result = spawnSync(launch.file, launch.args, { ...launch.options, stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`,
+      );
+      const host = join(ws.dir, 'host.exe');
+      compileFixture(entry, host);
+      const command = `ver >nul && ${RUNTIME} observe.js 4`;
+      const res = spawnSync(host, [command], { cwd: ws.dir, encoding: 'utf8', windowsHide: true });
+      console.log('コンパイル済み版の観測', res.stdout.trim());
+      expect(res.status).toBe(4);
+      expect(JSON.parse(res.stdout)).toEqual({
+        shells: [LOW_PRIORITY],
+        body: LOW_PRIORITY,
+        grandchild: LOW_PRIORITY,
+      });
+    },
+    90_000,
+  );
 
   test('execFile の子も期限内に低優先度へ到達する', async () => {
     const parent = os.getPriority(SELF);
@@ -148,9 +176,7 @@ describe('実プロセスの優先度', () => {
       'RAPITAS_VERIFY_QUIET',
       { platform: process.platform },
     );
-    const observation = JSON.parse(res.stdout) as Observation;
-    console.log('execFile の観測', observation);
-    expect(observation.childNice).toBe(expected);
+    expect((JSON.parse(res.stdout) as { childNice: number }).childNice).toBe(expected);
     expect(os.getPriority(SELF)).toBe(parent);
   }, 17_000);
 
@@ -186,8 +212,8 @@ describe('実プロセスの優先度', () => {
     const parent = os.getPriority(SELF);
     process.env.RAPITAS_VERIFY_QUIET = 'off';
     try {
-      const observation = await runSpawn(process.execPath, ['-e', probe(parent)], false);
-      expect(observation.childNice).toBe(parent);
+      const seen = await runSpawn(process.execPath, ['-e', probe(parent)], false);
+      expect(seen.childNice).toBe(parent);
     } finally {
       delete process.env.RAPITAS_VERIFY_QUIET;
     }

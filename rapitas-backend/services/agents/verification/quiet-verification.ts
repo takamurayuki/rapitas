@@ -9,8 +9,8 @@
  * Why: the gate ran lint, tsc, `bun test --isolate` and prettier through one
  * Promise.all while the agent CLI and the Next dev server were already busy,
  * and the operator saw the machine peg on every verify (2026-08-30). On
- * Windows a child inherits BELOW_NORMAL / IDLE from its parent, so starting
- * the command with `start /belownormal` covers tsc and the bun workers too.
+ * Windows a child inherits BELOW_NORMAL, so a shell born low (via `start`, or
+ * via the relay for lines `start` would change) covers tsc and bun workers.
  */
 import type { ChildProcess, SpawnOptions } from 'child_process';
 import { observeCommand } from './command-evidence';

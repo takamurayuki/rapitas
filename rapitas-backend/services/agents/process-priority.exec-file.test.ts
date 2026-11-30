@@ -46,6 +46,25 @@ describe('execFileLowPriority', () => {
     expect(setPriority).not.toHaveBeenCalled();
   });
 
+  test('文字列の shell は中継を起動し、中継の失敗と出力をそのまま返す', async () => {
+    const setPriority = mock(() => {});
+    const failure = Object.assign(new Error('exit 125'), { code: 125 });
+    const fakeExecFile = mock((_f: string, _a: string[], _o: unknown, cb: unknown) => {
+      (cb as (e: unknown, o: string, r: string) => void)(failure, 'OUT', 'not applied');
+      return { pid: 4242 };
+    });
+    const run = execFileLowPriority('ver', [], { shell: 'cmd.exe' }, 'RAPITAS_VERIFY_QUIET', {
+      execFile: fakeExecFile as never,
+      setPriority,
+      platform: 'win32',
+    });
+    await expect(run).rejects.toMatchObject({ code: 125, stdout: 'OUT', stderr: 'not applied' });
+    const [file, , options] = fakeExecFile.mock.calls[0]!;
+    expect(file).toBe(process.execPath);
+    expect(options).toMatchObject({ shell: false });
+    expect(setPriority).not.toHaveBeenCalled();
+  });
+
   test('優先度フラグが off なら Windows でも優先度を設定しない', async () => {
     const original = process.env.RAPITAS_VERIFY_QUIET;
     const setPriority = mock(() => {});

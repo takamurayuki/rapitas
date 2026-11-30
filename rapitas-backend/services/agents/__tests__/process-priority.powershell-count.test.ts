@@ -84,3 +84,21 @@ test('固定の12起動で、優先度設定の powershell.exe は逐次でも�
   console.log(`優先度設定の PowerShell 起動数: 逐次=${sequential} 同時=${concurrent}`);
   expect({ sequential, concurrent }).toEqual({ sequential: 0, concurrent: 0 });
 });
+
+// Counted apart from the fixed list so the before/after denominator stays the same.
+test('start で包めない形状でも、優先度設定の powershell.exe は0回', async () => {
+  powershell.length = 0;
+  const shapes: Array<[string, true | string]> = [
+    ['echo a\necho b', true],
+    ['echo %PATH:~0,3%', true],
+    ['ver >nul && ver', true],
+    ['ver', 'cmd.exe'],
+    ['a'.repeat(8200), true],
+  ];
+  for (const [command, shell] of shapes) {
+    spawnLowPriority(command, [], { shell }, 'RAPITAS_VERIFY_QUIET', deps);
+    await settle();
+  }
+  console.log(`例外形状 ${shapes.length} 件の優先度設定の PowerShell 起動数: ${powershell.length}`);
+  expect(powershell).toHaveLength(0);
+});

@@ -2,8 +2,8 @@
  * ProcessPriority
  *
  * エージェントCLIと検証コマンドの優先度を下げ、画面とAPIの応答性を保つ。
- * Windows のシェル経由は `start /belownormal`、直接起動は起動直後の setPriority、
- * POSIX は nice で下げる。
+ * Windows のシェル経由は生成時から低優先度（`start /belownormal` か中継プロセス）、
+ * 直接起動は起動直後の setPriority、POSIX は nice で下げる。
  */
 import os from 'node:os';
 import {
@@ -85,12 +85,12 @@ export interface LowPriorityLaunch<O> {
 
 /**
  * POSIX では nice -n 10 で起動し、子孫も変更後の優先度を継承する。
- * シェルを使う場合は nice の引数へ移す。Windows は `shell: true` のコマンドだけを
- * `start /belownormal` の行に書き換え、直接起動と包めない形状はそのまま渡す。
+ * シェルを使う場合は nice の引数へ移す。Windows はシェル起動を生成時から低優先度の
+ * 起動内容に置き換え、直接起動はそのまま渡す。
  *
  * @param command - Executable or shell command line. / コマンド
  * @param args - Arguments. / 引数
- * @param options - spawn / execFile options (only `shell` is rewritten). / オプション
+ * @param options - spawn / execFile options. / オプション
  * @param platform - Target platform (injectable for tests). / 対象プラットフォーム
  * @returns What to actually spawn. / 実際に起動する内容
  */
@@ -101,10 +101,9 @@ export function buildLowPriorityLaunch<O extends { shell?: boolean | string }>(
   platform: NodeJS.Platform = process.platform,
 ): LowPriorityLaunch<O> {
   if (platform === 'win32') {
-    // Joined with spaces exactly as Node does for `shell: true`.
-    const line =
-      options.shell === true ? buildWindowsShellLaunch([command, ...args].join(' ')) : null;
-    return line === null ? { file: command, args, options } : { file: line, args: [], options };
+    return options.shell
+      ? buildWindowsShellLaunch(command, args, options)
+      : { file: command, args, options };
   }
   const rest: O = { ...options };
   delete rest.shell;
@@ -141,9 +140,9 @@ function startLowPriority<O extends { shell?: boolean | string }>(
   const platform = deps.platform ?? process.platform;
   const launch = buildLowPriorityLaunch(command, args, options, platform);
   const child = start(launch);
-  // An unchanged Windows launch was not born low: lower it before returning.
-  // (A wrapped one leaves only the waiting outer cmd.exe at normal priority.)
-  if (platform === 'win32' && launch.file === command) {
+  // A direct launch was not born low: lower it before returning. A shell launch
+  // must not be touched here: its shell is already low, the waiter need not be.
+  if (platform === 'win32' && !options.shell) {
     lowerProcessPriority(child.pid, flag, deps.setPriority);
   }
   return child;

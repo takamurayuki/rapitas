@@ -121,16 +121,22 @@ describe('共通ランチャー', () => {
     expect(setPriority).not.toHaveBeenCalled();
   });
 
-  test('包めない形状のシェル起動は元の引数のまま、直後に setPriority する', () => {
+  test('start で包めない形状と文字列 shell は中継を起動し、後から降格しない', () => {
     const spawn = fakeSpawn();
-    const setPriority = mock((_pid: number, _priority: number) => {});
-    spawnLowPriorityUntracked('echo a\necho b', [], { shell: true }, 'RAPITAS_VERIFY_QUIET', {
-      platform: 'win32',
-      spawn,
-      setPriority,
-    });
-    expect(spawn.mock.calls[0]![0]).toBe('echo a\necho b');
-    expect(setPriority.mock.calls).toEqual([[4242, LOW_PRIORITY]]);
+    const setPriority = mock(() => {});
+    const deps = { platform: 'win32' as const, spawn, setPriority };
+    for (const [command, shell] of [
+      ['echo a\necho b', true],
+      ['ver', 'pwsh'],
+    ] as const) {
+      spawnLowPriorityUntracked(command, [], { shell }, 'RAPITAS_VERIFY_QUIET', deps);
+    }
+    for (const [file, args, options] of spawn.mock.calls) {
+      expect(file).toBe(process.execPath);
+      expect(args.slice(0, 2)).toEqual(['--no-env-file', '-e']);
+      expect(options.shell).toBe(false);
+    }
+    expect(setPriority).not.toHaveBeenCalled();
   });
 
   test('NODE_ENV=test で platform 未指定なら argv も優先度も変えない', () => {
@@ -270,8 +276,8 @@ describe('共通ランチャー', () => {
     ]);
   });
 
-  test('Windows は shell: true だけを書き換え、直接起動と文字列指定のシェルは保つ', () => {
-    for (const options of [{}, { shell: false }, { shell: 'pwsh' }]) {
+  test('Windows はシェル起動だけを置き換え、直接起動の引数は保つ', () => {
+    for (const options of [{}, { shell: false }]) {
       expect(buildLowPriorityLaunch('a', ['b'], options, 'win32')).toEqual({
         file: 'a',
         args: ['b'],
