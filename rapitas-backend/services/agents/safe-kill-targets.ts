@@ -72,6 +72,20 @@ export interface RefusedKillTarget {
 }
 
 /**
+ * PIDs of a process table that are not agent executables, to be spared by a kill.
+ *
+ * @param rows - Process table rows / プロセス表の行
+ * @returns PIDs that must not be killed / 停止してはいけない PID
+ */
+export function nonAgentPids(rows: readonly { pid: number; exe?: string }[]): number[] {
+  const entries = rows.map((r) => ({ pid: r.pid, ppid: 0, cmd: '', name: r.exe }));
+  return partitionKillTargets(
+    entries,
+    entries.map((e) => e.pid),
+  ).refused.map((r) => r.pid);
+}
+
+/**
  * Split candidate kill roots into the ones that may be killed and the ones refused.
  *
  * @param snapshot - Process snapshot with executable names / 名前付きのプロセス一覧

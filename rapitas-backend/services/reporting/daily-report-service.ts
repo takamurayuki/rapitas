@@ -13,7 +13,8 @@ import { createLogger } from '../../config/logger';
 import { createNotification } from '../communication/notification-service';
 import { buildNotificationI18n } from '../communication/notification-i18n';
 import { DAILY_REPORT_WINDOW_MS, buildDailyReportData, localDateStamp } from './daily-report-core';
-import { collectDailyReportData } from './daily-report-collect';
+import { collectDailyReportData, collectPlanGrowth } from './daily-report-collect';
+import { appendPlanGrowthSection } from './plan-growth-section';
 import { runBriefingHook } from './briefing/briefing-hook';
 import { notifyTierComparisonIfDue } from '../workflow/verifier-tier-relief/relief-notify';
 import { appendSelfVerifyMissSection, loadSelfVerifyMissSummary } from './self-verify-miss-section';
@@ -80,6 +81,7 @@ export async function runDailyReport(): Promise<number> {
   // After collect, so the plan-critic lookup stays the first transition query.
   const splitSummary = await loadTaskSplitSummary(windowStart, now);
   const panelSummary = await loadSelfReviewPanelSummary(windowStart, now);
+  const planGrowth = await collectPlanGrowth(windowStart, now);
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -103,6 +105,7 @@ export async function runDailyReport(): Promise<number> {
   reportMarkdown = `${reportMarkdown}\n\n${await loadViewpointReportSection(now)}`;
   reportMarkdown = appendTaskSplitSection(reportMarkdown, splitSummary);
   reportMarkdown = appendSelfReviewPanelSection(reportMarkdown, panelSummary);
+  reportMarkdown = appendPlanGrowthSection(reportMarkdown, planGrowth);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -138,6 +141,7 @@ export async function runDailyReport(): Promise<number> {
         selfVerifyMisses: missSummary,
         taskSplit: splitSummary,
         selfReviewPanel: panelSummary,
+        planGrowth,
       },
       reportMarkdown,
     },
