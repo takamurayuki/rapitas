@@ -23,20 +23,9 @@ import {
   withQueueResult,
   yieldOf,
 } from './ci-repair-handoff';
+import { logRepairParked, type Parked } from './ci-repair-notify';
 
 type Tx = Prisma.TransactionClient;
-
-type Parked = { repair: WorkflowQueueItem; victim: WorkflowQueueItem; phase: string };
-
-export function logRepairParked({ repair, victim, phase }: Parked): void {
-  logCycleEvent('task.preempted_for_ci_repair', {
-    theme: repair.themeId ?? undefined,
-    task: victim.taskId,
-    repairItemId: repair.id,
-    victimItemId: victim.id,
-    phase,
-  });
-}
 
 async function park(
   tx: Tx,
@@ -93,7 +82,7 @@ async function park(
   });
   if (paired.count !== 1) throw new ReservationChanged();
   await reserveSlot(tx, capacity, repair.taskId, victim.taskId);
-  return { repair, victim, phase };
+  return { repair, victim, phase, transitionId: admission.transitionId };
 }
 
 /** Runner が前フェーズを保存して次を開始する前に、現在の取得だけを保留する。 */
@@ -125,9 +114,9 @@ export async function parkAtPhaseBoundary(tx: Tx, claim: ItemClaim, taskId: numb
 export function reportPhaseBoundary(
   outcome: Awaited<ReturnType<typeof parkAtPhaseBoundary>>,
   phase: string,
-): void {
+): Promise<void> {
   if (outcome?.request) logRepairWaiting(outcome.repair, outcome.request, phase);
-  if (outcome?.parked) logRepairParked(outcome.parked);
+  return outcome?.parked ? logRepairParked(outcome.parked) : Promise.resolve();
 }
 
 /** タイムアウト等で既存処理が queued にした B だけを、再取得の前に保留する。 */
@@ -280,12 +269,12 @@ export async function prepareRepairAcquisition(
     : plain;
 }
 
-export function logRepairAcquisition(changes: Acquisition): void {
+export function logRepairAcquisition(changes: Acquisition): Promise<void> {
   if (changes.wait) {
     const { repair, decision } = changes.wait;
     logRepairWaiting(repair, decision);
   }
-  if (changes.parked) logRepairParked(changes.parked);
+  const notified = changes.parked ? logRepairParked(changes.parked) : Promise.resolve();
   if (changes.repair) {
     const repair = changes.repair;
     logCycleEvent('theme.ci_repair_admitted', {
@@ -296,4 +285,5 @@ export function logRepairAcquisition(changes: Acquisition): void {
       phase: repair.currentPhase,
     });
   }
+  return notified;
 }

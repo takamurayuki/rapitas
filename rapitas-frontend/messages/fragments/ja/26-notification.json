@@ -89,6 +89,18 @@
         "title": "自動実行: タスクをスキップしました",
         "message": "「{taskLabel}」が失敗またはブロックされたためスキップしました: {reason}"
       },
+      "auto_run_ci_repair_parked": {
+        "title": "自動実行: CI の修正の割り込みで保留しました",
+        "message": "タスク #{taskId}「{taskLabel}」を、CI の修正タスク #{repairTaskId} の割り込みで保留しました。修正の後に再開します。"
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "自動実行: 保留していたタスクを再開しました",
+        "message": "CI の修正タスク #{repairTaskId} の割り込みで保留していたタスク #{taskId}「{taskLabel}」の実行を再開しました。"
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "自動実行: 保留していたタスクを再開しました",
+        "message": "CI の修正の割り込みで保留していたタスク #{taskId}「{taskLabel}」の実行を再開しました。"
+      },
       "auto_run_task_vanished": {
         "title": "自動実行: タスクが見つかりませんでした",
         "message": "タスク #{taskId} の行が見つからないため、自動実行はこのタスクをスキップして次へ進みます。"
