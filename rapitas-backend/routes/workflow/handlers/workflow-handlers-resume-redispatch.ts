@@ -13,10 +13,8 @@ import { createLogger } from '../../../config';
 import { resolveTaskThemeId } from '../../../services/task/task-resolver';
 import { startWithDirectSlotIfPaused } from '../../../services/workflow/workflow-direct-slot';
 import { WorkflowQueueService } from '../../../services/workflow/workflow-queue';
-import {
-  getAutoRunState,
-  setCurrentTask,
-} from '../../../services/workflow/auto-run/theme-auto-run-service';
+import { getAutoRunState } from '../../../services/workflow/auto-run/theme-auto-run-service';
+import { claimThemeHeadIfUnchanged } from '../../../services/workflow/auto-run/head-claim/claim-theme-head';
 
 const log = createLogger('routes:workflow:resume');
 
@@ -109,10 +107,16 @@ export async function triggerReExecutionAfterAnswer(
  * elsewhere, this task legitimately waits its turn — normal selection picks
  * it up once the current task frees the theme.
  *
- * `setCurrentTask` is only called AFTER `enqueue` has actually succeeded —
+ * The head claim is only attempted AFTER `enqueue` has actually succeeded —
  * claiming the theme's `currentTaskId` for a task with no matching
  * `WorkflowQueueItem` would recreate the exact desync this nudge exists to
  * close, just with an extra, misleading "claimed" signal on top.
+ *
+ * NOTE: The claim is a conditional write against the state read before the
+ * enqueue (task 1629). While the enqueue is awaited, CI repair may take the
+ * head or the user may stop/pause the theme; an unconditional write would
+ * overwrite that. On a lost claim the queued item is left as is — the normal
+ * acquisition runs it once the slot frees.
  *
  * Never throws — errors are logged and swallowed so a failed nudge cannot
  * fail the caller's own response; the task's own state was already durably
@@ -144,7 +148,14 @@ export async function triggerRedispatchAfterResume(taskId: number): Promise<void
       return;
     }
 
-    await setCurrentTask(themeId, taskId);
+    const claimed = await claimThemeHeadIfUnchanged(themeId, state.currentTaskId, taskId);
+    if (!claimed) {
+      log.info(
+        { taskId, themeId, expectedCurrentTaskId: state.currentTaskId },
+        '[Workflow:Resume] Head slot changed while enqueuing — left it as is; the queued item waits for normal acquisition',
+      );
+      return;
+    }
     log.info({ taskId, themeId }, '[Workflow:Resume] Redispatch nudge applied after resume');
   } catch (err) {
     log.warn({ err, taskId }, '[Workflow:Resume] Redispatch nudge failed (non-fatal)');
