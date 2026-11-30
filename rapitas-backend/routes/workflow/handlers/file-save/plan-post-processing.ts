@@ -215,6 +215,8 @@ export async function runPlanPostProcessing(params: {
       });
       // The plan contradicted an operator decision and was turned into a question.
       if (approval.newStatus === 'awaiting_question') newStatus = approval.newStatus;
+      // A grown plan was carved out and sent back to the planner (task 1622).
+      if (approval.newStatus === 'research_done') newStatus = approval.newStatus;
       if (approval.autoApproved) {
         newStatus = 'plan_approved';
         autoApproved = true;

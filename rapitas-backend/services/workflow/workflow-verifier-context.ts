@@ -76,6 +76,11 @@ Preserve command exit codes before formatting output: piping a command into tail
   // Task 1599: in a CI-repair round, name the one head SHA whose CI may be judged.
   const ciRepairJudge = await loadCiRepairJudgeSection(taskId).catch(() => '');
   if (ciRepairJudge) ctx += `\n\n${ciRepairJudge}`;
+  // Task 1622: name the follow-ups a grown plan was carved out to, for verify.md.
+  const carveOut = await import('./plan-growth/plan-carve-out')
+    .then((m) => m.buildCarveOutVerifierSection(taskId, language))
+    .catch(() => '');
+  if (carveOut) ctx += `\n\n${carveOut}`;
   // Recall prior knowledge for the verifier too — failure lessons from
   // similar tasks tell it exactly which regressions to probe for.
   const verifierMemory = await observeWorkflowStage(taskId, 'context.buildMemoryContext', () =>

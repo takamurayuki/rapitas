@@ -39,6 +39,21 @@ export async function settlePlanCreated(
     broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
     return 'break';
   }
+  // Task 1622: a version grown past the first approved one is carved out, not approved.
+  // The loop drives the planner itself, so no redispatch; held versions wait for a person.
+  // A plan still under critique may be bounced, so it is not judged until the verdict.
+  if (hasCritiqueInFlight(item.taskId)) {
+    await awaitCriticSettled(item.taskId);
+    return 'continue';
+  }
+  const { evaluatePlanGrowth } = await import('./plan-growth/plan-growth-gate');
+  const growth = await evaluatePlanGrowth(item.taskId, { approver: 'system', redispatch: false });
+  if (growth.verdict === 'hold') {
+    await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
+    broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
+    return 'break';
+  }
+  if (growth.verdict !== 'pass') return 'continue';
 
   // NOTE: No await may be added between these two checks and the update below.
   // The CLI harvest path writes plan_created and registers its critique while
@@ -66,6 +81,10 @@ export async function settlePlanCreated(
   if (approved.count === 1) {
     broadcast(item.id, item.taskId, 'phase_completed', 'plan_created');
     log.info(`[WorkflowRunner] Plan auto-approved for task ${item.taskId}`);
+    if (growth.content != null) {
+      const { recordPlanBaseline } = await import('./plan-growth/plan-baseline');
+      await recordPlanBaseline(item.taskId, growth.content, 'runner');
+    }
   }
   return 'continue';
 }
