@@ -3,7 +3,7 @@
  *
  * Blocking on a check that could not run records the structured hold reason
  * (verification_unverifiable_hold) the blocked-task passes key on; a normal
- * failure or a verifier crash records nothing extra.
+ * failure or a verifier crash records the ordinary gate cause instead.
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
 
@@ -15,26 +15,24 @@ mock.module('../../../config/logger', () => {
   const noop = { info() {}, warn() {}, error() {}, debug() {}, fatal() {} };
   return { createLogger: () => noop, logger: noop, getBackendLogFilePath: () => '/tmp/b.log' };
 });
-const blockedWrites: number[] = [];
+interface HoldReason {
+  cause: string;
+  reason: string;
+  rowStatus?: { fromStatus: string | null; toStatus: string };
+  metadata: Record<string, unknown>;
+}
+const writes: Array<{ taskId: number; reason: HoldReason }> = [];
 mock.module('../../workflow/durable-blocked-write', () => ({
-  writeBlockedStatusDurable: (o: { taskId: number }) => {
-    blockedWrites.push(o.taskId);
+  writeBlockedStatusDurable: (o: { taskId: number; reason: HoldReason }) => {
+    writes.push(o);
     return Promise.resolve(true);
-  },
-}));
-const recorded: Array<Record<string, unknown>> = [];
-mock.module('../../workflow/transition-recorder', () => ({
-  recordTransition: (t: Record<string, unknown>) => {
-    recorded.push(t);
-    return Promise.resolve();
   },
 }));
 
 const { blockTaskForVerification, verificationCrashResult } = await import('./verification-gate');
 
 beforeEach(() => {
-  blockedWrites.length = 0;
-  recorded.length = 0;
+  writes.length = 0;
 });
 
 const check = (name: 'runtime' | 'lint', ok: boolean, unverifiable?: boolean) => ({
@@ -54,35 +52,44 @@ test('an unverifiable check records the structured hold with the check names', a
     summary: 'runtime=UNVERIFIED',
     checks: [check('lint', true), check('runtime', false, true)],
   });
-  expect(blockedWrites).toEqual([912]);
-  expect(recorded).toHaveLength(1);
-  expect(recorded[0]).toMatchObject({
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
     taskId: 912,
-    toStatus: 'blocked',
-    cause: 'verification_unverifiable_hold',
-    metadata: { summary: 'runtime=UNVERIFIED', unverifiableChecks: ['runtime'] },
+    reason: {
+      cause: 'verification_unverifiable_hold',
+      rowStatus: { fromStatus: null, toStatus: 'blocked' },
+      metadata: { summary: 'runtime=UNVERIFIED', unverifiableChecks: ['runtime'] },
+    },
   });
+  expect(writes[0].reason.reason).toContain('runtime=UNVERIFIED');
 });
 
-test('a normal gate failure records no hold (stays eligible for repair/retry)', async () => {
+test('a normal gate failure records the gate cause, not the hold (stays retryable)', async () => {
   await blockTaskForVerification(912, {
     ok: false,
     changedFiles: [],
     summary: 'lint=NG(1)',
     checks: [check('lint', false)],
   });
-  expect(blockedWrites).toEqual([912]);
-  expect(recorded).toHaveLength(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].reason.cause).toBe('verification_gate_blocked');
+  expect(writes[0].reason.rowStatus).toBeUndefined();
+  expect(writes[0].reason.reason).toContain('lint=NG(1)');
 });
 
-test('a verifier crash (no check evidence) stays retryable: no hold recorded', async () => {
+test('a verifier crash (no check evidence) stays retryable: gate cause, no hold', async () => {
   const crash = verificationCrashResult();
   // task 1099: a crash is always 'fail', never 'unknown' — it must not be
   // mistaken for a merely-indeterminate result that permits a draft PR.
   expect(crash.verdict).toBe('fail');
   await blockTaskForVerification(912, crash);
-  expect(blockedWrites).toEqual([912]);
-  expect(recorded).toHaveLength(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].reason.cause).toBe('verification_gate_blocked');
+});
+
+test('an empty summary still leaves a reason', async () => {
+  await blockTaskForVerification(912, { ok: false, changedFiles: [], summary: '', checks: [] });
+  expect(writes[0].reason.reason.trim().length).toBeGreaterThan(0);
 });
 
 // 実測 2026-10-18 (#1058): 保存されるのが名前だけだったため、11 件のタスクが
@@ -101,7 +108,7 @@ test('the hold carries each unverifiable check s details, not just its name', as
       { ...check('runtime', false, true), details: launchLog },
     ],
   });
-  const md = recorded[0].metadata as {
+  const md = writes[0].reason.metadata as {
     unverifiableDetails: { name: string; details: string }[];
   };
   expect(md.unverifiableDetails).toEqual([{ name: 'runtime', details: launchLog }]);
@@ -116,7 +123,7 @@ test('long details are truncated so one launch log cannot bloat the row', async 
     summary: 'runtime=UNVERIFIED',
     checks: [{ ...check('runtime', false, true), details: 'x'.repeat(5000) }],
   });
-  const md = recorded[0].metadata as {
+  const md = writes[0].reason.metadata as {
     unverifiableDetails: { name: string; details: string }[];
   };
   expect(md.unverifiableDetails[0].details.length).toBe(2000);
