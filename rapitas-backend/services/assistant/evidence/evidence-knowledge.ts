@@ -162,7 +162,12 @@ async function gatherKnowledgeSnapshot(
     ? new Set(
         (
           await prisma.knowledgeReconsolidation.findMany({
-            where: { createdAt: { gte: asOf } },
+            // NOTE: task 1607 — nightly `sleep:` rows only change confidence or
+            // stage, never content, so they must not hide an entry from asOf.
+            where: {
+              createdAt: { gte: asOf },
+              OR: [{ triggerSource: null }, { NOT: { triggerSource: { startsWith: 'sleep:' } } }],
+            },
             select: { entryId: true },
           })
         ).map((r) => r.entryId),

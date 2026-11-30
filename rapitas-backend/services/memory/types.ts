@@ -24,7 +24,9 @@ export type KnowledgeCategory =
 
 export type ForgettingStage = 'active' | 'dormant' | 'archived';
 
-export type ValidationStatus = 'pending' | 'validated' | 'rejected' | 'conflict';
+// NOTE: task 1607 — 'stale' marks an entry whose file/function references no
+// longer exist on the theme's default branch (services/memory/sleep/).
+export type ValidationStatus = 'pending' | 'validated' | 'rejected' | 'conflict' | 'stale';
 
 // --- TimelineEvent ---
 export type TimelineEventType =
@@ -118,7 +120,10 @@ export type TimelineEventType =
   | 'supervision_monitor_heartbeat'
   | 'supervision_observation_gap'
   | 'supervision_acceptance_snapshot'
-  | 'supervision_knowledge_reuse_eval';
+  | 'supervision_knowledge_reuse_eval'
+  // NOTE: task 1607 — one nightly knowledge-sleep run (per-stage counts and the
+  // stale-reference cursor; see services/memory/sleep/nightly.ts).
+  | 'knowledge_sleep_run';
 
 export type ActorType = 'user' | 'agent' | 'system';
 
