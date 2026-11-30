@@ -208,9 +208,13 @@ export async function waitForVerifyCompletion(
     // commit / PR epilogue starts only after it exits, so nothing is in flight
     // yet. Task 1547's Codex verifier exited 110 s after saving and was blocked
     // at the 60 s window before its PR existed (2026-11-25).
+    // NOTE: In-flight is asked again after the awaited lookup (task 1678): the epilogue can
+    // register and settle the deferral during it, which would read as neither.
     const stillWorking =
       Date.now() < hardDeadline &&
-      (hasVerifyCompletionInFlight(taskId) || (await verifierStillRunning(taskId)));
+      (hasVerifyCompletionInFlight(taskId) ||
+        (await verifierStillRunning(taskId)) ||
+        hasVerifyCompletionInFlight(taskId));
     if (!stillWorking && Date.now() >= deadline) {
       const recovery = await import('./verify-settle-artifact-recovery').catch(() => null);
       const pendingMerge = await Promise.resolve(
