@@ -17,7 +17,9 @@ import { withTaskLifecycleLock } from '../../../services/workflow/task-lifecycle
 import {
   assertTaskNotStopping,
   assertQuestionNotOutdated,
+  assertQuestionVersion,
   claimQuestionAnswerSlot,
+  type ExpectedQuestionVersion,
 } from './workflow-handlers-resume-guards';
 import {
   resolveExplicitOrDefaultKind,
@@ -75,6 +77,8 @@ export interface ApplyQuestionAnswerByKindParams {
   stopOverride?: boolean;
   /** 人の回答で旧改訂フラグの上書きを指定する。 */
   resumeImplementer?: boolean;
+  /** Unattended answers only: refuse when the question changed since read (task 1654). / 読んだ質問の版 */
+  expectedQuestion?: ExpectedQuestionVersion;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
@@ -169,6 +173,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
       : [];
   await assertQuestionNotOutdated(taskId, target.id);
+  if (params.expectedQuestion)
+    await assertQuestionVersion(taskId, target.id, params.expectedQuestion);
   // Must take the same override as guard 1. `isLatestExecutionCancelled`
   // cannot tell "the stop guard 1 already saw" from "a stop that landed since"
   // — it answers one boolean about the latest execution. Leaving this one

@@ -87,6 +87,15 @@ export function createFakeDb(clock: () => Date = () => new Date()) {
         const f = files.find((x) => matches(x as never, args.where));
         return f ? { ...f } : null;
       },
+      // Conditional write (F3): updatedAt moves like Prisma's @updatedAt.
+      updateMany: async (args: { where: Where; data: { content: string } }) => {
+        const hit = files.filter((x) => matches(x as never, args.where));
+        for (const f of hit) {
+          f.content = args.data.content;
+          f.updatedAt = new Date(clock().getTime() + ++tick);
+        }
+        return { count: hit.length };
+      },
     },
     task: {
       findMany: async (args: { where?: Where }) =>

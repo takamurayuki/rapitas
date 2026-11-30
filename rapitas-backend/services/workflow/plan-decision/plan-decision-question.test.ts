@@ -110,13 +110,20 @@ describe('question body', () => {
     expect(route('keep')).toBe('resume');
   });
 
-  test('is never eligible for the no-response auto answer', async () => {
-    const source = await Bun.file(
-      new URL('../workflow-reconciler-question-auto-answer.ts', import.meta.url),
-    ).text();
-    const eligible = /ELIGIBLE_CAUSES = new Set\(\[([^\]]*)\]\)/.exec(source)?.[1];
-    expect(eligible).toContain('intake_question');
-    expect(eligible).not.toContain(PLAN_DECISION_QUESTION_CAUSE);
+  // NOTE: Task 1654 (d2=C) removed the cause allow-list: every cause is
+  // classified. The decision question stays unadopted because its recommended
+  // `revise` changes the approach (planImpact 'approach', d8), so a human decides.
+  test('is never adopted by the no-response auto answer', async () => {
+    const { classifyStaleQuestion } = await import('../question-timeout/question-timeout-classify');
+    expect(PLAN_DECISION_QUESTION_CAUSE).toBeTruthy();
+    expect(
+      classifyStaleQuestion({
+        content: question,
+        themeAutoRunStopped: false,
+        adoptedCount: 0,
+        overrideHold: false,
+      }),
+    ).toEqual({ action: 'notify', reason: 'marked' });
   });
 });
 

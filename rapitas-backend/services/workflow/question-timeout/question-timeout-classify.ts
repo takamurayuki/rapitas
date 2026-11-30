@@ -10,7 +10,7 @@
  * check is shared with the question-budget gates (plan-question-auto-adopt,
  * plan-question-budget-gate), whose rules must not change with this one.
  */
-import { findProtectedPlanPaths } from '../protected-plan-paths';
+import { findProtectedPathMentions, findProtectedPlanPaths } from '../protected-plan-paths';
 import {
   parseQuestionOptionsBlock,
   type ParsedQuestionBlock,
@@ -67,6 +67,27 @@ function isMarked(option: ParsedQuestionOption): boolean {
 }
 
 /**
+ * Protected paths anywhere in the question (F1 of the task 1654 bounce): the
+ * plan reader (it stops at a changed-files section), the whole body, and the
+ * parsed option strings — inside the JSON text a Windows path is escaped
+ * (two backslashes per separator), so only the parsed value reads as a path.
+ */
+function protectedPathsOf(content: string, block: ParsedQuestionBlock | null): string[] {
+  const strings = (block?.questions ?? []).flatMap((q) => [
+    q.summary,
+    q.recommendedReason,
+    ...q.options.flatMap((o) => [o.label, o.consequence ?? '']),
+  ]);
+  return [
+    ...new Set([
+      ...findProtectedPlanPaths(content),
+      ...findProtectedPathMentions(content),
+      ...findProtectedPathMentions(strings.join('\n')),
+    ]),
+  ];
+}
+
+/**
  * Decide what to do with a question that waited past the configured time.
  * The first matching rule wins, in this order: stopped theme, protected path
  * or schema, unparsable, free text / no recommendation, marked
@@ -80,10 +101,10 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
 
   // Protected paths and prisma/schema/ are decided by a human, even when the
   // question could not be adopted anyway (d3: such a question keeps waiting).
-  const paths = findProtectedPlanPaths(input.content);
+  const block = parseQuestionOptionsBlock(input.content);
+  const paths = protectedPathsOf(input.content, block);
   if (paths.length > 0) return { action: 'notify', reason: 'protected_path', paths };
 
-  const block = parseQuestionOptionsBlock(input.content);
   if (!block) return { action: 'hold', reason: 'unparsable' };
 
   if (block.questions.some((q) => q.freeTextRequired))

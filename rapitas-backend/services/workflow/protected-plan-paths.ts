@@ -271,3 +271,20 @@ export function findProtectedPlanPaths(planContent: string | null | undefined): 
   judgeBody(planContent, out);
   return [...out];
 }
+
+/**
+ * Protected paths mentioned ANYWHERE in a text, for documents that ask whether
+ * a path may be touched (a question.md, task 1654). Unlike
+ * {@link findProtectedPlanPaths}, no section, heading, table column or
+ * negation ("not changed") narrows it: a question about a protected path is a
+ * human's decision either way. Only globs are judged broadly, so a bare
+ * directory such as `services/` does not hold every question.
+ *
+ * @param text - Text to scan / 走査する文字列
+ * @returns Unique forward-slash paths as written; [] when none / 保護パス一覧
+ */
+export function findProtectedPathMentions(text: string | null | undefined): string[] {
+  const out = new Set<string>();
+  for (const m of (text ?? '').matchAll(TOKEN_RE)) judge(m[0], /[*{]/.test(m[0]), out);
+  return [...out];
+}

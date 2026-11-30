@@ -10,3 +10,4 @@ export * from './question-hold-record';
 export * from './question-hold';
 export * from './question-auto-adopt';
 export * from './question-timeout-settings-store';
+export * from './question-timeout-pass-records';

@@ -133,3 +133,46 @@ describe('classifyStaleQuestion', () => {
     });
   });
 });
+
+// F1 (task 1654 bounce): a question asks whether a path may be touched, so the
+// WHOLE body and every option string count — not only a changed-files section.
+describe('classifyStaleQuestion — protected paths anywhere in the question (F1)', () => {
+  test('a schema question outside a changed-files section still notifies', () => {
+    const prose =
+      '# 質問\nprisma/schema/task.prisma に列を足してよいか\n\n## 変更ファイル\n- src/safe.ts\n\n';
+    expect(classify(md([OK_Q], prose))).toMatchObject({
+      action: 'notify',
+      reason: 'protected_path',
+    });
+  });
+
+  test('a protected path in an option consequence notifies', () => {
+    const q = {
+      ...OK_Q,
+      options: [{ key: 'A', label: '直す', consequence: '.github/workflows/ci.yml を書き換える' }],
+    };
+    expect(classify(md([q]))).toMatchObject({ action: 'notify', reason: 'protected_path' });
+  });
+
+  test('a JSON-escaped protected path in an option label notifies', () => {
+    const q = {
+      ...OK_Q,
+      // Backslashes in the value become `\\` inside the json:options text.
+      options: [{ key: 'A', label: String.raw`services\agents\verification\x.ts を直す` }],
+    };
+    expect(classify(md([q]))).toMatchObject({ action: 'notify', reason: 'protected_path' });
+  });
+
+  test('a negated mention ("is not changed") still notifies', () => {
+    const prose = '# 確認\n\n`prisma/schema/` は変更しない\n\n';
+    expect(classify(md([OK_Q], prose))).toMatchObject({
+      action: 'notify',
+      reason: 'protected_path',
+    });
+  });
+
+  test('an unprotected path alone is adopted', () => {
+    const prose = '# 確認\n\n`rapitas-backend/services/task/foo.ts` を直してよいか\n\n';
+    expect(classify(md([OK_Q], prose)).action).toBe('adopt');
+  });
+});

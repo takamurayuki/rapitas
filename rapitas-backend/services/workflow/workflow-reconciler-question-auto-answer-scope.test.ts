@@ -220,3 +220,60 @@ describe('healStaleQuestionAutoAnswer — scope', () => {
     expect(result.skipped).toBe(1);
   });
 });
+
+// Bounce of task 1654: F2 (a notice must not stop a later adoption) and F3 (a
+// question replaced after it was read must not receive the old selection).
+describe('healStaleQuestionAutoAnswer — notice vs adoption, replaced question', () => {
+  test('F2: notified while the theme was stopped, adopted after it resumes, no second notice', async () => {
+    seed();
+    db.themeAutoRun.findFirst = async () => ({ enabled: false });
+    expect((await run(16)).notified).toBe(1);
+    db.themeAutoRun.findFirst = async () => ({ enabled: true });
+    expect((await run(30)).autoAnswered).toBe(1);
+    expect(applyMock).toHaveBeenCalledTimes(1);
+    expect(notifyWaitingMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('F2: a marked question is notified at 16 min and not again at 60 min', async () => {
+    seed(question({ options: [{ key: 'B', label: '再実行', requiresOperatorAction: true }] }));
+    expect((await run(16)).notified).toBe(1);
+    expect((await run(60)).notified).toBe(0);
+    expect(notifyWaitingMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('F3: a question replaced after it was read gets no old selection and keeps its new body', async () => {
+    seed();
+    const replaced = question({}, '# 確認\nprisma/schema/task.prisma を変更してよいか\n\n');
+    db.themeAutoRun.findFirst = async () => {
+      db.files[0].content = replaced;
+      db.files[0].updatedAt = new Date(T0 + 16 * MIN);
+      return { enabled: true };
+    };
+    const result = await run(16);
+    expect(applyMock).not.toHaveBeenCalled();
+    expect(result.autoAnswered).toBe(0);
+    expect(db.files[0].content).toBe(replaced);
+    expect(rows('question_auto_adopted')).toHaveLength(0);
+  });
+
+  test('F3: the version read is passed to the answer path', async () => {
+    const { pause } = seed();
+    await run(16);
+    const call = applyMock.mock.calls[0][0] as {
+      expectedQuestion?: { pauseTransitionId: number; content: string };
+    };
+    expect(call.expectedQuestion?.pauseTransitionId).toBe(pause.id);
+    expect(call.expectedQuestion?.content).toBe(db.files[0].content);
+    expect(call.expectedQuestion?.content).toContain('## 自動採用（無応答タイムアウト）');
+  });
+
+  test('F3: a 409 question_outdated from the answer path records and notifies nothing', async () => {
+    seed();
+    applyMock.mockRejectedValue(
+      Object.assign(new Error('outdated'), { code: 'question_outdated' }),
+    );
+    expect((await run(16)).autoAnswered).toBe(0);
+    expect(rows('question_auto_adopted')).toHaveLength(0);
+    expect(notifyAdoptedMock).not.toHaveBeenCalled();
+  });
+});

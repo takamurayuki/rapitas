@@ -15,16 +15,13 @@ import {
   TERMINAL_WORKFLOW_STATUSES,
 } from './workflow-reconciler-question-pause';
 import { resolveHumanOverrideHold } from './question-auto-answer-override-gate';
-import { notifyQuestionWaitingHuman } from '../communication/question-timeout-notifications';
 import {
   classifyStaleQuestion,
   type QuestionNotifyReason,
 } from './question-timeout/question-timeout-classify';
 import { holdQuestionTask, releaseResolvedQuestionHolds } from './question-timeout/question-hold';
 import {
-  QUESTION_AUTO_ADOPTED_CAUSE,
   QUESTION_HOLD_CAUSES,
-  QUESTION_TIMEOUT_NOTIFIED_CAUSE,
   QUESTION_TIMEOUT_STATUS,
   readLatestQuestionHold,
 } from './question-timeout/question-hold-record';
@@ -36,6 +33,7 @@ import {
   adoptRecommendedAnswer,
   type AdoptAnswerDeps,
 } from './question-timeout/question-auto-adopt';
+import { notifyOnce, readPassRecords } from './question-timeout/question-timeout-pass-records';
 import { applyQuestionAnswerByKind } from '../../routes/workflow/handlers/workflow-handlers-resume-dispatch';
 
 const log = createLogger('workflow-reconciler');
@@ -152,54 +150,6 @@ export async function healStaleQuestionAutoAnswer(
   return result;
 }
 
-/** Rows this pass wrote for the task: adoptions (for the cap) and notices. */
-async function readPassRecords(taskId: number, pauseId: number) {
-  const rows = (await prisma.workflowTransition.findMany({
-    where: {
-      taskId,
-      cause: { in: [QUESTION_AUTO_ADOPTED_CAUSE, QUESTION_TIMEOUT_NOTIFIED_CAUSE] },
-    },
-    select: { cause: true, metadata: true },
-  })) as { cause: string; metadata: string }[];
-  const forPause = (r: { metadata: string }) => {
-    try {
-      return (
-        (JSON.parse(r.metadata) as { pauseTransitionId?: unknown }).pauseTransitionId === pauseId
-      );
-    } catch {
-      return false;
-    }
-  };
-  return {
-    adoptedCount: rows.filter((r) => r.cause === QUESTION_AUTO_ADOPTED_CAUSE).length,
-    handled: rows.some(forPause),
-  };
-}
-
-/** Record the notice for this pause first, then send it: at most one per pause. */
-async function notifyOnce(
-  task: CandidateTask,
-  pauseId: number,
-  reason: QuestionNotifyReason,
-  minutes: number,
-): Promise<Outcome> {
-  await prisma.workflowTransition.create({
-    data: {
-      taskId: task.id,
-      fromStatus: 'awaiting_question',
-      toStatus: QUESTION_TIMEOUT_STATUS,
-      actor: 'system',
-      cause: QUESTION_TIMEOUT_NOTIFIED_CAUSE,
-      metadata: JSON.stringify({ pauseTransitionId: pauseId, reason }),
-    },
-  });
-  await notifyQuestionWaitingHuman(task.id, task.title, reason, minutes).catch((err) => {
-    log.warn({ err, taskId: task.id }, '[reconciler] failed to send question-waiting notice');
-  });
-  log.info({ taskId: task.id, reason }, '[reconciler] question left for a human — notified once');
-  return 'notified';
-}
-
 async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome> {
   if (TERMINAL_TASK_STATUSES.has(task.status)) return 'skipped';
   if (task.workflowStatus && TERMINAL_WORKFLOW_STATUSES.has(task.workflowStatus)) return 'skipped';
@@ -237,8 +187,9 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   if (hold?.cause === QUESTION_HOLD_CAUSES.held && hold.metadata?.pauseTransitionId === pause.id) {
     return 'skipped';
   }
+  // F2: only an adoption ends this pause's handling; a notice only stops a second notice.
   const records = await readPassRecords(task.id, pause.id);
-  if (records.handled) return 'skipped';
+  if (records.adoptedForPause) return 'skipped';
 
   let themeAutoRunStopped = false;
   if (task.themeId != null) {
@@ -259,7 +210,12 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   const minutes = Math.round(ctx.timeoutMs / 60_000);
   const elapsedMinutes = Math.round((ctx.nowMs - startMs) / 60_000);
 
-  if (decision.action === 'notify') return notifyOnce(task, pause.id, decision.reason, minutes);
+  const notify = async (reason: QuestionNotifyReason): Promise<Outcome> => {
+    if (records.notifiedForPause) return 'skipped';
+    await notifyOnce(task, pause.id, reason, minutes);
+    return 'notified';
+  };
+  if (decision.action === 'notify') return notify(decision.reason);
   if (decision.action === 'hold') {
     const held = await holdQuestionTask({
       taskId: task.id,
@@ -271,19 +227,28 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
       minutes,
     });
     if (held === 'held') return 'held';
-    if (held === 'already_excluded') return notifyOnce(task, pause.id, 'already_excluded', minutes);
+    if (held === 'already_excluded') return notify('already_excluded');
     return 'skipped';
   }
-  await adoptRecommendedAnswer(
-    {
-      task,
-      pause,
-      questionContent: questionFile.content,
-      block: decision.block,
-      timeoutMs: ctx.timeoutMs,
-      elapsedMinutes,
-    },
-    ANSWER_DEPS,
-  );
+  try {
+    const adopted = await adoptRecommendedAnswer(
+      {
+        task,
+        pause,
+        questionContent: questionFile.content,
+        questionUpdatedAt: questionFile.updatedAt,
+        block: decision.block,
+        timeoutMs: ctx.timeoutMs,
+        elapsedMinutes,
+      },
+      ANSWER_DEPS,
+    );
+    if (adopted === 'outdated') return 'skipped';
+  } catch (err) {
+    // A human answered first or the question changed (F3): nothing recorded, nothing sent.
+    const code = (err as { code?: unknown })?.code;
+    if (code === 'question_outdated' || code === 'question_already_answered') return 'skipped';
+    throw err;
+  }
   return 'adopted';
 }

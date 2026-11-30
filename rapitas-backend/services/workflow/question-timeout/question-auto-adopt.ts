@@ -10,7 +10,7 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { composeAutoAnswerText, type ParsedQuestionBlock } from '../question-options-parser';
-import { writeWorkflowFile } from '../workflow-file-utils';
+import { createHash } from 'crypto';
 import { notifyQuestionAutoAnswered } from '../../communication/notification-service';
 import { QUESTION_AUTO_ADOPTED_CAUSE, QUESTION_TIMEOUT_STATUS } from './question-hold-record';
 
@@ -27,6 +27,8 @@ export interface AdoptAnswerParams {
   sourceLabel: string;
   selections: { questionId: string; selectedKey: string }[];
   extraMetadata: Record<string, unknown>;
+  /** The question read; refused with 409 inside the answer lock when it changed. / 読んだ質問の版 */
+  expectedQuestion: { pauseTransitionId: number; content: string };
 }
 
 /**
@@ -46,6 +48,8 @@ export interface AdoptRecommendedInput {
   /** The `awaiting_question` transition being answered. / 停止記録 */
   pause: { id: number; cause: string };
   questionContent: string;
+  /** question.md updatedAt as read; the note write is conditional on it. / 読んだ更新時刻 */
+  questionUpdatedAt: Date;
   block: ParsedQuestionBlock;
   timeoutMs: number;
   elapsedMinutes: number;
@@ -69,12 +73,67 @@ export function composeAdoptedAnswer(block: ParsedQuestionBlock, minutes: number
 }
 
 /**
+ * F3 of the task 1654 bounce: re-read the latest pause and question.md, and
+ * write the note only onto the question that was read (conditional on its
+ * updatedAt). Returns the body the answer path must still find, or null when
+ * the question changed — then nothing is written and nothing is sent.
+ */
+async function pinQuestionVersion(
+  input: AdoptRecommendedInput,
+  note: string,
+): Promise<string | null> {
+  const taskId = input.task.id;
+  const [latestPause, file] = await Promise.all([
+    prisma.workflowTransition.findFirst({
+      where: { taskId, toStatus: 'awaiting_question' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    }),
+    prisma.workflowFile.findFirst({
+      where: { taskId, fileType: 'question' },
+      select: { content: true },
+    }),
+  ]);
+  const changed =
+    latestPause?.id !== input.pause.id
+      ? 'pause_changed'
+      : file?.content !== input.questionContent
+        ? 'content_changed'
+        : null;
+  if (changed) {
+    log.info({ taskId, reason: changed }, '[reconciler] question changed since read; not adopted');
+    return null;
+  }
+  // A retry after a failed answer must not stack a second note.
+  if (input.questionContent.includes(AUTO_ADOPT_NOTE_HEADING)) return input.questionContent;
+  const content = `${input.questionContent}${note}`;
+  const written = await prisma.workflowFile.updateMany({
+    where: { taskId, fileType: 'question', updatedAt: input.questionUpdatedAt },
+    data: {
+      content,
+      sha256: createHash('sha256').update(content).digest('hex'),
+      sizeBytes: Buffer.byteLength(content, 'utf-8'),
+    },
+  });
+  if (written.count !== 1) {
+    log.info(
+      { taskId, reason: 'content_changed' },
+      '[reconciler] question changed since read; not adopted',
+    );
+    return null;
+  }
+  return content;
+}
+
+/**
  * Adopt the recommendation. Errors from the answer path (409 when a human
- * answered first, 404, …) propagate, and then nothing is recorded or notified.
+ * answered first or the question changed, 404, …) propagate, and then
+ * nothing is recorded or notified.
  *
  * @param input - Question and its context / 質問と状況
  * @param deps - Routes-layer answer functions / 回答処理の関数
- * @returns The workflow status the answer moved the task to / 回答後の状態
+ * @returns The workflow status the answer moved the task to, or `'outdated'`
+ *   when the question changed since it was read (nothing written) / 回答後の状態
  */
 export async function adoptRecommendedAnswer(
   input: AdoptRecommendedInput,
@@ -87,19 +146,12 @@ export async function adoptRecommendedAnswer(
     firstQuestion.options.find((o) => o.key === firstQuestion.recommended)?.label ??
     firstQuestion.recommended;
 
-  // A retry after a failed answer must not stack a second note.
-  if (!input.questionContent.includes(AUTO_ADOPT_NOTE_HEADING)) {
-    const note =
-      `\n\n${AUTO_ADOPT_NOTE_HEADING}\n` +
-      `${elapsedMinutes}分間ユーザーの応答が無かったため、推奨選択肢「${recommendedLabel}」を自動採用しました。` +
-      `変更する場合は基準を訂正して再実行してください。`;
-    await writeWorkflowFile(task.id, 'question', `${input.questionContent}${note}`).catch((err) => {
-      log.warn(
-        { err, taskId: task.id },
-        '[reconciler] failed to append auto-answer note to question.md',
-      );
-    });
-  }
+  const note =
+    `\n\n${AUTO_ADOPT_NOTE_HEADING}\n` +
+    `${elapsedMinutes}分間ユーザーの応答が無かったため、推奨選択肢「${recommendedLabel}」を自動採用しました。` +
+    `変更する場合は基準を訂正して再実行してください。`;
+  const expectedContent = await pinQuestionVersion(input, note);
+  if (expectedContent === null) return 'outdated';
 
   const { answer, selections } = composeAdoptedAnswer(block, minutes);
   const recommended = block.questions.map((q) => ({ questionId: q.id, key: q.recommended }));
@@ -115,6 +167,7 @@ export async function adoptRecommendedAnswer(
       autoAnswerTimeoutMs: timeoutMs,
       pauseTransitionId: pause.id,
     },
+    expectedQuestion: { pauseTransitionId: pause.id, content: expectedContent },
   });
 
   // NOTE: plan revision only persists research_done; without a re-dispatch the task stalls with
