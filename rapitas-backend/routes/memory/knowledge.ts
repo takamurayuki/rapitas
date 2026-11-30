@@ -24,6 +24,8 @@ import type {
   ValidationStatus,
 } from '../../services/memory/types';
 import { isValidEntityId } from '../../utils/common/id-validation';
+import { supervisorLessonRoutes } from '../../services/memory/supervisor-lessons-routes';
+import { SUPERVISOR_LESSON_SOURCE } from '../../services/memory/supervisor-lessons';
 
 // Type definitions for request bodies
 interface CreateKnowledgeBody {
@@ -65,6 +67,7 @@ function parseStagesParam(raw: string | undefined): ForgettingStage[] | undefine
 }
 
 export const knowledgeRoutes = new Elysia({ prefix: '/knowledge' })
+  .use(supervisorLessonRoutes) // task 1606: the only way to write a supervisor lesson
   // GET /knowledge - List entries
   .get(
     '/',
@@ -186,8 +189,12 @@ export const knowledgeRoutes = new Elysia({ prefix: '/knowledge' })
   // POST /knowledge - Create
   .post(
     '/',
-    async ({ body }) => {
+    async ({ body, set }) => {
       const typedBody = body as CreateKnowledgeBody;
+      if (typedBody.sourceType === SUPERVISOR_LESSON_SOURCE) {
+        set.status = HTTP_STATUS.BAD_REQUEST;
+        return { error: 'Use POST /knowledge/supervisor-lessons for supervisor lessons' };
+      }
       const entry = await createKnowledgeEntry({
         sourceType: typedBody.sourceType as KnowledgeSourceType,
         sourceId: typedBody.sourceId,

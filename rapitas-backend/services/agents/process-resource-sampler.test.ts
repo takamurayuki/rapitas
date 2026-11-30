@@ -1,66 +1,40 @@
 /**
  * process-resource-sampler ユニットテスト
  *
- * CSV/`/proc` パース関数の境界値と、start/stopResourceSampling のライフサイクルを検証する。
- * 正常系(モックした生存PIDから値取得)は child_process.exec をモックして検証する。
+ * `/proc` パース関数の境界値と、Windows で共有一覧（process-snapshot の
+ * 購読）から CPU とメモリを出すライフサイクルを検証する。
  *
- * NOTE: sampleOnce() (process-resource-sampler.ts) branches on
- * process.platform === 'win32' to pick readWindowsStats (exec, mocked below)
- * vs readPosixStats (real /proc/<pid> read). The start/stopResourceSampling
- * describe block below pins process.platform to 'win32' for its duration so
- * the exec mock is actually exercised on Linux CI too — without it, CI ran
- * readPosixStats against fake PIDs (55555 etc.) whose /proc entries don't
- * exist, so every "正常系" assertion failed there (task #869). The pure
- * parser describes (parseTasklistCsvLine / parseProcStat*) are platform-
- * independent and are left unpinned.
+ * NOTE: Windows の経路は task 1578 で `tasklist /v` の起動をやめ、共有一覧の
+ * KernelModeTime・UserModeTime・WorkingSetSize から値を出すようになった。
+ * 下の start/stop の describe は process.platform を 'win32' に固定し、
+ * 共有一覧の読み取りを configureSnapshotFeed で注入する（Linux CI でも同じ経路を
+ * 通すため。task #869 と同じ理由）。exec が呼ばれないことは execCalls で数える。
  */
-import { describe, test, expect, mock, beforeAll, afterAll } from 'bun:test';
+import { describe, test, expect, mock, beforeAll, afterAll, afterEach } from 'bun:test';
 import * as realChildProcess from 'child_process';
-import type { ExecOptions } from 'child_process';
+import type { ResourceSnapshotEntry } from './process-snapshot';
 
-// ── Module-level mock（import 前に宣言） ──────────────────────────────────────
-// 他のexportは実体をそのまま透過し、exec だけ差し替え可能にする。
-type ExecCallback = (error: Error | null, stdout: string, stderr: string) => void;
-let execOverride: ((command: string, options: ExecOptions, callback: ExecCallback) => void) | null =
-  null;
-
+// 他の export は実体を透過する。exec は呼ばれた回数だけ数え、spawnSync は
+// 追跡器の停止時の同期取得を本物の PowerShell にしないために失敗させる。
+let execCalls = 0;
 mock.module('child_process', () => ({
   ...realChildProcess,
-  exec: (command: string, options: ExecOptions, callback: ExecCallback) => {
-    if (execOverride) {
-      execOverride(command, options, callback);
-      return;
-    }
-    return realChildProcess.exec(command, options, callback);
+  exec: (...args: unknown[]) => {
+    execCalls += 1;
+    const cb = args[args.length - 1];
+    if (typeof cb === 'function') cb(new Error('exec must not be used'), '', '');
   },
+  spawnSync: () => ({ error: new Error('mocked'), status: null, stdout: '', stderr: '' }),
 }));
 
 const {
-  parseTasklistCsvLine,
   parseProcStatCpuTimeMs,
   parseProcStatusRssKb,
   startResourceSampling,
   stopResourceSampling,
-  nextSampleDelayMs,
 } = await import('./process-resource-sampler');
-
-describe('parseTasklistCsvLine()', () => {
-  test('正常系: CPU Time と Mem Usage(カンマ区切り)を正しくパースする', () => {
-    const line = '"claude.exe","12345","Console","1","12,345 K","Running","user","0:01:05","N/A"';
-    const result = parseTasklistCsvLine(line);
-    expect(result).not.toBeNull();
-    expect(result?.peakRssKb).toBe(12345);
-    expect(result?.cpuTimeMs).toBe((1 * 60 + 5) * 1000);
-  });
-
-  test('CSV行として不正な入力は null を返す(例外を投げない)', () => {
-    expect(
-      parseTasklistCsvLine('INFO: No tasks are running which match the specified criteria.'),
-    ).toBeNull();
-    expect(parseTasklistCsvLine('')).toBeNull();
-    expect(parseTasklistCsvLine('"only","two"')).toBeNull();
-  });
-});
+const { configureSnapshotFeed, flushSnapshotFeed, resetSnapshotFeed } =
+  await import('./process-snapshot');
 
 describe('parseProcStatCpuTimeMs()', () => {
   test('正常系: utime+stime を USER_HZ=100 前提で ms に変換する', () => {
@@ -91,42 +65,31 @@ describe('parseProcStatusRssKb()', () => {
   });
 });
 
-describe('start/stopResourceSampling() — 正常系(モックした生存PID)', () => {
-  const originalPlatform = process.platform;
-
-  beforeAll(() => {
-    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+/** 共有一覧の読み取りを注入する。周期は手動で進める。 */
+function feed(rowsFor: () => ResourceSnapshotEntry[]) {
+  let tick: () => void = () => {};
+  let reads = 0;
+  configureSnapshotFeed({
+    read: async () => (reads++, rowsFor()),
+    schedule: (fn) => {
+      tick = fn;
+      return () => {};
+    },
   });
+  return { tick: () => tick(), reads: () => reads };
+}
 
-  afterAll(() => {
-    Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
-  });
-
-  test('exec が有効な tasklist CSV を返す場合、stop で実測値を取得できる', async () => {
-    const pid = 55555;
-    execOverride = (_command, _options, callback) => {
-      callback(
-        null,
-        '"claude.exe","55555","Console","1","51,200 K","Running","user","0:02:00","N/A"\r\n',
-        '',
-      );
-    };
-    try {
-      startResourceSampling(pid);
-      // exec のコールバックはモック内で同期的に呼ばれるが、readWindowsStats の
-      // Promise 継続(sampleOnce 内の await 以降)はマイクロタスク経由になるため、
-      // setTimeout(0) で確実にフラッシュしてから検証する。
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const result = stopResourceSampling(pid);
-      expect(result.cpuTimeMs).toBe(120000);
-      expect(result.peakRssKb).toBe(51200);
-    } finally {
-      execOverride = null;
-    }
-  });
+const row = (pid: number, birth: string, cpuTimeMs: number, workingSetKb: number) => ({
+  pid,
+  ppid: 1,
+  cmd: 'claude',
+  birth,
+  exe: 'claude.exe',
+  cpuTimeMs,
+  workingSetKb,
 });
 
-describe('start/stopResourceSampling() — プロセス消滅後・未対応プラットフォーム', () => {
+describe('start/stopResourceSampling() — Windows は共有一覧から出す (task 1578)', () => {
   const originalPlatform = process.platform;
 
   beforeAll(() => {
@@ -137,84 +100,95 @@ describe('start/stopResourceSampling() — プロセス消滅後・未対応プ�
     Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
   });
 
-  test('一度もサンプリングできなかった PID は stop で null/null を返す', async () => {
-    const fakePid = 999999;
-    execOverride = (_command, _options, callback) => {
-      callback(new Error('process not found'), '', '');
-    };
-    try {
-      startResourceSampling(fakePid);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      const result = stopResourceSampling(fakePid);
-      expect(result).toEqual({ cpuTimeMs: null, peakRssKb: null });
-    } finally {
-      execOverride = null;
+  afterEach(() => {
+    resetSnapshotFeed();
+    execCalls = 0;
+  });
+
+  test('tasklist を起動せずに CPU とメモリを取得し、peakRssKb は最大値を保つ', async () => {
+    const pid = 55555;
+    let rows = [row(pid, '100', 120_000, 51_200)];
+    const f = feed(() => rows);
+    startResourceSampling(pid);
+    await flushSnapshotFeed();
+    rows = [row(pid, '100', 125_000, 40_000)];
+    f.tick();
+    await flushSnapshotFeed();
+    expect(stopResourceSampling(pid)).toEqual({ cpuTimeMs: 125_000, peakRssKb: 51_200 });
+    expect(execCalls).toBe(0);
+    // 追跡器と計測器の2つが購読しても、初回の読み取りは1回だけ
+    expect(f.reads()).toBe(2);
+  });
+
+  test('同じ PID でも birth が違う行（PID の再利用）は無視する', async () => {
+    const pid = 55556;
+    let rows = [row(pid, '100', 1_000, 2_000)];
+    const f = feed(() => rows);
+    startResourceSampling(pid);
+    await flushSnapshotFeed();
+    rows = [row(pid, '999', 900_000, 900_000)];
+    f.tick();
+    await flushSnapshotFeed();
+    expect(stopResourceSampling(pid)).toEqual({ cpuTimeMs: 1_000, peakRssKb: 2_000 });
+  });
+
+  test('起点が一覧にない・列が無い・読み取りが失敗した場合は値を更新しない', async () => {
+    const pid = 55557;
+    let mode = 'ok';
+    const f = feed(() => {
+      if (mode === 'fail') throw new Error('powershell timed out');
+      if (mode === 'gone') return [row(1, '1', 5, 5)];
+      if (mode === 'nocols') return [{ pid, ppid: 1, cmd: 'claude', birth: '100', exe: 'c.exe' }];
+      return [row(pid, '100', 3_000, 4_000)];
+    });
+    startResourceSampling(pid);
+    await flushSnapshotFeed();
+    for (const m of ['fail', 'gone', 'nocols']) {
+      mode = m;
+      f.tick();
+      await flushSnapshotFeed();
     }
+    expect(stopResourceSampling(pid)).toEqual({ cpuTimeMs: 3_000, peakRssKb: 4_000 });
+  });
+
+  test('停止後に届いた一覧は戻り値にも次の計測にも影響しない', async () => {
+    const pid = 55558;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    configureSnapshotFeed({
+      read: async () => {
+        await gate;
+        return [row(pid, '100', 7_000, 8_000)];
+      },
+      schedule: () => () => {},
+    });
+    startResourceSampling(pid);
+    expect(stopResourceSampling(pid)).toEqual({ cpuTimeMs: null, peakRssKb: null });
+    release();
+    await flushSnapshotFeed();
+    expect(stopResourceSampling(pid)).toEqual({ cpuTimeMs: null, peakRssKb: null });
+  });
+
+  test('一度も値が取れなかった PID は stop で null/null を返す', async () => {
+    feed(() => {
+      throw new Error('process not found');
+    });
+    startResourceSampling(999999);
+    await flushSnapshotFeed();
+    expect(stopResourceSampling(999999)).toEqual({ cpuTimeMs: null, peakRssKb: null });
   });
 
   test('未登録の PID を stop しても例外を投げず null/null を返す', () => {
     expect(stopResourceSampling(888888)).toEqual({ cpuTimeMs: null, peakRssKb: null });
   });
 
-  test('start を同じ PID で2回呼んでも二重登録しない(冪等)', () => {
-    const fakePid = 777777;
-    execOverride = (_command, _options, callback) => {
-      callback(new Error('process not found'), '', '');
-    };
-    try {
-      startResourceSampling(fakePid);
-      startResourceSampling(fakePid);
-      stopResourceSampling(fakePid);
-      // 2回目の stop はレジストリから既に削除済みのため null/null
-      expect(stopResourceSampling(fakePid)).toEqual({ cpuTimeMs: null, peakRssKb: null });
-    } finally {
-      execOverride = null;
-    }
-  });
-});
-
-describe('nextSampleDelayMs — Windows のサンプリング頻度 (2026-10-11)', () => {
-  // 実測: Windows ではこのマシンで1サンプルが tasklist のプロセス起動で
-  // 247〜394ms（最大566ms）かかる。2秒固定だと監視対象1件あたり
-  // 1コアの約16%をテレメトリのために常時消費していた。無フィルタ呼び出しで
-  // まとめる案は tasklist /v が 8156ms（8秒タイムアウト）で却下。
-  test('Windows は間隔を倍にして上限で止まる', () => {
-    expect(nextSampleDelayMs(2000, 'win32')).toBe(4000);
-    expect(nextSampleDelayMs(4000, 'win32')).toBe(8000);
-    expect(nextSampleDelayMs(16000, 'win32')).toBe(30000);
-    // 上限到達後は増えない
-    expect(nextSampleDelayMs(30000, 'win32')).toBe(30000);
-  });
-
-  test('POSIX は 2 秒固定 — /proc はプロセス起動を伴わない', () => {
-    expect(nextSampleDelayMs(2000, 'linux')).toBe(2000);
-    expect(nextSampleDelayMs(30000, 'linux')).toBe(2000);
-    expect(nextSampleDelayMs(2000, 'darwin')).toBe(2000);
-  });
-
-  test('短時間実行でも最初の数サンプルは密 — 10 秒以内に 3 回以上取れる', () => {
-    let elapsed = 0;
-    let delay = 2000;
-    let samples = 1; // start 時の即時サンプル
-    while (elapsed + delay <= 10_000) {
-      elapsed += delay;
-      samples += 1;
-      delay = nextSampleDelayMs(delay, 'win32');
-    }
-    expect(samples).toBeGreaterThanOrEqual(3);
-  });
-
-  test('10 分の実行で 2 秒固定より桁で少ない', () => {
-    let elapsed = 0;
-    let delay = 2000;
-    let samples = 1;
-    while (elapsed + delay <= 600_000) {
-      elapsed += delay;
-      samples += 1;
-      delay = nextSampleDelayMs(delay, 'win32');
-    }
-    expect(samples).toBeLessThan(40);
-    // 2 秒固定なら 300 回
-    expect(samples * 8).toBeLessThan(300);
+  test('start を同じ PID で2回呼んでも二重登録しない(冪等)', async () => {
+    const f = feed(() => []);
+    startResourceSampling(777777);
+    startResourceSampling(777777);
+    await flushSnapshotFeed();
+    expect(f.reads()).toBe(1);
+    stopResourceSampling(777777);
+    expect(stopResourceSampling(777777)).toEqual({ cpuTimeMs: null, peakRssKb: null });
   });
 });

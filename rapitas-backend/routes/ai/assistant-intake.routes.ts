@@ -40,6 +40,14 @@ import {
 import { buildSupervisorDraft } from '../../services/assistant/supervisor-draft';
 import { createPrismaStatusSource } from '../../services/assistant/status';
 import { assistantTaskCreateRoutes } from './assistant-task-create';
+import {
+  gatherDecisionEvidence,
+  toEvidenceView,
+  wrapEvidenceForPrompt,
+  type DecisionTarget,
+  type EvidenceBundle,
+  type EvidenceView,
+} from '../../services/assistant/evidence';
 
 const logger = createLogger('assistant-intake');
 
@@ -50,6 +58,26 @@ const logger = createLogger('assistant-intake');
  * terms.
  */
 export const MAX_TEXT_LENGTH = 2000;
+
+/**
+ * Gather past-knowledge evidence for a ラピ decision without ever failing the
+ * caller: a failed gather is reported as `unavailable`, never as `根拠なし`.
+ * Shared with assistant-query.routes.ts.
+ *
+ * @param target - Decision target. / 判断の対象
+ * @returns Bundle (null on failure) and its wire view. / 根拠と画面用の形
+ */
+export async function collectEvidence(
+  target: DecisionTarget,
+): Promise<{ bundle: EvidenceBundle | null; view: EvidenceView }> {
+  try {
+    const bundle = await gatherDecisionEvidence(target);
+    return { bundle, view: toEvidenceView(bundle, new Date()) };
+  } catch (err) {
+    logger.warn({ err }, 'evidence unavailable');
+    return { bundle: null, view: { status: 'unavailable', needsHuman: false, items: [] } };
+  }
+}
 
 export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
   .post(
@@ -66,7 +94,14 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
       // plan: it can only find a theme whose name was said out loud, which
       // makes it a form with guessed fields rather than an assistant that
       // understood anything.
-      const understood = await readTaskIntent(body.text, themes);
+      // Past knowledge first (task 1606) so the model reads it as data; it
+      // never blocks the draft.
+      const evidence = await collectEvidence({ kind: 'task_draft', text: body.text });
+      const understood = await readTaskIntent(
+        body.text,
+        themes,
+        evidence.bundle?.status === 'ok' ? wrapEvidenceForPrompt(evidence.bundle.text) : undefined,
+      );
       const read = understood ?? buildTaskDraft(body.text, themes);
       const source = understood ? 'intent' : 'patterns';
       // The card must always have 3〜7 criteria to confirm (design 段B): the
@@ -100,6 +135,7 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
         acceptanceCriteriaItems: proposed.items,
         criteriaQuality: proposed.quality,
         ...(supervisor ? { supervisor } : {}),
+        evidence: evidence.view,
       };
 
       // Recorded although nothing changed. "ラピ suggested this" belongs in
@@ -118,6 +154,7 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
           criteriaFallback: draft.acceptanceCriteriaFallback,
           criteriaSupplemented: proposed.supplemented,
           criteriaScore: proposed.quality.score,
+          evidence: { status: evidence.view.status, refs: evidence.view.items.map((i) => i.ref) },
           supervisor: supervisor
             ? {
                 similar: supervisor.similar.map((x) => x.id),

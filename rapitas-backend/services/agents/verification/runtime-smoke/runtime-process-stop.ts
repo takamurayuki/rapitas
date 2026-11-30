@@ -1,21 +1,54 @@
 /** Identity-aware stop; sending a signal is never proof of termination. */
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import {
   extendOwnedRuntimeTree,
   inspectOwnedRuntimeTree,
+  runtimeExecutableMismatch,
   type RuntimeProcessIdentity,
 } from './runtime-process-identity';
 import {
   readRuntimeProcessSnapshot,
   type RuntimeProcessSnapshot,
 } from './runtime-process-snapshot';
+import { killVerified, type KillReport, type KillRequest } from '../../process-kill/verified-kill';
+import { appendKillAudit } from '../../../../../scripts/process-kill/verified-kill.cjs';
+import { createLogger } from '../../../../config/logger';
 
-const exec = promisify(execFile);
+const log = createLogger('runtime-smoke:process-stop');
 
-/** One helper and listener query for the whole tree, with an OS handle per identity. */
+export function auditRuntimeIdentityMismatch(
+  row: RuntimeProcessIdentity,
+  why: 'missing-exe' | 'exe-mismatch',
+): void {
+  log.warn({ pid: row.pid, why }, '[runtime-smoke] 停止対象の実行ファイル名を照合できません');
+  appendKillAudit({
+    ts: new Date().toISOString(),
+    kind: 'self',
+    source: 'runtime-smoke',
+    reason: '身元の照合',
+    command: `verified-kill pid=${row.pid}`,
+    backendPolicy: 'protect',
+    targets: [{ pid: row.pid, name: row.exe ?? '', birth: row.birth, result: 'unresolved', why }],
+    host: { pid: process.pid, role: 'backend' },
+  });
+}
+
+/**
+ * One helper and listener query for the whole tree, with an OS handle per identity.
+ *
+ * NOTE: The PowerShell handle-and-birth check that lived here moved into the
+ * shared verified kill (scripts/process-kill/verified-kill.cjs, task 1575), so
+ * runtime-smoke and every other kill path apply the same rule and write the
+ * same audit. The rule is unchanged: each handle's birth is re-checked before
+ * Kill(), and the backend's port-3001 listener is never killed.
+ *
+ * @param identities - Owned processes to stop / 停止する所有プロセス
+ * @param kill - Verified kill, injectable for tests / 停止の実行（テスト用に差し替え可）
+ * @throws {Error} When an identity is invalid, the platform is unsupported, or
+ *         a live target was refused / 身元が不正・非対応OS・拒否があったとき
+ */
 export async function terminateRuntimeIdentities(
   identities: RuntimeProcessIdentity[],
+  kill: (request: KillRequest) => Promise<KillReport> = killVerified,
 ): Promise<void> {
   for (const identity of identities) {
     if (!Number.isInteger(identity.pid) || identity.pid <= 0 || !/^\d+$/.test(identity.birth)) {
@@ -24,42 +57,27 @@ export async function terminateRuntimeIdentities(
   }
   if (identities.length === 0) return;
   if (process.platform !== 'win32') throw new Error('Handle-based runtime termination unavailable');
-  const targets = identities
-    .map((identity) => `@{pid=${identity.pid}; birth='${identity.birth}'}`)
-    .join(',');
-  // Hold all verified handles before signalling the root. A disappearing child
-  // must not prevent stopping its siblings; a fresh snapshot decides success.
-  const script = `
-$ErrorActionPreference='Stop'
-$handles = New-Object System.Collections.Generic.List[System.Diagnostics.Process]
-$failures = New-Object System.Collections.Generic.List[string]
-try {
-  $listeners = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 3001)
-  foreach ($target in @(${targets})) {
-    $targetProcess = $null
-    try {
-      $targetProcess = [System.Diagnostics.Process]::GetProcessById($target.pid)
-      $null = $targetProcess.Handle
-      $birthTicks = $targetProcess.StartTime.ToUniversalTime().Ticks
-      $birthTicks -= $birthTicks % 10 # CIM timestamps have microsecond precision
-      if ([string]$birthTicks -ne $target.birth) { throw 'Process identity changed' }
-      if ($listeners.OwningProcess -contains $target.pid) { throw 'Backend process is protected' }
-      $handles.Add($targetProcess)
-      $targetProcess = $null
-    } catch { $failures.Add([string]$_) }
-    finally { if ($null -ne $targetProcess) { $targetProcess.Dispose() } }
-  }
-  foreach ($targetProcess in $handles) {
-    try { $targetProcess.Kill() } catch { $failures.Add([string]$_) }
-  }
-  if ($failures.Count -gt 0) { throw ($failures -join '; ') }
-} finally { foreach ($targetProcess in $handles) { $targetProcess.Dispose() } }
-`;
-  await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    windowsHide: true,
-    timeout: 10_000,
-    maxBuffer: 1024 * 1024,
+  const report = await kill({
+    targets: identities.map((identity) => ({
+      pid: identity.pid,
+      birth: identity.birth,
+      exe: identity.exe,
+      cmd: identity.command,
+      spec: 'runtime',
+    })),
+    source: 'runtime-smoke',
+    reason: 'stop the app under test',
+    timeoutMs: 10_000,
+    unverifiedAs: 'unresolved',
   });
+  // A disappearing child must not prevent stopping its siblings; a fresh
+  // snapshot decides success. Only a refusal of a live target is an error.
+  const failures = report.targets.filter(
+    (t) => t.result === 'refused' || t.result === 'unresolved',
+  );
+  if (failures.length > 0) {
+    throw new Error(failures.map((f) => `pid ${f.pid}: ${f.why ?? 'refused'}`).join('; '));
+  }
 }
 
 export interface RuntimeStopDependencies {
@@ -86,10 +104,23 @@ export async function stopRuntimeProcesses(
   let identities = recorded;
   let signalError: string | undefined;
   let persistenceError: string | undefined;
+  const audited = new Set<number>();
   const deadline = deps.now() + timeoutMs;
   try {
     while (true) {
       const snapshot = await deps.snapshot();
+      const byPid = new Map(snapshot.processes.map((row) => [row.pid, row]));
+      let unresolved: string | undefined;
+      for (const identity of identities) {
+        const row = byPid.get(identity.pid);
+        const why = row && runtimeExecutableMismatch(identity, row);
+        if (!row || !why) continue;
+        unresolved ??= `pid ${row.pid}: ${why}`;
+        if (!audited.has(row.pid)) {
+          audited.add(row.pid);
+          auditRuntimeIdentityMismatch(row, why);
+        }
+      }
       identities = extendOwnedRuntimeTree(identities, snapshot.processes);
       const inspection = inspectOwnedRuntimeTree(
         identities,
@@ -98,7 +129,9 @@ export async function stopRuntimeProcesses(
       );
       if (!inspection.safe) return { stopped: false, identities, reason: inspection.reason };
       if (inspection.alive.length === 0)
-        return { stopped: true, identities, reason: persistenceError };
+        return unresolved
+          ? { stopped: false, identities, reason: unresolved }
+          : { stopped: true, identities, reason: persistenceError };
       if (signalError) return { stopped: false, identities, reason: signalError };
       if (deps.now() >= deadline)
         return { stopped: false, identities, reason: 'exit-not-confirmed' };

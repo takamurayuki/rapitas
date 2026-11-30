@@ -57,7 +57,15 @@ mock.module('./runtime-process-snapshot', () => ({
     }
     return {
       processes: alive
-        ? [{ pid: launchedPid!, parentPid: 1, birth: '1', command: 'node fail.js' }]
+        ? [
+            {
+              pid: launchedPid!,
+              parentPid: 1,
+              birth: '1',
+              exe: 'node.exe',
+              command: 'node fail.js',
+            },
+          ]
         : [],
       protectedPids: new Set<number>(),
       listeners: [],

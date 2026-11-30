@@ -69,10 +69,15 @@ mock.module('../../../services/workflow/workflow-queue', () => ({
 const mockGetAutoRunState = mock(() =>
   Promise.resolve<{ enabled: boolean; status: string; currentTaskId: number | null } | null>(null),
 );
-const mockSetCurrentTask = mock(() => Promise.resolve());
 mock.module('../../../services/workflow/auto-run/theme-auto-run-service', () => ({
   getAutoRunState: mockGetAutoRunState,
-  setCurrentTask: mockSetCurrentTask,
+}));
+// Task 1629: the head write is a conditional claim; false = another writer changed the row.
+const mockClaimHead = mock((_themeId: number, _expected: number | null, _taskId: number) =>
+  Promise.resolve(true),
+);
+mock.module('../../../services/workflow/auto-run/head-claim/claim-theme-head', () => ({
+  claimThemeHeadIfUnchanged: mockClaimHead,
 }));
 
 const mockAdvance = mock(() => Promise.resolve({ success: true }));
@@ -92,7 +97,7 @@ beforeEach(() => {
   mockResolveTaskThemeId.mockReset().mockResolvedValue(null);
   mockEnqueue.mockReset().mockResolvedValue({});
   mockGetAutoRunState.mockReset().mockResolvedValue(null);
-  mockSetCurrentTask.mockReset().mockResolvedValue(undefined);
+  mockClaimHead.mockReset().mockResolvedValue(true);
   mockFetch.mockReset().mockResolvedValue(new Response(null, { status: 200 }));
   global.fetch = mockFetch as unknown as typeof fetch;
 });
@@ -134,7 +139,7 @@ describe('triggerReExecutionAfterAnswer', () => {
     mockGetAutoRunState.mockResolvedValue({ enabled: false, status: 'idle', currentTaskId: null });
     await triggerReExecutionAfterAnswer(512);
     expect(mockAdvance).toHaveBeenCalledWith(512);
-    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+    expect(mockClaimHead).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
   test('task 1535: 一時停止テーマで枠が空いていなければ advance しない', async () => {
@@ -179,7 +184,7 @@ describe('triggerRedispatchAfterResume', () => {
     await triggerRedispatchAfterResume(829);
 
     expect(mockEnqueue).toHaveBeenCalledWith({ taskId: 829, themeId: 42, priority: 50 });
-    expect(mockSetCurrentTask).toHaveBeenCalledWith(42, 829);
+    expect(mockClaimHead).toHaveBeenCalledWith(42, null, 829);
   });
 
   test('re-enqueues when the theme already tracks this exact task as current', async () => {
@@ -188,7 +193,7 @@ describe('triggerRedispatchAfterResume', () => {
     await triggerRedispatchAfterResume(829);
 
     expect(mockEnqueue).toHaveBeenCalledWith({ taskId: 829, themeId: 42, priority: 50 });
-    expect(mockSetCurrentTask).toHaveBeenCalledWith(42, 829);
+    expect(mockClaimHead).toHaveBeenCalledWith(42, 829, 829);
   });
 
   test('never claims the theme when it is mid-flight on a DIFFERENT task (no concurrent agents)', async () => {
@@ -197,7 +202,7 @@ describe('triggerRedispatchAfterResume', () => {
     await triggerRedispatchAfterResume(829);
 
     expect(mockEnqueue).not.toHaveBeenCalled();
-    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+    expect(mockClaimHead).not.toHaveBeenCalled();
   });
 
   test('does nothing when the theme has no auto-run state', async () => {
@@ -227,7 +232,7 @@ describe('triggerRedispatchAfterResume', () => {
 
   // Judge finding (task 830 repair): claiming currentTaskId for a task that
   // was never actually enqueued would recreate the same desync this nudge
-  // exists to close — setCurrentTask must never fire on a failed enqueue.
+  // exists to close — the head claim must never fire on a failed enqueue.
   test('never claims currentTaskId when the enqueue call fails', async () => {
     mockGetAutoRunState.mockResolvedValue({
       enabled: true,
@@ -238,7 +243,34 @@ describe('triggerRedispatchAfterResume', () => {
 
     await expect(triggerRedispatchAfterResume(829)).resolves.toBeUndefined();
 
-    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+    expect(mockClaimHead).not.toHaveBeenCalled();
+  });
+
+  test('task 1629: a lost head claim keeps the enqueue and does not throw', async () => {
+    mockGetAutoRunState.mockResolvedValue({
+      enabled: true,
+      status: 'running',
+      currentTaskId: null,
+    });
+    mockClaimHead.mockResolvedValue(false);
+
+    await expect(triggerRedispatchAfterResume(829)).resolves.toBeUndefined();
+
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
+    expect(mockClaimHead).toHaveBeenCalledTimes(1);
+  });
+
+  test('task 1629: a failing head claim (DB error) is swallowed after a successful enqueue', async () => {
+    mockGetAutoRunState.mockResolvedValue({
+      enabled: true,
+      status: 'running',
+      currentTaskId: null,
+    });
+    mockClaimHead.mockRejectedValue(new Error('db locked'));
+
+    await expect(triggerRedispatchAfterResume(829)).resolves.toBeUndefined();
+
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -248,7 +280,7 @@ describe('intake answer under AutoRun', () => {
     mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 894 });
     await triggerReExecutionAfterAnswer(894);
     expect(mockEnqueue).toHaveBeenCalledWith({ taskId: 894, themeId: 1, priority: 50 });
-    expect(mockSetCurrentTask).toHaveBeenCalledWith(1, 894);
+    expect(mockClaimHead).toHaveBeenCalledWith(1, 894, 894);
     expect(mockFetch).not.toHaveBeenCalled();
   });
   test('does not take over another task or fall back to manual execution', async () => {
@@ -256,7 +288,7 @@ describe('intake answer under AutoRun', () => {
     mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 999 });
     await triggerReExecutionAfterAnswer(894);
     expect(mockEnqueue).not.toHaveBeenCalled();
-    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+    expect(mockClaimHead).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
   test('failed enqueue cannot refresh the claim or launch a second execution', async () => {
@@ -264,7 +296,7 @@ describe('intake answer under AutoRun', () => {
     mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 894 });
     mockEnqueue.mockRejectedValue(new Error('queue unavailable'));
     await triggerReExecutionAfterAnswer(894);
-    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+    expect(mockClaimHead).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });
@@ -286,7 +318,7 @@ describe('decision hold before re-dispatch', () => {
     await triggerRedispatchAfterResume(829);
     expect(decisionHeld).toHaveBeenCalledWith(829, true);
     expect(mockEnqueue).not.toHaveBeenCalled();
-    expect(mockSetCurrentTask).not.toHaveBeenCalled();
+    expect(mockClaimHead).not.toHaveBeenCalled();
   });
 
   test('a held task is not advanced on the manual path, which ignores the exclusion flag', async () => {

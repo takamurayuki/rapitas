@@ -6,13 +6,18 @@ import {
   registerProcess,
   unregisterProcess,
 } from '../../services/agents/agent-process-tracker';
+import type { ProcessIdentity } from '../../../scripts/process-kill/verified-kill.cjs';
+import { getSpawnIdentity } from '../../../scripts/process-kill/verified-kill.cjs';
 
 type CleanupDependencies = {
-  capture: (pid: number) => Set<number>;
-  kill: (pid: number, targets: Set<number>) => void;
+  capture: (pid: number, root: ProcessIdentity | null) => ProcessIdentity[];
+  kill: (pid: number, targets: ProcessIdentity[], root: ProcessIdentity | null) => void;
   alive: (pid: number) => boolean;
-  track: (pid: number) => void;
+  /** Register a pid in the PID-file tracker, with its identity when known. */
+  track: (pid: number, identity?: ProcessIdentity) => void;
   untrack: (pid: number) => void;
+  /** The spawn record associated with this child object, even after exit. */
+  rootIdentity?: (child: Pick<ChildProcess, 'pid'>) => ProcessIdentity | null;
 };
 
 /** Retain failed cleanup across calls; a new request must not overlap survivors. */
@@ -33,30 +38,37 @@ export function createAuxCliCleanup(deps: CleanupDependencies) {
       if (live.length)
         throw new Error(`Auxiliary CLI cleanup pending for PIDs: ${live.join(', ')}`);
     },
-    stop(child: Pick<ChildProcess, 'pid' | 'kill'>): boolean {
+    stop(
+      child: Pick<ChildProcess, 'pid' | 'kill'> &
+        Partial<Pick<ChildProcess, 'exitCode' | 'signalCode'>>,
+    ): boolean {
       if (typeof child.pid !== 'number') {
         child.kill();
         return true;
       }
+      const root = deps.rootIdentity?.(child) ?? null;
       // Capture before killing the shell, while descendant parent links exist.
       pending.add(child.pid);
-      deps.track(child.pid);
-      const targets = deps.capture(child.pid);
-      targets.add(child.pid);
-      for (const pid of targets) {
-        pending.add(pid);
-        deps.track(pid);
+      deps.track(child.pid, root ?? undefined);
+      // NOTE: Descendants are registered with their birth (task 1575), so a
+      // later PID-file cleanup kills them only while the PID is still theirs.
+      const targets = deps.capture(child.pid, root);
+      for (const target of targets) {
+        pending.add(target.pid);
+        deps.track(target.pid, target);
       }
-      deps.kill(child.pid, targets);
+      deps.kill(child.pid, targets, root);
+      if (deps.rootIdentity && !root && child.exitCode == null && child.signalCode == null)
+        child.kill('SIGKILL');
       return survivors().length === 0;
     },
   };
 }
 
 export const auxCliCleanup = createAuxCliCleanup({
-  capture: captureDescendants,
-  kill: (pid, targets) => {
-    killProcessTreeSafely(pid, { knownTargets: targets });
+  capture: (pid, root) => captureDescendants(pid, undefined, root),
+  kill: (pid, targets, rootIdentity) => {
+    killProcessTreeSafely(pid, { knownTargets: targets, rootIdentity });
   },
   alive: (pid) => {
     try {
@@ -66,14 +78,16 @@ export const auxCliCleanup = createAuxCliCleanup({
       return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
   },
-  track: (pid) =>
+  track: (pid, identity) =>
     registerProcess({
       pid,
       role: 'cli-agent',
       parentPid: process.pid,
       startedAt: new Date().toISOString(),
+      ...(identity?.birth ? { birth: identity.birth, exe: identity.exe } : {}),
     }),
   untrack: unregisterProcess,
+  rootIdentity: (child) => getSpawnIdentity(child)?.identity ?? null,
 });
 
 /**

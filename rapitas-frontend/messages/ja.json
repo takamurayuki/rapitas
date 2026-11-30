@@ -3715,6 +3715,10 @@
         "title": "自動実行: キューが消費されていません（要調査）",
         "message": "実行中 0 件のままキュー待ちが約 {waitedMinutes} 分間消費されていません{taskRef}。ワークフローランナーは稼働中のため自動での再起動はできません — overlap-guard の保留超過など、原因調査が必要な可能性があります。"
       },
+      "auto_run_queue_stalled_restart_wait": {
+        "title": "自動実行: 再起動の待ちでキューが止まっています",
+        "message": "再起動の待ち（理由: {waitReason}）が約 {restartWaitMinutes} 分間続き、新しい実行を始めていません{taskRef}。"
+      },
       "worker_health_deviation": {
         "title": "ワーカー健全性: ベースラインからの逸脱を検知",
         "message": "{reason}しています。主な寄与指標: {metric}（複合スコア {score}）。個別指標で根拠を確認してください。"
@@ -4387,6 +4391,11 @@
       "label": "CI 待ち",
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+    },
+    "ciRepairHold": {
+      "card": "CIの修正の割り込みで保留中",
+      "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
+      "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
     },
     "progress": {
       "label": "自動実行の進み具合",
@@ -7245,6 +7254,10 @@
       "unavailable": "AI が答えを返せませんでした。少し待ってからもう一度試してください。",
       "nothingTryJudgement": "条件に当てはまるアイデアはありません。「おまかせ」なら、意味の近いアイデアも探します。",
       "considered": "{count}件のアイデアを読みました。"
+    },
+    "split": {
+      "enter": "画面分割で表示",
+      "exit": "浮かべて表示に戻す"
     }
   },
   "rapiSupervisor": {
@@ -7338,6 +7351,15 @@
       "dependsOn": "依存（番号をカンマ区切り）",
       "priorityReason": "優先度の案: {reason}",
       "dependencyError": "起票しましたが、依存を登録できませんでした: {error}"
+    },
+    "evidence": {
+      "title": "根拠",
+      "none": "根拠なし",
+      "unavailable": "根拠の取得に失敗（根拠なしではない）",
+      "relevance": "関連度 {value}",
+      "stale": "古い: 要確認",
+      "needsHuman": "食い違う知識があり、人の判断が必要です",
+      "omitted": "ほか {count} 件のタスクは根拠を省略"
     }
   }
 }

@@ -54,6 +54,8 @@ export interface PanelOnceDeps {
   /** Line-numbered diff text of the task branch. */
   loadDiff(worktreePath: string, baseBranch?: string | null): Promise<string>;
   isOff(): Promise<boolean>;
+  /** Past review findings related to the task (task 1586); [] when none. */
+  loadPastViewpoints(taskId: number, planContent?: string): Promise<string[]>;
   callModel?: PanelModelCall;
   memberTimeoutMs?: number;
   aggregateTimeoutMs?: number;
@@ -82,6 +84,10 @@ const defaultDeps: PanelOnceDeps = {
   isOff: async () => {
     const { getAuxAiMode } = await import('../../../utils/ai-client');
     return getAuxAiMode() === 'off';
+  },
+  loadPastViewpoints: async (taskId, planContent) => {
+    const { loadPastViewpoints } = await import('../../self-improvement/review-viewpoints');
+    return loadPastViewpoints(taskId, planContent);
   },
 };
 
@@ -133,6 +139,7 @@ async function runOnce(
   worktreePath: string,
   inputs: SelfReviewJobInputs,
   deps: PanelOnceDeps,
+  pastViewpoints: Promise<string[]>,
 ): Promise<Outcome> {
   const id = panelCorrelationId(taskId);
   let claimed: Record<string, unknown> | null;
@@ -176,6 +183,7 @@ async function runOnce(
       acceptanceCriteria: inputs.acceptanceCriteria ?? [],
       diffText,
       worktreePath,
+      pastViewpoints: await pastViewpoints,
     },
     deps,
   );
@@ -210,9 +218,14 @@ export async function runSelfReviewForJob(
   inputs: SelfReviewJobInputs,
   deps: Partial<PanelOnceDeps> = {},
 ): Promise<SelfReviewResult> {
+  const merged = { ...defaultDeps, ...deps };
+  // Started here, awaited later: nothing may yield before the in-flight check below.
+  const pastViewpoints = merged
+    .loadPastViewpoints(taskId, inputs.planContent)
+    .catch((): string[] => []);
   let running = inFlight.get(taskId);
   if (!running) {
-    running = runOnce(taskId, worktreePath, inputs, { ...defaultDeps, ...deps })
+    running = runOnce(taskId, worktreePath, inputs, merged, pastViewpoints)
       .catch((err: unknown) => {
         log.warn({ err, taskId }, '[self-review] failed — recorded, job goes on');
         return none(
@@ -223,9 +236,12 @@ export async function runSelfReviewForJob(
       .finally(() => inFlight.delete(taskId));
     inFlight.set(taskId, running);
   }
+  const outcome = await running;
+  const past = await pastViewpoints;
   return {
     model: SELF_REVIEW_MODEL,
     scenarioRows: buildScenarioRows(inputs.acceptanceCriteria ?? []),
-    ...(await running),
+    ...(past.length > 0 ? { pastViewpoints: past } : {}),
+    ...outcome,
   };
 }

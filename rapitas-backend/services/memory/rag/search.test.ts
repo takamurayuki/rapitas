@@ -28,7 +28,7 @@ describe('vectorSearch', () => {
     ]);
     const result = await vectorSearch({ query: 'test query' });
     expect(result).toEqual([{ knowledgeEntryId: 1, similarity: 0.9, textPreview: 'preview' }]);
-    expect(mockGenerateEmbedding).toHaveBeenCalledWith('test query');
+    expect(mockGenerateEmbedding).toHaveBeenCalledWith('test query', 'query');
   });
 
   test('applies default limit/minSimilarity/excludeIds', async () => {
@@ -236,5 +236,47 @@ describe('searchKnowledge', () => {
     ]);
     const result = await searchKnowledge({ query: 'q', limit: 1 });
     expect(result).toHaveLength(1);
+  });
+});
+
+const kbRow = (id: number, over: Record<string, unknown> = {}) => ({
+  ...{ id, title: 't', content: 'c', category: 'x', confidence: 1, forgettingStage: 'active' },
+  ...{ tags: '[]', createdAt: new Date(), taskId: null, validationStatus: 'pending', ...over },
+});
+
+describe('searchKnowledge — candidateIds (task 1606)', () => {
+  test('passes the candidate set to the vector scan so it applies BEFORE the top-N cut', async () => {
+    mockSearchSimilar.mockClear();
+    mockSearchSimilar.mockReturnValueOnce([
+      { knowledgeEntryId: 42, similarity: 0.7, textPreview: null },
+    ]);
+    mockFindMany.mockResolvedValueOnce([kbRow(42)]);
+    const candidates = new Set([42]);
+    const result = await searchKnowledge({ query: 'q', limit: 1, candidateIds: candidates });
+    expect(result.map((r) => r.id)).toEqual([42]);
+    expect((mockSearchSimilar.mock.calls[0] as unknown[])[5]).toBe(candidates);
+  });
+
+  test('embeds the query with purpose=query', async () => {
+    mockGenerateEmbedding.mockClear();
+    mockSearchSimilar.mockReturnValueOnce([]);
+    await vectorSearch({ query: 'q2' });
+    expect(mockGenerateEmbedding).toHaveBeenCalledWith('q2', 'query');
+  });
+});
+
+describe('searchKnowledge — supervisor lessons are not excluded by default (task 1606, D1-3)', () => {
+  test('where に sourceType の絞り込みがなく、教訓の行もそのまま返る', async () => {
+    mockFindMany.mockClear();
+    mockSearchSimilar.mockReturnValueOnce([
+      { knowledgeEntryId: 7, similarity: 0.9, textPreview: null },
+    ]);
+    mockFindMany.mockResolvedValueOnce([kbRow(7, { tags: '["supervisor_lesson"]' })]);
+    const result = await searchKnowledge({ query: 'q' });
+    expect(result.map((r) => r.id)).toEqual([7]);
+    const where = (mockFindMany.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0]
+      .where;
+    expect('sourceType' in where).toBe(false);
+    expect(where.validationStatus).toEqual({ not: 'rejected' });
   });
 });

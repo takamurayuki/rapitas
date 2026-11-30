@@ -57,6 +57,7 @@ const prisma = {
   workflowFile: { findFirst: async () => (questionFile ? { ...questionFile } : null) },
   workflowQueueItem: {
     count: async () => 0,
+    findMany: async () => [],
     findUnique: async () => ({ id: 1, taskId: 10, status: 'queued', result: null }),
     update: async (args: { data: { status: string } }) => {
       if (args.data.status === 'running') runningUpdates.push(args);
@@ -75,7 +76,9 @@ const prisma = {
   },
 };
 mock.module('../../config', () => ({ prisma, createLogger: () => logger, logger }));
+const repairQueue = await import('./repair-queue-acquire');
 mock.module('./repair-queue-acquire', () => ({
+  ...repairQueue,
   canAcquireRepairQueue: async () => true,
   clearAcquiredRepairReceipt: () => null,
 }));

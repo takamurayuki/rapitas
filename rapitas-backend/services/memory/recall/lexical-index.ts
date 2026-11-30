@@ -78,6 +78,7 @@ export interface LexicalSearchOptions {
   category?: string;
   /** Text that has already been normalized/truncated by the caller. */
   queryIsPrepared?: boolean;
+  candidateIds?: ReadonlySet<number>; // only these ids are scored (task 1606 pre-filter)
 }
 
 /**
@@ -270,6 +271,7 @@ export async function lexicalSearch(
     themeId,
     category,
     queryIsPrepared = false,
+    candidateIds,
   } = options;
   const queryCodes = toBigramCodes(queryIsPrepared ? query : prepareLexicalQuery(query));
   if (queryCodes.length === 0) return [];
@@ -283,6 +285,7 @@ export async function lexicalSearch(
     if (!stageSet.has(doc.forgettingStage)) continue;
     if (themeId !== undefined && doc.themeId !== themeId) continue;
     if (category !== undefined && doc.category !== category) continue;
+    if (candidateIds && !candidateIds.has(doc.id)) continue;
     const score = scoreDocument(queryCodes, doc.codes, index.idf, index.unseenIdf);
     if (score < minScore || score <= 0) continue;
     const stageW = stageWeights[doc.forgettingStage as ForgettingStage] ?? 1;

@@ -40,6 +40,7 @@ mock.module('../../config/logger', () => {
   return { createLogger: () => l, logger: l };
 });
 
+const findManyWheres: Array<{ sourceType: unknown }> = [];
 mock.module('../../config/database', () => ({
   prisma: {
     consolidationRun: {
@@ -47,12 +48,14 @@ mock.module('../../config/database', () => ({
       update: () => Promise.resolve({}),
     },
     knowledgeEntry: {
-      findMany: (args: { where: { sourceType: unknown } }) =>
-        Promise.resolve(
+      findMany: (args: { where: { sourceType: unknown } }) => {
+        findManyWheres.push(args.where);
+        return Promise.resolve(
           args.where.sourceType === 'consolidated'
             ? store.filter((r) => r.sourceType === 'consolidated')
             : store.filter((r) => r.sourceType !== 'consolidated'),
-        ),
+        );
+      },
       create: (args: { data: Partial<Row> }) => {
         const row = {
           id: nextId++,
@@ -192,5 +195,17 @@ describe('runConsolidation with an oversized group', () => {
     expect(warnCalls.length).toBe(0);
     expect(result.created).toBe(prompts.length);
     expect(result.created).toBeGreaterThan(0);
+  });
+});
+
+describe('runConsolidation source exclusions (task 1606)', () => {
+  test('監督の教訓は統合の対象から外す（出どころと日付を失わないため）', async () => {
+    findManyWheres.length = 0;
+    seed(2, 10);
+    await runConsolidation();
+    const merged = findManyWheres.find((w) => w.sourceType !== 'consolidated');
+    expect(merged?.sourceType).toEqual({
+      notIn: ['consolidated', 'hypothesis', 'playbook', 'supervisor_lesson'],
+    });
   });
 });

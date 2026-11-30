@@ -14,6 +14,12 @@ mock.module('./workflow-orchestrator', () => ({
   WorkflowOrchestrator: { getInstance: () => ({ advanceWorkflow }) },
 }));
 
+// The growth gate (task 1622) has its own tests in plan-growth/.
+mock.module('./plan-growth/plan-growth-gate', () => ({
+  PLAN_GROWTH_HOLD_CAUSE: 'plan_growth_hold',
+  MAX_CARVE_OUTS: 2,
+  evaluatePlanGrowth: async () => ({ verdict: 'pass', content: null }),
+}));
 // The operator-decision gate has its own tests (plan-auto-approve.plan-decision).
 mock.module('./plan-decision', () => ({
   evaluatePlanDecisions: async () => ({ status: 'pass' }),

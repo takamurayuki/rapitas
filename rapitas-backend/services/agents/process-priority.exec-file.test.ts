@@ -9,45 +9,65 @@
  */
 import { describe, test, expect, mock } from 'bun:test';
 import { execFileLowPriority } from './process-priority';
-import type { WindowsPriorityRequest } from './windows-process-priority';
 
 describe('execFileLowPriority', () => {
-  test('Windows では execFile の後で子の所有情報を渡す', async () => {
-    const calls: string[] = [];
-    const queueWindowsPriority = mock((_request: WindowsPriorityRequest) => calls.push('queue'));
+  test('Windows の直接起動は引数を保ち、戻る前に子の優先度を下げる', async () => {
+    const calls: unknown[] = [];
     const fakeExecFile = mock((_f: string, _a: string[], _o: unknown, cb: unknown) => {
       calls.push('execFile');
       (cb as (e: null, o: string, r: string) => void)(null, '', '');
       return { pid: 4242 };
     });
-    const deps = {
+    const pending = execFileLowPriority('node', ['a b.js'], {}, 'RAPITAS_VERIFY_QUIET', {
       execFile: fakeExecFile as never,
-      queueWindowsPriority,
-      setPriority: () => calls.push('set'),
-      getPriority: () => 0,
-      platform: 'win32' as const,
-    };
-    await execFileLowPriority('bun', ['run', 'x'], { shell: true }, 'RAPITAS_VERIFY_QUIET', deps);
-    expect(calls).toEqual(['execFile', 'queue']);
-    expect(fakeExecFile).toHaveBeenCalledWith(
-      'bun',
-      ['run', 'x'],
-      { shell: true },
-      expect.any(Function),
-    );
-    expect(queueWindowsPriority).toHaveBeenCalledWith(
-      expect.objectContaining({
-        pid: 4242,
-        parentPid: process.pid,
-        startedAt: expect.any(Number),
-        returnedAt: expect.any(Number),
-      }),
-    );
+      setPriority: (pid, priority) => calls.push([pid, priority]),
+      platform: 'win32',
+    });
+    expect(calls).toEqual(['execFile', [4242, 10]]);
+    expect(fakeExecFile).toHaveBeenCalledWith('node', ['a b.js'], {}, expect.any(Function));
+    await pending;
   });
 
-  test('Windows の優先度フラグが off なら要求を送らない', async () => {
+  test('Windows のシェル経由は start /belownormal の行にし、setPriority を呼ばない', async () => {
+    const setPriority = mock(() => {});
+    const fakeExecFile = mock((_f: string, _a: string[], _o: unknown, cb: unknown) => {
+      (cb as (e: null, o: string, r: string) => void)(null, '', '');
+      return { pid: 4242 };
+    });
+    await execFileLowPriority('bun', ['run', 'x'], { shell: true }, 'RAPITAS_VERIFY_QUIET', {
+      execFile: fakeExecFile as never,
+      setPriority,
+      platform: 'win32',
+    });
+    const [file, args] = fakeExecFile.mock.calls[0]!;
+    expect(file).toStartWith('start "" /b /wait /belownormal ');
+    expect(file).toContain('^"bun run x^"');
+    expect(args).toEqual([]);
+    expect(setPriority).not.toHaveBeenCalled();
+  });
+
+  test('文字列の shell は中継を起動し、中継の失敗と出力をそのまま返す', async () => {
+    const setPriority = mock(() => {});
+    const failure = Object.assign(new Error('exit 125'), { code: 125 });
+    const fakeExecFile = mock((_f: string, _a: string[], _o: unknown, cb: unknown) => {
+      (cb as (e: unknown, o: string, r: string) => void)(failure, 'OUT', 'not applied');
+      return { pid: 4242 };
+    });
+    const run = execFileLowPriority('ver', [], { shell: 'cmd.exe' }, 'RAPITAS_VERIFY_QUIET', {
+      execFile: fakeExecFile as never,
+      setPriority,
+      platform: 'win32',
+    });
+    await expect(run).rejects.toMatchObject({ code: 125, stdout: 'OUT', stderr: 'not applied' });
+    const [file, , options] = fakeExecFile.mock.calls[0]!;
+    expect(file).toBe(process.execPath);
+    expect(options).toMatchObject({ shell: false });
+    expect(setPriority).not.toHaveBeenCalled();
+  });
+
+  test('優先度フラグが off なら Windows でも優先度を設定しない', async () => {
     const original = process.env.RAPITAS_VERIFY_QUIET;
-    const queueWindowsPriority = mock(() => {});
+    const setPriority = mock(() => {});
     const fn = mock((_f: string, _a: string[], _o: unknown, cb: unknown) => {
       (cb as (e: null, o: string, r: string) => void)(null, 'out', '');
       return { pid: 4242 };
@@ -56,10 +76,10 @@ describe('execFileLowPriority', () => {
     try {
       await execFileLowPriority('node', ['-v'], {}, 'RAPITAS_VERIFY_QUIET', {
         execFile: fn as never,
-        queueWindowsPriority,
+        setPriority,
         platform: 'win32',
       });
-      expect(queueWindowsPriority).not.toHaveBeenCalled();
+      expect(setPriority).not.toHaveBeenCalled();
     } finally {
       if (original === undefined) delete process.env.RAPITAS_VERIFY_QUIET;
       else process.env.RAPITAS_VERIFY_QUIET = original;
@@ -100,7 +120,7 @@ describe('execFileLowPriority', () => {
     });
     const res = await execFileLowPriority('node', ['-v'], {}, 'RAPITAS_VERIFY_QUIET', {
       execFile: fakeExecFile as never,
-      queueWindowsPriority: () => {},
+      setPriority: () => {},
     });
     expect(res.stdout).toBe('OUT');
     expect(res.stderr).toBe('ERR');
@@ -117,7 +137,7 @@ describe('execFileLowPriority', () => {
     await expect(
       execFileLowPriority('bun', ['run', 'x'], {}, 'RAPITAS_VERIFY_QUIET', {
         execFile: fakeExecFile as never,
-        queueWindowsPriority: () => {},
+        setPriority: () => {},
       }),
     ).rejects.toMatchObject({ code: 1, stdout: 'partial' });
   });
@@ -135,7 +155,7 @@ describe('execFileLowPriority', () => {
     await expect(
       execFileLowPriority('node', ['check.cjs'], {}, 'RAPITAS_VERIFY_QUIET', {
         execFile: fakeExecFile as never,
-        queueWindowsPriority: () => {},
+        setPriority: () => {},
       }),
     ).rejects.toMatchObject({ code: 1, stdout: '  120 some/file.ts ← NEW', stderr: 'warn' });
   });
@@ -150,7 +170,7 @@ describe('execFileLowPriority', () => {
     const res = await execFileLowPriority('node', [], {}, 'RAPITAS_VERIFY_QUIET', {
       execFile: fakeExecFile as never,
       platform: 'win32',
-      queueWindowsPriority: () => {
+      setPriority: () => {
         throw new Error('EPERM');
       },
     });
@@ -165,7 +185,7 @@ describe('execFileLowPriority', () => {
     });
     await execFileLowPriority('node', [], {}, 'RAPITAS_VERIFY_QUIET', {
       execFile: fakeExecFile as never,
-      queueWindowsPriority: () => {
+      setPriority: () => {
         called = true;
       },
       platform: 'win32',

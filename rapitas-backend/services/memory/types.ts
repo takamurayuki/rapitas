@@ -11,7 +11,8 @@ export type KnowledgeSourceType =
   | 'user_learning'
   | 'task_pattern'
   | 'distilled_procedure'
-  | 'consolidated';
+  | 'consolidated'
+  | 'supervisor_lesson';
 
 export type KnowledgeCategory =
   | 'procedure'
@@ -23,7 +24,9 @@ export type KnowledgeCategory =
 
 export type ForgettingStage = 'active' | 'dormant' | 'archived';
 
-export type ValidationStatus = 'pending' | 'validated' | 'rejected' | 'conflict';
+// NOTE: task 1607 — 'stale' marks an entry whose file/function references no
+// longer exist on the theme's default branch (services/memory/sleep/).
+export type ValidationStatus = 'pending' | 'validated' | 'rejected' | 'conflict' | 'stale';
 
 // --- TimelineEvent ---
 export type TimelineEventType =
@@ -94,6 +97,13 @@ export type TimelineEventType =
   // NOTE: task 1602 — a real gate failed after a passing self-verify run
   // (see workflow/self-verify-miss/ for the payload contract).
   | 'self_verify_miss'
+  // NOTE: task 1586 — one rejection finding sorted into a viewpoint type, and
+  // one type shown to a task (see self-improvement/review-viewpoints/).
+  // NOTE: task 1653 — one saved recall-eval value read by the daily report
+  // (see reporting/knowledge-quality-section.ts).
+  | 'knowledge_recall_eval'
+  | 'review_viewpoint_observed'
+  | 'review_viewpoint_injected'
   // NOTE: task 1583 — the implementer's self-check record (scenario coverage
   // and dismissed self-review findings) and one verifier round's scenario
   // table with its late findings (see workflow/self-check/ and verify-round/).
@@ -113,7 +123,10 @@ export type TimelineEventType =
   | 'supervision_monitor_heartbeat'
   | 'supervision_observation_gap'
   | 'supervision_acceptance_snapshot'
-  | 'supervision_knowledge_reuse_eval';
+  | 'supervision_knowledge_reuse_eval'
+  // NOTE: task 1607 — one nightly knowledge-sleep run (per-stage counts and the
+  // stale-reference cursor; see services/memory/sleep/nightly.ts).
+  | 'knowledge_sleep_run';
 
 export type ActorType = 'user' | 'agent' | 'system';
 
@@ -228,6 +241,8 @@ export interface KnowledgeSearchOptions {
   stageWeights?: Partial<Record<ForgettingStage, number>>;
   /** Vector candidate pool = limit × multiplier (defaults to recall config). */
   candidateMultiplier?: number;
+  /** Only these entry ids are eligible; applied before the top-N cut (task 1606). */
+  candidateIds?: ReadonlySet<number>;
 }
 
 export interface KnowledgeListOptions {

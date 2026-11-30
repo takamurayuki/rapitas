@@ -12,6 +12,8 @@
  */
 import { createLogger } from '../../../config/logger';
 import type { EmbeddingResult } from '../types';
+import { applyEmbeddingPrefix, type EmbeddingPurpose } from './embedding-multi';
+import { configureOnnxRuntime } from './embedding-onnx';
 import { existsSync } from 'fs';
 import { join } from 'path';
 
@@ -36,6 +38,10 @@ let pipeline: EmbeddingPipeline | null = null;
 let useSubprocess = false;
 let embeddingDisabled = false;
 let initAttempted = false;
+/** In-flight initialization shared by concurrent callers. */
+let initPromise: Promise<void> | null = null;
+/** Bumped by reset so a stale initialization cannot overwrite newer state. */
+let generation = 0;
 let activeModel: string | null = null;
 
 /**
@@ -67,6 +73,8 @@ export function resetEmbeddingPipeline(): void {
   embeddingDisabled = false;
   initAttempted = false;
   activeModel = null;
+  initPromise = null;
+  generation += 1;
   log.info('Embedding pipeline reset - ready for re-initialization');
 }
 
@@ -85,63 +93,21 @@ async function loadDirect(
 }
 
 /**
- * Pin the ONNX runtime to a single WASM thread before any pipeline is built.
- *
- * Multi-threaded WASM spawns its workers from blob URLs and bootstraps them with
- * `importScripts('blob:…')`. Bun implements that with `readFileSync`, which
- * cannot open a blob URL, so the worker dies with
- * `ENOENT: no such file or directory, open 'blob:…'` — uncaught, inside a
- * worker, taking the backend process with it. That crash was the origin of all
- * three backend outages on 2026-08-27, one of which went unnoticed for 75
- * minutes.
- *
- * Single-threaded embedding is slower. It is also the only kind that survives,
- * and embedding is a background enrichment — the API serving every screen is
- * not.
- *
- * Written defensively: the config object is created empty by the library and
- * its shape is not part of any contract we control. Because that contract can
- * silently drift (a future @xenova/transformers version renaming or freezing
- * this object), the write is read back rather than trusted — see
- * {@link initPipeline}, which refuses in-process loading unless this returns
- * true.
- *
- * @returns True when single-threaded pinning was verified in place. / スレッド固定を検証できたか
+ * Initialize the embedding pipeline. Concurrent callers share ONE in-flight
+ * initialization; a reset while it runs bumps the generation so the stale
+ * result is dropped instead of overwriting the new state (M5).
  */
-function configureOnnxRuntime(mod: unknown): boolean {
-  try {
-    const wasm = (mod as { env?: { backends?: { onnx?: { wasm?: Record<string, unknown> } } } })
-      ?.env?.backends?.onnx?.wasm;
-    if (!wasm) {
-      log.warn('ONNX WASM config surface not found — refusing in-process embedding');
-      return false;
-    }
-    wasm.numThreads = 1;
-    // `proxy` moves inference into a worker of its own — same blob path.
-    wasm.proxy = false;
-    const pinned = wasm.numThreads === 1 && wasm.proxy === false;
-    if (pinned) {
-      log.info('ONNX runtime pinned to a single WASM thread (no blob workers)');
-    } else {
-      log.warn(
-        { numThreads: wasm.numThreads, proxy: wasm.proxy },
-        'ONNX thread pinning did not take effect — refusing in-process embedding',
-      );
-    }
-    return pinned;
-  } catch (err) {
-    log.warn({ err }, 'Could not pin ONNX thread count — refusing in-process embedding');
-    return false;
-  }
+function initPipeline(): Promise<void> {
+  if (pipeline || initAttempted) return initPromise ?? Promise.resolve();
+  initAttempted = true;
+  const gen = generation;
+  initPromise = runInit(gen);
+  return initPromise;
 }
 
-/**
- * Initialize the embedding pipeline.
- */
-async function initPipeline(): Promise<void> {
-  if (pipeline || initAttempted) return;
-  initAttempted = true;
+async function runInit(gen: number): Promise<void> {
   const configured = getConfiguredEmbeddingModel();
+  const current = () => gen === generation;
 
   let createPipeline: PipelineFactory | null = null;
   try {
@@ -161,8 +127,10 @@ async function initPipeline(): Promise<void> {
   }
 
   if (createPipeline) {
-    pipeline = await loadDirect(createPipeline, configured);
-    if (pipeline) {
+    const direct = await loadDirect(createPipeline, configured);
+    if (!current()) return;
+    if (direct) {
+      pipeline = direct;
       activeModel = configured;
       log.info({ model: configured }, 'Embedding pipeline initialized (direct)');
       return;
@@ -175,8 +143,10 @@ async function initPipeline(): Promise<void> {
         { configured, fallback: LEGACY_EMBEDDING_MODEL },
         'Configured embedding model failed to load — falling back to legacy model',
       );
-      pipeline = await loadDirect(createPipeline, LEGACY_EMBEDDING_MODEL);
-      if (pipeline) {
+      const fallback = await loadDirect(createPipeline, LEGACY_EMBEDDING_MODEL);
+      if (!current()) return;
+      if (fallback) {
+        pipeline = fallback;
         activeModel = LEGACY_EMBEDDING_MODEL;
         log.info({ model: activeModel }, 'Embedding pipeline initialized (direct, fallback)');
         return;
@@ -184,6 +154,7 @@ async function initPipeline(): Promise<void> {
     }
   }
 
+  if (!current()) return;
   // If direct init fails, check if the module exists for subprocess fallback
   try {
     require.resolve('@xenova/transformers');
@@ -245,25 +216,45 @@ export function isEmbeddingSubprocess(): boolean {
  * @throws {Error} When embeddings are disabled. / 埋め込み無効時
  */
 export async function ensureEmbeddingReady(): Promise<string> {
+  return (await readyPipeline()).model;
+}
+
+async function readyPipeline(): Promise<{
+  model: string;
+  pipe: EmbeddingPipeline | null;
+  subprocess: boolean;
+}> {
+  const started = generation;
   await initPipeline();
+  if (started !== generation) return readyPipeline();
   if (embeddingDisabled || !activeModel) {
     throw new Error('Embedding is disabled: @xenova/transformers is not installed');
   }
-  return activeModel;
+  return { model: activeModel, pipe: pipeline, subprocess: useSubprocess };
 }
 
 /**
  * Generate an embedding from text.
+ *
+ * @param text - Text to embed. / 埋め込む文
+ * @param purpose - `query` for search queries, `passage` for stored rows; only
+ *   e5-family models change their input by it. / 用途（e5 系のみ接頭辞が変わる）
+ * @returns Embedding and the model that produced it. / 埋め込みとモデル名
  */
-export async function generateEmbedding(text: string): Promise<EmbeddingResult> {
-  const model = await ensureEmbeddingReady();
+export async function generateEmbedding(
+  text: string,
+  purpose: EmbeddingPurpose = 'passage',
+): Promise<EmbeddingResult> {
+  const { model, pipe, subprocess } = await readyPipeline();
+  const input = applyEmbeddingPrefix(model, text, purpose);
 
   let embedding: number[];
 
-  if (useSubprocess) {
-    embedding = await generateEmbeddingSubprocess(text, model);
+  if (subprocess) {
+    embedding = await generateEmbeddingSubprocess(input, model);
   } else {
-    const output = await pipeline!(text, { pooling: 'mean', normalize: true });
+    if (!pipe) throw new Error('埋め込みモデルを初期化できませんでした');
+    const output = await pipe(input, { pooling: 'mean', normalize: true });
     embedding = Array.from(output.data as Float32Array);
   }
 

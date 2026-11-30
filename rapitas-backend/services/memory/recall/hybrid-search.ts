@@ -32,7 +32,9 @@ const log = createLogger('memory:recall:hybrid');
  * exposing the base over MCP is used at all. Folding it into `api` would hide
  * that behind the app's own traffic.
  */
-export type RecallSource = 'workflow' | 'task_rag' | 'api' | 'mcp';
+// NOTE: `rapi` (task 1606) is ラピ's decision evidence; it is outside
+// AGENT_SOURCES so it shows in `bySource` only and never in agent recall rate.
+export type RecallSource = 'workflow' | 'task_rag' | 'api' | 'mcp' | 'rapi';
 
 /** Options for {@link searchKnowledgeHybrid}. */
 export interface HybridSearchOptions {
@@ -48,6 +50,10 @@ export interface HybridSearchOptions {
   lexicalMinScore?: number;
   /** Retry without themeId when the theme-scoped search returns nothing. */
   themeFallback?: boolean;
+  /** Only these entry ids are eligible on every channel (structural pre-filter). */
+  candidateIds?: ReadonlySet<number>;
+  /** ラピの関連度採点用。両チャネルの障害を報告し、融合順位では打ち切らない。 */
+  mode?: 'rapi';
   /** When set, one `memory_recall_attempt` event is recorded (fire-and-forget). */
   telemetry?: { source: RecallSource; taskId?: number };
 }
@@ -87,8 +93,10 @@ async function hydrate(
   stages: ForgettingStage[],
   themeId: number | undefined,
   category: KnowledgeCategory | undefined,
+  candidateIds?: ReadonlySet<number>,
 ): Promise<Map<number, VectorRow>> {
   const out = new Map<number, VectorRow>();
+  if (candidateIds) ids = ids.filter((id) => candidateIds.has(id));
   if (ids.length === 0) return out;
   const where: Record<string, unknown> = {
     id: { in: ids },
@@ -141,10 +149,15 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
     lexicalMinScore = cfg.lexicalMinScore,
     themeFallback = false,
     telemetry,
+    candidateIds,
+    mode,
   } = options;
+  const scope = candidateIds ? { candidateIds } : {};
   const started = Date.now();
 
   const runPass = async (themeId: number | undefined): Promise<PassResult> => {
+    let vectorFailed = false;
+    let lexicalFailed = !lexical;
     const [vector, lex] = await Promise.all([
       searchKnowledge({
         query,
@@ -154,7 +167,9 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
         stageWeights,
         themeId,
         category,
+        ...scope,
       }).catch((err: unknown): VectorRow[] => {
+        vectorFailed = true;
         log.warn({ err }, '[recall] vector channel failed — continuing with lexical only');
         return [];
       }),
@@ -166,28 +181,35 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
             stageWeights,
             themeId,
             category,
+            ...scope,
           }).catch((err: unknown): LexicalHit[] => {
+            lexicalFailed = true;
             log.warn({ err }, '[recall] lexical channel failed — continuing with vector only');
             return [];
           })
         : Promise.resolve([] as LexicalHit[]),
     ]);
 
+    if (mode === 'rapi' && vectorFailed && lexicalFailed) {
+      throw new Error('知識の検索に利用できるチャネルがありません');
+    }
     const fused = fuseRankings(
       vector.map((v) => v.id),
       lex.map((l) => l.id),
-    ).slice(0, limit);
+    );
+    const candidates = mode === 'rapi' ? fused : fused.slice(0, limit);
     const vectorById = new Map(vector.map((v) => [v.id, v]));
     const lexById = new Map(lex.map((l) => [l.id, l]));
     const hydrated = await hydrate(
-      fused.filter((f) => !vectorById.has(f.id)).map((f) => f.id),
+      candidates.filter((f) => !vectorById.has(f.id)).map((f) => f.id),
       stages,
       themeId,
       category,
+      candidateIds,
     );
 
     const hits: HybridHit[] = [];
-    for (const f of fused) {
+    for (const f of candidates) {
       const row = vectorById.get(f.id) ?? hydrated.get(f.id);
       if (!row) continue; // lexical index was stale vs. DB eligibility
       const l = lexById.get(f.id);

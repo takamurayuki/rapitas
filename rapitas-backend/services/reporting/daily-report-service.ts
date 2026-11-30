@@ -13,11 +13,21 @@ import { createLogger } from '../../config/logger';
 import { createNotification } from '../communication/notification-service';
 import { buildNotificationI18n } from '../communication/notification-i18n';
 import { DAILY_REPORT_WINDOW_MS, buildDailyReportData, localDateStamp } from './daily-report-core';
-import { collectDailyReportData } from './daily-report-collect';
+import { collectDailyReportData, collectPlanGrowth } from './daily-report-collect';
+import { appendPlanGrowthSection } from './plan-growth-section';
 import { runBriefingHook } from './briefing/briefing-hook';
 import { notifyTierComparisonIfDue } from '../workflow/verifier-tier-relief/relief-notify';
 import { appendSelfVerifyMissSection, loadSelfVerifyMissSummary } from './self-verify-miss-section';
 import { appendTaskSplitSection, loadTaskSplitSummary } from './task-split-section';
+import {
+  appendKnowledgeQualitySection,
+  loadKnowledgeQualitySummary,
+} from './knowledge-quality-section';
+import { loadViewpointReportSection } from '../self-improvement/review-viewpoints';
+import {
+  appendSelfReviewPanelSection,
+  loadSelfReviewPanelSummary,
+} from './self-review-panel-section';
 import {
   aiFormatDailyReport,
   formatDailyReport,
@@ -74,6 +84,10 @@ export async function runDailyReport(): Promise<number> {
   raw.selfVerifyMissCount = missSummary?.misses ?? 0;
   // After collect, so the plan-critic lookup stays the first transition query.
   const splitSummary = await loadTaskSplitSummary(windowStart, now);
+  const panelSummary = await loadSelfReviewPanelSummary(windowStart, now);
+  const planGrowth = await collectPlanGrowth(windowStart, now);
+  // Task 1653: each metric fails on its own; never throws.
+  const knowledgeQuality = await loadKnowledgeQualitySummary(windowStart, now);
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -93,7 +107,12 @@ export async function runDailyReport(): Promise<number> {
 
   // After the AI polish, so the counts and rates are never rewritten.
   reportMarkdown = appendSelfVerifyMissSection(reportMarkdown, missSummary);
+  // Task 1586: viewpoint counts and recurrences; never throws.
+  reportMarkdown = `${reportMarkdown}\n\n${await loadViewpointReportSection(now)}`;
   reportMarkdown = appendTaskSplitSection(reportMarkdown, splitSummary);
+  reportMarkdown = appendSelfReviewPanelSection(reportMarkdown, panelSummary);
+  reportMarkdown = appendPlanGrowthSection(reportMarkdown, planGrowth);
+  reportMarkdown = appendKnowledgeQualitySection(reportMarkdown, knowledgeQuality);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -128,6 +147,9 @@ export async function runDailyReport(): Promise<number> {
         planCritic: data.planCritic,
         selfVerifyMisses: missSummary,
         taskSplit: splitSummary,
+        selfReviewPanel: panelSummary,
+        planGrowth,
+        knowledgeQuality,
       },
       reportMarkdown,
     },

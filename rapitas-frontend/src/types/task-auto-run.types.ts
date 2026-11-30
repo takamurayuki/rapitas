@@ -5,6 +5,9 @@
  * `Task` includes them by intersection, so its shape is unchanged.
  */
 
+/** A CI repair hold. repairTaskId is the repair task, null when unknown. */
+export type CiRepairHold = { repairTaskId: number | null };
+
 /** Auto-run opt-out and the server-computed card flags of one task. */
 export type TaskAutoRunFlags = {
   /**
@@ -38,4 +41,6 @@ export type TaskAutoRunFlags = {
    * flags above are then false.
    */
   autoRunAwaitingCi?: boolean;
+  /** Set while the task is parked because a CI repair took its slot. */
+  autoRunCiRepairHold?: CiRepairHold | null;
 };

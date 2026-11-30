@@ -83,6 +83,31 @@ export interface TaskDraft {
   unclear?: string[];
   /** Present when the backend built the supervisor-grade sections. */
   supervisor?: SupervisorSections;
+  /** Past knowledge ラピ read for this draft (task 1606). */
+  evidence?: EvidenceView;
+}
+
+/**
+ * Past knowledge behind a ラピ decision.
+ *
+ * Mirrors `EvidenceView` in `rapitas-backend/services/assistant/evidence/evidence-types.ts`
+ * (copied by hand; change both together).
+ */
+export interface EvidenceView {
+  /** ok = items present; none = 根拠なし; unavailable = the read failed (not 根拠なし). */
+  status: 'ok' | 'none' | 'unavailable';
+  /** A contradiction both sides of which are validated: a person must choose. */
+  needsHuman: boolean;
+  items: Array<{
+    /** `K-12`, `D-3`, `A-90`, `T-1500`, `E-7`. */
+    ref: string;
+    title: string;
+    /** YYYY-MM-DD */
+    date: string;
+    relevance: number;
+    stale: boolean;
+    note: string | null;
+  }>;
 }
 
 /**

@@ -27,11 +27,16 @@ function getDb(): Database {
     mkdirSync(DB_DIR, { recursive: true });
   }
 
-  db = new Database(DB_PATH);
-  db.run('PRAGMA journal_mode=WAL');
-  db.run('PRAGMA synchronous=NORMAL');
+  return openVectorIndex(DB_PATH);
+}
 
-  db.run(`
+/** 指定する SQLite でベクトル索引を開く。 */
+export function openVectorIndex(path: string): Database {
+  const database = new Database(path);
+  try {
+    database.run('PRAGMA journal_mode=WAL');
+    database.run('PRAGMA synchronous=NORMAL');
+    database.run(`
     CREATE TABLE IF NOT EXISTS embeddings (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       knowledge_entry_id INTEGER NOT NULL UNIQUE,
@@ -43,13 +48,18 @@ function getDb(): Database {
     )
   `);
 
-  db.run(`
+    database.run(`
     CREATE INDEX IF NOT EXISTS idx_embeddings_entry_id
     ON embeddings(knowledge_entry_id)
   `);
-
-  log.info({ path: DB_PATH }, 'Vector index database initialized');
-  return db;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+  closeVectorDb();
+  db = database;
+  log.info({ path }, 'Vector index database initialized');
+  return database;
 }
 
 /**
@@ -84,7 +94,7 @@ export function upsertEmbedding(
     INSERT INTO embeddings (knowledge_entry_id, embedding, embedding_model, dimension, text_preview)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(knowledge_entry_id)
-    DO UPDATE SET embedding = ?, embedding_model = ?, text_preview = ?, created_at = datetime('now')
+    DO UPDATE SET embedding = ?, embedding_model = ?, dimension = ?, text_preview = ?, created_at = datetime('now')
   `);
 
   stmt.run(
@@ -95,6 +105,8 @@ export function upsertEmbedding(
     textPreview?.slice(0, 200) ?? null,
     blob,
     model,
+    // NOTE: the dimension follows the new vector; a model switch can change it (M4).
+    embedding.length,
     textPreview?.slice(0, 200) ?? null,
   );
 }
@@ -116,6 +128,7 @@ export function searchSimilar(
   minSimilarity = 0.5,
   excludeIds: number[] = [],
   model?: string,
+  candidateIds?: ReadonlySet<number>,
 ): VectorSearchResult[] {
   const database = getDb();
 
@@ -148,8 +161,13 @@ export function searchSimilar(
 
   for (const row of rows) {
     if (excludeIds.includes(row.knowledge_entry_id)) continue;
+    // NOTE: the candidate set must apply before the top-`limit` cut below,
+    // otherwise a small theme's rows are crowded out by other themes (task 1606).
+    if (candidateIds && !candidateIds.has(row.knowledge_entry_id)) continue;
 
     const storedEmbedding = blobToEmbedding(row.embedding);
+    // Vectors of a different length come from another model: never compare them.
+    if (storedEmbedding.length !== queryEmbedding.length) continue;
     const similarity = cosineSimilarity(queryEmbedding, storedEmbedding);
 
     if (similarity >= minSimilarity) {
@@ -220,6 +238,33 @@ export function getEmbeddingModels(ids: number[]): Map<number, string> {
       )
       .all(...chunk) as Array<{ id: number; model: string | null }>;
     for (const r of rows) out.set(r.id, r.model ?? '');
+  }
+  return out;
+}
+
+/**
+ * Read the stored vectors of many entries in one pass (nightly merge), instead
+ * of one full-table scan per entry via searchSimilar.
+ *
+ * @param ids - Knowledge entry ids. / 対象ID
+ * @returns entryId → vector and model; entries without one are absent. / ID→ベクトルとモデル
+ */
+export function getEmbeddingsByIds(
+  ids: number[],
+): Map<number, { embedding: number[]; model: string }> {
+  const out = new Map<number, { embedding: number[]; model: string }>();
+  if (ids.length === 0) return out;
+  const database = getDb();
+  for (let i = 0; i < ids.length; i += IN_CHUNK) {
+    const chunk = ids.slice(i, i + IN_CHUNK);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = database
+      .query(
+        `SELECT knowledge_entry_id AS id, embedding, embedding_model AS model FROM embeddings WHERE knowledge_entry_id IN (${placeholders})`,
+      )
+      .all(...chunk) as Array<{ id: number; embedding: Buffer; model: string | null }>;
+    for (const r of rows)
+      out.set(r.id, { embedding: blobToEmbedding(r.embedding), model: r.model ?? '' });
   }
   return out;
 }

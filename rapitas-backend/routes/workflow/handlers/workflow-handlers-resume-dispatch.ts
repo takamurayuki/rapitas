@@ -18,7 +18,6 @@ import {
   assertTaskNotStopping,
   assertQuestionNotOutdated,
   claimQuestionAnswerSlot,
-  questionAlreadyAnswered,
 } from './workflow-handlers-resume-guards';
 import {
   resolveExplicitOrDefaultKind,
@@ -38,13 +37,10 @@ import {
 import {
   decideAnswerRouting,
   matchQuestionSelections,
-  type AnswerRoutingReason,
-  type SelectedOption,
 } from '../../../services/workflow/question-answer-routing';
-import {
-  persistPlanRevisionCore,
-  mapAnswerSourceLabelToRevisionSource,
-} from '../../../services/workflow/plan-revision-persistence';
+import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
+// NOTE: The revision routing moved out for file size (#1632).
+import { tryRoutePlanRevision } from './resume/plan-revision-route';
 
 // NOTE: The guards moved out for file size (task 1584); callers still import them from here.
 export { assertTaskNotStopping, assertQuestionNotOutdated, claimQuestionAnswerSlot };
@@ -97,67 +93,6 @@ const VALID_KINDS = new Set<QuestionKind>([
   'execution_continuation',
   'completion_confirmation',
 ]);
-
-/**
- * 改訂の起点となった選択肢と回答本文を指示に含める。
- *
- * @param match - The matched question/option. / 一致した質問と選択肢
- * @param answer - The raw answer body, if any. / 回答本文
- * @returns The instruction text persisted onto the transition. / 合成した指示文
- */
-function composePlanRevisionInstruction(match: SelectedOption, answer: string | undefined): string {
-  const consequencePart = match.option.consequence ? `（${match.option.consequence}）` : '';
-  const answerBody = answer && answer.trim() ? answer.trim() : 'なし';
-  return (
-    `質問「${match.question.summary}」への回答により計画改訂が要求されました。` +
-    `選択: ${match.option.label}${consequencePart}。回答本文: ${answerBody}`
-  );
-}
-
-/**
- * 質問待ちを確認し、改訂を既存の状態更新と同じトランザクションで記録する。
- *
- * @param taskId - Task being answered. / 対象タスク
- * @param match - The option that forced the revision. / 改訂の契機の選択肢
- * @param reason - Routing reason recorded on the transition. / 振り分け理由
- * @param answer - The raw answer body, if any. / 回答本文
- * @param sourceLabel - Label describing who/what answered. / 回答元ラベル
- * @returns 改訂への遷移結果。
- */
-async function tryRoutePlanRevision(
-  taskId: number,
-  match: SelectedOption,
-  reason: AnswerRoutingReason,
-  answer: string | undefined,
-  sourceLabel: string | undefined,
-): Promise<{ taskId: number; ok: true; toStatus: WorkflowStatus; kind: QuestionAnswerKind }> {
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { updatedAt: true, workflowStatus: true },
-  });
-  if (!task) throw new NotFoundError('Task not found');
-  if (task.workflowStatus !== 'awaiting_question') throw questionAlreadyAnswered();
-
-  const instruction = composePlanRevisionInstruction(match, answer);
-  const source = mapAnswerSourceLabelToRevisionSource(sourceLabel ?? 'ユーザー選択');
-
-  try {
-    await persistPlanRevisionCore(prisma, {
-      taskId,
-      expectedUpdatedAt: task.updatedAt,
-      expectedWorkflowStatus: task.workflowStatus,
-      instruction,
-      source,
-      extraMetadata: { routing: 'revision', routingReason: reason },
-    });
-  } catch (err) {
-    if (err instanceof Error && 'code' in err && err.code === 'P2025')
-      throw questionAlreadyAnswered();
-    throw err;
-  }
-
-  return { taskId, ok: true, toStatus: 'research_done', kind: 'plan_revision' };
-}
 
 /**
  * Resolve the currently-pending question's kind and answer it via the
@@ -236,7 +171,10 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     );
   }
 
-  const dedicated = kind === 'spec_change' || target.cause === 'criteria_review_question';
+  const dedicated =
+    kind === 'spec_change' ||
+    target.cause === 'criteria_review_question' ||
+    target.cause === FILE_SPLIT_CAUSES.question;
   const selected =
     !dedicated && selections?.length
       ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
@@ -249,6 +187,14 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   // absolute would therefore re-seal the very dead end the override exists to
   // open, for every sealed pause, not just for the mid-answer race.
   stopOverridden = (await assertTaskNotStopping(taskId, params)) || stopOverridden;
+  // The size question (#1632) has its own answer: split withdraws the plan first.
+  if (target.cause === FILE_SPLIT_CAUSES.question) {
+    const { answerFileSplitQuestion } = await import('./resume/file-split-route');
+    return answerFileSplitQuestion(params, meta, {
+      kind,
+      ...(stopOverridden ? { stopOverridden: true } : {}),
+    });
+  }
   await claimQuestionAnswerSlot(taskId, params.autoAnswer?.taskUpdatedAt);
   if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
 
@@ -259,6 +205,21 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     const { applyCriteriaReviewSelection } =
       await import('../../../services/workflow/research-criteria-review');
     await applyCriteriaReviewSelection(taskId, meta, selections);
+    // #1632: the file check this question held back runs now, before any resume.
+    const { applyPendingResearchFileFit } =
+      await import('../../../services/workflow/task-fit/file-split/research-file-fit-answer');
+    const switched = await applyPendingResearchFileFit({
+      taskId,
+      meta,
+      resolvedMetadata: {
+        ...(extraMetadata ?? {}),
+        kind,
+        ...(answer ? { answer } : {}),
+        ...(selections?.length ? { selections } : {}),
+        ...(stopOverridden ? { stopOverridden: true } : {}),
+      },
+    });
+    if (switched) return { taskId, ok: true, toStatus: 'awaiting_question', kind };
   }
   const decision = decideAnswerRouting(selected, {
     human: actor === 'user',

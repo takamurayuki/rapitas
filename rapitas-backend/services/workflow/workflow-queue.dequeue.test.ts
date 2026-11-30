@@ -66,6 +66,7 @@ interface FakePrisma {
   };
   task: {
     findMany: MockFn;
+    findUnique: MockFn;
   };
   $transaction: MockFn;
 }
@@ -83,6 +84,8 @@ function makePrisma(): FakePrisma {
     },
     task: {
       findMany: mock(() => Promise.resolve([])),
+      // Task 1554: the dependency check reads each prerequisite to see whether it only waits on CI.
+      findUnique: mock(() => Promise.resolve(null)),
     },
     $transaction: mock((cb: (tx: FakePrisma) => unknown) => cb(p)),
   };
@@ -340,11 +343,18 @@ describe('WorkflowQueueService.dequeue — dependency check', () => {
       .mockResolvedValueOnce(0) // running count gate
       .mockResolvedValueOnce(0); // incompleteDeps
     resolveTaskWorkflowStateMock.mockResolvedValueOnce(null); // no parentId → skip sibling block
+    // The prerequisite is done, not parked waiting on CI.
+    prismaMock.task.findUnique.mockResolvedValue({
+      id: 5,
+      status: 'done',
+      workflowStatus: 'completed',
+    });
     prismaMock.workflowQueueItem.findUnique.mockResolvedValueOnce(row({ id: 1, status: 'queued' }));
     prismaMock.workflowQueueItem.count.mockResolvedValueOnce(0); // tx concurrency re-check
     prismaMock.workflowQueueItem.update.mockResolvedValueOnce(row({ id: 1, status: 'running' }));
 
     const result = await svc.dequeue();
+    prismaMock.task.findUnique.mockReset().mockResolvedValue(null);
 
     expect(result?.id).toBe(1);
     expect(result?.status).toBe('running');

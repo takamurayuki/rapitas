@@ -35,6 +35,7 @@ import {
   type RapiDrag,
   type Viewport,
 } from './drag';
+import { useFlyFrom } from '../split/useFlyFrom';
 
 /**
  * How big the avatar is drawn in the corner, overriding the drawing's own
@@ -80,14 +81,27 @@ export interface RapiAvatarDockProps extends Omit<RapiAvatarProps, 'className' |
     RapiDrag,
     'position' | 'viewport' | 'grabbed' | 'dropKey' | 'handlers' | 'consumeClick'
   >;
+  /**
+   * Where she was drawn just before she came back from the split pane, so she
+   * walks home from there. No hop on the way back. / 分割表示から戻る前の位置
+   */
+  flyFrom?: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'> | null;
 }
 
 /** The fallback viewport only decides which side the bubble is on. */
 const WIDE: Viewport = { width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY };
 
-export function RapiAvatarDock({ message, onClick, drag, ...avatar }: RapiAvatarDockProps) {
+export function RapiAvatarDock({
+  message,
+  onClick,
+  drag,
+  flyFrom = null,
+  ...avatar
+}: RapiAvatarDockProps) {
   const label = useStateLabel();
   const name = useAvatarName();
+  const self = useRef<HTMLButtonElement>(null);
+  useFlyFrom(self, flyFrom, false);
 
   // ラピ jumps a little when poked. The timing lives here rather than in the
   // drawing so the drawing stays a pure function of its props.
@@ -191,6 +205,7 @@ export function RapiAvatarDock({ message, onClick, drag, ...avatar }: RapiAvatar
         )}
       </div>
       <button
+        ref={self}
         type="button"
         onClick={poke}
         {...drag?.handlers}

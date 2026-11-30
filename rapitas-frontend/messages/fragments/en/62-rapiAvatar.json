@@ -283,6 +283,10 @@
       "unavailable": "The AI did not give an answer. Please wait a moment and try again.",
       "nothingTryJudgement": "No ideas match the rules. \"Let Rapi decide\" also looks for ideas close in meaning.",
       "considered": "Read {count} ideas."
+    },
+    "split": {
+      "enter": "Show as split view",
+      "exit": "Back to floating"
     }
   }
 }

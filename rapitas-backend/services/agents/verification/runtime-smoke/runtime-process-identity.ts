@@ -1,9 +1,12 @@
-/** Ownership decisions require process birth identity, never a PID alone. */
+import { normExe } from '../../../../../scripts/process-kill/verified-kill.cjs';
+
+/** 所有の照合に使う OS のプロセス情報。 */
 export interface RuntimeProcessIdentity {
   pid: number;
   parentPid: number;
   /** OS process creation identity, not the time the record was saved. */
   birth: string;
+  exe?: string;
   command: string;
 }
 
@@ -17,6 +20,7 @@ export function isRuntimeProcessIdentity(value: unknown): value is RuntimeProces
     item.parentPid >= 0 &&
     typeof item.birth === 'string' &&
     /^\d+$/.test(item.birth) &&
+    (item.exe === undefined || typeof item.exe === 'string') &&
     typeof item.command === 'string' &&
     item.command.length > 0
   );
@@ -30,9 +34,21 @@ export function sameRuntimeProcess(
     recorded.pid === current.pid &&
     recorded.birth.length > 0 &&
     recorded.birth === current.birth &&
+    !runtimeExecutableMismatch(recorded, current) &&
     recorded.command.length > 0 &&
     recorded.command === current.command
   );
+}
+
+export function runtimeExecutableMismatch(
+  recorded: { exe?: string },
+  current: { exe?: string },
+): 'missing-exe' | 'exe-mismatch' | undefined {
+  if (process.platform !== 'win32') return;
+  const expected = normExe(recorded.exe);
+  const observed = normExe(current.exe);
+  if (!expected || !observed) return 'missing-exe';
+  if (expected !== observed) return 'exe-mismatch';
 }
 
 /**
@@ -57,6 +73,7 @@ export function extendOwnedRuntimeTree(
     for (const item of snapshot) {
       if (owned.has(item.pid) || !live.has(item.parentPid) || !item.birth || !item.command)
         continue;
+      if (process.platform === 'win32' && !item.exe) continue;
       const parent = owned.get(item.parentPid)!;
       // Parent ids survive parent exit and can later refer to a reused PID.
       // OS birth values use integer ticks in one common unit per snapshot.
@@ -101,7 +118,7 @@ export function inspectOwnedRuntimeTree(
     if (!current) continue;
     if (!sameRuntimeProcess(item, current)) continue;
     if (protectedPids.has(item.pid)) return { safe: false, alive: [], reason: 'protected-process' };
-    alive.push(current);
+    alive.push(item);
   }
   return { safe: true, alive };
 }

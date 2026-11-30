@@ -3715,6 +3715,10 @@
         "title": "Auto-run: the queue is not draining (needs a look)",
         "message": "0 running tasks while the queue sat unconsumed for about {waitedMinutes} min{taskRef}. The workflow runner is already alive, so it cannot be auto-restarted — this may need investigation (e.g. an overlap-guard hold outliving its own ceiling)."
       },
+      "auto_run_queue_stalled_restart_wait": {
+        "title": "Auto-run: the queue is held by a restart wait",
+        "message": "A restart wait (reason: {waitReason}) has lasted about {restartWaitMinutes} min and no new work is being started{taskRef}."
+      },
       "worker_health_deviation": {
         "title": "Worker health: deviation from baseline detected",
         "message": "Detected: {reason}. Main contributing metric: {metric} (composite score {score}). Check the per-metric panels for evidence."
@@ -4387,6 +4391,11 @@
       "label": "Awaiting CI",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "ciRepairHold": {
+      "card": "On hold for a CI fix",
+      "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
+      "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -7245,6 +7254,10 @@
       "unavailable": "The AI did not give an answer. Please wait a moment and try again.",
       "nothingTryJudgement": "No ideas match the rules. \"Let Rapi decide\" also looks for ideas close in meaning.",
       "considered": "Read {count} ideas."
+    },
+    "split": {
+      "enter": "Show as split view",
+      "exit": "Back to floating"
     }
   },
   "rapiSupervisor": {
@@ -7338,6 +7351,15 @@
       "dependsOn": "Dependencies (comma-separated ids)",
       "priorityReason": "Suggested priority: {reason}",
       "dependencyError": "Filed, but the dependencies could not be registered: {error}"
+    },
+    "evidence": {
+      "title": "Evidence",
+      "none": "No evidence",
+      "unavailable": "Could not read the evidence (this is not \"no evidence\")",
+      "relevance": "relevance {value}",
+      "stale": "old: check it still holds",
+      "needsHuman": "Conflicting knowledge: a person needs to decide",
+      "omitted": "Evidence omitted for {count} more tasks"
     }
   }
 }

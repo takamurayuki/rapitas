@@ -1,8 +1,8 @@
 /**
  * agent-process-tracker.test
  *
- * Unit tests for registerProcess / unregisterProcess / cleanupZombieProcesses /
- * killProcessTreeSafely / clearAllPidFiles. All fs and child_process access is
+ * Unit tests for registerProcess / unregisterProcess / countLiveTrackedProcesses /
+ * clearAllPidFiles (the kill paths are in agent-process-tracker.kill.test.ts). All fs and child_process access is
  * mocked — no real processes or files are ever touched.
  *
  * NOTE: mock.module is process-global in bun:test, so both mocks below spread
@@ -113,8 +113,6 @@ const {
   registerProcess,
   unregisterProcess,
   countLiveTrackedProcesses,
-  cleanupZombieProcesses,
-  killProcessTreeSafely,
   clearAllPidFiles,
   resetBackendProtectedPidsCache,
 } = await import('./agent-process-tracker');
@@ -135,32 +133,6 @@ afterAll(() => {
 function makePidAliveNotListening(pid: number): void {
   tasklistOutcome = `Image Name  PID Session Name\nnode.exe    ${pid} Console`;
   netstatOutcome = new Error('findstr: no match (exit 1)');
-}
-
-function makePidAliveAndListening(pid: number): void {
-  tasklistOutcome = `Image Name  PID Session Name\nnode.exe    ${pid} Console`;
-  netstatOutcome =
-    '  Proto  Local Address  Foreign Address  State     PID\r\n' +
-    `  TCP    0.0.0.0:3001   0.0.0.0:0        LISTENING ${pid}`;
-}
-
-/**
- * Put `pid` in the process snapshot as this process's parent, so the reaper
- * recognises it as the backend's own ancestry.
- *
- * NOTE: the guard is ancestry-based, not port-based (see
- * backend-process-identity). Protecting by port protected an intruder that had
- * taken 3001 and left the ghost unreapable (task #1212, 2026-10-12).
- */
-function makeBackendAncestor(pid: number): void {
-  snapshotOutcome = JSON.stringify([
-    { ProcessId: process.pid, ParentProcessId: pid, CommandLine: 'bun server-entry.ts' },
-    { ProcessId: pid, ParentProcessId: 0, CommandLine: 'powershell backend-wrapper.ps1' },
-  ]);
-}
-
-function makePidDead(): void {
-  tasklistOutcome = 'INFO: No tasks are running which match the specified criteria.';
 }
 
 beforeEach(() => {
@@ -251,7 +223,14 @@ describe('registerProcess', () => {
 
   test('writes a JSON PID file named <role>-<pid>.pid', () => {
     existsSyncMock.mockImplementation(() => true);
-    const info = { pid: 222, role: 'cli-agent' as const, taskId: 5, startedAt: 't0', parentPid: 9 };
+    const info = {
+      pid: 222,
+      role: 'cli-agent' as const,
+      taskId: 5,
+      startedAt: 't0',
+      parentPid: 9,
+      spawnedAtMs: 1_700_000_000_000,
+    };
     registerProcess(info);
     expect(writeFileSyncMock).toHaveBeenCalledWith(
       join(PID_DIR, 'cli-agent-222.pid'),
@@ -259,6 +238,45 @@ describe('registerProcess', () => {
       'utf-8',
     );
     expect(infoMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Task 1575 (Q1): the file records the exact identity read at spawn (birth
+  // and exe), never a spawn time. A file without one is never used to kill.
+  test('records the exact spawn identity, and rewrites the file once the read finishes', async () => {
+    existsSyncMock.mockImplementation(() => true);
+    const vk = await import('../../../scripts/process-kill/verified-kill.cjs');
+    const ready = { pid: 223, exitCode: null, signalCode: null };
+    vk.recordSpawnIdentitySync(ready, () => ({
+      pid: 223,
+      birth: '639000000000000010',
+      exe: 'claude.exe',
+    }));
+    registerProcess({ pid: 223, role: 'worker', startedAt: 't', parentPid: 1 });
+    const first = JSON.parse(String(writeFileSyncMock.mock.calls[0][1]));
+    expect(first).toMatchObject({ birth: '639000000000000010', exe: 'claude.exe' });
+    expect(first.spawnedAtMs).toBeUndefined();
+
+    writeFileSyncMock.mockClear();
+    let release: (row: { pid: number; birth: string; exe: string }) => void = () => {};
+    const pending = vk.recordSpawnIdentity(
+      { pid: 224, exitCode: null, signalCode: null },
+      { read: () => new Promise((r) => (release = r)) },
+    );
+    registerProcess({ pid: 224, role: 'worker', startedAt: 't', parentPid: 1 });
+    expect(JSON.parse(String(writeFileSyncMock.mock.calls[0][1])).birth).toBeUndefined();
+    release({ pid: 224, birth: '639000000000000020', exe: 'codex.exe' });
+    await pending;
+    await Promise.resolve();
+    const rewritten = JSON.parse(String(writeFileSyncMock.mock.calls[1][1]));
+    expect(rewritten).toMatchObject({ pid: 224, birth: '639000000000000020', exe: 'codex.exe' });
+  });
+
+  test('a process without a spawn record gets no identity (never killed later)', () => {
+    existsSyncMock.mockImplementation(() => true);
+    registerProcess({ pid: 225, role: 'worker', startedAt: 't', parentPid: 1 });
+    const written = JSON.parse(String(writeFileSyncMock.mock.calls[0][1]));
+    expect(written.birth).toBeUndefined();
+    expect(written.spawnedAtMs).toBeUndefined();
   });
 
   test('swallows a write failure and logs it instead of throwing', () => {
@@ -307,292 +325,9 @@ describe('unregisterProcess', () => {
   });
 });
 
-describe('cleanupZombieProcesses', () => {
-  test('returns 0 when the PID directory does not exist', () => {
-    existsSyncMock.mockImplementation(() => false);
-    expect(cleanupZombieProcesses()).toBe(0);
-  });
-
-  test('returns 0 when there are no .pid files', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['readme.txt']);
-    expect(cleanupZombieProcesses()).toBe(0);
-  });
-
-  test('removes an unparsable PID file and continues', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['broken.pid']);
-    readFileSyncMock.mockImplementation(() => 'not json');
-    expect(cleanupZombieProcesses()).toBe(0);
-    expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'broken.pid'));
-    expect(warnMock).toHaveBeenCalledTimes(1);
-  });
-
-  test('tolerates unlinkSync itself failing for a corrupt file', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['broken.pid']);
-    readFileSyncMock.mockImplementation(() => 'not json');
-    unlinkSyncMock.mockImplementation(() => {
-      throw new Error('ENOENT');
-    });
-    expect(() => cleanupZombieProcesses()).not.toThrow();
-  });
-
-  test('removes the PID file for a process that is no longer alive', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['worker-500.pid']);
-    readFileSyncMock.mockImplementation(() =>
-      JSON.stringify({ pid: 500, role: 'worker', startedAt: 't', parentPid: 1 }),
-    );
-    makePidDead();
-    expect(cleanupZombieProcesses()).toBe(0);
-    expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'worker-500.pid'));
-    expect(execSyncMock).not.toHaveBeenCalledWith(
-      expect.stringContaining('taskkill'),
-      expect.anything(),
-    );
-  });
-
-  test('protects the backend itself (never kills it)', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['worker-600.pid']);
-    readFileSyncMock.mockImplementation(() =>
-      JSON.stringify({ pid: 600, role: 'worker', startedAt: 't', parentPid: 1 }),
-    );
-    makePidAliveNotListening(600);
-    makeBackendAncestor(600);
-    expect(cleanupZombieProcesses()).toBe(0);
-    expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'worker-600.pid'));
-    expect(warnMock).toHaveBeenCalledTimes(1);
-  });
-
-  // 実測 2026-10-12 (ContextFlow task #1212): 生成プロジェクトの dev サーバーが
-  // Next.js の自動インクリメントで `[::]:3001` を掴み、ポート基準の保護が
-  // 侵入者を守ったため、系はゴースト LISTEN を自力で排除できなくなった。
-  // 「3001 を使っている」は保護の理由にならない。期待値を反転させる。
-  test('reaps an intruder that merely listens on the backend port', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['worker-601.pid']);
-    readFileSyncMock.mockImplementation(() =>
-      JSON.stringify({ pid: 601, role: 'worker', startedAt: 't', parentPid: 1 }),
-    );
-    makePidAliveAndListening(601);
-    expect(cleanupZombieProcesses()).toBe(1);
-    expect(execSyncMock).toHaveBeenCalledWith(
-      expect.stringContaining('taskkill'),
-      expect.anything(),
-    );
-  });
-
-  test('kills a live zombie process not on port 3001 and counts it', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['cli-agent-700.pid']);
-    readFileSyncMock.mockImplementation(() =>
-      JSON.stringify({ pid: 700, role: 'cli-agent', startedAt: 't', parentPid: 1 }),
-    );
-    makePidAliveNotListening(700);
-    expect(cleanupZombieProcesses()).toBe(1);
-    expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'cli-agent-700.pid'));
-  });
-
-  test('still removes the PID file even when the kill attempt itself fails', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['worker-800.pid']);
-    readFileSyncMock.mockImplementation(() =>
-      JSON.stringify({ pid: 800, role: 'worker', startedAt: 't', parentPid: 1 }),
-    );
-    makePidAliveNotListening(800);
-    taskkillOutcome = new Error('access denied');
-    expect(cleanupZombieProcesses()).toBe(0);
-    expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'worker-800.pid'));
-    expect(debugMock).toHaveBeenCalledTimes(1);
-  });
-
-  test('processes multiple PID files independently and sums kills', () => {
-    existsSyncMock.mockImplementation(() => true);
-    readdirSyncMock.mockImplementation(() => ['worker-900.pid', 'cli-agent-901.pid']);
-    readFileSyncMock.mockImplementation((path: string) => {
-      if (String(path).includes('900')) {
-        return JSON.stringify({ pid: 900, role: 'worker', startedAt: 't', parentPid: 1 });
-      }
-      return JSON.stringify({ pid: 901, role: 'cli-agent', startedAt: 't', parentPid: 1 });
-    });
-    // Both PIDs are alive and not on port 3001 for every tasklist/netstat call in this test.
-    // Real tasklist shape: the image name is what the PID-reuse guard reads (2026-11-29).
-    tasklistOutcome =
-      'Image Name  PID Session Name\nnode.exe    900 Console\nnode.exe    901 Console';
-    netstatOutcome = new Error('no match');
-    expect(cleanupZombieProcesses()).toBe(2);
-  });
-
-  test('propagates an unexpected top-level failure into the outer catch', () => {
-    existsSyncMock.mockImplementation(() => {
-      throw new Error('unexpected fs failure');
-    });
-    let result = -1;
-    expect(() => {
-      result = cleanupZombieProcesses();
-    }).not.toThrow();
-    expect(result).toBe(0);
-    expect(errorMock).toHaveBeenCalled();
-  });
-});
-
-describe('killProcessTreeSafely', () => {
-  // 2026-11-29 10:15: a reused PID belonged to the session; taskkill /F /T on it
-  // killed explorer.exe, the terminal, the desktop app and ten user services.
-  test('does not kill a recorded PID that the OS has given to explorer.exe', () => {
-    tasklistOutcome = 'Image Name  PID Session Name\nexplorer.exe    4242 Console';
-    netstatOutcome = new Error('findstr: no match (exit 1)');
-    snapshotOutcome = '[]';
-    expect(killProcessTreeSafely(4242, { knownTargets: [4242] })).toBe(false);
-    expect(execSyncMock).not.toHaveBeenCalledWith(
-      expect.stringContaining('taskkill'),
-      expect.anything(),
-    );
-  });
-
-  test('still kills a recorded PID that is an agent process (node.exe)', () => {
-    makePidAliveNotListening(4343);
-    snapshotOutcome = '[]';
-    expect(killProcessTreeSafely(4343, { knownTargets: [4343] })).toBe(true);
-    expect(execSyncMock).toHaveBeenCalledWith(
-      expect.stringContaining('taskkill /F /T /PID 4343'),
-      expect.anything(),
-    );
-  });
-
-  test('returns false without attempting a kill when the process is already gone', () => {
-    makePidDead();
-    expect(killProcessTreeSafely(1000)).toBe(false);
-    // Snapshot enumeration only: the liveness check no longer launches tasklist, and no taskkill.
-    expect(execSyncMock).toHaveBeenCalledTimes(1);
-    expect(execSyncMock).not.toHaveBeenCalledWith(
-      expect.stringContaining('taskkill'),
-      expect.anything(),
-    );
-  });
-
-  // Measured 2026-10-13: resolving the backend's ancestry per call put a
-  // machine-wide PowerShell snapshot (execSync, 15s timeout) on every aux-CLI
-  // cleanup and agent teardown — the `knownTargets` callers, which previously
-  // took no snapshot. 41 event-loop-lag entries and two self-healing restarts
-  // in one day. The ancestry cannot change while this process runs, so one
-  // resolution per process is enough.
-  test('resolves the backend ancestry once, not per call', () => {
-    makePidAliveNotListening(1005);
-    makeBackendAncestor(1005);
-    const snapshots = () =>
-      execSyncMock.mock.calls.filter(([cmd]) => String(cmd).startsWith('powershell')).length;
-
-    killProcessTreeSafely(1006, { knownTargets: [1007] });
-    const afterFirst = snapshots();
-    killProcessTreeSafely(1008, { knownTargets: [1009] });
-    killProcessTreeSafely(1010, { knownTargets: [1011] });
-
-    expect(afterFirst).toBeLessThanOrEqual(1);
-    expect(snapshots()).toBe(afterFirst);
-  });
-
-  test('refuses to kill the backend itself', () => {
-    makePidAliveNotListening(1001);
-    makeBackendAncestor(1001);
-    expect(killProcessTreeSafely(1001)).toBe(false);
-    expect(warnMock).toHaveBeenCalledTimes(1);
-    expect(execSyncMock).not.toHaveBeenCalledWith(
-      expect.stringContaining('taskkill'),
-      expect.anything(),
-    );
-  });
-
-  test('reaps a process that merely holds the backend port (#1212)', () => {
-    // ポートを掴んでいることは保護の理由にならない。これを保護していたため
-    // 侵入者が永久に残り、EADDRINUSE で以降の起動確認が全滅した。
-    makePidAliveAndListening(1004);
-    expect(killProcessTreeSafely(1004)).toBe(true);
-    const killCall = execSyncMock.mock.calls.find(([cmd]) => String(cmd).startsWith('taskkill'));
-    expect(String(killCall?.[0])).toContain('/PID 1004');
-  });
-
-  test('kills and reports success for a live process not on port 3001', () => {
-    makePidAliveNotListening(1002);
-    expect(killProcessTreeSafely(1002)).toBe(true);
-    expect(infoMock).toHaveBeenCalledTimes(1);
-  });
-
-  test('returns false and logs debug when the kill call throws', () => {
-    makePidAliveNotListening(1003);
-    taskkillOutcome = new Error('process vanished mid-kill');
-    expect(killProcessTreeSafely(1003)).toBe(false);
-    expect(debugMock).toHaveBeenCalledTimes(1);
-  });
-
-  test('kills snapshot descendants even when an intermediate parent is dead', () => {
-    makePidAliveNotListening(2000);
-    // 2000 → 2001 (alive child); 2002's parent 9999 is NOT in the snapshot
-    // (dead tauri-cli shape) but its command line references the worktree.
-    snapshotOutcome = JSON.stringify([
-      { ProcessId: 2001, ParentProcessId: 2000, CommandLine: 'pnpm dev' },
-      {
-        ProcessId: 2002,
-        ParentProcessId: 9999,
-        CommandLine:
-          'node C:\\Projects\\fusen\\.worktrees\\task-533\\node_modules\\vite\\bin\\vite.js',
-      },
-    ]);
-    expect(
-      killProcessTreeSafely(2000, { workdir: 'C:\\Projects\\fusen\\.worktrees\\task-533' }),
-    ).toBe(true);
-    const killCall = execSyncMock.mock.calls.find(([cmd]) => String(cmd).startsWith('taskkill'));
-    expect(String(killCall?.[0])).toContain('/PID 2000');
-    expect(String(killCall?.[0])).toContain('/PID 2001');
-    expect(String(killCall?.[0])).toContain('/PID 2002');
-  });
-
-  test('does not sweep by command line for a non-worktree workdir', () => {
-    makePidAliveNotListening(2100);
-    snapshotOutcome = JSON.stringify([
-      { ProcessId: 2101, ParentProcessId: 9999, CommandLine: 'node C:\\Projects\\fusen\\vite.js' },
-    ]);
-    expect(killProcessTreeSafely(2100, { workdir: 'C:\\Projects\\fusen' })).toBe(true);
-    const killCall = execSyncMock.mock.calls.find(([cmd]) => String(cmd).startsWith('taskkill'));
-    expect(String(killCall?.[0])).toContain('/PID 2100');
-    expect(String(killCall?.[0])).not.toContain('/PID 2101');
-  });
-
-  test('sweeps worktree orphans even when the root process is already gone', () => {
-    makePidDead();
-    snapshotOutcome = JSON.stringify([
-      {
-        ProcessId: 2201,
-        ParentProcessId: 9999,
-        CommandLine: 'node C:\\Projects\\fusen\\.worktrees\\task-533\\vite.js',
-      },
-    ]);
-    expect(
-      killProcessTreeSafely(2200, { workdir: 'C:\\Projects\\fusen\\.worktrees\\task-533' }),
-    ).toBe(true);
-    const killCall = execSyncMock.mock.calls.find(([cmd]) => String(cmd).startsWith('taskkill'));
-    expect(String(killCall?.[0])).toContain('/PID 2201');
-    expect(String(killCall?.[0])).not.toContain('/PID 2200');
-  });
-
-  test('drops the backend from the target set but kills the rest', () => {
-    // Both PIDs are alive; 2301 is this process's parent (the backend wrapper),
-    // so it must survive even though the caller handed it in as a target.
-    tasklistOutcome = 'node.exe 2300 Console\npowershell.exe 2301 Console';
-    snapshotOutcome = JSON.stringify([
-      { ProcessId: process.pid, ParentProcessId: 2301, CommandLine: 'bun server-entry.ts' },
-      { ProcessId: 2301, ParentProcessId: 0, CommandLine: 'powershell backend-wrapper.ps1' },
-      { ProcessId: 2300, ParentProcessId: 0, CommandLine: 'pnpm dev' },
-    ]);
-    expect(killProcessTreeSafely(2300, { knownTargets: [2301] })).toBe(true);
-    expect(warnMock).toHaveBeenCalledTimes(1);
-    const killCall = execSyncMock.mock.calls.find(([cmd]) => String(cmd).startsWith('taskkill'));
-    expect(String(killCall?.[0])).toContain('/PID 2300');
-    expect(String(killCall?.[0])).not.toContain('/PID 2301');
-  });
-});
+// NOTE: cleanupZombieProcesses / killProcessTreeSafely moved to
+// agent-process-tracker.kill.test.ts when the kill moved behind the verified
+// kill (task 1575); they now need a fake process table, not taskkill strings.
 
 describe('clearAllPidFiles', () => {
   test('no-ops when the PID directory does not exist', () => {

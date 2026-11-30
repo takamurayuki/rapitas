@@ -38,6 +38,11 @@ export type CycleEventName =
   // task scheduling
   | 'task.selected'
   | 'task.enqueued'
+  | 'ci_repair.waiting_for_boundary'
+  | 'theme.ci_repair_waiting_global_slot'
+  | 'theme.ci_repair_admitted'
+  | 'task.preempted_for_ci_repair'
+  | 'task.resumed_after_ci_repair'
   // scope-overlap deferral (task 573): a candidate was passed over because its
   // plan files overlap an open auto-PR's changed files
   | 'task.deferred'

@@ -23,6 +23,7 @@ import type { ImplementerTexts } from './workflow-role-prompts';
 import { liveProcessGuidance } from './live-process-guidance';
 import { planIdentityLine } from './plan-identity';
 import { buildSelfCheckHoldSection } from './self-check/self-check-record';
+import { withReviewViewpoints } from '../self-improvement/review-viewpoints';
 
 /**
  * Builds the TDD protocol instruction block appended to the implementer
@@ -264,7 +265,10 @@ export async function buildImplementerContext(
   const hold = await buildSelfCheckHoldSection(taskId, language).catch(() => ''); // 1583: why the last self-check was held
   if (hold) ctx += `\n\n${hold}`;
   const implementerLead = plan ? texts.leadWithPlan : texts.leadNoPlan;
-  ctx += `\n\n${implementerLead}\n\n${texts.constraints}\n\n${questionFormat}\n\n${styleRule}`;
+  // Task 1586: past findings related to the change scope, rebuilt on every dispatch.
+  const scoped = { plan, research };
+  const constraints = await withReviewViewpoints(taskId, texts.constraints, scoped, language);
+  ctx += `\n\n${implementerLead}\n\n${constraints}\n\n${questionFormat}\n\n${styleRule}`;
   const tddSection = await buildTddProtocolSection(
     `${task.title}\n${task.description ?? ''}`,
     language,
