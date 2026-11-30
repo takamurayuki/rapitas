@@ -205,7 +205,7 @@ function stopSequence(opts, deps, deadline, record) {
  *
  * @param {{ports: number[], requiredPorts?: number[], budgetMs?: number}} opts - Backend port first / 先頭はバックエンドのポート
  * @param {object} deps - Injected side effects (see dev-stop.test.cjs) / 副作用の依存
- * @returns {{ok: boolean, busyPorts: number[], budgetExceeded: boolean, steps: Array<{step: string, result: string}>}} Outcome / 結果
+ * @returns {{ok: boolean, busyPorts: number[], failedSteps: string[], budgetExceeded: boolean, steps: Array<{step: string, result: string}>}} Outcome; ok needs free ports, no failed step and no budget overrun / 結果
  */
 function stopDevStack(opts, deps) {
   const steps = [];
@@ -223,9 +223,17 @@ function stopDevStack(opts, deps) {
   });
   const required = opts.requiredPorts || opts.ports;
   const budgetExceeded = exceeded || deps.now() >= deadline;
+  // NOTE: Free ports are not enough: the original dev.js and port-less workers
+  // (agent-worker, postcss) can survive a failed or skipped step. Only a stale
+  // PID file left behind (remove …) does not leave a process running.
+  const failedSteps = steps
+    .filter((s) => !s.step.startsWith('remove '))
+    .filter((s) => s.result === 'budget-exceeded' || s.result.startsWith('error '))
+    .map((s) => s.step);
   return {
-    ok: !required.some((p) => busyPorts.includes(p)),
+    ok: !required.some((p) => busyPorts.includes(p)) && failedSteps.length === 0 && !budgetExceeded,
     busyPorts,
+    failedSteps,
     budgetExceeded,
     steps,
   };

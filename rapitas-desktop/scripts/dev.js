@@ -3540,7 +3540,7 @@ if (stopOnly) {
     stopDeps(),
   );
   if (result.ok) console.log('✅ Done. Ports 3000 and 3001 are free.');
-  else console.error(`❌ Ports still busy: ${result.busyPorts.join(', ')}.`);
+  else console.error(`❌ busy=[${result.busyPorts}] failed=[${result.failedSteps}]`);
   process.exit(result.ok ? 0 : 1);
 } else {
   main().catch((err) => {
