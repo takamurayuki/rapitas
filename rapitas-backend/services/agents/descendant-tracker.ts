@@ -24,15 +24,26 @@ import {
 import type { ProcessIdentity } from './process-kill/verified-kill';
 import {
   identityMismatch,
-  normExe,
   spawnRecordForPid,
-  msToTicks,
 } from '../../../scripts/process-kill/verified-kill.cjs';
+import {
+  identityKey,
+  recordForWorktree,
+  resetWorktreeRecords,
+  type TrackedProcess,
+} from './descendant-worktree-record';
+
+// NOTE: The worktree record moved to descendant-worktree-record.ts (300-line
+// limit, task 1578); re-exported so phase-residue-sweep's imports stay valid.
+export {
+  WORKTREE_RECORD_TTL_MS,
+  takeWorktreeRecord,
+  consumeWorktreeRecords,
+  type TrackedProcess,
+} from './descendant-worktree-record';
 
 /** How often the descendants are re-read during a run. */
 export const DESCENDANT_SAMPLE_MS = 30_000; // each sample is a full CIM process listing
-/** A worktree's record is dropped this long after its last update (task 1575). */
-export const WORKTREE_RECORD_TTL_MS = 60 * 60_000;
 
 /** Injectable pieces, so tests need neither a clock nor a real process table. */
 export interface DescendantTrackerDeps {
@@ -52,15 +63,6 @@ export interface DescendantTracker {
   root: () => ProcessIdentity | null;
 }
 
-/** One recorded descendant. */
-export interface TrackedProcess {
-  pid: number;
-  ppid: number;
-  birth?: string;
-  exe?: string;
-  cmd: string;
-}
-
 function defaultSchedule(fn: () => void): () => void {
   const timer = setInterval(fn, DESCENDANT_SAMPLE_MS);
   (timer as { unref?: () => void }).unref?.();
@@ -69,36 +71,6 @@ function defaultSchedule(fn: () => void): () => void {
 
 /** Latest full snapshot taken by any tracker, for the kill-command audit. */
 let lastSnapshot: { takenAt: number; entries: ProcessSnapshotEntry[] } | null = null;
-
-/** Per-worktree record of every descendant seen, for the phase-end residue sweep. */
-const worktreeRecords = new Map<string, Map<string, { proc: TrackedProcess; seenAt: number }>>();
-
-function worktreeKey(dir: string): string {
-  return dir.replace(/[\\/]+$/, '').toLowerCase();
-}
-
-function identityKey(proc: ProcessIdentity): string {
-  return JSON.stringify([proc.pid, proc.birth, normExe(proc.exe), proc.cmd]);
-}
-
-function pruneRecords(now: number): void {
-  for (const [key, records] of worktreeRecords) {
-    for (const [id, entry] of records)
-      if (now - entry.seenAt > WORKTREE_RECORD_TTL_MS) records.delete(id);
-    if (records.size === 0) worktreeRecords.delete(key);
-  }
-}
-
-function recordForWorktree(workdir: string, proc: TrackedProcess, now: number): void {
-  const key = worktreeKey(workdir);
-  let rec = worktreeRecords.get(key);
-  if (!rec) {
-    rec = new Map();
-    worktreeRecords.set(key, rec);
-  }
-  rec.set(identityKey(proc), { proc, seenAt: now });
-  pruneRecords(now);
-}
 
 function sameProcess(recorded: TrackedProcess, current: ProcessSnapshotEntry | undefined): boolean {
   return (
@@ -278,37 +250,10 @@ export function getRecentSnapshot(
   return lastSnapshot;
 }
 
-/**
- * Hand the residue sweep everything recorded for a worktree and forget it.
- *
- * @param workdir - Worktree path / worktree のパス
- * @returns Recorded processes / 記録したプロセス
- */
-export function takeWorktreeRecord(
-  workdir: string,
-  endedAt: number,
-  now = Date.now(),
-): TrackedProcess[] {
-  pruneRecords(now);
-  const cutoff = BigInt(msToTicks(endedAt));
-  const records = worktreeRecords.get(worktreeKey(workdir));
-  return [...(records?.values() ?? [])]
-    .map((entry) => entry.proc)
-    .filter((p) => !/^\d+$/.test(p.birth ?? '') || BigInt(p.birth!) <= cutoff);
-}
-
-export function consumeWorktreeRecords(workdir: string, confirmed: TrackedProcess[]): void {
-  const records = worktreeRecords.get(worktreeKey(workdir));
-  for (const p of confirmed) {
-    const id = identityKey(p);
-    if (records?.get(id)?.proc === p) records.delete(id);
-  }
-}
-
 /** Reset module state between tests. */
 export function resetDescendantTrackerState(): void {
   running.clear();
   finished.clear();
-  worktreeRecords.clear();
+  resetWorktreeRecords();
   lastSnapshot = null;
 }
