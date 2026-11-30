@@ -56,8 +56,20 @@ mock.module('../../services/agents/verification/automated-verifier', () => ({
   requiresTestsForTask: () => false,
 }));
 
+// verification-stop-record writes through the config barrel.
+mock.module('../../config', () => ({
+  prisma: mockPrisma,
+  ensureDatabaseConnection: () => Promise.resolve(),
+  createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
+  logger: { info() {}, warn() {}, error() {}, debug() {} },
+  getDbProvider: () => 'sqlite',
+  getInsensitiveMode: () => undefined,
+  getProjectRoot: () => process.cwd(),
+}));
+
 const { runVerificationGate } =
   await import('../../services/agents/verification/verification-gate');
+const { recordGateStop } = await import('../../services/workflow/publish/verification-stop-record');
 
 const run = () => runVerificationGate(1, 'C:\\repo\\app\\.worktrees\\task-1', 10);
 const flushNotification = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -83,6 +95,16 @@ describe('verification gate — reason row', () => {
     const metadata = JSON.parse(row.metadata as string);
     expect(metadata).toMatchObject({ taskStatusTo: 'blocked', sessionId: 10 });
     expect(metadata.reason).toContain(summary);
+  });
+
+  // `hasFreshVerificationStop` reads the latest row, so the stop must still come after the hold.
+  test('the verification stop recorded afterwards stays the latest row', async () => {
+    const outcome = await run();
+    await recordGateStop(1, outcome, 'publish refused');
+    expect(rowCreate.mock.calls.map((c) => c[0].data.cause)).toEqual([
+      'verification_gate_blocked',
+      'verification_stopped',
+    ]);
   });
 
   test('a row that cannot be written is escalated, not silently dropped', async () => {
