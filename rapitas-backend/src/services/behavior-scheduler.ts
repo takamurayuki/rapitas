@@ -62,6 +62,19 @@ export class BehaviorScheduler {
         });
       }
 
+      // 1 AM: knowledge sleep — reweigh used knowledge by its task's outcome,
+      // mark references gone from the default branch, merge near-duplicates.
+      // Between the midnight consolidation and the 2 AM sweep, so tonight's
+      // confidence changes already shape tonight's decay.
+      if (h === 1 && m === 0) {
+        log.info('[BehaviorScheduler] Running knowledge sleep');
+        await import('../../services/memory/sleep')
+          .then(({ runKnowledgeSleep }) => runKnowledgeSleep())
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] Knowledge sleep failed');
+          });
+      }
+
       // 2 AM: forgetting sweep
       if (h === 2 && m === 0) {
         log.info('[BehaviorScheduler] Triggering forgetting sweep');
