@@ -17,10 +17,18 @@ export const ctl = {
   verdict: 'not_purpose_defect',
   aiCalls: 0,
   failLinkOnce: false,
+  failPlanRead: false,
+  failBaselineWrite: false,
 };
 
 const timelineEvent = new Proxy(db.timelineEvent, {
   get(target, prop, receiver) {
+    if (prop === 'create' && ctl.failBaselineWrite) {
+      return async (args: Parameters<typeof db.timelineEvent.create>[0]) => {
+        if (args.data.eventType === 'plan_growth_baseline') throw new Error('基準書き込み失敗');
+        return target.create(args);
+      };
+    }
     if (prop === 'findMany' && ctl.failGrowthRead) {
       return async () => {
         throw new Error('db down');
@@ -29,9 +37,24 @@ const timelineEvent = new Proxy(db.timelineEvent, {
     return Reflect.get(target, prop, receiver);
   },
 });
+const workflowFile = new Proxy(db.workflowFile, {
+  get(target, prop, receiver) {
+    if (prop === 'findUnique') {
+      return async (args: Parameters<typeof db.workflowFile.findUnique>[0]) => {
+        if (ctl.failPlanRead) throw new Error('計画本文のDB照会失敗');
+        return target.findUnique(args);
+      };
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
 const prisma = new Proxy(db, {
   get: (target, prop, receiver) =>
-    prop === 'timelineEvent' ? timelineEvent : Reflect.get(target, prop, receiver),
+    prop === 'timelineEvent'
+      ? timelineEvent
+      : prop === 'workflowFile'
+        ? workflowFile
+        : Reflect.get(target, prop, receiver),
 });
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config', () => ({
@@ -131,4 +154,6 @@ export function resetCtl(): void {
   ctl.aiCalls = 0;
   ctl.failGrowthRead = false;
   ctl.failLinkOnce = false;
+  ctl.failPlanRead = false;
+  ctl.failBaselineWrite = false;
 }

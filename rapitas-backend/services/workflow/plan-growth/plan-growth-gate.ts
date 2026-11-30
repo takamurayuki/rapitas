@@ -159,7 +159,13 @@ async function evaluate(
       readGrowthState(taskId),
       readOrigin(taskId),
     ]);
-    read = { task, content: content ?? '', state, origin };
+    // 読み取り関数はDB失敗や本文欠落をnullで返す。空の計画として承認しない。
+    if (content == null) {
+      return opts.approver === 'ui'
+        ? { verdict: 'pass', content: null }
+        : { verdict: 'hold', reason: 'unreadable' };
+    }
+    read = { task, content, state, origin };
   } catch (err) {
     log.warn({ err, taskId }, '[plan-growth-gate] could not read the growth state');
     // d7: a person's UI approval goes through; anything else waits (d6).

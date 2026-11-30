@@ -74,9 +74,25 @@ export async function settlePlanCreated(
   // plan or a human decision made since the status was read is not overwritten.
   // Keep task.status in sync with the workflow phase so the subtask-completion handler
   // (which reads both fields) never sees a stale status and strands the parent.
-  const approved = await prisma.task.updateMany({
-    where: { id: item.taskId, workflowStatus: 'plan_created', updatedAt: judged.updatedAt },
-    data: { workflowStatus: 'plan_approved', status: 'in-progress' },
+  const approved = await prisma.$transaction(async (tx) => {
+    const result = await tx.task.updateMany({
+      where: { id: item.taskId, workflowStatus: 'plan_created', updatedAt: judged.updatedAt },
+      data: { workflowStatus: 'plan_approved', status: 'in-progress' },
+    });
+    // 承認と起点の境界を不可分に保存し、古い回答による次版の許可を防ぐ。
+    if (result.count === 1)
+      await tx.workflowTransition.create({
+        data: {
+          taskId: item.taskId,
+          fromStatus: 'plan_created',
+          toStatus: 'plan_approved',
+          actor: 'system',
+          cause: 'auto_approve_plan',
+          phase: 'plan',
+          metadata: JSON.stringify({ source: 'runner' }),
+        },
+      });
+    return result;
   });
   if (approved.count === 1) {
     broadcast(item.id, item.taskId, 'phase_completed', 'plan_created');

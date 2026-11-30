@@ -116,8 +116,20 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
     if (!filed) {
       // NOTE: Imported here so loading the gate does not pull the task service in.
       const { createTask } = await import('../../task/task-mutations');
+      // 作成APIの副作用より前、INSERT時点から依存未登録の後続を実行対象外にする。
+      // 共通の作成処理を維持し、この呼び出しだけに初期値を適用する。
+      const filingDb = prisma.$extends({
+        query: {
+          task: {
+            create({ args, query }) {
+              args.data = { ...args.data, autoRunExcluded: true, workspaceId: task.workspaceId };
+              return query(args);
+            },
+          },
+        },
+      }) as typeof prisma;
       const reason = origin?.text.trim() ? `\n\n## 範囲を広げた入力\n${origin.text.trim()}` : '';
-      filed = await createTask(prisma, {
+      filed = await createTask(filingDb, {
         title: `範囲の切り出し: #${taskId} の増分（${newFiles.length}件）`,
         description: `${marker}\n\n元のタスク #${taskId}「${task.title}」の計画の作り直しで増えた範囲を切り出した。\n\n## 追加しようとしたファイル\n${newFiles.map((f) => `- ${f}`).join('\n')}${reason}`,
         themeId: task.themeId ?? undefined,

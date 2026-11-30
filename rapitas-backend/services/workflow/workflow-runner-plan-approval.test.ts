@@ -19,12 +19,19 @@ const updateMany = mock(
   },
 );
 const prisma = {
+  $transaction: async (
+    fn: (tx: Pick<typeof prisma, 'task' | 'workflowTransition'>) => Promise<unknown>,
+  ): Promise<unknown> => fn(prisma),
   task: {
     updateMany,
     findUnique: async () =>
       taskRowExists ? { title: 't', description: 'd', acceptanceCriteria: null, updatedAt } : null,
   },
-  workflowTransition: { count: async () => 0, findFirst: async () => null },
+  workflowTransition: {
+    count: async () => 0,
+    findFirst: async () => null,
+    create: async () => ({}),
+  },
   workflowFile: { findFirst: async () => null },
 };
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
