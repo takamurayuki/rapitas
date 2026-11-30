@@ -38,7 +38,14 @@ import {
   reserveNormalSelection,
 } from './ci-wait/ci-repair-admission';
 import { releaseThemeSlot } from './parallel/theme-active-set';
-import { handleNoWorkFound, resetStaleTerminalStatus } from './tick/head-selection-outcome';
+import {
+  collectHeadSkipIds,
+  handleNoWorkFound,
+  resetStaleTerminalStatus,
+} from './tick/head-selection-outcome';
+import { timeStage, withTimedPlanReads } from './tick/tick-stage-timer';
+import { noOpponentReuseContext, selectWithReuse } from './selection-reuse';
+import type { ReusableFilter } from './parallel/parallel-filter';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -61,14 +68,20 @@ export async function selectAndEnqueueNextTask(
 ): Promise<void> {
   // Restart wait: no new task (head or companion) until merged code has activated.
   if (isRestartWaitActive()) return;
-  if (await checkThemeRepairBeforeSelection(prisma, themeId)) return;
+  if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
+    return;
   // Task 1552: while the theme already runs a task (per-theme limit >= 2), a
   // free slot is a companion slot. A completion path calls this right after
   // promoting a companion to head, so selecting a head here would overwrite it.
   if (await delegateToCompanionSelection(prisma, themeId, order)) return;
-  globalActive = await countGlobalActiveSlots(prisma, globalActive);
+  const active = globalActive;
+  globalActive = await timeStage('slot_resource_gate', () =>
+    countGlobalActiveSlots(prisma, active),
+  );
 
-  const { limit } = await resolveAutoRunMaxConcurrency(prisma);
+  const { limit } = await timeStage('slot_resource_gate', () =>
+    resolveAutoRunMaxConcurrency(prisma),
+  );
   if (globalActive >= limit) {
     // Refused only for want of a slot: record it so a lower-priority theme
     // freeing a slot on its completion path leaves it to us (task 1543).
@@ -76,7 +89,9 @@ export async function selectAndEnqueueNextTask(
     return;
   }
   clearConcurrencyWaiter(themeId);
-  const yieldDecision = await shouldYieldToHigherPriorityTheme(prisma, themeId);
+  const yieldDecision = await timeStage('slot_resource_gate', () =>
+    shouldYieldToHigherPriorityTheme(prisma, themeId),
+  );
   if (yieldDecision.yield) {
     log.info(
       { themeId, yieldTo: yieldDecision.to },
@@ -85,42 +100,29 @@ export async function selectAndEnqueueNextTask(
     return;
   }
 
-  if (await checkResourceContentionGate(prisma, themeId, globalActive)) return;
-  if (await checkCalendarSlotGate(prisma, themeId)) return;
+  const gateActive = globalActive;
+  const held = await timeStage('slot_resource_gate', () =>
+    checkResourceContentionGate(prisma, themeId, gateActive),
+  );
+  if (held) return;
+  if (await timeStage('slot_resource_gate', () => checkCalendarSlotGate(prisma, themeId))) return;
 
-  const openAutoPrs = await openPrCache.getOpenAutoPrsForTheme(prisma, themeId).catch(() => []);
+  const openAutoPrs = await timeStage('pr_ci_read', () =>
+    openPrCache.getOpenAutoPrsForTheme(prisma, themeId).catch(() => []),
+  );
   const repositoryPrs =
     typeof openPrCache.getOpenAutoPrsForRepository === 'function'
-      ? await openPrCache.getOpenAutoPrsForRepository(prisma, themeId).catch(() => openAutoPrs)
+      ? await timeStage('pr_ci_read', () =>
+          openPrCache.getOpenAutoPrsForRepository(prisma, themeId).catch(() => openAutoPrs),
+        )
       : openAutoPrs;
-  const skipIds: number[] = [];
-  const blockedTasks = await prisma.task.findMany({
-    where: { themeId, status: 'blocked' },
-    select: { id: true },
-  });
-  skipIds.push(...blockedTasks.map((t) => t.id));
+  const skipIds = await timeStage('candidate_fetch', () => collectHeadSkipIds(prisma, themeId));
 
-  // Skip tasks halted by the iteration budget (task 881) — they carry a
-  // haltReason but are NOT necessarily 'blocked' (a halt is an automatic
-  // budget decision, distinct from the blocked-task lifecycle), so they need
-  // their own skip query. No resume-condition evaluation here (out of this
-  // task's scope — see plan.md §実行世代ID…呼び出し箇所): re-selection stays
-  // excluded until a future task clears haltReason on manual resume.
-  const taskModelWithHalt = prisma.task as unknown as {
-    findMany: (args: {
-      where: { themeId: number; haltReason: { not: null } };
-      select: { id: true };
-    }) => Promise<Array<{ id: number }>>;
-  };
-  const haltedTasks = await taskModelWithHalt.findMany({
-    where: { themeId, haltReason: { not: null } },
-    select: { id: true },
-  });
-  skipIds.push(...haltedTasks.map((t) => t.id));
-
-  const scopeOverlap = await overlap
-    .buildScopeOverlapContext(prisma, themeId, repositoryPrs)
-    .catch(() => null);
+  const scopeOverlap = withTimedPlanReads(
+    await timeStage('pr_ci_read', () =>
+      overlap.buildScopeOverlapContext(prisma, themeId, repositoryPrs).catch(() => null),
+    ),
+  );
   if (scopeOverlap === null || scopeOverlap?.ciWaitUnknown) return;
   const barrierPrs = openAutoPrs.filter(
     (pr) => !scopeOverlap?.confirmedCiWaitPrs?.has(pr.prNumber),
@@ -161,7 +163,14 @@ export async function selectAndEnqueueNextTask(
 
   // Task 1552: tasks running in OTHER themes of the same repository (theme 49)
   // must not collide with the head either; undefined when there are none.
-  const peerFilter = await buildHeadParallelFilter(prisma, themeId).catch(() => undefined);
+  let peerFailed = false;
+  const peerFilter: ReusableFilter | undefined = await buildHeadParallelFilter(
+    prisma,
+    themeId,
+  ).catch(() => {
+    peerFailed = true;
+    return undefined;
+  });
   const parallelFilter = scopeOverlap?.ciWaitPrFiles?.length
     ? overlap.filterCiWaitOverlap(scopeOverlap, peerFilter)
     : peerFilter;
@@ -174,10 +183,34 @@ export async function selectAndEnqueueNextTask(
     successRate,
     scopeOverlap,
   ] as const;
-  // Without peers the call keeps its pre-task 7-argument shape exactly.
-  const result = parallelFilter
-    ? await selectNextTask(...selectArgs, parallelFilter)
-    : await selectNextTask(...selectArgs);
+  // Task 1673: reuse a stored refusal while nothing judged on changed. A
+  // failed peer read, or a peer filter without context, always judges.
+  const context = peerFailed
+    ? null
+    : peerFilter
+      ? (peerFilter.reuseContext ?? null)
+      : parallelFilter || scopeOverlap
+        ? noOpponentReuseContext()
+        : null;
+  const result = await selectWithReuse(prisma, {
+    input: {
+      themeId,
+      role: 'head',
+      order,
+      skipIds,
+      globalActive,
+      successRate,
+      opponents: context?.opponents ?? [],
+      cwd: context?.cwd ?? null,
+      scope: scopeOverlap,
+    },
+    context,
+    // Without peers the call keeps its pre-task 7-argument shape exactly.
+    run: () =>
+      parallelFilter
+        ? selectNextTask(...selectArgs, parallelFilter)
+        : selectNextTask(...selectArgs),
+  });
 
   // Observability (task 573 B3): record WHY each passed-over candidate was
   // deferred — the involved open PRs and the exact overlapping files.

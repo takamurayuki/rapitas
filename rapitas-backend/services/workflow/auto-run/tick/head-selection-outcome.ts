@@ -2,9 +2,10 @@
  * head-selection-outcome
  *
  * What the head selection does after deciding: the all_done/all_blocked idle
- * path with its gated backlog refill (task 784), and the reset of a re-run
- * task's stale terminal workflowStatus. Moved out of auto-run-advance-select.ts
- * (file-size limit, task 1673). Not responsible for choosing the task.
+ * path with its gated backlog refill (task 784), the reset of a re-run task's
+ * stale terminal workflowStatus, and the head's skip list. Moved out of
+ * auto-run-advance-select.ts (file-size limit, task 1673). Not responsible
+ * for choosing the task.
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
@@ -25,6 +26,29 @@ import { broadcastAutoRunUpdateImpl } from '../auto-run-lifecycle';
 import { recordTransition } from '../../transition-recorder';
 
 const log = createLogger('theme-auto-run-scheduler');
+
+/**
+ * Tasks the head selection never picks this tick: blocked ones, and ones
+ * halted by the iteration budget (task 881) — a halt carries a haltReason but
+ * is NOT necessarily 'blocked' (an automatic budget decision, distinct from
+ * the blocked-task lifecycle). No resume-condition evaluation here:
+ * re-selection stays excluded until haltReason is cleared on manual resume.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param themeId - Theme / テーマID
+ * @returns Ids to skip (blocked first, then halted) / 除外するタスクID
+ */
+export async function collectHeadSkipIds(prisma: PrismaClient, themeId: number): Promise<number[]> {
+  const blockedTasks = await prisma.task.findMany({
+    where: { themeId, status: 'blocked' },
+    select: { id: true },
+  });
+  const haltedTasks = await prisma.task.findMany({
+    where: { themeId, haltReason: { not: null } },
+    select: { id: true },
+  });
+  return [...blockedTasks.map((t) => t.id), ...haltedTasks.map((t) => t.id)];
+}
 
 /**
  * A re-run (a 'todo' task whose workflowStatus is a stale terminal state from

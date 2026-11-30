@@ -1,0 +1,97 @@
+/**
+ * selection-tick-performance.sqlite.test
+ *
+ * Task 1673, acceptance 1 and 2, on a real SQLite database: limits 3/3, a head
+ * and a companion running, 40 planned candidates that all collide with them.
+ * Measures `processRunningThemes` (one tick) per stage, first with the
+ * selection reuse switched off (the behaviour before this task), then on: the
+ * cache-less first tick, then the mean of 10 ticks. The mean with reuse must
+ * be at most a quarter of the mean without, and the reused ticks never judge.
+ * Run on its own: bun's mock.module is process-global.
+ */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { calls, db, resetCalls } from './selection-reuse.sqlite.test-support';
+import { resetDatabase, seedBusyTheme } from './selection-reuse.sqlite.seed.test-support';
+
+const { ThemeAutoRunScheduler } = await import('../../theme-auto-run-scheduler');
+const { findByStatuses } = await import('../../theme-auto-run-service');
+const { configureSelectionReuse, resetSelectionReuse } = await import('../index');
+const { onTickStages, TICK_STAGES } = await import('../../tick/tick-stage-timer');
+type Report = import('../../tick/tick-stage-timer').TickStageReport;
+
+const TICKS = 10;
+const reports: Report[] = [];
+const stop = onTickStages((r) => reports.push(r));
+afterAll(() => {
+  stop();
+  resetSelectionReuse();
+});
+
+type Internal = { processRunningThemes(states: unknown[]): Promise<void> };
+
+async function tick(): Promise<{ ms: number; report: Report }> {
+  const scheduler = ThemeAutoRunScheduler.getInstance() as unknown as Internal;
+  const states = await findByStatuses(['running']);
+  reports.length = 0;
+  const t0 = performance.now();
+  await scheduler.processRunningThemes(states);
+  const ms = performance.now() - t0;
+  expect(reports).toHaveLength(1);
+  return { ms, report: reports[0]! };
+}
+
+/** Mean per-stage ms of several reports. */
+function meanStages(rs: Report[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const name of TICK_STAGES) {
+    out[name] = rs.reduce((sum, r) => sum + (r.stages[name]?.ms ?? 0), 0) / rs.length;
+  }
+  return out;
+}
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const fmt = (n: number) => n.toFixed(1);
+
+describe('見回り1回の所要時間（候補40件・実行中2件・上限3/3）', () => {
+  test('使い回しありの10回平均は、使い回しなしの4分の1以下で、判定を呼ばない', async () => {
+    await resetDatabase();
+    await seedBusyTheme(40);
+
+    // Before: the reuse off is exactly the pre-task path. 1 warm-up + 10.
+    resetSelectionReuse();
+    configureSelectionReuse({ enabled: false });
+    await tick();
+    const before: Array<{ ms: number; report: Report }> = [];
+    for (let i = 0; i < TICKS; i++) before.push(await tick());
+    // Every candidate was judged and refused on every tick.
+    expect(before.every((b) => (b.report.stages.overlap_judge?.count ?? 0) >= 40)).toBe(true);
+
+    // After: a cache-less first tick, then 10.
+    resetSelectionReuse();
+    const first = await tick();
+    resetCalls();
+    const after: Array<{ ms: number; report: Report }> = [];
+    for (let i = 0; i < TICKS; i++) after.push(await tick());
+    expect(calls.judgePair).toBe(0);
+
+    const beforeMean = mean(before.map((b) => b.ms));
+    const afterMean = mean(after.map((a) => a.ms));
+    const b = meanStages(before.map((x) => x.report));
+    const a = meanStages(after.map((x) => x.report));
+    const rows = TICK_STAGES.map(
+      (s) => `| ${s} | ${fmt(b[s]!)} | ${fmt(first.report.stages[s]?.ms ?? 0)} | ${fmt(a[s]!)} |`,
+    );
+    console.log(
+      [
+        '| 段階 | 変更前の平均ms | 変更後の初回ms | 変更後の平均ms |',
+        '| --- | --- | --- | --- |',
+        ...rows,
+        `| 合計（processRunningThemes） | ${fmt(beforeMean)} | ${fmt(first.ms)} | ${fmt(afterMean)} |`,
+        `比率 = ${(afterMean / beforeMean).toFixed(3)}`,
+      ].join('\n'),
+    );
+    // Nothing was enqueued: every candidate stayed refused.
+    expect(await db.workflowQueueItem.count()).toBe(2);
+    expect(afterMean).toBeLessThanOrEqual(beforeMean / 4);
+  }, 300_000);
+});

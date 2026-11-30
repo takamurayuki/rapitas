@@ -13,6 +13,12 @@ import { advanceActiveTask } from '../auto-run-advance-active';
 import { advanceCompanions } from '../parallel/advance-companions';
 import { selectAndEnqueueNextTask } from '../auto-run-advance-select';
 import { markEventLoopSection } from '../../../system/event-loop-lag-watchdog';
+import {
+  formatStages,
+  measureTickStages,
+  timeStage,
+  type TickStageReport,
+} from './tick-stage-timer';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -41,40 +47,53 @@ export async function advanceThemeOnce(input: AdvanceThemeInput): Promise<void> 
   // WARN names advanceTheme as the likely culprit (concern #1040 — this
   // path was previously invisible to the watchdog's activeSections diagnostic).
   const releaseSection = markEventLoopSection('theme-auto-run-scheduler:advanceTheme');
+  let report: TickStageReport | null = null;
+  const halt = (taskId: number) =>
+    timeStage('iteration_budget', () => input.haltIfExceeded(taskId));
   try {
-    if (currentTaskId) {
-      await checkThemeRepairBeforeSelection(prisma, themeId);
-      if (!(await input.haltIfExceeded(currentTaskId))) {
-        await advanceActiveTask(
-          prisma,
-          themeId,
-          currentTaskId,
-          order,
-          globalActive,
-          lastRunAt,
-          barrierHoldSince,
-        );
+    report = await measureTickStages(themeId, async () => {
+      if (currentTaskId) {
+        await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId));
+        if (!(await halt(currentTaskId))) {
+          await timeStage('active_advance', () =>
+            advanceActiveTask(
+              prisma,
+              themeId,
+              currentTaskId,
+              order,
+              globalActive,
+              lastRunAt,
+              barrierHoldSince,
+            ),
+          );
+        }
+      } else {
+        await selectAndEnqueueNextTask(prisma, themeId, order, globalActive, barrierHoldSince);
       }
-    } else {
-      await selectAndEnqueueNextTask(prisma, themeId, order, globalActive, barrierHoldSince);
-    }
-    // Task 1552: companions get the same per-task step, then a free
-    // per-theme slot is filled. With per-theme limit 1 and no companions
-    // this reads nothing beyond the settings row.
-    await advanceCompanions(
-      prisma,
-      themeId,
-      input.companionTasksJson,
-      order,
-      globalActive,
-      barrierHoldSince,
-      { haltIfExceeded: input.haltIfExceeded, select: true },
-    );
+      // Task 1552: companions get the same per-task step, then a free
+      // per-theme slot is filled. With per-theme limit 1 and no companions
+      // this reads nothing beyond the settings row.
+      await advanceCompanions(
+        prisma,
+        themeId,
+        input.companionTasksJson,
+        order,
+        globalActive,
+        barrierHoldSince,
+        { haltIfExceeded: halt, select: true },
+      );
+    });
   } finally {
     releaseSection();
     const tookMs = Date.now() - t0;
     // NOTE: diagnostic instrumentation for concern #966 (event-loop-lag WARN,
     // "steady-state" cluster) — helps pin down which theme's dispatch was slow.
-    if (tookMs > 1000) log.warn({ themeId, tookMs }, 'Slow theme advance');
+    // The WARN keeps its exact arguments (log filters match them); the stage
+    // breakdown (task 1673) goes to a separate info line.
+    if (tookMs > 1000) {
+      log.warn({ themeId, tookMs }, 'Slow theme advance');
+      if (report)
+        log.info({ themeId, tookMs, stages: formatStages(report) }, 'Slow theme advance stages');
+    }
   }
 }
