@@ -8,95 +8,32 @@
  * NOTE: Never kills the backend or its ancestors — per CLAUDE.md constraint.
  */
 
-import { existsSync, mkdirSync, writeFileSync, unlinkSync, readdirSync, readFileSync } from 'fs';
+import { existsSync, unlinkSync, readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { createLogger } from '../../config/logger';
-import {
-  listWindowsProcessSnapshot,
-  collectKillTargets,
-  verifiedWalkRoot,
-  withDescendants,
-} from './process-tree-kill';
 import {
   backendProtectedPids,
   warnIfShadowingBackendPort,
 } from './agent-process-tracker-protection';
-import { partitionKillTargets } from './safe-kill-targets';
-import { isPidAlive } from '../../utils/common/pid-alive';
+import { killVerifiedSync, type ProcessIdentity } from './process-kill/verified-kill';
 import {
-  killVerifiedSync,
-  spawnIdentity,
-  type ProcessIdentity,
-} from './process-kill/verified-kill';
+  PID_DIR,
+  ensurePidDir,
+  isProcessAlive,
+  pidFileIdentity,
+  writePidFile,
+  type ProcessInfo,
+} from './process-reap/pid-files';
 import { spawnRecordForPid } from '../../../scripts/process-kill/verified-kill.cjs';
 
 export { resetBackendProtectedPidsCache } from './agent-process-tracker-protection';
+export { killProcessTreeSafely } from './process-reap/reap-process-tree';
 
 // Re-exported so agent runners get the capture + kill pair from one module. The
 // capture includes descendants recorded during the run (descendant-tracker.ts).
 export { captureTrackedDescendants as captureDescendants } from './descendant-tracker';
 
 const logger = createLogger('agent-process-tracker');
-
-/** Process info recorded in PID files. */
-interface ProcessInfo {
-  pid: number;
-  role: 'worker' | 'cli-agent';
-  taskId?: number;
-  executionId?: number;
-  startedAt: string;
-  parentPid: number;
-  /**
-   * When the process was spawned (epoch ms). Its birth must fall inside the
-   * spawn window for a later cleanup to kill it (task 1575: PID reuse).
-   */
-  spawnedAtMs?: number;
-  /** Exact birth (UTC ticks), when the caller read it from a process table. */
-  birth?: string;
-  /** Executable name, when known. */
-  exe?: string;
-}
-
-/**
- * The identity a PID file proves, or null for a legacy file without one.
- *
- * @param info - Parsed PID file / PID ファイルの内容
- * @returns Identity to verify before killing / 停止前に照合する身元
- */
-function pidFileIdentity(info: ProcessInfo): ProcessIdentity | null {
-  // NOTE: Only an exact birth plus exe proves the PID (task 1575, Q1). A
-  // spawnedAtMs-only file (the previous format) is treated as legacy.
-  if (typeof info.birth === 'string' && /^\d+$/.test(info.birth) && info.exe) {
-    return { pid: info.pid, birth: info.birth, exe: info.exe, spec: 'pid-file' };
-  }
-  return null;
-}
-
-function writePidFile(filepath: string, info: ProcessInfo): void {
-  writeFileSync(filepath, JSON.stringify(info, null, 2), 'utf-8');
-}
-
-const PID_DIR = join(process.cwd(), '.agent-pids');
-
-/**
- * Ensure the PID directory exists.
- */
-function ensurePidDir(): void {
-  if (!existsSync(PID_DIR)) {
-    mkdirSync(PID_DIR, { recursive: true });
-  }
-}
-
-/**
- * Check whether a process is still alive (cross-platform).
- *
- * @param pid - Process ID to check / チェック対象のプロセスID
- * @returns true if the process is alive / 生存していれば true
- */
-function isProcessAlive(pid: number): boolean {
-  // NOTE: In-process; this used to run a blocking execSync tasklist per PID file.
-  return isPidAlive(pid);
-}
 
 /**
  * Write a PID file for an agent-related process.
@@ -295,138 +232,6 @@ export function cleanupZombieProcesses(): number {
   }
 
   return killedCount;
-}
-
-/**
- * PIDs of registered agent processes that are still alive. Read from the PID
- * files, so a crash between register and unregister only over-protects.
- */
-function liveRegisteredAgentPids(): number[] {
-  try {
-    if (!existsSync(PID_DIR)) return [];
-    return readdirSync(PID_DIR)
-      .map((f) => /-(\d+)\.pid$/.exec(f)?.[1])
-      .filter((v): v is string => !!v)
-      .map(Number)
-      .filter((p) => Number.isInteger(p) && p > 0 && isProcessAlive(p));
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Force-kill a process tree after verifying every member's identity.
- *
- * Used to reap an agent CLI process that lingered after its run completed
- * (on Windows, stdio 'close' does not guarantee the process exited, so a done
- * `claude --print` can stay resident as a zombie), and to tear down launched
- * app-under-test trees. The target set comes from one full process snapshot:
- * the root (when its spawn was recorded), the descendants captured earlier,
- * snapshot descendants born after their parent, and — with a `.worktrees`
- * `workdir` — orphans reachable only by command-line match. Each is killed
- * only when its birth still matches (verified-kill.cjs), so a reused PID is
- * never taken. Never kills the backend or its ancestors.
- *
- * @param pid - Root process ID of the tree / 終了対象ツリーのルートPID
- * @param opts.workdir - Launch cwd for orphan matching / 起動時の作業ディレクトリ
- * @param opts.knownTargets - Descendant identities captured earlier, while
- *        their parent links were still live / 事前に捕捉した子孫の身元
- * @returns true if at least one process was killed / 1つ以上止めたら true
- */
-export function killProcessTreeSafely(
-  pid: number,
-  opts: {
-    workdir?: string;
-    knownTargets?: Iterable<ProcessIdentity>;
-    rootIdentity?: ProcessIdentity | null;
-  } = {},
-): boolean {
-  try {
-    // NOTE: [] on enumeration failure; verified-kill then re-reads, and refuses
-    // everything if that fails too (an unidentified process is never killed).
-    const snapshot = listWindowsProcessSnapshot();
-    const targets: ProcessIdentity[] = [];
-    const root = opts.rootIdentity === undefined ? spawnIdentity(pid) : opts.rootIdentity;
-    const rootRow = snapshot.find((e) => e.pid === pid);
-    // NOTE: Descendants are followed only from a root whose identity still
-    // matches. A reused root PID's children belong to someone else (task 1575, R2).
-    const rootOk = verifiedWalkRoot(snapshot, pid, root) === pid;
-    if (root?.pid === pid || rootRow) {
-      targets.push({ ...(root?.pid === pid ? root : {}), pid, spec: 'root' });
-    }
-    // Descendants remembered by the caller BEFORE the grace period, while the
-    // parent links still existed (see captureDescendants). Without these, a
-    // survivor whose intermediate parent has since exited is unreachable.
-    for (const t of opts.knownTargets ?? []) {
-      if (t.pid !== process.pid) targets.push({ ...t, spec: t.spec ?? 'known' });
-    }
-    if (opts.workdir && snapshot.length > 0) {
-      // Live agents (and their children) are spared from the workdir match.
-      const spare = withDescendants(snapshot, [
-        ...liveRegisteredAgentPids().filter((p) => p !== pid),
-        ...(!rootOk && rootRow ? [pid] : []),
-      ]);
-      const byPid = new Map(snapshot.map((e) => [e.pid, e]));
-      for (const t of collectKillTargets(snapshot, rootOk ? pid : -1, opts.workdir, spare)) {
-        const e = byPid.get(t);
-        // The identity comes from the same snapshot that selected it.
-        if (e?.birth && e.exe && t !== pid && !targets.some((target) => target.pid === t))
-          targets.push({ pid: t, birth: e.birth, exe: e.exe, cmd: e.cmd, spec: 'sweep' });
-      }
-    }
-    if (targets.length === 0) return false;
-
-    // NOTE: Second guard after the identity walk (e16d421c0, 2026-11-29): only an
-    // agent-started executable may be killed. On 2026-11-30 a reaped root PID
-    // matched the stale parent PID of wininit's tree, and 195 system processes
-    // became targets; the frontend and worker died with them.
-    if (process.platform === 'win32' && snapshot.length > 0) {
-      const { safe, refused } = partitionKillTargets(
-        snapshot,
-        targets.map((t) => t.pid),
-      );
-      if (refused.length > 0) {
-        logger.warn({ pid, refused }, '[ProcessTracker] Refusing to kill non-agent processes');
-      }
-      const keep = new Set(safe);
-      for (let i = targets.length - 1; i >= 0; i--) {
-        if (!keep.has(targets[i].pid)) targets.splice(i, 1);
-      }
-      if (targets.length === 0) return false;
-    }
-
-    // NOTE: No pre-built table: the shared kill re-reads it WITH the backend
-    // port owners, so the 3001 listener stays protected (task 1575, R1). An
-    // empty portOwners list used to drop that protection on this path.
-    const report = killVerifiedSync({
-      targets,
-      tree: opts.rootIdentity === undefined || !!opts.workdir,
-      strictBirth: true,
-      unverifiedAs: 'unresolved',
-      source: 'process-tree',
-      reason: opts.workdir ? `reap tree and sweep ${opts.workdir}` : 'reap tree',
-      protectedPids: backendProtectedPids(snapshot),
-      timeoutMs: 15_000,
-    });
-    for (const t of report.targets) {
-      if (t.result === 'refused' && t.why === 'protected-pid') {
-        logger.warn(
-          { pid: t.pid },
-          '[ProcessTracker] Refusing to kill — it is the backend or an ancestor of it',
-        );
-      }
-    }
-    if (report.killed.length === 0) return false;
-    for (const k of report.killed) warnIfShadowingBackendPort(k);
-    logger.info({ pid, killed: report.killed }, '[ProcessTracker] Reaped lingering process tree');
-    return true;
-  } catch (err) {
-    logger.debug(
-      { err, pid },
-      '[ProcessTracker] killProcessTreeSafely no-op (likely already gone)',
-    );
-    return false;
-  }
 }
 
 /**
