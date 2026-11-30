@@ -40,9 +40,9 @@ let generation = 0;
 let inFlightGeneration: number | null = null;
 const pendingReads = new Set<Promise<void>>();
 
-function deliver(snapshot: ResourceSnapshotEntry[]): void {
-  // Copied first: a listener may unsubscribe others while we iterate.
-  for (const listener of [...listeners]) {
+function deliver(snapshot: ResourceSnapshotEntry[], audience: SnapshotListener[]): void {
+  // `audience` is a copy, and a listener may unsubscribe others while we iterate.
+  for (const listener of audience) {
     if (!listeners.has(listener)) continue;
     try {
       listener(snapshot);
@@ -59,8 +59,15 @@ function readNow(gen: number): void {
   inFlightGeneration = gen;
   const task = (async () => {
     try {
+      // One microtask first, so a tracker and a sampler subscribing for the same
+      // agent in one synchronous section both belong to the first read.
+      await Promise.resolve();
+      if (gen !== generation || listeners.size === 0) return;
+      // Only listeners present when the read starts receive it: a later one's
+      // process may be missing, or its PID still held by a previous process.
+      const audience = [...listeners];
       const snapshot = await read();
-      if (gen === generation) deliver(snapshot);
+      if (gen === generation) deliver(snapshot, audience);
     } catch (err) {
       // Listeners keep their previous values; the next period tries again.
       logger.debug({ err }, '[snapshot-feed] process table read failed');
@@ -74,8 +81,9 @@ function readNow(gen: number): void {
 
 /**
  * Receive the shared process table. The first listener (from none) triggers an
- * immediate read; later listeners wait for the next period, because a cached
- * table predates their process.
+ * immediate read, which also reaches listeners added in the same synchronous
+ * section; later listeners wait for the next read to start, because a table
+ * read earlier predates their process.
  *
  * @param listener - Called with each successful read / 取得ごとに呼ばれる
  * @returns Unsubscribe; idempotent / 購読解除（冪等）

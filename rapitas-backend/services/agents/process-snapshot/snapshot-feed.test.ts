@@ -122,13 +122,46 @@ describe('subscribeProcessSnapshots', () => {
     });
     const got: string[] = [];
     const off = subscribeProcessSnapshots(() => got.push('old'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(pending.length).toBe(1);
     off();
     subscribeProcessSnapshots((snap) => got.push(`new:${snap[0]?.cmd}`));
+    await Promise.resolve();
+    await Promise.resolve();
     expect(pending.length).toBe(2);
     pending[0]([{ ...ROW, cmd: 'stale' }]);
     pending[1]([{ ...ROW, cmd: 'fresh' }]);
     await flushSnapshotFeed();
     expect(got).toEqual(['new:fresh']);
+  });
+
+  test('a listener that subscribes while a read is in flight waits for the next read (D2)', async () => {
+    let release!: (rows: ResourceSnapshotEntry[]) => void;
+    let reads = 0;
+    const { state, schedule } = manualSchedule();
+    configureSnapshotFeed({
+      read: () => (reads++, new Promise((resolve) => (release = resolve))),
+      schedule,
+    });
+    const early: string[] = [];
+    const late: string[] = [];
+    subscribeProcessSnapshots((s) => early.push(s[0].cmd));
+    subscribeProcessSnapshots((s) => early.push(`same-tick:${s[0].cmd}`));
+    await Promise.resolve();
+    await Promise.resolve();
+    subscribeProcessSnapshots((s) => late.push(s[0].cmd));
+    release([{ ...ROW, cmd: 'first' }]);
+    await flushSnapshotFeed();
+    expect(early).toEqual(['first', 'same-tick:first']);
+    expect(late).toEqual([]);
+    state.tick();
+    await Promise.resolve();
+    await Promise.resolve();
+    release([{ ...ROW, cmd: 'second' }]);
+    await flushSnapshotFeed();
+    expect(late).toEqual(['second']);
+    expect(reads).toBe(2);
   });
 
   test('a listener unsubscribed by another listener during delivery is not called', async () => {
