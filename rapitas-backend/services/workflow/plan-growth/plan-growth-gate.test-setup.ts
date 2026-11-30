@@ -1,0 +1,134 @@
+/**
+ * plan-growth-gate.test-setup
+ *
+ * Test-only: the real SQLite database, the doubles (AI client, redispatch,
+ * dependency link failure, growth-read failure) and the seeding helpers shared
+ * by the plan-growth-gate tests. Import it before the module under test.
+ */
+import { mock } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { installSqliteJuryHarness } from '../jury-review-run.sqlite.test-helpers';
+
+export const { db, dispose } = installSqliteJuryHarness();
+
+/** Switches the tests flip. */
+export const ctl = {
+  failGrowthRead: false,
+  verdict: 'not_purpose_defect',
+  aiCalls: 0,
+  failLinkOnce: false,
+};
+
+const timelineEvent = new Proxy(db.timelineEvent, {
+  get(target, prop, receiver) {
+    if (prop === 'findMany' && ctl.failGrowthRead) {
+      return async () => {
+        throw new Error('db down');
+      };
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
+const prisma = new Proxy(db, {
+  get: (target, prop, receiver) =>
+    prop === 'timelineEvent' ? timelineEvent : Reflect.get(target, prop, receiver),
+});
+const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+mock.module('../../../config', () => ({
+  prisma,
+  ensureDatabaseConnection: async () => {},
+  createLogger: () => noop,
+  logger: noop,
+  getDbProvider: () => 'sqlite',
+  getInsensitiveMode: () => undefined,
+  getProjectRoot: () => process.cwd(),
+}));
+
+const realAi = { ...(await import('../../../utils/ai-client')) };
+mock.module('../../../utils/ai-client', () => ({
+  ...realAi,
+  getDefaultProvider: async () => 'anthropic',
+  getDefaultModel: async () => 'judge-model',
+  sendAIMessage: async () => {
+    ctl.aiCalls += 1;
+    return { content: JSON.stringify({ verdict: ctl.verdict, reason: `理由: ${ctl.verdict}` }) };
+  },
+}));
+mock.module('../workflow-redispatch', () => ({
+  REDISPATCH_DELAY_MS: 1000,
+  scheduleWorkflowRedispatch: () => {},
+}));
+const realDeps = { ...(await import('../../task/task-dependencies')) };
+mock.module('../../task/task-dependencies', () => ({
+  ...realDeps,
+  setPrerequisites: async (...args: Parameters<typeof realDeps.setPrerequisites>) => {
+    if (ctl.failLinkOnce) {
+      ctl.failLinkOnce = false;
+      throw new Error('crash');
+    }
+    return realDeps.setPrerequisites(...args);
+  },
+}));
+
+export const { evaluatePlanGrowth } = await import('./plan-growth-gate');
+export const { writeWorkflowFile } = await import('../workflow-file-utils');
+
+export const BASE = Array.from({ length: 20 }, (_, i) => `rapitas-backend/services/a/a${i}.ts`);
+export const GROWN = [
+  ...BASE,
+  ...Array.from({ length: 7 }, (_, i) => `rapitas-backend/services/b/b${i}.ts`),
+];
+export const plan = (files: string[], note = '') =>
+  ['# 実装計画', note, '', '## 変更予定ファイル', '', ...files.map((f) => `- \`${f}\``), ''].join(
+    '\n',
+  );
+export const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
+
+export async function seed(content: string, status = 'plan_created'): Promise<number> {
+  const task = await db.task.create({
+    data: { title: '範囲を守る', status: 'in-progress', workflowStatus: status },
+  });
+  await db.timelineEvent.create({
+    data: {
+      eventType: 'plan_growth_baseline',
+      actorType: 'system',
+      correlationId: `task_${task.id}`,
+      payload: JSON.stringify({ sha256: sha(plan(BASE)), version: null, files: BASE }),
+    },
+  });
+  await writeWorkflowFile(task.id, 'plan', content);
+  return task.id;
+}
+
+export async function origin(taskId: number, cause: string, metadata: Record<string, unknown>) {
+  await db.workflowTransition.create({
+    data: {
+      taskId,
+      fromStatus: 'awaiting_question',
+      toStatus: 'plan_created',
+      actor: 'user',
+      cause,
+      metadata: JSON.stringify(metadata),
+    },
+  });
+}
+export const answer = (sourceLabel?: string) => ({
+  ...(sourceLabel ? { sourceLabel } : {}),
+  operatorAnswer: { answer: 'b も直す' },
+});
+
+export const system = { approver: 'system' as const, redispatch: false };
+export const reopen = (taskId: number) =>
+  db.task.update({ where: { id: taskId }, data: { workflowStatus: 'plan_created' } });
+export const allowedOf = (taskId: number) =>
+  db.timelineEvent.findMany({
+    where: { eventType: 'plan_growth_allowed', correlationId: `task_${taskId}` },
+  });
+
+/** Reset the switches before each test. */
+export function resetCtl(): void {
+  ctl.verdict = 'not_purpose_defect';
+  ctl.aiCalls = 0;
+  ctl.failGrowthRead = false;
+  ctl.failLinkOnce = false;
+}
