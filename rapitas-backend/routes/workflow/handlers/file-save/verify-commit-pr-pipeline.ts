@@ -129,6 +129,16 @@ export async function runVerifyCommitPrPipeline(params: {
     }
   }
 
+  // Task 1663: a late failure may have bounced the task while publication ran.
+  // The published report no longer speaks for it, so write nothing more.
+  const bouncedTo = await prisma.task
+    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
+    .then((row) => row?.workflowStatus)
+    .catch(() => undefined);
+  if (bouncedTo === 'plan_approved' || bouncedTo === 'research_done') {
+    return { newStatus: bouncedTo, taskMarkedDone: false, autoCommitPRResult };
+  }
+
   const commit = autoCommitPRResult.autoCommitResult;
   const pr = autoCommitPRResult.autoPRResult;
   const merge = autoCommitPRResult.autoMergeResult;
