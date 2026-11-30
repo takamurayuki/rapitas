@@ -78,7 +78,11 @@ function neutralDirectory(): string {
 function relayEnvironment(target: Record<string, string>, request: string): NodeJS.ProcessEnv {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(target)) {
-    if (!RUNTIME_OPTION_VARS.test(name)) env[name] = value;
+    // Windows の変数名は大小文字を区別しない。中継側だけを予約し、
+    // 利用者の同名変数は要求内に保持して対象へ復元する。
+    if (!RUNTIME_OPTION_VARS.test(name) && !name.toUpperCase().startsWith(REQUEST_PREFIX)) {
+      env[name] = value;
+    }
   }
   const encoded = Buffer.from(request, 'utf8').toString('base64');
   const count = Math.ceil(encoded.length / REQUEST_CHUNK_LENGTH);
@@ -108,8 +112,7 @@ export function buildBootstrapLaunch<O extends RelayableOptions>(
 ): BootstrapLaunch<O> {
   const target: Record<string, string> = {};
   for (const [name, value] of Object.entries(options.env ?? process.env)) {
-    // A stale request variable must not reach the target or a nested relay.
-    if (value !== undefined && !name.startsWith(REQUEST_PREFIX)) target[name] = value;
+    if (value !== undefined) target[name] = value;
   }
   const given: string | URL = (options as RelayableOptions).cwd ?? process.cwd();
   const cwd = path.resolve(given instanceof URL ? fileURLToPath(given) : given);

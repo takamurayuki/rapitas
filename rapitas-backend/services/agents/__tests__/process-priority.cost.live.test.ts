@@ -9,7 +9,9 @@
  * only on Windows with RAPITAS_MEASURE_PRIORITY=1; takes about six minutes.
  */
 import { expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
+import { join } from 'node:path';
 import { measureInJob, type JobUsage } from './windows-priority-process-fixture';
 
 const ENABLED = process.platform === 'win32' && process.env.RAPITAS_MEASURE_PRIORITY === '1';
@@ -40,6 +42,26 @@ async function windowOf(
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.length >> 1]!;
 const round = (value: number) => +value.toFixed(2);
+
+test.skipIf(process.platform !== 'win32')(
+  'Job への割り当てが拒否されたら、負荷は1件も起動しない',
+  async () => {
+    const dir = mkdtempSync(join(os.tmpdir(), 'prio-job-'));
+    const marker = join(dir, 'started');
+    try {
+      await expect(measureInJob(3, `type nul > "${marker}"`, true)).rejects.toThrow(
+        'Job Object assignment failed',
+      );
+      expect(existsSync(marker)).toBe(false);
+      // The same command does leave the marker once the worker is in a job.
+      await measureInJob(1, `type nul > "${marker}"`);
+      expect(existsSync(marker)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  },
+  30_000,
+);
 
 test.skipIf(!ENABLED).each(['ver >nul', 'ver'])(
   `プロセス数と CPU 秒: %s を ${LAUNCHES} 回逐次で起動する`,

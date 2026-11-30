@@ -236,10 +236,15 @@ export interface JobUsage {
  *
  * @param launches - Sequential launches (0 = idle baseline). / 起動回数
  * @param command - Shell command to launch. / 起動するコマンド
+ * @param refuse - Test injection: act as if the assignment was refused. / 割当拒否の注入
  * @returns Job accounting after the worker ended. / Job の集計
  * @throws {Error} When the worker cannot be put in a job; no load is started. / 割当失敗時
  */
-export async function measureInJob(launches: number, command = 'ver >nul'): Promise<JobUsage> {
+export async function measureInJob(
+  launches: number,
+  command = 'ver >nul',
+  refuse = false,
+): Promise<JobUsage> {
   const { kernel } = libs();
   const worker = spawn(process.execPath, [import.meta.path, String(launches), command], {
     stdio: ['pipe', 'ignore', 'inherit'],
@@ -249,7 +254,7 @@ export async function measureInJob(launches: number, command = 'ver >nul'): Prom
   const job = kernel.CreateJobObjectW(null, null);
   const handle = kernel.OpenProcess(SET_QUOTA_AND_TERMINATE, 0, worker.pid as number);
   try {
-    if (!job || !handle || !kernel.AssignProcessToJobObject(job, handle)) {
+    if (refuse || !job || !handle || !kernel.AssignProcessToJobObject(job, handle)) {
       const error = kernel.GetLastError();
       worker.stdin?.end(); // no "go": the worker ends without starting any load
       await closed;
@@ -271,6 +276,8 @@ export async function measureInJob(launches: number, command = 'ver >nul'): Prom
 }
 
 async function worker(launches: number, command: string): Promise<void> {
+  // 親試験が解放前に終了しても、待機ワーカーを残さない。
+  setTimeout(() => process.exit(124), 55_000).unref();
   const input = await new Response(Bun.stdin.stream()).text();
   if (!input.startsWith('go')) return;
   for (let i = 0; i < launches; i += 1) {

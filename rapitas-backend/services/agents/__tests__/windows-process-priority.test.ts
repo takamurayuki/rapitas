@@ -155,12 +155,30 @@ describe('中継の起動内容', () => {
     expect(request.options).toEqual({
       shell: 'C:\\x\\sh.exe',
       cwd: process.cwd(),
-      env: { Path: 'p', NODE_OPTIONS: '--x', BUN_FLAG: '1' },
+      env: target,
       windowsHide: true,
       argv0: 'zero',
       windowsVerbatimArguments: true,
     });
     expect(target).toHaveProperty('RAPITAS_SHELL_BOOTSTRAP_0', 'x'); // input is not mutated
+  });
+
+  test('中継の名前と大小文字違いの利用者変数も元の対象環境へ復元する', () => {
+    const target = {
+      rapitas_shell_bootstrap_count: 'user-count',
+      Rapitas_Shell_Bootstrap_0: 'user-data',
+      RAPITAS_SHELL_BOOTSTRAP_CUSTOM: '利用者の値',
+      bun_be_bun: 'user-runtime',
+    };
+    const launch = buildBootstrapLaunch('ver >nul', [], { shell: true, env: target });
+    const env = launch.options.env as Record<string, string>;
+    expect(Object.keys(env).filter((key) => /^rapitas_shell_bootstrap_count$/i.test(key))).toEqual([
+      'RAPITAS_SHELL_BOOTSTRAP_COUNT',
+    ]);
+    const { request } = requestOf(env);
+    expect(request.options.env).toEqual(target);
+    const run = runRelay(env, { get: () => 10 });
+    expect(run.spawned[0]?.[2]).toMatchObject({ env: target });
   });
 
   test('存在しない cwd は外側に残し、起動の失敗を呼び出し元へ返す', () => {

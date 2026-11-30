@@ -155,7 +155,7 @@ process.exit(result.status ?? 1);
       compileFixture(entry, host);
       const command = `ver >nul && ${RUNTIME} observe.js 4`;
       const res = spawnSync(host, [command], { cwd: ws.dir, encoding: 'utf8', windowsHide: true });
-      console.log('コンパイル済み版の観測', res.stdout.trim());
+      console.log('コンパイル済み版の観測', res.stdout.trim(), res.stderr.trim());
       expect(res.status).toBe(4);
       expect(JSON.parse(res.stdout)).toEqual({
         shells: [LOW_PRIORITY],
@@ -164,6 +164,42 @@ process.exit(result.status ?? 1);
       });
     },
     90_000,
+  );
+
+  test.skipIf(!WINDOWS).each(SHAPES.map((shape) => [shape.name, shape] as const))(
+    '形状の展開結果と終了値は元のシェル起動と一致する: %s',
+    async (_name, shape) => {
+      const command = shape.command(`${RUNTIME} argv.js original`);
+      let original;
+      process.env.RAPITAS_VERIFY_QUIET = 'off';
+      try {
+        original = await runShape(ws, command, { shape });
+      } finally {
+        delete process.env.RAPITAS_VERIFY_QUIET;
+      }
+      expect(await runShape(ws, command, { shape })).toEqual(original);
+    },
+    30_000,
+  );
+
+  // The relay exists, so a shell that cannot be created is an exit code, not a
+  // spawn error; it must stay distinct from success and name the cause.
+  test.skipIf(!WINDOWS)(
+    'シェル自体を生成できない場合は、中継の失敗コードと理由を返す',
+    async () => {
+      const res = await runShape(ws, 'ver', {
+        shape: {
+          name: 'no-shell',
+          command: (body) => body,
+          options: () => ({ shell: join(ws.dir, 'no-such-shell.exe') }),
+        },
+      });
+      expect(res.code).toBe(125);
+      expect(res.stderr).toContain('[rapitas-priority]');
+      expect(res.stderr).toContain('no-such-shell.exe');
+      expect(res.stdout).toBe('');
+    },
+    20_000,
   );
 
   test('execFile の子も期限内に低優先度へ到達する', async () => {
@@ -180,6 +216,32 @@ process.exit(result.status ?? 1);
     expect(os.getPriority(SELF)).toBe(parent);
   }, 17_000);
 
+  test.skipIf(!WINDOWS)(
+    '中継の予約名と同名の利用者環境を実プロセスにも復元する',
+    async () => {
+      const values = {
+        rapitas_shell_bootstrap_count: '利用者の件数',
+        RAPITAS_SHELL_BOOTSTRAP_0: '利用者のデータ',
+        Rapitas_Shell_Bootstrap_CUSTOM: 'custom',
+      };
+      writeFileSync(
+        join(ws.dir, 'environment.js'),
+        `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(Object.keys(values))}
+        .map(key => [key, process.env[key]]))));`,
+      );
+      const res = await runShape(ws, `ver >nul && ${RUNTIME} environment.js`, {
+        shape: {
+          name: '利用者環境',
+          command: (body) => body,
+          options: () => ({ env: { ...process.env, ...values } }),
+        },
+      });
+      expect(res.code).toBe(0);
+      expect(JSON.parse(res.stdout)).toEqual(values);
+    },
+    20_000,
+  );
+
   // Task 1575 (Q1): the identity read at spawn is the real child's, and the
   // OS reports the same birth (within 1 s) and exe for that PID.
   test.skipIf(!WINDOWS)(
@@ -192,6 +254,7 @@ process.exit(result.status ?? 1);
         'RAPITAS_VERIFY_QUIET',
         { platform: process.platform },
       );
+      const closed = new Promise((r) => child.once('close', r));
       try {
         const { identity } = await awaitSpawnIdentity(child, 8_000);
         expect(identity?.pid).toBe(child.pid);
@@ -201,8 +264,7 @@ process.exit(result.status ?? 1);
         expect(birthsMatch(identity!.birth, row!.birth)).toBe(true);
         expect(normExe(identity!.exe)).toBe(normExe(process.execPath));
       } finally {
-        child.kill('SIGKILL');
-        await new Promise((r) => child.once('exit', r));
+        await closed;
       }
     },
     17_000,
