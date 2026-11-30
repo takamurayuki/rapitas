@@ -106,10 +106,10 @@ export interface InboxStore {
    */
   countTasksById(ids: number[]): Promise<number>;
   /**
-   * Which of these tasks still have a question file. One question file can
-   * yield several marked questions, so the caller counts its items per file.
+   * 分類済み質問ファイルのDB count。taskIdは項目ごとに渡し、同じファイルから
+   * 複数の質問が掲載される場合はその掲載数をDB件数に反映する。
    */
-  questionTaskIdsPresent(taskIds: number[]): Promise<Set<number>>;
+  countQuestionItems(taskIds: number[]): Promise<number>;
   /** DB count of these open PR rows, by `(integrationId, prNumber)`. */
   countOpenPrs(prs: Array<{ integrationId: number; prNumber: number }>): Promise<number>;
 }

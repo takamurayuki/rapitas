@@ -29,6 +29,7 @@ import {
 } from './decision-inbox-types';
 import { protectedFilesAwaitingDecision } from './decision-inbox-pr-state';
 import { findOpenPrCandidates } from './decision-inbox-pr-candidates';
+import { countDecisionRecords } from './decision-inbox-count';
 
 export { findOpenPrCandidates } from './decision-inbox-pr-candidates';
 
@@ -125,28 +126,19 @@ export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): Inbo
     countTasksById: (ids) =>
       ids.length === 0 ? Promise.resolve(0) : db.task.count({ where: { id: { in: ids } } }),
 
-    async questionTaskIdsPresent(taskIds) {
-      if (taskIds.length === 0) return new Set<number>();
-      const rows = await db.workflowFile.findMany({
-        where: { fileType: 'question', taskId: { in: taskIds } },
-        select: { taskId: true },
-      });
-      return new Set(rows.map((r) => r.taskId));
-    },
+    countQuestionItems: (taskIds) =>
+      countDecisionRecords(
+        taskIds,
+        (id) => id,
+        (ids) => db.workflowFile.count({ where: { fileType: 'question', taskId: { in: ids } } }),
+      ),
 
-    async countOpenPrs(prs) {
-      if (prs.length === 0) return 0;
-      const rows = await db.gitHubPullRequest.findMany({
-        where: {
-          state: 'open',
-          OR: prs.map((p) => ({ integrationId: p.integrationId, prNumber: p.prNumber })),
-        },
-        select: { integrationId: true, prNumber: true },
-      });
-      const present = new Set(rows.map((r) => `${r.integrationId}|${r.prNumber}`));
-      // One per listed PR: a PR tied to two tasks is two decisions, as in the list.
-      return prs.filter((p) => present.has(`${p.integrationId}|${p.prNumber}`)).length;
-    },
+    countOpenPrs: (prs) =>
+      countDecisionRecords(
+        prs,
+        (pr) => `${pr.integrationId}|${pr.prNumber}`,
+        (rows) => db.gitHubPullRequest.count({ where: { state: 'open', OR: rows } }),
+      ),
   };
 }
 

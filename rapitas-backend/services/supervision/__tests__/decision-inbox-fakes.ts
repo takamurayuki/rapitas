@@ -17,7 +17,7 @@ export function fakeInboxStore(overrides: Partial<InboxStore> = {}): InboxStore 
     findOpenPrCandidates: async () => [],
     // The classified records always exist in the fake, as they do in a quiet DB.
     countTasksById: async (ids) => ids.length,
-    questionTaskIdsPresent: async (ids) => new Set(ids),
+    countQuestionItems: async (ids) => ids.length,
     countOpenPrs: async (prs) => prs.length,
     ...overrides,
   };

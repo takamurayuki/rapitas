@@ -24,8 +24,8 @@ import {
  *
  * Every count is a DB `count` over the records the collectors classified —
  * the PR rows, question files and tasks behind the items (every candidate,
- * never only the displayed ones). A spec question counts once per question
- * file however many of its options are marked.
+ * never only the displayed ones). 印付きの質問は1問1件とし、同じ質問内の
+ * 複数の印は重複計上しない。同じファイル内の別の質問はそれぞれ数える。
  *
  * @param store - Inbox read store / 読み取りストア
  * @param fetchState - PR state lookup / PR状態取得
@@ -43,16 +43,13 @@ export async function collectDecisions(
   const budgets = await collectBudgetHalts(store);
   const items = [...prs.items, ...specs, ...securities.titled, ...securities.questions, ...budgets];
   const ids = (list: DecisionItem[]) => [...new Set(list.map((i) => i.taskId))];
-  const withQuestion = await store.questionTaskIdsPresent(ids([...specs, ...securities.questions]));
-  const ofPresentQuestions = (list: DecisionItem[]) =>
-    list.filter((i) => withQuestion.has(i.taskId)).length;
   // Counts are taken over the classified records, never through a separate DB filter.
   const counts: Record<DecisionKind, number> = {
     protectedPathPr: await store.countOpenPrs(prs.prs),
-    specDecision: ofPresentQuestions(specs),
+    specDecision: await store.countQuestionItems(specs.map((i) => i.taskId)),
     securitySpec:
       (await store.countTasksById(ids(securities.titled))) +
-      ofPresentQuestions(securities.questions),
+      (await store.countQuestionItems(securities.questions.map((i) => i.taskId))),
     budgetHalt: await store.countTasksById(ids(budgets)),
   };
   return { items, counts, unknownTaskIds: prs.unknownTaskIds };

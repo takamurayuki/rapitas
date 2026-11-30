@@ -24,7 +24,12 @@ const dbPath = join(dir, 'test.db');
 const init = new Database(dbPath);
 init.exec(SQLITE_INIT_SQL);
 init.close();
-const db = new PrismaClient({ datasources: { db: { url: `file:${dbPath}` } } });
+const db = new PrismaClient({
+  datasources: { db: { url: `file:${dbPath}` } },
+  log: [{ emit: 'event', level: 'query' }],
+});
+const queries: string[] = [];
+db.$on('query', (event) => queries.push(event.query));
 const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop, fatal: noop };
 mock.module('../../../config/logger', () => ({
@@ -54,6 +59,7 @@ const { runDecisionInboxSync } = await import('../decision-inbox-service');
 const { listDecisions } = await import('../decision-inbox');
 const { questionBody } = await import('./decision-inbox-fakes');
 const { findPendingDecisionKinds } = await import('../decision-inbox-task-check');
+const { updateTask } = await import('../../task/task-mutations');
 
 type Db = Parameters<typeof createPrismaExclusionStore>[0];
 const asDb = db as unknown as Db;
@@ -224,6 +230,48 @@ describe('F2: a failed integration lookup for the githubPrId fallback is unknown
 });
 
 describe('F4/F5: counts are DB counts of the classified records', () => {
+  test('実SQLiteのcountを通り、複数質問と同じPRを参照する別タスクを数える', async () => {
+    const first = await askedTask('[Security] 認証仕様');
+    const second = await askedTask();
+    await db.workflowFile.updateMany({
+      where: { taskId: first },
+      data: {
+        content: questionBody(
+          [
+            { options: [{ key: 'A', mutatesGate: true }] },
+            { options: [{ key: 'B', requiresOperatorAction: true }] },
+          ],
+          '## 質問1 認証',
+        ),
+      },
+    });
+    await db.task.updateMany({ where: { id: { in: [first, second] } }, data: { githubPrId: 80 } });
+    await prRow(80, null);
+    github = { 80: { files: ['.husky/check'] } };
+    queries.length = 0;
+    const list = await listDecisions(inbox, fetchState);
+    expect(list.counts).toEqual({
+      protectedPathPr: 2,
+      specDecision: 3,
+      securitySpec: 2,
+      budgetHalt: 0,
+    });
+    const countQueries = queries.filter((query) => /COUNT\(/i.test(query));
+    expect(countQueries.filter((query) => query.includes('WorkflowFile'))).toHaveLength(3);
+    expect(countQueries.filter((query) => query.includes('GitHubPullRequest'))).toHaveLength(1);
+  });
+
+  test('集計前に削除された質問とclosedのPR、別連携の同番号は数えない', async () => {
+    const id = await askedTask();
+    await db.workflowFile.deleteMany({ where: { taskId: id } });
+    await prRow(80, id);
+    await db.gitHubPullRequest.updateMany({ where: { integrationId }, data: { state: 'closed' } });
+    expect(await inbox.countQuestionItems([id, id])).toBe(0);
+    expect(await inbox.countOpenPrs([{ integrationId, prNumber: 80 }])).toBe(0);
+    await db.gitHubPullRequest.updateMany({ where: { integrationId }, data: { state: 'open' } });
+    expect(await inbox.countOpenPrs([{ integrationId: integrationId + 1, prNumber: 80 }])).toBe(0);
+  });
+
   test('a lower-case [security] title is neither listed nor counted (SQLite LIKE ignores case)', async () => {
     await db.task.create({ data: { title: '[security] lower case', themeId } });
     const list = await listDecisions(inbox, fetchState);
@@ -246,6 +294,58 @@ describe('F4/F5: counts are DB counts of the classified records', () => {
     for (const k of ['protectedPathPr', 'specDecision', 'securitySpec', 'budgetHalt'] as const)
       expect(list.counts[k]).toBe(listed(k));
     expect(list.counts.protectedPathPr).toBe(2);
+  });
+});
+
+describe('復帰境界の順序を固定した回帰', () => {
+  test.each(['before', 'after'] as const)(
+    '復帰の%sに人がtrueを設定しても次の同期で保持する',
+    async (timing) => {
+      const id = await askedTask();
+      await sync();
+      await db.task.update({ where: { id }, data: { workflowStatus: 'plan_created' } });
+      const racing = {
+        ...exclusions,
+        releaseIfOwned: async (taskId: number, reason: string, material?: string) => {
+          if (timing === 'before') await updateTask(asDb, taskId, { autoRunExcluded: true });
+          const released = await exclusions.releaseIfOwned(taskId, reason, material);
+          if (timing === 'after') await updateTask(asDb, taskId, { autoRunExcluded: true });
+          return released;
+        },
+      };
+      const result = await runDecisionInboxSync({ inbox, exclusions: racing, fetchState });
+      expect(result.released).toEqual(timing === 'before' ? [] : [id]);
+      expect(await flag(id)).toBe(true);
+      expect((await sync()).released).toEqual([]);
+      expect(await flag(id)).toBe(true);
+      expect(await marks(id)).toEqual(
+        timing === 'before' ? ['exclude', 'invalidate'] : ['exclude', 'release', 'invalidate'],
+      );
+    },
+  );
+
+  test('復帰のPR照会中に別の保護PRが紐づいたら除外を維持する', async () => {
+    const id = await askedTask();
+    await prRow(80, id);
+    github = { 80: { files: ['.husky/check'] } };
+    await sync();
+    await db.task.update({ where: { id }, data: { workflowStatus: 'plan_created' } });
+    github[80]!.approved = true;
+    let calls = 0;
+    const racingFetch = async (pr: { prNumber: number }) => {
+      // 1回目は一覧、2回目は復帰用の材料取得後の再照会。
+      if (++calls === 2) {
+        await prRow(81, id);
+        github[81] = { files: ['.github/workflows/check.yml'] };
+      }
+      return fetchState(pr);
+    };
+    expect(
+      (await runDecisionInboxSync({ inbox, exclusions, fetchState: racingFetch })).released,
+    ).toEqual([]);
+    expect(calls).toBe(2);
+    expect(await flag(id)).toBe(true);
+    expect(await marks(id)).toEqual(['exclude']);
   });
 });
 
