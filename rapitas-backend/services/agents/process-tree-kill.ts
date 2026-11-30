@@ -12,24 +12,16 @@
  * agent-process-tracker.ts.
  */
 import { createLogger } from '../../config/logger';
-import './process-kill/child-process-binding';
-import { identityMismatch, readTableSync } from '../../../scripts/process-kill/verified-kill.cjs';
+import { identityMismatch } from '../../../scripts/process-kill/verified-kill.cjs';
+import {
+  listWindowsProcessSnapshot,
+  type ProcessSnapshotEntry,
+} from './process-kill/process-snapshot';
 import type { ProcessIdentity } from './process-kill/verified-kill';
 
-const logger = createLogger('process-tree-kill');
+export { listWindowsProcessSnapshot, type ProcessSnapshotEntry };
 
-/** One process from a system snapshot. */
-export interface ProcessSnapshotEntry {
-  pid: number;
-  ppid: number;
-  cmd: string;
-  /** Creation time as UTC ticks (verified-kill.cjs unit); absent in old fixtures. */
-  birth?: string;
-  /** Executable name, e.g. `bun.exe`. */
-  exe?: string;
-  /** Same as `exe`; the name safe-kill-targets checks (Win32_Process.Name). */
-  name?: string;
-}
+const logger = createLogger('process-tree-kill');
 
 /**
  * Whether `child` may be a child of `parent`: a child born before its parent
@@ -39,30 +31,6 @@ function plausibleChild(child: ProcessSnapshotEntry, parent: ProcessSnapshotEntr
   if (!parent?.birth || !child.birth) return false;
   if (!/^\d+$/.test(child.birth) || !/^\d+$/.test(parent.birth)) return false;
   return BigInt(child.birth) >= BigInt(parent.birth);
-}
-
-/**
- * Take a full process snapshot (pid / parent pid / command line) on Windows.
- *
- * @returns Snapshot entries, or [] when enumeration fails (fail-soft — the
- *          caller falls back to a plain `taskkill /T`) / 取得失敗時は空配列
- */
-export function listWindowsProcessSnapshot(): ProcessSnapshotEntry[] {
-  try {
-    // NOTE: Now read through verified-kill.cjs so every entry carries birth
-    // and exe; a kill decided from this snapshot can then be verified.
-    return readTableSync({ timeoutMs: 15_000 }).rows.map((r) => ({
-      pid: r.pid,
-      ppid: r.ppid,
-      cmd: r.cmd,
-      birth: r.birth,
-      exe: r.exe,
-      ...(r.exe ? { name: r.exe } : {}),
-    }));
-  } catch (err) {
-    logger.debug({ err }, '[process-tree-kill] snapshot enumeration failed');
-    return [];
-  }
 }
 
 /**
