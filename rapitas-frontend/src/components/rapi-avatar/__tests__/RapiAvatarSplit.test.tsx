@@ -195,6 +195,32 @@ describe('the split view', () => {
     }
   });
 
+  it('lets an open menu of the app show through, where it always opens', async () => {
+    const menu = document.createElement('div');
+    menu.setAttribute('data-rapi-cutout', 'true');
+    menu.getBoundingClientRect = () =>
+      ({ left: 1410, top: 105, width: 320, height: 400 }) as DOMRect;
+    document.body.appendChild(menu);
+    const proto = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      return this.matches?.('aside[data-rapi-pane="true"]')
+        ? ({ left: 1500, top: 97, width: 420, height: 983 } as DOMRect)
+        : proto.call(this);
+    };
+    try {
+      render(<RapiAvatarHost />);
+      await enterSplit();
+      const pane = document.querySelector('aside[data-rapi-pane="true"]') as HTMLElement;
+      expect(pane.style.clipPath).toContain('M0 8H230V408H0Z');
+      // The menu itself is not moved.
+      expect(menu.style.translate).toBe('');
+      expect(menu.style.transform).toBe('');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = proto;
+      menu.remove();
+    }
+  });
+
   it('is remembered across a reload', async () => {
     const first = render(<RapiAvatarHost />);
     await enterSplit();

@@ -15,6 +15,7 @@ import type { PanelPlacement } from '../avatar/drag';
 import { BUBBLE_COLORS, SpeechBubble } from '../avatar/SpeechBubble';
 import { RAPI_SPLIT_HEADER_PX, RAPI_SPLIT_WIDTH_PX } from '../split/rapi-split-layout';
 import { splitTop, useChromeBottomPx } from '../split/useChromeBottom';
+import { useCutoutClip, useRapiCutouts } from '../split/rapi-cutouts';
 
 /**
  * How tall the panel is when the window has room.
@@ -38,6 +39,8 @@ interface RapiPanelFrameProps {
 /**
  * @param props - Which view, where she floats, and the panel's contents
  */
+const NO_HOLES: never[] = [];
+
 export function RapiPanelFrame({
   split,
   open,
@@ -49,6 +52,10 @@ export function RapiPanelFrame({
 }: RapiPanelFrameProps) {
   // Called in both views: hooks may not depend on which one is drawn.
   const chromeBottom = useChromeBottomPx();
+  // An open menu of the app under her pane shows through it (rapi-cutouts.ts).
+  // Only in the split view: floating, she stays over menus as before (#1541).
+  const holes = useRapiCutouts();
+  useCutoutClip(innerRef, split ? holes : NO_HOLES);
   if (split) {
     const style: CSSProperties = {
       position: 'fixed',
