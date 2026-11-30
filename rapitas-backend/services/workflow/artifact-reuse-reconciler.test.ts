@@ -22,6 +22,7 @@ mock.module('../../config/logger', () => ({
 }));
 
 const mockTaskUpdate = mock(() => Promise.resolve({}));
+const mockArtifactRead = mock(async (_args: unknown): Promise<{ content: string } | null> => null);
 /** Latest requirement-replan-exhausted transition, or null. */
 let exhaustedAtFixture: Date | null = null;
 /** When plan.md was last written, or null when there is no row. */
@@ -34,6 +35,7 @@ mock.module('../../config/database', () => ({
         Promise.resolve(exhaustedAtFixture ? { createdAt: exhaustedAtFixture } : null),
     },
     workflowFile: {
+      findUnique: mockArtifactRead,
       findFirst: () =>
         Promise.resolve(planUpdatedAtFixture ? { updatedAt: planUpdatedAtFixture } : null),
     },
@@ -82,7 +84,8 @@ mock.module('./workflow-plan-revision-context', () => ({
   getPendingPlanRevision: () => Promise.resolve(pendingRevisionFixture),
 }));
 
-const { reconcileStatusFromExistingArtifacts } = await import('./artifact-reuse-reconciler');
+const { reconcileStatusFromExistingArtifacts, predictStatusFromExistingArtifacts } =
+  await import('./artifact-reuse-reconciler');
 
 const REUSABLE_RESEARCH = '# 調査結果\n\n十分な内容の調査レポートです。要件を満たしています。';
 const REUSABLE_PLAN = '# 実装計画\n\n十分な内容の計画書です。チェックリストを含みます。';
@@ -97,8 +100,49 @@ describe('reconcileStatusFromExistingArtifacts', () => {
     mockRecordTransition.mockClear();
     mockResolveWorkflowDir.mockClear();
     mockReadWorkflowFile.mockClear();
+    mockArtifactRead.mockReset();
     resolvedDir = { dir: '/fake/tasks/1' };
     fileContents = {};
+  });
+
+  test('predicts the same fast-forward without writing anything (task 1594)', async () => {
+    fileContents.research = REUSABLE_RESEARCH;
+    expect(await predictStatusFromExistingArtifacts(1, 'draft', false)).toBe('research_done');
+    expect(await predictStatusFromExistingArtifacts(1, 'plan_approved', false)).toBe(
+      'plan_approved',
+    );
+    expect(mockTaskUpdate).not.toHaveBeenCalled();
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+  });
+
+  test.each(['research', 'plan', 'directory'] as const)(
+    '厳密な予測では%sの読取失敗を伝播し、更新しない',
+    async (source) => {
+      const error = new Error('読取障害');
+      if (source === 'directory') mockResolveWorkflowDir.mockRejectedValueOnce(error);
+      else mockArtifactRead.mockRejectedValueOnce(error);
+      await expect(
+        predictStatusFromExistingArtifacts(
+          1,
+          source === 'plan' ? 'research_done' : 'draft',
+          true,
+          true,
+        ),
+      ).rejects.toThrow('読取障害');
+      expect(mockTaskUpdate).not.toHaveBeenCalled();
+      expect(mockRecordTransition).not.toHaveBeenCalled();
+      expect(mockReadWorkflowFile).not.toHaveBeenCalled();
+    },
+  );
+
+  test('厳密な予測は不存在と再利用可能な成果物を区別し、書戻しを呼ばない', async () => {
+    mockArtifactRead.mockResolvedValueOnce(null);
+    expect(await predictStatusFromExistingArtifacts(1, 'draft', false, true)).toBe('draft');
+    mockArtifactRead.mockResolvedValueOnce({ content: REUSABLE_RESEARCH });
+    expect(await predictStatusFromExistingArtifacts(1, 'draft', false, true)).toBe('research_done');
+    expect(mockTaskUpdate).not.toHaveBeenCalled();
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+    expect(mockReadWorkflowFile).not.toHaveBeenCalled();
   });
 
   test('leaves status unchanged when at draft with no research.md yet', async () => {

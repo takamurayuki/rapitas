@@ -71,7 +71,7 @@ export async function holdImplementer(
   ctx: HoldContext,
   markAt: number | null,
   h: HoldInput,
-): Promise<{ done: true; result: WorkflowAdvanceResult }> {
+): Promise<{ done: true; result: WorkflowAdvanceResult; hold: HoldInput }> {
   const { taskId, prisma } = ctx;
   const signature = heldSignature(h.opponentTaskId, h.reason, h.files);
   setRecheckHold(taskId, h.exempt, ctx.now());
@@ -140,6 +140,7 @@ export async function holdImplementer(
   const files = h.files.length > 0 ? `: ${h.files.slice(0, 3).join(', ')}` : '';
   return {
     done: true,
+    hold: h,
     result: {
       success: true,
       skipped: true,
