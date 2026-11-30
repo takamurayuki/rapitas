@@ -37,6 +37,7 @@ function harness(over: Partial<PanelOnceDeps> = {}, events: Event[] = []) {
     },
     loadDiff: async () => '2|+two',
     isOff: async () => false,
+    loadPastViewpoints: async () => [],
     callModel: async (model) => {
       calls.push(model);
       if (model === AGGREGATOR_MODEL)

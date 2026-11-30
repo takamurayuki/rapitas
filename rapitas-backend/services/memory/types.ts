@@ -94,6 +94,10 @@ export type TimelineEventType =
   // NOTE: task 1602 — a real gate failed after a passing self-verify run
   // (see workflow/self-verify-miss/ for the payload contract).
   | 'self_verify_miss'
+  // NOTE: task 1586 — one rejection finding sorted into a viewpoint type, and
+  // one type shown to a task (see self-improvement/review-viewpoints/).
+  | 'review_viewpoint_observed'
+  | 'review_viewpoint_injected'
   // NOTE: task 1583 — the implementer's self-check record (scenario coverage
   // and dismissed self-review findings) and one verifier round's scenario
   // table with its late findings (see workflow/self-check/ and verify-round/).
