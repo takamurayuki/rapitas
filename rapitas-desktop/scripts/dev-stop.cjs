@@ -89,12 +89,13 @@ function releasePorts(ports, deps) {
       log('  Stop budget spent — not killing port owners any more.');
       break;
     }
-    if (attempt > 0) deps.sleep(PORT_RETRY_SLEEP_MS);
+    let acted = false;
     for (const port of pending) {
       const pids = [...deps.listeningPids(port)];
       if (pids.length === 0) {
         // A LISTEN entry without a live owner: the ghost-socket sweep's job.
         if (deps.recoverGhost) deps.recoverGhost(port);
+        acted = true;
         continue;
       }
       for (const pid of pids) {
@@ -104,15 +105,31 @@ function releasePorts(ports, deps) {
           continue;
         }
         if (deps.now() >= deadline) break;
+        acted = true;
         try {
           deps.killPid(pid, port);
           log(`  Killed PID ${pid} on port ${port}.`);
         } catch {}
       }
     }
+    // Wait after the kills, so even the last attempt's socket can close
+    // before the final check below.
+    if (acted) deps.sleep(PORT_RETRY_SLEEP_MS);
   }
   const busy = ports.filter((p) => deps.isListening(p));
   return { free: ports.filter((p) => !busy.includes(p)), busy };
+}
+
+/** Results after which the PID file proves nothing more and is removed. */
+const SETTLED = new Set(['killed', 'gone', 'legacy']);
+
+function killFile(deps, info, opts) {
+  try {
+    return deps.killPidFile(info, opts);
+  } catch (err) {
+    // A failed kill must not end the stop before the ports are checked.
+    return `error ${(err && err.message) || err}`;
+  }
 }
 
 function stopOwner(deps, record) {
@@ -122,8 +139,9 @@ function stopOwner(deps, record) {
   // NOTE: Without its tree: the servers are stopped by their own PID files
   // below. Stopped first, or its liveness watch and backend restart bring back
   // the servers this stop is taking down (task 1576, decision D1).
-  const result = deps.killPidFile(info, { name: OWNER_FILE, tree: false });
-  deps.removePidFile(OWNER_FILE);
+  const result = killFile(deps, info, { name: OWNER_FILE, tree: false });
+  // Kept when not settled (refused, over budget, error): the process may live on.
+  if (SETTLED.has(result)) deps.removePidFile(OWNER_FILE);
   return record('stop-dev-js', result);
 }
 
@@ -146,19 +164,18 @@ function stopSequence(opts, deps, deadline, record) {
     'wait-port',
     asked === 'accepted' ? waitForPortClose(backendPort, until, deps) : 'skipped',
   );
-  // NOTE: Always stop both trees. `--stop` has no child handles, and the old
-  // early return after a graceful backend stop left Next.js and postcss alive.
+  // NOTE: Stop both trees whatever the request gave. `--stop` has no child
+  // handles, and the old early return after a graceful backend stop left
+  // Next.js and postcss alive. Past the budget, kills are refused anyway.
   for (const name of ['frontend.pid', 'backend.pid']) {
     const info = deps.readPidFile(name);
     if (!info) {
       record(`stop ${name}`, 'absent');
       continue;
     }
-    record(
-      `stop ${name}`,
-      past() ? 'budget-exceeded' : deps.killPidFile(info, { name, tree: true }),
-    );
-    deps.removePidFile(name);
+    const result = past() ? 'budget-exceeded' : killFile(deps, info, { name, tree: true });
+    record(`stop ${name}`, result);
+    if (SETTLED.has(result)) deps.removePidFile(name);
   }
   // After the shutdown request, so agent-worker can save its state first.
   if (!past()) deps.sweepStrays();

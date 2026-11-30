@@ -2777,7 +2777,8 @@ async function main() {
   }
 
   // Lets a later `--stop` stop this dev.js by identity before its servers (task 1576).
-  devStop.writeOwnerFile(DESKTOP_DATA_DIR);
+  if (!devStop.writeOwnerFile(DESKTOP_DATA_DIR))
+    log.warn('Could not record dev.pid; --stop cannot stop this dev.js first.');
 
   // 開発バックエンドはこのチェックアウトのブランチで動くため、テーマのデフォルト
   // ブランチに固定してから起動する（古いブランチで動く事故を防ぐ）。

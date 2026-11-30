@@ -13,97 +13,7 @@ const os = require('node:os');
 const path = require('node:path');
 const devStop = require('./dev-stop.cjs');
 
-const BACKEND = 3001;
-const FRONTEND = 3000;
-
-/**
- * A fake dev stack: the original dev.js, the backend shell (bun + agent-worker)
- * and the frontend shell (Next.js + postcss worker), plus the calls made.
- */
-function world(over = {}) {
-  const calls = [];
-  const procs = new Map();
-  const add = (pid, name, parent = 0) => procs.set(pid, { name, parent, alive: true });
-  add(100, 'dev.js');
-  add(200, 'backend-shell', 100);
-  add(201, 'bun backend', 200);
-  add(202, 'agent-worker', 201);
-  add(300, 'frontend-shell', 100);
-  add(301, 'next dev', 300);
-  add(302, 'postcss worker', 301);
-  const listening = new Map([
-    [BACKEND, 201],
-    [FRONTEND, 301],
-  ]);
-  const files = {
-    'dev.pid': { pid: 100, birth: '1', exe: 'node.exe' },
-    'backend.pid': { pid: 200, birth: '2', exe: 'cmd.exe' },
-    'frontend.pid': { pid: 300, birth: '3', exe: 'cmd.exe' },
-    ...over.files,
-  };
-  const kill = (pid, tree) => {
-    const p = procs.get(pid);
-    if (!p || !p.alive) return 'gone';
-    p.alive = false;
-    if (tree) for (const [c, q] of procs) if (q.parent === pid && q.alive) kill(c, true);
-    return 'killed';
-  };
-  let clock = 0;
-  const deps = {
-    selfPid: 999,
-    now: () => clock,
-    sleep: (ms) => {
-      clock += ms;
-    },
-    log: () => {},
-    readPidFile: (name) => (name in files ? files[name] : null),
-    removePidFile: (name) => {
-      calls.push(`rm ${name}`);
-      delete files[name];
-    },
-    killPidFile: (info, { name, tree }) => {
-      calls.push(`kill-file ${name} tree=${tree}`);
-      if (over.refuse && over.refuse.includes(name)) return 'refused';
-      return kill(info.pid, tree);
-    },
-    httpPostStatus: (port, route) => {
-      calls.push(`post ${port}${route}`);
-      const status = over.status === undefined ? 200 : over.status;
-      if (status === 200 && over.backendExitsOnRequest !== false) {
-        procs.get(201).alive = false;
-        procs.get(202).alive = false;
-      }
-      return status;
-    },
-    isListening: (port) => {
-      const pid = listening.get(port);
-      return pid !== undefined && procs.has(pid) && procs.get(pid).alive;
-    },
-    listeningPids: (port) => {
-      const pid = listening.get(port);
-      return pid !== undefined && procs.get(pid) && procs.get(pid).alive ? [pid] : [];
-    },
-    isRapitasOwned: (pid) => !(over.foreign || []).includes(pid),
-    killPid: (pid) => {
-      calls.push(`kill-pid ${pid}`);
-      kill(pid, true);
-    },
-    sweepStrays: () => calls.push('sweep'),
-    ...over.deps,
-  };
-  const alive = (pid) => procs.get(pid).alive;
-  return {
-    calls,
-    deps,
-    alive,
-    procs,
-    listening,
-    files,
-    tick: (ms) => {
-      clock += ms;
-    },
-  };
-}
+const { world, BACKEND, FRONTEND } = require('./dev-stop-fixture.cjs');
 
 const OPTS = { ports: [BACKEND, FRONTEND], requiredPorts: [BACKEND, FRONTEND], budgetMs: 30_000 };
 
@@ -142,6 +52,7 @@ test('a refused dev.js file (reused PID) is not killed and the stop goes on', ()
   const r = devStop.stopDevStack(OPTS, w.deps);
   assert.equal(w.alive(100), true);
   assert.equal(r.steps[0].result, 'refused');
+  assert.ok(!w.calls.includes('rm dev.pid'), 'a refused file is kept');
   assert.equal(w.alive(301), false);
   assert.equal(r.ok, true);
 });
@@ -212,6 +123,38 @@ test('past the budget it stops killing and reports failure', () => {
   assert.ok(!w.calls.includes('kill-pid 301'));
   assert.equal(r.ok, false);
   assert.ok(r.busyPorts.includes(FRONTEND));
+  assert.ok(!w.calls.includes('rm backend.pid'), 'an unstopped backend keeps its file');
+});
+
+test('a kill that throws is recorded, keeps its file and the stop goes on', () => {
+  const w = world({ throwOn: ['frontend.pid'] });
+  const r = devStop.stopDevStack(OPTS, w.deps);
+  assert.match(r.steps.find((s) => s.step === 'stop frontend.pid').result, /^error kill failed/);
+  assert.ok(!w.calls.includes('rm frontend.pid'));
+  assert.ok(w.calls.includes('rm backend.pid'));
+  assert.ok(w.calls.includes('kill-pid 301'), 'the port owner is still freed');
+  assert.equal(w.alive(302), false);
+  assert.equal(r.ok, true);
+});
+
+test('releasePorts waits after the last kill before the final check', () => {
+  // The owner needs all five attempts; its socket closes only on a wait after the 5th kill.
+  let kills = 0;
+  let closed = false;
+  const r = devStop.releasePorts([BACKEND], {
+    isListening: () => !closed,
+    listeningPids: () => [7],
+    isRapitasOwned: () => true,
+    killPid: () => {
+      kills += 1;
+    },
+    sleep: () => {
+      if (kills >= 5) closed = true;
+    },
+    now: () => 0,
+  });
+  assert.equal(kills, 5);
+  assert.deepEqual(r, { free: [BACKEND], busy: [] });
 });
 
 test('only the required ports decide ok', () => {
