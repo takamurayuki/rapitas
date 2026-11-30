@@ -32,6 +32,7 @@ import {
   resetWorktreeRecords,
   type TrackedProcess,
 } from './descendant-worktree-record';
+import { SNAPSHOT_FEED_INTERVAL_MS, subscribeProcessSnapshots } from './process-snapshot';
 
 // NOTE: The worktree record moved to descendant-worktree-record.ts (300-line
 // limit, task 1578); re-exported so phase-residue-sweep's imports stay valid.
@@ -42,14 +43,15 @@ export {
   type TrackedProcess,
 } from './descendant-worktree-record';
 
-/** How often the descendants are re-read during a run. */
-export const DESCENDANT_SAMPLE_MS = 30_000; // each sample is a full CIM process listing
+/** How often the descendants are re-read during a run: the shared feed's period. */
+export const DESCENDANT_SAMPLE_MS = SNAPSHOT_FEED_INTERVAL_MS;
 
 /** Injectable pieces, so tests need neither a clock nor a real process table. */
 export interface DescendantTrackerDeps {
+  /** Synchronous read used only by `stop` (the teardown capture). */
   snapshot?: () => ProcessSnapshotEntry[];
-  /** Runs `fn` repeatedly; returns a cancel function. */
-  schedule?: (fn: () => void) => () => void;
+  /** Receives the shared periodic snapshots; returns unsubscribe. */
+  subscribe?: (fn: (snap: ProcessSnapshotEntry[]) => void) => () => void;
   /** Worktree the agent runs in; its descendants are kept for the residue sweep. */
   workdir?: string;
   now?: () => number;
@@ -61,12 +63,6 @@ export interface DescendantTracker {
   /** Stop sampling and return the descendants still alive as the same process. */
   stop: () => ProcessIdentity[];
   root: () => ProcessIdentity | null;
-}
-
-function defaultSchedule(fn: () => void): () => void {
-  const timer = setInterval(fn, DESCENDANT_SAMPLE_MS);
-  (timer as { unref?: () => void }).unref?.();
-  return () => clearInterval(timer);
 }
 
 /** Latest full snapshot taken by any tracker, for the kill-command audit. */
@@ -100,24 +96,25 @@ function toIdentity(p: TrackedProcess): ProcessIdentity {
  * an unrelated process since is never returned.
  *
  * @param rootPid - The agent CLI's process id / エージェント CLI の PID
- * @param deps - Injectable snapshot and scheduler / テスト用の注入
+ * @param deps - Injectable teardown snapshot and feed / テスト用の注入
  * @returns The tracker / 追跡器
  */
 export function trackDescendants(
   rootPid: number,
   deps: DescendantTrackerDeps = {},
 ): DescendantTracker {
-  const isWindows = process.platform === 'win32' || deps.snapshot !== undefined;
+  const isWindows =
+    process.platform === 'win32' || deps.snapshot !== undefined || deps.subscribe !== undefined;
   const snapshot = deps.snapshot ?? listWindowsProcessSnapshot;
   const now = deps.now ?? Date.now;
   const seen = new Map<string, TrackedProcess>();
   const spawnRecord = spawnRecordForPid(rootPid);
   let rootIdentity = deps.rootIdentity ?? spawnRecord?.identity ?? null;
   const root = () => rootIdentity;
+  let stopped = false;
 
-  const sample = (): ProcessSnapshotEntry[] => {
-    if (!isWindows) return [];
-    const snap = snapshot();
+  const ingest = (snap: ProcessSnapshotEntry[]): void => {
+    if (stopped) return;
     const t = now();
     if (snap.length > 0) lastSnapshot = { takenAt: t, entries: snap };
     const byPid = new Map(snap.map((e) => [e.pid, e]));
@@ -128,26 +125,42 @@ export function trackDescendants(
       seen.set(identityKey(e), e);
       if (deps.workdir) recordForWorktree(deps.workdir, e, t);
     }
-    return snap;
   };
 
-  let stopped = false;
-  if (spawnRecord?.promise && !rootIdentity)
-    void spawnRecord.promise.then((identity) => {
+  // NOTE: Replaced the start-time synchronous snapshot and the per-tracker
+  // 30s setInterval with the shared asynchronous feed (task 1578): its first
+  // read starts when the first listener subscribes, so a run alone still gets
+  // one early sample without blocking the event loop.
+  let identityPending = !!spawnRecord?.promise && !rootIdentity;
+  /** Latest snapshot that arrived before the root's identity was known. */
+  let pending: ProcessSnapshotEntry[] | null = null;
+  if (identityPending)
+    void spawnRecord!.promise.then((identity) => {
       rootIdentity = identity;
-      if (!stopped) sample();
+      identityPending = false;
+      const held = pending;
+      pending = null;
+      if (held) ingest(held);
     });
-  else sample();
-  const cancel = (deps.schedule ?? defaultSchedule)(() => {
-    sample();
-  });
+  const unsubscribe = isWindows
+    ? (deps.subscribe ?? subscribeProcessSnapshots)((snap) => {
+        if (stopped) return;
+        if (identityPending) pending = snap;
+        else ingest(snap);
+      })
+    : () => {};
 
   return {
     root,
     stop: () => {
+      // Unsubscribed first so a read still in flight cannot add to the record.
+      unsubscribe();
+      // The teardown read stays synchronous (D1): the kill decided next needs a fresh table.
+      const snap = isWindows ? snapshot() : [];
+      if (isWindows) ingest(snap);
       stopped = true;
-      cancel();
-      const current = new Map(sample().map((e) => [e.pid, e]));
+      pending = null;
+      const current = new Map(snap.map((e) => [e.pid, e]));
       const alive: ProcessIdentity[] = [];
       for (const proc of seen.values()) {
         if (sameProcess(proc, current.get(proc.pid))) alive.push(toIdentity(proc));
@@ -168,7 +181,7 @@ const FINISHED_TTL_MS = 10 * 60_000;
  * Start recording an agent CLI's descendants for its whole run.
  *
  * @param pid - Agent CLI process id / エージェント CLI の PID
- * @param deps - Injectable snapshot, scheduler and worktree / テスト用の注入と worktree
+ * @param deps - Injectable snapshot, feed and worktree / テスト用の注入と worktree
  */
 export function startTrackingDescendants(pid: number, deps: DescendantTrackerDeps = {}): void {
   if (running.has(pid)) return;
