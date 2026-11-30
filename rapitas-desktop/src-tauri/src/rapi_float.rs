@@ -39,7 +39,8 @@ const MAIN_LABEL: &str = "main";
 /// noticed, and between switches each pass is one `GetCursorPos`.
 const HIT_POLL: Duration = Duration::from_millis(30);
 
-/// How often the main window's visibility is re-read.
+/// How often the main window's visibility is re-read, and how long the thread
+/// sleeps while she is hidden.
 ///
 /// Slower than the hit test because each read is a round trip through the
 /// event loop, and a window minimised or hidden to the tray is not a thing
@@ -204,6 +205,18 @@ fn show_returning_focus(app: &tauri::AppHandle, win: &tauri::WebviewWindow) {
     }
 }
 
+/// How long the poller sleeps before its next pass.
+///
+/// While hidden there is nothing to hit-test, so it wakes only to ask whether
+/// the main window is back. Showing her can therefore lag by that much.
+fn poll_interval(shown: bool) -> Duration {
+    if shown {
+        HIT_POLL
+    } else {
+        VISIBILITY_POLL
+    }
+}
+
 fn spawn_poller(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         // Looked up once: both live for the app's lifetime (neither is ever
@@ -224,7 +237,7 @@ fn spawn_poller(app: tauri::AppHandle) {
         // rectangles costs one `GetCursorPos` and nothing else.
         let mut last_seen: Option<((f64, f64), u64)> = None;
         loop {
-            std::thread::sleep(HIT_POLL);
+            std::thread::sleep(poll_interval(shown));
 
             if last_visibility.elapsed() >= VISIBILITY_POLL {
                 last_visibility = Instant::now();
@@ -271,42 +284,4 @@ fn spawn_poller(app: tauri::AppHandle) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const AVATAR: HitRect = HitRect {
-        x: 100.0,
-        y: 200.0,
-        width: 68.0,
-        height: 68.0,
-    };
-
-    #[test]
-    fn a_point_on_her_hits() {
-        assert!(hits(&[AVATAR], 100.0, 200.0));
-        assert!(hits(&[AVATAR], 167.9, 267.9));
-    }
-
-    #[test]
-    fn a_point_beside_her_passes_through() {
-        assert!(!hits(&[AVATAR], 99.9, 230.0));
-        assert!(!hits(&[AVATAR], 168.0, 230.0));
-        assert!(!hits(&[AVATAR], 130.0, 268.0));
-    }
-
-    #[test]
-    fn nothing_reported_means_everything_passes_through() {
-        assert!(!hits(&[], 0.0, 0.0));
-    }
-
-    #[test]
-    fn any_of_several_rectangles_hits() {
-        let panel = HitRect {
-            x: 0.0,
-            y: 0.0,
-            width: 448.0,
-            height: 600.0,
-        };
-        assert!(hits(&[AVATAR, panel], 10.0, 10.0));
-    }
-}
+mod tests;
