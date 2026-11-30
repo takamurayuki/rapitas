@@ -8,13 +8,17 @@
  * selection-reuse.sqlite.seed.test-support.ts.
  * Not responsible for importing the code under test — each test does that.
  */
-import { afterAll, mock } from 'bun:test';
+import { afterAll, mock, setDefaultTimeout } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PrismaClient } from '../../../../../generated/prisma-sqlite';
 import { SQLITE_INIT_SQL } from '../../../../../src/generated/sqlite-init-sql';
+
+// Each test seeds a real database and runs several selections; on a loaded host
+// (the self-verification runs while auto-run works) bun's 5 s default timed out.
+setDefaultTimeout(60_000);
 
 const dir = mkdtempSync(join(tmpdir(), 'rapitas-sel-reuse-'));
 const init = new Database(join(dir, 'test.db'));
