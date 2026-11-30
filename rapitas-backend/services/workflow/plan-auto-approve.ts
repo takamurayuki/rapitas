@@ -30,11 +30,13 @@ const log = createLogger('plan-auto-approve');
 
 export interface PlanAutoApproveResult {
   /** Effective status after this helper runs. */
-  newStatus: 'plan_created' | 'plan_approved' | 'awaiting_question';
+  newStatus: 'plan_created' | 'plan_approved' | 'awaiting_question' | 'research_done';
   /** True when status was flipped from plan_created → plan_approved. */
   autoApproved: boolean;
   /** Reason recorded in the transition log when autoApproved=true. */
   reason?: string;
+  /** Set when a grown plan was carved out instead of approved (task 1622). */
+  carvedOut?: { followUpTaskIds: number[] };
 }
 
 /**
@@ -141,6 +143,19 @@ export async function maybeAutoApprovePlan(
       (await raiseDecisionQuestion(taskId, decisions, task, stopped));
     return { newStatus: asked ? 'awaiting_question' : 'plan_created', autoApproved: false };
   }
+  // A version grown past the first approved one is carved out, not approved (task 1622).
+  // NOTE: Lazy — tests mock neighbours of this module with fixed export lists.
+  const growthGate = await import('./plan-growth/plan-growth-gate');
+  const growth = await growthGate.evaluatePlanGrowth(taskId, {
+    approver: 'system',
+    redispatch: true,
+    language,
+  });
+  if (growth.verdict === 'carved') {
+    const carvedOut = { followUpTaskIds: growth.followUpTaskIds };
+    return { newStatus: 'research_done', autoApproved: false, carvedOut };
+  }
+  if (growth.verdict !== 'pass') return { newStatus: 'plan_created', autoApproved: false };
 
   const reason = taskLevel
     ? 'task-level autoApprovePlan setting enabled'
@@ -161,6 +176,10 @@ export async function maybeAutoApprovePlan(
     data: { workflowStatus: 'plan_approved', updatedAt: new Date() },
   });
   if (approved.count !== 1) return { newStatus: 'plan_created', autoApproved: false };
+  if (growth.content != null) {
+    const { recordPlanBaseline } = await import('./plan-growth/plan-baseline');
+    await recordPlanBaseline(taskId, growth.content, 'auto');
+  }
 
   await recordTransition({
     taskId,

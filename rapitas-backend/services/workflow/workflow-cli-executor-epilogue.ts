@@ -215,6 +215,9 @@ export async function runPhaseEpilogue(params: {
             '[WorkflowCLIExecutor] Plan auto-approved after planner phase',
           );
           phaseStatus = 'plan_approved';
+        } else if (approval?.newStatus === 'research_done') {
+          // A grown plan was carved out; the planner runs again (task 1622).
+          phaseStatus = 'research_done' as WorkflowAdvanceResult['status'];
         }
       }
     } else {

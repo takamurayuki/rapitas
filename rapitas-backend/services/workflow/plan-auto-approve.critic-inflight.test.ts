@@ -10,6 +10,12 @@ import { registerCritique } from './phase-critic/critic-inflight';
 
 // NOTE: The operator-decision gate (task 1584) runs after the holds tested here;
 // it is answered 'pass' so this file keeps judging only its own hold.
+// The growth gate (task 1622) has its own tests in plan-growth/.
+mock.module('./plan-growth/plan-growth-gate', () => ({
+  PLAN_GROWTH_HOLD_CAUSE: 'plan_growth_hold',
+  MAX_CARVE_OUTS: 2,
+  evaluatePlanGrowth: async () => ({ verdict: 'pass', content: null }),
+}));
 mock.module('./plan-decision', () => ({
   buildOperatorDecisionSection: () => '',
   collectOperatorDecisions: async () => [],

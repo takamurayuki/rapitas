@@ -10,6 +10,7 @@ import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import {
   ANSWER_CAUSE,
+  CARVE_OUT_CAUSE,
   REVISION_CAUSE,
   orderDecisions,
   type UnnumberedDecision,
@@ -42,7 +43,9 @@ export async function collectOperatorDecisions(taskId: number): Promise<Operator
     prisma.workflowTransition.findMany({
       where: {
         taskId,
-        cause: { in: [ANSWER_CAUSE, REVISION_CAUSE, TASK_DESCRIPTION_UPDATED_CAUSE] },
+        cause: {
+          in: [ANSWER_CAUSE, REVISION_CAUSE, CARVE_OUT_CAUSE, TASK_DESCRIPTION_UPDATED_CAUSE],
+        },
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true, createdAt: true, cause: true, metadata: true },
