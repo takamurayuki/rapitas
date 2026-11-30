@@ -94,3 +94,39 @@ describe('asking', () => {
     expect(screen.queryByText(/rapiAvatar\.ask\.found/)).toBeNull();
   });
 });
+
+describe('past knowledge (task 1606)', () => {
+  it('shows the evidence refs and dates the server attached', async () => {
+    const saved = answer;
+    answer = {
+      available: true,
+      query: { statuses: ['blocked'] },
+      total: 0,
+      rows: [],
+      unclear: [],
+      evidence: {
+        status: 'ok',
+        needsHuman: false,
+        items: [
+          {
+            ref: 'K-12',
+            title: '枠の使い方',
+            date: '2026-11-20',
+            relevance: 0.72,
+            stale: false,
+            note: null,
+          },
+        ],
+      },
+    };
+    try {
+      render(<TaskAsk />);
+      ask('ブロックされているのは？');
+      expect(await screen.findByText('K-12')).toBeTruthy();
+      expect(screen.getByText('2026-11-20')).toBeTruthy();
+      expect(screen.getByText('rapiSupervisor.evidence.relevance:0.72')).toBeTruthy();
+    } finally {
+      answer = saved;
+    }
+  });
+});

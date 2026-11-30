@@ -52,6 +52,8 @@ const MAX_CRITERION_LENGTH = 200;
  * chosen with a confident reason. Three, most important first.
  */
 const MAX_UNCLEAR = 3;
+/** Cap on past-knowledge evidence in the prompt (task 1606). */
+const MAX_EVIDENCE_CHARS = 2000;
 
 const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリのアシスタント「ラピ」です。
 ユーザーの発話から「何をしたいのか」を読み取り、1件のタスクの下書きを作ります。
@@ -151,11 +153,13 @@ function asDueDate(value: unknown): string | undefined {
  *
  * @param text - What the user said / ユーザーの発話
  * @param themes - Every theme it may choose from / 選択肢となる全テーマ
+ * @param evidence - Past knowledge already fenced as data (optional) / 過去の知識（データとして区切り済み）
  * @returns The draft, or null when nothing usable came back / 下書き（不成立時 null）
  */
 export async function readTaskIntent(
   text: string,
   themes: ThemeChoice[],
+  evidence?: string,
 ): Promise<IntentDraft | null> {
   const utterance = text.trim();
   if (!utterance) return null;
@@ -175,7 +179,10 @@ export async function readTaskIntent(
       messages: [
         {
           role: 'user',
-          content: `テーマ一覧:\n${themeList}\n\nユーザーの発話:\n${utterance}`,
+          // NOTE: evidence is capped so past records never outweigh the utterance (task 1606).
+          content:
+            `テーマ一覧:\n${themeList}\n\nユーザーの発話:\n${utterance}` +
+            (evidence ? `\n\n関係する過去の記録:\n${evidence.slice(0, MAX_EVIDENCE_CHARS)}` : ''),
         },
       ],
     });

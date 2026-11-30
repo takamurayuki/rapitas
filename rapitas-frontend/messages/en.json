@@ -7328,6 +7328,15 @@
       "dependsOn": "Dependencies (comma-separated ids)",
       "priorityReason": "Suggested priority: {reason}",
       "dependencyError": "Filed, but the dependencies could not be registered: {error}"
+    },
+    "evidence": {
+      "title": "Evidence",
+      "none": "No evidence",
+      "unavailable": "Could not read the evidence (this is not \"no evidence\")",
+      "relevance": "relevance {value}",
+      "stale": "old: check it still holds",
+      "needsHuman": "Conflicting knowledge: a person needs to decide",
+      "omitted": "Evidence omitted for {count} more tasks"
     }
   }
 }

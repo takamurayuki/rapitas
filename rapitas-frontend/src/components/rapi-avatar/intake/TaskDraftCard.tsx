@@ -14,6 +14,7 @@
 import { useTranslations } from 'next-intl';
 import { ListPlus } from 'lucide-react';
 import { SupervisorDraftSections } from './SupervisorDraftSections';
+import { EvidenceList } from './EvidenceList';
 import {
   DRAFT_PRIORITIES,
   type DraftField,
@@ -184,6 +185,8 @@ export function TaskDraftCard({
       {draft.supervisor && (
         <SupervisorDraftSections sections={draft.supervisor} edited={edited} onEdit={onEdit} />
       )}
+      {/* Past knowledge ラピ read before drafting (task 1606). */}
+      <EvidenceList evidence={draft.evidence} />
 
       {draft.unclear !== undefined && draft.unclear.length > 0 && (
         <div className="rounded-md bg-amber-50 p-2 dark:bg-amber-950/40">

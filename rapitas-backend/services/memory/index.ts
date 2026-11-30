@@ -59,6 +59,11 @@ import { runReindexBatch, maybeEnqueueReindex } from './rag/reindex';
 import { invalidateLexicalIndex } from './recall/lexical-index';
 import { createContentHash, parseTagsAsStrings } from './utils';
 import { appendEvent } from './timeline';
+import {
+  isCurrentLesson,
+  SUPERVISOR_LESSON_SOURCE,
+  type LessonVersion,
+} from './supervisor-lesson-version';
 import { getInsensitiveMode } from '../../config/db-provider';
 import type {
   CreateKnowledgeEntryInput,
@@ -91,15 +96,32 @@ export async function initializeMemorySystem(): Promise<void> {
 
   // 2. Register task handlers
   memoryTaskQueue.registerHandler('embed', async (payload) => {
-    const { entryId, title, content } = payload as {
+    const { entryId, title, content, lessonVersion } = payload as {
       entryId: number;
       title?: string;
       content: string;
+      lessonVersion?: LessonVersion;
     };
+    const row = await prisma.knowledgeEntry.findUnique({ where: { id: entryId } });
+    if (!row) return;
+    const lesson = row.sourceType === SUPERVISOR_LESSON_SOURCE;
+    if (lessonVersion && !lesson) return;
+    if (
+      lesson &&
+      (!isCurrentLesson(row, lessonVersion) ||
+        row.content !== content ||
+        (title !== undefined && row.title !== title))
+    )
+      return;
     // Title + content (title optional for rows queued before this change); the
     // stored model name is the one ACTUALLY used, never a hard-coded default.
-    const text = title ? `${title}\n${content}` : content;
-    const { embedding, model } = await generateEmbedding(text);
+    const heading = lesson ? row.title : title;
+    const text = heading ? `${heading}\n${content}` : content;
+    const { embedding, model } = await generateEmbedding(text, 'passage');
+    if (lesson) {
+      const latest = await prisma.knowledgeEntry.findUnique({ where: { id: entryId } });
+      if (!latest || !isCurrentLesson(latest, row)) return;
+    }
     upsertEmbedding(entryId, embedding, content.slice(0, 200), model);
   });
 
@@ -110,13 +132,19 @@ export async function initializeMemorySystem(): Promise<void> {
   });
 
   memoryTaskQueue.registerHandler('validate', async (payload) => {
-    const { entryId } = payload as { entryId: number };
-    await validateEntry(entryId);
+    const { entryId, lessonVersion } = payload as {
+      entryId: number;
+      lessonVersion?: LessonVersion;
+    };
+    await validateEntry(entryId, lessonVersion);
   });
 
   memoryTaskQueue.registerHandler('detect_contradiction', async (payload) => {
-    const { entryId } = payload as { entryId: number };
-    await detectContradictions(entryId);
+    const { entryId, lessonVersion } = payload as {
+      entryId: number;
+      lessonVersion?: LessonVersion;
+    };
+    await detectContradictions(entryId, lessonVersion);
   });
 
   memoryTaskQueue.registerHandler('consolidate', async () => {

@@ -58,6 +58,8 @@ export interface ReindexResult {
   scanned: number;
   reembedded: number;
   failed: number;
+  /** Rows changed or revoked while their embedding was generated; left for the next run. */
+  skippedStale: number;
   /** Rows still not on the target model after this run. */
   remaining: number;
   durationMs: number;
@@ -82,9 +84,14 @@ export interface EmbeddingIndexStatus {
  * @returns Pending count (never negative). / 未再埋め込み件数
  */
 export async function countReindexPending(model: string): Promise<number> {
-  const total = await prisma.knowledgeEntry.count();
-  const done = countEmbeddingsByModel()[model] ?? 0;
-  return Math.max(0, total - done);
+  const ids = (
+    await prisma.knowledgeEntry.findMany({
+      where: { validationStatus: { not: 'rejected' } },
+      select: { id: true },
+    })
+  ).map((row) => row.id);
+  const stored = getEmbeddingModels(ids);
+  return ids.filter((id) => stored.get(id) !== model).length;
 }
 
 /**
@@ -129,6 +136,7 @@ export async function runReindexBatch(options: ReindexOptions = {}): Promise<Rei
       scanned: 0,
       reembedded: 0,
       failed: 0,
+      skippedStale: 0,
       remaining: await countReindexPending(model),
       durationMs: Date.now() - started,
     };
@@ -138,11 +146,13 @@ export async function runReindexBatch(options: ReindexOptions = {}): Promise<Rei
   let scanned = 0;
   let reembedded = 0;
   let failed = 0;
+  let skippedStale = 0;
   let budgetHit = false;
 
   while (!budgetHit) {
     const rows = await prisma.knowledgeEntry.findMany({
-      where: { id: { gt: cursor } },
+      // NOTE: revoked (rejected) rows are never re-embedded back into the index.
+      where: { id: { gt: cursor }, validationStatus: { not: 'rejected' } },
       select: { id: true, title: true, content: true },
       orderBy: { id: 'asc' },
       take: batchSize,
@@ -161,7 +171,26 @@ export async function runReindexBatch(options: ReindexOptions = {}): Promise<Rei
       try {
         // Title + content: the title carries the lesson's gist and matches the
         // task-title queries best; the write path embeds the same shape.
-        const { embedding, model: used } = await generateEmbedding(`${row.title}\n${row.content}`);
+        const { embedding, model: used } = await generateEmbedding(
+          `${row.title}\n${row.content}`,
+          'passage',
+        );
+        // Re-read before saving: an update or revoke during the (slow) embedding
+        // must not be overwritten by a vector of the old text.
+        const now = await prisma.knowledgeEntry.findFirst({
+          where: { id: row.id },
+          select: { title: true, content: true, validationStatus: true },
+        });
+        if (
+          !now ||
+          getActiveEmbeddingModel() !== used ||
+          now.validationStatus === 'rejected' ||
+          now.title !== row.title ||
+          now.content !== row.content
+        ) {
+          skippedStale += 1;
+          continue;
+        }
         upsertEmbedding(row.id, embedding, row.content.slice(0, 200), used);
         reembedded += 1;
       } catch (err) {
@@ -180,6 +209,7 @@ export async function runReindexBatch(options: ReindexOptions = {}): Promise<Rei
     scanned,
     reembedded,
     failed,
+    skippedStale,
     remaining,
     durationMs: Date.now() - started,
   };

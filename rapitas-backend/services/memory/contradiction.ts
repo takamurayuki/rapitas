@@ -11,6 +11,12 @@ import { vectorSearch } from './rag/search';
 import { isNearDuplicatePair } from './text-similarity';
 import { appendEvent } from './timeline';
 import type { ContradictionResolution } from './types';
+import { withCurrentLessonPair } from './contradiction-lesson-write';
+import {
+  isCurrentLesson,
+  SUPERVISOR_LESSON_SOURCE,
+  type LessonVersion,
+} from './supervisor-lesson-version';
 
 const log = createLogger('memory:contradiction');
 
@@ -106,12 +112,17 @@ export function parseContradictionClaims(responseText: string): ContradictionCla
  * @param entryId - Knowledge entry ID to check
  * @returns Number of contradictions detected
  */
-export async function detectContradictions(entryId: number): Promise<number> {
+export async function detectContradictions(
+  entryId: number,
+  expected?: LessonVersion,
+): Promise<number> {
   const entry = await prisma.knowledgeEntry.findUnique({
     where: { id: entryId },
   });
 
   if (!entry) return 0;
+  const lesson = entry.sourceType === SUPERVISOR_LESSON_SOURCE;
+  if ((expected && !lesson) || (lesson && !isCurrentLesson(entry, expected))) return 0;
 
   let detectCount = 0;
 
@@ -149,6 +160,11 @@ export async function detectContradictions(entryId: number): Promise<number> {
         where: { id: candidate.knowledgeEntryId },
       });
       if (!candidateEntry) continue;
+      if (
+        candidateEntry.sourceType === SUPERVISOR_LESSON_SOURCE &&
+        !isCurrentLesson(candidateEntry)
+      )
+        continue;
 
       // Check for existing contradiction record
       const existing = await prisma.knowledgeContradiction.findFirst({
@@ -177,7 +193,10 @@ export async function detectContradictions(entryId: number): Promise<number> {
           continue; // genuinely unchanged since detection
         }
         // Content changed → drop the stale row and fall through to re-detect.
-        await prisma.knowledgeContradiction.delete({ where: { id: existing.id } });
+        const deleted = await withCurrentLessonPair(entry, candidateEntry, (db) =>
+          db.knowledgeContradiction.delete({ where: { id: existing.id } }),
+        );
+        if (!deleted) continue;
       }
 
       // Near-duplicate pair = same lesson reworded — dedup it here instead of
@@ -188,10 +207,13 @@ export async function detectContradictions(entryId: number): Promise<number> {
           candidateEntry.decayScore > entry.decayScore ||
           (candidateEntry.decayScore === entry.decayScore && candidateEntry.id < entry.id);
         const loserId = keepCandidate ? entry.id : candidateEntry.id;
-        await prisma.knowledgeEntry.update({
-          where: { id: loserId },
-          data: { validationStatus: 'rejected', forgettingStage: 'archived' },
-        });
+        const updated = await withCurrentLessonPair(entry, candidateEntry, (db) =>
+          db.knowledgeEntry.update({
+            where: { id: loserId },
+            data: { validationStatus: 'rejected', forgettingStage: 'archived' },
+          }),
+        );
+        if (!updated) continue;
         await appendEvent({
           eventType: 'knowledge_archived',
           payload: {
@@ -282,37 +304,39 @@ export async function detectContradictions(entryId: number): Promise<number> {
           const highConfidence = claims.confidence >= CONFIDENCE_CONFLICT_THRESHOLD;
           const orNull = (s: string): string | null => (s ? s : null);
 
-          const contradiction = await prisma.knowledgeContradiction.create({
-            data: {
-              entryAId: entryId,
-              entryBId: candidate.knowledgeEntryId,
-              contradictionType: typeMatch?.[1] ?? 'factual',
-              description: descMatch?.[1]?.trim() ?? claims.claimA,
-              claimA: claims.claimA,
-              claimB: claims.claimB,
-              citationA: orNull(claims.citationA),
-              citationB: orNull(claims.citationB),
-              asOfA: orNull(claims.asOfA),
-              asOfB: orNull(claims.asOfB),
-              codeVersionA: orNull(claims.codeVersionA),
-              codeVersionB: orNull(claims.codeVersionB),
-              confidence: claims.confidence,
-              needsReview: !highConfidence,
-              // Snapshot both entries' content hashes so a later correction can be
-              // detected (hash mismatch re-opens this unresolved pair).
-              contentHashAAtDetection: entry.contentHash,
-              contentHashBAtDetection: candidateEntry.contentHash,
-            },
-          });
-
-          // Only a high-confidence, well-structured judgement conflicts the
-          // entries; a low-confidence one stays usable pending review.
-          if (highConfidence) {
-            await prisma.knowledgeEntry.updateMany({
-              where: { id: { in: [entryId, candidate.knowledgeEntryId] } },
-              data: { validationStatus: 'conflict' },
+          const contradiction = await withCurrentLessonPair(entry, candidateEntry, async (db) => {
+            const record = await db.knowledgeContradiction.create({
+              data: {
+                entryAId: entryId,
+                entryBId: candidate.knowledgeEntryId,
+                contradictionType: typeMatch?.[1] ?? 'factual',
+                description: descMatch?.[1]?.trim() ?? claims.claimA,
+                claimA: claims.claimA,
+                claimB: claims.claimB,
+                citationA: orNull(claims.citationA),
+                citationB: orNull(claims.citationB),
+                asOfA: orNull(claims.asOfA),
+                asOfB: orNull(claims.asOfB),
+                codeVersionA: orNull(claims.codeVersionA),
+                codeVersionB: orNull(claims.codeVersionB),
+                confidence: claims.confidence,
+                needsReview: !highConfidence,
+                // Snapshot both entries' content hashes so a later correction can be
+                // detected (hash mismatch re-opens this unresolved pair).
+                contentHashAAtDetection: entry.contentHash,
+                contentHashBAtDetection: candidateEntry.contentHash,
+              },
             });
-          }
+            // 確信度が低い食い違いは記録し、採用状態は維持する。
+            if (highConfidence) {
+              await db.knowledgeEntry.updateMany({
+                where: { id: { in: [entryId, candidate.knowledgeEntryId] } },
+                data: { validationStatus: 'conflict' },
+              });
+            }
+            return record;
+          });
+          if (!contradiction) continue;
 
           await appendEvent({
             eventType: 'contradiction_detected',
@@ -386,16 +410,12 @@ export async function resolveContradiction(
       });
       break;
     case 'merge':
-      // Merge: mark both as validated
-      await prisma.knowledgeEntry.updateMany({
-        where: { id: { in: [contradiction.entryAId, contradiction.entryBId] } },
-        data: { validationStatus: 'validated' },
-      });
-      break;
     case 'dismiss':
-      // Dismiss: revert both to validated
       await prisma.knowledgeEntry.updateMany({
-        where: { id: { in: [contradiction.entryAId, contradiction.entryBId] } },
+        where: {
+          id: { in: [contradiction.entryAId, contradiction.entryBId] },
+          NOT: { sourceType: SUPERVISOR_LESSON_SOURCE, validationStatus: 'rejected' },
+        },
         data: { validationStatus: 'validated' },
       });
       break;
