@@ -43,6 +43,8 @@ export async function computeAndApplyStatusTransition(params: {
   fileType: WorkflowFileType;
   currentStatus: string | null | undefined;
   savedContent: string;
+  /** A failing verify.md admitted at verify_done (task 1663). */
+  lateFail?: boolean;
 }): Promise<StatusTransitionOutcome> {
   const { taskId, fileType, savedContent } = params;
   let completionReceipt: CompletionReviewReceipt | undefined;
@@ -85,6 +87,18 @@ export async function computeAndApplyStatusTransition(params: {
         };
       }
     }
+  }
+
+  if (params.lateFail && fileType === 'verify') {
+    const { runLateFailTransition } = await import('./late-fail/transition');
+    const { newStatus: bouncedTo } = await runLateFailTransition(taskId, savedContent);
+    // The bounce (or the hold) is already persisted: no generic status write.
+    return {
+      newStatus: bouncedTo,
+      researchCompleted: false,
+      verifyRerunAlreadyDone: false,
+      verifyRepairBounced: true,
+    };
   }
 
   // Auto-update workflowStatus

@@ -10,10 +10,10 @@ export {
   validateFileType,
   resolveTargetTask,
   guardStatusTransition,
-  guardParentSubtasksTerminal,
   type ResolvedWorkflowTask,
   type GuardStatusTransitionOutcome,
 } from './guards';
+export { guardParentSubtasksTerminal } from './support/parent-subtasks-guard';
 export { prepareAndPersistContent, type ContentPrepOutcome } from './content-prep';
 export { computeAndApplyStatusTransition, type StatusTransitionOutcome } from './status-transition';
 export { runPhaseCriticGate, type CriticGateOutcome } from './critic-gate';

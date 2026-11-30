@@ -9,6 +9,7 @@
 import { prisma } from '../../config/database';
 import { isLatestExecutionCancelled } from './publication-cancellation-guard';
 import type { PrDecisionSnapshot } from './auto-run/open-pr-files-cache-decision';
+import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
 
 /**
  * Whether the watcher may still merge / complete this task right now.
@@ -56,7 +57,8 @@ export async function canContinueAutoMerge(
     ) {
       return false;
     }
-    return true;
+    // Task 1663: also for a landed merge — a failed verification is not completion.
+    return !(await hasUnresolvedLateFailVerify(taskId));
   } catch {
     return false;
   }

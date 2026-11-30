@@ -56,6 +56,12 @@ interface FakePrisma {
   task: {
     findMany: MockFn;
   };
+  userSettings: {
+    findFirst: MockFn;
+  };
+  themeAutoRun: {
+    findFirst: MockFn;
+  };
   $transaction: MockFn;
 }
 
@@ -72,6 +78,13 @@ function makePrisma(): FakePrisma {
     },
     task: {
       findMany: mock(() => Promise.resolve([])),
+    },
+    // Read by the CI-repair admission inside the acquire; no settings and no auto-run = no repairs.
+    userSettings: {
+      findFirst: mock(() => Promise.resolve(null)),
+    },
+    themeAutoRun: {
+      findFirst: mock(() => Promise.resolve(null)),
     },
     $transaction: mock((cb: (tx: FakePrisma) => unknown) => cb(p)),
   };

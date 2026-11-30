@@ -42,6 +42,8 @@ export async function prepareAndPersistContent(params: {
   fileType: WorkflowFileType;
   body: unknown;
   currentStatusForGuard: WorkflowStatus;
+  /** Runs after every rejection check, immediately before the content is written. */
+  beforePersist?: () => Promise<void>;
 }): Promise<ContentPrepOutcome> {
   const { taskId, fileType, body, currentStatusForGuard } = params;
 
@@ -201,6 +203,8 @@ export async function prepareAndPersistContent(params: {
       };
     }
   }
+
+  await params.beforePersist?.();
 
   // Delegate to writeWorkflowFile so the previous version is archived to
   // WorkflowFileVersion. Mojibake sanitisation runs inside writeWorkflowFile.
