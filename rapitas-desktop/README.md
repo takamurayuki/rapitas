@@ -67,7 +67,7 @@ pnpm run dev
 - `--no-pull` または `RAPITAS_DEV_PULL=0` で無効にしている
 
 > [!NOTE]
-> 取り込んだ中に `dev.js` 自体の変更があっても、動いている `dev.js` には反映されません。反映するには再起動ではなく、`pnpm run dev` を起動し直してください。
+> 取り込んだ中に `dev.js` 自体や `scripts/dev-stack/` の変更があっても、動いている `dev.js` には反映されません。反映するには再起動ではなく、`pnpm run dev` を起動し直してください。
 
 Tauri ウィンドウも含めて起動する場合は `pnpm run tauri`（`scripts/dep-sync.cjs --only desktop` の後に `tauri dev`）を使います。`src-tauri/tauri.conf.json` の `beforeDevCommand` が `node scripts/dev.js` を実行するため、上記のサーバー起動も同時に行われます。
 

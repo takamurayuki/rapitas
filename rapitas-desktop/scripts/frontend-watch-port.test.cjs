@@ -213,8 +213,10 @@ test('dev.js liveness check runs on the TCP probe', () => {
 
 test('every other caller keeps the synchronous check', () => {
   // A Promise handed to a synchronous caller is always truthy.
-  assert.match(devSource, /isPortListening: hasListenEntry,/);
-  const calls = devSource.match(/(?<!function )\bisPortListening\(/g) || [];
+  assert.match(read('dev-stack', 'port-kill.cjs'), /isPortListening: hasListenEntry,/);
+  const modules = fs.readdirSync(path.join(__dirname, 'dev-stack'));
+  const all = [devSource, ...modules.map((file) => read('dev-stack', file))].join('\n');
+  const calls = all.match(/(?<!function )\bisPortListening\(/g) || [];
   assert.equal(calls.length, 1, 'only the liveness check may call the async probe');
 });
 

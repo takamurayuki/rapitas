@@ -19,6 +19,8 @@ const devOwner = require('./dev-owner.cjs');
 // Handle-fallback audits must not land in rapitas-desktop/.data during tests.
 process.env.RAPITAS_KILL_AUDIT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-owner-audit-'));
 const vk = require('../../scripts/process-kill/verified-kill.cjs');
+const source = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
+const WRAPPER_SCRIPT = '../../rapitas-frontend/scripts/dev-with-cache-check.js';
 
 const T0 = Date.parse('2026-11-27T20:00:00Z');
 const at = (ms) => vk.msToTicks(ms);
@@ -50,7 +52,7 @@ function deps(rows, opts = {}) {
 }
 
 test('the backend start passes the owner token, so the exit-75 restart inherits it', () => {
-  const src = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
+  const src = source('dev.js');
   const start = src.slice(
     src.indexOf('function startBackend('),
     src.indexOf('function startBackend(') + 4000,
@@ -255,9 +257,7 @@ test('killProcessTree kills the recorded child and its newer descendants', () =>
 });
 
 test('frontend wrapper: dev.js gone twice, it kills next dev by identity and exits', async () => {
-  const {
-    watchOwnerAndCleanup,
-  } = require('../../rapitas-frontend/scripts/dev-with-cache-check.js');
+  const { watchOwnerAndCleanup } = require(WRAPPER_SCRIPT);
   const reads = [null, null];
   const kills = [];
   const exits = [];
@@ -297,9 +297,7 @@ test('frontend wrapper: dev.js gone twice, it kills next dev by identity and exi
 });
 
 test('frontend wrapper: a reused owner PID also stops it; no owner means no watch', async () => {
-  const {
-    watchOwnerAndCleanup,
-  } = require('../../rapitas-frontend/scripts/dev-with-cache-check.js');
+  const { watchOwnerAndCleanup } = require(WRAPPER_SCRIPT);
   // Reused: born 2 s after the owner (outside the 1 s tolerance), another exe.
   const other = { birth: at(T0 + 2_000), exe: 'notepad.exe' };
   const exits = [];
@@ -322,17 +320,12 @@ test('frontend wrapper: a reused owner PID also stops it; no owner means no watc
     console.warn = warn;
   }
   assert.deepEqual(exits, [1]);
-  const src = fs.readFileSync(
-    path.join(__dirname, '..', '..', 'rapitas-frontend', 'scripts', 'dev-with-cache-check.js'),
-    'utf8',
-  );
+  const src = source(WRAPPER_SCRIPT);
   assert.match(src, /if \(owner\) watchOwnerAndCleanup\(\{ owner \}\);/);
 });
 
 test('frontend owner cleanup protects the 3001 listener and audits an unavailable lookup', async () => {
-  const {
-    watchOwnerAndCleanup,
-  } = require('../../rapitas-frontend/scripts/dev-with-cache-check.js');
+  const { watchOwnerAndCleanup } = require(WRAPPER_SCRIPT);
   const owner = { pid: 38140, birth: at(T0), exe: 'node.exe' };
   const rows = [
     row(process.pid, 1, T0),
@@ -498,16 +491,22 @@ test('PID files carry the exact identity read at spawn, nothing else', () => {
   devOwner.recordSpawnIdentitySync(child, () => ({ ...oldBackend, pid: 7103 }));
   assert.deepEqual(devOwner.identityFields(7103), { birth: oldBackend.birth, exe: 'bun.exe' });
   assert.deepEqual(devOwner.identityFields(7999), {});
-  const src = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
-  assert.doesNotMatch(src, /spawnedAtMs: Date\.now\(\)/);
+  const src = source('dev.js');
+  assert.doesNotMatch(src + source('dev-stack/pid-files.cjs'), /spawnedAtMs: Date\.now\(\)/);
   assert.match(src, /devOwner\.recordSpawnIdentitySync\(frontend\)/);
 });
 
-test('dev.js routes restart, cleanup and port freeing through the allow-listed sources', () => {
-  const src = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
-  for (const source of ['dev-restart-backend', 'dev-cleanup', 'dev-port-free']) {
-    assert.ok(src.includes(`own('${source}'`), `dev.js has no own('${source}', ...) call`);
-  }
+test('restart, cleanup and port freeing go through the allow-listed sources', () => {
+  for (const [file, id] of [
+    ...['port-kill', 'port-free', 'pid-files'].map((n) => [`dev-stack/${n}.cjs`, 'dev-port-free']),
+    ...['stray-bun', 'stray-helpers'].map((n) => [`dev-stack/${n}.cjs`, 'dev-restart-backend']),
+    ['dev.js', 'dev-cleanup'],
+  ])
+    assert.ok(source(file).includes(`own('${id}'`), `${file} has no own('${id}', ...) call`);
+  const src = source('dev.js');
+  // The modules cannot ask for it themselves: dev.js hands `own` to each.
+  for (const f of ['StrayHelperKillers', 'PortKillers', 'PortFreer', 'PidFiles', 'StrayBunKillers'])
+    assert.match(src, new RegExp(String.raw`create${f}\(\{\s*own\b`));
   assert.match(
     src,
     /const own = \(source, reason, extra\) => \(\{ source, backendPolicy: OWN_BACKEND/,
