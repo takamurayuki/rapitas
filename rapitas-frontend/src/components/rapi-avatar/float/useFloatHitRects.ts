@@ -11,6 +11,7 @@
 import { useEffect } from 'react';
 import { hitRectsOf, type HitRect } from './rapi-float-protocol';
 import { invokeQuietly } from './tauri-bus';
+import { subtractRects } from '../split/rapi-cutouts';
 
 /**
  * Everything of hers that takes a click: the avatar, her bubbles (the status
@@ -56,6 +57,8 @@ const PAD_PX = 4;
 
 type Send = (rects: HitRect[]) => void;
 
+const NO_CUTOUTS: readonly HitRect[] = [];
+
 /** Module-level so the effect below is not torn down on every render. */
 const sendToRust: Send = (rects) => invokeQuietly('set_rapi_float_hit_rects', { rects });
 
@@ -70,9 +73,16 @@ const sendToRust: Send = (rects) => invokeQuietly('set_rapi_float_hit_rects', { 
  *
  * @param active - False while she is hidden; then nothing is hers / 表示中か
  * @param send - Where the rectangles go; injectable for tests / 送信先
+ * @param cutouts - The main window's open menus; clicks there go to them / 通す矩形
  */
-export function useFloatHitRects(active: boolean, send: Send = sendToRust): void {
+export function useFloatHitRects(
+  active: boolean,
+  send: Send = sendToRust,
+  cutouts: readonly HitRect[] = NO_CUTOUTS,
+): void {
+  const cutoutKey = JSON.stringify(cutouts);
   useEffect(() => {
+    const holes = JSON.parse(cutoutKey) as HitRect[];
     let last = '';
     let holding = false;
     let measuredAt = 0;
@@ -105,7 +115,7 @@ export function useFloatHitRects(active: boolean, send: Send = sendToRust): void
         ? []
         : holding
           ? [{ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }]
-          : hitRectsOf(document.querySelectorAll(HIT_SELECTOR), PAD_PX);
+          : subtractRects(hitRectsOf(document.querySelectorAll(HIT_SELECTOR), PAD_PX), holes);
       const key = JSON.stringify(rects);
       if (key === last) return;
       last = key;
@@ -162,5 +172,5 @@ export function useFloatHitRects(active: boolean, send: Send = sendToRust): void
       document.removeEventListener('pointerup', onUp, true);
       document.removeEventListener('pointercancel', onUp, true);
     };
-  }, [active, send]);
+  }, [active, send, cutoutKey]);
 }
