@@ -18,6 +18,7 @@ import { linkTaskToMiss, autoLinkMatchingMisses } from '../search/search-miss-se
 import { withTaskLifecycleLock } from '../workflow/task-lifecycle-lock';
 import { buildTaskUpdate } from './task-update-data';
 import { applyTaskUpdateEffects, recalcParentActualHours } from './task-update-effects';
+import { expireQuestionHold } from '../workflow/question-timeout/question-hold-record';
 import type { CreateTaskInput, UpdateTaskInput } from './task-mutation.types';
 
 export { TASK_FULL_INCLUDE } from './task-include';
@@ -159,9 +160,16 @@ export async function updateTask(prisma: PrismaInstance, taskId: number, input: 
   // NOTE: A description change reads then writes under the lifecycle lock, so
   // another change cannot slip in and skew which sections count as new.
   // Callers must not already hold the lock (it is not re-entrant).
-  const write = () => writeTask(prisma, taskId, fields, expectedCriteriaRevision);
-  const currentTask =
-    fields.description !== undefined ? await withTaskLifecycleLock(taskId, write) : await write();
+  // NOTE: Setting autoRunExcluded takes a question hold over first, under the
+  // same lock the hold is placed in, so no hold lands between the take-over
+  // and the write (task 1654). A failure aborts the PATCH.
+  const settingExclusion = fields.autoRunExcluded !== undefined;
+  const write = async () => {
+    if (settingExclusion) await expireQuestionHold(prisma, taskId, 'operator_patch');
+    return writeTask(prisma, taskId, fields, expectedCriteriaRevision);
+  };
+  const locked = fields.description !== undefined || settingExclusion;
+  const currentTask = locked ? await withTaskLifecycleLock(taskId, write) : await write();
 
   return applyTaskUpdateEffects(prisma, { taskId, fields, labelIds, currentTask });
 }

@@ -41,6 +41,7 @@ import { resolveForbiddenChangePlanHold } from '../forbidden-change-plan-hold';
 import { isManualPlanApprovalHeld } from '../plan-auto-approve';
 import { isAutoResumablePauseStatus, narrowAutoRunStatus } from './theme-auto-run-types';
 import { releaseThemeSlot } from './parallel/theme-active-set';
+import { expireQuestionHold, isExcludedByOperator } from '../question-timeout/question-hold-record';
 
 const log = createLogger('workflow:approval-pause-release');
 
@@ -131,7 +132,8 @@ export async function resolveApprovalPauseFacts(
   return {
     pauseStatus,
     planApproved,
-    autoRunExcluded: !!task?.autoRunExcluded,
+    // A question hold alone is not the operator's "do not select" (task 1654).
+    autoRunExcluded: await isExcludedByOperator(prisma, taskId, !!task?.autoRunExcluded),
     forbiddenChangeHeld: !!forbiddenHold,
     manualRejectionHeld,
   };
@@ -170,6 +172,16 @@ export async function releaseApprovalPause(
         .catch(() => null);
       if (!current?.autoRunExcluded) return false;
     }
+    // Take a question hold over AFTER excluding: the other order could leave
+    // the task unexcluded for good if this pass died in between (task 1654).
+    const handedOver = await expireQuestionHold(prisma, taskId, 'approval_pause_release').then(
+      () => true,
+      (err) => {
+        log.warn({ err, taskId }, '[approval-pause-release] question hold hand-over failed');
+        return false;
+      },
+    );
+    if (!handedOver) return false;
   }
 
   const freed = await releaseThemeSlot(

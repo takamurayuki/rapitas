@@ -14,6 +14,7 @@ import { parseSpecArray } from '../../../intake/spec-quality-checker';
 import { recordTaskFit, TASK_FIT_CAUSES, withDecisions } from '../task-fit-apply';
 import { hasBeenSplit, isSplitChild, SPLIT_MARKER_PREFIX } from './task-fit-split-judge';
 import { undoPartialSplit } from './task-fit-split-undo';
+import { isExcludedByOperator } from '../../question-timeout/question-hold-record';
 import {
   assignLeftoverCriteria,
   withCommonCriteria,
@@ -200,7 +201,8 @@ async function split(
     });
     if (!written.ok) throw new Error(`criteria refused: ${written.reason}`);
     narrowed = true;
-    if (!task.autoRunExcluded) {
+    // A question hold alone must not be inherited by the parts (task 1654).
+    if (!(await isExcludedByOperator(prisma, taskId, task.autoRunExcluded))) {
       for (const id of followUps) {
         await prisma.task.update({ where: { id }, data: { autoRunExcluded: false } });
       }

@@ -36,6 +36,10 @@ export interface UserSettingsUpdateBody {
   autoRunMaxConcurrency?: number;
   /** Per-theme auto-run concurrency 1..4 (task 1552); capped by the global value, the env var wins. */
   autoRunMaxConcurrencyPerTheme?: number;
+  /** Question auto-answer on/off (task 1654; file-backed, no DB column). */
+  questionAutoAnswerEnabled?: boolean;
+  /** Minutes an unanswered question waits, 5..240 (task 1654); the env var wins. */
+  questionAutoAnswerMinutes?: number;
   /** Local "HH:MM" the nightly backlog self-refill window opens ('' = self-refill off). */
   selfRefillWindowStart?: string;
   /** Dev: auto-restart when merged-but-inactive commits are detected on origin (file-backed, no DB column). */
