@@ -203,7 +203,7 @@ flowchart LR
 切り替えは評価の結果を見てから運用で行います。
 
 1. バックエンドが暇なときに評価スクリプトを実行し、hit@5 と MRR を比べる。
-2. 切り替えるなら `RAPITAS_EMBEDDING_MODEL` に新しいモデル名を設定する。e5 系は検索文に `query: `、保存文に `passage: ` が自動で付く。
+2. 切り替えるなら `RAPITAS_EMBEDDING_MODEL` に新しいモデル名を設定する。e5 系は検索文の先頭に `query:`、保存文の先頭に `passage:` が自動で付き、どちらもコロンの直後に半角空白が1つ入る。
 3. 既存の再索引（`RAPITAS_KB_REINDEX_AUTO`、分割は `RAPITAS_KB_REINDEX_BATCH_SIZE` と `RAPITAS_KB_REINDEX_PAUSE_MS`）で索引を作り直す。作り直しが終わるまで、新しいモデルで埋め込んだ行だけがベクトル検索に出る。
 4. 類似度の下限（0.55）と重複の判定のしきい値を、新しいモデルで測り直す。
 
