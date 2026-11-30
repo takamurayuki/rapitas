@@ -5,6 +5,7 @@
  * (task 573 B). Split out of auto-run-selection.ts (file-size limit) and re-exported there.
  */
 import { globHits } from './parallel/conflict-prone-files';
+import { timeStageSync } from './tick/tick-stage-timer';
 
 /**
  * Path-boundary-safe file match: equal, or one is the other's `/`-suffix.
@@ -73,5 +74,7 @@ export function overlappingFiles(planFiles: string[], openPrFiles: string[]): st
  * @returns True when at least one file overlaps / 重複があればtrue
  */
 export function hasScopeOverlap(planFiles: string[], openPrFiles: string[]): boolean {
-  return overlappingFiles(planFiles, openPrFiles).length > 0;
+  // NOTE: Timed here, not at the three callers (selection walk, parallel walk, CI-wait filter),
+  // so every open-PR comparison of a tick counts as overlap_judge (task 1673).
+  return timeStageSync('overlap_judge', () => overlappingFiles(planFiles, openPrFiles).length > 0);
 }

@@ -51,6 +51,8 @@ export interface BlockedTaskReason {
    * 呼び出し元が既に記録した cause
    */
   alreadyRecordedCause?: string;
+  /** Stages stored on the row instead of the derived ones, for rows readers already search by. / 行に入れる段階の指定 */
+  rowStatus?: { fromStatus: string | null; toStatus: string };
 }
 
 /** Input of `writeBlockedTaskWithReason`. */
@@ -58,9 +60,9 @@ export interface BlockedTaskWriteInput extends BlockedTaskReason {
   /** Task to block. / ブロックするタスク */
   taskId: number;
   /** Extra task fields written with the hold. / 同時に書くタスクの項目 */
-  data?: Prisma.TaskUpdateInput;
+  data?: Prisma.TaskUpdateInput | Prisma.TaskUncheckedUpdateInput;
   /** Values the task must still hold at write time, or nothing is written. / 書き込み時の前提値 */
-  expected?: { status?: string; workflowStatus?: string | null };
+  expected?: { status?: string; workflowStatus?: string | null; updatedAt?: Date };
 }
 
 /** Result of a reasoned hold write. */
@@ -93,7 +95,11 @@ export async function writeBlockedTaskWithReasonInTx(
     select: { updatedAt: true, status: true, workflowStatus: true },
   });
   if (!current) throw new Error(`Cannot block missing task ${taskId}`);
-  const where: Prisma.TaskWhereUniqueInput = { id: taskId, updatedAt: current.updatedAt };
+  // A caller that decided on an earlier read passes that revision, so a change since then wins.
+  const where: Prisma.TaskWhereUniqueInput = {
+    id: taskId,
+    updatedAt: expected.updatedAt ?? current.updatedAt,
+  };
   if (expected.status !== undefined) where.status = expected.status;
   // An explicit null must stay in the condition; omitting it would match any workflowStatus.
   if (expected.workflowStatus !== undefined) where.workflowStatus = expected.workflowStatus;
@@ -140,11 +146,19 @@ export async function writeBlockedTaskWithReasonInTx(
     mismatchedCause = input.alreadyRecordedCause;
   }
 
-  const fromStatus = current.workflowStatus ?? current.status;
+  const stage = current.workflowStatus ?? current.status;
   // NOTE: toStatus keeps the workflow stage (never 'blocked'): blocked-retry-resume-stage reads it
   // as the resume stage. The hold itself is findable through metadata.taskStatusTo.
   // A hold that also rewrites the stage records the stage written with it (the post-write stage).
-  const toStatus = typeof data.workflowStatus === 'string' ? data.workflowStatus : fromStatus;
+  const derivedTo = typeof data.workflowStatus === 'string' ? data.workflowStatus : stage;
+  const question =
+    !input.rowStatus && derivedTo === 'awaiting_question'
+      ? await readPendingQuestion(tx, taskId)
+      : null;
+  const { fromStatus, toStatus } = input.rowStatus ?? {
+    fromStatus: question ? question.fromStatus : stage,
+    toStatus: derivedTo,
+  };
   await tx.workflowTransition.create({
     data: {
       taskId,
@@ -155,6 +169,7 @@ export async function writeBlockedTaskWithReasonInTx(
       phase: input.phase ?? null,
       executionId: input.executionId ?? null,
       metadata: JSON.stringify({
+        ...question?.resume,
         ...input.metadata,
         reason: input.reason,
         source: input.source,
@@ -181,6 +196,22 @@ export async function writeBlockedTaskWithReason(
 ): Promise<BlockedTaskWriteResult> {
   assertReason(input);
   return db.$transaction((tx) => writeBlockedTaskWithReasonInTx(tx, input));
+}
+
+/**
+ * The answer handlers resume from the newest `toStatus='awaiting_question'` row, which a hold on
+ * a waiting task becomes — so it must carry the question's resume data forward.
+ */
+async function readPendingQuestion(tx: BlockTx, taskId: number) {
+  const latest = await tx.workflowTransition.findFirst({
+    where: { taskId, toStatus: 'awaiting_question' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { fromStatus: true, metadata: true },
+  });
+  if (!latest) return null;
+  const { previousStatus, kind } = parseMetadata(latest.metadata);
+  // JSON.stringify drops undefined values, so absent fields are not copied.
+  return { fromStatus: latest.fromStatus, resume: { previousStatus, kind } };
 }
 
 /** Reads a stored metadata column; anything that is not a JSON object counts as empty. */

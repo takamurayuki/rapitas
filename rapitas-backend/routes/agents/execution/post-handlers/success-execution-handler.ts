@@ -1,4 +1,3 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 /**
  * execution/success-execution-handler
  *
@@ -9,21 +8,13 @@ import { writeBlockedTask } from '../../../../services/workflow/blocked-task-wri
  * Separated from execute-post-handler.ts to keep each file under 500 lines.
  */
 
-import { exec } from 'node:child_process';
-import { promisify } from 'node:util';
 import { prisma } from '../../../../config/database';
 import { createLogger } from '../../../../config/logger';
-
-// Async git so the post-execution revert never blocks the single-threaded event
-// loop. Synchronous execSync('git reset/clean', timeout 30s) here would freeze
-// ALL HTTP requests (e.g. the UI's GET /tasks/:id) for up to 30s when a git op
-// is slow/locked — the "Request timeout after 30001ms" the user saw.
-const execAsync = promisify(exec);
 import { updateSessionStatusWithRetry } from '../shared/session-helpers';
 import { readSessionMode } from '../shared/session-mode';
 import { reviewAndCommitWorktree } from './post-execution-review';
 import { detectExecutionFailures } from '../shared/execution-output-validator';
-import { isIsolatedWorktree } from '../research/research-output-utils';
+import { blockOnFailureMarkers } from './success-execution-failure-block';
 import { advanceManagedPlanningPhase } from './dev-mode-planning-advance';
 import type { ExecuteTaskResult } from './execute-post-handler';
 
@@ -94,89 +85,17 @@ export async function handleSuccessfulExecution(
     .findUnique({ where: { id: configId }, select: { agentType: true } })
     .catch(() => null);
   const earlyIsCodexAgent = earlyAgentConfig?.agentType === 'codex';
-  if (
-    failureSignals.length > 0 &&
-    !completedPlanningPhase &&
-    !alreadyCompleted &&
-    !earlyIsCodexAgent
-  ) {
-    log.error(
-      {
-        taskId: taskIdNum,
-        signals: failureSignals.map((s) => s.pattern),
-        firstExcerpt: failureSignals[0]?.excerpt,
-      },
-      '[API] Execution reported success but verification output contains failure markers — marking session failed',
-    );
-
-    // NOTE: Revert is only appropriate when workflow enforcement was active
-    // and the agent ignored it (no plan.md saved). For codex agents that run
-    // without enforcement, the absence of plan.md is EXPECTED — codex's job
-    // is to implement directly. Reverting in that case would discard
-    // legitimate work the user wanted. Look up the agent type to decide.
-    const agentConfig = await prisma.aIAgentConfig
-      .findUnique({ where: { id: configId }, select: { agentType: true } })
-      .catch(() => null);
-    const isCodexAgent = agentConfig?.agentType === 'codex';
-    const planFile = await prisma.workflowFile
-      .findFirst({ where: { taskId: taskIdNum, fileType: 'plan' }, select: { id: true } })
-      .catch(() => null);
-    // Revert ONLY when the workflow path was active (non-codex agent) and
-    // plan.md is missing — otherwise the agent ignored the workflow and
-    // shouldn't be allowed to commit unverified changes.
-    if (!planFile && !isCodexAgent && !isIsolatedWorktree(executionDir)) {
-      log.warn(
-        { taskId: taskIdNum, executionDir },
-        '[API] Skipping hard reset — executionDir is the main checkout, not an isolated worktree (would clobber uncommitted work)',
-      );
-    } else if (!planFile && !isCodexAgent) {
-      try {
-        await execAsync('git reset --hard HEAD', { cwd: executionDir, timeout: 30000 });
-        await execAsync('git clean -fd', { cwd: executionDir, timeout: 30000 });
-        log.info(
-          { taskId: taskIdNum, executionDir },
-          '[API] Reverted unauthorized agent changes (no plan.md + verification failed)',
-        );
-      } catch (revertErr) {
-        log.warn(
-          { err: revertErr, taskId: taskIdNum },
-          '[API] Failed to revert worktree after detecting failure markers',
-        );
-      }
-    } else if (isCodexAgent) {
-      log.info(
-        { taskId: taskIdNum },
-        '[API] Skipping worktree revert: codex agent runs without workflow enforcement, diff is preserved for manual review',
-      );
-    }
-
-    await writeBlockedTask(prisma, taskIdNum).catch((e: unknown) =>
-      log.error(
-        { err: e },
-        `[API] Failed to update task ${taskIdNum} to blocked after detecting failure markers`,
-      ),
-    );
-
-    const revertNote = !planFile
-      ? ' worktree の未承認変更は破棄しました。タスクを再実行すれば調査・計画フェーズからやり直します。'
-      : '';
-    await prisma.agentSession
-      .update({
-        where: { id: sessionId },
-        data: {
-          status: 'failed',
-          completedAt: new Date(),
-          errorMessage: `Verification failed: ${failureSignals.map((s) => s.pattern).join(', ')}.${revertNote}`,
-        },
-      })
-      .catch((e: unknown) =>
-        log.error(
-          { err: e },
-          `[API] Failed to update session ${sessionId} to failed after detecting failure markers`,
-        ),
-      );
-    return;
-  }
+  const blockedByMarkers = await blockOnFailureMarkers({
+    taskId: taskIdNum,
+    sessionId,
+    configId,
+    executionDir,
+    signals: failureSignals,
+    completedPlanningPhase,
+    alreadyCompleted,
+    isCodexAgentRun: earlyIsCodexAgent,
+  });
+  if (blockedByMarkers) return;
   if (failureSignals.length > 0 && completedPlanningPhase) {
     log.info(
       {
