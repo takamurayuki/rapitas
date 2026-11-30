@@ -17,28 +17,18 @@
  */
 import { useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import { X } from 'lucide-react';
+import { Columns2, X } from 'lucide-react';
 import { ExecutionItem } from '../../resumable-executions/ExecutionItem';
 import type { ResumableExecution } from '../../resumable-executions/types';
 import { taskIdFromLocation } from '../intake';
-import { RAPI_BUBBLE_Z } from '@/lib/pane-layering';
 import type { PanelPlacement } from '../avatar/drag';
-import { BUBBLE_COLORS, SpeechBubble } from '../avatar/SpeechBubble';
+import { RapiPanelFrame } from './RapiPanelFrame';
 import { RapiPrompt } from './RapiPrompt';
 import { RapiThread, useRapiConversation } from './conversation';
 import { RapiSpaceSwitcher, useRapiSpaces } from './spaces';
 import { usePanelPresence } from './usePanelPresence';
 import { JumpToLatestButton, useChatFollow } from '@/components/ui/chat';
 import { useRapiEnvironment, useRapiLocation } from '../float/rapi-environment';
-
-/**
- * How tall the panel is when the window has room.
- *
- * A conversation needs a fixed frame to scroll inside: sized to its
- * content, the panel grew with every line and the box jumped down the
- * screen as she answered.
- */
-const PANEL_HEIGHT_PX = 600;
 
 interface RapiAvatarPanelProps {
   executions: ResumableExecution[];
@@ -68,6 +58,13 @@ interface RapiAvatarPanelProps {
    * it just does not throw the work away.
    */
   open: boolean;
+  /**
+   * Whether it is drawn as the split pane's body instead of her bubble.
+   * Always shown then, and not closed by a click elsewhere. / 分割表示か
+   */
+  split?: boolean;
+  /** Switches between floating and the split pane. / 分割表示の切り替え */
+  onToggleSplit?: () => void;
 }
 
 /**
@@ -87,6 +84,8 @@ export function RapiAvatarPanel({
   placement,
   dark,
   open,
+  split = false,
+  onToggleSplit,
 }: RapiAvatarPanelProps) {
   const t = useTranslations('banner');
   const ta = useTranslations('rapiAvatar');
@@ -153,7 +152,8 @@ export function RapiAvatarPanel({
   );
 
   const bubble = useRef<HTMLDivElement>(null);
-  usePanelPresence(bubble, open, onClose, !!useRapiEnvironment()?.floating);
+  // The pane stays until switched back, so a click elsewhere does not close it.
+  usePanelPresence(bubble, open && !split, onClose, !!useRapiEnvironment()?.floating);
 
   // Follow new lines only after you send or while you are at the bottom;
   // otherwise offer the ▽. Keyed on the last line, not the count: the
@@ -171,32 +171,13 @@ export function RapiAvatarPanel({
   const tc = useTranslations('copilot.chatFeel');
 
   return (
-    <SpeechBubble
+    <RapiPanelFrame
+      split={split}
+      open={open}
+      placement={placement}
+      dark={dark}
+      heading={heading}
       innerRef={bubble}
-      role="dialog"
-      aria-label={heading}
-      tailSide={placement.side === 'above' ? 'bottom' : 'top'}
-      tailOffsetPx={placement.tailOffsetPx}
-      {...BUBBLE_COLORS[dark ? 'dark' : 'light']}
-      style={{
-        position: 'fixed',
-        right: placement.right,
-        ...(placement.side === 'above' ? { bottom: placement.bottom } : { top: placement.top }),
-        width: placement.width,
-        height: Math.min(PANEL_HEIGHT_PX, placement.maxHeightPx),
-        zIndex: RAPI_BUBBLE_Z,
-        pointerEvents: 'auto',
-        // Hidden rather than removed: out of the accessibility tree and out
-        // of hit-testing, while the state and any request in flight stay.
-        ...(open ? {} : { display: 'none' }),
-      }}
-      // No radius or border class: the bubble owns both, and its radius is
-      // asymmetric where the tail leaves. `shadow-lg` not `shadow-xl` —
-      // overlays get one elevation level (docs/design/ui-design-language.md).
-      // Width from `placement` (448px, narrowed to the window). It was
-      // 320px, which made the box too cramped to write a request in
-      // (reported 2026-11-14).
-      className="flex flex-col shadow-lg"
     >
       {/* No name here any more. A bar reading 「ラピ」 above her own speech
           bubble said nothing the bubble did not: she is the thing you just
@@ -217,14 +198,36 @@ export function RapiAvatarPanel({
             {interruptedCount > 0 && t('resumableCount', { count: interruptedCount })}
           </span>
         )}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t('closeAll')}
-          className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        {onToggleSplit && (
+          <button
+            type="button"
+            onClick={onToggleSplit}
+            aria-pressed={split}
+            aria-label={ta(split ? 'split.exit' : 'split.enter')}
+            title={ta(split ? 'split.exit' : 'split.enter')}
+            data-rapi-split-toggle="true"
+            // Same active colours as the task detail's split toggle, so "this is
+            // on" reads the same across the app.
+            className={`ml-auto rounded p-1 transition-colors ${
+              split
+                ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400'
+                : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {/* In the pane she stays until switched back, so there is no close. */}
+        {!split && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('closeAll')}
+            className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       {spaces.problem && (
@@ -289,6 +292,6 @@ export function RapiAvatarPanel({
           </button>
         </div>
       )}
-    </SpeechBubble>
+    </RapiPanelFrame>
   );
 }
