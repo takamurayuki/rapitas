@@ -1,4 +1,8 @@
-import { writeBlockedTask } from './blocked-task-write';
+import {
+  writeBlockedTask,
+  writeBlockedTaskWithReason,
+  type BlockedTaskReason,
+} from './blocked-task-write';
 /**
  * Durable Blocked-Status Write
  *
@@ -28,6 +32,12 @@ export interface DurableBlockWriteOptions {
     title: string;
     message: string;
   };
+  /**
+   * Why the task is blocked. When given, the hold and its WorkflowTransition row are written in
+   * one transaction (task 1667); omitted, the legacy reason-less write is used.
+   * ブロック理由（指定時は理由の行と同一トランザクションで書く）
+   */
+  reason?: BlockedTaskReason;
 }
 
 /**
@@ -40,10 +50,12 @@ export interface DurableBlockWriteOptions {
 export async function writeBlockedStatusDurable(
   options: DurableBlockWriteOptions,
 ): Promise<boolean> {
-  const { taskId, log, source, notification } = options;
+  const { taskId, log, source, notification, reason } = options;
+  const cause = reason ? { cause: reason.cause } : {};
   const attempt = async () => {
     try {
-      await writeBlockedTask(prisma, taskId);
+      if (reason) await writeBlockedTaskWithReason(prisma, { taskId, ...reason });
+      else await writeBlockedTask(prisma, taskId);
       return true;
     } catch {
       return false;
@@ -52,11 +64,11 @@ export async function writeBlockedStatusDurable(
 
   if (await attempt()) return true;
 
-  log.warn({ taskId, source }, `[${source}] status=blocked write failed — retrying once`);
+  log.warn({ taskId, source, ...cause }, `[${source}] status=blocked write failed — retrying once`);
   if (await attempt()) return true;
 
   log.error(
-    { taskId, source },
+    { taskId, source, ...cause },
     `[${source}] status=blocked write failed twice — loop may re-enter; escalating`,
   );
   // Dynamic import mirrors the pre-existing orchestrator pattern (avoids a
@@ -68,7 +80,7 @@ export async function writeBlockedStatusDurable(
         title: notification.title,
         message: notification.message,
         link: `/tasks?taskId=${taskId}`,
-        metadata: { taskId, reason: 'block_write_failed', source },
+        metadata: { taskId, reason: 'block_write_failed', source, ...cause },
       }),
     )
     .catch(() => {});
