@@ -84,9 +84,14 @@ export interface EmbeddingIndexStatus {
  * @returns Pending count (never negative). / 未再埋め込み件数
  */
 export async function countReindexPending(model: string): Promise<number> {
-  const total = await prisma.knowledgeEntry.count();
-  const done = countEmbeddingsByModel()[model] ?? 0;
-  return Math.max(0, total - done);
+  const ids = (
+    await prisma.knowledgeEntry.findMany({
+      where: { validationStatus: { not: 'rejected' } },
+      select: { id: true },
+    })
+  ).map((row) => row.id);
+  const stored = getEmbeddingModels(ids);
+  return ids.filter((id) => stored.get(id) !== model).length;
 }
 
 /**
@@ -166,7 +171,10 @@ export async function runReindexBatch(options: ReindexOptions = {}): Promise<Rei
       try {
         // Title + content: the title carries the lesson's gist and matches the
         // task-title queries best; the write path embeds the same shape.
-        const { embedding, model: used } = await generateEmbedding(`${row.title}\n${row.content}`);
+        const { embedding, model: used } = await generateEmbedding(
+          `${row.title}\n${row.content}`,
+          'passage',
+        );
         // Re-read before saving: an update or revoke during the (slow) embedding
         // must not be overwritten by a vector of the old text.
         const now = await prisma.knowledgeEntry.findFirst({
@@ -175,6 +183,7 @@ export async function runReindexBatch(options: ReindexOptions = {}): Promise<Rei
         });
         if (
           !now ||
+          getActiveEmbeddingModel() !== used ||
           now.validationStatus === 'rejected' ||
           now.title !== row.title ||
           now.content !== row.content

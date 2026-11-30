@@ -27,6 +27,7 @@ mock.module('../../../config/logger', () => ({ createLogger: () => noop, logger:
 mock.module('../../../config/database', () => ({ prisma: db }));
 mock.module('../../memory/recall/hybrid-search', () => ({ searchKnowledgeHybrid: mockHybrid }));
 mock.module('../../memory/timeline', () => ({ appendEvent: mockAppend }));
+mock.module('../../../utils/ai-client', () => ({ sendAIMessage: async () => ({ content: '' }) }));
 mock.module('../../memory/recall/facet-index', () => ({
   getFacetDb: () => ({}),
   openFacetDb: () => ({}),
@@ -37,6 +38,7 @@ mock.module('../../memory/recall/facet-index', () => ({
 }));
 
 const { gatherDecisionEvidence } = await import('./gather-decision-evidence');
+const { answerQuestionWithEvidence } = await import('./answer-question');
 
 const Q = '自動実行の枠は進められるタスクにだけ使う';
 const NOW = new Date('2026-11-30T00:00:00Z');
@@ -135,6 +137,84 @@ beforeEach(() => {
 });
 
 describe('受入条件1: 関係する過去の知識が番号と日付つきで引かれる', () => {
+  const questionMarkdown = [
+    '# 質問',
+    Q,
+    '```json:options',
+    JSON.stringify({
+      kind: 'execution_continuation',
+      questions: [
+        {
+          id: 'Q1',
+          summary: Q,
+          options: [
+            { key: 'A', label: Q },
+            { key: 'B', label: '保留' },
+          ],
+          recommended: 'A',
+          recommendedReason: Q,
+        },
+      ],
+    }),
+    '```',
+  ].join('\n');
+
+  test('実回答の判断とモデル入力に K/D/A/T の番号・日付が入る', async () => {
+    fullDb();
+    mockHybrid.mockResolvedValue([hit(12, 0.9)]);
+    const chooser = mock(
+      async (_input: { prompt: string }) =>
+        '{"selections":[{"questionId":"Q1","selectedKey":"A","reason":"確認"}]}',
+    );
+    const result = await answerQuestionWithEvidence({
+      questionMarkdown,
+      useKnowledge: true,
+      taskId: 1606,
+      now: NOW,
+      chooser,
+    });
+    expect(result.outcome).toBe('answered');
+    for (const ref of [
+      'K-12（2026-11-20',
+      'D-3（2026-11-15',
+      'A-90（2026-11-18',
+      'T-60（2026-11-19',
+    ]) {
+      expect(result.decisionText).toContain(ref);
+      expect(chooser.mock.calls[0][0].prompt).toContain(ref);
+    }
+  });
+
+  test('検索結果の返却直前に取り消された知識が判断に入らない', async () => {
+    const row = kbRow(1);
+    db.knowledgeEntry = fakeModel([row]);
+    mockHybrid.mockImplementation(async () => {
+      row.validationStatus = 'rejected';
+      return [hit(1, 0.95)];
+    });
+    const result = await answerQuestionWithEvidence({
+      questionMarkdown,
+      useKnowledge: true,
+      now: NOW,
+      chooser: async () => '{"selections":[{"questionId":"Q1","selectedKey":"A","reason":"確認"}]}',
+    });
+    expect(result.decisionText).not.toContain('K-1');
+  });
+
+  test('過去時点では現在のタスク題名とテーマを根拠へ渡さない', async () => {
+    fullDb();
+    db.task = fakeModel([
+      { id: 50, title: 'LEAK_CURRENT_ANSWER_TITLE', themeId: 1 },
+      { id: 60, title: 'LEAK_CURRENT_BOUNCE_TITLE', themeId: 1 },
+    ]);
+    const evidence = await gatherDecisionEvidence(
+      { kind: 'question', text: Q, themeId: 1, asOf: at('2026-11-20') },
+      { now: NOW },
+    );
+    expect(evidence.text).toContain('T-60');
+    expect(evidence.text).not.toContain('LEAK_CURRENT');
+  });
+
   test('K-・D-・A-・T- が1件ずつ、YYYY-MM-DD の日付つきで出る', async () => {
     fullDb();
     mockHybrid.mockImplementation(async () => [hit(12, 0.9)]);
@@ -218,13 +298,14 @@ describe('受入条件5: 関連度の上限・下限と記録', () => {
     }));
     mockHybrid.mockImplementation(async () => [hit(1, 0.9)]);
     const b = await gatherDecisionEvidence(
-      { kind: 'question', text: Q, themeId: 4, files: ['a/b/c.ts'] },
+      { kind: 'question', text: Q, themeId: 4, files: ['a/b/c.ts'], gate: 'verify' },
       { now: NOW },
     );
     expect([...(mockHybrid.mock.calls[0][0].candidateIds as Set<number>)]).toEqual([1]);
     const facets = mockResolve.mock.calls[0][1] as Array<Row>;
     expect(facets).toContainEqual({ type: 'theme', value: '4' });
     expect(facets).toContainEqual({ type: 'file', value: 'a/b/c.ts' });
+    expect(facets).toContainEqual({ type: 'gate', value: 'verify' });
     expect(b.units[0].kind === 'single' && b.units[0].item.facetRel).toBe(1);
   });
 });

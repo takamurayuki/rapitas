@@ -6,7 +6,7 @@
  * deterministic order. Pure functions only.
  * NOT responsible for fetching items or rendering them.
  */
-import type { EvidenceUnit, RelevanceParts } from './evidence-types';
+import type { EvidenceItem, EvidenceUnit, RelevanceParts } from './evidence-types';
 
 /** Weights of the normalized vector / lexical / structural components. */
 export const RELEVANCE_WEIGHTS = { vector: 0.6, lexical: 0.3, facet: 0.1 } as const;
@@ -117,9 +117,8 @@ export function unitRelevance(u: EvidenceUnit): number {
 }
 
 function unitAt(u: EvidenceUnit): number {
-  return u.kind === 'single'
-    ? u.item.at.getTime()
-    : Math.max(...u.group.members.map((m) => m.at.getTime()));
+  const comparedAt = (item: EvidenceItem) => (item.comparedAt ?? item.at).getTime();
+  return u.kind === 'single' ? comparedAt(u.item) : Math.max(...u.group.members.map(comparedAt));
 }
 
 function unitId(u: EvidenceUnit): number {

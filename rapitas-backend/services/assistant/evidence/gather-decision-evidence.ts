@@ -60,6 +60,7 @@ export async function gatherDecisionEvidence(
   opts: { now?: Date } = {},
 ): Promise<EvidenceBundle> {
   const started = Date.now();
+  const now = opts.now ?? new Date();
   const sq = {
     text: target.text,
     themeId: target.themeId,
@@ -68,7 +69,7 @@ export async function gatherDecisionEvidence(
     excludeTransitionId: target.excludeTransitionId,
   };
   const [k, d, a, t, e] = await Promise.allSettled([
-    gatherKnowledge(target),
+    gatherKnowledge(target, now),
     fetchDecisionItems(sq),
     fetchAnswerItems(sq),
     fetchSimilarTaskItems(sq),
@@ -97,17 +98,22 @@ export async function gatherDecisionEvidence(
     selectUnits(singles(val(e, [])), EVIDENCE_LIMITS.episode),
   ];
   const selected = picks.flatMap((p) => p.kept);
-  const status =
-    failures === settled.length ? 'unavailable' : selected.length === 0 ? 'none' : 'ok';
+  const status = selected.length > 0 ? 'ok' : failures > 0 ? 'unavailable' : 'none';
   const withheld = knowledge.withheld;
   const missing = knowledge.missing;
-  const footer =
+  const conflictNote =
     withheld.length > 0
       ? `${WITHHELD_PREFIX}${withheld.join('・')}（読めない相手: ${missing.join('・') || '不明'}）`
-      : undefined;
+      : '';
+  const footer = [
+    conflictNote,
+    k.status === 'rejected' && status === 'ok' ? '過去の知識を取得できませんでした' : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
   const rendered = renderEvidence(selected, status, {
     maxChars: EVIDENCE_MAX_CHARS[target.kind],
-    now: opts.now ?? new Date(),
+    now,
     footer,
   });
   const units = rendered.kept;

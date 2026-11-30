@@ -39,7 +39,9 @@ export interface FacetReadDb {
  * @param path - DB file path (tests pass a temp dir). / DB ファイル
  * @returns Open database. / DB
  */
-export function openFacetDb(path = join(__dirname, '../../../data/knowledge-facets.db')): Database {
+const FACET_PATH = join(__dirname, '../../../data/knowledge-facets.db');
+
+export function openFacetDb(path = FACET_PATH): Database {
   const dir = posix.dirname(path.replace(/\\/g, '/'));
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const db = new Database(path);
@@ -58,6 +60,11 @@ export function openFacetDb(path = join(__dirname, '../../../data/knowledge-face
 }
 
 let shared: Database | null = null;
+
+/** 評価では稼働中の索引を読み取り専用で開く。索引がない環境では絞り込まない。 */
+export function openReadOnlyFacetDb(path = FACET_PATH): Database | null {
+  return existsSync(path) ? new Database(path, { readonly: true }) : null;
+}
 
 /**
  * Process-wide facet DB (opened lazily).

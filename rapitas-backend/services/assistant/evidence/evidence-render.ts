@@ -9,6 +9,7 @@
  */
 import { unitRelevance } from './evidence-relevance';
 import type {
+  EvidenceBundle,
   EvidenceItem,
   EvidenceStatus,
   EvidenceUnit,
@@ -106,22 +107,32 @@ export function renderEvidence(
   status: EvidenceStatus,
   opts: { maxChars: number; now: Date; footer?: string },
 ): { text: string; kept: EvidenceUnit[]; droppedByChars: number } {
-  const tail = opts.footer ? `\n\n${opts.footer}` : '';
+  const maxChars = Math.max(0, opts.maxChars);
+  const trimTo = (value: string, limit: number) =>
+    limit <= 0 ? '' : value.length <= limit ? value : `${value.slice(0, limit - 1)}…`;
+  const withFooter = (body: string) => {
+    const head = trimTo(body, maxChars);
+    const footer = trimTo(opts.footer ?? '', maxChars - head.length - 2);
+    return footer ? `${head}\n\n${footer}` : head;
+  };
   if (status === 'unavailable') {
-    return { text: `${EVIDENCE_UNAVAILABLE_TEXT}${tail}`, kept: [], droppedByChars: 0 };
+    return { text: withFooter(EVIDENCE_UNAVAILABLE_TEXT), kept: [], droppedByChars: 0 };
   }
   if (status === 'none' || units.length === 0) {
-    return { text: `${EVIDENCE_NONE_TEXT}${tail}`, kept: [], droppedByChars: 0 };
+    return {
+      text: withFooter(opts.footer ? '人の判断が必要' : EVIDENCE_NONE_TEXT),
+      kept: [],
+      droppedByChars: 0,
+    };
   }
-  // NOTE: the footer (withheld refs) counts toward the cap, so the cap holds (CX4).
-  const maxChars = Math.max(0, opts.maxChars - tail.length);
+  const bodyBudget = maxChars - (opts.footer ? opts.footer.length + 2 : 0);
   const full = renderUnits(units, opts.now, false);
-  if (full.length <= maxChars) return { text: `${full}${tail}`, kept: units, droppedByChars: 0 };
+  if (full.length <= bodyBudget) return { text: withFooter(full), kept: units, droppedByChars: 0 };
   let kept = [...units];
   let text = renderUnits(kept, opts.now, true);
   let dropped = 0;
   const suffix = () => `\n\nほか ${dropped} 件は字数上限で省略`;
-  while (kept.length > 0 && text.length + (dropped > 0 ? suffix().length : 0) > maxChars) {
+  while (kept.length > 0 && text.length + (dropped > 0 ? suffix().length : 0) > bodyBudget) {
     // Drop the least relevant WHOLE unit (a conflict group goes as one), latest first on ties.
     let worst = kept.length - 1;
     for (let i = kept.length - 1; i >= 0; i--) {
@@ -132,7 +143,7 @@ export function renderEvidence(
     text = renderUnits(kept, opts.now, true);
   }
   const body = `${text}${dropped > 0 ? suffix() : ''}`.trim();
-  return { text: `${body}${tail}`.trim(), kept, droppedByChars: dropped };
+  return { text: withFooter(body), kept, droppedByChars: dropped };
 }
 
 /**
@@ -159,7 +170,8 @@ export function wrapEvidenceForPrompt(text: string): string {
  * @returns Wire view. / 画面用の形
  */
 export function toEvidenceView(
-  bundle: { status: EvidenceStatus; units: EvidenceUnit[]; needsHuman: boolean },
+  bundle: Pick<EvidenceBundle, 'status' | 'units' | 'needsHuman'> &
+    Partial<Pick<EvidenceBundle, 'failedSources'>>,
   now: Date,
 ): EvidenceView {
   const items: EvidenceView['items'] = [];
@@ -176,5 +188,10 @@ export function toEvidenceView(
     if (u.kind === 'single') push(u.item, null);
     else for (const m of u.group.members) push(m, u.group);
   }
-  return { status: bundle.status, needsHuman: bundle.needsHuman, items };
+  const status = bundle.failedSources?.includes('knowledge')
+    ? 'unavailable'
+    : bundle.needsHuman && bundle.status === 'none'
+      ? 'ok'
+      : bundle.status;
+  return { status, needsHuman: bundle.needsHuman, items };
 }

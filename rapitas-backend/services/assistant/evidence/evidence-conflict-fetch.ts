@@ -24,6 +24,7 @@ export interface PartnerRow {
   content: string;
   createdAt: Date;
   updatedAt: Date;
+  entryVersion: number;
   validationStatus: string;
   sourceType: string;
   sourceRef: string | null;
@@ -35,7 +36,22 @@ export interface ConflictGraph {
   partners: PartnerRow[];
   /** Entry ids whose contradictions or partners were cut by the caps. */
   incompleteIds: Set<number>;
+  /** 矛盾の有無を照会した端点。 */
+  queriedIds: number[];
 }
+
+/** 判断が読む本文と採否状態。版照合にも同じ列を使う。 */
+export const EVIDENCE_ENTRY_SELECT = {
+  id: true,
+  title: true,
+  content: true,
+  createdAt: true,
+  updatedAt: true,
+  entryVersion: true,
+  validationStatus: true,
+  sourceType: true,
+  sourceRef: true,
+} as const;
 
 const CONTRADICTION_SELECT = {
   id: true,
@@ -47,16 +63,14 @@ const CONTRADICTION_SELECT = {
   createdAt: true,
 } as const;
 
-const PARTNER_SELECT = {
-  id: true,
-  title: true,
-  content: true,
-  createdAt: true,
-  updatedAt: true,
-  validationStatus: true,
-  sourceType: true,
-  sourceRef: true,
-} as const;
+/** 時点と有効期限に適合する知識だけを読む。 */
+export function evidenceEntryFilter(asOf: Date | undefined, now: Date) {
+  return {
+    validationStatus: { not: 'rejected' },
+    ...(asOf ? { createdAt: { lt: asOf }, updatedAt: { lt: asOf } } : {}),
+    OR: [{ expiresAt: null }, { expiresAt: { gt: asOf ?? now } }],
+  };
+}
 
 /**
  * Read the contradiction graph around the candidates.
@@ -68,15 +82,16 @@ const PARTNER_SELECT = {
  */
 export async function loadConflictGraph(
   ids: number[],
-  opts: { asOf?: Date; excluded?: ReadonlySet<number> } = {},
+  opts: { asOf?: Date; now: Date; excluded?: ReadonlySet<number> },
 ): Promise<ConflictGraph> {
   const { asOf } = opts;
   const excluded = opts.excluded ?? new Set<number>();
   // NOTE: with asOf a row updated at/after it holds content that did not exist then.
-  const timeFilter = asOf ? { createdAt: { lt: asOf }, updatedAt: { lt: asOf } } : {};
+  const active = evidenceEntryFilter(asOf, opts.now);
   const contradictions = new Map<number, ContradictionRow>();
   const partners: PartnerRow[] = [];
   const incompleteIds = new Set<number>();
+  const queriedIds: number[] = [];
   const seen = new Set<number>(ids);
   let frontier = ids;
   for (let hop = 0; hop < MAX_CONFLICT_HOPS && frontier.length > 0; hop++) {
@@ -85,8 +100,13 @@ export async function loadConflictGraph(
       for (const id of frontier) incompleteIds.add(id);
       break;
     }
+    queriedIds.push(...frontier);
     const found = (await prisma.knowledgeContradiction.findMany({
-      where: { OR: [{ entryAId: { in: frontier } }, { entryBId: { in: frontier } }] },
+      where: {
+        OR: [{ entryAId: { in: frontier } }, { entryBId: { in: frontier } }],
+        ...(contradictions.size > 0 ? { id: { notIn: [...contradictions.keys()] } } : {}),
+        ...(asOf ? { createdAt: { lt: asOf } } : {}),
+      },
       select: CONTRADICTION_SELECT,
       orderBy: { id: 'asc' },
       take: budget + 1,
@@ -109,12 +129,38 @@ export async function loadConflictGraph(
     const toLoad = next.slice(0, Math.max(0, room));
     if (toLoad.length === 0) break;
     const rows = (await prisma.knowledgeEntry.findMany({
-      where: { id: { in: toLoad }, validationStatus: { not: 'rejected' }, ...timeFilter },
-      select: PARTNER_SELECT,
+      where: { id: { in: toLoad }, ...active },
+      select: EVIDENCE_ENTRY_SELECT,
     })) as PartnerRow[];
     for (const r of rows) if (!excluded.has(r.id)) partners.push(r);
     const loaded = new Set(partners.map((p) => p.id));
     frontier = toLoad.filter((id) => loaded.has(id));
   }
-  return { contradictions: [...contradictions.values()], partners, incompleteIds };
+  return { contradictions: [...contradictions.values()], partners, incompleteIds, queriedIds };
+}
+
+/** 読み切った矛盾の追加・削除・解決を採否確定の直前に再確認する。 */
+export async function conflictGraphIsCurrent(graph: ConflictGraph, asOf?: Date): Promise<boolean> {
+  if (graph.queriedIds.length === 0 || graph.incompleteIds.size > 0) return true;
+  const current = await prisma.knowledgeContradiction.findMany({
+    where: {
+      OR: [{ entryAId: { in: graph.queriedIds } }, { entryBId: { in: graph.queriedIds } }],
+      ...(asOf ? { createdAt: { lt: asOf } } : {}),
+    },
+    select: CONTRADICTION_SELECT,
+    take: graph.contradictions.length + 1,
+  });
+  if (current.length !== graph.contradictions.length) return false;
+  const before = new Map(graph.contradictions.map((row) => [row.id, row]));
+  return current.every((row) => {
+    const previous = before.get(row.id);
+    return (
+      previous &&
+      row.entryAId === previous.entryAId &&
+      row.entryBId === previous.entryBId &&
+      row.resolution === previous.resolution &&
+      row.needsReview === previous.needsReview &&
+      row.resolvedAt?.getTime() === previous.resolvedAt?.getTime()
+    );
+  });
 }

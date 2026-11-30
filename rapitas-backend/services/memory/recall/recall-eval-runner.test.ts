@@ -7,6 +7,10 @@
  * キャッシュ: 同じ本文の埋め込みは2回目に作り直さない。全モデル・全方式で同じ質問を使う。
  */
 import { describe, expect, mock, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sqliteEvalCache } from '../../../scripts/knowledge-recall-eval';
 
 mock.module('../../../config/database', () => ({ prisma: {} }));
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
@@ -66,6 +70,46 @@ function deps(over: Record<string, unknown> = {}) {
 }
 
 describe('runRecallEval', () => {
+  test('有効4問のうち3問の正解が上位5件に入る評価で hit@5 は0.75になる', async () => {
+    const corpus = [...docs, { id: 4, title: '配布', content: '配布の条件' }];
+    const h = deps({
+      files: [
+        ...files,
+        { taskId: 13, content: '# 質問\n除外の効果を確認する\n使用知識 K-3' },
+        { taskId: 14, content: '# 質問\n配布時の条件を確認する\n使用知識 K-4' },
+      ],
+      allIds: corpus.map(({ id }) => id),
+      loadRows: async (ids: number[]) => corpus.filter(({ id }) => ids.includes(id)),
+      createEmbedder: async () => async (text: string) => [
+        Number(text.includes('枠')),
+        Number(text.includes('日本語')),
+        Number(text.includes('除外')),
+        text.includes('配布時') ? -1 : Number(text.includes('配布')),
+      ],
+    });
+    const result = await runRecallEval(h.deps);
+    expect(result.questions).toBe(4);
+    expect(result.noGold).toBe(1);
+    expect(
+      result.results.filter((row) => row.method === 'vector').map((row) => row.hitAt5),
+    ).toEqual([0.75, 0.75, 0.75]);
+  });
+
+  test('一時 SQLite のモデル別キャッシュで同じ本文の埋め込みが混ざらない', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rapitas-recall-eval-'));
+    const cache = sqliteEvalCache(dir);
+    try {
+      cache.set('model/a', 1, 'hash', [1]);
+      cache.set('model_a', 1, 'hash', [2]);
+      expect(cache.get('model/a', 1, 'hash')).toEqual([1]);
+      expect(cache.get('model_a', 1, 'hash')).toEqual([2]);
+      expect(cache.get('model/a', 1, 'new-hash')).toBeNull();
+    } finally {
+      cache.close();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   test('3モデル×引き方を同じ質問で比べ、正解なしの件数と偏りの注記を出す', async () => {
     const h = deps();
     const r = await runRecallEval(h.deps);
@@ -119,5 +163,37 @@ describe('runRecallEval', () => {
     const r = await runRecallEval(deps().deps);
     expect(r.decision.reason).toBe('insufficient_questions');
     expect(r.decision.switchTo).toBeNull();
+  });
+
+  test('正解が復元できる質問がゼロなら、復元不能の件数を報告して比較を保留する', async () => {
+    const r = await runRecallEval(
+      deps({
+        files: [{ taskId: 88, content: '# 質問\n現在の条件を確認する\n使用知識 K-88' }],
+      }).deps,
+    );
+    expect(r.questions).toBe(0);
+    expect(r.unrestored).toBe(1);
+    expect(r.noGold).toBe(0);
+    expect(r.comparisonComplete).toBe(false);
+    expect(r.decision.reason).toBe('incomplete');
+  });
+
+  test('本文の途中保存で失敗しても、成功済みの本文は次回に再利用する', async () => {
+    const cache = createMemoryEvalCache();
+    const first = deps({
+      cache: {
+        ...cache,
+        set: (model: string, id: number, hash: string, vec: number[]) => {
+          if (model === 'm-e5' && id === 2) throw new Error('cache down');
+          cache.set(model, id, hash, vec);
+        },
+      },
+    });
+    expect((await runRecallEval(first.deps)).comparisonComplete).toBe(false);
+    const again = deps({ cache });
+    expect((await runRecallEval(again.deps)).comparisonComplete).toBe(true);
+    expect(
+      again.calls.filter((call) => call.purpose === 'passage').map((call) => call.model),
+    ).toEqual(['m-e5', 'm-e5']);
   });
 });

@@ -7,12 +7,10 @@ import {
   countEmbeddingsByModel,
   getEmbeddingModels,
   closeVectorDb,
+  openVectorIndex,
 } from './vector-index';
 
-// This module has no injectable DB path — it always opens the real
-// data/knowledge-vectors.db file. Use a clearly out-of-range id band so these
-// tests can never collide with a real KnowledgeEntry id, and clean up
-// everything in afterAll so the shared file is left exactly as found.
+const testDb = openVectorIndex(':memory:');
 const TEST_ID_BASE = 999_900_000;
 const testIds: number[] = [];
 
@@ -157,22 +155,16 @@ describe('searchSimilar — candidateIds (task 1606)', () => {
 });
 
 describe('異なる次元のベクトル（task 1606 M4）', () => {
-  test('upsert で次元を更新し、次元の違うベクトルとは比較しない', async () => {
-    const { Database } = await import('bun:sqlite');
-    const { join } = await import('path');
+  test('upsert で次元を更新し、次元の違うベクトルとは比較しない', () => {
     const id = TEST_ID_BASE + 71;
     testIds.push(id);
     upsertEmbedding(id, [1, 0, 0], 'dim3', 'dim-test-model');
     upsertEmbedding(id, [1, 0, 0, 0], 'dim4', 'dim-test-model');
-    const raw = new Database(join(__dirname, '../../../data/knowledge-vectors.db'), {
-      readonly: true,
-    });
-    const row = raw
+    const row = testDb
       .query('SELECT dimension FROM embeddings WHERE knowledge_entry_id = ?')
       .get(id) as {
       dimension: number;
     };
-    raw.close();
     expect(row.dimension).toBe(4);
     // a 3-dim query must not be compared with the stored 4-dim vector
     const hits = searchSimilar([1, 0, 0], 10, 0, [], 'dim-test-model');

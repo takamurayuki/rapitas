@@ -21,6 +21,8 @@ export interface DecisionTarget {
   files?: string[];
   /** Question kind (execution_continuation / spec_change / ...). */
   questionKind?: string | null;
+  /** 判断に関係するゲート。 */
+  gate?: 'verify' | 'diff_review' | 'ci' | 'presave';
   /** Point-in-time cut-off: only records that existed before it are used. */
   asOf?: Date;
   /** Answer transition to leave out (the answer being reproduced). */
@@ -88,7 +90,13 @@ export interface ConflictGroup {
    * relevant enough to adopt), discarded_link (a side discarded by keep_a /
    * keep_b is still linked by an unresolved contradiction).
    */
-  reason: 'newer' | 'both_validated' | 'same_time' | 'adopted_below_floor' | 'discarded_link';
+  reason:
+    | 'newer'
+    | 'both_validated'
+    | 'same_time'
+    | 'adopted_below_floor'
+    | 'discarded_link'
+    | 'resolution_uncertain';
 }
 
 /** A selection unit: one item, or a conflict group that counts as one slot. */
@@ -96,7 +104,7 @@ export type EvidenceUnit =
   | { kind: 'single'; item: EvidenceItem }
   | { kind: 'group'; group: ConflictGroup };
 
-/** ok = at least one item; none = nothing cleared the floor; unavailable = every source failed. */
+/** ok は候補あり、none は該当なし、unavailable は候補なしで取得障害あり。 */
 export type EvidenceStatus = 'ok' | 'none' | 'unavailable';
 
 /** Everything gathered for one decision. */

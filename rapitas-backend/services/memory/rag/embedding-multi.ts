@@ -7,6 +7,8 @@
  * NOT responsible for the production model choice (embedding.ts).
  */
 
+import { configureOnnxRuntime } from './embedding-onnx';
+
 /** What a text is embedded for. e5 models are trained with distinct prefixes. */
 export type EmbeddingPurpose = 'query' | 'passage';
 
@@ -71,12 +73,7 @@ export async function createModelEmbedder(
     pipeline: (task: string, model: string) => Promise<unknown>;
     env?: { backends?: { onnx?: { wasm?: Record<string, unknown> } } };
   };
-  const wasm = mod.env?.backends?.onnx?.wasm;
-  // NOTE: same single-thread pinning as embedding.ts — multi-threaded WASM
-  // spawns blob-URL workers Bun cannot open, which crashes the process.
-  if (!wasm) throw new Error('ONNX WASM config surface not found');
-  wasm.numThreads = 1;
-  wasm.proxy = false;
+  if (!configureOnnxRuntime(mod)) throw new Error('ONNX WASM の単一スレッド設定を確認できません');
   const pipe = (await mod.pipeline('feature-extraction', model)) as ModelPipeline;
   return async (text, purpose) => {
     const out = await pipe(applyEmbeddingPrefix(model, text, purpose), {

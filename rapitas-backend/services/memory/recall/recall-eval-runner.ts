@@ -60,6 +60,7 @@ export interface EvalDeps {
 export interface EvalRun {
   questions: number;
   noGold: number;
+  unrestored: number;
   corpus: number;
   note: string;
   results: Array<{ model: string; method: string } & EvalSummary>;
@@ -104,13 +105,19 @@ const facetsOf = (q: EvalQuestion): Facet[] => [
  * @returns Metrics per (model, method), failures and the switch decision. / 評価結果
  */
 export async function runRecallEval(deps: EvalDeps): Promise<EvalRun> {
-  const { questions, noGold } = collectEvalQuestions(deps.files, deps.themeOf, deps.maxQuestions);
+  const collected = collectEvalQuestions(deps.files, deps.themeOf, deps.maxQuestions);
+  const { noGold } = collected;
   const corpusIds = sampleCorpusIds(
     deps.allIds,
-    questions.flatMap((q) => q.gold),
+    collected.questions.flatMap((q) => q.gold),
     deps.extra,
   );
   const rows = await deps.loadRows(corpusIds);
+  const recoverableIds = new Set(rows.map((row) => row.id));
+  const questions = collected.questions
+    .map((q) => ({ ...q, gold: q.gold.filter((id) => recoverableIds.has(id)) }))
+    .filter((q) => q.gold.length > 0);
+  const unrestored = collected.unrestored + collected.questions.length - questions.length;
   const lexIndex = buildLexicalIndex(
     rows.map((r) => ({
       ...r,
@@ -158,11 +165,21 @@ export async function runRecallEval(deps: EvalDeps): Promise<EvalRun> {
         const hash = createContentHash(text);
         const cached = deps.cache.get(model, r.id, hash);
         const vec = cached ?? (await embed(text, 'passage'));
+        if (vec.length === 0 || vec.some((n) => !Number.isFinite(n))) {
+          throw new Error('評価用の本文ベクトルが不正です');
+        }
         if (!cached) deps.cache.set(model, r.id, hash, vec);
         vectors.set(r.id, vec);
       }
       for (const q of questions) {
         const qv = await embed(q.query, 'query');
+        if (
+          qv.length === 0 ||
+          qv.some((n) => !Number.isFinite(n)) ||
+          [...vectors.values()].some((v) => v.length !== qv.length)
+        ) {
+          throw new Error('評価用の検索ベクトルの次元が本文と一致しません');
+        }
         const vec = rankBy(new Map([...vectors].map(([id, v]) => [id, cosineSimilarity(qv, v)])));
         const lex = lexRank(q.query);
         const fuse = (a: number[], b: number[]) =>
@@ -185,10 +202,15 @@ export async function runRecallEval(deps: EvalDeps): Promise<EvalRun> {
       results.push({ model, method, ...summarize(cases) });
     }
   }
-  const comparisonComplete = failedModels.length === 0;
+  const comparisonComplete =
+    failedModels.length === 0 &&
+    questions.length > 0 &&
+    deps.models.includes(deps.baseline) &&
+    deps.models.length >= 2;
   return {
     questions: questions.length,
     noGold,
+    unrestored,
     corpus: rows.length,
     note: EVAL_BIAS_NOTE,
     results,

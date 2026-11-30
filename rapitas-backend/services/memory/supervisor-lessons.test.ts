@@ -24,9 +24,18 @@ function harness(seed: Row[] = [], opts: { failQueue?: boolean } = {}) {
   let invalidated = 0;
   let failQueue = opts.failQueue ?? false;
   const match = (r: Row, where: Record<string, unknown>) =>
-    Object.entries(where).every(([k, v]) => r[k] === v);
+    Object.entries(where).every(([k, v]) =>
+      v && typeof v === 'object' && 'not' in v ? r[k] !== v.not : r[k] === v,
+    );
+  let writeTail = Promise.resolve<unknown>(undefined);
   const deps: SupervisorLessonDeps = {
     db: {
+      $transaction(fn, options) {
+        expect(options.isolationLevel).toBe('Serializable');
+        const result = writeTail.then(() => fn(this));
+        writeTail = result.catch(() => undefined);
+        return result;
+      },
       knowledgeEntry: {
         findFirst: async ({ where }) => rows.find((r) => match(r, where)) ?? null,
         create: async ({ data }) => {
@@ -37,7 +46,7 @@ function harness(seed: Row[] = [], opts: { failQueue?: boolean } = {}) {
             ...data,
           };
           rows.push(row as Row);
-          return row as Row;
+          return { ...row } as Row;
         },
         update: async ({ where, data }) => {
           const row = rows.find((r) => r.id === where.id)!;
@@ -47,7 +56,13 @@ function harness(seed: Row[] = [], opts: { failQueue?: boolean } = {}) {
                 ? (row[k] as number) + (v as { increment: number }).increment
                 : v;
           }
-          return row;
+          return { ...row };
+        },
+        updateMany: async ({ where, data }) => {
+          const row = rows.find((r) => match(r, where));
+          if (!row) return { count: 0 };
+          Object.assign(row, data);
+          return { count: 1 };
         },
       },
     },
@@ -86,6 +101,16 @@ const lesson = {
 };
 
 describe('importSupervisorLessons', () => {
+  test('同じ教訓の同時取り込みは行を一つだけ作る', async () => {
+    const h = harness();
+    const results = await Promise.all([
+      importSupervisorLessons([lesson], h.deps),
+      importSupervisorLessons([lesson], h.deps),
+    ]);
+    expect(h.rows).toHaveLength(1);
+    expect(results[0].results[0].id).toBe(results[1].results[0].id);
+  });
+
   test('出どころと日付つきで保存し、30日固定し、検証を積む', async () => {
     const h = harness();
     const r = await importSupervisorLessons([lesson], h.deps);
@@ -158,6 +183,36 @@ describe('importSupervisorLessons', () => {
     expect(again.results[0].status).toBe('requeued');
     expect(h.queued.map((q) => q.type)).toContain('validate');
     expect(JSON.parse(h.rows[0].tags as string)).toEqual(['supervisor_lesson']);
+  });
+
+  test('2つ目の投入が落ちた場合、同じ版で再送して回復する', async () => {
+    const h = harness();
+    const enqueue = h.deps.queue.enqueue;
+    h.deps.queue.enqueue = async (type, payload, priority) => {
+      if (type === 'validate') throw new Error('queue down');
+      return enqueue(type, payload, priority);
+    };
+    expect((await importSupervisorLessons([lesson], h.deps)).results[0].status).toBe(
+      'queue_failed',
+    );
+    expect(h.queued.map((job) => job.type)).toEqual(['embed']);
+    h.deps.queue.enqueue = enqueue;
+    expect((await importSupervisorLessons([lesson], h.deps)).results[0].status).toBe('requeued');
+    expect(h.rows).toHaveLength(1);
+    expect(new Set(h.queued.map((job) => JSON.stringify(job.payload.lessonVersion))).size).toBe(1);
+    expect(h.rows[0].tags).toBe('["supervisor_lesson"]');
+  });
+
+  test('投入中に取り消したら保留タグも状態も旧処理で書き換えない', async () => {
+    const h = harness();
+    const enqueue = h.deps.queue.enqueue;
+    h.deps.queue.enqueue = async (type, payload, priority) => {
+      if (type === 'validate') await revokeSupervisorLesson(lesson.slug, h.deps);
+      return enqueue(type, payload, priority);
+    };
+    await importSupervisorLessons([lesson], h.deps);
+    expect(h.rows[0].validationStatus).toBe('rejected');
+    expect(h.rows[0].tags).toContain('pending_queue');
   });
 
   test('1件でも不正なら何も書かない', async () => {

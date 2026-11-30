@@ -52,6 +52,8 @@ export interface HybridSearchOptions {
   themeFallback?: boolean;
   /** Only these entry ids are eligible on every channel (structural pre-filter). */
   candidateIds?: ReadonlySet<number>;
+  /** ラピの関連度採点用。両チャネルの障害を報告し、融合順位では打ち切らない。 */
+  mode?: 'rapi';
   /** When set, one `memory_recall_attempt` event is recorded (fire-and-forget). */
   telemetry?: { source: RecallSource; taskId?: number };
 }
@@ -148,11 +150,14 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
     themeFallback = false,
     telemetry,
     candidateIds,
+    mode,
   } = options;
   const scope = candidateIds ? { candidateIds } : {};
   const started = Date.now();
 
   const runPass = async (themeId: number | undefined): Promise<PassResult> => {
+    let vectorFailed = false;
+    let lexicalFailed = !lexical;
     const [vector, lex] = await Promise.all([
       searchKnowledge({
         query,
@@ -164,6 +169,7 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
         category,
         ...scope,
       }).catch((err: unknown): VectorRow[] => {
+        vectorFailed = true;
         log.warn({ err }, '[recall] vector channel failed — continuing with lexical only');
         return [];
       }),
@@ -177,20 +183,25 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
             category,
             ...scope,
           }).catch((err: unknown): LexicalHit[] => {
+            lexicalFailed = true;
             log.warn({ err }, '[recall] lexical channel failed — continuing with vector only');
             return [];
           })
         : Promise.resolve([] as LexicalHit[]),
     ]);
 
+    if (mode === 'rapi' && vectorFailed && lexicalFailed) {
+      throw new Error('知識の検索に利用できるチャネルがありません');
+    }
     const fused = fuseRankings(
       vector.map((v) => v.id),
       lex.map((l) => l.id),
-    ).slice(0, limit);
+    );
+    const candidates = mode === 'rapi' ? fused : fused.slice(0, limit);
     const vectorById = new Map(vector.map((v) => [v.id, v]));
     const lexById = new Map(lex.map((l) => [l.id, l]));
     const hydrated = await hydrate(
-      fused.filter((f) => !vectorById.has(f.id)).map((f) => f.id),
+      candidates.filter((f) => !vectorById.has(f.id)).map((f) => f.id),
       stages,
       themeId,
       category,
@@ -198,7 +209,7 @@ export async function searchKnowledgeHybrid(options: HybridSearchOptions): Promi
     );
 
     const hits: HybridHit[] = [];
-    for (const f of fused) {
+    for (const f of candidates) {
       const row = vectorById.get(f.id) ?? hydrated.get(f.id);
       if (!row) continue; // lexical index was stale vs. DB eligibility
       const l = lexById.get(f.id);

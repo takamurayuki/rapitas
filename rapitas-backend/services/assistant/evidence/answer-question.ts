@@ -17,7 +17,7 @@ import {
 } from '../../workflow/question-options-parser';
 import { gatherDecisionEvidence } from './gather-decision-evidence';
 import { EVIDENCE_NONE_TEXT, toEvidenceView, wrapEvidenceForPrompt } from './evidence-render';
-import type { EvidenceBundle } from './evidence-types';
+import type { DecisionTarget, EvidenceBundle } from './evidence-types';
 
 const log = createLogger('assistant:answer-question');
 
@@ -31,6 +31,7 @@ export interface AnswerQuestionInput {
   taskId?: number | null;
   themeId?: number | null;
   files?: string[];
+  gate?: DecisionTarget['gate'];
   useKnowledge: boolean;
   asOf?: Date;
   excludeTransitionId?: number;
@@ -73,6 +74,7 @@ export function questionSearchText(md: string): string {
   const before = cut < 0 ? md : md.slice(0, cut);
   return before
     .replace(/^#{1,3}\s*(?:使用知識|Knowledge Used)\s*$[\s\S]*?(?=^#{1,3}\s|(?![\s\S]))/gim, '')
+    .replace(/^```json:options[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*$/gm, '')
     .trim();
 }
 
@@ -137,6 +139,7 @@ function evidenceSection(evidence: EvidenceBundle | null, now: Date): string {
     (i) =>
       `- ${i.ref}（${i.date}、関連度 ${i.relevance.toFixed(2)}）${i.note ? `（${i.note}）` : ''}`,
   );
+  if (lines.length === 0 || evidence.withheld.length > 0) return `根拠:\n${evidence.text}`;
   return `根拠:\n${lines.join('\n')}`;
 }
 
@@ -148,7 +151,11 @@ function evidenceSection(evidence: EvidenceBundle | null, now: Date): string {
  */
 export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Promise<RapiAnswer> {
   const now = input.now ?? new Date();
-  const block = parseQuestionOptionsBlock(input.questionMarkdown);
+  const questionMarkdown = input.questionMarkdown.split(
+    /^#{1,3}[^\S\r\n]+回答[^\S\r\n]*\r?$/m,
+    1,
+  )[0];
+  const block = parseQuestionOptionsBlock(questionMarkdown);
   const usedKnowledge = input.useKnowledge;
   if (!block) {
     return {
@@ -161,15 +168,23 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
     };
   }
   const qText = questionText(block);
+  const prose = questionSearchText(questionMarkdown)
+    .replace(/^#{1,3}[^\S\r\n]+質問[^\S\r\n]*\r?$/gm, '')
+    .trim();
+  const summaries = [...new Set(block.questions.map((q) => q.summary.trim()))];
+  const searchText = [prose, ...summaries.filter((s) => !prose.includes(s))]
+    .filter(Boolean)
+    .join('\n');
   const evidence = input.useKnowledge
     ? await gatherDecisionEvidence(
         {
           kind: 'question',
-          text: `${qText}\n${questionSearchText(input.questionMarkdown).slice(0, 3000)}`,
+          text: searchText.slice(0, 3000),
           taskId: input.taskId,
           themeId: input.themeId,
-          files: [...(input.files ?? []), ...pathsIn(questionSearchText(input.questionMarkdown))],
+          files: [...(input.files ?? []), ...pathsIn(searchText)],
           questionKind: block.kind ?? null,
+          ...(input.gate ? { gate: input.gate } : {}),
           asOf: input.asOf,
           excludeTransitionId: input.excludeTransitionId,
         },

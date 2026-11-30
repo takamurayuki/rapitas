@@ -200,7 +200,13 @@ export function buildKnowledgeUnits(
     // remaining unresolved link is not treated as settled either (CX7).
     const decision: Decision = members.some((m) => discarded.has(m.id))
       ? { adoptedRef: null, needsHuman: true, reason: 'discarded_link' }
-      : decideGroup(members, pairs);
+      : sortedEdges.some(
+            (c) =>
+              c.resolution != null &&
+              (c.needsReview || c.resolvedAt == null || !KNOWN_RESOLUTIONS.has(c.resolution)),
+          )
+        ? { adoptedRef: null, needsHuman: true, reason: 'resolution_uncertain' }
+        : decideGroup(members, pairs);
     units.push({
       kind: 'group',
       group: { contradictionIds: sortedEdges.map((c) => c.id), members, ...decision },

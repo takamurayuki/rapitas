@@ -11,9 +11,13 @@
  */
 import { maskStringValue } from '../observability/decision-trace/mask';
 import { createContentHash } from './utils';
+import {
+  activeLessonVersion,
+  SUPERVISOR_LESSON_SOURCE,
+  type LessonVersion,
+} from './supervisor-lesson-version';
 
-/** KnowledgeEntry.sourceType of an imported lesson. */
-export const SUPERVISOR_LESSON_SOURCE = 'supervisor_lesson';
+export { SUPERVISOR_LESSON_SOURCE };
 /** Days a lesson is exempt from forgetting after each import. */
 export const SUPERVISOR_LESSON_PIN_DAYS = 30;
 const BASE_TAG = 'supervisor_lesson';
@@ -33,15 +37,28 @@ export interface SupervisorLessonInput {
 }
 
 type KbRow = Record<string, unknown> & { id: number };
+type LessonStore = {
+  knowledgeEntry: {
+    findFirst(args: {
+      where: Record<string, unknown>;
+      orderBy?: { id: 'asc' };
+    }): Promise<KbRow | null>;
+    create(args: { data: Record<string, unknown> }): Promise<KbRow>;
+    update(args: { where: { id: number }; data: Record<string, unknown> }): Promise<KbRow>;
+    updateMany(args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }): Promise<{ count: number }>;
+  };
+};
 
 /** Injectable collaborators (prisma, memory queue, indexes, clock). */
 export interface SupervisorLessonDeps {
-  db: {
-    knowledgeEntry: {
-      findFirst(args: { where: Record<string, unknown> }): Promise<KbRow | null>;
-      create(args: { data: Record<string, unknown> }): Promise<KbRow>;
-      update(args: { where: { id: number }; data: Record<string, unknown> }): Promise<KbRow>;
-    };
+  db: LessonStore & {
+    $transaction<T>(
+      fn: (db: LessonStore) => Promise<T>,
+      options: { isolationLevel: 'Serializable' },
+    ): Promise<T>;
   };
   queue: {
     enqueue(type: string, payload: Record<string, unknown>, priority: number): Promise<unknown>;
@@ -130,27 +147,39 @@ const tagsOf = (row: KbRow): string[] => {
 
 /** Queue embed → validate → contradiction (same priorities as createKnowledgeEntry), then clear the marker. */
 async function queueChecks(deps: SupervisorLessonDeps, row: KbRow): Promise<boolean> {
-  const queuedHash = row.contentHash; // the version these jobs are for
+  const version = { entryVersion: row.entryVersion, contentHash: row.contentHash } as LessonVersion;
+  const where = activeLessonVersion(row.id, version);
+  const payload = { entryId: row.id, lessonVersion: version };
   try {
-    await deps.queue.enqueue(
-      'embed',
-      { entryId: row.id, title: row.title, content: row.content },
-      10,
-    );
-    await deps.queue.enqueue('validate', { entryId: row.id }, 5);
-    await deps.queue.enqueue('detect_contradiction', { entryId: row.id }, 3);
+    if (!(await deps.db.knowledgeEntry.findFirst({ where }))) return true;
+    await deps.queue.enqueue('embed', { ...payload, title: row.title, content: row.content }, 10);
+    await deps.queue.enqueue('validate', payload, 5);
+    await deps.queue.enqueue('detect_contradiction', payload, 3);
   } catch {
     return false; // the pending marker stays, so the next import re-queues
   }
   // NOTE: clear the marker only if the row is still the version that was just
   // queued. A newer import that raced in owns the marker of its own version.
-  const latest = await deps.db.knowledgeEntry.findFirst({ where: { id: row.id } });
-  if (!latest || latest.contentHash !== queuedHash) return true;
-  await deps.db.knowledgeEntry.update({
-    where: { id: row.id },
+  await deps.db.knowledgeEntry.updateMany({
+    where,
     data: { tags: JSON.stringify([BASE_TAG]) },
   });
   return true;
+}
+
+/** 競合で中断された取込は、新しいトランザクションで同じ slug を読み直す。 */
+async function lessonWrite<T>(
+  db: SupervisorLessonDeps['db'],
+  write: (store: LessonStore) => Promise<T>,
+): Promise<T> {
+  for (let retry = 0; ; retry++) {
+    try {
+      return await db.$transaction(write, { isolationLevel: 'Serializable' });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (retry >= 2 || (code !== 'P2034' && code !== 'P1008' && code !== 'P2028')) throw error;
+    }
+  }
 }
 
 async function importOne(
@@ -163,57 +192,63 @@ async function importOne(
   const contentHash = createContentHash(l.content);
   const pinnedUntil = new Date(now.getTime() + SUPERVISOR_LESSON_PIN_DAYS * 86_400_000);
   const pending = JSON.stringify([BASE_TAG, PENDING_QUEUE_TAG]);
-  // NOTE: re-read right before writing; API and CLI are human-driven one-shot
-  // paths, so the remaining race window is accepted.
-  const existing = await deps.db.knowledgeEntry.findFirst({
-    where: { sourceType: SUPERVISOR_LESSON_SOURCE, sourceId },
+  const prepared = await lessonWrite(deps.db, async ({ knowledgeEntry }) => {
+    const existing = await knowledgeEntry.findFirst({
+      where: { sourceType: SUPERVISOR_LESSON_SOURCE, sourceId },
+      orderBy: { id: 'asc' },
+    });
+    const same =
+      existing &&
+      existing.contentHash === contentHash &&
+      existing.title === l.title &&
+      existing.sourceRef === sourceRef &&
+      existing.validationStatus !== 'rejected';
+    if (existing && same)
+      return {
+        row: existing,
+        status: tagsOf(existing).includes(PENDING_QUEUE_TAG) ? 'requeued' : 'unchanged',
+      } as const;
+    // NOTE: written directly, not via createKnowledgeEntry — that dedups onto a
+    // similar existing row and would drop the origin and the date.
+    const row = existing
+      ? await knowledgeEntry.update({
+          where: { id: existing.id },
+          data: {
+            title: l.title,
+            content: l.content,
+            contentHash,
+            sourceRef,
+            pinnedUntil,
+            tags: pending,
+            entryVersion: { increment: 1 },
+            // NOTE: a changed text is not the text that was validated; back to pending.
+            validationStatus: 'pending',
+            validatedAt: null,
+            validationMethod: null,
+          },
+        })
+      : await knowledgeEntry.create({
+          data: {
+            sourceType: SUPERVISOR_LESSON_SOURCE,
+            sourceId,
+            title: l.title,
+            content: l.content,
+            contentHash,
+            category: 'procedure',
+            tags: pending,
+            sourceRef,
+            pinnedUntil,
+          },
+        });
+    return { row, status: existing ? 'updated' : 'created' } as const;
   });
-  const same =
-    existing &&
-    existing.contentHash === contentHash &&
-    existing.title === l.title &&
-    existing.sourceRef === sourceRef &&
-    existing.validationStatus !== 'rejected';
-  if (existing && same) {
-    if (!tagsOf(existing).includes(PENDING_QUEUE_TAG))
-      return { slug: l.slug, status: 'unchanged', id: existing.id };
-    const ok = await queueChecks(deps, existing);
-    return { slug: l.slug, status: ok ? 'requeued' : 'queue_failed', id: existing.id };
+  const { row, status } = prepared;
+  if (status === 'created' || status === 'updated') {
+    if (status === 'updated') deps.deleteEmbedding(row.id);
+    deps.invalidateLexicalIndex();
   }
-  // NOTE: written directly, not via createKnowledgeEntry — that dedups onto a
-  // similar existing row and would drop the origin and the date.
-  const row = existing
-    ? await deps.db.knowledgeEntry.update({
-        where: { id: existing.id },
-        data: {
-          title: l.title,
-          content: l.content,
-          contentHash,
-          sourceRef,
-          pinnedUntil,
-          tags: pending,
-          entryVersion: { increment: 1 },
-          // NOTE: a changed text is not the text that was validated; back to pending.
-          validationStatus: 'pending',
-        },
-      })
-    : await deps.db.knowledgeEntry.create({
-        data: {
-          sourceType: SUPERVISOR_LESSON_SOURCE,
-          sourceId,
-          title: l.title,
-          content: l.content,
-          contentHash,
-          category: 'procedure',
-          tags: pending,
-          sourceRef,
-          pinnedUntil,
-        },
-      });
-  deps.invalidateLexicalIndex();
-  const ok = await queueChecks(deps, row);
-  if (!ok) return { slug: l.slug, status: 'queue_failed', id: row.id };
-  return { slug: l.slug, status: existing ? 'updated' : 'created', id: row.id };
+  const ok = status === 'unchanged' || (await queueChecks(deps, row));
+  return { slug: l.slug, status: ok ? status : 'queue_failed', id: row.id };
 }
 
 /**

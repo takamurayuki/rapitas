@@ -20,11 +20,8 @@
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
-import { createModelEmbedder, EVAL_EMBEDDING_MODELS } from '../services/memory/rag/embedding-multi';
-import { getConfiguredEmbeddingModel } from '../services/memory/rag/embedding';
-import { getFacetDb, resolveCandidates } from '../services/memory/recall/facet-index';
-import { formatEvalJson, formatEvalReport } from '../services/memory/recall/recall-eval-scoring';
-import { runRecallEval, type EvalCache } from '../services/memory/recall/recall-eval-runner';
+import { createContentHash } from '../services/memory/utils';
+import type { EvalCache } from '../services/memory/recall/recall-eval-runner';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -32,14 +29,15 @@ function arg(name: string): string | undefined {
 }
 
 /** Per-model SQLite cache of passage embeddings, separate from the production index. */
-function sqliteEvalCache(): EvalCache & { close(): void } {
-  const dir = join(__dirname, '../data/eval');
+export function sqliteEvalCache(
+  dir = join(__dirname, '../data/eval'),
+): EvalCache & { close(): void } {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const dbs = new Map<string, Database>();
   const open = (model: string) => {
     let db = dbs.get(model);
     if (!db) {
-      db = new Database(join(dir, `${model.replace(/[^\w.-]+/g, '_')}.vectors.db`));
+      db = new Database(join(dir, `${createContentHash(model)}.vectors.db`));
       db.run(
         'CREATE TABLE IF NOT EXISTS v (id INTEGER PRIMARY KEY, hash TEXT NOT NULL, vec TEXT NOT NULL)',
       );
@@ -69,8 +67,22 @@ function sqliteEvalCache(): EvalCache & { close(): void } {
 }
 
 async function main(): Promise<void> {
+  const [
+    { prisma },
+    { createModelEmbedder, EVAL_EMBEDDING_MODELS },
+    { getConfiguredEmbeddingModel },
+    { openReadOnlyFacetDb, resolveCandidates },
+    { formatEvalJson, formatEvalReport },
+    { runRecallEval },
+  ] = await Promise.all([
+    import('../config/database'),
+    import('../services/memory/rag/embedding-multi'),
+    import('../services/memory/rag/embedding'),
+    import('../services/memory/recall/facet-index'),
+    import('../services/memory/recall/recall-eval-scoring'),
+    import('../services/memory/recall/recall-eval-runner'),
+  ]);
   const models = arg('--models')?.split(',').filter(Boolean) ?? [...EVAL_EMBEDDING_MODELS];
-  const { prisma } = await import('../config/database');
   const files = await prisma.workflowFileVersion.findMany({
     where: { fileType: 'question' },
     select: { taskId: true, content: true },
@@ -88,7 +100,7 @@ async function main(): Promise<void> {
       select: { id: true },
     })
   ).map((r) => r.id);
-  const facetStore = getFacetDb();
+  const facetStore = openReadOnlyFacetDb();
   const cache = sqliteEvalCache();
   try {
     const run = await runRecallEval({
@@ -103,7 +115,7 @@ async function main(): Promise<void> {
       createEmbedder: (model) => createModelEmbedder(model),
       cache,
       resolveFacetCandidates: (facets, corpusIds) =>
-        resolveCandidates(facetStore, facets, corpusIds).candidateIds,
+        facetStore ? resolveCandidates(facetStore, facets, corpusIds).candidateIds : null,
       models,
       baseline: getConfiguredEmbeddingModel(),
       maxQuestions: Number(arg('--max-questions') ?? 200),
@@ -116,23 +128,27 @@ async function main(): Promise<void> {
             {
               questions: run.questions,
               noGold: run.noGold,
+              unrestored: run.unrestored,
               corpus: run.corpus,
               failedModels: run.failedModels,
+              comparisonComplete: run.comparisonComplete,
               decision: run.decision,
             },
             run.results,
           )
         : [
-            `質問 ${run.questions} 件（正解なし ${run.noGold} 件は除外） / コーパス ${run.corpus} 件`,
+            `有効質問 ${run.questions} 件（正解なし ${run.noGold} 件、復元不能 ${run.unrestored} 件） / コーパス ${run.corpus} 件`,
             '',
             formatEvalReport(run.results),
             '',
-            failed ? `読み込めなかったモデル（比較は未完了）:\n${failed}` : '全モデルの比較が完了',
+            `モデル失敗 ${run.failedModels.length} 件、比較${run.comparisonComplete ? '完了' : '未完了'}`,
+            failed,
             `切り替えの判定: ${run.decision.switchTo ?? 'なし'}（${run.decision.reason}）`,
           ].join('\n'),
     );
   } finally {
     cache.close();
+    facetStore?.close();
   }
 }
 

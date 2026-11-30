@@ -27,30 +27,29 @@ const REF_RE = /K[-–]?(\d+)/gi;
 export function extractGoldIds(md: string): number[] {
   const usage = parseKnowledgeUsage(md);
   const ids = new Set<number>(usage.used);
+  const wrong = new Set<number>(usage.wrong);
   for (const line of md.match(INLINE_USAGE_RE) ?? []) {
     if (/^使用知識\s*$/.test(line.trim())) continue; // a heading, handled above
-    for (const m of line.matchAll(REF_RE)) ids.add(Number(m[1]));
+    const values = /誤り|間違|矛盾|wrong|incorrect|outdated/i.test(line) ? wrong : ids;
+    for (const m of line.matchAll(REF_RE)) values.add(Number(m[1]));
   }
-  for (const w of usage.wrong) ids.delete(w);
+  for (const id of wrong) ids.delete(id);
   return [...ids].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
 }
 
 /**
- * Remove the answer leaks from a query: the `## 使用知識` section, inline
- * `使用知識 …` lines and every `K-<n>` token.
+ * 検索文から回答の追記、使用知識の節・行、K番号を除く。
  *
  * @param md - Question text. / 質問文
  * @returns Query text. / 問い合わせ文
  */
 export function stripKnowledgeRefs(md: string): string {
-  const m = md.match(/^#{2,3}\s*(?:使用知識|Knowledge Used)\s*$/im);
-  let out = md;
-  if (m && m.index !== undefined) {
-    const rest = md.slice(m.index + m[0].length);
-    const next = rest.search(/^#{1,3}\s/m);
-    out = md.slice(0, m.index) + (next === -1 ? '' : rest.slice(next));
-  }
-  return out
+  const question = md.split(/^#{1,3}[^\S\r\n]+(?:回答|Answer)[^\S\r\n]*\r?$/im, 1)[0];
+  return question
+    .replace(
+      /^#{1,3}[^\S\r\n]+(?:使用知識|Knowledge Used)[^\S\r\n]*\r?$[\s\S]*?(?=^#{1,3}[^\S\r\n]|(?![\s\S]))/gim,
+      '',
+    )
     .replace(INLINE_USAGE_RE, '')
     .replace(REF_RE, '')
     .replace(/[ \t]+\n/g, '\n')
@@ -176,30 +175,45 @@ export function collectEvalQuestions(
   files: Array<{ taskId: number; content: string }>,
   themeOf: (taskId: number) => number | null,
   maxQ: number,
-): { questions: EvalQuestion[]; noGold: number } {
+): { questions: EvalQuestion[]; noGold: number; unrestored: number } {
   const questions: EvalQuestion[] = [];
-  const seen = new Set<string>();
-  let noGold = 0;
+  const answered = new Set<string>();
+  const noGold = new Set<string>();
+  const unrestored = new Set<string>();
   for (const f of files) {
     if (questions.length >= maxQ) break;
-    const query = stripKnowledgeRefs(f.content).slice(0, 3000);
-    if (seen.has(query)) continue;
-    seen.add(query);
+    const text = stripKnowledgeRefs(f.content);
+    const prose = text
+      .replace(/^```json:options[^\S\r\n]*\r?\n[\s\S]*?^```[^\S\r\n]*$/gm, '')
+      .trim();
+    const block = parseQuestionOptionsBlock(text);
+    const summaries = [...new Set(block?.questions.map((q) => q.summary.trim()) ?? [])];
+    const query = [prose, ...summaries.filter((summary) => !prose.includes(summary))]
+      .filter(Boolean)
+      .join('\n');
+    const key = `${f.taskId}:\n${text}`;
+    if (answered.has(key)) continue;
     const gold = extractGoldIds(f.content);
     if (gold.length === 0) {
-      noGold += 1;
+      noGold.add(key);
       continue;
     }
-    const kind = parseQuestionOptionsBlock(f.content)?.kind;
+    noGold.delete(key);
+    if (!query || /^#{1,3}\s*(?:質問|Question)\s*$/i.test(query)) {
+      unrestored.add(key);
+      continue;
+    }
+    answered.add(key);
+    const kind = block?.kind;
     questions.push({
       taskId: f.taskId,
       themeId: themeOf(f.taskId),
-      query,
+      query: query.slice(0, 3000),
       gold,
       questionKind: typeof kind === 'string' ? kind : null,
     });
   }
-  return { questions, noGold };
+  return { questions, noGold: noGold.size, unrestored: unrestored.size };
 }
 
 /**

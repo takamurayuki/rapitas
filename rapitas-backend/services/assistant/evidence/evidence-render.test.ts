@@ -39,6 +39,30 @@ function k(
 const single = (i: EvidenceItem): EvidenceUnit => ({ kind: 'single', item: i });
 
 describe('renderEvidence', () => {
+  test('知識の照会だけが失敗しても画面に取得不能を伝える', () => {
+    const view = toEvidenceView(
+      {
+        status: 'ok',
+        units: [single(k(12, 0.72))],
+        needsHuman: false,
+        failedSources: ['knowledge'],
+      },
+      NOW,
+    );
+    expect(view.status).toBe('unavailable');
+    expect(view.items[0].ref).toBe('K-12');
+  });
+
+  test('候補が空でも長い保留の注記を文字数に含める', () => {
+    const result = renderEvidence([], 'none', {
+      maxChars: 2000,
+      now: NOW,
+      footer: `食い違いの相手を読めない ${'K-123456789・'.repeat(210)}`,
+    });
+    expect(result.text).toContain('食い違いの相手を読めない');
+    expect(result.text.length).toBeLessThanOrEqual(2000);
+  });
+
   test('番号・日付・関連度を書く', () => {
     const r = renderEvidence([single(k(12, 0.72))], 'ok', { maxChars: 6000, now: NOW });
     expect(r.text).toContain('K-12（2026-11-20、関連度 0.72）');

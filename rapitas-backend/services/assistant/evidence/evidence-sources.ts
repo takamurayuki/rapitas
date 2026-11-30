@@ -152,14 +152,20 @@ export async function fetchAnswerItems(q: SourceQuery): Promise<EvidenceItem[]> 
   const taskIds = [...new Set(rows.map((r) => r.taskId))];
   const [versions, currents, tasks] = await Promise.all([
     prisma.workflowFileVersion.findMany({
-      where: { taskId: { in: taskIds }, fileType: 'question' },
+      where: {
+        taskId: { in: taskIds },
+        fileType: 'question',
+        ...(q.asOf ? { archivedAt: { lt: q.asOf } } : {}),
+      },
       select: { taskId: true, content: true, archivedAt: true },
     }),
-    prisma.workflowFile.findMany({
-      where: { taskId: { in: taskIds }, fileType: 'question' },
-      select: { taskId: true, content: true },
-    }),
-    taskInfo(taskIds),
+    q.asOf
+      ? []
+      : prisma.workflowFile.findMany({
+          where: { taskId: { in: taskIds }, fileType: 'question' },
+          select: { taskId: true, content: true },
+        }),
+    q.asOf ? new Map() : taskInfo(taskIds),
   ]);
   const docs: Doc[] = [];
   for (const taskId of taskIds) {
@@ -219,7 +225,7 @@ export async function fetchSimilarTaskItems(q: SourceQuery): Promise<EvidenceIte
   });
   const byTask = new Map<number, typeof rows>();
   for (const r of rows) byTask.set(r.taskId, [...(byTask.get(r.taskId) ?? []), r]);
-  const tasks = await taskInfo([...byTask.keys()]);
+  const tasks = q.asOf ? new Map() : await taskInfo([...byTask.keys()]);
   const docs: Doc[] = [...byTask].map(([taskId, list]) => {
     const reasons = list
       .map((r) => readQuestionMetadata(r.metadata).reason)

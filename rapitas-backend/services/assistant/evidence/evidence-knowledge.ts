@@ -15,13 +15,22 @@ import {
   resolveCandidates,
   type FacetReadDb,
 } from '../../memory/recall/facet-index';
-import { dedupeFacets, pathFacets, type Facet } from '../../memory/recall/facet-derive';
+import {
+  dedupeFacets,
+  gateOfCause,
+  pathFacets,
+  type Facet,
+} from '../../memory/recall/facet-derive';
 import { buildKnowledgeUnits, knowledgeDate } from './evidence-conflicts';
 import {
+  EVIDENCE_ENTRY_SELECT,
+  conflictGraphIsCurrent,
+  evidenceEntryFilter,
   loadConflictGraph,
   MAX_CONFLICT_HOPS,
   MAX_CONFLICT_PARTNERS,
   MAX_CONFLICT_ROWS,
+  type PartnerRow,
 } from './evidence-conflict-fetch';
 import { scoreTexts } from './evidence-scoring';
 import { RELEVANCE_FLOOR, knowledgeRelevance } from './evidence-relevance';
@@ -42,12 +51,23 @@ export { MAX_CONFLICT_HOPS, MAX_CONFLICT_PARTNERS, MAX_CONFLICT_ROWS };
 const LESSON_DATE_RE = /(\d{4}-\d{2}-\d{2})/;
 
 /** Facets describing the decision target. */
-function targetFacets(t: DecisionTarget): Facet[] {
+async function targetFacets(t: DecisionTarget): Promise<Facet[]> {
   const out: Facet[] = [];
   if (t.themeId != null) out.push({ type: 'theme', value: String(t.themeId) });
   if (t.taskId != null) out.push({ type: 'task', value: String(t.taskId) });
   for (const f of t.files ?? []) out.push(...pathFacets(f));
   if (t.questionKind) out.push({ type: 'question_kind', value: t.questionKind });
+  if (t.gate) out.push({ type: 'gate', value: t.gate });
+  else if (t.taskId != null) {
+    const history = await prisma.workflowTransition.findMany({
+      where: { taskId: t.taskId },
+      select: { cause: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 12,
+    });
+    const gate = history.map((row) => gateOfCause(row.cause)).find(Boolean);
+    if (gate) out.push({ type: 'gate', value: gate });
+  }
   return dedupeFacets(out);
 }
 
@@ -91,7 +111,7 @@ async function structuralScope(
     allIds,
     limit: FACET_INDEX_PER_CALL,
   }).catch((err: unknown) => log.warn({ err }, '[evidence] facet indexing failed — continuing'));
-  const { candidateIds, matchedTypes } = resolveCandidates(store, targetFacets(t), allIds);
+  const { candidateIds, matchedTypes } = resolveCandidates(store, await targetFacets(t), allIds);
   return { scope: candidateIds, matchedTypes };
 }
 
@@ -102,13 +122,38 @@ async function structuralScope(
  * @returns Units, raw hits, withheld and unreadable refs. / 単位・検索結果・保留・読めない相手
  * @throws When a query fails (incl. the contradiction lookup); the caller marks the source failed. / 照会失敗時
  */
-export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResult> {
+export async function gatherKnowledge(
+  t: DecisionTarget,
+  now = new Date(),
+): Promise<KnowledgeResult> {
+  const first = await gatherKnowledgeSnapshot(t, now);
+  if (first) return first;
+  const retry = await gatherKnowledgeSnapshot(t, now);
+  if (retry) return retry;
+  throw new Error('食い違いの確認中に知識が続けて更新されました');
+}
+
+function sameSnapshot(before: PartnerRow, after: PartnerRow): boolean {
+  return (
+    before.entryVersion === after.entryVersion &&
+    before.updatedAt.getTime() === after.updatedAt.getTime() &&
+    before.validationStatus === after.validationStatus &&
+    before.title === after.title &&
+    before.content === after.content &&
+    before.sourceRef === after.sourceRef
+  );
+}
+
+async function gatherKnowledgeSnapshot(
+  t: DecisionTarget,
+  now: Date,
+): Promise<KnowledgeResult | null> {
   const asOf = t.asOf;
   // NOTE: with asOf, rows updated at/after it carry content that did not exist
   // then; they are excluded rather than shown with their creation date (T2).
-  const timeFilter = asOf ? { createdAt: { lt: asOf }, updatedAt: { lt: asOf } } : {};
+  const active = evidenceEntryFilter(asOf, now);
   const all = await prisma.knowledgeEntry.findMany({
-    where: { validationStatus: { not: 'rejected' }, ...timeFilter },
+    where: active,
     select: { id: true },
   });
   const allIds = all.map((r) => r.id);
@@ -128,12 +173,13 @@ export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResul
   const hits = await searchKnowledgeHybrid({
     query: t.text,
     limit: KNOWLEDGE_RECALL_LIMIT,
+    mode: 'rapi',
     ...(scope ? { candidateIds: scope } : {}),
   });
   if (hits.length === 0) return { units: [], hits, withheld: [], missing: [] };
   const meta = await prisma.knowledgeEntry.findMany({
-    where: { id: { in: hits.map((h) => h.id) } },
-    select: { id: true, createdAt: true, updatedAt: true, sourceType: true, sourceRef: true },
+    where: { id: { in: hits.map((h) => h.id) }, ...active },
+    select: EVIDENCE_ENTRY_SELECT,
   });
   const metaById = new Map(meta.map((m) => [m.id, m]));
   const items: EvidenceItem[] = [];
@@ -145,13 +191,13 @@ export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResul
       ref: `K-${h.id}`,
       source: 'knowledge',
       id: h.id,
-      title: h.title,
-      body: h.content,
+      title: m.title,
+      body: m.content,
       at: dateOf(m, asOf),
       // NOTE: display and comparison times are kept apart (a lesson shows its own date, D1-5).
       comparedAt: knowledgeDate(m.createdAt, m.updatedAt, asOf),
       channel: h.channel,
-      validationStatus: h.validationStatus,
+      validationStatus: m.validationStatus,
       supervisorLesson: m.sourceType === 'supervisor_lesson',
       ...knowledgeRelevance({
         similarity: h.similarity,
@@ -162,8 +208,21 @@ export async function gatherKnowledge(t: DecisionTarget): Promise<KnowledgeResul
   }
   const graph = await loadConflictGraph(
     items.map((i) => i.id),
-    { asOf, excluded: rewritten },
+    { asOf, now, excluded: rewritten },
   );
+  if (!(await conflictGraphIsCurrent(graph, asOf))) return null;
+  const checked = new Map([...meta, ...graph.partners].map((row) => [row.id, row]));
+  if (checked.size > 0) {
+    const current = await prisma.knowledgeEntry.findMany({
+      where: { id: { in: [...checked.keys()] }, ...active },
+      select: EVIDENCE_ENTRY_SELECT,
+    });
+    if (
+      current.length !== checked.size ||
+      current.some((row) => !sameSnapshot(checked.get(row.id)!, row))
+    )
+      return null;
+  }
   // Partners are comparison material: their relevance is actually computed
   // (lexical + structure, no vector) and recorded, never assumed (CX5).
   const scores = scoreTexts(

@@ -6,7 +6,7 @@
  * 教訓は自分の日付で表示し、比較は updatedAt で行う。担当どうしの調整（coordination）も受け付ける。
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import { fakeModel, kbRow } from './evidence.test-support';
+import { fakeModel, kbRow, questionFixture } from './evidence.test-support';
 
 type Row = Record<string, unknown>;
 const db: Record<string, unknown> = {};
@@ -16,6 +16,7 @@ const mockAppend = mock(async (_ev: Record<string, unknown>) => ({ id: 1 }));
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
 mock.module('../../../config/database', () => ({ prisma: db }));
+mock.module('../../../utils/ai-client', () => ({ sendAIMessage: async () => ({ content: '' }) }));
 mock.module('../../memory/recall/hybrid-search', () => ({ searchKnowledgeHybrid: mockHybrid }));
 mock.module('../../memory/timeline', () => ({ appendEvent: mockAppend }));
 mock.module('../../memory/recall/facet-index', () => ({
@@ -28,6 +29,7 @@ mock.module('../../memory/recall/facet-index', () => ({
 }));
 
 const { gatherDecisionEvidence, WITHHELD_PREFIX } = await import('./gather-decision-evidence');
+const { answerQuestionWithEvidence } = await import('./answer-question');
 
 const Q = '自動実行の枠は進められるタスクにだけ使う';
 const NOW = new Date('2026-11-30T00:00:00Z');
@@ -73,9 +75,124 @@ function setDb(over: Record<string, unknown>) {
   });
 }
 
+const chooser = mock(
+  async () => '{"selections":[{"questionId":"Q1","selectedKey":"A","reason":"確認"}]}',
+);
+const answer = (asOf?: Date) =>
+  answerQuestionWithEvidence({
+    questionMarkdown: questionFixture(Q),
+    useKnowledge: true,
+    now: NOW,
+    asOf,
+    chooser,
+  });
+
 beforeEach(() => {
   mockHybrid.mockReset();
   mockAppend.mockReset().mockImplementation(async () => ({ id: 1 }));
+  chooser.mockClear();
+});
+
+test.each([
+  [
+    'F1 欠落と時点外',
+    [kbRow(1), kbRow(2, { updatedAt: at('2026-11-22') })],
+    [contradiction(5, 1, 2)],
+    at('2026-11-20'),
+  ],
+  [
+    'F2 共有端点と逆向き',
+    [
+      kbRow(1),
+      kbRow(2, { validationStatus: 'validated' }),
+      kbRow(3, { validationStatus: 'validated' }),
+    ],
+    [contradiction(5, 2, 1), contradiction(6, 3, 2)],
+    undefined,
+  ],
+  [
+    'CX5 最新側が下限未満',
+    [kbRow(1), kbRow(2, { updatedAt: at('2026-11-18') })],
+    [contradiction(5, 1, 2)],
+    undefined,
+  ],
+  [
+    'CX6 要確認と解決値が併存',
+    [kbRow(1), kbRow(2, { content: Q, updatedAt: at('2026-11-26') })],
+    [
+      {
+        ...contradiction(5, 1, 2),
+        resolution: 'dismiss',
+        resolvedAt: at('2026-11-25'),
+        needsReview: true,
+      },
+    ],
+    undefined,
+  ],
+  [
+    'CX7 棄却側にも未解決辺',
+    [kbRow(1), kbRow(2)],
+    [
+      contradiction(5, 1, 2),
+      { ...contradiction(6, 1, 2), resolution: 'keep_a', resolvedAt: at('2026-11-25') },
+    ],
+    undefined,
+  ],
+] as const)('%s を実回答入口で人に回す', async (_name, rows, edges, asOf) => {
+  setDb({ knowledgeEntry: fakeModel([...rows]), knowledgeContradiction: fakeModel([...edges]) });
+  mockHybrid.mockResolvedValue([hit(1)]);
+  const result = await answer(asOf);
+  expect(result.outcome).toBe('escalate');
+  expect(result.reason).toBe('needs_human');
+  expect(chooser).not.toHaveBeenCalled();
+});
+
+test('矛盾の取得後に相手が取り消されたら再取得し、片側を使わない', async () => {
+  const rows = [kbRow(1), kbRow(2, { content: Q, updatedAt: at('2026-11-18') })];
+  const edges = [contradiction(5, 1, 2)];
+  const graph = fakeModel(edges);
+  let reads = 0;
+  setDb({
+    knowledgeEntry: fakeModel(rows),
+    knowledgeContradiction: {
+      findMany: async (...args: Parameters<typeof graph.findMany>) => {
+        const result = await graph.findMany(...args);
+        if (++reads === 3) rows[1].validationStatus = 'rejected';
+        return result;
+      },
+    },
+  });
+  mockHybrid.mockResolvedValue([hit(1)]);
+  const result = await answer();
+  expect(mockHybrid).toHaveBeenCalledTimes(2);
+  expect(result.evidence?.missing).toEqual(['K-2']);
+  expect(result.outcome).toBe('escalate');
+  expect(chooser).not.toHaveBeenCalled();
+});
+
+test('CX1 循環と重複辺があっても、判断に同じ知識を二重に載せない', async () => {
+  const rows = [
+    kbRow(1, { content: Q, updatedAt: at('2026-11-07') }),
+    kbRow(2, { content: Q, updatedAt: at('2026-11-08') }),
+    kbRow(3, { content: Q, updatedAt: at('2026-11-09') }),
+  ];
+  setDb({
+    knowledgeEntry: fakeModel(rows),
+    knowledgeContradiction: fakeModel([
+      contradiction(5, 1, 2),
+      contradiction(6, 2, 3),
+      contradiction(7, 3, 1),
+      contradiction(8, 2, 1),
+    ]),
+  });
+  mockHybrid.mockResolvedValue([hit(1)]);
+  const result = await answer();
+  expect(result.outcome).toBe('answered');
+  expect(chooser).toHaveBeenCalledTimes(1);
+  expect(result.evidence?.units).toHaveLength(1);
+  for (const id of [1, 2, 3]) {
+    expect(result.decisionText.match(new RegExp(`K-${id}（`, 'g'))).toHaveLength(1);
+  }
 });
 
 describe('食い違いの相手を読めない知識', () => {

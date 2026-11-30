@@ -11,7 +11,7 @@
  * 記録: memory_recall_attempt の書き込みを待ち、失敗を返す。項目ごとに採否を残す。
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import { failingModel, fakeModel, kbRow } from './evidence.test-support';
+import { failingModel, fakeModel, kbRow, questionFixture } from './evidence.test-support';
 
 type Row = Record<string, unknown>;
 const db: Record<string, unknown> = {};
@@ -22,6 +22,7 @@ const mockResolve = mock(() => ({ candidateIds: null, matchedTypes: new Map() })
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
 mock.module('../../../config/database', () => ({ prisma: db }));
+mock.module('../../../utils/ai-client', () => ({ sendAIMessage: async () => ({ content: '' }) }));
 mock.module('../../memory/recall/hybrid-search', () => ({ searchKnowledgeHybrid: mockHybrid }));
 mock.module('../../memory/timeline', () => ({ appendEvent: mockAppend }));
 mock.module('../../memory/recall/facet-index', () => ({
@@ -34,11 +35,25 @@ mock.module('../../memory/recall/facet-index', () => ({
 }));
 
 const { gatherDecisionEvidence } = await import('./gather-decision-evidence');
+const { answerQuestionWithEvidence } = await import('./answer-question');
 const { MAX_CONFLICT_PARTNERS, MAX_CONFLICT_ROWS } = await import('./evidence-conflict-fetch');
 
 const Q = '自動実行の枠は進められるタスクにだけ使う';
 const NOW = new Date('2026-11-30T00:00:00Z');
 const at = (s: string) => new Date(`${s}T00:00:00Z`);
+const chooser = mock(
+  async (_input: { prompt: string }) =>
+    '{"selections":[{"questionId":"Q1","selectedKey":"A","reason":"確認"}]}',
+);
+const answer = (asOf?: Date, excludeTransitionId?: number, questionMarkdown = questionFixture(Q)) =>
+  answerQuestionWithEvidence({
+    questionMarkdown,
+    useKnowledge: true,
+    now: NOW,
+    asOf,
+    excludeTransitionId,
+    chooser,
+  });
 const hit = (id: number, similarity = 0.9): Row => ({
   id,
   title: `知識${id}`,
@@ -84,6 +99,7 @@ beforeEach(() => {
   mockHybrid.mockReset();
   mockAppend.mockReset().mockImplementation(async () => ({ id: 1 }));
   mockResolve.mockClear();
+  chooser.mockClear();
 });
 
 describe('CX2: 食い違いの取得の上限', () => {
@@ -100,6 +116,8 @@ describe('CX2: 食い違いの取得の上限', () => {
     expect(b.units).toEqual([]);
     expect(b.withheld).toEqual(['K-1']);
     expect(b.needsHuman).toBe(true);
+    expect((await answer()).outcome).toBe('escalate');
+    expect(chooser).not.toHaveBeenCalled();
   });
 
   test(`相手が ${MAX_CONFLICT_PARTNERS} 件を超えたら、読めない相手として保留する`, async () => {
@@ -114,6 +132,8 @@ describe('CX2: 食い違いの取得の上限', () => {
     expect(b.withheld).toEqual(['K-1']);
     expect(b.missing).toContain(`K-${100 + n - 1}`);
     expect(b.needsHuman).toBe(true);
+    expect((await answer()).outcome).toBe('escalate');
+    expect(chooser).not.toHaveBeenCalled();
   });
 });
 
@@ -122,7 +142,7 @@ describe('CX3/CX4: 上限より前に回付を決め、保留の文も字数に�
     const hits = [1, 2, 3, 4, 5, 6].map((id) => hit(id, 0.95 - id * 0.02));
     setDb({
       knowledgeEntry: fakeModel([
-        ...hits.map((h) => kbRow(h.id as number)),
+        ...hits.slice(0, 5).map((h) => kbRow(h.id as number)),
         kbRow(6, { validationStatus: 'validated' }),
         kbRow(9, { validationStatus: 'validated', content: Q }),
       ]),
@@ -134,13 +154,18 @@ describe('CX3/CX4: 上限より前に回付を決め、保留の文も字数に�
     const b = await gatherDecisionEvidence({ kind: 'question', text: Q }, { now: NOW });
     expect(b.units.some((u) => u.kind === 'group')).toBe(false); // the group was cut by the cap
     expect(b.needsHuman).toBe(true);
+    expect((await answer()).outcome).toBe('escalate');
+    expect(chooser).not.toHaveBeenCalled();
   });
 
   test('長い本文と保留の文を合わせても起票の上限 2,000 字に収まる', async () => {
     const long = 'あ'.repeat(1500);
     const hits = [1, 2, 3, 4].map((id) => ({ ...hit(id), content: long }));
     setDb({
-      knowledgeEntry: fakeModel([...hits.map((h) => kbRow(h.id as number)), kbRow(7)]),
+      knowledgeEntry: fakeModel([
+        ...hits.map((h) => kbRow(h.id as number, { content: long })),
+        kbRow(7),
+      ]),
       knowledgeContradiction: fakeModel([contradiction(5, 7, 77)]),
     });
     mockHybrid.mockImplementation(async () => [...hits, hit(7)]);
@@ -148,6 +173,10 @@ describe('CX3/CX4: 上限より前に回付を決め、保留の文も字数に�
     expect(b.withheld).toEqual(['K-7']);
     expect(b.text.length).toBeLessThanOrEqual(2000);
     expect(b.text).toContain('使わなかった知識: K-7');
+    const result = await answer();
+    expect(result.evidence?.text.length).toBeLessThanOrEqual(6000);
+    expect(result.outcome).toBe('escalate');
+    expect(chooser).not.toHaveBeenCalled();
   });
 });
 
@@ -161,6 +190,8 @@ describe('CX8: 食い違いの照会だけ失敗', () => {
     const b = await gatherDecisionEvidence({ kind: 'question', text: Q }, { now: NOW });
     expect(b.failedSources).toEqual(['knowledge']);
     expect(b.text).not.toContain('K-1（');
+    expect((await answer()).reason).toBe('evidence_unavailable');
+    expect(chooser).not.toHaveBeenCalled();
   });
 });
 
@@ -224,6 +255,12 @@ describe('T1/T3: 時点の打ち切り', () => {
     expect(b.text).not.toContain('A-90');
     expect(b.text).toContain('T-60（2026-11-10');
     expect(b.text).toContain('時点指定のため現在の状態は使わない');
+    const result = await answer(asOf, 90, `${questionFixture(Q)}\n\n## 回答\n${LEAK}`);
+    expect(result.outcome).toBe('answered');
+    const prompt = chooser.mock.calls[0][0].prompt;
+    expect(prompt).not.toContain(LEAK);
+    expect(prompt).not.toContain('A-90');
+    expect(prompt).toContain('T-60（2026-11-10');
   });
 
   test('asOf を指定したら現在の構造の索引を使わない（未来の facet で順位が変わらない）', async () => {

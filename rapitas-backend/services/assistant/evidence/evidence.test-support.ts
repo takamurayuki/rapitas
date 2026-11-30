@@ -10,6 +10,32 @@
 type Row = Record<string, unknown>;
 type Where = Record<string, unknown>;
 
+/** 回答入口が受け付ける選択肢付きの質問を作る。 */
+export function questionFixture(summary: string): string {
+  const block = {
+    kind: 'execution_continuation',
+    questions: [
+      {
+        id: 'Q1',
+        summary,
+        options: [
+          { key: 'A', label: '採用' },
+          { key: 'B', label: '保留' },
+        ],
+        recommended: 'A',
+        recommendedReason: '運用記録を確認する',
+      },
+    ],
+  };
+  return [
+    '# 質問',
+    summary,
+    '\x60\x60\x60json:options',
+    JSON.stringify(block),
+    '\x60\x60\x60',
+  ].join('\n');
+}
+
 function matchValue(v: unknown, cond: unknown): boolean {
   if (cond === null || typeof cond !== 'object' || cond instanceof Date) {
     return cond instanceof Date ? v instanceof Date && v.getTime() === cond.getTime() : v === cond;
@@ -20,6 +46,7 @@ function matchValue(v: unknown, cond: unknown): boolean {
   if ('not' in c && v === c.not) return false;
   if ('lt' in c && !((v as Date).getTime() < (c.lt as Date).getTime())) return false;
   if ('gte' in c && !((v as Date).getTime() >= (c.gte as Date).getTime())) return false;
+  if ('gt' in c && !(v instanceof Date && v.getTime() > (c.gt as Date).getTime())) return false;
   return true;
 }
 
@@ -53,7 +80,9 @@ export function fakeModel(rows: Row[], calls?: unknown[]) {
           (a, b) => (b.createdAt as Date).getTime() - (a.createdAt as Date).getTime(),
         );
       }
-      return typeof args.take === 'number' ? out.slice(0, args.take) : out;
+      return (typeof args.take === 'number' ? out.slice(0, args.take) : out).map((row) => ({
+        ...row,
+      }));
     },
   };
 }
@@ -76,6 +105,8 @@ export function kbRow(id: number, over: Row = {}): Row {
     sourceType: 'task_pattern',
     sourceRef: null,
     validationStatus: 'pending',
+    entryVersion: 1,
+    expiresAt: null,
     createdAt: new Date('2026-11-01T00:00:00Z'),
     updatedAt: new Date('2026-11-10T00:00:00Z'),
     ...over,

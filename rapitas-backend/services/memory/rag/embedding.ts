@@ -216,11 +216,21 @@ export function isEmbeddingSubprocess(): boolean {
  * @throws {Error} When embeddings are disabled. / 埋め込み無効時
  */
 export async function ensureEmbeddingReady(): Promise<string> {
+  return (await readyPipeline()).model;
+}
+
+async function readyPipeline(): Promise<{
+  model: string;
+  pipe: EmbeddingPipeline | null;
+  subprocess: boolean;
+}> {
+  const started = generation;
   await initPipeline();
+  if (started !== generation) return readyPipeline();
   if (embeddingDisabled || !activeModel) {
     throw new Error('Embedding is disabled: @xenova/transformers is not installed');
   }
-  return activeModel;
+  return { model: activeModel, pipe: pipeline, subprocess: useSubprocess };
 }
 
 /**
@@ -235,15 +245,16 @@ export async function generateEmbedding(
   text: string,
   purpose: EmbeddingPurpose = 'passage',
 ): Promise<EmbeddingResult> {
-  const model = await ensureEmbeddingReady();
+  const { model, pipe, subprocess } = await readyPipeline();
   const input = applyEmbeddingPrefix(model, text, purpose);
 
   let embedding: number[];
 
-  if (useSubprocess) {
+  if (subprocess) {
     embedding = await generateEmbeddingSubprocess(input, model);
   } else {
-    const output = await pipeline!(input, { pooling: 'mean', normalize: true });
+    if (!pipe) throw new Error('埋め込みモデルを初期化できませんでした');
+    const output = await pipe(input, { pooling: 'mean', normalize: true });
     embedding = Array.from(output.data as Float32Array);
   }
 

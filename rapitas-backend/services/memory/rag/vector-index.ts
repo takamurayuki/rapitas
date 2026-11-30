@@ -27,11 +27,16 @@ function getDb(): Database {
     mkdirSync(DB_DIR, { recursive: true });
   }
 
-  db = new Database(DB_PATH);
-  db.run('PRAGMA journal_mode=WAL');
-  db.run('PRAGMA synchronous=NORMAL');
+  return openVectorIndex(DB_PATH);
+}
 
-  db.run(`
+/** 指定する SQLite でベクトル索引を開く。 */
+export function openVectorIndex(path: string): Database {
+  const database = new Database(path);
+  try {
+    database.run('PRAGMA journal_mode=WAL');
+    database.run('PRAGMA synchronous=NORMAL');
+    database.run(`
     CREATE TABLE IF NOT EXISTS embeddings (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       knowledge_entry_id INTEGER NOT NULL UNIQUE,
@@ -43,13 +48,18 @@ function getDb(): Database {
     )
   `);
 
-  db.run(`
+    database.run(`
     CREATE INDEX IF NOT EXISTS idx_embeddings_entry_id
     ON embeddings(knowledge_entry_id)
   `);
-
-  log.info({ path: DB_PATH }, 'Vector index database initialized');
-  return db;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+  closeVectorDb();
+  db = database;
+  log.info({ path }, 'Vector index database initialized');
+  return database;
 }
 
 /**

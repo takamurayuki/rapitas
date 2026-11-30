@@ -70,12 +70,16 @@ describe('extractGoldIds / stripKnowledgeRefs', () => {
     expect(extractGoldIds(md)).toEqual([12, 16124, 16627]);
   });
 
+  test('インラインの誤り申告は以前の使用申告より優先する', () => {
+    expect(extractGoldIds(`${md}\n使用知識 K-12: 誤り — 仕様変更済み`)).toEqual([16124, 16627]);
+  });
+
   test('問い合わせから使用知識の節・行と K- の番号を消す', () => {
     const q = stripKnowledgeRefs(md);
     expect(q).not.toMatch(/K-\d/);
     expect(q).not.toContain('使用知識');
     expect(q).toContain('の手順と食い違う');
-    expect(q).toContain('## 回答');
+    expect(q).not.toContain('## 回答');
   });
 });
 
@@ -100,6 +104,21 @@ describe('sampleCorpusIds / formatEvalReport', () => {
 });
 
 describe('collectEvalQuestions / formatEvalJson（評価CLIの出力の契約）', () => {
+  test('回答本文を検索文に含めず、回答の後の使用申告は正解に使う', () => {
+    const result = collectEvalQuestions(
+      [
+        {
+          taskId: 1606,
+          content: '# 質問\nどの方式を選ぶか\n\n## 回答\nLEAK_ANSWER_BODY\n\n## 使用知識\n- K-12',
+        },
+      ],
+      () => null,
+      10,
+    );
+    expect(result.questions[0].query).toBe('# 質問\nどの方式を選ぶか');
+    expect(result.questions[0].gold).toEqual([12]);
+  });
+
   const withGold = (n: number) => `# 質問${n}
 使用知識 K-${n}
 `;

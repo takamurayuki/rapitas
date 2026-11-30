@@ -12,6 +12,7 @@ let storedModels = new Map<number, string>();
 let byModel: Record<string, number> = {};
 let existingJob: { id: number; status: string } | null = null;
 let embeddingCount = 0;
+let activeModel = 'new-model';
 
 const mockGenerateEmbedding = mock((_text: string) =>
   Promise.resolve({ embedding: [1, 0, 0], model: 'new-model', dimension: 3 }),
@@ -35,12 +36,12 @@ mock.module('../../../../config/database', () => ({
         where,
         take,
       }: {
-        where: { id: { gt: number }; validationStatus?: { not: string } };
-        take: number;
+        where: { id?: { gt: number }; validationStatus?: { not: string } };
+        take?: number;
       }) =>
         Promise.resolve(
           rows
-            .filter((r) => r.id > where.id.gt)
+            .filter((r) => r.id > (where.id?.gt ?? 0))
             .filter(
               (r) => !where.validationStatus || r.validationStatus !== where.validationStatus.not,
             )
@@ -59,7 +60,7 @@ mock.module('../../../../config/database', () => ({
 mock.module('../embedding', () => ({
   ensureEmbeddingReady: () => Promise.resolve('new-model'),
   generateEmbedding: mockGenerateEmbedding,
-  getActiveEmbeddingModel: () => 'new-model',
+  getActiveEmbeddingModel: () => activeModel,
   getConfiguredEmbeddingModel: () => 'new-model',
   isEmbeddingSubprocess: () => false,
 }));
@@ -90,12 +91,16 @@ beforeEach(() => {
   byModel = { 'new-model': 1, 'old-model': 2 };
   existingJob = null;
   embeddingCount = 3;
+  activeModel = 'new-model';
   mockGenerateEmbedding
     .mockReset()
     .mockImplementation(() =>
       Promise.resolve({ embedding: [1, 0, 0], model: 'new-model', dimension: 3 }),
     );
   mockUpsert.mockReset();
+  mockUpsert.mockImplementation((id, _embedding, _preview, model) => {
+    if (model) storedModels.set(id, model);
+  });
   mockEnqueue.mockReset().mockReturnValue(Promise.resolve(42));
   mockAppendEvent.mockReset().mockReturnValue(Promise.resolve({ id: 1 }));
 });
@@ -105,10 +110,12 @@ afterEach(() => {
 });
 
 describe('countReindexPending / getEmbeddingIndexStatus', () => {
-  test('総数 − 対象モデル件数（負にならない）', async () => {
+  test('稼働中の知識の未再索引だけを数える', async () => {
     expect(await countReindexPending('new-model')).toBe(2);
-    byModel = { 'new-model': 10 };
-    expect(await countReindexPending('new-model')).toBe(0);
+    rows[0].validationStatus = 'rejected';
+    storedModels.set(1, 'new-model');
+    storedModels.set(9, 'new-model');
+    expect(await countReindexPending('new-model')).toBe(1);
   });
 
   test('status は active/configured/byModel/total/pendingReindex を返す', async () => {
@@ -175,6 +182,7 @@ describe('maybeEnqueueReindex', () => {
 
   test('残件 0 なら何もしない', async () => {
     byModel = { 'new-model': 3 };
+    storedModels = new Map(rows.map(({ id }) => [id, 'new-model']));
     expect(await maybeEnqueueReindex(fakeQueue)).toBeNull();
     expect(mockEnqueue).not.toHaveBeenCalled();
   });
@@ -212,10 +220,31 @@ describe('runReindexBatch — 本文の更新・取り消しとの競合（task 
   });
 
   test('保存は生成結果の実モデル名で行う（フォールバック時も設定名で偽らない）', async () => {
-    mockGenerateEmbedding.mockImplementation(() =>
-      Promise.resolve({ embedding: [1, 0, 0], model: 'fallback-model', dimension: 3 }),
-    );
+    mockGenerateEmbedding.mockImplementation(async () => {
+      activeModel = 'fallback-model';
+      return { embedding: [1, 0, 0], model: 'fallback-model', dimension: 3 };
+    });
     await runReindexBatch({ pauseMs: 0 });
+    expect(mockUpsert).toHaveBeenCalled();
     expect(mockUpsert.mock.calls.every((c) => c[3] === 'fallback-model')).toBe(true);
+  });
+
+  test('生成中にモデルが切り替わったら旧モデルを保存しない', async () => {
+    mockGenerateEmbedding.mockImplementation(async () => {
+      activeModel = 'another-model';
+      return { embedding: [1, 0, 0], model: 'new-model', dimension: 3 };
+    });
+    const result = await runReindexBatch({ pauseMs: 0 });
+    expect(result.skippedStale).toBe(2);
+    expect(mockUpsert).not.toHaveBeenCalled();
+  });
+
+  test('最終書き込み直後に追加された行は残件に入り、再実行で処理する', async () => {
+    mockUpsert.mockImplementation((id, _embedding, _preview, model) => {
+      if (model) storedModels.set(id, model);
+      if (id === 3) rows.push({ id: 4, title: 'D', content: 'd' });
+    });
+    expect((await runReindexBatch({ pauseMs: 0 })).remaining).toBe(1);
+    expect((await runReindexBatch({ pauseMs: 0 })).remaining).toBe(0);
   });
 });
