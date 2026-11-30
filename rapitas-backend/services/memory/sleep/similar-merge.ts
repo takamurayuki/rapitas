@@ -11,7 +11,12 @@
 import { createLogger } from '../../../config/logger';
 import { createContentHash } from '../utils';
 import { findMergeClusters } from './similar-merge-cluster';
-import { MERGED_INTO_PREFIX, SLEEP_MERGE_SOURCE_PREFIX, SLEEP_SOURCE_TYPES } from './sleep-config';
+import {
+  MERGEABLE_STATUSES,
+  MERGED_INTO_PREFIX,
+  SLEEP_MERGE_SOURCE_PREFIX,
+  loadMergeCandidates,
+} from './sleep-config';
 import type { RunSleepTx, SleepDb } from './sleep-db';
 import { TIMED_OUT, beforeDeadline, defaultMergeDeps, type MergeDeps } from './similar-merge-deps';
 
@@ -19,7 +24,6 @@ const log = createLogger('memory:sleep:merge');
 
 const DAY_MS = 86_400_000;
 const REEMBED_WINDOW_DAYS = 7;
-const MERGEABLE_STATUSES = ['pending', 'validated'];
 
 export type { MergeDeps, MergeSource } from './similar-merge-deps';
 
@@ -111,32 +115,9 @@ export async function runSimilarMerge(p: {
     timedOut: false,
   };
 
-  const candidates = await p.db.knowledgeEntry.findMany({
-    where: {
-      forgettingStage: 'active',
-      sourceType: { in: [...SLEEP_SOURCE_TYPES] },
-      validationStatus: { in: MERGEABLE_STATUSES },
-      OR: [{ pinnedUntil: null }, { pinnedUntil: { lte: p.now } }],
-    },
-    select: {
-      id: true,
-      workspaceId: true,
-      themeId: true,
-      title: true,
-      content: true,
-      category: true,
-      confidence: true,
-    },
-    orderBy: { id: 'asc' },
-  });
-  // NOTE: an entry in an unresolved contradiction is rewritten by the 5 AM
-  // drain, which could flip a merged original out of 'rejected'.
-  const open = await p.db.knowledgeContradiction.findMany({
-    where: { resolution: null },
-    select: { entryAId: true, entryBId: true },
-  });
-  const contested = new Set(open.flatMap((c) => [c.entryAId, c.entryBId]));
-  const eligible = candidates.filter((c) => !contested.has(c.id));
+  // NOTE: the candidate query moved to sleep-config (task 1653) so the daily
+  // report counts clusters under the same conditions.
+  const eligible = await loadMergeCandidates(p.db, p.now);
   const vectors = deps.loadEmbeddings(eligible.map((c) => c.id));
   const clusters = await findMergeClusters(
     eligible,
@@ -196,7 +177,7 @@ export async function runSimilarMerge(p: {
           where: {
             id: { in: ids },
             forgettingStage: 'active',
-            validationStatus: { in: MERGEABLE_STATUSES },
+            validationStatus: { in: [...MERGEABLE_STATUSES] },
           },
           data: {
             forgettingStage: 'archived',
