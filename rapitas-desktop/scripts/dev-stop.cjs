@@ -132,6 +132,19 @@ function killFile(deps, info, opts) {
   }
 }
 
+/** Run one side effect; a throw is recorded and the stop goes on. */
+function attempt(record, step, fn) {
+  try {
+    fn();
+    return true;
+  } catch (err) {
+    // e.g. EACCES on unlink (fs.rmSync force:true does not hide it): the
+    // remaining servers and the port check must still run (task 1576, F1).
+    record(step, `error ${(err && err.message) || err}`);
+    return false;
+  }
+}
+
 function stopOwner(deps, record) {
   const info = deps.readPidFile(OWNER_FILE);
   if (!info || !Number.isInteger(info.pid)) return record('stop-dev-js', 'absent');
@@ -141,8 +154,10 @@ function stopOwner(deps, record) {
   // the servers this stop is taking down (task 1576, decision D1).
   const result = killFile(deps, info, { name: OWNER_FILE, tree: false });
   // Kept when not settled (refused, over budget, error): the process may live on.
-  if (SETTLED.has(result)) deps.removePidFile(OWNER_FILE);
-  return record('stop-dev-js', result);
+  record('stop-dev-js', result);
+  if (SETTLED.has(result)) {
+    attempt(record, `remove ${OWNER_FILE}`, () => deps.removePidFile(OWNER_FILE));
+  }
 }
 
 function waitForPortClose(port, until, deps) {
@@ -175,11 +190,11 @@ function stopSequence(opts, deps, deadline, record) {
     }
     const result = past() ? 'budget-exceeded' : killFile(deps, info, { name, tree: true });
     record(`stop ${name}`, result);
-    if (SETTLED.has(result)) deps.removePidFile(name);
+    if (SETTLED.has(result)) attempt(record, `remove ${name}`, () => deps.removePidFile(name));
   }
   // After the shutdown request, so agent-worker can save its state first.
-  if (!past()) deps.sweepStrays();
-  record('sweep-strays', past() ? 'budget-exceeded' : 'done');
+  if (past()) record('sweep-strays', 'budget-exceeded');
+  else if (attempt(record, 'sweep-strays', deps.sweepStrays)) record('sweep-strays', 'done');
   const { busy } = releasePorts(opts.ports, { ...deps, deadline });
   record('release-ports', busy.length ? `busy ${busy.join(',')}` : 'free');
   return busy;

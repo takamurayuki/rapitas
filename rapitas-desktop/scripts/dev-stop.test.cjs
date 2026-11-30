@@ -137,6 +137,29 @@ test('a kill that throws is recorded, keeps its file and the stop goes on', () =
   assert.equal(r.ok, true);
 });
 
+test('a PID file that cannot be removed does not end the stop', () => {
+  const w = world();
+  const removeFails = () => {
+    throw new Error('EACCES: permission denied, unlink');
+  };
+  const r = devStop.stopDevStack(OPTS, { ...w.deps, removePidFile: removeFails });
+  for (const pid of [100, 201, 202, 300, 301, 302]) assert.equal(w.alive(pid), false, `pid ${pid}`);
+  assert.ok(w.calls.includes('sweep'));
+  assert.match(r.steps.find((s) => s.step === 'remove dev.pid').result, /^error EACCES/);
+  assert.equal(r.ok, true);
+});
+
+test('a stray sweep that throws is recorded and the ports are still checked', () => {
+  const w = world({ files: { 'frontend.pid': null } });
+  const sweepStrays = () => {
+    throw new Error('CIM query failed');
+  };
+  const r = devStop.stopDevStack(OPTS, { ...w.deps, sweepStrays });
+  assert.match(r.steps.find((s) => s.step === 'sweep-strays').result, /^error CIM/);
+  assert.ok(w.calls.includes('kill-pid 301'));
+  assert.equal(r.ok, true);
+});
+
 test('releasePorts waits after the last kill before the final check', () => {
   // The owner needs all five attempts; its socket closes only on a wait after the 5th kill.
   let kills = 0;
