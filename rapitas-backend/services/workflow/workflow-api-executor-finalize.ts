@@ -9,8 +9,9 @@ import { prisma } from '../../config';
 /**
  * Write an execution's terminal state AND record it in the learning ledger.
  *
- * Every terminal write in this file goes through here. The API path updates the
- * execution row directly and never calls `saveExecutionResult`, so a bare update
+ * The API path's completed and failed writes go through here (a cancelled run is
+ * written directly by the executor). That path updates the execution row itself
+ * and never calls `saveExecutionResult`, so a bare update
  * leaves the run absent from `WorkflowLearningRecord` — an outcome that happened
  * but was never learned from.
  *
