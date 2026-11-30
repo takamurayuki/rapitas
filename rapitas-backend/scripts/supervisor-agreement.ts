@@ -21,10 +21,8 @@ import {
   type VersionRow,
 } from './supervisor-agreement-scoring';
 import { formatAgreementReport } from './supervisor-agreement-format';
+import { locateAnswers } from '../services/supervision/question-answer-locator';
 
-// Clock skew allowed between a transition and the archive its append caused.
-const SKEW_MS = 5_000;
-const MARKER = '\n\n## 回答\n';
 const OPERATOR_LABEL = 'オペレーター代理回答';
 
 /** The read-only slice of the prisma client this script is allowed to use. */
@@ -53,64 +51,14 @@ function readSelections(raw: unknown): AnswerCase['selections'] {
   return out.length > 0 ? out : null;
 }
 
-/** Result of locating one answer: pre, body, and why either could not be fixed. */
+// NOTE: locateAnswers moved to services/supervision/question-answer-locator.ts
+// so ラピ's evidence gathering can reuse it; re-exported to keep callers stable.
+export { locateAnswers } from '../services/supervision/question-answer-locator';
+/** Result of locating one answer (kept as the scoring-side alias). */
 export type Located = Pick<
   AnswerCase,
   'questionBefore' | 'answerText' | 'versionError' | 'answerError'
 >;
-
-/**
- * Locate, for every answer of one task, the question.md just before it and the
- * appended body, by version diff. pre is the newest version archived by T+5s
- * and after the previous answer; post is the next version (else the current
- * file) and must start with pre. Anything not decidable is flagged, never guessed.
- *
- * @param versions - Archived question.md versions of the task. / 過去版
- * @param current - Current question.md, never used as pre. / 現行内容
- * @param answers - Every answer transition of the task (any source). / 全回答遷移
- * @returns Per answer id: the located pieces, or null when no pre exists. / 回答id別の結果
- */
-export function locateAnswers(
-  versions: VersionRow[],
-  current: string | null,
-  answers: { id: number; at: Date }[],
-): Map<number, Located | null> {
-  const ms = (d: Date) => d.getTime();
-  const sorted = [...versions].sort((a, b) => ms(a.archivedAt) - ms(b.archivedAt));
-  const sameTime = (v: VersionRow) =>
-    sorted.filter((r) => ms(r.archivedAt) === ms(v.archivedAt)).length > 1;
-  const preOf = (a: { at: Date }) => {
-    const prev = Math.max(
-      -Infinity,
-      ...answers.filter((o) => ms(o.at) < ms(a.at)).map((o) => ms(o.at)),
-    );
-    const cands = sorted.filter(
-      (v) => ms(v.archivedAt) <= ms(a.at) + SKEW_MS && ms(v.archivedAt) > prev,
-    );
-    return cands[cands.length - 1];
-  };
-  const pres = new Map(answers.map((a) => [a.id, preOf(a)]));
-  const locate = (a: { id: number; at: Date }): Located | null => {
-    const pre = pres.get(a.id);
-    if (!pre) return null;
-    const shared = answers.some(
-      (o) => o.id !== a.id && Math.abs(ms(o.at) - ms(a.at)) <= SKEW_MS && pres.get(o.id) === pre,
-    );
-    if (shared || sameTime(pre)) {
-      return { questionBefore: null, answerText: null, versionError: 'answer_version_ambiguous' };
-    }
-    const next = sorted[sorted.indexOf(pre) + 1];
-    const post = next?.content ?? current;
-    const rest = post != null && post.startsWith(pre.content) ? post.slice(pre.content.length) : '';
-    const base = { questionBefore: pre.content, answerText: null };
-    if (next && sameTime(next)) return { ...base, answerError: 'answer_version_ambiguous' };
-    if (!rest.startsWith(MARKER)) return { ...base, answerError: 'answer_body_unrecoverable' };
-    const body = rest.slice(MARKER.length);
-    const end = body.indexOf(MARKER);
-    return { ...base, answerText: end < 0 ? body : body.slice(0, end) };
-  };
-  return new Map(answers.map((a) => [a.id, locate(a)]));
-}
 
 /**
  * Read operator proxy answers and the question.md around each one.

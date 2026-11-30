@@ -67,6 +67,7 @@ const LOOP_MACHINERY_FRAGMENTS = [
   'auto-merge',
   'shutdown-sequence',
   'scripts/restart',
+  'scripts/dev-stack/',
   'restart-loop-smoke',
 ] as const;
 

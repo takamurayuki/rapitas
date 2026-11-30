@@ -32,6 +32,9 @@ import {
   type MainLocation,
 } from './rapi-float-protocol';
 import { onTauriEvent, sendToWindow } from './tauri-bus';
+import { SPLIT_WIDTH_EVENT, applySplitWidth } from '../split/rapi-split-layout';
+import { useMeasuredChromeBottom } from '../split/useChromeBottom';
+import { useMeasuredCutouts } from '../split/rapi-cutouts';
 
 /**
  * Whether the page shows the dark theme.
@@ -62,6 +65,10 @@ export function RapiFloatBridge() {
   // NOTE: by kind, not by count. Any overlay used to hide her, so pressing
   // the bell or opening the side nav made her vanish (#1541).
   const presence = useWebviewOcclusionStore((s) => rapiPresenceOf(s.occluders));
+  // Measured here: her window has no header to measure (2026-11-30).
+  const chromeBottomPx = useMeasuredChromeBottom(true, pathname);
+  // Menus open here, under her window: her split pane cuts them out.
+  const cutouts = useMeasuredCutouts(true);
 
   const location: MainLocation = {
     pathname: pathname ?? '/',
@@ -69,6 +76,8 @@ export function RapiFloatBridge() {
     dark,
     shown: !isAppShellHidden(pathname) && presence !== 'hidden',
     inert: presence === 'inert',
+    ...(chromeBottomPx !== null ? { chromeBottomPx } : {}),
+    ...(cutouts.length ? { cutouts } : {}),
   };
   const latest = useRef(location);
   latest.current = location;
@@ -95,9 +104,16 @@ export function RapiFloatBridge() {
     const offNavigate = onTauriEvent<string>(NAVIGATE_EVENT, (path) => {
       if (typeof path === 'string' && path.startsWith('/')) routerRef.current.push(path);
     });
+    // Her split pane is drawn in her window over this one; the page here
+    // leaves it the room, or the pane would cover the page's right side.
+    const offSplit = onTauriEvent<number>(SPLIT_WIDTH_EVENT, (width) => {
+      applySplitWidth(typeof width === 'number' ? width : 0);
+    });
     return () => {
       offHello();
       offNavigate();
+      offSplit();
+      applySplitWidth(0);
     };
   }, []);
 

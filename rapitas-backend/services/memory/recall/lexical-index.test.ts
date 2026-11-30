@@ -224,3 +224,19 @@ describe('prepareLexicalQuery', () => {
     expect(q.length).toBe('title '.length + 600);
   });
 });
+
+describe('lexicalSearch — candidateIds (task 1606)', () => {
+  test('候補集合の外の文書は採点せず、limit の前に絞る', async () => {
+    rows = [
+      row({ id: 1, title: 'ワークフローの質問' }),
+      row({ id: 2, title: 'ワークフローの質問' }),
+      row({ id: 3, title: 'ワークフロー' }),
+    ];
+    const hits = await lexicalSearch('ワークフローの質問', {
+      minScore: 0,
+      limit: 1,
+      candidateIds: new Set([3]),
+    });
+    expect(hits.map((h) => h.id)).toEqual([3]);
+  });
+});

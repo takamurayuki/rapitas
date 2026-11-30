@@ -45,20 +45,22 @@ type ExecuteTaskResult = Awaited<ReturnType<AgentOrchestrator['executeTask']>>;
  * reservation like the HTTP save so nothing approves the plan meanwhile.
  * Fails open: a broken check leaves the plan to the usual approval.
  *
- * @returns True when the plan was withdrawn and must not be approved / 計画を退避した場合 true
+ * @returns `withdrawn` when the plan was withdrawn, `asked` when a person is
+ *   asked whether to split (#1632); neither may be approved / 退避・質問なら承認しない
  */
 async function withdrawnForSplit(
   taskId: number,
   planContent: string,
   language: 'ja' | 'en',
-): Promise<boolean> {
+): Promise<'withdrawn' | 'asked' | 'none'> {
   const release = reserveCritique(taskId);
   try {
     const { settleFirstPlanFit } = await import('./task-fit/task-fit-plan-split');
-    return (await settleFirstPlanFit({ taskId, planContent, language })).rolledBack;
+    const fit = await settleFirstPlanFit({ taskId, planContent, language });
+    return fit.rolledBack ? 'withdrawn' : fit.asked ? 'asked' : 'none';
   } catch (err) {
     log.warn({ err, taskId }, '[WorkflowCLIExecutor] First-plan size check threw — proceeding');
-    return false;
+    return 'none';
   } finally {
     // Released before maybeAutoApprovePlan, which treats a reservation as a pending critique.
     release();
@@ -195,13 +197,16 @@ export async function runPhaseEpilogue(params: {
       // `userSettings.autoApprovePlan = true` is enabled, because the
       // auto-approve helper used to live exclusively in the HTTP file
       // handler that the orchestrator path bypasses.
-      if (
-        !criticRejected &&
-        transition.nextStatus === 'plan_created' &&
-        (await withdrawnForSplit(taskId, fileContent, language))
-      ) {
+      const planFit =
+        !criticRejected && transition.nextStatus === 'plan_created'
+          ? await withdrawnForSplit(taskId, fileContent, language)
+          : 'none';
+      if (planFit === 'withdrawn') {
         // Withdrawn and split: the planner runs again on the narrowed scope.
         phaseStatus = 'research_done' as WorkflowAdvanceResult['status'];
+      } else if (planFit === 'asked') {
+        // A person decides the split first (#1632); nothing approves meanwhile.
+        phaseStatus = 'awaiting_question' as WorkflowAdvanceResult['status'];
       } else if (!criticRejected && transition.nextStatus === 'plan_created') {
         const approval = await maybeAutoApprovePlan(taskId, language).catch(() => null);
         if (approval?.autoApproved) {
@@ -210,6 +215,9 @@ export async function runPhaseEpilogue(params: {
             '[WorkflowCLIExecutor] Plan auto-approved after planner phase',
           );
           phaseStatus = 'plan_approved';
+        } else if (approval?.newStatus === 'research_done') {
+          // A grown plan was carved out; the planner runs again (task 1622).
+          phaseStatus = 'research_done' as WorkflowAdvanceResult['status'];
         }
       }
     } else {

@@ -9,6 +9,19 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 const updateCalls: Array<{ where: { id: number }; data: Record<string, unknown> }> = [];
+const handlers = new Map<string, (payload: unknown) => Promise<void>>();
+const lesson = {
+  id: 5,
+  sourceType: 'supervisor_lesson',
+  title: '教訓',
+  content: '本文',
+  contentHash: 'hash:本文',
+  entryVersion: 1,
+  validationStatus: 'pending',
+};
+const getEntry = mock(async () => ({ ...lesson }));
+const embed = mock(async (_text: string) => ({ embedding: [1], model: 'local-model' }));
+const upsert = mock(() => {});
 const keUpdate = mock((args: { where: { id: number }; data: Record<string, unknown> }) => {
   updateCalls.push(args);
   return Promise.resolve({ id: args.where.id, ...args.data });
@@ -16,7 +29,7 @@ const keUpdate = mock((args: { where: { id: number }; data: Record<string, unkno
 
 mock.module('../../config/database', () => ({
   ensureDatabaseConnection: () => Promise.resolve(),
-  prisma: { knowledgeEntry: { update: keUpdate } },
+  prisma: { knowledgeEntry: { findUnique: getEntry, update: keUpdate } },
 }));
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -24,20 +37,25 @@ mock.module('../../config/logger', () => ({
 // Stub the barrel's heavy dependency graph. Every named export the barrel
 // re-exports must be present here (a partial mock breaks the re-export line);
 // none is exercised by the version bump under test.
-mock.module('./streaming_journal', () => ({ MemoryJournal: { recover: async () => 0 } }));
+mock.module('./streaming_journal', () => ({
+  MemoryJournal: { recover: async () => 0, checkpoint: async () => {} },
+}));
 mock.module('./task_queue', () => ({
   MemoryTaskQueueProcessor: class {
     enqueue = async () => {};
     reapStuckProcessing = async () => ({ reapedToPending: 0, reapedToDeadLetter: 0 });
-    registerHandler = () => {};
+    start = () => {};
+    registerHandler = (name: string, handler: (payload: unknown) => Promise<void>) => {
+      handlers.set(name, handler);
+    };
   },
 }));
 mock.module('./rag/embedding', () => ({
-  generateEmbedding: async () => ({ embedding: [], model: '' }),
+  generateEmbedding: embed,
   generateEmbeddings: async () => [],
 }));
 mock.module('./rag/vector-index', () => ({
-  upsertEmbedding: () => {},
+  upsertEmbedding: upsert,
   deleteEmbedding: () => {},
   searchSimilar: () => [],
   getEmbeddingCount: () => 0,
@@ -96,7 +114,23 @@ mock.module('./timeline', () => ({
 }));
 mock.module('../../config/db-provider', () => ({ getInsensitiveMode: () => 'default' }));
 
-const { updateKnowledgeEntry } = await import('./index');
+const { initializeMemorySystem, updateKnowledgeEntry } = await import('./index');
+
+test('教訓の埋め込み中に取消が入ったら旧ベクトルを保存しない', async () => {
+  await initializeMemorySystem();
+  embed.mockImplementationOnce(async () => {
+    getEntry.mockResolvedValue({ ...lesson, validationStatus: 'rejected' });
+    return { embedding: [1], model: 'local-model' };
+  });
+  await handlers.get('embed')!({
+    entryId: lesson.id,
+    title: lesson.title,
+    content: lesson.content,
+    lessonVersion: { entryVersion: lesson.entryVersion, contentHash: lesson.contentHash },
+  });
+  expect(embed).toHaveBeenCalledTimes(1);
+  expect(upsert).not.toHaveBeenCalled();
+});
 
 describe('updateKnowledgeEntry — entryVersion', () => {
   beforeEach(() => {

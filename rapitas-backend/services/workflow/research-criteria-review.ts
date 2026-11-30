@@ -67,6 +67,7 @@ type Row = {
   title: string;
   description?: string | null;
   workflowStatus: string | null;
+  workflowMode?: string | null;
   acceptanceCriteria: unknown;
   autoCreatedFromBacklog?: boolean | null;
   agentGenerated?: boolean | null;
@@ -124,22 +125,40 @@ export async function settleCriteriaFromResearch(
         },
       );
     }
+    // NOTE: #1632 — when the effective settings run no planner, a report
+    // without purposes is judged by its declared files here: no plan stage
+    // will ever judge it. The older size question then gives way to that check.
+    const fileFitMod = await import('./task-fit/file-split/research-file-fit');
+    const fileFit = await fileFitMod.resolveResearchFileFit({
+      researchMd,
+      fit,
+      workflowMode: row.workflowMode,
+    });
+    const byFiles = async () => {
+      if (!fileFit) return false;
+      const { settleResearchByFiles } = await import('./task-fit/file-split/file-split-settle');
+      return settleResearchByFiles(taskId, fileFit);
+    };
     const stoppedFit = fit && judgeTaskFit(fit).stop ? fit : null;
     if (system) {
       if (revise) await adopt(row, criteria, revise);
       const unresolved = stoppedFit ? await adoptTaskFitRecommendations(taskId, stoppedFit) : [];
       await recordJudgement(taskId, fit, 'adopted', unresolved);
-      return false;
+      return await byFiles();
     }
     await recordJudgement(taskId, fit, 'stopped');
-    if (!revise && !stoppedFit) return false;
-    const shown = stoppedFit
-      ? taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit))
-      : { sections: [], questions: [] };
-    const stored = stoppedFit
-      ? { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions }
-      : null;
-    await ask(row, criteria, revise, shown, stored, listOpenItems(researchMd));
+    const fitAsk = fileFit
+      ? fileFitMod.designOnlyQuestions(stoppedFit)
+      : stoppedFit && {
+          shown: taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit)),
+          stored: { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions },
+        };
+    if (!revise && !fitAsk) return await byFiles();
+    const shown = fitAsk?.shown ?? { sections: [], questions: [] };
+    await ask(row, criteria, revise, shown, fitAsk?.stored ?? null, listOpenItems(researchMd), {
+      // Judged after the answer, against the criteria it settles.
+      ...(fileFit ? { fileFitPending: fileFit } : {}),
+    });
     return true;
   } catch (err) {
     log.warn({ err, taskId }, '[research-criteria] could not settle the criteria — going on');
@@ -174,6 +193,7 @@ async function ask(
   fitQuestions: TaskFitQuestions,
   storedFit: StoredTaskFit | null,
   openItems: string[],
+  extra: Record<string, unknown> = {},
 ) {
   await writeWorkflowFile(
     row.id,
@@ -199,6 +219,7 @@ async function ask(
       // Kept for applyCriteriaReviewSelection: the button applies this rewrite.
       proposedCriteria: review?.proposed ?? [],
       ...(storedFit ? { taskFit: storedFit } : {}),
+      ...extra,
     },
     'awaiting_question',
   );

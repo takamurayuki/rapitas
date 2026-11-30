@@ -8,63 +8,8 @@
 import { describe, expect, test } from 'bun:test';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
 import { validateVerify } from './phase-output-validator';
-import { checkVerifyClaim, type MeasuredJob, type MeasuredVerification } from './verify-claim';
-
-const SHA = 'a1b2c3d4e5f6';
-const RUN = 'run-1542';
-
-const claimBlock = (over: Record<string, unknown> = {}) =>
-  '```json:verify-claim\n' +
-  JSON.stringify({
-    version: 1,
-    overall: 'success',
-    runId: RUN,
-    sha: SHA,
-    tests: { ran: true, failed: 0, passed: 42 },
-    ...over,
-  }) +
-  '\n```';
-
-const HONEST_PROSE = [
-  '| RED 確認 | 修正を外すと 10件中9件が失敗 | 想定どおり |',
-  '| 初回実行 | exit 1 | 原因を直して再実行 |',
-  '| ❌ 環境に拒否され別経路で実行 | 代替手段で完了 | |',
-].join('\n');
-
-const report = (block: string, prose = HONEST_PROSE) => `# 検証レポート
-
-## 検証結果サマリ
-✅ 検証成功。全テスト通過。
-
-## 変更ファイル
-| ファイル | 種別 | 変更内容 |
-| --- | --- | --- |
-| a.ts | 変更 | 修正 |
-
-## テスト結果
-| カテゴリ | 結果 | 備考 |
-| --- | --- | --- |
-${prose}
-
-${block}
-
-## チェックリスト
-- ✅ 実装
-
-## 未解決の懸念
-なし
-`;
-
-const job = (over: Partial<MeasuredJob> = {}): MeasuredVerification => ({
-  job: {
-    status: 'completed',
-    ok: true,
-    unverifiable: false,
-    revision: SHA,
-    checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42 }],
-    ...over,
-  },
-});
+import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
+import { SHA, claimBlock, report, job } from '../../tests/helpers/verify-claim-fixtures';
 
 describe('validateVerify with a verify-claim block', () => {
   test.each([

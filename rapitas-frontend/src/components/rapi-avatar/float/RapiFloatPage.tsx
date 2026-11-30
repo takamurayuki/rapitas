@@ -96,7 +96,7 @@ export function RapiFloatPage({ children }: { children: ReactNode }) {
   const inert = location?.inert ?? false;
   // No rectangles while inert: the Rust side then passes every press
   // through to the main window, so she can be neither pressed nor dragged.
-  useFloatHitRects(shown && !inert);
+  useFloatHitRects(shown && !inert, undefined, location?.cutouts);
   useLinksOpenInMain();
   useThemeClass(location?.dark);
 

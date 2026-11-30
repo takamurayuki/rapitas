@@ -16,6 +16,7 @@ import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils
 import { parsePlanFiles } from '../../../services/agents/verification/scope-check';
 import { isSchemaFilePath } from '../../../services/agents/verification/schema-change-gate';
 import { humanSourceLabel } from '../../../utils/common/human-source';
+import { gatePlanApproval, runPlanApprovalEffects } from './workflow-handlers-plan-effects';
 
 // NOTE: re-exported so existing importers keep their path after the split.
 export { handleUpdateStatus } from './status';
@@ -131,6 +132,23 @@ export async function handleApprovePlan({
       }
     }
 
+    // Task 1622: a grown plan approved by an operator is carved out; a UI approval passes.
+    let approvedContent: string | null = null;
+    if (parsedBody.approved) {
+      const growth = await gatePlanApproval(taskId, source, language);
+      if (growth.verdict === 'carved') {
+        const carvedOut = { followUpTaskIds: growth.followUpTaskIds };
+        return { success: true, approved: false, carvedOut, workflowStatus: 'research_done' };
+      }
+      if (growth.verdict !== 'pass') {
+        throw new ValidationError(
+          `計画が基準の版から広がっているため承認できません（${growth.verdict === 'hold' ? growth.reason : 'status_moved'}）。少し待って再試行するか、画面から承認してください。`,
+        );
+      }
+      approvedContent =
+        growth.content ?? (await readWorkflowFile(taskId, 'plan').catch(() => null));
+    }
+
     const newStatus = parsedBody.approved ? 'plan_approved' : 'plan_created';
 
     const updatedTask = await prisma.task.update({
@@ -159,102 +177,23 @@ export async function handleApprovePlan({
           : {}),
       },
     });
-
-    // Decision journal: every human gate call becomes a calibratable
-    // prediction (correct/wrong once the task reaches a terminal outcome), so
-    // human approval accuracy is measurable against the auto-approve policy.
-    // Fire-and-forget — journaling never blocks the approval.
-    void import('../../../services/memory/decision-journal')
-      .then(({ recordPlanDecision }) =>
-        recordPlanDecision({
-          taskId,
-          approved: parsedBody.approved,
-          decidedBy: 'user',
-          reason: parsedBody.reason ?? null,
-          taskTitle: updatedTask.title,
-          themeId: updatedTask.themeId,
-        }),
-      )
-      .catch(() => {});
-
-    await prisma.activityLog.create({
-      data: {
-        taskId,
-        action: parsedBody.approved ? 'plan_approved' : 'plan_rejected',
-        metadata: JSON.stringify({
-          reason: parsedBody.reason,
-          previousStatus: task.workflowStatus,
-          newStatus,
-        }),
-        createdAt: new Date(),
-      },
-    });
-
-    // Deviation audit (task 1218): counts / kinds / comment. Never blocks approval.
-    const deviationAudit = await import('../deviation/deviation-handlers')
-      .then(({ recordApprovalDeviationAudit }) =>
-        recordApprovalDeviationAudit({
-          taskId,
-          decision: parsedBody.approved ? 'approved' : 'rejected',
-          comment: typeof parsedBody.comment === 'string' ? parsedBody.comment : null,
-          source,
-        }),
-      )
-      .catch((err: unknown) => ({ saved: false as const, error: String(err) }));
-
-    if (parsedBody.approved) {
-      // Release waiting_approval queue items (also covers the subtask branch,
-      // which never reaches resumeAfterApproval), then resume a paused theme.
-      try {
-        const { syncAfterPlanApprovalAndNotifyTheme } =
-          await import('../../../services/workflow/plan-approval-queue-sync');
-        await syncAfterPlanApprovalAndNotifyTheme(taskId);
-      } catch (err) {
-        log.warn({ err }, '[Workflow] Failed to notify ThemeAutoRunScheduler of plan approval');
-      }
-
-      try {
-        const { AIOrchestra } = await import('../../../services/workflow/ai-orchestra');
-        const orchestra = AIOrchestra.getInstance();
-
-        // If the plan was split into subtasks, the parent does NOT implement
-        // directly — enqueue the subtasks for sequential execution instead of
-        // advancing the parent to its own implementer phase. Completing the last
-        // subtask triggers the parent's integration verify.md (→ PR → done).
-        const pendingSubtasks = await prisma.task.count({
-          where: { parentId: taskId, status: { notIn: ['done', 'cancelled', 'archived'] } },
-        });
-
-        if (pendingSubtasks > 0) {
-          await orchestra.enqueueSubtasksForExecution(taskId);
-        } else {
-          orchestra.handlePlanApproved(taskId).catch((err) => {
-            log.warn(
-              { err },
-              `[Workflow] Orchestra resume failed for task ${taskId}, falling back to direct advance`,
-            );
-          });
-
-          const { WorkflowOrchestrator } =
-            await import('../../../services/workflow/workflow-orchestrator');
-          WorkflowOrchestrator.getInstance()
-            .advanceWorkflow(taskId, language)
-            .then((result) => {
-              log.info(
-                `[Workflow] Auto-advance after approval for task ${taskId}: ${result.success ? 'success' : result.error}`,
-              );
-            })
-            .catch((err) => {
-              log.error(
-                { err },
-                `[Workflow] Auto-advance after approval failed for task ${taskId}`,
-              );
-            });
-        }
-      } catch (err) {
-        log.error({ err }, '[Workflow] Failed to auto-advance after approval');
-      }
+    if (parsedBody.approved && approvedContent != null) {
+      const { recordPlanBaseline } =
+        await import('../../../services/workflow/plan-growth/plan-baseline');
+      await recordPlanBaseline(taskId, approvedContent, source === 'ui' ? 'ui' : 'operator');
     }
+
+    const deviationAudit = await runPlanApprovalEffects({
+      taskId,
+      approved: parsedBody.approved,
+      reason: parsedBody.reason,
+      comment: parsedBody.comment,
+      source,
+      language,
+      previousStatus: task.workflowStatus ?? null,
+      newStatus,
+      updatedTask,
+    });
 
     return {
       success: true,

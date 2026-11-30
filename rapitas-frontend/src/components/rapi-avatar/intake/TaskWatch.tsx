@@ -21,6 +21,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
+import { EvidenceList } from './EvidenceList';
+import type { EvidenceView } from './task-draft-types';
 
 const logger = createLogger('rapi-watch');
 
@@ -42,6 +44,8 @@ interface Finding {
 interface Survey {
   total: number;
   categories: Finding[];
+  /** Evidence for the first few tasks only (task 1606); `omitted` counts the rest. */
+  evidence?: { byTask: Record<number, EvidenceView>; omitted: number };
 }
 
 /** Where a task opens from here. Headered, per the task-link rule. */
@@ -52,6 +56,7 @@ const daysSince = (iso: string) => Math.floor((Date.now() - new Date(iso).getTim
 
 export function TaskWatch() {
   const t = useTranslations('rapiAvatar.watch');
+  const ts = useTranslations('rapiSupervisor.evidence');
   const [survey, setSurvey] = useState<Survey | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -78,6 +83,11 @@ export function TaskWatch() {
   }, [look]);
 
   const needing = survey?.categories.filter((c) => c.total > 0) ?? [];
+  // A task can sit in two categories; its evidence is shown under the first only.
+  const evidenceAt = new Map<number, string>();
+  for (const f of needing) {
+    for (const task of f.tasks) if (!evidenceAt.has(task.id)) evidenceAt.set(task.id, f.category);
+  }
 
   return (
     <section className="space-y-2 p-2">
@@ -120,7 +130,7 @@ export function TaskWatch() {
 
               <ul className="space-y-0.5">
                 {finding.tasks.map((task) => (
-                  <li key={task.id} className="flex items-baseline gap-2">
+                  <li key={task.id} className="flex flex-wrap items-baseline gap-2">
                     <a
                       href={taskHref(task.id)}
                       className="min-w-0 flex-1 truncate text-[11px] text-zinc-700 hover:underline dark:text-zinc-200"
@@ -130,6 +140,11 @@ export function TaskWatch() {
                     <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
                       {t('waitingDays', { days: daysSince(task.updatedAt) })}
                     </span>
+                    {evidenceAt.get(task.id) === finding.category && (
+                      <div className="basis-full">
+                        <EvidenceList evidence={survey.evidence?.byTask[task.id]} />
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -143,6 +158,11 @@ export function TaskWatch() {
               )}
             </div>
           ))}
+          {(survey.evidence?.omitted ?? 0) > 0 && (
+            <p className="text-[10px] text-zinc-400">
+              {ts('omitted', { count: survey.evidence?.omitted ?? 0 })}
+            </p>
+          )}
         </>
       )}
     </section>

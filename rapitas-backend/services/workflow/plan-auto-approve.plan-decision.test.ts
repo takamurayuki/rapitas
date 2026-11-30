@@ -35,6 +35,12 @@ mock.module('../communication/notification-service', () => ({
 mock.module('./plan-approval-queue-sync', () => ({
   syncAfterPlanApprovalAndNotifyTheme: async () => ({ released: 0 }),
 }));
+// The growth gate (task 1622) has its own tests in plan-growth/.
+mock.module('./plan-growth/plan-growth-gate', () => ({
+  PLAN_GROWTH_HOLD_CAUSE: 'plan_growth_hold',
+  MAX_CARVE_OUTS: 2,
+  evaluatePlanGrowth: async () => ({ verdict: 'pass', content: null }),
+}));
 mock.module('../memory/decision-journal', () => ({ recordPlanDecision: async () => {} }));
 
 const { maybeAutoApprovePlan } = await import('./plan-auto-approve');

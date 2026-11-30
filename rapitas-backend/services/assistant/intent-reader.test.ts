@@ -181,3 +181,17 @@ describe('the steps and the out-of-scope list (task 1604)', () => {
     expect(sent[0].systemPrompt).toContain('outOfScope');
   });
 });
+
+describe('past knowledge as evidence (task 1606)', () => {
+  test('根拠の本文を2,000字までモデルの入力に入れる', async () => {
+    const evidence = `<evidence>\nK-12（2026-11-20、関連度 0.72） ${'あ'.repeat(3000)}\n</evidence>`;
+    await readTaskIntent('アバターの吹き出しが長文だと崩れる', THEMES, evidence);
+    expect(sent[0].content).toContain('K-12（2026-11-20、関連度 0.72）');
+    expect(sent[0].content).not.toContain('あ'.repeat(2001));
+  });
+
+  test('根拠を渡さなければ入力は変わらない', async () => {
+    await readTaskIntent('アバターの吹き出しが長文だと崩れる', THEMES);
+    expect(sent[0].content).not.toContain('<evidence>');
+  });
+});

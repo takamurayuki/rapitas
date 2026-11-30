@@ -188,7 +188,8 @@ export default function LinkViewHost() {
     // TaskSlidePanel. The stacking order lives in `pane-layering`.
     <div
       className={`fixed bottom-0 top-16 bg-white dark:bg-zinc-900 ${
-        side === 'right' ? 'right-0' : 'left-0'
+        // Right of it is ラピ's split pane when shown (rapi-split-layout.ts).
+        side === 'right' ? 'right-[var(--rapi-split-width,0px)]' : 'left-0'
       }`}
       style={{ width: `${widthVw}vw`, zIndex: LINK_PANE_Z }}
     >
