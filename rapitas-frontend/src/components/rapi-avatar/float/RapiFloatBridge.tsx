@@ -34,6 +34,7 @@ import {
 import { onTauriEvent, sendToWindow } from './tauri-bus';
 import { SPLIT_WIDTH_EVENT, applySplitWidth } from '../split/rapi-split-layout';
 import { useMeasuredChromeBottom } from '../split/useChromeBottom';
+import { useMeasuredCutouts } from '../split/rapi-cutouts';
 
 /**
  * Whether the page shows the dark theme.
@@ -66,6 +67,8 @@ export function RapiFloatBridge() {
   const presence = useWebviewOcclusionStore((s) => rapiPresenceOf(s.occluders));
   // Measured here: her window has no header to measure (2026-11-30).
   const chromeBottomPx = useMeasuredChromeBottom(true, pathname);
+  // Menus open here, under her window: her split pane cuts them out.
+  const cutouts = useMeasuredCutouts(true);
 
   const location: MainLocation = {
     pathname: pathname ?? '/',
@@ -74,6 +77,7 @@ export function RapiFloatBridge() {
     shown: !isAppShellHidden(pathname) && presence !== 'hidden',
     inert: presence === 'inert',
     ...(chromeBottomPx !== null ? { chromeBottomPx } : {}),
+    ...(cutouts.length ? { cutouts } : {}),
   };
   const latest = useRef(location);
   latest.current = location;

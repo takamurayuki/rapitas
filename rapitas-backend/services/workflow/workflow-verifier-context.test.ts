@@ -65,6 +65,16 @@ mock.module('../agents/verification/automated-verifier', () => ({
   requiresTestsForTask,
 }));
 
+let carveOutSection: () => Promise<string> = async () => '';
+mock.module('./plan-growth/plan-carve-out', () => ({
+  CARVE_OUT_MARKER_PREFIX: '範囲の切り出し元: #',
+  withGrowthLock: <T>(_id: number, fn: () => Promise<T>) => fn(),
+  carveOutGrowth: async () => ({ result: 'status_moved' }),
+  recoverPendingCarveOutsInLock: async () => 0,
+  recoverPendingCarveOuts: async () => 0,
+  buildCarveOutVerifierSection: () => carveOutSection(),
+}));
+
 const { buildVerifierContext } = await import('./workflow-verifier-context');
 
 const texts = { planHeader: '', diffHeader: '', instruction: '' } as unknown as Parameters<
@@ -83,6 +93,7 @@ const build = () =>
   );
 
 beforeEach(() => {
+  carveOutSection = async () => '';
   testsRequired = true;
   runAutomatedVerification.mockClear();
   requiresTestsForTask.mockClear();
@@ -100,4 +111,20 @@ test('テスト不要のタスクなら requireTests:false を渡す', async () 
   testsRequired = false;
   await build();
   expect(runAutomatedVerification.mock.calls[0][1].requireTests).toBe(false);
+});
+
+test('task 1622: carved-out follow-ups reach the verifier with where to write them', async () => {
+  carveOutSection = async () =>
+    '# 範囲の切り出し\n\n後続タスク #77 へ切り出した。verify.md の `## 未解決の懸念事項` に書くこと。';
+  const ctx = await build();
+  expect(ctx).toContain('#77');
+  expect(ctx).toContain('## 未解決の懸念事項');
+});
+
+test('task 1622: no carve-out, no section; a failing section never breaks the context', async () => {
+  expect(await build()).not.toContain('範囲の切り出し');
+  carveOutSection = async () => {
+    throw new Error('db down');
+  };
+  expect(await build()).not.toContain('範囲の切り出し');
 });

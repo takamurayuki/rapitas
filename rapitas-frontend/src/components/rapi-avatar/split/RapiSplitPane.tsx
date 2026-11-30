@@ -23,6 +23,7 @@ import { AVATAR_BOX_PX } from '../avatar/drag';
 import { RAPI_SPLIT_HEADER_PX, RAPI_SPLIT_WIDTH_PX } from './rapi-split-layout';
 import { useFlyFrom } from './useFlyFrom';
 import { splitTop, useChromeBottomPx } from './useChromeBottom';
+import { useCutoutClip, useRapiCutouts } from './rapi-cutouts';
 
 interface RapiSplitPaneProps {
   state: RapiAvatarState;
@@ -47,9 +48,13 @@ export function RapiSplitPane({ state, agents, dark, message, flyFrom }: RapiSpl
   useFlyFrom(face, flyFrom, true);
   // Under the header, like the task detail's split — measured, not assumed.
   const top = splitTop(useChromeBottomPx());
+  // An open menu of the app under her pane shows through it (rapi-cutouts.ts).
+  const self = useRef<HTMLElement>(null);
+  useCutoutClip(self, useRapiCutouts());
 
   return (
     <aside
+      ref={self}
       data-rapi-pane="true"
       aria-label={name}
       className="flex flex-col bg-white dark:bg-zinc-900"

@@ -52,6 +52,11 @@ export interface MainLocation {
    * Optional so an old main window reads as "unknown". / ヘッダーの下端
    */
   chromeBottomPx?: number;
+  /**
+   * The main window's open menus that her split pane must leave a hole for
+   * (rapi-cutouts.ts). Absent when none is open. / くり抜く矩形
+   */
+  cutouts?: HitRect[];
 }
 
 /** A rectangle she is drawn in, in CSS pixels. Mirrors `HitRect` in Rust. */
