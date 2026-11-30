@@ -165,6 +165,31 @@ describe('入力が変わらなければ判定しない', () => {
     expect(after.result).toMatchObject({ reason: 'workflow_disabled_globally' });
   });
 
+  test('テーマ内の上限（3→4、全体の上限5）を変えると判定し直す', async () => {
+    await db.userSettings.updateMany({ data: { autoRunMaxConcurrency: 5 } });
+    await primed();
+    await db.userSettings.updateMany({ data: { autoRunMaxConcurrencyPerTheme: 4 } });
+    expect((await judged()).calls).toBeGreaterThan(0);
+  });
+
+  test('テーマ内の上限の環境変数を変えると判定し直す', async () => {
+    await db.userSettings.updateMany({ data: { autoRunMaxConcurrency: 5 } });
+    await primed();
+    process.env.AUTO_RUN_THEME_MAX_CONCURRENCY = '4';
+    try {
+      expect((await judged()).calls).toBeGreaterThan(0);
+    } finally {
+      delete process.env.AUTO_RUN_THEME_MAX_CONCURRENCY;
+    }
+  });
+
+  test('全体の上限で頭打ちのままのテーマ内の上限の変更では使い回す', async () => {
+    await primed();
+    // Effective per-theme limit stays min(4, 3) = 3: the judgement would not change.
+    await db.userSettings.updateMany({ data: { autoRunMaxConcurrencyPerTheme: 4 } });
+    expect((await judged()).calls).toBe(0);
+  });
+
   /** The real client, with `hook` run (once) in place of the filter's first task read. */
   const withHook = (hook: () => Promise<void>) => {
     let pending = true;

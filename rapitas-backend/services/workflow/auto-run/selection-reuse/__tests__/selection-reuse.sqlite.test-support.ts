@@ -82,6 +82,11 @@ mock.module('../../dev-restart-on-dry', () => ({
   recordStartupCommit: async () => {},
   maybeRestartForUpdate: async () => false,
 }));
+// The real check reads the live backend's restart-wait state file: while that backend waited
+// for a restart every head selection returned at once and the head scenes compared two no-ops.
+const restartWaitPath = '../../../../scheduling/auto-restart-merged-code/restart-wait';
+const realRestartWait = { ...(await import(restartWaitPath)) };
+mock.module(restartWaitPath, () => ({ ...realRestartWait, isRestartWaitActive: () => false }));
 const prOf = (n: number) => openPrs.find((p) => p.prNumber === n)?.files ?? [];
 mock.module('../../open-pr-files-cache', () => ({
   PR_FILES_CACHE_TTL_MS: 60_000,

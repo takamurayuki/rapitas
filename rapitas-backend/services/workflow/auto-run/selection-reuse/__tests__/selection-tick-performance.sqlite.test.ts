@@ -10,12 +10,21 @@
  * Run on its own: bun's mock.module is process-global.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { calls, db, resetCalls } from './selection-reuse.sqlite.test-support';
-import { resetDatabase, seedBusyTheme } from './selection-reuse.sqlite.seed.test-support';
+import { calls, db, openPrs, resetCalls } from './selection-reuse.sqlite.test-support';
+import {
+  resetDatabase,
+  seedAutoRun,
+  seedBusyTheme,
+  seedSettings,
+  seedTask,
+  seedTheme,
+  smallPlan,
+} from './selection-reuse.sqlite.seed.test-support';
 
 const { ThemeAutoRunScheduler } = await import('../../theme-auto-run-scheduler');
 const { findByStatuses } = await import('../../theme-auto-run-service');
 const { configureSelectionReuse, resetSelectionReuse } = await import('../index');
+const { selectAndEnqueueNextTask } = await import('../../auto-run-advance-select');
 const tickTimer = await import('../../tick/tick-stage-timer');
 const { onTickStages, TICK_STAGES } = tickTimer;
 type Report = import('../../tick/tick-stage-timer').TickStageReport;
@@ -120,5 +129,27 @@ describe('段階計測の境界', () => {
     expect(reports[0]!.themeId).toBe(9);
     expect(reports[0]!.stages.repair_check?.count).toBe(1);
     expect(reports[0]!.stages.overlap_judge?.count).toBe(1);
+  });
+
+  test('open PR との重なりの比較も overlap_judge に数える（先頭の選定）', async () => {
+    await resetDatabase();
+    openPrs.length = 0;
+    resetSelectionReuse();
+    await seedSettings(3, 3);
+    const theme = await seedTheme('pr');
+    await seedAutoRun(theme, null);
+    const pr = ['src/pr/c.ts'];
+    const first = await seedTask(theme, { plan: smallPlan(pr) });
+    await seedTask(theme, { plan: smallPlan(pr) });
+    openPrs.push({ prNumber: 5, linkedTaskId: first, files: pr });
+    reports.length = 0;
+    await measureTickStages(theme, () =>
+      selectAndEnqueueNextTask(db as never, theme, 'priority', 1, new Map()),
+    );
+    openPrs.length = 0;
+    expect(reports).toHaveLength(1);
+    // No parallel filter here (no peer theme): every overlap_judge is a PR comparison.
+    expect(reports[0]!.stages.overlap_judge?.count).toBe(2);
+    expect(reports[0]!.stages.plan_read?.count).toBe(2);
   });
 });
