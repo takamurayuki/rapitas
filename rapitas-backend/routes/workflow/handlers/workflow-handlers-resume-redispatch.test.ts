@@ -251,6 +251,19 @@ describe('triggerRedispatchAfterResume', () => {
     expect(mockEnqueue).toHaveBeenCalledTimes(1);
     expect(mockClaimHead).toHaveBeenCalledTimes(1);
   });
+
+  test('task 1629: a failing head claim (DB error) is swallowed after a successful enqueue', async () => {
+    mockGetAutoRunState.mockResolvedValue({
+      enabled: true,
+      status: 'running',
+      currentTaskId: null,
+    });
+    mockClaimHead.mockRejectedValue(new Error('db locked'));
+
+    await expect(triggerRedispatchAfterResume(829)).resolves.toBeUndefined();
+
+    expect(mockEnqueue).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('intake answer under AutoRun', () => {

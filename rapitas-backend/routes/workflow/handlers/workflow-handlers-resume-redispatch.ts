@@ -152,7 +152,7 @@ export async function triggerRedispatchAfterResume(taskId: number): Promise<void
     if (!claimed) {
       log.info(
         { taskId, themeId, expectedCurrentTaskId: state.currentTaskId },
-        '[Workflow:Resume] Head slot changed while enqueuing — left it as is; the queued item waits for normal acquisition',
+        '[Workflow:Resume] Head slot taken, or theme stopped/paused, while enqueuing — left it as is; the queued item waits for normal acquisition',
       );
       return;
     }
