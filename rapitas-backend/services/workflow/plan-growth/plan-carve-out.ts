@@ -260,7 +260,11 @@ export async function buildCarveOutVerifierSection(
   await recoverPendingCarveOuts(taskId).catch((err: unknown) => {
     log.warn({ err, taskId }, '[plan-carve-out] recovery before the verifier section failed');
   });
-  const ids = await findFollowUps(taskId);
+  // Logged, not thrown: the verifier context is fail-soft, but a lost section must be findable.
+  const ids = await findFollowUps(taskId).catch((err: unknown) => {
+    log.warn({ err, taskId }, '[plan-carve-out] could not read the follow-ups for the verifier');
+    return [] as number[];
+  });
   if (ids.length === 0) return '';
   const list = ids.map((id) => `#${id}`).join('、');
   return language === 'ja'

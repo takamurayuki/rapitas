@@ -12,6 +12,31 @@ import { installSqliteJuryHarness } from '../jury-review-run.sqlite.test-helpers
 
 const { db, dispose } = installSqliteJuryHarness();
 
+let failFollowUpRead = false;
+const task = new Proxy(db.task, {
+  get(target, prop, receiver) {
+    if (prop === 'findMany' && failFollowUpRead) {
+      return async () => {
+        throw new Error('db down');
+      };
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
+const prisma = new Proxy(db, {
+  get: (target, prop, receiver) => (prop === 'task' ? task : Reflect.get(target, prop, receiver)),
+});
+const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+mock.module('../../../config', () => ({
+  prisma,
+  ensureDatabaseConnection: async () => {},
+  createLogger: () => noop,
+  logger: noop,
+  getDbProvider: () => 'sqlite',
+  getInsensitiveMode: () => undefined,
+  getProjectRoot: () => process.cwd(),
+}));
+
 const realDeps = { ...(await import('../../task/task-dependencies')) };
 let failLinkOnce = false;
 mock.module('../../task/task-dependencies', () => ({
@@ -87,6 +112,7 @@ const settledOf = (taskId: number) =>
   });
 
 beforeEach(() => {
+  failFollowUpRead = false;
   redispatched.length = 0;
   failLinkOnce = false;
 });
@@ -244,5 +270,12 @@ describe('the carve-out as a decision and for the verifier', () => {
   test('no carve-out, no section', async () => {
     const task = await seedTask();
     expect(await buildCarveOutVerifierSection(task.id, 'ja')).toBe('');
+  });
+
+  test('a failed follow-up read gives no section instead of breaking the context', async () => {
+    const t = await seedTask();
+    await carve(t.id);
+    failFollowUpRead = true;
+    expect(await buildCarveOutVerifierSection(t.id, 'ja')).toBe('');
   });
 });
