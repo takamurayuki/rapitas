@@ -39,7 +39,8 @@ const FAILED_CHECKS_RULE_EN =
 // the implementer must know the procedure and the request shape.
 function selfCheckRuleJa(taskId: number): string {
   return (
-    '- **検証に出す前の自己確認（必須・POST /self-check）**: 自己検証が `completed` になったら、応答の `selfReview`（`scenarioRows` と `findings`）を読んで次を行ってください。`selfReview` は差分のレビューと同じ基準で安いモデルが見た参考の指摘で、合否は決めません。\n' +
+    '- **検証に出す前の自己確認（必須・POST /self-check）**: 自己検証が `completed` になったら、応答の `selfReview`（`scenarioRows` と `findings`）を読んで次を行ってください。`selfReview` は観点の違う軽いモデルが差分のレビューと同じ基準で見て、上位モデルが束ね、ファイルと行の実在を確かめた参考の指摘で、合否は決めません。\n' +
+    '  - このパネルは1タスクにつき1回だけ走ります。再実行はモデルを呼ばず指摘を持ち越し、指摘のファイルが変われば解消扱いになります。却下は引き継がれないので、`/self-check` を送るたびに全件を入れてください。\n' +
     '  1. 機械の検査が落ちていれば、直して自己検証をやり直す。\n' +
     '  2. `findings` の指摘は、本物なら直して自己検証をやり直す（直したことは再実行で示す。`fixed` は受け付けられません）。外れなら根拠（10文字以上）を書いて却下する。minor は直さなくてよい。\n' +
     '  3. `scenarioRows` の各行（場面ID `AC{n}-{観点}`）に、その場面を示すテストファイルのパスか、対象外の理由（10文字以上）を対応づける。\n' +
@@ -52,7 +53,8 @@ function selfCheckRuleJa(taskId: number): string {
 
 function selfCheckRuleEn(taskId: number): string {
   return (
-    "- **Self-check before handing off (REQUIRED — POST /self-check)**: once self-verification is `completed`, read `selfReview` (`scenarioRows` and `findings`) in the response. `selfReview` is advisory: a cheap model reviewing your diff by the diff review's own criteria; it decides nothing.\n" +
+    "- **Self-check before handing off (REQUIRED — POST /self-check)**: once self-verification is `completed`, read `selfReview` (`scenarioRows` and `findings`) in the response. `selfReview` is advisory: small models with different lenses review your diff by the diff review's own criteria, bundled by a higher model, keeping only existing file and line locations; it decides nothing.\n" +
+    '  - This panel runs once per task. A re-run calls no model and carries the findings over; a finding is resolved once its file changes. Dismissals are not carried, so send every dismissal in each `/self-check`.\n' +
     '  1. If a machine check failed, fix it and re-run self-verification.\n' +
     '  2. For each finding: if it is real, fix it and re-run self-verification (a fix is shown by the re-run; `fixed` is not accepted). If it is wrong, dismiss it with a reason of 10+ characters. Minor findings need no fix.\n' +
     '  3. Map every `scenarioRows` row (scenario id `AC{n}-{perspective}`) to the test file that shows it, or to a not-applicable reason of 10+ characters.\n' +

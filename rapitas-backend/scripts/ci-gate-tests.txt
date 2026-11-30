@@ -257,3 +257,6 @@ services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.test.t
 services/agents/orchestrator/git-operations/branch-hygiene/scratch-sweep.test.ts
 services/scheduling/worktree-cleanup-scheduler.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/local-branch-prune.test.ts
+
+# Task 1611: CodeQL alert reading and the scope rules of its CI repair
+services/workflow/code-scanning/code-scanning-alerts.test.ts

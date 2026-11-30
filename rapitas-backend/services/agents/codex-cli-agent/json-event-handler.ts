@@ -16,6 +16,7 @@ import { formatToolInfo } from './output-parser';
 import { displayCommand } from './command-display';
 import { canonicalToolName } from '../common/tool-name-canonicalizer';
 import { createLogger } from '../../../config/logger';
+import { auditAgentCommand } from '../process-kill/kill-command-audit';
 import type { ProcessRunnerState, ProcessRunnerCallbacks } from './process-runner';
 import type { CodexCliAgentConfig } from './types';
 
@@ -116,6 +117,7 @@ export function processJsonEvent(
       if (item?.type === 'command_execution' && typeof item.id === 'string') {
         const command = typeof item.command === 'string' ? item.command : '(unknown command)';
         state.activeCodexCommands.set(item.id, { command, startedAt: Date.now() });
+        void auditAgentCommand(command, { agent: 'codex' })?.catch(() => {}); // full text (task 1575)
         // NOTE: Shown short and without a trailing phrase, like Claude Code's
         // `[Tool: Bash] $ <cmd>`; the raw wrapper made task 1519's log 55k chars.
         displayOutput += `[Command] ${displayCommand(command)}\n`;

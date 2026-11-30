@@ -8,7 +8,7 @@
  * https://github.com/openai/codex
  */
 
-import { spawn, execSync } from 'child_process';
+import { spawn } from 'child_process';
 import type { ChildProcess } from 'child_process';
 import { constants as fsConstants } from 'fs';
 import { access, stat } from 'fs/promises';
@@ -26,6 +26,7 @@ import { buildStructuredPrompt } from './prompt-builder';
 import { parseArtifacts, parseCommits } from './output-parser';
 import { spawnCodexProcess } from './process-runner';
 import { buildSpawnCommand } from './process-runner-args';
+import { killChildTreeVerified } from '../process-kill/verified-kill';
 import type { ProcessRunnerState } from './process-runner';
 
 export type { CodexCliAgentConfig } from './types';
@@ -226,23 +227,10 @@ export class CodexCliAgent extends BaseAgent {
       const isWindows = process.platform === 'win32';
 
       if (isWindows) {
-        try {
-          const pid = this.process.pid;
-          if (pid) {
-            execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-            logger.info(`${this.logPrefix} Process ${pid} killed via taskkill`);
-          }
-        } catch (e) {
-          // Same benign race as agent-core.ts's stop() — the process usually
-          // already exited between the null-check and the call; the fallback
-          // below recovers it.
-          logger.warn({ err: e }, `${this.logPrefix} taskkill failed`);
-          try {
-            this.process.kill();
-          } catch (killErr) {
-            logger.warn({ err: killErr }, `${this.logPrefix} process.kill() also failed`);
-          }
-        }
+        // NOTE: Identity-verified tree kill instead of `taskkill /T /F` by PID (task 1575).
+        const pid = this.process.pid;
+        killChildTreeVerified(this.process, 'codex:stop', 'stop requested');
+        logger.info(`${this.logPrefix} Process ${pid} stopped`);
         // Windows holds file handles for a brief window after taskkill /T /F
         // before the kernel releases them. Without this delay, the immediate
         // worktree removal after stop() returns hits EBUSY / Permission

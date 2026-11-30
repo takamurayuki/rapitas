@@ -6,6 +6,12 @@ import os from 'node:os';
 import { execFile, type ExecFileOptions } from 'child_process';
 import { spawnLowPriority, execFileLowPriority, LOW_PRIORITY } from './process-priority';
 import { createWindowsPriorityQueue } from './windows-process-priority';
+import {
+  awaitSpawnIdentity,
+  birthsMatch,
+  normExe,
+  readTable,
+} from '../../../scripts/process-kill/verified-kill.cjs';
 
 const SELF = process.pid;
 const WINDOWS = process.platform === 'win32';
@@ -113,6 +119,34 @@ describe('実プロセスの優先度', () => {
     expect(observation.childNice).toBe(expected);
     expect(os.getPriority(SELF)).toBe(parent);
   }, 17_000);
+
+  // Task 1575 (Q1): the identity read at spawn is the real child's, and the
+  // OS reports the same birth (within 1 s) and exe for that PID.
+  test.skipIf(!WINDOWS)(
+    '起動直後に読んだ身元が実プロセスの起動時刻と exe に一致する',
+    async () => {
+      const child = spawnLowPriority(
+        process.execPath,
+        ['-e', 'setTimeout(() => {}, 4000)'],
+        { stdio: 'ignore', windowsHide: true },
+        'RAPITAS_VERIFY_QUIET',
+        { platform: process.platform },
+      );
+      try {
+        const { identity } = await awaitSpawnIdentity(child, 8_000);
+        expect(identity?.pid).toBe(child.pid);
+        const now = await readTable({ pids: [child.pid as number], timeoutMs: 8_000 });
+        const row = now.rows.find((r) => r.pid === child.pid);
+        expect(row).toBeDefined();
+        expect(birthsMatch(identity!.birth, row!.birth)).toBe(true);
+        expect(normExe(identity!.exe)).toBe(normExe(process.execPath));
+      } finally {
+        child.kill('SIGKILL');
+        await new Promise((r) => child.once('exit', r));
+      }
+    },
+    17_000,
+  );
 
   test('優先度フラグの無効時は子の優先度を変えない', async () => {
     const parent = os.getPriority(SELF);

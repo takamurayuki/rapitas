@@ -9,12 +9,9 @@
  * save (plan-post-processing.ts) and the CLI epilogue. Not responsible for the
  * critic reservation, which the callers hold, or for approving the plan.
  */
-import { createHash } from 'crypto';
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
-import { recordTransition } from '../transition-recorder';
-import { archiveWorkflowFile, readWorkflowFile } from '../workflow-file-utils';
-import { scheduleWorkflowRedispatch } from '../workflow-redispatch';
+import { readWorkflowFile } from '../workflow-file-utils';
 import { parsePlanDeclaration } from '../plan-deviation/declaration-parser';
 import { extractTaskFit, type TaskFit } from './task-fit';
 import { TASK_FIT_CAUSES } from './task-fit-apply';
@@ -23,38 +20,27 @@ import {
   normalizeFitPath,
   type TaskFitMetrics,
 } from './auto-split/task-fit-measure';
-import { judgeAutoSplit, type AutoSplitJudgement } from './auto-split/task-fit-split-judge';
-import { noteSplitFailure, runTaskFitSplit } from './auto-split/task-fit-split';
+import { judgeAutoSplit } from './auto-split/task-fit-split-judge';
+import { TASK_FIT_PLAN_CAUSES } from './file-split/file-split-causes';
+import { fileSplitReasons } from './file-split/subsystem-parts';
+import {
+  hashOf,
+  hasRecord,
+  recordJudged,
+  splitAfterPlan,
+  summary,
+  type PlanFitOutcome,
+  type PlanFitResult,
+} from './file-split/plan-rollback';
+
+// NOTE: Moved to file-split/ for file size (#1632); re-exported so existing
+// importers (content-prep.ts, tests) keep their paths.
+export { TASK_FIT_PLAN_CAUSES } from './file-split/file-split-causes';
+export type { PlanFitOutcome, PlanFitResult } from './file-split/plan-rollback';
 
 const log = createLogger('task-fit-plan-split');
 
-/** Transition causes of the check after the first plan. */
-export const TASK_FIT_PLAN_CAUSES = {
-  judged: 'task_fit_plan_judged',
-  // NOTE: requirement-replan-guard.ts keeps the same string; change both.
-  rollback: 'task_fit_plan_split_rollback',
-  resaveBlocked: 'superseded_plan_resave_blocked',
-} as const;
-
-/** What the check did; null when the plan was not judged at all. */
-export type PlanFitResult =
-  | 'split'
-  | 'split_failed'
-  | 'kept'
-  | 'passed'
-  | 'declined'
-  | 'unjudged'
-  | 'status_moved';
-
-/** Outcome of settleFirstPlanFit. */
-export interface PlanFitOutcome {
-  result: PlanFitResult | null;
-  /** The plan was withdrawn: the task is at research_done and must not be approved. */
-  rolledBack: boolean;
-  metrics: TaskFitMetrics | null;
-}
-
-const SKIPPED: PlanFitOutcome = { result: null, rolledBack: false, metrics: null };
+const SKIPPED: PlanFitOutcome = { result: null, rolledBack: false, asked: false, metrics: null };
 
 // One check at a time per task: the HTTP save and the CLI epilogue can both
 // arrive with the same plan. The second then sees research_done or the record.
@@ -67,32 +53,6 @@ function serialized<T>(taskId: number, fn: () => Promise<T>): Promise<T> {
     if (chains.get(taskId) === tail) chains.delete(taskId);
   });
   return run;
-}
-
-const hashOf = (content: string) => createHash('sha256').update(content.trim()).digest('hex');
-
-async function hasRecord(taskId: number, cause: string): Promise<boolean> {
-  const row = await prisma.workflowTransition.findFirst({
-    where: { taskId, cause },
-    select: { id: true },
-  });
-  return row !== null && row !== undefined;
-}
-
-async function recordJudged(
-  taskId: number,
-  status: string,
-  metadata: Record<string, unknown>,
-): Promise<void> {
-  await recordTransition({
-    taskId,
-    fromStatus: status,
-    toStatus: status,
-    actor: 'system',
-    cause: TASK_FIT_PLAN_CAUSES.judged,
-    phase: 'plan',
-    metadata: { stage: 'plan', ...metadata },
-  }).catch((err) => log.warn({ err, taskId }, '[task-fit-plan] could not record'));
 }
 
 /** The plan's declared files, normalised and unique (d4: the fence first). */
@@ -109,15 +69,6 @@ function narrowToPlan(fit: TaskFit, planFiles: string[]): TaskFit {
     .filter((p) => p.files.length > 0);
   return { ...fit, plannedFiles: planFiles, purposes };
 }
-
-const summary = (auto: AutoSplitJudgement) => ({
-  reasons: auto.decision.reasons,
-  metrics: auto.decision.metrics,
-  splitProposal: auto.parts.length > 0 ? auto.parts : null,
-  ...(auto.decision.keepReason
-    ? { keepReason: auto.decision.keepReason, keepReasonText: auto.decision.keepReasonText }
-    : {}),
-});
 
 async function settle(
   taskId: number,
@@ -137,21 +88,41 @@ async function settle(
   const fit = research ? extractTaskFit(research) : null;
   const outcome = async (result: PlanFitResult, metrics: TaskFitMetrics, extra = {}) => {
     await recordJudged(taskId, 'plan_created', { result, metrics, ...extra });
-    return { result, rolledBack: false, metrics };
+    return { result, rolledBack: false, asked: false, metrics };
   };
   if (planFiles.length === 0) {
     return outcome('unjudged', measureTaskFit({ plannedFiles: [], purposes: [] }), {
       reasons: ['no_plan_files'],
     });
   }
-  if (!fit) {
-    return outcome('unjudged', measureTaskFit({ plannedFiles: planFiles, purposes: [] }), {
-      reasons: ['no_readable_block'],
+  // NOTE: #1632 — without readable purposes the plan used to pass unjudged.
+  // Over a limit, it is now judged by its files and subsystems alone.
+  const byFiles = async (purposeUnreadable: string, metrics: TaskFitMetrics) => {
+    if (fileSplitReasons(metrics).length === 0) return null;
+    const { settlePlanByFiles } = await import('./file-split/file-split-settle');
+    return settlePlanByFiles({
+      taskId,
+      planContent,
+      language,
+      planFiles,
+      metrics,
+      purposeUnreadable,
     });
+  };
+  if (!fit) {
+    const metrics = measureTaskFit({ plannedFiles: planFiles, purposes: [] });
+    return (
+      (await byFiles('no_readable_block', metrics)) ??
+      outcome('unjudged', metrics, { reasons: ['no_readable_block'] })
+    );
   }
   const narrowed = narrowToPlan(fit, planFiles);
   if (narrowed.purposes.length === 0) {
-    return outcome('passed', measureTaskFit(narrowed), { reasons: ['no_purposes'] });
+    const metrics = measureTaskFit(narrowed);
+    return (
+      (await byFiles('no_purposes', metrics)) ??
+      outcome('passed', metrics, { reasons: ['no_purposes'] })
+    );
   }
   const auto = await judgeAutoSplit(taskId, task.description, narrowed);
   const { metrics } = auto.decision;
@@ -161,76 +132,7 @@ async function settle(
   if (await hasRecord(taskId, TASK_FIT_CAUSES.splitDeclined)) {
     return outcome('declined', metrics, summary(auto));
   }
-  return splitAfterPlan(taskId, planContent, language, auto);
-}
-
-/**
- * d2: withdraw the plan first, so a stop at any point leaves nothing at
- * plan_created for the reconciler to approve.
- */
-async function splitAfterPlan(
-  taskId: number,
-  planContent: string,
-  language: 'ja' | 'en',
-  auto: AutoSplitJudgement,
-): Promise<PlanFitOutcome> {
-  const { metrics } = auto.decision;
-  // NOTE: The state change and the guard's record commit together (Q1).
-  // recordTransition swallows write failures, so a separate record could be
-  // lost and leave research_done with nothing for the harvest guard or the
-  // re-save check to read — the withdrawn plan was then saved and approved.
-  // A failed create rolls the state back too and throws to the fail-open catch.
-  const rolled = await prisma.$transaction(async (tx) => {
-    const moved = await tx.task.updateMany({
-      where: { id: taskId, workflowStatus: 'plan_created' },
-      data: { workflowStatus: 'research_done', updatedAt: new Date() },
-    });
-    if (moved.count === 0) return false;
-    await tx.workflowTransition.create({
-      data: {
-        taskId,
-        fromStatus: 'plan_created',
-        toStatus: 'research_done',
-        actor: 'system',
-        cause: TASK_FIT_PLAN_CAUSES.rollback,
-        phase: 'plan',
-        metadata: JSON.stringify({
-          contentHash: hashOf(planContent),
-          reasons: auto.decision.reasons,
-        }),
-      },
-    });
-    return true;
-  });
-  if (!rolled) {
-    // Approved, bounced or answered meanwhile: the moved state is kept.
-    const now = await prisma.task
-      .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
-      .catch(() => null);
-    await recordJudged(taskId, now?.workflowStatus ?? 'plan_created', {
-      result: 'status_moved',
-      ...summary(auto),
-    });
-    return { result: 'status_moved', rolledBack: false, metrics };
-  }
-  await archiveWorkflowFile(taskId, 'plan');
-  const done = await runTaskFitSplit(taskId, auto.parts, {
-    stage: 'plan',
-    droppedDependencies: auto.droppedDependencies,
-  });
-  if (!done.ok && !done.skipped) await noteSplitFailure(taskId, done);
-  const result: PlanFitResult = done.ok ? 'split' : done.skipped ? 'kept' : 'split_failed';
-  await recordJudged(taskId, 'research_done', {
-    result,
-    ...summary(auto),
-    followUpTaskIds: done.followUpTaskIds,
-  });
-  log.info(
-    { taskId, result, followUpTaskIds: done.followUpTaskIds },
-    '[task-fit-plan] withdrew the first plan to split the task',
-  );
-  scheduleWorkflowRedispatch(taskId, 'task_fit_plan_split', language);
-  return { result, rolledBack: true, metrics };
+  return splitAfterPlan({ taskId, planContent, language, auto });
 }
 
 /**
@@ -259,7 +161,8 @@ export function settleFirstPlanFit(params: {
       const rolledBack =
         now?.workflowStatus === 'research_done' &&
         (await hasRecord(taskId, TASK_FIT_PLAN_CAUSES.rollback).catch(() => false));
-      return { ...SKIPPED, rolledBack };
+      // A question that already parked the task must not be approved over either.
+      return { ...SKIPPED, rolledBack, asked: now?.workflowStatus === 'awaiting_question' };
     }
   });
 }

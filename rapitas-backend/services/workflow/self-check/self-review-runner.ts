@@ -1,10 +1,10 @@
 /**
  * self-review-runner
  *
- * The cheap advisory self-review that rides along the implementer's
- * self-verification job (task 1583): one call to a small model with the same
- * rubric, severity and scenario perspectives the diff review uses
- * (review-criteria/). It never decides pass/fail and never throws — a model
+ * One cheap advisory reviewer of the implementer's diff (task 1583): a call to
+ * a small model with the same rubric, severity and scenario perspectives the
+ * diff review uses (review-criteria/). self-review-panel.ts runs several with
+ * different lenses. It never decides pass/fail and never throws — a model
  * failure, timeout, unparseable reply or `RAPITAS_AUX_AI=off` is recorded as a
  * status and the job goes on. Deliberately bypasses jury seating and
  * verifier-eligibility: the self-review is a second pair of eyes, not a gate.
@@ -18,6 +18,7 @@ import {
   type ScenarioPerspective,
   type ScenarioRow,
 } from '../../agents/verification/review-criteria';
+import { normalizeFindingPath } from './self-review-evidence';
 
 const log = createLogger('workflow:self-review');
 
@@ -38,14 +39,32 @@ export interface SelfReviewFinding {
   summary: string;
   evidence: string;
   paths: string[];
+  /** Cited location (task 1587); null when the reviewer gave none. */
+  file?: string | null;
+  line?: number | null;
+  /** sha256 of `file` when the panel verified the location. */
+  fileHash?: string;
 }
 
 /** Outcome of one self-review, attached to the verification job's finish event. */
 export interface SelfReviewResult {
-  status: 'ok' | 'off' | 'model_failed' | 'timeout' | 'unparseable' | 'no_diff';
+  status:
+    | 'ok'
+    | 'off'
+    | 'model_failed'
+    | 'timeout'
+    | 'unparseable'
+    | 'no_diff'
+    // Task 1587 — panel states; see self-review-once.ts.
+    | 'aggregation_failed'
+    | 'save_failed'
+    | 'panel_consumed'
+    | 'carry_unavailable';
   model: string;
   findings: SelfReviewFinding[];
   scenarioRows: ScenarioRow[];
+  /** Past review findings related to this task (task 1586); advisory, not table rows. */
+  pastViewpoints?: string[];
   error?: string;
 }
 
@@ -55,6 +74,10 @@ export interface SelfReviewInput {
   planContent?: string | null;
   acceptanceCriteria: string[];
   diffText: string;
+  /** Past review findings related to this task, one line each (task 1586). */
+  pastViewpoints?: string[];
+  /** The lens this reviewer mainly looks through. */
+  focus?: string;
 }
 
 /** Model call seam — `callClaudeCli` in production, a stub in tests. */
@@ -105,6 +128,11 @@ export function buildSelfReviewPrompt(input: SelfReviewInput, rows: ScenarioRow[
   const ac = input.acceptanceCriteria.length
     ? input.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
     : '(明示的な受入基準なし)';
+  const focus = input.focus ? `## 今回見る観点\n主にこの観点で確かめる: ${input.focus}\n\n` : '';
+  const pastLines = (input.pastViewpoints ?? []).map((l) => `- ${l}\n`).join('');
+  const past = pastLines
+    ? `\n## 過去に指摘された観点（このタスクの変更範囲に関係するもの。差分が同じ指摘を受けないか確かめる）\n${pastLines}`
+    : '';
   return `あなたは実装の担当の手伝いです。検証に出す前の差分を、差分のレビューと同じ基準で見て、抜けを指摘してください。合否は決めません。指摘は実装の担当が根拠を見て直すか捨てます。
 
 ## タスク
@@ -118,21 +146,28 @@ ${ac}
 
 ## 場面の表（受入基準ごとに各観点を当てる）
 ${renderScenarioTable(rows) || '(受入基準なし)'}
-
+${past}
 ${renderSelfReviewCriteria()}
 
-## 差分
+${focus}## 差分
 \`\`\`diff
 ${input.diffText}
 \`\`\`
 
 ## 出力（JSON オブジェクトのみ）
-{"findings":[{"severity":"blocker"|"major"|"minor","perspective":"${SCENARIO_PERSPECTIVES.join('|')}","scenarioId":"AC1-main など","criterion":"受入基準N","summary":"何が抜けているか1文","evidence":"path/to/file.ts:42 か差分の引用","paths":["path/to/file.ts"]}]}
+{"findings":[{"severity":"blocker"|"major"|"minor","perspective":"${SCENARIO_PERSPECTIVES.join('|')}","scenarioId":"AC1-main など","criterion":"受入基準N","summary":"何が抜けているか1文","evidence":"path/to/file.ts:42 か差分の引用","paths":["path/to/file.ts"],"file":"path/to/file.ts","line":42}]}
+- \`file\` と \`line\` は指摘の根拠の場所。\`line\` は差分の行頭の番号（変更後のファイルの行番号）を使う。示せない指摘は書かない。
 - 差分に根拠を示せる指摘だけを書く。問題がなければ findings は空配列。`;
 }
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v.trim().slice(0, MAX_TEXT) : '';
+}
+
+// NOTE: Strict on purpose — parseInt would read `5abc` or `5e2` as a line.
+function lineNumber(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : /^[1-9]\d*$/.test(str(v)) ? Number(str(v)) : Number.NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 /**
@@ -177,6 +212,8 @@ export function parseSelfReviewReply(text: string): SelfReviewFinding[] | null {
       summary,
       evidence: str(r.evidence),
       paths,
+      file: normalizeFindingPath(str(r.file)) || null,
+      line: lineNumber(r.line),
     });
   }
   return findings;
@@ -225,41 +262,4 @@ export async function runSelfReview(
       error: (err instanceof Error ? err.message : String(err)).slice(0, MAX_TEXT),
     };
   }
-}
-
-/**
- * Run the self-review for one verification job: load the branch diff the same
- * way the diff review does, then call {@link runSelfReview}. Never throws.
- *
- * @param worktreePath - Task worktree / タスクの worktree
- * @param inputs - The job's cache inputs (plan, criteria, base branch, task text) / ジョブの入力
- * @returns The outcome / 結果
- */
-export async function runSelfReviewForJob(
-  worktreePath: string,
-  inputs: {
-    planContent?: string;
-    acceptanceCriteria?: string[];
-    preferredBaseBranch?: string | null;
-    taskText?: string;
-  },
-): Promise<SelfReviewResult> {
-  const acceptanceCriteria = inputs.acceptanceCriteria ?? [];
-  let diffText = '';
-  try {
-    const { getDiff } =
-      await import('../../agents/orchestrator/git-operations/core/diff-structured');
-    const { buildJuryDiffText } = await import('../../agents/verification/jury-diff-text');
-    diffText = buildJuryDiffText(
-      await getDiff(worktreePath, undefined, inputs.preferredBaseBranch ?? undefined),
-    );
-  } catch (err) {
-    log.warn({ err }, '[self-review] diff could not be loaded');
-  }
-  return runSelfReview({
-    taskTitle: (inputs.taskText ?? '').split('\n')[0] ?? '',
-    planContent: inputs.planContent,
-    acceptanceCriteria,
-    diffText,
-  });
 }

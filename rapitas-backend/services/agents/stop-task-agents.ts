@@ -15,6 +15,11 @@ import { releaseTaskExecutionLock } from './task-execution-lock';
 import { recordThemeStopIntent, readPendingThemeStopTargets } from './theme-stop-intent';
 
 import { settleStoppedSessions } from './settle-stopped-sessions';
+import {
+  readStoppedWorktrees,
+  sweepStoppedWorktrees,
+  type ResidueSweeper,
+} from './process-kill/stopped-execution-sweep';
 
 const log = createLogger('stop-task-agents');
 
@@ -42,11 +47,22 @@ export interface StopTaskAgentsResult {
  * CLI; the other no-ops. Asking only the worker was why a stopped auto-run kept
  * streaming agent output (the main-process CLI was never killed).
  *
+ * Afterwards each stopped execution's worktree is swept for leftover
+ * processes (task 1575), so a time-limit or operator stop leaves nothing
+ * running there.
+ *
  * @param executionIds - Execution IDs to stop. / 停止する実行ID
  * @param reason - Reason recorded on the cancelled executions. / キャンセル理由
+ * @param sweep - Residue sweep, injectable for tests. / 残存の掃除
  * @returns IDs actually processed. / 実際に処理したID
  */
-export async function stopExecutions(executionIds: number[], reason: string): Promise<number[]> {
+export async function stopExecutions(
+  executionIds: number[],
+  reason: string,
+  sweep?: ResidueSweeper,
+): Promise<number[]> {
+  const phaseEndedAt = Date.now();
+  const worktrees = await readStoppedWorktrees(prisma, executionIds);
   const agentWorkerManager = AgentWorkerManager.getInstance();
   const mainOrchestrator = AgentOrchestrator.getInstance(prisma);
   const done: number[] = [];
@@ -83,6 +99,7 @@ export async function stopExecutions(executionIds: number[], reason: string): Pr
     failures.push(err);
     log.error({ err }, '[stopTaskAgents] Failed to settle stopped sessions');
   }
+  await sweepStoppedWorktrees(worktrees, reason, phaseEndedAt, sweep);
   if (failures.length)
     throw new Error(`One or more execution stops could not be persisted (${failures.length})`);
   return done;

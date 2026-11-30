@@ -53,6 +53,39 @@ describe('buildImplementerConstraints self-check rule (task 1583)', () => {
   );
 });
 
+// Task 1587: the self-review is a one-off panel whose findings are carried over.
+describe('buildImplementerConstraints panel description (task 1587)', () => {
+  test.each([
+    [
+      'ja',
+      [
+        '観点の違う軽いモデル',
+        '上位モデルが束ね',
+        '1タスクにつき1回',
+        'モデルを呼ばず',
+        '指摘のファイルが変われば解消',
+        '全件',
+        '合否は決めません',
+      ],
+    ],
+    [
+      'en',
+      [
+        'small models with different lenses',
+        'bundled by a higher model',
+        'once per task',
+        'calls no model',
+        'resolved once its file changes',
+        'every dismissal',
+        'decides nothing',
+      ],
+    ],
+  ] as const)('%s explains panel, carry-over and dismissal', (language, phrases) => {
+    const text = buildImplementerConstraints(1587, language);
+    for (const phrase of phrases) expect(text).toContain(phrase);
+  });
+});
+
 // Task 1583 F2: an edit during the check leaves the run unconfirmed and holds the task.
 describe('buildImplementerConstraints no-edit-during-check rule (task 1583)', () => {
   test.each(['ja', 'en'] as const)('%s tells not to edit while run-verification runs', (l) => {

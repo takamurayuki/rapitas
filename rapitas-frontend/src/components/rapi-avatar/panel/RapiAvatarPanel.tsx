@@ -237,7 +237,11 @@ export function RapiAvatarPanel({
       )}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={log} onScroll={follow.onScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          ref={log}
+          onScroll={follow.onScroll}
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        >
           {actionable.length > 0 && (
             <div className="space-y-2 border-b border-zinc-200 p-2 dark:border-zinc-700">
               {actionable.map((exec) => (

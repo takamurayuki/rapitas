@@ -23,6 +23,7 @@
  */
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
+import { checkThemeRepairBeforeSelection } from './ci-wait/ci-repair-admission';
 import { resolveTaskThemeId } from '../../task/task-resolver';
 import { WorkflowRunner } from '../workflow-runner';
 import { recordStartupCommit, maybeRestartForUpdate } from './dev-restart-on-dry';
@@ -190,20 +191,14 @@ export class ThemeAutoRunScheduler {
       await this.processStoppingThemes(byStatus('stopping'));
       await this.processRunningThemes(byStatus('running'));
       await this.processPausedThemes(allStates.filter((r) => isPausedAutoRunStatus(r.status)));
-      const idleTimedOut = await this.processIdleThemes(byStatus('idle'));
+      const idle = [];
+      for (const state of byStatus('idle')) {
+        if (!state.enabled || !(await checkThemeRepairBeforeSelection(prisma, state.themeId)))
+          idle.push(state);
+      }
+      const idleTimedOut = await this.processIdleThemes(idle);
 
-      // Apply committed fixes during the brief 0-agent gap BETWEEN tasks. The
-      // all_done branch alone (advanceTheme → maybeRestartForUpdate) missed this:
-      // with auto-create refilling the queue the theme rarely reaches all_done,
-      // and even then the just-finished agent's count still lagged > 0, so the
-      // restart was skipped and fixes NEVER auto-deployed (observed: cycles=0
-      // while monitoring). Poll it here instead — maybeRestartForUpdate restarts
-      // ONLY when (a) no agent is executing (active==0 → a RUNNING agent is never
-      // interrupted), (b) a theme is still enabled (a STOPPED system, enabled:0,
-      // never self-reboots — the original reason this was removed is now covered
-      // by that gate), (c) HEAD moved past the startup commit, and (d) the 10-min
-      // rate limit allows it. That is exactly "apply when idle + something new,
-      // without disturbing work".
+      // Poll the guarded restart between tasks even when continuous refill keeps the theme running.
       // Design point 7 (task 784): an idle-stop that fired this tick takes
       // priority over the dev restart — skip it for this pass (afterwards the
       // stopped theme's enabled:false keeps the no-armed-theme gate closed).
@@ -293,6 +288,7 @@ export class ThemeAutoRunScheduler {
     const releaseSection = markEventLoopSection('theme-auto-run-scheduler:advanceTheme');
     try {
       if (currentTaskId) {
+        await checkThemeRepairBeforeSelection(prisma, themeId);
         if (!(await this.haltIfIterationBudgetExceeded(themeId, currentTaskId))) {
           await advanceActiveTask(
             prisma,

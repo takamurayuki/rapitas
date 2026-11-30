@@ -12,21 +12,40 @@
  * verification of trendline task 1520 failed with "port in use" (2026-11-22).
  */
 import { captureDescendants, killProcessTreeSafely } from './agent-process-tracker';
-import { getActivityStore } from '../workflow/self-verification-activity/activity-store';
+import type { ProcessIdentity } from './process-kill/verified-kill';
+import {
+  isTaskWorktreePath,
+  sweepPhaseResidue,
+  type PhaseEndReason,
+} from './process-kill/phase-residue-sweep';
+import { msToTicks } from '../../../scripts/process-kill/verified-kill.cjs';
+import { createLogger } from '../../config/logger';
+
+const logger = createLogger('agent-reap');
 
 /** Grace after the CLI's stdio closed; on Windows that is not process exit. */
 const REAP_DELAY_MS = 3000;
 
 /** Side effects of {@link scheduleAgentReap}, injectable for tests. */
 export interface ReapDeps {
-  capture: (pid: number) => Set<number>;
-  kill: (pid: number, opts: { workdir?: string; knownTargets?: Iterable<number> }) => boolean;
+  capture: (
+    pid: number,
+    workdir: undefined,
+    rootIdentity: ProcessIdentity | null,
+  ) => ProcessIdentity[];
+  kill: (
+    pid: number,
+    opts: { rootIdentity: ProcessIdentity | null; knownTargets: Iterable<ProcessIdentity> },
+  ) => boolean;
   schedule: (fn: () => void) => void;
   /**
-   * Whether self-verification runs in the worktree when the reap fires.
-   * Omitted = never (the sweep always runs, as before task 1582).
+   * Phase-end residue sweep of the worktree (task 1575). Omitted = no sweep.
    */
-  isSelfVerificationActive?: (workDir: string) => boolean;
+  sweepResidue?: (
+    workDir: string,
+    opts: { reason: PhaseEndReason; phaseEndedAt: number },
+  ) => Promise<unknown>;
+  now?: () => number;
 }
 
 const liveDeps: ReapDeps = {
@@ -36,19 +55,9 @@ const liveDeps: ReapDeps = {
     const timer = setTimeout(fn, REAP_DELAY_MS);
     (timer as { unref?: () => void }).unref?.();
   },
-  isSelfVerificationActive: (workDir) => {
-    try {
-      return getActivityStore().isActiveForWorktree(workDir);
-    } catch {
-      return false;
-    }
-  },
+  sweepResidue: sweepPhaseResidue,
+  now: Date.now,
 };
-
-/** True for a per-task worktree path (…/.worktrees/<name>), never a primary checkout. */
-function isTaskWorktree(dir: string | undefined): dir is string {
-  return !!dir && /[\\/]\.worktrees[\\/][^\\/]+[\\/]?$/.test(dir);
-}
 
 /**
  * Schedule the post-exit reap of an agent CLI.
@@ -61,16 +70,24 @@ export function scheduleAgentReap(
   pid: number,
   workDir: string | undefined,
   deps: ReapDeps = liveDeps,
+  rootIdentity: ProcessIdentity | null = null,
 ): void {
-  // Capture NOW, while parent links are still live — a command the agent
-  // launched can outlive both the agent and the shell that started it.
-  const known = deps.capture(pid);
-  const workdir = isTaskWorktree(workDir) ? workDir : undefined;
+  const phaseEndedAt = (deps.now ?? Date.now)();
+  const cutoff = BigInt(msToTicks(phaseEndedAt));
+  const known = deps
+    .capture(pid, undefined, rootIdentity)
+    .filter((t) => /^\d+$/.test(t.birth ?? '') && BigInt(t.birth!) <= cutoff);
+  const workdir = isTaskWorktreePath(workDir) ? workDir : undefined;
   deps.schedule(() => {
-    // NOTE: Task 1582 — the self-verification gate's lint/test processes name
-    // the worktree in their command line; sweeping by path while it runs would
-    // kill them and record a failed check. Reap only the agent's own tree then.
-    const sweep = workdir && !deps.isSelfVerificationActive?.(workdir) ? { workdir } : {};
-    deps.kill(pid, { knownTargets: known, ...sweep });
+    deps.kill(pid, { knownTargets: known, rootIdentity });
+    // NOTE: Task 1575 — then make sure nothing the phase started is left in
+    // its worktree (recorded descendants included), checking identities.
+    if (workdir && deps.sweepResidue) {
+      void deps
+        .sweepResidue(workdir, { reason: 'phase-complete', phaseEndedAt })
+        .catch((err: unknown) =>
+          logger.warn({ err, workdir }, '[agent-reap] residue sweep failed'),
+        );
+    }
   });
 }

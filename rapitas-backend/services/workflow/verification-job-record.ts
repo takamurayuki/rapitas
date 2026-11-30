@@ -79,15 +79,21 @@ export interface FinishPayload extends MachineCheckFields {
 }
 
 /**
- * Names of the failed checks, deduplicated in order.
+ * Names of the failed checks that decide the verdict, deduplicated in order.
  *
  * @param checks - Gate checks / 検査の結果
- * @returns Names of the checks with `ok:false` / 落ちた検査の名前
+ * @returns Names of the failed hard checks / 判定を左右する落ちた検査の名前
  */
 export function failedCheckNamesOf(
-  checks: readonly Pick<VerificationCheck, 'name' | 'ok'>[],
+  checks: readonly Pick<VerificationCheck, 'name' | 'ok' | 'advisory'>[],
 ): string[] {
-  return [...new Set(checks.filter((c) => c.ok === false).map((c) => c.name))];
+  // NOTE: Mirrors computeOverallOk (automated-verifier.ts) — 'scope', 'acceptance'
+  // and advisory-marked checks never decide the verdict. Listing them made the
+  // self-check hand-off hold an ok:true run on the advisory scope check (1575,
+  // 2026-11-29). Not imported: that module is heavy for this pure record file.
+  // verification-job-record.failed-names.test.ts pins the two rules together.
+  const hard = checks.filter((c) => c.name !== 'scope' && c.name !== 'acceptance' && !c.advisory);
+  return [...new Set(hard.filter((c) => c.ok === false).map((c) => c.name))];
 }
 
 /**

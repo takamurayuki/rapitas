@@ -9,9 +9,11 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test';
 type Row = Record<string, unknown>;
 let row: Row | null = null;
 const taskUpdate = mock(async (_a: unknown) => ({}));
-mock.module('../../config', () => ({
-  prisma: { task: { findUnique: async () => row, update: taskUpdate } },
-}));
+const prismaStub = { task: { findUnique: async () => row, update: taskUpdate } };
+mock.module('../../config', () => ({ prisma: prismaStub }));
+// NOTE: #1632 — the research step now reads the mode settings (workflow-mode-config
+// imports config/database); without this the real client is opened and times out.
+mock.module('../../config/database', () => ({ prisma: prismaStub }));
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));

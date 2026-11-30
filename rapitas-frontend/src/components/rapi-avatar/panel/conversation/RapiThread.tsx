@@ -99,10 +99,13 @@ function Bubble({ from, children, markdown = false, stamp, glyph }: BubbleProps)
     <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
       {/* The stamp is a sibling of the line, not inside it, so the line's
           text stays exactly what was said. */}
-      <div className="relative max-w-[85%]">
+      <div className="relative min-w-0 max-w-[85%]">
+        {/* NOTE: A long URL or command used to widen the line past the panel and
+            give the whole chat a sideways scroll (2026-11-30). Words now wrap
+            anywhere, and a code block or table scrolls inside its own line. */}
         <div
           data-rapi-line={from}
-          className={`rounded-2xl px-3 py-2 text-sm leading-relaxed ${markdown ? '' : 'whitespace-pre-wrap'} ${
+          className={`rounded-2xl px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto ${markdown ? '' : 'whitespace-pre-wrap'} ${
             mine
               ? 'rounded-br-sm bg-indigo-600 text-white'
               : 'rounded-bl-sm bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100'
@@ -136,7 +139,7 @@ function ArchivedCard({ message }: { message: RapiMessage }) {
         {ts('archived', { kind: known ? ts(`kind.${kind}`) : kind })}
       </p>
       {message.text && (
-        <p className="mt-1 text-sm whitespace-pre-wrap text-zinc-700 dark:text-zinc-200">
+        <p className="mt-1 text-sm whitespace-pre-wrap text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">
           {message.text}
         </p>
       )}
@@ -174,7 +177,7 @@ function RoutedLine({
           </button>
         )}
       </div>
-      <div className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+      <div className="min-w-0 overflow-x-auto rounded-xl border border-zinc-200 bg-white [overflow-wrap:anywhere] dark:border-zinc-700 dark:bg-zinc-900">
         {CARDS[intent](message.handedOver, message.recentTaskId)}
       </div>
     </div>
