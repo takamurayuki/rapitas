@@ -12,7 +12,12 @@ import { createNotification } from '../../../communication/notification-service'
 import { scheduleShutdownSequence } from '../../../system/shutdown-sequence';
 import { countLiveTrackedProcesses } from '../../../agents/agent-process-tracker';
 import { AutoMergeWatcher } from '../../../workflow/auto-merge-watcher';
-import { decideBoundaryRestart, isSnapshotBusy, restartQueueDepth } from '../boundary-policy';
+import {
+  decideBoundaryRestart,
+  isMergeHoldExpired,
+  isSnapshotBusy,
+  restartQueueDepth,
+} from '../boundary-policy';
 import {
   fetchAndCountAhead,
   isWorkingTreeClean,
@@ -32,7 +37,9 @@ import {
   resolveRestartMinIntervalMs,
   resolveRestartUiQuietMs,
   resolveRestartMaxDeferrals,
+  resolveRestartMergeHoldMaxMs,
 } from './restart-timing-config';
+import { getMergeHeldMs, noteRestartHold } from './restart-hold-state';
 import type { SchedulerRunState, SystemSnapshot } from './boundary.types';
 
 const logger = createLogger('auto-restart-merged-code-scheduler');
@@ -43,6 +50,25 @@ export interface BoundaryRestartContext {
   getSnapshot: () => Promise<SystemSnapshot>;
   state: SchedulerRunState;
   noteAhead: (aheadCount: number, changedPaths: readonly string[]) => Promise<void>;
+}
+
+/** Why the final re-check refuses the restart, or null when it may fire. */
+function finalRecheckBlocker(recheck: SystemSnapshot): string | null {
+  if (isSnapshotBusy(recheck)) {
+    if (recheck.activeExecutionsDegraded) return 'snapshot-degraded';
+    if (recheck.isShuttingDown) return 'already-shutting-down';
+    if (recheck.activeExecutions > 0) return 'active-executions';
+    if (recheck.runningExecutions > 0) return 'running-executions';
+    return 'queue-not-empty';
+  }
+  if (countLiveTrackedProcesses('cli-agent') > 0) return 'aux-cli-children-alive';
+  if (!AutoMergeWatcher.getInstance().isMerging()) return null;
+  // Same ceiling as the decision, recomputed: a wait that ended meanwhile exempts nothing.
+  const expired = isMergeHoldExpired({
+    mergeHeldMs: getMergeHeldMs(Date.now()),
+    mergeHoldMaxMs: resolveRestartMergeHoldMaxMs(),
+  });
+  return expired ? null : 'auto-merge-in-progress';
 }
 
 /**
@@ -87,15 +113,18 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
     uiQuietMs: resolveRestartUiQuietMs(),
     deferCount,
     maxDeferrals: resolveRestartMaxDeferrals(),
+    mergeHeldMs: getMergeHeldMs(now),
+    mergeHoldMaxMs: resolveRestartMergeHoldMaxMs(),
   });
+  if (decision.action !== 'restart') noteRestartHold(decision.reason, now);
 
   if (decision.action === 'wait') {
     // Warn, not debug. Measured 2026-10-20: the idle escalation fired
     // four times, pulled, and then declined here every single time while
     // the log said nothing — the gate that was holding it could only be
     // guessed at from the outside. A system-busy wait does not raise the
-    // deferral count either, so this can go on indefinitely; if it does,
-    // the reason has to be readable.
+    // deferral count either, so it can last long (only a merge hold has a
+    // ceiling); the reason has to be readable.
     if (state.lastBoundaryWaitReason !== decision.reason) {
       state.lastBoundaryWaitReason = decision.reason;
       logCycleEvent('restart.waiting', { cause: decision.reason, aheadCount, deferCount });
@@ -128,20 +157,23 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
 
   // restart: clean-tree check → ff → notify → stamps → shutdown (exit 75).
   if (!(await isWorkingTreeClean())) {
+    noteRestartHold('working-tree-dirty', Date.now());
     logger.warn('[AutoRestartMergedCode] Working tree dirty at boundary — restart skipped');
     return false;
   }
-  if (await dependencyGate(await listChangedPaths(startupCommit, branch))) return false;
-  if (!(await fastForwardToRemote(branch))) {
+  if (await dependencyGate(await listChangedPaths(startupCommit, branch))) {
+    noteRestartHold('dependency-blocked', Date.now());
     return false;
   }
-  const recheck = await getSnapshot();
-  if (
-    isSnapshotBusy(recheck) ||
-    countLiveTrackedProcesses('cli-agent') > 0 ||
-    AutoMergeWatcher.getInstance().isMerging()
-  )
+  if (!(await fastForwardToRemote(branch))) {
+    noteRestartHold('fast-forward-failed', Date.now());
     return false;
+  }
+  const blocker = finalRecheckBlocker(await getSnapshot());
+  if (blocker) {
+    noteRestartHold(blocker, Date.now());
+    return false;
+  }
   await createNotification({
     type: 'system',
     title: '自動再起動',

@@ -13,7 +13,9 @@
  *     keeps declining to claim (e.g. an overlap-guard hold outliving its own
  *     ceiling) — the kick is a no-op there, but the stall is just as real and
  *     is now recorded/notified either way (2026-09-17: it previously went
- *     fully silent after one log line — tasks 905/914/937).
+ *     fully silent after one log line — tasks 905/914/937). While a restart
+ *     wait stops dispatch on purpose, the record says so (`restart_wait`) with
+ *     the wait's reason and age (task 1662).
  * Deliberately cancel-only (never requeue): a false-negative liveness read must
  * not double-start an agent — requeueBlockedTasks re-tries cancelled work.
  */
@@ -33,6 +35,7 @@ import { logCycleEvent } from '../observability';
 import { QUEUE_STARVATION_THRESHOLD_MS } from './queue-stall-policy';
 import { collectSweepCandidates, finishedPhaseRecently } from './reconciler/sweep-candidates';
 import { readTaskAwaitingCi } from './awaiting-ci-lookup';
+import { describeRestartHold } from '../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 
 const log = createLogger('workflow-reconciler-queue-stall');
 
@@ -122,15 +125,15 @@ export async function sweepStaleRunningItems(nowMs: number): Promise<number> {
 // is correct — startup runs recoverStaleItems and restarts the runner anyway.
 let starvationSinceMs: number | null = null;
 
-// True once this episode has reported that the runner was already processing.
-// Reset with the episode: the condition persists by design, so without this the
-// same unactionable line repeats every reconciler cycle.
-let noOpKickReported = false;
+// Cause last recorded in this episode. A persisting stall is recorded once per
+// cause (otherwise the same unactionable line repeats every reconciler cycle),
+// and again when the cause or the restart wait's reason changes.
+let lastReportedCause: string | null = null;
 
 /** Reset the starvation tracker. Test-only — never call from production code. */
 export function resetQueueStarvationTracker(): void {
   starvationSinceMs = null;
-  noOpKickReported = false;
+  lastReportedCause = null;
 }
 
 /**
@@ -155,7 +158,7 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
 
   const notStarving = (): number => {
     starvationSinceMs = null;
-    noOpKickReported = false;
+    lastReportedCause = null;
     return 0;
   };
   if (runningCount > 0 || queuedCount === 0) return notStarving();
@@ -181,7 +184,7 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
   // that is alive but not claiming items is a different fault: the kick returns
   // "Already running" and nothing changes, so reporting it as "restarted" every
   // cycle is both false and endless — 78 such pairs on 2026-08-28 alone. That
-  // fix (noOpKickReported) rightly silenced the repeat LOG spam, but it also
+  // fix (once per episode) rightly silenced the repeat LOG spam, but it also
   // silenced the underlying signal entirely after the first cycle: nothing
   // durable, no notification — a genuinely stuck task (e.g. an overlap-guard
   // hold outliving its own ceiling) then had no path to a human except manual
@@ -190,13 +193,42 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
   const runner = WorkflowRunner.getInstance();
   const wasRunning = runner.isProcessing();
   runner.startProcessing();
+  // A restart wait stops dispatch by design, whatever the runner's state.
+  const restartHold = describeRestartHold(nowMs);
+  if (restartHold) {
+    const { waitReason, restartWaitMs } = restartHold;
+    const cause = `restart_wait:${waitReason}`;
+    if (lastReportedCause !== cause) {
+      lastReportedCause = cause;
+      // info: the wait is intended; the cycle log and notification are the durable record.
+      log.info(
+        { queuedCount, waitedMinutes, waitReason, restartWaitMs },
+        '[reconciler] Queue is held by a restart wait',
+      );
+      logCycleEvent('queue.starvation_detected', {
+        task: oldest?.taskId,
+        ok: false,
+        cause: 'restart_wait',
+        waitReason,
+        restartWaitMs,
+        queued: queuedCount,
+        waitedMinutes,
+        msg: 'running=0 with queued>0 persisted while a restart wait stops dispatch',
+      });
+      await notifyQueueStalledRunnerAlive(oldest?.taskId ?? null, waitedMinutes, {
+        waitReason,
+        restartWaitMinutes: Math.round(restartWaitMs / 60000),
+      });
+    }
+    return 1;
+  }
   if (wasRunning) {
     // Side effects (log/cycle-event/notification) fire once per episode, same
     // cadence as before — only their CONTENT changed (durable + user-visible
     // instead of a log line nobody reads). The return value is honest every
     // cycle regardless: the stall is real for as long as this branch runs.
-    if (!noOpKickReported) {
-      noOpKickReported = true;
+    if (lastReportedCause !== 'runner_alive_not_dispatching') {
+      lastReportedCause = 'runner_alive_not_dispatching';
       log.warn(
         { queuedCount, waitedMinutes, oldestTaskId: oldest?.taskId ?? null },
         '[reconciler] Queue has items while the runner is already processing — a kick cannot help; recording the stall instead',
@@ -226,6 +258,7 @@ export async function detectQueueStarvation(nowMs: number): Promise<number> {
     msg: 'running=0 with queued>0 persisted — runner kicked',
   });
   await notifyQueueStarvation(oldest?.taskId ?? null, waitedMinutes);
+  lastReportedCause = 'running_zero_queue_nonzero';
   // Keep the episode armed: if the kick did not resolve it, the next cycles
   // keep reporting (notifyOnce dedups the user-facing noise).
   return 1;

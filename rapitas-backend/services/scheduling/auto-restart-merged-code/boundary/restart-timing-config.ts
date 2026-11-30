@@ -40,6 +40,8 @@ const DEFAULT_MAX_DEFERRALS = 5;
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
 // 2 polls — roughly half an hour at the default cadence.
 const DEFAULT_IDLE_BOUNDARY_POLLS = 2;
+// 5 min — past the 3 min queue-stall threshold, so the stall is recorded first.
+const DEFAULT_MERGE_HOLD_MAX_MS = 5 * 60 * 1000;
 
 /** Parse a positive-integer env var, falling back on absent/invalid values. */
 function resolvePositiveIntEnv(name: string, fallback: number): number {
@@ -109,6 +111,16 @@ export function resolveDevRestartMinIntervalMs(): number {
  */
 export function resolveRestartUiQuietMs(): number {
   return resolvePositiveIntEnv('RAPITAS_RESTART_UI_QUIET_MS', DEFAULT_UI_QUIET_MS);
+}
+
+/**
+ * Resolve how long "auto-merge in progress" alone may hold a restart while a
+ * restart wait stops dispatch.
+ *
+ * @returns Ceiling in ms (RAPITAS_RESTART_MERGE_HOLD_MAX_MS, default 5 min) / 自動マージ見送りの上限（ミリ秒）
+ */
+export function resolveRestartMergeHoldMaxMs(): number {
+  return resolvePositiveIntEnv('RAPITAS_RESTART_MERGE_HOLD_MAX_MS', DEFAULT_MERGE_HOLD_MAX_MS);
 }
 
 /**

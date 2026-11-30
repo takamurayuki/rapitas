@@ -35,6 +35,10 @@ export interface BoundaryRestartInput {
   auxChildren: number;
   /** Whether the auto-merge watcher is mid-tick (merge processing). */
   isMerging: boolean;
+  /** ms a merge has held the restart during a restart wait (absent = none). */
+  mergeHeldMs?: number;
+  /** Hold after which a merge no longer blocks the restart (absent = never). */
+  mergeHoldMaxMs?: number;
   /** ms since the last merged-code restart, or null when none has ever fired. */
   msSinceLastRestart: number | null;
   /** Minimum ms required between boundary restarts. */
@@ -117,6 +121,9 @@ export function classifyMergeUrgency(
  * executions → running executions → queue depth → aux CLI children →
  * auto-merge in progress → rate limit → UI activity (defer) → restart.
  *
+ * The auto-merge gate gives way once `mergeHeldMs` reaches `mergeHoldMaxMs`:
+ * a restart wait stops dispatch, so an endless merge hold stalls the queue.
+ *
  * System-busy waits (conditions a–d) keep the defer count unchanged — they
  * are transient states, not user protection. Only a UI-activity deferral
  * increments the count; hitting the ceiling forces the restart so an idle
@@ -137,7 +144,8 @@ export function decideBoundaryRestart(input: BoundaryRestartInput): BoundaryRest
   if (input.runningExecutions > 0) return wait('running-executions');
   if (input.queueDepth > 0) return wait('queue-not-empty');
   if (input.auxChildren > 0) return wait('aux-cli-children-alive');
-  if (input.isMerging) return wait('auto-merge-in-progress');
+  const mergeForced = input.isMerging && isMergeHoldExpired(input);
+  if (input.isMerging && !mergeForced) return wait('auto-merge-in-progress');
   if (input.msSinceLastRestart !== null && input.msSinceLastRestart < input.minRestartIntervalMs) {
     return wait('rate-limited');
   }
@@ -155,7 +163,24 @@ export function decideBoundaryRestart(input: BoundaryRestartInput): BoundaryRest
     }
     return { action: 'restart', reason: 'ui-active-forced', nextDeferCount: 0 };
   }
-  return { action: 'restart', reason: 'ok', nextDeferCount: 0 };
+  return { action: 'restart', reason: mergeForced ? 'merge-hold-forced' : 'ok', nextDeferCount: 0 };
+}
+
+/**
+ * Whether a merge hold has reached its ceiling.
+ *
+ * @param hold - Held time and ceiling / 見送り経過時間と上限
+ * @returns True when the merge gate must give way / 上限に達したか
+ */
+export function isMergeHoldExpired(hold: {
+  mergeHeldMs?: number;
+  mergeHoldMaxMs?: number;
+}): boolean {
+  return (
+    hold.mergeHeldMs !== undefined &&
+    hold.mergeHoldMaxMs !== undefined &&
+    hold.mergeHeldMs >= hold.mergeHoldMaxMs
+  );
 }
 
 // Trailing slash on purpose: `prisma/schema.prisma` must not match. Matched after a

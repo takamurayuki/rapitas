@@ -170,18 +170,39 @@ export async function notifyQueueStarvation(
  * incidents an external supervisor had to find by hand-grepping logs
  * (tasks 905/914/937, 2026-09-16/17, all outlived the overlap-guard's own
  * hold ceiling with zero durable signal anywhere). This makes it visible
- * without reintroducing the restart-spam the noOpKickReported guard exists
- * to prevent — the guard still governs LOGGING cadence; notifyOnce's own
- * dedup (unread-notification-exists) governs this notification's cadence.
+ * without reintroducing the restart-spam the reconciler's once-per-cause
+ * guard exists to prevent — the guard still governs LOGGING cadence;
+ * notifyOnce's own dedup (unread-notification-exists) governs this
+ * notification's cadence.
  *
  * @param taskId - Oldest queued task, if any. / 最古の待機タスク（null可）
  * @param waitedMinutes - How long the stall persisted. / 継続時間（分）
+ * @param restartWait - Set when a restart wait holds the queue; changes the text. / 再起動の待ちが原因の場合の理由と経過分
  */
 export async function notifyQueueStalledRunnerAlive(
   taskId: number | null,
   waitedMinutes: number,
+  restartWait?: { waitReason: string; restartWaitMinutes: number },
 ): Promise<void> {
   const taskRef = taskId != null ? `（先頭: タスク #${taskId}）` : '';
+  if (restartWait) {
+    const { waitReason, restartWaitMinutes } = restartWait;
+    await notifyOnce({
+      type: 'auto_run_queue_stalled',
+      // An unread notice of another stall must not swallow this one.
+      dedupVariant: 'restart_wait',
+      themeId: null,
+      taskId: taskId ?? undefined,
+      title: '自動実行: 再起動の待ちでキューが止まっています',
+      message: `再起動の待ち（理由: ${waitReason}）が約 ${restartWaitMinutes} 分間続き、新しい実行を始めていません${taskRef}。`,
+      i18n: buildNotificationI18n('auto_run_queue_stalled_restart_wait', {
+        waitReason,
+        restartWaitMinutes,
+        taskRef,
+      }),
+    });
+    return;
+  }
   await notifyOnce({
     type: 'auto_run_queue_stalled',
     themeId: null,
