@@ -243,8 +243,14 @@ export class AutoMergeWatcher {
       // timeout-minutes kill), not a defect: rerun it rather than send an
       // implementer after an unbroken diff (task 1145, 2026-10-07).
       const { failed, cancelled } = splitRedChecks(checks, blocking);
-      if (failed.length === 0 && (await handleCancelledChecks(c, cancelled))) return;
-      const failedChecks = (failed.length > 0 ? failed : cancelled).map((ch) => ch.name);
+      let red = failed;
+      if (failed.length === 0) {
+        const pending = checks.filter((ch) => blocking.has(ch.name) && ch.bucket === 'pending');
+        const rest = await handleCancelledChecks(c, cancelled, pending);
+        if (!rest) return; // re-run dispatched, or waiting on the run / a runner
+        red = rest;
+      }
+      const failedChecks = red.map((ch) => ch.name);
       // A red `CodeQL` adds its alerts but not its name: the env rerun and the
       // base attribution compare names against the blocking checks.
       const codeql = await collectCodeqlRepair(c, checks);

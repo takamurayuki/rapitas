@@ -42,8 +42,8 @@ export function RapiHeld({ children, grabbed, dropKey }: Props) {
   const land = useRef<HTMLDivElement>(null);
 
   // Replays the landing in place on each put-down. Remounting would replay
-  // it too, but it would also restart every SMIL animation in the drawing,
-  // so she would blink and her comets would jump each time she is let go.
+  // it too, but it would also restart the comets' SMIL clock, so they would
+  // jump each time she is let go.
   useEffect(() => {
     const el = land.current;
     if (!el || dropKey === 0) return;

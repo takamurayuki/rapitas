@@ -48,7 +48,8 @@ let splitFixture: { failed: { name: string }[]; cancelled: { name: string }[] } 
   failed: [],
   cancelled: [],
 };
-const mockHandleCancelled = mock(() => Promise.resolve(true));
+// null = handled (re-run or waiting); an array goes to the failure path.
+const mockHandleCancelled = mock(() => Promise.resolve<{ name: string }[] | null>(null));
 mock.module('./auto-merge-cancelled-checks', () => ({
   splitRedChecks: () => splitFixture,
   handleCancelledChecks: mockHandleCancelled,
@@ -206,7 +207,7 @@ describe('AutoMergeWatcher — cancelled vs failed blocking checks', () => {
 
   test('an all-cancelled PR is rerun and never bounced to ci_repair', async () => {
     splitFixture = { failed: [], cancelled: [{ name: 'Build (ubuntu-latest)' }] };
-    mockHandleCancelled.mockImplementation(() => Promise.resolve(true));
+    mockHandleCancelled.mockImplementation(() => Promise.resolve(null));
     await getProcess()(candidate, new Set(['Lint Code']));
     expect(mockHandleCancelled).toHaveBeenCalled();
     expect(mockHandleCiFailure).not.toHaveBeenCalled();
@@ -214,7 +215,9 @@ describe('AutoMergeWatcher — cancelled vs failed blocking checks', () => {
 
   test('once the rerun budget is spent the normal failure path still runs', async () => {
     splitFixture = { failed: [], cancelled: [{ name: 'Build (ubuntu-latest)' }] };
-    mockHandleCancelled.mockImplementation(() => Promise.resolve(false));
+    mockHandleCancelled.mockImplementation(() =>
+      Promise.resolve([{ name: 'Build (ubuntu-latest)' }]),
+    );
     await getProcess()(candidate, new Set(['Lint Code']));
     expect(mockHandleCiFailure).toHaveBeenCalled();
     // Falling through must still name the cancelled check, not an empty list —
@@ -227,7 +230,7 @@ describe('AutoMergeWatcher — cancelled vs failed blocking checks', () => {
       failed: [{ name: 'Lint Code' }],
       cancelled: [{ name: 'Build (ubuntu-latest)' }],
     };
-    mockHandleCancelled.mockImplementation(() => Promise.resolve(true));
+    mockHandleCancelled.mockImplementation(() => Promise.resolve(null));
     await getProcess()(candidate, new Set(['Lint Code']));
     // No rerun: there is a real defect to fix, and the implementer must not be
     // sent after a cancelled check it cannot influence.
