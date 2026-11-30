@@ -91,6 +91,15 @@ export async function runPlanPostProcessing(params: {
       // Withdrawn and split: the planner runs again; the old plan is never approved.
       if (fit.rolledBack)
         return { newStatus: 'research_done', autoApproved: false, splitResult: null };
+      // Asked whether to split (#1632): the plan waits for the answer, and a
+      // stale override must not carry over to whatever plan comes next.
+      if (fit.asked) {
+        await prisma.task.update({
+          where: { id: taskId },
+          data: { forbiddenChangeOverride: false },
+        });
+        return { newStatus: 'awaiting_question', autoApproved: false, splitResult: null };
+      }
     } catch (fitErr) {
       log.warn({ err: fitErr }, `[Workflow] First-plan size check failed for task ${taskId}`);
     } finally {
