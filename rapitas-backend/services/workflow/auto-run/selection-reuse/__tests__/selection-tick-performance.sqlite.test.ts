@@ -16,7 +16,8 @@ import { resetDatabase, seedBusyTheme } from './selection-reuse.sqlite.seed.test
 const { ThemeAutoRunScheduler } = await import('../../theme-auto-run-scheduler');
 const { findByStatuses } = await import('../../theme-auto-run-service');
 const { configureSelectionReuse, resetSelectionReuse } = await import('../index');
-const { onTickStages, TICK_STAGES } = await import('../../tick/tick-stage-timer');
+const tickTimer = await import('../../tick/tick-stage-timer');
+const { onTickStages, TICK_STAGES } = tickTimer;
 type Report = import('../../tick/tick-stage-timer').TickStageReport;
 
 const TICKS = 10;
@@ -94,4 +95,30 @@ describe('見回り1回の所要時間（候補40件・実行中2件・上限3/3
     expect(await db.workflowQueueItem.count()).toBe(2);
     expect(afterMean).toBeLessThanOrEqual(beforeMean / 4);
   }, 300_000);
+});
+
+describe('段階計測の境界', () => {
+  const { timeStage, measureTickStages } = tickTimer;
+
+  test('見回りの外では計測せず、そのまま結果を返す', async () => {
+    reports.length = 0;
+    expect(await timeStage('plan_read', async () => 7)).toBe(7);
+    expect(reports).toHaveLength(0);
+  });
+
+  test('見回りが例外で終わっても、そこまでの段階を報告する', async () => {
+    reports.length = 0;
+    await expect(
+      measureTickStages(9, async () => {
+        await timeStage('repair_check', async () => undefined);
+        await timeStage('overlap_judge', async () => {
+          throw new Error('boom');
+        });
+      }),
+    ).rejects.toThrow('boom');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.themeId).toBe(9);
+    expect(reports[0]!.stages.repair_check?.count).toBe(1);
+    expect(reports[0]!.stages.overlap_judge?.count).toBe(1);
+  });
 });
