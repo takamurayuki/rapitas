@@ -55,7 +55,11 @@ mock.module('./verify-self-repair', () => ({
   attemptVerifyRepair: mock(async () => ({ bounced: true, newStatus: 'plan_approved' })),
 }));
 mock.module('./transition-recorder', () => ({ recordTransition: mock(async () => {}) }));
-mock.module('./blocked-task-write', () => ({ writeBlockedTask: mock(async () => {}) }));
+mock.module('./blocked-task-write', () => ({
+  writeBlockedTask: mock(async () => {}),
+  writeBlockedTaskWithReason: mock(async () => ({ task: {}, transitionWritten: true })),
+  writeBlockedTaskWithReasonInTx: mock(async () => ({ task: {}, transitionWritten: true })),
+}));
 mock.module('./publish/mark-latest-execution-failed', () => ({
   markLatestExecutionFailed: mock(async () => {}),
 }));

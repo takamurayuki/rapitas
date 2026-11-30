@@ -14,7 +14,11 @@ mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
 mock.module('./transition-recorder', () => ({ recordTransition: async () => undefined }));
-mock.module('./blocked-task-write', () => ({ writeBlockedTask: async () => undefined }));
+mock.module('./blocked-task-write', () => ({
+  writeBlockedTask: async () => undefined,
+  writeBlockedTaskWithReason: async () => ({ task: {}, transitionWritten: true }),
+  writeBlockedTaskWithReasonInTx: async () => ({ task: {}, transitionWritten: true }),
+}));
 mock.module('./workflow-cli-executor-helpers', () => ({ taskHasLinkedPr: async () => true }));
 mock.module('./required-merge-hold', () => ({ holdForRequiredMerge: async () => true }));
 mock.module('./verify-settle-artifact-recovery', () => ({

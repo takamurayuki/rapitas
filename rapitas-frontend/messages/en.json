@@ -3583,6 +3583,18 @@
         "title": "Auto-run: task skipped",
         "message": "\"{taskLabel}\" was skipped because it failed or was blocked: {reason}"
       },
+      "auto_run_ci_repair_parked": {
+        "title": "Auto-run: task held for a CI repair",
+        "message": "Task #{taskId} \"{taskLabel}\" was held because CI repair task #{repairTaskId} took its slot. It resumes after the repair."
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for CI repair task #{repairTaskId}, has resumed."
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for a CI repair, has resumed."
+      },
       "auto_run_task_vanished": {
         "title": "Auto-run: task not found",
         "message": "Task #{taskId}'s row could not be found, so auto-run skipped it and moved on."
