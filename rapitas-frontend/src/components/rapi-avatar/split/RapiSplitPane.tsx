@@ -52,7 +52,7 @@ export function RapiSplitPane({ state, agents, dark, message, flyFrom }: RapiSpl
     <aside
       data-rapi-pane="true"
       aria-label={name}
-      className="flex flex-col border-l border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
+      className="flex flex-col bg-white dark:bg-zinc-900"
       style={{
         position: 'fixed',
         top,

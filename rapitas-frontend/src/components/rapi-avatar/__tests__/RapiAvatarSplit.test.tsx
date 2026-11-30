@@ -107,6 +107,10 @@ describe('the split view', () => {
     // She is drawn in one place only.
     expect(avatarButton()).toBeNull();
     expect(splitToggle().getAttribute('aria-pressed')).toBe('true');
+    // Shown as on, in the same colours as the task detail's split toggle.
+    expect(splitToggle().className).toContain('text-indigo-600');
+    // No line down the pane's left edge (asked 2026-11-30).
+    expect(pane?.className).not.toContain('border-l');
   });
 
   it('goes back to floating when the toggle is pressed again', async () => {

@@ -206,7 +206,13 @@ export function RapiAvatarPanel({
             aria-label={ta(split ? 'split.exit' : 'split.enter')}
             title={ta(split ? 'split.exit' : 'split.enter')}
             data-rapi-split-toggle="true"
-            className="ml-auto rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            // Same active colours as the task detail's split toggle, so "this is
+            // on" reads the same across the app.
+            className={`ml-auto rounded p-1 transition-colors ${
+              split
+                ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400'
+                : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
+            }`}
           >
             <Columns2 className="h-3.5 w-3.5" />
           </button>
