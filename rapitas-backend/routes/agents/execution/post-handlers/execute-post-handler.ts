@@ -1,4 +1,3 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 /**
  * execution/execute-post-handler
  *
@@ -20,6 +19,8 @@ import { createLogger } from '../../../../config/logger';
 import { handleResearchResult } from '../research/research-phase-handler';
 import { handleSuccessfulExecution } from './success-execution-handler';
 import { reconcileHardFailure } from './hard-failure-reconciler';
+import { EXECUTION_WAITING_FOR_INPUT_CAUSE } from '../../../../services/workflow/blocked-write-causes';
+import { blockWithReason } from '../shared/block-with-reason';
 
 const log = createLogger('routes:agent-execution:post-handler');
 
@@ -115,8 +116,13 @@ export async function handleExecuteResult(params: HandleExecuteResultParams): Pr
 
   if (result.waitingForInput) {
     log.info(`[API] Task ${taskIdNum} is waiting for user input, setting status to 'blocked'`);
-    await writeBlockedTask(prisma, taskIdNum).catch((e: unknown) => {
-      log.error({ err: e }, `[API] Failed to update task ${taskIdNum} status to in_progress`);
+    await blockWithReason({
+      taskId: taskIdNum,
+      sessionId,
+      cause: EXECUTION_WAITING_FOR_INPUT_CAUSE,
+      reason: 'エージェントがユーザーの入力を待っているため停止しました。',
+      phase: 'implement',
+      source: 'execute-post-handler',
     });
 
     await prisma.agentSession
