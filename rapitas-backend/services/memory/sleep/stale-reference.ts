@@ -184,7 +184,15 @@ export async function runStaleReferenceCheck(p: {
       // NOTE: contentHash in the where clause — an entry edited since it was
       // read is left for the next pass instead of marked on stale text.
       const r = await p.db.knowledgeEntry.updateMany({
-        where: { id: e.id, contentHash: e.contentHash },
+        // NOTE: stage and status as read are part of the condition too — git can
+        // take seconds, and an entry merged away meanwhile (archived + rejected,
+        // merged_into:<id>) must keep its pointer and stay out of recall (F3).
+        where: {
+          id: e.id,
+          contentHash: e.contentHash,
+          forgettingStage: e.forgettingStage,
+          validationStatus: e.validationStatus,
+        },
         data: {
           validationStatus: 'stale',
           validationMethod: `${STALE_METHOD_PREFIX}${missing.slice(0, MAX_REASON_NAMES).join(', ')}`,
@@ -197,7 +205,12 @@ export async function runStaleReferenceCheck(p: {
       res.marked += r.count;
     } else if (missing.length === 0 && !unknown && e.validationStatus === 'stale') {
       const r = await p.db.knowledgeEntry.updateMany({
-        where: { id: e.id, contentHash: e.contentHash, validationStatus: 'stale' },
+        where: {
+          id: e.id,
+          contentHash: e.contentHash,
+          forgettingStage: e.forgettingStage,
+          validationStatus: 'stale',
+        },
         data: { validationStatus: 'pending', validationMethod: null, validatedAt: null },
       });
       res.cleared += r.count;

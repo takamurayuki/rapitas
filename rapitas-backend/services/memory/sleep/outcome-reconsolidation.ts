@@ -52,6 +52,8 @@ export interface OutcomeReconResult {
   undetermined: number;
   deferred: number;
   toDormant: number;
+  /** Miss-streak checks that threw; their entries are re-checked next run. */
+  missStreakErrors: number;
   timedOut: boolean;
 }
 
@@ -121,6 +123,7 @@ export async function runOutcomeReconsolidation(p: {
     undetermined: 0,
     deferred: 0,
     toDormant: 0,
+    missStreakErrors: 0,
     timedOut: false,
   };
   const units = await collectUsageUnits(p.db, p.now, p.windowDays);
@@ -191,8 +194,23 @@ export async function runOutcomeReconsolidation(p: {
     }
   }
 
+  // NOTE: entries with a miss already on the ledger are re-checked too, so a
+  // streak check that failed after its outcome rows were committed is
+  // recovered next night instead of being skipped as "nothing new" (F1).
+  for (const [key, cls] of applied) {
+    if (cls !== 'completed') missed.add(Number(key.split(':')[0]));
+  }
   for (const entryId of missed) {
-    if (await applyMissStreak(p.runTx, entryId)) res.toDormant++;
+    if (Date.now() >= p.deadline) {
+      res.timedOut = true;
+      break;
+    }
+    try {
+      if (await applyMissStreak(p.runTx, entryId)) res.toDormant++;
+    } catch (err) {
+      res.missStreakErrors++;
+      log.warn({ err, entryId }, 'Miss-streak check failed — retried next night');
+    }
   }
   log.info(res, 'Outcome reconsolidation finished');
   return res;

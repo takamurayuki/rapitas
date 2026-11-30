@@ -26,6 +26,7 @@ export const MAX_CLUSTER_SIZE = 5;
  * @param vectors - entryId → embedding and model. / 埋め込み
  * @param minSimilarity - Cosine floor to join a seed. / 類似度の下限
  * @param maxClusters - Stop after this many clusters. / 束の上限
+ * @param deadline - Epoch ms after which no new seed is examined. / 締め切り
  * @returns Clusters of ids (seed first, then by similarity). / 束（ID の列）
  */
 export async function findMergeClusters(
@@ -33,6 +34,7 @@ export async function findMergeClusters(
   vectors: Map<number, { embedding: number[]; model: string }>,
   minSimilarity: number,
   maxClusters: number,
+  deadline: number = Number.POSITIVE_INFINITY,
 ): Promise<number[][]> {
   const groups = new Map<string, ClusterCandidate[]>();
   for (const c of candidates) {
@@ -50,7 +52,7 @@ export async function findMergeClusters(
     const members = (groups.get(key) ?? []).sort((a, b) => a.id - b.id);
     const used = new Set<number>();
     for (const seed of members) {
-      if (clusters.length >= maxClusters) return clusters;
+      if (clusters.length >= maxClusters || Date.now() >= deadline) return clusters;
       if (used.has(seed.id)) continue;
       if (++steps % 20 === 0) await yieldToLoop();
       const seedVec = vectors.get(seed.id)?.embedding ?? [];

@@ -13,6 +13,7 @@ import { createContentHash } from '../utils';
 import { findMergeClusters } from './similar-merge-cluster';
 import { MERGED_INTO_PREFIX, SLEEP_MERGE_SOURCE_PREFIX, SLEEP_SOURCE_TYPES } from './sleep-config';
 import type { RunSleepTx, SleepDb } from './sleep-db';
+import { TIMED_OUT, beforeDeadline, defaultMergeDeps, type MergeDeps } from './similar-merge-deps';
 
 const log = createLogger('memory:sleep:merge');
 
@@ -20,22 +21,7 @@ const DAY_MS = 86_400_000;
 const REEMBED_WINDOW_DAYS = 7;
 const MERGEABLE_STATUSES = ['pending', 'validated'];
 
-/** An entry as the summarizer sees it. */
-export interface MergeSource {
-  id: number;
-  title: string;
-  content: string;
-  category: string;
-}
-
-/** Side effects outside the main DB, injectable for tests. */
-export interface MergeDeps {
-  summarize(entries: MergeSource[]): Promise<{ title: string; content: string } | null>;
-  enqueueEmbed(entry: { id: number; title: string; content: string }): Promise<void>;
-  invalidateLexical(): void;
-  deleteEmbedding(id: number): void;
-  loadEmbeddings(ids: number[]): Map<number, { embedding: number[]; model: string }>;
-}
+export type { MergeDeps, MergeSource } from './similar-merge-deps';
 
 /** Result of one stage run. */
 export interface SimilarMergeResult {
@@ -49,50 +35,6 @@ export interface SimilarMergeResult {
 }
 
 class MergeAborted extends Error {}
-
-/**
- * Production side effects, resolved lazily so importing this module never
- * opens the vector index or the AI client.
- *
- * @returns Deps over the real services. / 本番の依存
- */
-export async function defaultMergeDeps(): Promise<MergeDeps> {
-  const [vectors, lexical, memory, ai] = await Promise.all([
-    import('../rag/vector-index'),
-    import('../recall/lexical-index'),
-    import('../index'),
-    import('../../../utils/ai-client'),
-  ]);
-  return {
-    summarize: async (entries) => {
-      const list = entries
-        .map((e, i) => `[${i + 1}] タイトル: ${e.title}\n${e.content}`)
-        .join('\n\n');
-      const res = await ai.sendAIMessage({
-        messages: [
-          {
-            role: 'user',
-            content: `次の${entries.length}件の知識は内容がほぼ同じです。各知識の事実・条件・例外を1つも落とさず、重複だけを除いて1件にまとめてください。\n\n${list}\n\n次の形式で答えてください:\nタイトル: [まとめたタイトル]\n内容: [まとめた内容]`,
-          },
-        ],
-        maxTokens: 1024,
-      });
-      const title = res.content.match(/タイトル:\s*(.+)/)?.[1]?.trim();
-      const content = res.content.match(/内容:\s*([\s\S]+)/)?.[1]?.trim();
-      return title && content ? { title, content } : null;
-    },
-    enqueueEmbed: async (e) => {
-      await memory.memoryTaskQueue.enqueue(
-        'embed',
-        { entryId: e.id, title: e.title, content: e.content },
-        10,
-      );
-    },
-    invalidateLexical: () => lexical.invalidateLexicalIndex(),
-    deleteEmbedding: (id) => vectors.deleteEmbedding(id),
-    loadEmbeddings: (ids) => vectors.getEmbeddingsByIds(ids),
-  };
-}
 
 /**
  * Put back merged originals that another path revived, drop their leftover
@@ -123,6 +65,9 @@ async function patrol(
     where: {
       sourceId: { startsWith: SLEEP_MERGE_SOURCE_PREFIX },
       createdAt: { gte: new Date(now.getTime() - REEMBED_WINDOW_DAYS * DAY_MS) },
+      // A merged entry merged away again later must stay out of recall (F2).
+      forgettingStage: { in: ['active', 'dormant'] },
+      validationStatus: { not: 'rejected' },
     },
     select: { id: true, title: true, content: true },
   });
@@ -193,7 +138,14 @@ export async function runSimilarMerge(p: {
   const contested = new Set(open.flatMap((c) => [c.entryAId, c.entryBId]));
   const eligible = candidates.filter((c) => !contested.has(c.id));
   const vectors = deps.loadEmbeddings(eligible.map((c) => c.id));
-  const clusters = await findMergeClusters(eligible, vectors, p.minSimilarity, p.maxClusters);
+  const clusters = await findMergeClusters(
+    eligible,
+    vectors,
+    p.minSimilarity,
+    p.maxClusters,
+    p.deadline,
+  );
+  if (Date.now() >= p.deadline) res.timedOut = true;
   res.clusters = clusters.length;
   const byId = new Map(eligible.map((c) => [c.id, c]));
 
@@ -205,7 +157,12 @@ export async function runSimilarMerge(p: {
     const members = ids.map((id) => byId.get(id)).filter((m) => m !== undefined);
     let summary: { title: string; content: string } | null = null;
     try {
-      summary = await deps.summarize(members);
+      const raced = await beforeDeadline(deps.summarize(members), p.deadline);
+      if (raced === TIMED_OUT) {
+        res.timedOut = true;
+        break;
+      }
+      summary = raced;
     } catch (err) {
       log.warn({ err, ids }, 'Merge summary failed — cluster skipped');
     }

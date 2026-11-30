@@ -10,6 +10,12 @@
  * meanwhile, and put back an original that some other path revived.
  */
 import { describe, expect, test } from 'bun:test';
+import {
+  closeVectorDb,
+  getEmbeddingsByIds,
+  openVectorIndex,
+  upsertEmbedding,
+} from '../rag/vector-index';
 import { createFakeSleepDb } from './fake-sleep-db.test-support';
 import { runSimilarMerge, type MergeDeps } from './similar-merge';
 
@@ -206,5 +212,26 @@ describe('runSimilarMerge', () => {
     const second = await s.run();
     expect(second.merged).toBe(0);
     expect(s.calls.summarize).toBe(1);
+  });
+});
+
+describe('getEmbeddingsByIds (temporary SQLite)', () => {
+  test('returns stored vectors by id across chunks, skipping missing ids', () => {
+    // NOTE: an in-memory database — on Windows a closed file-backed SQLite
+    // can stay locked (EBUSY) and fail the cleanup, not the assertion.
+    openVectorIndex(':memory:');
+    try {
+      expect(getEmbeddingsByIds([]).size).toBe(0);
+      upsertEmbedding(1, [1, 0, 0], 'a', 'm1');
+      upsertEmbedding(2, [0, 1, 0], 'b', 'm2');
+      // 1001 ids span three IN chunks of 500.
+      const ids = [1, 2, ...Array.from({ length: 999 }, (_, i) => 1000 + i)];
+      const got = getEmbeddingsByIds(ids);
+      expect([...got.keys()].sort()).toEqual([1, 2]);
+      expect(got.get(1)?.model).toBe('m1');
+      expect(got.get(2)?.embedding).toEqual([0, 1, 0]);
+    } finally {
+      closeVectorDb();
+    }
   });
 });
