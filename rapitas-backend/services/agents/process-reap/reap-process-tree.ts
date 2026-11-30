@@ -17,9 +17,17 @@ import {
   backendProtectedPids,
   warnIfShadowingBackendPort,
 } from '../agent-process-tracker-protection';
-import { partitionKillTargets } from '../safe-kill-targets';
-import { killVerifiedSync, spawnIdentity, type ProcessIdentity } from '../process-kill/verified-kill';
+import { nonAgentPids, partitionKillTargets } from '../safe-kill-targets';
+import {
+  killVerifiedSync,
+  spawnIdentity,
+  type ProcessIdentity,
+} from '../process-kill/verified-kill';
 import { PID_DIR, isProcessAlive } from './pid-files';
+import {
+  readTableSync,
+  type ProcessTable,
+} from '../../../../scripts/process-kill/verified-kill.cjs';
 
 // NOTE: Same logger name as the tracker, so existing log queries keep matching.
 const logger = createLogger('agent-process-tracker');
@@ -39,6 +47,21 @@ function liveRegisteredAgentPids(): number[] {
   } catch {
     return [];
   }
+}
+
+/** The table the kill is decided from, with the backend port owners; null if unreadable. */
+function readKillTable(): ProcessTable | null {
+  try {
+    return readTableSync({ withPort: true, timeoutMs: 15_000 });
+  } catch (err) {
+    logger.warn({ err }, '[ProcessTracker] Process table unreadable; nothing will be killed');
+    return null;
+  }
+}
+
+/** Stands in for the shared kill's own re-read, which would skip the name guard. */
+function unreadableTable(): never {
+  throw new Error('process table unreadable');
 }
 
 /**
@@ -123,19 +146,38 @@ export function killProcessTreeSafely(
       if (targets.length === 0) return false;
     }
 
-    // NOTE: No pre-built table: the shared kill re-reads it WITH the backend
-    // port owners, so the 3001 listener stays protected (task 1575, R1). An
-    // empty portOwners list used to drop that protection on this path.
-    const report = killVerifiedSync({
-      targets,
-      tree: opts.rootIdentity === undefined || !!opts.workdir,
-      strictBirth: true,
-      unverifiedAs: 'unresolved',
-      source: 'process-tree',
-      reason: opts.workdir ? `reap tree and sweep ${opts.workdir}` : 'reap tree',
-      protectedPids: backendProtectedPids(snapshot),
-      timeoutMs: 15_000,
-    });
+    // NOTE: The table is read here, not inside the shared kill, so the name
+    // guard covers the very rows the kill is decided from, descendants included
+    // (task 1641: the guard above is skipped when the first read failed). It
+    // carries the backend port owners, so the 3001 listener stays protected
+    // (task 1575, R1). Rows are spared rather than removed to keep ancestry.
+    const guard = process.platform === 'win32';
+    const table = guard ? readKillTable() : null;
+    const report = killVerifiedSync(
+      {
+        targets,
+        tree: opts.rootIdentity === undefined || !!opts.workdir,
+        strictBirth: true,
+        unverifiedAs: 'unresolved',
+        source: 'process-tree',
+        reason: opts.workdir ? `reap tree and sweep ${opts.workdir}` : 'reap tree',
+        protectedPids: backendProtectedPids(snapshot.length ? snapshot : table?.rows),
+        timeoutMs: 15_000,
+        ...(table ? { table, sparePids: nonAgentPids(table.rows) } : {}),
+      },
+      // NOTE: Omitting `table` alone would let the shared kill re-read and kill
+      // unguarded; a reader that throws keeps the refusal in the kill audit.
+      guard && !table ? { readTableSync: unreadableTable } : {},
+    );
+    const spared = report.targets
+      .filter((t) => t.why === 'spared')
+      .map((t) => ({ pid: t.pid, name: t.name }));
+    if (spared.length > 0) {
+      logger.warn(
+        { pid, refused: spared },
+        '[ProcessTracker] Refusing to kill non-agent processes',
+      );
+    }
     for (const t of report.targets) {
       if (t.result === 'refused' && t.why === 'protected-pid') {
         logger.warn(
