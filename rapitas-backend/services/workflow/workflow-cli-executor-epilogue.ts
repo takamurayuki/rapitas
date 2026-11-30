@@ -19,6 +19,7 @@ import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { maybeAutoApprovePlan } from './plan-auto-approve';
 import { WF_STATUS_RANK } from './workflow-cli-executor-helpers';
 import { resolveVerifyPhaseStatus } from './workflow-cli-executor-verify-gate';
+import { registerVerifyCompletion } from './verify-completion-inflight';
 import { requirementReplannedSince } from './requirement-replan-guard';
 import { reserveCritique } from './phase-critic/critic-inflight';
 import {
@@ -130,7 +131,7 @@ export async function runPhaseEpilogue(params: {
     const nextRank = WF_STATUS_RANK[transition.nextStatus] ?? 0;
 
     if (isVerifyPhase) {
-      phaseStatus = await resolveVerifyPhaseStatus({
+      const work = resolveVerifyPhaseStatus({
         taskId,
         transition,
         session,
@@ -139,6 +140,11 @@ export async function runPhaseEpilogue(params: {
         validation,
         resolvedWorktreePath,
       });
+      // NOTE: Registered with no await in between (task 1678): the settle wait
+      // otherwise saw nothing running once the verifier's exit grace passed and
+      // blocked task 1597 while this was still committing / opening its PR.
+      registerVerifyCompletion(taskId, work);
+      phaseStatus = await work;
       if (phaseStatus === 'research_done') {
         return {
           effectiveSuccess: false,

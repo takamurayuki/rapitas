@@ -88,6 +88,33 @@ describe('verify-completion-inflight', () => {
     expect(hasVerifyCompletionInFlight(580)).toBe(true);
     newer.resolve();
   });
+
+  test('後から登録した実行が先に完了しても、先の実行の追跡は残る (task 1678)', async () => {
+    const older = deferred();
+    const newer = deferred();
+    registerVerifyCompletion(580, older.promise);
+    registerVerifyCompletion(580, newer.promise);
+
+    newer.resolve();
+    await newer.promise;
+    await Promise.resolve();
+    expect(hasVerifyCompletionInFlight(580)).toBe(true);
+
+    older.resolve();
+    await older.promise;
+    await Promise.resolve();
+    expect(hasVerifyCompletionInFlight(580)).toBe(false);
+  });
+
+  test('同じ Promise を2回登録しても、完了で解除される (task 1678)', async () => {
+    const d = deferred();
+    registerVerifyCompletion(580, d.promise);
+    registerVerifyCompletion(580, d.promise);
+    d.resolve();
+    await d.promise;
+    await Promise.resolve();
+    expect(hasVerifyCompletionInFlight(580)).toBe(false);
+  });
 });
 
 describe('verify-completion-inflight — 開始/終了のタイムライン記録 (task 660)', () => {
