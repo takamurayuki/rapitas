@@ -43,3 +43,4 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `Shapes` | ノートの装飾ツールバーの「ダイアグラム挿入（Mermaid）」（`WysiwygToolbar`、#1551。`Workflow`＝実行可視化ダッシュボードとは別概念） |
 | `SquareCheckBig` | ノートの装飾ツールバーの「チェックリスト」（`WysiwygToolbar`、#1551。`CircleCheckBig`＝一括選択の「すべて選択」、`ListTodo`＝サブタスクとは別概念） |
 | `SquareCode` | ノートの装飾ツールバーの「コードブロック挿入」（`WysiwygToolbar`、#1551） |
+| `SquarePause` | CI の修正の割り込みによる保留（`TaskCardAutoRunQueueBadge` の保留バッジと `CiRepairHoldBanner`。`CirclePause`＝節目カードの「休止する」、`PauseCircle`＝日次レポートの満足状態、`Hourglass`＝承認待ち、`ClockArrowUp`＝CI 待ちとは別概念） |
