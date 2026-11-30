@@ -131,11 +131,12 @@ export function trackDescendants(
   // 30s setInterval with the shared asynchronous feed (task 1578): its first
   // read starts when the first listener subscribes, so a run alone still gets
   // one early sample without blocking the event loop.
-  let identityPending = !!spawnRecord?.promise && !rootIdentity;
+  const identityPromise = rootIdentity ? null : (spawnRecord?.promise ?? null);
+  let identityPending = identityPromise !== null;
   /** Latest snapshot that arrived before the root's identity was known. */
   let pending: ProcessSnapshotEntry[] | null = null;
-  if (identityPending)
-    void spawnRecord!.promise.then((identity) => {
+  if (identityPromise)
+    void identityPromise.then((identity) => {
       rootIdentity = identity;
       identityPending = false;
       const held = pending;
