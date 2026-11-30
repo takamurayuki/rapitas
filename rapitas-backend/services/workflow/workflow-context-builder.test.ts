@@ -5,46 +5,13 @@
  * focus on auto_verifier sharing the verifier's section-headed instruction.
  */
 
-import { describe, expect, test, beforeAll, beforeEach, afterAll, mock } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-
-// Sentinel task id whose plan.md is served by the mock below — lets the
-// with-plan implementer path (file-size awareness injection, task 600) be
-// exercised end-to-end without seeding the shared DB with fixture rows.
-const PLAN_TASK_ID = 600600;
-/** A task with a previous verify.md (task 521: the verifier judged each round from scratch). */
-const REVERIFY_TASK_ID = 521521;
-let planForSentinel: string | null = null;
-let researchForSentinel: string | null = null;
-
-/** Mirror of the real OpenSubtasksError (mock.module needs every export). */
-class OpenSubtasksError extends Error {}
-
-// readWorkflowFile is mocked so workflow-file reads are deterministic: null for
-// every task (taskId 1 tests depend on "no plan.md") except the sentinel's
-// plan. Full export mirror — bun's mock.module is process-global, so a partial
-// mock would break any transitive importer with an export-not-found error.
-mock.module('./workflow-file-utils', () => ({
-  readWorkflowFile: mock((taskId: number, fileType: string) => {
-    if (taskId === REVERIFY_TASK_ID && fileType === 'verify') {
-      return Promise.resolve('| 2 共有リンク | ❌ 未達 | 失効リンクが 200 を返す |');
-    }
-    if (taskId !== PLAN_TASK_ID) return Promise.resolve(null);
-    if (fileType === 'plan') return Promise.resolve(planForSentinel);
-    if (fileType === 'research') return Promise.resolve(researchForSentinel);
-    return Promise.resolve(null);
-  }),
-  writeWorkflowFile: mock((_t: number, _f: string, content: string) => Promise.resolve(content)),
-  archiveWorkflowFile: mock(() => Promise.resolve(false)),
-  resolveWorkflowDir: mock(() => Promise.resolve(null)),
-  cleanupRootWorkflowFiles: mock(() => Promise.resolve()),
-  looksLikeAgentLog: mock(() => false),
-  sliceFromReportHeading: mock((text: string) => text),
-  extractMarkdownFromOutput: mock((output: string) => output),
-  OpenSubtasksError,
-}));
+import { describe, expect, test, beforeEach, afterAll } from 'bun:test';
+import {
+  TASK,
+  buildRoleContext,
+  researchModeDirective,
+  applyPlanModeDirective,
+} from '../../tests/helpers/workflow-context-builder-fixtures';
 
 // Cross-task lesson distillation (buildCriticLessonsSection) calls the aux-AI
 // CLI (~30s per cold stream) whenever the live DB holds bounce rows — hermetic
@@ -56,73 +23,6 @@ afterAll(() => {
   if (ORIGINAL_CRITIC_LESSONS === undefined) delete process.env.RAPITAS_CRITIC_LESSONS;
   else process.env.RAPITAS_CRITIC_LESSONS = ORIGINAL_CRITIC_LESSONS;
 });
-
-// Spy on the metrics hook: keeps builder tests DB-free (no TimelineEvent
-// writes) and lets the wiring tests assert one recording per role. Full export
-// mirror as required by process-global mock.module.
-const recordContextMetricsSpy = mock((..._args: unknown[]) => Promise.resolve());
-mock.module('./workflow-context-metrics', () => ({
-  recordContextMetrics: recordContextMetricsSpy,
-  computeSectionMetrics: mock(() => ({ sections: [], totalChars: 0, totalEstTokens: 0 })),
-  estimateTokens: mock(() => 0),
-}));
-
-// NOTE: All four role builders (researcher/planner/implementer/verifier) call
-// buildMemoryContext, which reaches a real Postgres via searchKnowledgeHybrid
-// (lexical + vector channels). In this hermetic suite that DB is unreachable,
-// and the embedding warm-up + connection-retry path burns the full 5000ms
-// bun:test default timeout per test (task 865: 38 fail). Mock it to keep
-// every builder test DB-free. Full export mirror required by mock.module.
-mock.module('./workflow-memory-context', () => ({
-  buildMemoryContext: mock(() => Promise.resolve('')),
-  applyOutcomeWeighting: mock((entries: unknown[]) => entries),
-  renderMemorySection: mock(() => ''),
-  TEXT: { ja: {}, en: {} },
-}));
-
-// NOTE (task 865): beyond buildMemoryContext, the four builders transitively
-// touch prisma directly through ~10 other helpers (hypothesis ledger,
-// playbook, critic feedback, CBR case, rejected/revised-plan context,
-// pitfalls, goal anchor, verifier diff/acceptance lookups) — each an
-// independent import that would need its own full-export mock. Every one of
-// those helpers already fails soft (catch → '' / null / []) on a DB error;
-// the only problem is an unreachable localhost:5432 taking ~5s per call to
-// reject, which alone exceeds bun's 5000ms default test timeout. A Proxy that
-// resolves every prisma model.method call to a benign empty value keeps the
-// whole chain DB-free without tracking every call site (and without
-// suppressing a real behavioural assertion — none of these tests assert on
-// hypothesis/playbook/CBR content).
-function benignPrismaResult(method: string): unknown {
-  if (method === 'findMany' || method === 'groupBy') return [];
-  if (method === 'count') return 0;
-  if (method === 'updateMany' || method === 'deleteMany') return { count: 0 };
-  return null; // findFirst / findUnique / create / update / delete / upsert / aggregate
-}
-const mockPrisma = new Proxy(
-  {},
-  {
-    get: (_target, _model: string) =>
-      new Proxy(
-        {},
-        {
-          get: (_t2, method: string) => mock(() => Promise.resolve(benignPrismaResult(method))),
-        },
-      ),
-  },
-);
-// Full export mirror of config/database.ts (prisma + ensureDatabaseConnection):
-// some transitive dependency of the four builders re-exports both through the
-// config barrel (config/index.ts), so omitting ensureDatabaseConnection here
-// breaks that barrel's own re-export statement at module-load time.
-mock.module('../../config/database', () => ({
-  prisma: mockPrisma,
-  ensureDatabaseConnection: mock(() => Promise.resolve()),
-}));
-
-const { buildRoleContext, researchModeDirective, applyPlanModeDirective } =
-  await import('./workflow-context-builder');
-
-const TASK = { title: 'Test task', description: 'A test description' };
 
 describe('buildRoleContext', () => {
   test('every workflow role receives explicit DB acceptance criteria without dropping late items', async () => {
@@ -381,134 +281,5 @@ describe('applyPlanModeDirective', () => {
       expect(applyPlanModeDirective(role, 'BASE PROMPT', true)).toBe('BASE PROMPT');
       expect(applyPlanModeDirective(role, 'BASE PROMPT', false)).toBe('BASE PROMPT');
     }
-  });
-});
-
-describe('file-size awareness (task 600)', () => {
-  test('no plan.md (taskId 1) → no file-size awareness section', async () => {
-    const ctx = await buildRoleContext(1, 'implementer', TASK);
-    expect(ctx).not.toContain('変更対象ファイルの行数状況');
-  });
-
-  describe('plan.md referencing an over-limit file (positive path)', () => {
-    let fixtureRoot: string;
-    let prevEnv: string | undefined;
-
-    beforeAll(() => {
-      // Fixture repo with one 700-line file; RAPITAS_FILE_SIZE_REPO_ROOT points
-      // the section builder at it because buildRoleContext cannot pass repoRoot.
-      fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'ctx-fsize-'));
-      const abs = path.join(fixtureRoot, 'services', 'workflow', 'huge-service.ts');
-      mkdirSync(path.dirname(abs), { recursive: true });
-      writeFileSync(abs, 'const x = 1;\n'.repeat(700));
-      prevEnv = process.env.RAPITAS_FILE_SIZE_REPO_ROOT;
-      process.env.RAPITAS_FILE_SIZE_REPO_ROOT = fixtureRoot;
-      planForSentinel = [
-        '# 実装計画',
-        '',
-        '## 変更予定ファイル',
-        '',
-        '| ファイル | 種別 |',
-        '|---|---|',
-        '| `services/workflow/huge-service.ts` | 変更 |',
-      ].join('\n');
-    });
-
-    afterAll(() => {
-      if (prevEnv === undefined) delete process.env.RAPITAS_FILE_SIZE_REPO_ROOT;
-      else process.env.RAPITAS_FILE_SIZE_REPO_ROOT = prevEnv;
-      planForSentinel = null;
-      rmSync(fixtureRoot, { recursive: true, force: true });
-    });
-
-    test('implementer context contains the section with path, measured lines and severity', async () => {
-      const ctx = await buildRoleContext(PLAN_TASK_ID, 'implementer', TASK);
-      expect(ctx).toContain('変更対象ファイルの行数状況');
-      expect(ctx).toContain('services/workflow/huge-service.ts');
-      expect(ctx).toContain('現在 700 行で hard 上限(500行)を既に超過');
-      // The with-plan path really ran: the plan body itself is in the context.
-      expect(ctx).toContain('# 実装計画');
-    });
-
-    test('warning section precedes the plan body (visible before coding starts)', async () => {
-      const ctx = await buildRoleContext(PLAN_TASK_ID, 'implementer', TASK);
-      const sectionAt = ctx.indexOf('変更対象ファイルの行数状況');
-      const planAt = ctx.indexOf('# 実装計画');
-      expect(sectionAt).toBeGreaterThan(-1);
-      expect(planAt).toBeGreaterThan(-1);
-      expect(sectionAt).toBeLessThan(planAt);
-    });
-
-    test('non-implementer roles do not receive the section', async () => {
-      const ctx = await buildRoleContext(PLAN_TASK_ID, 'planner', TASK);
-      expect(ctx).not.toContain('変更対象ファイルの行数状況');
-    });
-  });
-});
-
-describe('context metrics + budget wiring (task 632)', () => {
-  const ORIGINAL_BUDGET = process.env.RAPITAS_CONTEXT_BUDGET;
-  const LONG_RESEARCH = 'R'.repeat(13000);
-
-  beforeEach(() => {
-    delete process.env.RAPITAS_CONTEXT_BUDGET;
-    recordContextMetricsSpy.mockClear();
-    planForSentinel = null;
-    researchForSentinel = null;
-  });
-
-  afterAll(() => {
-    if (ORIGINAL_BUDGET === undefined) delete process.env.RAPITAS_CONTEXT_BUDGET;
-    else process.env.RAPITAS_CONTEXT_BUDGET = ORIGINAL_BUDGET;
-    planForSentinel = null;
-    researchForSentinel = null;
-  });
-
-  test.each(['researcher', 'planner', 'implementer', 'verifier', 'auto_verifier'])(
-    '%s records section metrics exactly once per build',
-    async (role) => {
-      await buildRoleContext(1, role as Parameters<typeof buildRoleContext>[1], TASK);
-      expect(recordContextMetricsSpy).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  test('default (log) mode injects a long research body unmodified (no truncation)', async () => {
-    planForSentinel = '# 実装計画\n\n(plan body)';
-    researchForSentinel = LONG_RESEARCH;
-    const ctx = await buildRoleContext(PLAN_TASK_ID, 'implementer', TASK);
-    expect(ctx).toContain(LONG_RESEARCH);
-    expect(ctx).not.toContain('…[truncated:');
-  });
-
-  test('enforce mode clamps the with-plan research injection at 12000 chars', async () => {
-    process.env.RAPITAS_CONTEXT_BUDGET = 'enforce';
-    planForSentinel = '# 実装計画\n\n(plan body)';
-    researchForSentinel = LONG_RESEARCH;
-    const ctx = await buildRoleContext(PLAN_TASK_ID, 'implementer', TASK);
-    expect(ctx).toContain(`${'R'.repeat(12000)}\n\n…[truncated: 1000 chars]`);
-    expect(ctx).not.toContain('R'.repeat(12001));
-    // The plan body (gate material downstream) is injected untouched.
-    expect(ctx).toContain('# 実装計画');
-  });
-
-  test('enforce mode leaves research untouched when there is NO plan (lightweight)', async () => {
-    process.env.RAPITAS_CONTEXT_BUDGET = 'enforce';
-    researchForSentinel = LONG_RESEARCH;
-    const ctx = await buildRoleContext(PLAN_TASK_ID, 'implementer', TASK);
-    expect(ctx).toContain(LONG_RESEARCH);
-    expect(ctx).not.toContain('…[truncated:');
-  });
-});
-
-describe('verifier context — previous round', () => {
-  test('hands the previous verify.md open items to the next verifier', async () => {
-    const ctx = await buildRoleContext(REVERIFY_TASK_ID, 'verifier', TASK);
-    expect(ctx).toContain('前回の検証結果（引き継ぎ）');
-    expect(ctx).toContain('失効リンクが 200 を返す');
-  });
-
-  test('says nothing about a previous round on the first verify', async () => {
-    const ctx = await buildRoleContext(1, 'verifier', TASK);
-    expect(ctx).not.toContain('前回の検証結果（引き継ぎ）');
   });
 });
