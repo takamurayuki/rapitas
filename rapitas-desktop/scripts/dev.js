@@ -76,6 +76,7 @@ const {
 const { findOrphanWorktreeTrees } = require('./orphan-worktree-trees.cjs');
 // NOTE: Every force-kill below goes through the identity-verified kill (task 1575).
 const devOwner = require('./dev-owner.cjs');
+const devStop = require('./dev-stop.cjs');
 const { forceKillPid, killRow, queryWin32Processes, killProcessTree: killChildTree } = devOwner;
 // Only the restart, exit cleanup and port-freeing paths may stop our own backend.
 const OWN_BACKEND = devOwner.ALLOW_OWN_BACKEND;
@@ -379,34 +380,8 @@ async function waitForBackendReady(port, timeoutMs = 30000) {
   return false;
 }
 
-/**
- * curl を使用して同期的にグレースフルシャットダウンを要求する
- * cleanupSync（同期的なクリーンアップ）から呼び出すために使用
- * @param {number} port
- * @returns {boolean} リクエストが成功したか
- */
-function tryGracefulShutdownSync(port) {
-  try {
-    execSync(
-      `curl -s -X POST -H "Content-Type: application/json" --connect-timeout 2 --max-time 3 http://localhost:${port}/agents/shutdown`,
-      { stdio: 'pipe', timeout: 5000 },
-    );
-    console.log(`  Graceful shutdown requested on port ${port} via curl.`);
-    return true;
-  } catch {
-    // curl が使えないか、リクエストが失敗した場合はNode.js one-linerを試行
-    try {
-      execSync(
-        `node -e "const h=require('http');const r=h.request({hostname:'127.0.0.1',port:${port},path:'/agents/shutdown',method:'POST',headers:{'Content-Type':'application/json'},timeout:3000},()=>process.exit(0));r.on('error',()=>process.exit(0));r.on('timeout',()=>{r.destroy();process.exit(0)});r.end()"`,
-        { stdio: 'pipe', timeout: 5000 },
-      );
-      console.log(`  Graceful shutdown requested on port ${port} via node.`);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
+// NOTE: tryGracefulShutdownSync moved to dev-stop.cjs (requestShutdown): `curl -s`
+// exited 0 on a 401 and the stop then waited 4 s for nothing (task 1576).
 
 /**
  * HTTPリクエスト（非同期）でバックエンドのグレースフルシャットダウンを試行する
@@ -2801,6 +2776,9 @@ async function main() {
     process.exit(0);
   }
 
+  // Lets a later `--stop` stop this dev.js by identity before its servers (task 1576).
+  devStop.writeOwnerFile(DESKTOP_DATA_DIR);
+
   // 開発バックエンドはこのチェックアウトのブランチで動くため、テーマのデフォルト
   // ブランチに固定してから起動する（古いブランチで動く事故を防ぐ）。
   ensurePrimaryBranch();
@@ -3337,11 +3315,10 @@ let preserveRunningServers = false;
  * Windows環境ではSIGINTハンドラ内の非同期処理が中断されるため、
  * すべて execSync ベースの同期処理で行う。
  *
- * 四段構えの停止戦略:
+ * 三段構えの停止戦略:
  *   0. バックエンドにHTTPでグレースフルシャットダウンを要求（ソケットを正しく閉じるため）
  *   1. 子プロセスの PID ツリーを taskkill で停止
- *   2. ポート番号から残存プロセスを検索・停止（取りこぼし対策）
- *   3. 最終確認: ポートがまだ使用中なら追加でkillを試行
+ *   2. rapitas のポート所有者だけを止め、解放を確かめる（devStop.releasePorts）
  */
 function cleanupSync() {
   if (isCleaningUp) return;
@@ -3389,6 +3366,49 @@ function cleanupSync() {
   }
 }
 
+/** Real port dependencies of devStop.releasePorts (identity-checked kills only). */
+function portDeps() {
+  return {
+    isListening: hasListenEntry,
+    listeningPids: getListeningPids,
+    isRapitasOwned: isRapitasOwnedProcess,
+    killPid: (pid, port) =>
+      forceKillPid(pid, own('dev-port-free', `port-owner ${port}`, { tree: true })),
+    prepare: killZombieSocketOwners,
+    recoverGhost: forceKillAllOnPort,
+    sleep: sleepSync,
+    now: Date.now,
+    log: (msg) => console.log(msg),
+  };
+}
+
+/** Real dependencies of devStop.stopDevStack for `--stop`. */
+function stopDeps() {
+  const file = (name) => path.join(DESKTOP_DATA_DIR, name);
+  return {
+    ...portDeps(),
+    selfPid: process.pid,
+    readPidFile: (name) => {
+      try {
+        return JSON.parse(fs.readFileSync(file(name), 'utf-8'));
+      } catch {
+        return null;
+      }
+    },
+    removePidFile: (name) => fs.rmSync(file(name), { force: true }),
+    killPidFile: (info, { name, tree }) =>
+      devOwner.killPidFileProcess(info, own('dev-cleanup', `stop ${name}`, { tree })),
+    httpPostStatus: devStop.httpPostStatusSync,
+    sweepStrays: () => {
+      cleanupAgentPidFiles();
+      killStrayBunProcesses();
+      killStrayPlaywrightWorkers();
+      killStrayBackendHelpers();
+    },
+    withKillBudget: (ms, fn) => devOwner.withKillBudget(ms, fn),
+  };
+}
+
 /** The kill steps of {@link cleanupSync}, run under its kill budget. */
 function cleanupSyncSteps() {
   // Step -1: エージェントCLIプロセス(claude/codex/gemini)・残留bunプロセスの
@@ -3404,7 +3424,9 @@ function cleanupSyncSteps() {
   // これによりリスニングソケットが正しく閉じられ、次回起動時のポート競合を防止
   if (hasListenEntry(actualBackendPort)) {
     console.log('  Step 0: Requesting graceful shutdown via HTTP...');
-    const shutdownOk = tryGracefulShutdownSync(actualBackendPort);
+    const shutdownOk =
+      devStop.requestShutdown(actualBackendPort, { httpPostStatus: devStop.httpPostStatusSync }) ===
+      'accepted';
     if (shutdownOk) {
       // シャットダウンAPIはリスニングソケットを即座に閉じるので、十分に待つ
       // バックエンドがグレースフルに終了するまで最大4秒待機
@@ -3434,55 +3456,21 @@ function cleanupSyncSteps() {
   sleepSync(1000);
 
   // Step 2: ポートベースで残存プロセスを停止（子プロセスkillで漏れた孫プロセス対策）
+  // NOTE: Through devStop.releasePorts, shared with --stop. The old Step 3
+  // direct-killed port owners without isRapitasOwnedProcess (task 1576).
   console.log('  Step 2: Ensuring ports are released...');
-
-  const portsToClean = new Set([
-    actualBackendPort,
-    actualFrontendPort,
-    BACKEND_PORT,
-    FRONTEND_PORT,
-    LLAMA_SERVER_PORT,
-  ]);
-
-  for (const port of portsToClean) {
-    // CLOSE_WAIT/FIN_WAIT_2 のゾンビソケット所有プロセスもkill
-    killZombieSocketOwners(port);
-    if (hasListenEntry(port)) {
-      console.log(`  Port ${port} still in use, force killing...`);
-      forceKillAllOnPort(port);
-    }
-  }
-
-  // Step 3: 最終確認 - まだ残っている場合は個別PIDを直接killして待機
-  console.log('  Step 3: Final verification...');
-  let allClean = true;
-  for (const port of portsToClean) {
-    if (hasListenEntry(port)) {
-      allClean = false;
-      const pids = getListeningPids(port);
-      for (const pid of pids) {
-        try {
-          // ツリーではなく PID のみ（ツリー停止が失敗した場合の補完）
-          forceKillPid(pid, own('dev-cleanup', `cleanup-direct ${port}`));
-          console.log(`  Direct-killed PID ${pid} on port ${port}`);
-        } catch {}
-      }
-      sleepSync(1000);
-      if (hasListenEntry(port)) {
-        console.log(
-          `  ⚠️  Port ${port} could not be released (zombie socket, will auto-clear in ~2min).`,
-        );
-      } else {
-        console.log(`  Port ${port} released after direct kill.`);
-      }
-    } else {
-      console.log(`  Port ${port} is free.`);
-    }
-  }
-
-  if (allClean) {
-    console.log('  All ports released successfully.');
-  }
+  const ports = [
+    ...new Set([
+      actualBackendPort,
+      actualFrontendPort,
+      BACKEND_PORT,
+      FRONTEND_PORT,
+      LLAMA_SERVER_PORT,
+    ]),
+  ];
+  const { busy } = devStop.releasePorts(ports, portDeps());
+  for (const port of busy) console.log(`  ⚠️  Port ${port} could not be released.`);
+  if (busy.length === 0) console.log('  All ports released successfully.');
 
   removeBackendPidFile();
   removeFrontendPidFile();
@@ -3523,6 +3511,7 @@ process.on('SIGTERM', () => {
 });
 process.on('exit', (code) => {
   devSessionLog.appendDevEvent('dev_exit', { code });
+  devStop.removeOwnerFileIfMine(DESKTOP_DATA_DIR);
   // exit イベントでは非同期処理不可なので同期的にクリーンアップ
   // SIGINT/SIGTERM で既にクリーンアップ済みなら isCleaningUp=true でスキップされる
   cleanupSync();
@@ -3536,14 +3525,22 @@ process.on('unhandledRejection', (reason) => {
 });
 
 if (stopOnly) {
-  // `npm run stop`: 起動は一切行わず、rapitas関連の全プロセスを強制停止するのみ。
-  // cleanupSync() は port ベースの kill を含むため、このプロセス自身が何も
-  // spawn していなくても、別ターミナルで動いている前回の dev.js インスタンスの
-  // バックエンド/フロントエンドを正しく発見して停止できる。
+  // `npm run stop` (and the tray Quit of a debug build, #1640): start nothing,
+  // stop the running dev.js and its servers, and exit 1 if 3000/3001 stay busy.
   console.log('🛑 Stopping all rapitas dev processes (--stop)...');
-  cleanupSync();
-  console.log('✅ Done. All rapitas dev processes should now be stopped.');
-  process.exit(0);
+  // Set first, so the exit handler does not run the old cleanupSync again.
+  isCleaningUp = true;
+  const result = devStop.stopDevStack(
+    {
+      ports: [BACKEND_PORT, FRONTEND_PORT, LLAMA_SERVER_PORT],
+      requiredPorts: [BACKEND_PORT, FRONTEND_PORT],
+      budgetMs: devStop.STOP_KILL_BUDGET_MS,
+    },
+    stopDeps(),
+  );
+  if (result.ok) console.log('✅ Done. Ports 3000 and 3001 are free.');
+  else console.error(`❌ Ports still busy: ${result.busyPorts.join(', ')}.`);
+  process.exit(result.ok ? 0 : 1);
 } else {
   main().catch((err) => {
     console.error('Failed to start development servers:', err);
