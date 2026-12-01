@@ -1,0 +1,138 @@
+/**
+ * park-release
+ *
+ * Gives a theme slot back for a task that cannot progress right now (task
+ * 1600): its queue item stays `queued` with a parked mark, the task's status
+ * and workflowStatus are not touched, and one `theme_slot_parked` transition
+ * records who it waits on. Shared by the runner (a hold before the
+ * implementer) and the operator API. Not responsible for deciding to hold, nor
+ * for unparking (selection does that through parked-item.ts).
+ */
+import type { PrismaClient } from '../../../../generated/prisma-postgres';
+import { createLogger } from '../../../../config/logger';
+import { logCycleEvent } from '../../../observability';
+import { withTaskLifecycleLock } from '../../task-lifecycle-lock';
+import type { ParkMark } from './parked-mark';
+import { parkQueueItem, unparkQueueItem } from './parked-item';
+import { releaseThemeSlot } from './theme-active-set';
+
+const log = createLogger('park-release');
+
+/** Transition cause written when a slot is given back for a wait. */
+export const THEME_SLOT_PARKED_CAUSE = 'theme_slot_parked';
+
+/** What to park. */
+export interface ParkReleaseInput {
+  taskId: number;
+  themeId: number;
+  itemId: number;
+  /** The task's workflowStatus, recorded unchanged on the transition. / 現在の状態 */
+  workflowStatus: string;
+  mark: ParkMark;
+  /** Item statuses it may be parked from (the runner owns a `running` item). / 対象の状態 */
+  fromStatuses: string[];
+  /** Transition actor and cause (operator: user / theme_slot_released_by_operator). */
+  actor?: 'system' | 'user';
+  cause?: string;
+  /** Extra transition metadata (operator reason / source). / 追加の記録 */
+  metadata?: Record<string, unknown>;
+}
+
+/** Collaborators, injectable for tests. */
+export interface ParkReleaseDeps {
+  /** Runs after the slot was given back (default: push the UI update; the tick selects next). */
+  afterRelease?: (themeId: number) => Promise<void> | void;
+}
+
+/** `parked` = slot given back; `not_queued` = the item moved on (stop won); `not_member` = no slot. */
+export type ParkReleaseOutcome = 'parked' | 'not_queued' | 'not_member';
+
+async function defaultAfterRelease(themeId: number): Promise<void> {
+  const { broadcastAutoRunUpdateImpl } = await import('../auto-run-lifecycle');
+  broadcastAutoRunUpdateImpl(themeId);
+}
+
+/**
+ * Park the item, then give the theme slot back, under the task's lifecycle lock.
+ * A task that held no slot is unparked again so the legacy re-queue applies.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param input - Task, item and mark / 対象と印
+ * @param deps - Test overrides / テスト用差し替え
+ * @returns What was done / 実施内容
+ */
+export async function parkAndReleaseSlot(
+  prisma: PrismaClient,
+  input: ParkReleaseInput,
+  deps: ParkReleaseDeps = {},
+): Promise<ParkReleaseOutcome> {
+  const outcome = await withTaskLifecycleLock(input.taskId, async () => {
+    const result = await parkQueueItem(prisma, {
+      itemId: input.itemId,
+      taskId: input.taskId,
+      mark: input.mark,
+      fromStatuses: input.fromStatuses,
+    });
+    if (!result) return 'not_queued' as const;
+    const released = await releaseThemeSlot(prisma, input.themeId, input.taskId, 'released');
+    if (released === 'not_member') {
+      // Holding no slot, the mark would only hide the item from dispatch with nothing to free.
+      await unparkQueueItem(prisma, { id: input.itemId, result });
+      return 'not_member' as const;
+    }
+    await recordParked(prisma, input, released);
+    return 'parked' as const;
+  });
+  if (outcome !== 'parked') return outcome;
+  logCycleEvent('task.deferred', {
+    cause: THEME_SLOT_PARKED_CAUSE,
+    task: input.taskId,
+    theme: input.themeId,
+    kind: input.mark.kind,
+    peers: input.mark.peerTaskIds,
+    prs: input.mark.peerPrNumbers,
+    files: input.mark.files.slice(0, 20),
+    msg: 'task cannot progress now — theme slot given back, item parked',
+  });
+  log.info(
+    { taskId: input.taskId, themeId: input.themeId, kind: input.mark.kind },
+    '[park-release] slot given back; the next tick selects a task that can progress',
+  );
+  try {
+    await (deps.afterRelease ?? defaultAfterRelease)(input.themeId);
+  } catch (err) {
+    log.warn({ err, themeId: input.themeId }, '[park-release] post-release hook failed');
+  }
+  return 'parked';
+}
+
+async function recordParked(
+  prisma: PrismaClient,
+  input: ParkReleaseInput,
+  released: string,
+): Promise<void> {
+  try {
+    await prisma.workflowTransition.create({
+      data: {
+        taskId: input.taskId,
+        fromStatus: input.workflowStatus,
+        toStatus: input.workflowStatus,
+        actor: input.actor ?? 'system',
+        cause: input.cause ?? THEME_SLOT_PARKED_CAUSE,
+        metadata: JSON.stringify({
+          themeId: input.themeId,
+          kind: input.mark.kind,
+          peerTaskIds: input.mark.peerTaskIds,
+          peerPrNumbers: input.mark.peerPrNumbers,
+          files: input.mark.files.slice(0, 50),
+          until: input.mark.until,
+          slot: released,
+          ...input.metadata,
+        }),
+      },
+    });
+  } catch (err) {
+    // The mark and the freed slot are the state; the row is the audit trail only.
+    log.warn({ err, taskId: input.taskId }, '[park-release] transition write failed');
+  }
+}
