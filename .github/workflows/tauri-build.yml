@@ -34,24 +34,15 @@ jobs:
     name: Build (${{ matrix.platform }})
     strategy:
       fail-fast: false
+      # NOTE: Pull requests build Linux and Windows only (operator decision,
+      # 2026-12-02). The macOS runners often went unassigned or failed to fetch
+      # their toolchain, and as a required check they held PRs (#1844, #1860)
+      # that did not touch macOS at all. Pushes to develop/main and release tags
+      # still build both macOS targets, so a macOS-only break shows up on
+      # develop. "include" is not filtered by "exclude", so the list is chosen
+      # as a whole. Keep the two lists identical apart from the macOS entries.
       matrix:
-        include:
-          - platform: 'ubuntu-latest'
-            target: 'x86_64-unknown-linux-gnu'
-            rust_version: stable
-            bunjs_version: '1.3.13'
-          - platform: 'macos-latest'
-            target: 'x86_64-apple-darwin'
-            rust_version: stable
-            bunjs_version: '1.3.13'
-          - platform: 'macos-latest'
-            target: 'aarch64-apple-darwin'
-            rust_version: stable
-            bunjs_version: '1.3.13'
-          - platform: 'windows-latest'
-            target: 'x86_64-pc-windows-msvc'
-            rust_version: stable
-            bunjs_version: '1.3.13'
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"platform":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","rust_version":"stable","bunjs_version":"1.3.13"},{"platform":"windows-latest","target":"x86_64-pc-windows-msvc","rust_version":"stable","bunjs_version":"1.3.13"}]' || '[{"platform":"ubuntu-latest","target":"x86_64-unknown-linux-gnu","rust_version":"stable","bunjs_version":"1.3.13"},{"platform":"macos-latest","target":"x86_64-apple-darwin","rust_version":"stable","bunjs_version":"1.3.13"},{"platform":"macos-latest","target":"aarch64-apple-darwin","rust_version":"stable","bunjs_version":"1.3.13"},{"platform":"windows-latest","target":"x86_64-pc-windows-msvc","rust_version":"stable","bunjs_version":"1.3.13"}]') }}
 
     runs-on: ${{ matrix.platform }}
 
