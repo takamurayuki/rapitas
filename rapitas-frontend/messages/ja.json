@@ -4409,6 +4409,10 @@
       "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
       "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
     },
+    "verifyReview": {
+      "pending": "審査中",
+      "held": "審査保留"
+    },
     "progress": {
       "label": "自動実行の進み具合",
       "choosingNext": "次のタスクを選んでいます",

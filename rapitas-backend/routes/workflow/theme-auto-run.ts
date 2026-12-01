@@ -24,6 +24,7 @@ import { describePauseScope } from '../../services/workflow/auto-run/theme-pause
 import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
 import { parseCompanions } from '../../services/workflow/auto-run/parallel/companion-json';
 import { listAwaitingCi } from '../../services/workflow/awaiting-ci-lookup';
+import { readVerifyReviewGate } from '../../services/workflow/verify-review-pending';
 import { logCycleEvent } from '../../services/observability';
 import { isRestartWaitActive } from '../../services/scheduling/auto-restart-merged-code/restart-wait';
 import { HTTP_STATUS } from '../../utils/common/http-status';
@@ -41,6 +42,13 @@ async function readPendingUpdateCount(): Promise<number | null> {
 import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:theme-auto-run');
+
+// Task 1688: added only while a review is pending / held. A failed read leaves it
+// out rather than failing the whole auto-run state.
+async function reviewFields(taskId: number) {
+  const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
+  return verifyReview ? { verifyReview } : {};
+}
 
 export const themeAutoRunRoutes = new Elysia()
 
@@ -74,7 +82,11 @@ export const themeAutoRunRoutes = new Elysia()
           },
         });
         currentTask = task
-          ? { ...task, rework: await loadReworkSummary(state.currentTaskId) }
+          ? {
+              ...task,
+              rework: await loadReworkSummary(state.currentTaskId),
+              ...(await reviewFields(task.id)),
+            }
           : null;
       }
 
@@ -120,12 +132,23 @@ export const themeAutoRunRoutes = new Elysia()
         : [];
       const activeTasks = [
         ...(currentTask
-          ? [{ id: currentTask.id, title: currentTask.title, role: 'head' as const }]
+          ? [
+              {
+                id: currentTask.id,
+                title: currentTask.title,
+                role: 'head' as const,
+                ...(currentTask.verifyReview ? { verifyReview: currentTask.verifyReview } : {}),
+              },
+            ]
           : []),
-        ...companionIds.flatMap((id) => {
-          const row = companionRows.find((r) => r.id === id);
-          return row ? [{ id: row.id, title: row.title, role: 'companion' as const }] : [];
-        }),
+        ...(await Promise.all(
+          companionIds.flatMap((id) => {
+            const row = companionRows.find((r) => r.id === id);
+            if (!row) return [];
+            const entry = { id: row.id, title: row.title, role: 'companion' as const };
+            return [reviewFields(row.id).then((review) => ({ ...entry, ...review }))];
+          }),
+        )),
       ];
 
       // Task 1570: CI waits that hold no slot. An idle theme holds none, so a
