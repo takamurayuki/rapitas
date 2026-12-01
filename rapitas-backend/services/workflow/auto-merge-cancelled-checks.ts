@@ -3,9 +3,11 @@
  *
  * Handles the case where a BLOCKING auto-merge check is `cancelled` rather than
  * genuinely failed: re-runs the workflow (bounded per head SHA) instead of
- * bouncing the task to ci_repair. NOT responsible for real CI failures — those
- * stay with auto-merge-ci-failure — nor for deciding the aggregate check state
- * (auto-merge-checks owns that).
+ * bouncing the task to ci_repair, and waits while the run is still unfinished.
+ * Checks that can no longer be re-run are settled by cancelled-jobs (a job that
+ * never ran a step is not a code failure). NOT responsible for real CI failures
+ * — those stay with auto-merge-ci-failure — nor for deciding the aggregate check
+ * state (auto-merge-checks owns that).
  *
  * Why this exists: evaluateAutoMergeChecks folds bucket 'cancel' into 'fail',
  * so a cancelled run sent the implementer after a diff that was never broken.
@@ -24,6 +26,7 @@ import { recordTransition } from './transition-recorder';
 import { ghPath, readHeadSha } from './auto-merge-checks';
 import type { PrCheck } from './auto-merge-checks';
 import type { Candidate } from './auto-merge-candidates';
+import { settleUnrerunnable } from './cancelled-jobs';
 
 const execAsync = promisify(exec);
 const log = createLogger('workflow:auto-merge-cancelled-checks');
@@ -31,9 +34,13 @@ const log = createLogger('workflow:auto-merge-cancelled-checks');
 /** WorkflowTransition.cause recording one rerun of cancelled checks. */
 export const CANCELLED_RERUN_CAUSE = 'auto_merge_cancelled_rerun';
 
+/** gh stderr meaning "the run has not finished yet" — transient, unlike a refusal. */
+const RUN_UNFINISHED_STDERR =
+  /already running|still (running|in progress)|is in progress|not (yet )?completed/i;
+
 /**
- * Reruns allowed per head SHA before falling through to the normal failure
- * path. Two is enough to clear a one-off infrastructure cancellation; a third
+ * Reruns allowed per head SHA before the cancelled jobs are inspected instead.
+ * Two is enough to clear a one-off infrastructure cancellation; a third
  * identical cancellation is a signal worth surfacing, not retrying forever.
  */
 export const MAX_CANCELLED_RERUNS = 2;
@@ -103,31 +110,48 @@ async function rerunsSpentFor(taskId: number, headSha: string): Promise<number> 
 /**
  * Re-run the workflows behind cancelled blocking checks instead of bouncing.
  *
- * Returns false — meaning "not handled, continue with the normal failure
- * path" — when there is nothing rerunnable, when the per-head-SHA budget is
- * spent, or when gh refuses every rerun. Claiming to have handled a candidate
- * that was not actually re-run would park it silently forever.
+ * Waits (returns null) while a run is unfinished — `gh run rerun` refuses it,
+ * and treating that refusal as a CI failure exhausted task 1672. When the
+ * per-head-SHA budget is spent or gh refuses every rerun, the jobs' steps
+ * decide between the failure path and waiting for a human.
  *
  * @param c - The auto-merge candidate whose checks were cancelled. / 対象候補
  * @param cancelled - The cancelled blocking checks. / キャンセルされたチェック
- * @returns true when a rerun was dispatched and the next tick should
- *   re-evaluate. / 再実行を投げたか
+ * @param pending - Blocking checks still running. / 実行中の必須の検査
+ * @returns null when handled (re-run or waiting), otherwise the checks to hand
+ *   to the normal failure path. / 処理済みなら null、それ以外は失敗経路に渡す検査
  */
-export async function handleCancelledChecks(c: Candidate, cancelled: PrCheck[]): Promise<boolean> {
+export async function handleCancelledChecks(
+  c: Candidate,
+  cancelled: PrCheck[],
+  pending: PrCheck[] = [],
+): Promise<PrCheck[] | null> {
   const runIds = rerunRunIdsFromChecks(cancelled);
-  if (runIds.length === 0) return false;
+  if (runIds.length === 0) return cancelled;
+
+  // Before the budget check: an unfinished run must not reach the failure path.
+  // The budget is per head, so wait for all runs rather than re-run a subset.
+  const unfinished = rerunRunIdsFromChecks(pending).filter((id) => runIds.includes(id));
+  if (unfinished.length > 0) {
+    log.info(
+      { taskId: c.taskId, prNumber: c.prNumber, runIds: unfinished },
+      '[auto-merge] Cancelled checks belong to a run still in progress — waiting',
+    );
+    return null;
+  }
 
   const headSha = (await readHeadSha(c.cwd, c.prNumber)) ?? 'unknown';
   const spent = await rerunsSpentFor(c.taskId, headSha);
   if (spent >= MAX_CANCELLED_RERUNS) {
     log.info(
       { taskId: c.taskId, prNumber: c.prNumber, headSha, spent },
-      '[auto-merge] Cancelled checks persisted past the rerun budget — falling through to the failure path',
+      '[auto-merge] Cancelled checks persisted past the rerun budget',
     );
-    return false;
+    return settleUnrerunnable(c, cancelled);
   }
 
   const rerun: string[] = [];
+  let stillRunning = false;
   for (const runId of runIds) {
     try {
       // --failed re-runs only the cancelled/failed jobs, so a passing matrix
@@ -135,10 +159,15 @@ export async function handleCancelledChecks(c: Candidate, cancelled: PrCheck[]):
       await execAsync(`${ghPath()} run rerun ${runId} --failed`, { cwd: c.cwd, encoding: 'utf8' });
       rerun.push(runId);
     } catch (err) {
-      log.warn({ err, taskId: c.taskId, runId }, '[auto-merge] Failed to rerun a cancelled run');
+      const stderr = (err as { stderr?: string }).stderr ?? '';
+      if (RUN_UNFINISHED_STDERR.test(stderr)) stillRunning = true;
+      log.warn(
+        { err, stderr, taskId: c.taskId, runId },
+        '[auto-merge] Failed to rerun a cancelled run',
+      );
     }
   }
-  if (rerun.length === 0) return false;
+  if (rerun.length === 0) return stillRunning ? null : settleUnrerunnable(c, cancelled);
 
   await recordTransition({
     taskId: c.taskId,
@@ -159,5 +188,5 @@ export async function handleCancelledChecks(c: Candidate, cancelled: PrCheck[]):
     { taskId: c.taskId, prNumber: c.prNumber, headSha, runIds: rerun, attempt: spent + 1 },
     '[auto-merge] Blocking checks were cancelled, not failed — re-ran the workflow instead of bouncing ci_repair',
   );
-  return true;
+  return null;
 }
