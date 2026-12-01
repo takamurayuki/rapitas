@@ -70,6 +70,7 @@ overrides:
   # mermaid 11 asks for ^0.16.47; mermaid 12 already moved to ^0.18 with the
   # same renderToString call, so the 0.18 line is what mermaid itself ships.
   katex@>=0.11.0 <0.18.2: ^0.18.2
+  minimatch@>=11.0.0 <11.0.7: ^11.0.7
   nanoid@>=3.0.0 <3.3.18: ^3.3.18
   pbkdf2@<3.1.7: ^3.1.7
   postcss@<8.5.10: ^8.5.10
