@@ -38,7 +38,7 @@ import { markPlanlessCompanion } from './recheck/recheck-companion-mark';
 import type { PlanlessAdmission } from './parallel-filter';
 import { timeStage, withTimedPlanReads } from '../tick/tick-stage-timer';
 import { selectWithReuse } from '../selection-reuse';
-import { isStaleTerminalPick, loadCompanionSkipTaskIds } from '../tick-reads';
+import { loadCompanionSkipTaskIds, selectExcludingStaleTerminal } from '../tick-reads';
 import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
@@ -79,7 +79,6 @@ export type CompanionSelectionResult =
         | 'companion_write_failed'
         | 'enqueue_failed'
         | 'recheck_mark_failed'
-        | 'stale_terminal'
         | string;
       rejected?: ParallelRejection[];
     };
@@ -167,26 +166,25 @@ export async function selectCompanionTask(
       scope: scopeOverlap,
     },
     context: filter.reuseContext ?? null,
+    // Task 1683: inside `run`, so a stored refusal never names a finished candidate.
     run: () =>
-      selectNextTask(
-        prisma,
-        themeId,
-        order,
-        skipIds,
-        globalActive,
-        null,
-        scopeOverlap,
-        filterCiWaitOverlap(scopeOverlap, filter),
+      selectExcludingStaleTerminal(prisma, skipIds, (excluded) =>
+        selectNextTask(
+          prisma,
+          themeId,
+          order,
+          excluded,
+          globalActive,
+          null,
+          scopeOverlap,
+          filterCiWaitOverlap(scopeOverlap, filter),
+        ),
       ),
   });
   logParallelRejections(themeId, result.rejected, 'companion');
   if (!result.found) return { selected: null, reason: result.reason, rejected: result.rejected };
 
   const taskId = result.taskId;
-  if (await isStaleTerminalPick(prisma, taskId)) {
-    log.info({ themeId, taskId }, 'companion pick already finished — left to the head');
-    return { selected: null, reason: 'stale_terminal' };
-  }
   const now = (deps.now ?? Date.now)();
   // Task 1572: the mark goes BEFORE the slot, so no companion ever holds a slot
   // without the implementer re-check it was admitted on.

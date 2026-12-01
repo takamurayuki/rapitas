@@ -25,6 +25,110 @@ mock.module('../../open-pr-files-cache', () => realOpenPrCache);
 
 export { db, repoDir, seed };
 
+/** Plan files of the running head, and files no running task declares. */
+export const RUN = ['src/run/a.ts'];
+export const FREE = ['src/free/b.ts'];
+
+const TASK_KEYS = new Set(['task', 'taskId', 'selected']);
+
+/**
+ * Replace task ids with their position so runs on fresh rows compare.
+ *
+ * @param value - Result or events / 比較する値
+ * @param ids - Seeded ids in a fixed order / 作成順のID
+ * @returns The value with ids replaced by `T<position>` / IDを置き換えた値
+ */
+export function normalize(value: unknown, ids: number[], key = ''): unknown {
+  const label = (id: number) => (ids.includes(id) ? `T${ids.indexOf(id)}` : id);
+  if (typeof value === 'number') {
+    if (key === 'theme') return 'THEME';
+    return TASK_KEYS.has(key) ? label(value) : value;
+  }
+  if (typeof value === 'string') return value.replace(/\d+/g, (m) => String(label(Number(m))));
+  if (Array.isArray(value)) return value.map((v) => normalize(v, ids, key));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalize(v, ids, k)]));
+  }
+  return value;
+}
+
+/**
+ * A high-priority task, finished unless other statuses are given.
+ *
+ * @param themeId - Theme / テーマID
+ * @returns Task id / タスクID
+ */
+export function finishedTask(
+  themeId: number,
+  status = 'done',
+  workflowStatus = 'completed',
+  files = FREE,
+): Promise<number> {
+  const plan = seed.smallPlan(files);
+  return seed.seedTask(themeId, { status, workflowStatus, priority: 'high', plan });
+}
+
+/**
+ * A client that puts the given rows back to `todo` right before the first
+ * candidate query, as a concurrent reopen would. Their workflowStatus stays.
+ *
+ * @param ids - Rows to reopen / 戻す行
+ * @returns The client, and whether the reopen ran / クライアントと実行の有無
+ */
+export function reopenBeforeCandidateQuery(ids: number[]) {
+  let reopened = false;
+  const task = new Proxy(db.task, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop) as (args: unknown) => Promise<unknown>;
+      if (prop !== 'findMany') return value;
+      return async (args: { select?: Record<string, boolean> }) => {
+        // The candidate query selects priority; the fingerprint also selects description.
+        if (!reopened && args.select?.priority && !args.select.description) {
+          reopened = true;
+          await db.task.updateMany({ where: { id: { in: ids } }, data: { status: 'todo' } });
+        }
+        return value.call(target, args);
+      };
+    },
+  });
+  const client = new Proxy(db, {
+    get(target, prop) {
+      if (prop === 'task') return task;
+      const value = Reflect.get(target, prop) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return { client, reopened: () => reopened };
+}
+
+/** A seeded theme and its task ids in creation order. */
+export type Scene = { themeId: number; ids: number[] };
+
+/**
+ * Running head and companion, then every excluded kind, then the candidates.
+ *
+ * @param candidateFiles - One plan file list per candidate / 候補ごとの計画ファイル
+ * @returns The scene / 作成した場面
+ */
+export async function mixedScene(candidateFiles: string[][]): Promise<Scene> {
+  const base = await seed.seedSmallTheme(RUN, []);
+  const { themeId } = base;
+  const excluded = [
+    await finishedTask(themeId, 'blocked', 'plan_approved'),
+    await finishedTask(themeId, 'todo', 'verify_done'),
+    await finishedTask(themeId, 'todo', 'completed'),
+    await finishedTask(themeId, 'in-progress', 'completed'),
+    await finishedTask(themeId),
+    await finishedTask(themeId, 'todo', 'plan_approved'),
+  ];
+  await db.task.update({ where: { id: excluded.at(-1)! }, data: { haltReason: 'halted' } });
+  const candidates: number[] = [];
+  for (const files of candidateFiles) {
+    candidates.push(await seed.seedTask(themeId, { plan: seed.smallPlan(files) }));
+  }
+  return { themeId, ids: [base.head, base.companion, ...excluded, ...candidates] };
+}
+
 /** 同じ固定データで比較する照会のモード。 */
 export type ReadMode = 'before' | 'after';
 

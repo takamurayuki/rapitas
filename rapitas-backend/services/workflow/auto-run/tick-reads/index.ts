@@ -5,5 +5,5 @@
  * with the number of finished tasks (task 1683).
  */
 export { configureTickReads, usesLegacyTickReads, resetTickReads } from './tick-read-mode';
-export { loadCompanionSkipTaskIds, isStaleTerminalPick } from './companion-skip-ids';
+export { loadCompanionSkipTaskIds, selectExcludingStaleTerminal } from './companion-skip-ids';
 export { loadOpenPrRows, type OpenPrRow } from './open-pr-rows';

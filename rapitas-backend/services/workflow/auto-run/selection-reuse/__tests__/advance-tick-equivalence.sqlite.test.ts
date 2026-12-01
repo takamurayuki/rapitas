@@ -3,56 +3,47 @@
  *
  * Task 1683, on a real SQLite database with only a few finished tasks (below the
  * parameter limit the pre-task read breaks): companion selection and the open-PR
- * lookup answer the same with the pre-task reads and with the current ones. Also
- * covers the re-read that drops a pick which became finished between the two
- * reads, and how both new reads fail. Above the limit is covered by
- * advance-tick-param-limit.sqlite.test.
+ * lookup answer the same with the pre-task reads and with the current ones,
+ * including when finished rows are reopened between the exclusion read and the
+ * candidate query. Also covers the re-selection function and how reads fail.
+ * Above the limit is covered by advance-tick-param-limit.sqlite.test.
  * Run on its own: bun's mock.module is process-global.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   db,
+  finishedTask as finished,
+  FREE,
+  mixedScene,
+  normalize,
   prRow,
+  reopenBeforeCandidateQuery,
+  repoDir,
   resetHistory,
+  RUN,
   seed,
   seedIntegration,
-  repoDir,
+  type Scene,
 } from './advance-tick-halving.sqlite.test-support';
 
 const { selectCompanionTask } = await import('../../parallel/companion-selection');
 const { resetSelectionReuse } = await import('../index');
 const prCache = await import('../../open-pr-files-cache');
-const { configureTickReads, resetTickReads, isStaleTerminalPick, loadCompanionSkipTaskIds } =
-  await import('../../tick-reads');
+const {
+  configureTickReads,
+  resetTickReads,
+  loadCompanionSkipTaskIds,
+  selectExcludingStaleTerminal,
+} = await import('../../tick-reads');
+type Result = import('../../auto-run-selection').SelectionResult;
 
 afterAll(() => {
   resetSelectionReuse();
   resetTickReads();
 });
 
-type Scene = { themeId: number; ids: number[] };
-
-const RUN = ['src/run/a.ts'];
-const FREE = ['src/free/b.ts'];
-const TASK_KEYS = new Set(['task', 'taskId', 'selected']);
-
-/** Replace task ids with their position so runs on fresh rows compare. */
-function normalize(value: unknown, ids: number[], key = ''): unknown {
-  const label = (id: number) => (ids.includes(id) ? `T${ids.indexOf(id)}` : id);
-  if (typeof value === 'number') {
-    if (key === 'theme') return 'THEME';
-    return TASK_KEYS.has(key) ? label(value) : value;
-  }
-  if (typeof value === 'string') return value.replace(/\d+/g, (m) => String(label(Number(m))));
-  if (Array.isArray(value)) return value.map((v) => normalize(v, ids, key));
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalize(v, ids, k)]));
-  }
-  return value;
-}
-
-const companion = (themeId: number, client: unknown = db) =>
-  selectCompanionTask(client as never, themeId, 'priority', { enqueue: async () => {} });
+const companion = (themeId: number) =>
+  selectCompanionTask(db as never, themeId, 'priority', { enqueue: async () => {} });
 
 /** Seed afresh and select once per mode; both answers must be equal. */
 async function expectSame(
@@ -71,35 +62,6 @@ async function expectSame(
   }
   expect(results[1]).toEqual(results[0]!);
   return results[0]!;
-}
-
-/** A finished task: excluded either by its status or by the skip read. */
-const finished = (themeId: number, status = 'done', workflowStatus = 'completed') =>
-  seed.seedTask(themeId, {
-    status,
-    workflowStatus,
-    priority: 'high',
-    plan: seed.smallPlan(FREE),
-  });
-
-/** Running head and companion, then every excluded kind, then the given candidates. */
-async function mixedScene(candidateFiles: string[][]): Promise<Scene> {
-  const base = await seed.seedSmallTheme(RUN, []);
-  const { themeId } = base;
-  const excluded = [
-    await finished(themeId, 'blocked', 'plan_approved'),
-    await finished(themeId, 'todo', 'verify_done'),
-    await finished(themeId, 'todo', 'completed'),
-    await finished(themeId, 'in-progress', 'completed'),
-    await finished(themeId),
-    await finished(themeId, 'todo', 'plan_approved'),
-  ];
-  await db.task.update({ where: { id: excluded.at(-1)! }, data: { haltReason: 'halted' } });
-  const candidates: number[] = [];
-  for (const files of candidateFiles) {
-    candidates.push(await seed.seedTask(themeId, { plan: seed.smallPlan(files) }));
-  }
-  return { themeId, ids: [base.head, base.companion, ...excluded, ...candidates] };
 }
 
 describe('同伴の選定は新旧の照会で同じ', () => {
@@ -136,6 +98,134 @@ describe('同伴の選定は新旧の照会で同じ', () => {
   test('候補が0件でも同じ理由', async () => {
     const result = await expectSame(small([]));
     expect(result.outcome).toMatchObject({ selected: null });
+  });
+});
+
+describe('候補照会の直前に完了済みが todo へ戻る割り込み', () => {
+  /** S1 overlaps the running head, S2 does not; both outrank the followers. */
+  async function interleaved(terminal: string, followers: string[][]) {
+    const base = await seed.seedSmallTheme(RUN, []);
+    const stale = [
+      await finished(base.themeId, 'done', terminal, RUN),
+      await finished(base.themeId, 'done', terminal, FREE),
+    ];
+    const ids = [base.head, base.companion, ...stale];
+    for (const files of followers) {
+      ids.push(await seed.seedTask(base.themeId, { plan: seed.smallPlan(files) }));
+    }
+    return { themeId: base.themeId, stale, ids };
+  }
+
+  // T2 = S1, T3 = S2, T4 = C1 (overlaps), T5 = C2 (free).
+  const conflict = { selected: null, reason: 'parallel_conflict', rejected: [{ taskId: 'T4' }] };
+  const none = { selected: null, reason: 'all_done' };
+
+  test.each([
+    ['completed', [RUN, FREE], { selected: 'T5' }, ['T4'], ['T5']],
+    ['completed', [], none, [], []],
+    ['verify_done', [RUN, FREE], { selected: 'T5' }, ['T4'], ['T5']],
+    ['verify_done', [], none, [], []],
+    ['completed', [RUN], conflict, ['T4'], []],
+  ])('%s・後続%j は新旧で同じ', async (terminal, followers, expected, rejected, queued) => {
+    const results = [];
+    for (const legacy of [true, false]) {
+      await resetHistory();
+      resetSelectionReuse();
+      configureTickReads({ legacy });
+      const scene = await interleaved(terminal, followers);
+      const { client, reopened } = reopenBeforeCandidateQuery(scene.stale);
+      const enqueued: Array<{ taskId: number }> = [];
+      const outcome = await selectCompanionTask(client as never, scene.themeId, 'priority', {
+        enqueue: async ({ taskId }) => void enqueued.push({ taskId }),
+      });
+      expect(reopened()).toBe(true);
+      results.push(
+        normalize({ outcome, deferred: seed.deferredEvents(), enqueued }, scene.ids) as {
+          outcome: unknown;
+          deferred: Array<{ task: string }>;
+          enqueued: Array<{ taskId: string }>;
+        },
+      );
+    }
+    const [before, after] = results;
+    expect(after).toEqual(before!);
+    expect(after!.outcome).toMatchObject(expected);
+    expect(after!.deferred.map((e) => e.task)).toEqual(rejected);
+    expect(after!.enqueued.map((e) => e.taskId)).toEqual(queued);
+  });
+});
+
+describe('selectExcludingStaleTerminal', () => {
+  const pick = (taskId: number): Result => ({ found: true, taskId });
+  const refused = (taskId: number) => ({ taskId, reason: 'file_overlap' as const, detail: '' });
+  /** workflowStatus per id; the fake ignores the status filter on purpose. */
+  function fake(statuses: Record<number, string | null>) {
+    const reads: number[][] = [];
+    const findMany = async (args: { where: { id: { in: number[] } } }) => {
+      reads.push(args.where.id.in);
+      return args.where.id.in
+        .filter((id) => id in statuses)
+        .map((id) => ({ id, workflowStatus: statuses[id] }));
+    };
+    return { client: { task: { findMany } } as never, reads };
+  }
+  /** Returns the results in turn and records the exclusions it was given. */
+  function selection(...results: Result[]) {
+    const calls: number[][] = [];
+    const select = async (skip: number[]) => {
+      calls.push(skip);
+      return results[Math.min(calls.length, results.length) - 1]!;
+    };
+    return { select, calls };
+  }
+  const run = (client: never, select: (skip: number[]) => Promise<Result>) => {
+    resetTickReads();
+    return selectExcludingStaleTerminal(client, [9], select);
+  };
+
+  test('選んだ・拒否した・保留した終端候補を除いて選定し直す', async () => {
+    const { client } = fake({ 1: 'completed', 2: 'verify_done', 3: 'completed' });
+    const first: Result = { found: true, taskId: 1, rejected: [refused(2)], deferred: [3] };
+    const { select, calls } = selection(first, pick(4));
+    expect(await run(client, select)).toEqual(pick(4));
+    expect(calls).toEqual([[9], [9, 1, 2, 3]]);
+  });
+
+  test.each<[string, Record<number, string | null>]>([
+    ['plan_approved', { 1: 'plan_approved' }],
+    ['null', { 1: null }],
+    ['行なし', {}],
+  ])('%s なら最初の結果で、選定は1回', async (_label, statuses) => {
+    const { select, calls } = selection(pick(1), pick(2));
+    expect(await run(fake(statuses).client, select)).toEqual(pick(1));
+    expect(calls).toHaveLength(1);
+  });
+
+  test('選定し直すたびに別の終端候補が出ても、すべて除く', async () => {
+    const { client } = fake({ 1: 'completed', 2: 'completed', 3: 'verify_done' });
+    const { select, calls } = selection(pick(1), pick(2), pick(3), pick(4));
+    expect(await run(client, select)).toEqual(pick(4));
+    expect(calls.at(-1)).toEqual([9, 1, 2, 3]);
+  });
+
+  test('除外を無視して同じ id が返っても2回で終了する', async () => {
+    const { select, calls } = selection(pick(1));
+    expect(await run(fake({ 1: 'completed' }).client, select)).toEqual(pick(1));
+    expect(calls).toHaveLength(2);
+  });
+
+  test('読み直しの失敗は最初の結果を返す', async () => {
+    const broken = { task: { findMany: async () => Promise.reject(new Error('db down')) } };
+    expect(await run(broken as never, selection(pick(1), pick(2)).select)).toEqual(pick(1));
+  });
+
+  test('判定した候補が0件のときと旧経路は読み直さない', async () => {
+    const { client, reads } = fake({ 1: 'completed' });
+    await run(client, selection({ found: false, reason: 'all_done' }).select);
+    configureTickReads({ legacy: true });
+    const { select } = selection(pick(1));
+    expect(await selectExcludingStaleTerminal(client, [], select)).toEqual(pick(1));
+    expect(reads).toEqual([]);
   });
 });
 
@@ -201,81 +291,8 @@ describe('open PR の照会は新旧の照会で同じ', () => {
   });
 });
 
-describe('選定後の読み直し', () => {
-  test('候補照会の直前に完了済みが todo へ戻ったら stale_terminal で、枠を取らない', async () => {
-    await resetHistory();
-    resetSelectionReuse();
-    resetTickReads();
-    const base = await seed.seedSmallTheme(RUN, []);
-    const stale = await finished(base.themeId);
-    const free = await seed.seedTask(base.themeId, { plan: seed.smallPlan(FREE) });
-    const before = await db.themeAutoRun.findFirst({ where: { themeId: base.themeId } });
-    let reverted = false;
-    const task = new Proxy(db.task, {
-      get(target, prop) {
-        const value = Reflect.get(target, prop) as (args: unknown) => Promise<unknown>;
-        if (prop !== 'findMany') return value;
-        return async (args: { select?: Record<string, boolean> }) => {
-          // The candidate query selects priority; the fingerprint also selects description.
-          if (!reverted && args.select?.priority && !args.select.description) {
-            reverted = true;
-            await db.task.update({ where: { id: stale }, data: { status: 'todo' } });
-          }
-          return value.call(target, args);
-        };
-      },
-    });
-    const client = new Proxy(db, {
-      get(target, prop) {
-        if (prop === 'task') return task;
-        const value = Reflect.get(target, prop) as unknown;
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
-
-    expect(await companion(base.themeId, client)).toEqual({
-      selected: null,
-      reason: 'stale_terminal',
-    });
-    expect(reverted).toBe(true);
-    const after = await db.themeAutoRun.findFirst({ where: { themeId: base.themeId } });
-    expect(after).toEqual(before);
-    // The next tick reads the row as finished and takes the real candidate.
-    expect(await companion(base.themeId)).toEqual({ selected: free });
-  });
-
-  const client = (findUnique: () => Promise<unknown>) => ({ task: { findUnique } }) as never;
-
-  test.each([
-    ['verify_done', true],
-    ['completed', true],
-    ['plan_approved', false],
-    [null, false],
-  ])('workflowStatus=%p の判定は %p', async (workflowStatus, expected) => {
-    resetTickReads();
-    expect(
-      await isStaleTerminalPick(
-        client(async () => ({ workflowStatus })),
-        1,
-      ),
-    ).toBe(expected);
-  });
-
-  test('行が無い・読み取り失敗では選定を維持する', async () => {
-    resetTickReads();
-    expect(
-      await isStaleTerminalPick(
-        client(async () => null),
-        1,
-      ),
-    ).toBe(false);
-    const broken = client(async () => Promise.reject(new Error('db down')));
-    expect(await isStaleTerminalPick(broken, 1)).toBe(false);
-  });
-
-  test('除外 id の読み取りが失敗したら、変更前と同じく0件', async () => {
-    resetTickReads();
-    const broken = { task: { findMany: async () => Promise.reject(new Error('db down')) } };
-    expect(await loadCompanionSkipTaskIds(broken as never, 1)).toEqual([]);
-  });
+test('除外 id の読み取りが失敗したら、変更前と同じく0件', async () => {
+  resetTickReads();
+  const broken = { task: { findMany: async () => Promise.reject(new Error('db down')) } };
+  expect(await loadCompanionSkipTaskIds(broken as never, 1)).toEqual([]);
 });
