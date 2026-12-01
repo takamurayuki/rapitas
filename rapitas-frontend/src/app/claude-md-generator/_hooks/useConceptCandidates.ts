@@ -2,6 +2,7 @@
 // use-concept-candidates
 
 import { useState } from 'react';
+import { API_BASE_URL } from '@/utils/api';
 import type { DynamicItem } from '../_types/types';
 import type {
   CandidateLevel,
@@ -54,7 +55,7 @@ export function useConceptCandidates() {
     setLoading((p) => ({ ...p, [level]: true }));
     setDegraded((p) => ({ ...p, [level]: undefined }));
     try {
-      const res = await fetch('/api/generate-option-candidates', {
+      const res = await fetch(`${API_BASE_URL}/ai/claude-md/generate-option-candidates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ concept, level, picked }),

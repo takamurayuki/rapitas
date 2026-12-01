@@ -2,10 +2,11 @@
  * api
  *
  * API call helpers and label-resolution utilities for the CLAUDE.md generator.
- * All network requests to /api/* routes are contained here so the wizard
- * components remain free of fetch logic.
+ * The wizard's network requests (backend windows and the remaining /api/*
+ * routes) are contained here so the components remain free of fetch logic.
  */
 
+import { API_BASE_URL } from '@/utils/api';
 import type { AppAnswers, AppProposal, DynamicItem, ProjectContext } from '../_types/types';
 import type { ReviewSpecResult } from '../../api/review-spec/review-prompt';
 
@@ -77,7 +78,7 @@ export async function proposeApps(
     dynGenres,
   );
 
-  const response = await fetch('/api/generate-proposals', {
+  const response = await fetch(`${API_BASE_URL}/ai/claude-md/generate-proposals`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ genre, subs, elems, plat, scale, prio }),
