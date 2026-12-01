@@ -5,6 +5,11 @@
  * definition, the latest bounce reasons, CI waits and CI results. Reads
  * through StatusSource only.
  */
+import { createLogger } from '../../../config/logger';
+import {
+  formatCodeChangeLine,
+  type CodeChangeBreakdown,
+} from '../../workflow/code-change-record/bounce-attribution';
 import {
   BOUNCE_NUMERATOR_CAUSES,
   PHASE_COMPLETED_PREFIX,
@@ -22,7 +27,28 @@ import {
   section,
   type StatusSection,
 } from './status-sections';
-import type { StatusSource } from './status-source';
+import type { StatusSource, StatusTransition } from './status-source';
+
+const log = createLogger('assistant:status-metrics');
+
+const BREAKDOWN_NOTE =
+  '内訳は、差し戻しの時刻以前に始まった同じタスクの最新の実装担当の実行で分けています。';
+
+/** Runs for the breakdown; null (never a throw) so the totals still answer. */
+async function implementerRuns(source: StatusSource, rows: StatusTransition[], since: Date) {
+  const taskIds = rows.flatMap((r) =>
+    r.taskId !== null && r.cause && BOUNCE_NUMERATOR_CAUSES.includes(r.cause) ? [r.taskId] : [],
+  );
+  try {
+    return await source.listImplementerRuns({ taskIds: [...new Set(taskIds)], since });
+  } catch (err) {
+    log.warn({ err }, '[status] Implementer run lookup failed');
+    return null;
+  }
+}
+
+const breakdownLine = (label: string, b: CodeChangeBreakdown | null) =>
+  b ? `${label}の内訳: ${formatCodeChangeLine(b)}` : `${label}の内訳: 取得できませんでした`;
 
 export async function bounces(source: StatusSource): Promise<StatusSection[]> {
   const now = source.now();
@@ -32,19 +58,22 @@ export async function bounces(source: StatusSource): Promise<StatusSection[]> {
       causes: BOUNCE_NUMERATOR_CAUSES,
       causePrefixes: [PHASE_COMPLETED_PREFIX],
     });
-    const r = computeBounceRate(rows, now);
+    const runs = await implementerRuns(source, rows, bounceRateSince(now));
+    const r = computeBounceRate(rows, now, runs);
     const fmt = (w: typeof r.today) =>
       `${w.bounces}件 / ${w.phases}段階${w.rate === null ? '' : `（${w.rate.toFixed(2)}）`}`;
     return {
       lines: [
         `当日: ${fmt(r.today)}`,
         `基準（前の7日）: ${fmt(r.baseline)}`,
+        breakdownLine('当日', r.today.codeChange),
+        breakdownLine('基準（前の7日）', r.baseline.codeChange),
         `判定: ${DIRECTION_TEXT[r.direction]}`,
         ...(r.topKinds.length
           ? [`多い理由: ${r.topKinds.map((k) => `${k.kind} ${k.count}件`).join('、')}`]
           : []),
       ],
-      notes: [r.definition, ...incompleteNotes(rows)],
+      notes: [r.definition, BREAKDOWN_NOTE, ...incompleteNotes(rows)],
     };
   });
   const recent = await section('bounces', async () => {

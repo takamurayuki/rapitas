@@ -30,6 +30,10 @@ import {
 } from './self-review-panel-section';
 import { appendWatchMetricsSection, loadWatchMetrics } from './watch-metrics';
 import {
+  appendBounceCodeChangeSection,
+  loadBounceCodeChangeSummary,
+} from '../workflow/code-change-record/bounce-code-change-section';
+import {
   aiFormatDailyReport,
   dailyReportCounts,
   formatDailyReport,
@@ -90,6 +94,7 @@ export async function runDailyReport(): Promise<number> {
   const planGrowth = await collectPlanGrowth(windowStart, now);
   // Task 1653: each metric fails on its own; never throws.
   const knowledgeQuality = await loadKnowledgeQualitySummary(windowStart, now);
+  const bounceCodeChange = await loadBounceCodeChangeSummary(windowStart, now); // never throws
   const watchMetrics = await loadWatchMetrics(now); // task 1651; never throws
   const data = buildDailyReportData(raw, now);
 
@@ -117,6 +122,7 @@ export async function runDailyReport(): Promise<number> {
   reportMarkdown = appendPlanGrowthSection(reportMarkdown, planGrowth);
   reportMarkdown = appendKnowledgeQualitySection(reportMarkdown, knowledgeQuality);
   reportMarkdown = appendWatchMetricsSection(reportMarkdown, watchMetrics);
+  reportMarkdown = appendBounceCodeChangeSection(reportMarkdown, bounceCodeChange);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -148,6 +154,7 @@ export async function runDailyReport(): Promise<number> {
         planGrowth,
         knowledgeQuality,
         watchMetrics,
+        bounceCodeChange,
       },
       reportMarkdown,
     },

@@ -4,6 +4,7 @@
  * A fixed StatusSource for the status-answer tests: tasks, transitions, cycle
  * events and question.md bodies handed in as data. Test-only.
  */
+import type { ImplementerRun } from '../../workflow/code-change-record/bounce-attribution';
 import type { CycleEvent, StatusSource, StatusTask, StatusTransition } from './status-source';
 import type { answerStatus } from './status-answer';
 
@@ -35,6 +36,8 @@ export interface Fixture {
   failTasks?: boolean;
   allPrerequisites?: Record<number, Array<{ id: number; title: string; status: string }>>;
   queued?: number[];
+  implementerRuns?: ImplementerRun[];
+  failImplementerRuns?: boolean;
 }
 
 export function source(f: Fixture = {}): StatusSource {
@@ -59,6 +62,12 @@ export function source(f: Fixture = {}): StatusSource {
             : (q.causes ?? []).includes(r.cause ?? '') ||
               (q.causePrefixes ?? []).some((p) => (r.cause ?? '').startsWith(p))),
       ),
+    listImplementerRuns: async ({ taskIds, since }) => {
+      if (f.failImplementerRuns) throw new Error('db down');
+      return (f.implementerRuns ?? []).filter(
+        (r) => r.createdAt >= since || taskIds.includes(r.taskId),
+      );
+    },
     readQuestion: async (id) => f.questions?.[id] ?? null,
     listAwaitingCi: async () => [{ taskId: 1590, title: 'CI待ち', since: ago(5).toISOString() }],
     openPrerequisites: async (id) => f.prerequisites?.[id] ?? [],
