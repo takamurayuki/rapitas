@@ -113,15 +113,16 @@ export type Scene = { themeId: number; ids: number[] };
 export async function mixedScene(candidateFiles: string[][]): Promise<Scene> {
   const base = await seed.seedSmallTheme(RUN, []);
   const { themeId } = base;
+  const halted = await finishedTask(themeId, 'todo', 'plan_approved');
+  await db.task.update({ where: { id: halted }, data: { haltReason: 'halted' } });
   const excluded = [
     await finishedTask(themeId, 'blocked', 'plan_approved'),
     await finishedTask(themeId, 'todo', 'verify_done'),
     await finishedTask(themeId, 'todo', 'completed'),
     await finishedTask(themeId, 'in-progress', 'completed'),
     await finishedTask(themeId),
-    await finishedTask(themeId, 'todo', 'plan_approved'),
+    halted,
   ];
-  await db.task.update({ where: { id: excluded.at(-1)! }, data: { haltReason: 'halted' } });
   const candidates: number[] = [];
   for (const files of candidateFiles) {
     candidates.push(await seed.seedTask(themeId, { plan: seed.smallPlan(files) }));
