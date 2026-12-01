@@ -10,7 +10,7 @@ import { parsePlanFiles } from '../../../agents/verification/scope-check';
 import { parsePlanDeclaration } from '../../plan-deviation/declaration-parser';
 import { overlappingFiles } from '../auto-run-selection';
 import type { ParallelVerdict } from './parallel-types';
-import { isLikelyFile } from './plan-file-tokens';
+import { isLikelyFile, isWorkflowRecordName } from './plan-file-tokens';
 import { sharedDirectories } from './shared-directories';
 import {
   CONFLICT_PRONE_FILE_RULES,
@@ -63,7 +63,8 @@ export function collectPlanFiles(plan: string | null | undefined): PlanFileSet {
   const patterns = new Set<string>();
   const add = (raw: string, fromDeclaration: boolean) => {
     const p = norm(raw.trim());
-    if (!p) return;
+    // A declaration skips isLikelyFile, so workflow records are dropped here too.
+    if (!p || isWorkflowRecordName(p)) return;
     if (p.includes('*')) patterns.add(p);
     // parsePlanFiles adds every file's parent directory; only a declared
     // directory is a deliberate scope claim, so the derived ones are dropped.
