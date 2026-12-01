@@ -109,7 +109,7 @@
     "playwright-core": "^1.61.1",
     "qrcode": "^1.5.4",
     "ts-fsrs": "^5.3.2",
-    "ws": "^8.20.0"
+    "ws": "^8.23.0"
   },
   "trustedDependencies": [
     "protobufjs"
@@ -122,7 +122,7 @@
     "minimatch": "^9.0.7",
     "flatted": "^3.4.0",
     "picomatch": "^4.0.4",
-    "ws": "^8.21.0",
+    "ws": "^8.23.0",
     "brace-expansion": "^2.1.5",
     "nanoid": "^5.1.16",
     "qs": "^6.16.0",
