@@ -99,7 +99,7 @@ rapitas-frontend/src/
 ├── stores/         # zustand stores (global state)
 ├── contexts/       # React context providers
 ├── lib/            # Pure utilities, API clients
-├── styles/         # Note editor / modal CSS (the Tailwind v4 entry is app/globals.css)
+├── styles/         # Note CSS and globals/ (body of app/globals.css, imported in order; the Tailwind v4 entry stays in app/globals.css)
 ├── types/, utils/, config/, data/
 └── i18n/           # Locale config (catalogs in rapitas-frontend/messages/: en.json, ja.json + fragments/)
 ```
