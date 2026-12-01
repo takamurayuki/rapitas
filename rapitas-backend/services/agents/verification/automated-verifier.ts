@@ -33,6 +33,7 @@ import { formatProject, lintProject, mergeChecks } from './verifier-project-lint
 import { testProject, typecheckProject } from './verifier-project-typecheck-test';
 import { coverageCheck, tamperCheck } from './verifier-task-gates';
 import { runCatalogChecks } from './check-catalog/catalog-checks';
+import { runCiOnlyChecks } from './ci-only-checks';
 import { attachFailureHints } from './check-catalog/failure-hints';
 import type {
   VerificationCheck,
@@ -147,6 +148,8 @@ export async function runAutomatedVerification(
   // Task 1602: the checks the real gates run that the scoped commands above
   // cannot see (import-graph, docs-drift, HACK/FIXME ceilings, pre-save dry-run).
   const catalog = await runCatalogChecks(workdir, allChanged, options.taskId);
+  // Task 1686: checks only CI ran before (gitleaks, SQLite compatible suite).
+  const ciOnly = await runCiOnlyChecks(workdir, allChanged, options.preferredBaseBranch);
   // Acceptance self-check (ADVISORY, task 617): criterion↔diff token matching
   // over the FULL diff (criteria may reference docs/config, not just code).
   const acceptance =
@@ -165,6 +168,7 @@ export async function runAutomatedVerification(
     ...(generatedSync ? [generatedSync] : []),
     ...parity,
     ...catalog,
+    ...ciOnly,
     ...hardGateChecks,
     ...(coverage ? [coverage] : []),
     ...(redState ? [redState] : []),
@@ -202,11 +206,13 @@ export async function runAutomatedVerification(
     .map((c) =>
       c.unverifiable
         ? `${c.name}=UNVERIFIED`
-        : !c.ran
-          ? `${c.name}=skip`
-          : c.ok
-            ? `${c.name}=ok`
-            : `${c.name}=NG(${c.errorCount})`,
+        : c.notExecuted
+          ? `${c.name}=未実行`
+          : !c.ran
+            ? `${c.name}=skip`
+            : c.ok
+              ? `${c.name}=ok`
+              : `${c.name}=NG(${c.errorCount})`,
     )
     .join(' / ');
 
