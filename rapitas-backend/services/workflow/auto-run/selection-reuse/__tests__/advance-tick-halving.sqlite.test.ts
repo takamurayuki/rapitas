@@ -1,19 +1,23 @@
 /**
  * advance-tick-halving.sqlite.test
  *
- * Task 1683, on a real SQLite database holding the history of a long-running
- * installation (see the support file). Measures one `processRunningThemes` per
- * stage with the pre-task reads and with the current ones, alternating blocks so
- * host load hits both. The median self time of `pr_ci_read` and of
- * `candidate_fetch` must each be at most half of the median before. The whole
- * tick's ratio is printed but not asserted. With this much history the pre-task
- * companion selection fails on SQLite's parameter limit, so the whole-tick
- * figures do not compare the same amount of work. gh, git and write contention
- * from other processes are not part of this reproduction.
- * Run on its own: bun's mock.module is process-global.
+ * タスク1683。履歴を持つ実SQLiteで processRunningThemes を段階別に測る。
+ * 新旧を隣接した20対で測り、対ごとに先行順を逆転する。切り替え直後の
+ * 初回は別に記録し、定常の中央値に混ぜない。測定中は他の検査を起動しない。
+ * pr_ci_read と candidate_fetch の中央値は、それぞれ変更前の半分以下を要求。
+ * 全体比は参考値。旧経路は引数上限で例外になるため、同じ仕事量ではない。
+ * gh、git、他プロセスの書き込み競合は再現しない。外部ホスト負荷を完全に
+ * 制御するものでもない。bunのmock.moduleはプロセス全体に作用するので単独実行する。
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { db, resetHistory, seed, seedHistory } from './advance-tick-halving.sqlite.test-support';
+import {
+  db,
+  resetHistory,
+  seed,
+  seedHistory,
+  measurePairedTicks,
+  type ReadMode,
+} from './advance-tick-halving.sqlite.test-support';
 
 const { ThemeAutoRunScheduler } = await import('../../theme-auto-run-scheduler');
 const { findByStatuses } = await import('../../theme-auto-run-service');
@@ -22,8 +26,6 @@ const { configureTickReads, resetTickReads } = await import('../../tick-reads');
 const { onTickStages, TICK_STAGES } = await import('../../tick/tick-stage-timer');
 type Report = import('../../tick/tick-stage-timer').TickStageReport;
 
-const BLOCKS = 2;
-const TICKS = 10;
 const reports: Report[] = [];
 const stop = onTickStages((r) => reports.push(r));
 afterAll(() => {
@@ -68,22 +70,23 @@ describe('見回り1回の所要時間（完了タスク1,500件の蓄積あり�
     await seedHistory(themeId);
     const queued = () => db.workflowQueueItem.count({ where: { status: { not: 'completed' } } });
 
-    const samples = { before: [] as Sample[], after: [] as Sample[] };
-    const first = { before: [] as Sample[], after: [] as Sample[] };
-    for (let block = 0; block < BLOCKS; block++) {
-      for (const mode of ['before', 'after'] as const) {
+    const { samples, first } = await measurePairedTicks(
+      async (mode) => {
         configureTickReads({ legacy: mode === 'before' });
         resetSelectionReuse();
-        // The cache-less tick is reported, not part of the ratio.
-        first[mode].push(await tick());
-        for (let i = 0; i < TICKS; i++) samples[mode].push(await tick());
-        // Neither mode halted or enqueued anything: both measured the same scene.
+        return tick();
+      },
+      async () => {
+        const sample = await tick();
         expect(await db.task.count({ where: { haltReason: { not: null } } })).toBe(0);
         expect(await queued()).toBe(2);
-      }
-    }
+        return sample;
+      },
+    );
 
     const groups = [samples.before, samples.after];
+    expect(samples.before).toHaveLength(20);
+    expect(samples.after).toHaveLength(20);
     const beforeMs = median(samples.before.map((s) => s.ms));
     const afterMs = median(samples.after.map((s) => s.ms));
     console.log(
@@ -93,9 +96,24 @@ describe('見回り1回の所要時間（完了タスク1,500件の蓄積あり�
         ...TICK_STAGES.map((name) => row(name, groups, (s) => s.report.selfMs[name] ?? 0)),
         row('段階外', groups, (s) => s.report.outsideMs),
         row('合計（processRunningThemes）', groups, (s) => s.ms),
-        row('使い回しなしの初回', [first.before, first.after], (s) => s.ms),
+        row('各対の使い回しなしの初回', [first.before, first.after], (s) => s.ms),
         `全体の比率（判定外） = ${(afterMs / beforeMs).toFixed(3)}`,
       ].join('\n'),
+    );
+    // 集約値だけでは時間帯の負荷差を追えないため、採用した全測定値も残す。
+    console.log(
+      JSON.stringify({
+        samples: Object.fromEntries(
+          Object.entries(samples).map(([mode, group]) => [
+            mode,
+            group.map((s) => ({
+              ms: s.ms,
+              selfMs: s.report.selfMs,
+              outsideMs: s.report.outsideMs,
+            })),
+          ]),
+        ),
+      }),
     );
     for (const stage of HALVED_STAGES) {
       const selfMs = (group: Sample[]) => median(group.map((s) => s.report.selfMs[stage] ?? 0));
@@ -104,7 +122,56 @@ describe('見回り1回の所要時間（完了タスク1,500件の蓄積あり�
       console.log(`${stage} の比率 = ${(after / before).toFixed(3)}`);
       // A stage that never ran would make the comparison below pass on 0 <= 0.
       expect(before).toBeGreaterThan(0);
+      expect(after).toBeGreaterThan(0);
       expect(after).toBeLessThanOrEqual(before / 2);
     }
   }, 600_000);
+});
+
+describe('測定順の回帰', () => {
+  test('各対で新旧を隣接させ、先行順を交互にして初回を混ぜず20回ずつ測る', async () => {
+    let current: ReadMode = 'before';
+    const order: ReadMode[] = [];
+    const { samples, first } = await measurePairedTicks(
+      async (mode) => {
+        current = mode;
+        return -1;
+      },
+      async () => {
+        order.push(current);
+        return order.length;
+      },
+    );
+    expect(order).toHaveLength(40);
+    for (let pair = 0; pair < 20; pair++) {
+      expect(order.slice(pair * 2, pair * 2 + 2)).toEqual(
+        pair % 2 === 0 ? ['before', 'after'] : ['after', 'before'],
+      );
+    }
+    for (const mode of ['before', 'after'] as const) {
+      expect(samples[mode]).toHaveLength(20);
+      expect(samples[mode].every((n) => n > 0)).toBe(true);
+      expect(first[mode]).toEqual(Array(20).fill(-1));
+    }
+  });
+
+  test('測定が失敗したらサンプルを捨てて再試行せず、その例外を返す', async () => {
+    const order: ReadMode[] = [];
+    const error = new Error('測定中のDB読み取り失敗');
+    let calls = 0;
+    await expect(
+      measurePairedTicks(
+        async (mode) => {
+          order.push(mode);
+          return 0;
+        },
+        async () => {
+          calls++;
+          throw error;
+        },
+      ),
+    ).rejects.toBe(error);
+    expect(order).toEqual(['before']);
+    expect(calls).toBe(1);
+  });
 });

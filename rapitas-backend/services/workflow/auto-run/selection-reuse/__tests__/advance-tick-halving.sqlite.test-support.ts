@@ -25,6 +25,34 @@ mock.module('../../open-pr-files-cache', () => realOpenPrCache);
 
 export { db, repoDir, seed };
 
+/** 同じ固定データで比較する照会のモード。 */
+export type ReadMode = 'before' | 'after';
+
+/**
+ * 初回と定常の測定を分け、各モードの定常値を20件ずつ集める。
+ * @param prepare - モード切り替えとキャッシュなしの初回測定
+ * @param measure - 定常の見回り1回
+ * @returns 初回と定常の全測定値（失敗は呼び出し元へ伝播）
+ */
+export async function measurePairedTicks<T>(
+  prepare: (mode: ReadMode) => Promise<T>,
+  measure: () => Promise<T>,
+): Promise<{ samples: Record<ReadMode, T[]>; first: Record<ReadMode, T[]> }> {
+  const samples: Record<ReadMode, T[]> = { before: [], after: [] };
+  const first: Record<ReadMode, T[]> = { before: [], after: [] };
+  // 10回ずつの塊では、時間帯によるホスト負荷の差がモード差に混ざる。
+  // 隣接する対にし、常に同じモードが先行する偏りも打ち消す。
+  for (let pair = 0; pair < 20; pair++) {
+    const order: ReadMode[] = pair % 2 === 0 ? ['before', 'after'] : ['after', 'before'];
+    for (const mode of order) {
+      // 除外IDが変わると指紋も変わるため、切り替えのたびに準備する。
+      first[mode].push(await prepare(mode));
+      samples[mode].push(await measure());
+    }
+  }
+  return { samples, first };
+}
+
 /** Fixed sizes of the seeded history. */
 export const HISTORY = {
   doneTasks: 1_500,
