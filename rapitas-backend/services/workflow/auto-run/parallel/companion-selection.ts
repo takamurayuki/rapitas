@@ -168,7 +168,7 @@ export async function selectCompanionTask(
     context: filter.reuseContext ?? null,
     // Task 1683: inside `run`, so a stored refusal never names a finished candidate.
     run: () =>
-      selectExcludingStaleTerminal(prisma, skipIds, (excluded) =>
+      selectExcludingStaleTerminal(prisma, themeId, skipIds, (excluded) =>
         selectNextTask(
           prisma,
           themeId,

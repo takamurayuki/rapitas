@@ -5,8 +5,8 @@
  * and halted tasks of the theme (task 1683). The finished ones are limited to
  * rows the candidate query can return, so the read does not grow with the
  * number of done tasks; a row that became a candidate after that read is caught
- * by re-reading the judged candidates. Not responsible for the running tasks or
- * repository peers the caller also excludes.
+ * by re-reading the judged ids and the theme's candidate statuses. Not
+ * responsible for the running tasks or repository peers the caller also excludes.
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
@@ -67,14 +67,26 @@ function judgedIds(result: SelectionResult): number[] {
   ];
 }
 
-/** Which of the ids are finished now. A failed read says none. */
-async function readFinishedIds(prisma: PrismaClient, ids: number[]): Promise<number[]> {
-  if (ids.length === 0) return [];
+/**
+ * Which rows are finished now, among the judged ids and the theme's candidate
+ * statuses. The latter matters even when nothing was judged: a reopened row can
+ * fill the candidate query's `take` window without ever being judged, pushing a
+ * later candidate out of it. A failed read says none.
+ */
+async function readFinishedIds(
+  prisma: PrismaClient,
+  themeId: number,
+  ids: number[],
+): Promise<number[]> {
   try {
-    // Counted with the candidate fetch it corrects; at most the judged candidates (<= 100).
+    // Counted with the candidate fetch it corrects. Few rows match, so the
+    // result does not grow with the number of done tasks.
     const rows = await timeStage('candidate_fetch', () =>
       prisma.task.findMany({
-        where: { id: { in: ids }, workflowStatus: { in: TERMINAL_WORKFLOW_STATUSES } },
+        where: {
+          workflowStatus: { in: TERMINAL_WORKFLOW_STATUSES },
+          OR: [{ id: { in: ids } }, { themeId, status: { in: CANDIDATE_STATUSES } }],
+        },
         select: { id: true, workflowStatus: true },
       }),
     );
@@ -89,18 +101,20 @@ async function readFinishedIds(prisma: PrismaClient, ids: number[]): Promise<num
 }
 
 /**
- * Run a selection and repeat it without any judged candidate that turned out to
- * be finished, so the answer is the one the pre-task read (every finished row
- * excluded up front) would have given in the same tick.
+ * Run a selection and repeat it without any row that turned out to be finished,
+ * so the answer is the one the pre-task read (every finished row excluded up
+ * front) would have given in the same tick.
  *
  * @param prisma - Prisma client / Prismaクライアント
+ * @param themeId - Theme being selected for / テーマID
  * @param skipIds - Ids already excluded / 除外済みのID
  * @param select - The selection for a given exclusion list / 除外IDを受ける選定
- * @returns The first result that judged no newly finished candidate / 選定結果
+ * @returns The first result with no newly finished row to exclude / 選定結果
  * @throws {Error} When `select` throws / 選定が失敗した場合
  */
 export async function selectExcludingStaleTerminal(
   prisma: PrismaClient,
+  themeId: number,
   skipIds: number[],
   select: (skipIds: number[]) => Promise<SelectionResult>,
 ): Promise<SelectionResult> {
@@ -109,7 +123,7 @@ export async function selectExcludingStaleTerminal(
   // The pre-task read already excluded every finished row.
   if (usesLegacyTickReads()) return result;
   for (;;) {
-    const finished = await readFinishedIds(prisma, judgedIds(result));
+    const finished = await readFinishedIds(prisma, themeId, judgedIds(result));
     // Only new ids repeat the selection, so the exclusion grows and the loop ends.
     const fresh = finished.filter((id) => !excluded.includes(id));
     if (fresh.length === 0) return result;

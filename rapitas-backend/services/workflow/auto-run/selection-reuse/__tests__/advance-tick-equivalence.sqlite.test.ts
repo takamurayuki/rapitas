@@ -1,12 +1,10 @@
 /**
  * advance-tick-equivalence.sqlite.test
  *
- * Task 1683, on a real SQLite database with only a few finished tasks (below the
- * parameter limit the pre-task read breaks): companion selection and the open-PR
- * lookup answer the same with the pre-task reads and with the current ones,
- * including when finished rows are reopened between the exclusion read and the
- * candidate query. Also covers the re-selection function and how reads fail.
- * Above the limit is covered by advance-tick-param-limit.sqlite.test.
+ * Task 1683, on real SQLite below the parameter limit: companion selection and the
+ * open-PR lookup answer the same with the pre-task and current reads, also when
+ * finished rows are reopened before the candidate query; plus the re-selection
+ * function and failing reads. Above the limit: advance-tick-param-limit.
  * Run on its own: bun's mock.module is process-global.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -158,12 +156,14 @@ describe('候補照会の直前に完了済みが todo へ戻る割り込み', (
 describe('selectExcludingStaleTerminal', () => {
   const pick = (taskId: number): Result => ({ found: true, taskId });
   const refused = (taskId: number) => ({ taskId, reason: 'file_overlap' as const, detail: '' });
-  /** workflowStatus per id; the fake ignores the status filter on purpose. */
-  function fake(statuses: Record<number, string | null>) {
+  const THEME = 7;
+  type Where = { OR: [{ id: { in: number[] } }, { themeId: number }] };
+  /** Status per id (the filter is ignored on purpose); `unjudged` match the theme. */
+  function fake(statuses: Record<number, string | null>, unjudged: number[] = []) {
     const reads: number[][] = [];
-    const findMany = async (args: { where: { id: { in: number[] } } }) => {
-      reads.push(args.where.id.in);
-      return args.where.id.in
+    const findMany = async ({ where: { OR } }: { where: Where }) => {
+      reads.push(OR[0].id.in);
+      return [...OR[0].id.in, ...(OR[1].themeId === THEME ? unjudged : [])]
         .filter((id) => id in statuses)
         .map((id) => ({ id, workflowStatus: statuses[id] }));
     };
@@ -180,15 +180,16 @@ describe('selectExcludingStaleTerminal', () => {
   }
   const run = (client: never, select: (skip: number[]) => Promise<Result>) => {
     resetTickReads();
-    return selectExcludingStaleTerminal(client, [9], select);
+    return selectExcludingStaleTerminal(client, THEME, [9], select);
   };
 
-  test('選んだ・拒否した・保留した終端候補を除いて選定し直す', async () => {
-    const { client } = fake({ 1: 'completed', 2: 'verify_done', 3: 'completed' });
+  test('選んだ・拒否・保留・判定されない終端行を除いて選定し直す', async () => {
+    const done = 'completed';
+    const { client } = fake({ 1: done, 2: 'verify_done', 3: done, 5: done }, [5]);
     const first: Result = { found: true, taskId: 1, rejected: [refused(2)], deferred: [3] };
     const { select, calls } = selection(first, pick(4));
     expect(await run(client, select)).toEqual(pick(4));
-    expect(calls).toEqual([[9], [9, 1, 2, 3]]);
+    expect(calls).toEqual([[9], [9, 1, 2, 3, 5]]);
   });
 
   test.each<[string, Record<number, string | null>]>([
@@ -219,13 +220,14 @@ describe('selectExcludingStaleTerminal', () => {
     expect(await run(broken as never, selection(pick(1), pick(2)).select)).toEqual(pick(1));
   });
 
-  test('判定した候補が0件のときと旧経路は読み直さない', async () => {
+  test('判定した候補が0件でも1回読み、旧経路は読まない', async () => {
     const { client, reads } = fake({ 1: 'completed' });
     await run(client, selection({ found: false, reason: 'all_done' }).select);
+    expect(reads).toEqual([[]]);
     configureTickReads({ legacy: true });
     const { select } = selection(pick(1));
-    expect(await selectExcludingStaleTerminal(client, [], select)).toEqual(pick(1));
-    expect(reads).toEqual([]);
+    expect(await selectExcludingStaleTerminal(client, THEME, [], select)).toEqual(pick(1));
+    expect(reads).toEqual([[]]);
   });
 });
 
