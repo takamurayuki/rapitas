@@ -116,6 +116,7 @@
   ],
   "overrides": {
     "sharp": "^0.35.4",
+    "cross-spawn": "^7.1.0",
     "protobufjs": "^7.5.8",
     "defu": "^6.1.5",
     "minimatch": "^9.0.7",
