@@ -37,6 +37,22 @@ describe('globals.css split', () => {
     }
   });
 
+  it('import 展開後も元の分割境界の空行を保持する', () => {
+    // import 行の改行も置換し、入口に残した境界空行をその位置で保持する。
+    const expanded = readFileSync(globalsPath, 'utf8').replace(
+      /^@import ['"]\.\.\/styles\/globals\/([^'"]+)['"];\n/gm,
+      (_line, name: string) => readFileSync(partPath(name), 'utf8'),
+    );
+    const boundaries = [
+      'rgba(255, 255, 255, 0.1);\n}\n\n/* Download completion animation */',
+      'color: #8b5cf6;\n}\n\n.code-block-container .token.atrule,',
+      "this removal — see ui-design-language.md §5, 2026-07-25. */\n\n/* ラピ's split pane",
+    ];
+    for (const boundary of boundaries) {
+      expect(expanded.includes(boundary), boundary).toBe(true);
+    }
+  });
+
   it('compiles with the later duplicate keyframes still last', async () => {
     const compiler = await compile(readFileSync(globalsPath, 'utf8'), {
       base: appDir,

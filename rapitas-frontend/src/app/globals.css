@@ -134,6 +134,9 @@ html.dark {
 }
 
 @import '../styles/globals/01-base-execution.css';
+
 @import '../styles/globals/02-animations-notes.css';
+
 @import '../styles/globals/03-components.css';
+
 @import '../styles/globals/04-desktop-frame.css';
