@@ -53,6 +53,8 @@ beforeAll(() => {
   // The junction below must not count as a change, or the diff is not empty.
   writeFileSync(join(root, '.gitignore'), 'linked\n');
   writeFileSync(join(root, 't', 'ok.test.cjs'), markingTest('ok'));
+  // A real file whose name ends in another name after a listed separator (rule 3).
+  writeFileSync(join(root, 't', 'テスト、ok.test.cjs'), markingTest('glued'));
   writeFileSync(
     join(root, 'e2e', 'flow.spec.ts'),
     "import { test } from '@playwright/test';\ntest('e2e', async () => {});\n",
@@ -92,11 +94,14 @@ describe('runNamedTests refuses before running anything (task 1699 F1-F4)', () =
     ['Japanese glued between path parts', 't/badあok.test.cjsが通る', 'badあok.test.cjs'],
     ['half-width katakana glued in prose', 't/badｱok.test.cjs を確認', 'badｱok.test.cjs'],
     ['a full-width slash in prose', 't／ok.test.cjs を確認', 't／ok.test.cjs'],
+    ['a comma glued to path text', 't/bad,ok.test.cjs を確認', 't/bad,ok.test.cjs'],
+    ['an existing longer name past a separator', 'テスト、ok.test.cjs を確認', 'ok.test.cjs'],
   ])(
     'F1: %s is not cut down to another file',
     async (_l, text, named) => {
       expectRefused(await runNamedTests(root, [text]), named);
       expect(ran('ok')).toBe(false);
+      expect(ran('glued')).toBe(false);
     },
     60000,
   );
@@ -125,16 +130,28 @@ describe('runNamedTests refuses before running anything (task 1699 F1-F4)', () =
 });
 
 describe('extractNamedTests token rules', () => {
-  test('wrappers, punctuation and :line are stripped; adjacent Japanese is a boundary', () => {
+  test('wrappers, punctuation and :line are stripped; trailing Japanese is a boundary', () => {
     expect(
-      extractNamedTests([
-        '`t/a.test.ts`、(t/b.test.ts:12) と「t/c.spec.tsx」を確認。t/d.test.cjsが通る',
+      scanNamedTests([
+        '`t/a.test.ts`、(t/b.test.ts:12) と「t/c.spec.tsx」を確認 t/d.test.cjsが通る',
       ]),
-    ).toEqual(['t/a.test.ts', 't/b.test.ts', 't/c.spec.tsx', 't/d.test.cjs']);
+    ).toMatchObject({ names: ['t/a.test.ts', 't/b.test.ts', 't/c.spec.tsx', 't/d.test.cjs'] });
+  });
+
+  test('path text earlier in the same word rejects the word (it may be one longer name)', () => {
+    for (const [word, tail] of [
+      ['t/bad,ok.test.cjs', 'ok.test.cjs'],
+      ['「t/c.spec.tsx」を確認。t/d.test.cjs', 't/d.test.cjs'],
+      ['x(ok.test.cjs', 'ok.test.cjs'],
+    ] as const) {
+      const r = scanNamedTests([`${word} を確認`]);
+      expect(r.rejected).toEqual([word]);
+      expect(r.names).not.toContain(tail);
+    }
   });
 
   test('a backtick span keeps its Japanese, so the whole name is rejected, not shortened', () => {
-    expect(scanNamedTests(['`t/badあok.test.cjs` と テストt/e.test.tsを確認'])).toEqual({
+    expect(scanNamedTests(['`t/badあok.test.cjs` と テストt/e.test.tsを確認'])).toMatchObject({
       names: [],
       rejected: ['t/badあok.test.cjs', 'テストt/e.test.tsを確認'],
     });
@@ -144,7 +161,7 @@ describe('extractNamedTests token rules', () => {
     const glued = ['ｱ', '／', '＄', 'д', 'é', '$', '@', '#', '%', '+', '~'];
     for (const ch of glued) {
       const word = `t/bad${ch}ok.test.cjs`;
-      expect(scanNamedTests([`${word} を確認`])).toEqual({ names: [], rejected: [word] });
+      expect(scanNamedTests([`${word} を確認`])).toMatchObject({ names: [], rejected: [word] });
     }
   });
 

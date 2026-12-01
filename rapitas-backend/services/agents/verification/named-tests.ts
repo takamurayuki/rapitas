@@ -36,30 +36,47 @@ const RIGHT_ALLOWED_RE = /[)\]>}'",;:!、。〉》」』】〕），：；］｝
 /** Wrapping quotes / brackets and trailing punctuation that are not part of a name. */
 const WRAPPER_RE = /^['"(<[]+|['")>\],.;:!]+$/g;
 
-/** Adds one candidate token to names or rejected (taken whole or not at all). */
-function classifyToken(raw: string, names: Set<string>, rejected: Set<string>): void {
-  if (!TEST_NAME_HINT_RE.test(raw) || /[*?]/.test(raw)) return;
+/** Adds one candidate token to names or rejected (taken whole or not at all). Returns the name. */
+function classifyToken(raw: string, names: Set<string>, rejected: Set<string>): string | null {
+  if (!TEST_NAME_HINT_RE.test(raw) || /[*?]/.test(raw)) return null;
   const token = raw.replace(WRAPPER_RE, '').replace(/(?::\d+){1,2}$/, '');
-  if (SAFE_TEST_NAME_RE.test(token)) names.add(token.replace(/\\/g, '/').replace(/^\.\//, ''));
-  else rejected.add(raw);
+  if (!SAFE_TEST_NAME_RE.test(token)) {
+    rejected.add(raw);
+    return null;
+  }
+  const name = token.replace(/\\/g, '/').replace(/^\.\//, '');
+  names.add(name);
+  return name;
+}
+
+/** A prose name accepted after a separator; resolved later against real files (rule 3). */
+export interface SeparatedName {
+  name: string;
+  /** The separator character right before the name in the text. */
+  left: string;
 }
 
 /**
  * Splits free text into test file names and tokens that mention a test file but
- * are not a safe name. A token is taken whole or not at all: `bad$ok.test.cjs`
- * and `badあok.test.cjs` are rejected, never shortened to `ok.test.cjs`
- * (task 1699 F1): a name in prose must be bounded by an allow-listed separator.
- * Globs (`*`, `?`) are patterns, not names, and are ignored.
+ * are not a safe name. A token is taken whole or not at all: `bad$ok.test.cjs`,
+ * `badあok.test.cjs` and `bad,ok.test.cjs` are rejected, never shortened to
+ * `ok.test.cjs` (task 1699 F1). In prose a name must (1) follow an allow-listed
+ * separator, (2) have no path text before it in the same word, and (3) not be
+ * the tail of an existing longer name — rule 3 needs the file list, so the
+ * separated names are returned for runNamedTests to check. Globs (`*`, `?`) are
+ * patterns, not names, and are ignored.
  *
  * @param texts - Plan body and criteria / 計画本文と完了条件
- * @returns Distinct names and rejected tokens / 名前と採用しなかったトークン
+ * @returns Names, rejected tokens and names that followed a separator / 名前・不採用・区切り後の名前
  */
 export function scanNamedTests(texts: Array<string | null | undefined>): {
   names: string[];
   rejected: string[];
+  separated: SeparatedName[];
 } {
   const names = new Set<string>();
   const rejected = new Set<string>();
+  const separated: SeparatedName[] = [];
   for (const text of texts) {
     const body = text ?? '';
     // NOTE: a quoted span is never split on Japanese — that is how a name got shortened.
@@ -70,16 +87,25 @@ export function scanNamedTests(texts: Array<string | null | undefined>): {
       if (!TEST_NAME_HINT_RE.test(word) || /[*?]/.test(word)) continue;
       for (const run of word.matchAll(SAFE_RUN_RE)) {
         if (!TEST_NAME_HINT_RE.test(run[0])) continue;
-        const before = word[run.index - 1];
+        const leftText = word.slice(0, run.index);
+        const before = leftText === '' ? undefined : leftText[leftText.length - 1];
         const after = word[run.index + run[0].length];
-        const leftOk = before === undefined || LEFT_SEPARATOR_RE.test(before);
+        // NOTE: any separator is also a legal file-name character, so path text before
+        // it in the same word may make one longer name (`t/bad,ok.test.cjs`).
+        const leftOk =
+          before === undefined ||
+          (LEFT_SEPARATOR_RE.test(before) && !/[A-Za-z0-9_./\-]/.test(leftText));
         const rightOk = after === undefined || RIGHT_ALLOWED_RE.test(after);
-        if (leftOk && rightOk) classifyToken(run[0], names, rejected);
-        else rejected.add(word);
+        if (!leftOk || !rightOk) {
+          rejected.add(word);
+          continue;
+        }
+        const name = classifyToken(run[0], names, rejected);
+        if (name && before !== undefined) separated.push({ name, left: before });
       }
     }
   }
-  return { names: [...names], rejected: [...rejected] };
+  return { names: [...names], rejected: [...rejected], separated };
 }
 
 /**
@@ -128,6 +154,23 @@ async function findBySuffix(workdir: string, name: string): Promise<string | { w
     .filter((l) => l === name || l.endsWith(`/${name}`));
   if (hits.length === 1) return hits[0]!;
   return { why: hits.length === 0 ? '存在しない' : `複数一致 (${hits.join(', ')})` };
+}
+
+/**
+ * Names that follow a separator but are the tail of an existing longer file name
+ * (`テスト、ok.test.cjs`): the text may name that file, so it is ambiguous
+ * (task 1699 F1, rule 3). Fails closed when the file list cannot be read.
+ */
+async function findShadowed(workdir: string, separated: SeparatedName[]): Promise<string[]> {
+  if (separated.length === 0) return [];
+  const listed = await runCmd('git ls-files -z --cached --others --exclude-standard', workdir);
+  if (listed.code !== 0) {
+    return separated.map((s) => `${s.name}: ファイル一覧を読めず曖昧さを確かめられない`);
+  }
+  const files = listed.stdout.split('\0').map((f) => f.replace(/\\/g, '/'));
+  return separated
+    .filter((s) => files.some((f) => f.endsWith(`${s.left}${s.name}`)))
+    .map((s) => `${JSON.stringify(s.left + s.name)}: 別の名前の末尾と区別できない`);
 }
 
 /**
@@ -196,13 +239,14 @@ export async function runNamedTests(
   workdir: string,
   texts: Array<string | null | undefined>,
 ): Promise<VerificationCheck | null> {
-  const { names, rejected } = scanNamedTests(texts);
+  const { names, rejected, separated } = scanNamedTests(texts);
   if (names.length === 0 && rejected.length === 0) return null;
   if (['0', 'false'].includes(process.env.RAPITAS_VERIFY_TESTS ?? '')) return null;
   const { files, unresolved } = await resolveNamedTests(workdir, names);
   const groups = groupByProjectRoot(workdir, files);
   const problems = [
     ...rejected.map((r) => `解決できない名指し: ${JSON.stringify(r)}: 安全なファイル名ではない`),
+    ...(await findShadowed(workdir, separated)).map((a) => `解決できない名指し: ${a}`),
     ...unresolved.map((u) => `解決できない名指し: ${u}`),
     ...findUnrunnable(workdir, groups).map((f) => `実行できない名指し: ${f}`),
   ];

@@ -14,7 +14,8 @@ const HEAD = "const { test } = require('node:test');\nconst a = require('node:as
 
 /**
  * Creates the fixture repository (`t/ok.test.cjs` with 2 passing tests,
- * `t/bad.test.cjs` with 1 failing test) and returns its path and a cleanup.
+ * `t/bad.test.cjs` and `t/bad,ok.test.cjs` with 1 failing test each) and
+ * returns its path and a cleanup.
  *
  * @returns Repository root and its cleanup / リポジトリのパスと後始末
  */
@@ -34,6 +35,8 @@ export function makeNamedTestRepo(): { root: string; cleanup: () => void } {
     HEAD + "test('a', () => a.ok(true));\ntest('b', () => a.ok(true));\n",
   );
   writeFileSync(join(root, 't', 'bad.test.cjs'), HEAD + "test('r', () => a.ok(false));\n");
+  // A failing test whose name ends in the passing one's name (task 1699 F1).
+  writeFileSync(join(root, 't', 'bad,ok.test.cjs'), HEAD + "test('r', () => a.ok(false));\n");
   git('add', '.');
   git('commit', '--quiet', '-m', 'f');
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };

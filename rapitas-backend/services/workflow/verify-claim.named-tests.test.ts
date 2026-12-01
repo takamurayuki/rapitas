@@ -67,6 +67,7 @@ describe('an empty diff with named tests (task 1699, measured for real)', () => 
   test.each([
     ['Japanese inside backticks', '`t/badあok.test.cjs` を確認'],
     ['half-width katakana in prose', 't/badｱok.test.cjs を確認'],
+    ['a comma, naming an existing failing file', 't/bad,ok.test.cjs を確認'],
   ])(
     'a name with %s is not shortened to another passing file',
     async (_l, text) => {
