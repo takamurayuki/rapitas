@@ -109,9 +109,17 @@ export async function runPreflight(taskId: number) {
   // 開始条件 (#1559): never start while a prerequisite task is unfinished.
   // Auto-run does not select such a task (UNMET_DEPENDENCIES_EXCLUDED); this
   // refuses a manual start with the open prerequisites named.
-  if (currentStatus === 'draft' && transition.role === 'researcher') {
+  // NOTE: Task 1600 also checks right before the implementer — a prerequisite registered while the
+  // task was already running used to go unnoticed. `holdKind` lets the runner give the theme slot
+  // back instead of retrying to failure; the manual start still just sees `success: false`.
+  if (
+    (currentStatus === 'draft' && transition.role === 'researcher') ||
+    transition.role === 'implementer'
+  ) {
     const waiting = await refuseWhilePrerequisitesOpen(taskId, transition.role, currentStatus);
-    if (waiting) return { done: true as const, result: waiting };
+    if (waiting) {
+      return { done: true as const, result: { ...waiting, holdKind: 'dependency' as const } };
+    }
   }
 
   // Intake quality gate — runs once, just before the first (research) phase.

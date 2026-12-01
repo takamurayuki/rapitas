@@ -8,9 +8,8 @@
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from './auto-run-concurrency';
 import type { ParallelFilter } from './parallel/parallel-types';
-import { hasScopeOverlap } from './auto-run-scope-overlap';
 import { priorityRank, valueBandScore } from './auto-run-selection-rank';
-import { pickWithParallelFilter } from './auto-run-selection-parallel';
+import { pickSelectableCandidate } from './auto-run-selection-pick';
 import { fetchSelectionCandidates } from './tick/candidate-query';
 
 /** Minimum fields from Task used in selection logic. */
@@ -184,30 +183,9 @@ export async function selectNextTask(
   }
   // order === 'created' keeps the DB createdAt-asc order as-is.
 
-  if (parallelFilter) return pickWithParallelFilter(eligible, parallelFilter, scopeOverlap);
-
-  // Scope-overlap deferral (task 573 B): first candidate whose plan files avoid
-  // open auto-PR files; no plan = never deferred; all overlap = head, no deferral.
-  if (scopeOverlap && scopeOverlap.openPrFiles.length > 0) {
-    const deferred: number[] = [];
-    for (const candidate of eligible) {
-      // In-progress tasks own a worktree with partial work (task 905, 2026-09-13):
-      // the deferral keeps NEW work off an open auto-PR's files, never strands them.
-      const planFiles =
-        candidate.status === 'in-progress'
-          ? []
-          : await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length === 0 || !hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
-        const hit = { found: true as const, taskId: candidate.id };
-        return deferred.length > 0 ? { ...hit, deferred } : hit;
-      }
-      deferred.push(candidate.id);
-    }
-    if (scopeOverlap.strict) return { found: false, reason: 'all_overlap_deferred', deferred };
-    return { found: true, taskId: eligible[0]!.id };
-  }
-
-  return { found: true, taskId: eligible[0]!.id };
+  // Task 1600: a parked candidate that still waits is refused before the filter and the
+  // open-PR deferral (task 573 B) pick one; a chosen one whose wait ended is claimed.
+  return pickSelectableCandidate(prisma, themeId, eligible, { parallelFilter, scopeOverlap });
 }
 
 /**
