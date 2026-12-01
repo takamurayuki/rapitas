@@ -186,6 +186,18 @@ export async function formatProject(
   };
 }
 
+/** Failed-case total (undefined unless every part has one) and the worst exit code. */
+function mergeFailureMeasure(
+  ran: VerificationCheck[],
+): Pick<VerificationCheck, 'failedCount' | 'exitCode'> {
+  const counted = ran.length > 0 && ran.every((p) => typeof p.failedCount === 'number');
+  const codes = ran.flatMap((p) => (typeof p.exitCode === 'number' ? [p.exitCode] : []));
+  return {
+    failedCount: counted ? ran.reduce((s, p) => s + (p.failedCount as number), 0) : undefined,
+    exitCode: codes.length > 0 ? Math.max(...codes) : undefined,
+  };
+}
+
 /** Merges per-project checks of the same kind into one aggregate check. Exported for tests. */
 export function mergeChecks(
   name: 'lint' | 'typecheck' | 'test' | 'format',
@@ -193,17 +205,21 @@ export function mergeChecks(
 ): VerificationCheck {
   const unverifiable = parts.filter((p) => p.unverifiable);
   const ran = parts.filter((p) => p.ran);
-  if (ran.length === 0 && unverifiable.length === 0) {
+  // NOTE: a part refused before anything ran (named-tests, task 1699) is a failure,
+  // not "not applicable" — dropping it would turn the refusal into a pass.
+  const refused = parts.filter((p) => !p.ran && !p.ok && !p.unverifiable);
+  if (ran.length === 0 && unverifiable.length === 0 && refused.length === 0) {
     return { name, ran: false, ok: true, errorCount: 0, details: `${name}: not applicable` };
   }
-  const errorCount = ran.reduce((s, p) => s + p.errorCount, 0);
-  // Any unverifiable part fails the merged check (fail closed).
-  const ok = unverifiable.length === 0 && errorCount === 0;
+  const errorCount = [...ran, ...refused].reduce((s, p) => s + p.errorCount, 0);
+  // Any unverifiable or refused part fails the merged check (fail closed).
+  const ok = unverifiable.length === 0 && refused.length === 0 && errorCount === 0;
   // A part with not-run tests keeps its details even when it passed (task 1610).
   const noted = ran.filter((p) => p.notRunTests?.length);
   const notRunTests = noted.flatMap((p) => p.notRunTests ?? []);
   const details = [
     ...noted.map((p) => p.details),
+    ...refused.map((p) => p.details),
     ...unverifiable.map((p) => p.details),
     ...ran.filter((p) => !p.ok && !noted.includes(p)).map((p) => p.details),
   ]
@@ -218,6 +234,7 @@ export function mergeChecks(
     ok,
     errorCount,
     passedCount: name === 'test' ? sumPassedCounts(parts) : undefined,
+    ...(name === 'test' ? mergeFailureMeasure(ran) : {}),
     details: details || `${name}: ok`,
     unverifiable: unverifiable.length > 0 || undefined,
     preExistingFailures: allPreExisting.length > 0 ? allPreExisting : undefined,

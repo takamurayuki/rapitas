@@ -3,7 +3,8 @@
  *
  * Drives validateVerify and checkVerifyClaim with a `json:verify-claim` block
  * and a measured job: honest prose about failures is accepted when the
- * measurement backs the claim, and every mismatch is sent back.
+ * measurement backs the claim, and every mismatch is sent back. The empty-diff
+ * named-test measurements live in verify-claim.named-tests.test.ts.
  */
 import { describe, expect, test } from 'bun:test';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
