@@ -1,0 +1,101 @@
+/**
+ * process-kill/table/read
+ *
+ * Reads the OS process table (pid, parent pid, birth, executable name, command
+ * line) for the whole machine or for a few PIDs. Not responsible for parsing
+ * (parse.cjs) or for kills (process-table.cjs).
+ */
+'use strict';
+
+const { childProcess } = require('./child-process.cjs');
+const {
+  windowsTableScript,
+  parseWindowsTable,
+  lsofArgs,
+  parseLsof,
+  parsePosixTable,
+  posixArgs,
+} = require('./parse.cjs');
+
+const PS_ENV = { ...process.env, LC_ALL: 'C' };
+
+/**
+ * Read the process table synchronously (for exit handlers and sync callers).
+ *
+ * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number}} [opts] - Scope / 取得範囲
+ * @returns {{rows: Array<object>, portOwners: number[]}} Table / プロセス表
+ * @throws {Error} When the table cannot be read / 取得に失敗したとき
+ */
+function readTableSync(opts = {}) {
+  const timeout = opts.timeoutMs || 15_000;
+  const deadline = Date.now() + timeout;
+  if (process.platform === 'win32') {
+    const r = childProcess.spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', windowsTableScript(opts.pids, opts.withPort)],
+      { encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
+    );
+    if (r.error) throw r.error;
+    if (r.status !== 0) throw new Error(`process table failed: ${String(r.stderr).trim()}`);
+    return parseWindowsTable(r.stdout);
+  }
+  const r = childProcess.spawnSync('ps', posixArgs(opts.pids), {
+    encoding: 'utf8',
+    timeout,
+    env: PS_ENV,
+  });
+  if (r.error) throw r.error;
+  // ps exits 1 when -p names only dead PIDs; that is an empty table, not a failure.
+  if (r.status !== 0 && !(opts.pids && r.status === 1)) throw new Error('ps failed');
+  const result = parsePosixTable(r.stdout);
+  const left = deadline - Date.now();
+  if (!opts.withPort || left <= 0) return result;
+  const port = childProcess.spawnSync('lsof', lsofArgs, { encoding: 'utf8', timeout: left });
+  return { ...result, ...parseLsof(port.status, port.stdout, port.stderr) };
+}
+
+/**
+ * Read the process table without blocking the event loop.
+ *
+ * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number}} [opts] - Scope / 取得範囲
+ * @returns {Promise<{rows: Array<object>, portOwners: number[]}>} Table / プロセス表
+ */
+async function readTable(opts = {}) {
+  const timeout = opts.timeoutMs || 15_000;
+  const deadline = Date.now() + timeout;
+  const result = await new Promise((resolve, reject) => {
+    const done = (parse) => (err, stdout) => {
+      if (err && !(opts.pids && err.code === 1 && process.platform !== 'win32')) return reject(err);
+      try {
+        resolve(parse(stdout));
+      } catch (e) {
+        reject(e);
+      }
+    };
+    if (process.platform === 'win32') {
+      childProcess.execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', windowsTableScript(opts.pids, opts.withPort)],
+        { encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
+        done(parseWindowsTable),
+      );
+    } else {
+      childProcess.execFile(
+        'ps',
+        posixArgs(opts.pids),
+        { encoding: 'utf8', timeout, env: PS_ENV },
+        done(parsePosixTable),
+      );
+    }
+  });
+  const left = deadline - Date.now();
+  if (process.platform === 'win32' || !opts.withPort || left <= 0) return result;
+  const ports = await new Promise((resolve) => {
+    childProcess.execFile('lsof', lsofArgs, { timeout: left }, (err, stdout, stderr) => {
+      resolve(parseLsof(err ? err.code : 0, stdout, stderr));
+    });
+  });
+  return { ...result, ...ports };
+}
+
+module.exports = { readTableSync, readTable };
