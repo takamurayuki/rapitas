@@ -12,7 +12,7 @@ import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 import { logCycleEvent } from '../../../observability';
 import { withTaskLifecycleLock } from '../../task-lifecycle-lock';
-import type { ParkMark } from './parked-mark';
+import { isParkedResult, type ParkMark } from './parked-mark';
 import { parkQueueItem, unparkQueueItem } from './parked-item';
 import { releaseThemeSlot } from './theme-active-set';
 
@@ -20,6 +20,10 @@ const log = createLogger('park-release');
 
 /** Transition cause written when a slot is given back for a wait. */
 export const THEME_SLOT_PARKED_CAUSE = 'theme_slot_parked';
+/** Transition cause written when an operator gives a task's slot back (task 1600). */
+export const OPERATOR_RELEASE_CAUSE = 'theme_slot_released_by_operator';
+/** How long an operator release keeps the task from being selected again (the overlap ceiling). */
+export const OPERATOR_HOLD_MS = 30 * 60_000;
 
 /** What to park. */
 export interface ParkReleaseInput {
@@ -135,4 +139,75 @@ async function recordParked(
     // The mark and the freed slot are the state; the row is the audit trail only.
     log.warn({ err, taskId: input.taskId }, '[park-release] transition write failed');
   }
+}
+
+/** Result of an operator release. */
+export type OperatorReleaseOutcome =
+  | { ok: true; themeId: number; until: string }
+  | { ok: false; reason: 'not_found' | 'not_in_slot' | 'running' | 'already_parked' };
+
+/**
+ * Give a task's theme slot back on an operator's request, without ending the
+ * task: its queued item is parked with an `operator` mark until `until`, so the
+ * next selection passes it over, and the reason is kept on the transition.
+ * A running item is refused — parking it would leave an implementer running
+ * without a slot. Only a queued item that carries no other state is parked.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param taskId - Task whose slot is freed / 枠を手放すタスク
+ * @param request - Operator reason and header source / 理由と発行元
+ * @param deps - Test overrides / テスト用差し替え
+ * @returns What happened / 結果
+ */
+export async function releaseThemeSlotByOperator(
+  prisma: PrismaClient,
+  taskId: number,
+  request: { reason: string; source: string },
+  deps: ParkReleaseDeps & { now?: () => Date } = {},
+): Promise<OperatorReleaseOutcome> {
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: { themeId: true, workflowStatus: true },
+  });
+  if (!task) return { ok: false, reason: 'not_found' };
+  if (task.themeId == null) return { ok: false, reason: 'not_in_slot' };
+  const item = (await prisma.workflowQueueItem.findFirst({
+    where: { taskId, status: { in: ['queued', 'running', 'waiting_approval'] } },
+    orderBy: { id: 'desc' },
+    select: { id: true, status: true, result: true },
+  })) as { id: number; status: string; result: string | null } | null;
+  if (!item) return { ok: false, reason: 'not_in_slot' };
+  if (item.status !== 'queued') return { ok: false, reason: 'running' };
+  if (isParkedResult(item.result)) return { ok: false, reason: 'already_parked' };
+  // Other state in result (a CI repair admission) would be lost under the mark.
+  if (item.result != null) return { ok: false, reason: 'running' };
+
+  const now = (deps.now ?? (() => new Date()))();
+  const until = new Date(now.getTime() + OPERATOR_HOLD_MS).toISOString();
+  const outcome = await parkAndReleaseSlot(
+    prisma,
+    {
+      taskId,
+      themeId: task.themeId,
+      itemId: item.id,
+      workflowStatus: task.workflowStatus ?? 'draft',
+      mark: {
+        kind: 'operator',
+        peerTaskIds: [],
+        peerPrNumbers: [],
+        files: [],
+        since: now.toISOString(),
+        until,
+        reason: request.reason.slice(0, 300),
+      },
+      // A queued item only: the runner owns a running one.
+      fromStatuses: ['queued'],
+      actor: 'user',
+      cause: OPERATOR_RELEASE_CAUSE,
+      metadata: { reason: request.reason, source: request.source },
+    },
+    deps,
+  );
+  if (outcome === 'parked') return { ok: true, themeId: task.themeId, until };
+  return { ok: false, reason: outcome === 'not_member' ? 'not_in_slot' : 'running' };
 }

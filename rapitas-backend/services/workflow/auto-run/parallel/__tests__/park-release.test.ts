@@ -8,7 +8,13 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { PrismaClient } from '../../../../../generated/prisma-postgres';
-import { parkAndReleaseSlot, THEME_SLOT_PARKED_CAUSE } from '../park-release';
+import {
+  OPERATOR_RELEASE_CAUSE,
+  parkAndReleaseSlot,
+  releaseThemeSlotByOperator,
+  THEME_SLOT_PARKED_CAUSE,
+} from '../park-release';
+import { selectNextTask } from '../../auto-run-selection';
 import { isParkedResult, parseParkResult, type ParkMark } from '../parked-mark';
 import { fakeParkDb, type FakeQueueItem } from './fake-park-db.test-support';
 import { runningRow } from './fake-theme-auto-run.test-support';
@@ -126,5 +132,111 @@ describe('parkAndReleaseSlot', () => {
     expect(await run()).toBe('parked');
     expect(await run()).toBe('not_queued');
     expect(db.transitions).toHaveLength(1);
+  });
+});
+
+describe('releaseThemeSlotByOperator — an operator frees the slot without ending the task', () => {
+  // Real time: the selection judges `until` against the clock.
+  const NOW = new Date();
+  const UNTIL = new Date(NOW.getTime() + 30 * 60_000).toISOString();
+  function operatorSetup(opts: { head: number | null; item?: Partial<FakeQueueItem> | null }) {
+    const db = fakeParkDb({
+      runs: [runningRow({ themeId: 1, currentTaskId: opts.head, companionTasksJson: '[]' })],
+      items: opts.item === null ? [] : [{ ...item('queued'), ...opts.item }],
+    });
+    const taskWrites: unknown[] = [];
+    const prisma = {
+      ...db.prisma,
+      task: {
+        findUnique: async (a: { where: { id: number } }) =>
+          a.where.id === 20 ? { themeId: 1, workflowStatus: 'plan_approved' } : null,
+        findMany: async () => [
+          {
+            id: 20,
+            status: 'in-progress',
+            workflowStatus: 'plan_approved',
+            priority: 'high',
+            createdAt: new Date(0),
+            complexityScore: null,
+          },
+        ],
+        count: async () => 0,
+        update: async (a: unknown) => taskWrites.push(a),
+        updateMany: async (a: unknown) => taskWrites.push(a),
+      },
+      userSettings: { findFirst: async () => ({ autoRunMaxConcurrency: 2 }) },
+    } as unknown as PrismaClient;
+    const release = (taskId = 20) =>
+      releaseThemeSlotByOperator(
+        prisma,
+        taskId,
+        { reason: '1590 が保留のまま2件目を占めている', source: 'operator' },
+        { afterRelease: () => {}, now: () => NOW },
+      );
+    return { db, prisma, release, taskWrites };
+  }
+
+  test('the slot is freed, the reason is recorded, and status/workflowStatus are untouched', async () => {
+    const { db, release, taskWrites } = operatorSetup({ head: 20 });
+    expect(await release()).toEqual({
+      ok: true,
+      themeId: 1,
+      until: UNTIL,
+    });
+    expect(db.runs[0]!.currentTaskId).toBeNull();
+    expect(db.items[0]!.status).toBe('queued');
+    expect(parseParkResult(db.items[0]!.result)).toMatchObject({
+      kind: 'operator',
+      until: UNTIL,
+    });
+    expect(taskWrites).toEqual([]);
+    expect(db.transitions).toHaveLength(1);
+    expect(db.transitions[0]).toMatchObject({
+      actor: 'user',
+      cause: OPERATOR_RELEASE_CAUSE,
+      fromStatus: 'plan_approved',
+      toStatus: 'plan_approved',
+    });
+    expect(JSON.parse(db.transitions[0]!.metadata as string)).toMatchObject({
+      reason: '1590 が保留のまま2件目を占めている',
+      source: 'operator',
+    });
+  });
+
+  test('right after the release, selection does not pick the task again', async () => {
+    const { prisma, release } = operatorSetup({ head: 20 });
+    await release();
+    expect(await selectNextTask(prisma, 1, 'priority', [])).toMatchObject({
+      found: false,
+      reason: 'parallel_conflict',
+    });
+  });
+
+  test('a task with no theme row is not_found; a task in no slot is not_in_slot', async () => {
+    expect(await operatorSetup({ head: 20 }).release(404)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
+    const other = operatorSetup({ head: 99 });
+    expect(await other.release()).toEqual({ ok: false, reason: 'not_in_slot' });
+    expect(other.db.items[0]!.result).toBeNull();
+    expect(await operatorSetup({ head: 20, item: null }).release()).toEqual({
+      ok: false,
+      reason: 'not_in_slot',
+    });
+  });
+
+  test('a running item is refused, so no implementer ever runs without a slot', async () => {
+    const { db, release } = operatorSetup({ head: 20, item: { status: 'running' } });
+    expect(await release()).toEqual({ ok: false, reason: 'running' });
+    expect(db.runs[0]!.currentTaskId).toBe(20);
+    expect(db.items[0]!.result).toBeNull();
+  });
+
+  test('an item that is already parked is left as it is', async () => {
+    const parked = JSON.stringify({ parked: { ...mark } });
+    const { db, release } = operatorSetup({ head: 20, item: { result: parked } });
+    expect(await release()).toEqual({ ok: false, reason: 'already_parked' });
+    expect(db.items[0]!.result).toBe(parked);
   });
 });
