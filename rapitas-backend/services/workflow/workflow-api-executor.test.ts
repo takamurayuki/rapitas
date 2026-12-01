@@ -114,6 +114,8 @@ describe('executeAPIAgent — happy path dispatch', () => {
       'gpt-4o-mini',
       expect.any(String),
       'context',
+      undefined,
+      expect.any(Function),
     );
   });
 
@@ -127,6 +129,7 @@ describe('executeAPIAgent — happy path dispatch', () => {
       expect.any(String),
       'context',
       'https://my-azure.example.com',
+      expect.any(Function),
     );
   });
 

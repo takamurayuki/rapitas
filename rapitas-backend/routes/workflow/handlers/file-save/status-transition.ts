@@ -45,6 +45,8 @@ export async function computeAndApplyStatusTransition(params: {
   savedContent: string;
   /** A failing verify.md admitted at verify_done (task 1663). */
   lateFail?: boolean;
+  /** Throws once the saving run was stopped (in-process callers). */
+  assertOwnership?: () => void;
 }): Promise<StatusTransitionOutcome> {
   const { taskId, fileType, savedContent } = params;
   let completionReceipt: CompletionReviewReceipt | undefined;
@@ -172,7 +174,8 @@ export async function computeAndApplyStatusTransition(params: {
     log.info(`[Workflow] Question saved: transitioning ${currentStatus} → awaiting_question`);
     newStatus = 'awaiting_question';
   } else if (fileType === 'verify') {
-    const gate = await runVerifySaveGate({ taskId, currentStatus, savedContent });
+    const { assertOwnership } = params;
+    const gate = await runVerifySaveGate({ taskId, currentStatus, savedContent, assertOwnership });
     if (gate.replanned) {
       return {
         newStatus: 'research_done',
