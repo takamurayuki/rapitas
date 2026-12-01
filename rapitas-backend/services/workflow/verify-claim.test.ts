@@ -5,12 +5,11 @@
  * and a measured job: honest prose about failures is accepted when the
  * measurement backs the claim, and every mismatch is sent back.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runNamedTests } from '../agents/verification/named-tests';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
 import { validateVerify } from './phase-output-validator';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
@@ -274,6 +273,12 @@ describe('validateVerify with a verify-claim block', () => {
   });
 });
 
+// The runtime-smoke stage is not what this test is about; the rest runs for real.
+mock.module('../agents/verification/runtime-verification-stage', () => ({
+  runRuntimeVerificationStage: async () => null,
+}));
+const { runAutomatedVerification } = await import('../agents/verification/automated-verifier');
+
 describe('an empty diff with named tests (task 1699, measured for real)', () => {
   let root: string;
   beforeAll(() => {
@@ -297,9 +302,8 @@ describe('an empty diff with named tests (task 1699, measured for real)', () => 
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
   const measuredFrom = async (text: string): Promise<MeasuredVerification> => {
-    const check = await runNamedTests(root, [text]);
-    const test = check ?? { name: 'test' as const, ran: false, ok: true, errorCount: 0 };
-    return job({ ok: check ? check.ok : true, checks: [test] });
+    const r = await runAutomatedVerification(root, { planContent: text });
+    return job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
   };
 
   test('a passing named test backs the success claim with the measured counts', async () => {
@@ -316,6 +320,7 @@ describe('an empty diff with named tests (task 1699, measured for real)', () => 
       measured,
     );
     expect(r.ok).toBe(false);
+    expect(r.summary).toContain('job-not-ok');
   }, 60000);
 
   test('with no named test the claim still needs a measurement (unchanged)', async () => {

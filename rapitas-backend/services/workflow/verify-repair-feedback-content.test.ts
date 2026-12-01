@@ -21,6 +21,14 @@ describe('buildRepairFeedbackBlock failure labelling', () => {
     expect(block).not.toContain('根本原因');
   });
 
+  it('does not label a passing test whose name contains error or failed', () => {
+    const verify = [
+      '✓ services/p.test.ts:5 handles error responses',
+      '(pass) services/q.test.ts:6 reports failed uploads',
+    ].join('\n');
+    expect(buildRepairFeedbackBlock('検証失敗', 1, verify)).not.toContain('Failed test');
+  });
+
   it('labels failing lines in several runner formats', () => {
     const verify = [
       'FAIL services/a.test.ts:10 should X',

@@ -50,9 +50,9 @@ function reportsFailure(text: string): boolean {
  * following it up to the next location) are not failures.
  */
 function isFailingLocation(lines: string[], i: number): boolean {
-  if (reportsFailure(lines[i]))
-    return !PASS_MARK.test(lines[i]) || FAIL_MARK.test(lines[i].replace(PASS_MARK, ''));
+  // A pass marker is authoritative: a passing test may have 'error' or 'failed' in its name.
   if (PASS_MARK.test(lines[i])) return false;
+  if (reportsFailure(lines[i])) return true;
   if (i > 0 && !FAILURE_LOCATION_RE.test(lines[i - 1]) && reportsFailure(lines[i - 1])) return true;
   for (const l of lines.slice(i + 1, i + 3)) {
     if (FAILURE_LOCATION_RE.test(l)) break;
