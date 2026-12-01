@@ -17,6 +17,10 @@ mock.module('../../config/logger', () => ({
 }));
 
 let queuedTaskIds: number[] = [];
+let resultByTaskId = new Map<number, string>();
+let liveTaskIds = new Set<number>();
+let taskReadFails = false;
+let queueReadFails = false;
 let taskRows: Array<{
   id: number;
   status: string;
@@ -26,24 +30,51 @@ let taskRows: Array<{
 mock.module('../../config/database', () => ({
   prisma: {
     workflowQueueItem: {
-      findMany: async () => queuedTaskIds.map((taskId) => ({ taskId })),
+      findMany: async (args: { take?: number }) => {
+        if (queueReadFails) throw new Error('db unavailable');
+        return queuedTaskIds
+          .slice(0, args.take ?? queuedTaskIds.length)
+          .map((taskId) => ({ taskId, result: resultByTaskId.get(taskId) ?? null }));
+      },
     },
-    task: { findMany: async () => taskRows },
+    task: {
+      findMany: async () => {
+        if (taskReadFails) throw new Error('db unavailable');
+        return taskRows;
+      },
+    },
   },
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
-mock.module('./auto-run/auto-run-selection', () => ({ hasLiveExecution: async () => false }));
+mock.module('./auto-run/auto-run-selection', () => ({
+  hasLiveExecution: async (_db: unknown, taskId: number) => liveTaskIds.has(taskId),
+}));
 let heldTaskIds = new Set<number>();
 mock.module('./workflow-orchestrator-overlap-guard', () => ({
   isOverlapHeld: (taskId: number) => heldTaskIds.has(taskId),
 }));
 
 const { isDispatchableWaiter, resolveQueuedWaiters } = await import('./queue-starvation-waiters');
+const { buildParkResult } = await import('./auto-run/parallel/parked-mark');
+
+const PARKED = buildParkResult({
+  kind: 'recheck',
+  peerTaskIds: [2],
+  peerPrNumbers: [],
+  files: ['src/a.ts'],
+  since: '2026-12-02T00:00:00.000Z',
+  until: null,
+  reason: 'waiting for a peer',
+});
 
 const base = { status: 'todo', workflowStatus: 'draft', haltReason: null };
 
 beforeEach(() => {
   queuedTaskIds = [];
+  resultByTaskId = new Map<number, string>();
+  liveTaskIds = new Set<number>();
+  taskReadFails = false;
+  queueReadFails = false;
   taskRows = [];
   heldTaskIds = new Set<number>();
 });
@@ -97,5 +128,68 @@ describe('resolveQueuedWaiters — calendar phase-boundary hold (task 1174)', ()
     markTaskCalendarHold(1200, new Date(Date.now() + 60 * 60_000));
     expect(await resolveQueuedWaiters(1)).toEqual({ working: false, dispatchable: 0 });
     resetCalendarHoldState();
+  });
+});
+
+describe('resolveQueuedWaiters — parked items (task 1690)', () => {
+  const ready = { ...base, status: 'in-progress', workflowStatus: 'plan_approved' };
+
+  /** Queue `ids` in age order; the first `parked` of them carry the mark. */
+  function queue(ids: number[], parked: number): void {
+    queuedTaskIds = ids;
+    taskRows = ids.map((id) => ({ id, ...ready }));
+    resultByTaskId = new Map(ids.slice(0, parked).map((id) => [id, PARKED]));
+  }
+
+  const twentyOne = Array.from({ length: 21 }, (_, i) => i + 1);
+
+  test('待機中の項目だけなら発行可能は 0 件', async () => {
+    queue([1, 2], 2);
+    expect(await resolveQueuedWaiters(2)).toEqual({ working: false, dispatchable: 0 });
+  });
+
+  test('混在では待機中でない項目だけを数える', async () => {
+    queue([1, 2, 3], 1);
+    resultByTaskId.set(2, '{"phase":"x"}');
+    expect(await resolveQueuedWaiters(3)).toEqual({ working: false, dispatchable: 2 });
+  });
+
+  test('先頭20件が待機中でも21件目を数える', async () => {
+    queue(twentyOne, 20);
+    expect(await resolveQueuedWaiters(21)).toEqual({ working: false, dispatchable: 1 });
+  });
+
+  test('走査上限は待機中を除いた20件', async () => {
+    queue(twentyOne, 0);
+    expect(await resolveQueuedWaiters(21)).toEqual({ working: false, dispatchable: 20 });
+  });
+
+  test('21件目のタスクで実行が動いていれば working', async () => {
+    queue(twentyOne, 20);
+    liveTaskIds = new Set([21]);
+    expect(await resolveQueuedWaiters(21)).toEqual({ working: true, dispatchable: 0 });
+  });
+
+  test('待機中の項目のタスクで実行が動いていれば working のまま', async () => {
+    queue([1], 1);
+    liveTaskIds = new Set([1]);
+    expect(await resolveQueuedWaiters(1)).toEqual({ working: true, dispatchable: 0 });
+  });
+
+  test('タスクの読み取りに失敗しても待機中の項目は数えない', async () => {
+    queue([1, 2], 1);
+    taskReadFails = true;
+    expect(await resolveQueuedWaiters(2)).toEqual({ working: false, dispatchable: 1 });
+  });
+
+  test('キュー行の読み取りに失敗したら呼び出し側の件数を返す（通知を消さない）', async () => {
+    queue([1], 1);
+    queueReadFails = true;
+    expect(await resolveQueuedWaiters(3)).toEqual({ working: false, dispatchable: 3 });
+  });
+
+  test('キュー行が0件なら呼び出し側の件数を返す（既存の挙動）', async () => {
+    queue([], 0);
+    expect(await resolveQueuedWaiters(3)).toEqual({ working: false, dispatchable: 3 });
   });
 });
