@@ -14,8 +14,8 @@ import { advanceCompanions } from '../parallel/advance-companions';
 import { selectAndEnqueueNextTask } from '../auto-run-advance-select';
 import { markEventLoopSection } from '../../../system/event-loop-lag-watchdog';
 import {
-  formatStages,
   measureTickStages,
+  summarizeStages,
   timeStage,
   type TickStageReport,
 } from './tick-stage-timer';
@@ -47,53 +47,60 @@ export async function advanceThemeOnce(input: AdvanceThemeInput): Promise<void> 
   // WARN names advanceTheme as the likely culprit (concern #1040 — this
   // path was previously invisible to the watchdog's activeSections diagnostic).
   const releaseSection = markEventLoopSection('theme-auto-run-scheduler:advanceTheme');
-  let report: TickStageReport | null = null;
+  // Received through onReport so a throwing advance still has its breakdown.
+  const measured: { report?: TickStageReport } = {};
   const halt = (taskId: number) =>
     timeStage('iteration_budget', () => input.haltIfExceeded(taskId));
   try {
-    report = await measureTickStages(themeId, async () => {
-      if (currentTaskId) {
-        await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId));
-        if (!(await halt(currentTaskId))) {
-          await timeStage('active_advance', () =>
-            advanceActiveTask(
-              prisma,
-              themeId,
-              currentTaskId,
-              order,
-              globalActive,
-              lastRunAt,
-              barrierHoldSince,
-            ),
-          );
+    await measureTickStages(
+      themeId,
+      async () => {
+        if (currentTaskId) {
+          await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId));
+          if (!(await halt(currentTaskId))) {
+            await timeStage('active_advance', () =>
+              advanceActiveTask(
+                prisma,
+                themeId,
+                currentTaskId,
+                order,
+                globalActive,
+                lastRunAt,
+                barrierHoldSince,
+              ),
+            );
+          }
+        } else {
+          await selectAndEnqueueNextTask(prisma, themeId, order, globalActive, barrierHoldSince);
         }
-      } else {
-        await selectAndEnqueueNextTask(prisma, themeId, order, globalActive, barrierHoldSince);
-      }
-      // Task 1552: companions get the same per-task step, then a free
-      // per-theme slot is filled. With per-theme limit 1 and no companions
-      // this reads nothing beyond the settings row.
-      await advanceCompanions(
-        prisma,
-        themeId,
-        input.companionTasksJson,
-        order,
-        globalActive,
-        barrierHoldSince,
-        { haltIfExceeded: halt, select: true },
-      );
-    });
+        // Task 1552: companions get the same per-task step, then a free
+        // per-theme slot is filled. With per-theme limit 1 and no companions
+        // this reads nothing beyond the settings row.
+        await advanceCompanions(
+          prisma,
+          themeId,
+          input.companionTasksJson,
+          order,
+          globalActive,
+          barrierHoldSince,
+          { haltIfExceeded: halt, select: true },
+        );
+      },
+      (report) => {
+        measured.report = report;
+      },
+    );
   } finally {
     releaseSection();
     const tookMs = Date.now() - t0;
     // NOTE: diagnostic instrumentation for concern #966 (event-loop-lag WARN,
     // "steady-state" cluster) — helps pin down which theme's dispatch was slow.
-    // The WARN keeps its exact arguments (log filters match them); the stage
-    // breakdown (task 1673) goes to a separate info line.
+    // NOTE(task 1681): the stage breakdown moved onto the WARN itself — the daily
+    // log file keeps only warn and above, so the former info line was lost.
+    // The message is unchanged (log filters match it).
     if (tookMs > 1000) {
-      log.warn({ themeId, tookMs }, 'Slow theme advance');
-      if (report)
-        log.info({ themeId, tookMs, stages: formatStages(report) }, 'Slow theme advance stages');
+      const stages = measured.report ? summarizeStages(measured.report) : {};
+      log.warn({ themeId, tookMs, ...stages }, 'Slow theme advance');
     }
   }
 }
