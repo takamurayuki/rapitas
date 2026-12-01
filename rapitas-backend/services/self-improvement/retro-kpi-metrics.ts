@@ -13,10 +13,12 @@
 import { prisma } from '../../config/database';
 import { EXHAUSTED_CAUSE } from '../workflow/auto-merge-exhaustion';
 import { VERIFY_NON_CONVERGENCE_CAUSE } from '../workflow/blocked-task-policy';
+import { isCompletionTransition } from './completion-rows';
 
 /** A WorkflowTransition row as the per-task grouping core consumes it. */
 export interface RetroKpiTransitionRow {
   taskId: number;
+  fromStatus: string | null;
   toStatus: string | null;
   cause: string | null;
   createdAt: Date;
@@ -33,7 +35,7 @@ export interface RetroKpiTaskEventLite {
   taskId: number;
   /** Oldest transition of the task (any status, `draft` included). */
   firstTransitionAt: Date;
-  /** First `toStatus='completed'` transition time; null when never completed. */
+  /** First real completion (isCompletionTransition) time; null when never completed. */
   completedAt: Date | null;
   /** True when at least one `cause='verify_repair'` transition exists. */
   hadVerifyRepair: boolean;
@@ -109,7 +111,7 @@ export function groupRetroKpiTaskEvents(rows: RetroKpiTransitionRow[]): RetroKpi
     // First completion wins: a re-opened & re-completed task stays attributed
     // to the week it first completed so it never lands in two windows
     // (same convention as growth-ledger-metrics.ts groupTaskEvents).
-    if (row.toStatus === 'completed' && (!ev.completedAt || row.createdAt < ev.completedAt)) {
+    if (isCompletionTransition(row) && (!ev.completedAt || row.createdAt < ev.completedAt)) {
       ev.completedAt = row.createdAt;
     }
     if (row.cause === VERIFY_REPAIR_CAUSE) ev.hadVerifyRepair = true;
@@ -262,7 +264,7 @@ export async function computeRetroKpiMetrics(
   const transitions: RetroKpiTransitionRow[] = taskIds.length
     ? await prisma.workflowTransition.findMany({
         where: { taskId: { in: taskIds } },
-        select: { taskId: true, toStatus: true, cause: true, createdAt: true },
+        select: { taskId: true, fromStatus: true, toStatus: true, cause: true, createdAt: true },
       })
     : [];
 

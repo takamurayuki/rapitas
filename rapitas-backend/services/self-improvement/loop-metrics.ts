@@ -18,6 +18,7 @@ import {
   type CodeChangeBreakdown,
   type ImplementerRun,
 } from '../workflow/code-change-record/bounce-attribution';
+import { isCompletionTransition } from './completion-rows';
 import { classifyDiffReviewReason } from './diff-review-reason-classifier';
 import {
   summarizeBounces,
@@ -173,11 +174,9 @@ export function bucketTransitions(
     // NOTE: This counts WorkflowTransition rows, not distinct tasks — a
     // reopened/resumed task's re-completion is counted again. Callers using
     // this as a denominator for an "accepted success rate" must account for
-    // that (it is an execution-volume proxy, not a task count). Rows where
-    // fromStatus === toStatus === 'completed' (auto-merge/transition_rejected
-    // self-transitions) are state-invariant events, not new completions, and
-    // are excluded here.
-    if (row.toStatus === 'completed' && row.fromStatus !== 'completed') counts.completed++;
+    // that (it is an execution-volume proxy, not a task count). completed→completed
+    // rows count only for the completion causes (see completion-rows/).
+    if (isCompletionTransition(row)) counts.completed++;
     if (row.cause === 'verify_repair' || row.cause === 'ci_repair') bounceRefs[idx]!.push(row);
     switch (row.cause) {
       case 'research_critic_failed':

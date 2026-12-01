@@ -1,41 +1,15 @@
 'use client';
 // TaskAISection
-import { useEffect, useRef } from 'react';
 import type { Task, Resource, DeveloperModeConfig, UserSettings } from '@/types';
 import { AIAccordionPanel } from '@/feature/developer-mode/components/AIAccordionPanel';
 import { API_BASE_URL } from '@/utils/api';
 import { clearApiCache } from '@/lib/api-client';
 import { useTaskCacheStore } from '@/stores/task-cache-store';
 import { createLogger } from '@/lib/logger';
-import type {
-  ExecutionCapability,
-  CliAvailability,
-} from '@/feature/developer-mode/components/ai-accordion-panel/ExecutionCapabilityGuide';
-
-/** Provider ids that map to user-runnable CLIs (claude-code, codex, gemini). */
-const RUNNABLE_CLI_PROVIDERS = new Set(['claude', 'openai', 'gemini']);
-
-/**
- * Computes whether the task can actually run an agent right now.
- *
- * Capability priority: theme > working directory > usable CLI. When the CLI
- * probe hasn't returned (cliAvailability=null) we stay optimistic and
- * surface `ready` — execution itself will throw a clear error if no CLI is
- * actually installed.
- *
- * @param task - The task being viewed.
- * @param cli - Probe result from `/agent-availability?cliOnly=1`.
- * @returns The capability state consumed by ExecutionCapabilityGuide.
- */
-function deriveExecutionCapability(task: Task, cli: CliAvailability | null): ExecutionCapability {
-  if (!task.themeId || !task.theme) return 'no-theme';
-  if (!task.theme.workingDirectory) return 'no-working-directory';
-  if (cli === null) return 'ready';
-  const hasUsableCli = cli.providers.some(
-    (p) => RUNNABLE_CLI_PROVIDERS.has(p.provider) && p.available,
-  );
-  return hasUsableCli ? 'ready' : 'no-cli-available';
-}
+import { useSubtaskPolling } from './useSubtaskPolling';
+import { TaskAISectionSkeleton } from './TaskAISectionSkeleton';
+import { deriveExecutionCapability } from './execution-capability';
+import type { CliAvailability } from '@/feature/developer-mode/components/ai-accordion-panel/ExecutionCapabilityGuide';
 
 const logger = createLogger('TaskAISection');
 const API_BASE = API_BASE_URL;
@@ -142,64 +116,16 @@ export default function TaskAISection({
   isRestoringState,
   embedded = false,
 }: TaskAISectionProps) {
-  // NOTE: Poll for subtask status updates while execution is in progress.
-  // Refreshes the parent task every 5 seconds to pick up newly created subtasks
-  // and their status changes (todo → in-progress → done).
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  useEffect(() => {
-    if (isExecuting || isParallelExecutionRunning) {
-      // NOTE: Extended from 5s to 15s — this poll is for subtask discovery and status
-      // badges, not for the live execution log (that's useExecutionPolling at 1s).
-      // 15s is still fast enough to surface newly created subtasks without the
-      // tripled fetch rate causing noticeable backend load during parallel auto-run.
-      pollIntervalRef.current = setInterval(async () => {
-        try {
-          const res = await fetch(`${API_BASE}/tasks/${resolvedTaskId}`);
-          if (res.ok) {
-            const freshTask = await res.json();
-            setTask(freshTask);
-            // Sync the list cache so agent-created subtasks surface on the
-            // parent's card during the run without a reload.
-            useTaskCacheStore.getState().updateTaskLocally(taskId, freshTask);
-          }
-        } catch {
-          /* non-critical */
-        }
-      }, 15_000);
-    }
-    return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-    };
-  }, [isExecuting, isParallelExecutionRunning, resolvedTaskId, setTask, taskId]);
+  useSubtaskPolling({
+    active: isExecuting || isParallelExecutionRunning,
+    taskId,
+    resolvedTaskId,
+    setTask,
+  });
 
   // Show skeleton while execution status is being fetched
   if (isRestoringState) {
-    const skeleton = (
-      <div
-        className={
-          embedded
-            ? 'animate-pulse border-t border-zinc-200 dark:border-zinc-700'
-            : 'bg-white dark:bg-indigo-dark-900 rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden animate-pulse'
-        }
-      >
-        <div className="px-4 py-2.5 flex items-center gap-2 border-b border-zinc-100 dark:border-zinc-800">
-          <div className="w-4 h-4 bg-zinc-200 dark:bg-zinc-700 rounded" />
-          <div className="h-4 bg-zinc-200 dark:bg-zinc-700 rounded w-32" />
-        </div>
-        <div className="p-6">
-          <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-zinc-200 dark:bg-zinc-700" />
-            <div className="flex-1 space-y-3">
-              <div className="h-5 bg-zinc-200 dark:bg-zinc-700 rounded w-48" />
-              <div className="h-4 bg-zinc-200 dark:bg-zinc-700 rounded w-64" />
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    const skeleton = <TaskAISectionSkeleton embedded={embedded} />;
     if (embedded) return skeleton;
     return <div className="mb-6">{skeleton}</div>;
   }

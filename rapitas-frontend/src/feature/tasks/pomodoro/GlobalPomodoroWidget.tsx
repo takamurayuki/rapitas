@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Coffee, Pause, Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { openPomodoroFloatWindow } from './pomodoro-float-launcher';
@@ -12,6 +12,7 @@ import {
   type PomodoroState,
 } from './pomodoro-store';
 import { API_BASE_URL } from '@/utils/api';
+import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('GlobalPomodoroWidget');
@@ -55,9 +56,17 @@ export default function GlobalPomodoroWidget() {
     };
   }, []);
 
+  const pollHidden = usePollHidden();
+  const wasPollHidden = useRef<boolean | null>(null);
+  const polledTaskId = useRef<number | null>(null);
+
   // NOTE: All hooks must be placed before conditional returns
   useEffect(() => {
-    if (!state?._hasHydrated || !state?.isTimerRunning || !state?.taskId) return;
+    if (!state?._hasHydrated || !state?.isTimerRunning || !state?.taskId) {
+      wasPollHidden.current = null;
+      polledTaskId.current = null;
+      return;
+    }
 
     const controller = new AbortController();
 
@@ -70,7 +79,7 @@ export default function GlobalPomodoroWidget() {
           // the lifetime of this mount (2026-09-03 pool-starvation incident).
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
         });
-        if (!res.ok) {
+        if (!controller.signal.aborted && !res.ok) {
           // Stop timer if task not found
           logger.info('Task not found, stopping timer');
           stopTimer();
@@ -82,17 +91,26 @@ export default function GlobalPomodoroWidget() {
       }
     };
 
-    // Initial check
-    checkTaskExists();
+    // Check on start and on return from the background; going to the
+    // background only re-arms the timer.
+    if (
+      polledTaskId.current !== state.taskId ||
+      wasPollHidden.current === null ||
+      (wasPollHidden.current && !pollHidden)
+    ) {
+      checkTaskExists();
+    }
+    wasPollHidden.current = pollHidden;
+    polledTaskId.current = state.taskId;
 
-    // Check every 30 seconds
-    const intervalId = setInterval(checkTaskExists, 30000);
+    // Every 30 seconds, stretched while backgrounded
+    const intervalId = setInterval(checkTaskExists, resolvePollInterval(30000, pollHidden));
 
     return () => {
       controller.abort();
       clearInterval(intervalId);
     };
-  }, [state?._hasHydrated, state?.isTimerRunning, state?.taskId, stopTimer]);
+  }, [state?._hasHydrated, state?.isTimerRunning, state?.taskId, stopTimer, pollHidden]);
 
   // NOTE: Render nothing before mount or when state is unset (hydration safety)
   if (!mounted || !state) return null;

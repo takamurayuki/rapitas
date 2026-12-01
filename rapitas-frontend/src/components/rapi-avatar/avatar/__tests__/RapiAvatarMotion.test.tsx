@@ -246,13 +246,12 @@ describe('the shared clock', () => {
     expect(delay(container, 'bob')).toBeCloseTo(0);
   });
 
-  // globals.css pauses every animation in a hidden window; SMIL ignored that,
-  // and a paused loop would come back out of phase.
-  it('keeps the loops running while the window is hidden', () => {
+  // globals.css pauses every animation in a hidden window; the loops must not
+  // carry a rule that wins over it.
+  it('carries no rule that keeps the loops running while the window is hidden', () => {
     const { container } = render(<RapiAvatar state="idle" />);
-    expect(css(container)).toMatch(
-      /\[data-app-hidden='true'\] \[data-rapi-motion\]\s*\{\s*animation-play-state: running !important;/,
-    );
+    expect(css(container)).not.toMatch(/animation-play-state\s*:\s*running/);
+    expect(css(container)).not.toContain('data-app-hidden');
   });
 });
 

@@ -12,11 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { usePreviewInteraction } from './usePreviewInteraction';
-
-/** How often to re-fetch the screenshot while the preview is active. */
-const SCREENSHOT_INTERVAL_MS = 3_000;
-/** How often to re-check status while 'starting', to settle a start attempt this page has no direct connection to (see the poll effect below). */
-const STATUS_POLL_MS = 2_000;
+import { useTaskPreviewPolling } from './useTaskPreviewPolling';
 
 export type PreviewState =
   | { phase: 'checking' }
@@ -48,20 +44,12 @@ export function useTaskPreview(taskId: number) {
   // so it always keeps the original headless behavior.
   const [headlessMode, setHeadlessMode] = useState(true);
   const objectUrlRef = useRef<string | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   // Bumped by handleStart/handleStop — lets a still-in-flight handleStart
   // notice it's been superseded (the user clicked Stop, or clicked Start
   // again) and skip applying its now-stale response, instead of reviving a
   // session the user already asked to stop.
   const requestIdRef = useRef(0);
-
-  const clearPoll = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  }, []);
 
   /** Applies a screenshot blob (from either the polling fetch or an interaction's own response) as the displayed frame. */
   const applyScreenshotBlob = useCallback((blob: Blob) => {
@@ -128,50 +116,7 @@ export function useTaskPreview(taskId: number) {
     };
   }, [taskId]);
 
-  // While 'starting', poll status until it settles — covers both the normal
-  // handleStart flow (its own long-held POST /preview/start response
-  // usually gets there first; this is a harmless backstop) AND, critically,
-  // a page reload that landed mid-start (the restore effect above set
-  // 'starting' from `pending`): that reload's fresh JS context has no
-  // connection to the original request, so without this poll the UI would
-  // stay on "starting" forever even once the backend finishes. Guarded by
-  // requestIdRef so a Stop clicked during this window (which bumps it) isn't
-  // clobbered by a stale poll response arriving after; the functional
-  // setState additionally checks `prev.phase === 'starting'` so a poll tick
-  // already in flight when handleStart's own response lands (with a more
-  // specific error message) can't overwrite it with a bare 'idle' a moment
-  // later.
-  useEffect(() => {
-    if (state.phase !== 'starting') return;
-    const myRequestId = requestIdRef.current;
-    const poll = setInterval(async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/tasks/${taskId}/preview/status`);
-        if (!res.ok || myRequestId !== requestIdRef.current) return;
-        const body = (await res.json()) as { active: boolean; url?: string; pending?: boolean };
-        if (body.active && body.url) {
-          const { url } = body;
-          setState((prev) => (prev.phase === 'starting' ? { phase: 'active', url } : prev));
-        } else if (!body.pending) {
-          // The in-flight attempt finished (failed) while this page wasn't
-          // watching it directly — no error detail to show, just stop
-          // showing a "starting" spinner for an attempt that's over.
-          setState((prev) => (prev.phase === 'starting' ? { phase: 'idle' } : prev));
-        }
-      } catch {
-        /* transient — keep polling */
-      }
-    }, STATUS_POLL_MS);
-    return () => clearInterval(poll);
-  }, [state.phase, taskId]);
-
-  // Poll screenshots while active.
-  useEffect(() => {
-    if (state.phase !== 'active') return;
-    fetchScreenshot();
-    pollRef.current = setInterval(fetchScreenshot, SCREENSHOT_INTERVAL_MS);
-    return clearPoll;
-  }, [state.phase, fetchScreenshot, clearPoll]);
+  useTaskPreviewPolling({ taskId, phase: state.phase, requestIdRef, setState, fetchScreenshot });
 
   // Revoke the last object URL on unmount so it doesn't leak.
   useEffect(() => {
@@ -274,7 +219,6 @@ export function useTaskPreview(taskId: number) {
 
   const handleStop = async () => {
     requestIdRef.current++; // invalidate any in-flight handleStart's response
-    clearPoll();
     // Transition through a "stopping" state that keeps showing the last
     // screenshot (dimmed, with a spinner) instead of jumping straight to the
     // idle placeholder — an instant cut felt to the user like the screen had

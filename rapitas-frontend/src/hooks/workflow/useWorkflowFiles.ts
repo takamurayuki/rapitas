@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import type { WorkflowFile, WorkflowStatus, WorkflowPathInfo } from '@/types';
 import { API_BASE_URL } from '@/utils/api';
 import { sharedEventSource } from '@/lib/sse/shared-event-source';
-import { isPollHidden } from '@/hooks/common/poll-interval';
+import { isPollHidden, resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
 
 /**
@@ -62,43 +62,56 @@ export function useWorkflowFiles(taskId: number | null) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInitialFetch = useRef(true);
+  const inFlightTasks = useRef(new Set<number>());
+  const pendingTasks = useRef(new Set<number>());
 
-  const fetchFiles = useCallback(async () => {
-    if (!taskId) return;
-
-    // NOTE: Show loading only on initial fetch (keep previous data during refetch)
-    if (isInitialFetch.current) {
-      setIsLoading(true);
-    }
-    setError(null);
-
-    try {
-      // no-store so polled refetches always get the agent's latest md writes
-      // (never a cached response).
-      const res = await fetch(`${API_BASE_URL}/workflow/tasks/${taskId}/files`, {
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+  const fetchFiles = useCallback(
+    async function readFiles(refreshAfterFlight = false): Promise<void> {
+      if (!taskId) return;
+      if (inFlightTasks.current.has(taskId)) {
+        // SSEが示す更新は捨てず、取得終了後に再確認する。復帰の重複は待ち合わせだけ。
+        if (refreshAfterFlight) pendingTasks.current.add(taskId);
+        return;
       }
-      const data = await res.json();
-      const nextFiles: WorkflowFilesData = {
-        research: data.research,
-        question: data.question,
-        plan: data.plan,
-        verify: data.verify,
-      };
-      setFiles((prev) => (prev && filesDataEqual(prev, nextFiles) ? prev : nextFiles));
-      setWorkflowStatus(data.workflowStatus || null);
-      setWorkflowPath(data.path || null);
-      setVerifyReview(data.verifyReview ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('useWorkflowFiles.fetchFailed'));
-    } finally {
-      setIsLoading(false);
-      isInitialFetch.current = false;
-    }
-  }, [taskId, t]);
+      inFlightTasks.current.add(taskId);
+
+      // NOTE: Show loading only on initial fetch (keep previous data during refetch)
+      if (isInitialFetch.current) {
+        setIsLoading(true);
+      }
+      setError(null);
+
+      try {
+        // no-store so polled refetches always get the agent's latest md writes
+        // (never a cached response).
+        const res = await fetch(`${API_BASE_URL}/workflow/tasks/${taskId}/files`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        const nextFiles: WorkflowFilesData = {
+          research: data.research,
+          question: data.question,
+          plan: data.plan,
+          verify: data.verify,
+        };
+        setFiles((prev) => (prev && filesDataEqual(prev, nextFiles) ? prev : nextFiles));
+        setWorkflowStatus(data.workflowStatus || null);
+        setWorkflowPath(data.path || null);
+        setVerifyReview(data.verifyReview ?? null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t('useWorkflowFiles.fetchFailed'));
+      } finally {
+        inFlightTasks.current.delete(taskId);
+        setIsLoading(false);
+        isInitialFetch.current = false;
+        if (pendingTasks.current.delete(taskId)) void readFiles();
+      }
+    },
+    [taskId, t],
+  );
 
   // Reset to initial fetch when taskId changes
   useEffect(() => {
@@ -108,7 +121,11 @@ export function useWorkflowFiles(taskId: number | null) {
     setWorkflowPath(null);
     setVerifyReview(null);
     fetchFiles();
-  }, [fetchFiles]);
+    const pending = pendingTasks.current;
+    return () => {
+      if (taskId) pending.delete(taskId);
+    };
+  }, [fetchFiles, taskId]);
 
   // Live status: the header badge and approval flow read `workflowStatus` from
   // this hook, but until now it was fetched once per taskId, so a phase change
@@ -120,7 +137,7 @@ export function useWorkflowFiles(taskId: number | null) {
     const onTaskEvent = (event: MessageEvent) => {
       try {
         const data = JSON.parse(event.data) as { taskId?: number };
-        if (data?.taskId === taskId) void fetchFiles();
+        if (data?.taskId === taskId) void fetchFiles(true);
       } catch {
         // Malformed payload — ignore; the next event or fallback poll catches up.
       }
@@ -131,13 +148,21 @@ export function useWorkflowFiles(taskId: number | null) {
     return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
   }, [taskId, fetchFiles]);
 
+  const hidden = usePollHidden();
+  const wasHidden = useRef(false);
   useEffect(() => {
     if (workflowStatus !== 'in_progress') return;
-    const timer = setInterval(() => {
-      if (!isPollHidden()) void fetchFiles();
-    }, REVIEW_REFRESH_MS);
+    // Return from the background: catch up now instead of at the next tick.
+    if (wasHidden.current && !hidden) void fetchFiles();
+    wasHidden.current = hidden;
+    const timer = setInterval(
+      () => {
+        if (!isPollHidden()) void fetchFiles();
+      },
+      resolvePollInterval(REVIEW_REFRESH_MS, hidden),
+    );
     return () => clearInterval(timer);
-  }, [workflowStatus, fetchFiles]);
+  }, [workflowStatus, fetchFiles, hidden]);
 
   const hasAnyFile = useMemo(() => {
     if (!files) return false;

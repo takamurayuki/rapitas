@@ -9,7 +9,8 @@
  */
 import { useEffect, useRef } from 'react';
 import { sharedEventSource } from '@/lib/sse/shared-event-source';
-import { isPollHidden } from '../poll-interval';
+import { isPollHidden, resolvePollInterval } from '../poll-interval';
+import { subscribeAppHidden } from '../app-visibility-store';
 
 /** A part of the server state that has its own change hash. */
 export type HomeStateTopic = 'tasks' | 'executions';
@@ -97,6 +98,14 @@ export function useHomeStateSync(
       }
     };
 
+    // Stretched while backgrounded; re-armed whenever visibility flips.
+    const armFallback = () => {
+      if (fallbackTimer) clearInterval(fallbackTimer);
+      fallbackTimer = setInterval(
+        () => void run(),
+        resolvePollInterval(fallbackMs, isPollHidden()),
+      );
+    };
     const stopFallback = () => {
       if (fallbackTimer) clearInterval(fallbackTimer);
       fallbackTimer = null;
@@ -105,7 +114,7 @@ export function useHomeStateSync(
       live = false;
       if (staleTimer) clearTimeout(staleTimer);
       staleTimer = null;
-      if (!fallbackTimer) fallbackTimer = setInterval(() => void run(), fallbackMs);
+      if (!fallbackTimer) armFallback();
     };
 
     const onSignal = (event: MessageEvent) => {
@@ -124,8 +133,15 @@ export function useHomeStateSync(
       if (watched.some((topic) => signal[topic] !== base?.[topic])) void run();
     };
 
+    const rearmOnVisibility = () => {
+      if (fallbackTimer) armFallback();
+    };
     loseSignal();
-    const unsubscribe: Array<() => void> = [];
+    const unsubscribe: Array<() => void> = [subscribeAppHidden(rearmOnVisibility)];
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', rearmOnVisibility);
+      unsubscribe.push(() => document.removeEventListener('visibilitychange', rearmOnVisibility));
+    }
     // jsdom and other non-browser hosts have no EventSource: keep polling there.
     if (typeof EventSource !== 'undefined') {
       unsubscribe.push(
