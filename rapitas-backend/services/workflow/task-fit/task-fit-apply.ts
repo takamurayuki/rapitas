@@ -10,6 +10,13 @@
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { recordTransition } from '../transition-recorder';
+import {
+  dropExcludedDecisionLines,
+  decisionSummary,
+  readDecisionSummary,
+  rewriteLegacyDecisions,
+  INVESTIGATION_DECISION_HEADING,
+} from '../plan-decision/split-exclusion';
 import type { FitDecision, FitSplitPart, TaskFit } from './task-fit';
 import type { DroppedDependency } from './auto-split/task-fit-split-parts';
 import { DESIGN_QUESTION_PREFIX, SPLIT_OPTION, SPLIT_QUESTION_ID } from './task-fit-question';
@@ -27,7 +34,7 @@ export const TASK_FIT_CAUSES = {
 } as const;
 
 /** Heading of the section the decisions are written under. */
-export const DECISION_HEADING = '## 決定事項（調査の判定）';
+export const DECISION_HEADING = INVESTIGATION_DECISION_HEADING;
 
 /**
  * What the question's metadata keeps so the answer can be applied. `deferred`:
@@ -85,16 +92,18 @@ export async function recordTaskFit(
  * @returns The new description / 新しい説明
  */
 export function withDecisions(description: string, decisions: Decision[]): string {
-  const lines = description.split('\n');
+  const lines = rewriteLegacyDecisions(description, decisions).split('\n');
   const start = lines.findIndex((l) => l.trim() === DECISION_HEADING);
   const next = lines.findIndex((l, i) => i > start && /^##?\s/.test(l));
   const end = next < 0 ? lines.length : next;
   const head = start < 0 ? lines : lines.slice(0, start);
   const tail = start < 0 ? [] : lines.slice(end);
   const kept = (start < 0 ? [] : lines.slice(start + 1, end)).filter(
-    (l) => l.startsWith('- ') && !decisions.some((d) => l.startsWith(`- ${oneLine(d.summary)}: `)),
+    (l) =>
+      l.startsWith('- ') &&
+      !decisions.some((d) => readDecisionSummary(l) === decisionSummary(d.summary)),
   );
-  const added = decisions.map((d) => `- ${oneLine(d.summary)}: ${oneLine(d.text)}`);
+  const added = decisions.map((d) => `- ${decisionSummary(d.summary)}: ${oneLine(d.text)}`);
   return [
     head.join('\n').trimEnd(),
     [DECISION_HEADING, ...kept, ...added].join('\n'),
@@ -114,7 +123,10 @@ async function writeDecisions(taskId: number, decisions: Decision[]): Promise<vo
   if (!row) return;
   await prisma.task.update({
     where: { id: taskId },
-    data: { description: withDecisions(row.description ?? '', decisions) },
+    // A decision a split did not carry here must not be written back (#1661).
+    data: {
+      description: dropExcludedDecisionLines(withDecisions(row.description ?? '', decisions)),
+    },
   });
 }
 
