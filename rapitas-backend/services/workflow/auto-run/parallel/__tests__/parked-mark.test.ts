@@ -8,7 +8,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildParkResult,
+  buildUnparkedResult,
+  carriedResultKeys,
   isParkStillHeld,
+  isParkableResult,
   isParkedResult,
   parseParkResult,
   type ParkMark,
@@ -43,6 +46,51 @@ describe('parked mark format', () => {
     expect(isParkedResult('{"repairResume":{}}')).toBe(false);
     expect(parseParkResult('{"parked":')).toBeNull();
     expect(parseParkResult('{"parked":{"kind":"bogus"}}')).toBeNull();
+  });
+});
+
+describe('state kept beside the mark', () => {
+  const boundary = '{"ciRepairBoundaryPhase":"plan_approved"}';
+
+  test('carried state keeps `parked` first and comes back on unpark', () => {
+    const m = mark({ peerTaskIds: [7] });
+    const raw = buildParkResult(m, carriedResultKeys(boundary));
+    expect(isParkedResult(raw)).toBe(true);
+    expect(parseParkResult(raw)).toEqual(m);
+    expect(carriedResultKeys(raw)).toEqual({ ciRepairBoundaryPhase: 'plan_approved' });
+    expect(buildUnparkedResult(raw)).toBe(boundary);
+    expect(buildUnparkedResult(buildParkResult(m))).toBeNull();
+  });
+
+  test('a `parked` key in the carried state never replaces the new mark', () => {
+    const m = mark({ peerTaskIds: [7] });
+    const raw = buildParkResult(m, { ciRepairBoundaryPhase: 'x', parked: { kind: 'old' } });
+    expect(parseParkResult(raw)).toEqual(m);
+  });
+
+  test('unreadable values carry nothing', () => {
+    for (const value of [null, undefined, '', '{', '[1]', '1', 'null', '{}']) {
+      expect(carriedResultKeys(value)).toEqual({});
+    }
+  });
+
+  test('only null, the mark and the acquisition value may be parked over', () => {
+    expect(isParkableResult(null)).toBe(true);
+    expect(isParkableResult(boundary)).toBe(true);
+    expect(isParkableResult(buildParkResult(mark({})))).toBe(true);
+    expect(isParkableResult(buildParkResult(mark({}), carriedResultKeys(boundary)))).toBe(true);
+    for (const value of [
+      '',
+      '{',
+      '[]',
+      '{}',
+      '{"ciRepairBoundaryPhase":"x","ciRepairAdmission":{}}',
+      '{"ciRepairBoundaryPhase":"x","ciRepairYield":{}}',
+      '{"ciRepairContinuation":{}}',
+      '{"completedAt":"x"}',
+    ]) {
+      expect(isParkableResult(value)).toBe(false);
+    }
   });
 });
 

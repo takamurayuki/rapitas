@@ -15,7 +15,7 @@ import type { WorkflowAdvanceResult } from './workflow-agent-executor';
 import type { QueueItem } from './workflow-queue';
 import type { GuardedQueue } from './workflow-runner-queue-guard';
 import { logPhaseFailure } from './workflow-runner-item-helpers';
-import { isParkedResult, type ParkMark } from './auto-run/parallel/parked-mark';
+import { isParkableResult, type ParkMark } from './auto-run/parallel/parked-mark';
 import { parkAndReleaseSlot, type ParkReleaseDeps } from './auto-run/parallel/park-release';
 
 const log = createLogger('workflow-runner');
@@ -24,7 +24,7 @@ const log = createLogger('workflow-runner');
  * Priority of a CI repair item. NOTE: mirrors CI_REPAIR_PRIORITY in
  * auto-run/ci-wait/ci-repair-admission.ts — not imported, to keep that module
  * graph out of the runner. A repair item is never parked: its admission lives in
- * `result`, which the mark would overwrite.
+ * `result`, which the park must not disturb.
  */
 const CI_REPAIR_PRIORITY = 60;
 
@@ -89,7 +89,7 @@ async function tryPark(
     })) as { themeId: number | null; result: string | null } | null;
     if (row?.themeId == null) return 'fallback';
     // Other state in result (a repair continuation) would be lost under the mark.
-    if (row.result != null && !isParkedResult(row.result)) return 'fallback';
+    if (!isParkableResult(row.result)) return 'fallback';
     const outcome = await (deps.park ?? parkAndReleaseSlot)(
       prisma,
       {
@@ -100,10 +100,21 @@ async function tryPark(
         mark,
         // The runner owns a running item; a stop that cancelled it first wins.
         fromStatuses: ['running'],
+        // Keeps the acquisition's value beside the mark; refuses a result changed since the read.
+        expectedResult: row.result,
       },
       deps,
     );
     if (outcome === 'not_member') return 'fallback';
+    if (outcome === 'not_queued') {
+      // A result written since the read ends here too: a still-running item would be
+      // stranded unless the legacy path re-queues it.
+      const latest = await prisma.workflowQueueItem.findFirst({
+        where: { id: ctx.item.id },
+        select: { status: true },
+      });
+      return latest?.status === 'running' ? 'fallback' : 'handled';
+    }
     if (outcome === 'parked') {
       ctx.broadcast(ctx.item.id, ctx.item.taskId, 'execution_requeued', ctx.currentStatus);
     }
