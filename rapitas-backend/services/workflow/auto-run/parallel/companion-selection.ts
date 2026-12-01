@@ -38,6 +38,7 @@ import { markPlanlessCompanion } from './recheck/recheck-companion-mark';
 import type { PlanlessAdmission } from './parallel-filter';
 import { timeStage, withTimedPlanReads } from '../tick/tick-stage-timer';
 import { selectWithReuse } from '../selection-reuse';
+import { loadCompanionSkipTaskIds, selectExcludingStaleTerminal } from '../tick-reads';
 import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
@@ -149,34 +150,8 @@ async function selectCompanionTaskOnce(
       .map((p) => ({ taskId: p.taskId, sameTheme: false })),
   ];
 
-  const skipRows = await prisma.task
-    .findMany({
-      where: {
-        themeId,
-        OR: [
-          { status: 'blocked' },
-          // A re-run needs the head path's stale-terminal reset; leave it to the head.
-          { workflowStatus: { in: ['verify_done', 'completed'] } },
-        ],
-      },
-      select: { id: true },
-    })
-    .catch(() => [] as Array<{ id: number }>);
-  const halted = await (
-    prisma.task as unknown as {
-      findMany: (args: unknown) => Promise<Array<{ id: number }>>;
-    }
-  )
-    .findMany({ where: { themeId, haltReason: { not: null } }, select: { id: true } })
-    .catch(() => [] as Array<{ id: number }>);
-  const skipIds = [
-    ...new Set([
-      ...ids,
-      ...peers.map((p) => p.taskId),
-      ...skipRows.map((t) => t.id),
-      ...halted.map((t) => t.id),
-    ]),
-  ];
+  const excluded = await loadCompanionSkipTaskIds(prisma, themeId);
+  const skipIds = [...new Set([...ids, ...peers.map((p) => p.taskId), ...excluded])];
 
   const openPrs = await timeStage('pr_ci_read', () =>
     getOpenAutoPrsForRepository(prisma, themeId).catch(() => []),
@@ -210,16 +185,19 @@ async function selectCompanionTaskOnce(
       scope: scopeOverlap,
     },
     context: filter.reuseContext ?? null,
+    // Task 1683: inside `run`, so a stored refusal never names a finished candidate.
     run: () =>
-      selectNextTask(
-        prisma,
-        themeId,
-        order,
-        skipIds,
-        globalActive,
-        null,
-        scopeOverlap,
-        filterCiWaitOverlap(scopeOverlap, filter),
+      selectExcludingStaleTerminal(prisma, themeId, skipIds, (excluded) =>
+        selectNextTask(
+          prisma,
+          themeId,
+          order,
+          excluded,
+          globalActive,
+          null,
+          scopeOverlap,
+          filterCiWaitOverlap(scopeOverlap, filter),
+        ),
       ),
   });
   logParallelRejections(themeId, result.rejected, 'companion');

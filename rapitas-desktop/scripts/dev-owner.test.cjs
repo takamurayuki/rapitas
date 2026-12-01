@@ -53,14 +53,11 @@ function deps(rows, opts = {}) {
 
 test('the backend start passes the owner token, so the exit-75 restart inherits it', () => {
   const src = source('dev.js');
-  const start = src.slice(
-    src.indexOf('function startBackend('),
-    src.indexOf('function startBackend(') + 4000,
-  );
+  const [, start] = source('dev-stack/backend/start.cjs').split('function startBackend(');
   assert.match(start, /env: devOwner\.buildOwnedEnv\([\s\S]*ownerToken\(\),\s*\)/);
-  assert.match(start, /devOwner\.recordSpawnIdentitySync\(backend\)/);
+  assert.match(start, /devOwner\.recordSpawnIdentitySync\(state\.backend\)/);
   // restartBackendInner starts the backend through startBackend again.
-  const restart = src.slice(src.indexOf('async function restartBackendInner('));
+  const restart = source('dev-stack/backend/restart.cjs').split('function restartBackendInner(')[1];
   assert.match(restart.slice(0, 6000), /startBackend\(/);
   // The frontend gets the same token.
   const front = src.slice(src.indexOf('function startFrontendProcess('));
@@ -511,6 +508,8 @@ test('restart, cleanup and port freeing go through the allow-listed sources', ()
     src,
     /const own = \(source, reason, extra\) => \(\{ source, backendPolicy: OWN_BACKEND/,
   );
-  assert.match(src, /killProcessTree\(backend, 'dev-restart-backend', OWN_BACKEND\)/);
+  const stop = source('dev-stack/backend/stop.cjs');
+  assert.match(stop, /killProcessTree\(state\.backend, 'dev-restart-backend', ownBackendPolicy\)/);
+  assert.match(src, /ownBackendPolicy: OWN_BACKEND,/);
   assert.match(src, /killProcessTree\(backend, 'dev-cleanup', OWN_BACKEND\)/);
 });
