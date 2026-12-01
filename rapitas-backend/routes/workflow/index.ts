@@ -21,6 +21,7 @@ import phaseTimelineRoute from './phase-timeline.routes';
 import queueSlotReleaseRoute from './queue-slot-release.routes';
 import resumeConditionRoute from './resume-condition.routes';
 import reviewHoldRoute from './review-hold.routes';
+import themeSlotReleaseRoute from './theme-slot-release.routes';
 
 export { workflowRoutes } from './core/workflow';
 export { workflowRolesRoutes } from './core/workflow-roles';
@@ -45,4 +46,5 @@ export const workflowDomainRoutes = new Elysia()
   .use(phaseTimelineRoute)
   .use(queueSlotReleaseRoute)
   .use(resumeConditionRoute)
-  .use(reviewHoldRoute);
+  .use(reviewHoldRoute)
+  .use(themeSlotReleaseRoute);

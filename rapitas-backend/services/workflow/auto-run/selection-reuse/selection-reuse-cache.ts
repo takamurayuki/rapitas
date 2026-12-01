@@ -135,6 +135,9 @@ function isStorable(
 ): boolean {
   if (result.found || !REUSABLE_REASONS.has(result.reason)) return false;
   if (result.rejected?.some((r) => r.reason === 'filter_error')) return false;
+  // Task 1600: a parked wait can end by time (operator hold, overlap ceiling) or by a PR or mark
+  // the fingerprint does not read, so a refusal that names one is judged again every tick.
+  if (result.rejected?.some((r) => r.reason.startsWith('parked_'))) return false;
   if (context.facts.degraded) return false;
   // readWorkflowFile turns a failed query into null: a plan row that exists
   // but was read as null means the judgement used a missing plan by mistake.

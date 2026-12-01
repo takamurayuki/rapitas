@@ -65,6 +65,12 @@ describe('pass and hold', () => {
     const r = await run();
     expect(r).toMatchObject({ done: true, result: { skipped: true, status: 'plan_approved' } });
     expect(r.done && r.result.held).toContain('task 10');
+    // Task 1600: the runner parks on these — the kind, the opponent and the files.
+    expect(r.done && r.result).toMatchObject({
+      holdKind: 'recheck',
+      holdPeerTaskIds: [10],
+      holdFiles: ['rapitas-backend/services/alpha/a.ts'],
+    });
     expect(heldMeta()).toEqual([
       expect.objectContaining({
         opponentTaskId: 10,
@@ -207,7 +213,10 @@ describe('when the gate applies', () => {
   test('an unconsumed mark without a slot → held as not_enrolled (G1)', async () => {
     w.sets[1] = runningSet(10);
     w.plans[20] = plan('rapitas-backend/services/alpha/a.ts');
-    expect(await run()).toMatchObject({ done: true, result: { skipped: true } });
+    const r = await run();
+    expect(r).toMatchObject({ done: true, result: { skipped: true } });
+    // Task 1600: a hold with no opponent cannot tell when it ends — it is not parked.
+    expect(r.done && r.result.holdKind).toBeUndefined();
     expect(heldMeta()[0]).toMatchObject({ opponentTaskId: null, reason: 'not_enrolled' });
     expect(getRecheckHold(20)).toMatchObject({ exempt: false });
   });

@@ -22,7 +22,6 @@ import { buildPhaseTabs } from './build-phase-tabs';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
-import { usePhaseFocusStore } from './phase-focus-store';
 
 const POLL_INTERVAL_MS = 5000;
 const SEARCH_DEBOUNCE_MS = 200;
@@ -128,20 +127,6 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
     () => buildPhaseTabs(phases, plannedMode, isTerminalStatus),
     [phases, plannedMode, isTerminalStatus],
   );
-
-  // 表示できたときだけ要求を消費する。未取得・対象なしならリンク側で理由を表示する。
-  const canFocusImplement =
-    !(loading && phases.length === 0) &&
-    (phases.length > 0 || isRunning) &&
-    tabs.some((tab) => tab.phaseType === 'implement');
-  const focusRequest = usePhaseFocusStore((s) => s.request);
-  useEffect(() => {
-    if (focusRequest?.taskId !== taskId || !canFocusImplement) return;
-    manualNavRef.current = true;
-    setSelectedPhase('implement');
-    setSelectedIteration(null);
-    usePhaseFocusStore.getState().clear();
-  }, [focusRequest, taskId, canFocusImplement]);
 
   const currentPhase = phases.find((p) => p.phaseType === selectedPhase) ?? null;
   const iterations = currentPhase?.iterations ?? [];

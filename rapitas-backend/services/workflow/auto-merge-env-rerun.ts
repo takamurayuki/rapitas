@@ -21,6 +21,7 @@ import { ghPath, readHeadSha, readPrChecks } from './auto-merge-checks';
 import type { PrCheck } from './auto-merge-checks';
 import { matchEnvFailureSignature } from './auto-merge-env-failure-signatures';
 import type { Candidate } from './auto-merge-candidates';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
 
 const execAsync = promisify(exec);
 const log = createLogger('workflow:auto-merge-env-rerun');
@@ -204,10 +205,11 @@ export async function handleEnvFailureRerun(
   }
   if (rerun.length === 0) return false;
 
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: ENV_FAILURE_RERUN_CAUSE,
     phase: 'verify',

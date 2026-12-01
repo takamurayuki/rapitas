@@ -26,6 +26,7 @@ import { recordTransition } from './transition-recorder';
 import { ghPath, readHeadSha } from './auto-merge-checks';
 import type { PrCheck } from './auto-merge-checks';
 import type { Candidate } from './auto-merge-candidates';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { settleUnrerunnable } from './cancelled-jobs';
 
 const execAsync = promisify(exec);
@@ -169,10 +170,11 @@ export async function handleCancelledChecks(
   }
   if (rerun.length === 0) return stillRunning ? null : settleUnrerunnable(c, cancelled);
 
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: CANCELLED_RERUN_CAUSE,
     phase: 'verify',

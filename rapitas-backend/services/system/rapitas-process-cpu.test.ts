@@ -4,17 +4,131 @@
  * Task 1553: the resource gate must judge on the CPU of rapitas's own process
  * tree (backend + agents + verification children, grandchildren included),
  * averaged over a window — never on other applications' load.
+ *
+ * Task 1682: the snapshot goes through the persistent reader when it is on, and
+ * the sampler pid it reports is the reader's (or the one-shot child's).
  */
-import { describe, test, expect } from 'bun:test';
-import {
+import { afterEach, beforeEach, describe, test, expect, mock } from 'bun:test';
+import * as realChildProcess from 'child_process';
+import { EventEmitter } from 'events';
+import type { ProcSample } from './rapitas-process-cpu';
+
+type Callback = (err: Error | null, stdout: string, stderr: string) => void;
+const execFiles: string[] = [];
+const cpuBody = (cpu: number) => `100,4,${cpu}\n200,100,5000`;
+
+/** A fake reader child: answers each request line through `behave`. */
+type FakeReader = EventEmitter & { pid: number; kills: number; reply: (o: object) => void };
+const readers: FakeReader[] = [];
+let behave: ((req: { id: number }, child: FakeReader) => void) | undefined;
+const answer = (req: { id: number }, child: FakeReader) =>
+  child.reply({ id: req.id, ok: true, body: cpuBody(20_000_000 * (readers.indexOf(child) + 1)) });
+
+function fakeSpawn(): FakeReader {
+  const child = Object.assign(new EventEmitter(), {
+    pid: 2_000_000_000 + readers.length,
+    kills: 0,
+  });
+  const out = Object.assign(new EventEmitter(), { setEncoding() {}, ref() {}, unref() {} });
+  const stdin = Object.assign(new EventEmitter(), {
+    ref() {},
+    unref() {},
+    end() {},
+    write(text: string) {
+      const msg = JSON.parse(text);
+      if ('id' in msg) setImmediate(() => (behave ?? answer)(msg, fake));
+      return true;
+    },
+  });
+  const fake = Object.assign(child, {
+    stdout: out,
+    stdin,
+    reply: (o: object) => out.emit('data', JSON.stringify(o) + '\n'),
+    ref() {},
+    unref() {},
+    kill() {
+      fake.kills += 1;
+    },
+  });
+  readers.push(fake);
+  return fake;
+}
+
+mock.module('child_process', () => ({
+  ...realChildProcess,
+  execFile: (file: string, _args: string[], _opts: unknown, cb: Callback) => {
+    execFiles.push(file);
+    setImmediate(() => cb(null, cpuBody(5_000_000), ''));
+    return { pid: 7000 + execFiles.length };
+  },
+  spawn: () => fakeSpawn(),
+}));
+
+const {
   parseCimOutput,
   parsePsOutput,
   parsePsTime,
   collectTree,
   computeIntervalCpuMs,
   windowAveragePercent,
-  type ProcSample,
-} from './rapitas-process-cpu';
+  readProcessSnapshot,
+} = await import('./rapitas-process-cpu');
+const reader = await import('../../../scripts/process-kill/table/persistent-reader.cjs');
+
+describe('readProcessSnapshot through the persistent reader', () => {
+  beforeEach(() => {
+    execFiles.length = 0;
+    readers.length = 0;
+    behave = undefined;
+    reader.resetPersistentReader();
+    reader.setPersistentReaderEnabled(true);
+  });
+  afterEach(() => reader.resetPersistentReader());
+
+  test('is off by default under bun test (NODE_ENV=test)', () => {
+    reader.setPersistentReaderEnabled(null);
+    reader.enableByDefault();
+    expect(reader.isPersistentReaderEnabled()).toBe(false);
+  });
+
+  test('10 reads start one reader; the sampler pid is the reader; disabled, 10 one-shot reads', async () => {
+    for (let i = 0; i < 10; i++) {
+      const snap = await readProcessSnapshot();
+      expect(snap.rows[0]).toEqual({ pid: 100, ppid: 4, cpuMs: 2000 });
+      expect(snap.samplerPid).toBe(readers[0]!.pid);
+    }
+    expect(readers.length).toBe(1);
+    expect(execFiles.length).toBe(0);
+    reader.setPersistentReaderEnabled(false);
+    for (let i = 0; i < 10; i++) await readProcessSnapshot();
+    expect(execFiles.length).toBe(10);
+    expect(readers.length).toBe(1);
+  });
+
+  test('a dead reader costs one one-shot read (its pid is the sampler) and is replaced', async () => {
+    behave = (_req, child) => child.emit('exit', 1, null);
+    const snap = await readProcessSnapshot();
+    expect(snap.rows[0]!.cpuMs).toBe(500);
+    expect(snap.samplerPid).toBe(7001);
+    expect(execFiles.length).toBe(1);
+    behave = undefined;
+    const next = await readProcessSnapshot();
+    expect(next.rows[0]!.cpuMs).toBe(4000);
+    expect(next.samplerPid).toBe(readers[1]!.pid);
+    expect(execFiles.length).toBe(1);
+  });
+
+  test('a silent reader times out: one one-shot read, a kill, and a new reader next time', async () => {
+    reader.configurePersistentReader({ maxReaderWaitMs: 50 });
+    behave = () => {};
+    expect((await readProcessSnapshot()).rows[0]!.cpuMs).toBe(500);
+    expect(execFiles.length).toBe(1);
+    expect(readers[0]!.kills).toBe(1);
+    behave = undefined;
+    expect((await readProcessSnapshot()).rows[0]!.cpuMs).toBe(4000);
+    expect(readers.length).toBe(2);
+  });
+});
 
 describe('parsers', () => {
   test('parseCimOutput reads pid,ppid,100ns-ticks lines into ms', () => {
