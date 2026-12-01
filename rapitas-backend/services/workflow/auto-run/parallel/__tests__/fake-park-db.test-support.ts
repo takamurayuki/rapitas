@@ -23,11 +23,20 @@ type Cond = Record<string, unknown>;
 
 function hit(value: unknown, cond: unknown): boolean {
   if (cond && typeof cond === 'object') {
-    const c = cond as { in?: unknown[]; notIn?: unknown[]; not?: unknown; startsWith?: string; gt?: number };
+    const c = cond as {
+      in?: unknown[];
+      notIn?: unknown[];
+      not?: unknown;
+      startsWith?: string;
+      gt?: number;
+    };
     if (c.in && !c.in.includes(value)) return false;
     if (c.notIn && c.notIn.includes(value)) return false;
     if ('not' in c && value === c.not) return false;
-    if (c.startsWith !== undefined && !(typeof value === 'string' && value.startsWith(c.startsWith))) {
+    if (
+      c.startsWith !== undefined &&
+      !(typeof value === 'string' && value.startsWith(c.startsWith))
+    ) {
       return false;
     }
     if (c.gt !== undefined && !(typeof value === 'number' && value > c.gt)) return false;
@@ -91,12 +100,12 @@ export function fakeParkDb(opts: {
         return { count: rows.length };
       },
     },
+    // Every open PR is linked to a task of the repository in this fake.
     gitHubPullRequest: {
-      findMany: async (a: { where: { prNumber: { in: number[] } } }) =>
-        (opts.openPrs ?? [])
-          .filter((n) => a.where.prNumber.in.includes(n))
-          .map((prNumber) => ({ prNumber })),
+      findMany: async (a: { where: { state?: string } }) =>
+        a.where.state === 'open' ? (opts.openPrs ?? []).map((prNumber) => ({ prNumber })) : [],
     },
+    task: { findMany: async () => [{ id: 1 }] },
     workflowTransition: {
       create: async (a: { data: Record<string, unknown> }) => {
         transitions.push(a.data);

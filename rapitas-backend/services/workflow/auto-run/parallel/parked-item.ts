@@ -16,7 +16,7 @@ import {
   type ParkHoldInputs,
   type ParkMark,
 } from './parked-mark';
-import { loadRepositoryPeerActiveTasks } from './repository-peers';
+import { loadRepositoryPeerActiveTasks, repositoryThemeIds } from './repository-peers';
 import { readThemeActiveSet } from './theme-active-set';
 
 /** One parked queue item with its parsed mark. */
@@ -144,6 +144,33 @@ export async function loadRecheckPeerTaskIds(
   ]);
 }
 
+/**
+ * Numbers of the open PRs linked to tasks of the theme's repository — the same
+ * set the overlap guard collects its PRs from. Read by linked task, never by
+ * PR number alone: a number is unique only within one repository.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param themeId - Theme of the parked task / 待機中タスクのテーマ
+ * @returns Open PR numbers / open のPR番号
+ * @throws {Error} When a read fails / 読み取り失敗時
+ */
+async function loadRepositoryOpenPrNumbers(
+  prisma: PrismaClient,
+  themeId: number,
+): Promise<Set<number>> {
+  const { themeIds } = await repositoryThemeIds(prisma, themeId, undefined, { strict: true });
+  const tasks = await prisma.task.findMany({
+    where: { themeId: { in: themeIds.length > 0 ? themeIds : [themeId] } },
+    select: { id: true },
+  });
+  if (tasks.length === 0) return new Set();
+  const open = await prisma.gitHubPullRequest.findMany({
+    where: { state: 'open', linkedTaskId: { in: tasks.map((t) => t.id) } },
+    select: { prNumber: true },
+  });
+  return new Set(open.map((p) => p.prNumber));
+}
+
 async function defaultOpenPrerequisiteCount(taskId: number): Promise<number> {
   const { openPrerequisites } = await import('../../../task/task-dependencies');
   return (await openPrerequisites(taskId)).length;
@@ -167,12 +194,8 @@ export async function loadParkHoldInputs(
   try {
     if (item.mark.kind === 'recheck' && item.themeId != null) {
       inputs.activePeerTaskIds = await loadRecheckPeerTaskIds(prisma, item.themeId);
-    } else if (item.mark.kind === 'overlap') {
-      const open = await prisma.gitHubPullRequest.findMany({
-        where: { prNumber: { in: item.mark.peerPrNumbers }, state: 'open' },
-        select: { prNumber: true },
-      });
-      inputs.openPrNumbers = new Set(open.map((p) => p.prNumber));
+    } else if (item.mark.kind === 'overlap' && item.themeId != null) {
+      inputs.openPrNumbers = await loadRepositoryOpenPrNumbers(prisma, item.themeId);
     } else if (item.mark.kind === 'dependency') {
       const count = deps.openPrerequisiteCount ?? defaultOpenPrerequisiteCount;
       inputs.openPrerequisiteCount = await count(item.taskId);
