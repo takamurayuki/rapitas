@@ -10,6 +10,14 @@
  * loop-watcher.ts.
  */
 import { prisma } from '../../config/database';
+import { createLogger } from '../../config/logger';
+import {
+  loadImplementerRuns,
+  summarizeCodeChange,
+  type BounceRef,
+  type CodeChangeBreakdown,
+  type ImplementerRun,
+} from '../workflow/code-change-record/bounce-attribution';
 import { classifyDiffReviewReason } from './diff-review-reason-classifier';
 import {
   summarizeBounces,
@@ -17,6 +25,8 @@ import {
   type BounceBreakdown,
   type BounceItem,
 } from './bounce-breakdown';
+
+const log = createLogger('self-improvement:loop-metrics');
 
 /** Buckets a verify_repair reason falls into (mirrors the manual triage). */
 export type RepairCategory =
@@ -58,6 +68,8 @@ export interface LoopMetricsWindow {
   topBounceTasks?: BounceBreakdown['topBounceTasks'];
   /** Repeated verify-contradiction sentence patterns (gate-misjudgment candidates). */
   contradictionPatterns?: BounceBreakdown['contradictionPatterns'];
+  /** verify_repair + ci_repair by the previous implementer run; null = runs unreadable. */
+  codeChange?: CodeChangeBreakdown | null;
 }
 
 export interface LoopMetrics {
@@ -130,6 +142,7 @@ function emptyCounts(): LoopMetricsWindow['counts'] {
  * @param now - Window anchor (newest window ends here). / 窓の基準時刻
  * @param windowDays - Days per window. / 窓の日数
  * @param windowCount - Number of windows. / 窓の数
+ * @param runs - Implementer runs; omit for no breakdown, null if unreadable. / 実装の実行
  * @returns Windows, newest first. / 新しい順の窓
  */
 export function bucketTransitions(
@@ -137,6 +150,7 @@ export function bucketTransitions(
   now: Date,
   windowDays: number,
   windowCount: number,
+  runs?: ImplementerRun[] | null,
 ): LoopMetricsWindow[] {
   const windowMs = windowDays * 24 * 60 * 60 * 1000;
   const windows: LoopMetricsWindow[] = [];
@@ -147,6 +161,7 @@ export function bucketTransitions(
   }
 
   const bounces: BounceItem[][] = windows.map(() => []);
+  const bounceRefs: BounceRef[][] = windows.map(() => []);
 
   for (const row of rows) {
     const t = row.createdAt.getTime();
@@ -163,6 +178,7 @@ export function bucketTransitions(
     // self-transitions) are state-invariant events, not new completions, and
     // are excluded here.
     if (row.toStatus === 'completed' && row.fromStatus !== 'completed') counts.completed++;
+    if (row.cause === 'verify_repair' || row.cause === 'ci_repair') bounceRefs[idx]!.push(row);
     switch (row.cause) {
       case 'research_critic_failed':
         counts.research_critic_failed++;
@@ -200,7 +216,16 @@ export function bucketTransitions(
         break;
     }
   }
-  windows.forEach((w, i) => Object.assign(w, summarizeBounces(bounces[i]!)));
+  windows.forEach((w, i) => {
+    Object.assign(w, summarizeBounces(bounces[i]!));
+    if (runs === undefined) return;
+    // Window i covers ages [i * windowMs, (i + 1) * windowMs), like the rows above.
+    const inWindow = (at: Date) => {
+      const age = now.getTime() - at.getTime();
+      return age >= i * windowMs && age < (i + 1) * windowMs;
+    };
+    w.codeChange = runs ? summarizeCodeChange(bounceRefs[i]!, runs, inWindow) : null;
+  });
   return windows;
 }
 
@@ -235,5 +260,15 @@ export async function computeLoopMetrics(
     },
   });
 
-  return { windows: bucketTransitions(rows, now, windowDays, windowCount), windowDays };
+  const taskIds = rows.flatMap((r) =>
+    r.taskId !== null && (r.cause === 'verify_repair' || r.cause === 'ci_repair') ? [r.taskId] : [],
+  );
+  let runs: ImplementerRun[] | null = null;
+  try {
+    runs = await loadImplementerRuns(prisma, { taskIds, since });
+  } catch (err) {
+    log.warn({ err }, '[loop-metrics] Implementer run lookup failed');
+  }
+
+  return { windows: bucketTransitions(rows, now, windowDays, windowCount, runs), windowDays };
 }
