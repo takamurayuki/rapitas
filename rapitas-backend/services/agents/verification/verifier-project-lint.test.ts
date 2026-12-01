@@ -56,6 +56,19 @@ describe('mergeChecks failedCount / exitCode (task 1699)', () => {
     expect(merged.exitCode).toBeUndefined();
   });
 
+  test('a part refused before running (ran=false, ok=false) still fails the merge', () => {
+    const refused = part({ ran: false, ok: false, errorCount: 2, details: 'refused: x' });
+    for (const parts of [[refused], [part(), refused]]) {
+      const merged = mergeChecks('test', parts);
+      expect(merged.ok).toBe(false);
+      expect(merged.errorCount).toBe(2);
+      expect(merged.details).toContain('refused: x');
+    }
+    const alone = mergeChecks('test', [refused]);
+    expect(alone.ran).toBe(false);
+    expect(alone.passedCount).toBeUndefined();
+  });
+
   test('kinds other than test never carry the measurement', () => {
     const merged = mergeChecks('lint', [part({ name: 'lint' })]);
     expect(merged.failedCount).toBeUndefined();

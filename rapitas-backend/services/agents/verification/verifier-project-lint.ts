@@ -205,17 +205,21 @@ export function mergeChecks(
 ): VerificationCheck {
   const unverifiable = parts.filter((p) => p.unverifiable);
   const ran = parts.filter((p) => p.ran);
-  if (ran.length === 0 && unverifiable.length === 0) {
+  // NOTE: a part refused before anything ran (named-tests, task 1699) is a failure,
+  // not "not applicable" — dropping it would turn the refusal into a pass.
+  const refused = parts.filter((p) => !p.ran && !p.ok && !p.unverifiable);
+  if (ran.length === 0 && unverifiable.length === 0 && refused.length === 0) {
     return { name, ran: false, ok: true, errorCount: 0, details: `${name}: not applicable` };
   }
-  const errorCount = ran.reduce((s, p) => s + p.errorCount, 0);
-  // Any unverifiable part fails the merged check (fail closed).
-  const ok = unverifiable.length === 0 && errorCount === 0;
+  const errorCount = [...ran, ...refused].reduce((s, p) => s + p.errorCount, 0);
+  // Any unverifiable or refused part fails the merged check (fail closed).
+  const ok = unverifiable.length === 0 && refused.length === 0 && errorCount === 0;
   // A part with not-run tests keeps its details even when it passed (task 1610).
   const noted = ran.filter((p) => p.notRunTests?.length);
   const notRunTests = noted.flatMap((p) => p.notRunTests ?? []);
   const details = [
     ...noted.map((p) => p.details),
+    ...refused.map((p) => p.details),
     ...unverifiable.map((p) => p.details),
     ...ran.filter((p) => !p.ok && !noted.includes(p)).map((p) => p.details),
   ]

@@ -24,7 +24,7 @@ mock.module('../../../config/database', () => ({
   prisma: { task: { findUnique: () => Promise.resolve(null) } },
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
-const { runNamedTests, extractNamedTests } = await import('./named-tests');
+const { runNamedTests, extractNamedTests, scanNamedTests } = await import('./named-tests');
 
 let root: string;
 let outside: string;
@@ -79,34 +79,45 @@ describe('runNamedTests refuses before running anything (task 1699 F1-F4)', () =
     expect(ran('ok')).toBe(true);
   }, 60000);
 
-  test('F1: a token with an unsafe character is not cut down to another file', async () => {
-    const t = await runNamedTests(root, ['t/bad$ok.test.cjs を確認']);
-    expect(t?.ok).toBe(false);
-    expect(t?.details).toContain('bad$ok.test.cjs');
-    expect(ran('ok')).toBe(false);
-  }, 60000);
+  /** A refusal: nothing ran, the check fails, and no count exists to back a claim. */
+  const expectRefused = (t: Awaited<ReturnType<typeof runNamedTests>>, named: string) => {
+    expect(t).toMatchObject({ ran: false, ok: false });
+    expect(t?.passedCount).toBeUndefined();
+    expect(t?.details).toContain(named);
+  };
+
+  test.each([
+    ['a $ in prose', 't/bad$ok.test.cjs を確認', 'bad$ok.test.cjs'],
+    ['Japanese inside backticks', '`t/badあok.test.cjs` を確認', 'badあok.test.cjs'],
+    ['Japanese glued between path parts', 't/badあok.test.cjsが通る', 'badあok.test.cjs'],
+  ])(
+    'F1: %s is not cut down to another file',
+    async (_l, text, named) => {
+      expectRefused(await runNamedTests(root, [text]), named);
+      expect(ran('ok')).toBe(false);
+    },
+    60000,
+  );
 
   test('F2: a Playwright spec named next to a unit test is not silently dropped', async () => {
-    const t = await runNamedTests(root, ['t/ok.test.cjs と e2e/flow.spec.ts']);
-    expect(t?.ok).toBe(false);
-    expect(t?.details).toContain('e2e/flow.spec.ts');
-    expect(t?.passedCount).toBeUndefined();
+    expectRefused(
+      await runNamedTests(root, ['t/ok.test.cjs と e2e/flow.spec.ts']),
+      'e2e/flow.spec.ts',
+    );
     expect(ran('ok')).toBe(false);
   }, 60000);
 
   test('F3: a file reached through a junction to outside the worktree never runs', async () => {
     expect(existsSync(join(root, 'linked', 'outside.test.cjs'))).toBe(true);
-    const t = await runNamedTests(root, ['linked/outside.test.cjs']);
-    expect(t?.ok).toBe(false);
-    expect(t?.details).toContain('linked/outside.test.cjs');
+    expectRefused(
+      await runNamedTests(root, ['linked/outside.test.cjs']),
+      'linked/outside.test.cjs',
+    );
     expect(ran('outside')).toBe(false);
   }, 60000);
 
-  test('F4: one missing name stops the run before the others start', async () => {
-    const t = await runNamedTests(root, ['t/ok.test.cjs と t/nope.test.cjs']);
-    expect(t?.ok).toBe(false);
-    expect(t?.details).toContain('nope.test.cjs');
-    expect(t?.passedCount).toBeUndefined();
+  test('F4: one missing name stops the run before the others start (ran=false)', async () => {
+    expectRefused(await runNamedTests(root, ['t/ok.test.cjs と t/nope.test.cjs']), 'nope.test.cjs');
     expect(ran('ok')).toBe(false);
   }, 60000);
 });
@@ -118,6 +129,13 @@ describe('extractNamedTests token rules', () => {
         '`t/a.test.ts`、(t/b.test.ts:12) と「t/c.spec.tsx」を確認。t/d.test.cjsが通る',
       ]),
     ).toEqual(['t/a.test.ts', 't/b.test.ts', 't/c.spec.tsx', 't/d.test.cjs']);
+  });
+
+  test('a backtick span keeps its Japanese, so the whole name is rejected, not shortened', () => {
+    expect(scanNamedTests(['`t/badあok.test.cjs` と テストt/e.test.tsを確認'])).toEqual({
+      names: ['t/e.test.ts'],
+      rejected: ['t/badあok.test.cjs'],
+    });
   });
 
   test('a glob is a pattern, not a name, and is ignored', () => {

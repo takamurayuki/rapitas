@@ -20,16 +20,31 @@ import { MAX_DETAIL_CHARS, type VerificationCheck } from './verification-check-t
 const TEST_NAME_HINT_RE = /\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)/;
 /** A WHOLE token that is a safe test file name — never a partial match (task 1699 F1). */
 const SAFE_TEST_NAME_RE = /^[A-Za-z0-9_./\\-]+\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)$/;
-/** Token boundaries: whitespace, backticks, and CJK / full-width text next to a name. */
-const TOKEN_SPLIT_RE = /[\s`　-ヿ㐀-鿿＀-￯]+/;
+/** A backtick span is one quoted unit: inside it, only whitespace separates names. */
+const BACKTICK_SPAN_RE = /`([^`\n]*)`/g;
+/** Prose runs between CJK / full-width text (a name may sit right next to Japanese). */
+const NON_CJK_RUN_RE = /[^　-ヿ㐀-鿿＀-￯]+/g;
+/**
+ * Path text followed by Japanese LETTERS (no punctuation) right before a run: the
+ * Japanese is inside one name (`t/badあok.test.cjs`), so the run is not a name.
+ */
+const GLUED_LEFT_RE = /[A-Za-z0-9_./\\-][぀-ヿ㐀-鿿]+$/;
 /** Wrapping quotes / brackets and trailing punctuation that are not part of a name. */
 const WRAPPER_RE = /^['"(<[]+|['")>\],.;:!]+$/g;
+
+/** Adds one candidate token to names or rejected (taken whole or not at all). */
+function classifyToken(raw: string, names: Set<string>, rejected: Set<string>): void {
+  if (!TEST_NAME_HINT_RE.test(raw) || /[*?]/.test(raw)) return;
+  const token = raw.replace(WRAPPER_RE, '').replace(/(?::\d+){1,2}$/, '');
+  if (SAFE_TEST_NAME_RE.test(token)) names.add(token.replace(/\\/g, '/').replace(/^\.\//, ''));
+  else rejected.add(raw);
+}
 
 /**
  * Splits free text into test file names and tokens that mention a test file but
  * are not a safe name. A token is taken whole or not at all: `bad$ok.test.cjs`
- * is rejected, never shortened to `ok.test.cjs`. Globs (`*`, `?`) are patterns,
- * not names, and are ignored.
+ * and `badあok.test.cjs` are rejected, never shortened to `ok.test.cjs`
+ * (task 1699 F1). Globs (`*`, `?`) are patterns, not names, and are ignored.
  *
  * @param texts - Plan body and criteria / 計画本文と完了条件
  * @returns Distinct names and rejected tokens / 名前と採用しなかったトークン
@@ -41,13 +56,18 @@ export function scanNamedTests(texts: Array<string | null | undefined>): {
   const names = new Set<string>();
   const rejected = new Set<string>();
   for (const text of texts) {
-    for (const raw of (text ?? '').split(TOKEN_SPLIT_RE)) {
-      if (!TEST_NAME_HINT_RE.test(raw) || /[*?]/.test(raw)) continue;
-      const token = raw.replace(WRAPPER_RE, '').replace(/(?::\d+){1,2}$/, '');
-      if (SAFE_TEST_NAME_RE.test(token)) {
-        names.add(token.replace(/\\/g, '/').replace(/^\.\//, ''));
-      } else {
-        rejected.add(raw);
+    const body = text ?? '';
+    // NOTE: a quoted span is never split on Japanese — that is how a name got shortened.
+    for (const span of body.matchAll(BACKTICK_SPAN_RE)) {
+      for (const raw of span[1]!.split(/\s+/)) classifyToken(raw, names, rejected);
+    }
+    for (const word of body.replace(BACKTICK_SPAN_RE, ' ').split(/\s+/)) {
+      for (const run of word.matchAll(NON_CJK_RUN_RE)) {
+        if (TEST_NAME_HINT_RE.test(run[0]) && GLUED_LEFT_RE.test(word.slice(0, run.index))) {
+          rejected.add(word);
+        } else {
+          classifyToken(run[0], names, rejected);
+        }
       }
     }
   }
@@ -157,8 +177,8 @@ function findUnrunnable(workdir: string, groups: Map<string, string[]>): string[
  * Failure triage is OFF: with an empty diff the base and head are the same code,
  * so triage would class every red test as "pre-existing" and let it pass.
  *
- * NOTE: a refusal keeps `ran: true` — mergeChecks drops `ran: false` parts as
- * "not applicable" (ok), which would turn the refusal into a pass.
+ * NOTE: a refusal is `ran: false, ok: false` (nothing ran); mergeChecks keeps
+ * such a part as a failure instead of dropping it as "not applicable".
  *
  * @param workdir - Worktree with an empty diff / 差分0件の作業ツリー
  * @param texts - Plan body and acceptance criteria / 計画本文と完了条件
@@ -181,7 +201,7 @@ export async function runNamedTests(
   if (problems.length > 0) {
     return {
       name: 'test',
-      ran: true,
+      ran: false,
       ok: false,
       errorCount: problems.length,
       details: ['名指しのテストを1件も実行していない:', ...problems]
