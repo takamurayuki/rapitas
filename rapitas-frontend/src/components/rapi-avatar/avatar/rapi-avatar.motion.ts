@@ -170,6 +170,9 @@ export function motionKeyframes(size: number): string {
     })
     .join('\n');
 
+  // NOTE: No hidden-window override in the sheet below. A hidden window is paused
+  // by the global rule in globals.css; the loops resume where they stopped, so
+  // their phase drifts from the SVG clock by the hidden time. That is accepted.
   return `
 ${comets}
 ${bob(names.bobCalm, BOB.calm.rise)}
@@ -183,9 +186,6 @@ ${blink(names.blinkWaiting, 6.6)}
 @keyframes ${names.pulse} {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
-}
-[data-app-hidden='true'] [data-rapi-motion] {
-  animation-play-state: running !important;
 }
 `;
 }
