@@ -55,6 +55,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
         // via ShowWindow(). Emit a custom event so the frontend SSE manager can
         // pause/resume reliably without depending on the browser visibility API.
         let _ = window.emit("rapitas:window-show", ());
+        crate::window_visibility::request_refresh(app);
     }
 }
 

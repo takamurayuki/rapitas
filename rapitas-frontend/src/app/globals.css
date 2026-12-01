@@ -7,10 +7,10 @@
 /* Icon border rotation animation */
 @keyframes icon-outer-border-spin {
   0% {
-    stroke-dashoffset: 0;
+    transform: translateX(0px);
   }
   100% {
-    stroke-dashoffset: -107.96; /* Exact border perimeter: line 64 + 2πr(r=7) = 64 + 43.96 */
+    transform: translateX(-2880px); /* BorderSpinner strip: 90 frames x 32px pitch */
   }
 }
 
