@@ -90,6 +90,8 @@ describe('runNamedTests refuses before running anything (task 1699 F1-F4)', () =
     ['a $ in prose', 't/bad$ok.test.cjs を確認', 'bad$ok.test.cjs'],
     ['Japanese inside backticks', '`t/badあok.test.cjs` を確認', 'badあok.test.cjs'],
     ['Japanese glued between path parts', 't/badあok.test.cjsが通る', 'badあok.test.cjs'],
+    ['half-width katakana glued in prose', 't/badｱok.test.cjs を確認', 'badｱok.test.cjs'],
+    ['a full-width slash in prose', 't／ok.test.cjs を確認', 't／ok.test.cjs'],
   ])(
     'F1: %s is not cut down to another file',
     async (_l, text, named) => {
@@ -133,9 +135,17 @@ describe('extractNamedTests token rules', () => {
 
   test('a backtick span keeps its Japanese, so the whole name is rejected, not shortened', () => {
     expect(scanNamedTests(['`t/badあok.test.cjs` と テストt/e.test.tsを確認'])).toEqual({
-      names: ['t/e.test.ts'],
-      rejected: ['t/badあok.test.cjs'],
+      names: [],
+      rejected: ['t/badあok.test.cjs', 'テストt/e.test.tsを確認'],
     });
+  });
+
+  test('only a listed separator may sit right before a name; anything else rejects the word', () => {
+    const glued = ['ｱ', '／', '＄', 'д', 'é', '$', '@', '#', '%', '+', '~'];
+    for (const ch of glued) {
+      const word = `t/bad${ch}ok.test.cjs`;
+      expect(scanNamedTests([`${word} を確認`])).toEqual({ names: [], rejected: [word] });
+    }
   });
 
   test('a glob is a pattern, not a name, and is ignored', () => {

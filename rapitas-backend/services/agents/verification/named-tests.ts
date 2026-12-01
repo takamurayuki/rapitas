@@ -22,13 +22,17 @@ const TEST_NAME_HINT_RE = /\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)/;
 const SAFE_TEST_NAME_RE = /^[A-Za-z0-9_./\\-]+\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)$/;
 /** A backtick span is one quoted unit: inside it, only whitespace separates names. */
 const BACKTICK_SPAN_RE = /`([^`\n]*)`/g;
-/** Prose runs between CJK / full-width text (a name may sit right next to Japanese). */
-const NON_CJK_RUN_RE = /[^　-ヿ㐀-鿿＀-￯]+/g;
+/** A maximal run of the only characters a name may contain. */
+const SAFE_RUN_RE = /[A-Za-z0-9_./\-]+/g;
 /**
- * Path text followed by Japanese LETTERS (no punctuation) right before a run: the
- * Japanese is inside one name (`t/badあok.test.cjs`), so the run is not a name.
+ * The ONLY characters allowed right before a name in prose (besides the start of
+ * the word): brackets, quotes and punctuation. An allow-list on purpose — any other
+ * character (half-width kana, a full-width slash, `$`, a letter of any script) may
+ * be part of one longer name, so the word is rejected instead (task 1699 F1).
  */
-const GLUED_LEFT_RE = /[A-Za-z0-9_./\\-][぀-ヿ㐀-鿿]+$/;
+const LEFT_SEPARATOR_RE = /[([<{'",;:=、。〈《「『【〔（，：；［｛]/;
+/** Allowed right after a name: closing punctuation, or Japanese text such as `が通る`. */
+const RIGHT_ALLOWED_RE = /[)\]>}'",;:!、。〉》」』】〕），：；］｝！぀-ゟ゠-ヿ㐀-鿿]/;
 /** Wrapping quotes / brackets and trailing punctuation that are not part of a name. */
 const WRAPPER_RE = /^['"(<[]+|['")>\],.;:!]+$/g;
 
@@ -44,7 +48,8 @@ function classifyToken(raw: string, names: Set<string>, rejected: Set<string>): 
  * Splits free text into test file names and tokens that mention a test file but
  * are not a safe name. A token is taken whole or not at all: `bad$ok.test.cjs`
  * and `badあok.test.cjs` are rejected, never shortened to `ok.test.cjs`
- * (task 1699 F1). Globs (`*`, `?`) are patterns, not names, and are ignored.
+ * (task 1699 F1): a name in prose must be bounded by an allow-listed separator.
+ * Globs (`*`, `?`) are patterns, not names, and are ignored.
  *
  * @param texts - Plan body and criteria / 計画本文と完了条件
  * @returns Distinct names and rejected tokens / 名前と採用しなかったトークン
@@ -62,12 +67,15 @@ export function scanNamedTests(texts: Array<string | null | undefined>): {
       for (const raw of span[1]!.split(/\s+/)) classifyToken(raw, names, rejected);
     }
     for (const word of body.replace(BACKTICK_SPAN_RE, ' ').split(/\s+/)) {
-      for (const run of word.matchAll(NON_CJK_RUN_RE)) {
-        if (TEST_NAME_HINT_RE.test(run[0]) && GLUED_LEFT_RE.test(word.slice(0, run.index))) {
-          rejected.add(word);
-        } else {
-          classifyToken(run[0], names, rejected);
-        }
+      if (!TEST_NAME_HINT_RE.test(word) || /[*?]/.test(word)) continue;
+      for (const run of word.matchAll(SAFE_RUN_RE)) {
+        if (!TEST_NAME_HINT_RE.test(run[0])) continue;
+        const before = word[run.index - 1];
+        const after = word[run.index + run[0].length];
+        const leftOk = before === undefined || LEFT_SEPARATOR_RE.test(before);
+        const rightOk = after === undefined || RIGHT_ALLOWED_RE.test(after);
+        if (leftOk && rightOk) classifyToken(run[0], names, rejected);
+        else rejected.add(word);
       }
     }
   }

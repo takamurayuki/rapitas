@@ -64,13 +64,20 @@ describe('an empty diff with named tests (task 1699, measured for real)', () => 
     expect(r.summary).toContain('job-not-ok');
   }, 60000);
 
-  test('a name with Japanese inside is not shortened to another passing file', async () => {
-    const measured = await measuredFrom('`t/badあok.test.cjs` を確認');
-    const t = measured.job?.checks.find((c) => c.name === 'test');
-    expect(t).toMatchObject({ ran: false, ok: false });
-    const claim = claimBlock({ tests: { ran: true, failed: 0, passed: 2 } });
-    expect(checkVerifyClaim(report(claim, 'x'), measured).kind).toBe('rejected');
-  }, 60000);
+  test.each([
+    ['Japanese inside backticks', '`t/badあok.test.cjs` を確認'],
+    ['half-width katakana in prose', 't/badｱok.test.cjs を確認'],
+  ])(
+    'a name with %s is not shortened to another passing file',
+    async (_l, text) => {
+      const measured = await measuredFrom(text);
+      const t = measured.job?.checks.find((c) => c.name === 'test');
+      expect(t).toMatchObject({ ran: false, ok: false });
+      const claim = claimBlock({ tests: { ran: true, failed: 0, passed: 2 } });
+      expect(checkVerifyClaim(report(claim, 'x'), measured).kind).toBe('rejected');
+    },
+    60000,
+  );
 
   test('with no named test the claim still needs a measurement (unchanged)', async () => {
     const claim = claimBlock({ tests: { ran: false, failed: 0, passed: null } });
