@@ -54,6 +54,19 @@ export async function runPhaseCriticGate(params: {
   let newStatus = params.newStatus;
   let criticRejection: CriticGateOutcome['criticRejection'] = null;
 
+  // Declaration breadth (task 1679): before the critic, in every mode — overlap
+  // and protected-path judgements read the declaration regardless of the mode.
+  if (fileType === 'plan') {
+    const { applyPlanBreadthGate } = await import('../../../../services/workflow/plan-breadth');
+    const breadth = await applyPlanBreadthGate({ taskId, content: savedContent });
+    if (breadth.bounced) {
+      return {
+        newStatus: 'research_done',
+        criticRejection: { phase: 'plan', rolledBackTo: 'research_done', reasons: breadth.reasons },
+      };
+    }
+  }
+
   if (
     workflowMode !== 'lightweight' &&
     ((fileType === 'research' && newStatus === 'research_done') ||

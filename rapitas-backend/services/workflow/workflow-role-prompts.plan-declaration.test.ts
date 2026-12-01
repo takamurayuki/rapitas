@@ -20,5 +20,20 @@ describe('planner plan-declaration guidance (task 1218)', () => {
       expect(parsed.source).toBe('fence');
       expect(parsed.ambiguous).toBe(false);
     });
+
+    test(`${lang} instruction asks for listed files, not folder patterns (task 1679)`, () => {
+      const texts = buildRoleTexts(1679, { title: 'Probe', description: null }, lang);
+      const { instruction } = texts.planner;
+      expect(instruction).toContain(
+        lang === 'ja' ? 'ファイルを1つずつ書く' : 'list each file you will actually add or modify',
+      );
+      expect(instruction).toContain(
+        lang === 'ja'
+          ? 'フォルダ全体の指定は使わないでください'
+          : 'Do not use patterns over existing folders',
+      );
+      const { files } = parsePlanDeclaration(instruction).declaration;
+      expect(files.some((f) => f.includes('**') || f.endsWith('/'))).toBe(false);
+    });
   }
 });
