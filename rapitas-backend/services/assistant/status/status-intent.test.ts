@@ -6,7 +6,7 @@
  * task names, plus the wording variants a person actually types.
  */
 import { describe, expect, test } from 'bun:test';
-import { classifyByRule } from './status-intent';
+import { classifyByRule, taskIdsIn } from './status-intent';
 
 describe('classifyByRule', () => {
   const cases: Array<[string, Record<string, unknown> | null]> = [
@@ -58,5 +58,23 @@ describe('classifyByRule', () => {
       intent: 'status',
       focus: 'task',
     });
+  });
+});
+
+describe('URLs in a sentence', () => {
+  test('words and numbers inside a URL do not route to a status card', () => {
+    expect(classifyByRule('https://example.com/ci/guide を読んで')).toBeNull();
+    expect(classifyByRule('https://example.com/posts/1600 はなぜ人気なの')).toBeNull();
+    expect(classifyByRule('https://example.com/1600')).toBeNull();
+  });
+
+  test('the rest of the sentence still routes, without the URL number as a task', () => {
+    expect(classifyByRule('https://example.com/1600 を元に起票して')).toEqual({ intent: 'create' });
+    expect(classifyByRule('https://example.com/1600 を止めて')).toMatchObject({
+      intent: 'operate',
+      kind: 'stop',
+      taskId: null,
+    });
+    expect(taskIdsIn('#1588 の件 https://example.com/1600')).toEqual([1588]);
   });
 });
