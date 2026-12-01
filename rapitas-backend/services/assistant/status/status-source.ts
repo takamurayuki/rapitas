@@ -8,6 +8,7 @@
  *
  * Not responsible for composing answers — see `status-answer.ts`.
  */
+import type { ImplementerRun } from '../../workflow/code-change-record/bounce-attribution';
 
 /**
  * Most transitions one read returns. The real source keeps the NEWEST rows
@@ -112,6 +113,8 @@ export interface StatusSource {
   ): Promise<StatusTask[]>;
   /** The newest {@link MAX_TRANSITIONS} matching rows, returned oldest first. / 遷移 */
   listTransitions(query: TransitionQuery): Promise<StatusTransition[]>;
+  /** Implementer runs since `since`, plus the older ones of `taskIds`. / 実装の実行 */
+  listImplementerRuns(query: { taskIds: number[]; since: Date }): Promise<ImplementerRun[]>;
   /** question.md's content, or null when the task has none. / question.md の本文 */
   readQuestion(taskId: number): Promise<string | null>;
   listAwaitingCi(themeId: number): Promise<AwaitingCiTask[]>;

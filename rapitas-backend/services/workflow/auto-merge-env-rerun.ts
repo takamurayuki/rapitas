@@ -22,6 +22,7 @@ import type { PrCheck } from './auto-merge-checks';
 import { matchEnvFailureSignature } from './auto-merge-env-failure-signatures';
 import type { Candidate } from './auto-merge-candidates';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
+import { RERUN_SPENDING_CAUSES } from './ci-repair-round/no-diff-recovery/records';
 
 const execAsync = promisify(exec);
 const log = createLogger('workflow:auto-merge-env-rerun');
@@ -38,7 +39,11 @@ const MAX_ENV_RERUNS_PER_HEAD = 1;
  */
 async function envRerunsSpentFor(taskId: number, headSha: string): Promise<number | null> {
   const rows = await prisma.workflowTransition
-    .findMany({ where: { taskId, cause: ENV_FAILURE_RERUN_CAUSE }, select: { metadata: true } })
+    // Task 1659: a no-diff recovery's re-run spends the same per-head re-run.
+    .findMany({
+      where: { taskId, cause: { in: RERUN_SPENDING_CAUSES } },
+      select: { metadata: true },
+    })
     .catch((err: unknown) => {
       log.warn({ err, taskId, headSha }, '環境要因による再実行の履歴を取得できませんでした');
       return null;

@@ -7,6 +7,7 @@ Split by responsibility first.
 - 1 component = 1 visual concern OR 1 behavioral concern
 - 1 function = 1 intent
 - 1 file ≤ 300 lines (hard limit: 500 lines)
+- 1 test file ≤ 500 lines (see §2)
 
 ---
 
@@ -14,7 +15,7 @@ Split by responsibility first.
 
 ```mermaid
 flowchart TD
-  Q1{"Does the file exceed 300 lines?"}
+  Q1{"Does the file exceed its limit? (300 lines; tests 500)"}
   Q1 -->|YES| SPLIT["Split immediately (Section 2)"]
   Q1 -->|NO| Q2{"Does the file have multiple responsibilities?"}
   Q2 -->|YES| RESP["Split by responsibility (Section 3)"]
@@ -32,6 +33,33 @@ flowchart TD
 | > 500       | Must split before any other changes              |
 
 **Line count includes all lines** (code, comments, blank lines, imports).
+
+### 2-1. Test files: 500 lines
+
+Test files (`*.test.ts(x)`, `*.test-support.ts`, files under `__tests__/`) may
+reach **500 lines**. Over 500, split them as in §3-5. CI
+(`scripts/check-large-files.cjs`) does not measure test files; the implementer's
+file-size notice (`services/workflow/workflow-file-size-context.ts`) uses 500
+for them.
+
+The number comes from this repository's own tests (measured 2026-12-01, 2,682
+files):
+
+| Measure | Value |
+| --- | --- |
+| Test lines per source line (1,610 pairs) | median 1.00, 75th percentile 1.34 |
+| Setup before the first `describe` / `it` | median 40 lines, 90th percentile 110 |
+| Lines per test case | median 18 |
+| Test files over 300 / over 500 lines | 282 (10.5%) / 59 (2.2%) |
+
+A source file at its 300-line limit, tested at the 75th-percentile ratio, needs
+about 400 lines of tests, plus up to about 100 lines of setup: about 500. Below
+that, splitting a test file copies its setup (40-110 lines) into every part,
+and with Bun's `mock.module` each part must repeat the mocks exactly.
+
+Data files that cannot be split by line count (for example
+`rapitas-frontend/messages/fragments/*.json`, where a top-level key may not be
+duplicated) are not subject to these limits. Generated files are excluded as in §6.
 
 ---
 
@@ -116,7 +144,8 @@ utils/
 
 ### 3-5. Test Files (`.test.ts`, `.spec.ts`)
 
-Split by test suite when exceeding 300 lines:
+Split by test suite when exceeding 500 lines (§2-1). Move the shared setup into
+a `*.test-support.ts` file first, so each part does not copy it:
 
 ```
 __tests__/
@@ -220,7 +249,7 @@ put it under `src/components/ui/` so the next person reuses it too.
 
 ```
 File > 500 lines?          → Split immediately, no exceptions
-File 301-500 lines?        → Split at next edit
+File 301-500 lines?        → Split at next edit (test files: OK up to 500)
 Multiple responsibilities? → Split by responsibility
 Component > 50 lines JSX?  → Extract sub-component
 Hook > 30 lines logic?     → Extract custom hook

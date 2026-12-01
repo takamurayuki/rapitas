@@ -153,3 +153,67 @@ describe('the numerator is the confirmed definition', () => {
     expect(r.definition).toContain('数えない');
   });
 });
+
+describe('the breakdown by the previous implementer run', () => {
+  const run = (id: number, taskId: number, at: Date, files: string[] | null) => ({
+    id,
+    taskId,
+    createdAt: at,
+    executionTimeMs: 10,
+    artifacts: files
+      ? JSON.stringify([
+          {
+            type: 'code_change',
+            version: 1,
+            changedFiles: files,
+            incomplete: false,
+            open: false,
+            logSequence: 0,
+            executionTimeMs: 10,
+          },
+        ])
+      : null,
+  });
+  const bounce = (taskId: number, at: Date) => ({ ...row('verify_repair', at), taskId });
+  const earlier = (d: Date) => new Date(d.getTime() - 1000);
+
+  const rows = [
+    ...many(5, 'phase_completed:implementer', inToday),
+    bounce(1, inToday),
+    bounce(2, inToday),
+    bounce(3, inToday),
+    bounce(4, inBaseline),
+  ];
+  const runs = [
+    run(1, 1, earlier(inToday), ['a.ts']),
+    run(2, 2, earlier(inToday), []),
+    run(3, 3, earlier(inToday), null),
+    run(4, 9, earlier(inBaseline), []),
+  ];
+
+  test('keeps the totals and adds groups that sum to them, per window', () => {
+    const plain = computeBounceRate(rows, NOW);
+    const r = computeBounceRate(rows, NOW, runs);
+    expect(r.today).toMatchObject({ bounces: 3, phases: 5, rate: plain.today.rate });
+    expect(r.baseline).toMatchObject({ bounces: 1, phases: 0 });
+    expect(r.today.codeChange).toEqual({
+      bounces: { afterChanged: 1, afterUnchanged: 1, afterUnknown: 1, noImplementerRun: 0 },
+      unchangedRuns: 1,
+    });
+    expect(r.baseline.codeChange).toEqual({
+      bounces: { afterChanged: 0, afterUnchanged: 0, afterUnknown: 0, noImplementerRun: 1 },
+      unchangedRuns: 1,
+    });
+  });
+
+  test('a run exactly at the JST day start belongs to today, not the baseline', () => {
+    const r = computeBounceRate([], NOW, [run(1, 1, TODAY, [])]);
+    expect(r.today.codeChange?.unchangedRuns).toBe(1);
+    expect(r.baseline.codeChange?.unchangedRuns).toBe(0);
+  });
+
+  test('is null, not zero, when the runs could not be read', () => {
+    expect(computeBounceRate(rows, NOW, null).today.codeChange).toBeNull();
+    expect(computeBounceRate(rows, NOW).baseline.codeChange).toBeNull();
+  });
+});

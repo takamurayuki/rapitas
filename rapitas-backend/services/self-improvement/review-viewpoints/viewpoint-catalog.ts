@@ -93,10 +93,10 @@ export const VIEWPOINT_TYPES: readonly ViewpointType[] = [
     id: 'file_size',
     name: '300行の上限',
     probe: {
-      ja: '触るファイルが300行を超えないか確かめ、超えるなら分割する',
-      en: 'Keep touched files within 300 lines; split them if they would exceed it',
+      ja: '触るファイルが300行（テストは500行）を超えないか確かめ、超えるなら分割する',
+      en: 'Keep touched files within 300 lines (tests: 500); split them if they would exceed it',
     },
-    fix: '責務ごとにファイルを分割して300行以内にする',
+    fix: '責務ごとにファイルを分割して300行（テストは500行）以内にする',
     cue: /(300|500)\s*行|file-size|行数の上限/i,
   },
   {
