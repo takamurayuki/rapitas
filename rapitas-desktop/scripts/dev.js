@@ -50,22 +50,16 @@
  *   node scripts/dev.js --stop   # 起動せず全プロセスを強制停止するのみ
  *   node scripts/dev.js --no-pull  # 起動前の git pull を行わず現在のコードで起動
  */
-const { spawn, execSync } = require('child_process');
+const { execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { waitForFrontendReady, DEFAULT_TIMEOUT_MS } = require('./wait-for-frontend-ready.cjs');
 const { createDevSessionLog } = require('./dev-session-log.cjs');
-const { LIVENESS_DEFAULTS } = require('./frontend-liveness.cjs');
-const {
-  probePortListening,
-  createLivenessTick,
-  holdFrontendDown,
-  cpuSpinConfig,
-  createWatchdogTick,
-  createProcessSampler,
-} = require('./frontend-watch/index.cjs');
+const { probePortListening } = require('./frontend-watch/index.cjs');
 const devStack = require('./dev-stack/index.cjs');
 const { createBackendControl } = require('./dev-stack/backend/index.cjs');
+const { createFrontendControl } = require('./dev-stack/frontend/index.cjs');
+const { createFileWatcher, createShutdown } = require('./dev-stack/lifecycle/index.cjs');
 const { hasListenEntry, getListeningPids, isProcessRunning } = devStack;
 const { waitForPortRelease, waitForBackendReady, tryGracefulShutdownSync } = devStack;
 const { createProcessIdentity, createStrayHelperKillers, createGhostSocket } = devStack;
@@ -73,7 +67,7 @@ const { createPortKillers, createPortFreer, createPidFiles } = devStack;
 const { createStrayBunKillers, createPrismaPrepare } = devStack;
 // NOTE: Every force-kill below goes through the identity-verified kill (task 1575).
 const devOwner = require('./dev-owner.cjs');
-const { forceKillPid, killProcessTree: killChildTree } = devOwner;
+const { killProcessTree: killChildTree } = devOwner;
 // Only the restart, exit cleanup and port-freeing paths may stop our own backend.
 const OWN_BACKEND = devOwner.ALLOW_OWN_BACKEND;
 const own = (source, reason, extra) => ({ source, backendPolicy: OWN_BACKEND, reason, ...extra });
@@ -255,18 +249,24 @@ let backend = null;
 // 再起動が重なって startBackend() が多重に走った。`backend` は単一変数なので
 // 後の spawn が前を上書きし、先に起動したプロセスは追跡不能のまま生き残る。
 // 結果 :3001 に 3 つのバックエンドが同時 LISTEN し、同一 SQLite を取り合って
-// theme advance が最大 18 秒まで劣化した。restartFrontend の
-// isFrontendRestarting と同じ形で片方だけを通す。
+// theme advance が最大 18 秒まで劣化した。restartFrontend の再起動中フラグ
+// （dev-stack/frontend/process.cjs）と同じ形で片方だけを通す。
 let isBackendRestarting = false;
 let frontend = null;
 let actualBackendPort = BACKEND_PORT;
 let actualFrontendPort = FRONTEND_PORT;
 let isHotRestarting = false;
-let fileWatchers = [];
 let lastRestartCompletedAt = 0;
 // Set when a dependency sync failed: the liveness check must not bring the
 // frontend back on the tree that failed to install.
 let dependencySyncBlocked = false;
+// プロセス終了時のクリーンアップ中か。cleanupSync（dev-stack/lifecycle/shutdown.cjs）が立てる。
+// NOTE: Declared here, ahead of the factories below, so none of them can reach
+// it before it exists (it used to sit after them, next to cleanupSync).
+let isCleaningUp = false;
+// Set when dev.js backs off because another instance's backend has an active
+// agent: nothing was spawned by us, so cleanup must not touch any port owner.
+let preserveRunningServers = false;
 
 // ─── dev-stack wiring ───
 // NOTE: The shared state stays here: the modules read the live handles through
@@ -331,9 +331,10 @@ const { syncDatabaseAndGenerateClient } = createPrismaPrepare({
   dbPath: DESKTOP_DB_PATH,
 });
 
-// NOTE: Backend start/stop/restart live in dev-stack/backend/ (task 1655). They
-// read and write the variables above only through these accessors, at the time
-// of use: some (isCleaningUp) do not exist yet while the control is built.
+// NOTE: Backend start/stop/restart live in dev-stack/backend/ (task 1655); the
+// frontend, file watcher and exit cleanup in dev-stack/frontend/ and lifecycle/
+// (task 1656). They read and write the variables above only through these
+// accessors, at the time of use, never a copy taken when they are built.
 const backendState = {
   get backend() {
     return backend;
@@ -378,6 +379,62 @@ const backendState = {
     return actualFrontendPort;
   },
 };
+// Only the frontend start writes `frontend` and only cleanupSync writes
+// `isCleaningUp`; everything else here is read at the time of use.
+const stackState = {
+  get frontend() {
+    return frontend;
+  },
+  set frontend(value) {
+    frontend = value;
+  },
+  get isCleaningUp() {
+    return isCleaningUp;
+  },
+  set isCleaningUp(value) {
+    isCleaningUp = value;
+  },
+  get preserveRunningServers() {
+    return preserveRunningServers;
+  },
+  get dependencySyncBlocked() {
+    return dependencySyncBlocked;
+  },
+  get backend() {
+    return backend;
+  },
+  get actualBackendPort() {
+    return actualBackendPort;
+  },
+  get actualFrontendPort() {
+    return actualFrontendPort;
+  },
+};
+// NOTE: Built before createBackendControl, which takes restartFrontend and
+// frontendNextCacheIsStale when it is built; a destructured const is not hoisted.
+const {
+  startFrontendProcess,
+  restartFrontend,
+  maybeClearStaleNextCache,
+  frontendNextCacheIsStale,
+  startFrontendWatchdog,
+  startFrontendLiveness,
+  stopFrontendMonitors,
+} = createFrontendControl({
+  state: stackState,
+  log,
+  repoRoot: REPO_ROOT,
+  frontendDir: FRONTEND_DIR,
+  dataDir: DESKTOP_DATA_DIR,
+  frontendReadyTimeoutMs: FRONTEND_READY_TIMEOUT_MS,
+  ownerToken,
+  killProcessTree,
+  sleepSync,
+  hasListenEntry,
+  forceKillAllOnPort,
+  writeFrontendPidFile,
+  isPortListening,
+});
 const {
   startBackend,
   stopBackendCompletely,
@@ -411,6 +468,37 @@ const {
   killStrayPlaywrightWorkers,
   killStrayBackendHelpers,
   syncDatabaseAndGenerateClient,
+});
+const { startFileWatcher, closeFileWatchers } = createFileWatcher({
+  state: backendState,
+  backendDir: BACKEND_DIR,
+  isAgentExecutionActive,
+  restartBackend,
+  hotRestartBackend,
+});
+// Built before the signal handlers below, which call cleanupSync.
+const { cleanupSync } = createShutdown({
+  own,
+  ownBackendPolicy: OWN_BACKEND,
+  state: stackState,
+  backendPort: BACKEND_PORT,
+  frontendPort: FRONTEND_PORT,
+  llamaServerPort: LLAMA_SERVER_PORT,
+  sleepSync,
+  killProcessTree,
+  stopFrontendMonitors,
+  closeFileWatchers,
+  cleanupAgentPidFiles,
+  killStrayBunProcesses,
+  killStrayPlaywrightWorkers,
+  killStrayBackendHelpers,
+  hasListenEntry,
+  tryGracefulShutdownSync,
+  killZombieSocketOwners,
+  forceKillAllOnPort,
+  getListeningPids,
+  removeBackendPidFile,
+  removeFrontendPidFile,
 });
 
 /**
@@ -473,26 +561,6 @@ function kickTauriRebuild(cause) {
 }
 
 /**
- * フロントエンドの .next ビルド基準(NEXT_BUILD_REF_FILE)が現在の git HEAD から
- * 乖離しているかを返す。判定不能時は false(誤リサイクルしない安全側)。
- *
- * @returns {boolean} 乖離していれば true / キャッシュが陳腐化していれば true
- */
-function frontendNextCacheIsStale() {
-  try {
-    const head = execSync('git rev-parse HEAD', {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    }).trim();
-    if (!head) return false;
-    const lastRef = fs.readFileSync(NEXT_BUILD_REF_FILE, 'utf8').trim();
-    return Boolean(lastRef) && lastRef !== head;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * バックエンドの /agents/system-status APIを呼び出し、
  * エージェント実行がアクティブかどうかをチェックする。
  * アクティブな場合、リスタートを抑制してエージェントの中断を防ぐ。
@@ -552,160 +620,6 @@ async function isAgentExecutionActive() {
     // APIが応答しない場合は安全側に倒してリスタート許可
     return false;
   }
-}
-
-/**
- * バックエンドの .ts ファイル変更を監視し、変更検出時にホットリスタートを実行する
- * schema.prisma の変更時はDB同期付きの完全リスタートを実行する
- */
-function startFileWatcher() {
-  const watchDirs = [
-    'index.ts',
-    'services',
-    'utils',
-    'routes',
-    'config',
-    'middleware',
-    'schemas',
-    'types',
-  ];
-
-  let debounceTimer = null;
-  let pendingPrismaRestart = false;
-
-  let pendingChanges = [];
-
-  // 延期リスタート管理
-  let hasDeferredChanges = false;
-  let deferredPrismaChange = false;
-  let deferredFiles = [];
-  let deferCheckInterval = null;
-
-  function startDeferredCheckInterval() {
-    if (deferCheckInterval) return;
-    deferCheckInterval = setInterval(async () => {
-      if (!hasDeferredChanges) {
-        clearInterval(deferCheckInterval);
-        deferCheckInterval = null;
-        return;
-      }
-      const agentActive = await isAgentExecutionActive();
-      if (!agentActive) {
-        clearInterval(deferCheckInterval);
-        deferCheckInterval = null;
-        const uniqueFiles = [...new Set(deferredFiles)].join(', ');
-        console.log(`\n🔄 Agent finished. Applying deferred changes: ${uniqueFiles}`);
-        const needsPrismaRestart = deferredPrismaChange;
-        hasDeferredChanges = false;
-        deferredPrismaChange = false;
-        deferredFiles = [];
-        if (needsPrismaRestart) {
-          console.log('  Prisma schema changed, performing full restart with DB sync...');
-          await restartBackend().catch((err) => {
-            console.error('❌ Full restart failed:', err.message || err);
-          });
-        } else {
-          await hotRestartBackend();
-        }
-      }
-    }, 5000);
-  }
-
-  function handleChange(filename) {
-    if (!filename) return;
-    // リスタート中 or クールダウン中（3秒）はイベントを無視
-    if (isHotRestarting) return;
-    if (Date.now() - lastRestartCompletedAt < 3000) return;
-    // NOTE: fs.watch on Windows returns backslash-separated paths; normalize before matching.
-    const normalized = filename.replace(/\\/g, '/');
-    // NOTE: Covers prismaSchemaFolder layout (schema/*.prisma).
-    // `startsWith('schema.desktop/')` excludes re-generated files written during restart,
-    // which would otherwise trigger an infinite restart loop.
-    const isPrismaSchemaChange =
-      normalized.endsWith('.prisma') && !normalized.startsWith('schema.desktop/');
-    if (isPrismaSchemaChange) {
-      pendingPrismaRestart = true;
-    }
-    // .ts ファイルまたは prisma schema のみ対象
-    if (!filename.endsWith('.ts') && !isPrismaSchemaChange) {
-      return;
-    }
-    pendingChanges.push(filename);
-    // デバウンス: 500ms以内の連続変更をまとめる
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(async () => {
-      debounceTimer = null;
-      const changes = [...pendingChanges];
-      pendingChanges = [];
-      const uniqueFiles = [...new Set(changes)].join(', ');
-      console.log(`\n📁 File change detected: ${uniqueFiles}`);
-
-      // エージェント実行中はリスタートを延期し、完了後に自動リスタート
-      const agentActive = await isAgentExecutionActive();
-      if (agentActive) {
-        hasDeferredChanges = true;
-        if (pendingPrismaRestart) deferredPrismaChange = true;
-        deferredFiles.push(...changes);
-        pendingPrismaRestart = false;
-        console.log(`  ⏸️  Agent active, deferring restart (${deferredFiles.length} files queued)`);
-        startDeferredCheckInterval();
-        return;
-      }
-
-      if (pendingPrismaRestart) {
-        pendingPrismaRestart = false;
-        console.log('  Prisma schema changed, performing full restart with DB sync...');
-        await restartBackend().catch((err) => {
-          console.error('❌ Full restart failed:', err.message || err);
-        });
-      } else {
-        await hotRestartBackend();
-      }
-    }, 500);
-  }
-
-  // 各ディレクトリ/ファイルを監視
-  for (const target of watchDirs) {
-    const fullPath = path.join(BACKEND_DIR, target);
-    if (!fs.existsSync(fullPath)) continue;
-
-    try {
-      const stat = fs.statSync(fullPath);
-      const options = stat.isDirectory() ? { recursive: true } : {};
-
-      const watcher = fs.watch(fullPath, options, (eventType, filename) => {
-        // ディレクトリの場合はfilename付き、ファイルの場合はtarget自体
-        const changedFile = filename || target;
-        handleChange(changedFile);
-      });
-
-      watcher.on('error', (err) => {
-        console.error(`  File watcher error for ${target}:`, err.message);
-      });
-
-      fileWatchers.push(watcher);
-    } catch (err) {
-      console.warn(`  Could not watch ${target}: ${err.message}`);
-    }
-  }
-
-  // prisma ディレクトリも監視
-  const prismaDir = path.join(BACKEND_DIR, 'prisma');
-  if (fs.existsSync(prismaDir)) {
-    try {
-      const watcher = fs.watch(prismaDir, { recursive: true }, (eventType, filename) => {
-        if (filename) handleChange(filename);
-      });
-      watcher.on('error', (err) => {
-        console.error(`  File watcher error for prisma/:`, err.message);
-      });
-      fileWatchers.push(watcher);
-    } catch (err) {
-      console.warn(`  Could not watch prisma/: ${err.message}`);
-    }
-  }
-
-  console.log(`📂 File watcher started (watching ${fileWatchers.length} targets in backend)`);
 }
 
 /**
@@ -969,515 +883,6 @@ async function main() {
   if (useWatch) {
     startFileWatcher();
   }
-}
-
-/**
- * フロントエンド dev サーバーの自動リサイクル機構
- *
- * NOTE: Next.js dev サーバーは長時間稼働すると HMR/コンパイルキャッシュが蓄積して
- * ヒープが肥大化し、git のブランチ切替やマージで大量ファイルが一括変更されると、
- * 肥大ヒープ上で再コンパイルが走って GC スラッシングに陥り CPU を恒常的に張り付かせる
- * (実測: 184h 稼働で 6.5GB / 1 コア換算 350%)。RSS が閾値を超えたフロントエンドのみを
- * リサイクルすることで、バックエンド(:3001、エージェントの生命線)に触れず再発を防ぐ。
- */
-// NOTE: 既定では無効(0)。純粋な RSS 閾値だけだと、このアプリの正常な初回コンパイルの
-// ピーク(実測 約5GB)が閾値を超え、watchdog がコンパイル途中の frontend を kill→再起動する
-// リサイクルループに陥って逆に CPU を張り付かせる事故が起きた。有効化する場合は
-// RAPITAS_FRONTEND_RSS_LIMIT_MB に「コンパイルピークより十分高い値(推奨 6144 以上)」を設定し、
-// 必ず下の uptime ガードと併用すること。
-const FRONTEND_RSS_LIMIT_MB = Number(process.env.RAPITAS_FRONTEND_RSS_LIMIT_MB || 0);
-// uptime ガード: 起動からこの時間を超えるまでは絶対にリサイクルしない。初回コンパイルの
-// 一時的な高 RSS(分オーダー)を、長時間稼働による肥大(時間オーダー)と確実に区別するため。
-const FRONTEND_MIN_UPTIME_MS = Number(
-  process.env.RAPITAS_FRONTEND_MIN_UPTIME_MS || 6 * 60 * 60 * 1000,
-);
-// 連続超過回数。瞬間的なコンパイルスパイクでの誤リサイクルを防ぐ。
-const FRONTEND_WATCHDOG_BREACH_LIMIT = 2;
-let frontendWatchdogTimer = null;
-let frontendBreachCount = 0;
-// フロントエンドを spawn した時刻(uptime ガード用)。startFrontendProcess で更新。
-let frontendStartedAt = 0;
-let isFrontendRestarting = false;
-
-// ---- CPU スピン watchdog(既定 ON) ----
-// RSS watchdog と違い CPU スピンは「持続時間」で正当なコンパイルと確実に区別できる:
-// 初回コンパイルも大規模 HMR も数分で終わるが、stale .next 起因の GC スラッシングは
-// 何十分でも 1 コアを張り付かせ続ける(実測: 71-81% を 10 分以上)。誤検知時の
-// コストもリサイクル 1 回(再コンパイル 1-2 分)で安全なので、こちらは既定で有効。
-const FRONTEND_CPU_WATCHDOG_ENABLED =
-  process.env.RAPITAS_FRONTEND_CPU_WATCHDOG !== '0' &&
-  process.env.RAPITAS_FRONTEND_CPU_WATCHDOG !== 'false';
-// 間隔・回数・しきい値は frontend-watch/cpu-spin.cjs。
-const FRONTEND_CPU_SPIN = cpuSpinConfig(process.env);
-// NOTE: PowerShell の起動は AMSI スキャンを伴い高くつくため、1 つを起動したまま使う。
-const frontendSampler = createProcessSampler({ log: { warn: (m) => log.warn(m) } });
-// 1 回の取得を RSS 監視と CPU スピン監視で共有する。
-const frontendWatchdogTick = createWatchdogTick({
-  sampler: frontendSampler,
-  cfg: FRONTEND_CPU_SPIN,
-  cpuEnabled: FRONTEND_CPU_WATCHDOG_ENABLED,
-  observe: () => ({
-    skip: isCleaningUp || isFrontendRestarting || !frontend || !frontend.pid,
-    child: frontend,
-    pid: frontend?.pid,
-    startedAt: frontendStartedAt,
-  }),
-  onStats: (stats) => {
-    if (FRONTEND_RSS_LIMIT_MB > 0) checkFrontendRss(stats);
-  },
-  // スピン確定 = キャッシュ破損の実績あり。HEAD が動いていなくても強制削除。
-  onSpin: () =>
-    restartFrontend('cpu-spin', { forceClearCache: true }).catch((err) =>
-      console.error('❌ Frontend auto-recycle failed:', err.message || err),
-    ),
-});
-
-// .next-build-ref: 最後に .next をビルドした git HEAD を記録するマーカー。
-// .next 自体ではなく gitignore 済みの .data 配下に置くことで、.next を削除しても残り、
-// 次回起動時の「HEAD が変わったか」の比較対象になる(PRISMA_PREPARE_STAMP と同じ方式)。
-const NEXT_BUILD_REF_FILE = path.join(DESKTOP_DATA_DIR, '.next-build-ref');
-
-/**
- * 起動時に古い .next キャッシュを必要な場合だけ削除する。
- *
- * NOTE: .next キャッシュは git のブランチ切替/マージ/pull/rebase で大量ファイルが一括変更
- * されると新しいツリーと不整合になり、肥大ヒープ上の再コンパイルが GC スラッシングを起こして
- * CPU を恒常的に張り付かせる(memory: stale .next cache CPU peg)。手動復旧手順「.next 削除→
- * 再起動」を自動化する: git HEAD が前回ビルドから変化していたら .next と node_modules/.cache
- * を削除する。HEAD 不変(=通常のファイル編集や HMR では HEAD は動かない)なら消さないので、
- * 通常の再起動は従来どおり高速。RAPITAS_NEXT_AUTOCLEAN=0 で無効化できる。
- *
- * @param {boolean} force HEAD 比較を省略して無条件に削除する(CPU スピン検知時 —
- *   HEAD が動いていなくてもキャッシュ破損の実績があるため) / 強制削除フラグ
- */
-function maybeClearStaleNextCache(force = false) {
-  if (
-    !force &&
-    (process.env.RAPITAS_NEXT_AUTOCLEAN === '0' || process.env.RAPITAS_NEXT_AUTOCLEAN === 'false')
-  ) {
-    return;
-  }
-
-  let head = '';
-  try {
-    head = execSync('git rev-parse HEAD', {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    }).trim();
-  } catch {
-    // git が使えない(非 git/CI 環境など) → fail-open。誤って毎回 .next を消さない。
-    // ただし force(スピン確定)時は git 有無に関係なく削除に進む。
-    if (!force) return;
-  }
-  if (!head && !force) return;
-
-  const writeRef = () => {
-    if (!head) return; // 基準が取れない時はマーカーを触らない
-    try {
-      fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
-      fs.writeFileSync(NEXT_BUILD_REF_FILE, head);
-    } catch {
-      /* マーカー書き込み失敗は致命的でない(次回また比較し直すだけ) */
-    }
-  };
-
-  const nextDir = path.join(FRONTEND_DIR, '.next');
-  // .next が無ければ消すものは無い。基準 ref だけ記録しておく。
-  if (!fs.existsSync(nextDir)) {
-    writeRef();
-    return;
-  }
-
-  let lastRef = '';
-  try {
-    lastRef = fs.readFileSync(NEXT_BUILD_REF_FILE, 'utf8').trim();
-  } catch {
-    /* マーカー無し → 初回扱いで下のクリアに進む(安全側) */
-  }
-
-  // HEAD が前回ビルドと一致 → キャッシュは整合。消さずに高速起動。
-  if (!force && lastRef && lastRef === head) return;
-
-  console.log(
-    force
-      ? '🧹 Force-clearing .next cache (frontend CPU spin detected)...'
-      : `🧹 git HEAD changed since last frontend build (${lastRef.slice(0, 7) || 'none'} → ${head.slice(0, 7)}); clearing stale .next cache to prevent CPU spin...`,
-  );
-  try {
-    fs.rmSync(nextDir, { recursive: true, force: true });
-  } catch (err) {
-    console.log(
-      `   ⚠️  Failed to remove .next (${err.message}); continuing — next dev will rebuild.`,
-    );
-  }
-  // node_modules/.cache も合わせて削除(stale .next cache CPU peg の復旧手順と同じ)。
-  try {
-    fs.rmSync(path.join(FRONTEND_DIR, 'node_modules', '.cache'), {
-      recursive: true,
-      force: true,
-    });
-  } catch {
-    /* 無ければ無視 */
-  }
-  writeRef();
-}
-
-/**
- * フロントエンド(pnpm run dev → next dev)プロセスを spawn する。
- * 起動時とリサイクル時の両方から呼ばれる。
- */
-function startFrontendProcess() {
-  frontend = spawn('pnpm', ['run', 'dev'], {
-    cwd: FRONTEND_DIR,
-    stdio: 'inherit',
-    shell: true,
-    env: devOwner.buildOwnedEnv(
-      {
-        ...process.env,
-        PORT: String(actualFrontendPort),
-        // 127.0.0.1, NOT "localhost": a `localhost` target made the webview try
-        // [::1]:3001 first, and Windows silently drops that SYN (no RST), so
-        // every API call paid the ~200-300ms happy-eyeballs fallback — the
-        // "notifications load slowly" symptom (2026-09-06, measured 210ms vs
-        // 1ms connect). The IP literal makes writes from the localhost:3000
-        // page Sec-Fetch-Site: cross-site; createCrossSiteGuard() (middleware/
-        // local-auth.ts) now accepts those when the Origin is allow-listed, so
-        // POST/PUT/PATCH/DELETE keep working. Changing this value changes the
-        // deps-hash and clears the .next cache once (dev-with-cache-check.js).
-        NEXT_PUBLIC_API_BASE_URL: `http://127.0.0.1:${actualBackendPort}`,
-      },
-      ownerToken(),
-    ),
-  });
-  devOwner.recordSpawnIdentitySync(frontend);
-  frontend.on('error', (err) => console.error('Frontend error:', err));
-  // NOTE: Bound to THIS child: restartFrontend kills the old one right before
-  // spawning, and its late 'exit' must not mark the replacement dead (#1230).
-  const child = frontend;
-  frontendExited = false;
-  child.on('exit', (code, signal) => {
-    if (frontend !== child) return;
-    frontendExited = true;
-    if (!isCleaningUp && !isFrontendRestarting) {
-      log.warn(`Frontend dev server exited (code ${code}, signal ${signal ?? 'none'}).`);
-    }
-  });
-  frontendStartedAt = Date.now();
-  if (frontend.pid) writeFrontendPidFile(frontend.pid);
-}
-
-/**
- * フロントエンド dev サーバーのみを再起動する。バックエンド(:3001)には一切触れない。
- *
- * @param {string} reason リサイクル理由(ログ用) / リサイクルのトリガー理由
- * @param {{ forceClearCache?: boolean }} [opts] forceClearCache: HEAD 不変でも
- *   .next を無条件削除する(スピン検知時) / キャッシュ強制削除オプション
- */
-async function restartFrontend(reason, opts = {}) {
-  if (isFrontendRestarting) return;
-  isFrontendRestarting = true;
-  try {
-    console.log(`\n🔄 Recycling frontend dev server (reason: ${reason})...`);
-    killProcessTree(frontend);
-    const killedAt = Date.now();
-    sleepSync(1000);
-    // フロントエンドポートのみ確実に解放(バックエンドポートは対象外)
-    if (hasListenEntry(actualFrontendPort)) {
-      forceKillAllOnPort(actualFrontendPort);
-    }
-    // リサイクルは常にキャッシュ整合性を確認してから起動する。放置すると
-    // 「プロセスは新しいがキャッシュは腐ったまま」でスピンが再発する
-    // (2026-08-05 の実例: 再起動しても 70%+ が続き .next 手動削除で解消)。
-    maybeClearStaleNextCache(opts.forceClearCache === true);
-    // デスクトップ側が停止に気づくまで待つ。その間の終了や依存同期の失敗では起動しない。
-    if (!(await holdFrontendDown(killedAt, () => isCleaningUp || dependencySyncBlocked))) return;
-    startFrontendProcess();
-    frontendBreachCount = 0;
-    frontendWatchdogTick.reset();
-    // Same reason as the startup wait: a recycle also leaves the screen
-    // unreachable for a full recompile, and announcing it as recycled before
-    // it serves anything is what sends someone to an unreachable page.
-    await waitForFrontendReady({
-      port: actualFrontendPort,
-      timeoutMs: FRONTEND_READY_TIMEOUT_MS,
-      log: { info: (m) => console.log(m), warn: (m) => log.warn(m) },
-    });
-    console.log(`✅ Frontend dev server recycled on :${actualFrontendPort} (backend untouched).`);
-  } finally {
-    isFrontendRestarting = false;
-  }
-}
-
-/**
- * RSS watchdog の 1 サンプル分の判定(有効時のみ呼ばれる)。
- */
-function checkFrontendRss(stats) {
-  // uptime ガード: 起動直後の初回コンパイル(高 RSS だが一過性)を絶対に kill しない。
-  // これが無いと閾値を下回れない大規模コンパイルで永久リサイクルループに陥る。
-  if (Date.now() - frontendStartedAt < FRONTEND_MIN_UPTIME_MS) {
-    return;
-  }
-  const rss = stats ? stats.rssMb : 0;
-  if (rss <= 0) return; // 取得失敗時は判定をスキップ
-  if (rss >= FRONTEND_RSS_LIMIT_MB) {
-    frontendBreachCount += 1;
-    console.log(
-      `⚠️  Frontend RSS ${rss}MB ≥ ${FRONTEND_RSS_LIMIT_MB}MB (breach ${frontendBreachCount}/${FRONTEND_WATCHDOG_BREACH_LIMIT}).`,
-    );
-    if (frontendBreachCount >= FRONTEND_WATCHDOG_BREACH_LIMIT) {
-      restartFrontend('memory-threshold').catch((err) =>
-        console.error('❌ Frontend auto-recycle failed:', err.message || err),
-      );
-    }
-  } else if (frontendBreachCount > 0) {
-    frontendBreachCount = 0; // 閾値を下回ったらカウンタをリセット
-  }
-}
-
-/**
- * フロントエンドの健全性を定期監視し、異常時に自動リサイクルする。
- * - CPU スピン監視(既定 ON、RAPITAS_FRONTEND_CPU_WATCHDOG=0 で無効化)
- * - RSS 監視(既定 OFF、RAPITAS_FRONTEND_RSS_LIMIT_MB ≥ 6144 で有効化)
- */
-function startFrontendWatchdog() {
-  if (frontendWatchdogTimer) return;
-  const rssEnabled = FRONTEND_RSS_LIMIT_MB > 0;
-  if (!rssEnabled) {
-    console.log(
-      'ℹ️  Frontend memory watchdog disabled (set RAPITAS_FRONTEND_RSS_LIMIT_MB ≥ 6144 to enable).',
-    );
-  } else {
-    console.log(
-      `🩺 Frontend memory watchdog active (limit ${FRONTEND_RSS_LIMIT_MB}MB after ${Math.round(
-        FRONTEND_MIN_UPTIME_MS / 3_600_000,
-      )}h uptime, ${FRONTEND_WATCHDOG_BREACH_LIMIT} consecutive breaches → recycle).`,
-    );
-  }
-  if (FRONTEND_CPU_WATCHDOG_ENABLED) {
-    console.log(
-      `🩺 Frontend CPU-spin watchdog active (≥${FRONTEND_CPU_SPIN.pct}% of one core in ${FRONTEND_CPU_SPIN.breaches} consecutive samples ${FRONTEND_CPU_SPIN.intervalMs / 1000}s apart → clear .next + recycle).`,
-    );
-  }
-  if (!rssEnabled && !FRONTEND_CPU_WATCHDOG_ENABLED) return;
-
-  frontendWatchdogTimer = setInterval(frontendWatchdogTick, FRONTEND_CPU_SPIN.intervalMs);
-}
-
-// ---- Liveness (#1230) ----
-// Set by the spawned child's 'exit'; see startFrontendProcess.
-let frontendExited = false;
-let frontendLivenessTimer = null;
-// One TCP connect per tick; the decision itself lives in frontend-liveness.cjs.
-const FRONTEND_LIVENESS_INTERVAL_MS = 30_000;
-
-/**
- * Bring the frontend back when it has died or stopped listening — the case the
- * RSS/CPU watchdog cannot see, because it only inspects a living process.
- * Disable with RAPITAS_FRONTEND_LIVENESS=0.
- */
-function startFrontendLiveness() {
-  if (frontendLivenessTimer) return;
-  if (process.env.RAPITAS_FRONTEND_LIVENESS === '0') {
-    console.log('ℹ️  Frontend liveness check disabled (RAPITAS_FRONTEND_LIVENESS=0).');
-    return;
-  }
-  const cfg = {
-    ...LIVENESS_DEFAULTS,
-    graceMs: Math.max(LIVENESS_DEFAULTS.graceMs, FRONTEND_READY_TIMEOUT_MS),
-  };
-  console.log(
-    `🩺 Frontend liveness check active (every ${FRONTEND_LIVENESS_INTERVAL_MS / 1000}s on :${actualFrontendPort}).`,
-  );
-  const tick = createLivenessTick({
-    cfg,
-    probe: () => isPortListening(actualFrontendPort),
-    observe: () => ({
-      busy: isCleaningUp || isFrontendRestarting || dependencySyncBlocked,
-      child: frontend,
-      startedAt: frontendStartedAt,
-      exited: frontendExited,
-    }),
-    act: (decision) => {
-      if (decision.action === 'restart') {
-        log.warn(`Frontend is down (${decision.reason}) — restarting it; backend untouched.`);
-        restartFrontend(decision.reason).catch((err) =>
-          console.error('❌ Frontend liveness restart failed:', err.message || err),
-        );
-      } else if (decision.action === 'report') {
-        log.warn(
-          `Frontend process exited but :${actualFrontendPort} is held by another process — not touching it.`,
-        );
-      } else if (decision.action === 'give-up') {
-        log.error(
-          `Frontend keeps dying: ${cfg.maxRestarts} restarts within ${cfg.windowMs / 60000} min. Stopped retrying — check its output above and restart dev.js.`,
-        );
-      }
-    },
-  });
-  frontendLivenessTimer = setInterval(tick, FRONTEND_LIVENESS_INTERVAL_MS);
-}
-
-// プロセス終了時のクリーンアップ
-let isCleaningUp = false;
-// Set when dev.js backs off because another instance's backend has an active
-// agent: nothing was spawned by us, so cleanup must not touch any port owner.
-let preserveRunningServers = false;
-
-/**
- * 同期的クリーンアップ処理
- * Windows環境ではSIGINTハンドラ内の非同期処理が中断されるため、
- * すべて execSync ベースの同期処理で行う。
- *
- * 四段構えの停止戦略:
- *   0. バックエンドにHTTPでグレースフルシャットダウンを要求（ソケットを正しく閉じるため）
- *   1. 子プロセスの PID ツリーを taskkill で停止
- *   2. ポート番号から残存プロセスを検索・停止（取りこぼし対策）
- *   3. 最終確認: ポートがまだ使用中なら追加でkillを試行
- */
-function cleanupSync() {
-  if (isCleaningUp) return;
-  isCleaningUp = true;
-  if (preserveRunningServers) {
-    console.log(
-      '  Leaving the running backend/frontend untouched (active agent on another instance).',
-    );
-    return;
-  }
-
-  // フロントエンド監視タイマーを停止(クリーンアップ中のリサイクル発火を防止)
-  if (frontendWatchdogTimer) {
-    clearInterval(frontendWatchdogTimer);
-    frontendWatchdogTimer = null;
-  }
-  if (frontendLivenessTimer) {
-    clearInterval(frontendLivenessTimer);
-    frontendLivenessTimer = null;
-  }
-  frontendSampler.stop();
-
-  // ファイルウォッチャーを先に閉じてリスタート競合を防止
-  for (const watcher of fileWatchers) {
-    try {
-      watcher.close();
-    } catch {}
-  }
-  fileWatchers = [];
-
-  console.log('\nStopping development servers...');
-  // NOTE: Identity-verified kills share a 4 s budget (a closing console gives
-  // the exit handler ~5 s). Past it, only our own child handles are used; the
-  // servers' owner watch cleans up whatever is left (task 1575).
-  const { exceeded } = devOwner.withKillBudget(devOwner.CLEANUP_KILL_BUDGET_MS, cleanupSyncSteps);
-  if (exceeded) {
-    console.warn('  Kill budget exceeded — stopping our own child handles only.');
-    for (const child of [backend, frontend]) {
-      if (child && child.exitCode === null && child.signalCode === null) {
-        try {
-          child.kill('SIGKILL');
-        } catch {}
-      }
-    }
-  }
-}
-
-/** The kill steps of {@link cleanupSync}, run under its kill budget. */
-function cleanupSyncSteps() {
-  // Step -1: エージェントCLIプロセス(claude/codex/gemini)・残留bunプロセスの
-  // クリーンアップ。以前は起動時(main())にしか呼ばれておらず、停止時にはPIDファイル
-  // 追跡済みのゾンビが残ったまま次回起動を待つ形になっていた — 停止のたびに
-  // 片付けることで、次回起動前にタスクマネージャーで手動検索する必要をなくす。
-  cleanupAgentPidFiles();
-  killStrayBunProcesses();
-  killStrayPlaywrightWorkers();
-  killStrayBackendHelpers();
-
-  // Step 0: バックエンドにグレースフルシャットダウンを要求
-  // これによりリスニングソケットが正しく閉じられ、次回起動時のポート競合を防止
-  if (hasListenEntry(actualBackendPort)) {
-    console.log('  Step 0: Requesting graceful shutdown via HTTP...');
-    const shutdownOk = tryGracefulShutdownSync(actualBackendPort);
-    if (shutdownOk) {
-      // シャットダウンAPIはリスニングソケットを即座に閉じるので、十分に待つ
-      // バックエンドがグレースフルに終了するまで最大4秒待機
-      console.log('  Waiting for backend to complete graceful shutdown...');
-      sleepSync(4000);
-      if (!hasListenEntry(actualBackendPort)) {
-        console.log('  Backend shut down gracefully, port released.');
-        // フロントエンドも停止
-        killProcessTree(frontend);
-        removeBackendPidFile();
-        removeFrontendPidFile();
-        console.log('  Cleanup completed.');
-        return;
-      }
-      console.log('  Port still in use after graceful shutdown, proceeding with force kill...');
-    } else {
-      console.log('  Graceful shutdown request failed, proceeding with force kill...');
-    }
-  }
-
-  // Step 1: 子プロセスツリーを停止
-  console.log('  Step 1: Killing child process trees...');
-  killProcessTree(backend, 'dev-cleanup', OWN_BACKEND);
-  killProcessTree(frontend);
-
-  // 子プロセスkill後、ソケット解放を少し待つ
-  sleepSync(1000);
-
-  // Step 2: ポートベースで残存プロセスを停止（子プロセスkillで漏れた孫プロセス対策）
-  console.log('  Step 2: Ensuring ports are released...');
-
-  const portsToClean = new Set([
-    actualBackendPort,
-    actualFrontendPort,
-    BACKEND_PORT,
-    FRONTEND_PORT,
-    LLAMA_SERVER_PORT,
-  ]);
-
-  for (const port of portsToClean) {
-    // CLOSE_WAIT/FIN_WAIT_2 のゾンビソケット所有プロセスもkill
-    killZombieSocketOwners(port);
-    if (hasListenEntry(port)) {
-      console.log(`  Port ${port} still in use, force killing...`);
-      forceKillAllOnPort(port);
-    }
-  }
-
-  // Step 3: 最終確認 - まだ残っている場合は個別PIDを直接killして待機
-  console.log('  Step 3: Final verification...');
-  let allClean = true;
-  for (const port of portsToClean) {
-    if (hasListenEntry(port)) {
-      allClean = false;
-      const pids = getListeningPids(port);
-      for (const pid of pids) {
-        try {
-          // ツリーではなく PID のみ（ツリー停止が失敗した場合の補完）
-          forceKillPid(pid, own('dev-cleanup', `cleanup-direct ${port}`));
-          console.log(`  Direct-killed PID ${pid} on port ${port}`);
-        } catch {}
-      }
-      sleepSync(1000);
-      if (hasListenEntry(port)) {
-        console.log(
-          `  ⚠️  Port ${port} could not be released (zombie socket, will auto-clear in ~2min).`,
-        );
-      } else {
-        console.log(`  Port ${port} released after direct kill.`);
-      }
-    } else {
-      console.log(`  Port ${port} is free.`);
-    }
-  }
-
-  if (allClean) {
-    console.log('  All ports released successfully.');
-  }
-
-  removeBackendPidFile();
-  removeFrontendPidFile();
-  console.log('  Cleanup completed.');
 }
 
 // NOTE: These only RECORD. The handlers below keep owning the exit, so the
