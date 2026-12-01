@@ -11,6 +11,8 @@ import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import {
   PARK_RESULT_PREFIX,
   buildParkResult,
+  buildUnparkedResult,
+  carriedResultKeys,
   isParkStillHeld,
   parseParkResult,
   type ParkHoldInputs,
@@ -47,7 +49,8 @@ const queue = (prisma: PrismaClient) => prisma.workflowQueueItem as unknown as Q
  * the task's item in one of `fromStatuses` (a stop that cancelled it wins).
  *
  * @param prisma - Prisma client / Prismaクライアント
- * @param args - Item, task, mark and the statuses it may be parked from / 対象
+ * @param args - Item, task, mark and the statuses it may be parked from; the
+ *   state in `expectedResult` is kept beside the mark / 対象
  * @returns The stored string, or null when nothing was updated / 書いた値か null
  */
 export async function parkQueueItem(
@@ -60,7 +63,7 @@ export async function parkQueueItem(
     expectedResult?: string | null;
   },
 ): Promise<string | null> {
-  const result = buildParkResult(args.mark);
+  const result = buildParkResult(args.mark, carriedResultKeys(args.expectedResult));
   const res = await queue(prisma).updateMany({
     where: {
       id: args.itemId,
@@ -74,8 +77,9 @@ export async function parkQueueItem(
 }
 
 /**
- * Clear the mark. The only way a mark is removed; compare-and-set on the
- * stored string so two selectors cannot both unpark the same item.
+ * Clear the mark, keeping the state stored beside it. The only way a mark is
+ * removed; compare-and-set on the stored string so two selectors cannot both
+ * unpark the same item.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param item - Parked item as read / 読んだ待機項目
@@ -87,7 +91,7 @@ export async function unparkQueueItem(
 ): Promise<boolean> {
   const res = await queue(prisma).updateMany({
     where: { id: item.id, status: 'queued', result: item.result },
-    data: { result: null },
+    data: { result: buildUnparkedResult(item.result) },
   });
   return res.count === 1;
 }
