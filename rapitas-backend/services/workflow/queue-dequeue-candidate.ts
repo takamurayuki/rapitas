@@ -23,6 +23,7 @@ import {
   noteDequeueSkipIfOverlapHeld,
 } from './queue-dequeue-acquire';
 import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
+import { isParkedResult } from './auto-run/parallel/parked-mark';
 
 const log = createLogger('workflow-queue');
 
@@ -43,6 +44,8 @@ export async function tryDequeueCandidate(
 ): Promise<QueueItem | null> {
   // A restart wait is draining the running work so merged code can activate; nothing new may start.
   if (isRestartWaitActive()) return null;
+  // Task 1600: a parked item gave its theme slot back; it waits queued until selection unparks it.
+  if (isParkedResult((candidate as { result?: string | null }).result)) return null;
   const deps = JSON.parse(candidate.dependencies || '[]') as number[];
 
   // Check if all dependency tasks are completed (or cancelled)

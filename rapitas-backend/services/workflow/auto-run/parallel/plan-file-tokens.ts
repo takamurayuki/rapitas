@@ -16,6 +16,22 @@ const FILE_EXTENSION_RE =
 // `node ../scripts/run-checked.cjs ...`, so as a file it made every pair overlap.
 const EXECUTED_ONLY_RE = /(?:^|\/)scripts\/run-checked\.cjs$/;
 
+// NOTE: question.md / research.md / plan.md / verify.md are WorkflowFile rows,
+// not files on disk. A bare mention made the recheck gate hold 1584 with
+// `question.md` as its overlap (2026-11-28, concern #16278). Only the folderless
+// name is dropped, so a real `docs/x/plan.md` still counts.
+const WORKFLOW_RECORD_RE = /^(?:question|research|plan|verify)\.md$/i;
+
+/**
+ * Whether a token is the bare name of a workflow record (not a file).
+ *
+ * @param path - Normalised token / 正規化した語
+ * @returns true for a folderless question/research/plan/verify.md / ワークフローの記録名か
+ */
+export function isWorkflowRecordName(path: string): boolean {
+  return WORKFLOW_RECORD_RE.test(path);
+}
+
 /**
  * Whether a normalised plan token is likely a real file path.
  *
@@ -24,5 +40,6 @@ const EXECUTED_ONLY_RE = /(?:^|\/)scripts\/run-checked\.cjs$/;
  */
 export function isLikelyFile(path: string): boolean {
   if (EXECUTED_ONLY_RE.test(path)) return false;
+  if (isWorkflowRecordName(path)) return false;
   return path.includes('/') || FILE_EXTENSION_RE.test(path);
 }
