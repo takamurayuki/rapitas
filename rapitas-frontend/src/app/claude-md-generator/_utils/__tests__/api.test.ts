@@ -1,13 +1,13 @@
 /**
  * api.test
  *
- * Pins that proposal generation calls the backend window, not a Next.js route:
- * the static-export desktop build has no /api/* routes.
+ * Pins that proposal and document generation call the backend windows, not
+ * Next.js routes: the static-export desktop build has no /api/* routes.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { proposeApps } from '../api';
+import { generateClaudeMd, proposeApps } from '../api';
 import { API_BASE_URL } from '@/utils/api';
-import type { AppAnswers } from '../../_types/types';
+import type { AppAnswers, AppProposal } from '../../_types/types';
 
 const t = (key: string) => key;
 const answers = {
@@ -53,5 +53,45 @@ describe('proposeApps', () => {
     respond(500, { error: 'server_error' });
 
     await expect(proposeApps(t, answers)).rejects.toThrow('proposalGenerateFailed');
+  });
+});
+
+describe('generateClaudeMd', () => {
+  const proposal = { id: 1, name: 'n' } as unknown as AppProposal;
+  const generate = () =>
+    generateClaudeMd(t, answers, proposal, undefined, undefined, { users: '50' }, 'answer');
+
+  it('posts the same body to the backend window', async () => {
+    const fetchSpy = respond(200, { claude_md: '# C' });
+
+    await expect(generate()).resolves.toEqual({ claude_md: '# C' });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `${API_BASE_URL}/claude-md-generator/generate-claude-md`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          genre: 'genre_game',
+          subs: 'sub_game_puzzle',
+          elems: 'elem_ai',
+          plat: 'plat_web',
+          scale: 'scale_small',
+          prio: 'prio_speed',
+          proposal,
+          context: { users: '50' },
+          reviewAnswers: 'answer',
+        }),
+      },
+    );
+  });
+
+  it.each([
+    [500, { error: 'x' }],
+    [200, { error: 'x' }],
+  ])('throws the translated message for %i %o', async (status, body) => {
+    respond(status, body);
+
+    await expect(generate()).rejects.toThrow('claudeMdGenerateFailed');
   });
 });
