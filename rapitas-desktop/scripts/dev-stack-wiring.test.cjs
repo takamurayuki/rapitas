@@ -4,7 +4,8 @@
  *
  * Task 1609 moved dev.js's leaf concerns (ports, stops, ghost sockets, PID
  * files, Prisma) into dev-stack/; task 1655 moved the backend lifecycle into
- * dev-stack/backend/. dev.js cannot be loaded in a test (it starts the stack),
+ * dev-stack/backend/; task 1656 moved the frontend into dev-stack/frontend/ and
+ * the file watcher and exit cleanup into dev-stack/lifecycle/. dev.js cannot be loaded in a test (it starts the stack),
  * so its wiring is held by its source.
  */
 const { test } = require('node:test');
@@ -31,6 +32,14 @@ const MODULES = [
   'backend/stop',
   'backend/dependency-sync',
   'backend/restart',
+  'frontend/index',
+  'frontend/next-cache',
+  'frontend/process',
+  'frontend/watchdog',
+  'frontend/liveness',
+  'lifecycle/index',
+  'lifecycle/file-watcher',
+  'lifecycle/shutdown',
 ];
 const FACTORIES = [
   'createProcessIdentity',
@@ -42,6 +51,9 @@ const FACTORIES = [
   'createStrayBunKillers',
   'createPrismaPrepare',
   'createBackendControl',
+  'createFrontendControl',
+  'createFileWatcher',
+  'createShutdown',
 ];
 /** Functions that left dev.js and that dev.js still calls. */
 const MOVED = [
@@ -71,6 +83,14 @@ const MOVED = [
   'runDependencySync',
   'restartBackend',
   'hotRestartBackend',
+  'startFrontendProcess',
+  'restartFrontend',
+  'maybeClearStaleNextCache',
+  'frontendNextCacheIsStale',
+  'startFrontendWatchdog',
+  'startFrontendLiveness',
+  'startFileWatcher',
+  'cleanupSync',
 ];
 
 /** Every module under dev-stack/, '/'-separated and relative to it. */
@@ -192,5 +212,48 @@ test('the moved backend state and helpers are gone from dev.js', () => {
   assert.doesNotMatch(
     read('dev.js'),
     /crashTimestamps|backendStartRetryTimer|frontendStoppedForDeps|RESTART_EXIT_CODE|showBalloon|waitForProcessExit/,
+  );
+});
+
+// createBackendControl takes restartFrontend when built, the file watcher takes
+// the backend restarts, and the cleanup takes the monitors and watchers to stop.
+test('dev.js builds the frontend, backend, watcher and cleanup in that order', () => {
+  const src = read('dev.js');
+  const at = ['createFrontendControl(', 'createBackendControl(', 'createFileWatcher(']
+    .concat('createShutdown(')
+    .map((call) => src.indexOf(call));
+  assert.deepEqual(
+    at.slice(1).map((pos, i) => pos > at[i]),
+    [true, true, true],
+    String(at),
+  );
+  const handlers = src.indexOf("process.on('exit'");
+  assert.ok(at.every((pos) => pos >= 0) && at[3] < handlers, 'cleanupSync is built too late');
+  for (const name of ['isCleaningUp', 'preserveRunningServers']) {
+    assert.ok(src.indexOf(`let ${name} = false;`) < at[0], `${name} is declared too late`);
+  }
+});
+
+test('stackState writes frontend and isCleaningUp to dev.js, reads the rest live', () => {
+  const src = read('dev.js').replace(/\r\n/g, '\n');
+  const block = src.match(/const stackState = \{([\s\S]*?)\n\};/)[1];
+  for (const name of ['frontend', 'isCleaningUp']) {
+    assert.match(block, new RegExp(String.raw`set ${name}\(value\) \{\s*${name} = value;`));
+  }
+  assert.equal((block.match(/\bset /g) || []).length, 2);
+  const readLive = ['frontend', 'isCleaningUp', 'preserveRunningServers', 'dependencySyncBlocked'];
+  readLive.push('backend', 'actualBackendPort', 'actualFrontendPort');
+  for (const name of readLive) {
+    assert.match(block, new RegExp(String.raw`get ${name}\(\) \{\s*return ${name};`));
+  }
+  assert.match(src, /createFrontendControl\(\{\s*state: stackState,/);
+  assert.match(src, /createShutdown\(\{[^}]*state: stackState,/);
+  assert.match(src, /createFileWatcher\(\{\s*state: backendState,/);
+});
+
+test('the moved frontend, watcher and cleanup state is gone from dev.js', () => {
+  assert.doesNotMatch(
+    read('dev.js'),
+    /frontendBreachCount|frontendStartedAt|isFrontendRestarting|frontendExited|frontendWatchdogTimer|frontendLivenessTimer|NEXT_BUILD_REF_FILE|fileWatchers|function cleanupSyncSteps/,
   );
 });
