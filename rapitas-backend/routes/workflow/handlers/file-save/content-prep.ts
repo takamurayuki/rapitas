@@ -204,6 +204,15 @@ export async function prepareAndPersistContent(params: {
     }
   }
 
+  // Task 1659: in a no-diff CI-repair round the system re-runs / updates instead of asking.
+  // After every rejection check, before anything is written.
+  if (fileType === 'question') {
+    const { interceptCiNoDiffQuestion } =
+      await import('../../../../services/workflow/ci-repair-round/no-diff-recovery/question-intercept');
+    const intercepted = await interceptCiNoDiffQuestion(taskId, content);
+    if (intercepted) return { ok: false, status: HTTP_STATUS.OK, body: intercepted };
+  }
+
   await params.beforePersist?.();
 
   // Delegate to writeWorkflowFile so the previous version is archived to

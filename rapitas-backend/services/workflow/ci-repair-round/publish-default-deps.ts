@@ -39,7 +39,7 @@ export async function releaseRunningQueueItem(
 export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
   // Dynamic imports: this module is pulled in by the executor's post-processing,
   // and the pre-save stage reaches into the verification layer.
-  const [{ prisma }, round, target, presave, push, recorder, cancel, blocked, orch] =
+  const [{ prisma }, round, target, presave, push, recorder, cancel, blocked, orch, recovery] =
     await Promise.all([
       import('../../../config'),
       import('./round-state'),
@@ -50,6 +50,7 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
       import('../publication-cancellation-guard'),
       import('../blocked-task-write'),
       import('../../agents/agent-orchestrator'),
+      import('./no-diff-recovery/recovery'),
     ]);
   return {
     readRound: (id) => round.readCiRepairRound(id),
@@ -77,5 +78,7 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
       await blocked.writeBlockedTask(prisma, id);
     },
     releaseQueueItem: releaseRunningQueueItem,
+    recover: async (id) => (await recovery.recoverCiNoDiff(id)).recovered,
+    resumeRecovery: (id) => recovery.resumeRecoveryHold(id),
   };
 }
