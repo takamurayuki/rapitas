@@ -99,8 +99,8 @@
       "name": "Build (macos-latest)",
       "workflow": "tauri-build.yml",
       "job": "build",
-      "mode": "required",
-      "reason": "Release platform; both macOS targets report under this one name."
+      "mode": "conditional",
+      "reason": "Release platform; both macOS targets report under this one name. Runs only on pushes to develop/main and release tags, not on pull requests (operator decision 2026-12-02): the macOS runners often went unassigned and held PRs that did not touch macOS (#1844, #1860). A macOS-only break shows up on develop."
     },
     {
       "name": "Build (windows-latest)",

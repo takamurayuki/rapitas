@@ -119,6 +119,24 @@ test('matrix: exclude removes and a non-matching include adds a combination', ()
   ]);
 });
 
+test('matrix: an include chosen by expression reports the union of its literal lists', () => {
+  // tauri-build.yml builds macOS on push only (2026-12-02); every name either
+  // list can report must stay visible to the gates check.
+  const include =
+    "${{ fromJSON(github.event_name == 'pull_request' && " +
+    `'[{"platform":"ubuntu-latest"},{"platform":"windows-latest"}]' || ` +
+    `'[{"platform":"ubuntu-latest"},{"platform":"macos-latest"},{"platform":"windows-latest"}]') }}`;
+  assert.deepEqual(reportedNames('build', { name: 'Build (${{ matrix.platform }})', strategy: { matrix: { include } } }), [
+    'Build (ubuntu-latest)',
+    'Build (windows-latest)',
+    'Build (macos-latest)',
+  ]);
+});
+
+test('matrix: an expression without literal lists still cannot be expanded', () => {
+  assert.equal(expandMatrix({ include: '${{ fromJSON(needs.plan.outputs.matrix) }}' }), null);
+});
+
 test('a job without a name reports its key', () => {
   assert.deepEqual(reportedNames('build-it', { 'runs-on': 'x' }), ['build-it']);
 });
@@ -255,14 +273,14 @@ test('real tree: the committed gates file passes --check', () => {
 
 // 2026-11-03: Route Regression and Frozen Install Verification promoted (25/25
 // green on the last 25 merged develop PRs); branch protection updated to match.
-test('real tree: required entries are exactly the 17 contexts branch protection requires', () => {
+// 2026-12-02: Build (macos-latest) became conditional (push and tags only).
+test('real tree: required entries are exactly the 16 contexts branch protection requires', () => {
   const gates = JSON.parse(fs.readFileSync(REAL_GATES, 'utf8'));
   const required = gates.checks
     .filter((c) => c.mode === 'required')
     .map((c) => c.name)
     .sort();
   assert.deepEqual(required, [
-    'Build (macos-latest)',
     'Build (ubuntu-latest)',
     'Build (windows-latest)',
     'Check Frontend',
