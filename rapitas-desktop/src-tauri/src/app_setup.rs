@@ -1,14 +1,10 @@
 //! app_setup
 //!
-//! Application bootstrap: tray icon, global shortcut wiring, AUMID
-//! registration and the unified tauri::Builder for both debug and release
-//! profiles. Command implementations live in their own modules.
+//! Application bootstrap: global shortcut wiring, AUMID registration and the
+//! unified tauri::Builder for both debug and release profiles. The tray, the
+//! window events and the command implementations live in their own modules.
 
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager,
-};
+use tauri::Manager;
 
 use crate::quick_capture::show_quick_capture_window;
 use crate::shortcut_config::{
@@ -18,55 +14,6 @@ use crate::shortcut_config::{
 use crate::shortcuts::reregister_all_shortcuts;
 use crate::today_todo::show_today_todo_window;
 use crate::window_commands::show_main_window;
-
-/// Set up the system tray icon and menu.
-fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let show_item = MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?;
-    let capture_item = MenuItem::with_id(app, "capture", "Quick Capture", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &capture_item, &quit_item])?;
-
-    // NOTE: Same purple tile + white glyph as the app icon (operator request),
-    // with the glyph enlarged so it reads at tray size.
-    let _tray = TrayIconBuilder::with_id(crate::app_icon::TRAY_ID)
-        .icon(crate::app_icon::tray_icon_image(app)?)
-        .tooltip("Rapitas")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => {
-                show_main_window(app);
-            }
-            "capture" => {
-                if let Err(e) = show_quick_capture_window(app) {
-                    eprintln!("[Tray] {e}");
-                }
-            }
-            "quit" => {
-                // Kill all integrated-terminal PTYs so no shell (and its
-                // children) is orphaned when the app exits.
-                crate::terminal::kill_all(app);
-                #[cfg(not(debug_assertions))]
-                crate::release::kill_backend(app);
-                app.exit(0);
-            }
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_main_window(tray.app_handle());
-            }
-        })
-        .build(app)?;
-    crate::app_icon::watch_tray_scale(app);
-
-    Ok(())
-}
 
 /// Set up the global shortcuts (defaults: Ctrl+Alt+R to bring the window to
 /// the foreground, Ctrl+Alt+I to open the quick idea-capture popup, Ctrl+Alt+T
@@ -224,6 +171,7 @@ pub fn run() {
         .manage(crate::terminal::TerminalManager::new())
         .manage(crate::link_webview::LinkViewState::default())
         .manage(crate::rapi_float::RapiFloatState::default())
+        .manage(crate::window_visibility::WindowVisibilityState::default())
         .manage(crate::toast::PendingToast {
             pending: std::sync::Mutex::new(None),
             ready: std::sync::atomic::AtomicBool::new(false),
@@ -263,6 +211,7 @@ pub fn run() {
                     crate::link_webview::clear_link_view_data,
                     crate::window_commands::get_window_decorations,
                     crate::window_commands::open_task_in_main,
+                    crate::window_visibility::get_window_visibility,
                     crate::voice_commands::voice_model_status,
                     crate::voice_commands::voice_start_recording,
                     crate::voice_commands::voice_stop_recording,
@@ -295,6 +244,8 @@ pub fn run() {
             if let Err(e) = crate::rapi_float::prewarm(app.handle()) {
                 eprintln!("[Rapi] float window pre-warm failed: {e}");
             }
+            // After the pre-warm: the watch takes both windows' handles.
+            crate::window_visibility::start(app.handle());
             // Release-only sidecar startup (difference #2 of 3).
             #[cfg(not(debug_assertions))]
             crate::release::setup_sidecar(app);
@@ -302,7 +253,7 @@ pub fn run() {
             register_aumid_for_toasts(app);
             #[cfg(target_os = "windows")]
             crate::app_icon::prepare_main_window(app);
-            setup_tray(app)?;
+            crate::app_tray::setup(app)?;
             setup_global_shortcut(app)?;
             // Pre-warm the toast window while boot owns the focus anyway.
             if let Err(e) = crate::toast::create_toast_window(app.handle()) {
@@ -324,60 +275,7 @@ pub fn run() {
             crate::dev_server_wait::watch_dev_server_and_reload(app.handle());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    // Hide the main window to the system tray instead of closing.
-                    api.prevent_close();
-                    let _ = window.hide();
-                    let _ = window.emit("rapitas:window-hide", ());
-                    println!("[Tray] Window hidden to system tray");
-                } else if window.label() == crate::rapi_float::RAPI_FLOAT_LABEL {
-                    // Alt+F4 with her focused would otherwise destroy her for
-                    // the rest of the session; the main window decides when
-                    // she is shown.
-                    api.prevent_close();
-                } else if window.label() == "pomodoro-float" {
-                    // Hide instead of destroy: recreating this webview after a
-                    // real close renders all-white on this WebView2 build, so
-                    // the window lives hidden for the app's lifetime and the
-                    // task detail entry point just show()s it again.
-                    api.prevent_close();
-                    let _ = window.hide();
-                    let _ = window.emit("pomodoro-float://visibility-changed", false);
-                }
-            }
-            // She is laid over main's client area, so she moves with it.
-            if matches!(
-                event,
-                tauri::WindowEvent::Moved(_)
-                    | tauri::WindowEvent::Resized(_)
-                    | tauri::WindowEvent::ScaleFactorChanged { .. }
-            ) && window.label() == "main"
-            {
-                crate::rapi_float::follow_main(window.app_handle());
-            }
-            // Native visibility signal for the frontend (useAppVisibility).
-            // WebView2 occlusion is disabled to avoid a black-screen bug, so
-            // document.visibilityState stays 'visible' even while minimized —
-            // this event is the only reliable hidden signal. Only main is
-            // relevant (quick-capture/notification-toast focus churn must not
-            // affect it); Focused re-emits on restore, Resized carries the
-            // is_minimized() transition since Tauri v2 has no Minimized/Restored
-            // variant.
-            if matches!(
-                event,
-                tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Resized(_)
-            ) && window.label() == "main"
-            {
-                let hidden = window.is_minimized().unwrap_or(false);
-                let _ = window.emit_to(
-                    "main",
-                    "app://visibility",
-                    serde_json::json!({ "hidden": hidden }),
-                );
-            }
-        })
+        .on_window_event(crate::app_window_events::handle)
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

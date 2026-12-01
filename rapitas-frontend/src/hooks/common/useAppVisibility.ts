@@ -2,19 +2,20 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { getAppHidden, setAppHidden, subscribeAppHidden } from './app-visibility-store';
+import { VISIBILITY_COMMAND, VISIBILITY_EVENT, toHidden } from './window-visibility';
 
 /**
  * useAppVisibility
  *
- * Subscribes to the Tauri `app://visibility` event (emitted from main.rs on
- * window minimize/restore) and reflects it into the app-visibility-store.
- * occlusion is disabled to work around a WebView2 black-screen bug, so
- * document.visibilityState stays 'visible' even while minimized — this hook
- * uses native events and reconciles isMinimized on subscription/focus so a
- * missed restore event cannot leave animations paused. Does not infer native
- * visibility from document.visibilityState. No-ops outside Tauri.
+ * Reflects the desktop's verdict on THIS window (minimized, hidden, or fully
+ * covered — `window_visibility.rs`) into the app-visibility-store. WebView2
+ * occlusion is disabled to work around a black-screen bug, so
+ * document.visibilityState stays 'visible' even while unseen and is not used.
+ * The state is also asked for once subscribed and on focus, so a missed event
+ * cannot leave animations paused; a failed query counts as shown. No-ops
+ * outside Tauri.
  *
- * @returns Whether the app window is currently minimized/hidden / アプリウィンドウが現在最小化中かどうか
+ * @returns Whether this window is currently unseen / このウィンドウが現在見えていないかどうか
  */
 export function useAppVisibility(): boolean {
   useEffect(() => {
@@ -27,13 +28,17 @@ export function useAppVisibility(): boolean {
 
     (async () => {
       const { listen } = await import('@tauri-apps/api/event');
+      const { invoke } = await import('@tauri-apps/api/core');
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       if (cancelled) return;
-      const nativeWindow = getCurrentWindow();
-      const fn = await listen<{ hidden: boolean }>('app://visibility', (event) => {
+      const { label } = getCurrentWindow();
+      const fn = await listen<unknown>(VISIBILITY_EVENT, (event) => {
         if (cancelled) return;
+        const hidden = toHidden(event.payload, label);
+        // Another window's event must not discard this window's pending query.
+        if (hidden === null) return;
         revision += 1;
-        setAppHidden(!!event.payload?.hidden);
+        setAppHidden(hidden);
       });
       if (cancelled) {
         fn();
@@ -42,15 +47,14 @@ export function useAppVisibility(): boolean {
       unlisten = fn;
       reconcile = () => {
         const requestRevision = ++revision;
-        void nativeWindow
-          .isMinimized()
-          .then((minimized) => {
-            // A later event/query wins over a slow native response.
-            if (!cancelled && revision === requestRevision) setAppHidden(minimized);
-          })
-          .catch(() => {
-            // Keep the last known native state if the bridge is unavailable.
-          });
+        // A later event/query wins over a slow native response.
+        const apply = (hidden: boolean) => {
+          if (!cancelled && revision === requestRevision) setAppHidden(hidden);
+        };
+        void invoke<unknown>(VISIBILITY_COMMAND)
+          .then((answer) => apply(toHidden(answer, label) ?? false))
+          // Shown is the safe side: freezing a visible screen is the worse error.
+          .catch(() => apply(false));
       };
       window.addEventListener('focus', reconcile);
       reconcile();
