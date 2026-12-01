@@ -1,11 +1,11 @@
 /**
  * api.test
  *
- * Pins that proposal and document generation call the backend windows, not
- * Next.js routes: the static-export desktop build has no /api/* routes.
+ * Pins that proposal, document generation and review call the backend windows,
+ * not Next.js routes: the static-export desktop build has no /api/* routes.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { generateClaudeMd, proposeApps } from '../api';
+import { generateClaudeMd, proposeApps, reviewSpec } from '../api';
 import { API_BASE_URL } from '@/utils/api';
 import type { AppAnswers, AppProposal } from '../../_types/types';
 
@@ -93,5 +93,31 @@ describe('generateClaudeMd', () => {
     respond(status, body);
 
     await expect(generate()).rejects.toThrow('claudeMdGenerateFailed');
+  });
+});
+
+describe('reviewSpec', () => {
+  const docs = { requirements: 'req', design: 'des', adr: 'adr' };
+
+  it('posts the three documents to the backend window', async () => {
+    const result = { findings: [], questions: [], implementable: true };
+    const fetchSpy = respond(200, result);
+
+    await expect(reviewSpec(docs)).resolves.toEqual(result);
+
+    expect(fetchSpy).toHaveBeenCalledWith(`${API_BASE_URL}/claude-md/review-spec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(docs),
+    });
+  });
+
+  it.each([
+    [500, { error: 'review failed' }],
+    [200, { error: 'review failed' }],
+  ])('throws for %i %o', async (status, body) => {
+    respond(status, body);
+
+    await expect(reviewSpec(docs)).rejects.toThrow('review failed');
   });
 });

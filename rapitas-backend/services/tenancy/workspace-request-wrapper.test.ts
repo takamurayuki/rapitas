@@ -1,11 +1,12 @@
 /**
  * workspace-request-wrapper.test
  *
- * Pins that the front door lifts Bun's per-request idle timeout for the one
- * long-running window, and for nothing else.
+ * Pins that the front door lifts Bun's per-request idle timeout for the
+ * long-running windows, and for nothing else.
  */
 import { describe, expect, it, spyOn } from 'bun:test';
-import { GENERATE_CLAUDE_MD_PATH } from '../../config/server-timeouts';
+import { GENERATE_CLAUDE_MD_PATH, REVIEW_SPEC_PATH } from '../../config/server-timeouts';
+import { createReviewSpecRoutes } from '../../routes/ai/claude-md/review-spec.routes';
 import { wrapAppWithWorkspaceScope } from './workspace-request-wrapper';
 
 /** Listen behind the front door and record every per-request timeout change. */
@@ -40,7 +41,15 @@ describe('per-request idle timeout', () => {
     ]);
   });
 
+  it('is lifted for a POST to the review-spec window', async () => {
+    expect(await timeoutCallsFor('POST', REVIEW_SPEC_PATH)).toEqual([
+      { method: 'POST', path: REVIEW_SPEC_PATH, seconds: 0 },
+    ]);
+  });
+
   it.each([
+    ['GET', REVIEW_SPEC_PATH],
+    ['POST', '/claude-md/setup-theme'],
     ['GET', GENERATE_CLAUDE_MD_PATH],
     ['POST', '/ai/chat'],
     ['POST', `${GENERATE_CLAUDE_MD_PATH}/`],
@@ -74,6 +83,51 @@ describe('the exemption on a real socket', () => {
       ]);
 
       expect(target).toEqual({ status: 'fulfilled', value: '200 late' });
+      expect(control.status).toBe('rejected');
+    } finally {
+      await listener.stop(true);
+    }
+  }, 40_000);
+
+  it('delivers the findings and degradedReason of a slow review past idleTimeout', async () => {
+    const finding = { code: 'F1', severity: 'error', message: 'm' };
+    const review = createReviewSpecRoutes({
+      fetch: async () => Response.json({ findings: [finding], implementable: false }),
+      sendAi: async () => {
+        await Bun.sleep(12_000);
+        throw new Error('model gave up');
+      },
+      allowAiCall: () => true,
+    });
+    // The socket request stays body-less (see the note above), so the documents
+    // are attached behind the front door.
+    const listener = wrapAppWithWorkspaceScope({
+      fetch: async (request) => {
+        if (new URL(request.url).pathname === REVIEW_SPEC_PATH) {
+          return review.handle(new Request(request.url, { method: 'POST', body: '{}' }));
+        }
+        await Bun.sleep(12_000);
+        return new Response('late');
+      },
+    }).listen({ port: 0, hostname: '127.0.0.1', idleTimeout: 1 });
+    const post = (path: string) =>
+      fetch(`http://127.0.0.1:${listener.server!.port}${path}`, { method: 'POST' }).then(
+        async (response) => ({ status: response.status, body: await response.text() }),
+      );
+
+    try {
+      const [target, control] = await Promise.allSettled([post(REVIEW_SPEC_PATH), post('/other')]);
+
+      expect(target.status).toBe('fulfilled');
+      const { status, body } = (target as PromiseFulfilledResult<{ status: number; body: string }>)
+        .value;
+      expect(status).toBe(200);
+      expect(JSON.parse(body)).toEqual({
+        findings: [finding],
+        implementable: false,
+        questions: [],
+        degradedReason: 'AIへの問い合わせに失敗しました',
+      });
       expect(control.status).toBe('rejected');
     } finally {
       await listener.stop(true);
