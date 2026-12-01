@@ -101,7 +101,9 @@ export function decisionFor(
   if (task.status === 'done') return null;
   const link = `/tasks/${task.id}/decide`;
   const halt = task.haltReason?.trim();
-  if (halt === REVIEW_HOLD_HALT_REASON && task.workflowStatus === 'verify_done') {
+  // Task 1687: a hold sits at in_progress while its verify.md was never passed.
+  const heldAt = task.workflowStatus === 'verify_done' || task.workflowStatus === 'in_progress';
+  if (halt === REVIEW_HOLD_HALT_REASON && heldAt) {
     return { kind: 'review_hold', ...(holdReason ? { holdReason } : {}), link };
   }
   if (halt && halt !== REVIEW_HOLD_HALT_REASON)

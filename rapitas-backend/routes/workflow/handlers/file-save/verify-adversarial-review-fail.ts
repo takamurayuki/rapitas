@@ -7,9 +7,11 @@
  * Not responsible for running the first review or for the completion record
  * (verify-adversarial-review.ts).
  *
- * NOTE: Split out of verify-adversarial-review.ts unchanged (file-size limit,
- * task 1589). Module paths match the original so every test's mock.module
- * still targets the same modules.
+ * NOTE: Split out of verify-adversarial-review.ts (file-size limit, task 1589).
+ * Module paths match the original so every test's mock.module still targets
+ * the same modules. Task 1687: every compare-and-swap and record uses the
+ * in_progress review status — the task no longer reaches verify_done before
+ * this verdict, and comparing against verify_done would discard every FAIL.
  */
 import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 import { prisma } from '../../../../config';
@@ -18,6 +20,7 @@ import { recordTransition } from '../../../../services/workflow/transition-recor
 import { markLatestExecutionFailed, wasNonConvergenceCutoffJustRecorded } from './shared';
 import { capFindingsForStorage } from '../../../../services/agents/verification/review-findings';
 import type { DiffReviewResult } from '../../../../services/agents/verification/adversarial-diff-review-verdict';
+import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
 import type {
   AdversarialReviewOutcome,
   DecidingReview,
@@ -88,7 +91,7 @@ export async function applyFailVerdict(p: {
       const liveAfterRecovery = await prisma.task
         .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
         .catch(() => null);
-      if (liveAfterRecovery?.workflowStatus !== 'verify_done') {
+      if (liveAfterRecovery?.workflowStatus !== VERIFY_REVIEW_STATUS) {
         staleVerifyRequest = true;
         if (liveAfterRecovery?.workflowStatus) newStatus = liveAfterRecovery.workflowStatus;
         log.warn(
@@ -127,7 +130,7 @@ export async function applyFailVerdict(p: {
     const liveTask = await prisma.task
       .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
       .catch(() => null);
-    if (liveTask?.workflowStatus !== 'verify_done') {
+    if (liveTask?.workflowStatus !== VERIFY_REVIEW_STATUS) {
       staleVerifyRequest = true;
       if (liveTask?.workflowStatus) newStatus = liveTask.workflowStatus;
       log.warn(
@@ -163,8 +166,8 @@ export async function applyFailVerdict(p: {
       await markLatestExecutionFailed(taskId, reason);
       await recordTransition({
         taskId,
-        fromStatus: 'verify_done',
-        toStatus: 'verify_done',
+        fromStatus: VERIFY_REVIEW_STATUS,
+        toStatus: VERIFY_REVIEW_STATUS,
         actor: 'system',
         cause: 'adversarial_review_failed',
         phase: 'verify',
@@ -188,9 +191,10 @@ export async function applyFailVerdict(p: {
       await import('../../../../services/workflow/verify-self-repair');
     const { juryBounceGrounds } = await import('../../../../services/workflow/repair-cause');
     // 差し戻しでは、状態変更と根拠付きの verify_repair 遷移が同時に確定する。
+    // NOTE: 審査中は in_progress のまま（task 1687）。verify_done を経ずに差し戻す。
     const repair = await attemptVerifyRepair(
       taskId,
-      'verify_done',
+      VERIFY_REVIEW_STATUS,
       reason,
       savedContent,
       juryBounceGrounds(reason, capFindingsForStorage(activeReview.findings)),
@@ -219,10 +223,10 @@ export async function applyFailVerdict(p: {
     const liveTask = await prisma.task
       .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
       .catch(() => null);
-    if (repair.stale || liveTask?.workflowStatus !== 'verify_done') {
+    if (repair.stale || liveTask?.workflowStatus !== VERIFY_REVIEW_STATUS) {
       staleVerifyRequest = true;
       // Report what the task ACTUALLY is now (e.g. 'completed'), not the
-      // 'verify_done' this stale evaluation was based on — the response
+      // in_progress review status this stale evaluation was based on — the response
       // reaches the saving agent, and it must not be told a status that
       // isn't true in the DB.
       if (liveTask?.workflowStatus) newStatus = liveTask.workflowStatus;
@@ -254,8 +258,8 @@ export async function applyFailVerdict(p: {
       if (!repair.cutoffRecorded && !(await wasNonConvergenceCutoffJustRecorded(taskId))) {
         await recordTransition({
           taskId,
-          toStatus: 'verify_done',
-          fromStatus: 'verify_done',
+          toStatus: VERIFY_REVIEW_STATUS,
+          fromStatus: VERIFY_REVIEW_STATUS,
           actor: 'system',
           cause: 'adversarial_review_failed',
           phase: 'verify',

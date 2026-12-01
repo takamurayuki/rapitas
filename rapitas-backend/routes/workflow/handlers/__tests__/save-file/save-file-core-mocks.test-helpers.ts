@@ -104,7 +104,11 @@ mock.module('../../../../../services/workflow/requirement-replan-service', () =>
   attemptRequirementReplan: async (_db: unknown, taskId: number) => ({
     committed: false,
     reason: 'no_mismatch',
-    completionReceipt: { taskId, executionId: state.completionExecutionId },
+    completionReceipt: {
+      taskId,
+      executionId: state.completionExecutionId,
+      evaluatedUpdatedAt: new Date(0),
+    },
   }),
 }));
 // A test sets the held reason to mirror a concurrent-update hold (task #1041).

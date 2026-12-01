@@ -30,7 +30,9 @@ const PLAN = '## 実装チェックリスト\n- [x] src/a.ts に a を足す';
 const VERIFY = '## 全体判定\n✅ 合格\n\n## テスト\n- unit: 3 pass / 0 fail';
 
 /**
- * Insert a task at verify_done with its implementer and verifier runs.
+ * Insert a task whose passing verify.md was just saved, with its implementer
+ * and verifier runs. NOTE: Task 1687 — the save leaves the task at in_progress
+ * ("審査中"); only a passing review moves it to verify_done.
  *
  * @param db - SQLite client / DB
  * @param opts - Models the phases reported / 各フェーズのモデル
@@ -43,7 +45,7 @@ export async function seedVerifiedTask(db: PrismaClient, opts: SeedOptions): Pro
       description: 'src/a.ts に a を足す',
       acceptanceCriteria: JSON.stringify(['a が export される']),
       status: 'in-progress',
-      workflowStatus: 'verify_done',
+      workflowStatus: 'in_progress',
       workflowMode: 'lightweight',
     },
   });

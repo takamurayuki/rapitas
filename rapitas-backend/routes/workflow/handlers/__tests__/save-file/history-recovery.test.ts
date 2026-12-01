@@ -48,7 +48,7 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     // theme lookup; 3rd = the CAS live-status check after the rebuilt retry.
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     // gateSession (completion gate) → reviewSession (adversarial review).
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
@@ -99,7 +99,7 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     // CAS live-status check inside the recovery-blocked branch.
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
@@ -204,7 +204,7 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     verifyAtInProgress();
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
       verdict: 'fail',
       severity: 70,

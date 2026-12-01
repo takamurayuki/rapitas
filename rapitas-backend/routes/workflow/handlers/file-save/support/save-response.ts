@@ -9,6 +9,7 @@ import { createLogger } from '../../../../../config/logger';
 import type { CriticGateOutcome } from '../critic-gate';
 import type { PlanPostProcessingOutcome } from '../plan-post-processing';
 import type { CommitPrCompletionOutcome } from '../verify-commit-pr';
+import type { VerifyReviewOutcome } from '../verify-post-save-pipeline';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -29,6 +30,8 @@ export function buildSaveResponse(p: {
   taskMarkedDone: boolean;
   autoCommitPRResult: CommitPrCompletionOutcome['autoCommitPRResult'];
   lateFailAdmitted: boolean;
+  /** How the independent review of a passing verify.md ended (task 1687). */
+  reviewOutcome?: VerifyReviewOutcome;
 }): Record<string, unknown> {
   const { taskId, fileType, newStatus, criticRejection, taskMarkedDone, autoCommitPRResult } = p;
   const response: Record<string, unknown> = {
@@ -74,6 +77,10 @@ export function buildSaveResponse(p: {
     );
   }
 
+  if (p.reviewOutcome) response.reviewOutcome = p.reviewOutcome;
+
+  // NOTE: newStatus is the DB state after the review (task 1687): verify_done
+  // only when the review passed; in_progress while held / deferred / blocked.
   if (fileType === 'verify' && newStatus === 'verify_done') {
     // Reflect actual DB state — taskMarkedDone gates on
     // commit/PR/merge success above.

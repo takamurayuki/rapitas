@@ -15,6 +15,7 @@ import { evaluateCompletionGate } from '../../../../services/workflow/completion
 import { blockReviewedEmptyDiff } from '../../../../services/workflow/reviewed-empty-diff';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
+import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -113,7 +114,8 @@ export async function runVerifyCompletionGate(params: {
       // Repeated empty diffs are not evidence that the requirements are met.
       const receipt = params.completionReceipt;
       if (!receipt || receipt.taskId !== taskId) throw new Error('Missing reviewed verify receipt');
-      await blockReviewedEmptyDiff(prisma, receipt, completionGate.reason);
+      // The task is under review at in_progress (task 1687), not verify_done.
+      await blockReviewedEmptyDiff(prisma, receipt, completionGate.reason, VERIFY_REVIEW_STATUS);
       log.warn(
         { taskId, reason: completionGate.reason },
         '[Workflow] verify passed but no code changes and no justification — blocking until implementation or explicit justification is provided',
@@ -130,6 +132,7 @@ export async function runVerifyCompletionGate(params: {
   if (fileType === 'verify' && newStatus === 'verify_done' && !verifyGateBlocked) {
     const eligibility = await holdIfVerifierIneligible({
       taskId,
+      fromStatus: VERIFY_REVIEW_STATUS,
       source: 'http_save',
       phase: 'in_run',
       reliefMode: 'pending',

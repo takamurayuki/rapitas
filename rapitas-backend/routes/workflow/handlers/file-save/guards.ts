@@ -27,6 +27,7 @@ import { HTTP_STATUS } from '../../../../utils/common/http-status';
 import { ALLOWED_FILE_TYPES_BY_STATUS } from './shared';
 import { rejectionMessage } from './support/rejection-message';
 import type { LateFailAdmission, LateFailRequest } from './late-fail/admission';
+import { guardVerifyReview } from './verify-review-guard';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -43,7 +44,7 @@ export type ResolvedWorkflowTask = NonNullable<Awaited<ReturnType<typeof resolve
  * as-is without running the rest of the save pipeline.
  */
 export type GuardStatusTransitionOutcome =
-  | { ok: true; status: WorkflowStatus; lateFail?: LateFailAdmission }
+  | { ok: true; status: WorkflowStatus; lateFail?: LateFailAdmission; releaseReview?: () => void }
   | { ok: false; status: WorkflowStatus; httpStatus: number; body: Record<string, unknown> };
 
 /**
@@ -274,5 +275,9 @@ export async function guardStatusTransition(
     );
   }
 
+  // Task 1687: a verify.md while an earlier one is under review / held at
+  // in_progress is a 202 or a late failure; otherwise this save reserves the review.
+  if (fileType === 'verify')
+    return guardVerifyReview(taskId, currentStatusForGuard, lateFailRequest);
   return { ok: true, status: currentStatusForGuard };
 }

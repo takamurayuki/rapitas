@@ -64,8 +64,9 @@ test('repeated empty diffs never complete a task without justification', async (
   for (const [args] of update.mock.calls) {
     expect((args as { data: { status: string } }).data.status).toBe('blocked');
   }
+  // Task 1687: the block is written where the task waits for its review (in_progress).
   for (const [args] of audit.mock.calls) {
-    expect((args as { data: { toStatus: string } }).data.toStatus).toBe('verify_done');
+    expect((args as { data: { toStatus: string } }).data.toStatus).toBe('in_progress');
   }
 });
 
@@ -89,7 +90,7 @@ test('a superseding task version is not overwritten or audited as blocked', asyn
     where: {
       id: 909,
       status: 'in-progress',
-      workflowStatus: 'verify_done',
+      workflowStatus: 'in_progress',
       updatedAt: receipt.evaluatedUpdatedAt,
     },
   });

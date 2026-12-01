@@ -6,12 +6,13 @@
  * 'stopped' jury-gate completion so the CLI epilogue does not commit past it.
  */
 import { describe, expect, test, mock, beforeEach } from 'bun:test';
+// Task 1687: a passing verify.md is reviewed while the task sits at in_progress.
 
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
 
-const mockFindUnique = mock(() => Promise.resolve({ workflowStatus: 'verify_done' })) as any;
+const mockFindUnique = mock(() => Promise.resolve({ workflowStatus: 'in_progress' })) as any;
 const mockPrisma = {
   task: {
     findUnique: mockFindUnique,
@@ -100,7 +101,7 @@ describe('runAdversarialDiffReview — review hold', () => {
     mockHold.mockReset().mockResolvedValue('held');
     mockAttemptVerifyRepair.mockClear();
     mockRecovery.mockClear();
-    mockFindUnique.mockReset().mockResolvedValue({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockReset().mockResolvedValue({ workflowStatus: 'in_progress' });
     mockReview.mockReset().mockResolvedValue(HOLD_REVIEW);
   });
 
@@ -108,7 +109,8 @@ describe('runAdversarialDiffReview — review hold', () => {
     const out = await runAdversarialDiffReview(params());
     expect(mockHold).toHaveBeenCalledTimes(1);
     const arg = mockHold.mock.calls[0][0];
-    expect(arg).toMatchObject({ taskId: 42, source: 'http_save' });
+    // Task 1687 d2: held where it is under review, not moved to verify_done.
+    expect(arg).toMatchObject({ taskId: 42, source: 'http_save', fromStatus: 'in_progress' });
     expect(arg.review.awaitingHuman.reason).toBe('unresolved_dispute');
     expect(arg.review.findings[0].verification).toBe('undetermined');
     expect(mockAttemptVerifyRepair).not.toHaveBeenCalled();

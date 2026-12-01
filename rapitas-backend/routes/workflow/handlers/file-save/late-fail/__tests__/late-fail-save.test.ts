@@ -224,3 +224,66 @@ describe('saves that stay refused', () => {
     await expectRefused(task.id, FAIL_REPORT, 'operator');
   });
 });
+
+// Task 1687 d3: the passing verify.md now waits for its review at in_progress.
+// While it does (or while its hold waits on a person), only an explicit failure
+// from the verifier / operator is admitted; everything else is a 202.
+describe('a verify.md while the passing one is still under review (task 1687)', () => {
+  const underReview = async (over: Record<string, unknown> = {}) => {
+    const task = await createVerifiedTask({ workflowStatus: 'in_progress', ...over });
+    await addRun(task.id, 'workflow-verifier');
+    return task;
+  };
+  const transitionOf = (taskId: number, cause: string) =>
+    db.workflowTransition.findFirstOrThrow({ where: { taskId, cause } });
+
+  test('a failure from the verifier is admitted and bounced from in_progress', async () => {
+    const task = await underReview();
+    registerVerifyCompletion(task.id, new Promise(() => {}));
+    const { status, body } = await saveVerify(task.id, FAIL_REPORT);
+    expect(status).toBe(200);
+    expect(body.lateFailAdmitted).toBe(true);
+    expect((await readTask(task.id)).workflowStatus).toBe('plan_approved');
+    expect(await transitionOf(task.id, LATE_FAIL)).toMatchObject({ fromStatus: 'in_progress' });
+    expect(await transitionOf(task.id, 'verify_repair')).toMatchObject({
+      fromStatus: 'in_progress',
+    });
+  });
+
+  test('two failures at once during the review bounce only once', async () => {
+    const task = await underReview();
+    registerVerifyCompletion(task.id, new Promise(() => {}));
+    await Promise.allSettled([saveVerify(task.id, FAIL_REPORT), saveVerify(task.id, FAIL_REPORT)]);
+    expect(await countCause(task.id, 'verify_repair')).toBe(1);
+  });
+
+  test('a passing re-save is answered 202 and stored nowhere', async () => {
+    const task = await underReview();
+    registerVerifyCompletion(task.id, new Promise(() => {}));
+    const { status, body } = await saveVerify(task.id, `${PASS_REPORT}\n<!-- retry -->`);
+    expect(status).toBe(202);
+    expect(body).toMatchObject({ alreadyInFlight: true, reviewPending: true });
+    expect(await readVerify(task.id)).toBe(PASS_REPORT);
+    expect(await countCause(task.id, 'verify_inflight_retry_ignored')).toBe(1);
+  });
+
+  test('a passing save while a review hold waits at in_progress is 202', async () => {
+    const task = await underReview({ haltReason: 'awaiting_review_decision' });
+    const { status, body } = await saveVerify(task.id, PASS_REPORT);
+    expect(status).toBe(202);
+    expect(body.reviewHeld).toBe(true);
+    expect(await countCause(task.id, 'verify_resave_during_review_hold_ignored')).toBe(1);
+  });
+
+  test('a failure from the operator during a hold is recorded, and the hold is kept', async () => {
+    const task = await underReview({ haltReason: 'awaiting_review_decision' });
+    const { body } = await saveVerify(task.id, FAIL_REPORT, 'operator');
+    expect(body.lateFailAdmitted).toBe(true);
+    expect(await countCause(task.id, LATE_FAIL)).toBe(1);
+    expect(await readTask(task.id)).toMatchObject({
+      workflowStatus: 'in_progress',
+      haltReason: 'awaiting_review_decision',
+    });
+    expect(await countCause(task.id, 'verify_repair')).toBe(0);
+  });
+});

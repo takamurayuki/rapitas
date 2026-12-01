@@ -33,6 +33,8 @@ import {
   runVerifyPostSaveAutomation,
 } from './file-save';
 import { buildSaveResponse } from './file-save/support/save-response';
+import type { ResolvedWorkflowTask, GuardStatusTransitionOutcome } from './file-save/guards';
+import type { WorkflowFileType } from '../core/workflow-helpers';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -68,12 +70,18 @@ export async function handleGetFiles({
       VALID_FILE_TYPES.map((type) => getFileInfo(taskId, type)),
     );
 
+    // Task 1687: lets the UI tell "審査中" / held apart from an ordinary in_progress.
+    const { readVerifyReviewGate } =
+      await import('../../../services/workflow/verify-review-pending');
+    const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
+
     return {
       research,
       question,
       plan,
       verify,
       workflowStatus: task.workflowStatus || null,
+      verifyReview,
       path: { taskId, categoryId, themeId },
     };
   } catch (err) {
@@ -123,131 +131,12 @@ export async function handleSaveFile({
       set.status = guardResult.httpStatus;
       return guardResult.body;
     }
-    const { status: currentStatusForGuard, lateFail } = guardResult;
-
-    await guardParentSubtasksTerminal(taskId, fileType, currentStatusForGuard);
-
-    const prep = await prepareAndPersistContent({
-      taskId,
-      fileType,
-      body,
-      currentStatusForGuard,
-      // Task 1663: the merge hold is recorded before the failing report is written.
-      beforePersist: lateFail
-        ? async () => {
-            const { recordLateFailVerify } = await import('./file-save/late-fail/admission');
-            await recordLateFailVerify(taskId, lateFail);
-          }
-        : undefined,
-    });
-    if (!prep.ok) {
-      set.status = prep.status;
-      return prep.body;
-    }
-    const { content, fileLanguage, savedContent } = prep;
-    // Task 1583: one verifier round per verify.md save (late findings); never blocks the save.
-    if (fileType === 'verify') recordVerifyRoundInBackground(taskId, savedContent);
-
-    const currentStatus = resolved.task.workflowStatus;
-
-    // Question saves (awaiting_question writes) are serialized on the same
-    // taskId lock the scheduler's advanceActiveTask uses for its
-    // resolveTaskWorkflowState read, so a scheduler tick can never observe a
-    // stale workflowStatus mid-write and fall into the queue-loss re-enqueue
-    // branch (task #901). research/plan/verify never write awaiting_question
-    // and are excluded — verify in particular can run
-    // runVerifyPostSaveAutomation for minutes, which must not block the
-    // scheduler's same-task lock.
-    // NOTE: plan_created is written before the critique registers; reserve so an
-    // auto-approval cannot slip into that window (task 1593).
-    const releaseCritique = fileType === 'plan' ? reserveCritique(taskId) : undefined;
-    let transition: Awaited<ReturnType<typeof computeAndApplyStatusTransition>>;
-    let critic: Awaited<ReturnType<typeof runPhaseCriticGate>>;
+    // The review reservation (task 1687) lives until this request answers.
     try {
-      transition =
-        fileType === 'question'
-          ? await withTaskLifecycleLock(taskId, () =>
-              computeAndApplyStatusTransition({ taskId, fileType, currentStatus, savedContent }),
-            )
-          : await computeAndApplyStatusTransition({
-              taskId,
-              fileType,
-              currentStatus,
-              savedContent,
-              lateFail: !!lateFail,
-            });
-      critic = await runPhaseCriticGate({
-        taskId,
-        fileType,
-        newStatus: transition.newStatus,
-        savedContent,
-        workflowMode: resolved.task.workflowMode,
-      });
+      return await saveGuardedFile(taskId, fileType, body, set, resolved, guardResult);
     } finally {
-      releaseCritique?.();
+      guardResult.releaseReview?.();
     }
-    let newStatus = critic.newStatus;
-    const criticRejection = critic.criticRejection;
-
-    // The plan is made against the criteria, so they are settled first: the
-    // researcher's criteria review can stop a person's task here (#1561).
-    if (fileType === 'research' && newStatus === 'research_done') {
-      const { settleCriteriaFromResearch } =
-        await import('../../../services/workflow/research-criteria-review');
-      if (await settleCriteriaFromResearch(taskId, savedContent)) newStatus = 'awaiting_question';
-    }
-
-    const planPost = await runPlanPostProcessing({
-      taskId,
-      fileType,
-      newStatus,
-      content,
-      fileLanguage,
-    });
-    newStatus = planPost.newStatus;
-    const { autoApproved, splitResult } = planPost;
-
-    // Completion gate → adversarial jury → commit/PR/merge, registered as ONE
-    // in-flight unit before any of it runs (task 660: registering only the
-    // commit/PR stage left the gate + jury unregistered and the runner blocked
-    // task 658 mid-jury, 3.5 minutes before its PR landed).
-    const commitPr = await runVerifyPostSaveAutomation({
-      completionReceipt: transition.completionReceipt,
-      taskId,
-      fileType,
-      newStatus,
-      savedContent,
-    });
-    newStatus = commitPr.newStatus;
-    const { taskMarkedDone, autoCommitPRResult } = commitPr;
-
-    // Telemetry: a verify save that left the task BLOCKED by any gate (NOT a
-    // self-repair bounce — those leave it in-progress for a re-run) is recorded
-    // as a blocked outcome, so the per-theme difficulty signal reflects failures
-    // as well as successes.
-    if (fileType === 'verify' && !taskMarkedDone) {
-      const cur = await prisma.task
-        .findUnique({ where: { id: taskId }, select: { status: true } })
-        .catch(() => null);
-      if (cur?.status === 'blocked') {
-        import('../../../services/workflow/outcome-telemetry')
-          .then(({ recordTaskOutcome }) => recordTaskOutcome(taskId, 'blocked'))
-          .catch(() => {});
-      }
-    }
-
-    return buildSaveResponse({
-      taskId,
-      fileType,
-      currentStatus,
-      newStatus,
-      autoApproved,
-      splitResult,
-      criticRejection,
-      taskMarkedDone,
-      autoCommitPRResult,
-      lateFailAdmitted: !!lateFail,
-    });
   } catch (err) {
     if (err instanceof ValidationError || err instanceof NotFoundError) throw err;
     // NOTE (task #1041): RequirementReplanHeldError already routes through
@@ -260,6 +149,142 @@ export async function handleSaveFile({
     log.error({ err: err }, 'Error saving workflow file');
     throw err;
   }
+}
+
+/** The save pipeline after the guards passed (split out so the reservation is released in one place). */
+async function saveGuardedFile(
+  taskId: number,
+  fileType: WorkflowFileType,
+  body: unknown,
+  set: { status: number },
+  resolved: ResolvedWorkflowTask,
+  guard: Extract<GuardStatusTransitionOutcome, { ok: true }>,
+) {
+  const { status: currentStatusForGuard, lateFail } = guard;
+  await guardParentSubtasksTerminal(taskId, fileType, currentStatusForGuard);
+
+  const prep = await prepareAndPersistContent({
+    taskId,
+    fileType,
+    body,
+    currentStatusForGuard,
+    // Task 1663: the merge hold is recorded before the failing report is written.
+    beforePersist: lateFail
+      ? async () => {
+          const { recordLateFailVerify } = await import('./file-save/late-fail/admission');
+          await recordLateFailVerify(taskId, lateFail);
+        }
+      : undefined,
+  });
+  if (!prep.ok) {
+    set.status = prep.status;
+    return prep.body;
+  }
+  const { content, fileLanguage, savedContent } = prep;
+  // Task 1583: one verifier round per verify.md save (late findings); never blocks the save.
+  if (fileType === 'verify') recordVerifyRoundInBackground(taskId, savedContent);
+
+  const currentStatus = resolved.task.workflowStatus;
+
+  // Question saves (awaiting_question writes) are serialized on the same
+  // taskId lock the scheduler's advanceActiveTask uses for its
+  // resolveTaskWorkflowState read, so a scheduler tick can never observe a
+  // stale workflowStatus mid-write and fall into the queue-loss re-enqueue
+  // branch (task #901). research/plan/verify never write awaiting_question
+  // and are excluded — verify in particular can run
+  // runVerifyPostSaveAutomation for minutes, which must not block the
+  // scheduler's same-task lock.
+  // NOTE: plan_created is written before the critique registers; reserve so an
+  // auto-approval cannot slip into that window (task 1593).
+  const releaseCritique = fileType === 'plan' ? reserveCritique(taskId) : undefined;
+  let transition: Awaited<ReturnType<typeof computeAndApplyStatusTransition>>;
+  let critic: Awaited<ReturnType<typeof runPhaseCriticGate>>;
+  try {
+    transition =
+      fileType === 'question'
+        ? await withTaskLifecycleLock(taskId, () =>
+            computeAndApplyStatusTransition({ taskId, fileType, currentStatus, savedContent }),
+          )
+        : await computeAndApplyStatusTransition({
+            taskId,
+            fileType,
+            currentStatus,
+            savedContent,
+            lateFail: !!lateFail,
+          });
+    critic = await runPhaseCriticGate({
+      taskId,
+      fileType,
+      newStatus: transition.newStatus,
+      savedContent,
+      workflowMode: resolved.task.workflowMode,
+    });
+  } finally {
+    releaseCritique?.();
+  }
+  let newStatus = critic.newStatus;
+  const criticRejection = critic.criticRejection;
+
+  // The plan is made against the criteria, so they are settled first: the
+  // researcher's criteria review can stop a person's task here (#1561).
+  if (fileType === 'research' && newStatus === 'research_done') {
+    const { settleCriteriaFromResearch } =
+      await import('../../../services/workflow/research-criteria-review');
+    if (await settleCriteriaFromResearch(taskId, savedContent)) newStatus = 'awaiting_question';
+  }
+
+  const planPost = await runPlanPostProcessing({
+    taskId,
+    fileType,
+    newStatus,
+    content,
+    fileLanguage,
+  });
+  newStatus = planPost.newStatus;
+  const { autoApproved, splitResult } = planPost;
+
+  // Completion gate → adversarial jury → commit/PR/merge, registered as ONE
+  // in-flight unit before any of it runs (task 660: registering only the
+  // commit/PR stage left the gate + jury unregistered and the runner blocked
+  // task 658 mid-jury, 3.5 minutes before its PR landed).
+  const commitPr = await runVerifyPostSaveAutomation({
+    completionReceipt: transition.completionReceipt,
+    taskId,
+    fileType,
+    newStatus,
+    savedContent,
+  });
+  newStatus = commitPr.newStatus;
+  const { taskMarkedDone, autoCommitPRResult } = commitPr;
+
+  // Telemetry: a verify save that left the task BLOCKED by any gate (NOT a
+  // self-repair bounce — those leave it in-progress for a re-run) is recorded
+  // as a blocked outcome, so the per-theme difficulty signal reflects failures
+  // as well as successes.
+  if (fileType === 'verify' && !taskMarkedDone) {
+    const cur = await prisma.task
+      .findUnique({ where: { id: taskId }, select: { status: true } })
+      .catch(() => null);
+    if (cur?.status === 'blocked') {
+      import('../../../services/workflow/outcome-telemetry')
+        .then(({ recordTaskOutcome }) => recordTaskOutcome(taskId, 'blocked'))
+        .catch(() => {});
+    }
+  }
+
+  return buildSaveResponse({
+    taskId,
+    fileType,
+    currentStatus,
+    newStatus,
+    autoApproved,
+    splitResult,
+    criticRejection,
+    taskMarkedDone,
+    autoCommitPRResult,
+    lateFailAdmitted: !!lateFail,
+    reviewOutcome: commitPr.reviewOutcome,
+  });
 }
 
 // NOTE: `_handlePlanAutoApprove` lived here previously. The same logic now

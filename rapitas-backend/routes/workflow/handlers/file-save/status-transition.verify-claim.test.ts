@@ -102,7 +102,7 @@ beforeEach(async () => {
   });
   // Minimal isolated schema for the real receipt check; never touches the operational database.
   for (const sql of [
-    'CREATE TABLE Task (workspaceId INTEGER, id INTEGER PRIMARY KEY, title TEXT, description TEXT, goals TEXT, constraints TEXT, acceptanceCriteria TEXT, status TEXT, workflowStatus TEXT, updatedAt DATETIME, themeId INTEGER, parentId INTEGER, completedAt DATETIME, githubPrId INTEGER, workflowMode TEXT)',
+    'CREATE TABLE Task (workspaceId INTEGER, id INTEGER PRIMARY KEY, title TEXT, description TEXT, goals TEXT, constraints TEXT, acceptanceCriteria TEXT, status TEXT, workflowStatus TEXT, updatedAt DATETIME, themeId INTEGER, parentId INTEGER, completedAt DATETIME, githubPrId INTEGER, workflowMode TEXT, haltReason TEXT)',
     'CREATE TABLE WorkflowFile (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER, fileType TEXT, content TEXT, UNIQUE(taskId,fileType))',
     'CREATE TABLE WorkflowModeConfig (workspaceId INTEGER, id INTEGER PRIMARY KEY, mode TEXT, stepDefinitions TEXT)',
     'CREATE TABLE DeveloperModeConfig (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER)',
@@ -151,12 +151,21 @@ const admittedCount = () =>
   db.workflowTransition.count({ where: { taskId: TASK_ID, cause: 'verify_review_admitted' } });
 
 describe('computeAndApplyStatusTransition — verify-claim hand-off', () => {
-  test('passes the measured job of the saved verify.md to validateVerify, then advances', async () => {
-    await save();
+  test('passes the measured job of the saved verify.md to validateVerify, then enters the review', async () => {
+    const result = await save();
     expect(loadMeasuredVerification).toHaveBeenCalledWith(TASK_ID, 'verify body');
     expect(mockValidateVerify).toHaveBeenCalledWith('verify body', 'PLAN', MEASURED);
-    // Control for the stop case below: without a stop the real guard admits the review.
-    expect(await admittedCount()).toBe(1);
+    // Control for the stop case below: without a stop the real guard lets the save in.
+    // Task 1687: the save only enters the review — no verify_review_admitted yet,
+    // the task stays in_progress and its version moves to the receipt's.
+    expect(await admittedCount()).toBe(0);
+    const row = await db.task.findUnique({
+      where: { id: TASK_ID },
+      select: { workflowStatus: true, updatedAt: true },
+    });
+    expect(row?.workflowStatus).toBe('in_progress');
+    expect(row?.updatedAt).toEqual(result.completionReceipt!.evaluatedUpdatedAt);
+    expect(row!.updatedAt.getTime()).toBeGreaterThan(evaluatedAt.getTime());
   });
 
   test('a stop recorded while the measured job is being fetched blocks the advance (C3)', async () => {

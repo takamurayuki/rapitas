@@ -52,6 +52,14 @@ mock.module('../../../../services/workflow/plan-auto-approve', () => ({
   isManualPlanApprovalHeld: mockIsManualPlanApprovalHeld,
 }));
 
+// Task 1687: the review guard has its own tests (verify-review-guard.test.ts);
+// here only the delegation for an allowed verify.md save is pinned.
+type GuardOut = { ok: boolean; status: string; [k: string]: unknown };
+const mockGuardVerifyReview = mock(
+  async (_id: number, status: string, _req?: unknown): Promise<GuardOut> => ({ ok: true, status }),
+);
+mock.module('./verify-review-guard', () => ({ guardVerifyReview: mockGuardVerifyReview }));
+
 const { guardStatusTransition } = await import('./guards');
 
 function buildResolved(workflowStatus: string) {
@@ -218,5 +226,33 @@ describe('guardStatusTransition — plan_approved 中の plan.md 再送分岐 (t
         invariantViolation: true,
       }),
     );
+  });
+});
+
+describe('guardStatusTransition — 審査中・保留中の verify 再保存の委譲（task 1687）', () => {
+  beforeEach(() => {
+    mockRecordTransition.mockClear();
+    mockGuardVerifyReview.mockClear();
+  });
+
+  test('許可された verify.md 保存は審査ガードの結果をそのまま返す（202 を含む）', async () => {
+    const req = { body: 'x', sourceHeader: undefined };
+    mockGuardVerifyReview.mockResolvedValueOnce({
+      ok: false,
+      status: 'in_progress',
+      httpStatus: 202,
+      body: { reviewPending: true },
+    });
+    const result = await guardStatusTransition(828, 'verify', buildResolved('in_progress'), req);
+    expect(mockGuardVerifyReview).toHaveBeenCalledWith(828, 'in_progress', req);
+    expect(result).toMatchObject({ ok: false, httpStatus: 202, body: { reviewPending: true } });
+  });
+
+  test('verify 以外の保存と、拒否される verify_done の verify は審査ガードを通らない', async () => {
+    await guardStatusTransition(828, 'question', buildResolved('in_progress'));
+    await expect(
+      guardStatusTransition(828, 'verify', buildResolved('verify_done')),
+    ).rejects.toThrow();
+    expect(mockGuardVerifyReview).not.toHaveBeenCalled();
   });
 });

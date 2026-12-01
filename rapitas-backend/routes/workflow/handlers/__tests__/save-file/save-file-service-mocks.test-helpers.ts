@@ -9,6 +9,11 @@ import { mock } from 'bun:test';
 
 const { state } = await import('./save-file-core-mocks.test-helpers');
 
+// 審査予約は専用の verify-review-guard.test.ts で検証する。
+mock.module('../../file-save/verify-review-guard', () => ({
+  guardVerifyReview: async (_taskId: number, status: string) => ({ ok: true, status }),
+}));
+
 // ---- resolveWorkflowDir / workflow-helpers mock ----
 export const mockResolveWorkflowDir = mock(() => Promise.resolve<unknown>(null));
 mock.module('../../../core/workflow-helpers', () => ({

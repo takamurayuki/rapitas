@@ -62,8 +62,15 @@ export async function handleSuccessfulExecution(
     'plan_approved',
     'verify_done',
   ]);
+  // Task 1687: a passing verify.md under review / held sits at in_progress — that
+  // run completed its phase too, and must not be blocked by failure markers.
+  const { readVerifyReviewGate } =
+    await import('../../../../services/workflow/verify-review-pending');
+  const reviewGate = await readVerifyReviewGate(taskIdNum).catch(() => null);
   const completedPlanningPhase =
-    !!taskWorkflowState?.workflowStatus && planningStatuses.has(taskWorkflowState.workflowStatus);
+    (!!taskWorkflowState?.workflowStatus &&
+      planningStatuses.has(taskWorkflowState.workflowStatus)) ||
+    reviewGate !== null;
   // A task whose workflow already reached the terminal `completed` state (or
   // status `done`) SUCCEEDED — the post-run failure-signal heuristic must never
   // revert/block it. Conflict-resolution tasks legitimately print merge-conflict
@@ -143,16 +150,21 @@ export async function handleSuccessfulExecution(
     // write reinstated in-progress, and the reconciler's orphan pass then
     // requeued it to 'todo' — leaving todo/verify_done, a state no scheduler
     // or notification treats as actionable, so the task silently stalled.
+    // NOTE: An in-progress task is not rewritten (task 1687): the write moves
+    // updatedAt, which a review under way pins in its receipt — the passing
+    // review then could not advance to verify_done (stale_task).
     const kept = await prisma.task
       .updateMany({
-        where: { id: taskIdNum, status: { not: 'blocked' } },
+        where: { id: taskIdNum, status: { notIn: ['blocked', 'in-progress'] } },
         data: { status: 'in-progress' },
       })
       .catch((e: unknown) => {
         log.error({ err: e }, `[API] Failed to update task ${taskIdNum} to in_progress`);
         return { count: 0 };
       });
-    if (kept.count === 0) {
+    if (kept.count === 0 && taskWorkflowState?.status === 'in-progress') {
+      log.info(`[API] Task ${taskIdNum} already in_progress (pending review pipeline)`);
+    } else if (kept.count === 0) {
       log.warn(
         { taskId: taskIdNum, sessionId },
         '[API] Task was blocked by a workflow gate during this run — leaving it blocked (not reinstating in-progress).',

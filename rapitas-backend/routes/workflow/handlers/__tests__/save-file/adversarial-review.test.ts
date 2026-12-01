@@ -62,12 +62,12 @@ describe('handleSaveFile — 敵対的差分レビューの遅延判定が完了
     expect(mockAttemptVerifyRepair).toHaveBeenCalledTimes(1);
     expect(mockAttemptVerifyRepair).toHaveBeenCalledWith(
       1,
-      'verify_done',
+      'in_progress',
       expect.stringContaining('受入基準を満たしていません'),
       'verify content',
       expect.anything(),
     );
-    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1); // 保存時の in_progress CAS
     expect(mockUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ workflowStatus: 'research_done' }),
@@ -113,7 +113,7 @@ describe('handleSaveFile — 敵対的差分レビューの遅延判定が完了
 
     expect((await saveVerify()).workflowStatus).toBe('completed');
     expect(mockAttemptVerifyRepair).toHaveBeenCalledTimes(1);
-    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1); // 保存時の in_progress CAS
     expect(mockUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'blocked' }) }),
     );
@@ -142,7 +142,7 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
     // theme lookup; 3rd = the CAS live-status check.
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
       verdict: 'fail',
       severity: 92,
@@ -183,7 +183,7 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
     mockCheckInvariants.mockResolvedValueOnce([]);
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
       verdict: 'fail',
       severity: 92,
