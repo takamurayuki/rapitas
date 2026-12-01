@@ -1,7 +1,5 @@
 {
   "workflowImplementation": {
-    "openExecutionLog": "実行ログの実装を開く",
-    "noExecutionLog": "この画面には実行ログが表示されていないため開けません",
     "loading": "実装の要約を読み込んでいます",
     "loadFailed": "実装の要約を取得できませんでした",
     "none": "なし",

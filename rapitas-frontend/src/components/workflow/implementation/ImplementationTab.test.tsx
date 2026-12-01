@@ -4,10 +4,8 @@
  * The 実装 tab must show the changed files, the plan correspondence, commits
  * and PR, the self-verification result and a working link to the execution log.
  */
-import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
-import { PhaseTimeline } from '@/feature/developer-mode/components/phase-timeline';
+import { render, screen, within } from '@testing-library/react';
 import { ImplementationTab } from './ImplementationTab';
-import { usePhaseFocusStore } from '@/feature/developer-mode/components/phase-timeline/phase-focus-store';
 import type { ImplementationSummary } from './implementation-summary.types';
 
 vi.mock('next-intl', () => ({
@@ -90,11 +88,9 @@ describe('ImplementationTab', () => {
     expect(screen.getByText(/typecheck: verification.unverifiable/)).toBeInTheDocument();
   });
 
-  beforeEach(() => usePhaseFocusStore.setState({ request: null }));
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    document.getElementById('td-execution')?.remove();
   });
 
   it('shows changed files, plan correspondence, commits, PR and verification', () => {
@@ -129,8 +125,6 @@ describe('ImplementationTab', () => {
     expect(within(verification).getByText('verification.tool.bunTest')).toBeInTheDocument();
     expect(within(verification).getByText(/verification\.fileCount.*1/)).toBeInTheDocument();
     expect(within(verification).getByText('verification.stale')).toBeInTheDocument();
-
-    expect(screen.getByRole('button', { name: 'openExecutionLog' })).toBeInTheDocument();
   });
 
   it('keeps check details closed until opened', () => {
@@ -138,60 +132,6 @@ describe('ImplementationTab', () => {
     const details = screen.getByText('boom').closest('details');
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
-  });
-
-  it('asks the execution log for its implement tab and scrolls to it', () => {
-    const target = document.createElement('div');
-    target.id = 'td-execution';
-    target.scrollIntoView = vi.fn();
-    document.body.appendChild(target);
-    show();
-
-    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
-
-    expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 5 });
-    expect(target.scrollIntoView).toHaveBeenCalled();
-  });
-
-  it('selects the implement tab of the mounted execution log when pressed', async () => {
-    const phase = (phaseType: string, status: string) => ({
-      phaseType,
-      iterations: [{ iterationNumber: 1, executionIds: [1], status, logLineCount: 0, summary: {} }],
-    });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: () =>
-          Promise.resolve({
-            success: true,
-            workflowMode: 'standard',
-            logs: [],
-            phases: [phase('implement', 'completed'), phase('verify', 'running')],
-          }),
-      }),
-    );
-    render(<PhaseTimeline taskId={5} isRunning liveLogs={[]} />);
-    show();
-    const tab = (name: RegExp) => screen.getByRole('tab', { name });
-    await waitFor(() => expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
-
-    expect(tab(/phaseLabel.implement/)).toHaveAttribute('aria-selected', 'true');
-    vi.unstubAllGlobals();
-  });
-
-  it('explains when no execution log can take the request, until one does', () => {
-    vi.useFakeTimers();
-    show();
-    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
-    act(() => void vi.advanceTimersByTime(500));
-    expect(screen.getByText('noExecutionLog')).toBeInTheDocument();
-
-    act(() => usePhaseFocusStore.getState().clear());
-    expect(screen.queryByText('noExecutionLog')).toBeNull();
   });
 
   it('says nothing changed, with no plan, PR or verification record', () => {
