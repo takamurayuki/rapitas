@@ -22,6 +22,7 @@ import { buildPhaseTabs } from './build-phase-tabs';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
+import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
 const POLL_INTERVAL_MS = 5000;
 const SEARCH_DEBOUNCE_MS = 200;
@@ -68,16 +69,27 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
   // execution manager still reports idle. Keep discovering phases during that gap.
   const taskInProgress = taskStatus === 'in-progress' || taskStatus === 'in_progress';
 
+  const pollActive = isRunning || hasRunningPhase || taskInProgress;
+  const pollHidden = usePollHidden();
+  const wasPollHidden = useRef(false);
+
   useEffect(() => {
-    if (!isRunning && !hasRunningPhase && !taskInProgress) {
-      // Run just ended — one more fetch so the header badge shows the final
-      // task status instead of the last mid-run poll's snapshot.
-      void refetch();
-      return;
-    }
-    const interval = setInterval(() => void refetch(), POLL_INTERVAL_MS);
+    // Run just ended — one more fetch so the header badge shows the final
+    // task status instead of the last mid-run poll's snapshot.
+    if (!pollActive) void refetch();
+  }, [pollActive, refetch]);
+
+  useEffect(() => {
+    if (!pollActive) return;
+    // Return from the background: catch up now instead of at the next tick.
+    if (wasPollHidden.current && !pollHidden) void refetch();
+    wasPollHidden.current = pollHidden;
+    const interval = setInterval(
+      () => void refetch(),
+      resolvePollInterval(POLL_INTERVAL_MS, pollHidden),
+    );
     return () => clearInterval(interval);
-  }, [isRunning, hasRunningPhase, taskInProgress, refetch]);
+  }, [pollActive, pollHidden, refetch]);
 
   // Debounce so the (potentially large) highlight pass doesn't run per keystroke.
   useEffect(() => {
