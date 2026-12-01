@@ -56,9 +56,11 @@ export function AutoRunPhaseSteps({ view }: { view: ProgressView }) {
               className={`inline-flex items-center gap-1 text-xs whitespace-nowrap ${STEP_TEXT[state]}`}
             >
               <StepIcon state={state} />
-              {state === 'waiting' && view.waitingFor === 'approval'
-                ? t('awaitingApproval')
-                : t(`progress.steps.${step}`)}
+              {step === 'verify' && view.review
+                ? t(`verifyReview.${view.review}`)
+                : state === 'waiting' && view.waitingFor === 'approval'
+                  ? t('awaitingApproval')
+                  : t(`progress.steps.${step}`)}
             </span>
           </li>
         ))}

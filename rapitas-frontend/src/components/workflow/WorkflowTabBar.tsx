@@ -1,12 +1,17 @@
 'use client';
 // WorkflowTabBar
 
-import { Clock, RefreshCw, CheckCircle2, HelpCircle } from 'lucide-react';
+import { Clock, RefreshCw, CheckCircle2, HelpCircle, Hourglass } from 'lucide-react';
 import { PlanRevisionRequest } from './PlanRevisionRequest';
 import { useTranslations } from 'next-intl';
 import type { WorkflowFileType, WorkflowStatus } from '@/types';
 import type { WorkflowTab, WorkflowTabId } from './workflow-viewer-utils';
 import { formatDateTime } from '@/utils/date';
+import {
+  effectiveVerifyReview,
+  VERIFY_REVIEW_TONE,
+  type VerifyReviewState,
+} from './viewer/verify-review';
 
 interface WorkflowTabBarProps {
   /** Tabs to display (filtered by the current workflow mode) */
@@ -42,6 +47,8 @@ interface WorkflowTabBarProps {
   taskId?: number;
   /** The implementer's self-verification passed on the current code. / 現在のコードで自己検証が合格 */
   implementationVerified?: boolean;
+  /** Independent review of the saved verify.md. / 保存した検証の審査状態 */
+  verifyReview?: VerifyReviewState | null;
 }
 
 /**
@@ -66,6 +73,7 @@ export function WorkflowTabBar({
   regeneratingTab = null,
   taskId,
   implementationVerified = false,
+  verifyReview = null,
 }: WorkflowTabBarProps) {
   const t = useTranslations('workflow');
   const tAutoRun = useTranslations('autoRun');
@@ -84,6 +92,12 @@ export function WorkflowTabBar({
       <nav className="flex min-w-0 flex-1">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
+          // NOTE: A saved verify.md is not a pass (task 1688): the check needs
+          // verify_done / completed and no pending or held review.
+          const review =
+            tab.id === 'verify' ? effectiveVerifyReview(effectiveStatus, verifyReview) : null;
+          const verifyPassed =
+            !review && (effectiveStatus === 'verify_done' || effectiveStatus === 'completed');
           // The implement tab has no artifact. It is done once the implementer's own
           // self-verification passed on the current code, or once verify passed. NOT
           // verify.md's existence — that stays during a repair round while the code
@@ -94,6 +108,7 @@ export function WorkflowTabBar({
                 effectiveStatus === 'verify_done' ||
                 effectiveStatus === 'completed'
               : tabStatus[tab.id];
+          const isDone = hasContent && (tab.id !== 'verify' || verifyPassed);
           const TabIcon = tab.icon;
           // Attention badges: a plan awaiting approval, or a question awaiting the
           // user's answer. While awaiting an answer the Q&A tab must NOT show the
@@ -143,7 +158,15 @@ export function WorkflowTabBar({
                     )}
                     {questionNeedsAnswer ? t('tabBar.answerNeeded') : tAutoRun('awaitingApproval')}
                   </span>
-                ) : hasContent ? (
+                ) : review ? (
+                  <span
+                    data-testid="verify-review-badge"
+                    className={`flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-full ${VERIFY_REVIEW_TONE[review].badge}`}
+                  >
+                    <Hourglass className="h-2.5 w-2.5" />
+                    {tAutoRun(`verifyReview.${review}`)}
+                  </span>
+                ) : isDone ? (
                   // A filled check reads as "this phase is done" — the previous
                   // solid green dot looked like a live/active status light.
                   <CheckCircle2 className="h-4 w-4 text-green-500 dark:text-green-400" />

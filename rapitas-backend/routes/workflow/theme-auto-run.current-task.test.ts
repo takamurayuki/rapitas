@@ -47,6 +47,7 @@ mock.module('../../services/workflow/auto-run/auto-run-rework-summary', () => ({
 }));
 
 const { themeAutoRunRoutes } = await import('./theme-auto-run');
+const { reserveVerifyReview } = await import('../../services/workflow/verify-review-pending');
 
 test('GET returns the current task with its workflow mode and send-backs', async () => {
   const response = await themeAutoRunRoutes.handle(
@@ -60,4 +61,48 @@ test('GET returns the current task with its workflow mode and send-backs', async
   expect(loadReworkSummary).toHaveBeenCalledWith(1521);
   const select = (findUniqueMock.mock.calls[0][0] as { select: Record<string, boolean> }).select;
   expect(select.workflowMode).toBe(true);
+});
+
+// Task 1688: the strip needs to know the saved verify.md is still under review.
+test('GET marks the current task under review only while the review is reserved', async () => {
+  const read = async () => {
+    const response = await themeAutoRunRoutes.handle(
+      new Request('http://localhost/themes/18/auto-run', { method: 'GET' }),
+    );
+    return (await response.json()) as {
+      currentTask: { verifyReview?: string };
+      activeTasks: Array<{ verifyReview?: string }>;
+    };
+  };
+  const release = reserveVerifyReview(1521);
+  const during = await read();
+  release?.();
+  expect(during.currentTask.verifyReview).toBe('pending');
+  expect(during.activeTasks[0].verifyReview).toBe('pending');
+  const after = await read();
+  expect('verifyReview' in after.currentTask).toBe(false);
+  expect('verifyReview' in after.activeTasks[0]).toBe(false);
+});
+
+test('GET still answers 200 without a review state when reading it fails', async () => {
+  const row = {
+    id: 1521,
+    title: 't',
+    status: 'in-progress',
+    workflowStatus: 'in_progress',
+    workflowMode: 'lightweight',
+  };
+  findUniqueMock.mockImplementationOnce(async () => row);
+  findUniqueMock.mockImplementationOnce(async () => {
+    throw new Error('db unavailable');
+  });
+  const release = reserveVerifyReview(1521);
+  const response = await themeAutoRunRoutes.handle(
+    new Request('http://localhost/themes/18/auto-run', { method: 'GET' }),
+  );
+  release?.();
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { currentTask: Record<string, unknown> };
+  expect(body.currentTask.id).toBe(1521);
+  expect('verifyReview' in body.currentTask).toBe(false);
 });

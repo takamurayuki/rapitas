@@ -5,6 +5,10 @@
  * progress strip draws. Display only: it reads what the backend reports and
  * never decides what the run does next.
  */
+import {
+  effectiveVerifyReview,
+  type VerifyReviewState,
+} from '@/components/workflow/viewer/verify-review';
 
 export type ProgressStep = 'research' | 'plan' | 'implement' | 'verify';
 export type ProgressStepState = 'done' | 'current' | 'waiting' | 'pending';
@@ -15,6 +19,8 @@ export interface ProgressView {
   steps: { key: ProgressStep; state: ProgressStepState }[];
   /** Set when the task waits on the user. / ユーザー待ちの種類 */
   waitingFor: 'approval' | 'answer' | null;
+  /** Set while the verify result is under review or held. / 審査中・審査保留 */
+  review?: VerifyReviewState;
 }
 
 const FULL: ProgressStep[] = ['research', 'plan', 'implement', 'verify'];
@@ -100,11 +106,13 @@ export function phaseSendBackLeft(
  *
  * @param workflowStatus - The task's workflowStatus, or null before research / ワークフロー状態
  * @param workflowMode - The task's workflowMode / ワークフローのモード
+ * @param verifyReview - Review state reported by the backend / 審査状態
  * @returns Phase states and what the task waits on / 各工程の状態と待ちの種類
  */
 export function progressFromWorkflowStatus(
   workflowStatus: string | null,
   workflowMode?: string | null,
+  verifyReview?: VerifyReviewState | null,
 ): ProgressView {
   const order = stepsForMode(workflowMode);
   const build = (doneCount: number, next: ProgressStepState | null) =>
@@ -117,6 +125,13 @@ export function progressFromWorkflowStatus(
           : 'pending') as ProgressStepState,
     }));
   const indexOf = (step: ProgressStep) => order.indexOf(step);
+
+  // NOTE: Before the verify_done branch: a held review can sit at verify_done.
+  const review = effectiveVerifyReview(workflowStatus, verifyReview);
+  if (review) {
+    const state = review === 'held' ? 'waiting' : 'current';
+    return { steps: build(indexOf('verify'), state), waitingFor: null, review };
+  }
 
   if (workflowStatus === 'awaiting_question') {
     // The status before the question is not reported, so no phase is lit.
