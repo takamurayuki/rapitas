@@ -18,14 +18,11 @@ vi.mock('next-intl', () => ({
 
 import { RapiAvatar, RAPI_AVATAR_TOKENS } from '../RapiAvatar';
 import { RapiAvatarDock } from '../RapiAvatarDock';
+import { stripFrames, strips } from './comet-strip-reader';
 
-/**
- * The comet strokes, which only exist while running.
- *
- * Found by `pathLength`: the comets are the only ellipses given one, and
- * their colour lives on the wrapping `<g>` rather than on each ellipse.
- */
-const comets = (el: HTMLElement) => Array.from(el.querySelectorAll('ellipse[pathLength]'));
+/** The comet layers of each strip's first frame, which only exist while running. */
+const comets = (el: HTMLElement) =>
+  strips(el).flatMap((s) => Array.from(stripFrames(s)[0].querySelectorAll('ellipse')));
 
 /**
  * The two rects that make the "+".
@@ -75,8 +72,7 @@ describe('running', () => {
 
   it('takes six seconds for a lap', () => {
     const { container } = render(<RapiAvatar state="running" />);
-    const lap = comets(container)[0].querySelector('animate');
-    expect(lap?.getAttribute('dur')).toBe('6s');
+    expect(strips(container)[0].style.animationDuration).toBe('6000ms');
   });
 
   it('spaces the comets evenly for the agent count', () => {
@@ -228,10 +224,7 @@ describe('the body is flat', () => {
       RAPI_AVATAR_TOKENS.body.light,
     );
     const onHer = Array.from(container.querySelectorAll('ellipse')).filter(
-      (e) =>
-        !e.hasAttribute('pathLength') &&
-        !e.getAttribute('stroke') &&
-        e.getAttribute('data-shadow') !== 'true',
+      (e) => !e.getAttribute('stroke') && e.getAttribute('data-shadow') !== 'true',
     );
     expect(onHer.every((e) => e.getAttribute('fill') === RAPI_AVATAR_TOKENS.eye)).toBe(true);
   });
