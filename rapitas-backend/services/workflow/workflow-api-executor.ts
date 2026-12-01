@@ -195,6 +195,16 @@ export async function executeAPIAgent(
       if (verdict.blockedResult) return verdict.blockedResult;
       repairEntryStatus = verdict.repairEntryStatus;
 
+      // A plan sent back for a broad declaration stays at research_done (task 1679).
+      if (transition.outputFile === 'plan') {
+        const { applyPlanBreadthGate } = await import('./plan-breadth');
+        const where = { id: taskId };
+        const current = await prisma.task.findUnique({ where, select: { workflowStatus: true } });
+        const fromStatus = current?.workflowStatus ?? undefined;
+        const input = { taskId, content: persistedOutput, fromStatus, language };
+        if ((await applyPlanBreadthGate(input)).bounced) repairEntryStatus = 'research_done';
+      }
+
       // The repair transaction already committed this exact version and its queue receipt.
       if (!repairEntryStatus)
         await prisma.task.update({

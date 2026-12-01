@@ -24,6 +24,16 @@ const PLAN_REVISION_CAUSE = 'plan_revision_requested';
  */
 const PLAN_SPLIT_ROLLBACK_CAUSE = 'task_fit_plan_split_rollback';
 
+/** A plan sent back for a too-broad file declaration (plan-breadth, task 1679). */
+const PLAN_BREADTH_FAILED_CAUSE = 'plan_breadth_failed';
+
+const SUPERSEDING_CAUSES = [
+  REQUIREMENT_REPLAN_CAUSE,
+  PLAN_REVISION_CAUSE,
+  PLAN_SPLIT_ROLLBACK_CAUSE,
+  PLAN_BREADTH_FAILED_CAUSE,
+];
+
 export async function requirementReplannedSince(
   db: PrismaClient,
   taskId: number,
@@ -34,7 +44,7 @@ export async function requirementReplannedSince(
     (await db.workflowTransition.findFirst({
       where: {
         taskId,
-        cause: { in: [REQUIREMENT_REPLAN_CAUSE, PLAN_REVISION_CAUSE, PLAN_SPLIT_ROLLBACK_CAUSE] },
+        cause: { in: SUPERSEDING_CAUSES },
         createdAt: { gte: phaseStartedAt },
       },
       select: { id: true },
