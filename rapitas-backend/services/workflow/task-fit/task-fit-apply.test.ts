@@ -6,7 +6,6 @@
  * judgements can be compared by repair bounces (#1573).
  */
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
-
 type Row = Record<string, unknown>;
 let description = '';
 let nextId = 100;
@@ -26,6 +25,7 @@ mock.module('../../../config', () => ({
         if (follow) Object.assign(follow, a.data);
       },
     },
+    workflowFile: { findFirst: async () => null },
     workflowTransition: { findFirst: async () => null },
   },
 }));
@@ -44,15 +44,19 @@ const setPrerequisites = mock(async (_id: number, ids: number[]) => ({ ok: true,
 mock.module('../../task/task-dependencies', () => ({ setPrerequisites }));
 const writeTaskCriteria = mock(async (_db: unknown, _input: Row) => ({ ok: true }));
 mock.module('../../task/task-criteria-write', () => ({ writeTaskCriteria }));
-
-const { applyTaskFitSelections, buildTaskFitAnswerContext, withDecisions, DECISION_HEADING } =
-  await import('./task-fit-apply');
+const {
+  applyTaskFitSelections,
+  adoptTaskFitRecommendations,
+  buildTaskFitAnswerContext,
+  withDecisions,
+  DECISION_HEADING,
+} = await import('./task-fit-apply');
+const { extractTaskFit } = await import('./task-fit');
 const { summarizeTaskFit } = await import('./task-fit-metrics');
 const { applyCriteriaReviewSelection } = await import('../research-criteria-review');
 const { TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION } =
   await import('./auto-split/task-fit-split-parts');
 const COMMON = [TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION];
-
 const part = (title: string) => ({ title, scope: `${title}の範囲`, acceptanceCriteria: [title] });
 const STORED = {
   split: [part('芯'), part('表示'), part('検知')],
@@ -71,7 +75,6 @@ const STORED = {
 };
 const pick = (questionId: string, selectedKey: string | null) => ({ questionId, selectedKey });
 const causes = () => recordTransition.mock.calls.map((c) => c[0].cause);
-
 beforeEach(() => {
   description = '元の説明';
   nextId = 100;
@@ -80,7 +83,6 @@ beforeEach(() => {
     m.mockClear();
   }
 });
-
 describe('split', () => {
   it('files the other parts, makes them wait, then narrows the task', async () => {
     expect(await applyTaskFitSelections(7, STORED, [pick('split', 'split')])).toBe(true);
@@ -101,7 +103,6 @@ describe('split', () => {
     });
     expect(description).toContain('残りは #100、#101');
   });
-
   it('files nothing twice when applied again', async () => {
     await applyTaskFitSelections(7, STORED, [pick('split', 'split')]);
     await applyTaskFitSelections(7, STORED, [pick('split', 'split')]);
@@ -195,6 +196,35 @@ describe('through the criteria answer', () => {
 });
 
 describe('withDecisions', () => {
+  it.each(['保存先: DB', 'API: 認証方式', 'Cache: TTL: 方針'])(
+    '分割せず旧判断を更新し、再実行でも古い判断を残さない: %s',
+    async (summary) => {
+      const before = `本文\n\n${DECISION_HEADING}\n- ${summary}: PostgreSQLを使う\n- 別判断: 保持\n\n## 後ろ\n手書き`;
+      const expected = `本文\n\n${DECISION_HEADING}\n- 別判断: 保持\n- ${summary.replaceAll(': ', '：')}: SQLiteを使う: 詳細\n\n## 後ろ\n手書き`;
+      const updates = [{ summary, text: 'SQLiteを使う: 詳細' }];
+      expect(withDecisions(before, updates)).toBe(expected);
+      expect(withDecisions(expected, updates)).toBe(expected);
+      const decision = { ...STORED.openDecisions[0], summary };
+      decision.options = decision.options.map((o) => ({
+        ...o,
+        label: updates[0].text,
+        consequence: '',
+      }));
+      const fit = {
+        ...extractTaskFit('```json task-fit\n{"plannedFiles":["x.ts"]}\n```')!,
+        openDecisions: [decision],
+      };
+      description = before;
+      await applyTaskFitSelections(7, fit, [pick('design:d1', 'A')]);
+      expect(description).toBe(expected);
+      description = before;
+      await adoptTaskFitRecommendations(7, fit);
+      expect(description).toBe(expected);
+      await adoptTaskFitRecommendations(7, fit);
+      expect(description).toBe(expected);
+      expect(createTask).not.toHaveBeenCalled();
+    },
+  );
   it('replaces a question’s line, keeps the others and the later sections', () => {
     const before = `本文\n\n${DECISION_HEADING}\n- a: 古い\n- b: 残る\n\n## 後ろ\nx`;
     const after = withDecisions(before, [{ summary: 'a', text: '新しい' }]);

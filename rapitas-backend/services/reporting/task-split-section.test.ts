@@ -141,12 +141,13 @@ describe('summarizeTaskSplits', () => {
     expect(s.followUpTaskIds).toEqual([41]);
   });
 
-  test('10: rows of other causes are ignored', () => {
-    const s = summarize([
-      { taskId: 1, cause: 'plan_critic_failed', metadata: '{"result":"kept"}', createdAt: at(1) },
-    ]);
-    expect(formatTaskSplitSection(s)).toContain('分割の判定はありませんでした。');
-  });
+  test.each(['plan_critic_failed', 'task_fit_split_declined'])(
+    '10: 集計対象外の原因 %s は件数に加えない',
+    (cause) => {
+      const s = summarize([{ taskId: 1, cause, metadata: '{"result":"kept"}', createdAt: at(1) }]);
+      expect(formatTaskSplitSection(s)).toContain('分割の判定はありませんでした。');
+    },
+  );
 
   test('11: no rows and a failed lookup read differently', () => {
     const empty = formatTaskSplitSection(summarizeTaskSplits([]));

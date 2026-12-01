@@ -15,6 +15,14 @@ import { recordTaskFit, TASK_FIT_CAUSES, withDecisions } from '../task-fit-apply
 import { hasBeenSplit, isSplitChild, SPLIT_MARKER_PREFIX } from './task-fit-split-judge';
 import { undoPartialSplit } from './task-fit-split-undo';
 import {
+  childDescription,
+  decisionText,
+  parentExclusion,
+  readFitDecisions,
+  type ParentExclusion,
+} from './inherit';
+import type { FitDecision } from '../task-fit';
+import {
   assignLeftoverCriteria,
   withCommonCriteria,
   type DroppedDependency,
@@ -60,36 +68,12 @@ function serialized<T>(taskId: number, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const fileList = (files: string[]) => (files.length > 0 ? files.join('、') : 'なし');
-
-function childDescription(taskId: number, index: number, part: SplitPart, original: string) {
-  return [
-    `${SPLIT_MARKER_PREFIX}${taskId} / ${index + 1}`,
-    '',
-    '## このタスクの範囲',
-    `- 目的: ${part.title}`,
-    `- 範囲: ${part.scope}`,
-    `- 対象ファイル: ${fileList(part.files)}`,
-    '',
-    `## 元のタスク #${taskId} の説明（参考）`,
-    original,
-  ].join('\n');
-}
-
-function decisionText(parts: SplitPart[], ids: number[]): string {
-  const [first] = parts;
-  if (parts.every((p) => p.files.length === 0)) {
-    const rest = ids.map((id) => `#${id}`).join('、');
-    return `このタスクは1部目「${first.title}」（${first.scope}）に絞る。残りは ${rest}`;
-  }
-  const rest = parts
-    .slice(1)
-    .map((p, i) => `#${ids[i]}「${p.title}」（対象: ${fileList(p.files)}）`)
-    .join('、');
-  return `このタスクは1部目「${first.title}」（${first.scope}。対象: ${fileList(first.files)}）に絞る。残りは ${rest}`;
-}
-
-async function writeDecisionLine(taskId: number, text: string): Promise<void> {
+async function writeDecisionLine(
+  taskId: number,
+  text: string,
+  // Applies what the split excludes in the same write as the line.
+  rewrite: ParentExclusion['description'] = (current, write) => write(current),
+): Promise<void> {
   // Read right before writing so an edit made meanwhile is kept.
   const row = await prisma.task.findUnique({
     where: { id: taskId },
@@ -99,12 +83,19 @@ async function writeDecisionLine(taskId: number, text: string): Promise<void> {
   await prisma.task.update({
     where: { id: taskId },
     data: {
-      description: withDecisions(row.description ?? '', [{ summary: DECISION_SUMMARY, text }]),
+      description: rewrite(row.description ?? '', (body) =>
+        withDecisions(body, [{ summary: DECISION_SUMMARY, text }]),
+      ),
     },
   });
 }
 
-async function fileFollowUps(taskId: number, parts: SplitPart[], followUps: number[]) {
+async function fileFollowUps(
+  taskId: number,
+  parts: SplitPart[],
+  followUps: number[],
+  decisions: FitDecision[],
+) {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     select: {
@@ -135,7 +126,10 @@ async function fileFollowUps(taskId: number, parts: SplitPart[], followUps: numb
       existing ??
       (await createTask(prisma, {
         title: part.title,
-        description: childDescription(taskId, i + 1, part, task.description ?? ''),
+        description: childDescription(taskId, i + 1, part, task.description ?? '', decisions),
+        // With goals and criteria, intake derives nothing from the embedded
+        // parent text, which would bring in the other parts' criteria (#1661).
+        goals: [part.scope],
         themeId: task.themeId ?? undefined,
         priority: task.priority ?? undefined,
         projectId: task.projectId ?? undefined,
@@ -184,7 +178,9 @@ async function split(
       ...p,
       acceptanceCriteria: withCommonCriteria(p.acceptanceCriteria),
     }));
-    const task = await fileFollowUps(taskId, parts, followUps);
+    // Read before filing: a failed read must not leave follow-ups behind.
+    const decisions = await readFitDecisions(taskId);
+    const task = await fileFollowUps(taskId, parts, followUps, decisions);
     const { setPrerequisites } = await import('../../../task/task-dependencies');
     const ids = [taskId, ...followUps];
     for (const [i, part] of parts.entries()) {
@@ -206,7 +202,8 @@ async function split(
       }
     }
     const text = decisionText(parts, followUps);
-    await writeDecisionLine(taskId, text);
+    const exclusion = parentExclusion(parts, followUps, decisions);
+    await writeDecisionLine(taskId, text, exclusion.description);
     await recordTaskFit(taskId, TASK_FIT_CAUSES.splitApplied, {
       stage: opts.stage ?? 'research',
       before,
@@ -215,6 +212,7 @@ async function split(
       kept: pick(parts[0]),
       moved: parts.slice(1).map((p, i) => ({ taskId: followUps[i], ...pick(p) })),
       unassignedCriteria: leftover.unassigned,
+      excludedDecisions: exclusion.excluded,
       droppedDependencies: opts.droppedDependencies ?? [],
     });
     return { ok: true, followUpTaskIds: followUps, decision: { summary: DECISION_SUMMARY, text } };
