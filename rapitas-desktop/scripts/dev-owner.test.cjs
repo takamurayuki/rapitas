@@ -51,26 +51,7 @@ function deps(rows, opts = {}) {
   };
 }
 
-test('the backend start passes the owner token, so the exit-75 restart inherits it', () => {
-  const src = source('dev.js');
-  const [, start] = source('dev-stack/backend/start.cjs').split('function startBackend(');
-  assert.match(start, /env: devOwner\.buildOwnedEnv\([\s\S]*ownerToken\(\),\s*\)/);
-  assert.match(start, /devOwner\.recordSpawnIdentitySync\(state\.backend\)/);
-  // restartBackendInner starts the backend through startBackend again.
-  const restart = source('dev-stack/backend/restart.cjs').split('function restartBackendInner(')[1];
-  assert.match(restart.slice(0, 6000), /startBackend\(/);
-  // The frontend gets the same token.
-  const front = src.slice(src.indexOf('function startFrontendProcess('));
-  assert.match(
-    front.slice(0, 4000),
-    /env: devOwner\.buildOwnedEnv\(\s*\{[\s\S]*?\},\s*ownerToken\(\),?\s*\)/,
-  );
-  // The token is cached once per dev.js run: a restart hands over the same owner.
-  assert.match(
-    src,
-    /if \(cachedOwnerToken === undefined\) cachedOwnerToken = devOwner\.resolveOwnerToken\(\);/,
-  );
-});
+// NOTE: The source checks of dev.js's wiring live in dev-owner-wiring.test.cjs (task 1656).
 
 test('buildOwnedEnv carries the same token on every start and clears a stale one', () => {
   const token = vk.formatOwnerToken({ pid: 38140, birth: at(T0), exe: 'node.exe' });
@@ -488,28 +469,4 @@ test('PID files carry the exact identity read at spawn, nothing else', () => {
   devOwner.recordSpawnIdentitySync(child, () => ({ ...oldBackend, pid: 7103 }));
   assert.deepEqual(devOwner.identityFields(7103), { birth: oldBackend.birth, exe: 'bun.exe' });
   assert.deepEqual(devOwner.identityFields(7999), {});
-  const src = source('dev.js');
-  assert.doesNotMatch(src + source('dev-stack/pid-files.cjs'), /spawnedAtMs: Date\.now\(\)/);
-  assert.match(src, /devOwner\.recordSpawnIdentitySync\(frontend\)/);
-});
-
-test('restart, cleanup and port freeing go through the allow-listed sources', () => {
-  for (const [file, id] of [
-    ...['port-kill', 'port-free', 'pid-files'].map((n) => [`dev-stack/${n}.cjs`, 'dev-port-free']),
-    ...['stray-bun', 'stray-helpers'].map((n) => [`dev-stack/${n}.cjs`, 'dev-restart-backend']),
-    ['dev.js', 'dev-cleanup'],
-  ])
-    assert.ok(source(file).includes(`own('${id}'`), `${file} has no own('${id}', ...) call`);
-  const src = source('dev.js');
-  // The modules cannot ask for it themselves: dev.js hands `own` to each.
-  for (const f of ['StrayHelperKillers', 'PortKillers', 'PortFreer', 'PidFiles', 'StrayBunKillers'])
-    assert.match(src, new RegExp(String.raw`create${f}\(\{\s*own\b`));
-  assert.match(
-    src,
-    /const own = \(source, reason, extra\) => \(\{ source, backendPolicy: OWN_BACKEND/,
-  );
-  const stop = source('dev-stack/backend/stop.cjs');
-  assert.match(stop, /killProcessTree\(state\.backend, 'dev-restart-backend', ownBackendPolicy\)/);
-  assert.match(src, /ownBackendPolicy: OWN_BACKEND,/);
-  assert.match(src, /killProcessTree\(backend, 'dev-cleanup', OWN_BACKEND\)/);
 });
