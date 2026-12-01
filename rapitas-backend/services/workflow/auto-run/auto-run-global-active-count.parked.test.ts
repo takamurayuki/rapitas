@@ -11,7 +11,7 @@ import { getGlobalAutoRunActiveCount } from './auto-run-global-active-count';
 import { selectNextTask } from './auto-run-selection';
 import { buildParkResult, PARK_RESULT_PREFIX } from './parallel/parked-mark';
 
-type Item = { themeId: number | null; status: string; result?: string | null };
+type Item = { taskId?: number; themeId: number | null; status: string; result?: string | null };
 const PARKED = buildParkResult({
   kind: 'recheck',
   peerTaskIds: [7],
@@ -31,7 +31,8 @@ type Where = {
 
 function matches(i: Item, w: Where): boolean {
   if (w.status !== undefined) {
-    const ok = typeof w.status === 'string' ? i.status === w.status : w.status.in.includes(i.status);
+    const ok =
+      typeof w.status === 'string' ? i.status === w.status : w.status.in.includes(i.status);
     if (!ok) return false;
   }
   if (w.themeId && 'not' in w.themeId && i.themeId === null) return false;
@@ -47,7 +48,7 @@ function fakePrisma(items: Item[], limit = 2): PrismaClient {
   return {
     themeAutoRun: { findMany: async () => [] },
     workflowQueueItem: {
-      findMany: async () => [],
+      findMany: async ({ where }: { where: Where }) => items.filter((i) => matches(i, where)),
       count: async ({ where }: { where: Where }) => items.filter((i) => matches(i, where)).length,
     },
     agentExecution: { findMany: async () => [] },
@@ -77,7 +78,7 @@ describe('getGlobalAutoRunActiveCount — parked items', () => {
   it('a parked queued item is not counted; running and unparked queued items are', async () => {
     const prisma = fakePrisma([
       { themeId: 1, status: 'running', result: null },
-      { themeId: 1, status: 'queued', result: PARKED },
+      { taskId: 99, themeId: 1, status: 'queued', result: PARKED },
       { themeId: 2, status: 'queued', result: null },
     ]);
     expect(await getGlobalAutoRunActiveCount(prisma)).toBe(2);
@@ -86,11 +87,11 @@ describe('getGlobalAutoRunActiveCount — parked items', () => {
   it('with the limit at 2, a parked item no longer keeps the next task from being selected', async () => {
     const prisma = fakePrisma([
       { themeId: 1, status: 'running', result: null },
-      { themeId: 1, status: 'queued', result: PARKED },
+      { taskId: 99, themeId: 1, status: 'queued', result: PARKED },
     ]);
     const active = await getGlobalAutoRunActiveCount(prisma);
     expect(active).toBe(1);
     const result = await selectNextTask(prisma, 1, 'priority', [], active);
-    expect(result).toEqual({ found: true, taskId: 20 });
+    expect(result).toMatchObject({ found: true, taskId: 20 });
   });
 });

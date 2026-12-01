@@ -86,15 +86,18 @@ export async function unparkQueueItem(
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param taskIds - Tasks to look up / 対象タスク
+ * @param themeId - Only items tagged with this theme, when given / テーマで絞る場合
  * @returns Parked items with parsed marks (malformed marks skipped) / 待機項目
  */
 export async function readParkedItems(
   prisma: PrismaClient,
   taskIds: number[],
+  themeId?: number,
 ): Promise<ParkedItem[]> {
   if (taskIds.length === 0) return [];
   const rows = await queue(prisma).findMany({
     where: {
+      ...(themeId != null ? { themeId: { in: [themeId] } } : {}),
       taskId: { in: taskIds },
       status: 'queued',
       result: { startsWith: PARK_RESULT_PREFIX },

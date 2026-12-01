@@ -122,13 +122,17 @@ async function countParkedQueuedItems(
   inactiveThemeIds: number[],
 ): Promise<number> {
   try {
-    return await prisma.workflowQueueItem.count({
+    // findMany, not count: parked rows are few, and a count double that ignores `where`
+    // would subtract every queued item.
+    const rows = await prisma.workflowQueueItem.findMany({
       where: {
         themeId: inactiveThemeIds.length > 0 ? { notIn: inactiveThemeIds } : { not: null },
         status: 'queued',
         result: { startsWith: PARK_RESULT_PREFIX },
       },
+      select: { id: true },
     });
+    return Array.isArray(rows) ? rows.length : 0;
   } catch {
     return 0;
   }
