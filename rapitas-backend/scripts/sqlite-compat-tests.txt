@@ -66,6 +66,8 @@ tests/services/verify-self-repair.test.ts
 services/workflow/workflow-queue.dequeue.test.ts
 services/workflow/workflow-api-executor.test.ts
 services/workflow/workflow-api-executor.persistence.test.ts
+services/workflow/workflow-api-executor.verify-review.test.ts
+services/workflow/workflow-api-executor.verify-guards.test.ts
 services/workflow/verify-self-repair-feedback.test.ts
 services/agents/codex-cli-agent/stop-running.test.ts
 services/agents/codex-cli-agent/process-runner.errors.test.ts

@@ -29,7 +29,7 @@ export type VerifySaveGateResult =
 /**
  * Run the replan review and the verify validator for a saved verify.md.
  *
- * @param params - taskId / pre-save status / persisted content / 入力一式
+ * @param params - taskId / pre-save status / persisted content / ownership check / 入力一式
  * @returns Replan marker, or the receipt, next status and bounce flag / 再計画か判定結果
  * @throws {RequirementReplanHeldError} When an expected hold blocks the review / 想定内の保留
  */
@@ -37,8 +37,9 @@ export async function runVerifySaveGate(params: {
   taskId: number;
   currentStatus: string | null | undefined;
   savedContent: string;
+  assertOwnership?: () => void;
 }): Promise<VerifySaveGateResult> {
-  const { taskId, currentStatus, savedContent } = params;
+  const { taskId, currentStatus, savedContent, assertOwnership } = params;
   let newStatus: string | undefined;
   // See computeAndApplyStatusTransition: set when the repair already persisted its own bounce.
   let verifyRepairBounced = false;
@@ -87,6 +88,8 @@ export async function runVerifySaveGate(params: {
       await loadPlanContentForVerify(taskId),
       await loadMeasuredVerification(taskId, savedContent),
     );
+    // A stop during the measured read must neither bounce nor advance.
+    assertOwnership?.();
     if (!verifyValidation.ok && verifyValidation.severity >= 80) {
       // A historical pass or PR does not establish that this HEAD passed.
       // Current validation failures must repair or hold; never infer completion
