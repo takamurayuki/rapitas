@@ -1,6 +1,7 @@
 'use client';
 // WorkflowViewer
 
+import { useEffect } from 'react';
 import { useTranslations } from 'next-intl';
 import type { WorkflowStatus } from '@/types';
 import { type WorkflowMode } from './CompactWorkflowSelector';
@@ -16,6 +17,7 @@ import { WorkflowTabBar } from './WorkflowTabBar';
 import { WorkflowFileContent } from './WorkflowFileContent';
 import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
 import { useWorkflowQuestionTab } from './viewer/useWorkflowQuestionTab';
+import type { VerifyReviewState } from './viewer/verify-review';
 import { ImplementationTab } from './implementation/ImplementationTab';
 import { useImplementationSummary } from './implementation/useImplementationSummary';
 import { isSelfVerificationPassedOnCurrentCode } from './implementation/implementation-done';
@@ -51,6 +53,8 @@ export interface WorkflowViewerProps {
    * hidden rather than showing a permanently-empty state.
    */
   workflowDisabled?: boolean;
+  /** Reports the review state so the section header can word its badge. */
+  onVerifyReviewChange?: (review: VerifyReviewState | null) => void;
 }
 
 export default function WorkflowViewer({
@@ -65,6 +69,7 @@ export default function WorkflowViewer({
   className = '',
   criticRejectionPhase = null,
   workflowDisabled = false,
+  onVerifyReviewChange,
 }: WorkflowViewerProps) {
   const {
     activeTab,
@@ -83,6 +88,7 @@ export default function WorkflowViewer({
     activeFile,
     tabStatus,
     handleAdvance,
+    verifyReview = null,
   } = useWorkflowViewer({
     taskId,
     workflowStatus,
@@ -123,6 +129,10 @@ export default function WorkflowViewer({
     setActiveTab,
     activeFile,
   });
+
+  useEffect(() => {
+    onVerifyReviewChange?.(verifyReview);
+  }, [verifyReview, onVerifyReviewChange]);
 
   // Show the approval banner/button during plan_created — UNLESS auto-approve is
   // effective, in which case the plan is approved automatically and no manual
@@ -194,6 +204,7 @@ export default function WorkflowViewer({
         implementationVerified={isSelfVerificationPassedOnCurrentCode(
           implementation.summary?.verification,
         )}
+        verifyReview={verifyReview}
       />
 
       {/* Content area */}

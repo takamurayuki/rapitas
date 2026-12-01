@@ -127,3 +127,70 @@ describe('WorkflowTabBar implement tab and self-verification', () => {
     expect(renderWith(false).container.querySelector('svg.text-green-500')).toBeNull();
   });
 });
+
+const VERIFY_TAB: WorkflowTab = {
+  id: 'verify',
+  label: 'Verify',
+  icon: () => null,
+  emptyText: 'empty',
+} as unknown as WorkflowTab;
+
+/**
+ * Task 1688: a saved verify.md is not a pass. While the independent review has
+ * not decided, the verify tab says so instead of showing the done check.
+ */
+describe('WorkflowTabBar verify tab and the independent review', () => {
+  const renderVerify = (
+    effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
+    verifyReview: 'pending' | 'held' | null,
+    hasFile = true,
+  ) =>
+    render(
+      <WorkflowTabBar
+        tabs={[VERIFY_TAB]}
+        activeTab="verify"
+        tabStatus={{ research: true, question: false, plan: true, verify: hasFile }}
+        effectiveStatus={effectiveStatus}
+        verifyReview={verifyReview}
+        onTabChange={() => {}}
+      />,
+    );
+  const check = (r: ReturnType<typeof renderVerify>) =>
+    r.container.querySelector('svg.text-green-500');
+  const badge = (r: ReturnType<typeof renderVerify>) =>
+    r.queryByTestId('verify-review-badge')?.textContent ?? null;
+
+  it.each([
+    ['in_progress', 'pending', 'verifyReview.pending'],
+    ['in_progress', 'held', 'verifyReview.held'],
+    ['verify_done', 'held', 'verifyReview.held'],
+  ] as const)('%s + %s shows the review badge and no done check', (status, review, text) => {
+    const r = renderVerify(status, review);
+    expect(badge(r)).toBe(text);
+    expect(check(r)).toBeNull();
+  });
+
+  it.each(['verify_done', 'completed'] as const)('%s without a review shows the check', (s) => {
+    const r = renderVerify(s, null);
+    expect(check(r)).not.toBeNull();
+    expect(badge(r)).toBeNull();
+  });
+
+  // Sent back, or the backend restarted and lost the reservation.
+  it.each(['plan_approved', 'in_progress'] as const)(
+    '%s with a saved verify.md shows neither check nor badge',
+    (s) => {
+      const r = renderVerify(s, null);
+      expect(check(r)).toBeNull();
+      expect(badge(r)).toBeNull();
+    },
+  );
+
+  it('ignores a stale review value once the task was sent back', () => {
+    expect(badge(renderVerify('plan_approved', 'pending'))).toBeNull();
+  });
+
+  it('shows no check at verify_done without a verify.md', () => {
+    expect(check(renderVerify('verify_done', null, false))).toBeNull();
+  });
+});

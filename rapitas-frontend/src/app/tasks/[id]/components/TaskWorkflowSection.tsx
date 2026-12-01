@@ -3,6 +3,7 @@ import type { Task } from '@/types';
 import type { WorkflowStatus } from '@/types';
 import WorkflowViewer from '@/components/workflow/WorkflowViewer';
 import WorkflowStatusIndicator from '@/components/workflow/WorkflowStatusIndicator';
+import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
 import { GitBranch } from 'lucide-react';
 import { Toggle } from '@/components/ui/Toggle';
 import { useTranslations } from 'next-intl';
@@ -73,6 +74,9 @@ export default function TaskWorkflowSection({
   // Why a freshly saved research.md / plan.md was rolled back.
   const criticRejection = useCriticRejection(taskId, currentWorkflowStatus);
 
+  // Reported by the viewer, which owns the files fetch (task 1688).
+  const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
+
   // Compute the *effective* auto-approve state by OR-ing the task-level flag
   // with the global UserSettings entries — matches the backend rule in
   // `_handlePlanAutoApprove`. Without this the indicator showed OFF when only
@@ -136,6 +140,7 @@ export default function TaskWorkflowSection({
               size="sm"
               workflowMode={task?.workflowMode}
               blockedCause={isBlocked ? blockedCause : undefined}
+              verifyReview={verifyReview}
             />
             {/* Loading spinner lives on the left so the right chips end flush
                 with the card padding (matching the title's left inset). */}
@@ -248,6 +253,7 @@ export default function TaskWorkflowSection({
         showWorkflowMode={true}
         criticRejectionPhase={criticRejection?.phase ?? null}
         workflowDisabled={effectiveWorkflowDisabled}
+        onVerifyReviewChange={setVerifyReview}
       />
 
       {criticRejection && <CriticRejectionBanner criticRejection={criticRejection} />}

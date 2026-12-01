@@ -26,6 +26,10 @@
       "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
       "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
     },
+    "verifyReview": {
+      "pending": "In review",
+      "held": "Review on hold"
+    },
     "progress": {
       "label": "Auto-run progress",
       "choosingNext": "Choosing the next task",

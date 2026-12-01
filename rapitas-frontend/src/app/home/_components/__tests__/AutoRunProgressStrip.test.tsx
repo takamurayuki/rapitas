@@ -257,3 +257,17 @@ describe('AutoRunProgressStrip', () => {
     expect(cls).not.toContain('border-t');
   });
 });
+
+// Task 1688: a saved verify.md under independent review is not a pass.
+describe('AutoRunProgressStrip — verify review', () => {
+  it.each([
+    ['in_progress', 'pending', 'current', 'autoRun.verifyReview.pending'],
+    ['in_progress', 'held', 'waiting', 'autoRun.verifyReview.held'],
+    ['verify_done', 'held', 'waiting', 'autoRun.verifyReview.held'],
+    ['plan_approved', 'pending', 'pending', 'autoRun.progress.steps.verify'],
+  ] as const)('%s + %s draws verify as %s', (workflowStatus, verifyReview, state, text) => {
+    renderTask({ workflowStatus, verifyReview });
+    expect(stepState('verify')).toBe(state);
+    expect(document.querySelector('[data-step="verify"]')?.textContent).toBe(text);
+  });
+});
