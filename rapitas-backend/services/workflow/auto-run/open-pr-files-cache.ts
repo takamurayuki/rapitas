@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
 import { readExhaustionRecord } from '../auto-merge-exhaustion';
+import { loadOpenPrRows } from './tick-reads';
 
 const execAsync = promisify(exec);
 const log = createLogger('workflow:open-pr-files-cache');
@@ -127,15 +128,7 @@ async function openAutoPrsForThemes(
   deps: PrFilesDeps,
 ): Promise<OpenAutoPr[]> {
   try {
-    const tasks = await prisma.task.findMany({
-      where: themeIds.length === 1 ? { themeId: themeIds[0]! } : { themeId: { in: themeIds } },
-      select: { id: true },
-    });
-    if (tasks.length === 0) return [];
-    const rows = await prisma.gitHubPullRequest.findMany({
-      where: { state: 'open', linkedTaskId: { in: tasks.map((t) => t.id) } },
-      select: { prNumber: true, linkedTaskId: true, createdAt: true },
-    });
+    const rows = await loadOpenPrRows(prisma, themeIds);
     if (rows.length === 0) return rows;
     const cwd =
       knownCwd ??
