@@ -2,9 +2,10 @@
  * RapiAvatarMotion.test
  *
  * ラピ's idle motion runs as CSS on composited layers. SMIL made Chromium
- * recompute style and layout on every frame, so what is held here is that it
- * stays gone, and that the CSS replacing it moves the same way: same values,
- * same timing, and the same phase on a shared clock.
+ * recompute style and layout on every frame, so what is held here is that the
+ * CSS replacing it moves the same way: same values, same timing, and the same
+ * phase on a shared clock. The comets and the absence of SMIL are held in
+ * `RapiAvatarComet.test`.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render } from '@testing-library/react';
@@ -16,9 +17,6 @@ vi.mock('next-intl', () => ({
 import { RapiAvatar, type RapiAvatarState } from '../RapiAvatar';
 
 const STATES: RapiAvatarState[] = ['idle', 'thinking', 'running', 'waiting', 'done', 'error'];
-
-const smil = (el: HTMLElement) =>
-  Array.from(el.querySelectorAll('animate, animateTransform, animateMotion, set'));
 
 const css = (el: HTMLElement) =>
   Array.from(el.querySelectorAll('style'))
@@ -68,28 +66,6 @@ const expectTiming = (el: HTMLElement, duration: string) => {
 };
 
 afterEach(() => vi.restoreAllMocks());
-
-describe('no SMIL is left', () => {
-  it.each(STATES.filter((s) => s !== 'running'))('has no SMIL element in %s', (state) => {
-    const { container } = render(<RapiAvatar state={state} />);
-    expect(smil(container)).toHaveLength(0);
-  });
-
-  // The comets travel an ellipse at a constant arc length per second, which no
-  // transform reproduces, so they are the one exception.
-  it('keeps SMIL only for the comets while running', () => {
-    const { container } = render(<RapiAvatar state="running" />);
-    const left = smil(container);
-    expect(left).toHaveLength(8);
-    expect(left.every((a) => a.getAttribute('attributeName') === 'stroke-dashoffset')).toBe(true);
-    expect(left.every((a) => a.getAttribute('dur') === '6s')).toBe(true);
-  });
-
-  it.each(STATES.filter((s) => s !== 'running'))('has none while startled in %s', (state) => {
-    const { container } = render(<RapiAvatar state={state} startled startleKey={1} />);
-    expect(smil(container)).toHaveLength(0);
-  });
-});
 
 describe('the same motion as before', () => {
   it('bobs the "+" along its tilted axis every 3s', () => {
@@ -283,16 +259,13 @@ describe('the shared clock', () => {
 describe('reduced motion', () => {
   it.each(STATES)('holds everything still in %s', (state) => {
     const { container } = render(<RapiAvatar state={state} reducedMotion />);
-    expect(smil(container)).toHaveLength(0);
     for (const el of container.querySelectorAll<HTMLElement>('[data-rapi-motion]')) {
       expect(el.style.animationName).toBe('');
       expect(el.style.animationDelay).toBe('');
     }
-    expect(container.querySelectorAll('[data-rapi-motion]')).toHaveLength(4);
-  });
-
-  it('still draws the comets, just not moving', () => {
-    const { container } = render(<RapiAvatar state="running" reducedMotion />);
-    expect(container.querySelectorAll('ellipse[pathLength]')).toHaveLength(8);
+    // Eyes, blink, bob and pulse, plus the two comet passes while running.
+    expect(container.querySelectorAll('[data-rapi-motion]')).toHaveLength(
+      state === 'running' ? 6 : 4,
+    );
   });
 });

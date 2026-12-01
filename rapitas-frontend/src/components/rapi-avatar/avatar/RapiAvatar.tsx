@@ -4,7 +4,7 @@
  *
  * ラピ (Rapi), the character who lives in the app's corner: a face, a tilted
  * ring, and a "+" badge. Drawn as stacked SVG layers that this file assembles;
- * the loops run as CSS on the layers (only the comets are SMIL).
+ * every loop runs as CSS on a layer.
  *
  * The character is ラピ; the product is Rapi+. The badge is the difference
  * between the two, which is why it sits on the character's head rather than
@@ -30,6 +30,7 @@ import { usePrefersReducedMotion } from './useRapiMotion';
 import { RapiAvatarRing, RapiAvatarSvg } from './RapiAvatarRing';
 import { RapiAvatarFace } from './RapiAvatarFace';
 import { RapiAvatarBadge } from './RapiAvatarBadge';
+import { RapiAvatarComets } from './comet';
 
 export { RAPI_AVATAR_TOKENS, STARTLE_DURATION_MS, type RapiAvatarState };
 
@@ -127,13 +128,13 @@ export function RapiAvatar({
   const ring = {
     color: body,
     trackOpacity: showTrack ? RAPI_AVATAR_TOKENS.trackOpacity[theme] : 0,
-    // 彗星: running のときだけ。agents 個を等間隔に配置
-    cometCount: state === 'running' ? Math.max(1, Math.min(4, Math.round(agents))) : 0,
-    animate,
   };
+  // 彗星: running のときだけ。agents 個を等間隔に配置
+  const cometCount = state === 'running' ? Math.max(1, Math.min(4, Math.round(agents))) : 0;
+  const comets = cometCount > 0 ? { size, count: cometCount, animate } : null;
 
-  // Back to front: shadow and far ring, body and eyes, near ring, "+". Both
-  // ring passes stay mounted so their SMIL clocks start together.
+  // Back to front: shadow and far track, far comets, body and eyes, near track,
+  // near comets, "+".
   return (
     <div className={className} style={{ display: 'grid', width: size, height: size, ...style }}>
       <svg
@@ -187,6 +188,8 @@ export function RapiAvatar({
         <RapiAvatarRing {...ring} />
       </svg>
 
+      {comets && <RapiAvatarComets {...comets} />}
+
       <RapiAvatarFace
         state={state}
         size={size}
@@ -199,6 +202,8 @@ export function RapiAvatar({
       <RapiAvatarSvg size={size} style={{ isolation: 'isolate' }}>
         <RapiAvatarRing {...ring} clipId={clipId} />
       </RapiAvatarSvg>
+
+      {comets && <RapiAvatarComets {...comets} front />}
 
       <RapiAvatarBadge state={state} size={size} color={plusColor} animate={animate} />
     </div>

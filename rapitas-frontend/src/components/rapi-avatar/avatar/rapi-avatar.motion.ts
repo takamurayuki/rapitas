@@ -6,6 +6,7 @@
  * runs the loops without a style or layout pass per frame. Applying them to
  * elements is `useRapiMotion`'s job.
  */
+import { COMET_FRAMES_PER_LAP, cometWindow } from './comet/comet-strip';
 import { EYES, PLUS, VIEW_BOX_SIZE } from './rapi-avatar.tokens';
 
 /**
@@ -56,6 +57,19 @@ export const BLINK_ORIGIN = `50% ${(EYES.y / VIEW_BOX_SIZE) * 100}%`;
 export const LOOK_DURATION_MS = 3000;
 export const BLINK_DURATION_MS = 4500;
 export const PULSE_DURATION_MS = 1400;
+/** One lap of the orbit by a comet. */
+export const COMET_LAP_MS = 6000;
+
+/**
+ * How long one comet strip takes to repeat and in how many steps: with `n`
+ * evenly spaced comets the picture is the same again after 1/n of a lap.
+ *
+ * @param count - Comets on the ring, 1 to 4 / 彗星の数
+ * @returns Frames in the strip and its period / コマ数と周期
+ */
+export function cometCycle(count: number) {
+  return { frames: COMET_FRAMES_PER_LAP / count, durationMs: COMET_LAP_MS / count };
+}
 
 /** How far the "+" rises (viewBox units, inside its own rotation) and how fast. */
 export const BOB = {
@@ -70,6 +84,20 @@ const LOOK_OFFSET = { x: 2.5, y: -2.5 } as const;
 const SHUT_RY = 0.6;
 
 const round = (value: number) => Number(value.toFixed(4));
+
+const sizeSuffix = (size: number) => String(size).replace(/[^0-9a-zA-Z-]/g, '_');
+
+/**
+ * The comet strip's keyframes name. It carries the count too, so a changed
+ * count restarts the timing from the shared clock.
+ *
+ * @param size - Rendered size in px / 表示サイズ
+ * @param count - Comets on the ring / 彗星の数
+ * @returns The name to put in `animationName` / キーフレーム名
+ */
+export function cometName(size: number, count: number): string {
+  return `rapi-comet-${sizeSuffix(size)}-${count}`;
+}
 
 /**
  * The bob as seen from outside the "+" group's `rotate(15) scale(0.9)`, since
@@ -94,7 +122,7 @@ export function bobOffset(rise: number): { x: number; y: number } {
  * @returns The names to put in `animationName` / キーフレーム名
  */
 export function motionNames(size: number) {
-  const suffix = String(size).replace(/[^0-9a-zA-Z-]/g, '_');
+  const suffix = sizeSuffix(size);
   return {
     look: `rapi-look-${suffix}`,
     bobCalm: `rapi-bob-${suffix}`,
@@ -131,7 +159,19 @@ export function motionKeyframes(size: number): string {
   96% { transform: scaleY(${round(SHUT_RY / ry)}); }
 }`;
 
+  // Slides the strip by its whole length; `steps()` on the element picks frames.
+  const comets = [1, 2, 3, 4]
+    .map((count) => {
+      const distance = cometCycle(count).frames * cometWindow(size).width;
+      return `@keyframes ${cometName(size, count)} {
+  from { transform: translate(0px, 0px); }
+  to { transform: translate(-${distance}px, 0px); }
+}`;
+    })
+    .join('\n');
+
   return `
+${comets}
 ${bob(names.bobCalm, BOB.calm.rise)}
 ${bob(names.bobWaiting, BOB.waiting.rise)}
 @keyframes ${names.look} {

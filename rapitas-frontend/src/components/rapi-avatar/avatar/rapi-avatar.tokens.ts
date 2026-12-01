@@ -36,7 +36,6 @@ export const RAPI_AVATAR_TOKENS = {
     done: '#10B981', // emerald-500
     error: '#EF4444', // red-500
   },
-  cometLapDuration: '6s',
 } as const;
 
 /* ───────── ジオメトリ（viewBox 0 0 120 120） ───────── */
