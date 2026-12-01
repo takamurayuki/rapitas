@@ -229,6 +229,12 @@ export async function runPhaseEpilogue(params: {
     } else {
       // Already at/past this phase's nextStatus (HTTP handler advanced it).
       phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+      // The harvest may have overwritten an HTTP-saved plan: check it too (task 1679).
+      if (transition.outputFile === 'plan' && currentWfStatus === 'plan_created') {
+        const { applyPlanBreadthGate } = await import('./plan-breadth');
+        const breadth = await applyPlanBreadthGate({ taskId, content: fileContent, language });
+        if (breadth.bounced) phaseStatus = 'research_done' as WorkflowAdvanceResult['status'];
+      }
     }
     if (!effectiveSuccess) {
       log.info(
