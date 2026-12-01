@@ -6,17 +6,53 @@
  * success-claim check has real evidence. Not responsible for choosing tests of a
  * non-empty diff or for judging the claim (verify-claim.ts does that).
  */
-import { existsSync, statSync } from 'fs';
-import { join } from 'path';
+import { existsSync, realpathSync, statSync } from 'fs';
+import { join, relative, sep } from 'path';
 import { runCmd } from './verify-command-runner';
 import { isShellSafePath } from './shell-safe-path';
+import { buildScopedTestCommands } from './related-tests';
 import { groupByProjectRoot } from './verifier-changed-files';
 import { mergeChecks } from './verifier-project-lint';
 import { testProject } from './verifier-project-typecheck-test';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from './verification-check-types';
 
-/** A test file name, with or without backticks, optionally followed by `:line`. */
-const NAMED_TEST_RE = /[\w@./\\-]+\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)/g;
+/** Something that looks like a test file name somewhere inside a token. */
+const TEST_NAME_HINT_RE = /\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)/;
+/** A WHOLE token that is a safe test file name — never a partial match (task 1699 F1). */
+const SAFE_TEST_NAME_RE = /^[A-Za-z0-9_./\\-]+\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)$/;
+/** Token boundaries: whitespace, backticks, and CJK / full-width text next to a name. */
+const TOKEN_SPLIT_RE = /[\s`　-ヿ㐀-鿿＀-￯]+/;
+/** Wrapping quotes / brackets and trailing punctuation that are not part of a name. */
+const WRAPPER_RE = /^['"(<[]+|['")>\],.;:!]+$/g;
+
+/**
+ * Splits free text into test file names and tokens that mention a test file but
+ * are not a safe name. A token is taken whole or not at all: `bad$ok.test.cjs`
+ * is rejected, never shortened to `ok.test.cjs`. Globs (`*`, `?`) are patterns,
+ * not names, and are ignored.
+ *
+ * @param texts - Plan body and criteria / 計画本文と完了条件
+ * @returns Distinct names and rejected tokens / 名前と採用しなかったトークン
+ */
+export function scanNamedTests(texts: Array<string | null | undefined>): {
+  names: string[];
+  rejected: string[];
+} {
+  const names = new Set<string>();
+  const rejected = new Set<string>();
+  for (const text of texts) {
+    for (const raw of (text ?? '').split(TOKEN_SPLIT_RE)) {
+      if (!TEST_NAME_HINT_RE.test(raw) || /[*?]/.test(raw)) continue;
+      const token = raw.replace(WRAPPER_RE, '').replace(/(?::\d+){1,2}$/, '');
+      if (SAFE_TEST_NAME_RE.test(token)) {
+        names.add(token.replace(/\\/g, '/').replace(/^\.\//, ''));
+      } else {
+        rejected.add(raw);
+      }
+    }
+  }
+  return { names: [...names], rejected: [...rejected] };
+}
 
 /**
  * Pulls test file names out of free text (plan and acceptance criteria).
@@ -25,13 +61,7 @@ const NAMED_TEST_RE = /[\w@./\\-]+\.(?:test|spec)\.(?:tsx?|jsx?|cjs|mjs)/g;
  * @returns Distinct names, slashes normalised / 重複のない名前
  */
 export function extractNamedTests(texts: Array<string | null | undefined>): string[] {
-  const names = new Set<string>();
-  for (const text of texts) {
-    for (const m of (text ?? '').matchAll(NAMED_TEST_RE)) {
-      names.add(m[0].replace(/\\/g, '/').replace(/^\.\//, ''));
-    }
-  }
-  return [...names];
+  return scanNamedTests(texts).names;
 }
 
 /** True for a name that may be resolved inside the worktree (never absolute or `..`). */
@@ -46,8 +76,36 @@ function isInsideName(name: string): boolean {
 }
 
 /**
+ * True when the file's real path (junctions and symlinks followed) stays inside
+ * the worktree's real path (task 1699 F3). A string check cannot see a link.
+ */
+function isReallyInside(workdir: string, file: string): boolean {
+  try {
+    const rel = relative(realpathSync(workdir), realpathSync(join(workdir, file)));
+    return rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
+  } catch {
+    return false;
+  }
+}
+
+/** The single tracked / untracked-not-ignored file that ends with `name`, or why not. */
+async function findBySuffix(workdir: string, name: string): Promise<string | { why: string }> {
+  const listed = await runCmd(
+    `git ls-files --cached --others --exclude-standard -- "*${name}"`,
+    workdir,
+  );
+  const hits = (listed.code === 0 ? listed.stdout : '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l === name || l.endsWith(`/${name}`));
+  if (hits.length === 1) return hits[0]!;
+  return { why: hits.length === 0 ? '存在しない' : `複数一致 (${hits.join(', ')})` };
+}
+
+/**
  * Resolves names to existing worktree files. A name is resolved when it is an
- * existing relative path, or when exactly one tracked file ends with it.
+ * existing relative path, or when exactly one tracked file ends with it — and in
+ * both cases the file's real path is inside the worktree.
  *
  * @param workdir - Worktree / 作業ツリー
  * @param names - Names from extractNamedTests / 抽出した名前
@@ -65,31 +123,42 @@ export async function resolveNamedTests(
       continue;
     }
     const exact = join(workdir, name);
-    if (existsSync(exact) && statSync(exact).isFile()) {
-      files.push(name);
-      continue;
-    }
-    const listed = await runCmd(
-      `git ls-files --cached --others --exclude-standard -- "*${name}"`,
-      workdir,
-    );
-    const hits = (listed.code === 0 ? listed.stdout : '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l === name || l.endsWith(`/${name}`));
-    if (hits.length === 1) files.push(hits[0]!);
-    else
-      unresolved.push(
-        `${name}: ${hits.length === 0 ? '存在しない' : `複数一致 (${hits.join(', ')})`}`,
-      );
+    const hit =
+      existsSync(exact) && statSync(exact).isFile() ? name : await findBySuffix(workdir, name);
+    if (typeof hit !== 'string') unresolved.push(`${name}: ${hit.why}`);
+    else if (!isReallyInside(workdir, hit)) unresolved.push(`${name}: 実体が worktree の外にある`);
+    else files.push(hit);
   }
   return { files: [...new Set(files)], unresolved };
 }
 
 /**
+ * Named files no test command would run (Playwright specs, runners that cannot
+ * be scoped to files). testProject drops some of these without a trace, so each
+ * file must appear quoted in the commands built for its project (task 1699 F2).
+ */
+function findUnrunnable(workdir: string, groups: Map<string, string[]>): string[] {
+  const out: string[] = [];
+  for (const [projectRoot, relFiles] of groups) {
+    const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
+    for (const f of relFiles) {
+      const projectRel = relative(projectRoot, join(workdir, f)).replace(/\\/g, '/');
+      if (!commands.some((c) => c.includes(`"${projectRel}"`))) out.push(f);
+    }
+  }
+  return out;
+}
+
+/**
  * Runs the tests the plan / criteria name and returns the merged `test` check.
+ * Every name must resolve and be runnable BEFORE anything starts (task 1699 F4):
+ * otherwise no process is launched and the check fails with no counts, so a
+ * partial run can never leave a passedCount for a success claim to lean on.
  * Failure triage is OFF: with an empty diff the base and head are the same code,
  * so triage would class every red test as "pre-existing" and let it pass.
+ *
+ * NOTE: a refusal keeps `ran: true` — mergeChecks drops `ran: false` parts as
+ * "not applicable" (ok), which would turn the refusal into a pass.
  *
  * @param workdir - Worktree with an empty diff / 差分0件の作業ツリー
  * @param texts - Plan body and acceptance criteria / 計画本文と完了条件
@@ -99,33 +168,48 @@ export async function runNamedTests(
   workdir: string,
   texts: Array<string | null | undefined>,
 ): Promise<VerificationCheck | null> {
-  const names = extractNamedTests(texts);
-  if (names.length === 0) return null;
+  const { names, rejected } = scanNamedTests(texts);
+  if (names.length === 0 && rejected.length === 0) return null;
+  if (['0', 'false'].includes(process.env.RAPITAS_VERIFY_TESTS ?? '')) return null;
   const { files, unresolved } = await resolveNamedTests(workdir, names);
+  const groups = groupByProjectRoot(workdir, files);
+  const problems = [
+    ...rejected.map((r) => `解決できない名指し: ${JSON.stringify(r)}: 安全なファイル名ではない`),
+    ...unresolved.map((u) => `解決できない名指し: ${u}`),
+    ...findUnrunnable(workdir, groups).map((f) => `実行できない名指し: ${f}`),
+  ];
+  if (problems.length > 0) {
+    return {
+      name: 'test',
+      ran: true,
+      ok: false,
+      errorCount: problems.length,
+      details: ['名指しのテストを1件も実行していない:', ...problems]
+        .join('\n')
+        .slice(0, MAX_DETAIL_CHARS),
+    };
+  }
   const parts: VerificationCheck[] = [];
-  const notRunnable: string[] = [];
-  for (const [projectRoot, relFiles] of groupByProjectRoot(workdir, files)) {
+  const notRun: string[] = [];
+  for (const [projectRoot, relFiles] of groups) {
     const part = await testProject(projectRoot, workdir, relFiles, { skipTriage: true });
     if (part) {
       parts.push(part);
-      notRunnable.push(...(part.notRunTests ?? []));
+      notRun.push(...(part.notRunTests ?? []));
     } else {
-      notRunnable.push(...relFiles);
+      notRun.push(...relFiles);
     }
   }
-  const disabled = ['0', 'false'].includes(process.env.RAPITAS_VERIFY_TESTS ?? '');
-  if (parts.length === 0 && unresolved.length === 0 && disabled) return null;
   const merged = mergeChecks('test', parts);
-  const problems = [
-    ...unresolved.map((u) => `解決できない名指し: ${u}`),
-    ...notRunnable.map((f) => `実行できない名指し: ${f}`),
-  ];
-  if (problems.length === 0) return merged;
+  if (notRun.length === 0 && merged.ran) return merged;
+  // Defence in depth: the pre-check above should make this unreachable.
   return {
     ...merged,
     ran: true,
     ok: false,
-    errorCount: merged.errorCount + problems.length,
-    details: [...problems, merged.details].join('\n').slice(0, MAX_DETAIL_CHARS),
+    errorCount: merged.errorCount + Math.max(1, notRun.length),
+    details: [...notRun.map((f) => `実行できない名指し: ${f}`), merged.details]
+      .join('\n')
+      .slice(0, MAX_DETAIL_CHARS),
   };
 }

@@ -1,0 +1,126 @@
+/**
+ * named-tests.boundaries.test
+ *
+ * Real-process regressions for the empty-diff named-test path: a name that cannot
+ * be resolved exactly, run, and kept inside the worktree must fail the check
+ * BEFORE any test process starts. Each runnable fixture test writes a marker file
+ * outside the repository, so "did not run" is observed, not inferred.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+mock.module('../../../config/database', () => ({
+  prisma: { task: { findUnique: () => Promise.resolve(null) } },
+  ensureDatabaseConnection: () => Promise.resolve(),
+}));
+const { runNamedTests, extractNamedTests } = await import('./named-tests');
+
+let root: string;
+let outside: string;
+let markers: string;
+
+/** A passing node:test file that leaves `<markers>/<id>` behind when it runs. */
+const markingTest = (id: string) => `const { test } = require('node:test');
+require('node:fs').writeFileSync(${JSON.stringify(join(markers, id))}, 'ran');
+test('passes', () => {});
+`;
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'named-bounds-'));
+  outside = mkdtempSync(join(tmpdir(), 'named-outside-'));
+  markers = mkdtempSync(join(tmpdir(), 'named-markers-'));
+  const git = (...a: string[]) =>
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], {
+      cwd: root,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+  git('init', '--quiet');
+  mkdirSync(join(root, 't'));
+  mkdirSync(join(root, 'e2e'));
+  writeFileSync(join(root, 'package.json'), '{"name":"f","private":true}\n');
+  // The junction below must not count as a change, or the diff is not empty.
+  writeFileSync(join(root, '.gitignore'), 'linked\n');
+  writeFileSync(join(root, 't', 'ok.test.cjs'), markingTest('ok'));
+  writeFileSync(
+    join(root, 'e2e', 'flow.spec.ts'),
+    "import { test } from '@playwright/test';\ntest('e2e', async () => {});\n",
+  );
+  git('add', '.');
+  git('commit', '--quiet', '-m', 'f');
+  writeFileSync(join(outside, 'outside.test.cjs'), markingTest('outside'));
+  // 'junction' needs no admin rights on Windows; POSIX ignores the type and makes a symlink.
+  symlinkSync(outside, join(root, 'linked'), 'junction');
+});
+afterAll(() => {
+  for (const dir of [root, outside, markers]) rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(() => {
+  for (const f of readdirSync(markers)) rmSync(join(markers, f), { force: true });
+});
+
+const ran = (id: string) => existsSync(join(markers, id));
+
+describe('runNamedTests refuses before running anything (task 1699 F1-F4)', () => {
+  test('control: a plain name runs and passes', async () => {
+    const t = await runNamedTests(root, ['t/ok.test.cjs']);
+    expect(t).toMatchObject({ ran: true, ok: true, passedCount: 1 });
+    expect(ran('ok')).toBe(true);
+  }, 60000);
+
+  test('F1: a token with an unsafe character is not cut down to another file', async () => {
+    const t = await runNamedTests(root, ['t/bad$ok.test.cjs を確認']);
+    expect(t?.ok).toBe(false);
+    expect(t?.details).toContain('bad$ok.test.cjs');
+    expect(ran('ok')).toBe(false);
+  }, 60000);
+
+  test('F2: a Playwright spec named next to a unit test is not silently dropped', async () => {
+    const t = await runNamedTests(root, ['t/ok.test.cjs と e2e/flow.spec.ts']);
+    expect(t?.ok).toBe(false);
+    expect(t?.details).toContain('e2e/flow.spec.ts');
+    expect(t?.passedCount).toBeUndefined();
+    expect(ran('ok')).toBe(false);
+  }, 60000);
+
+  test('F3: a file reached through a junction to outside the worktree never runs', async () => {
+    expect(existsSync(join(root, 'linked', 'outside.test.cjs'))).toBe(true);
+    const t = await runNamedTests(root, ['linked/outside.test.cjs']);
+    expect(t?.ok).toBe(false);
+    expect(t?.details).toContain('linked/outside.test.cjs');
+    expect(ran('outside')).toBe(false);
+  }, 60000);
+
+  test('F4: one missing name stops the run before the others start', async () => {
+    const t = await runNamedTests(root, ['t/ok.test.cjs と t/nope.test.cjs']);
+    expect(t?.ok).toBe(false);
+    expect(t?.details).toContain('nope.test.cjs');
+    expect(t?.passedCount).toBeUndefined();
+    expect(ran('ok')).toBe(false);
+  }, 60000);
+});
+
+describe('extractNamedTests token rules', () => {
+  test('wrappers, punctuation and :line are stripped; adjacent Japanese is a boundary', () => {
+    expect(
+      extractNamedTests([
+        '`t/a.test.ts`、(t/b.test.ts:12) と「t/c.spec.tsx」を確認。t/d.test.cjsが通る',
+      ]),
+    ).toEqual(['t/a.test.ts', 't/b.test.ts', 't/c.spec.tsx', 't/d.test.cjs']);
+  });
+
+  test('a glob is a pattern, not a name, and is ignored', () => {
+    expect(extractNamedTests(['automated-verifier*.test.ts と t/?.test.ts'])).toEqual([]);
+  });
+});
