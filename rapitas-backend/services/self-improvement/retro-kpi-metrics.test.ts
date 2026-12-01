@@ -38,7 +38,7 @@ function trow(
   daysAgo: number,
   over: Partial<RetroKpiTransitionRow> = {},
 ): RetroKpiTransitionRow {
-  return { taskId, toStatus: null, cause: null, createdAt: at(daysAgo), ...over };
+  return { taskId, fromStatus: null, toStatus: null, cause: null, createdAt: at(daysAgo), ...over };
 }
 
 /** Task summary completed `completedDaysAgo` days ago after `leadMinutes` of lead time. */
@@ -96,6 +96,15 @@ describe('groupRetroKpiTaskEvents', () => {
       trow(1, 4, { toStatus: 'completed' }),
     ]);
     expect(ev!.completedAt).toEqual(at(4));
+  });
+
+  it('skips a completed→completed hold row recorded before the real completion', () => {
+    const self = { fromStatus: 'completed', toStatus: 'completed' };
+    const [ev] = groupRetroKpiTaskEvents([
+      trow(1, 5, { ...self, cause: 'auto_merge_blocked' }),
+      trow(1, 1, { ...self, cause: AUTO_MERGED_CAUSE }),
+    ]);
+    expect(ev!.completedAt).toEqual(at(1));
   });
 
   it('flags hadVerifyRepair once even when verify_repair occurs three times', () => {

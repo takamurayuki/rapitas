@@ -119,6 +119,15 @@ describe('bucketTransitions', () => {
     const w = bucketTransitions(rows, NOW, 7, 1);
     expect(w[0]!.counts.completed).toBe(1);
   });
+
+  it('counts completed→completed rows only for the completion causes', () => {
+    const held = ['auto_merge_blocked', 'transition_rejected', null];
+    const rows = [...held, 'auto_merged', 'pr_ci_completed'].map((cause) =>
+      row(1, { toStatus: 'completed', fromStatus: 'completed', cause }),
+    );
+    expect(bucketTransitions(rows.slice(0, held.length), NOW, 7, 1)[0]!.counts.completed).toBe(0);
+    expect(bucketTransitions(rows, NOW, 7, 1)[0]!.counts.completed).toBe(2);
+  });
 });
 
 describe('bucketTransitions diff-review sub-classification', () => {
