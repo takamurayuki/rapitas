@@ -28,8 +28,10 @@ import {
   appendSelfReviewPanelSection,
   loadSelfReviewPanelSummary,
 } from './self-review-panel-section';
+import { appendWatchMetricsSection, loadWatchMetrics } from './watch-metrics';
 import {
   aiFormatDailyReport,
+  dailyReportCounts,
   formatDailyReport,
   formatDailyReportSummary,
 } from './daily-report-format';
@@ -88,6 +90,7 @@ export async function runDailyReport(): Promise<number> {
   const planGrowth = await collectPlanGrowth(windowStart, now);
   // Task 1653: each metric fails on its own; never throws.
   const knowledgeQuality = await loadKnowledgeQualitySummary(windowStart, now);
+  const watchMetrics = await loadWatchMetrics(now); // task 1651; never throws
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -113,6 +116,7 @@ export async function runDailyReport(): Promise<number> {
   reportMarkdown = appendSelfReviewPanelSection(reportMarkdown, panelSummary);
   reportMarkdown = appendPlanGrowthSection(reportMarkdown, planGrowth);
   reportMarkdown = appendKnowledgeQualitySection(reportMarkdown, knowledgeQuality);
+  reportMarkdown = appendWatchMetricsSection(reportMarkdown, watchMetrics);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -127,14 +131,7 @@ export async function runDailyReport(): Promise<number> {
       aiFormatted,
       satiated: data.satiated,
       satiatedReason: data.satiatedReason,
-      counts: {
-        completed: data.completedTasks.length,
-        mergedPrs: data.mergedPrs.items.length,
-        concerns: data.concerns.total,
-        decisions: data.decisions.length,
-        restarts: data.restartCount,
-        interventions: data.humanIntervention.count,
-      },
+      counts: dailyReportCounts(data),
       sections: {
         completedTasks: data.completedTasks,
         mergedPrs: data.mergedPrs,
@@ -150,6 +147,7 @@ export async function runDailyReport(): Promise<number> {
         selfReviewPanel: panelSummary,
         planGrowth,
         knowledgeQuality,
+        watchMetrics,
       },
       reportMarkdown,
     },

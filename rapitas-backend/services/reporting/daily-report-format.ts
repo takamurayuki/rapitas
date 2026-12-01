@@ -34,6 +34,23 @@ export function formatDailyReportSummary(data: DailyReportData): string {
 }
 
 /**
+ * Headline counts stored in the notification metadata.
+ *
+ * @param data - Aggregated report data / 集計済みデータ
+ * @returns Counts by item / 項目ごとの件数
+ */
+export function dailyReportCounts(data: DailyReportData) {
+  return {
+    completed: data.completedTasks.length,
+    mergedPrs: data.mergedPrs.items.length,
+    concerns: data.concerns.total,
+    decisions: data.decisions.length,
+    restarts: data.restartCount,
+    interventions: data.humanIntervention.count,
+  };
+}
+
+/**
  * Render the aggregate as plain markdown tables. This is the fail-open output
  * used verbatim when the aux AI is unavailable — it must never throw.
  *
