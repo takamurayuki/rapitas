@@ -242,3 +242,24 @@ describe('rule order against the idea tidy', () => {
     );
   });
 });
+
+describe('sentences with a URL', () => {
+  test('a link is not read as a status question', async () => {
+    reply = says('unknown');
+    const out = await routeIntent('https://example.com/ci/guide を読んで', false, ['status']);
+    expect(out).toBeNull();
+  });
+
+  test('the model sees a placeholder instead of the URL', async () => {
+    reply = says('create');
+    await routeIntent('https://example.com/page を直したい', false);
+    expect(sent[0].content).toContain('(リンク)');
+    expect(sent[0].content).not.toContain('example.com');
+    expect(sent[0].systemPrompt).toContain('リンク先を読む');
+  });
+
+  test('a bare URL is not sent to the model', async () => {
+    expect(await routeIntent('https://example.com/a', false, ['status'])).toBeNull();
+    expect(sent).toHaveLength(0);
+  });
+});
