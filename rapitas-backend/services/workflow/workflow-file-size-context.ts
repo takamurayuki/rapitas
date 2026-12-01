@@ -22,6 +22,11 @@ const log = createLogger('workflow:file-size-context');
 // ESM(backend)/CommonJS(root scripts) boundary — change one, review the other.
 const SOFT_LIMIT = 300;
 const HARD_LIMIT = 500;
+// NOTE: Test files may reach 500 lines (COMPONENT_SPLITTING_POLICY.md, 2026-12-01):
+// a well-tested 300-line module needs ~400 lines plus shared mock setup. CI
+// skips tests entirely, so there is no hard tier for them.
+const TEST_LIMIT = 500;
+const TEST_PATH = /(\.test\.|\.test-support\.|\/__tests__\/)/;
 
 /** Repo root: this file lives at rapitas-backend/services/workflow/. */
 const REPO_ROOT = path.resolve(import.meta.dir, '..', '..', '..');
@@ -64,6 +69,8 @@ export interface FileSizeRow {
   lines: number;
   /** Which limit is breached. / 超過している制限 */
   severity: 'soft' | 'hard';
+  /** The line limit that applies to this file (300, or 500 for tests). / 適用される上限 */
+  limit: number;
 }
 
 // NOTE: Same newline-counting algorithm as scripts/check-large-files.cjs
@@ -117,12 +124,16 @@ export function classifyFileSizeRows(repoRoot: string, relPaths: string[]): File
     } catch {
       continue;
     }
-    if (lines <= SOFT_LIMIT) continue;
+    const resolvedPath = path.relative(repoRoot, abs).replace(/\\/g, '/');
+    const isTest = TEST_PATH.test(resolvedPath);
+    const limit = isTest ? TEST_LIMIT : SOFT_LIMIT;
+    if (lines <= limit) continue;
     rows.push({
       planPath: rel,
-      resolvedPath: path.relative(repoRoot, abs).replace(/\\/g, '/'),
+      resolvedPath,
       lines,
-      severity: lines > HARD_LIMIT ? 'hard' : 'soft',
+      severity: !isTest && lines > HARD_LIMIT ? 'hard' : 'soft',
+      limit,
     });
   }
   rows.sort((a, b) => b.lines - a.lines);
@@ -150,11 +161,11 @@ export function formatFileSizeAwarenessSection(
     if (language === 'en') {
       return r.severity === 'hard'
         ? `- **${r.resolvedPath}** — ${r.lines} lines, ALREADY over the hard limit (500). CI fails if this file grows; do not add net lines — split first or keep the delta ≤ 0.`
-        : `- **${r.resolvedPath}** — ${r.lines} lines, over the soft limit (300). Split at this edit per COMPONENT_SPLITTING_POLICY.md, or keep additions minimal.`;
+        : `- **${r.resolvedPath}** — ${r.lines} lines, over the soft limit (${r.limit}). Split at this edit per COMPONENT_SPLITTING_POLICY.md, or keep additions minimal.`;
     }
     return r.severity === 'hard'
       ? `- **${r.resolvedPath}** — 現在 ${r.lines} 行で hard 上限(500行)を既に超過。これ以上増えるとCIの行数ゲートが失敗する。純増させないこと(先に分割するか、追記は既存行の削減とセットにする)。`
-      : `- **${r.resolvedPath}** — 現在 ${r.lines} 行で soft 上限(300行)を超過。COMPONENT_SPLITTING_POLICY.md に従い、この編集での分割を検討し、追記は最小限にすること。`;
+      : `- **${r.resolvedPath}** — 現在 ${r.lines} 行で soft 上限(${r.limit}行)を超過。COMPONENT_SPLITTING_POLICY.md に従い、この編集での分割を検討し、追記は最小限にすること。`;
   });
   const footer =
     language === 'en'

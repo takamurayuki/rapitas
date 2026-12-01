@@ -68,6 +68,8 @@ describe('buildSupervisorDraft', () => {
     expect(TEST_SCOPE_CRITERION).toContain('1回だけ');
     expect(TEST_SCOPE_CRITERION).toContain('ディレクトリ全体は実行しない');
     expect(SPLIT_CRITERION).toContain('300行');
+    // Test files may reach 500 lines (COMPONENT_SPLITTING_POLICY.md, 2026-12-01).
+    expect(SPLIT_CRITERION).toContain('テストは500行');
   });
 
   test('keeps the fixed two even when ten criteria were proposed', async () => {

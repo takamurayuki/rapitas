@@ -14,8 +14,15 @@ export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator';
 
 const PARK_KINDS: ReadonlyArray<ParkKind> = ['overlap', 'recheck', 'dependency', 'operator'];
 
-/** Every parked mark starts with this; JSON.stringify keeps the single key first. */
+/** Every parked mark starts with this; buildParkResult keeps `parked` the first key. */
 export const PARK_RESULT_PREFIX = '{"parked":';
+
+/**
+ * Keys that may stay beside the mark (task 1700). Allow-list on purpose: any other
+ * state in `result` (a CI repair admission, yield or continuation) forbids parking.
+ * `ciRepairBoundaryPhase` is written by every acquisition (claimAdvance).
+ */
+const CARRIED_KEYS: ReadonlyArray<string> = ['ciRepairBoundaryPhase'];
 
 /** Facts needed to decide when the wait ends. */
 export interface ParkMark {
@@ -45,14 +52,67 @@ export interface ParkHoldInputs {
   openPrerequisiteCount?: number;
 }
 
+/** A stored result as a plain JSON object, or null when it is not one. */
+function resultObject(result: string | null | undefined): Record<string, unknown> | null {
+  if (!result) return null;
+  try {
+    const parsed: unknown = JSON.parse(result);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    // Unreadable: the caller treats it as state that must not be overwritten.
+    return null;
+  }
+}
+
+/**
+ * The state stored beside the mark: every key of a result except `parked`.
+ *
+ * @param result - WorkflowQueueItem.result / 保存値
+ * @returns The other keys; empty for null or unreadable values / 印以外のキー
+ */
+export function carriedResultKeys(result: string | null | undefined): Record<string, unknown> {
+  const rest = { ...resultObject(result) };
+  delete rest.parked;
+  return rest;
+}
+
+/**
+ * Whether a mark may be written over this result without losing state.
+ *
+ * @param result - WorkflowQueueItem.result / 保存値
+ * @returns True for null, or an object holding only `parked` and carried keys / park 可なら true
+ */
+export function isParkableResult(result: string | null): boolean {
+  if (result === null) return true;
+  const keys = Object.keys(resultObject(result) ?? {});
+  return keys.length > 0 && keys.every((k) => k === 'parked' || CARRIED_KEYS.includes(k));
+}
+
 /**
  * Serialise a mark for WorkflowQueueItem.result.
  *
  * @param mark - Mark to store / 保存する印
+ * @param carried - State to keep beside the mark / 印と一緒に残す値
  * @returns JSON string starting with PARK_RESULT_PREFIX / 保存用の文字列
  */
-export function buildParkResult(mark: ParkMark): string {
-  return JSON.stringify({ parked: mark });
+export function buildParkResult(mark: ParkMark, carried: Record<string, unknown> = {}): string {
+  const rest = { ...carried };
+  delete rest.parked;
+  // `parked` must stay the first key: readers match PARK_RESULT_PREFIX.
+  return JSON.stringify({ parked: mark, ...rest });
+}
+
+/**
+ * The result to store once the mark is cleared.
+ *
+ * @param result - Parked result / 印の付いた保存値
+ * @returns The carried state, or null when there is none / 残りの値か null
+ */
+export function buildUnparkedResult(result: string): string | null {
+  const rest = carriedResultKeys(result);
+  return Object.keys(rest).length > 0 ? JSON.stringify(rest) : null;
 }
 
 const numbers = (v: unknown): number[] =>
