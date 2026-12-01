@@ -81,7 +81,7 @@ export function withNodeReporter(command: string, outFile: string): string {
   );
 }
 
-export type NodeTapReport = { passed: number } | { reason: string };
+export type NodeTapReport = { passed: number; failed: number } | { reason: string };
 
 /**
  * Reads the passed count from a completed TAP report of ONE test file.
@@ -117,5 +117,5 @@ export function parseNodeTapReport(raw: string, cwd: string, file: string): Node
   if (passed < 0 || passed + fail + cancelled === 0) {
     return { reason: 'no test case was executed (no tests, or all skipped / todo)' };
   }
-  return { passed };
+  return { passed, failed: fail + cancelled };
 }

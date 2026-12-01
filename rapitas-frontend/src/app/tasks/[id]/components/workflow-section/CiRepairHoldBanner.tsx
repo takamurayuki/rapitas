@@ -12,6 +12,8 @@ import { SquarePause } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { CiRepairHold } from '@/types/task-auto-run.types';
 import { API_BASE_URL } from '@/utils/api';
+import { isPollHidden, resolvePollInterval } from '@/hooks/common/poll-interval';
+import { subscribeAppHidden } from '@/hooks/common/app-visibility-store';
 
 const REFETCH_INTERVAL_MS = 10_000;
 
@@ -44,8 +46,16 @@ export default function CiRepairHoldBanner({
   useEffect(() => {
     if (!isHeld) return;
     let cancelled = false;
+    let inFlight = false;
+    let hidden = isPollHidden();
     let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(refetch, resolvePollInterval(REFETCH_INTERVAL_MS, isPollHidden()));
+    };
     const refetch = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         const res = await fetch(`${API_BASE_URL}/tasks/${taskId}`);
         if (res.ok) {
@@ -56,14 +66,29 @@ export default function CiRepairHoldBanner({
         }
       } catch {
         // A failed request is no evidence of a resume: keep the banner.
+      } finally {
+        inFlight = false;
+        if (!cancelled) schedule();
       }
-      // Scheduled after the answer so requests never overlap.
-      if (!cancelled) timer = setTimeout(refetch, REFETCH_INTERVAL_MS);
     };
-    timer = setTimeout(refetch, REFETCH_INTERVAL_MS);
+    // 可視状態だけではループを作り直さず、未完了の取得を引き継ぐ。
+    const onVisibility = () => {
+      const nextHidden = isPollHidden();
+      if (hidden === nextHidden) return;
+      hidden = nextHidden;
+      clearTimeout(timer);
+      if (inFlight) return;
+      if (hidden) schedule();
+      else void refetch();
+    };
+    schedule();
+    const unsubscribe = subscribeAppHidden(onVisibility);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [taskId, source, isHeld]);
 

@@ -31,6 +31,7 @@ import {
 } from './verifier-changed-files';
 import { formatProject, lintProject, mergeChecks } from './verifier-project-lint';
 import { testProject, typecheckProject } from './verifier-project-typecheck-test';
+import { runNamedTests } from './named-tests';
 import { coverageCheck, tamperCheck } from './verifier-task-gates';
 import { runCatalogChecks } from './check-catalog/catalog-checks';
 import { runCiOnlyChecks } from './ci-only-checks';
@@ -131,6 +132,15 @@ export async function runAutomatedVerification(
     if (type) typeParts.push(type);
     if (test) testParts.push(test);
     if (format) formatParts.push(format);
+  }
+  // An empty diff selects no tests, so a "confirm only" task would have no measurement.
+  // Run the tests its plan / criteria name instead (named-tests.ts; no triage).
+  if (allChanged.length === 0) {
+    const named = await runNamedTests(workdir, [
+      options.planContent,
+      ...(options.acceptanceCriteria ?? []),
+    ]);
+    if (named) testParts.push(named);
   }
 
   const coverage = coverageCheck(coverageCandidates(workdir, allChanged), options.requireTests);
