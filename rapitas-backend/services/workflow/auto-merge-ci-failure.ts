@@ -19,6 +19,7 @@ import { readMergeState, readHeadSha, updatePrBranch } from './auto-merge-checks
 import type { Candidate } from './auto-merge-candidates';
 import { readBaseFailingJobs, splitInheritedFailures } from './auto-merge-ci-attribution';
 import { handleEnvFailureRerun } from './auto-merge-env-rerun';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
 
 const log = createLogger('workflow:auto-merge-ci-failure');
 
@@ -70,10 +71,11 @@ async function attemptUpdateBranchIfBehind(c: Candidate): Promise<boolean> {
   if (await hasAttemptedUpdateBranchFor(c.taskId, headSha)) return false;
 
   const ok = await updatePrBranch(c.cwd, c.prNumber);
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: UPDATE_BRANCH_ATTEMPTED_CAUSE,
     phase: 'verify',
@@ -107,10 +109,11 @@ async function hasInheritedHoldFor(taskId: number, headSha: string): Promise<boo
 async function holdForInheritedFailures(c: Candidate, inherited: string[]): Promise<void> {
   const headSha = (await readHeadSha(c.cwd, c.prNumber)) ?? 'unknown';
   if (await hasInheritedHoldFor(c.taskId, headSha)) return;
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: CI_INHERITED_HOLD_CAUSE,
     phase: 'verify',
