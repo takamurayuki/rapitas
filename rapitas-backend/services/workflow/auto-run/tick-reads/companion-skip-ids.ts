@@ -2,8 +2,8 @@
  * companion-skip-ids
  *
  * The task ids companion selection must never pick: blocked, already finished
- * and halted tasks of the theme (task 1683). The finished ones are limited to
- * rows the candidate query can return, so the read does not grow with the
+ * and halted tasks of the theme (task 1683). All exclusion paths limit finished
+ * rows to statuses the candidate query can return, so the read does not grow with the
  * number of done tasks; a row that became a candidate after that read is caught
  * by re-reading the judged ids and the theme's candidate statuses. Not
  * responsible for the running tasks or repository peers the caller also excludes.
@@ -35,14 +35,22 @@ export async function loadCompanionSkipTaskIds(
   return timeStage('candidate_fetch', async () => {
     // A re-run needs the head path's stale-terminal reset; leave it to the head.
     const finished = { workflowStatus: { in: TERMINAL_WORKFLOW_STATUSES } };
+    // 終端履歴はblocked・halt経由でも省く。非終端の停止・保留とNULLは従来どおり残す。
+    const relevant = usesLegacyTickReads()
+      ? {}
+      : {
+          OR: [
+            { workflowStatus: null },
+            { workflowStatus: { notIn: TERMINAL_WORKFLOW_STATUSES } },
+            { status: { in: CANDIDATE_STATUSES } },
+          ],
+        };
     const skipRows = await prisma.task
       .findMany({
         where: {
           themeId,
-          OR: [
-            { status: 'blocked' },
-            usesLegacyTickReads() ? finished : { status: { in: CANDIDATE_STATUSES }, ...finished },
-          ],
+          AND: [relevant],
+          OR: [{ status: 'blocked' }, finished],
         },
         select: { id: true },
       })
@@ -52,7 +60,10 @@ export async function loadCompanionSkipTaskIds(
         findMany: (args: unknown) => Promise<Array<{ id: number }>>;
       }
     )
-      .findMany({ where: { themeId, haltReason: { not: null } }, select: { id: true } })
+      .findMany({
+        where: { themeId, haltReason: { not: null }, AND: [relevant] },
+        select: { id: true },
+      })
       .catch(() => [] as Array<{ id: number }>);
     return [...skipRows.map((t) => t.id), ...halted.map((t) => t.id)];
   });

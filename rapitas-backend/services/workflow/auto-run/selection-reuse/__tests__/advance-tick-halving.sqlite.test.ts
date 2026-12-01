@@ -16,6 +16,9 @@ import {
   seed,
   seedHistory,
   measurePairedTicks,
+  finishedTask,
+  FREE,
+  RUN,
   type ReadMode,
 } from './advance-tick-halving.sqlite.test-support';
 
@@ -24,6 +27,8 @@ const { findByStatuses } = await import('../../theme-auto-run-service');
 const { resetSelectionReuse } = await import('../index');
 const { configureTickReads, resetTickReads } = await import('../../tick-reads');
 const { onTickStages, TICK_STAGES } = await import('../../tick/tick-stage-timer');
+const { selectCompanionTask } = await import('../../parallel/companion-selection');
+const { loadCompanionSkipTaskIds } = await import('../../tick-reads');
 type Report = import('../../tick/tick-stage-timer').TickStageReport;
 
 const reports: Report[] = [];
@@ -174,4 +179,74 @@ describe('測定順の回帰', () => {
     expect(order).toEqual(['before']);
     expect(calls).toBe(1);
   });
+});
+
+// F2の差し戻し回帰。終端履歴がblocked・halt経由で除外IDへ戻らないことを確認する。
+describe('停止理由・blockedを持つ終端履歴', () => {
+  const cases: Array<[string, string, string | null]> = [
+    ['done', 'completed', 'halted'],
+    ['done', 'verify_done', 'halted'],
+    ['blocked', 'completed', null],
+  ];
+  test.each(cases)(
+    '%s/%s/%s の1,500件でも実選定が結果を返す',
+    async (status, workflowStatus, haltReason) => {
+      await resetHistory();
+      const { themeId } = await seed.seedBusyTheme(40);
+      await seedHistory(themeId);
+      const updated = await db.task.updateMany({
+        where: { themeId, status: 'done' },
+        data: { status, workflowStatus, haltReason },
+      });
+      expect(updated.count).toBe(1_500);
+      const select = () =>
+        selectCompanionTask(db as never, themeId, 'priority', {
+          enqueue: async () => {
+            throw new Error('重なる候補は投入しない');
+          },
+        });
+      configureTickReads({ legacy: true });
+      resetSelectionReuse();
+      await expect(select()).rejects.toThrow('Query parameter limit exceeded');
+      configureTickReads({ legacy: false });
+      resetSelectionReuse();
+      const outcome = await select();
+      expect(outcome).toMatchObject({ selected: null, reason: 'parallel_conflict' });
+      expect(await select()).toEqual(outcome);
+    },
+    60_000,
+  );
+
+  test.each(cases)(
+    '%s/%s/%s の上限未満では停止・保留と選定結果を維持する',
+    async (status, workflowStatus, haltReason) => {
+      await resetHistory();
+      const { themeId } = await seed.seedSmallTheme(RUN, [RUN]);
+      const history = await finishedTask(themeId, status, workflowStatus);
+      await db.task.update({ where: { id: history }, data: { haltReason } });
+      const blocked = await seed.seedTask(themeId, { status: 'blocked', workflowStatus: null });
+      const halted = await seed.seedTask(themeId, {
+        workflowStatus: null,
+        plan: seed.smallPlan(FREE),
+      });
+      await db.task.update({ where: { id: halted }, data: { haltReason: 'halted' } });
+      const results = [];
+      for (const legacy of [true, false]) {
+        configureTickReads({ legacy });
+        resetSelectionReuse();
+        const excluded = await loadCompanionSkipTaskIds(db as never, themeId);
+        expect(excluded).toContain(blocked);
+        expect(excluded).toContain(halted);
+        results.push(
+          await selectCompanionTask(db as never, themeId, 'priority', {
+            enqueue: async () => {
+              throw new Error('停止した候補は投入しない');
+            },
+          }),
+        );
+      }
+      expect(results[1]).toEqual(results[0]);
+      expect(results[1]).toMatchObject({ selected: null, reason: 'parallel_conflict' });
+    },
+  );
 });
