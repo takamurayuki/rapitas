@@ -147,6 +147,10 @@ export async function holdImplementer(
       role: ctx.transition.role,
       status: ctx.currentStatus,
       held: `parallel re-check waits on ${who} (${h.reason}${files})`,
+      // Task 1600: only a wait on a named opponent can tell when it ends, so only that one parks.
+      ...(h.opponentTaskId != null && h.exempt
+        ? { holdKind: 'recheck' as const, holdPeerTaskIds: [h.opponentTaskId], holdFiles: h.files }
+        : {}),
     },
   };
 }

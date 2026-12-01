@@ -20,6 +20,7 @@ import {
   prepareRepairAcquisition,
 } from './auto-run/ci-wait/ci-repair-preempt-park';
 import { resolveThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
+import { isParkedResult } from './auto-run/parallel/parked-mark';
 import type { WorkflowQueueItemRow } from './workflow-queue.types';
 
 /**
@@ -83,6 +84,9 @@ export async function acquireDequeueCandidate(
     if (!current || current.status !== 'queued') {
       return null; // Already acquired by another worker
     }
+    // Task 1600: re-read inside the transaction — a park may have landed after the candidate list
+    // was read. Checked before the repair admission, which would cancel a non-receipt result.
+    if (isParkedResult(current.result)) return null;
     if (!(await canAcquireRepairQueue(tx, current))) {
       // Overlap-held tasks never write a repair receipt (task 954: this
       // admission check is orthogonal to guardImplementOverlap), so
