@@ -7,6 +7,7 @@
  */
 import { describe, test, expect } from 'bun:test';
 import { countDispatchableQueued } from './dispatchable-queue-depth';
+import { buildParkResult } from '../../workflow/auto-run/parallel/parked-mark';
 
 const RECEIPT_AT = '2026-11-26T00:00:00.000Z';
 const VALID_RECEIPT = JSON.stringify({
@@ -16,6 +17,17 @@ const VALID_RECEIPT = JSON.stringify({
 type Item = { id: number; status: string; themeId: number | null; result?: string | null };
 type Run = { themeId: number; enabled: boolean; status: string };
 type Clause = { themeId: null | { notIn: number[] } };
+type ResultFilter = { OR: [unknown, { NOT: { result: { startsWith: string } } }] };
+
+const PARKED = buildParkResult({
+  kind: 'recheck',
+  peerTaskIds: [2],
+  peerPrNumbers: [],
+  files: ['src/a.ts'],
+  since: '2026-12-02T00:00:00.000Z',
+  until: null,
+  reason: 'waiting for a peer',
+});
 
 /** A just-enough stand-in for the two Prisma calls the count makes. */
 function fakeDb(items: Item[], runs: Run[]) {
@@ -38,10 +50,13 @@ function fakeDb(items: Item[], runs: Run[]) {
               i.result != null,
           )
           .map((i) => ({ taskId: i.id, result: i.result })),
-      count: async (args: { where: { status: string; OR?: Clause[] } }) => {
-        const { status, OR } = args.where;
+      count: async (args: { where: { status: string; OR?: Clause[]; AND?: ResultFilter[] } }) => {
+        const { status, OR, AND } = args.where;
+        // Without the AND clause nothing is excluded, as the real database would do.
+        const prefix = AND?.[0]?.OR[1].NOT.result.startsWith;
         return items.filter((i) => {
           if (i.status !== status) return false;
+          if (prefix !== undefined && i.result != null && i.result.startsWith(prefix)) return false;
           if (!OR) return true;
           return OR.some((c) =>
             c.themeId === null
@@ -152,6 +167,49 @@ describe('countDispatchableQueued', () => {
   test('a repair-shaped result on a paused theme does not count (the guard only allows idle + disabled)', async () => {
     const items: Item[] = [{ id: 1, status: 'queued', themeId: 1, result: VALID_RECEIPT }];
     const runs: Run[] = [{ themeId: 1, enabled: true, status: 'paused_user' }];
+    expect(await countDispatchableQueued(fakeDb(items, runs), false)).toBe(0);
+  });
+});
+
+describe('countDispatchableQueued — parked items (task 1690)', () => {
+  const running: Run[] = [{ themeId: 1, enabled: true, status: 'running' }];
+
+  test('only parked items on a running theme → 0, and the items stay', async () => {
+    const items: Item[] = [
+      { id: 1, status: 'queued', themeId: 1, result: PARKED },
+      { id: 2, status: 'queued', themeId: 1, result: PARKED },
+    ];
+    expect(await countDispatchableQueued(fakeDb(items, running), false)).toBe(0);
+    expect(items).toHaveLength(2);
+  });
+
+  test('a parked item does not count; null and other results beside it do', async () => {
+    const items: Item[] = [
+      { id: 1, status: 'queued', themeId: 1, result: PARKED },
+      { id: 2, status: 'queued', themeId: 1, result: null },
+      { id: 3, status: 'queued', themeId: 1, result: '{"phase":"x"}' },
+    ];
+    expect(await countDispatchableQueued(fakeDb(items, running), false)).toBe(2);
+  });
+
+  test('a parked item with no theme does not count, with or without halted themes', async () => {
+    const items: Item[] = [{ id: 1, status: 'queued', themeId: null, result: PARKED }];
+    expect(await countDispatchableQueued(fakeDb(items, []), false)).toBe(0);
+    const halted: Run[] = [{ themeId: 9, enabled: true, status: 'paused_user' }];
+    expect(await countDispatchableQueued(fakeDb(items, halted), false)).toBe(0);
+  });
+
+  test('a failed count is not turned into 0 (which would let the restart go ahead)', async () => {
+    const db = fakeDb([{ id: 1, status: 'queued', themeId: 1, result: PARKED }], running);
+    db.workflowQueueItem.count = (async () => {
+      throw new Error('db unavailable');
+    }) as unknown as typeof db.workflowQueueItem.count;
+    await expect(countDispatchableQueued(db, false)).rejects.toThrow('db unavailable');
+  });
+
+  test('a parked item of a stopped (idle, disabled) theme is not taken for a repair', async () => {
+    const items: Item[] = [{ id: 1, status: 'queued', themeId: 1, result: PARKED }];
+    const runs: Run[] = [{ themeId: 1, enabled: false, status: 'idle' }];
     expect(await countDispatchableQueued(fakeDb(items, runs), false)).toBe(0);
   });
 });
