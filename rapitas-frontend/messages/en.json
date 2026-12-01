@@ -6897,8 +6897,6 @@
     }
   },
   "workflowImplementation": {
-    "openExecutionLog": "Open implementation in the execution log",
-    "noExecutionLog": "The execution log is not shown on this screen",
     "loading": "Loading the implementation summary",
     "loadFailed": "Could not load the implementation summary",
     "none": "None",
