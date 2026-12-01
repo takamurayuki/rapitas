@@ -25,7 +25,20 @@ import { RapiAvatar } from '@/components/rapi-avatar/avatar/RapiAvatar';
 import BorderSpinner from '@/components/ui/spinner/BorderSpinner';
 import AppVisibilityBridge from '@/components/common/AppVisibilityBridge';
 
-const globalsCss = readFileSync(resolve(__dirname, './globals.css'), 'utf8');
+/**
+ * globals.css plus every stylesheet it @imports from ../styles/globals/, in @import order.
+ * An unresolvable import throws, so a missing part cannot turn the test green on empty text.
+ */
+function readGlobalsCss(): string {
+  const entry = readFileSync(resolve(__dirname, './globals.css'), 'utf8');
+  const parts = [...entry.matchAll(/@import\s+['"](\.\.\/styles\/globals\/[^'"]+)['"]/g)].map((m) =>
+    readFileSync(resolve(__dirname, m[1]), 'utf8'),
+  );
+  if (parts.length === 0) throw new Error('globals.css imports no ../styles/globals parts');
+  return [entry, ...parts].join('\n');
+}
+
+const globalsCss = readGlobalsCss();
 
 /** Production source files under a directory, tests excluded. */
 function sourceFiles(dir: string): string[] {
