@@ -8,6 +8,7 @@
 'use strict';
 
 const { childProcess } = require('./child-process.cjs');
+const { isPersistentReaderEnabled, readWithReader } = require('./persistent-reader.cjs');
 const {
   windowsTableScript,
   parseWindowsTable,
@@ -55,6 +56,26 @@ function readTableSync(opts = {}) {
 }
 
 /**
+ * The one-shot Windows read: one powershell.exe per call (the old path, and
+ * the persistent reader's fallback).
+ *
+ * @param {{pids?: number[], withPort?: boolean}} opts - Scope / 取得範囲
+ * @param {number} timeout - Ceiling / 上限
+ * @returns {Promise<{body: string, pid?: number}>} Script output / 出力
+ */
+function readWindowsOnce(opts, timeout) {
+  return new Promise((resolve, reject) => {
+    const child = childProcess.execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', windowsTableScript(opts.pids, opts.withPort)],
+      { encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
+      (err, stdout) =>
+        err ? reject(err) : resolve({ body: String(stdout), pid: child && child.pid }),
+    );
+  });
+}
+
+/**
  * Read the process table without blocking the event loop.
  *
  * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number}} [opts] - Scope / 取得範囲
@@ -62,6 +83,11 @@ function readTableSync(opts = {}) {
  */
 async function readTable(opts = {}) {
   const timeout = opts.timeoutMs || 15_000;
+  if (isPersistentReaderEnabled()) {
+    const request = { kind: 'table', pids: opts.pids || [], withPort: !!opts.withPort, port: 3001 };
+    const out = await readWithReader(request, (left) => readWindowsOnce(opts, left), timeout);
+    return parseWindowsTable(out.body);
+  }
   const deadline = Date.now() + timeout;
   const result = await new Promise((resolve, reject) => {
     const done = (parse) => (err, stdout) => {

@@ -13,8 +13,7 @@
 const realChildProcess = require('child_process');
 let boundChildProcess = null;
 
-const pick = (name) =>
-  (boundChildProcess && boundChildProcess[name]) || realChildProcess[name];
+const pick = (name) => (boundChildProcess && boundChildProcess[name]) || realChildProcess[name];
 
 const childProcess = {
   spawn: (...a) => pick('spawn')(...a),

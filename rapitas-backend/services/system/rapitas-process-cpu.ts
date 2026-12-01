@@ -13,6 +13,12 @@
  */
 import { execFile } from 'child_process';
 import { lowerProcessPriority } from '../agents/process-priority';
+// NOTE: Side effect: binds child_process and turns the reader on in the backend.
+import '../agents/process-kill/child-process-binding';
+import {
+  isPersistentReaderEnabled,
+  readWithReader,
+} from '../../../scripts/process-kill/table/persistent-reader.cjs';
 
 /** One process in a snapshot: cumulative CPU time (user + kernel) in ms. */
 export interface ProcSample {
@@ -165,35 +171,60 @@ const CIM_SCRIPT =
   'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,UserModeTime,KernelModeTime | ' +
   'ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$($_.UserModeTime + $_.KernelModeTime)" }';
 
+const SNAPSHOT_TIMEOUT_MS = 20_000;
+
 /**
- * Reads a whole-host process snapshot and the reader's own pid (to exclude it).
- * Runs at BELOW_NORMAL priority. Rejects when the command fails.
+ * One-shot read: one process per call (the old path, and the reader's fallback).
+ * Runs at BELOW_NORMAL priority.
  *
- * @returns Snapshot rows and the sampler process pid. / スナップショットと採取プロセスの pid
+ * @param file - powershell or ps / 実行ファイル
+ * @param args - Arguments / 引数
+ * @param timeout - Ceiling in ms / 上限（ms）
+ * @returns Output and the child's pid / 出力と子の PID
  */
-export function readProcessSnapshot(): Promise<{ rows: ProcSample[]; samplerPid?: number }> {
-  const win = process.platform === 'win32';
-  const file = win ? 'powershell' : 'ps';
-  const args = win
-    ? ['-NoProfile', '-NonInteractive', '-Command', CIM_SCRIPT]
-    : ['-A', '-o', 'pid=,ppid=,time='];
+function readOnce(
+  file: string,
+  args: string[],
+  timeout: number,
+): Promise<{ body: string; pid?: number }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       file,
       args,
-      { windowsHide: true, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 },
+      { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 },
       (err, stdout) => {
         if (err) {
           reject(err);
           return;
         }
-        const text = String(stdout ?? '');
-        resolve({
-          rows: win ? parseCimOutput(text) : parsePsOutput(text),
-          samplerPid: child.pid,
-        });
+        resolve({ body: String(stdout ?? ''), pid: child.pid });
       },
     );
     lowerProcessPriority(child.pid, 'RAPITAS_VERIFY_QUIET');
   });
+}
+
+/**
+ * Reads a whole-host process snapshot and the reader's own pid (to exclude it):
+ * the persistent reader's when it answered, otherwise the one-shot child's.
+ * Rejects when the read fails.
+ *
+ * @returns Snapshot rows and the sampler process pid. / スナップショットと採取プロセスの pid
+ */
+export async function readProcessSnapshot(): Promise<{ rows: ProcSample[]; samplerPid?: number }> {
+  if (isPersistentReaderEnabled()) {
+    const cimArgs = ['-NoProfile', '-NonInteractive', '-Command', CIM_SCRIPT];
+    const legacy = (left: number) => readOnce('powershell', cimArgs, left);
+    const out = await readWithReader({ kind: 'cpu' }, legacy, SNAPSHOT_TIMEOUT_MS);
+    return { rows: parseCimOutput(out.body), samplerPid: out.pid };
+  }
+  const win = process.platform === 'win32';
+  const out = win
+    ? await readOnce(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', CIM_SCRIPT],
+        SNAPSHOT_TIMEOUT_MS,
+      )
+    : await readOnce('ps', ['-A', '-o', 'pid=,ppid=,time='], SNAPSHOT_TIMEOUT_MS);
+  return { rows: win ? parseCimOutput(out.body) : parsePsOutput(out.body), samplerPid: out.pid };
 }
