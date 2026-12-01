@@ -50,3 +50,16 @@ test('待機中は全queuedを除外しても項目を削除しない', async ()
   expect(await countDispatchableQueued(client, true)).toBe(0);
   expect(await db.workflowQueueItem.count()).toBe(1);
 });
+
+test('待機の印がある行だけを外し、resultがNULLや他の値の行は残して削除しない', async () => {
+  sql.exec("DELETE FROM WorkflowQueueItem; UPDATE ThemeAutoRun SET status='running'");
+  const insert = sql.prepare("INSERT INTO WorkflowQueueItem VALUES (?,?,1,'queued',?)");
+  insert.run(1, 11, null);
+  insert.run(2, 12, '{"phase":"x"}');
+  insert.run(3, 13, '{"parked":{"kind":"recheck","since":"2026-12-02T00:00:00.000Z"}}');
+  insert.finalize(); // An open statement keeps the file locked on Windows (EBUSY in afterAll).
+  expect(await countDispatchableQueued(client, false)).toBe(2);
+  sql.exec('DELETE FROM WorkflowQueueItem WHERE id IN (1,2)');
+  expect(await countDispatchableQueued(client, false)).toBe(0);
+  expect(await db.workflowQueueItem.count()).toBe(1);
+});
