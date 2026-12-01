@@ -20,6 +20,7 @@ import assistantResearchRoute from './assistant-research.routes';
 import assistantRoadmapRoute from './assistant-roadmap.routes';
 import assistantStatusRoute from './assistant-status.routes';
 import assistantUpdateRoute from './assistant-update.routes';
+import claudeMdGeneratorGenerateClaudeMdRoute from './claude-md-generator/generate-claude-md.routes';
 import claudeMdClaudeMdGeneratorRoute from './claude-md/claude-md-generator.routes';
 import rapiChatSpacesRoute from './rapi-chat-spaces.routes';
 
@@ -43,5 +44,6 @@ export const aiDomainRoutes = new Elysia()
   .use(assistantRoadmapRoute)
   .use(assistantStatusRoute)
   .use(assistantUpdateRoute)
+  .use(claudeMdGeneratorGenerateClaudeMdRoute)
   .use(claudeMdClaudeMdGeneratorRoute)
   .use(rapiChatSpacesRoute);
