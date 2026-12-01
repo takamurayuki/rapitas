@@ -33,6 +33,14 @@ import { matchCopilotIntent, respondToIntent } from './copilot-intent-responder'
 // NOTE: Task conversations and task-free conversations speak under different
 // system prompts (see copilot-system-prompts for why).
 import { selectCopilotSystemPrompt } from './copilot-system-prompts';
+// NOTE: Links in a message are read by the backend (the model gets no fetch tool).
+import {
+  extractUrls,
+  hasPageMarkers,
+  preparePageReading,
+  sanitizeReply,
+  type PageReadingDeps,
+} from './page-reading';
 
 const log = createLogger('copilot-chat');
 
@@ -77,17 +85,28 @@ export interface CopilotChatResult {
 
 /**
  * Send a copilot chat message. Checks the template-intent shortcut, then the
- * response cache, before calling Claude via the CLI subscription.
+ * response cache, before calling Claude via the CLI subscription. A message
+ * with a link skips both shortcuts: the pages are read and passed as data.
+ *
+ * @param options - The message, task and history / 発言・タスク・履歴
+ * @param pageDeps - Injectable fetch, DNS and search for tests / テスト用の差し替え
  */
-export async function sendCopilotMessage(options: CopilotChatOptions): Promise<CopilotChatResult> {
+export async function sendCopilotMessage(
+  options: CopilotChatOptions,
+  pageDeps?: PageReadingDeps,
+): Promise<CopilotChatResult> {
   const { message, taskId, conversationHistory = [] } = options;
+  const hasLink = extractUrls(message).urls.length > 0;
+  // Once a page has been read in this conversation, its text may steer later
+  // replies too, so they are sanitised and kept out of the shared cache.
+  const readBefore = hasPageMarkers(conversationHistory);
 
   // 0. Deterministic template answer for common factual questions (subtask
   // progress, blocked reason, due/estimate, status/priority) — skips the
   // LLM entirely, so it costs neither local-model inference nor Claude Code
   // CLI subscription usage. Falls through to the normal cascade below when
   // the message isn't a recognized intent, or the DB has nothing to say.
-  if (taskId) {
+  if (taskId && !hasLink) {
     const intent = matchCopilotIntent(message);
     if (intent) {
       const templated = await respondToIntent(intent, taskId);
@@ -108,17 +127,24 @@ export async function sendCopilotMessage(options: CopilotChatOptions): Promise<C
     }
   }
 
+  const pages = hasLink ? await preparePageReading(message, pageDeps) : null;
+  if (pages) contextPrompt = `${contextPrompt}\n\n---\n${pages.contextBlock}`;
+  const finalize = (reply: string) =>
+    pages ? pages.finalizeReply(reply) : readBefore ? sanitizeReply(reply) : reply;
+
   // 1. Check cache. The system prompt is part of the key, so task and
   // task-free answers to the same message never share an entry.
-  const systemPrompt = selectCopilotSystemPrompt(taskId);
+  const systemPrompt = selectCopilotSystemPrompt(taskId, !!pages);
   const cacheMessages = [{ role: 'user', content: contextPrompt }];
   const cacheKey = generateCacheKey('copilot', 'auto', systemPrompt, cacheMessages);
-  const cachedEntry = getCachedResponse(cacheKey);
+  // A page changes between reads, so a link is never answered from the cache.
+  const cachedEntry = pages ? null : getCachedResponse(cacheKey);
   if (cachedEntry) {
     log.debug('Cache hit for copilot message');
+    const content = finalize(cachedEntry.content);
     await saveCopilotMessage('user', message, taskId);
-    await saveCopilotMessage('assistant', cachedEntry.content, taskId);
-    return { content: cachedEntry.content, model: 'cache', tier: 'free', cached: true };
+    await saveCopilotMessage('assistant', content, taskId);
+    return { content, model: 'cache', tier: 'free', cached: true };
   }
 
   // 2. Select model
@@ -141,23 +167,27 @@ export async function sendCopilotMessage(options: CopilotChatOptions): Promise<C
     model,
     messages,
     systemPrompt,
-    maxTokens: tier === 'economy' ? 800 : 2000,
+    maxTokens: tier === 'economy' && !pages ? 800 : 2000,
   });
 
-  const content = response.content;
+  const content = finalize(response.content);
 
   // 5. Cache the response
-  setCachedResponse(cacheKey, content, response.tokensUsed || 0, 'claude', model);
+  if (!pages && !readBefore) {
+    setCachedResponse(cacheKey, content, response.tokensUsed || 0, 'claude', model);
+  }
 
   // 6. Save to DB
   await saveCopilotMessage('user', message, taskId);
   await saveCopilotMessage('assistant', content, taskId);
 
-  // 7. Extract ideas periodically from longer conversations (fire-and-forget)
-  if (conversationHistory.length >= 5 && conversationHistory.length % 5 === 0) {
+  // 7. Extract ideas periodically from longer conversations (fire-and-forget).
+  // Page-derived text must not file ideas on the user's behalf.
+  if (!pages && conversationHistory.length >= 5 && conversationHistory.length % 5 === 0) {
+    const ownTurns = conversationHistory.filter((turn) => !hasPageMarkers([turn]));
     import('../memory/idea-extractor')
       .then(({ extractIdeasFromCopilotChat }) => {
-        extractIdeasFromCopilotChat(conversationHistory, taskId).catch(() => {});
+        extractIdeasFromCopilotChat(ownTurns, taskId).catch(() => {});
       })
       .catch(() => {});
   }
