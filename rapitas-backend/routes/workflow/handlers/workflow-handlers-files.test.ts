@@ -72,11 +72,12 @@ mock.module('../../../config/database', () => ({
 // Handler tests exercise downstream gates after a successful review. Atomic
 // receipt/version/stop checks are exercised against SQLite in replan-commit tests.
 let completionExecutionId: number | null = null;
+const T0 = new Date(0); // the version the save's in_progress CAS pins (task 1687)
 mock.module('../../../services/workflow/requirement-replan-service', () => ({
   attemptRequirementReplan: async (_db: unknown, taskId: number) => ({
     committed: false,
     reason: 'no_mismatch',
-    completionReceipt: { taskId, executionId: completionExecutionId },
+    completionReceipt: { taskId, executionId: completionExecutionId, evaluatedUpdatedAt: T0 },
   }),
 }));
 // Set to a reason string by a test to make assertReviewedTaskCurrent throw a
@@ -281,6 +282,10 @@ mock.module('../../../middleware/error-handler', () => ({
   },
 }));
 
+// Task 1687: pass-through (pinned in verify-review-guard.test.ts); its probe would eat findUnique.
+mock.module('./file-save/verify-review-guard', () => ({
+  guardVerifyReview: async (_taskId: number, status: string) => ({ ok: true, status }),
+}));
 import { RequirementReplanHeldError } from '../../../middleware/error-handler';
 import { handleSaveFile } from './workflow-handlers-files';
 
@@ -987,12 +992,12 @@ describe('handleSaveFile — 敵対的差分レビューの遅延判定が完了
     expect(mockAttemptVerifyRepair).toHaveBeenCalledTimes(1);
     expect(mockAttemptVerifyRepair).toHaveBeenCalledWith(
       1,
-      'verify_done',
+      'in_progress',
       expect.stringContaining('受入基準を満たしていません'),
       'verify content',
       expect.anything(),
     );
-    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1); // the save's in_progress CAS (task 1687)
     expect(mockUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ workflowStatus: 'research_done' }),
@@ -1038,7 +1043,7 @@ describe('handleSaveFile — 敵対的差分レビューの遅延判定が完了
 
     expect((await saveVerify()).workflowStatus).toBe('completed');
     expect(mockAttemptVerifyRepair).toHaveBeenCalledTimes(1);
-    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1); // the save's in_progress CAS (task 1687)
     expect(mockUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'blocked' }) }),
     );
@@ -1067,7 +1072,7 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
     // theme lookup; 3rd = the CAS live-status check.
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
       verdict: 'fail',
       severity: 92,
@@ -1108,7 +1113,7 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
     mockCheckInvariants.mockResolvedValueOnce([]);
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
       verdict: 'fail',
       severity: 92,
@@ -1165,7 +1170,7 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     // theme lookup; 3rd = the CAS live-status check after the rebuilt retry.
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     // gateSession (completion gate) → reviewSession (adversarial review).
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
@@ -1216,7 +1221,7 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     // CAS live-status check inside the recovery-blocked branch.
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
     mockFindFirst.mockResolvedValueOnce({ worktreePath: '/fake/worktree' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
@@ -1321,7 +1326,7 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     verifyAtInProgress();
     mockFindUnique.mockResolvedValueOnce(null);
     mockFindUnique.mockResolvedValueOnce({ theme: null });
-    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'verify_done' });
+    mockFindUnique.mockResolvedValueOnce({ workflowStatus: 'in_progress' });
     mockReviewDiffAdversarially.mockResolvedValueOnce({
       verdict: 'fail',
       severity: 70,

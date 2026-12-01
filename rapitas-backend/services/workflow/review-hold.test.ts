@@ -2,8 +2,8 @@
  * review-hold テスト
  *
  * The hold reuses the halt columns (every selector already skips a halted
- * task) plus a verify_done → verify_done transition, and never overwrites a
- * different halt.
+ * task) plus a same-status transition at the evaluated status (task 1687: it
+ * no longer moves the task to verify_done), and never overwrites a different halt.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
@@ -77,10 +77,9 @@ describe('holdForHumanReview', () => {
       { haltReason: '' },
       { haltReason: REVIEW_HOLD_HALT_REASON },
     ]);
-    expect(arg.data).toMatchObject({
-      workflowStatus: 'verify_done',
-      haltReason: REVIEW_HOLD_HALT_REASON,
-    });
+    expect(arg.data).toMatchObject({ haltReason: REVIEW_HOLD_HALT_REASON });
+    // Task 1687: the hold never moves the status (default evaluated status = verify_done).
+    expect(arg.data).not.toHaveProperty('workflowStatus');
     expect(recordTransition).toHaveBeenCalledWith(
       expect.objectContaining({
         cause: REVIEW_HOLD_CAUSE,
@@ -97,7 +96,7 @@ describe('holdForHumanReview', () => {
     );
   });
 
-  test('CLI 経路の評価状態（in_progress）から verify_done へ移して止める', async () => {
+  test('評価状態（in_progress）のまま止め、verify_done へは移さない（task 1687）', async () => {
     await holdForHumanReview({
       taskId: 5,
       fromStatus: 'in_progress',
@@ -108,9 +107,12 @@ describe('holdForHumanReview', () => {
     });
     const arg = updateMany.mock.calls[0][0] as { where: Record<string, unknown> };
     expect(arg.where.workflowStatus).toBe('in_progress');
+    expect((updateMany.mock.calls[0][0] as { data: object }).data).not.toHaveProperty(
+      'workflowStatus',
+    );
     expect(recordTransition.mock.calls[0][0]).toMatchObject({
       fromStatus: 'in_progress',
-      toStatus: 'verify_done',
+      toStatus: 'in_progress',
     });
   });
 
@@ -176,7 +178,17 @@ describe('readReviewHold', () => {
       detail: 'd',
       findings: [FINDING],
       severity: 90,
+      heldAt: 'verify_done',
     });
+  });
+
+  test('in_progress の保留（審査中に保留、task 1687）も保留として読み、heldAt を返す', async () => {
+    findUnique.mockResolvedValue({
+      haltReason: REVIEW_HOLD_HALT_REASON,
+      workflowStatus: 'in_progress',
+    });
+    transitionFindFirst.mockResolvedValue({ metadata: '{}' });
+    expect(await readReviewHold(5)).toMatchObject({ heldAt: 'in_progress' });
   });
 
   test('別の停止理由・verify_done 以外なら保留ではない', async () => {

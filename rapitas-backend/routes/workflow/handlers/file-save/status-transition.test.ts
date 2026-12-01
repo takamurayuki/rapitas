@@ -17,10 +17,13 @@ mock.module('../../../../config/logger', () => ({
 }));
 
 const mockTaskUpdate = mock(() => Promise.resolve({})) as any;
+// Task 1687: a passing verify.md enters the review with a CAS to in_progress.
+const mockTaskUpdateMany = mock(async (_a: unknown) => ({ count: 1 }));
 const mockWorkflowTransitionFindFirst = mock(() => Promise.resolve(null)) as any;
 const mockPrisma = {
   task: {
     update: mockTaskUpdate,
+    updateMany: mockTaskUpdateMany,
     findUnique: mock(() =>
       Promise.resolve({ githubPrId: null as number | null, updatedAt: new Date(0) }),
     ),
@@ -71,12 +74,14 @@ const mockRequirementReplan = mock(
   async (): Promise<{
     committed: boolean;
     reason: string;
-    completionReceipt?: { taskId: number };
+    completionReceipt?: { taskId: number; evaluatedUpdatedAt: Date };
   }> => ({ committed: false, reason: 'no_mismatch' }),
 );
 const advanceVerify = mock(async (_db: unknown, receipt: unknown) => receipt);
+const assertVerify = mock(async (_db: unknown, _receipt: unknown) => {});
 mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
   advanceReviewedVerify: advanceVerify,
+  assertReviewedTaskCurrent: assertVerify,
 }));
 mock.module('../../../../services/workflow/requirement-replan-service', () => ({
   attemptRequirementReplan: mockRequirementReplan,
@@ -98,46 +103,10 @@ function buildParams() {
 }
 
 describe('computeAndApplyStatusTransition — 非収束カットオフの二重記録防止', () => {
-  test('passing verify delegates its state write and returns the renewed receipt', async () => {
-    const receipt = { taskId: 715 };
-    mockRequirementReplan.mockResolvedValueOnce({
-      committed: false,
-      reason: 'no_mismatch',
-      completionReceipt: receipt,
-    });
-    mockValidateVerify.mockReturnValueOnce({
-      ok: true,
-      severity: 0,
-      summary: '',
-      missingSections: [],
-    });
-    const result = await computeAndApplyStatusTransition(buildParams());
-    expect(result.newStatus).toBe('verify_done');
-    expect(result.completionReceipt).toEqual(receipt);
-    expect(advanceVerify).toHaveBeenCalledWith(mockPrisma, receipt);
-    expect(mockTaskUpdate).not.toHaveBeenCalled();
-  });
-
-  test('a stop during verify save cannot fall back to an unchecked state update', async () => {
-    mockRequirementReplan.mockResolvedValueOnce({
-      committed: false,
-      reason: 'no_mismatch',
-      completionReceipt: { taskId: 715 },
-    });
-    mockValidateVerify.mockReturnValueOnce({
-      ok: true,
-      severity: 0,
-      summary: '',
-      missingSections: [],
-    });
-    advanceVerify.mockRejectedValueOnce(new Error('stop_not_resumed'));
-    await expect(computeAndApplyStatusTransition(buildParams())).rejects.toThrow(
-      'stop_not_resumed',
-    );
-    expect(mockTaskUpdate).not.toHaveBeenCalled();
-  });
   beforeEach(() => {
     advanceVerify.mockReset().mockImplementation(async (_db, receipt) => receipt);
+    assertVerify.mockReset().mockImplementation(async () => {});
+    mockTaskUpdateMany.mockReset().mockResolvedValue({ count: 1 });
     mockRequirementReplan
       .mockReset()
       .mockResolvedValue({ committed: false, reason: 'no_mismatch' });

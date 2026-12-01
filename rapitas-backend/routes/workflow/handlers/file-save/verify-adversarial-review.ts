@@ -21,13 +21,14 @@ import {
 } from '../../../../services/workflow/jury-review-run';
 import { completionSeats } from '../../../../services/workflow/jury-completion-seats';
 import { applyFailVerdict } from './verify-adversarial-review-fail';
+import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
 
 const log = createLogger('routes:workflow:handlers:files');
 
 /**
  * Result of the adversarial-review stage. `staleVerifyRequest` is set when a
  * slow, synchronous check finished only after this task already moved past the
- * verify_done status it was evaluated against — e.g. a second, faster
+ * in_progress review status it was evaluated against — e.g. a second, faster
  * verify/repair round already completed and merged it. It makes downstream
  * stages skip any further mutation this request would otherwise make (rollback
  * AND completion), since acting on a stale read here would just corrupt an
@@ -120,8 +121,10 @@ export async function runAdversarialDiffReview(
             // Applied verdict only: the follow_up deferral, keyed by this run (task 1547).
             const fu = await import('../../../../services/workflow/jury-follow-up-record');
             const key = { taskId: params.taskId, juryRunId: run.id, review: deciding };
-            // The jury runs only on a verify_done save, so that is the status when unset.
-            const at = { status: outcome.newStatus ?? 'verify_done', source: 'http_save' as const };
+            // The task is under review at in_progress (task 1687) unless a bounce moved it.
+            const moved = outcome.newStatus && outcome.newStatus !== 'verify_done';
+            const status = moved ? outcome.newStatus! : VERIFY_REVIEW_STATUS;
+            const at = { status, source: 'http_save' as const };
             const followUp = await fu.recordFollowUpDeferral({ ...key, ...at, outcome: judged });
             await recordJuryGateCompletion({
               ...(followUp ? { followUp } : {}),
@@ -203,7 +206,13 @@ async function reviewAndApply(
     // serious dispute the verifier could not decide): neither bounce work
     // nobody has shown to be wrong, nor commit it — park it for a human.
     const { holdFromReview } = await import('../../../../services/workflow/review-hold');
-    const held = await holdFromReview({ taskId, review, source: 'http_save' });
+    // Held where it is under review (task 1687 d2): an unsettled review is not a pass.
+    const held = await holdFromReview({
+      taskId,
+      review,
+      source: 'http_save',
+      fromStatus: VERIFY_REVIEW_STATUS,
+    });
     if (held === 'held') {
       verifyGateBlocked = true;
     } else {

@@ -34,6 +34,13 @@ import { guardQueueWrites } from './workflow-runner-queue-guard';
 import { settlePlanCreated } from './workflow-runner-plan-approval';
 import { settleHeldOrFailedAdvance } from './workflow-runner-hold-result';
 import type { ActiveExecution } from './workflow-runner.types';
+import { deferVerifyItem, VERIFY_SETTLE_HARD_CAP_MS } from './workflow-runner-verify-settle';
+import {
+  VERIFY_REVIEW_STATUS,
+  isVerifyReviewPending,
+  readVerifyReviewGate,
+  waitForVerifyReviewSettled,
+} from './verify-review-pending';
 
 const log = createLogger('workflow-runner');
 
@@ -145,6 +152,27 @@ export async function runItemPhaseLoop(
       });
       if (next === 'continue') continue;
       break;
+    }
+
+    // Task 1687: a passing verify.md waits at in_progress while its review runs
+    // ("審査中") or a person decides a hold — never re-dispatch the verifier then.
+    if (currentStatus === VERIFY_REVIEW_STATUS) {
+      // An unreadable row must not re-dispatch a verifier beside a running review: the
+      // in-memory reservation needs no database. A hold is still caught by the halt guard.
+      const gate = await readVerifyReviewGate(item.taskId).catch(() =>
+        isVerifyReviewPending(item.taskId) ? ('pending' as const) : null,
+      );
+      if (gate === 'pending') {
+        const { signal } = abortController;
+        await waitForVerifyReviewSettled(item.taskId, VERIFY_SETTLE_HARD_CAP_MS, signal);
+        continue;
+      }
+      if (gate === 'held') {
+        if (await deferVerifyItem(queue, item.id, 'review_hold')) {
+          deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', currentStatus);
+        }
+        break;
+      }
     }
 
     // plan_created: auto-approve, hand back, or wait for a human

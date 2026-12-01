@@ -43,6 +43,11 @@ export interface LateFailRequest {
 export interface LateFailAdmission {
   actor: 'verifier' | 'system';
   source: string;
+  /**
+   * Workflow status the admission was judged at: `verify_done` after a pass,
+   * or the status of a save still under review (task 1687). Default verify_done.
+   */
+  atStatus?: string;
 }
 
 /** The report text of either accepted body shape. */
@@ -125,7 +130,7 @@ export async function judgeLateFailVerify(
  *
  * @param taskId - Task being saved to / 対象タスク
  * @param admission - Who was admitted / 受け付けた保存元
- * @throws {ValidationError} When the task is no longer at verify_done
+ * @throws {ValidationError} When the task is no longer at the admitted status
  */
 export async function recordLateFailVerify(
   taskId: number,
@@ -134,22 +139,23 @@ export async function recordLateFailVerify(
   await withTaskLifecycleLock(taskId, () =>
     prisma.$transaction(async (tx) => {
       const task = await tx.task.findUnique({ where: { id: taskId }, select: { updatedAt: true } });
+      const atStatus = admission.atStatus ?? 'verify_done';
       const changed = task
         ? await tx.task.updateMany({
-            where: { id: taskId, workflowStatus: 'verify_done' },
+            where: { id: taskId, workflowStatus: atStatus },
             data: { updatedAt: new Date(Math.max(Date.now(), task.updatedAt.getTime() + 1)) },
           })
         : { count: 0 };
       if (changed.count !== 1) {
         throw new ValidationError(
-          'verify.md は保存できません。タスクは verify_done を抜けています（完了済みの可能性があります）。',
+          `verify.md は保存できません。タスクは ${atStatus} を抜けています（完了済みの可能性があります）。`,
         );
       }
       await tx.workflowTransition.create({
         data: {
           taskId,
-          fromStatus: 'verify_done',
-          toStatus: 'verify_done',
+          fromStatus: atStatus,
+          toStatus: atStatus,
           actor: admission.actor,
           cause: LATE_FAIL_VERIFY_CAUSE,
           phase: 'verify',

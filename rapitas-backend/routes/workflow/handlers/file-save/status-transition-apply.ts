@@ -16,6 +16,9 @@ import type { CompletionReviewReceipt } from '../../../../services/workflow/requ
 import type { parseQuestionOptionsBlock } from '../../../../services/workflow/question-options-parser';
 import { resolveExplicitOrDefaultKind } from '../../../../services/workflow/question-kind-resolver';
 import { OPERATOR_WAIT_METADATA_KEY } from '../../../../services/workflow/question-operator-action';
+import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
+import { REVIEW_HOLD_HALT_REASON } from '../../../../services/workflow/review-hold-state';
+import { RequirementReplanHeldError } from '../../../../middleware/error-handler';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -24,7 +27,7 @@ const log = createLogger('routes:workflow:handlers:files');
  *
  * @param params - Save inputs, the computed status and the question context / 保存入力と算出結果
  * @returns `aborted` when the question CAS lost, else the updated receipt / CAS不一致なら中断
- * @throws {Error} When a verify_done advance has no review receipt / 受領書が無い場合
+ * @throws {Error} When a passing verify has no review receipt / 受領書が無い場合
  */
 export async function applyStatusTransition(params: {
   taskId: number;
@@ -69,10 +72,11 @@ export async function applyStatusTransition(params: {
       return { aborted: true };
     }
   } else if (fileType === 'verify' && newStatus === 'verify_done') {
+    // NOTE: A passing verify.md no longer writes verify_done here (task 1687):
+    // the task waits at in_progress ("審査中") until the independent diff
+    // review passed, and verify-post-save-pipeline.ts advances it then.
     if (!completionReceipt) throw new Error('Missing server completion review receipt');
-    const { advanceReviewedVerify } =
-      await import('../../../../services/workflow/requirement-replan-commit');
-    completionReceipt = await advanceReviewedVerify(prisma, completionReceipt);
+    completionReceipt = await enterVerifyReview(taskId, currentStatus, completionReceipt);
   } else
     await prisma.task.update({
       where: { id: taskId },
@@ -139,10 +143,12 @@ export async function applyStatusTransition(params: {
   // the same event (the same double-record shape verify-self-repair.ts
   // already guards against via repair.cutoffRecorded).
   if (!invariantCutoffRecorded) {
+    const enteredReview = fileType === 'verify' && newStatus === 'verify_done';
+    if (enteredReview) transitionMetadata.reviewPending = true;
     await recordTransition({
       taskId,
       fromStatus: currentStatus ?? null,
-      toStatus: newStatus,
+      toStatus: enteredReview ? VERIFY_REVIEW_STATUS : newStatus,
       actor: 'system',
       cause: `file_saved:${fileType}`,
       phase: fileType,
@@ -194,4 +200,41 @@ export async function applyStatusTransition(params: {
   }
 
   return { aborted: false, completionReceipt };
+}
+
+/**
+ * Enter the review of a passing verify.md: CAS the task from its pre-save
+ * status to `in_progress` and pin the receipt to the version written, so the
+ * post-review advance (and commit/PR) requires the task to be untouched since.
+ *
+ * @param taskId - Task being saved / 対象タスク
+ * @param currentStatus - Workflow status before the save / 保存前の状態
+ * @param receipt - The server-held review receipt / サーバー側の受領書
+ * @returns The receipt pinned to the new task version / 新しい版に合わせた受領書
+ * @throws {RequirementReplanHeldError} When the task changed or is held since the review / 変化・保留時
+ */
+async function enterVerifyReview(
+  taskId: number,
+  currentStatus: string | null | undefined,
+  receipt: CompletionReviewReceipt,
+): Promise<CompletionReviewReceipt> {
+  // The lifecycle, stop and snapshot checks the save-time advance applied
+  // before task 1687 — a stopped or superseded task is refused here, not
+  // after minutes of jury review.
+  const { assertReviewedTaskCurrent } =
+    await import('../../../../services/workflow/requirement-replan-commit');
+  await assertReviewedTaskCurrent(prisma, receipt);
+  const updatedAt = new Date(Math.max(Date.now(), receipt.evaluatedUpdatedAt.getTime() + 1));
+  const changed = await prisma.task.updateMany({
+    where: {
+      id: taskId,
+      workflowStatus: currentStatus ?? null,
+      updatedAt: receipt.evaluatedUpdatedAt,
+      // NOTE: `NOT` alone drops NULL rows in SQL, hence the explicit OR.
+      OR: [{ haltReason: null }, { haltReason: { not: REVIEW_HOLD_HALT_REASON } }],
+    },
+    data: { workflowStatus: VERIFY_REVIEW_STATUS, updatedAt },
+  });
+  if (changed.count !== 1) throw new RequirementReplanHeldError('stale_task');
+  return { ...structuredClone(receipt), evaluatedUpdatedAt: updatedAt };
 }

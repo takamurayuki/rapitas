@@ -13,6 +13,7 @@ import { writeBlockedTask } from '../../../../../services/workflow/blocked-task-
 import { buildNotificationI18n } from '../../../../../services/communication/notification-i18n';
 import { markLatestExecutionFailed } from '../shared';
 import { requeueLateFailRepair } from './requeue';
+import { LATE_FAIL_VERIFY_CAUSE } from '../../../../../services/workflow/late-fail-verify/state';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -71,7 +72,7 @@ async function notifyHeld(taskId: number, why: string): Promise<void> {
 /**
  * Repair an admitted late failure.
  *
- * @param taskId - Task still at verify_done / 対象タスク
+ * @param taskId - Task at verify_done, or still under review / 対象タスク
  * @param savedContent - The persisted failing report / 保存した不合格の本文
  * @returns The status bounced to, or none when the task stays held / 差し戻し先。保留なら無し
  * @throws When the repair itself fails; the recorded admission keeps the merge stopped / 差し戻しの失敗
@@ -91,7 +92,17 @@ export async function runLateFailTransition(
     const { attemptVerifyRepair } =
       await import('../../../../../services/workflow/verify-self-repair');
     const summary = await rejectionSummary(taskId, savedContent);
-    const repair = await attemptVerifyRepair(taskId, 'verify_done', summary, savedContent);
+    // NOTE: The admission may come while the passing save is still under review
+    // at in_progress (task 1687), so the bounce starts from the status the
+    // admission was recorded at — never the live one: a second, concurrent
+    // admission must lose the repair CAS once the first one bounced.
+    const admitted = await prisma.workflowTransition.findFirst({
+      where: { taskId, cause: LATE_FAIL_VERIFY_CAUSE },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { toStatus: true },
+    });
+    const fromStatus = admitted?.toStatus ?? 'verify_done';
+    const repair = await attemptVerifyRepair(taskId, fromStatus, summary, savedContent);
     if (repair.bounced && repair.newStatus) {
       await requeueLateFailRepair(taskId, repair.newStatus);
       return { newStatus: repair.newStatus };
