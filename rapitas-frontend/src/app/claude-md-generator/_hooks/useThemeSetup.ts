@@ -2,6 +2,7 @@
 // use-theme-setup
 
 import { useState } from 'react';
+import { API_BASE_URL } from '@/utils/api';
 import type { AppProposal, GenerateResult } from '../_types/types';
 import { AGENT_TARGETS } from '../_utils/constants';
 
@@ -42,7 +43,7 @@ export function useThemeSetup(t: (key: string) => string) {
     setSetupError(null);
     try {
       const target = AGENT_TARGETS.find((a) => a.id === agentTargetId) || AGENT_TARGETS[0];
-      const response = await fetch('/api/setup-theme', {
+      const response = await fetch(`${API_BASE_URL}/claude-md/setup-theme`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -65,8 +66,8 @@ export function useThemeSetup(t: (key: string) => string) {
         setSetupPhase('success');
         setCreatedThemePath(data.projectPath);
       } else {
-        // NOTE: Prefer the translated fallback over `data.error` — the API
-        // route returns Japanese prose that would otherwise leak into an
+        // NOTE: Prefer the translated fallback over `data.error` — the
+        // backend returns Japanese prose that would otherwise leak into an
         // English UI regardless of the user's locale setting.
         setSetupPhase('error');
         // category_required: no category picked and no development-mode

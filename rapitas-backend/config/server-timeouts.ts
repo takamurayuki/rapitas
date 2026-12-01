@@ -22,13 +22,24 @@ export const SSE_PING_INTERVAL_MS = 15_000;
 /** The document-package window, whose answer takes minutes (see the service). */
 export const GENERATE_CLAUDE_MD_PATH = '/claude-md-generator/generate-claude-md';
 
+/** The specification review window; its model call can outlast the timeout. */
+export const REVIEW_SPEC_PATH = '/claude-md/review-spec';
+
+// NOTE: Every other window keeps SERVER_IDLE_TIMEOUT_S, which releases
+// CLOSE_WAIT sockets. Add a path here only when its answer must survive a model
+// call longer than that.
+const LONG_RUNNING_PATHS: ReadonlySet<string> = new Set([
+  GENERATE_CLAUDE_MD_PATH,
+  REVIEW_SPEC_PATH,
+]);
+
 /**
  * Whether a request must not be cut by the server's idle timeout.
  *
  * @param method - HTTP method / HTTP メソッド
  * @param url - Absolute request URL / 要求の絶対 URL
- * @returns True for the long-running window only / 長時間の窓口のみ true
+ * @returns True for the long-running windows only / 長時間の窓口のみ true
  */
 export function isLongRunningRequest(method: string, url: string): boolean {
-  return method === 'POST' && new URL(url).pathname === GENERATE_CLAUDE_MD_PATH;
+  return method === 'POST' && LONG_RUNNING_PATHS.has(new URL(url).pathname);
 }

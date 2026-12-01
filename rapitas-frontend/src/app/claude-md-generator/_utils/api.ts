@@ -2,8 +2,8 @@
  * api
  *
  * API call helpers and label-resolution utilities for the CLAUDE.md generator.
- * The wizard's network requests (backend windows and the remaining /api/*
- * routes) are contained here so the components remain free of fetch logic.
+ * The wizard's requests to the backend windows are contained here so the
+ * components remain free of fetch logic.
  */
 
 import { API_BASE_URL } from '@/utils/api';
@@ -172,7 +172,7 @@ export async function reviewSpec(docs: {
   design?: string;
   adr?: string;
 }): Promise<ReviewSpecResult> {
-  const response = await fetch('/api/review-spec', {
+  const response = await fetch(`${API_BASE_URL}/claude-md/review-spec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
