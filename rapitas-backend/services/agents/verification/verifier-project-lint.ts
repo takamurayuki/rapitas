@@ -186,6 +186,18 @@ export async function formatProject(
   };
 }
 
+/** Failed-case total (undefined unless every part has one) and the worst exit code. */
+function mergeFailureMeasure(
+  ran: VerificationCheck[],
+): Pick<VerificationCheck, 'failedCount' | 'exitCode'> {
+  const counted = ran.length > 0 && ran.every((p) => typeof p.failedCount === 'number');
+  const codes = ran.flatMap((p) => (typeof p.exitCode === 'number' ? [p.exitCode] : []));
+  return {
+    failedCount: counted ? ran.reduce((s, p) => s + (p.failedCount as number), 0) : undefined,
+    exitCode: codes.length > 0 ? Math.max(...codes) : undefined,
+  };
+}
+
 /** Merges per-project checks of the same kind into one aggregate check. Exported for tests. */
 export function mergeChecks(
   name: 'lint' | 'typecheck' | 'test' | 'format',
@@ -218,6 +230,7 @@ export function mergeChecks(
     ok,
     errorCount,
     passedCount: name === 'test' ? sumPassedCounts(parts) : undefined,
+    ...(name === 'test' ? mergeFailureMeasure(ran) : {}),
     details: details || `${name}: ok`,
     unverifiable: unverifiable.length > 0 || undefined,
     preExistingFailures: allPreExisting.length > 0 ? allPreExisting : undefined,

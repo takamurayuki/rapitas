@@ -10,6 +10,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { isNodeTestCommand, parseNodeTapReport, withNodeReporter } from './node-test-runner';
+import { isCount, readReport } from './test-report-parsers';
+
+export { parsePassedCount } from './test-report-parsers';
 
 export type MeasuredRunner = 'bun' | 'vitest' | 'node';
 
@@ -26,6 +29,7 @@ type RunCmd = (command: string, cwd: string, timeoutMs: number) => Promise<Measu
 interface MeasuredRun {
   res: MeasuredCmdResult;
   passedCount?: number;
+  failedCount?: number;
   unreadableReason?: string;
 }
 
@@ -67,117 +71,6 @@ export function withReporter(command: string, runner: MeasuredRunner, outFile: s
   return runner === 'bun'
     ? `${command} --reporter=junit --reporter-outfile=${shellPath(outFile)}`
     : `${command} --reporter=default --reporter=json --outputFile.json=${shellPath(outFile)}`;
-}
-
-function isCount(n: unknown): n is number {
-  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
-}
-
-function attr(tag: string, name: string): number | undefined {
-  const m = tag.match(new RegExp(`\\s${name}="(\\d+)"`));
-  return m ? Number(m[1]) : undefined;
-}
-
-type Report = { passed: number; files: string[] };
-
-/** 完結した Vitest の集計を各ファイルのケース結果と照合する。 */
-function vitestReport(raw: string): Report | undefined {
-  const json = JSON.parse(raw);
-  const keys = ['numPassedTests', 'numFailedTests', 'numPendingTests', 'numTodoTests'] as const;
-  if (!json || !isCount(json.numTotalTests) || !keys.every((key) => isCount(json[key]))) return;
-  if (keys.reduce((sum, key) => sum + json[key], 0) !== json.numTotalTests) return;
-  if (!Array.isArray(json.testResults) || json.numPassedTests + json.numFailedTests === 0) return;
-  const counts = { passed: 0, failed: 0, pending: 0, todo: 0 };
-  const files: string[] = [];
-  for (const result of json.testResults) {
-    if (!result || typeof result.name !== 'string' || !Array.isArray(result.assertionResults))
-      return;
-    if (
-      !['passed', 'failed'].includes(result.status) ||
-      !Number.isFinite(result.endTime) ||
-      result.endTime <= 0
-    )
-      return;
-    for (const assertion of result.assertionResults) {
-      const status = assertion?.status === 'skipped' ? 'pending' : assertion?.status;
-      // NOTE: Object.hasOwn needs lib es2022; this package targets an older lib.
-      if (!Object.prototype.hasOwnProperty.call(counts, status)) return;
-      counts[status as keyof typeof counts]++;
-    }
-    if (result.assertionResults.length > 0) files.push(result.name);
-  }
-  if (Object.values(counts).some((count, i) => count !== json[keys[i]])) return;
-  return { passed: json.numPassedTests, files };
-}
-
-/** Bun のルート集計を完結した testcase 群と照合し、対象ファイルを返す。 */
-function bunReport(raw: string): Report | undefined {
-  // NOTE: Repeat until stable — one pass can expose a new marker (CodeQL
-  // js/incomplete-multi-character-sanitization).
-  let xml = raw;
-  for (let prev = ''; prev !== xml; ) {
-    prev = xml;
-    xml = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->/g, '');
-  }
-  const root = xml.match(
-    /^\s*(?:<\?xml[^?]*\?>\s*)?(<testsuites\b[^>]*>)[\s\S]*<\/testsuites>\s*$/,
-  )?.[1];
-  if (!root) return;
-  const stack: string[] = [];
-  for (const tag of xml.matchAll(/<(\/?)([\w-]+)\b[^>]*>/g)) {
-    if (tag[1]) {
-      if (stack.pop() !== tag[2]) return;
-    } else if (!tag[0].endsWith('/>')) stack.push(tag[2]);
-  }
-  if (stack.length) return;
-  const tests = attr(root, 'tests');
-  const failures = attr(root, 'failures');
-  const errors = attr(root, 'errors') ?? 0;
-  const skipped = attr(root, 'skipped');
-  if (!isCount(tests) || !isCount(failures) || !isCount(errors) || !isCount(skipped)) return;
-  const passed = tests - failures - errors - skipped;
-  if (!isCount(passed) || tests - skipped <= 0) return;
-  const cases = [...xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)];
-  if (cases.length !== tests) return;
-  if (
-    cases.filter((c) => /<failure\b/.test(c[2] ?? '')).length !== failures ||
-    cases.filter((c) => /<error\b/.test(c[2] ?? '')).length !== errors ||
-    cases.filter((c) => /<skipped\b/.test(c[2] ?? '')).length !== skipped
-  )
-    return;
-  const files = cases.map((c) => c[1].match(/\bfile="([^"]+)"/)?.[1]);
-  if (files.some((file) => !file)) return;
-  return {
-    passed,
-    files: (files as string[]).map((file) =>
-      file.replace(
-        /&(amp|quot|apos|lt|gt);/g,
-        (_, entity: string) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' })[entity]!,
-      ),
-    ),
-  };
-}
-
-function readReport(runner: 'bun' | 'vitest', raw: string): Report | undefined {
-  try {
-    return runner === 'bun' ? bunReport(raw) : vitestReport(raw);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Count passed test cases from a completed report.
- * Bun: root `<testsuites>` tests - failures - errors - skipped.
- * Vitest: `numPassedTests` of a finished run. Returns undefined for anything
- * incomplete, malformed or without executed cases (never a guessed number).
- *
- * @param runner - Runner that wrote the report / レポートを書いたランナー
- * @param raw - Report file content / レポート本文
- * @returns Passed case count, or undefined when not trustworthy / 通過ケース数。信頼できなければ undefined
- */
-export function parsePassedCount(runner: 'bun' | 'vitest', raw: string): number | undefined {
-  return readReport(runner, raw)?.passed;
 }
 
 /**
@@ -228,13 +121,19 @@ export async function runMeasuredTest(
       if (runner === 'node') {
         if (selected.length !== 1) return unread(res, 'a TAP report covers one file only');
         const tap = parseNodeTapReport(raw, cwd, selected[0]!);
-        return 'passed' in tap ? { res, passedCount: tap.passed } : unread(res, tap.reason);
+        return 'passed' in tap
+          ? { res, passedCount: tap.passed, failedCount: tap.failed }
+          : unread(res, tap.reason);
       }
       const report = readReport(runner, raw);
       const canonical = (file: string) => resolve(cwd, file.replace(/\\/g, '/'));
       const files = new Set(report?.files.map(canonical));
       const complete = selected.length > 0 && selected.every((file) => files.has(canonical(file)));
-      return { res, passedCount: complete ? report?.passed : undefined };
+      return {
+        res,
+        passedCount: complete ? report?.passed : undefined,
+        failedCount: complete ? report?.failed : undefined,
+      };
     } catch {
       return unread(res, 'no report was written');
     }
@@ -275,9 +174,12 @@ export async function runMeasuredTests(
 ): Promise<{
   runs: Array<{ command: string; res: MeasuredCmdResult; unreadableReason?: string }>;
   passedCount?: number;
+  failedCount?: number;
+  exitCode?: number;
 }> {
   const runs: Array<{ command: string; res: MeasuredCmdResult; unreadableReason?: string }> = [];
   let passedCount: number | undefined = commands.length ? 0 : undefined;
+  let failedCount: number | undefined = passedCount;
   for (const command of commands) {
     const m = await runMeasuredTest(command, cwd, timeoutMs, run);
     runs.push({ command, res: m.res, unreadableReason: m.unreadableReason });
@@ -286,6 +188,12 @@ export async function runMeasuredTests(
         ? undefined
         : passedCount + m.passedCount;
     if (!isCount(passedCount)) passedCount = undefined;
+    failedCount =
+      failedCount === undefined || m.failedCount === undefined
+        ? undefined
+        : failedCount + m.failedCount;
   }
-  return { runs, passedCount };
+  // NOTE: the worst exit code of the runs; 0 only when every run exited 0.
+  const exitCode = runs.length ? Math.max(...runs.map((r) => r.res.code)) : undefined;
+  return { runs, passedCount, failedCount, exitCode };
 }

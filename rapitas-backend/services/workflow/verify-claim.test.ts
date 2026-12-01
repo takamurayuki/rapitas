@@ -5,7 +5,12 @@
  * and a measured job: honest prose about failures is accepted when the
  * measurement backs the claim, and every mismatch is sent back.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runNamedTests } from '../agents/verification/named-tests';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
 import { validateVerify } from './phase-output-validator';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
@@ -267,4 +272,56 @@ describe('validateVerify with a verify-claim block', () => {
     expect(key).toContain('failed=2');
     expect(detectRepeatedEvidence(summary, [summary, summary], 3).cutoff).toBe(true);
   });
+});
+
+describe('an empty diff with named tests (task 1699, measured for real)', () => {
+  let root: string;
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'claim-named-'));
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], {
+        cwd: root,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    git('init', '--quiet');
+    mkdirSync(join(root, 't'));
+    writeFileSync(join(root, 'package.json'), '{"name":"f","private":true}\n');
+    const head = "const { test } = require('node:test');\nconst a = require('node:assert');\n";
+    const ok = "test('a', () => a.ok(true));\ntest('b', () => a.ok(true));\n";
+    writeFileSync(join(root, 't', 'ok.test.cjs'), head + ok);
+    writeFileSync(join(root, 't', 'bad.test.cjs'), head + "test('r', () => a.ok(false));\n");
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'f');
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  const measuredFrom = async (text: string): Promise<MeasuredVerification> => {
+    const check = await runNamedTests(root, [text]);
+    const test = check ?? { name: 'test' as const, ran: false, ok: true, errorCount: 0 };
+    return job({ ok: check ? check.ok : true, checks: [test] });
+  };
+
+  test('a passing named test backs the success claim with the measured counts', async () => {
+    const measured = await measuredFrom('t/ok.test.cjs');
+    const tests = { ran: true, failed: 0, passed: 2 };
+    expect(validateVerify(report(claimBlock({ tests }), 'x'), undefined, measured).ok).toBe(true);
+  }, 60000);
+
+  test('a failing named test cannot back a success claim', async () => {
+    const measured = await measuredFrom('t/bad.test.cjs');
+    const r = validateVerify(
+      report(claimBlock({ tests: { ran: true, failed: 0, passed: 0 } }), 'x'),
+      undefined,
+      measured,
+    );
+    expect(r.ok).toBe(false);
+  }, 60000);
+
+  test('with no named test the claim still needs a measurement (unchanged)', async () => {
+    const claim = claimBlock({ tests: { ran: false, failed: 0, passed: null } });
+    const r = validateVerify(report(claim, 'x'), undefined, await measuredFrom('なし'));
+    expect(r.ok).toBe(false);
+    expect(r.summary).toContain('tests-not-run');
+  }, 60000);
 });

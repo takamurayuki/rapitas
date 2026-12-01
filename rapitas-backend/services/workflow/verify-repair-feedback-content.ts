@@ -33,6 +33,34 @@ export function sanitizeRepairReason(reason: string): string {
 /** File:line token for a test file, e.g. "services/foo.test.ts:42". */
 const FAILURE_LOCATION_RE = /([\w./\\-]+\.(?:test|spec)\.tsx?):(\d+)/;
 
+/** Markers a runner prints for a failing test (bun, vitest, TAP, node:test). */
+const FAIL_MARK =
+  /\(fail\)|\bnot ok\b|[✗✘×❌]|\bFAIL(?:ED)?\b|\bfailed\b|\berror\b|AssertionError/i;
+/** Markers a runner prints for a passing test. */
+const PASS_MARK = /[✓✔✅]|\(pass\)|^\s*ok\s+\d|\bPASS\b/;
+
+/** True when the text reports a failure; "0 fail" tallies do not count. */
+function reportsFailure(text: string): boolean {
+  return FAIL_MARK.test(text.replace(/\b0\s+(?:fail(?:ed|ures?)?|errors?)\b/gi, ''));
+}
+
+/**
+ * Whether the location on line `i` belongs to a failing test. Passing lines and
+ * lines with no failure evidence (own line, preceding line, or the lines
+ * following it up to the next location) are not failures.
+ */
+function isFailingLocation(lines: string[], i: number): boolean {
+  if (reportsFailure(lines[i]))
+    return !PASS_MARK.test(lines[i]) || FAIL_MARK.test(lines[i].replace(PASS_MARK, ''));
+  if (PASS_MARK.test(lines[i])) return false;
+  if (i > 0 && !FAILURE_LOCATION_RE.test(lines[i - 1]) && reportsFailure(lines[i - 1])) return true;
+  for (const l of lines.slice(i + 1, i + 3)) {
+    if (FAILURE_LOCATION_RE.test(l)) break;
+    if (reportsFailure(l)) return true;
+  }
+  return false;
+}
+
 /**
  * Up to 3 distinct failing-test file:line pointers extracted from verify.md,
  * paired with detail text pulled from trailing/FOLLOWING lines (task 727) —
@@ -46,11 +74,12 @@ function extractFailureDetails(text: string): { shown: string[]; more: number } 
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const m = FAILURE_LOCATION_RE.exec(lines[i]);
-    if (!m || seen.has(`${m[1]}:${m[2]}`)) continue;
+    if (!m || seen.has(`${m[1]}:${m[2]}`) || !isFailingLocation(lines, i)) continue;
     seen.add(`${m[1]}:${m[2]}`);
     const trailing = lines[i].slice((m.index ?? 0) + m[0].length).trim();
     const following = lines
       .slice(i + 1, i + 3)
+      .filter((l, k, arr) => !arr.slice(0, k + 1).some((x) => FAILURE_LOCATION_RE.test(x)))
       .map((l) => l.trim())
       .filter(Boolean)
       .join(' ');
