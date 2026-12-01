@@ -3,8 +3,9 @@
  * dev-stack-wiring.test
  *
  * Task 1609 moved dev.js's leaf concerns (ports, stops, ghost sockets, PID
- * files, Prisma) into dev-stack/. dev.js cannot be loaded in a test (it starts
- * the stack), so its wiring is held by its source.
+ * files, Prisma) into dev-stack/; task 1655 moved the backend lifecycle into
+ * dev-stack/backend/. dev.js cannot be loaded in a test (it starts the stack),
+ * so its wiring is held by its source.
  */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,6 +24,13 @@ const MODULES = [
   'port-free',
   'pid-files',
   'prisma-prepare',
+  'backend/index',
+  'backend/notify',
+  'backend/start',
+  'backend/crash-recovery',
+  'backend/stop',
+  'backend/dependency-sync',
+  'backend/restart',
 ];
 const FACTORIES = [
   'createProcessIdentity',
@@ -33,6 +41,7 @@ const FACTORIES = [
   'createPidFiles',
   'createStrayBunKillers',
   'createPrismaPrepare',
+  'createBackendControl',
 ];
 /** Functions that left dev.js and that dev.js still calls. */
 const MOVED = [
@@ -57,12 +66,25 @@ const MOVED = [
   'removeFrontendPidFile',
   'cleanupPreviousFrontendPidFile',
   'syncDatabaseAndGenerateClient',
+  'startBackend',
+  'stopBackendCompletely',
+  'runDependencySync',
+  'restartBackend',
+  'hotRestartBackend',
 ];
+
+/** Every module under dev-stack/, '/'-separated and relative to it. */
+const stackFiles = () =>
+  fs
+    .readdirSync(STACK_DIR, { recursive: true })
+    .map((file) => file.replace(/\\/g, '/'))
+    .filter((file) => file.endsWith('.cjs'))
+    .sort();
 
 const read = (...parts) => fs.readFileSync(path.join(__dirname, ...parts), 'utf8');
 
 test('every dev-stack module stays within 300 lines', () => {
-  const files = fs.readdirSync(STACK_DIR).sort();
+  const files = stackFiles();
   assert.deepEqual(files, MODULES.map((name) => `${name}.cjs`).sort());
   for (const file of files) {
     const lines = read('dev-stack', file).split('\n').length - 1;
@@ -128,7 +150,47 @@ test('getBackend and getFrontend hand over the live handles, not a copy', () => 
 
 // Who may stop our own backend stays dev.js's decision (kill-path-coverage).
 test('no dev-stack module names the backend-stop policy', () => {
-  for (const file of fs.readdirSync(STACK_DIR)) {
+  for (const file of stackFiles()) {
     assert.doesNotMatch(read('dev-stack', file), /allow-verified-own-backend|ALLOW_OWN_BACKEND/);
   }
+});
+
+// dev.js is never loaded by a test, so a dependency it forgets to hand over
+// would only fail on a real start, crash or restart.
+test('dev.js hands the backend control everything it needs', () => {
+  const src = read('dev.js').replace(/\r\n/g, '\n');
+  const call = src.match(/createBackendControl\(\{([\s\S]*?)\n\}\);/)[1];
+  const passed = call.split('\n').map((line) => line.trim().split(/[:,]/)[0]);
+  const required = [
+    ...['state', 'log', 'devSessionLog', 'useWatch', 'repoRoot', 'backendDir'],
+    ...['dataDir', 'dbPath', 'ownBackendPolicy', 'ownerToken', 'killProcessTree'],
+    ...['sleepSync', 'pullLatestOnLaunch', 'restartFrontend', 'frontendNextCacheIsStale'],
+    ...['kickTauriRebuild', 'hasListenEntry', 'getListeningPids', 'forceKillAllOnPort'],
+    ...['waitForPortRelease', 'writeBackendPidFile', 'removeBackendPidFile'],
+    ...['killStrayBunProcesses', 'killStrayPlaywrightWorkers', 'killStrayBackendHelpers'],
+    'syncDatabaseAndGenerateClient',
+  ];
+  assert.deepEqual(
+    required.filter((name) => !passed.includes(name)),
+    [],
+  );
+  assert.match(call, /state: backendState,/);
+  assert.match(call, /ownBackendPolicy: OWN_BACKEND,/);
+  // The accessors reach dev.js's own variables, not copies.
+  const written = ['backend', 'isBackendRestarting', 'isHotRestarting'];
+  written.push('lastRestartCompletedAt', 'dependencySyncBlocked');
+  for (const name of written) {
+    assert.match(src, new RegExp(String.raw`set ${name}\(value\) \{\s*${name} = value;`));
+  }
+  const readOnly = ['isCleaningUp', 'frontend', 'actualBackendPort', 'actualFrontendPort'];
+  for (const name of [...written, ...readOnly]) {
+    assert.match(src, new RegExp(String.raw`get ${name}\(\) \{\s*return ${name};`));
+  }
+});
+
+test('the moved backend state and helpers are gone from dev.js', () => {
+  assert.doesNotMatch(
+    read('dev.js'),
+    /crashTimestamps|backendStartRetryTimer|frontendStoppedForDeps|RESTART_EXIT_CODE|showBalloon|waitForProcessExit/,
+  );
 });

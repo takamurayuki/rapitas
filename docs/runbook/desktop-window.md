@@ -13,7 +13,7 @@ backend when that restart followed a `git pull`.
 
 **Diagnosis:** Two independent facts combine.
 
-1. `restartBackendInner` (`rapitas-desktop/scripts/dev.js`) ends by calling
+1. `restartBackendInner` (`rapitas-desktop/scripts/dev-stack/backend/restart.cjs`) ends by calling
    `frontendNextCacheIsStale()`, which compares `git rev-parse HEAD` against
    `rapitas-desktop/.data/.next-build-ref`. A `git pull` moves HEAD, so the
    check reports drift and `restartFrontend('next-cache-drift-after-backend-restart')`
