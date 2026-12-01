@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sharedEventSource } from '@/lib/sse/shared-event-source';
 import { API_BASE_URL } from '@/utils/api';
+import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 import { createLogger } from '@/lib/logger';
 import {
   applyPhase,
@@ -106,6 +107,9 @@ export function useRapiAvatarState(interruptedCount = 0): ResolvedAvatar {
     };
   }, [scheduleExpiry]);
 
+  const hidden = usePollHidden();
+  const wasHidden = useRef<boolean | null>(null);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -123,13 +127,16 @@ export function useRapiAvatarState(interruptedCount = 0): ResolvedAvatar {
       }
     };
 
-    void readHealth();
-    const id = setInterval(() => void readHealth(), HEALTH_POLL_MS);
+    // Fetch on mount and on return from the background; re-arming the timer
+    // when only going to the background must not fetch.
+    if (wasHidden.current === null || (wasHidden.current && !hidden)) void readHealth();
+    wasHidden.current = hidden;
+    const id = setInterval(() => void readHealth(), resolvePollInterval(HEALTH_POLL_MS, hidden));
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, []);
+  }, [hidden]);
 
   return resolveAvatarState({ ...signals, interruptedCount }, Date.now());
 }
