@@ -115,7 +115,7 @@ test('a free port needs no sweep', () => {
 test('dev.js sweeps through recoverGhostSocket and retries a refused start', () => {
   const read = (file) =>
     require('node:fs').readFileSync(require('node:path').join(__dirname, file), 'utf8');
-  const src = read('dev.js');
+  const src = read('dev-stack/backend/start.cjs');
   assert.match(read('dev-stack/port-kill.cjs'), /recoverGhostSocket\(port, \{/);
   assert.match(read('dev-stack/ghost-socket.cjs'), /-notmatch '\$\{GHOST_HOLDER_NAMES\.source\}'/);
   const refusals = src.split('Refusing to start the backend').length - 1;

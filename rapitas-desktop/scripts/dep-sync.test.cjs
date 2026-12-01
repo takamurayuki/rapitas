@@ -359,11 +359,14 @@ describe('syncForLaunch (dev.js startup and post-pull restart)', () => {
 // The module is only useful if it is called. These read the call sites, so a
 // later edit that drops the wiring goes red here instead of silently.
 describe('wiring', () => {
-  const devSource = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
+  const read = (...parts) => fs.readFileSync(path.join(__dirname, ...parts), 'utf8');
+  const devSource = read('dev.js');
+  const syncSource = read('dev-stack', 'backend', 'dependency-sync.cjs');
+  const restartSource = read('dev-stack', 'backend', 'restart.cjs');
 
   test('dev.js syncs before startup and before a backend restart', () => {
-    assert.ok(devSource.includes("require('./dep-sync.cjs')"), 'dev.js must require dep-sync');
-    const helper = devSource.slice(devSource.indexOf('function runDependencySync('));
+    assert.ok(syncSource.includes("require('../../dep-sync.cjs')"), 'dep-sync must be required');
+    const helper = syncSource.slice(syncSource.indexOf('function runDependencySync('));
     assert.ok(helper.indexOf('syncForLaunch(') !== -1, 'runDependencySync must call syncForLaunch');
     const mainBody = devSource.slice(devSource.indexOf('async function main()'));
     const startupCall = mainBody.indexOf("runDependencySync('startup')");
@@ -371,7 +374,9 @@ describe('wiring', () => {
       startupCall !== -1 && startupCall < mainBody.indexOf('syncDatabaseAndGenerateClient()'),
       'main() must sync dependencies before Prisma generate and startBackend',
     );
-    const restart = devSource.slice(devSource.indexOf('async function restartBackendInner('));
+    const restart = restartSource.slice(
+      restartSource.indexOf('async function restartBackendInner('),
+    );
     const restartCall = restart.indexOf("runDependencySync('restart')");
     assert.ok(
       restartCall !== -1 && restartCall < restart.indexOf('startBackend()'),

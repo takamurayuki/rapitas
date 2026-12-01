@@ -64,8 +64,8 @@ const {
   createWatchdogTick,
   createProcessSampler,
 } = require('./frontend-watch/index.cjs');
-const { backendHandleAfterStop, backendStartRetryPlan } = require('./ghost-socket-recovery.cjs');
 const devStack = require('./dev-stack/index.cjs');
+const { createBackendControl } = require('./dev-stack/backend/index.cjs');
 const { hasListenEntry, getListeningPids, isProcessRunning } = devStack;
 const { waitForPortRelease, waitForBackendReady, tryGracefulShutdownSync } = devStack;
 const { createProcessIdentity, createStrayHelperKillers, createGhostSocket } = devStack;
@@ -78,7 +78,6 @@ const { forceKillPid, killProcessTree: killChildTree } = devOwner;
 const OWN_BACKEND = devOwner.ALLOW_OWN_BACKEND;
 const own = (source, reason, extra) => ({ source, backendPolicy: OWN_BACKEND, reason, ...extra });
 const { maybeRebuildTauri } = require('./tauri-rebuild.cjs');
-const { syncForLaunch } = require('./dep-sync.cjs');
 const { pullOnLaunch, describePull, isPullEnabled, recordPullOnLaunch } = require('./dev-pull.cjs');
 // ─── セッションログ ───
 // NOTE: dev.js の出力は起動したターミナルにしか残らない。2026-10-31、dev.js が
@@ -160,26 +159,6 @@ function isPortListening(port) {
  */
 function killProcessTree(childProcess, source = 'dev:child-tree', backendPolicy) {
   killChildTree(childProcess, { source, backendPolicy });
-}
-
-/**
- * バックエンドプロセスが終了するまで待機する
- * @param {number} timeoutMs タイムアウト(ミリ秒)
- * @returns {Promise<boolean>} プロセスが正常に終了したか
- */
-function waitForProcessExit(childProcess, timeoutMs = 15000) {
-  if (!childProcess || childProcess.killed || childProcess.exitCode !== null) {
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      resolve(false);
-    }, timeoutMs);
-    childProcess.on('exit', () => {
-      clearTimeout(timer);
-      resolve(true);
-    });
-  });
 }
 
 // ─── メイン処理 ───
@@ -285,6 +264,9 @@ let actualFrontendPort = FRONTEND_PORT;
 let isHotRestarting = false;
 let fileWatchers = [];
 let lastRestartCompletedAt = 0;
+// Set when a dependency sync failed: the liveness check must not bring the
+// frontend back on the tree that failed to install.
+let dependencySyncBlocked = false;
 
 // ─── dev-stack wiring ───
 // NOTE: The shared state stays here: the modules read the live handles through
@@ -349,6 +331,88 @@ const { syncDatabaseAndGenerateClient } = createPrismaPrepare({
   dbPath: DESKTOP_DB_PATH,
 });
 
+// NOTE: Backend start/stop/restart live in dev-stack/backend/ (task 1655). They
+// read and write the variables above only through these accessors, at the time
+// of use: some (isCleaningUp) do not exist yet while the control is built.
+const backendState = {
+  get backend() {
+    return backend;
+  },
+  set backend(value) {
+    backend = value;
+  },
+  get isBackendRestarting() {
+    return isBackendRestarting;
+  },
+  set isBackendRestarting(value) {
+    isBackendRestarting = value;
+  },
+  get isHotRestarting() {
+    return isHotRestarting;
+  },
+  set isHotRestarting(value) {
+    isHotRestarting = value;
+  },
+  get lastRestartCompletedAt() {
+    return lastRestartCompletedAt;
+  },
+  set lastRestartCompletedAt(value) {
+    lastRestartCompletedAt = value;
+  },
+  get dependencySyncBlocked() {
+    return dependencySyncBlocked;
+  },
+  set dependencySyncBlocked(value) {
+    dependencySyncBlocked = value;
+  },
+  get isCleaningUp() {
+    return isCleaningUp;
+  },
+  get frontend() {
+    return frontend;
+  },
+  get actualBackendPort() {
+    return actualBackendPort;
+  },
+  get actualFrontendPort() {
+    return actualFrontendPort;
+  },
+};
+const {
+  startBackend,
+  stopBackendCompletely,
+  runDependencySync,
+  restartBackend,
+  hotRestartBackend,
+} = createBackendControl({
+  state: backendState,
+  log,
+  devSessionLog,
+  useWatch,
+  repoRoot: REPO_ROOT,
+  backendDir: BACKEND_DIR,
+  dataDir: DESKTOP_DATA_DIR,
+  dbPath: DESKTOP_DB_PATH,
+  ownBackendPolicy: OWN_BACKEND,
+  ownerToken,
+  killProcessTree,
+  sleepSync,
+  pullLatestOnLaunch,
+  restartFrontend,
+  frontendNextCacheIsStale,
+  kickTauriRebuild,
+  hasListenEntry,
+  getListeningPids,
+  forceKillAllOnPort,
+  waitForPortRelease,
+  writeBackendPidFile,
+  removeBackendPidFile,
+  killStrayBunProcesses,
+  killStrayPlaywrightWorkers,
+  killStrayBackendHelpers,
+  syncDatabaseAndGenerateClient,
+});
+
 /**
  * フロントエンドの生成レジストリ（messages/{ja,en}.json・agents パネル一覧）を
  * フラグメントから再生成する。バックエンド（backlog-scheduler.ts）・フロント
@@ -384,556 +448,11 @@ function generateRouteBarrels() {
   }
 }
 
-// 再起動要求を示す終了コード
-const RESTART_EXIT_CODE = 75;
-
-// Bunクラッシュ（Segmentation fault等）を示す終了コード
-// 134=SIGABRT, 139=SIGSEGV, 3=Bun "Internal assertion failure" panic
-// (Bun panics on Windows surface as exit code 3 at the bun script wrapper layer.)
-const BUN_CRASH_EXIT_CODES = [3, 134, 139];
-
-// クラッシュリカバリの設定
-const MAX_CRASH_RETRIES = 3;
-const CRASH_RETRY_DELAY_MS = 2000;
-const CRASH_WINDOW_MS = 30000; // この期間内のクラッシュ回数をカウント
-let crashTimestamps = [];
-
-/**
- * バックエンドプロセスを起動する
- * @param {number} retryCount - クラッシュリカバリのリトライ回数（内部使用）
- */
-/** 再起動後、ポートで待ち受けているか確かめるまでの猶予。 */
-const BACKEND_LIVENESS_GRACE_MS = 45000;
-
-/**
- * 再起動を試みた後、バックエンドが実際に応答しているか確かめる。
- *
- * `startBackend` はプロセスを起こすだけで、起動できたことは保証しない。起動時に
- * 例外を投げればプロセスは死に、exit ハンドラが再び拾う——が、プロセスが残ったまま
- * 待ち受けないケースは誰も拾わない。ここで一度だけ確かめて、駄目なら黙らずに言う。
- */
-async function verifyBackendListening() {
-  try {
-    const res = await fetch(`http://127.0.0.1:${actualBackendPort}/health`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) return;
-  } catch {
-    // 応答なし = 下記へ
-  }
-  console.error(`\n❌ Backend was restarted but is not answering on port ${actualBackendPort}.`);
-  console.error(`  Every UI screen will sit loading until this is resolved.`);
-  notifyBackendDown(crashTimestamps.length);
-}
-
-/**
- * バックエンドが自動回復を諦めたことを、コンソール以外にも届ける。
- *
- * 2026-08-27 の停止は、まさにコンソールにしか出ない（実際には出てすらいなかった）
- * ことが問題だった。dev.js のログを常時見ている人はいない。OSの通知に出せば、
- * 画面が読み込み中のまま放置される前に気づける。
- *
- * 失敗しても無視する（通知の失敗で開発サーバーを止めない）。
- * @param {number} crashes - ウィンドウ内のクラッシュ回数
- */
-function notifyBackendDown(crashes) {
-  showBalloon(
-    'rapitas: バックエンドが停止しました',
-    `${crashes}回連続でクラッシュし自動回復を停止。手動で再起動してください。`,
-  );
-}
-
-/**
- * Best-effort Windows balloon notification; a no-op elsewhere.
- *
- * @param {string} title - Balloon title / 通知タイトル
- * @param {string} body - Balloon text / 通知本文
- */
-function showBalloon(title, body) {
-  try {
-    // PowerShell のバルーン通知。Windows 以外では何も起きない。
-    const ps = [
-      '[reflection.assembly]::LoadWithPartialName("System.Windows.Forms") | Out-Null;',
-      '$n = New-Object System.Windows.Forms.NotifyIcon;',
-      '$n.Icon = [System.Drawing.SystemIcons]::Error;',
-      '$n.BalloonTipTitle = "' + title + '";',
-      '$n.BalloonTipText = "' + body + '";',
-      '$n.Visible = $true; $n.ShowBalloonTip(20000); Start-Sleep -Seconds 6; $n.Dispose();',
-    ].join(' ');
-    spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    }).unref();
-  } catch {
-    // 通知は best-effort。
-  }
-}
-
-let backendStartRetries = 0;
-let backendStartRetryTimer = null;
-
-/**
- * Try the backend start again later. A refused start used to be final: on
- * 2026-11-20 another project's dev server held :3001 for half an hour after it
- * left, and nothing retried once it was gone. It then gave up after 20
- * retries, which needed a manual app restart twice on 2026-11-23; it now never
- * gives up (backendStartRetryPlan).
- */
-function scheduleBackendStartRetry() {
-  if (backendStartRetryTimer) return;
-  backendStartRetries += 1;
-  const plan = backendStartRetryPlan(backendStartRetries);
-  if (plan.notify) {
-    log.warn(
-      `Backend still cannot start after ${backendStartRetries - 1} retries — port ${actualBackendPort} is held. Retrying every ${plan.delayMs / 1000}s.`,
-    );
-    showBalloon(
-      'rapitas: バックエンドを起動できません',
-      `ポート ${actualBackendPort} を別のプロセスが掴んでいます。1分ごとに自動で再試行を続けます。`,
-    );
-  }
-  console.log(
-    `  Retrying the backend start in ${plan.delayMs / 1000}s (attempt ${backendStartRetries})...`,
-  );
-  backendStartRetryTimer = setTimeout(() => {
-    backendStartRetryTimer = null;
-    startBackend();
-  }, plan.delayMs);
-}
-
 let cachedOwnerToken;
 /** This dev.js's identity for the servers it starts; read once (dev-owner.cjs). */
 function ownerToken() {
   if (cachedOwnerToken === undefined) cachedOwnerToken = devOwner.resolveOwnerToken();
   return cachedOwnerToken;
-}
-
-function startBackend(retryCount = 0) {
-  // 二重 spawn の最後の歯止め。`backend` は単一変数なので、生きているプロセスを
-  // 上書きすると前のプロセスが追跡不能のまま :3001 を LISTEN し続ける
-  // (2026-10-10 に 3 重起動として実測)。ガードを足した今も、将来新しい呼び出し
-  // 経路が増えたときに静かに再発させないため、ここで弾いて理由を残す。
-  if (backend && backend.exitCode === null && backend.signalCode === null) {
-    console.error(
-      `❌ Refusing to start a second backend: PID ${backend.pid} is still running. ` +
-        'Stop it first (stopBackendCompletely) — overwriting the handle leaks a ' +
-        'process that keeps :3001 LISTENING.',
-    );
-    return;
-  }
-
-  // 誰かがまだバックエンドポートを掴んでいるなら、重ねて bind しない。
-  // Windows では同一 addr:port への二重 bind が成立してしまい、接続が新旧の
-  // ソケットに分散する(2026-10-10 実測: 生存3つ + 死んだPIDのゴースト1つが
-  // 同時 LISTEN し、接続はゴーストに吸われて全滅した)。起動を止めて理由を
-  // 出すほうが、黙って4つ目を作るより回復が早い。
-  // A ghost (listening, owner dead) is not in getListeningPids, so the check
-  // below used to pass and the new backend bound beside it (2026-11-20).
-  if (hasListenEntry(actualBackendPort) && getListeningPids(actualBackendPort).size === 0) {
-    if (!forceKillAllOnPort(actualBackendPort)) {
-      console.error(
-        `❌ Refusing to start the backend: a ghost socket still holds port ${actualBackendPort}.`,
-      );
-      scheduleBackendStartRetry();
-      return;
-    }
-  }
-  const holders = [...getListeningPids(actualBackendPort)].filter((p) => p !== process.pid);
-  if (holders.length > 0) {
-    console.error(
-      `❌ Refusing to start the backend: port ${actualBackendPort} is still held by PID(s) ` +
-        `${holders.join(', ')}. Binding a second socket on the same port splits incoming ` +
-        'connections between them. Reclaim the port first (forceKillAllOnPort / ' +
-        'killGhostHandleHolders) — a held port is recoverable, a duplicate backend is not.',
-    );
-    scheduleBackendStartRetry();
-    return;
-  }
-  backendStartRetries = 0;
-
-  // Always use dev:stable (no bun --watch) to ensure graceful shutdown handlers run
-  const backendScript = 'dev:stable';
-  if (retryCount === 0) {
-    console.log(`\nBackend mode: dev:stable ${useWatch ? '(fs.watch hot reload)' : '(stable)'}`);
-  } else {
-    console.log(`\n🔄 Crash recovery attempt ${retryCount}/${MAX_CRASH_RETRIES}...`);
-  }
-
-  // NOTE: The owner token lets the backend stop itself when this dev.js is gone
-  // (task 1575). Every start, including the exit-75 restart, comes through here.
-  backend = spawn('bun', ['run', backendScript], {
-    cwd: BACKEND_DIR,
-    stdio: 'inherit',
-    shell: true,
-    env: devOwner.buildOwnedEnv(
-      {
-        ...process.env,
-        TAURI_BUILD: 'true',
-        RAPITAS_DB_PROVIDER: 'sqlite',
-        DATABASE_URL: `file:${DESKTOP_DB_PATH}`,
-        RAPITAS_DATA_DIR: DESKTOP_DATA_DIR,
-        PORT: String(actualBackendPort),
-      },
-      ownerToken(),
-    ),
-  });
-  // Exact birth for the restart path; falls back to the spawn window.
-  devOwner.recordSpawnIdentitySync(backend);
-
-  if (backend.pid) {
-    writeBackendPidFile(backend.pid);
-  }
-
-  backend.on('error', (err) => console.error('Backend error:', err));
-
-  // 再起動要求の終了コードとクラッシュリカバリを監視
-  backend.on('exit', (code) => {
-    if (isCleaningUp) return; // cleanup中の終了は無視
-    if (code === RESTART_EXIT_CODE) {
-      console.log(
-        `\n🔄 Backend exited with restart code (${RESTART_EXIT_CODE}), initiating restart...`,
-      );
-      // プロセスは既に終了済みなのでシャットダウンAPIの呼び出しをスキップ
-      restartBackend(true).catch((err) => {
-        console.error('❌ Backend restart failed:', err);
-      });
-      return;
-    }
-
-    // 正常終了(0)以外はすべてクラッシュとして扱う。
-    //
-    // 以前は BUN_CRASH_EXIT_CODES に列挙した終了コードだけを回復対象にしていた。
-    // 2026-08-27、blobワーカー内の未捕捉例外でバックエンドが通常の異常終了をした
-    // ところ、列挙に無いため素通りし、再起動もメッセージも出ないまま75分間停止した。
-    // ユーザーが画面の異常に気づくまで誰も分からなかった。
-    //
-    // dev.js から見れば意図しない終了はすべてクラッシュである。「どの終了コードなら
-    // 死んでよいか」を列挙する設計自体が誤りだった。
-    // NOTE: Exit 0 stays "stopped on purpose" — the startup port retry stops the
-    // backend without isBackendRestarting, so restarting here could double-start
-    // it. The backend exits non-zero on failure (exit-policy.ts); this line only
-    // makes an unexplained clean exit visible instead of silent.
-    if (code === 0 && !isBackendRestarting) {
-      log.warn('Backend exited with code 0 without a restart request — not restarting it.');
-    }
-
-    if (code !== 0) {
-      const now = Date.now();
-      // 古いクラッシュタイムスタンプを除去
-      crashTimestamps = crashTimestamps.filter((t) => now - t < CRASH_WINDOW_MS);
-      crashTimestamps.push(now);
-
-      const crashKind =
-        code === 3
-          ? 'Internal assertion failure (Bun panic)'
-          : code === 134
-            ? 'SIGABRT (assertion / abort)'
-            : code === 139
-              ? 'SIGSEGV (segmentation fault)'
-              : code === null
-                ? 'terminated by signal'
-                : 'unexpected exit (uncaught exception?)';
-      console.error(`\n⚠️ Backend exited unexpectedly: code ${code} (${crashKind})`);
-
-      if (crashTimestamps.length <= MAX_CRASH_RETRIES) {
-        console.log(
-          `  Auto-recovering in ${CRASH_RETRY_DELAY_MS}ms... (crash ${crashTimestamps.length}/${MAX_CRASH_RETRIES} in last ${CRASH_WINDOW_MS / 1000}s)`,
-        );
-        backend = null;
-        setTimeout(async () => {
-          // ポートが解放されるのを待つ
-          try {
-            await waitForPortRelease(actualBackendPort, 5000);
-          } catch {
-            // ポート未解放でも試行
-          }
-          // NOTE: The most common crash right after a merge is a dependency the
-          // pulled code needs but node_modules lacks (2026-11-07: `qrcode`).
-          // Retrying on the same tree crashes the same way; sync it first.
-          if (!runDependencySync('restart')) return;
-          startBackend(crashTimestamps.length);
-
-          // 起動を試みても、上がったかどうかは別の話。プロセスは残るが
-          // ポートで待ち受けないケース（起動時例外など）を検知して黙らせない。
-          setTimeout(() => {
-            void verifyBackendListening();
-          }, BACKEND_LIVENESS_GRACE_MS);
-        }, CRASH_RETRY_DELAY_MS);
-      } else {
-        console.error(
-          `\n❌ Backend crashed ${crashTimestamps.length} times in ${CRASH_WINDOW_MS / 1000}s. Stopping auto-recovery.`,
-        );
-        console.error(`  THE BACKEND IS NOW DOWN AND WILL NOT COME BACK ON ITS OWN.`);
-        console.error(`  Every UI screen will sit loading until it is restarted manually.`);
-        if (BUN_CRASH_EXIT_CODES.includes(code)) {
-          console.error(`  Bun runtime crash — try upgrading Bun: bun upgrade`);
-        }
-        notifyBackendDown(crashTimestamps.length);
-      }
-    }
-  });
-}
-
-/**
- * バックエンドを完全に停止する（グレースフルシャットダウン→ポート解放確認）
- * @param {boolean} skipShutdownApi - trueの場合、プロセスが既に終了済みなのでシャットダウンAPIの呼び出しをスキップ
- */
-async function stopBackendCompletely(skipShutdownApi = false) {
-  // NOTE: A start-retry armed by a refused start must not fire while this stop
-  // awaits the port release: it spawned a backend in that window and the stop
-  // then dropped its handle, so a second backend started beside it
-  // (2026-11-23 06:53). The caller that stops decides when to start again.
-  if (backendStartRetryTimer) {
-    clearTimeout(backendStartRetryTimer);
-    backendStartRetryTimer = null;
-  }
-  const stoppedBackend = backend;
-  const isRunning = backend && !backend.killed && backend.exitCode === null;
-
-  if (!skipShutdownApi && isRunning) {
-    console.log('  Requesting graceful shutdown of backend...');
-
-    // HTTPでシャットダウンAPIを呼び出す
-    try {
-      const http = require('http');
-      await new Promise((resolve, reject) => {
-        const req = http.request(
-          {
-            hostname: '127.0.0.1',
-            port: actualBackendPort,
-            path: '/agents/shutdown',
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            timeout: 5000,
-          },
-          (res) => {
-            let data = '';
-            res.on('data', (chunk) => {
-              data += chunk;
-            });
-            res.on('end', () => {
-              console.log(`  Shutdown API response: ${res.statusCode}`);
-              resolve(data);
-            });
-            res.on('error', () => resolve(data)); // レスポンスエラーは無視
-          },
-        );
-        req.on('error', (err) => {
-          if (err.code === 'ECONNRESET') {
-            // ECONNRESET = バックエンドがシャットダウンリクエストを受信し、
-            // ソケットを閉じた可能性が高い。成功とみなしてプロセス終了を待つ。
-            console.log('  Shutdown request sent (connection reset - backend is shutting down)');
-            resolve('ECONNRESET');
-          } else {
-            console.log(`  Shutdown API unavailable (${err.code || err.message}), will force stop`);
-            reject(err);
-          }
-        });
-        req.on('timeout', () => {
-          req.destroy();
-          reject(new Error('timeout'));
-        });
-        req.end();
-      });
-
-      // プロセスの終了を待機（最大20秒 - グレースフルシャットダウンには時間がかかる）
-      console.log('  Waiting for backend process to exit...');
-      const exited = await waitForProcessExit(backend, 20000);
-      if (!exited) {
-        console.log('  Backend did not exit in time, forcing stop...');
-        killProcessTree(backend, 'dev-restart-backend', OWN_BACKEND);
-        // 強制終了後、ソケットクリーンアップのために追加待機
-        sleepSync(1500);
-      } else {
-        console.log('  Backend stopped gracefully.');
-        // グレースフルシャットダウン後もソケットクリーンアップのために少し待機
-        sleepSync(500);
-      }
-    } catch {
-      // シャットダウンAPIが応答しない場合はフォールバック: 強制終了
-      if (isRunning) {
-        killProcessTree(backend, 'dev-restart-backend', OWN_BACKEND);
-        console.log('  Backend force-stopped.');
-      }
-    }
-  } else if (!isRunning) {
-    console.log('  Backend process already exited.');
-  }
-
-  // ポートが完全に解放されるまで待機
-  try {
-    await waitForPortRelease(actualBackendPort, 20000);
-    console.log(`  Port ${actualBackendPort} released successfully.`);
-  } catch {
-    console.log(`  Port ${actualBackendPort} not yet released, forcing cleanup...`);
-    const released = forceKillAllOnPort(actualBackendPort);
-    if (released) {
-      console.log(`  Port ${actualBackendPort} released after force cleanup.`);
-    } else {
-      console.log(`  Port ${actualBackendPort} still not released (will auto-clear).`);
-    }
-  }
-
-  // Clear only the handle this stop began with (backendHandleAfterStop).
-  backend = backendHandleAfterStop(backend, stoppedBackend);
-  if (backend === null) removeBackendPidFile();
-}
-
-// Set when syncForLaunch stopped the frontend to reinstall it; the restart
-// path brings it back once the backend is up.
-let frontendStoppedForDeps = false;
-// Set when a dependency sync failed: the liveness check must not bring the
-// frontend back on the tree that failed to install.
-let dependencySyncBlocked = false;
-
-/**
- * Bring node_modules in line with the committed lockfiles (see dep-sync.cjs).
- * On failure nothing is started: running on dependencies that do not match
- * the code is how the 2026-10-16 Tauri bump broke the next launch.
- *
- * @param {'startup'|'restart'} phase - Caller, for logs / 呼び出し元
- * @returns {boolean} True when it is safe to start / 起動してよいか
- */
-function runDependencySync(phase) {
-  const result = syncForLaunch({
-    repoRoot: REPO_ROOT,
-    log: { info: (m) => console.log(m), warn: (m) => log.warn(m), error: (m) => log.error(m) },
-    stopFrontend: () => {
-      console.log('  Stopping the frontend so its dependencies can be reinstalled...');
-      killProcessTree(frontend);
-      sleepSync(1000);
-      if (hasListenEntry(actualFrontendPort)) forceKillAllOnPort(actualFrontendPort);
-    },
-  });
-  if (result.frontendStopped && phase === 'restart') frontendStoppedForDeps = true;
-  if (result.desktopStale) {
-    showBalloon(
-      'rapitas: デスクトップの依存関係が更新されました',
-      'アプリを再起動すると反映されます (npm run tauri が自動でインストールします)。',
-    );
-  }
-  devSessionLog.appendDevEvent('dep_sync', {
-    phase,
-    ok: result.ok,
-    status: result.status,
-    reason: result.reason,
-    installed: result.installed,
-    failedPackage: result.failedPackage,
-  });
-  if (result.ok) return true;
-  dependencySyncBlocked = true;
-  frontendStoppedForDeps = false;
-  log.error(
-    `Dependency sync failed (${result.reason}) — ${phase === 'restart' ? 'backend restart refused' : 'startup aborted'}.`,
-  );
-  showBalloon(
-    phase === 'restart'
-      ? 'rapitas: 依存関係の更新に失敗し再起動を中止しました'
-      : 'rapitas: 依存関係の更新に失敗し起動を中止しました',
-    `${result.failedPackage || 'toolchain'}: ${result.reason}。ログの手順で修正後、アプリを再起動してください。`,
-  );
-  return false;
-}
-
-/**
- * バックエンドを再起動する（完全停止 → DB同期 → 起動）
- *
- * NOTE: 一時期このステップの後にフロントエンドも毎回リサイクルしていたが
- * (bdaa4e5e)、日常の大半を占める「バックエンドのコードだけ変えた」ケースでも
- * 毎回フロントエンドを数秒間道連れで落とすことになり、その間 useBackendHealth /
- * useExecutingTasksPolling 等のポーリングが軒並みタイムアウトで騒がしくなる
- * (実際にユーザー環境で確認、AbortError の連続ログ)。フロントエンドの再起動が
- * 本当に必要なのは NEXT_PUBLIC_* のようなビルド時env変数を変えた時だけで、
- * それは既に発生源(この変数の値そのもの)で修正済み・レア。バックエンドのみの
- * 再起動に戻し(a7d4bc36以前の挙動)、env変数変更のような例外的なケースは
- * 引き続き手動でのフルプロセス再起動を必要とする。restartFrontend() 自体は
- * メモリwatchdogからの呼び出し用に残す。
- *
- * NOTE: 過去に「再起動しても前のプロセスに接続されたままになり、画面が
- * 読み込み中のまま固まる」という報告があった。stopBackendCompletely は
- * dev.js が spawn した`backend`変数(シェルラッパー)のツリーkillだけを行う
- * ため、それとは別に生き残った残留プロセス — 特に、バックエンドが自分の
- * graceful shutdown フックを経由せず終了した場合(クラッシュ・強制kill)に
- * 残る stray な bun.exe や、プレビュー機能が node で spawn する
- * playwright-worker.mjs (+配下のヘッドレスブラウザ) — は対象外だった。
- * 新しいバックエンドの起動前にこれらを一掃することで、再起動後に古い
- * プロセスへ迷い込む余地を無くす。
- *
- * @param {boolean} processAlreadyExited - trueの場合、プロセスが既に終了済み（シャットダウンAPIスキップ）
- */
-async function restartBackend(processAlreadyExited = false) {
-  if (isBackendRestarting) {
-    console.log('  Backend restart already in progress, skipping...');
-    return;
-  }
-  isBackendRestarting = true;
-  try {
-    await restartBackendInner(processAlreadyExited);
-  } finally {
-    isBackendRestarting = false;
-  }
-}
-
-async function restartBackendInner(processAlreadyExited) {
-  console.log('\n🔄 Restarting backend server...');
-  console.log('  Step 1/6: Stopping backend completely...');
-  await stopBackendCompletely(processAlreadyExited);
-
-  console.log('  Step 2/6: Cleaning up stray processes...');
-  killStrayBunProcesses();
-  killStrayPlaywrightWorkers();
-  killStrayBackendHelpers();
-
-  // NOTE(#1563): the app's 再起動 restarts only the backend, so dev.js lives
-  // on and main() never pulls again — a merge on origin stayed out until a
-  // full dev:tauri relaunch (2026-11-15: the new colours did not show). Pull
-  // here, before the dependency and Prisma steps below, so they see what was
-  // pulled. A no-op after a self-deploy, which has already pulled. A change
-  // to dev.js itself still needs a relaunch; describePull says so.
-  console.log('  Step 3/6: Pulling the latest commits...');
-  await pullLatestOnLaunch('restart');
-
-  // NOTE(#1403): exit 75 follows a self-deploy `git merge --ff-only`, which
-  // never reinstalls. Sync node_modules to the pulled lockfiles while the
-  // backend is down (Windows locks its native files while it runs).
-  console.log('  Step 4/6: Syncing dependencies with the committed lockfiles...');
-  if (!runDependencySync('restart')) return;
-
-  console.log('  Step 5/6: Syncing database and generating Prisma Client...');
-  try {
-    syncDatabaseAndGenerateClient();
-  } catch (err) {
-    console.error('❌ Failed to sync database during restart:', err.message);
-    console.log('  Attempting to start backend without DB sync...');
-  }
-
-  console.log('  Step 6/6: Starting backend...');
-  crashTimestamps = []; // フルリスタート時はクラッシュカウンターをリセット
-  startBackend();
-  console.log('✅ Backend restart completed.');
-  if (frontendStoppedForDeps) {
-    frontendStoppedForDeps = false;
-    restartFrontend('dependencies-reinstalled').catch((err) =>
-      console.error('❌ Frontend restart after dependency sync failed:', err.message || err),
-    );
-  }
-
-  // バックエンド再起動はユーザーが「コード変更を反映したい」タイミング。
-  // フロントは長寿命プロセスで .next キャッシュだけが git HEAD から乖離していく
-  // (2026-08-05 の CPU スピンはこれ: 再起動ボタンでは backend しか再起動されず
-  // stale cache が生き残った)。乖離を検知したらフロントも道連れでリサイクルする。
-  if (frontendNextCacheIsStale()) {
-    console.log("🔄 git HEAD drifted from the frontend's .next build — recycling frontend too...");
-    restartFrontend('next-cache-drift-after-backend-restart').catch((err) =>
-      console.error('❌ Frontend recycle failed:', err.message || err),
-    );
-  }
-
-  // 同じ理由で Rust も見る。exit 75 の自己デプロイは backend の子プロセスを
-  // 撃ち直すだけで dev.js 自身は生き続けるため、main() は二度と走らない。
-  // 起動時だけに置くと、マージで入ってきた Rust 変更が永久に再ビルドされない。
-  kickTauriRebuild('after-backend-restart');
 }
 
 /**
@@ -1032,51 +551,6 @@ async function isAgentExecutionActive() {
     console.log(`  [agent-check] Exception: ${err.message || err}`);
     // APIが応答しない場合は安全側に倒してリスタート許可
     return false;
-  }
-}
-
-/**
- * ホットリスタート: DB同期をスキップした軽量リスタート
- * ファイル変更検出時に使用。stopBackendCompletely() でグレースフルシャットダウンを経由する。
- */
-async function hotRestartBackend() {
-  if (isHotRestarting || isBackendRestarting) {
-    console.log('  Backend restart already in progress, skipping hot restart...');
-    return;
-  }
-  isHotRestarting = true;
-  // full restart 側と同じガードも立てる。別変数のままでは hot と full が
-  // 互いを素通りして二重 spawn になる(2026-10-10 の 3 重起動の経路)。
-  isBackendRestarting = true;
-  try {
-    console.log('\n🔥 Hot-restarting backend server...');
-    console.log('  Step 1/3: Stopping backend completely...');
-    await stopBackendCompletely();
-
-    // Cheap when healthy — the cache check returns after two console.logs — but
-    // it is the only thing that repairs a broken generated client. Without it a
-    // corrupted client survives every hot restart, and hot restart is the path
-    // the auto-update takes, so nothing ever regenerates: on 2026-08-28 a
-    // client carrying a `cpuTimeMs` column that no schema declares survived
-    // 13 hours and every restart, failing every agentExecution query.
-    console.log('  Step 2/3: Verifying the generated Prisma Client...');
-    try {
-      syncDatabaseAndGenerateClient();
-    } catch (err) {
-      console.error('❌ Prisma client check failed during hot restart:', err.message);
-      console.log('  Starting backend anyway — the previous client is still in place.');
-    }
-
-    console.log('  Step 3/3: Starting backend...');
-    crashTimestamps = []; // ホットリスタート時はクラッシュカウンターをリセット
-    startBackend();
-    console.log('✅ Hot restart completed.');
-  } catch (err) {
-    console.error('❌ Hot restart failed:', err.message || err);
-  } finally {
-    isHotRestarting = false;
-    isBackendRestarting = false;
-    lastRestartCompletedAt = Date.now();
   }
 }
 
