@@ -153,6 +153,8 @@ export async function callOllama(
           message?: { content?: string };
           eval_count?: number;
           prompt_eval_count?: number;
+          // Both APIs echo the model that answered.
+          model?: string;
         };
 
         const content = isLlamaServer ? data.choices?.[0]?.message?.content : data.message?.content;
@@ -164,7 +166,7 @@ export async function callOllama(
           ? data.usage?.total_tokens || 0
           : (data.eval_count || 0) + (data.prompt_eval_count || 0);
 
-        return { content, tokensUsed };
+        return { content, tokensUsed, ...(data.model ? { modelName: data.model } : {}) };
       }
 
       // Retry on 503 (model loading) — don't fall back to paid API yet
