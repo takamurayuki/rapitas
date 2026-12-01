@@ -35,6 +35,8 @@ export interface ParkReleaseInput {
   mark: ParkMark;
   /** Item statuses it may be parked from (the runner owns a `running` item). / 対象の状態 */
   fromStatuses: string[];
+  /** 読取時の保存値。操作要求同士の上書きを防ぐ。 */
+  expectedResult?: string | null;
   /** Transition actor and cause (operator: user / theme_slot_released_by_operator). */
   actor?: 'system' | 'user';
   cause?: string;
@@ -70,23 +72,38 @@ export async function parkAndReleaseSlot(
   input: ParkReleaseInput,
   deps: ParkReleaseDeps = {},
 ): Promise<ParkReleaseOutcome> {
-  const outcome = await withTaskLifecycleLock(input.taskId, async () => {
-    const result = await parkQueueItem(prisma, {
+  const park = async (db: PrismaClient) => {
+    const result = await parkQueueItem(db, {
       itemId: input.itemId,
       taskId: input.taskId,
       mark: input.mark,
       fromStatuses: input.fromStatuses,
+      expectedResult: input.expectedResult,
     });
     if (!result) return 'not_queued' as const;
-    const released = await releaseThemeSlot(prisma, input.themeId, input.taskId, 'released');
+    const released = await releaseThemeSlot(
+      db,
+      input.themeId,
+      input.taskId,
+      'released',
+      undefined,
+      // 操作は例外で全体を巻き戻す。runner は再試行後に印を外して再投入する。
+      input.actor === 'user',
+    );
     if (released === 'not_member') {
       // Holding no slot, the mark would only hide the item from dispatch with nothing to free.
-      await unparkQueueItem(prisma, { id: input.itemId, result });
+      await unparkQueueItem(db, { id: input.itemId, result });
       return 'not_member' as const;
     }
-    await recordParked(prisma, input, released);
+    await recordParked(db, input, released);
     return 'parked' as const;
-  });
+  };
+  // 操作理由の保存と枠解放を一体化する。保存失敗なら操作を巻き戻し、再試行できる。
+  const outcome = await withTaskLifecycleLock(input.taskId, () =>
+    input.actor === 'user'
+      ? prisma.$transaction((tx) => park(tx as unknown as PrismaClient))
+      : park(prisma),
+  );
   if (outcome !== 'parked') return outcome;
   logCycleEvent('task.deferred', {
     cause: THEME_SLOT_PARKED_CAUSE,
@@ -136,8 +153,8 @@ async function recordParked(
       },
     });
   } catch (err) {
-    // The mark and the freed slot are the state; the row is the audit trail only.
     log.warn({ err, taskId: input.taskId }, '[park-release] transition write failed');
+    if (input.actor === 'user') throw err;
   }
 }
 
@@ -202,6 +219,7 @@ export async function releaseThemeSlotByOperator(
       },
       // A queued item only: the runner owns a running one.
       fromStatuses: ['queued'],
+      expectedResult: item.result,
       actor: 'user',
       cause: OPERATOR_RELEASE_CAUSE,
       metadata: { reason: request.reason, source: request.source },

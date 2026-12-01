@@ -1,3 +1,6 @@
+import type { PrismaClient } from '../../../../../generated/prisma-postgres';
+import { selectNextTask } from '../../auto-run-selection';
+import type { ParallelFilter } from '../parallel-types';
 /**
  * fake-park-db.test-support
  *
@@ -115,5 +118,117 @@ export function fakeParkDb(opts: {
       findFirst: async () => null,
     },
   };
-  return { prisma, runs, items: opts.items, transitions, autoRunWrites: tar.writes };
+  const transactionalPrisma = {
+    ...prisma,
+    async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
+      const before = structuredClone({ runs, items: opts.items, transitions });
+      try {
+        return await fn(prisma);
+      } catch (error) {
+        runs.splice(0, runs.length, ...before.runs);
+        opts.items.splice(0, opts.items.length, ...before.items);
+        transitions.splice(0, transitions.length, ...before.transitions);
+        throw error;
+      }
+    },
+  };
+  return {
+    prisma: transactionalPrisma,
+    runs,
+    items: opts.items,
+    transitions,
+    autoRunWrites: tar.writes,
+  };
+}
+
+interface Candidate {
+  id: number;
+  priority: string;
+  status?: string;
+}
+
+export function setupParkedSelection(opts: {
+  candidates: Candidate[];
+  items: FakeQueueItem[];
+  head?: number | null;
+  companions?: number[];
+  openPrs?: number[];
+  peerRuns?: Parameters<typeof runningRow>[0][];
+}) {
+  const db = fakeParkDb({
+    runs: [
+      runningRow({
+        themeId: 1,
+        currentTaskId: opts.head ?? null,
+        companionTasksJson: JSON.stringify(
+          (opts.companions ?? []).map((taskId) => ({ taskId, since: 1 })),
+        ),
+      }),
+      ...(opts.peerRuns ?? []).map((r) => runningRow(r)),
+    ],
+    items: opts.items,
+    openPrs: opts.openPrs,
+  });
+  const taskWrites: unknown[] = [];
+  const prisma = {
+    ...db.prisma,
+    userSettings: {
+      findFirst: async () => ({ autoRunMaxConcurrency: 3, workflowDisabledGlobally: false }),
+    },
+    task: {
+      findMany: async () =>
+        opts.candidates.map((c, i) => ({
+          id: c.id,
+          status: c.status ?? 'in-progress',
+          workflowStatus: 'plan_approved',
+          priority: c.priority,
+          createdAt: new Date(1_000 + i),
+          complexityScore: null,
+        })),
+      count: async () => 0,
+      update: async (a: unknown) => taskWrites.push(a),
+      updateMany: async (a: unknown) => taskWrites.push(a),
+    },
+  };
+  const select = (filter?: ParallelFilter) =>
+    filter
+      ? selectNextTask(
+          prisma as unknown as PrismaClient,
+          1,
+          'priority',
+          [],
+          0,
+          null,
+          undefined,
+          filter,
+        )
+      : selectNextTask(prisma as unknown as PrismaClient, 1, 'priority', [], 0);
+  return { db, prisma, select, taskWrites };
+}
+
+/** ????????????????????????????????? */
+export function recheckClientForSelection({
+  db,
+  prisma,
+}: Pick<ReturnType<typeof setupParkedSelection>, 'db' | 'prisma'>) {
+  return {
+    ...prisma,
+    task: {
+      ...prisma.task,
+      findUnique: async () => ({
+        themeId: 1,
+        workflowStatus: 'plan_approved',
+        workflowMode: 'standard',
+        description: '',
+      }),
+    },
+    taskDependency: { findFirst: async () => null },
+    workflowTransition: {
+      ...prisma.workflowTransition,
+      findMany: async (args: { where: { taskId: number } }) =>
+        db.transitions
+          .filter((t) => t.taskId === args.where.taskId)
+          .map((t) => ({ ...t, createdAt: new Date() })),
+    },
+  };
 }

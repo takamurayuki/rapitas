@@ -44,6 +44,7 @@ import {
 } from '../ci-wait/ci-repair-admission';
 
 const log = createLogger('companion-selection');
+const selectingThemes = new WeakMap<PrismaClient, Set<number>>();
 
 // The filter lives in parallel-filter.ts (file-size limit); re-exported here.
 export {
@@ -93,6 +94,24 @@ export type CompanionSelectionResult =
  * @returns Selected task, or why none / 選定結果
  */
 export async function selectCompanionTask(
+  prisma: PrismaClient,
+  themeId: number,
+  order: 'priority' | 'created',
+  deps: CompanionSelectionDeps = {},
+): Promise<CompanionSelectionResult> {
+  const selecting = selectingThemes.get(prisma) ?? new Set<number>();
+  if (selecting.has(themeId)) return { selected: null, reason: 'selection_in_progress' };
+  selectingThemes.set(prisma, selecting);
+  selecting.add(themeId);
+  try {
+    // 待機印を消した直後の候補を、別の選定が未予約の通常候補として取得するのを防ぐ。
+    return await selectCompanionTaskOnce(prisma, themeId, order, deps);
+  } finally {
+    selecting.delete(themeId);
+  }
+}
+
+async function selectCompanionTaskOnce(
   prisma: PrismaClient,
   themeId: number,
   order: 'priority' | 'created',

@@ -14,9 +14,14 @@ import { describe, expect, test } from 'bun:test';
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { selectNextTask } from './auto-run-selection';
 import { buildParkResult, isParkedResult, type ParkMark } from './parallel/parked-mark';
-import { fakeParkDb, type FakeQueueItem } from './parallel/__tests__/fake-park-db.test-support';
-import { runningRow } from './parallel/__tests__/fake-theme-auto-run.test-support';
+import {
+  setupParkedSelection as setup,
+  recheckClientForSelection,
+  type FakeQueueItem,
+} from './parallel/__tests__/fake-park-db.test-support';
 import type { ParallelFilter } from './parallel/parallel-types';
+import { guardParallelRecheck } from './parallel/recheck/recheck-gate';
+import { parkAndReleaseSlot } from './parallel/park-release';
 
 const T0 = Date.now();
 const mark = (over: Partial<ParkMark> = {}): ParkMark => ({
@@ -30,71 +35,6 @@ const mark = (over: Partial<ParkMark> = {}): ParkMark => ({
   ...over,
 });
 
-interface Candidate {
-  id: number;
-  priority: string;
-  status?: string;
-}
-
-function setup(opts: {
-  candidates: Candidate[];
-  items: FakeQueueItem[];
-  head?: number | null;
-  companions?: number[];
-  openPrs?: number[];
-  peerRuns?: Parameters<typeof runningRow>[0][];
-}) {
-  const db = fakeParkDb({
-    runs: [
-      runningRow({
-        themeId: 1,
-        currentTaskId: opts.head ?? null,
-        companionTasksJson: JSON.stringify(
-          (opts.companions ?? []).map((taskId) => ({ taskId, since: 1 })),
-        ),
-      }),
-      ...(opts.peerRuns ?? []).map((r) => runningRow(r)),
-    ],
-    items: opts.items,
-    openPrs: opts.openPrs,
-  });
-  const taskWrites: unknown[] = [];
-  const prisma = {
-    ...db.prisma,
-    userSettings: {
-      findFirst: async () => ({ autoRunMaxConcurrency: 3, workflowDisabledGlobally: false }),
-    },
-    task: {
-      findMany: async () =>
-        opts.candidates.map((c, i) => ({
-          id: c.id,
-          status: c.status ?? 'in-progress',
-          workflowStatus: 'plan_approved',
-          priority: c.priority,
-          createdAt: new Date(1_000 + i),
-          complexityScore: null,
-        })),
-      count: async () => 0,
-      update: async (a: unknown) => taskWrites.push(a),
-      updateMany: async (a: unknown) => taskWrites.push(a),
-    },
-  };
-  const select = (filter?: ParallelFilter) =>
-    filter
-      ? selectNextTask(
-          prisma as unknown as PrismaClient,
-          1,
-          'priority',
-          [],
-          0,
-          null,
-          undefined,
-          filter,
-        )
-      : selectNextTask(prisma as unknown as PrismaClient, 1, 'priority', []);
-  return { db, prisma, select, taskWrites };
-}
-
 const parkedItem = (taskId: number, m: ParkMark = mark()): FakeQueueItem => ({
   id: taskId * 10,
   taskId,
@@ -104,6 +44,21 @@ const parkedItem = (taskId: number, m: ParkMark = mark()): FakeQueueItem => ({
 });
 
 describe('selectNextTask — a parked candidate that still waits is passed over', () => {
+  test('他テーマ照会失敗でも待機印を消さず、次の候補を選ぶ', async () => {
+    const { db, select } = setup({
+      candidates: [
+        { id: 20, priority: 'high' },
+        { id: 21, priority: 'low' },
+      ],
+      items: [parkedItem(20)],
+    });
+    db.prisma.themeAutoRun.findMany = async () => {
+      throw new Error('相手照会失敗');
+    };
+    expect(await select()).toMatchObject({ found: true, taskId: 21 });
+    expect(isParkedResult(db.items[0]!.result)).toBe(true);
+    expect(db.transitions).toHaveLength(0);
+  });
   test('head of the order still waiting on a running opponent → the next candidate is chosen', async () => {
     const { select } = setup({
       candidates: [
@@ -207,6 +162,50 @@ describe('selectNextTask — a parked candidate that still waits is passed over'
 });
 
 describe('selectNextTask — a parked candidate whose wait ended is selected again', () => {
+  test('解除後に相手が再入場したら実装前の確認で再保留し枠を返す', async () => {
+    const { db, prisma, select } = setup({
+      candidates: [{ id: 20, priority: 'high' }],
+      items: [parkedItem(20)],
+    });
+    expect(await select()).toMatchObject({ found: true, taskId: 20 });
+    expect(db.items[0]!.result).toBeNull();
+    db.runs[0]!.currentTaskId = 7;
+    db.runs[0]!.companionTasksJson = JSON.stringify([{ taskId: 20, since: 1 }]);
+    db.items[0]!.status = 'running';
+    const client = recheckClientForSelection({ db, prisma });
+    const gate = await guardParallelRecheck(
+      20,
+      { role: 'implementer', nextStatus: 'in_progress' } as never,
+      { themeId: 1, theme: { workingDirectory: null } },
+      'plan_approved',
+      'standard',
+      {
+        getPrisma: async () => client,
+        readArtifact: async () => '- `rapitas-backend/a.ts`',
+      },
+    );
+    expect(gate).toMatchObject({
+      done: true,
+      result: { holdKind: 'recheck', holdPeerTaskIds: [7] },
+    });
+    if (!gate.done) throw new Error('再保留されていない');
+    expect(
+      await parkAndReleaseSlot(
+        client as unknown as PrismaClient,
+        {
+          taskId: 20,
+          itemId: 200,
+          themeId: 1,
+          workflowStatus: 'plan_approved',
+          fromStatuses: ['running'],
+          mark: mark({ peerTaskIds: gate.result.holdPeerTaskIds }),
+        },
+        { afterRelease: () => {} },
+      ),
+    ).toBe('parked');
+    expect(isParkedResult(db.items[0]!.result)).toBe(true);
+    expect(JSON.parse(db.runs[0]!.companionTasksJson ?? '[]')).toEqual([]);
+  });
   test('the opponent left every slot → selected, mark cleared, re-check mark written', async () => {
     const { db, select, taskWrites } = setup({
       candidates: [

@@ -97,6 +97,38 @@ function setup(opts: {
 
 const run = (db: ReturnType<typeof fakeParkDb>) => db.runs[0]!;
 
+for (const head of [20, 10]) {
+  for (const failures of [1, 3]) {
+    test(`枠${head === 20 ? '先頭' : '同伴'}の書込みが${failures}回失敗しても取り出せない印を残さない`, async () => {
+      const { db, settle, writes } = setup({ head, companions: head === 20 ? [] : [20] });
+      const update = db.prisma.themeAutoRun.updateMany;
+      let attempts = 0;
+      db.prisma.themeAutoRun.updateMany = async (args) => {
+        if (++attempts <= failures) throw new Error('枠の保存失敗');
+        return update(args);
+      };
+      expect(await settle(recheckHeld)).toBe(true);
+      expect(attempts).toBe(failures === 1 ? 2 : 3);
+      expect(db.items[0]!.status).toBe('queued');
+      if (failures === 1) {
+        expect(isParkedResult(db.items[0]!.result)).toBe(true);
+        expect(run(db).currentTaskId).toBe(head === 20 ? null : 10);
+        expect(JSON.parse(run(db).companionTasksJson ?? '[]')).toEqual([]);
+        expect(writes).toEqual([]);
+        expect(db.transitions).toHaveLength(1);
+      } else {
+        expect(db.items[0]!.result).toBeNull();
+        expect(run(db).currentTaskId).toBe(head);
+        expect(JSON.parse(run(db).companionTasksJson ?? '[]')).toEqual(
+          head === 20 ? [] : [{ taskId: 20, since: 1 }],
+        );
+        expect(writes).toEqual([{ status: 'queued', extra: { currentPhase: 'plan_approved' } }]);
+        expect(db.transitions).toHaveLength(0);
+      }
+    });
+  }
+}
+
 describe('settleHeldOrFailedAdvance — a held head or companion gives its slot back', () => {
   test('head: the slot is freed, the item stays queued with the mark, no re-queue write', async () => {
     const { db, settle, writes } = setup({ head: 20, companions: [30] });

@@ -8,6 +8,11 @@
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
+// 実環境の再起動待ちファイルに左右されず、各テストで開始条件を明示する。
+let restartWaiting = false;
+mock.module('../scheduling/auto-restart-merged-code/restart-wait', () => ({
+  isRestartWaitActive: () => restartWaiting,
+}));
 mock.module('./queue-theme-guard', () => ({ isQueueThemeRunning: async () => true }));
 mock.module('./workflow-orchestrator-overlap-guard', () => ({ isOverlapHeld: () => false }));
 mock.module('../observability', () => ({ logCycleEvent: () => {} }));
@@ -88,6 +93,7 @@ const row = (result: string | null) => ({
 
 beforeEach(() => {
   updates.length = 0;
+  restartWaiting = false;
 });
 
 describe('tryDequeueCandidate — parked items', () => {
@@ -112,5 +118,13 @@ describe('tryDequeueCandidate — parked items', () => {
     const result = await tryDequeueCandidate(row(null) as never, 5);
     expect(result).not.toBeNull();
     expect(stored.status).toBe('running');
+  });
+
+  test('再起動待ちの間は、待機印のない項目も取り出さない', async () => {
+    restartWaiting = true;
+    stored = row(null);
+    expect(await tryDequeueCandidate(row(null) as never, 5)).toBeNull();
+    expect(updates).toEqual([]);
+    expect(stored.status).toBe('queued');
   });
 });

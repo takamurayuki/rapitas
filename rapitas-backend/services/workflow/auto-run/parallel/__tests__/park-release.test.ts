@@ -133,6 +133,21 @@ describe('parkAndReleaseSlot', () => {
     expect(await run()).toBe('not_queued');
     expect(db.transitions).toHaveLength(1);
   });
+
+  test('操作経路の枠書込み失敗は巻き戻し、同じ要求で再試行できる', async () => {
+    const { db, run } = setup(20, []);
+    const update = db.prisma.themeAutoRun.updateMany;
+    db.prisma.themeAutoRun.updateMany = async () => {
+      throw new Error('枠の保存失敗');
+    };
+    await expect(run({ actor: 'user' })).rejects.toThrow('枠の保存失敗');
+    expect(db.items[0]!.result).toBeNull();
+    expect(db.items[0]!.status).toBe('running');
+    expect(db.runs[0]!.currentTaskId).toBe(20);
+    db.prisma.themeAutoRun.updateMany = update;
+    expect(await run({ actor: 'user' })).toBe('parked');
+    expect(db.runs[0]!.currentTaskId).toBeNull();
+  });
 });
 
 describe('releaseThemeSlotByOperator — an operator frees the slot without ending the task', () => {
@@ -238,5 +253,29 @@ describe('releaseThemeSlotByOperator — an operator frees the slot without endi
     const { db, release } = operatorSetup({ head: 20, item: { result: parked } });
     expect(await release()).toEqual({ ok: false, reason: 'already_parked' });
     expect(db.items[0]!.result).toBe(parked);
+  });
+
+  test('同時操作で先発の待機印と理由を後発が消さない', async () => {
+    const { db, release, prisma } = operatorSetup({ head: 20 });
+    const results = await Promise.all([release(), release()]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(isParkedResult(db.items[0]!.result)).toBe(true);
+    expect(db.transitions).toHaveLength(1);
+    expect(await selectNextTask(prisma, 1, 'priority', [], 0)).toMatchObject({ found: false });
+  });
+
+  test('監査保存失敗は成功にせず、枠と印を戻して再試行できる', async () => {
+    const { db, release } = operatorSetup({ head: 20 });
+    const create = db.prisma.workflowTransition.create;
+    db.prisma.workflowTransition.create = async () => {
+      throw new Error('監査保存失敗');
+    };
+    await expect(release()).rejects.toThrow('監査保存失敗');
+    expect(db.runs[0]!.currentTaskId).toBe(20);
+    expect(db.items[0]!.result).toBeNull();
+    expect(db.transitions).toHaveLength(0);
+    db.prisma.workflowTransition.create = create;
+    expect((await release()).ok).toBe(true);
+    expect(db.transitions).toHaveLength(1);
   });
 });

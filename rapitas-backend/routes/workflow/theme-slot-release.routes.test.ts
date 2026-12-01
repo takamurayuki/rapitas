@@ -8,6 +8,8 @@
  * reason is required and bounded. Outcomes map to 404 / 409.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { fakeParkDb } from '../../services/workflow/auto-run/parallel/__tests__/fake-park-db.test-support';
+import { runningRow } from '../../services/workflow/auto-run/parallel/__tests__/fake-theme-auto-run.test-support';
 
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
@@ -16,13 +18,18 @@ type Outcome =
   | { ok: true; themeId: number; until: string }
   | { ok: false; reason: 'not_found' | 'not_in_slot' | 'running' | 'already_parked' };
 let outcome: Outcome = { ok: true, themeId: 3, until: '2026-11-28T16:00:00.000Z' };
+const actualRelease = {
+  ...(await import('../../services/workflow/auto-run/parallel/park-release')),
+};
+const realRelease = actualRelease.releaseThemeSlotByOperator;
+let realDb: Parameters<typeof realRelease>[0] | null = null;
 const releaseThemeSlotByOperator = mock(
   async (_prisma: unknown, _taskId: number, _request: { reason: string; source: string }) =>
-    outcome,
+    realDb ? realRelease(realDb, _taskId, _request, { afterRelease: () => {} }) : outcome,
 );
 mock.module('../../services/workflow/auto-run/parallel/park-release', () => ({
   releaseThemeSlotByOperator,
-  parkAndReleaseSlot: async () => 'parked',
+  parkAndReleaseSlot: actualRelease.parkAndReleaseSlot,
   THEME_SLOT_PARKED_CAUSE: 'theme_slot_parked',
   OPERATOR_RELEASE_CAUSE: 'theme_slot_released_by_operator',
   OPERATOR_HOLD_MS: 30 * 60_000,
@@ -47,12 +54,54 @@ const post = (
   );
 
 beforeEach(() => {
+  realDb = null;
   outcome = { ok: true, themeId: 3, until: '2026-11-28T16:00:00.000Z' };
   releaseThemeSlotByOperator.mockClear();
   recordTransition.mockClear();
 });
 
 describe('POST /workflow/tasks/:taskId/release-theme-slot', () => {
+  test('queued読取後にrunnerが取得した場合は409で枠と実行を保持する', async () => {
+    const db = fakeParkDb({
+      runs: [runningRow({ themeId: 3, currentTaskId: 5, companionTasksJson: '[]' })],
+      items: [{ id: 50, taskId: 5, themeId: 3, status: 'queued', result: null }],
+    });
+    const read = db.prisma.workflowQueueItem.findFirst;
+    db.prisma.workflowQueueItem.findFirst = async (args) => {
+      const snapshot = { ...(await read(args))! };
+      db.items[0]!.status = 'running';
+      return snapshot;
+    };
+    realDb = {
+      ...db.prisma,
+      task: {
+        findUnique: async () => ({ themeId: 3, workflowStatus: 'plan_approved' }),
+      },
+    } as unknown as Parameters<typeof realRelease>[0];
+    expect((await post({ reason: REASON })).status).toBe(409);
+    expect(db.items[0]).toMatchObject({ status: 'running', result: null });
+    expect(db.runs[0]!.currentTaskId).toBe(5);
+    expect(db.transitions).toHaveLength(0);
+  });
+
+  test('理由の保存失敗はHTTP成功を返さず、枠を保持する', async () => {
+    const db = fakeParkDb({
+      runs: [runningRow({ themeId: 3, currentTaskId: 5, companionTasksJson: '[]' })],
+      items: [{ id: 50, taskId: 5, themeId: 3, status: 'queued', result: null }],
+    });
+    db.prisma.workflowTransition.create = async () => {
+      throw new Error('監査保存失敗');
+    };
+    realDb = {
+      ...db.prisma,
+      task: {
+        findUnique: async () => ({ themeId: 3, workflowStatus: 'plan_approved' }),
+      },
+    } as unknown as Parameters<typeof realRelease>[0];
+    expect((await post({ reason: REASON })).status).toBe(500);
+    expect(db.runs[0]!.currentTaskId).toBe(5);
+    expect(db.items[0]!.result).toBeNull();
+  });
   test('releases with the operator header and a reason; the task is not ended', async () => {
     const res = await post({ reason: REASON });
     expect(res.status).toBe(200);

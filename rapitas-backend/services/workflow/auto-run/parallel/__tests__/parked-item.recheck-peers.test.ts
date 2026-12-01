@@ -78,6 +78,17 @@ describe('recheck park — opponents read like the re-check reads them', () => {
     const db = fakeParkDb({ items: [], slotReadFails: true });
     expect(await isParkedItemStillHeld(asPrisma(db), parked())).toBe(true);
   });
+
+  test.each(['theme', 'themeAutoRun', 'workflowQueueItem'] as const)(
+    '他テーマの%s照会が失敗したら待機を維持する',
+    async (model) => {
+      const db = fakeParkDb({ items: [] });
+      db.prisma[model].findMany = async () => {
+        throw new Error('相手照会失敗');
+      };
+      expect(await isParkedItemStillHeld(asPrisma(db), parked())).toBe(true);
+    },
+  );
 });
 
 describe('overlap / dependency inputs', () => {

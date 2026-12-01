@@ -52,11 +52,22 @@ const queue = (prisma: PrismaClient) => prisma.workflowQueueItem as unknown as Q
  */
 export async function parkQueueItem(
   prisma: PrismaClient,
-  args: { itemId: number; taskId: number; mark: ParkMark; fromStatuses: string[] },
+  args: {
+    itemId: number;
+    taskId: number;
+    mark: ParkMark;
+    fromStatuses: string[];
+    expectedResult?: string | null;
+  },
 ): Promise<string | null> {
   const result = buildParkResult(args.mark);
   const res = await queue(prisma).updateMany({
-    where: { id: args.itemId, taskId: args.taskId, status: { in: args.fromStatuses } },
+    where: {
+      id: args.itemId,
+      taskId: args.taskId,
+      status: { in: args.fromStatuses },
+      ...(args.expectedResult !== undefined ? { result: args.expectedResult } : {}),
+    },
     data: { status: 'queued', result },
   });
   return res.count === 1 ? result : null;
@@ -136,7 +147,7 @@ export async function loadRecheckPeerTaskIds(
 ): Promise<Set<number>> {
   const set = await readThemeActiveSet(prisma, themeId);
   if (!set.readable) throw new Error(`theme ${themeId} running set unreadable`);
-  const peers = await loadRepositoryPeerActiveTasks(prisma, themeId);
+  const peers = await loadRepositoryPeerActiveTasks(prisma, themeId, { strict: true });
   return new Set<number>([
     ...(set.headTaskId != null ? [set.headTaskId] : []),
     ...set.companions.map((c) => c.taskId),

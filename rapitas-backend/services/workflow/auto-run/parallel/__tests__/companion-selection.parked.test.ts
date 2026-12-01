@@ -35,6 +35,9 @@ mock.module('../../../../scheduling/auto-restart-merged-code/restart-wait', () =
 }));
 
 const { selectCompanionTask } = await import('../companion-selection');
+const { selectNextTask } = await import('../../auto-run-selection');
+const { releaseThemeSlot } = await import('../theme-active-set');
+const { releaseThemeSlotByOperator } = await import('../park-release');
 const { buildParkResult, isParkedResult } = await import('../parked-mark');
 
 afterAll(async () => {
@@ -43,6 +46,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  await db.taskDependency.deleteMany();
   await db.workflowQueueItem.deleteMany();
   await db.workflowTransition.deleteMany();
   await db.themeAutoRun.deleteMany();
@@ -132,4 +136,84 @@ test('two selections racing for a released parked task: only one clears the mark
       where: { taskId: s.p.id, cause: 'parallel_recheck_pending' },
     }),
   ).toBeGreaterThanOrEqual(1);
+}, 15_000);
+
+test.each(['先頭', '同伴'] as const)(
+  '%s選定は依存候補を飛ばし、依存完了後に同じ段階から選ぶ',
+  async (role) => {
+    const s = await seed(() => 999_999);
+    await db.workflowQueueItem.update({
+      where: { id: s.pItem.id },
+      data: {
+        result: buildParkResult({
+          kind: 'dependency',
+          peerTaskIds: [s.d.id],
+          peerPrNumbers: [],
+          files: [],
+          since: new Date().toISOString(),
+          until: null,
+          reason: '依存先の完了待ち',
+        }),
+      },
+    });
+    await db.taskDependency.create({ data: { taskId: s.p.id, dependsOnTaskId: s.d.id } });
+    const pick = async () =>
+      role === '同伴'
+        ? (await selectCompanionTask(db as never, s.themeId, 'priority', s.deps)).selected
+        : (await selectNextTask(db as never, s.themeId, 'priority', [s.h.id], 0)).taskId;
+    expect(await pick()).toBe(s.c.id);
+    expect(
+      isParkedResult(
+        (await db.workflowQueueItem.findUniqueOrThrow({ where: { id: s.pItem.id } })).result,
+      ),
+    ).toBe(true);
+    if (role === '同伴') await releaseThemeSlot(db as never, s.themeId, s.c.id, 'released');
+    await db.task.update({ where: { id: s.d.id }, data: { status: 'done' } });
+    expect(await pick()).toBe(s.p.id);
+    expect(
+      (await db.workflowQueueItem.findUniqueOrThrow({ where: { id: s.pItem.id } })).result,
+    ).toBeNull();
+    expect(await db.task.findUnique({ where: { id: s.p.id } })).toMatchObject({
+      status: 'in-progress',
+      workflowStatus: 'plan_approved',
+    });
+  },
+  15_000,
+);
+
+test('SQLiteで操作理由の保存障害を起こすと枠解放も戻り、再実行で保存される', async () => {
+  const s = await seed(() => 999_999);
+  await db.workflowQueueItem.update({ where: { id: s.pItem.id }, data: { result: null } });
+  await db.themeAutoRun.updateMany({
+    where: { themeId: s.themeId },
+    data: {
+      companionTasksJson: JSON.stringify([{ taskId: s.p.id, since: 1 }]),
+    },
+  });
+  await db.$executeRawUnsafe(`CREATE TRIGGER reject_operator_audit BEFORE INSERT ON WorkflowTransition
+    WHEN NEW.cause = 'theme_slot_released_by_operator' BEGIN SELECT RAISE(ABORT, '監査保存失敗'); END`);
+  const release = () =>
+    releaseThemeSlotByOperator(
+      db as never,
+      s.p.id,
+      { reason: '依存待ちの枠を手放す', source: 'operator' },
+      { afterRelease: () => {} },
+    );
+  try {
+    await expect(release()).rejects.toThrow();
+    expect(
+      (await db.workflowQueueItem.findUniqueOrThrow({ where: { id: s.pItem.id } })).result,
+    ).toBeNull();
+    const slot = await db.themeAutoRun.findFirstOrThrow({ where: { themeId: s.themeId } });
+    expect(JSON.parse(slot.companionTasksJson!)).toEqual([{ taskId: s.p.id, since: 1 }]);
+    expect(await db.workflowTransition.count()).toBe(0);
+  } finally {
+    await db.$executeRawUnsafe('DROP TRIGGER reject_operator_audit');
+  }
+  expect((await release()).ok).toBe(true);
+  const row = await db.workflowTransition.findFirstOrThrow({ where: { taskId: s.p.id } });
+  expect(JSON.parse(row.metadata!)).toMatchObject({
+    reason: '依存待ちの枠を手放す',
+    source: 'operator',
+  });
 }, 15_000);
