@@ -9,6 +9,7 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { recordTransition } from '../transition-recorder';
+import { readHoldStatus } from '../auto-merge-steps/hold-status';
 import {
   buildAlertSection,
   classifyAlerts,
@@ -80,10 +81,11 @@ async function recordSkip(
     // A duplicate row is harmless; a missing reason is not.
     log.warn({ err, taskId: c.taskId }, '[code-scanning] Failed to read earlier skip records');
   }
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: CODEQL_SKIPPED_CAUSE,
     phase: 'verify',

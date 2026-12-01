@@ -15,6 +15,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
 import { readHeadSha } from './auto-merge-checks';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { countWithFailClosed } from '../../utils/database/fail-closed-count';
 
 const log = createLogger('workflow:auto-merge-exhaustion');
@@ -77,10 +78,11 @@ export async function markExhausted(
   reason: string,
 ): Promise<void> {
   const headSha = await readHeadSha(cwd, prNumber);
+  const status = await readHoldStatus(taskId);
   await recordTransition({
     taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: EXHAUSTED_CAUSE,
     phase: 'verify',

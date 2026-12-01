@@ -14,16 +14,29 @@ import { notify } from '../auto-merge-notify';
 import { canContinueAutoMerge } from '../auto-merge-task-guard';
 import { verifierConfirmedForCompletion } from '../verifier-completion-check';
 import { completeTaskRow } from '../auto-merge-completion';
+import { readHoldStatus } from './hold-status';
 import type { Candidate } from '../auto-merge-candidates';
 
 const log = createLogger('workflow:auto-merge-watcher');
 
-/** Record a terminal auto-merge outcome so the candidate is not reprocessed. */
+/** Causes written only after completeTaskRow moved the task to completed. */
+const COMPLETION_CAUSES = ['auto_merged', 'pr_ci_completed'];
+
+/**
+ * Record an auto-merge outcome (completion or hold). A hold keeps the task's
+ * actual workflowStatus; a completion needs no read, so a read failure cannot
+ * turn a landed task into `unknown`.
+ *
+ * @param taskId - Candidate task. / 対象タスク
+ * @param cause - WorkflowTransition cause. / 記録の原因
+ * @param reason - Detail stored in the metadata. / 詳細
+ */
 export async function mark(taskId: number, cause: string, reason: string): Promise<void> {
+  const status = COMPLETION_CAUSES.includes(cause) ? 'completed' : await readHoldStatus(taskId);
   await recordTransition({
     taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause,
     phase: 'verify',
