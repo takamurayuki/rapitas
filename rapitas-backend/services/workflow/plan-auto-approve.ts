@@ -19,6 +19,7 @@ import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lo
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { resolvePlanHumanHold, recordPlanHumanHold } from './plan-human-hold';
 import { isManualPlanApprovalHeld } from './plan-auto-approve.policy';
+import { evaluatePlanDecisions, raiseDecisionQuestion } from './plan-decision';
 
 export {
   isManualPlanApprovalHeld,
@@ -29,11 +30,13 @@ const log = createLogger('plan-auto-approve');
 
 export interface PlanAutoApproveResult {
   /** Effective status after this helper runs. */
-  newStatus: 'plan_created' | 'plan_approved';
+  newStatus: 'plan_created' | 'plan_approved' | 'awaiting_question' | 'research_done';
   /** True when status was flipped from plan_created → plan_approved. */
   autoApproved: boolean;
   /** Reason recorded in the transition log when autoApproved=true. */
   reason?: string;
+  /** Set when a grown plan was carved out instead of approved (task 1622). */
+  carvedOut?: { followUpTaskIds: number[] };
 }
 
 /**
@@ -130,6 +133,29 @@ export async function maybeAutoApprovePlan(
     }
     return { newStatus: 'plan_created', autoApproved: false };
   }
+  // A plan contradicting an operator decision becomes a question, also after the
+  // plan critic gave up on it (task 1584).
+  const decisions = await evaluatePlanDecisions(taskId);
+  if (decisions.status !== 'pass') {
+    const stopped = () => getTaskExecutionCancellationVersion(taskId) !== cancellationVersion;
+    const asked =
+      decisions.status !== 'hold' &&
+      (await raiseDecisionQuestion(taskId, decisions, task, stopped));
+    return { newStatus: asked ? 'awaiting_question' : 'plan_created', autoApproved: false };
+  }
+  // A version grown past the first approved one is carved out, not approved (task 1622).
+  // NOTE: Lazy — tests mock neighbours of this module with fixed export lists.
+  const growthGate = await import('./plan-growth/plan-growth-gate');
+  const growth = await growthGate.evaluatePlanGrowth(taskId, {
+    approver: 'system',
+    redispatch: true,
+    language,
+  });
+  if (growth.verdict === 'carved') {
+    const carvedOut = { followUpTaskIds: growth.followUpTaskIds };
+    return { newStatus: 'research_done', autoApproved: false, carvedOut };
+  }
+  if (growth.verdict !== 'pass') return { newStatus: 'plan_created', autoApproved: false };
 
   const reason = taskLevel
     ? 'task-level autoApprovePlan setting enabled'
@@ -150,6 +176,10 @@ export async function maybeAutoApprovePlan(
     data: { workflowStatus: 'plan_approved', updatedAt: new Date() },
   });
   if (approved.count !== 1) return { newStatus: 'plan_created', autoApproved: false };
+  if (growth.content != null) {
+    const { recordPlanBaseline } = await import('./plan-growth/plan-baseline');
+    await recordPlanBaseline(taskId, growth.content, 'auto');
+  }
 
   await recordTransition({
     taskId,

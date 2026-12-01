@@ -6,10 +6,10 @@
  * lucide icon substitution (shared module — see components/markdown).
  */
 
+import { isCentredColumnCell } from '@/components/markdown/table-column-align';
 import type { ReactNode, HTMLAttributes } from 'react';
 import { NoteChipLink } from '../NoteChipLink';
 import {
-  isIconOnlyCellContent,
   renderTableCellContent,
   renderTextWithEmojiIcons,
   unwrapFullQuotes,
@@ -109,7 +109,7 @@ export const createMarkdownComponents = () => ({
     const content = unwrapFullQuotes(children);
     return (
       <td
-        className={`border-b border-zinc-100 dark:border-zinc-800 px-2 py-1 align-top text-zinc-700 dark:text-zinc-300 whitespace-normal [overflow-wrap:anywhere] [&_code]:text-[0.85em] [&_code]:break-all ${isIconOnlyCellContent(content) ? 'text-center' : ''}`}
+        className={`border-b border-zinc-100 dark:border-zinc-800 px-2 py-1 align-top text-zinc-700 dark:text-zinc-300 whitespace-normal [overflow-wrap:anywhere] [&_code]:text-[0.85em] [&_code]:break-all ${isCentredColumnCell(props as Record<string, unknown>) ? 'text-center' : ''}`}
         {...props}
       >
         {renderTableCellContent(content)}
@@ -120,7 +120,7 @@ export const createMarkdownComponents = () => ({
     const content = unwrapFullQuotes(children);
     return (
       <th
-        className="bg-zinc-100 dark:bg-zinc-800/80 border-b border-zinc-200 dark:border-zinc-700 px-2 py-1 text-left align-top font-medium text-zinc-600 dark:text-zinc-300 whitespace-normal [overflow-wrap:anywhere]"
+        className={`bg-zinc-100 dark:bg-zinc-800/80 border-b border-zinc-200 dark:border-zinc-700 px-2 py-1 ${isCentredColumnCell(props as Record<string, unknown>) ? 'text-center' : 'text-left'} align-top font-medium text-zinc-600 dark:text-zinc-300 whitespace-normal [overflow-wrap:anywhere]`}
         {...props}
       >
         {renderTableCellContent(content)}

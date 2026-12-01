@@ -13,6 +13,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { overrideTargetDrift, parseHoldMetadata, readOverrideTarget } from './review-hold-records';
+import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
 
 const log = createLogger('workflow:verifier-completion-check');
 
@@ -63,6 +64,7 @@ async function overrideStillCovers(
  *    model was not reported; that save skipped commit/PR);
  *  - a current review hold (without a second hold write — tick-driven callers
  *    ask every minute). The current hold wins over any earlier override;
+ *  - an unresolved late verification failure (task 1663);
  *  - then, unless the newest record is a human override of the ineligible-
  *    verifier hold whose bound target is still current, a verifier that is
  *    not confirmed eligible (held for a human, best-effort).
@@ -121,6 +123,10 @@ export async function verifierConfirmedForCompletion(
       if (hold.state === 'unknown') {
         log.warn({ taskId, source }, '[completion-check] Review hold unreadable — refusing');
       }
+      return false;
+    }
+    if (await hasUnresolvedLateFailVerify(taskId)) {
+      log.warn({ taskId, source }, '[completion-check] Late verify failure unresolved — refusing');
       return false;
     }
     if (

@@ -6,11 +6,12 @@
  * Used for production deployments where port conflicts may occur.
  */
 
-import { spawn, spawnSync } from 'bun';
+import { spawn } from 'bun';
 import { resolve } from 'path';
 import { readFileSync, existsSync } from 'fs';
 import { createLogger } from '../config/logger';
 import { findAvailablePort } from '../utils/common/find-port';
+import { killProcessesOnPort } from './dev/port-utils';
 
 const pinoLog = createLogger('start');
 const log = {
@@ -46,110 +47,8 @@ function loadEnvFile() {
   }
 }
 
-/** Kills all processes listening on the specified port. */
-async function killProcessesOnPort(port: number): Promise<void> {
-  const isWindows = process.platform === 'win32';
-
-  try {
-    if (isWindows) {
-      const netstatResult = spawnSync({
-        cmd: ['netstat', '-ano'],
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-
-      const output = new TextDecoder().decode(netstatResult.stdout as unknown as ArrayBuffer);
-      const lines = output.split('\n');
-      const pids = new Set<number>();
-
-      for (const line of lines) {
-        if (
-          line.includes(`:${port}`) &&
-          (line.includes('LISTENING') ||
-            line.includes('ESTABLISHED') ||
-            line.includes('TIME_WAIT') ||
-            line.includes('CLOSE_WAIT'))
-        ) {
-          const parts = line.trim().split(/\s+/);
-          const pid = parseInt(parts[parts.length - 1], 10);
-          if (pid && pid > 0 && pid !== process.pid) {
-            pids.add(pid);
-          }
-        }
-      }
-
-      for (const pid of pids) {
-        log.info(`Killing process on port ${port} (PID: ${pid})...`);
-        try {
-          const killResult = spawnSync({
-            cmd: ['taskkill', '/PID', pid.toString(), '/T'],
-            stdout: 'pipe',
-            stderr: 'pipe',
-          });
-
-          // Force kill if graceful termination failed
-          if (killResult.exitCode !== 0) {
-            spawnSync({
-              cmd: ['taskkill', '/PID', pid.toString(), '/T', '/F'],
-              stdout: 'pipe',
-              stderr: 'pipe',
-            });
-          }
-          log.success(`Process (PID: ${pid}) terminated`);
-        } catch {
-          // Process already exited
-        }
-      }
-
-      if (pids.size > 0) {
-        // Wait for port to be released
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-    } else {
-      // Linux/macOS: lsof + kill
-      const lsofResult = spawnSync({
-        cmd: ['lsof', '-t', `-i:${port}`],
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-
-      const output = new TextDecoder().decode(lsofResult.stdout as unknown as ArrayBuffer).trim();
-      if (output) {
-        const pids = output
-          .split('\n')
-          .map((p) => parseInt(p, 10))
-          .filter((p) => p > 0 && p !== process.pid);
-
-        for (const pid of pids) {
-          log.info(`Killing process on port ${port} (PID: ${pid})...`);
-          try {
-            spawnSync({
-              cmd: ['kill', '-15', pid.toString()],
-              stdout: 'pipe',
-              stderr: 'pipe',
-            });
-            await new Promise((resolve) => setTimeout(resolve, 500));
-            // Force kill if still alive
-            spawnSync({
-              cmd: ['kill', '-9', pid.toString()],
-              stdout: 'pipe',
-              stderr: 'pipe',
-            });
-            log.success(`Process (PID: ${pid}) terminated`);
-          } catch {
-            // Process already exited
-          }
-        }
-
-        if (pids.length > 0) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
-      }
-    }
-  } catch (error) {
-    log.warn(`Error during port cleanup: ${error}`);
-  }
-}
+// NOTE: The port cleanup now lives only in ./dev/port-utils, which stops the
+// holders through the identity-verified kill (task 1575); this file had a copy.
 
 async function main() {
   loadEnvFile();

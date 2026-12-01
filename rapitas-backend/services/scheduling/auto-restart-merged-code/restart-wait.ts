@@ -60,10 +60,11 @@ export function isRestartWaitActive(now: number = Date.now()): boolean {
 /**
  * Epoch ms the active wait began, or null.
  *
+ * @param now - Clock override / 現在時刻
  * @returns Start time of the wait / 再起動待ちの開始時刻
  */
-export function getRestartWaitStartedAt(): number | null {
-  return isRestartWaitActive() ? loadWaitStartedAt() : null;
+export function getRestartWaitStartedAt(now?: number): number | null {
+  return isRestartWaitActive(now) ? loadWaitStartedAt() : null;
 }
 
 /** Forget the cached state (tests, and after the file is rewritten elsewhere). */

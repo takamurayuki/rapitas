@@ -118,13 +118,14 @@ export default function TerminalPanel() {
             // header is z-110, above this panel (see `lib/pane-layering`), so inset-y-0
             // (the viewport top) would render the header over the tab bar and
             // top of the terminal, hiding both. Same reasoning for lg:left-72
-            // when docked left with the nav pinned (nav is z-100, w-72).
+            // when docked left with the nav pinned (nav is z-100, w-72). The right
+            // edge stops at ラピ's split pane when shown (rapi-split-layout.ts).
             `top-16 bottom-0 ${
               dockSide === 'right'
-                ? 'right-0 border-l'
+                ? 'right-[var(--rapi-split-width,0px)] border-l'
                 : `left-0 border-r ${isMenuPinned ? 'lg:left-72' : ''}`
             }`
-          : 'inset-x-0 bottom-0 border-t'
+          : 'left-0 right-[var(--rapi-split-width,0px)] bottom-0 border-t'
       } ${isOpen ? 'translate-x-0 translate-y-0' : `${closedTransform} pointer-events-none`}`}
       style={{
         zIndex: TERMINAL_PANEL_Z,

@@ -6,6 +6,7 @@ import TaskDetailClient from '@/app/tasks/[id]/TaskDetailClient';
 import { useTaskDetailVisibilityStore } from '@/stores/task-detail-visibility-store';
 import { useTerminalStore } from '@/feature/terminal/terminal-store';
 import { TASK_DETAIL_OVERLAY_Z, TASK_DETAIL_PANEL_Z } from '@/lib/pane-layering';
+import { DOCK_EDGE_CLASS, dockEdgeOffset } from './task-slide-panel-edge';
 
 interface TaskSlidePanelProps {
   taskId: number | null;
@@ -183,7 +184,7 @@ export default function TaskSlidePanel({
         // here is responsive and mode-dependent, so a constant on the other
         // side cannot track it (#1072).
         data-task-slide-panel=""
-        className={`fixed top-16 bottom-0 ${dockSide === 'right' ? 'right-0' : 'left-0'} ${
+        className={`fixed top-16 bottom-0 ${DOCK_EDGE_CLASS[dockSide]} ${
           isSplit ? 'w-full md:w-[50vw]' : 'w-full md:w-3/4 lg:w-2/3 xl:w-1/2'
         } flex flex-col bg-white dark:bg-zinc-950 shadow-2xl overflow-hidden`}
         style={{
@@ -193,8 +194,7 @@ export default function TaskSlidePanel({
           animation: isClosing
             ? `${slideOutAnim} ${ANIMATION_DURATION}ms ease-in forwards`
             : `${slideInAnim} ${ANIMATION_DURATION}ms ease-out forwards`,
-          // Slide over past the same-side split terminal instead of under it.
-          ...(sameSideTerminalVw ? { [dockSide]: `${sameSideTerminalVw}vw` } : {}),
+          ...dockEdgeOffset(dockSide, sameSideTerminalVw),
         }}
       >
         {/* Header (compact) */}

@@ -9,7 +9,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
-import { writeBlockedTask } from '../blocked-task-write';
+import { blockFailedCurrentTask } from './auto-run-terminal-block';
 import { resolveTaskWorkflowState } from '../../task/task-resolver';
 import { WorkflowQueueService } from '../workflow-queue';
 import { logCycleEvent } from '../../observability';
@@ -31,7 +31,7 @@ import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { selectAndEnqueueNextTask } from './auto-run-advance-select';
 import { userActedAfter } from './auto-run-recovery-history';
 import { resumeOrReleaseVanishedItem } from './auto-run-resolve-reenqueue';
-import { isAwaitingCiItem } from '../awaiting-ci';
+import { isAwaitingCiItem, isCountedAsCompleted } from '../awaiting-ci';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -65,7 +65,7 @@ export async function resolveCurrentTaskOutcome(
       taskId: currentTaskId,
       status: { in: ['completed', 'failed', 'cancelled'] },
     },
-    orderBy: { completedAt: 'desc' },
+    orderBy: [{ completedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }],
     select: { id: true, status: true, currentPhase: true, errorMessage: true, completedAt: true },
   });
 
@@ -141,7 +141,8 @@ export async function resolveCurrentTaskOutcome(
 
   // Cancelled current task (task 1009): release the slot and select the next
   // task instead of falling into the re-enqueue branch below.
-  if (isCancelledCurrent(task) && terminalItem?.status !== 'completed') {
+  const completedQueueItem = !!terminalItem && isCountedAsCompleted(terminalItem);
+  if (isCancelledCurrent(task) && !completedQueueItem) {
     await releaseCancelledCurrent(prisma, themeId, currentTaskId);
     broadcastAutoRunUpdateImpl(themeId);
     await selectAndEnqueueNextTask(
@@ -155,9 +156,7 @@ export async function resolveCurrentTaskOutcome(
   }
 
   const isCompleted =
-    terminalItem?.status === 'completed' ||
-    task?.status === 'done' ||
-    task?.workflowStatus === 'completed';
+    completedQueueItem || task?.status === 'done' || task?.workflowStatus === 'completed';
   // NOTE: 'cancelled' is deliberately NOT a failure. An item is cancelled when
   // the dispatch was ABANDONED — auto-run stopped, the task reached a terminal
   // state, a phantom item was swept, or the task was not runnable at dispatch
@@ -174,7 +173,7 @@ export async function resolveCurrentTaskOutcome(
       theme: themeId,
       task: currentTaskId,
       ok: true,
-      via: terminalItem?.status === 'completed' ? 'queue_item' : 'task_status',
+      via: completedQueueItem ? 'queue_item' : 'task_status',
       msg: 'task completed — advancing to next',
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));
@@ -235,6 +234,7 @@ export async function resolveCurrentTaskOutcome(
 
     const errMsg = terminalItem?.errorMessage ?? `Task ${currentTaskId} failed or was blocked`;
     // Mark the task blocked so selection skips it next time.
+    let blocked = true;
     if (task?.status !== 'blocked') {
       // Task 1007: same last-chance guard as the wall-budget branch — a task that
       // never executed failed in the queue, not in the agent. Requeue it (bounded)
@@ -253,7 +253,15 @@ export async function resolveCurrentTaskOutcome(
         broadcastAutoRunUpdateImpl(themeId);
         return;
       }
-      await writeBlockedTask(prisma, currentTaskId).catch(() => {});
+      // Task 1667: the hold carries its reason row; a failed write is logged, never swallowed.
+      blocked = await blockFailedCurrentTask(prisma, {
+        themeId,
+        taskId: currentTaskId,
+        status: task?.status ?? 'in-progress',
+        workflowStatus: task?.workflowStatus ?? null,
+        terminalItem,
+        errMsg,
+      });
     }
     await releaseThemeSlot(prisma, themeId, currentTaskId, 'failed', errMsg);
     await notifyTaskSkipped(themeId, currentTaskId, errMsg);
@@ -262,7 +270,8 @@ export async function resolveCurrentTaskOutcome(
       theme: themeId,
       task: currentTaskId,
       ok: false,
-      cause: terminalItem?.status ?? 'blocked',
+      blocked,
+      cause: blocked ? (terminalItem?.status ?? 'blocked') : 'block_write_failed',
       msg: errMsg.slice(0, 200),
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));

@@ -31,6 +31,8 @@ export interface HoldInput {
   detail: string;
   files: string[];
   exempt: boolean;
+  /** What the task lacks to start at all (task 1574). / 開始に欠けているもの */
+  missing?: 'slot' | 'running_item';
 }
 
 /** Facts of the advance being held. */
@@ -69,7 +71,7 @@ export async function holdImplementer(
   ctx: HoldContext,
   markAt: number | null,
   h: HoldInput,
-): Promise<{ done: true; result: WorkflowAdvanceResult }> {
+): Promise<{ done: true; result: WorkflowAdvanceResult; hold: HoldInput }> {
   const { taskId, prisma } = ctx;
   const signature = heldSignature(h.opponentTaskId, h.reason, h.files);
   setRecheckHold(taskId, h.exempt, ctx.now());
@@ -102,6 +104,7 @@ export async function holdImplementer(
             files: h.files.slice(0, 50),
             signature,
             exemptFromTenure: h.exempt,
+            ...(h.missing ? { missing: h.missing } : {}),
           }),
         },
       });
@@ -121,7 +124,10 @@ export async function holdImplementer(
       opponent: h.opponentTaskId,
       reason: h.reason,
       files: h.files.slice(0, 20),
-      msg: 'implementer held — re-check found a collision with a running task',
+      ...(h.missing ? { missing: h.missing } : {}),
+      msg: h.missing
+        ? 'implementer held — task lacks a theme slot or a running queue item'
+        : 'implementer held — re-check found a collision with a running task',
     });
     markRecheckHoldLogged(taskId, signature);
     log.info(
@@ -134,6 +140,7 @@ export async function holdImplementer(
   const files = h.files.length > 0 ? `: ${h.files.slice(0, 3).join(', ')}` : '';
   return {
     done: true,
+    hold: h,
     result: {
       success: true,
       skipped: true,

@@ -12,6 +12,7 @@ import type { WorkerInputMessage } from '../../../workers/output-parser-types';
 import { createLogger } from '../../../config/logger';
 import { unregisterProcess } from '../agent-process-tracker';
 import { scheduleAgentReap } from '../agent-reap';
+import { getSpawnIdentity } from '../../../../scripts/process-kill/verified-kill.cjs';
 import { stopResourceSampling } from '../process-resource-sampler';
 import type { SelfVerificationReporter } from '../../workflow/self-verification-activity/activity-reporter';
 import type { ClaudeCodeAgent } from './agent-core';
@@ -92,7 +93,12 @@ export function createCloseHandler(
       // command the agent launched can outlive both the agent and the shell
       // that started it, and is then unreachable from the root.
       // Also sweeps detached processes naming the task worktree (agent-reap.ts).
-      scheduleAgentReap(closedPid, workDir);
+      scheduleAgentReap(
+        closedPid,
+        workDir,
+        undefined,
+        getSpawnIdentity(agent.process)?.identity ?? null,
+      );
     }
     const executionTimeMs = Date.now() - startTime;
 

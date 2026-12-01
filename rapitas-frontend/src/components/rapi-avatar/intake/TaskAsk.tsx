@@ -14,6 +14,8 @@ import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { isImeComposing } from '@/utils/ime';
 import { createLogger } from '@/lib/logger';
+import { EvidenceList } from './EvidenceList';
+import type { EvidenceView } from './task-draft-types';
 
 const logger = createLogger('rapi-ask');
 
@@ -31,6 +33,8 @@ interface Answer {
   total?: number;
   rows?: AnswerRow[];
   unclear?: string[];
+  /** Past knowledge bearing on the question (task 1606). */
+  evidence?: EvidenceView;
 }
 
 /** Where a task opens from here. Headered, per the task-link rule. */
@@ -162,6 +166,8 @@ export function TaskAsk({ handedOver }: TaskAskProps = {}) {
               ))}
             </ul>
           )}
+
+          <EvidenceList evidence={answer.evidence} />
         </div>
       )}
 

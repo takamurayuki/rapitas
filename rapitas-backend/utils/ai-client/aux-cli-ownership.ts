@@ -1,6 +1,7 @@
 /** OS observations for auxiliary CLI ownership. Never authorizes a kill by PID alone. */
 import { execFile } from 'node:child_process';
-import { readFile, mkdir, open, rename, unlink } from 'node:fs/promises';
+import { readFile, mkdir, open, unlink } from 'node:fs/promises';
+import { renameWithRetry, TransientRenameError } from './rename-with-retry';
 import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -281,7 +282,7 @@ export function createOwnershipRegistry(filename: string) {
       } finally {
         await file.close();
       }
-      await rename(temporary, path);
+      await renameWithRetry(temporary, path);
       initialized = true;
     } finally {
       await unlink(temporary).catch(() => {});
@@ -294,6 +295,10 @@ export function createOwnershipRegistry(filename: string) {
         return await action();
       } catch (error) {
         if (error instanceof OwnershipLogicError) throw error;
+        // NOTE: A rename that only hit Windows sharing errors left the old file intact,
+        // so the registry is still consistent. Memoising it blocked every later launch
+        // (Rapi's chat failed until a restart, 2026-11-29); fail just this call.
+        if (error instanceof TransientRenameError) throw error;
         failure = error instanceof Error ? error : new Error(String(error));
         throw failure;
       }

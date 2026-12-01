@@ -42,6 +42,8 @@ export async function prepareAndPersistContent(params: {
   fileType: WorkflowFileType;
   body: unknown;
   currentStatusForGuard: WorkflowStatus;
+  /** Runs after every rejection check, immediately before the content is written. */
+  beforePersist?: () => Promise<void>;
 }): Promise<ContentPrepOutcome> {
   const { taskId, fileType, body, currentStatusForGuard } = params;
 
@@ -173,6 +175,36 @@ export async function prepareAndPersistContent(params: {
       };
     }
   }
+
+  // The plan the first-plan size check withdrew before splitting the task
+  // (#1615) must not come back through the front door either.
+  if (fileType === 'plan') {
+    const { isSupersededPlanResave, TASK_FIT_PLAN_CAUSES } =
+      await import('../../../../services/workflow/task-fit/task-fit-plan-split');
+    if (await isSupersededPlanResave(taskId, content)) {
+      await recordTransition({
+        taskId,
+        fromStatus: currentStatusForGuard,
+        toStatus: currentStatusForGuard,
+        actor: 'system',
+        cause: TASK_FIT_PLAN_CAUSES.resaveBlocked,
+        phase: fileType,
+        metadata: { chars: content.length },
+        invariantViolation: true,
+        invariantMessage:
+          'plan.md rejected: byte-identical resubmission of the plan withdrawn by the split',
+      }).catch(() => {});
+      return {
+        ok: false,
+        status: HTTP_STATUS.UNPROCESSABLE_ENTITY,
+        body: {
+          error: '分割前の計画と同一のため保存できません。分割後の範囲で計画を作り直してください。',
+        },
+      };
+    }
+  }
+
+  await params.beforePersist?.();
 
   // Delegate to writeWorkflowFile so the previous version is archived to
   // WorkflowFileVersion. Mojibake sanitisation runs inside writeWorkflowFile.

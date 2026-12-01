@@ -1,113 +1,31 @@
 /**
  * Task Mutations
  *
- * Public API for task creation and updates, including label management,
- * user behavior recording, and study streak tracking.
- * Private create helpers live in task-create-helpers.ts.
+ * Public API for task creation and updates. Private create helpers live in
+ * task-create-helpers.ts; update data and follow-up effects in task-update-*.ts.
  * Does NOT handle suggestions, cleanup utilities, or query-only operations.
  */
 import { PrismaClient } from '../../generated/prisma-postgres';
-import { createLogger } from '../../config/logger';
-import { scopeFieldsForWrite } from './task-spec-requirements';
-import { isApiRecoveryMode } from '../system/api-recovery-mode';
-import { UserBehaviorService } from '../../src/services/user-behavior-service';
-import { notifyTaskCompleted, createNotification } from '../communication/notification-service';
 import { buildNotificationI18n } from '../communication/notification-i18n';
-import { onGeneratedTaskCompleted } from '../scheduling/recurring-task-service';
 import { createSubtask, createParentTask } from './task-create-helpers';
-import { replaceTaskLabels } from './task-label-replace';
 import { syncParentStatusFromSubtasks } from './task-parent-status-sync';
 import { writeTaskStatusUpdate } from './task-status-write';
+import { writeBlockedTaskWithReason } from '../workflow/blocked-task-write';
+import { MANUAL_BLOCK_TASK_UPDATE_CAUSE } from '../workflow/blocked-write-causes';
 import { prepareThemeFollow } from '../notes/placement/note-follow';
 import { realtimeService } from '../communication/realtime-service';
-import { syncTaskToCalendar } from '../scheduling/task-calendar-sync';
 import type { CriteriaWriteDb } from './task-criteria-write';
 import { writeScreenCriteria } from './task-criteria-screen-write';
-import {
-  linkTaskToMiss,
-  autoLinkMatchingMisses,
-  resolveSearchMissForTask,
-} from '../search/search-miss-service';
+import { linkTaskToMiss, autoLinkMatchingMisses } from '../search/search-miss-service';
+import { withTaskLifecycleLock } from '../workflow/task-lifecycle-lock';
+import { buildTaskUpdate } from './task-update-data';
+import { applyTaskUpdateEffects, recalcParentActualHours } from './task-update-effects';
+import type { CreateTaskInput, UpdateTaskInput } from './task-mutation.types';
+
+export { TASK_FULL_INCLUDE } from './task-include';
+export type { CreateTaskInput, UpdateTaskInput } from './task-mutation.types';
 
 type PrismaInstance = InstanceType<typeof PrismaClient>;
-
-const logger = createLogger('task-mutations');
-
-/**
- * Common Prisma include for task queries that return the full task shape.
- *
- * NOTE: Exported so sub-modules (task-create-helpers, etc.) can share this without duplication.
- */
-export const TASK_FULL_INCLUDE = {
-  subtasks: { orderBy: { createdAt: 'asc' as const } },
-  theme: true,
-  project: true,
-  milestone: true,
-  taskLabels: { include: { label: true } },
-} as const;
-
-/** Input shape for task creation. */
-export interface CreateTaskInput {
-  title: string;
-  description?: string;
-  status?: string;
-  priority?: string;
-  labels?: string;
-  labelIds?: number[];
-  estimatedHours?: number;
-  actualHours?: number;
-  dueDate?: string;
-  subject?: string;
-  parentId?: number;
-  projectId?: number;
-  milestoneId?: number;
-  themeId?: number;
-  isDeveloperMode?: boolean;
-  isAiTaskAnalysis?: boolean;
-  /** Structured spec — stored as JSON-array strings (mirrors `labels`). */
-  goals?: string[];
-  constraints?: string[];
-  acceptanceCriteria?: string[];
-  /**
-   * Checks only the person can make ("本人が確かめる", design 4.1 案1), kept out
-   * of `acceptanceCriteria` so the jury's input stays diff-checkable. Written
-   * by ラピ's create and roadmap commit; top-level tasks only.
-   */
-  userAcceptanceChecks?: string[];
-  /** 範囲外 and 成果物 (#1555); see task-spec-requirements. */
-  outOfScope?: string[];
-  deliverable?: string;
-  startConditions?: string[];
-  /** SearchMiss ID to link on creation — bridges gap resolution flow. */
-  searchMissId?: number;
-  /**
-   * Record that ラピ accompanies this task, written in the same insert as the
-   * task (nested create) so one can never exist without the other. Top-level
-   * tasks only — ラピ does not create subtasks.
-   */
-  companion?: { origin: 'task_create' | 'roadmap_commit' };
-}
-
-/**
- * Recalculates a parent's actualHours as the sum of its subtasks' actualHours.
- *
- * The parent's stored work time must always reflect the subtask total once
- * subtasks carry their own hours, so both the create and update paths call this.
- *
- * @param prisma - Prisma client instance / Prismaクライアント
- * @param parentId - Parent task ID / 親タスクID
- */
-async function recalcParentActualHours(prisma: PrismaInstance, parentId: number) {
-  const siblings = await prisma.task.findMany({
-    where: { parentId },
-    select: { actualHours: true },
-  });
-  const parentActual = siblings.reduce((sum, s) => sum + (s.actualHours ?? 0), 0);
-  await prisma.task.update({
-    where: { id: parentId },
-    data: { actualHours: parentActual > 0 ? parentActual : null },
-  });
-}
 
 /**
  * Creates a task (parent or subtask) based on whether parentId is provided.
@@ -186,53 +104,13 @@ export async function createTask(prisma: PrismaInstance, input: CreateTaskInput)
   return task;
 }
 
-/** Input shape for task updates. */
-export interface UpdateTaskInput {
-  title?: string;
-  description?: string;
-  themeId?: number;
-  status?: string;
-  priority?: string;
-  labels?: string;
-  labelIds?: number[];
-  estimatedHours?: number | null;
-  actualHours?: number | null;
-  dueDate?: string | null;
-  startedAt?: string | null;
-  subject?: string;
-  projectId?: number;
-  milestoneId?: number;
-  autoApprovePlan?: boolean;
-  goals?: string[];
-  constraints?: string[];
-  acceptanceCriteria?: string[];
-  userAcceptanceChecks?: string[];
-  outOfScope?: string[];
-  deliverable?: string;
-  startConditions?: string[];
-  /**
-   * Criteria revision the caller's edit was based on (companion design 4.5).
-   * Required whenever goals / constraints / acceptanceCriteria are sent
-   * (400 criteria_revision_required otherwise); a stale one is refused with
-   * 409 criteria_changed_since. Updates without criteria omit it.
-   */
-  expectedCriteriaRevision?: string;
-  isProtected?: boolean;
-  autoRunExcluded?: boolean;
-}
-
-/**
- * Updates a task's fields, labels, streaks, and user behavior records.
- *
- * @param prisma - Prisma client instance / Prismaクライアント
- * @param taskId - Task ID to update / 更新するタスクID
- * @param input - Fields to update / 更新フィールド
- * @returns Updated task with full includes / フルインクルード付きの更新タスク
- * @throws {Error} When the task is not found / タスクが見つからない場合
- */
-export async function updateTask(prisma: PrismaInstance, taskId: number, input: UpdateTaskInput) {
-  const { labelIds, expectedCriteriaRevision, ...fields } = input;
-
+/** Read the task, then write criteria and columns. Returns the values read. */
+async function writeTask(
+  prisma: PrismaInstance,
+  taskId: number,
+  fields: Omit<UpdateTaskInput, 'labelIds' | 'expectedCriteriaRevision'>,
+  expectedCriteriaRevision: string | undefined,
+) {
   const currentTask = await prisma.task.findUnique({
     where: { id: taskId },
     select: {
@@ -241,6 +119,7 @@ export async function updateTask(prisma: PrismaInstance, taskId: number, input: 
       workflowStatus: true,
       updatedAt: true,
       workspaceId: true,
+      description: true,
     },
   });
 
@@ -256,241 +135,49 @@ export async function updateTask(prisma: PrismaInstance, taskId: number, input: 
     expectedCriteriaRevision,
   );
 
-  const reopening = currentTask.status === 'done' && fields.status === 'todo';
-  const resumingFromDone = currentTask.status === 'done' && fields.status === 'in-progress';
-  const leavingDone = reopening || resumingFromDone;
-  // NOTE: notes stage 1 — one time for completedAt, updatedAt and the deliverable record.
-  const completing = fields.status === 'done' && currentTask.status !== 'done';
-  const completionAt = new Date();
-
-  // NOTE: completing a task used to bump the daily StudyStreak row here. The
-  // learning features were removed, and the dashboard counts completions
-  // straight from Task.completedAt rather than from a streak table.
-  const updateArgs = {
-    where: {
-      id: taskId,
-      ...((fields.status === 'blocked' || leavingDone) && { updatedAt: currentTask.updatedAt }),
-    },
-    data: {
-      // Make a manual re-block a new revision even within the same millisecond.
-      ...(fields.status === 'blocked' && {
-        updatedAt: new Date(Math.max(Date.now(), currentTask.updatedAt.getTime() + 1)),
-      }),
-      ...(fields.title && { title: fields.title }),
-      ...(fields.description !== undefined && { description: fields.description }),
-      ...(fields.themeId !== undefined && { themeId: fields.themeId }),
-      ...(fields.status && { status: fields.status }),
-      ...(fields.status === 'done' && { completedAt: completionAt }),
-      ...(completing && { updatedAt: completionAt }),
-      // Reopening must not leave a terminal workflow badge/state behind.
-      // Retain artifacts; normal file-save guards validate their reuse.
-      ...(leavingDone && { completedAt: null }),
-      ...(reopening && {
-        startedAt: null,
-        ...(currentTask.workflowStatus === 'completed' && { workflowStatus: 'draft' }),
-      }),
-      // Keep workflowStatus in lock-step when a workflow task is marked done.
-      // The card badge reads workflowStatus, so a task completed via the kanban
-      // (or any path through updateTask) would otherwise still show "進行中"
-      // because only `status` flipped to done. Only touch genuine workflow tasks
-      // (workflowStatus set) that aren't already completed; leave plain tasks be.
-      ...(fields.status === 'done' &&
-        currentTask?.workflowStatus &&
-        currentTask.workflowStatus !== 'completed' && { workflowStatus: 'completed' }),
-      ...(fields.status === 'in-progress' &&
-        currentTask?.status !== 'in-progress' && { startedAt: new Date() }),
-      ...(fields.priority && { priority: fields.priority }),
-      ...(fields.labels && { labels: fields.labels }),
-      ...(fields.estimatedHours !== undefined && { estimatedHours: fields.estimatedHours }),
-      ...(fields.actualHours !== undefined && { actualHours: fields.actualHours }),
-      ...(fields.dueDate !== undefined && {
-        dueDate: fields.dueDate ? new Date(fields.dueDate) : null,
-      }),
-      ...(fields.startedAt !== undefined && {
-        startedAt: fields.startedAt ? new Date(fields.startedAt) : null,
-      }),
-      ...(fields.subject !== undefined && { subject: fields.subject }),
-      ...(fields.projectId !== undefined && { projectId: fields.projectId }),
-      ...(fields.milestoneId !== undefined && { milestoneId: fields.milestoneId }),
-      ...(fields.autoApprovePlan !== undefined && { autoApprovePlan: fields.autoApprovePlan }),
-      ...(fields.isProtected !== undefined && { isProtected: fields.isProtected }),
-      ...(fields.autoRunExcluded !== undefined && { autoRunExcluded: fields.autoRunExcluded }),
-      ...scopeFieldsForWrite(fields), // 範囲外・成果物 (#1555)
-      // NOTE: goals / constraints / acceptanceCriteria were written above by
-      // writeTaskCriteria — never here, where the jury lock is not checked.
-    },
-  };
+  const { updateArgs, completing, completionAt } = buildTaskUpdate(taskId, fields, currentTask);
   // Notes stage 1 (contract 5): deliverables follow only a real change of the effective theme.
   const followTheme = await prepareThemeFollow(prisma, taskId, fields.themeId !== undefined);
-  await writeTaskStatusUpdate(prisma, taskId, updateArgs, fields.status, {
-    completing,
-    completionAt,
-    workspaceId: currentTask.workspaceId ?? null,
-  });
-  followTheme();
-
-  // Update labels.
-  // NOTE(#1330 review): Through replaceTaskLabels, not a bare deleteMany +
-  // createMany. This path had the SAME unsafe pair as PUT /tasks/:id/labels,
-  // and fixing only that route left the one users actually hit — every task
-  // edit that touches labels — still able to delete every label and then fail
-  // to write the new ones, leaving the task with none.
-  if (labelIds !== undefined) {
-    await replaceTaskLabels(prisma, taskId, labelIds);
-  }
-
-  const updatedTask = await prisma.task.findUnique({
-    where: { id: taskId },
-    include: TASK_FULL_INCLUDE,
-  });
-
-  // Record user behavior (parent tasks only)
-  if (!currentTask?.parentId && updatedTask && !isApiRecoveryMode()) {
-    if (fields.status && currentTask?.status !== fields.status) {
-      if (fields.status === 'in-progress' && currentTask?.status !== 'in-progress') {
-        await UserBehaviorService.recordTaskStarted(taskId, updatedTask);
-      } else if (fields.status === 'done' && currentTask?.status !== 'done') {
-        // Instrumentation for the complete-triggered event-loop stall bursts
-        // (2026-09-05 17:47, concern #514): WARN any completion hook >1s.
-        const timedWarn = async <T>(label: string, run: () => Promise<T>): Promise<T> => {
-          const t0 = Date.now();
-          try {
-            return await run();
-          } finally {
-            const tookMs = Date.now() - t0;
-            if (tookMs > 1000) logger.warn({ taskId, label, tookMs }, 'Slow completion hook');
-          }
-        };
-        await timedWarn('recordTaskCompleted', () =>
-          UserBehaviorService.recordTaskCompleted(taskId, updatedTask),
-        );
-        notifyTaskCompleted(taskId, updatedTask.title).catch((err) => {
-          logger.warn({ err, taskId }, 'Failed to send task completion notification');
-        });
-        // Trigger next recurring task generation if this was a generated task
-        onGeneratedTaskCompleted(prisma, updatedTask).catch((err) => {
-          logger.warn({ err, taskId }, 'Failed to generate next recurring task');
-        });
-        // NOTE: Auto-extract knowledge from completed tasks — connects Task → KnowledgeEntry.
-        import('../memory/task-knowledge-extractor')
-          .then(({ extractKnowledgeFromTask }) => {
-            void timedWarn('extractKnowledge', () => extractKnowledgeFromTask(taskId)).catch(
-              (err) => {
-                logger.warn({ err, taskId }, 'Failed to extract knowledge from completed task');
-              },
-            );
-          })
-          .catch((err) => {
-            // NOTE: Unlike the inner catch above (which logs an extraction
-            // failure), this outer catch fires when the extractor MODULE
-            // itself couldn't even be imported. Without this log there was
-            // zero signal that knowledge extraction never ran at all for
-            // this completed task.
-            logger.warn({ err, taskId }, 'Failed to load knowledge extractor module');
-          });
-      }
-    }
-
-    if (
-      fields.title ||
-      fields.description !== undefined ||
-      fields.priority ||
-      fields.themeId !== undefined
-    ) {
-      await UserBehaviorService.recordBehavior('task_updated', {
-        taskId,
-        themeId: updatedTask.themeId ?? undefined,
-        metadata: {
-          changes: {
-            title: fields.title !== undefined,
-            description: fields.description !== undefined,
-            priority: fields.priority !== undefined,
-            themeId: fields.themeId !== undefined,
-          },
-        },
-      });
-    }
-  }
-
-  // NOTE: When a subtask's actualHours is updated, recalculate the parent's
-  // actualHours as the sum of all sibling actualHours so the parent always
-  // reflects total time spent across its subtasks.
-  if (fields.actualHours !== undefined && currentTask.parentId) {
-    await recalcParentActualHours(prisma, currentTask.parentId);
-  }
-
-  // NOTE: When a subtask's status changes, recompute the parent's status from
-  // all sibling statuses. See task-parent-status-sync.ts for the rule and why
-  // it defers 'done' to onSubtaskCompleted for workflow-managed parents.
-  if (fields.status !== undefined && currentTask.parentId) {
-    await syncParentStatusFromSubtasks(prisma, currentTask.parentId);
-  }
-
-  // Subtask completion: when a SUBTASK (has parentId) is marked done via the
-  // task API, check whether all siblings are done and finalize the parent.
-  // NOTE: this MUST live outside the `!currentTask?.parentId` (parent-only)
-  // block above — it was previously nested inside it with a contradictory
-  // `currentTask?.parentId` guard, making it dead code that never ran, so a
-  // split parent was never driven to completion after its subtasks finished.
-  if (fields.status === 'done' && currentTask?.parentId && updatedTask && !isApiRecoveryMode()) {
-    const parentId = currentTask.parentId;
-    import('../workflow/subtask-completion-handler')
-      .then(({ onSubtaskCompleted }) => {
-        onSubtaskCompleted(taskId).catch((err) => {
-          // FAIL RECOVERABLE, not silent: onSubtaskCompleted is the ONLY driver of
-          // parent finalization, and it fires again only when a SIBLING completes.
-          // If this is the last sibling, a swallowed failure here would strand the
-          // parent forever with no further trigger. Notify so a human can retry
-          // finalization (via the parent task) instead of it silently vanishing.
-          logger.warn({ err, taskId, parentId }, 'Failed to handle subtask completion');
-          createNotification({
-            type: 'system',
-            title: 'サブタスク完了処理に失敗',
-            message: `サブタスク #${taskId} の完了処理でエラーが発生しました。親タスク #${parentId} が完了しない場合は手動確認してください。`,
-            link: `/tasks?taskId=${parentId}`,
-            metadata: { taskId, parentId, reason: 'subtask_completion_handler_failed' },
-          }).catch(() => {});
-        });
-      })
-      .catch(() => {});
-  }
-
-  // NOTE: Resolve linked SearchMiss records when a task is marked done.
-  // SearchMiss is task-hierarchy-agnostic, so this fires for both parent tasks and subtasks.
-  if (fields.status === 'done') {
-    resolveSearchMissForTask(prisma, taskId).catch((err) => {
-      logger.warn({ err, taskId }, 'Failed to resolve search miss for task');
-    });
-  }
-
-  // NOTE: The acceptance_criteria_changed activity (the repair window's reset,
-  // task 672) is now written by writeTaskCriteria, with before/after/actor.
-
-  // NOTE: Broadcast task update via SSE — enables real-time sync across all connected clients.
-  if (updatedTask) {
-    const eventType =
-      fields.status === 'done'
-        ? 'task_completed'
-        : fields.status
-          ? 'task_status_changed'
-          : 'task_updated';
-
-    realtimeService.sendTaskUpdate(taskId, eventType, {
+  if (fields.status === 'blocked') {
+    // The hold and its reason row land together, only on the revision read above.
+    await writeBlockedTaskWithReason(prisma, {
       taskId,
-      status: updatedTask.status,
-      title: updatedTask.title,
-      priority: updatedTask.priority,
-      themeId: updatedTask.themeId,
-      timestamp: new Date().toISOString(),
+      data: updateArgs.data,
+      expected: { updatedAt: currentTask.updatedAt },
+      cause: MANUAL_BLOCK_TASK_UPDATE_CAUSE,
+      reason: 'タスクの更新操作で状態がブロックに指定されました。',
+      actor: 'user',
+      phase: 'manual',
+      source: 'task-mutations',
     });
-
-    // NOTE: Bidirectional sync — task dueDate changes propagate to calendar events.
-    if (fields.dueDate !== undefined && !isApiRecoveryMode()) {
-      syncTaskToCalendar(taskId, updatedTask.dueDate, updatedTask.title).catch((err) => {
-        logger.warn({ err, taskId }, 'Task-to-calendar sync failed');
-      });
-    }
+  } else {
+    await writeTaskStatusUpdate(prisma, taskId, updateArgs, fields.status, {
+      completing,
+      completionAt,
+      workspaceId: currentTask.workspaceId ?? null,
+    });
   }
+  followTheme();
+  return currentTask;
+}
 
-  return updatedTask;
+/**
+ * Updates a task's fields, labels, streaks, and user behavior records.
+ *
+ * @param prisma - Prisma client instance / Prismaクライアント
+ * @param taskId - Task ID to update / 更新するタスクID
+ * @param input - Fields to update / 更新フィールド
+ * @returns Updated task with full includes / フルインクルード付きの更新タスク
+ * @throws {Error} When the task is not found / タスクが見つからない場合
+ */
+export async function updateTask(prisma: PrismaInstance, taskId: number, input: UpdateTaskInput) {
+  const { labelIds, expectedCriteriaRevision, ...fields } = input;
+  // NOTE: A description change reads then writes under the lifecycle lock, so
+  // another change cannot slip in and skew which sections count as new.
+  // Callers must not already hold the lock (it is not re-entrant).
+  const write = () => writeTask(prisma, taskId, fields, expectedCriteriaRevision);
+  const currentTask =
+    fields.description !== undefined ? await withTaskLifecycleLock(taskId, write) : await write();
+
+  return applyTaskUpdateEffects(prisma, { taskId, fields, labelIds, currentTask });
 }

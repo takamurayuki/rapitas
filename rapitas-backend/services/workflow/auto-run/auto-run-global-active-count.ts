@@ -7,6 +7,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { PARK_RESULT_PREFIX } from './parallel/parked-mark';
+import { countAwaitingThemeSlotItems } from './parallel/slot/theme-slot-policy';
 
 /** Theme statuses that will not dispatch a next phase on their own (pause family and stopping). */
 function isHaltedThemeStatus(status: string): boolean {
@@ -59,7 +60,8 @@ async function countIdleRunningItems(
  * paused/stopping theme is likewise not counted once no live agent execution backs it
  * (task 1535); an idle theme's `running` item is still counted because a verified
  * repair can legitimately run there. `waiting_approval` is always counted. Lookup
- * failures count everything, so the limit is never under-reported.
+ * failures count everything, so the limit is never under-reported. A `queued` item that only
+ * waits for a theme slot (task 1574) is not counted: it would keep selection from giving it one.
  * Themes without a ThemeAutoRun row are counted as before.
  *
  * @param prisma - Prisma client instance
@@ -83,23 +85,33 @@ export async function getGlobalAutoRunActiveCount(prisma: PrismaClient): Promise
       ],
     },
   });
-  const counted = total - (await countParkedQueuedItems(prisma, inactiveThemeIds));
   const haltedThemeIds = inactive
     .filter((r) => isHaltedThemeStatus(r.status))
     .map((r) => r.themeId);
-  if (haltedThemeIds.length === 0) return counted;
-  try {
-    return Math.max(0, counted - (await countIdleRunningItems(prisma, haltedThemeIds)));
-  } catch {
-    return counted;
+  let idle = 0;
+  if (haltedThemeIds.length > 0) {
+    idle = await countIdleRunningItems(prisma, haltedThemeIds).catch(() => 0);
   }
+  if (total === 0) return 0;
+  const parked = await countParkedQueuedItems(prisma, inactiveThemeIds);
+  const waiting = await countAwaitingThemeSlotItems(prisma, {
+    status: 'queued',
+    themeId: {
+      not: null,
+      ...(inactiveThemeIds.length > 0 ? { notIn: inactiveThemeIds } : {}),
+    },
+    // Parked items are subtracted above; excluding them here keeps one item from counting twice.
+    OR: [{ result: null }, { NOT: { result: { startsWith: PARK_RESULT_PREFIX } } }],
+  });
+  return Math.max(0, total - idle - parked - waiting);
 }
 
 /**
  * Count the parked `queued` items the total above included (task 1600). A parked item gave its
  * theme slot back and is not dispatched, so it must not hold a global slot either: on 2026-11-28
- * the parked 1590 kept the limit (2) full while its slot sat empty. A failed lookup subtracts
- * nothing, so the limit is never under-reported.
+ * the parked 1590 kept the limit (2) full while its slot sat empty. Unlike the slot wait of task
+ * 1574, a parked item is excluded whatever phase comes next. A failed lookup subtracts nothing,
+ * so the limit is never under-reported.
  *
  * @param prisma - Prisma client instance
  * @param inactiveThemeIds - Themes whose queued items were not counted / 数えなかったテーマ

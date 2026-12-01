@@ -1,0 +1,88 @@
+{
+  "workflowImplementation": {
+    "openExecutionLog": "実行ログの実装を開く",
+    "noExecutionLog": "この画面には実行ログが表示されていないため開けません",
+    "loading": "実装の要約を読み込んでいます",
+    "loadFailed": "実装の要約を取得できませんでした",
+    "none": "なし",
+    "filesTitle": "変わったファイル",
+    "source": {
+      "worktree": "作業用の場所の差分",
+      "pull_request": "PR の変更ファイル"
+    },
+    "errors": {
+      "base_not_found": "比較の基準になる分岐点が見つかりません",
+      "worktree_failed": "作業用の場所を読み取れませんでした",
+      "pull_request_failed": "PR の情報を取得できませんでした",
+      "record_failed": "コミットの記録を読み取れませんでした"
+    },
+    "noFiles": "変更されたファイルはありません",
+    "linesUnknown": "行数は未計測",
+    "fileStatus": {
+      "added": "追加",
+      "modified": "変更",
+      "deleted": "削除",
+      "renamed": "改名"
+    },
+    "planTitle": "計画との対応",
+    "untouched": "計画にあって触っていないファイル",
+    "unplanned": "計画にないのに触ったファイル",
+    "planStatus": {
+      "no_plan": "計画がないため、対応は比べません",
+      "no_files": "計画にファイルの記載がないため、対応は比べません",
+      "unknown": "変更ファイルを読み取れないため、対応は不明です"
+    },
+    "commitsTitle": "コミットとPR",
+    "branch": "ブランチ",
+    "noPullRequest": "PR はありません",
+    "noCommits": "コミットはありません",
+    "ci": {
+      "pass": "成功",
+      "fail": "失敗",
+      "pending": "実行中",
+      "unknown": "不明",
+      "no_checks": "チェックなし"
+    },
+    "verification": {
+      "title": "自己検証の結果",
+      "none": "自己検証の記録はありません",
+      "status": {
+        "running": "実行中",
+        "completed": "完了",
+        "failed": "実行に失敗",
+        "interrupted": "中断"
+      },
+      "unverifiable": "検証は未確定です",
+      "stale": "古い結果です（この後に HEAD が進んでいます）",
+      "checkCounts": "チェック: 通過 {passed}、失敗 {failed}、判定不能 {unknown}",
+      "testPassed": "テストの通過ケース数: {count}",
+      "testPassedUnrecorded": "テストの通過ケース数: 記録なし",
+      "testFailed": "テストの失敗した実行単位の数: {count}",
+      "testNotRun": "テストは実行なし",
+      "testUndecided": "テストの失敗件数は判定不能",
+      "result": {
+        "passed": "通過",
+        "failed": "失敗",
+        "notRun": "未実行"
+      },
+      "advisory": "（参考）",
+      "commandsTitle": "実行したコマンド",
+      "checksTitle": "チェックの内訳",
+      "exit": "終了コード {code}",
+      "exitNone": "終了コード記録なし",
+      "fileCount": "{count} ファイル",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier（書式）",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "型チェック",
+        "other": "その他"
+      },
+      "package": {
+        "backend": "バックエンド",
+        "frontend": "フロントエンド"
+      }
+    }
+  }
+}

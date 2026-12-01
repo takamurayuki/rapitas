@@ -11,6 +11,7 @@ import { existsSync, realpathSync } from 'fs';
 import { dirname, join } from 'path';
 import { createLogger } from '../../../../config/logger';
 import { killProcessTreeSafely } from '../../agent-process-tracker';
+import { getSpawnIdentity } from '../../../../../scripts/process-kill/verified-kill.cjs';
 import { buildSanitizedSpawnEnv } from '../../../../utils/agent/sanitize-cli-env';
 import { spawnLowPriorityUntracked } from '../../process-priority';
 
@@ -98,7 +99,7 @@ export function launchApp(command: string, cwd: string, port: number): LaunchedA
 
   const turbopackRoot = computeTurbopackRootOverride(cwd);
   log.info({ command, cwd, port, turbopackRoot }, '[runtime-smoke] launching app under test');
-  // Windows は起動後にツリーへ BelowNormal を適用し、POSIX は nice で起動する。
+  // Windows は start か中継プロセス、POSIX は nice で、シェルを生成時から低優先度にする。
   // プレビューのサーバーを再起動ゲートの追跡対象に含めない。
   const proc: ChildProcess = spawnLowPriorityUntracked(
     command,
@@ -139,7 +140,10 @@ export function launchApp(command: string, cwd: string, port: number): LaunchedA
     // generated app squatting the backend's port is still reaped. Passing cwd
     // lets it sweep subtrees orphaned by a dead intermediate parent (tauri-cli's
     // BeforeDevCommand leak) that `taskkill /T` cannot reach.
-    killProcessTreeSafely(proc.pid, { workdir: cwd });
+    killProcessTreeSafely(proc.pid, {
+      workdir: cwd,
+      rootIdentity: getSpawnIdentity(proc)?.identity ?? null,
+    });
   };
 
   proc.on('exit', (code) => {

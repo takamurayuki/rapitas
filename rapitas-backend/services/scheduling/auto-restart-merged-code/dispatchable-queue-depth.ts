@@ -9,6 +9,7 @@
  */
 import { prisma } from '../../../config/database';
 import { isRestartWaitActive } from './restart-wait';
+import { countAwaitingThemeSlotItems } from '../../workflow/auto-run/parallel/slot/theme-slot-policy';
 
 type Db = Pick<typeof prisma, 'themeAutoRun' | 'workflowQueueItem'>;
 
@@ -16,7 +17,8 @@ type Db = Pick<typeof prisma, 'themeAutoRun' | 'workflowQueueItem'>;
  * Count queued items that can run: those of a theme whose auto-run is
  * `enabled && running`, those with no theme, and those whose theme has no
  * ThemeAutoRun row — the same set queue-theme-guard lets through. Nothing is
- * deleted; a resumed theme still finds its items.
+ * deleted; a resumed theme still finds its items. Items that only wait for a
+ * theme slot cannot dispatch either, so they are not counted (task 1574).
  *
  * While a restart wait is active no dequeue happens, so every queued item is
  * parked and the count is 0 — otherwise the items the wait itself requeued
@@ -50,7 +52,14 @@ export async function countDispatchableQueued(
         : {}),
     },
   });
-  return base + repairs;
+  const waiting =
+    base > 0
+      ? await countAwaitingThemeSlotItems(db, {
+          status: 'queued',
+          themeId: { not: null, ...(haltedIds.length > 0 ? { notIn: haltedIds } : {}) },
+        })
+      : 0;
+  return Math.max(0, base - waiting) + repairs;
 }
 
 /** Queued items of stopped themes that carry a valid repair receipt (dispatchable). */

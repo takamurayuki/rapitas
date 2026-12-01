@@ -34,7 +34,7 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `OctagonAlert`            | 通知の種別「ブロックされたタスク／テーマの対応待ち」（auto_run_all_blocked, blocked_escalation, blocked_escalation_needs_answer）。ラピの「要対応」モード（会話の振り分け注記の watch — 手当てが要るバックログの一覧）も同一概念「対応待ち」の再利用。ICON_POLICY.md §3 のインライン表から本ファイルへ移行済み |
 | `NotebookPen`             | ノート（/notes ページ見出し、タスク詳細の `NoteLinksSection`、およびコパイロットパネルのラピの返答下の「ノートに保存」操作 `SaveToNoteButton` — 同一概念「ノート」の再利用。保存済みも同じグリフで文言のみ切り替える） |
 | `RefreshCw` | 通知の種別「GitHub同期完了」（github_sync_complete。`NotificationBell`、#1510。同期・再読み込みの慣用の再利用） |
-| `Play` | 中断・一時停止したものの再開（`ExecutionItem` の中断した実行の再開ボタン、`MilestoneCard` の再開、通知の種別「エージェント実行の再開」agent_execution_resumed — 同一概念「再開」の再利用。`PlayCircle`＝実行中とは別概念。旧・通知での `RotateCw` は「サーバー再起動」「画像の回転」と重なるため移行） |
+| `Play` | 中断・一時停止したものの再開（`ExecutionItem` の中断した実行の再開ボタン、`MilestoneCard` の再開、通知の種別「エージェント実行の再開」agent_execution_resumed、通知の種別「CI の修正の割り込みで保留したタスクの再開」auto_run_ci_repair_resumed — 同一概念「再開」の再利用。`PlayCircle`＝実行中とは別概念。旧・通知での `RotateCw` は「サーバー再起動」「画像の回転」と重なるため移行） |
 | `ShieldCheck` | 通知の種別「承認完了」（approval_completed。`NotificationBell`、#1510。`BadgeCheck`＝承認リクエストとは別概念） |
 | `PanelTopClose` / `PanelTopOpen` | ホームのフィルター全体を隠す／表示する（`HomeCategoryFilter` の「隠す」、`HomeFilterSummary` の「フィルターを表示」。注: `PanelBottom`＝ターミナルの下部パネル表示、`ChevronsUp`＝優先度とは別概念） |
 | `Replace` | ワークフロー状態の手動変更（タスク詳細のワークフロー欄の「状態を変更」ボタンと確認ダイアログ `WorkflowStatusChange`。`ArrowLeftRight`＝左右の位置の入れ替えとは別概念） |
@@ -43,3 +43,4 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `Shapes` | ノートの装飾ツールバーの「ダイアグラム挿入（Mermaid）」（`WysiwygToolbar`、#1551。`Workflow`＝実行可視化ダッシュボードとは別概念） |
 | `SquareCheckBig` | ノートの装飾ツールバーの「チェックリスト」（`WysiwygToolbar`、#1551。`CircleCheckBig`＝一括選択の「すべて選択」、`ListTodo`＝サブタスクとは別概念） |
 | `SquareCode` | ノートの装飾ツールバーの「コードブロック挿入」（`WysiwygToolbar`、#1551） |
+| `SquarePause` | CI の修正の割り込みによる保留（`TaskCardAutoRunQueueBadge` の保留バッジと `CiRepairHoldBanner`、通知の種別「CI の修正の割り込みによる保留」auto_run_ci_repair_parked — 同一概念の再利用。`CirclePause`＝節目カードの「休止する」、`PauseCircle`＝日次レポートの満足状態、`Hourglass`＝承認待ち、`ClockArrowUp`＝CI 待ちとは別概念） |

@@ -18,11 +18,12 @@
  * ascending themeId), re-counting the active items per theme (task 1543).
  *
  * The class is a thin delegation layer (task 628): the per-branch bodies live
- * in auto-run-lifecycle.ts, auto-run-advance-active.ts and
- * auto-run-advance-select.ts as prisma-injected free functions.
+ * in auto-run-lifecycle.ts, auto-run-advance-active.ts,
+ * auto-run-advance-select.ts and tick/ (task 1673) as free functions.
  */
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
+import { checkThemeRepairBeforeSelection } from './ci-wait/ci-repair-admission';
 import { resolveTaskThemeId } from '../../task/task-resolver';
 import { WorkflowRunner } from '../workflow-runner';
 import { recordStartupCommit, maybeRestartForUpdate } from './dev-restart-on-dry';
@@ -48,14 +49,9 @@ import {
   stopThemeExecutionImpl,
   broadcastAutoRunUpdateImpl,
 } from './auto-run-lifecycle';
-import { advanceActiveTask } from './auto-run-advance-active';
-import { advanceCompanions } from './parallel/advance-companions';
-import { releaseThemeSlot } from './parallel/theme-active-set';
-import { stopAutoRunTaskOrTheme } from './parallel/per-task-stop';
-import { selectAndEnqueueNextTask } from './auto-run-advance-select';
-import { resolveIterationBudgetForTask } from '../task-iteration-budget';
-import { recordTransition } from '../transition-recorder';
-import { markEventLoopSection } from '../../system/event-loop-lag-watchdog';
+import { advanceThemeOnce } from './tick/advance-theme';
+import { haltIfIterationBudgetExceededImpl } from './tick/iteration-halt';
+import { recoverThemeAutoRunsOnStartup } from './tick/recover-on-startup';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -110,45 +106,10 @@ export class ThemeAutoRunScheduler {
   }
 
   /**
-   * Recover on server restart:
-   *  - Any ThemeAutoRun still in 'running'/'paused' OR idle-but-ARMED
-   *    (enabled:true) should resume — start the scheduler so its tick drives them.
-   *  - 'stopping' records retry normal stop settlement before becoming idle.
-   *
-   * CRITICAL for the perpetual loop: an `all_done` theme parks at status:'idle'
-   * with enabled:true (armed) waiting for processIdleThemes to auto-resume it when
-   * work reappears. But processIdleThemes only runs while the scheduler is
-   * TICKING. If recovery resumed only 'running'/'paused', ANY restart while a
-   * theme was idle (including the self-deploy restart, which fires precisely at
-   * the 0-agent all_done quiet point) would leave the scheduler stopped and the
-   * loop permanently dead. Resuming on enabled:true closes that self-defeating gap.
-   *
-   * A TIMER-stopped theme (enabled:false WITH idleStoppedAt) needs the ticker
-   * too, for the two things design points 5 and 6 promise it: the nightly
-   * self-refill still runs in place, and a human-filed task re-arms it. Both
-   * live in processIdleThemes, so a restart while timer-stopped silently ended
-   * them — observed 2026-09-27: the 06:00 self-healing restart left theme 1
-   * inert for 22 hours and the 03:00 refill never fired. A USER stop
-   * (idleStoppedAt null) stays stopped: processStoppedIdleTheme returns
-   * immediately for it, so ticking changes nothing.
+   * Recover on server restart (see tick/recover-on-startup.ts for the full rules).
    */
   async recoverOnStartup(): Promise<void> {
-    // A restart does not prove task/session settlement succeeded. Retry the
-    // durable stop targets through the normal stopping handler before finalizing.
-    const pending = await findByStatuses(['stopping', 'running', ...PAUSED_AUTO_RUN_STATUSES]);
-    const running = pending.filter((state) => state.status !== 'stopping');
-    const armed = await prisma.themeAutoRun
-      .count({ where: { enabled: true, status: 'idle' } })
-      .catch(() => 0);
-    const timerStopped = await prisma.themeAutoRun
-      .count({ where: { enabled: false, status: 'idle', idleStoppedAt: { not: null } } })
-      .catch(() => 0);
-    if (pending.length > 0 || armed > 0 || timerStopped > 0) {
-      log.info(
-        `[ThemeAutoRunScheduler] Resuming after restart (running/paused=${running.length}, armed-idle=${armed}, timer-stopped=${timerStopped})`,
-      );
-      this.start(running.length > 0 || armed > 0);
-    }
+    await recoverThemeAutoRunsOnStartup((processQueue) => this.start(processQueue));
   }
 
   /**
@@ -190,20 +151,14 @@ export class ThemeAutoRunScheduler {
       await this.processStoppingThemes(byStatus('stopping'));
       await this.processRunningThemes(byStatus('running'));
       await this.processPausedThemes(allStates.filter((r) => isPausedAutoRunStatus(r.status)));
-      const idleTimedOut = await this.processIdleThemes(byStatus('idle'));
+      const idle = [];
+      for (const state of byStatus('idle')) {
+        if (!state.enabled || !(await checkThemeRepairBeforeSelection(prisma, state.themeId)))
+          idle.push(state);
+      }
+      const idleTimedOut = await this.processIdleThemes(idle);
 
-      // Apply committed fixes during the brief 0-agent gap BETWEEN tasks. The
-      // all_done branch alone (advanceTheme → maybeRestartForUpdate) missed this:
-      // with auto-create refilling the queue the theme rarely reaches all_done,
-      // and even then the just-finished agent's count still lagged > 0, so the
-      // restart was skipped and fixes NEVER auto-deployed (observed: cycles=0
-      // while monitoring). Poll it here instead — maybeRestartForUpdate restarts
-      // ONLY when (a) no agent is executing (active==0 → a RUNNING agent is never
-      // interrupted), (b) a theme is still enabled (a STOPPED system, enabled:0,
-      // never self-reboots — the original reason this was removed is now covered
-      // by that gate), (c) HEAD moved past the startup commit, and (d) the 10-min
-      // rate limit allows it. That is exactly "apply when idle + something new,
-      // without disturbing work".
+      // Poll the guarded restart between tasks even when continuous refill keeps the theme running.
       // Design point 7 (task 784): an idle-stop that fired this tick takes
       // priority over the dev restart — skip it for this pass (afterwards the
       // stopped theme's enabled:false keeps the no-armed-theme gate closed).
@@ -286,46 +241,16 @@ export class ThemeAutoRunScheduler {
     lastRunAt: string | null,
     companionTasksJson?: string | null,
   ): Promise<void> {
-    const t0 = Date.now();
-    // NOTE(task 1040): registers this section so a concurrent event-loop-lag
-    // WARN names advanceTheme as the likely culprit (concern #1040 — this
-    // path was previously invisible to the watchdog's activeSections diagnostic).
-    const releaseSection = markEventLoopSection('theme-auto-run-scheduler:advanceTheme');
-    try {
-      if (currentTaskId) {
-        if (!(await this.haltIfIterationBudgetExceeded(themeId, currentTaskId))) {
-          await advanceActiveTask(
-            prisma,
-            themeId,
-            currentTaskId,
-            order,
-            globalActive,
-            lastRunAt,
-            this.barrierHoldSince,
-          );
-        }
-      } else {
-        await selectAndEnqueueNextTask(prisma, themeId, order, globalActive, this.barrierHoldSince);
-      }
-      // Task 1552: companions get the same per-task step, then a free
-      // per-theme slot is filled. With per-theme limit 1 and no companions
-      // this reads nothing beyond the settings row.
-      await advanceCompanions(
-        prisma,
-        themeId,
-        companionTasksJson,
-        order,
-        globalActive,
-        this.barrierHoldSince,
-        { haltIfExceeded: (id) => this.haltIfIterationBudgetExceeded(themeId, id), select: true },
-      );
-    } finally {
-      releaseSection();
-      const tookMs = Date.now() - t0;
-      // NOTE: diagnostic instrumentation for concern #966 (event-loop-lag WARN,
-      // "steady-state" cluster) — helps pin down which theme's dispatch was slow.
-      if (tookMs > 1000) log.warn({ themeId, tookMs }, 'Slow theme advance');
-    }
+    await advanceThemeOnce({
+      themeId,
+      currentTaskId,
+      order,
+      globalActive,
+      lastRunAt,
+      companionTasksJson,
+      barrierHoldSince: this.barrierHoldSince,
+      haltIfExceeded: (id) => this.haltIfIterationBudgetExceeded(themeId, id),
+    });
   }
 
   /**
@@ -344,57 +269,9 @@ export class ThemeAutoRunScheduler {
     themeId: number,
     currentTaskId: number,
   ): Promise<boolean> {
-    const state = await resolveIterationBudgetForTask(currentTaskId, { themeAutoRunEnabled: true });
-    if (!state.shouldHalt || !state.haltReason) return false;
-
-    const task = await prisma.task
-      .findUnique({ where: { id: currentTaskId }, select: { workflowStatus: true } })
-      .catch(() => null);
-    // Task.haltReason/haltedAt/resumeCondition were just added to
-    // prisma/schema/core.prisma — the generated client is pending regen until
-    // the next server restart (CLAUDE.md forbids running `prisma generate`
-    // manually). Narrow cast on the model only, same pending-column pattern as
-    // stale-recovery-helpers.ts / task-execution-lock.ts.
-    const taskModelWithHalt = prisma.task as unknown as {
-      update: (args: {
-        where: { id: number };
-        data: { haltReason: string; haltedAt: Date; resumeCondition: string | null };
-      }) => Promise<unknown>;
-    };
-    await taskModelWithHalt
-      .update({
-        where: { id: currentTaskId },
-        data: {
-          haltReason: state.haltReason,
-          haltedAt: new Date(),
-          resumeCondition: state.resumeCondition ? JSON.stringify(state.resumeCondition) : null,
-        },
-      })
-      .catch((err) => {
-        log.error({ err, taskId: currentTaskId }, '[ThemeAutoRunScheduler] Failed to record halt');
-      });
-    await recordTransition({
-      taskId: currentTaskId,
-      fromStatus: task?.workflowStatus ?? null,
-      toStatus: task?.workflowStatus ?? 'draft',
-      actor: 'system',
-      cause: 'iteration_budget_halted',
-      metadata: { reason: state.haltReason, ...state.diagnostics },
-    }).catch(() => {});
-    log.warn(
-      { taskId: currentTaskId, themeId, haltReason: state.haltReason, ...state.diagnostics },
-      `[ThemeAutoRunScheduler] Task ${currentTaskId} halted by iteration budget (${state.haltReason})`,
+    return haltIfIterationBudgetExceededImpl(themeId, currentTaskId, (id) =>
+      this.broadcastAutoRunUpdate(id),
     );
-    // NOTE: workflow-reconciler-requeue.ts excludes haltReason tasks (task 1002), so a halted task is not re-queued and re-executed after this stop.
-    // Task 1552: a halt is about this task alone — with companions running it
-    // stops only this task's tree (alone it is the pre-task theme stop).
-    await stopAutoRunTaskOrTheme(prisma, themeId, currentTaskId);
-    // Release the theme's current task: advanceTheme() re-runs this check on
-    // currentTaskId every tick, so leaving it set re-halted the same task every
-    // 12s and never reached selection (task 984/985, 2026-09-20).
-    await releaseThemeSlot(prisma, themeId, currentTaskId, 'released');
-    this.broadcastAutoRunUpdate(themeId);
-    return true;
   }
 
   /**

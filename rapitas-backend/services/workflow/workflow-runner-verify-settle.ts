@@ -61,16 +61,24 @@ async function settleByRecovery(taskId: number): Promise<'completed' | 'stuck' |
 
 /**
  * Whether THIS queue item is no longer the runner's own (handed back for a CI wait, completed,
- * cancelled, missing or unreadable). Lazy and fail-closed: when ownership cannot be asked at all
- * (the import or the lookup throws) the runner withdraws too.
+ * cancelled, missing, unreadable or, when `claimedAt` is given, taken again). Lazy and
+ * fail-closed: when ownership cannot be asked at all (the import or the lookup throws) the runner
+ * withdraws too.
  */
-async function itemHandedBack(itemId: number | undefined): Promise<boolean> {
+async function itemHandedBack(
+  itemId: number | undefined,
+  claimedAt: Date | null | undefined,
+): Promise<boolean> {
   if (itemId === undefined) return false;
   try {
     // Task 1568: ownership, not just "handed back" — a missing row or an unreadable item is not
     // ours either, so the runner stops waiting and leaves the task to the watcher.
-    const { isItemStillOwned } = await import('./awaiting-ci-lookup');
-    return !(await isItemStillOwned(itemId));
+    if (claimedAt === undefined) {
+      const { isItemStillOwned } = await import('./awaiting-ci-lookup');
+      return !(await isItemStillOwned(itemId));
+    }
+    const { isClaimStillOwned } = await import('./workflow-runner-item-claim');
+    return !(await isClaimStillOwned({ itemId, claimedAt }));
   } catch {
     return true;
   }
@@ -118,19 +126,21 @@ export interface DeferrableQueue {
  *
  * @param queue - Workflow queue (updateStatus only). / ワークフローキュー
  * @param itemId - Queue item held for the merge. / merge 待ちのキュー項目
+ * @returns False when a guarded writer skipped the write. / 書き込みが省かれたら false
  */
 export async function deferVerifyItem(
   queue: DeferrableQueue,
   itemId: number,
   why: 'conflict_resolution_pending' | 'review_hold' = 'conflict_resolution_pending',
-): Promise<void> {
-  await queue.updateStatus(itemId, 'completed', {
+): Promise<boolean> {
+  const applied = await queue.updateStatus(itemId, 'completed', {
     currentPhase: why === 'review_hold' ? 'awaiting_review' : 'awaiting_merge',
     result: JSON.stringify({
       deferredAt: new Date().toISOString(),
       reason: why,
     }),
   });
+  return applied !== false;
 }
 
 /**
@@ -154,6 +164,8 @@ async function isUnderReviewHold(taskId: number): Promise<boolean> {
  *
  * @param taskId - The task sitting at verify_done. / verify_done のタスクID
  * @param signal - Abort signal (auto-run stop). / 中断シグナル
+ * @param itemId - The runner's queue item. / 実行役のキュー項目ID
+ * @param claimedAt - Its startedAt at claim time; a re-claim then ends the wait. / 取得時の startedAt
  * @returns `completed` when it reached completed/done (or was completed here
  *   from a PR already on record), `moved` when it left verify_done for another
  *   phase (e.g. self-repair), `stuck` when it stayed verify_done past the grace
@@ -166,6 +178,7 @@ export async function waitForVerifyCompletion(
   taskId: number,
   signal: AbortSignal,
   itemId?: number,
+  claimedAt?: Date | null,
 ): Promise<'completed' | 'moved' | 'stuck' | 'deferred' | 'held' | 'awaiting_ci'> {
   const deadline = Date.now() + VERIFY_SETTLE_TIMEOUT_MS;
   const hardDeadline = Date.now() + VERIFY_SETTLE_HARD_CAP_MS;
@@ -176,7 +189,7 @@ export async function waitForVerifyCompletion(
     // the CI wait, the item (and the theme's slot) are no longer ours: whatever the task did next
     // — merged by the watcher, sent to repair by ci-self-repair, row gone — completing, advancing
     // or failing it from here would rewrite someone else's item. The runner only stops.
-    if (await itemHandedBack(itemId)) return 'awaiting_ci';
+    if (await itemHandedBack(itemId, claimedAt)) return 'awaiting_ci';
     const t = await resolveTaskWorkflowState(taskId);
     if (!t) return settleByRecovery(taskId);
     if (t.workflowStatus === 'completed' || t.status === 'done') return 'completed';
@@ -195,9 +208,13 @@ export async function waitForVerifyCompletion(
     // commit / PR epilogue starts only after it exits, so nothing is in flight
     // yet. Task 1547's Codex verifier exited 110 s after saving and was blocked
     // at the 60 s window before its PR existed (2026-11-25).
+    // NOTE: In-flight is asked again after the awaited lookup (task 1678): the epilogue can
+    // register and settle the deferral during it, which would read as neither.
     const stillWorking =
       Date.now() < hardDeadline &&
-      (hasVerifyCompletionInFlight(taskId) || (await verifierStillRunning(taskId)));
+      (hasVerifyCompletionInFlight(taskId) ||
+        (await verifierStillRunning(taskId)) ||
+        hasVerifyCompletionInFlight(taskId));
     if (!stillWorking && Date.now() >= deadline) {
       const recovery = await import('./verify-settle-artifact-recovery').catch(() => null);
       const pendingMerge = await Promise.resolve(

@@ -4,10 +4,12 @@
     "researchTab": "調査",
     "qaTab": "Q&A",
     "planTab": "計画",
+    "implementTab": "実装",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",
     "planEmpty": "調査完了後にAIエージェントがplan.mdを生成します",
+    "implementEmpty": "実装が始まると、変わったファイルなどがここに出ます",
     "verifyEmpty": "実装完了後にAIエージェントがverify.mdを生成します",
     "startImplementation": "実装開始",
     "runAutoVerification": "自動検証実行",
@@ -356,7 +358,9 @@
         "changeSet": "変更ファイル {files}件（+{additions}/-{deletions}）",
         "changeSetNone": "コミットデータなし",
         "unavailableNote": "テスト成功率の上昇幅・学習速度は現行データでは算出できません（推測値・ダミー値は表示していません）"
-      }
+      },
+      "complexityPending": "複雑度 -",
+      "complexityPendingTooltip": "複雑度はまだ算出されていません（調査の担当が算出します）"
     },
     "planRevision": {
       "cta": "修正を依頼",

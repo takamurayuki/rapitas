@@ -1,4 +1,3 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 /**
  * execution/research-report-harvester
  *
@@ -19,6 +18,8 @@ import {
   extractFinalAgentMessage,
   sliceResearchReport,
 } from './research-output-utils';
+import { RESEARCH_REPORT_REJECTED_CAUSE } from '../../../../services/workflow/blocked-write-causes';
+import { blockWithReason } from '../shared/block-with-reason';
 
 // Async git so the post-execution revert never blocks the single-threaded event
 // loop. Synchronous execSync('git reset/clean', timeout 30s) here would freeze
@@ -116,7 +117,14 @@ export async function harvestResearchReport(
       }
     }
     if (!current()) return null;
-    await writeBlockedTask(prisma, taskIdNum).catch(() => {});
+    await blockWithReason({
+      taskId: taskIdNum,
+      sessionId,
+      cause: RESEARCH_REPORT_REJECTED_CAUSE,
+      reason: `調査レポートが品質検査を通らなかったため停止しました: ${validation.reason}`,
+      phase: 'research',
+      source: 'research-report-harvester',
+    });
     if (!current()) return null;
     await prisma.agentSession
       .update({

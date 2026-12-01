@@ -15,6 +15,7 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaiting-ci';
+import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
 
 /** Minimal shape this module needs from a task-list row. */
 export interface TaskLikeForAutoRunCardStatus {
@@ -40,6 +41,8 @@ export interface TaskLikeForAutoRunCardStatus {
    * other three flags are then false.
    */
   autoRunAwaitingCi?: boolean;
+  /** Set while parked for a CI repair (task 1554); the three pick flags are then false. */
+  autoRunCiRepairHold?: CiRepairHold | null;
   subtasks?: TaskLikeForAutoRunCardStatus[];
   [key: string]: unknown;
 }
@@ -188,8 +191,8 @@ function runningTaskIds(row: {
 }
 
 /**
- * Attach `autoRunCurrent`/`autoRunQueued`/`autoRunAwaitingCi` to every task, including
- * nested subtasks. Mutates the given objects in place and also returns them
+ * Attach `autoRunCurrent`/`autoRunQueued`/`autoRunAwaitingCi`/`autoRunCiRepairHold` to
+ * every task, including nested subtasks. Mutates the given objects in place and also returns them
  * for convenient chaining.
  *
  * @param prisma - Prisma client. / Prismaクライアント
@@ -223,6 +226,8 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
   // Independent of the theme's run state: the wait continues while paused or idle.
   const awaitingCi = await tasksAwaitingCi(prisma, collectCiWaitCandidates(tasks));
 
+  await attachCiRepairHold(prisma, tasks);
+
   const apply = (list: T[]) => {
     for (const task of list) {
       const isAutoRunningTheme = task.themeId != null && currentTaskIdsByTheme.has(task.themeId);
@@ -240,9 +245,9 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
         task.autoRunQueued = false;
         task.autoRunWaitingForSlot = false;
       }
-      // A parked task is neither next up nor queued, even while still the pick.
+      // A task waiting for CI or a CI repair is neither next up nor queued.
       task.autoRunAwaitingCi = awaitingCi.has(task.id);
-      if (task.autoRunAwaitingCi) {
+      if (task.autoRunAwaitingCi || task.autoRunCiRepairHold) {
         task.autoRunCurrent = false;
         task.autoRunQueued = false;
         task.autoRunWaitingForSlot = false;

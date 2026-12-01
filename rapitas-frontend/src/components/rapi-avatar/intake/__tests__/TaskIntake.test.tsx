@@ -216,3 +216,51 @@ describe('when ラピ could not pick the theme', () => {
     expect((writes()[0].body?.task as Record<string, unknown>).themeId).toBe(2);
   });
 });
+
+// Task 1604: the fixed criteria are shown locked, outside the editable list.
+describe('a supervisor-grade draft', () => {
+  it('shows the sections and the fixed criteria, which are not in the editable list', async () => {
+    draft = {
+      ...DRAFT,
+      acceptanceCriteria: ['提案された条件'],
+      supervisor: {
+        purpose: '「起票して」',
+        background: ['DB で確認できた根拠はありません'],
+        doItems: ['やる'],
+        outOfScope: ['指定なし'],
+        cautions: ['保護パス'],
+        fixedCriteria: ['テストの範囲の条件', '300行の分割の条件'],
+        similar: [{ id: 1700, title: '似たもの', status: 'todo', score: 0.6, reason: '近い' }],
+        dependsOn: [],
+        priority: { value: 'medium', reason: 'なし' },
+        description: '## 目的',
+      },
+    };
+    render(<TaskIntake handedOver="起票して" />);
+    await waitFor(() => expect(screen.getByTestId('supervisor-sections')).toBeTruthy());
+    expect(document.querySelectorAll('[data-fixed-criterion]')).toHaveLength(2);
+    const editable = screen.getByLabelText(
+      'rapiAvatar.intake.field.acceptanceCriteria',
+    ) as HTMLTextAreaElement;
+    expect(editable.value).not.toContain('テストの範囲の条件');
+    expect(screen.getByText('#1700 似たもの').getAttribute('href')).toBe(
+      '/tasks/1700?showHeader=true',
+    );
+    expect(writes()).toEqual([]);
+  });
+});
+
+// Verify R5 (task 1604): a double click on the file button files one task.
+describe('a double click on file', () => {
+  it('creates one task', async () => {
+    render(<TaskIntake handedOver="rapitas のアバターを直す" />);
+    await waitFor(() => expect(screen.getByText('rapiAvatar.intake.file')).toBeTruthy());
+    const button = screen
+      .getByText('rapiAvatar.intake.file')
+      .closest('button') as HTMLButtonElement;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByText('rapiAvatar.intake.filed')).toBeTruthy());
+    expect(writes()).toHaveLength(1);
+  });
+});

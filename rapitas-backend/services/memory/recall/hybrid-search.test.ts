@@ -149,6 +149,23 @@ describe('searchKnowledgeHybrid — 統合', () => {
 });
 
 describe('searchKnowledgeHybrid — フォールバックと縮退', () => {
+  test('ラピでは両チャネルの障害を空の検索結果と区別する', async () => {
+    mockSearchKnowledge.mockRejectedValue(new Error('vector down'));
+    mockLexicalSearch.mockRejectedValue(new Error('lexical down'));
+    await expect(searchKnowledgeHybrid({ query: 'q', mode: 'rapi' })).rejects.toThrow();
+  });
+
+  test('ラピでは片方が成功すれば空の結果でも代替経路として扱う', async () => {
+    mockSearchKnowledge.mockRejectedValue(new Error('vector down'));
+    expect(await searchKnowledgeHybrid({ query: 'q', mode: 'rapi' })).toEqual([]);
+  });
+
+  test('ラピでは関連度計算前に RRF 順位で候補を削らない', async () => {
+    mockSearchKnowledge.mockResolvedValue([vrow(1, 0.58), vrow(2, 0.99)]);
+    const hits = await searchKnowledgeHybrid({ query: 'q', limit: 1, mode: 'rapi' });
+    expect(hits.map((hit) => hit.id)).toEqual([1, 2]);
+  });
+
   test('テーマ 0 件なら themeId 無しで再検索し、試行イベントは 1 回だけ記録', async () => {
     mockSearchKnowledge
       .mockReturnValueOnce(Promise.resolve([]))
@@ -247,5 +264,23 @@ describe('searchKnowledgeHybrid — telemetry', () => {
     mockAppendEvent.mockReturnValue(Promise.reject(new Error('db down')));
     const hits = await searchKnowledgeHybrid({ query: 'q', telemetry: { source: 'workflow' } });
     expect(hits).toHaveLength(1);
+  });
+});
+
+describe('searchKnowledgeHybrid — candidateIds (task 1606)', () => {
+  test('候補集合をベクトル・語彙・hydrate の全経路に渡す', async () => {
+    mockLexicalSearch.mockReturnValue(Promise.resolve([{ id: 5, score: 0.4, rankScore: 0.4 }]));
+    mockFindMany.mockReturnValue(Promise.resolve([dbrow(5)]));
+    const candidates = new Set([5]);
+    await searchKnowledgeHybrid({ query: 'q', candidateIds: candidates });
+    expect(mockSearchKnowledge.mock.calls[0][0].candidateIds).toBe(candidates);
+    expect(mockLexicalSearch.mock.calls[0][1].candidateIds).toBe(candidates);
+    const where = mockFindMany.mock.calls[0][0].where as Record<string, unknown>;
+    expect(where.id).toEqual({ in: [5] });
+  });
+
+  test('候補集合を渡さない呼び出しでは candidateIds キー自体が付かない', async () => {
+    await searchKnowledgeHybrid({ query: 'q' });
+    expect('candidateIds' in mockSearchKnowledge.mock.calls[0][0]).toBe(false);
   });
 });

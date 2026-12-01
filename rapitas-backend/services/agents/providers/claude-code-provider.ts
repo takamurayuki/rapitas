@@ -20,6 +20,7 @@ import { AbstractAgent } from '../abstraction/abstract-agent';
 import { generateAgentId } from '../abstraction';
 import { resolveCliPath, buildPrompt } from './cli-utils';
 import { runClaudeCode, type StreamState } from './claude-code-stream';
+import { killChildTreeVerified } from '../process-kill/verified-kill';
 
 /**
  * Claude Code provider configuration
@@ -207,19 +208,8 @@ export class ClaudeCodeAgentV2 extends AbstractAgent {
       const isWindows = process.platform === 'win32';
 
       if (isWindows) {
-        try {
-          const pid = this.process.pid;
-          if (pid) {
-            const { execSync } = require('child_process');
-            execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-          }
-        } catch {
-          try {
-            this.process.kill();
-          } catch {
-            // Final fallback kill failed - process may already be terminated
-          }
-        }
+        // NOTE: Identity-verified tree kill instead of `taskkill /T /F` by PID (task 1575).
+        killChildTreeVerified(this.process, 'claude-code-provider:stop', 'stop requested');
       } else {
         this.process.kill('SIGTERM');
       }

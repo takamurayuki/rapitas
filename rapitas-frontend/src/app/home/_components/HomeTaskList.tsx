@@ -121,20 +121,23 @@ export function HomeTaskList({
           animate-in fade-in を付けていたが、グリッドが 0件↔正値で再マウントされるたびに
           再生されちらつく原因になっていたため撤去。スケルトン→グリッドの遷移自体で十分。 */}
       <div className="grid grid-cols-1 gap-3 min-w-0">
+        {/* data-task-id: scroll target when a task is picked in the auto-run strip
+            (useRevealTaskInList). min-w-0 keeps the grid's truncation working. */}
         {paginatedTasks.map((task) => (
-          <TaskCard
-            key={task.id}
-            task={task}
-            isSelected={selectedTasks.has(task.id)}
-            isSelectionMode={isSelectionMode}
-            onTaskClick={onTaskClick}
-            onStatusChange={(taskId: number, status: Status, cardElement?: HTMLElement) => {
-              onStatusChange(taskId, status, cardElement);
-            }}
-            onToggleSelect={onToggleSelect}
-            onTaskUpdated={onTaskUpdated}
-            onOpenInPage={onOpenInPage}
-          />
+          <div key={task.id} data-task-id={task.id} className="min-w-0">
+            <TaskCard
+              task={task}
+              isSelected={selectedTasks.has(task.id)}
+              isSelectionMode={isSelectionMode}
+              onTaskClick={onTaskClick}
+              onStatusChange={(taskId: number, status: Status, cardElement?: HTMLElement) => {
+                onStatusChange(taskId, status, cardElement);
+              }}
+              onToggleSelect={onToggleSelect}
+              onTaskUpdated={onTaskUpdated}
+              onOpenInPage={onOpenInPage}
+            />
+          </div>
         ))}
       </div>
 

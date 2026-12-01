@@ -20,6 +20,7 @@ import { createLogger } from '../../../config/logger';
 import { VALID_FILE_TYPES, resolveWorkflowDir, getFileInfo } from '../core/workflow-helpers';
 import { withTaskLifecycleLock } from '../../../services/workflow/task-lifecycle-lock';
 import { reserveCritique } from '../../../services/workflow/phase-critic/critic-inflight';
+import { recordVerifyRoundInBackground } from '../../../services/workflow/verify-round';
 import {
   validateFileType,
   resolveTargetTask,
@@ -31,6 +32,7 @@ import {
   runPlanPostProcessing,
   runVerifyPostSaveAutomation,
 } from './file-save';
+import { buildSaveResponse } from './file-save/support/save-response';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -96,10 +98,12 @@ export async function handleSaveFile({
   params,
   body,
   set,
+  headers,
 }: {
   params: { taskId: string; fileType: string };
   body: unknown;
   set: { status: number };
+  headers?: Record<string, string | undefined>;
 }) {
   try {
     const taskId = parseId(params.taskId, 'task ID');
@@ -111,12 +115,15 @@ export async function handleSaveFile({
     // NOTE: guardStatusTransition may fast-forward draft → research_done and
     // mutates resolved.task.workflowStatus in place — currentStatus below must
     // be read AFTER this call so it sees the fast-forwarded value.
-    const guardResult = await guardStatusTransition(taskId, fileType, resolved);
+    const guardResult = await guardStatusTransition(taskId, fileType, resolved, {
+      body,
+      sourceHeader: headers?.['x-rapitas-source'],
+    });
     if (!guardResult.ok) {
       set.status = guardResult.httpStatus;
       return guardResult.body;
     }
-    const currentStatusForGuard = guardResult.status;
+    const { status: currentStatusForGuard, lateFail } = guardResult;
 
     await guardParentSubtasksTerminal(taskId, fileType, currentStatusForGuard);
 
@@ -125,12 +132,21 @@ export async function handleSaveFile({
       fileType,
       body,
       currentStatusForGuard,
+      // Task 1663: the merge hold is recorded before the failing report is written.
+      beforePersist: lateFail
+        ? async () => {
+            const { recordLateFailVerify } = await import('./file-save/late-fail/admission');
+            await recordLateFailVerify(taskId, lateFail);
+          }
+        : undefined,
     });
     if (!prep.ok) {
       set.status = prep.status;
       return prep.body;
     }
     const { content, fileLanguage, savedContent } = prep;
+    // Task 1583: one verifier round per verify.md save (late findings); never blocks the save.
+    if (fileType === 'verify') recordVerifyRoundInBackground(taskId, savedContent);
 
     const currentStatus = resolved.task.workflowStatus;
 
@@ -158,6 +174,7 @@ export async function handleSaveFile({
               fileType,
               currentStatus,
               savedContent,
+              lateFail: !!lateFail,
             });
       critic = await runPhaseCriticGate({
         taskId,
@@ -219,62 +236,18 @@ export async function handleSaveFile({
       }
     }
 
-    // Build response
-    const response: Record<string, unknown> = {
-      success: true,
+    return buildSaveResponse({
+      taskId,
       fileType,
-      workflowStatus: newStatus || currentStatus,
+      currentStatus,
+      newStatus,
       autoApproved,
-    };
-
-    if (splitResult) {
-      response.subtaskSplit = splitResult;
-    }
-
-    if (criticRejection) {
-      // Deliberately verbose and unambiguous: the saving agent reads this
-      // response directly, and its own narration of it is what the user sees
-      // in the execution log. A terse flag risks being paraphrased away as
-      // "saved successfully" — spell out that this is expected self-repair
-      // behavior, not a failure or a bug, so the agent reports it as such.
-      response.criticGateRejected = true;
-      response.message =
-        `${criticRejection.phase}.md の内容は保存されましたが、自動品質レビュー（批評ゲート）が不合格と判定したためアーカイブされ、` +
-        `workflowStatus は ${criticRejection.rolledBackTo} に巻き戻されました。これはバグではなく、内容を改善して再生成するための想定内の自己修復動作です。` +
-        `再開後は次の指摘事項に対応した内容で ${criticRejection.phase}.md を再保存してください。`;
-      response.criticReasons = criticRejection.reasons;
-      if (criticRejection.severity !== undefined)
-        response.criticSeverity = criticRejection.severity;
-      log.info(
-        {
-          taskId,
-          phase: criticRejection.phase,
-          rolledBackTo: criticRejection.rolledBackTo,
-          severity: criticRejection.severity,
-          reasons: criticRejection.reasons,
-        },
-        '[Workflow] Save response includes critic-gate rejection details for the saving agent',
-      );
-    }
-
-    if (fileType === 'verify' && newStatus === 'verify_done') {
-      // Reflect actual DB state — taskMarkedDone gates on
-      // commit/PR/merge success above.
-      response.taskCompleted = taskMarkedDone;
-      response.taskStatus = taskMarkedDone ? 'done' : 'in-progress';
-      response.workflowStatus = taskMarkedDone ? 'completed' : 'verify_done';
-      if (taskMarkedDone) response.completedAt = new Date().toISOString();
-
-      if (autoCommitPRResult.autoCommitResult)
-        response.autoCommit = autoCommitPRResult.autoCommitResult;
-      if (autoCommitPRResult.autoPRResult) response.autoPR = autoCommitPRResult.autoPRResult;
-      if (autoCommitPRResult.autoMergeResult)
-        response.autoMerge = autoCommitPRResult.autoMergeResult;
-      if (autoCommitPRResult.worktreeCleanupResult)
-        response.worktreeCleanup = autoCommitPRResult.worktreeCleanupResult;
-    }
-
-    return response;
+      splitResult,
+      criticRejection,
+      taskMarkedDone,
+      autoCommitPRResult,
+      lateFailAdmitted: !!lateFail,
+    });
   } catch (err) {
     if (err instanceof ValidationError || err instanceof NotFoundError) throw err;
     // NOTE (task #1041): RequirementReplanHeldError already routes through

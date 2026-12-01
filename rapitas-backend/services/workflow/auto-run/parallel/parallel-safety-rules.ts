@@ -19,6 +19,7 @@ import {
   globHits,
   globToSuffixRegex,
   normPath as norm,
+  patternsCannotMeet,
   type ConflictProneScope,
 } from './conflict-prone-files';
 
@@ -146,7 +147,7 @@ export function blockingConflictProneHits(a: PlanFileSet, b: PlanFileSet): Confl
 /**
  * Overlapping entries between two sets: the overlap guard's file rule
  * (`overlappingFiles`), plus patterns covering the other side's files, plus
- * nested pattern prefixes.
+ * pattern pairs with nested prefixes that are not provably disjoint.
  *
  * @param a - One side / 片方
  * @param b - Other side / もう片方
@@ -164,7 +165,8 @@ export function overlappingEntries(a: PlanFileSet, b: PlanFileSet): string[] {
     for (const pb of b.patterns) {
       const la = literalPrefix(pa).replace(PACKAGE_DIR_RE, '');
       const lb = literalPrefix(pb).replace(PACKAGE_DIR_RE, '');
-      if (la.startsWith(lb) || lb.startsWith(la)) out.add(`${pa} ~ ${pb}`);
+      const nested = la.startsWith(lb) || lb.startsWith(la);
+      if (nested && !patternsCannotMeet(pa, pb)) out.add(`${pa} ~ ${pb}`);
     }
   }
   return [...out];

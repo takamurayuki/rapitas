@@ -6,6 +6,8 @@
  * generates role-prompt improvement addenda for underperforming workflow
  * roles, and NOTHING is injected into agent prompts until a human approves it
  * here. Approving supersedes the role's previously approved addendum.
+ * Review-viewpoint wording candidates (task 1586) share the list; they have no
+ * role and no shadow comparison.
  */
 import { useEffect, useState } from 'react';
 import { GitBranchPlus, Check, X, GitCompare } from 'lucide-react';
@@ -43,6 +45,8 @@ interface ComparisonRecord {
  * POST /compare response and the next completed GET /comparison poll result. */
 type ComparisonUiState = 'idle' | 'running' | { summary: ComparisonSummary | null };
 
+const isViewpoint = (p: Proposal) => p.basePromptKey?.startsWith('review_viewpoint_') === true;
+
 export function PromptEvolutionProposals() {
   const t = useTranslations('prompts.promptEvolution.proposals');
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -72,7 +76,7 @@ export function PromptEvolutionProposals() {
       .then((v: { proposals: Proposal[] } | null) => {
         if (!cancelled && v) {
           setProposals(v.proposals);
-          v.proposals.forEach((p) => void fetchComparison(p.id));
+          v.proposals.filter((p) => !isViewpoint(p)).forEach((p) => void fetchComparison(p.id));
         }
       })
       .catch((err) => logger.error('Failed to fetch proposals:', err));
@@ -167,7 +171,7 @@ export function PromptEvolutionProposals() {
             >
               <div className="mb-2 flex items-center justify-between gap-3">
                 <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">
-                  {t('roleLabel', { role })}
+                  {isViewpoint(p) ? p.category : t('roleLabel', { role })}
                 </span>
                 <div className="flex gap-2">
                   <button
@@ -199,56 +203,58 @@ export function PromptEvolutionProposals() {
                 {p.afterPrompt}
               </pre>
 
-              <div className="mt-3 flex items-center gap-3 border-t border-zinc-100 pt-3 dark:border-zinc-700">
-                {comparisons[p.id] === 'running' ? (
-                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {t('comparisonRunning')}
-                  </span>
-                ) : comparisons[p.id] && comparisons[p.id] !== 'idle' ? (
-                  (() => {
-                    const summary = (comparisons[p.id] as { summary: ComparisonSummary | null })
-                      .summary;
-                    if (!summary)
+              {!isViewpoint(p) && (
+                <div className="mt-3 flex items-center gap-3 border-t border-zinc-100 pt-3 dark:border-zinc-700">
+                  {comparisons[p.id] === 'running' ? (
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {t('comparisonRunning')}
+                    </span>
+                  ) : comparisons[p.id] && comparisons[p.id] !== 'idle' ? (
+                    (() => {
+                      const summary = (comparisons[p.id] as { summary: ComparisonSummary | null })
+                        .summary;
+                      if (!summary)
+                        return (
+                          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                            {t('comparisonNotRun')}
+                          </span>
+                        );
                       return (
-                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                          {t('comparisonNotRun')}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${verdictClass(summary.verdict)}`}
+                          >
+                            {t('comparisonVerdict')}: {verdictLabel(summary.verdict)}
+                          </span>
+                          <span>
+                            {t('comparisonSampleSize')}: {summary.sampleSize}
+                          </span>
+                          <span>
+                            {t('comparisonSuccessRateDelta')}:{' '}
+                            {(summary.successRateDelta * 100).toFixed(1)}%
+                          </span>
+                          <span>
+                            {t('comparisonCostDelta')}: ${summary.costDelta.toFixed(3)}
+                          </span>
+                        </div>
                       );
-                    return (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${verdictClass(summary.verdict)}`}
-                        >
-                          {t('comparisonVerdict')}: {verdictLabel(summary.verdict)}
-                        </span>
-                        <span>
-                          {t('comparisonSampleSize')}: {summary.sampleSize}
-                        </span>
-                        <span>
-                          {t('comparisonSuccessRateDelta')}:{' '}
-                          {(summary.successRateDelta * 100).toFixed(1)}%
-                        </span>
-                        <span>
-                          {t('comparisonCostDelta')}: ${summary.costDelta.toFixed(3)}
-                        </span>
-                      </div>
-                    );
-                  })()
-                ) : (
-                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {t('comparisonNotRun')}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={comparisons[p.id] === 'running'}
-                  onClick={() => void runComparison(p.id)}
-                  className="ml-auto inline-flex items-center gap-1 rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                >
-                  <GitCompare className="h-3.5 w-3.5" />
-                  {t('runComparison')}
-                </button>
-              </div>
+                    })()
+                  ) : (
+                    <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                      {t('comparisonNotRun')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={comparisons[p.id] === 'running'}
+                    onClick={() => void runComparison(p.id)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    <GitCompare className="h-3.5 w-3.5" />
+                    {t('runComparison')}
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}

@@ -52,17 +52,33 @@ describe('DeviationTimeline', () => {
     vi.unstubAllGlobals();
   });
 
-  test('lists only deviations, chronologically, with counts', async () => {
+  // 2026-11-29: grouped by what to decide — out-of-plan files, then planned files
+  // left unchanged, then out-of-plan commands — instead of one mixed list.
+  test('groups only the deviations, with counts', async () => {
     mockFetch.mockReturnValueOnce(jsonResponse(okTimeline));
     render(<DeviationTimeline taskId={5} />);
     await waitFor(() => expect(screen.getAllByTestId('deviation-item')).toHaveLength(2));
     const rows = screen.getAllByTestId('deviation-item');
     expect(rows.map((r) => r.getAttribute('data-category'))).toEqual([
-      'out_of_plan',
       'planned_not_executed',
+      'out_of_plan',
     ]);
+    expect(screen.getByText('groups.missing.title')).toBeInTheDocument();
+    expect(screen.getByText('rm -rf x')).toBeInTheDocument();
     expect(screen.queryByText('Write: src/a.ts')).toBeNull();
     expect(screen.getByText('counts.outOfPlan:{"n":1}')).toBeInTheDocument();
+  });
+
+  // 2026-11-29: the open list and audit form took over the log view, so the
+  // section starts folded and its one-line summary carries the counts.
+  test('starts folded, with the counts in its one-line summary', async () => {
+    mockFetch.mockReturnValueOnce(jsonResponse(okTimeline));
+    render(<DeviationTimeline taskId={5} />);
+    const section = await screen.findByTestId('deviation-timeline');
+    expect(section.tagName).toBe('DETAILS');
+    expect(section.hasAttribute('open')).toBe(false);
+    const summary = section.querySelector('summary');
+    await waitFor(() => expect(summary?.textContent).toContain('counts.outOfPlan:{"n":1}'));
   });
 
   test('ambiguous plan shows only the warning — no rows, no counts', async () => {
@@ -82,7 +98,11 @@ describe('DeviationTimeline', () => {
     );
     render(<DeviationTimeline taskId={5} />);
     await waitFor(() => expect(screen.getAllByTestId('deviation-item')).toHaveLength(2));
-    fireEvent.click(screen.getAllByTestId('deviation-item')[0]);
+    fireEvent.click(
+      screen
+        .getAllByTestId('deviation-item')
+        .find((r) => r.getAttribute('data-category') === 'out_of_plan')!,
+    );
     await waitFor(() => expect(screen.getByText('the rm line')).toBeInTheDocument());
     expect(mockFetch).toHaveBeenLastCalledWith(
       'http://test:3001/workflow/executions/9/deviation-context?seq=7&before=5&after=5',
@@ -102,7 +122,11 @@ describe('DeviationTimeline', () => {
     );
     render(<DeviationTimeline taskId={5} />);
     await waitFor(() => expect(screen.getAllByTestId('deviation-item')).toHaveLength(2));
-    fireEvent.click(screen.getAllByTestId('deviation-item')[0]);
+    fireEvent.click(
+      screen
+        .getAllByTestId('deviation-item')
+        .find((r) => r.getAttribute('data-category') === 'out_of_plan')!,
+    );
     await waitFor(() => expect(screen.getByText('the rm line')).toBeInTheDocument());
     expect(mockFetch).toHaveBeenLastCalledWith(
       'http://test:3001/workflow/executions/6/deviation-context?seq=7&before=5&after=5',

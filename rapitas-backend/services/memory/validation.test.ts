@@ -15,7 +15,10 @@ mock.module('../../config/logger', () => ({ createLogger: () => noopLogger }));
 // Empty vector results → validateEntry's duplicate/conflict stages are skipped
 // and every reachable entry falls through to 'validated'.
 mock.module('./rag/search', () => ({
-  vectorSearch: mock(() => Promise.resolve([])),
+  vectorSearch: mock(async () => {
+    beforeVectorResult?.();
+    return [];
+  }),
 }));
 
 const sendAIMessage = mock(() => Promise.resolve({ content: 'CONSISTENT' }));
@@ -27,12 +30,15 @@ interface PendingEntry {
   content: string;
   contentHash: string;
   validationStatus: string;
+  sourceType?: string;
+  entryVersion?: number;
   forgettingStage: string;
 }
 
 let pendingEntries: PendingEntry[] = [];
 /** Entry ids findUnique should pretend don't exist (forces validateEntry to return 'skipped'). */
 let missingIds: number[] = [];
+let beforeVectorResult: (() => void) | undefined;
 const entryUpdates: Array<{ id: number; status: string }> = [];
 const findManyArgs: Array<{ where: Record<string, unknown>; take?: number }> = [];
 
@@ -46,7 +52,8 @@ mock.module('../../config/database', () => ({
       }),
       findUnique: mock((args: { where: { id: number } }) => {
         if (missingIds.includes(args.where.id)) return Promise.resolve(null);
-        return Promise.resolve(pendingEntries.find((e) => e.id === args.where.id) ?? null);
+        const row = pendingEntries.find((e) => e.id === args.where.id);
+        return Promise.resolve(row ? { ...row } : null);
       }),
       // No hash duplicates in these tests — every entry is unique.
       findFirst: mock(() => Promise.resolve(null)),
@@ -56,6 +63,32 @@ mock.module('../../config/database', () => ({
         }
         return Promise.resolve({});
       }),
+      updateMany: mock(
+        ({
+          where,
+          data,
+        }: {
+          where: {
+            id: number;
+            entryVersion: number;
+            contentHash: string;
+            validationStatus: { not: string };
+          };
+          data: { validationStatus: string };
+        }) => {
+          const row = pendingEntries.find((e) => e.id === where.id);
+          if (
+            !row ||
+            row.entryVersion !== where.entryVersion ||
+            row.contentHash !== where.contentHash ||
+            row.validationStatus === where.validationStatus.not
+          )
+            return Promise.resolve({ count: 0 });
+          row.validationStatus = data.validationStatus;
+          entryUpdates.push({ id: row.id, status: row.validationStatus });
+          return Promise.resolve({ count: 1 });
+        },
+      ),
     },
   },
 }));
@@ -76,6 +109,7 @@ function pending(id: number): PendingEntry {
 beforeEach(() => {
   pendingEntries = [];
   missingIds = [];
+  beforeVectorResult = undefined;
   entryUpdates.length = 0;
   findManyArgs.length = 0;
   sendAIMessage.mockClear();
@@ -134,6 +168,25 @@ describe('revalidatePendingBacklog', () => {
 });
 
 describe('validateEntry', () => {
+  test.each(['revoke', 'update'])('検証途中の %s で旧版の判定を書き込まない', async (change) => {
+    const row = { ...pending(1), sourceType: 'supervisor_lesson', entryVersion: 1 };
+    pendingEntries = [row];
+    beforeVectorResult = () => {
+      if (change === 'revoke') row.validationStatus = 'rejected';
+      else row.entryVersion += 1;
+    };
+    expect((await validateEntry(1)).status).toBe('skipped');
+    expect(entryUpdates).toEqual([]);
+  });
+
+  test('取り消した教訓を再検証しても採用状態に戻さない', async () => {
+    pendingEntries = [
+      { ...pending(1), sourceType: 'supervisor_lesson', validationStatus: 'rejected' },
+    ];
+    expect((await validateEntry(1)).status).toBe('skipped');
+    expect(entryUpdates).toEqual([]);
+  });
+
   test('returns skipped without throwing when the target KnowledgeEntry is missing', async () => {
     missingIds = [1];
 

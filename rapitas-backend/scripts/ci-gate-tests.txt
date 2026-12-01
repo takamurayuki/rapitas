@@ -21,6 +21,8 @@ tests/registry.test.ts
 services/ai/weekly-review-service.test.ts
 services/task/task-resolver.test.ts
 services/agents/verification/automated-verifier.test.ts
+services/agents/verification/automated-verifier.report.test.ts
+services/agents/verification/automated-verifier.task-gates.test.ts
 tests/integration/claude-code-agent.integration.test.ts
 tests/middleware/error-handler.test.ts
 scripts/gen-resolver-boundary-tests.test.ts
@@ -257,3 +259,6 @@ services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.test.t
 services/agents/orchestrator/git-operations/branch-hygiene/scratch-sweep.test.ts
 services/scheduling/worktree-cleanup-scheduler.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/local-branch-prune.test.ts
+
+# Task 1611: CodeQL alert reading and the scope rules of its CI repair
+services/workflow/code-scanning/code-scanning-alerts.test.ts

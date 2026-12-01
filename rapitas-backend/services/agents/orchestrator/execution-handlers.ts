@@ -12,6 +12,7 @@ import { extractIdeaMarkers } from './idea-extractor';
 import { getOutputWriter } from './output-persistence';
 import { createLogger } from '../../../config/logger';
 import { getOperationStore } from '../../workflow/plan-deviation/operation-store';
+import { attachWorktreeChangeRecording } from '../../workflow/plan-deviation/worktree-changes';
 
 const logger = createLogger('execution-handlers');
 
@@ -98,6 +99,14 @@ export function setupOutputHandler(
     });
   } catch (e) {
     logger.warn({ err: e }, 'Agent does not support tool-use recording');
+  }
+
+  // Scripts inside Bash rewrite files without a tool record (task 1624), so the
+  // worktree diff of the run is recorded as well.
+  try {
+    attachWorktreeChangeRecording(agent, ctx, logManager);
+  } catch (e) {
+    logger.warn({ err: e }, 'Failed to set up worktree change recording');
   }
 
   agent.setOutputHandler(async (output, isError) => {

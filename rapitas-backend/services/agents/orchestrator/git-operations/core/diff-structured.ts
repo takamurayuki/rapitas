@@ -12,10 +12,17 @@ import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { promisify } from 'util';
 import { createLogger } from '../../../../../config/logger';
-import { assertSafeGitRef } from '../../../../../utils/common/branch-name-generator';
+import { resolveBaseRef } from './base-ref/resolve-base-ref';
 
 const execAsync = promisify(exec);
 const logger = createLogger('git-operations/diff-structured');
+
+// NOTE: Split out for the file-size limit; re-exported so callers and their
+// mock.module of this file keep one import path.
+export { resolveBaseRef };
+
+/** Options of getDiff; not exported (mock.module of this file returns getDiff only). */
+type GetDiffOptions = { strict?: boolean };
 
 /** A single file's change record from getDiff. */
 export type FileDiffRecord = {
@@ -27,139 +34,27 @@ export type FileDiffRecord = {
 };
 
 /**
- * Resolve the commit the worktree branch forked from, so the diff can reflect
- * ALL changes the branch introduced (committed + uncommitted) rather than only
- * the uncommitted working-tree changes. The agent commits its work mid-run
- * (workflow verify phase / post-exec pipeline); after that a working-tree-only
- * diff is empty and the real source files vanish from the review, leaving just
- * the stray `.wf-tmp.md`.
- *
- * Tries `preferredBaseBranch` FIRST — the branch the worktree was actually cut
- * from (`task.theme.defaultBranch`, see task-resolver.ts's
- * `resolvePreferredBaseBranch`) — before falling back to the develop → main →
- * master guess. The guess-only order previously caused false "scope creep"
- * verdicts: if a repo has a stale/divergent `develop` branch while the task
- * branch was really cut from `main`, merge-base against `develop` lands on an
- * ancient common ancestor and the diff then includes every commit merged into
- * `main` since — unrelated features that have nothing to do with this task
- * (task 506).
- *
- * The guess-only fallback tries `origin/<branch>` before the bare local
- * branch name (task 511: the bare local `develop` in a worktree's shared
- * `.git` only advances via unrelated event paths — e.g. post-merge sync — and
- * can sit stale for days, while `origin/<branch>` is refreshed by any fetch
- * anywhere against the same remote).
- *
- * @param cwd - Worktree directory / ワークツリーのディレクトリ
- * @param preferredBaseBranch - The branch this task's worktree was cut from, when known / このタスクの分岐元ブランチ（既知の場合）
- * @returns Merge-base commit hash, or null when no base branch exists / マージベース、無ければnull
- */
-export async function resolveBaseRef(
-  cwd: string,
-  preferredBaseBranch?: string | null,
-): Promise<string | null> {
-  // preferredBaseBranch is persisted DB data (theme.defaultBranch /
-  // AgentExecutionConfig.targetBranch), not necessarily re-validated at read
-  // time — re-check before it reaches a shell-interpolated git command
-  // (defense-in-depth; the write path already runs assertSafeGitRef, but this
-  // function must not trust that blindly).
-  let safePreferred: string | null = null;
-  if (preferredBaseBranch) {
-    try {
-      assertSafeGitRef(preferredBaseBranch, 'preferredBaseBranch');
-      safePreferred = preferredBaseBranch;
-    } catch {
-      // Unsafe/malformed value — ignore it and fall through to the heuristic.
-    }
-  }
-  // Refresh origin/<preferredBaseBranch> before comparing merge-bases below.
-  // Nothing else in the verification pipeline runs `git fetch` for this
-  // worktree (PRs land on the base branch via `gh pr merge`/GitHub API, which
-  // never touches local remote-tracking refs; ci_repair reuses the SAME
-  // worktree call after call — see createWorktree's "reuse instead of
-  // creating a new one" path). Without this, "prefer origin's newer
-  // merge-base" (task 511) keeps comparing against a frozen, pre-merge
-  // `origin/<branch>` for the whole lifetime of a long self-repair loop, so
-  // already-merged commits (task 516: f6499a25/#323, 058cca2d/#333) still
-  // misread as this task's own scope creep. Best-effort: a transient
-  // network/offline failure must not hard-fail verification — it just falls
-  // back to whatever `origin/<branch>` already has locally.
-  if (safePreferred) {
-    try {
-      await execAsync(`git fetch origin ${safePreferred}`, {
-        cwd,
-        encoding: 'utf8',
-        timeout: 15_000,
-      });
-    } catch (err) {
-      logger.warn(
-        { err, cwd, branch: safePreferred },
-        '[resolveBaseRef] git fetch origin failed — comparing against local refs only',
-      );
-    }
-  }
-  // Per branch NAME, try origin/<name> AND local <name>, then keep the NEWER
-  // of the two merge-bases — that is the true fork point. Preferring origin
-  // unconditionally (the task-511 fix for a stale local branch) breaks the
-  // mirrored case: a local-first repo accumulates UNPUSHED commits on the base
-  // branch, merge-base against origin lands BEFORE them, and every unpushed
-  // commit bleeds into "this task's diff" (observed as "36/37 files are
-  // unrelated" adversarial-review rejections). Mirrors automated-verifier.ts's
-  // diffBaseRef.
-  const groups = [
-    ...(safePreferred ? [[`origin/${safePreferred}`, safePreferred]] : []),
-    ['origin/develop', 'develop'],
-    ['origin/main', 'main'],
-    ['origin/master', 'master'],
-  ];
-  for (const group of groups) {
-    const bases: string[] = [];
-    for (const candidate of group) {
-      try {
-        const { stdout } = await execAsync(`git merge-base HEAD ${candidate}`, {
-          cwd,
-          encoding: 'utf8',
-        });
-        const base = stdout.trim();
-        if (base && !bases.includes(base)) bases.push(base);
-      } catch {
-        // candidate branch doesn't exist in this repo — try the next one.
-      }
-    }
-    if (bases.length === 1) return bases[0]!;
-    if (bases.length === 2) {
-      // Exit 0 = bases[0] is an ancestor of bases[1] → bases[1] is newer.
-      // On divergence (neither is an ancestor) keep origin's base (task 511).
-      try {
-        await execAsync(`git merge-base --is-ancestor ${bases[0]} ${bases[1]}`, {
-          cwd,
-          encoding: 'utf8',
-        });
-        return bases[1]!;
-      } catch {
-        return bases[0]!;
-      }
-    }
-  }
-  return null;
-}
-
-/**
  * Get diff in a structured per-file format with addition/deletion counts and patch text.
  * Combines staged, unstaged, and untracked files into a unified result.
  *
  * @param workingDirectory - Directory to diff / diffを取得するディレクトリ
  * @param pathExists - Predicate to check directory existence; injected in tests to avoid real fs / テストで実fsを回避するための存在チェック関数
  * @param preferredBaseBranch - The branch this task's worktree was actually cut from, when known (e.g. `AgentExecutionConfig.targetBranch`); tried before the develop/main/master guess / このタスクの実際の分岐元ブランチ（既知の場合、推測より優先）
+ * @param options - `strict: true` throws when the diff cannot be fetched instead of returning [] / 取得失敗を例外で返すか
  * @returns Array of file change records / ファイル変更レコードの配列
+ * @throws {Error} Only with `strict: true`: missing directory or a failed git listing call / 厳密取得時の取得失敗
  */
 export async function getDiff(
   workingDirectory: string,
   pathExists: (p: string) => boolean = existsSync,
   preferredBaseBranch?: string | null,
+  options?: GetDiffOptions,
 ): Promise<FileDiffRecord[]> {
   if (!workingDirectory || !pathExists(workingDirectory)) {
     logger.warn({ workingDirectory }, 'Working directory does not exist — skipping diff');
+    // NOTE: Task 1583 F4 — a strict caller (verify-round) must tell this apart from "no changes".
+    if (options?.strict)
+      throw new Error(`getDiff(strict): working directory missing: ${workingDirectory}`);
     return [];
   }
 
@@ -290,16 +185,9 @@ export async function getDiff(
       if (isTransient(key)) fileMap.delete(key);
     }
 
-    // Patch against the same ref used for the file list. For an untracked file
-    // `git diff <ref> -- <file>` yields nothing (it's not tracked yet, so git
-    // has no base to compare against) — additions/deletions stayed hardcoded at
-    // 0 and the patch stayed empty, making a genuinely large new file look
-    // completely empty ("+0/-0") to the verifier and adversarial diff-review.
-    // This blocked real, substantial work (task 504: internal/correlate,
-    // change_points.go, cmd/event — all real, non-empty files reported as
-    // "+0/-0, tabula rasa" by the reviewer) purely because the implementer
-    // never ran `git add` before verify.md. Read the file directly and
-    // synthesize a standard "new file" unified-diff patch instead.
+    // Patch against the same ref used for the file list. `git diff <ref> -- <f>`
+    // yields nothing for an untracked file, which made real new files look
+    // "+0/-0" to the reviewer (task 504) — read it and synthesize the patch.
     const diffRef = baseRef || 'HEAD';
     for (const [filename, info] of fileMap) {
       let patch = '';
@@ -361,6 +249,10 @@ export async function getDiff(
     return files;
   } catch (error) {
     logger.error({ err: error }, 'Failed to get diff');
+    if (options?.strict) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`getDiff(strict): ${message}`, { cause: error });
+    }
     return [];
   }
 }

@@ -7,9 +7,9 @@
  * Not responsible for spawning, output parsing, or question detection.
  */
 
-import { execSync } from 'child_process';
 import type { ChildProcess } from 'child_process';
 import { createLogger } from '../../../config/logger';
+import { killChildTreeVerified } from '../process-kill/verified-kill';
 import type { AgentExecutionResult } from '../base-agent';
 import {
   REAL_MONITOR_CLOCK,
@@ -58,20 +58,24 @@ export type IdleMonitorDeps = {
   killTree?: (proc: ChildProcess, reason: IdleKillReason) => void;
 };
 
-/** Kill the CLI and its children: taskkill /T on Windows, SIGTERM elsewhere. */
+/**
+ * Kill the CLI and its children: the identity-verified tree kill on Windows,
+ * SIGTERM elsewhere.
+ *
+ * NOTE: Was `taskkill /PID <pid> /T /F` by PID alone (task 1575).
+ */
 function killProcessTree(logPrefix: string, proc: ChildProcess, reason: IdleKillReason): void {
   const pid = proc.pid;
   if (process.platform !== 'win32') {
     proc.kill('SIGTERM');
     return;
   }
+  if (!pid) return;
   try {
-    if (pid) {
-      execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore', windowsHide: true });
-      logger.info(`${logPrefix} Process ${pid} killed via taskkill (${reason})`);
-    }
+    killChildTreeVerified(proc, 'claude-code:idle-monitor', reason);
+    logger.info(`${logPrefix} Process ${pid} stopped (${reason})`);
   } catch (e) {
-    logger.warn({ err: e }, `${logPrefix} taskkill failed (${reason}), trying process.kill()`);
+    logger.warn({ err: e }, `${logPrefix} verified kill failed (${reason}), trying process.kill()`);
     try {
       proc.kill();
     } catch (killErr) {
