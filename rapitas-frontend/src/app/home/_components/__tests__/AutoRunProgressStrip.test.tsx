@@ -55,6 +55,36 @@ function renderTask(extra: Partial<CurrentTask>) {
 const stepState = (key: string) =>
   document.querySelector(`[data-step="${key}"]`)?.getAttribute('data-step-state');
 
+/**
+ * The route (「検証 → 実装」) lives only in the hover / focus popover, with the
+ * arrow drawn as the ArrowRight icon, so the strip itself stays on one line
+ * (asked 2026-12-03).
+ */
+function expectRoute(from: string, to: string) {
+  const route = screen.getByTestId('auto-run-rework-route');
+  expect(route.getAttribute('role')).toBe('tooltip');
+  // Hidden until the badge is hovered or focused.
+  expect(route.className).toContain('invisible');
+  expect(route.className).toContain('group-hover:visible');
+  expect(route.className).toContain('group-focus-within:visible');
+  const parts = Array.from(route.children).map(
+    (el) => el.getAttribute('data-testid') ?? el.textContent,
+  );
+  expect(parts).toEqual([
+    `autoRun.progress.steps.${from}`,
+    'ArrowRight-icon',
+    `autoRun.progress.steps.${to}`,
+  ]);
+  // No text arrow is left anywhere in the strip.
+  expect(screen.getByTestId('auto-run-progress-strip').textContent).not.toContain('→');
+  // Screen readers get the route on the focusable badge itself.
+  expect(screen.getByTestId('auto-run-rework').getAttribute('aria-label')).toBe(
+    `autoRun.progress.reworkWithRoute{"count":${Number(
+      /\{"count":(\d+)\}/.exec(screen.getByTestId('auto-run-rework').textContent ?? '')?.[1],
+    )},"from":"autoRun.progress.steps.${from}","to":"autoRun.progress.steps.${to}"}`,
+  );
+}
+
 describe('AutoRunProgressStrip', () => {
   it('shows nothing while auto-run is off', () => {
     const { container } = renderStrip('idle', 'in_progress');
@@ -151,11 +181,7 @@ describe('AutoRunProgressStrip', () => {
     expect(stepState('implement')).toBe('current');
     expect(stepState('verify')).toBe('pending');
     expect(screen.getByText(/autoRun\.progress\.rework\{"count":2\}/)).toBeTruthy();
-    expect(
-      screen.getByText(
-        /autoRun\.progress\.reworkRoute\{"from":"autoRun\.progress\.steps\.verify","to":"autoRun\.progress\.steps\.implement"\}/,
-      ),
-    ).toBeTruthy();
+    expectRoute('verify', 'implement');
   });
 
   // 2026-11-24: task 1534 showed 「差し戻し 3回（実装 → 実装）」. A verify
@@ -178,11 +204,7 @@ describe('AutoRunProgressStrip', () => {
         lastAt: '2026-11-24T13:41:00.000Z',
       },
     });
-    expect(
-      screen.getByText(
-        /autoRun\.progress\.reworkRoute\{"from":"autoRun\.progress\.steps\.verify","to":"autoRun\.progress\.steps\.implement"\}/,
-      ),
-    ).toBeTruthy();
+    expectRoute('verify', 'implement');
   });
 
   it('keeps the status-based route for a send-back with another cause', () => {
@@ -197,11 +219,7 @@ describe('AutoRunProgressStrip', () => {
         lastAt: '2026-11-24T13:41:00.000Z',
       },
     });
-    expect(
-      screen.getByText(
-        /autoRun\.progress\.reworkRoute\{"from":"autoRun\.progress\.steps\.implement","to":"autoRun\.progress\.steps\.plan"\}/,
-      ),
-    ).toBeTruthy();
+    expectRoute('implement', 'plan');
   });
 
   it('shows no send-back for a task that only moved forward', () => {

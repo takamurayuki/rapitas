@@ -2841,13 +2841,7 @@
         "phase": {
           "research": "研究内容(research.md)",
           "plan": "計画内容(plan.md)"
-        },
-        "severity": {
-          "high": "重大",
-          "medium": "中程度",
-          "low": "軽微"
-        },
-        "reasonsCount": "指摘 {count}件"
+        }
       },
       "criticHistory": {
         "title": "品質ゲートの指摘履歴",
@@ -4401,6 +4395,7 @@
     "pillRunning": "自動実行中",
     "awaitingCi": {
       "label": "CI 待ち",
+      "more": "ほか {count} 件",
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
     },
@@ -4421,7 +4416,7 @@
       "restartWait": "取り込み待ち",
       "restartWaitCount": "取り込み待ち {count}件",
       "rework": "差し戻し {count}回",
-      "reworkRoute": "（{from} → {to}）",
+      "reworkWithRoute": "差し戻し {count}回（{from} から {to} へ）",
       "remaining": "残り {count}件",
       "elapsedMinutes": "{minutes}分",
       "elapsedHours": "{hours}時間{minutes}分",

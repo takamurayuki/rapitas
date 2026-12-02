@@ -33,7 +33,13 @@ export type VerificationCheckName =
   | 'attribution'
   // NOTE: task 1686 — checks only CI ran before (ci-only-checks/).
   | 'gitleaks'
-  | 'sqlite-compat';
+  | 'sqlite-compat'
+  // NOTE: task 1713 — present only when every changed file is documentation; the claim
+  // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
+  | 'docs-only'
+  // NOTE: separate from docs-only: only this proves the plan and criteria name no test.
+  | 'docs-no-named-tests'
+  | 'docs-style';
 
 export interface VerificationCheck {
   name: VerificationCheckName;
