@@ -131,3 +131,52 @@ test('an exclusion or a stop that landed during the GitHub read holds the merge'
   latestExecution.mockResolvedValueOnce({ id: 9, status: 'cancelled' });
   expect(await checkPreMergeDecision(target, deps)).toEqual({ ok: false, reason: 'stopped' });
 });
+
+// Task 1666: a theme that is idle only because nothing is selectable was not
+// stopped by anyone, so its verified PRs must still merge (PR #1799 sat 16h).
+const themeRow = (enabled: boolean, status: string, idleStoppedAt: Date | null = null) =>
+  ({ enabled, status, idleStoppedAt }) as never;
+
+test('an enabled idle theme lets its verified, in-progress task merge (task 1666)', async () => {
+  run.mockResolvedValueOnce(themeRow(true, 'idle'));
+  task.mockResolvedValueOnce({
+    status: 'in-progress',
+    themeId: 1,
+    workflowStatus: 'verify_done',
+  } as never);
+  expect(await canContinueAutoMerge(1)).toBe(true);
+});
+
+test.each([
+  ['disabled idle, stopped by the idle timer', themeRow(false, 'idle', new Date())],
+  ['disabled idle, stopped by a person', themeRow(false, 'idle')],
+  ['disabled running', themeRow(false, 'running')],
+  ['enabled paused', themeRow(true, 'paused')],
+  ['enabled paused_user', themeRow(true, 'paused_user')],
+  ['enabled paused_approval', themeRow(true, 'paused_approval')],
+  ['enabled stopping', themeRow(true, 'stopping')],
+  ['enabled unknown status', themeRow(true, 'something_new')],
+])('a theme that is %s still withholds the merge (task 1666)', async (_name, row) => {
+  run.mockResolvedValueOnce(row);
+  expect(await canContinueAutoMerge(1)).toBe(false);
+});
+
+test('an idle theme passes the pre-merge decision, but an excluded task does not (task 1666)', async () => {
+  const deps = withState(pr({ files: ['README.md'] }));
+  run.mockResolvedValueOnce(themeRow(true, 'idle'));
+  expect(await checkPreMergeDecision(target, deps)).toEqual({ ok: true, headSha: 'h2' });
+
+  run.mockResolvedValueOnce(themeRow(true, 'idle'));
+  task.mockResolvedValueOnce({ status: 'in-progress', themeId: 1 });
+  task.mockResolvedValueOnce({ status: 'in-progress', themeId: 1, autoRunExcluded: true } as never);
+  expect(await checkPreMergeDecision(target, deps)).toEqual({ ok: false, reason: 'excluded' });
+});
+
+test('an idle theme does not override a stop, nor an unreadable theme row (task 1666)', async () => {
+  run.mockResolvedValueOnce(themeRow(true, 'idle'));
+  latestExecution.mockResolvedValueOnce({ id: 9, status: 'cancelled' });
+  expect(await canContinueAutoMerge(1)).toBe(false);
+
+  run.mockRejectedValueOnce(new Error('theme row unreadable'));
+  expect(await canContinueAutoMerge(1)).toBe(false);
+});

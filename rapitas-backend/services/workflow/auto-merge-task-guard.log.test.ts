@@ -75,10 +75,10 @@ test('the same reason is logged once; a different reason is logged again', async
   run.mockResolvedValueOnce({ enabled: false, status: 'idle' });
   expect(await canContinueAutoMerge(101)).toBe(false);
   expect(await canContinueAutoMerge(101)).toBe(false);
-  expect(reasonsFor(101)).toEqual(['auto_run_off']);
+  expect(reasonsFor(101)).toEqual(['auto_run_off:disabled']);
   execution.mockResolvedValueOnce({ id: 2, status: 'cancelled', startedAt: null });
   expect(await canContinueAutoMerge(101)).toBe(false);
-  expect(reasonsFor(101)).toEqual(['auto_run_off', 'execution_cancelled']);
+  expect(reasonsFor(101)).toEqual(['auto_run_off:disabled', 'execution_cancelled']);
 });
 
 test('a CI-repair round stopped by the record logs its sub-reason, and again when it changes', async () => {
@@ -104,7 +104,7 @@ test('after the guard lets the task through, the same reason is logged again', a
   expect(await canContinueAutoMerge(103)).toBe(true);
   run.mockResolvedValueOnce({ enabled: false, status: 'idle' });
   expect(await canContinueAutoMerge(103)).toBe(false);
-  expect(reasonsFor(103)).toEqual(['auto_run_off', 'auto_run_off']);
+  expect(reasonsFor(103)).toEqual(['auto_run_off:disabled', 'auto_run_off:disabled']);
 });
 
 test('a landed-merge call and a merge call keep separate last reasons', async () => {
@@ -112,7 +112,7 @@ test('a landed-merge call and a merge call keep separate last reasons', async ()
   expect(await canContinueAutoMerge(104)).toBe(false);
   expect(await canContinueAutoMerge(104, { mergeLanded: true })).toBe(true);
   expect(await canContinueAutoMerge(104)).toBe(false);
-  expect(reasonsFor(104)).toEqual(['auto_run_off']);
+  expect(reasonsFor(104)).toEqual(['auto_run_off:disabled']);
   run.mockResolvedValue({ enabled: true, status: 'running' });
 });
 
@@ -129,4 +129,13 @@ test('a DB failure is logged as guard_error at warn, once', async () => {
 test('an allowed merge logs nothing', async () => {
   expect(await canContinueAutoMerge(106)).toBe(true);
   expect(reasonsFor(106)).toEqual([]);
+});
+
+// Task 1666: the reason names the state that withheld the merge.
+test('an enabled but stopped theme logs its status once, and again when it changes', async () => {
+  run.mockResolvedValueOnce({ enabled: true, status: 'paused_user' });
+  run.mockResolvedValueOnce({ enabled: true, status: 'paused_user' });
+  run.mockResolvedValueOnce({ enabled: true, status: 'stopping' });
+  for (let i = 0; i < 3; i++) expect(await canContinueAutoMerge(107)).toBe(false);
+  expect(reasonsFor(107)).toEqual(['auto_run_off:paused_user', 'auto_run_off:stopping']);
 });
