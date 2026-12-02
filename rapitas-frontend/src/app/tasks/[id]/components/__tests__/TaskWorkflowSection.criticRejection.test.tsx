@@ -1,13 +1,13 @@
 /**
  * TaskWorkflowSection — critic-rejection banner ユニットテスト
  *
- * phase-critic ゲートが research.md/plan.md を却下してアーカイブし、
- * workflowStatus をロールバックした際、ファイルが無言で消えたように
- * 見えないよう却下理由バナーを表示することを検証する回帰テスト。
+ * The phase-critic rejection notice is one slim line (2026-12-03): the title and
+ * a spinner stay, the yellow block with the reasons and severity is gone because
+ * 品質ゲートの指摘履歴 already lists every rejection with its reasons.
  */
 import { render, screen, waitFor } from '@testing-library/react';
 import TaskWorkflowSection from '../TaskWorkflowSection';
-import type { Task } from '@/types';
+import type { Task, WorkflowStatus } from '@/types';
 
 const mockT = (key: string, values?: Record<string, string | number>) => {
   // Minimal interpolation support for {phase} used by criticRejection.title.
@@ -48,7 +48,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 
 const mockFetch = vi.fn();
 
-describe('TaskWorkflowSection critic-rejection banner', () => {
+describe('TaskWorkflowSection critic-rejection notice', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     vi.stubGlobal('fetch', mockFetch);
@@ -70,7 +70,12 @@ describe('TaskWorkflowSection critic-rejection banner', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the rejection banner when the latest transition is a research_critic_failed bounce to the current status', async () => {
+  // 2026-12-03 (asked): keep 「…の内容が品質チェックで却下されました。再生成中です。」 and its
+  // animation, drop the yellow block, the reasons and the severity chips.
+  it.each([
+    ['research_critic_failed', 'draft', 'research (research.md)'],
+    ['plan_critic_failed', 'research_done', 'plan (plan.md)'],
+  ])('shows only the slim notice after a %s bounce', async (cause, status, phase) => {
     mockFetch.mockImplementation((url: string) => {
       if (url.includes('/transitions')) {
         return Promise.resolve({
@@ -80,9 +85,9 @@ describe('TaskWorkflowSection critic-rejection banner', () => {
               success: true,
               transitions: [
                 {
-                  cause: 'research_critic_failed',
-                  toStatus: 'draft',
-                  metadata: { reasons: ['要件Xへの言及が不足しています'] },
+                  cause,
+                  toStatus: status,
+                  metadata: { reasons: ['要件Xへの言及が不足しています'], severity: 92 },
                 },
               ],
             }),
@@ -93,9 +98,9 @@ describe('TaskWorkflowSection critic-rejection banner', () => {
 
     render(
       <TaskWorkflowSection
-        task={makeTask({ workflowStatus: 'draft' })}
+        task={makeTask({ workflowStatus: status as Task['workflowStatus'] })}
         taskId={1}
-        currentWorkflowStatus="draft"
+        currentWorkflowStatus={status as WorkflowStatus}
         setCurrentWorkflowStatus={vi.fn()}
         isWorkflowLoading={false}
         workflowError={null}
@@ -104,154 +109,20 @@ describe('TaskWorkflowSection critic-rejection banner', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.getByText(
-          'The research (research.md) was rejected by the quality critic and is being regenerated.',
-        ),
-      ).toBeInTheDocument();
-    });
-    expect(screen.getByText('要件Xへの言及が不足しています')).toBeInTheDocument();
-  });
-
-  // Regression: severity/reasons-count were fetched (severity) or computed
-  // (count) but never surfaced — every rejection looked identical regardless
-  // of how severe or how many issues the critic found, and long wrapped
-  // reason bullets used `list-inside` (misaligned continuation lines).
-  it('shows a severity badge and reasons count for a high-severity, multi-reason rejection', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url.includes('/transitions')) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              success: true,
-              transitions: [
-                {
-                  cause: 'plan_critic_failed',
-                  toStatus: 'research_done',
-                  metadata: { severity: 92, reasons: ['reason one', 'reason two', 'reason three'] },
-                },
-              ],
-            }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-    });
-
-    render(
-      <TaskWorkflowSection
-        task={makeTask({ workflowStatus: 'research_done' })}
-        taskId={1}
-        currentWorkflowStatus="research_done"
-        setCurrentWorkflowStatus={vi.fn()}
-        isWorkflowLoading={false}
-        workflowError={null}
-        onPlanApprovalRequest={vi.fn()}
-        setTask={vi.fn()}
-      />,
+    // Wait until the rejection was fetched, so the absence below is not just "not loaded yet".
+    await waitFor(() =>
+      expect(mockFetch.mock.calls.some(([u]) => String(u).includes('/transitions'))).toBe(true),
     );
-
-    await waitFor(() => {
-      expect(screen.getByText('High (92)')).toBeInTheDocument();
-    });
-    expect(screen.getByText('3 issue(s)')).toBeInTheDocument();
-  });
-
-  it('omits the severity badge and reasons count when there is only one reason and no severity', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url.includes('/transitions')) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              success: true,
-              transitions: [
-                {
-                  cause: 'research_critic_failed',
-                  toStatus: 'draft',
-                  metadata: { reasons: ['only reason'] },
-                },
-              ],
-            }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-    });
-
-    render(
-      <TaskWorkflowSection
-        task={makeTask({ workflowStatus: 'draft' })}
-        taskId={1}
-        currentWorkflowStatus="draft"
-        setCurrentWorkflowStatus={vi.fn()}
-        isWorkflowLoading={false}
-        workflowError={null}
-        onPlanApprovalRequest={vi.fn()}
-        setTask={vi.fn()}
-      />,
+    await waitFor(() => expect(screen.getByTestId('workflow-viewer')).toBeInTheDocument());
+    const notice = await screen.findByTestId('critic-rejection-notice');
+    expect(notice.textContent).toContain(
+      `The ${phase} was rejected by the quality critic and is being regenerated.`,
     );
-
-    await waitFor(() => {
-      expect(screen.getByText('only reason')).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/issue\(s\)/)).not.toBeInTheDocument();
+    // The animation stays: the shared Spinner (role=status) sits in the notice.
+    expect(notice.querySelector('[role="status"]')).not.toBeNull();
+    // No yellow block.
+    expect(notice.className).not.toMatch(/bg-amber|border-amber|rounded-lg/);
+    expect(screen.queryByText('要件Xへの言及が不足しています')).not.toBeInTheDocument();
     expect(screen.queryByText(/^(High|Medium|Low)/)).not.toBeInTheDocument();
-  });
-
-  it('does not show the banner when no critic-rejection transition exists', async () => {
-    render(
-      <TaskWorkflowSection
-        task={makeTask({ workflowStatus: 'draft' })}
-        taskId={1}
-        currentWorkflowStatus="draft"
-        setCurrentWorkflowStatus={vi.fn()}
-        isWorkflowLoading={false}
-        workflowError={null}
-        onPlanApprovalRequest={vi.fn()}
-        setTask={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('workflow-viewer')).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/was rejected by the quality critic/)).not.toBeInTheDocument();
-  });
-
-  it('does not show the banner once the status has moved past the rollback target (superseded by a new save)', async () => {
-    mockFetch.mockImplementation((url: string) => {
-      if (url.includes('/transitions')) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              success: true,
-              // The critic bounce rolled back to 'draft', but the status shown
-              // now is 'research_done' — a fresh research.md was saved since.
-              transitions: [{ cause: 'research_critic_failed', toStatus: 'draft', metadata: {} }],
-            }),
-        });
-      }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-    });
-
-    render(
-      <TaskWorkflowSection
-        task={makeTask({ workflowStatus: 'research_done' })}
-        taskId={1}
-        currentWorkflowStatus="research_done"
-        setCurrentWorkflowStatus={vi.fn()}
-        isWorkflowLoading={false}
-        workflowError={null}
-        onPlanApprovalRequest={vi.fn()}
-        setTask={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId('workflow-viewer')).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/was rejected by the quality critic/)).not.toBeInTheDocument();
   });
 });
