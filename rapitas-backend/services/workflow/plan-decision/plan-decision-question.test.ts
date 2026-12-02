@@ -33,6 +33,21 @@ mock.module('../../../routes/workflow/handlers/workflow-handlers-resume', () => 
 mock.module('../publication-cancellation-guard', () => ({
   isLatestExecutionCancelled: async () => false,
 }));
+// `keep` now runs the auto-approval; these are the neighbours it would reach.
+mock.module('../plan-growth/plan-growth-gate', () => ({
+  PLAN_GROWTH_HOLD_CAUSE: 'plan_growth_hold',
+  MAX_CARVE_OUTS: 2,
+  evaluatePlanGrowth: async () => ({ verdict: 'pass', content: null }),
+}));
+mock.module('../plan-approval-queue-sync', () => ({
+  syncAfterPlanApprovalAndNotifyTheme: async () => ({ released: 0 }),
+}));
+mock.module('../../memory/decision-journal', () => ({ recordPlanDecision: async () => {} }));
+mock.module('../workflow-orchestrator', () => ({
+  WorkflowOrchestrator: {
+    getInstance: () => ({ advanceWorkflow: async () => ({ success: true }) }),
+  },
+}));
 
 const { renderDecisionQuestion } = await import('./plan-decision-question');
 const { evaluatePlanDecisions } = await import('./plan-decision-gate');
@@ -125,7 +140,7 @@ describe('answering the decision question', () => {
     await pause();
     const result = await resume({ answer: 'この計画を維持', selections: keep });
 
-    expect(result.toStatus).toBe('plan_created');
+    expect(result.toStatus).toBe('plan_approved');
     expect(rows('plan_decision_override')).toHaveLength(1);
     expect(meta('question_resolved').operatorAnswer).toBeUndefined();
     expect(await evaluatePlanDecisions(1)).toEqual({ status: 'pass' });
