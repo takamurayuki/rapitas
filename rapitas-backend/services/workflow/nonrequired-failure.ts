@@ -61,7 +61,8 @@ function mentionsNonRequired(row: string, names: readonly string[]): boolean {
     if (name !== SECURITY_CALLER) return mentions(row, name);
     // An everyday word: only `security / <child>` or a cell holding just the name.
     return (
-      /(?<![a-z0-9_-])security\s*\/\s*[a-z0-9]/i.test(row) ||
+      // The reported check name is spaced; `src/security/auth.ts` is a path, not a check.
+      /(?<![a-z0-9_\-/.])security\s+\/\s+[a-z0-9]/i.test(row) ||
       row.split('|').some((cell) => cell.replace(/[`*\s]/g, '').toLowerCase() === name)
     );
   });

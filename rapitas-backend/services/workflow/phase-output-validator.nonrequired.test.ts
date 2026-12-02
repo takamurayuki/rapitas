@@ -79,6 +79,8 @@ const returns: Array<[string, string]> = [
   ['「無関係ではない」は明示ではない', '- ❌ 追加の確認は無関係ではない'],
   ['Rust Security Audit は security に含めない', '- ❌ Rust Security Audit が失敗'],
   ['裸の security を含むだけの文は免除しない', '- ❌ security の脆弱性が残る'],
+  ['ファイルパスの security/ は検査名ではない', '- ❌ src/security/auth.ts が壊れた'],
+  ['先頭が security/ の相対パスも検査名ではない', '- ❌ security/auth.ts が壊れた'],
   ['必須と必須でない名前が同じ行', '- ❌ zizmor と Test Backend が失敗'],
   ['残課題節だけの必須の行', `${ADVISORY}\n\n## 残課題\n- ❌ Test Backend が失敗`],
   ['行抽出から外れる行の必須の名前', `${ADVISORY}\n\n**⚠️ 一部失敗**: Test Backend が赤`],
