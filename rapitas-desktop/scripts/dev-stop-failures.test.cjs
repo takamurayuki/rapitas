@@ -1,18 +1,220 @@
-/**
- * dev-stop failure tests
- *
- * Drives stopDevStack when a step throws or the budget runs out, and checks
- * that free ports alone never report success. Nothing here stops a real
- * process or port.
- */
+/** 偽のプロセス一覧と時計で、停止できなかった対象が合否に反映されることを確かめる。 */
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const vk = require('../../scripts/process-kill/verified-kill.cjs');
+const devOwner = require('./dev-owner.cjs');
 const devStop = require('./dev-stop.cjs');
 const { world, BACKEND, FRONTEND } = require('./dev-stop-fixture.cjs');
 
 const OPTS = { ports: [BACKEND, FRONTEND], requiredPorts: [BACKEND, FRONTEND], budgetMs: 30_000 };
+
+const noAudit = () => {};
+const ownerOpts = { source: 'dev-cleanup', backendPolicy: devOwner.ALLOW_OWN_BACKEND };
+const root = { pid: 300, birth: '30', exe: 'cmd.exe' };
+const processRows = [
+  { ...root, ppid: 100 },
+  { pid: 301, ppid: 300, birth: '31', exe: 'node.exe' },
+  { pid: 302, ppid: 301, birth: '32', exe: 'node.exe' },
+];
+const outcome = (pid, result, why = null, disposition = 'settled') => ({
+  spec: pid === root.pid ? 'pid-file' : 'descendant',
+  pid,
+  result,
+  why,
+  disposition,
+});
+
+function withFakeTable(overrides = {}) {
+  return {
+    ...ownerOpts,
+    deps: {
+      readTableSync: () => ({ rows: processRows, portOwners: [] }),
+      executeSync: (targets) => targets.map(({ pid }) => ({ pid, result: 'killed' })),
+      now: () => 0,
+      audit: noAudit,
+      warn: () => {},
+      ...overrides,
+    },
+  };
+}
+
+const timeout = outcome(302, 'refused', 'kill-timeout', 'failed');
+
+function runWithVerifiedKill(w, file, opts, extra = {}) {
+  return devStop.stopDevStack(OPTS, {
+    ...w.deps,
+    ...extra,
+    killPidFile: (info, context) =>
+      context.name === file
+        ? devOwner.killPidFileProcessDetailed(info, { ...opts, tree: context.tree })
+        : w.deps.killPidFile(info, context),
+  });
+}
+
+test('a failed postcss stop fails the stack even when both ports are free', () => {
+  const w = world();
+  w.listening.clear();
+  const killPidFile = w.deps.killPidFile;
+  const log = [];
+  const r = devStop.stopDevStack(OPTS, {
+    ...w.deps,
+    log: (line) => log.push(line),
+    killPidFile: (info, opts) => {
+      if (opts.name !== 'frontend.pid') return killPidFile(info, opts);
+      return { result: 'killed', failed: true, targets: [outcome(300, 'killed'), timeout] };
+    },
+  });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.busyPorts, []);
+  assert.deepEqual(r.failedSteps, ['stop frontend.pid']);
+  assert.deepEqual(
+    r.steps.find((s) => s.step === 'stop frontend.pid'),
+    {
+      step: 'stop frontend.pid',
+      result: 'killed',
+      failed: true,
+      targets: [outcome(300, 'killed'), timeout],
+    },
+  );
+  assert.match(log.join('\n'), /pid=302.*refused.*kill-timeout/);
+  assert.ok(w.files['frontend.pid']);
+  assert.ok(w.calls.includes('kill-file backend.pid tree=true'));
+  assert.ok(w.calls.includes('sweep'));
+  assert.equal(r.steps.at(-1).step, 'release-ports');
+});
+
+test('the verified adapter propagates mixed tree results without relying on audit', () => {
+  let executions = 0;
+  const opts = withFakeTable({
+    executeSync: (targets) => {
+      executions++;
+      assert.deepEqual(
+        targets.map(({ pid }) => pid),
+        [300, 301, 302],
+      );
+      return [outcome(300, 'killed'), outcome(301, 'refused', 'identity-changed'), timeout];
+    },
+  });
+  const expected = {
+    result: 'killed',
+    failed: true,
+    targets: [
+      outcome(300, 'killed'),
+      outcome(301, 'refused', 'identity-changed', 'protected'),
+      timeout,
+    ],
+  };
+  assert.deepEqual(devOwner.killPidFileProcessDetailed(root, opts), expected);
+  assert.equal(executions, 1);
+  assert.equal(devOwner.killPidFileProcess(root, opts), 'killed');
+  assert.equal(executions, 2);
+
+  const w = world({ files: { 'frontend.pid': root } });
+  w.listening.clear();
+  const log = [];
+  const r = runWithVerifiedKill(w, 'frontend.pid', opts, {
+    log: (line) => log.push(line),
+  });
+  assert.equal(executions, 3);
+  assert.deepEqual(
+    r.steps.find((s) => s.step === 'stop frontend.pid'),
+    {
+      step: 'stop frontend.pid',
+      ...expected,
+    },
+  );
+  assert.deepEqual(r.busyPorts, []);
+  assert.equal(r.ok, false);
+  assert.match(log.join('\n'), /pid=301.*refused.*identity-changed/);
+  assert.match(log.join('\n'), /pid=302.*refused.*kill-timeout/);
+});
+
+test('valid identity mismatches are protected and invalid observed birth is a failure', () => {
+  for (const [fields, why, disposition] of [
+    [{ birth: '99' }, 'birth-mismatch', 'protected'],
+    [{ exe: 'other.exe' }, 'exe-mismatch', 'protected'],
+    [{ birth: '' }, 'birth-mismatch', 'failed'],
+    [{ birth: 'invalid' }, 'birth-mismatch', 'failed'],
+  ]) {
+    const executeSync = test.mock.fn(() => []);
+    const opts = withFakeTable({
+      readTableSync: () => ({ rows: [{ ...root, ...fields }], portOwners: [] }),
+      executeSync,
+    });
+    const w = world({ files: { 'frontend.pid': root } });
+    w.listening.clear();
+    const r = runWithVerifiedKill(w, 'frontend.pid', opts);
+    assert.equal(executeSync.mock.callCount(), 0);
+    assert.deepEqual(r.steps.find((s) => s.step === 'stop frontend.pid').targets, [
+      outcome(300, 'refused', why, disposition),
+    ]);
+    assert.equal(r.ok, disposition === 'protected');
+    assert.ok(w.files['frontend.pid']);
+  }
+});
+
+test('a verified launcher refusal reaches the stack failure with both ports free', () => {
+  const refuse = (why) => ({ executeSync: () => [{ pid: 300, result: 'refused', why }] });
+  for (const [why, overrides, result = 'refused'] of [
+    ['kill-timeout', refuse('kill-timeout')],
+    ['table-unavailable', { readTableSync: () => null }],
+    [
+      'port-owners-unavailable',
+      { readTableSync: () => ({ rows: processRows, portOwnersKnown: false }) },
+      'unresolved',
+    ],
+    ['reread-failed', refuse('reread-failed')],
+    ['not-executed', { executeSync: () => [] }],
+    [null, { executeSync: () => [{ pid: 300 }] }],
+  ]) {
+    const w = world({ files: { 'dev.pid': root } });
+    w.listening.clear();
+    const opts = withFakeTable(overrides);
+    const r = runWithVerifiedKill(w, 'dev.pid', opts);
+    assert.deepEqual(r.steps[0].targets, [outcome(300, result, why, 'failed')]);
+    assert.deepEqual(r.failedSteps, ['stop-dev-js']);
+    assert.ok(w.calls.includes('sweep'));
+    assert.deepEqual(r.busyPorts, []);
+    assert.equal(r.ok, false);
+  }
+});
+
+test('an expired budget reports failure without reading the process table', () => {
+  const readTableSync = test.mock.fn(() => null);
+  let now = 0;
+  const clock = () => now;
+  const budget = devOwner.withKillBudget(
+    1,
+    () => {
+      now = 1;
+      const opts = withFakeTable({ readTableSync, now: clock });
+      const report = devOwner.killPidFileProcessDetailed(root, opts);
+      assert.equal(report.failed, true);
+      assert.deepEqual(report.targets, [outcome(300, 'refused', 'budget-exceeded', 'failed')]);
+    },
+    clock,
+  );
+  assert.equal(budget.exceeded, true);
+  assert.equal(readTableSync.mock.callCount(), 0);
+});
+
+test('missing root reports failure while the old API still projects gone', (t) => {
+  t.mock.method(vk, 'verifiedKillSync', () => ({ targets: [timeout] }));
+  assert.deepEqual(devOwner.killPidFileProcessDetailed(root, ownerOpts), {
+    result: 'gone',
+    failed: true,
+    targets: [timeout, outcome(300, 'refused', 'missing-root-result', 'failed')],
+  });
+  assert.equal(devOwner.killPidFileProcess(root, ownerOpts), 'gone');
+  assert.deepEqual(devOwner.killPidFileProcessDetailed({ pid: 300 }, ownerOpts), {
+    result: 'legacy',
+    failed: false,
+    targets: [],
+  });
+  assert.equal(vk.verifiedKillSync.mock.callCount(), 2);
+});
 
 test('a kill that throws is recorded, keeps its file and the stop goes on', () => {
   const w = world({ throwOn: ['frontend.pid'] });

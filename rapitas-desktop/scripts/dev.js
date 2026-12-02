@@ -3398,7 +3398,7 @@ function stopDeps() {
     },
     removePidFile: (name) => fs.rmSync(file(name), { force: true }),
     killPidFile: (info, { name, tree }) =>
-      devOwner.killPidFileProcess(info, own('dev-cleanup', `stop ${name}`, { tree })),
+      devOwner.killPidFileProcessDetailed(info, own('dev-cleanup', `stop ${name}`, { tree })),
     httpPostStatus: devStop.httpPostStatusSync,
     sweepStrays: () => {
       cleanupAgentPidFiles();

@@ -123,41 +123,43 @@ function releasePorts(ports, deps) {
 /** Results after which the PID file proves nothing more and is removed. */
 const SETTLED = new Set(['killed', 'gone', 'legacy']);
 
-function killFile(deps, info, opts) {
-  try {
-    return deps.killPidFile(info, opts);
-  } catch (err) {
-    // A failed kill must not end the stop before the ports are checked.
-    return `error ${(err && err.message) || err}`;
-  }
-}
-
-/** Run one side effect; a throw is recorded and the stop goes on. */
-function attempt(record, step, fn) {
+/** 段ごとの例外を記録し、後続の停止とポート確認を続ける。 */
+function attempt(record, step, fn, failed = true) {
   try {
     fn();
     return true;
   } catch (err) {
-    // e.g. EACCES on unlink (fs.rmSync force:true does not hide it): the
-    // remaining servers and the port check must still run (task 1576, F1).
-    record(step, `error ${(err && err.message) || err}`);
+    record(step, `error ${(err && err.message) || err}`, { failed });
     return false;
   }
 }
 
-function stopOwner(deps, record) {
-  const info = deps.readPidFile(OWNER_FILE);
-  if (!info || !Number.isInteger(info.pid)) return record('stop-dev-js', 'absent');
-  if (info.pid === deps.selfPid) return record('stop-dev-js', 'self');
-  // NOTE: Without its tree: the servers are stopped by their own PID files
-  // below. Stopped first, or its liveness watch and backend restart bring back
-  // the servers this stop is taking down (task 1576, decision D1).
-  const result = killFile(deps, info, { name: OWNER_FILE, tree: false });
-  // Kept when not settled (refused, over budget, error): the process may live on.
-  record('stop-dev-js', result);
-  if (SETTLED.has(result)) {
-    attempt(record, `remove ${OWNER_FILE}`, () => deps.removePidFile(OWNER_FILE));
-  }
+function stopPidFile(name, step, deps, record, past) {
+  // ランチャーだけを先に止め、サーバーには正常停止の機会を残す。
+  const tree = name !== OWNER_FILE;
+  attempt(record, step, () => {
+    const info = deps.readPidFile(name);
+    if (!info || (!tree && !Number.isInteger(info.pid))) return record(step, 'absent');
+    if (!tree && info.pid === deps.selfPid) return record(step, 'self');
+    if (tree && past()) return record(step, 'budget-exceeded', { failed: true });
+    const { result, failed, targets } = deps.killPidFile(info, { name, tree });
+    record(step, result, { failed, targets });
+    if (failed || !SETTLED.has(result)) return;
+    attempt(
+      record,
+      `remove ${name}`,
+      () => {
+        const current = deps.readPidFile(name);
+        if (
+          current &&
+          ['pid', 'birth', 'exe', 'startedAt'].every((key) => info[key] === current[key])
+        ) {
+          deps.removePidFile(name);
+        }
+      },
+      false,
+    );
+  });
 }
 
 function waitForPortClose(port, until, deps) {
@@ -171,7 +173,7 @@ function waitForPortClose(port, until, deps) {
 function stopSequence(opts, deps, deadline, record) {
   const backendPort = opts.ports[0];
   const past = () => deps.now() >= deadline;
-  stopOwner(deps, record);
+  stopPidFile(OWNER_FILE, 'stop-dev-js', deps, record, past);
   const asked = deps.isListening(backendPort) ? requestShutdown(backendPort, deps) : 'not-running';
   record('request-shutdown', asked);
   const until = Math.min(deps.now() + GRACEFUL_WAIT_MS, deadline);
@@ -179,21 +181,12 @@ function stopSequence(opts, deps, deadline, record) {
     'wait-port',
     asked === 'accepted' ? waitForPortClose(backendPort, until, deps) : 'skipped',
   );
-  // NOTE: Stop both trees whatever the request gave. `--stop` has no child
-  // handles, and the old early return after a graceful backend stop left
-  // Next.js and postcss alive. Past the budget, kills are refused anyway.
+  // バックエンドが正常停止した場合も、画面側を含む両ツリーを確認する。
   for (const name of ['frontend.pid', 'backend.pid']) {
-    const info = deps.readPidFile(name);
-    if (!info) {
-      record(`stop ${name}`, 'absent');
-      continue;
-    }
-    const result = past() ? 'budget-exceeded' : killFile(deps, info, { name, tree: true });
-    record(`stop ${name}`, result);
-    if (SETTLED.has(result)) attempt(record, `remove ${name}`, () => deps.removePidFile(name));
+    stopPidFile(name, `stop ${name}`, deps, record, past);
   }
   // After the shutdown request, so agent-worker can save its state first.
-  if (past()) record('sweep-strays', 'budget-exceeded');
+  if (past()) record('sweep-strays', 'budget-exceeded', { failed: true });
   else if (attempt(record, 'sweep-strays', deps.sweepStrays)) record('sweep-strays', 'done');
   const { busy } = releasePorts(opts.ports, { ...deps, deadline });
   record('release-ports', busy.length ? `busy ${busy.join(',')}` : 'free');
@@ -205,14 +198,17 @@ function stopSequence(opts, deps, deadline, record) {
  *
  * @param {{ports: number[], requiredPorts?: number[], budgetMs?: number}} opts - Backend port first / 先頭はバックエンドのポート
  * @param {object} deps - Injected side effects (see dev-stop.test.cjs) / 副作用の依存
- * @returns {{ok: boolean, busyPorts: number[], failedSteps: string[], budgetExceeded: boolean, steps: Array<{step: string, result: string}>}} Outcome; ok needs free ports, no failed step and no budget overrun / 結果
+ * @returns {{ok: boolean, busyPorts: number[], failedSteps: string[], budgetExceeded: boolean, steps: Array<{step: string, result: string, failed: boolean, targets?: object[]}>}} 停止結果
  */
 function stopDevStack(opts, deps) {
   const steps = [];
   const log = deps.log || (() => {});
-  const record = (step, result) => {
-    steps.push({ step, result });
+  const record = (step, result, { failed = false, targets } = {}) => {
+    steps.push({ step, result, failed, ...(targets && { targets }) });
     log(`  ${step}: ${result}`);
+    for (const { pid, result, why, disposition } of targets || []) {
+      if (disposition !== 'settled') log(`    pid=${pid} ${result} why=${why} (${disposition})`);
+    }
   };
   const budgetMs = opts.budgetMs ?? STOP_KILL_BUDGET_MS;
   const deadline = deps.now() + budgetMs;
@@ -223,13 +219,7 @@ function stopDevStack(opts, deps) {
   });
   const required = opts.requiredPorts || opts.ports;
   const budgetExceeded = exceeded || deps.now() >= deadline;
-  // NOTE: Free ports are not enough: the original dev.js and port-less workers
-  // (agent-worker, postcss) can survive a failed or skipped step. Only a stale
-  // PID file left behind (remove …) does not leave a process running.
-  const failedSteps = steps
-    .filter((s) => !s.step.startsWith('remove '))
-    .filter((s) => s.result === 'budget-exceeded' || s.result.startsWith('error '))
-    .map((s) => s.step);
+  const failedSteps = steps.filter((s) => s.failed).map((s) => s.step);
   return {
     ok: !required.some((p) => busyPorts.includes(p)) && failedSteps.length === 0 && !budgetExceeded,
     busyPorts,

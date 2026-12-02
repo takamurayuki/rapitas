@@ -38,12 +38,18 @@ function world(over = {}) {
     'frontend.pid': { pid: 300, birth: '3', exe: 'cmd.exe' },
     ...over.files,
   };
-  const kill = (pid, tree) => {
+  const kill = (pid, tree, targets, spec = 'pid-file') => {
     const p = procs.get(pid);
-    if (!p || !p.alive) return 'gone';
+    const result = p?.alive ? 'killed' : 'gone';
+    targets?.push({ spec, pid, result, why: null, disposition: 'settled' });
+    if (result === 'gone') return result;
     p.alive = false;
-    if (tree) for (const [c, q] of procs) if (q.parent === pid && q.alive) kill(c, true);
-    return 'killed';
+    if (tree) {
+      for (const [c, q] of procs) {
+        if (q.parent === pid && q.alive) kill(c, true, targets, 'descendant');
+      }
+    }
+    return result;
   };
   let clock = 0;
   const deps = {
@@ -60,9 +66,25 @@ function world(over = {}) {
     },
     killPidFile: (info, { name, tree }) => {
       calls.push(`kill-file ${name} tree=${tree}`);
-      if (over.refuse && over.refuse.includes(name)) return 'refused';
+      if (over.refuse?.includes(name)) {
+        return {
+          result: 'refused',
+          failed: false,
+          targets: [
+            {
+              spec: 'pid-file',
+              pid: info.pid,
+              result: 'refused',
+              why: 'birth-mismatch',
+              disposition: 'protected',
+            },
+          ],
+        };
+      }
       if (over.throwOn && over.throwOn.includes(name)) throw new Error('kill failed');
-      return kill(info.pid, tree);
+      const targets = [];
+      const result = kill(info.pid, tree, targets);
+      return { result, failed: false, targets };
     },
     httpPostStatus: (port, route) => {
       calls.push(`post ${port}${route}`);
@@ -74,6 +96,7 @@ function world(over = {}) {
       return status;
     },
     isListening: (port) => {
+      calls.push(`listen ${port}`);
       const pid = listening.get(port);
       return pid !== undefined && procs.has(pid) && procs.get(pid).alive;
     },

@@ -23,6 +23,11 @@ test('a graceful backend stop still stops the frontend, postcss and agent-worker
   for (const pid of [100, 201, 202, 300, 301, 302]) assert.equal(w.alive(pid), false, `pid ${pid}`);
   assert.ok(w.calls.includes('kill-file frontend.pid tree=true'));
   assert.ok(w.calls.includes('kill-file backend.pid tree=true'));
+  assert.deepEqual(
+    r.steps.find((s) => s.step === 'stop frontend.pid').targets.map((target) => target.pid),
+    [300, 301, 302],
+  );
+  assert.deepEqual(w.calls.slice(-2), [`listen ${BACKEND}`, `listen ${FRONTEND}`]);
   assert.equal(r.ok, true);
   assert.deepEqual(r.busyPorts, []);
 });
@@ -52,6 +57,8 @@ test('a refused dev.js file (reused PID) is not killed and the stop goes on', ()
   const r = devStop.stopDevStack(OPTS, w.deps);
   assert.equal(w.alive(100), true);
   assert.equal(r.steps[0].result, 'refused');
+  assert.equal(r.steps[0].targets[0].why, 'birth-mismatch');
+  assert.equal(r.steps[0].targets[0].disposition, 'protected');
   assert.ok(!w.calls.includes('rm dev.pid'), 'a refused file is kept');
   assert.equal(w.alive(301), false);
   assert.equal(r.ok, true);
@@ -66,6 +73,39 @@ test('skips a dev.pid that points at itself or has no identity', () => {
   assert.equal(devStop.stopDevStack(OPTS, none.deps).steps[0].result, 'absent');
 });
 
+test('keeps a PID file replaced during a stop', () => {
+  const w = world();
+  const replacement = { pid: 300, birth: '99', exe: 'cmd.exe' };
+  const r = devStop.stopDevStack(OPTS, {
+    ...w.deps,
+    killPidFile: (info, opts) => {
+      const report = w.deps.killPidFile(info, opts);
+      if (opts.name === 'frontend.pid') w.files['frontend.pid'] = replacement;
+      return report;
+    },
+  });
+  assert.equal(r.ok, true);
+  assert.deepEqual(w.files['frontend.pid'], replacement);
+  assert.ok(!w.calls.includes('rm frontend.pid'));
+});
+
+test('a PID-file reader that throws fails its step and the remaining steps still run', () => {
+  const w = world();
+  w.listening.clear();
+  const r = devStop.stopDevStack(OPTS, {
+    ...w.deps,
+    readPidFile: (name) => {
+      if (name === 'dev.pid') throw new Error('EACCES: read');
+      return w.deps.readPidFile(name);
+    },
+  });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.failedSteps, ['stop-dev-js']);
+  assert.match(r.steps[0].result, /^error EACCES/);
+  assert.ok(w.calls.includes('sweep'));
+  assert.deepEqual(w.calls.slice(-2), [`listen ${BACKEND}`, `listen ${FRONTEND}`]);
+});
+
 test('a rejected (401) or unreachable request does not wait for the port', () => {
   for (const [status, want] of [
     [401, 'rejected'],
@@ -76,6 +116,10 @@ test('a rejected (401) or unreachable request does not wait for the port', () =>
     const asked = r.steps.find((s) => s.step === 'request-shutdown');
     assert.equal(asked.result, want);
     assert.equal(r.steps.find((s) => s.step === 'wait-port').result, 'skipped');
+    assert.deepEqual(
+      r.steps.find((s) => s.step === 'stop backend.pid').targets.map((target) => target.pid),
+      [200, 201, 202],
+    );
     assert.equal(w.alive(201), false);
     assert.equal(r.ok, true);
   }
@@ -214,8 +258,11 @@ test('the owner file holds this dev.js identity and is removed only by its write
 
 test('dev.js --stop runs stopDevStack and the exit cleanup frees ports through releasePorts', () => {
   const src = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
+  const stopDeps = src.match(/^function stopDeps\(\) \{[\s\S]*?^\}/m)?.[0];
+  assert.match(stopDeps, /killPidFile:.*\s+devOwner\.killPidFileProcessDetailed\(/);
   const stop = src.slice(src.indexOf('if (stopOnly) {'));
-  assert.ok(stop.indexOf('isCleaningUp = true') < stop.indexOf('devStop.stopDevStack('));
+  assert.match(stop, /isCleaningUp = true;\s+const result = devStop\.stopDevStack\(/);
+  assert.match(stop, /requiredPorts: \[BACKEND_PORT, FRONTEND_PORT\][\s\S]*?stopDeps\(\)/);
   assert.match(stop, /process\.exit\(result\.ok \? 0 : 1\)/);
   assert.match(src, /devStop\.releasePorts\(/);
   assert.match(src, /devStop\.writeOwnerFile\(/);
