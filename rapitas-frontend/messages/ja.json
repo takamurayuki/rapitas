@@ -4401,6 +4401,7 @@
     "pillRunning": "自動実行中",
     "awaitingCi": {
       "label": "CI 待ち",
+      "more": "ほか {count} 件",
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
     },

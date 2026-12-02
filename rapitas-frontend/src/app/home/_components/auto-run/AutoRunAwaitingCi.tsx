@@ -10,6 +10,9 @@ import { ClockArrowUp } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { AwaitingCiEntry } from '@/hooks/workflow/useThemeAutoRun';
 
+/** Tasks shown by id; the rest fold into 「…」 so a long wait keeps the strip short. */
+const MAX_SHOWN = 3;
+
 /**
  * List the CI-waiting tasks.
  *
@@ -19,15 +22,18 @@ import type { AwaitingCiEntry } from '@/hooks/workflow/useThemeAutoRun';
 export function AutoRunAwaitingCi({ entries }: { entries: AwaitingCiEntry[] }) {
   const t = useTranslations('autoRun');
   if (entries.length === 0) return null;
+  const shown = entries.slice(0, MAX_SHOWN);
+  const folded = entries.slice(MAX_SHOWN);
   return (
     <span
       data-testid="auto-run-awaiting-ci"
-      className="inline-flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300"
+      // ml-auto: the group sits on the right of the strip, before 「残り」 (asked 2026-12-03).
+      className="ml-auto inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-zinc-600 dark:text-zinc-300"
     >
       {/* ClockArrowUp = CI 待ち (ICON_POLICY). */}
       <ClockArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
       <span className="font-medium whitespace-nowrap">{t('awaitingCi.label')}</span>
-      {entries.map((entry) => (
+      {shown.map((entry) => (
         <Link
           key={entry.taskId}
           href={`/tasks/${entry.taskId}?showHeader=true`}
@@ -38,6 +44,16 @@ export function AutoRunAwaitingCi({ entries }: { entries: AwaitingCiEntry[] }) {
           #{entry.taskId}
         </Link>
       ))}
+      {folded.length > 0 && (
+        <span
+          data-testid="auto-run-awaiting-ci-more"
+          title={folded.map((e) => `#${e.taskId} ${e.title}`).join('\n')}
+          aria-label={t('awaitingCi.more', { count: folded.length })}
+          className="cursor-default text-zinc-500 dark:text-zinc-400"
+        >
+          …
+        </span>
+      )}
     </span>
   );
 }

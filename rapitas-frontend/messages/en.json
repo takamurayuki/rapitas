@@ -4401,6 +4401,7 @@
     "pillRunning": "Auto-running",
     "awaitingCi": {
       "label": "Awaiting CI",
+      "more": "{count} more",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
     },

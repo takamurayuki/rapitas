@@ -11,6 +11,7 @@
  * Not responsible for controlling the run or for fetching its state.
  */
 import Link from 'next/link';
+import { useRef } from 'react';
 import { Hourglass, Repeat } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useElapsedTime } from '@/hooks/common/useElapsedTime';
@@ -21,6 +22,8 @@ import type {
   CurrentTask,
 } from '@/hooks/workflow/useThemeAutoRun';
 import { AutoRunAwaitingCi } from './auto-run/AutoRunAwaitingCi';
+import { AutoRunRemaining } from './auto-run/AutoRunRemaining';
+import { useOptionalFits } from './auto-run/fit-one-line';
 import { isProgressStripVisible } from './auto-run/strip-visibility';
 import {
   phaseOfStatus,
@@ -105,6 +108,10 @@ export function AutoRunProgressStrip({
   const visible = isProgressStripVisible({ autoRun: { status }, awaitingCi });
   // Only re-renders the strip while running; the text below is minute-grained.
   useElapsedTime(startedAt, status === 'running');
+  // 「残り · 経過」 is the first thing to drop so the strip stays on one line (asked 2026-12-03).
+  const stripRef = useRef<HTMLDivElement>(null);
+  const remainingRef = useRef<HTMLSpanElement>(null);
+  const remainingFits = useOptionalFits(stripRef, remainingRef, visible);
 
   if (!visible) return null;
 
@@ -160,11 +167,12 @@ export function AutoRunProgressStrip({
   // C's outline-less band with a top hairline.
   return (
     <div
+      ref={stripRef}
       data-testid="auto-run-progress-strip"
       aria-label={t('progress.label')}
       // NOTE: overflow-visible overrides the frame's overflow-hidden so the task menu
       // can drop below the strip instead of being clipped (2026-11-27).
-      className={`${HOME_CARD_FRAME} !overflow-visible mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-2 text-[13px]`}
+      className={`${HOME_CARD_FRAME} relative !overflow-visible mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-2 text-[13px]`}
     >
       {scope && (
         <>
@@ -257,15 +265,12 @@ export function AutoRunProgressStrip({
         </span>
       )}
 
-      <span className="ml-auto text-xs whitespace-nowrap text-zinc-500 dark:text-zinc-400">
-        {t('progress.remaining', { count: remainingCount })}
-        {elapsed && (
-          <>
-            <span aria-hidden="true"> · </span>
-            {elapsed}
-          </>
-        )}
-      </span>
+      <AutoRunRemaining
+        count={remainingCount}
+        elapsed={elapsed}
+        fits={remainingFits}
+        remainingRef={remainingRef}
+      />
       {scope && (
         <>
           {SEPARATOR}
