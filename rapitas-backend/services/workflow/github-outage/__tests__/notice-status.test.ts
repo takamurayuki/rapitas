@@ -25,6 +25,7 @@ const OK: StatusSummary = {
 
 const notifications: { type: string; message: string; metadata: string }[] = [];
 let priorRows: { taskId: number; cause: string; createdAt: Date }[] = [];
+let priorReadFailures = 0;
 const events: { evt: string; fields: Record<string, unknown> }[] = [];
 
 mock.module('../../../observability', () => ({
@@ -47,7 +48,15 @@ mock.module('../../../../config/database', () => ({
       create: async ({ data }: { data: (typeof notifications)[number] }) =>
         notifications.push(data),
     },
-    workflowTransition: { findMany: async () => priorRows },
+    workflowTransition: {
+      findMany: async () => {
+        if (priorReadFailures > 0) {
+          priorReadFailures -= 1;
+          throw new Error('停止履歴の一時的な読み取り失敗');
+        }
+        return priorRows;
+      },
+    },
     agentSession: { findFirst: async () => ({ worktreePath: '/wt' }) },
     agentExecution: { findFirst: async () => ({ id: 5 }) },
     task: { findUnique: async () => ({ acceptanceCriteria: null }) },
@@ -133,6 +142,7 @@ beforeEach(() => {
   notifications.length = 0;
   events.length = 0;
   priorRows = [];
+  priorReadFailures = 0;
   clock = T0;
   status = OUTAGE;
   gate._setGithubOutageDepsForTests({ now: () => clock, fetchStatus: async () => status });
@@ -198,6 +208,19 @@ describe('12-hour notice', () => {
 });
 
 describe('stops recorded just before detection (d4=A)', () => {
+  test('復旧通知の読取失敗は再起動後も再試行し、成功後は重複しない', async () => {
+    priorRows = [{ taskId: 77, cause: 'auto_merge_exhausted', createdAt: new Date(T0 - 20 * MIN) }];
+    await observeAt(0);
+    status = OK;
+    await observeAt(10);
+    priorReadFailures = 1;
+    await observeAt(12);
+    expect(notifications).toHaveLength(0);
+    state._resetGithubOutageStateForTests({ reload: true });
+    await observeAt(13);
+    await observeAt(14);
+    expect(notifications.filter((n) => n.type === 'github_outage_prior_stops')).toHaveLength(1);
+  });
   test('listed once at recovery, not undone', async () => {
     priorRows = [{ taskId: 77, cause: 'auto_merge_exhausted', createdAt: new Date(T0 - 20 * MIN) }];
     await observeAt(0);

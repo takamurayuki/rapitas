@@ -18,7 +18,14 @@ import {
   type PrProbe,
 } from './classify';
 import type { GithubOutageDeps } from './sources';
-import { saveOutageState, type PrMemory, type RecheckRecord, type WaitEntry } from './state';
+import {
+  prKey,
+  saveOutageState,
+  type OutageState,
+  type PrMemory,
+  type RecheckRecord,
+  type WaitEntry,
+} from './state';
 
 const PASSING = ['success', 'skipped', 'neutral'];
 
@@ -31,6 +38,36 @@ export type RecheckStep =
   | { kind: 'empty_commit'; headSha: string; ref: string };
 
 const emptyRecord = (): RecheckRecord => ({ rerun: {}, cancelled: [], tries: {} });
+
+/** 復旧を確定し、待ち一覧と再試行が必要な通知を保存する。 */
+export function beginRecheck(s: OutageState, now: number): void {
+  const ep = s.episode;
+  if (!ep) return;
+  for (const w of Object.values(s.waiting)) {
+    if (s.prs[prKey(w.taskId, w.prNumber)]?.excluded) {
+      delete s.waiting[String(w.taskId)];
+      continue;
+    }
+    w.phase = 'rechecking';
+    w.recoveredAt = now;
+    w.recheck ??= emptyRecord();
+  }
+  for (const m of Object.values(s.prs)) {
+    m.nudges = 0;
+    m.lastNudgeAt = 0;
+    delete m.pendingRerun;
+  }
+  s.episode = null;
+  s.pendingRecoveryNotices.push(ep);
+  s.heldLogged = [];
+  saveOutageState();
+  logCycleEvent('github.outage_recovered', {
+    episodeId: ep.id,
+    kind: ep.kind,
+    startedAt: new Date(ep.startedAt).toISOString(),
+    rechecking: Object.keys(s.waiting).map(Number),
+  });
+}
 
 /**
  * Decide the next re-check step for one PR. Pure.
@@ -196,7 +233,7 @@ export async function advanceRecheck(
 }
 
 /**
- * While only suspected: re-kick one symptomatic PR, at most MAX_NUDGES_PER_PR times per head and
+ * While only suspected: re-kick one symptomatic PR, at most MAX_NUDGES_PER_PR times per episode and
  * NUDGE_GAP_MS apart. Re-runs a run this gate cancelled earlier, else cancels the stuck run, else
  * re-kicks the empty head. Past the cap the PR stops counting toward the suspicion, so the
  * suspicion always ends.

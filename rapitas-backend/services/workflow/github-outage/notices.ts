@@ -10,7 +10,13 @@
  */
 import { logCycleEvent } from '../../observability';
 import { NOTICE_AFTER_MS, PRIOR_LOOKBACK_MS } from './classify';
-import { saveOutageState, type Episode, type PrMemory, type WaitEntry } from './state';
+import {
+  getOutageState,
+  saveOutageState,
+  type Episode,
+  type PrMemory,
+  type WaitEntry,
+} from './state';
 
 export const LONG_OUTAGE_TYPE = 'github_outage_long';
 export const PRIOR_STOPS_TYPE = 'github_outage_prior_stops';
@@ -97,7 +103,7 @@ export async function notifyLongOutageOnce(
  * @param ep - The episode that just recovered / 復旧した期間
  * @returns True when the notice was created by this call / この呼び出しで作ったら true
  */
-export async function notifyPriorStopsOnce(ep: Episode): Promise<boolean> {
+export async function notifyPriorStopsOnce(ep: Episode): Promise<boolean | null> {
   try {
     const prisma = await db();
     const rows = await prisma.workflowTransition.findMany({
@@ -121,6 +127,16 @@ export async function notifyPriorStopsOnce(ep: Episode): Promise<boolean> {
       ].join('\n'),
     );
   } catch {
-    return false;
+    return null; // 読み取り・書き込み失敗は「通知不要」と区別して再試行する。
+  }
+}
+
+/** 復旧済みの期間を、通知成功または対象なしの確認まで保持する。 */
+export async function retryRecoveryNotices(): Promise<void> {
+  const s = getOutageState();
+  for (const ep of [...s.pendingRecoveryNotices]) {
+    if ((await notifyPriorStopsOnce(ep)) === null) continue;
+    s.pendingRecoveryNotices = s.pendingRecoveryNotices.filter((p) => p.id !== ep.id);
+    saveOutageState();
   }
 }

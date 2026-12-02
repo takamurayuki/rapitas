@@ -32,6 +32,7 @@ interface FakePr {
   runs: RunInfo[];
   nextConclusion: string;
   emptyCommit?: EmptyCommitResult;
+  keepEmpty?: boolean;
 }
 
 let watcher: { tick: () => Promise<void> };
@@ -122,6 +123,10 @@ beforeEach(() => {
       const p = [...prs.values()].find((x) => x.headSha === parent)!;
       if (p.emptyCommit) return p.emptyCommit;
       freshHead(p, 'sha-empty');
+      if (p.keepEmpty) {
+        p.headSha = `${parent}-next`;
+        p.runs = [];
+      }
       return { ok: true, sha: 'sha-empty' };
     },
   });
@@ -274,6 +279,9 @@ describe('the waiting clock restarts at the end of the re-check', () => {
     expect(spies.handlePendingTimeout).toHaveBeenCalledTimes(1);
     const c = spies.handlePendingTimeout.mock.calls[0]?.[0] as { waitSince: Date };
     expect(c.waitSince.getTime()).toBe(T0 + (12 * 60 + 6) * MIN);
+    await tickAt(12 * 60 + 7, { keepChecks: true });
+    const next = spies.handlePendingTimeout.mock.calls[1]?.[0] as { waitSince: Date };
+    expect(next.waitSince.getTime()).toBe(c.waitSince.getTime());
   });
 
   test('a re-check that cannot read GitHub gives up after 90 minutes and returns to the normal verdict', async () => {
@@ -291,7 +299,97 @@ describe('the waiting clock restarts at the end of the re-check', () => {
   });
 });
 
+describe('障害の再発と期間単位の上限', () => {
+  test.each(['success', 'failure'])(
+    '確かめ直し中の再発では %s でも通常判定に進まない',
+    async (conclusion) => {
+      addPr(70, 700, {
+        runs: [run(70, { conclusion: 'failure', createdAt: at(10) })],
+        nextConclusion: conclusion,
+      });
+      await outageThenRecover();
+      expect(calls).toEqual(['rerun:70']);
+      status = OUTAGE;
+      await tickAt(62);
+      await tickAt(63);
+      expect(spies.handleGreenPr).toHaveBeenCalledTimes(0);
+      expect(spies.handleCiFailure).toHaveBeenCalledTimes(0);
+      expect(state.getGithubOutageSnapshot().waiting[0]?.phase).toBe('held');
+      status = statusWith();
+      await tickAt(64);
+      await tickAt(65);
+      await tickAt(66);
+      expect(
+        conclusion === 'success' ? spies.handleGreenPr : spies.handleCiFailure,
+      ).toHaveBeenCalled();
+    },
+  );
+
+  test('head が変わっても同じ期間では起こし直しは2回まで', async () => {
+    status = statusWith();
+    addPr(71, 701, { keepEmpty: true });
+    addPr(72, 702, { runs: [run(72, { status: 'in_progress', conclusion: null })] });
+    const episodes = new Set<string>();
+    for (let m = 0; m <= 180; m += 6) {
+      await tickAt(m);
+      const id = state.getOutageState().episode?.id;
+      if (id) episodes.add(id);
+    }
+    expect(episodes.size).toBe(1);
+    expect(calls.filter((c) => c.startsWith('emptyCommit'))).toHaveLength(2);
+    expect(state.getGithubOutageSnapshot().kind).toBe('none');
+  });
+
+  test.each([false, true])(
+    '疑いの上限除外は実障害を通過しない（復旧済み=%s）',
+    async (recovered) => {
+      status = statusWith();
+      const pr = addPr(73, 703, { emptyCommit: { ok: true, sha: 'noop' } });
+      addPr(74, 704, { runs: [run(74, { status: 'in_progress', conclusion: null })] });
+      for (let m = 0; m <= (recovered ? 90 : 78); m += 6) await tickAt(m);
+      expect(state.getOutageState().prs['73#703']?.excluded).toBe('nudge_cap');
+      pr.runs = [run(73, { conclusion: 'failure', createdAt: at(95) })];
+      status = OUTAGE;
+      spies.handleCiFailure.mockClear();
+      await tickAt(96);
+      expect(spies.handleCiFailure).toHaveBeenCalledTimes(0);
+      expect(state.getGithubOutageSnapshot().waiting.some((w) => w.taskId === 73)).toBe(true);
+    },
+  );
+});
+
 describe('suspicion that the status page does not report', () => {
+  test.each([false, true])(
+    '前の期間の上限除外は次の疑いに持ち越さない（head変更=%s）',
+    async (changedHead) => {
+      status = statusWith();
+      const pr = addPr(73, 703, { emptyCommit: { ok: true, sha: 'noop' } });
+      addPr(74, 704, { runs: [run(74, { status: 'in_progress', conclusion: null })] });
+      for (let m = 0; m <= 78; m += 6) await tickAt(m);
+      const firstEpisode = state.getOutageState().episode?.id;
+      expect(firstEpisode).toBeDefined();
+      expect(state.getOutageState().prs['73#703']?.excluded).toBe('nudge_cap');
+      await tickAt(84);
+      await tickAt(90);
+      expect(state.getGithubOutageSnapshot().kind).toBe('none');
+      expect(calls.filter((c) => c.startsWith('emptyCommit'))).toHaveLength(2);
+      if (changedHead) pr.headSha = 'sha-second-episode';
+      pr.runs = [run(73, { conclusion: 'failure', createdAt: at(95) })];
+      addPr(75, 705, {
+        runs: [run(75, { status: 'queued', conclusion: null, createdAt: at(70), jobCount: 0 })],
+      });
+      await tickAt(96); // 新しい候補を次の周回の観測対象にする。
+      spies.handleCiFailure.mockClear();
+      for (const m of [102, 103]) {
+        await tickAt(m);
+        expect(state.getGithubOutageSnapshot().kind).toBe('suspected');
+        expect(state.getOutageState().episode?.id).not.toBe(firstEpisode);
+        expect(spies.handleCiFailure).toHaveBeenCalledTimes(0);
+        expect(state.getGithubOutageSnapshot().waiting.some((w) => w.taskId === 73)).toBe(true);
+      }
+    },
+  );
+
   test('a run left stuck after the status page turns operational is re-kicked, then the PR merges', async () => {
     addPr(59, 509, {
       runs: [run(13, { status: 'queued', conclusion: null, createdAt: at(5), jobCount: 0 })],

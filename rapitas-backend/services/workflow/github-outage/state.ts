@@ -68,6 +68,8 @@ export interface PrMemory {
   symptom: Symptom;
   nudges: number;
   lastNudgeAt: number;
+  /** 確かめ直し完了後の待ち時計。候補を再取得しても巻き戻さない。 */
+  waitSince?: number;
   excluded?: 'nudge_cap';
   /** A stuck run this gate cancelled while suspected; re-run on a later tick. */
   pendingRerun?: number;
@@ -88,6 +90,8 @@ export interface OutageState {
   baseHistory: string[];
   /** `${taskId}:${episodeId}` already logged as held (one cycle-log line each). */
   heldLogged: string[];
+  /** 復旧時の通知が失敗しても、次の周回・再起動で再試行する。 */
+  pendingRecoveryNotices: Episode[];
 }
 
 const emptyState = (): OutageState => ({
@@ -97,6 +101,7 @@ const emptyState = (): OutageState => ({
   lastCandidates: [],
   baseHistory: [],
   heldLogged: [],
+  pendingRecoveryNotices: [],
 });
 
 let memory: OutageState | null = null;

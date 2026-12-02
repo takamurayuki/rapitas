@@ -23,8 +23,8 @@ import {
   type PrProbe,
   type StatusVerdict,
 } from './classify';
-import { notifyLongOutageOnce, notifyPriorStopsOnce } from './notices';
-import { advanceRecheck, nudgeIfDue } from './recheck';
+import { notifyLongOutageOnce, retryRecoveryNotices } from './notices';
+import { advanceRecheck, beginRecheck, nudgeIfDue } from './recheck';
 import { defaultGithubOutageDeps, type GithubOutageDeps } from './sources';
 import {
   getOutageState,
@@ -87,9 +87,8 @@ async function probe(s: OutageState, mem: PrMemory, now: number): Promise<PrProb
     return null;
   }
   if (p.headSha !== mem.headSha) {
-    // A new head is a new situation: the re-kick count and the cap apply per head.
-    Object.assign(mem, { headSha: p.headSha, headFirstSeenAt: now, nudges: 0, lastNudgeAt: 0 });
-    delete mem.excluded;
+    // head の観測時計だけを更新する。起こし直しの予算は PR・期間単位。
+    Object.assign(mem, { headSha: p.headSha, headFirstSeenAt: now });
     delete mem.pendingRerun;
   }
   mem.repo = p.repo;
@@ -104,38 +103,11 @@ async function probe(s: OutageState, mem: PrMemory, now: number): Promise<PrProb
     hasRunHistory: historyOf(s, mem),
     excluded: mem.excluded,
   });
+  // 起こし直した head に実行がない間は、20分の時計の更新だけで復旧とみなさない。
+  if (s.episode && mem.nudges > 0 && p.anyRunCount === 0 && mem.symptom.kind === 'none') {
+    mem.symptom = { kind: 'no_runs' };
+  }
   return p;
-}
-
-async function recover(s: OutageState, now: number): Promise<void> {
-  const ep = s.episode;
-  if (!ep) return;
-  for (const w of Object.values(s.waiting)) {
-    // A PR taken out after the re-kick cap goes back to the normal verdict, not to a re-check.
-    if (s.prs[prKey(w.taskId, w.prNumber)]?.excluded) {
-      delete s.waiting[String(w.taskId)];
-      continue;
-    }
-    w.phase = 'rechecking';
-    w.recoveredAt = now;
-    w.recheck ??= { rerun: {}, cancelled: [], tries: {} };
-  }
-  for (const m of Object.values(s.prs)) {
-    m.nudges = 0;
-    m.lastNudgeAt = 0;
-    delete m.pendingRerun;
-  }
-  s.episode = null;
-  s.heldLogged = [];
-  saveOutageState();
-  logCycleEvent('github.outage_recovered', {
-    episodeId: ep.id,
-    kind: ep.kind,
-    startedAt: new Date(ep.startedAt).toISOString(),
-    rechecking: Object.keys(s.waiting).map(Number),
-  });
-  log.info({ episodeId: ep.id }, '[github-outage] Recovered — re-checking held PRs');
-  await notifyPriorStopsOnce(ep);
 }
 
 /**
@@ -169,6 +141,10 @@ export async function observeGithubOutage(): Promise<void> {
       .map((m) => m.repo as string);
 
     if (verdict.kind !== 'none') {
+      // 除外は同じ疑いの期間だけ有効。新しい期間や実障害には持ち越さない。
+      if (verdict.kind === 'outage' || !s.episode) {
+        for (const m of Object.values(s.prs)) delete m.excluded;
+      }
       if (!s.episode) {
         s.episode = { id: `gh-${now}`, kind: verdict.kind, startedAt: now, reasons: verdict.reasons, noneStreak: 0, suspectedRepos: repos }; // prettier-ignore
         logCycleEvent('github.outage_started', {
@@ -187,13 +163,14 @@ export async function observeGithubOutage(): Promise<void> {
       }
     } else if (s.episode) {
       s.episode.noneStreak += 1;
-      if (s.episode.noneStreak >= RECOVERY_NONE_STREAK) await recover(s, now);
+      if (s.episode.noneStreak >= RECOVERY_NONE_STREAK) beginRecheck(s, now);
     }
     if (s.episode) {
       const capped = Object.values(s.prs).filter((m) => m.excluded);
       await notifyLongOutageOnce(s.episode, Object.values(s.waiting), capped, now);
     }
     saveOutageState();
+    await retryRecoveryNotices();
   } catch (err) {
     log.warn({ err }, '[github-outage] Observation failed — behaving as before this tick');
   }
@@ -242,18 +219,21 @@ async function decideHold(c: Candidate): Promise<boolean> {
   const s = getOutageState();
   const now = deps().now();
   const key = String(c.taskId);
-  if (s.prs[prKey(c.taskId, c.prNumber)]?.excluded) {
+  const mem = s.prs[prKey(c.taskId, c.prNumber)];
+  if (mem?.waitSince != null)
+    c.waitSince = new Date(Math.max(c.waitSince?.getTime() ?? 0, mem.waitSince));
+  if (mem?.excluded && s.episode?.kind !== 'outage') {
     delete s.waiting[key]; // re-kick cap reached: this PR is judged as usual
     return false;
   }
   const entry = s.waiting[key];
-  if (entry && (entry.phase === 'rechecking' || !s.episode)) {
+  if (entry && !s.episode) {
     entry.phase = 'rechecking';
     entry.recoveredAt ??= now;
-    const mem = s.prs[prKey(c.taskId, c.prNumber)];
     const res = await advanceRecheck(entry, deps(), historyOf(s, mem));
     if (res === 'waiting') return true;
     delete s.waiting[key];
+    memoryOf(s, c, now).waitSince = now;
     saveOutageState();
     c.waitSince = new Date(now);
     logCycleEvent('github.outage_rechecked', {
@@ -275,11 +255,15 @@ async function decideHold(c: Candidate): Promise<boolean> {
     applies = !!repo && ep.suspectedRepos.includes(repo);
   }
   if (!applies) return false;
+  if (entry && entry.episodeId !== ep.id) {
+    delete s.waiting[key]; // 再発した期間で保留し直し、古い確かめ直しの完了を通さない。
+  }
   // prettier-ignore
   s.waiting[key] ??= {
     taskId: c.taskId, prNumber: c.prNumber, cwd: c.cwd, repo: repoOfTask(c.taskId), phase: 'held',
     heldAt: now, episodeId: ep.id, kind: ep.kind, episodeStartedAt: ep.startedAt,
   };
+  s.waiting[key]!.phase = 'held';
   const tag = `${c.taskId}:${ep.id}`;
   if (!s.heldLogged.includes(tag)) {
     s.heldLogged.push(tag);
