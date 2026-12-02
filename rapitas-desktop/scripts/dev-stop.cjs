@@ -63,12 +63,15 @@ function readListeners(port, timeout) {
     encoding: 'utf8', timeout, windowsHide: true,
   });
   const lines = raw.trim().split(/\r?\n/).filter((line) => line.trim());
-  if (lines.length < 2 || !/^\s*Proto\b.*\bPID\s*$/i.test(lines[1])) {
+  // 見出しは OS の言語と文字コードに依存する。5 列以上と末尾の PID を確認し、
+  // 言語に依存しない TCP/UDP のデータ行は省略せず個別に検査する。
+  if (lines.length < 2 || !/^\s*(?!(?:TCP|UDP)\s)\S+(?:\s+\S+){3,}\s+PID\s*$/i.test(lines[1])) {
     throw new Error('netstat の一覧を解析できない');
   }
   const pids = [];
   for (const line of lines.slice(2)) {
-    if (/^\s*UDP\s+\S+:\d+\s+\*:\*\s+\d+\s*$/.test(line)) continue;
+    // UDP は状態列を持たず、接続済みの場合はリモート欄が *:* 以外になる。
+    if (/^\s*UDP\s+\S+:\d+\s+\S+\s+\d+\s*$/i.test(line)) continue;
     const match = /^\s*TCP\s+\S+:(\d+)\s+\S+:\d+\s+(LISTENING|CLOSED|SYN_SENT|SYN_RECEIVED|ESTABLISHED|FIN_WAIT_1|FIN_WAIT_2|CLOSE_WAIT|CLOSING|LAST_ACK|TIME_WAIT|DELETE_TCB)\s+(\d+)\s*$/i.exec(line);
     if (!match) throw new Error('netstat の行を解析できない');
     if (Number(match[1]) === port && match[2].toUpperCase() === 'LISTENING') pids.push(Number(match[3]));

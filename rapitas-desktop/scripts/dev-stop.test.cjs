@@ -19,7 +19,7 @@ const row = (pid, ppid = 0, exe = 'node.exe') => ({ pid, ppid, exe, birth: Strin
 const ioError = (code) => Object.assign(new Error(code), { code });
 const noop = () => {};
 
-function runCli(t, setup) {
+function runCli(t, setup, header) {
   const state = {
     files: Object.fromEntries(names.map((name) => [name, JSON.stringify(row(roots[name]))])),
     rows: [row(100), row(200, 100), row(201, 200), row(202, 201), row(300, 100), row(301, 300), row(302, 301)],
@@ -75,8 +75,9 @@ function runCli(t, setup) {
       const value = state.portError?.();
       if (value instanceof Error) throw value;
       if (value !== undefined) return value;
-      return ['Active Connections', 'Proto Local Address Foreign Address State PID',
+      return [...header,
         ...[...state.ports].map(([port, pid]) => 'TCP 127.0.0.1:' + port + ' 0.0.0.0:0 LISTENING ' + pid),
+        ...(state.extraLines || []),
       ].join('\n');
     },
     spawnSync(command, args) {
@@ -172,89 +173,103 @@ function runCli(t, setup) {
   return { ...state, exitCode, result };
 }
 
-for (const [name, file, value, code] of [
-  ['ENOENT', 'dev.pid', undefined, 0],
-  ['EACCES', 'dev.pid', ioError('EACCES'), 1],
-  ['EPERM', 'dev.pid', ioError('EPERM'), 1],
-  ['EIO', 'backend.pid', ioError('EIO'), 1],
-  ['壊れた JSON', 'frontend.pid', '{', 1],
-  ['null', 'frontend.pid', 'null', 1],
-  ['配列', 'frontend.pid', '[]', 1],
-  ['無効な PID', 'frontend.pid', '{"pid":0}', 1],
-  ['旧形式', 'dev.pid', '{"pid":123}', 1],
-  ['再読 EIO', 'dev.pid', [JSON.stringify(row(100)), ioError('EIO')], 1],
-  ['再読時に差し替え', 'dev.pid', [JSON.stringify(row(100)), JSON.stringify(row(900))], 1],
+for (const header of [
+  ['Active Connections', 'Proto Local Address Foreign Address State PID'],
+  ['アクティブな接続', '  プロトコル  ローカル アドレス  外部アドレス  状態  PID'],
+  ['文字コード変換後の接続一覧', '  �v���g�R��  ���[�J��  �O��  ���  PID'],
 ]) {
-  test('本番 CLI の PID 読み取り ' + name, (t) => {
-    const r = runCli(t, (s) => {
-      s.files = { [file]: Array.isArray(value) ? value.slice() : value };
-      s.rows = file === 'dev.pid' && Array.isArray(value) ? [row(100)] : [];
-      s.ports.clear();
+  for (const [name, file, value, code] of [
+    ['ENOENT', 'dev.pid', undefined, 0],
+    ['EACCES', 'dev.pid', ioError('EACCES'), 1],
+    ['EPERM', 'dev.pid', ioError('EPERM'), 1],
+    ['EIO', 'backend.pid', ioError('EIO'), 1],
+    ['壊れた JSON', 'frontend.pid', '{', 1],
+    ['null', 'frontend.pid', 'null', 1],
+    ['配列', 'frontend.pid', '[]', 1],
+    ['無効な PID', 'frontend.pid', '{"pid":0}', 1],
+    ['旧形式', 'dev.pid', '{"pid":123}', 1],
+    ['再読 EIO', 'dev.pid', [JSON.stringify(row(100)), ioError('EIO')], 1],
+    ['再読時に差し替え', 'dev.pid', [JSON.stringify(row(100)), JSON.stringify(row(900))], 1],
+  ]) {
+    test(header[0] + ': 本番 CLI の PID 読み取り ' + name, (t) => {
+      const r = runCli(t, (s) => {
+        s.files = { [file]: Array.isArray(value) ? value.slice() : value };
+        s.rows = file === 'dev.pid' && Array.isArray(value) ? [row(100)] : [];
+        s.ports.clear();
+      }, header);
+      assert.equal(r.exitCode, code, r.logs.join('\n'));
+      assert.equal(r.result.ok, code === 0);
+      assert.ok(names.every((name) => r.reads.includes(name)));
+      assert.ok(r.logs.some((line) => line.includes('confirm-port 3000')));
+      assert.ok(r.logs.some((line) => line.includes('confirm-port 3001')));
+      assert.equal(r.reads.filter((n) => n === file).length, value === undefined || Array.isArray(value) ||
+        name === '旧形式' ? 2 : 1);
     });
-    assert.equal(r.exitCode, code, r.logs.join('\n'));
-    assert.equal(r.result.ok, code === 0);
-    assert.ok(names.every((name) => r.reads.includes(name)));
-    assert.ok(r.logs.some((line) => line.includes('confirm-port 3000')));
-    assert.ok(r.logs.some((line) => line.includes('confirm-port 3001')));
-    assert.equal(r.reads.filter((n) => n === file).length, value === undefined || Array.isArray(value) ||
-      name === '旧形式' ? 2 : 1);
-  });
-}
+  }
 
-for (const [name, setup, code, reason] of [
-  ['全対象の終了', (s) => { s.onPost = (remove) => { remove(200); remove(201); }; }, 0],
-  ['PID 再利用', (s) => { s.rows[0].birth = '999'; s.rows[1].ppid = 0; s.rows[4].ppid = 0; }, 0, 'protected'],
-  ['親が先に消えて子孫だけ残る', (s) => {
-    s.onPost = (remove) => { remove(200); remove(201); };
-    s.remain = 202;
-  }, 1, 'pid=202'],
-  ['停止拒否', (s) => { s.denied = 302; }, 1, 'access-denied'],
-  ['停止の時間切れ', (s) => { s.timeout = 302; }, 1, 'kill-timeout'],
-  ['全体の時間切れ', (s) => { s.expire = 100; }, 1, 'budget-exceeded'],
-  ['事前の一覧取得失敗', (s) => { s.tableFailure = 1; }, 1, '一覧を取得できない'],
-  ['残存掃除の一覧取得失敗', (s) => { s.sweepTableFailure = true; }, 1, '一覧を取得できない'],
-  ['最終一覧の取得失敗', (s) => { s.finalTableFailure = true; }, 1, '一覧を取得できない'],
-  ['子孫の身元不明', (s) => { s.rows.at(-1).birth = ''; }, 1, 'pid=302'],
-  ['子孫結果なし', (s) => { s.missing = 302; }, 1, 'not-executed'],
-  ['自己 PID', (s) => { s.files['dev.pid'] = JSON.stringify(row(999)); }, 1, 'self'],
-  ['空きポートでも postcss が残る', (s) => { s.remain = 302; }, 1, 'pid=302'],
-  ['知らない所有者が再占有', (s) => { s.onPost = () => s.ports.set(3000, 900); }, 1, 'busy'],
-  ['身元未確認のバックエンド候補', (s) => { s.ports.set(3001, 900); }, 1, '身元未確認'],
-  ['HTTP 401 の後に身元確認して停止', (s) => { s.httpStatus = 401; }, 0, 'rejected'],
-  ['ポートの照会障害', (s) => { s.portError = () => new Error('照会失敗'); }, 1, '照会失敗'],
-  ['片側だけの最終ポート照会障害', (s) => {
-    s.onPost = (remove) => remove(201);
-    let calls = 0;
-    s.portError = () => (++calls === 3 ? new Error('片側の照会失敗') : undefined);
-  }, 1, 'confirm-port 3000: free'],
-  ['壊れたポート一覧', (s) => { s.portError = () => 'unparseable output'; }, 1, 'netstat'],
-]) {
-  test('停止結果のケース表 ' + name, (t) => {
-    const r = runCli(t, setup);
-    const log = r.logs.join('\n');
-    assert.equal(r.exitCode, code, log);
-    assert.equal(r.result.ok, code === 0);
-    assert.ok(!r.calls.includes('legacy cleanup'));
-    for (const phrase of ['stop frontend.pid', 'stop backend.pid', 'sweep-strays', 'confirm-port 3000', 'confirm-port 3001']) {
-      assert.ok(log.includes(phrase), log);
-    }
-    if (reason) assert.ok(log.includes(reason), log);
-    if (name === '全対象の終了') {
-      assert.deepEqual(r.rows, []);
-      assert.equal(r.ports.size, 0);
-      assert.equal(r.calls.filter((call) => call === 'post').length, 1);
-      assert.ok(r.calls.indexOf('kill 100') < r.calls.indexOf('post'));
-      assert.ok(r.calls.indexOf('kill 300') < r.calls.indexOf('kill 202'));
-    }
-    if (name === 'PID 再利用') assert.deepEqual(r.rows.map(({ pid }) => pid), [100]);
-    if (name === '全体の時間切れ') assert.deepEqual(r.calls.filter((c) => c.startsWith('kill')), ['kill 100']);
-    if (name === '身元未確認のバックエンド候補') assert.equal(r.posts, 0);
-    if (name === '空きポートでも postcss が残る') {
-      assert.deepEqual(Array.from(r.result.busyPorts), []);
-      assert.ok(r.result.steps.some((s) => s.targets?.some((target) => target.pid === 302 && target.why === 'still-running')));
-    }
-    for (const pid of [900, 999]) assert.ok(!r.calls.includes('kill ' + pid));
-  });
+  for (const [name, setup, code, reason] of [
+    ['全対象の終了', (s) => { s.onPost = (remove) => { remove(200); remove(201); }; }, 0],
+    ['PID 再利用', (s) => { s.rows[0].birth = '999'; s.rows[1].ppid = 0; s.rows[4].ppid = 0; }, 0, 'protected'],
+    ['親が先に消えて子孫だけ残る', (s) => {
+      s.onPost = (remove) => { remove(200); remove(201); };
+      s.remain = 202;
+    }, 1, 'pid=202'],
+    ['停止拒否', (s) => { s.denied = 302; }, 1, 'access-denied'],
+    ['停止の時間切れ', (s) => { s.timeout = 302; }, 1, 'kill-timeout'],
+    ['全体の時間切れ', (s) => { s.expire = 100; }, 1, 'budget-exceeded'],
+    ['事前の一覧取得失敗', (s) => { s.tableFailure = 1; }, 1, '一覧を取得できない'],
+    ['残存掃除の一覧取得失敗', (s) => { s.sweepTableFailure = true; }, 1, '一覧を取得できない'],
+    ['最終一覧の取得失敗', (s) => { s.finalTableFailure = true; }, 1, '一覧を取得できない'],
+    ['子孫の身元不明', (s) => { s.rows.at(-1).birth = ''; }, 1, 'pid=302'],
+    ['子孫結果なし', (s) => { s.missing = 302; }, 1, 'not-executed'],
+    ['自己 PID', (s) => { s.files['dev.pid'] = JSON.stringify(row(999)); }, 1, 'self'],
+    ['空きポートでも postcss が残る', (s) => { s.remain = 302; }, 1, 'pid=302'],
+    ['知らない所有者が再占有', (s) => { s.onPost = () => s.ports.set(3000, 900); }, 1, 'busy'],
+    ['身元未確認のバックエンド候補', (s) => { s.ports.set(3001, 900); }, 1, '身元未確認'],
+    ['HTTP 401 の後に身元確認して停止', (s) => { s.httpStatus = 401; }, 0, 'rejected'],
+    ['ポートの照会障害', (s) => { s.portError = () => new Error('照会失敗'); }, 1, '照会失敗'],
+    ['片側だけの最終ポート照会障害', (s) => {
+      s.onPost = (remove) => remove(201);
+      let calls = 0;
+      s.portError = () => (++calls === 3 ? new Error('片側の照会失敗') : undefined);
+    }, 1, 'confirm-port 3000: free'],
+    ['壊れたポート一覧', (s) => { s.portError = () => 'unparseable output'; }, 1, 'netstat'],
+    ['空のポート一覧出力', (s) => { s.portError = () => ''; }, 1, 'netstat'],
+    ['途中で切れたデータ行', (s) => { s.extraLines = ['TCP 127.0.0.1:3000']; }, 1, 'netstat'],
+    ['別ポートの IPv6 と UDP', (s) => { s.extraLines = ['TCP [::]:8080 [::]:0 LISTENING 900', 'UDP [::]:5353 *:* 900']; }, 0],
+    ...['UDP 0.0.0.0:55897 192.0.2.1:443 900', 'UDP 127.0.0.1:49664 127.0.0.1:49664 900', 'UDP [fe80::1%12]:55897 [fe80::2%12]:443 900'].map((line) => [
+      '全対象の終了・接続済み ' + line, (s) => { s.onPost = (remove) => { remove(200); remove(201); }; s.extraLines = [line]; }, 0,
+    ]),
+    ['途中で切れた UDP 行', (s) => { s.extraLines = ['UDP 127.0.0.1:49664 127.0.0.1:49664']; }, 1, 'netstat'],
+    ['余分な列の UDP 行', (s) => { s.extraLines = ['UDP 0.0.0.0:55897 192.0.2.1:443 LISTENING 900']; }, 1, 'netstat'],
+  ]) {
+    test(header[0] + ': 停止結果のケース表 ' + name, (t) => {
+      const r = runCli(t, setup, header);
+      const log = r.logs.join('\n');
+      assert.equal(r.exitCode, code, log);
+      assert.equal(r.result.ok, code === 0);
+      assert.ok(!r.calls.includes('legacy cleanup'));
+      for (const phrase of ['stop frontend.pid', 'stop backend.pid', 'sweep-strays', 'confirm-port 3000', 'confirm-port 3001']) {
+        assert.ok(log.includes(phrase), log);
+      }
+      if (reason) assert.ok(log.includes(reason), log);
+      if (name.startsWith('全対象の終了')) {
+        assert.deepEqual(r.rows, []);
+        assert.equal(r.ports.size, 0);
+        assert.equal(r.calls.filter((call) => call === 'post').length, 1);
+        assert.ok(r.calls.indexOf('kill 100') < r.calls.indexOf('post'));
+        assert.ok(r.calls.indexOf('kill 300') < r.calls.indexOf('kill 202'));
+      }
+      if (name === 'PID 再利用') assert.deepEqual(r.rows.map(({ pid }) => pid), [100]);
+      if (name === '全体の時間切れ') assert.deepEqual(r.calls.filter((c) => c.startsWith('kill')), ['kill 100']);
+      if (name === '身元未確認のバックエンド候補') assert.equal(r.posts, 0);
+      if (name === '空きポートでも postcss が残る') {
+        assert.deepEqual(Array.from(r.result.busyPorts), []);
+        assert.ok(r.result.steps.some((s) => s.targets?.some((target) => target.pid === 302 && target.why === 'still-running')));
+      }
+      for (const pid of [900, 999]) assert.ok(!r.calls.includes('kill ' + pid));
+    });
+  }
 }
 
 test('起動元の記録は同じ身元が残っている場合だけ通常終了で削除する', (t) => {
