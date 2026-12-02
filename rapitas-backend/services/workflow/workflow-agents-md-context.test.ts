@@ -11,6 +11,7 @@ import path from 'node:path';
 import {
   readAgentsMdConstraints,
   buildAgentsMdSection,
+  shouldSkipAgentsMd,
   type AgentsMdReadResult,
 } from './workflow-agents-md-context';
 
@@ -124,5 +125,87 @@ describe('buildAgentsMdSection', () => {
     const section = buildAgentsMdSection(result, { isInvestigationPhase: true, language: 'en' });
     expect(section).toContain('Reference only');
     expect(section).toContain('no schema changes');
+  });
+});
+
+describe('shouldSkipAgentsMd', () => {
+  it('claude-code かつ CLAUDE.md ありのときだけ true', () => {
+    expect(shouldSkipAgentsMd('claude-code', true)).toBe(true);
+    expect(shouldSkipAgentsMd('claude-code', false)).toBe(false);
+    for (const t of ['codex', 'gemini', 'custom', undefined, 'unknown-agent', 'Claude-Code']) {
+      expect(shouldSkipAgentsMd(t, true)).toBe(false);
+    }
+  });
+});
+
+describe('readAgentsMdConstraints — agentType', () => {
+  let dir: string;
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+  function setup(claudeMd: 'root' | 'dotclaude' | null): void {
+    dir = mkdtempSync(path.join(tmpdir(), 'agents-md-agent-'));
+    writeFileSync(path.join(dir, 'AGENTS.md'), 'agents rules');
+    if (claudeMd === 'root') writeFileSync(path.join(dir, 'CLAUDE.md'), 'c');
+    if (claudeMd === 'dotclaude') {
+      mkdirSync(path.join(dir, '.claude'));
+      writeFileSync(path.join(dir, '.claude', 'CLAUDE.md'), 'c');
+    }
+  }
+
+  it('claude-code + ルート CLAUDE.md なら読まない', () => {
+    setup('root');
+    expect(readAgentsMdConstraints(dir, 'claude-code')).toEqual({
+      content: null,
+      truncated: false,
+      readError: null,
+    });
+  });
+
+  it('claude-code + .claude/CLAUDE.md なら読まない', () => {
+    setup('dotclaude');
+    expect(readAgentsMdConstraints(dir, 'claude-code').content).toBeNull();
+  });
+
+  it('claude-code でも CLAUDE.md が無ければ読む', () => {
+    setup(null);
+    expect(readAgentsMdConstraints(dir, 'claude-code').content).toBe('agents rules');
+  });
+
+  it('codex / gemini / 不明 / 省略なら CLAUDE.md があっても読む', () => {
+    setup('root');
+    for (const t of ['codex', 'gemini', 'weird', undefined]) {
+      expect(readAgentsMdConstraints(dir, t).content).toBe('agents rules');
+    }
+    expect(readAgentsMdConstraints(dir).content).toBe('agents rules');
+  });
+});
+
+describe('readAgentsMdConstraints — 境界と読込失敗', () => {
+  let dir: string;
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('空の CLAUDE.md でも「ある」と数えて AGENTS.md を読まない', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'agents-md-empty-'));
+    writeFileSync(path.join(dir, 'AGENTS.md'), 'rules');
+    writeFileSync(path.join(dir, 'CLAUDE.md'), '');
+    expect(readAgentsMdConstraints(dir, 'claude-code').content).toBeNull();
+  });
+
+  it('CLAUDE.md という名前のディレクトリは「ある」と数えない', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'agents-md-dir-'));
+    writeFileSync(path.join(dir, 'AGENTS.md'), 'rules');
+    mkdirSync(path.join(dir, 'CLAUDE.md'));
+    expect(readAgentsMdConstraints(dir, 'claude-code').content).toBe('rules');
+  });
+
+  it('CLAUDE.md なし + 読込失敗なら警告が残り、CLAUDE.md ありなら出ない', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'agents-md-fail-'));
+    mkdirSync(path.join(dir, 'AGENTS.md')); // readFileSync が EISDIR で失敗する
+    expect(readAgentsMdConstraints(dir, 'claude-code').readError).not.toBeNull();
+    writeFileSync(path.join(dir, 'CLAUDE.md'), 'c');
+    expect(readAgentsMdConstraints(dir, 'claude-code').readError).toBeNull();
   });
 });
