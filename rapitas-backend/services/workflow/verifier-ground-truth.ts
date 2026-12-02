@@ -1,0 +1,106 @@
+/**
+ * verifier-ground-truth
+ *
+ * Runs the automated lint/typecheck/test gate on the agent's worktree, records
+ * the measurement and renders the GROUND TRUTH block for the verifier prompt.
+ * When the verify draft is enabled it appends the machine-filled draft after
+ * the block. It does not assemble the rest of the verifier context.
+ */
+import { prisma } from '../../config/database';
+import { readWorkflowFile } from './workflow-file-utils';
+import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { isVerifyDraftEnabled } from './verify-draft/verify-draft-config';
+import { buildVerifyDraft, fromVerificationResult } from './verify-draft/verify-draft-build';
+
+/** Newest real run of the task (the one whose output is being measured), for audit. */
+async function latestRunExecutionId(taskId: number): Promise<number | null> {
+  try {
+    const row = await prisma.agentExecution.findFirst({
+      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+    return row?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Measure the worktree and render the GROUND TRUTH block.
+ *
+ * GROUND TRUTH: the verifier was observed FABRICATING "全テスト通過 224/224" for
+ * work whose tests actually fail, so verify.md is anchored to the real result.
+ * Fail-soft: if the verifier crashes/skips, the verifier falls back to self-report.
+ *
+ * @param p - Task, worktree, base branch, diff identity and language. / 入力一式
+ * @returns The block, or an empty string when nothing was measured. / ブロック（無ければ空）
+ */
+export async function buildGroundTruthBlock(p: {
+  taskId: number;
+  task: { title: string; description: string | null };
+  language: 'ja' | 'en';
+  worktreePath: string;
+  preferredBaseBranch: string | null | undefined;
+  diffFingerprint: string | null;
+}): Promise<string> {
+  const { taskId, task, language, worktreePath } = p;
+  try {
+    const [
+      { runAutomatedVerification, renderVerificationMarkdown, requiresTestsForTask },
+      { resolveAcceptanceCriteria },
+      planForGate,
+      taskRowForGate,
+    ] = await Promise.all([
+      import('../agents/verification/automated-verifier'),
+      import('../agents/verification/acceptance-self-check'),
+      readWorkflowFile(taskId, 'plan'),
+      // Acceptance criteria for the ADVISORY acceptance self-check (task
+      // 617) — its criterion↔diff mapping rides the GROUND TRUTH block
+      // into verify.md, persisting the correspondence for later audit.
+      prisma.task
+        .findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } })
+        .catch(() => null),
+    ]);
+    const gateCriteria = resolveAcceptanceCriteria({
+      acceptanceCriteria: taskRowForGate?.acceptanceCriteria ?? null,
+      description: task.description,
+    });
+    const measured = await runAutomatedVerification(worktreePath, {
+      planContent: planForGate ?? undefined,
+      preferredBaseBranch: p.preferredBaseBranch,
+      taskId,
+      acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
+      taskText: `${task.title}\n${task.description ?? ''}`,
+      // NOTE: Same expression as the enforced gate (verification-gate.ts), so
+      // coverage / red-state are measured here too and a below-tier relief
+      // (task 1589) rests on the same check set the gate would run.
+      requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
+    }).catch(() => null);
+    if (!measured) return '';
+    // NOTE: Kept server-side as raw data so the adversarial jury can read
+    // the measurement without the verifier's own prose (independence).
+    const { recordVerificationMeasurement } =
+      await import('../agents/verification/verification-measurement-record');
+    await recordVerificationMeasurement(taskId, measured, {
+      worktreePath,
+      diffFingerprint: p.diffFingerprint,
+      executionId: await latestRunExecutionId(taskId),
+    }).catch(() => {});
+    const header =
+      language === 'ja'
+        ? '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）'
+        : '# Automated verification — MEASURED on the worktree (GROUND TRUTH)';
+    const rule =
+      language === 'ja'
+        ? `> **これは worktree に対し実際に実行した lint/型/テストの結果です（総合: ${measured.ok ? '✅ 合格' : '❌ 失敗'}）。** verify.md の「テスト結果」「品質メトリクス」「総合判定」はこの実測と矛盾してはならない。実測が ❌ なら verify.md も ❌ 検証失敗 とし、合格を捏造しないこと。実測が ✅ なら自信を持って合格と記載してよい。`
+        : `> **These are lint/type/test results actually RUN on the worktree (overall: ${measured.ok ? '✅ pass' : '❌ fail'}).** verify.md's test-results / quality-metrics / overall verdict MUST NOT contradict this. If measured ❌, mark verify.md ❌ Fail — never fabricate a pass. If measured ✅, you may confidently report pass.`;
+    const block = `${header}\n\n${rule}\n\n${renderVerificationMarkdown(measured)}`;
+    // Default off: the block is then byte-identical to the pre-draft output.
+    if (!isVerifyDraftEnabled()) return block;
+    return `${block}\n\n${buildVerifyDraft(fromVerificationResult(measured))}`;
+  } catch {
+    // Fail-soft — verify.md can still be written from the agent's own checks.
+    return '';
+  }
+}
