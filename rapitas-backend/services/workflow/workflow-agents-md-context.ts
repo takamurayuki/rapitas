@@ -7,8 +7,10 @@
  * constraints (e.g. "never kill port 3001") must never be fixed onto other
  * themes (task 892 research.md premise #4). Not responsible for deciding
  * WHERE to inject the section — see workflow-cli-executor-prompt.ts.
+ * NOTE: Claude Code reads CLAUDE.md itself, so AGENTS.md is skipped for it only when a
+ * CLAUDE.md exists (task 1710); other or unknown agents always receive it.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { createLogger } from '../../config/logger';
 
@@ -28,6 +30,40 @@ export interface AgentsMdReadResult {
 }
 
 /**
+ * Whether a CLAUDE.md exists at the repository root or under `.claude/`.
+ *
+ * @param workDir - Target repository's working directory. / 対象リポジトリの作業ディレクトリ
+ * @returns True when Claude Code would load a CLAUDE.md there. / CLAUDE.md があれば true
+ */
+function hasClaudeMd(workDir: string): boolean {
+  return [path.join(workDir, 'CLAUDE.md'), path.join(workDir, '.claude', 'CLAUDE.md')].some((p) => {
+    try {
+      // isFile: a directory named CLAUDE.md is not a rule source for Claude Code.
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Decides whether AGENTS.md must be left out of the prompt.
+ * NOTE: Claude Code reads CLAUDE.md itself, so copying AGENTS.md duplicates the rules. Exact
+ * match only (not narrowAgentType, which maps unknown values to claude-code) so unknown agents
+ * keep receiving it; without a CLAUDE.md, AGENTS.md is the only rule source and is kept.
+ *
+ * @param agentType - Executing agent type. / 実行役の種類
+ * @param hasClaudeMdFile - Whether the repository has a CLAUDE.md. / CLAUDE.md の有無
+ * @returns True when AGENTS.md should not be injected. / 注入しないなら true
+ */
+export function shouldSkipAgentsMd(
+  agentType: string | undefined,
+  hasClaudeMdFile: boolean,
+): boolean {
+  return agentType === 'claude-code' && hasClaudeMdFile;
+}
+
+/**
  * Best-effort reads `${workDir}/AGENTS.md`. Absence is a normal outcome (most
  * themes have no AGENTS.md) and is NOT an error — only a present-but-unreadable
  * file (permissions, etc.) sets readError, so callers can surface it instead of
@@ -35,9 +71,13 @@ export interface AgentsMdReadResult {
  * do not silently treat a failed read as success).
  *
  * @param workDir - Target repository's effective working directory. / 対象リポジトリの作業ディレクトリ
+ * @param agentType - Executing agent type; omitted or unknown keeps injection. / 実行役の種類（不明なら従来どおり注入）
  * @returns The read outcome. / 読込結果
  */
-export function readAgentsMdConstraints(workDir: string): AgentsMdReadResult {
+export function readAgentsMdConstraints(workDir: string, agentType?: string): AgentsMdReadResult {
+  if (shouldSkipAgentsMd(agentType, hasClaudeMd(workDir))) {
+    return { content: null, truncated: false, readError: null };
+  }
   const filePath = path.join(workDir, 'AGENTS.md');
   if (!existsSync(filePath)) {
     return { content: null, truncated: false, readError: null };
