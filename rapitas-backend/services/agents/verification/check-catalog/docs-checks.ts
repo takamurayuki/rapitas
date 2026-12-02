@@ -81,16 +81,21 @@ export async function docsStyleCheck(
   }
   const problems: string[] = [];
   const files = new Set<string>();
-  for (const raw of allChanged) {
-    const f = norm(raw);
-    // The script only reads Markdown, outside the archive.
-    if (!f.toLowerCase().endsWith('.md') || EXEMPT_RE.test(f)) continue;
-    const abs = join(workdir, f);
-    if (!existsSync(abs)) continue;
-    for (const v of mod.styleViolations(readFileSync(abs, 'utf8'), allow.get(f))) {
-      problems.push(`${f}:${v.line} ${v.rule} "${v.char}"`);
-      files.add(f);
+  try {
+    for (const raw of allChanged) {
+      const f = norm(raw);
+      // The script only reads Markdown, outside the archive; CI measures nothing else either.
+      if (!f.toLowerCase().endsWith('.md') || EXEMPT_RE.test(f)) continue;
+      const abs = join(workdir, f);
+      if (!existsSync(abs)) continue;
+      for (const v of mod.styleViolations(readFileSync(abs, 'utf8'), allow.get(f))) {
+        problems.push(`${f}:${v.line} ${v.rule} "${v.char}"`);
+        files.add(f);
+      }
     }
+  } catch {
+    // An unreadable doc means the rules were not applied, so it must not read as a pass.
+    return notRun('docs-style: a changed doc could not be read (skipped)');
   }
   return {
     name: 'docs-style',

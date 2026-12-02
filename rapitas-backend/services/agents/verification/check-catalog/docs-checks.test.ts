@@ -108,6 +108,13 @@ describe('docsStyleCheck', () => {
     expect(await docsStyleCheck(repo.dir, ['docs/a.rst'])).toMatchObject({ ran: true, ok: true });
   });
 
+  test('an unreadable doc reports ran=false instead of throwing', async () => {
+    repo = repoWithStyle();
+    repo.write('docs/dir.md/inner.txt', 'a directory named like a doc\n');
+    const check = await docsStyleCheck(repo.dir, ['docs/dir.md']);
+    expect(check).toMatchObject({ name: 'docs-style', ran: false });
+  });
+
   test('a deleted doc is skipped without throwing', async () => {
     repo = repoWithStyle();
     expect(await docsStyleCheck(repo.dir, ['docs/gone.md'])).toMatchObject({ ran: true, ok: true });
