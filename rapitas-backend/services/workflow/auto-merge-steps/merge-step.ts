@@ -8,10 +8,9 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { mergePullRequest } from '../../agents/orchestrator/git-operations/pr/branch-pr-ops';
-import { resolveIntegrationId } from '../../github/pr-link';
 import { recordTransition } from '../transition-recorder';
 import { notify } from '../auto-merge-notify';
-import { canContinueAutoMerge } from '../auto-merge-task-guard';
+import { canContinueAutoMerge, checkPreMergeDecision } from '../auto-merge-task-guard';
 import { verifierConfirmedForCompletion } from '../verifier-completion-check';
 import { completeTaskRow } from '../auto-merge-completion';
 import { readHoldStatus } from './hold-status';
@@ -74,9 +73,33 @@ export async function handleGreenPr(
   // A merge cannot be undone, so an unconfirmed verifier must not reach it
   // either — completeTaskRow's re-check would only fire after the fact.
   if (!(await verifierConfirmedForCompletion(c.taskId, 'merge_watcher'))) return;
-  const res = await mergePullRequest(c.cwd, c.prNumber, c.threshold, c.baseBranch, () =>
-    canContinueAutoMerge(c.taskId),
+  // Task 1537: the PR is re-read right before the merge is sent — a protected
+  // path still waiting on a person, an exclusion or an unreadable PR holds it.
+  const res = await mergePullRequest(
+    c.cwd,
+    c.prNumber,
+    c.threshold,
+    c.baseBranch,
+    () => canContinueAutoMerge(c.taskId),
+    {
+      repository: c.repository,
+      confirm: () =>
+        checkPreMergeDecision({
+          taskId: c.taskId,
+          prNumber: c.prNumber,
+          repository: c.repository,
+          cwd: c.cwd,
+        }),
+    },
   );
+  if (res.held) {
+    // Waiting on a person (or a re-read) is not a merge failure: no mark, no notification.
+    log.info(
+      { taskId: c.taskId, prNumber: c.prNumber, reason: res.error },
+      '[auto-merge] Merge held before sending — re-evaluated next tick',
+    );
+    return;
+  }
   if (!(await canContinueAutoMerge(c.taskId))) return;
   if (res.success) {
     // Under staged completion the task is still in-progress at verify_done;
@@ -87,31 +110,21 @@ export async function handleGreenPr(
     // nothing else updates the local GitHubPullRequest row (there is no webhook
     // in dev), so it kept showing 'open' even though the PR was merged — the
     // "PR won't merge" the user saw was actually a stale local state.
-    // MUST scope by the repo behind c.cwd: prNumber collides across the
-    // repos sharing this table, so an unscoped update also flipped ANOTHER
-    // project's same-numbered open PR to merged, silently removing it from
-    // its own auto-merge candidacy. Fail-closed on an unresolvable
-    // integration — a stale-open local row self-heals on the next GitHub
-    // sync, a clobbered foreign row does not.
-    const syncIntegrationId = await resolveIntegrationId(prisma, null, c.cwd).catch(() => null);
-    if (syncIntegrationId == null) {
-      log.warn(
-        { taskId: c.taskId, prNumber: c.prNumber, cwd: c.cwd },
-        "[auto-merge] Could not resolve this candidate's GitHub integration — skipping the local PR mirror sync to avoid clobbering another repo's same-numbered PR",
+    // MUST scope by repo: prNumber collides across the repos sharing this
+    // table, so an unscoped update also flipped ANOTHER project's
+    // same-numbered open PR to merged. Task 1537: scoped to the row the
+    // candidate was selected from; a vanished row is simply 0 updates.
+    await prisma.gitHubPullRequest
+      .updateMany({
+        where: { integrationId: c.integrationId, prNumber: c.prNumber, state: 'open' },
+        data: { state: 'merged', updatedAt: new Date() },
+      })
+      .catch((err) =>
+        log.warn(
+          { err, prNumber: c.prNumber },
+          '[auto-merge] Failed to sync local PR row to merged',
+        ),
       );
-    } else {
-      await prisma.gitHubPullRequest
-        .updateMany({
-          where: { integrationId: syncIntegrationId, prNumber: c.prNumber, state: 'open' },
-          data: { state: 'merged', updatedAt: new Date() },
-        })
-        .catch((err) =>
-          log.warn(
-            { err, prNumber: c.prNumber },
-            '[auto-merge] Failed to sync local PR row to merged',
-          ),
-        );
-    }
     await mark(c.taskId, 'auto_merged', `strategy=${res.mergeStrategy}`);
     await notify({
       taskId: c.taskId,

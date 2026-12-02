@@ -56,7 +56,15 @@ function matching(where: Where): Row[] {
 
 const db = {
   gitHubPullRequest: {
-    findMany: async () => [{ prNumber: 77, baseBranch: 'develop', linkedTaskId: TASK }],
+    findMany: async () => [
+      {
+        prNumber: 77,
+        baseBranch: 'develop',
+        linkedTaskId: TASK,
+        integrationId: 1,
+        integration: { ownerName: 'owner', repositoryName: 'repo' },
+      },
+    ],
   },
   task: {
     findMany: async () => [],
@@ -102,6 +110,13 @@ mock.module('../auto-merge-exhaustion', () => ({
   resetExhaustedRecheckCooldowns: () => {},
   markExhausted: async () => {},
   decideTerminalState: async () => ({ skip: false }),
+}));
+
+// Task 1537: a candidate needs a checkout of the PR's repository; this reads the git remote.
+const candidateLink = await import('../auto-merge-candidate-link');
+mock.module('../auto-merge-candidate-link', () => ({
+  ...candidateLink,
+  defaultCandidateDeps: { checkoutRepository: async () => 'owner/repo' },
 }));
 
 const { findCandidates } = await import('../auto-merge-candidates');

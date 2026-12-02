@@ -21,6 +21,7 @@ import {
   surveyBacklog,
   ASSISTANT_CAPABILITIES,
 } from '../../services/assistant';
+import { getDecisionList } from '../../services/supervision/decision-inbox-service';
 import { MAX_TEXT_LENGTH, collectEvidence } from './assistant-intake.routes';
 import type { EvidenceView } from '../../services/assistant/evidence';
 
@@ -123,10 +124,14 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
         byCategory: Object.fromEntries(survey.categories.map((c) => [c.category, c.total])),
       },
     });
+    // "判断が必要なものは？" is answered from the decision inbox. Best-effort: the
+    // survey above must still be returned if the inbox read fails (e.g. gh is down).
+    const decisions = await getDecisionList().catch(() => null);
     return {
       success: true,
       ...survey,
       evidence: { byTask, omitted: seen.size - picked.length },
+      decisions,
     };
   })
 

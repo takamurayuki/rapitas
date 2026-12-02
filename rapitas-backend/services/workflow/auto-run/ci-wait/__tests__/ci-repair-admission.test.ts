@@ -90,6 +90,23 @@ mock.module('../../open-pr-files-cache', () => ({
   getCurrentCiWaitPrFiles: async () => ['src/repair.ts'],
 }));
 
+// Task 1537: the claim and the candidate discovery read GitHub and the git remote.
+const prDecision = await import('../../open-pr-files-cache-decision');
+mock.module('../../open-pr-files-cache-decision', () => ({
+  ...prDecision,
+  fetchPrDecisionState: async () => ({
+    state: 'OPEN',
+    files: ['src/repair.ts'],
+    headSha: 'h1',
+    reviews: [],
+  }),
+}));
+const candidateLink = await import('../../../auto-merge-candidate-link');
+mock.module('../../../auto-merge-candidate-link', () => ({
+  ...candidateLink,
+  defaultCandidateDeps: { checkoutRepository: async () => 'ci/test' },
+}));
+
 const { AutoMergeWatcher } = await import('../../../auto-merge-watcher');
 const { holdForRequiredMerge } = await import('../../../required-merge-hold');
 const { releaseAwaitingCiSlot } = await import('../../auto-run-release-awaiting-ci');

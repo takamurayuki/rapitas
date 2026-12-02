@@ -146,3 +146,103 @@ describe('looking over the backlog', () => {
     expect(requests.every((r) => r.method === 'GET')).toBe(true);
   });
 });
+
+// Task 1537: the same response carries the decision inbox — what is left to a person.
+describe('the decisions waiting on a person', () => {
+  const item = (taskId: number, kind: string, summary: string, rec = '', reason = '') => ({
+    taskId,
+    kind,
+    summary,
+    recommended: rec,
+    recommendedReason: reason,
+  });
+  const fourKinds = {
+    items: [
+      item(21, 'protectedPathPr', '.husky/pre-commit'),
+      item(22, 'specDecision', 'Q1 閾値を変えるか', 'A', 'plan.md の設計判断の通り'),
+      item(23, 'securitySpec', '[Security] token の保存先'),
+      item(24, 'budgetHalt', '費用の上限で停止'),
+      item(25, 'budgetHalt', '費用の上限で停止（2件目）'),
+    ],
+    counts: { protectedPathPr: 1, specDecision: 1, securitySpec: 1, budgetHalt: 7 },
+  };
+
+  it('shows each kind with the server count, the task link, the summary and the recommendation', async () => {
+    survey = { ...survey, decisions: fourKinds };
+    render(<TaskWatch />);
+    await screen.findByText('rapiAvatar.watch.decisions.title');
+    for (const kind of ['protectedPathPr', 'specDecision', 'securitySpec', 'budgetHalt'])
+      expect(screen.getByText(`rapiAvatar.watch.decisions.kind.${kind}`)).toBeTruthy();
+    expect(screen.getByTestId('decision-count-budgetHalt').textContent).toBe('7');
+    expect(screen.getByText('rapiAvatar.watch.decisions.task:21').getAttribute('href')).toBe(
+      '/tasks/21?showHeader=true',
+    );
+    expect(screen.getByText('.husky/pre-commit')).toBeTruthy();
+    expect(screen.getByText('rapiAvatar.watch.decisions.recommended:A')).toBeTruthy();
+    expect(screen.getByText('plan.md の設計判断の通り')).toBeTruthy();
+    // An empty recommendation is not shown as a blank "推奨".
+    expect(screen.getAllByText(/decisions\.recommended/)).toHaveLength(1);
+    // 7 counted, 2 shown: the cap is said, not hidden.
+    expect(screen.getByText('rapiAvatar.watch.decisions.showing:2')).toBeTruthy();
+    // Both items of one task-kind pair stay, in response order.
+    expect(screen.getByText('費用の上限で停止（2件目）')).toBeTruthy();
+  });
+
+  it('a summary is rendered as text, never as HTML', async () => {
+    survey = {
+      ...survey,
+      decisions: {
+        items: [item(30, 'specDecision', '<b>bold</b>')],
+        counts: { ...fourKinds.counts, specDecision: 1 },
+      },
+    };
+    render(<TaskWatch />);
+    expect(await screen.findByText('<b>bold</b>')).toBeTruthy();
+  });
+
+  it('zero decisions says so', async () => {
+    survey = {
+      ...survey,
+      decisions: {
+        items: [],
+        counts: { protectedPathPr: 0, specDecision: 0, securitySpec: 0, budgetHalt: 0 },
+      },
+    };
+    render(<TaskWatch />);
+    expect(await screen.findByText('rapiAvatar.watch.decisions.none')).toBeTruthy();
+  });
+
+  it('decisions: null is "could not read", not zero, and the survey still shows', async () => {
+    survey = { ...survey, decisions: null };
+    render(<TaskWatch />);
+    expect(await screen.findByText('rapiAvatar.watch.decisions.failed')).toBeTruthy();
+    expect(screen.queryByText('rapiAvatar.watch.decisions.none')).toBeNull();
+    expect(screen.getByText('rapiAvatar.watch.needHand:4')).toBeTruthy();
+  });
+
+  it('an older response without decisions shows only the survey', async () => {
+    render(<TaskWatch />);
+    await screen.findByText('rapiAvatar.watch.needHand:4');
+    expect(screen.queryByText('rapiAvatar.watch.decisions.title')).toBeNull();
+    expect(screen.queryByText('rapiAvatar.watch.decisions.failed')).toBeNull();
+  });
+
+  it('looking again refreshes the decisions from the same single GET', async () => {
+    survey = { ...survey, decisions: fourKinds };
+    render(<TaskWatch />);
+    await screen.findByText('.husky/pre-commit');
+    survey = {
+      ...survey,
+      decisions: {
+        items: [],
+        counts: { protectedPathPr: 0, specDecision: 0, securitySpec: 0, budgetHalt: 0 },
+      },
+    };
+    fireEvent.click(screen.getByText('rapiAvatar.watch.again'));
+    expect(await screen.findByText('rapiAvatar.watch.decisions.none')).toBeTruthy();
+    expect(requests).toHaveLength(2);
+    expect(
+      requests.every((r) => r.method === 'GET' && r.url.endsWith('/assistant/supervision')),
+    ).toBe(true);
+  });
+});
