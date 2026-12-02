@@ -23,7 +23,6 @@ function createPidFiles(deps) {
   const devOwner = deps.owner || sharedOwner;
   const { isProcessRunning } = deps.query || portQuery;
   const stopFs = deps.fs || fs;
-  let ownerRecord;
 
   /** 明示停止では、実際に存在しないファイルだけを不在として扱う。 */
   function readStopPidFile(name) {
@@ -59,22 +58,14 @@ function createPidFiles(deps) {
     try {
       stopFs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
       stopFs.writeFileSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE), JSON.stringify(record));
-      ownerRecord = record;
     } catch (err) {
       throw new Error(OWNER_FILE + ' の書き込み失敗 (' + err.message + ')', { cause: err });
     }
   }
 
   function removeOwnerFileIfMine() {
-    if (!ownerRecord) return;
-    try {
-      const current = readStopPidFile(OWNER_FILE);
-      if (current && ['pid', 'birth', 'exe', 'startedAt'].every((key) => current[key] === ownerRecord[key])) {
-        stopFs.unlinkSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE));
-      }
-    } catch (err) {
-      if (err.code !== 'ENOENT') log.warn(OWNER_FILE + ' の削除失敗 (' + err.message + ')');
-    }
+    // 起動側との排他がないため、照合直後にも別の起動元が記録を書き換えられる。
+    // 通常終了でも記録を保持し、次の明示停止で身元つきの終了確認に使う。
   }
 
   /**

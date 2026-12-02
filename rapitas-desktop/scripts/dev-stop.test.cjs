@@ -1,6 +1,5 @@
 /** 実際の CLI 分岐を、ファイル・HTTP・停止操作を隔離して検証する。 */
 'use strict';
-
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,7 +9,6 @@ const { createRequire } = require('node:module');
 const owner = require('./dev-owner.cjs');
 const vk = require('../../scripts/process-kill/verified-kill.cjs');
 const { createPidFiles } = require('./dev-stack/pid-files.cjs');
-
 const DEV = path.join(__dirname, 'dev.js');
 const DATA = path.resolve(__dirname, '..', '.data');
 const names = ['dev.pid', 'frontend.pid', 'backend.pid'];
@@ -18,7 +16,6 @@ const roots = { 'dev.pid': 100, 'frontend.pid': 300, 'backend.pid': 200 };
 const row = (pid, ppid = 0, exe = 'node.exe') => ({ pid, ppid, exe, birth: String(pid), cmd: '' });
 const ioError = (code) => Object.assign(new Error(code), { code });
 const noop = () => {};
-
 function runCli(t, setup, header) {
   const state = {
     files: Object.fromEntries(names.map((name) => [name, JSON.stringify(row(roots[name]))])),
@@ -172,7 +169,6 @@ function runCli(t, setup, header) {
   assert.equal(escaped, false, '3000・3001 を含む実接続や実プロセス操作は遮断する');
   return { ...state, exitCode, result };
 }
-
 for (const header of [
   ['Active Connections', 'Proto Local Address Foreign Address State PID'],
   ['アクティブな接続', '  プロトコル  ローカル アドレス  外部アドレス  状態  PID'],
@@ -206,7 +202,6 @@ for (const header of [
         name === '旧形式' ? 2 : 1);
     });
   }
-
   for (const [name, setup, code, reason] of [
     ['全対象の終了', (s) => { s.onPost = (remove) => { remove(200); remove(201); }; }, 0],
     ['PID 再利用', (s) => { s.rows[0].birth = '999'; s.rows[1].ppid = 0; s.rows[4].ppid = 0; }, 0, 'protected'],
@@ -271,30 +266,35 @@ for (const header of [
     });
   }
 }
-
-test('起動元の記録は同じ身元が残っている場合だけ通常終了で削除する', (t) => {
-  t.mock.method(vk, 'readIdentitySync', () => row(process.pid));
-  const pidFile = path.join(DATA, 'dev.pid');
-  const records = new Map();
-  const readFileSync = (file) => {
-    if (!records.has(file)) throw ioError('ENOENT');
-    return records.get(file);
-  };
-  const files = createPidFiles({
-    dataDir: DATA, log: { warn: noop },
-    fs: {
-      mkdirSync: noop, readFileSync,
-      writeFileSync: (file, body) => records.set(file, body),
-      unlinkSync: (file) => records.delete(file),
-    },
+for (const timing of ['未起動', '同一記録', '終了前', '読取直後', '削除直前', '不在', 'EIO', '破損', '二重終了']) {
+  test('通常終了は排他のない起動元記録を保持する: ' + timing, (t) => {
+    let generation = 0;
+    t.mock.method(vk, 'readIdentitySync', () => ({ ...row(process.pid), birth: String(++generation) }));
+    const pidFile = path.join(DATA, 'dev.pid'), records = new Map();
+    let expected, deletes = 0;
+    const makeFiles = () => createPidFiles({
+      dataDir: DATA, log: { warn: noop },
+      fs: {
+        mkdirSync: noop,
+        readFileSync(file) {
+          const saved = records.get(file);
+          if (timing === 'EIO') throw ioError('EIO');
+          if (saved === undefined) throw ioError('ENOENT');
+          if (timing === '読取直後') next.writeOwnerFile();
+          return saved;
+        },
+        writeFileSync: (file, body) => { expected = body; records.set(file, body); },
+        unlinkSync: (file) => { if (timing === '削除直前') next.writeOwnerFile(); deletes++; records.delete(file); },
+      },
+    });
+    const files = makeFiles(), next = makeFiles();
+    if (timing !== '未起動') files.writeOwnerFile();
+    if (['未起動', '終了前'].includes(timing)) next.writeOwnerFile();
+    if (timing === '不在') { records.delete(pidFile); expected = undefined; }
+    if (timing === '破損') { records.set(pidFile, '{'); expected = '{'; }
+    files.removeOwnerFileIfMine();
+    if (timing === '二重終了') { next.writeOwnerFile(); files.removeOwnerFileIfMine(); }
+    assert.equal(records.get(pidFile), expected, '後発の起動記録も終了済みの記録も失わない');
+    assert.equal(deletes, 0, '排他なしでは確認済み記録も削除しない');
   });
-  files.writeOwnerFile();
-  assert.equal(files.readStopPidFile('dev.pid').birth, String(process.pid));
-  const original = records.get(pidFile);
-  records.set(pidFile, JSON.stringify({ ...JSON.parse(original), startedAt: 'new' }));
-  files.removeOwnerFileIfMine();
-  assert.ok(records.has(pidFile));
-  records.set(pidFile, original);
-  files.removeOwnerFileIfMine();
-  assert.equal(files.readStopPidFile('dev.pid'), null);
-});
+}
