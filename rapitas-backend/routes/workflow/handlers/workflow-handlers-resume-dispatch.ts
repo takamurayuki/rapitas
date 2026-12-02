@@ -36,6 +36,7 @@ import {
 import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
 // NOTE: The revision routing moved out for file size (#1632).
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
+import { approveKeptPlan, isPlanDecisionKeep } from './resume/keep-plan-approval';
 
 // NOTE: The guards moved out for file size (task 1584); callers still import them from here.
 export { assertTaskNotStopping, assertQuestionNotOutdated, claimQuestionAnswerSlot };
@@ -107,7 +108,7 @@ const VALID_KINDS = new Set<QuestionKind>([
  * @throws {ValidationError} `spec_change` kind answered with no `answer` text.
  * @throws {ConflictError} One of the competing-answer conditions above.
  */
-export function applyQuestionAnswerByKind(params: ApplyQuestionAnswerByKindParams): Promise<{
+export async function applyQuestionAnswerByKind(params: ApplyQuestionAnswerByKindParams): Promise<{
   taskId: number;
   ok: true;
   toStatus: WorkflowStatus;
@@ -115,7 +116,13 @@ export function applyQuestionAnswerByKind(params: ApplyQuestionAnswerByKindParam
   /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
   waitingForSlot?: true;
 }> {
-  return withTaskLifecycleLock(params.taskId, () => applyQuestionAnswerByKindLocked(params));
+  const { keptPlan, ...result } = await withTaskLifecycleLock(params.taskId, () =>
+    applyQuestionAnswerByKindLocked(params),
+  );
+  // NOTE: Outside the lock on purpose — the judgement may re-raise the question,
+  // which takes the same non-reentrant lock (task 1720).
+  if (!keptPlan) return result;
+  return { ...result, toStatus: await approveKeptPlan(result.taskId, result.toStatus) };
 }
 
 async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKindParams): Promise<{
@@ -125,6 +132,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   kind: QuestionAnswerKind;
   /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
   waitingForSlot?: true;
+  /** A person kept the plan; the caller judges approval after the lock. / 承認判定の要求 */
+  keptPlan?: true;
 }> {
   const { taskId, answer, actor, sourceLabel, selections, extraMetadata } = params;
 
@@ -257,5 +266,11 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       ...overrideMetadata,
     },
   });
-  return { taskId: result.taskId, ok: true, toStatus: result.toStatus, kind };
+  return {
+    taskId: result.taskId,
+    ok: true,
+    toStatus: result.toStatus,
+    kind,
+    ...(isPlanDecisionKeep(target.cause, actor, selections) ? { keptPlan: true as const } : {}),
+  };
 }
