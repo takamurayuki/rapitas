@@ -7130,6 +7130,20 @@
         "overdue": "期限を過ぎていて、まだ終わっていません",
         "awaitingAnswer": "質問に答えるまで止まっているタスクです",
         "halted": "停止の理由が残っていて、自動実行に選ばれないタスクです"
+      },
+      "decisions": {
+        "title": "人の判断が必要なもの",
+        "none": "いま人の判断を待っているものはありません。",
+        "failed": "判断の一覧を読み込めませんでした。",
+        "task": "#{id}",
+        "recommended": "推奨: {key}",
+        "showing": "うち{shown}件を表示",
+        "kind": {
+          "protectedPathPr": "保護パスを変更するPR",
+          "specDecision": "仕様の判断",
+          "securitySpec": "セキュリティに関わる仕様",
+          "budgetHalt": "費用の上限で停止"
+        }
       }
     },
     "consult": {

@@ -1,6 +1,7 @@
 /** SQLite受入試験用。watcherの判断・完了・記録は実関数、GitHub応答は固定する。 */
 import { mock } from 'bun:test';
 import type { Candidate } from './auto-merge-candidates';
+import { makeOwnerRepoString } from '../github/owner-repo';
 
 mock.module('./auto-merge-checks', () => ({
   blockingChecks: () => new Set(['test']),
@@ -47,6 +48,9 @@ export async function processGreenCandidate(taskId: number): Promise<void> {
       threshold: 0,
       completedAt: null,
       mode: 'merge',
+      // Task 1537 added these to Candidate: the PR row's integration and `owner/repo`.
+      integrationId: 1,
+      repository: makeOwnerRepoString('takamurayuki', 'rapitas'),
     },
     new Set(['test']),
   );

@@ -2,11 +2,13 @@
  * auto-merge-task-guard
  *
  * Recheck durable task/theme state and the persisted stop intent at each
- * asynchronous publication boundary of the auto-merge watcher.
+ * asynchronous publication boundary of the auto-merge watcher, and — right
+ * before a merge is sent — whether the PR still waits on a person (task 1537).
  * Not responsible for candidate discovery or the merge itself.
  */
 import { prisma } from '../../config/database';
 import { isLatestExecutionCancelled } from './publication-cancellation-guard';
+import type { PrDecisionSnapshot } from './auto-run/open-pr-files-cache-decision';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
 
 /**
@@ -60,6 +62,80 @@ export async function canContinueAutoMerge(
   } catch {
     return false;
   }
+}
+
+/** The PR a merge is about to be sent for, as the candidate selected it (task 1537). */
+export interface PreMergeTarget {
+  taskId: number;
+  prNumber: number;
+  /** `owner/repo` of the selected PR row. */
+  repository: string;
+  cwd: string;
+}
+
+/** Verdict of {@link checkPreMergeDecision}. `headSha` is the head the merge must match. */
+export type PreMergeVerdict =
+  | { ok: true; headSha: string }
+  | {
+      ok: false;
+      reason: 'awaiting_human_approval' | 'lookup_failed' | 'excluded' | 'stopped';
+    };
+
+/** Injectable reads, so tests never call GitHub. */
+export interface PreMergeDeps {
+  fetchState: (target: {
+    prNumber: number;
+    repository: string;
+    cwd: string;
+  }) => Promise<PrDecisionSnapshot>;
+}
+
+const defaultPreMergeDeps: PreMergeDeps = {
+  fetchState: async (target) => {
+    // NOTE: imported lazily — this guard is loaded by many watcher tests that never reach a merge.
+    const { fetchPrDecisionState } = await import('./auto-run/open-pr-files-cache-decision');
+    return fetchPrDecisionState(target);
+  },
+};
+
+/**
+ * The last check before a merge is sent: an open PR that changes a protected
+ * path needs a person's approval on its current head, read fresh from GitHub
+ * (not the inbox's 60-second sync). Then the task/theme/stop guard and the
+ * task's current `autoRunExcluded`. Fails closed on any read failure.
+ *
+ * @param target - The selected PR / 選定済みのPR
+ * @param deps - Injectable GitHub read (tests) / テスト用注入
+ * @returns ok with the head to match, or why the merge waits / 続行可否とhead
+ */
+export async function checkPreMergeDecision(
+  target: PreMergeTarget,
+  deps: PreMergeDeps = defaultPreMergeDeps,
+): Promise<PreMergeVerdict> {
+  let headSha: string;
+  try {
+    const state = await deps.fetchState(target);
+    if (state.state !== 'OPEN' || !state.headSha) return { ok: false, reason: 'lookup_failed' };
+    const { protectedFilesAwaitingDecision } =
+      await import('../supervision/decision-inbox-pr-state');
+    if (protectedFilesAwaitingDecision(state).length > 0)
+      return { ok: false, reason: 'awaiting_human_approval' };
+    headSha = state.headSha;
+  } catch {
+    return { ok: false, reason: 'lookup_failed' };
+  }
+  // Read after the GitHub round trip, so an exclusion or stop set meanwhile still counts.
+  if (!(await canContinueAutoMerge(target.taskId))) return { ok: false, reason: 'stopped' };
+  try {
+    const row = await prisma.task.findUnique({
+      where: { id: target.taskId },
+      select: { autoRunExcluded: true },
+    });
+    if (!row || row.autoRunExcluded) return { ok: false, reason: 'excluded' };
+  } catch {
+    return { ok: false, reason: 'lookup_failed' };
+  }
+  return { ok: true, headSha };
 }
 
 /**

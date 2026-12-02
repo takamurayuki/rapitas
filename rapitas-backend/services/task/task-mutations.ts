@@ -10,7 +10,8 @@ import { buildNotificationI18n } from '../communication/notification-i18n';
 import { createSubtask, createParentTask } from './task-create-helpers';
 import { syncParentStatusFromSubtasks } from './task-parent-status-sync';
 import { writeTaskStatusUpdate } from './task-status-write';
-import { writeBlockedTaskWithReason } from '../workflow/blocked-task-write';
+import { writeBlockedTaskWithReasonInTx } from '../workflow/blocked-task-write';
+import { buildInboxInvalidation } from '../supervision/decision-inbox-ownership';
 import { MANUAL_BLOCK_TASK_UPDATE_CAUSE } from '../workflow/blocked-write-causes';
 import { prepareThemeFollow } from '../notes/placement/note-follow';
 import { realtimeService } from '../communication/realtime-service';
@@ -139,22 +140,30 @@ async function writeTask(
   // Notes stage 1 (contract 5): deliverables follow only a real change of the effective theme.
   const followTheme = await prepareThemeFollow(prisma, taskId, fields.themeId !== undefined);
   if (fields.status === 'blocked') {
-    // The hold and its reason row land together, only on the revision read above.
-    await writeBlockedTaskWithReason(prisma, {
-      taskId,
-      data: updateArgs.data,
-      expected: { updatedAt: currentTask.updatedAt },
-      cause: MANUAL_BLOCK_TASK_UPDATE_CAUSE,
-      reason: 'タスクの更新操作で状態がブロックに指定されました。',
-      actor: 'user',
-      phase: 'manual',
-      source: 'task-mutations',
+    // NOTE: 停止理由と手動除外の所有権を同時に確定し、片側の記録失敗では全体を戻す。
+    const invalidation =
+      fields.autoRunExcluded === undefined
+        ? null
+        : await buildInboxInvalidation(prisma, taskId, fields.autoRunExcluded, 'PATCH /tasks/:id');
+    await prisma.$transaction(async (tx) => {
+      await writeBlockedTaskWithReasonInTx(tx, {
+        taskId,
+        data: updateArgs.data,
+        expected: { updatedAt: currentTask.updatedAt },
+        cause: MANUAL_BLOCK_TASK_UPDATE_CAUSE,
+        reason: 'タスクの更新操作で状態がブロックに指定されました。',
+        actor: 'user',
+        phase: 'manual',
+        source: 'task-mutations',
+      });
+      if (invalidation) await tx.assistantAction.create(invalidation);
     });
   } else {
     await writeTaskStatusUpdate(prisma, taskId, updateArgs, fields.status, {
       completing,
       completionAt,
       workspaceId: currentTask.workspaceId ?? null,
+      explicitAutoRunExcluded: fields.autoRunExcluded,
     });
   }
   followTheme();

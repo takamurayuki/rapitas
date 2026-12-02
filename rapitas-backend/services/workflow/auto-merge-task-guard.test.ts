@@ -63,3 +63,71 @@ test('a merge that already landed completes while auto-run is off, but not after
   expect(await canContinueAutoMerge(1, { mergeLanded: true })).toBe(false);
   run.mockResolvedValue({ enabled: true, status: 'running' });
 });
+
+// Task 1537: the pre-merge decision check reads the PR fresh, before the inbox's 60s sync.
+const { checkPreMergeDecision } = await import('./auto-merge-task-guard');
+const target = { taskId: 1, prNumber: 9, repository: 'owner/repo2', cwd: '/wt' };
+const pr = (over: Record<string, unknown> = {}) => ({
+  state: 'OPEN',
+  files: ['rapitas-backend/services/agents/verification/x.ts'],
+  headSha: 'h2',
+  reviews: [] as Array<{ author: string; state: string; commitSha: string | null }>,
+  ...over,
+});
+const withState = (state: ReturnType<typeof pr> | Error) => ({
+  fetchState: mock(async () => {
+    if (state instanceof Error) throw state;
+    return state;
+  }),
+});
+
+test('a protected-path PR without a person’s approval waits, even while autoRunExcluded is false', async () => {
+  expect(await checkPreMergeDecision(target, withState(pr()))).toEqual({
+    ok: false,
+    reason: 'awaiting_human_approval',
+  });
+});
+
+test('an old-head, withdrawn or bot approval does not count; the current-head approval does', async () => {
+  const cases: Array<[ReturnType<typeof pr>['reviews'], boolean]> = [
+    [[{ author: 'alice', state: 'APPROVED', commitSha: 'h1' }], false],
+    [
+      [
+        { author: 'alice', state: 'APPROVED', commitSha: 'h2' },
+        { author: 'alice', state: 'DISMISSED', commitSha: 'h2' },
+      ],
+      false,
+    ],
+    [[{ author: 'renovate[bot]', state: 'APPROVED', commitSha: 'h2' }], false],
+    [[{ author: 'alice', state: 'APPROVED', commitSha: 'h2' }], true],
+  ];
+  for (const [reviews, ok] of cases) {
+    const v = await checkPreMergeDecision(target, withState(pr({ reviews })));
+    expect(v.ok).toBe(ok);
+    if (v.ok) expect(v.headSha).toBe('h2');
+  }
+});
+
+test('a PR touching no protected path proceeds under the existing guards', async () => {
+  const deps = withState(pr({ files: ['README.md'] }));
+  expect(await checkPreMergeDecision(target, deps)).toEqual({ ok: true, headSha: 'h2' });
+  expect(deps.fetchState).toHaveBeenCalledWith(target);
+});
+
+test('a failed lookup, a non-open PR or an unknown head holds the merge', async () => {
+  for (const s of [new Error('gh failed'), pr({ state: 'CLOSED' }), pr({ headSha: null })]) {
+    expect(await checkPreMergeDecision(target, withState(s as never))).toMatchObject({
+      ok: false,
+      reason: 'lookup_failed',
+    });
+  }
+});
+
+test('an exclusion or a stop that landed during the GitHub read holds the merge', async () => {
+  const deps = withState(pr({ files: ['README.md'] }));
+  task.mockResolvedValueOnce({ status: 'in-progress', themeId: 1 });
+  task.mockResolvedValueOnce({ status: 'in-progress', themeId: 1, autoRunExcluded: true } as never);
+  expect(await checkPreMergeDecision(target, deps)).toEqual({ ok: false, reason: 'excluded' });
+  latestExecution.mockResolvedValueOnce({ id: 9, status: 'cancelled' });
+  expect(await checkPreMergeDecision(target, deps)).toEqual({ ok: false, reason: 'stopped' });
+});

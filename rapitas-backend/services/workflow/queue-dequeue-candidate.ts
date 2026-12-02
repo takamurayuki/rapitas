@@ -16,6 +16,8 @@ import { isTaskTerminalForQueue } from './queue-terminal-task-guard';
 import { mapToQueueItem } from './queue-item-mapper';
 import { taskVanishedMessage } from './queue-vanished-task-policy';
 import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
+import { readClaimDecision } from './queue-dequeue-candidate-decision';
+import { logCycleEvent } from '../observability';
 import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
 import {
   acquireDequeueCandidate,
@@ -162,7 +164,26 @@ export async function tryDequeueCandidate(
     return null;
   }
 
-  const updated = await acquireDequeueCandidate(candidate, deps, maxConcurrency, awaitingThemeSlot);
+  // Human-decision check (task 1537): a task that came to wait on a person —
+  // or that a person excluded — after it was selected is not started. GitHub
+  // is read here, outside the transaction; the item stays queued for a later pass.
+  const decision = await readClaimDecision(candidate.taskId);
+  if (decision.blocked) {
+    logCycleEvent('task.dequeue_skipped', {
+      task: candidate.taskId,
+      reason: decision.reason,
+      msg: 'claim refused: the task waits on a human decision or is excluded',
+    });
+    return null;
+  }
+
+  const updated = await acquireDequeueCandidate(
+    candidate,
+    deps,
+    maxConcurrency,
+    awaitingThemeSlot,
+    decision,
+  );
   if (!updated) return null;
   log.info(`[WorkflowQueue] Dequeued task ${candidate.taskId} (item ${candidate.id})`);
   return mapToQueueItem(updated);
