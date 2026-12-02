@@ -164,6 +164,21 @@ export const CLI_TOOLS: CLITool[] = [
     documentation: 'https://dandavison.github.io/delta/',
   },
   {
+    id: 'gitleaks',
+    name: 'gitleaks',
+    description:
+      'コードに紛れ込んだ秘密の情報（API キーなど）を見つける。自己検証が CI と同じ検査を先に走らせるのに使う。CI と同じ 8.24.3 に固定（ほかの版では自己検証が実行しない）',
+    checkCommand: 'where gitleaks',
+    versionCommand: 'gitleaks version',
+    // NOTE: Pinned to GITLEAKS_VERSION in gitleaks-check.ts (CI's version). A plain
+    // `winget upgrade` would move to the latest release and disable the self-check.
+    installCommand: 'winget install --id Gitleaks.Gitleaks --exact --version 8.24.3',
+    updateCommand: 'winget install --id Gitleaks.Gitleaks --exact --version 8.24.3 --force',
+    category: 'development',
+    officialSite: 'https://gitleaks.io',
+    documentation: 'https://github.com/gitleaks/gitleaks#readme',
+  },
+  {
     id: 'fzf',
     name: 'fzf',
     description: 'Interactive fuzzy finder',

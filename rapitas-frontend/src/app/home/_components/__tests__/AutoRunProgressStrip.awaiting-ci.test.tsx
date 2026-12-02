@@ -74,6 +74,30 @@ describe('AutoRunProgressStrip — CI wait', () => {
     },
   );
 
+  // 2026-12-03: two ml-auto items split the free space, leaving a gap between
+  // 「CI 待ち」 and 「残り」. One spacer pushes the whole right group instead.
+  it('pushes the CI wait and the backlog right together, with no gap between them', () => {
+    render(
+      <AutoRunProgressStrip
+        status="running"
+        currentTask={{ id: 1, title: 'head', status: 'in-progress', workflowStatus: 'in_progress' }}
+        remainingCount={3}
+        startedAt={null}
+        awaitingCi={[entry(7)]}
+      />,
+    );
+    const strip = screen.getByTestId('auto-run-progress-strip');
+    const pushers = Array.from(strip.querySelectorAll('*')).filter((el) =>
+      el.className.toString().split(/\s+/).includes('ml-auto'),
+    );
+    expect(pushers.map((el) => el.getAttribute('data-testid'))).toEqual(['auto-run-right-spacer']);
+    const order = Array.from(strip.children).map((el) => el.getAttribute('data-testid'));
+    const spacer = order.indexOf('auto-run-right-spacer');
+    expect(spacer).toBeGreaterThan(-1);
+    expect(order.indexOf('auto-run-awaiting-ci')).toBe(spacer + 1);
+    expect(order.indexOf('auto-run-remaining')).toBeGreaterThan(spacer + 1);
+  });
+
   it('draws nothing while idle with no CI wait', () => {
     const { container } = render(
       <AutoRunProgressStrip

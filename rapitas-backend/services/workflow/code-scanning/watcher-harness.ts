@@ -162,11 +162,14 @@ mock.module('../auto-merge-candidates', () => ({
       baseBranch: 'develop',
       taskTitle: 'codeql',
       threshold: 5,
+      integrationId: 1,
+      repository: 'owner/repo',
     },
   ],
 }));
 mock.module('../auto-merge-task-guard', () => ({
   canContinueAutoMerge: async () => world.continueAnswers.shift() ?? true,
+  checkPreMergeDecision: async () => ({ ok: true, headSha: HEAD }),
 }));
 mock.module('../auto-merge-premerge-gate', () => ({
   RATCHET_CHECK_NAME: 'file-size ratchet',

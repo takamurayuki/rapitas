@@ -58,7 +58,15 @@ function taskMatches(where: Record<string, unknown>): boolean {
 
 const db = {
   gitHubPullRequest: {
-    findMany: async () => [{ prNumber: PR, baseBranch: 'develop', linkedTaskId: TASK }],
+    findMany: async () => [
+      {
+        prNumber: PR,
+        baseBranch: 'develop',
+        linkedTaskId: TASK,
+        integrationId: 1,
+        integration: { ownerName: 'owner', repositoryName: 'repo' },
+      },
+    ],
     findFirst: async () => ({ title: 'pr', headBranch: 'bugfix/t1599', baseBranch: 'develop' }),
     updateMany: async () => ({ count: 1 }),
   },
@@ -152,6 +160,12 @@ mock.module('../../github/pr-link', () => ({
   linkAutoCreatedPr: async () => null,
 }));
 mock.module('../auto-merge-notify', () => ({ notify: async () => {} }));
+// Task 1537: a candidate needs a checkout of the PR's repository; this reads the git remote.
+const candidateLink = await import('../auto-merge-candidate-link');
+mock.module('../auto-merge-candidate-link', () => ({
+  ...candidateLink,
+  defaultCandidateDeps: { checkoutRepository: async () => 'owner/repo' },
+}));
 // NOTE: Reads the protected verification verdict; its refusal side is covered with the real
 // function by auto-merge-{watcher,recovery}.verifier-eligibility tests (plan 申し送り #2).
 mock.module('../verifier-completion-check', () => ({

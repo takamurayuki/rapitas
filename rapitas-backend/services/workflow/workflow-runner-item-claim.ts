@@ -20,12 +20,12 @@ import { isItemStillOwned } from './awaiting-ci-lookup';
 import type { ItemClaim } from './workflow-runner.types';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 import {
-  canResumeYield,
   ownedPhase,
   resumedPhase,
   withQueueResult,
   yieldOf,
 } from './auto-run/ci-wait/ci-repair-handoff';
+import { decideYield } from './auto-run/ci-wait/ci-repair-stale-yield';
 import {
   parkAtPhaseBoundary,
   reportPhaseBoundary,
@@ -251,11 +251,7 @@ export async function claimAdvance(
       if (item?.themeId == null) return;
       const entry = yieldOf(item);
       if (entry) {
-        allowed =
-          entry.state === 'resuming' &&
-          entry.phase === currentStatus &&
-          (await canResumeYield(tx, entry));
-        if (allowed) resume = { claim, taskId, themeId: item.themeId, entry };
+        ({ allowed, resume } = await decideYield(tx, claim, taskId, item, entry, currentStatus));
         return;
       }
       boundary = await parkAtPhaseBoundary(tx, claim, taskId, currentStatus);

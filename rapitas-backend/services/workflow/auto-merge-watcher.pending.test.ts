@@ -99,7 +99,10 @@ const mockUpdateMany = mock(() => Promise.resolve({ count: 1 }));
 const mockTaskUpdate = mock(() => Promise.resolve({}));
 const mockTaskComplete = mock(() => Promise.resolve({ count: 1 }));
 const mockCanContinue = mock(() => Promise.resolve(true));
-mock.module('./auto-merge-task-guard', () => ({ canContinueAutoMerge: mockCanContinue }));
+mock.module('./auto-merge-task-guard', () => ({
+  canContinueAutoMerge: mockCanContinue,
+  checkPreMergeDecision: async () => ({ ok: true, headSha: 'h1' }),
+}));
 const mockPrisma = {
   workflowTransition: {
     count: mock(() => Promise.resolve(0)),
@@ -164,6 +167,8 @@ type ProcessFn = (
     threshold: number;
     completedAt: Date | null;
     mode: 'merge' | 'pr';
+    integrationId: number;
+    repository: string;
   },
   blocking: Set<string>,
 ) => Promise<void>;
@@ -182,6 +187,8 @@ const candidate = {
   threshold: 0,
   completedAt: new Date(),
   mode: 'merge' as const,
+  integrationId: 1,
+  repository: 'owner/repo1',
 };
 
 describe('AutoMergeWatcher — pending checks', () => {

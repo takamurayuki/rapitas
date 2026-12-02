@@ -30,6 +30,7 @@ import {
   advanceNoOutputPhase,
   writeForwardAdvance,
 } from './workflow-cli-executor-epilogue-advance';
+import { isWallClockTimeoutError } from './wall-clock-streak';
 
 // NOTE: Moved to workflow-cli-executor-epilogue-artifact.ts to keep this file
 // under the size limit; re-exported so workflow-cli-executor.ts keeps its import.
@@ -259,8 +260,13 @@ export async function runPhaseEpilogue(params: {
   } else {
     effectiveSuccess = false;
     phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+    // Task 1715: keep a timeout's own message in front, or the repeat halt never sees
+    // that a researcher / planner / verifier timed out.
+    const timeoutPrefix = isWallClockTimeoutError(result.errorMessage)
+      ? `${result.errorMessage} `
+      : '';
     phaseError =
-      `${transition.outputFile}.md was not saved. ` +
+      `${timeoutPrefix}${transition.outputFile}.md was not saved. ` +
       'The workflow phase cannot be completed until the required file is written via the workflow API.';
     log.warn(
       {

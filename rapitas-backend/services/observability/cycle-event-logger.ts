@@ -39,6 +39,7 @@ export type CycleEventName =
   | 'task.selected'
   | 'task.enqueued'
   | 'ci_repair.waiting_for_boundary'
+  | 'ci_repair.stale_yield_discarded'
   | 'theme.ci_repair_waiting_global_slot'
   | 'theme.ci_repair_admitted'
   | 'task.preempted_for_ci_repair'

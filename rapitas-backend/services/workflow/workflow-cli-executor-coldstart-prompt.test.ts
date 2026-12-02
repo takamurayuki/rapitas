@@ -5,7 +5,11 @@
  * を検証する。
  */
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { buildColdStartHandoffPrompt } from './workflow-cli-executor-coldstart-prompt';
+import { readAgentsMdConstraints } from './workflow-agents-md-context';
 import type { RoleTransition } from './workflow-types';
 
 const task = { title: 'テストタスク', description: 'テスト用の説明' };
@@ -141,4 +145,38 @@ describe('buildColdStartHandoffPrompt', () => {
     });
     expect(prompt).toContain('Before you resume work');
   });
+});
+
+describe('buildColdStartHandoffPrompt — 実行役別の AGENTS.md 注入', () => {
+  const MARK = '対象リポジトリ自身のAGENTS.md';
+  function build(agentType: string | undefined, withClaudeMd: boolean): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cold-prompt-'));
+    try {
+      writeFileSync(path.join(dir, 'AGENTS.md'), 'RULE_X');
+      if (withClaudeMd) writeFileSync(path.join(dir, 'CLAUDE.md'), 'c');
+      return buildColdStartHandoffPrompt({
+        taskId: 900,
+        task,
+        systemPrompt: 'system',
+        transition: implementerTransition(),
+        workflowStatus: 'in_progress',
+        language: 'ja',
+        agentsMd: readAgentsMdConstraints(dir, agentType),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('claude-code + CLAUDE.md ありでは節を入れない', () => {
+    expect(build('claude-code', true)).not.toContain(MARK);
+  });
+  test('claude-code + CLAUDE.md なしでは節を入れる', () => {
+    expect(build('claude-code', false)).toContain(MARK);
+  });
+  for (const t of ['codex', 'gemini', 'custom', 'unknown-agent', undefined]) {
+    test(`${t} では CLAUDE.md があっても節を入れる`, () => {
+      expect(build(t, true)).toContain('RULE_X');
+    });
+  }
 });

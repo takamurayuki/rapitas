@@ -12,6 +12,7 @@ import { buildMemoryContext } from './workflow-memory-context';
 import { snapshotSection } from './workflow-context-snapshot';
 import { buildKnownPitfallsSection } from './workflow-pitfall-context';
 import { buildFileSizeAwarenessSection } from './workflow-file-size-context';
+import { buildIconPolicySection } from './workflow-icon-policy-context';
 import { buildHypothesisContext } from './workflow-hypothesis-context';
 import { buildCaseContext } from './workflow-case-context';
 import { buildCriticLessonsSection } from './phase-critic';
@@ -245,6 +246,11 @@ export async function buildImplementerContext(
   const fileSizeAwareness = plan ? buildFileSizeAwarenessSection(plan, language) : '';
   if (fileSizeAwareness) {
     ctx += `\n\n${fileSizeAwareness}`;
+  }
+  // ICON_POLICY.md is not @-imported by CLAUDE.md any more; point at it only for icon work.
+  const iconPolicy = buildIconPolicySection(plan, research, language);
+  if (iconPolicy) {
+    ctx += `\n\n${iconPolicy}`;
   }
   if (plan) {
     ctx += buildPlanSection(texts.planHeader, plan, language);

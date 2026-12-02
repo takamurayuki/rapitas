@@ -28,6 +28,7 @@ tests/middleware/error-handler.test.ts
 scripts/gen-resolver-boundary-tests.test.ts
 scripts/gen-boundary-guide.test.ts
 scripts/gen-type-guards.test.ts
+scripts/bunfig-coverage.test.ts
 scripts/codemods/__tests__/codemod-runner.test.ts
 scripts/coverage-floor.test.ts
 eslint-rules/no-raw-prisma-insensitive.test.mjs
@@ -39,6 +40,7 @@ services/observability/decision-trace/mask.test.ts
 services/observability/decision-trace/recorder.test.ts
 routes/agents/execution/routes/continue-route.decision-trace.test.ts
 routes/agents/monitoring/decision-trace-router.test.ts
+routes/agents/cli-tools/types.test.ts
 services/ai/smart-model-router.decision-trace.test.ts
 services/scheduling/decision-trace-consistency-scheduler.test.ts
 

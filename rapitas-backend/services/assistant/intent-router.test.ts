@@ -166,6 +166,28 @@ describe('tidying the idea box', () => {
   });
 });
 
+// Task 1537: 「判断が必要なものは？」 reaches the watch card (the decision inbox) by rule.
+describe('the decision inbox question', () => {
+  test.each([
+    '判断が必要なものは？',
+    '判断が必要なものは?',
+    ' 判断が 必要なものは ',
+    '判断が必要なものは。',
+  ])('%s goes to watch without asking the model', async (text) => {
+    reply = says('create');
+    const out = await routeIntent(text, false);
+    expect(out?.intent).toBe('watch');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('other sentences still go through the model', async () => {
+    reply = says('ask');
+    const out = await routeIntent('判断が必要なものは何件？', false);
+    expect(out?.intent).toBe('ask');
+    expect(sent).toHaveLength(1);
+  });
+});
+
 // Task 1604: status, reply and operate are decided by rule, before the model,
 // and only for a client that can draw them.
 describe('the supervisor sentences', () => {
