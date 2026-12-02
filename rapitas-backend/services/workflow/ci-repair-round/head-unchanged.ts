@@ -39,14 +39,17 @@ const CI_REPAIR = 'ci_repair';
  * requeues, blocked, manual_status_change) are not listed; whether the code
  * changed is proven separately against git and gh (task 1660 plan).
  */
-export const INVALIDATING_CAUSES: Readonly<Record<string, string>> = {
-  ci_repair_publish_failed: 'publish_failed',
-  ci_repair_fix_pushed: 'fix_pushed',
-  'file_saved:verify': 'verify_saved',
-  verify_repair: 'verify_repair',
-  'file_saved:plan': 'replanned',
-  'file_saved:research': 'replanned',
-};
+export const INVALIDATING_CAUSES: ReadonlyMap<string, string> = new Map([
+  ['ci_repair_publish_failed', 'publish_failed'],
+  ['ci_repair_fix_pushed', 'fix_pushed'],
+  ['file_saved:verify', 'verify_saved'],
+  ['verify_repair', 'verify_repair'],
+  ['file_saved:plan', 'replanned'],
+  ['file_saved:research', 'replanned'],
+]);
+
+/** The only causes the evaluation reads; state-only rows are never fetched. */
+const RELEVANT_CAUSES = [CI_REPAIR, ...INVALIDATING_CAUSES.keys()];
 
 function headShaOf(raw: string | null): string | null {
   if (!raw) return null;
@@ -72,10 +75,11 @@ async function defaultProbe(): Promise<HeadUnchangedProbe> {
   ]);
   return {
     readRows: async (taskId, since) => {
+      // NOTE: Filtered by cause and NOT capped: a `take` would drop the oldest
+      // rows, and an invalidating row there must still withhold the merge.
       const rows = await prisma.workflowTransition.findMany({
-        where: { taskId, createdAt: { gte: since } },
+        where: { taskId, createdAt: { gte: since }, cause: { in: RELEVANT_CAUSES } },
         orderBy: { createdAt: 'desc' },
-        take: 200,
         select: { cause: true, createdAt: true, metadata: true },
       });
       return rows.map((r) => ({
@@ -117,24 +121,13 @@ export async function evaluateHeadUnchangedHold(
 ): Promise<HeadUnchangedResult> {
   if (workflowStatus !== 'verify_done') return { ok: false, reason: 'not_verify_done' };
   const p = probe ?? (await defaultProbe());
-  const after = (await p.readRows(taskId, holdAt))
-    .filter((r) => r.createdAt.getTime() > holdAt.getTime())
-    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-  for (const row of after) {
-    const reason = INVALIDATING_CAUSES[row.cause];
-    if (reason) return { ok: false, reason };
-  }
-  const repairs = after.filter((r) => r.cause === CI_REPAIR);
-  const shas = repairs.map((r) => headShaOf(r.metadata));
-  const failedHead = shas[0];
-  if (repairs.length === 0 || !failedHead || shas.some((s) => s !== failedHead)) {
-    return { ok: false, reason: 'head_unknown' };
-  }
+  const before = await readRecord(p, taskId, holdAt);
+  if (!before.ok) return before;
   const target = await p.resolveTarget(taskId);
   if (!target) return { ok: false, reason: 'target_unresolved' };
   const prHead = await p.readPrHead(target.cwd, target.prNumber);
   if (!prHead) return { ok: false, reason: 'pr_head_unreadable' };
-  if (prHead !== failedHead) return { ok: false, reason: 'head_changed' };
+  if (prHead !== before.failedHead) return { ok: false, reason: 'head_changed' };
   const branch = await p.readBranch(target.cwd);
   if (!branch) return { ok: false, reason: 'worktree_unreadable' };
   if (branch !== target.branch) return { ok: false, reason: 'worktree_off_branch' };
@@ -145,5 +138,43 @@ export async function evaluateHeadUnchangedHold(
   if (git.localHead !== prHead || git.dirtyCount !== 0) {
     return { ok: false, reason: 'unpublished_changes' };
   }
+  // A publication or verify save can be recorded while git / gh were being read;
+  // re-read so such a row withholds this call instead of the next one.
+  const afterReads = await readRecord(p, taskId, holdAt);
+  if (!afterReads.ok) return afterReads;
+  if (afterReads.count !== before.count) return { ok: false, reason: 'records_changed' };
   return { ok: true };
+}
+
+type RecordRead = { ok: true; failedHead: string; count: number } | { ok: false; reason: string };
+
+/**
+ * DB-only part of the evaluation: no invalidating row since the hold, and every
+ * `ci_repair` since then failed on the same recorded head.
+ *
+ * @param p - Probe / 読み取りの依存
+ * @param taskId - Candidate task / 対象タスクID
+ * @param holdAt - createdAt of the newest merge hold / 最新のマージ待ち記録の時刻
+ * @returns The failed head and row count, or the failed condition / 失敗したヘッドと件数、または理由
+ */
+async function readRecord(
+  p: HeadUnchangedProbe,
+  taskId: number,
+  holdAt: Date,
+): Promise<RecordRead> {
+  // NOTE: `>=` keeps a row recorded in the same millisecond as the hold; the hold
+  // row itself is neither a repair nor invalidating, so it never decides anything.
+  const rows = (await p.readRows(taskId, holdAt))
+    .filter((r) => r.createdAt.getTime() >= holdAt.getTime())
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  for (const row of rows) {
+    const reason = INVALIDATING_CAUSES.get(row.cause);
+    if (reason) return { ok: false, reason };
+  }
+  const shas = rows.filter((r) => r.cause === CI_REPAIR).map((r) => headShaOf(r.metadata));
+  const failedHead = shas[0];
+  if (!failedHead || shas.some((sha) => sha !== failedHead)) {
+    return { ok: false, reason: 'head_unknown' };
+  }
+  return { ok: true, failedHead, count: rows.length };
 }

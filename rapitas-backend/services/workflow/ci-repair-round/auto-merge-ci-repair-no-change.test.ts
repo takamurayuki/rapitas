@@ -39,6 +39,7 @@ let prHead: string | null = null;
 let worktreePath = '';
 let workflowStatus = 'verify_done';
 let workingDirectory: string | null = null;
+let onReadHead: (() => void) | null = null;
 const at = () => new Date(1_700_000_000_000 + ++clock * 1000);
 const add = (cause: string, metadata: Record<string, unknown> | null = null) =>
   rows.push({
@@ -84,7 +85,9 @@ const db = {
   agentExecution: { findFirst: async () => ({ id: 1, status: 'completed', startedAt: null }) },
   workflowTransition: {
     findFirst: async (a: { where: Where }) => matching(a.where)[0] ?? null,
-    findMany: async (a: { where: Where }) => matching(a.where),
+    // Honors `take` like Prisma, so a capped read would really drop the oldest rows.
+    findMany: async (a: { where: Where; take?: number }) =>
+      matching(a.where).slice(0, a.take ?? Infinity),
   },
 };
 
@@ -109,7 +112,10 @@ mock.module('../auto-merge-checks', () => ({
   readMergeState: async () => 'CLEAN',
   readPrState: async () => 'OPEN',
   updatePrBranch: async () => true,
-  readHeadSha: async () => prHead,
+  readHeadSha: async () => {
+    onReadHead?.();
+    return prHead;
+  },
   readIsDraft: async () => false,
 }));
 
@@ -141,6 +147,7 @@ beforeEach(() => {
   clock = 0;
   workflowStatus = 'verify_done';
   workingDirectory = null;
+  onReadHead = null;
   repo = makeRepo(BRANCH);
   worktreePath = repo.dir;
   prHead = repo.sha;
@@ -195,6 +202,28 @@ describe('CI repair that left the PR head unchanged', () => {
     seed1569();
     add(cause);
     await expectWithheld(reason);
+  });
+
+  test('an invalidating row in the same millisecond as the hold → withheld', async () => {
+    seed1569();
+    const hold = rows.find((r) => r.cause === 'verify_awaiting_required_merge');
+    rows.push({ ...hold!, cause: 'ci_repair_publish_failed' });
+    await expectWithheld('publish_failed');
+  });
+
+  test('a publish failure buried under 250 newer state-only rows → withheld', async () => {
+    seed1569();
+    add('ci_repair_publish_failed');
+    for (let i = 0; i < 250; i++) add('manual_status_change');
+    await expectWithheld('publish_failed');
+  });
+
+  test('a fix pushed while gh was being read → withheld by the re-read', async () => {
+    seed1569();
+    onReadHead = () => {
+      add('ci_repair_fix_pushed');
+    };
+    await expectWithheld('fix_pushed');
   });
 
   test('no merge hold at all → withheld', async () => {
