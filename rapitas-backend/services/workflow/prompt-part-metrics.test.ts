@@ -71,19 +71,17 @@ const SYNTHETIC = [
 ].join('\n');
 
 describe('splitPromptIntoParts / measurePromptParts', () => {
-  it('returns no parts and zero totals for an empty string', () => {
+  it('returns no parts and zero totals for an empty string or no heading', () => {
     const m = measurePromptParts('');
     expect(m.parts).toEqual([]);
     expect(m.totalChars).toBe(0);
     expect(m.totalEstimatedTokens).toBe(0);
     expect(splitPromptIntoParts('')).toEqual([]);
-  });
-
-  it('classifies a prompt with no registered heading as unclassified', () => {
+    // No registered heading at all: the whole text is unclassified.
     const text = 'ただの文\n## 知らない見出し\n本文';
-    const m = measurePromptParts(text);
-    expect(m.parts.map((p) => p.part)).toEqual(['unclassified']);
-    expect(m.parts[0].chars).toBe(text.length);
+    expect(measurePromptParts(text).parts).toEqual([
+      expect.objectContaining({ part: 'unclassified', chars: text.length }),
+    ]);
   });
 
   it('recognizes every part of a synthetic full prompt and sums to text.length', () => {
@@ -91,6 +89,9 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
       'system outputLanguage existingFeatureGate taskDescription memoryKnowledge priorArtifacts roleInstruction testProcedure fileSizeNotice environment agentsMd phaseRules filingGuide appendedKnowledgeBase cliTools wrapper';
     expect(partNames(SYNTHETIC)).toEqual(all.split(' '));
     expect(sumChars(SYNTHETIC)).toBe(SYNTHETIC.length);
+    const crlf = SYNTHETIC.replace(/\n/g, '\r\n');
+    expect(sumChars(crlf)).toBe(crlf.length);
+    expect(partNames(crlf)).toEqual(partNames(SYNTHETIC));
   });
 
   it('keeps unregistered headings inside the system part and prior artifacts', () => {
@@ -112,6 +113,8 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     expect(env?.estimatedTokens).toBe(11); // CJK 1 each, others 4 chars per token, per segment
     expect(m.parts.some((p) => p.part === 'wrapper')).toBe(false);
     expect(sumChars(text)).toBe(text.length);
+    const adjacent = measurePromptParts('## 実行環境\na\n## 実行環境\nb').parts;
+    expect(adjacent).toEqual([expect.objectContaining({ part: 'environment', occurrences: 2 })]);
   });
 
   it('ignores headings quoted inside code fences next to the real top-level ones', () => {
@@ -120,6 +123,9 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     const segments = splitPromptIntoParts(text);
     expect(segments.map((s) => s.part)).toEqual(['taskDescription', 'phaseRules']);
     expect(sumChars(text)).toBe(text.length);
+    // The closed quote is the only copy of the anchor, so it stays quoted.
+    expect(partNames(quote)).toEqual(['taskDescription']);
+    expect(detectPromptRole(quote)).toBeNull();
   });
 
   it('closes a fence that is never closed at the next registered heading (stored 9640)', () => {
@@ -165,12 +171,6 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     expect(segments.map((s) => s.part)).toEqual(['system', 'taskDescription']);
     expect(segments[0].text).toContain('## 実装フェーズ（厳守）');
   });
-
-  it('keeps the sum invariant for CRLF input', () => {
-    const crlf = SYNTHETIC.replace(/\n/g, '\r\n');
-    expect(sumChars(crlf)).toBe(crlf.length);
-    expect(partNames(crlf)).toEqual(partNames(SYNTHETIC));
-  });
 });
 
 describe('detectPromptFormat / detectPromptRole / extractPromptTaskId', () => {
@@ -192,11 +192,8 @@ describe('detectPromptFormat / detectPromptRole / extractPromptTaskId', () => {
     expect(detectPromptRole(`${strictEn}research.md. ...`)).toBe('researcher');
     expect(detectPromptRole('## 実装フェーズ（厳守）\n')).toBe('implementer');
     expect(detectPromptRole('## Implementation phase (strict)\n')).toBe('implementer');
-    expect(
-      detectPromptRole(
-        '## 重要: 結果ファイルの保存\ncurl -X PUT http://x/workflow/tasks/12/files/verify',
-      ),
-    ).toBe('verifier');
+    const save = '## 重要: 結果ファイルの保存\ncurl -X PUT http://x/workflow/tasks/12/files/verify';
+    expect(detectPromptRole(save)).toBe('verifier');
     expect(detectPromptRole('[workflow-verifier] t')).toBe('verifier');
     expect(detectPromptRole('なにもない')).toBeNull();
   });
@@ -222,6 +219,8 @@ describe('detectPromptFormat / detectPromptRole / extractPromptTaskId', () => {
     expect(extractPromptTaskId('{"originTaskId":1716}')).toBe(1716);
     expect(extractPromptTaskId('curl http://x/workflow/tasks/42/files')).toBe(42);
     expect(extractPromptTaskId('なし')).toBeNull();
+    const quoted = '# タスク情報\n{"originTaskId":42}\n## 起票の振り分け\n{"originTaskId":7}';
+    expect(extractPromptTaskId(quoted)).toBe(7);
   });
 });
 
@@ -237,7 +236,8 @@ describe('alignment with the real builders', () => {
   for (const language of ['ja', 'en'] as const) {
     for (const [role, outputFile] of roles) {
       it(`recognizes the fixed parts of buildCliAgentPrompt (${role}, ${language})`, () => {
-        const context = language === 'ja' ? '# タスク情報\n- x' : '# Task Information\n- x';
+        const head = language === 'ja' ? '# タスク情報' : '# Task Information';
+        const context = `${head}\n\`\`\`json\n{"originTaskId":42}\n\`\`\``; // quoted id must not win
         const prompt = buildCliAgentPrompt({
           taskId: 1716,
           language,

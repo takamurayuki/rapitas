@@ -54,6 +54,7 @@ export interface PromptPartMeasurement {
 }
 
 const API_LABEL = /^\[workflow-(researcher|planner|implementer|verifier)\] /;
+const ORIGIN_TASK_ID = /"originTaskId":(\d+)/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 interface PromptLine {
@@ -133,18 +134,21 @@ const ANCHORS = [OUTPUT_LANGUAGE_HEADINGS, PART_HEADINGS.phaseRules, PART_HEADIN
  * ```text-inside-```markdown template (stored 8485), but piles up cut ```text
  * logs (stored 9595); parity handles those, but breaks a closed fence followed
  * by an unclosed one. A model that hides every copy of an anchor is wrong for
- * that prompt, so the first model that keeps each anchor visible is used.
+ * that prompt, so the model that keeps the most anchors visible is used (ties go
+ * to the earlier model). When both hide an anchor, its only copies are quoted,
+ * so they stay quoted rather than being unmasked.
  */
 function fenceMask(lines: PromptLine[]): boolean[] {
+  let best: { mask: boolean[]; hidden: number } | null = null;
   for (const model of [nestedFenceMask, parityFenceMask]) {
     const mask = model(lines);
-    const visible = ANCHORS.every((heads) => {
+    const hidden = ANCHORS.filter((heads) => {
       const hits = lines.flatMap(({ line }, i) => (startsWithAny(line, heads) ? [i] : []));
-      return hits.length === 0 || hits.some((i) => !mask[i]);
-    });
-    if (visible) return mask;
+      return hits.length > 0 && hits.every((i) => mask[i]);
+    }).length;
+    if (!best || hidden < best.hidden) best = { mask, hidden };
   }
-  return lines.map(() => false);
+  return best ? best.mask : [];
 }
 
 function hasHeadingLine(text: string, headings: readonly string[]): boolean {
@@ -169,7 +173,7 @@ function partForLine(line: string): PromptPartKey | null {
 export function detectPromptFormat(text: string): PromptFormat {
   if (API_LABEL.test(text)) return 'api-label';
   if (hasHeadingLine(text, COLD_START_HEADINGS)) return 'cli-coldstart';
-  if (hasHeadingLine(text, OUTPUT_LANGUAGE_HEADINGS) && /"originTaskId":\d+/.test(text)) {
+  if (hasHeadingLine(text, OUTPUT_LANGUAGE_HEADINGS) && ORIGIN_TASK_ID.test(text)) {
     return 'cli-full';
   }
   return 'other';
@@ -204,7 +208,13 @@ export function detectPromptRole(text: string): PromptRole | null {
  * @returns The task id, or null when none is embedded / タスクID。無ければ null
  */
 export function extractPromptTaskId(text: string): number | null {
-  const origin = /"originTaskId":(\d+)/.exec(text);
+  // NOTE: The filing guide carries the builder's own id; task bodies and plans may
+  // quote other tasks' originTaskId earlier in the prompt.
+  const guide = splitPromptIntoParts(text)
+    .filter((s) => s.part === 'filingGuide')
+    .map((s) => s.text)
+    .join('\n');
+  const origin = ORIGIN_TASK_ID.exec(guide) ?? ORIGIN_TASK_ID.exec(text);
   if (origin) return Number(origin[1]);
   const path = /\/workflow\/tasks\/(\d+)\//.exec(text);
   return path ? Number(path[1]) : null;
@@ -213,8 +223,10 @@ export function extractPromptTaskId(text: string): number | null {
 /**
  * Split a prompt into contiguous segments at registered start headings.
  * Unregistered headings and anything inside code fences stay in the current
- * part; the system part closes only at SYSTEM_END_MARKERS. Text before the
- * first registered heading is `unclassified`.
+ * part; the system part closes only at SYSTEM_END_MARKERS. Every other
+ * registered heading starts a new segment, even for the same part, so each one
+ * counts as an occurrence. Text before the first registered heading is
+ * `unclassified`.
  *
  * @param text - Assembled prompt / 組み立て済みの指示文
  * @returns Segments whose texts concatenate back to `text` / 連結すると元に戻る区間の列
@@ -228,7 +240,7 @@ export function splitPromptIntoParts(text: string): PromptSegment[] {
   lines.forEach(({ start, line }, i) => {
     if (fenced[i]) return;
     const part = partForLine(line);
-    if (!part || part === current) return;
+    if (!part) return;
     if (current === 'system' && !startsWithAny(line, SYSTEM_END_MARKERS)) return;
     if (start > segStart) {
       segments.push({ part: current, start: segStart, text: text.slice(segStart, start) });
