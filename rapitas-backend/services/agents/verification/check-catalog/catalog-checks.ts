@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { runCmd, type CmdResult } from '../verify-command-runner';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from '../verification-check-types';
 import { TODO_CEILINGS } from './catalog';
+import { docsOnlyCheck, docsStyleCheck } from './docs-checks';
 import { attributeWorkingTree, scanForSecrets } from './presave-scan';
 
 /** Each script walks the whole repository; a minute is far above the measured run time. */
@@ -269,18 +270,21 @@ export async function attributionCheck(
  * @param workdir - Worktree root / worktree ルート
  * @param allChanged - Every changed path / 全変更パス
  * @param taskId - Task id for the attribution screen / 対象タスク
- * @returns The five checks / 検査結果
+ * @returns The five checks, plus docs-only and docs-style when every changed file is documentation / 検査結果
  */
 export async function runCatalogChecks(
   workdir: string,
   allChanged: string[],
   taskId?: number,
 ): Promise<VerificationCheck[]> {
-  return [
+  const checks = [
     await importGraphCheck(workdir, allChanged),
     await docsDriftCheck(workdir, allChanged),
     await todosCheck(workdir, allChanged),
     await secretCheck(workdir, allChanged),
     await attributionCheck(workdir, allChanged, taskId),
   ];
+  const docsOnly = docsOnlyCheck(allChanged);
+  if (docsOnly) checks.push(docsOnly, await docsStyleCheck(workdir, allChanged));
+  return checks;
 }
