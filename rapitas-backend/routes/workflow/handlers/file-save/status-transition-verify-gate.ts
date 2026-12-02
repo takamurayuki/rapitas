@@ -83,13 +83,28 @@ export async function runVerifySaveGate(params: {
       await import('../../../../services/workflow/plan-for-verify');
     const { loadMeasuredVerification } =
       await import('../../../../services/workflow/verify-claim-loader');
-    const verifyValidation = validateVerify(
+    const measured = await loadMeasuredVerification(taskId, savedContent);
+    const baseValidation = validateVerify(
       savedContent,
       await loadPlanContentForVerify(taskId),
-      await loadMeasuredVerification(taskId, savedContent),
+      measured,
     );
     // A stop during the measured read must neither bounce nor advance.
     assertOwnership?.();
+    // Task 1626: observe-only shadow run, then (flag-on only) stricter-only merge of criteria rejections.
+    const { observeDraftShadow, applyDraftRejections } =
+      await import('../../../../services/workflow/verify-draft/verify-draft-gate');
+    const recorded = await observeDraftShadow({
+      taskId,
+      content: savedContent,
+      measured,
+      validation: baseValidation,
+    });
+    // 観測の待機中に停止された保存は、修復にも完了にも進めない。
+    assertOwnership?.();
+    const verifyValidation = await applyDraftRejections(baseValidation, savedContent, measured, {
+      recorded,
+    });
     if (!verifyValidation.ok && verifyValidation.severity >= 80) {
       // A historical pass or PR does not establish that this HEAD passed.
       // Current validation failures must repair or hold; never infer completion
@@ -100,6 +115,7 @@ export async function runVerifySaveGate(params: {
       // repair attempts are exhausted.
       const { attemptVerifyRepair } =
         await import('../../../../services/workflow/verify-self-repair');
+      assertOwnership?.();
       const repair = await attemptVerifyRepair(
         taskId,
         currentStatus ?? null,
