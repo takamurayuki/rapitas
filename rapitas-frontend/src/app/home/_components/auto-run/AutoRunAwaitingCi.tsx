@@ -27,8 +27,9 @@ export function AutoRunAwaitingCi({ entries }: { entries: AwaitingCiEntry[] }) {
   return (
     <span
       data-testid="auto-run-awaiting-ci"
-      // ml-auto: the group sits on the right of the strip, before 「残り」 (asked 2026-12-03).
-      className="ml-auto inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-zinc-600 dark:text-zinc-300"
+      // NOTE: No ml-auto here — the strip's single spacer pushes this group and
+      // 「残り」 right together; two auto margins split the space into a gap.
+      className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-zinc-600 dark:text-zinc-300"
     >
       {/* ClockArrowUp = CI 待ち (ICON_POLICY). */}
       <ClockArrowUp className="h-3.5 w-3.5" aria-hidden="true" />

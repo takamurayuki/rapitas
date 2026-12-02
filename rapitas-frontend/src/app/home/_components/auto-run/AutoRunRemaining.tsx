@@ -39,7 +39,7 @@ export function AutoRunRemaining({
       aria-hidden={fits ? undefined : true}
       // NOTE: invisible + absolute instead of display:none — the width must stay measurable.
       className={`text-xs whitespace-nowrap text-zinc-500 dark:text-zinc-400 ${
-        fits ? 'ml-auto' : 'pointer-events-none invisible absolute top-0 left-0'
+        fits ? '' : 'pointer-events-none invisible absolute top-0 left-0'
       }`}
     >
       {t('progress.remaining', { count })}
