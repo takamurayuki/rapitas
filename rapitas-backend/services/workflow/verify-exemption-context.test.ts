@@ -1,0 +1,168 @@
+/**
+ * verify-exemption-context.test
+ *
+ * Task 1729: whether a check is required comes from the target repository's
+ * .github/quality-gates.json, read through the real loader into validateVerify.
+ * Only the database boundary is replaced.
+ */
+import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+interface StoredEvent {
+  eventType: string;
+  correlationId?: string;
+  payload: string;
+  createdAt: Date;
+}
+
+let events: StoredEvent[] = [];
+let task: Record<string, unknown> | null = null;
+let taskError: Error | null = null;
+
+mock.module('../../config/database', () => ({
+  prisma: {
+    task: {
+      findUnique: async () => {
+        if (taskError) throw taskError;
+        return task;
+      },
+    },
+    timelineEvent: {
+      create: async ({ data }: { data: Omit<StoredEvent, 'createdAt'> }) => {
+        events.push({ ...data, createdAt: new Date() });
+        return data;
+      },
+      findMany: async () => [...events].reverse(),
+      count: async () => events.length,
+    },
+  },
+}));
+
+const { loadVerifyExemptionContext } = await import('./verify-exemption-context');
+const { loadMeasuredVerification } = await import('./verify-claim-loader');
+const { recordJobStart, recordJobFinish } = await import('./verification-job-store');
+const { validateVerify } = await import('./phase-output-validator');
+
+const REPO_ROOT = resolve(import.meta.dir, '../../..');
+const temp = mkdtempSync(join(tmpdir(), 'rapitas-exemption-'));
+const originalOverride = process.env.RAPITAS_AUTOMERGE_CHECKS;
+
+afterAll(() => {
+  rmSync(temp, { recursive: true, force: true });
+  if (originalOverride === undefined) delete process.env.RAPITAS_AUTOMERGE_CHECKS;
+  else process.env.RAPITAS_AUTOMERGE_CHECKS = originalOverride;
+});
+
+/** A repository directory holding the given gates file body. */
+function repo(name: string, body: string | null): string {
+  const dir = join(temp, name);
+  mkdirSync(join(dir, '.github'), { recursive: true });
+  if (body !== null) writeFileSync(join(dir, '.github', 'quality-gates.json'), body);
+  return dir;
+}
+
+const gates = (mode: string) =>
+  JSON.stringify({
+    checks: [
+      { name: 'Anchor', job: 'anchor', mode: 'required' },
+      { name: 'Nightly Scan', job: 'nightly', mode },
+    ],
+  });
+
+const taskIn = (workingDirectory: string | null, themeDir: string | null = null) => ({
+  workingDirectory,
+  theme: themeDir ? { workingDirectory: themeDir } : null,
+  acceptanceCriteria: JSON.stringify(['一覧が読めないときは全部を数える']),
+  description: null,
+});
+
+const REPORT = `# 検証レポート
+## 検証結果サマリ
+全体判定: ⚠️ 一部失敗
+## テスト結果
+| Nightly Scan | ❌ | develop でも失敗 |
+## チェックリスト
+- 実装済み
+
+\`\`\`json:verify-claim
+{"version":1,"overall":"failure","runId":"r1","sha":"abc","tests":{"ran":true,"failed":0,"passed":3}}
+\`\`\`
+`;
+
+async function verdict() {
+  return validateVerify(REPORT, undefined, await loadMeasuredVerification(5, REPORT));
+}
+
+beforeEach(async () => {
+  events = [];
+  taskError = null;
+  task = null;
+  delete process.env.RAPITAS_AUTOMERGE_CHECKS;
+  await recordJobStart(5, 'r1', 'f', { operation: 'op', worktreePath: '/w', revision: 'abc' });
+  await recordJobFinish(5, 'r1', {
+    status: 'completed',
+    ok: true,
+    unverifiable: false,
+    checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 3, details: '' }],
+  });
+});
+
+describe('実際の一覧の読み取り', () => {
+  test('このリポジトリの quality-gates.json で必須と必須でないを分ける', async () => {
+    task = taskIn(REPO_ROOT);
+    const context = await loadVerifyExemptionContext(5);
+    expect(context?.requiredNames).toContain('Test Backend');
+    expect(context?.requiredNames).toContain('test-backend');
+    expect(context?.requiredNames).not.toContain('Full Suite (Advisory)');
+    expect(context?.nonRequiredNames).toContain('Full Suite (Advisory)');
+    expect(context?.nonRequiredNames).toContain('zizmor');
+    expect(context?.nonRequiredNames).toContain('osv-scanner');
+    expect(context?.nonRequiredNames).not.toContain('Test Backend');
+  });
+
+  test.each([
+    ['advisory', true],
+    ['required', false],
+    ['conditional', false],
+  ])('mode=%s なら判定は ok=%p', async (mode, ok) => {
+    task = taskIn(repo(`mode-${mode}`, gates(mode)));
+    expect((await verdict()).ok).toBe(ok);
+  });
+
+  test('タスクの指定がテーマより優先される', async () => {
+    task = taskIn(repo('own', gates('required')), repo('theme', gates('advisory')));
+    expect((await verdict()).ok).toBe(false);
+    task = taskIn(null, repo('theme', gates('advisory')));
+    expect((await verdict()).ok).toBe(true);
+  });
+
+  test('RAPITAS_AUTOMERGE_CHECKS は必須を増やす', async () => {
+    task = taskIn(repo('override', gates('advisory')));
+    process.env.RAPITAS_AUTOMERGE_CHECKS = 'Nightly Scan';
+    expect((await verdict()).ok).toBe(false);
+  });
+});
+
+describe('読めないときは全部を数える', () => {
+  test.each([
+    ['ファイル無し', () => taskIn(repo('missing', null))],
+    ['壊れた JSON', () => taskIn(repo('broken', '{oops'))],
+    ['必須の項目が無い一覧', () => taskIn(repo('empty', '{"checks":[]}'))],
+    ['場所無し', () => taskIn(null)],
+    ['相対パス', () => taskIn('.')],
+    ['完了条件が0件', () => ({ ...taskIn(REPO_ROOT), acceptanceCriteria: null })],
+    ['タスク無し', () => null],
+  ])('%s', async (_name, make) => {
+    task = make();
+    expect(await loadVerifyExemptionContext(5)).toBeUndefined();
+    expect((await verdict()).ok).toBe(false);
+  });
+
+  test('DB の例外', async () => {
+    taskError = new Error('db down');
+    expect(await loadVerifyExemptionContext(5)).toBeUndefined();
+    expect((await verdict()).summary).toContain('claims failure');
+  });
+});

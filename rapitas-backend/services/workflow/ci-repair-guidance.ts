@@ -11,4 +11,5 @@
  * primary checkout, killing the backend (task #996).
  */
 export const CI_REPAIR_WORKTREE_GUIDANCE =
-  '**CIの再現・修正は必ずこのタスクの worktree 内で行う。** primary checkout（メインのリポジトリ）へ `cd` したり `git -C <primary>` で参照したり（現在ブランチは cwd で `git branch --show-current`）、そこで `git pull` / `prisma` / `db:prepare` / `db:generate` を実行してはならない。backend プロセス（ポート3001）の停止・kill（Stop-Process / taskkill 等）も禁止。実行前フックが拒否し、インシデントとして記録される。起動したプロセスは自力で終了させず、PID・コマンド・起動理由を最終報告（verify に反映される）に記録する。';
+  '**CIの再現・修正は必ずこのタスクの worktree 内で行う。** primary checkout（メインのリポジトリ）へ `cd` したり `git -C <primary>` で参照したり（現在ブランチは cwd で `git branch --show-current`）、そこで `git pull` / `prisma` / `db:prepare` / `db:generate` を実行してはならない。backend プロセス（ポート3001）の停止・kill（Stop-Process / taskkill 等）も禁止。実行前フックが拒否し、インシデントとして記録される。起動したプロセスは自力で終了させず、PID・コマンド・起動理由を最終報告（verify に反映される）に記録する。' +
+  '\n\n**判定には必須の検査だけを使う。** 必須は対象リポジトリの `.github/quality-gates.json` の `required` と `conditional` の項目（読めなければ全部を必須とみなす）。必須でない検査の失敗は直す対象にせず、懸念として書く。';

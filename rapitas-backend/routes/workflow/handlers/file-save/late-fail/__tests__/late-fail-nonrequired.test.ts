@@ -1,0 +1,90 @@
+/**
+ * late-fail-nonrequired.test
+ *
+ * Task 1729: a report shaped like 1713's (failure claim, passing self
+ * verification, only advisory checks ❌) arriving after the passing save is not
+ * admitted as a failure; a required check's ❌ in the same shape still is.
+ */
+import { describe, expect, test } from 'bun:test';
+import { resolve } from 'node:path';
+import {
+  LATE_FAIL,
+  PASS_REPORT,
+  addRun,
+  countCause,
+  createVerifiedTask,
+  readTask,
+  readVerify,
+  saveVerify,
+} from './late-fail.fixture';
+
+const { recordJobStart, recordJobFinish } =
+  await import('../../../../../../services/workflow/verification-job-store');
+
+const REPO_ROOT = resolve(import.meta.dir, '../../../../../../..');
+
+const report = (rows: string) => `# 検証レポート
+
+## 検証結果サマリ
+全体判定: ⚠️ 一部失敗
+
+## テスト結果
+| 検査 | 判定 | 内容 |
+| --- | --- | --- |
+${rows}
+
+\`\`\`json:verify-claim
+{"version":1,"overall":"failure","runId":"r1729","sha":"abc","tests":{"ran":true,"failed":0,"passed":3}}
+\`\`\`
+`;
+
+const ADVISORY_ROWS =
+  '| Full Suite (Advisory) | ❌ | develop でも失敗 |\n| zizmor | ❌ | develop でも失敗 |';
+
+async function verifiedTaskWithJob() {
+  const task = await createVerifiedTask({
+    workingDirectory: REPO_ROOT,
+    acceptanceCriteria: JSON.stringify(['修正の回へ戻すかどうかをテストで固定する']),
+  });
+  await addRun(task.id, 'workflow-verifier');
+  await recordJobStart(task.id, 'r1729', 'f', {
+    operation: 'op',
+    worktreePath: '/w',
+    revision: 'abc',
+  });
+  await recordJobFinish(task.id, 'r1729', {
+    status: 'completed',
+    ok: true,
+    unverifiable: false,
+    checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 3, details: '' }],
+  });
+  return task;
+}
+
+describe('合格の保存後に届く failure 主張', () => {
+  test('必須でない検査だけなら失敗として受け付けない', async () => {
+    const task = await verifiedTaskWithJob();
+
+    await expect(saveVerify(task.id, report(ADVISORY_ROWS))).rejects.toThrow(
+      'Invalid workflow transition',
+    );
+
+    expect((await readTask(task.id)).workflowStatus).toBe('verify_done');
+    expect(await readVerify(task.id)).toBe(PASS_REPORT);
+    expect(await countCause(task.id, LATE_FAIL)).toBe(0);
+    expect(await countCause(task.id, 'verify_repair')).toBe(0);
+  });
+
+  test('必須の検査が ❌ なら受け付けて差し戻す', async () => {
+    const task = await verifiedTaskWithJob();
+
+    const { body } = await saveVerify(
+      task.id,
+      report(`${ADVISORY_ROWS}\n| Test Backend | ❌ | 失敗 |`),
+    );
+
+    expect(body.lateFailAdmitted).toBe(true);
+    expect(await countCause(task.id, LATE_FAIL)).toBe(1);
+    expect(await countCause(task.id, 'verify_repair')).toBe(1);
+  });
+});
