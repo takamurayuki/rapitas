@@ -6,6 +6,7 @@
  * area no longer buys a premium model.
  */
 import { describe, test, expect } from 'bun:test';
+import { resolveJuryUnavailableRisk } from './jury-unavailable-risk';
 import { isRiskyDeclaredPath, resolveRiskFromEvidence } from './risk-evidence';
 
 const NL = String.fromCharCode(10);
@@ -105,5 +106,99 @@ describe('resolveRiskFromEvidence', () => {
 
   test('a plan with no readable path and no verdict yields no evidence', () => {
     expect(resolveRiskFromEvidence({ planContent: '# 実装計画' + NL + '手順を書く' })).toBeNull();
+  });
+});
+
+const FENCE = BT.repeat(3);
+const fenceBlock = (body: string) => doc(`${FENCE}json:plan-declaration`, body, FENCE);
+const declaration = (files: string[]) =>
+  fenceBlock(JSON.stringify({ version: 1, files, commands: [], externalHosts: [] }));
+const SCHEMA = 'rapitas-backend/prisma/schema/agents.prisma';
+const ORDINARY = 'rapitas-backend/services/workflow/routing-policy.ts';
+const cited = `| 既存の列の場所 | ${code(SCHEMA)} |`;
+const HIGH_RESEARCH = doc('## リスク判定', 'リスク: 高', '対象領域: 認証');
+
+describe('plan change targets: declaration fence first', () => {
+  test.each([
+    {
+      name: 'schema declared in the fence, no backticked path in the prose',
+      input: { planContent: declaration([SCHEMA]) },
+      high: true,
+      source: 'declared_files',
+    },
+    {
+      name: 'schema only cited in the prose, not declared',
+      input: { planContent: doc(declaration([ORDINARY]), cited) },
+      high: false,
+      source: 'evidence_clear',
+    },
+    {
+      name: 'schema not declared but present in the diff',
+      input: { planContent: declaration([ORDINARY]), changedFiles: [ORDINARY, SCHEMA] },
+      high: true,
+      source: 'diff_paths',
+    },
+    {
+      name: 'old plan without a fence naming the schema in the prose',
+      input: { planContent: doc('### 変更', cited) },
+      high: true,
+      source: 'declared_files',
+    },
+    {
+      // The schema sits outside 変更予定ファイル: reading parsePlanDeclaration's
+      // fallback files instead of the whole prose would miss it.
+      name: 'broken fence JSON falls back to the whole prose',
+      input: {
+        planContent: doc(
+          '## 変更予定ファイル',
+          `- ${code(ORDINARY)}`,
+          '## 調査',
+          cited,
+          fenceBlock(`{"version":1,"files":["${ORDINARY}"`),
+        ),
+      },
+      high: true,
+      source: 'declared_files',
+    },
+    {
+      name: 'fence with an empty files list falls back to the prose',
+      input: { planContent: doc(declaration([]), cited) },
+      high: true,
+      source: 'declared_files',
+    },
+    {
+      name: 'low-risk declaration with a high research verdict',
+      input: { planContent: declaration([ORDINARY]), researchContent: HIGH_RESEARCH },
+      high: true,
+      source: 'research_verdict',
+    },
+    {
+      name: 'low-risk declaration alone counts as evidence',
+      input: { planContent: declaration([ORDINARY]) },
+      high: false,
+      source: 'evidence_clear',
+    },
+  ])('$name', ({ input, high, source }) => {
+    const r = resolveJuryUnavailableRisk(input);
+    expect({ high: r.high, source: r.source }).toEqual({ high, source });
+  });
+
+  test('task 1709 shape: four declared files, schema cited in a table row', () => {
+    const planContent = doc(
+      '## 既存の列',
+      '| 内容 | 場所 |',
+      '| --- | --- |',
+      cited,
+      '## 変更予定ファイル',
+      declaration([
+        'rapitas-backend/services/agents/execution-turn-metrics.ts',
+        'rapitas-backend/services/agents/execution-turn-metrics.test.ts',
+        'rapitas-backend/scripts/measure-turns.ts',
+        'docs/measurements/implementer-turns.md',
+      ]),
+    );
+    const r = resolveRiskFromEvidence({ planContent });
+    expect(r?.high).toBe(false);
+    expect(r?.source).toBe('evidence_clear');
   });
 });
