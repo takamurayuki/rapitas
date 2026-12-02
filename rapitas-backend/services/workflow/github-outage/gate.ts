@@ -228,6 +228,17 @@ export function rememberGithubOutageCandidates(candidates: Candidate[]): void {
  * @returns True to skip `process` / process を呼ばないなら true
  */
 export async function outageHoldsCandidate(c: Candidate): Promise<boolean> {
+  try {
+    return await decideHold(c);
+  } catch (err) {
+    // Fail closed only while an outage is known: then a gate error must not let process() bounce.
+    const s = getOutageState();
+    log.warn({ err, taskId: c.taskId }, '[github-outage] Hold decision failed');
+    return !!s.episode || !!s.waiting[String(c.taskId)];
+  }
+}
+
+async function decideHold(c: Candidate): Promise<boolean> {
   const s = getOutageState();
   const now = deps().now();
   const key = String(c.taskId);
@@ -264,16 +275,10 @@ export async function outageHoldsCandidate(c: Candidate): Promise<boolean> {
     applies = !!repo && ep.suspectedRepos.includes(repo);
   }
   if (!applies) return false;
+  // prettier-ignore
   s.waiting[key] ??= {
-    taskId: c.taskId,
-    prNumber: c.prNumber,
-    cwd: c.cwd,
-    repo: repoOfTask(c.taskId),
-    phase: 'held',
-    heldAt: now,
-    episodeId: ep.id,
-    kind: ep.kind,
-    episodeStartedAt: ep.startedAt,
+    taskId: c.taskId, prNumber: c.prNumber, cwd: c.cwd, repo: repoOfTask(c.taskId), phase: 'held',
+    heldAt: now, episodeId: ep.id, kind: ep.kind, episodeStartedAt: ep.startedAt,
   };
   const tag = `${c.taskId}:${ep.id}`;
   if (!s.heldLogged.includes(tag)) {

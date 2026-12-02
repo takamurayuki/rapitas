@@ -103,6 +103,34 @@ describe('outage: process() is never entered', () => {
   });
 });
 
+describe('a failing hold decision', () => {
+  const failingClock = () =>
+    gate._setGithubOutageDepsForTests({
+      now: () => {
+        throw new Error('clock broke');
+      },
+      fetchStatus: async () => status,
+    });
+
+  test('during a known outage it still holds: no ci_repair', async () => {
+    status = OUTAGE;
+    fx.tasks = [{ taskId: 15, prNumber: 105 }];
+    fx.checks.set(105, 'fail');
+    await watcher.tick(); // the episode is open
+    failingClock();
+    await watcher.tick();
+    expect(spies.handleCiFailure).toHaveBeenCalledTimes(0);
+  });
+
+  test('with no outage it behaves as before: ci_repair runs', async () => {
+    fx.tasks = [{ taskId: 16, prNumber: 106 }];
+    fx.checks.set(106, 'fail');
+    failingClock();
+    await watcher.tick();
+    expect(spies.handleCiFailure).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('suspected: the whole repository waits (d3=B)', () => {
   test('a symptom on PR A holds red PR B in the same repo; PR C in another repo proceeds', async () => {
     fx.tasks = [
