@@ -26,6 +26,24 @@ export function isSuccessfulClose(code: number | null, state: ProcessRunnerState
 }
 
 /**
+ * Token fields of the result, plus `costUsd: 0`.
+ *
+ * NOTE: `costUsd: 0` is here only so the token columns get persisted:
+ * execution-persistence.ts writes inputTokens/outputTokens/cacheReadInputTokens
+ * solely when costUsd is non-null. Codex has no price table (the column
+ * defaults to 0 anyway), so removing it makes all three columns 0 again.
+ */
+function usageFields(state: ProcessRunnerState) {
+  const usage = state.codexUsage;
+  return {
+    costUsd: 0,
+    inputTokens: usage?.input ?? 0,
+    cacheReadInputTokens: usage?.cacheRead ?? 0,
+    outputTokens: usage?.output ?? 0,
+  };
+}
+
+/**
  * Build execution result from process close.
  */
 export function buildCloseResult(
@@ -60,6 +78,7 @@ export function buildCloseResult(
       questionKey,
       claudeSessionId: state.codexSessionId || undefined,
       modelName: state.actualModel || config.model,
+      ...usageFields(state),
       ...resourceStats,
     };
   }
@@ -86,6 +105,7 @@ export function buildCloseResult(
     claudeSessionId: state.codexSessionId || undefined,
     modelName: state.actualModel || config.model,
     errorMessage,
+    ...usageFields(state),
     ...resourceStats,
   };
 }

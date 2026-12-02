@@ -467,12 +467,12 @@ If verify.md has failures or unresolved concerns — do NOT commit/push/PR. Repo
 
 ## 8. Component Splitting Policy
 
-@COMPONENT_SPLITTING_POLICY.md
+Read `.claude/COMPONENT_SPLITTING_POLICY.md` when splitting an oversized file, or when adding a paginated list (the shared `Pagination` is mandatory). It is not imported on every turn.
 
 ## 9. Folder Organization Policy
 
-@FOLDER_ORGANIZATION_POLICY.md
+Read `.claude/FOLDER_ORGANIZATION_POLICY.md` when adding files to a directory or reorganizing folders (more than 10 files at one level means split). It is not imported on every turn.
 
 ## 10. Icon Consistency Policy
 
-@ICON_POLICY.md
+Read `.claude/ICON_POLICY.md` when adding or changing a lucide icon in a .tsx (one meaning, one glyph; `local/no-icon-collision` also lints it). It is not imported on every turn.
