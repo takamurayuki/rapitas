@@ -127,6 +127,7 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     const env = m.parts.find((p) => p.part === 'environment');
     expect(env?.occurrences).toBe(2);
     expect(env?.chars).toBe('## 実行環境\na\n'.length + '## 実行環境\nc'.length);
+    expect(env?.estimatedTokens).toBe(11); // CJK 1 each, others 4 chars per token, per segment
     expect(m.parts.some((p) => p.part === 'wrapper')).toBe(false);
     expect(sumChars(text)).toBe(text.length);
   });
@@ -135,6 +136,30 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     const text = '# タスク情報\n```markdown\n## 実装フェーズ（厳守）\n# タスク情報\n```\n末尾';
     const segments = splitPromptIntoParts(text);
     expect(segments.map((s) => s.part)).toEqual(['taskDescription']);
+    expect(sumChars(text)).toBe(text.length);
+  });
+
+  it('closes a fence that is never closed at the next registered heading (stored 9640)', () => {
+    const text = [
+      '# タスク情報',
+      'ログ:',
+      '```text',
+      '[ExecLog:7659] 途中で切れたログ',
+      '## 最近の失敗エピソード（直近の実行で実際に起きたこと）',
+      '- x',
+      '## 実装フェーズ（厳守）',
+      '## 起票の振り分け（懸念バックログ と アイデアボックス）',
+      '```bash',
+      '## 関連する知識ベース',
+      '```',
+    ].join('\n');
+    expect(splitPromptIntoParts(text).map((s) => s.part)).toEqual([
+      'taskDescription',
+      'memoryKnowledge',
+      'phaseRules',
+      'filingGuide',
+    ]);
+    expect(detectPromptRole(text)).toBe('implementer');
     expect(sumChars(text)).toBe(text.length);
   });
 
@@ -149,12 +174,6 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     const crlf = SYNTHETIC.replace(/\n/g, '\r\n');
     expect(sumChars(crlf)).toBe(crlf.length);
     expect(partNames(crlf)).toEqual(partNames(SYNTHETIC));
-  });
-
-  it('estimates tokens per part and in total', () => {
-    const m = measurePromptParts(SYNTHETIC);
-    expect(m.totalEstimatedTokens).toBeGreaterThan(0);
-    for (const p of m.parts) expect(p.estimatedTokens).toBeGreaterThan(0);
   });
 });
 
@@ -232,6 +251,8 @@ describe('detectPromptFormat / detectPromptRole / extractPromptTaskId', () => {
 });
 
 describe('alignment with the real builders', () => {
+  const FIXED_CLI_PARTS =
+    'system outputLanguage existingFeatureGate taskDescription phaseRules filingGuide'.split(' ');
   const roles: Array<[WorkflowRole, WorkflowFileType | null]> = [
     ['researcher', 'research'],
     ['planner', 'plan'],
@@ -250,18 +271,8 @@ describe('alignment with the real builders', () => {
           transition: transitionFor(role, outputFile),
         });
         const m = measurePromptParts(prompt);
-        const names = m.parts.map((p) => p.part);
-        for (const part of [
-          'system',
-          'outputLanguage',
-          'existingFeatureGate',
-          'phaseRules',
-          'filingGuide',
-        ]) {
-          expect(names).toContain(part);
-        }
-        expect(names).toContain('taskDescription');
-        expect(names).not.toContain('unclassified');
+        // Exact order: a renamed builder heading folds into the previous part and fails here.
+        expect(m.parts.map((p) => p.part)).toEqual(FIXED_CLI_PARTS);
         expect(m.format).toBe('cli-full');
         expect(m.role).toBe(role);
         expect(m.taskId).toBe(1716);

@@ -131,30 +131,38 @@ export function extractPromptTaskId(text: string): number | null {
  * @returns Segments whose texts concatenate back to `text` / 連結すると元に戻る区間の列
  */
 export function splitPromptIntoParts(text: string): PromptSegment[] {
+  const lines: Array<{ start: number; line: string; fence: boolean }> = [];
+  for (let start = 0; start < text.length; ) {
+    const nl = text.indexOf('\n', start);
+    const end = nl === -1 ? text.length : nl;
+    // NOTE: Strip only for matching; offsets stay on the original string so CRLF sums still match.
+    const line = text.slice(start, end).replace(/\r$/, '');
+    lines.push({ start, line, fence: FENCE.test(line) });
+    start = nl === -1 ? text.length : nl + 1;
+  }
+  let fencesAfter = lines.filter((l) => l.fence).length;
   const segments: PromptSegment[] = [];
   let current: PromptPartKey = 'unclassified';
   let segStart = 0;
   let inFence = false;
-  let lineStart = 0;
-  while (lineStart < text.length) {
-    const nl = text.indexOf('\n', lineStart);
-    const lineEnd = nl === -1 ? text.length : nl;
-    // NOTE: Strip only for matching; offsets stay on the original string so CRLF sums still match.
-    const line = text.slice(lineStart, lineEnd).replace(/\r$/, '');
-    if (FENCE.test(line)) {
+  for (const { start, line, fence } of lines) {
+    if (fence) {
+      fencesAfter -= 1;
       inFence = !inFence;
-    } else if (!inFence) {
-      const part = partForLine(line);
-      const closesSystem = current !== 'system' || startsWithAny(line, SYSTEM_END_MARKERS);
-      if (part && part !== current && closesSystem) {
-        if (lineStart > segStart) {
-          segments.push({ part: current, start: segStart, text: text.slice(segStart, lineStart) });
-        }
-        current = part;
-        segStart = lineStart;
-      }
+      continue;
     }
-    lineStart = nl === -1 ? text.length : nl + 1;
+    const part = partForLine(line);
+    // NOTE: A fence that is never closed (a log or description cut mid-block) would
+    // swallow every later part. With an even number of fence lines left, the open
+    // fence has no closer, so a registered heading ends it (93 of 2,867 stored prompts).
+    if (inFence && part && fencesAfter % 2 === 0) inFence = false;
+    if (inFence || !part || part === current) continue;
+    if (current === 'system' && !startsWithAny(line, SYSTEM_END_MARKERS)) continue;
+    if (start > segStart) {
+      segments.push({ part: current, start: segStart, text: text.slice(segStart, start) });
+    }
+    current = part;
+    segStart = start;
   }
   if (text.length > segStart) {
     segments.push({ part: current, start: segStart, text: text.slice(segStart) });
