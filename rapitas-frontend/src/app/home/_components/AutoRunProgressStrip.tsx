@@ -12,7 +12,7 @@
  */
 import Link from 'next/link';
 import { useRef } from 'react';
-import { Hourglass, Repeat } from 'lucide-react';
+import { Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useElapsedTime } from '@/hooks/common/useElapsedTime';
 import type {
@@ -23,6 +23,7 @@ import type {
 } from '@/hooks/workflow/useThemeAutoRun';
 import { AutoRunAwaitingCi } from './auto-run/AutoRunAwaitingCi';
 import { AutoRunRemaining } from './auto-run/AutoRunRemaining';
+import { AutoRunRework } from './auto-run/AutoRunRework';
 import { useOptionalFits } from './auto-run/fit-one-line';
 import { isProgressStripVisible } from './auto-run/strip-visibility';
 import {
@@ -144,13 +145,8 @@ export function AutoRunProgressStrip({
   const rework = currentTask?.rework;
   const fromPhase = rework ? phaseSendBackLeft(rework, currentTask?.workflowMode) : null;
   const toPhase = rework ? phaseOfStatus(rework.lastToStatus, currentTask?.workflowMode) : null;
-  const reworkRoute =
-    rework && fromPhase && toPhase
-      ? t('progress.reworkRoute', {
-          from: t(`progress.steps.${fromPhase}`),
-          to: t(`progress.steps.${toPhase}`),
-        })
-      : null;
+  const reworkFrom = rework && fromPhase && toPhase ? t(`progress.steps.${fromPhase}`) : null;
+  const reworkTo = rework && fromPhase && toPhase ? t(`progress.steps.${toPhase}`) : null;
   const startMs = startedAt ? new Date(startedAt).getTime() : NaN;
   const minutes = Number.isNaN(startMs)
     ? null
@@ -231,17 +227,7 @@ export function AutoRunProgressStrip({
           )}
 
           {!other && currentTask.rework && (
-            // Repeat = 修復反復 (ICON_POLICY): the same concept, counted per task.
-            <span
-              data-testid="auto-run-rework"
-              className="inline-flex items-center gap-1 text-xs whitespace-nowrap text-amber-600 dark:text-amber-400"
-            >
-              <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="font-medium">
-                {t('progress.rework', { count: currentTask.rework.count })}
-              </span>
-              {reworkRoute && <span>{reworkRoute}</span>}
-            </span>
+            <AutoRunRework count={currentTask.rework.count} from={reworkFrom} to={reworkTo} />
           )}
         </>
       ) : (
