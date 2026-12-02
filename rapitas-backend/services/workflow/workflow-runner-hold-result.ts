@@ -15,6 +15,12 @@ import type { WorkflowAdvanceResult } from './workflow-agent-executor';
 import type { QueueItem } from './workflow-queue';
 import type { GuardedQueue } from './workflow-runner-queue-guard';
 import { logPhaseFailure } from './workflow-runner-item-helpers';
+import {
+  handleWallClockTimeoutFailure,
+  isWallClockTimeoutError,
+  type WallClockHaltDeps,
+} from './wall-clock-repeat-halt';
+import { breakWallClockStreak } from './wall-clock-streak';
 import { isParkableResult, type ParkMark } from './auto-run/parallel/parked-mark';
 import { parkAndReleaseSlot, type ParkReleaseDeps } from './auto-run/parallel/park-release';
 
@@ -42,6 +48,7 @@ export interface HoldSettleDeps extends ParkReleaseDeps {
   prisma?: PrismaClient;
   park?: typeof parkAndReleaseSlot;
   now?: () => Date;
+  wallClockNotify?: WallClockHaltDeps['notify'];
 }
 
 async function defaultPrisma(): Promise<PrismaClient> {
@@ -140,7 +147,11 @@ export async function settleHeldOrFailedAdvance(
   deps: HoldSettleDeps = {},
 ): Promise<boolean> {
   const { queue, item, currentStatus } = ctx;
-  if (!result.skipped && result.success) return false;
+  if (!result.skipped && result.success) {
+    // Task 1715: a run that ended any other way cuts the timeout streak.
+    if (!result.holdKind) await breakWallClockStreak(item.taskId, currentStatus, deps.prisma);
+    return false;
+  }
   if ((await tryPark(ctx, result, deps)) === 'handled') return true;
 
   // Another trigger already holds the task's execution lock and is
@@ -164,6 +175,35 @@ export async function settleHeldOrFailedAdvance(
   // generic "Max retries (3) exceeded" surfaced — which hid root causes
   // like "role has no agent assigned" behind a silent retry loop.
   logPhaseFailure(log, item.taskId, currentStatus, result);
+  // Task 1715: the second wall-clock timeout in a row for this phase halts the task
+  // instead of re-queuing a third identical run (1693 burned four runs in two hours).
+  if (!isWallClockTimeoutError(result.error)) {
+    if (!result.holdKind) await breakWallClockStreak(item.taskId, currentStatus, deps.prisma);
+  } else {
+    const startedAt = item.startedAt ? new Date(item.startedAt).getTime() : null;
+    const { halted } = await handleWallClockTimeoutFailure(
+      {
+        taskId: item.taskId,
+        phase: currentStatus,
+        error: result.error,
+        durationMs:
+          startedAt == null
+            ? null
+            : Math.max(0, (deps.now?.() ?? new Date()).getTime() - startedAt),
+        outputTail: result.output ?? null,
+      },
+      { prisma: deps.prisma, now: deps.now, notify: deps.wallClockNotify },
+    );
+    if (halted) {
+      // 'cancelled' like the halt guard: no retry is consumed; the release re-enqueues.
+      await queue.updateStatus(item.id, 'cancelled', {
+        errorMessage: result.error ?? undefined,
+        currentPhase: currentStatus,
+      });
+      ctx.broadcast(item.id, item.taskId, 'execution_failed', currentStatus);
+      return true;
+    }
+  }
   // Persist the reason on the queue item so it is visible after retries.
   const outcome = await queue.retryIfPossible(item.id, result.error ?? undefined);
   if (outcome !== 'superseded') {
