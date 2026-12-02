@@ -132,6 +132,68 @@ describe('createTurnProfileStore', () => {
     expect(log.corruptLines).toBe(3);
   });
 
+  test.each([
+    ['Read', 1, 2],
+    ['Read', { file: 'a.ts' }, 2],
+    ['NotebookRead', ['a.ipynb'], 2],
+    ['Read', 1, 1],
+  ])('不正なパスを集計へ渡さない: %s / %j / %i行', (tool, path, count) => {
+    const store = createTurnProfileStore({ baseDir });
+    mkdirSync(join(baseDir, 'tool-calls'), { recursive: true });
+    const line = JSON.stringify({ tool, at: AT.toISOString(), path });
+    appendFileSync(fileFor(1), `${line}\n`.repeat(count));
+    const log = store.readToolCalls(1)!;
+    const profile = buildExecutionTurnProfile(row(), log, { recordingSince: SINCE });
+    expect(log.records).toEqual([]);
+    expect(profile.corruptLines).toBe(count);
+    expect(profile.toolCalls!.total).toBe(0);
+    expect(profile.reads).toEqual({
+      totalReads: 0,
+      distinctFiles: 0,
+      repeatReads: 0,
+      identicalRepeatReads: 0,
+      perFile: [],
+    });
+  });
+
+  test.each([
+    { path: null },
+    { path: false },
+    { range: 1 },
+    { range: {} },
+    { range: [] },
+    { range: null },
+    { range: false },
+    { at: undefined },
+    { at: 1 },
+    { at: null },
+    { at: {} },
+    { at: [] },
+    { tool: undefined },
+    { tool: 1 },
+    { truncated: 'true' },
+  ])('不正な保存フィールドを除外し前後の正常行を集計する: %j', (fields) => {
+    const store = createTurnProfileStore({ baseDir });
+    store.recordToolCall(1, 'Read', { file_path: 'a.ts', offset: 1, limit: 10 });
+    appendFileSync(
+      fileFor(1),
+      `${JSON.stringify({ tool: 'Read', at: AT.toISOString(), path: 'a.ts', ...fields })}\n`,
+    );
+    store.recordToolCall(1, 'Read', { file_path: 'a.ts', offset: 1, limit: 10 });
+    const log = store.readToolCalls(1)!;
+    const profile = buildExecutionTurnProfile(row(), log, { recordingSince: SINCE });
+    expect(log.records).toHaveLength(2);
+    expect(profile).toMatchObject({ corruptLines: 1, truncated: false });
+    expect(profile.toolCalls!.total).toBe(2);
+    expect(profile.reads).toEqual({
+      totalReads: 2,
+      distinctFiles: 1,
+      repeatReads: 1,
+      identicalRepeatReads: 1,
+      perFile: [{ path: 'a.ts', count: 2 }],
+    });
+  });
+
   test('a read failure throws and leaves no counter behind', () => {
     const store = createTurnProfileStore({ baseDir, maxLines: 1 });
     // A directory where the file should be makes every read fail.

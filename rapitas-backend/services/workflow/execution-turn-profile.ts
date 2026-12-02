@@ -1,11 +1,7 @@
 /**
- * execution-turn-profile
- *
- * Records every tool call of an execution as NDJSON
- * (`<logs dir>/tool-calls/<executionId>.ndjson`) and aggregates one execution's
- * turns, calls per category and re-reads of the same file (task 1709).
- * Kept apart from `plan-ops` so read-only calls never reach the plan-deviation
- * judge. Does not compute distributions across executions.
+ * 実行ごとの手数・ツール呼び出し・再読み取りを記録、集計する（#1709）。
+ * 保存先は <logs dir>/tool-calls/<executionId>.ndjson。plan-ops と分離し、
+ * 読み取り系を逸脱判定に渡さない。実行間の分布集計は対象外。
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'fs';
 import { dirname, join } from 'path';
@@ -114,8 +110,7 @@ const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map([
 ]);
 
 /**
- * Build the stored line for one tool call. Never throws on a malformed input.
- *
+ * 生のツール入力から保存行を作る。不正な入力値でも例外を出さない。
  * @param toolName - tool_use name / ツール名
  * @param input - Raw tool_use input / 生のツール入力
  * @param at - Time of the call / 呼び出し時刻
@@ -143,8 +138,15 @@ function parseToolCallFile(file: string): ToolCallLog {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line) as Partial<ToolCallRecord> & { truncated?: boolean };
-      if (parsed.truncated) log.truncated = true;
-      else if (typeof parsed.tool === 'string') log.records.push(parsed as ToolCallRecord);
+      if (parsed.truncated === true) log.truncated = true;
+      else if (
+        parsed.truncated === undefined &&
+        typeof parsed.tool === 'string' &&
+        typeof parsed.at === 'string' &&
+        (parsed.path === undefined || typeof parsed.path === 'string') &&
+        (parsed.range === undefined || typeof parsed.range === 'string')
+      )
+        log.records.push(parsed as ToolCallRecord);
       else log.corruptLines++;
     } catch {
       // A line cut off by a crash or a concurrent append is counted, not fatal.
@@ -155,10 +157,9 @@ function parseToolCallFile(file: string): ToolCallLog {
 }
 
 /**
- * Create a tool-call store.
- *
- * @param options - Base directory (tests inject a temp dir) and line cap / 保存先と行数上限
- * @returns Store bound to `<baseDir>/tool-calls` / ストア
+ * ツール呼び出しストアを作る。
+ * @param options - 保存先（テストでは一時ディレクトリ）と行数上限
+ * @returns `<baseDir>/tool-calls` に保存するストア
  */
 export function createTurnProfileStore(
   options: { baseDir?: string; maxLines?: number } = {},
