@@ -184,7 +184,14 @@ export interface GithubOutageSnapshot {
   kind: OutageKind;
   startedAt: number | null;
   reasons: string[];
-  waiting: { taskId: number; prNumber: number; phase: WaitEntry['phase']; since: number }[];
+  waiting: {
+    taskId: number;
+    prNumber: number;
+    phase: WaitEntry['phase'];
+    kind: WaitEntry['kind'];
+    episodeStartedAt: number;
+    since: number;
+  }[];
 }
 
 /**
@@ -202,6 +209,8 @@ export function getGithubOutageSnapshot(): GithubOutageSnapshot {
       taskId: w.taskId,
       prNumber: w.prNumber,
       phase: w.phase,
+      kind: w.kind,
+      episodeStartedAt: w.episodeStartedAt,
       since: w.phase === 'rechecking' ? (w.recoveredAt ?? w.heldAt) : w.heldAt,
     })),
   };

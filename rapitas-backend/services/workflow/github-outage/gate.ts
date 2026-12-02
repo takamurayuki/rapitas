@@ -42,6 +42,9 @@ let injected: GithubOutageDeps | null = null;
 let statusCache: { at: number; verdict: StatusVerdict } | null = null;
 const deps = (): GithubOutageDeps => injected ?? defaultGithubOutageDeps();
 
+/** The side effects in force (injected under test). */
+export const outageDeps = deps;
+
 /**
  * Test-only: replace the side effects (status page, gh, clock). null restores the defaults.
  *
@@ -63,19 +66,10 @@ async function readStatus(now: number): Promise<StatusVerdict> {
 
 function memoryOf(s: OutageState, ref: CandidateRef, now: number): PrMemory {
   const key = prKey(ref.taskId, ref.prNumber);
+  // prettier-ignore
   s.prs[key] ??= {
-    taskId: ref.taskId,
-    prNumber: ref.prNumber,
-    cwd: ref.cwd,
-    repo: null,
-    baseRef: null,
-    headSha: null,
-    headFirstSeenAt: now,
-    hasRunHistory: false,
-    lastProbeAt: 0,
-    symptom: { kind: 'none' },
-    nudges: 0,
-    lastNudgeAt: 0,
+    taskId: ref.taskId, prNumber: ref.prNumber, cwd: ref.cwd, repo: null, baseRef: null, headSha: null,
+    headFirstSeenAt: now, hasRunHistory: false, lastProbeAt: 0, symptom: { kind: 'none' }, nudges: 0, lastNudgeAt: 0,
   };
   return s.prs[key];
 }

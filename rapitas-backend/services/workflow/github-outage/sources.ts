@@ -37,6 +37,8 @@ export interface GithubOutageDeps {
   rerun: (cwd: string, runId: number) => Promise<boolean>;
   cancel: (cwd: string, runId: number) => Promise<boolean>;
   updateBranch: (cwd: string, prNumber: number) => Promise<boolean>;
+  /** The PR's head SHA and repository URL (for the verify-repair hold). */
+  readPrHead: (cwd: string, prNumber: number) => Promise<{ sha: string; repo: string } | null>;
   createEmptyCommit: (
     cwd: string,
     ref: string,
@@ -178,6 +180,16 @@ const realDeps: GithubOutageDeps = {
   rerun: (cwd, id) => ghOk(cwd, ['run', 'rerun', String(id)]),
   cancel: (cwd, id) => ghOk(cwd, ['run', 'cancel', String(id)]),
   updateBranch: (cwd, n) => ghOk(cwd, ['pr', 'update-branch', String(n)]),
+  readPrHead: async (cwd, n) => {
+    try {
+      const pr = await ghJson<{ headRefOid: string; url: string }>(cwd, [
+        'pr', 'view', String(n), '--json', 'headRefOid,url',
+      ]); // prettier-ignore
+      return { sha: pr.headRefOid, repo: pr.url.split('/pull/')[0] ?? pr.url };
+    } catch {
+      return null;
+    }
+  },
   createEmptyCommit: createEmptyCommitReal,
 };
 
@@ -191,6 +203,7 @@ const inertDeps: GithubOutageDeps = {
   rerun: async () => false,
   cancel: async () => false,
   updateBranch: async () => false,
+  readPrHead: async () => null,
   createEmptyCommit: async () => ({ ok: false, moved: false }),
 };
 

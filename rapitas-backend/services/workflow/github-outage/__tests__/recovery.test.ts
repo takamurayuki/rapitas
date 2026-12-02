@@ -7,7 +7,15 @@
  * watcher tick with a fake GitHub whose runs change state as gh would.
  */
 import { describe, test, expect, beforeAll, beforeEach } from 'bun:test';
-import { fx, spies, installWatcherHarness, resetHarness, statusWith, probeOf, run } from './watcher-harness';
+import {
+  fx,
+  spies,
+  installWatcherHarness,
+  resetHarness,
+  statusWith,
+  probeOf,
+  run,
+} from './watcher-harness';
 import type { RunInfo, StatusSummary } from '../classify';
 import type { EmptyCommitResult } from '../sources';
 
@@ -92,7 +100,10 @@ beforeEach(() => {
         return false;
       }
       const owner = [...prs.values()].find((p) => p.runs.includes(r));
-      Object.assign(r, { attempt: (r.attempt ?? 1) + 1, conclusion: owner?.nextConclusion ?? 'success' });
+      Object.assign(r, {
+        attempt: (r.attempt ?? 1) + 1,
+        conclusion: owner?.nextConclusion ?? 'success',
+      });
       return true;
     },
     cancel: async (_cwd, id) => {
@@ -117,7 +128,13 @@ beforeEach(() => {
 });
 
 function addPr(taskId: number, prNumber: number, pr: Partial<FakePr>): FakePr {
-  const full: FakePr = { headSha: 'sha1', mergeState: 'BLOCKED', runs: [], nextConclusion: 'success', ...pr };
+  const full: FakePr = {
+    headSha: 'sha1',
+    mergeState: 'BLOCKED',
+    runs: [],
+    nextConclusion: 'success',
+    ...pr,
+  };
   prs.set(prNumber, full);
   fx.tasks.push({ taskId, prNumber });
   return full;
@@ -131,7 +148,11 @@ async function tickAt(m: number, opts: { keepChecks?: boolean } = {}): Promise<v
       const r = p.runs[0];
       fx.checks.set(
         n,
-        !r || r.status !== 'completed' ? 'pending' : ['success', 'skipped'].includes(r.conclusion ?? '') ? 'pass' : 'fail',
+        !r || r.status !== 'completed'
+          ? 'pending'
+          : ['success', 'skipped'].includes(r.conclusion ?? '')
+            ? 'pass'
+            : 'fail',
       );
     }
   }
@@ -160,7 +181,10 @@ describe('recovery re-runs before the normal verdict', () => {
   });
 
   test('re-run red again → the normal verdict (ci_repair entry) runs', async () => {
-    addPr(52, 502, { runs: [run(6, { conclusion: 'failure', createdAt: at(5) })], nextConclusion: 'failure' });
+    addPr(52, 502, {
+      runs: [run(6, { conclusion: 'failure', createdAt: at(5) })],
+      nextConclusion: 'failure',
+    });
     await outageThenRecover();
     await tickAt(62);
     expect(calls).toEqual(['rerun:6', 'handleCiFailure']);
@@ -173,7 +197,9 @@ describe('recovery re-runs before the normal verdict', () => {
   });
 
   test('a run left queued with no job is cancelled, re-run (retried after a refusal), then merged', async () => {
-    addPr(54, 504, { runs: [run(8, { status: 'queued', conclusion: null, createdAt: at(57), jobCount: 0 })] });
+    addPr(54, 504, {
+      runs: [run(8, { status: 'queued', conclusion: null, createdAt: at(57), jobCount: 0 })],
+    });
     await outageThenRecover();
     expect(calls).toEqual(['cancel:8']);
     rerunRejects = 1;
@@ -189,7 +215,10 @@ describe('recovery re-runs before the normal verdict', () => {
 describe('a head with no run (d2=A)', () => {
   async function withHistoryThenEmptyHead(mergeState: string): Promise<FakePr> {
     status = statusWith();
-    const pr = addPr(55, 505, { headSha: 'sha0', runs: [run(9, { status: 'in_progress', conclusion: null })] });
+    const pr = addPr(55, 505, {
+      headSha: 'sha0',
+      runs: [run(9, { status: 'in_progress', conclusion: null })],
+    });
     await tickAt(0);
     await tickAt(6); // a run was seen on this PR: it has a run history
     Object.assign(pr, { headSha: 'sha1', runs: [], mergeState });
@@ -210,14 +239,19 @@ describe('a head with no run (d2=A)', () => {
 
   test('not behind → one empty commit on the same parent, fast-forward only', async () => {
     await withHistoryThenEmptyHead('BLOCKED');
-    expect(calls).toEqual(['emptyCommit:feature/x:sha1:chore(ci): re-trigger CI after GitHub outage (task #55)']);
+    expect(calls).toEqual([
+      'emptyCommit:feature/x:sha1:chore(ci): re-trigger CI after GitHub outage (task #55)',
+    ]);
     await tickAt(62);
     expect(calls.at(-1)).toBe('handleGreenPr');
   });
 
   test('a lost fast-forward (422) is not retried: one empty commit only', async () => {
     status = statusWith();
-    const pr = addPr(56, 506, { headSha: 'sha0', runs: [run(10, { status: 'in_progress', conclusion: null })] });
+    const pr = addPr(56, 506, {
+      headSha: 'sha0',
+      runs: [run(10, { status: 'in_progress', conclusion: null })],
+    });
     await tickAt(0);
     await tickAt(6);
     Object.assign(pr, { headSha: 'sha1', runs: [], emptyCommit: { ok: false, moved: true } });
@@ -243,7 +277,10 @@ describe('the waiting clock restarts at the end of the re-check', () => {
   });
 
   test('a re-check that cannot read GitHub gives up after 90 minutes and returns to the normal verdict', async () => {
-    addPr(58, 508, { runs: [run(12, { conclusion: 'failure', createdAt: at(5) })], nextConclusion: 'failure' });
+    addPr(58, 508, {
+      runs: [run(12, { conclusion: 'failure', createdAt: at(5) })],
+      nextConclusion: 'failure',
+    });
     await outageThenRecover();
     probeFails = true;
     calls = [];
@@ -256,7 +293,9 @@ describe('the waiting clock restarts at the end of the re-check', () => {
 
 describe('suspicion that the status page does not report', () => {
   test('a run left stuck after the status page turns operational is re-kicked, then the PR merges', async () => {
-    addPr(59, 509, { runs: [run(13, { status: 'queued', conclusion: null, createdAt: at(5), jobCount: 0 })] });
+    addPr(59, 509, {
+      runs: [run(13, { status: 'queued', conclusion: null, createdAt: at(5), jobCount: 0 })],
+    });
     await tickAt(0); // outage
     status = statusWith();
     await tickAt(60); // operational, but the run is still stuck → suspected (same episode)
@@ -281,9 +320,15 @@ describe('suspicion that the status page does not report', () => {
     });
     let suspectedFrom = 0;
     for (let m = 0; m <= 150; m += 6) {
-      if (m === 30) Object.assign(b.runs[0]!, { status: 'completed', conclusion: 'failure', createdAt: at(-200) });
+      if (m === 30)
+        Object.assign(b.runs[0]!, {
+          status: 'completed',
+          conclusion: 'failure',
+          createdAt: at(-200),
+        });
       await tickAt(m);
-      if (!suspectedFrom && state.getGithubOutageSnapshot().kind === 'suspected') suspectedFrom = clock;
+      if (!suspectedFrom && state.getGithubOutageSnapshot().kind === 'suspected')
+        suspectedFrom = clock;
     }
     expect(suspectedFrom).toBeGreaterThan(0);
     expect(calls.filter((c) => c.startsWith('emptyCommit'))).toHaveLength(2);
