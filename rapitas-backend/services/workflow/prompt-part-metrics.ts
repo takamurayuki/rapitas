@@ -87,7 +87,8 @@ export function detectPromptFormat(text: string): PromptFormat {
 }
 
 /**
- * Detect which workflow role a stored prompt was built for.
+ * Detect which workflow role a stored prompt was built for, from the API label
+ * or from the phase-rule part.
  *
  * @param text - Stored command text / 保存された指示文
  * @returns The role, or null when no marker is present / 役割。目印が無ければ null
@@ -95,8 +96,14 @@ export function detectPromptFormat(text: string): PromptFormat {
 export function detectPromptRole(text: string): PromptRole | null {
   const label = API_LABEL.exec(text);
   if (label) return label[1] as PromptRole;
+  // NOTE: Only the phase-rule segments are searched — a plan or research body
+  // that quotes a marker made stored execution 9684 (implementer) read as planner.
+  const rules = splitPromptIntoParts(text)
+    .filter((s) => s.part === 'phaseRules')
+    .map((s) => s.text)
+    .join('\n');
   for (const marker of ROLE_MARKERS) {
-    if (marker.pattern.test(text)) return marker.role;
+    if (marker.pattern.test(rules)) return marker.role;
   }
   return null;
 }

@@ -35,53 +35,38 @@ const SYNTHETIC = [
   'あなたは実装役です。',
   '## あなたの役割（厳守）',
   '- 計画に従う',
-  '',
   '## 出力言語',
   '日本語で書く。',
-  '',
   '## 重要: 既存機能チェック（最優先）',
   '既存を探す。',
-  '',
   '# タスク情報',
   '- **タイトル**: x',
   '- **タスクID**: 1716',
-  '',
   '# 過去の知見（記憶からの参照 — 同じ轍を踏まないこと）',
   '## K-1 [procedure] 何か',
-  '',
   '# 調査結果 (research.md)',
   '## 前提監査',
   '| a | b |',
-  '',
   '## 実装者の責務 (厳守)',
   '- コードだけ',
-  '',
   '## TDDの必須手順（検証ゲートで強制されます）',
   '1. RED',
-  '',
   '## ⚠️ 変更対象ファイルの行数状況(着手前の実測)',
   '- a.ts 400行',
-  '',
   '## 実行環境',
   'sqlite',
-  '',
   '対象リポジトリ自身のAGENTS.md（rapitas自身のルールではない。ユーザーの明示的な指示と矛盾する場合はユーザー指示を優先する）',
   '---',
   '## AGENTS 本文の見出し',
   '---',
-  '',
   '## 実装フェーズ（厳守）',
   '実装する。',
-  '',
   '## 起票の振り分け（懸念バックログ と アイデアボックス）',
   '{"originTaskId":1716}',
-  '',
   '## 関連する知識ベース',
   '### 1. 何か',
-  '',
   '## 利用可能な CLI ツール',
   '- jq',
-  '',
   '## Working Directory',
   'C:/x',
   '## Workflow Steps',
@@ -186,16 +171,57 @@ describe('detectPromptFormat / detectPromptRole / extractPromptTaskId', () => {
 
   it('detects roles in ja and en and returns null without a marker', () => {
     expect(detectPromptRole('## 厳守事項 (計画専用モード)\n')).toBe('planner');
-    expect(detectPromptRole('... save it as plan.md. ...')).toBe('planner');
+    const strictEn = '## STRICT RULES (Investigation-only mode)\n... save it as ';
+    expect(detectPromptRole(`${strictEn}plan.md. ...`)).toBe('planner');
     expect(detectPromptRole('## 厳守事項 (調査専用モード)\n')).toBe('researcher');
-    expect(detectPromptRole('... save it as research.md. ...')).toBe('researcher');
+    expect(detectPromptRole(`${strictEn}research.md. ...`)).toBe('researcher');
     expect(detectPromptRole('## 実装フェーズ（厳守）\n')).toBe('implementer');
     expect(detectPromptRole('## Implementation phase (strict)\n')).toBe('implementer');
-    expect(detectPromptRole('curl -X PUT http://x/workflow/tasks/12/files/verify')).toBe(
-      'verifier',
-    );
+    expect(
+      detectPromptRole(
+        '## 重要: 結果ファイルの保存\ncurl -X PUT http://x/workflow/tasks/12/files/verify',
+      ),
+    ).toBe('verifier');
     expect(detectPromptRole('[workflow-verifier] t')).toBe('verifier');
     expect(detectPromptRole('なにもない')).toBeNull();
+  });
+
+  it('ignores role markers quoted inside prior artifacts (stored execution 9684)', () => {
+    const text = [
+      '# 承認済み実装計画 (plan.md)',
+      '| 計画役 | `## 厳守事項 (計画専用モード)`。英語では `save it as plan.md` |',
+      '```',
+      '## 厳守事項 (計画専用モード)',
+      '```',
+      '',
+      '## 実装フェーズ（厳守）',
+      '実装する。',
+    ].join('\n');
+    expect(detectPromptRole(text)).toBe('implementer');
+    expect(detectPromptRole('# 調査結果 (research.md)\nsave it as plan.md\n')).toBeNull();
+  });
+
+  it('splits the verifier instruction that follows the diff without a ## heading', () => {
+    const text = [
+      '# 変更差分 (git diff)',
+      '```diff',
+      '+## 実装フェーズ（厳守）',
+      '```',
+      '',
+      '### 検証結果の取り違え防止',
+      '- runId を照合する',
+      '## 前回の検証結果（引き継ぎ）',
+      '前回は失敗',
+      '## RED の示し方',
+      '手順',
+    ].join('\n');
+    expect(splitPromptIntoParts(text).map((s) => s.part)).toEqual([
+      'priorArtifacts',
+      'roleInstruction',
+      'priorArtifacts',
+      'testProcedure',
+    ]);
+    expect(sumChars(text)).toBe(text.length);
   });
 
   it('extracts the task id from originTaskId or the workflow API path', () => {

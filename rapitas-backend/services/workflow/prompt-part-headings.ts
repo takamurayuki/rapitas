@@ -144,8 +144,12 @@ export const PART_HEADINGS: Readonly<Record<PromptPartKey, readonly string[]>> =
     '# Implementation Plan (plan.md)',
     '# 変更差分 (git diff)',
     '# Changes (git diff)',
+    '## 前回の検証結果（引き継ぎ）',
   ],
   roleInstruction: [
+    // NOTE: An h3, because the verifier's instruction follows the diff with no `## ` heading.
+    '### 検証結果の取り違え防止',
+    '### Verification evidence identity',
     '## 実行モード',
     '## Execution mode',
     '## 差し戻し高リスク判定',
@@ -184,6 +188,7 @@ export const PART_HEADINGS: Readonly<Record<PromptPartKey, readonly string[]>> =
     '## TDD protocol',
     '## バグ修正の必須手順',
     '## Bug-fix protocol',
+    '## RED の示し方',
   ],
   fileSizeNotice: [
     '## ⚠️ 変更対象ファイルの行数状況',
@@ -219,7 +224,10 @@ export const PART_HEADINGS: Readonly<Record<PromptPartKey, readonly string[]>> =
   unclassified: [],
 };
 
-/** Markers that identify the role of a stored CLI prompt, checked in this order. */
+/**
+ * Markers that identify the role of a stored CLI prompt, checked in this order
+ * against the phaseRules segments only (prior artifacts may quote them).
+ */
 export const ROLE_MARKERS: ReadonlyArray<{
   role: 'planner' | 'researcher' | 'implementer' | 'verifier';
   pattern: RegExp;
