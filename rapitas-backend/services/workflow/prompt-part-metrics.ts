@@ -1,0 +1,191 @@
+/**
+ * Prompt Part Metrics
+ *
+ * Splits an assembled workflow prompt (as stored in `AgentExecution.command`)
+ * into named parts using the start-heading table in prompt-part-headings.ts,
+ * and reports characters and estimated tokens per part. Pure functions: no
+ * I/O, and not wired into any production prompt path.
+ */
+import { estimateTokens } from './workflow-context-metrics';
+import {
+  COLD_START_HEADINGS,
+  OUTPUT_LANGUAGE_HEADINGS,
+  PART_HEADINGS,
+  PROMPT_PART_KEYS,
+  ROLE_MARKERS,
+  SYSTEM_END_MARKERS,
+  type PromptPartKey,
+} from './prompt-part-headings';
+
+export type { PromptPartKey } from './prompt-part-headings';
+
+/** Shape of a stored prompt. */
+export type PromptFormat = 'cli-full' | 'cli-coldstart' | 'api-label' | 'other';
+
+/** Workflow role a prompt was built for. */
+export type PromptRole = 'researcher' | 'planner' | 'implementer' | 'verifier';
+
+/** One contiguous slice of the prompt attributed to a part. */
+export interface PromptSegment {
+  part: PromptPartKey;
+  /** Offset of the first character in the original text. */
+  start: number;
+  /** The exact slice of the original text (concatenating all segments rebuilds it). */
+  text: string;
+}
+
+/** Size of one part, summed over every segment attributed to it. */
+export interface PromptPartSize {
+  part: PromptPartKey;
+  chars: number;
+  estimatedTokens: number;
+  /** Number of separate segments merged into this row. */
+  occurrences: number;
+}
+
+/** Full measurement of one prompt. */
+export interface PromptPartMeasurement {
+  format: PromptFormat;
+  role: PromptRole | null;
+  taskId: number | null;
+  totalChars: number;
+  totalEstimatedTokens: number;
+  parts: PromptPartSize[];
+}
+
+const API_LABEL = /^\[workflow-(researcher|planner|implementer|verifier)\] /;
+const FENCE = /^\s*(```|~~~)/;
+
+function startsWithAny(line: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((p) => line.startsWith(p));
+}
+
+function hasHeadingLine(text: string, headings: readonly string[]): boolean {
+  return text.split('\n').some((raw) => startsWithAny(raw.replace(/\r$/, ''), headings));
+}
+
+function partForLine(line: string): PromptPartKey | null {
+  for (const key of PROMPT_PART_KEYS) {
+    if (startsWithAny(line, PART_HEADINGS[key])) return key;
+  }
+  return null;
+}
+
+/**
+ * Classify the shape of a stored prompt so callers know whether it can be split.
+ *
+ * @param text - Stored command text / 保存された指示文
+ * @returns The prompt format / 指示文の形式
+ */
+export function detectPromptFormat(text: string): PromptFormat {
+  if (API_LABEL.test(text)) return 'api-label';
+  if (hasHeadingLine(text, COLD_START_HEADINGS)) return 'cli-coldstart';
+  if (hasHeadingLine(text, OUTPUT_LANGUAGE_HEADINGS) && /"originTaskId":\d+/.test(text)) {
+    return 'cli-full';
+  }
+  return 'other';
+}
+
+/**
+ * Detect which workflow role a stored prompt was built for.
+ *
+ * @param text - Stored command text / 保存された指示文
+ * @returns The role, or null when no marker is present / 役割。目印が無ければ null
+ */
+export function detectPromptRole(text: string): PromptRole | null {
+  const label = API_LABEL.exec(text);
+  if (label) return label[1] as PromptRole;
+  for (const marker of ROLE_MARKERS) {
+    if (marker.pattern.test(text)) return marker.role;
+  }
+  return null;
+}
+
+/**
+ * Extract the task id embedded in a stored prompt.
+ *
+ * @param text - Stored command text / 保存された指示文
+ * @returns The task id, or null when none is embedded / タスクID。無ければ null
+ */
+export function extractPromptTaskId(text: string): number | null {
+  const origin = /"originTaskId":(\d+)/.exec(text);
+  if (origin) return Number(origin[1]);
+  const path = /\/workflow\/tasks\/(\d+)\//.exec(text);
+  return path ? Number(path[1]) : null;
+}
+
+/**
+ * Split a prompt into contiguous segments at registered start headings.
+ * Unregistered headings and anything inside code fences stay in the current
+ * part; the system part closes only at SYSTEM_END_MARKERS. Text before the
+ * first registered heading is `unclassified`.
+ *
+ * @param text - Assembled prompt / 組み立て済みの指示文
+ * @returns Segments whose texts concatenate back to `text` / 連結すると元に戻る区間の列
+ */
+export function splitPromptIntoParts(text: string): PromptSegment[] {
+  const segments: PromptSegment[] = [];
+  let current: PromptPartKey = 'unclassified';
+  let segStart = 0;
+  let inFence = false;
+  let lineStart = 0;
+  while (lineStart < text.length) {
+    const nl = text.indexOf('\n', lineStart);
+    const lineEnd = nl === -1 ? text.length : nl;
+    // NOTE: Strip only for matching; offsets stay on the original string so CRLF sums still match.
+    const line = text.slice(lineStart, lineEnd).replace(/\r$/, '');
+    if (FENCE.test(line)) {
+      inFence = !inFence;
+    } else if (!inFence) {
+      const part = partForLine(line);
+      const closesSystem = current !== 'system' || startsWithAny(line, SYSTEM_END_MARKERS);
+      if (part && part !== current && closesSystem) {
+        if (lineStart > segStart) {
+          segments.push({ part: current, start: segStart, text: text.slice(segStart, lineStart) });
+        }
+        current = part;
+        segStart = lineStart;
+      }
+    }
+    lineStart = nl === -1 ? text.length : nl + 1;
+  }
+  if (text.length > segStart) {
+    segments.push({ part: current, start: segStart, text: text.slice(segStart) });
+  }
+  return segments;
+}
+
+/**
+ * Measure a stored prompt: format, role, task id, and per-part characters and
+ * estimated tokens (same estimator as `context_section_metrics`).
+ *
+ * @param text - Stored command text / 保存された指示文
+ * @returns Measurement with parts in PROMPT_PART_KEYS order / 部品の並びを固定した計測結果
+ */
+export function measurePromptParts(text: string): PromptPartMeasurement {
+  const byPart = new Map<PromptPartKey, PromptPartSize>();
+  for (const seg of splitPromptIntoParts(text)) {
+    const row = byPart.get(seg.part) ?? {
+      part: seg.part,
+      chars: 0,
+      estimatedTokens: 0,
+      occurrences: 0,
+    };
+    row.chars += seg.text.length;
+    row.estimatedTokens += estimateTokens(seg.text);
+    row.occurrences += 1;
+    byPart.set(seg.part, row);
+  }
+  const parts = PROMPT_PART_KEYS.flatMap((k) => {
+    const row = byPart.get(k);
+    return row ? [row] : [];
+  });
+  return {
+    format: detectPromptFormat(text),
+    role: detectPromptRole(text),
+    taskId: extractPromptTaskId(text),
+    totalChars: text.length,
+    totalEstimatedTokens: estimateTokens(text),
+    parts,
+  };
+}
