@@ -120,7 +120,7 @@ export async function executeCLIAgent(
   // Target repository's OWN AGENTS.md — never rapitas' own (task 892 premise
   // #4: fixing rapitas-specific rules onto other themes previously caused a
   // false-investigation incident, task580 in workflow-cli-executor-worktree.ts).
-  const agentsMd = readAgentsMdConstraints(effectiveWorkDir);
+  const agentsMd = readAgentsMdConstraints(effectiveWorkDir, agentConfig.agentType);
 
   const devConfig = await getOrCreateDevConfig(taskId);
   assertOwnership?.();
