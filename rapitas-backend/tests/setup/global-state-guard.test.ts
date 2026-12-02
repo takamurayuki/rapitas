@@ -5,11 +5,16 @@
  * Tests run in isolation against mock snapshots without touching actual globals.
  */
 
-import { describe, test, expect } from 'bun:test';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { describe, test, expect, afterEach } from 'bun:test';
+import { TEST_CWD_RECORD_ENV } from '../../scripts/coverage-floor';
 import {
   takeSnapshot,
   diffSnapshots,
   formatLeakWarnings,
+  recordTestCwd,
   type GlobalSnapshot,
   type SnapshotDiff,
 } from './global-state-guard';
@@ -273,5 +278,70 @@ describe('formatLeakWarnings', () => {
       { key: 'k4', kind: 'env_changed', before: 'a', after: 'b' },
     ];
     expect(() => formatLeakWarnings(allKinds)).not.toThrow();
+  });
+});
+
+describe('recordTestCwd', () => {
+  const originalCwd = process.cwd();
+  const originalEnv = process.env[TEST_CWD_RECORD_ENV];
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    if (originalEnv === undefined) delete process.env[TEST_CWD_RECORD_ENV];
+    else process.env[TEST_CWD_RECORD_ENV] = originalEnv;
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  function tempDir(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    dirs.push(dir);
+    return dir;
+  }
+
+  function readOwnRecord(dir: string): { pid: number; cwd: string; source: string } {
+    return JSON.parse(readFileSync(join(dir, `${process.pid}.json`), 'utf-8'));
+  }
+
+  test('writes nothing when the env var is unset', () => {
+    const dir = tempDir('guard-noenv-');
+    delete process.env[TEST_CWD_RECORD_ENV];
+    expect(recordTestCwd('afterEach', null)).toBeNull();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test('writes on the first observation and again only after the cwd changes', () => {
+    const dir = tempDir('guard-rec-');
+    const moved = tempDir('guard-moved-');
+    process.env[TEST_CWD_RECORD_ENV] = dir;
+
+    const first = recordTestCwd('afterEach', null);
+    expect(first).toBe(process.cwd());
+    expect(readOwnRecord(dir)).toMatchObject({ pid: process.pid, cwd: first, source: 'afterEach' });
+
+    // Same cwd: no rewrite, so deleting the file proves nothing was written.
+    rmSync(join(dir, `${process.pid}.json`));
+    expect(recordTestCwd('afterEach', first)).toBe(first);
+    expect(readdirSync(dir)).toEqual([]);
+
+    process.chdir(moved);
+    const second = recordTestCwd('afterEach', first);
+    expect(second).toBe(process.cwd());
+    expect(readOwnRecord(dir).cwd).toBe(process.cwd());
+  });
+
+  test('the exit source always writes, even when the cwd is unchanged', () => {
+    const dir = tempDir('guard-exit-');
+    process.env[TEST_CWD_RECORD_ENV] = dir;
+    recordTestCwd('exit', process.cwd());
+    expect(readOwnRecord(dir)).toMatchObject({ cwd: process.cwd(), source: 'exit' });
+  });
+
+  test('does not throw when the record dir has been removed', () => {
+    const dir = tempDir('guard-gone-');
+    rmSync(dir, { recursive: true, force: true });
+    process.env[TEST_CWD_RECORD_ENV] = dir;
+    expect(() => recordTestCwd('afterEach', null)).not.toThrow();
+    expect(() => recordTestCwd('exit', null)).not.toThrow();
   });
 });

@@ -8,9 +8,14 @@
  * This file is registered as a preload in bunfig.toml and applies to all test files.
  * Pure functions (takeSnapshot, diffSnapshots, formatLeakWarnings) are exported
  * for unit testing independent of the preload side-effects.
+ *
+ * When run-gate passes TEST_CWD_RECORD_ENV, it also records this process's cwd
+ * (on change after each test, and once at exit) so a missing lcov.info can be
+ * traced to a test that left the cwd elsewhere. Recording never alters results.
  */
 
 import { beforeEach, afterEach } from 'bun:test';
+import { TEST_CWD_RECORD_ENV, writeTestCwdRecord } from '../../scripts/coverage-floor';
 
 /** Prefix used in all warning messages so CI logs can be grepped reliably. */
 const WARN_PREFIX = '[global-state-guard]';
@@ -139,18 +144,57 @@ export function formatLeakWarnings(diffs: SnapshotDiff[], testLabel?: string): s
   });
 }
 
+/**
+ * Records this process's cwd into the run-gate record dir, if one was passed.
+ * afterEach writes only when the cwd differs from the last write; exit always writes.
+ * Never throws (process.cwd() itself throws once the cwd dir is deleted).
+ *
+ * @param source - Hook doing the recording / 記録したフック
+ * @param lastRecorded - cwd from the previous write, or null / 前回書いた cwd
+ * @returns The cwd now on record (unchanged on skip or failure) / 記録済みの cwd
+ */
+export function recordTestCwd(
+  source: 'afterEach' | 'exit',
+  lastRecorded: string | null,
+): string | null {
+  try {
+    const dir = process.env[TEST_CWD_RECORD_ENV];
+    if (!dir) return lastRecorded;
+    const cwd = process.cwd();
+    if (source !== 'exit' && cwd === lastRecorded) return lastRecorded;
+    const recordedAt = new Date().toISOString();
+    writeTestCwdRecord(dir, { pid: process.pid, cwd, source, recordedAt });
+    return cwd;
+  } catch {
+    return lastRecorded;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Preload side-effect: register global beforeEach/afterEach hooks.
 // These hooks are observation-only — they never throw or alter test results.
 // ---------------------------------------------------------------------------
 
 let snapshot: GlobalSnapshot | null = null;
+let lastRecordedCwd: string | null = null;
+
+// NOTE: --isolate re-evaluates this preload per test file but `process` is shared,
+// so a mark on it keeps the exit hook registered exactly once per process.
+const EXIT_HOOK_MARK = Symbol.for('rapitas.testCwdRecordExitHook');
+const markedProcess = process as unknown as Record<symbol, boolean | undefined>;
+if (!markedProcess[EXIT_HOOK_MARK]) {
+  markedProcess[EXIT_HOOK_MARK] = true;
+  process.on('exit', () => {
+    recordTestCwd('exit', null);
+  });
+}
 
 beforeEach(() => {
   snapshot = takeSnapshot();
 });
 
 afterEach(() => {
+  lastRecordedCwd = recordTestCwd('afterEach', lastRecordedCwd);
   if (snapshot === null) return;
   const after = takeSnapshot();
   const diffs = diffSnapshots(snapshot, after);
