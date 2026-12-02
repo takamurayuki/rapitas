@@ -17,6 +17,12 @@ import {
 } from './decision-timeline';
 import { hashText, listDescriptionSections } from './description-sections';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision-causes';
+import {
+  DESIGN_QUESTION_CAUSE,
+  dropExcludedDecisionLines,
+  filterExcludedAnswers,
+  readExcludedSummaries,
+} from './split-exclusion';
 
 export { extractDecisionSections, extractIntakeAnswers, hashText } from './description-sections';
 export type { OperatorDecisionSource } from './decision-timeline';
@@ -44,15 +50,25 @@ export async function collectOperatorDecisions(taskId: number): Promise<Operator
       where: {
         taskId,
         cause: {
-          in: [ANSWER_CAUSE, REVISION_CAUSE, CARVE_OUT_CAUSE, TASK_DESCRIPTION_UPDATED_CAUSE],
+          in: [
+            ANSWER_CAUSE,
+            REVISION_CAUSE,
+            CARVE_OUT_CAUSE,
+            TASK_DESCRIPTION_UPDATED_CAUSE,
+            // Maps a design answer's id to the decision it was about.
+            DESIGN_QUESTION_CAUSE,
+          ],
         },
       },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       select: { id: true, createdAt: true, cause: true, metadata: true },
     }),
   ]);
-  const sections = listDescriptionSections(task?.description ?? '');
-  return orderDecisions(sections, rows).map((decision, index) => ({
+  const description = task?.description ?? '';
+  // Decisions a split did not carry into this task are not its constraints (#1661).
+  const excluded = readExcludedSummaries(description);
+  const sections = listDescriptionSections(dropExcludedDecisionLines(description));
+  return orderDecisions(sections, filterExcludedAnswers(rows, excluded)).map((decision, index) => ({
     id: `D${index + 1}`,
     ...decision,
   }));

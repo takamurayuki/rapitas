@@ -28,8 +28,8 @@
  * automation — only for reporting that it is still working.
  */
 
-/** Tasks whose post-verify automation is currently running. */
-const inFlight = new Map<number, Promise<unknown>>();
+/** Post-verify automation currently running, per task. */
+const inFlight = new Map<number, Set<Promise<unknown>>>();
 
 /**
  * Durable, fire-and-forget trace of the automation lifecycle. Never awaited
@@ -49,15 +49,19 @@ function traceLifecycle(
 }
 
 /**
- * Register a task's running post-verify automation. The entry removes itself
- * on settlement, and only when it is still the current entry — a newer run for
- * the same task must not be deleted by an older one settling late.
+ * Register a task's running post-verify automation. Each run removes only
+ * itself on settlement, and the task stays in flight while any run remains.
+ *
+ * NOTE: Task 1678 replaced the single entry per task: the HTTP save pipeline and
+ * the CLI epilogue overlap, and a later registration that overwrote the earlier
+ * one lost track of it as soon as the later one settled.
  *
  * @param taskId - Task whose automation started. / 対象タスクID
  * @param work - Promise that settles when the automation finishes. / 完了時に解決するPromise
  */
 export function registerVerifyCompletion(taskId: number, work: Promise<unknown>): void {
-  inFlight.set(taskId, work);
+  const runs = inFlight.get(taskId) ?? new Set<Promise<unknown>>();
+  inFlight.set(taskId, runs.add(work));
   const startedAt = Date.now();
   traceLifecycle('verify_pipeline_started', { taskId });
   void work
@@ -71,7 +75,9 @@ export function registerVerifyCompletion(taskId: number, work: Promise<unknown>)
     .then((settled) => {
       // Delete BEFORE tracing so the live decision is never delayed by the
       // audit import; the trace only describes what already happened.
-      if (inFlight.get(taskId) === work) inFlight.delete(taskId);
+      runs.delete(work);
+      // Identity check: after a test reset the map may hold a different set for this task.
+      if (runs.size === 0 && inFlight.get(taskId) === runs) inFlight.delete(taskId);
       traceLifecycle('verify_pipeline_settled', {
         taskId,
         durationMs: Date.now() - startedAt,

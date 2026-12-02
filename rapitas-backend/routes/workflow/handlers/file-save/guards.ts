@@ -2,8 +2,8 @@
  * FileSave Guards
  *
  * Pre-write guards for the workflow file-save pipeline: file-type validation,
- * task resolution, status-transition gating (with re-run fast-forward), and the
- * parent/subtask terminal-state guard.
+ * task resolution and status-transition gating (with re-run fast-forward and the
+ * late-failing-verify exception).
  * Not responsible for content processing or status auto-transitions.
  */
 
@@ -25,6 +25,9 @@ import { isManualPlanApprovalHeld } from '../../../../services/workflow/plan-aut
 import type { WorkflowStatus } from '../../../../services/workflow/workflow-types';
 import { HTTP_STATUS } from '../../../../utils/common/http-status';
 import { ALLOWED_FILE_TYPES_BY_STATUS } from './shared';
+import { rejectionMessage } from './support/rejection-message';
+import type { LateFailAdmission, LateFailRequest } from './late-fail/admission';
+import { guardVerifyReview } from './verify-review-guard';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -41,7 +44,7 @@ export type ResolvedWorkflowTask = NonNullable<Awaited<ReturnType<typeof resolve
  * as-is without running the rest of the save pipeline.
  */
 export type GuardStatusTransitionOutcome =
-  | { ok: true; status: WorkflowStatus }
+  | { ok: true; status: WorkflowStatus; lateFail?: LateFailAdmission; releaseReview?: () => void }
   | { ok: false; status: WorkflowStatus; httpStatus: number; body: Record<string, unknown> };
 
 /**
@@ -85,6 +88,7 @@ export async function resolveTargetTask(taskId: number): Promise<ResolvedWorkflo
  * @param taskId - Task being saved to / 対象タスク
  * @param fileType - File type being saved / 保存対象ファイル種別
  * @param resolved - Resolved workflow context (mutated on fast-forward) / 解決済みコンテキスト
+ * @param lateFailRequest - Body and source, to admit a failing verify.md at verify_done / 遅れた不合格の判定材料
  * @returns ok:true with the status the guard evaluated against (post fast-forward), or ok:false with an HTTP response to return as-is
  * @throws {ValidationError} When the file type is not allowed in the current status
  */
@@ -92,6 +96,7 @@ export async function guardStatusTransition(
   taskId: number,
   fileType: WorkflowFileType,
   resolved: ResolvedWorkflowTask,
+  lateFailRequest?: LateFailRequest,
 ): Promise<GuardStatusTransitionOutcome> {
   // NOTE: normalizeWorkflowStatus handles null/undefined/empty-string — an empty workflowStatus
   // would cause ALLOWED_FILE_TYPES_BY_STATUS[""] to return undefined and skip the guard entirely.
@@ -131,6 +136,14 @@ export async function guardStatusTransition(
         '[Workflow] Fast-forwarded draft → research_done from existing research.md (re-run reuse; no re-save needed)',
       );
     }
+  }
+
+  // Task 1663: a failing report from the verifier / operator may follow the
+  // passing one. Judged BEFORE the in-flight 202 below, which would drop it.
+  if (lateFailRequest && fileType === 'verify' && currentStatusForGuard === 'verify_done') {
+    const { judgeLateFailVerify } = await import('./late-fail/admission');
+    const lateFail = await judgeLateFailVerify(taskId, lateFailRequest);
+    if (lateFail) return { ok: true, status: currentStatusForGuard, lateFail };
   }
 
   const allowedForCurrent = ALLOWED_FILE_TYPES_BY_STATUS[currentStatusForGuard];
@@ -257,81 +270,14 @@ export async function guardStatusTransition(
       invariantViolation: true,
       invariantMessage: `Tried to save ${fileType}.md while status="${currentStatusForGuard}"`,
     });
-    if (bounce) {
-      const issues = bounce.reasons.length
-        ? `\n\n【批評ゲートの指摘（すべて対応すること）】\n${bounce.reasons.map((r) => `- ${r}`).join('\n')}`
-        : '';
-      throw new ValidationError(
-        `${fileType}.md は保存できません。直前の ${bounce.phase}.md が自動品質レビュー（批評ゲート）で不合格となり、` +
-          `ワークフローが ${bounce.phase} フェーズへ巻き戻されたためです（これはバグではなく想定内の自己修復動作です）。` +
-          `\n\n次に取るべき行動: 下記の指摘に対応した ${bounce.phase}.md を作成し、${bounce.phase} として保存し直してください。` +
-          `同じ内容の再提出はブロックされます。${issues}`,
-      );
-    }
     throw new ValidationError(
-      `Invalid workflow transition: status "${currentStatusForGuard}" cannot accept "${fileType}.md". ` +
-        `Allowed file types in this phase: [${Array.from(allowedForCurrent).join(', ') || 'none'}]. ` +
-        `Reset the task or wait for the correct phase before saving.`,
+      rejectionMessage(fileType, currentStatusForGuard, allowedForCurrent, bounce),
     );
   }
 
+  // Task 1687: a verify.md while an earlier one is under review / held at
+  // in_progress is a 202 or a late failure; otherwise this save reserves the review.
+  if (fileType === 'verify')
+    return guardVerifyReview(taskId, currentStatusForGuard, lateFailRequest);
   return { ok: true, status: currentStatusForGuard };
-}
-
-/**
- * Rejects a verify.md save while the parent still has non-terminal subtasks.
- *
- * A split parent must never be verified/completed while any of its subtasks
- * is still non-terminal. The parent's integration verify.md and terminal
- * status are driven exclusively by subtask-completion-handler once EVERY
- * subtask reaches a terminal state. Accepting a verify.md here (an agent
- * curling it directly, or a "run" button that advanced the parent to
- * in_progress) is exactly what marked task #71 completed with 3 subtasks
- * still 'todo'. Reject before writing anything so no premature verify.md
- * lands on disk.
- *
- * @param taskId - Parent task being saved to / 対象タスク
- * @param fileType - File type being saved (no-op unless 'verify') / 保存対象ファイル種別
- * @param currentStatusForGuard - Status the transition guard evaluated / ガード適用時のステータス
- * @throws {ValidationError} When open subtasks exist for a verify save
- */
-export async function guardParentSubtasksTerminal(
-  taskId: number,
-  fileType: WorkflowFileType,
-  currentStatusForGuard: WorkflowStatus,
-): Promise<void> {
-  if (fileType === 'verify') {
-    const TERMINAL = new Set(['done', 'failed', 'cancelled', 'archived']);
-    const subtasks = await prisma.task.findMany({
-      where: { parentId: taskId },
-      select: { id: true, status: true },
-    });
-    const openSubtasks = subtasks.filter((s) => !TERMINAL.has(s.status));
-    if (openSubtasks.length > 0) {
-      log.warn(
-        { taskId, total: subtasks.length, openIds: openSubtasks.map((s) => s.id) },
-        '[Workflow] Rejected verify.md save: parent has non-terminal subtasks',
-      );
-      await recordTransition({
-        taskId,
-        fromStatus: currentStatusForGuard,
-        toStatus: currentStatusForGuard,
-        actor: 'system',
-        cause: 'verify_blocked_incomplete_subtasks',
-        phase: 'verify',
-        metadata: {
-          totalSubtasks: subtasks.length,
-          openSubtaskIds: openSubtasks.map((s) => s.id),
-        },
-        invariantViolation: true,
-        invariantMessage: `verify.md rejected: ${openSubtasks.length}/${subtasks.length} subtasks not terminal`,
-      });
-      throw new ValidationError(
-        `この親タスクには未完了のサブタスクが ${openSubtasks.length} 件あります（#${openSubtasks
-          .map((s) => s.id)
-          .join(', #')}）。分割タスクの完了は全サブタスクの完了後に自動で行われます。` +
-          `verify.md を親タスクに直接保存して完了させることはできません。`,
-      );
-    }
-  }
 }

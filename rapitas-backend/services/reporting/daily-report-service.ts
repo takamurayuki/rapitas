@@ -19,13 +19,24 @@ import { runBriefingHook } from './briefing/briefing-hook';
 import { notifyTierComparisonIfDue } from '../workflow/verifier-tier-relief/relief-notify';
 import { appendSelfVerifyMissSection, loadSelfVerifyMissSummary } from './self-verify-miss-section';
 import { appendTaskSplitSection, loadTaskSplitSummary } from './task-split-section';
+import {
+  appendKnowledgeQualitySection,
+  loadKnowledgeQualitySummary,
+} from './knowledge-quality-section';
 import { loadViewpointReportSection } from '../self-improvement/review-viewpoints';
 import {
   appendSelfReviewPanelSection,
   loadSelfReviewPanelSummary,
 } from './self-review-panel-section';
+import { appendWatchMetricsSection, loadWatchMetrics } from './watch-metrics';
+import {
+  appendBounceCodeChangeSection,
+  loadBounceCodeChangeSummary,
+} from '../workflow/code-change-record/bounce-code-change-section';
+import { appendUsageSection, loadUsageSummary } from './usage-by-role';
 import {
   aiFormatDailyReport,
+  dailyReportCounts,
   formatDailyReport,
   formatDailyReportSummary,
 } from './daily-report-format';
@@ -82,6 +93,11 @@ export async function runDailyReport(): Promise<number> {
   const splitSummary = await loadTaskSplitSummary(windowStart, now);
   const panelSummary = await loadSelfReviewPanelSummary(windowStart, now);
   const planGrowth = await collectPlanGrowth(windowStart, now);
+  // Task 1653: each metric fails on its own; never throws.
+  const knowledgeQuality = await loadKnowledgeQualitySummary(windowStart, now);
+  const bounceCodeChange = await loadBounceCodeChangeSummary(windowStart, now); // never throws
+  const watchMetrics = await loadWatchMetrics(now); // task 1651; never throws
+  const usageByRole = await loadUsageSummary(now); // task 1705; never throws
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -106,6 +122,10 @@ export async function runDailyReport(): Promise<number> {
   reportMarkdown = appendTaskSplitSection(reportMarkdown, splitSummary);
   reportMarkdown = appendSelfReviewPanelSection(reportMarkdown, panelSummary);
   reportMarkdown = appendPlanGrowthSection(reportMarkdown, planGrowth);
+  reportMarkdown = appendKnowledgeQualitySection(reportMarkdown, knowledgeQuality);
+  reportMarkdown = appendWatchMetricsSection(reportMarkdown, watchMetrics);
+  reportMarkdown = appendBounceCodeChangeSection(reportMarkdown, bounceCodeChange);
+  reportMarkdown = appendUsageSection(reportMarkdown, usageByRole);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -120,14 +140,7 @@ export async function runDailyReport(): Promise<number> {
       aiFormatted,
       satiated: data.satiated,
       satiatedReason: data.satiatedReason,
-      counts: {
-        completed: data.completedTasks.length,
-        mergedPrs: data.mergedPrs.items.length,
-        concerns: data.concerns.total,
-        decisions: data.decisions.length,
-        restarts: data.restartCount,
-        interventions: data.humanIntervention.count,
-      },
+      counts: dailyReportCounts(data),
       sections: {
         completedTasks: data.completedTasks,
         mergedPrs: data.mergedPrs,
@@ -142,6 +155,10 @@ export async function runDailyReport(): Promise<number> {
         taskSplit: splitSummary,
         selfReviewPanel: panelSummary,
         planGrowth,
+        knowledgeQuality,
+        watchMetrics,
+        bounceCodeChange,
+        usageByRole,
       },
       reportMarkdown,
     },

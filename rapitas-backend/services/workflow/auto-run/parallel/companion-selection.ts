@@ -34,14 +34,18 @@ import {
 } from './parallel-filter';
 
 import { countGlobalActiveSlots } from './global-active-slots';
-import { writePendingMark } from './recheck/recheck-state';
+import { markPlanlessCompanion } from './recheck/recheck-companion-mark';
 import type { PlanlessAdmission } from './parallel-filter';
+import { timeStage, withTimedPlanReads } from '../tick/tick-stage-timer';
+import { selectWithReuse } from '../selection-reuse';
+import { loadCompanionSkipTaskIds, selectExcludingStaleTerminal } from '../tick-reads';
 import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
 } from '../ci-wait/ci-repair-admission';
 
 const log = createLogger('companion-selection');
+const selectingThemes = new WeakMap<PrismaClient, Set<number>>();
 
 // The filter lives in parallel-filter.ts (file-size limit); re-exported here.
 export {
@@ -96,9 +100,29 @@ export async function selectCompanionTask(
   order: 'priority' | 'created',
   deps: CompanionSelectionDeps = {},
 ): Promise<CompanionSelectionResult> {
-  if (await checkThemeRepairBeforeSelection(prisma, themeId))
+  const selecting = selectingThemes.get(prisma) ?? new Set<number>();
+  if (selecting.has(themeId)) return { selected: null, reason: 'selection_in_progress' };
+  selectingThemes.set(prisma, selecting);
+  selecting.add(themeId);
+  try {
+    // 待機印を消した直後の候補を、別の選定が未予約の通常候補として取得するのを防ぐ。
+    return await selectCompanionTaskOnce(prisma, themeId, order, deps);
+  } finally {
+    selecting.delete(themeId);
+  }
+}
+
+async function selectCompanionTaskOnce(
+  prisma: PrismaClient,
+  themeId: number,
+  order: 'priority' | 'created',
+  deps: CompanionSelectionDeps = {},
+): Promise<CompanionSelectionResult> {
+  if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
     return { selected: null, reason: 'ci_repair' };
-  const perTheme = await resolveAutoRunMaxConcurrencyPerTheme(prisma);
+  const perTheme = await timeStage('slot_resource_gate', () =>
+    resolveAutoRunMaxConcurrencyPerTheme(prisma),
+  );
   if (perTheme.effective < 2) return { selected: null, reason: 'per_theme_limit' };
   const set = await loadThemeActiveSet(prisma, themeId);
   const ids = activeTaskIds(set);
@@ -109,8 +133,10 @@ export async function selectCompanionTask(
 
   // Queue rows lag a head between phases, slot rows lag a just-enqueued item:
   // the larger of the two never under-counts.
-  const globalActive = await countGlobalActiveSlots(prisma);
-  const { limit } = await resolveAutoRunMaxConcurrency(prisma);
+  const globalActive = await timeStage('slot_resource_gate', () => countGlobalActiveSlots(prisma));
+  const { limit } = await timeStage('slot_resource_gate', () =>
+    resolveAutoRunMaxConcurrency(prisma),
+  );
   if (globalActive >= limit) return { selected: null, reason: 'concurrency_limit' };
 
   const theme = await prisma.theme
@@ -124,37 +150,17 @@ export async function selectCompanionTask(
       .map((p) => ({ taskId: p.taskId, sameTheme: false })),
   ];
 
-  const skipRows = await prisma.task
-    .findMany({
-      where: {
-        themeId,
-        OR: [
-          { status: 'blocked' },
-          // A re-run needs the head path's stale-terminal reset; leave it to the head.
-          { workflowStatus: { in: ['verify_done', 'completed'] } },
-        ],
-      },
-      select: { id: true },
-    })
-    .catch(() => [] as Array<{ id: number }>);
-  const halted = await (
-    prisma.task as unknown as {
-      findMany: (args: unknown) => Promise<Array<{ id: number }>>;
-    }
-  )
-    .findMany({ where: { themeId, haltReason: { not: null } }, select: { id: true } })
-    .catch(() => [] as Array<{ id: number }>);
-  const skipIds = [
-    ...new Set([
-      ...ids,
-      ...peers.map((p) => p.taskId),
-      ...skipRows.map((t) => t.id),
-      ...halted.map((t) => t.id),
-    ]),
-  ];
+  const excluded = await loadCompanionSkipTaskIds(prisma, themeId);
+  const skipIds = [...new Set([...ids, ...peers.map((p) => p.taskId), ...excluded])];
 
-  const openPrs = await getOpenAutoPrsForRepository(prisma, themeId).catch(() => []);
-  const scopeOverlap = await buildScopeOverlapContext(prisma, themeId, openPrs).catch(() => null);
+  const openPrs = await timeStage('pr_ci_read', () =>
+    getOpenAutoPrsForRepository(prisma, themeId).catch(() => []),
+  );
+  const scopeOverlap = withTimedPlanReads(
+    await timeStage('pr_ci_read', () =>
+      buildScopeOverlapContext(prisma, themeId, openPrs).catch(() => null),
+    ),
+  );
   if (scopeOverlap === null || scopeOverlap?.ciWaitUnknown) {
     return { selected: null, reason: 'all_overlap_deferred' };
   }
@@ -164,16 +170,36 @@ export async function selectCompanionTask(
     ...deps,
     onAdmit: (id, admission) => admissions.set(id, admission),
   });
-  const result = await selectNextTask(
-    prisma,
-    themeId,
-    order,
-    skipIds,
-    globalActive,
-    null,
-    scopeOverlap,
-    filterCiWaitOverlap(scopeOverlap, filter),
-  );
+  // Task 1673: while nothing the judgement reads has changed, the stored
+  // refusal is returned instead of judging every candidate again.
+  const result = await selectWithReuse(prisma, {
+    input: {
+      themeId,
+      role: 'companion',
+      order,
+      skipIds,
+      globalActive,
+      successRate: null,
+      opponents,
+      cwd: theme?.workingDirectory ?? null,
+      scope: scopeOverlap,
+    },
+    context: filter.reuseContext ?? null,
+    // Task 1683: inside `run`, so a stored refusal never names a finished candidate.
+    run: () =>
+      selectExcludingStaleTerminal(prisma, themeId, skipIds, (excluded) =>
+        selectNextTask(
+          prisma,
+          themeId,
+          order,
+          excluded,
+          globalActive,
+          null,
+          scopeOverlap,
+          filterCiWaitOverlap(scopeOverlap, filter),
+        ),
+      ),
+  });
   logParallelRejections(themeId, result.rejected, 'companion');
   if (!result.found) return { selected: null, reason: result.reason, rejected: result.rejected };
 
@@ -238,36 +264,4 @@ export async function selectCompanionTask(
     msg: 'companion task selected and enqueued (parallel within the theme)',
   });
   return { selected: taskId };
-}
-
-/**
- * Write the re-check mark when the selected companion was admitted without a plan.
- *
- * NOTE: decided from the filter's verdict, not a re-read — a plan saved or a
- * status advanced between the filter and here used to drop the mark (F1).
- *
- * @param prisma - Prisma client / Prismaクライアント
- * @param themeId - Theme / テーマID
- * @param taskId - Selected task / 選定したタスク
- * @param admission - Verdict the filter admitted it on; missing → mark (safe side) / 選定時の判定
- * @param deps - Test overrides / テスト用差し替え
- * @returns False when a needed mark could not be written / 必要な印を書けなければ false
- */
-async function markPlanlessCompanion(
-  prisma: PrismaClient,
-  themeId: number,
-  taskId: number,
-  admission: PlanlessAdmission | undefined,
-  deps: CompanionSelectionDeps,
-): Promise<boolean> {
-  if (admission && !admission.planless) return true;
-  try {
-    const workflowStatus = admission?.workflowStatus ?? null;
-    const write = deps.writeRecheckMark ?? ((input) => writePendingMark(prisma, input));
-    await write({ taskId, themeId, workflowStatus });
-    return true;
-  } catch (err) {
-    log.error({ err, themeId, taskId }, 're-check mark write failed — companion not added');
-    return false;
-  }
 }

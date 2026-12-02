@@ -80,6 +80,23 @@ describe('updateTask', () => {
     expect(await records(taskId)).toHaveLength(0);
   });
 
+  test('a description change sent with a block leaves one record and one hold row', async () => {
+    const { taskId, themeId } = await seed({ status: 'in-progress' });
+
+    await updateTask(db as never, taskId, { description: '説明', themeId, status: 'blocked' });
+
+    expect(await records(taskId)).toHaveLength(1);
+    const holds = await db.workflowTransition.findMany({
+      where: { taskId, cause: 'manual_block_task_update' },
+    });
+    expect(holds).toHaveLength(1);
+    expect(await db.task.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+      status: 'blocked',
+      description: '説明',
+      themeId,
+    });
+  });
+
   test('concurrent edits are serialized, so each records only what it added', async () => {
     const { taskId } = await seed();
     const first = '## 決定事項\n- A';

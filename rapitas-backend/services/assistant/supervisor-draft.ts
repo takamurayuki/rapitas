@@ -26,7 +26,8 @@ export const TEST_SCOPE_CRITERION =
   '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体は実行しない';
 
 /** The file-size rule (COMPONENT_SPLITTING_POLICY.md) as a criterion. */
-export const SPLIT_CRITERION = '300行を超えるファイルに触るときは、300行以内に収まるように分割する';
+export const SPLIT_CRITERION =
+  '300行（テストは500行）を超えるファイルに触るときは、その行数以内に収まるように分割する';
 
 /** Criteria every supervisor-grade draft carries, in this order. */
 export const FIXED_CRITERIA = [TEST_SCOPE_CRITERION, SPLIT_CRITERION] as const;

@@ -7,12 +7,13 @@ This is not the [runbook](../RUNBOOK.md). The runbook answers "the build is
 broken, what do I do" — symptom, diagnosis, fix. These pages answer "why did
 nothing tell us", and each entry ends in a check that would have caught it.
 
-| Page                                                         | What it covers                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| [gates-that-do-not-measure.md](gates-that-do-not-measure.md) | Checks that run, report green, and are not measuring the thing they are named after   |
-| [running-it-once.md](running-it-once.md)                     | Five defects that survived full test suites and died within minutes of a real run     |
-| [measurement-discipline.md](measurement-discipline.md)       | Numbers reported before they were measured, and how each was wrong                    |
-| [dev-loop-hazards.md](dev-loop-hazards.md)                   | Environment traps: stale primary checkout, shell encoding, PowerShell, route prefixes |
+| Page                                                         | What it covers                                                                              |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| [gates-that-do-not-measure.md](gates-that-do-not-measure.md) | Checks that run, report green, and are not measuring the thing they are named after         |
+| [running-it-once.md](running-it-once.md)                     | Five defects that survived full test suites and died within minutes of a real run           |
+| [measurement-discipline.md](measurement-discipline.md)       | Numbers reported before they were measured, and how each was wrong                          |
+| [dev-loop-hazards.md](dev-loop-hazards.md)                   | Environment traps: stale primary checkout, shell encoding, PowerShell, route prefixes       |
+| [task-criteria-writing.md](task-criteria-writing.md)         | Acceptance criteria that let a wrong implementation pass or kept a right one from finishing |
 
 ---
 

@@ -5,7 +5,7 @@
  * routing cap (受入条件1): a task whose budget a person raised to $100 must
  * not be halted at the shared $40 for $50 of windowed spend.
  */
-import { describe, test, expect, mock, beforeEach, afterAll } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach, afterAll } from 'bun:test';
 
 const NOW = 1_700_000_000_000;
 let effectiveBudget: { budgetUsd: number; source: 'env' | 'override' } = {
@@ -26,9 +26,25 @@ mock.module('../../config/database', () => ({
         }),
       ),
     },
+    developerModeConfig: {
+      findUnique: mock(() => Promise.resolve({ agentSessions: [{ id: 1 }] })),
+    },
     agentExecution: {
-      count: mock(() => Promise.resolve(1)),
-      findMany: mock(() => Promise.resolve([{ startedAt: new Date(NOW - 60_000) }])),
+      // A `where.command` read asks for the review cost rows: none here.
+      findMany: mock((args: { where: { command?: string } }) =>
+        Promise.resolve(
+          args.where.command
+            ? []
+            : [
+                {
+                  id: 1,
+                  costUsd: windowSpend,
+                  claudeSessionId: null,
+                  startedAt: new Date(NOW - 60_000),
+                },
+              ],
+        ),
+      ),
     },
     workflowTransition: {
       findFirst: mock(() => Promise.resolve(null)),
@@ -37,7 +53,15 @@ mock.module('../../config/database', () => ({
     activityLog: { findFirst: mock(() => Promise.resolve(null)) },
   },
 }));
-const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+const warnings: string[] = [];
+const noopLogger = {
+  info: () => {},
+  warn: (...args: unknown[]) => void warnings.push(String(args[args.length - 1])),
+  error: () => {},
+  debug: () => {},
+};
+// A mock gap would fail open and pass every "not halted" expectation silently.
+afterEach(() => expect(warnings.filter((w) => w.includes('Read failed'))).toHaveLength(0));
 mock.module('../../config/logger', () => ({
   createLogger: () => noopLogger,
   logger: noopLogger,

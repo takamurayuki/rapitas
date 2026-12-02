@@ -6,6 +6,8 @@
  * mcp-server.ts owns both.
  */
 import { prisma } from '../../config/database';
+import { writeBlockedTaskWithReason } from '../workflow/blocked-task-write';
+import { MANUAL_BLOCK_MCP_CAUSE } from '../workflow/blocked-write-causes';
 import type { MCPToolResult } from './mcp-types';
 
 /**
@@ -95,10 +97,21 @@ async function handleCreateTask(args: Record<string, string>): Promise<MCPToolRe
 }
 
 async function handleUpdateTaskStatus(args: Record<string, string>): Promise<MCPToolResult> {
-  const task = await prisma.task.update({
-    where: { id: parseInt(args.taskId) },
-    data: { status: args.status },
-  });
+  const taskId = parseInt(args.taskId);
+  // A hold goes through the reasoned write so it is never reason-less.
+  const task =
+    args.status === 'blocked'
+      ? (
+          await writeBlockedTaskWithReason(prisma, {
+            taskId,
+            cause: MANUAL_BLOCK_MCP_CAUSE,
+            reason: 'MCP ツールの呼び出しで状態がブロックに指定されました。',
+            actor: 'system',
+            phase: 'manual',
+            source: 'task-tool-handlers',
+          })
+        ).task
+      : await prisma.task.update({ where: { id: taskId }, data: { status: args.status } });
 
   return {
     content: [{ type: 'text', text: `Updated task #${task.id} status to: ${task.status}` }],

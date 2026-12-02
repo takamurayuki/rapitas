@@ -69,6 +69,11 @@ const HALT_SIDE_CAUSES = new Set([
   'auto_run_hang_backstop',
   // NOTE: The budget dispatch guard's own stop (budget-dispatch-guard.ts).
   'budget_verifier_tier_held',
+  // NOTE: Task 1715's repeat-timeout records are same-status rows; counted, they
+  // would trip `no_progress` before the repeat halt does.
+  'wall_clock_timeout',
+  'wall_clock_streak_reset',
+  'wall_clock_repeat_halted',
 ]);
 
 /**

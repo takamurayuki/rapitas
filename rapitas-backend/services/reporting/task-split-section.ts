@@ -20,6 +20,7 @@ export const TASK_SPLIT_CAUSES = [
   'task_fit_judged',
   'task_fit_split_applied',
   'task_fit_split_failed',
+  'task_fit_split_declined',
 ];
 
 /** One transition row as read for the section. */

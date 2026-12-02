@@ -10,6 +10,10 @@
  * below to them instead. Not responsible for running any check.
  */
 import type { VerificationCheckName } from '../verification-check-types';
+import { CI_JOB_STEPS } from './ci-job-steps';
+
+// NOTE: The CI table moved to ci-job-steps.ts (file-size limit, task 1686).
+export { CI_JOB_STEPS, type CiJobMapping, type CiStepMapping } from './ci-job-steps';
 
 /** One mechanical check the self-verifier knows. */
 export interface CheckCatalogEntry {
@@ -139,6 +143,20 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
       '秘密情報を変更から取り除き、値は環境変数か OS のキーチェーンから読むようにしてください。',
   },
   {
+    id: 'gitleaks',
+    selfVerify: true,
+    gateMessage: 'CI の Secret scanning（gitleaks）が PR の全コミットを走査して落ちます。',
+    fixHint:
+      '鍵を取り除き、テストの偽の値は実行時に組み立ててください。コミット履歴に残る鍵は後続コミットでは直らないため、そのコミットを作り直してください（push 済みならオペレーターに報告）。除外設定を足して回避しないでください。',
+  },
+  {
+    id: 'sqlite-compat',
+    selfVerify: true,
+    gateMessage: 'CI の Test SQLite Compatible Suite が落ちます。',
+    fixHint:
+      'rapitas-backend で RAPITAS_DB_PROVIDER=sqlite、DATABASE_URL=file:./rapitas-ci.db を指定して bun test --isolate <file> を実行し、原因を直してください。一覧から外して回避しないでください。',
+  },
+  {
     id: 'attribution',
     selfVerify: true,
     presaveName: 'attribution',
@@ -153,111 +171,6 @@ export const NON_CHECK_STEP_RE = /^(Checkout|Setup|Install|Get |Generate|Prepare
 
 /** HACK / FIXME ceilings of ADR-0004, pinned to todos-check.yml by the tests. */
 export const TODO_CEILINGS = { hack: 14, fixme: 1 } as const;
-
-/** One check step of a CI job and the catalog check that stands for it. */
-export interface CiStepMapping {
-  step: string;
-  checkId: VerificationCheckName | null;
-  /** Command the step runs; pinned to the workflow by the tests when set. */
-  command?: string;
-}
-
-/** A required CI job (quality-gates.json `name`) and every check step in it. */
-export interface CiJobMapping {
-  workflow: string;
-  job: string;
-  steps: CiStepMapping[];
-}
-
-const step = (name: string, checkId: VerificationCheckName | null = null, command?: string) => ({
-  step: name,
-  checkId,
-  ...(command ? { command } : {}),
-});
-
-// NOTE: A failing CI check arrives as its job name only, so a job counts as
-// covered only when every check step in it maps to a self-verified check.
-export const CI_JOB_STEPS: Record<string, CiJobMapping> = {
-  'Lint Code': {
-    workflow: 'test-lint.yml',
-    job: 'lint',
-    steps: [
-      step(
-        'Import direction and cycles',
-        'import-graph',
-        'node scripts/import-graph/check-import-graph.cjs',
-      ),
-      step('Unused files'),
-      step('Check desktop SQLite Prisma generation'),
-      step('Check backend TypeScript', 'typecheck', 'tsc --noEmit'),
-      step('Verify SQLite generated artifacts match committed files', 'generated-sync'),
-      step('Verify PostgreSQL init SQL matches the schema'),
-      step('Check backend TypeScript with SQLite Prisma Client'),
-      step('Check backend formatting', 'format', 'prettier --check'),
-      step('Check boundary guide drift', 'generated-sync', 'bun run check:boundary-guide'),
-      step('Check type-guard drift', 'generated-sync', 'bun run check:type-guards'),
-      step('Check route barrel drift', 'generated-sync', 'bun run generate:route-barrels:check'),
-      step('Check toolchain version drift'),
-      step('Check determinism guard (advisory)'),
-      step('Lint backend code', 'lint', 'bun run lint'),
-      step('Lint frontend code', 'lint', 'pnpm lint'),
-      step('Check frontend formatting', 'format', 'prettier --check'),
-    ],
-  },
-  'Check Rust Code': {
-    workflow: 'test-lint.yml',
-    job: 'rust-check',
-    steps: [
-      step('Test the system-dependency installer'),
-      step('Test the root script tools'),
-      step('Repo hygiene'),
-      step('Docs match the code', 'docs-drift', 'node scripts/docs/check-docs-drift.cjs'),
-      step('Docs follow the style rules'),
-      step('Quality gates match the workflows'),
-      step('Test the desktop dev-server scripts'),
-      step('Check Rust formatting'),
-      step('Run Clippy'),
-    ],
-  },
-  'Check Frontend': {
-    workflow: 'test-lint.yml',
-    job: 'check-frontend',
-    steps: [
-      step('Run TypeScript type check', 'typecheck', 'tsc --noEmit'),
-      step('Run frontend gate tests'),
-      step('Run the tests this PR adds or changes (frontend)', 'test'),
-    ],
-  },
-  'Test Backend': {
-    workflow: 'test-lint.yml',
-    job: 'test-backend',
-    steps: [
-      step('Run backend gate suite with coverage'),
-      step('Print backend coverage summary'),
-      step('Evaluate workflow quality gates'),
-      step('Run the tests this PR adds or changes (backend)', 'test'),
-    ],
-  },
-  'Enforce per-file line limits (with ratchet baseline)': {
-    workflow: 'file-size.yml',
-    job: 'file-size',
-    steps: [
-      step('Run file-size script tests'),
-      step('Run file-size check (ratchet)', 'file-size', 'node scripts/check-large-files.cjs'),
-    ],
-  },
-  'Enforce HACK/FIXME ceilings (ADR-0004)': {
-    workflow: 'todos-check.yml',
-    job: 'todos',
-    steps: [step('Check TODO/HACK ceiling', 'todos', 'node scripts/check-todos.cjs')],
-  },
-  'Secret scanning': {
-    workflow: 'gitleaks.yml',
-    job: 'gitleaks',
-    // gitleaks is broader than the pre-save token screen, so it stays unmapped.
-    steps: [step('Run gitleaks')],
-  },
-};
 
 /** Catalog entry for a check name, if any. */
 export function catalogEntry(id: string): CheckCatalogEntry | undefined {
@@ -284,7 +197,9 @@ export interface GateCoverage {
 export function ciCoverageOf(jobName: string): GateCoverage {
   const mapping = CI_JOB_STEPS[jobName];
   if (!mapping) return { status: 'missing', uncoveredSteps: [] };
-  const uncoveredSteps = mapping.steps.filter((s) => !selfVerified(s.checkId)).map((s) => s.step);
+  const uncoveredSteps = mapping.steps
+    .filter((s) => s.partial || !selfVerified(s.checkId))
+    .map((s) => s.step);
   return { status: uncoveredSteps.length === 0 ? 'covered' : 'partial', uncoveredSteps };
 }
 

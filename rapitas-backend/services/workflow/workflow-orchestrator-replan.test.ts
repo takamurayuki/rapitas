@@ -23,7 +23,10 @@ mock.module('./workflow-mode-config', () => ({
     research_done: { role: 'implementer', outputFile: null, nextStatus: 'in_progress' },
   }),
 }));
-mock.module('./artifact-reuse-reconciler', () => ({ reconcileStatusFromExistingArtifacts: reuse }));
+mock.module('./artifact-reuse-reconciler', () => ({
+  reconcileStatusFromExistingArtifacts: reuse,
+  predictStatusFromExistingArtifacts: async () => 'research_done',
+}));
 const { runPreflight } = await import('./workflow-orchestrator-preflight');
 beforeEach(() => {
   status = 'research_done';

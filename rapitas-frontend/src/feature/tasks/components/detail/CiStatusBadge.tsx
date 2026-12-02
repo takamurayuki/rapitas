@@ -9,11 +9,12 @@
  * meanings as the GitHub Actions dashboard's StatusIcon (pass=green check,
  * fail=red x, pending=spinning loader, unknown=gray dot).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { CheckCircle2, XCircle, Loader2, CircleDot } from 'lucide-react';
 import { API_BASE_URL } from '@/utils/api';
+import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
 type CiStatus = 'no_pr' | 'no_checks' | 'pass' | 'fail' | 'pending' | 'unknown';
 
@@ -84,11 +85,16 @@ export default function CiStatusBadge({ taskId }: { taskId: number }) {
   // change. `data === null` (still loading) polls too, so the badge appears
   // as soon as a PR shows up without waiting a full interval.
   const isTerminal = data !== null && data.prState != null && data.prState !== 'open';
+  const hidden = usePollHidden();
+  const wasHidden = useRef(false);
   useEffect(() => {
     if (isTerminal) return;
-    const interval = setInterval(fetchStatus, POLL_INTERVAL_MS);
+    // Return from the background: catch up now instead of at the next tick.
+    if (wasHidden.current && !hidden) void fetchStatus();
+    wasHidden.current = hidden;
+    const interval = setInterval(fetchStatus, resolvePollInterval(POLL_INTERVAL_MS, hidden));
     return () => clearInterval(interval);
-  }, [fetchStatus, isTerminal]);
+  }, [fetchStatus, isTerminal, hidden]);
 
   const handleClick = async () => {
     try {

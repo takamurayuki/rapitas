@@ -233,7 +233,12 @@ describe('PID reuse (task 1575)', () => {
     const known = { ...explorer(42531), ppid: root.pid, exe: 'bun.exe', cmd: 'bun test' };
     rows = [root, known];
     recordSync?.(child, () => root);
-    startTrackingDescendants(root.pid, { schedule: () => () => {} });
+    startTrackingDescendants(root.pid, {
+      subscribe: (fn) => {
+        fn(rows);
+        return () => {};
+      },
+    });
 
     child.emit('exit', 0);
     const reused = { ...explorer(root.pid), birth: ticks(NOW - 100), exe: 'notepad.exe' };

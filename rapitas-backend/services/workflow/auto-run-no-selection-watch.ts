@@ -20,13 +20,15 @@ import { logCycleEvent } from '../observability';
 import { hasLiveExecution } from './auto-run/auto-run-selection';
 import { resolveQueuedWaiters } from './queue-starvation-waiters';
 import { isCalendarHoldActive } from '../scheduling/calendar-slot/calendar-hold-state';
-import { classifyThemeWork } from './auto-run/auto-run-theme-parked';
-import { getGlobalAutoRunActiveCount } from './auto-run/auto-run-global-active-count';
-import { resolveAutoRunMaxConcurrency } from './auto-run/auto-run-concurrency';
 import {
   notifyParkedOncePerWindow,
   notifyOncePerWindow,
 } from './zero-progress/no-selection-notifications';
+import {
+  readAllCandidatesWaiting,
+  readSlotState,
+  readThemeWork,
+} from './zero-progress/no-selection-reads';
 import { listAwaitingCi } from './awaiting-ci-lookup';
 
 const log = createLogger('auto-run-no-selection-watch');
@@ -47,11 +49,15 @@ const parkedReported = new Set<number>();
 /** Themes already logged as waiting for a slot held by another theme in the CURRENT episode. */
 const slotWaitReported = new Set<number>();
 
+/** Themes already logged as waiting because every candidate is parked, in the CURRENT episode. */
+const parkedWaitReported = new Set<number>();
+
 /** Reset the tracker. Test-only — never call from production code. */
 export function resetNoSelectionTracker(): void {
   sinceMs.clear();
   parkedReported.clear();
   slotWaitReported.clear();
+  parkedWaitReported.clear();
 }
 
 /**
@@ -63,6 +69,7 @@ export function resetNoSelectionEpisode(themeId: number): void {
   sinceMs.delete(themeId);
   parkedReported.delete(themeId);
   slotWaitReported.delete(themeId);
+  parkedWaitReported.delete(themeId);
 }
 
 /** What the watch concluded for one theme. */
@@ -73,6 +80,7 @@ export type NoSelectionVerdict =
   | 'reported'
   | 'parked'
   | 'awaiting-ci'
+  | 'awaiting-parked'
   | 'slot-held-by-other-theme';
 
 /**
@@ -123,9 +131,7 @@ export async function checkNoSelectionProgress(
     progressing = true;
   }
   if (progressing) {
-    sinceMs.delete(themeId);
-    parkedReported.delete(themeId);
-    slotWaitReported.delete(themeId);
+    resetNoSelectionEpisode(themeId);
     return 'progressing';
   }
 
@@ -140,6 +146,7 @@ export async function checkNoSelectionProgress(
   if (slot === 'held') {
     sinceMs.delete(themeId);
     parkedReported.delete(themeId);
+    parkedWaitReported.delete(themeId);
     if (!slotWaitReported.has(themeId)) {
       slotWaitReported.add(themeId);
       logCycleEvent('theme.waiting_for_slot', {
@@ -159,6 +166,27 @@ export async function checkNoSelectionProgress(
     resetNoSelectionEpisode(themeId);
     return 'awaiting-ci';
   }
+
+  // Task 1691: every candidate is parked (task 1600) and nothing waits on a human, so selecting
+  // nothing is correct. Judged before the anchor so the wait's end is measured from scratch.
+  const candidates = await readAllCandidatesWaiting(themeId, nowMs);
+  if (candidates !== null) {
+    // Read the mark before the reset clears it, or every tick would log again.
+    const first = !parkedWaitReported.has(themeId);
+    resetNoSelectionEpisode(themeId);
+    parkedWaitReported.add(themeId);
+    if (first) {
+      logCycleEvent('theme.waiting_for_parked_candidates', {
+        theme: themeId,
+        ok: true,
+        cause: 'all_candidates_parked',
+        candidates,
+        msg: 'theme selected nothing because every candidate is parked — waiting, not stalled',
+      });
+    }
+    return 'awaiting-parked';
+  }
+  parkedWaitReported.delete(themeId);
 
   const anchor = sinceMs.get(themeId);
   if (anchor === undefined) {
@@ -209,59 +237,4 @@ export async function checkNoSelectionProgress(
   });
   await notifyOncePerWindow(themeId, stalledMinutes, nowMs);
   return 'reported';
-}
-
-/**
- * Whether the global slots are full and none of them belongs to this theme.
- *
- * A read error is reported as `unreadable` so the caller treats it as progressing,
- * matching the other progress signals (no notification from an unreadable state).
- *
- * @param themeId - Theme that selected nothing. / 対象テーマ
- * @returns held when another theme uses every slot, free otherwise, unreadable on error. / 枠の状態
- */
-async function readSlotState(themeId: number): Promise<'held' | 'free' | 'unreadable'> {
-  try {
-    const [active, concurrency] = await Promise.all([
-      getGlobalAutoRunActiveCount(prisma),
-      resolveAutoRunMaxConcurrency(prisma),
-    ]);
-    if (active < concurrency.limit) return 'free';
-    const own = await prisma.workflowQueueItem.count({
-      where: { themeId, status: { in: ['running', 'waiting_approval'] } },
-    });
-    return own === 0 ? 'held' : 'free';
-  } catch {
-    return 'unreadable';
-  }
-}
-
-/**
- * Classify the theme's own remaining backlog.
- *
- * Returns null on a read error so the caller falls through to the stall report
- * it would have made anyway: an unreadable task list must neither manufacture a
- * "parked" verdict nor silence a real stall.
- *
- * @param themeId - Theme whose backlog to weigh. / 対象テーマ
- * @returns The verdict, or null when the tasks could not be read. / 判定、読めなければ null
- */
-async function readThemeWork(
-  themeId: number,
-): Promise<{ parked: boolean; pending: number } | null> {
-  const tasks = await prisma.task
-    .findMany({
-      where: { themeId, status: { notIn: ['done', 'completed', 'cancelled'] } },
-      select: {
-        status: true,
-        workflowStatus: true,
-        haltReason: true,
-        autoRunExcluded: true,
-        workflowDisabled: true,
-      },
-    })
-    .catch(() => null);
-  if (!tasks) return null;
-  const verdict = classifyThemeWork(tasks);
-  return { parked: verdict.parked, pending: verdict.pending };
 }

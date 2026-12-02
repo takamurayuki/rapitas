@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
+import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
 const POLL_INTERVAL_MS = 10000;
 
@@ -83,11 +84,18 @@ export function useExecutionDashboardData(): UseExecutionDashboardDataResult {
     }
   }, []);
 
+  const hidden = usePollHidden();
+
   useEffect(() => {
     poll();
-    const timer = setInterval(poll, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
   }, [poll]);
+
+  // Re-armed (without fetching) when visibility flips; the interval is stretched
+  // while backgrounded and the return fetch comes from the subscriptions below.
+  useEffect(() => {
+    const timer = setInterval(poll, resolvePollInterval(POLL_INTERVAL_MS, hidden));
+    return () => clearInterval(timer);
+  }, [poll, hidden]);
 
   useOnVisible(poll);
 

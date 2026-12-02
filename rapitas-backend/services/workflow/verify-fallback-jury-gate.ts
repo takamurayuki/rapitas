@@ -231,7 +231,9 @@ async function reviewAndApplyLocked(
     });
     if (held === 'held') {
       await complete('stopped');
-      return { result: { stop: true, phaseStatus: 'verify_done' }, seen: seen('stopped') };
+      // The hold sits at the evaluated status (task 1687) — report that, not verify_done.
+      const phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+      return { result: { stop: true, phaseStatus }, seen: seen('stopped') };
     }
     // The task moved on meanwhile: neither hold nor commit, report its live status.
     return {

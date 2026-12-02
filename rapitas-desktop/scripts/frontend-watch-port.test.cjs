@@ -32,6 +32,19 @@ const functionSource = (name) => {
   return devSource.slice(start, end + 2);
 };
 
+/**
+ * Source of one function inside a dev-stack factory (task 1656 moved the
+ * frontend there): from its indented header to the brace at the same indent.
+ */
+const moduleFunctionSource = (file, name) => {
+  const src = read('dev-stack', file).replace(/\r\n/g, '\n');
+  const header = src.match(new RegExp(String.raw`^( *)(async )?function ${name}\(`, 'm'));
+  assert.ok(header, `${name} not found in ${file}`);
+  const end = src.indexOf(`\n${header[1]}}`, header.index);
+  assert.ok(end > header.index, `${name} has no closing brace in ${file}`);
+  return src.slice(header.index, end + header[1].length + 2);
+};
+
 const listen = () =>
   new Promise((resolve) => {
     const server = net.createServer((socket) => socket.destroy());
@@ -204,17 +217,23 @@ test('dev.js isPortListening is a TCP probe with no netstat, cmd or findstr', ()
   assert.doesNotMatch(src, /netstat|findstr|execSync|execFile|spawn/);
 });
 
-test('dev.js liveness check runs on the TCP probe', () => {
-  const src = functionSource('startFrontendLiveness');
+test('the liveness check runs on the TCP probe dev.js hands over', () => {
+  const src = moduleFunctionSource('frontend/liveness.cjs', 'startFrontendLiveness');
   assert.match(src, /createLivenessTick\(/);
-  assert.match(src, /isPortListening\(actualFrontendPort\)/);
+  assert.match(src, /isPortListening\(state\.actualFrontendPort\)/);
+  assert.match(read('dev-stack', 'frontend', 'liveness.cjs'), /const \{[^}]*\bisPortListening\b/);
+  assert.match(devSource, /createFrontendControl\(\{[^}]*\bisPortListening,/);
   assert.doesNotMatch(src, /hasListenEntry|netstat/);
 });
 
 test('every other caller keeps the synchronous check', () => {
   // A Promise handed to a synchronous caller is always truthy.
-  assert.match(devSource, /isPortListening: hasListenEntry,/);
-  const calls = devSource.match(/(?<!function )\bisPortListening\(/g) || [];
+  assert.match(read('dev-stack', 'port-kill.cjs'), /isPortListening: hasListenEntry,/);
+  const modules = fs
+    .readdirSync(path.join(__dirname, 'dev-stack'), { recursive: true })
+    .filter((file) => file.endsWith('.cjs'));
+  const all = [devSource, ...modules.map((file) => read('dev-stack', file))].join('\n');
+  const calls = all.match(/(?<!function )\bisPortListening\(/g) || [];
   assert.equal(calls.length, 1, 'only the liveness check may call the async probe');
 });
 
@@ -247,11 +266,15 @@ test('the abort condition is read even when nothing is left to wait', async () =
   assert.equal(await holdFrontendDown(1000, () => true, deps), false);
 });
 
-test('dev.js holds the frontend down before starting it again, unless it is stopping', () => {
-  const src = functionSource('restartFrontend');
-  const guard = src.search(
-    /if \(!\(await holdFrontendDown\(killedAt, \(\) => isCleaningUp \|\| dependencySyncBlocked\)\)\)\s+return;/,
+test('the restart holds the frontend down before starting it again, unless it is stopping', () => {
+  const src = moduleFunctionSource('frontend/process.cjs', 'restartFrontend');
+  // Read at the end of the hold, through the getters: a copy would miss a
+  // cleanup or a failed dependency sync that began while it waited.
+  assert.match(
+    src,
+    /const aborted = \(\) => state\.isCleaningUp \|\| state\.dependencySyncBlocked;/,
   );
+  const guard = src.search(/if \(!\(await holdFrontendDown\(killedAt, aborted\)\)\) return;/);
   const start = src.indexOf('startFrontendProcess();');
   assert.ok(guard >= 0 && guard < start, `${guard} ${start}`);
 });

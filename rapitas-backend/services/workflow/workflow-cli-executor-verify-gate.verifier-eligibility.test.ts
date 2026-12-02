@@ -127,9 +127,10 @@ beforeEach(() => {
   resetReliefEvidence(true);
 });
 
+// Task 1687: a hold stays at the evaluated status (in_progress), which the gate reports.
 test('既存 PR があっても、不適格な検証役（Haiku）の判定では完了させず保留する', async () => {
   verifierModel = 'claude-haiku-5-5';
-  expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+  expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
   expect(completeReview).not.toHaveBeenCalled();
   expect(holdForHumanReview).toHaveBeenCalledTimes(1);
   expect(holdForHumanReview.mock.calls[0][0].source).toBe('cli_epilogue');
@@ -138,21 +139,21 @@ test('既存 PR があっても、不適格な検証役（Haiku）の判定で�
 
 test('既存 PR があっても、実行後に実モデル未報告なら（設定が Opus でも）保留する', async () => {
   verifierModel = null;
-  expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+  expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
   expect(completeReview).not.toHaveBeenCalled();
   expect(holdForHumanReview).toHaveBeenCalledTimes(1);
 });
 
 test('既存 PR があっても、記録が読めなければ完了させない', async () => {
   dbDown = true;
-  expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+  expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
   expect(completeReview).not.toHaveBeenCalled();
 });
 
 test('PR がない場合も、陪審・commit/PR の前で止める', async () => {
   prLinked = false;
   verifierModel = 'claude-haiku-5-5';
-  expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+  expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
   expect(fallbackJury).not.toHaveBeenCalled();
   expect(autoCommit).not.toHaveBeenCalled();
 });
@@ -180,7 +181,7 @@ describe('格が下の検証役（standard）の緩和', () => {
   test('coverage がなければ、陪審は走らせるが commit/PR の前で保留する', async () => {
     const m = reliefEvidence.measurement!;
     m.checks = m.checks.filter((c) => c.name !== 'coverage');
-    expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+    expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
     expect(fallbackJury).toHaveBeenCalledTimes(1);
     expect(autoCommit).not.toHaveBeenCalled();
     expect(holdForHumanReview.mock.calls[0][0].reason).toBe('ineligible_verifier');
@@ -207,7 +208,7 @@ describe('格が下の検証役（standard）の緩和', () => {
     } as never);
     const m = reliefEvidence.measurement!;
     m.checks = m.checks.filter((c) => c.name !== 'coverage');
-    expect(await resolveVerifyPhaseStatus(params())).toBe('verify_done');
+    expect(await resolveVerifyPhaseStatus(params())).toBe('in_progress');
     expect(completeReview).not.toHaveBeenCalled();
   });
 });

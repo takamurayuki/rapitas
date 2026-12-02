@@ -51,7 +51,7 @@ pnpm run build:tauri    # TAURI_BUILD=true static export for the desktop app
 | `contexts/` | React context providers |
 | `lib/` | API clients and pure utilities (`lib/sse/` for the shared SSE client) |
 | `i18n/` | next-intl config; catalogs are in `messages/` (`en.json`, `ja.json`, `fragments/`) |
-| `styles/` | CSS for the note editor and note modal (the Tailwind entry and global styles are `app/globals.css`) |
+| `styles/` | CSS for the note editor and note modal, and `styles/globals/`, the body of `app/globals.css` split into four contiguous parts (the Tailwind entry, theme and plugins stay in `app/globals.css`) |
 | `config/` | Shared configuration (for example `benign-error-patterns.ts`) |
 | `data/` | Static UI data (achievement definitions) |
 | `types/` | Shared TypeScript types |

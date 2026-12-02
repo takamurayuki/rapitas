@@ -23,13 +23,15 @@ export function renderVerificationMarkdown(result: VerificationResult): string {
   for (const c of result.checks) {
     const status = c.unverifiable
       ? '⚠️ 未検証（ツール実行不可）'
-      : !c.ran
-        ? '対象外'
-        : c.indeterminate
-          ? '⚠️ 判定不能（ベースライン比較不可・ブロックせず）'
-          : c.ok
-            ? '✅ OK'
-            : `❌ ${c.errorCount}件`;
+      : c.notExecuted
+        ? `⚠️ 未実行（${c.details}）`
+        : !c.ran
+          ? '対象外'
+          : c.indeterminate
+            ? '⚠️ 判定不能（ベースライン比較不可・ブロックせず）'
+            : c.ok
+              ? '✅ OK'
+              : `❌ ${c.errorCount}件`;
     lines.push(`- ${c.name}: ${status}`);
     if (!c.ok && c.details) lines.push('', '```', c.details, '```');
   }

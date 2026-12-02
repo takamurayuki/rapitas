@@ -12,11 +12,15 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 const updateMock = mock(() => Promise.resolve({}));
 const previousRevision = new Date(Date.now() + 60_000);
 const findUniqueMock = mock(() => Promise.resolve({ updatedAt: previousRevision }));
+const transitionCreateMock = mock(async (_args: unknown) => ({}));
 const mockPrisma = {
   task: {
     update: updateMock,
     findUnique: findUniqueMock,
   },
+  workflowTransition: { create: transitionCreateMock, findFirst: mock(async () => null) },
+  // The reason path runs inside a transaction; this fake hands the same client in as `tx`.
+  $transaction: mock(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
 };
 
 mock.module('../../config/database', () => ({
@@ -42,6 +46,8 @@ describe('writeBlockedStatusDurable', () => {
     createNotificationMock.mockClear();
     createNotificationMock.mockReset();
     createNotificationMock.mockResolvedValue({});
+    transitionCreateMock.mockReset().mockResolvedValue({});
+    mockPrisma.$transaction.mockClear();
   });
 
   test('1回目の書き込みが成功すれば true を返し、リトライもしないこと', async () => {
@@ -126,5 +132,68 @@ describe('writeBlockedStatusDurable', () => {
       previousRevision.getTime() + 1,
     );
     expect(callArgs.data.status).toBe('blocked');
+  });
+
+  test('reason を渡すとトランザクション内でブロックと理由の行が書かれること', async () => {
+    updateMock.mockResolvedValueOnce({});
+    const result = await writeBlockedStatusDurable({
+      taskId: 4,
+      log: noopLog(),
+      source: 'TestCaller',
+      notification: { title: 't', message: 'm' },
+      reason: {
+        cause: 'some_check_failed',
+        reason: 'check X failed',
+        actor: 'system',
+        source: 'x',
+      },
+    });
+    expect(result).toBe(true);
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(transitionCreateMock).toHaveBeenCalledTimes(1);
+    const [args] = transitionCreateMock.mock.calls[0] as [
+      { data: { cause: string; metadata: string } },
+    ];
+    expect(args.data.cause).toBe('some_check_failed');
+    expect(JSON.parse(args.data.metadata)).toMatchObject({
+      reason: 'check X failed',
+      taskStatusTo: 'blocked',
+    });
+  });
+
+  test('理由の行が2回とも書けなければ false を返し、通知に cause が入ること', async () => {
+    updateMock.mockResolvedValue({});
+    transitionCreateMock.mockRejectedValue(new Error('insert failed'));
+    const log = noopLog();
+    const result = await writeBlockedStatusDurable({
+      taskId: 5,
+      log,
+      source: 'TestCaller',
+      notification: { title: 't', message: 'm' },
+      reason: {
+        cause: 'some_check_failed',
+        reason: 'check X failed',
+        actor: 'system',
+        source: 'x',
+      },
+    });
+    expect(result).toBe(false);
+    expect(transitionCreateMock).toHaveBeenCalledTimes(2);
+    expect(log.error.mock.calls[0][0]).toMatchObject({ taskId: 5, cause: 'some_check_failed' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const [params] = createNotificationMock.mock.calls[0] as [Record<string, unknown>];
+    expect(params.metadata).toMatchObject({ taskId: 5, cause: 'some_check_failed' });
+  });
+
+  test('reason を省略すると従来どおり行を書かずトランザクションも使わないこと', async () => {
+    updateMock.mockResolvedValueOnce({});
+    await writeBlockedStatusDurable({
+      taskId: 6,
+      log: noopLog(),
+      source: 'TestCaller',
+      notification: { title: 't', message: 'm' },
+    });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(transitionCreateMock).not.toHaveBeenCalled();
   });
 });

@@ -23,6 +23,8 @@ export interface NotifyParams {
   link?: string;
   /** i18n pointer for locale-aware re-translation — see notification-i18n.ts. */
   i18n?: NotificationI18n;
+  /** Splits the dedup scope when one type carries distinct messages. */
+  dedupVariant?: string;
 }
 
 /** Dedup scope: task id when known, else theme, else a queue-global bucket. */
@@ -39,7 +41,9 @@ function dedupScope(params: Pick<NotifyParams, 'themeId' | 'taskId'>): string | 
  */
 export async function notifyOnce(params: NotifyParams): Promise<void> {
   try {
-    const dedupKey = `"dedupKey":"${params.type}:${dedupScope(params)}"`;
+    const kind = params.dedupVariant ? `${params.type}:${params.dedupVariant}` : params.type;
+    const scopedKey = `${kind}:${dedupScope(params)}`;
+    const dedupKey = `"dedupKey":"${scopedKey}"`;
     const existing = await prisma.notification.findFirst({
       where: {
         type: params.type,
@@ -59,7 +63,7 @@ export async function notifyOnce(params: NotifyParams): Promise<void> {
         // metadata is a JSON string; embed the dedup key as a real field so the
         // contains-match above cannot collide with other metadata content.
         metadata: JSON.stringify({
-          dedupKey: `${params.type}:${dedupScope(params)}`,
+          dedupKey: scopedKey,
           themeId: params.themeId,
           taskId: params.taskId ?? null,
           ...(params.i18n ? { i18n: params.i18n } : {}),

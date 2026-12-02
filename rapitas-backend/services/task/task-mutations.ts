@@ -10,6 +10,8 @@ import { buildNotificationI18n } from '../communication/notification-i18n';
 import { createSubtask, createParentTask } from './task-create-helpers';
 import { syncParentStatusFromSubtasks } from './task-parent-status-sync';
 import { writeTaskStatusUpdate } from './task-status-write';
+import { writeBlockedTaskWithReason } from '../workflow/blocked-task-write';
+import { MANUAL_BLOCK_TASK_UPDATE_CAUSE } from '../workflow/blocked-write-causes';
 import { prepareThemeFollow } from '../notes/placement/note-follow';
 import { realtimeService } from '../communication/realtime-service';
 import type { CriteriaWriteDb } from './task-criteria-write';
@@ -136,11 +138,25 @@ async function writeTask(
   const { updateArgs, completing, completionAt } = buildTaskUpdate(taskId, fields, currentTask);
   // Notes stage 1 (contract 5): deliverables follow only a real change of the effective theme.
   const followTheme = await prepareThemeFollow(prisma, taskId, fields.themeId !== undefined);
-  await writeTaskStatusUpdate(prisma, taskId, updateArgs, fields.status, {
-    completing,
-    completionAt,
-    workspaceId: currentTask.workspaceId ?? null,
-  });
+  if (fields.status === 'blocked') {
+    // The hold and its reason row land together, only on the revision read above.
+    await writeBlockedTaskWithReason(prisma, {
+      taskId,
+      data: updateArgs.data,
+      expected: { updatedAt: currentTask.updatedAt },
+      cause: MANUAL_BLOCK_TASK_UPDATE_CAUSE,
+      reason: 'タスクの更新操作で状態がブロックに指定されました。',
+      actor: 'user',
+      phase: 'manual',
+      source: 'task-mutations',
+    });
+  } else {
+    await writeTaskStatusUpdate(prisma, taskId, updateArgs, fields.status, {
+      completing,
+      completionAt,
+      workspaceId: currentTask.workspaceId ?? null,
+    });
+  }
   followTheme();
   return currentTask;
 }

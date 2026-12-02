@@ -30,7 +30,10 @@ export type VerificationCheckName =
   | 'docs-drift'
   | 'todos'
   | 'secret'
-  | 'attribution';
+  | 'attribution'
+  // NOTE: task 1686 — checks only CI ran before (ci-only-checks/).
+  | 'gitleaks'
+  | 'sqlite-compat';
 
 export interface VerificationCheck {
   name: VerificationCheckName;
@@ -47,7 +50,16 @@ export interface VerificationCheck {
    * execute — the gate fails closed instead of silently treating it as passed.
    */
   unverifiable?: boolean;
+  /**
+   * True when the check SHOULD have run but did not, and the gate lets it pass
+   * (task 1686). Distinct from "not applicable"; never counted as passed.
+   */
+  notExecuted?: boolean;
   passedCount?: number;
+  /** Failed test CASES measured from the runner report (not failed commands: see errorCount). */
+  failedCount?: number;
+  /** Worst exit code of the test commands that ran (0 = all exited 0). */
+  exitCode?: number;
   cause?: RuntimeEnvCause;
   /**
    * Test files that failed before the agent's changes (pre-existing failures).

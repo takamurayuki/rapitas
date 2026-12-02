@@ -3583,6 +3583,18 @@
         "title": "Auto-run: task skipped",
         "message": "\"{taskLabel}\" was skipped because it failed or was blocked: {reason}"
       },
+      "auto_run_ci_repair_parked": {
+        "title": "Auto-run: task held for a CI repair",
+        "message": "Task #{taskId} \"{taskLabel}\" was held because CI repair task #{repairTaskId} took its slot. It resumes after the repair."
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for CI repair task #{repairTaskId}, has resumed."
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for a CI repair, has resumed."
+      },
       "auto_run_task_vanished": {
         "title": "Auto-run: task not found",
         "message": "Task #{taskId}'s row could not be found, so auto-run skipped it and moved on."
@@ -3714,6 +3726,10 @@
       "auto_run_queue_stalled": {
         "title": "Auto-run: the queue is not draining (needs a look)",
         "message": "0 running tasks while the queue sat unconsumed for about {waitedMinutes} min{taskRef}. The workflow runner is already alive, so it cannot be auto-restarted — this may need investigation (e.g. an overlap-guard hold outliving its own ceiling)."
+      },
+      "auto_run_queue_stalled_restart_wait": {
+        "title": "Auto-run: the queue is held by a restart wait",
+        "message": "A restart wait (reason: {waitReason}) has lasted about {restartWaitMinutes} min and no new work is being started{taskRef}."
       },
       "worker_health_deviation": {
         "title": "Worker health: deviation from baseline detected",
@@ -4387,6 +4403,15 @@
       "label": "Awaiting CI",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "ciRepairHold": {
+      "card": "On hold for a CI fix",
+      "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
+      "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
+    },
+    "verifyReview": {
+      "pending": "In review",
+      "held": "Review on hold"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -6876,8 +6901,6 @@
     }
   },
   "workflowImplementation": {
-    "openExecutionLog": "Open implementation in the execution log",
-    "noExecutionLog": "The execution log is not shown on this screen",
     "loading": "Loading the implementation summary",
     "loadFailed": "Could not load the implementation summary",
     "none": "None",

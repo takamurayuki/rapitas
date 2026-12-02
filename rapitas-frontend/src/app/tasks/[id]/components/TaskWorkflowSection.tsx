@@ -3,6 +3,7 @@ import type { Task } from '@/types';
 import type { WorkflowStatus } from '@/types';
 import WorkflowViewer from '@/components/workflow/WorkflowViewer';
 import WorkflowStatusIndicator from '@/components/workflow/WorkflowStatusIndicator';
+import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
 import { GitBranch } from 'lucide-react';
 import { Toggle } from '@/components/ui/Toggle';
 import { useTranslations } from 'next-intl';
@@ -18,6 +19,7 @@ import { useWorkflowDisabledToggle } from '../hooks/useWorkflowDisabledToggle';
 import { useBlockedCauseLabel } from '../hooks/useBlockedCauseLabel';
 import { useCriticRejection } from '../hooks/useCriticRejection';
 import CriticRejectionBanner from './workflow-section/CriticRejectionBanner';
+import CiRepairHoldBanner from './workflow-section/CiRepairHoldBanner';
 import WorkflowModeChip from './workflow-section/WorkflowModeChip';
 
 // Statuses where a worktree is likely to exist — DryRunPanel is not shown
@@ -71,6 +73,9 @@ export default function TaskWorkflowSection({
   const blockedCause = useBlockedCauseLabel(taskId, isBlocked);
   // Why a freshly saved research.md / plan.md was rolled back.
   const criticRejection = useCriticRejection(taskId, currentWorkflowStatus);
+
+  // Reported by the viewer, which owns the files fetch (task 1688).
+  const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
 
   // Compute the *effective* auto-approve state by OR-ing the task-level flag
   // with the global UserSettings entries — matches the backend rule in
@@ -135,6 +140,7 @@ export default function TaskWorkflowSection({
               size="sm"
               workflowMode={task?.workflowMode}
               blockedCause={isBlocked ? blockedCause : undefined}
+              verifyReview={verifyReview}
             />
             {/* Loading spinner lives on the left so the right chips end flush
                 with the card padding (matching the title's left inset). */}
@@ -213,6 +219,8 @@ export default function TaskWorkflowSection({
         </div>
       </div>
 
+      <CiRepairHoldBanner key={taskId} taskId={taskId} hold={task?.autoRunCiRepairHold} />
+
       <WorkflowViewer
         taskId={taskId}
         workflowStatus={currentWorkflowStatus}
@@ -245,6 +253,7 @@ export default function TaskWorkflowSection({
         showWorkflowMode={true}
         criticRejectionPhase={criticRejection?.phase ?? null}
         workflowDisabled={effectiveWorkflowDisabled}
+        onVerifyReviewChange={setVerifyReview}
       />
 
       {criticRejection && <CriticRejectionBanner criticRejection={criticRejection} />}

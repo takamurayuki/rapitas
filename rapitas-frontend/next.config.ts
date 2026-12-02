@@ -30,6 +30,12 @@ const nextConfig: NextConfig = {
   // default localhost allowlist otherwise rejects their dev WebSocket/font requests.
   allowedDevOrigins: ['127.0.0.1'],
 
+  // NOTE: `next dev` writes rapitas-frontend/AGENTS.md when it detects an AI
+  // agent. Agents start it in every runtime check, so the untracked file was
+  // auto-committed and failed repo-hygiene (task 1709, PR #1882). The repo's
+  // agent rules live in the root AGENTS.md and .claude/CLAUDE.md.
+  agentRules: false,
+
   // The owned runtime launcher allocates PORT. Serve its API on that same
   // loopback origin so preview ports need no permanent backend CORS grants.
   // Only the explicit dev:runtime command enables this fixed local target.

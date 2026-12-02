@@ -13,15 +13,55 @@ const PR_EVENTS = ['pull_request', 'pull_request_target'];
 const MATRIX_REF = /\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/g;
 
 /**
+ * The union of the JSON array literals written inside an `include`
+ * expression, e.g. `${{ fromJSON(cond && '[...]' || '[...]') }}`
+ * (tauri-build.yml picks its PR and push lists this way). Returns null when
+ * the expression holds no literal list, so a matrix computed at run time
+ * (`fromJSON(needs.x.outputs.y)`) stays unexpandable.
+ *
+ * @param {string} expr - The include expression / include の式
+ * @returns {Array<Record<string, unknown>> | null} Entries of every list / 全リストの要素
+ */
+function literalIncludeUnion(expr) {
+  const lists = [...expr.matchAll(/'(\[[^']*\])'/g)];
+  if (lists.length === 0) return null;
+  const seen = new Set();
+  const union = [];
+  for (const [, text] of lists) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(parsed)) return null;
+    for (const entry of parsed) {
+      const key = JSON.stringify(entry);
+      if (!seen.has(key)) {
+        seen.add(key);
+        union.push(entry);
+      }
+    }
+  }
+  return union;
+}
+
+/**
  * Expand a strategy.matrix into its combinations, following GitHub's
- * include/exclude rules. Returns null when the matrix is an expression
- * (e.g. `${{ fromJSON(...) }}`) that cannot be expanded statically.
+ * include/exclude rules. An `include` chosen by an expression between literal
+ * lists expands to their union (every name any run can report). Returns null
+ * when the matrix is an expression that cannot be expanded statically.
  *
  * @param {unknown} matrix - strategy.matrix value / matrix 定義
  * @returns {Array<Record<string, unknown>> | null} Combinations / 組み合わせ
  */
 function expandMatrix(matrix) {
   if (!matrix || typeof matrix !== 'object' || Array.isArray(matrix)) return null;
+  if (typeof matrix.include === 'string') {
+    const union = literalIncludeUnion(matrix.include);
+    if (!union) return null;
+    matrix = { ...matrix, include: union };
+  }
   const baseKeys = Object.keys(matrix).filter((k) => k !== 'include' && k !== 'exclude');
   if (baseKeys.some((k) => !Array.isArray(matrix[k]))) return null;
   let combos = baseKeys.length === 0 ? [] : [{}];
