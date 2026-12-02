@@ -36,7 +36,12 @@ function readReviewOutput(row: UsageRow): ReviewOutput | null {
   if (!row.output) return null;
   try {
     const parsed: unknown = JSON.parse(row.output);
-    return parsed && typeof parsed === 'object' ? (parsed as ReviewOutput) : null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    // 保存済み JSON も未検証の入力として扱い、有効な文字列だけを取り出す。
+    return {
+      seatId: 'seatId' in parsed && typeof parsed.seatId === 'string' ? parsed.seatId : undefined,
+      juror: 'juror' in parsed && typeof parsed.juror === 'string' ? parsed.juror : undefined,
+    };
   } catch {
     return null;
   }

@@ -91,6 +91,65 @@ describe('classifyProvider', () => {
 });
 
 describe('aggregateUsage', () => {
+  test.each([
+    { seatId: 'reviewer-1', juror: 123 },
+    { seatId: 'verifier', juror: true },
+    { seatId: 'reviewer-2', juror: {} },
+    { seatId: 'reviewer-1', juror: [] },
+    { seatId: 'reviewer-1', juror: null },
+    { seatId: 'reviewer-1' },
+  ])('文字列以外の juror でも席と集計を保持する: %j', (output) => {
+    const malformed = row({
+      command: 'adversarial-review',
+      output: JSON.stringify(output),
+      modelName: 'gpt-6-astra',
+    });
+    for (const fallback of [
+      { modelName: 'gpt-6-astra', agentType: null, provider: 'openai' },
+      { modelName: null, agentType: 'codex', provider: 'openai' },
+      { modelName: null, agentType: null, provider: 'unknown' },
+    ]) {
+      const rep = aggregateUsage([row(), { ...malformed, ...fallback }], NOW);
+      expect(rep.rows.find((r) => r.role === `review:${output.seatId}`)).toMatchObject({
+        provider: fallback.provider,
+        executionCount: 1,
+        inputTokens: 10,
+      });
+      expect(rep.totals.executionCount).toBe(2);
+      expect(rep.totals.inputTokens).toBe(20);
+      expect(rep.unknown.providerCount).toBe(fallback.provider === 'unknown' ? 1 : 0);
+    }
+  });
+
+  test.each([123, true, {}, [], null].map((seatId) => ({ seatId })))(
+    '文字列以外の seatId は不明な席として数える: %j',
+    ({ seatId }) => {
+      const rep = aggregateUsage(
+        [
+          row({
+            command: 'adversarial-review',
+            output: JSON.stringify({ seatId, juror: 'chatgpt:x' }),
+          }),
+        ],
+        NOW,
+      );
+      expect(rep.rows[0]).toMatchObject({ role: 'review:unknown', provider: 'openai' });
+      expect(rep.unknown).toEqual({ roleCount: 1, providerCount: 0 });
+    },
+  );
+
+  test.each(['null', '123', 'true', '"文字列"', '[]', '{bad', '{}'])(
+    '席の JSON が欠損・不正な構造でもモデルへフォールバックする: %s',
+    (output) => {
+      const rep = aggregateUsage(
+        [row({ command: 'adversarial-review', output, modelName: 'gpt-6-astra' })],
+        NOW,
+      );
+      expect(rep.rows[0]).toMatchObject({ role: 'review:unknown', provider: 'openai' });
+      expect(rep.unknown).toEqual({ roleCount: 1, providerCount: 0 });
+    },
+  );
+
   test('sums counts, duration and the four token columns per role/model/provider', () => {
     const rep = aggregateUsage([row(), row({ executionTimeMs: 500 })], NOW);
     expect(rep.rows).toHaveLength(1);

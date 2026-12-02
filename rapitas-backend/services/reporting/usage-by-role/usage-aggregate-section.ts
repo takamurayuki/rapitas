@@ -27,8 +27,8 @@ export async function loadUsageSummary(now: Date): Promise<UsageReport | null> {
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');
-/** Keep a stray pipe in a model name from splitting a table cell. */
-const cell = (v: string) => v.replace(/\|/g, '\\|');
+/** バックスラッシュを先に逃がし、続くパイプのエスケープが打ち消されるのを防ぐ。 */
+const cell = (v: string) => v.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 const minutes = (ms: number) => (ms / 60_000).toFixed(1);
 
 /**

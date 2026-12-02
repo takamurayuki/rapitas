@@ -48,6 +48,22 @@ describe('formatUsageSection', () => {
 });
 
 describe('table cells', () => {
+  test.each([
+    { value: '', escaped: '' },
+    { value: 'gpt\\x', escaped: 'gpt\\\\x' },
+    { value: 'gpt\\|x', escaped: 'gpt\\\\\\|x' },
+    { value: 'gpt\\\\|x', escaped: 'gpt\\\\\\\\\\|x' },
+    { value: '\\|a|b\\', escaped: '\\\\\\|a\\|b\\\\' },
+    { value: '通常の名前', escaped: '通常の名前' },
+  ])('表の各文字列セルでバックスラッシュと区切り文字を逃がす: %j', ({ value, escaped }) => {
+    const report = aggregateUsage([row], NOW);
+    report.rows[0] = { ...report.rows[0], role: value, model: value, provider: value };
+    const md = formatUsageSection(report);
+    expect(md).toContain(`| ${escaped} | ${escaped} | ${escaped} | 1 | 2.0 |`);
+    expect(formatUsageSection(report)).toBe(md);
+    expect(report.rows[0]).toMatchObject({ role: value, model: value, provider: value });
+  });
+
   test('a pipe in a model name is escaped so the columns stay aligned', () => {
     const md = formatUsageSection(aggregateUsage([{ ...row, modelName: 'gpt|x' }], NOW));
     expect(md).toContain('| gpt\\|x |');
