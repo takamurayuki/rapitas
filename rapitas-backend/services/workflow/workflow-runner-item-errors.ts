@@ -17,6 +17,8 @@ import { claimOf, handOffAfterAdvance } from './workflow-runner-item-claim';
 import { guardQueueWrites } from './workflow-runner-queue-guard';
 import type { ItemLoopDeps } from './workflow-runner-item-loop';
 import type { ActiveExecution } from './workflow-runner.types';
+import { handleWallClockTimeoutFailure, type WallClockHaltDeps } from './wall-clock-repeat-halt';
+import { breakWallClockStreak, isWallClockTimeoutError } from './wall-clock-streak';
 
 const log = createLogger('workflow-runner');
 
@@ -27,12 +29,14 @@ const log = createLogger('workflow-runner');
  * @param item - The item whose loop threw. / 例外を出した項目
  * @param execution - Execution record (current phase for the broadcast). / 実行記録
  * @param error - The thrown value. / 例外
+ * @param haltDeps - Test overrides for the repeat-timeout halt. / 時間切れ停止のテスト用差し替え
  */
 export async function settleItemError(
   deps: ItemLoopDeps,
   item: QueueItem,
   execution: ActiveExecution,
   error: unknown,
+  haltDeps: WallClockHaltDeps = {},
 ): Promise<void> {
   const errorMsg = error instanceof Error ? error.message : String(error);
   // Tasks 1568/1618: an item handed back or taken again is never rewritten by the runner that
@@ -95,6 +99,37 @@ export async function settleItemError(
   await stopFailedPhaseAgents(item.taskId, errorMsg);
 
   try {
+    // Task 1715: the runner's phase timeout arrives here, not as a failed result.
+    if (isWallClockTimeoutError(errorMsg)) {
+      const startedAt = item.startedAt ? new Date(item.startedAt).getTime() : null;
+      const { halted } = await handleWallClockTimeoutFailure(
+        {
+          taskId: item.taskId,
+          phase: execution.currentPhase,
+          error: errorMsg,
+          durationMs: startedAt == null ? null : Math.max(0, Date.now() - startedAt),
+        },
+        haltDeps,
+      );
+      if (halted) {
+        const applied = await queue.updateStatus(item.id, 'cancelled', {
+          errorMessage: errorMsg,
+          currentPhase: execution.currentPhase,
+        });
+        if (applied) {
+          deps.broadcastItemUpdate(
+            item.id,
+            item.taskId,
+            'execution_failed',
+            execution.currentPhase,
+          );
+          await notifyParentOnSubtaskFailure(item.taskId);
+        }
+        return;
+      }
+    } else {
+      await breakWallClockStreak(item.taskId, execution.currentPhase, haltDeps.prisma);
+    }
     const outcome = await queue.retryIfPossible(item.id, errorMsg);
     if (outcome === 'superseded') return;
     if (outcome === 'not_retried') {
