@@ -33,6 +33,7 @@ import {
   appendBounceCodeChangeSection,
   loadBounceCodeChangeSummary,
 } from '../workflow/code-change-record/bounce-code-change-section';
+import { appendUsageSection, loadUsageSummary } from './usage-by-role';
 import {
   aiFormatDailyReport,
   dailyReportCounts,
@@ -96,6 +97,7 @@ export async function runDailyReport(): Promise<number> {
   const knowledgeQuality = await loadKnowledgeQualitySummary(windowStart, now);
   const bounceCodeChange = await loadBounceCodeChangeSummary(windowStart, now); // never throws
   const watchMetrics = await loadWatchMetrics(now); // task 1651; never throws
+  const usageByRole = await loadUsageSummary(now); // task 1705; never throws
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -123,6 +125,7 @@ export async function runDailyReport(): Promise<number> {
   reportMarkdown = appendKnowledgeQualitySection(reportMarkdown, knowledgeQuality);
   reportMarkdown = appendWatchMetricsSection(reportMarkdown, watchMetrics);
   reportMarkdown = appendBounceCodeChangeSection(reportMarkdown, bounceCodeChange);
+  reportMarkdown = appendUsageSection(reportMarkdown, usageByRole);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -155,6 +158,7 @@ export async function runDailyReport(): Promise<number> {
         knowledgeQuality,
         watchMetrics,
         bounceCodeChange,
+        usageByRole,
       },
       reportMarkdown,
     },
