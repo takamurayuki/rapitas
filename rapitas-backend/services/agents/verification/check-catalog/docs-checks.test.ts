@@ -58,9 +58,12 @@ describe('docsOnlyCheck', () => {
 });
 
 describe('namedTestMentions', () => {
-  test('is null (cannot tell) without plan content, whatever the criteria say', () => {
-    expect(namedTestMentions(undefined, ['書く'])).toBeNull();
-    expect(namedTestMentions('', [])).toBeNull();
+  test.each([undefined, null, ''])('計画未取得（%j）では完了条件だけで免除しない', (plan) => {
+    for (const criteria of [undefined, [], ['書く'], ['t/ok.test.cjs が通る']]) {
+      const names = namedTestMentions(plan, criteria);
+      expect(names).toBeNull();
+      expect(docsNoNamedTestsCheck(['docs/a.md'], names)).toBeNull();
+    }
   });
 
   test('is empty when the obtained plan and criteria name no test', () => {

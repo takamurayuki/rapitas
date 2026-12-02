@@ -46,7 +46,7 @@ function makeRepo(): CatalogRepo {
 
 async function measure(
   files: Record<string, string>,
-  planContent: string | undefined,
+  planContent: string | null | undefined,
   acceptanceCriteria: string[] = [],
 ): Promise<MeasuredVerification> {
   repo = makeRepo();
@@ -116,11 +116,51 @@ describe('a documentation-only job, measured for real', () => {
     60000,
   );
 
-  test('an unavailable plan gives no exemption', async () => {
-    const m = await measure(DOC, undefined);
-    expect(find(m, 'docs-no-named-tests')).toBeUndefined();
-    expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'tests-not-run' });
-  }, 60000);
+  // 監督回答Q1: 正常不在と読取失敗を区別せず、計画未取得なら例外を禁止する。
+  test.each([undefined, null, ''])(
+    '計画未取得（%j）では文書検査が通ってもテスト実測を求める',
+    async (plan) => {
+      const m = await measure(DOC, plan, ['文書を更新する']);
+      for (const name of ['docs-only', 'docs-style', 'docs-drift']) {
+        expect(find(m, name)).toMatchObject({ ran: true, ok: true });
+      }
+      expect(find(m, 'test')).toMatchObject({ ran: false });
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'tests-not-run' });
+    },
+    60000,
+  );
+
+  test.each([undefined, null, ''])(
+    '計画未取得（%j）でも完了条件の成功テストを実測し通常経路で受理する',
+    async (plan) => {
+      const m = await measure(DOC, plan, ['t/ok.test.cjs が通る']);
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(find(m, 'test')).toMatchObject({ ran: true, ok: true, passedCount: 2 });
+      expect(checkVerifyClaim(ranClaim(2), m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    60000,
+  );
+
+  test.each([
+    [undefined, 't/bad.test.cjs', true],
+    [null, 't/bad.test.cjs', true],
+    ['', 't/bad.test.cjs', true],
+    [undefined, 't/nope.test.cjs', false],
+    [null, 't/nope.test.cjs', false],
+    ['', 't/nope.test.cjs', false],
+  ])(
+    '計画未取得（%j）でも完了条件の%sを文書検査で代替しない',
+    async (plan, name, ran) => {
+      const m = await measure(DOC, plan, [`${name} が通る`]);
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(find(m, 'test')).toMatchObject({ ran, ok: false });
+      expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'job-not-ok' });
+      expect(checkVerifyClaim(ranClaim(0), m)).toMatchObject({ code: 'job-not-ok' });
+    },
+    60000,
+  );
 
   test('a plain .txt document is checked and accepted', async () => {
     const m = await measure({ 'docs/note.txt': 'Plain note.\n' }, NO_NAMES);
