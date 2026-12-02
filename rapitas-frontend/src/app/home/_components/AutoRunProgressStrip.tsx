@@ -236,6 +236,8 @@ export function AutoRunProgressStrip({
         </span>
       )}
 
+      {/* One spacer pushes the CI wait, 取り込み待ち and 残り right as a group (2026-12-03). */}
+      <span data-testid="auto-run-right-spacer" aria-hidden="true" className="ml-auto" />
       <AutoRunAwaitingCi entries={awaitingCi ?? []} />
 
       {active && restartWait && (

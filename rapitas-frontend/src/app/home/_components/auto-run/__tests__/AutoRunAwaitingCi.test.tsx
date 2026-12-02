@@ -50,11 +50,6 @@ describe('AutoRunAwaitingCi', () => {
     }
   });
 
-  it('sits on the right of the strip', () => {
-    render(<AutoRunAwaitingCi entries={[entry(5)]} />);
-    expect(screen.getByTestId('auto-run-awaiting-ci').className).toContain('ml-auto');
-  });
-
   it('shows the first three in the order given', () => {
     render(<AutoRunAwaitingCi entries={[entry(5), entry(9), entry(7), entry(8)]} />);
     expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual(['#5', '#9', '#7']);
