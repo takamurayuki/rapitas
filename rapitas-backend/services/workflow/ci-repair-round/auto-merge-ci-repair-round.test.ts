@@ -182,6 +182,13 @@ describe('CI-repair round → merge hold → watcher', () => {
     expect(await canContinueAutoMerge(TASK)).toBe(false);
   });
 
+  // Task 1660: hold → ci_repair at verify_done passes only when the session worktree
+  // and PR head prove nothing changed; with no PR / worktree on record it fails closed.
+  test('hold → ci_repair at verify_done without a resolvable PR worktree stays withheld', async () => {
+    task.workflowStatus = 'verify_done';
+    expect(await canContinueAutoMerge(TASK)).toBe(false);
+  });
+
   test('a landed merge is still completed regardless of the round', async () => {
     task.workflowStatus = 'verify_done';
     expect(await canContinueAutoMerge(TASK, { mergeLanded: true })).toBe(true);

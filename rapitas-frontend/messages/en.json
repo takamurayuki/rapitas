@@ -2841,13 +2841,7 @@
         "phase": {
           "research": "research (research.md)",
           "plan": "plan (plan.md)"
-        },
-        "severity": {
-          "high": "High",
-          "medium": "Medium",
-          "low": "Low"
-        },
-        "reasonsCount": "{count} issue(s)"
+        }
       },
       "criticHistory": {
         "title": "Quality gate history",
@@ -4401,6 +4395,7 @@
     "pillRunning": "Auto-running",
     "awaitingCi": {
       "label": "Awaiting CI",
+      "more": "{count} more",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
     },
@@ -4421,7 +4416,7 @@
       "selectTask": "Choose a task to show",
       "awaitingAnswer": "Awaiting answer",
       "rework": "Sent back {count}×",
-      "reworkRoute": "({from} → {to})",
+      "reworkWithRoute": "Sent back {count} times (from {from} to {to})",
       "remaining": "{count} left",
       "elapsedMinutes": "{minutes}m",
       "elapsedHours": "{hours}h {minutes}m",
