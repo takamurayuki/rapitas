@@ -11,11 +11,25 @@
  * for tests on them. One such file in a change keeps the test requirement.
  */
 
-/** Documentation formats. `.txt` is excluded: requirements.txt is a dependency list. */
-export const DOC_EXTENSIONS: readonly string[] = ['.md', '.mdx', '.rst', '.adoc'];
+/** Documentation formats. */
+export const DOC_EXTENSIONS: readonly string[] = ['.md', '.mdx', '.rst', '.adoc', '.txt'];
 
-/** Extensionless documentation files, matched by base name. */
-const EXTENSIONLESS_DOC_RE = /^(README|LICENSE)$/i;
+/**
+ * `.txt` files that are dependency lists or build definitions (lower-cased path).
+ * Checked before the format table, so they are never documentation.
+ */
+const NON_DOC_TXT_RES: readonly RegExp[] = [
+  /(^|\/)(requirements|constraints)[^/]*\.txt$/,
+  /(^|\/)(requirements|constraints)\/.*\.txt$/,
+  /(^|\/)cmakelists\.txt$/,
+];
+
+/**
+ * README / LICENSE without a format extension, with a known name or language
+ * suffix. Suffixes are listed so a code extension (`README.py`) never matches.
+ */
+const EXTENSIONLESS_DOC_RE =
+  /^(readme|license)([-_](mit|apache|bsd))?([-_.](ja|en|zh|ko|fr|de)([-_][a-z]{2})?)?$/i;
 
 /**
  * Whether one path is a documentation file.
@@ -25,8 +39,8 @@ const EXTENSIONLESS_DOC_RE = /^(README|LICENSE)$/i;
  */
 export function isDocFile(path: string): boolean {
   const p = path.replace(/\\/g, '/').trim();
+  if (NON_DOC_TXT_RES.some((re) => re.test(p.toLowerCase()))) return false;
   const base = p.slice(p.lastIndexOf('/') + 1);
-  if (base === '') return false;
   if (EXTENSIONLESS_DOC_RE.test(base)) return true;
   const dot = base.lastIndexOf('.');
   const ext = dot > 0 ? base.slice(dot).toLowerCase() : '';

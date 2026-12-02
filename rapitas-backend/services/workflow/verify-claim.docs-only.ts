@@ -21,9 +21,10 @@ export type DocsOnlyOutcome =
 /**
  * Judge a success claim against a docs-only job.
  *
- * Applies only when the job carries a docs-only mark that ran and passed AND no
- * test ran; a job with a measured test run, or without the mark (a change that
- * includes code), returns null so the test requirement is read as before.
+ * Applies only when the job proves BOTH that the change is documentation only
+ * and that no test is named, and its test check says nothing ran without
+ * failing. Anything else (a code change, a named test, a job saved before the
+ * proof existed) returns null so the test requirement is read as before.
  *
  * @param claim - The parsed success claim / 成功主張
  * @param job - The measured job / 実測
@@ -31,9 +32,14 @@ export type DocsOnlyOutcome =
  */
 export function checkDocsOnlyClaim(claim: VerifyClaim, job: MeasuredJob): DocsOnlyOutcome {
   const checks = job.checks ?? [];
-  const mark = checks.find((c) => c.name === 'docs-only');
-  if (!mark || mark.ran !== true || mark.ok !== true) return null;
-  if (checks.find((c) => c.name === 'test')?.ran === true) return null;
+  const proven = ['docs-only', 'docs-no-named-tests'].every((name) => {
+    const c = checks.find((x) => x.name === name);
+    return c?.ran === true && c.ok === true;
+  });
+  if (!proven) return null;
+  // A missing test check is not "ran=false", and a refused run (ok=false) is not excused.
+  const test = checks.find((c) => c.name === 'test');
+  if (!test || test.ran !== false || test.ok !== true || test.unverifiable) return null;
 
   // Each required check must have run and passed; a skipped check passes the job
   // (ok=true) but proves nothing, so ran is read as well as ok.

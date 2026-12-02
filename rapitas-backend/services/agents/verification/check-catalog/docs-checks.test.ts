@@ -10,7 +10,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCatalogChecks } from './catalog-checks';
-import { docsOnlyCheck, docsStyleCheck } from './docs-checks';
+import {
+  docsNoNamedTestsCheck,
+  docsOnlyCheck,
+  docsStyleCheck,
+  namedTestMentions,
+} from './docs-checks';
 import { makeCatalogRepo, type CatalogRepo } from './catalog-repo.fixture';
 
 const REPO = join(import.meta.dir, '..', '..', '..', '..', '..');
@@ -50,6 +55,44 @@ describe('docsOnlyCheck', () => {
       expect(docsOnlyCheck(files)).toBeNull();
     },
   );
+});
+
+describe('namedTestMentions', () => {
+  test('is null (cannot tell) without plan content, whatever the criteria say', () => {
+    expect(namedTestMentions(undefined, ['書く'])).toBeNull();
+    expect(namedTestMentions('', [])).toBeNull();
+  });
+
+  test('is empty when the obtained plan and criteria name no test', () => {
+    expect(namedTestMentions('文書を書く', undefined)).toEqual([]);
+  });
+
+  test('collects names from the plan and the criteria, unsafe ones included', () => {
+    expect(namedTestMentions('t/a.test.ts', ['t/b.test.ts が通る'])).toEqual([
+      't/a.test.ts',
+      't/b.test.ts',
+    ]);
+    expect(namedTestMentions('`t/badあok.test.cjs`', [])).toHaveLength(1);
+  });
+});
+
+describe('docsNoNamedTestsCheck', () => {
+  test('marks a documentation-only change that names no test', () => {
+    expect(docsNoNamedTestsCheck(['docs/a.md'], [])).toMatchObject({
+      name: 'docs-no-named-tests',
+      ran: true,
+      ok: true,
+    });
+  });
+
+  test.each([
+    ['a named test', ['docs/a.md'], ['t/a.test.ts']],
+    ['unknown names', ['docs/a.md'], null],
+    ['a code file', ['docs/a.md', 'x.ts'], []],
+    ['an empty change', [], []],
+  ] as Array<[string, string[], string[] | null]>)('is absent for %s', (_label, files, names) => {
+    expect(docsNoNamedTestsCheck(files, names)).toBeNull();
+  });
 });
 
 describe('docsStyleCheck', () => {
@@ -102,10 +145,11 @@ describe('docsStyleCheck', () => {
     expect((await docsStyleCheck(repo.dir, ['docs/archive/a.md'])).ok).toBe(true);
   });
 
-  test('a change with no markdown still reports ran=true (nothing to violate)', async () => {
+  test.each(['docs/a.txt', 'docs/a.rst', 'README'])('the rules read %s too', async (file) => {
     repo = repoWithStyle();
-    repo.write('docs/a.rst', `x ${CHECK_MARK}\n`);
-    expect(await docsStyleCheck(repo.dir, ['docs/a.rst'])).toMatchObject({ ran: true, ok: true });
+    repo.write(file, `x ${CHECK_MARK}\n`);
+    const check = await docsStyleCheck(repo.dir, [file]);
+    expect(check).toMatchObject({ ran: true, ok: false, failureFiles: [file] });
   });
 
   test('an unreadable doc reports ran=false instead of throwing', async () => {
@@ -122,10 +166,10 @@ describe('docsStyleCheck', () => {
 });
 
 describe('runCatalogChecks wiring', () => {
-  test('a docs-only change appends docs-only and docs-style', async () => {
+  test('a docs-only change that names no test appends the three docs checks', async () => {
     repo = repoWithStyle();
     repo.write('docs/new.md', 'fine\n');
-    const checks = await runCatalogChecks(repo.dir, ['docs/new.md']);
+    const checks = await runCatalogChecks(repo.dir, ['docs/new.md'], undefined, []);
     expect(checks.map((c) => c.name)).toEqual([
       'import-graph',
       'docs-drift',
@@ -133,8 +177,16 @@ describe('runCatalogChecks wiring', () => {
       'secret',
       'attribution',
       'docs-only',
+      'docs-no-named-tests',
       'docs-style',
     ]);
+  });
+
+  test('without the named-test information there is no exemption proof', async () => {
+    repo = repoWithStyle();
+    repo.write('docs/new.md', 'fine\n');
+    const checks = await runCatalogChecks(repo.dir, ['docs/new.md']);
+    expect(checks.map((c) => c.name)).not.toContain('docs-no-named-tests');
   });
 
   test('a change that includes code keeps the original five checks', async () => {

@@ -17,9 +17,11 @@ const docsStyle: Check = { name: 'docs-style', ran: true, ok: true, errorCount: 
 const docsDrift: Check = { name: 'docs-drift', ran: true, ok: true, errorCount: 0 };
 const noTest: Check = { name: 'test', ran: false, ok: true, errorCount: 0 };
 
-/** A docs-only job: the test check did not run, the docs checks did. */
+const noNamed: Check = { name: 'docs-no-named-tests', ran: true, ok: true, errorCount: 0 };
+
+/** A docs-only job with the no-named-test proof: the test did not run, the docs checks did. */
 function docsJob(checks: Check[] = [noTest, docsDrift, docsOnly, docsStyle]): MeasuredVerification {
-  return codeJob({ checks });
+  return codeJob({ checks: [...checks, noNamed] });
 }
 
 const docsClaim = (tests = { ran: false, failed: 0, passed: null as number | null }) =>
@@ -33,8 +35,15 @@ describe('docs-only success claim (AC1)', () => {
     expect(verdictOf(docsJob())).toEqual({ kind: 'accepted' });
   });
 
-  test('is accepted when the job has no test check at all', () => {
-    expect(verdictOf(docsJob([docsDrift, docsOnly, docsStyle]))).toEqual({ kind: 'accepted' });
+  test('a job with no test check at all is not read as "the test did not run"', () => {
+    const v = verdictOf(docsJob([docsDrift, docsOnly, docsStyle]));
+    expect(v).toMatchObject({ kind: 'rejected', code: 'tests-not-run' });
+  });
+
+  test('a failed test check that did not run is not excused', () => {
+    const refused = { ...noTest, ok: false, errorCount: 1 };
+    const v = verdictOf(docsJob([refused, docsDrift, docsOnly, docsStyle]));
+    expect(v).toMatchObject({ kind: 'rejected', code: 'tests-not-run' });
   });
 
   test('without the docs branch the same job was rejected as tests-not-run (RED baseline)', () => {
@@ -137,5 +146,16 @@ describe('a change that includes code keeps the test requirement (AC3)', () => {
       tests: { ran: false, failed: 0, passed: null },
     });
     expect(checkVerifyClaim(claim, docsJob())).toMatchObject({ kind: 'failure-claim' });
+  });
+});
+
+describe('legacy-docs-marker-without-named-proof-is-rejected', () => {
+  test.each([
+    ['missing (a job saved before this check existed)', []],
+    ['not run', [{ ...noNamed, ran: false }]],
+    ['failing', [{ ...noNamed, ok: false }]],
+  ] as Array<[string, Check[]]>)('the no-named-test proof is %s', (_label, proof) => {
+    const measured = codeJob({ checks: [noTest, docsDrift, docsOnly, docsStyle, ...proof] });
+    expect(verdictOf(measured)).toMatchObject({ kind: 'rejected', code: 'tests-not-run' });
   });
 });
