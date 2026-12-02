@@ -15,6 +15,7 @@ import {
   diffSnapshots,
   formatLeakWarnings,
   recordTestCwd,
+  wrapChdir,
   type GlobalSnapshot,
   type SnapshotDiff,
 } from './global-state-guard';
@@ -337,11 +338,84 @@ describe('recordTestCwd', () => {
     expect(readOwnRecord(dir)).toMatchObject({ cwd: process.cwd(), source: 'exit' });
   });
 
+  test('the chdir source always writes, even when the cwd is unchanged', () => {
+    const dir = tempDir('guard-chdir-');
+    process.env[TEST_CWD_RECORD_ENV] = dir;
+    expect(recordTestCwd('chdir', process.cwd())).toBe(process.cwd());
+    expect(readOwnRecord(dir)).toMatchObject({ cwd: process.cwd(), source: 'chdir' });
+  });
+
   test('does not throw when the record dir has been removed', () => {
     const dir = tempDir('guard-gone-');
     rmSync(dir, { recursive: true, force: true });
     process.env[TEST_CWD_RECORD_ENV] = dir;
     expect(() => recordTestCwd('afterEach', null)).not.toThrow();
     expect(() => recordTestCwd('exit', null)).not.toThrow();
+  });
+});
+
+describe('wrapChdir', () => {
+  test('passes the argument through and notifies once after success', () => {
+    const calls: string[] = [];
+    let notified = 0;
+    const wrapped = wrapChdir(
+      (dir: string) => {
+        calls.push(dir);
+      },
+      () => {
+        notified++;
+      },
+    );
+    wrapped('/some/dir');
+    expect(calls).toEqual(['/some/dir']);
+    expect(notified).toBe(1);
+  });
+
+  test('rethrows the original error and does not notify', () => {
+    const failure = new Error('ENOENT: no such directory');
+    let notified = 0;
+    const wrapped = wrapChdir(
+      () => {
+        throw failure;
+      },
+      () => {
+        notified++;
+      },
+    );
+    expect(() => wrapped('/missing')).toThrow(failure);
+    expect(notified).toBe(0);
+  });
+
+  test('swallows an error thrown by the notifier', () => {
+    let changed = false;
+    const wrapped = wrapChdir(
+      () => {
+        changed = true;
+      },
+      () => {
+        throw new Error('record write failed');
+      },
+    );
+    expect(() => wrapped('/x')).not.toThrow();
+    expect(changed).toBe(true);
+  });
+
+  test('the preload has wrapped process.chdir so a real chdir is recorded', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'guard-wrap-'));
+    const moved = mkdtempSync(join(tmpdir(), 'guard-wrap-moved-'));
+    const originalCwd = process.cwd();
+    const originalEnv = process.env[TEST_CWD_RECORD_ENV];
+    process.env[TEST_CWD_RECORD_ENV] = dir;
+    try {
+      process.chdir(moved);
+      const record = JSON.parse(readFileSync(join(dir, `${process.pid}.json`), 'utf-8'));
+      expect(record).toMatchObject({ cwd: process.cwd(), source: 'chdir' });
+    } finally {
+      process.chdir(originalCwd);
+      if (originalEnv === undefined) delete process.env[TEST_CWD_RECORD_ENV];
+      else process.env[TEST_CWD_RECORD_ENV] = originalEnv;
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(moved, { recursive: true, force: true });
+    }
   });
 });

@@ -186,11 +186,44 @@ describe('runTestSuiteGate coverage floor (real bun test)', () => {
     const log = errors.join('\n');
     expect(log).toContain('lcov.info was not written');
     // The bun test child (not run-gate) recorded the cwd it was left in.
-    // NOTE: Measured on bun 1.3.13 (Windows): the preload's process 'exit' hook did not
-    // fire, so the record comes from afterEach after the last test. Both are accepted.
-    expect(log).toMatch(/test process cwd \(pid \d+, source (exit|afterEach)/);
+    // NOTE: bun 1.3.13 (Windows) never fires the preload's process 'exit' hook, so the
+    // final cwd is guaranteed by the preload recording every successful process.chdir.
+    expect(log).toMatch(/test process cwd \(pid \d+, source chdir/);
     expect(log).toContain(moved);
     expect(log).not.toContain(`gate process cwd: ${moved}`);
+    expect(log).toContain('coverage dir: absent');
+  }, 60_000);
+
+  it('(f) a chdir in the last afterAll is the cwd the diagnostics report', async () => {
+    const movedA = tempDir('run-gate-body-');
+    const movedB = tempDir('run-gate-afterall-');
+    const body = [
+      "import { afterAll, test, expect } from 'bun:test';",
+      'afterAll(() => {',
+      `  process.chdir(${JSON.stringify(movedB)});`,
+      '});',
+      "test('moves away in the body', () => {",
+      `  process.chdir(${JSON.stringify(movedA)});`,
+      '  expect(1).toBe(1);',
+      '});',
+      '',
+    ].join('\n');
+    const { backendDir, manifest } = makeBackend({ 'afterall-cwd.test.ts': body });
+    const gate = gateFor(manifest, [
+      '--coverage',
+      '--coverage-reporter=text',
+      '--preload',
+      GUARD_PRELOAD,
+    ]);
+
+    const code = await runTestSuiteGate(gate, null, { backendDir });
+
+    expect(code).not.toBe(0);
+    const log = errors.join('\n');
+    expect(log).toMatch(/test process cwd \(pid \d+, source chdir/);
+    const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(log).toMatch(new RegExp(`\\): ${escape(movedB)}$`, 'm'));
+    expect(log).not.toMatch(new RegExp(`\\): ${escape(movedA)}$`, 'm'));
     expect(log).toContain('coverage dir: absent');
   }, 60_000);
 });

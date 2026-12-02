@@ -28,8 +28,8 @@ export interface TestCwdRecord {
   pid: number;
   /** process.cwd() at the time of writing */
   cwd: string;
-  /** Hook that wrote it — 'exit' proves the exit hook actually ran */
-  source: 'afterEach' | 'exit';
+  /** Writer: 'chdir' = a successful process.chdir, 'exit' = exit hook ran */
+  source: 'afterEach' | 'exit' | 'chdir';
   /** ISO timestamp */
   recordedAt: string;
 }
