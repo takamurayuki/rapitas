@@ -3,15 +3,24 @@
  *
  * Unit tests for the ADR-0002 Phase B coverage floor: lcov aggregation,
  * floor comparison (including the empty-report-must-fail rule), and
- * enforceCoverageFloor's missing-lcov hard failure.
+ * enforceCoverageFloor's missing-lcov hard failure, plus the diagnostics
+ * (test-process cwd record, coverage dir listing) printed when lcov is missing.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import type { TestSuiteGate } from './ci-gates';
-import { checkCoverageFloor, enforceCoverageFloor, parseLcovTotals } from './coverage-floor';
+import {
+  TEST_CWD_RECORD_ENV,
+  checkCoverageFloor,
+  enforceCoverageFloor,
+  parseLcovTotals,
+  prepareTestCwdRecord,
+  readTestCwdRecords,
+  writeTestCwdRecord,
+} from './coverage-floor';
 
 const SAMPLE_LCOV = [
   'TN:',
@@ -124,5 +133,165 @@ describe('enforceCoverageFloor', () => {
   it('returns 1 when the report is below the floor', () => {
     const gate = gateWithFloor({ linesPct: 90, functionsPct: 90 });
     expect(enforceCoverageFloor(gate, tempBackendDir(SAMPLE_LCOV))).toBe(1);
+  });
+});
+
+describe('enforceCoverageFloor missing-lcov diagnostics', () => {
+  const tempDirs: string[] = [];
+  const gate: TestSuiteGate = {
+    kind: 'test-suite',
+    id: 'floor-test',
+    description: 'test gate',
+    manifest: 'unused.txt',
+    coverageFloor: { linesPct: 1, functionsPct: 1 },
+  };
+
+  afterAll(() => {
+    for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function tempDir(prefix: string): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  /** Runs enforceCoverageFloor with console.error captured; returns code + joined log. */
+  function runCaptured(
+    backendDir: string,
+    cwdRecord?: { dir: string; pid?: number },
+  ): { code: number; log: string } {
+    const lines: string[] = [];
+    const spy = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(' '));
+    });
+    try {
+      const code = enforceCoverageFloor(gate, backendDir, cwdRecord);
+      return { code, log: lines.join('\n') };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('reports an absent coverage dir and returns 1', () => {
+    const backend = tempDir('cf-absent-');
+    const { code, log } = runCaptured(backend);
+    expect(code).toBe(1);
+    expect(log).toContain(`coverage dir: absent (${join(backend, 'coverage')})`);
+    expect(log).toContain('test process cwd: unknown');
+  });
+
+  it('reports an empty coverage dir with 0 entries', () => {
+    const backend = tempDir('cf-empty-');
+    mkdirSync(join(backend, 'coverage'));
+    const { code, log } = runCaptured(backend);
+    expect(code).toBe(1);
+    expect(log).toContain('coverage dir: present');
+    expect(log).toContain('0 entries');
+  });
+
+  it('lists every entry when only tmp files are present', () => {
+    const backend = tempDir('cf-tmp-');
+    mkdirSync(join(backend, 'coverage'));
+    writeFileSync(join(backend, 'coverage', 'lcov.info.tmp-123'), 'partial');
+    writeFileSync(join(backend, 'coverage', 'other.tmp'), '');
+    const { code, log } = runCaptured(backend);
+    expect(code).toBe(1);
+    expect(log).toContain('2 entries');
+    expect(log).toMatch(/lcov\.info\.tmp-123 size=7 mtime=\d{4}-/);
+    expect(log).toMatch(/other\.tmp size=0 mtime=/);
+  });
+
+  it('prints the recorded test cwd and whether lcov landed under it', () => {
+    const backend = tempDir('cf-rec-');
+    const moved = tempDir('cf-moved-');
+    mkdirSync(join(moved, 'coverage'));
+    writeFileSync(join(moved, 'coverage', 'lcov.info'), 'TN:\n');
+    const recordDir = tempDir('cf-recdir-');
+    writeTestCwdRecord(recordDir, {
+      pid: 4242,
+      cwd: moved,
+      source: 'exit',
+      recordedAt: '2026-12-03T00:00:00.000Z',
+    });
+    const { code, log } = runCaptured(backend, { dir: recordDir, pid: 4242 });
+    expect(code).toBe(1);
+    expect(log).toContain('test process cwd (pid 4242, source exit');
+    expect(log).toContain(moved);
+    expect(log).toContain(`lcov under test cwd ${join(moved, 'coverage', 'lcov.info')}: present`);
+  });
+
+  it('falls back to every record when the child pid has none', () => {
+    const backend = tempDir('cf-other-');
+    const recordDir = tempDir('cf-recdir-');
+    writeTestCwdRecord(recordDir, {
+      pid: 777,
+      cwd: backend,
+      source: 'afterEach',
+      recordedAt: '2026-12-03T00:00:00.000Z',
+    });
+    const { code, log } = runCaptured(backend, { dir: recordDir, pid: 1 });
+    expect(code).toBe(1);
+    expect(log).toContain('no record for pid 1');
+    expect(log).toContain('test process cwd (pid 777, source afterEach');
+    // Same as backendDir, so there is no separate lcov probe for it.
+    expect(log).not.toContain('lcov under test cwd');
+  });
+
+  it('says unknown when the record dir has no records', () => {
+    const backend = tempDir('cf-none-');
+    const recordDir = tempDir('cf-recdir-');
+    const { code, log } = runCaptured(backend, { dir: recordDir, pid: 5 });
+    expect(code).toBe(1);
+    expect(log).toContain(`test process cwd: unknown (no record in ${recordDir})`);
+  });
+
+  it('reports a broken record and keeps going', () => {
+    const backend = tempDir('cf-broken-');
+    const recordDir = tempDir('cf-recdir-');
+    writeFileSync(join(recordDir, '99.json'), '{"pid": 99, "cwd"');
+    const { code, log } = runCaptured(backend, { dir: recordDir, pid: 99 });
+    expect(code).toBe(1);
+    expect(log).toContain('99.json: unreadable');
+    expect(log).toContain('coverage dir: absent');
+  });
+
+  it('survives a record dir that no longer exists', () => {
+    const backend = tempDir('cf-gone-');
+    const { code, log } = runCaptured(backend, { dir: join(backend, 'missing-dir'), pid: 3 });
+    expect(code).toBe(1);
+    expect(log).toContain('test process cwd: unknown');
+  });
+});
+
+describe('test cwd record helpers', () => {
+  it('prepareTestCwdRecord creates a dir, exposes it via env, and cleans up idempotently', () => {
+    const prepared = prepareTestCwdRecord();
+    expect(prepared.dir).not.toBeNull();
+    const dir = prepared.dir as string;
+    expect(existsSync(dir)).toBe(true);
+    expect(prepared.env[TEST_CWD_RECORD_ENV]).toBe(dir);
+    prepared.cleanup();
+    expect(existsSync(dir)).toBe(false);
+    expect(() => prepared.cleanup()).not.toThrow();
+  });
+
+  it('writeTestCwdRecord swallows a missing target dir', () => {
+    const missing = join(tmpdir(), 'rapitas-no-such-dir-for-record', 'nested');
+    expect(() =>
+      writeTestCwdRecord(missing, { pid: 1, cwd: 'x', source: 'exit', recordedAt: 'now' }),
+    ).not.toThrow();
+  });
+
+  it('readTestCwdRecords round-trips a written record and ignores non-json files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cf-roundtrip-'));
+    try {
+      const record = { pid: 12, cwd: '/a', source: 'afterEach' as const, recordedAt: 't' };
+      writeTestCwdRecord(dir, record);
+      writeFileSync(join(dir, 'notes.txt'), 'x');
+      expect(readTestCwdRecords(dir)).toEqual([{ file: '12.json', record }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

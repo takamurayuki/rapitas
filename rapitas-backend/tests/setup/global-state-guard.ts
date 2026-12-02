@@ -8,9 +8,16 @@
  * This file is registered as a preload in bunfig.toml and applies to all test files.
  * Pure functions (takeSnapshot, diffSnapshots, formatLeakWarnings) are exported
  * for unit testing independent of the preload side-effects.
+ *
+ * When run-gate passes TEST_CWD_RECORD_ENV, it also records this process's cwd
+ * after every successful process.chdir (so the last record is the final cwd, even
+ * for a chdir in the last afterAll), on change after each test, and at exit — the
+ * exit hook does not fire under bun 1.3.13. A missing lcov.info can then be traced
+ * to a test that left the cwd elsewhere. Recording never alters results.
  */
 
 import { beforeEach, afterEach } from 'bun:test';
+import { TEST_CWD_RECORD_ENV, writeTestCwdRecord } from '../../scripts/coverage-floor';
 
 /** Prefix used in all warning messages so CI logs can be grepped reliably. */
 const WARN_PREFIX = '[global-state-guard]';
@@ -139,18 +146,98 @@ export function formatLeakWarnings(diffs: SnapshotDiff[], testLabel?: string): s
   });
 }
 
+/**
+ * Records this process's cwd into the run-gate record dir, if one was passed.
+ * afterEach writes only when the cwd differs from the last write; chdir and exit always write.
+ * Never throws (process.cwd() itself throws once the cwd dir is deleted).
+ *
+ * @param source - Hook doing the recording / 記録したフック
+ * @param lastRecorded - cwd from the previous write, or null / 前回書いた cwd
+ * @returns The cwd now on record (unchanged on skip or failure) / 記録済みの cwd
+ */
+export function recordTestCwd(
+  source: 'afterEach' | 'exit' | 'chdir',
+  lastRecorded: string | null,
+): string | null {
+  try {
+    const dir = process.env[TEST_CWD_RECORD_ENV];
+    if (!dir) return lastRecorded;
+    const cwd = process.cwd();
+    if (source === 'afterEach' && cwd === lastRecorded) return lastRecorded;
+    const recordedAt = new Date().toISOString();
+    writeTestCwdRecord(dir, { pid: process.pid, cwd, source, recordedAt });
+    return cwd;
+  } catch {
+    return lastRecorded;
+  }
+}
+
+/**
+ * Wraps a chdir function so `onChanged` runs after every successful call.
+ * Errors from `original` propagate unchanged (the cwd did not move, so nothing
+ * is recorded); errors from `onChanged` are swallowed so observation never
+ * changes a test's behaviour.
+ *
+ * @param original - The real chdir / 元の chdir
+ * @param onChanged - Called after a successful chdir / 成功後に呼ぶ記録処理
+ * @returns A chdir with the same contract plus the notification / 通知付きの chdir
+ */
+export function wrapChdir(
+  original: (directory: string) => void,
+  onChanged: () => void,
+): (directory: string) => void {
+  return (directory: string) => {
+    original(directory);
+    try {
+      onChanged();
+    } catch {
+      // NOTE: Recording is diagnostic only; never let it fail a test's chdir.
+    }
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Preload side-effect: register global beforeEach/afterEach hooks.
 // These hooks are observation-only — they never throw or alter test results.
 // ---------------------------------------------------------------------------
 
 let snapshot: GlobalSnapshot | null = null;
+let lastRecordedCwd: string | null = null;
+
+// NOTE: --isolate re-evaluates this preload per test file but `process` is shared,
+// so a mark on it keeps the exit hook registered exactly once per process.
+const EXIT_HOOK_MARK = Symbol.for('rapitas.testCwdRecordExitHook');
+const markedProcess = process as unknown as Record<symbol, boolean | undefined>;
+if (!markedProcess[EXIT_HOOK_MARK]) {
+  markedProcess[EXIT_HOOK_MARK] = true;
+  process.on('exit', () => {
+    recordTestCwd('exit', null);
+  });
+}
+
+// NOTE: process.chdir is the only JS path that moves the cwd, so recording after each
+// successful call makes the last record the final cwd regardless of hook order
+// (a chdir in the last afterAll runs after every afterEach, and exit never fires).
+// Wrapped once per process for the same --isolate reason as the exit hook.
+const CHDIR_WRAP_MARK = Symbol.for('rapitas.testCwdChdirWrap');
+if (!markedProcess[CHDIR_WRAP_MARK]) {
+  markedProcess[CHDIR_WRAP_MARK] = true;
+  const wrapped = wrapChdir(process.chdir.bind(process), () => {
+    lastRecordedCwd = recordTestCwd('chdir', lastRecordedCwd);
+  });
+  try {
+    process.chdir = wrapped;
+  } catch {
+    Object.defineProperty(process, 'chdir', { value: wrapped, configurable: true, writable: true });
+  }
+}
 
 beforeEach(() => {
   snapshot = takeSnapshot();
 });
 
 afterEach(() => {
+  lastRecordedCwd = recordTestCwd('afterEach', lastRecordedCwd);
   if (snapshot === null) return;
   const after = takeSnapshot();
   const diffs = diffSnapshots(snapshot, after);
