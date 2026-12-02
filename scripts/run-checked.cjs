@@ -32,73 +32,20 @@ const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const vk = require('./process-kill/verified-kill.cjs');
 
-const DEFAULT_TAIL_LINES = 80;
-const DEFAULT_HEARTBEAT_MS = 30_000;
-const DEFAULT_TIMEOUT_MS = 0; // 0 = no timeout
-// NOTE: A verifier's `bun test` runs printed a header and then nothing for 12
-// minutes (2026-11-28); with no timeout run-checked waited forever and the
-// verify phase stalled. Ten silent minutes is far past any healthy test file.
-const DEFAULT_IDLE_TIMEOUT_MS = 600_000;
-const STOP_BUDGET_MS = 5_000;
+const {
+  parseArgs,
+  containsRejectedOperator,
+  slugify,
+  tailLines,
+  REJECTED_OPERATORS,
+} = require('./run-checked/args.cjs');
+
+// NOTE: Was 5 s. One budget covers the full process-table read (with the port
+// 3001 owner query) and the stop PowerShell; the read alone took over 3 s on
+// the Windows CI runner and up to 7.8 s locally, so a 5 s budget left the
+// silent command running as table-unavailable (task 1649).
+const STOP_BUDGET_MS = 30_000;
 const MAX_TAIL_CHARS = 64 * 1024;
-/** Operators that would let a later stage in the pipeline mask the real exit code. */
-const REJECTED_OPERATORS = ['|', ';', '&', '\n', '\r'];
-
-/** Parses argv into wrapper options and the raw command string after `--`. */
-function parseArgs(argv) {
-  const sep = argv.indexOf('--');
-  if (sep === -1 || sep === argv.length - 1) {
-    return { error: 'Usage: node scripts/run-checked.cjs [options] -- <command...>' };
-  }
-  const optArgs = argv.slice(0, sep);
-  const command = argv.slice(sep + 1).join(' ');
-  const opts = {
-    tailLines: DEFAULT_TAIL_LINES,
-    heartbeatMs: DEFAULT_HEARTBEAT_MS,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-    idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS,
-  };
-  for (let i = 0; i < optArgs.length; i += 1) {
-    const arg = optArgs[i];
-    const key = {
-      '--tail-lines': 'tailLines',
-      '--heartbeat-ms': 'heartbeatMs',
-      '--timeout-ms': 'timeoutMs',
-      '--idle-timeout-ms': 'idleTimeoutMs',
-    }[arg];
-    if (!key) return { error: `Unknown option: ${arg}` };
-    const value = Number(optArgs[++i]);
-    if (
-      !Number.isSafeInteger(value) ||
-      value < (key === 'tailLines' ? 1 : 0) ||
-      value > 2147483647
-    ) {
-      return { error: `Invalid value for ${arg}` };
-    }
-    opts[key] = value;
-  }
-  return { opts, command };
-}
-
-/** True when the command string contains a pipe/compound operator outside the wrapper's control. */
-function containsRejectedOperator(command) {
-  return REJECTED_OPERATORS.some((op) => command.includes(op));
-}
-
-function slugify(command) {
-  return (
-    command
-      .slice(0, 40)
-      .replace(/[^a-zA-Z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .toLowerCase() || 'cmd'
-  );
-}
-
-function tailLines(text, n) {
-  const lines = text.split('\n');
-  return lines.length <= n ? text : lines.slice(-n).join('\n');
-}
 
 /**
  * The child's descendants right now, by identity, so they can still be
@@ -152,6 +99,26 @@ function killTree(child, remembered = [], deadlineMs = Date.now() + STOP_BUDGET_
       `[RUN-CHECKED] PID ${child.pid} の停止結果を確認できません: ${String(err)}\n`,
     );
   }
+}
+
+/**
+ * Read the child's identity again when the spawn-time read failed or missed
+ * its ceiling, so the stop has a birth to verify. Our ChildProcess handle
+ * pins the PID until `exit`, and `recordSpawnIdentitySync` discards a read
+ * that finishes after `exit` (spawn-registry.cjs), so a reused PID is never
+ * adopted. Failures are swallowed: the stop then stays `unresolved`.
+ *
+ * @param {import('node:child_process').ChildProcess} child - Spawned command / 起動したコマンド
+ * @param {number} deadlineMs - Stop deadline / 停止の締切
+ */
+function rereadIdentity(child, deadlineMs) {
+  if (deadlineMs - Date.now() <= 0) return;
+  try {
+    vk.recordSpawnIdentitySync(child, (pid) => {
+      const t = vk.readTableSync({ pids: [pid], timeoutMs: deadlineMs - Date.now() });
+      return (t.rows || []).find((r) => r.pid === pid) || null;
+    });
+  } catch {}
 }
 
 function main() {
@@ -233,8 +200,9 @@ function main() {
   let timedOut = false;
   let idledOut = false;
   const stopChild = async () => {
-    await vk.awaitSpawnIdentity(child, STOP_BUDGET_MS).catch(() => null);
+    const waited = await vk.awaitSpawnIdentity(child, STOP_BUDGET_MS).catch(() => null);
     const deadlineMs = Date.now() + STOP_BUDGET_MS;
+    if (!waited?.identity) rereadIdentity(child, deadlineMs);
     const remembered = process.platform === 'win32' ? [] : captureTree(child, deadlineMs);
     killTree(child, remembered, deadlineMs);
     setImmediate(() => finish(null, true));

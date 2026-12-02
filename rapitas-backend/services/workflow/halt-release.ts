@@ -33,6 +33,7 @@ import { recordTransition } from './transition-recorder';
 import type { WorkflowStatus } from './workflow-types';
 import { REVIEW_HOLD_HALT_REASON } from './review-hold';
 import { JURY_RESULT_DISCARDED_HALT_REASON } from '../task/task-criteria-write';
+import { WALL_CLOCK_REPEAT_HALT_REASON } from './wall-clock-repeat-halt';
 
 const log = createLogger('workflow:halt-release');
 
@@ -208,7 +209,12 @@ async function queueReverify(taskId: number, themeId: number | null): Promise<vo
  * resumeCondition asks for a new hypothesis. Spending ceilings (time, cost,
  * attempts) stay — answering a question is not a decision to spend more.
  */
-const ANSWER_RELEASABLE_HALTS = new Set(['no_progress', 'repeat_cause_detected']);
+const ANSWER_RELEASABLE_HALTS = new Set([
+  'no_progress',
+  'repeat_cause_detected',
+  // Task 1715: the answer is the fix to the criterion or environment that timed out.
+  WALL_CLOCK_REPEAT_HALT_REASON,
+]);
 
 /**
  * Release a no-progress or repeat-cause halt because a person answered the

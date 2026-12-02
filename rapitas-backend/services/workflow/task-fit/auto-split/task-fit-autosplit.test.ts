@@ -31,6 +31,7 @@ mock.module('../../../../config', () => ({
         filed.find((t) => String(t.description).includes(a.where.description.contains)) ?? null,
       update: taskUpdate,
     },
+    workflowFile: { findFirst: async () => null },
     workflowTransition: { findFirst: async () => splitApplied },
   },
 }));

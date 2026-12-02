@@ -10,7 +10,7 @@ import { parsePlanFiles } from '../../../agents/verification/scope-check';
 import { parsePlanDeclaration } from '../../plan-deviation/declaration-parser';
 import { overlappingFiles } from '../auto-run-selection';
 import type { ParallelVerdict } from './parallel-types';
-import { isLikelyFile } from './plan-file-tokens';
+import { isLikelyFile, isWorkflowRecordName } from './plan-file-tokens';
 import { sharedDirectories } from './shared-directories';
 import {
   CONFLICT_PRONE_FILE_RULES,
@@ -19,6 +19,7 @@ import {
   globHits,
   globToSuffixRegex,
   normPath as norm,
+  patternsCannotMeet,
   type ConflictProneScope,
 } from './conflict-prone-files';
 
@@ -62,7 +63,8 @@ export function collectPlanFiles(plan: string | null | undefined): PlanFileSet {
   const patterns = new Set<string>();
   const add = (raw: string, fromDeclaration: boolean) => {
     const p = norm(raw.trim());
-    if (!p) return;
+    // A declaration skips isLikelyFile, so workflow records are dropped here too.
+    if (!p || isWorkflowRecordName(p)) return;
     if (p.includes('*')) patterns.add(p);
     // parsePlanFiles adds every file's parent directory; only a declared
     // directory is a deliberate scope claim, so the derived ones are dropped.
@@ -145,7 +147,7 @@ export function blockingConflictProneHits(a: PlanFileSet, b: PlanFileSet): Confl
 /**
  * Overlapping entries between two sets: the overlap guard's file rule
  * (`overlappingFiles`), plus patterns covering the other side's files, plus
- * nested pattern prefixes.
+ * pattern pairs with nested prefixes that are not provably disjoint.
  *
  * @param a - One side / 片方
  * @param b - Other side / もう片方
@@ -163,7 +165,8 @@ export function overlappingEntries(a: PlanFileSet, b: PlanFileSet): string[] {
     for (const pb of b.patterns) {
       const la = literalPrefix(pa).replace(PACKAGE_DIR_RE, '');
       const lb = literalPrefix(pb).replace(PACKAGE_DIR_RE, '');
-      if (la.startsWith(lb) || lb.startsWith(la)) out.add(`${pa} ~ ${pb}`);
+      const nested = la.startsWith(lb) || lb.startsWith(la);
+      if (nested && !patternsCannotMeet(pa, pb)) out.add(`${pa} ~ ${pb}`);
     }
   }
   return [...out];

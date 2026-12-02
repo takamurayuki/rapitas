@@ -64,6 +64,8 @@ export interface FitDecision {
   /** An option key, or '' when the researcher gave no usable recommendation. */
   recommended: string;
   recommendedReason: string;
+  /** Ids of the purposes it concerns (#1661); a split gives it only to their parts. */
+  purposeIds?: string[];
 }
 
 /** The researcher's report. */
@@ -145,7 +147,18 @@ function parseDecisions(raw: unknown): FitDecision[] {
     const recommended = options.some((x) => x.key === text(o.recommended))
       ? text(o.recommended)
       : '';
-    return [{ id, summary, options, recommended, recommendedReason: text(o.recommendedReason) }];
+    // NOTE: Whitespace becomes '-' as in parsePurposes, so the ids still match.
+    const purposeIds = strings(o.purposeIds).map((p) => p.replace(/\s+/g, '-'));
+    return [
+      {
+        id,
+        summary,
+        options,
+        recommended,
+        recommendedReason: text(o.recommendedReason),
+        ...(purposeIds.length > 0 ? { purposeIds } : {}),
+      },
+    ];
   });
 }
 
@@ -206,7 +219,7 @@ export function judgeTaskFit(fit: TaskFit): TaskFitVerdict {
 }
 
 const EXAMPLE = `\`\`\`json ${TASK_FIT_BLOCK_LABEL}
-{"plannedFiles":["path"],"kinds":["api"],"purposes":[{"id":"p1","title":"..","scope":"..","files":["path"],"acceptanceCriteria":["完了条件の一字一句の写し"],"dependsOn":[]}],"indivisibleReason":"","mechanicalChange":null,"split":[],"openDecisions":[{"id":"d1","summary":"..","options":[{"key":"A","label":"..","consequence":".."}],"recommended":"A","recommendedReason":".."}]}
+{"plannedFiles":["path"],"kinds":["api"],"purposes":[{"id":"p1","title":"..","scope":"..","files":["path"],"acceptanceCriteria":["完了条件の一字一句の写し"],"dependsOn":[]}],"indivisibleReason":"","mechanicalChange":null,"split":[],"openDecisions":[{"id":"d1","summary":"..","purposeIds":["p1"],"options":[{"key":"A","label":"..","consequence":".."}],"recommended":"A","recommendedReason":".."}]}
 \`\`\``;
 
 /** What the researcher is told to add to research.md. */
@@ -219,7 +232,7 @@ research.md に \`## 決めていない設計\` の節を作り、実装の担�
 - indivisibleReason: 分けると片方が単独で動かないときだけ、その理由。それ以外は空文字。ファイルが25件を超えると、この理由があっても分けます。
 - mechanicalChange: 目的が1つで、同じ種類の機械的な変更を多くのファイルに当てるときだけ {"reason": ".."}。それ以外は null。
 - split: 古い形式です。purposes を書いたときは空配列。
-- openDecisions: 上の判断のうち、**選び方で振る舞いが変わり、かつタスクの説明に書かれていないもの**だけ。各件に2〜${MAX_OPTIONS}個の options と recommended、recommendedReason を付けます。説明に書かれている判断や実装の細部は入れません。無ければ空配列。
+- openDecisions: 上の判断のうち、**選び方で振る舞いが変わり、かつタスクの説明に書かれていないもの**だけ。各件に2〜${MAX_OPTIONS}個の options と recommended、recommendedReason を付けます。説明に書かれている判断や実装の細部は入れません。無ければ空配列。関係する目的の id を purposeIds に書きます（複数可）。書かない判断は、分割したどの部にも引き継がれません。
 ${EXAMPLE}`,
   en: `## Size and undecided design (required)
 Add a \`## 決めていない設計\` section to research.md listing the decisions the implementer would have to make mid-work (who writes what, the condition of each write, what happens when the order changes). End with this \`json ${TASK_FIT_BLOCK_LABEL}\` block.
@@ -229,6 +242,6 @@ Add a \`## 決めていない設計\` section to research.md listing the decisio
 - indivisibleReason: only when a part could not work alone after splitting, the reason; otherwise ''. Over 25 files the task is split anyway.
 - mechanicalChange: only for one purpose applying one kind of mechanical change to many files, {"reason": ".."}; otherwise null.
 - split: the older form; an empty array when purposes are given.
-- openDecisions: only decisions that **change behaviour and are not stated in the task description**, each with 2 to ${MAX_OPTIONS} options, recommended and recommendedReason. Leave out stated decisions and implementation details. Empty array when none.
+- openDecisions: only decisions that **change behaviour and are not stated in the task description**, each with 2 to ${MAX_OPTIONS} options, recommended and recommendedReason. Leave out stated decisions and implementation details. Empty array when none. Put the ids of the purposes a decision concerns in purposeIds (several are allowed); a decision without them is carried into no part of a split.
 ${EXAMPLE}`,
 };

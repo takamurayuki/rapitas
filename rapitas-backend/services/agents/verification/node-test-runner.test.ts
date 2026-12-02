@@ -214,13 +214,19 @@ describe('parseNodeTapReport', () => {
   const reason = { reason: expect.any(String) };
 
   test('reads passed counts, also with CRLF and with failures', () => {
-    expect(read(tap({ tests: 2, pass: 2 }))).toEqual({ passed: 2 });
-    expect(read(tap({ tests: 2, pass: 2 }).replace(/\n/g, '\r\n'))).toEqual({ passed: 2 });
-    expect(read(tap({ tests: 1, fail: 1 }, 'not ok 1 - one\n'))).toEqual({ passed: 0 });
+    expect(read(tap({ tests: 2, pass: 2 }))).toEqual({ passed: 2, failed: 0 });
+    expect(read(tap({ tests: 2, pass: 2 }).replace(/\n/g, '\r\n'))).toEqual({
+      passed: 2,
+      failed: 0,
+    });
+    expect(read(tap({ tests: 1, fail: 1 }, 'not ok 1 - one\n'))).toEqual({ passed: 0, failed: 1 });
   });
 
   test('ignores a fake count printed by a test', () => {
-    expect(read(tap({ tests: 1, pass: 1 }, '# pass 999\nok 1 - one\n'))).toEqual({ passed: 1 });
+    expect(read(tap({ tests: 1, pass: 1 }, '# pass 999\nok 1 - one\n'))).toEqual({
+      passed: 1,
+      failed: 0,
+    });
   });
 
   test('does not count the entry named after the file itself', () => {

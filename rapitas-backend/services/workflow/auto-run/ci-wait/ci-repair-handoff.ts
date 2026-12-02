@@ -8,6 +8,7 @@ import type { AgentOrchestrator } from '../../../agents/agent-orchestrator';
 import { createLogger } from '../../../../config/logger';
 import { logCycleEvent } from '../../../observability';
 import type { Capacity } from './ci-repair-admission';
+import { reportRepairResumed } from './ci-repair-notify';
 import type { ItemClaim } from '../../workflow-runner.types';
 import {
   reservationMembers,
@@ -189,7 +190,7 @@ export function observeResumeDispatch(
       return;
     resume.removeListener?.();
     resume.recorded = (async () => {
-      const { claim, entry, taskId, themeId } = resume;
+      const { claim, entry, taskId } = resume;
       const current = await db.workflowQueueItem.findUnique({ where: { id: claim.itemId } });
       if (!current || yieldOf(current)?.state !== 'resuming') return;
       const result = readQueueResult(current.result);
@@ -205,15 +206,7 @@ export function observeResumeDispatch(
         },
         data: { result: JSON.stringify(result) },
       });
-      if (updated.count === 1)
-        logCycleEvent('task.resumed_after_ci_repair', {
-          theme: themeId,
-          task: taskId,
-          repairItemId: entry.repairItemId,
-          victimItemId: claim.itemId,
-          phase: entry.phase,
-          executionId: event.executionId,
-        });
+      if (updated.count === 1) await reportRepairResumed(resume, event.executionId);
     })().catch((err) =>
       log.warn({ err, taskId: resume.taskId }, 'CI 修正後の再開記録を確定できませんでした'),
     );

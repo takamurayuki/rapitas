@@ -110,15 +110,14 @@ test('a free port needs no sweep', () => {
 });
 
 // dev.js is not importable in a test (it starts the stack on load), so the
-// wiring is held by its source: a refactor that drops either call reopens the
-// 2026-11-20 outages.
+// wiring is held by its source and that of dev-stack/: a refactor that drops
+// either call reopens the 2026-11-20 outages.
 test('dev.js sweeps through recoverGhostSocket and retries a refused start', () => {
-  const src = require('node:fs').readFileSync(
-    require('node:path').join(__dirname, 'dev.js'),
-    'utf8',
-  );
-  assert.match(src, /recoverGhostSocket\(port, \{/);
-  assert.match(src, /-notmatch '\$\{GHOST_HOLDER_NAMES\.source\}'/);
+  const read = (file) =>
+    require('node:fs').readFileSync(require('node:path').join(__dirname, file), 'utf8');
+  const src = read('dev-stack/backend/start.cjs');
+  assert.match(read('dev-stack/port-kill.cjs'), /recoverGhostSocket\(port, \{/);
+  assert.match(read('dev-stack/ghost-socket.cjs'), /-notmatch '\$\{GHOST_HOLDER_NAMES\.source\}'/);
   const refusals = src.split('Refusing to start the backend').length - 1;
   const retries = src.split('scheduleBackendStartRetry();').length - 1;
   assert.ok(refusals >= 2 && retries >= refusals, `${refusals} refusals, ${retries} retries`);

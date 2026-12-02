@@ -6,15 +6,16 @@
  * loading timer so the skeleton is shown for at least 400 ms.
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Task, TimeEntry, Comment, Resource, UserSettings } from '@/types';
 import { apiFetch, clearApiCache } from '@/lib/api-client';
-import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { useTaskCacheStore } from '@/stores/task-cache-store';
 import { preloadTaskDetails } from '@/lib/task-api';
 import { recordTaskAccess } from '@/lib/cache-warmup';
 import { createLogger } from '@/lib/logger';
 import { useTranslations } from 'next-intl';
+import { useTaskDetailPolling } from './useTaskDetailPolling';
+import { useCliReprobeOnRunEnd } from './useCliReprobeOnRunEnd';
 import type { CliAvailability } from '@/feature/developer-mode/components/ai-accordion-panel/ExecutionCapabilityGuide';
 
 const logger = createLogger('useTaskDetailData');
@@ -97,65 +98,19 @@ export function useTaskDetailData({
     }
   };
 
-  // refresh=1 forces the backend to re-probe and invalidate its cache; skipCache
-  // bypasses the 60s client cache so the fresh result is applied immediately.
-  const refetchCliAvailability = useCallback(async () => {
-    try {
-      const data = await apiFetch<CliAvailability>('/agent-availability?cliOnly=1&refresh=1', {
-        skipCache: true,
-      });
-      setCliAvailability(data);
-    } catch (err) {
-      logger.error('Failed to refresh CLI availability:', err);
-    }
-  }, []);
-
-  // Re-probe the CLI the moment THIS task's agent run ends. The probe can time
-  // out under the run's CPU load and cache `available:false`, which disables the
-  // run button + shows the "CLI 利用可能ではありません" guide afterwards; once the
-  // CPU frees up a forced re-probe corrects it without waiting for the cache.
-  const numericTaskId = resolvedTaskId ? parseInt(resolvedTaskId, 10) : NaN;
-  const isAgentExecuting = useExecutionStateStore((s) =>
-    Number.isNaN(numericTaskId) ? false : s.isTaskExecuting(numericTaskId),
+  const { refetchCliAvailability, isAgentExecuting } = useCliReprobeOnRunEnd(
+    resolvedTaskId,
+    setCliAvailability,
   );
-  const wasExecutingRef = useRef(false);
-  useEffect(() => {
-    if (wasExecutingRef.current && !isAgentExecuting) {
-      void refetchCliAvailability();
-    }
-    wasExecutingRef.current = isAgentExecuting;
-  }, [isAgentExecuting, refetchCliAvailability]);
 
-  // Keep `task` (status/workflowStatus shown in the page header, badges, etc.)
-  // live while the workflow is active. useWorkflowFiles polls its OWN copy of
-  // workflowStatus independently, but this top-level `task` object previously
-  // only refreshed on explicit triggers fired from THIS browser tab's own
-  // execute/approve actions (see handleExecutionComplete in TaskAISection).
-  // When the workflow advances via any other path — an external agent hitting
-  // the workflow API directly, another tab, auto-run — `task` here went stale
-  // until a manual page reload. Poll it directly, mirroring the same
-  // active/terminal distinction useWorkflowViewer already uses for files.
-  useEffect(() => {
-    if (!resolvedTaskId || !task) return;
-    const ACTIVE_WORKFLOW_STATUSES = new Set([
-      'draft',
-      'research_done',
-      'plan_created',
-      'plan_approved',
-      'in_progress',
-      'awaiting_question',
-    ]);
-    const status = task.workflowStatus;
-    const isTerminal = status === 'completed' || status === 'verify_done';
-    const shouldPoll =
-      !isTerminal && (isAgentExecuting || (!!status && ACTIVE_WORKFLOW_STATUSES.has(status)));
-    if (!shouldPoll) return;
-    const interval = setInterval(() => {
-      void refreshTask();
-    }, 5000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshTask is a stable closure over resolvedTaskId
-  }, [resolvedTaskId, task?.workflowStatus, isAgentExecuting]);
+  // Keep `task` live while the workflow is active (see useTaskDetailPolling).
+  useTaskDetailPolling({
+    resolvedTaskId,
+    hasTask: !!task,
+    workflowStatus: task?.workflowStatus,
+    isAgentExecuting,
+    refreshTask,
+  });
 
   useEffect(() => {
     const isInitialLoad = !taskLoadedRef.current;

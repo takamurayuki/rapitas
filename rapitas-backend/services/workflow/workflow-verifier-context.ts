@@ -17,26 +17,12 @@ import { resolvePreferredBaseBranch } from '../task/task-resolver';
 import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import type { VerifierTexts } from './workflow-role-prompts';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { buildVerifyRoundContext } from './verify-round';
 import { withInterleavingCheck } from './planner-interleaving-guidance';
 import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
 import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
-
-/** Newest real run of the task (the one whose output is being measured), for audit. */
-async function latestRunExecutionId(taskId: number): Promise<number | null> {
-  try {
-    const row = await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true },
-    });
-    return row?.id ?? null;
-  } catch {
-    return null;
-  }
-}
+import { buildGroundTruthBlock } from './verifier-ground-truth';
 
 // NOTE: auto_verifier shares the verifier context — both must emit the validator-required
 // headings, AND both must be measured: recordContextMetrics below is called with the
@@ -187,70 +173,17 @@ Preserve command exit codes before formatting output: piping a command into tail
       // Continue even if diff retrieval fails — verify.md can still be written.
     }
 
-    // GROUND TRUTH: run the SAME automated lint/typecheck/test gate the PR
-    // pipeline uses, on the agent's worktree, and inject its REAL result. The
-    // verifier was observed FABRICATING "全テスト通過 224/224" for work whose
-    // tests actually fail (or that wasn't even committed) — self-reported test
-    // results are unreliable. Anchoring verify.md to the measured result kills
-    // the hallucination at the source AND stops the prose honesty-gate from
-    // false-bouncing a genuinely-green change. Fail-soft: if the verifier
-    // crashes/skips, the verifier falls back to self-report (status quo).
-    try {
-      const [
-        { runAutomatedVerification, renderVerificationMarkdown, requiresTestsForTask },
-        { resolveAcceptanceCriteria },
-        planForGate,
-        taskRowForGate,
-      ] = await Promise.all([
-        import('../agents/verification/automated-verifier'),
-        import('../agents/verification/acceptance-self-check'),
-        readWorkflowFile(taskId, 'plan'),
-        // Acceptance criteria for the ADVISORY acceptance self-check (task
-        // 617) — its criterion↔diff mapping rides the GROUND TRUTH block
-        // into verify.md, persisting the correspondence for later audit.
-        prisma.task
-          .findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } })
-          .catch(() => null),
-      ]);
-      const gateCriteria = resolveAcceptanceCriteria({
-        acceptanceCriteria: taskRowForGate?.acceptanceCriteria ?? null,
-        description: task.description,
-      });
-      const measured = await runAutomatedVerification(diffSession.worktreePath, {
-        planContent: planForGate ?? undefined,
-        preferredBaseBranch: preferredBaseBranchForContext,
-        taskId,
-        acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
-        taskText: `${task.title}\n${task.description ?? ''}`,
-        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
-        // coverage / red-state are measured here too and a below-tier relief
-        // (task 1589) rests on the same check set the gate would run.
-        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
-      }).catch(() => null);
-      if (measured) {
-        // NOTE: Kept server-side as raw data so the adversarial jury can read
-        // the measurement without the verifier's own prose (independence).
-        const { recordVerificationMeasurement } =
-          await import('../agents/verification/verification-measurement-record');
-        await recordVerificationMeasurement(taskId, measured, {
-          worktreePath: diffSession.worktreePath,
-          diffFingerprint: measuredDiffFingerprint,
-          executionId: await latestRunExecutionId(taskId),
-        }).catch(() => {});
-        const header =
-          language === 'ja'
-            ? '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）'
-            : '# Automated verification — MEASURED on the worktree (GROUND TRUTH)';
-        const rule =
-          language === 'ja'
-            ? `> **これは worktree に対し実際に実行した lint/型/テストの結果です（総合: ${measured.ok ? '✅ 合格' : '❌ 失敗'}）。** verify.md の「テスト結果」「品質メトリクス」「総合判定」はこの実測と矛盾してはならない。実測が ❌ なら verify.md も ❌ 検証失敗 とし、合格を捏造しないこと。実測が ✅ なら自信を持って合格と記載してよい。`
-            : `> **These are lint/type/test results actually RUN on the worktree (overall: ${measured.ok ? '✅ pass' : '❌ fail'}).** verify.md's test-results / quality-metrics / overall verdict MUST NOT contradict this. If measured ❌, mark verify.md ❌ Fail — never fabricate a pass. If measured ✅, you may confidently report pass.`;
-        groundTruthBlock = `${header}\n\n${rule}\n\n${renderVerificationMarkdown(measured)}`;
-        ctx += `\n\n${groundTruthBlock}`;
-      }
-    } catch {
-      // Fail-soft — verify.md can still be written from the agent's own checks.
-    }
+    // GROUND TRUTH: measured lint/typecheck/test result of the worktree (and,
+    // when enabled, the machine-filled verify draft). See verifier-ground-truth.ts.
+    groundTruthBlock = await buildGroundTruthBlock({
+      taskId,
+      task,
+      language,
+      worktreePath: diffSession.worktreePath,
+      preferredBaseBranch: preferredBaseBranchForContext,
+      diffFingerprint: measuredDiffFingerprint,
+    });
+    if (groundTruthBlock) ctx += `\n\n${groundTruthBlock}`;
   }
   // Lightweight workflow has no plan.md — verify against the task/research
   // requirements instead of a plan checklist that doesn't exist.

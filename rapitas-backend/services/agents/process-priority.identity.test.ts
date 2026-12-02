@@ -26,7 +26,6 @@ function start(child: ChildProcess, readIdentity: (pid: number) => Promise<unkno
     platform: 'linux',
     spawn: () => child,
     setPriority: () => {},
-    queueWindowsPriority: () => {},
     readIdentity: readIdentity as (pid: number) => Promise<{ birth: string; exe?: string } | null>,
   });
 }

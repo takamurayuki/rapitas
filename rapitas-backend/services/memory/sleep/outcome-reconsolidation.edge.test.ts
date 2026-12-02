@@ -8,6 +8,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { at, setup } from './outcome-fixture.test-support';
+import { isUnchangedOutcomeText } from './sleep-config';
 
 describe('runOutcomeReconsolidation (edge cases)', () => {
   test('(h) a task already done when ラピ recalled is undetermined', async () => {
@@ -28,6 +29,8 @@ describe('runOutcomeReconsolidation (edge cases)', () => {
     s.workerUse(90, 9, true, at('2026-11-29T10:00:00Z'));
     await s.run();
     expect(s.conf(9)).toBeCloseTo(0.75, 5);
+    // The daily report must count the writer's own changed row as a move.
+    expect(isUnchangedOutcomeText(String(s.rows(9)[0].predictionError))).toBe(false);
   });
 
   test('(j) confidence at the 1.0 ceiling is recorded as unchanged', async () => {
@@ -40,6 +43,8 @@ describe('runOutcomeReconsolidation (edge cases)', () => {
     const r = s.rows(11);
     expect(r).toHaveLength(1);
     expect(String(r[0].predictionError)).toContain('上限のため変化なし');
+    // The daily report tells this row apart by the writer's real text (task 1653).
+    expect(isUnchangedOutcomeText(String(r[0].predictionError))).toBe(true);
   });
 
   test('(k) hypothesis / concern source types are never reweighed', async () => {

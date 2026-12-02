@@ -1,0 +1,33 @@
+/**
+ * ci-only-checks
+ *
+ * The checks only CI ran before (task 1686), scoped to the change: gitleaks
+ * secret scanning and the SQLite compatible suite. Not responsible for the
+ * overall verdict.
+ */
+import type { VerificationCheck } from '../verification-check-types';
+import { gitleaksCheck } from './gitleaks-check';
+import { sqliteCompatCheck } from './sqlite-compat-check';
+
+export { gitleaksCheck, gitleaksRunner, GITLEAKS_VERSION } from './gitleaks-check';
+export { sqliteCompatCheck, sqliteCompatEnv } from './sqlite-compat-check';
+
+/**
+ * Run every CI-only check that applies to this repository.
+ *
+ * @param workdir - Worktree root / worktree ルート
+ * @param allChanged - Every changed path / 全変更パス
+ * @param preferredBaseBranch - Branch the worktree was cut from / 分岐元ブランチ
+ * @returns The applicable checks / 対象となる検査の結果
+ */
+export async function runCiOnlyChecks(
+  workdir: string,
+  allChanged: string[],
+  preferredBaseBranch?: string | null,
+): Promise<VerificationCheck[]> {
+  const results = [
+    await gitleaksCheck(workdir, preferredBaseBranch),
+    await sqliteCompatCheck(workdir, allChanged),
+  ];
+  return results.filter((check): check is VerificationCheck => check !== null);
+}

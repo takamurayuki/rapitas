@@ -4,138 +4,26 @@
  * CLI/オーケストレータ駆動の verify エピローグが、autoMergePR 要求時に
  * PR 作成だけで done/completed へ進まないことを検証する。
  * autoMergePR 無効 / 未設定のケースでは従来どおり完了することも確認する。
+ * 替え玉は workflow-cli-executor-verify-gate.fixture.ts（行数制限で分割）。
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
-const receipt = { taskId: 895 };
-const reviewReplan = mock(
-  async (): Promise<{
-    committed: boolean;
-    reason: string;
-    completionReceipt?: typeof receipt;
-  }> => ({ committed: false, reason: 'no_mismatch', completionReceipt: receipt }),
-);
-const completeReview = mock(async (_db: unknown, _receipt: unknown, _completion: unknown) => ({
-  committed: true,
-  reason: 'verify_passed',
-}));
-const preflight = mock(async () => undefined);
-mock.module('./requirement-replan-commit', () => ({
-  completeReviewedTask: completeReview,
-  assertReviewedTaskCurrent: preflight,
-}));
-mock.module('./requirement-replan-service', () => ({ attemptRequirementReplan: reviewReplan }));
-
-const noopLogger = {
-  info: () => {},
-  error: () => {},
-  warn: () => {},
-  debug: () => {},
-  fatal: () => {},
-};
-mock.module('../../config/logger', () => ({
-  createLogger: () => noopLogger,
-  logger: noopLogger,
-  getBackendLogFilePath: () => '/tmp/backend.log',
-}));
-
-const taskUpdate = mock(() => Promise.resolve({}));
-mock.module('../../config', () => ({
-  prisma: { task: { update: taskUpdate } },
-}));
-
-const recordTransition = mock(() => Promise.resolve());
-mock.module('./transition-recorder', () => ({ recordTransition }));
-
-mock.module('./workflow-file-utils', () => ({
-  readWorkflowFile: mock(() => Promise.resolve('# verify')),
-}));
-
-mock.module('./completion-gate', () => ({
-  evaluateCompletionGate: () => Promise.resolve({ allow: true, reason: 'real diff' }),
-}));
-
-mock.module('./durable-blocked-write', () => ({
-  writeBlockedStatusDurable: mock(() => Promise.resolve()),
-}));
-
-const freshRejection = mock(async () => false);
-mock.module('./verify-self-repair', () => ({
-  hasFreshVerifyRejection: freshRejection,
-  attemptVerifyRepair: () => Promise.resolve({ bounced: false, stale: false }),
-}));
-
-const linkedPr = mock(async () => true);
-const autoCommit = mock(async () => ({}));
-mock.module('../../routes/workflow/workflow-auto-commit', () => ({
-  performAutoCommitAndPR: autoCommit,
-  isNoChangeCompletion: () => false,
-}));
-mock.module('./workflow-cli-executor-helpers', () => ({
-  taskHasLinkedPr: linkedPr,
-  wasVerifyValidationFailureJustRecorded: () => Promise.resolve(false),
-}));
-
-let awaitingRequiredMerge = false;
-let awaitingStagedPrCompletion = false;
-mock.module('./verify-settle-artifact-recovery', () => ({
-  isAwaitingRequiredMerge: () => Promise.resolve(awaitingRequiredMerge),
-  isAwaitingStagedPrCompletion: () => Promise.resolve(awaitingStagedPrCompletion),
-}));
-
-const holdForRequiredMerge = mock(() => Promise.resolve(true));
-mock.module('./required-merge-hold', () => ({
+import { describe, test, expect } from 'bun:test';
+import {
+  autoCommit,
+  completeReview,
+  fallbackJury,
+  flags,
+  freshRejection,
   holdForRequiredMerge,
-  AWAITING_REQUIRED_MERGE_CAUSE: 'verify_awaiting_required_merge',
-}));
-
-const inFlightWait = mock(async () => true);
-mock.module('./pr-in-flight-wait', () => ({
-  waitForInFlightPr: inFlightWait,
-  PR_CREATION_IN_FLIGHT_ERROR: 'PR作成が別プロセスで進行中のためスキップしました',
-}));
-
-// The epilogue jury gate is unit-tested in verify-fallback-jury-gate.test.ts;
-// here only its contract with the caller (stop → no commit/PR) is pinned.
-const fallbackJury = mock(
-  async (_p: unknown): Promise<{ stop: boolean; phaseStatus?: string }> => ({ stop: false }),
-);
-mock.module('./verify-fallback-jury-gate', () => ({ runFallbackJuryGate: fallbackJury }));
-// Pinned in workflow-cli-executor-verify-gate.verifier-eligibility.test.ts.
-mock.module('./verifier-eligibility', () => ({
-  holdIfVerifierIneligible: async () => ({ outcome: 'ok', judgement: { status: 'eligible' } }),
-}));
-
-const { resolveVerifyPhaseStatus } = await import('./workflow-cli-executor-verify-gate');
-
-/** Minimal passing-verify input: PR already linked, completion gate allows. */
-function params() {
-  return {
-    taskId: 895,
-    transition: { role: 'verifier', outputFile: 'verify', nextStatus: 'completed' },
-    session: { id: 7 },
-    currentWfStatus: 'verify_done',
-    fileContent: '# 検証結果',
-    validation: { ok: true, severity: 0, summary: 'ok', missingSections: [] },
-    resolvedWorktreePath: 'C:\\work\\wt',
-  } as unknown as Parameters<typeof resolveVerifyPhaseStatus>[0];
-}
-
-beforeEach(() => {
-  fallbackJury.mockReset().mockResolvedValue({ stop: false });
-  linkedPr.mockReset().mockResolvedValue(true);
-  preflight.mockReset().mockResolvedValue(undefined);
-  autoCommit.mockClear();
-  freshRejection.mockReset().mockResolvedValue(false);
-  reviewReplan
-    .mockReset()
-    .mockResolvedValue({ committed: false, reason: 'no_mismatch', completionReceipt: receipt });
-  completeReview.mockReset().mockResolvedValue({ committed: true, reason: 'verify_passed' });
-  taskUpdate.mockClear();
-  recordTransition.mockClear();
-  holdForRequiredMerge.mockClear();
-  awaitingRequiredMerge = false;
-  awaitingStagedPrCompletion = false;
-});
+  inFlightWait,
+  linkedPr,
+  params,
+  preflight,
+  receipt,
+  recordTransition,
+  resolveVerifyPhaseStatus,
+  reviewReplan,
+  taskUpdate,
+} from './workflow-cli-executor-verify-gate.fixture';
 
 describe('resolveVerifyPhaseStatus — 完了と必須マージ待ちの分岐', () => {
   test('stale completion receipt cannot be reported as completed', async () => {
@@ -216,7 +104,7 @@ describe('resolveVerifyPhaseStatus — 完了と必須マージ待ちの分岐',
     expect(taskUpdate).not.toHaveBeenCalled();
   });
   test('autoMergePR=true かつ PR あり: completed にせず verify_done で保留する', async () => {
-    awaitingRequiredMerge = true;
+    flags.awaitingRequiredMerge = true;
 
     const status = await resolveVerifyPhaseStatus(params());
 
@@ -231,7 +119,7 @@ describe('resolveVerifyPhaseStatus — 完了と必須マージ待ちの分岐',
   });
 
   test('autoMergePR=false: 従来どおり done/completed にする', async () => {
-    awaitingRequiredMerge = false;
+    flags.awaitingRequiredMerge = false;
 
     const status = await resolveVerifyPhaseStatus(params());
 
@@ -247,7 +135,7 @@ describe('resolveVerifyPhaseStatus — 完了と必須マージ待ちの分岐',
   test('autoMergePR 未設定（isAwaitingRequiredMerge が false）でも完了できる', async () => {
     // 未設定は resolveAutomationPolicy の既定 (autoMergePR=false) に落ちるため
     // isAwaitingRequiredMerge が false を返す。= 上の false ケースと同じ経路。
-    awaitingRequiredMerge = false;
+    flags.awaitingRequiredMerge = false;
 
     const status = await resolveVerifyPhaseStatus(params());
 
@@ -256,8 +144,8 @@ describe('resolveVerifyPhaseStatus — 完了と必須マージ待ちの分岐',
   });
 
   test('pr モード×staged有効(isAwaitingStagedPrCompletion=true): completed にせず verify_done で保留する（task 873/948）', async () => {
-    awaitingRequiredMerge = false;
-    awaitingStagedPrCompletion = true;
+    flags.awaitingRequiredMerge = false;
+    flags.awaitingStagedPrCompletion = true;
 
     const status = await resolveVerifyPhaseStatus(params());
 
@@ -308,8 +196,8 @@ describe('resolveVerifyPhaseStatus — 完了と必須マージ待ちの分岐',
   });
 
   test('isAwaitingRequiredMerge=true の場合、isAwaitingStagedPrCompletion 分岐より先に merge 保留になる（回帰確認）', async () => {
-    awaitingRequiredMerge = true;
-    awaitingStagedPrCompletion = true;
+    flags.awaitingRequiredMerge = true;
+    flags.awaitingStagedPrCompletion = true;
 
     const status = await resolveVerifyPhaseStatus(params());
 

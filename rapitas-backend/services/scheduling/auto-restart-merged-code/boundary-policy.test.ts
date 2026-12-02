@@ -48,6 +48,8 @@ describe('classifyMergeUrgency', () => {
     ['rapitas-backend/services/system/shutdown-sequence.ts'],
     ['rapitas-desktop/scripts/restart-loop-smoke.cjs'],
     ['rapitas-desktop/scripts/dev.js'],
+    // Moved out of dev.js (task 1609): same urgency as dev.js itself.
+    ['rapitas-desktop/scripts/dev-stack/port-kill.cjs'],
   ])('loop-machinery path %s classifies as immediate', (path) => {
     expect(classifyMergeUrgency([path])).toBe('immediate');
   });

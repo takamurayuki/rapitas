@@ -21,6 +21,7 @@ import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { isTaskCalendarHeld } from '../scheduling/calendar-slot/calendar-hold-state';
 import { isParallelRecheckHeldFresh } from './auto-run/parallel/recheck/recheck-state';
 import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
+import { isParkedResult } from './auto-run/parallel/parked-mark';
 
 /** How many queued items to weigh before giving up on the scan. */
 const WAITER_SCAN_LIMIT = 20;
@@ -73,31 +74,40 @@ export function isDispatchableWaiter(task: WaiterTaskState): boolean {
  * @returns Whether a phase is running, and how many waiters are dispatchable. / 実行中か、発行可能な件数
  */
 export async function resolveQueuedWaiters(queuedCount: number): Promise<QueuedWaiters> {
-  const queued = await prisma.workflowQueueItem
+  // NOTE: No `take` here — parked rows are dropped below, and cutting first would
+  // let old parked items fill the scan and hide runnable work behind them.
+  const rows = await prisma.workflowQueueItem
     .findMany({
       where: { status: 'queued' },
       orderBy: { queuedAt: 'asc' },
-      take: WAITER_SCAN_LIMIT,
-      select: { taskId: true },
+      select: { taskId: true, result: true },
     })
-    .catch(() => [] as { taskId: number }[]);
-  if (queued.length === 0) return { working: false, dispatchable: queuedCount };
+    .catch(() => [] as { taskId: number; result: string | null }[]);
+  if (rows.length === 0) return { working: false, dispatchable: queuedCount };
 
-  for (const item of queued) {
+  // NOTE: Parked items are dropped here, not in the query, so "everything is
+  // parked" (0 dispatchable) stays distinct from "no rows read" (queuedCount).
+  const candidates = rows
+    .filter((item) => !isParkedResult(item.result))
+    .slice(0, WAITER_SCAN_LIMIT);
+
+  // The oldest rows stay in the live check even when parked: a run on one of
+  // their tasks still means the system is working.
+  for (const item of new Set([...rows.slice(0, WAITER_SCAN_LIMIT), ...candidates])) {
     if (await hasLiveExecution(prisma, item.taskId)) return { working: true, dispatchable: 0 };
   }
 
   const tasks = await prisma.task
     .findMany({
-      where: { id: { in: queued.map((item) => item.taskId) } },
+      where: { id: { in: candidates.map((item) => item.taskId) } },
       select: { id: true, status: true, workflowStatus: true, haltReason: true },
     })
     .catch(() => null as (WaiterTaskState & { id: number })[] | null);
-  if (!tasks) return { working: false, dispatchable: queued.length };
+  if (!tasks) return { working: false, dispatchable: candidates.length };
 
   const byId = new Map(tasks.map((task) => [task.id, task]));
   let dispatchable = 0;
-  for (const item of queued) {
+  for (const item of candidates) {
     const task = byId.get(item.taskId);
     // The overlap guard is deliberately not dispatching this item while a file
     // it will touch is still open in another auto-PR. That is the runner doing

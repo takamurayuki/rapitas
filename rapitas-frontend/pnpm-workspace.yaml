@@ -62,6 +62,7 @@ overrides:
   brace-expansion@>=1.0.0 <1.1.20: ^1.1.20
   brace-expansion@>=5.0.0 <5.0.11: ^5.0.11
   browserslist@<4.28.7: ^4.28.7
+  cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   dompurify@<3.4.16: ^3.4.16
   esbuild@>=0.27.3 <0.28.1: ^0.28.1
   fast-uri@>=3.0.0 <3.1.9: ^3.1.9
@@ -69,6 +70,7 @@ overrides:
   # mermaid 11 asks for ^0.16.47; mermaid 12 already moved to ^0.18 with the
   # same renderToString call, so the 0.18 line is what mermaid itself ships.
   katex@>=0.11.0 <0.18.2: ^0.18.2
+  minimatch@>=11.0.0 <11.0.7: ^11.0.7
   nanoid@>=3.0.0 <3.3.18: ^3.3.18
   pbkdf2@<3.1.7: ^3.1.7
   postcss@<8.5.10: ^8.5.10

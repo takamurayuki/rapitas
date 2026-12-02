@@ -30,6 +30,7 @@ export {
 export {
   guardParallelRecheck,
   type RecheckGateDeps,
+  type RecheckGateOptions,
   type RecheckGateOutcome,
   type RecheckGateTask,
 } from './recheck-gate';

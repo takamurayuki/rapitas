@@ -18,6 +18,7 @@ import type { QuestionWaitingState } from '../question-detection';
 import { createLogger } from '../../../config/logger';
 import type { CodexCliAgentConfig } from './types';
 import { resolveCliPath } from './types';
+import type { CodexUsageTotals } from './codex-turn-usage';
 import { filterCliDiagnosticOutput } from '../cli-output-filter';
 import { buildCodexArgs, buildSpawnCommand, buildProcessEnv } from './process-runner-args';
 import { registerProcess } from '../agent-process-tracker';
@@ -61,6 +62,8 @@ export type ProcessRunnerState = {
   turnFailureMessage: string | null;
   activeCodexCommands: Map<string, { command: string; startedAt: number }>;
   seenAgentMessageIds: Set<string>;
+  /** Summed turn.completed usage; undefined until the first turn reports one. */
+  codexUsage?: CodexUsageTotals;
 };
 
 /**

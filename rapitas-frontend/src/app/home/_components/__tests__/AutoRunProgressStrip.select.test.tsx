@@ -251,4 +251,33 @@ describe('AutoRunProgressStrip — task dropdown', () => {
     expect(shownId()).toBe('#12');
     expect(stateOf('implement')).toBe('current');
   });
+
+  // Task 1688: each task keeps its own review state.
+  it('shows the picked task review state, not the head one', async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ workflowStatus: 'in_progress', workflowMode: 'standard' }),
+    } as Response);
+    render(
+      <AutoRunProgressStrip
+        status="running"
+        currentTask={{ ...head, workflowStatus: 'in_progress', verifyReview: 'pending' }}
+        remainingCount={3}
+        startedAt={null}
+        activeTasks={[
+          { ...both[0], verifyReview: 'pending' },
+          { ...both[1], verifyReview: 'held' },
+          { id: 12, title: '並列2', role: 'companion' },
+        ]}
+        themeId={5}
+      />,
+    );
+    const verifyText = () => document.querySelector('[data-step="verify"]')?.textContent;
+    expect(verifyText()).toBe('autoRun.verifyReview.pending');
+    pick(11);
+    await waitFor(() => expect(verifyText()).toBe('autoRun.verifyReview.held'));
+    pick(12);
+    await waitFor(() => expect(stateOf('verify')).toBe('current'));
+    expect(verifyText()).toBe('autoRun.progress.steps.verify');
+  });
 });

@@ -10,8 +10,14 @@ import {
   FlaskConical,
   HelpCircle,
   AlertTriangle,
+  Hourglass,
   type LucideIcon,
 } from 'lucide-react';
+import {
+  effectiveVerifyReview,
+  VERIFY_REVIEW_TONE,
+  type VerifyReviewState,
+} from './viewer/verify-review';
 
 /**
  * Builds the per-status display config. A function (not a module constant)
@@ -129,6 +135,8 @@ interface WorkflowStatusIndicatorProps {
    * object itself) can omit it — a generic actionable hint is shown instead.
    */
   blockedCause?: string | null;
+  /** Independent review of the saved verify.md. / 保存した検証の審査状態 */
+  verifyReview?: VerifyReviewState | null;
 }
 
 export default function WorkflowStatusIndicator({
@@ -136,8 +144,10 @@ export default function WorkflowStatusIndicator({
   size = 'sm',
   workflowMode,
   blockedCause,
+  verifyReview,
 }: WorkflowStatusIndicatorProps) {
   const t = useTranslations('workflow');
+  const tAutoRun = useTranslations('autoRun');
   const tc = useTranslations('common');
   if (!status) return null;
 
@@ -147,8 +157,17 @@ export default function WorkflowStatusIndicator({
   // Lightweight skips planning (research → implement), so at research_done the
   // IMPLEMENTER runs, not the planner — show 実装中 instead of 計画中.
   const isLightweightImplement = status === 'research_done' && workflowMode === 'lightweight';
-  const label = isLightweightImplement ? t('statusIndicator.implementing') : config.label;
-  const Icon = isLightweightImplement ? Code : config.icon;
+  // A pending or held review replaces 検証中 / 検証完了 (task 1688).
+  const review = effectiveVerifyReview(status, verifyReview);
+  const label = review
+    ? tAutoRun(`verifyReview.${review}`)
+    : isLightweightImplement
+      ? t('statusIndicator.implementing')
+      : config.label;
+  const Icon = review ? Hourglass : isLightweightImplement ? Code : config.icon;
+  const tone = review
+    ? VERIFY_REVIEW_TONE[review].pill
+    : `${config.bgColor} ${config.color} ${config.borderColor}`;
   const sizeClasses = size === 'sm' ? 'text-xs px-2 py-0.5 gap-1' : 'text-sm px-3 py-1 gap-1.5';
   const iconSize = size === 'sm' ? 'w-3 h-3' : 'w-4 h-4';
 
@@ -160,7 +179,7 @@ export default function WorkflowStatusIndicator({
 
   return (
     <span
-      className={`inline-flex items-center font-medium rounded-full border ${config.bgColor} ${config.color} ${config.borderColor} ${sizeClasses}`}
+      className={`inline-flex items-center font-medium rounded-full border ${tone} ${sizeClasses}`}
       title={title}
     >
       <Icon className={iconSize} />

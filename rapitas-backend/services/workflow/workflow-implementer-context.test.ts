@@ -88,7 +88,10 @@ describe('buildPrismaOperationGuidance', () => {
 describe('buildImplementerContext', () => {
   // The assembler reads memory, pitfalls, metrics etc. from the database; stub those
   // layers so the test only observes how the prompt is put together.
-  mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));
+  const savedFiles: Record<string, string | null> = {};
+  mock.module('./workflow-file-utils', () => ({
+    readWorkflowFile: async (_taskId: number, fileType: string) => savedFiles[fileType] ?? null,
+  }));
   mock.module('./workflow-memory-context', () => ({ buildMemoryContext: async () => '' }));
   mock.module('./workflow-pitfall-context', () => ({ buildKnownPitfallsSection: async () => '' }));
   mock.module('./workflow-hypothesis-context', () => ({ buildHypothesisContext: async () => '' }));
@@ -123,6 +126,30 @@ describe('buildImplementerContext', () => {
       );
     },
   );
+
+  // CLAUDE.md no longer @-imports ICON_POLICY.md; this injection is how the implementer finds it.
+  test.each([
+    ['plan touches lucide in a .tsx', '- `src/components/A.tsx` に lucide の Bug を追加', true],
+    ['plan has a .tsx but no icon wording', '- `src/components/A.tsx` の余白を直す', false],
+  ] as const)('ICON_POLICY.md pointer when %s', async (_name, plan, expected) => {
+    savedFiles.plan = plan;
+    try {
+      const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C', planHeader: 'P' };
+      const ctx = await buildImplementerContext(
+        987654321,
+        { title: 'ui', description: null },
+        'ja',
+        'standard',
+        'INFO',
+        texts as never,
+        'Q',
+        'S',
+      );
+      expect(ctx.includes('.claude/ICON_POLICY.md')).toBe(expected);
+    } finally {
+      delete savedFiles.plan;
+    }
+  });
 });
 
 describe('buildTddProtocolSection', () => {

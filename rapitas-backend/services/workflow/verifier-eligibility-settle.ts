@@ -18,6 +18,9 @@ import {
 
 const log = createLogger('workflow:verifier-eligibility-settle');
 
+/** Longest the settle waits for a still-running review of the same save. */
+const SETTLE_REVIEW_WAIT_MS = 10 * 60_000;
+
 /**
  * After a manual verifier run ends, turn a still-open eligibility deferral
  * into a human hold. Never throws.
@@ -31,12 +34,18 @@ export async function settleDeferredVerifierEligibility(
   sessionId?: number,
 ): Promise<'held' | 'none' | 'error'> {
   try {
+    // Task 1687: a deferral now stays at in_progress, and the HTTP review of
+    // the same save may still be running when the run ends — let it finish.
+    const { waitForVerifyReviewSettled } = await import('./verify-review-pending');
+    await waitForVerifyReviewSettled(taskId, SETTLE_REVIEW_WAIT_MS);
     const { prisma } = await import('../../config/database');
     const task = await prisma.task.findUnique({
       where: { id: taskId },
       select: { workflowStatus: true, status: true, haltReason: true },
     });
-    if (!task || task.workflowStatus !== 'verify_done' || task.status === 'done') return 'none';
+    const at = task?.workflowStatus;
+    if (!task || (at !== 'verify_done' && at !== 'in_progress') || task.status === 'done')
+      return 'none';
     // Any halt already parks the task for a human (e.g. the jury held it after
     // the deferral); never overwrite that hold's reason.
     if (task.haltReason) return 'none';
@@ -60,6 +69,7 @@ export async function settleDeferredVerifierEligibility(
 
     const gate = await holdIfVerifierIneligible({
       taskId,
+      fromStatus: at,
       source: 'manual_settle',
       sessionId,
       phase: 'after_run',
@@ -70,6 +80,7 @@ export async function settleDeferredVerifierEligibility(
     const { holdForHumanReview } = await import('./review-hold');
     const held = await holdForHumanReview({
       taskId,
+      fromStatus: at,
       reason: 'ineligible_verifier',
       detail: `verify.md 保存の時点では検証役の実モデルが未報告だったため完了を保留した。実行後の報告は ${model}（適格）。確認のうえ上書きで先へ進める。`,
       findings: [],

@@ -2,9 +2,9 @@
  * conflict-prone-files
  *
  * The files two parallel tasks must never both touch (task 1552, やること 8)
- * and the small glob matcher the parallel-safety rules share. Split out of
- * parallel-safety-rules.ts for the file-size limit. Not responsible for
- * judging a pair.
+ * and the small glob helpers (matching, and whether two globs can meet) the
+ * parallel-safety rules share. Split out of parallel-safety-rules.ts for the
+ * file-size limit. Not responsible for judging a pair.
  */
 
 /**
@@ -158,4 +158,63 @@ export function globHits(glob: string, file: string): boolean {
   if (globToSuffixRegex(glob).test(f)) return true;
   const stripped = normPath(glob).replace(PACKAGE_DIR_RE, '');
   return stripped !== normPath(glob) && globToSuffixRegex(stripped).test(f);
+}
+
+/** Shapes this module cannot reason about; the caller keeps its own verdict. */
+const UNDECIDABLE_CHARS_RE = /[{}[\]()!?]/;
+
+/** Segments of a package-relative pattern, or null when it cannot be judged. */
+function decidableSegments(pattern: string): string[] | null {
+  const body = normPath(pattern).replace(PACKAGE_DIR_RE, '');
+  if (UNDECIDABLE_CHARS_RE.test(body)) return null;
+  const segments = body.split('/');
+  const unclear = segments.some(
+    (s) => s === '' || s === '.' || s === '..' || (s !== '**' && s.includes('**')),
+  );
+  // A leading wildcard segment hits at any depth under globHits' suffix match.
+  const floating = segments[0] !== '**' && segments[0]!.includes('*');
+  return unclear || floating ? null : segments;
+}
+
+/** Whether two single segments (`*` never crosses `/`) can name the same entry. */
+function segmentsMeet(a: string, b: string): boolean {
+  const starA = a.includes('*');
+  const starB = b.includes('*');
+  if (!starA && !starB) return a === b;
+  if (!starA) return globToSuffixRegex(b).test(a);
+  if (!starB) return globToSuffixRegex(a).test(b);
+  // Both open: only the fixed head and tail can rule a shared name out.
+  const head = (s: string) => s.slice(0, s.indexOf('*'));
+  const tail = (s: string) => s.slice(s.lastIndexOf('*') + 1);
+  return (
+    (head(a).startsWith(head(b)) || head(b).startsWith(head(a))) &&
+    (tail(a).endsWith(tail(b)) || tail(b).endsWith(tail(a)))
+  );
+}
+
+/** Whether two segment lists can name the same path; `**` spans zero or more. */
+function pathsMeet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length === 0 && b.length === 0) return true;
+  if (a[0] === '**' || b[0] === '**') {
+    const spans = (deep: readonly string[], other: readonly string[]) =>
+      deep[0] === '**' &&
+      (pathsMeet(deep.slice(1), other) || (other.length > 0 && pathsMeet(deep, other.slice(1))));
+    return spans(a, b) || spans(b, a);
+  }
+  if (a.length === 0 || b.length === 0) return false;
+  return segmentsMeet(a[0]!, b[0]!) && pathsMeet(a.slice(1), b.slice(1));
+}
+
+/**
+ * Whether two globs, read from the same root, provably cannot name the same
+ * path. `false` means "may meet or cannot tell", never "they do meet".
+ *
+ * @param a - One pattern / 片方のパターン
+ * @param b - Other pattern / もう片方のパターン
+ * @returns True only when disjoint is proven / 当たり得ないと証明できた場合のみ true
+ */
+export function patternsCannotMeet(a: string, b: string): boolean {
+  const sa = decidableSegments(a);
+  const sb = decidableSegments(b);
+  return sa !== null && sb !== null && !pathsMeet(sa, sb);
 }

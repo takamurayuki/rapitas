@@ -5,13 +5,12 @@
  * Selects the next eligible task for a given theme without side effects,
  * making the logic unit-testable without a live DB connection.
  */
-import type { Prisma, PrismaClient } from '../../../generated/prisma-postgres';
-import { UNMET_DEPENDENCIES_EXCLUDED } from '../../task/task-dependencies';
+import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from './auto-run-concurrency';
 import type { ParallelFilter } from './parallel/parallel-types';
-import { hasScopeOverlap } from './auto-run-scope-overlap';
 import { priorityRank, valueBandScore } from './auto-run-selection-rank';
-import { pickWithParallelFilter } from './auto-run-selection-parallel';
+import { pickSelectableCandidate } from './auto-run-selection-pick';
+import { fetchSelectionCandidates } from './tick/candidate-query';
 
 /** Minimum fields from Task used in selection logic. */
 export interface SelectableTask {
@@ -148,78 +147,7 @@ export async function selectNextTask(
     return { found: false, reason: 'workflow_disabled_globally' };
   }
 
-  const candidates = await prisma.task.findMany({
-    where: {
-      themeId,
-      status: { in: ['todo', 'in-progress'] },
-      // A 'todo' task is explicitly pending (incl. one reset to re-run a prior
-      // run) — it MUST stay eligible regardless of a stale terminal
-      // workflowStatus. The finished-state exclusion applies only to
-      // 'in-progress' rows, to avoid re-picking one that is mid-finalization.
-      // (A genuinely-done task has status 'done' and is already excluded above.)
-      // Without the `status:'todo'` clause, a todo+verify_done task (status reset
-      // for re-run, or a verify that didn't complete) was silently skipped and
-      // the theme went idle with pending tasks still present.
-      AND: [
-        {
-          OR: [
-            { status: 'todo' },
-            { workflowStatus: null },
-            { workflowStatus: { notIn: ['completed', 'verify_done'] } },
-          ],
-        },
-        {
-          // A task parked on a question cannot progress until a human answers,
-          // and the orchestrator refuses to dispatch it. Selection must agree
-          // with the dispatcher: measured 2026-08-24, task 635 sat at
-          // todo + awaiting_question, was selected, refused, cancelled and
-          // re-selected — 106 queue items in 21 minutes. The `status:'todo'`
-          // clause above deliberately ignores a stale workflowStatus, so
-          // awaiting_question has to be excluded explicitly.
-          //
-          // The null branch is REQUIRED. `NOT { workflowStatus: 'x' }` compiles
-          // to `NOT (workflowStatus = 'x')`, which is UNKNOWN — and therefore
-          // false — for a NULL column. A freshly filed task has no
-          // workflowStatus yet, so the bare NOT excluded every new task: with
-          // 10 todo rows in theme 1, selection matched 0 and the theme spun
-          // resumed→idle→resumed while its whole backlog sat there.
-          OR: [{ workflowStatus: null }, { workflowStatus: { not: 'awaiting_question' } }],
-        },
-      ],
-      // A workflow-disabled task cannot be advanced by the runner, which
-      // refuses it with 「ワークフロー無効モードのため自動実行の対象外」. Selection
-      // must agree with the dispatcher — exactly the lesson of the
-      // awaiting_question clause above, and the same task taught it twice:
-      // measured 2026-08-26, task 635 (workflowDisabled, priority high) was
-      // selected, refused and released every ~20 seconds for ELEVEN HOURS.
-      // Nothing else ran, and because the theme never reached 'all_done' the
-      // backlog never refilled either — 121 open concerns sat untouched.
-      workflowDisabled: false,
-      // User-set opt-out from auto-run selection (Task.autoRunExcluded) — a
-      // task card toggle for "keep this out of auto-run, but let it run
-      // normally on demand." Independent of workflowDisabled.
-      autoRunExcluded: false,
-      // A task waiting for a prerequisite that is not done yet (開始条件,
-      // #1559). The same fragment is in eligibleTopLevelTodoWhere, so the
-      // idle side never resumes a theme for a task selection then refuses.
-      ...(UNMET_DEPENDENCIES_EXCLUDED as unknown as Prisma.TaskWhereInput),
-      id: skipTaskIds.length > 0 ? { notIn: skipTaskIds } : undefined,
-      // Exclude subtasks — the theme scheduler drives top-level tasks only;
-      // subtasks are handled by AIOrchestra.enqueueSubtasksForExecution().
-      parentId: null,
-    },
-    // Stable createdAt order from the DB; priority is ranked in JS below.
-    orderBy: [{ createdAt: 'asc' }],
-    select: {
-      id: true,
-      status: true,
-      workflowStatus: true,
-      priority: true,
-      createdAt: true,
-      complexityScore: true,
-    },
-    take: 100,
-  });
+  const candidates = await fetchSelectionCandidates(prisma, themeId, skipTaskIds);
 
   // Filter out explicitly blocked tasks
   const eligible = candidates.filter((t) => !isTaskBlocked(t.status));
@@ -255,30 +183,9 @@ export async function selectNextTask(
   }
   // order === 'created' keeps the DB createdAt-asc order as-is.
 
-  if (parallelFilter) return pickWithParallelFilter(eligible, parallelFilter, scopeOverlap);
-
-  // Scope-overlap deferral (task 573 B): first candidate whose plan files avoid
-  // open auto-PR files; no plan = never deferred; all overlap = head, no deferral.
-  if (scopeOverlap && scopeOverlap.openPrFiles.length > 0) {
-    const deferred: number[] = [];
-    for (const candidate of eligible) {
-      // In-progress tasks own a worktree with partial work (task 905, 2026-09-13):
-      // the deferral keeps NEW work off an open auto-PR's files, never strands them.
-      const planFiles =
-        candidate.status === 'in-progress'
-          ? []
-          : await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length === 0 || !hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
-        const hit = { found: true as const, taskId: candidate.id };
-        return deferred.length > 0 ? { ...hit, deferred } : hit;
-      }
-      deferred.push(candidate.id);
-    }
-    if (scopeOverlap.strict) return { found: false, reason: 'all_overlap_deferred', deferred };
-    return { found: true, taskId: eligible[0]!.id };
-  }
-
-  return { found: true, taskId: eligible[0]!.id };
+  // Task 1600: a parked candidate that still waits is refused before the filter and the
+  // open-PR deferral (task 573 B) pick one; a chosen one whose wait ended is claimed.
+  return pickSelectableCandidate(prisma, themeId, eligible, { parallelFilter, scopeOverlap });
 }
 
 /**

@@ -1,4 +1,3 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 /**
  * execution/research-phase-handler
  *
@@ -18,6 +17,8 @@ import { createLogger } from '../../../../config/logger';
 import { harvestResearchReport } from './research-report-harvester';
 import { revertResearchDiffIfDirty } from './research-diff-revert';
 import { advanceAfterResearchSave } from './research-workflow-advance';
+import { RESEARCH_NO_OUTPUT_CAUSE } from '../../../../services/workflow/blocked-write-causes';
+import { blockWithReason } from '../shared/block-with-reason';
 import { getTaskExecutionCancellationVersion } from '../../../../services/agents/task-execution-lock';
 
 const log = createLogger('routes:agent-execution:research-phase-handler');
@@ -185,9 +186,14 @@ export async function handleResearchResult(params: HandleResearchResultParams): 
       '[API] Research harvest skipped due to critic rejection — session closed without advancing',
     );
   } else {
-    await writeBlockedTask(prisma, taskIdNum).catch((e) =>
-      log.warn({ err: e, taskId: taskIdNum }, '[API] Failed to set blocked'),
-    );
+    await blockWithReason({
+      taskId: taskIdNum,
+      sessionId,
+      cause: RESEARCH_NO_OUTPUT_CAUSE,
+      reason: '調査の実行がレポートを出力しなかったため停止しました。',
+      phase: 'research',
+      source: 'research-phase-handler',
+    });
     if (!current()) return;
     await prisma.agentSession
       .update({

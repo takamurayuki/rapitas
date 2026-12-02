@@ -184,11 +184,18 @@ test('does not sample again while one is outstanding', async () => {
   await first;
 });
 
-test('dev.js runs the watchdog on these settings and stops the sampler', () => {
-  assert.match(devSource, /cpuSpinConfig\(process\.env\)/);
-  assert.match(devSource, /createWatchdogTick\(/);
-  assert.match(devSource, /FRONTEND_CPU_SPIN\.intervalMs\)/);
-  assert.match(devSource, /frontendWatchdogTick\.reset\(\)/);
-  assert.match(devSource, /frontendSampler\.stop\(\)/);
-  assert.doesNotMatch(devSource, /getFrontendTreeStats|consecutive minutes/);
+// Task 1656 moved the watchdog from dev.js into dev-stack/frontend/watchdog.cjs.
+test('the frontend watchdog runs on these settings and stops the sampler', () => {
+  const watchdog = fs.readFileSync(
+    path.join(__dirname, 'dev-stack', 'frontend', 'watchdog.cjs'),
+    'utf8',
+  );
+  assert.match(watchdog, /cpuSpinConfig\(env\)/);
+  assert.match(watchdog, /const env = deps\.env \|\| process\.env;/);
+  assert.match(watchdog, /createWatchdogTick\(/);
+  assert.match(watchdog, /FRONTEND_CPU_SPIN\.intervalMs\)/);
+  assert.match(watchdog, /frontendWatchdogTick\.reset\(\)/);
+  assert.match(watchdog, /frontendSampler\.stop\(\)/);
+  assert.doesNotMatch(watchdog, /getFrontendTreeStats|consecutive minutes/);
+  assert.doesNotMatch(devSource, /createWatchdogTick\(|getFrontendTreeStats/);
 });

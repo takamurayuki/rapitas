@@ -10,6 +10,7 @@
 import { prisma } from '../../../config/database';
 import { parseCompanions } from '../../workflow/auto-run/parallel/companion-json';
 import { listPrerequisites, openPrerequisites } from '../../task/task-dependencies';
+import { loadImplementerRuns } from '../../workflow/code-change-record/bounce-attribution';
 import { cycleLogPathsSince, readCycleEventsFrom } from './cycle-log-reader';
 import type {
   SimilarCandidate,
@@ -124,6 +125,9 @@ export function createPrismaStatusSource(): StatusSource {
       });
       return rows.reverse();
     },
+
+    listImplementerRuns: (query: { taskIds: number[]; since: Date }) =>
+      loadImplementerRuns(prisma, query),
 
     async readQuestion(taskId: number): Promise<string | null> {
       const row = await prisma.workflowFile.findFirst({

@@ -10,6 +10,11 @@
  */
 import { BOUNCE_CAUSES } from '../../self-improvement/loop-metrics';
 import { summarizeBounces, toBounceItem } from '../../self-improvement/bounce-breakdown';
+import {
+  summarizeCodeChange,
+  type CodeChangeBreakdown,
+  type ImplementerRun,
+} from '../../workflow/code-change-record/bounce-attribution';
 import type { StatusTransition } from './status-source';
 
 // NOTE: No daily "bounces per phase" definition exists in the repository to
@@ -54,6 +59,8 @@ export interface BounceWindow {
   phases: number;
   /** bounces / phases, or null when phases is below {@link MIN_PHASES}. */
   rate: number | null;
+  /** `bounces` split by the previous implementer run; null when runs were not read. */
+  codeChange: CodeChangeBreakdown | null;
 }
 
 /** Whether bounces per phase went down. */
@@ -90,10 +97,19 @@ export function bounceRateSince(now: Date): Date {
   return new Date(jstDayStart(now).getTime() - BASELINE_DAYS * DAY_MS);
 }
 
-function windowOf(rows: StatusTransition[]): BounceWindow {
-  const bounces = rows.filter((r) => r.cause && BOUNCE_NUMERATOR_CAUSES.includes(r.cause)).length;
+function windowOf(
+  rows: StatusTransition[],
+  runs: ImplementerRun[] | null,
+  inWindow: (at: Date) => boolean,
+): BounceWindow {
+  const bounced = rows.filter((r) => r.cause && BOUNCE_NUMERATOR_CAUSES.includes(r.cause));
   const phases = rows.filter((r) => r.cause?.startsWith(PHASE_COMPLETED_PREFIX)).length;
-  return { bounces, phases, rate: phases >= MIN_PHASES ? bounces / phases : null };
+  return {
+    bounces: bounced.length,
+    phases,
+    rate: phases >= MIN_PHASES ? bounced.length / phases : null,
+    codeChange: runs ? summarizeCodeChange(bounced, runs, inWindow) : null,
+  };
 }
 
 /**
@@ -101,16 +117,27 @@ function windowOf(rows: StatusTransition[]): BounceWindow {
  *
  * @param rows - Transitions since {@link bounceRateSince} (any order, any cause) / 遷移
  * @param now - Current time / 現在時刻
+ * @param runs - Implementer runs, or null when they could not be read / 実装の実行
  * @returns Both windows, the direction and the definition / 当日と基準の集計
  */
-export function computeBounceRate(rows: StatusTransition[], now: Date): BounceRate {
+export function computeBounceRate(
+  rows: StatusTransition[],
+  now: Date,
+  runs: ImplementerRun[] | null = null,
+): BounceRate {
   const todayStart = jstDayStart(now).getTime();
   const since = bounceRateSince(now);
   const inRange = rows.filter((r) => r.createdAt.getTime() >= since.getTime());
   const todayRows = inRange.filter((r) => r.createdAt.getTime() >= todayStart);
   const baseRows = inRange.filter((r) => r.createdAt.getTime() < todayStart);
-  const today = windowOf(todayRows);
-  const baseline = windowOf(baseRows);
+  const today = windowOf(todayRows, runs, (at) => {
+    const t = at.getTime();
+    return t >= todayStart && t <= now.getTime();
+  });
+  const baseline = windowOf(baseRows, runs, (at) => {
+    const t = at.getTime();
+    return t >= since.getTime() && t < todayStart;
+  });
 
   let direction: BounceDirection = 'insufficient';
   if (today.rate !== null && baseline.rate !== null) {

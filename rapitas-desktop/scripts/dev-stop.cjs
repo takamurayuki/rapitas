@@ -1,286 +1,292 @@
-/**
- * dev-stop
- *
- * The stop sequence of `dev.js --stop` (and of the tray Quit in a debug build,
- * #1640): stop the running dev.js, ask the backend to shut down, stop the
- * backend and frontend trees from their PID files, sweep strays, free the
- * ports and confirm they are free. Every side effect is injected, so the order
- * is tested without touching a real process. Not responsible for deciding
- * which process is rapitas-owned or how a kill is verified; dev.js and
- * dev-owner.cjs keep those.
- */
+/** 開発スタックの明示停止。停止要求と終了確認を個別に記録する。 */
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const vk = require('../../scripts/process-kill/verified-kill.cjs');
 
-/** Longest wait for the backend port to close after an accepted shutdown request. */
 const GRACEFUL_WAIT_MS = 8_000;
-const GRACEFUL_POLL_MS = 250;
-/**
- * Kill budget of an explicit stop. The 4 s exit-handler budget exists because
- * a closing console window gives ~5 s; `--stop` has no such limit, and 4 s ran
- * out on CIM queries and the wait before the port kills were even tried.
- */
 const STOP_KILL_BUDGET_MS = 30_000;
-const PORT_RELEASE_ATTEMPTS = 5;
-const PORT_RETRY_SLEEP_MS = 500;
-/** dev.js's own identity, written next to backend.pid / frontend.pid. */
-const OWNER_FILE = 'dev.pid';
+const FINAL_RESERVE_MS = 4_000;
+const FILES = ['dev.pid', 'frontend.pid', 'backend.pid'];
 
-/**
- * POST to the local backend and return its HTTP status, synchronously.
- * Runs a child node because the caller (an exit handler) cannot await.
- *
- * @param {number} port - Backend port / バックエンドのポート
- * @param {string} route - Path / パス
- * @param {number} timeoutMs - Request timeout / タイムアウト
- * @returns {number | null} Status, or null when nothing answered / 状態コード。応答なしは null
- */
 function httpPostStatusSync(port, route, timeoutMs) {
-  const script = `const r=require('http').request({hostname:'127.0.0.1',port:${Number(port)},path:${JSON.stringify(route)},method:'POST',headers:{'Content-Type':'application/json'},timeout:${Number(timeoutMs)}},(s)=>{process.stdout.write(String(s.statusCode));s.resume();s.on('end',()=>process.exit(0))});r.on('error',()=>process.exit(1));r.on('timeout',()=>{r.destroy();process.exit(1)});r.end()`;
+  const script = 'const r=require("http").request({hostname:"127.0.0.1",port:' +
+    Number(port) + ',path:' + JSON.stringify(route) +
+    ',method:"POST",headers:{"Content-Type":"application/json"}},s=>{process.stdout.write(String(s.statusCode));s.resume()});r.on("error",()=>process.exit(1));r.end()';
   const out = spawnSync(process.execPath, ['-e', script], {
-    encoding: 'utf8',
-    timeout: timeoutMs + 2_000,
-    windowsHide: true,
+    encoding: 'utf8', timeout: timeoutMs, windowsHide: true,
   });
-  const status = Number.parseInt(String(out.stdout || '').trim(), 10);
-  return Number.isInteger(status) && status > 0 ? status : null;
+  const status = Number(out.stdout?.trim());
+  return out.status === 0 && status >= 100 && status <= 599 ? status : null;
 }
 
-/**
- * Ask the backend to shut down. Only a 2xx counts: a 401 (no admin token
- * outside NODE_ENV=development) used to be read as success by `curl -s`.
- *
- * @param {number} port - Backend port / バックエンドのポート
- * @param {{httpPostStatus: Function}} deps - HTTP client / HTTP の依存
- * @returns {'accepted' | 'rejected' | 'unreachable'} Outcome / 結果
- */
-function requestShutdown(port, deps) {
-  let status = null;
+function requestShutdown(port, deps, timeoutMs = 3_000) {
   try {
-    status = deps.httpPostStatus(port, '/agents/shutdown', 3_000);
+    const status = deps.httpPostStatus(port, '/agents/shutdown', timeoutMs);
+    if (status == null) return 'unreachable';
+    return status >= 200 && status < 300 ? 'accepted' : 'rejected';
   } catch {
     return 'unreachable';
   }
-  if (status === null || status === undefined) return 'unreachable';
-  return status >= 200 && status < 300 ? 'accepted' : 'rejected';
 }
 
-/**
- * Free the given ports: kill only owners `isRapitasOwned` accepts, retry a
- * few times, then report which ports are still listening.
- *
- * @param {number[]} ports - Ports / ポート
- * @param {{isListening: Function, listeningPids?: Function, isRapitasOwned?: Function, killPid?: Function, recoverGhost?: Function, prepare?: Function, sleep?: Function, now: Function, deadline?: number, log?: Function}} deps - Dependencies / 依存
- * @returns {{free: number[], busy: number[]}} Final state / 最終状態
- */
+/** 従来のポート回収 API。明示停止では照会失敗を区別できる readListeners を使う。 */
 function releasePorts(ports, deps) {
-  const deadline = deps.deadline ?? Infinity;
-  const log = deps.log || (() => {});
   const foreign = new Set();
-  for (const port of ports) if (deps.prepare) deps.prepare(port);
-  for (let attempt = 0; attempt < PORT_RELEASE_ATTEMPTS; attempt++) {
+  for (const port of ports) deps.prepare?.(port);
+  for (let attempt = 0; attempt < 5; attempt++) {
     const pending = ports.filter((p) => !foreign.has(p) && deps.isListening(p));
-    if (pending.length === 0) break;
-    if (deps.now() >= deadline) {
-      log('  Stop budget spent — not killing port owners any more.');
-      break;
-    }
+    if (!pending.length || deps.now() >= (deps.deadline ?? Infinity)) break;
     let acted = false;
     for (const port of pending) {
       const pids = [...deps.listeningPids(port)];
-      if (pids.length === 0) {
-        // A LISTEN entry without a live owner: the ghost-socket sweep's job.
-        if (deps.recoverGhost) deps.recoverGhost(port);
+      if (!pids.length) {
+        deps.recoverGhost?.(port);
         acted = true;
-        continue;
       }
       for (const pid of pids) {
-        if (!deps.isRapitasOwned(pid)) {
-          foreign.add(port);
-          log(`  PID ${pid} on port ${port} does not look rapitas-related — not killed.`);
-          continue;
-        }
-        if (deps.now() >= deadline) break;
+        if (!deps.isRapitasOwned(pid)) { foreign.add(port); continue; }
+        if (deps.now() >= (deps.deadline ?? Infinity)) break;
         acted = true;
-        try {
-          deps.killPid(pid, port);
-          log(`  Killed PID ${pid} on port ${port}.`);
-        } catch {}
+        try { deps.killPid(pid, port); } catch {}
       }
     }
-    // Wait after the kills, so even the last attempt's socket can close
-    // before the final check below.
-    if (acted) deps.sleep(PORT_RETRY_SLEEP_MS);
+    if (acted) deps.sleep(500);
   }
   const busy = ports.filter((p) => deps.isListening(p));
   return { free: ports.filter((p) => !busy.includes(p)), busy };
 }
 
-/** Results after which the PID file proves nothing more and is removed. */
-const SETTLED = new Set(['killed', 'gone', 'legacy']);
-
-/** 段ごとの例外を記録し、後続の停止とポート確認を続ける。 */
-function attempt(record, step, fn, failed = true) {
-  try {
-    fn();
-    return true;
-  } catch (err) {
-    record(step, `error ${(err && err.message) || err}`, { failed });
-    return false;
-  }
-}
-
-function stopPidFile(name, step, deps, record, past) {
-  // ランチャーだけを先に止め、サーバーには正常停止の機会を残す。
-  const tree = name !== OWNER_FILE;
-  attempt(record, step, () => {
-    const info = deps.readPidFile(name);
-    if (!info || (!tree && !Number.isInteger(info.pid))) return record(step, 'absent');
-    if (!tree && info.pid === deps.selfPid) return record(step, 'self');
-    if (tree && past()) return record(step, 'budget-exceeded', { failed: true });
-    const { result, failed, targets } = deps.killPidFile(info, { name, tree });
-    record(step, result, { failed, targets });
-    if (failed || !SETTLED.has(result)) return;
-    attempt(
-      record,
-      `remove ${name}`,
-      () => {
-        const current = deps.readPidFile(name);
-        if (
-          current &&
-          ['pid', 'birth', 'exe', 'startedAt'].every((key) => info[key] === current[key])
-        ) {
-          deps.removePidFile(name);
-        }
-      },
-      false,
-    );
+function readListeners(port, timeout) {
+  if (process.platform !== 'win32') throw new Error('待ち受け一覧の取得に非対応');
+  const raw = execFileSync('netstat.exe', ['-aon'], {
+    encoding: 'utf8', timeout, windowsHide: true,
   });
-}
-
-function waitForPortClose(port, until, deps) {
-  while (deps.isListening(port)) {
-    if (deps.now() >= until) return 'timeout';
-    deps.sleep(GRACEFUL_POLL_MS);
+  const lines = raw.trim().split(/\r?\n/).filter((line) => line.trim());
+  if (lines.length < 2 || !/^\s*Proto\b.*\bPID\s*$/i.test(lines[1])) {
+    throw new Error('netstat の一覧を解析できない');
   }
-  return 'closed';
-}
-
-function stopSequence(opts, deps, deadline, record) {
-  const backendPort = opts.ports[0];
-  const past = () => deps.now() >= deadline;
-  stopPidFile(OWNER_FILE, 'stop-dev-js', deps, record, past);
-  const asked = deps.isListening(backendPort) ? requestShutdown(backendPort, deps) : 'not-running';
-  record('request-shutdown', asked);
-  const until = Math.min(deps.now() + GRACEFUL_WAIT_MS, deadline);
-  record(
-    'wait-port',
-    asked === 'accepted' ? waitForPortClose(backendPort, until, deps) : 'skipped',
-  );
-  // バックエンドが正常停止した場合も、画面側を含む両ツリーを確認する。
-  for (const name of ['frontend.pid', 'backend.pid']) {
-    stopPidFile(name, `stop ${name}`, deps, record, past);
+  const pids = [];
+  for (const line of lines.slice(2)) {
+    if (/^\s*UDP\s+\S+:\d+\s+\*:\*\s+\d+\s*$/.test(line)) continue;
+    const match = /^\s*TCP\s+\S+:(\d+)\s+\S+:\d+\s+(LISTENING|CLOSED|SYN_SENT|SYN_RECEIVED|ESTABLISHED|FIN_WAIT_1|FIN_WAIT_2|CLOSE_WAIT|CLOSING|LAST_ACK|TIME_WAIT|DELETE_TCB)\s+(\d+)\s*$/i.exec(line);
+    if (!match) throw new Error('netstat の行を解析できない');
+    if (Number(match[1]) === port && match[2].toUpperCase() === 'LISTENING') pids.push(Number(match[3]));
   }
-  // After the shutdown request, so agent-worker can save its state first.
-  if (past()) record('sweep-strays', 'budget-exceeded', { failed: true });
-  else if (attempt(record, 'sweep-strays', deps.sweepStrays)) record('sweep-strays', 'done');
-  const { busy } = releasePorts(opts.ports, { ...deps, deadline });
-  record('release-ports', busy.length ? `busy ${busy.join(',')}` : 'free');
-  return busy;
+  return pids;
 }
 
-/**
- * Stop the whole dev stack and confirm its ports are free.
- *
- * @param {{ports: number[], requiredPorts?: number[], budgetMs?: number}} opts - Backend port first / 先頭はバックエンドのポート
- * @param {object} deps - Injected side effects (see dev-stop.test.cjs) / 副作用の依存
- * @returns {{ok: boolean, busyPorts: number[], failedSteps: string[], budgetExceeded: boolean, steps: Array<{step: string, result: string, failed: boolean, targets?: object[]}>}} 停止結果
- */
+const same = (a, b) => ['pid', 'birth', 'exe', 'startedAt'].every((key) => a[key] === b[key]);
+const validBirth = (birth) => typeof birth === 'string' && /^\d+$/.test(birth);
+const hasIdentity = (row) => validBirth(row.birth) && typeof row.exe === 'string' && !!vk.normExe(row.exe);
+const matches = (expected, row) => hasIdentity(expected) && hasIdentity(row) &&
+  !vk.identityMismatch(expected, row, true);
+
+function inspect(expected, current) {
+  if (!hasIdentity(expected) || (current && !hasIdentity(current))) return ['unresolved', 'no-identity', 'failed'];
+  if (!current) return ['gone', null, 'settled'];
+  if (!matches(expected, current)) return ['refused', 'identity-changed', 'protected'];
+  return ['alive', 'still-running', 'failed'];
+}
+
+/** 親の PID が再利用されたときは、新しい親の子を停止対象に含めない。 */
+function collect(rows, known, root, spec) {
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  for (const parent of known.values()) {
+    if (parent.root !== root || !hasIdentity(parent)) continue;
+    const current = byPid.get(parent.pid);
+    for (const child of rows) {
+      if (known.has(child.pid) || child.ppid !== parent.pid) continue;
+      if (validBirth(child.birth) && BigInt(child.birth) < BigInt(parent.birth)) continue;
+      if (current && !matches(parent, current)) {
+        if (hasIdentity(current) && validBirth(child.birth) && BigInt(child.birth) >= BigInt(current.birth)) continue;
+        // 親の再利用か照会不全かを区別できない子は、停止せず未確認とする。
+        known.set(child.pid, { ...child, exe: '', root, spec });
+      } else known.set(child.pid, { ...child, root, spec });
+    }
+  }
+}
+
 function stopDevStack(opts, deps) {
   const steps = [];
-  const log = deps.log || (() => {});
-  const record = (step, result, { failed = false, targets } = {}) => {
+  const report = (step, result, failed = false, targets) => {
     steps.push({ step, result, failed, ...(targets && { targets }) });
-    log(`  ${step}: ${result}`);
-    for (const { pid, result, why, disposition } of targets || []) {
-      if (disposition !== 'settled') log(`    pid=${pid} ${result} why=${why} (${disposition})`);
+    deps.log?.('  ' + step + ': ' + result);
+    for (const t of targets || []) {
+      if (t.disposition !== 'settled') deps.log?.('    pid=' + t.pid + ' ' + t.result + ' why=' + t.why + ' (' + t.disposition + ')');
     }
   };
-  const budgetMs = opts.budgetMs ?? STOP_KILL_BUDGET_MS;
-  const deadline = deps.now() + budgetMs;
-  const withBudget = deps.withKillBudget || ((ms, fn) => (fn(), { exceeded: false }));
-  let busyPorts = opts.ports.slice();
-  const { exceeded } = withBudget(budgetMs, () => {
-    busyPorts = stopSequence(opts, deps, deadline, record);
-  });
-  const required = opts.requiredPorts || opts.ports;
-  const budgetExceeded = exceeded || deps.now() >= deadline;
-  const failedSteps = steps.filter((s) => s.failed).map((s) => s.step);
-  return {
-    ok: !required.some((p) => busyPorts.includes(p)) && failedSteps.length === 0 && !budgetExceeded,
-    busyPorts,
-    failedSteps,
-    budgetExceeded,
-    steps,
+  const attempt = (step, fn, failed = true) => {
+    try { return fn(); } catch (err) { report(step, 'error ' + err.message, failed); }
   };
-}
-
-/**
- * Record this dev.js's identity so a later `--stop` can stop it by identity.
- *
- * @param {string} dataDir - Data dir / データディレクトリ
- * @param {(pid: number) => {birth?: string, exe?: string} | null} [read] - Identity reader / 身元の読み取り
- * @param {number} [pid] - This process / 自プロセス
- * @returns {boolean} True when written / 書いたら true
- */
-function writeOwnerFile(dataDir, read = vk.readIdentitySync, pid = process.pid) {
-  let id = null;
-  try {
-    id = read(pid);
-  } catch {}
-  // A file without birth and exe would never be used to kill; write none.
-  if (!id || !id.birth || !id.exe) return false;
-  try {
-    fs.mkdirSync(dataDir, { recursive: true });
-    const body = { pid, startedAt: new Date().toISOString(), birth: id.birth, exe: id.exe };
-    fs.writeFileSync(path.join(dataDir, OWNER_FILE), JSON.stringify(body));
-    return true;
-  } catch {
-    return false;
+  const budget = opts.budgetMs ?? STOP_KILL_BUDGET_MS;
+  const deadline = deps.now() + budget;
+  const strict = Boolean(deps.readProcesses);
+  const stopUntil = strict ? deadline - Math.min(FINAL_RESERVE_MS, budget / 2) : deadline;
+  const remaining = (until) => {
+    const ms = Math.floor(until - deps.now());
+    if (ms <= 0) throw new Error('budget-exceeded');
+    return ms;
+  };
+  const required = opts.requiredPorts || opts.ports;
+  const files = new Map();
+  const known = new Map();
+  const reported = new Set();
+  const busyPorts = [];
+  const table = (until) => {
+    const rows = deps.readProcesses(remaining(until));
+    if (!Array.isArray(rows)) throw new Error('不完全なプロセス一覧');
+    return rows;
+  };
+  const discover = (rows) => {
+    for (const name of FILES) collect(rows, known, name, 'descendant');
+    for (const row of rows) {
+      if (!known.has(row.pid) && deps.isStray(row)) {
+        known.set(row.pid, { ...row, root: 'stray', spec: 'stray' });
+      }
+    }
+    collect(rows, known, 'stray', 'descendant');
+  };
+  const setEvidence = (step, target, [result, why, disposition]) => {
+    report(step, result, disposition === 'failed', [{ spec: target.spec, pid: target.pid, result, why, disposition }]);
+  };
+  const stopTarget = (info, step, tree, name) => {
+    if (info.pid === deps.selfPid) return report(step, 'self', true);
+    if (!hasIdentity(info)) return setEvidence(step, { ...info, spec: info.spec || 'pid-file' }, ['legacy', 'no-identity', 'failed']);
+    if (deps.now() >= stopUntil) return report(step, 'budget-exceeded', true);
+    const { result, failed, targets } = deps.killPidFile(info, { name, tree });
+    const confirmed = targets?.some((t) => t.pid === info.pid && t.spec === 'pid-file');
+    const invalid = (t) => !(
+      (t.disposition === 'settled' && ['killed', 'gone'].includes(t.result)) ||
+      (t.disposition === 'protected' && ['identity-changed', 'birth-mismatch', 'exe-mismatch'].includes(t.why))
+    );
+    report(step, result, failed || !confirmed || targets.some(invalid), targets);
+    for (const t of targets || []) {
+      reported.add(t.pid);
+      if (strict && !known.has(t.pid)) report(step, '停止時に追加された対象の身元未確認 PID ' + t.pid, true);
+    }
+    if (!strict && confirmed && !failed && !targets.some(invalid) && ['killed', 'gone'].includes(result)) {
+      attempt('remove ' + name, () => {
+        const current = deps.readPidFile(name);
+        if (current && !same(info, current)) return report('remove ' + name, 'replaced', true);
+        if (current) attempt('remove ' + name, () => deps.removePidFile(name), false);
+      });
+    }
+  };
+  const read = (name, step) => {
+    const info = attempt(step, () => {
+      const value = deps.readPidFile(name);
+      if (strict && value && known.has(value.pid)) throw new Error('重複した PID 記録 ' + value.pid);
+      return value;
+    });
+    if (info === null) report(step, 'absent');
+    if (info) known.set(info.pid, { ...info, root: name, spec: 'pid-file' });
+    files.set(name, info);
+  };
+  const fileStop = (name, step, tree) => {
+    if (!strict) read(name, step);
+    const info = files.get(name);
+    if (info) attempt(step, () => stopTarget(info, step, tree, name));
+  };
+  const [backendPort] = opts.ports;
+  const listeners = (port, until) => deps.readListeners(port, remaining(until));
+  const isListening = strict ? (port, until) => listeners(port, until).length > 0 : deps.isListening;
+  const run = () => {
+    if (strict) {
+      for (const name of FILES) read(name, name === FILES[0] ? 'stop-dev-js' : 'stop ' + name);
+      attempt('snapshot-processes', () => discover(table(stopUntil)));
+    }
+    fileStop(FILES[0], 'stop-dev-js', false);
+    const asked = attempt('request-shutdown', () => {
+      if (!strict) return isListening(backendPort) ? requestShutdown(backendPort, deps) : 'not-running';
+      const pids = listeners(backendPort, stopUntil);
+      if (!pids.length) return 'not-running';
+      const rows = table(stopUntil);
+      if (!pids.every((pid) => {
+        const target = known.get(pid);
+        const current = rows.find((row) => row.pid === pid);
+        return target?.root === 'backend.pid' && current && matches(target, current);
+      })) throw new Error('待ち受けプロセスの身元未確認');
+      return requestShutdown(backendPort, deps, Math.min(3_000, remaining(stopUntil)));
+    });
+    if (asked) report('request-shutdown', asked);
+    const until = Math.min(deps.now() + GRACEFUL_WAIT_MS, stopUntil);
+    attempt('wait-port', () => {
+      let result = 'skipped';
+      if (asked === 'accepted') {
+        while (deps.now() < until && isListening(backendPort, strict ? until : stopUntil)) {
+          deps.sleep(Math.min(250, Math.max(0, until - deps.now())));
+        }
+        result = deps.now() >= until ? 'timeout' : 'closed';
+      }
+      report('wait-port', result);
+    });
+    for (const name of FILES.slice(1)) fileStop(name, 'stop ' + name, true);
+    attempt('sweep-strays', () => {
+      if (deps.now() >= stopUntil) return report('sweep-strays', 'budget-exceeded', true);
+      if (strict) {
+        discover(table(stopUntil));
+        for (const target of known.values()) {
+          if (reported.has(target.pid) || target.spec === 'pid-file') continue;
+          attempt('stop-descendant', () => stopTarget(target, 'stop-descendant', false, target.root));
+        }
+      } else deps.sweepStrays();
+      report('sweep-strays', 'done');
+    });
+  };
+  const withBudget = deps.withKillBudget || ((_ms, fn) => (fn(), { exceeded: false }));
+  const { exceeded } = withBudget(strict ? stopUntil - (deadline - budget) : budget, run);
+  if (strict) {
+    attempt('confirm-processes', () => {
+      const rows = table(deadline - Math.min(1_500, budget / 4));
+      discover(rows);
+      for (const target of known.values()) {
+        setEvidence('confirm-processes', target, inspect(target, rows.find((row) => row.pid === target.pid)));
+      }
+    });
+    for (const [name, original] of files) {
+      if (original === undefined) continue;
+      attempt('remove ' + name, () => {
+        const current = deps.readPidFile(name);
+        if (current && (!original || !same(original, current))) report('remove ' + name, 'replaced', true);
+      });
+    }
+    for (const [i, port] of opts.ports.entries()) {
+      const step = 'confirm-port ' + port;
+      attempt(step, () => {
+        const until = deadline - Math.min(500, budget / (4 * opts.ports.length)) * (opts.ports.length - i - 1);
+        const busy = listeners(port, until).length > 0;
+        if (busy) busyPorts.push(port);
+        report(step, busy ? 'busy' : 'free');
+      }, required.includes(port));
+    }
+  } else {
+    busyPorts.push(...releasePorts(opts.ports, { ...deps, deadline }).busy);
+    report('release-ports', busyPorts.length ? 'busy ' + busyPorts.join(',') : 'free');
   }
+  const failedSteps = [...new Set(steps.filter((s) => s.failed).map((s) => s.step))];
+  const budgetExceeded = exceeded || deps.now() >= deadline;
+  const portsFree = strict
+    ? required.every((port) => steps.some((s) => s.step === 'confirm-port ' + port && s.result === 'free'))
+    : !required.some((port) => busyPorts.includes(port));
+  return { ok: portsFree && !failedSteps.length && !budgetExceeded, busyPorts, failedSteps, budgetExceeded, steps };
 }
 
-/**
- * Remove the owner file, only when it still names this process (a newer
- * dev.js may have replaced it).
- *
- * @param {string} dataDir - Data dir / データディレクトリ
- * @param {number} [pid] - This process / 自プロセス
- * @returns {boolean} True when removed / 消したら true
- */
-function removeOwnerFileIfMine(dataDir, pid = process.pid) {
-  const file = path.join(dataDir, OWNER_FILE);
-  try {
-    if (JSON.parse(fs.readFileSync(file, 'utf8')).pid !== pid) return false;
-    fs.unlinkSync(file);
-    return true;
-  } catch {
-    return false;
-  }
+/** 本番だけが使う入出力。停止可能なポリシーは起動元から受け取る。 */
+function stopFromCli({ ports, requiredPorts, readPidFile, owner, own, repoRoot, log }) {
+  const scope = repoRoot.toLowerCase().replaceAll('\\', '/') + '/';
+  const inServerDir = (cmd) => ['rapitas-frontend/', 'rapitas-backend/'].some((dir) => cmd.includes(scope + dir));
+  const serverCommand = /server-main|server-entry|agent-worker|playwright-worker|whisper-daemon|postcss|next[\\/]|next-server|dev-with-cache-check|dev:stable/i;
+  return stopDevStack({ ports, requiredPorts }, {
+    selfPid: process.pid, now: Date.now, log, readPidFile, readListeners,
+    sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+    readProcesses: (timeoutMs) => vk.readTableSync({ timeoutMs }).rows,
+    isStray: (row) => row.pid !== process.pid && /^(?:bun|node|cmd)(?:\.exe)?$/i.test(row.exe) &&
+      serverCommand.test(row.cmd) && inServerDir(row.cmd.toLowerCase().replaceAll('\\', '/')),
+    withKillBudget: owner.withKillBudget,
+    killPidFile: (info, { tree }) => owner.killPidFileProcessDetailed(info, own('dev-cleanup', 'explicit stop', { tree })),
+    httpPostStatus: httpPostStatusSync,
+  });
 }
 
-module.exports = {
-  GRACEFUL_WAIT_MS,
-  STOP_KILL_BUDGET_MS,
-  OWNER_FILE,
-  httpPostStatusSync,
-  requestShutdown,
-  releasePorts,
-  stopDevStack,
-  writeOwnerFile,
-  removeOwnerFileIfMine,
-};
+module.exports = { stopDevStack, stopFromCli, requestShutdown, httpPostStatusSync, releasePorts };

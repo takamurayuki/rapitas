@@ -2,6 +2,7 @@
  * execution/execute-route
  *
  * POST /tasks/:id/execute — validates the task, acquires an execution lock,
+ * re-checks a marked task for overlaps with running tasks (task 1594),
  * delegates DB/worktree setup to execute-setup.ts, launches the agent worker
  * asynchronously, and returns immediately with the new session ID.
  *
@@ -30,6 +31,7 @@ import { resolveEffectiveAutoApprovePlan } from '../../../../services/workflow/p
 import { resolveEffectiveWorkflowDisabled } from '../../../../services/workflow/workflow-disabled';
 import { parseId } from '../../../../middleware/error-handler';
 import {
+  admitManualExecution,
   buildExecuteInstruction,
   checkExecutePreconditions,
   prepareExecutionDependencies,
@@ -120,6 +122,17 @@ export const executeRoute = new Elysia().post(
       if ('stop' in pre) return stopWith(pre.stop);
       const { workDir, resolvedBaseBranch } = pre;
 
+      // Before any session or worktree exists: a refusal must leave nothing behind.
+      const admission = await admitManualExecution({
+        task,
+        taskIdNum,
+        body,
+        workflowDisabled: effectiveWorkflowDisabled,
+        workDir,
+        owner: executionOwner,
+      });
+      if ('stop' in admission) return stopWith(admission.stop);
+
       const setupOutcome = await runExecuteSetup({
         taskIdNum,
         taskTitle: task.title,
@@ -185,6 +198,9 @@ export const executeRoute = new Elysia().post(
         context.set.status = 409;
         return earlyReturn({ success: false, error: 'Execution was cancelled during preparation' });
       }
+      // The re-check mark is consumed only now, so a run that never launched is checked again.
+      // NOTE: Not awaited — a stop arriving during an await would consume without launching.
+      void admission.consume?.();
       void settleManualExecution(
         agentWorkerManager.executeTask(
           {

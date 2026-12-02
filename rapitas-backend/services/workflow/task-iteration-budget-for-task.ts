@@ -10,7 +10,8 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { getTaskSpendUsdSince, resolveTaskBudgetUsd } from './task-budget';
+import { resolveTaskBudgetUsd } from './task-budget';
+import { readBudgetExecutionFacts } from './task-iteration-budget-reads';
 import { reportLifetimeSpendNotice } from './task-spend-notice';
 import { detectRepeatLoop, REPEAT_LOOP_WINDOW_MS } from './incident-signature-repeat-loop';
 import { activeClockStartMs } from './task-iteration-budget-active-clock';
@@ -18,7 +19,6 @@ import { countNonAdvancingTransitions } from './task-iteration-budget-status';
 import { isAwaitingMergeWithPr, sliceAfterLastSuccess } from './task-iteration-budget-success';
 import { submitConcern } from '../memory/concern-backlog-service';
 import type { IterationBudgetState } from './task-iteration-budget.types';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
 
 const log = createLogger('task-iteration-budget');
@@ -66,46 +66,29 @@ export async function resolveIterationBudgetForTask(
 
     // Cost is windowed like attempts: a reset (retry / answered question /
     // replan) grants a fresh slate on every axis, not just on the counters.
-    const [spentUsd, attemptsInWindow, executionStarts, transitionsInWindow, budget] =
-      await Promise.all([
-        getTaskSpendUsdSince(taskId, windowStart),
-        prisma.agentExecution.count({
-          where: {
-            ...NOT_REVIEW_COST_ROW,
-            session: { config: { taskId } },
-            OR: [{ startedAt: null }, { startedAt: { gte: windowStart } }],
-          },
-        }),
-        // Time axis clock: the latest stretch of executions, so a task held or
-        // idle for days is not "over time" the second it is re-selected (#911).
-        prisma.agentExecution.findMany({
-          where: {
-            session: { config: { taskId } },
-            OR: [{ startedAt: null }, { startedAt: { gte: windowStart } }],
-          },
-          select: { startedAt: true },
-        }),
-        prisma.workflowTransition.findMany({
-          where: {
-            taskId,
-            NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE },
-            createdAt: { gte: new Date(nowMs - REPEAT_LOOP_WINDOW_MS) },
-          },
-          select: {
-            cause: true,
-            createdAt: true,
-            actor: true,
-            invariantViolation: true,
-            toStatus: true,
-            fromStatus: true,
-            metadata: true, // the bounce reason, so a new finding is not read as no progress
-          },
-          orderBy: { createdAt: 'asc' },
-        }),
-        // NOTE: The same per-task budget as the routing cap (task 1588) — a
-        // raised budget must lift the cost halt too, not only the model cap.
-        resolveTaskBudgetUsd(taskId),
-      ]);
+    const [executions, transitionsInWindow, budget] = await Promise.all([
+      readBudgetExecutionFacts(taskId, windowStart),
+      prisma.workflowTransition.findMany({
+        where: {
+          taskId,
+          NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE },
+          createdAt: { gte: new Date(nowMs - REPEAT_LOOP_WINDOW_MS) },
+        },
+        select: {
+          cause: true,
+          createdAt: true,
+          actor: true,
+          invariantViolation: true,
+          toStatus: true,
+          fromStatus: true,
+          metadata: true, // the bounce reason, so a new finding is not read as no progress
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      // NOTE: The same per-task budget as the routing cap (task 1588) — a
+      // raised budget must lift the cost halt too, not only the model cap.
+      resolveTaskBudgetUsd(taskId),
+    ]);
 
     // Drop the stop side's own transitions before either signal below —
     // otherwise each halt re-arms the next one (see HALT_SIDE_CAUSES).
@@ -144,19 +127,21 @@ export async function resolveIterationBudgetForTask(
     // Informational, never a halt input: the windowed `spentUsd` above is reset
     // by every retry/replan, so nobody was ever told how much a task had spent
     // in total. See task-spend-notice.ts for the measured reason.
-    void reportLifetimeSpendNotice(taskId, task.workflowStatus);
+    void reportLifetimeSpendNotice(taskId, task.workflowStatus, executions.lifetimeSpentUsd);
     return resolveIterationBudgetState({
       nowMs,
       windowStartMs,
       activeClockStartMs: activeClockStartMs(
-        executionStarts.map((e) => e.startedAt?.getTime()),
+        // Time axis clock: the latest stretch of executions, so a task held or
+        // idle for days is not "over time" the second it is re-selected (#911).
+        executions.executionStartsMs,
         windowStartMs,
         nowMs,
         iterationTimeBudgetMs(),
       ),
-      spentUsd,
+      spentUsd: executions.spentUsd,
       costBudgetUsd: budget.budgetUsd,
-      attemptsInWindow,
+      attemptsInWindow: executions.attemptsInWindow,
       repeatLoop,
       statusRepeatCount,
       // verify_done covers both publication (no PR yet) and the merge wait

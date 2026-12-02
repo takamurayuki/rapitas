@@ -9,12 +9,12 @@
  *
  * Candidates: (a) descendants the run's tracker saw (descendant-tracker keeps
  * them per worktree), still alive with the same birth; (b) processes whose
- * command line names the worktree. A process whose only link to the worktree
- * is its cwd, born and orphaned between two 30 s samples, is not found: CIM
- * does not report the cwd.
+ * command line names the worktree; (c) Windows only: processes whose cwd is in
+ * the worktree and whose in-worktree chain is orphaned (process-cwd/, which
+ * documents the limits: not in _base- snapshots, not behind a live parent).
  *
  * Spared: live registered agents (and the worker) with their descendants, the
- * backend and its ancestors, everything matched only by (b) while the
+ * backend and its ancestors, everything matched only by (b) or (c) while the
  * self-verification gate runs in the worktree, and anything born after the
  * phase ended (the next phase may already be starting).
  */
@@ -45,6 +45,7 @@ import {
   type ProcessRow,
   type ProcessTable,
 } from './verified-kill';
+import { findCwdResidue, readProcessCwds, type CwdResidueInput } from './process-cwd';
 
 const logger = createLogger('phase-residue-sweep');
 
@@ -61,6 +62,8 @@ export interface ResidueSweepDeps {
   isSelfVerificationActive: (workdir: string) => boolean;
   now: () => number;
   audit?: typeof appendKillAudit;
+  /** Working-directory reader; omitted = no cwd matching. */
+  readCwds?: CwdResidueInput['readCwds'];
 }
 
 const PID_DIR = join(process.cwd(), '.agent-pids');
@@ -79,7 +82,9 @@ function liveRegisteredPids(): number[] {
   }
 }
 
-const liveDeps: ResidueSweepDeps = {
+/** Production side effects; exported so the wiring can be tested. */
+export const liveDeps: ResidueSweepDeps = {
+  readCwds: readProcessCwds,
   takeRecord: takeWorktreeRecord,
   consumeRecords: consumeWorktreeRecords,
   readTable: () => readTable({ withPort: true, timeoutMs: 15_000 }),
@@ -214,6 +219,15 @@ export async function sweepPhaseResidue(
   }
   if (!deps.isSelfVerificationActive(workdir)) {
     for (const row of rows) if (namesWorktree(row.cmd, workdir)) pick(row, 'worktree-cmd');
+    const orphans = await findCwdResidue({
+      workdir,
+      rows,
+      portOwners: table.portOwners,
+      sparePids: [...spare, ...rejected],
+      cutoff,
+      readCwds: deps.readCwds,
+    });
+    for (const row of orphans) pick(row, 'worktree-cwd');
   }
   // Keep all rows for ancestry checks, and never traverse a rejected or
   // protected process to reach a new candidate.

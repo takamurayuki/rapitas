@@ -224,6 +224,7 @@ export async function testProject(
   projectRoot: string,
   workdir: string,
   relFiles: string[],
+  opts: { skipTriage?: boolean } = {},
 ): Promise<VerificationCheck | null> {
   const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
   const unsafePaths = findUnsafeTestPaths(projectRoot, workdir, relFiles);
@@ -249,12 +250,17 @@ export async function testProject(
   const notRunTests = findNotRunTests(projectRoot, workdir, relFiles);
   const failed = new Set(measured.runs.filter((r) => r.res.code !== 0).map((r) => r.command));
   const annotate = (check: VerificationCheck, isCounted = (c: string) => failed.has(c)) =>
-    annotateTestCheck(check, measured.runs, notRunTests, isCounted, unsafePaths);
-  // When tests fail, triage pre-existing vs. new failures so the gate doesn't
-  // block on tests that were already red before this change (RAPITAS_TEST_TRIAGE
-  // defaults on; set to '0' or 'false' to disable).
+    annotateTestCheck(
+      { ...check, failedCount: measured.failedCount, exitCode: measured.exitCode },
+      measured.runs,
+      notRunTests,
+      isCounted,
+      unsafePaths,
+    );
+  // Triage pre-existing vs. new failures so the gate doesn't block on tests already red
+  // before this change (RAPITAS_TEST_TRIAGE=0|false disables; opts.skipTriage skips it).
   const triageFlag = (process.env.RAPITAS_TEST_TRIAGE ?? '').trim().toLowerCase();
-  if (!ok && triageFlag !== '0' && triageFlag !== 'false') {
+  if (!ok && !opts.skipTriage && triageFlag !== '0' && triageFlag !== 'false') {
     const projectRel = relFiles.map((f) =>
       relative(projectRoot, join(workdir, f)).replace(/\\/g, '/'),
     );

@@ -233,6 +233,13 @@ describe('every force-kill goes through the verified kill (task 1575)', () => {
       'rapitas-backend/services/agents/verification/runtime-smoke/runtime-process-stop.ts', // B10
       'rapitas-backend/scripts/dev/port-utils.ts', // B11 (B12 start.ts delegates to it)
       'rapitas-desktop/scripts/dev.js', // D1-D8
+      'rapitas-desktop/scripts/dev-stack/port-kill.cjs', // D1-D8, from dev.js
+      'rapitas-desktop/scripts/dev-stack/port-free.cjs', // D1-D8, from dev.js
+      'rapitas-desktop/scripts/dev-stack/ghost-socket.cjs', // D1-D8, from dev.js
+      'rapitas-desktop/scripts/dev-stack/stray-bun.cjs', // D1-D8, from dev.js
+      'rapitas-desktop/scripts/dev-stack/stray-helpers.cjs', // D1-D8, from dev.js
+      'rapitas-desktop/scripts/dev-stack/pid-files.cjs', // D1-D8, from dev.js
+      'rapitas-desktop/scripts/dev-stack/lifecycle/shutdown.cjs', // D1-D8, from dev.js
       'rapitas-desktop/scripts/dev-established-cleanup.cjs', // D9
       'rapitas-desktop/scripts/build-all.js', // D10
       'scripts/browser-e2e/processes.cjs', // S1

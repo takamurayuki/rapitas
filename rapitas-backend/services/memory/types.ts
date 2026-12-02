@@ -99,6 +99,9 @@ export type TimelineEventType =
   | 'self_verify_miss'
   // NOTE: task 1586 — one rejection finding sorted into a viewpoint type, and
   // one type shown to a task (see self-improvement/review-viewpoints/).
+  // NOTE: task 1653 — one saved recall-eval value read by the daily report
+  // (see reporting/knowledge-quality-section.ts).
+  | 'knowledge_recall_eval'
   | 'review_viewpoint_observed'
   | 'review_viewpoint_injected'
   // NOTE: task 1583 — the implementer's self-check record (scenario coverage

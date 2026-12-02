@@ -39,6 +39,7 @@ export type CycleEventName =
   | 'task.selected'
   | 'task.enqueued'
   | 'ci_repair.waiting_for_boundary'
+  | 'ci_repair.stale_yield_discarded'
   | 'theme.ci_repair_waiting_global_slot'
   | 'theme.ci_repair_admitted'
   | 'task.preempted_for_ci_repair'
@@ -90,6 +91,8 @@ export type CycleEventName =
   // has produced no AgentExecution for the whole threshold window
   | 'theme.zero_progress_detected'
   | 'theme.waiting_for_slot'
+  // task 1691: selected nothing because every candidate is parked — why no stall was reported
+  | 'theme.waiting_for_parked_candidates'
   | 'theme.waiting_for_overlap_hold'
   | 'theme.waiting_for_merge'
   // task 1174: current task waits at a calendar phase checkpoint

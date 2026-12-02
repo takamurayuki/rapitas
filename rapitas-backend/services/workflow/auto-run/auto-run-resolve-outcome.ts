@@ -9,7 +9,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
-import { writeBlockedTask } from '../blocked-task-write';
+import { blockFailedCurrentTask } from './auto-run-terminal-block';
 import { resolveTaskWorkflowState } from '../../task/task-resolver';
 import { WorkflowQueueService } from '../workflow-queue';
 import { logCycleEvent } from '../../observability';
@@ -234,6 +234,7 @@ export async function resolveCurrentTaskOutcome(
 
     const errMsg = terminalItem?.errorMessage ?? `Task ${currentTaskId} failed or was blocked`;
     // Mark the task blocked so selection skips it next time.
+    let blocked = true;
     if (task?.status !== 'blocked') {
       // Task 1007: same last-chance guard as the wall-budget branch — a task that
       // never executed failed in the queue, not in the agent. Requeue it (bounded)
@@ -252,7 +253,15 @@ export async function resolveCurrentTaskOutcome(
         broadcastAutoRunUpdateImpl(themeId);
         return;
       }
-      await writeBlockedTask(prisma, currentTaskId).catch(() => {});
+      // Task 1667: the hold carries its reason row; a failed write is logged, never swallowed.
+      blocked = await blockFailedCurrentTask(prisma, {
+        themeId,
+        taskId: currentTaskId,
+        status: task?.status ?? 'in-progress',
+        workflowStatus: task?.workflowStatus ?? null,
+        terminalItem,
+        errMsg,
+      });
     }
     await releaseThemeSlot(prisma, themeId, currentTaskId, 'failed', errMsg);
     await notifyTaskSkipped(themeId, currentTaskId, errMsg);
@@ -261,7 +270,8 @@ export async function resolveCurrentTaskOutcome(
       theme: themeId,
       task: currentTaskId,
       ok: false,
-      cause: terminalItem?.status ?? 'blocked',
+      blocked,
+      cause: blocked ? (terminalItem?.status ?? 'blocked') : 'block_write_failed',
       msg: errMsg.slice(0, 200),
     });
     await new Promise((r) => setTimeout(r, COOLDOWN_MS));

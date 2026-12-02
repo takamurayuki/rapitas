@@ -1,271 +1,285 @@
-/**
- * dev-stop tests
- *
- * Drives stopDevStack against a fake process table: who is asked, killed and
- * checked, in which order. Nothing here stops a real process or port.
- */
+/** 実際の CLI 分岐を、ファイル・HTTP・停止操作を隔離して検証する。 */
 'use strict';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const devStop = require('./dev-stop.cjs');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+const owner = require('./dev-owner.cjs');
+const vk = require('../../scripts/process-kill/verified-kill.cjs');
+const { createPidFiles } = require('./dev-stack/pid-files.cjs');
 
-const { world, BACKEND, FRONTEND } = require('./dev-stop-fixture.cjs');
+const DEV = path.join(__dirname, 'dev.js');
+const DATA = path.resolve(__dirname, '..', '.data');
+const names = ['dev.pid', 'frontend.pid', 'backend.pid'];
+const roots = { 'dev.pid': 100, 'frontend.pid': 300, 'backend.pid': 200 };
+const row = (pid, ppid = 0, exe = 'node.exe') => ({ pid, ppid, exe, birth: String(pid), cmd: '' });
+const ioError = (code) => Object.assign(new Error(code), { code });
+const noop = () => {};
 
-const OPTS = { ports: [BACKEND, FRONTEND], requiredPorts: [BACKEND, FRONTEND], budgetMs: 30_000 };
-
-test('a graceful backend stop still stops the frontend, postcss and agent-worker', () => {
-  const w = world();
-  const r = devStop.stopDevStack(OPTS, w.deps);
-  for (const pid of [100, 201, 202, 300, 301, 302]) assert.equal(w.alive(pid), false, `pid ${pid}`);
-  assert.ok(w.calls.includes('kill-file frontend.pid tree=true'));
-  assert.ok(w.calls.includes('kill-file backend.pid tree=true'));
-  assert.deepEqual(
-    r.steps.find((s) => s.step === 'stop frontend.pid').targets.map((target) => target.pid),
-    [300, 301, 302],
-  );
-  assert.deepEqual(w.calls.slice(-2), [`listen ${BACKEND}`, `listen ${FRONTEND}`]);
-  assert.equal(r.ok, true);
-  assert.deepEqual(r.busyPorts, []);
-});
-
-test('stops the original dev.js first, by its file and without its tree', () => {
-  const w = world();
-  devStop.stopDevStack(OPTS, w.deps);
-  assert.equal(w.calls[0], 'kill-file dev.pid tree=false');
-  assert.ok(
-    w.calls.indexOf('kill-file dev.pid tree=false') <
-      w.calls.indexOf(`post ${BACKEND}/agents/shutdown`),
-  );
-  assert.ok(w.calls.includes('rm dev.pid'));
-});
-
-test('asks the backend before sweeping strays, then kills, then frees the ports', () => {
-  const w = world();
-  devStop.stopDevStack(OPTS, w.deps);
-  const at = (c) => w.calls.indexOf(c);
-  assert.ok(at(`post ${BACKEND}/agents/shutdown`) < at('kill-file frontend.pid tree=true'));
-  assert.ok(at('kill-file frontend.pid tree=true') < at('kill-file backend.pid tree=true'));
-  assert.ok(at('kill-file backend.pid tree=true') < at('sweep'));
-});
-
-test('a refused dev.js file (reused PID) is not killed and the stop goes on', () => {
-  const w = world({ refuse: ['dev.pid'] });
-  const r = devStop.stopDevStack(OPTS, w.deps);
-  assert.equal(w.alive(100), true);
-  assert.equal(r.steps[0].result, 'refused');
-  assert.equal(r.steps[0].targets[0].why, 'birth-mismatch');
-  assert.equal(r.steps[0].targets[0].disposition, 'protected');
-  assert.ok(!w.calls.includes('rm dev.pid'), 'a refused file is kept');
-  assert.equal(w.alive(301), false);
-  assert.equal(r.ok, true);
-});
-
-test('skips a dev.pid that points at itself or has no identity', () => {
-  const self = world({ files: { 'dev.pid': { pid: 999, birth: '1', exe: 'node.exe' } } });
-  assert.equal(devStop.stopDevStack(OPTS, self.deps).steps[0].result, 'self');
-  assert.ok(!self.calls.includes('kill-file dev.pid tree=false'));
-  assert.ok(!self.calls.includes('rm dev.pid'));
-  const none = world({ files: { 'dev.pid': null } });
-  assert.equal(devStop.stopDevStack(OPTS, none.deps).steps[0].result, 'absent');
-});
-
-test('keeps a PID file replaced during a stop', () => {
-  const w = world();
-  const replacement = { pid: 300, birth: '99', exe: 'cmd.exe' };
-  const r = devStop.stopDevStack(OPTS, {
-    ...w.deps,
-    killPidFile: (info, opts) => {
-      const report = w.deps.killPidFile(info, opts);
-      if (opts.name === 'frontend.pid') w.files['frontend.pid'] = replacement;
-      return report;
+function runCli(t, setup) {
+  const state = {
+    files: Object.fromEntries(names.map((name) => [name, JSON.stringify(row(roots[name]))])),
+    rows: [row(100), row(200, 100), row(201, 200), row(202, 201), row(300, 100), row(301, 300), row(302, 301)],
+    ports: new Map([[3001, 201], [3000, 301]]),
+    calls: [],
+    reads: [],
+    logs: [],
+    clock: 0,
+    tableReads: 0,
+    posts: 0,
+  };
+  Object.assign(state.rows[2], { exe: 'bun.exe', cmd: 'bun rapitas-backend/server-main.ts' });
+  setup?.(state);
+  const { calls, reads, logs } = state;
+  const remove = (pid) => {
+    state.rows = state.rows.filter((r) => r.pid !== pid);
+    for (const [port, listener] of state.ports) if (listener === pid) state.ports.delete(port);
+  };
+  const fakeFs = {
+    existsSync: () => true,
+    mkdirSync: noop,
+    writeFileSync: noop,
+    readFileSync(file) {
+      const name = path.basename(file);
+      assert.equal(file, path.join(DATA, name));
+      assert.ok(names.includes(name));
+      reads.push(name);
+      const saved = state.files[name];
+      const value = Array.isArray(saved) ? saved.shift() : saved;
+      if (value instanceof Error) throw value;
+      if (value === undefined) throw ioError('ENOENT');
+      return value;
     },
-  });
-  assert.equal(r.ok, true);
-  assert.deepEqual(w.files['frontend.pid'], replacement);
-  assert.ok(!w.calls.includes('rm frontend.pid'));
-});
-
-test('a PID-file reader that throws fails its step and the remaining steps still run', () => {
-  const w = world();
-  w.listening.clear();
-  const r = devStop.stopDevStack(OPTS, {
-    ...w.deps,
-    readPidFile: (name) => {
-      if (name === 'dev.pid') throw new Error('EACCES: read');
-      return w.deps.readPidFile(name);
+    unlinkSync: () => assert.fail('停止側は排他のない PID ファイルを削除しない'),
+  };
+  let exitCode;
+  let result;
+  const events = {};
+  const runner = {
+    argv: ['node', DEV, '--stop'], env: {}, pid: 999, platform: 'win32', execPath: process.execPath,
+    cwd: () => __dirname,
+    on: (name, fn) => { events[name] = fn; },
+    exit: (code) => { exitCode = code; events.exit?.(code); },
+  };
+  let escaped = false;
+  const block = () => { escaped = true; throw new Error('隔離外の接続またはプロセス操作'); };
+  t.mock.method(require('node:net').Socket.prototype, 'connect', block);
+  const fakeChild = {
+    execSync: block,
+    execFileSync(command) {
+      if (command !== 'netstat.exe') return block();
+      calls.push('netstat');
+      const value = state.portError?.();
+      if (value instanceof Error) throw value;
+      if (value !== undefined) return value;
+      return ['Active Connections', 'Proto Local Address Foreign Address State PID',
+        ...[...state.ports].map(([port, pid]) => 'TCP 127.0.0.1:' + port + ' 0.0.0.0:0 LISTENING ' + pid),
+      ].join('\n');
     },
-  });
-  assert.equal(r.ok, false);
-  assert.deepEqual(r.failedSteps, ['stop-dev-js']);
-  assert.match(r.steps[0].result, /^error EACCES/);
-  assert.ok(w.calls.includes('sweep'));
-  assert.deepEqual(w.calls.slice(-2), [`listen ${BACKEND}`, `listen ${FRONTEND}`]);
-});
-
-test('a rejected (401) or unreachable request does not wait for the port', () => {
-  for (const [status, want] of [
-    [401, 'rejected'],
-    [null, 'unreachable'],
-  ]) {
-    const w = world({ status });
-    const r = devStop.stopDevStack(OPTS, w.deps);
-    const asked = r.steps.find((s) => s.step === 'request-shutdown');
-    assert.equal(asked.result, want);
-    assert.equal(r.steps.find((s) => s.step === 'wait-port').result, 'skipped');
-    assert.deepEqual(
-      r.steps.find((s) => s.step === 'stop backend.pid').targets.map((target) => target.pid),
-      [200, 201, 202],
-    );
-    assert.equal(w.alive(201), false);
-    assert.equal(r.ok, true);
-  }
-});
-
-test('requestShutdown maps 2xx, other statuses and a failed connection', () => {
-  const at = (status) => ({ httpPostStatus: () => status });
-  assert.equal(devStop.requestShutdown(BACKEND, at(200)), 'accepted');
-  assert.equal(devStop.requestShutdown(BACKEND, at(204)), 'accepted');
-  assert.equal(devStop.requestShutdown(BACKEND, at(401)), 'rejected');
-  assert.equal(devStop.requestShutdown(BACKEND, at(500)), 'rejected');
-  assert.equal(devStop.requestShutdown(BACKEND, at(null)), 'unreachable');
-  const throws = {
-    httpPostStatus: () => {
-      throw new Error('spawn failed');
+    spawnSync(command, args) {
+      if (command !== runner.execPath || args[0] !== '-e' || !args[1].includes('/agents/shutdown')) return block();
+      calls.push('post');
+      state.posts++;
+      state.onPost?.(remove);
+      return { status: 0, stdout: String(state.httpStatus ?? 200) };
     },
   };
-  assert.equal(devStop.requestShutdown(BACKEND, throws), 'unreachable');
-});
-
-test('never kills a port owner that is not rapitas, and reports the port busy', () => {
-  const w = world({ files: { 'frontend.pid': null } });
-  w.procs.set(500, { name: 'someone else', parent: 0, alive: true });
-  w.listening.set(FRONTEND, 500);
-  const r = devStop.stopDevStack(OPTS, { ...w.deps, isRapitasOwned: (pid) => pid !== 500 });
-  assert.equal(w.alive(500), true);
-  assert.ok(!w.calls.includes('kill-pid 500'));
-  assert.deepEqual(r.busyPorts, [FRONTEND]);
-  assert.equal(r.ok, false);
-});
-
-test('a port still held after the PID files is freed by its rapitas owner', () => {
-  const w = world({ files: { 'frontend.pid': null } });
-  const r = devStop.stopDevStack(OPTS, w.deps);
-  assert.ok(w.calls.includes('kill-pid 301'));
-  assert.equal(w.alive(302), false);
-  assert.equal(r.ok, true);
-});
-
-test('past the budget it stops killing and reports failure', () => {
-  const w = world({ status: 200, backendExitsOnRequest: false, files: { 'frontend.pid': null } });
-  const slowSleep = (ms) => w.tick(ms * 10);
-  const r = devStop.stopDevStack({ ...OPTS, budgetMs: 1_000 }, { ...w.deps, sleep: slowSleep });
-  assert.equal(r.budgetExceeded, true);
-  assert.ok(!w.calls.includes('kill-pid 301'));
-  assert.equal(r.ok, false);
-  assert.ok(r.busyPorts.includes(FRONTEND));
-  assert.ok(!w.calls.includes('rm backend.pid'), 'an unstopped backend keeps its file');
-});
-
-test('releasePorts waits after the last kill before the final check', () => {
-  // The owner needs all five attempts; its socket closes only on a wait after the 5th kill.
-  let kills = 0;
-  let closed = false;
-  const r = devStop.releasePorts([BACKEND], {
-    isListening: () => !closed,
-    listeningPids: () => [7],
-    isRapitasOwned: () => true,
-    killPid: () => {
-      kills += 1;
+  const readTableSync = () => {
+    calls.push('table');
+    ++state.tableReads;
+    if (state.tableReads === state.tableFailure ||
+        (state.tableReads === 3 && state.sweepTableFailure) ||
+        (state.tableReads === 4 && state.finalTableFailure)) throw new Error('一覧を取得できない');
+    return { rows: state.rows };
+  };
+  const fakeOwner = {
+    ...owner,
+    withKillBudget: (ms, fn) => owner.withKillBudget(ms, fn, () => state.clock),
+    killPidFileProcessDetailed(info, opts) {
+      return owner.killPidFileProcessDetailed(info, { ...opts, deps: {
+        now: () => state.clock,
+        readTableSync: () => ({ rows: state.rows, portOwners: [state.ports.get(3001)].filter(Boolean) }),
+        audit: noop,
+        executeSync(targets) {
+          return targets.filter(({ pid }) => pid !== state.missing).map(({ pid }) => {
+            calls.push('kill ' + pid);
+            if (state.expire === pid) state.clock = 30_000;
+            if (state.denied === pid) return { pid, result: 'refused', why: 'access-denied' };
+            if (state.timeout === pid) return { pid, result: 'refused', why: 'kill-timeout' };
+            if (state.remain !== pid) remove(pid);
+            return { pid, result: 'killed' };
+          });
+        },
+      } });
     },
-    sleep: () => {
-      if (kills >= 5) closed = true;
-    },
-    now: () => 0,
-  });
-  assert.equal(kills, 5);
-  assert.deepEqual(r, { free: [BACKEND], busy: [] });
-});
-
-test('only the required ports decide ok', () => {
-  const w = world();
-  w.procs.set(600, { name: 'llama', parent: 0, alive: true });
-  w.listening.set(8922, 600);
-  const r = devStop.stopDevStack(
-    { ...OPTS, ports: [BACKEND, FRONTEND, 8922] },
-    { ...w.deps, isRapitasOwned: (pid) => pid !== 600 },
-  );
-  assert.deepEqual(r.busyPorts, [8922]);
-  assert.equal(r.ok, true);
-});
-
-test('releasePorts calls the ghost recovery when a LISTEN entry has no live owner', () => {
-  const seen = [];
-  let ghost = true;
-  const r = devStop.releasePorts([BACKEND], {
-    isListening: () => ghost,
-    listeningPids: () => [],
-    isRapitasOwned: () => true,
-    killPid: () => assert.fail('no pid to kill'),
-    recoverGhost: (port) => {
-      seen.push(port);
-      ghost = false;
-    },
-    sleep: () => {},
-    now: () => 0,
-  });
-  assert.deepEqual(seen, [BACKEND]);
-  assert.deepEqual(r, { free: [BACKEND], busy: [] });
-});
-
-test('releasePorts with no ports does nothing', () => {
-  assert.deepEqual(
-    devStop.releasePorts([], { isListening: () => assert.fail('not asked'), now: () => 0 }),
-    { free: [], busy: [] },
-  );
-});
-
-test('the owner file holds this dev.js identity and is removed only by its writer', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-stop-'));
-  try {
-    const read = () => ({ birth: '638700000000000000', exe: 'node.exe' });
-    assert.equal(devStop.writeOwnerFile(dir, read, 4242), true);
-    const info = JSON.parse(fs.readFileSync(path.join(dir, devStop.OWNER_FILE), 'utf8'));
-    assert.equal(info.pid, 4242);
-    assert.equal(info.birth, '638700000000000000');
-    assert.equal(info.exe, 'node.exe');
-    assert.equal(devStop.removeOwnerFileIfMine(dir, 5000), false);
-    assert.ok(fs.existsSync(path.join(dir, devStop.OWNER_FILE)));
-    assert.equal(devStop.removeOwnerFileIfMine(dir, 4242), true);
-    assert.ok(!fs.existsSync(path.join(dir, devStop.OWNER_FILE)));
-    assert.equal(devStop.removeOwnerFileIfMine(dir, 4242), false);
-    assert.equal(
-      devStop.writeOwnerFile(dir, () => null, 4242),
-      false,
-    );
-    assert.equal(
-      devStop.writeOwnerFile(dir, () => ({ birth: '', exe: 'node.exe' }), 4242),
-      false,
-    );
-    assert.ok(!fs.existsSync(path.join(dir, devStop.OWNER_FILE)));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+  };
+  const factory = new Proxy({}, { get: () => () => ({}) });
+  const cache = new Map();
+  function load(file) {
+    if (cache.has(file)) return cache.get(file).exports;
+    const mod = { exports: {} };
+    cache.set(file, mod);
+    const resolve = createRequire(file).resolve;
+    const fakeRequire = (id) => {
+      if (['fs', 'node:fs'].includes(id)) return fakeFs;
+      if (['path', 'node:path'].includes(id)) return path;
+      if (['child_process', 'node:child_process'].includes(id)) return fakeChild;
+      if (/^(?:node:)?(?:https?|net|tls)$/.test(id)) return { request: block, get: block, connect: block };
+      if (id.endsWith('/verified-kill.cjs')) return { ...vk, readTableSync };
+      if (id.endsWith('/dev-owner.cjs')) return fakeOwner;
+      if (id === './dev-session-log.cjs') {
+        return { createDevSessionLog: () => ({ wrapConsole: noop, appendDevEvent: noop, startHeartbeat: noop }) };
+      }
+      if (id === './dev-stack/lifecycle/index.cjs') {
+        return { createFileWatcher: () => ({}), createShutdown: ({ state: stack }) => ({
+          cleanupSync: () => { if (!stack.isCleaningUp) calls.push('legacy cleanup'); },
+        }) };
+      }
+      if (id === './dev-stack/index.cjs') return {
+        createProcessIdentity: () => ({}),
+        createStrayHelperKillers: () => ({}),
+        createGhostSocket: () => ({}),
+        createPortKillers: () => ({}),
+        createPortFreer: () => ({}),
+        createPidFiles: load(resolve('./dev-stack/pid-files.cjs')).createPidFiles,
+        createStrayBunKillers: () => ({}),
+        createPrismaPrepare: () => ({}),
+      };
+      if (id === './dev-stop.cjs') {
+        const stop = load(resolve(id));
+        return { ...stop, stopFromCli: (opts) => (result = stop.stopFromCli(opts)) };
+      }
+      if (id === './dev-stack/pid-files.cjs') return load(resolve(id));
+      if (id === './port-query.cjs') return {};
+      if (id.startsWith('./')) return factory;
+      return block();
+    };
+    const log = (...args) => logs.push(args.join(' '));
+    const FakeDate = class extends Date { static now() { return state.clock; } };
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+      __dirname: path.dirname(file), require: fakeRequire, module: mod, process: runner,
+      console: { log, warn: log, error: log }, Date: FakeDate,
+      Atomics: { wait: (_a, _b, _c, ms) => { state.clock += ms; } },
+      fetch: block,
+    }, { filename: file });
+    return mod.exports;
   }
-});
+  load(DEV);
+  assert.equal(escaped, false, '3000・3001 を含む実接続や実プロセス操作は遮断する');
+  return { ...state, exitCode, result };
+}
 
-test('dev.js --stop runs stopDevStack and the exit cleanup frees ports through releasePorts', () => {
-  const src = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
-  const stopDeps = src.match(/^function stopDeps\(\) \{[\s\S]*?^\}/m)?.[0];
-  assert.match(stopDeps, /killPidFile:.*\s+devOwner\.killPidFileProcessDetailed\(/);
-  const stop = src.slice(src.indexOf('if (stopOnly) {'));
-  assert.match(stop, /isCleaningUp = true;\s+const result = devStop\.stopDevStack\(/);
-  assert.match(stop, /requiredPorts: \[BACKEND_PORT, FRONTEND_PORT\][\s\S]*?stopDeps\(\)/);
-  assert.match(stop, /process\.exit\(result\.ok \? 0 : 1\)/);
-  assert.match(src, /devStop\.releasePorts\(/);
-  assert.match(src, /devStop\.writeOwnerFile\(/);
-  assert.match(src, /devStop\.removeOwnerFileIfMine\(/);
-  assert.doesNotMatch(src, /function tryGracefulShutdownSync/);
+for (const [name, file, value, code] of [
+  ['ENOENT', 'dev.pid', undefined, 0],
+  ['EACCES', 'dev.pid', ioError('EACCES'), 1],
+  ['EPERM', 'dev.pid', ioError('EPERM'), 1],
+  ['EIO', 'backend.pid', ioError('EIO'), 1],
+  ['壊れた JSON', 'frontend.pid', '{', 1],
+  ['null', 'frontend.pid', 'null', 1],
+  ['配列', 'frontend.pid', '[]', 1],
+  ['無効な PID', 'frontend.pid', '{"pid":0}', 1],
+  ['旧形式', 'dev.pid', '{"pid":123}', 1],
+  ['再読 EIO', 'dev.pid', [JSON.stringify(row(100)), ioError('EIO')], 1],
+  ['再読時に差し替え', 'dev.pid', [JSON.stringify(row(100)), JSON.stringify(row(900))], 1],
+]) {
+  test('本番 CLI の PID 読み取り ' + name, (t) => {
+    const r = runCli(t, (s) => {
+      s.files = { [file]: Array.isArray(value) ? value.slice() : value };
+      s.rows = file === 'dev.pid' && Array.isArray(value) ? [row(100)] : [];
+      s.ports.clear();
+    });
+    assert.equal(r.exitCode, code, r.logs.join('\n'));
+    assert.equal(r.result.ok, code === 0);
+    assert.ok(names.every((name) => r.reads.includes(name)));
+    assert.ok(r.logs.some((line) => line.includes('confirm-port 3000')));
+    assert.ok(r.logs.some((line) => line.includes('confirm-port 3001')));
+    assert.equal(r.reads.filter((n) => n === file).length, value === undefined || Array.isArray(value) ||
+      name === '旧形式' ? 2 : 1);
+  });
+}
+
+for (const [name, setup, code, reason] of [
+  ['全対象の終了', (s) => { s.onPost = (remove) => { remove(200); remove(201); }; }, 0],
+  ['PID 再利用', (s) => { s.rows[0].birth = '999'; s.rows[1].ppid = 0; s.rows[4].ppid = 0; }, 0, 'protected'],
+  ['親が先に消えて子孫だけ残る', (s) => {
+    s.onPost = (remove) => { remove(200); remove(201); };
+    s.remain = 202;
+  }, 1, 'pid=202'],
+  ['停止拒否', (s) => { s.denied = 302; }, 1, 'access-denied'],
+  ['停止の時間切れ', (s) => { s.timeout = 302; }, 1, 'kill-timeout'],
+  ['全体の時間切れ', (s) => { s.expire = 100; }, 1, 'budget-exceeded'],
+  ['事前の一覧取得失敗', (s) => { s.tableFailure = 1; }, 1, '一覧を取得できない'],
+  ['残存掃除の一覧取得失敗', (s) => { s.sweepTableFailure = true; }, 1, '一覧を取得できない'],
+  ['最終一覧の取得失敗', (s) => { s.finalTableFailure = true; }, 1, '一覧を取得できない'],
+  ['子孫の身元不明', (s) => { s.rows.at(-1).birth = ''; }, 1, 'pid=302'],
+  ['子孫結果なし', (s) => { s.missing = 302; }, 1, 'not-executed'],
+  ['自己 PID', (s) => { s.files['dev.pid'] = JSON.stringify(row(999)); }, 1, 'self'],
+  ['空きポートでも postcss が残る', (s) => { s.remain = 302; }, 1, 'pid=302'],
+  ['知らない所有者が再占有', (s) => { s.onPost = () => s.ports.set(3000, 900); }, 1, 'busy'],
+  ['身元未確認のバックエンド候補', (s) => { s.ports.set(3001, 900); }, 1, '身元未確認'],
+  ['HTTP 401 の後に身元確認して停止', (s) => { s.httpStatus = 401; }, 0, 'rejected'],
+  ['ポートの照会障害', (s) => { s.portError = () => new Error('照会失敗'); }, 1, '照会失敗'],
+  ['片側だけの最終ポート照会障害', (s) => {
+    s.onPost = (remove) => remove(201);
+    let calls = 0;
+    s.portError = () => (++calls === 3 ? new Error('片側の照会失敗') : undefined);
+  }, 1, 'confirm-port 3000: free'],
+  ['壊れたポート一覧', (s) => { s.portError = () => 'unparseable output'; }, 1, 'netstat'],
+]) {
+  test('停止結果のケース表 ' + name, (t) => {
+    const r = runCli(t, setup);
+    const log = r.logs.join('\n');
+    assert.equal(r.exitCode, code, log);
+    assert.equal(r.result.ok, code === 0);
+    assert.ok(!r.calls.includes('legacy cleanup'));
+    for (const phrase of ['stop frontend.pid', 'stop backend.pid', 'sweep-strays', 'confirm-port 3000', 'confirm-port 3001']) {
+      assert.ok(log.includes(phrase), log);
+    }
+    if (reason) assert.ok(log.includes(reason), log);
+    if (name === '全対象の終了') {
+      assert.deepEqual(r.rows, []);
+      assert.equal(r.ports.size, 0);
+      assert.equal(r.calls.filter((call) => call === 'post').length, 1);
+      assert.ok(r.calls.indexOf('kill 100') < r.calls.indexOf('post'));
+      assert.ok(r.calls.indexOf('kill 300') < r.calls.indexOf('kill 202'));
+    }
+    if (name === 'PID 再利用') assert.deepEqual(r.rows.map(({ pid }) => pid), [100]);
+    if (name === '全体の時間切れ') assert.deepEqual(r.calls.filter((c) => c.startsWith('kill')), ['kill 100']);
+    if (name === '身元未確認のバックエンド候補') assert.equal(r.posts, 0);
+    if (name === '空きポートでも postcss が残る') {
+      assert.deepEqual(Array.from(r.result.busyPorts), []);
+      assert.ok(r.result.steps.some((s) => s.targets?.some((target) => target.pid === 302 && target.why === 'still-running')));
+    }
+    for (const pid of [900, 999]) assert.ok(!r.calls.includes('kill ' + pid));
+  });
+}
+
+test('起動元の記録は同じ身元が残っている場合だけ通常終了で削除する', (t) => {
+  t.mock.method(vk, 'readIdentitySync', () => row(process.pid));
+  const pidFile = path.join(DATA, 'dev.pid');
+  const records = new Map();
+  const readFileSync = (file) => {
+    if (!records.has(file)) throw ioError('ENOENT');
+    return records.get(file);
+  };
+  const files = createPidFiles({
+    dataDir: DATA, log: { warn: noop },
+    fs: {
+      mkdirSync: noop, readFileSync,
+      writeFileSync: (file, body) => records.set(file, body),
+      unlinkSync: (file) => records.delete(file),
+    },
+  });
+  files.writeOwnerFile();
+  assert.equal(files.readStopPidFile('dev.pid').birth, String(process.pid));
+  const original = records.get(pidFile);
+  records.set(pidFile, JSON.stringify({ ...JSON.parse(original), startedAt: 'new' }));
+  files.removeOwnerFileIfMine();
+  assert.ok(records.has(pidFile));
+  records.set(pidFile, original);
+  files.removeOwnerFileIfMine();
+  assert.equal(files.readStopPidFile('dev.pid'), null);
 });
