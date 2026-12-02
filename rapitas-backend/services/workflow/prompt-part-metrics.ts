@@ -54,14 +54,103 @@ export interface PromptPartMeasurement {
 }
 
 const API_LABEL = /^\[workflow-(researcher|planner|implementer|verifier)\] /;
-const FENCE = /^\s*(```|~~~)/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+interface PromptLine {
+  start: number;
+  line: string;
+}
 
 function startsWithAny(line: string, prefixes: readonly string[]): boolean {
   return prefixes.some((p) => line.startsWith(p));
 }
 
+function toLines(text: string): PromptLine[] {
+  const lines: PromptLine[] = [];
+  for (let start = 0; start < text.length; ) {
+    const nl = text.indexOf('\n', start);
+    const end = nl === -1 ? text.length : nl;
+    // NOTE: Strip only for matching; offsets stay on the original string so CRLF sums still match.
+    lines.push({ start, line: text.slice(start, end).replace(/\r$/, '') });
+    start = nl === -1 ? text.length : nl + 1;
+  }
+  return lines;
+}
+
+/**
+ * Nested model: a fence line with an info string (```bash) inside an open fence
+ * opens a nested fence; a bare fence of the same character and at least the
+ * innermost opener's length closes the innermost one. Fences still open at the
+ * end of the text are never closed, so their lines stay unfenced.
+ */
+function nestedFenceMask(lines: PromptLine[]): boolean[] {
+  const fenced = lines.map(() => false);
+  const open: Array<{ at: number; ch: string; len: number }> = [];
+  lines.forEach(({ line }, i) => {
+    const m = FENCE.exec(line);
+    if (!m) return;
+    const [, marker, info] = m;
+    const inner = open[open.length - 1];
+    if (inner && info.trim() === '') {
+      if (marker[0] !== inner.ch || marker.length < inner.len) return;
+      for (let j = inner.at; j <= i; j++) fenced[j] = true;
+      open.pop();
+      return;
+    }
+    open.push({ at: i, ch: marker[0], len: marker.length });
+  });
+  return fenced;
+}
+
+/**
+ * Parity model: fence lines toggle. Inside a fence, a registered heading with an
+ * even number of fence lines left means the open fence has no closer, so the
+ * fence ends there.
+ */
+function parityFenceMask(lines: PromptLine[]): boolean[] {
+  const isFence = lines.map(({ line }) => FENCE.test(line));
+  let after = isFence.filter(Boolean).length;
+  let inFence = false;
+  return lines.map(({ line }, i) => {
+    if (isFence[i]) {
+      after -= 1;
+      inFence = !inFence;
+      return true;
+    }
+    if (inFence && partForLine(line) && after % 2 === 0) inFence = false;
+    return inFence;
+  });
+}
+
+// Headings rapitas emits once, at the top level, from fixed builder text.
+const ANCHORS = [OUTPUT_LANGUAGE_HEADINGS, PART_HEADINGS.phaseRules, PART_HEADINGS.filingGuide];
+
+/**
+ * Mark the lines inside code fences, so quoted headings do not split the prompt.
+ *
+ * NOTE: Fences in task descriptions and logs are often cut mid-block, and no
+ * single model reads every stored prompt: nesting is needed for the verifier's
+ * ```text-inside-```markdown template (stored 8485), but piles up cut ```text
+ * logs (stored 9595); parity handles those, but breaks a closed fence followed
+ * by an unclosed one. A model that hides every copy of an anchor is wrong for
+ * that prompt, so the first model that keeps each anchor visible is used.
+ */
+function fenceMask(lines: PromptLine[]): boolean[] {
+  for (const model of [nestedFenceMask, parityFenceMask]) {
+    const mask = model(lines);
+    const visible = ANCHORS.every((heads) => {
+      const hits = lines.flatMap(({ line }, i) => (startsWithAny(line, heads) ? [i] : []));
+      return hits.length === 0 || hits.some((i) => !mask[i]);
+    });
+    if (visible) return mask;
+  }
+  return lines.map(() => false);
+}
+
 function hasHeadingLine(text: string, headings: readonly string[]): boolean {
-  return text.split('\n').some((raw) => startsWithAny(raw.replace(/\r$/, ''), headings));
+  const lines = toLines(text);
+  const fenced = fenceMask(lines);
+  return lines.some(({ line }, i) => !fenced[i] && startsWithAny(line, headings));
 }
 
 function partForLine(line: string): PromptPartKey | null {
@@ -131,39 +220,22 @@ export function extractPromptTaskId(text: string): number | null {
  * @returns Segments whose texts concatenate back to `text` / 連結すると元に戻る区間の列
  */
 export function splitPromptIntoParts(text: string): PromptSegment[] {
-  const lines: Array<{ start: number; line: string; fence: boolean }> = [];
-  for (let start = 0; start < text.length; ) {
-    const nl = text.indexOf('\n', start);
-    const end = nl === -1 ? text.length : nl;
-    // NOTE: Strip only for matching; offsets stay on the original string so CRLF sums still match.
-    const line = text.slice(start, end).replace(/\r$/, '');
-    lines.push({ start, line, fence: FENCE.test(line) });
-    start = nl === -1 ? text.length : nl + 1;
-  }
-  let fencesAfter = lines.filter((l) => l.fence).length;
+  const lines = toLines(text);
+  const fenced = fenceMask(lines);
   const segments: PromptSegment[] = [];
   let current: PromptPartKey = 'unclassified';
   let segStart = 0;
-  let inFence = false;
-  for (const { start, line, fence } of lines) {
-    if (fence) {
-      fencesAfter -= 1;
-      inFence = !inFence;
-      continue;
-    }
+  lines.forEach(({ start, line }, i) => {
+    if (fenced[i]) return;
     const part = partForLine(line);
-    // NOTE: A fence that is never closed (a log or description cut mid-block) would
-    // swallow every later part. With an even number of fence lines left, the open
-    // fence has no closer, so a registered heading ends it (93 of 2,867 stored prompts).
-    if (inFence && part && fencesAfter % 2 === 0) inFence = false;
-    if (inFence || !part || part === current) continue;
-    if (current === 'system' && !startsWithAny(line, SYSTEM_END_MARKERS)) continue;
+    if (!part || part === current) return;
+    if (current === 'system' && !startsWithAny(line, SYSTEM_END_MARKERS)) return;
     if (start > segStart) {
       segments.push({ part: current, start: segStart, text: text.slice(segStart, start) });
     }
     current = part;
     segStart = start;
-  }
+  });
   if (text.length > segStart) {
     segments.push({ part: current, start: segStart, text: text.slice(segStart) });
   }

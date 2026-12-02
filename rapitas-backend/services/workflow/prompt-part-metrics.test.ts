@@ -16,6 +16,23 @@ import {
 } from './prompt-part-metrics';
 import { buildCliAgentPrompt } from './workflow-cli-executor-prompt';
 import { buildColdStartHandoffPrompt } from './workflow-cli-executor-coldstart-prompt';
+import { buildAgentsMdSection } from './workflow-agents-md-context';
+import { buildImplementerConstraints } from './workflow-implementer-constraints-prompt';
+import {
+  buildDependencyChangeGuidance,
+  buildPrismaOperationGuidance,
+  buildTddProtocolSection,
+} from './workflow-implementer-context';
+import { REPORT_STYLE_RULE } from './workflow-style-rule';
+import {
+  QUESTION_FORMAT_GUIDANCE_EN,
+  QUESTION_FORMAT_GUIDANCE_JA,
+} from './workflow-question-format-guidance';
+import { verificationEvidencePrompt } from './workflow-verification-evidence-prompt';
+import { liveProcessGuidance } from './live-process-guidance';
+import { researchModeDirective } from './workflow-mode-directives';
+import { plannerRedEvidenceGuidance } from './red-evidence-guidance';
+import { renderLessonsSection } from './phase-critic/critic-lessons';
 import type { RoleTransition, WorkflowFileType, WorkflowRole } from './workflow-types';
 
 function transitionFor(role: WorkflowRole, outputFile: WorkflowFileType | null): RoleTransition {
@@ -31,46 +48,26 @@ function partNames(text: string): string[] {
 }
 
 const SYNTHETIC = [
-  '## システム指示',
-  'あなたは実装役です。',
-  '## あなたの役割（厳守）',
-  '- 計画に従う',
-  '## 出力言語',
-  '日本語で書く。',
-  '## 重要: 既存機能チェック（最優先）',
-  '既存を探す。',
-  '# タスク情報',
-  '- **タイトル**: x',
-  '- **タスクID**: 1716',
-  '# 過去の知見（記憶からの参照 — 同じ轍を踏まないこと）',
-  '## K-1 [procedure] 何か',
-  '# 調査結果 (research.md)',
-  '## 前提監査',
-  '| a | b |',
-  '## 実装者の責務 (厳守)',
-  '- コードだけ',
-  '## TDDの必須手順（検証ゲートで強制されます）',
-  '1. RED',
-  '## ⚠️ 変更対象ファイルの行数状況(着手前の実測)',
-  '- a.ts 400行',
-  '## 実行環境',
-  'sqlite',
-  '対象リポジトリ自身のAGENTS.md（rapitas自身のルールではない。ユーザーの明示的な指示と矛盾する場合はユーザー指示を優先する）',
-  '---',
-  '## AGENTS 本文の見出し',
-  '---',
-  '## 実装フェーズ（厳守）',
-  '実装する。',
-  '## 起票の振り分け（懸念バックログ と アイデアボックス）',
-  '{"originTaskId":1716}',
-  '## 関連する知識ベース',
-  '### 1. 何か',
-  '## 利用可能な CLI ツール',
-  '- jq',
-  '## Working Directory',
-  'C:/x',
-  '## Workflow Steps',
-  '1. Research',
+  '## システム指示\nあなたは実装役です。',
+  '## あなたの役割（厳守）\n- 計画に従う',
+  '## 出力言語\n日本語で書く。',
+  '## 重要: 既存機能チェック（最優先）\n既存を探す。',
+  '# タスク情報\n- **タイトル**: x',
+  '- **タスクID**: 1716\n# 過去の知見（記憶からの参照 — 同じ轍を踏まないこと）',
+  '## K-1 [procedure] 何か\n# 調査結果 (research.md)',
+  '## 前提監査\n| a | b |',
+  '## 実装者の責務 (厳守)\n- コードだけ',
+  '## TDDの必須手順（検証ゲートで強制されます）\n1. RED',
+  '## ⚠️ 変更対象ファイルの行数状況(着手前の実測)\n- a.ts 400行',
+  '## 実行環境\nsqlite',
+  '対象リポジトリ自身のAGENTS.md（rapitas自身のルールではない。ユーザーの明示的な指示と矛盾する場合はユーザー指示を優先する）\n---',
+  '## AGENTS 本文の見出し\n---',
+  '## 実装フェーズ（厳守）\n実装する。',
+  '## 起票の振り分け（懸念バックログ と アイデアボックス）\n{"originTaskId":1716}',
+  '## 関連する知識ベース\n### 1. 何か',
+  '## 利用可能な CLI ツール\n- jq',
+  '## Working Directory\nC:/x',
+  '## Workflow Steps\n1. Research',
 ].join('\n');
 
 describe('splitPromptIntoParts / measurePromptParts', () => {
@@ -90,24 +87,9 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
   });
 
   it('recognizes every part of a synthetic full prompt and sums to text.length', () => {
-    expect(partNames(SYNTHETIC)).toEqual([
-      'system',
-      'outputLanguage',
-      'existingFeatureGate',
-      'taskDescription',
-      'memoryKnowledge',
-      'priorArtifacts',
-      'roleInstruction',
-      'testProcedure',
-      'fileSizeNotice',
-      'environment',
-      'agentsMd',
-      'phaseRules',
-      'filingGuide',
-      'appendedKnowledgeBase',
-      'cliTools',
-      'wrapper',
-    ]);
+    const all =
+      'system outputLanguage existingFeatureGate taskDescription memoryKnowledge priorArtifacts roleInstruction testProcedure fileSizeNotice environment agentsMd phaseRules filingGuide appendedKnowledgeBase cliTools wrapper';
+    expect(partNames(SYNTHETIC)).toEqual(all.split(' '));
     expect(sumChars(SYNTHETIC)).toBe(SYNTHETIC.length);
   });
 
@@ -132,35 +114,49 @@ describe('splitPromptIntoParts / measurePromptParts', () => {
     expect(sumChars(text)).toBe(text.length);
   });
 
-  it('ignores registered headings inside code fences', () => {
-    const text = '# タスク情報\n```markdown\n## 実装フェーズ（厳守）\n# タスク情報\n```\n末尾';
+  it('ignores headings quoted inside code fences next to the real top-level ones', () => {
+    const quote = '# タスク情報\n```markdown\n## 実装フェーズ（厳守）\n# タスク情報\n```\n末尾';
+    const text = `${quote}\n## 実装フェーズ（厳守）`;
     const segments = splitPromptIntoParts(text);
-    expect(segments.map((s) => s.part)).toEqual(['taskDescription']);
+    expect(segments.map((s) => s.part)).toEqual(['taskDescription', 'phaseRules']);
     expect(sumChars(text)).toBe(text.length);
   });
 
   it('closes a fence that is never closed at the next registered heading (stored 9640)', () => {
-    const text = [
-      '# タスク情報',
-      'ログ:',
-      '```text',
-      '[ExecLog:7659] 途中で切れたログ',
-      '## 最近の失敗エピソード（直近の実行で実際に起きたこと）',
-      '- x',
-      '## 実装フェーズ（厳守）',
-      '## 起票の振り分け（懸念バックログ と アイデアボックス）',
-      '```bash',
-      '## 関連する知識ベース',
-      '```',
-    ].join('\n');
-    expect(splitPromptIntoParts(text).map((s) => s.part)).toEqual([
-      'taskDescription',
-      'memoryKnowledge',
-      'phaseRules',
-      'filingGuide',
-    ]);
+    const text =
+      '# タスク情報\nログ:\n```text\n[ExecLog:7659] 途中で切れたログ\n' +
+      '## 最近の失敗エピソード（直近の実行で実際に起きたこと）\n- x\n## 実装フェーズ（厳守）\n' +
+      '## 起票の振り分け（懸念バックログ と アイデアボックス）\n```bash\n## 関連する知識ベース\n```';
+    const parts = 'taskDescription memoryKnowledge phaseRules filingGuide';
+    expect(splitPromptIntoParts(text).map((s) => s.part)).toEqual(parts.split(' '));
     expect(detectPromptRole(text)).toBe('implementer');
     expect(sumChars(text)).toBe(text.length);
+  });
+
+  it('keeps a closed fence closed when an unclosed fence follows it', () => {
+    const text =
+      '# タスク情報\n```markdown\n## 実装フェーズ（厳守）\n```\n## 実行環境\n```text\n切れたログ';
+    const tail =
+      '\n## 実装フェーズ（厳守）\n## 起票の振り分け（懸念バックログ と アイデアボックス）';
+    const parts = 'taskDescription environment phaseRules filingGuide';
+    expect(partNames(text + tail)).toEqual(parts.split(' '));
+    const quoted = '```\n# 短い引継ぎ（入力長超過からの復旧）\n```\n## 出力言語\n"originTaskId":1';
+    expect(detectPromptFormat(quoted)).toBe('cli-full');
+  });
+
+  it('nests a fence with an info string inside an open fence (stored 8485)', () => {
+    const system = '## システム指示\n```markdown\n## 例\n```text\nx\n```\n## 品質基準\n```\n';
+    const text = `${system}## 出力言語\n日本語\n# タスク情報\n\`\`\`\nログ\n\`\`\`\n"originTaskId":1`;
+    expect(detectPromptFormat(text)).toBe('cli-full');
+    expect(partNames(text)).toEqual(['system', 'outputLanguage', 'taskDescription']);
+  });
+
+  it('falls back when nesting would hide a top-level anchor (stored 9595)', () => {
+    const logs = '# タスク情報\n```text\nlog1\n```text\nlog2\n## 実装フェーズ（厳守）\n';
+    const text = `## 出力言語\nx\n${logs}\`\`\`\na\n\`\`\`\n\`\`\`\nb\n\`\`\`\n## 起票の振り分け\n"originTaskId":1`;
+    const parts = 'outputLanguage taskDescription phaseRules filingGuide';
+    expect(partNames(text)).toEqual(parts.split(' '));
+    expect(detectPromptRole(text)).toBe('implementer');
   });
 
   it('ends the system part at "# タスク情報" when there is no output-language heading', () => {
@@ -206,40 +202,19 @@ describe('detectPromptFormat / detectPromptRole / extractPromptTaskId', () => {
   });
 
   it('ignores role markers quoted inside prior artifacts (stored execution 9684)', () => {
-    const text = [
-      '# 承認済み実装計画 (plan.md)',
-      '| 計画役 | `## 厳守事項 (計画専用モード)`。英語では `save it as plan.md` |',
-      '```',
-      '## 厳守事項 (計画専用モード)',
-      '```',
-      '',
-      '## 実装フェーズ（厳守）',
-      '実装する。',
-    ].join('\n');
+    const text =
+      '# 承認済み実装計画 (plan.md)\n| 計画役 | `## 厳守事項 (計画専用モード)`。英語では `save it as plan.md` |\n' +
+      '```\n## 厳守事項 (計画専用モード)\n```\n\n## 実装フェーズ（厳守）\n実装する。';
     expect(detectPromptRole(text)).toBe('implementer');
     expect(detectPromptRole('# 調査結果 (research.md)\nsave it as plan.md\n')).toBeNull();
   });
 
   it('splits the verifier instruction that follows the diff without a ## heading', () => {
-    const text = [
-      '# 変更差分 (git diff)',
-      '```diff',
-      '+## 実装フェーズ（厳守）',
-      '```',
-      '',
-      '### 検証結果の取り違え防止',
-      '- runId を照合する',
-      '## 前回の検証結果（引き継ぎ）',
-      '前回は失敗',
-      '## RED の示し方',
-      '手順',
-    ].join('\n');
-    expect(splitPromptIntoParts(text).map((s) => s.part)).toEqual([
-      'priorArtifacts',
-      'roleInstruction',
-      'priorArtifacts',
-      'testProcedure',
-    ]);
+    const text =
+      '# 変更差分 (git diff)\n```diff\n+## 実装フェーズ（厳守）\n```\n\n### 検証結果の取り違え防止\n' +
+      '- runId を照合する\n## 前回の検証結果（引き継ぎ）\n前回は失敗\n## RED の示し方\n手順';
+    const parts = 'priorArtifacts roleInstruction priorArtifacts testProcedure';
+    expect(splitPromptIntoParts(text).map((s) => s.part)).toEqual(parts.split(' '));
     expect(sumChars(text)).toBe(text.length);
   });
 
@@ -295,6 +270,31 @@ describe('alignment with the real builders', () => {
       expect(m.parts.map((p) => p.part)).toEqual(['system', 'coldStart']);
       expect(m.taskId).toBe(1716);
       expect(sumChars(prompt)).toBe(prompt.length);
+    });
+
+    it(`assigns the role-context builder sections to their parts (${language})`, async () => {
+      const agentsMd = { content: 'c', truncated: false, readError: null };
+      const cases: Array<[string, string]> = [
+        [buildImplementerConstraints(1716, language), 'roleInstruction'],
+        [buildDependencyChangeGuidance(language), 'roleInstruction'],
+        [buildPrismaOperationGuidance(language), 'roleInstruction'],
+        [REPORT_STYLE_RULE[language], 'roleInstruction'],
+        [
+          language === 'ja' ? QUESTION_FORMAT_GUIDANCE_JA : QUESTION_FORMAT_GUIDANCE_EN,
+          'roleInstruction',
+        ],
+        [verificationEvidencePrompt(language), 'roleInstruction'],
+        [liveProcessGuidance('planner', language), 'roleInstruction'],
+        [researchModeDirective('lightweight', language), 'roleInstruction'],
+        [plannerRedEvidenceGuidance(language), 'testProcedure'],
+        [await buildTddProtocolSection('Add a new export feature', language), 'testProcedure'],
+        [await buildTddProtocolSection('Fix the crash bug', language), 'testProcedure'],
+        [renderLessonsSection(['x'], 'research', language), 'memoryKnowledge'],
+        [buildAgentsMdSection(agentsMd, { isInvestigationPhase: false, language }), 'agentsMd'],
+      ];
+      for (const [section, part] of cases) {
+        expect(partNames(`# タスク情報\nx\n${section}`)).toEqual(['taskDescription', part]);
+      }
     });
   }
 });
