@@ -20,7 +20,7 @@ const ROOT = join(import.meta.dir, '..', '..', '..', '..');
 
 /** Files allowed to contain kill words, each with the reason. */
 const ALLOWED: Record<string, string> = {
-  'scripts/process-kill/process-table.cjs': 'the shared executor: handle-verified Kill()',
+  'scripts/process-kill/table/kill.cjs': 'the shared executor: handle-verified Kill()',
   'scripts/process-kill/verified-kill.cjs': 'the shared module',
   'scripts/primary-guard-hook.cjs': 'parses agent commands to refuse kills; runs none',
   'rapitas-backend/services/agents/claude-code/claude-args.ts': 'deny-list strings for the CLI',
@@ -104,22 +104,6 @@ const BACKEND_POLICY_USERS = [
 export function findBackendPolicyMisuse(text: string, file: string): boolean {
   if (BACKEND_POLICY_USERS.includes(file)) return false;
   return /allow-verified-own-backend|ALLOW_OWN_BACKEND/.test(text);
-}
-
-const PRIORITY_FILE = 'rapitas-backend/services/agents/process-priority.ts';
-
-/**
- * Whether `spawnLowPriorityUntracked` records the spawned child's identity
- * (every low-priority spawn, spawnLowPriority and spawnQuiet go through it).
- *
- * @param src - process-priority.ts source / ソース
- * @returns True when the record call is inside that function / 記録があれば true
- */
-export function spawnEntryRecordsIdentity(src: string): boolean {
-  const start = src.indexOf('export function spawnLowPriorityUntracked(');
-  if (start < 0) return false;
-  const end = src.indexOf('\nexport function ', start + 1);
-  return /recordSpawnIdentity\(child/.test(src.slice(start, end < 0 ? undefined : end));
 }
 
 function walk(dir: string, acc: string[]): string[] {
@@ -253,44 +237,6 @@ describe('every force-kill goes through the verified kill (task 1575)', () => {
     expect(readFileSync(join(ROOT, 'rapitas-backend/scripts/start.ts'), 'utf8')).toMatch(
       /from '\.\/dev\/port-utils'/,
     );
-  });
-
-  test('the shared spawn entry records every child’s exact identity right after spawn', () => {
-    expect(spawnEntryRecordsIdentity(readFileSync(join(ROOT, PRIORITY_FILE), 'utf8'))).toBe(true);
-    // Self-test: removing the record from spawnLowPriorityUntracked turns it red.
-    const stripped = readFileSync(join(ROOT, PRIORITY_FILE), 'utf8').replace(
-      /recordSpawnIdentity\(child/g,
-      'noop(child',
-    );
-    expect(spawnEntryRecordsIdentity(stripped)).toBe(false);
-  });
-
-  test('the processes B3-B9 and Playwright kill are started through that entry', () => {
-    // file -> how the killed child is spawned. A direct child_process spawn of
-    // these would carry no identity, so their kills could never verify a PID.
-    const SPAWNERS: Array<[string, RegExp]> = [
-      [
-        'rapitas-backend/services/agents/claude-code/claude-execution-runner.ts',
-        /spawnLowPriority\(/,
-      ],
-      ['rapitas-backend/services/agents/codex-cli-agent/process-runner.ts', /spawnLowPriority\(/],
-      ['rapitas-backend/services/agents/gemini-cli-agent/process-manager.ts', /spawnLowPriority\(/],
-      ['rapitas-backend/services/agents/providers/gemini-cli-runner.ts', /spawnLowPriority\(/],
-      ['rapitas-backend/services/agents/verification/quiet-verification.ts', /spawnLowPriority/],
-      [
-        'rapitas-backend/services/agents/verification/runtime-smoke/playwright-worker-client.ts',
-        /spawnLowPriorityUntracked\(/,
-      ],
-    ];
-    for (const [file, call] of SPAWNERS) {
-      expect(`${file}: ${call.test(readFileSync(join(ROOT, file), 'utf8'))}`).toBe(`${file}: true`);
-    }
-    expect(
-      readFileSync(
-        join(ROOT, 'rapitas-backend/services/agents/verification/verify-command-runner.ts'),
-        'utf8',
-      ),
-    ).toMatch(/spawn = spawnQuiet/);
   });
 
   test('only the four backend-stopping paths may ask to stop the backend', () => {

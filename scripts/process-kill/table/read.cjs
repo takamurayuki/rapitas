@@ -3,13 +3,17 @@
  *
  * Reads the OS process table (pid, parent pid, birth, executable name, command
  * line) for the whole machine or for a few PIDs. Not responsible for parsing
- * (parse.cjs) or for kills (process-table.cjs).
+ * (parse.cjs) or for kills (kill.cjs).
  */
 'use strict';
 
-const { childProcess } = require('./child-process.cjs');
+const { childProcess, bindChildProcess } = require('./child-process.cjs');
 const { isPersistentReaderEnabled, readWithReader } = require('./persistent-reader.cjs');
 const {
+  TICKS_AT_UNIX_EPOCH,
+  msToTicks,
+  ticksToMs,
+  windowsPortOwners,
   windowsTableScript,
   parseWindowsTable,
   lsofArgs,
@@ -36,23 +40,50 @@ function readTableSync(opts = {}) {
       ['-NoProfile', '-NonInteractive', '-Command', windowsTableScript(opts.pids, opts.withPort)],
       { encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
     );
-    if (r.error) throw r.error;
-    if (r.status !== 0) throw new Error(`process table failed: ${String(r.stderr).trim()}`);
-    return parseWindowsTable(r.stdout);
+    if (r.error) throw describeReadError(r.error, 'spawn', r);
+    if (r.status !== 0) {
+      const failed = new Error(`process table failed: ${String(r.stderr).trim()}`);
+      throw describeReadError(failed, 'exit', r);
+    }
+    try {
+      return parseWindowsTable(r.stdout);
+    } catch (e) {
+      throw describeReadError(e, 'parse', r);
+    }
   }
   const r = childProcess.spawnSync('ps', posixArgs(opts.pids), {
     encoding: 'utf8',
     timeout,
     env: PS_ENV,
   });
-  if (r.error) throw r.error;
+  if (r.error) throw describeReadError(r.error, 'spawn', r);
   // ps exits 1 when -p names only dead PIDs; that is an empty table, not a failure.
-  if (r.status !== 0 && !(opts.pids && r.status === 1)) throw new Error('ps failed');
+  if (r.status !== 0 && !(opts.pids && r.status === 1))
+    throw describeReadError(new Error('ps failed'), 'exit', r);
   const result = parsePosixTable(r.stdout);
   const left = deadline - Date.now();
   if (!opts.withPort || left <= 0) return result;
   const port = childProcess.spawnSync('lsof', lsofArgs, { encoding: 'utf8', timeout: left });
   return { ...result, ...parseLsof(port.status, port.stdout, port.stderr) };
+}
+
+/**
+ * Add what the child process reported to a failed read's error, so the caller
+ * can log why it failed (task 1637).
+ *
+ * @param {Error} err - Error to enrich / 付加先の例外
+ * @param {'spawn' | 'exit' | 'parse'} kind - Stage that failed / 失敗した段階
+ * @param {{signal?: string, status?: number, stderr?: string, stdout?: string}} r - spawnSync result / 実行結果
+ * @returns {Error} The same error / 同じ例外
+ */
+function describeReadError(err, kind, r) {
+  return Object.assign(err, {
+    tableFailureKind: kind,
+    signal: r.signal ?? null,
+    status: r.status ?? null,
+    stderr: String(r.stderr ?? ''),
+    stdoutLength: String(r.stdout ?? '').length,
+  });
 }
 
 /**
@@ -124,4 +155,15 @@ async function readTable(opts = {}) {
   return { ...result, ...ports };
 }
 
-module.exports = { readTableSync, readTable };
+module.exports = {
+  childProcess,
+  windowsPortOwners,
+  bindChildProcess,
+  TICKS_AT_UNIX_EPOCH,
+  msToTicks,
+  ticksToMs,
+  parseWindowsTable,
+  parsePosixTable,
+  readTableSync,
+  readTable,
+};
