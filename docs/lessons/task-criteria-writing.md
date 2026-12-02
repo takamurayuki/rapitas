@@ -38,6 +38,23 @@ could not be confirmed is a failure.
 > Require one test that goes through the production entry point and the
 > production reader, not only a fake that throws.
 
+## A criterion that reaches production must say what it may not touch
+
+The rewrite above added "one test goes through the production `--stop`". It
+did not say that the test must stay away from the running stack. The
+implementer wired a test through the real CLI branch, the stop sent
+`/agents/shutdown` to port 3001, and the live backend shut down with exit
+code 0 (2026-12-02 19:10). The dev stack reads exit 0 as a requested stop and
+does not restart it, so auto-run stood still for about 30 minutes and the
+implementer's own run was cancelled with it.
+
+> When a criterion asks a test to go through a production entry point that
+> stops, deletes or sends something, name the isolation in the same criterion:
+> which dependencies are fakes or OS-assigned ports, which real resources
+> (ports 3000 and 3001, the running `dev.js`, the live database) it must not
+> touch, and a guard that fails the test if it tries. Say also that the real
+> command is not to be run by hand.
+
 ## Repeated runs must fit inside the phase time limit
 
 Task 1693's criterion asked for a whole test file to be run 30 times. Each run
