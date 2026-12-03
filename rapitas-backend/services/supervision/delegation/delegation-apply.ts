@@ -42,6 +42,8 @@ export interface DelegatedAnswerParams {
     taskUpdatedAt: Date;
     noteBlock: string;
   };
+  /** Always set: the confirmation re-reads the theme and refuses a paused one. */
+  requireThemeRunning: true;
 }
 
 /** The answer entry; tests replace it. */
@@ -175,6 +177,7 @@ export async function applyDelegatedAnswer(
         taskUpdatedAt: input.taskUpdatedAt,
         noteBlock: noteBlock(input),
       },
+      requireThemeRunning: true,
     });
   } catch (err) {
     if (err instanceof ConflictError) {
