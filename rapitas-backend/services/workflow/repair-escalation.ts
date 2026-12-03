@@ -2,15 +2,15 @@
  * repair-escalation
  *
  * Reads a task's repair bounces in the current repair window and counts them
- * by cause (repair-cause.ts), so routing can count VERIFIED capability gaps
- * as retries. The repair loop bounces a task back to the implementer without
- * touching the queue's retryCount, so without this the next implementer run
- * kept its floor, its pin key and therefore its model (routing-eval §3.2).
- * Not responsible for bouncing, replanning or blocking.
+ * by cause (repair-cause.ts) for the routing audit record and the companion
+ * digest. The counts no longer raise a model tier: only measured results do
+ * (implementer-escalation.ts). Not responsible for bouncing, replanning or
+ * blocking.
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { REPAIR_CAUSE } from './verify-self-repair-budget';
+import { PLAN_CHANGE_CAUSES } from './implementer-escalation';
 import { classifyRepairCause, type RepairCauseKind, type RepairFindingLike } from './repair-cause';
 
 const log = createLogger('workflow:repair-escalation');
@@ -24,13 +24,6 @@ const JURY_FAILED_CAUSE = 'adversarial_review_failed';
  * minute leaves room for a slow DB without reaching the next repair round.
  */
 const JURY_ROW_PAIRING_MS = 60_000;
-
-/** Transitions that mean the work itself changed: a new or revised plan. */
-const PLAN_CHANGE_CAUSES = [
-  'plan_invalid_replan',
-  'plan_revision_requested',
-  'requirement_evidence_replan',
-];
 
 /**
  * Start of the escalation window: the latest change to the work itself
