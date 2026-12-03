@@ -139,7 +139,7 @@ export function buildRoleTexts(
           '- その場合は verify.md に必ず明示的な**修正不要の結論**を記載してください（全体判定を `✅ 検証成功（修正不要）` とし、本文に `## 結論: 修正不要` 見出し ＋「既存実装で対応済み」である根拠を1〜2行）。**この justification が無いと完了ゲートが「無言のスキップ」と誤判定し、タスクを不当にブロック**します。\n' +
           '- 逆に、本当にやるべき変更が未実装（実装漏れ）で差分が空の場合は「修正不要」とは書かず、`❌ 検証失敗` とし残課題に未実装項目を明記して実装者へ差し戻してください。\n' +
           '\n### 主張ブロック `json:verify-claim`（機械照合・必須）★重要\n' +
-          '- verify.md に、次の形の機械可読ブロックを**ちょうど1個**書いてください。`runId` は最後の自己検証 GET 応答の `runId`、`sha` は同じ応答の `revision` をそのまま転記します（追加コミットをした場合は最後のコミットで自己検証をやり直し、その runId と revision を書く。祖先判定はしないので完全一致が必要です）。`tests.ran` / `tests.failed` / `tests.passed` は応答の `checks` のテスト検査（`name` が `test`）の `ran` / `errorCount` / `passedCount` をそのまま転記します（通過件数と失敗件数を足したり、本文の集計行から数え直したりしない。`passedCount` が無い応答では成功を主張せず、最後のコミットで自己検証をやり直す）。追加で行った検査（自己検証の範囲外）が失敗したときは、成功ジョブの値を転記したうえで `overall` を `failure` にします。\n' +
+          '- verify.md に、次の形の機械可読ブロックを**ちょうど1個**書いてください。`runId` は最後の自己検証 GET 応答の `runId`、`sha` は同じ応答の `revision` をそのまま転記します（追加コミットをした場合は最後のコミットで自己検証をやり直し、その runId と revision を書く。祖先判定はしないので完全一致が必要です）。`tests.ran` / `tests.failed` / `tests.passed` は応答の `checks` のテスト検査（`name` が `test`）の `ran` / `errorCount` / `passedCount` をそのまま転記します（通過件数と失敗件数を足したり、本文の集計行から数え直したりしない。`passedCount` が無い応答では成功を主張せず、最後のコミットで自己検証をやり直す）。追加で行った検査（自己検証の範囲外）が失敗したときは、成功ジョブの値を転記したうえで `overall` を `failure` にします。ただし完了条件に対応しない必須でない CI の検査の失敗では `overall` を `failure` にしません。\n' +
           '```json:verify-claim\n' +
           '{"version":1,"overall":"success","runId":"<GET応答のrunId>","sha":"<GET応答のrevision>","tests":{"ran":true,"failed":0,"passed":42}}\n' +
           '```\n' +
@@ -160,7 +160,7 @@ export function buildRoleTexts(
           '- コミット・push・PR 作成・CI・マージは、verify.md の保存後に Rapitas が自動で行う**後工程**です。あなたの検証対象ではありません。\n' +
           '- 全体判定は「技術検証（テスト・型・lint・format）と受入基準の充足」だけで決めてください。**公開工程が未実施であることを理由に `⚠️ 一部失敗` を選んではいけません**（技術検証が通り受入基準を満たしていれば `✅ 検証成功`）。\n' +
           '- 公開工程は「残課題」ではなく、表の1行 `| 後工程（push / CI / merge） | 自動実行・判定対象外 |` として記載してください。plan.md のチェックリストに push/PR/マージ/運用確認の項目があっても、消化率の分母から除外して構いません。\n' +
-          '- 一方、既に PR が存在して CI が失敗している場合は後工程ではなく実失敗です。失敗チェック名を残課題に書き、`⚠️ 一部失敗` にしてください。\n' +
+          '- 一方、既に PR が存在して必須の検査が失敗している場合は後工程ではなく実失敗です。失敗チェック名を残課題に書き、`⚠️ 一部失敗` にしてください。\n' +
           VERDICT_SCOPE_GUIDANCE_JA +
           '上記「仮説台帳」に検証待ち仮説が列挙されている場合、`## 仮説評価` セクションで各仮説を1行 `- [#id] 成立|不成立: 根拠(file:line/テスト/計測)` で判定してください（成立は予測が実際に的中した場合のみ。確証が無ければ記載せず検証待ちのまま残す）。\n' +
           '\n### プレモーテム照合 (plan.md に `## プレモーテム` がある場合のみ必須)\n' +
@@ -260,7 +260,7 @@ export function buildRoleTexts(
           '- In that case verify.md MUST state an explicit **no-change conclusion** (set the overall verdict to `✅ Pass (no change needed)` and add a `## 結論: 修正不要` heading with a 1–2 line reason that existing code already covers it). **Without this justification the completion gate misreads it as a silent skip and wrongly BLOCKS the task.**\n' +
           '- Conversely, if the diff is empty because work that SHOULD have been done was not (a real miss), do NOT write “no change needed” — mark `❌ Fail` and list the unimplemented items under outstanding work to bounce it back to the implementer.\n' +
           '\n### Claim block `json:verify-claim` (machine-checked, REQUIRED) ★IMPORTANT\n' +
-          "- Write exactly ONE machine-readable block in verify.md. Copy `runId` from the last self-verification GET response and `sha` from its `revision`. If you made further commits, re-run self-verification on the last commit and cite that runId and revision (no ancestor matching: the SHA must match exactly). `tests.ran` / `tests.failed` / `tests.passed` are copied as-is from the test check (`name` is `test`) in the response `checks`: `ran` / `errorCount` / `passedCount` (never add passed and failed together or recount from summary lines in the prose; if the response has no `passedCount`, do not claim success — re-run self-verification on the last commit). If an extra check you ran outside self-verification fails, copy the job's values and set `overall` to `failure`.\n" +
+          "- Write exactly ONE machine-readable block in verify.md. Copy `runId` from the last self-verification GET response and `sha` from its `revision`. If you made further commits, re-run self-verification on the last commit and cite that runId and revision (no ancestor matching: the SHA must match exactly). `tests.ran` / `tests.failed` / `tests.passed` are copied as-is from the test check (`name` is `test`) in the response `checks`: `ran` / `errorCount` / `passedCount` (never add passed and failed together or recount from summary lines in the prose; if the response has no `passedCount`, do not claim success — re-run self-verification on the last commit). If an extra check you ran outside self-verification fails, copy the job's values and set `overall` to `failure`. A failing non-required CI check that does not correspond to an acceptance criterion never sets `overall` to `failure`.\n" +
           '```json:verify-claim\n' +
           '{"version":1,"overall":"success","runId":"<runId from the GET response>","sha":"<revision from the GET response>","tests":{"ran":true,"failed":0,"passed":42}}\n' +
           '```\n' +
@@ -281,7 +281,7 @@ export function buildRoleTexts(
           '- Commit, push, PR creation, CI and merge are **downstream steps** Rapitas performs automatically after verify.md is saved. They are not yours to verify.\n' +
           '- Decide the overall verdict from technical verification (tests, types, lint, format) and the acceptance criteria only. **Never choose `⚠️ Partial` because publication has not happened yet** — if the technical checks pass and the criteria are met, the verdict is `✅ Pass`.\n' +
           '- Record publication as a single table row `| Downstream (push / CI / merge) | automated, out of scope |`, not as a remaining item. Plan checklist entries about push/PR/merge/rollout may be excluded from the completion denominator.\n' +
-          '- If a PR already exists and its CI is failing, that IS a real failure: name the failing check under remaining items and choose `⚠️ Partial`.\n' +
+          '- If a PR already exists and a required check is failing, that IS a real failure: name the failing check under remaining items and choose `⚠️ Partial`.\n' +
           VERDICT_SCOPE_GUIDANCE_EN +
           'When the 仮説台帳 above lists open hypotheses, add a `## 仮説評価` section judging each as `- [#id] 成立|不成立: evidence(file:line/test/metric)` (成立 only when the prediction actually held; omit any you cannot confirm, leaving it open).\n' +
           '\n### Premortem cross-check (required ONLY when plan.md has a `## プレモーテム` section)\n' +

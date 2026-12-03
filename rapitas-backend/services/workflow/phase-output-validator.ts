@@ -25,6 +25,7 @@ import {
   hasExplicitFailureVerdictLine,
 } from './phase-output-validator-failure-signals';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
+import { isNonRequiredOnlyFailure } from './nonrequired-failure';
 import {
   parseOutOfScopeCriteria,
   isDeclaredScopeReductionOnly,
@@ -191,7 +192,8 @@ export function validateVerify(
   if (claimVerdict.kind === 'rejected') {
     return { ok: false, missingSections: [], severity: 80, summary: claimVerdict.message };
   }
-  if (claimVerdict.kind === 'failure-claim') {
+  // Task 1729: a failure that rests only on non-required checks has nothing to repair.
+  if (claimVerdict.kind === 'failure-claim' && !isNonRequiredOnlyFailure(content, measured)) {
     return {
       ok: false,
       missingSections: [],
@@ -199,7 +201,9 @@ export function validateVerify(
       summary: `verify.md claims failure and the measured job failed too; repair is required.${quoteNonpassingRows(content) || ` ${claimVerdict.evidence}`}`,
     };
   }
-  const trustedClaim = claimVerdict.kind === 'accepted';
+  // An exempted failure claim passed the success reconciliation, so the prose scans
+  // below must not bounce it again on the same ❌ rows.
+  const trustedClaim = claimVerdict.kind === 'accepted' || claimVerdict.kind === 'failure-claim';
   // A `⚠️ 一部失敗` explained only by push/PR/CI/merge still pending is not a
   // failed implementation: those steps run AFTER this report. 94 of 96 such
   // bounces in the week to 2026-09-20 stated the technical checks passed.
