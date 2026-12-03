@@ -61,7 +61,12 @@ assertUsablePort(port);
 if (!(await portIsFree(port))) throw new Error(`port ${port} is in use; refusing to start`);
 
 const tempRoot = (await mkdtemp(join(tmpdir(), 'rapitas-cpuprof-'))).replace(/\\/g, '/');
-const outPath = resolve(arg('out') ?? join(tmpdir(), `rapitas-cpuprof-result-${Date.now()}.json`));
+// NOTE: The default result lives in its own mkdtemp directory, not at a predictable name directly
+// under the shared temp dir (CodeQL js/insecure-temporary-file). It must not be inside tempRoot,
+// which is removed once the child exits.
+const outPath = resolve(
+  arg('out') ?? join(await mkdtemp(join(tmpdir(), 'rapitas-cpuprof-result-')), 'result.json'),
+);
 const childCwd = `${tempRoot}/rapitas-backend`;
 for (const d of [childCwd, `${tempRoot}/data`, `${tempRoot}/home`, `${tempRoot}/tmp`])
   await mkdir(d, { recursive: true });
