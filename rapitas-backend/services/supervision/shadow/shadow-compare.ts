@@ -57,6 +57,34 @@ export function judgeVariant(
   return { verdict: same ? 'match' : 'mismatch', reason: null };
 }
 
+/**
+ * The row fixed as judged: both drafts against the operator's answer.
+ *
+ * @param row - Row being judged. / 判定する行
+ * @param variants - Both drafts. / 2案
+ * @param record - The operator's answer record. / オペレーターの回答の記録
+ * @param now - Judging time. / 判定の時刻
+ * @returns The judged row. / 判定済みの行
+ */
+export function judgedRow(
+  row: ShadowRow,
+  variants: NonNullable<ShadowRow['variants']>,
+  record: Pick<AnswerRecord, 'questions' | 'answeredAt'>,
+  now: Date,
+): ShadowRow {
+  return {
+    ...row,
+    state: 'judged',
+    variants,
+    verdicts: {
+      withKnowledge: judgeVariant(row, variants.withKnowledge, record),
+      withoutKnowledge: judgeVariant(row, variants.withoutKnowledge, record),
+    },
+    answeredAt: record.answeredAt,
+    judgedAt: now.toISOString(),
+  };
+}
+
 /** Why a kind cannot be delegated. */
 export type DelegationBlocker =
   | 'excluded_kind'

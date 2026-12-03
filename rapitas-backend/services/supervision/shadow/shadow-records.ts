@@ -7,6 +7,7 @@
  */
 import { BOUNCE_CAUSES } from '../../self-improvement/loop-metrics';
 import { buildTaskRecords, type TransitionRow } from '../answer-records/answer-record-collect';
+import { isAnswerRow } from '../answer-records/answer-record-group';
 import { ANSWER_CAUSES, type AnswerRecord } from '../answer-records/answer-record-types';
 import {
   SHADOW_ANSWER_CAPABILITY,
@@ -38,6 +39,23 @@ export function readTaskTransitions(
     },
     orderBy: { id: 'asc' },
   });
+}
+
+/**
+ * The answers of one pause (those before the next pause) and that next pause.
+ *
+ * @param rows - The task's transitions, ascending by id. / タスクの遷移
+ * @param pauseTransitionId - The pause. / 停止の遷移ID
+ * @returns Answer rows and the next pause, if any. / 回答の遷移と次の停止
+ */
+export function answersAfter(rows: TransitionRow[], pauseTransitionId: number) {
+  const nextPause = rows.find(
+    (t) => t.toStatus === 'awaiting_question' && t.id > pauseTransitionId,
+  );
+  const answers = rows.filter(
+    (t) => isAnswerRow(t) && t.id > pauseTransitionId && (!nextPause || t.id < nextPause.id),
+  );
+  return { nextPause, answers };
 }
 
 /**
@@ -82,6 +100,8 @@ export async function readTaskRecords(
 export interface StoredShadow {
   id: number;
   row: ShadowRow;
+  /** `resultJson` as read, the condition of a missed row's update. */
+  raw: string;
 }
 
 function parse(action: ShadowActionRow): ShadowRow | null {
@@ -117,7 +137,7 @@ export async function readShadowRows(
   let unreadable = 0;
   for (const action of actions) {
     const row = parse(action);
-    if (row) stored.push({ id: action.id, row });
+    if (row) stored.push({ id: action.id, row, raw: action.resultJson ?? '' });
     else unreadable += 1;
   }
   return { stored, unreadable };
@@ -186,6 +206,26 @@ export async function fixShadowRow(db: ShadowDb, id: number, row: ShadowRow): Pr
   const { count } = await db.assistantAction.updateMany({
     where: { id, status: 'proposed' },
     data: { status: 'executed', resultJson: JSON.stringify(row) },
+  });
+  return count > 0;
+}
+
+/**
+ * Replace a missed row, only while it still holds what was read. The first write wins.
+ *
+ * @param db - Prisma client slice. / クライアント
+ * @param read - The row as it was read. / 読んだ時の行
+ * @param row - Replacement. / 置き換える行
+ * @returns True when this call wrote it. / この呼び出しで書けたら true
+ */
+export async function updateMissedShadowRow(
+  db: ShadowDb,
+  read: Pick<StoredShadow, 'id' | 'raw'>,
+  row: ShadowRow,
+): Promise<boolean> {
+  const { count } = await db.assistantAction.updateMany({
+    where: { id: read.id, status: 'executed', resultJson: read.raw },
+    data: { resultJson: JSON.stringify(row) },
   });
   return count > 0;
 }
