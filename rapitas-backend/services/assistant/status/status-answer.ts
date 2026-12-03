@@ -25,6 +25,7 @@ import { bounces, ci } from './status-answer-metrics';
 import {
   CYCLE_LOG_UNAVAILABLE,
   DAY_MS,
+  awaitingApproval,
   awaitingCi,
   ciLine,
   ciQuery,
@@ -82,7 +83,7 @@ async function running(
     }
     return { lines, ...(notes.length ? { notes } : {}) };
   });
-  return [slots, await awaitingCi(source, themes)];
+  return [slots, await awaitingCi(source, themes), await awaitingApproval(source, themes)];
 }
 
 async function oneTask(

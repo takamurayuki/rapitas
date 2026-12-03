@@ -8,34 +8,22 @@ import { dirname, join } from 'path';
 import { getCycleLogFilePath } from '../observability/cycle-event-logger';
 import { maskDeviationText } from './plan-deviation/deviation-mask';
 import { normalizePath } from './plan-deviation/glob-match';
+import {
+  parseToolCallLog,
+  readRecordFile,
+  type ToolCallLog,
+  type ToolCallRecord,
+} from './execution-turn-profile-record-file';
+
+export type { ToolCallLog, ToolCallRecord };
 
 /** Default per-execution line cap; later calls are dropped and flagged. */
 const DEFAULT_MAX_TOOL_CALL_LINES = 5000;
 
-/** One stored tool call. Command bodies and search patterns are never kept. */
-export interface ToolCallRecord {
-  /** tool_use name / ツール名 */
-  tool: string;
-  /** ISO timestamp / 記録時刻 */
-  at: string;
-  /** Masked, normalized path of a file read / 読み取り対象 */
-  path?: string;
-  /** Requested part of the file (`offset=…,limit=…,pages=…`) / 読み取り範囲 */
-  range?: string;
-}
-
-/** All stored calls of one execution. */
-export interface ToolCallLog {
-  records: ToolCallRecord[];
-  /** The line cap was reached, so counts are lower bounds / 件数は下限値 */
-  truncated: boolean;
-  corruptLines: number;
-}
-
 /** Store API. */
 export interface TurnProfileStore {
   recordToolCall(executionId: number, toolName: string, input: unknown): void;
-  /** `null` when the execution has no record file. Throws when it cannot be read. */
+  /** `null` only when the record file is missing (ENOENT). Throws when it cannot be read. */
   readToolCalls(executionId: number): ToolCallLog | null;
 }
 
@@ -131,38 +119,13 @@ export function toToolCallRecord(toolName: string, input: unknown, at: Date): To
   return record;
 }
 
-/** Read a record file; the caller has checked that it exists. */
-function parseToolCallFile(file: string): ToolCallLog {
-  const log: ToolCallLog = { records: [], truncated: false, corruptLines: 0 };
-  for (const line of readFileSync(file, 'utf-8').split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const parsed = JSON.parse(line) as Partial<ToolCallRecord> & { truncated?: boolean };
-      if (parsed.truncated === true) log.truncated = true;
-      else if (
-        parsed.truncated === undefined &&
-        typeof parsed.tool === 'string' &&
-        typeof parsed.at === 'string' &&
-        (parsed.path === undefined || typeof parsed.path === 'string') &&
-        (parsed.range === undefined || typeof parsed.range === 'string')
-      )
-        log.records.push(parsed as ToolCallRecord);
-      else log.corruptLines++;
-    } catch {
-      // A line cut off by a crash or a concurrent append is counted, not fatal.
-      log.corruptLines++;
-    }
-  }
-  return log;
-}
-
 /**
  * ツール呼び出しストアを作る。
- * @param options - 保存先（テストでは一時ディレクトリ）と行数上限
+ * @param options - 保存先（テストでは一時ディレクトリ）、行数上限、読み取り関数
  * @returns `<baseDir>/tool-calls` に保存するストア
  */
 export function createTurnProfileStore(
-  options: { baseDir?: string; maxLines?: number } = {},
+  options: { baseDir?: string; maxLines?: number; readFile?: (file: string) => string } = {},
 ): TurnProfileStore {
   const maxLines = options.maxLines ?? DEFAULT_MAX_TOOL_CALL_LINES;
   const dir = join(options.baseDir ?? dirname(getCycleLogFilePath()), 'tool-calls');
@@ -170,9 +133,12 @@ export function createTurnProfileStore(
   const counters = new Map<number, { count: number; truncated: boolean }>();
   const fileFor = (executionId: number) => join(dir, `${Math.trunc(executionId)}.ndjson`);
 
-  const readToolCalls = (executionId: number): ToolCallLog | null => {
+  const readFile = options.readFile ?? ((file: string) => readFileSync(file, 'utf-8'));
+  // NOTE: The cap seed keeps its own read so the recording side behaves as before;
+  // it must not go through readToolCalls or the injected reader.
+  const readForCounter = (executionId: number): ToolCallLog | null => {
     const file = fileFor(executionId);
-    return existsSync(file) ? parseToolCallFile(file) : null;
+    return existsSync(file) ? parseToolCallLog(readFileSync(file, 'utf-8')) : null;
   };
 
   return {
@@ -180,7 +146,7 @@ export function createTurnProfileStore(
     recordToolCall(executionId, toolName, input) {
       let counter = counters.get(executionId);
       if (!counter) {
-        const log = readToolCalls(executionId);
+        const log = readForCounter(executionId);
         counter = { count: log?.records.length ?? 0, truncated: log?.truncated ?? false };
         counters.set(executionId, counter);
       }
@@ -194,7 +160,7 @@ export function createTurnProfileStore(
       if (full) counter.truncated = true;
       else counter.count++;
     },
-    readToolCalls,
+    readToolCalls: (executionId) => readRecordFile(fileFor(executionId), readFile),
   };
 }
 

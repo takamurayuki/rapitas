@@ -4399,6 +4399,16 @@
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
     },
+    "approvalWait": {
+      "label": "Awaiting approval",
+      "more": "{count} more",
+      "cause": {
+        "plan_growth_hold": "Plan rewrite limit reached",
+        "plan_forbidden_change_hold": "Change needs a human check",
+        "manual_plan_rejected": "Rejected, waiting for revision",
+        "manual_approval": "Waiting for manual approval"
+      }
+    },
     "ciRepairHold": {
       "card": "On hold for a CI fix",
       "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
@@ -7278,6 +7288,7 @@
       "section": {
         "slots": "Tasks in slots",
         "awaitingCi": "Waiting for CI",
+        "awaitingApproval": "Awaiting approval",
         "task": "Task",
         "hold": "Why it is stopped",
         "questions": "Waiting questions",

@@ -4,7 +4,7 @@
  * The real {@link StatusSource}: the database, the cycle log and the overlap
  * guard's memory. Reads only.
  *
- * The scheduler-side helpers (CI lookup, overlap guard) are imported lazily,
+ * The scheduler-side helpers (CI and approval lookups, overlap guard) are imported lazily,
  * so loading ラピ's routes does not pull the whole auto-run graph in with them.
  */
 import { prisma } from '../../../config/database';
@@ -146,6 +146,11 @@ export function createPrismaStatusSource(): StatusSource {
         title: e.title,
         since: e.since,
       }));
+    },
+
+    async listAwaitingApproval() {
+      const { readAwaitingApproval } = await import('../../workflow/awaiting-approval-lookup');
+      return readAwaitingApproval();
     },
 
     openPrerequisites: (taskId: number) => openPrerequisites(taskId),

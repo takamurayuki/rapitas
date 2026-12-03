@@ -21,6 +21,7 @@ import type {
 export type {
   ActiveTask,
   AutoRunData,
+  AwaitingApprovalEntry,
   AutoRunStatus,
   AwaitingCiEntry,
   CurrentTask,
@@ -140,6 +141,7 @@ export function useThemeAutoRun(themeId: number | null | undefined, isDevelopmen
           remainingCount: json.remainingCount ?? 0,
           activeTasks: json.activeTasks,
           awaitingCi: json.awaitingCi,
+          awaitingApproval: json.awaitingApproval,
           restartWait: json.restartWait === true,
           pendingUpdateCount:
             typeof json.pendingUpdateCount === 'number' ? json.pendingUpdateCount : null,

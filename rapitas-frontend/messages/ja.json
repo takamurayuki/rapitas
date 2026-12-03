@@ -4399,6 +4399,16 @@
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
     },
+    "approvalWait": {
+      "label": "承認待ち",
+      "more": "ほか {count} 件",
+      "cause": {
+        "plan_growth_hold": "計画の作り直しが上限",
+        "plan_forbidden_change_hold": "人の確認が必要な変更",
+        "manual_plan_rejected": "却下され改訂待ち",
+        "manual_approval": "手動の承認待ち"
+      }
+    },
     "ciRepairHold": {
       "card": "CIの修正の割り込みで保留中",
       "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
@@ -7278,6 +7288,7 @@
       "section": {
         "slots": "枠のタスク",
         "awaitingCi": "CI 待ち",
+        "awaitingApproval": "承認待ち",
         "task": "タスク",
         "hold": "止まっている理由",
         "questions": "回答待ちの質問",

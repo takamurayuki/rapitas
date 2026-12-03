@@ -8,6 +8,7 @@
       "section": {
         "slots": "枠のタスク",
         "awaitingCi": "CI 待ち",
+        "awaitingApproval": "承認待ち",
         "task": "タスク",
         "hold": "止まっている理由",
         "questions": "回答待ちの質問",
