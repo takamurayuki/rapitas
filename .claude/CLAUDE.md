@@ -54,15 +54,7 @@ per responsibility, and measure before and after.
 
 ### Dev server startup
 
-`rapitas-desktop/scripts/dev.js` (`npm run dev:tauri`, desktop / SQLite) handles on each start:
-
-1. Pin the checkout to the primary branch (`RAPITAS_PRIMARY_BRANCH`, default `develop`)
-   then fast-forward it to its upstream (`rapitas-desktop/scripts/dev-pull.cjs`; skipped with a printed reason when the tree is dirty, diverged or offline — the launch continues; off with `--no-pull` or `RAPITAS_DEV_PULL=0`; never on `--stop`)
-2. Kill stale rapitas processes and free ports 3001/3000 (identity-guarded: only rapitas-owned node/bun processes are killed)
-3. `bun run db:prepare:sqlite` — regenerate the SQLite init SQL and the SQLite Prisma client (skipped when the schema hash is unchanged); the backend applies the init SQL to the desktop DB on boot (`rapitas-backend/config/desktop-sqlite.ts`)
-4. Start the backend (`bun run dev:stable`), wait for it to be ready, then start the frontend (`pnpm run dev`)
-
-`bun run dev` in `rapitas-backend` (`scripts/dev.ts`, used for the web / PostgreSQL stack) instead runs `prisma db push --skip-generate` + `prisma generate` for the active provider via `scripts/dev/prisma-sync.ts` before starting the server.
+Read `.claude/guides/project-reference.md` ("Dev server startup") when changing or debugging how the dev servers start (`rapitas-desktop/scripts/dev.js`, `rapitas-backend/scripts/dev.ts`).
 
 ---
 
@@ -99,44 +91,10 @@ per responsibility, and measure before and after.
 | Type definition files | kebab-case       | `agent-execution-types.ts` |
 | Test files            | (source file name) + `.test` | `TaskCard.test.tsx`, `useAgentExecution.test.ts`, `branch-name-generator.test.ts` |
 
-### Documentation style
+### Documentation style and commit message format
 
-Docs must describe the current code. When you change behaviour, update the
-affected docs in the same PR. Write plain prose in the doc's language
-(Japanese or English):
-
-- Headings are short noun phrases without decoration; each section opens with
-  its conclusion or purpose.
-- No emoji. Status is words (対応済み / 未対応 / 一部, Done / Not done); task
-  lists are `- [ ]` / `- [x]`; good/bad examples are labelled Good / Bad
-  (良い例 / 悪い例).
-- Callouts use GitHub alerts: `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`,
-  `> [!WARNING]`, `> [!CAUTION]`.
-- Comparisons and options are tables, procedures are numbered lists, parallel
-  items are bullets.
-- Bold only key terms. No exclamation marks, closing pleasantries or repeated
-  summary sections. One idea per sentence; same term for the same thing.
-- Diagrams (flows, sequences, states, architecture) are ```` ```mermaid ````
-  blocks; directory trees stay plain text trees.
-
-`scripts/docs/check-docs-style.cjs` (CI step `Docs follow the style rules`)
-fails on emoji and box-drawing diagrams outside `docs/archive/`; literal UI or
-tool output goes in `scripts/docs/docs-style-ignore.json` with a reason.
-`scripts/docs/check-docs-drift.cjs` checks paths, scripts, versions and env vars.
-
-### Commit message format
-
-```
-<type>(<scope>): <description, ideally under 50 chars>
-
-<body — optional>
-
-#<issue-number>
-```
-
-Types (enforced by `commitlint.config.js` via the `.husky/commit-msg` hook): `feat` `fix` `docs` `style` `refactor` `test` `chore` `perf` `ci` `revert`.
-commitlint warns when the subject exceeds 72 characters and when the scope is not in its `scope-enum`; scope must be kebab-case.
-Language: English only. Use imperative mood ("Add", not "Added").
+- Documentation style: read `.claude/guides/project-reference.md` ("Documentation style") when writing or changing any `.md` doc.
+- Commit message format: read `.claude/guides/project-reference.md` ("Commit message format") before every `git commit`.
 
 ---
 
@@ -236,125 +194,13 @@ on merge). See `rapitas-backend/routes/workflow/handlers/file-save/status-transi
 
 ### Step-by-step
 
-#### Step 1 — Research (`research.md`)
-
-Investigate and save before writing any code:
-
-- Dependency map: what depends on the files to be changed
-- Duplicate check: does similar functionality already exist
-- Breaking change risk: backward compatibility, migrations needed
-- Test strategy: what must be unit/integration tested
-
-#### Step 1.5 — Questions (`question.md`) — optional
-
-If the spec is unclear, save `question.md` and ask via AskUserQuestion.
-Resume only after the user answers.
-
-**Question format rules (MANDATORY):**
-
-- **Always provide multiple-choice options** (2-4 choices) in AskUserQuestion.
-- Use the `options` array in the tool input, not plain text options.
-- Free-text input is ONLY for truly open-ended inputs (API keys, custom file paths, etc.).
-- For yes/no decisions: `options: ["はい", "いいえ"]`
-- For scope decisions: `options: ["A: 最小限の変更", "B: 標準的なリファクタリング", "C: 包括的な再設計"]`
-- For approach decisions: `options: ["方法A: (具体的な説明)", "方法B: (具体的な説明)"]`
-- When multiple independent questions exist, ask them as separate AskUserQuestion calls with individual option sets.
-- When saving the machine-readable `json:options` block in question.md (see the Workflow API's question-format guidance), each question MUST also set `recommended` (the `key` of the option you would pick) and `recommendedReason` (1-2 sentences citing a plan.md section, a measurement, or a test result — not a generic claim). If you cannot judge, do not omit these fields — set `freeTextRequired: true` and state why in `freeTextReason` instead.
-
-#### Step 2 — Plan (`plan.md`)
-
-> **Standard/comprehensive mode only — SKIPPED in lightweight mode.** Only run this
-> step when dispatched as the `planner`. If you are the implementer (lightweight
-> task, no `plan.md`), skip straight to Step 4 and implement from `research.md`.
-
-Save a checklist-based plan. Status auto-transitions to `plan_created`.
-
-Required sections:
-
-- Task summary
-- Implementation checklist (checkboxes, nested by component)
-- Risk assessment
-- Definition of done
-
-**After saving plan.md — STOP. Do not implement until the user approves.**
-
-#### Step 2.5 — Subtask Splitting (automatic when plan is large)
-
-> **この手順は `RAPITAS_ENABLE_SUBTASK_SPLIT` が有効な場合のみ適用されます。無効時（既定）は分割せず、単一タスクとして計画してください。**
-
-When the plan meets **any** of the following thresholds, split into subtasks:
-
-| Condition | Threshold |
-|-----------|-----------|
-| Changed files in plan | ≥ 8 files |
-| Estimated total lines changed | ≥ 500 lines |
-| Checklist items in plan | ≥ 10 items |
-| Plan has independent feature groups | ≥ 3 groups |
-
-**Splitting rules:**
-
-1. Each subtask MUST be independently executable and testable.
-2. Each subtask should target **3-5 files max** or **one logical unit of change**.
-3. Order subtasks by dependency: foundational changes first, dependent changes later.
-4. Mark dependency between subtasks explicitly (e.g., "depends on subtask 01").
-5. Subtasks that share no files can be marked as parallelizable.
-
-**Subtask registration:**
-
-```bash
-# Register subtasks via API (parent taskId = current task)
-curl -X POST http://127.0.0.1:3001/tasks \
-  -H 'Content-Type: application/json' \
-  -d '{"title":"<subtask title>","parentId":<parentTaskId>,"description":"<scope>"}'
-```
-
-**Subtask layout** (research.md/plan.md/verify.md are `WorkflowFile` DB rows —
-see "Artifact storage" above, not real paths; `subtasks/{n}/instruction.md`
-below is illustrative of the per-subtask instruction content, not a literal
-directory):
-
-```
-[parent task]
-├── research.md               (DB)
-├── plan.md                   (DB)
-├── subtask 1 → instruction.md   # Execution instruction for agent
-├── subtask 2 → instruction.md
-├── ...
-└── verify.md                 (DB) — final integration verification (covers ALL subtasks)
-```
-
-**instruction.md format (for each subtask):**
-
-```markdown
-# Subtask: <title>
-
-## Context
-- Summary of research findings relevant to this subtask
-- Files changed by previous subtasks (if dependent)
-
-## Scope
-- Target files: (list)
-- Do NOT modify: (list — other subtasks' scope)
-
-## Instructions
-1. (specific steps)
-
-## Constraints
-- (constraints from parent plan)
-
-## Acceptance Criteria
-- [ ] (measurable criteria)
-```
-
-**Execution flow:**
-
-1. After plan approval, execute subtasks in dependency order.
-2. Parallelizable subtasks run concurrently.
-3. After ALL subtasks complete, create the parent task's `verify.md` covering all subtasks.
-4. verify.md should include per-subtask results as sections (not separate files).
-5. If a subtask fails after 3 retries, check dependency level:
-   - High dependency: pause subsequent dependent subtasks, report to user.
-   - Low dependency: continue with remaining subtasks, flag the failure in verify.md.
+- **Step 1 — Research** (`research.md`): read `.claude/guides/workflow-steps.md` when you are the researcher.
+- **Step 1.5 — Questions** (`question.md`): read the same file before saving a question or calling AskUserQuestion.
+- **Step 2 — Plan** (`plan.md`): read the same file when you are the planner.
+  > **Standard/comprehensive mode only — SKIPPED in lightweight mode.** Only run this
+  > step when dispatched as the `planner`. If you are the implementer (lightweight
+  > task, no `plan.md`), skip straight to Step 4 and implement from `research.md`.
+- **Step 2.5 — Subtask Splitting**: read the same file only when `RAPITAS_ENABLE_SUBTASK_SPLIT` is enabled and the plan is large.
 
 #### Step 3 — Approval gate
 
@@ -398,39 +244,10 @@ instructions it gives you rather than re-deriving this from scratch.
 
 Commit in logical units. Run tests after each unit.
 
-#### Step 5 — Verification (`verify.md`)
+#### Step 5 and 6 — Verification, commit and PR
 
-Save after implementation is complete. Required sections:
-
-- Changed files table: File | Kind (new/modified) | What changed & why, one line (no line counts / diff deltas)
-- Test results (unit / integration / E2E pass/fail counts)
-- Plan checklist completion status and percentage
-- Unresolved concerns (or "None")
-- Performance impact
-
-#### Step 6 — Commit, push, PR
-
-Execute only if verify.md shows:
-
-- All tests pass
-- No unresolved concerns
-
-```bash
-git add .
-git commit -m "<type>(<scope>): <description>\n\n#<issue>"
-git push -u origin <branch>
-gh pr create \
-  --title "[#<issue>] <description>" \
-  --body "## Summary\n...\n\nCloses #<issue>\n\n## Test steps\n..." \
-  --base develop
-```
-
-`Closes #<issue>` closes the issue as soon as the PR merges (see §5). Write it
-only when this PR finishes the issue; for partial work write `Refs #<issue>`.
-
-Report the PR URL to the user.
-
-If verify.md has failures or unresolved concerns — do NOT commit/push/PR. Report to user.
+- **Step 5 — Verification** (`verify.md`): read `.claude/guides/workflow-steps.md` before saving `verify.md`.
+- **Step 6 — Commit, push, PR**: read the same file before committing, pushing or creating a PR.
 
 ---
 
