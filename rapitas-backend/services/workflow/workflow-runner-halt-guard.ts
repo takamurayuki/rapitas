@@ -14,7 +14,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { parkItemIfThemeHalted } from './workflow-runner-theme-pause-guard';
-import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
+import { isDispatchHeldByRestartWait } from '../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import {
   guardedStart,
   withAdmittedAdvance,
@@ -154,11 +154,13 @@ export async function parkItemIfHalted(
   // rather than in workflow-runner.ts, which is over the line limit; same non-dispatch exemption.
   if (!haltReason) {
     if (NON_DISPATCH_PHASES.has(phase)) return false;
-    if (isRestartWaitActive()) return requeueForRestartWait(queue, item, phase, notify);
+    if (isDispatchHeldByRestartWait()) return requeueForRestartWait(queue, item, phase, notify);
     if (await parkItemIfThemeHalted(queue, item, phase, notify)) return true;
     // Read again AFTER the theme lookup: a wait that began while it was awaited must still hold
     // this phase back (the runner also re-checks synchronously right before dispatching).
-    return isRestartWaitActive() ? requeueForRestartWait(queue, item, phase, notify) : false;
+    return isDispatchHeldByRestartWait()
+      ? requeueForRestartWait(queue, item, phase, notify)
+      : false;
   }
   await queue.updateStatus(item.id, 'cancelled', {
     errorMessage: haltParkMessage(item.taskId, phase, haltReason),
