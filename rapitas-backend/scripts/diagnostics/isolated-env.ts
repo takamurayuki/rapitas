@@ -52,7 +52,6 @@ export function buildIsolatedEnv(opts: {
   parentEnv: Record<string, string | undefined>;
   tempRoot: string;
   port: number;
-  ttlSeconds: number;
   /** Directory of the bun executable; the only non-OS entry on the child's PATH. */
   execDir: string;
 }): Record<string, string> {
@@ -88,8 +87,24 @@ export function buildIsolatedEnv(opts: {
     USERPROFILE: `${root}/home`,
     TEMP: `${root}/tmp`,
     TMP: `${root}/tmp`,
-    RAPITAS_ISOLATED_TTL_S: String(opts.ttlSeconds),
   };
+}
+
+/**
+ * Read the child's TTL from its `--ttl <seconds>` argument.
+ *
+ * NOTE: An argument, not an env var — the child's environment is an
+ * allow-list, and a new RAPITAS_* variable would also have to be documented in
+ * .env.example for a script-only switch.
+ *
+ * @param argv - Process arguments / プロセスの引数
+ * @returns Seconds, or null when missing or not a positive integer / 秒数、不正なら null
+ */
+export function parseTtlArg(argv: readonly string[]): number | null {
+  const i = argv.indexOf('--ttl');
+  const raw = i >= 0 ? argv[i + 1] : undefined;
+  if (raw === undefined || !/^[1-9]\d*$/.test(raw)) return null;
+  return Number(raw);
 }
 
 /**

@@ -66,13 +66,13 @@ if (await isInsideGit(childCwd))
 const cpu: Array<{ atMs: number; phase: string; percentOfOneCore: number }> = [];
 let phase = 'boot';
 const t0 = performance.now();
-const child = Bun.spawn([process.execPath, resolve(import.meta.dir, 'isolated-backend-child.ts')], {
+const childScript = resolve(import.meta.dir, 'isolated-backend-child.ts');
+const child = Bun.spawn([process.execPath, childScript, '--ttl', String(ttlSeconds)], {
   cwd: childCwd,
   env: buildIsolatedEnv({
     parentEnv: process.env,
     tempRoot,
     port,
-    ttlSeconds,
     execDir: dirname(process.execPath),
   }),
   stdout: 'pipe',

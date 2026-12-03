@@ -13,6 +13,7 @@ import {
   buildIsolatedEnv,
   parseCpuLine,
   formatCpuLine,
+  parseTtlArg,
 } from './isolated-env';
 
 describe('buildIsolatedEnv', () => {
@@ -30,7 +31,6 @@ describe('buildIsolatedEnv', () => {
     parentEnv,
     tempRoot: 'T:/iso',
     port: 3917,
-    ttlSeconds: 180,
     execDir: 'B:/bun',
   });
 
@@ -40,7 +40,11 @@ describe('buildIsolatedEnv', () => {
     expect(env.RAPITAS_DB_PROVIDER).toBe('sqlite');
     expect(env.RAPITAS_USER_DATABASE).toBe('off');
     expect(env.PORT).toBe('3917');
-    expect(env.RAPITAS_ISOLATED_TTL_S).toBe('180');
+    expect(
+      Object.keys(env)
+        .filter((k) => k.startsWith('RAPITAS_'))
+        .sort(),
+    ).toEqual(['RAPITAS_DATA_DIR', 'RAPITAS_DB_PROVIDER', 'RAPITAS_USER_DATABASE']);
     expect(env.HOME).toBe('T:/iso/home');
     expect(env.USERPROFILE).toBe('T:/iso/home');
   });
@@ -63,7 +67,6 @@ describe('buildIsolatedEnv', () => {
         parentEnv,
         tempRoot: 'T:/iso',
         port: 3001,
-        ttlSeconds: 1,
         execDir: 'B:/bun',
       }),
     ).toThrow();
@@ -95,6 +98,22 @@ describe('cpu line', () => {
       windowMs: 10000,
     });
     expect(parseCpuLine('noise')).toBeNull();
+  });
+});
+
+describe('parseTtlArg', () => {
+  test('reads --ttl seconds', () => {
+    expect(parseTtlArg(['bun', 'child.ts', '--ttl', '180'])).toBe(180);
+  });
+  test.each([
+    [[]],
+    [['--ttl']],
+    [['--ttl', '0']],
+    [['--ttl', '-5']],
+    [['--ttl', '1.5']],
+    [['--ttl', '5abc']],
+  ])('rejects %p', (argv) => {
+    expect(parseTtlArg(argv)).toBeNull();
   });
 });
 

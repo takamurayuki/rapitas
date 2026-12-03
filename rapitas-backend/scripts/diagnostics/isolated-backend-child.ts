@@ -2,22 +2,20 @@
  * isolated-backend-child
  *
  * Runs the real backend (server-entry.ts, loaded by absolute path) inside a
- * process that ends itself after RAPITAS_ISOLATED_TTL_S seconds and prints its
+ * process that ends itself after `--ttl <seconds>` and prints its
  * own CPU every 10 seconds. Started only by profile-isolated-run.ts, with a
  * cwd outside any git checkout and an allow-listed environment.
  */
 import { resolve } from 'node:path';
 import { computeSelfCpuPercent } from '../../services/system/cpu-usage-monitor';
-import { armSelfExit, formatCpuLine } from './isolated-env';
+import { armSelfExit, formatCpuLine, parseTtlArg } from './isolated-env';
 
 const CPU_WINDOW_MS = 10_000;
 const GRACE_MS = 20_000;
 
-const ttlSeconds = Number(process.env.RAPITAS_ISOLATED_TTL_S);
-if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1) {
-  console.error(
-    '[isolated-child] RAPITAS_ISOLATED_TTL_S must be a positive integer; refusing to start',
-  );
+const ttlSeconds = parseTtlArg(process.argv);
+if (ttlSeconds === null) {
+  console.error('[isolated-child] --ttl <positive integer seconds> is required; refusing to start');
   process.exit(2);
 }
 
