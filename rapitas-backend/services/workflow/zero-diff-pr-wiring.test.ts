@@ -15,10 +15,11 @@ mock.module('../../config/logger', () => ({
 const MANUAL_TITLE = 'PR #1804 の競合を解く';
 const SYSTEM_TITLE = 'PR #1804 の競合を解消';
 let title = MANUAL_TITLE;
+let githubPrId: number | null = 1804;
 const createRow = mock(async (_a: unknown) => undefined);
 mock.module('../../config', () => ({
   prisma: {
-    task: { findUnique: async () => ({ title, githubPrId: 1804 }) },
+    task: { findUnique: async () => ({ title, githubPrId, description: null }) },
     agentSession: { findFirst: async () => ({ worktreePath: '/wt' }) },
     workflowTransition: { create: createRow, findFirst: async () => null },
   },
@@ -31,8 +32,9 @@ const exempt = mock(async (_p: unknown) => ({
   severity: 0,
   summary: 'waived',
 }));
+const classify = mock(async (_id: number) => verdict);
 mock.module('./zero-diff-pr-completion', () => ({
-  classifyZeroDiffTarget: async () => verdict,
+  classifyZeroDiffTarget: classify,
   applyZeroDiffClaimExemption: exempt,
 }));
 
@@ -168,6 +170,7 @@ const cli = () =>
 
 beforeEach(() => {
   title = MANUAL_TITLE;
+  githubPrId = 1804;
   verdict = { kind: 'not_applicable' };
   eligibility = 'ok';
   wfStatus = 'verify_done';
@@ -175,6 +178,7 @@ beforeEach(() => {
     m.mockClear();
   }
   repair.mockClear();
+  classify.mockClear();
   noChangeBlock.mockClear();
   exempt.mockClear();
 });
@@ -186,6 +190,20 @@ describe('HTTP path', () => {
     expect(out).toMatchObject({ isConflictResolutionTask: true, verifyGateBlocked: false });
     expect(out.conflictTask).toMatchObject({ githubPrId: 1804, manualZeroDiff: true });
     expect(emptyDiffGate).not.toHaveBeenCalled();
+  });
+
+  // The ordinary verify path must not pay a second task read (callers queue
+  // their prisma answers in order, so an extra read shifts every later one).
+  test('a task with no target PR is not classified at all', async () => {
+    githubPrId = null;
+    await runVerifyCompletionGate(gateParams);
+    expect(classify).not.toHaveBeenCalled();
+  });
+
+  test('a task whose text never names its PR number is not classified', async () => {
+    title = 'PR #18045 の競合を解く';
+    await runVerifyCompletionGate(gateParams);
+    expect(classify).not.toHaveBeenCalled();
   });
 
   test('an unconfirmed manual task is blocked even with a written justification', async () => {

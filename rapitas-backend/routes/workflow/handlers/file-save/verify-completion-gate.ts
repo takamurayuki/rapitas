@@ -76,12 +76,18 @@ export async function runVerifyCompletionGate(params: {
   let completionDeferred = false;
   let reliefPending = false;
 
-  let conflictTask: VerifyCompletionGateOutcome['conflictTask'] =
+  const taskRow =
     fileType === 'verify' && newStatus === 'verify_done'
       ? await prisma.task
-          .findUnique({ where: { id: taskId }, select: { title: true, githubPrId: true } })
+          .findUnique({
+            where: { id: taskId },
+            select: { title: true, githubPrId: true, description: true },
+          })
           .catch(() => null)
       : null;
+  let conflictTask: VerifyCompletionGateOutcome['conflictTask'] = taskRow
+    ? { title: taskRow.title, githubPrId: taskRow.githubPrId }
+    : null;
   let isConflictResolutionTask =
     !!conflictTask &&
     conflictTask.githubPrId != null &&
@@ -89,7 +95,18 @@ export async function runVerifyCompletionGate(params: {
 
   // Task 1665: a manually filed conflict task whose goal was reached on the target
   // PR has an empty diff by design — confirmed on GitHub, never by verify.md.
-  if (fileType === 'verify' && newStatus === 'verify_done' && !isConflictResolutionTask) {
+  // NOTE: Pre-filtered on the row already read so ordinary tasks pay no second
+  // task read; classifyZeroDiffTarget stays the authoritative match.
+  const prRef =
+    taskRow?.githubPrId != null ? new RegExp(String.raw`#${taskRow.githubPrId}(?!\d)`) : null;
+  const mayNameTargetPr =
+    !!prRef && (prRef.test(taskRow?.title ?? '') || prRef.test(taskRow?.description ?? ''));
+  if (
+    fileType === 'verify' &&
+    newStatus === 'verify_done' &&
+    !isConflictResolutionTask &&
+    mayNameTargetPr
+  ) {
     const target = await classifyZeroDiffTarget(taskId);
     if (target.kind === 'confirmed') {
       isConflictResolutionTask = true;
