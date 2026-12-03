@@ -33,6 +33,15 @@ const INTERVAL_MS = 60_000;
 const GENERATE_LIMIT = 3;
 const MISSED_WINDOW_MS = 24 * 60 * 60_000;
 
+/** Pass replacements: the drafting ones, and the delegation step run at the end. */
+export interface ShadowPassDeps extends ShadowAnswerDeps {
+  /**
+   * Task 1746: answers the questions of delegated kinds from the drafts. Absent
+   * in tests that only cover the shadow answers, so they behave as before.
+   */
+  delegation?: (db: ShadowDb, now: Date) => Promise<unknown>;
+}
+
 export interface PassResult {
   judged: number;
   closed: number;
@@ -132,10 +141,7 @@ async function guarded<T>(taskId: number, step: () => Promise<T>): Promise<T | n
  * @param deps - Drafting replacements and the clock. / 差し替えと現在時刻
  * @returns What the pass wrote. / 書き込んだ件数
  */
-export async function runShadowPass(
-  db: ShadowDb,
-  deps: ShadowAnswerDeps = {},
-): Promise<PassResult> {
+export async function runShadowPass(db: ShadowDb, deps: ShadowPassDeps = {}): Promise<PassResult> {
   const now = deps.now ?? new Date();
   const result: PassResult = { judged: 0, closed: 0, missed: 0, generated: 0 };
 
@@ -177,6 +183,14 @@ export async function runShadowPass(
     if (outcome === 'created' || outcome === 'discarded') drafted += 1;
     if (outcome === 'created') result.generated += 1;
   }
+  if (deps.delegation) {
+    // Last, so a draft made in this pass can be applied in the same pass.
+    await deps
+      .delegation(db, now)
+      .catch((err) =>
+        log.warn({ err }, '[shadow-answers] delegation step failed — the next pass retries'),
+      );
+  }
   return result;
 }
 
@@ -189,7 +203,7 @@ let inFlight: Promise<PassResult> | null = null;
  * @param deps - Drafting replacements. / 差し替え
  * @returns The running pass when one is already underway. / 実行中の見回り
  */
-export function syncShadowAnswers(db: ShadowDb, deps: ShadowAnswerDeps = {}): Promise<PassResult> {
+export function syncShadowAnswers(db: ShadowDb, deps: ShadowPassDeps = {}): Promise<PassResult> {
   inFlight ??= runShadowPass(db, deps).finally(() => {
     inFlight = null;
   });
@@ -198,7 +212,13 @@ export function syncShadowAnswers(db: ShadowDb, deps: ShadowAnswerDeps = {}): Pr
 
 async function productionPass(): Promise<unknown> {
   const { prisma } = await import('../../../config/database');
-  return syncShadowAnswers(prisma as unknown as ShadowDb);
+  return syncShadowAnswers(prisma as unknown as ShadowDb, {
+    delegation: async (db, now) => {
+      const { runDelegationPass } = await import('../delegation/delegation-pass');
+      const { productionApplyAnswer } = await import('../delegation/delegation-apply');
+      return runDelegationPass(db, { applyAnswer: productionApplyAnswer, now });
+    },
+  });
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

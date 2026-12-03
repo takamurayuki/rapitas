@@ -4,6 +4,7 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer-marker';
 
 export interface RepairAdmission {
   taskId: number;
@@ -100,13 +101,22 @@ export async function commitVerifyRepair(
         if (theme && ['stopping', 'paused'].includes(theme.status))
           return { committed: false, reason: 'theme_stopped' };
         // Read the reset boundary and count in the same snapshot as the mutation.
+        // NOTE: ラピ's delegated answers (task 1746) never reset the budget.
         const activity = await tx.activityLog.findFirst({
-          where: { taskId, action: { in: ['task_retried', 'acceptance_criteria_changed'] } },
+          where: {
+            taskId,
+            action: { in: ['task_retried', 'acceptance_criteria_changed'] },
+            AND: [notDelegatedActivity],
+          },
           orderBy: { createdAt: 'desc' },
           select: { createdAt: true },
         });
         const transition = await tx.workflowTransition.findFirst({
-          where: { taskId, cause: { in: ['question_resolved', 'plan_invalid_replan'] } },
+          where: {
+            taskId,
+            cause: { in: ['question_resolved', 'plan_invalid_replan'] },
+            AND: [notDelegatedTransition],
+          },
           orderBy: { createdAt: 'desc' },
           select: { createdAt: true },
         });

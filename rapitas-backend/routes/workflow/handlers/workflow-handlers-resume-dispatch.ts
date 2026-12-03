@@ -213,7 +213,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   if (target.cause === 'criteria_review_question') {
     const { applyCriteriaReviewSelection } =
       await import('../../../services/workflow/research-criteria-review');
-    await applyCriteriaReviewSelection(taskId, meta, selections);
+    await applyCriteriaReviewSelection(taskId, meta, selections, extraMetadata);
     // #1632: the file check this question held back runs now, before any resume.
     const { applyPendingResearchFileFit } =
       await import('../../../services/workflow/task-fit/file-split/research-file-fit-answer');
