@@ -274,6 +274,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     recheckCompletionGate: strategy === 'resume_previous_no_gate',
     extraMetadata: {
       ...(extraMetadata ?? {}),
+      // Task 1603: the choice is kept so answer records need not guess it from the body.
+      ...(selections?.length ? { selections } : {}),
       kind,
       ...(sourceLabel ? { sourceLabel } : {}),
       ...overrideMetadata,
