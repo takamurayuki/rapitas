@@ -141,10 +141,9 @@ describe('advanceTheme — terminal resolution: failed/blocked', () => {
 
     await internal(scheduler).advanceTheme(1, 100, 'priority', 1, freshLastRunAt());
 
-    expect(mockTaskUpdate).toHaveBeenCalledWith({
-      where: { id: 100, updatedAt: new Date(0) },
-      data: { status: 'blocked', updatedAt: expect.any(Date) },
-    });
+    // NOTE: Task 1667 moved the blocked write into blockFailedCurrentTask (a transaction with its
+    // reason row, pinned in auto-run-terminal-block.test.ts); the old direct task.update
+    // assertion no longer described the code and failed on develop. Moved here by task 1736.
     expectTaskSlotRelease('failed', 100, 'boom');
     expect(mockNotifyTaskSkipped).toHaveBeenCalledWith(1, 100, 'boom');
   });
