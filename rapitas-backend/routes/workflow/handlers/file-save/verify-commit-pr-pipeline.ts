@@ -252,6 +252,8 @@ export async function runVerifyCommitPrPipeline(params: {
       // defer-or-complete decision itself lives in completion-gate.ts's
       // shouldDeferCompletionForCi — this pipeline only calls it. The watcher
       // verifies the external result before completing the task.
+      // Task 1664: persisted so a later operator-only answer can prove the PR is unchanged.
+      const publishedHead = autoCommitPRResult.publishedRevision;
       const landingMode = autoCommitPRResult.requested
         ? resolveLandingMode(autoCommitPRResult.requested)
         : 'none';
@@ -270,7 +272,7 @@ export async function runVerifyCommitPrPipeline(params: {
           actor: 'system',
           cause: 'verify_passed_awaiting_ci',
           phase: 'verify',
-          metadata: { landingMode, pr: pr?.success, prNumber: pr?.prNumber },
+          metadata: { landingMode, pr: pr?.success, prNumber: pr?.prNumber, publishedHead },
         });
         log.info(
           { taskId, landingMode, prNumber: pr?.prNumber },
