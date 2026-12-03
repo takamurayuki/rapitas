@@ -84,11 +84,17 @@ export async function runVerifySaveGate(params: {
     const { loadMeasuredVerification } =
       await import('../../../../services/workflow/verify-claim-loader');
     const measured = await loadMeasuredVerification(taskId, savedContent);
-    const baseValidation = validateVerify(
-      savedContent,
-      await loadPlanContentForVerify(taskId),
+    const planContent = await loadPlanContentForVerify(taskId);
+    // Task 1665: a confirmed zero-diff conflict task has no test to run.
+    const { applyZeroDiffClaimExemption } =
+      await import('../../../../services/workflow/zero-diff-pr-completion');
+    const baseValidation = await applyZeroDiffClaimExemption({
+      taskId,
+      content: savedContent,
+      planContent,
       measured,
-    );
+      result: validateVerify(savedContent, planContent, measured),
+    });
     // A stop during the measured read must neither bounce nor advance.
     assertOwnership?.();
     // Task 1626: observe-only shadow run, then (flag-on only) stricter-only merge of criteria rejections.

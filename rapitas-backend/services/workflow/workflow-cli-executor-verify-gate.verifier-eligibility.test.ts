@@ -38,7 +38,10 @@ mock.module('./requirement-replan-commit', () => ({
   completeReviewedTask: completeReview,
   assertReviewedTaskCurrent: async () => undefined,
 }));
-mock.module('../../config', () => ({ prisma: { task: { update: async () => ({}) } } }));
+// task 1665: the epilogue reads the task for the zero-diff branch (no PR id → ordinary path).
+mock.module('../../config', () => ({
+  prisma: { task: { update: async () => ({}), findUnique: async () => null } },
+}));
 mock.module('./transition-recorder', () => ({ recordTransition: async () => undefined }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => '# verify' }));
 mock.module('./completion-gate', () => ({

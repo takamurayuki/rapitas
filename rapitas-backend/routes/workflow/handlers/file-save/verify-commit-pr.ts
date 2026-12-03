@@ -22,6 +22,9 @@ import {
 import { readConflictPrVerdict } from './conflict-pr-merge-state';
 import { isAwaitingRequiredMerge } from '../../../../services/workflow/verify-settle-artifact-recovery';
 import { holdForRequiredMerge } from '../../../../services/workflow/required-merge-hold';
+import { blockReviewedEmptyDiff } from '../../../../services/workflow/reviewed-empty-diff';
+import { classifyZeroDiffTarget } from '../../../../services/workflow/zero-diff-pr-completion';
+import { settleZeroDiffConflict } from '../../../../services/workflow/zero-diff-pr-settle';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -52,7 +55,7 @@ export async function runVerifyCommitPrCompletion(params: {
   verifyGateBlocked: boolean;
   staleVerifyRequest: boolean;
   isConflictResolutionTask: boolean;
-  conflictTask: { title: string | null; githubPrId: number | null } | null;
+  conflictTask: { title: string | null; githubPrId: number | null; manualZeroDiff?: true } | null;
   savedContent: string;
   preferredBaseBranchForVerify: string | null;
 }): Promise<CommitPrCompletionOutcome> {
@@ -85,7 +88,44 @@ export async function runVerifyCommitPrCompletion(params: {
     // watcher re-filed the identical task 20 minutes later. A PR GitHub still
     // reports DIRTY goes through the bounded self-repair loop instead.
     const prNumber = conflictTask?.githubPrId ?? null;
-    const prVerdict = prNumber == null ? null : await readConflictPrVerdict(taskId, prNumber);
+    // Task 1665: judged BEFORE the merge-state read — a merged PR reports UNKNOWN
+    // there and would be held forever.
+    const target = await classifyZeroDiffTarget(taskId);
+    if (target.kind === 'confirmed') {
+      const settled = await settleZeroDiffConflict({
+        verdict: target,
+        receipt: params.completionReceipt,
+        source: 'verify-commit-pr:zero-diff',
+      });
+      if (settled.outcome === 'completed' && !settled.already) {
+        taskMarkedDone = true;
+        newStatus = 'completed';
+      }
+      return { newStatus, taskMarkedDone, autoCommitPRResult };
+    }
+    // A manually filed task completes ONLY on a confirmed target PR.
+    const manual =
+      conflictTask?.manualZeroDiff === true ||
+      (target.kind === 'unconfirmed' && target.form === 'manual');
+    const dirtyTarget = target.kind === 'unconfirmed' && target.dirty && !manual;
+    if (manual || (target.kind === 'unconfirmed' && !dirtyTarget)) {
+      const reason = target.kind === 'unconfirmed' ? target.reason : 'target_changed';
+      log.warn({ taskId, prNumber, reason }, '[Workflow] Conflict PR not confirmed; held');
+      if (manual) {
+        if (!params.completionReceipt) throw new Error('Missing server completion review receipt');
+        await blockReviewedEmptyDiff(
+          prisma,
+          params.completionReceipt,
+          `zero_diff_pr_unconfirmed:${reason}`,
+        );
+      }
+      return { newStatus, taskMarkedDone, autoCommitPRResult };
+    }
+    const prVerdict = dirtyTarget
+      ? { dirty: true, state: 'DIRTY' }
+      : prNumber == null
+        ? null
+        : await readConflictPrVerdict(taskId, prNumber);
     if (!prVerdict?.state || prVerdict.state === 'UNKNOWN') {
       log.warn(
         { taskId, prNumber, state: prVerdict?.state },

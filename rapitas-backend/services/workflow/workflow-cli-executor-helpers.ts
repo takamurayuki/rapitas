@@ -158,5 +158,9 @@ export async function validateOutputWithMeasured(
     outputFile === 'verify'
       ? await (await import('./verify-claim-loader')).loadMeasuredVerification(taskId, content)
       : undefined;
-  return validateOutput(outputFile, content, planContent, measured);
+  const result = validateOutput(outputFile, content, planContent, measured);
+  if (outputFile !== 'verify' || result.ok) return result;
+  // Task 1665: a confirmed zero-diff conflict task has no test to run.
+  const { applyZeroDiffClaimExemption } = await import('./zero-diff-pr-completion');
+  return applyZeroDiffClaimExemption({ taskId, content, planContent, measured, result });
 }

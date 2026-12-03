@@ -16,6 +16,7 @@ import { blockReviewedEmptyDiff } from '../../../../services/workflow/reviewed-e
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
+import { classifyZeroDiffTarget } from '../../../../services/workflow/zero-diff-pr-completion';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -35,7 +36,8 @@ export interface VerifyCompletionGateOutcome {
    * jury must run first, then the pipeline judges relief again before commit/PR.
    */
   reliefPending: boolean;
-  conflictTask: { title: string | null; githubPrId: number | null } | null;
+  /** `manualZeroDiff`: completes only on a confirmed target PR (task 1665). */
+  conflictTask: { title: string | null; githubPrId: number | null; manualZeroDiff?: true } | null;
   isConflictResolutionTask: boolean;
   preferredBaseBranchForVerify: string | null;
 }
@@ -74,22 +76,48 @@ export async function runVerifyCompletionGate(params: {
   let completionDeferred = false;
   let reliefPending = false;
 
-  const conflictTask =
+  let conflictTask: VerifyCompletionGateOutcome['conflictTask'] =
     fileType === 'verify' && newStatus === 'verify_done'
       ? await prisma.task
           .findUnique({ where: { id: taskId }, select: { title: true, githubPrId: true } })
           .catch(() => null)
       : null;
-  const isConflictResolutionTask =
+  let isConflictResolutionTask =
     !!conflictTask &&
     conflictTask.githubPrId != null &&
     /^PR #\d+ の競合を解消/.test(conflictTask.title ?? '');
+
+  // Task 1665: a manually filed conflict task whose goal was reached on the target
+  // PR has an empty diff by design — confirmed on GitHub, never by verify.md.
+  if (fileType === 'verify' && newStatus === 'verify_done' && !isConflictResolutionTask) {
+    const target = await classifyZeroDiffTarget(taskId);
+    if (target.kind === 'confirmed') {
+      isConflictResolutionTask = true;
+      conflictTask = {
+        title: conflictTask?.title ?? null,
+        githubPrId: target.evidence.prNumber,
+        manualZeroDiff: true,
+      };
+    } else if (target.kind === 'unconfirmed') {
+      verifyGateBlocked = true;
+      const receipt = params.completionReceipt;
+      if (!receipt || receipt.taskId !== taskId) throw new Error('Missing reviewed verify receipt');
+      const reason = `zero_diff_pr_unconfirmed:${target.reason}`;
+      await blockReviewedEmptyDiff(prisma, receipt, reason, VERIFY_REVIEW_STATUS);
+      log.warn({ taskId, reason }, '[Workflow] zero-diff target PR not confirmed — blocking');
+    }
+  }
 
   // Resolved once, shared by the completion gate and BOTH history-contamination
   // recovery call sites downstream (adversarial review / verification gate) — see
   // plan.md 申し送り: avoid recomputing resolvePreferredBaseBranch per branch.
   let preferredBaseBranchForVerify: string | null = null;
-  if (fileType === 'verify' && newStatus === 'verify_done' && !isConflictResolutionTask) {
+  if (
+    fileType === 'verify' &&
+    newStatus === 'verify_done' &&
+    !isConflictResolutionTask &&
+    !verifyGateBlocked
+  ) {
     const gateSession = await prisma.agentSession
       .findFirst({
         where: { config: { taskId }, worktreePath: { not: null } },

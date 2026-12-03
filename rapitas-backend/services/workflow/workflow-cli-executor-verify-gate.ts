@@ -1,4 +1,3 @@
-import { writeBlockedTask } from './blocked-task-write';
 /**
  * Workflow CLI Executor Verify Gate
  *
@@ -16,7 +15,7 @@ import { isExpectedReplanHold } from './requirement-replan-policy';
 import { RequirementReplanHeldError } from '../../middleware/error-handler';
 import type { ValidationResult } from './phase-output-validator';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
-import { recordTransition, type TransitionActor } from './transition-recorder';
+import type { TransitionActor } from './transition-recorder';
 import { evaluateCompletionGate } from './completion-gate';
 import {
   isAwaitingRequiredMerge,
@@ -119,6 +118,16 @@ export async function resolveVerifyPhaseStatus(params: {
       validation,
     });
   } else {
+    // Task 1665: an empty-diff conflict task is judged on its target PR instead.
+    const { resolveZeroDiffEpilogue } = await import('./zero-diff-pr-settle');
+    const zeroDiff = await resolveZeroDiffEpilogue({
+      taskId,
+      currentWfStatus,
+      actor: transition.role as TransitionActor,
+      sessionId: session.id,
+      receipt: replan.completionReceipt,
+    });
+    if (zeroDiff) return zeroDiff;
     // Completion gate: a passing verify may only complete the task when it
     // is backed by REAL code changes, or verify.md explicitly justifies a
     // no-op. Otherwise it's the silent-skip pattern (agent claimed work it
@@ -230,26 +239,14 @@ export async function resolveVerifyPhaseStatus(params: {
           '[WorkflowCLIExecutor] verify passed with NO diff (already implemented) — completing WITHOUT a PR.',
         );
       } else if (prRequested && !prSatisfied) {
-        // Verify passed but no PR was produced — do NOT complete. Keep the
-        // task actionable (blocked) so "完了" always implies a PR.
-        await writeBlockedTask(prisma, taskId).catch(() => {});
-        await recordTransition({
+        const { blockVerifyWithoutPr } = await import('./workflow-cli-executor-pr-missing-block');
+        phaseStatus = await blockVerifyWithoutPr({
           taskId,
-          fromStatus: currentWfStatus,
-          toStatus: currentWfStatus,
+          currentWfStatus,
           actor: transition.role as TransitionActor,
-          cause: 'verify_pr_not_created',
-          phase: 'verify',
           sessionId: session.id,
-          metadata: { reason: prError ?? 'PRが作成されませんでした' },
-          invariantViolation: true,
-          invariantMessage: '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
+          prError,
         });
-        phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-        log.warn(
-          { taskId, prError },
-          '[WorkflowCLIExecutor] Verify passed but no PR — blocking (completion requires a PR).',
-        );
         // Fail CLOSED on an unreadable automation policy: it cannot prove the
         // merge is NOT required, and a wrong completion is irreversible whereas
         // holding self-heals on the next tick.
