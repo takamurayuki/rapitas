@@ -13,6 +13,9 @@ import type { PrDecisionSnapshot } from './auto-run/open-pr-files-cache-decision
 import type { AppApprovalReader } from '../supervision/decision-inbox-pr-approval';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
 import { evaluateHeadUnchangedHold } from './ci-repair-round/head-unchanged';
+import { AUTO_MERGE_HELD_CAUSE } from './record-only-causes';
+import { recordTransition } from './transition-recorder';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
 
 const log = createLogger('workflow:auto-merge-task-guard');
 
@@ -21,12 +24,20 @@ const log = createLogger('workflow:auto-merge-task-guard');
 // distinct reason is logged once; cleared when the guard lets the task through.
 const lastReason = new Map<string, string>();
 
+const UNSETTLED_PREFIX = 'ci_repair_unsettled:';
+/** `metadata.source` of the guard's own rows; hold-record's rows are not duplicates of them. */
+const HOLD_SOURCE = 'canContinueAutoMerge';
+// `taskId:reason` being recorded now, so overlapping calls cannot both insert the row.
+const recording = new Set<string>();
+
 /**
  * Whether the watcher may still merge / complete this task right now.
  *
  * Fails CLOSED on any DB error: a merge is irreversible, so an unreadable
  * state must not be read as permission. Logs the withholding reason once per
- * change of reason.
+ * change of reason. A `ci_repair_unsettled` refusal is warned and also kept as
+ * a transition, once per repair round and reason, whatever the PR's checks say.
+ * NOTE: that row is record-only; no merge decision reads it.
  *
  * @param taskId - Candidate task. / 対象タスクID
  * @param opts.mergeLanded - The PR is already merged; only a stop withholds the completion. / マージ済み
@@ -51,13 +62,73 @@ export async function canContinueAutoMerge(
     return true;
   }
   opts.onRefuse?.(reason);
-  if (lastReason.get(key) !== reason) {
+  const unsettled = reason.startsWith(UNSETTLED_PREFIX);
+  // A new row also warns: a new round may repeat the reason without the guard passing between.
+  const recorded = unsettled && (await recordUnsettledHold(taskId, reason));
+  if (recorded || lastReason.get(key) !== reason) {
     lastReason.set(key, reason);
     const fields = { taskId, reason, mergeLanded: !!opts.mergeLanded };
     if (err) log.warn({ ...fields, err }, '[auto-merge-guard] merge withheld');
+    // The file log drops info, and this hold needs to be traceable later.
+    else if (unsettled) log.warn(fields, '[auto-merge-guard] merge withheld');
     else log.info(fields, '[auto-merge-guard] merge withheld');
   }
   return false;
+}
+
+/**
+ * Keep an unsettled-round refusal as an `auto_merge_held` transition, unless the
+ * newest repair round already has the guard's row for this reason. Never throws:
+ * a failed record must not change the verdict, and the next refusal retries.
+ *
+ * @param taskId - Held task / 保留したタスク
+ * @param reason - Full guard reason code / ガードの理由コード
+ * @returns True when a row was submitted for writing / 行の書き込みを行った場合 true
+ */
+async function recordUnsettledHold(taskId: number, reason: string): Promise<boolean> {
+  const inFlight = `${taskId}:${reason}`;
+  if (recording.has(inFlight)) return false;
+  recording.add(inFlight);
+  try {
+    const repair = await prisma.workflowTransition.findFirst({
+      where: { taskId, cause: 'ci_repair' },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (!repair) return false;
+    // Read from the DB, not memory: "once per round" has to survive a restart.
+    const rows = await prisma.workflowTransition.findMany({
+      where: { taskId, cause: AUTO_MERGE_HELD_CAUSE, createdAt: { gt: repair.createdAt } },
+      select: { metadata: true },
+    });
+    if (rows.some((row) => isSameGuardHold(row.metadata, reason))) return false;
+    const status = await readHoldStatus(taskId);
+    await recordTransition({
+      taskId,
+      fromStatus: status,
+      toStatus: status,
+      actor: 'system',
+      cause: AUTO_MERGE_HELD_CAUSE,
+      phase: 'verify',
+      metadata: { reason, source: HOLD_SOURCE },
+    });
+    return true;
+  } catch (err) {
+    // NOTE: `heldReason`, not `reason` — this reports the record failing, not a refusal.
+    log.warn({ err, taskId, heldReason: reason }, '[auto-merge-guard] could not record the hold');
+    return false;
+  } finally {
+    recording.delete(inFlight);
+  }
+}
+
+function isSameGuardHold(metadata: string | null, reason: string): boolean {
+  try {
+    const meta = JSON.parse(metadata ?? '{}') as { reason?: unknown; source?: unknown };
+    return meta.source === HOLD_SOURCE && meta.reason === reason;
+  } catch {
+    return false;
+  }
 }
 
 /** The PR a merge is about to be sent for, as the candidate selected it (task 1537). */
