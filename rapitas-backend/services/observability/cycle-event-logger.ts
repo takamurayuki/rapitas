@@ -138,7 +138,14 @@ export type CycleEventName =
   // heavy command without the slot (wait limit) or freed it before the timed-out
   // child closed (kill grace) — the only two cases that may overlap heavy checks
   | 'verify.heavy_slot_fail_open'
-  | 'verify.heavy_slot_kill_grace_release';
+  | 'verify.heavy_slot_kill_grace_release'
+  // GitHub outage gate (task 1731): CI-based bounces, budgets and give-ups wait out an outage
+  | 'github.outage_started'
+  | 'github.outage_task_held'
+  | 'github.outage_nudged'
+  | 'github.outage_recovered'
+  | 'github.outage_rechecked'
+  | 'github.outage_long';
 
 /**
  * Optional structured fields attached to a cycle event. Keep keys short and

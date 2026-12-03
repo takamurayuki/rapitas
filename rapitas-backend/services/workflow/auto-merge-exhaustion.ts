@@ -17,6 +17,7 @@ import { recordTransition } from './transition-recorder';
 import { readHeadSha } from './auto-merge-checks';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { countWithFailClosed } from '../../utils/database/fail-closed-count';
+import { isGithubOutageHoldActive } from './github-outage/state';
 
 const log = createLogger('workflow:auto-merge-exhaustion');
 
@@ -205,6 +206,8 @@ export async function decideTerminalState(
     'auto-merge-total-blocks',
   );
   if (totalBlocks >= MAX_TOTAL_BLOCKS) {
+    // NOTE: task 1731 — no new give-up while GitHub is down; the watcher's gate holds the PR.
+    if (isGithubOutageHoldActive(taskId)) return { skip: false };
     const reason = `block budget exhausted (${totalBlocks} blocks all-time)`;
     await markExhausted(taskId, prNumber, cwd, reason);
     return { skip: true, kind: 'exhausted_now', reason };
