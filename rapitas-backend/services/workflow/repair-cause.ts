@@ -10,7 +10,7 @@
  * defect is the bounce caller's (verify-adversarial-review.ts).
  */
 import { isCapabilityAttributableFailure } from './routing-policy';
-import { stripNonEvidenceRegions } from './verify-scan-text';
+import { collectNonpassingRows, stripNonEvidenceRegions } from './verify-scan-text';
 
 /**
  * Why a bounce happened.
@@ -19,7 +19,8 @@ import { stripNonEvidenceRegions } from './verify-scan-text';
  * - infrastructure: the run could not be judged fairly (limits, timeouts,
  *   a broken environment). A stronger model would hit the same wall.
  * - requirements: the requirement or plan is at fault, not the code.
- * - unfounded: a review rejection whose grounds are missing or refuted.
+ * - unfounded: a review rejection whose grounds are missing or refuted, or a
+ *   tests-not-run claim rejection with no work failure beside it.
  */
 export type RepairCauseKind = 'capability' | 'infrastructure' | 'requirements' | 'unfounded';
 
@@ -94,6 +95,11 @@ const GENERIC_LABEL_LINE_RE =
 /** Prefix the adversarial diff review puts on its repair reason (verify-adversarial-review.ts). */
 const JURY_BOUNCE_PREFIX = '差分レビュー不合格';
 
+// NOTE: Mirrors the two tests-not-run messages of verify-claim.ts. Full match only:
+// a reason with further findings appended must keep the ordinary judgement.
+const TESTS_NOT_RUN_ONLY_RE =
+  /^verify-claim tests-not-run: job \S+ (?:has no passing, attributed test run \(ran=(?:true|false)\)|recorded no passed-test count; re-measure on the last commit)(?:\s+«[^»]*»)?$/;
+
 /** Drop failure names that are only the subject of code behaviour. */
 function stripFaultMentions(text: string): string {
   return text.replace(FAULT_MENTION_RE, ' ');
@@ -145,16 +151,12 @@ function reasonSegments(reason: string): string[] {
 }
 
 /**
- * Judge a verifier verdict from what it actually says: each statement is an
- * environment fault, a requirement defect, a specific failure of the work, or
- * neither (a bare verdict, a passing row, prose). Infrastructure / requirement
- * only when no specific work failure stands beside them.
+ * Each statement is an environment fault, a requirement defect, a specific
+ * failure of the work, or neither (a bare verdict, a passing row, prose).
+ * Infrastructure / requirement only when no specific work failure stands
+ * beside them; null when the statements name no cause at all.
  */
-function classifyVerdictText(reason: string, verifyContent?: string | null): RepairCauseKind {
-  const content = verifyContent?.trim() ? stripNonEvidenceRegions(verifyContent) : '';
-  const statements = [...reasonSegments(reason), ...content.split(/\r?\n/)]
-    .map((s) => s.trim())
-    .filter((s) => s && !/^#/.test(s));
+function judgeStatements(statements: string[]): RepairCauseKind | null {
   let infrastructure = 0;
   let requirements = 0;
   let workFailures = 0;
@@ -173,7 +175,22 @@ function classifyVerdictText(reason: string, verifyContent?: string | null): Rep
   if (workFailures > 0) return 'capability';
   if (infrastructure > 0) return 'infrastructure';
   if (requirements > 0) return 'requirements';
-  return 'capability';
+  return null;
+}
+
+/** Judge a verifier verdict from what it actually says; unnamed causes count against the work. */
+function classifyVerdictText(reason: string, verifyContent?: string | null): RepairCauseKind {
+  // NOTE: A tests-not-run rejection is about the claim, not the work (task 1712, a docs
+  // change, was raised to premium by it). Only marked rows are read: the claim block's
+  // `"failed":0` and RED-run prose are not failures, and the reason's job id is no cause.
+  if (TESTS_NOT_RUN_ONLY_RE.test(reason)) {
+    return judgeStatements(collectNonpassingRows(verifyContent ?? '')) ?? 'unfounded';
+  }
+  const content = verifyContent?.trim() ? stripNonEvidenceRegions(verifyContent) : '';
+  const statements = [...reasonSegments(reason), ...content.split(/\r?\n/)]
+    .map((s) => s.trim())
+    .filter((s) => s && !/^#/.test(s));
+  return judgeStatements(statements) ?? 'capability';
 }
 
 /**
@@ -185,6 +202,9 @@ function classifyVerdictText(reason: string, verifyContent?: string | null): Rep
  * - Any other verdict (machine gates included) is judged statement by
  *   statement over the reason AND the stored verify.md, because the
  *   validator's summary may be generic.
+ * - A reason that is only a verify-claim tests-not-run rejection is judged on
+ *   the verify.md's ❌ / ⚠️ rows alone, and is `unfounded` when they name no
+ *   cause.
  * Failure names that are only the subject of code behaviour never count as
  * an infrastructure fault.
  *

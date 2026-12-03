@@ -160,12 +160,6 @@
       "networkError": "A network error occurred",
       "googleAuthUrlFailed": "Failed to get the Google authentication URL"
     },
-    "loginForm": {
-      "usernameRequired": "Please enter your username",
-      "passwordRequired": "Please enter your password",
-      "passwordTooShort": "Password must be at least 6 characters",
-      "loginError": "An error occurred while logging in"
-    },
     "useSse": {
       "connectionError": "An error occurred with the SSE connection",
       "connectionErrorDetail": "A connection error occurred. Please check your network connection.",
@@ -186,10 +180,6 @@
     "useIdeaBox": {
       "fetchFailed": "Failed to fetch ideas",
       "submitFailed": "Failed to submit idea"
-    },
-    "useReportGenerator": {
-      "generateFailed": "Failed to generate the report ({status})",
-      "generateError": "An error occurred while generating the report"
     },
     "useScheduleReminders": {
       "eventAtTime": "You have an event at {time}"

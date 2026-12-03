@@ -2,16 +2,19 @@
  * shadow-scheduler
  *
  * The periodic pass of the shadow answers: judge the pending rows whose pause
- * was answered, count the pauses answered before they could be drafted, then
- * draft the waiting ones. One failing pause never stops the others. NOT
- * responsible for the drafting or the verdict rules themselves.
+ * was answered, count the pauses answered before they could be drafted, draft
+ * the waiting ones, then draft the missed ones with what is left of the draft
+ * limit, and finally run the delegation step when one is supplied. One failing
+ * pause never stops the others. NOT responsible for the drafting, verdict or
+ * delegation rules themselves.
  */
 import { createLogger } from '../../../config/logger';
-import { isAnswerRow } from '../answer-records/answer-record-group';
 import { upsertAnswerRecords } from '../answer-records/answer-record-store';
 import { generateShadowAnswer, type ShadowAnswerDeps } from './shadow-answer';
-import { judgeVariant } from './shadow-compare';
+import { backfillShadows } from './shadow-backfill';
+import { judgedRow } from './shadow-compare';
 import {
+  answersAfter,
   argumentsFor,
   createShadowRowOnce,
   fixShadowRow,
@@ -29,7 +32,7 @@ import {
 const log = createLogger('supervision:shadow-answers');
 
 const INTERVAL_MS = 60_000;
-/** Pauses drafted per pass: each costs two model calls. */
+/** Pauses drafted per pass, waiting and missed together: each costs two model calls. */
 const GENERATE_LIMIT = 3;
 const MISSED_WINDOW_MS = 24 * 60 * 60_000;
 
@@ -42,11 +45,16 @@ export interface ShadowPassDeps extends ShadowAnswerDeps {
   delegation?: (db: ShadowDb, now: Date) => Promise<unknown>;
 }
 
+/** Waiting task of the last draft; the next pass starts after it so failing ones cannot starve others. */
+let lastDraftedTaskId = 0;
+
 export interface PassResult {
   judged: number;
   closed: number;
   missed: number;
   generated: number;
+  /** Missed pauses drafted and judged afterwards. */
+  backfilled: number;
 }
 
 /** Fix one pending row if its pause has been answered or never will be. */
@@ -56,12 +64,7 @@ async function judgeOne(db: ShadowDb, { id, row }: StoredShadow, now: Date) {
   const { rows, records } = await readTaskRecords(db, row.taskId, now);
   const task = await db.task.findUnique({ where: { id: row.taskId }, select: { id: true } });
   if (!task) return close('task_missing');
-  const nextPause = rows.find(
-    (t) => t.toStatus === 'awaiting_question' && t.id > row.pauseTransitionId,
-  );
-  const answers = rows.filter(
-    (t) => isAnswerRow(t) && t.id > row.pauseTransitionId && (!nextPause || t.id < nextPause.id),
-  );
+  const { nextPause, answers } = answersAfter(rows, row.pauseTransitionId);
   if (answers.length === 0) return nextPause ? close('superseded') : null;
   const lastAnswer = Math.max(...answers.map((t) => t.createdAt.getTime()));
   if (now.getTime() - lastAnswer < JUDGE_SETTLE_MS) return null;
@@ -70,16 +73,7 @@ async function judgeOne(db: ShadowDb, { id, row }: StoredShadow, now: Date) {
   if (!row.variants) return null;
   // Saved before the verdict is fixed; a failed save leaves the row to the next pass.
   if ((await upsertAnswerRecords(db, [record])).failed > 0) return null;
-  const fixed = await fixShadowRow(db, id, {
-    ...row,
-    state: 'judged',
-    verdicts: {
-      withKnowledge: judgeVariant(row, row.variants.withKnowledge, record),
-      withoutKnowledge: judgeVariant(row, row.variants.withoutKnowledge, record),
-    },
-    answeredAt: record.answeredAt,
-    judgedAt: now.toISOString(),
-  });
+  const fixed = await fixShadowRow(db, id, judgedRow(row, row.variants, record, now));
   return fixed ? 'judged' : null;
 }
 
@@ -138,12 +132,12 @@ async function guarded<T>(taskId: number, step: () => Promise<T>): Promise<T | n
  * One pass. The cheap steps run first, so a slow model never delays a verdict.
  *
  * @param db - Prisma client slice. / クライアント
- * @param deps - Drafting replacements and the clock. / 差し替えと現在時刻
+ * @param deps - Drafting replacements, delegation step and the clock. / 差し替えと現在時刻
  * @returns What the pass wrote. / 書き込んだ件数
  */
 export async function runShadowPass(db: ShadowDb, deps: ShadowPassDeps = {}): Promise<PassResult> {
   const now = deps.now ?? new Date();
-  const result: PassResult = { judged: 0, closed: 0, missed: 0, generated: 0 };
+  const result: PassResult = { judged: 0, closed: 0, missed: 0, generated: 0, backfilled: 0 };
 
   const { stored } = await readShadowRows(db, { pendingOnly: true });
   for (const item of stored) {
@@ -167,9 +161,18 @@ export async function runShadowPass(db: ShadowDb, deps: ShadowPassDeps = {}): Pr
     select: { id: true, workflowStatus: true, themeId: true },
     orderBy: { id: 'asc' },
   });
-  let drafted = 0;
-  for (const task of waiting) {
-    if (drafted >= GENERATE_LIMIT) break;
+  const inTurn = [
+    ...waiting.filter((t) => t.id > lastDraftedTaskId),
+    ...waiting.filter((t) => t.id <= lastDraftedTaskId),
+  ];
+  // Counted when a draft starts: a failed or discarded draft has called the model too.
+  let started = 0;
+  for (const task of inTurn) {
+    if (started >= GENERATE_LIMIT) break;
+    const onDraftStart = () => {
+      started += 1;
+      lastDraftedTaskId = task.id;
+    };
     const outcome = await guarded(task.id, async () => {
       const pauses = await db.workflowTransition.findMany({
         where: { taskId: task.id, toStatus: 'awaiting_question' },
@@ -177,12 +180,11 @@ export async function runShadowPass(db: ShadowDb, deps: ShadowPassDeps = {}): Pr
       });
       const pause = pauses[pauses.length - 1];
       if (!pause || (await hasRow(db, task.id, pause.id))) return null;
-      return generateShadowAnswer(db, task.id, pause.id, deps);
+      return generateShadowAnswer(db, task.id, pause.id, { ...deps, onDraftStart });
     });
-    // Only drafts that reached the model use up the limit.
-    if (outcome === 'created' || outcome === 'discarded') drafted += 1;
     if (outcome === 'created') result.generated += 1;
   }
+  result.backfilled = await backfillShadows(db, deps, GENERATE_LIMIT - started, guarded);
   if (deps.delegation) {
     // Last, so a draft made in this pass can be applied in the same pass.
     await deps
@@ -200,7 +202,7 @@ let inFlight: Promise<PassResult> | null = null;
  * Run a pass, never two at once in this process.
  *
  * @param db - Prisma client slice. / クライアント
- * @param deps - Drafting replacements. / 差し替え
+ * @param deps - Drafting replacements and delegation step. / 差し替え
  * @returns The running pass when one is already underway. / 実行中の見回り
  */
 export function syncShadowAnswers(db: ShadowDb, deps: ShadowPassDeps = {}): Promise<PassResult> {

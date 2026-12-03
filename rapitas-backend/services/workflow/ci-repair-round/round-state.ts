@@ -95,6 +95,28 @@ export function deriveCiRepairRound(rows: readonly RoundTransitionRow[]): CiRepa
   return { inRound, failedHeadSha, publish };
 }
 
+/**
+ * Check names the newest `ci_repair` row failed on (task 1754); in the same
+ * instant the larger id is the newer row.
+ *
+ * @param rows - Transition rows of the task (any order) / タスクの遷移行
+ * @returns String entries of its `metadata.failedChecks`, else [] / 失敗した検査名、なければ空
+ */
+export function latestFailedChecks(
+  rows: ReadonlyArray<{
+    id?: number;
+    cause: string | null;
+    createdAt: Date;
+    metadata: string | null;
+  }>,
+): string[] {
+  const repair = rows
+    .filter((r) => r.cause === CI_REPAIR_CAUSE)
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (b.id ?? 0) - (a.id ?? 0))[0];
+  const failed = parseMeta(repair?.metadata ?? null).failedChecks;
+  return Array.isArray(failed) ? failed.filter((v): v is string => typeof v === 'string') : [];
+}
+
 /** Minimal DB shape so tests can pass a fake instead of Prisma. */
 export interface RoundDb {
   workflowTransition: {

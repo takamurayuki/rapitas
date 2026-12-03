@@ -21,12 +21,24 @@ export const SHADOW_TEXT_MAX_CHARS = 2_000;
 /** Wait after the last answer transition, so the answer's writes are complete. */
 export const JUDGE_SETTLE_MS = 2 * 60_000;
 
+/** An answer appended to question.md (`## 回答`, optionally with a label). */
+export const ANSWER_HEADING = /^#{1,3}[^\S\r\n]*回答[^\S\r\n]*(?:[（(][^\r\n]*)?\r?$/m;
+
 /** `pending` waits for the operator; the other three are final. */
 export type ShadowState = 'pending' | 'judged' | 'missed' | 'closed';
 export type VerdictValue = 'match' | 'mismatch' | 'indeterminate';
 export type ShadowVariantName = 'withKnowledge' | 'withoutKnowledge';
 /** Why a row will never be judged. */
 export type ShadowClosedReason = 'task_missing' | 'auto_answered' | 'superseded';
+
+/** Why the question text of a missed pause cannot be read as it was before the answer. */
+export type PreAnswerError =
+  | 'ambiguous_version'
+  | 'no_version'
+  | 'empty'
+  | 'answer_included'
+  | 'broken_options'
+  | 'question_replaced';
 
 /** One draft answer of ラピ. */
 export interface ShadowVariant {
@@ -63,6 +75,10 @@ export interface ShadowRow {
   closedReason: ShadowClosedReason | null;
   answeredAt: string | null;
   judgedAt: string | null;
+  /** True when the drafts were made after the operator's answer. */
+  backfilled?: boolean;
+  /** Set on a missed row that will never be drafted. */
+  preAnswerError?: PreAnswerError;
 }
 
 /** The AssistantAction columns the shadow modules read. */
