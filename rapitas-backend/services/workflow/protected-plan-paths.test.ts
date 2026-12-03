@@ -18,6 +18,17 @@ describe('全体 glob の宣言境界', () => {
     ['.\\**', '**'],
     ['**.ts', '**.ts'],
     ['**.prisma', '**.prisma'],
+    ['services/agents/verificatio?/x.ts', 'services/agents/verificatio?/x.ts'],
+    ['services/agents', 'services/agents'],
+    ['rapitas-backend', 'rapitas-backend'],
+    ['services', 'services'],
+    ['services/workflow', 'services/workflow'],
+    ['scripts', 'scripts'],
+    ['.github', '.github'],
+    ['prisma', 'prisma'],
+    ['rapitas-backend/services/agents', 'rapitas-backend/services/agents'],
+    ['./services//agents', 'services//agents'],
+    ['services//agents/verificatio?/x.ts', 'services//agents/verificatio?/x.ts'],
   ])('再帰 glob %s は保護対象を包含する', (path, normalized) => {
     const plan = [
       '```json:plan-declaration',
@@ -27,7 +38,16 @@ describe('全体 glob の宣言境界', () => {
     expect(findProtectedPlanPaths(plan)).toEqual([normalized]);
   });
 
-  test.each(['*', '*.ts', '*.prisma', 'src**'])('保護対象を包含しない %s は保留しない', (path) => {
+  test.each([
+    '*',
+    '?',
+    '*.ts',
+    '*.prisma',
+    'src**',
+    'services/agent',
+    'rapitas-backend-other',
+    'prisma/schema.desktop',
+  ])('保護対象を包含しない %s は保留しない', (path) => {
     const plan = [
       '```json:plan-declaration',
       JSON.stringify({ version: 1, files: [path] }),

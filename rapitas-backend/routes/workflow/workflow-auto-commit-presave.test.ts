@@ -131,6 +131,21 @@ test('protected path outside the plan is a hard failure (no save)', async () => 
   expect(r.summary).toContain('tamper=NG(1)');
 });
 
+test.each([
+  ['src/foo.ts', false],
+  ['.husky/pre-commit', true],
+])('with a declaration of %s, a prose-named protected file gives tamper ok=%p', async (f, ok) => {
+  changedFixture = ['.husky/pre-commit'];
+  planFixture = [
+    '- `.husky/` は変更しません',
+    '```json:plan-declaration',
+    JSON.stringify({ version: 1, files: [f] }),
+    '```',
+  ].join('\n');
+  const r = await runPreSaveChecks({ taskId: 1, gitCwd: dir, preferredBaseBranch: 'develop' });
+  expect(r.tamper?.ok).toBe(ok);
+});
+
 test('secret material by name or content is a hard failure; .env.example is allowed', async () => {
   changedFixture = ['.env', '.env.example', 'src/leak.ts', 'src/a.ts'];
   planFixture = null;
