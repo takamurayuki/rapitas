@@ -29,11 +29,12 @@ const lastReason = new Map<string, string>();
  *
  * @param taskId - Candidate task. / 対象タスクID
  * @param opts.mergeLanded - The PR is already merged; only a stop withholds the completion. / マージ済み
+ * @param opts.onRefuse - Receives the reason on every refusal, not only on a change. / 拒否理由の受け取り
  * @returns True when the merge/completion may proceed. / 続行してよい場合 true
  */
 export async function canContinueAutoMerge(
   taskId: number,
-  opts: { mergeLanded?: boolean } = {},
+  opts: { mergeLanded?: boolean; onRefuse?: (reason: string) => void } = {},
 ): Promise<boolean> {
   const key = `${taskId}:${opts.mergeLanded ? 'landed' : 'merge'}`;
   let reason: string | null;
@@ -48,6 +49,7 @@ export async function canContinueAutoMerge(
     lastReason.delete(key);
     return true;
   }
+  opts.onRefuse?.(reason);
   if (lastReason.get(key) !== reason) {
     lastReason.set(key, reason);
     const fields = { taskId, reason, mergeLanded: !!opts.mergeLanded };
