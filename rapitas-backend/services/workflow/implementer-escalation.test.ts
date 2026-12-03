@@ -12,13 +12,13 @@ mock.module('../../config/logger', () => ({ createLogger: () => noopLogger }));
 let events: Array<{ payload: unknown; createdAt: Date }> = [];
 let runRows: Array<{ modelName: string | null; createdAt: Date }> = [];
 let planChangedAt: Date | null = null;
-let failing: 'timeline' | 'runs' | 'window' | null = null;
+let failing: 'timeline' | 'runs' | 'window' | 'both-sync-runs' | null = null;
 
 mock.module('../memory/timeline', () => ({
   appendEvent: async () => ({ id: 1 }),
   deleteEvents: async () => 0,
   queryEvents: async () => {
-    if (failing === 'timeline') throw new Error('timeline down');
+    if (failing === 'timeline' || failing === 'both-sync-runs') throw new Error('timeline down');
     // Newest first, like the real query.
     return { events: [...events].reverse(), total: events.length, limit: 100, offset: 0 };
   },
@@ -26,9 +26,12 @@ mock.module('../memory/timeline', () => ({
 mock.module('../../config/database', () => ({
   prisma: {
     agentExecution: {
-      findMany: async () => {
-        if (failing === 'runs') throw new Error('db down');
-        return runRows;
+      // Not async: 'both-sync-runs' must throw synchronously, like a client
+      // that has no such model at all.
+      findMany: () => {
+        if (failing === 'both-sync-runs') throw new Error('no such model');
+        if (failing === 'runs') return Promise.reject(new Error('db down'));
+        return Promise.resolve(runRows);
       },
     },
     workflowTransition: {
@@ -260,6 +263,13 @@ describe('loadImplementerSignals', () => {
       expect((await loadImplementerSignals('implementer', 7)).escalation).toBeNull();
     },
   );
+
+  test('実行の読み取りが同期的に失敗しても、実測の読み取りの失敗を取りこぼさない', async () => {
+    failing = 'both-sync-runs';
+    expect((await loadImplementerSignals('implementer', 7)).escalation).toBeNull();
+    // bun fails the test if a rejection is left unhandled by the next tick.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
 
   test('壊れた payload は読み飛ばす', async () => {
     events = [{ createdAt: at(1), payload: null }, ...events];

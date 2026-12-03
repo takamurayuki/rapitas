@@ -170,21 +170,21 @@ async function readEscalation(taskId: number): Promise<ImplementerEscalation | n
     select: { createdAt: true },
   });
   const since = planChange?.createdAt?.getTime() ?? Number.NEGATIVE_INFINITY;
-  const [{ events }, runs] = await Promise.all([
-    queryEvents({
-      eventType: 'verification_measured',
-      correlationId: `task-${taskId}`,
-      limit: MEASUREMENT_LIMIT,
-    }),
-    prisma.agentExecution.findMany({
-      where: {
-        ...NOT_REVIEW_COST_ROW,
-        session: { mode: 'workflow-implementer', config: { taskId } },
-      },
-      select: { modelName: true, createdAt: true },
-      orderBy: { createdAt: 'desc' },
-    }),
-  ]);
+  // NOTE: Awaited one after the other, not Promise.all: a synchronous throw while
+  // building the array would orphan the first rejection (unhandled in CI).
+  const { events } = await queryEvents({
+    eventType: 'verification_measured',
+    correlationId: `task-${taskId}`,
+    limit: MEASUREMENT_LIMIT,
+  });
+  const runs = await prisma.agentExecution.findMany({
+    where: {
+      ...NOT_REVIEW_COST_ROW,
+      session: { mode: 'workflow-implementer', config: { taskId } },
+    },
+    select: { modelName: true, createdAt: true },
+    orderBy: { createdAt: 'desc' },
+  });
   const measurements = events
     .map((e) => e.payload as MeasurementSample | null)
     .filter(
