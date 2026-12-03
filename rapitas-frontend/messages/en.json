@@ -2830,6 +2830,7 @@
       "autoApproveTooltipOff": "Auto-approve plan: OFF (manual approval required)",
       "autoApproveBadge": "Auto-approve {state}",
       "workflowDisabledToggle": {
+        "offChip": "No workflow",
         "onTooltip": "Workflow: OFF (implements directly, without research.md / plan.md)",
         "offTooltip": "Workflow: ON (runs the research / plan / verify phases as usual)",
         "lockedTooltip": "This can't be changed once the task's execution has started",
