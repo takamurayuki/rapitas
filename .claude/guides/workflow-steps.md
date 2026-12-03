@@ -29,7 +29,6 @@ Resume only after the user answers.
 
 ## Step 2 — Plan (`plan.md`)
 
-
 Save a checklist-based plan. Status auto-transitions to `plan_created`.
 
 Required sections:
