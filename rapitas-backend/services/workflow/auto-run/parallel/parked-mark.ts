@@ -10,7 +10,7 @@
  */
 
 /** Why a task was parked. */
-export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator' | 'approval';
+export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator' | 'approval' | 'decision';
 
 // NOTE: 'approval' (task 1736) — a plan waiting for a human gives its slot back and waits here.
 const PARK_KINDS: ReadonlyArray<ParkKind> = [
@@ -19,6 +19,8 @@ const PARK_KINDS: ReadonlyArray<ParkKind> = [
   'dependency',
   'operator',
   'approval',
+  // Task 1595: a selected, not yet dequeued task that came to wait on a human.
+  'decision',
 ];
 
 /** Every parked mark starts with this; buildParkResult keeps `parked` the first key. */
@@ -59,6 +61,8 @@ export interface ParkHoldInputs {
   openPrerequisiteCount?: number;
   /** The parked task's workflowStatus (approval waits); null when the task is gone. */
   workflowStatus?: string | null;
+  /** Whether the parked task still waits on a human (decision waits). */
+  decisionPending?: boolean;
 }
 
 /** A stored result as a plain JSON object, or null when it is not one. */
@@ -190,5 +194,8 @@ export function isParkStillHeld(mark: ParkMark, inputs: ParkHoldInputs): boolean
       // Approved, revised or turned into a question all leave plan_created; a rejection does not.
       if (inputs.workflowStatus === undefined) return true;
       return inputs.workflowStatus === 'plan_created';
+    case 'decision':
+      // Only a positive "nothing to decide" ends the wait.
+      return inputs.decisionPending !== false;
   }
 }

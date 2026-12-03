@@ -156,3 +156,19 @@ describe('approval (task 1736): a plan waiting for a human gives its slot back',
     expect(isParkStillHeld(approval, { now: far, workflowStatus: 'plan_created' })).toBe(true);
   });
 });
+
+describe('decision (task 1595): a selected task waiting on a human gives its slot back', () => {
+  const decision = mark({ kind: 'decision', reason: 'waiting on a human decision' });
+
+  test('round-trips through the stored result', () => {
+    expect(parseParkResult(buildParkResult(decision))).toEqual(decision);
+  });
+
+  test.each([
+    [true, true],
+    [undefined, true],
+    [false, false],
+  ] as const)('decisionPending %p → held %p', (decisionPending, held) => {
+    expect(isParkStillHeld(decision, { now: NOW, decisionPending })).toBe(held);
+  });
+});

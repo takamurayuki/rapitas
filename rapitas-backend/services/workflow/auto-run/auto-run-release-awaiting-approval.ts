@@ -105,7 +105,14 @@ async function readState(
   }
 }
 
-async function hasInFlightAgent(prisma: PrismaClient, taskId: number): Promise<boolean> {
+/**
+ * Whether an agent execution may still be live for the task; true when unreadable.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param taskId - Task to check / 対象タスク
+ * @returns True when in flight or unknown / 実行中か不明なら true
+ */
+export async function hasInFlightAgent(prisma: PrismaClient, taskId: number): Promise<boolean> {
   try {
     const rows = await prisma.agentExecution.findMany({
       where: { status: { in: IN_FLIGHT_EXECUTION_STATUSES }, session: { config: { taskId } } },
@@ -119,7 +126,19 @@ async function hasInFlightAgent(prisma: PrismaClient, taskId: number): Promise<b
   }
 }
 
-async function holdsSlot(prisma: PrismaClient, themeId: number, taskId: number): Promise<boolean> {
+/**
+ * Whether the task is the theme's head or a companion; false when the set is unreadable.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param themeId - Theme / テーマID
+ * @param taskId - Task to check / 対象タスク
+ * @returns True when the task holds a slot / 枠を持っていれば true
+ */
+export async function holdsSlot(
+  prisma: PrismaClient,
+  themeId: number,
+  taskId: number,
+): Promise<boolean> {
   const set = await readThemeActiveSet(prisma, themeId);
   if (!set.readable) return false;
   return set.headTaskId === taskId || set.companions.some((c) => c.taskId === taskId);
