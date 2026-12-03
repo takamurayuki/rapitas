@@ -36,7 +36,11 @@ mock.module('../../services/task/task-mutations', () => ({
 }));
 
 const { createAssistantTaskCreateRoutes } = await import('./assistant-task-create');
-const { FIXED_CRITERIA } = await import('../../services/assistant/supervisor-draft');
+const { FIXED_CRITERIA, buildSupervisorDraft } =
+  await import('../../services/assistant/supervisor-draft');
+const { COMPLETENESS_CRITERIA, ISOLATION_CAUTION } =
+  await import('../../services/assistant/supervisor-draft-criteria');
+const { source } = await import('../../services/assistant/status/status-source.fixture');
 
 const app = new Elysia({ prefix: '/assistant' }).use(
   createAssistantTaskCreateRoutes({
@@ -115,5 +119,102 @@ describe('POST /assistant/task-create with a supervisor-grade draft', () => {
     const ac = created[0].acceptanceCriteria as string[];
     expect(ac).not.toContain(FIXED_CRITERIA[0]);
     expect(prerequisiteCalls).toEqual([]);
+  });
+});
+
+describe('POST /assistant/task-create and the completeness criteria (task 1744)', () => {
+  const HEAD = [...FIXED_CRITERIA, ...COMPLETENESS_CRITERIA];
+  const PROPOSED = '結果が一覧に表示されることをテストで示す';
+  const base = { themeId: 1, draftKind: 'supervisor', acceptanceCriteria: [PROPOSED] };
+
+  async function filed(task: Record<string, unknown>) {
+    const { status } = await create({ confirmed: true, task: { ...base, ...task } });
+    expect(status).toBe(200);
+    return {
+      jury: created[0].acceptanceCriteria as string[],
+      person: created[0].userAcceptanceChecks as string[],
+    };
+  }
+
+  test.each([
+    '残った開発プロセスを停止する',
+    '不要なブランチを消す',
+    '古い一時ファイルを掃除する',
+    'DB の行と実ファイルを照合する',
+  ])('%s: files the two added criteria even when the card lost them', async (title) => {
+    const { jury, person } = await filed({ title });
+    expect(jury.slice(0, 4)).toEqual(HEAD);
+    // An errand-like title (掃除) hands the other criteria to the person.
+    expect([...jury, ...person]).toContain(PROPOSED);
+  });
+
+  test('the draft the server built is filed with the added criteria', async () => {
+    const draft = await buildSupervisorDraft(source(), {
+      text: '残ったプロセスを止めるタスクを起票して',
+      title: '残ったプロセスを止める',
+      doItems: [],
+      outOfScope: [],
+      proposedCriteria: [PROPOSED],
+    });
+    const { jury } = await filed({
+      title: '残ったプロセスを止める',
+      description: draft.description,
+      acceptanceCriteria: [...draft.fixedCriteria, PROPOSED],
+    });
+    expect(jury).toEqual([...HEAD, PROPOSED]);
+  });
+
+  test('keeps criteria the card showed in the jury column after the title was edited', async () => {
+    const { jury, person } = await filed({
+      title: '画面の文言を直す',
+      acceptanceCriteria: [PROPOSED, COMPLETENESS_CRITERIA[0]],
+    });
+    expect(jury.slice(0, 4)).toEqual(HEAD);
+    for (const c of COMPLETENESS_CRITERIA) expect(person).not.toContain(c);
+  });
+
+  test('an errand stays an errand despite the isolation caution in its description', async () => {
+    const description = ['## 目的', '「倉庫の掃除」', '', '## 注意', `- ${ISOLATION_CAUTION}`].join(
+      '\n',
+    );
+    const mine = '倉庫の床がきれいになったことを自分で見る';
+    const { jury, person } = await filed({
+      title: '倉庫の掃除',
+      description,
+      acceptanceCriteria: [mine],
+    });
+    expect(jury).toEqual(HEAD);
+    expect(person).toEqual([mine]);
+    // The caution is left out of the classification only, not of the task.
+    expect(created[0].description).toBe(description);
+  });
+
+  test('words only under 背景, 範囲外 or 注意 add nothing', async () => {
+    const description = [
+      '## 目的',
+      '「画面の文言を直す」',
+      '## 背景',
+      '- #1 古いログを削除する（状態: todo）',
+      '## やること',
+      '1. 文言を直す',
+      '## 範囲外',
+      '- 一時ファイルを掃除する',
+      '## 注意',
+      '- 実ファイルを照合する',
+    ].join('\n');
+    const { jury } = await filed({ title: '画面の文言を直す', description });
+    for (const c of COMPLETENESS_CRITERIA) expect(jury).not.toContain(c);
+  });
+
+  test('a task without draftKind gets neither the fixed nor the added criteria', async () => {
+    await create({
+      confirmed: true,
+      task: { title: '古い一時ファイルを掃除する', themeId: 1, acceptanceCriteria: [PROPOSED] },
+    });
+    const all = [
+      ...(created[0].acceptanceCriteria as string[]),
+      ...(created[0].userAcceptanceChecks as string[]),
+    ];
+    for (const c of HEAD) expect(all).not.toContain(c);
   });
 });
