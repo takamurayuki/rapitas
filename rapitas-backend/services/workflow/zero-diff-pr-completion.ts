@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import type { ValidationResult } from './phase-output-validator';
+import { namesConflictOf } from './zero-diff-pr-intent';
 import { checkVerifyClaim, parseVerifyClaim, type MeasuredVerification } from './verify-claim';
 
 const execFileAsync = promisify(execFile);
@@ -100,32 +101,6 @@ const defaultDeps: ZeroDiffDeps = {
 };
 
 const PR_FIELDS = 'number,state,mergedAt,mergeable,mergeStateStatus,headRefOid';
-const RESOLVES = String.raw`(?!\d)\s*(?:「[^」]*」)?\s*の(?:マージ)?競合を(?:解消|解決|解く|解い)`;
-const SENTENCE_END = /[。．！？!?\n]/;
-/** Only a bare statement, a list marker or a goal label may precede it (「- 目的:」「1.」). */
-const LEAD_IN = /^\s*(?:[-*・]|\d+[.)．])?\s*(?:(?:目的|ゴール|やること|依頼|内容)\s*[:：]\s*)?$/;
-/** Anywhere in the text: rules it out, assigns it elsewhere or cites an example. */
-const EXCLUSION =
-  /対象外|範囲外|スコープ外|以外|除|不要|しない|行わない|[別他]の?タスク|例[:：え]|例として|の例/;
-/** Present/imperative endings only: a past tense (した/た) records work already done. */
-const AFFIRMATIVE_TAIL = /^(?:する|します|して|て)?(?:ください|下さい)?\s*$/;
-
-/**
- * Whether title or description says the task resolves THIS PR's conflict.
- * NOTE: Allowlisted lead-in and ending; any exclusion cue in the text vetoes it.
- */
-function namesConflictOf(text: string | null | undefined, prNumber: number): boolean {
-  const source = text ?? '';
-  if (EXCLUSION.test(source)) return false;
-  for (const m of source.matchAll(new RegExp(String.raw`PR\s*#${prNumber}` + RESOLVES, 'g'))) {
-    const at = m.index ?? 0;
-    const head = source.slice(0, at).split(SENTENCE_END).pop() ?? '';
-    const tail = source.slice(at + m[0].length).split(SENTENCE_END)[0] ?? '';
-    if (LEAD_IN.test(head) && AFFIRMATIVE_TAIL.test(tail)) return true;
-  }
-  return false;
-}
-
 /**
  * Classify a task's empty-diff completion against its target PR.
  *

@@ -253,10 +253,26 @@ describe('classifyZeroDiffTarget', () => {
       '依頼文の例: PR #1804 の競合を解消。実際の依頼対象はPR #1900。',
       '対応しない項目: PR #1804 の競合を解消',
       'PR #1804 の競合を解消する。これは別タスクで行う。',
-      'PR #1804 の競合を解消する。古い手順は不要',
       '担当者Aが PR #1804 の競合を解消する',
+      'PR #1804 の競合を解消する（対象外）',
+      'PR #1804 の競合を解消する。ただし本タスクの対象外',
+      'PR #1804 の競合を解消し、確認しない',
+      'PR #1804 の競合を解消する。実際の依頼対象はPR #1900。',
     ]) {
       expect(await kindFor('資料を更新', description)).toBe('not_applicable');
+    }
+    // Constraints about OTHER things beside a real request keep it a request.
+    for (const description of [
+      'PR #1804 の競合を解消する。不要な変更は行わない。',
+      'PR #1804 の競合を解消する。既存のテストは削除しない。',
+      'PR #1804 の競合を解消する。別のタスクには変更を加えない。',
+      'PR #1804 の競合を解消する（機能追加は含まない）。',
+      '目的：PR #1804 の競合を解消し、マージ可能にする。',
+      'PR #1804 の競合を解消すること。',
+      'PR #1804 の競合を解消する。古い手順は不要',
+      'PR #1804 の競合を解消する。これまでの変更は削除しない。',
+    ]) {
+      expect(await kindFor('資料を更新', description)).toBe('confirmed');
     }
     expect(await kindFor(fix, '- 目的: PR #1804 の競合を解消する')).toBe('confirmed');
     expect(await kindFor(fix, '1. PR #1804 の競合を解く')).toBe('confirmed');
