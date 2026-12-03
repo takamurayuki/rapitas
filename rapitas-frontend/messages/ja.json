@@ -7370,5 +7370,26 @@
       "needsHuman": "食い違う知識があり、人の判断が必要です",
       "omitted": "ほか {count} 件のタスクは根拠を省略"
     }
+  },
+  "rapiDecisionApproval": {
+    "approve": "承認してマージに進める",
+    "confirmTitle": "この先頭コミットを承認します。マージは取り消せません。",
+    "pr": "{repository} の PR #{number}",
+    "head": "先頭: {sha}",
+    "files": "変更する保護パス",
+    "confirm": "確定",
+    "cancel": "やめる",
+    "sending": "送信中…",
+    "approved": "承認を記録しました",
+    "changesRequested": "GitHub で差し戻し（Changes requested）が残っているため、承認できません。",
+    "error": {
+      "not_candidate": "このタスクの未マージ PR ではありません。",
+      "lookup_failed": "GitHub から PR を読み取れませんでした。",
+      "not_open": "PR は開いていません。",
+      "no_protected_path": "PR は保護パスを変更していません。",
+      "head_changed": "PR の先頭が変わりました。内容を確認し直してください。",
+      "changes_requested": "GitHub の差し戻しが解かれていません。",
+      "unknown": "承認を記録できませんでした。"
+    }
   }
 }
