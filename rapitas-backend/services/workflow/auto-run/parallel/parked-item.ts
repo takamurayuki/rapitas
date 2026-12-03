@@ -8,6 +8,7 @@
  * Not responsible for releasing the theme slot (park-release.ts).
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
+import { isTaskDecisionPending } from './decision-wait';
 import {
   PARK_RESULT_PREFIX,
   buildParkResult,
@@ -35,6 +36,8 @@ export interface ParkedItem {
 export interface ParkInputDeps {
   /** Unfinished prerequisites of a task (default: task-dependencies). */
   openPrerequisiteCount?: (taskId: number) => Promise<number>;
+  /** Whether a task waits on a human (default: isTaskDecisionPending). */
+  decisionPending?: (taskId: number) => Promise<boolean>;
   now?: () => Date;
 }
 
@@ -220,6 +223,10 @@ export async function loadParkHoldInputs(
         select: { workflowStatus: true },
       });
       inputs.workflowStatus = row?.workflowStatus ?? null;
+    } else if (item.mark.kind === 'decision') {
+      inputs.decisionPending = deps.decisionPending
+        ? await deps.decisionPending(item.taskId)
+        : await isTaskDecisionPending(prisma, item.taskId);
     }
   } catch {
     // Unreadable input: the field stays unset and the item keeps waiting.
