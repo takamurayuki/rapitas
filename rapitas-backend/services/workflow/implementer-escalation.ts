@@ -141,7 +141,7 @@ export function judgeImplementerEscalation(
     .sort((a, b) => Date.parse(a.measuredAt) - Date.parse(b.measuredAt))
     .forEach((m) => {
       const measuredAt = Date.parse(m.measuredAt);
-      const run = orderedRuns.filter((r) => r.createdAt.getTime() < measuredAt).at(-1);
+      const run = orderedRuns.filter((r) => r.createdAt.getTime() < measuredAt).slice(-1)[0];
       if (run) byRun.set(run, m);
     });
   const isStandard = (run: ImplementerRun): boolean => {
