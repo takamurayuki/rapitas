@@ -41,14 +41,19 @@ import { resolveForbiddenChangePlanHold } from '../forbidden-change-plan-hold';
 import { isManualPlanApprovalHeld } from '../plan-auto-approve';
 import { isAutoResumablePauseStatus, narrowAutoRunStatus } from './theme-auto-run-types';
 import { releaseThemeSlot } from './parallel/theme-active-set';
+import { parkApprovalWait, type ApprovalParkHooks } from './auto-run-release-awaiting-approval';
 
 const log = createLogger('workflow:approval-pause-release');
 
 /** Transition cause recorded when an approval pause is released. */
 export const APPROVAL_PAUSE_RELEASE_CAUSE = 'approval_pause_released';
 
-/** Why the pause can never be lifted automatically. */
-export type ApprovalPauseReleaseReason = 'operator_excluded' | 'forbidden_change_hold';
+/** Why the pause is released. */
+export type ApprovalPauseReleaseReason =
+  | 'operator_excluded'
+  | 'forbidden_change_hold'
+  | 'plan_rejected'
+  | 'approval_wait';
 
 /** Everything the decision needs, so it stays pure and directly testable. */
 export interface ApprovalPauseFacts {
@@ -62,19 +67,22 @@ export interface ApprovalPauseFacts {
   forbiddenChangeHeld: boolean;
   /** Whether a human rejected the plan. / 人間が計画を却下したか */
   manualRejectionHeld: boolean;
+  /** Whether the task is still at plan_created. / 計画の承認待ちの状態か */
+  planCreated: boolean;
+  /** Whether an agent for the task is in flight (or unknown). / 実行中のエージェントがあるか */
+  inFlight: boolean;
 }
 
 /** The release to perform, or null to keep waiting. */
 export interface ApprovalPauseRelease {
-  /** Which condition makes the wait unliftable. / 解放理由 */
+  /** Why the pause is released. / 解放理由 */
   reason: ApprovalPauseReleaseReason;
   /**
-   * Whether the release must also take the task out of selection.
-   * Without it the selector re-picks the task and it re-pauses immediately —
-   * the queue-spin failure mode seen on an untagged queue item.
-   * / 解放と同時に選定除外を書く必要があるか
+   * Whether the release parks the item with an `approval` mark (task 1736) instead of
+   * cancelling it. A parked item returns to selection by itself once a human decides.
+   * / 待機印で解放するか（false は項目を取り消す従来の解放）
    */
-  excludeFromAutoRun: boolean;
+  park: boolean;
 }
 
 /**
@@ -90,17 +98,28 @@ export function decideApprovalPauseRelease(facts: ApprovalPauseFacts): ApprovalP
   // The existing resume path owns an approved plan; releasing here would race it.
   if (facts.planApproved) return null;
   // The operator already said "do not select this task", so nothing will be
-  // re-picked and there is nothing left to write.
-  if (facts.autoRunExcluded) {
-    return { reason: 'operator_excluded', excludeFromAutoRun: false };
-  }
-  // A rejected plan recovers through revise-plan, which re-dispatches the
-  // planner — excluding it from selection would break that path.
-  if (facts.manualRejectionHeld) return null;
-  if (facts.forbiddenChangeHeld) {
-    return { reason: 'forbidden_change_hold', excludeFromAutoRun: true };
-  }
-  return null;
+  // re-picked: cancel the item as before.
+  if (facts.autoRunExcluded) return { reason: 'operator_excluded', park: false };
+  // Only a plan still waiting with no live agent may be parked; anything else keeps the pause.
+  if (!facts.planCreated || facts.inFlight) return null;
+  // NOTE: Task 1736 replaced the forbidden-change exclusion (autoRunExcluded=true) with an
+  // approval park — the exclusion was never undone on approval, so the task never resumed. A
+  // rejected plan is parked too (decision d1): it waits without a slot until it is revised.
+  if (facts.forbiddenChangeHeld) return { reason: 'forbidden_change_hold', park: true };
+  if (facts.manualRejectionHeld) return { reason: 'plan_rejected', park: true };
+  return { reason: 'approval_wait', park: true };
+}
+
+async function readInFlight(taskId: number, prisma: PrismaClient): Promise<boolean> {
+  const rows = await prisma.agentExecution.findMany({
+    where: {
+      status: { in: ['running', 'pending', 'waiting_for_input'] },
+      session: { config: { taskId } },
+    },
+    select: { id: true },
+    take: 1,
+  });
+  return rows.length > 0;
 }
 
 /**
@@ -120,13 +139,17 @@ export async function resolveApprovalPauseFacts(
   pauseStatus: string,
   prisma: PrismaClient,
 ): Promise<ApprovalPauseFacts> {
-  const [planApproved, task, forbiddenHold, manualRejectionHeld] = await Promise.all([
+  const [planApproved, task, forbiddenHold, manualRejectionHeld, inFlight] = await Promise.all([
     isTaskPlanApproved(taskId, prisma).catch(() => true),
     prisma.task
-      .findUnique({ where: { id: taskId }, select: { autoRunExcluded: true } })
+      .findUnique({
+        where: { id: taskId },
+        select: { autoRunExcluded: true, workflowStatus: true },
+      })
       .catch(() => null),
     resolveForbiddenChangePlanHold(taskId).catch(() => null),
     isManualPlanApprovalHeld(taskId).catch(() => true),
+    readInFlight(taskId, prisma).catch(() => true),
   ]);
   return {
     pauseStatus,
@@ -134,12 +157,15 @@ export async function resolveApprovalPauseFacts(
     autoRunExcluded: !!task?.autoRunExcluded,
     forbiddenChangeHeld: !!forbiddenHold,
     manualRejectionHeld,
+    planCreated: task?.workflowStatus === 'plan_created',
+    inFlight,
   };
 }
 
 /**
- * Release the slot: cancel the lingering approval-wait queue item, unpin the
- * task from the theme and set the theme running again.
+ * Release the slot. A `park` release parks the item with an `approval` mark and gives the slot
+ * back (the theme runs again); otherwise the lingering approval-wait item is cancelled, the
+ * task unpinned and the theme set running again.
  *
  * The theme update is a compare-and-set on `status` + `currentTaskId`, so a
  * theme that moved on between the decision and the write is left alone.
@@ -148,6 +174,7 @@ export async function resolveApprovalPauseFacts(
  * @param taskId - Task the theme is pinned to. / 固定されているタスク
  * @param release - The decided release. / 決定した解放内容
  * @param prisma - Prisma client. / Prismaクライアント
+ * @param hooks - Test seams for the park path. / テスト用の注入点
  * @returns True when this call performed the release. / 実際に解放したか
  */
 export async function releaseApprovalPause(
@@ -155,21 +182,17 @@ export async function releaseApprovalPause(
   taskId: number,
   release: ApprovalPauseRelease,
   prisma: PrismaClient,
+  hooks: ApprovalParkHooks = {},
 ): Promise<boolean> {
-  if (release.excludeFromAutoRun) {
-    // Written BEFORE the theme is freed: if the exclusion fails, the pause
-    // stays and we retry next tick, rather than freeing a slot the selector
-    // immediately spends on the same unapprovable task.
-    const excluded = await prisma.task.updateMany({
-      where: { id: taskId, autoRunExcluded: false },
-      data: { autoRunExcluded: true },
-    });
-    if (excluded.count !== 1) {
-      const current = await prisma.task
-        .findUnique({ where: { id: taskId }, select: { autoRunExcluded: true } })
-        .catch(() => null);
-      if (!current?.autoRunExcluded) return false;
-    }
+  if (release.park) {
+    const outcome = await parkApprovalWait(
+      prisma,
+      { themeId, taskId, expectedThemeStatus: 'paused_approval' },
+      hooks,
+    );
+    if (outcome !== 'released') return false;
+    await recordReleased(themeId, taskId, release);
+    return true;
   }
 
   const freed = await releaseThemeSlot(
@@ -198,6 +221,15 @@ export async function releaseApprovalPause(
       log.warn({ err, taskId }, '[approval-pause-release] queue item cancel failed');
     });
 
+  await recordReleased(themeId, taskId, release);
+  return true;
+}
+
+async function recordReleased(
+  themeId: number,
+  taskId: number,
+  release: ApprovalPauseRelease,
+): Promise<void> {
   await recordTransition({
     taskId,
     fromStatus: 'plan_created',
@@ -205,17 +237,15 @@ export async function releaseApprovalPause(
     actor: 'system',
     cause: APPROVAL_PAUSE_RELEASE_CAUSE,
     phase: 'plan',
-    metadata: { themeId, reason: release.reason, excluded: release.excludeFromAutoRun },
+    metadata: { themeId, reason: release.reason, parked: release.park },
   }).catch(() => {});
-
   logCycleEvent('theme.approval_pause_released', {
     theme: themeId,
     task: taskId,
     reason: release.reason,
   });
   log.info(
-    { themeId, taskId, reason: release.reason },
-    '[approval-pause-release] released the theme slot held by an unapprovable plan',
+    { themeId, taskId, reason: release.reason, parked: release.park },
+    '[approval-pause-release] released the theme slot held by a plan awaiting a human',
   );
-  return true;
 }

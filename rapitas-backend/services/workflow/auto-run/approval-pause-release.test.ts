@@ -3,7 +3,8 @@
  *
  * The decision is pure, so these tests exercise the predicate directly rather
  * than standing up a scheduler: what must never regress is WHICH approval
- * pauses may be released, not how the release is written.
+ * pauses may be released, and that none of them writes an automatic
+ * selection exclusion any more (task 1736).
  */
 import { describe, it, expect } from 'bun:test';
 import {
@@ -18,37 +19,40 @@ const base: ApprovalPauseFacts = {
   autoRunExcluded: false,
   forbiddenChangeHeld: false,
   manualRejectionHeld: false,
+  planCreated: true,
+  inFlight: false,
 };
 
 describe('decideApprovalPauseRelease', () => {
-  it('releases a pause whose task the operator excluded from selection', () => {
-    // Measured 2026-10-15: PATCH /tasks/1259 {autoRunExcluded:true} dropped the
-    // theme's remainingCount 7 -> 6 but left it paused on 1259 for 7 more
-    // minutes, because nothing in the paused-theme path reads this flag.
-    const d = decideApprovalPauseRelease({ ...base, autoRunExcluded: true });
-    expect(d?.reason).toBe('operator_excluded');
-    // Already excluded, so selection cannot pick it again — nothing to write.
-    expect(d?.excludeFromAutoRun).toBe(false);
+  it('cancels (does not park) a pause whose task the operator excluded from selection', () => {
+    // Measured 2026-10-15: PATCH /tasks/1259 {autoRunExcluded:true} left the
+    // theme paused on 1259, because nothing in the paused-theme path read the flag.
+    expect(decideApprovalPauseRelease({ ...base, autoRunExcluded: true })).toEqual({
+      reason: 'operator_excluded',
+      park: false,
+    });
   });
 
-  it('releases a pause held for a human forbidden-change override', () => {
-    // forbidden-change-plan-hold keeps the task at plan_created until a human
-    // overrides, so neither of the two existing exits can ever fire.
-    const d = decideApprovalPauseRelease({ ...base, forbiddenChangeHeld: true });
-    expect(d?.reason).toBe('forbidden_change_hold');
-    // Must be written, or the selector re-picks the task and it re-pauses.
-    expect(d?.excludeFromAutoRun).toBe(true);
+  it.each([
+    ['forbidden schema change', { forbiddenChangeHeld: true }, 'forbidden_change_hold'],
+    ['manual rejection', { manualRejectionHeld: true }, 'plan_rejected'],
+    ['manual-approval setting', {}, 'approval_wait'],
+    ['replan limit / protected path', {}, 'approval_wait'],
+  ] as const)('parks the item for a %s and frees the slot', (_label, over, reason) => {
+    const d = decideApprovalPauseRelease({ ...base, ...over });
+    expect(d).toEqual({ reason, park: true });
+    // Task 1736: no automatic exclusion — approval must return the task to selection.
+    expect(d).not.toHaveProperty('excludeFromAutoRun');
   });
 
-  it('keeps an ordinary approval wait paused', () => {
-    expect(decideApprovalPauseRelease(base)).toBeNull();
-  });
-
-  it('keeps the pause when the plan is already approved', () => {
-    // The existing resume path owns this case; releasing here would race it.
-    expect(
-      decideApprovalPauseRelease({ ...base, planApproved: true, forbiddenChangeHeld: true }),
-    ).toBeNull();
+  // The existing resume path owns an approved plan; a plan that left plan_created or an
+  // in-flight agent (whose item must not be rewritten) keeps the pause.
+  it.each([
+    ['the plan is already approved', { planApproved: true, forbiddenChangeHeld: true }],
+    ['the task left plan_created', { planCreated: false }],
+    ['an agent is in flight', { inFlight: true }],
+  ] as const)('keeps the pause when %s', (_label, over) => {
+    expect(decideApprovalPauseRelease({ ...base, ...over })).toBeNull();
   });
 
   it('never releases a user-initiated pause', () => {
@@ -65,30 +69,17 @@ describe('decideApprovalPauseRelease', () => {
 
   it('never releases the reason-unknown legacy pause', () => {
     expect(
-      decideApprovalPauseRelease({
-        ...base,
-        pauseStatus: 'paused',
-        autoRunExcluded: true,
-        forbiddenChangeHeld: true,
-      }),
+      decideApprovalPauseRelease({ ...base, pauseStatus: 'paused', forbiddenChangeHeld: true }),
     ).toBeNull();
   });
 
-  it('leaves a manually rejected plan paused', () => {
-    // revise-plan re-dispatches the planner for a rejected plan; excluding the
-    // task from selection would break that recovery path.
-    expect(decideApprovalPauseRelease({ ...base, manualRejectionHeld: true })).toBeNull();
-  });
-
   it('prefers the operator exclusion when both reasons apply', () => {
-    // An already-excluded task needs no write, even under a forbidden-change hold.
     const d = decideApprovalPauseRelease({
       ...base,
       autoRunExcluded: true,
       forbiddenChangeHeld: true,
     });
-    expect(d?.reason).toBe('operator_excluded');
-    expect(d?.excludeFromAutoRun).toBe(false);
+    expect(d).toEqual({ reason: 'operator_excluded', park: false });
   });
 
   it('exposes a stable transition cause', () => {

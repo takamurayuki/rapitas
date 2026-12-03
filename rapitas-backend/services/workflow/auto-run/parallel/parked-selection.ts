@@ -17,9 +17,13 @@ import {
   type ParkInputDeps,
   type ParkedItem,
 } from './parked-item';
+import type { ParkKind } from './parked-mark';
 import { writePendingMark } from './recheck/recheck-state';
 
 const log = createLogger('parked-selection');
+
+/** Kinds whose claim writes the implementer re-check mark first. */
+const RECHECK_ON_CLAIM: ReadonlyArray<ParkKind> = ['recheck', 'operator', 'approval'];
 
 /** Rejection reason of a candidate whose parked wait still holds. */
 export const PARKED_STILL_HELD = 'parked_still_held';
@@ -99,9 +103,10 @@ export async function claimReleasedParked(
   deps: ParkedSelectionDeps = {},
 ): Promise<boolean> {
   try {
-    // A recheck or operator wait resumes through the implementer re-check; overlap and
+    // A recheck, operator or approval wait resumes through the implementer re-check; overlap and
     // dependency waits are re-judged by the guards that run before every implementer.
-    if ((item.mark.kind === 'recheck' || item.mark.kind === 'operator') && item.themeId != null) {
+    // NOTE: approval added (task 1736 d3) — a long human wait may now overlap a newly started task.
+    if (RECHECK_ON_CLAIM.includes(item.mark.kind) && item.themeId != null) {
       const write = deps.writeRecheckMark ?? ((input) => writePendingMark(prisma, input));
       await write({ taskId: item.taskId, themeId: item.themeId, workflowStatus });
     }
