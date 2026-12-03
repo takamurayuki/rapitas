@@ -18,6 +18,7 @@ import { BehaviorScheduler } from '../../src/services/behavior-scheduler';
 import { initializeMemorySystem } from '../memory';
 import { startSupervisionHeartbeatScheduler } from '../supervision';
 import { startDecisionInboxScheduler } from '../supervision/decision-inbox-service';
+import { startShadowAnswerScheduler } from '../supervision/shadow/shadow-scheduler';
 import { startWorkerHealthAlertScheduler } from '../agents/worker-health/worker-health-alert-service';
 import { startAutoRestartMergedCodeScheduler } from '../scheduling/auto-restart-merged-code';
 import { startBacklogScheduler } from '../scheduling/backlog-scheduler';
@@ -109,6 +110,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['cpu-usage-monitor', () => startCpuUsageMonitorIfEnabled()],
     ['supervision-heartbeat-scheduler', () => startSupervisionHeartbeatScheduler()],
     ['decision-inbox-scheduler', () => startDecisionInboxScheduler()],
+    ['shadow-answer-scheduler', () => startShadowAnswerScheduler()],
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
     ['notes-jobs', () => startNotesJobsTask()],
     ['home-state-watcher', () => startHomeStateWatcher()],

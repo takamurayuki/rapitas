@@ -35,6 +35,7 @@ import { ciTimingRoutes } from './monitoring/ci-timing';
 import calendarSharesCalendarSharesRoute from './calendar-shares/calendar-shares.routes';
 import calendarSlotsCalendarSlotsRoute from './calendar-slots/calendar-slots.routes';
 import canaryRoute from './canary.routes';
+import cpuProfileCpuProfileRoute from './cpu-profile/cpu-profile.routes';
 import deployRoute from './deploy.routes';
 import embedCheckEmbedCheckRoute from './embed-check/embed-check.routes';
 import mobileLinkMobileLinkRoute from './mobile-link/mobile-link.routes';
@@ -100,6 +101,7 @@ export const systemDomainRoutes = new Elysia()
   .use(calendarSharesCalendarSharesRoute)
   .use(calendarSlotsCalendarSlotsRoute)
   .use(canaryRoute)
+  .use(cpuProfileCpuProfileRoute)
   .use(deployRoute)
   .use(embedCheckEmbedCheckRoute)
   .use(mobileLinkMobileLinkRoute)
