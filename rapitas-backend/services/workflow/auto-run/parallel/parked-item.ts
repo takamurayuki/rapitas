@@ -214,6 +214,12 @@ export async function loadParkHoldInputs(
     } else if (item.mark.kind === 'dependency') {
       const count = deps.openPrerequisiteCount ?? defaultOpenPrerequisiteCount;
       inputs.openPrerequisiteCount = await count(item.taskId);
+    } else if (item.mark.kind === 'approval') {
+      const row = await prisma.task.findUnique({
+        where: { id: item.taskId },
+        select: { workflowStatus: true },
+      });
+      inputs.workflowStatus = row?.workflowStatus ?? null;
     }
   } catch {
     // Unreadable input: the field stays unset and the item keeps waiting.
