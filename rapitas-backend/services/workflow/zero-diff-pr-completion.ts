@@ -104,13 +104,14 @@ const defaultDeps: ZeroDiffDeps = {
 const PR_FIELDS = 'number,state,mergedAt,mergeable,mergeStateStatus,headRefOid';
 const RESOLVES = String.raw`(?!\d)\s*(?:「[^」]*」)?\s*の(?:マージ)?競合を(?:解消|解決|解く|解い)`;
 const SENTENCE_END = /[。．！？!?\n]/;
-/** Words that rule the resolution out of the task's own goal (same sentence). */
-const NEGATION =
-  /対象外|範囲外|スコープ外|以外|除く|除外|不要|しない|しません|せず|ではな|じゃな|含まない|行わない/;
+/** Lead-ins that rule the resolution out of the task's goal (「対象外: PR #N …」). */
+const NEGATION = /対象外|範囲外|スコープ外|以外|除く|除外|不要/;
+/** The only endings that state the resolution as the task's own goal. */
+const AFFIRMATIVE_TAIL = /^(?:する|します|して|した|て|た|いて|いた)?(?:ください|下さい)?\s*$/;
 
 /**
  * Whether title or description says the task resolves THIS PR's conflict.
- * NOTE: A quoted mention, or one negated / excluded in its own sentence, does not count.
+ * NOTE: Endings are allowlisted — 「必要はない」 etc. and quoted mentions do not count.
  */
 function namesConflictOf(text: string | null | undefined, prNumber: number): boolean {
   const source = text ?? '';
@@ -118,7 +119,8 @@ function namesConflictOf(text: string | null | undefined, prNumber: number): boo
     const heads = source.slice(0, m.index ?? 0).split(SENTENCE_END);
     const head = heads[heads.length - 1] ?? '';
     const tail = source.slice((m.index ?? 0) + m[0].length).split(SENTENCE_END)[0] ?? '';
-    if (!/[「『"]\s*$/.test(head) && !NEGATION.test(`${head} ${tail}`)) return true;
+    if (/[「『"]\s*$/.test(head) || NEGATION.test(head)) continue;
+    if (AFFIRMATIVE_TAIL.test(tail)) return true;
   }
   return false;
 }

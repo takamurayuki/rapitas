@@ -225,8 +225,19 @@ describe('classifyZeroDiffTarget', () => {
     ]) {
       expect(await kindFor(fix, description)).toBe('not_applicable');
     }
+    // Wordings no negation list can enumerate: only an affirmative ending counts.
+    for (const description of [
+      'PR #1804 の競合を解く必要はない。通知処理を修正する',
+      'PR #1804 の競合を解消する必要はありません',
+      'PR #1804 の競合を解消できるか調べる',
+      'PR #1804 の競合を解消したかを確認する',
+    ]) {
+      expect(await kindFor(fix, description)).toBe('not_applicable');
+    }
     // A negation in another sentence does not cancel a real resolver.
     expect(await kindFor(fix, 'PR #1804 の競合を解消する。古い手順は不要')).toBe('confirmed');
+    expect(await kindFor(fix, 'PR #1804 の競合を解いてください')).toBe('confirmed');
+    expect(await kindFor('PR #1804 の競合を解消', '')).toBe('confirmed');
   });
 
   test('a system resolver without a worktree keeps its existing path', async () => {
