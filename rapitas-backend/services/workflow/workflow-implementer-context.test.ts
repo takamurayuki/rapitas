@@ -105,6 +105,54 @@ describe('buildImplementerContext', () => {
     buildRepairRiskTacticSection: async () => '',
   }));
   mock.module('./phase-critic', () => ({ buildCriticLessonsSection: async () => '' }));
+  // The only transition rows the assembler sees: a question-budget stop, when a test sets one.
+  let stopRow: { cause: string; metadata: string } | null = null;
+  mock.module('../../config/database', () => ({
+    prisma: {
+      workflowTransition: { findFirst: async () => stopRow, findMany: async () => [] },
+    },
+    ensureDatabaseConnection: async () => {},
+  }));
+
+  // Task 1537 lost the refused question and the work so far when it blocked.
+  test.each([
+    ['ja', '確認できませんでした'],
+    ['en', 'could not be checked'],
+  ] as const)(
+    'hands a question-limit stop record to the resumed implementer (%s)',
+    async (language, unknownText) => {
+      const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C' };
+      const build = () =>
+        buildImplementerContext(
+          987654321,
+          { title: 'docs', description: null },
+          language,
+          'lightweight',
+          'INFO',
+          texts as never,
+          'Q',
+          'S',
+        );
+      const stop = (status: string, files: string[]) => ({
+        cause: 'plan_question_budget_exhausted',
+        metadata: JSON.stringify({
+          axis: 'agent',
+          pendingQuestion: 'PR の作成経路を記録しますか',
+          implementationChanges: { status, files, totalFiles: files.length, worktreePath: null },
+        }),
+      });
+      try {
+        stopRow = stop('listed', ['services/pr-origin.ts']);
+        const listed = await build();
+        expect(listed).toContain('PR の作成経路を記録しますか');
+        expect(listed).toContain('services/pr-origin.ts');
+        stopRow = stop('unknown', []);
+        expect(await build()).toContain(unknownText);
+      } finally {
+        stopRow = null;
+      }
+    },
+  );
 
   test.each(['ja', 'en'] as const)(
     'includes the prisma guidance block for %s',
