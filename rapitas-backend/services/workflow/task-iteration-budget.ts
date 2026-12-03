@@ -24,6 +24,7 @@
  */
 
 import { prisma } from '../../config/database';
+import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer-marker';
 import type {
   HaltReason,
   IterationBudgetState,
@@ -131,7 +132,9 @@ export async function resolveIterationWindowStart(taskId: number): Promise<Date 
   const [row, criteria] = await Promise.all([
     prisma.workflowTransition
       .findFirst({
-        where: { taskId, cause: { in: WINDOW_RESET_CAUSES } },
+        // NOTE: A delegated answer of ラピ (task 1746) is not new work; its
+        // question_resolved and criteria_review_adopted keep the window.
+        where: { taskId, cause: { in: WINDOW_RESET_CAUSES }, AND: [notDelegatedTransition] },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       })
@@ -140,7 +143,7 @@ export async function resolveIterationWindowStart(taskId: number): Promise<Date 
     (async () => {
       try {
         return await prisma.activityLog.findFirst({
-          where: { taskId, action: 'acceptance_criteria_changed' },
+          where: { taskId, action: 'acceptance_criteria_changed', AND: [notDelegatedActivity] },
           orderBy: { createdAt: 'desc' },
           select: { createdAt: true },
         });

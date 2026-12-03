@@ -8,6 +8,10 @@
 import { prisma, createLogger } from '../../../config';
 import { ConflictError } from '../../../middleware/error-handler';
 import { isLatestExecutionCancelled } from '../../../services/workflow/publication-cancellation-guard';
+import {
+  assertThemeRunningInTx,
+  type ThemeGateTx,
+} from '../../../services/workflow/delegated-answer-theme-gate';
 import type { ApplyQuestionAnswerByKindParams } from './workflow-handlers-resume-dispatch';
 
 // NOTE: Logger name unchanged from before the split.
@@ -98,24 +102,36 @@ export async function assertQuestionNotOutdated(
  * answer landing first flips the affected-row count to 0.
  *
  * @param taskId - Task being answered. / 対象タスク
+ * @param expectedUpdatedAt - The auto-answer's snapshot of `Task.updatedAt`; any write since loses the slot. / 自動回答が見た更新時刻
+ * @param requireThemeRunning - ラピの委任回答だけが指定し、テーマが停止中なら確定しない / 委任回答のテーマ条件
  * @throws {ConflictError} `question_already_answered` when the CAS touch affects 0 rows.
+ * @throws {ConflictError} `theme_paused` when `requireThemeRunning` and the theme is held.
  */
 export async function claimQuestionAnswerSlot(
   taskId: number,
-  /** The auto-answer's snapshot of `Task.updatedAt`; any write since loses the slot. */
   expectedUpdatedAt?: Date,
+  requireThemeRunning?: boolean,
 ): Promise<void> {
-  const cas = await prisma.task.updateMany({
-    where: {
-      id: taskId,
-      workflowStatus: 'awaiting_question',
-      ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
-    },
-    data: { updatedAt: new Date() },
-  });
-  if (cas.count === 0) {
-    throw questionAlreadyAnswered();
+  const where = {
+    id: taskId,
+    workflowStatus: 'awaiting_question',
+    ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+  };
+  if (!requireThemeRunning) {
+    const cas = await prisma.task.updateMany({ where, data: { updatedAt: new Date() } });
+    if (cas.count === 0) throw questionAlreadyAnswered();
+    return;
   }
+  // NOTE: The CAS writes first so the theme is read while this transaction
+  // holds SQLite's write lock: a pause either committed before (and is seen)
+  // or waits until after the confirmation. Reading first would leave a gap.
+  // Everything the answer writes comes after this claim, so a rollback here
+  // leaves the question waiting with nothing written (task 1746, D5).
+  await prisma.$transaction(async (tx) => {
+    const cas = await tx.task.updateMany({ where, data: { updatedAt: new Date() } });
+    if (cas.count === 0) throw questionAlreadyAnswered();
+    await assertThemeRunningInTx(tx as unknown as ThemeGateTx, taskId);
+  });
 }
 
 /** @returns The conflict raised when an answer lost the race. / 回答済みの競合エラー */
