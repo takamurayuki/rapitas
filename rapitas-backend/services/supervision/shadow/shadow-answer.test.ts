@@ -276,15 +276,15 @@ describe('never reading an answer', () => {
     expect(await shadows()).toEqual([]);
   });
 
-  test('a pause answered before the first pass is only counted as missed', async () => {
+  test('a pause answered before the first pass is counted as missed, then backfilled once', async () => {
     const { id } = await waiting();
     await answer(id, PLAIN, 15);
     expect((await pass(16)).missed).toBe(0);
-    expect((await pass(1000)).missed).toBe(1);
-    expect((await pass(2000)).missed).toBe(0);
-    expect(chooser).not.toHaveBeenCalled();
+    expect(await pass(1000)).toMatchObject({ missed: 1, backfilled: 1, generated: 0 });
+    expect(await pass(2000)).toMatchObject({ missed: 0, backfilled: 0 });
+    expect(chooser).toHaveBeenCalledTimes(2);
     expect(await shadows()).toEqual([
-      expect.objectContaining({ state: 'missed', status: 'executed', variants: null }),
+      expect.objectContaining({ state: 'judged', status: 'executed', backfilled: true }),
     ]);
   });
 
@@ -470,7 +470,14 @@ describe('the scheduler', () => {
   });
 
   test('the shadow modules never reach the code that applies an answer', () => {
-    for (const file of ['shadow-answer.ts', 'shadow-records.ts', 'shadow-scheduler.ts']) {
+    for (const file of [
+      'shadow-answer.ts',
+      'shadow-backfill.ts',
+      'shadow-draft.ts',
+      'shadow-pre-answer.ts',
+      'shadow-records.ts',
+      'shadow-scheduler.ts',
+    ]) {
       const src = readFileSync(join(import.meta.dir, file), 'utf8');
       expect(src).not.toMatch(/from '[^']*(routes\/|question-answer-apply|workflow-reconciler)/);
       expect(src).not.toContain('applyQuestionAnswerByKind(');

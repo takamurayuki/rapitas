@@ -4,7 +4,8 @@
  * Persists agent-related process PIDs to files so that zombie processes
  * can be tracked and cleaned up after a crash. Kills go through the shared
  * identity-verified kill (process-kill/): a PID whose birth no longer matches
- * what was recorded is never killed (task 1575).
+ * what was recorded is never killed (task 1575). A process started since this
+ * backend booted is not a zombie and is left alone (task 1760).
  * NOTE: Never kills the backend or its ancestors — per CLAUDE.md constraint.
  */
 
@@ -24,6 +25,7 @@ import {
   writePidFile,
   type ProcessInfo,
 } from './process-reap/pid-files';
+import { startedSinceBoot } from './process-reap/boot-cutoff';
 import { spawnRecordForPid } from '../../../scripts/process-kill/verified-kill.cjs';
 
 export { resetBackendProtectedPidsCache } from './agent-process-tracker-protection';
@@ -134,6 +136,7 @@ export function countLiveTrackedProcesses(role: ProcessInfo['role']): number {
 
 /**
  * Scan all PID files, kill zombie processes, and remove their PID files.
+ * Processes started since this backend booted keep running and keep their file.
  * Protects any process listening on port 3001.
  *
  * @returns Number of processes killed / killしたプロセス数
@@ -186,6 +189,16 @@ export function cleanupZombieProcesses(): number {
         // `taskkill /F /T` regardless, the shape that can take explorer.exe
         // down after PID reuse (task 1575, 2026-11-27).
         const identity = pidFileIdentity(info);
+        // NOTE: Warm-up runs this minutes after boot, so agents already running
+        // have files here. Keep theirs: deleting one loses track of the agent
+        // and stops the pending identity rewrite (task 1760).
+        if (startedSinceBoot(info, identity)) {
+          logger.info(
+            { pid: info.pid, role: info.role },
+            '[ProcessTracker] Started since this backend booted — left running',
+          );
+          continue;
+        }
         unlinkSync(filepath);
         if (!identity) {
           logger.warn(
