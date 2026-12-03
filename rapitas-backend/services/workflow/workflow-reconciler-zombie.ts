@@ -2,10 +2,13 @@
  * workflow-reconciler-zombie
  *
  * Finalizes agent sessions that stopped making progress (zombies), so auto-run
- * never waits forever on a dead session. Split out of workflow-reconciler.ts
- * (file-size limit); does not requeue tasks (workflow-reconciler-requeue).
+ * never waits forever on a dead session. The task's queue item is released only
+ * when no other session of that task is still working. Split out of
+ * workflow-reconciler.ts (file-size limit); does not requeue tasks
+ * (workflow-reconciler-requeue).
  */
 import { prisma } from '../../config/database';
+import { createLogger } from '../../config/logger';
 import { ACTIVE_EXEC } from './workflow-reconciler-requeue';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 
@@ -15,6 +18,11 @@ import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
  * Kept above the phase timeout deliberately to avoid finalizing a live long run.
  */
 export const STALE_SESSION_MS = 45 * 60 * 1000;
+
+/** Peer statuses that can own the queue item; waiting_for_input is deliberately excluded. */
+const LIVE_PEER_EXEC = ['running', 'pending'];
+
+const log = createLogger('workflow-reconciler');
 
 /**
  * Pure decision: should an active session be finalized as abandoned?
@@ -47,28 +55,108 @@ export function shouldFinalizeSession(args: {
   return true;
 }
 
-/** The delegates abandonZombieSession writes through (structural, for tests). */
+/** The delegates abandonZombieSession reads and writes through (structural, for tests). */
 export interface ZombieAbandonDb {
   agentSession: { update(args: unknown): Promise<unknown> };
-  agentExecution: { updateMany(args: unknown): Promise<unknown> };
+  agentExecution: {
+    findMany(args: unknown): Promise<unknown>;
+    updateMany(args: unknown): Promise<unknown>;
+  };
   workflowQueueItem: { updateMany(args: unknown): Promise<unknown> };
 }
 
+/** The timestamps of a peer execution that count as a sign of life. */
+interface PeerActivity {
+  createdAt: Date;
+  heartbeatAt: Date | null;
+  session: { lastActivityAt: Date };
+  executionLogs: { createdAt: Date }[];
+}
+
 /**
- * Finalize one abandoned session: the session, its running executions and the
- * task's running queue item.
+ * Does another session of the task have a running or pending execution that
+ * showed activity within STALE_SESSION_MS? Throws when the lookup fails.
+ */
+async function hasLivePeerExecution(
+  db: ZombieAbandonDb,
+  target: { sessionId: number; taskId: number; nowMs: number },
+): Promise<boolean> {
+  const peers = (await db.agentExecution.findMany({
+    where: {
+      ...NOT_REVIEW_COST_ROW,
+      status: { in: LIVE_PEER_EXEC },
+      sessionId: { not: target.sessionId },
+      session: { config: { taskId: target.taskId } },
+    },
+    select: {
+      createdAt: true,
+      heartbeatAt: true,
+      session: { select: { lastActivityAt: true } },
+      executionLogs: { orderBy: { createdAt: 'desc' }, take: 1, select: { createdAt: true } },
+    },
+  })) as PeerActivity[];
+
+  // NOTE: No single record is enough: Codex leaves the session time at its start
+  // and API runs write no heartbeat, so the newest of all four decides.
+  return peers.some((peer) => {
+    const lastSeen = Math.max(
+      peer.session.lastActivityAt.getTime(),
+      peer.executionLogs[0]?.createdAt.getTime() ?? 0,
+      peer.heartbeatAt?.getTime() ?? 0,
+      peer.createdAt.getTime(),
+    );
+    return target.nowMs - lastSeen < STALE_SESSION_MS;
+  });
+}
+
+/**
+ * Finalize one abandoned session: the session, its running executions and, when
+ * no other session of the task is alive, the task's running queue item.
+ *
+ * NOTE: The queue item records no owner, so liveness is read from execution rows.
+ * Without that check, a session left over from before a restart failed the item a
+ * newer run was using (2026-12-04, task 1746). A dispatch that has taken the item
+ * but not yet created its execution row is still unprotected.
  *
  * @param db - Prisma delegates / Prisma の委譲先
  * @param target.sessionId - Session to finalize / 終端化するセッション
  * @param target.taskId - Owning task, if known / タスクID
+ * @param target.nowMs - Current time (ms) / 現在時刻
+ * @returns false when the peer lookup or queue release failed (retried next pass) / 見送ったら false
  */
 export async function abandonZombieSession(
   db: ZombieAbandonDb,
-  target: { sessionId: number; taskId: number | undefined },
-): Promise<void> {
+  target: { sessionId: number; taskId: number | undefined; nowMs: number },
+): Promise<boolean> {
+  const { sessionId, taskId, nowMs } = target;
+  if (taskId != null) {
+    try {
+      if (await hasLivePeerExecution(db, { sessionId, taskId, nowMs })) {
+        log.info({ sessionId, taskId }, 'Queue item kept: another session of the task is alive');
+      } else {
+        // NOTE: Without this the item stayed 'running', the runner treated the task as
+        // busy and never dispatched it again (auto-run sat at 「次に着手」, 2026-11-29).
+        // `failed`, not `cancelled`: cancelled means a stop. The scheduler re-enqueues
+        // a task that has no live queue item. Written right after the lookup (keeps the
+        // race window short) and before the session, so a crash here is re-evaluated.
+        await db.workflowQueueItem.updateMany({
+          where: { taskId, status: 'running' },
+          data: { status: 'failed', errorMessage: 'reconciler_abandoned', completedAt: new Date() },
+        });
+      }
+    } catch (err) {
+      // Write nothing more: closing the session would stop it being re-evaluated.
+      log.warn(
+        { err, sessionId, taskId },
+        'Peer lookup or queue release failed; zombie cleanup deferred to the next pass',
+      );
+      return false;
+    }
+  }
+
   await db.agentSession
     .update({
-      where: { id: target.sessionId },
+      where: { id: sessionId },
       data: {
         status: 'cancelled',
         errorMessage: 'Reconciler: abandoned active session (>45m idle)',
@@ -77,21 +165,11 @@ export async function abandonZombieSession(
     .catch(() => {});
   await db.agentExecution
     .updateMany({
-      where: { sessionId: target.sessionId, status: { in: ACTIVE_EXEC } },
+      where: { sessionId, status: { in: ACTIVE_EXEC } },
       data: { status: 'failed', completedAt: new Date(), errorMessage: 'Reconciler: abandoned' },
     })
     .catch(() => {});
-  if (target.taskId == null) return;
-  // NOTE: Without this the item stayed 'running', the runner treated the task as
-  // busy and never dispatched it again (auto-run sat at 「次に着手」, 2026-11-29).
-  // `failed`, not `cancelled`: cancelled means a stop. The scheduler re-enqueues
-  // a task that has no live queue item.
-  await db.workflowQueueItem
-    .updateMany({
-      where: { taskId: target.taskId, status: 'running' },
-      data: { status: 'failed', errorMessage: 'reconciler_abandoned', completedAt: new Date() },
-    })
-    .catch(() => {});
+  return true;
 }
 
 async function latestLogAt(executionId: number | undefined): Promise<number | null> {
@@ -157,11 +235,12 @@ export async function healZombieSessions(nowMs: number): Promise<number> {
     ) {
       continue;
     }
-    await abandonZombieSession(prisma as unknown as ZombieAbandonDb, {
+    const abandoned = await abandonZombieSession(prisma as unknown as ZombieAbandonDb, {
       sessionId: s.id,
       taskId: taskId ?? undefined,
+      nowMs,
     });
-    healed++;
+    if (abandoned) healed++;
   }
   return healed;
 }
