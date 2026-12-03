@@ -18,13 +18,15 @@ import {
   type DecisionConflict,
   type JudgeVerdict,
 } from './plan-decision-judge';
+import { PLAN_DECISION_OVERRIDE_CAUSE } from './plan-decision-causes';
+
+// Defined in the dependency-free module so the growth gate can read it.
+export { PLAN_DECISION_OVERRIDE_CAUSE };
 
 const log = createLogger('workflow:plan-decision-gate');
 
 /** Every judgement made, with the decisions it was made against. */
 export const PLAN_DECISION_CHECKED_CAUSE = 'plan_decision_checked';
-/** A person chose to keep this plan despite these decisions. */
-export const PLAN_DECISION_OVERRIDE_CAUSE = 'plan_decision_override';
 
 /** Judgements without an answer after which a person is asked instead. */
 export const MAX_INDETERMINATE = 3;
