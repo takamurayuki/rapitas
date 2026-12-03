@@ -28,6 +28,10 @@ import {
   ACCEPTANCE_CRITERIA_REQUIRED,
 } from '../../services/assistant/criteria-proposal';
 import { FIXED_CRITERIA, withFixedCriteria } from '../../services/assistant/supervisor-draft';
+import {
+  completenessExtra,
+  withoutCautionSection,
+} from '../../services/assistant/supervisor-draft-criteria';
 import { linkCompanionSource, type CompanionDb } from '../../services/companion';
 
 const logger = createLogger('assistant-intake');
@@ -86,15 +90,27 @@ export function createAssistantTaskCreateRoutes(deps: TaskCreateDeps) {
       // NOTE: a supervisor-grade draft always files the test-scope and the
       // 300-line criteria (task 1604), first so the ten-item cap never drops
       // them, even if the card lost them.
-      const confirmedCriteria = normalizeCriteria(supervisor ? withFixedCriteria(sent) : sent);
+      // A task whose point is that every target was handled also files the two
+      // completeness criteria (task 1744), whether or not the card kept them.
+      const extra = supervisor
+        ? completenessExtra({ title: body.task.title, description: body.task.description, sent })
+        : [];
+      const confirmedCriteria = normalizeCriteria(
+        supervisor ? withFixedCriteria(sent, extra) : sent,
+      );
       const split = splitByVerifier({
         title: body.task.title,
-        description: body.task.description,
+        // The standing cautions would make an errand read as software work.
+        description:
+          supervisor && body.task.description
+            ? withoutCautionSection(body.task.description)
+            : body.task.description,
         proposed: confirmedCriteria,
       });
-      // The jury checks both fixed criteria by running the tests and counting
-      // lines; a wording rule that hands one to the person is wrong for these.
-      const fixed: string[] = supervisor ? [...FIXED_CRITERIA] : [];
+      // The jury checks the fixed and added criteria by running tests and
+      // counting lines; a wording rule that hands one to the person (掃除 reads
+      // as an errand) is wrong for these.
+      const fixed: string[] = supervisor ? [...FIXED_CRITERIA, ...extra] : [];
       const acceptanceCriteria = [
         ...fixed,
         ...split.acceptanceCriteria.filter((c) => !fixed.includes(c)),

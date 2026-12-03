@@ -103,7 +103,12 @@ export async function applyIntakeQuestionAnswerLocked(params: ApplyIntakeAnswerP
     toStatus: 'draft',
     actor,
     cause: 'intake_question_answered',
-    metadata: { ...(selections ? { selections } : {}), ...(extraMetadata ?? {}) },
+    metadata: {
+      ...(selections ? { selections } : {}),
+      ...(extraMetadata ?? {}),
+      // Task 1603: answer records tell a proxy answer from a person's by this label.
+      sourceLabel,
+    },
   });
 
   log.info(
