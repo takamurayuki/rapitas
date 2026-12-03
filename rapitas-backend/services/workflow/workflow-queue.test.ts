@@ -56,6 +56,12 @@ interface FakePrisma {
   task: {
     findMany: MockFn;
   };
+  userSettings: {
+    findFirst: MockFn;
+  };
+  themeAutoRun: {
+    findFirst: MockFn;
+  };
   $transaction: MockFn;
 }
 
@@ -72,6 +78,13 @@ function makePrisma(): FakePrisma {
     },
     task: {
       findMany: mock(() => Promise.resolve([])),
+    },
+    // Read by the CI-repair admission inside the acquire; no settings and no auto-run = no repairs.
+    userSettings: {
+      findFirst: mock(() => Promise.resolve(null)),
+    },
+    themeAutoRun: {
+      findFirst: mock(() => Promise.resolve(null)),
     },
     $transaction: mock((cb: (tx: FakePrisma) => unknown) => cb(p)),
   };
@@ -110,6 +123,12 @@ interface TaskWorkflowStateRow {
 const resolveTaskWorkflowStateMock = mock((_taskId: number) =>
   Promise.resolve<TaskWorkflowStateRow | null>(null),
 );
+
+// Task 1537's claim decision reads the DB and GitHub; this file's fake prisma has neither, so it is stubbed to "not blocked".
+mock.module('./queue-dequeue-candidate-decision', () => ({
+  readClaimDecision: async () => ({ blocked: false, reason: null, fingerprint: '' }),
+  claimStillAllowed: async () => true,
+}));
 
 mock.module('../task/task-resolver', () => ({
   resolveTaskWorkflowState: resolveTaskWorkflowStateMock,

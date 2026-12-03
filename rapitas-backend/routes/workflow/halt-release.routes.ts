@@ -20,6 +20,7 @@ import { releaseTaskHalt, MIN_HYPOTHESIS_CHARS } from '../../services/workflow/h
 import { recordTransition } from '../../services/workflow/transition-recorder';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { humanSourceLabel } from '../../utils/common/human-source';
+import { requestDecisionInboxReconcile } from '../../services/supervision/decision-inbox-service';
 
 const log = createLogger('routes:halt-release');
 
@@ -80,6 +81,8 @@ const haltReleaseRoutes = new Elysia({ prefix: '/workflow' }).post(
       ctx.set.status = result.reason === 'not_found' ? 404 : 409;
       return { success: false, error: result.reason };
     }
+    // Task 1537: lifting a cost halt settles the inbox's budgetHalt decision; put back its exclusion.
+    requestDecisionInboxReconcile('halt-release');
     return {
       success: true,
       taskId: result.taskId,

@@ -13,6 +13,7 @@ import { getOutputWriter } from './output-persistence';
 import { createLogger } from '../../../config/logger';
 import { getOperationStore } from '../../workflow/plan-deviation/operation-store';
 import { attachWorktreeChangeRecording } from '../../workflow/plan-deviation/worktree-changes';
+import { getTurnProfileStore } from '../../workflow/execution-turn-profile';
 
 const logger = createLogger('execution-handlers');
 
@@ -95,6 +96,13 @@ export function setupOutputHandler(
         );
       } catch (e) {
         logger.warn({ err: e }, 'Failed to record plan-deviation operation');
+      }
+      // Every call, read-only ones included, for turn and re-read counts (task
+      // 1709). Separate try: neither recorder may silence the other.
+      try {
+        getTurnProfileStore().recordToolCall(ctx.executionId, toolName, input);
+      } catch (e) {
+        logger.warn({ err: e }, 'Failed to record tool call for the turn profile');
       }
     });
   } catch (e) {

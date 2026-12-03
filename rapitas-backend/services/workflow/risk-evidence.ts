@@ -18,6 +18,7 @@
  */
 
 import { parsePlanFiles } from '../agents/verification/scope-check';
+import { parsePlanDeclaration } from './plan-deviation/declaration-parser';
 import { stripRuledOutLines } from './risk-detection';
 import { parseResearchRisk } from './research-risk';
 
@@ -65,6 +66,28 @@ export interface RiskEvidence {
 }
 
 /**
+ * The files a plan says it will change.
+ *
+ * The `json:plan-declaration` fence wins when it lists at least one file: plan
+ * 1709 only CITED `prisma/schema/agents.prisma` as the location of an existing
+ * column, yet the prose scan read it as a change target and held the review.
+ * The fence is read from the unstripped plan so no JSON line can be blanked.
+ *
+ * Without such a fence the prose is scanned. parsePlanFiles captures EVERY
+ * backticked path, including one named in a row that decided not to touch it
+ * (task 658), so declined lines are blanked first. The parser's own fallback
+ * files are not used here: they cover one section only, which is narrower.
+ *
+ * @param plan - plan.md body. / plan.md 本文
+ * @returns Paths treated as change targets. / 変更対象とみなすパス
+ */
+function planChangeTargets(plan: string): string[] {
+  const { declaration, source } = parsePlanDeclaration(plan);
+  if (source === 'fence' && declaration.files.length > 0) return declaration.files;
+  return parsePlanFiles(stripRuledOutLines(plan));
+}
+
+/**
  * Resolve the risk floor from workflow artifacts.
  *
  * A HIGH verdict from either source wins: the research agent may know an area is
@@ -86,11 +109,7 @@ export function resolveRiskFromEvidence(input: {
 
   const verdict = parseResearchRisk(research);
 
-  // parsePlanFiles captures EVERY backticked path, including one named in a row
-  // that decided not to touch it — task 658 listed `prisma/schema/memory.prisma`
-  // in a 検討事項 row answered 「足さない」. Blank those lines first so a declined
-  // target cannot be read as a declared one.
-  const declared = plan ? parsePlanFiles(stripRuledOutLines(plan)) : [];
+  const declared = plan ? planChangeTargets(plan) : [];
   const riskyFiles = declared.filter(isRiskyDeclaredPath);
 
   if (riskyFiles.length > 0) {

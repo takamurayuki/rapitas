@@ -7,7 +7,6 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { fileConflictResolutionTask } from '../../github/conflict-task';
-import { resolveIntegrationId } from '../../github/pr-link';
 import { countWithFailClosed } from '../../../utils/database/fail-closed-count';
 import { readMergeState } from '../auto-merge-checks';
 import { markExhausted } from '../auto-merge-exhaustion';
@@ -82,22 +81,12 @@ export async function handleMergeConflict(
   }
 
   // Need the PR's head branch + title to author the resolution instructions.
-  // MUST scope by the repo behind c.cwd, not prNumber alone — RAPITAS tracks
-  // multiple projects' PRs in one table, and prNumber collides across repos
-  // (e.g. two different projects each having their own PR #8). An unscoped
-  // findFirst previously picked whichever repo's row happened to match,
-  // authoring instructions with a completely unrelated branch/title.
-  const integrationId = await resolveIntegrationId(prisma, null, c.cwd);
-  if (integrationId == null) {
-    log.warn(
-      { taskId: c.taskId, prNumber: c.prNumber, cwd: c.cwd },
-      "[auto-merge] Could not resolve the GitHub integration for this candidate's repo — refusing to author conflict-resolution instructions from an unscoped PR lookup",
-    );
-    return false;
-  }
+  // MUST scope by repo, not prNumber alone — prNumber collides across the
+  // repos sharing this table. Task 1537: the integration is the one the
+  // candidate was selected from, not one re-derived from c.cwd.
   const prRow = await prisma.gitHubPullRequest
     .findFirst({
-      where: { prNumber: c.prNumber, integrationId },
+      where: { prNumber: c.prNumber, integrationId: c.integrationId },
       select: { title: true, headBranch: true, baseBranch: true },
     })
     .catch(() => null);

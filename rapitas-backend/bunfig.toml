@@ -3,7 +3,11 @@
 # the CLI `--coverage` flag, which left the CI gate's coverage measurement dead
 # for months (ADR-0002 Phase A regression). Coverage stays off by default for
 # plain `bun test`; the backend-tests gate opts in via its `--coverage` arg.
-coverageReporter = ["text", "lcov"]
+# NOTE: lcov only. With "text", bun 1.3.13 writes the ~64KB table to stderr
+# before finalising lcov.info and returns early when that write fails, so CI lost
+# lcov.info and failed every PR's gate (2026-12-02/03, task 1727). The floor reads
+# lcov; scripts/bunfig-coverage.test.ts pins this.
+coverageReporter = ["lcov"]
 coverageDir = "coverage"
 # Exclude test files themselves from the coverage denominator — counting them
 # inflates the percentage with self-covering code.

@@ -10,6 +10,7 @@
 
 /** Claim a verify.md makes about its own result. / 検証レポートの主張 */
 import { quoteEvidenceLine } from './verify-repeat-evidence';
+import { checkDocsOnlyClaim } from './verify-claim.docs-only';
 
 export interface VerifyClaim {
   version: 1;
@@ -52,6 +53,7 @@ export type VerifyClaimRejectCode =
   | 'job-not-ok'
   | 'run-id-mismatch'
   | 'tests-not-run'
+  | 'docs-checks-not-run'
   | 'sha-mismatch'
   | 'count-mismatch'
   | 'claim-contradicts-job';
@@ -220,6 +222,10 @@ export function checkVerifyClaim(
       `report claims success but job ${claim.runId} measured ok=${String(job.ok)} unverifiable=${job.unverifiable === true}`,
     );
   }
+  // A documentation-only change has no test to run; the job's docs checks stand in for it.
+  const docsOnly = checkDocsOnlyClaim(claim, job);
+  if (docsOnly?.kind === 'accepted') return docsOnly;
+  if (docsOnly) return reject(docsOnly.code, docsOnly.message);
   // Success needs evidence that tests really ran and were counted — a job that is ok
   // because nothing ran (or nothing could be attributed) proves nothing.
   if (claim.tests.ran !== measuredRan) {
