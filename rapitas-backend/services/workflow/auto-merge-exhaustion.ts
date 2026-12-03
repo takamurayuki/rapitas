@@ -9,7 +9,8 @@
  * user every notification-cooldown — observed spinning for 3+ days on tasks
  * 322/363. An exhausted mark parks the candidate; it resumes watching ONLY
  * when the PR's head commit changes (someone pushed a fix) or a person approves
- * the head in the app after the park's evidence was read (task 1742).
+ * the head in the app after the park's evidence was read (task 1742), or a
+ * CI-caused park is followed by a closed CI-repair round (task 1747).
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { prisma } from '../../config/database';
@@ -40,6 +41,14 @@ const MAX_TOTAL_BLOCKS = Math.max(
   1,
   parseInt(process.env.RAPITAS_AUTOMERGE_MAX_TOTAL_BLOCKS ?? '12', 10) || 12,
 );
+
+// NOTE: Literal instead of ci-repair-round/settle's CI_REPAIR_SETTLED_CAUSE: a static import
+// would load settle's git / DB modules into every consumer of this module (the watcher only
+// imports settle dynamically). Keep in sync.
+const CI_REPAIR_SETTLED_CAUSE = 'ci_repair_settled';
+
+/** Park reasons written by auto-merge-ci-failure.ts — the only parks a settled round lifts (D5). */
+const CI_PARK_REASON_PREFIXES = ['ci repair produced no diff', 'ci failed (repairs exhausted)'];
 
 /** Re-read an exhausted PR's head SHA at most this often (gh API economy). */
 const RECHECK_COOLDOWN_MS = 15 * 60_000;
@@ -111,6 +120,34 @@ function parseStoredHeadSha(metadata: string | null): string | null {
   }
 }
 
+/**
+ * Whether a CI-caused park was lifted by a CI-repair round closed after it
+ * (task 1747): the round proved the failure was outside the code. Conflict and
+ * block-budget parks are never lifted here. Fails closed (keeps the park).
+ */
+async function liftedBySettle(
+  db: Pick<PrismaClient, 'workflowTransition'>,
+  taskId: number,
+  park: { metadata: string | null; createdAt: Date },
+): Promise<boolean> {
+  let reason = '';
+  try {
+    const meta = JSON.parse(park.metadata ?? '{}') as { reason?: unknown } | null;
+    reason = typeof meta?.reason === 'string' ? meta.reason : '';
+  } catch {
+    return false;
+  }
+  if (!CI_PARK_REASON_PREFIXES.some((prefix) => reason.startsWith(prefix))) return false;
+  const settled = await db.workflowTransition
+    .findFirst({
+      where: { taskId, cause: CI_REPAIR_SETTLED_CAUSE },
+      orderBy: { createdAt: 'desc' },
+      select: { cause: true, createdAt: true },
+    })
+    .catch(() => null);
+  return settled?.cause === CI_REPAIR_SETTLED_CAUSE && settled.createdAt > park.createdAt;
+}
+
 /** Whether a task is currently parked exhausted, and since when / at what head. */
 export interface ExhaustionRecord {
   exhausted: boolean;
@@ -145,6 +182,7 @@ export async function readExhaustionRecord(
     .catch(() => null);
   if (!latest || latest.cause !== EXHAUSTED_CAUSE) return NOT_EXHAUSTED;
   if (isParkLifted(await readApprovalResumedAt(prisma, taskId), latest)) return NOT_EXHAUSTED;
+  if (await liftedBySettle(prisma, taskId, latest)) return NOT_EXHAUSTED;
   return {
     exhausted: true,
     headSha: parseStoredHeadSha(latest.metadata),
@@ -179,7 +217,11 @@ export async function decideTerminalState(
   if (latest && MERGED_CAUSES.includes(latest.cause)) return { skip: true, kind: 'merged' };
 
   const resumedAt = await readApprovalResumedAt(prisma, taskId);
-  if (latest && !isParkLifted(resumedAt, latest)) {
+  if (
+    latest &&
+    !isParkLifted(resumedAt, latest) &&
+    !(await liftedBySettle(prisma, taskId, latest))
+  ) {
     // Parked as exhausted. Recheck the head SHA on a cooldown; between
     // rechecks the candidate stays parked (no gh calls, no notifications).
     const last = lastRecheckAt.get(taskId) ?? 0;
