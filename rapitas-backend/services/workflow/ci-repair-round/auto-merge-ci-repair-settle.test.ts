@@ -413,6 +413,21 @@ describe('state and interrupts', () => {
     expect(task.workflowStatus).toBe('plan_approved');
   });
 
+  test('an agent started just before the transaction → rolled back (re-counted inside)', async () => {
+    beforeTx = () => void (runningAgents = 1);
+    expect(await settle.settleCiRepairRounds()).toEqual([]);
+    settledNothing();
+  });
+
+  test('the CI park reasons the settle lifts are the ones auto-merge-ci-failure writes', async () => {
+    const { readFileSync } = await import('fs');
+    const { join } = await import('path');
+    const src = readFileSync(join(import.meta.dir, '..', 'auto-merge-ci-failure.ts'), 'utf8');
+    expect(src).toContain("'ci repair produced no diff (head unchanged since last bounce)'");
+    expect(src).toContain("'ci failed (repairs exhausted)'");
+    expect(settle.CI_REPAIR_SETTLED_CAUSE).toBe('ci_repair_settled');
+  });
+
   test('the task changed state just before the transaction (CAS lost) → nothing written', async () => {
     beforeTx = () => void (task.workflowStatus = 'in_progress');
     expect(await settle.settleCiRepairRounds()).toEqual([]);

@@ -65,25 +65,26 @@ export function __resetSettleCooldowns(): void {
   lastJudgedAt.clear();
 }
 
-/** Busy queue items plus unfinished agent executions; null when uncountable. */
-async function countActiveWork(taskId: number): Promise<number | null> {
-  try {
-    const running = await prisma.workflowQueueItem.findMany({
-      where: { taskId, status: { in: RUNNING_ITEM_STATUSES } },
-      select: { currentPhase: true, result: true },
-    });
-    const agents = await prisma.agentExecution.count({
-      where: { status: { in: ACTIVE_EXECUTION_STATUSES }, session: { config: { taskId } } },
-    });
-    return running.filter(isBusyQueueItem).length + agents;
-  } catch {
-    return null;
-  }
+type BusyDb = Pick<typeof prisma, 'workflowQueueItem' | 'agentExecution'>;
+
+/** Busy queue items plus unfinished agent executions; throws when unreadable. */
+async function countBusy(db: BusyDb, taskId: number): Promise<number> {
+  const running = await db.workflowQueueItem.findMany({
+    where: { taskId, status: { in: RUNNING_ITEM_STATUSES } },
+    select: { currentPhase: true, result: true },
+  });
+  const agents = await db.agentExecution.count({
+    where: { status: { in: ACTIVE_EXECUTION_STATUSES }, session: { config: { taskId } } },
+  });
+  return running.filter(isBusyQueueItem).length + agents;
 }
 
 /** The verified head, plus the task's transition count re-read before the write. */
 async function readVerified(taskId: number): Promise<(VerifiedHead & { count: number }) | null> {
   try {
+    // NOTE: Counted BEFORE the rows: a row landing in between is then in `rows` or makes the
+    // re-read count differ (records_changed); never judged-on-without-counting.
+    const count = await prisma.workflowTransition.count({ where: { taskId } });
     const rows = await prisma.workflowTransition.findMany({
       where: {
         taskId,
@@ -92,7 +93,6 @@ async function readVerified(taskId: number): Promise<(VerifiedHead & { count: nu
       orderBy: { createdAt: 'desc' },
       select: { cause: true, createdAt: true, metadata: true },
     });
-    const count = await prisma.workflowTransition.count({ where: { taskId } });
     const repairAt = rows.find((r) => r.cause === 'ci_repair')?.createdAt;
     const commit = repairAt
       ? await prisma.activityLog.findFirst({
@@ -154,11 +154,7 @@ async function writeSettle({ taskId, task, evidence }: SettleWrite): Promise<voi
       data: { status: 'in-progress', workflowStatus: 'verify_done', updatedAt: new Date() },
     });
     if (cas.count !== 1) throw new SettleAbort('task_changed');
-    const running = await tx.workflowQueueItem.findMany({
-      where: { taskId, status: { in: RUNNING_ITEM_STATUSES } },
-      select: { currentPhase: true, result: true },
-    });
-    if (running.some(isBusyQueueItem)) throw new SettleAbort('agent_active');
+    if ((await countBusy(tx, taskId)) > 0) throw new SettleAbort('agent_active');
     const queued = await tx.workflowQueueItem.findMany({
       where: { taskId, status: 'queued' },
       select: { id: true, priority: true, result: true },
@@ -219,7 +215,7 @@ async function settleOne(
   const verified = await readVerified(taskId);
   const db = {
     task,
-    activeWork: await countActiveWork(taskId),
+    activeWork: await countBusy(prisma, taskId).catch(() => null),
     inRound: true,
     verifiedHead: verified?.head ?? null,
     invalidatedBy: verified?.invalidatedBy ?? null,
