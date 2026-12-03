@@ -184,10 +184,20 @@ temporary lcov file to `coverage/lcov.info`
 (`src/cli/test_command.zig:1292-1318` at tag `bun-v1.3.13`). When a table
 write fails, the function returns early (`catch return`) or raises
 `WriteFailed`, so the lcov file is never finalised. On 2026-12-02 CI runs
-(Test Backend and Frozen Install Verification) passed every test, printed a
-table without its closing rule, and then failed with "lcov.info was not
-written". Why the stderr write failed is not confirmed; the table is about
-64 KB, close to a Linux pipe buffer, which is an estimate only.
+passed every test, printed a table without its closing rule, and then failed
+with "lcov.info was not written". All of them ran before the GitHub Actions
+incident of 16:26-20:51 UTC that day.
+
+| Job (GitHub Actions job ID)         | Time (UTC) | Closing rule | lcov.info |
+| ----------------------------------- | ---------- | ------------ | --------- |
+| Test Backend, 143472961378          | 12:49      | missing      | missing   |
+| Frozen Install, 143558941772        | 15:00      | missing      | missing   |
+| Frozen Install, 143598374516        | 15:53      | missing      | missing   |
+| Test Backend, 143503538186 (passed) | 13:38      | present      | present   |
+
+Why the stderr write failed is not confirmed; the table is about 63-66 KB,
+close to a 64 KiB Linux pipe buffer, which is an estimate only. The last row
+is a passing run for comparison.
 
 **What changed:**
 
