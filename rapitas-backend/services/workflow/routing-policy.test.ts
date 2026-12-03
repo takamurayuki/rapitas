@@ -2,6 +2,8 @@
  * routing-policy テスト
  *
  * ロール下限・リスクオーバーライド・失敗エスカレーションのティア決定を検証する。
+ * 再試行で premium に上がるのは実装役以外（タスク1757で実装役は実測だけが
+ * premium にする）。そのため再試行の格上げは planner で確かめる。
  */
 import { describe, test, expect } from 'bun:test';
 import {
@@ -51,7 +53,7 @@ describe('computeMinTier', () => {
   test('タスク自身のリトライ(>=1)は premium に引き上げ（ハードシグナル）', () => {
     expect(computeMinTier({ role: 'researcher', taskRetries: 1, riskHigh: false })).toBe('premium');
     expect(computeMinTier({ role: 'implementer', taskRetries: 2, riskHigh: false })).toBe(
-      'premium',
+      'standard',
     );
   });
   test('テーマエスカレーションはソフト: レベル1も2も standard 止まり（premium にしない）', () => {
@@ -128,7 +130,7 @@ describe('computeMinTier', () => {
     // measure quality — see routing-policy.repair-escalation.test.ts.
     test('premium に standard を上回る実績が無くても premium のまま（停止を理由に残す）', () => {
       const r = computeMinTierWithReason({
-        role: 'implementer',
+        role: 'planner',
         taskRetries: 1,
         riskHigh: false,
         retryCause: 'diff rejected',
@@ -141,7 +143,7 @@ describe('computeMinTier', () => {
     test('実績があれば premium のまま', () => {
       expect(
         computeMinTier({
-          role: 'implementer',
+          role: 'planner',
           taskRetries: 1,
           riskHigh: false,
           retryCause: 'diff rejected',
@@ -153,7 +155,7 @@ describe('computeMinTier', () => {
     test('証拠不足(undefined)は現状維持', () => {
       expect(
         computeMinTier({
-          role: 'implementer',
+          role: 'planner',
           taskRetries: 1,
           riskHigh: false,
           retryCause: 'diff rejected',
@@ -187,7 +189,7 @@ describe('computeMinTier', () => {
     // must not drag it below that.
     expect(
       computeMinTier({
-        role: 'implementer',
+        role: 'planner',
         taskRetries: 0,
         riskHigh: true,
         provenTier: 'economy',
@@ -195,7 +197,7 @@ describe('computeMinTier', () => {
     ).toBe('standard');
     expect(
       computeMinTier({
-        role: 'implementer',
+        role: 'planner',
         taskRetries: 1,
         riskHigh: true,
         provenTier: 'economy',
@@ -204,7 +206,7 @@ describe('computeMinTier', () => {
     ).toBe('premium');
     expect(
       computeMinTier({
-        role: 'implementer',
+        role: 'planner',
         taskRetries: 1,
         riskHigh: false,
         provenTier: 'economy',
@@ -273,7 +275,7 @@ describe('isCapabilityAttributableFailure', () => {
 });
 
 describe('computeMinTier — 再試行原因によるエスカレーション制御', () => {
-  const base = { role: 'implementer', taskRetries: 1, riskHigh: false } as const;
+  const base = { role: 'planner', taskRetries: 1, riskHigh: false } as const;
 
   test('インフラ起因の再試行では premium に上げない', () => {
     expect(
@@ -318,7 +320,7 @@ describe('computeMinTierWithReason', () => {
     ).toContain('ロール下限');
     expect(
       computeMinTierWithReason({
-        role: 'implementer',
+        role: 'planner',
         taskRetries: 1,
         riskHigh: false,
         retryCause: 'no code changes were made',

@@ -169,6 +169,14 @@ declares (`services/workflow/plan-declared-files.ts`) — a dependency table or 
 non-goal row naming a schema file does not buy a premium floor. When that
 section yields no path the probe falls back to the scrubbed full text.
 
+The implementer is the exception (task 1757): at every complexity it starts on
+standard, which is also its ceiling. Retries, risk and evidence-proven cheaper
+tiers do not move it. It reaches premium only when
+`services/workflow/implementer-escalation.ts` finds, in two consecutive
+standard-tier runs' recorded `verification_measured` results, a machine-check
+failure count that did not drop or the same test file still failing. The pinned
+route's reason names the measure and its before and after values.
+
 ---
 
 ## 4. Local MiniLM RAG + the Japanese-cosine-inversion fix
