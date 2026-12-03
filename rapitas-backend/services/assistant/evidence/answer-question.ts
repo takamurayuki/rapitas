@@ -8,7 +8,8 @@
  * human escalates WITHOUT calling the model. The decision text always carries
  * the evidence refs / dates / relevance, or `根拠なし`. Both modes read the
  * supervisor lessons and the question body; unreadable lessons escalate.
- * NOT responsible for saving the answer or for shadow-answer bookkeeping (1603).
+ * NOT responsible for saving the answer or for shadow-answer bookkeeping
+ * (services/supervision/shadow).
  */
 import { createLogger } from '../../../config/logger';
 import { sendAIMessage } from '../../../utils/ai-client';
@@ -40,6 +41,8 @@ export interface AnswerQuestionInput {
   files?: string[];
   gate?: DecisionTarget['gate'];
   useKnowledge: boolean;
+  /** Bound of the question body given to the model; the lessons-source default when absent. */
+  bodyMaxChars?: number;
   asOf?: Date;
   excludeTransitionId?: number;
   chooser?: AnswerChooser;
@@ -242,7 +245,7 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
   }
   const prompt = [
     wrapLessonsForPrompt(lessons.text),
-    prose ? wrapQuestionBodyForPrompt(prose) : '',
+    prose ? wrapQuestionBodyForPrompt(prose, input.bodyMaxChars) : '',
     qText,
     evidence ? wrapEvidenceForPrompt(evidence.text) : '',
   ]
