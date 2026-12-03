@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { typecheckProject } from './automated-verifier';
@@ -16,9 +16,17 @@ function fixture(source: string) {
   mkdirSync(join(project, 'node_modules', '.bin'), { recursive: true });
   mkdirSync(join(project, 'node_modules', 'bun-types'), { recursive: true });
   writeFileSync(join(project, 'node_modules', 'bun-types', 'index.d.ts'), '');
+  // NOTE: The scoped run asks for `types: ['bun']`. Without a resolvable @types/bun
+  // it ends in TS2688 and tsc runs a second time as a full check.
+  mkdirSync(join(project, 'node_modules', '@types', 'bun'), { recursive: true });
+  writeFileSync(join(project, 'node_modules', '@types', 'bun', 'index.d.ts'), '');
   writeFileSync(
     join(project, 'tsconfig.json'),
-    JSON.stringify({ compilerOptions: { strict: true, skipLibCheck: true }, include: ['*.ts'] }),
+    // `lib` skips loading the DOM typings, which these checks never touch.
+    JSON.stringify({
+      compilerOptions: { strict: true, skipLibCheck: true, lib: ['es2022'] },
+      include: ['*.ts'],
+    }),
   );
   writeFileSync(join(project, 'changed.ts'), source);
   const compiler = require.resolve('typescript/bin/tsc');
@@ -35,17 +43,22 @@ function fixture(source: string) {
   return { root, project };
 }
 
+// Only the full tsc run creates this directory, so it shows which path was taken.
+const ranFullTsc = (project: string) => existsSync(join(project, '.rapitas-verify-cache'));
+
 test('scoped monorepo typecheck actually detects a changed-file type error', async () => {
   const { root, project } = fixture('export const value: number = "wrong";');
   const result = await typecheckProject(project, root, ['packages/backend/changed.ts']);
   expect(result).toMatchObject({ ran: true, ok: false, errorCount: 1 });
   expect(result?.details).toContain('changed.ts');
+  expect(ranFullTsc(project)).toBe(false);
 }, 30000);
 
 test('scoped monorepo typecheck accepts a correctly typed changed file', async () => {
   const { root, project } = fixture('export const value: number = 42;');
   const result = await typecheckProject(project, root, ['packages/backend/changed.ts']);
   expect(result).toMatchObject({ ran: true, ok: true, errorCount: 0 });
+  expect(ranFullTsc(project)).toBe(false);
 }, 30000);
 
 test('compiler configuration errors cannot count as a successful check', async () => {
@@ -57,4 +70,6 @@ test('compiler configuration errors cannot count as a successful check', async (
   const result = await typecheckProject(project, root, ['packages/backend/changed.ts']);
   expect(result).toMatchObject({ ran: false, ok: false, unverifiable: true });
   expect(result?.details).toContain('TS5023');
+  // The scoped run cannot be trusted here, so the fallback to a full run must happen.
+  expect(ranFullTsc(project)).toBe(true);
 }, 30000);
