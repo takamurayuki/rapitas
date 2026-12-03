@@ -87,6 +87,8 @@ export interface ApplyQuestionAnswerByKindParams {
    * `Task.updatedAt`, and the 自動採用 note is appended only after that.
    */
   autoAnswer?: AutoAnswerSnapshot;
+  /** ラピの委任回答だけが指定する。確定と同じトランザクションでテーマの停止を確かめる（task 1746）。 */
+  requireThemeRunning?: true;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
@@ -204,7 +206,11 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       ...(stopOverridden ? { stopOverridden: true } : {}),
     });
   }
-  await claimQuestionAnswerSlot(taskId, params.autoAnswer?.taskUpdatedAt);
+  await claimQuestionAnswerSlot(
+    taskId,
+    params.autoAnswer?.taskUpdatedAt,
+    params.requireThemeRunning,
+  );
   if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
 
   // NOTE: The criteria question's 「推奨の完了条件に書き換える」 writes the
@@ -213,7 +219,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   if (target.cause === 'criteria_review_question') {
     const { applyCriteriaReviewSelection } =
       await import('../../../services/workflow/research-criteria-review');
-    await applyCriteriaReviewSelection(taskId, meta, selections);
+    await applyCriteriaReviewSelection(taskId, meta, selections, extraMetadata);
     // #1632: the file check this question held back runs now, before any resume.
     const { applyPendingResearchFileFit } =
       await import('../../../services/workflow/task-fit/file-split/research-file-fit-answer');

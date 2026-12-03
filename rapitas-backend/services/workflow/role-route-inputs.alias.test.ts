@@ -50,8 +50,8 @@ let routerModel = 'sonnet';
 let routerFails = false;
 const getSmartRoute = mock(async () => {
   if (routerFails) throw new Error('routing exploded');
-  // premium passes any floor, so the pin is reused whatever the role requires.
-  return { recommendedModel: routerModel, recommendedTier: 'premium' };
+  // standard meets the implementer's floor and ceiling, so the pin is reused.
+  return { recommendedModel: routerModel, recommendedTier: 'standard' };
 });
 mock.module('../ai/smart-model-router', () => ({ getSmartRoute }));
 
