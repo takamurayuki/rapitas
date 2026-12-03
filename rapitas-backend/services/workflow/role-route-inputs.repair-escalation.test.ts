@@ -1,10 +1,10 @@
 /**
  * role-route-inputs.repair-escalation テスト
  *
- * routing2a E の再現: 検証・陪審で差し戻されても修復ループはキューの retryCount
- * を増やさないため、次の implementer は同じ下限・同じ pin キーで同じモデルに
- * なっていた。差し戻しの記録（verify_repair とそれに続く adversarial_review_failed
- * の指摘）を原因別に分け、能力不足だけを再試行として数えることを固定する。
+ * 差し戻しの記録（verify_repair とそれに続く adversarial_review_failed の指摘）
+ * を原因別に分けて監査の記録（details.repairCauses）に残すことを固定する。
+ * タスク1757でこの分類は段を上げなくなった（実装役は実測だけが premium にする
+ * ため、どの差し戻しでも下限は standard）。
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
@@ -80,17 +80,17 @@ beforeEach(() => {
   getStableSmartRoute.mockClear();
 });
 
-describe('差し戻しの原因別に格上げを決める', () => {
+describe('差し戻しの原因は記録に残し、段は上げない', () => {
   test('差し戻しが無ければ implementer は standard 下限', async () => {
     await route();
     expect(optionsOfLastCall().minTier).toBe('standard');
   });
 
-  test('機械ゲートで差し戻された後の implementer は premium 下限になる', async () => {
+  test('機械ゲートの差し戻しは能力不足に分類するが、段は上げない', async () => {
     transitions = [bounce('typecheck=NG(3) test=NG(1)', 1)];
     const r = await route();
-    expect(optionsOfLastCall().minTier).toBe('premium');
-    expect(String(optionsOfLastCall().minTierReason)).toContain('差し戻し');
+    expect(optionsOfLastCall().minTier).toBe('standard');
+    expect(String(optionsOfLastCall().minTierReason)).toContain('ロール下限');
     expect(r.details.repairCauses).toMatchObject({ capability: 1 });
   });
 
@@ -110,14 +110,14 @@ describe('差し戻しの原因別に格上げを決める', () => {
     expect(r.details.repairCauses).toMatchObject({ capability: 0, unfounded: 1 });
   });
 
-  test('テスト未実行の照合でも、失敗テストの ❌ 行があれば premium 下限', async () => {
+  test('テスト未実行の照合でも、失敗テストの ❌ 行があれば能力不足に分類する（段は standard）', async () => {
     transitions = [bounce(notRun, 1, `| repair-cause の境界値テスト | ❌ 失敗 |\n\n${claimOnly}`)];
     const r = await route();
-    expect(optionsOfLastCall().minTier).toBe('premium');
+    expect(optionsOfLastCall().minTier).toBe('standard');
     expect(r.details.repairCauses).toMatchObject({ capability: 1 });
   });
 
-  test('根拠つきの陪審指摘で差し戻された後も premium 下限', async () => {
+  test('根拠つきの陪審指摘の差し戻しでも段は上げない', async () => {
     transitions = [
       bounce('差分レビュー不合格: null 経路で例外', 1),
       juryFail(
@@ -126,7 +126,7 @@ describe('差し戻しの原因別に格上げを決める', () => {
       ),
     ];
     await route();
-    expect(optionsOfLastCall().minTier).toBe('premium');
+    expect(optionsOfLastCall().minTier).toBe('standard');
   });
 
   test('インフラ障害による差し戻しでは格上げしない', async () => {
@@ -164,7 +164,7 @@ describe('差し戻しの原因別に格上げを決める', () => {
     expect(r.details.repairCauses).toMatchObject({ infrastructure: 1, capability: 0 });
   });
 
-  test('差し戻しの行に保存された根拠つきの指摘だけで premium 下限（陪審の行が無くても）', async () => {
+  test('差し戻しの行に保存された指摘だけでも段は上げない', async () => {
     transitions = [
       {
         cause: 'verify_repair',
@@ -179,7 +179,7 @@ describe('差し戻しの原因別に格上げを決める', () => {
       },
     ];
     await route();
-    expect(optionsOfLastCall().minTier).toBe('premium');
+    expect(optionsOfLastCall().minTier).toBe('standard');
   });
 
   test('要件不備による差し戻しでは格上げしない', async () => {
