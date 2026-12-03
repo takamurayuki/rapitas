@@ -10,9 +10,16 @@
  */
 
 /** Why a task was parked. */
-export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator';
+export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator' | 'approval';
 
-const PARK_KINDS: ReadonlyArray<ParkKind> = ['overlap', 'recheck', 'dependency', 'operator'];
+// NOTE: 'approval' (task 1736) — a plan waiting for a human gives its slot back and waits here.
+const PARK_KINDS: ReadonlyArray<ParkKind> = [
+  'overlap',
+  'recheck',
+  'dependency',
+  'operator',
+  'approval',
+];
 
 /** Every parked mark starts with this; buildParkResult keeps `parked` the first key. */
 export const PARK_RESULT_PREFIX = '{"parked":';
@@ -50,6 +57,8 @@ export interface ParkHoldInputs {
   openPrNumbers?: ReadonlySet<number>;
   /** Number of unfinished prerequisites of the parked task. */
   openPrerequisiteCount?: number;
+  /** The parked task's workflowStatus (approval waits); null when the task is gone. */
+  workflowStatus?: string | null;
 }
 
 /** A stored result as a plain JSON object, or null when it is not one. */
@@ -177,5 +186,9 @@ export function isParkStillHeld(mark: ParkMark, inputs: ParkHoldInputs): boolean
       return inputs.openPrerequisiteCount == null || inputs.openPrerequisiteCount > 0;
     case 'operator':
       return mark.until != null && beforeUntil;
+    case 'approval':
+      // Approved, revised or turned into a question all leave plan_created; a rejection does not.
+      if (inputs.workflowStatus === undefined) return true;
+      return inputs.workflowStatus === 'plan_created';
   }
 }

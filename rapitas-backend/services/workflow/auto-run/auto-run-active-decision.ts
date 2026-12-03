@@ -22,6 +22,7 @@ import { releaseStaleActiveItems } from './auto-run-stall-guard';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { resolveCurrentTaskOutcome } from './auto-run-resolve-outcome';
 import { releaseAwaitingCiSlot } from './auto-run-release-awaiting-ci';
+import { releaseAwaitingApprovalSlot } from './auto-run-release-awaiting-approval';
 import { applyTenureWall } from './auto-run-tenure-guard';
 
 /**
@@ -50,6 +51,21 @@ export async function advanceActiveTaskLocked(
   // tenure or in-flight wait below — those would read the 10-20 min wait as a hang or as work.
   if (
     await releaseAwaitingCiSlot(
+      prisma,
+      themeId,
+      currentTaskId,
+      order,
+      globalActive,
+      barrierHoldSince,
+    )
+  )
+    return;
+
+  // Task 1736: a plan waiting for a human (replan limit, protected path, schema hold, manual
+  // approval) parks its item and hands the slot back, also before the tenure wall. When it
+  // cannot (agent in flight, unparkable result, lost CAS), the legacy pause / notice below runs.
+  if (
+    await releaseAwaitingApprovalSlot(
       prisma,
       themeId,
       currentTaskId,
