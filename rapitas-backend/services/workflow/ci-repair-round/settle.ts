@@ -12,7 +12,7 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { INVALIDATING_CAUSES } from './head-unchanged';
-import { readCiRepairRound, type RoundDb } from './round-state';
+import { latestFailedChecks, readCiRepairRound, type RoundDb } from './round-state';
 import { defaultSettleProbe, readLive, type LiveReads, type SettleProbe } from './settle-git';
 import {
   isBusyQueueItem,
@@ -80,7 +80,8 @@ async function countBusy(db: BusyDb, taskId: number): Promise<number> {
 }
 
 /** The verified head, plus the task's transition count re-read before the write. */
-async function readVerified(taskId: number): Promise<(VerifiedHead & { count: number }) | null> {
+type Verified = VerifiedHead & { count: number; failedChecks: string[] };
+async function readVerified(taskId: number): Promise<Verified | null> {
   try {
     // NOTE: Counted BEFORE the rows: a row landing in between is then in `rows` or makes the
     // re-read count differ (records_changed); never judged-on-without-counting.
@@ -102,7 +103,8 @@ async function readVerified(taskId: number): Promise<(VerifiedHead & { count: nu
           select: { metadata: true, createdAt: true },
         })
       : null;
-    return { ...pickVerifiedHead(rows, commit, INVALIDATING_CAUSES), count };
+    const failedChecks = latestFailedChecks(rows);
+    return { ...pickVerifiedHead(rows, commit, INVALIDATING_CAUSES), count, failedChecks };
   } catch {
     return null;
   }
@@ -226,7 +228,7 @@ async function settleOne(
   const target = await p.resolveTarget(taskId);
   if (!target) return { reason: 'target_unresolved', prHead: null };
   const live: LiveReads = await readLive(p, target, verified.head);
-  const decision = judgeSettle({ ...db, ...live });
+  const decision = judgeSettle({ ...db, ...live, failedChecks: verified.failedChecks });
   if (!decision.settle) return { reason: decision.reason, prHead: live.prHead };
   // Re-read right before the write: a push or a new record since the reads withholds it.
   const prHead = decision.evidence.prHead;

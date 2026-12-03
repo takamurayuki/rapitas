@@ -43,6 +43,7 @@ function input(over: Partial<SettleInput> = {}): SettleInput {
     prHead: V,
     prHeadAfterChecks: V,
     checks: green,
+    failedChecks: [],
     gates: GATES,
     relation: 'same',
     worktree: { ok: true },
