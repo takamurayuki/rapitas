@@ -8,6 +8,7 @@
       "section": {
         "slots": "Tasks in slots",
         "awaitingCi": "Waiting for CI",
+        "awaitingApproval": "Awaiting approval",
         "task": "Task",
         "hold": "Why it is stopped",
         "questions": "Waiting questions",

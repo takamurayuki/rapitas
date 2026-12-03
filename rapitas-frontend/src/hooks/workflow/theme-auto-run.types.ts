@@ -69,6 +69,17 @@ export interface AwaitingCiEntry {
   since: string;
 }
 
+/** A task whose plan waits for a human without holding a slot (task 1738). */
+export interface AwaitingApprovalEntry {
+  taskId: number;
+  title: string;
+  /** Why it waits; a value this build does not know reads as a manual approval. */
+  cause: string;
+  /** The rejection reason, or null. / 却下理由 */
+  detail: string | null;
+  since: string;
+}
+
 /** Auto-run state plus the current task and the remaining backlog count. */
 export interface AutoRunData {
   autoRun: ThemeAutoRunState;
@@ -82,4 +93,6 @@ export interface AutoRunData {
   pendingUpdateCount?: number | null;
   /** Tasks waiting for CI without a slot, also while idle; absent from older backends. */
   awaitingCi?: AwaitingCiEntry[];
+  /** Plans waiting for a human without a slot, also while idle; absent from older backends. */
+  awaitingApproval?: AwaitingApprovalEntry[];
 }

@@ -288,6 +288,7 @@ export function HomeToolbar({
           scope={filterScope}
           activeTasks={autoRunData.activeTasks}
           awaitingCi={autoRunData.awaitingCi}
+          awaitingApproval={autoRunData.awaitingApproval}
           themeId={autoRunTheme?.id}
           onTaskPicked={onRevealTask}
         />

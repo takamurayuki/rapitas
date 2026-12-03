@@ -8,6 +8,7 @@
  *
  * Not responsible for composing answers — see `status-answer.ts`.
  */
+import type { AwaitingApprovalEntry } from '../../workflow/awaiting-approval-lookup';
 import type { ImplementerRun } from '../../workflow/code-change-record/bounce-attribution';
 
 /**
@@ -74,6 +75,9 @@ export interface AwaitingCiTask {
   since: string;
 }
 
+/** A task whose plan waits for a human. */
+export type AwaitingApprovalTask = AwaitingApprovalEntry;
+
 /** A prerequisite that is not finished. */
 export interface OpenPrerequisite {
   id: number;
@@ -118,6 +122,8 @@ export interface StatusSource {
   /** question.md's content, or null when the task has none. / question.md の本文 */
   readQuestion(taskId: number): Promise<string | null>;
   listAwaitingCi(themeId: number): Promise<AwaitingCiTask[]>;
+  /** Approval waits of every theme, idle ones included; throws when unreadable. / 承認待ち */
+  listAwaitingApproval(): Promise<AwaitingApprovalTask[]>;
   openPrerequisites(taskId: number): Promise<OpenPrerequisite[]>;
   /** Every prerequisite, finished or not. / すべての依存先 */
   listPrerequisites(taskId: number): Promise<OpenPrerequisite[]>;

@@ -13,6 +13,7 @@ import { getGithubOutageSnapshot } from '../../workflow/github-outage/state';
 export type StatusSectionKey =
   | 'slots'
   | 'awaitingCi'
+  | 'awaitingApproval'
   | 'task'
   | 'hold'
   | 'questions'
@@ -131,6 +132,37 @@ export async function awaitingCi(
           ? waits.map((w) => `CI 待ち: #${w.taskId} ${w.title}（${hhmm(new Date(w.since))} から）`)
           : ['CI 待ちのタスクはありません']),
       ],
+    };
+  });
+}
+
+/** How each approval-wait cause reads. */
+const APPROVAL_WAIT_LABELS: Record<
+  Awaited<ReturnType<StatusSource['listAwaitingApproval']>>[number]['cause'],
+  string
+> = {
+  plan_growth_hold: '計画の作り直しが上限',
+  plan_forbidden_change_hold: '人の確認が必要な変更',
+  manual_plan_rejected: '却下され改訂待ち',
+  manual_approval: '手動の承認待ち',
+};
+
+export async function awaitingApproval(
+  source: StatusSource,
+  themesIn: Awaited<ReturnType<StatusSource['listActiveThemes']>> | null,
+) {
+  return section('awaitingApproval', async () => {
+    const themes = themesIn ?? (await source.listActiveThemes());
+    // A slot holder already shows in the slots section.
+    const held = new Set(themes.flatMap((t) => [t.currentTaskId, ...t.companionTaskIds]));
+    const waits = (await source.listAwaitingApproval()).filter((w) => !held.has(w.taskId));
+    return {
+      lines: waits.length
+        ? waits.map((w) => {
+            const detail = w.detail ? `: ${w.detail.slice(0, 120)}` : '';
+            return `承認待ち: #${w.taskId} ${w.title} — ${APPROVAL_WAIT_LABELS[w.cause]}${detail}（${hhmm(new Date(w.since))} から）`;
+          })
+        : ['承認待ちのタスクはありません'],
     };
   });
 }
