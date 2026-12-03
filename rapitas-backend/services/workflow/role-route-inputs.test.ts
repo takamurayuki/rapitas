@@ -6,6 +6,13 @@
 import { describe, test, expect, mock } from 'bun:test';
 import { shouldAutoSelectModel, routeModelForRole } from './role-route-inputs';
 
+// The alias resolution reads the timeline; it must not reach the real database.
+mock.module('../memory/timeline', () => ({
+  appendEvent: async () => ({ id: 1 }),
+  queryEvents: async () => ({ events: [], total: 0, limit: 50, offset: 0 }),
+  deleteEvents: async () => 0,
+}));
+
 describe('shouldAutoSelectModel', () => {
   test("'auto' / null / 空文字は自動選択", () => {
     expect(shouldAutoSelectModel('auto')).toBe(true);

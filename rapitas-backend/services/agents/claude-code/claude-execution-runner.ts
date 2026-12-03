@@ -33,6 +33,7 @@ import { formatPromptPreview } from '../../../utils/agent/prompt-preview';
 
 import { buildSpawnEnv, writePromptToStdin } from './claude-spawn-env';
 import { buildClaudeArgs } from './claude-args';
+import { createInitModelCapture } from './init-model-capture';
 export { buildClaudeArgs } from './claude-args';
 // NOTE: Re-exported — claude-execution-runner.test.ts and agent-core tests' mock.module expect it here.
 export { buildSpawnEnv } from './claude-spawn-env';
@@ -116,6 +117,9 @@ export async function runClaudeExecution(
       // Prompt file may already be deleted
     }
   };
+
+  // An alias run teaches which official id the CLI reached (task 1748).
+  const captureInitModel = createInitModelCapture(agent.config.model);
 
   try {
     logger.info(`${agent.logPrefix} Final command: ${finalCommand}`);
@@ -213,6 +217,7 @@ export async function runClaudeExecution(
       const chunk = data.toString();
       monitor.recordOutput();
       monitor.markReceivedOutput();
+      captureInitModel(chunk);
 
       const elapsedMs = Date.now() - startTime;
       logger.info(
