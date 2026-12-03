@@ -51,6 +51,19 @@ describe('collectSpecDecisions', () => {
     }
   });
 
+  test('includes only the question the server marked as a human hold', async () => {
+    const body = questionBody([
+      { id: 'Q1', options: [{ key: 'A' }], recommended: 'A' },
+      { id: 'Q2', options: [{ key: 'A' }] },
+    ]);
+    const store = fakeInboxStore({
+      findAwaitingQuestions: rows(`${body}\n<!-- rapitas:human-hold {"questionIds":["Q1"]} -->`),
+    });
+    expect(await collectSpecDecisions(store)).toMatchObject([
+      { taskId: 10, kind: 'specDecision', summary: '要約1', recommended: 'A' },
+    ]);
+  });
+
   test('reports only the marked question of several', async () => {
     const store = fakeInboxStore({
       findAwaitingQuestions: rows(

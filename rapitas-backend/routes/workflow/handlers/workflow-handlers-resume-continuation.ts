@@ -59,13 +59,8 @@ export interface ApplyResumeAnswerParams {
   /** Picked options; read only by the plan/decision question. / 選ばれた選択肢 */
   selections?: { questionId: string; selectedKey: string | null }[];
   /**
-   * Recorded in the transition's metadata only — no additional gate logic is
-   * invoked. A `completion_confirmation` answer resumes to `previousStatus`
-   * (typically `verify_done`) and relies on the existing periodic
-   * reconcilers (e.g. workflow-runner-verify-settle.ts) to settle
-   * commit/PR/merge completion; this flag is purely an audit marker
-   * distinguishing that resume from a plain execution_continuation one. /
-   * 完了確認由来の復帰であることの監査記録のみ（追加の副作用は起こさない）
+   * Audit marker only: a `completion_confirmation` resume still relies on the
+   * periodic reconcilers to settle commit/PR/merge. / 監査記録のみ（副作用なし）
    */
   recheckCompletionGate?: boolean;
   /** Extra fields merged into the recorded transition's metadata. / 追加メタデータ */
@@ -115,7 +110,7 @@ export async function applyResumeFromQuestionAnswerLocked(
   const lastWaitingTransition = await prisma.workflowTransition.findFirst({
     where: { taskId, toStatus: 'awaiting_question' },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { cause: true, metadata: true, fromStatus: true },
+    select: { cause: true, metadata: true, fromStatus: true, createdAt: true },
   });
 
   let resumeStatus: WorkflowStatus = 'in_progress';
@@ -165,6 +160,16 @@ export async function applyResumeFromQuestionAnswerLocked(
     pause: lastWaitingTransition,
   });
 
+  // Task 1664 (lazy import): operator-only answer on a verified, unchanged PR → verify_done.
+  const route = selections?.length ? await import('./resume/operator-only-verified-route') : null;
+  const verified = await route?.judgeOperatorOnlyAnswer({
+    taskId,
+    previousStatus: resumeStatus,
+    selections: selections ?? [],
+    pause: lastWaitingTransition,
+  });
+  if (verified) resumeStatus = 'verify_done';
+
   const resolved = {
     taskId,
     fromStatus: 'awaiting_question',
@@ -175,6 +180,7 @@ export async function applyResumeFromQuestionAnswerLocked(
       source,
       ...(recheckCompletionGate ? { recheckCompletionGate: true } : {}),
       ...input.metadata,
+      ...verified?.metadata,
       ...(extraMetadata ?? {}),
     },
   };
@@ -211,10 +217,9 @@ export async function applyResumeFromQuestionAnswerLocked(
     toStatus = 'research_done';
   }
 
-  // Errors are logged inside triggerRedispatchAfterResume and never thrown —
-  // a failed nudge must not fail this response (the resume itself is already
-  // durably recorded above).
-  await triggerRedispatchAfterResume(taskId);
+  // A held task belongs to the merge watcher and is not redispatched. Redispatch errors
+  // are logged inside and never thrown: the resume above is already durable.
+  if (!(await verified?.hold())) await triggerRedispatchAfterResume(taskId);
 
   return {
     taskId,

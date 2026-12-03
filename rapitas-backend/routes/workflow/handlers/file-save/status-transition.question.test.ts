@@ -307,7 +307,7 @@ test('a plan-phase question at the lifetime budget cap is blocked instead of sav
     }),
   ).rejects.toThrow(/lifetime cap/);
   expect(updateMany).not.toHaveBeenCalled();
-  expect(blockPlanQuestionOverBudget).toHaveBeenCalledWith(901, 3, 3, 'agent');
+  expect(blockPlanQuestionOverBudget).toHaveBeenCalledWith(901, 3, 3, 'agent', 'Q');
   // workflowStatus must remain plan_approved — the exhausted question.md save never advances it.
   expect(workflowStatus).toBe('plan_approved');
 });
@@ -384,7 +384,38 @@ test('予算を使い切り、推奨案を自動採用できない質問は、�
       savedContent: '# 質問\n\n選択肢の無い自由記述の質問です。',
     }),
   ).rejects.toThrow(/lifetime cap/);
-  expect(blockPlanQuestionOverBudget).toHaveBeenCalledWith(901, 3, 3, 'agent');
+  expect(blockPlanQuestionOverBudget).toHaveBeenCalledWith(
+    901,
+    3,
+    3,
+    'agent',
+    '# 質問\n\n選択肢の無い自由記述の質問です。',
+  );
+});
+
+test('予算を使い切った重い推奨案は、自動採用せず awaiting_question で人を待つ', async () => {
+  workflowStatus = 'plan_approved';
+  status = 'in-progress';
+  planQuestionCount = 3;
+  const heavy = operatorWaitQuestion('B').replace(
+    'カバレッジ計測を後続タスクへ移す',
+    'PR のミラーに列を追加する',
+  );
+  const result = await computeAndApplyStatusTransition({
+    taskId: 901,
+    fileType: 'question',
+    currentStatus: 'plan_approved',
+    savedContent: `${heavy}\n<!-- rapitas:human-hold {"questionIds":["Q1"]} -->`,
+  });
+  expect(result.newStatus).toBe('awaiting_question');
+  expect(workflowStatus).toBe('awaiting_question');
+  expect(blockPlanQuestionOverBudget).not.toHaveBeenCalled();
+  expect(recordTransition).toHaveBeenCalledWith(
+    expect.objectContaining({ cause: 'plan_question_budget_human_hold' }),
+  );
+  expect(recordTransition).not.toHaveBeenCalledWith(
+    expect.objectContaining({ cause: 'plan_question_budget_auto_adopt' }),
+  );
 });
 
 test('a non-plan_approved question pause is unaffected by the plan-question budget', async () => {
