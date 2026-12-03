@@ -194,6 +194,48 @@ describe('createTurnProfileStore', () => {
     });
   });
 
+  const failure = (code?: string) => Object.assign(new Error(`boom ${code}`), { code });
+  const failingStore = (error: Error) =>
+    createTurnProfileStore({
+      baseDir,
+      readFile: () => {
+        throw error;
+      },
+    });
+
+  test.each([
+    ['ENOENT', true],
+    ['ENOENT', false],
+  ])('%s は記録なし(実ファイルあり: %s)', (code, fileExists) => {
+    if (fileExists) createTurnProfileStore({ baseDir }).recordToolCall(1, 'Bash', {});
+    expect(failingStore(failure(code)).readToolCalls(1)).toBeNull();
+  });
+
+  // EACCES without a file guards against an existence pre-check hiding the error.
+  test.each([
+    ['EACCES', false],
+    ['EPERM', true],
+    ['EIO', true],
+    ['ENOTDIR', false],
+    [undefined, true],
+  ])('%s は元の例外を投げる(実ファイルあり: %s)', (code, fileExists) => {
+    if (fileExists) createTurnProfileStore({ baseDir }).recordToolCall(1, 'Bash', {});
+    const error = failure(code);
+    let thrown: unknown;
+    try {
+      failingStore(error).readToolCalls(1);
+    } catch (caught) {
+      thrown = caught;
+    }
+    expect(thrown).toBe(error);
+  });
+
+  test('the injected reader does not affect recording', () => {
+    failingStore(failure('EACCES')).recordToolCall(1, 'Bash', {});
+    const log = createTurnProfileStore({ baseDir }).readToolCalls(1)!;
+    expect(log.records.map((r) => r.tool)).toEqual(['Bash']);
+  });
+
   test('a read failure throws and leaves no counter behind', () => {
     const store = createTurnProfileStore({ baseDir, maxLines: 1 });
     // A directory where the file should be makes every read fail.
