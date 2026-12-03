@@ -7370,5 +7370,26 @@
       "needsHuman": "Conflicting knowledge: a person needs to decide",
       "omitted": "Evidence omitted for {count} more tasks"
     }
+  },
+  "rapiDecisionApproval": {
+    "approve": "Approve for merge",
+    "confirmTitle": "You are approving this head commit. A merge cannot be undone.",
+    "pr": "PR #{number} in {repository}",
+    "head": "Head: {sha}",
+    "files": "Protected paths changed",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "sending": "Sending…",
+    "approved": "Approval recorded",
+    "changesRequested": "A GitHub change request still stands, so this cannot be approved.",
+    "error": {
+      "not_candidate": "This is not an open PR of this task.",
+      "lookup_failed": "Could not read the PR from GitHub.",
+      "not_open": "The PR is not open.",
+      "no_protected_path": "The PR changes no protected path.",
+      "head_changed": "The PR head changed. Review it again.",
+      "changes_requested": "The GitHub change request has not been lifted.",
+      "unknown": "Could not record the approval."
+    }
   }
 }

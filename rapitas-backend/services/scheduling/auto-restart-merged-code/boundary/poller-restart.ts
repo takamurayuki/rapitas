@@ -27,6 +27,7 @@ import {
   resolveIdleBoundaryPolls,
   resolvePollerMinRestartIntervalMs,
 } from './restart-timing-config';
+import { sealUiRelease } from './restart-hold-state';
 import type { BoundaryRestartContext } from './boundary-restart';
 
 const logger = createLogger('auto-restart-merged-code-scheduler');
@@ -138,6 +139,25 @@ export async function runPollerCycle(context: PollerContext): Promise<boolean> {
     return false;
   }
 
+  // Same seal as the boundary path: nothing may start on a UI release from here on.
+  const releaseSeal = await sealUiRelease(Date.now());
+  let fired = false;
+  try {
+    fired = await firePollerRestart(context, startupCommit, branch, aheadCount, changedPaths);
+    return fired;
+  } finally {
+    if (!fired) releaseSeal();
+  }
+}
+
+/** Clean-tree check → ff → recheck → notify → shutdown (exit 75). */
+async function firePollerRestart(
+  context: PollerContext,
+  startupCommit: string,
+  branch: string,
+  aheadCount: number,
+  changedPaths: readonly string[],
+): Promise<boolean> {
   // Never pull over uncommitted work (self-dev agents edit the primary checkout).
   if (!(await isWorkingTreeClean())) {
     logger.warn('[AutoRestartMergedCode] Working tree dirty — skipping pull/restart this tick');

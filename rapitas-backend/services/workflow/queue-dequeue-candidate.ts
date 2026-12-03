@@ -18,7 +18,7 @@ import { taskVanishedMessage } from './queue-vanished-task-policy';
 import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
 import { readClaimDecision } from './queue-dequeue-candidate-decision';
 import { logCycleEvent } from '../observability';
-import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
+import { isDispatchHeldByRestartWait } from '../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import {
   acquireDequeueCandidate,
   mayNeedCiRepairReservation,
@@ -45,7 +45,7 @@ export async function tryDequeueCandidate(
   maxConcurrency: number,
 ): Promise<QueueItem | null> {
   // A restart wait is draining the running work so merged code can activate; nothing new may start.
-  if (isRestartWaitActive()) return null;
+  if (isDispatchHeldByRestartWait()) return null;
   // Task 1600: a parked item gave its theme slot back; it waits queued until selection unparks it.
   if (isParkedResult((candidate as { result?: string | null }).result)) return null;
   const deps = JSON.parse(candidate.dependencies || '[]') as number[];

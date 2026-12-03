@@ -3,11 +3,19 @@
  *
  * Open PRs — auto-created or registered by hand — tied to a task, whose
  * changed files include a protected path (a gate, a CI workflow, a hook) and
- * that no person has approved on the current head. Merging those is a human call.
+ * that no person has approved on the current head, on GitHub or in the app.
+ * Merging those is a human call.
  */
 import { createLogger } from '../../config/logger';
-import { protectedFilesAwaitingDecision } from './decision-inbox-pr-state';
-import type { DecisionItem, InboxStore, PrCandidate, PrStateFetcher } from './decision-inbox-types';
+import { protectedFilesStillAwaiting, type PrApprovalKey } from './decision-inbox-pr-approval';
+import { hasStandingChangesRequest } from './decision-inbox-pr-state';
+import type {
+  DecisionItem,
+  InboxStore,
+  PrCandidate,
+  PrDecisionState,
+  PrStateFetcher,
+} from './decision-inbox-types';
 
 export { matchProtectedPaths } from './decision-inbox-pr-state';
 
@@ -44,10 +52,16 @@ export async function collectProtectedPathPrs(
   const items: DecisionItem[] = [];
   const prs: Array<{ integrationId: number; prNumber: number }> = [];
   const unknownTaskIds = new Set<number>();
+  // An unreadable record is "not approved": the item stays listed rather than vanishing.
+  const readApproval = (key: PrApprovalKey) =>
+    store.hasAppApproval(key).catch((err: unknown) => {
+      logger.warn({ err, prNumber: key.prNumber, taskId: key.taskId }, 'PR approval unreadable');
+      return false;
+    });
   for (const pr of dedupe(await store.findOpenPrCandidates())) {
-    let hit: string[];
+    let state: PrDecisionState;
     try {
-      hit = protectedFilesAwaitingDecision(await fetchState(pr));
+      state = await fetchState(pr);
     } catch (err) {
       // Unknown is not "no protected files": the task keeps any exclusion it has.
       logger.warn(
@@ -57,6 +71,7 @@ export async function collectProtectedPathPrs(
       unknownTaskIds.add(pr.taskId);
       continue;
     }
+    const hit = await protectedFilesStillAwaiting(state, pr, readApproval);
     if (hit.length === 0) continue;
     prs.push({ integrationId: pr.integrationId, prNumber: pr.prNumber });
     items.push({
@@ -65,6 +80,16 @@ export async function collectProtectedPathPrs(
       summary: `PR #${pr.prNumber} が保護パスを変更: ${hit.join(', ')}`,
       recommended: '',
       recommendedReason: '',
+      ...(pr.repository &&
+        state.headSha && {
+          pr: {
+            number: pr.prNumber,
+            repository: pr.repository,
+            headSha: state.headSha,
+            protectedFiles: hit,
+            changesRequested: hasStandingChangesRequest(state),
+          },
+        }),
     });
   }
   return { items, prs, unknownTaskIds };

@@ -13,6 +13,8 @@ mock.module('../../config/database', () => ({
     themeAutoRun: { findFirst: run },
     agentExecution: { findFirst: latestExecution },
     workflowTransition: { findFirst: stopIntent },
+    // Task 1742: no in-app approval is recorded in these cases.
+    assistantAction: { findMany: async () => [] },
   },
 }));
 const { canContinueAutoMerge } = await import('./auto-merge-task-guard');

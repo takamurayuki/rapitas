@@ -33,20 +33,23 @@
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
 import { readExhaustionRecord } from './auto-merge-exhaustion';
+import {
+  clearHandoffExclusion,
+  MERGE_OPERATOR_HANDOFF_CAUSE,
+  readApprovalResumedAt,
+} from './auto-merge-approval-resume';
 import { recordTransition } from './transition-recorder';
 import { logCycleEvent } from '../observability';
 
 const log = createLogger('workflow:merge-exhausted-handoff');
 
-/**
- * Transition cause recorded when a task is handed to the operator because its
- * auto-merge candidate is parked exhausted. Distinct from
- * `auto_merge_exhausted` (the watcher's own park, which says nothing about the
- * task row) and from `auto_run_hang_backstop` (a wedged AGENT, which
- * force-stops and reverts — wrong here, because the work is committed and
- * pushed and a hang verdict would make it work to redo).
- */
-export const MERGE_OPERATOR_HANDOFF_CAUSE = 'auto_merge_operator_handoff';
+// NOTE: the cause recorded when a task is handed to the operator because its
+// auto-merge candidate is parked exhausted. Distinct from `auto_merge_exhausted`
+// (the watcher's own park, which says nothing about the task row) and from
+// `auto_run_hang_backstop` (a wedged AGENT, which force-stops and reverts —
+// wrong here, because the work is committed and pushed). Defined in
+// auto-merge-approval-resume.ts since task 1742, which reads it too.
+export { MERGE_OPERATOR_HANDOFF_CAUSE };
 
 /** Task.status values that still take part in auto-run selection. */
 const SELECTABLE_STATUSES = new Set(['todo', 'in-progress', 'in_progress']);
@@ -79,6 +82,26 @@ export function needsOperatorMergeHandoff(s: MergeHandoffState): boolean {
   if (s.workflowStatus !== 'verify_done') return false;
   if (!SELECTABLE_STATUSES.has(s.status ?? '')) return false;
   return !s.autoRunExcluded;
+}
+
+/**
+ * An approval can land between the exhaustion read and the park write; the park
+ * is then stale and is undone here. Unreadable keeps the park (a person lifts it).
+ */
+async function takenBackByApproval(
+  prisma: PrismaClient,
+  taskId: number,
+  exhaustedAt: Date | null,
+): Promise<boolean> {
+  try {
+    const resumedAt = await readApprovalResumedAt(prisma, taskId);
+    if (!resumedAt || !exhaustedAt || resumedAt <= exhaustedAt) return false;
+    await prisma.$transaction((tx) => clearHandoffExclusion(tx, taskId));
+    return true;
+  } catch (err) {
+    log.warn({ err, taskId }, '[merge-exhausted-handoff] Approval re-check failed — park kept');
+    return false;
+  }
 }
 
 /**
@@ -151,6 +174,8 @@ export async function handOffExhaustedMerge(
       headSha: record.headSha,
     },
   }).catch(() => {});
+
+  if (await takenBackByApproval(prisma, taskId, record.exhaustedAt)) return false;
 
   logCycleEvent('task.skipped', {
     theme: themeId,

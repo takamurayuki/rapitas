@@ -8,7 +8,7 @@
  * Not responsible for the raw `queueDepth`, which other readers still use.
  */
 import { prisma } from '../../../config/database';
-import { isRestartWaitActive } from './restart-wait';
+import { isDispatchHeldByRestartWait } from './boundary/restart-hold-state';
 import { countAwaitingThemeSlotItems } from '../../workflow/auto-run/parallel/slot/theme-slot-policy';
 import { PARK_RESULT_PREFIX } from '../../workflow/auto-run/parallel/parked-mark';
 
@@ -28,7 +28,7 @@ const NOT_PARKED = {
  * Parked items gave their slot back and are never dequeued, so they are not
  * counted either (task 1690).
  *
- * While a restart wait is active no dequeue happens, so every queued item is
+ * While a restart wait holds dispatch no dequeue happens, so every queued item is
  * parked and the count is 0 — otherwise the items the wait itself requeued
  * would block the restart it is waiting for.
  * A verified repair of a stopped (idle, not enabled) theme also counts: the same
@@ -36,12 +36,12 @@ const NOT_PARKED = {
  * must wait for it like any other runnable item.
  *
  * @param db - Prisma client (injectable for tests) / Prismaクライアント
- * @param waitActive - Whether a restart wait is active / 再起動待ち中か
+ * @param waitActive - Whether a restart wait holds dispatch (false while released for UI use) / 再起動待ちで停止中か
  * @returns Number of dispatchable queued items / 実行可能な待機項目数
  */
 export async function countDispatchableQueued(
   db: Db = prisma,
-  waitActive: boolean = isRestartWaitActive(),
+  waitActive: boolean = isDispatchHeldByRestartWait(),
 ): Promise<number> {
   if (waitActive) return 0;
   const halted = await db.themeAutoRun.findMany({
