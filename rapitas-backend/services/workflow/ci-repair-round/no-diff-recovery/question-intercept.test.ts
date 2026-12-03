@@ -31,7 +31,7 @@ function add(cause: string, metadata: Record<string, unknown> = {}) {
   rows.push({ taskId: TASK, cause, metadata: JSON.stringify(metadata), createdAt: at() });
 }
 
-type Where = { cause?: string | { in: string[] }; NOT?: { cause: string } };
+type Where = { cause?: string | { in: string[] }; NOT?: { cause: { in: string[] } } };
 function matching(where: Where): Row[] {
   const { cause, NOT } = where;
   return rows
@@ -42,7 +42,7 @@ function matching(where: Where): Row[] {
           ? r.cause === cause
           : cause.in.includes(r.cause),
     )
-    .filter((r) => !NOT || r.cause !== NOT.cause)
+    .filter((r) => !NOT || !NOT.cause.in.includes(r.cause))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
 

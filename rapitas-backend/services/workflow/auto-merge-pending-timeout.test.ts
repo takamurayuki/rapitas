@@ -77,6 +77,16 @@ describe('handlePendingTimeout', () => {
     expect(d.syncLocalState).not.toHaveBeenCalled();
   });
 
+  it('adds what the wait was for to the record', async () => {
+    const d = deps('open');
+    await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d, 'held: risk_hold: x');
+    expect(d.mark).toHaveBeenCalledWith(
+      1528,
+      'auto_merge_blocked',
+      'ci timeout (held: risk_hold: x)',
+    );
+  });
+
   it('still declares the timeout when GitHub cannot be read', async () => {
     const d = deps(null);
     expect(await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d)).toBe('timed_out');

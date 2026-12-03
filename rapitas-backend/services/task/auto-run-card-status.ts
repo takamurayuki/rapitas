@@ -15,6 +15,7 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaiting-ci';
+import { RECORD_ONLY_TRANSITION_CAUSES } from '../workflow/record-only-causes';
 import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
 
 /** Minimal shape this module needs from a task-list row. */
@@ -167,7 +168,7 @@ async function tasksAwaitingCi(prisma: PrismaClient, candidates: number[]): Prom
     for (const { id, theme } of parked) {
       if (!themeSupportsAutoRun(theme)) continue;
       const last = await prisma.workflowTransition.findFirst({
-        where: { taskId: id },
+        where: { taskId: id, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
         orderBy: { createdAt: 'desc' },
         select: { cause: true },
       });

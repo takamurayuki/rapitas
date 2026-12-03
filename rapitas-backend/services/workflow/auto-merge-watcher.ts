@@ -36,6 +36,7 @@ import { readyPullRequest } from '../agents/orchestrator/git-operations/pr/pr-dr
 import { resolveDraftHold } from './auto-merge-draft-promotion';
 import { handlePendingTimeout } from './auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from './auto-merge-steps';
+import { recordAutoMergeHold, recordGuardRefusal } from './auto-merge-steps/hold-record';
 import { collectCodeqlRepair, CODEQL_CHECK_NAME } from './code-scanning';
 import {
   observeGithubOutage,
@@ -109,7 +110,13 @@ export class AutoMergeWatcher {
       const blocking = blockingChecks(); // null = gates file unreadable: fail closed, merge nothing
       for (const c of candidates) {
         try {
-          if (!blocking || !(await canContinueAutoMerge(c.taskId))) continue;
+          if (!blocking) continue;
+          let refusal = '';
+          const onRefuse = (reason: string) => void (refusal = reason);
+          if (!(await canContinueAutoMerge(c.taskId, { onRefuse }))) {
+            if (refusal) await recordGuardRefusal(c, blocking, refusal);
+            continue;
+          }
           // NOTE: task 1731 — during a GitHub outage (or until the re-check after it) nothing in
           // process() may run: no ci_repair, budget, give-up, CI timeout or merge.
           if (await outageHoldsCandidate(c).catch(() => false)) continue;
@@ -193,6 +200,9 @@ export class AutoMergeWatcher {
       }
     }
 
+    // Which check held a green PR on THIS pass, for the log and the CI timeout.
+    let held: { reason: string; detail: string } | null = null;
+
     // Draft PRs (task 1099: `unknown` verdict) must never merge or complete —
     // this is the final backstop before EITHER the CI-green path above or the
     // no-CI+mergeState-CLEAN fallback path reaches 'pass'; both converge here.
@@ -205,17 +215,22 @@ export class AutoMergeWatcher {
         // at publication time, for a verdict that was already `pass`, so a PR
         // opened draft because local verification was inconclusive never
         // advanced even once CI proved it green (temporaid PR #1, 2026-10-11).
-        state = (await resolveDraftHold({
+        let promoted = false;
+        const stillHeld = await resolveDraftHold({
           cwd: c.cwd,
           prNumber: c.prNumber,
           taskId: c.taskId,
           draft,
           ciVerified,
-          markReady: readyPullRequest,
+          markReady: async (cwd, pr) => (promoted = await readyPullRequest(cwd, pr)),
           log,
-        }))
-          ? 'pending'
-          : state;
+        });
+        if (stillHeld) {
+          state = 'pending';
+          const detail = `draft=${draft} ciVerified=${ciVerified} promoted=${promoted}`;
+          held = { reason: 'draft', detail };
+          await recordAutoMergeHold(c, held.reason, held.detail);
+        }
       }
     }
 
@@ -238,6 +253,8 @@ export class AutoMergeWatcher {
           return;
         }
         state = 'pending'; // waits, and still reaches the CI-timeout path below
+        held = { reason: gate.reason, detail: gate.detail };
+        await recordAutoMergeHold(c, held.reason, held.detail);
       }
     }
 
@@ -273,6 +290,9 @@ export class AutoMergeWatcher {
     }
 
     // pending / unknown — wait; past the window, confirm the PR is still open first.
-    await handlePendingTimeout(c, { mark });
+    const waitDetail = held
+      ? `held: ${held.reason}: ${held.detail}`
+      : `CI checks not finished: state=${state}`;
+    await handlePendingTimeout(c, { mark }, waitDetail);
   }
 }

@@ -89,7 +89,11 @@ mock.module('../../agents/orchestrator/git-operations/pr/branch-pr-ops', () => (
     mergeSucceeds ? { success: true, mergeStrategy: 'squash' } : { success: false, error: 'draft' },
 }));
 mock.module('../../github/pr-link', () => ({ resolveIntegrationId: async () => 1 }));
-mock.module('../auto-merge-task-guard', () => ({ canContinueAutoMerge: async () => true }));
+mock.module('../auto-merge-task-guard', () => ({
+  canContinueAutoMerge: async () => true,
+  // merge-step imports it too; a mock without it stops the whole file at load.
+  checkPreMergeDecision: async () => ({ ok: true, headSha: 'sha-current' }),
+}));
 mock.module('../verifier-completion-check', () => ({
   verifierConfirmedForCompletion: async () => true,
 }));
