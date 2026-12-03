@@ -150,12 +150,17 @@ async function evaluate(taskId: number, opts: { mergeLanded?: boolean }): Promis
   // NOTE: The auto-run toggle governs what the watcher STARTS (a merge). A
   // merge someone already made is a fact; a task run by hand while auto-run
   // was off stayed at verify_done after its PR merged (trial #1499).
+  // NOTE: Task 1666 — an enabled `idle` theme only has nothing selectable; no
+  // person stopped it, so it passes (PR #1799 sat 16h). The idle-stop timer
+  // writes enabled=false and is still withheld. Allow-list on purpose: a merge
+  // is irreversible, so any other status stays refused.
   if (task.themeId != null && !opts.mergeLanded) {
     const run = await prisma.themeAutoRun.findFirst({
       where: { themeId: task.themeId },
       select: { enabled: true, status: true },
     });
-    if (run && (!run.enabled || run.status !== 'running')) return 'auto_run_off';
+    if (run && !(run.enabled && (run.status === 'running' || run.status === 'idle')))
+      return `auto_run_off:${run.enabled ? run.status : 'disabled'}`;
   }
   // A stop can land while the task row still reads in-progress (stop-task-agents
   // cancels the EXECUTION; task.status is not always flipped). Only the LATEST
