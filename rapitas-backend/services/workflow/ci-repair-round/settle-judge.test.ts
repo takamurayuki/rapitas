@@ -10,8 +10,9 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'child_process';
 import { writeFileSync } from 'fs';
 import { join } from 'path';
-import { judgeSettle, parseSettleGates, type SettleInput } from './settle-judge';
-import { classifyHead, readWorktree } from './settle-git';
+import { judgeSettle, pickVerifiedHead, type SettleInput, type VerifiedRow } from './settle-judge';
+import { INVALIDATING_CAUSES } from './head-unchanged';
+import { classifyHead, parseSettleGates, readWorktree } from './settle-git';
 import { cleanupRepos, cloneRepo, commitAhead, dirty, makeRepo } from './head-unchanged.fixture';
 
 const V = 'a'.repeat(40);
@@ -179,6 +180,51 @@ describe('judgeSettle: case table', () => {
         conditional: [],
       },
     });
+  });
+});
+
+describe('pickVerifiedHead: records at the same instant (R1)', () => {
+  const T = new Date(1_800_000_000_000);
+  const later = new Date(T.getTime() + 1000);
+  const pass = (id?: number): VerifiedRow => ({
+    id,
+    cause: 'verify_passed_awaiting_ci',
+    createdAt: T,
+    metadata: JSON.stringify({ publishedHead: V }),
+  });
+  const row = (cause: string, createdAt: Date, id?: number): VerifiedRow => ({
+    id,
+    cause,
+    createdAt,
+    metadata: '{}',
+  });
+  const pick = (rows: VerifiedRow[], commit: { metadata: string; createdAt: Date } | null = null) =>
+    pickVerifiedHead(rows, commit, INVALIDATING_CAUSES);
+
+  test('a verify_repair inserted after the pass in the same instant invalidates it', () => {
+    const r = pick([pass(100), row('verify_repair', T, 101), row('ci_repair', later, 102)]);
+    expect(r.invalidatedBy).toBe('verify_repair');
+  });
+  test('a same-instant row proven older by id does not invalidate', () => {
+    const r = pick([row('file_saved:verify', T, 99), pass(100), row('ci_repair', later, 102)]);
+    expect(r).toEqual({ head: V, source: 'published', invalidatedBy: null });
+  });
+  test('a same-instant row without ids cannot be ordered → invalidates', () => {
+    const r = pick([pass(), row('verify_repair', T), row('ci_repair', later)]);
+    expect(r.invalidatedBy).toBe('verify_repair');
+  });
+  test('auto-commit source: a same-instant transition cannot be ordered → invalidates', () => {
+    const commit = { metadata: JSON.stringify({ hash: V }), createdAt: T };
+    const r = pick([row('ci_repair_fix_pushed', T, 5), row('ci_repair', later, 6)], commit);
+    expect(r).toMatchObject({ head: V, source: 'auto_commit', invalidatedBy: 'fix_pushed' });
+  });
+  test('the newest of two same-instant passes is the one ordered last by id', () => {
+    const older = { ...pass(100), metadata: JSON.stringify({ publishedHead: M }) };
+    const r = pick([pass(101), older, row('ci_repair', later, 102)]);
+    expect(r.head).toBe(V);
+  });
+  test('a pass in the same instant as the repair is not before it → no verified head', () => {
+    expect(pick([pass(100), row('ci_repair', T, 101)]).head).toBeNull();
   });
 });
 

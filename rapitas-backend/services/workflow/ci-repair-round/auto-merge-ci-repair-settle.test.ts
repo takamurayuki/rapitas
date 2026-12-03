@@ -3,9 +3,8 @@
  * outside the code is closed by the real AutoMergeWatcher tick
  * (settleCiRepairRounds → findCandidates → decideTerminalState →
  * canContinueAutoMerge → merge), against an in-memory DB. Only git / gh reads
- * are faked: the settle probe and the modules that reach GitHub.
- *
- * Run this file on its own: bun's mock.module is process-global.
+ * are faked: the settle probe and the modules that reach GitHub. Run this file
+ * on its own: bun's mock.module is process-global.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
@@ -50,6 +49,8 @@ const add = (cause: string, toStatus = 'in_progress', metadata: object = {}) =>
     metadata: JSON.stringify(metadata),
   });
 
+const pickCols = (r: Row, sel: object) =>
+  Object.fromEntries(Object.keys(sel).map((k) => [k, r[k as keyof Row]]));
 type DateWhere = { gte?: Date; gt?: Date; lt?: Date };
 type Where = { taskId?: number; cause?: string | { in: string[] }; createdAt?: DateWhere };
 const inDate = (d: Date, w?: DateWhere) =>
@@ -144,7 +145,9 @@ const db = {
   workflowTransition: {
     count: async (a: { where: Where }) => matching(a.where).length,
     findFirst: async (a: { where: Where }) => matching(a.where)[0] ?? null,
-    findMany: async (a: { where: Where }) => matching(a.where),
+    // Honours select, so a column the production read leaves out is absent here too.
+    findMany: async (a: { where: Where; select?: Partial<Record<keyof Row, true>> }) =>
+      matching(a.where).map((r) => (a.select ? pickCols(r, a.select) : r)),
     create: async (a: { data: Omit<Row, 'id' | 'createdAt'> }) => {
       rows.push({ ...a.data, id: rows.length + 1, createdAt: at() });
       return {};
@@ -451,6 +454,16 @@ describe('state and interrupts', () => {
     add('ci_repair_fix_pushed', 'in_progress', { pushedSha: A });
     expect(await settle.settleCiRepairRounds()).toEqual([]);
     settledNothing();
+  });
+
+  test('R1 a verify_repair recorded after the pass in the same instant → not settled', async () => {
+    const pass = rows.find((r) => r.cause === 'verify_passed_awaiting_ci')!;
+    add('verify_repair');
+    rows[rows.length - 1].createdAt = new Date(pass.createdAt);
+    await tick();
+    settledNothing();
+    expect(mergePullRequest).not.toHaveBeenCalled();
+    expect(JSON.parse(logs[0].metadata).reason).toBe('records_invalidated:verify_repair');
   });
 
   test('no verified record at all → not settled; the auto-commit fallback is used when present', async () => {

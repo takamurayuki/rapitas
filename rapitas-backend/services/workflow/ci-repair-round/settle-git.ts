@@ -5,20 +5,16 @@
  * the verified commit, or that commit with only the base branch merged in, and
  * whether the worktree holds anything that is not on the PR. Every git error
  * classifies as unreadable, which never closes a round (merges cannot be undone).
- * Also holds the probe of every git / gh read the settle pass makes. Not
- * responsible for the decision itself (settle-judge.ts).
+ * Also holds the probe of every git / gh read the settle pass makes and the
+ * parse of the gates file it reads. Not responsible for the decision itself
+ * (settle-judge.ts).
  */
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import type { PrCheck } from '../auto-merge-checks';
 import type { PublishTarget } from './publish-target';
-import {
-  parseSettleGates,
-  type HeadRelation,
-  type SettleInput,
-  type WorktreeVerdict,
-} from './settle-judge';
+import type { HeadRelation, SettleGates, SettleInput, WorktreeVerdict } from './settle-judge';
 
 /** git runner shape — injectable for tests. */
 export type SettleGitRunner = (args: string[], cwd: string) => Promise<string>;
@@ -160,6 +156,33 @@ export async function readWorktree(
   } catch {
     return { ok: false, reason: 'worktree_unreadable' };
   }
+}
+
+/**
+ * Parse the gates file into required and conditional names.
+ *
+ * @param text - Body of quality-gates.json, or null when unreadable / ゲート定義の本文
+ * @returns The split names, or null when unparseable or no required check is listed / 読めなければ null
+ */
+export function parseSettleGates(text: string | null): SettleGates | null {
+  if (text == null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const checks = (parsed as { checks?: unknown } | null)?.checks;
+  if (!Array.isArray(checks)) return null;
+  const gates: SettleGates = { required: [], conditional: [] };
+  for (const entry of checks) {
+    const { name, mode } = (entry ?? {}) as { name?: unknown; mode?: unknown };
+    if (typeof name !== 'string' || name.trim() === '' || typeof mode !== 'string') return null;
+    if (mode === 'required') gates.required.push(name);
+    else if (mode === 'conditional') gates.conditional.push(name);
+  }
+  // No required name would make "every required check passed" vacuously true.
+  return gates.required.length > 0 ? gates : null;
 }
 
 /** git / gh reads of the settle pass — injectable so tests never reach GitHub. */

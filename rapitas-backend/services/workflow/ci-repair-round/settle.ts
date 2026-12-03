@@ -91,7 +91,8 @@ async function readVerified(taskId: number): Promise<(VerifiedHead & { count: nu
         cause: { in: ['ci_repair', 'verify_passed_awaiting_ci', ...INVALIDATING_CAUSES.keys()] },
       },
       orderBy: { createdAt: 'desc' },
-      select: { cause: true, createdAt: true, metadata: true },
+      // id orders rows written in the same instant (pickVerifiedHead).
+      select: { id: true, cause: true, createdAt: true, metadata: true },
     });
     const repairAt = rows.find((r) => r.cause === 'ci_repair')?.createdAt;
     const commit = repairAt

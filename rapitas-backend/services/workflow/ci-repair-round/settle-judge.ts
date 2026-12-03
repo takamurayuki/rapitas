@@ -79,33 +79,6 @@ export const SETTLE_ELIGIBLE_WORKFLOW_STATUSES: readonly string[] = [
 const GREEN_BUCKETS = new Set(['pass', 'skipping']);
 
 /**
- * Parse the gates file into required and conditional names.
- *
- * @param text - Body of quality-gates.json, or null when unreadable / ゲート定義の本文
- * @returns The split names, or null when unparseable or no required check is listed / 読めなければ null
- */
-export function parseSettleGates(text: string | null): SettleGates | null {
-  if (text == null) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const checks = (parsed as { checks?: unknown } | null)?.checks;
-  if (!Array.isArray(checks)) return null;
-  const gates: SettleGates = { required: [], conditional: [] };
-  for (const entry of checks) {
-    const { name, mode } = (entry ?? {}) as { name?: unknown; mode?: unknown };
-    if (typeof name !== 'string' || name.trim() === '' || typeof mode !== 'string') return null;
-    if (mode === 'required') gates.required.push(name);
-    else if (mode === 'conditional') gates.conditional.push(name);
-  }
-  // No required name would make "every required check passed" vacuously true.
-  return gates.required.length > 0 ? gates : null;
-}
-
-/**
  * DB-only conditions 1-4 of the plan, so the caller can refuse before any git / gh call.
  *
  * @param i - Decision input; only the DB fields are read / 判定の入力
@@ -205,6 +178,8 @@ export function parseSettleMeta(raw: string | null | undefined): Record<string, 
 
 /** A transition row as read for the verified head. */
 export interface VerifiedRow {
+  /** Row id; orders rows written in the same instant. Absent means unordered. */
+  id?: number;
   cause: string | null;
   createdAt: Date;
   metadata: string | null;
@@ -220,6 +195,16 @@ export interface VerifiedHead {
 
 const SHA_RE = /^[0-9a-f]{40}$/i;
 const sha = (v: unknown): string | null => (typeof v === 'string' && SHA_RE.test(v) ? v : null);
+
+/**
+ * Whether `r` was recorded after the verified record. In the same instant only
+ * a larger id proves it was earlier; a row that lacks an id on either side
+ * counts as after, so a record that cannot be ordered never lets a round close.
+ */
+function isAfter(r: VerifiedRow, at: Date, id: number | undefined): boolean {
+  if (r.createdAt.getTime() !== at.getTime()) return r.createdAt > at;
+  return id == null || r.id == null || r.id > id;
+}
 
 /**
  * Pick the head verified before the newest `ci_repair`: the published head of
@@ -238,7 +223,9 @@ export function pickVerifiedHead(
   commit: { metadata: string | null; createdAt: Date } | null,
   invalidating: ReadonlyMap<string, string>,
 ): VerifiedHead {
-  const sorted = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const sorted = [...rows].sort(
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (b.id ?? 0) - (a.id ?? 0),
+  );
   const repair = sorted.find((r) => r.cause === 'ci_repair');
   const none: VerifiedHead = { head: null, source: null, invalidatedBy: null };
   if (!repair) return none;
@@ -250,15 +237,16 @@ export function pickVerifiedHead(
     commit && commit.createdAt < repair.createdAt
       ? sha(parseSettleMeta(commit.metadata).hash)
       : null;
+  // An auto-commit's id is an ActivityLog id, not comparable with transition ids.
   const picked =
     pass && published
-      ? { head: published, source: 'published' as const, at: pass.createdAt }
+      ? { head: published, source: 'published' as const, at: pass.createdAt, id: pass.id }
       : commit && hash
-        ? { head: hash, source: 'auto_commit' as const, at: commit.createdAt }
+        ? { head: hash, source: 'auto_commit' as const, at: commit.createdAt, id: undefined }
         : null;
   if (!picked) return none;
   const after = sorted
-    .filter((r) => r.createdAt > picked.at && invalidating.has(r.cause ?? ''))
+    .filter((r) => invalidating.has(r.cause ?? '') && isAfter(r, picked.at, picked.id))
     .pop();
   return {
     head: picked.head,
