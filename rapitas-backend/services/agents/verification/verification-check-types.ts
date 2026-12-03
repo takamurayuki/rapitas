@@ -66,6 +66,8 @@ export interface VerificationCheck {
   failedCount?: number;
   /** Worst exit code of the test commands that ran (0 = all exited 0). */
   exitCode?: number;
+  /** Per-file times of a timed-out test run (task 1722); also leads `details`. */
+  timingNote?: string;
   cause?: RuntimeEnvCause;
   /**
    * Test files that failed before the agent's changes (pre-existing failures).
