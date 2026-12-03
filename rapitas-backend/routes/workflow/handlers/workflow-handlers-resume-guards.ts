@@ -100,9 +100,17 @@ export async function assertQuestionNotOutdated(
  * @param taskId - Task being answered. / 対象タスク
  * @throws {ConflictError} `question_already_answered` when the CAS touch affects 0 rows.
  */
-export async function claimQuestionAnswerSlot(taskId: number): Promise<void> {
+export async function claimQuestionAnswerSlot(
+  taskId: number,
+  /** The auto-answer's snapshot of `Task.updatedAt`; any write since loses the slot. */
+  expectedUpdatedAt?: Date,
+): Promise<void> {
   const cas = await prisma.task.updateMany({
-    where: { id: taskId, workflowStatus: 'awaiting_question' },
+    where: {
+      id: taskId,
+      workflowStatus: 'awaiting_question',
+      ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+    },
     data: { updatedAt: new Date() },
   });
   if (cas.count === 0) {

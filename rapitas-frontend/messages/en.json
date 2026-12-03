@@ -7125,6 +7125,20 @@
         "overdue": "Past its due date and not finished",
         "awaitingAnswer": "Stopped until someone answers its question",
         "halted": "A halt reason is still set, so auto-run will not select it"
+      },
+      "decisions": {
+        "title": "Needs your decision",
+        "none": "Nothing is waiting on your decision.",
+        "failed": "Could not read the decisions.",
+        "task": "#{id}",
+        "recommended": "Recommended: {key}",
+        "showing": "Showing {shown} of them",
+        "kind": {
+          "protectedPathPr": "PR changing a protected path",
+          "specDecision": "Spec decision",
+          "securitySpec": "Security-related spec",
+          "budgetHalt": "Halted at the cost cap"
+        }
       }
     },
     "consult": {

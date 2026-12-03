@@ -118,6 +118,8 @@ type ProcessFn = (
     threshold: number;
     completedAt: Date | null;
     mode: 'merge' | 'pr';
+    integrationId: number;
+    repository: string;
   },
   blocking: Set<string>,
 ) => Promise<void>;
@@ -136,6 +138,8 @@ const candidate = {
   threshold: 0,
   completedAt: new Date(),
   mode: 'merge' as const,
+  integrationId: 3,
+  repository: 'owner/repo3',
 };
 
 beforeEach(() => {
@@ -158,6 +162,10 @@ describe('AutoMergeWatcher — fail state with a real merge conflict', () => {
 
     expect(mockFileConflictResolutionTask).toHaveBeenCalledTimes(1);
     expect(mockAttemptCiRepair).not.toHaveBeenCalled();
+    // Task 1537: the PR row is looked up by the candidate's own (integrationId, prNumber).
+    expect(mockPrisma.gitHubPullRequest.findFirst.mock.calls[0]).toEqual([
+      expect.objectContaining({ where: { prNumber: 326, integrationId: 3 } }),
+    ]);
   });
 
   test('falls through to CI self-repair as before when NOT conflicting', async () => {

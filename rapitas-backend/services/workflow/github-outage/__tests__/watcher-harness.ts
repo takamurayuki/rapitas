@@ -9,6 +9,7 @@
  */
 import { mock } from 'bun:test';
 import { tmpdir } from 'node:os';
+import * as realCandidateLink from '../../auto-merge-candidate-link';
 import type { PrProbe, RunInfo, StatusSummary } from '../classify';
 
 type CheckState = 'pass' | 'fail' | 'pending' | 'unknown';
@@ -58,6 +59,9 @@ export function installWatcherHarness(): void {
           prNumber: t.prNumber,
           baseBranch: 'develop',
           linkedTaskId: t.taskId,
+          // NOTE: findCandidates drops a row without its integration (task 1537).
+          integrationId: 1,
+          integration: { ownerName: 'o', repositoryName: 'r' },
         })),
     },
     task: { findMany: async () => [], findUnique: async () => null },
@@ -92,6 +96,11 @@ export function installWatcherHarness(): void {
   mock.module('../../../../config/logger', () => ({
     createLogger: () => noopLogger,
     logger: noopLogger,
+  }));
+  // NOTE: findCandidates requires the cwd to be a checkout of the PR's repository (task 1537).
+  mock.module('../../auto-merge-candidate-link', () => ({
+    ...realCandidateLink,
+    defaultCandidateDeps: { checkoutRepository: async () => 'o/r' },
   }));
   mock.module('../../auto-merge-checks', () => ({
     blockingChecks: () => new Set(['Lint Code']),

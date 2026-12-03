@@ -20,8 +20,8 @@ import {
 } from './question-options-parser';
 import { resolveHumanOverrideHold } from './question-auto-answer-override-gate';
 import { applyQuestionAnswerByKind } from '../../routes/workflow/handlers/workflow-handlers-resume-dispatch';
-import { writeWorkflowFile } from './workflow-file-utils';
 import { notifyQuestionAutoAnswered } from '../communication/notification-service';
+import { questionNeedsHuman } from '../supervision/decision-inbox-question';
 
 const log = createLogger('workflow-reconciler');
 
@@ -79,6 +79,8 @@ interface CandidateTask {
   workflowStatus: string | null;
   /** Theme whose auto-run state gates the auto-adoption (null = unthemed). */
   themeId?: number | null;
+  /** Snapshot the answer slot is claimed on (task 1537); absent rows fall back to no CAS. */
+  updatedAt?: Date;
 }
 
 /**
@@ -108,7 +110,14 @@ export async function healStaleQuestionAutoAnswer(
   const tasks = await prisma.task
     .findMany({
       where: { workflowStatus: 'awaiting_question' },
-      select: { id: true, title: true, status: true, workflowStatus: true, themeId: true },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        workflowStatus: true,
+        themeId: true,
+        updatedAt: true,
+      },
     })
     .catch(() => [] as CandidateTask[]);
 
@@ -165,10 +174,21 @@ async function tryAutoAnswerOne(
   const questionFile = await prisma.workflowFile
     .findFirst({
       where: { taskId: task.id, fileType: 'question' },
-      select: { content: true, updatedAt: true },
+      select: { id: true, sha256: true, content: true, updatedAt: true },
     })
     .catch(() => null);
   if (!questionFile) return false;
+  // Task 1537: a question the decision inbox leaves to a person — any option of
+  // any question marked mutatesGate / requiresOperatorAction, or a security
+  // intake question — is never closed by a timeout. Checked here, from this
+  // task's own question.md, so neither the inbox's sync nor its display cap matters.
+  if (questionNeedsHuman(questionFile.content)) {
+    log.info(
+      { taskId: task.id },
+      '[reconciler] healStaleQuestionAutoAnswer: the question needs a person — leaving it unanswered',
+    );
+    return false;
+  }
   if (nowMs - questionFile.updatedAt.getTime() < timeoutMs) return false;
 
   const lastTransition = await prisma.workflowTransition
@@ -192,12 +212,12 @@ async function tryAutoAnswerOne(
   const pauseTransition = await prisma.workflowTransition
     .findFirst({
       where: { taskId: task.id, toStatus: 'awaiting_question' },
-      orderBy: { createdAt: 'desc' },
-      select: { cause: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, cause: true },
     })
     .catch(() => null);
   const cause = pauseTransition?.cause;
-  if (!cause || !ELIGIBLE_CAUSES.has(cause)) return false;
+  if (!pauseTransition || !cause || !ELIGIBLE_CAUSES.has(cause)) return false;
 
   const block = parseQuestionOptionsBlock(questionFile.content);
   if (!block) return false;
@@ -237,14 +257,8 @@ async function tryAutoAnswerOne(
     `\n\n## 自動採用（無応答タイムアウト）\n` +
     `${elapsedMinutes}分間ユーザーの応答が無かったため、推奨選択肢「${recommendedLabel}」を自動採用しました。` +
     `変更する場合は基準を訂正して再実行してください。`;
-  await writeWorkflowFile(task.id, 'question', `${questionFile.content}${noteBlock}`).catch(
-    (err) => {
-      log.warn(
-        { err, taskId: task.id },
-        '[reconciler] failed to append auto-answer note to question.md',
-      );
-    },
-  );
+  // NOTE: the note is no longer written here — the dispatcher appends it inside its
+  // lock after claiming the slot, against this exact file version (task 1537).
 
   const { answerText, selections } = composeAutoAnswerText(block);
 
@@ -259,6 +273,12 @@ async function tryAutoAnswerOne(
     sourceLabel: '推奨案の自動採用（無応答タイムアウト）',
     selections,
     extraMetadata,
+    autoAnswer: {
+      pauseTransitionId: pauseTransition.id,
+      file: questionFile,
+      taskUpdatedAt: task.updatedAt,
+      noteBlock,
+    },
   });
 
   // NOTE: plan revision only persists research_done; without a re-dispatch the task stalls with

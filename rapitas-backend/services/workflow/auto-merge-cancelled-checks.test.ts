@@ -105,6 +105,8 @@ const candidate = {
   prNumber: 848,
   cwd: 'C:/Projects/rapitas',
   baseBranch: 'develop',
+  integrationId: 1,
+  repository: 'takamurayuki/rapitas',
 } as unknown as Parameters<typeof handleCancelledChecks>[0];
 
 beforeEach(() => {

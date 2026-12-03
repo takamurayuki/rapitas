@@ -224,8 +224,8 @@
       "workflow": "browser-e2e.yml",
       "job": "browser-e2e",
       "mode": "advisory",
-      "reason": "New 2026-11-04 (#1410): real Chromium against the built frontend and an isolated backend (create/update a task, failed stop, failed save). Runs on every PR with no paths filter and reports red honestly (not continue-on-error); advisory only while its flake rate is watched, then promote to required. Re-justified 2026-11-20: 100 of 100 runs since 2026-11-04 passed, so it is ready to promote; promotion needs the branch-protection change applied by a maintainer, so the date moves two weeks to make that decision.",
-      "expires": "2026-12-02"
+      "reason": "New 2026-11-04 (#1410): real Chromium against the built frontend and an isolated backend (create/update a task, failed stop, failed save). Runs on every PR with no paths filter and reports red honestly (not continue-on-error); advisory only while its flake rate is watched, then promote to required. Re-justified 2026-11-20: 100 of 100 runs since 2026-11-04 passed, so it is ready to promote; promotion needs the branch-protection change applied by a maintainer, so the date moves two weeks to make that decision. Re-justified 2026-12-03: 98 of 98 completed runs since 2026-11-20 passed (1 cancelled); the promotion still waits for the maintainer to add the context to branch protection, and the lapse on 2026-12-02 failed every PR's gate check, so the date moves two more weeks.",
+      "expires": "2026-12-17"
     },
     {
       "name": "Knip (frontend)",
