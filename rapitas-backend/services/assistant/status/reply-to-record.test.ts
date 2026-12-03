@@ -9,6 +9,7 @@
  * calls it; this test plays the screen.
  *
  * The database, the file store and the transition recorder are stand-ins.
+ * The transition is written by restoreStatusWithAnswer's transaction.
  * The dispatch between handler and resume is replaced by a recorder so the
  * test can hand its arguments to the real resume step, as the dispatch does
  * for an execution_continuation question (workflow-handlers-resume-dispatch.ts).
@@ -42,7 +43,23 @@ const QUESTION = [
   '```',
 ].join('\n');
 
+// NOTE: question_resolved is written by restoreStatusWithAnswer's transaction
+// (tx.workflowTransition.create), not recordTransition, so the stub records it here.
+const txStub = {
+  workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      transitions.push({
+        ...data,
+        metadata: typeof data.metadata === 'string' ? JSON.parse(data.metadata) : data.metadata,
+      });
+      return {};
+    },
+  },
+  task: { update: async () => ({}) },
+};
+
 const prismaStub = {
+  $transaction: async (fn: (tx: typeof txStub) => Promise<unknown>) => fn(txStub),
   task: {
     findUnique: async () => ({
       id: 1588,
