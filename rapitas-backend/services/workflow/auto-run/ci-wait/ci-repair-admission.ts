@@ -4,7 +4,7 @@ import type {
   PrismaClient,
   WorkflowQueueItem,
 } from '../../../../generated/prisma-postgres';
-import { isRestartWaitActive } from '../../../scheduling/auto-restart-merged-code/restart-wait';
+import { isDispatchHeldByRestartWait } from '../../../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import * as concurrency from '../auto-run-concurrency';
 import {
   reservationMembers,
@@ -229,7 +229,7 @@ export async function reserveNormalSelection(
 ) {
   return withReservationTransaction(db, async (tx) => {
     if (
-      isRestartWaitActive() ||
+      isDispatchHeldByRestartWait() ||
       (await pendingRepairs(tx, themeId)).length ||
       (await findResumeCandidate(tx, themeId))
     )
@@ -287,7 +287,7 @@ export async function checkThemeRepairBeforeSelection(
   db: PrismaClient,
   themeId: number,
 ): Promise<boolean> {
-  if (typeof db.$transaction !== 'function' || isRestartWaitActive()) return false;
+  if (typeof db.$transaction !== 'function' || isDispatchHeldByRestartWait()) return false;
   const decision = await withReservationTransaction(db, async (tx) => {
     const [repair] = await pendingRepairs(tx, themeId);
     if (!repair) return null;
