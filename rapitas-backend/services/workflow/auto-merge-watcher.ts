@@ -38,6 +38,11 @@ import { handlePendingTimeout } from './auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from './auto-merge-steps';
 import { recordAutoMergeHold, recordGuardRefusal } from './auto-merge-steps/hold-record';
 import { collectCodeqlRepair, CODEQL_CHECK_NAME } from './code-scanning';
+import {
+  observeGithubOutage,
+  outageHoldsCandidate,
+  rememberGithubOutageCandidates,
+} from './github-outage/gate';
 
 const log = createLogger('workflow:auto-merge-watcher');
 
@@ -98,7 +103,10 @@ export class AutoMergeWatcher {
         return [] as number[];
       });
       void checkBaselineDrift().catch(() => {}); // throttled + throwaway worktree; never blocks the tick
+      // NOTE: task 1731 — observed BEFORE findCandidates: its 12-block give-up reads the episode.
+      await observeGithubOutage();
       const candidates = (await findCandidates()).filter((c) => !recovered.includes(c.taskId));
+      rememberGithubOutageCandidates(candidates);
       const blocking = blockingChecks(); // null = gates file unreadable: fail closed, merge nothing
       for (const c of candidates) {
         try {
@@ -109,6 +117,9 @@ export class AutoMergeWatcher {
             if (refusal) await recordGuardRefusal(c, blocking, refusal);
             continue;
           }
+          // NOTE: task 1731 — during a GitHub outage (or until the re-check after it) nothing in
+          // process() may run: no ci_repair, budget, give-up, CI timeout or merge.
+          if (await outageHoldsCandidate(c).catch(() => false)) continue;
           await this.process(c, blocking);
         } catch (err) {
           log.warn({ err, taskId: c.taskId }, '[auto-merge] Candidate failed');

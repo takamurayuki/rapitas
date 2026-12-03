@@ -56,6 +56,10 @@ export function selectCiJudgeTarget(
   return { kind: 'pushed', sha: live.localHead };
 }
 
+/** Task 1729: a red non-required check has nothing for the repair round to fix. */
+const REQUIRED_CHECKS_RULE =
+  "Judge CI with required checks only: the `required` and `conditional` entries of the target repository's .github/quality-gates.json (if it cannot be read, treat every check as required). Record a failing non-required check that does not correspond to an acceptance criterion as a concern; it makes neither the verdict nor `overall` a failure. A failure corresponding to an acceptance criterion must fail both the verdict and `overall`, even for a non-required check; this rule takes precedence over that exemption.";
+
 /**
  * Render the verifier prompt section for the target ('' outside a round).
  *
@@ -73,12 +77,14 @@ export function buildCiRepairJudgeSection(
   if (target.kind === 'pushed') {
     return `${head}
 Judge CI only on: ${target.sha}
-The implementer's fix was committed and pushed to the PR branch before this verification. If CI on ${target.sha} is pending, treat it as publication pending, not as a failure; decide the technical verdict from your own measured self-verification. The failure on ${failed} is historical evidence, not the current result — do not bounce because of it.`;
+The implementer's fix was committed and pushed to the PR branch before this verification. If CI on ${target.sha} is pending, treat it as publication pending, not as a failure; decide the technical verdict from your own measured self-verification. The failure on ${failed} is historical evidence, not the current result — do not bounce because of it.
+${REQUIRED_CHECKS_RULE}`;
   }
   if (target.kind === 'no_diff') {
     return `${head}
 Judge CI only on: ${target.sha}
-The implementer changed nothing, so ${target.sha} is still the PR head and its failing CI is the current result. Judge it as failing.`;
+The implementer changed nothing, so ${target.sha} is still the PR head and its CI is the current result. Judge it as failing when a required check failed.
+${REQUIRED_CHECKS_RULE}`;
   }
   return `${head}
 Do not judge CI on any SHA in this round. ${
