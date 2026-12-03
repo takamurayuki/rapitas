@@ -25,6 +25,7 @@ import { workerHealthRouter } from './worker-health-router';
 import { usageBudgetRouter } from './usage-budget-router';
 import { roleModelOutcomesRouter } from './role-model-outcomes-router';
 import { agentInsightsRouter } from './agent-insights-router';
+import { executionUsageRouter } from './execution-usage-router';
 import type { DateRange } from './types';
 import { isValidEntityId } from '../../../utils/common/id-validation';
 
@@ -49,6 +50,7 @@ export const agentMetricsRouter = new Elysia({ prefix: '/agent-metrics' })
   .use(workerHealthRouter)
   .use(usageBudgetRouter)
   .use(roleModelOutcomesRouter)
+  .use(executionUsageRouter)
   .use(agentInsightsRouter)
 
   .get('/', async ({ query }) => {
