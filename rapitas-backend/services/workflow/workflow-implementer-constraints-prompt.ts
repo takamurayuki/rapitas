@@ -65,6 +65,28 @@ function selfCheckRuleEn(taskId: number): string {
   );
 }
 
+// NOTE: Task 1743 — the implementer stopped to ask at every edge case, so the
+// plan was rebuilt again and again until the question budget blocked the task.
+function edgeCaseRuleJa(taskId: number): string {
+  return (
+    '- **実装中に見つけた端のケースは、止まらずに残課題にする**: 端のケースについて question.md で質問してよいのは、次のいずれかに当たるときだけです: (1) 受入条件を満たせない (2) 保護パスかスキーマに触れる必要がある (3) 運用者の作業が必要（選択肢に `requiresOperatorAction: true` を付ける）。\n' +
+    `  - それ以外の端のケースは質問せず、懸念を起票し、最終サマリにも「残課題」として書いて、実装を続けてください。起票: \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/concerns -H "Content-Type: application/json; charset=utf-8" --data-binary @<UTF-8 で書いた JSON ファイル>\`。本文の例: \`{"title":"要約","detail":"何が起き、なぜ重要か","type":"bug","severity":"low","location":"path/to/file.ts:行","originTaskId":${taskId}}\`\n` +
+    '  - 起票が失敗した、または保存されなかった（`stored` が false）場合も、再送や質問はせず、結果と内容を最終サマリに書いて続けてください。\n' +
+    '  - ここでいう端のケースは、受入条件にも plan.md のチェックリスト項目にも当たらないものです。受入条件と plan の項目は残課題にできません。\n' +
+    '  - 例外（これまでどおり残る質問の経路）: 自己確認（/self-check）がどうしても解消しない場合と、plan.md の項目が不可能・不適切な場合は、上の3つに当たらなくても question.md で質問してください。\n'
+  );
+}
+
+function edgeCaseRuleEn(taskId: number): string {
+  return (
+    '- **Edge cases found during implementation become follow-ups, not stops**: ask about an edge case via question.md only when one of these applies: (1) an acceptance criterion cannot be met, (2) a protected path or the schema must be touched, (3) operator action is required (mark that option `requiresOperatorAction: true`).\n' +
+    `  - For any other edge case, do not ask: file a concern, record it as a follow-up in your final summary, and continue implementing. File it with: \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/concerns -H "Content-Type: application/json; charset=utf-8" --data-binary @<UTF-8 JSON file>\`. Body example: \`{"title":"summary","detail":"what happens and why it matters","type":"bug","severity":"low","location":"path/to/file.ts:line","originTaskId":${taskId}}\`\n` +
+    '  - If filing fails or nothing is stored (`stored` is false), do not retry or ask: write the result and the content in your final summary and continue.\n' +
+    '  - An edge case here is one that is neither an acceptance criterion nor a plan.md checklist item. Those can never become follow-ups.\n' +
+    '  - Exceptions (existing question paths that remain): when the self-check (/self-check) cannot be cleared, or a plan.md item is impossible or wrong, ask via question.md even if none of the three applies.\n'
+  );
+}
+
 /**
  * Build the implementer constraints block for one task.
  *
@@ -77,7 +99,8 @@ export function buildImplementerConstraints(taskId: number, language: 'ja' | 'en
     return (
       '## 実装者の責務 (厳守)\n' +
       '- あなたの仕事はコード変更だけです。**verify.md / research.md / plan.md は絶対に保存しないでください。**\n' +
-      '- `curl` / `Invoke-RestMethod` / `wget` によるワークフロー API の呼び出しは、下記の**自己検証 API**（と、ユーザー判断が必要な場合の question.md 保存）を除き禁じます。最終検証は次フェーズの verifier ロールが行います。\n' +
+      // NOTE: Task 1743 — filing a concern is listed as allowed; otherwise this ban reads as forbidding the edge-case rule below.
+      '- `curl` / `Invoke-RestMethod` / `wget` によるワークフロー API の呼び出しは、下記の**自己検証 API**（と、ユーザー判断が必要な場合の question.md 保存、端のケースの懸念の起票 `POST /concerns`）を除き禁じます。最終検証は次フェーズの verifier ロールが行います。\n' +
       '- 同様に `PUT /tasks/:id/status` などタスクステータスを変更する API も呼ばないでください。状態遷移は Rapitas 側が自動で行います。\n' +
       '- ワークフロー API の保存系を叩いても **400 で拒否されます** (status guard)。回避策の探索はせず、コード変更が終わったらそこで終了してください。\n' +
       `- **完了前の自己検証（必須・ジョブ起動＋GETポーリング）**: コード変更が完了したと判断したら、終了する前に \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/workflow/tasks/${taskId}/run-verification\` を実行してください。このAPIは即座に \`{"runId":"...","status":"running","pollUrl":"..."}\` を返し、実際のlint/型/テストゲートはサーバー側で非同期に実行されます。\n` +
@@ -93,6 +116,7 @@ export function buildImplementerConstraints(taskId: number, language: 'ja' | 'en
       implementerSelfCheckPrompt('ja') +
       '- **受入基準の自己照合（完了宣言の条件）**: 自己検証の応答に `acceptance=NG` が含まれる場合、差分が受入基準に対応していない（または受入基準・タスク本文と無関係な差分である）可能性が高い。各受入基準に「この差分のどのファイル/変更が満たすか」を対応付けて確認し、対応付けられない基準が1つでも残る間は完了を宣言せず、差分を修正して自己検証を再実行してください。機械照合の誤検出（対応済みなのに NG）と判断した場合のみ、どの変更がどの基準を満たすかを最終サマリで明示した上で終了してよい。同様に `coverage=NG`（ソース変更にテスト非同伴）も、テストを追加してから完了してください。\n' +
       '- **plan.md チェックリストの全件照合（完了宣言の条件、差し戻し最多要因）**: plan.md がある場合、終了前にチェックリストの各項目（特に「テスト」「統合テスト」「〜のテストを追加」の項目）を1つずつ「実装済み / 未実施」で照合し、**未実施が1件でも残る間は終了しない**でください。検証者は未実施の計画項目が1件でも残れば `⚠️ 一部失敗` で差し戻します（2026-09-14〜20 の差し戻し 96 件の大半がこれです）。計画項目が不可能・不適切だと判断した場合は黙って省略せず、question.md で計画の改訂を求めてください。最終サマリに「plan チェックリスト照合: N/N 実装済み」の1行を必ず含めてください。\n' +
+      edgeCaseRuleJa(taskId) +
       '- 実装が完了したら、変更内容のサマリ (どのファイルを何のために変えたか) を最後のメッセージに残して終了してください。Rapitas が後段で verify.md を自動生成します。\n' +
       testScope.TEST_SCOPE_RULE_IMPLEMENTER_JA +
       '- **純粋関数・ユーティリティを単体で試したい場合、アドホックな検証スクリプトではなく既存/新規の `*.test.ts` を使ってください**: worktree内で `mkdir`/`cat > ...<<EOF` 等によるアドホックな検証スクリプトの作成や、それに伴うパッケージインストールの試行は禁止します。既存の `*.test.ts` に対象関数を直接importするテストが無いか確認し、無ければ最小限の `*.test.ts` を新規作成して `bun test --isolate <1ファイル>` で検証してください。\n' +
@@ -102,7 +126,8 @@ export function buildImplementerConstraints(taskId: number, language: 'ja' | 'en
   return (
     '## Implementer Constraints (strict)\n' +
     '- Your job is code changes ONLY. **DO NOT save verify.md / research.md / plan.md.**\n' +
-    '- Calling the workflow API via `curl` / `Invoke-RestMethod` / `wget` is forbidden except for the self-verification API below (and saving question.md when a user decision is required). Final verification is performed by the verifier role in the next phase.\n' +
+    // NOTE: Task 1743 — same exception as the Japanese text, for the same reason.
+    '- Calling the workflow API via `curl` / `Invoke-RestMethod` / `wget` is forbidden except for the self-verification API below (and saving question.md when a user decision is required, and filing edge-case concerns via `POST /concerns`). Final verification is performed by the verifier role in the next phase.\n' +
     '- DO NOT call `PUT /tasks/:id/status` or any task-status mutation API. State transitions are managed by Rapitas.\n' +
     '- Save-type workflow API calls will return 400 if you try (status guard). Do not search for workarounds — finish when code changes are done.\n' +
     `- **Self-verification before finishing (REQUIRED — job launch + GET polling)**: once you judge the code changes complete, run \`curl -s --max-time 30 -X POST http://127.0.0.1:3001/workflow/tasks/${taskId}/run-verification\` before exiting. This API returns immediately with \`{"runId":"...","status":"running","pollUrl":"..."}\`; the actual lint/type/test gate runs asynchronously on the server.\n` +
@@ -117,6 +142,7 @@ export function buildImplementerConstraints(taskId: number, language: 'ja' | 'en
     shellExitCodeSafetyRule('en') +
     implementerSelfCheckPrompt('en') +
     '- **Reconcile every plan.md checklist item before finishing (the most common cause of repair bounces)**: when plan.md exists, go through each checklist item — especially test / integration-test / "add tests for …" items — and mark it done or not done. **Do not finish while any item is not done**: the verifier returns `⚠️ Partial` for a single unfinished plan item (most of the 96 bounces in the week to 2026-09-20). If an item is impossible or wrong, do not skip it silently — request a plan revision via question.md. End your final summary with one line: "plan checklist: N/N done".\n' +
+    edgeCaseRuleEn(taskId) +
     '- Once implementation is done, leave a short summary (which files changed and why) as your final message and exit. Rapitas auto-generates verify.md downstream.\n' +
     testScope.TEST_SCOPE_RULE_IMPLEMENTER_EN +
     '- **To try out a pure function or utility in isolation, use an existing or new `*.test.ts` file — never an ad-hoc script**: do not create ad-hoc verification scripts (`mkdir`/heredoc) or attempt package installs inside the worktree for this. Check whether an existing `*.test.ts` already imports the target function directly; if not, add a minimal `*.test.ts` and verify with `bun test --isolate <file>`.\n' +
