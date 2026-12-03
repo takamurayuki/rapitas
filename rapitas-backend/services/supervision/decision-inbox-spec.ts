@@ -3,8 +3,11 @@
  *
  * Unanswered questions where at least one option — recommended or not —
  * changes a gate (`mutatesGate`) or needs a person outside the workflow
- * (`requiresOperatorAction`). Ordinary questions are not in scope.
+ * (`requiresOperatorAction`), and questions the server marked as a human hold
+ * (a heavy recommendation past the question budget). Ordinary questions are not
+ * in scope.
  */
+import { readHumanHoldQuestionIds } from '../workflow/plan-question-heavy-option';
 import { parseQuestionOptionsBlock } from '../workflow/question-options-parser';
 import type { DecisionItem, InboxStore } from './decision-inbox-types';
 
@@ -19,9 +22,12 @@ export function specDecisionItems(taskId: number, content: string): DecisionItem
   const block = parseQuestionOptionsBlock(content);
   // Unparseable means the marker cannot be read, so it is not claimed.
   if (!block) return [];
+  const held = readHumanHoldQuestionIds(content);
   return block.questions
-    .filter((q) =>
-      q.options.some((o) => o.mutatesGate === true || o.requiresOperatorAction === true),
+    .filter(
+      (q) =>
+        held.has(q.id) ||
+        q.options.some((o) => o.mutatesGate === true || o.requiresOperatorAction === true),
     )
     .map((q) => ({
       taskId,

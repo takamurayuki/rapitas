@@ -113,6 +113,10 @@ describe('no-reply auto-answer and the decision inbox', () => {
     ['mutatesGate on a non-recommended option', GATE_ON_OTHER],
     ['requiresOperatorAction on a non-recommended option', OPERATOR_ON_OTHER],
     ['an unmarked security intake question', SECURITY_INTAKE],
+    [
+      'a heavy recommendation held past the question budget',
+      `${PLAIN}\n<!-- rapitas:human-hold {"questionIds":["Q1"]} -->`,
+    ],
   ])('%s: no answer, no note, no notice — the question waits for a person', async (_n, content) => {
     questionContent = content;
     const r = await healStaleQuestionAutoAnswer(new Date(NOW));

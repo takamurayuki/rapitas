@@ -24,6 +24,7 @@ import type { ImplementerTexts } from './workflow-role-prompts';
 import { liveProcessGuidance } from './live-process-guidance';
 import { planIdentityLine } from './plan-identity';
 import { buildSelfCheckHoldSection } from './self-check/self-check-record';
+import { buildPlanQuestionBlockSection } from './plan-question-block-record';
 import { withReviewViewpoints } from '../self-improvement/review-viewpoints';
 
 /**
@@ -270,6 +271,7 @@ export async function buildImplementerContext(
   }
   const hold = await buildSelfCheckHoldSection(taskId, language).catch(() => ''); // 1583: why the last self-check was held
   if (hold) ctx += `\n\n${hold}`;
+  ctx += await buildPlanQuestionBlockSection(taskId, language); // 1596: stop at the question limit
   const implementerLead = plan ? texts.leadWithPlan : texts.leadNoPlan;
   // Task 1586: past findings related to the change scope, rebuilt on every dispatch.
   const scoped = { plan, research };
