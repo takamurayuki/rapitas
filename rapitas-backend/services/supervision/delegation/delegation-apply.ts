@@ -47,11 +47,33 @@ export interface DelegatedAnswerParams {
 /** The answer entry; tests replace it. */
 export type ApplyAnswer = (params: DelegatedAnswerParams) => Promise<unknown>;
 
-/** The production answer entry, loaded lazily so this module does not pull in the routes layer. */
-export const productionApplyAnswer: ApplyAnswer = async (params) =>
-  (
-    await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch')
-  ).applyQuestionAnswerByKind(params);
+let registered: ApplyAnswer | null = null;
+
+/**
+ * Register the production answer entry (`applyQuestionAnswerByKind`). Called by
+ * the routes layer when it loads.
+ *
+ * NOTE: An injection instead of an import because services must not import
+ * routes (import-graph rule services-must-not-import-routes), dynamic imports
+ * included. Same shape as workflow/verify-save-port.ts.
+ *
+ * @param entry - The answer entry, or null to unregister / 適用口（null で解除）
+ */
+export function registerDelegatedAnswerEntry(entry: ApplyAnswer | null): void {
+  registered = entry;
+}
+
+/**
+ * The registered production answer entry.
+ *
+ * @param params - The delegated answer / 委任回答
+ * @returns What the entry returns / 適用口の戻り値
+ * @throws {Error} When the routes layer never registered one; nothing is answered then / 未登録の場合
+ */
+export const productionApplyAnswer: ApplyAnswer = (params) => {
+  if (!registered) return Promise.reject(new Error('委任回答の適用口が登録されていません'));
+  return registered(params);
+};
 
 /** One delegated answer to apply. */
 export interface DelegatedAnswerInput {

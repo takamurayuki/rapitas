@@ -83,7 +83,9 @@ const { reviewQuestion } = await import('../../workflow/research-criteria-questi
 const { applyQuestionAnswerByKind } =
   await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch');
 const { runDelegationPass } = await import('./delegation-pass');
-const { productionApplyAnswer } = await import('./delegation-apply');
+const { productionApplyAnswer, registerDelegatedAnswerEntry } = await import('./delegation-apply');
+// The routes layer registers the production answer entry when it loads, as at start-up.
+await import('../../../routes/system/rapi-delegation.routes');
 type Shadow = import('../shadow/shadow-types').ShadowDb;
 const shadowDb = db as unknown as Shadow;
 
@@ -317,6 +319,27 @@ describe('delegation pass on the production answer entry', () => {
     expect((await raw.task.findUniqueOrThrow({ where: { id: taskId } })).workflowStatus).toBe(
       'awaiting_question',
     );
+  });
+
+  test('without the registered answer entry nothing is answered or recorded', async () => {
+    await seedBaseline('criteria_adoption');
+    const { taskId } = await waitingCriteriaTask();
+    registerDelegatedAnswerEntry(null);
+    try {
+      expect(await pass()).toMatchObject({ applied: 0, conflicts: 0 });
+    } finally {
+      registerDelegatedAnswerEntry(async (params) =>
+        (
+          await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch')
+        ).applyQuestionAnswerByKind(params),
+      );
+    }
+    expect((await raw.task.findUniqueOrThrow({ where: { id: taskId } })).workflowStatus).toBe(
+      'awaiting_question',
+    );
+    expect(
+      await raw.assistantAction.count({ where: { capabilityId: 'supervision.delegated-answer' } }),
+    ).toBe(0);
   });
 
   test('a baseline short of 20 waits and answers nothing', async () => {

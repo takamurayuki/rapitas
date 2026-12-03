@@ -5,14 +5,23 @@
  * delegation, their state, the baseline they were enabled on and the bad
  * outcomes of the current activation (task 1746). Reads only: a kind is
  * enabled by the start-up setting, never through HTTP, so there is no write
- * route here on purpose.
+ * route here on purpose. Loading this module also registers the answer entry
+ * the delegation pass applies answers through (services cannot import routes).
  */
 import { Elysia } from 'elysia';
 import { createLogger } from '../../config/logger';
+import { registerDelegatedAnswerEntry } from '../../services/supervision/delegation/delegation-apply';
 import type { DemotionReadDb } from '../../services/supervision/delegation/delegation-demotion';
 import type { DelegationStateValue } from '../../services/supervision/delegation/delegation-policy';
 
 const log = createLogger('routes:rapi-delegation');
+
+// Loaded on demand so the route table does not pull in the answer stack.
+registerDelegatedAnswerEntry(async (params) =>
+  (
+    await import('../workflow/handlers/workflow-handlers-resume-dispatch')
+  ).applyQuestionAnswerByKind(params),
+);
 
 /** One kind in the overview. */
 export interface DelegationKindView {
