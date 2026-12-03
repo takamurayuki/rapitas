@@ -8,6 +8,7 @@
 import type { StatusFocus } from './status-intent';
 import { MAX_TRANSITIONS } from './status-source';
 import type { StatusSource, StatusTask, StatusTransition } from './status-source';
+import { getGithubOutageSnapshot } from '../../workflow/github-outage/state';
 
 export type StatusSectionKey =
   | 'slots'
@@ -103,6 +104,19 @@ export const ciQuery = (since: Date, taskId?: number) => ({
   causePrefixes: [CI_CONFLICT_PREFIX],
 });
 
+/**
+ * Task 1731: the tasks the GitHub outage gate holds or re-checks, so Rapi can say WHY a PR waits.
+ *
+ * @returns One line per waiting task, or none / 待っているタスクの行
+ */
+export function githubOutageLines(): string[] {
+  return getGithubOutageSnapshot().waiting.map((w) =>
+    w.phase === 'rechecking'
+      ? `GitHub の復旧後の確かめ直し中: #${w.taskId} PR #${w.prNumber}`
+      : `GitHub の障害で待っています（${w.kind === 'outage' ? '障害中' : '障害の疑い'}、${hhmm(new Date(w.episodeStartedAt))} から）: #${w.taskId} PR #${w.prNumber}`,
+  );
+}
+
 export async function awaitingCi(
   source: StatusSource,
   themesIn: Awaited<ReturnType<StatusSource['listActiveThemes']>> | null,
@@ -111,9 +125,12 @@ export async function awaitingCi(
     const themes = themesIn ?? (await source.listActiveThemes());
     const waits = (await Promise.all(themes.map((t) => source.listAwaitingCi(t.themeId)))).flat();
     return {
-      lines: waits.length
-        ? waits.map((w) => `CI 待ち: #${w.taskId} ${w.title}（${hhmm(new Date(w.since))} から）`)
-        : ['CI 待ちのタスクはありません'],
+      lines: [
+        ...githubOutageLines(),
+        ...(waits.length
+          ? waits.map((w) => `CI 待ち: #${w.taskId} ${w.title}（${hhmm(new Date(w.since))} から）`)
+          : ['CI 待ちのタスクはありません']),
+      ],
     };
   });
 }

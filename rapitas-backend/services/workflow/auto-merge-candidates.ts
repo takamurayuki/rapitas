@@ -15,6 +15,7 @@ import { notify } from './auto-merge-notify';
 import { resolveIntegrationId } from '../github/pr-link';
 import { findScopedOpenPr } from '../github/pr-lookup';
 import { AWAITING_REQUIRED_MERGE_CAUSE } from './required-merge-hold';
+import { isGithubOutageHoldActive } from './github-outage/state';
 import type { OwnerRepoString } from '../github/owner-repo';
 import {
   defaultCandidateDeps,
@@ -296,7 +297,8 @@ export async function findCandidates(
         },
       })
       .catch(() => 0);
-    if (blocked >= MAX_BLOCK_RETRIES) continue;
+    // NOTE: task 1731 — a PR held for a GitHub outage stays a candidate so it is re-checked after.
+    if (blocked >= MAX_BLOCK_RETRIES && !isGithubOutageHoldActive(taskId)) continue;
 
     const held = await prisma.workflowTransition
       .findFirst({

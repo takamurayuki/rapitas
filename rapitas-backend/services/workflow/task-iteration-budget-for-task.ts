@@ -19,7 +19,7 @@ import { countNonAdvancingTransitions } from './task-iteration-budget-status';
 import { isAwaitingMergeWithPr, sliceAfterLastSuccess } from './task-iteration-budget-success';
 import { submitConcern } from '../memory/concern-backlog-service';
 import type { IterationBudgetState } from './task-iteration-budget.types';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
 
 const log = createLogger('task-iteration-budget');
 
@@ -71,7 +71,7 @@ export async function resolveIterationBudgetForTask(
       prisma.workflowTransition.findMany({
         where: {
           taskId,
-          NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE },
+          NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } },
           createdAt: { gte: new Date(nowMs - REPEAT_LOOP_WINDOW_MS) },
         },
         select: {

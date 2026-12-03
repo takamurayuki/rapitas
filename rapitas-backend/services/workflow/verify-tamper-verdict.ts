@@ -14,7 +14,7 @@ import { recordTransition } from './transition-recorder';
 import { VERIFY_NON_CONVERGENCE_CAUSE } from './blocked-task-policy';
 import { REPAIR_CAUSE } from './verify-self-repair-budget';
 import { INVARIANT_NON_CONVERGENCE_CAUSE } from './verify-invariant-repair';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
 import { LATE_FAIL_VERIFY_CAUSE } from './late-fail-verify/state';
 
 const log = createLogger('workflow:verify-self-repair');
@@ -129,7 +129,7 @@ export async function hasFreshVerifyRejection(
 ): Promise<boolean> {
   const last = await prisma.workflowTransition
     .findFirst({
-      where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+      where: { taskId, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
       orderBy: { createdAt: 'desc' },
       select: { cause: true, createdAt: true },
     })

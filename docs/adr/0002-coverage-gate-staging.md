@@ -172,3 +172,40 @@ silently disabled by config precedence.
 
 Frontend `--coverage` wiring in CI remains open (the 2026-07-03 note's "next
 concrete step").
+
+## Revision note — 2026-12-03 (backend writes lcov only)
+
+The backend gate no longer prints the text coverage table. `bunfig.toml` sets
+`coverageReporter = ["lcov"]`, and the floor is still read from
+`coverage/lcov.info` exactly as in the 2026-07-16 note.
+
+**Why:** bun 1.3.13 writes the text table to stderr before it moves the
+temporary lcov file to `coverage/lcov.info`
+(`src/cli/test_command.zig:1292-1318` at tag `bun-v1.3.13`). When a table
+write fails, the function returns early (`catch return`) or raises
+`WriteFailed`, so the lcov file is never finalised. On 2026-12-02 CI runs
+passed every test, printed a table without its closing rule, and then failed
+with "lcov.info was not written". All of them ran before the GitHub Actions
+incident of 16:26-20:51 UTC that day.
+
+| Job (GitHub Actions job ID)         | Time (UTC) | Closing rule | lcov.info |
+| ----------------------------------- | ---------- | ------------ | --------- |
+| Test Backend, 143472961378          | 12:49      | missing      | missing   |
+| Frozen Install, 143558941772        | 15:00      | missing      | missing   |
+| Frozen Install, 143598374516        | 15:53      | missing      | missing   |
+| Test Backend, 143503538186 (passed) | 13:38      | present      | present   |
+
+Why the stderr write failed is not confirmed; the table is about 63-66 KB,
+close to a 64 KiB Linux pipe buffer, which is an estimate only. The last row
+is a passing run for comparison.
+
+**What changed:**
+
+- `bunfig.toml`: `coverageReporter` is `["lcov"]` (task 1727).
+- `scripts/bunfig-coverage.test.ts` fails if `text` is added back. It is in
+  the gate manifest.
+- The floor, its values and the hard failure on a missing lcov file are
+  unchanged.
+
+To read the table locally, pass `--coverage-reporter=text` to `bun test`.
+Nothing in CI or the verifier parses the table.
