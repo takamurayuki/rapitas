@@ -77,6 +77,8 @@ export type TimelineEventType =
   | 'context_snapshot'
   // One task+role's pinned model choice — see ai/model-route-stability.ts.
   | 'model_route_pin'
+  // What a Claude CLI alias resolved to — see ai/model-discovery/claude-alias-map.ts.
+  | 'claude_alias_resolution'
   // One theme's last vulnerability-scanned HEAD — see memory/vulnerability-scan-deps.ts.
   | 'vuln_scan_head'
   | 'memory_recall_attempt'
