@@ -207,6 +207,28 @@ describe('classifyZeroDiffTarget', () => {
     );
   });
 
+  // A task that only mentions, quotes or rules out resolving the PR is not a
+  // resolver: an already-mergeable PR must not complete its unrelated work.
+  test('a negated, excluded or quoted mention is not applicable', async () => {
+    const kindFor = async (title: string, description: string) => {
+      task = { ...BASE_TASK, title, description };
+      return (await classifyZeroDiffTarget(10, deps())).kind;
+    };
+    const fix = '競合検知の通知を修正';
+    for (const description of [
+      'PR #1804 の競合を解消することは対象外。通知処理を修正する',
+      'PR #1804 の競合を解決しない',
+      'PR #1804 の競合を解消するのではなく、通知を直す',
+      'PR #1804 の競合を解く作業は不要',
+      '対象外: PR #1804 の競合を解消',
+      '「PR #1804 の競合を解く」タスクの通知を直す',
+    ]) {
+      expect(await kindFor(fix, description)).toBe('not_applicable');
+    }
+    // A negation in another sentence does not cancel a real resolver.
+    expect(await kindFor(fix, 'PR #1804 の競合を解消する。古い手順は不要')).toBe('confirmed');
+  });
+
   test('a system resolver without a worktree keeps its existing path', async () => {
     task = { ...BASE_TASK, title: 'PR #1804 の競合を解消' };
     session = null;

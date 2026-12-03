@@ -94,29 +94,33 @@ const defaultDeps: ZeroDiffDeps = {
   readPr: async (repository, prNumber) => {
     const gh = process.platform === 'win32' ? 'C:\\Program Files\\GitHub CLI\\gh.exe' : 'gh';
     // `--repo` so a same-numbered PR of another repository is never read.
-    const { stdout } = await execFileAsync(
-      gh,
-      [
-        'pr',
-        'view',
-        String(prNumber),
-        '--repo',
-        repository,
-        '--json',
-        'number,state,mergedAt,mergeable,mergeStateStatus,headRefOid',
-      ],
-      { encoding: 'utf8', timeout: 60_000 },
-    );
+    const args = ['pr', 'view', String(prNumber), '--repo', repository, '--json', PR_FIELDS];
+    const { stdout } = await execFileAsync(gh, args, { encoding: 'utf8', timeout: 60_000 });
     return JSON.parse(stdout) as TargetPr;
   },
   sleep: (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 };
 
-/** Whether title or description says the task resolves THIS PR's conflict. */
+const PR_FIELDS = 'number,state,mergedAt,mergeable,mergeStateStatus,headRefOid';
+const RESOLVES = String.raw`(?!\d)\s*(?:「[^」]*」)?\s*の(?:マージ)?競合を(?:解消|解決|解く|解い)`;
+const SENTENCE_END = /[。．！？!?\n]/;
+/** Words that rule the resolution out of the task's own goal (same sentence). */
+const NEGATION =
+  /対象外|範囲外|スコープ外|以外|除く|除外|不要|しない|しません|せず|ではな|じゃな|含まない|行わない/;
+
+/**
+ * Whether title or description says the task resolves THIS PR's conflict.
+ * NOTE: A quoted mention, or one negated / excluded in its own sentence, does not count.
+ */
 function namesConflictOf(text: string | null | undefined, prNumber: number): boolean {
-  return new RegExp(
-    `PR\\s*#${prNumber}(?!\\d)\\s*(?:「[^」]*」)?\\s*の(?:マージ)?競合を(?:解消|解決|解く|解い)`,
-  ).test(text ?? '');
+  const source = text ?? '';
+  for (const m of source.matchAll(new RegExp(String.raw`PR\s*#${prNumber}` + RESOLVES, 'g'))) {
+    const heads = source.slice(0, m.index ?? 0).split(SENTENCE_END);
+    const head = heads[heads.length - 1] ?? '';
+    const tail = source.slice((m.index ?? 0) + m[0].length).split(SENTENCE_END)[0] ?? '';
+    if (!/[「『"]\s*$/.test(head) && !NEGATION.test(`${head} ${tail}`)) return true;
+  }
+  return false;
 }
 
 /**
