@@ -23,6 +23,8 @@ import {
   broadcastItemUpdateCalls,
   recordedTransitions,
   raiseDecisionQuestionMock,
+  evaluatePlanGrowthMock,
+  transitionCreateMock,
 } from './workflow-runner.phases.test-support';
 import { registerCritique } from './phase-critic/critic-inflight';
 
@@ -59,6 +61,14 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
         updatedAt: fixtures.updatedAt,
       },
       data: { workflowStatus: 'plan_approved', status: 'in-progress' },
+    });
+    expect(evaluatePlanGrowthMock).toHaveBeenCalledWith(QUEUE_ITEM.taskId, {
+      approver: 'system',
+      redispatch: false,
+    });
+    expect(transitionCreateMock).toHaveBeenCalledTimes(1);
+    expect(transitionCreateMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({ cause: 'auto_approve_plan', toStatus: 'plan_approved' }),
     });
     expect(broadcastItemUpdateCalls).toContainEqual({
       event: 'phase_completed',
@@ -234,6 +244,9 @@ describe('WorkflowRunner — plans that need a human (task 1601)', () => {
     };
     await runAndSettle(WorkflowRunner.getInstance());
 
+    // The write is attempted, misses on the judged version, and records nothing.
+    expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
+    expect(transitionCreateMock).not.toHaveBeenCalled();
     expect(broadcastItemUpdateCalls).not.toContainEqual({
       event: 'phase_completed',
       phase: 'plan_created',
