@@ -47,6 +47,8 @@ export interface SettleInput {
   /** PR head read again after the checks, so the checks belong to `prHead`. */
   prHeadAfterChecks: string | null;
   checks: PrCheck[] | null;
+  /** Check names the newest `ci_repair` record failed on; [] when none were recorded. */
+  failedChecks: string[];
   gates: SettleGates | null;
   relation: HeadRelation | null;
   worktree: WorktreeVerdict | null;
@@ -77,6 +79,8 @@ export const SETTLE_ELIGIBLE_WORKFLOW_STATUSES: readonly string[] = [
 ];
 
 const GREEN_BUCKETS = new Set(['pass', 'skipping']);
+// NOTE: Mirrors code-scanning/collect-codeql-repair.ts, which loads prisma (pinned by a test).
+const CODEQL_CHECK_NAME = 'CodeQL';
 
 /**
  * DB-only conditions 1-4 of the plan, so the caller can refuse before any git / gh call.
@@ -107,11 +111,14 @@ export function judgeSettlePrecondition(
 
 /**
  * Required rows must all be reported and green; reported conditional rows must be green.
- * A name reported twice is judged on every row.
+ * The aggregate `CodeQL` row is outside the gates (task 1754): a reported row must be
+ * green, and a round opened by it waits for the row. A name reported twice is judged
+ * on every row.
  */
 function judgeChecks(
   checks: PrCheck[],
   gates: SettleGates,
+  failedChecks: string[],
 ): { reason: string } | { required: string[]; conditional: string[] } {
   const required: string[] = [];
   for (const name of gates.required) {
@@ -128,6 +135,11 @@ function judgeChecks(
       return { reason: `conditional_not_green:${name}` };
     }
     conditional.push(...rows.map((c) => `${name}:${c.bucket}`));
+  }
+  const codeql = checks.filter((c) => c.name === CODEQL_CHECK_NAME);
+  if (codeql.some((c) => !GREEN_BUCKETS.has(c.bucket))) return { reason: 'codeql_not_green' };
+  if (codeql.length === 0 && failedChecks.includes(CODEQL_CHECK_NAME)) {
+    return { reason: 'codeql_missing' };
   }
   return { required, conditional };
 }
@@ -146,7 +158,7 @@ export function judgeSettle(i: SettleInput): SettleDecision {
   if (i.prHead !== i.prHeadAfterChecks) return { settle: false, reason: 'head_moved_during_read' };
   if (!i.checks) return { settle: false, reason: 'checks_unreadable' };
   if (!i.gates) return { settle: false, reason: 'gates_unreadable' };
-  const checks = judgeChecks(i.checks, i.gates);
+  const checks = judgeChecks(i.checks, i.gates, i.failedChecks);
   if ('reason' in checks) return { settle: false, reason: checks.reason };
   if (i.relation === 'task_changes') return { settle: false, reason: 'task_changes' };
   if (i.relation !== 'same' && i.relation !== 'merge_only') {
