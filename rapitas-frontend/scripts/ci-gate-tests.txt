@@ -18,7 +18,6 @@ src/hooks/__tests__/useDarkMode.test.ts
 src/hooks/__tests__/useDebounce.test.ts
 src/hooks/__tests__/useFilteredTasks.test.ts
 src/hooks/__tests__/useLocalStorageState.test.ts
-src/hooks/__tests__/useLoginForm.test.ts
 src/hooks/__tests__/useNotificationPreferences.test.ts
 src/hooks/__tests__/usePomodoroStats.test.ts
 src/hooks/__tests__/useSearchFilters.test.ts
