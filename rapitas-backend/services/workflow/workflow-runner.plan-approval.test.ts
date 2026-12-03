@@ -100,6 +100,21 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
   });
 
+  test('a failed approval record does not announce the approval', async () => {
+    fixtures.planApproval = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
+    fixtures.states = [state({ workflowStatus: 'plan_created' })];
+    transitionCreateMock.mockImplementationOnce(() => Promise.reject(new Error('write failed')));
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(transitionCreateMock).toHaveBeenCalledTimes(1);
+    expect(broadcastItemUpdateCalls).not.toContainEqual({
+      event: 'phase_completed',
+      phase: 'plan_created',
+    });
+    // The error leaves the loop and reaches the item's retry path.
+    expect(queueMock.retryIfPossible).toHaveBeenCalledWith(QUEUE_ITEM.id, 'write failed');
+  });
+
   test('does not approve while the plan critique is in flight', async () => {
     let settle!: () => void;
     registerCritique(QUEUE_ITEM.taskId, new Promise<void>((resolve) => (settle = resolve)));
