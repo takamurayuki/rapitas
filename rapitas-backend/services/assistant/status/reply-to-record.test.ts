@@ -43,6 +43,9 @@ const QUESTION = [
 ].join('\n');
 
 const prismaStub = {
+  async $transaction<T>(callback: (tx: typeof prismaStub) => Promise<T>): Promise<T> {
+    return callback(prismaStub);
+  },
   task: {
     findUnique: async () => ({
       id: 1588,
@@ -55,6 +58,10 @@ const prismaStub = {
     updateMany: async () => ({ count: 1 }),
   },
   workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      transitions.push(data);
+      return data;
+    },
     findFirst: async () => ({
       metadata: { previousStatus: 'in_progress' },
       fromStatus: 'in_progress',

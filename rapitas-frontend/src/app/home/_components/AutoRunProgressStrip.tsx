@@ -3,7 +3,7 @@
  * AutoRunProgressStrip
  *
  * Full-width strip under the home toolbar, shown while auto-run is on (or while
- * tasks still wait for CI, task 1570):
+ * tasks still wait for CI, task 1570, or a plan approval, task 1738):
  * the task being worked on (a link to its detail page), its phase, the
  * remaining backlog and the time since the run started. With several tasks
  * running in the theme (task 1552) it also lists the others. The toolbar panel
@@ -18,9 +18,11 @@ import { useElapsedTime } from '@/hooks/common/useElapsedTime';
 import type {
   ActiveTask,
   AutoRunStatus,
+  AwaitingApprovalEntry,
   AwaitingCiEntry,
   CurrentTask,
 } from '@/hooks/workflow/useThemeAutoRun';
+import { AutoRunAwaitingApproval } from './auto-run/AutoRunAwaitingApproval';
 import { AutoRunAwaitingCi } from './auto-run/AutoRunAwaitingCi';
 import { AutoRunRemaining } from './auto-run/AutoRunRemaining';
 import { AutoRunRework } from './auto-run/AutoRunRework';
@@ -41,7 +43,7 @@ import { useAutoRunTaskSelection } from './useAutoRunTaskSelection';
 import { useSelectedTaskStatus } from './useSelectedTaskStatus';
 
 interface AutoRunProgressStripProps {
-  /** Auto-run status; while idle or stopping only the CI wait shows. / 自動実行の状態 */
+  /** Auto-run status; while idle or stopping only the waits show. / 自動実行の状態 */
   status: AutoRunStatus;
   /** Task being worked on, or null between tasks. / 処理中のタスク */
   currentTask: CurrentTask | null;
@@ -64,6 +66,8 @@ interface AutoRunProgressStripProps {
   themeId?: number | null;
   /** Tasks waiting for CI without a slot. / CI待ちのタスク */
   awaitingCi?: AwaitingCiEntry[];
+  /** Plans waiting for a human without a slot. / 承認待ちのタスク */
+  awaitingApproval?: AwaitingApprovalEntry[];
   /** Called after a task is picked in the dropdown, to show it in the list. / 一覧で表示 */
   onTaskPicked?: (id: number) => void;
 }
@@ -83,7 +87,8 @@ const SEPARATOR = (
  * @param props.activeTasks - Running tasks of the theme / 動作中の全タスク
  * @param props.themeId - Theme for remembering the choice / テーマID
  * @param props.awaitingCi - Tasks waiting for CI / CI待ちのタスク
- * @returns The strip, or null while auto-run is off with no CI wait / 帯（表示なしは null）
+ * @param props.awaitingApproval - Plans waiting for a human / 承認待ちのタスク
+ * @returns The strip, or null while auto-run is off with nothing waiting / 帯（表示なしは null）
  */
 export function AutoRunProgressStrip({
   status,
@@ -96,6 +101,7 @@ export function AutoRunProgressStrip({
   activeTasks,
   themeId,
   awaitingCi,
+  awaitingApproval,
   onTaskPicked,
 }: AutoRunProgressStripProps) {
   const t = useTranslations('autoRun');
@@ -106,7 +112,7 @@ export function AutoRunProgressStrip({
   const otherStatus = useSelectedTaskStatus(otherId);
   // Idle or stopping: no task is being worked on, so only the wait and backlog show.
   const active = status === 'running' || status === 'paused';
-  const visible = isProgressStripVisible({ autoRun: { status }, awaitingCi });
+  const visible = isProgressStripVisible({ autoRun: { status }, awaitingCi, awaitingApproval });
   // Only re-renders the strip while running; the text below is minute-grained.
   useElapsedTime(startedAt, status === 'running');
   // 「残り · 経過」 is the first thing to drop so the strip stays on one line (asked 2026-12-03).
@@ -236,9 +242,10 @@ export function AutoRunProgressStrip({
         </span>
       )}
 
-      {/* One spacer pushes the CI wait, 取り込み待ち and 残り right as a group (2026-12-03). */}
+      {/* One spacer pushes the waits, 取り込み待ち and 残り right as a group (2026-12-03). */}
       <span data-testid="auto-run-right-spacer" aria-hidden="true" className="ml-auto" />
       <AutoRunAwaitingCi entries={awaitingCi ?? []} />
+      <AutoRunAwaitingApproval entries={awaitingApproval ?? []} />
 
       {active && restartWait && (
         // Hourglass = 承認待ち／回答待ち／待機 (ICON_POLICY): the same "waiting" concept.
