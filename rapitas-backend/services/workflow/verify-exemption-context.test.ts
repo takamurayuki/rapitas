@@ -5,10 +5,11 @@
  * .github/quality-gates.json, read through the real loader into validateVerify.
  * Only the database boundary is replaced.
  */
-import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import * as gateDefinition from './quality-gates-definition';
 
 interface StoredEvent {
   eventType: string;
@@ -91,8 +92,8 @@ const REPORT = `# 検証レポート
 \`\`\`
 `;
 
-async function verdict() {
-  return validateVerify(REPORT, undefined, await loadMeasuredVerification(5, REPORT));
+async function verdict(report = REPORT) {
+  return validateVerify(report, undefined, await loadMeasuredVerification(5, report));
 }
 
 beforeEach(async () => {
@@ -110,6 +111,92 @@ beforeEach(async () => {
 });
 
 describe('実際の一覧の読み取り', () => {
+  for (const reportedName of [
+    'zizmor',
+    'osv-scanner',
+    'security / zizmor',
+    'security / osv-scanner',
+  ]) {
+    test.each([
+      ['advisory', '', true],
+      ['required', '', false],
+      ['conditional', '', false],
+      ['advisory', 'Security checks', false],
+      ['advisory', 'security', false],
+      ['advisory', 'zizmor', !reportedName.includes('zizmor')],
+    ] as const)(
+      `${reportedName}: 表示名と job が異なる親 mode=%s override=%s`,
+      async (mode, override, ok) => {
+        task = taskIn(
+          repo(
+            'security-display-name',
+            JSON.stringify({
+              checks: [
+                { name: 'Anchor', job: 'anchor', mode: 'required' },
+                { name: 'Security checks', job: 'security', mode },
+              ],
+            }),
+          ),
+        );
+        process.env.RAPITAS_AUTOMERGE_CHECKS = override;
+        const report = REPORT.replace('Nightly Scan', reportedName).replace(
+          'develop でも失敗',
+          '指摘あり',
+        );
+        expect((await verdict(report)).ok).toBe(ok);
+        expect((await verdict(report)).ok).toBe(ok);
+      },
+    );
+  }
+
+  test.each(['security', ' SECURITY ', 'ｓｅｃｕｒｉｔｙ'])(
+    '親の必須指定 %s は子にも伝わる',
+    async (override) => {
+      task = taskIn(REPO_ROOT);
+      process.env.RAPITAS_AUTOMERGE_CHECKS = override;
+      for (const name of ['zizmor', 'osv-scanner', 'security / zizmor', 'security / osv-scanner']) {
+        expect((await verdict(REPORT.replace('Nightly Scan', name))).ok).toBe(false);
+      }
+      const context = await loadVerifyExemptionContext(5);
+      expect(context?.requiredNames).toContain('zizmor');
+      expect(context?.requiredNames).toContain('osv-scanner');
+      expect(context?.nonRequiredNames).not.toContain('security');
+      expect(context?.nonRequiredNames).not.toContain('zizmor');
+      expect(context?.nonRequiredNames).not.toContain('osv-scanner');
+    },
+  );
+
+  test.each(['required', 'conditional'])(
+    '一覧の親が %s なら明示によっても子を免除しない',
+    async (mode) => {
+      task = taskIn(
+        repo(
+          `security-${mode}`,
+          JSON.stringify({ checks: [{ name: 'security', job: 'security', mode }] }),
+        ),
+      );
+      for (const name of ['zizmor', 'osv-scanner']) {
+        const report = REPORT.replace('Nightly Scan', name).replace(
+          'develop でも失敗',
+          '必須でない',
+        );
+        expect((await verdict(report)).ok).toBe(false);
+      }
+    },
+  );
+
+  test('子だけの必須指定は他の子を必須化せず、再読み取りで解除される', async () => {
+    task = taskIn(REPO_ROOT);
+    process.env.RAPITAS_AUTOMERGE_CHECKS = 'zizmor';
+    expect((await verdict(REPORT.replace('Nightly Scan', 'zizmor'))).ok).toBe(false);
+    expect((await verdict(REPORT.replace('Nightly Scan', 'osv-scanner'))).ok).toBe(true);
+    process.env.RAPITAS_AUTOMERGE_CHECKS = 'security';
+    expect((await verdict(REPORT.replace('Nightly Scan', 'osv-scanner'))).ok).toBe(false);
+    delete process.env.RAPITAS_AUTOMERGE_CHECKS;
+    expect((await verdict(REPORT.replace('Nightly Scan', 'zizmor'))).ok).toBe(true);
+    expect((await verdict(REPORT.replace('Nightly Scan', 'osv-scanner'))).ok).toBe(true);
+  });
+
   test('このリポジトリの quality-gates.json で必須と必須でないを分ける', async () => {
     task = taskIn(REPO_ROOT);
     const context = await loadVerifyExemptionContext(5);
@@ -146,6 +233,29 @@ describe('実際の一覧の読み取り', () => {
 });
 
 describe('読めないときは全部を数える', () => {
+  test.each([
+    ['advisory', 'required'],
+    ['required', 'advisory'],
+  ])('読み取り中に %s から %s へ変わった一覧は免除に使わない', async (before, after) => {
+    const dir = repo(`changed-${before}`, gates(before));
+    task = taskIn(dir);
+    const readBlocking = gateDefinition.loadQualityGateBlockingChecks;
+    const reader = spyOn(gateDefinition, 'loadQualityGateBlockingChecks').mockImplementation(
+      (file) => {
+        const result = readBlocking(file);
+        writeFileSync(join(dir, '.github', 'quality-gates.json'), gates(after));
+        return result;
+      },
+    );
+    try {
+      expect(await loadVerifyExemptionContext(5)).toBeUndefined();
+      writeFileSync(join(dir, '.github', 'quality-gates.json'), gates(before));
+      expect((await verdict()).ok).toBe(false);
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
   test.each([
     ['ファイル無し', () => taskIn(repo('missing', null))],
     ['壊れた JSON', () => taskIn(repo('broken', '{oops'))],

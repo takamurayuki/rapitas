@@ -100,10 +100,94 @@ const passes: Array<[string, string]> = [
 ];
 
 describe('修正の回へ戻すケース', () => {
+  test.each([
+    '無関係かどうか不明',
+    '非必須か未確認',
+    '既存の失敗かは未調査',
+    'whether it is unrelated is unknown',
+    'pre-existing failure has not been confirmed',
+    'not exactly unrelated',
+    'hardly unrelated',
+    ...[
+      '無関係',
+      '必須でない',
+      '必須ではない',
+      '非必須',
+      '対応する完了条件なし',
+      '対応する受入条件なし',
+      '対応する受入基準なし',
+      '既存の失敗',
+    ].flatMap((marker) => [
+      `${marker}か？`,
+      `${marker}かもしれない`,
+      `${marker}の可能性`,
+      `未確認: **${marker}**`,
+    ]),
+    ...['unrelated', 'not required', 'pre-existing failure'].flatMap((marker) => [
+      `Is it ${marker}?`,
+      `possibly ${marker}`,
+      `may be ${marker}`,
+      `${marker} is unconfirmed`,
+      `whether it is **${marker}**`,
+      `${marker} has not yet been verified`,
+    ]),
+  ])('疑問・未確認の免除理由は数える: %s', (note) => {
+    expect(
+      validateVerify(report(`- ❌ Extra check failed; ${note}`), undefined, measured()).ok,
+    ).toBe(false);
+  });
+
+  test.each([
+    'not a pre-existing failure',
+    'not pre-existing failure',
+    'not  a  pre-existing failure',
+    'NOT\tA\tPRE-EXISTING FAILURE',
+    'not unrelated',
+    'not  unrelated',
+    'not\tunrelated',
+    'not **unrelated**',
+    'not `pre-existing failure`',
+    'not not required',
+    'not  not-required',
+    '既存の失敗ではない',
+    '既存の失敗 ではない',
+    '無関係 ではない',
+    '対応する完了条件なしではない',
+    '既存の失敗ではございません',
+    '既存の失敗でございません',
+    '無関係とは限らない',
+    '非必須とは断定できない',
+    '無関係じゃない',
+    '無関係じゃありません',
+    '必須ではないとは言い切れない',
+    '対応する受入条件なしとは判断できない',
+    '**既存の失敗** ではございません',
+    '非必須とも言えない',
+    "isn't unrelated",
+    'isn’t unrelated',
+    "aren't **unrelated**",
+    "wasn't a pre-existing failure",
+    "isn't not required",
+    'not necessarily unrelated',
+  ])('否定した免除理由は数える: %s', (note) => {
+    expect(validateVerify(report(`- ❌ New Check: ${note}`), undefined, measured()).ok).toBe(false);
+  });
+
   test.each(returns)('%s', (_name, body) => {
     const result = validateVerify(report(body), undefined, measured());
     expect(result.ok).toBe(false);
     expect(result.summary).toContain('verify.md claims failure');
+  });
+
+  test.each([
+    ['zizmor', 'zizmor の指摘を解消する'],
+    ['Full Suite (Advisory)', 'Full Suite (Advisory) の回帰テストを通す'],
+  ])('非必須でも完了条件に対応する %s の失敗は戻す', (name, criterion) => {
+    const context = { ...EXEMPTION, criteria: [criterion] };
+    const body = `| ${criterion} | ❌ | ${name} は必須でない |`;
+    expect(validateVerify(report(body), undefined, measured({ exemption: context })).ok).toBe(
+      false,
+    );
   });
 
   test.each([
@@ -131,6 +215,18 @@ describe('修正の回へ戻すケース', () => {
 });
 
 describe('修正の回へ戻さないケース', () => {
+  test.each([
+    'pre-existing failure',
+    'a pre-existing failure',
+    'unrelated',
+    '**unrelated**',
+    'not required',
+    'not-required',
+    '既存の失敗',
+  ])('肯定した免除理由は数えない: %s', (note) => {
+    expect(validateVerify(report(`- ❌ New Check: ${note}`), undefined, measured()).ok).toBe(true);
+  });
+
   test.each(passes)('%s', (_name, body) => {
     const result = validateVerify(report(body), undefined, measured());
     expect(result.summary).not.toContain('claims failure');

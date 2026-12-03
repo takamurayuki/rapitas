@@ -24,20 +24,31 @@ export const SECURITY_CALLER = 'security';
 const MIN_CRITERION_CELL_CHARS = 6;
 const MIN_CRITERION_OVERLAP = 0.6;
 
-const NOT_NEGATED = '(?!とは(?:言|い)|で(?:は)?な|で(?:は)?ありません)';
+// 空白や Markdown 装飾で否定を見落とさない。全免除語に同じ境界を適用する。
+const MARKER_GAP = '[\\s*`_]*';
+const NOT_NEGATED_BEFORE =
+  "(?<!\\b(?:not|never|no|[a-z]+n['’]t)[\\s*`_]+(?:(?:a|an|necessarily)[\\s*`_]+)?)";
+// 「とは限らない」「と断定できない」などの留保も、免除の明示とは扱わない。
+// 敬語・口語の否定を共通化し、引用した語への判断が曖昧なら数える側に倒す。
+const NOT_NEGATED_AFTER =
+  `${MARKER_GAP}(?:と(?:は|も|断定|判断|確認|認定|認め|言|い)|` +
+  '(?:で(?:は|も)?|じゃ)(?:な|ありません|ございません))';
 /** Phrases by which a row declares itself not a failure of this task. */
 const EXEMPT_MARKER = new RegExp(
-  [
-    `無関係${NOT_NEGATED}`,
-    '(?<!not )\\bunrelated\\b',
-    `必須でない${NOT_NEGATED}`,
-    `必須ではない${NOT_NEGATED}`,
-    `非必須${NOT_NEGATED}`,
-    '\\bnot[- ]required\\b',
-    '対応する(?:完了条件|受入条件|受入基準|受け入れ基準)(?:は|が)?なし',
-    `既存の失敗${NOT_NEGATED}`,
-    'pre-existing failure',
-  ].join('|'),
+  NOT_NEGATED_BEFORE +
+    '(?:' +
+    [
+      '無関係',
+      '\\bunrelated\\b',
+      '必須でない',
+      '必須ではない',
+      '非必須',
+      '\\bnot[-\\s]+required\\b',
+      '対応する(?:完了条件|受入条件|受入基準|受け入れ基準)(?:は|が)?なし',
+      '既存の失敗',
+      '\\bpre-existing\\s+failure\\b',
+    ].join('|') +
+    `)(?!${NOT_NEGATED_AFTER})`,
   'gi',
 );
 // "対応する完了条件なし" contains 完了条件, so markers are removed before this runs.
@@ -45,6 +56,12 @@ const CRITERION_REF = /(?:受入基準|受入条件|受け入れ基準|完了条
 const CRITERIA_SECTION = /受入|受け入れ|完了条件|acceptance\s+criteria/i;
 const CRITERIA_TABLE = /受入|受け入れ|完了条件|基準|criteria/i;
 const MARKED = /⚠️?|❌/;
+
+// 免除語を含むだけの疑問・推測・未確認は宣言ではない。行内に留保があるときは
+// 対象の語を特定できなくても安全側に倒す。実一覧で確認できた非必須名には適用しない。
+const UNCERTAIN_NOTE =
+  /[?？]|不明|未(?:確認|調査|検証|確定|判定)|要(?:確認|調査|検証)|可能性|疑い|かどうか|\b(?:whether|if|unknown|unclear|uncertain|unsure|unconfirmed|unverified|undetermined|pending|maybe|perhaps|possibly|probably|apparently|presumably|might|may|could|hardly|barely)\b|\bnot\s+(?:exactly|necessarily)\b|\b(?:not|never|\w+n['’]t)\s+(?:(?:yet|been|fully)\s+)*(?:confirmed|verified|established|determined)\b/i;
+const TENTATIVE_SUFFIX = new RegExp(`^${MARKER_GAP}(?:か|なのか|だろう|らしい|と思|と推)`);
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const nfkc = (s: string) => s.normalize('NFKC').toLowerCase();
@@ -134,7 +151,14 @@ function everyFindingExempt(content: string, context: VerifyExemptionContext): b
     // Order matters: wording never excuses a required check.
     if (namesRequired(row)) return false;
     if (mentionsNonRequired(row, context.nonRequiredNames)) return true;
-    return row.search(EXEMPT_MARKER) !== -1;
+    const text = nfkc(row).replace(/[*`_]/g, '');
+    if (UNCERTAIN_NOTE.test(text)) return false;
+    // 全免除語に共通の接尾辞判定。肯定語の一部だけを拾って疑問形を通さない。
+    const markers = [...text.matchAll(EXEMPT_MARKER)];
+    if (markers.some((match) => TENTATIVE_SUFFIX.test(text.slice(match.index + match[0].length)))) {
+      return false;
+    }
+    return markers.length > 0;
   };
   if (!rows.every(rowExempt)) return false;
 

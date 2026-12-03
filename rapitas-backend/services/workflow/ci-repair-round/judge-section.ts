@@ -58,7 +58,7 @@ export function selectCiJudgeTarget(
 
 /** Task 1729: a red non-required check has nothing for the repair round to fix. */
 const REQUIRED_CHECKS_RULE =
-  "Judge CI with required checks only: the `required` and `conditional` entries of the target repository's .github/quality-gates.json (if it cannot be read, treat every check as required). Record a failing non-required check as a concern; it makes neither the verdict nor `overall` a failure.";
+  "Judge CI with required checks only: the `required` and `conditional` entries of the target repository's .github/quality-gates.json (if it cannot be read, treat every check as required). Record a failing non-required check that does not correspond to an acceptance criterion as a concern; it makes neither the verdict nor `overall` a failure. A failure corresponding to an acceptance criterion must fail both the verdict and `overall`, even for a non-required check; this rule takes precedence over that exemption.";
 
 /**
  * Render the verifier prompt section for the target ('' outside a round).

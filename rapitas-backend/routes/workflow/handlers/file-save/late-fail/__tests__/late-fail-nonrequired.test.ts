@@ -87,4 +87,26 @@ describe('合格の保存後に届く failure 主張', () => {
     expect(await countCause(task.id, LATE_FAIL)).toBe(1);
     expect(await countCause(task.id, 'verify_repair')).toBe(1);
   });
+
+  test.each([
+    '無関係かどうか不明',
+    '非必須か未確認',
+    '既存の失敗かは未調査',
+    'whether it is unrelated is unknown',
+    'pre-existing failure has not been confirmed',
+    'not a pre-existing failure',
+    'not  unrelated',
+    '既存の失敗ではございません',
+    '無関係とは限らない',
+    '非必須とは断定できない',
+    '無関係じゃない',
+    "isn't unrelated",
+  ])('免除理由が否定された後着報告は差し戻す: %s', async (note) => {
+    const task = await verifiedTaskWithJob();
+    const { body } = await saveVerify(task.id, report(`| New Check | ❌ | ${note} |`));
+
+    expect(body.lateFailAdmitted).toBe(true);
+    expect(await countCause(task.id, LATE_FAIL)).toBe(1);
+    expect(await countCause(task.id, 'verify_repair')).toBe(1);
+  });
 });
