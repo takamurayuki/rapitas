@@ -14,6 +14,8 @@ import {
   parseCpuLine,
   formatCpuLine,
   parseTtlArg,
+  judgeRun,
+  waitFor,
 } from './isolated-env';
 
 describe('buildIsolatedEnv', () => {
@@ -134,5 +136,93 @@ describe('armSelfExit', () => {
     expect(timers.map((t) => t.ms)).toEqual([1000, 200]);
     timers[1].fn();
     expect(events).toEqual(['SIGINT', 'exit:0']);
+  });
+});
+
+describe('judgeRun', () => {
+  const good = {
+    earlyFailure: null,
+    operatorStatus: 200,
+    refusals: { noHeader: 403, ui: 403, seconds26: 400 },
+    childExitCode: 0,
+    portFreeAfterExit: true,
+  };
+
+  test('passes only when every check holds', () => {
+    expect(judgeRun(good)).toEqual([]);
+  });
+
+  test.each([
+    [
+      'a refusal that came back 200',
+      { refusals: { noHeader: 200, ui: 403, seconds26: 400 } },
+      'noHeader',
+    ],
+    ['ui let in', { refusals: { noHeader: 403, ui: 200, seconds26: 400 } }, 'ui'],
+    ['seconds=26 accepted', { refusals: { noHeader: 403, ui: 403, seconds26: 200 } }, 'seconds26'],
+    ['refusals never measured', { refusals: null }, 'refusals'],
+    ['operator not 200', { operatorStatus: 403 }, 'operator'],
+    ['operator never called', { operatorStatus: null }, 'operator'],
+    ['child exited 1', { childExitCode: 1 }, 'exit'],
+    ['child did not exit', { childExitCode: null }, 'exit'],
+    ['port still bound', { portFreeAfterExit: false }, 'port'],
+    ['an earlier step failed', { earlyFailure: 'boom' }, 'boom'],
+  ])('fails for %s', (_label, over, needle) => {
+    const failures = judgeRun({ ...good, ...over });
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join('\n')).toContain(needle);
+  });
+});
+
+describe('waitFor', () => {
+  function clock() {
+    let t = 0;
+    return { now: () => t, sleep: async (ms: number) => void (t += ms) };
+  }
+
+  test('returns ok as soon as the condition holds', async () => {
+    const c = clock();
+    let n = 0;
+    const out = await waitFor(() => ++n >= 3, {
+      timeoutMs: 10_000,
+      isChildAlive: () => true,
+      ...c,
+    });
+    expect(out).toBe('ok');
+    expect(n).toBe(3);
+  });
+
+  test('stops with child-exited when the child ends while waiting', async () => {
+    // Reproduces F2: CPU samples stop arriving because the child hit its TTL.
+    const c = clock();
+    const out = await waitFor(() => false, {
+      timeoutMs: 600_000,
+      isChildAlive: () => c.now() < 5_000,
+      ...c,
+    });
+    expect(out).toBe('child-exited');
+    expect(c.now()).toBeLessThan(10_000);
+  });
+
+  test('stops with timeout at the deadline even if the child stays up', async () => {
+    const c = clock();
+    const out = await waitFor(() => false, { timeoutMs: 3_000, isChildAlive: () => true, ...c });
+    expect(out).toBe('timeout');
+    expect(c.now()).toBeGreaterThanOrEqual(3_000);
+    expect(c.now()).toBeLessThan(5_000);
+  });
+
+  test('a condition that throws counts as not yet true', async () => {
+    const c = clock();
+    let n = 0;
+    const out = await waitFor(
+      async () => {
+        n += 1;
+        if (n < 2) throw new Error('not listening');
+        return true;
+      },
+      { timeoutMs: 10_000, isChildAlive: () => true, ...c },
+    );
+    expect(out).toBe('ok');
   });
 });

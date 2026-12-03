@@ -19,12 +19,17 @@ import {
   assertProfileFromChild,
   assertUsablePort,
   buildIsolatedEnv,
+  judgeRun,
   parseCpuLine,
+  waitFor,
+  type RunObservation,
 } from './isolated-env';
 
 const SETTLE_MS = 30_000;
 const MIN_IDLE_CPU_SAMPLES = 3;
 const PROFILE_SECONDS = 25;
+/** A 10s CPU line arrives every ~10s; 3 of them should never take 60s. */
+const CPU_SAMPLE_WAIT_MS = 60_000;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -115,32 +120,52 @@ const result: Record<string, unknown> = {
   ttlSeconds,
   withSse,
 };
-let failure: string | null = null;
+let childAlive = true;
+void child.exited.then(() => {
+  childAlive = false;
+});
+/** Each HTTP call is bounded so a hung child cannot hold the runner (profile is 25s). */
+const HTTP_TIMEOUT_MS = (PROFILE_SECONDS + 15) * 1000;
+const get = (path: string, headers: Record<string, string> = {}) =>
+  fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+
+/** Wait or throw with the reason, so a child that ended at its TTL ends the run. */
+async function waitOrThrow(
+  label: string,
+  cond: () => boolean | Promise<boolean>,
+  timeoutMs: number,
+) {
+  const outcome = await waitFor(cond, { timeoutMs, isChildAlive: () => childAlive });
+  if (outcome !== 'ok') throw new Error(`${label}: ${outcome} (phase=${phase})`);
+}
+
+let earlyFailure: string | null = null;
+let operatorStatus: number | null = null;
+let refusals: RunObservation['refusals'] = null;
 try {
-  let ready = false;
-  for (let i = 0; i < 120 && !ready; i++) {
-    await sleep(1000);
-    try {
-      const health = (await (await fetch(`${base}/health`)).json()) as {
-        ready?: boolean;
-        activeExecutions?: number;
-      };
-      ready = health.ready === true;
-      if (ready) result.healthAtReady = health;
-    } catch {
-      /* not listening yet */
-    }
-  }
-  if (!ready) throw new Error('backend did not report ready:true within 120s');
+  await waitOrThrow(
+    'waiting for ready:true',
+    async () => {
+      const health = (await (await get('/health')).json()) as { ready?: boolean };
+      if (health.ready === true) result.healthAtReady = health;
+      return health.ready === true;
+    },
+    120_000,
+  );
   result.readyAfterMs = Math.round(performance.now() - t0);
   if (!existsSync(`${tempRoot}/data/rapitas.db`))
     throw new Error('temp SQLite file was not created');
 
   phase = 'settle';
-  await sleep(SETTLE_MS);
+  const settleEnd = performance.now() + SETTLE_MS;
+  await waitOrThrow('settling', () => performance.now() >= settleEnd, SETTLE_MS + 5_000);
   phase = 'idle';
   const idleStart = cpu.length;
-  while (cpu.length - idleStart < MIN_IDLE_CPU_SAMPLES) await sleep(1000);
+  await waitOrThrow(
+    'idle CPU samples',
+    () => cpu.length - idleStart >= MIN_IDLE_CPU_SAMPLES,
+    CPU_SAMPLE_WAIT_MS,
+  );
 
   let sse: AbortController | null = null;
   if (withSse) {
@@ -149,29 +174,33 @@ try {
     void res.body?.pipeTo(new WritableStream()).catch(() => undefined);
     phase = 'idle+sse';
     const sseStart = cpu.length;
-    while (cpu.length - sseStart < MIN_IDLE_CPU_SAMPLES) await sleep(1000);
+    await waitOrThrow(
+      'idle+sse CPU samples',
+      () => cpu.length - sseStart >= MIN_IDLE_CPU_SAMPLES,
+      CPU_SAMPLE_WAIT_MS,
+    );
   }
 
   phase = withSse ? 'profiling+sse' : 'profiling';
-  const opRes = await fetch(`${base}/cpu-profile?seconds=${PROFILE_SECONDS}`, {
-    headers: { 'X-Rapitas-Source': 'operator' },
+  const opRes = await get(`/cpu-profile?seconds=${PROFILE_SECONDS}`, {
+    'X-Rapitas-Source': 'operator',
   });
+  operatorStatus = opRes.status;
   const opBody = await opRes.json();
   result.operator = { status: opRes.status, body: opBody };
   assertProfileFromChild(opBody, child.pid);
-  const noHeader = await fetch(`${base}/cpu-profile?seconds=${PROFILE_SECONDS}`);
-  const uiHeader = await fetch(`${base}/cpu-profile?seconds=${PROFILE_SECONDS}`, {
-    headers: { 'X-Rapitas-Source': 'ui' },
+  const noHeader = await get(`/cpu-profile?seconds=${PROFILE_SECONDS}`);
+  const uiHeader = await get(`/cpu-profile?seconds=${PROFILE_SECONDS}`, {
+    'X-Rapitas-Source': 'ui',
   });
-  const tooLong = await fetch(`${base}/cpu-profile?seconds=26`, {
-    headers: { 'X-Rapitas-Source': 'operator' },
-  });
-  result.refusals = { noHeader: noHeader.status, ui: uiHeader.status, seconds26: tooLong.status };
+  const tooLong = await get('/cpu-profile?seconds=26', { 'X-Rapitas-Source': 'operator' });
+  refusals = { noHeader: noHeader.status, ui: uiHeader.status, seconds26: tooLong.status };
+  result.refusals = refusals;
   sse?.abort();
   phase = 'after';
 } catch (err) {
-  failure = err instanceof Error ? err.message : String(err);
-  console.error(`[runner] FAILED: ${failure}`);
+  earlyFailure = err instanceof Error ? err.message : String(err);
+  console.error(`[runner] FAILED: ${earlyFailure}`);
 }
 
 console.log('[runner] waiting for the child to end itself (TTL)');
@@ -182,13 +211,21 @@ const exitCode = await Promise.race([
 await Promise.race([pumps, sleep(5000)]);
 result.childExitCode = exitCode;
 result.cpu = cpu;
-result.portFreeAfterExit = await portIsFree(port);
-result.failure = failure;
+result.portFreeAfterExit = exitCode === null ? false : await portIsFree(port);
 result.logTail = logLines.slice(-40);
 // Evidence that nothing reached git/gh: with the trimmed PATH those spawns should fail.
 result.spawnRelatedLines = logLines
   .filter((l) => /ratchet|ENOENT|\bgit\b|\bgh\b/i.test(l))
   .slice(0, 40);
+const failures = judgeRun({
+  earlyFailure,
+  operatorStatus,
+  refusals,
+  childExitCode: exitCode,
+  portFreeAfterExit: result.portFreeAfterExit as boolean,
+});
+result.failures = failures;
+result.ok = failures.length === 0;
 await writeFile(outPath, JSON.stringify(result, null, 2), 'utf8');
 console.log(`[runner] result written to ${outPath}`);
 if (exitCode === null) {
@@ -198,4 +235,5 @@ if (exitCode === null) {
     console.error(`[runner] could not remove ${tempRoot}: ${String(e)}`),
   );
 }
-process.exit(failure || exitCode === null ? 1 : 0);
+for (const f of failures) console.error(`[runner] FAIL ${f}`);
+process.exit(failures.length === 0 ? 0 : 1);

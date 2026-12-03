@@ -163,3 +163,77 @@ export function armSelfExit(opts: {
     opts.setTimer(() => opts.exit(0), opts.graceMs);
   }, opts.ttlMs);
 }
+
+/** What the runner observed; null means the step never got that far. */
+export interface RunObservation {
+  earlyFailure: string | null;
+  operatorStatus: number | null;
+  refusals: { noHeader: number; ui: number; seconds26: number } | null;
+  childExitCode: number | null;
+  portFreeAfterExit: boolean;
+}
+
+/**
+ * Decide whether an isolated run proved what it exists to prove. Every check
+ * must hold; a refusal that came back 200 is a security regression, not a
+ * detail to record.
+ *
+ * @param o - What the runner observed / 実行で観測した値
+ * @returns Failure messages; empty means success / 失敗理由の一覧、空なら成功
+ */
+export function judgeRun(o: RunObservation): string[] {
+  const failures: string[] = [];
+  if (o.earlyFailure) failures.push(o.earlyFailure);
+  if (o.operatorStatus !== 200)
+    failures.push(`operator: expected 200, got ${String(o.operatorStatus)}`);
+  const expected = { noHeader: 403, ui: 403, seconds26: 400 } as const;
+  if (!o.refusals) {
+    failures.push('refusals: not measured');
+  } else {
+    for (const key of Object.keys(expected) as Array<keyof typeof expected>) {
+      if (o.refusals[key] !== expected[key])
+        failures.push(`refusals.${key}: expected ${expected[key]}, got ${o.refusals[key]}`);
+    }
+  }
+  if (o.childExitCode !== 0)
+    failures.push(`child exit: expected 0, got ${String(o.childExitCode)}`);
+  if (!o.portFreeAfterExit) failures.push('port: still bound after the child exited');
+  return failures;
+}
+
+/** Why {@link waitFor} returned. */
+export type WaitOutcome = 'ok' | 'timeout' | 'child-exited';
+
+/**
+ * Poll `cond` until it holds, the child has exited, or the deadline passes —
+ * so no wait in the runner can outlive the child it is waiting on.
+ *
+ * @param cond - Condition; a throw counts as false / 条件(例外は偽扱い)
+ * @param opts - Deadline, child liveness and clock / 期限・子の生存・時計
+ * @returns Why the wait ended / 待機が終わった理由
+ */
+export async function waitFor(
+  cond: () => boolean | Promise<boolean>,
+  opts: {
+    timeoutMs: number;
+    isChildAlive: () => boolean;
+    pollMs?: number;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<void>;
+  },
+): Promise<WaitOutcome> {
+  const now = opts.now ?? (() => performance.now());
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pollMs = opts.pollMs ?? 1000;
+  const deadline = now() + opts.timeoutMs;
+  for (;;) {
+    try {
+      if (await cond()) return 'ok';
+    } catch {
+      /* not yet */
+    }
+    if (!opts.isChildAlive()) return 'child-exited';
+    if (now() >= deadline) return 'timeout';
+    await sleep(pollMs);
+  }
+}
