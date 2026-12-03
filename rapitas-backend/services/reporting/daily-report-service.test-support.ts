@@ -28,6 +28,7 @@ const knowledgeFindMany = mock(() => Promise.resolve([] as unknown[]));
 const decisionFindMany = mock(() => Promise.resolve([] as unknown[]));
 const themeAutoRunFindMany = mock(() => Promise.resolve([] as unknown[]));
 export const transitionFindMany = mock(() => Promise.resolve([] as unknown[]));
+export const assistantActionFindMany = mock(() => Promise.resolve([] as unknown[]));
 
 mock.module('../../config/database', () => ({
   prisma: {
@@ -38,6 +39,7 @@ mock.module('../../config/database', () => ({
     decisionLog: { findMany: decisionFindMany },
     themeAutoRun: { findMany: themeAutoRunFindMany },
     workflowTransition: { findMany: transitionFindMany },
+    assistantAction: { findMany: assistantActionFindMany },
   },
 }));
 
@@ -102,6 +104,7 @@ export function resetMocks(): void {
     decisionFindMany,
     themeAutoRunFindMany,
     transitionFindMany,
+    assistantActionFindMany,
   ]) {
     m.mockReset();
     m.mockImplementation(() => Promise.resolve([]));
