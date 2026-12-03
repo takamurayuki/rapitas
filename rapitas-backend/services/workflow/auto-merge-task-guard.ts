@@ -10,6 +10,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { isLatestExecutionCancelled } from './publication-cancellation-guard';
 import type { PrDecisionSnapshot } from './auto-run/open-pr-files-cache-decision';
+import type { AppApprovalReader } from '../supervision/decision-inbox-pr-approval';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
 import { evaluateHeadUnchangedHold } from './ci-repair-round/head-unchanged';
 
@@ -83,6 +84,8 @@ export interface PreMergeDeps {
     repository: string;
     cwd: string;
   }) => Promise<PrDecisionSnapshot>;
+  /** In-app approval records (task 1742); omitted = the production read. */
+  hasAppApproval?: AppApprovalReader;
 }
 
 const defaultPreMergeDeps: PreMergeDeps = {
@@ -95,8 +98,9 @@ const defaultPreMergeDeps: PreMergeDeps = {
 
 /**
  * The last check before a merge is sent: an open PR that changes a protected
- * path needs a person's approval on its current head, read fresh from GitHub
- * (not the inbox's 60-second sync). Then the task/theme/stop guard and the
+ * path needs a person's approval of its current head — on GitHub, or in the app
+ * (task 1742) — with the PR read fresh from GitHub (not the inbox's 60-second
+ * sync). Then the task/theme/stop guard and the
  * task's current `autoRunExcluded`. Fails closed on any read failure.
  *
  * @param target - The selected PR / 選定済みのPR
@@ -111,9 +115,10 @@ export async function checkPreMergeDecision(
   try {
     const state = await deps.fetchState(target);
     if (state.state !== 'OPEN' || !state.headSha) return { ok: false, reason: 'lookup_failed' };
-    const { protectedFilesAwaitingDecision } =
-      await import('../supervision/decision-inbox-pr-state');
-    if (protectedFilesAwaitingDecision(state).length > 0)
+    const { protectedFilesStillAwaiting, hasAppApproval } =
+      await import('../supervision/decision-inbox-pr-approval');
+    const read = deps.hasAppApproval ?? ((key) => hasAppApproval(prisma, key));
+    if ((await protectedFilesStillAwaiting(state, target, read)).length > 0)
       return { ok: false, reason: 'awaiting_human_approval' };
     headSha = state.headSha;
   } catch {

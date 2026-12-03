@@ -7,8 +7,9 @@
  * block-retry window recycles a permanently-stuck PR forever: re-reading its
  * checks every tick, re-hitting the exhausted budget, and re-notifying the
  * user every notification-cooldown — observed spinning for 3+ days on tasks
- * 322/363. An exhausted mark parks the candidate; it automatically resumes
- * watching ONLY when the PR's head commit changes (someone pushed a fix).
+ * 322/363. An exhausted mark parks the candidate; it resumes watching ONLY
+ * when the PR's head commit changes (someone pushed a fix) or a person approves
+ * the head in the app after the park's evidence was read (task 1742).
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { prisma } from '../../config/database';
@@ -18,6 +19,7 @@ import { readHeadSha } from './auto-merge-checks';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { countWithFailClosed } from '../../utils/database/fail-closed-count';
 import { isGithubOutageHoldActive } from './github-outage/state';
+import { isParkLifted, readApprovalResumedAt } from './auto-merge-approval-resume';
 
 const log = createLogger('workflow:auto-merge-exhaustion');
 
@@ -71,12 +73,15 @@ export interface TerminalDecision {
  * @param prNumber - The watched PR. / 対象PR
  * @param cwd - Repo directory for gh. / gh 実行ディレクトリ
  * @param reason - Which budget was exhausted. / 上限の種別
+ * @param evidenceAt - When the deciding evidence was read; an approval after it
+ *   lifts the park. / 判断の根拠を読んだ時刻
  */
 export async function markExhausted(
   taskId: number,
   prNumber: number,
   cwd: string,
   reason: string,
+  evidenceAt: Date = new Date(),
 ): Promise<void> {
   const headSha = await readHeadSha(cwd, prNumber);
   const status = await readHoldStatus(taskId);
@@ -87,7 +92,7 @@ export async function markExhausted(
     actor: 'system',
     cause: EXHAUSTED_CAUSE,
     phase: 'verify',
-    metadata: { reason, prNumber, headSha },
+    metadata: { reason, prNumber, headSha, evidenceAt: evidenceAt.toISOString() },
   });
   log.info(
     { taskId, prNumber, reason, headSha },
@@ -139,6 +144,7 @@ export async function readExhaustionRecord(
     })
     .catch(() => null);
   if (!latest || latest.cause !== EXHAUSTED_CAUSE) return NOT_EXHAUSTED;
+  if (isParkLifted(await readApprovalResumedAt(prisma, taskId), latest)) return NOT_EXHAUSTED;
   return {
     exhausted: true,
     headSha: parseStoredHeadSha(latest.metadata),
@@ -148,8 +154,9 @@ export async function readExhaustionRecord(
 
 /**
  * Decide whether a candidate is terminally resolved, parked, or admissible.
- * A parked (exhausted) candidate is re-admitted only when the PR's head commit
- * differs from the one recorded at park time — i.e. someone pushed new work.
+ * A parked (exhausted) candidate is re-admitted when the PR's head commit
+ * differs from the one recorded at park time — i.e. someone pushed new work —
+ * or when an in-app approval lifted the park.
  *
  * @param taskId - Candidate task. / 候補タスク
  * @param prNumber - Its watched PR. / 対象PR
@@ -165,13 +172,14 @@ export async function decideTerminalState(
     .findFirst({
       where: { taskId, cause: { in: [...MERGED_CAUSES, EXHAUSTED_CAUSE] } },
       orderBy: { createdAt: 'desc' },
-      select: { cause: true, metadata: true },
+      select: { cause: true, metadata: true, createdAt: true },
     })
     .catch(() => null);
 
   if (latest && MERGED_CAUSES.includes(latest.cause)) return { skip: true, kind: 'merged' };
 
-  if (latest) {
+  const resumedAt = await readApprovalResumedAt(prisma, taskId);
+  if (latest && !isParkLifted(resumedAt, latest)) {
     // Parked as exhausted. Recheck the head SHA on a cooldown; between
     // rechecks the candidate stays parked (no gh calls, no notifications).
     const last = lastRecheckAt.get(taskId) ?? 0;
@@ -193,13 +201,21 @@ export async function decideTerminalState(
     return { skip: false, kind: 'resumed' };
   }
 
-  // No terminal mark yet — escape valve on total accumulated blocks. FAIL
+  // No standing terminal mark — escape valve on the blocks accumulated since the
+  // last approval resume (all of them when there is none). FAIL
   // CLOSED on a count error (see countWithFailClosed): this is the exact
   // escape valve this module's header describes as having spun for 3+ days
   // on tasks 322/363 — a `.catch(() => 0)` here would let a DB hiccup reset
   // the apparent block-count to zero every tick, defeating the valve.
+  const countedAt = new Date();
   const totalBlocks = await countWithFailClosed(
-    prisma.workflowTransition.count({ where: { taskId, cause: 'auto_merge_blocked' } }),
+    prisma.workflowTransition.count({
+      where: {
+        taskId,
+        cause: 'auto_merge_blocked',
+        ...(resumedAt && { createdAt: { gt: resumedAt } }),
+      },
+    }),
     MAX_TOTAL_BLOCKS,
     log,
     { taskId, prNumber },
@@ -209,7 +225,7 @@ export async function decideTerminalState(
     // NOTE: task 1731 — no new give-up while GitHub is down; the watcher's gate holds the PR.
     if (isGithubOutageHoldActive(taskId)) return { skip: false };
     const reason = `block budget exhausted (${totalBlocks} blocks all-time)`;
-    await markExhausted(taskId, prNumber, cwd, reason);
+    await markExhausted(taskId, prNumber, cwd, reason, countedAt);
     return { skip: true, kind: 'exhausted_now', reason };
   }
 

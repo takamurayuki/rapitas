@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { collectProtectedPathPrs, matchProtectedPaths } from '../decision-inbox-protected-pr';
 import { isHumanApprovedAtHead, protectedFilesAwaitingDecision } from '../decision-inbox-pr-state';
-import type { PrCandidate, PrDecisionState } from '../decision-inbox-types';
+import type { InboxStore, PrCandidate, PrDecisionState } from '../decision-inbox-types';
 import { fakeInboxStore, openPr, prCandidate } from './decision-inbox-fakes';
 
 describe('matchProtectedPaths', () => {
@@ -146,5 +146,64 @@ describe('collectProtectedPathPrs', () => {
     });
     expect(items.map((i) => i.taskId)).toEqual([12]);
     expect([...unknownTaskIds]).toEqual([11]);
+  });
+});
+
+// Task 1742: a person can approve the head in the app, since GitHub refuses a self-approval.
+describe('collectProtectedPathPrs with in-app approvals', () => {
+  const one = [prCandidate({ taskId: 11, prNumber: 1 })];
+  const collect = (
+    hasAppApproval: InboxStore['hasAppApproval'],
+    over: Partial<PrDecisionState> = {},
+  ) =>
+    collectProtectedPathPrs(
+      fakeInboxStore({ findOpenPrCandidates: async () => one, hasAppApproval }),
+      async () => openPr(['.husky/x', 'a.ts'], over),
+    );
+  const approvedHead = (sha: string) => async (key: { headSha: string }) => key.headSha === sha;
+
+  test('an approved head drops out, and a moved head returns', async () => {
+    expect((await collect(approvedHead('head1'))).items).toEqual([]);
+    expect((await collect(approvedHead('head1'), { headSha: 'head2' })).items).toHaveLength(1);
+  });
+
+  test('the item carries what the approval is bound to', async () => {
+    const { items } = await collect(async () => false);
+    expect(items[0]!.pr).toEqual({
+      number: 1,
+      repository: 'o/r',
+      headSha: 'head1',
+      protectedFiles: ['.husky/x'],
+      changesRequested: false,
+    });
+  });
+
+  test('an unreadable approval record keeps the item, not "unknown"', async () => {
+    const { items, unknownTaskIds } = await collect(async () => {
+      throw new Error('db down');
+    });
+    expect(items).toHaveLength(1);
+    expect(unknownTaskIds.size).toBe(0);
+  });
+
+  test('a standing CHANGES_REQUESTED keeps the item and says so', async () => {
+    const { items } = await collect(async () => true, {
+      reviews: [{ author: 'bob', state: 'CHANGES_REQUESTED', commitSha: 'old' }],
+    });
+    expect(items[0]!.pr!.changesRequested).toBe(true);
+  });
+
+  test('an unknown head or repository offers nothing to approve', async () => {
+    expect((await collect(async () => true, { headSha: null })).items[0]!.pr).toBeUndefined();
+    const { items } = await collectProtectedPathPrs(
+      fakeInboxStore({
+        findOpenPrCandidates: async () => [
+          prCandidate({ taskId: 11, prNumber: 1, repository: null }),
+        ],
+        hasAppApproval: async () => true,
+      }),
+      async () => openPr(['.husky/x']),
+    );
+    expect(items[0]!.pr).toBeUndefined();
   });
 });
