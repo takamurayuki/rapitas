@@ -110,8 +110,9 @@ const TERMS: Record<TermGroup, Term[]> = {
   ],
 };
 
-/** Normalise like the matcher does (full-width to half-width, lower case). */
-export const normalizeForTerms = (text: string) => text.normalize('NFKC').toLowerCase();
+/** 全角・大文字・Windows のパス区切りを照合用に正規化する。 */
+export const normalizeForTerms = (text: string) =>
+  text.normalize('NFKC').toLowerCase().replace(/\\+/g, '/');
 
 const hits = (text: string, term: Term) =>
   typeof term === 'string' ? text.includes(normalizeForTerms(term)) : term.test(text);

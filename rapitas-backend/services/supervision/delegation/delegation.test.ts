@@ -278,6 +278,36 @@ const CASES: [string, EligibilityInput, string][] = [
   ['ｓｃｈｅｍａ (full width)', saying('ｓｃｈｅｍａを直す'), 'schema'],
   ['保護パス .husky/ を変更', saying('保護パス `.husky/` を変更する'), 'protected_path'],
   [
+    'Windows の検証パス',
+    saying(String.raw`services\agents\verification\runner.ts を変更`),
+    'protected_path',
+  ],
+  ['Windows の CI パス', saying(String.raw`.github\workflows\ci.yml を変更`), 'protected_path'],
+  [
+    '全角の区切りと大文字',
+    saying('ＳＥＲＶＩＣＥＳ＼ＡＧＥＮＴＳ＼ＶＥＲＩＦＩＣＡＴＩＯＮ＼runner.ts'),
+    'protected_path',
+  ],
+  ['POSIX の検証パス', saying('services/agents/verification/runner.ts を変更'), 'protected_path'],
+  [
+    '選択肢内の Windows パス',
+    withShadow(designMd('x', [opt('A', String.raw`.github\workflows\ci.yml`), opt('B', 'b')]), [
+      ['q1', 'B'],
+    ]),
+    'protected_path',
+  ],
+  [
+    '影響説明内の Windows パス',
+    withShadow(
+      designMd('x', [
+        opt('A', 'a', { consequence: String.raw`services\agents\verification\runner.ts を変更` }),
+        opt('B', 'b'),
+      ]),
+      [['q1', 'B']],
+    ),
+    'protected_path',
+  ],
+  [
     'verify-self-repair を触る',
     saying('services/workflow/verify-self-repair.ts を変える'),
     'protected_path',

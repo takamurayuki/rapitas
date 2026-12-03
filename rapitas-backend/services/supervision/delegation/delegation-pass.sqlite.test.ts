@@ -28,8 +28,15 @@ const raw = new PrismaClient({
 });
 /** Set to make the audit-record write fail, to show the marked transition is enough. */
 let failAudit = false;
+let failThemeRead = false;
 const db = raw.$extends({
   query: {
+    themeAutoRun: {
+      async findFirst({ args, query }) {
+        if (failThemeRead) throw Error('テーマ状態を読み取れない');
+        return query(args);
+      },
+    },
     assistantAction: {
       async create({ args, query }) {
         if (failAudit && args.data.capabilityId === 'supervision.delegated-answer')
@@ -102,12 +109,15 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   failAudit = false;
+  failThemeRead = false;
   await raw.assistantAction.deleteMany();
   await raw.activityLog.deleteMany();
   await raw.workflowTransition.deleteMany();
   await raw.workflowFileVersion.deleteMany();
   await raw.workflowFile.deleteMany();
   await raw.task.deleteMany();
+  await raw.themeAutoRun.deleteMany();
+  await raw.theme.deleteMany();
 });
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -273,6 +283,43 @@ const resolvedMeta = async (taskId: number) =>
   );
 
 describe('delegation pass on the production answer entry', () => {
+  test.each([
+    ['paused_user', true, false, 0],
+    ['paused_approval', true, false, 0],
+    ['paused', true, false, 0],
+    ['stopping', true, false, 0],
+    ['running', false, false, 0],
+    ['running', true, true, 0],
+    ['running', true, false, 1],
+    ['idle', true, false, 1],
+  ] as const)(
+    'テーマ %s / 有効=%s / 読取失敗=%s',
+    async (status, enabled, readFailure, applied) => {
+      await seedBaseline('criteria_adoption');
+      const { taskId } = await waitingCriteriaTask();
+      const theme = await raw.theme.create({ data: { name: '委任の停止判定' } });
+      await raw.themeAutoRun.create({ data: { themeId: theme.id, status, enabled } });
+      await raw.task.update({ where: { id: taskId }, data: { themeId: theme.id } });
+      failThemeRead = readFailure;
+      const applyAnswer = mock(productionApplyAnswer);
+      const result = await pass(ENV, applyAnswer);
+      expect(result.applied).toBe(applied);
+      expect(applyAnswer).toHaveBeenCalledTimes(applied);
+      expect(await resolvedMeta(taskId)).toHaveLength(applied);
+      expect(
+        await raw.assistantAction.count({
+          where: { capabilityId: 'supervision.delegated-answer' },
+        }),
+      ).toBe(applied);
+      if (applied === 0) {
+        expect(result.skipped.theme_paused).toBe(1);
+        expect((await raw.task.findUniqueOrThrow({ where: { id: taskId } })).workflowStatus).toBe(
+          'awaiting_question',
+        );
+      }
+    },
+  );
+
   test('a listed kind answers; the criteria rewrite is recorded as ラピ and carries the mark', async () => {
     await seedBaseline('criteria_adoption');
     const { taskId } = await waitingCriteriaTask('adopt');

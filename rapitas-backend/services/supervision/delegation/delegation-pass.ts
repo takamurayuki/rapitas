@@ -8,6 +8,7 @@
  * failing task never stops the others. NOT responsible for the drafts.
  */
 import { createLogger } from '../../../config/logger';
+import { PAUSED_AUTO_RUN_STATUSES } from '../../workflow/auto-run/theme-auto-run-types';
 import { parseQuestionOptionsBlock } from '../../workflow/question-options-parser';
 import type { TransitionRow } from '../answer-records/answer-record-collect';
 import { questionKindOf } from '../answer-records/answer-record-group';
@@ -139,8 +140,13 @@ async function themePaused(db: ExtraDb, themeId: number | null): Promise<boolean
       where: { themeId },
       select: { enabled: true, status: true },
     });
-    // Same rule as the no-reply auto-answer: a stopped auto-run continues nothing on its own.
-    return !!run && (!run.enabled || ['paused', 'stopping'].includes(run.status));
+    // NOTE: 無応答時の自動採用の enabled 判定に加え、実際の一時停止状態もすべて除外する。
+    return (
+      !!run &&
+      (!run.enabled ||
+        run.status === 'stopping' ||
+        PAUSED_AUTO_RUN_STATUSES.some((status) => status === run.status))
+    );
   } catch {
     return true;
   }
