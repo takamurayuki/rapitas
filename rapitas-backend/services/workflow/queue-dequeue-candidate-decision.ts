@@ -8,7 +8,8 @@
  * running on a selection made before the decision appeared, even when the
  * inbox's periodic sync has not set `autoRunExcluded` yet.
  *
- * Not responsible for the scheduler's selection or the slot count (#1595).
+ * Not responsible for the scheduler's selection or the slot count: the slot of a
+ * refused item is given back by auto-run/auto-run-release-awaiting-decision.ts.
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
