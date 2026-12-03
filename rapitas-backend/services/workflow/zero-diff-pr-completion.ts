@@ -104,10 +104,10 @@ const defaultDeps: ZeroDiffDeps = {
 const PR_FIELDS = 'number,state,mergedAt,mergeable,mergeStateStatus,headRefOid';
 const RESOLVES = String.raw`(?!\d)\s*(?:「[^」]*」)?\s*の(?:マージ)?競合を(?:解消|解決|解く|解い)`;
 const SENTENCE_END = /[。．！？!?\n]/;
-/** Lead-ins that rule the resolution out of the task's goal (「対象外: PR #N …」). */
-const NEGATION = /対象外|範囲外|スコープ外|以外|除く|除外|不要/;
-/** The only endings that state the resolution as the task's own goal. */
-const AFFIRMATIVE_TAIL = /^(?:する|します|して|した|て|た|いて|いた)?(?:ください|下さい)?\s*$/;
+/** Lead-ins that rule it out or cite it as history (「対象外:」「前提:」「作業記録:」). */
+const NEGATION = /対象外|範囲外|スコープ外|以外|除く|除外|不要|前提|記録|経緯|背景|履歴/;
+/** Present/imperative endings only: a past tense (した/た) records work already done. */
+const AFFIRMATIVE_TAIL = /^(?:する|します|して|て)?(?:ください|下さい)?\s*$/;
 
 /**
  * Whether title or description says the task resolves THIS PR's conflict.

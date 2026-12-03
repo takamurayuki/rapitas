@@ -234,6 +234,17 @@ describe('classifyZeroDiffTarget', () => {
     ]) {
       expect(await kindFor(fix, description)).toBe('not_applicable');
     }
+    // A past-tense record or a premise is history, not the task's own goal.
+    for (const [title, description] of [
+      ['回帰テストを追加', '前提: 別タスクで PR #1804 の競合を解消した。'],
+      ['運用手順を更新', '昨日、担当者が PR #1804 の競合を解決した。'],
+      ['競合原因を調査', '作業記録: PR #1804 の競合を解いた。'],
+      ['回帰テストを追加', 'PR #1804 の競合を解消しました'],
+      ['回帰テストを追加', '前提: PR #1804 の競合を解消する'],
+      ['回帰テストを追加', '経緯: PR #1804 の競合を解決して'],
+    ]) {
+      expect(await kindFor(title, description)).toBe('not_applicable');
+    }
     // A negation in another sentence does not cancel a real resolver.
     expect(await kindFor(fix, 'PR #1804 の競合を解消する。古い手順は不要')).toBe('confirmed');
     expect(await kindFor(fix, 'PR #1804 の競合を解いてください')).toBe('confirmed');
