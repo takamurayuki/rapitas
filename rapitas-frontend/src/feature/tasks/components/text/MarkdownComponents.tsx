@@ -23,7 +23,29 @@ type MarkdownNode = {
     type: string;
     tagName?: string;
   }>;
+  position?: { start: { line: number }; end: { line: number } };
 };
+
+/**
+ * Whether a code element is an inline span rather than a fenced block.
+ * react-markdown v9+ dropped the `inline` prop, so it is read from the source
+ * position: a fenced block spans its fence lines, an inline span one line.
+ *
+ * @param inline - Legacy prop, honoured when present / 旧版の印
+ * @param node - hast node with its source position / 位置付きのノード
+ * @param className - `language-*` class of a fenced block / 言語のクラス
+ * @returns True for inline code / インラインなら true
+ */
+function isInlineCode(
+  inline: boolean | undefined,
+  node: MarkdownNode | undefined,
+  className?: string,
+) {
+  if (inline !== undefined) return inline;
+  if (/language-/.test(className ?? '')) return false;
+  const pos = node?.position;
+  return pos ? pos.start.line === pos.end.line : false;
+}
 
 type ParagraphProps = HTMLAttributes<HTMLParagraphElement> & {
   node?: MarkdownNode;
@@ -47,8 +69,10 @@ export const createMarkdownComponents = () => ({
   // NOTE: Customize p tag handling (convert to div when containing pre/code)
   p({ node, children, ...props }: ParagraphProps) {
     // Check if child elements contain pre or code blocks
+    // NOTE: Only <pre> is a block. Inline <code> stays inside the <p>; counting
+    // it as a block turned every sentence with a code span into a bare <div>.
     const hasCodeBlock = node?.children?.some(
-      (child) => child.type === 'element' && (child.tagName === 'pre' || child.tagName === 'code'),
+      (child) => child.type === 'element' && child.tagName === 'pre',
     );
 
     if (hasCodeBlock) {
@@ -130,18 +154,20 @@ export const createMarkdownComponents = () => ({
   blockquote({ children, ...props }: HTMLAttributes<HTMLQuoteElement> & { children?: ReactNode }) {
     return <blockquote {...props}>{renderTextWithEmojiIcons(children)}</blockquote>;
   },
-  code({ inline, className, children, style: _style, ...props }: CodeProps) {
+  code({ inline, node, className, children, style: _style, ...props }: CodeProps) {
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : '';
     const codeString = String(children).replace(/\n$/, '');
     // NOTE: _style is unused (conflicts with SyntaxHighlighter's style prop)
     void _style;
 
-    // Inline code
-    if (inline) {
+    // NOTE: Inline code reads as a compact chip in the sentence (like Jira),
+    // not a full-width block — every span rendered as a block before, since
+    // react-markdown stopped passing `inline`.
+    if (isInlineCode(inline, node, className)) {
       return (
         <code
-          className="inline bg-zinc-100 dark:bg-indigo-dark-800 px-1.5 py-0.5 rounded text-sm font-mono text-zinc-800 dark:text-zinc-200"
+          className="inline rounded border border-zinc-200 bg-zinc-100 px-1 py-px font-mono text-[0.875em] text-rose-700 [overflow-wrap:anywhere] dark:border-zinc-700 dark:bg-zinc-800 dark:text-rose-300"
           {...props}
         >
           {children}
