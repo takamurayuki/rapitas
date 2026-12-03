@@ -147,3 +147,6 @@ Bounces are classified at read time from the existing `verify_repair` reason
 and the paired `adversarial_review_failed` findings: infrastructure failures,
 requirement defects and findings without grounds (no evidence, non-gating, or
 refuted/undetermined by the verifier seat) do not escalate.
+A `verify-claim tests-not-run` rejection whose `verify.md` has no row marked as
+failed or partial that shows a work failure does not escalate either: it says no
+test run was measured, not that the work failed.

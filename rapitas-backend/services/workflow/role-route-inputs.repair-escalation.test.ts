@@ -62,9 +62,9 @@ const { summarizeRepairCauses } = await import('./repair-escalation');
 const TASK = { title: 'Rename a label', description: null, labels: '[]', themeId: null };
 const optionsOfLastCall = () => getStableSmartRoute.mock.calls.at(-1)![2];
 const at = (s: number) => new Date(Date.UTC(2026, 10, 10, 0, 0, s));
-const bounce = (reason: string, s: number): Row => ({
+const bounce = (reason: string, s: number, verifyContent?: string): Row => ({
   cause: 'verify_repair',
-  metadata: JSON.stringify({ attempt: 1, reason }),
+  metadata: JSON.stringify({ attempt: 1, reason, verifyContent }),
   createdAt: at(s),
 });
 const juryFail = (findings: unknown[], s: number): Row => ({
@@ -91,6 +91,29 @@ describe('差し戻しの原因別に格上げを決める', () => {
     const r = await route();
     expect(optionsOfLastCall().minTier).toBe('premium');
     expect(String(optionsOfLastCall().minTierReason)).toContain('差し戻し');
+    expect(r.details.repairCauses).toMatchObject({ capability: 1 });
+  });
+
+  // Task 1756: the reason and claim block of 1712's bounce.
+  const jobId = '675b7a82-2834-4f0c-b697-3481a12f1896';
+  const notRun = `verify-claim tests-not-run: job ${jobId} has no passing, attributed test run (ran=false) «job ${jobId} has no passing, attributed test run (ran=false)»`;
+  const claimOnly = [
+    '```json:verify-claim',
+    `{"version":1,"overall":"success","runId":"${jobId}","sha":"abc123","tests":{"ran":false,"failed":0,"passed":null}}`,
+    '```',
+  ].join('\n');
+
+  test('テスト未実行の照合だけの差し戻しでは格上げしない', async () => {
+    transitions = [bounce(notRun, 1, claimOnly)];
+    const r = await route();
+    expect(optionsOfLastCall().minTier).toBe('standard');
+    expect(r.details.repairCauses).toMatchObject({ capability: 0, unfounded: 1 });
+  });
+
+  test('テスト未実行の照合でも、失敗テストの ❌ 行があれば premium 下限', async () => {
+    transitions = [bounce(notRun, 1, `| repair-cause の境界値テスト | ❌ 失敗 |\n\n${claimOnly}`)];
+    const r = await route();
+    expect(optionsOfLastCall().minTier).toBe('premium');
     expect(r.details.repairCauses).toMatchObject({ capability: 1 });
   });
 
