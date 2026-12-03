@@ -41,7 +41,7 @@ import { resolveForbiddenChangePlanHold } from '../forbidden-change-plan-hold';
 import { isManualPlanApprovalHeld } from '../plan-auto-approve';
 import { isAutoResumablePauseStatus, narrowAutoRunStatus } from './theme-auto-run-types';
 import { releaseThemeSlot } from './parallel/theme-active-set';
-import { parkApprovalWait, type ApprovalParkHooks } from './auto-run-release-awaiting-approval';
+import type { ApprovalParkHooks } from './auto-run-release-awaiting-approval';
 
 const log = createLogger('workflow:approval-pause-release');
 
@@ -185,6 +185,8 @@ export async function releaseApprovalPause(
   hooks: ApprovalParkHooks = {},
 ): Promise<boolean> {
   if (release.park) {
+    // Dynamic import: the park module reaches auto-run-lifecycle, which imports this module.
+    const { parkApprovalWait } = await import('./auto-run-release-awaiting-approval');
     const outcome = await parkApprovalWait(
       prisma,
       { themeId, taskId, expectedThemeStatus: 'paused_approval' },
