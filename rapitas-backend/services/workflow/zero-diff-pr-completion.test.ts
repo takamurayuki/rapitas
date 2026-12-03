@@ -245,8 +245,21 @@ describe('classifyZeroDiffTarget', () => {
     ]) {
       expect(await kindFor(title, description)).toBe('not_applicable');
     }
-    // A negation in another sentence does not cancel a real resolver.
-    expect(await kindFor(fix, 'PR #1804 の競合を解消する。古い手順は不要')).toBe('confirmed');
+    // The statement must stand alone, and no sentence of the same text may rule
+    // the work out, assign it elsewhere or cite it as an example.
+    for (const description of [
+      'PR #1804 の競合を解消。ただし、この作業は本タスクの対象外。',
+      '別タスクでPR #1804 の競合を解消。本タスクでは調査資料を更新する。',
+      '依頼文の例: PR #1804 の競合を解消。実際の依頼対象はPR #1900。',
+      '対応しない項目: PR #1804 の競合を解消',
+      'PR #1804 の競合を解消する。これは別タスクで行う。',
+      'PR #1804 の競合を解消する。古い手順は不要',
+      '担当者Aが PR #1804 の競合を解消する',
+    ]) {
+      expect(await kindFor('資料を更新', description)).toBe('not_applicable');
+    }
+    expect(await kindFor(fix, '- 目的: PR #1804 の競合を解消する')).toBe('confirmed');
+    expect(await kindFor(fix, '1. PR #1804 の競合を解く')).toBe('confirmed');
     expect(await kindFor(fix, 'PR #1804 の競合を解いてください')).toBe('confirmed');
     expect(await kindFor('PR #1804 の競合を解消', '')).toBe('confirmed');
   });
