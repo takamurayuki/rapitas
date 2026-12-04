@@ -10,7 +10,7 @@ import { cliRouteOf, findModelEntry, MODEL_TIER_TABLE, seatableEntries } from '.
 
 describe('codexCliModel column', () => {
   test('confirmed OpenAI rows pass their own id to `codex exec -m`', () => {
-    for (const id of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna']) {
+    for (const id of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']) {
       expect(findModelEntry(id)?.codexCliModel).toBe(id);
     }
   });
@@ -36,7 +36,13 @@ describe('cliRouteOf', () => {
 describe('seatableEntries({ cliOnly })', () => {
   test('a Codex-only CLI host can seat the current OpenAI rows', () => {
     const ids = seatableEntries({ vendors: ['openai'], cliOnly: true }).map((e) => e.modelId);
-    expect(ids).toEqual(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna']);
+    expect(ids).toEqual([
+      'gpt-6-astra',
+      'gpt-6.1-sol',
+      'gpt-6.2-sol',
+      'gpt-6.1-terra',
+      'gpt-6-luna',
+    ]);
   });
 
   test('Google stays out of a CLI host', () => {
