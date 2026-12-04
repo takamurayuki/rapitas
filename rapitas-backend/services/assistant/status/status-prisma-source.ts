@@ -2,7 +2,8 @@
  * StatusPrismaSource
  *
  * The real {@link StatusSource}: the database, the cycle log and the overlap
- * guard's memory. Reads only.
+ * guard's memory. Reads only, except that a status inquiry adds its own
+ * `AssistantAction` row (`recordStatusInquiry`).
  *
  * The scheduler-side helpers (CI and approval lookups, overlap guard) are imported lazily,
  * so loading ラピ's routes does not pull the whole auto-run graph in with them.
@@ -12,6 +13,7 @@ import { parseCompanions } from '../../workflow/auto-run/parallel/companion-json
 import { listPrerequisites, openPrerequisites } from '../../task/task-dependencies';
 import { loadImplementerRuns } from '../../workflow/code-change-record/bounce-attribution';
 import { cycleLogPathsSince, readCycleEventsFrom } from './cycle-log-reader';
+import { loadRunningAgent, saveStatusInquiry } from './status-inquiry';
 import type {
   SimilarCandidate,
   StatusSource,
@@ -184,5 +186,9 @@ export function createPrismaStatusSource(): StatusSource {
         take: MAX_SIMILAR_CANDIDATES,
       });
     },
+
+    readRunningAgent: (taskId: number) => loadRunningAgent(prisma, taskId),
+
+    recordStatusInquiry: (record) => saveStatusInquiry(prisma, record),
   };
 }

@@ -10,7 +10,9 @@
  * - `POST /assistant/operate-draft` reads "止めて", "枠を空けて" and "依存させて"
  *   into a card that lists what changes and what is lost.
  *
- * All three read and write only their own audit row. Replying and operating
+ * All three read and write only their own audit row, except that a numbered
+ * status question also records the conversation about that task's running agent
+ * (services/assistant/status/status-inquiry.ts). Replying and operating
  * are a person's acts, sent by the screen after the person confirms the card;
  * nothing here performs them (capabilities.decisions.test.ts).
  */
@@ -53,7 +55,7 @@ export function createAssistantStatusRoutes(deps: AssistantStatusDeps) {
           rule?.intent === 'status'
             ? { focus: rule.focus, taskId: rule.taskId }
             : { focus: 'running' as const, taskId: null };
-        const answer = await answerStatus(deps.source(), route);
+        const answer = await answerStatus(deps.source(), { ...route, question: body.text });
         await deps.record({
           capabilityId: 'task.status',
           status: 'executed',
