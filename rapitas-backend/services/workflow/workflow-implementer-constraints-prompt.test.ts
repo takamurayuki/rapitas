@@ -127,7 +127,7 @@ describe('buildImplementerConstraints edge-case rule (task 1743)', () => {
       'ja',
       [
         '例外（これまでどおり残る質問の経路）',
-        'どうしても直せない場合は、終える前に question.md で質問してください',
+        'ラピの答えが得られなければ question.md で質問してください',
         'question.md で計画の改訂を求めてください',
       ],
     ],
@@ -135,7 +135,7 @@ describe('buildImplementerConstraints edge-case rule (task 1743)', () => {
       'en',
       [
         'existing question paths that remain',
-        'ask via question.md before finishing',
+        'only if no answer comes from Rapi, ask via question.md before finishing',
         'request a plan revision via question.md',
       ],
     ],
@@ -177,4 +177,66 @@ describe('buildImplementerConstraints no-edit-during-check rule (task 1583)', ()
         : 'Do not edit code while run-verification is running',
     );
   });
+});
+
+// Task 1605: ask ラピ first, and write question.md only when no answer comes.
+describe('buildImplementerConstraints ask-Rapi-first rule (task 1605)', () => {
+  test.each([
+    ['ja', 'まずラピに聞き', /ラピの答えが得られなければ question\.md/],
+    ['en', 'ask Rapi first', /only if no answer comes from Rapi[^\n]*question\.md/],
+  ] as const)(
+    '%s: names the endpoint, the polling and the fallback',
+    (language, first, fallback) => {
+      const text = buildImplementerConstraints(1605, language);
+      expect(text).toContain('http://127.0.0.1:3001/workflow/tasks/1605/ask-rapi');
+      expect(text).toContain(first);
+      expect(text).toMatch(fallback);
+      for (const part of [
+        '"question"',
+        'execution_continuation',
+        '`pending`',
+        '13',
+        'answer.selections',
+        '`askId`',
+      ])
+        expect(text).toContain(part);
+      expect(text).toContain(language === 'ja' ? '1回の実行で3回まで' : 'at most 3 times per run');
+    },
+  );
+
+  test.each([
+    ['ja', 'ラピ'],
+    ['en', 'Rapi'],
+  ] as const)(
+    '%s: every line that mentions question.md also mentions ラピ (no stale rule left)',
+    (language, name) => {
+      const lines = buildImplementerConstraints(1605, language)
+        .split('\n')
+        .filter((l) => l.includes('question.md'));
+      expect(lines.length).toBeGreaterThan(5);
+      expect(lines.filter((l) => !l.includes(name))).toEqual([]);
+    },
+  );
+
+  test.each([
+    ['ja', 'どうしても直せない場合は、終える前に question.md で質問してください'],
+    ['en', 'If you cannot clear it, ask via question.md before finishing'],
+  ] as const)('%s: the old "go straight to question.md" wording is gone', (language, old) => {
+    expect(buildImplementerConstraints(1605, language)).not.toContain(old);
+  });
+
+  test.each(['ja', 'en'] as const)(
+    '%s: the ask-rapi call is in the allowed API list',
+    (language) => {
+      const text = buildImplementerConstraints(1605, language);
+      const allowed = text
+        .split('\n')
+        .find((l) =>
+          l.includes(
+            language === 'ja' ? '自己検証 API**（' : 'except for the self-verification API',
+          ),
+        );
+      expect(allowed).toContain('/workflow/tasks/:id/ask-rapi');
+    },
+  );
 });
