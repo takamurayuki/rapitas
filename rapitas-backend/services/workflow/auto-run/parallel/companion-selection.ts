@@ -43,6 +43,7 @@ import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
 } from '../ci-wait/ci-repair-admission';
+import { releaseCiRepairDependencyWaits } from '../ci-wait/ci-repair-dependency-release';
 
 const log = createLogger('companion-selection');
 const selectingThemes = new WeakMap<PrismaClient, Set<number>>();
@@ -118,6 +119,8 @@ async function selectCompanionTaskOnce(
   order: 'priority' | 'created',
   deps: CompanionSelectionDeps = {},
 ): Promise<CompanionSelectionResult> {
+  // Task 1785: while a head runs, this is the only selection that sees a finished repair wait.
+  await timeStage('repair_check', () => releaseCiRepairDependencyWaits(prisma, themeId));
   if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
     return { selected: null, reason: 'ci_repair' };
   const perTheme = await timeStage('slot_resource_gate', () =>

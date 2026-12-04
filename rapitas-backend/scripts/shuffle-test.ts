@@ -24,6 +24,7 @@
 import { readFileSync } from 'fs';
 import { Glob } from 'bun';
 import { relative, resolve } from 'path';
+import { TEST_CHILD_ENV } from './ci-gates';
 import { parseGateManifest, validateManifestFiles } from './gate-manifest-parser';
 
 /** Fixed fallback seed used when TEST_SHUFFLE_SEED is not set. */
@@ -166,19 +167,35 @@ async function main(): Promise<void> {
     console.log(`[shuffle-test] Windows argv limit — running in ${batches.length} batches.\n`);
   }
 
+  process.exit(await runBatches(batches, root));
+}
+
+/**
+ * Runs one `bun test` child per batch, in order.
+ *
+ * @param batches - Test file batches / テストファイルのバッチ
+ * @param root - Working directory of each child / 子プロセスの作業ディレクトリ
+ * @param spawn - Test seam, Bun.spawn by default / テスト用の差し込み口
+ * @returns The last non-zero exit code, or 0 / 最後の非0終了コード、なければ0
+ */
+export async function runBatches(
+  batches: readonly string[][],
+  root: string,
+  spawn: typeof Bun.spawn = Bun.spawn,
+): Promise<number> {
   let exitCode = 0;
   for (const batch of batches) {
-    const proc = Bun.spawn(['bun', 'test', '--isolate', ...batch], {
+    const proc = spawn(['bun', 'test', '--isolate', ...batch], {
       cwd: root,
       stdio: ['inherit', 'inherit', 'inherit'],
-      env: { ...process.env },
+      env: { ...process.env, ...TEST_CHILD_ENV },
     });
     const code = await proc.exited;
     // Keep running the remaining batches — a full failure list beats a
     // fail-fast partial one for an order-dependency hunt.
     if (code !== 0) exitCode = code;
   }
-  process.exit(exitCode);
+  return exitCode;
 }
 
 /**

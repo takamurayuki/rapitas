@@ -268,3 +268,4 @@ services/workflow/code-scanning/code-scanning-alerts.test.ts
 # Task 1722: per-file times of a timed-out test run reach the test check
 services/agents/verification/test-timing/test-file-timing.test.ts
 services/agents/verification/test-timing/test-file-timing.real-run.test.ts
+scripts/test-child-env.test.ts
