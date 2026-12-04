@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { PhaseType } from '../../utils/phase-selector';
-import type { PhaseRunStatus } from '../../hooks/usePhaseTimeline';
+import type { PhaseCodeChange, PhaseRunStatus } from '../../hooks/usePhaseTimeline';
 
 const PHASE_ICON: Record<PhaseType, LucideIcon> = {
   research: FileSearch,
@@ -47,6 +47,9 @@ export interface PhaseTabInfo {
    * means the phase is planned (complexity staging) but hasn't run yet. */
   latestStatus: PhaseRunStatus | 'pending';
   iterationCount: number;
+  /** Ended implement rounds by code change; absent when nothing is recorded.
+   * Shown in the round bar above the log, not in the tab (it took too much width). */
+  codeChangeCounts?: Record<PhaseCodeChange, number>;
 }
 
 export interface PhaseTabBarProps {
@@ -63,7 +66,7 @@ export interface PhaseTabBarProps {
 export function PhaseTabBar({ tabs, selected, onSelect }: PhaseTabBarProps) {
   const t = useTranslations('phaseTimeline');
   return (
-    <div role="tablist" className="flex items-stretch gap-0.5 overflow-x-auto px-1 pt-1">
+    <div role="tablist" className="flex min-w-0 items-stretch gap-0.5 overflow-x-auto px-1 pt-1">
       {tabs.map(({ phaseType, latestStatus, iterationCount }) => {
         const PhaseIcon = PHASE_ICON[phaseType];
         const active = phaseType === selected;
