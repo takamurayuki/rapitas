@@ -157,6 +157,26 @@ describe('selectWorkflowTabs — implement tab once an implementer ran (task 173
       shown: false,
     },
     {
+      name: 'runs unreadable and no resolving commit: hidden by the old rule',
+      input: {
+        effectiveStatus: 'research_done',
+        changedFileCount: 0,
+        implementerRan: null,
+        hasConflictWork: false,
+      },
+      shown: false,
+    },
+    {
+      name: 'runs unreadable and no resolving commit, still implementing',
+      input: { effectiveStatus: 'in_progress', implementerRan: null, hasConflictWork: false },
+      shown: true,
+    },
+    {
+      name: 'runs unreadable and no resolving commit, own files changed',
+      input: { effectiveStatus: 'research_done', changedFileCount: 1, implementerRan: null },
+      shown: true,
+    },
+    {
       name: 'ran without the workflow',
       input: { effectiveStatus: 'research_done', implementerRan: true, workflowDisabled: true },
       shown: true,
