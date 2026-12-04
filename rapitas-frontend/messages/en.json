@@ -6984,6 +6984,15 @@
         "backend": "backend",
         "frontend": "frontend"
       }
+    },
+    "conflict": {
+      "title": "Worked on another pull request",
+      "titleNoLink": "Worked on another pull request, #{number}",
+      "commitsTitle": "Commits made while the implementation ran",
+      "commitsNote": "May include other pushes from the same period",
+      "filesTitle": "Files changed to resolve (difference from the automatic merge)",
+      "noFiles": "No difference from the automatic merge",
+      "filesError": "The resolution changes could not be read"
     }
   },
   "rapiAvatar": {

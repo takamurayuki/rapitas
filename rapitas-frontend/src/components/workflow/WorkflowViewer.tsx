@@ -123,6 +123,8 @@ export default function WorkflowViewer({
     workflowDisabled,
     effectiveStatus,
     changedFileCount: implementation.summary?.files.items.length ?? 0,
+    implementerRan: implementation.summary?.implementerRan,
+    hasConflictWork: !!implementation.summary?.conflict?.commits.length,
     files,
     tabStatus,
     activeTab,
