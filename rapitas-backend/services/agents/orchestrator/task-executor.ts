@@ -122,21 +122,40 @@ export async function executeTask(
     });
 
     try {
-      // Build task with context
-      const taskWithAnalysis = await buildTaskWithContext(task, options);
+      // The full task (with RAG / CLI context) is what any NEW session must get;
+      // built once, and only when needed.
+      let fullTask: AgentTask | undefined;
+      const buildFullTask = async () =>
+        (fullTask ??= await buildTaskWithContext(
+          { ...task, description: options.freshSessionPrompt ?? task.description },
+          options,
+        ));
+      // A short resume body goes as is: the conversation already holds the context.
+      const taskToRun: AgentTask =
+        options.freshSessionPrompt && agentConfig.resumeSessionId
+          ? {
+              ...task,
+              analysisInfo: options.analysisInfo,
+              investigationMode: options.investigationMode ?? task.investigationMode,
+              investigationOutputType:
+                options.investigationOutputType ?? task.investigationOutputType,
+              outputLastMessageFile: options.outputLastMessageFile ?? task.outputLastMessageFile,
+            }
+          : await buildFullTask();
 
       // Execute agent (wrapped in ALS scope to capture sendAIMessage calls from main process)
       let result = await withLlmCallScope(async () => {
         options.assertExecutionAllowed?.();
-        let r = await agent.execute(taskWithAnalysis);
+        let r = await agent.execute(taskToRun);
         logger.info(
           `[TaskExecutor] Execution result - success: ${r.success}, waitingForInput: ${r.waitingForInput}, questionType: ${r.questionType}, question: ${r.question?.substring(0, 100)}`,
         );
 
         // A resumed CLI session can be gone on the CLI's side (pruned transcript,
         // or a worktree recreated between attempts). That is a latency
-        // optimisation failing, NOT a task failure — every phase prompt is
-        // self-contained, so retry once cold rather than failing the phase.
+        // optimisation failing, NOT a task failure — retry once cold rather than
+        // failing the phase. The new session gets the full prompt, because a short
+        // resume body (freshSessionPrompt set) is not self-contained.
         // Deliberately placed before the provider-fallback check so a missing
         // session is never misread as a provider outage.
         if (agentConfig.resumeSessionId && isSessionResumeFailure(r, agentConfig.resumeSessionId)) {
@@ -157,8 +176,9 @@ export async function executeTask(
           agentIds.add(freshAgent.id);
           agentInfo.agent = freshAgent;
           setupAgentHandlers(ctx, freshAgent, setup, options);
+          const coldTask = await buildFullTask();
           options.assertExecutionAllowed?.();
-          r = await freshAgent.execute(taskWithAnalysis);
+          r = await freshAgent.execute(coldTask);
         }
 
         // Check for fallback need
@@ -172,6 +192,7 @@ export async function executeTask(
         // Execute fallback if needed
         let fallbackSucceeded = false;
         if (needsFallback && !options.disableFallback) {
+          const taskWithAnalysis = await buildFullTask();
           const fallbackResult = await executeWithFallbackAgent(
             { ctx, execution, state, agentInfo, fileLogger, logManager, options, taskWithAnalysis },
             errorBlob,
