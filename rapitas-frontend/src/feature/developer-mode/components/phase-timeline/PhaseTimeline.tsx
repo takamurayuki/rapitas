@@ -19,6 +19,7 @@ import { usePhaseTimeline } from '../../hooks/usePhaseTimeline';
 import type { PhaseType } from '../../utils/phase-selector';
 import { PhaseTabBar } from './PhaseTabBar';
 import { buildPhaseTabs } from './build-phase-tabs';
+import { PhaseIterationChips } from './code-change';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
@@ -240,25 +241,11 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
         )}
       </div>
 
-      {iterations.length > 1 && (
-        <div className="flex items-center gap-1 border-b border-zinc-800 bg-zinc-950 px-3 py-1">
-          {iterations.map((it) => (
-            <button
-              key={it.iterationNumber}
-              type="button"
-              onClick={() => setSelectedIteration(it.iterationNumber)}
-              aria-pressed={it.iterationNumber === activeIterationNumber}
-              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                it.iterationNumber === activeIterationNumber
-                  ? 'bg-zinc-700 text-zinc-100'
-                  : 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300'
-              }`}
-            >
-              {t('iterationChip', { n: it.iterationNumber })}
-            </button>
-          ))}
-        </div>
-      )}
+      <PhaseIterationChips
+        iterations={iterations}
+        activeIterationNumber={activeIterationNumber}
+        onSelect={setSelectedIteration}
+      />
 
       {activeIteration ? (
         <PhaseTabPane
