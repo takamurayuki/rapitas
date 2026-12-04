@@ -1,110 +1,177 @@
 # Dependabot configuration for rapitas
 # Docs: https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+#
+# Every entry follows the same policy (pinned by scripts/github/dependabot-config.test.cjs):
+#   - version updates target develop; main changes only by release
+#   - patch and minor arrive as one grouped pull request per directory, weekly
+#   - semver-major is ignored; a needed major upgrade is its own task
+#   - a release waits 7 days before it is proposed
+# dependabot-auto-merge.yml merges those pull requests once CI is green.
+# NOTE: GitHub reads this file from the default branch (main), so a change here
+# takes effect only after a release. Security updates always target main and do
+# not follow the settings of an entry that sets target-branch.
 version: 2
 updates:
   # Root workspace (npm)
-  - package-ecosystem: "npm"
-    directory: "/"
+  - package-ecosystem: 'npm'
+    directory: '/'
+    target-branch: 'develop'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
     open-pull-requests-limit: 5
     labels:
-      - "dependencies"
-      - "root"
+      - 'dependencies'
+      - 'root'
     commit-message:
-      prefix: "chore"
-      include: "scope"
-
-  # Backend (bun.lock is supported by npm ecosystem)
-  - package-ecosystem: "npm"
-    directory: "/rapitas-backend"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "backend"
-    commit-message:
-      prefix: "chore(backend)"
+      prefix: 'chore'
+      include: 'scope'
     groups:
-      prisma:
+      minor-and-patch:
         patterns:
-          - "@prisma/*"
-          - "prisma"
-      types:
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - 'version-update:semver-major'
+    cooldown:
+      default-days: 7
+
+  # Backend. The `bun` ecosystem is required to update bun.lock, which the
+  # required checks install with --frozen-lockfile.
+  - package-ecosystem: 'bun'
+    directory: '/rapitas-backend'
+    target-branch: 'develop'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    open-pull-requests-limit: 5
+    labels:
+      - 'dependencies'
+      - 'backend'
+    commit-message:
+      prefix: 'chore(backend)'
+    groups:
+      minor-and-patch:
         patterns:
-          - "@types/*"
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - 'version-update:semver-major'
+    cooldown:
+      default-days: 7
 
   # Frontend (pnpm)
-  - package-ecosystem: "npm"
-    directory: "/rapitas-frontend"
+  - package-ecosystem: 'npm'
+    directory: '/rapitas-frontend'
+    target-branch: 'develop'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
     open-pull-requests-limit: 5
     labels:
-      - "dependencies"
-      - "frontend"
+      - 'dependencies'
+      - 'frontend'
     commit-message:
-      prefix: "chore(frontend)"
+      prefix: 'chore(frontend)'
     groups:
-      next:
+      minor-and-patch:
         patterns:
-          - "next"
-          - "@next/*"
-          - "eslint-config-next"
-      react:
-        patterns:
-          - "react"
-          - "react-dom"
-          - "@types/react"
-          - "@types/react-dom"
-      tailwind:
-        patterns:
-          - "tailwindcss"
-          - "@tailwindcss/*"
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - 'version-update:semver-major'
+    cooldown:
+      default-days: 7
 
   # Desktop (Tauri / pnpm)
-  - package-ecosystem: "npm"
-    directory: "/rapitas-desktop"
+  - package-ecosystem: 'npm'
+    directory: '/rapitas-desktop'
+    target-branch: 'develop'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
     open-pull-requests-limit: 5
     labels:
-      - "dependencies"
-      - "desktop"
+      - 'dependencies'
+      - 'desktop'
     commit-message:
-      prefix: "chore(desktop)"
+      prefix: 'chore(desktop)'
     groups:
-      tauri:
+      minor-and-patch:
         patterns:
-          - "@tauri-apps/*"
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - 'version-update:semver-major'
+    cooldown:
+      default-days: 7
 
   # Tauri (Rust)
-  - package-ecosystem: "cargo"
-    directory: "/rapitas-desktop/src-tauri"
+  - package-ecosystem: 'cargo'
+    directory: '/rapitas-desktop/src-tauri'
+    target-branch: 'develop'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
     open-pull-requests-limit: 5
     labels:
-      - "dependencies"
-      - "rust"
+      - 'dependencies'
+      - 'rust'
     commit-message:
-      prefix: "chore(tauri)"
+      prefix: 'chore(tauri)'
+    groups:
+      minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - 'version-update:semver-major'
+    cooldown:
+      default-days: 7
 
   # GitHub Actions
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    target-branch: 'develop'
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: 'weekly'
+      day: 'monday'
     open-pull-requests-limit: 5
     labels:
-      - "dependencies"
-      - "ci"
+      - 'dependencies'
+      - 'ci'
     commit-message:
-      prefix: "ci"
+      prefix: 'ci'
+    groups:
+      minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: '*'
+        update-types:
+          - 'version-update:semver-major'
+    cooldown:
+      default-days: 7
