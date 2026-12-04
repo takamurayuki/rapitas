@@ -38,11 +38,8 @@ import { handlePendingTimeout } from './auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from './auto-merge-steps';
 import { recordAutoMergeHold, recordGuardRefusal } from './auto-merge-steps/hold-record';
 import { collectCodeqlRepair, CODEQL_CHECK_NAME } from './code-scanning';
-import {
-  observeGithubOutage,
-  outageHoldsCandidate,
-  rememberGithubOutageCandidates,
-} from './github-outage/gate';
+import { outageHoldsCandidate, rememberGithubOutageCandidates } from './github-outage/gate';
+import { observeGithubOutageAndResume } from './github-outage/tick';
 
 const log = createLogger('workflow:auto-merge-watcher');
 
@@ -104,7 +101,7 @@ export class AutoMergeWatcher {
       });
       void checkBaselineDrift().catch(() => {}); // throttled + throwaway worktree; never blocks the tick
       // NOTE: task 1731 — observed BEFORE findCandidates: its 12-block give-up reads the episode.
-      await observeGithubOutage();
+      await observeGithubOutageAndResume();
       await import('./ci-repair-round/settle').then((m) => m.settleCiRepairRounds()).catch(() => 0);
       const candidates = (await findCandidates()).filter((c) => !recovered.includes(c.taskId));
       rememberGithubOutageCandidates(candidates);

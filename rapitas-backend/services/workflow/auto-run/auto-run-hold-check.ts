@@ -19,9 +19,14 @@
  */
 
 import type { PrismaClient } from '../../../generated/prisma-postgres';
+import { isPublishWaitParked } from '../github-outage/publish-wait-records';
 
 /** Why a task is held, or null when it is runnable. */
-export type AutoRunHoldReason = 'auto_run_excluded' | 'workflow_disabled' | 'halted';
+export type AutoRunHoldReason =
+  | 'auto_run_excluded'
+  | 'workflow_disabled'
+  | 'halted'
+  | 'publish_outage_wait';
 
 /** Whether a task is held out of auto-run, and why. */
 export interface AutoRunHold {
@@ -78,5 +83,10 @@ export async function readAutoRunHold(prisma: PrismaClient, taskId: number): Pro
       select: { autoRunExcluded: true, workflowDisabled: true, haltReason: true },
     })
     .catch(() => null);
-  return classifyAutoRunHold(task);
+  const hold = classifyAutoRunHold(task);
+  if (hold.held) return hold;
+  // Task 1732: a task waiting to publish is resumed by the outage loop, not by auto-run.
+  return (await isPublishWaitParked(prisma, taskId))
+    ? { held: true, reason: 'publish_outage_wait' }
+    : hold;
 }

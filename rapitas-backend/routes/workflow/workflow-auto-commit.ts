@@ -14,8 +14,10 @@ import { runVerificationGate } from '../../services/agents/verification/verifica
 import { resolveAutomationPolicy } from '../../services/workflow/automation-policy';
 import { resolveCommitCwd } from './commit-cwd';
 import { syncHarnessIfDrifted } from '../../services/workflow/harness-drift-sync';
-import type { AutoCommitPRResult } from '../../services/workflow/publish/workflow-auto-commit-types';
-import type { PublishBinding } from '../../services/workflow/publish/workflow-auto-commit-binding';
+import type {
+  AutoCommitPRResult,
+  PublishOptions,
+} from '../../services/workflow/publish/workflow-auto-commit-types';
 import { runLocalSaveStage } from '../../services/workflow/publish/auto-commit-local-save-stage';
 import { runPrCreationStage } from '../../services/workflow/publish/auto-commit-pr-stage';
 import {
@@ -51,13 +53,13 @@ export { countCommitsAhead, isNoChangeCompletion } from './workflow-auto-commit-
  *
  * @param taskId - Task ID that was completed / 完了したタスクID
  * @param verifyContent - Content of verify.md for PR body / PRボディ用verify.mdの内容
- * @param opts.binding - Review-hold override: publish only this worktree + verify.md + diff / 上書きの対象
+ * @param opts - Override binding and outage-wait request (PublishOptions) / 上書きの対象と障害待ち
  * @returns Result object containing outcomes of each step / 各ステップの結果オブジェクト
  */
 export async function performAutoCommitAndPR(
   taskId: number,
   verifyContent: string,
-  opts: { binding?: PublishBinding } = {},
+  opts: PublishOptions = {},
 ): Promise<AutoCommitPRResult> {
   const result: AutoCommitPRResult = {};
 
@@ -263,6 +265,7 @@ export async function performAutoCommitAndPR(
         branchName,
         targetBranch,
         result,
+        outageWait: opts.outageWait,
         deps: { countCommitsAhead, isNoChangeCompletion, pushExistingPrBranch, logAutoPR },
       });
       if (stopped) return stopped;

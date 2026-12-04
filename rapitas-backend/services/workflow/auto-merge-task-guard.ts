@@ -16,6 +16,7 @@ import { evaluateHeadUnchangedHold } from './ci-repair-round/head-unchanged';
 import { AUTO_MERGE_HELD_CAUSE } from './record-only-causes';
 import { recordTransition } from './transition-recorder';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
+import { isPublishWaitOpen } from './github-outage/publish-wait-records';
 
 const log = createLogger('workflow:auto-merge-task-guard');
 
@@ -254,7 +255,8 @@ async function evaluate(taskId: number, opts: { mergeLanded?: boolean }): Promis
   }
   // Task 1663: also for a landed merge — a failed verification is not completion.
   if (await hasUnresolvedLateFailVerify(taskId)) return 'late_fail_verify';
-  return null;
+  // Task 1732: the PR head is behind the verified work until the publication succeeds.
+  return (await isPublishWaitOpen(prisma, taskId)) ? 'publish_outage_wait' : null;
 }
 
 /**

@@ -23,6 +23,9 @@ export const fx = {
   totalBlocks: 0,
   notifications: [] as { type: string; title: string; message: string; metadata: string }[],
   priorRows: [] as { taskId: number; cause: string; createdAt: Date }[],
+  /** Task row and wait record the real task guard reads (task 1732). */
+  guardTask: null as { status: string; workflowStatus: string; themeId: number | null } | null,
+  waitRow: null as { cause: string; metadata: string } | null,
 };
 
 export const spies = {
@@ -45,13 +48,15 @@ export function resetHarness(): void {
   fx.totalBlocks = 0;
   fx.notifications = [];
   fx.priorRows = [];
+  fx.guardTask = null;
+  fx.waitRow = null;
   for (const s of Object.values(spies)) s.mockClear();
 }
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
 /** Install the module mocks. Must run before the watcher is imported. */
-export function installWatcherHarness(): void {
+export function installWatcherHarness(options: { realTaskGuard?: boolean } = {}): void {
   const prisma = {
     gitHubPullRequest: {
       findMany: async () =>
@@ -64,7 +69,8 @@ export function installWatcherHarness(): void {
           integration: { ownerName: 'o', repositoryName: 'r' },
         })),
     },
-    task: { findMany: async () => [], findUnique: async () => null },
+    task: { findMany: async () => [], findUnique: async () => fx.guardTask },
+    agentExecution: { findFirst: async () => null },
     workflowTransition: {
       count: async ({ where }: { where: { cause?: string; createdAt?: unknown } }) =>
         where.cause === 'auto_merge_blocked'
@@ -72,8 +78,10 @@ export function installWatcherHarness(): void {
             ? fx.recentBlocks
             : fx.totalBlocks
           : 0,
-      findFirst: async () => null,
+      findFirst: async ({ where }: { where?: { cause?: { in?: string[] } } } = {}) =>
+        where?.cause?.in?.includes('publish_outage_wait') ? fx.waitRow : null,
       findMany: async () => fx.priorRows,
+      create: async () => ({}),
     },
     agentExecutionConfig: { findUnique: async () => null },
     notification: {
@@ -123,7 +131,9 @@ export function installWatcherHarness(): void {
     CANCELLED_RERUN_CAUSE: 'auto_merge_cancelled_rerun',
     MAX_CANCELLED_RERUNS: 2,
   }));
-  mock.module('../../auto-merge-task-guard', () => ({ canContinueAutoMerge: async () => true }));
+  if (!options.realTaskGuard) {
+    mock.module('../../auto-merge-task-guard', () => ({ canContinueAutoMerge: async () => true }));
+  }
   mock.module('../../auto-merge-recovery', () => ({
     recoverMergedTasks: async () => [],
     isConflictResolutionTaskFor: () => false,

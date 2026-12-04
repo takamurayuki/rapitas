@@ -1,4 +1,3 @@
-import { writeBlockedTask } from './blocked-task-write';
 /**
  * Workflow CLI Executor Verify Gate
  *
@@ -16,7 +15,7 @@ import { isExpectedReplanHold } from './requirement-replan-policy';
 import { RequirementReplanHeldError } from '../../middleware/error-handler';
 import type { ValidationResult } from './phase-output-validator';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
-import { recordTransition, type TransitionActor } from './transition-recorder';
+import { type TransitionActor } from './transition-recorder';
 import { evaluateCompletionGate } from './completion-gate';
 import {
   isAwaitingRequiredMerge,
@@ -30,6 +29,9 @@ import {
 } from './workflow-cli-executor-helpers';
 import { waitForInFlightPr, PR_CREATION_IN_FLIGHT_ERROR } from './pr-in-flight-wait';
 import * as finalizeStep from './verify-gate-finalize';
+import { holdPublishWait, publicationStateAfter } from './github-outage/publish-wait';
+import type { PublicationState } from './github-outage/publish-wait';
+import { blockVerifyForMissingPr } from './verify-gate-pr-missing';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -163,6 +165,7 @@ export async function resolveVerifyPhaseStatus(params: {
       let prSatisfied = false;
       let prRequested = true;
       let prError: string | undefined;
+      let publication: PublicationState = 'normal';
       // No-diff / already-implemented classification: PR creation failed because
       // there is nothing to land, so complete as a no-change result (PR required
       // ONLY for actual changes). The shared classifier excludes base-branch
@@ -196,6 +199,7 @@ export async function resolveVerifyPhaseStatus(params: {
         const acpr = await performAutoCommitAndPR(
           taskId,
           typeof fileContent === 'string' ? fileContent : '',
+          { outageWait: { source: 'verify_cli' } },
         ).catch(() => ({}) as Awaited<ReturnType<typeof performAutoCommitAndPR>>);
         prRequested = acpr.requested ? acpr.requested.autoCreatePR : true;
         prSatisfied =
@@ -207,13 +211,17 @@ export async function resolveVerifyPhaseStatus(params: {
           log.info({ taskId }, '[WorkflowCLIExecutor] PR creation in flight elsewhere — waiting');
           prSatisfied = await waitForInFlightPr(taskId);
         }
+        // Task 1732: a waiting or unpublished commit overrides any PR already on record.
+        publication = await publicationStateAfter(prisma, taskId, acpr);
+        if (publication !== 'normal') prSatisfied = false;
         // An agent that created its own PR (CLAUDE.md step 6) leaves no local
         // link, so every lookup above reports "no PR" over work that landed.
-        if (prRequested && !prSatisfied) {
+        if (publication === 'normal' && prRequested && !prSatisfied) {
           const { adoptAgentCreatedPr } = await import('../github/agent-created-pr-adoption');
           prSatisfied = await adoptAgentCreatedPr(taskId);
         }
         noChangeCompletion =
+          publication === 'normal' &&
           prRequested &&
           !prSatisfied &&
           isNoChangeCompletion({
@@ -222,7 +230,13 @@ export async function resolveVerifyPhaseStatus(params: {
           });
       }
 
-      if (noChangeCompletion) {
+      if (publication === 'waiting') {
+        // GitHub outage: hold, with no block and no retry count; the resume loop publishes.
+        const actor = transition.role as TransitionActor;
+        const held = { taskId, actor, sessionId: session.id, source: 'verify_cli' };
+        await holdPublishWait(held);
+        phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+      } else if (noChangeCompletion) {
         await finalize('verify_no_change_confirmed');
         phaseStatus = 'completed';
         log.info(
@@ -230,26 +244,14 @@ export async function resolveVerifyPhaseStatus(params: {
           '[WorkflowCLIExecutor] verify passed with NO diff (already implemented) — completing WITHOUT a PR.',
         );
       } else if (prRequested && !prSatisfied) {
-        // Verify passed but no PR was produced — do NOT complete. Keep the
-        // task actionable (blocked) so "完了" always implies a PR.
-        await writeBlockedTask(prisma, taskId).catch(() => {});
-        await recordTransition({
+        await blockVerifyForMissingPr({
           taskId,
-          fromStatus: currentWfStatus,
-          toStatus: currentWfStatus,
+          currentWfStatus,
           actor: transition.role as TransitionActor,
-          cause: 'verify_pr_not_created',
-          phase: 'verify',
           sessionId: session.id,
-          metadata: { reason: prError ?? 'PRが作成されませんでした' },
-          invariantViolation: true,
-          invariantMessage: '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
+          prError,
         });
         phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-        log.warn(
-          { taskId, prError },
-          '[WorkflowCLIExecutor] Verify passed but no PR — blocking (completion requires a PR).',
-        );
         // Fail CLOSED on an unreadable automation policy: it cannot prove the
         // merge is NOT required, and a wrong completion is irreversible whereas
         // holding self-heals on the next tick.

@@ -111,11 +111,19 @@ export const ciQuery = (since: Date, taskId?: number) => ({
  * @returns One line per waiting task, or none / 待っているタスクの行
  */
 export function githubOutageLines(): string[] {
-  return getGithubOutageSnapshot().waiting.map((w) =>
-    w.phase === 'rechecking'
-      ? `GitHub の復旧後の確かめ直し中: #${w.taskId} PR #${w.prNumber}`
-      : `GitHub の障害で待っています（${w.kind === 'outage' ? '障害中' : '障害の疑い'}、${hhmm(new Date(w.episodeStartedAt))} から）: #${w.taskId} PR #${w.prNumber}`,
-  );
+  const { waiting, publishWaits } = getGithubOutageSnapshot();
+  return [
+    ...waiting.map((w) =>
+      w.phase === 'rechecking'
+        ? `GitHub の復旧後の確かめ直し中: #${w.taskId} PR #${w.prNumber}`
+        : `GitHub の障害で待っています（${w.kind === 'outage' ? '障害中' : '障害の疑い'}、${hhmm(new Date(w.episodeStartedAt))} から）: #${w.taskId} PR #${w.prNumber}`,
+    ),
+    // Task 1732: a publication wait may have no PR yet.
+    ...publishWaits.map(
+      (w) =>
+        `GitHub の障害で待っています（公開待ち、${hhmm(new Date(w.since))} から）: #${w.taskId}`,
+    ),
+  ];
 }
 
 export async function awaitingCi(

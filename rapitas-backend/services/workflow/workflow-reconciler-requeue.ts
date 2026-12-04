@@ -8,6 +8,7 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
+import { isPublishWaitParked } from './github-outage/publish-wait-records';
 import { recordTransition } from './transition-recorder';
 import { MAX_ORPHAN_REQUEUE_AGE_MS, ORPHAN_REQUEUE_EXHAUSTED_CAUSE } from './blocked-task-policy';
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
@@ -73,6 +74,8 @@ export async function requeueOrphanTasks(
     ) {
       continue;
     }
+    // Task 1732: a publication wait is owned by the outage resume loop, not orphaned.
+    if (await isPublishWaitParked(prisma, t.id)) continue;
     if (await hasLiveExecution(t.id)) continue;
     // A committed repair may just have been delivered by the preceding heal pass.
     if (

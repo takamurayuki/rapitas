@@ -12,6 +12,7 @@ import type { PrismaClient } from '../../../generated/prisma-postgres';
 import type { ParallelFilter, ParallelRejection } from './parallel/parallel-types';
 import type { ScopeOverlapContext, SelectionResult } from './auto-run-selection-types';
 import { hasScopeOverlap } from './auto-run-scope-overlap';
+import { isPublishWaitParked } from '../github-outage/publish-wait-records';
 import { pickWithParallelFilter } from './auto-run-selection-parallel';
 import {
   PARKED_CLAIM_LOST,
@@ -111,6 +112,17 @@ export async function pickSelectableCandidate(
   }
   const own: ParallelRejection[] = [...gate.held];
   const heldIds = new Set(gate.held.map((r) => r.taskId));
+  // Task 1732: only an in-progress task can be waiting to publish.
+  for (const c of eligible) {
+    if (c.status !== 'in-progress' || heldIds.has(c.id)) continue;
+    if (!(await isPublishWaitParked(prisma, c.id))) continue;
+    heldIds.add(c.id);
+    own.push({
+      taskId: c.id,
+      reason: 'publish_outage_wait',
+      detail: 'GitHub の障害による公開待ち',
+    });
+  }
   let remaining = eligible.filter((c) => !heldIds.has(c.id));
 
   // Bounded: every pass either returns or drops one candidate.

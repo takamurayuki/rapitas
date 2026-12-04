@@ -212,7 +212,11 @@ describe('publishAfterReviewOverride', () => {
 
   test('上書きの束縛（worktree・sha256・fingerprint）を commit/PR の実行側へ渡す', async () => {
     await publish();
-    expect(performAutoCommitAndPR).toHaveBeenCalledWith(5, '# verify', { binding: CTX.binding });
+    // Task 1732: the override also travels, so an outage wait can be resumed against it.
+    expect(performAutoCommitAndPR).toHaveBeenCalledWith(5, '# verify', {
+      binding: CTX.binding,
+      outageWait: { source: 'review_override', override: CTX },
+    });
   });
 
   test('commit/PR の実行側が束縛の不一致を検出したら、完了にせず保留へ戻す', async () => {

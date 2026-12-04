@@ -18,6 +18,7 @@ import type { WorkflowStatus } from './workflow-types';
 import { TASK_NOT_FOUND } from '../../utils/common/error-messages';
 import { resolveEffectiveWorkflowDisabled } from './workflow-disabled';
 import { refuseWhilePrerequisitesOpen } from './workflow-prerequisites-gate';
+import { isPublishWaitParked } from './github-outage/publish-wait-records';
 import { computeMetadataComplexity } from './workflow-orchestrator-metadata-complexity';
 
 const log = createLogger('workflow-orchestrator');
@@ -56,6 +57,18 @@ export async function runPreflight(taskId: number) {
       role: 'researcher',
       status: narrowWorkflowStatus(task.workflowStatus),
       error: 'タスクはブロック中のため自動実行をスキップしました',
+    };
+    return { done: true as const, result };
+  }
+
+  // Task 1732: nothing may run while the verified work still waits to be published.
+  if (await isPublishWaitParked(prisma, taskId)) {
+    const result: WorkflowAdvanceResult = {
+      success: false,
+      skipped: true,
+      role: 'researcher',
+      status: narrowWorkflowStatus(task.workflowStatus),
+      error: 'GitHub の障害による公開待ちのため自動実行をスキップしました',
     };
     return { done: true as const, result };
   }
