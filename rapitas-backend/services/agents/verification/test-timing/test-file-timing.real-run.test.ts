@@ -5,13 +5,8 @@
  * both fixture files are confirmed to be running, so a slow bun start on a
  * loaded host cannot decide the result. Formatting and the merge paths are
  * covered by test-file-timing.test.ts.
- *
- * This file stops on Linux CI at times, cause unidentified (task 1784): a
- * watchdog fails the run after 180 s and prints where it stopped.
  */
-// NOTE: Must stay the first import, so a stop while the later ones load is seen.
-import { realRunWatchdog } from './__tests__/real-run-watchdog-arm';
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -50,9 +45,6 @@ async function waitForStart(probe: {
   }
 }
 
-realRunWatchdog.stage('imports loaded');
-afterAll(() => realRunWatchdog.disarm());
-
 let root: string;
 let saved: Array<string | undefined>;
 
@@ -77,7 +69,6 @@ async function removeWhenReleased(dir: string): Promise<void> {
 }
 
 beforeEach(() => {
-  realRunWatchdog.stage('beforeEach');
   saved = ENV_KEYS.map((key) => process.env[key]);
   ENV_KEYS.forEach((key) => delete process.env[key]);
   root = mkdtempSync(join(tmpdir(), 'rapitas-timing-real-'));
@@ -85,7 +76,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  realRunWatchdog.stage('afterEach');
   ENV_KEYS.forEach((key, i) => {
     if (saved[i] === undefined) delete process.env[key];
     else process.env[key] = saved[i];
@@ -153,7 +143,6 @@ describe('a real bun test run stopped by a short timeout', () => {
             outcome = 'exited';
             return { code: 1, ...output };
           }
-          realRunWatchdog.stage(`child spawned pid=${child.pid}`);
           child.on('error', (err) => (spawnError = err));
           child.stdout?.on('data', (chunk: Buffer) => (output.stdout += chunk.toString()));
           child.stderr?.on('data', (chunk: Buffer) => (output.stderr += chunk.toString()));
@@ -166,15 +155,12 @@ describe('a real bun test run stopped by a short timeout', () => {
           waitedMs = Date.now() - began;
           // 終了確認から runCmd の接続まで await を挟まない。
           if (outcome === 'started' && ended()) outcome = 'exited';
-          realRunWatchdog.stage(`outcome=${outcome} after ${waitedMs}ms`);
           if (outcome !== 'started') {
             if (child.pid && !exitConfirmed()) killProcessTree(child);
             return { code: 1, ...output };
           }
           const started = child;
-          const ran = await runCmd(command, cwd, { timeoutMs, spawn: () => started });
-          realRunWatchdog.stage(`runCmd returned code=${ran.code}`);
-          return ran;
+          return await runCmd(command, cwd, { timeoutMs, spawn: () => started });
         } finally {
           // 開始失敗でも、一時ディレクトリが消える前に診断を保存する。
           try {

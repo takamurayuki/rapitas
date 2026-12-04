@@ -53,6 +53,19 @@ export type CommandGate = {
 export type GateEntry = TestSuiteGate | CommandGate;
 
 /**
+ * Environment every gate and shuffle `bun test` child gets: no session bus.
+ *
+ * NOTE: Do not remove (task 1784). On Linux the keyring binding waits for D-Bus
+ * with select(), which breaks at descriptor 1024 and above. `bun test --isolate`
+ * passes that number late in a long run, and the next module that reads the
+ * encryption key then spins forever. An address nothing listens on makes the
+ * keyring fail at once, so the key comes from the file fallback instead.
+ */
+export const TEST_CHILD_ENV: Readonly<Record<string, string>> = {
+  DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent',
+};
+
+/**
  * Central registry of all CI gate definitions for rapitas-backend.
  * Registering a gate here makes it runnable via `bun scripts/run-gate.ts <id>`.
  */
@@ -69,6 +82,7 @@ export const GATES: readonly GateEntry[] = [
     // nearest 5%. Raise via the ADR's ratchet; if this fails, add tests for
     // the affected module — do not lower the floor.
     coverageFloor: { linesPct: 40, functionsPct: 50 },
+    env: { ...TEST_CHILD_ENV },
   },
   {
     kind: 'test-suite',
@@ -84,6 +98,7 @@ export const GATES: readonly GateEntry[] = [
     // same reason: there is nothing to measure without '--coverage', and a
     // floor that cannot be computed is a gate that cannot fail.
     args: ['--isolate'],
+    env: { ...TEST_CHILD_ENV },
   },
   {
     kind: 'test-suite',
@@ -99,6 +114,7 @@ export const GATES: readonly GateEntry[] = [
     // explicitly before invoking this gate; this mirrors that so local runs match CI.
     // RAPITAS_DB_PROVIDER forces the ORM to SQLite mode.
     env: {
+      ...TEST_CHILD_ENV,
       RAPITAS_DB_PROVIDER: 'sqlite',
       DATABASE_URL: 'file:./rapitas-ci.db',
     },
