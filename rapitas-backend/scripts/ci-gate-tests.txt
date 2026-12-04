@@ -268,3 +268,9 @@ services/workflow/code-scanning/code-scanning-alerts.test.ts
 # Task 1722: per-file times of a timed-out test run reach the test check
 services/agents/verification/test-timing/test-file-timing.test.ts
 services/agents/verification/test-timing/test-file-timing.real-run.test.ts
+
+# Task 1704: this ordering test failed from 11/28 in the advisory full suite only,
+# because no required gate ran it. The second file covers the pretest:ci check that
+# now rejects new test files no gate runs.
+routes/workflow/workflow-auto-commit-publish-guard.parallel-merge.test.ts
+scripts/find-unlisted-tests.test.ts
