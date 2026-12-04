@@ -38,6 +38,7 @@ import {
   appendAnswerDelegationSection,
   loadAnswerDelegationSummary,
 } from './answer-delegation-section';
+import { appendAskRapiSection, loadAskRapiSummary } from './ask-rapi-section';
 import {
   aiFormatDailyReport,
   dailyReportCounts,
@@ -103,6 +104,7 @@ export async function runDailyReport(): Promise<number> {
   const watchMetrics = await loadWatchMetrics(now); // task 1651; never throws
   const usageByRole = await loadUsageSummary(now); // task 1705; never throws
   const answerDelegation = await loadAnswerDelegationSummary(now); // task 1745; never throws
+  const askRapi = await loadAskRapiSummary(windowStart, now); // task 1605; never throws
   const data = buildDailyReportData(raw, now);
 
   let reportMarkdown = formatDailyReport(data);
@@ -132,6 +134,7 @@ export async function runDailyReport(): Promise<number> {
   reportMarkdown = appendBounceCodeChangeSection(reportMarkdown, bounceCodeChange);
   reportMarkdown = appendUsageSection(reportMarkdown, usageByRole);
   reportMarkdown = appendAnswerDelegationSection(reportMarkdown, answerDelegation);
+  reportMarkdown = appendAskRapiSection(reportMarkdown, askRapi);
   const summaryMessage = formatDailyReportSummary(data);
   await createNotification({
     type: 'daily_report',
@@ -166,6 +169,7 @@ export async function runDailyReport(): Promise<number> {
         bounceCodeChange,
         usageByRole,
         answerDelegation,
+        askRapi,
       },
       reportMarkdown,
     },
