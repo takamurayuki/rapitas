@@ -128,6 +128,34 @@ measurement showing the language is the bottleneck, and a superseding ADR.
       outlive the app window — agents and the developer use it while the
       window is closed or rebuilt — so tying it to the window's job would
       break that. Revisit only if dev shows the same orphan problem.
+- [x] Tray Quit in a Windows development build calls
+      `node rapitas-desktop/scripts/dev.js --stop`
+      (`rapitas-desktop/src-tauri/src/quit.rs`). Rust owns only the call, the
+      confirmation and the wait (45 s, then it records and exits without
+      killing the stop); what gets stopped, and how ownership is checked,
+      stays in `dev.js`, which also keeps the supervision. It asks first when
+      an auto-run or agent is running, or when
+      `GET /workflow/auto-run-activity` cannot be read in full. Closing the
+      window still stops nothing. Other development builds (macOS / Linux)
+      and release builds quit as before. Results go to
+      `rapitas-desktop/.data/logs/quit.log`.
+- [x] How that stop is started (`quit/system.rs`, `quit/wmi.rs`): directly,
+      with `CREATE_BREAKAWAY_FROM_JOB`; only when Windows refuses that (OS
+      error 5), through WMI's `Win32_Process.Create`, then waited for by PID.
+      The reason: in a real development launch the app sits in cargo's job,
+      which refuses breakaway, and a stop started inside that job could be cut
+      off when `tauri dev` exits — so there is no in-job retry, and a failed
+      WMI start is recorded as a failure. The constraint: a WMI-created
+      process inherits neither the working directory nor the environment.
+      The working directory and the absolute `node.exe` and `dev.js` paths are
+      passed explicitly; variables such as `RAPITAS_DATA_DIR` set only for
+      this launch are not passed on. The route, PID, command line, working
+      directory and any failure go to `quit.log`. That a WMI-created process
+      is outside the job is measured by the ignored test `wmi_probe`
+      (`cargo test wmi_probe -- --ignored --nocapture`).
+- [ ] Check on a real development stack that Quit frees ports 3000 and 3001
+      and that the stop log runs to the end, although stopping `dev.js` can
+      end `tauri dev` and the app first.
 - [ ] Phase 1 on macOS / Linux: contain the sidecar's descendants (process
       group or `PR_SET_PDEATHSIG`); needs a spawn path with `pre_exec`, which
       tauri-plugin-shell's `Command` does not offer.
