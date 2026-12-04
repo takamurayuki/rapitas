@@ -62,18 +62,22 @@ export function docsOnlyCheck(allChanged: string[]): VerificationCheck | null {
  * Every test the plan and criteria mention, unsafe mentions included: a name
  * that cannot be resolved still forbids the exemption.
  *
- * NOTE: Without plan content the answer is "unknown", not "none": the input
- * cannot tell a missing plan from a failed read, so no exemption is granted.
+ * NOTE: Without plan content the answer is "unknown", not "none", unless the
+ * caller confirmed the plan is absent (task 1728). An empty string is an
+ * existing plan row, so it stays "unknown" even then.
  *
  * @param planContent - Plan body, undefined when it could not be obtained / 計画本文
  * @param criteria - Acceptance criteria / 完了条件
+ * @param planConfirmedAbsent - True only when no plan was confirmed to exist / 計画が無いと確認済み
  * @returns The mentions, or null when it cannot be told / 名指し。確かめられない場合は null
  */
 export function namedTestMentions(
   planContent: string | null | undefined,
   criteria: readonly string[] | undefined,
+  planConfirmedAbsent = false,
 ): readonly string[] | null {
-  if (!planContent) return null;
+  const absent = planConfirmedAbsent && (planContent === null || planContent === undefined);
+  if (!planContent && !absent) return null;
   const { names, rejected } = scanNamedTests([planContent, ...(criteria ?? [])]);
   return [...names, ...rejected];
 }

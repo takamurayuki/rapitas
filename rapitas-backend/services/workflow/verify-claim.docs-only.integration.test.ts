@@ -116,7 +116,8 @@ describe('a documentation-only job, measured for real', () => {
     60000,
   );
 
-  // 監督回答Q1: 正常不在と読取失敗を区別せず、計画未取得なら例外を禁止する。
+  // 不在を確かめた指定（planConfirmedAbsent）が無い呼び出しは、計画未取得なら例外を使わない。
+  // 指定がある場合は verify-claim.plan-absence.integration.test.ts で確かめる。
   test.each([undefined, null, ''])(
     '計画未取得（%j）では文書検査が通ってもテスト実測を求める',
     async (plan) => {
