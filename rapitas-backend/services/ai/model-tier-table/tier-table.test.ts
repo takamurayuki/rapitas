@@ -5,6 +5,7 @@
  * 役割適性を返すこと、各行に公式の参照元と確認日があることを固定する。
  */
 import { describe, test, expect } from 'bun:test';
+import { executorRefOf } from './executor-ref';
 import {
   MODEL_TIER_TABLE,
   capUnregisteredTier,
@@ -54,7 +55,8 @@ describe('MODEL_TIER_TABLE の内容', () => {
     const official =
       /^https:\/\/(platform\.claude\.com|platform\.openai\.com|developers\.openai\.com|ai\.google\.dev)\//;
     for (const e of MODEL_TIER_TABLE) {
-      expect(e.checkedAt).toBe('2026-11-10');
+      // gpt-6.2-sol was added later, so its row carries its own check date.
+      expect(e.checkedAt).toBe(e.modelId === 'gpt-6.2-sol' ? '2026-12-04' : '2026-11-10');
       expect(e.sources.length).toBeGreaterThan(0);
       for (const s of e.sources) expect(s).toMatch(official);
     }
@@ -102,6 +104,54 @@ describe('未登録モデルの既定と役割適性', () => {
     expect(isSuitableForRole('gpt-5.3-codex', 'auto_verifier')).toBe(false);
     // Roles the table does not cover are not restricted.
     expect(isSuitableForRole('some-new-model', 'custom-role')).toBe(true);
+  });
+});
+
+describe('gpt-6.2-sol（実装役が使うモデル）', () => {
+  test('公式の価格・位置づけ・出典を持つ standard の行として登録する', () => {
+    const entry = findModelEntry('gpt-6.2-sol');
+    expect(entry).toMatchObject({
+      modelId: 'gpt-6.2-sol',
+      displayName: 'GPT-6.2 Sol',
+      vendor: 'openai',
+      tier: 'standard',
+      codexCliModel: 'gpt-6.2-sol',
+      cliAlias: null,
+      aliases: [],
+      contextTokens: 1_050_000,
+      speed: '未確認',
+      status: 'current',
+      checkedAt: '2026-12-04',
+      roles: { execute: true, review: false, orchestrate: true, research: true },
+    });
+    expect(entry?.price).toMatchObject({ input: 2, output: 10 });
+    expect(entry?.sources).toEqual([
+      'https://developers.openai.com/api/docs/models/gpt-6.2-sol',
+      'https://developers.openai.com/api/docs/pricing.md',
+      'https://developers.openai.com/codex/pricing.md',
+    ]);
+    expect(entry?.unverified).toContain('レビュー能力（未測定）');
+    expect(costPer1kOf(entry!)).toBeCloseTo(0.006, 6);
+  });
+
+  test('実行役としては確認済みの standard になる', () => {
+    expect(executorRefOf('gpt-6.2-sol')).toEqual({
+      modelId: 'gpt-6.2-sol',
+      vendor: 'openai',
+      tier: 'standard',
+      verified: true,
+    });
+  });
+
+  test.each([
+    ['implementer', true],
+    ['planner', true],
+    ['researcher', true],
+    ['verifier', false],
+    ['auto_verifier', false],
+    ['reviewer', false],
+  ])('役割 %s の適性は %p（レビューには置かない）', (role, suitable) => {
+    expect(isSuitableForRole('gpt-6.2-sol', role)).toBe(suitable);
   });
 });
 
