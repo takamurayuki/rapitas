@@ -3,8 +3,9 @@
 #
 # Never add or replace lines (the sha256 in find-unlisted-tests.ts rejects it).
 # After moving a file into a manifest, or deleting it, prefix its line with '-'
-# and lower BASELINE_ACTIVE_COUNT. New tests go into a manifest or
-# ci-gate-unlisted-exclusions.json, not here.
+# lower BASELINE_ACTIVE_COUNT and update BASELINE_DISABLED_SHA256 (never remove
+# a '-' again). New tests go into a manifest or ci-gate-unlisted-exclusions.json,
+# not here.
 config/server-timeouts.test.ts
 eslint-rules/no-task-link-without-header.test.mjs
 eslint-rules/prefer-test-each-for-similar.test.mjs

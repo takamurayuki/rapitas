@@ -12,10 +12,12 @@ import { dirname, join, resolve } from 'path';
 import { collectTestFiles, runCheck } from './check-unlisted-tests';
 import {
   BASELINE_ACTIVE_COUNT,
+  BASELINE_DISABLED_SHA256,
   BASELINE_SHA256,
   MAX_EXCLUSIONS,
   findUnlistedTests,
   hashBaseline,
+  hashDisabled,
   hasViolations,
   isTestFilePath,
   parseBaseline,
@@ -30,6 +32,7 @@ function pinsFor(baselineText: string, maxExclusions = 5): UnlistedPins {
   const baseline = parseBaseline(baselineText);
   return {
     baselineSha256: hashBaseline(baseline),
+    baselineDisabledSha256: hashDisabled(baseline),
     baselineActiveCount: baseline.active.length,
     maxExclusions,
   };
@@ -139,7 +142,11 @@ describe('baseline ratchet', () => {
       testFiles: files.slice(0, 2),
       manifests: [['a.test.ts']],
       baseline: '-a.test.ts\nb.test.ts\n',
-      pins: { ...pinsFor(original), baselineActiveCount: 1 },
+      pins: {
+        ...pinsFor(original),
+        baselineActiveCount: 1,
+        baselineDisabledSha256: hashDisabled(parseBaseline('-a.test.ts\n')),
+      },
     });
     expect(hasViolations(report)).toBe(false);
   });
@@ -174,6 +181,43 @@ describe('baseline ratchet', () => {
     const report = check({ testFiles: ['new/a.test.ts'], baseline: 'old/a.test.ts\n' });
     expect(report.unlisted).toEqual(['new/a.test.ts']);
     expect(report.staleBaseline).toHaveLength(1);
+  });
+
+  // Committed state: `gone` was deleted and `promoted` moved into a manifest, both disabled.
+  const shrunk = '-gone.test.ts\n-promoted.test.ts\nkeep.test.ts\nother.test.ts\n';
+
+  // Every row keeps the entry set and the active count, or only turns a line back on.
+  it.each([
+    {
+      name: 'revives a deleted test in exchange for promoting another',
+      baseline: 'gone.test.ts\n-promoted.test.ts\n-keep.test.ts\nother.test.ts\n',
+      testFiles: ['gone.test.ts', 'promoted.test.ts', 'keep.test.ts', 'other.test.ts'],
+      listed: ['promoted.test.ts', 'keep.test.ts'],
+    },
+    {
+      name: 'drops a promoted test from the gate by retiring another line instead',
+      baseline: '-gone.test.ts\npromoted.test.ts\n-keep.test.ts\nother.test.ts\n',
+      testFiles: ['promoted.test.ts', 'keep.test.ts', 'other.test.ts'],
+      listed: ['keep.test.ts'],
+    },
+    {
+      name: 'exchanges two disabled lines for two active ones',
+      baseline: 'gone.test.ts\npromoted.test.ts\n-keep.test.ts\n-other.test.ts\n',
+      testFiles: ['gone.test.ts', 'promoted.test.ts', 'keep.test.ts', 'other.test.ts'],
+      listed: ['keep.test.ts', 'other.test.ts'],
+    },
+    {
+      name: 'turns one disabled line back on',
+      baseline: 'gone.test.ts\n-promoted.test.ts\nkeep.test.ts\nother.test.ts\n',
+      testFiles: ['gone.test.ts', 'promoted.test.ts', 'keep.test.ts', 'other.test.ts'],
+      listed: ['promoted.test.ts'],
+    },
+  ])('fails when a change $name', ({ baseline, testFiles, listed }) => {
+    const report = check({ testFiles, manifests: [listed], baseline, pins: pinsFor(shrunk) });
+    // Nothing but the pins can see these: every file is covered and no line is stale.
+    expect(report.unlisted).toEqual([]);
+    expect(report.staleBaseline).toEqual([]);
+    expect(report.pinMismatches).not.toEqual([]);
   });
 });
 
@@ -319,6 +363,7 @@ describe('this repository', () => {
     const lines: string[] = [];
     const pins = {
       baselineSha256: BASELINE_SHA256,
+      baselineDisabledSha256: BASELINE_DISABLED_SHA256,
       baselineActiveCount: BASELINE_ACTIVE_COUNT,
       maxExclusions: MAX_EXCLUSIONS,
     };

@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { join, resolve } from 'path';
 import {
   BASELINE_ACTIVE_COUNT,
+  BASELINE_DISABLED_SHA256,
   BASELINE_SHA256,
   MAX_EXCLUSIONS,
   findUnlistedTests,
@@ -43,6 +44,7 @@ const IGNORED_PREFIX = 'tests/integration/';
 
 const PINS: UnlistedPins = {
   baselineSha256: BASELINE_SHA256,
+  baselineDisabledSha256: BASELINE_DISABLED_SHA256,
   baselineActiveCount: BASELINE_ACTIVE_COUNT,
   maxExclusions: MAX_EXCLUSIONS,
 };
@@ -53,7 +55,9 @@ const HEADINGS: Record<keyof UnlistedReport, string> = {
     `route-regression-tests.txt or sqlite-compat-tests.txt, or to scripts/${EXCLUSIONS_FILE} ` +
     'with a reason (and raise MAX_EXCLUSIONS):',
   staleExclusions: `Remove from ${EXCLUSIONS_FILE} — no such test file:`,
-  staleBaseline: `Disable with a leading "-" in ${BASELINE_FILE} and lower BASELINE_ACTIVE_COUNT:`,
+  staleBaseline:
+    `Disable with a leading "-" in ${BASELINE_FILE}, lower BASELINE_ACTIVE_COUNT ` +
+    'and update BASELINE_DISABLED_SHA256:',
   doubleBooked: `Listed in a manifest and also in ${EXCLUSIONS_FILE}:`,
   invalidExclusions: `Invalid entries in ${EXCLUSIONS_FILE}:`,
   pinMismatches: 'Pinned values in scripts/find-unlisted-tests.ts do not match:',

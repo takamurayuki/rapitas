@@ -16,6 +16,14 @@ import { createHash } from 'crypto';
  */
 export const BASELINE_SHA256 = 'bd19a08d817f5b3454bd4a382527e9a44a560118e1bda19d42f94ed562c056ff';
 
+/**
+ * sha256 over the disabled entries only (initially none). Update it when disabling a line.
+ * NOTE: The hash above and the active count both survive swapping which lines are
+ * disabled, so this pin is what stops a retired line from being switched back on.
+ */
+export const BASELINE_DISABLED_SHA256 =
+  'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
 /** Active baseline entries. Lower it in the same commit that disables a line with '-'. */
 export const BASELINE_ACTIVE_COUNT = 2094;
 
@@ -33,11 +41,14 @@ export type Baseline = {
   readonly all: readonly string[];
   /** Entries that still excuse their file (not prefixed with '-'). */
   readonly active: readonly string[];
+  /** Entries retired with a leading '-', in file order. */
+  readonly disabled: readonly string[];
 };
 
 /** Values the committed data files are held to. */
 export type UnlistedPins = {
   readonly baselineSha256: string;
+  readonly baselineDisabledSha256: string;
   readonly baselineActiveCount: number;
   readonly maxExclusions: number;
 };
@@ -86,20 +97,21 @@ export function isTestFilePath(path: string): boolean {
  * Parses the baseline text: one path per line, '#' comments, '-' marks a disabled line.
  *
  * @param text - Raw baseline file / 基準ファイルの内容
- * @returns All entries and the active subset / 全エントリと有効なエントリ
+ * @returns All, active and disabled entries / 全・有効・無効のエントリ
  */
 export function parseBaseline(text: string): Baseline {
   const all: string[] = [];
   const active: string[] = [];
+  const disabled: string[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (line === '' || line.startsWith('#')) continue;
-    const disabled = line.startsWith('-');
-    const path = normalizePath(disabled ? line.slice(1) : line);
+    const retired = line.startsWith('-');
+    const path = normalizePath(retired ? line.slice(1) : line);
     all.push(path);
-    if (!disabled) active.push(path);
+    (retired ? disabled : active).push(path);
   }
-  return { all, active };
+  return { all, active, disabled };
 }
 
 /**
@@ -109,7 +121,21 @@ export function parseBaseline(text: string): Baseline {
  * @returns Hex sha256 / 16進の sha256
  */
 export function hashBaseline(baseline: Baseline): string {
-  return createHash('sha256').update(baseline.all.join('\n')).digest('hex');
+  return hashEntries(baseline.all);
+}
+
+/**
+ * Hashes the retired entries, so which lines are disabled is pinned, not just how many.
+ *
+ * @param baseline - Parsed baseline / パース済み基準
+ * @returns Hex sha256 / 16進の sha256
+ */
+export function hashDisabled(baseline: Baseline): string {
+  return hashEntries(baseline.disabled);
+}
+
+function hashEntries(entries: readonly string[]): string {
+  return createHash('sha256').update(entries.join('\n')).digest('hex');
 }
 
 function parseExclusions(raw: unknown): { paths: string[]; invalid: string[] } {
@@ -173,6 +199,13 @@ export function findUnlistedTests(input: UnlistedInput): UnlistedReport {
     pinMismatches.push(
       `baseline sha256 is ${sha}, pinned ${input.pins.baselineSha256} — ` +
         'lines may only be disabled with a leading "-", never added, removed or replaced',
+    );
+  }
+  const disabledSha = hashDisabled(input.baseline);
+  if (disabledSha !== input.pins.baselineDisabledSha256) {
+    pinMismatches.push(
+      `disabled-line sha256 is ${disabledSha}, pinned ${input.pins.baselineDisabledSha256} — ` +
+        'update BASELINE_DISABLED_SHA256 only when disabling more lines, never to re-enable one',
     );
   }
   if (input.baseline.active.length !== input.pins.baselineActiveCount) {
