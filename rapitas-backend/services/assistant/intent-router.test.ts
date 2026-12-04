@@ -130,3 +130,158 @@ describe('what the model is told', () => {
     }
   });
 });
+
+// 「アイデアボックスのアイデアを整理して」 went to the task tidy (2026-11-17):
+// the only tidy destination was for tasks, and 整理 matched it. Tidying ideas
+// has its own destination, decided by rule so the model cannot send it to
+// the task tidy.
+describe('tidying the idea box', () => {
+  test.each([
+    'アイデアボックスのアイデアを整理して',
+    '今起票されているアイデアを整理して',
+    'アイデアの重複をまとめて',
+    '不要なアイデアを片付けて',
+  ])('%s → ideaTidy, without asking the model', async (sentence) => {
+    reply = says('tidy');
+    const out = await routeIntent(sentence, false);
+    expect(out?.intent).toBe('ideaTidy');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('tidying tasks still goes to tidy', async () => {
+    reply = says('tidy');
+    expect((await routeIntent('古いタスクを整理して', false))?.intent).toBe('tidy');
+  });
+
+  test('a new idea is not a tidy', async () => {
+    reply = says('create');
+    expect((await routeIntent('アイデアを思いついた: 検索を速くする', false))?.intent).toBe(
+      'create',
+    );
+  });
+
+  test('the model is told tidy is for tasks and ideaTidy for ideas', async () => {
+    await routeIntent('なにか', false);
+    expect(sent[0].systemPrompt).toContain('ideaTidy');
+  });
+});
+
+// Task 1537: 「判断が必要なものは？」 reaches the watch card (the decision inbox) by rule.
+describe('the decision inbox question', () => {
+  test.each([
+    '判断が必要なものは？',
+    '判断が必要なものは?',
+    ' 判断が 必要なものは ',
+    '判断が必要なものは。',
+  ])('%s goes to watch without asking the model', async (text) => {
+    reply = says('create');
+    const out = await routeIntent(text, false);
+    expect(out?.intent).toBe('watch');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('other sentences still go through the model', async () => {
+    reply = says('ask');
+    const out = await routeIntent('判断が必要なものは何件？', false);
+    expect(out?.intent).toBe('ask');
+    expect(sent).toHaveLength(1);
+  });
+});
+
+// Task 1604: status, reply and operate are decided by rule, before the model,
+// and only for a client that can draw them.
+describe('the supervisor sentences', () => {
+  const WEB = ['status', 'reply', 'operate'];
+
+  test.each([
+    ['いま何が動いている？', 'status'],
+    ['1600 はなぜ止まっている？', 'status'],
+    ['回答待ちの質問は？', 'status'],
+    ['差し戻しは減っている？', 'status'],
+    ['1588 の質問に A で答えて', 'reply'],
+    ['推奨で答えて', 'reply'],
+    ['1600 を止めて', 'operate'],
+    ['1600 の枠を空けて', 'operate'],
+    ['1600 の優先度を上げて', 'change'],
+    ['差し戻しを減らすタスクを起票して', 'create'],
+  ])('%s → %s, without asking the model', async (sentence, intent) => {
+    reply = says('consult');
+    const out = await routeIntent(sentence, true, WEB);
+    expect(out?.intent).toBe(intent);
+    expect(out?.reason).toBeTruthy();
+    expect(sent).toHaveLength(0);
+  });
+
+  test('without acceptsIntents the old routing is kept and the model decides', async () => {
+    reply = says('watch');
+    const out = await routeIntent('いま何が動いている？', false);
+    expect(out?.intent).toBe('watch');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a client that accepts only status does not get the reply card', async () => {
+    reply = says('consult');
+    const out = await routeIntent('1588 の質問に A で答えて', true, ['status']);
+    expect(out?.intent).toBe('consult');
+  });
+
+  test('the model may not return a rule-only destination', async () => {
+    reply = says('status');
+    expect(await routeIntent('なにか', true, WEB)).toBeNull();
+  });
+
+  test('an ordinary sentence still goes to the model', async () => {
+    reply = says('roadmap');
+    const out = await routeIntent('英語を続けられるようにしたい', false, WEB);
+    expect(out?.intent).toBe('roadmap');
+    expect(sent).toHaveLength(1);
+  });
+});
+
+// Verify R1 (task 1604): the plan's order puts reply, operate, change, create
+// and status before the idea tidy, so a request to FILE a task about ideas is
+// not taken for tidying them.
+describe('rule order against the idea tidy', () => {
+  const WEB = ['status', 'reply', 'operate'];
+
+  test.each([
+    ['アイデアを整理するタスクを起票して', 'create'],
+    ['アイデアの重複をまとめる仕組みを起票して', 'create'],
+    ['1600 のアイデア整理の優先度を上げて', 'change'],
+  ])('%s → %s', async (sentence, intent) => {
+    reply = says('consult');
+    expect((await routeIntent(sentence, false, WEB))?.intent).toBe(intent);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a plain idea tidy still goes to ideaTidy for the web', async () => {
+    expect((await routeIntent('アイデアを整理して', false, WEB))?.intent).toBe('ideaTidy');
+  });
+
+  test('without acceptsIntents the idea tidy rule still comes first', async () => {
+    expect((await routeIntent('アイデアを整理するタスクを起票して', false))?.intent).toBe(
+      'ideaTidy',
+    );
+  });
+});
+
+describe('sentences with a URL', () => {
+  test('a link is not read as a status question', async () => {
+    reply = says('unknown');
+    const out = await routeIntent('https://example.com/ci/guide を読んで', false, ['status']);
+    expect(out).toBeNull();
+  });
+
+  test('the model sees a placeholder instead of the URL', async () => {
+    reply = says('create');
+    await routeIntent('https://example.com/page を直したい', false);
+    expect(sent[0].content).toContain('(リンク)');
+    expect(sent[0].content).not.toContain('example.com');
+    expect(sent[0].systemPrompt).toContain('リンク先を読む');
+  });
+
+  test('a bare URL is not sent to the model', async () => {
+    expect(await routeIntent('https://example.com/a', false, ['status'])).toBeNull();
+    expect(sent).toHaveLength(0);
+  });
+});

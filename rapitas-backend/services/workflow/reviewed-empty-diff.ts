@@ -5,10 +5,20 @@ import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 
+/**
+ * Block a reviewed task whose diff is empty, CAS on the receipt's version.
+ *
+ * @param db - Prisma client / Prismaクライアント
+ * @param receipt - The server-held review receipt / 受領書
+ * @param reason - Why the completion gate refused / 完了ゲートの理由
+ * @param atStatus - Workflow status the task is held at (`in_progress` while under review, task 1687) / 評価時の状態
+ * @throws {Error} When the execution, a stop or the task changed since the review / 変化があった場合
+ */
 export async function blockReviewedEmptyDiff(
   db: PrismaClient,
   receipt: CompletionReviewReceipt,
   reason: string,
+  atStatus = 'verify_done',
 ): Promise<void> {
   const taskId = receipt.taskId;
   await withTaskLifecycleLock(taskId, () =>
@@ -44,7 +54,7 @@ export async function blockReviewedEmptyDiff(
           where: {
             id: taskId,
             status: 'in-progress',
-            workflowStatus: 'verify_done',
+            workflowStatus: atStatus,
             updatedAt: receipt.evaluatedUpdatedAt,
           },
           data: {
@@ -56,8 +66,8 @@ export async function blockReviewedEmptyDiff(
         await tx.workflowTransition.create({
           data: {
             taskId,
-            fromStatus: 'verify_done',
-            toStatus: 'verify_done',
+            fromStatus: atStatus,
+            toStatus: atStatus,
             actor: 'verifier',
             cause: 'verify_no_changes',
             phase: 'verify',

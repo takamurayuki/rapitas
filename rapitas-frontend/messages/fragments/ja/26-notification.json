@@ -89,6 +89,18 @@
         "title": "自動実行: タスクをスキップしました",
         "message": "「{taskLabel}」が失敗またはブロックされたためスキップしました: {reason}"
       },
+      "auto_run_ci_repair_parked": {
+        "title": "自動実行: CI の修正の割り込みで保留しました",
+        "message": "タスク #{taskId}「{taskLabel}」を、CI の修正タスク #{repairTaskId} の割り込みで保留しました。修正の後に再開します。"
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "自動実行: 保留していたタスクを再開しました",
+        "message": "CI の修正タスク #{repairTaskId} の割り込みで保留していたタスク #{taskId}「{taskLabel}」の実行を再開しました。"
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "自動実行: 保留していたタスクを再開しました",
+        "message": "CI の修正の割り込みで保留していたタスク #{taskId}「{taskLabel}」の実行を再開しました。"
+      },
       "auto_run_task_vanished": {
         "title": "自動実行: タスクが見つかりませんでした",
         "message": "タスク #{taskId} の行が見つからないため、自動実行はこのタスクをスキップして次へ進みます。"
@@ -148,6 +160,10 @@
       "knowledge_extracted": {
         "title": "ナレッジ自動抽出完了",
         "message": "タスク「{taskTitle}」から{count}件のナレッジを抽出しました"
+      },
+      "goal_reflection_prompt": {
+        "title": "今週の前進を振り返りませんか",
+        "message": "進行中のゴール {count} 件について、1〜5 の評価と一言を残せます（1分ほどです）。"
       },
       "knowledge_reminder": {
         "title": "忘れかけているナレッジ（{count}件）",
@@ -216,6 +232,10 @@
       "auto_run_queue_stalled": {
         "title": "自動実行: キューが消費されていません（要調査）",
         "message": "実行中 0 件のままキュー待ちが約 {waitedMinutes} 分間消費されていません{taskRef}。ワークフローランナーは稼働中のため自動での再起動はできません — overlap-guard の保留超過など、原因調査が必要な可能性があります。"
+      },
+      "auto_run_queue_stalled_restart_wait": {
+        "title": "自動実行: 再起動の待ちでキューが止まっています",
+        "message": "再起動の待ち（理由: {waitReason}）が約 {restartWaitMinutes} 分間続き、新しい実行を始めていません{taskRef}。"
       },
       "worker_health_deviation": {
         "title": "ワーカー健全性: ベースラインからの逸脱を検知",

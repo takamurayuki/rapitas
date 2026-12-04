@@ -38,6 +38,12 @@ export type CycleEventName =
   // task scheduling
   | 'task.selected'
   | 'task.enqueued'
+  | 'ci_repair.waiting_for_boundary'
+  | 'ci_repair.stale_yield_discarded'
+  | 'theme.ci_repair_waiting_global_slot'
+  | 'theme.ci_repair_admitted'
+  | 'task.preempted_for_ci_repair'
+  | 'task.resumed_after_ci_repair'
   // scope-overlap deferral (task 573): a candidate was passed over because its
   // plan files overlap an open auto-PR's changed files
   | 'task.deferred'
@@ -85,10 +91,14 @@ export type CycleEventName =
   // has produced no AgentExecution for the whole threshold window
   | 'theme.zero_progress_detected'
   | 'theme.waiting_for_slot'
+  // task 1691: selected nothing because every candidate is parked — why no stall was reported
+  | 'theme.waiting_for_parked_candidates'
   | 'theme.waiting_for_overlap_hold'
   | 'theme.waiting_for_merge'
   // task 1174: current task waits at a calendar phase checkpoint
   | 'theme.waiting_for_calendar_slot'
+  // task 1592: current task is held at the pre-implementer parallel re-check
+  | 'theme.waiting_for_parallel_recheck'
   // A theme reporting running while it has selected NOTHING and has nothing
   // dispatchable — the state that produced a four-hour silent outage on
   // 2026-09-27, watched by auto-run-no-selection-watch.
@@ -116,11 +126,26 @@ export type CycleEventName =
   // self-deploy; restart.waiting = merged code held back by a boundary or gate
   | 'restart.triggered'
   | 'restart.waiting'
+  // restart wait: auto-run stops starting new work so merged code can activate
+  | 'restart.wait_started'
+  | 'restart.wait_ended'
   // a backlog job that ran longer than 3s (concern #514 instrumentation)
   | 'backlog.slow_job'
   // self-CPU heartbeat (services/system/cpu-usage-monitor.ts), opt-in
   // diagnostic for sustained-high-CPU investigations
-  | 'system.cpu_sample';
+  | 'system.cpu_sample'
+  // heavy-check slot safety exceptions (task 1553): the verification gate ran a
+  // heavy command without the slot (wait limit) or freed it before the timed-out
+  // child closed (kill grace) — the only two cases that may overlap heavy checks
+  | 'verify.heavy_slot_fail_open'
+  | 'verify.heavy_slot_kill_grace_release'
+  // GitHub outage gate (task 1731): CI-based bounces, budgets and give-ups wait out an outage
+  | 'github.outage_started'
+  | 'github.outage_task_held'
+  | 'github.outage_nudged'
+  | 'github.outage_recovered'
+  | 'github.outage_rechecked'
+  | 'github.outage_long';
 
 /**
  * Optional structured fields attached to a cycle event. Keep keys short and

@@ -2,6 +2,7 @@
  * task-mutations ユニットテスト（updateTask: フィールド更新ロジック）
  *
  * updateTask のフィールドマッピング・ストリーク記録・タスク未検出エラーを検証する。
+ * 競合・ブロック・完了条件の書き込みガードは task-mutations.update-guards.test.ts に、
  * ラベル更新・actualHours再計算は task-mutations.update-misc.test.ts に、
  * 副作用系（通知・SSE・サブタスク完了連携）は task-mutations.update-effects.test.ts /
  * task-mutations.update-broadcast.test.ts に分割している（300行制限のため）。
@@ -95,7 +96,6 @@ mock.module('../memory/task-knowledge-extractor', () => ({
 }));
 
 const { updateTask } = await import('./task-mutations');
-const { computeCriteriaRevision } = await import('./task-criteria-revision');
 
 function createMockPrisma() {
   return {
@@ -197,32 +197,6 @@ describe('updateTask — フィールドマッピング', () => {
     expect(call.data.dueDate).toBeNull();
   });
 
-  test('status=done の場合、completedAt を設定すること', async () => {
-    setupFindUnique({ status: 'todo', parentId: null }, { id: 1, status: 'done', parentId: null });
-
-    await updateTask(mockPrisma as never, 1, { status: 'done' });
-
-    const call = mockPrisma.task.update.mock.calls[0]![0] as { data: { completedAt?: Date } };
-    expect(call.data.completedAt).toBeInstanceOf(Date);
-  });
-
-  test.each(['completed', null, 'research_done'])(
-    'reopen preserves nonterminal workflow %s',
-    async (workflowStatus) => {
-      setupFindUnique(
-        { status: 'done', parentId: null, workflowStatus },
-        { id: 1, status: 'todo', parentId: null },
-      );
-      await updateTask(mockPrisma as never, 1, { status: 'todo' });
-      const call = mockPrisma.task.update.mock.calls[0]![0] as {
-        data: { completedAt?: Date | null; startedAt?: Date | null; workflowStatus?: string };
-      };
-      expect(call.data.completedAt).toBeNull();
-      expect(call.data.startedAt).toBeNull();
-      expect(call.data.workflowStatus).toBe(workflowStatus === 'completed' ? 'draft' : undefined);
-    },
-  );
-
   test('status=done かつ workflowStatus が completed 以外の場合、workflowStatus を completed にすること', async () => {
     setupFindUnique(
       { status: 'in-progress', parentId: null, workflowStatus: 'in_progress' },
@@ -283,90 +257,6 @@ describe('updateTask — フィールドマッピング', () => {
     expect(call.data.startedAt).toBeUndefined();
   });
 
-  test('done→in-progress の場合、completedAt をクリアし workflowStatus は draft に戻さないこと', async () => {
-    setupFindUnique(
-      { status: 'done', parentId: null, workflowStatus: 'completed' },
-      { id: 1, status: 'in-progress', parentId: null },
-    );
-
-    await updateTask(mockPrisma as never, 1, { status: 'in-progress' });
-
-    const call = mockPrisma.task.update.mock.calls[0]![0] as {
-      data: { completedAt?: Date | null; startedAt?: Date; workflowStatus?: string };
-    };
-    expect(call.data.completedAt).toBeNull();
-    expect(call.data.workflowStatus).toBeUndefined();
-    expect(call.data.startedAt).toBeInstanceOf(Date);
-  });
-
-  test('goals/constraints/acceptanceCriteria を JSON 文字列化し、ロックつきの条件書き込みで書くこと', async () => {
-    // Call order: updateTask's state read, writeTaskCriteria's read, the post-update read.
-    mockPrisma.task.findUnique
-      .mockResolvedValueOnce({ status: 'todo', parentId: null })
-      .mockResolvedValueOnce({
-        goals: null,
-        constraints: null,
-        acceptanceCriteria: null,
-        status: 'todo',
-        workflowStatus: null,
-        haltReason: null,
-        juryRunId: null,
-      })
-      .mockResolvedValueOnce({ id: 1, status: 'todo', parentId: null });
-
-    await updateTask(mockPrisma as never, 1, {
-      goals: ['g1'],
-      constraints: ['c1'],
-      acceptanceCriteria: ['a1'],
-      expectedCriteriaRevision: computeCriteriaRevision({
-        goals: null,
-        constraints: null,
-        acceptanceCriteria: null,
-      }),
-    });
-
-    // Design 4.5.1: one conditional write — lock empty and criteria as read.
-    const cas = mockPrisma.task.updateMany.mock.calls[0]![0] as {
-      where: Record<string, unknown>;
-      data: { goals?: string; constraints?: string; acceptanceCriteria?: string };
-    };
-    expect(cas.where).toEqual(
-      expect.objectContaining({ id: 1, juryRunId: null, acceptanceCriteria: null }),
-    );
-    expect(cas.data.goals).toBe(JSON.stringify(['g1']));
-    expect(cas.data.constraints).toBe(JSON.stringify(['c1']));
-    expect(cas.data.acceptanceCriteria).toBe(JSON.stringify(['a1']));
-    // ...and never through the unguarded update.
-    const call = mockPrisma.task.update.mock.calls[0]![0] as { data: Record<string, unknown> };
-    expect(call.data).not.toHaveProperty('acceptanceCriteria');
-    expect(call.data).not.toHaveProperty('goals');
-  });
-
-  test('判定中（juryRunId あり）の条件変更は 409 review_in_progress で、何も書かないこと', async () => {
-    mockPrisma.task.findUnique
-      .mockResolvedValueOnce({ status: 'in-progress', parentId: null })
-      .mockResolvedValueOnce({
-        goals: null,
-        constraints: null,
-        acceptanceCriteria: '["a0"]',
-        status: 'in-progress',
-        workflowStatus: 'in_progress',
-        haltReason: null,
-        juryRunId: 42,
-      });
-    const err = await updateTask(mockPrisma as never, 1, {
-      acceptanceCriteria: ['a1'],
-      expectedCriteriaRevision: computeCriteriaRevision({
-        goals: null,
-        constraints: null,
-        acceptanceCriteria: '["a0"]',
-      }),
-    }).catch((e: unknown) => e);
-    expect(err).toMatchObject({ statusCode: 409, code: 'review_in_progress' });
-    expect(mockPrisma.task.updateMany).not.toHaveBeenCalled();
-    expect(mockPrisma.task.update).not.toHaveBeenCalled();
-  });
-
   test('isProtected=false（falsy値）でも update data に含めること', async () => {
     setupFindUnique({ status: 'todo', parentId: null }, { id: 1, status: 'todo', parentId: null });
 
@@ -397,47 +287,31 @@ describe('updateTask — フィールドマッピング', () => {
     };
     expect(call.data.autoRunExcluded).toBe(true);
   });
-});
 
-describe('manual hold revision', () => {
-  test('reopen rejects a concurrent task change and records no false success', async () => {
-    const revision = new Date();
-    setupFindUnique({ status: 'done', workflowStatus: 'completed', updatedAt: revision }, null);
-    mockPrisma.task.update.mockRejectedValueOnce(new Error('revision conflict'));
-    await expect(updateTask(mockPrisma as never, 1, { status: 'todo' })).rejects.toThrow(
-      'revision conflict',
-    );
-    expect(mockPrisma.task.update.mock.calls[0][0].where).toEqual({ id: 1, updatedAt: revision });
-    expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+  test('明示した autoRunExcluded は受付箱の失効記録と同じトランザクションで書く (#1537)', async () => {
+    setupFindUnique({ status: 'todo', parentId: null }, { id: 1, status: 'todo', parentId: null });
+    const create = mock((args: unknown) => ({ op: 'create', args }));
+    const tx = mock(async (ops: unknown[]) => ops);
+    const db = {
+      ...mockPrisma,
+      assistantAction: { findMany: mock(async () => []), create },
+      $transaction: tx,
+    };
+    await updateTask(db as never, 1, { autoRunExcluded: true });
+    expect(tx).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
+    const data = (
+      create.mock.calls[0]![0] as { data: { capabilityId: string; resultJson: string } }
+    ).data;
+    expect(data.capabilityId).toBe('decision-inbox.invalidate');
+    expect(JSON.parse(data.resultJson)).toMatchObject({ value: true, source: 'PATCH /tasks/:id' });
   });
 
-  test('done→in-progress も同様に、terminal更新競合を検知すること', async () => {
-    const revision = new Date();
-    setupFindUnique({ status: 'done', workflowStatus: 'completed', updatedAt: revision }, null);
-    mockPrisma.task.update.mockRejectedValueOnce(new Error('revision conflict'));
-    await expect(updateTask(mockPrisma as never, 1, { status: 'in-progress' })).rejects.toThrow(
-      'revision conflict',
-    );
-    expect(mockPrisma.task.update.mock.calls[0][0].where).toEqual({ id: 1, updatedAt: revision });
-    expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
-  });
-
-  test('a re-block advances the revision and conditions the write on the observed version', async () => {
-    const revision = new Date(Date.now() + 60_000);
-    setupFindUnique({ status: 'blocked', updatedAt: revision }, { id: 1, status: 'blocked' });
-    await updateTask(mockPrisma as never, 1, { status: 'blocked' });
-    const call = mockPrisma.task.update.mock.calls[0][0];
-    expect(call.where).toEqual({ id: 1, updatedAt: revision });
-    expect(call.data.updatedAt.getTime()).toBe(revision.getTime() + 1);
-    expect(call.data.status).toBe('blocked');
-  });
-
-  test('a conflicting manual hold write reports failure instead of claiming success', async () => {
-    setupFindUnique({ status: 'blocked', updatedAt: new Date() }, null);
-    mockPrisma.task.update.mockRejectedValueOnce(new Error('revision conflict'));
-    await expect(updateTask(mockPrisma as never, 1, { status: 'blocked' })).rejects.toThrow(
-      'revision conflict',
-    );
-    expect(mockPrisma.activityLog.create).not.toHaveBeenCalled();
+  test('autoRunExcluded を省略した更新は失効記録を書かない (#1537)', async () => {
+    setupFindUnique({ status: 'todo', parentId: null }, { id: 1, status: 'todo', parentId: null });
+    const create = mock(() => ({}));
+    const db = { ...mockPrisma, assistantAction: { findMany: mock(async () => []), create } };
+    await updateTask(db as never, 1, { title: 'x' });
+    expect(create).not.toHaveBeenCalled();
   });
 });

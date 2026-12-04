@@ -20,6 +20,25 @@ const SCOPE_ALLOWLIST = new Set([
   'yarn.lock',
 ]);
 
+/**
+ * Editor/tool backup and temp file NAMES (`server.exe~`, `a.bak`, `b.orig`,
+ * `.#lock`, `c.swp`, `d.tmp`)。接尾辞・接頭辞だけの名前も同じ規則で扱う。
+ */
+const BACKUP_NAME_RE = /^(?:.*~|.*\.(?:bak|orig|swp|swo|tmp)|\.#.*)$/;
+
+/**
+ * Whether a path is an editor/tool backup or temp file. Judged on the file
+ * name only, never a directory segment.
+ *
+ * @param file - Changed path (either separator) / 変更パス
+ * @returns True for backup or temp files / バックアップ・一時ファイルならtrue
+ */
+export function isBackupOrTempFile(file: string): boolean {
+  // NOTE: Only evaluateScopeCheck uses this. tamperCheck keeps seeing these
+  // files so a `.husky/x.bak` is still caught.
+  return BACKUP_NAME_RE.test(file.replace(/\\/g, '/').split('/').pop() ?? file);
+}
+
 /** File-like token: dotted extension at the end (with or without dir segments). */
 const PATHISH_RE = /^[\w.@-]+(?:[/\\][\w.@[\]-]+)*\.[A-Za-z]{1,6}$/;
 /** Explicit hidden files such as `.gitignore` have no conventional extension. */
@@ -117,7 +136,7 @@ export function evaluateScopeCheck(
 
   const offending = allChangedFiles.filter((f) => {
     const base = f.replace(/\\/g, '/').split('/').pop() ?? f;
-    if (SCOPE_ALLOWLIST.has(base)) return false;
+    if (SCOPE_ALLOWLIST.has(base) || isBackupOrTempFile(f)) return false;
     return !isInPlan(f, planFiles);
   });
 
@@ -136,8 +155,10 @@ export function evaluateScopeCheck(
     ok: false,
     errorCount: offending.length,
     details:
-      `plan.md に記載のないファイルが変更されています（計画外変更）。` +
-      `該当ファイルを revert するか、計画の意図に含まれるなら plan.md に追記してください:\n` +
+      // NOTE: Advisory (staticOk ignores 'scope'). Telling the agent to revert or
+      // edit plan.md made it stop and ask instead (task 514 asked 3 times).
+      `plan.md に記載のないファイルが変更されています（参考情報。これだけで不合格にはなりません）。` +
+      `作業を止めず、必要な変更なら verify.md の変更ファイル表にファイルと理由を書いてください:\n` +
       offending.slice(0, 40).join('\n'),
     // Structured list for the history-contamination classifier — capped like
     // `details` so downstream `git log` fan-out stays bounded.

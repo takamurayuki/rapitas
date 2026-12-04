@@ -6,57 +6,96 @@
  * development theme's auto-run. Not AI task generation — runs existing todo
  * tasks in priority order. Rendered only when a development theme is active.
  *
- * Shape/spacing match the toolbar's "タスクを作成"/"一括" buttons (HomeToolbar.tsx):
- * rounded-lg, px-3.5 py-2, gap-2. Icon stays this control's own rounded-full
- * badge (deliberately kept distinct — do not simplify to a plain icon). Only
- * the accent color (indigo/emerald/amber) and the hover-swap-to-stop behavior
- * below are otherwise unique to this control.
- * Hover: opaque absolute overlay swaps to red "停止" without touching the
- *        spinning ancestor (prevents rasterization glitch on the Orbit icon).
+ * Drawn as a status panel (AutoRunPanel.tsx): a caption, the state and the
+ * actions, framed in the state's colour, so it reads apart from the plain task
+ * buttons beside it. Buttons (開始 / 再開 / 停止) keep the toolbar's 2px bottom
+ * ridge; one accent (indigo) for the control; 停止 is neutral until hovered.
  */
-import { Play, Square, Loader2, Orbit, Pause } from 'lucide-react';
+import { Play, Square, Loader2, Pause, Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useThemeAutoRun } from '@/hooks/workflow/useThemeAutoRun';
+import {
+  AUTO_RUN_ERROR_UNREACHABLE,
+  type ThemeAutoRunControl,
+} from '@/hooks/workflow/useThemeAutoRun';
 import { Spinner } from '@/components/ui/spinner';
+import { AutoRunPanel } from './AutoRunPanel';
 
 interface AutoExecutionModeProps {
   /** Selected development theme to control, or null when none is active. */
   theme?: { id: number; isDevelopment?: boolean } | null;
+  /** The theme's auto-run state and actions (useThemeAutoRun). / 自動実行の状態と操作 */
+  control: Pick<
+    ThemeAutoRunControl,
+    'data' | 'actionLoading' | 'reconnecting' | 'error' | 'start' | 'stop'
+  >;
 }
 
 /**
  * Start/stop control for a theme's task auto-execution.
  *
+ * NOTE: The state comes from the caller, not from its own useThemeAutoRun
+ * call, so the toolbar and the progress strip under it share one poll.
+ *
  * @param props.theme - The active development theme (id + isDevelopment). / 対象の開発テーマ
+ * @param props.control - Auto-run state and actions / 自動実行の状態と操作
  * @returns The control, or null for non-development themes. / コントロール（非開発テーマはnull）
  */
-export function AutoExecutionMode({ theme }: AutoExecutionModeProps) {
+export function AutoExecutionMode({ theme, control }: AutoExecutionModeProps) {
   const t = useTranslations('home');
-  const tSettings = useTranslations('settings');
   const tAutoRun = useTranslations('autoRun');
-  const { data, actionLoading, error, start, stop } = useThemeAutoRun(
-    theme?.id ?? null,
-    theme?.isDevelopment,
-  );
+  const { data, actionLoading, reconnecting, error, start, stop } = control;
 
   if (!theme?.isDevelopment) return null;
 
   const status = data?.autoRun?.status ?? 'idle';
+  // NOTE: During a restart wait the backend starts no new work (2026-11-29): a
+  // 開始 / 再開 click did nothing while the button looked usable, and the strip
+  // that names the wait is hidden while idle. Disable both and say why here.
+  const restartWaiting = data?.restartWait === true;
+  const pending = data?.pendingUpdateCount ?? 0;
+  const restartWaitBadge = restartWaiting ? (
+    // Hourglass = 承認待ち／回答待ち／待機 (ICON_POLICY): the same waiting concept.
+    <span className="inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap text-amber-600 dark:text-amber-400">
+      <Hourglass className="h-3.5 w-3.5" aria-hidden="true" />
+      {pending > 0
+        ? tAutoRun('progress.restartWaitCount', { count: pending })
+        : tAutoRun('progress.restartWait')}
+    </span>
+  ) : null;
 
-  const errorBadge = error ? (
-    <span className="max-w-40 truncate text-xs text-red-600 dark:text-red-400" title={error}>
-      {error}
+  // NOTE: An unreachable server is said in words and not truncated
+  // (2026-11-21): a resume lost to a backend restart showed only a clipped
+  // "Failed to fetch", and the run stayed paused without anyone noticing.
+  const errorText = error === AUTO_RUN_ERROR_UNREACHABLE ? tAutoRun('errorUnreachable') : error;
+  const errorBadge = errorText ? (
+    <span
+      role="alert"
+      className="max-w-64 text-xs leading-snug font-medium text-red-600 dark:text-red-400"
+      title={errorText}
+    >
+      {errorText}
     </span>
   ) : null;
 
   // ── Idle ─────────────────────────────────────────────────────────────────
   if (status === 'idle') {
     return (
-      <div className="flex items-center gap-2">
+      <AutoRunPanel
+        state="idle"
+        caption={t('toolbarGroup.autoRun')}
+        status={
+          <>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-zinc-400 dark:bg-zinc-500" />
+            {tAutoRun('statusIdle')}
+          </>
+        }
+      >
         <button
           onClick={() => start('priority')}
-          disabled={actionLoading}
-          title={t('autoExecutionMode.startTitle')}
+          disabled={actionLoading || restartWaiting}
+          title={
+            restartWaiting ? tAutoRun('restartWaitStartTitle') : t('autoExecutionMode.startTitle')
+          }
           className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-sm font-medium text-indigo-600 shadow-[0_2px_0_0_#a5b4fc] select-none transition-all duration-75 hover:border-indigo-400 hover:bg-indigo-50 active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-700 dark:bg-zinc-900 dark:text-indigo-400 dark:shadow-[0_2px_0_0_#312e81] dark:hover:border-indigo-600 dark:hover:bg-indigo-950/40"
         >
           {actionLoading ? (
@@ -69,28 +108,29 @@ export function AutoExecutionMode({ theme }: AutoExecutionModeProps) {
               <Play className="h-2.5 w-2.5 fill-white text-white dark:fill-zinc-900 dark:text-zinc-900" />
             </span>
           )}
-          {tSettings('devModeTitle')}
+          {reconnecting ? tAutoRun('reconnecting') : t('autoExecutionMode.start')}
         </button>
+        {restartWaitBadge}
         {errorBadge}
-      </div>
+      </AutoRunPanel>
     );
   }
 
   // ── Stopping ──────────────────────────────────────────────────────────────
   if (status === 'stopping') {
     return (
-      <div className="flex items-center gap-2">
-        <button
-          disabled
-          className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-500 opacity-70 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-500"
-        >
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-500">
-            <Loader2 className="h-3 w-3 animate-spin text-zinc-500 dark:text-zinc-900" />
-          </span>
-          {tAutoRun('statusStopping')}
-        </button>
+      <AutoRunPanel
+        state="stopping"
+        caption={t('toolbarGroup.autoRun')}
+        status={
+          <>
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
+            {tAutoRun('statusStopping')}
+          </>
+        }
+      >
         {errorBadge}
-      </div>
+      </AutoRunPanel>
     );
   }
 
@@ -117,47 +157,56 @@ export function AutoExecutionMode({ theme }: AutoExecutionModeProps) {
   // every theme (memory: pause-strands-the-only-slot).
   const paused = status === 'paused';
 
-  const restBorder = paused
-    ? 'border-amber-300 dark:border-amber-700'
-    : 'border-emerald-300 dark:border-emerald-700';
-  const restShadow = paused
-    ? 'shadow-[0_2px_0_0_#fcd34d] dark:shadow-[0_2px_0_0_#78350f]'
-    : 'shadow-[0_2px_0_0_#a7f3d0] dark:shadow-[0_2px_0_0_#065f46]';
-  const restText = paused
-    ? 'text-amber-700 dark:text-amber-400'
-    : 'text-emerald-700 dark:text-emerald-400';
-  const iconBg = paused ? 'bg-amber-400 dark:bg-amber-400' : 'bg-emerald-500 dark:bg-emerald-400';
-
+  // NOTE (2026-11-21): the status used to carry the same border and bottom
+  // ridge as the toolbar buttons, so it read as a button, while the stop
+  // beside it read as flat. Now the status is plain text with one coloured
+  // dot, and only the actions are raised. The whole control keeps one accent
+  // (indigo, the 開始 colour): resuming is the same act as starting, and the
+  // stop is a neutral ridge that turns red only under the pointer — five
+  // differently coloured buttons on one toolbar hid which one mattered.
   return (
-    <div className="flex items-center gap-2">
-      {/* STATUS — says what is happening, and does nothing when clicked. */}
-      <span
-        className={`inline-flex items-center gap-2 rounded-lg border bg-white px-3.5 py-2 text-sm font-medium select-none dark:bg-zinc-900 ${restBorder} ${restShadow} ${restText}`}
-      >
-        <span
-          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${iconBg}`}
+    <AutoRunPanel
+      state={paused ? 'paused' : 'running'}
+      // Running reads as one word (自動実行中), as in design C's mock.
+      caption={paused ? t('toolbarGroup.autoRun') : undefined}
+      status={
+        paused ? (
+          <>
+            <Pause className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+            {tAutoRun('statusPaused')}
+          </>
+        ) : (
+          <>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+            {tAutoRun('pillRunning')}
+          </>
+        )
+      }
+    >
+      {/* RESUME — only while paused; the same act and colour as 開始. */}
+      {paused && (
+        <button
+          onClick={() => start('priority')}
+          disabled={actionLoading || restartWaiting}
+          title={restartWaiting ? tAutoRun('restartWaitStartTitle') : tAutoRun('resumeTitle')}
+          className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-sm font-medium text-indigo-600 shadow-[0_2px_0_0_#a5b4fc] select-none transition-all duration-75 hover:border-indigo-400 hover:bg-indigo-50 active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-700 dark:bg-zinc-900 dark:text-indigo-400 dark:shadow-[0_2px_0_0_#312e81] dark:hover:border-indigo-600 dark:hover:bg-indigo-950/40"
         >
-          {paused ? (
-            <Pause className="h-3 w-3 fill-white text-white dark:fill-zinc-900 dark:text-zinc-900" />
+          {actionLoading ? (
+            <Spinner size="sm" className="text-indigo-400 dark:text-indigo-400" />
           ) : (
-            // NOTE: Fixed color on Orbit so ancestor color changes can't
-            // trigger a mid-frame repaint that warps the spinning raster.
-            <span className="inline-flex h-3 w-3 animate-spin items-center justify-center [transform-origin:center]">
-              <Orbit className="h-3 w-3 text-white dark:text-zinc-900" />
-            </span>
+            <Play className="h-3 w-3 fill-current" />
           )}
-        </span>
-        <span>{paused ? t('autoExecutionMode.paused') : t('autoExecutionMode.runningLabel')}</span>
-      </span>
+          {reconnecting ? tAutoRun('reconnecting') : tAutoRun('resume')}
+        </button>
+      )}
 
-      {/* STOP — the one action, always legible. Zinc until hovered: the square
-          and the word already say what it does, so the colour only has to
-          confirm it on approach rather than shout from the toolbar. */}
+      {/* STOP — raised like the toolbar buttons, neutral until hovered: it
+          cannot be undone, so it does not compete with the primary action. */}
       <button
         onClick={() => stop()}
         disabled={actionLoading}
         title={t('autoExecutionMode.stopTitle')}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-2.5 py-2 text-sm font-medium text-zinc-600 shadow-[0_2px_0_0_#e4e4e7] select-none transition-colors duration-75 hover:border-red-300 hover:text-red-600 active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-[0_2px_0_0_#27272a] dark:hover:border-red-700 dark:hover:text-red-400"
+        className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-sm font-medium text-zinc-600 shadow-[0_2px_0_0_#d4d4d8] select-none transition-all duration-75 hover:border-red-300 hover:bg-red-50 hover:text-red-600 active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:shadow-[0_2px_0_0_#3f3f46] dark:hover:border-red-700 dark:hover:bg-red-950/30 dark:hover:text-red-400"
       >
         {actionLoading ? (
           <Spinner size="sm" className="text-zinc-400 dark:text-zinc-500" />
@@ -167,6 +216,6 @@ export function AutoExecutionMode({ theme }: AutoExecutionModeProps) {
         {tAutoRun('stop')}
       </button>
       {errorBadge}
-    </div>
+    </AutoRunPanel>
   );
 }

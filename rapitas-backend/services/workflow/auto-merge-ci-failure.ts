@@ -18,6 +18,12 @@ import { attemptCiRepair, CI_REPAIR_CAUSE } from './ci-self-repair';
 import { readMergeState, readHeadSha, updatePrBranch } from './auto-merge-checks';
 import type { Candidate } from './auto-merge-candidates';
 import { readBaseFailingJobs, splitInheritedFailures } from './auto-merge-ci-attribution';
+import { handleEnvFailureRerun } from './auto-merge-env-rerun';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
+import {
+  UPDATE_SPENDING_CAUSES,
+  isRecoveryResultPending,
+} from './ci-repair-round/no-diff-recovery/records';
 
 const log = createLogger('workflow:auto-merge-ci-failure');
 
@@ -46,7 +52,8 @@ function parseHeadShaFromMetadata(metadata: string | null): string | null {
 async function hasAttemptedUpdateBranchFor(taskId: number, headSha: string): Promise<boolean> {
   const rows = await prisma.workflowTransition
     .findMany({
-      where: { taskId, cause: UPDATE_BRANCH_ATTEMPTED_CAUSE },
+      // Task 1659: a no-diff recovery's update spends the same per-head attempt.
+      where: { taskId, cause: { in: UPDATE_SPENDING_CAUSES } },
       select: { metadata: true },
     })
     .catch(() => []);
@@ -69,10 +76,11 @@ async function attemptUpdateBranchIfBehind(c: Candidate): Promise<boolean> {
   if (await hasAttemptedUpdateBranchFor(c.taskId, headSha)) return false;
 
   const ok = await updatePrBranch(c.cwd, c.prNumber);
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: UPDATE_BRANCH_ATTEMPTED_CAUSE,
     phase: 'verify',
@@ -106,10 +114,11 @@ async function hasInheritedHoldFor(taskId: number, headSha: string): Promise<boo
 async function holdForInheritedFailures(c: Candidate, inherited: string[]): Promise<void> {
   const headSha = (await readHeadSha(c.cwd, c.prNumber)) ?? 'unknown';
   if (await hasInheritedHoldFor(c.taskId, headSha)) return;
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: CI_INHERITED_HOLD_CAUSE,
     phase: 'verify',
@@ -152,8 +161,24 @@ async function isNoDiffSinceLastRepair(c: Candidate): Promise<boolean> {
 }
 
 /**
+ * File each failing CI job as a self-verify miss (task 1602). Never throws: the
+ * dynamic import keeps tests that mock the timeline from losing this module.
+ */
+async function fileCiMisses(taskId: number, jobs: string[]): Promise<void> {
+  try {
+    const { recordSelfVerifyMiss } = await import('./self-verify-miss');
+    for (const job of jobs) {
+      const reason = `CI の必須の検査「${job}」が失敗しました`;
+      await recordSelfVerifyMiss({ taskId, gate: `ci:${job}`, checkName: job, reason });
+    }
+  } catch (err) {
+    log.warn({ err, taskId }, '[auto-merge] Failed to file CI self-verify misses');
+  }
+}
+
+/**
  * Handle a candidate whose blocking CI checks failed. Ordered: base update
- * (BEHIND), conflict delegation (DIRTY), void-repair park (no diff since the
+ * (BEHIND), conflict delegation (DIRTY), one rerun of known environmental failures, void-repair park (no diff since the
  * last bounce), then a bounded ci_repair bounce with PR context for log
  * excerpts. Side effects: gh calls, WorkflowTransition rows, notifications.
  *
@@ -161,12 +186,17 @@ async function isNoDiffSinceLastRepair(c: Candidate): Promise<boolean> {
  * @param failedChecks - Names of the failing blocking checks. / 失敗チェック名
  * @param tryHandleConflict - The watcher's DIRTY-conflict handler; returns true
  *   when the conflict path handled this candidate. / 競合処理コールバック
+ * @param appendix - Section passed to the repair feedback in full. / 指示に添える節
  */
 export async function handleCiFailure(
   c: Candidate,
   failedChecks: string[],
   tryHandleConflict: (c: Candidate, reason: string) => Promise<boolean>,
+  appendix?: string,
 ): Promise<void> {
+  // Task 1659: a failure read before CI answered a no-diff recovery must not park the PR.
+  if (await isRecoveryResultPending(c, failedChecks)) return;
+
   // Cheapest first: a BEHIND branch often fails CI purely from base drift —
   // pull base in and let the fresh CI run decide before spending anything.
   if (await attemptUpdateBranchIfBehind(c)) return;
@@ -182,6 +212,12 @@ export async function handleCiFailure(
   // real conflict FIRST — same handling as the no-CI DIRTY branch in the
   // watcher — before falling through to CI self-repair.
   if (await tryHandleConflict(c, 'CI failed and merge state is DIRTY')) return;
+
+  // Known environmental failures (e.g. apt-get timeout on the runner) say
+  // nothing about the diff — re-run the failed jobs once per head SHA rather
+  // than spend an implementer run. After the DIRTY delegation: a conflicting
+  // branch needs its conflict handled first, a re-run cannot clear it.
+  if (await handleEnvFailureRerun(c, failedChecks)) return;
 
   // The previous repair bounce ended with no push — a re-run would be the same
   // no-op. Park honestly instead of burning the remaining repair budget.
@@ -216,6 +252,8 @@ export async function handleCiFailure(
     return;
   }
   const repairTargets = own.length > 0 ? own : failedChecks;
+  // Task 1602: the PR's own CI failures are what a self-verify run should have caught.
+  await fileCiMisses(c.taskId, repairTargets);
 
   // CI failed — try to self-repair: bounce the task back to the implementer
   // with the failing checks as feedback so it fixes them, pushes to the same
@@ -224,6 +262,7 @@ export async function handleCiFailure(
   const repair = await attemptCiRepair(c.taskId, repairTargets, '', {
     cwd: c.cwd,
     prNumber: c.prNumber,
+    ...(appendix ? { appendix } : {}),
   });
   if (repair.bounced) {
     await notify({

@@ -124,3 +124,16 @@ describe('getRecallMetrics', () => {
     expect(m.executions).toBe(0);
   });
 });
+
+describe('aggregateRecallMetrics — rapi source (task 1606)', () => {
+  test('ラピの判断の想起は bySource にだけ出て、担当の実行比には数えない', () => {
+    const m = aggregateRecallMetrics(
+      [sample({ source: 'workflow', returned: 2 }), sample({ source: 'rapi', returned: 3 })],
+      1,
+      7,
+    );
+    expect(m.bySource.rapi).toEqual({ attempts: 1, nonEmpty: 1 });
+    expect(m.attemptsPerExecution).toBe(1);
+    expect(m.nonEmptyPerExecution).toBe(1);
+  });
+});

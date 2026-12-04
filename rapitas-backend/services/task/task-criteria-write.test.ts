@@ -106,8 +106,8 @@ describe('when criteria may not change (409)', () => {
       { workflowStatus: 'verify_done', haltReason: 'awaiting_review_decision' },
       'review_in_progress',
     ],
-    // A hold always sits at verify_done, so (a) would also refuse it; this
-    // row isolates (c) so dropping (c) alone still goes red.
+    // Isolates (c) off verify_done so dropping (c) alone still goes red (and,
+    // since task 1687, this is where a hold of a verify.md under review sits).
     [
       '(c) a review hold, measured on its own (off verify_done)',
       { workflowStatus: 'in_progress', haltReason: 'awaiting_review_decision' },
@@ -125,6 +125,22 @@ describe('when criteria may not change (409)', () => {
       expect(after.acceptanceCriteria).toBe(before.acceptanceCriteria);
     });
   }
+
+  // Task 1687: a saved verify.md waits for its review at in_progress — only the
+  // in-process review signal shows it, and it must freeze the criteria too.
+  test('(a) a verify.md saved and under review at in_progress → review_in_progress', async () => {
+    const { reserveVerifyReview } = await import('../workflow/verify-review-pending');
+    const taskId = await seedJudgeableTask(db, { workflowStatus: 'in_progress' });
+    const release = reserveVerifyReview(taskId)!;
+    try {
+      const r = await write(taskId, await revisionOf(taskId));
+      expect(r).toMatchObject({ ok: false, reason: 'review_in_progress' });
+    } finally {
+      release();
+    }
+    // Once the review released it, an ordinary in_progress task may change again.
+    expect((await write(taskId, await revisionOf(taskId))).ok).toBe(true);
+  });
 
   test('halted with jury_result_discarded at verify_done → the change is allowed', async () => {
     const taskId = await seedJudgeableTask(db, {

@@ -29,6 +29,7 @@ import {
   wasVerifyValidationFailureJustRecorded,
 } from './workflow-cli-executor-helpers';
 import { waitForInFlightPr, PR_CREATION_IN_FLIGHT_ERROR } from './pr-in-flight-wait';
+import * as finalizeStep from './verify-gate-finalize';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -53,10 +54,15 @@ export async function resolveVerifyPhaseStatus(params: {
   validation: ValidationResult;
   resolvedWorktreePath: string | null;
 }): Promise<WorkflowAdvanceResult['status']> {
-  const { taskId, transition, session, currentWfStatus, fileContent, validation } = params;
+  const { taskId, transition, session, fileContent, validation } = params;
   const { resolvedWorktreePath } = params;
   let phaseStatus: WorkflowAdvanceResult['status'];
-  if (currentWfStatus === 'completed') return 'completed';
+  if (params.currentWfStatus === 'completed') return 'completed';
+  // Task 1687: wait for an HTTP review of the same verify.md; it owns the outcome unless deferred.
+  const behind = await finalizeStep.settleBehindHttpReview(taskId, params.currentWfStatus);
+  if (!behind.proceed) return finalizeStep.asPhaseStatus(behind.status);
+  const currentWfStatus = behind.status;
+  const stopAt = finalizeStep.asPhaseStatus(currentWfStatus); // holds stay here (task 1687)
   const hardFail = !validation.ok && validation.severity >= 80;
   // The agent saved verify.md via the HTTP API during its run — if that
   // save was just REJECTED there (self-repair bounce or adversarial-review
@@ -82,7 +88,16 @@ export async function resolveVerifyPhaseStatus(params: {
   // The HTTP rejection owns the next action. Only review a still-admissible
   // artifact, and never treat an unreadable rejection history as approval.
   const { attemptRequirementReplan } = await import('./requirement-replan-service');
-  const replan = await attemptRequirementReplan(prisma, taskId);
+  let replan = await attemptRequirementReplan(prisma, taskId);
+  // NOTE: The HTTP verify save runs the commit/PR pipeline in parallel and
+  // writes the task row (githubPrId) while this review runs, so the review's
+  // final re-read sees `stale_task`. Throwing it as a generic error blocked
+  // trendline task 1528 after PR #26 was open, and the blocked-retry sweep
+  // reset it to draft (2026-11-22). The review result is cached per content
+  // snapshot, so one re-read settles it; a second stale_task still fails.
+  if (!replan.committed && replan.reason === 'stale_task') {
+    replan = await attemptRequirementReplan(prisma, taskId);
+  }
   if (replan.committed) return 'research_done';
   if (replan.reason !== 'no_mismatch') {
     // NOTE: Expected state-guard holds (theme_paused etc.) must surface as the same
@@ -91,15 +106,8 @@ export async function resolveVerifyPhaseStatus(params: {
     if (isExpectedReplanHold(replan.reason)) throw new RequirementReplanHeldError(replan.reason);
     throw new Error(`Requirement replan review held: ${replan.reason}`);
   }
-  const finalize = async (cause: 'verify_passed' | 'verify_no_change_confirmed') => {
-    if (!replan.completionReceipt) throw new Error('Missing server completion review receipt');
-    const { completeReviewedTask } = await import('./requirement-replan-commit');
-    const settled = await completeReviewedTask(prisma, replan.completionReceipt, {
-      cause,
-      sessionId: session.id,
-    });
-    if (!settled.committed) throw new Error(`Reviewed completion held: ${settled.reason}`);
-  };
+  const finalize = (cause: 'verify_passed' | 'verify_no_change_confirmed') =>
+    finalizeStep.finalizeReviewedVerify(replan.completionReceipt, session.id, cause);
   if (hardFail) {
     // Extracted to verify-hard-fail-repair.ts (file-size split); unchanged.
     phaseStatus = await resolveHardFailVerify({
@@ -122,54 +130,43 @@ export async function resolveVerifyPhaseStatus(params: {
       taskId,
     );
     if (!gate.allow) {
-      await writeBlockedTask(prisma, taskId);
-      await recordTransition({
+      // Extracted to workflow-cli-executor-no-change-block.ts (file-size split); unchanged.
+      const { blockVerifyWithoutChanges } = await import('./workflow-cli-executor-no-change-block');
+      phaseStatus = await blockVerifyWithoutChanges({
         taskId,
-        fromStatus: currentWfStatus,
-        toStatus: currentWfStatus,
+        currentWfStatus,
         actor: transition.role as TransitionActor,
-        cause: 'verify_no_changes',
-        phase: 'verify',
         sessionId: session.id,
-        metadata: { reason: gate.reason },
-        invariantViolation: true,
-        invariantMessage:
-          '検証は通過しましたが、実装による変更がありません（verify.md に「変更不要の理由」の明記もなし）。暗黙的な完了を防ぐためタスクをブロックしました。',
+        reason: gate.reason,
       });
-      phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-      log.warn(
-        { taskId, reason: gate.reason },
-        '[WorkflowCLIExecutor] Verify passed but no code changes and no justification — blocking instead of completing',
-      );
     } else {
       // NOTE: The verifier-eligibility check runs HERE, before the PR branch —
-      // it used to live only inside the fallback jury gate (`!prSatisfied`), so
-      // a re-verify on an EXISTING PR completed on an ineligible verifier's
-      // verdict (G2 routing1 re-review item 3). The run has ended, so an
-      // unreported model is unverified, not deferred.
+      // inside the fallback jury gate an existing-PR re-verify skipped it (G2
+      // routing1 re-review item 3). The run has ended: unreported = unverified.
+      // Every verifier is judged again AFTER the jury (task 1589): a below-tier one
+      // may be relieved, and only then is a pass recorded for the tier ledger.
       const { holdIfVerifierIneligible } = await import('./verifier-eligibility');
-      const eligibility = await holdIfVerifierIneligible({
+      const eligibilityInput = {
         taskId,
         fromStatus: currentWfStatus,
-        source: 'cli_epilogue',
+        source: 'cli_epilogue' as const,
         sessionId: session.id,
-        phase: 'after_run',
-      });
-      if (eligibility.outcome !== 'ok') return 'verify_done';
+        phase: 'after_run' as const,
+      };
+      const first = await holdIfVerifierIneligible({ ...eligibilityInput, reliefMode: 'pending' });
+      if (first.outcome !== 'ok' && first.outcome !== 'relief_pending') return stopAt;
       // Completion REQUIRES a PR — mirror the HTTP file-save handler
-      // (workflow-handlers-files.ts). This phased/queue path previously marked
-      // the task done WITHOUT creating or confirming a PR, so auto-run tasks
-      // that completed here produced no PR at all (the HTTP path made PRs; this
-      // one silently did not).
-      let prSatisfied = await taskHasLinkedPr(taskId);
+      // (workflow-handlers-files.ts). This queue path used to mark the task done
+      // WITHOUT a PR, so auto-run tasks completing here produced no PR at all.
+      // NOTE: A PR linked in an earlier round is not proof this round reached it:
+      // task 514's repair commit was never pushed, so commit/PR always runs here.
+      let prSatisfied = false;
       let prRequested = true;
       let prError: string | undefined;
-      // No-diff / already-implemented classification: PR creation failed
-      // because there is nothing to land. Requiring a PR would wrongly
-      // block an already-done task — complete as a no-change result
-      // instead (PR required ONLY for actual changes). The shared
-      // classifier excludes base-branch errors and real committed changes
-      // (task 485 false completion). Mirrors the HTTP handler.
+      // No-diff / already-implemented classification: PR creation failed because
+      // there is nothing to land, so complete as a no-change result (PR required
+      // ONLY for actual changes). The shared classifier excludes base-branch
+      // errors and real committed changes (task 485). Mirrors the HTTP handler.
       let noChangeCompletion = false;
       if (!prSatisfied) {
         // NOTE: Same jury the HTTP verify.md save runs, BEFORE commit/PR. A
@@ -187,9 +184,10 @@ export async function resolveVerifyPhaseStatus(params: {
         });
         if (jury.stop)
           return jury.phaseStatus ?? (currentWfStatus as WorkflowAdvanceResult['status']);
-        // No PR yet (e.g. the HTTP save bounced before PR creation). Run the
-        // shared commit/PR flow; a pre-existing PR is re-confirmed via
-        // taskHasLinkedPr. Dynamic import avoids a routes↔services import cycle.
+        const after = { ...eligibilityInput, reliefMode: 'evaluate' as const };
+        if ((await holdIfVerifierIneligible(after)).outcome !== 'ok') return stopAt;
+        // Shared commit/PR flow (pushes to an existing PR); a pre-existing PR is
+        // re-confirmed via taskHasLinkedPr. Dynamic import avoids an import cycle.
         const { performAutoCommitAndPR, isNoChangeCompletion } =
           await import('../../routes/workflow/workflow-auto-commit');
         if (!replan.completionReceipt) throw new Error('Missing server completion review receipt');

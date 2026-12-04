@@ -1,18 +1,23 @@
 'use client';
 // WorkflowTabBar
 
-import { Clock, RefreshCw, CheckCircle2, HelpCircle } from 'lucide-react';
+import { Clock, RefreshCw, CheckCircle2, HelpCircle, Hourglass } from 'lucide-react';
 import { PlanRevisionRequest } from './PlanRevisionRequest';
 import { useTranslations } from 'next-intl';
 import type { WorkflowFileType, WorkflowStatus } from '@/types';
-import type { WorkflowTab } from './workflow-viewer-utils';
+import type { WorkflowTab, WorkflowTabId } from './workflow-viewer-utils';
 import { formatDateTime } from '@/utils/date';
+import {
+  effectiveVerifyReview,
+  VERIFY_REVIEW_TONE,
+  type VerifyReviewState,
+} from './viewer/verify-review';
 
 interface WorkflowTabBarProps {
   /** Tabs to display (filtered by the current workflow mode) */
   tabs: WorkflowTab[];
   /** Currently selected tab id */
-  activeTab: WorkflowFileType;
+  activeTab: WorkflowTabId;
   /** Whether each tab has a corresponding file */
   tabStatus: Record<WorkflowFileType, boolean>;
   /** Resolved effective status used to determine badge visibility */
@@ -20,7 +25,7 @@ interface WorkflowTabBarProps {
   /** Number of pending Q&A questions (badged on the Q&A tab). / Q&A質問数 */
   questionCount?: number;
   /** Called when user clicks a tab */
-  onTabChange: (tab: WorkflowFileType) => void;
+  onTabChange: (tab: WorkflowTabId) => void;
   /** Active file's last-modified time; undefined when no file is shown. */
   lastModified?: string | null;
   /** Manual reload trigger (rendered at the right of the tab row). */
@@ -40,6 +45,10 @@ interface WorkflowTabBarProps {
    * ambiguous about what is being revised.
    */
   taskId?: number;
+  /** The implementer's self-verification passed on the current code. / 現在のコードで自己検証が合格 */
+  implementationVerified?: boolean;
+  /** Independent review of the saved verify.md. / 保存した検証の審査状態 */
+  verifyReview?: VerifyReviewState | null;
 }
 
 /**
@@ -63,9 +72,15 @@ export function WorkflowTabBar({
   isRefetching,
   regeneratingTab = null,
   taskId,
+  implementationVerified = false,
+  verifyReview = null,
 }: WorkflowTabBarProps) {
   const t = useTranslations('workflow');
   const tAutoRun = useTranslations('autoRun');
+  const updatedLabel =
+    lastModified === undefined
+      ? null
+      : `${t('tabBar.updated')} ${lastModified ? formatDateTime(lastModified) : t('planApprovalModal.unknown')}`;
   return (
     // Sticky below the task-detail toolbar (top-11) so the tabs stay reachable
     // while scrolling the file; the in-file TOC sticks just beneath this bar.
@@ -77,7 +92,23 @@ export function WorkflowTabBar({
       <nav className="flex min-w-0 flex-1">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
-          const hasContent = tabStatus[tab.id];
+          // NOTE: A saved verify.md is not a pass (task 1688): the check needs
+          // verify_done / completed and no pending or held review.
+          const review =
+            tab.id === 'verify' ? effectiveVerifyReview(effectiveStatus, verifyReview) : null;
+          const verifyPassed =
+            !review && (effectiveStatus === 'verify_done' || effectiveStatus === 'completed');
+          // The implement tab has no artifact. It is done once the implementer's own
+          // self-verification passed on the current code, or once verify passed. NOT
+          // verify.md's existence — that stays during a repair round while the code
+          // is being reworked.
+          const hasContent =
+            tab.id === 'implement'
+              ? implementationVerified ||
+                effectiveStatus === 'verify_done' ||
+                effectiveStatus === 'completed'
+              : tabStatus[tab.id];
+          const isDone = hasContent && (tab.id !== 'verify' || verifyPassed);
           const TabIcon = tab.icon;
           // Attention badges: a plan awaiting approval, or a question awaiting the
           // user's answer. While awaiting an answer the Q&A tab must NOT show the
@@ -101,7 +132,7 @@ export function WorkflowTabBar({
             <button
               key={tab.id}
               onClick={() => onTabChange(tab.id)}
-              className={`relative flex items-center gap-2 py-3 px-5 border-b-2 text-sm font-medium transition-colors ${
+              className={`relative flex items-center gap-2 whitespace-nowrap py-3 px-3 lg:px-5 border-b-2 text-sm font-medium transition-colors ${
                 isActive
                   ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400'
                   : 'border-transparent text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 hover:border-zinc-300'
@@ -127,7 +158,15 @@ export function WorkflowTabBar({
                     )}
                     {questionNeedsAnswer ? t('tabBar.answerNeeded') : tAutoRun('awaitingApproval')}
                   </span>
-                ) : hasContent ? (
+                ) : review ? (
+                  <span
+                    data-testid="verify-review-badge"
+                    className={`flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-full ${VERIFY_REVIEW_TONE[review].badge}`}
+                  >
+                    <Hourglass className="h-2.5 w-2.5" />
+                    {tAutoRun(`verifyReview.${review}`)}
+                  </span>
+                ) : isDone ? (
                   // A filled check reads as "this phase is done" — the previous
                   // solid green dot looked like a live/active status light.
                   <CheckCircle2 className="h-4 w-4 text-green-500 dark:text-green-400" />
@@ -149,16 +188,16 @@ export function WorkflowTabBar({
           {activeTab === 'plan' && tabStatus.plan && typeof taskId === 'number' && (
             <PlanRevisionRequest taskId={taskId} onRequested={onRefetch} />
           )}
-          {lastModified !== undefined && (
-            <span>
-              {t('tabBar.updated')}{' '}
-              {lastModified ? formatDateTime(lastModified) : t('planApprovalModal.unknown')}
-            </span>
+          {/* Hidden on narrow widths so it does not squeeze the tabs; the reload
+              button's tooltip still carries it. */}
+          {updatedLabel && (
+            <span className="hidden whitespace-nowrap xl:inline">{updatedLabel}</span>
           )}
           <button
             onClick={onRefetch}
             disabled={isRefetching}
-            title={t('tabBar.reload')}
+            title={updatedLabel ? `${t('tabBar.reload')} · ${updatedLabel}` : t('tabBar.reload')}
+            aria-label={t('tabBar.reload')}
             className="text-zinc-500 transition-colors hover:text-zinc-600 disabled:opacity-50 dark:hover:text-zinc-300"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefetching ? 'animate-spin' : ''}`} />

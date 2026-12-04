@@ -14,6 +14,8 @@ import { resolveThemeCategory } from './theme-category-resolver';
 import { writeScaffoldDocs } from './scaffold-docs-writer';
 import type { ScaffoldFile } from './scaffold-project-writer';
 import { isValidEntityId } from '../../utils/common/id-validation';
+import { deleteThemeWithNotes } from '../../services/notes/placement/theme-delete';
+import { persistThemeAutoRunPriority } from './theme-auto-run-priority';
 
 /**
  * Validate a runtimeConfigJson value before it's persisted — a broken value
@@ -110,7 +112,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
 
       validateRuntimeConfigJsonOrThrow(runtimeConfigJson);
 
-      return await prisma.theme.create({
+      const created = await prisma.theme.create({
         data: {
           name,
           categoryId,
@@ -125,6 +127,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         },
         include: { category: true },
       });
+      return persistThemeAutoRunPriority(created.id, body.autoRunPriority, created);
     },
     {
       body: themeSchema.create,
@@ -141,10 +144,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
       }
       const id = Number(params.id);
 
-      // Check if theme exists
-      const existingTheme = await prisma.theme.findUnique({
-        where: { id },
-      });
+      const existingTheme = await prisma.theme.findUnique({ where: { id } });
 
       if (!existingTheme) {
         throw new NotFoundError('テーマが見つかりません');
@@ -199,11 +199,12 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         }
       }
 
-      return await prisma.theme.update({
+      const updated = await prisma.theme.update({
         where: { id },
         data: updateData,
         include: { category: true },
       });
+      return persistThemeAutoRunPriority(id, body.autoRunPriority, updated);
     },
     {
       body: themeSchema.update,
@@ -216,10 +217,11 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
     async (context) => {
       const { params } = context;
       const id = parseId(params.id, 'theme ID');
-
-      return await prisma.theme.delete({
-        where: { id },
-      });
+      // NOTE: notes stage 1 — the theme's notes are re-placed by
+      // placementAfterThemeDelete in the same transaction as the delete.
+      const deleted = await deleteThemeWithNotes(prisma, id);
+      if (!deleted) throw new NotFoundError('Theme not found');
+      return deleted;
     },
     {
       params: t.Object({ id: t.String() }),

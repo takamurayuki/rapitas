@@ -7,85 +7,46 @@ import { useTaskCacheStore } from '@/stores/task-cache-store';
 import { useOnVisible } from '@/hooks/common/useOnVisible';
 import { createLogger } from '@/lib/logger';
 import { getAppHidden, subscribeAppHidden } from '@/hooks/common/app-visibility-store';
+import { HOME_STATE_FALLBACK_MS, useHomeStateSync } from '@/hooks/common/home-state-sync';
 
 const logger = createLogger('useExecutingTasksPolling');
 
 /**
- * Hook for detecting executing tasks via polling and reflecting to global store
- * Used in parent components like HomeClient and kanban pages
+ * Hook for detecting executing tasks and reflecting them to the global store.
+ * Re-checks on the `home_state` change signal; polls only while it is lost.
+ * Used in parent components like HomeClient and kanban pages.
  */
 export function useExecutingTasksPolling(options?: {
-  /** Polling interval (ms) Default: 5000ms */
+  /** Poll interval while the change signal is lost (ms), never below 30000ms */
   interval?: number;
   /** Callback when new executing task is found */
   onExecutingTaskFound?: (taskId: number) => void;
 }) {
-  const { interval = 5000, onExecutingTaskFound } = options || {};
+  const { interval = HOME_STATE_FALLBACK_MS, onExecutingTaskFound } = options || {};
   const { setExecutingTask, removeExecutingTask } = useExecutionStateStore();
   const fetchTaskUpdates = useTaskCacheStore((s) => s.fetchUpdates);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const onExecutingTaskFoundRef = useRef(onExecutingTaskFound);
 
   // Set of previously detected task IDs (for new detection)
   const knownTaskIdsRef = useRef<Set<number>>(new Set());
 
-  // Dynamic polling interval management
-  const currentIntervalRef = useRef(interval);
   const errorCountRef = useRef(0);
-  const lastSuccessTimeRef = useRef<number>(Date.now());
-  // NOTE: adjustPollingInterval and checkExecutingTasks are mutually
-  // recursive (adjustPollingInterval re-arms the interval with
-  // checkExecutingTasks; checkExecutingTasks calls adjustPollingInterval at
-  // the end of each poll). A ref breaks the circular dependency so neither
-  // useCallback needs the other declared first.
-  const checkExecutingTasksRef = useRef<() => void>(() => {});
+  // Start of the current run of failures. NOTE: measured from the first failure,
+  // not the last success — with no change there are no requests for minutes.
+  const failingSinceRef = useRef<number | null>(null);
+  const requestVersionRef = useRef(0);
 
   useEffect(() => {
     onExecutingTaskFoundRef.current = onExecutingTaskFound;
   }, [onExecutingTaskFound]);
-
-  // Dynamically adjust polling interval
-  const adjustPollingInterval = useCallback(
-    (hasExecutingTasks: boolean, hadError: boolean) => {
-      let newInterval: number;
-
-      if (hadError) {
-        // Double interval on error (max 30s)
-        newInterval = Math.min(currentIntervalRef.current * 2, 30000);
-        logger.debug(`Error occurred, increasing interval to ${newInterval}ms`);
-      } else if (hasExecutingTasks) {
-        // Short interval when tasks are running (keep default)
-        newInterval = interval;
-        if (currentIntervalRef.current !== interval) {
-          logger.debug(`Tasks executing, resetting interval to ${newInterval}ms`);
-        }
-      } else {
-        // Longer interval when no tasks running (max 15s)
-        newInterval = Math.min(interval * 2, 15000);
-        if (currentIntervalRef.current !== newInterval) {
-          logger.debug(`No tasks executing, increasing interval to ${newInterval}ms`);
-        }
-      }
-
-      // Reset timer when interval changes
-      if (currentIntervalRef.current !== newInterval) {
-        currentIntervalRef.current = newInterval;
-
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = setInterval(() => checkExecutingTasksRef.current(), newInterval);
-        }
-      }
-    },
-    [interval],
-  );
 
   const checkExecutingTasks = useCallback(async () => {
     // Skip while backgrounded (this runs on Home/Kanban which are often left
     // open behind other apps); useOnVisible re-checks on return. getAppHidden()
     // covers minimize, which occlusion-disabled WebView2 doesn't report via
     // document.hidden.
-    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return;
+    if ((typeof document !== 'undefined' && document.hidden) || getAppHidden()) return false;
+    const requestVersion = ++requestVersionRef.current;
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 8000); // 8 second timeout
@@ -111,6 +72,9 @@ export function useExecutingTasksPolling(options?: {
         /** Cumulative finished active time across all phases / re-runs (task #560). */
         activeTimeMs?: number;
       }> = await res.json();
+
+      // 初回・復帰と通知の取得が重なっても、新しい取得だけを適用する。
+      if (requestVersion !== requestVersionRef.current) return false;
 
       const currentExecutingIds = new Set<number>();
 
@@ -174,18 +138,18 @@ export function useExecutingTasksPolling(options?: {
       }
 
       errorCountRef.current = 0;
-      lastSuccessTimeRef.current = Date.now();
-      adjustPollingInterval(currentExecutingIds.size > 0, false);
+      failingSinceRef.current = null;
+      return true;
     } catch (error) {
+      if (requestVersion !== requestVersionRef.current) return false;
       errorCountRef.current++;
-      const timeSinceLastSuccess = Date.now() - lastSuccessTimeRef.current;
+      failingSinceRef.current ??= Date.now();
+      const failingForMs = Date.now() - failingSinceRef.current;
 
       logger.warn(
-        `Fetch failed (attempt ${errorCountRef.current}, ${Math.round(timeSinceLastSuccess / 1000)}s since last success):`,
+        `Fetch failed (attempt ${errorCountRef.current}, failing for ${Math.round(failingForMs / 1000)}s):`,
         error,
       );
-
-      adjustPollingInterval(knownTaskIdsRef.current.size > 0, true);
 
       // Reset known task state on prolonged errors.
       // CRITICAL: clear the STORE as well, not just the tracking ref. Clearing
@@ -195,45 +159,39 @@ export function useExecutingTasksPolling(options?: {
       // spinner and the elapsed timer keep running for work that ended long
       // ago. A backend restart takes well over a minute (prisma generate), so
       // every restart reproduced this.
-      if (timeSinceLastSuccess > 60000) {
+      if (failingForMs >= 60000) {
         // 1 minute
         logger.warn('Long-term connectivity issues, clearing known tasks');
         for (const staleId of knownTaskIdsRef.current) removeExecutingTask(staleId);
         knownTaskIdsRef.current.clear();
       }
+      return false;
     }
-  }, [setExecutingTask, removeExecutingTask, fetchTaskUpdates, adjustPollingInterval]);
+  }, [setExecutingTask, removeExecutingTask, fetchTaskUpdates]);
 
   useEffect(() => {
-    checkExecutingTasksRef.current = checkExecutingTasks;
-  }, [checkExecutingTasks]);
-
-  useEffect(() => {
-    currentIntervalRef.current = interval;
     errorCountRef.current = 0;
-    lastSuccessTimeRef.current = Date.now();
-
+    failingSinceRef.current = null;
     // Immediate initial check
     checkExecutingTasks();
-
-    // Set timer with initial interval
-    intervalRef.current = setInterval(checkExecutingTasks, interval);
-
+    const versions = requestVersionRef;
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      versions.current++;
     };
-  }, [interval, checkExecutingTasks]);
+  }, [checkExecutingTasks]);
+
+  useHomeStateSync(checkExecutingTasks, {
+    topics: ['executions', 'tasks'],
+    fallbackMs: Math.max(interval, HOME_STATE_FALLBACK_MS),
+  });
 
   // Re-check immediately when the user returns to rapitas.
   useOnVisible(checkExecutingTasks);
 
   // Re-check immediately on restore from minimize. visibilitychange (behind
   // useOnVisible above) never fires for that transition because occlusion is
-  // intentionally disabled, so without this the poll interval (up to 15s)
-  // would be the only thing to pick it back up.
+  // intentionally disabled, so without this only the next signal or poll
+  // would pick it back up.
   useEffect(() => {
     return subscribeAppHidden(() => {
       if (!getAppHidden()) checkExecutingTasks();

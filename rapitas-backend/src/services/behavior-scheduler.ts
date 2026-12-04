@@ -3,6 +3,7 @@ import { createLogger } from '../../config/logger';
 import { memoryTaskQueue } from '../../services/memory';
 import { scanAndRemind } from '../../services/memory/knowledge-reminder';
 import { drainStaleConflicts } from '../../services/memory/contradiction-sweep';
+import { cleanupNegativeContradictions } from '../../services/memory/contradiction-negative-cleanup';
 import { revalidatePendingBacklog } from '../../services/memory/validation';
 import { generateOptimizationRules } from '../../services/workflow/learning/workflow-learning-optimizer';
 import { processAllPendingRecurrences } from '../../services/scheduling/recurring-task-service';
@@ -62,6 +63,19 @@ export class BehaviorScheduler {
         });
       }
 
+      // 1 AM: knowledge sleep — reweigh used knowledge by its task's outcome,
+      // mark references gone from the default branch, merge near-duplicates.
+      // Between the midnight consolidation and the 2 AM sweep, so tonight's
+      // confidence changes already shape tonight's decay.
+      if (h === 1 && m === 0) {
+        log.info('[BehaviorScheduler] Running knowledge sleep');
+        await import('../../services/memory/sleep')
+          .then(({ runKnowledgeSleep }) => runKnowledgeSleep())
+          .catch((err: Error) => {
+            log.error({ err }, '[BehaviorScheduler] Knowledge sleep failed');
+          });
+      }
+
       // 2 AM: forgetting sweep
       if (h === 2 && m === 0) {
         log.info('[BehaviorScheduler] Triggering forgetting sweep');
@@ -92,6 +106,10 @@ export class BehaviorScheduler {
       // RAPITAS_KB_CONFLICT_SWEEP_BUDGET (default 200) per night — the old
       // fixed 10/night let the backlog grow faster than it resolved.
       if (h === 5 && m === 0) {
+        // Before the drain: it could otherwise retire knowledge over a false row.
+        await cleanupNegativeContradictions().catch((err: Error) => {
+          log.error({ err }, '[BehaviorScheduler] Negative-contradiction cleanup failed');
+        });
         log.info('[BehaviorScheduler] Draining stale knowledge conflicts');
         await drainStaleConflicts().catch((err: Error) => {
           log.error({ err }, '[BehaviorScheduler] Conflict drain failed');
@@ -180,6 +198,26 @@ export class BehaviorScheduler {
           });
         }
       }
+
+      // Weekly 前進の振り返り nudge: checked every tick (not on one exact minute) so a
+      // restart or a busy minute cannot skip it; at most one per week is guaranteed by
+      // the stored notification, see reflection-prompt.ts.
+      await Promise.all([
+        import('../../services/goals/reflection-prompt'),
+        import('../../services/goals/reflection-prompt-settings'),
+      ])
+        .then(
+          async ([{ sendWeeklyReflectionPrompt }, { readPromptSettings, createWeekClaimStore }]) =>
+            sendWeeklyReflectionPrompt(
+              prisma as never,
+              new Date(),
+              await readPromptSettings(prisma as never),
+              createWeekClaimStore(prisma as never),
+            ),
+        )
+        .catch((err: Error) => {
+          log.error({ err }, '[BehaviorScheduler] Weekly reflection prompt failed');
+        });
     }, 60_000);
 
     this.intervalIds.push(tick);

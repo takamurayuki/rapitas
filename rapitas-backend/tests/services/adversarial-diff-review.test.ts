@@ -22,7 +22,7 @@ const sendAIMessage = mock(() =>
 const resolveWorkflowDir = mock(() => Promise.resolve({ dir: '/wf/1' }));
 const readWorkflowFile = mock(() => Promise.resolve('plan content'));
 
-mock.module('../../services/agents/orchestrator/git-operations/diff-structured', () => ({
+mock.module('../../services/agents/orchestrator/git-operations/core/diff-structured', () => ({
   getDiff,
 }));
 mock.module('../../utils/ai-client', () => ({ sendAIMessage, getAuxAiMode: () => 'api' }));

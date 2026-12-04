@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Bell, Play, RotateCw, SquarePause } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 import {
   extractNotificationI18n,
@@ -28,6 +31,15 @@ describe('resolveNotificationIcon', () => {
     const canary = resolveNotificationIcon('canary_triggered');
     expect(canary.Icon).not.toBe(resolveNotificationIcon('some_future_type').Icon);
     expect(canary.colorClass).toContain('red');
+  });
+
+  // RotateCw already means 「サーバー再起動」 and 「画像の回転」. Resuming an
+  // execution is drawn with Play everywhere else (ExecutionItem's resume
+  // button, MilestoneCard), so the notification reuses that.
+  it('draws a resumed execution as resume (Play), not as restart', () => {
+    const { Icon } = resolveNotificationIcon('agent_execution_resumed');
+    expect(Icon).toBe(Play);
+    expect(Icon).not.toBe(RotateCw);
   });
 
   it('falls back for null/undefined type', () => {
@@ -106,4 +118,72 @@ describe('resolveNotificationText', () => {
       message: 'legacy message',
     });
   });
+});
+
+/** Extract the NotificationType union members from the backend source of truth. */
+function readBackendNotificationTypes(): string[] {
+  const src = readFileSync(
+    resolve(process.cwd(), '../rapitas-backend/services/communication/notification-service.ts'),
+    'utf-8',
+  );
+  const union = src.match(/export type NotificationType =([^;]+);/)?.[1] ?? '';
+  return [...union.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+}
+
+describe('CI repair preemption notifications', () => {
+  it('draws parking as pause and resuming as resume', () => {
+    expect(resolveNotificationIcon('auto_run_ci_repair_parked').Icon).toBe(SquarePause);
+    expect(resolveNotificationIcon('auto_run_ci_repair_resumed').Icon).toBe(Play);
+  });
+
+  it.each(['ja', 'en'])('has %s copy that names the target task', (locale) => {
+    const fragment = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), `messages/fragments/${locale}/26-notification.json`),
+        'utf-8',
+      ),
+    ) as { notification: { types: Record<string, { title: string; message: string }> } };
+    const keys = [
+      'auto_run_ci_repair_parked',
+      'auto_run_ci_repair_resumed',
+      'auto_run_ci_repair_resumed_no_repair',
+    ];
+    for (const key of keys) {
+      const copy = fragment.notification.types[key];
+      expect(copy?.title).toBeTruthy();
+      expect(copy.message).toContain('{taskId}');
+      expect(copy.message).toContain('{taskLabel}');
+      expect(copy.message.includes('{repairTaskId}')).toBe(!key.endsWith('_no_repair'));
+    }
+  });
+});
+
+// Types sent via direct prisma.notification.create (not in the NotificationType union).
+const DIRECT_TYPES = [
+  'pr_approved',
+  'pr_changes_requested',
+  'github_sync_complete',
+  'auto_run_ci_repair_parked',
+  'auto_run_ci_repair_resumed',
+];
+const LEGACY_TYPES = ['approval_request', 'agent_execution_complete'];
+
+describe('resolveNotificationIcon coverage of backend types', () => {
+  const backendTypes = readBackendNotificationTypes();
+  const fallback = resolveNotificationIcon('some_future_type');
+
+  it('extracts the backend union (guards against an empty, vacuous check)', () => {
+    expect(backendTypes.length).toBeGreaterThanOrEqual(17);
+    expect(backendTypes).toContain('approval_requested');
+  });
+
+  it.each([...new Set([...backendTypes, ...DIRECT_TYPES, ...LEGACY_TYPES])])(
+    'gives %s a dedicated icon and color',
+    (type) => {
+      const { Icon, colorClass } = resolveNotificationIcon(type);
+      expect(Icon).not.toBe(Bell);
+      expect(colorClass).not.toBe(fallback.colorClass);
+      expect(colorClass).toContain('dark:');
+    },
+  );
 });

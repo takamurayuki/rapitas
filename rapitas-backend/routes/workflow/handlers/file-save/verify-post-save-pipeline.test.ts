@@ -12,143 +12,54 @@
  * 作成された。ここでは REAL の verify-completion-inflight レジストリを使い、
  * 各段階が未解決の間 hasVerifyCompletionInFlight が true を維持することを
  * 直接検証する。
+ *
+ * task 1687: 保存直後は in_progress（審査中）で、陪審が止めなかったときだけ
+ * advanceReviewedVerify で verify_done へ進めてから commit/PR に入る。替え玉は
+ * verify-post-save-pipeline.fixture.ts（行数制限で分割）。
  */
-import { describe, expect, test, mock, beforeEach } from 'bun:test';
-import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
-
-mock.module('../../../../config/logger', () => ({
-  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
-}));
-
-// The real registry traces start/settle to the timeline; keep that off the DB.
-const appendEventMock = mock((_e: { eventType: string; payload?: unknown }) =>
-  Promise.resolve({ id: 1 }),
-);
-mock.module('../../../../services/memory/timeline', () => ({ appendEvent: appendEventMock }));
-
-/** A promise plus its resolver/rejecter, so a stage can be held "in flight". */
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-  reject: (e: unknown) => void;
-} {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-interface GateOutcome {
-  verifyGateBlocked: boolean;
-  completionDeferred?: boolean;
-  conflictTask: { title: string | null; githubPrId: number | null } | null;
-  isConflictResolutionTask: boolean;
-  preferredBaseBranchForVerify: string | null;
-}
-interface ReviewOutcome {
-  newStatus?: string;
-  verifyGateBlocked: boolean;
-  staleVerifyRequest: boolean;
-}
-interface CommitPrOutcome {
-  newStatus?: string;
-  taskMarkedDone: boolean;
-  autoCommitPRResult: Record<string, unknown>;
-}
-
-let gate = deferred<GateOutcome>();
-let review = deferred<ReviewOutcome>();
-let commitPr = deferred<CommitPrOutcome>();
-
-const gateMock = mock((_p: unknown) => gate.promise);
-const reviewMock = mock((_p: unknown) => review.promise);
-const commitPrMock = mock((_p: unknown) => commitPr.promise);
-
-mock.module('./verify-completion-gate', () => ({ runVerifyCompletionGate: gateMock }));
-mock.module('./verify-adversarial-review', () => ({ runAdversarialDiffReview: reviewMock }));
-mock.module('./verify-commit-pr', () => ({ runVerifyCommitPrCompletion: commitPrMock }));
-
-// NOTE: verify-completion-inflight is intentionally NOT mocked — this test
-// exercises the real registry to prove hasVerifyCompletionInFlight() actually
-// observes the whole pipeline's lifetime.
-const { runVerifyPostSaveAutomation } = await import('./verify-post-save-pipeline');
-const { hasVerifyCompletionInFlight, resetVerifyCompletionRegistry } =
-  await import('../../../../services/workflow/verify-completion-inflight');
-
-const GATE_OPEN: GateOutcome = {
-  verifyGateBlocked: false,
-  conflictTask: { title: 'task', githubPrId: null },
-  isConflictResolutionTask: false,
-  preferredBaseBranchForVerify: 'develop',
-};
-
-function params(taskId: number, fileType: 'verify' | 'research' = 'verify') {
-  return { taskId, fileType, newStatus: 'verify_done', savedContent: '# 検証結果' };
-}
-
-/** Let the registry's microtask chain run after a stage settles. */
-async function tick(): Promise<void> {
-  for (let i = 0; i < 4; i++) await Promise.resolve();
-}
+import { describe, expect, test, beforeEach } from 'bun:test';
+import {
+  ADVANCED,
+  GATE_OPEN,
+  advanceMock,
+  commitPrMock,
+  gateMock,
+  hasVerifyCompletionInFlight,
+  live,
+  params,
+  recordTransitionMock,
+  resetPipelineDoubles,
+  reviewMock,
+  runVerifyPostSaveAutomation,
+  stages,
+  tick,
+} from './verify-post-save-pipeline.fixture';
 
 describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/PR の全区間をカバーする', () => {
-  test('preserves the server receipt across asynchronous review until commit completion', async () => {
-    const receipt = {
-      taskId: 700,
-      executionId: 8,
-      evaluatedUpdatedAt: new Date(),
-      review: {
-        snapshotDigest: 'test',
-        durationMs: 1,
-        tokensUsed: 2,
-        modelName: null,
-        verdict: { kind: 'no_mismatch', reason: 'test' },
-      },
-    } satisfies CompletionReviewReceipt;
-    const running = runVerifyPostSaveAutomation({ ...params(700), completionReceipt: receipt });
-    expect(gateMock).toHaveBeenCalledWith(expect.objectContaining({ completionReceipt: receipt }));
-    gate.resolve(GATE_OPEN);
+  beforeEach(resetPipelineDoubles);
+
+  test('検証役の実モデル未報告で先送りされたら、陪審は走らせ commit/PR は止める', async () => {
+    const running = runVerifyPostSaveAutomation(params(701));
+    stages.gate.resolve({ ...GATE_OPEN, completionDeferred: true });
     await tick();
-    review.resolve({
+    expect(reviewMock).toHaveBeenCalledWith(expect.objectContaining({ verifyGateBlocked: false }));
+    stages.review.resolve({
       newStatus: 'verify_done',
       verifyGateBlocked: false,
       staleVerifyRequest: false,
     });
     await tick();
     expect(commitPrMock).toHaveBeenCalledWith(
-      expect.objectContaining({ completionReceipt: receipt }),
+      expect.objectContaining({ verifyGateBlocked: true, newStatus: 'in_progress' }),
     );
-    commitPr.resolve({ newStatus: 'verify_done', taskMarkedDone: false, autoCommitPRResult: {} });
-    await running;
-  });
-  beforeEach(() => {
-    resetVerifyCompletionRegistry();
-    gate = deferred<GateOutcome>();
-    review = deferred<ReviewOutcome>();
-    commitPr = deferred<CommitPrOutcome>();
-    gateMock.mockClear();
-    reviewMock.mockClear();
-    commitPrMock.mockClear();
-    appendEventMock.mockClear();
-  });
-
-  test('検証役の実モデル未報告で先送りされたら、陪審は走らせ commit/PR は止める', async () => {
-    const running = runVerifyPostSaveAutomation(params(701));
-    gate.resolve({ ...GATE_OPEN, completionDeferred: true });
-    await tick();
-    expect(reviewMock).toHaveBeenCalledWith(expect.objectContaining({ verifyGateBlocked: false }));
-    review.resolve({
-      newStatus: 'verify_done',
-      verifyGateBlocked: false,
-      staleVerifyRequest: false,
+    // A deferral is not a pass (task 1687): the task never reaches verify_done here.
+    expect(advanceMock).not.toHaveBeenCalled();
+    stages.commitPr.resolve({
+      newStatus: 'in_progress',
+      taskMarkedDone: false,
+      autoCommitPRResult: {},
     });
-    await tick();
-    expect(commitPrMock).toHaveBeenCalledWith(expect.objectContaining({ verifyGateBlocked: true }));
-    commitPr.resolve({ newStatus: 'verify_done', taskMarkedDone: false, autoCommitPRResult: {} });
-    await running;
+    expect((await running).reviewOutcome).toBe('deferred');
   });
 
   test('(d) 正常完了: 完了ゲート実行中から commit/PR 解決まで in-flight を維持し、解決後に解除される', async () => {
@@ -161,21 +72,28 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     expect(gateMock).toHaveBeenCalledTimes(1);
     expect(reviewMock).not.toHaveBeenCalled();
 
-    gate.resolve(GATE_OPEN);
+    stages.gate.resolve(GATE_OPEN);
     await tick();
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
     expect(reviewMock).toHaveBeenCalledTimes(1);
     expect(commitPrMock).not.toHaveBeenCalled();
 
-    review.resolve({
+    stages.review.resolve({
       newStatus: 'verify_done',
       verifyGateBlocked: false,
       staleVerifyRequest: false,
     });
     await tick();
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
+    // Task 1687: advance in_progress → verify_done first; commit/PR gets the new receipt.
+    expect(advanceMock).toHaveBeenCalledTimes(1);
+    expect(advanceMock.mock.calls[0][1]).toMatchObject({
+      taskId,
+      evaluatedUpdatedAt: new Date(1_000),
+    });
     expect(commitPrMock).toHaveBeenCalledTimes(1);
     expect(commitPrMock.mock.calls[0][0]).toMatchObject({
+      completionReceipt: ADVANCED,
       taskId,
       newStatus: 'verify_done',
       verifyGateBlocked: false,
@@ -185,7 +103,11 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
       preferredBaseBranchForVerify: 'develop',
     });
 
-    commitPr.resolve({ newStatus: 'completed', taskMarkedDone: true, autoCommitPRResult: {} });
+    stages.commitPr.resolve({
+      newStatus: 'completed',
+      taskMarkedDone: true,
+      autoCommitPRResult: {},
+    });
     const result = await run;
     await tick();
 
@@ -193,6 +115,7 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
       newStatus: 'completed',
       taskMarkedDone: true,
       autoCommitPRResult: {},
+      reviewOutcome: 'passed',
     });
     expect(hasVerifyCompletionInFlight(taskId)).toBe(false);
   });
@@ -202,48 +125,111 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     const run = runVerifyPostSaveAutomation(params(taskId));
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
 
-    gate.resolve({ ...GATE_OPEN, verifyGateBlocked: true });
+    stages.gate.resolve({ ...GATE_OPEN, verifyGateBlocked: true });
     await tick();
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
     expect(reviewMock.mock.calls[0][0]).toMatchObject({ verifyGateBlocked: true });
 
     // The downstream stages short-circuit on verifyGateBlocked (unchanged logic).
-    review.resolve({
+    stages.review.resolve({
       newStatus: 'verify_done',
       verifyGateBlocked: true,
       staleVerifyRequest: false,
     });
     await tick();
-    commitPr.resolve({ newStatus: 'verify_done', taskMarkedDone: false, autoCommitPRResult: {} });
+    stages.commitPr.resolve({
+      newStatus: 'verify_done',
+      taskMarkedDone: false,
+      autoCommitPRResult: {},
+    });
     const result = await run;
     await tick();
 
     expect(result.taskMarkedDone).toBe(false);
-    expect(commitPrMock.mock.calls[0][0]).toMatchObject({ verifyGateBlocked: true });
+    expect(commitPrMock.mock.calls[0][0]).toMatchObject({
+      verifyGateBlocked: true,
+      newStatus: 'in_progress',
+    });
+    expect(advanceMock).not.toHaveBeenCalled();
     expect(hasVerifyCompletionInFlight(taskId)).toBe(false);
+  });
+
+  test('前進の CAS に負けたら in_progress のまま止め、記録して commit/PR しない（task 1687）', async () => {
+    const taskId = 607;
+    advanceMock.mockImplementation(async () => {
+      throw new Error('Reviewed verify transition held: stale_task');
+    });
+    const run = runVerifyPostSaveAutomation(params(taskId));
+    stages.gate.resolve(GATE_OPEN);
+    await tick();
+    stages.review.resolve({
+      newStatus: 'verify_done',
+      verifyGateBlocked: false,
+      staleVerifyRequest: false,
+    });
+    await tick();
+    expect(commitPrMock.mock.calls[0][0]).toMatchObject({
+      newStatus: 'in_progress',
+      verifyGateBlocked: true,
+    });
+    stages.commitPr.resolve({
+      newStatus: 'in_progress',
+      taskMarkedDone: false,
+      autoCommitPRResult: {},
+    });
+    expect((await run).reviewOutcome).toBe('advance_failed');
+    expect(recordTransitionMock.mock.calls.map((c) => c[0].cause)).toEqual([
+      'verify_review_advance_failed',
+    ]);
+  });
+
+  test('保留（陪審 hold）は held として返し、verify_done へ進めない（task 1687）', async () => {
+    const run = runVerifyPostSaveAutomation(params(608));
+    stages.gate.resolve(GATE_OPEN);
+    await tick();
+    live.task = { status: 'in-progress', haltReason: 'awaiting_review_decision' };
+    stages.review.resolve({
+      newStatus: 'verify_done',
+      verifyGateBlocked: true,
+      staleVerifyRequest: false,
+    });
+    await tick();
+    stages.commitPr.resolve({
+      newStatus: 'in_progress',
+      taskMarkedDone: false,
+      autoCommitPRResult: {},
+    });
+    expect((await run).reviewOutcome).toBe('held');
+    expect(advanceMock).not.toHaveBeenCalled();
   });
 
   test('(b) 陪審 FAIL → self-repair バウンス: in_progress へ戻った後も in-flight が解除される', async () => {
     const taskId = 602;
     const run = runVerifyPostSaveAutomation(params(taskId));
 
-    gate.resolve(GATE_OPEN);
+    stages.gate.resolve(GATE_OPEN);
     await tick();
     // While the jury deliberates (the 120s-per-juror stage) the task is live work.
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
 
-    review.resolve({
+    stages.review.resolve({
       newStatus: 'in_progress',
       verifyGateBlocked: false,
       staleVerifyRequest: false,
     });
     await tick();
     expect(commitPrMock.mock.calls[0][0]).toMatchObject({ newStatus: 'in_progress' });
-    commitPr.resolve({ newStatus: 'in_progress', taskMarkedDone: false, autoCommitPRResult: {} });
+    stages.commitPr.resolve({
+      newStatus: 'in_progress',
+      taskMarkedDone: false,
+      autoCommitPRResult: {},
+    });
     const result = await run;
     await tick();
 
     expect(result.newStatus).toBe('in_progress');
+    expect(result.reviewOutcome).toBe('failed');
+    expect(advanceMock).not.toHaveBeenCalled();
     expect(hasVerifyCompletionInFlight(taskId)).toBe(false);
   });
 
@@ -251,16 +237,20 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     const taskId = 603;
     const run = runVerifyPostSaveAutomation(params(taskId));
 
-    gate.resolve(GATE_OPEN);
+    stages.gate.resolve(GATE_OPEN);
     await tick();
-    review.resolve({
+    stages.review.resolve({
       newStatus: 'verify_done',
       verifyGateBlocked: true,
       staleVerifyRequest: false,
     });
     await tick();
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
-    commitPr.resolve({ newStatus: 'verify_done', taskMarkedDone: false, autoCommitPRResult: {} });
+    stages.commitPr.resolve({
+      newStatus: 'verify_done',
+      taskMarkedDone: false,
+      autoCommitPRResult: {},
+    });
     const result = await run;
     await tick();
 
@@ -273,12 +263,16 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     const run = runVerifyPostSaveAutomation(params(taskId));
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
 
-    gate.reject(new Error('gate threw'));
+    stages.gate.reject(new Error('gate threw'));
     await expect(run).rejects.toThrow('gate threw');
     await tick();
 
     expect(hasVerifyCompletionInFlight(taskId)).toBe(false);
     expect(reviewMock).not.toHaveBeenCalled();
+    // Task 1687: the abort is recorded so a task left in_progress is explainable.
+    expect(recordTransitionMock.mock.calls.map((c) => c[0].cause)).toEqual([
+      'verify_review_aborted',
+    ]);
   });
 
   test('verify 以外の保存 / verify_done 以外の遷移では段階を呼ばず登録もしない', async () => {

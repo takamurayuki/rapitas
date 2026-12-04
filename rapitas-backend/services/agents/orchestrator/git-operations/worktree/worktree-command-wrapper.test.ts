@@ -17,6 +17,8 @@ import {
   ensureRunCheckedWrapper,
   defaultWrapperSource,
   WRAPPER_RELATIVE_PATH,
+  VERIFICATION_LOGS_PATTERN,
+  WORKFLOW_ARTIFACT_PATTERNS,
 } from './worktree-command-wrapper';
 
 let root: string;
@@ -53,7 +55,22 @@ describe('ensureRunCheckedWrapper', () => {
     const wt = makeWorktree(makeRepo('temporaid'), 'task-1183');
 
     expect(await ensureRunCheckedWrapper(wt, source)).toBe('copied');
-    expect(readFileSync(join(wt, WRAPPER_RELATIVE_PATH), 'utf8')).toBe('// heartbeat wrapper\n');
+    expect(readFileSync(join(wt, WRAPPER_RELATIVE_PATH), 'utf8')).toBe(
+      '/* eslint-disable */\n// heartbeat wrapper\n',
+    );
+  });
+
+  // 2026-11-23: TempoRaid task 1347's `pnpm lint` failed with 4 errors, all in
+  // the copied wrapper (`require()` in an ESM project). The project's lint was
+  // judging rapitas's tooling, and the implementer had to stop and ask.
+  test("keeps the project's lint off the copy, after a shebang line", async () => {
+    writeFileSync(source, '#!/usr/bin/env node\nconst x = require("x");\n', 'utf8');
+    const wt = makeWorktree(makeRepo('esm-project'), 'task-1347');
+
+    await ensureRunCheckedWrapper(wt, source);
+    expect(readFileSync(join(wt, WRAPPER_RELATIVE_PATH), 'utf8')).toBe(
+      '#!/usr/bin/env node\n/* eslint-disable */\nconst x = require("x");\n',
+    );
   });
 
   test('never overwrites a project that already has one', async () => {
@@ -81,6 +98,38 @@ describe('ensureRunCheckedWrapper', () => {
     // `git add .` must not be able to carry rapitas's tooling into the app repo.
     const exclude = readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8');
     expect(exclude.split(/\r?\n/)).toContain(WRAPPER_RELATIVE_PATH);
+  });
+
+  // Task 1511 (2026-11-21) merged a trendline PR whose only file was a
+  // `.verification-logs/*.log` the wrapper had written.
+  test('excludes the logs the wrapper writes', async () => {
+    const repo = makeRepo('logs');
+    await ensureRunCheckedWrapper(makeWorktree(repo, 'task-1'), source);
+
+    const exclude = readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8');
+    expect(exclude.split(/\r?\n/)).toContain(VERIFICATION_LOGS_PATTERN);
+  });
+
+  test('excludes the logs even when the worktree already has a wrapper', async () => {
+    const repo = makeRepo('logs-present');
+    const wt = makeWorktree(repo, 'task-1');
+    mkdirSync(join(wt, 'scripts'), { recursive: true });
+    writeFileSync(join(wt, WRAPPER_RELATIVE_PATH), '// copied earlier\n', 'utf8');
+
+    expect(await ensureRunCheckedWrapper(wt, source)).toBe('present');
+    const exclude = readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8');
+    expect(exclude.split(/\r?\n/)).toContain(VERIFICATION_LOGS_PATTERN);
+  });
+
+  // Task 1512 (2026-11-21) committed question.md at the repository root; the
+  // workflow artifacts belong in the database, never in the project.
+  test('excludes workflow artifacts written at the repository root', async () => {
+    const repo = makeRepo('artifacts');
+    await ensureRunCheckedWrapper(makeWorktree(repo, 'task-1'), source);
+
+    const lines = readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8').split(/\r?\n/);
+    for (const pattern of WORKFLOW_ARTIFACT_PATTERNS) expect(lines).toContain(pattern);
+    expect(WORKFLOW_ARTIFACT_PATTERNS).toContain('/question.md');
   });
 
   test('still provisions the wrapper when the exclude file cannot be resolved', async () => {

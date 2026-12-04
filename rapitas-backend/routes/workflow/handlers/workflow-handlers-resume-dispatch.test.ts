@@ -32,9 +32,11 @@ mock.module('../../../config', () => ({
   createLogger: () => noopLogger,
 }));
 
-const mockReadWorkflowFile = mock(() => Promise.resolve<string | null>(null));
+const mockReadWorkflowFile = mock((..._args: unknown[]) => Promise.resolve<string | null>(null));
+const mockWriteWorkflowFile = mock((..._args: unknown[]) => Promise.resolve(''));
 mock.module('../../../services/workflow/workflow-file-utils', () => ({
   readWorkflowFile: mockReadWorkflowFile,
+  writeWorkflowFile: mockWriteWorkflowFile,
 }));
 
 mock.module('../../../middleware/error-handler', () => ({
@@ -68,6 +70,10 @@ mock.module('../../../services/workflow/publication-cancellation-guard', () => (
 const mockApplyIntakeQuestionAnswerLocked = mock(() =>
   Promise.resolve({ taskId: 1, ok: true as const, toStatus: 'draft' as const }),
 );
+const mockApplyCriteriaReviewSelection = mock(() => Promise.resolve(true));
+mock.module('../../../services/workflow/research-criteria-review', () => ({
+  applyCriteriaReviewSelection: mockApplyCriteriaReviewSelection,
+}));
 mock.module('./workflow-handlers-resume', () => ({
   applyIntakeQuestionAnswerLocked: mockApplyIntakeQuestionAnswerLocked,
 }));
@@ -103,6 +109,7 @@ beforeEach(() => {
   mockTaskUpdate.mockReset().mockResolvedValue({});
   mockCreateTransition.mockReset().mockResolvedValue(undefined);
   mockReadWorkflowFile.mockReset().mockResolvedValue(null);
+  mockWriteWorkflowFile.mockReset().mockResolvedValue('');
   mockIsLatestExecutionCancelled.mockReset().mockResolvedValue(false);
   mockApplyIntakeQuestionAnswerLocked
     .mockReset()
@@ -508,7 +515,7 @@ describe('applyQuestionAnswerByKind — planRevision routing (task 933)', () => 
     expect(mockCreateTransition).not.toHaveBeenCalled();
   });
 
-  test('no selections provided (legacy resume-from-question shape) never reads question.md for routing', async () => {
+  test('旧来の再開 API はファイル許可のない質問を以前の状態へ戻す', async () => {
     mockFindFirstTransition.mockResolvedValue({
       id: 15,
       cause: 'file_saved:question',
@@ -524,7 +531,7 @@ describe('applyQuestionAnswerByKind — planRevision routing (task 933)', () => 
     expect(mockCreateTransition).not.toHaveBeenCalled();
   });
 
-  test('a CAS failure during persistence falls back to the normal resume routing rather than throwing', async () => {
+  test('旧改訂フラグでも改訂保存の失敗を返して質問待ちを維持する', async () => {
     mockFindFirstTransition.mockResolvedValue({
       id: 16,
       cause: 'file_saved:question',
@@ -534,15 +541,299 @@ describe('applyQuestionAnswerByKind — planRevision routing (task 933)', () => 
     mockReadWorkflowFile.mockResolvedValue(questionMdWithPlanRevisionOption());
     mockTaskUpdate.mockRejectedValueOnce(new Error('CAS 0 rows'));
 
-    const result = await applyQuestionAnswerByKind({
+    await expect(
+      applyQuestionAnswerByKind({
+        taskId: 1,
+        answer: '改訂して',
+        actor: 'user',
+        sourceLabel: 'ユーザー選択',
+        selections: [{ questionId: 'Q1', selectedKey: 'B' }],
+      }),
+    ).rejects.toThrow('CAS 0 rows');
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+    expect(mockCreateTransition).not.toHaveBeenCalled();
+  });
+});
+
+// Asked 2026-11-20: the criteria question now offers 「推奨の完了条件に書き換える」.
+// The choice must reach the criteria before the task resumes at research_done
+// — answered after the resume, the planner would read the old criteria.
+describe('applyQuestionAnswerByKind — criteria review question', () => {
+  test('hands the choice to the criteria review before resuming', async () => {
+    mockApplyCriteriaReviewSelection.mockClear();
+    const meta = {
+      previousStatus: 'research_done',
+      kind: 'execution_continuation',
+      proposedCriteria: ['変更前に通っていたテストが変更後も通る'],
+    };
+    mockFindFirstTransition.mockResolvedValue({
+      id: 11,
+      cause: 'criteria_review_question',
+      fromStatus: 'research_done',
+      metadata: meta,
+    });
+    mockReadWorkflowFile.mockResolvedValue('# 仕様確認');
+    const selections = [{ questionId: 'criteria', selectedKey: 'adopt' }];
+    await applyQuestionAnswerByKind({ taskId: 1, actor: 'user', selections });
+    expect(mockApplyCriteriaReviewSelection).toHaveBeenCalledTimes(1);
+    expect(mockApplyCriteriaReviewSelection.mock.calls[0]).toEqual([1, meta, selections]);
+    expect(mockApplyResumeFromQuestionAnswerLocked).toHaveBeenCalled();
+  });
+
+  test('leaves other questions alone', async () => {
+    mockApplyCriteriaReviewSelection.mockClear();
+    mockFindFirstTransition.mockResolvedValue({
+      id: 12,
+      cause: 'file_saved:question',
+      fromStatus: 'in_progress',
+      metadata: { previousStatus: 'in_progress' },
+    });
+    mockReadWorkflowFile.mockResolvedValue('# 質問');
+    await applyQuestionAnswerByKind({
       taskId: 1,
-      answer: '改訂して',
       actor: 'user',
-      sourceLabel: 'ユーザー選択',
-      selections: [{ questionId: 'Q1', selectedKey: 'B' }],
+      selections: [{ questionId: 'criteria', selectedKey: 'adopt' }],
+    });
+    expect(mockApplyCriteriaReviewSelection).not.toHaveBeenCalled();
+  });
+});
+
+// task 1546: answers that leave the plan alone resume the implementer.
+function questionMd(option: Record<string, unknown>): string {
+  return (
+    '# 質問\n\n```json:options\n' +
+    JSON.stringify({
+      questions: [
+        {
+          id: 'Q1',
+          summary: '実装の進め方',
+          options: [{ key: 'A', label: '選択する', ...option }],
+          freeTextRequired: false,
+          recommended: 'A',
+          recommendedReason: '根拠',
+        },
+      ],
+    }) +
+    '\n```'
+  );
+}
+
+function arrangePause(question: string): void {
+  mockFindFirstTransition.mockResolvedValue({
+    id: 20,
+    cause: 'file_saved:question',
+    fromStatus: 'in_progress',
+    metadata: { previousStatus: 'in_progress' },
+  });
+  mockReadWorkflowFile.mockResolvedValue(question);
+}
+
+const SEL = [{ questionId: 'Q1', selectedKey: 'A' }];
+const HUMAN = {
+  taskId: 1,
+  answer: '許可します',
+  actor: 'user' as const,
+  sourceLabel: 'ユーザー選択',
+  selections: SEL,
+};
+
+function resumeMetadata(): Record<string, unknown> {
+  const call = mockApplyResumeFromQuestionAnswerLocked.mock.calls[0][0] as {
+    extraMetadata: Record<string, unknown>;
+  };
+  return call.extraMetadata;
+}
+
+describe('回答による計画改訂と実装再開 (task 1546)', () => {
+  test.each([
+    ['旧フラグ付きの明示分類', { planRevision: true, planImpact: 'none' }, SEL],
+    ['無印の選択肢', {}, SEL],
+    ['自由記述', { planRevision: true }, undefined],
+    ['該当する選択肢なし', { planRevision: true }, [{ questionId: 'Q1', selectedKey: 'Z' }]],
+  ] as const)('計画内の回答（%s）を引き継いで実装を再開する', async (_, option, selections) => {
+    arrangePause(questionMd(option));
+
+    const result = await applyQuestionAnswerByKind({
+      ...HUMAN,
+      selections: selections && [...selections],
+      extraMetadata: { routing: 'revision', routingReason: 'criteria_change' },
     });
 
-    expect(result.kind).toBe('execution_continuation');
+    expect(result).toMatchObject({ kind: 'execution_continuation', toStatus: 'in_progress' });
     expect(mockApplyResumeFromQuestionAnswerLocked).toHaveBeenCalledTimes(1);
+    expect(mockApplyResumeFromQuestionAnswerLocked).toHaveBeenCalledWith(
+      expect.objectContaining({ answer: HUMAN.answer, actor: 'user' }),
+    );
+    expect(mockCreateTransition).not.toHaveBeenCalled();
+    expect(mockWriteWorkflowFile).not.toHaveBeenCalled();
+    expect(resumeMetadata()).toMatchObject({ routing: 'resume', routingReason: 'no_plan_change' });
+  });
+
+  test.each([{ planImpact: 'criteria' }, { planRevision: true }, { planImpact: 'approach' }])(
+    '改訂必須の選択では遷移の保存が失敗しても再開しない (%j)',
+    async (option) => {
+      arrangePause(questionMd(option));
+      mockCreateTransition.mockRejectedValueOnce(new Error('遷移の保存失敗'));
+
+      await expect(applyQuestionAnswerByKind(HUMAN)).rejects.toThrow('遷移の保存失敗');
+      expect(mockWriteWorkflowFile).not.toHaveBeenCalled();
+      expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+      expect(mockApplyIntakeQuestionAnswerLocked).not.toHaveBeenCalled();
+    },
+  );
+
+  test('改訂必須の選択で更新競合が起きたら既存の競合として扱う', async () => {
+    arrangePause(questionMd({ planImpact: 'approach' }));
+    mockTaskUpdate.mockRejectedValueOnce(Object.assign(new Error('CAS 0 rows'), { code: 'P2025' }));
+
+    await expect(applyQuestionAnswerByKind(HUMAN)).rejects.toMatchObject({
+      code: 'question_already_answered',
+    });
+    expect(mockCreateTransition).not.toHaveBeenCalled();
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+  });
+
+  test('旧フラグでも別の回答が先に確定したら実装を再開しない', async () => {
+    arrangePause(questionMd({ planRevision: true }));
+    mockUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(applyQuestionAnswerByKind(HUMAN)).rejects.toMatchObject({
+      code: 'question_already_answered',
+    });
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+    expect(mockCreateTransition).not.toHaveBeenCalled();
+  });
+
+  test('選択肢の読み取り中に質問が変われば旧回答を確定しない', async () => {
+    arrangePause(questionMd({ planImpact: 'none' }));
+    mockReadWorkflowFile.mockImplementationOnce(() => {
+      mockFindFirstTransition.mockResolvedValue({ id: 21 });
+      return Promise.resolve(questionMd({ planImpact: 'none' }));
+    });
+
+    await expect(applyQuestionAnswerByKind(HUMAN)).rejects.toMatchObject({
+      code: 'question_outdated',
+    });
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+    expect(mockCreateTransition).not.toHaveBeenCalled();
+  });
+
+  test('旧形式の選択肢が先でも、明示的な方針変更があれば保存失敗時に再開しない', async () => {
+    const question =
+      '```json:options\n' +
+      JSON.stringify({
+        questions: [
+          {
+            id: 'Q1',
+            summary: '旧形式',
+            options: [{ key: 'A', label: '改訂', planRevision: true }],
+          },
+          {
+            id: 'Q2',
+            summary: '新形式',
+            options: [{ key: 'A', label: '方針変更', planImpact: 'approach' }],
+          },
+        ],
+      }) +
+      '\n```';
+    arrangePause(question);
+    mockCreateTransition.mockRejectedValueOnce(new Error('遷移の保存失敗'));
+
+    await expect(
+      applyQuestionAnswerByKind({
+        ...HUMAN,
+        selections: [...SEL, { questionId: 'Q2', selectedKey: 'A' }],
+      }),
+    ).rejects.toThrow('遷移の保存失敗');
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+  });
+
+  test('完了条件と実装詳細を同時に選ぶと完了条件と回答本文を改訂指示へ渡す', async () => {
+    const question =
+      '```json:options\n' +
+      JSON.stringify({
+        questions: [
+          {
+            id: 'Q1',
+            summary: '完了条件',
+            options: [{ key: 'A', label: '条件を変更', planImpact: 'criteria' }],
+          },
+          {
+            id: 'Q2',
+            summary: '実装詳細',
+            options: [
+              {
+                key: 'A',
+                label: '既存のフィクスチャを使う',
+                planImpact: 'none',
+              },
+            ],
+          },
+        ],
+      }) +
+      '\n```';
+    arrangePause(question);
+    await applyQuestionAnswerByKind({
+      ...HUMAN,
+      selections: [...SEL, { questionId: 'Q2', selectedKey: 'A' }],
+    });
+
+    const transition = mockCreateTransition.mock.calls[0][0] as { data: { metadata: string } };
+    const metadata = JSON.parse(transition.data.metadata);
+    expect(metadata.routingReason).toBe('criteria_change');
+    expect(metadata.instruction).toContain('条件を変更');
+    expect(metadata.instruction).toContain(HUMAN.answer);
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+  });
+
+  test('a criteria option still routes to plan revision and records why', async () => {
+    arrangePause(questionMd({ planImpact: 'criteria' }));
+
+    const result = await applyQuestionAnswerByKind(HUMAN);
+
+    expect(result.kind).toBe('plan_revision');
+    expect(mockApplyResumeFromQuestionAnswerLocked).not.toHaveBeenCalled();
+    const t = mockCreateTransition.mock.calls[0][0] as {
+      data: { cause: string; metadata: string };
+    };
+    expect(t.data.cause).toBe('plan_revision_requested');
+    expect(JSON.parse(t.data.metadata)).toMatchObject({
+      routing: 'revision',
+      routingReason: 'criteria_change',
+    });
+  });
+
+  test('resumeImplementer resumes a planRevision option for a human', async () => {
+    arrangePause(questionMd({ planRevision: true }));
+
+    const result = await applyQuestionAnswerByKind({ ...HUMAN, resumeImplementer: true });
+
+    expect(result.kind).not.toBe('plan_revision');
+    expect(resumeMetadata()).toMatchObject({
+      routing: 'resume',
+      routingReason: 'operator_resume_implementer',
+    });
+  });
+
+  test('resumeImplementer cannot override a criteria change, nor be used by a system answer', async () => {
+    arrangePause(questionMd({ planImpact: 'criteria' }));
+    const criteria = await applyQuestionAnswerByKind({ ...HUMAN, resumeImplementer: true });
+    expect(criteria.kind).toBe('plan_revision');
+    expect(
+      JSON.parse(
+        (mockCreateTransition.mock.calls[0][0] as { data: { metadata: string } }).data.metadata,
+      ),
+    ).toMatchObject({ routingReason: 'criteria_not_overridable' });
+
+    mockCreateTransition.mockClear();
+    arrangePause(questionMd({ planRevision: true }));
+    const system = await applyQuestionAnswerByKind({
+      ...HUMAN,
+      actor: 'system',
+      sourceLabel: '推奨案の自動採用（無応答タイムアウト）',
+      resumeImplementer: true,
+    });
+    expect(system.kind).toBe('plan_revision');
   });
 });

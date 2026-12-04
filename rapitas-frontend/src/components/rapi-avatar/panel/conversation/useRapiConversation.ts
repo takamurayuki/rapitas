@@ -13,7 +13,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
-import type { PromptDestination } from '../RapiPrompt';
+import { RULE_DESTINATIONS, type PromptDestination } from '../RapiPrompt';
 import type { RapiMessage } from './conversation-types';
 import { READ_AS_CHAT } from '@/components/ui/chat';
 
@@ -39,6 +39,22 @@ interface Options {
    * conversation space. Lines marked `localOnly` are never passed. / 保存する行
    */
   onSave?: (lines: RapiMessage[]) => void;
+}
+
+/**
+ * The task last named in the thread, newest first, for a reply card whose
+ * sentence names none ("推奨で答えて"). A number of three or more digits, the
+ * shape every task id here has.
+ *
+ * @param lines - The thread so far / これまでの会話
+ * @returns The task id, or undefined / タスク番号
+ */
+export function recentTaskIdIn(lines: readonly RapiMessage[]): number | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const ids = [...(lines[i].text ?? '').normalize('NFKC').matchAll(/#?(\d{3,6})/g)];
+    if (ids.length > 0) return Number(ids[ids.length - 1][1]);
+  }
+  return undefined;
 }
 
 /** A key no other line of any client will have. */
@@ -142,6 +158,7 @@ export function useRapiConversation({
     const history = latest.current
       .filter((m) => m.inHistory && (m.role === 'user' || m.role === 'assistant'))
       .map((m) => ({ role: m.role, content: m.text }));
+    const recentTaskId = recentTaskIdIn(latest.current);
     const userId = add({ role: 'user', text: said, inHistory: true });
     // It is in the thread now, so the box empties at once, as in a chat.
     setText('');
@@ -153,7 +170,9 @@ export function useRapiConversation({
       const routeRes = await fetch(`${API_BASE_URL}/assistant/route`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: said, hasOpenTask }),
+        // The rule-only cards this client can draw (task 1604); mobile does
+        // not send this and keeps its eight destinations.
+        body: JSON.stringify({ text: said, hasOpenTask, acceptsIntents: RULE_DESTINATIONS }),
         signal: controller.signal,
       });
       if (!routeRes.ok) throw new Error(`HTTP ${routeRes.status}`);
@@ -172,6 +191,7 @@ export function useRapiConversation({
           intent: routed.intent,
           reason: routed.reason ?? '',
           handedOver: said,
+          ...(recentTaskId !== undefined ? { recentTaskId } : {}),
           inHistory: false,
           localOnly: true,
         });

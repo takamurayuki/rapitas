@@ -26,9 +26,16 @@ const getSmartRoute = mock((_t: number, _o: unknown) =>
   Promise.resolve({ recommendedModel: 'bare-fallback' }),
 );
 mock.module('../ai/smart-model-router', () => ({ getSmartRoute }));
+let providerConfig: Record<string, unknown> | null = {
+  id: 2,
+  agentType: 'claude-code',
+  name: 'Claude Code',
+  apiKeyEncrypted: null,
+  endpoint: null,
+};
 mock.module('../ai/agent-fallback', () => ({
-  findAgentConfigForProvider: mock(() => Promise.resolve(null)),
-  agentTypeToProvider: () => 'openai',
+  findAgentConfigForProvider: mock(() => Promise.resolve(providerConfig)),
+  agentTypeToProvider: (t: string) => (t === 'codex' ? 'openai' : 'claude'),
 }));
 mock.module('./role-provider-resolver', () => ({
   inferProviderFromModelId: () => 'claude',
@@ -67,6 +74,15 @@ mock.module('../observability/decision-trace', () => ({
   },
 }));
 mock.module('../ai/recovery-metrics', () => ({ recordRecoveryAttempt: () => {} }));
+// Task 1588: the switch passes the budget dispatch guard; it lets every
+// existing case through and stops only where a case sets it.
+let guardResult: Record<string, unknown> = { proceed: true };
+const guardBudgetBeforeDispatch = mock(async (_p: Record<string, unknown>) => guardResult);
+mock.module('./budget-dispatch-guard', () => ({
+  guardBudgetBeforeDispatch,
+  BUDGET_VERIFIER_TIER_HOLD: 'budget_verifier_tier_hold',
+  BUDGET_VERIFIER_TIER_HELD_CAUSE: 'budget_verifier_tier_held',
+}));
 
 const { tryProviderFallback } = await import('./workflow-provider-fallback');
 
@@ -85,10 +101,19 @@ function fallback() {
 }
 
 beforeEach(() => {
+  guardResult = { proceed: true };
+  guardBudgetBeforeDispatch.mockClear();
   routeModelForRole.mockClear();
   getSmartRoute.mockClear();
   runAgent.mockClear();
   decisions.length = 0;
+  providerConfig = {
+    id: 2,
+    agentType: 'claude-code',
+    name: 'Claude Code',
+    apiKeyEncrypted: null,
+    endpoint: null,
+  };
   routeResult = {
     modelId: 'claude-opus-5-5',
     details: { minTier: 'premium', minTierReason: '高リスク領域' },
@@ -120,6 +145,15 @@ describe('途中でのベンダー利用不能', () => {
     expect((recorded!.input as Record<string, unknown>).constraintsApplied).toBe(true);
     expect((recorded!.input as Record<string, unknown>).constraintsMet).toBe(true);
     expect((recorded!.input as Record<string, unknown>).minTier).toBe('premium');
+  });
+
+  // The switch used to hand a Claude model to the Codex agent when no Claude
+  // agent config existed — a run that can only fail or silently ignore the id.
+  test('切替先のプロバイダを動かすエージェントが無ければ、今のエージェントに別系統のモデルを渡さず見送る', async () => {
+    providerConfig = null;
+    const result = await fallback();
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(result).toBeNull();
   });
 
   test('ロール経路が失敗したら、制約なしの素の SmartRouter で続行せず、切替を見送る', async () => {
@@ -172,5 +206,43 @@ describe('途中でのベンダー利用不能', () => {
     const result = await fallback();
     expect(runAgent).not.toHaveBeenCalled();
     expect(result).toBeNull();
+  });
+
+  test('予算の格下げで検証役が実装役を下回るなら、切替先で検証役を起動しない', async () => {
+    routeResult = { modelId: 'gpt-6.1-sol', details: { capTier: 'economy' } };
+    guardResult = {
+      proceed: false,
+      reason: 'budget_verifier_tier_hold',
+      detail: 'verifier のモデル gpt-6.1-sol（standard）が実行役 gpt-6-astra（premium）を下回る',
+    };
+    const result = await tryProviderFallback({
+      taskId: 7,
+      role: 'verifier',
+      currentConfig: { id: 1, agentType: 'codex', name: 'codex', modelId: 'gpt-6-astra' },
+      firstResult: { success: false, error: "You've hit your usage limit" } as never,
+      runAgent: runAgent as never,
+    });
+    expect(runAgent).not.toHaveBeenCalled();
+    expect(result).toBeNull();
+    expect(guardBudgetBeforeDispatch.mock.calls[0]?.[0]).toEqual({
+      taskId: 7,
+      role: 'verifier',
+      modelId: 'gpt-6.1-sol',
+      modelSource: 'routed',
+      source: 'provider_reroute',
+    });
+    await new Promise((r) => setTimeout(r, 10)); // the audit record is fire-and-forget
+    const recorded = decisions.find((d) =>
+      String(d.summary).startsWith('プロバイダフォールバック'),
+    );
+    expect((recorded!.input as Record<string, unknown>).refusedReason).toBe(
+      'budget_verifier_tier_hold',
+    );
+  });
+
+  test('ガードを通れば切替先で1回起動し、通知の判断はガードに1回だけ渡る', async () => {
+    await fallback();
+    expect(guardBudgetBeforeDispatch).toHaveBeenCalledTimes(1);
+    expect(runAgent).toHaveBeenCalledTimes(1);
   });
 });

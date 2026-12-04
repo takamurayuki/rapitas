@@ -11,11 +11,12 @@
 
 import { createLogger } from '../../../config';
 import { resolveTaskThemeId } from '../../../services/task/task-resolver';
+import { startWithDirectSlotIfPaused } from '../../../services/workflow/workflow-direct-slot';
 import { WorkflowQueueService } from '../../../services/workflow/workflow-queue';
-import {
-  getAutoRunState,
-  setCurrentTask,
-} from '../../../services/workflow/auto-run/theme-auto-run-service';
+import { getAutoRunState } from '../../../services/workflow/auto-run/theme-auto-run-service';
+import { claimThemeHeadIfUnchanged } from '../../../services/workflow/auto-run/head-claim/claim-theme-head';
+
+import { redispatchHeldByDecision } from './workflow-handlers-resume-decision-hold';
 
 const log = createLogger('routes:workflow:resume');
 
@@ -36,25 +37,44 @@ const log = createLogger('routes:workflow:resume');
  * best-effort and never undo the already persisted answer.
  *
  * @param taskId - Task whose question was just answered. / 回答されたタスクID
+ * @returns `waiting_slot` when a paused theme found no free global slot (the answer stays saved
+ *   and the task waits `queued`), otherwise `started`. / 枠待ちなら waiting_slot
  */
-export async function triggerReExecutionAfterAnswer(taskId: number): Promise<void> {
+export async function triggerReExecutionAfterAnswer(
+  taskId: number,
+): Promise<'started' | 'waiting_slot'> {
   try {
     const theme = await resolveTaskThemeId(taskId);
     const state = theme?.themeId ? await getAutoRunState(theme.themeId) : null;
-    if (state?.enabled && state.status === 'running') {
+    const autoRunActive = !!state?.enabled && state.status === 'running';
+    // Task 1537: a task still waiting on a person (or excluded, on the auto-run path) is not re-run.
+    // 'started', not 'waiting_slot': the answer is saved and nothing waits for a slot.
+    if (await redispatchHeldByDecision(taskId, autoRunActive)) return 'started';
+    if (autoRunActive) {
       // The manual execute route rejects AUTO_RUN_ACTIVE. Queue through the
       // scheduler instead; a successful claim also rebases lastRunAt so the
       // question's waiting time cannot trip the resumed run's hard ceiling.
       await triggerRedispatchAfterResume(taskId);
-      return;
+      return 'started';
     }
 
     // An answered workflow question must retain role selection and artifact
     // reuse. The generic execute route replays the task description instead.
+    // A paused theme has no queue item, so this direct advance holds a real slot
+    // (workflow-direct-slot) and is deferred when none is free (task 1535).
     const { WorkflowOrchestrator } =
       await import('../../../services/workflow/workflow-orchestrator');
-    void WorkflowOrchestrator.getInstance()
-      .advanceWorkflow(taskId)
+    const outcome = await startWithDirectSlotIfPaused(taskId, () =>
+      WorkflowOrchestrator.getInstance().advanceWorkflow(taskId),
+    );
+    if (outcome.status === 'deferred') {
+      log.info(
+        { taskId },
+        '[Workflow:Answer] Theme is paused and no slot is free — resume deferred to the queue',
+      );
+      return 'waiting_slot';
+    }
+    void outcome.done
       .then((result) => {
         if (!result.success)
           log.warn({ taskId, result }, '[Workflow:Answer] Workflow resume failed');
@@ -66,6 +86,7 @@ export async function triggerReExecutionAfterAnswer(taskId: number): Promise<voi
   } catch (err) {
     log.warn({ err, taskId }, '[Workflow:Answer] Auto re-run trigger failed (non-fatal)');
   }
+  return 'started';
 }
 
 /**
@@ -92,10 +113,16 @@ export async function triggerReExecutionAfterAnswer(taskId: number): Promise<voi
  * elsewhere, this task legitimately waits its turn — normal selection picks
  * it up once the current task frees the theme.
  *
- * `setCurrentTask` is only called AFTER `enqueue` has actually succeeded —
+ * The head claim is only attempted AFTER `enqueue` has actually succeeded —
  * claiming the theme's `currentTaskId` for a task with no matching
  * `WorkflowQueueItem` would recreate the exact desync this nudge exists to
  * close, just with an extra, misleading "claimed" signal on top.
+ *
+ * NOTE: The claim is a conditional write against the state read before the
+ * enqueue (task 1629). While the enqueue is awaited, CI repair may take the
+ * head or the user may stop/pause the theme; an unconditional write would
+ * overwrite that. On a lost claim the queued item is left as is — the normal
+ * acquisition runs it once the slot frees.
  *
  * Never throws — errors are logged and swallowed so a failed nudge cannot
  * fail the caller's own response; the task's own state was already durably
@@ -117,6 +144,9 @@ export async function triggerRedispatchAfterResume(taskId: number): Promise<void
       return;
     }
 
+    // Task 1537: reconcile first; a remaining decision or a person's exclusion holds the nudge.
+    if (await redispatchHeldByDecision(taskId, true)) return;
+
     try {
       await WorkflowQueueService.getInstance().enqueue({ taskId, themeId, priority: 50 });
     } catch (err) {
@@ -127,7 +157,14 @@ export async function triggerRedispatchAfterResume(taskId: number): Promise<void
       return;
     }
 
-    await setCurrentTask(themeId, taskId);
+    const claimed = await claimThemeHeadIfUnchanged(themeId, state.currentTaskId, taskId);
+    if (!claimed) {
+      log.info(
+        { taskId, themeId, expectedCurrentTaskId: state.currentTaskId },
+        '[Workflow:Resume] Head slot taken, or theme stopped/paused, while enqueuing — left it as is; the queued item waits for normal acquisition',
+      );
+      return;
+    }
     log.info({ taskId, themeId }, '[Workflow:Resume] Redispatch nudge applied after resume');
   } catch (err) {
     log.warn({ err, taskId }, '[Workflow:Resume] Redispatch nudge failed (non-fatal)');

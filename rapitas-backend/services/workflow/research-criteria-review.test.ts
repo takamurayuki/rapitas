@@ -111,12 +111,12 @@ describe('going on', () => {
     expect(
       await settleCriteriaFromResearch(7, research({ verdict: 'ok', findings: [], proposed: [] })),
     ).toBe(false);
-    expect(causes()).toEqual([RESEARCH_CRITERIA_CAUSES.reviewed]);
+    expect(causes()).toEqual([RESEARCH_CRITERIA_CAUSES.reviewed, 'task_fit_judged']);
   });
 
   it('goes on when research.md carries no review', async () => {
     expect(await settleCriteriaFromResearch(7, research(null))).toBe(false);
-    expect(causes()).toEqual([]);
+    expect(causes()).toEqual(['task_fit_judged']);
   });
 
   // Already asked (HTTP save) or resumed: the CLI epilogue must not ask again.
@@ -124,5 +124,140 @@ describe('going on', () => {
     row = task({ workflowStatus: 'awaiting_question' });
     expect(await settleCriteriaFromResearch(7, research(REVISE))).toBe(false);
     expect(written).toEqual([]);
+  });
+});
+
+// Task 1509 (2026-11-20): the only criterion was 「使いやすくなっていること」.
+// The question offered the researcher's own guesses (sort by due date, keep
+// the sort across reloads) as "the rewrite — answer if fine", and never asked
+// what the person found hard to use. Accepting it would build features nobody
+// asked for.
+describe('when no criterion survives the review', () => {
+  const VAGUE = {
+    verdict: 'revise',
+    findings: [
+      { index: 0, kind: 'unverifiable', problem: '主観的で判定できない' },
+      { index: 0, kind: 'insufficient', problem: '対象画面と改善の方向が書かれていない' },
+    ],
+    proposed: ['並べ替えに期限順が加わる'],
+  };
+  const vagueResearch = () =>
+    research(VAGUE).replace(
+      '## 完了条件の点検',
+      '## 未確定事項（プランナーが解決すべき項目）\n- [ ] 何が使いにくいのか\n- [ ] 対象画面はどこか\n\n## 完了条件の点検',
+    );
+
+  it('asks what the person wants first, from the open items research left', async () => {
+    row = task({ acceptanceCriteria: '["使いやすくなっていること"]' });
+    await settleCriteriaFromResearch(7, vagueResearch());
+    const body = written[0].body;
+    expect(body).toContain('何が使いにくいのか');
+    expect(body).toContain('対象画面はどこか');
+    expect(body.indexOf('何が使いにくいのか')).toBeLessThan(
+      body.indexOf('並べ替えに期限順が加わる'),
+    );
+  });
+
+  it('labels the rewrite as the researcher’s guess, not a default to accept', async () => {
+    row = task({ acceptanceCriteria: '["使いやすくなっていること"]' });
+    await settleCriteriaFromResearch(7, vagueResearch());
+    const body = written[0].body;
+    expect(body).toContain('推測');
+    // Keeping the current criteria cannot work: none of them can be checked.
+    expect(body).not.toContain('いまの条件のままでよければ');
+  });
+
+  it('a partly fixable review keeps the plain rewrite question', async () => {
+    await settleCriteriaFromResearch(7, research(REVISE));
+    expect(written[0].body).toContain('いまの条件のままでよければ');
+  });
+});
+
+// Task 1510 (2026-11-20): 未確定事項 holds the researcher's own to-dos as
+// well as questions for the requester. Listed under 教えてほしいこと, the
+// person was asked to 「全数確認する」 and 「詳細に確認する」 — work, not a question.
+describe('what it asks the person', () => {
+  const MIXED = {
+    verdict: 'revise',
+    findings: [{ index: 0, kind: 'ambiguous', problem: '分かりやすさの基準が無い' }],
+    proposed: ['全通知タイプがフォールバックに落ちない'],
+  };
+  const mixedResearch = () =>
+    research(MIXED).replace(
+      '## 完了条件の点検',
+      [
+        '## 未確定事項（プランナーが解決すべき項目）',
+        '- 「分かりにくい」の中身はどれか。アイコン、文言、一覧のどれを指すか。',
+        '- バックエンドの全 `createNotification` 呼び出しを全数確認する。',
+        '- `useNotifications.ts` の挙動を詳細に確認する。今回は未読。',
+        '- 重要通知をトースト化するか？',
+        '',
+        '## 完了条件の点検',
+      ].join('\n'),
+    );
+
+  it('lists only the items that ask something, not the researcher’s to-dos', async () => {
+    row = task({ acceptanceCriteria: '["通知が分かりやすくなっていること"]' });
+    await settleCriteriaFromResearch(7, mixedResearch());
+    const body = written[0].body;
+    expect(body).toContain('「分かりにくい」の中身はどれか');
+    expect(body).toContain('重要通知をトースト化するか？');
+    expect(body).not.toContain('全数確認する');
+    expect(body).not.toContain('詳細に確認する');
+  });
+});
+
+// Asked 2026-11-20: the criteria question showed only a free-text box. When
+// the researcher has a rewrite, the person should be able to adopt it with
+// one button; the box is for when only they can answer.
+describe('the choices it offers', () => {
+  const block = (body: string) => {
+    const m = body.match(/```json:options\s*\n([\s\S]*?)```/);
+    if (!m) throw new Error('no json:options block');
+    return JSON.parse(m[1]) as {
+      questions: {
+        id: string;
+        options: { key: string; label: string }[];
+        recommended: string;
+        recommendedReason: string;
+        freeTextRequired: boolean;
+        freeTextReason: string | null;
+      }[];
+    };
+  };
+
+  it('recommends adopting the rewrite, without a free-text box', async () => {
+    await settleCriteriaFromResearch(7, research(REVISE));
+    const q = block(written[0].body).questions[0];
+    expect(q.options.map((o) => o.key)).toEqual(['adopt', 'keep']);
+    expect(q.recommended).toBe('adopt');
+    expect(q.recommendedReason).not.toBe('');
+    expect(q.freeTextRequired).toBe(false);
+  });
+
+  it('asks for the purpose in the box when no criterion says what is wanted', async () => {
+    row = task({ acceptanceCriteria: '["使いやすくなっていること"]' });
+    await settleCriteriaFromResearch(
+      7,
+      research({
+        verdict: 'revise',
+        findings: [{ index: 0, kind: 'ambiguous', problem: '基準が無い' }],
+        proposed: ['期限順で並ぶ'],
+      }),
+    );
+    const q = block(written[0].body).questions[0];
+    expect(q.freeTextRequired).toBe(true);
+    expect(q.freeTextReason).not.toBe('');
+    // Only the form: a guess at the goal is not a one-click answer.
+    expect(q.options).toEqual([]);
+    expect(q.recommended).toBe('');
+  });
+
+  it('keeps the rewrite on the question so the answer can apply it', async () => {
+    await settleCriteriaFromResearch(7, research(REVISE));
+    const q = recordTransition.mock.calls.find(
+      (c) => c[0].cause === RESEARCH_CRITERIA_CAUSES.question,
+    )?.[0];
+    expect(q?.metadata).toMatchObject({ proposedCriteria: REVISE.proposed });
   });
 });

@@ -24,6 +24,8 @@
  */
 import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
+import { classifyByRule } from './status/status-intent';
+import { replaceUrls, stripUrls } from '../ai/page-reading/url-extraction';
 
 const logger = createLogger('assistant-router');
 
@@ -42,9 +44,23 @@ export const ROUTABLE_INTENTS = [
   'consult',
   'roadmap',
   'change',
+  'ideaTidy',
 ] as const;
 
-export type RoutableIntent = (typeof ROUTABLE_INTENTS)[number];
+/**
+ * Destinations only the rules reach (task 1604): the status answer, the reply
+ * card and the operation card. Never offered to the model, and returned only
+ * to a client that says it can draw them (`acceptsIntents`) — the mobile app
+ * does not send that and keeps the eight destinations it knows.
+ */
+export const RULE_INTENTS = ['status', 'reply', 'operate'] as const;
+
+export type RuleIntent = (typeof RULE_INTENTS)[number];
+
+/** A destination the model may choose. */
+export type ModelIntent = (typeof ROUTABLE_INTENTS)[number];
+
+export type RoutableIntent = ModelIntent | RuleIntent;
 
 export interface RoutedIntent {
   intent: RoutableIntent;
@@ -85,7 +101,8 @@ const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリの
 
 - create: これからやること・直したいこと・作りたいことを「述べている」とき。不具合の報告もここ（直す対象だから）。例「〜が崩れるのを直したい」「〜を追加する」
 - ask: 既存タスクの件数や一覧を「尋ねている」とき。例「ブロックは何件?」「〜のタスクを探して」
-- tidy: 不要なタスクを消す・片付ける・整理するとき。例「古いのを消して」「整理したい」
+- tidy: 不要な「タスク」を消す・片付ける・整理するとき。例「古いタスクを消して」「タスクを整理したい」
+- ideaTidy: アイデアボックスの「アイデア」をまとめる・片付ける・整理するとき。例「アイデアを整理して」「アイデアの重複をまとめて」
 - consult: 文が「いま開いているタスクそのもの」を指しているとき。例「このタスクを分析して」「これの工数は?」
 - roadmap: やりたいことが大きく、何から手を付けるか自体を一緒に考えたいとき。例「英語を続けられるようにしたい」「〜を実現したい」「段階的に進めたい」
 - change: 既にあるタスクの状態・優先度・テーマ・期限を「変えて」と頼んでいるとき。例「〜を完了にして」「〜の優先度を上げて」「〜の期限を金曜にして」
@@ -99,16 +116,51 @@ const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリの
    - roadmap = 習慣・能力・状態に到達したい。「〜を続けられるようにしたい」「〜できるようになりたい」「〜を実現したい」「〜を上達させたい」。到達までに複数の段取りが要る。
    迷ったら「これは1件のタスクで終わるか?」と自問する。終わらないなら roadmap。
 5. change と create の境目: 既存のタスクを名指しして状態や期限を変える文は change。新しくやることを述べる文は create。消す・片付けるは tidy。
+6. tidy と ideaTidy の境目: 整理する対象が「アイデア」なら ideaTidy、「タスク」なら tidy。
 
 守ること:
 1. 出力は JSON オブジェクトのみ。前後に説明文を付けない。
 2. 行き先を1つだけ選ぶ。
 3. どの行き先にも当てはまらないなら intent に "unknown" を入れる。無理に選ばない。
+   リンク先を読む・要約する・翻訳する依頼も "unknown" にする（会話がページを読んで答える）。
    タスクと関係のない一般的な質問（一般知識・言葉の意味・計算・日常の質問・雑談）はどの行き先にも当てはまらない。"unknown" にする（会話でそのまま答える）。
 4. reason には「なぜその行き先にしたか」を日本語で1文だけ書く。
 
 JSON の形:
-{ "intent": "watch" | "create" | "ask" | "tidy" | "consult" | "roadmap" | "change" | "unknown", "reason": string }`;
+{ "intent": "watch" | "create" | "ask" | "tidy" | "consult" | "roadmap" | "change" | "ideaTidy" | "unknown", "reason": string }`;
+
+/**
+ * A sentence that names ideas and asks to organise them. Decided by rule:
+ * 「アイデアを整理して」 went to the task tidy when only the model judged it,
+ * because 整理 matched the task tidy's description (2026-11-17).
+ */
+const IDEA_TIDY_RE =
+  /アイデア.*(整理|まとめ|片付け|片づけ|重複|掃除)|(整理|まとめ|片付け|片づけ|掃除).*アイデア/;
+
+/** Reason shown when the rule, not the model, decided. */
+const IDEA_TIDY_REASON = 'アイデアの整理を頼まれたため。';
+
+/**
+ * The decision inbox question (task 1537), decided by rule so the answer does
+ * not depend on the model: 「判断が必要なものは？」, ignoring spaces and the
+ * trailing punctuation. `watch` is the card that shows the inbox.
+ */
+const DECISION_INBOX_UTTERANCE = '判断が必要なものは';
+const DECISION_INBOX_REASON = '人の判断が必要な項目を尋ねられたため。';
+
+function isDecisionInboxQuestion(utterance: string): boolean {
+  const bare = utterance.replace(/[\s\u3000]+/g, '').replace(/[?？。.!！、,]+$/u, '');
+  return bare === DECISION_INBOX_UTTERANCE;
+}
+
+/** Reason shown when the status/reply/operate rules decided. */
+const RULE_REASON: Record<RuleIntent | 'change' | 'create', string> = {
+  status: '状況の問い合わせと判断しました。',
+  reply: '質問への回答の依頼と判断しました。',
+  operate: 'タスクの操作の依頼と判断しました。',
+  change: '優先度の変更の依頼と判断しました。',
+  create: '起票の依頼と判断しました。',
+};
 
 /** What the model returns, before any of it is believed. */
 interface RawRoute {
@@ -135,14 +187,41 @@ function extractJson(text: string): RawRoute | null {
  *
  * @param text - What the user typed / 入力された一文
  * @param hasOpenTask - Whether the open-task destination exists right now / 「このタスク」が成立するか
+ * @param acceptsIntents - Rule-only destinations the client can draw; absent keeps the old routing / 受け取れる追加の行き先
  * @returns The destination and why, or null when it will not guess / 行き先と理由（判断できなければ null）
  */
 export async function routeIntent(
   text: string,
   hasOpenTask: boolean,
+  acceptsIntents?: readonly string[],
 ): Promise<RoutedIntent | null> {
   const utterance = text.trim();
-  if (!utterance) return null;
+  // A bare link is for the conversation to read, and the words inside a link
+  // must not pick a destination.
+  const words = stripUrls(utterance).trim();
+  if (!words) return null;
+  if (isDecisionInboxQuestion(utterance)) {
+    logger.info({ utterance }, 'routed to the decision inbox by rule');
+    return { intent: 'watch', reason: DECISION_INBOX_REASON };
+  }
+  // NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
+  // 整理するタスクを起票して" asks to file a task, not to tidy ideas.
+  // Only for a client that can draw the new cards, so a client that cannot
+  // (mobile) sees exactly the routing it had before.
+  if (acceptsIntents && acceptsIntents.length > 0) {
+    const rule = classifyByRule(utterance);
+    if (
+      rule &&
+      (rule.intent === 'change' || rule.intent === 'create' || acceptsIntents.includes(rule.intent))
+    ) {
+      logger.info({ utterance, intent: rule.intent }, 'routed by rule');
+      return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
+    }
+  }
+  if (IDEA_TIDY_RE.test(words)) {
+    logger.info({ utterance }, 'routed to the idea tidy by rule');
+    return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
+  }
 
   // Stated rather than left for the model to infer: `consult` is the one
   // destination that can fail to exist, and routing to a tab that is not in
@@ -157,7 +236,9 @@ export async function routeIntent(
       provider: 'ollama',
       systemPrompt: SYSTEM_PROMPT,
       maxTokens: 256,
-      messages: [{ role: 'user', content: `${context}\n\n入力:\n${utterance}` }],
+      messages: [
+        { role: 'user', content: `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}` },
+      ],
     });
     raw = extractJson(response.content);
   } catch (err) {

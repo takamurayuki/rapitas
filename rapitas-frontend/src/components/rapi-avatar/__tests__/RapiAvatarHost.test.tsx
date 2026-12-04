@@ -19,7 +19,14 @@ const handleDismiss = vi.fn();
 
 /** What `useResumableExecutions` reports; replaced per test. */
 let executionState: {
-  executions: { id: number; taskId: number; taskTitle: string; status: string }[];
+  executions: {
+    id: number;
+    taskId: number;
+    taskTitle: string;
+    status: string;
+    workflowStatus?: string;
+    workflowMode?: string;
+  }[];
   runningCount: number;
   interruptedCount: number;
 };
@@ -103,6 +110,22 @@ const say = (what: string) => {
 };
 
 describe('the corner', () => {
+  // 2026-11-21: the home page's auto-run strip names the running task and its
+  // phase, so her bubble no longer repeats it.
+  it('does not speak about running agents', () => {
+    executionState = {
+      executions: [
+        { ...exec(1, 'running'), workflowStatus: 'in_progress', workflowMode: 'standard' },
+      ],
+      runningCount: 1,
+      interruptedCount: 0,
+    };
+    render(<RapiAvatarHost />);
+    expect(screen.queryByText('task 1')).toBeNull();
+    expect(screen.queryByText('rapiAvatar.message.running:1')).toBeNull();
+    expect(document.querySelector('[data-speech-bubble]')).toBeNull();
+  });
+
   // The whole point of the change: nothing is parked there any more.
   it('holds only the avatar until it is asked', () => {
     render(<RapiAvatarHost />);
@@ -114,7 +137,9 @@ describe('the corner', () => {
     render(<RapiAvatarHost />);
     fireEvent.click(avatarButton());
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByTestId('exec-1')).toBeTruthy();
+    // A running execution is named in her bubble, not carded in the chat
+    // (reported 2026-11-20).
+    expect(screen.queryByTestId('exec-1')).toBeNull();
   });
 
   it('closes again on a second click', () => {
@@ -195,11 +220,13 @@ describe('the corner', () => {
   });
 
   // Two things talking at once in one corner is what this removed.
+  // Uses interrupted work: running agents no longer speak (2026-11-21).
   it('hushes the bubble while the panel is up', () => {
+    executionState = { executions: [exec(1, 'interrupted')], runningCount: 0, interruptedCount: 1 };
     render(<RapiAvatarHost />);
-    expect(screen.getByText('rapiAvatar.message.running:1')).toBeTruthy();
+    expect(screen.getByText('rapiAvatar.message.waiting:1')).toBeTruthy();
     fireEvent.click(avatarButton());
-    expect(screen.queryByText('rapiAvatar.message.running:1')).toBeNull();
+    expect(screen.queryByText('rapiAvatar.message.waiting:1')).toBeNull();
   });
 });
 

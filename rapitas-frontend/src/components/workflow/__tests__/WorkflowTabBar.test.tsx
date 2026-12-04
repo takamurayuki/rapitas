@@ -64,3 +64,133 @@ describe('WorkflowTabBar regenerating indicator', () => {
     expect(queryByText('tabBar.regenerating')).toBeNull();
   });
 });
+
+const IMPLEMENT_TAB: WorkflowTab = {
+  id: 'implement',
+  label: 'Implement',
+  icon: () => null,
+  emptyText: 'empty',
+} as unknown as WorkflowTab;
+
+/**
+ * The implement tab has no artifact file, so its done check follows the status
+ * (2026-11-29, user request): checked once verify passed, not while a repair
+ * round is reworking the code even though verify.md still exists.
+ */
+describe('WorkflowTabBar implement tab done check', () => {
+  const renderImplement = (effectiveStatus: 'in_progress' | 'verify_done' | 'completed') =>
+    render(
+      <WorkflowTabBar
+        tabs={[IMPLEMENT_TAB]}
+        activeTab="implement"
+        tabStatus={{ research: true, question: false, plan: true, verify: true }}
+        effectiveStatus={effectiveStatus}
+        onTabChange={() => {}}
+      />,
+    );
+
+  it('shows the done check once verify passed', () => {
+    expect(
+      renderImplement('verify_done').container.querySelector('svg.text-green-500'),
+    ).not.toBeNull();
+  });
+
+  it('shows the done check when the task is completed', () => {
+    expect(
+      renderImplement('completed').container.querySelector('svg.text-green-500'),
+    ).not.toBeNull();
+  });
+
+  it('shows no done check while implementation is still in progress, even with a verify.md', () => {
+    expect(renderImplement('in_progress').container.querySelector('svg.text-green-500')).toBeNull();
+  });
+});
+
+describe('WorkflowTabBar implement tab and self-verification', () => {
+  const renderWith = (implementationVerified: boolean) =>
+    render(
+      <WorkflowTabBar
+        tabs={[IMPLEMENT_TAB]}
+        activeTab="implement"
+        tabStatus={{ research: true, question: false, plan: true, verify: false }}
+        effectiveStatus="in_progress"
+        onTabChange={() => {}}
+        implementationVerified={implementationVerified}
+      />,
+    );
+
+  it('shows the done check while in progress once self-verification passed on the current code', () => {
+    expect(renderWith(true).container.querySelector('svg.text-green-500')).not.toBeNull();
+  });
+
+  it('shows no done check while in progress without a fresh passing self-verification', () => {
+    expect(renderWith(false).container.querySelector('svg.text-green-500')).toBeNull();
+  });
+});
+
+const VERIFY_TAB: WorkflowTab = {
+  id: 'verify',
+  label: 'Verify',
+  icon: () => null,
+  emptyText: 'empty',
+} as unknown as WorkflowTab;
+
+/**
+ * Task 1688: a saved verify.md is not a pass. While the independent review has
+ * not decided, the verify tab says so instead of showing the done check.
+ */
+describe('WorkflowTabBar verify tab and the independent review', () => {
+  const renderVerify = (
+    effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
+    verifyReview: 'pending' | 'held' | null,
+    hasFile = true,
+  ) =>
+    render(
+      <WorkflowTabBar
+        tabs={[VERIFY_TAB]}
+        activeTab="verify"
+        tabStatus={{ research: true, question: false, plan: true, verify: hasFile }}
+        effectiveStatus={effectiveStatus}
+        verifyReview={verifyReview}
+        onTabChange={() => {}}
+      />,
+    );
+  const check = (r: ReturnType<typeof renderVerify>) =>
+    r.container.querySelector('svg.text-green-500');
+  const badge = (r: ReturnType<typeof renderVerify>) =>
+    r.queryByTestId('verify-review-badge')?.textContent ?? null;
+
+  it.each([
+    ['in_progress', 'pending', 'verifyReview.pending'],
+    ['in_progress', 'held', 'verifyReview.held'],
+    ['verify_done', 'held', 'verifyReview.held'],
+  ] as const)('%s + %s shows the review badge and no done check', (status, review, text) => {
+    const r = renderVerify(status, review);
+    expect(badge(r)).toBe(text);
+    expect(check(r)).toBeNull();
+  });
+
+  it.each(['verify_done', 'completed'] as const)('%s without a review shows the check', (s) => {
+    const r = renderVerify(s, null);
+    expect(check(r)).not.toBeNull();
+    expect(badge(r)).toBeNull();
+  });
+
+  // Sent back, or the backend restarted and lost the reservation.
+  it.each(['plan_approved', 'in_progress'] as const)(
+    '%s with a saved verify.md shows neither check nor badge',
+    (s) => {
+      const r = renderVerify(s, null);
+      expect(check(r)).toBeNull();
+      expect(badge(r)).toBeNull();
+    },
+  );
+
+  it('ignores a stale review value once the task was sent back', () => {
+    expect(badge(renderVerify('plan_approved', 'pending'))).toBeNull();
+  });
+
+  it('shows no check at verify_done without a verify.md', () => {
+    expect(check(renderVerify('verify_done', null, false))).toBeNull();
+  });
+});

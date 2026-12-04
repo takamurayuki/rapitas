@@ -7,121 +7,51 @@
  * "CONTRADICTION" so a plain includes() check always registered a row).
  * Own file — mock.module is process-global.
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
-
-const noopLogger = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
-mock.module('../../config/logger', () => ({ createLogger: () => noopLogger }));
-
-mock.module('./timeline', () => ({
-  appendEvent: mock(() => Promise.resolve({ id: 1 })),
-}));
-
-let searchResults: Array<{ knowledgeEntryId: number }> = [];
-mock.module('./rag/search', () => ({
-  vectorSearch: mock(() => Promise.resolve(searchResults)),
-}));
-
-let aiResponse = '判定: NO_CONTRADICTION';
-const sendAIMessage = mock(() => Promise.resolve({ content: aiResponse }));
-mock.module('../../utils/ai-client', () => ({ sendAIMessage }));
-
-interface EntryLike {
-  id: number;
-  title: string;
-  content: string;
-  decayScore: number;
-  contentHash: string;
-}
-
-// Distinct wording per id so isNearDuplicatePair's bigram-Jaccard check does
-// not flag the pair as a paraphrase before the LLM branch under test runs.
-const WORDING: Record<number, { title: string; content: string }> = {
-  1: { title: 'postgres接続プール枯渇の対処', content: 'コネクションプールの上限を引き上げる' },
-  2: { title: 'フロントエンドi18nキー欠落', content: '翻訳ファイルにキーを追加する' },
-};
-
-function entry(id: number, overrides: Partial<EntryLike> = {}): EntryLike {
-  const w = WORDING[id] ?? { title: `entry-${id}`, content: `content-${id}` };
-  return {
-    id,
-    title: w.title,
-    content: w.content,
-    decayScore: 0.5,
-    contentHash: `hash-${id}`,
-    ...overrides,
-  };
-}
-
-let entries: Map<number, EntryLike>;
-const contradictionCreateCalls: Array<Record<string, unknown>> = [];
-const contradictionDeleteCalls: Array<{ where: { id: number } }> = [];
-let existingContradiction: Record<string, unknown> | null = null;
-let openCount = 0;
-
-const entryUpdateMany = mock(() => Promise.resolve({ count: 2 }));
-
-mock.module('../../config/database', () => ({
-  prisma: {
-    knowledgeEntry: {
-      findUnique: mock((args: { where: { id: number } }) =>
-        Promise.resolve(entries.get(args.where.id) ?? null),
-      ),
-      update: mock(() => Promise.resolve({})),
-      updateMany: entryUpdateMany,
-    },
-    knowledgeContradiction: {
-      count: mock(() => Promise.resolve(openCount)),
-      findFirst: mock(() => Promise.resolve(existingContradiction)),
-      create: mock((args: { data: Record<string, unknown> }) => {
-        contradictionCreateCalls.push(args.data);
-        return Promise.resolve({ id: 1, ...args.data });
-      }),
-      delete: mock((args: { where: { id: number } }) => {
-        contradictionDeleteCalls.push(args);
-        return Promise.resolve({ id: args.where.id });
-      }),
-    },
-  },
-}));
-
-/** Structured CONTRADICTION response with both claims well over the length gate. */
-function structuredContradiction(confidence: number, description = '数値が食い違う'): string {
-  return [
-    '判定: CONTRADICTION',
-    '種類: factual',
-    '対立命題A: エントリAはコネクションプールの上限を引き上げるべきだと明確に主張している',
-    '対立命題B: エントリBはコネクションプールの上限を下げるべきだと明確に主張している',
-    '引用箇所A: services/db/pool.ts:12',
-    '引用箇所B: docs/db.md',
-    '適用時点A: 2026-09',
-    '適用時点B: 2026-08',
-    'コード版A: abc123',
-    'コード版B: def456',
-    `確信度: ${confidence}`,
-    `説明: ${description}`,
-  ].join('\n');
-}
+import { describe, test, expect, beforeEach } from 'bun:test';
+import {
+  appendEvent,
+  contradictionCreateCalls,
+  contradictionDeleteCalls,
+  entry,
+  entryUpdateMany,
+  resetMocks,
+  sendAIMessage,
+  state,
+  structuredContradiction,
+} from './contradiction.test-support';
 
 const { detectContradictions } = await import('./contradiction');
 
-beforeEach(() => {
-  entries = new Map([
-    [1, entry(1)],
-    [2, entry(2)],
-  ]);
-  searchResults = [{ knowledgeEntryId: 2 }];
-  contradictionCreateCalls.length = 0;
-  contradictionDeleteCalls.length = 0;
-  existingContradiction = null;
-  openCount = 0;
-  aiResponse = '判定: NO_CONTRADICTION';
-  sendAIMessage.mockClear();
-  entryUpdateMany.mockClear();
-});
+beforeEach(resetMocks);
 
 describe('detectContradictions', () => {
+  test('矛盾の照会中に教訓を取り消したら旧判定を保存しない', async () => {
+    state.entries.set(
+      2,
+      entry(2, { sourceType: 'supervisor_lesson', entryVersion: 1, validationStatus: 'pending' }),
+    );
+    state.aiResponse = structuredContradiction(0.9);
+    state.beforeVerdict = () => {
+      state.entries.get(2)!.validationStatus = 'rejected';
+    };
+    expect(await detectContradictions(1)).toBe(0);
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    expect(contradictionCreateCalls).toEqual([]);
+  });
+
+  test('取消済みの教訓を矛盾の候補として使わない', async () => {
+    state.entries.set(
+      2,
+      entry(2, { sourceType: 'supervisor_lesson', validationStatus: 'rejected' }),
+    );
+    state.aiResponse = structuredContradiction(0.9);
+    expect(await detectContradictions(1)).toBe(0);
+    expect(sendAIMessage).not.toHaveBeenCalled();
+    expect(contradictionCreateCalls).toEqual([]);
+  });
+
   test('LLM verdict NO_CONTRADICTION does not create a record', async () => {
-    aiResponse = '判定: NO_CONTRADICTION';
+    state.aiResponse = '判定: NO_CONTRADICTION';
 
     const count = await detectContradictions(1);
 
@@ -132,7 +62,7 @@ describe('detectContradictions', () => {
   test('LLM verdict NO_CONTRADICTION with a trailing explanation still skips the record', async () => {
     // The 174 backlog rows all carried a description saying "no contradiction
     // between either entry" — reproduces that shape to guard the fix.
-    aiResponse = '判定: NO_CONTRADICTION\n説明: どちらのエントリにも矛盾がない';
+    state.aiResponse = '判定: NO_CONTRADICTION\n説明: どちらのエントリにも矛盾がない';
 
     const count = await detectContradictions(1);
 
@@ -141,7 +71,7 @@ describe('detectContradictions', () => {
   });
 
   test('high-confidence structured CONTRADICTION creates a record and conflicts both entries', async () => {
-    aiResponse = structuredContradiction(0.9);
+    state.aiResponse = structuredContradiction(0.9);
 
     const count = await detectContradictions(1);
 
@@ -171,7 +101,7 @@ describe('detectContradictions', () => {
   });
 
   test('heading-only description ("**主な矛盾点：**"のみ) does not extract a usable claim', async () => {
-    aiResponse = [
+    state.aiResponse = [
       '判定: CONTRADICTION',
       '種類: factual',
       '対立命題A: **主な矛盾点：**',
@@ -186,7 +116,7 @@ describe('detectContradictions', () => {
   });
 
   test('low-confidence structured contradiction records a row but does NOT conflict the entries', async () => {
-    aiResponse = structuredContradiction(0.5);
+    state.aiResponse = structuredContradiction(0.5);
 
     const count = await detectContradictions(1);
 
@@ -198,7 +128,7 @@ describe('detectContradictions', () => {
   });
 
   test('a RESOLVED contradiction record short-circuits without calling the LLM', async () => {
-    existingContradiction = { id: 99, resolution: 'dismiss' };
+    state.existingContradiction = { id: 99, resolution: 'dismiss' };
 
     const count = await detectContradictions(1);
 
@@ -208,7 +138,7 @@ describe('detectContradictions', () => {
   });
 
   test('an unresolved pair whose content is unchanged still short-circuits', async () => {
-    existingContradiction = {
+    state.existingContradiction = {
       id: 88,
       resolution: null,
       entryAId: 1,
@@ -226,8 +156,8 @@ describe('detectContradictions', () => {
 
   test('content change on an unresolved pair triggers re-detection instead of short-circuiting', async () => {
     // entry 1's content was corrected since detection → its stored hash is stale.
-    entries.set(1, entry(1, { contentHash: 'hash-1-corrected' }));
-    existingContradiction = {
+    state.entries.set(1, entry(1, { contentHash: 'hash-1-corrected' }));
+    state.existingContradiction = {
       id: 77,
       resolution: null,
       entryAId: 1,
@@ -235,7 +165,7 @@ describe('detectContradictions', () => {
       contentHashAAtDetection: 'hash-1', // old hash, no longer matches
       contentHashBAtDetection: 'hash-2',
     };
-    aiResponse = structuredContradiction(0.9);
+    state.aiResponse = structuredContradiction(0.9);
 
     const count = await detectContradictions(1);
 
@@ -247,7 +177,7 @@ describe('detectContradictions', () => {
   });
 
   test('the open-contradiction cap stops before calling the LLM', async () => {
-    openCount = 3; // MAX_OPEN_PER_ENTRY default
+    state.openCount = 3; // MAX_OPEN_PER_ENTRY default
 
     const count = await detectContradictions(1);
 
@@ -256,7 +186,7 @@ describe('detectContradictions', () => {
   });
 
   test('a near-duplicate pair is deduped without an LLM call', async () => {
-    entries.set(2, entry(2, { title: 'entry-1', content: entries.get(1)!.content }));
+    state.entries.set(2, entry(2, { title: 'entry-1', content: state.entries.get(1)!.content }));
 
     const count = await detectContradictions(1);
 
@@ -271,5 +201,41 @@ describe('detectContradictions', () => {
 
     expect(count).toBe(0);
     expect(contradictionCreateCalls).toHaveLength(0);
+  });
+
+  /** 否定説明の応答は行の作成・知識の更新・イベント記録のいずれも起こさない。 */
+  async function expectNothingRecorded(response: string): Promise<void> {
+    state.aiResponse = response;
+    expect(await detectContradictions(1)).toBe(0);
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    expect(contradictionCreateCalls).toEqual([]);
+    expect(entryUpdateMany).not.toHaveBeenCalled();
+    expect(appendEvent).not.toHaveBeenCalled();
+  }
+
+  test('CONTRADICTION でも説明が「矛盾がない」なら記録しない', async () => {
+    await expectNothingRecorded(structuredContradiction(0.9, 'どちらのエントリにも矛盾がない'));
+  });
+
+  test('全角コロンの説明「矛盾しない」は低確信度でも記録しない', async () => {
+    await expectNothingRecorded(
+      structuredContradiction(0.5, '両立するため矛盾しない').replace('説明: ', '説明：'),
+    );
+  });
+
+  test('説明の2行目にある否定語でも記録しない', async () => {
+    await expectNothingRecorded(
+      structuredContradiction(0.9, '対象が異なる。\nしたがって矛盾しない。'),
+    );
+  });
+
+  test('主張文だけに否定語があり説明にない場合は記録する', async () => {
+    state.aiResponse = structuredContradiction(0.9).replace(
+      '主張している\n引用箇所A',
+      '主張し、他方とは矛盾しないとする\n引用箇所A',
+    );
+    expect(state.aiResponse).toContain('矛盾しない');
+    expect(await detectContradictions(1)).toBe(1);
+    expect(contradictionCreateCalls).toHaveLength(1);
   });
 });

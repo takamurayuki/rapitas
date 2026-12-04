@@ -16,12 +16,14 @@
  * route's) nor for HTTP mapping.
  */
 import { createLogger } from '../../config/logger';
+import { scopeTestCriteria } from '../intake/criteria-autofix';
 import {
   computeCriteriaRevision,
   criteriaListsOf,
   type CriteriaLists,
   type StoredCriteria,
 } from './task-criteria-revision';
+import { isVerifyReviewPending } from '../workflow/verify-review-pending';
 
 const log = createLogger('task-criteria-write');
 
@@ -60,6 +62,11 @@ export interface CriteriaWriteInput {
   reason?: string;
   /** Record acceptance_criteria_changed when any of the three lists changed (default true). */
   recordActivity?: boolean;
+  /**
+   * Save acceptance criteria exactly as given. For an undo only, which restores
+   * what was there; every other write has whole-suite demands narrowed.
+   */
+  keepWording?: boolean;
 }
 
 /** Outcome of writeTaskCriteria. */
@@ -131,8 +138,10 @@ export function criteriaFreezeReason(
   // A discarded verdict halts the task precisely so the person can fix the
   // criteria before restarting, even though it sits at verify_done.
   if (row.haltReason === JURY_RESULT_DISCARDED_HALT_REASON) return null;
-  // (a) the HTTP path writes verify_done BEFORE its jury runs, so this also
-  // covers "saved, about to be judged" — not only "judged, awaiting CI".
+  // (a) a verdict already acted on ("judged, awaiting CI" / done). NOTE: Since
+  // task 1687 the HTTP path writes verify_done only AFTER its jury passed;
+  // "saved, about to be judged" is covered by isVerifyReviewPending in
+  // writeTaskCriteria (an in-process signal, not a DB value).
   if (row.workflowStatus && FROZEN_WORKFLOW_STATUSES.has(row.workflowStatus)) {
     return 'review_in_progress';
   }
@@ -165,6 +174,11 @@ export async function writeTaskCriteria(
   }
   const frozen = criteriaFreezeReason(row);
   if (frozen) return { ok: false, reason: frozen, currentRevision: previousRevision };
+  // A verify.md saved and not yet judged (task 1687): the task is at
+  // in_progress, so only the in-process review signal shows it.
+  if (isVerifyReviewPending(input.taskId)) {
+    return { ok: false, reason: 'review_in_progress', currentRevision: previousRevision };
+  }
 
   const before = criteriaListsOf(row);
   const data: Record<string, string> = {};
@@ -172,8 +186,16 @@ export async function writeTaskCriteria(
   if (input.next.constraints !== undefined) {
     data.constraints = JSON.stringify(input.next.constraints);
   }
-  if (input.next.acceptanceCriteria !== undefined) {
-    data.acceptanceCriteria = JSON.stringify(input.next.acceptanceCriteria);
+  const asked = input.next.acceptanceCriteria;
+  if (asked !== undefined) {
+    const saved = input.keepWording ? asked : scopeTestCriteria(asked);
+    if (!sameList(asked, saved)) {
+      log.info(
+        { taskId: input.taskId, actor: input.actor, before: asked, after: saved },
+        '[criteria] Narrowed whole-suite criteria',
+      );
+    }
+    data.acceptanceCriteria = JSON.stringify(saved);
   }
   const stored = { ...row, ...data } as StoredCriteria;
   const after = criteriaListsOf(stored);

@@ -6,7 +6,8 @@
  *      through the ordinary bounded repair loop (blocked once exhausted);
  *  (b) override — proceed: record the decision as this exact artifact + diff's
  *      jury-gate completion, then publish (commit / PR / merge) in the
- *      background. The deterministic verification gate still runs inside
+ *      background. A hold at in_progress reaches verify_done in the same
+ *      write that clears it (review-hold-state.ts). The deterministic verification gate still runs inside
  *      commit/PR, so an override waives the review only, not lint/tsc/tests.
  * Not responsible for the HTTP guard (routes/workflow/review-hold.routes.ts).
  */
@@ -75,14 +76,16 @@ export async function resolveReviewHold(p: {
 }): Promise<ReviewHoldResolution> {
   const hold = await readReviewHold(p.taskId);
   if (!hold) return { ok: false, reason: 'not_held' };
+  // Task 1687: a hold sits at in_progress while its verify.md was never passed.
+  const heldAt = hold.heldAt ?? 'verify_done';
   // NOTE: The override's binding is resolved BEFORE the hold is cleared, so an
   // override that cannot name what it covers leaves the task held.
   const bound = p.action === 'override' ? await resolveOverrideBinding(p.taskId) : null;
   if (bound && 'missing' in bound) {
     await recordTransition({
       taskId: p.taskId,
-      fromStatus: 'verify_done',
-      toStatus: 'verify_done',
+      fromStatus: heldAt,
+      toStatus: heldAt,
       actor: 'user',
       cause: REVIEW_OVERRIDE_REFUSED_CAUSE,
       phase: 'verify',
@@ -99,8 +102,8 @@ export async function resolveReviewHold(p: {
   if (bound && hold.criteriaRevision && bound.target.criteriaRevision !== hold.criteriaRevision) {
     await recordTransition({
       taskId: p.taskId,
-      fromStatus: 'verify_done',
-      toStatus: 'verify_done',
+      fromStatus: heldAt,
+      toStatus: heldAt,
       actor: 'user',
       cause: REVIEW_OVERRIDE_REFUSED_CAUSE,
       phase: 'verify',
@@ -157,8 +160,10 @@ async function acceptHold(
   verifyContent: string,
 ): Promise<ReviewHoldResolution> {
   const reason = acceptedHoldReason(hold);
+  const heldAt = hold.heldAt ?? 'verify_done';
   const { attemptVerifyRepair } = await import('./verify-self-repair');
-  const repair = await attemptVerifyRepair(taskId, 'verify_done', reason, verifyContent).catch(
+  // The bounce starts where the hold sat (task 1687: in_progress for a review never passed).
+  const repair = await attemptVerifyRepair(taskId, heldAt, reason, verifyContent).catch(
     () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepair>>,
   );
   if (repair.stale) return { ok: true, action: 'accept', outcome: 'stale' };
@@ -170,8 +175,8 @@ async function acceptHold(
   if (!repair.cutoffRecorded) {
     await recordTransition({
       taskId,
-      fromStatus: 'verify_done',
-      toStatus: bounced ? repair.newStatus! : 'verify_done',
+      fromStatus: heldAt,
+      toStatus: bounced ? repair.newStatus! : heldAt,
       actor: 'user',
       cause: 'adversarial_review_failed',
       phase: 'verify',
@@ -189,7 +194,7 @@ async function acceptHold(
   log.info({ taskId, bounced }, '[review-hold] Hold accepted — findings sent to repair');
   return bounced
     ? { ok: true, action: 'accept', outcome: 'bounced', workflowStatus: repair.newStatus }
-    : { ok: true, action: 'accept', outcome: 'blocked', workflowStatus: 'verify_done' };
+    : { ok: true, action: 'accept', outcome: 'blocked', workflowStatus: heldAt };
 }
 
 async function overrideHold(

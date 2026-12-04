@@ -14,6 +14,22 @@ import { decideTerminalState } from './auto-merge-exhaustion';
 import { notify } from './auto-merge-notify';
 import { resolveIntegrationId } from '../github/pr-link';
 import { findScopedOpenPr } from '../github/pr-lookup';
+import { AWAITING_REQUIRED_MERGE_CAUSE } from './required-merge-hold';
+import { isGithubOutageHoldActive } from './github-outage/state';
+import type { OwnerRepoString } from '../github/owner-repo';
+import {
+  defaultCandidateDeps,
+  linkOf,
+  type CandidateDeps,
+  type PrLink,
+} from './auto-merge-candidate-link';
+
+/** The later of two optional dates. */
+function latestDate(a: Date | null, b: Date | null): Date | null {
+  if (!a) return b;
+  if (!b) return a;
+  return a.getTime() >= b.getTime() ? a : b;
+}
 
 const log = createLogger('workflow:auto-merge-candidates');
 
@@ -41,8 +57,22 @@ export interface Candidate {
   cwd: string;
   threshold: number;
   completedAt: Date | null;
+  /**
+   * When this wait for CI began: the latest merge hold, else completedAt.
+   * NOTE: completedAt alone can be from an earlier round — task 521's CI was
+   * declared a timeout on the first tick (2026-11-21).
+   */
+  waitSince?: Date | null;
   /** `merge`: merge on CI green, then complete. `pr`: complete on CI green (no merge). */
   mode: 'merge' | 'pr';
+  /**
+   * The GitHubIntegration of the PR row this candidate was selected from. With
+   * `prNumber` it names the one PR; the mirror sync and conflict lookup use it
+   * instead of re-deriving the repo from cwd (task 1537).
+   */
+  integrationId: number;
+  /** `owner/repo` of that row, passed to gh as `--repo` (task 1537). */
+  repository: OwnerRepoString;
 }
 
 /**
@@ -51,22 +81,32 @@ export interface Candidate {
  *
  * @returns Candidates for this tick. / 今tickの候補
  */
-export async function findCandidates(): Promise<Candidate[]> {
+export async function findCandidates(
+  deps: CandidateDeps = defaultCandidateDeps,
+): Promise<Candidate[]> {
   // Two link sources. pr-link.ts sets BOTH GitHubPullRequest.linkedTaskId AND the
   // Task.githubPrId fallback, but rows pulled in by a webhook sync (or created
   // when integration resolution failed at link time) have a NULL linkedTaskId
   // while task.githubPrId is still set. The watcher used to query only
   // linkedTaskId, so those PRs were invisible and never auto-merged (observed:
   // #211-#215, all CLEAN/MERGEABLE, linkedTaskId=null but task.githubPrId set).
-  const links = new Map<number, { prNumber: number; baseBranch: string | null }>();
+  const links = new Map<number, PrLink>();
+  const integrationSelect = { select: { ownerName: true, repositoryName: true } } as const;
 
   const openPrs = await prisma.gitHubPullRequest.findMany({
     where: { state: 'open', linkedTaskId: { not: null } },
-    select: { prNumber: true, baseBranch: true, linkedTaskId: true },
+    select: {
+      prNumber: true,
+      baseBranch: true,
+      linkedTaskId: true,
+      integrationId: true,
+      integration: integrationSelect,
+    },
   });
   for (const pr of openPrs) {
-    if (pr.linkedTaskId != null && !links.has(pr.linkedTaskId)) {
-      links.set(pr.linkedTaskId, { prNumber: pr.prNumber, baseBranch: pr.baseBranch });
+    const link = linkOf(pr.prNumber, pr);
+    if (pr.linkedTaskId != null && link && !links.has(pr.linkedTaskId)) {
+      links.set(pr.linkedTaskId, link);
     }
   }
 
@@ -100,7 +140,6 @@ export async function findCandidates(): Promise<Candidate[]> {
   for (const t of prTasks) {
     if (t.githubPrId == null) continue;
     const existing = links.get(t.id);
-    if (existing && existing.prNumber === t.githubPrId) continue;
     const repositoryUrl = t.theme?.repositoryUrl ?? null;
     const wd = t.workingDirectory ?? t.theme?.workingDirectory ?? null;
     const memoKey = `${repositoryUrl ?? ''}|${wd ?? ''}`;
@@ -120,10 +159,20 @@ export async function findCandidates(): Promise<Candidate[]> {
       );
       continue;
     }
+    // The same PR is the same (integrationId, prNumber) — a same number in another repo is not.
+    if (existing && existing.prNumber === t.githubPrId && existing.integrationId === integrationId)
+      continue;
     const row = await findScopedOpenPr(prisma, integrationId, t.githubPrId, {
       baseBranch: true,
+      integrationId: true,
+      linkedTaskId: true,
+      integration: integrationSelect,
     }).catch(() => null);
     if (!row) continue;
+    // A row already linked to another task belongs to that task (task 1537).
+    if (row.linkedTaskId != null && row.linkedTaskId !== t.id) continue;
+    const fallback = linkOf(t.githubPrId, row);
+    if (!fallback) continue;
     if (existing) {
       // The task has TWO open PRs (a re-run created a fresh PR while the old one
       // stayed open — observed: task 322 with #260 AND #262). Task.githubPrId is
@@ -142,10 +191,20 @@ export async function findCandidates(): Promise<Candidate[]> {
         });
       }
     }
-    links.set(t.id, { prNumber: t.githubPrId, baseBranch: row.baseBranch });
+    links.set(t.id, fallback);
   }
 
   const out: Candidate[] = [];
+  // Per tick: one `git remote` read per directory, however many candidates share it.
+  const checkoutRepoMemo = new Map<string, Promise<OwnerRepoString | null>>();
+  const repoOf = (dir: string) => {
+    let hit = checkoutRepoMemo.get(dir);
+    if (!hit) {
+      hit = deps.checkoutRepository(dir).catch(() => null);
+      checkoutRepoMemo.set(dir, hit);
+    }
+    return hit;
+  };
   for (const [taskId, link] of links) {
     const task = await resolveTaskForAutoMerge(taskId);
     if (!task) continue;
@@ -192,10 +251,23 @@ export async function findCandidates(): Promise<Candidate[]> {
     // instantly by hand from the primary checkout). Pick the first directory that
     // still EXISTS: the worktree if present, else the theme's stable primary
     // checkout, else the backend's own cwd.
-    const cwd = [task.workingDirectory, task.theme?.workingDirectory, process.cwd()].find(
-      (d): d is string => !!d && existsSync(d),
-    );
-    if (!cwd) continue;
+    // Task 1537: the directory must also be a checkout OF the selected PR's
+    // repository — the CI and local checks run there, and another checkout's
+    // results must never permit this PR's merge.
+    let cwd: string | undefined;
+    for (const d of [task.workingDirectory, task.theme?.workingDirectory, process.cwd()]) {
+      if (d && existsSync(d) && (await repoOf(d)) === link.repository) {
+        cwd = d;
+        break;
+      }
+    }
+    if (!cwd) {
+      log.warn(
+        { taskId, prNumber: link.prNumber, repository: link.repository },
+        '[auto-merge] No checkout of the PR repository found — holding the candidate until the next tick',
+      );
+      continue;
+    }
 
     // Terminally resolved (merged / CI-completed) or parked exhausted — skip.
     // A parked candidate is re-admitted only when its PR head commit changed.
@@ -225,7 +297,17 @@ export async function findCandidates(): Promise<Candidate[]> {
         },
       })
       .catch(() => 0);
-    if (blocked >= MAX_BLOCK_RETRIES) continue;
+    // NOTE: task 1731 — a PR held for a GitHub outage stays a candidate so it is re-checked after.
+    if (blocked >= MAX_BLOCK_RETRIES && !isGithubOutageHoldActive(taskId)) continue;
+
+    const held = await prisma.workflowTransition
+      .findFirst({
+        where: { taskId, cause: AWAITING_REQUIRED_MERGE_CAUSE },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      })
+      .catch(() => null);
+    const waitSince = latestDate(task.completedAt, held?.createdAt ?? null);
 
     const cfg = await prisma.agentExecutionConfig
       .findUnique({ where: { taskId }, select: { mergeCommitThreshold: true } })
@@ -245,7 +327,10 @@ export async function findCandidates(): Promise<Candidate[]> {
       cwd,
       threshold: cfg?.mergeCommitThreshold ?? 5,
       completedAt: task.completedAt,
+      waitSince,
       mode,
+      integrationId: link.integrationId,
+      repository: link.repository,
     });
   }
   return out;

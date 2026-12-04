@@ -11,9 +11,35 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { basename, extname, join, relative } from 'path';
+import { buildRunnerCommand, buildScriptTestCommands } from './file-scoped-runner';
+import { buildNodeTestCommand, isNodeTestFile } from './node-test-runner';
+import { isShellSafePath } from './shell-safe-path';
+
+export { detectFileScopedRunner, type FileScopedRunner } from './file-scoped-runner';
 
 /** Conventional test-file naming (foo.test.ts / foo.spec.tsx / .mts / .cjs …). */
 export const TEST_FILE_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+
+/** A file that imports Playwright's test runner is an E2E spec, not a unit test. */
+const PLAYWRIGHT_IMPORT_RE =
+  /from\s+['"]@playwright\/test['"]|require\(\s*['"]@playwright\/test['"]\s*\)/;
+
+/**
+ * Whether a test file is a Playwright spec. Unreadable files are not.
+ *
+ * NOTE: Temporaid task 1353 changed e2e/prediction.spec.ts and the gate ran it
+ * with `vitest run`, which does not include it and exits 1 with "No test files
+ * found", so the gate failed on every pass (2026-11-22). Running it under
+ * Playwright instead would need browsers and a dev server inside the gate;
+ * E2E is covered by the runtime browser check and CI.
+ */
+function isPlaywrightSpec(projectRoot: string, file: string): boolean {
+  try {
+    return PLAYWRIGHT_IMPORT_RE.test(readFileSync(join(projectRoot, file), 'utf8'));
+  } catch {
+    return false;
+  }
+}
 
 /** How deep to scan a tests/ tree for basename matches. */
 const TESTS_DIR_MAX_DEPTH = 5;
@@ -103,62 +129,60 @@ export function findRelatedTestFiles(projectRoot: string, projectRelFiles: strin
   return [...found].map((abs) => relative(projectRoot, abs).replace(/\\/g, '/')).sort();
 }
 
-/** The package-manager `exec` prefix for invoking a local bin, by lockfile. */
-function execPrefix(projectRoot: string): string {
-  if (existsSync(join(projectRoot, 'pnpm-lock.yaml'))) return 'pnpm exec';
-  if (existsSync(join(projectRoot, 'yarn.lock'))) return 'yarn exec';
-  return 'npx';
-}
-
-/** A test runner that can be scoped to individual files. */
-export type FileScopedRunner = 'bun' | 'vitest';
-
 /**
- * Detects which file-scopeable runner a project uses. The `package.json`
- * `test` script is checked FIRST because a project can have a `bun.lock`
- * present (e.g. generated as a CI side-effect) while its actual test runner
- * is vitest — trusting lockfile presence alone misclassified such projects
- * as bun and ran the wrong command (task 859).
- *
- * @param projectRoot - Nearest package.json dir / プロジェクトルート
- * @returns The detected runner, or null when undetectable / 検出結果
- */
-export function detectFileScopedRunner(projectRoot: string): FileScopedRunner | null {
-  let testScript = '';
-  try {
-    const pkg = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8')) as {
-      scripts?: Record<string, string>;
-    };
-    testScript = pkg.scripts?.test ?? '';
-  } catch {
-    testScript = '';
-  }
-  if (/\bvitest\b/.test(testScript)) return 'vitest';
-  if (/^bun test/.test(testScript)) return 'bun';
-  const usesBun =
-    existsSync(join(projectRoot, 'bun.lockb')) || existsSync(join(projectRoot, 'bun.lock'));
-  return usesBun ? 'bun' : null;
-}
-
-/**
- * Builds the shell command to run `files` under the runner detected for
- * `projectRoot`. Falls back to `bun test --isolate` when no runner is
- * detected, preserving the historical default for projects that can't be
- * classified (e.g. a directory with no package.json of its own).
+ * Builds the shell command to run `files`. `node:test` files run under
+ * `node --test`; the rest under the runner detected for `projectRoot`. A mix is
+ * chained with `&&`, so either failure is non-zero.
  *
  * @param projectRoot - Nearest package.json dir / プロジェクトルート
  * @param files - Test files relative to projectRoot / 実行対象のテストファイル
+ * @param cores - Logical cores (defaults to this host; tests inject) / 論理コア数
  * @returns Shell command string / 実行コマンド
  */
-export function buildFileScopedCommand(projectRoot: string, files: string[]): string {
-  const runner = detectFileScopedRunner(projectRoot);
-  const quoted = files.map((f) => `"${f}"`).join(' ');
-  if (runner === 'vitest') {
-    return `${execPrefix(projectRoot)} vitest run ${quoted}`;
-  }
-  // NOTE: --isolate gives each file its own module registry so mock.module
-  // state cannot leak across files — eliminates false failures from contamination.
-  return `bun test --isolate ${quoted}`;
+export function buildFileScopedCommand(
+  projectRoot: string,
+  files: string[],
+  cores?: number,
+): string {
+  const nodeFiles = files.filter((f) => isNodeTestFile(projectRoot, f));
+  if (nodeFiles.length === 0) return buildRunnerCommand(projectRoot, files, cores);
+  const others = files.filter((f) => !nodeFiles.includes(f));
+  const node = buildNodeTestCommand(nodeFiles, cores);
+  return others.length === 0
+    ? node
+    : `${node} && ${buildRunnerCommand(projectRoot, others, cores)}`;
+}
+
+/**
+ * The test files in scope: the agent's own changed tests + tests related (by
+ * basename) to its changed sources, split by runner. Paths the shell cannot
+ * take safely are set apart. Null when tests are off.
+ */
+function selectScopedTests(
+  projectRoot: string,
+  workdir: string,
+  relFiles: string[],
+): { nodeFiles: string[]; others: string[]; unsafe: string[]; hasNodeTests: boolean } | null {
+  const raw = process.env.RAPITAS_VERIFY_TESTS;
+  if (raw === '0' || raw === 'false') return null;
+  const projectRel = relFiles.map((f) =>
+    relative(projectRoot, join(workdir, f)).replace(/\\/g, '/'),
+  );
+  const changedTests = projectRel.filter((f) => TEST_FILE_RE.test(f));
+  const related = findRelatedTestFiles(projectRoot, projectRel);
+  const scoped = [...new Set([...changedTests, ...related])].filter(
+    (f) => !isPlaywrightSpec(projectRoot, f),
+  );
+  const unsafe = scoped.filter((f) => !isShellSafePath(f));
+  const safe = scoped.filter(isShellSafePath);
+  const nodeFiles = safe.filter((f) => isNodeTestFile(projectRoot, f));
+  return {
+    nodeFiles,
+    others: safe.filter((f) => !nodeFiles.includes(f)),
+    unsafe,
+    // An unsafe node test counts too: it must not let the full suite back in.
+    hasNodeTests: nodeFiles.length > 0 || unsafe.some((f) => isNodeTestFile(projectRoot, f)),
+  };
 }
 
 /**
@@ -175,10 +199,14 @@ export function buildFileScopedCommand(projectRoot: string, files: string[]): st
  *   the false failures caused by process-global mock contamination.
  * - vitest: ONE command for all files (vitest isolates per-file already), via
  *   `<pm> exec vitest run <files>`. Frontend (vitest/pnpm, no bun.lock) used to
- *   fall through to the full-suite branch below and gate on unrelated red tests.
+ *   fall through to the full-suite branch and gate on unrelated red tests.
  *
- * Other non-bun/non-vitest runners can't be file-scoped reliably here, so they
- * stay full-suite and opt-in (RAPITAS_VERIFY_TESTS=1).
+ * Other runners can't be file-scoped reliably, so they stay full-suite and
+ * opt-in (RAPITAS_VERIFY_TESTS=1) — but never once a `node:test` file is in
+ * scope; see findNotRunTests for what is then left out.
+ *
+ * `node:test` files get one command each (their TAP summary cannot be split by
+ * file) and need neither a `test` script nor a package.json (task 1610).
  *
  * @param projectRoot - Nearest package.json dir (test runner cwd) / プロジェクトルート
  * @param workdir - The agent's worktree root / worktree ルート
@@ -190,43 +218,53 @@ export function buildScopedTestCommands(
   workdir: string,
   relFiles: string[],
 ): string[] | null {
-  const raw = process.env.RAPITAS_VERIFY_TESTS;
-  if (raw === '0' || raw === 'false') return null;
+  const scope = selectScopedTests(projectRoot, workdir, relFiles);
+  if (!scope) return null;
+  const { nodeFiles, others, hasNodeTests } = scope;
+  const commands = [
+    ...nodeFiles.map((f) => buildNodeTestCommand([f])),
+    ...buildScriptTestCommands(
+      projectRoot,
+      others,
+      hasNodeTests ? undefined : process.env.RAPITAS_VERIFY_TESTS,
+    ),
+  ];
+  return commands.length > 0 ? commands : null;
+}
 
-  const pkgPath = join(projectRoot, 'package.json');
-  if (!existsSync(pkgPath)) return null;
-  let testScript = '';
-  try {
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
-    testScript = pkg.scripts?.test ?? '';
-    if (!testScript) return null;
-  } catch {
-    return null;
-  }
+/**
+ * Tests in scope whose path cannot be written into a command. They are never
+ * run, and the check must fail for them.
+ *
+ * @param projectRoot - Nearest package.json dir / プロジェクトルート
+ * @param workdir - The agent's worktree root / worktree ルート
+ * @param relFiles - Changed code files relative to workdir / 変更コードファイル
+ * @returns Test files relative to projectRoot / 安全に渡せないテスト
+ */
+export function findUnsafeTestPaths(
+  projectRoot: string,
+  workdir: string,
+  relFiles: string[],
+): string[] {
+  return selectScopedTests(projectRoot, workdir, relFiles)?.unsafe ?? [];
+}
 
-  // The set of test files in scope: the agent's own changed tests + tests
-  // related (by basename) to its changed sources. Shared by all file-scopeable
-  // runners; empty → the change has no covering test, so skip (don't full-suite).
-  const projectRel = relFiles.map((f) =>
-    relative(projectRoot, join(workdir, f)).replace(/\\/g, '/'),
-  );
-  const changedTests = projectRel.filter((f) => TEST_FILE_RE.test(f));
-  const related = findRelatedTestFiles(projectRoot, projectRel);
-  const scoped = [...new Set([...changedTests, ...related])];
-
-  // bun and vitest are both file-scopeable (default-on, never full-suite).
-  // NOTE: delegates to detectFileScopedRunner/buildFileScopedCommand so this
-  // decision lives in one place — a duplicate bun.lock-first check here once
-  // misclassified vitest projects that happen to also have a bun.lock (#859).
-  const runner = detectFileScopedRunner(projectRoot);
-  if (runner === 'bun' || runner === 'vitest') {
-    if (scoped.length === 0) return null;
-    return [buildFileScopedCommand(projectRoot, scoped)];
-  }
-
-  // Other non-bun/non-vitest runners can't be file-scoped reliably → full suite, opt-in only.
-  if (raw !== '1' && raw !== 'true') return null;
-  if (existsSync(join(projectRoot, 'pnpm-lock.yaml'))) return ['pnpm run test'];
-  if (existsSync(join(projectRoot, 'yarn.lock'))) return ['yarn run test'];
-  return ['npm run test'];
+/**
+ * Tests that are in scope next to `node:test` files but have no command: their
+ * runner cannot be scoped to files and the full suite is not allowed here.
+ *
+ * @param projectRoot - Nearest package.json dir / プロジェクトルート
+ * @param workdir - The agent's worktree root / worktree ルート
+ * @param relFiles - Changed code files relative to workdir / 変更コードファイル
+ * @returns Test files relative to projectRoot that will not run / 走らせないテスト
+ */
+export function findNotRunTests(
+  projectRoot: string,
+  workdir: string,
+  relFiles: string[],
+): string[] {
+  const scope = selectScopedTests(projectRoot, workdir, relFiles);
+  if (!scope || !scope.hasNodeTests || scope.others.length === 0) return [];
+  const commands = buildScriptTestCommands(projectRoot, scope.others, undefined);
+  return commands.length === 0 ? scope.others : [];
 }

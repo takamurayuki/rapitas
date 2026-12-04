@@ -21,7 +21,12 @@ import {
   surveyBacklog,
   ASSISTANT_CAPABILITIES,
 } from '../../services/assistant';
-import { MAX_TEXT_LENGTH } from './assistant-intake.routes';
+import { getDecisionList } from '../../services/supervision/decision-inbox-service';
+import { MAX_TEXT_LENGTH, collectEvidence } from './assistant-intake.routes';
+import type { EvidenceView } from '../../services/assistant/evidence';
+
+/** Tasks in the supervision survey that get evidence (each costs a recall). */
+const SUPERVISION_EVIDENCE_TASKS = 5;
 
 export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
   .post(
@@ -45,7 +50,10 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
         return { success: true, available: false };
       }
 
-      const { total, rows } = await runTaskQuery(read.query);
+      const [{ total, rows }, evidence] = await Promise.all([
+        runTaskQuery(read.query),
+        collectEvidence({ kind: 'status', text: body.text }),
+      ]);
 
       await recordAction({
         capabilityId: 'task.query',
@@ -63,6 +71,8 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
         total,
         rows,
         unclear: read.unclear,
+        // Past knowledge that bears on the question (task 1606); the counts above stay DB-only.
+        evidence: evidence.view,
       };
     },
     {
@@ -82,6 +92,29 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
    */
   .get('/supervision', async () => {
     const survey = await surveyBacklog();
+    // Evidence for the first few distinct tasks only (task 1606); the rest are counted.
+    const seen = new Map<
+      number,
+      { id: number; title: string; themeId: number | null; category: string }
+    >();
+    for (const f of survey.categories) {
+      for (const t of f.tasks) {
+        if (!seen.has(t.id)) seen.set(t.id, { ...t, category: f.category });
+      }
+    }
+    const picked = [...seen.values()].slice(0, SUPERVISION_EVIDENCE_TASKS);
+    const views = await Promise.all(
+      picked.map((t) =>
+        collectEvidence({
+          kind: 'status',
+          text: `${t.category}: ${t.title}`,
+          taskId: t.id,
+          themeId: t.themeId,
+        }),
+      ),
+    );
+    const byTask: Record<number, EvidenceView> = {};
+    picked.forEach((t, i) => (byTask[t.id] = views[i].view));
     await recordAction({
       capabilityId: 'task.supervise',
       status: 'executed',
@@ -91,7 +124,15 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
         byCategory: Object.fromEntries(survey.categories.map((c) => [c.category, c.total])),
       },
     });
-    return { success: true, ...survey };
+    // "判断が必要なものは？" is answered from the decision inbox. Best-effort: the
+    // survey above must still be returned if the inbox read fails (e.g. gh is down).
+    const decisions = await getDecisionList().catch(() => null);
+    return {
+      success: true,
+      ...survey,
+      evidence: { byTask, omitted: seen.size - picked.length },
+      decisions,
+    };
   })
 
   /**
@@ -104,11 +145,18 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
   .post(
     '/route',
     async ({ body }) => {
-      const routed = await routeIntent(body.text, body.hasOpenTask ?? false);
+      // NOTE: acceptsIntents (task 1604) lets the web ask for the status,
+      // reply and operate cards; a client that omits it (mobile) is routed
+      // exactly as before.
+      const routed = await routeIntent(body.text, body.hasOpenTask ?? false, body.acceptsIntents);
       await recordAction({
         capabilityId: 'assistant.route',
         status: routed ? 'executed' : 'refused',
-        args: { text: body.text, hasOpenTask: body.hasOpenTask ?? false },
+        args: {
+          text: body.text,
+          hasOpenTask: body.hasOpenTask ?? false,
+          ...(body.acceptsIntents ? { acceptsIntents: body.acceptsIntents } : {}),
+        },
         ...(routed ? { result: routed } : { errorMessage: 'no destination' }),
       });
       return routed ? { success: true, routed: true, ...routed } : { success: true, routed: false };
@@ -117,6 +165,7 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
       body: t.Object({
         text: t.String({ minLength: 1, maxLength: MAX_TEXT_LENGTH }),
         hasOpenTask: t.Optional(t.Boolean()),
+        acceptsIntents: t.Optional(t.Array(t.String({ maxLength: 20 }), { maxItems: 10 })),
       }),
     },
   )

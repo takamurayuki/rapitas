@@ -42,6 +42,8 @@ mock.module('./task-budget', () => ({
     if (lifetimeUsd instanceof Error) throw lifetimeUsd;
     return lifetimeUsd;
   },
+  resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+  taskBudgetHardMultiple: () => 2,
 }));
 
 const {
@@ -167,6 +169,22 @@ describe('reportLifetimeSpendNotice', () => {
     findManyMock.mockResolvedValueOnce([]);
     lifetimeUsd = 17.46;
     expect(await reportLifetimeSpendNotice(1214, 'in_progress')).toBe(15);
+  });
+
+  // 呼び出し元が読んだ値があれば読み直さない（タスク1694）。読めば例外になる。
+  test('渡された生涯費用を使い、費用を読まない', async () => {
+    findManyMock.mockResolvedValueOnce([]);
+    lifetimeUsd = new Error('must not read');
+    expect(await reportLifetimeSpendNotice(1214, 'in_progress', 31)).toBe(30);
+    const [args] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
+    expect(args).toMatchObject({ metadata: { tier: 30, lifetimeUsd: 31 } });
+  });
+
+  test('渡された値が0でも読み直さない', async () => {
+    findManyMock.mockResolvedValueOnce([]);
+    lifetimeUsd = 99;
+    expect(await reportLifetimeSpendNotice(1214, 'in_progress', 0)).toBeNull();
+    expect(recordTransitionMock).not.toHaveBeenCalled();
   });
 
   // ディスパッチ判定の中から呼ばれる。費用が読めないことで配車を壊してはいけない。

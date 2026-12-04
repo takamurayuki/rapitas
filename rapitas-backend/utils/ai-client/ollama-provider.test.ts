@@ -70,6 +70,21 @@ describe('callOllama — deterministic request body', () => {
   });
 });
 
+describe('callOllama — reported model', () => {
+  it.each(['http://localhost:8922', 'http://localhost:11434'])(
+    '%s: returns the model the response names, never the requested one',
+    async (baseUrl) => {
+      const ask = () => callOllama(baseUrl, 'asked-for', [{ role: 'user', content: 'q' }]);
+      expect((await ask()).modelName).toBeUndefined();
+
+      const named = { ...(await okResponse().json()), model: 'answered:3b' };
+      // @ts-expect-error test stub
+      globalThis.fetch = mock(async () => ({ ...okResponse(), json: async () => named }));
+      expect((await ask()).modelName).toBe('answered:3b');
+    },
+  );
+});
+
 describe('callOllama — response parsing', () => {
   it('extracts content and tokensUsed from the llama-server (OpenAI-shaped) response', async () => {
     // @ts-expect-error test stub

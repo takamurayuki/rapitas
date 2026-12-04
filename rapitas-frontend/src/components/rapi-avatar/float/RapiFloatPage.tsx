@@ -10,10 +10,14 @@
  * — so she looks and behaves as she did, only drawn above the header and the
  * in-app browser instead of under them.
  *
+ * Being its own document, it also keeps its own `data-app-hidden`, so the
+ * paused-while-unseen styles follow this window and not the main one.
+ *
  * Not responsible for where the window is or which clicks reach it — the
  * Rust side (`rapi_float.rs`) owns both, from the rectangles reported here.
  */
 import { useEffect, useState, type ReactNode } from 'react';
+import AppVisibilityBridge from '@/components/common/AppVisibilityBridge';
 import { useStaleDocumentReload } from '@/app/pomodoro-float/_hooks/use-stale-document-reload';
 import { RapiEnvironmentProvider } from './rapi-environment';
 import {
@@ -96,24 +100,32 @@ export function RapiFloatPage({ children }: { children: ReactNode }) {
   const inert = location?.inert ?? false;
   // No rectangles while inert: the Rust side then passes every press
   // through to the main window, so she can be neither pressed nor dragged.
-  useFloatHitRects(shown && !inert);
+  useFloatHitRects(shown && !inert, undefined, location?.cutouts);
   useLinksOpenInMain();
   useThemeClass(location?.dark);
 
-  // Nothing until the main window has spoken: drawn with a guessed theme
-  // and no location, she would flash the wrong colours and offer nothing
-  // about the task that is open.
-  if (!location) return null;
   return (
-    <RapiEnvironmentProvider value={{ ...location, floating: true }}>
-      {/* Hidden, not unmounted: what was typed and any request in flight
-          outlive a dialog opening in the main window. */}
-      <div
-        data-rapi-float-shown={shown}
-        style={!shown ? { visibility: 'hidden' } : inert ? { pointerEvents: 'none' } : undefined}
-      >
-        {children}
-      </div>
-    </RapiEnvironmentProvider>
+    <>
+      {/* Outside the location condition: this window can be covered or
+          minimised before the main window has spoken. */}
+      <AppVisibilityBridge />
+      {/* Nothing of hers until the main window has spoken: drawn with a guessed
+          theme and no location, she would flash the wrong colours and offer
+          nothing about the task that is open. */}
+      {location && (
+        <RapiEnvironmentProvider value={{ ...location, floating: true }}>
+          {/* Hidden, not unmounted: what was typed and any request in flight
+              outlive a dialog opening in the main window. */}
+          <div
+            data-rapi-float-shown={shown}
+            style={
+              !shown ? { visibility: 'hidden' } : inert ? { pointerEvents: 'none' } : undefined
+            }
+          >
+            {children}
+          </div>
+        </RapiEnvironmentProvider>
+      )}
+    </>
   );
 }

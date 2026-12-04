@@ -11,10 +11,10 @@
  * in-file table of contents; other callers omit them.
  */
 
+import { isCentredColumnCell, rehypeTableColumnAlign } from './table-column-align';
 import { isValidElement, memo, useMemo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import {
-  isIconOnlyCellContent,
   renderTableCellContent,
   renderTextWithEmojiIcons,
   unwrapFullQuotes,
@@ -179,7 +179,7 @@ function MarkdownViewImpl({
         const content = unwrapFullQuotes(children);
         return (
           <th
-            className="px-2 py-1 text-left align-top text-xs font-medium text-zinc-600 dark:text-zinc-300 whitespace-nowrap"
+            className={`px-2 py-1 ${isCentredColumnCell(props) ? 'text-center' : 'text-left'} align-top text-xs font-medium text-zinc-600 dark:text-zinc-300 whitespace-nowrap`}
             {...props}
           >
             {renderTableCellContent(content)}
@@ -190,7 +190,7 @@ function MarkdownViewImpl({
         const content = unwrapFullQuotes(children);
         return (
           <td
-            className={`px-2 py-1 align-top text-zinc-700 dark:text-zinc-300 whitespace-normal [overflow-wrap:anywhere] [&_code]:text-[0.8em] [&_code]:break-all ${isIconOnlyCellContent(content) ? 'text-center' : ''}`}
+            className={`px-2 py-1 align-top text-zinc-700 dark:text-zinc-300 whitespace-normal [overflow-wrap:anywhere] [&_code]:text-[0.8em] [&_code]:break-all ${isCentredColumnCell(props) ? 'text-center' : ''}`}
             {...props}
           >
             {renderTableCellContent(content)}
@@ -280,7 +280,11 @@ function MarkdownViewImpl({
 
   return (
     <div className={`${PROSE_CLASS} ${densityClass(density)} ${className}`} data-density={density}>
-      <ReactMarkdown remarkPlugins={remarkPluginsFor(density)} components={components}>
+      <ReactMarkdown
+        remarkPlugins={remarkPluginsFor(density)}
+        rehypePlugins={[rehypeTableColumnAlign]}
+        components={components}
+      >
         {content}
       </ReactMarkdown>
     </div>

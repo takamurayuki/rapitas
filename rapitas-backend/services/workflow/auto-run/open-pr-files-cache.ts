@@ -3,17 +3,15 @@
  *
  * Lists a theme's OPEN auto-created PRs (GitHubPullRequest state='open' with a
  * linkedTaskId belonging to the theme) and fetches each PR's changed files via
- * `gh pr view <n> --json files,state`, memoized per repository and PR with a TTL so the
- * 12-second scheduler tick never stampedes the GitHub API. gh failures are
- * fail-open (empty file list → no deferral) — a broken gh must not stop task
- * selection.
- * Not responsible for overlap decisions — see auto-run-selection.ts.
+ * `gh pr view`, memoized per repository and PR. CI-wait selection requires a fresh,
+ * confirmed diff. Ordinary selection can use a stale or unavailable snapshot.
  */
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
 import { readExhaustionRecord } from '../auto-merge-exhaustion';
+import { loadOpenPrRows } from './tick-reads';
 
 const execAsync = promisify(exec);
 const log = createLogger('workflow:open-pr-files-cache');
@@ -34,6 +32,7 @@ interface CacheEntry {
   state: string | null;
   /** Head commit SHA (headRefOid), read alongside files/state in the same gh call. */
   headSha: string | null;
+  filesKnown: boolean;
   expiresAt: number;
 }
 
@@ -47,19 +46,10 @@ const cache = new Map<string, CacheEntry>();
  */
 const refreshing = new Map<string, Promise<CacheEntry>>();
 
-// Concurrency cap: a theme with many open auto-PRs (observed 2026-09-18/19: 57
-// distinct PR numbers queried within one 5-minute window) previously fired one
-// parallel `gh pr view` process PER open PR on every cache-refresh — a burst
-// of dozens of simultaneous CLI spawns stampeding local CPU, mirroring the
-// exact class of problem claude-cli-provider.ts's MAX_CONCURRENT already
-// solves for aux-AI calls. Serialize to a small pool instead.
+// Bound simultaneous `gh` processes when many PR snapshots expire together.
 const MAX_CONCURRENT_GH_CALLS = Number(process.env.RAPITAS_PR_FILES_CACHE_CONCURRENCY) || 4;
 
-/**
- * Runs `fn` over `items`, at most `limit` calls in flight at once, preserving
- * result order. A hand-rolled pool (no dependency) mirroring the acquire/
- * release slot pattern already used for aux-CLI concurrency.
- */
+/** Run up to `limit` lookups in parallel, preserving input order. */
 async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
@@ -109,36 +99,45 @@ const defaultDeps: PrFilesDeps = {
   now: () => Date.now(),
 };
 
-/**
- * The theme's open auto-created PRs (state='open' + linkedTaskId in the
- * theme's tasks). No relation is assumed between the PR and Task tables —
- * task ids are collected first, mirroring pr-duplicate-guard's query shape.
- *
- * @param prisma - Prisma client / Prismaクライアント
- * @param themeId - Theme whose tasks to scan / 対象テーマ
- * @returns Open auto-PRs, [] on any DB error (fail-open) / オープン自動PR一覧
- */
+/** テーマ内のタスクに紐づく open PR。DB の照会に失敗した場合は空配列を返す。 */
 export async function getOpenAutoPrsForTheme(
   prisma: PrismaClient,
   themeId: number,
   deps: PrFilesDeps = defaultDeps,
 ): Promise<OpenAutoPr[]> {
+  return openAutoPrsForThemes(prisma, themeId, [themeId], undefined, deps);
+}
+
+/** 同一リポジトリの全テーマから、スコープ判定に使う open PR を返す。 */
+export async function getOpenAutoPrsForRepository(
+  prisma: PrismaClient,
+  themeId: number,
+  cwd?: string | null,
+  deps: PrFilesDeps = defaultDeps,
+): Promise<OpenAutoPr[]> {
+  const { repositoryThemeIds } = await import('./parallel/repository-peers');
+  const repo = await repositoryThemeIds(prisma, themeId, cwd);
+  return openAutoPrsForThemes(prisma, themeId, repo.themeIds, repo.cwd ?? undefined, deps);
+}
+
+async function openAutoPrsForThemes(
+  prisma: PrismaClient,
+  themeId: number,
+  themeIds: number[],
+  knownCwd: string | undefined,
+  deps: PrFilesDeps,
+): Promise<OpenAutoPr[]> {
   try {
-    const tasks = await prisma.task.findMany({
-      where: { themeId },
-      select: { id: true },
-    });
-    if (tasks.length === 0) return [];
-    const rows = await prisma.gitHubPullRequest.findMany({
-      where: { state: 'open', linkedTaskId: { in: tasks.map((t) => t.id) } },
-      select: { prNumber: true, linkedTaskId: true, createdAt: true },
-    });
+    const rows = await loadOpenPrRows(prisma, themeIds);
     if (rows.length === 0) return rows;
-    const theme = await prisma.theme.findUnique({
-      where: { id: themeId },
-      select: { workingDirectory: true },
-    });
-    const cwd = theme?.workingDirectory;
+    const cwd =
+      knownCwd ??
+      (
+        await prisma.theme.findUnique({
+          where: { id: themeId },
+          select: { workingDirectory: true },
+        })
+      )?.workingDirectory;
     if (!cwd) return rows;
     const snapshots = await mapWithConcurrency(rows, MAX_CONCURRENT_GH_CALLS, (row) =>
       getPrSnapshot(cwd, row.prNumber, deps),
@@ -198,6 +197,18 @@ export async function getPrChangedFiles(
   return ['CLOSED', 'MERGED'].includes(snapshot.state ?? '') ? [] : snapshot.files;
 }
 
+/** 読み取れた現行の open PR の差分。更新待ちと照会失敗は null を返す。 */
+export async function getCurrentCiWaitPrFiles(
+  cwd: string,
+  prNumber: number,
+  deps: PrFilesDeps = defaultDeps,
+): Promise<string[] | null> {
+  const snapshot = await getPrSnapshot(cwd, prNumber, deps);
+  return snapshot.expiresAt > deps.now() && snapshot.state === 'OPEN' && snapshot.filesKnown
+    ? snapshot.files
+    : null;
+}
+
 async function getPrSnapshot(
   cwd: string,
   prNumber: number,
@@ -208,14 +219,7 @@ async function getPrSnapshot(
   const hit = cache.get(key);
   if (hit && hit.expiresAt > now) return hit;
 
-  // Stale-while-revalidate. This is read on the auto-run scheduler's 12-second
-  // advance path (auto-run-advance-scope.ts queries every open auto-PR), so a
-  // blocking refresh puts a GitHub round-trip per PR — four at a time — inside
-  // the tick. Measured 2026-10-06: 116 "Slow theme advance" warnings in one
-  // backend session, 429.8 s in total, median 3.5 s and up to 9.9 s per tick,
-  // while the backend held 44% of a core. A PR's file list only changes when
-  // someone pushes, so serving the previous answer for the length of one refresh
-  // costs nothing a 60-second TTL was not already accepting.
+  // Refresh in the background once the TTL expires to keep GitHub latency out of the tick.
   if (hit) {
     void refreshSnapshot(key, cwd, prNumber, deps).catch(() => {
       // fetchSnapshot never rejects; this only guards a future refactor from
@@ -253,6 +257,7 @@ async function fetchSnapshot(
   let files: string[] = [];
   let state: string | null = null;
   let headSha: string | null = null;
+  let filesKnown = false;
   try {
     const stdout = await deps.execGh(
       `${ghPath()} pr view ${prNumber} --json files,state,headRefOid`,
@@ -266,10 +271,18 @@ async function fetchSnapshot(
     state = typeof parsed.state === 'string' ? parsed.state.toUpperCase() : null;
     files = (parsed.files ?? []).map((f) => (f.path ?? '').trim()).filter((p) => p.length > 0);
     headSha = typeof parsed.headRefOid === 'string' && parsed.headRefOid ? parsed.headRefOid : null;
+    filesKnown =
+      headSha !== null && Array.isArray(parsed.files) && files.length === parsed.files.length;
   } catch (err) {
     log.warn({ err, prNumber }, '[pr-files] gh pr view --json files failed — treating as empty');
   }
-  const entry = { files, state, headSha, expiresAt: deps.now() + PR_FILES_CACHE_TTL_MS };
+  const entry = {
+    files,
+    state,
+    headSha,
+    filesKnown,
+    expiresAt: deps.now() + PR_FILES_CACHE_TTL_MS,
+  };
   cache.set(key, entry);
   return entry;
 }

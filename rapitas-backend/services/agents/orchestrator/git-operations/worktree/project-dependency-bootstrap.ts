@@ -31,7 +31,8 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
+import { projectRootOf } from './node-modules-workspace-links';
 import { createLogger } from '../../../../../config/logger';
 import { linkNodeModules, worktreeHasUsableModules, holdsRealInstall } from './node-modules-link';
 import {
@@ -68,13 +69,7 @@ export interface BootstrapResult {
  * @param worktreePath - Worktree (or project) path / worktree のパス
  * @returns Owning project root, or the path itself when it is not a worktree / 所有プロジェクトのルート
  */
-export function projectRootOf(worktreePath: string): string {
-  for (const marker of [`${sep}.worktrees${sep}`, '/.worktrees/']) {
-    const idx = worktreePath.indexOf(marker);
-    if (idx > 0) return worktreePath.slice(0, idx);
-  }
-  return worktreePath;
-}
+export { projectRootOf };
 
 /** Fingerprint recorded by the last successful install in `dir`. */
 function recordedFingerprint(dir: string): string {
@@ -237,6 +232,21 @@ export async function bootstrapProjectDependencies(
       // a gate that measures and one that can only say "unverifiable".
       detail: prisma.action === 'skipped' ? links : `${links}; prisma ${prisma.action}`,
     };
+  }
+
+  // A project whose only manifests are in sub-packages (trendline: a Go root
+  // with web/package.json) has no root manifest but does have installed trees
+  // at its root. Link those; returning "no manifest" left every task worktree
+  // without web/node_modules, so `next build` and ESLint could not run
+  // (2026-11-20).
+  if (root !== worktreePath) {
+    const linked = linkNodeModules(root, worktreePath);
+    if (linked.length > 0) {
+      logger.info(
+        `[projectBootstrap] linked ${linked.length} sub-package node_modules into ${worktreePath}`,
+      );
+      return { action: 'linked', detail: `${linked.length} link(s): ${linked.join(', ')}` };
+    }
   }
 
   // Legacy path: a project scaffolded as docs-only has no root manifest until

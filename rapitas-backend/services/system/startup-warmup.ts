@@ -17,6 +17,8 @@ import { startWorkflowReconciler } from '../workflow/workflow-reconciler';
 import { BehaviorScheduler } from '../../src/services/behavior-scheduler';
 import { initializeMemorySystem } from '../memory';
 import { startSupervisionHeartbeatScheduler } from '../supervision';
+import { startDecisionInboxScheduler } from '../supervision/decision-inbox-service';
+import { startShadowAnswerScheduler } from '../supervision/shadow/shadow-scheduler';
 import { startWorkerHealthAlertScheduler } from '../agents/worker-health/worker-health-alert-service';
 import { startAutoRestartMergedCodeScheduler } from '../scheduling/auto-restart-merged-code';
 import { startBacklogScheduler } from '../scheduling/backlog-scheduler';
@@ -28,6 +30,8 @@ import { startBackupScheduler } from './backup-scheduler';
 import { startCpuUsageMonitorIfEnabled } from './cpu-usage-monitor';
 import { startEventLoopLagWatchdog } from './event-loop-lag-watchdog';
 import { startResourceTelemetryIfEnabled } from './resource-telemetry';
+import { WorkflowQueueService } from '../workflow/workflow-queue';
+import { startHomeStateWatcher } from '../communication/home-state/home-state-watcher';
 
 const log = createLogger('server');
 
@@ -61,6 +65,14 @@ const runStartupWarmup = async (): Promise<void> => {
       await yieldToLoop();
     }
   };
+  // Notes stage 1: initial placement, placement check, deliverable check.
+  const startNotesJobsTask = async () => {
+    const [{ startNotesJobs }, { prisma }] = await Promise.all([
+      import('../notes/jobs/notes-jobs'),
+      import('../../config/database'),
+    ]);
+    startNotesJobs(prisma as never);
+  };
   const recoverRuntimeServerRegistryTask = async () => {
     const { recoverRuntimeServerRegistry } =
       await import('../agents/verification/runtime-smoke/worktree-server-registry');
@@ -86,10 +98,22 @@ const runStartupWarmup = async (): Promise<void> => {
     ['worker-health-alert-scheduler', () => startWorkerHealthAlertScheduler()],
     ['auto-merge-watcher', () => AutoMergeWatcher.getInstance().start()],
     ['workflow-reconciler', () => startWorkflowReconciler()],
-    ['resource-telemetry', () => startResourceTelemetryIfEnabled()],
+    // The process-tree snapshot (one CIM call) only runs while the gate could
+    // hold at all: at parallelism 1 it never does (task 1553).
+    [
+      'resource-telemetry',
+      () =>
+        startResourceTelemetryIfEnabled(undefined, {
+          shouldSample: () => WorkflowQueueService.getInstance().getMaxConcurrency() > 1,
+        }),
+    ],
     ['cpu-usage-monitor', () => startCpuUsageMonitorIfEnabled()],
     ['supervision-heartbeat-scheduler', () => startSupervisionHeartbeatScheduler()],
+    ['decision-inbox-scheduler', () => startDecisionInboxScheduler()],
+    ['shadow-answer-scheduler', () => startShadowAnswerScheduler()],
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
+    ['notes-jobs', () => startNotesJobsTask()],
+    ['home-state-watcher', () => startHomeStateWatcher()],
   ]);
   markWarmupComplete();
   log.info('Startup warm-up complete');

@@ -59,6 +59,8 @@ let notificationRows = new Map<string, { id: number }>();
 let tasksById = new Map<number, TaskFixture>();
 let userSettingsRow: Record<string, boolean | null> | null = null;
 let blockedCountByTask = new Map<number, number>();
+/** Latest `verify_awaiting_required_merge` transition per task. */
+let heldAtByTask = new Map<number, Date>();
 let agentConfigByTask = new Map<number, { mergeCommitThreshold: number } | null>();
 
 const notificationCreate = mock(() => Promise.resolve({}));
@@ -66,9 +68,17 @@ const decideTerminalState = mock(() =>
   Promise.resolve<{ skip: boolean; kind?: string; reason?: string }>({ skip: false }),
 );
 
+/** Task 1537: every PR row carries its integration; integration N is repository `owner/repoN`. */
+const DEFAULT_REPO_ID = 1;
+const withRepo = (id: number) => ({
+  integrationId: id,
+  integration: { ownerName: 'owner', repositoryName: `repo${id}` },
+});
+
 const mockPrisma = {
   gitHubPullRequest: {
-    findMany: () => Promise.resolve(openPrRows),
+    findMany: () =>
+      Promise.resolve(openPrRows.map((r) => ({ ...withRepo(DEFAULT_REPO_ID), ...r }))),
     // Mirrors Prisma findFirst on the multi-repo table: an UNSCOPED where (the
     // pre-fix shape, no integrationId) matches whichever repo's row comes
     // first, which is exactly the cross-repo collision under test.
@@ -78,7 +88,9 @@ const mockPrisma = {
           r.prNumber === args.where.prNumber &&
           (args.where.integrationId == null || r.integrationId === args.where.integrationId),
       );
-      return Promise.resolve(row ? { baseBranch: row.baseBranch } : null);
+      return Promise.resolve(
+        row ? { baseBranch: row.baseBranch, ...withRepo(row.integrationId) } : null,
+      );
     },
   },
   task: {
@@ -94,6 +106,10 @@ const mockPrisma = {
   workflowTransition: {
     count: (args: { where: { taskId: number } }) =>
       Promise.resolve(blockedCountByTask.get(args.where.taskId) ?? 0),
+    findFirst: (args: { where: { taskId: number } }) => {
+      const at = heldAtByTask.get(args.where.taskId);
+      return Promise.resolve(at ? { createdAt: at } : null);
+    },
   },
   agentExecutionConfig: {
     findUnique: (args: { where: { taskId: number } }) =>
@@ -153,7 +169,14 @@ mock.module('../github/pr-link', () => ({
   linkAutoCreatedPr: mock(() => Promise.resolve(null)),
 }));
 
-const { findCandidates } = await import('./auto-merge-candidates');
+const { findCandidates: findCandidatesWith } = await import('./auto-merge-candidates');
+/** Which repository each checkout's origin names; every directory defaults to integration 1's. */
+let checkoutRepoByDir = new Map<string, string | null>();
+const findCandidates = () =>
+  findCandidatesWith({
+    checkoutRepository: async (dir) =>
+      (checkoutRepoByDir.has(dir) ? checkoutRepoByDir.get(dir) : 'owner/repo1') as never,
+  });
 
 const CWD = process.cwd();
 
@@ -189,12 +212,14 @@ beforeEach(() => {
   openPrRows = [];
   prTaskRows = [];
   openPrLookupRows = [];
+  checkoutRepoByDir = new Map();
   integrationByRepoUrl = new Map();
   resolveIntegrationIdMock.mockClear();
   notificationRows = new Map();
   tasksById = new Map();
   userSettingsRow = null;
   blockedCountByTask = new Map();
+  heldAtByTask = new Map();
   agentConfigByTask = new Map();
   notificationCreate.mockClear();
   notificationCreate.mockImplementation(() => Promise.resolve({}));
@@ -608,5 +633,98 @@ describe('findCandidates — cross-repository prNumber collision', () => {
 
     expect(result).toHaveLength(2);
     expect(resolveIntegrationIdMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+// trendline task 521 (2026-11-21) had been completed once in an earlier round.
+// The watcher measured its 90-minute CI wait from that old completedAt, so the
+// CI that had just started was declared a timeout on the first tick.
+describe('findCandidates — when the CI wait started', () => {
+  it('measures the wait from the latest merge hold, not an older completedAt', async () => {
+    const heldAt = new Date(Date.now() - 60_000);
+    addTask({
+      id: 521,
+      status: 'in-progress',
+      workflowStatus: 'verify_done',
+      completedAt: new Date(Date.now() - 2 * 86_400_000),
+    });
+    heldAtByTask.set(521, heldAt);
+    addOpenPr({ prNumber: 18, baseBranch: 'develop', linkedTaskId: 521 });
+    const [c] = await findCandidates();
+    expect(c?.waitSince?.getTime()).toBe(heldAt.getTime());
+  });
+
+  it('falls back to completedAt when no hold was recorded', async () => {
+    const completedAt = new Date(Date.now() - 5 * 60_000);
+    addTask({ id: 7, completedAt });
+    addOpenPr({ prNumber: 70, baseBranch: 'develop', linkedTaskId: 7 });
+    const [c] = await findCandidates();
+    expect(c?.waitSince?.getTime()).toBe(completedAt.getTime());
+  });
+});
+
+// Task 1537: a candidate names the PR row it was selected from, and runs only in a checkout of that repo.
+describe('findCandidates — the selected PR keeps its repository', () => {
+  it('a linked PR carries its integration and owner/repo', async () => {
+    addTask({ id: 1, status: 'in-progress', workflowStatus: 'verify_done' });
+    addOpenPr({ prNumber: 5, baseBranch: 'develop', linkedTaskId: 1 });
+    expect(await findCandidates()).toEqual([
+      expect.objectContaining({ integrationId: 1, repository: 'owner/repo1', prNumber: 5 }),
+    ]);
+  });
+
+  it('a fallback PR carries the row it was found in, not a same-numbered row of another repo', async () => {
+    integrationByRepoUrl.set('https://github.com/owner/repo2', 2);
+    addTask({
+      id: 2,
+      theme: { workingDirectory: CWD, repositoryUrl: 'https://github.com/owner/repo2' },
+    });
+    prTaskRows = [
+      { id: 2, githubPrId: 9, theme: { repositoryUrl: 'https://github.com/owner/repo2' } },
+    ];
+    addOpenPrLookup(9, 'base-of-repo1', 1);
+    addOpenPrLookup(9, 'base-of-repo2', 2);
+    checkoutRepoByDir.set(CWD, 'owner/repo2');
+    expect(await findCandidates()).toEqual([
+      expect.objectContaining({
+        integrationId: 2,
+        repository: 'owner/repo2',
+        baseBranch: 'base-of-repo2',
+      }),
+    ]);
+  });
+
+  it('the same number in another repo is a different PR: the task follows its own repo row', async () => {
+    integrationByRepoUrl.set('https://github.com/owner/repo2', 2);
+    addTask({
+      id: 3,
+      theme: { workingDirectory: CWD, repositoryUrl: 'https://github.com/owner/repo2' },
+    });
+    addOpenPr({ prNumber: 9, baseBranch: 'develop', linkedTaskId: 3 }); // integration 1's #9
+    prTaskRows = [
+      { id: 3, githubPrId: 9, theme: { repositoryUrl: 'https://github.com/owner/repo2' } },
+    ];
+    addOpenPrLookup(9, 'base-of-repo2', 2);
+    checkoutRepoByDir.set(CWD, 'owner/repo2');
+    const out = await findCandidates();
+    expect(out).toEqual([expect.objectContaining({ integrationId: 2, repository: 'owner/repo2' })]);
+  });
+
+  it('holds the candidate when no checkout names the selected repository', async () => {
+    addTask({ id: 4 });
+    addOpenPr({ prNumber: 5, baseBranch: 'develop', linkedTaskId: 4 });
+    checkoutRepoByDir.set(CWD, 'someone/else');
+    expect(await findCandidates()).toEqual([]);
+  });
+
+  it('a PR row without its integration is never selected', async () => {
+    addTask({ id: 6 });
+    openPrRows.push({
+      prNumber: 5,
+      baseBranch: 'develop',
+      linkedTaskId: 6,
+      integration: null,
+    } as never);
+    expect(await findCandidates()).toEqual([]);
   });
 });

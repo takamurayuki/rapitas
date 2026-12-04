@@ -30,7 +30,11 @@ const MAX_INPUT_PX = 200;
  */
 export const MIN_INPUT_PX = 72;
 
-/** Where a sentence can be sent. Mirrors the server's routable intents. */
+/**
+ * Where a sentence can be sent. Mirrors the server's routable intents, plus
+ * the three only its rules reach (task 1604): the status answer, the reply
+ * card and the operation card — see {@link RULE_DESTINATIONS}.
+ */
 export type PromptDestination =
   | 'watch'
   | 'create'
@@ -38,7 +42,17 @@ export type PromptDestination =
   | 'tidy'
   | 'consult'
   | 'roadmap'
-  | 'change';
+  | 'change'
+  | 'ideaTidy'
+  | 'status'
+  | 'reply'
+  | 'operate';
+
+/**
+ * The rule-only destinations this client can draw. Sent as `acceptsIntents`
+ * so the server returns them only to a client that has their cards.
+ */
+export const RULE_DESTINATIONS = ['status', 'reply', 'operate'] as const;
 
 export interface RapiPromptProps {
   text: string;

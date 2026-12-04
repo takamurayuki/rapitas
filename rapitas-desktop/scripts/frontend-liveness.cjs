@@ -16,7 +16,7 @@ const LIVENESS_DEFAULTS = Object.freeze({
   // Matches the time a cold first compile may legitimately leave :3000 empty.
   graceMs: 5 * 60 * 1000,
   // A live process that stops listening gets this many checks before recycle,
-  // so a single slow netstat or a momentary rebind does not trigger it.
+  // so a single slow connect or a momentary rebind does not trigger it.
   missLimit: 2,
   // Restart budget: if `pnpm run dev` itself keeps failing (e.g. a broken
   // install), recycling forever would only spin. Give up and say so.

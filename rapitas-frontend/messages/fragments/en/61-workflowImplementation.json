@@ -1,0 +1,86 @@
+{
+  "workflowImplementation": {
+    "loading": "Loading the implementation summary",
+    "loadFailed": "Could not load the implementation summary",
+    "none": "None",
+    "filesTitle": "Changed files",
+    "source": {
+      "worktree": "Diff of the working copy",
+      "pull_request": "Files of the pull request"
+    },
+    "errors": {
+      "base_not_found": "No merge base was found to compare against",
+      "worktree_failed": "The working copy could not be read",
+      "pull_request_failed": "The pull request could not be read",
+      "record_failed": "The commit records could not be read"
+    },
+    "noFiles": "No files changed",
+    "linesUnknown": "lines not counted",
+    "fileStatus": {
+      "added": "added",
+      "modified": "modified",
+      "deleted": "deleted",
+      "renamed": "renamed"
+    },
+    "planTitle": "Plan correspondence",
+    "untouched": "In the plan but not changed",
+    "unplanned": "Changed but not in the plan",
+    "planStatus": {
+      "no_plan": "There is no plan to compare with",
+      "no_files": "The plan names no files to compare with",
+      "unknown": "Unknown, because the changed files could not be read"
+    },
+    "commitsTitle": "Commits and PR",
+    "branch": "Branch",
+    "noPullRequest": "No pull request",
+    "noCommits": "No commits",
+    "ci": {
+      "pass": "passed",
+      "fail": "failed",
+      "pending": "running",
+      "unknown": "unknown",
+      "no_checks": "no checks"
+    },
+    "verification": {
+      "title": "Self-verification",
+      "none": "No self-verification record",
+      "status": {
+        "running": "Running",
+        "completed": "Completed",
+        "failed": "Could not run",
+        "interrupted": "Interrupted"
+      },
+      "unverifiable": "The verification is unconfirmed",
+      "stale": "Stale result (HEAD has moved since)",
+      "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
+      "testPassed": "Test cases passed: {count}",
+      "testPassedUnrecorded": "Test cases passed: not recorded",
+      "testFailed": "Failed test execution units: {count}",
+      "testNotRun": "Tests did not run",
+      "testUndecided": "Test failures could not be judged",
+      "result": {
+        "passed": "passed",
+        "failed": "failed",
+        "notRun": "not run"
+      },
+      "advisory": "(advisory)",
+      "commandsTitle": "Commands run",
+      "checksTitle": "Checks",
+      "exit": "exit {code}",
+      "exitNone": "no exit code",
+      "fileCount": "{count} files",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier (format)",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "Type check",
+        "other": "Other"
+      },
+      "package": {
+        "backend": "backend",
+        "frontend": "frontend"
+      }
+    }
+  }
+}

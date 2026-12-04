@@ -407,6 +407,7 @@ CREATE TABLE "Theme" (
     "defaultBranch" TEXT DEFAULT 'develop',
     "runtimeConfigJson" TEXT,
     "sortOrder" INTEGER NOT NULL DEFAULT 0,
+    "autoRunPriority" INTEGER NOT NULL DEFAULT 0,
     "categoryId" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -426,6 +427,20 @@ CREATE TABLE "Project" (
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "Project_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "GoalReflection" (
+    "id" SERIAL NOT NULL,
+    "workspaceId" INTEGER,
+    "projectId" INTEGER NOT NULL,
+    "weekStart" TEXT NOT NULL,
+    "rating" INTEGER NOT NULL,
+    "note" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "GoalReflection_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -1218,10 +1233,53 @@ CREATE TABLE "Note" (
     "tags" TEXT NOT NULL DEFAULT '[]',
     "color" TEXT,
     "docType" TEXT,
+    "version" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    "themeId" INTEGER,
+    "categoryId" INTEGER,
+    "folderId" INTEGER,
+    "sourceTaskId" INTEGER,
+    "followsTask" BOOLEAN NOT NULL DEFAULT false,
+    "source" TEXT NOT NULL DEFAULT 'manual',
+    "sourceRef" TEXT,
+
+    CONSTRAINT "Note_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "NoteFolder" (
+    "id" SERIAL NOT NULL,
+    "workspaceId" INTEGER,
+    "name" TEXT NOT NULL,
+    "sortOrder" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "Note_pkey" PRIMARY KEY ("id")
+    CONSTRAINT "NoteFolder_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "TaskDeliverableCompletion" (
+    "taskId" INTEGER NOT NULL,
+    "workspaceId" INTEGER,
+    "mode" TEXT NOT NULL,
+    "completedAt" TIMESTAMP(3) NOT NULL,
+    "state" TEXT NOT NULL,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "lastAttemptAt" TIMESTAMP(3),
+
+    CONSTRAINT "TaskDeliverableCompletion_pkey" PRIMARY KEY ("taskId")
+);
+
+-- CreateTable
+CREATE TABLE "NoteMigrationMarker" (
+    "key" TEXT NOT NULL,
+    "workspaceId" INTEGER,
+    "appliedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "detail" TEXT,
+
+    CONSTRAINT "NoteMigrationMarker_pkey" PRIMARY KEY ("key")
 );
 
 -- CreateTable
@@ -1493,7 +1551,12 @@ CREATE TABLE "UserSettings" (
     "verifyRepairLimit" INTEGER NOT NULL DEFAULT 2,
     "executionStallThresholdMinutes" INTEGER NOT NULL DEFAULT 5,
     "idleStopMinutes" INTEGER NOT NULL DEFAULT 60,
+    "autoRunMaxConcurrency" INTEGER NOT NULL DEFAULT 1,
+    "autoRunMaxConcurrencyPerTheme" INTEGER NOT NULL DEFAULT 1,
     "selfRefillWindowStart" TEXT NOT NULL DEFAULT '03:00',
+    "reflectionPromptDow" INTEGER NOT NULL DEFAULT 0,
+    "reflectionPromptTime" TEXT NOT NULL DEFAULT '20:00',
+    "reflectionPromptLastWeek" TEXT,
     "autoCommitDefault" BOOLEAN NOT NULL DEFAULT false,
     "autoCreatePRDefault" BOOLEAN NOT NULL DEFAULT false,
     "autoMergePRDefault" BOOLEAN NOT NULL DEFAULT false,
@@ -1943,6 +2006,7 @@ CREATE TABLE "ThemeAutoRun" (
     "idleSince" TIMESTAMP(3),
     "idleStoppedAt" TIMESTAMP(3),
     "lastSelfRefillAt" TIMESTAMP(3),
+    "companionTasksJson" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -1980,6 +2044,9 @@ CREATE INDEX "DeveloperModeConfig_workspaceId_idx" ON "DeveloperModeConfig"("wor
 CREATE INDEX "AgentSession_workspaceId_idx" ON "AgentSession"("workspaceId");
 
 -- CreateIndex
+CREATE INDEX "AgentSession_configId_idx" ON "AgentSession"("configId");
+
+-- CreateIndex
 CREATE INDEX "AgentAction_workspaceId_idx" ON "AgentAction"("workspaceId");
 
 -- CreateIndex
@@ -1993,6 +2060,12 @@ CREATE INDEX "AgentExecution_status_heartbeatAt_idx" ON "AgentExecution"("status
 
 -- CreateIndex
 CREATE INDEX "AgentExecution_workspaceId_idx" ON "AgentExecution"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "AgentExecution_sessionId_idx" ON "AgentExecution"("sessionId");
+
+-- CreateIndex
+CREATE INDEX "AgentExecution_completedAt_idx" ON "AgentExecution"("completedAt");
 
 -- CreateIndex
 CREATE INDEX "AgentExecutionLog_executionId_sequenceNumber_idx" ON "AgentExecutionLog"("executionId", "sequenceNumber");
@@ -2104,6 +2177,15 @@ CREATE INDEX "Theme_workspaceId_idx" ON "Theme"("workspaceId");
 
 -- CreateIndex
 CREATE INDEX "Project_workspaceId_idx" ON "Project"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "GoalReflection_weekStart_idx" ON "GoalReflection"("weekStart");
+
+-- CreateIndex
+CREATE INDEX "GoalReflection_workspaceId_idx" ON "GoalReflection"("workspaceId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "GoalReflection_projectId_weekStart_key" ON "GoalReflection"("projectId", "weekStart");
 
 -- CreateIndex
 CREATE INDEX "Milestone_workspaceId_idx" ON "Milestone"("workspaceId");
@@ -2391,6 +2473,9 @@ CREATE INDEX "KnowledgeEntry_workspaceId_idx" ON "KnowledgeEntry"("workspaceId")
 CREATE INDEX "TimelineEvent_eventType_idx" ON "TimelineEvent"("eventType");
 
 -- CreateIndex
+CREATE INDEX "TimelineEvent_eventType_createdAt_idx" ON "TimelineEvent"("eventType", "createdAt");
+
+-- CreateIndex
 CREATE INDEX "TimelineEvent_correlationId_idx" ON "TimelineEvent"("correlationId");
 
 -- CreateIndex
@@ -2515,6 +2600,30 @@ CREATE INDEX "Note_isPinned_idx" ON "Note"("isPinned");
 
 -- CreateIndex
 CREATE INDEX "Note_workspaceId_idx" ON "Note"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "Note_themeId_idx" ON "Note"("themeId");
+
+-- CreateIndex
+CREATE INDEX "Note_categoryId_idx" ON "Note"("categoryId");
+
+-- CreateIndex
+CREATE INDEX "Note_folderId_idx" ON "Note"("folderId");
+
+-- CreateIndex
+CREATE INDEX "Note_sourceTaskId_idx" ON "Note"("sourceTaskId");
+
+-- CreateIndex
+CREATE INDEX "NoteFolder_workspaceId_idx" ON "NoteFolder"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "TaskDeliverableCompletion_workspaceId_idx" ON "TaskDeliverableCompletion"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "TaskDeliverableCompletion_state_idx" ON "TaskDeliverableCompletion"("state");
+
+-- CreateIndex
+CREATE INDEX "NoteMigrationMarker_workspaceId_idx" ON "NoteMigrationMarker"("workspaceId");
 
 -- CreateIndex
 CREATE INDEX "NoteTaskLink_taskId_idx" ON "NoteTaskLink"("taskId");
@@ -2898,6 +3007,9 @@ ALTER TABLE "TaskAnalysisConfig" ADD CONSTRAINT "TaskAnalysisConfig_agentConfigI
 ALTER TABLE "Theme" ADD CONSTRAINT "Theme_categoryId_fkey" FOREIGN KEY ("categoryId") REFERENCES "Category"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "GoalReflection" ADD CONSTRAINT "GoalReflection_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "Milestone" ADD CONSTRAINT "Milestone_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
@@ -2998,6 +3110,21 @@ ALTER TABLE "KnowledgeGraphEdge" ADD CONSTRAINT "KnowledgeGraphEdge_toNodeId_fke
 
 -- AddForeignKey
 ALTER TABLE "EpisodeMemory" ADD CONSTRAINT "EpisodeMemory_experimentId_fkey" FOREIGN KEY ("experimentId") REFERENCES "Experiment"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Note" ADD CONSTRAINT "Note_themeId_fkey" FOREIGN KEY ("themeId") REFERENCES "Theme"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Note" ADD CONSTRAINT "Note_categoryId_fkey" FOREIGN KEY ("categoryId") REFERENCES "Category"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Note" ADD CONSTRAINT "Note_folderId_fkey" FOREIGN KEY ("folderId") REFERENCES "NoteFolder"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Note" ADD CONSTRAINT "Note_sourceTaskId_fkey" FOREIGN KEY ("sourceTaskId") REFERENCES "Task"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "TaskDeliverableCompletion" ADD CONSTRAINT "TaskDeliverableCompletion_taskId_fkey" FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "NoteTaskLink" ADD CONSTRAINT "NoteTaskLink_noteId_fkey" FOREIGN KEY ("noteId") REFERENCES "Note"("id") ON DELETE CASCADE ON UPDATE CASCADE;

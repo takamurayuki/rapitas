@@ -175,8 +175,60 @@ describe('evaluateScopeCheck', () => {
     expect(result!.offendingFiles).toHaveLength(40);
   });
 
+  // Task 514 (2026-11-21) stopped three times to ask whether to add a file to
+  // the plan, because this advisory message told it to revert or edit plan.md.
+  it('tells the agent to keep going and record the file, not to revert', () => {
+    const result = evaluateScopeCheck(['.gitattributes'], ['start.sh']);
+    expect(result!.details).toContain('verify.md');
+    expect(result!.details).not.toContain('revert');
+    expect(result!.details).toContain('.gitattributes');
+  });
+
   it('normalizes backslashes on the changed-file side too', () => {
     const result = evaluateScopeCheck(['services\\foo.ts'], ['services/foo.ts']);
     expect(result!.ok).toBe(true);
+  });
+});
+
+// Tasks 514 / 520: a deleted `server.exe~` editor backup failed the scope check.
+describe('evaluateScopeCheck — backup and temp files', () => {
+  const PLAN = ['services/foo.ts'];
+
+  it.each([
+    'trendline/server.exe~',
+    'src/a.bak',
+    'src/b.orig',
+    'src/.#c.ts',
+    'notes.swp',
+    'notes.swo',
+    'dir\\deep\\old.tmp',
+    'src/~',
+    'src/.bak',
+    'src/.orig',
+    'src/.swp',
+    'src/.swo',
+    'src/.tmp',
+    'src/.#',
+  ])('does not count %s as out of plan', (file) => {
+    const result = evaluateScopeCheck([file], PLAN);
+    expect(result!.ok).toBe(true);
+    expect(result!.errorCount).toBe(0);
+  });
+
+  it('still detects an ordinary out-of-plan source file next to a backup', () => {
+    const result = evaluateScopeCheck(['trendline/server.exe~', 'src/unplanned.ts'], PLAN);
+    expect(result!.ok).toBe(false);
+    expect(result!.offendingFiles).toEqual(['src/unplanned.ts']);
+  });
+
+  it('matches on the file name only, never on a directory name', () => {
+    const result = evaluateScopeCheck(['backup~/real.ts', 'x.bak/real.ts'], PLAN);
+    expect(result!.offendingFiles).toEqual(['backup~/real.ts', 'x.bak/real.ts']);
+  });
+
+  it('does not treat names that merely contain the suffix text as backups', () => {
+    for (const name of ['bak.ts', '.bakery', 'a.orig.ts']) {
+      expect(evaluateScopeCheck([`src/${name}`], PLAN)!.ok).toBe(false);
+    }
   });
 });

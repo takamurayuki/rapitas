@@ -17,6 +17,7 @@ import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
 import { TaskAsk, TaskConsult, TaskIntake, TaskRoadmap, TaskTidy, TaskWatch } from '../../intake';
 import { TaskChange } from '../../intake/change';
+import { IdeaTidy } from '../../intake/cleanup';
 import { ReceivedStamp, TypingDots, stampGlyphFor } from '@/components/ui/chat';
 import type { PromptDestination } from '../RapiPrompt';
 import type { RapiMessage } from './conversation-types';
@@ -35,20 +36,44 @@ const MarkdownView = dynamic(
 );
 
 /**
+ * The supervisor cards (task 1604), loaded on demand for the same reason as
+ * the Markdown renderer below: ラピ is in the root layout, and these are
+ * drawn only after a status, reply or operate sentence.
+ */
+const StatusAnswerCard = dynamic(
+  () => import('../../intake/status/StatusAnswerCard').then((m) => m.StatusAnswerCard),
+  { loading: () => null },
+);
+const ReplyConfirmCard = dynamic(
+  () => import('../../intake/reply/ReplyConfirmCard').then((m) => m.ReplyConfirmCard),
+  { loading: () => null },
+);
+const OperationConfirmCard = dynamic(
+  () => import('../../intake/operate/OperationConfirmCard').then((m) => m.OperationConfirmCard),
+  { loading: () => null },
+);
+
+/**
  * What each mode's card draws.
  *
  * `watch`, `tidy` and `consult` are places rather than questions, so they
- * are not handed the sentence; the others act on it.
+ * are not handed the sentence; the others act on it. The reply card is also
+ * handed the task last named in the thread (task 1604).
  */
-const CARDS: Record<PromptDestination, (handedOver?: string) => ReactNode> = {
-  watch: () => <TaskWatch />,
-  create: (h) => <TaskIntake handedOver={h} />,
-  ask: (h) => <TaskAsk handedOver={h} />,
-  consult: () => <TaskConsult />,
-  tidy: () => <TaskTidy />,
-  roadmap: (h) => <TaskRoadmap handedOver={h} />,
-  change: (h) => <TaskChange handedOver={h} />,
-};
+const CARDS: Record<PromptDestination, (handedOver?: string, recentTaskId?: number) => ReactNode> =
+  {
+    watch: () => <TaskWatch />,
+    create: (h) => <TaskIntake handedOver={h} />,
+    ask: (h) => <TaskAsk handedOver={h} />,
+    consult: () => <TaskConsult />,
+    tidy: () => <TaskTidy />,
+    roadmap: (h) => <TaskRoadmap handedOver={h} />,
+    change: (h) => <TaskChange handedOver={h} />,
+    ideaTidy: () => <IdeaTidy />,
+    status: (h) => <StatusAnswerCard handedOver={h} />,
+    reply: (h, recent) => <ReplyConfirmCard handedOver={h} recentTaskId={recent} />,
+    operate: (h) => <OperationConfirmCard handedOver={h} />,
+  };
 
 interface Props {
   messages: RapiMessage[];
@@ -74,10 +99,13 @@ function Bubble({ from, children, markdown = false, stamp, glyph }: BubbleProps)
     <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
       {/* The stamp is a sibling of the line, not inside it, so the line's
           text stays exactly what was said. */}
-      <div className="relative max-w-[85%]">
+      <div className="relative min-w-0 max-w-[85%]">
+        {/* NOTE: A long URL or command used to widen the line past the panel and
+            give the whole chat a sideways scroll (2026-11-30). Words now wrap
+            anywhere, and a code block or table scrolls inside its own line. */}
         <div
           data-rapi-line={from}
-          className={`rounded-2xl px-3 py-2 text-sm leading-relaxed ${markdown ? '' : 'whitespace-pre-wrap'} ${
+          className={`rounded-2xl px-3 py-2 text-sm leading-relaxed [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto ${markdown ? '' : 'whitespace-pre-wrap'} ${
             mine
               ? 'rounded-br-sm bg-indigo-600 text-white'
               : 'rounded-bl-sm bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100'
@@ -111,7 +139,7 @@ function ArchivedCard({ message }: { message: RapiMessage }) {
         {ts('archived', { kind: known ? ts(`kind.${kind}`) : kind })}
       </p>
       {message.text && (
-        <p className="mt-1 text-sm whitespace-pre-wrap text-zinc-700 dark:text-zinc-200">
+        <p className="mt-1 text-sm whitespace-pre-wrap text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">
           {message.text}
         </p>
       )}
@@ -149,8 +177,8 @@ function RoutedLine({
           </button>
         )}
       </div>
-      <div className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
-        {CARDS[intent](message.handedOver)}
+      <div className="min-w-0 overflow-x-auto rounded-xl border border-zinc-200 bg-white [overflow-wrap:anywhere] dark:border-zinc-700 dark:bg-zinc-900">
+        {CARDS[intent](message.handedOver, message.recentTaskId)}
       </div>
     </div>
   );

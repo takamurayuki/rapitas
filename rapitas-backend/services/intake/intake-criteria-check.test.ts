@@ -46,15 +46,14 @@ beforeEach(() => {
 });
 
 describe('the rule layer before start', () => {
-  it('moves an unreachable criterion to the handoff, and records the fix', async () => {
+  it('keeps an unreachable criterion, adds how to check it, and records the fix', async () => {
     row = task({ acceptanceCriteria: '["dev-pull.test.cjs が通る","CI が通る"]' });
     expect(await applyCriteriaRuleFixes(7)).toEqual(['unreachable']);
     const next = writeTaskCriteria.mock.calls[0][1].next as { acceptanceCriteria: string[] };
     expect(next.acceptanceCriteria[0]).toBe('dev-pull.test.cjs が通る');
-    expect(next.acceptanceCriteria).not.toContain('CI が通る');
-    const desc = (taskUpdate.mock.calls[0][0] as { data: { description: string } }).data
-      .description;
-    expect(desc).toContain('申し送り');
+    expect(next.acceptanceCriteria).toHaveLength(2);
+    expect(next.acceptanceCriteria[1]).toStartWith('CI が通る（確かめ方:');
+    expect(taskUpdate).not.toHaveBeenCalled();
     expect(recordTransition.mock.calls[0][0].cause).toBe(CRITERIA_AUTO_FIXED_CAUSE);
   });
 

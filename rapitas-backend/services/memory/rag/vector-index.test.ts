@@ -7,12 +7,10 @@ import {
   countEmbeddingsByModel,
   getEmbeddingModels,
   closeVectorDb,
+  openVectorIndex,
 } from './vector-index';
 
-// This module has no injectable DB path — it always opens the real
-// data/knowledge-vectors.db file. Use a clearly out-of-range id band so these
-// tests can never collide with a real KnowledgeEntry id, and clean up
-// everything in afterAll so the shared file is left exactly as found.
+const testDb = openVectorIndex(':memory:');
 const TEST_ID_BASE = 999_900_000;
 const testIds: number[] = [];
 
@@ -135,5 +133,42 @@ describe('model-scoped search / countEmbeddingsByModel / getEmbeddingModels', ()
     expect(map.get(a)).toBe('map-model');
     expect(map.has(TEST_ID_BASE + 61)).toBe(false);
     expect(getEmbeddingModels([]).size).toBe(0);
+  });
+});
+
+describe('searchSimilar — candidateIds (task 1606)', () => {
+  test('filters by the candidate set before truncating to limit', () => {
+    const big = [TEST_ID_BASE + 61, TEST_ID_BASE + 62, TEST_ID_BASE + 63];
+    const small = TEST_ID_BASE + 64;
+    for (const id of big) {
+      testIds.push(id);
+      upsertEmbedding(id, [1, 0, 0], 'other theme', 'cand-test-model');
+    }
+    testIds.push(small);
+    upsertEmbedding(small, [0.8, 0.6, 0], 'small theme', 'cand-test-model');
+    // Without candidates the top-1 is one of the higher-similarity other rows.
+    const all = searchSimilar([1, 0, 0], 1, 0.5, [], 'cand-test-model');
+    expect(all[0].knowledgeEntryId).not.toBe(small);
+    const scoped = searchSimilar([1, 0, 0], 1, 0.5, [], 'cand-test-model', new Set([small]));
+    expect(scoped.map((r) => r.knowledgeEntryId)).toEqual([small]);
+  });
+});
+
+describe('異なる次元のベクトル（task 1606 M4）', () => {
+  test('upsert で次元を更新し、次元の違うベクトルとは比較しない', () => {
+    const id = TEST_ID_BASE + 71;
+    testIds.push(id);
+    upsertEmbedding(id, [1, 0, 0], 'dim3', 'dim-test-model');
+    upsertEmbedding(id, [1, 0, 0, 0], 'dim4', 'dim-test-model');
+    const row = testDb
+      .query('SELECT dimension FROM embeddings WHERE knowledge_entry_id = ?')
+      .get(id) as {
+      dimension: number;
+    };
+    expect(row.dimension).toBe(4);
+    // a 3-dim query must not be compared with the stored 4-dim vector
+    const hits = searchSimilar([1, 0, 0], 10, 0, [], 'dim-test-model');
+    expect(hits.find((h) => h.knowledgeEntryId === id)).toBeUndefined();
+    expect(searchSimilar([1, 0, 0, 0], 10, 0.9, [], 'dim-test-model')[0].knowledgeEntryId).toBe(id);
   });
 });

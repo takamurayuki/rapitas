@@ -12,6 +12,7 @@ import { createLogger } from '../../../config/logger';
 import { buildSanitizedSpawnEnv } from '../../../utils/agent';
 import { registerProcess } from '../agent-process-tracker';
 import { startResourceSampling } from '../process-resource-sampler';
+import { killChildTreeVerified } from '../process-kill/verified-kill';
 import { resolveCliPathAsync } from '../../../utils/common/cli-path-resolver';
 import {
   escapeWindowsShellArg,
@@ -225,7 +226,7 @@ export function spawnGeminiProcess(
       startedAt: new Date().toISOString(),
       parentPid: process.pid,
     });
-    startResourceSampling(proc.pid);
+    startResourceSampling(proc.pid, { workdir: workDir });
   }
 
   // Feed the prompt via stdin then close it so Gemini knows the prompt
@@ -250,24 +251,10 @@ export async function stopGeminiProcess(proc: ChildProcess, logPrefix: string): 
   const isWindows = process.platform === 'win32';
 
   if (isWindows) {
-    try {
-      const pid = proc.pid;
-      if (pid) {
-        const { execSync } = require('child_process');
-        execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
-        logger.info(`${logPrefix} Process ${pid} killed via taskkill`);
-      }
-    } catch (e) {
-      // Same benign race as agent-core.ts's stop() — the process usually
-      // already exited between the null-check and the call; the fallback
-      // below recovers it.
-      logger.warn({ err: e }, `${logPrefix} taskkill failed`);
-      try {
-        proc.kill();
-      } catch (killErr) {
-        logger.warn({ err: killErr }, `${logPrefix} process.kill() also failed`);
-      }
-    }
+    // NOTE: Identity-verified tree kill instead of `taskkill /T /F` by PID (task 1575).
+    const pid = proc.pid;
+    killChildTreeVerified(proc, 'gemini:stop', 'stop requested');
+    logger.info(`${logPrefix} Process ${pid} stopped`);
   } else {
     proc.kill('SIGINT');
 

@@ -19,6 +19,7 @@ import {
   type ResumeEventRow,
 } from './types';
 import { evaluateResumeCondition, type ConditionState } from './validity';
+import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../plan-decision/plan-decision-causes';
 
 type Db = InstanceType<typeof PrismaClient>;
 
@@ -51,7 +52,10 @@ export async function loadStopMarkerId(db: Db, taskId: number): Promise<number> 
   });
   if (esc) return esc.id;
   const any = await db.workflowTransition.findFirst({
-    where: { taskId, cause: { notIn: [...RESUME_CAUSES, 'blocked_reescalated'] } },
+    where: {
+      taskId,
+      cause: { notIn: [...RESUME_CAUSES, 'blocked_reescalated', TASK_DESCRIPTION_UPDATED_CAUSE] },
+    },
     orderBy: { id: 'desc' },
     select: { id: true },
   });

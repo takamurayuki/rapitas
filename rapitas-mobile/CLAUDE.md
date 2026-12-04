@@ -83,7 +83,7 @@ rapitas-mobile/
 │   │   ├── themes/  categories/  backlog/  notes/  rapi/
 │   │   ├── pairing/               QR scanner
 │   │   └── settings/              Connection, agent configs, voice settings
-│   ├── widgets/                   Shared widgets (task_card, status_badge, execution_log_viewer,
+│   ├── widgets/                   Shared widgets (task_card, status_badge, execution_log/,
 │   │                              app_drawer, voice_mode_*, markdown/, ...)
 │   └── utils/                     color_utils, constants, date_formatter, plain_reasons
 ├── test/                          config/ models/ providers/ screens/ services/ widgets/ support/
@@ -106,20 +106,30 @@ Deep links use `rapitas://app/<path>`; for example `rapitas://app/rapi?compose=1
 | Screen | Folder under `lib/screens/` | What it does |
 | --- | --- | --- |
 | Home | `home/` | In-progress tasks, running agents, pending approvals, unread count |
-| Task list | `task_list/` | Task list with a filter sheet (category, theme, status, priority) |
-| Task detail | `task_detail/` | Description (Markdown), subtasks, inline edits, linked notes, execute / stop / resume controls |
+| Task list | `task_list/` | Task list with a search mode shaped like the executions screen's (search icon swaps the AppBar for a field; the visible list is narrowed in place by title or description on the phone, no server search) and a filter sheet (category, theme, status, priority) |
+| Task detail | `task_detail/` | Description (Markdown), subtasks, inline edits, linked notes, execute / stop / resume controls, the execution log sheet (実行ログ on the execution card) |
 | Task form | `task_form/` | Create and edit tasks |
 | Decision | `decision/` | Plan approval, revise-plan request, answer an agent question, resolve a review hold, release a halt (`/tasks/:id/decide`) |
-| Executions | `agent_execution/` | Theme auto-run for development themes (state, current task, start / pause / stop), running and resumable executions, execution logs |
-| Approvals | `approvals/` | Approve or reject approval requests (with an optional reason) |
+| Executions | `agent_execution/` | Theme auto-run for development themes (state, current task, start / pause / stop), running and resumable executions, execution logs (see Execution log below). Search mode plus a filter sheet (themes, multiple selection; status; sort) |
+| Approvals | `approvals/` | Two sections: approval requests (approve, or reject with an optional reason) first, then agent questions (executions waiting for input, oldest first, with the question text or 入力待ちです when there is none). A question is answered in place through `POST /tasks/:id/agent-respond`; on success the card leaves the list, on failure the typed answer stays and the error is shown. Voice numbering (「2番目を承認」) counts approval requests only |
 | Notifications | `notifications/` | Notification list, mark as read, delete |
 | Dashboard | `dashboard/` | Task counts by status (未着手 / 進行中 / 完了 / 合計), computed on the phone from the task list |
 | Themes / categories | `themes/`, `categories/` | CRUD, reorder, set default |
 | Backlog | `backlog/` | Ideas (CRUD, filter), concerns (create, delete), hypotheses (status override, delete) |
 | Notes | `notes/` | List, view, create and edit notes; link a note to a task |
-| Rapi chat | `rapi/` | Assistant chat with multiple conversation spaces, task drafts, criteria and roadmap cards, tidy/delete proposals, companion digest, save a text reply (with its question) as a note, linked to the task in a consult |
+| Rapi chat | `rapi/` | Assistant chat with multiple conversation spaces, task drafts, criteria and roadmap cards, tidy/delete proposals, companion digest, copy a text reply's Markdown source from the icon at its top right, save a text reply as a note (the answer only, titled and tidied by `POST /notes/draft-from-reply`), linked to the task in a consult |
 | Pairing | `pairing/` | QR scanner that pairs the phone with a desktop |
 | Settings | `settings/` | Connection (pair, manual URL and token, re-discover, connection test, restart desktop backend), AI agent configs, theme mode, voice command mode, voice learning |
+
+### Execution log
+
+The executions screen (tap a running or resumable tile) and the task detail execution card (実行ログ) open the same sheet, `showExecutionLogSheet` in `lib/widgets/execution_log/`. It reads `GET /tasks/:id/execution-logs` into `ExecutionLogSnapshot` and shows:
+
+- a one-line current state from the execution status (実行中 / 入力待ち / エラー / 完了 / 停止 / 中断) with a short description;
+- a timeline of events built by `digestExecutionLog` (`lib/services/execution_log/`): start, agent speech, grouped tool work, question, warning, error, done and milestones. Long text folds to three lines and expands on tap;
+- the raw chunks, unchanged, behind the 詳細 toggle (closed by default).
+
+The rules match the tags the backend writes (`[Tool: X]`, `[Question]` / `[質問]`, `[Result: …]`, `[System Error: …]` and so on); `logType` is only `stdout` or `stderr`. A `stderr` line is always shown as error output, whatever tag it starts with, because the Codex / Gemini filter keeps the CLI's own labels (`[fatal] …`). A chunk that starts with `[System Error:` is one error up to the first later line that starts an event (`[Error]`, `[Question]`, `[Tool: X]` and so on); only the `]` at the end of that part closes it, and untagged lines stay in its body. The rest of the chunk is read like any other chunk, because Codex's stderr can carry several labelled lines in one chunk. Questions and errors are never hidden: the execution's `question` / `errorMessage` are appended when the log has no matching line. Internal lines (start-up settings, `[System: …]`) and unknown tags stay out of the timeline and are counted in a note pointing to 詳細. While the run is active the sheet reloads every 5 s; it follows new entries only after the user's own action or when already near the end, as the Rapi chat does.
 
 On iOS there is also a home screen widget (`ios/RapiWidget/`) that shows a snapshot of approvals, executions and today's tasks, and a Shortcut ("ラピに依頼") that hands a request to the app. Both talk to Dart through `lib/services/home_screen_bridge.dart` (MethodChannel `rapitas/home_screen`); on Android the bridge does nothing.
 
@@ -162,7 +172,7 @@ This is the full list from `lib/services/` (all relative to the base URL). Do no
 | Area | Endpoints |
 | --- | --- |
 | Tasks | `GET /tasks`, `GET /tasks/search?q=`, `GET /tasks/:id`, `POST /tasks`, `PATCH /tasks/:id`, `DELETE /tasks/:id` |
-| Execution | `POST /tasks/:id/execute`, `POST /tasks/:id/stop-execution`, `POST /agents/executions/:id/resume`, `GET /tasks/executing`, `GET /agents/resumable-executions`, `GET /tasks/:id/execution-logs` |
+| Execution | `POST /tasks/:id/execute`, `POST /tasks/:id/stop-execution`, `POST /agents/executions/:id/resume`, `POST /tasks/:id/agent-respond`, `GET /tasks/executing` (each row carries `question`, null unless the row is waiting for input), `GET /agents/resumable-executions`, `GET /tasks/:id/execution-logs` |
 | Agent configs | `GET/POST /agents`, `GET/PATCH/DELETE /agents/:id`, `POST/DELETE /agents/:id/api-key`, `POST /agents/:id/test-connection` |
 | Approvals | `GET /approvals`, `GET /approvals/:id`, `POST /approvals/:id/approve`, `POST /approvals/:id/reject` |
 | Workflow decisions | `GET /workflow/tasks/:id/files/:fileType`, `GET /workflow/tasks/:id/review-hold`, `POST /workflow/tasks/:id/approve-plan`, `.../revise-plan`, `.../answer-question`, `.../review-hold/resolve`, `.../release-halt` |
@@ -171,7 +181,7 @@ This is the full list from `lib/services/` (all relative to the base URL). Do no
 | Theme auto-run | `GET /themes/:id/auto-run`, `POST /themes/:id/auto-run` (`{action: start\|pause\|stop, order?: priority\|created}`) |
 | Categories | `GET/POST /categories`, `PATCH/DELETE /categories/:id`, `GET /categories/default-category`, `PATCH /categories/:id/set-default`, `PATCH /categories/reorder` |
 | Backlog | `GET/POST /idea-box`, `PATCH/DELETE /idea-box/:id`, `GET/POST /concerns`, `DELETE /concerns/:id`, `GET /hypotheses`, `PUT /hypotheses/:id/status`, `DELETE /hypotheses/:id` |
-| Notes | `GET /notes`, `GET/PUT/DELETE /notes/:id`, `POST /notes/:id/links` |
+| Notes | `GET /notes`, `GET/PUT/DELETE /notes/:id`, `POST /notes/:id/links`, `POST /notes/draft-from-reply` |
 | Rapi assistant | `POST /assistant/route`, `/assistant/task-draft`, `/assistant/task-create`, `/assistant/ask`, `GET /assistant/supervision`, `POST /assistant/update-draft`, `/assistant/task-update` (+ `/revert`), `/assistant/criteria-draft`, `/assistant/task-criteria` (+ `/revert`), `/assistant/criteria/review`, `/assistant/companion/draft`, `/assistant/companion/start`, `/assistant/companion/stop`, `/assistant/roadmap/draft`, `/assistant/roadmap/commit`, `/assistant/delete-filter`, `/assistant/delete-draft`, `/assistant/task-delete`, `POST /task-trash/:id/restore` |
 | Companion digest | `GET /assistant/companion/digest`, `POST /assistant/companion/digest/seen` |
 | Copilot chat | `POST /copilot/chat`, `GET /copilot/chat/:id/history` |

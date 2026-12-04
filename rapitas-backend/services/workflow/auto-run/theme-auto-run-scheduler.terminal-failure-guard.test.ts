@@ -1,3 +1,4 @@
+import { expectTaskSlotRelease } from './theme-auto-run-scheduler.test-support';
 import { mock } from 'bun:test';
 /**
  * theme-auto-run-scheduler.terminal-failure-guard.test
@@ -74,11 +75,12 @@ beforeEach(() => {
     Promise.resolve(args?.where?.actor === 'user' ? 0 : priorRequeues)) as never);
 });
 
+// NOTE: Task 1667 moved the blocked write into blockFailedCurrentTask (a transaction with its
+// reason row, pinned in auto-run-terminal-block.test.ts), so the old direct task.update
+// assertion failed on develop. The blocking branch is told apart from the requeue branch by the
+// slot released as failed and the skip notice, which a successful requeue never sends.
 const blocked = () => {
-  expect(mockTaskUpdate).toHaveBeenCalledWith(
-    expect.objectContaining({ data: expect.objectContaining({ status: 'blocked' }) }),
-  );
-  expect(mockOnTaskFailed).toHaveBeenCalled();
+  expectTaskSlotRelease('failed', 984);
   expect(mockNotifyTaskSkipped).toHaveBeenCalled();
 };
 
@@ -144,6 +146,6 @@ describe('terminal-failure branch — never-executed guard (task 1007)', () => {
 
     expect(mockEnqueue).not.toHaveBeenCalled();
     expect(mockTaskUpdate).not.toHaveBeenCalled();
-    expect(mockOnTaskFailed).toHaveBeenCalled();
+    expectTaskSlotRelease('failed', 984);
   });
 });

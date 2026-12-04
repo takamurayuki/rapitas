@@ -7,8 +7,9 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { resolveTaskWorkflowState } from '../task/task-resolver';
 import { narrowWorkflowStatus } from './workflow-types.guards.generated';
-import { hasUsableProvider, isProviderOutageFailure } from './queue-provider-gate';
-import { isNonRunnableTaskSkip } from './queue-skip-policy';
+import { hasUsableProvider } from './queue-provider-gate';
+import { retryQueueItem, type RetryClaim } from './queue/queue-retry';
+import { isCountedAsCompleted } from './awaiting-ci';
 import { tryDequeueCandidate } from './queue-dequeue-candidate';
 import { mapToQueueItem } from './queue-item-mapper';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
@@ -47,6 +48,10 @@ const DEFAULT_MAX_CONCURRENCY = Math.max(
 export class WorkflowQueueService {
   private static instance: WorkflowQueueService;
   private maxConcurrency = DEFAULT_MAX_CONCURRENCY;
+  // NOTE: kept apart from maxConcurrency (task 1543) — AIOrchestra writes that
+  // field per session via setMaxConcurrency, and sharing it would let either
+  // writer silently undo the other. The runner uses the larger of the two.
+  private autoRunConcurrency = 1;
 
   static getInstance(): WorkflowQueueService {
     if (!WorkflowQueueService.instance) {
@@ -59,8 +64,18 @@ export class WorkflowQueueService {
     this.maxConcurrency = Math.max(1, Math.min(10, max));
   }
 
+  /**
+   * Follow the auto-run concurrency setting, re-synced by the theme scheduler
+   * every tick so a selected 2nd theme is not left queued behind a cap of 1.
+   *
+   * @param max - Resolved auto-run limit / 解決済みの自動実行の同時実行数
+   */
+  setAutoRunConcurrency(max: number): void {
+    this.autoRunConcurrency = Math.max(1, Math.min(10, Math.floor(max) || 1));
+  }
+
   getMaxConcurrency(): number {
-    return this.maxConcurrency;
+    return Math.max(this.maxConcurrency, this.autoRunConcurrency);
   }
 
   /**
@@ -111,7 +126,7 @@ export class WorkflowQueueService {
     const runningCount = await prisma.workflowQueueItem.count({
       where: { status: 'running' },
     });
-    if (runningCount >= this.maxConcurrency) {
+    if (runningCount >= this.getMaxConcurrency()) {
       return null;
     }
 
@@ -132,7 +147,7 @@ export class WorkflowQueueService {
 
     for (const candidate of candidates) {
       try {
-        const result = await tryDequeueCandidate(candidate, this.maxConcurrency);
+        const result = await tryDequeueCandidate(candidate, this.getMaxConcurrency());
         if (result) return result;
         // Not dispatchable (dependency wait / vanished / terminal / sibling
         // serialization / lost the acquire race) — try the next candidate.
@@ -187,79 +202,9 @@ export class WorkflowQueueService {
   /**
    * Check if retry is possible and execute retry.
    */
-  async retryIfPossible(itemId: number, reason?: string): Promise<boolean> {
-    const item = await prisma.workflowQueueItem.findUnique({ where: { id: itemId } });
-    if (!item) return false;
-
-    // Do NOT resurrect an item that was stopped/cancelled externally (e.g. the
-    // user stopped auto-run, which cancels the queue item AND kills the agent).
-    // The kill makes the phase fail, and without this guard the failure path
-    // re-queued the cancelled item back to 'queued' → it was re-dequeued and a
-    // NEW agent spawned, so "stop" never actually stopped. Manual stop is not
-    // driven by this runner loop, which is why only auto-run was affected.
-    if (item.status === 'cancelled' || item.status === 'completed') {
-      log.info(
-        `[WorkflowQueue] Skipping retry for item ${itemId} — already ${item.status} (external stop)`,
-      );
-      return false;
-    }
-
-    // The task cannot run at all right now (blocked / awaiting an answer /
-    // workflow disabled). Retrying re-asks the same question three times and
-    // overwrites the REAL reason the task stopped with the skip message, which
-    // is what made these tasks impossible to diagnose. Cancel the item and keep
-    // whatever reason is already recorded; the scheduler re-enqueues the task
-    // once it becomes runnable again.
-    if (isNonRunnableTaskSkip(reason)) {
-      await prisma.workflowQueueItem.update({
-        where: { id: itemId },
-        data: { status: 'cancelled', completedAt: new Date() },
-      });
-      log.info(
-        { itemId, taskId: item.taskId, reason },
-        '[WorkflowQueue] Task is not runnable — cancelled without consuming a retry',
-      );
-      return false;
-    }
-
-    // A provider outage says nothing about this task, so it must not spend one
-    // of its finite retries. Re-queue at the same retryCount; the dequeue gate
-    // above keeps this from becoming a hot loop while the provider cools.
-    if (await isProviderOutageFailure(reason)) {
-      await prisma.workflowQueueItem.update({
-        where: { id: itemId },
-        data: { status: 'queued', startedAt: null, errorMessage: reason ?? null },
-      });
-      log.warn(
-        { itemId, retryCount: item.retryCount, reason },
-        '[WorkflowQueue] Provider outage — re-queued without consuming a retry',
-      );
-      return true;
-    }
-
-    if (item.retryCount >= item.maxRetries) {
-      // Preserve the underlying failure reason instead of masking every
-      // failure behind the generic "Max retries exceeded" message.
-      await this.updateStatus(itemId, 'failed', {
-        errorMessage: reason
-          ? `Max retries (${item.maxRetries}) exceeded — last error: ${reason}`
-          : `Max retries (${item.maxRetries}) exceeded`,
-      });
-      return false;
-    }
-
-    await prisma.workflowQueueItem.update({
-      where: { id: itemId },
-      data: {
-        status: 'queued',
-        retryCount: item.retryCount + 1,
-        startedAt: null,
-        // Keep the latest failure reason visible while queued for the retry.
-        errorMessage: reason ?? null,
-      },
-    });
-    log.info(`[WorkflowQueue] Retry ${item.retryCount + 1}/${item.maxRetries} for item ${itemId}`);
-    return true;
+  async retryIfPossible(itemId: number, reason?: string, claim?: RetryClaim): Promise<boolean> {
+    const fail = (errorMessage: string) => this.updateStatus(itemId, 'failed', { errorMessage });
+    return retryQueueItem(itemId, reason, fail, claim);
   }
 
   /**
@@ -297,10 +242,10 @@ export class WorkflowQueueService {
       queued: mapped.filter((i) => i.status === 'queued'),
       running: mapped.filter((i) => i.status === 'running'),
       waitingApproval: mapped.filter((i) => i.status === 'waiting_approval'),
-      completed: mapped.filter((i) => i.status === 'completed'),
+      completed: mapped.filter(isCountedAsCompleted),
       failed: mapped.filter((i) => i.status === 'failed'),
       totalItems: mapped.length,
-      maxConcurrency: this.maxConcurrency,
+      maxConcurrency: this.getMaxConcurrency(),
     };
   }
 

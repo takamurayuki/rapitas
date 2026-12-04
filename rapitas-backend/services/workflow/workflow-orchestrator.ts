@@ -8,6 +8,8 @@
 import { observeWorkflowStage } from './workflow-stage-timing';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
+import { ownedPhase, resumedPhase } from './auto-run/ci-wait/ci-repair-handoff';
+import * as directSlot from './workflow-direct-slot';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
 import { type WorkflowAdvanceResult } from './workflow-agent-executor';
 import {
@@ -18,6 +20,8 @@ import {
   WORKFLOW_LOCK_TTL_MS,
 } from '../agents/task-execution-lock';
 import { narrowWorkflowStatus } from './workflow-types.guards.generated';
+import { admitAdvance } from '../scheduling/auto-restart-merged-code/guarded-start';
+import { getOrCreateDevConfig } from './workflow-orchestrator-dev-config';
 import { runPreflight } from './workflow-orchestrator-preflight';
 import { guardImplementOverlap } from './workflow-orchestrator-overlap-guard';
 import { guardCalendarPhaseBoundary } from './workflow-orchestrator-calendar-guard';
@@ -25,6 +29,8 @@ import { prepareAgentAndPrompt } from './workflow-orchestrator-agent-prep';
 import { runPreflightProbe } from './workflow-orchestrator-preflight-probe';
 import { guardPlanValidity } from './workflow-orchestrator-plan-guard';
 import { guardProtectedPathMode } from './workflow-orchestrator-protected-path-guard';
+import { guardParallelRecheck } from './auto-run/parallel/recheck/recheck-gate';
+import { guardBudgetBeforeDispatch } from './budget-dispatch-guard';
 import {
   buildExecutionContext,
   resolveEffectiveModel,
@@ -59,22 +65,6 @@ export class WorkflowOrchestrator {
   }
 
   /**
-   * Get or create the DeveloperModeConfig required for AgentSession creation.
-   *
-   * @param taskId - The task ID. / タスクID
-   * @returns The DeveloperModeConfig record. / DeveloperModeConfigレコード
-   */
-  private async getOrCreateDevConfig(taskId: number) {
-    let devConfig = await prisma.developerModeConfig.findUnique({ where: { taskId } });
-    if (!devConfig) {
-      devConfig = await prisma.developerModeConfig.create({
-        data: { taskId, isEnabled: true },
-      });
-    }
-    return devConfig;
-  }
-
-  /**
    * Execute the next phase of the workflow.
    *
    * Acquires the process-wide per-task execution mutex BEFORE doing any work,
@@ -93,6 +83,38 @@ export class WorkflowOrchestrator {
     taskId: number,
     // Follows the UI locale unless a caller pins it (route bodies may).
     language: 'ja' | 'en' = readPromptLanguage(),
+  ): Promise<WorkflowAdvanceResult> {
+    // Every new phase start — the runner's, a delayed re-dispatch, an auto-approve, an HTTP
+    // handler, the continuation after a phase — enters here. A restart wait refuses it (and
+    // saves the task for replay); a granted start is registered for the restart check.
+    const admission = await admitAdvance(taskId);
+    if (!admission) {
+      const current = await prisma.task
+        .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
+        .catch(() => null);
+      return {
+        success: true,
+        skipped: true,
+        role: 'researcher',
+        status: narrowWorkflowStatus(current?.workflowStatus),
+        output: 'skipped: a restart wait is holding new work; the advance is replayed afterwards',
+      };
+    }
+    try {
+      const held =
+        ownedPhase.getStore()?.taskId !== taskId &&
+        (await directSlot.getCiRepairAdvanceHold?.(taskId));
+      if (held) return held;
+      return await this.advanceAdmitted(taskId, language);
+    } finally {
+      admission.release();
+    }
+  }
+
+  /** The advance proper, once the restart gate has admitted it. */
+  private async advanceAdmitted(
+    taskId: number,
+    language: 'ja' | 'en',
   ): Promise<WorkflowAdvanceResult> {
     // WORKFLOW_LOCK_TTL_MS intentionally exceeds the WorkflowRunner's per-phase
     // timeout (both derive from execution-timeouts) so a long phase cannot have
@@ -119,7 +141,9 @@ export class WorkflowOrchestrator {
       if (getTaskExecutionCancellationVersion(taskId) !== cancellationVersion) {
         throw new ExecutionCancelledError('Workflow continuation cancelled by stop request');
       }
-      return this.advanceWorkflow(nextTaskId, nextLanguage);
+      return ownedPhase.exit(() =>
+        resumedPhase.exit(() => this.advanceWorkflow(nextTaskId, nextLanguage)),
+      );
     };
     const assertOwnership = () => {
       if (!owner || getTaskExecutionLockOwner(taskId) !== owner) {
@@ -190,6 +214,13 @@ export class WorkflowOrchestrator {
     );
     if (modeGuard.done) return modeGuard.result;
 
+    // Task 1572: a companion selected without a plan re-checks its planned files
+    // against the running tasks before the implementer; held → the runner re-queues.
+    const recheck = await observeWorkflowStage(taskId, 'parallel-recheck', () =>
+      guardParallelRecheck(taskId, transition, task, currentStatus, workflowMode),
+    );
+    if (recheck.done) return recheck.result;
+
     // Before any agent/prompt work: hold the implementer while its files are
     // still changing in another open auto-PR (skipped → the runner re-queues).
     const overlap = await observeWorkflowStage(taskId, 'overlap-guard', () =>
@@ -218,6 +249,20 @@ export class WorkflowOrchestrator {
       roleConfig,
       agentConfig,
     );
+    // Task 1588: stop a review role the budget cap pushed below the implementer.
+    const budget = await observeWorkflowStage(taskId, 'budget-guard', () =>
+      guardBudgetBeforeDispatch({
+        taskId,
+        role: transition.role,
+        modelId: effectiveModelId,
+        modelSource: 'routed',
+        source: 'orchestrator',
+      }),
+    );
+    if (!budget.proceed) {
+      const held = budget.detail; // the halt column makes the runner park the queue item
+      return { success: true, skipped: true, role: transition.role, status: currentStatus, held };
+    }
     assertOwnership();
     await observeWorkflowStage(taskId, 'status-reconcile', () =>
       reconcileTaskStatusBeforeRun(taskId, currentStatus),
@@ -236,11 +281,7 @@ export class WorkflowOrchestrator {
       effectiveModelId,
       currentStatus,
       advanceFn,
-      devConfigFn: this.getOrCreateDevConfig.bind(this),
+      devConfigFn: getOrCreateDevConfig,
     });
   }
 }
-
-// NOTE: tryProviderFallback / hasProviderErrorInOutput moved verbatim to
-// workflow-provider-fallback.ts (file-size ratchet) and instrumented there
-// with recovery-metrics recording (task 641). Behavior is unchanged.

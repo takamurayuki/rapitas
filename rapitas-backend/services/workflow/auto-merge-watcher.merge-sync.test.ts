@@ -15,6 +15,8 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 // mock replaces auto-merge-checks wholesale (bun mock.module is process-global),
 // so omitting any export would crash importers.
 mock.module('./auto-merge-checks', () => ({
+  // Mirrors the real module: auto-merge-pending-timeout imports readPrState.
+  readPrState: async () => 'open',
   blockingChecks: () => new Set(['Lint Code']),
   evaluateAutoMergeChecks: () => 'pass',
   readPrChecks: mock(() => Promise.resolve([{ name: 'Lint Code', bucket: 'pass' }])),
@@ -83,7 +85,17 @@ const mockUpdateMany = mock(() => Promise.resolve({ count: 1 }));
 const mockTaskUpdate = mock(() => Promise.resolve({}));
 const mockTaskComplete = mock(() => Promise.resolve({ count: 1 }));
 const mockCanContinue = mock(() => Promise.resolve(true));
-mock.module('./auto-merge-task-guard', () => ({ canContinueAutoMerge: mockCanContinue }));
+// Task 1537: the pre-merge decision check the watcher hands to the merge.
+const mockPreMerge = mock(() =>
+  Promise.resolve<{ ok: true; headSha: string } | { ok: false; reason: string }>({
+    ok: true,
+    headSha: 'h1',
+  }),
+);
+mock.module('./auto-merge-task-guard', () => ({
+  canContinueAutoMerge: mockCanContinue,
+  checkPreMergeDecision: mockPreMerge,
+}));
 const mockPrisma = {
   workflowTransition: {
     count: mock(() => Promise.resolve(0)),
@@ -116,7 +128,25 @@ mock.module('../../config/database', () => ({
 // the old path here silently created a SEPARATE (never-consulted) module
 // registry entry — auto-merge-watcher.ts's real import went unmocked and its
 // mergePullRequest call reached the real implementation (2 fail).
-const mockMerge = mock(() => Promise.resolve({ success: true, mergeStrategy: 'squash' as const }));
+type MergeTarget = {
+  repository: string;
+  confirm: () => Promise<{ ok: true; headSha: string } | { ok: false; reason: string }>;
+};
+// Like the real merge, it runs the confirmation it is given and sends nothing when refused.
+const mockMerge = mock(
+  async (
+    _cwd: string,
+    _pr: number,
+    _t: number,
+    _b: string,
+    _guard?: () => Promise<boolean>,
+    target?: MergeTarget,
+  ): Promise<{ success: boolean; mergeStrategy?: 'squash'; held?: boolean; error?: string }> => {
+    const v = target ? await target.confirm() : { ok: true as const, headSha: '' };
+    if (!v.ok) return { success: false, held: true, error: v.reason };
+    return { success: true, mergeStrategy: 'squash' };
+  },
+);
 mock.module('../agents/orchestrator/git-operations/pr/branch-pr-ops', () => ({
   mergePullRequest: mockMerge,
 }));
@@ -146,6 +176,8 @@ type ProcessFn = (
     threshold: number;
     completedAt: Date | null;
     mode: 'merge' | 'pr';
+    integrationId: number;
+    repository: string;
   },
   blocking: Set<string>,
 ) => Promise<void>;
@@ -164,6 +196,8 @@ const candidate = {
   threshold: 0,
   completedAt: new Date(),
   mode: 'merge' as const,
+  integrationId: 1,
+  repository: 'takamurayuki/tripla',
 };
 
 beforeEach(() => {
@@ -177,6 +211,7 @@ beforeEach(() => {
   mockTaskComplete.mockClear();
   mockTaskComplete.mockResolvedValue({ count: 1 });
   mockCanContinue.mockReset().mockResolvedValue(true);
+  mockPreMerge.mockReset().mockResolvedValue({ ok: true, headSha: 'h1' });
   mockNotify.mockClear();
 });
 
@@ -192,7 +227,7 @@ describe('AutoMergeWatcher — post-merge local mirror sync', () => {
     await getProcess()(candidate, new Set(['Lint Code']));
     expect(mockNotify).not.toHaveBeenCalled();
     expect(mockTaskComplete.mock.calls[0][0]).toMatchObject({
-      where: { status: { in: ['in-progress', 'in_progress', 'done', 'completed'] } },
+      where: { status: 'in-progress', workflowStatus: 'verify_done' },
     });
   });
   test("scopes the updateMany to the candidate repo's integrationId", async () => {
@@ -208,14 +243,40 @@ describe('AutoMergeWatcher — post-merge local mirror sync', () => {
     expect(arg.where.integrationId).toBe(1);
   });
 
-  test('skips the mirror sync (fail-closed) when the integration cannot be resolved, but still completes and notifies', async () => {
-    mockResolveIntegrationId.mockImplementation(() => Promise.resolve<number | null>(null));
+  test('task 1537: the mirror sync uses the selected integration, not one re-derived from cwd', async () => {
+    mockResolveIntegrationId.mockImplementation(() => Promise.resolve<number | null>(1));
+    await getProcess()({ ...candidate, integrationId: 7 }, new Set(['Lint Code']));
+    const arg = mockUpdateMany.mock.calls[0][0] as unknown as { where: { integrationId: number } };
+    expect(arg.where.integrationId).toBe(7);
+    expect(mockResolveIntegrationId).not.toHaveBeenCalled();
+  });
 
+  test('a vanished mirror row is 0 updates: the confirmed merge still completes and notifies', async () => {
+    mockUpdateMany.mockResolvedValueOnce({ count: 0 });
     await getProcess()(candidate, new Set(['Lint Code']));
+    expect(mockTaskComplete).toHaveBeenCalledTimes(1);
+    expect(mockNotify).toHaveBeenCalledTimes(1);
+  });
 
+  test('task 1537: the merge gets the selected repository and the pre-merge check for that PR', async () => {
+    await getProcess()(candidate, new Set(['Lint Code']));
+    const target = (mockMerge.mock.calls[0] as unknown[])[5] as MergeTarget;
+    expect(target.repository).toBe('takamurayuki/tripla');
+    expect(mockPreMerge).toHaveBeenCalledWith({
+      taskId: 491,
+      prNumber: 6,
+      repository: 'takamurayuki/tripla',
+      cwd: '/repo/tripla',
+    });
+  });
+
+  test('task 1537: a PR waiting on a person is held — no completion, mark, notification or conflict task', async () => {
+    mockPreMerge.mockResolvedValue({ ok: false, reason: 'awaiting_human_approval' });
+    await getProcess()(candidate, new Set(['Lint Code']));
+    expect(mockTaskComplete).not.toHaveBeenCalled();
+    expect(mockNotify).not.toHaveBeenCalled();
     expect(mockUpdateMany).not.toHaveBeenCalled();
-    expect(mockTaskComplete).toHaveBeenCalledTimes(1); // completeTaskRow still ran
-    expect(mockNotify).toHaveBeenCalledTimes(1); // auto_merge_success still sent
+    expect(mockPrisma.gitHubPullRequest.findFirst).not.toHaveBeenCalled();
   });
 
   // task 1021: PR #707 merged with file-size never run — the gate is the last line of defence.

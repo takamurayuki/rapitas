@@ -15,12 +15,19 @@
  * anything. Acting would also have to settle who wins when the existing
  * watchers disagree with her.
  *
- * Changes nothing. The only thing a click does is open a task.
+ * The survey itself changes nothing.
+ *
+ * The same response carries the decision inbox (task 1537), rendered by
+ * DecisionInbox: what only a person can decide. Approving a protected-path PR
+ * there (task 1742) is the one write reachable from this tab.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
+import { DecisionInbox, type DecisionList } from './DecisionInbox';
+import { EvidenceList } from './EvidenceList';
+import type { EvidenceView } from './task-draft-types';
 
 const logger = createLogger('rapi-watch');
 
@@ -42,6 +49,10 @@ interface Finding {
 interface Survey {
   total: number;
   categories: Finding[];
+  /** null = the inbox could not be read; absent = an older backend without it. */
+  decisions?: DecisionList | null;
+  /** Evidence for the first few tasks only (task 1606); `omitted` counts the rest. */
+  evidence?: { byTask: Record<number, EvidenceView>; omitted: number };
 }
 
 /** Where a task opens from here. Headered, per the task-link rule. */
@@ -52,22 +63,27 @@ const daysSince = (iso: string) => Math.floor((Date.now() - new Date(iso).getTim
 
 export function TaskWatch() {
   const t = useTranslations('rapiAvatar.watch');
+  const ts = useTranslations('rapiSupervisor.evidence');
   const [survey, setSurvey] = useState<Survey | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const latestLook = useRef(0);
 
   const look = useCallback(async () => {
+    // A slow earlier read must not bring back a decision a later one saw settled.
+    const turn = ++latestLook.current;
     setLoading(true);
     setFailed(false);
     try {
       const res = await fetch(`${API_BASE_URL}/assistant/supervision`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setSurvey((await res.json()) as Survey);
+      const next = (await res.json()) as Survey;
+      if (turn === latestLook.current) setSurvey(next);
     } catch (err) {
       logger.warn({ err }, 'could not survey the backlog');
-      setFailed(true);
+      if (turn === latestLook.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (turn === latestLook.current) setLoading(false);
     }
   }, []);
 
@@ -78,6 +94,11 @@ export function TaskWatch() {
   }, [look]);
 
   const needing = survey?.categories.filter((c) => c.total > 0) ?? [];
+  // A task can sit in two categories; its evidence is shown under the first only.
+  const evidenceAt = new Map<number, string>();
+  for (const f of needing) {
+    for (const task of f.tasks) if (!evidenceAt.has(task.id)) evidenceAt.set(task.id, f.category);
+  }
 
   return (
     <section className="space-y-2 p-2">
@@ -101,6 +122,10 @@ export function TaskWatch() {
             {survey.total === 0 ? t('allClear') : t('needHand', { count: survey.total })}
           </p>
 
+          {survey.decisions !== undefined && (
+            <DecisionInbox decisions={survey.decisions} onChanged={() => void look()} />
+          )}
+
           {needing.map((finding) => (
             <div
               key={finding.category}
@@ -120,7 +145,7 @@ export function TaskWatch() {
 
               <ul className="space-y-0.5">
                 {finding.tasks.map((task) => (
-                  <li key={task.id} className="flex items-baseline gap-2">
+                  <li key={task.id} className="flex flex-wrap items-baseline gap-2">
                     <a
                       href={taskHref(task.id)}
                       className="min-w-0 flex-1 truncate text-[11px] text-zinc-700 hover:underline dark:text-zinc-200"
@@ -130,6 +155,11 @@ export function TaskWatch() {
                     <span className="shrink-0 text-[10px] tabular-nums text-zinc-400">
                       {t('waitingDays', { days: daysSince(task.updatedAt) })}
                     </span>
+                    {evidenceAt.get(task.id) === finding.category && (
+                      <div className="basis-full">
+                        <EvidenceList evidence={survey.evidence?.byTask[task.id]} />
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -143,6 +173,11 @@ export function TaskWatch() {
               )}
             </div>
           ))}
+          {(survey.evidence?.omitted ?? 0) > 0 && (
+            <p className="text-[10px] text-zinc-400">
+              {ts('omitted', { count: survey.evidence?.omitted ?? 0 })}
+            </p>
+          )}
         </>
       )}
     </section>

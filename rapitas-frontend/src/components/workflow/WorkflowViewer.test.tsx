@@ -45,6 +45,16 @@ vi.mock('./useWorkflowViewer', () => ({
 
 import { useWorkflowViewer } from './useWorkflowViewer';
 
+// Stubbed so the summary request never mixes into this file's fetch assertions.
+vi.mock('./implementation/useImplementationSummary', () => ({
+  useImplementationSummary: () => ({
+    summary: null,
+    error: false,
+    isLoading: true,
+    refetch: vi.fn(),
+  }),
+}));
+
 function armHook(effectiveStatus: string, questionContent: string) {
   vi.mocked(useWorkflowViewer).mockReturnValue({
     activeTab: 'question',
@@ -249,5 +259,23 @@ describe('WorkflowViewer — answered question no longer renders the answer form
     expect(screen.queryByText('questionPanel.submitAndResume')).toBeNull();
     // The tab is not auto-selected for a historical question.
     expect(mockSetActiveTab).not.toHaveBeenCalledWith('question');
+  });
+});
+
+describe('WorkflowViewer — implement tab (task 1608)', () => {
+  it('renders the implementation view instead of a workflow file', () => {
+    armHook('in_progress', QUESTION_MD);
+    const state = vi.mocked(useWorkflowViewer)({ taskId: 1 });
+    vi.mocked(useWorkflowViewer).mockReturnValue({
+      ...state,
+      activeTab: 'implement',
+      activeFile: null,
+    });
+
+    render(<WorkflowViewer taskId={1} workflowStatus="in_progress" />);
+
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /implementTab/ })).toBeInTheDocument();
+    expect(screen.queryByText('implementEmpty')).toBeNull();
   });
 });

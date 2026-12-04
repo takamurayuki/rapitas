@@ -15,6 +15,7 @@ import { evaluateCompletionGate } from '../../../../services/workflow/completion
 import { blockReviewedEmptyDiff } from '../../../../services/workflow/reviewed-empty-diff';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
+import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -29,6 +30,11 @@ export interface VerifyCompletionGateOutcome {
    * but commit/PR/completion must wait for the post-run re-judgement.
    */
   completionDeferred: boolean;
+  /**
+   * The verifier's only defect is a tier below the executor's (task 1589): the
+   * jury must run first, then the pipeline judges relief again before commit/PR.
+   */
+  reliefPending: boolean;
   conflictTask: { title: string | null; githubPrId: number | null } | null;
   isConflictResolutionTask: boolean;
   preferredBaseBranchForVerify: string | null;
@@ -66,6 +72,7 @@ export async function runVerifyCompletionGate(params: {
 
   let verifyGateBlocked = false;
   let completionDeferred = false;
+  let reliefPending = false;
 
   const conflictTask =
     fileType === 'verify' && newStatus === 'verify_done'
@@ -107,7 +114,8 @@ export async function runVerifyCompletionGate(params: {
       // Repeated empty diffs are not evidence that the requirements are met.
       const receipt = params.completionReceipt;
       if (!receipt || receipt.taskId !== taskId) throw new Error('Missing reviewed verify receipt');
-      await blockReviewedEmptyDiff(prisma, receipt, completionGate.reason);
+      // The task is under review at in_progress (task 1687), not verify_done.
+      await blockReviewedEmptyDiff(prisma, receipt, completionGate.reason, VERIFY_REVIEW_STATUS);
       log.warn(
         { taskId, reason: completionGate.reason },
         '[Workflow] verify passed but no code changes and no justification — blocking until implementation or explicit justification is provided',
@@ -124,16 +132,20 @@ export async function runVerifyCompletionGate(params: {
   if (fileType === 'verify' && newStatus === 'verify_done' && !verifyGateBlocked) {
     const eligibility = await holdIfVerifierIneligible({
       taskId,
+      fromStatus: VERIFY_REVIEW_STATUS,
       source: 'http_save',
       phase: 'in_run',
+      reliefMode: 'pending',
     });
     if (eligibility.outcome === 'deferred') completionDeferred = true;
+    else if (eligibility.outcome === 'relief_pending') reliefPending = true;
     else if (eligibility.outcome !== 'ok') verifyGateBlocked = true;
   }
 
   return {
     verifyGateBlocked,
     completionDeferred,
+    reliefPending,
     conflictTask,
     isConflictResolutionTask,
     preferredBaseBranchForVerify,

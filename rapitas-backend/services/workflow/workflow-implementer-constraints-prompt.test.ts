@@ -1,0 +1,180 @@
+/**
+ * workflow-implementer-constraints-prompt — failed self-verify checks go back
+ * to the implementer (task 1602)
+ */
+import { describe, expect, test } from 'bun:test';
+import { buildImplementerConstraints } from './workflow-implementer-constraints-prompt';
+
+describe('buildImplementerConstraints failed-check rule', () => {
+  test('ja: fix every failing check using its hints, re-run, finish only on ok:true', () => {
+    const text = buildImplementerConstraints(1602, 'ja');
+    expect(text).toContain('落ちた検査をすべて直してから自己検証をやり直し');
+    expect(text).toContain('`failureFiles`');
+    expect(text).toContain('`gateMessage`');
+    expect(text).toContain('`fixHint`');
+    expect(text).toContain('`ok:true` になってから終えて');
+    expect(text).toContain('3回やり直しても通らない場合だけ');
+  });
+
+  test('en: the same rule in English', () => {
+    const text = buildImplementerConstraints(1602, 'en');
+    expect(text).toContain('fix every failed check before re-running self-verification');
+    expect(text).toContain('`failureFiles`');
+    expect(text).toContain('`gateMessage`');
+    expect(text).toContain('`fixHint`');
+    expect(text).toContain('finish only once it returns `ok:true`');
+    expect(text).toContain('Only if it still fails after 3 re-runs');
+  });
+});
+
+// Task 1583: the server holds the handoff until the self-check is recorded, so
+// the implementer is told the endpoint, the body shape and what to do when stuck.
+describe('buildImplementerConstraints self-check rule (task 1583)', () => {
+  test.each(['ja', 'en'] as const)(
+    '%s: names the endpoint, body fields, ready loop and the question fallback',
+    (l) => {
+      const text = buildImplementerConstraints(1583, l);
+      expect(text).toContain('http://127.0.0.1:3001/workflow/tasks/1583/self-check');
+      for (const field of [
+        '"runId"',
+        '"rows"',
+        '"dismissals"',
+        '"notApplicable"',
+        '"tests"',
+        'scenarioRows',
+        'findings',
+      ])
+        expect(text).toContain(field);
+      expect(text).toContain('ready');
+      expect(text).toContain('`fixed`');
+      expect(text).toContain('question.md');
+      expect(text).toContain('execution_continuation');
+    },
+  );
+});
+
+// Task 1587: the self-review is a one-off panel whose findings are carried over.
+describe('buildImplementerConstraints panel description (task 1587)', () => {
+  test.each([
+    [
+      'ja',
+      [
+        '観点の違う軽いモデル',
+        '上位モデルが束ね',
+        '1タスクにつき1回',
+        'モデルを呼ばず',
+        '指摘のファイルが変われば解消',
+        '全件',
+        '合否は決めません',
+      ],
+    ],
+    [
+      'en',
+      [
+        'small models with different lenses',
+        'bundled by a higher model',
+        'once per task',
+        'calls no model',
+        'resolved once its file changes',
+        'every dismissal',
+        'decides nothing',
+      ],
+    ],
+  ] as const)('%s explains panel, carry-over and dismissal', (language, phrases) => {
+    const text = buildImplementerConstraints(1587, language);
+    for (const phrase of phrases) expect(text).toContain(phrase);
+  });
+});
+
+// Task 1743: edge cases found mid-implementation become follow-ups instead of stops.
+describe('buildImplementerConstraints edge-case rule (task 1743)', () => {
+  test.each([
+    [
+      'ja',
+      [
+        '次のいずれかに当たるときだけ',
+        '受入条件を満たせない',
+        '保護パスかスキーマに触れる必要がある',
+        '運用者の作業が必要',
+      ],
+    ],
+    [
+      'en',
+      [
+        'only when one of these applies',
+        'an acceptance criterion cannot be met',
+        'a protected path or the schema must be touched',
+        'operator action is required',
+      ],
+    ],
+  ] as const)('%s: limits edge-case questions to three conditions', (language, phrases) => {
+    const text = buildImplementerConstraints(1743, language);
+    for (const phrase of phrases) expect(text).toContain(phrase);
+  });
+
+  test.each([
+    ['ja', '最終サマリにも「残課題」として書いて、実装を続けて'],
+    ['en', 'record it as a follow-up in your final summary, and continue implementing'],
+  ] as const)('%s: files a concern, records it and continues', (language, phrase) => {
+    const text = buildImplementerConstraints(1743, language);
+    expect(text).toContain('http://127.0.0.1:3001/concerns');
+    expect(text).toContain('"originTaskId":1743');
+    expect(text).toContain(phrase);
+  });
+
+  test.each([
+    [
+      'ja',
+      [
+        '例外（これまでどおり残る質問の経路）',
+        'どうしても直せない場合は、終える前に question.md で質問してください',
+        'question.md で計画の改訂を求めてください',
+      ],
+    ],
+    [
+      'en',
+      [
+        'existing question paths that remain',
+        'ask via question.md before finishing',
+        'request a plan revision via question.md',
+      ],
+    ],
+  ] as const)('%s: keeps the two existing question paths as exceptions', (language, phrases) => {
+    const text = buildImplementerConstraints(1743, language);
+    for (const phrase of phrases) expect(text).toContain(phrase);
+  });
+
+  test.each([
+    [
+      'ja',
+      ['受入条件と plan の項目は残課題にできません', '再送や質問はせず', '端のケースの懸念の起票'],
+    ],
+    [
+      'en',
+      [
+        'Those can never become follow-ups',
+        'do not retry or ask',
+        'filing edge-case concerns via `POST /concerns`). Final verification',
+      ],
+    ],
+  ] as const)(
+    '%s: bounds the scope, handles filing failure and allows the concern call',
+    (language, phrases) => {
+      const text = buildImplementerConstraints(1743, language);
+      for (const phrase of phrases) expect(text).toContain(phrase);
+    },
+  );
+});
+
+// Task 1583 F2: an edit during the check leaves the run unconfirmed and holds the task.
+describe('buildImplementerConstraints no-edit-during-check rule (task 1583)', () => {
+  test.each(['ja', 'en'] as const)('%s tells not to edit while run-verification runs', (l) => {
+    const text = buildImplementerConstraints(1583, l);
+    expect(text).toContain('inputs_changed_during_check');
+    expect(text).toContain(
+      l === 'ja'
+        ? '実行中はコードを書き換えない'
+        : 'Do not edit code while run-verification is running',
+    );
+  });
+});

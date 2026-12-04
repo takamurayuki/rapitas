@@ -62,6 +62,47 @@ replaced a three-seat majority vote (owner decision 2026-11-10; background in
 order (`JUDGE_PROVIDERS`, used when more than one vendor is reachable) are in
 `jury-panel.ts`. Per-juror verdicts are written to the timeline.
 
+A FAIL only counts findings inside the task's acceptance criteria
+(`out-of-criteria-findings.ts`). When the task has criteria, an evidenced
+`major` finding that names none of them (no `受入基準N` in `criterion` or as
+a summary prefix) is taken out of the verdict and filed as a concern on the
+task's theme. The backlog promoter turns it into its own task. A `blocker`
+fails the review wherever it lies. Tasks without criteria keep the old
+behaviour. Background: trendline task 1519 was bounced three times by real
+but out-of-scope races between concurrent launcher instances.
+
+Each finding also names its `kind` (a closed vocabulary such as
+`input_coverage`), lists same-kind counterexamples in `examples` (at most 10),
+and states its `impact`. After the out-of-criteria step, a fail whose only
+decisive findings have `impact: follow_up` becomes a pass, and those findings
+are filed as concerns (`follow-up-findings.ts`, run from
+`review-post-filters.ts`). A missing impact, a `blocker`, and a finding the
+verifier refuted or could not decide are never deferred. Because impact never
+changes a seat's vote, seats that differ only on impact both fail, and the
+blocking copy keeps the review failed. The count and reasons are recorded as
+`followUp` on the `adversarial_review` event. On a bounce, the reason given to
+the implementer (`jury-repair-reason.ts`) appends the kinds and examples and
+asks to fix the whole kind. When the same criterion and kind also failed the two
+previous jury bounces, it asks for a change of method. Background: task 1541
+missed negations in a new form on four bounces in a row.
+
+The follow-up step does nothing when a gating finding the verifier could not
+decide is still in the result. That dispute belongs to a human, so the panel's
+fail stands. A CI repair bounce between two jury bounces breaks the run of
+same-kind findings. The first bounce reason in a repair window that asks for a
+change of method is not cut off by the non-convergence detectors
+(`verify-convergence.ts`, `verify-repeat-evidence.ts`), so it reaches the
+implementer. A later repeat is cut off as before, so the cutoff waits at most
+one bounce.
+
+When an applied verdict deferred at least one finding, the deferral is also
+recorded per jury run (`services/workflow/jury-follow-up-record.ts`). One
+`WorkflowTransition` row with cause `adversarial_review_follow_up` keeps the
+count and reasons and does not move the status. The
+`adversarial_review_gate_completed` event carries the same `followUp`. Both hold the `JuryReviewRun` id
+(`juryRunId`), so no column is added to `JuryReviewRun`. A stale verdict, or
+one that deferred nothing, records nothing.
+
 On FAIL the workflow goes back to the implementer. When no reviewer produced a
 verdict, or the review errored, the outcome depends on risk
 (`jury-unavailable-outcome.ts`): low-risk work proceeds as `'unknown'`, and
@@ -91,8 +132,33 @@ kept in memory and also written to the timeline as a `model_route_pin` event,
 so it survives a backend restart; reading or writing it fails open to a fresh
 routing decision.
 
-Wired in through `services/workflow/role-route-inputs.ts` (`routeModelForRole`):
-when a phase's `modelId === 'auto'`, it computes escalation
+Which providers a phase may use is decided automatically, not configured.
+`services/workflow/phase-providers.ts` probes the CLIs this host can run (the
+Claude Code CLI answers; the Codex CLI answers and is logged in with ChatGPT),
+drops providers in cooldown, and keeps the `AIAgentConfig` rows in step: a
+usable provider gets an active agent with no pinned model, and one that stops
+being usable is deactivated (a cooldown alone keeps the row).
+`services/workflow/role-provider-resolver.ts` then excludes every provider
+without a usable CLI agent. Non-review roles follow the provider the upstream
+phase used, else the first usable one in route order (Claude, then OpenAI).
+`verifier` and `auto_verifier` exclude the upstream provider whenever another
+usable provider exists, so a Claude-built change is verified on Codex when
+both are usable. The per-role agent, model and provider fields of
+`WorkflowRoleConfig`, `UserSettings.defaultAiProvider` and the default agent's
+model are no longer read for phases; the agents page shows the result
+read-only (`GET /workflow/phase-routing`).
+
+Which phases run is decided the same way. The research agent's complexity
+score picks the mode from fixed bands in `services/workflow/workflow-mode-config.ts`
+(lightweight 0–35 with no plan phase, standard 36–70, comprehensive 71–100);
+ranges stored in `WorkflowModeConfig` are ignored. A lightweight score is then
+promoted to standard by `services/workflow/mode-escalation.ts` when research
+left the task unsettled: items under `## 未確定事項` in research.md, a failed
+research critic, or acceptance criteria that intake had to rewrite. Size picks
+the band; uncertainty decides whether a planner runs.
+
+Wired in through `services/workflow/role-route-inputs.ts` (`routeModelForRole`)
+for every phase, it computes escalation
 (`queueItem.retryCount` + `outcome-telemetry.ts`'s
 `recentThemeEscalation`) and a risk floor (`services/workflow/routing-policy.ts`
 — schema/auth/payment/security work forces a premium-tier floor via

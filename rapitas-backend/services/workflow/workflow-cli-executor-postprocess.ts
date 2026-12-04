@@ -40,6 +40,41 @@ export async function findCompletionEventExecution(
 }
 
 /**
+ * Publish a CI-repair fix before the verifier (no-op outside a round). An
+ * unexpected error stops the round: the fix may be unpublished, and a verifier
+ * started anyway would judge the stale failed head (1585).
+ *
+ * @param taskId - Task whose implementer succeeded / 実装担当が終わったタスク
+ * @returns True when the next phase may start / 次の段階へ進んでよければ true
+ */
+async function publishCiRepairFixDefault(taskId: number): Promise<boolean> {
+  try {
+    const { publishCiRepairFixBeforeVerify } = await import('./ci-repair-round');
+    return await publishCiRepairFixBeforeVerify(taskId);
+  } catch (err) {
+    log.error({ err, taskId }, '[WorkflowCLIExecutor] CI-repair publication crashed');
+    // NOTE: Task 1599 R1 — was `return true`, which let a crash start the verifier.
+    return false;
+  }
+}
+
+/** The implementer's self-check handoff (task 1583); a crash is failed closed by the caller. */
+async function selfCheckHandoffDefault(taskId: number): Promise<'proceed' | 'stop'> {
+  const { applySelfCheckHandoff } = await import('./self-check/self-check-apply');
+  return applySelfCheckHandoff(taskId);
+}
+
+/** Fail closed after a handoff crash (task 1583 F1): release + block. Never throws. */
+async function selfCheckFailClosedDefault(taskId: number, err: unknown): Promise<void> {
+  try {
+    const { failClosedHandoff } = await import('./self-check/self-check-block');
+    await failClosedHandoff(taskId, 'postprocess', err);
+  } catch (closeErr) {
+    log.error({ err: closeErr, taskId }, '[WorkflowCLIExecutor] Self-check fail-closed crashed');
+  }
+}
+
+/**
  * Run post-execution housekeeping: clean up stray root-level workflow files,
  * flip the AgentExecution row from post_processing to completed for
  * investigation phases, emit the deferred timeline event, and auto-advance
@@ -57,6 +92,12 @@ export async function runPostProcessing(params: {
   phaseStatus: WorkflowAdvanceResult['status'];
   isInvestigationPhase: boolean;
   advanceWorkflow: (taskId: number, language: 'ja' | 'en') => Promise<WorkflowAdvanceResult>;
+  /** CI-repair publication; false stops before the verifier (default: the real one). */
+  publishCiRepairFix?: (taskId: number) => Promise<boolean>;
+  /** Self-check handoff; `stop` keeps the verifier from starting (default: the real one). */
+  selfCheckHandoff?: (taskId: number) => Promise<'proceed' | 'stop'>;
+  /** Stop used when the handoff crashed (default: self-check-block's fail-closed). */
+  selfCheckFailClosed?: (taskId: number, err: unknown) => Promise<void>;
 }): Promise<void> {
   const {
     taskId,
@@ -162,6 +203,33 @@ export async function runPostProcessing(params: {
       },
       '[WorkflowCLIExecutor] Next phase queued',
     );
+  }
+
+  // NOTE: Task 1599 — in a CI-repair round the fix must be on the PR head BEFORE the
+  // verifier starts, else it judges the stale failed head and bounces (1585). Placed
+  // before the queue-owner return: the runner starts the verifier as soon as we return.
+  // NOTE: Task 1583 — before the CI-repair publication: a held implementer must
+  // neither publish its unfinished fix nor start the verifier. On `stop` the task
+  // is back at the implementer entry (or awaiting a question) and the runner re-reads it.
+  if (effectiveSuccess && transition.role === 'implementer') {
+    const handoff = params.selfCheckHandoff ?? selfCheckHandoffDefault;
+    // NOTE: Task 1583 F1 — a crash was `proceed`; it now fails closed and stops.
+    const verdict = await handoff(taskId).catch(async (err: unknown) => {
+      log.error({ err, taskId }, '[WorkflowCLIExecutor] Self-check handoff crashed');
+      const close = params.selfCheckFailClosed ?? selfCheckFailClosedDefault;
+      await close(taskId, err).catch(() => {});
+      return 'stop' as const;
+    });
+    if (verdict === 'stop') return;
+  }
+
+  if (effectiveSuccess && transition.role === 'implementer') {
+    const publish = params.publishCiRepairFix ?? publishCiRepairFixDefault;
+    const mayAdvance = await publish(taskId).catch((err: unknown) => {
+      log.error({ err, taskId }, '[WorkflowCLIExecutor] CI-repair publication crashed');
+      return false;
+    });
+    if (!mayAdvance) return;
   }
 
   const canAutoAdvance =

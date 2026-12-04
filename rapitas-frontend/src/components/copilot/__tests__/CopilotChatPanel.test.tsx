@@ -100,6 +100,18 @@ describe('CopilotChatPanel', () => {
     expect(log).toHaveAttribute('aria-live', 'polite');
   });
 
+  // nav74: the copy icon makes ラピ's bubble taller, which can be what first
+  // makes the log overflow. A space-taking scrollbar would then narrow the log
+  // and re-wrap the bubbles, so the gutter is reserved in both layouts.
+  // NOTE: jsdom does no layout, so this checks the reserved gutter is declared.
+  it.each([false, true])('reserves the scrollbar gutter on the log (compact=%s)', (compact) => {
+    const { container } = render(
+      <CopilotChatPanel taskId={1} taskTitle="test" taskStatus="todo" compact={compact} />,
+    );
+    const log = container.querySelector('[role="log"]');
+    expect(log).toHaveClass('[scrollbar-gutter:stable]');
+  });
+
   // nav62: the consult chat feels like ラピ's thread — the sentence she took
   // in gets a 👌, a failed one does not, and the wait is three dots.
   describe('chat feel', () => {
@@ -161,6 +173,25 @@ describe('CopilotChatPanel', () => {
       finish(false);
       await waitFor(() => expect(typing()).toBeNull());
       expect(stamps()).toHaveLength(0);
+    });
+
+    // nav70: the saved note is drafted from ラピ's answer alone; the user's
+    // sentence before it is not sent anywhere.
+    it('drafts the note from the answer only, without the question', async () => {
+      send();
+      finish(true);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'save' })).toBeInTheDocument());
+      const before = vi.mocked(global.fetch).mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: 'save' }));
+
+      await waitFor(() =>
+        expect(vi.mocked(global.fetch).mock.calls.length).toBeGreaterThan(before),
+      );
+      const [url, init] = vi.mocked(global.fetch).mock.calls[before];
+      expect(String(url)).toBe('http://test/notes/draft-from-reply');
+      expect(JSON.parse(String((init as RequestInit).body))).toEqual({
+        answer: '**理由** はこれです',
+      });
     });
 
     // Codex review (nav62): the failed send settles with the user line still

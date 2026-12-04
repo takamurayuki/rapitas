@@ -25,7 +25,7 @@
  *     検出した際は、そのプロセスをkillしようがない以上アプリ側では発生を防げない
  *     ため、代わりに調査用の診断スナップショット（OS稼働時間・Docker/WSL2の
  *     状態・生のnetstat出力など）を .data/logs/ghost-socket-diagnostics.ndjson
- *     に記録する（captureGhostSocketDiagnostics参照）。発生時点でプロセスは
+ *     に記録する（dev-stack/ghost-socket.cjs 参照）。発生時点でプロセスは
  *     既に消えているため、後から手動で調査しようとしても手がかりが残らない。
  *
 
@@ -50,17 +50,28 @@
  *   node scripts/dev.js --stop   # 起動せず全プロセスを強制停止するのみ
  *   node scripts/dev.js --no-pull  # 起動前の git pull を行わず現在のコードで起動
  */
-const { spawn, execSync, execFileSync } = require('child_process');
+const { execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
-const { killDeadPidEstablishedPeers } = require('./dev-established-cleanup.cjs');
 const { waitForFrontendReady, DEFAULT_TIMEOUT_MS } = require('./wait-for-frontend-ready.cjs');
 const { createDevSessionLog } = require('./dev-session-log.cjs');
-const { nextLiveness, initialLiveness, LIVENESS_DEFAULTS } = require('./frontend-liveness.cjs');
-const { classifyOccupancy, describePortConflict } = require('./port-ownership.cjs');
+const { probePortListening } = require('./frontend-watch/index.cjs');
+const devStack = require('./dev-stack/index.cjs');
+const { createBackendControl } = require('./dev-stack/backend/index.cjs');
+const { createFrontendControl } = require('./dev-stack/frontend/index.cjs');
+const { createFileWatcher, createShutdown } = require('./dev-stack/lifecycle/index.cjs');
+const { hasListenEntry, getListeningPids, isProcessRunning } = devStack;
+const { waitForPortRelease, waitForBackendReady, tryGracefulShutdownSync } = devStack;
+const { createProcessIdentity, createStrayHelperKillers, createGhostSocket } = devStack;
+const { createPortKillers, createPortFreer, createPidFiles } = devStack;
+const { createStrayBunKillers, createPrismaPrepare } = devStack;
+// NOTE: Every force-kill below goes through the identity-verified kill (task 1575).
+const devOwner = require('./dev-owner.cjs');
+const { killProcessTree: killChildTree } = devOwner;
+// Only the restart, exit cleanup and port-freeing paths may stop our own backend.
+const OWN_BACKEND = devOwner.ALLOW_OWN_BACKEND;
+const own = (source, reason, extra) => ({ source, backendPolicy: OWN_BACKEND, reason, ...extra });
 const { maybeRebuildTauri } = require('./tauri-rebuild.cjs');
-const { syncForLaunch } = require('./dep-sync.cjs');
 const { pullOnLaunch, describePull, isPullEnabled, recordPullOnLaunch } = require('./dev-pull.cjs');
 // ─── セッションログ ───
 // NOTE: dev.js の出力は起動したターミナルにしか残らない。2026-10-31、dev.js が
@@ -125,935 +136,23 @@ function sleepSync(ms) {
 // ─── ポート管理ユーティリティ ───
 
 /**
- * netstat でポートが LISTEN 状態のプロセスが存在するかチェック
+ * ポートが接続を受け付けるかを TCP 接続で確認する(定期監視用。プロセスを起動しない)
  */
 function isPortListening(port) {
-  try {
-    const result = execSync(`netstat -aon | findstr ":${port} " | findstr "LISTEN"`, {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    return result.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * LISTEN状態のプロセスのPIDを取得する（有効なPID > 0のみ）
- * @returns {Set<number>} LISTEN状態のPIDセット
- */
-function getListeningPids(port) {
-  const pids = new Set();
-  try {
-    const result = execSync(`netstat -aon | findstr ":${port} " | findstr "LISTEN"`, {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    for (const line of result.trim().split('\n')) {
-      const parts = line.trim().split(/\s+/);
-      const pid = parseInt(parts[parts.length - 1]);
-      // netstatに表示されていても実際に存在しないプロセス（ゾンビ）は除外
-      if (pid && pid > 0 && isProcessRunning(pid)) {
-        pids.add(pid);
-      }
-    }
-  } catch {
-    // findstr でヒットしなければ空
-  }
-  return pids;
-}
-
-/**
- * プロセスが実際に存在するかチェックする
- * @param {number} pid
- * @returns {boolean}
- */
-function isProcessRunning(pid) {
-  try {
-    const result = execSync(`tasklist /FI "PID eq ${pid}" /NH`, {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    // 「情報: 指定された条件に一致するタスクは実行されていません。」または英語版
-    if (result.includes('INFO:') || result.includes('No tasks') || result.includes('情報:')) {
-      return false;
-    }
-    return result.includes(String(pid));
-  } catch {
-    return false;
-  }
-}
-
-/**
- * CLOSE_WAIT/FIN_WAIT_2 状態のゾンビソケットを所有するプロセスを検出・強制kill する
- * IPv6ゾンビソケットが LISTENING 状態で残り続ける問題への対策
- * PowerShell の Get-NetTCPConnection を使用して状態別にソケットを検出する
- * @param {number} port
- */
-function killZombieSocketOwners(port) {
-  killDeadPidEstablishedPeers(port, { isRapitasOwned: isRapitasOwnedProcess });
-  try {
-    // PowerShell で CLOSE_WAIT/FIN_WAIT_2/TIME_WAIT のソケット所有PIDを取得
-    const psCommand = `Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | Where-Object { $_.State -in @('CloseWait','FinWait2','TimeWait') } | Select-Object -ExpandProperty OwningProcess -Unique`;
-    const result = execSync(`powershell -NoProfile -Command "${psCommand}"`, {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 10000,
-    });
-    const pids = result
-      .trim()
-      .split('\n')
-      .map((line) => parseInt(line.trim()))
-      .filter((pid) => pid && pid > 0);
-
-    if (pids.length === 0) return;
-
-    console.log(`  Found zombie socket owner(s) on port ${port}: PID ${pids.join(', ')}`);
-
-    for (const pid of pids) {
-      if (!isProcessRunning(pid)) {
-        console.log(`  PID ${pid} is already dead (orphaned socket).`);
-        killGhostHandleHolders(port);
-        captureGhostSocketDiagnostics(port, pid);
-        continue;
-      }
-      // Identity guard: only force-kill node/bun processes that look
-      // rapitas-related. A live, unrelated process camped on this port is
-      // left alone — better to warn than to kill someone else's process.
-      if (!isRapitasOwnedProcess(pid)) {
-        console.warn(
-          `  PID ${pid} on port ${port} does not look rapitas-related (not node/bun, or no "rapitas" in its command line) — skipping kill.`,
-        );
-        continue;
-      }
-      try {
-        execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
-        console.log(`  Killed zombie socket owner PID ${pid}`);
-      } catch (err) {
-        const errMsg = err.message || err.stderr?.toString() || '';
-        if (
-          errMsg.includes('見つかりません') ||
-          errMsg.includes('not found') ||
-          errMsg.includes('not be found')
-        ) {
-          console.log(`  PID ${pid} already terminated.`);
-        } else {
-          console.log(`  Failed to kill PID ${pid}: ${errMsg}`);
-        }
-      }
-    }
-  } catch {
-    // PowerShell が使えない or ポートにソケットがない場合は無視
-  }
-}
-
-/**
- * 指定ポートを使用しているすべてのプロセスのPIDを取得する
- * LISTEN状態だけでなく、ESTABLISHED/TIME_WAIT等も含めて検出する
- * @param {number} port
- * @returns {Set<number>} PIDのセット
- */
-function getProcessesOnPort(port) {
-  const pids = new Set();
-  try {
-    const result = execSync(`netstat -aon | findstr ":${port} "`, {
-      encoding: 'utf-8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    for (const line of result.trim().split('\n')) {
-      const parts = line.trim().split(/\s+/);
-      const pid = parseInt(parts[parts.length - 1]);
-      if (pid && pid > 0) pids.add(pid);
-    }
-  } catch {
-    // netstat でヒットしなければ空
-  }
-  return pids;
-}
-
-/**
- * ポートが解放されるまでポーリングで待機する
- */
-function waitForPortRelease(port, timeoutMs = 10000) {
-  return new Promise((resolve, reject) => {
-    const startTime = Date.now();
-    function check() {
-      if (!isPortListening(port)) {
-        resolve();
-      } else if (Date.now() - startTime > timeoutMs) {
-        reject(new Error(`Port ${port} still occupied`));
-      } else {
-        setTimeout(check, 500);
-      }
-    }
-    check();
-  });
-}
-
-/**
- * バックエンド起動後にヘルスチェックを行い、実際にリクエストが処理できるか確認する
- * ゾンビソケットが残っていて接続が死んだソケットにルーティングされる場合を検出する
- * @param {number} port
- * @param {number} timeoutMs タイムアウト（ミリ秒）
- * @returns {Promise<boolean>} バックエンドが応答したか
- */
-async function waitForBackendReady(port, timeoutMs = 30000) {
-  const http = require('http');
-  const startTime = Date.now();
-  const pollInterval = 500;
-
-  // Brief grace before the first poll so we don't race the listener opening.
-  // Polling fails fast (ECONNREFUSED) on a miss, so readiness is detected as
-  // soon as the backend is up — no fixed 2s floor on every start.
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
-  while (Date.now() - startTime < timeoutMs) {
-    try {
-      const ok = await new Promise((resolve) => {
-        const req = http.get(
-          {
-            hostname: '127.0.0.1', // IPv4明示（IPv6ゾンビソケット回避）
-            port: port,
-            path: '/tasks?limit=1',
-            timeout: 5000,
-          },
-          (res) => {
-            let body = '';
-            res.on('data', (chunk) => {
-              body += chunk;
-            });
-            res.on('end', () => {
-              resolve(res.statusCode >= 200 && res.statusCode < 500);
-            });
-          },
-        );
-        req.on('error', () => resolve(false));
-        req.on('timeout', () => {
-          req.destroy();
-          resolve(false);
-        });
-      });
-      if (ok) {
-        console.log(`  ✅ Backend health check passed (http://127.0.0.1:${port}/tasks)`);
-        return true;
-      }
-    } catch {
-      // リトライ
-    }
-    await new Promise((resolve) => setTimeout(resolve, pollInterval));
-  }
-
-  console.log(`  ⚠️  Backend health check timed out after ${timeoutMs / 1000}s`);
-  return false;
-}
-
-/**
- * curl を使用して同期的にグレースフルシャットダウンを要求する
- * cleanupSync（同期的なクリーンアップ）から呼び出すために使用
- * @param {number} port
- * @returns {boolean} リクエストが成功したか
- */
-function tryGracefulShutdownSync(port) {
-  try {
-    execSync(
-      `curl -s -X POST -H "Content-Type: application/json" --connect-timeout 2 --max-time 3 http://localhost:${port}/agents/shutdown`,
-      { stdio: 'pipe', timeout: 5000 },
-    );
-    console.log(`  Graceful shutdown requested on port ${port} via curl.`);
-    return true;
-  } catch {
-    // curl が使えないか、リクエストが失敗した場合はNode.js one-linerを試行
-    try {
-      execSync(
-        `node -e "const h=require('http');const r=h.request({hostname:'127.0.0.1',port:${port},path:'/agents/shutdown',method:'POST',headers:{'Content-Type':'application/json'},timeout:3000},()=>process.exit(0));r.on('error',()=>process.exit(0));r.on('timeout',()=>{r.destroy();process.exit(0)});r.end()"`,
-        { stdio: 'pipe', timeout: 5000 },
-      );
-      console.log(`  Graceful shutdown requested on port ${port} via node.`);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-}
-
-/**
- * HTTPリクエスト（非同期）でバックエンドのグレースフルシャットダウンを試行する
- * ensurePortAvailable（非同期なポート確保）から呼び出すために使用
- */
-async function tryGracefulShutdownViaHttp(port) {
-  try {
-    const http = require('http');
-    await new Promise((resolve, reject) => {
-      const req = http.request(
-        {
-          hostname: '127.0.0.1',
-          port: port,
-          path: '/agents/shutdown',
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          timeout: 5000,
-        },
-        (res) => {
-          let data = '';
-          res.on('data', (chunk) => {
-            data += chunk;
-          });
-          res.on('end', () => {
-            console.log(
-              `  Graceful shutdown requested on port ${port} (status: ${res.statusCode})`,
-            );
-            resolve(data);
-          });
-          res.on('error', () => resolve(data)); // レスポンスエラーは無視
-        },
-      );
-      req.on('error', reject);
-      req.on('timeout', () => {
-        req.destroy();
-        reject(new Error('timeout'));
-      });
-      req.end();
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * ポートの確保
- * 1. バックエンドポートならグレースフルシャットダウンを試行
- * 2. プロセスが使用中 → forceKillAllOnPort でリトライ付きkill
- * 3. ポートベースkill + 直接PID kill の二段構え
- * 4. それでもダメなら waitForPortRelease でポーリング
- * 5. LISTEN状態のプロセスが無ければTIME_WAIT/CLOSE_WAITのみ → reusePortで対応可能なので続行
- * @returns {Promise<number>} 使用するポート番号
- */
-async function ensurePortAvailable(port) {
-  // netstat (cheap) gates the PowerShell zombie sweep (slow cold start). When
-  // the port has no sockets at all — the common "clean restart" case — skip
-  // Get-NetTCPConnection entirely instead of paying for it every start.
-  if (getProcessesOnPort(port).size > 0) {
-    // CLOSE_WAIT/FIN_WAIT_2 のゾンビソケット所有プロセスを先にkill
-    killZombieSocketOwners(port);
-  }
-
-  if (!isPortListening(port)) return port;
-
-  console.log(`  Port ${port} is in use, attempting cleanup...`);
-
-  // LISTEN状態のPIDを特定してログ出力
-  const listeningPids = getListeningPids(port);
-  if (listeningPids.size > 0) {
-    console.log(
-      `  Found LISTENING process(es) on port ${port}: PID ${[...listeningPids].join(', ')}`,
-    );
-  }
-
-  // Say so when the port belongs to another program entirely. Until now
-  // the only hint was forceKillAllOnPort's terse "does not look
-  // rapitas-related" line, buried among the kill retries, so the
-  // 2026-10-29 Rails collision looked like rapitas simply showing another
-  // project. This only reports: the kill decision and its identity guard
-  // are unchanged, because "not confirmed ours" also covers our own
-  // orphaned bun.exe (see port-ownership.cjs).
-  if (listeningPids.size > 0) {
-    const occupants = [...listeningPids].map((pid) => {
-      const procs = queryWin32Processes(`ProcessId=${pid}`);
-      return {
-        pid,
-        name: procs[0] ? procs[0].Name : null,
-        commandLine: procs[0] ? procs[0].CommandLine : null,
-      };
-    });
-    const occupancy = classifyOccupancy({ occupants, isRapitasOwned: isRapitasOwnedProcess });
-    if (occupancy.kind === 'foreign') {
-      for (const line of describePortConflict({ port, foreign: occupancy.foreign })) {
-        console.warn(line);
-      }
-    }
-  }
-
-  // バックエンドポートの場合、まずエージェント実行中かチェック
-  if (port === BACKEND_PORT && isPortListening(port)) {
-    console.log(`  Checking if agent is active on port ${port}...`);
-    const agentActive = await isAgentExecutionActive();
-    if (agentActive && !forceStop) {
-      console.log(`  ⚠️  Agent execution detected on port ${port}!`);
-      console.log(`  → Cannot shutdown active agent session. Exiting to prevent disruption.`);
-      console.log(`  → Please wait for agent to complete, or run "npm run dev:force" to`);
-      console.log(`    force-stop everything (including the in-progress agent) and restart.`);
-      // NOTE: process.exit() fires the 'exit' handler, whose cleanupSync() used to
-      // request a graceful shutdown of the very backend we just declined to touch
-      // (and killed the tracked agent CLI as a "zombie"). The guard therefore
-      // destroyed the agent it existed to protect (2026-09-05). Flag the exit so
-      // cleanup leaves the foreign servers alone.
-      preserveRunningServers = true;
-      process.exit(1);
-    }
-    if (agentActive && forceStop) {
-      console.log(
-        `  ⚠️  Agent execution detected on port ${port}, but --force was passed — stopping anyway.`,
-      );
-    } else {
-      console.log(`  No active agent detected. Attempting graceful shutdown on port ${port}...`);
-    }
-    const shutdownRequested = await tryGracefulShutdownViaHttp(port);
-    if (shutdownRequested) {
-      // シャットダウンAPIはリスニングソケットを即座に閉じるので、短時間で解放されるはず
-      try {
-        await waitForPortRelease(port, 10000);
-        console.log(`  Port ${port} released after graceful shutdown.`);
-        return port;
-      } catch {
-        console.log(`  Graceful shutdown did not release port in time, forcing...`);
-      }
-    } else {
-      console.log(`  Graceful shutdown API not available, will force kill.`);
-    }
-  } else if (port === BACKEND_PORT) {
-    // ポートがリスニング状態でない場合、バックエンドが動いていない
-    console.log(`  Backend port ${port} is not in use, can start safely.`);
-  }
-
-  // リトライ付きで確実にプロセスを停止（ツリーkill）
-  const released = forceKillAllOnPort(port);
-  if (released) {
-    console.log(`  Port ${port} is now available.`);
-    return port;
-  }
-
-  // ツリーkillで失敗した場合、直接PID kill（/T なし）を試行
-  console.log(`  Tree kill failed, attempting direct PID kill on port ${port}...`);
-  // 少し待って netstat の状態を更新させる
-  sleepSync(500);
-  const pids = getListeningPids(port);
-  if (pids.size === 0) {
-    console.log(`  No active processes found on port ${port} (may be zombie sockets).`);
-    const reportedPid = [...getProcessesOnPort(port)][0] ?? null;
-    if (reportedPid !== null) {
-      killGhostHandleHolders(port);
-      captureGhostSocketDiagnostics(port, reportedPid);
-    }
-  }
-  for (const pid of pids) {
-    // Same identity guard as forceKillAllOnPort — this fallback path must not
-    // become a way to bypass it for a process we already declined to kill.
-    if (!isRapitasOwnedProcess(pid)) {
-      console.warn(
-        `  PID ${pid} on port ${port} does not look rapitas-related — skipping direct kill.`,
-      );
-      continue;
-    }
-    try {
-      execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
-      console.log(`  Direct-killed PID ${pid} on port ${port}`);
-    } catch (err) {
-      const errMsg = err.message || err.stderr?.toString() || '';
-      // 「見つかりません」エラーはプロセスが既に終了しているので成功とみなす
-      if (
-        errMsg.includes('見つかりません') ||
-        errMsg.includes('not found') ||
-        errMsg.includes('not be found')
-      ) {
-        console.log(`  PID ${pid} already terminated.`);
-      } else {
-        console.log(`  Failed to kill PID ${pid}: ${errMsg || 'unknown error'}`);
-      }
-    }
-  }
-
-  // forceKill 後、ソケットの解放を十分に待つ（最大15秒）
-  // Windows TCPスタックがポートを完全に解放するまでには時間がかかる
-  sleepSync(1500);
-  try {
-    await waitForPortRelease(port, 15000);
-    console.log(`  Port ${port} is now available (after wait).`);
-    return port;
-  } catch {
-    // ポートが解放されなかった場合の最終チェック:
-    // LISTEN状態のプロセスが残っているか確認
-    const remainingPids = getListeningPids(port);
-    if (remainingPids.size === 0) {
-      // LISTEN状態のプロセスは無い = TIME_WAIT/CLOSE_WAITのゾンビソケットのみ
-      // バックエンドは reusePort: true なのでバインド可能
-      console.log(
-        `  ⚠️  Port ${port} has zombie sockets (TIME_WAIT/CLOSE_WAIT) but no active listener.`,
-      );
-      console.log(`  → Proceeding anyway (backend uses reusePort for TIME_WAIT handling).`);
-      const reportedPid = [...getProcessesOnPort(port)][0] ?? null;
-      if (reportedPid !== null) {
-        killGhostHandleHolders(port);
-        captureGhostSocketDiagnostics(port, reportedPid);
-      }
-      return port;
-    }
-
-    // LISTEN状態のプロセスがまだ残っている → 本当にkillできなかった
-    console.log(
-      `  ⚠️  Port ${port} still has active listener(s): PID ${[...remainingPids].join(', ')}`,
-    );
-    console.log(`  → Attempting one final kill with PowerShell Stop-Process...`);
-
-    // 最終手段: PowerShell の Stop-Process を試行。taskkill とは別 API なので、
-    // taskkill で落とせなかったプロセスを倒せることがある。
-    for (const pid of remainingPids) {
-      // Last-resort kill path — still gated by the same identity guard.
-      if (!isRapitasOwnedProcess(pid)) {
-        console.warn(
-          `  PID ${pid} on port ${port} does not look rapitas-related — skipping Stop-Process kill.`,
-        );
-        continue;
-      }
-      try {
-        execFileSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            `Stop-Process -Id ${pid} -Force -ErrorAction Stop`,
-          ],
-          { stdio: 'pipe', timeout: 5000 },
-        );
-        console.log(`  Killed PID ${pid} via Stop-Process.`);
-      } catch {
-        console.log(`  Stop-Process kill failed for PID ${pid}.`);
-      }
-    }
-
-    sleepSync(2000);
-
-    if (!isPortListening(port)) {
-      console.log(`  Port ${port} is now available (after Stop-Process kill).`);
-      return port;
-    }
-
-    // 本当にダメな場合はエラーメッセージを出すが、process.exit(1)はしない
-    // reusePort により起動できる可能性があるため、試行を続行
-    console.log(
-      `  ❌ Could not fully release port ${port}. Will attempt to start anyway with reusePort.`,
-    );
-    return port;
-  }
+  return probePortListening(port);
 }
 
 // ─── プロセス管理ユーティリティ ───
 
-/**
- * Win32_Process を PowerShell の Get-CimInstance で列挙する (Windows 専用)。
- *
- * NOTE: かつて使っていた `wmic` は Windows 11 (24H2 以降) で既定では同梱されず、
- * "Command failed" で落ちる。CIM コマンドはその公式後継で PowerShell 5.1+ 標準。
- *
- * @param {string} filter WQL の WHERE 句 (例: "Name='bun.exe'", "ParentProcessId=123")
- * @returns {Array<{ProcessId:number, Name:string|null, CommandLine:string|null, ExecutablePath:string|null}>}
- */
-function queryWin32Processes(filter) {
-  const script = `Get-CimInstance Win32_Process -Filter "${filter}" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress`;
-  let out = '';
-  try {
-    out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch {
-    return [];
-  }
-  const trimmed = (out || '').trim();
-  if (!trimmed) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return [];
-  }
-  // ConvertTo-Json は要素 1 件だと配列ではなくオブジェクトを返す。
-  return Array.isArray(parsed) ? parsed : [parsed];
-}
-
-// Ports a ghost-socket diagnostic snapshot has already been captured for in
-// THIS dev.js run — avoids writing a near-duplicate entry every time a retry
-// loop re-detects the same still-unresolved ghost.
-const ghostSocketCapturedPorts = new Set();
+// NOTE: Ports, strays, ghost sockets and PID files live in dev-stack/ (task 1609).
 
 /**
- * Kill orphaned handle-holders that keep a DEAD backend's sockets alive.
- *
- * 実証済みの因果 (2026-08-29..09-05, 5+ 事例): dev-restart で旧バックエンドが
- * 死んでも、その存命中に spawn された子（検証ゲートの tsc/vitest、runtime-smoke
- * のブラウザ、bash 由来の tail/find など）が継承した listen ソケットのハンドルを
- * 持ったまま孤児化すると、カーネルは LISTEN を死んだ PID 名義で生かし続け、
- * 新バックエンドへの接続が奪われて全 UI が永久ロードになる。保持者を kill
- * すれば即座に解消する（OS再起動は不要）— このヘルパーはその手動手順の自動化。
- *
- * 安全弁: 「親PIDが消滅」かつ「名前が既知の使い捨てヘルパー」だけを対象にし、
- * 対話型 claude・バックエンド系 bun (dev:stable / index.ts / agent-worker) は
- * コマンドラインで除外する。
- *
- * @param {number} port - The port whose ghost LISTEN triggered this sweep.
+ * プロセスツリーごとクリーンに終了させる。
+ * NOTE: 本体は dev-owner.cjs（task 1575）。spawn 時刻の幅で PID がまだ自分の子か
+ * 確かめ、起動時刻の順に木を辿る。確かめられなければ子のハンドルで止める。
  */
-function killGhostHandleHolders(port) {
-  const script = `
-$live = @{}
-Get-CimInstance Win32_Process | ForEach-Object { $live[$_.ProcessId] = $_ }
-$killed = @()
-foreach ($p in $live.Values) {
-  if ($p.SessionId -eq 0) { continue }
-  if ($live.ContainsKey($p.ParentProcessId)) { continue }
-  if ($p.Name -notmatch '^(find|tail|node|esbuild|vitest|msedge|msedgewebview2|curl|tsc|git|claude|bun)\.exe$') { continue }
-  $cl = "$($p.CommandLine)"
-  if ($p.Name -eq 'claude.exe' -and $cl -notmatch '--print') { continue }
-  if ($p.Name -eq 'bun.exe' -and ($cl -match 'dev:stable|index\.ts|agent-worker')) { continue }
-  if ($p.Name -match 'msedge' -and $cl -notmatch 'rapitas|--headless|smoke') { continue }
-  try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop; $killed += "$($p.Name):$($p.ProcessId)" } catch {}
-}
-$killed -join ','
-`.trim();
-  try {
-    const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    const out = execFileSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 20000 },
-    );
-    const killed = (out || '').trim();
-    if (killed) {
-      console.log(`  🧹 Killed ghost handle holder(s) for port ${port}: ${killed}`);
-    } else {
-      console.log(`  🧹 Ghost sweep for port ${port}: no orphan holders matched.`);
-    }
-  } catch (err) {
-    console.warn(`  Ghost handle-holder sweep failed: ${err && err.message ? err.message : err}`);
-  }
-}
-
-/**
- * Best-effort, read-only diagnostic snapshot for a confirmed "ghost socket"
- * (a LISTEN entry whose owning PID no longer exists — `isPortListening()`
- * true but `getListeningPids()` empty). No app-level fix can make this go
- * away (the owning process is already gone; there's nothing left to kill),
- * and it has previously only cleared via a full OS restart. Rather than
- * lose the chance to investigate WHY once the incident is over, this
- * captures everything that's plausibly relevant — OS uptime (does it
- * correlate with how long the machine has been up without a reboot?),
- * whether Docker Desktop/WSL2/Hyper-V networking is active (their virtual
- * switches/NAT layers are a common source of exactly this kind of socket
- * confusion), antivirus presence, and the raw netstat/Get-NetTCPConnection
- * state — to a log file that survives the process dying, so a later
- * investigation isn't limited to whatever happened to still be on screen.
- *
- * @param {number} port
- * @param {number} deadPid - The PID netstat/Get-NetTCPConnection still reports as the (no-longer-existing) owner.
- */
-function captureGhostSocketDiagnostics(port, deadPid) {
-  if (ghostSocketCapturedPorts.has(port)) return;
-  ghostSocketCapturedPorts.add(port);
-
-  // One PowerShell script gathering every signal in a single process spawn
-  // (each of these individually is cheap, but this only runs on a rare,
-  // already-broken-startup path, so a few extra hundred ms here is a
-  // reasonable trade for not needing a second round-trip). Every step is
-  // individually try/catch'd so one missing module (e.g. Hyper-V not
-  // installed) doesn't blank out the rest of the snapshot.
-  const script = `
-$result = [ordered]@{}
-try { $result.netTcpConnections = Get-NetTCPConnection -LocalPort ${port} -ErrorAction Stop | Select-Object LocalPort,State,OwningProcess,CreationTime } catch { $result.netTcpConnectionsError = "$_" }
-try { $result.rawNetstat = (netstat -ano | Select-String ":${port} ") -join "\`n" } catch { $result.rawNetstatError = "$_" }
-try { $os = Get-CimInstance Win32_OperatingSystem; $result.lastBootUpTime = $os.LastBootUpTime; $result.uptimeHours = [math]::Round(((Get-Date) - $os.LastBootUpTime).TotalHours, 1) } catch { $result.osInfoError = "$_" }
-try { $result.dockerProcesses = Get-Process -Name 'Docker Desktop','com.docker.backend','com.docker.service','vpnkit' -ErrorAction SilentlyContinue | Select-Object Name,Id } catch { $result.dockerProcessesError = "$_" }
-try { $result.wslVmProcesses = Get-Process -Name 'vmmem','vmmemWSL' -ErrorAction SilentlyContinue | Select-Object Name,Id } catch { $result.wslVmProcessesError = "$_" }
-try { $result.hyperVSwitches = Get-VMSwitch -ErrorAction Stop | Select-Object Name,SwitchType } catch { $result.hyperVSwitchesError = "$_" }
-try { $result.antivirus = Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntivirusProduct -ErrorAction Stop | Select-Object displayName } catch { $result.antivirusError = "$_" }
-try { $result.totalTcpConnections = (Get-NetTCPConnection -ErrorAction Stop | Measure-Object).Count } catch { $result.totalTcpConnectionsError = "$_" }
-$result | ConvertTo-Json -Compress -Depth 4
-`.trim();
-
-  let snapshot = null;
-  try {
-    const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    const out = execFileSync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 15000 },
-    );
-    snapshot = JSON.parse((out || '{}').trim() || '{}');
-  } catch (err) {
-    snapshot = { captureError: err && err.message ? err.message : String(err) };
-  }
-
-  const entry = {
-    timestamp: new Date().toISOString(),
-    port,
-    deadPid,
-    ...snapshot,
-  };
-
-  try {
-    fs.mkdirSync(path.dirname(GHOST_SOCKET_LOG_FILE), { recursive: true });
-    fs.appendFileSync(GHOST_SOCKET_LOG_FILE, `${JSON.stringify(entry)}\n`);
-    log.warn(
-      `Ghost socket on port ${port} (dead PID ${deadPid}) — diagnostic snapshot appended to ${GHOST_SOCKET_LOG_FILE}`,
-    );
-  } catch (err) {
-    log.warn(`Ghost socket diagnostics captured but could not be written to disk: ${err.message}`);
-  }
-}
-
-/**
- * ポートkill前のPID身元確認ガード (Windows専用)。
- *
- * forceKillAllOnPort / killZombieSocketOwners は元々「3000/3001でLISTENしている
- * ものは何であれ kill」していた。開発機で別アプリが偶然同じポートを使っている
- * ケースや、Windowsがポートを別プロセスに再割当てした直後のタイミングでは、
- * rapitas と無関係なプロセスを巻き込んで強制終了しかねない。
- *
- * killStrayBunProcesses() が既に使っている「rapitas を含む CommandLine /
- * ExecutablePath」ヒューリスティックを、kill 対象の識別にも適用する。
- * 対象は rapitas が実際に spawn する既知のプロセス種別
- * (node.exe / bun.exe、および local-LLM サイドカーの llama-server.exe — 通常
- * `~/.rapitas/bin/llama-server.exe` に自動ダウンロードされ、8922番ポートの
- * 回収で forceKillAllOnPort から呼ばれる) に限定する。それ以外、または
- * rapitas 関連と判定できないプロセスは対象外とし、呼び出し側は kill を
- * スキップして警告するだけに留める（オーファンな rapitas ソケット自体の
- * 回収ロジックは変更しない — そこではそもそも生存プロセスが存在しないため、
- * この関数は呼ばれない）。
- *
- * @param {number} pid
- * @returns {boolean} 既知のrapitas管理プロセスかつ rapitas 関連と判定できれば true
- */
-/**
- * Walk up the parent-process chain from `pid` (inclusive), checking whether
- * it or any ancestor (up to `maxDepth` hops) matches a PID in `rootPids`.
- *
- * Needed because `backend`/`frontend` are spawned with `shell: true` and a
- * bare relative command (`bun run dev:stable`, `pnpm run dev`), so the
- * actual long-lived bun.exe/node.exe descendant sits several process-tree
- * levels below the immediately-tracked PID (cmd.exe → bun.exe(run) →
- * bun.exe(index.ts), or pnpm → cmd.exe → node(next) → node(next-server)).
- *
- * @param {number} pid
- * @param {number[]} rootPids
- * @param {number} maxDepth
- * @returns {boolean}
- */
-function isDescendantOfAny(pid, rootPids, maxDepth = 8) {
-  let current = pid;
-  for (let i = 0; i < maxDepth; i++) {
-    if (rootPids.includes(current)) return true;
-    const procs = queryWin32Processes(`ProcessId=${current}`);
-    if (procs.length === 0) return false;
-    const parentPid = Number(procs[0].ParentProcessId);
-    if (!Number.isInteger(parentPid) || parentPid <= 0 || parentPid === current) return false;
-    current = parentPid;
-  }
-  return false;
-}
-
-function isRapitasOwnedProcess(pid) {
-  if (process.platform !== 'win32') {
-    // POSIX 経路 (killStrayBunPosix 等) は ps + grep で既に rapitas スコープ
-    // 済みのコマンドラインしか対象にしていないため、ここでは常に true でよい。
-    return true;
-  }
-  // Fast, reliable path first: a descendant of THIS dev.js instance's own
-  // currently-tracked backend/frontend is unambiguously rapitas-owned,
-  // regardless of what its own CommandLine looks like. Without this, the
-  // CommandLine/ExecutablePath heuristic below produces a false negative on
-  // exactly the process a health-check retry most needs to be able to kill
-  // — the backend it JUST started itself: bun.exe resolves to
-  // `C:\Users\<user>\.bun\bin\bun.exe` (no "rapitas" in the path) and is
-  // invoked as the bare command `bun index.ts` (no "rapitas" in the visible
-  // CommandLine either), so the string match below always misses it. This
-  // false negative made `forceKillAllOnPort` refuse to kill a stuck-but-
-  // unresponsive backend during retry, permanently wedging the startup
-  // (confirmed live: retry attempt 2/2 logged "does not look rapitas-
-  // related... refusing to force-kill" for the backend's own bun.exe PID).
-  const knownRootPids = [backend && backend.pid, frontend && frontend.pid].filter(
-    (p) => typeof p === 'number',
-  );
-  if (knownRootPids.length > 0 && isDescendantOfAny(pid, knownRootPids)) {
-    return true;
-  }
-  const procs = queryWin32Processes(`ProcessId=${pid}`);
-  if (procs.length === 0) {
-    // CIM から消えている = 既にプロセスが存在しない。identity 不明として false
-    // を返す（呼び出し側は isProcessRunning() で生死を別途判定済み）。
-    return false;
-  }
-  const proc = procs[0];
-  const name = (proc.Name || '').toLowerCase();
-  const KNOWN_RAPITAS_PROCESS_NAMES = ['node.exe', 'bun.exe', 'llama-server.exe'];
-  if (!KNOWN_RAPITAS_PROCESS_NAMES.includes(name)) return false;
-  const inspectable = `${proc.CommandLine || ''} ${proc.ExecutablePath || ''}`;
-  if (/rapitas[-_/\\]/i.test(inspectable)) return true;
-  // A server an AGENT started is rapitas-owned work even when nothing in its
-  // own command line says so. 2026-10-10: a verification agent started a
-  // generated project's server as `node dist/index.js` — no "rapitas" anywhere,
-  // so this returned false and forceKillAllOnPort refused to reclaim port 3001
-  // from it. That survivor held the backend's inherited LISTEN handle and kept a
-  // ghost socket alive for 16 hours. A user's own dev server on 3001 is NOT a
-  // descendant of an agent shell, so this stays narrow.
-  return hasAgentShellAncestor(pid);
-}
-
-/**
- * Whether `pid` descends from a Claude agent shell (or a non-interactive agent
- * CLI invocation), which makes it rapitas-spawned work regardless of its own
- * command line.
- *
- * @param {number} pid
- * @param {number} maxDepth
- * @returns {boolean}
- */
-function hasAgentShellAncestor(pid, maxDepth = 10) {
-  // `--print` / stream-json marks a MACHINE invocation; an interactive session
-  // has neither, and must never be treated as a killable ancestor chain.
-  const AGENT_SHELL =
-    /[\\/]\.claude[\\/]shell-snapshots[\\/]|--print\b|--output-format[= ]stream-json/i;
-  let current = pid;
-  for (let i = 0; i < maxDepth; i++) {
-    const procs = queryWin32Processes(`ProcessId=${current}`);
-    if (procs.length === 0) return false;
-    const proc = procs[0];
-    if (i > 0 && AGENT_SHELL.test(`${proc.CommandLine || ''}`)) return true;
-    const parentPid = Number(proc.ParentProcessId);
-    if (!Number.isInteger(parentPid) || parentPid <= 0 || parentPid === current) return false;
-    current = parentPid;
-  }
-  return false;
-}
-
-/**
- * プロセスツリーごとクリーンに終了させる (Windows: taskkill /T)
- * shell: true でspawnした場合、cmd.exe → 実プロセスの二段構造になるため、
- * ツリーkillに加えて子プロセスの列挙による補完も行う。
- */
-function killProcessTree(childProcess) {
-  if (!childProcess || childProcess.killed) return;
-  const pid = childProcess.pid;
-  if (!pid) return;
-
-  // Step 1: ツリーkillで一括停止
-  try {
-    execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-  } catch {
-    // ツリーkill失敗時は直接killを試行
-    try {
-      childProcess.kill('SIGKILL');
-    } catch {}
-  }
-
-  // Step 2: 子プロセスを列挙し、残っていれば個別にkill
-  // shell: true の場合、cmd.exe の子として実際のbun/nodeプロセスが起動される
-  for (const proc of queryWin32Processes(`ParentProcessId=${pid}`)) {
-    const childPid = Number(proc.ProcessId);
-    if (!Number.isInteger(childPid)) continue;
-    try {
-      execSync(`taskkill /F /T /PID ${childPid}`, { stdio: 'pipe' });
-      console.log(`  Killed child process PID ${childPid} (parent: ${pid})`);
-    } catch {}
-  }
-}
-
-/**
- * 指定ポートを使用しているすべてのプロセスを確実に終了する（リトライ付き）
- * killProcessTree で取りこぼしたプロセスをポート番号から確実に回収する
- * @param {number} port
- * @param {number} maxRetries 最大リトライ回数
- */
-function forceKillAllOnPort(port, maxRetries = 5) {
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    // 判定前にnetstatキャッシュが更新されるのを待つ
-    if (attempt > 0) sleepSync(500);
-
-    if (!isPortListening(port)) return true;
-
-    const pids = getListeningPids(port);
-    if (pids.size === 0) {
-      // netstatでは見えるがプロセスは存在しない = ゾンビソケット
-      console.log(`  Port ${port} shows in netstat but no active process (zombie socket).`);
-      const reportedPid = [...getProcessesOnPort(port)][0] ?? null;
-      if (reportedPid !== null) {
-        killGhostHandleHolders(port);
-        captureGhostSocketDiagnostics(port, reportedPid);
-      }
-      return true;
-    }
-
-    let killedAny = false;
-    let unrelatedAny = false;
-    for (const pid of pids) {
-      // Identity guard: verify this is actually a rapitas node/bun process
-      // before force-killing it. Ports 3000/3001 are common defaults — a
-      // completely unrelated dev server could legitimately be sitting on one.
-      if (!isRapitasOwnedProcess(pid)) {
-        unrelatedAny = true;
-        console.warn(
-          `  PID ${pid} on port ${port} does not look rapitas-related (not node/bun, or no "rapitas" in its command line) — skipping kill.`,
-        );
-        continue;
-      }
-      try {
-        execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-        console.log(`  Killed PID ${pid} on port ${port} (attempt ${attempt + 1})`);
-        killedAny = true;
-      } catch (err) {
-        const errMsg = err.message || err.stderr?.toString() || '';
-        // 「見つかりません」は成功とみなす
-        if (
-          errMsg.includes('見つかりません') ||
-          errMsg.includes('not found') ||
-          errMsg.includes('not be found')
-        ) {
-          console.log(`  PID ${pid} already terminated.`);
-        }
-        // それ以外のエラーは無視して続行
-      }
-    }
-
-    // Every occupant was identity-rejected and none could be killed: retrying
-    // won't change that, so stop immediately instead of burning 5 more
-    // attempts against a process we've deliberately chosen not to touch.
-    if (unrelatedAny && !killedAny) {
-      console.warn(
-        `  Port ${port} is held by non-rapitas process(es); refusing to force-kill. Free the port manually or stop the other process.`,
-      );
-      return false;
-    }
-
-    // kill後にソケット解放を待つ（Windows TCPスタックがソケットを解放するまでのラグ対策）
-    sleepSync(1500);
-  }
-
-  // 最終チェック: プロセスは存在しないがポートがまだ見える場合はゾンビソケット
-  const finalPids = getListeningPids(port);
-  if (finalPids.size === 0) {
-    return true;
-  }
-
-  return !isPortListening(port);
-}
-
-/**
- * バックエンドプロセスが終了するまで待機する
- * @param {number} timeoutMs タイムアウト(ミリ秒)
- * @returns {Promise<boolean>} プロセスが正常に終了したか
- */
-function waitForProcessExit(childProcess, timeoutMs = 15000) {
-  if (!childProcess || childProcess.killed || childProcess.exitCode !== null) {
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      resolve(false);
-    }, timeoutMs);
-    childProcess.on('exit', () => {
-      clearTimeout(timer);
-      resolve(true);
-    });
-  });
+function killProcessTree(childProcess, source = 'dev:child-tree', backendPolicy) {
+  killChildTree(childProcess, { source, backendPolicy });
 }
 
 // ─── メイン処理 ───
@@ -1100,503 +199,6 @@ const BACKEND_PID_FILE = path.join(DESKTOP_DATA_DIR, 'backend.pid');
 // over the same `.next` build cache (the exact class of hang already known
 // from preview-session-manager.ts's abandoned `next dev` processes).
 const FRONTEND_PID_FILE = path.join(DESKTOP_DATA_DIR, 'frontend.pid');
-
-/**
- * 残留 bun プロセスを安全に kill する。
- *
- * 必要性: dev サーバの異常終了や Tauri restart で bun.exe が orphan として残ると、
- * `generated/prisma-sqlite/query_engine-windows.dll.node` を握ったままになり、
- * 次回の `prisma generate` が EPERM (rename failed) で落ちる。
- *
- * 安全策:
- *   - 全 bun を無差別に kill しない。**rapitas-* ディレクトリ配下のものだけ** に絞る。
- *   - Windows: Get-CimInstance (Win32_Process) で CommandLine + ExecutablePath を取得し "rapitas" を含むものだけ kill。
- *   - macOS/Linux: ps -eo pid,args | grep -i rapitas で同等処理。
- *   - kill 後に 500ms 待機して OS のファイルハンドル解放を確実にする。
- *
- * @returns 強制終了したプロセス数
- */
-function killStrayBunProcesses() {
-  console.log('\nKilling stray bun processes (rapitas-scoped)...');
-  const killed = process.platform === 'win32' ? killStrayBunWindows() : killStrayBunPosix();
-  if (killed > 0) {
-    // OS がファイルロックを解放するまで少し待つ。これがないと直後の
-    // prisma generate で EPERM が発生する。
-    const waitMs = 700;
-    console.log(`  Waiting ${waitMs}ms for OS to release file handles...`);
-    const until = Date.now() + waitMs;
-    // 同期 sleep（スクリプトの直列性を維持）
-    while (Date.now() < until) {
-      // busy wait: 短時間なので問題なし
-    }
-  }
-  return killed;
-}
-
-function killStrayBunWindows() {
-  const procs = queryWin32Processes("Name='bun.exe'");
-  let killed = 0;
-  for (const proc of procs) {
-    const pid = Number(proc.ProcessId);
-    if (!Number.isInteger(pid)) continue;
-    // rapitas-backend / rapitas-desktop / rapitas-frontend いずれかを含むもののみ対象。
-    // CommandLine が取れない場合は ExecutablePath で代替判定する。
-    const inspectable = `${proc.CommandLine || ''} ${proc.ExecutablePath || ''}`;
-    if (!/rapitas[-_/\\]/i.test(inspectable)) continue;
-    try {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-      console.log(`  Killed bun PID ${pid} (rapitas-related)`);
-      killed++;
-    } catch (err) {
-      // 既に死んでいるケース等は無視
-      const msg = err.stderr ? err.stderr.toString() : err.message || '';
-      if (!/not found|見つかりません/i.test(msg)) {
-        console.warn(`  Failed to kill PID ${pid}: ${msg.trim()}`);
-      }
-    }
-  }
-  if (killed === 0) console.log('  No stray bun processes found.');
-  return killed;
-}
-
-function killStrayBunPosix() {
-  let stdout = '';
-  try {
-    stdout = execSync('ps -eo pid,args', {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch (err) {
-    console.warn(`  Could not list processes: ${err.message}`);
-    return 0;
-  }
-  const targets = stdout.split('\n').filter((l) => /\bbun\b/.test(l) && /rapitas[-_/\\]/i.test(l));
-  let killed = 0;
-  for (const line of targets) {
-    const m = line.trim().match(/^(\d+)\s+/);
-    if (!m) continue;
-    const pid = parseInt(m[1], 10);
-    try {
-      process.kill(pid, 'SIGKILL');
-      console.log(`  Killed bun PID ${pid} (rapitas-related)`);
-      killed++;
-    } catch (err) {
-      // ESRCH = already dead
-      if (err.code !== 'ESRCH') {
-        console.warn(`  Failed to kill PID ${pid}: ${err.message}`);
-      }
-    }
-  }
-  if (killed === 0) console.log('  No stray bun processes found.');
-  return killed;
-}
-
-/**
- * 残留 playwright-worker.mjs プロセス（+ その配下のブラウザ）を安全に kill する。
- *
- * 必要性: プレビュー機能はBunからPlaywrightのCDPハンドシェイクが完了しない
- * 問題を回避するため、実ブラウザ操作を node で spawn する
- * playwright-worker.mjs の子プロセスに切り出している(services/agents/
- * verification/runtime-smoke/playwright-worker.mjs)。バックエンドの
- * gracefulShutdown はプレビューセッションを閉じてからこのワーカーを終了する
- * ようになったが、クラッシュ終了や強制kill時はそのフックを経由しないため
- * ワーカー(と配下のヘッドレスブラウザ)が孤児化しうる。restartBackend の
- * たびにこれを一掃し、再起動後に古いワーカー/ブラウザへ迷い込む余地を無くす。
- *
- * "playwright-worker.mjs" というコマンドライン文字列は他のどのrapitas
- * プロセス(frontend/backend/dev.js自身)にも現れないため、frontend/backendを
- * 誤って巻き込む心配がない、極めて狭い一致条件。
- *
- * @returns 強制終了したプロセス数
- */
-function killStrayPlaywrightWorkers() {
-  console.log('\nKilling stray playwright-worker processes...');
-  const killed =
-    process.platform === 'win32'
-      ? killStrayPlaywrightWorkersWindows()
-      : killStrayPlaywrightWorkersPosix();
-  if (killed === 0) console.log('  No stray playwright-worker processes found.');
-  return killed;
-}
-
-function killStrayPlaywrightWorkersWindows() {
-  const procs = queryWin32Processes("Name='node.exe'");
-  let killed = 0;
-  for (const proc of procs) {
-    const pid = Number(proc.ProcessId);
-    if (!Number.isInteger(pid)) continue;
-    const inspectable = `${proc.CommandLine || ''} ${proc.ExecutablePath || ''}`;
-    if (!/playwright-worker\.mjs/i.test(inspectable)) continue;
-    try {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-      console.log(`  Killed playwright-worker PID ${pid}`);
-      killed++;
-    } catch (err) {
-      const msg = err.stderr ? err.stderr.toString() : err.message || '';
-      if (!/not found|見つかりません/i.test(msg)) {
-        console.warn(`  Failed to kill PID ${pid}: ${msg.trim()}`);
-      }
-    }
-  }
-  return killed;
-}
-
-function killStrayPlaywrightWorkersPosix() {
-  let stdout = '';
-  try {
-    stdout = execSync('ps -eo pid,args', {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch (err) {
-    console.warn(`  Could not list processes: ${err.message}`);
-    return 0;
-  }
-  const targets = stdout.split('\n').filter((l) => /playwright-worker\.mjs/i.test(l));
-  let killed = 0;
-  for (const line of targets) {
-    const m = line.trim().match(/^(\d+)\s+/);
-    if (!m) continue;
-    const pid = parseInt(m[1], 10);
-    try {
-      process.kill(pid, 'SIGKILL');
-      console.log(`  Killed playwright-worker PID ${pid}`);
-      killed++;
-    } catch (err) {
-      if (err.code !== 'ESRCH') {
-        console.warn(`  Failed to kill PID ${pid}: ${err.message}`);
-      }
-    }
-  }
-  return killed;
-}
-
-/**
- * バックエンドが spawn した補助プロセスのうち、既存スイープ(rapitas 一致の bun /
- * playwright-worker.mjs)が拾えない4種の残骸を掃除する:
- *   1. whisper-daemon.mjs — バックエンド専属の音声デーモン(node)。
- *   2. 親ワーカー死亡後に孤児化した Playwright 管理ブラウザ(ms-playwright を
- *      コマンドラインに含む) — 親チェーンが切れているため既存の taskkill /T
- *      では構造的に到達できない(worktree の vite リークと同型)。
- *   3. smoke/preview が worktree 内で起動した dev サーバーチェーンの残骸
- *      (.worktrees をパスに含み、かつ親プロセスが既に死んでいるもの)。
- *   4. 孤児化した非対話 CLI エージェント呼び出し(claude/codex/gemini を
- *      `--print` / `--output-format stream-json` 付きで起動したもの — 批評・
- *       回顧・intake等の補助AI呼び出しと各フェーズのエージェント実行)。
- *      2026-08-12 実測: バックエンド自己再起動のアイドル判定は AgentExecution
- *      しか見ないため、補助AI呼び出し(claude --print)の実行中に再起動が発火
- *      しうる。旧バックエンドの死後もこの子が生き残り、継承した 3001 の
- *      LISTEN ハンドルを保持してゴースト化した(PID 4344)。対話セッション
- *      (--print なし)は絶対に対象にしない。
- *
- * 重要性: これらは旧バックエンドの子孫として 3001 の LISTEN ハンドルを
- * 継承している可能性があり、1つでも生き残ると「死んだPID名義のゴースト
- * LISTEN」がカーネルに残存して新旧二重LISTENになり、新バックエンドへの
- * 接続が確率的に死側へ吸われる(2026-08-06/07 に2例実測)。バックエンドを
- * 止める/入れ替えるときは、その子孫ツリーを必ず全滅させるのが原則。
- *
- * 安全性: 2/3 は「親が死んでいる」ことを条件にするため、ユーザーが自分の
- * シェルから worktree 内で起動した開発プロセス(親=シェルが生存)は対象外。
- *
- * @returns 強制終了したプロセス数
- */
-function killStrayBackendHelpers() {
-  console.log(
-    '\nKilling stray backend helper processes (whisper / orphaned browsers / worktree chains)...',
-  );
-  const killed =
-    process.platform === 'win32'
-      ? killStrayBackendHelpersWindows()
-      : killStrayBackendHelpersPosix();
-  if (killed === 0) console.log('  No stray backend helper processes found.');
-  return killed;
-}
-
-function killStrayBackendHelpersWindows() {
-  // 1回のスナップショットを対象抽出と親生死判定の両方に使う。
-  const all = queryWin32Processes('ProcessId > 4');
-  const alivePids = new Set(all.map((p) => Number(p.ProcessId)));
-  let killed = 0;
-  for (const proc of all) {
-    const pid = Number(proc.ProcessId);
-    if (!Number.isInteger(pid) || pid === process.pid) continue;
-    const cmd = `${proc.CommandLine || ''} ${proc.ExecutablePath || ''}`;
-    const parentDead = !alivePids.has(Number(proc.ParentProcessId));
-    const isWhisper = /whisper-daemon\.mjs/i.test(cmd);
-    const isOrphanPlaywrightBrowser = /ms-playwright/i.test(cmd) && parentDead;
-    const isOrphanWorktreeHelper = /[\\/]\.worktrees[\\/]/.test(cmd) && parentDead;
-    // Class 4: non-interactive CLI agent left orphaned by a backend swap. The
-    // --print / stream-json signature distinguishes machine invocations from a
-    // user's interactive session, which must NEVER be killed (no --print).
-    const isOrphanCliAgent =
-      /\b(claude|codex|gemini)(\.exe)?\b/i.test(cmd) &&
-      /--print|--output-format[= ]stream-json/i.test(cmd) &&
-      parentDead;
-    if (!isWhisper && !isOrphanPlaywrightBrowser && !isOrphanWorktreeHelper && !isOrphanCliAgent)
-      continue;
-    const label = isWhisper
-      ? 'whisper-daemon'
-      : isOrphanPlaywrightBrowser
-        ? 'orphaned playwright browser'
-        : isOrphanWorktreeHelper
-          ? 'orphaned worktree helper'
-          : 'orphaned CLI agent';
-    try {
-      execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-      console.log(`  Killed ${label} PID ${pid}`);
-      killed++;
-    } catch (err) {
-      const msg = err.stderr ? err.stderr.toString() : err.message || '';
-      // 既に(先行のツリーkillで)死んでいるケースは正常。
-      if (!/not found|見つかりません/i.test(msg)) {
-        console.warn(`  Failed to kill ${label} PID ${pid}: ${msg.trim()}`);
-      }
-    }
-  }
-  return killed;
-}
-
-function killStrayBackendHelpersPosix() {
-  let stdout = '';
-  try {
-    stdout = execSync('ps -eo pid,ppid,args', {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch (err) {
-    console.warn(`  Could not list processes: ${err.message}`);
-    return 0;
-  }
-  const rows = stdout
-    .split('\n')
-    .slice(1)
-    .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-    .filter(Boolean)
-    .map((m) => ({ pid: parseInt(m[1], 10), ppid: parseInt(m[2], 10), args: m[3] }));
-  const alivePids = new Set(rows.map((r) => r.pid));
-  let killed = 0;
-  for (const r of rows) {
-    if (r.pid === process.pid) continue;
-    // POSIX では孤児は init(1) に付け替えられる — ppid 1 も「親死亡」扱い。
-    const parentDead = r.ppid === 1 || !alivePids.has(r.ppid);
-    const isWhisper = /whisper-daemon\.mjs/i.test(r.args);
-    const isOrphanPlaywrightBrowser = /ms-playwright/i.test(r.args) && parentDead;
-    const isOrphanWorktreeHelper = /[\\/]\.worktrees[\\/]/.test(r.args) && parentDead;
-    // Class 4: orphaned non-interactive CLI agent (see Windows variant).
-    const isOrphanCliAgent =
-      /\b(claude|codex|gemini)\b/i.test(r.args) &&
-      /--print|--output-format[= ]stream-json/i.test(r.args) &&
-      parentDead;
-    if (!isWhisper && !isOrphanPlaywrightBrowser && !isOrphanWorktreeHelper && !isOrphanCliAgent)
-      continue;
-    try {
-      process.kill(r.pid, 'SIGKILL');
-      console.log(`  Killed stray backend helper PID ${r.pid}`);
-      killed++;
-    } catch (err) {
-      if (err.code !== 'ESRCH') {
-        console.warn(`  Failed to kill PID ${r.pid}: ${err.message}`);
-      }
-    }
-  }
-  return killed;
-}
-
-/**
- * .agent-pids/ ディレクトリを走査し、前回クラッシュ時の残存エージェントプロセスをkillする。
- * ポート3001をLISTENしているプロセスは保護（CLAUDE.md制約遵守）。
- */
-function cleanupAgentPidFiles() {
-  if (!fs.existsSync(AGENT_PID_DIR)) return;
-
-  const files = fs.readdirSync(AGENT_PID_DIR).filter((f) => f.endsWith('.pid'));
-  if (files.length === 0) return;
-
-  console.log(`  Found ${files.length} agent PID file(s), cleaning up...`);
-
-  for (const file of files) {
-    const filepath = path.join(AGENT_PID_DIR, file);
-    try {
-      const content = fs.readFileSync(filepath, 'utf-8');
-      const info = JSON.parse(content);
-      const pid = info.pid;
-
-      // プロセスが生存しているかチェック
-      let alive = false;
-      try {
-        const result = execSync(`tasklist /FI "PID eq ${pid}" /NH`, {
-          stdio: 'pipe',
-          timeout: 5000,
-        }).toString();
-        alive = result.includes(String(pid));
-      } catch {
-        // tasklist失敗 → 非生存扱い
-      }
-
-      if (alive) {
-        // ポート3001のLISTENプロセスでないことを確認してからkill
-        let isBackend = false;
-        try {
-          const netResult = execSync(`netstat -aon | findstr ":3001 " | findstr "LISTEN"`, {
-            stdio: 'pipe',
-            timeout: 5000,
-          }).toString();
-          isBackend = netResult.includes(String(pid));
-        } catch {
-          // netstat失敗 → 安全側に倒してskip しない
-        }
-
-        if (isBackend) {
-          console.log(`  Skipping PID ${pid} (listening on port 3001)`);
-        } else {
-          try {
-            execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe', timeout: 5000 });
-            console.log(`  Killed zombie agent process PID ${pid} (${info.role})`);
-          } catch (killErr) {
-            const msg = killErr.message || '';
-            if (msg.includes('not found') || msg.includes('見つかりません')) {
-              console.log(`  PID ${pid} already terminated.`);
-            } else {
-              console.log(`  Failed to kill PID ${pid}: ${msg}`);
-            }
-          }
-        }
-      }
-
-      // PIDファイルを削除（生存有無に関わらず）
-      fs.unlinkSync(filepath);
-    } catch (err) {
-      // 不正なPIDファイルは削除
-      console.log(`  Removing invalid PID file: ${file}`);
-      try {
-        fs.unlinkSync(filepath);
-      } catch {}
-    }
-  }
-}
-
-/**
- * バックエンドプロセス(シェルラッパーのPID)をファイルに永続化する。
- * @param {number} pid
- */
-function writeBackendPidFile(pid) {
-  try {
-    fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(
-      BACKEND_PID_FILE,
-      JSON.stringify({ pid, startedAt: new Date().toISOString() }),
-    );
-  } catch {
-    // ベストエフォート — 書き込めなくても次回起動時はポートスキャンにフォールバックする
-  }
-}
-
-/**
- * バックエンドPIDファイルを削除する（正常停止時に呼ぶ）。
- */
-function removeBackendPidFile() {
-  try {
-    fs.unlinkSync(BACKEND_PID_FILE);
-  } catch {}
-}
-
-/**
- * 前回の dev.js 実行が終了ハンドラを通らずに終わった場合（ターミナルを閉じた、
- * クラッシュ、タスクマネージャーからの強制終了など）に残ったバックエンドプロセスを
- * 起動前にクリーンアップする。ポート/netstat ベースのヒューリスティックより先に、
- * 記録済みPIDへの直接的なツリーkillを試みることで、生存プロセスとオーナー不明の
- * ゴーストソケットを確実に区別する。
- */
-function cleanupPreviousBackendPidFile() {
-  if (!fs.existsSync(BACKEND_PID_FILE)) return;
-  let info;
-  try {
-    info = JSON.parse(fs.readFileSync(BACKEND_PID_FILE, 'utf-8'));
-  } catch {
-    removeBackendPidFile();
-    return;
-  }
-  const pid = info && info.pid;
-  if (pid && isProcessRunning(pid)) {
-    if (isRapitasOwnedProcess(pid)) {
-      log.info(
-        `Found backend PID file from a previous run (PID ${pid}, still running) — cleaning up...`,
-      );
-      try {
-        execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-        log.info(`Killed leftover backend PID ${pid}`);
-        sleepSync(1000);
-      } catch {}
-    } else {
-      log.warn(
-        `Backend PID file points at PID ${pid}, which no longer looks rapitas-related — leaving it alone.`,
-      );
-    }
-  }
-  removeBackendPidFile();
-}
-
-/**
- * フロントエンドプロセス(pnpmラッパーのPID)をファイルに永続化する。
- * @param {number} pid
- */
-function writeFrontendPidFile(pid) {
-  try {
-    fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
-    fs.writeFileSync(
-      FRONTEND_PID_FILE,
-      JSON.stringify({ pid, startedAt: new Date().toISOString() }),
-    );
-  } catch {
-    // ベストエフォート — 書き込めなくても次回起動時はポートスキャンにフォールバックする
-  }
-}
-
-/**
- * フロントエンドPIDファイルを削除する（正常停止時に呼ぶ）。
- */
-function removeFrontendPidFile() {
-  try {
-    fs.unlinkSync(FRONTEND_PID_FILE);
-  } catch {}
-}
-
-/**
- * 前回の dev.js 実行が終了ハンドラを通らずに終わった場合に残ったフロントエンド
- * プロセスツリーを起動前にクリーンアップする。cleanupPreviousBackendPidFile と同じ
- * 理由付け: ポート/netstat ベースのヒューリスティックだけでは、ポートに直接bind
- * していないTurbopack/webpackのコンパイラ子プロセスが生き残ったまま次回起動を
- * 待ってしまい、新しいフロントエンドと同じ `.next` ビルドキャッシュを奪い合って
- * 両方ハングする(「画面が読み込み中のまま」の実際の原因)。
- */
-function cleanupPreviousFrontendPidFile() {
-  if (!fs.existsSync(FRONTEND_PID_FILE)) return;
-  let info;
-  try {
-    info = JSON.parse(fs.readFileSync(FRONTEND_PID_FILE, 'utf-8'));
-  } catch {
-    removeFrontendPidFile();
-    return;
-  }
-  const pid = info && info.pid;
-  if (pid && isProcessRunning(pid)) {
-    if (isRapitasOwnedProcess(pid)) {
-      log.info(
-        `Found frontend PID file from a previous run (PID ${pid}, still running) — cleaning up...`,
-      );
-      try {
-        execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'pipe' });
-        log.info(`Killed leftover frontend PID ${pid}`);
-        sleepSync(1000);
-      } catch {}
-    } else {
-      log.warn(
-        `Frontend PID file points at PID ${pid}, which no longer looks rapitas-related — leaving it alone.`,
-      );
-    }
-  }
-  removeFrontendPidFile();
-}
 
 if (useWatch) {
   console.log('Starting development servers for Tauri (SQLite) with HOT RELOAD...');
@@ -1647,193 +249,257 @@ let backend = null;
 // 再起動が重なって startBackend() が多重に走った。`backend` は単一変数なので
 // 後の spawn が前を上書きし、先に起動したプロセスは追跡不能のまま生き残る。
 // 結果 :3001 に 3 つのバックエンドが同時 LISTEN し、同一 SQLite を取り合って
-// theme advance が最大 18 秒まで劣化した。restartFrontend の
-// isFrontendRestarting と同じ形で片方だけを通す。
+// theme advance が最大 18 秒まで劣化した。restartFrontend の再起動中フラグ
+// （dev-stack/frontend/process.cjs）と同じ形で片方だけを通す。
 let isBackendRestarting = false;
 let frontend = null;
 let actualBackendPort = BACKEND_PORT;
 let actualFrontendPort = FRONTEND_PORT;
 let isHotRestarting = false;
-let fileWatchers = [];
 let lastRestartCompletedAt = 0;
+// Set when a dependency sync failed: the liveness check must not bring the
+// frontend back on the tree that failed to install.
+let dependencySyncBlocked = false;
+// プロセス終了時のクリーンアップ中か。cleanupSync（dev-stack/lifecycle/shutdown.cjs）が立てる。
+// NOTE: Declared here, ahead of the factories below, so none of them can reach
+// it before it exists (it used to sit after them, next to cleanupSync).
+let isCleaningUp = false;
+// Set when dev.js backs off because another instance's backend has an active
+// agent: nothing was spawned by us, so cleanup must not touch any port owner.
+let preserveRunningServers = false;
 
-// ─── Prisma prepare cache ───
-// `prisma generate` + init-SQL regeneration is the dominant dev-startup cost
-// (multiple seconds) and previously ran on EVERY (re)start regardless of whether
-// anything changed. We stamp the inputs that determine the output and skip the
-// whole step when they're unchanged AND the generated artifacts still exist.
-const PRISMA_PREPARE_STAMP = path.join(DESKTOP_DATA_DIR, '.prisma-prepare-stamp');
-const PRISMA_SCHEMA_SOURCE_DIR = path.join(BACKEND_DIR, 'prisma', 'schema');
-const SQLITE_INIT_SQL_OUTPUT = path.join(BACKEND_DIR, 'src', 'generated', 'sqlite-init-sql.ts');
-// The sqlite schema's custom `output` (prisma/schema.desktop/_generators.prisma)
-// — separate from the postgres schema's own `generated/prisma-postgres` folder,
-// so a concurrently-running postgres dev backend can no longer clobber this
-// desktop client (or vice versa). See prisma/schema/_generators.prisma for why.
-const PRISMA_CLIENT_OUTPUT = path.join(BACKEND_DIR, 'generated', 'prisma-sqlite', 'index.js');
-// The POSTGRES client. Desktop dev never queries postgres, but this client is
-// what `tsc` types `config/database.ts` against — and the pre-push hook runs
-// tsc. Generating only the sqlite client left the postgres one stale the moment
-// a model was added, which made the typecheck fail and blocked EVERY push from
-// this checkout with no way to recover: dev startup did not regenerate it, so
-// restarting could not clear it either. Measured 2026-08-24: 16 standing type
-// errors and 15 unpushed commits. `prisma generate` reads the schema only and
-// needs no live database, so generating it here costs nothing but time.
-const PRISMA_POSTGRES_CLIENT_OUTPUT = path.join(
-  BACKEND_DIR,
-  'generated',
-  'prisma-postgres',
-  'index.js',
-);
+// ─── dev-stack wiring ───
+// NOTE: The shared state stays here: the modules read the live handles through
+// these getters, and dev.js alone decides (own) what may stop our backend.
+// A destructured const is not hoisted — nothing above may call these.
+const getBackend = () => backend;
+const getFrontend = () => frontend;
+const { isRapitasOwnedProcess } = createProcessIdentity({ getBackend, getFrontend });
+const { killStrayBackendHelpers, killOrphanWorktreeTrees } = createStrayHelperKillers({
+  own,
+  getBackend,
+});
+const { killGhostHandleHolders, captureGhostSocketDiagnostics } = createGhostSocket({
+  log,
+  logFile: GHOST_SOCKET_LOG_FILE,
+  killOrphanWorktreeTrees,
+});
+const { killZombieSocketOwners, forceKillAllOnPort } = createPortKillers({
+  own,
+  sleepSync,
+  isRapitasOwnedProcess,
+  killGhostHandleHolders,
+  captureGhostSocketDiagnostics,
+});
+const { ensurePortAvailable } = createPortFreer({
+  own,
+  sleepSync,
+  backendPort: BACKEND_PORT,
+  forceStop,
+  isAgentExecutionActive,
+  markPreserveRunningServers: () => {
+    preserveRunningServers = true;
+  },
+  isRapitasOwnedProcess,
+  killZombieSocketOwners,
+  forceKillAllOnPort,
+  killGhostHandleHolders,
+  captureGhostSocketDiagnostics,
+});
+const {
+  cleanupAgentPidFiles,
+  writeBackendPidFile,
+  removeBackendPidFile,
+  cleanupPreviousBackendPidFile,
+  writeFrontendPidFile,
+  removeFrontendPidFile,
+  cleanupPreviousFrontendPidFile,
+} = createPidFiles({
+  own,
+  log,
+  sleepSync,
+  isRapitasOwnedProcess,
+  agentPidDir: AGENT_PID_DIR,
+  dataDir: DESKTOP_DATA_DIR,
+  backendPidFile: BACKEND_PID_FILE,
+  frontendPidFile: FRONTEND_PID_FILE,
+});
+const { killStrayBunProcesses, killStrayPlaywrightWorkers } = createStrayBunKillers({ own });
+const { syncDatabaseAndGenerateClient } = createPrismaPrepare({
+  backendDir: BACKEND_DIR,
+  dataDir: DESKTOP_DATA_DIR,
+  dbPath: DESKTOP_DB_PATH,
+});
 
-/**
- * Hash every input that affects the generated Prisma clients / init SQL.
- * A change in any of these must force a regenerate, so all are folded in:
- * the source schema files, the scripts that transform them, and the Prisma
- * version (generated client format can change across versions).
- * @returns {string} hex digest, or "" if inputs can't be read (forces regenerate)
- */
-function computePrismaPrepareHash() {
-  try {
-    const hash = crypto.createHash('sha256');
-    // Source Prisma schema files (prismaSchemaFolder layout under prisma/schema/).
-    const schemaFiles = fs
-      .readdirSync(PRISMA_SCHEMA_SOURCE_DIR)
-      .filter((f) => f.endsWith('.prisma'))
-      .sort();
-    for (const file of schemaFiles) {
-      hash.update(file);
-      hash.update(fs.readFileSync(path.join(PRISMA_SCHEMA_SOURCE_DIR, file)));
-    }
-    // The transform scripts themselves — their logic affects the output.
-    for (const script of ['generate-sqlite-prisma-schema.cjs', 'generate-sqlite-init-sql.cjs']) {
-      hash.update(fs.readFileSync(path.join(BACKEND_DIR, 'scripts', script)));
-    }
-    const pkg = JSON.parse(fs.readFileSync(path.join(BACKEND_DIR, 'package.json'), 'utf8'));
-    hash.update(String(pkg.devDependencies?.prisma || ''));
-    hash.update(String(pkg.dependencies?.['@prisma/client'] || ''));
-    return hash.digest('hex');
-  } catch {
-    // Can't read inputs → return "" so the cache is treated as invalid.
-    return '';
-  }
-}
-
-/**
- * True when the previous prepare output is still valid for the current inputs:
- * the stamp matches the current hash AND both generated artifacts exist
- * (a stamp without artifacts is stale and must not short-circuit generation).
- *
- * NOTE: this used to also guard against PROVIDER DRIFT (a postgres client left
- * behind in the shared `node_modules/.prisma/client` by a web-dev launch, which
- * would boot against the desktop's sqlite `file:` URL and throw
- * PrismaClientInitializationError). That's now structurally impossible — the
- * sqlite schema generates to its OWN `generated/prisma-sqlite` folder (see
- * prisma/schema.desktop/_generators.prisma), separate from the postgres
- * backend's `generated/prisma-postgres` — so a concurrently-running postgres
- * dev backend can no longer clobber this client. Only the existence checks
- * remain.
- * @param {string} currentHash
- * @returns {boolean}
- */
-/**
- * Whether a generated Prisma client still matches the schema copy shipped
- * beside it.
- *
- * @param {string} clientEntry - Path to the client's index.js.
- * @returns {boolean} false when the client looks partially written or clobbered.
- */
-function isGeneratedClientSelfConsistent(clientEntry) {
-  try {
-    const embeddedSchema = path.join(path.dirname(clientEntry), 'schema.prisma');
-    if (!fs.existsSync(embeddedSchema)) return false;
-    // One second of slack: a single generate writes these back to back.
-    return fs.statSync(embeddedSchema).mtimeMs >= fs.statSync(clientEntry).mtimeMs - 1000;
-  } catch {
-    return false;
-  }
-}
-
-function isPrismaPrepareCacheValid(currentHash) {
-  if (!currentHash) return false;
-  if (!fs.existsSync(PRISMA_PREPARE_STAMP)) return false;
-  try {
-    if (fs.readFileSync(PRISMA_PREPARE_STAMP, 'utf8').trim() !== currentHash) {
-      return false;
-    }
-    if (!fs.existsSync(PRISMA_CLIENT_OUTPUT)) return false;
-    if (!fs.existsSync(PRISMA_POSTGRES_CLIENT_OUTPUT)) return false;
-    if (fs.statSync(SQLITE_INIT_SQL_OUTPUT).size === 0) return false;
-    // The stamp fingerprints the INPUT schema, so a client corrupted after the
-    // fact stays "valid" forever. On 2026-08-28 a `prisma generate` run from
-    // outside dev.js left index.js carrying a `cpuTimeMs` column that exists in
-    // neither the schema nor the database; the stamp still matched, generation
-    // was skipped on every restart, and every agentExecution read and write
-    // failed for hours. A full generate writes the client and its embedded
-    // schema copy together, so the copy being OLDER than the client is proof
-    // the output was written by something other than a complete generate.
-    if (!isGeneratedClientSelfConsistent(PRISMA_CLIENT_OUTPUT)) return false;
-    if (!isGeneratedClientSelfConsistent(PRISMA_POSTGRES_CLIENT_OUTPUT)) return false;
-  } catch {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Desktop dev 用 SQLite Prisma Client と初期化SQLを生成
- */
-function syncDatabaseAndGenerateClient() {
-  console.log('\nPreparing desktop SQLite database...');
-  try {
-    fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
-  } catch (err) {
-    console.error('Failed to create desktop data directory:', err.message);
-    throw err;
-  }
-
-  // Skip the expensive `prisma generate` when nothing that affects it changed.
-  const prepareHash = computePrismaPrepareHash();
-  if (isPrismaPrepareCacheValid(prepareHash)) {
-    console.log('Schema unchanged — reusing generated Prisma Client (cached).');
-    console.log(`Desktop SQLite database: ${DESKTOP_DB_PATH}`);
-    return;
-  }
-
-  console.log('Generating SQLite Prisma Client and init SQL...');
-  try {
-    execSync('bun run db:prepare:sqlite', {
-      cwd: BACKEND_DIR,
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        RAPITAS_DB_PROVIDER: 'sqlite',
-        DATABASE_URL: `file:${DESKTOP_DB_PATH}`,
-      },
-    });
-    // Keep the postgres client in step with the schema even though desktop dev
-    // never queries it — the typecheck (and therefore the pre-push hook) reads
-    // its types. Offline: `prisma generate` only reads prisma/schema.
-    console.log('Generating PostgreSQL Prisma Client (types only)...');
-    execSync('bun run db:generate', {
-      cwd: BACKEND_DIR,
-      stdio: 'inherit',
-      env: { ...process.env },
-    });
-    // Record inputs only after a successful generate so a failed run never
-    // leaves a stamp that would wrongly skip the next attempt.
-    if (prepareHash) {
-      try {
-        fs.writeFileSync(PRISMA_PREPARE_STAMP, prepareHash);
-      } catch {
-        // Non-fatal: a missing stamp just means we regenerate next time.
-      }
-    }
-    console.log(`Desktop SQLite database: ${DESKTOP_DB_PATH}`);
-  } catch (err) {
-    console.error('Failed to prepare SQLite Prisma Client:', err.message);
-    throw err;
-  }
-}
+// NOTE: Backend start/stop/restart live in dev-stack/backend/ (task 1655); the
+// frontend, file watcher and exit cleanup in dev-stack/frontend/ and lifecycle/
+// (task 1656). They read and write the variables above only through these
+// accessors, at the time of use, never a copy taken when they are built.
+const backendState = {
+  get backend() {
+    return backend;
+  },
+  set backend(value) {
+    backend = value;
+  },
+  get isBackendRestarting() {
+    return isBackendRestarting;
+  },
+  set isBackendRestarting(value) {
+    isBackendRestarting = value;
+  },
+  get isHotRestarting() {
+    return isHotRestarting;
+  },
+  set isHotRestarting(value) {
+    isHotRestarting = value;
+  },
+  get lastRestartCompletedAt() {
+    return lastRestartCompletedAt;
+  },
+  set lastRestartCompletedAt(value) {
+    lastRestartCompletedAt = value;
+  },
+  get dependencySyncBlocked() {
+    return dependencySyncBlocked;
+  },
+  set dependencySyncBlocked(value) {
+    dependencySyncBlocked = value;
+  },
+  get isCleaningUp() {
+    return isCleaningUp;
+  },
+  get frontend() {
+    return frontend;
+  },
+  get actualBackendPort() {
+    return actualBackendPort;
+  },
+  get actualFrontendPort() {
+    return actualFrontendPort;
+  },
+};
+// Only the frontend start writes `frontend` and only cleanupSync writes
+// `isCleaningUp`; everything else here is read at the time of use.
+const stackState = {
+  get frontend() {
+    return frontend;
+  },
+  set frontend(value) {
+    frontend = value;
+  },
+  get isCleaningUp() {
+    return isCleaningUp;
+  },
+  set isCleaningUp(value) {
+    isCleaningUp = value;
+  },
+  get preserveRunningServers() {
+    return preserveRunningServers;
+  },
+  get dependencySyncBlocked() {
+    return dependencySyncBlocked;
+  },
+  get backend() {
+    return backend;
+  },
+  get actualBackendPort() {
+    return actualBackendPort;
+  },
+  get actualFrontendPort() {
+    return actualFrontendPort;
+  },
+};
+// NOTE: Built before createBackendControl, which takes restartFrontend and
+// frontendNextCacheIsStale when it is built; a destructured const is not hoisted.
+const {
+  startFrontendProcess,
+  restartFrontend,
+  maybeClearStaleNextCache,
+  frontendNextCacheIsStale,
+  startFrontendWatchdog,
+  startFrontendLiveness,
+  stopFrontendMonitors,
+} = createFrontendControl({
+  state: stackState,
+  log,
+  repoRoot: REPO_ROOT,
+  frontendDir: FRONTEND_DIR,
+  dataDir: DESKTOP_DATA_DIR,
+  frontendReadyTimeoutMs: FRONTEND_READY_TIMEOUT_MS,
+  ownerToken,
+  killProcessTree,
+  sleepSync,
+  hasListenEntry,
+  forceKillAllOnPort,
+  writeFrontendPidFile,
+  isPortListening,
+});
+const {
+  startBackend,
+  stopBackendCompletely,
+  runDependencySync,
+  restartBackend,
+  hotRestartBackend,
+} = createBackendControl({
+  state: backendState,
+  log,
+  devSessionLog,
+  useWatch,
+  repoRoot: REPO_ROOT,
+  backendDir: BACKEND_DIR,
+  dataDir: DESKTOP_DATA_DIR,
+  dbPath: DESKTOP_DB_PATH,
+  ownBackendPolicy: OWN_BACKEND,
+  ownerToken,
+  killProcessTree,
+  sleepSync,
+  pullLatestOnLaunch,
+  restartFrontend,
+  frontendNextCacheIsStale,
+  kickTauriRebuild,
+  hasListenEntry,
+  getListeningPids,
+  forceKillAllOnPort,
+  waitForPortRelease,
+  writeBackendPidFile,
+  removeBackendPidFile,
+  killStrayBunProcesses,
+  killStrayPlaywrightWorkers,
+  killStrayBackendHelpers,
+  syncDatabaseAndGenerateClient,
+});
+const { startFileWatcher, closeFileWatchers } = createFileWatcher({
+  state: backendState,
+  backendDir: BACKEND_DIR,
+  isAgentExecutionActive,
+  restartBackend,
+  hotRestartBackend,
+});
+// Built before the signal handlers below, which call cleanupSync.
+const { cleanupSync } = createShutdown({
+  own,
+  ownBackendPolicy: OWN_BACKEND,
+  state: stackState,
+  backendPort: BACKEND_PORT,
+  frontendPort: FRONTEND_PORT,
+  llamaServerPort: LLAMA_SERVER_PORT,
+  sleepSync,
+  killProcessTree,
+  stopFrontendMonitors,
+  closeFileWatchers,
+  cleanupAgentPidFiles,
+  killStrayBunProcesses,
+  killStrayPlaywrightWorkers,
+  killStrayBackendHelpers,
+  hasListenEntry,
+  tryGracefulShutdownSync,
+  killZombieSocketOwners,
+  forceKillAllOnPort,
+  getListeningPids,
+  removeBackendPidFile,
+  removeFrontendPidFile,
+});
 
 /**
  * フロントエンドの生成レジストリ（messages/{ja,en}.json・agents パネル一覧）を
@@ -1870,487 +536,11 @@ function generateRouteBarrels() {
   }
 }
 
-// 再起動要求を示す終了コード
-const RESTART_EXIT_CODE = 75;
-
-// Bunクラッシュ（Segmentation fault等）を示す終了コード
-// 134=SIGABRT, 139=SIGSEGV, 3=Bun "Internal assertion failure" panic
-// (Bun panics on Windows surface as exit code 3 at the bun script wrapper layer.)
-const BUN_CRASH_EXIT_CODES = [3, 134, 139];
-
-// クラッシュリカバリの設定
-const MAX_CRASH_RETRIES = 3;
-const CRASH_RETRY_DELAY_MS = 2000;
-const CRASH_WINDOW_MS = 30000; // この期間内のクラッシュ回数をカウント
-let crashTimestamps = [];
-
-/**
- * バックエンドプロセスを起動する
- * @param {number} retryCount - クラッシュリカバリのリトライ回数（内部使用）
- */
-/** 再起動後、ポートで待ち受けているか確かめるまでの猶予。 */
-const BACKEND_LIVENESS_GRACE_MS = 45000;
-
-/**
- * 再起動を試みた後、バックエンドが実際に応答しているか確かめる。
- *
- * `startBackend` はプロセスを起こすだけで、起動できたことは保証しない。起動時に
- * 例外を投げればプロセスは死に、exit ハンドラが再び拾う——が、プロセスが残ったまま
- * 待ち受けないケースは誰も拾わない。ここで一度だけ確かめて、駄目なら黙らずに言う。
- */
-async function verifyBackendListening() {
-  try {
-    const res = await fetch(`http://127.0.0.1:${actualBackendPort}/health`, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (res.ok) return;
-  } catch {
-    // 応答なし = 下記へ
-  }
-  console.error(`\n❌ Backend was restarted but is not answering on port ${actualBackendPort}.`);
-  console.error(`  Every UI screen will sit loading until this is resolved.`);
-  notifyBackendDown(crashTimestamps.length);
-}
-
-/**
- * バックエンドが自動回復を諦めたことを、コンソール以外にも届ける。
- *
- * 2026-08-27 の停止は、まさにコンソールにしか出ない（実際には出てすらいなかった）
- * ことが問題だった。dev.js のログを常時見ている人はいない。OSの通知に出せば、
- * 画面が読み込み中のまま放置される前に気づける。
- *
- * 失敗しても無視する（通知の失敗で開発サーバーを止めない）。
- * @param {number} crashes - ウィンドウ内のクラッシュ回数
- */
-function notifyBackendDown(crashes) {
-  showBalloon(
-    'rapitas: バックエンドが停止しました',
-    `${crashes}回連続でクラッシュし自動回復を停止。手動で再起動してください。`,
-  );
-}
-
-/**
- * Best-effort Windows balloon notification; a no-op elsewhere.
- *
- * @param {string} title - Balloon title / 通知タイトル
- * @param {string} body - Balloon text / 通知本文
- */
-function showBalloon(title, body) {
-  try {
-    // PowerShell のバルーン通知。Windows 以外では何も起きない。
-    const ps = [
-      '[reflection.assembly]::LoadWithPartialName("System.Windows.Forms") | Out-Null;',
-      '$n = New-Object System.Windows.Forms.NotifyIcon;',
-      '$n.Icon = [System.Drawing.SystemIcons]::Error;',
-      '$n.BalloonTipTitle = "' + title + '";',
-      '$n.BalloonTipText = "' + body + '";',
-      '$n.Visible = $true; $n.ShowBalloonTip(20000); Start-Sleep -Seconds 6; $n.Dispose();',
-    ].join(' ');
-    spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    }).unref();
-  } catch {
-    // 通知は best-effort。
-  }
-}
-
-function startBackend(retryCount = 0) {
-  // 二重 spawn の最後の歯止め。`backend` は単一変数なので、生きているプロセスを
-  // 上書きすると前のプロセスが追跡不能のまま :3001 を LISTEN し続ける
-  // (2026-10-10 に 3 重起動として実測)。ガードを足した今も、将来新しい呼び出し
-  // 経路が増えたときに静かに再発させないため、ここで弾いて理由を残す。
-  if (backend && backend.exitCode === null && backend.signalCode === null) {
-    console.error(
-      `❌ Refusing to start a second backend: PID ${backend.pid} is still running. ` +
-        'Stop it first (stopBackendCompletely) — overwriting the handle leaks a ' +
-        'process that keeps :3001 LISTENING.',
-    );
-    return;
-  }
-
-  // 誰かがまだバックエンドポートを掴んでいるなら、重ねて bind しない。
-  // Windows では同一 addr:port への二重 bind が成立してしまい、接続が新旧の
-  // ソケットに分散する(2026-10-10 実測: 生存3つ + 死んだPIDのゴースト1つが
-  // 同時 LISTEN し、接続はゴーストに吸われて全滅した)。起動を止めて理由を
-  // 出すほうが、黙って4つ目を作るより回復が早い。
-  const holders = [...getListeningPids(actualBackendPort)].filter((p) => p !== process.pid);
-  if (holders.length > 0) {
-    console.error(
-      `❌ Refusing to start the backend: port ${actualBackendPort} is still held by PID(s) ` +
-        `${holders.join(', ')}. Binding a second socket on the same port splits incoming ` +
-        'connections between them. Reclaim the port first (forceKillAllOnPort / ' +
-        'killGhostHandleHolders) — a held port is recoverable, a duplicate backend is not.',
-    );
-    return;
-  }
-
-  // Always use dev:stable (no bun --watch) to ensure graceful shutdown handlers run
-  const backendScript = 'dev:stable';
-  if (retryCount === 0) {
-    console.log(`\nBackend mode: dev:stable ${useWatch ? '(fs.watch hot reload)' : '(stable)'}`);
-  } else {
-    console.log(`\n🔄 Crash recovery attempt ${retryCount}/${MAX_CRASH_RETRIES}...`);
-  }
-
-  backend = spawn('bun', ['run', backendScript], {
-    cwd: BACKEND_DIR,
-    stdio: 'inherit',
-    shell: true,
-    env: {
-      ...process.env,
-      TAURI_BUILD: 'true',
-      RAPITAS_DB_PROVIDER: 'sqlite',
-      DATABASE_URL: `file:${DESKTOP_DB_PATH}`,
-      RAPITAS_DATA_DIR: DESKTOP_DATA_DIR,
-      PORT: String(actualBackendPort),
-    },
-  });
-
-  if (backend.pid) {
-    writeBackendPidFile(backend.pid);
-  }
-
-  backend.on('error', (err) => console.error('Backend error:', err));
-
-  // 再起動要求の終了コードとクラッシュリカバリを監視
-  backend.on('exit', (code) => {
-    if (isCleaningUp) return; // cleanup中の終了は無視
-    if (code === RESTART_EXIT_CODE) {
-      console.log(
-        `\n🔄 Backend exited with restart code (${RESTART_EXIT_CODE}), initiating restart...`,
-      );
-      // プロセスは既に終了済みなのでシャットダウンAPIの呼び出しをスキップ
-      restartBackend(true).catch((err) => {
-        console.error('❌ Backend restart failed:', err);
-      });
-      return;
-    }
-
-    // 正常終了(0)以外はすべてクラッシュとして扱う。
-    //
-    // 以前は BUN_CRASH_EXIT_CODES に列挙した終了コードだけを回復対象にしていた。
-    // 2026-08-27、blobワーカー内の未捕捉例外でバックエンドが通常の異常終了をした
-    // ところ、列挙に無いため素通りし、再起動もメッセージも出ないまま75分間停止した。
-    // ユーザーが画面の異常に気づくまで誰も分からなかった。
-    //
-    // dev.js から見れば意図しない終了はすべてクラッシュである。「どの終了コードなら
-    // 死んでよいか」を列挙する設計自体が誤りだった。
-    // NOTE: Exit 0 stays "stopped on purpose" — the startup port retry stops the
-    // backend without isBackendRestarting, so restarting here could double-start
-    // it. The backend exits non-zero on failure (exit-policy.ts); this line only
-    // makes an unexplained clean exit visible instead of silent.
-    if (code === 0 && !isBackendRestarting) {
-      log.warn('Backend exited with code 0 without a restart request — not restarting it.');
-    }
-
-    if (code !== 0) {
-      const now = Date.now();
-      // 古いクラッシュタイムスタンプを除去
-      crashTimestamps = crashTimestamps.filter((t) => now - t < CRASH_WINDOW_MS);
-      crashTimestamps.push(now);
-
-      const crashKind =
-        code === 3
-          ? 'Internal assertion failure (Bun panic)'
-          : code === 134
-            ? 'SIGABRT (assertion / abort)'
-            : code === 139
-              ? 'SIGSEGV (segmentation fault)'
-              : code === null
-                ? 'terminated by signal'
-                : 'unexpected exit (uncaught exception?)';
-      console.error(`\n⚠️ Backend exited unexpectedly: code ${code} (${crashKind})`);
-
-      if (crashTimestamps.length <= MAX_CRASH_RETRIES) {
-        console.log(
-          `  Auto-recovering in ${CRASH_RETRY_DELAY_MS}ms... (crash ${crashTimestamps.length}/${MAX_CRASH_RETRIES} in last ${CRASH_WINDOW_MS / 1000}s)`,
-        );
-        backend = null;
-        setTimeout(async () => {
-          // ポートが解放されるのを待つ
-          try {
-            await waitForPortRelease(actualBackendPort, 5000);
-          } catch {
-            // ポート未解放でも試行
-          }
-          // NOTE: The most common crash right after a merge is a dependency the
-          // pulled code needs but node_modules lacks (2026-11-07: `qrcode`).
-          // Retrying on the same tree crashes the same way; sync it first.
-          if (!runDependencySync('restart')) return;
-          startBackend(crashTimestamps.length);
-
-          // 起動を試みても、上がったかどうかは別の話。プロセスは残るが
-          // ポートで待ち受けないケース（起動時例外など）を検知して黙らせない。
-          setTimeout(() => {
-            void verifyBackendListening();
-          }, BACKEND_LIVENESS_GRACE_MS);
-        }, CRASH_RETRY_DELAY_MS);
-      } else {
-        console.error(
-          `\n❌ Backend crashed ${crashTimestamps.length} times in ${CRASH_WINDOW_MS / 1000}s. Stopping auto-recovery.`,
-        );
-        console.error(`  THE BACKEND IS NOW DOWN AND WILL NOT COME BACK ON ITS OWN.`);
-        console.error(`  Every UI screen will sit loading until it is restarted manually.`);
-        if (BUN_CRASH_EXIT_CODES.includes(code)) {
-          console.error(`  Bun runtime crash — try upgrading Bun: bun upgrade`);
-        }
-        notifyBackendDown(crashTimestamps.length);
-      }
-    }
-  });
-}
-
-/**
- * バックエンドを完全に停止する（グレースフルシャットダウン→ポート解放確認）
- * @param {boolean} skipShutdownApi - trueの場合、プロセスが既に終了済みなのでシャットダウンAPIの呼び出しをスキップ
- */
-async function stopBackendCompletely(skipShutdownApi = false) {
-  const isRunning = backend && !backend.killed && backend.exitCode === null;
-
-  if (!skipShutdownApi && isRunning) {
-    console.log('  Requesting graceful shutdown of backend...');
-
-    // HTTPでシャットダウンAPIを呼び出す
-    try {
-      const http = require('http');
-      await new Promise((resolve, reject) => {
-        const req = http.request(
-          {
-            hostname: '127.0.0.1',
-            port: actualBackendPort,
-            path: '/agents/shutdown',
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            timeout: 5000,
-          },
-          (res) => {
-            let data = '';
-            res.on('data', (chunk) => {
-              data += chunk;
-            });
-            res.on('end', () => {
-              console.log(`  Shutdown API response: ${res.statusCode}`);
-              resolve(data);
-            });
-            res.on('error', () => resolve(data)); // レスポンスエラーは無視
-          },
-        );
-        req.on('error', (err) => {
-          if (err.code === 'ECONNRESET') {
-            // ECONNRESET = バックエンドがシャットダウンリクエストを受信し、
-            // ソケットを閉じた可能性が高い。成功とみなしてプロセス終了を待つ。
-            console.log('  Shutdown request sent (connection reset - backend is shutting down)');
-            resolve('ECONNRESET');
-          } else {
-            console.log(`  Shutdown API unavailable (${err.code || err.message}), will force stop`);
-            reject(err);
-          }
-        });
-        req.on('timeout', () => {
-          req.destroy();
-          reject(new Error('timeout'));
-        });
-        req.end();
-      });
-
-      // プロセスの終了を待機（最大20秒 - グレースフルシャットダウンには時間がかかる）
-      console.log('  Waiting for backend process to exit...');
-      const exited = await waitForProcessExit(backend, 20000);
-      if (!exited) {
-        console.log('  Backend did not exit in time, forcing stop...');
-        killProcessTree(backend);
-        // 強制終了後、ソケットクリーンアップのために追加待機
-        sleepSync(1500);
-      } else {
-        console.log('  Backend stopped gracefully.');
-        // グレースフルシャットダウン後もソケットクリーンアップのために少し待機
-        sleepSync(500);
-      }
-    } catch {
-      // シャットダウンAPIが応答しない場合はフォールバック: 強制終了
-      if (isRunning) {
-        killProcessTree(backend);
-        console.log('  Backend force-stopped.');
-      }
-    }
-  } else if (!isRunning) {
-    console.log('  Backend process already exited.');
-  }
-
-  // ポートが完全に解放されるまで待機
-  try {
-    await waitForPortRelease(actualBackendPort, 20000);
-    console.log(`  Port ${actualBackendPort} released successfully.`);
-  } catch {
-    console.log(`  Port ${actualBackendPort} not yet released, forcing cleanup...`);
-    const released = forceKillAllOnPort(actualBackendPort);
-    if (released) {
-      console.log(`  Port ${actualBackendPort} released after force cleanup.`);
-    } else {
-      console.log(`  Port ${actualBackendPort} still not released (will auto-clear).`);
-    }
-  }
-
-  backend = null;
-  removeBackendPidFile();
-}
-
-// Set when syncForLaunch stopped the frontend to reinstall it; the restart
-// path brings it back once the backend is up.
-let frontendStoppedForDeps = false;
-// Set when a dependency sync failed: the liveness check must not bring the
-// frontend back on the tree that failed to install.
-let dependencySyncBlocked = false;
-
-/**
- * Bring node_modules in line with the committed lockfiles (see dep-sync.cjs).
- * On failure nothing is started: running on dependencies that do not match
- * the code is how the 2026-10-16 Tauri bump broke the next launch.
- *
- * @param {'startup'|'restart'} phase - Caller, for logs / 呼び出し元
- * @returns {boolean} True when it is safe to start / 起動してよいか
- */
-function runDependencySync(phase) {
-  const result = syncForLaunch({
-    repoRoot: REPO_ROOT,
-    log: { info: (m) => console.log(m), warn: (m) => log.warn(m), error: (m) => log.error(m) },
-    stopFrontend: () => {
-      console.log('  Stopping the frontend so its dependencies can be reinstalled...');
-      killProcessTree(frontend);
-      sleepSync(1000);
-      if (isPortListening(actualFrontendPort)) forceKillAllOnPort(actualFrontendPort);
-    },
-  });
-  if (result.frontendStopped && phase === 'restart') frontendStoppedForDeps = true;
-  if (result.desktopStale) {
-    showBalloon(
-      'rapitas: デスクトップの依存関係が更新されました',
-      'アプリを再起動すると反映されます (npm run tauri が自動でインストールします)。',
-    );
-  }
-  devSessionLog.appendDevEvent('dep_sync', {
-    phase,
-    ok: result.ok,
-    status: result.status,
-    reason: result.reason,
-    installed: result.installed,
-    failedPackage: result.failedPackage,
-  });
-  if (result.ok) return true;
-  dependencySyncBlocked = true;
-  frontendStoppedForDeps = false;
-  log.error(
-    `Dependency sync failed (${result.reason}) — ${phase === 'restart' ? 'backend restart refused' : 'startup aborted'}.`,
-  );
-  showBalloon(
-    phase === 'restart'
-      ? 'rapitas: 依存関係の更新に失敗し再起動を中止しました'
-      : 'rapitas: 依存関係の更新に失敗し起動を中止しました',
-    `${result.failedPackage || 'toolchain'}: ${result.reason}。ログの手順で修正後、アプリを再起動してください。`,
-  );
-  return false;
-}
-
-/**
- * バックエンドを再起動する（完全停止 → DB同期 → 起動）
- *
- * NOTE: 一時期このステップの後にフロントエンドも毎回リサイクルしていたが
- * (bdaa4e5e)、日常の大半を占める「バックエンドのコードだけ変えた」ケースでも
- * 毎回フロントエンドを数秒間道連れで落とすことになり、その間 useBackendHealth /
- * useExecutingTasksPolling 等のポーリングが軒並みタイムアウトで騒がしくなる
- * (実際にユーザー環境で確認、AbortError の連続ログ)。フロントエンドの再起動が
- * 本当に必要なのは NEXT_PUBLIC_* のようなビルド時env変数を変えた時だけで、
- * それは既に発生源(この変数の値そのもの)で修正済み・レア。バックエンドのみの
- * 再起動に戻し(a7d4bc36以前の挙動)、env変数変更のような例外的なケースは
- * 引き続き手動でのフルプロセス再起動を必要とする。restartFrontend() 自体は
- * メモリwatchdogからの呼び出し用に残す。
- *
- * NOTE: 過去に「再起動しても前のプロセスに接続されたままになり、画面が
- * 読み込み中のまま固まる」という報告があった。stopBackendCompletely は
- * dev.js が spawn した`backend`変数(シェルラッパー)のツリーkillだけを行う
- * ため、それとは別に生き残った残留プロセス — 特に、バックエンドが自分の
- * graceful shutdown フックを経由せず終了した場合(クラッシュ・強制kill)に
- * 残る stray な bun.exe や、プレビュー機能が node で spawn する
- * playwright-worker.mjs (+配下のヘッドレスブラウザ) — は対象外だった。
- * 新しいバックエンドの起動前にこれらを一掃することで、再起動後に古い
- * プロセスへ迷い込む余地を無くす。
- *
- * @param {boolean} processAlreadyExited - trueの場合、プロセスが既に終了済み（シャットダウンAPIスキップ）
- */
-async function restartBackend(processAlreadyExited = false) {
-  if (isBackendRestarting) {
-    console.log('  Backend restart already in progress, skipping...');
-    return;
-  }
-  isBackendRestarting = true;
-  try {
-    await restartBackendInner(processAlreadyExited);
-  } finally {
-    isBackendRestarting = false;
-  }
-}
-
-async function restartBackendInner(processAlreadyExited) {
-  console.log('\n🔄 Restarting backend server...');
-  console.log('  Step 1/6: Stopping backend completely...');
-  await stopBackendCompletely(processAlreadyExited);
-
-  console.log('  Step 2/6: Cleaning up stray processes...');
-  killStrayBunProcesses();
-  killStrayPlaywrightWorkers();
-  killStrayBackendHelpers();
-
-  // NOTE(#1563): the app's 再起動 restarts only the backend, so dev.js lives
-  // on and main() never pulls again — a merge on origin stayed out until a
-  // full dev:tauri relaunch (2026-11-15: the new colours did not show). Pull
-  // here, before the dependency and Prisma steps below, so they see what was
-  // pulled. A no-op after a self-deploy, which has already pulled. A change
-  // to dev.js itself still needs a relaunch; describePull says so.
-  console.log('  Step 3/6: Pulling the latest commits...');
-  await pullLatestOnLaunch('restart');
-
-  // NOTE(#1403): exit 75 follows a self-deploy `git merge --ff-only`, which
-  // never reinstalls. Sync node_modules to the pulled lockfiles while the
-  // backend is down (Windows locks its native files while it runs).
-  console.log('  Step 4/6: Syncing dependencies with the committed lockfiles...');
-  if (!runDependencySync('restart')) return;
-
-  console.log('  Step 5/6: Syncing database and generating Prisma Client...');
-  try {
-    syncDatabaseAndGenerateClient();
-  } catch (err) {
-    console.error('❌ Failed to sync database during restart:', err.message);
-    console.log('  Attempting to start backend without DB sync...');
-  }
-
-  console.log('  Step 6/6: Starting backend...');
-  crashTimestamps = []; // フルリスタート時はクラッシュカウンターをリセット
-  startBackend();
-  console.log('✅ Backend restart completed.');
-  if (frontendStoppedForDeps) {
-    frontendStoppedForDeps = false;
-    restartFrontend('dependencies-reinstalled').catch((err) =>
-      console.error('❌ Frontend restart after dependency sync failed:', err.message || err),
-    );
-  }
-
-  // バックエンド再起動はユーザーが「コード変更を反映したい」タイミング。
-  // フロントは長寿命プロセスで .next キャッシュだけが git HEAD から乖離していく
-  // (2026-08-05 の CPU スピンはこれ: 再起動ボタンでは backend しか再起動されず
-  // stale cache が生き残った)。乖離を検知したらフロントも道連れでリサイクルする。
-  if (frontendNextCacheIsStale()) {
-    console.log("🔄 git HEAD drifted from the frontend's .next build — recycling frontend too...");
-    restartFrontend('next-cache-drift-after-backend-restart').catch((err) =>
-      console.error('❌ Frontend recycle failed:', err.message || err),
-    );
-  }
-
-  // 同じ理由で Rust も見る。exit 75 の自己デプロイは backend の子プロセスを
-  // 撃ち直すだけで dev.js 自身は生き続けるため、main() は二度と走らない。
-  // 起動時だけに置くと、マージで入ってきた Rust 変更が永久に再ビルドされない。
-  kickTauriRebuild('after-backend-restart');
+let cachedOwnerToken;
+/** This dev.js's identity for the servers it starts; read once (dev-owner.cjs). */
+function ownerToken() {
+  if (cachedOwnerToken === undefined) cachedOwnerToken = devOwner.resolveOwnerToken();
+  return cachedOwnerToken;
 }
 
 /**
@@ -2368,26 +558,6 @@ function kickTauriRebuild(cause) {
     enabled: process.env.RAPITAS_AUTO_REBUILD_TAURI !== '0',
     log: { info: (m) => console.log(m), warn: (m) => log.warn(m) },
   }).catch((err) => log.warn(`[tauri-rebuild] (${cause}) unexpected failure: ${err.message}`));
-}
-
-/**
- * フロントエンドの .next ビルド基準(NEXT_BUILD_REF_FILE)が現在の git HEAD から
- * 乖離しているかを返す。判定不能時は false(誤リサイクルしない安全側)。
- *
- * @returns {boolean} 乖離していれば true / キャッシュが陳腐化していれば true
- */
-function frontendNextCacheIsStale() {
-  try {
-    const head = execSync('git rev-parse HEAD', {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    }).trim();
-    if (!head) return false;
-    const lastRef = fs.readFileSync(NEXT_BUILD_REF_FILE, 'utf8').trim();
-    return Boolean(lastRef) && lastRef !== head;
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -2450,205 +620,6 @@ async function isAgentExecutionActive() {
     // APIが応答しない場合は安全側に倒してリスタート許可
     return false;
   }
-}
-
-/**
- * ホットリスタート: DB同期をスキップした軽量リスタート
- * ファイル変更検出時に使用。stopBackendCompletely() でグレースフルシャットダウンを経由する。
- */
-async function hotRestartBackend() {
-  if (isHotRestarting || isBackendRestarting) {
-    console.log('  Backend restart already in progress, skipping hot restart...');
-    return;
-  }
-  isHotRestarting = true;
-  // full restart 側と同じガードも立てる。別変数のままでは hot と full が
-  // 互いを素通りして二重 spawn になる(2026-10-10 の 3 重起動の経路)。
-  isBackendRestarting = true;
-  try {
-    console.log('\n🔥 Hot-restarting backend server...');
-    console.log('  Step 1/3: Stopping backend completely...');
-    await stopBackendCompletely();
-
-    // Cheap when healthy — the cache check returns after two console.logs — but
-    // it is the only thing that repairs a broken generated client. Without it a
-    // corrupted client survives every hot restart, and hot restart is the path
-    // the auto-update takes, so nothing ever regenerates: on 2026-08-28 a
-    // client carrying a `cpuTimeMs` column that no schema declares survived
-    // 13 hours and every restart, failing every agentExecution query.
-    console.log('  Step 2/3: Verifying the generated Prisma Client...');
-    try {
-      syncDatabaseAndGenerateClient();
-    } catch (err) {
-      console.error('❌ Prisma client check failed during hot restart:', err.message);
-      console.log('  Starting backend anyway — the previous client is still in place.');
-    }
-
-    console.log('  Step 3/3: Starting backend...');
-    crashTimestamps = []; // ホットリスタート時はクラッシュカウンターをリセット
-    startBackend();
-    console.log('✅ Hot restart completed.');
-  } catch (err) {
-    console.error('❌ Hot restart failed:', err.message || err);
-  } finally {
-    isHotRestarting = false;
-    isBackendRestarting = false;
-    lastRestartCompletedAt = Date.now();
-  }
-}
-
-/**
- * バックエンドの .ts ファイル変更を監視し、変更検出時にホットリスタートを実行する
- * schema.prisma の変更時はDB同期付きの完全リスタートを実行する
- */
-function startFileWatcher() {
-  const watchDirs = [
-    'index.ts',
-    'services',
-    'utils',
-    'routes',
-    'config',
-    'middleware',
-    'schemas',
-    'types',
-  ];
-
-  let debounceTimer = null;
-  let pendingPrismaRestart = false;
-
-  let pendingChanges = [];
-
-  // 延期リスタート管理
-  let hasDeferredChanges = false;
-  let deferredPrismaChange = false;
-  let deferredFiles = [];
-  let deferCheckInterval = null;
-
-  function startDeferredCheckInterval() {
-    if (deferCheckInterval) return;
-    deferCheckInterval = setInterval(async () => {
-      if (!hasDeferredChanges) {
-        clearInterval(deferCheckInterval);
-        deferCheckInterval = null;
-        return;
-      }
-      const agentActive = await isAgentExecutionActive();
-      if (!agentActive) {
-        clearInterval(deferCheckInterval);
-        deferCheckInterval = null;
-        const uniqueFiles = [...new Set(deferredFiles)].join(', ');
-        console.log(`\n🔄 Agent finished. Applying deferred changes: ${uniqueFiles}`);
-        const needsPrismaRestart = deferredPrismaChange;
-        hasDeferredChanges = false;
-        deferredPrismaChange = false;
-        deferredFiles = [];
-        if (needsPrismaRestart) {
-          console.log('  Prisma schema changed, performing full restart with DB sync...');
-          await restartBackend().catch((err) => {
-            console.error('❌ Full restart failed:', err.message || err);
-          });
-        } else {
-          await hotRestartBackend();
-        }
-      }
-    }, 5000);
-  }
-
-  function handleChange(filename) {
-    if (!filename) return;
-    // リスタート中 or クールダウン中（3秒）はイベントを無視
-    if (isHotRestarting) return;
-    if (Date.now() - lastRestartCompletedAt < 3000) return;
-    // NOTE: fs.watch on Windows returns backslash-separated paths; normalize before matching.
-    const normalized = filename.replace(/\\/g, '/');
-    // NOTE: Covers prismaSchemaFolder layout (schema/*.prisma).
-    // `startsWith('schema.desktop/')` excludes re-generated files written during restart,
-    // which would otherwise trigger an infinite restart loop.
-    const isPrismaSchemaChange =
-      normalized.endsWith('.prisma') && !normalized.startsWith('schema.desktop/');
-    if (isPrismaSchemaChange) {
-      pendingPrismaRestart = true;
-    }
-    // .ts ファイルまたは prisma schema のみ対象
-    if (!filename.endsWith('.ts') && !isPrismaSchemaChange) {
-      return;
-    }
-    pendingChanges.push(filename);
-    // デバウンス: 500ms以内の連続変更をまとめる
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(async () => {
-      debounceTimer = null;
-      const changes = [...pendingChanges];
-      pendingChanges = [];
-      const uniqueFiles = [...new Set(changes)].join(', ');
-      console.log(`\n📁 File change detected: ${uniqueFiles}`);
-
-      // エージェント実行中はリスタートを延期し、完了後に自動リスタート
-      const agentActive = await isAgentExecutionActive();
-      if (agentActive) {
-        hasDeferredChanges = true;
-        if (pendingPrismaRestart) deferredPrismaChange = true;
-        deferredFiles.push(...changes);
-        pendingPrismaRestart = false;
-        console.log(`  ⏸️  Agent active, deferring restart (${deferredFiles.length} files queued)`);
-        startDeferredCheckInterval();
-        return;
-      }
-
-      if (pendingPrismaRestart) {
-        pendingPrismaRestart = false;
-        console.log('  Prisma schema changed, performing full restart with DB sync...');
-        await restartBackend().catch((err) => {
-          console.error('❌ Full restart failed:', err.message || err);
-        });
-      } else {
-        await hotRestartBackend();
-      }
-    }, 500);
-  }
-
-  // 各ディレクトリ/ファイルを監視
-  for (const target of watchDirs) {
-    const fullPath = path.join(BACKEND_DIR, target);
-    if (!fs.existsSync(fullPath)) continue;
-
-    try {
-      const stat = fs.statSync(fullPath);
-      const options = stat.isDirectory() ? { recursive: true } : {};
-
-      const watcher = fs.watch(fullPath, options, (eventType, filename) => {
-        // ディレクトリの場合はfilename付き、ファイルの場合はtarget自体
-        const changedFile = filename || target;
-        handleChange(changedFile);
-      });
-
-      watcher.on('error', (err) => {
-        console.error(`  File watcher error for ${target}:`, err.message);
-      });
-
-      fileWatchers.push(watcher);
-    } catch (err) {
-      console.warn(`  Could not watch ${target}: ${err.message}`);
-    }
-  }
-
-  // prisma ディレクトリも監視
-  const prismaDir = path.join(BACKEND_DIR, 'prisma');
-  if (fs.existsSync(prismaDir)) {
-    try {
-      const watcher = fs.watch(prismaDir, { recursive: true }, (eventType, filename) => {
-        if (filename) handleChange(filename);
-      });
-      watcher.on('error', (err) => {
-        console.error(`  File watcher error for prisma/:`, err.message);
-      });
-      fileWatchers.push(watcher);
-    } catch (err) {
-      console.warn(`  Could not watch prisma/: ${err.message}`);
-    }
-  }
-
-  console.log(`📂 File watcher started (watching ${fileWatchers.length} targets in backend)`);
 }
 
 /**
@@ -2768,7 +739,7 @@ async function main() {
 
   // Reclaim the local-LLM sidecar port so a llama-server orphaned by a previous
   // crash/restart (which keeps a CPU core busy) is killed before we start again.
-  if (isPortListening(LLAMA_SERVER_PORT)) {
+  if (hasListenEntry(LLAMA_SERVER_PORT)) {
     console.log(`  Port ${LLAMA_SERVER_PORT} (llama-server) in use, killing leftover...`);
     forceKillAllOnPort(LLAMA_SERVER_PORT);
   }
@@ -2912,607 +883,6 @@ async function main() {
   if (useWatch) {
     startFileWatcher();
   }
-}
-
-/**
- * フロントエンド dev サーバーの自動リサイクル機構
- *
- * NOTE: Next.js dev サーバーは長時間稼働すると HMR/コンパイルキャッシュが蓄積して
- * ヒープが肥大化し、git のブランチ切替やマージで大量ファイルが一括変更されると、
- * 肥大ヒープ上で再コンパイルが走って GC スラッシングに陥り CPU を恒常的に張り付かせる
- * (実測: 184h 稼働で 6.5GB / 1 コア換算 350%)。RSS が閾値を超えたフロントエンドのみを
- * リサイクルすることで、バックエンド(:3001、エージェントの生命線)に触れず再発を防ぐ。
- */
-// NOTE: 既定では無効(0)。純粋な RSS 閾値だけだと、このアプリの正常な初回コンパイルの
-// ピーク(実測 約5GB)が閾値を超え、watchdog がコンパイル途中の frontend を kill→再起動する
-// リサイクルループに陥って逆に CPU を張り付かせる事故が起きた。有効化する場合は
-// RAPITAS_FRONTEND_RSS_LIMIT_MB に「コンパイルピークより十分高い値(推奨 6144 以上)」を設定し、
-// 必ず下の uptime ガードと併用すること。
-const FRONTEND_RSS_LIMIT_MB = Number(process.env.RAPITAS_FRONTEND_RSS_LIMIT_MB || 0);
-// uptime ガード: 起動からこの時間を超えるまでは絶対にリサイクルしない。初回コンパイルの
-// 一時的な高 RSS(分オーダー)を、長時間稼働による肥大(時間オーダー)と確実に区別するため。
-const FRONTEND_MIN_UPTIME_MS = Number(
-  process.env.RAPITAS_FRONTEND_MIN_UPTIME_MS || 6 * 60 * 60 * 1000,
-);
-const FRONTEND_WATCHDOG_INTERVAL_MS = 60_000;
-// 連続超過回数。瞬間的なコンパイルスパイクでの誤リサイクルを防ぐ。
-const FRONTEND_WATCHDOG_BREACH_LIMIT = 2;
-let frontendWatchdogTimer = null;
-let frontendBreachCount = 0;
-// フロントエンドを spawn した時刻(uptime ガード用)。startFrontendProcess で更新。
-let frontendStartedAt = 0;
-let isFrontendRestarting = false;
-
-// ---- CPU スピン watchdog(既定 ON) ----
-// RSS watchdog と違い CPU スピンは「持続時間」で正当なコンパイルと確実に区別できる:
-// 初回コンパイルも大規模 HMR も数分で終わるが、stale .next 起因の GC スラッシングは
-// 何十分でも 1 コアを張り付かせ続ける(実測: 71-81% を 10 分以上)。誤検知時の
-// コストもリサイクル 1 回(再コンパイル 1-2 分)で安全なので、こちらは既定で有効。
-const FRONTEND_CPU_WATCHDOG_ENABLED =
-  process.env.RAPITAS_FRONTEND_CPU_WATCHDOG !== '0' &&
-  process.env.RAPITAS_FRONTEND_CPU_WATCHDOG !== 'false';
-// 1 コア換算の使用率(%)。60 秒サンプル毎にこの値以上なら「スピンの疑い」1 回。
-const FRONTEND_CPU_SPIN_PCT = Number(process.env.RAPITAS_FRONTEND_CPU_SPIN_PCT || 60);
-// 連続超過サンプル数。60 秒 × 10 = 10 分持続で確定(コンパイルはここまで続かない)。
-const FRONTEND_CPU_SPIN_BREACHES = Number(process.env.RAPITAS_FRONTEND_CPU_SPIN_BREACHES || 10);
-// 起動直後の初回コンパイルを判定対象から外す uptime ガード。
-const FRONTEND_CPU_MIN_UPTIME_MS = 10 * 60 * 1000;
-let frontendCpuBreachCount = 0;
-// 前回サンプルの累積 CPU 秒(デルタ計算用)。リサイクル/取得失敗で null に戻す。
-let frontendCpuLastSample = null;
-
-// .next-build-ref: 最後に .next をビルドした git HEAD を記録するマーカー。
-// .next 自体ではなく gitignore 済みの .data 配下に置くことで、.next を削除しても残り、
-// 次回起動時の「HEAD が変わったか」の比較対象になる(PRISMA_PREPARE_STAMP と同じ方式)。
-const NEXT_BUILD_REF_FILE = path.join(DESKTOP_DATA_DIR, '.next-build-ref');
-
-/**
- * 起動時に古い .next キャッシュを必要な場合だけ削除する。
- *
- * NOTE: .next キャッシュは git のブランチ切替/マージ/pull/rebase で大量ファイルが一括変更
- * されると新しいツリーと不整合になり、肥大ヒープ上の再コンパイルが GC スラッシングを起こして
- * CPU を恒常的に張り付かせる(memory: stale .next cache CPU peg)。手動復旧手順「.next 削除→
- * 再起動」を自動化する: git HEAD が前回ビルドから変化していたら .next と node_modules/.cache
- * を削除する。HEAD 不変(=通常のファイル編集や HMR では HEAD は動かない)なら消さないので、
- * 通常の再起動は従来どおり高速。RAPITAS_NEXT_AUTOCLEAN=0 で無効化できる。
- *
- * @param {boolean} force HEAD 比較を省略して無条件に削除する(CPU スピン検知時 —
- *   HEAD が動いていなくてもキャッシュ破損の実績があるため) / 強制削除フラグ
- */
-function maybeClearStaleNextCache(force = false) {
-  if (
-    !force &&
-    (process.env.RAPITAS_NEXT_AUTOCLEAN === '0' || process.env.RAPITAS_NEXT_AUTOCLEAN === 'false')
-  ) {
-    return;
-  }
-
-  let head = '';
-  try {
-    head = execSync('git rev-parse HEAD', {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    }).trim();
-  } catch {
-    // git が使えない(非 git/CI 環境など) → fail-open。誤って毎回 .next を消さない。
-    // ただし force(スピン確定)時は git 有無に関係なく削除に進む。
-    if (!force) return;
-  }
-  if (!head && !force) return;
-
-  const writeRef = () => {
-    if (!head) return; // 基準が取れない時はマーカーを触らない
-    try {
-      fs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
-      fs.writeFileSync(NEXT_BUILD_REF_FILE, head);
-    } catch {
-      /* マーカー書き込み失敗は致命的でない(次回また比較し直すだけ) */
-    }
-  };
-
-  const nextDir = path.join(FRONTEND_DIR, '.next');
-  // .next が無ければ消すものは無い。基準 ref だけ記録しておく。
-  if (!fs.existsSync(nextDir)) {
-    writeRef();
-    return;
-  }
-
-  let lastRef = '';
-  try {
-    lastRef = fs.readFileSync(NEXT_BUILD_REF_FILE, 'utf8').trim();
-  } catch {
-    /* マーカー無し → 初回扱いで下のクリアに進む(安全側) */
-  }
-
-  // HEAD が前回ビルドと一致 → キャッシュは整合。消さずに高速起動。
-  if (!force && lastRef && lastRef === head) return;
-
-  console.log(
-    force
-      ? '🧹 Force-clearing .next cache (frontend CPU spin detected)...'
-      : `🧹 git HEAD changed since last frontend build (${lastRef.slice(0, 7) || 'none'} → ${head.slice(0, 7)}); clearing stale .next cache to prevent CPU spin...`,
-  );
-  try {
-    fs.rmSync(nextDir, { recursive: true, force: true });
-  } catch (err) {
-    console.log(
-      `   ⚠️  Failed to remove .next (${err.message}); continuing — next dev will rebuild.`,
-    );
-  }
-  // node_modules/.cache も合わせて削除(stale .next cache CPU peg の復旧手順と同じ)。
-  try {
-    fs.rmSync(path.join(FRONTEND_DIR, 'node_modules', '.cache'), {
-      recursive: true,
-      force: true,
-    });
-  } catch {
-    /* 無ければ無視 */
-  }
-  writeRef();
-}
-
-/**
- * フロントエンド(pnpm run dev → next dev)プロセスを spawn する。
- * 起動時とリサイクル時の両方から呼ばれる。
- */
-function startFrontendProcess() {
-  frontend = spawn('pnpm', ['run', 'dev'], {
-    cwd: FRONTEND_DIR,
-    stdio: 'inherit',
-    shell: true,
-    env: {
-      ...process.env,
-      PORT: String(actualFrontendPort),
-      // 127.0.0.1, NOT "localhost": a `localhost` target made the webview try
-      // [::1]:3001 first, and Windows silently drops that SYN (no RST), so
-      // every API call paid the ~200-300ms happy-eyeballs fallback — the
-      // "notifications load slowly" symptom (2026-09-06, measured 210ms vs
-      // 1ms connect). The IP literal makes writes from the localhost:3000
-      // page Sec-Fetch-Site: cross-site; createCrossSiteGuard() (middleware/
-      // local-auth.ts) now accepts those when the Origin is allow-listed, so
-      // POST/PUT/PATCH/DELETE keep working. Changing this value changes the
-      // deps-hash and clears the .next cache once (dev-with-cache-check.js).
-      NEXT_PUBLIC_API_BASE_URL: `http://127.0.0.1:${actualBackendPort}`,
-    },
-  });
-  frontend.on('error', (err) => console.error('Frontend error:', err));
-  // NOTE: Bound to THIS child: restartFrontend kills the old one right before
-  // spawning, and its late 'exit' must not mark the replacement dead (#1230).
-  const child = frontend;
-  frontendExited = false;
-  child.on('exit', (code, signal) => {
-    if (frontend !== child) return;
-    frontendExited = true;
-    if (!isCleaningUp && !isFrontendRestarting) {
-      log.warn(`Frontend dev server exited (code ${code}, signal ${signal ?? 'none'}).`);
-    }
-  });
-  frontendStartedAt = Date.now();
-  if (frontend.pid) writeFrontendPidFile(frontend.pid);
-}
-
-/**
- * フロントエンドツリーの PID 一覧・合計 RSS(MB)・合計 CPU 秒を、
- * PowerShell **1回** の呼び出しで取得する (Windows 専用)。
- *
- * NOTE: 以前は子孫探索を PID ごとの `queryWin32Processes(ParentProcessId=...)`
- * で行っており、1 tick あたり PowerShell を 11 回起動していた(実測: 子孫9 +
- * RSS 1 + CPU 1)。PowerShell の起動は AMSI スクリプトスキャンを伴うため
- * Defender(MsMpEng) に極めて高くつく — 実測 2026-08-24、毎秒4回の起動で
- * MsMpEng が 4.9% → 32.6% に上昇した(git.exe は毎秒28回でも 13.2%)。
- * このバーストが60秒ごとに走るのが「Antimalware が時々重い」の正体だった。
- * スナップショットは1回だけ取り、BFS と集計は JS 側で行う。
- *
- * @param {number} rootPid 起点PID / ツリーの根
- * @returns {{pids:number[], rssMb:number, cpuSeconds:number}|null} 失敗時 null
- */
-function getFrontendTreeStats(rootPid) {
-  const script =
-    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress';
-  let out = '';
-  try {
-    out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 15000,
-    });
-  } catch {
-    return null;
-  }
-  let rows;
-  try {
-    const parsed = JSON.parse((out || '').trim() || '[]');
-    rows = Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return null;
-  }
-
-  const byPid = new Map();
-  const childrenByParent = new Map();
-  for (const r of rows) {
-    const pid = Number(r.ProcessId);
-    if (!Number.isInteger(pid)) continue;
-    const ppid = Number(r.ParentProcessId);
-    byPid.set(pid, r);
-    if (!childrenByParent.has(ppid)) childrenByParent.set(ppid, []);
-    childrenByParent.get(ppid).push(pid);
-  }
-
-  const pids = [];
-  const seen = new Set();
-  const queue = [rootPid];
-  while (queue.length) {
-    const pid = queue.shift();
-    if (seen.has(pid) || !byPid.has(pid)) continue;
-    seen.add(pid);
-    pids.push(pid);
-    for (const child of childrenByParent.get(pid) || []) {
-      if (!seen.has(child)) queue.push(child);
-    }
-  }
-  if (!pids.length) return null;
-
-  let bytes = 0;
-  let hundredNs = 0;
-  for (const pid of pids) {
-    const r = byPid.get(pid);
-    bytes += Number(r.WorkingSetSize) || 0;
-    // KernelModeTime/UserModeTime は 100ns 単位 → 1e7 で秒に換算。
-    hundredNs += (Number(r.KernelModeTime) || 0) + (Number(r.UserModeTime) || 0);
-  }
-  return {
-    pids,
-    rssMb: Math.round(bytes / (1024 * 1024)),
-    cpuSeconds: hundredNs / 1e7,
-  };
-}
-
-/**
- * フロントエンド dev サーバーのみを再起動する。バックエンド(:3001)には一切触れない。
- *
- * @param {string} reason リサイクル理由(ログ用) / リサイクルのトリガー理由
- * @param {{ forceClearCache?: boolean }} [opts] forceClearCache: HEAD 不変でも
- *   .next を無条件削除する(スピン検知時) / キャッシュ強制削除オプション
- */
-async function restartFrontend(reason, opts = {}) {
-  if (isFrontendRestarting) return;
-  isFrontendRestarting = true;
-  try {
-    console.log(`\n🔄 Recycling frontend dev server (reason: ${reason})...`);
-    killProcessTree(frontend);
-    sleepSync(1000);
-    // フロントエンドポートのみ確実に解放(バックエンドポートは対象外)
-    if (isPortListening(actualFrontendPort)) {
-      forceKillAllOnPort(actualFrontendPort);
-    }
-    // リサイクルは常にキャッシュ整合性を確認してから起動する。放置すると
-    // 「プロセスは新しいがキャッシュは腐ったまま」でスピンが再発する
-    // (2026-08-05 の実例: 再起動しても 70%+ が続き .next 手動削除で解消)。
-    maybeClearStaleNextCache(opts.forceClearCache === true);
-    startFrontendProcess();
-    frontendBreachCount = 0;
-    frontendCpuBreachCount = 0;
-    frontendCpuLastSample = null;
-    // Same reason as the startup wait: a recycle also leaves the screen
-    // unreachable for a full recompile, and announcing it as recycled before
-    // it serves anything is what sends someone to an unreachable page.
-    await waitForFrontendReady({
-      port: actualFrontendPort,
-      timeoutMs: FRONTEND_READY_TIMEOUT_MS,
-      log: { info: (m) => console.log(m), warn: (m) => log.warn(m) },
-    });
-    console.log(`✅ Frontend dev server recycled on :${actualFrontendPort} (backend untouched).`);
-  } finally {
-    isFrontendRestarting = false;
-  }
-}
-
-/**
- * RSS watchdog の 1 サンプル分の判定(有効時のみ呼ばれる)。
- */
-function checkFrontendRss(stats) {
-  // uptime ガード: 起動直後の初回コンパイル(高 RSS だが一過性)を絶対に kill しない。
-  // これが無いと閾値を下回れない大規模コンパイルで永久リサイクルループに陥る。
-  if (Date.now() - frontendStartedAt < FRONTEND_MIN_UPTIME_MS) {
-    return;
-  }
-  const rss = stats ? stats.rssMb : 0;
-  if (rss <= 0) return; // 取得失敗時は判定をスキップ
-  if (rss >= FRONTEND_RSS_LIMIT_MB) {
-    frontendBreachCount += 1;
-    console.log(
-      `⚠️  Frontend RSS ${rss}MB ≥ ${FRONTEND_RSS_LIMIT_MB}MB (breach ${frontendBreachCount}/${FRONTEND_WATCHDOG_BREACH_LIMIT}).`,
-    );
-    if (frontendBreachCount >= FRONTEND_WATCHDOG_BREACH_LIMIT) {
-      restartFrontend('memory-threshold').catch((err) =>
-        console.error('❌ Frontend auto-recycle failed:', err.message || err),
-      );
-    }
-  } else if (frontendBreachCount > 0) {
-    frontendBreachCount = 0; // 閾値を下回ったらカウンタをリセット
-  }
-}
-
-/**
- * CPU スピン watchdog の 1 サンプル分の判定(有効時のみ呼ばれる)。
- * ツリー累積 CPU 秒のデルタから 1 コア換算使用率を計算し、閾値以上が
- * 規定回数「連続」したらキャッシュ強制削除つきでリサイクルする。
- */
-function checkFrontendCpuSpin(stats) {
-  if (Date.now() - frontendStartedAt < FRONTEND_CPU_MIN_UPTIME_MS) {
-    frontendCpuLastSample = null; // 起動直後はベースラインも捨てる
-    return;
-  }
-  if (!stats) {
-    frontendCpuLastSample = null; // 取得失敗 → デルタ計算をリセット
-    return;
-  }
-  const cpuSeconds = stats.cpuSeconds;
-  const prev = frontendCpuLastSample;
-  frontendCpuLastSample = { cpuSeconds, at: Date.now() };
-  if (!prev) return; // 初回サンプルはベースラインのみ
-
-  const elapsedSec = (Date.now() - prev.at) / 1000;
-  if (elapsedSec <= 0) return;
-  // プロセス入れ替わりで累積値が下がった場合はベースラインを取り直す。
-  const deltaSec = cpuSeconds - prev.cpuSeconds;
-  if (deltaSec < 0) return;
-  const pctOfOneCore = (deltaSec / elapsedSec) * 100;
-
-  if (pctOfOneCore >= FRONTEND_CPU_SPIN_PCT) {
-    frontendCpuBreachCount += 1;
-    console.log(
-      `⚠️  Frontend CPU ${Math.round(pctOfOneCore)}% of one core sustained (breach ${frontendCpuBreachCount}/${FRONTEND_CPU_SPIN_BREACHES}).`,
-    );
-    if (frontendCpuBreachCount >= FRONTEND_CPU_SPIN_BREACHES) {
-      // スピン確定 = キャッシュ破損の実績あり。HEAD が動いていなくても強制削除。
-      restartFrontend('cpu-spin', { forceClearCache: true }).catch((err) =>
-        console.error('❌ Frontend auto-recycle failed:', err.message || err),
-      );
-    }
-  } else if (frontendCpuBreachCount > 0) {
-    frontendCpuBreachCount = 0; // 一度でも平常値に戻ったら「持続」ではない
-  }
-}
-
-/**
- * フロントエンドの健全性を定期監視し、異常時に自動リサイクルする。
- * - CPU スピン監視(既定 ON、RAPITAS_FRONTEND_CPU_WATCHDOG=0 で無効化)
- * - RSS 監視(既定 OFF、RAPITAS_FRONTEND_RSS_LIMIT_MB ≥ 6144 で有効化)
- */
-function startFrontendWatchdog() {
-  if (frontendWatchdogTimer) return;
-  const rssEnabled = FRONTEND_RSS_LIMIT_MB > 0;
-  if (!rssEnabled) {
-    console.log(
-      'ℹ️  Frontend memory watchdog disabled (set RAPITAS_FRONTEND_RSS_LIMIT_MB ≥ 6144 to enable).',
-    );
-  } else {
-    console.log(
-      `🩺 Frontend memory watchdog active (limit ${FRONTEND_RSS_LIMIT_MB}MB after ${Math.round(
-        FRONTEND_MIN_UPTIME_MS / 3_600_000,
-      )}h uptime, ${FRONTEND_WATCHDOG_BREACH_LIMIT} consecutive breaches → recycle).`,
-    );
-  }
-  if (FRONTEND_CPU_WATCHDOG_ENABLED) {
-    console.log(
-      `🩺 Frontend CPU-spin watchdog active (≥${FRONTEND_CPU_SPIN_PCT}% of one core for ${FRONTEND_CPU_SPIN_BREACHES} consecutive minutes → clear .next + recycle).`,
-    );
-  }
-  if (!rssEnabled && !FRONTEND_CPU_WATCHDOG_ENABLED) return;
-
-  frontendWatchdogTimer = setInterval(() => {
-    if (isCleaningUp || isFrontendRestarting || !frontend || !frontend.pid) {
-      return;
-    }
-    // One snapshot per tick, shared by both checks — see getFrontendTreeStats
-    // for why PowerShell launches are the expensive part.
-    const stats = getFrontendTreeStats(frontend.pid);
-    if (rssEnabled) checkFrontendRss(stats);
-    if (FRONTEND_CPU_WATCHDOG_ENABLED) checkFrontendCpuSpin(stats);
-  }, FRONTEND_WATCHDOG_INTERVAL_MS);
-}
-
-// ---- Liveness (#1230) ----
-// Set by the spawned child's 'exit'; see startFrontendProcess.
-let frontendExited = false;
-let frontendLivenessTimer = null;
-// One netstat per tick; the decision itself lives in frontend-liveness.cjs.
-const FRONTEND_LIVENESS_INTERVAL_MS = 30_000;
-
-/**
- * Bring the frontend back when it has died or stopped listening — the case the
- * RSS/CPU watchdog cannot see, because it only inspects a living process.
- * Disable with RAPITAS_FRONTEND_LIVENESS=0.
- */
-function startFrontendLiveness() {
-  if (frontendLivenessTimer) return;
-  if (process.env.RAPITAS_FRONTEND_LIVENESS === '0') {
-    console.log('ℹ️  Frontend liveness check disabled (RAPITAS_FRONTEND_LIVENESS=0).');
-    return;
-  }
-  const cfg = {
-    ...LIVENESS_DEFAULTS,
-    graceMs: Math.max(LIVENESS_DEFAULTS.graceMs, FRONTEND_READY_TIMEOUT_MS),
-  };
-  let state = initialLiveness();
-  console.log(
-    `🩺 Frontend liveness check active (every ${FRONTEND_LIVENESS_INTERVAL_MS / 1000}s on :${actualFrontendPort}).`,
-  );
-  frontendLivenessTimer = setInterval(() => {
-    const busy = isCleaningUp || isFrontendRestarting || dependencySyncBlocked;
-    const decision = nextLiveness(
-      state,
-      {
-        now: Date.now(),
-        startedAt: frontendStartedAt,
-        listening: busy ? true : isPortListening(actualFrontendPort),
-        exited: frontendExited,
-        busy,
-      },
-      cfg,
-    );
-    state = decision.state;
-    if (decision.action === 'restart') {
-      log.warn(`Frontend is down (${decision.reason}) — restarting it; backend untouched.`);
-      restartFrontend(decision.reason).catch((err) =>
-        console.error('❌ Frontend liveness restart failed:', err.message || err),
-      );
-    } else if (decision.action === 'report') {
-      log.warn(
-        `Frontend process exited but :${actualFrontendPort} is held by another process — not touching it.`,
-      );
-    } else if (decision.action === 'give-up') {
-      log.error(
-        `Frontend keeps dying: ${cfg.maxRestarts} restarts within ${cfg.windowMs / 60000} min. Stopped retrying — check its output above and restart dev.js.`,
-      );
-    }
-  }, FRONTEND_LIVENESS_INTERVAL_MS);
-}
-
-// プロセス終了時のクリーンアップ
-let isCleaningUp = false;
-// Set when dev.js backs off because another instance's backend has an active
-// agent: nothing was spawned by us, so cleanup must not touch any port owner.
-let preserveRunningServers = false;
-
-/**
- * 同期的クリーンアップ処理
- * Windows環境ではSIGINTハンドラ内の非同期処理が中断されるため、
- * すべて execSync ベースの同期処理で行う。
- *
- * 四段構えの停止戦略:
- *   0. バックエンドにHTTPでグレースフルシャットダウンを要求（ソケットを正しく閉じるため）
- *   1. 子プロセスの PID ツリーを taskkill で停止
- *   2. ポート番号から残存プロセスを検索・停止（取りこぼし対策）
- *   3. 最終確認: ポートがまだ使用中なら追加でkillを試行
- */
-function cleanupSync() {
-  if (isCleaningUp) return;
-  isCleaningUp = true;
-  if (preserveRunningServers) {
-    console.log(
-      '  Leaving the running backend/frontend untouched (active agent on another instance).',
-    );
-    return;
-  }
-
-  // フロントエンド監視タイマーを停止(クリーンアップ中のリサイクル発火を防止)
-  if (frontendWatchdogTimer) {
-    clearInterval(frontendWatchdogTimer);
-    frontendWatchdogTimer = null;
-  }
-  if (frontendLivenessTimer) {
-    clearInterval(frontendLivenessTimer);
-    frontendLivenessTimer = null;
-  }
-
-  // ファイルウォッチャーを先に閉じてリスタート競合を防止
-  for (const watcher of fileWatchers) {
-    try {
-      watcher.close();
-    } catch {}
-  }
-  fileWatchers = [];
-
-  console.log('\nStopping development servers...');
-
-  // Step -1: エージェントCLIプロセス(claude/codex/gemini)・残留bunプロセスの
-  // クリーンアップ。以前は起動時(main())にしか呼ばれておらず、停止時にはPIDファイル
-  // 追跡済みのゾンビが残ったまま次回起動を待つ形になっていた — 停止のたびに
-  // 片付けることで、次回起動前にタスクマネージャーで手動検索する必要をなくす。
-  cleanupAgentPidFiles();
-  killStrayBunProcesses();
-  killStrayPlaywrightWorkers();
-  killStrayBackendHelpers();
-
-  // Step 0: バックエンドにグレースフルシャットダウンを要求
-  // これによりリスニングソケットが正しく閉じられ、次回起動時のポート競合を防止
-  if (isPortListening(actualBackendPort)) {
-    console.log('  Step 0: Requesting graceful shutdown via HTTP...');
-    const shutdownOk = tryGracefulShutdownSync(actualBackendPort);
-    if (shutdownOk) {
-      // シャットダウンAPIはリスニングソケットを即座に閉じるので、十分に待つ
-      // バックエンドがグレースフルに終了するまで最大4秒待機
-      console.log('  Waiting for backend to complete graceful shutdown...');
-      sleepSync(4000);
-      if (!isPortListening(actualBackendPort)) {
-        console.log('  Backend shut down gracefully, port released.');
-        // フロントエンドも停止
-        killProcessTree(frontend);
-        removeBackendPidFile();
-        removeFrontendPidFile();
-        console.log('  Cleanup completed.');
-        return;
-      }
-      console.log('  Port still in use after graceful shutdown, proceeding with force kill...');
-    } else {
-      console.log('  Graceful shutdown request failed, proceeding with force kill...');
-    }
-  }
-
-  // Step 1: 子プロセスツリーを停止
-  console.log('  Step 1: Killing child process trees...');
-  killProcessTree(backend);
-  killProcessTree(frontend);
-
-  // 子プロセスkill後、ソケット解放を少し待つ
-  sleepSync(1000);
-
-  // Step 2: ポートベースで残存プロセスを停止（子プロセスkillで漏れた孫プロセス対策）
-  console.log('  Step 2: Ensuring ports are released...');
-
-  const portsToClean = new Set([
-    actualBackendPort,
-    actualFrontendPort,
-    BACKEND_PORT,
-    FRONTEND_PORT,
-    LLAMA_SERVER_PORT,
-  ]);
-
-  for (const port of portsToClean) {
-    // CLOSE_WAIT/FIN_WAIT_2 のゾンビソケット所有プロセスもkill
-    killZombieSocketOwners(port);
-    if (isPortListening(port)) {
-      console.log(`  Port ${port} still in use, force killing...`);
-      forceKillAllOnPort(port);
-    }
-  }
-
-  // Step 3: 最終確認 - まだ残っている場合は個別PIDを直接killして待機
-  console.log('  Step 3: Final verification...');
-  let allClean = true;
-  for (const port of portsToClean) {
-    if (isPortListening(port)) {
-      allClean = false;
-      const pids = getListeningPids(port);
-      for (const pid of pids) {
-        try {
-          // /T なしで直接PIDのみkill（ツリーkillが失敗した場合の補完）
-          execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' });
-          console.log(`  Direct-killed PID ${pid} on port ${port}`);
-        } catch {}
-      }
-      sleepSync(1000);
-      if (isPortListening(port)) {
-        console.log(
-          `  ⚠️  Port ${port} could not be released (zombie socket, will auto-clear in ~2min).`,
-        );
-      } else {
-        console.log(`  Port ${port} released after direct kill.`);
-      }
-    } else {
-      console.log(`  Port ${port} is free.`);
-    }
-  }
-
-  if (allClean) {
-    console.log('  All ports released successfully.');
-  }
-
-  removeBackendPidFile();
-  removeFrontendPidFile();
-  console.log('  Cleanup completed.');
 }
 
 // NOTE: These only RECORD. The handlers below keep owning the exit, so the

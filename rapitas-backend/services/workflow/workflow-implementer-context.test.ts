@@ -6,11 +6,29 @@
  * of buildImplementerContext is DB-backed and covered indirectly elsewhere;
  * this function was extracted specifically to be testable in isolation.
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import {
   buildDependencyChangeGuidance,
+  buildImplementerContext,
+  buildPrismaOperationGuidance,
+  buildPlanSection,
   buildTddProtocolSection,
 } from './workflow-implementer-context';
+
+// TempoRaid task 1403 (2026-11-23) asked twice whether its plan was the saved
+// approved version; the prompt now says so right under the plan heading.
+describe('buildPlanSection', () => {
+  test('puts the saved-version identity between the heading and the plan', () => {
+    const plan = '# 計画\n\n- [ ] 一つ目\n';
+    const section = buildPlanSection('## 実装計画', plan, 'ja');
+    const heading = section.indexOf('## 実装計画');
+    const identity = section.indexOf('保存されている承認済み');
+    const body = section.indexOf('# 計画');
+    expect(heading).toBeGreaterThanOrEqual(0);
+    expect(identity).toBeGreaterThan(heading);
+    expect(body).toBeGreaterThan(identity);
+  });
+});
 
 describe('buildDependencyChangeGuidance', () => {
   test('ja: forbids install/add in any shape and says to record the package in verify', () => {
@@ -25,6 +43,160 @@ describe('buildDependencyChangeGuidance', () => {
     const g = buildDependencyChangeGuidance('en');
     expect(g).toContain('rejected in any shape');
     expect(g).toContain('record its name, version, and why it is needed');
+  });
+});
+
+describe('buildPrismaOperationGuidance', () => {
+  test('ja: conditional on a hook refusal, names all three operations and leaves applying to the user', () => {
+    const g = buildPrismaOperationGuidance('ja');
+    for (const w of [
+      '拒否',
+      'generate',
+      'db push',
+      'migrate',
+      'prisma validate',
+      'schema.prisma',
+      'verify',
+      'ユーザー',
+      '対象プロジェクト',
+    ]) {
+      expect(g).toContain(w);
+    }
+    // AGENTS.md: the Prisma schema is not edited inside a worktree.
+    expect(g).not.toContain('手書き');
+  });
+
+  test('en: same guidance in English', () => {
+    const g = buildPrismaOperationGuidance('en');
+    for (const w of [
+      'rejects',
+      'generate',
+      'db push',
+      'migrate',
+      'prisma validate',
+      'schema.prisma',
+      'verify',
+      'the user',
+      'project own rules',
+    ]) {
+      expect(g).toContain(w);
+    }
+    expect(g).not.toContain('by hand');
+  });
+});
+
+describe('buildImplementerContext', () => {
+  // The assembler reads memory, pitfalls, metrics etc. from the database; stub those
+  // layers so the test only observes how the prompt is put together.
+  const savedFiles: Record<string, string | null> = {};
+  mock.module('./workflow-file-utils', () => ({
+    readWorkflowFile: async (_taskId: number, fileType: string) => savedFiles[fileType] ?? null,
+  }));
+  mock.module('./workflow-memory-context', () => ({ buildMemoryContext: async () => '' }));
+  mock.module('./workflow-pitfall-context', () => ({ buildKnownPitfallsSection: async () => '' }));
+  mock.module('./workflow-hypothesis-context', () => ({ buildHypothesisContext: async () => '' }));
+  mock.module('./workflow-case-context', () => ({ buildCaseContext: async () => '' }));
+  mock.module('./workflow-goal-anchor', () => ({ buildGoalAnchor: async () => '' }));
+  mock.module('./workflow-context-metrics', () => ({ recordContextMetrics: async () => {} }));
+  mock.module('./workflow-context-snapshot', () => ({
+    snapshotSection: async (_t: number, _k: string, build: () => Promise<string>) => build(),
+  }));
+  mock.module('./learning/repair-risk-tactic-section', () => ({
+    buildRepairRiskTacticSection: async () => '',
+  }));
+  mock.module('./phase-critic', () => ({ buildCriticLessonsSection: async () => '' }));
+  // The only transition rows the assembler sees: a question-budget stop, when a test sets one.
+  let stopRow: { cause: string; metadata: string } | null = null;
+  mock.module('../../config/database', () => ({
+    prisma: {
+      workflowTransition: { findFirst: async () => stopRow, findMany: async () => [] },
+    },
+    ensureDatabaseConnection: async () => {},
+  }));
+
+  // Task 1537 lost the refused question and the work so far when it blocked.
+  test.each([
+    ['ja', '確認できませんでした'],
+    ['en', 'could not be checked'],
+  ] as const)(
+    'hands a question-limit stop record to the resumed implementer (%s)',
+    async (language, unknownText) => {
+      const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C' };
+      const build = () =>
+        buildImplementerContext(
+          987654321,
+          { title: 'docs', description: null },
+          language,
+          'lightweight',
+          'INFO',
+          texts as never,
+          'Q',
+          'S',
+        );
+      const stop = (status: string, files: string[]) => ({
+        cause: 'plan_question_budget_exhausted',
+        metadata: JSON.stringify({
+          axis: 'agent',
+          pendingQuestion: 'PR の作成経路を記録しますか',
+          implementationChanges: { status, files, totalFiles: files.length, worktreePath: null },
+        }),
+      });
+      try {
+        stopRow = stop('listed', ['services/pr-origin.ts']);
+        const listed = await build();
+        expect(listed).toContain('PR の作成経路を記録しますか');
+        expect(listed).toContain('services/pr-origin.ts');
+        stopRow = stop('unknown', []);
+        expect(await build()).toContain(unknownText);
+      } finally {
+        stopRow = null;
+      }
+    },
+  );
+
+  test.each(['ja', 'en'] as const)(
+    'includes the prisma guidance block for %s',
+    async (language) => {
+      const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C' };
+      const ctx = await buildImplementerContext(
+        987654321,
+        { title: 'docs', description: null },
+        language,
+        'lightweight',
+        'INFO',
+        texts as never,
+        'Q',
+        'S',
+      );
+      expect(ctx).toContain(buildPrismaOperationGuidance(language));
+      expect(ctx.indexOf(buildDependencyChangeGuidance(language))).toBeLessThan(
+        ctx.indexOf(buildPrismaOperationGuidance(language)),
+      );
+    },
+  );
+
+  // CLAUDE.md no longer @-imports ICON_POLICY.md; this injection is how the implementer finds it.
+  test.each([
+    ['plan touches lucide in a .tsx', '- `src/components/A.tsx` に lucide の Bug を追加', true],
+    ['plan has a .tsx but no icon wording', '- `src/components/A.tsx` の余白を直す', false],
+  ] as const)('ICON_POLICY.md pointer when %s', async (_name, plan, expected) => {
+    savedFiles.plan = plan;
+    try {
+      const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C', planHeader: 'P' };
+      const ctx = await buildImplementerContext(
+        987654321,
+        { title: 'ui', description: null },
+        'ja',
+        'standard',
+        'INFO',
+        texts as never,
+        'Q',
+        'S',
+      );
+      expect(ctx.includes('.claude/ICON_POLICY.md')).toBe(expected);
+    } finally {
+      delete savedFiles.plan;
+    }
   });
 });
 

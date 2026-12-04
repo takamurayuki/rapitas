@@ -18,7 +18,6 @@ src/hooks/__tests__/useDarkMode.test.ts
 src/hooks/__tests__/useDebounce.test.ts
 src/hooks/__tests__/useFilteredTasks.test.ts
 src/hooks/__tests__/useLocalStorageState.test.ts
-src/hooks/__tests__/useLoginForm.test.ts
 src/hooks/__tests__/useNotificationPreferences.test.ts
 src/hooks/__tests__/usePomodoroStats.test.ts
 src/hooks/__tests__/useSearchFilters.test.ts
@@ -60,7 +59,7 @@ src/feature/developer-mode/hooks/__tests__/execution-poll-handlers.test.ts
 src/feature/developer-mode/hooks/__tests__/execution-poll-terminal.test.ts
 src/feature/developer-mode/hooks/__tests__/execution-poll-loop.test.ts
 src/feature/developer-mode/components/deviation-timeline/DeviationTimeline.test.tsx
-src/feature/developer-mode/components/deviation-timeline/DeviationItem.test.tsx
+src/feature/developer-mode/components/deviation-timeline/deviation-groups.test.ts
 src/feature/developer-mode/components/deviation-timeline/DeviationContextDialog.test.tsx
 src/feature/developer-mode/components/deviation-timeline/useDeviationTimeline.test.ts
 src/feature/tasks/components/gantt/gantt-utils.test.ts
@@ -84,6 +83,8 @@ src/app/tasks/[id]/components/TaskNoteSplitView.test.tsx
 src/components/header/__tests__/task-detail-link.test.ts
 src/components/rapi-avatar/state/__tests__/rapi-avatar-state.test.ts
 src/components/rapi-avatar/avatar/__tests__/RapiAvatar.test.tsx
+src/components/rapi-avatar/avatar/__tests__/RapiAvatarComet.test.tsx
+src/components/rapi-avatar/avatar/__tests__/RapiAvatarMotion.test.tsx
 src/components/rapi-avatar/__tests__/RapiAvatarHost.test.tsx
 src/components/note/editor/inline-link.test.ts
 src/components/note/editor/useInlineLinks.test.ts

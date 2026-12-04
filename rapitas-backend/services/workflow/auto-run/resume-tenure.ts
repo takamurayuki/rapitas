@@ -1,5 +1,6 @@
 /** A durable answer starts a new run budget; heartbeats do not reset its hard ceiling. */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
+import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
 
 export async function resolveResumedTenureStart(
   prisma: PrismaClient,
@@ -20,6 +21,64 @@ export async function resolveResumedTenureStart(
   return resumedAt !== undefined && Number.isFinite(resumedAt)
     ? Math.max(original, resumedAt)
     : original;
+}
+
+/** Transition causes that mean the task was sent back to implement or its question answered. */
+// NOTE: task 1572 adds `parallel_recheck_passed` — a companion that waited at
+// the implementer re-check starts its implementer then, not at selection.
+const PROGRESS_CAUSES = ['verify_repair', 'question_resolved', 'parallel_recheck_passed'];
+
+/**
+ * Move the tenure start to the last time the task actually moved forward.
+ *
+ * The absolute ceiling (3x the wall) used to be measured from when the theme
+ * selected the task, so a large task that bounced through answers and repairs
+ * was stopped at 135 minutes even with a live execution (1562's 13-minute-old
+ * verifier on 2026-11-26; 1542 and 1551 the same way). The signals are fixed to
+ * a `verify_repair` / `question_resolved` transition and the newest
+ * AgentExecution start; nothing else (heartbeats included) moves the start.
+ * Only ever moves it FORWARD, and each lookup fails open independently.
+ *
+ * @param prisma - Client / Prisma クライアント
+ * @param taskId - Task being measured / 対象タスク
+ * @param original - Tenure start resolved so far (ms) / これまでに解決した起点
+ * @returns The latest of `original` and the progress signals (ms) / 最も遅い起点
+ */
+export async function resolveProgressTenureStart(
+  prisma: PrismaClient,
+  taskId: number,
+  original: number,
+): Promise<number> {
+  let latest = original;
+  const take = (at: Date | null | undefined) => {
+    const ms = at?.getTime();
+    if (ms !== undefined && Number.isFinite(ms)) latest = Math.max(latest, ms);
+  };
+  try {
+    const bounce = await prisma.workflowTransition.findFirst({
+      where: { taskId, cause: { in: PROGRESS_CAUSES }, createdAt: { gt: new Date(original) } },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    take(bounce?.createdAt);
+  } catch {
+    // an absent model throws synchronously in partial test mocks; keep the other signal
+  }
+  try {
+    const run = await prisma.agentExecution.findFirst({
+      where: {
+        ...NOT_REVIEW_COST_ROW,
+        session: { config: { taskId } },
+        startedAt: { gt: new Date(original) },
+      },
+      orderBy: { startedAt: 'desc' },
+      select: { startedAt: true },
+    });
+    take(run?.startedAt);
+  } catch {
+    // fail open: the original start stands
+  }
+  return latest;
 }
 
 /**
@@ -68,4 +127,35 @@ export async function resolveAutoRunRestartTenureStart(
   return startedAt !== undefined && Number.isFinite(startedAt)
     ? Math.max(original, startedAt)
     : original;
+}
+
+/** When this backend process started (epoch ms). */
+const BACKEND_BOOT_AT = Date.now();
+
+/**
+ * When this backend process started. A tenure or progress stamp older than
+ * this spans time the backend was not running.
+ *
+ * @returns Process start time (epoch ms) / プロセス起動時刻
+ */
+export function backendBootAt(): number {
+  return BACKEND_BOOT_AT;
+}
+
+/**
+ * Move a start that predates the backend boot up to the boot, so time the
+ * backend was down is never measured as a hang.
+ *
+ * NOTE: On 2026-11-23 the backend was down ~6 h (a ghost socket held port
+ * 3001). TempoRaid task 1307's last progress predated the outage, so the first
+ * tick after the restart fired auto_run_hang_backstop and blocked it, and the
+ * blocked auto-retry reset its finished implementation to draft. A task that
+ * is truly wedged after a restart still trips the backstop one wall later.
+ *
+ * @param startMs - Tenure start or last-progress stamp (ms) / 起点
+ * @param bootAt - Backend boot time (ms) / 起動時刻
+ * @returns The later of the two (ms) / 遅い方
+ */
+export function clampToBackendBoot(startMs: number, bootAt: number): number {
+  return Math.max(startMs, bootAt);
 }

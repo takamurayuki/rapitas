@@ -23,6 +23,7 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
+import { listInboxHeldTaskIds } from '../supervision/decision-inbox-service';
 
 const logger = createLogger('assistant-supervision');
 
@@ -85,6 +86,10 @@ export const SUPERVISION_CATEGORIES = [
   'stalled',
   /** Past its due date and not finished. */
   'overdue',
+  /** The workflow asked a question and is parked until someone answers. */
+  'awaitingAnswer',
+  /** A haltReason is still set, so auto-run will not select it. */
+  'halted',
 ] as const;
 
 export type SupervisionCategory = (typeof SUPERVISION_CATEGORIES)[number];
@@ -132,7 +137,11 @@ function common(): Record<string, unknown> {
 }
 
 /** What each category asks the database for. */
-function conditionFor(category: SupervisionCategory, now: Date): Record<string, unknown> {
+function conditionFor(
+  category: SupervisionCategory,
+  now: Date,
+  inboxHeldIds: number[] = [],
+): Record<string, unknown> {
   const notFinished = { notIn: [...TERMINAL] };
 
   switch (category) {
@@ -141,7 +150,11 @@ function conditionFor(category: SupervisionCategory, now: Date): Record<string, 
         ...common(),
         status: notFinished,
         OR: [{ autoRunExcluded: true }, { workflowDisabled: true }],
-        NOT: AUTO_FILED_IDEA,
+        // Tasks the decision inbox holds are reported there; counting them here too doubles them.
+        NOT:
+          inboxHeldIds.length > 0
+            ? [AUTO_FILED_IDEA, { id: { in: inboxHeldIds } }]
+            : AUTO_FILED_IDEA,
       };
     case 'noTheme':
       return { ...common(), status: notFinished, themeId: null };
@@ -156,6 +169,18 @@ function conditionFor(category: SupervisionCategory, now: Date): Record<string, 
       };
     case 'overdue':
       return { ...common(), status: notFinished, dueDate: { lt: now } };
+    case 'awaitingAnswer':
+      return { ...common(), status: notFinished, workflowStatus: 'awaiting_question' };
+    case 'halted':
+      // Mirrors isTaskHaltActive (queue-terminal-task-guard.ts): workflowStatus
+      // 'completed' is terminal too. The explicit null branch is needed because
+      // SQL `<> 'completed'` drops NULL rows.
+      return {
+        ...common(),
+        status: notFinished,
+        haltReason: { not: null },
+        OR: [{ workflowStatus: null }, { workflowStatus: { not: 'completed' } }],
+      };
   }
 }
 
@@ -166,10 +191,12 @@ function conditionFor(category: SupervisionCategory, now: Date): Record<string, 
  */
 export async function surveyBacklog(): Promise<SupervisionSurvey> {
   const now = new Date();
+  // Best-effort: if the inbox cannot be read, `held` simply keeps its previous (wider) meaning.
+  const inboxHeldIds = await listInboxHeldTaskIds().catch(() => [] as number[]);
 
   const categories = await Promise.all(
     SUPERVISION_CATEGORIES.map(async (category) => {
-      const where = conditionFor(category, now);
+      const where = conditionFor(category, now, inboxHeldIds);
       const [total, tasks] = await Promise.all([
         prisma.task.count({ where }),
         prisma.task.findMany({

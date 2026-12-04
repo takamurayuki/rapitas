@@ -10,7 +10,24 @@
  * loop-watcher.ts.
  */
 import { prisma } from '../../config/database';
+import { createLogger } from '../../config/logger';
+import {
+  loadImplementerRuns,
+  summarizeCodeChange,
+  type BounceRef,
+  type CodeChangeBreakdown,
+  type ImplementerRun,
+} from '../workflow/code-change-record/bounce-attribution';
+import { isCompletionTransition } from './completion-rows';
 import { classifyDiffReviewReason } from './diff-review-reason-classifier';
+import {
+  summarizeBounces,
+  toBounceItem,
+  type BounceBreakdown,
+  type BounceItem,
+} from './bounce-breakdown';
+
+const log = createLogger('self-improvement:loop-metrics');
 
 /** Buckets a verify_repair reason falls into (mirrors the manual triage). */
 export type RepairCategory =
@@ -46,6 +63,14 @@ export interface LoopMetricsWindow {
     ci_repair: number;
     completed: number;
   };
+  /** Bounces (verify_repair + ci_repair) per kind; absent on windows built by old callers. */
+  bounceKinds?: BounceBreakdown['bounceKinds'];
+  /** Tasks bounced most in the window (count desc, taskId asc). */
+  topBounceTasks?: BounceBreakdown['topBounceTasks'];
+  /** Repeated verify-contradiction sentence patterns (gate-misjudgment candidates). */
+  contradictionPatterns?: BounceBreakdown['contradictionPatterns'];
+  /** verify_repair + ci_repair by the previous implementer run; null = runs unreadable. */
+  codeChange?: CodeChangeBreakdown | null;
 }
 
 export interface LoopMetrics {
@@ -55,7 +80,7 @@ export interface LoopMetrics {
 }
 
 /** Transition causes the metrics read (plus completion arrivals). */
-const BOUNCE_CAUSES = [
+export const BOUNCE_CAUSES = [
   'research_critic_failed',
   'research_critic_exhausted',
   'plan_critic_failed',
@@ -82,6 +107,7 @@ export function classifyRepairReason(reason: string | undefined | null): RepairC
 
 /** A transition row as the bucketing core consumes it. */
 export interface TransitionRowLite {
+  taskId?: number | null;
   cause: string | null;
   toStatus: string | null;
   fromStatus: string | null;
@@ -117,6 +143,7 @@ function emptyCounts(): LoopMetricsWindow['counts'] {
  * @param now - Window anchor (newest window ends here). / 窓の基準時刻
  * @param windowDays - Days per window. / 窓の日数
  * @param windowCount - Number of windows. / 窓の数
+ * @param runs - Implementer runs; omit for no breakdown, null if unreadable. / 実装の実行
  * @returns Windows, newest first. / 新しい順の窓
  */
 export function bucketTransitions(
@@ -124,6 +151,7 @@ export function bucketTransitions(
   now: Date,
   windowDays: number,
   windowCount: number,
+  runs?: ImplementerRun[] | null,
 ): LoopMetricsWindow[] {
   const windowMs = windowDays * 24 * 60 * 60 * 1000;
   const windows: LoopMetricsWindow[] = [];
@@ -132,6 +160,9 @@ export function bucketTransitions(
     const from = new Date(to.getTime() - windowMs);
     windows.push({ from: from.toISOString(), to: to.toISOString(), counts: emptyCounts() });
   }
+
+  const bounces: BounceItem[][] = windows.map(() => []);
+  const bounceRefs: BounceRef[][] = windows.map(() => []);
 
   for (const row of rows) {
     const t = row.createdAt.getTime();
@@ -143,11 +174,10 @@ export function bucketTransitions(
     // NOTE: This counts WorkflowTransition rows, not distinct tasks — a
     // reopened/resumed task's re-completion is counted again. Callers using
     // this as a denominator for an "accepted success rate" must account for
-    // that (it is an execution-volume proxy, not a task count). Rows where
-    // fromStatus === toStatus === 'completed' (auto-merge/transition_rejected
-    // self-transitions) are state-invariant events, not new completions, and
-    // are excluded here.
-    if (row.toStatus === 'completed' && row.fromStatus !== 'completed') counts.completed++;
+    // that (it is an execution-volume proxy, not a task count). completed→completed
+    // rows count only for the completion causes (see completion-rows/).
+    if (isCompletionTransition(row)) counts.completed++;
+    if (row.cause === 'verify_repair' || row.cause === 'ci_repair') bounceRefs[idx]!.push(row);
     switch (row.cause) {
       case 'research_critic_failed':
         counts.research_critic_failed++;
@@ -163,9 +193,11 @@ export function bucketTransitions(
         break;
       case 'ci_repair':
         counts.ci_repair++;
+        bounces[idx]!.push(toBounceItem(row.metadata, row.taskId));
         break;
       case 'verify_repair': {
         counts.verify_repair_total++;
+        bounces[idx]!.push(toBounceItem(row.metadata, row.taskId));
         let reason: string | undefined;
         try {
           reason = (JSON.parse(row.metadata ?? '{}') as { reason?: string }).reason;
@@ -183,6 +215,16 @@ export function bucketTransitions(
         break;
     }
   }
+  windows.forEach((w, i) => {
+    Object.assign(w, summarizeBounces(bounces[i]!));
+    if (runs === undefined) return;
+    // Window i covers ages [i * windowMs, (i + 1) * windowMs), like the rows above.
+    const inWindow = (at: Date) => {
+      const age = now.getTime() - at.getTime();
+      return age >= i * windowMs && age < (i + 1) * windowMs;
+    };
+    w.codeChange = runs ? summarizeCodeChange(bounceRefs[i]!, runs, inWindow) : null;
+  });
   return windows;
 }
 
@@ -207,8 +249,25 @@ export async function computeLoopMetrics(
       createdAt: { gte: since },
       OR: [{ cause: { in: [...BOUNCE_CAUSES] } }, { toStatus: 'completed' }],
     },
-    select: { cause: true, toStatus: true, fromStatus: true, metadata: true, createdAt: true },
+    select: {
+      taskId: true,
+      cause: true,
+      toStatus: true,
+      fromStatus: true,
+      metadata: true,
+      createdAt: true,
+    },
   });
 
-  return { windows: bucketTransitions(rows, now, windowDays, windowCount), windowDays };
+  const taskIds = rows.flatMap((r) =>
+    r.taskId !== null && (r.cause === 'verify_repair' || r.cause === 'ci_repair') ? [r.taskId] : [],
+  );
+  let runs: ImplementerRun[] | null = null;
+  try {
+    runs = await loadImplementerRuns(prisma, { taskIds, since });
+  } catch (err) {
+    log.warn({ err }, '[loop-metrics] Implementer run lookup failed');
+  }
+
+  return { windows: bucketTransitions(rows, now, windowDays, windowCount, runs), windowDays };
 }

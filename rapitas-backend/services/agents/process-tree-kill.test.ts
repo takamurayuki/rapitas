@@ -5,10 +5,28 @@
  * 中間の親が消えた後は辿れなくなること（＝事前捕捉が必要な理由）を固定する。
  */
 import { describe, test, expect } from 'bun:test';
-import { collectKillTargets, type ProcessSnapshotEntry } from './process-tree-kill';
+import {
+  collectKillTargets,
+  withDescendants,
+  needsProcessSnapshot,
+  verifiedWalkRoot,
+  type ProcessSnapshotEntry,
+} from './process-tree-kill';
 
 const snap = (rows: Array<[number, number, string?]>): ProcessSnapshotEntry[] =>
-  rows.map(([pid, ppid, cmd]) => ({ pid, ppid, cmd: cmd ?? '' }));
+  rows.map(([pid, ppid, cmd]) => ({ pid, ppid, cmd: cmd ?? '', birth: '1000', exe: 'node.exe' }));
+
+test('根は記録済みの時刻と実行ファイル名が一致するときだけ探索できる', () => {
+  const [root] = snap([[200, 1]]);
+  expect(verifiedWalkRoot([root], root.pid, root)).toBe(root.pid);
+  expect(verifiedWalkRoot([root], root.pid)).toBe(-1);
+  expect(verifiedWalkRoot([], root.pid, root)).toBe(-1);
+  expect(verifiedWalkRoot([{ ...root, birth: '1001' }], root.pid, root)).toBe(-1);
+  expect(verifiedWalkRoot([{ ...root, exe: 'explorer.exe' }], root.pid, root)).toBe(-1);
+  expect([
+    ...collectKillTargets([root, { pid: 201, ppid: root.pid, cmd: 'child' }], root.pid),
+  ]).toEqual([]);
+});
 
 describe('collectKillTargets', () => {
   test('親リンクが生きていれば孫まで辿る', () => {
@@ -115,11 +133,77 @@ describe('collectKillTargets', () => {
 test('excludes launch ancestors from the final BFS set', () => {
   const result = collectKillTargets(
     [
-      { pid: 100, ppid: 50, cmd: 'app' },
-      { pid: 50, ppid: 100, cmd: 'ancestor' },
-      { pid: 101, ppid: 100, cmd: 'child' },
+      { pid: 100, ppid: 50, cmd: 'app', birth: '1000', exe: 'node.exe' },
+      { pid: 50, ppid: 100, cmd: 'ancestor', birth: '1000', exe: 'node.exe' },
+      { pid: 101, ppid: 100, cmd: 'child', birth: '1001', exe: 'node.exe' },
     ],
     100,
   );
   expect([...result]).toEqual([101]);
+});
+
+// 2026-11-22 (trendline task 1527): the runtime-check launcher swept the task
+// worktree by command line after the app exited. The Codex verifier running in
+// that worktree has `--cd <worktree>` on its own command line, so the sweep
+// killed it mid-run — five verifier runs in a row, and the task was blocked.
+describe('the workdir sweep spares live agents', () => {
+  const wd = 'C:/Projects/trendline/.worktrees/task-1527-19f5daed';
+  const s = snap([
+    [100, 1, 'node dev-all.mjs'],
+    [500, 1, `codex exec --json --cd ${wd} -m gpt-6-astra -`],
+    [510, 500, `rg -n snapshot ${wd}/internal`],
+    [300, 999, `${wd}/server.exe`],
+  ]);
+
+  test('a live agent and its children are not matched', () => {
+    const spare = withDescendants(s, [500]);
+    expect([...collectKillTargets(s, 100, wd, spare)]).toEqual([300]);
+  });
+
+  test('without a spare set the agent would be matched (the incident)', () => {
+    expect([...collectKillTargets(s, 100, wd)].sort()).toEqual([300, 500, 510]);
+  });
+
+  test('withDescendants collects the whole subtree', () => {
+    expect([...withDescendants(s, [500])].sort()).toEqual([500, 510]);
+  });
+});
+
+// 2026-11-22: #1683's post-exit reap passed knownTargets AND workdir, but the
+// snapshot (and with it the workdir sweep) only ran without knownTargets — so
+// the sweep the reap was added for never happened.
+describe('needsProcessSnapshot', () => {
+  test('a workdir sweep needs the snapshot even when descendants are known', () => {
+    expect(
+      needsProcessSnapshot('win32', { knownTargets: [1], workdir: 'C:/x/.worktrees/t-1' }),
+    ).toBe(true);
+  });
+  test('known descendants alone do not', () => {
+    expect(needsProcessSnapshot('win32', { knownTargets: [1] })).toBe(false);
+  });
+  test('neither given: the snapshot finds the tree', () => {
+    expect(needsProcessSnapshot('win32', {})).toBe(true);
+  });
+  test('never on other platforms (no Windows snapshot there)', () => {
+    expect(needsProcessSnapshot('linux', { workdir: '/x/.worktrees/t-1' })).toBe(false);
+  });
+});
+
+describe('birth ordering (task 1575: a reused parent PID)', () => {
+  // NOTE: Parent ids survive the parent's exit. PID 50's first holder started
+  // 60; a new process later received PID 50. 60 is older than the new 50, so it
+  // is not its child and must not be collected.
+  const s: ProcessSnapshotEntry[] = [
+    { pid: 50, ppid: 1, cmd: 'cmd.exe', birth: '639000000000100000', exe: 'cmd.exe' },
+    { pid: 51, ppid: 50, cmd: 'bun', birth: '639000000000200000', exe: 'bun.exe' },
+    { pid: 60, ppid: 50, cmd: 'code', birth: '639000000000000000', exe: 'Code.exe' },
+  ];
+
+  test('a child older than its parent is not a descendant', () => {
+    expect([...collectKillTargets(s, 50)]).toEqual([51]);
+  });
+
+  test('withDescendants applies the same rule', () => {
+    expect([...withDescendants(s, [50])].sort()).toEqual([50, 51]);
+  });
 });

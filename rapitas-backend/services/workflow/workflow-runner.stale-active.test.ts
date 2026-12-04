@@ -20,7 +20,14 @@ mock.module('../../config/logger', () => ({
   getBackendLogFilePath: () => '/tmp/fake-backend.log',
 }));
 
-const findManyMock = mock((_args: unknown): Promise<{ id: number }[]> => Promise.resolve([]));
+/** The claim time every seeded entry and its DB row share. */
+const CLAIMED_AT = new Date('2026-11-29T00:00:00.000Z');
+const running = (id: number) => ({ id, startedAt: CLAIMED_AT });
+const keyOf = (id: number) => `${id}:${CLAIMED_AT.getTime()}`;
+
+const findManyMock = mock(
+  (_args: unknown): Promise<{ id: number; startedAt: Date }[]> => Promise.resolve([]),
+);
 
 mock.module('../../config', () => ({
   prisma: {
@@ -124,9 +131,10 @@ const { WorkflowRunner } = await import('./workflow-runner');
 
 type Runner = InstanceType<typeof WorkflowRunner>;
 type ActiveMap = Map<
-  number,
+  string,
   {
     queueItemId: number;
+    claimedAt: Date;
     taskId: number;
     startedAt: Date;
     currentPhase: string;
@@ -140,8 +148,9 @@ function activeOf(runner: Runner): ActiveMap {
 
 function seed(runner: Runner, id: number, ageMs: number): AbortController {
   const abortController = new AbortController();
-  activeOf(runner).set(id, {
+  activeOf(runner).set(keyOf(id), {
     queueItemId: id,
+    claimedAt: CLAIMED_AT,
     taskId: id + 1000,
     startedAt: new Date(Date.now() - ageMs),
     currentPhase: 'in_progress',
@@ -163,7 +172,7 @@ function queueItem(id: number, taskId: number): QueueItem {
     maxRetries: 3,
     errorMessage: null,
     queuedAt: new Date(),
-    startedAt: new Date(),
+    startedAt: CLAIMED_AT,
     completedAt: null,
   };
 }
@@ -194,7 +203,7 @@ describe('WorkflowRunner — stale activeExecutions self-heal (task 1165)', () =
 
     expect(runner.releaseQueueItem(4168)).toBe(true);
     expect(ac.signal.aborted).toBe(false); // abort would let the worker overwrite the cancelled row
-    expect([...activeOf(runner).keys()]).toEqual([4169]);
+    expect([...activeOf(runner).keys()]).toEqual([keyOf(4169)]);
     expect(runner.releaseQueueItem(4168)).toBe(false);
   });
 
@@ -204,9 +213,9 @@ describe('WorkflowRunner — stale activeExecutions self-heal (task 1165)', () =
     dequeueSequence = [queueItem(4170, 1159)];
 
     runner.startProcessing(60_000);
-    await waitUntil(() => activeOf(runner).has(4170));
+    await waitUntil(() => activeOf(runner).has(keyOf(4170)));
 
-    expect(activeOf(runner).has(4168)).toBe(false);
+    expect(activeOf(runner).has(keyOf(4168))).toBe(false);
     expect(dequeueMock).toHaveBeenCalled();
     expect(warnMock.mock.calls.some((c) => String(c[1]).includes('self-heal'))).toBe(true);
     await runner.stopProcessing();
@@ -214,14 +223,14 @@ describe('WorkflowRunner — stale activeExecutions self-heal (task 1165)', () =
 
   test('a running DB item keeps its entry and blocks dequeue (AC3)', async () => {
     const runner = WorkflowRunner.getInstance();
-    findManyMock.mockResolvedValue([{ id: 4168 }]);
+    findManyMock.mockResolvedValue([running(4168)]);
     seed(runner, 4168, 5 * 60_000);
     dequeueSequence = [queueItem(4170, 1159)];
 
     runner.startProcessing(60_000);
     await settle();
 
-    expect(activeOf(runner).has(4168)).toBe(true);
+    expect(activeOf(runner).has(keyOf(4168))).toBe(true);
     expect(dequeueMock).not.toHaveBeenCalled();
     await runner.stopProcessing();
   });
@@ -232,22 +241,22 @@ describe('WorkflowRunner — stale activeExecutions self-heal (task 1165)', () =
     dequeueSequence = [queueItem(4170, 1159)];
 
     runner.startProcessing(60_000);
-    await waitUntil(() => activeOf(runner).has(4170));
+    await waitUntil(() => activeOf(runner).has(keyOf(4170)));
 
-    expect(activeOf(runner).has(4168)).toBe(false);
+    expect(activeOf(runner).has(keyOf(4168))).toBe(false);
     await runner.stopProcessing();
   });
 
   test('with mixed entries only the one without a running DB row is dropped (AC3)', async () => {
     const runner = WorkflowRunner.getInstance();
-    findManyMock.mockResolvedValue([{ id: 4169 }]);
+    findManyMock.mockResolvedValue([running(4169)]);
     seed(runner, 4168, 5 * 60_000);
     seed(runner, 4169, 5 * 60_000);
 
     runner.startProcessing(60_000);
     await settle();
 
-    expect([...activeOf(runner).keys()]).toEqual([4169]);
+    expect([...activeOf(runner).keys()]).toEqual([keyOf(4169)]);
     expect(dequeueMock).not.toHaveBeenCalled(); // 4169 still occupies the single slot
     await runner.stopProcessing();
   });
@@ -260,7 +269,7 @@ describe('WorkflowRunner — stale activeExecutions self-heal (task 1165)', () =
     runner.startProcessing(60_000);
     await settle();
 
-    expect(activeOf(runner).has(4168)).toBe(true);
+    expect(activeOf(runner).has(keyOf(4168))).toBe(true);
     await runner.stopProcessing();
   });
 });

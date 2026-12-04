@@ -8,8 +8,8 @@
  *
  * NOTE: the same rule lives in rapitas-mobile
  * `lib/models/rapi_chat/rapi_read_mark.dart`. Change both together:
- *   take it on and do it (create, roadmap, change, tidy, companion) -> 🫡
- *   keep an eye on things (watch) -> 👀
+ *   take it on and do it (create, roadmap, change, tidy, companion, reply, operate) -> 🫡
+ *   keep an eye on things (watch, status) -> 👀
  *   answer or talk (ask, consult, chat, anything unknown) -> 👌
  */
 
@@ -23,7 +23,20 @@ export const STAMP_OK = '👌';
 /** The intent of a sentence that was not routed anywhere: she talks. */
 export const READ_AS_CHAT = 'chat';
 
-const ON_IT = new Set(['create', 'roadmap', 'change', 'tidy', 'companion']);
+// NOTE: ideaTidy, status, reply and operate are web-only for now (task 1604);
+// rapitas-mobile does not ask for the last three and never receives them.
+const ON_IT = new Set([
+  'create',
+  'roadmap',
+  'change',
+  'tidy',
+  'ideaTidy',
+  'companion',
+  'reply',
+  'operate',
+]);
+/** Intents read as keeping an eye on things. */
+const WATCHING = new Set(['watch', 'status']);
 
 /**
  * The glyph for a turn's intent.
@@ -33,7 +46,7 @@ const ON_IT = new Set(['create', 'roadmap', 'change', 'tidy', 'companion']);
  */
 export function stampGlyphFor(intent: string | undefined | null): string {
   if (intent && ON_IT.has(intent)) return STAMP_ON_IT;
-  if (intent === 'watch') return STAMP_WATCHING;
+  if (intent && WATCHING.has(intent)) return STAMP_WATCHING;
   return STAMP_OK;
 }
 
@@ -52,6 +65,7 @@ const INTENT_BY_LABEL: Record<string, string> = {
   タスクの片付け: 'tidy',
   伴走の開始: 'companion',
   伴走の終了: 'companion',
+  アイデアを整理: 'ideaTidy',
   対話: READ_AS_CHAT,
   要対応: 'watch',
   タスクを作る: 'create',

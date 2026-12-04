@@ -144,14 +144,20 @@ export function buildCodexArgs(
     args.push('--output-last-message', config.outputLastMessageFile);
   }
 
-  // Model setting (skip in investigation mode)
-  if (config.model && !config.investigationMode) {
+  // NOTE: Passed in investigation mode too (2026-11-20). Skipping it there made
+  // a researcher/planner routed to a tier-table model run on Codex's default.
+  if (config.model) {
     const model = normalizeCodexModel(
       config.model,
       !!config.apiKey || !!process.env.OPENAI_API_KEY,
     );
     args.push('-m', model);
   }
+
+  // NOTE: The effort is always passed. Without it every run inherited the
+  // user's interactive `~/.codex/config.toml` effort (`ultra`), and the 748
+  // rapitas sessions of 2026-11-20〜25 used up the weekly plan limit.
+  args.push('-c', `model_reasoning_effort=${resolveCodexReasoningEffort()}`);
 
   // Prompt handling
   let promptForStdin: string | null = null;
@@ -167,10 +173,33 @@ export function buildCodexArgs(
     args.push(headline);
     promptForStdin = prompt;
   } else {
-    args.push(prompt);
+    // NOTE: `-` makes `codex exec` read the prompt from stdin, the same as the
+    // resume path above. A positional prompt hit the Windows command-line
+    // limit (ENAMETOOLONG, ~32k chars) the first time a verifier ran on Codex
+    // (task 1508, 2026-11-20).
+    args.push('-');
+    promptForStdin = prompt;
   }
 
   return { args, promptForStdin };
+}
+
+/** Levels every Codex model in models_cache.json offers (ultra is not one rapitas uses). */
+const CODEX_REASONING_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh']);
+const DEFAULT_CODEX_REASONING_EFFORT = 'high';
+
+/**
+ * The reasoning effort rapitas runs Codex at: `RAPITAS_CODEX_REASONING_EFFORT`
+ * when it names a supported level, otherwise `high`.
+ *
+ * @returns One of low / medium / high / xhigh / 推論の強さ
+ */
+export function resolveCodexReasoningEffort(): string {
+  const raw = process.env.RAPITAS_CODEX_REASONING_EFFORT?.trim().toLowerCase();
+  if (!raw) return DEFAULT_CODEX_REASONING_EFFORT;
+  if (CODEX_REASONING_EFFORTS.has(raw)) return raw;
+  logger.warn({ value: raw }, 'unsupported RAPITAS_CODEX_REASONING_EFFORT — using high');
+  return DEFAULT_CODEX_REASONING_EFFORT;
 }
 
 export function normalizeCodexModel(model: string, hasApiKey: boolean): string {

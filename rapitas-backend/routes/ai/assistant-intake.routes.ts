@@ -25,25 +25,29 @@
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { createTask } from '../../services/task/task-mutations';
 import {
   buildTaskDraft,
   readTaskIntent,
   assertCapabilityAllowed,
   recordAction,
-  ConfirmationRequiredError,
 } from '../../services/assistant';
 import {
   proposeCriteria,
   reviewCriteria,
-  splitByVerifier,
-  descriptionForJury,
-  normalizeCriteria,
-  ACCEPTANCE_CRITERIA_REQUIRED,
   MAX_CRITERIA,
   MAX_CRITERION_LENGTH,
 } from '../../services/assistant/criteria-proposal';
-import { linkCompanionSource, type CompanionDb } from '../../services/companion';
+import { buildSupervisorDraft } from '../../services/assistant/supervisor-draft';
+import { createPrismaStatusSource } from '../../services/assistant/status';
+import { assistantTaskCreateRoutes } from './assistant-task-create';
+import {
+  gatherDecisionEvidence,
+  toEvidenceView,
+  wrapEvidenceForPrompt,
+  type DecisionTarget,
+  type EvidenceBundle,
+  type EvidenceView,
+} from '../../services/assistant/evidence';
 
 const logger = createLogger('assistant-intake');
 
@@ -54,6 +58,26 @@ const logger = createLogger('assistant-intake');
  * terms.
  */
 export const MAX_TEXT_LENGTH = 2000;
+
+/**
+ * Gather past-knowledge evidence for a ラピ decision without ever failing the
+ * caller: a failed gather is reported as `unavailable`, never as `根拠なし`.
+ * Shared with assistant-query.routes.ts.
+ *
+ * @param target - Decision target. / 判断の対象
+ * @returns Bundle (null on failure) and its wire view. / 根拠と画面用の形
+ */
+export async function collectEvidence(
+  target: DecisionTarget,
+): Promise<{ bundle: EvidenceBundle | null; view: EvidenceView }> {
+  try {
+    const bundle = await gatherDecisionEvidence(target);
+    return { bundle, view: toEvidenceView(bundle, new Date()) };
+  } catch (err) {
+    logger.warn({ err }, 'evidence unavailable');
+    return { bundle: null, view: { status: 'unavailable', needsHuman: false, items: [] } };
+  }
+}
 
 export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
   .post(
@@ -70,7 +94,14 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
       // plan: it can only find a theme whose name was said out loud, which
       // makes it a form with guessed fields rather than an assistant that
       // understood anything.
-      const understood = await readTaskIntent(body.text, themes);
+      // Past knowledge first (task 1606) so the model reads it as data; it
+      // never blocks the draft.
+      const evidence = await collectEvidence({ kind: 'task_draft', text: body.text });
+      const understood = await readTaskIntent(
+        body.text,
+        themes,
+        evidence.bundle?.status === 'ok' ? wrapEvidenceForPrompt(evidence.bundle.text) : undefined,
+      );
       const read = understood ?? buildTaskDraft(body.text, themes);
       const source = understood ? 'intent' : 'patterns';
       // The card must always have 3〜7 criteria to confirm (design 段B): the
@@ -83,12 +114,28 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
         proposed: understood?.acceptanceCriteria,
         description: read.description,
       });
+      // The supervisor-grade sections (task 1604): purpose, background facts
+      // from the database, steps, out of scope, cautions, the two fixed
+      // criteria, similar tasks and a dependency and priority proposal. A
+      // failed read leaves the plain draft, which still files.
+      const supervisor = await buildSupervisorDraft(createPrismaStatusSource(), {
+        text: body.text,
+        title: read.title || body.text,
+        doItems: understood?.doItems ?? [],
+        outOfScope: understood?.outOfScope ?? [],
+        proposedCriteria: proposed.criteria,
+      }).catch((err: unknown) => {
+        logger.warn({ err }, 'supervisor draft unavailable');
+        return null;
+      });
       const draft = {
         ...read,
         acceptanceCriteria: proposed.criteria,
         acceptanceCriteriaFallback: proposed.fallback,
         acceptanceCriteriaItems: proposed.items,
         criteriaQuality: proposed.quality,
+        ...(supervisor ? { supervisor } : {}),
+        evidence: evidence.view,
       };
 
       // Recorded although nothing changed. "ラピ suggested this" belongs in
@@ -107,6 +154,13 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
           criteriaFallback: draft.acceptanceCriteriaFallback,
           criteriaSupplemented: proposed.supplemented,
           criteriaScore: proposed.quality.score,
+          evidence: { status: evidence.view.status, refs: evidence.view.items.map((i) => i.ref) },
+          supervisor: supervisor
+            ? {
+                similar: supervisor.similar.map((x) => x.id),
+                dependsOn: supervisor.dependsOn.map((x) => x.id),
+              }
+            : null,
         },
       });
 
@@ -121,132 +175,8 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
     },
   )
 
-  .post(
-    '/task-create',
-    async ({ body, set }) => {
-      // The gate. `confirmed` is carried in the payload rather than assumed
-      // from the fact that a request arrived: a capability that changes data
-      // has to be able to point at the moment a person agreed to it.
-      try {
-        assertCapabilityAllowed('task.create', { confirmed: body.confirmed });
-      } catch (err) {
-        if (err instanceof ConfirmationRequiredError) {
-          // The most important row in the log: "ラピ wanted to do this and was
-          // not allowed" exists nowhere else at all.
-          await recordAction({
-            capabilityId: 'task.create',
-            status: 'refused',
-            args: body.task,
-            errorMessage: err.message,
-          });
-          set.status = 400;
-          return { success: false, error: 'confirmation_required' };
-        }
-        throw err;
-      }
-
-      // Server-side, not left to the card: a task filed without criteria is
-      // judged against nothing the user agreed to (`criteria_missing`).
-      // Both arrays are read and re-split here by the server's own rules
-      // (design 4.1 案1): which array a client used is not trusted, so the
-      // person's checks never reach the jury's column, and an older client
-      // sending everything as acceptanceCriteria is split the same way.
-      const confirmedCriteria = normalizeCriteria([
-        ...(body.task.acceptanceCriteria ?? []),
-        ...(body.task.userAcceptanceChecks ?? []),
-      ]);
-      const split = splitByVerifier({
-        title: body.task.title,
-        description: body.task.description,
-        proposed: confirmedCriteria,
-      });
-      const { acceptanceCriteria, userAcceptanceChecks } = split;
-      // NOTE: The jury reads the description verbatim, so a `## 完了条件`
-      // checklist in it is cut to the jury's criteria and a line repeating a
-      // person's check is dropped (review fix3 item 1). A description without
-      // either is stored byte for byte.
-      const description = body.task.description
-        ? descriptionForJury(body.task.description, split, { section: 'ifPresent' })
-        : undefined;
-      if (confirmedCriteria.length === 0) {
-        await recordAction({
-          capabilityId: 'task.create',
-          status: 'refused',
-          args: body.task,
-          errorMessage: ACCEPTANCE_CRITERIA_REQUIRED,
-        });
-        set.status = 400;
-        return { success: false, error: ACCEPTANCE_CRITERIA_REQUIRED };
-      }
-
-      try {
-        const task = await createTask(prisma, {
-          title: body.task.title,
-          themeId: body.task.themeId,
-          status: 'todo',
-          ...(description ? { description } : {}),
-          ...(body.task.priority ? { priority: body.task.priority } : {}),
-          ...(body.task.dueDate ? { dueDate: body.task.dueDate } : {}),
-          ...(body.task.estimatedHours ? { estimatedHours: body.task.estimatedHours } : {}),
-          // What "done" means, as the user approved it. Criteria nobody can
-          // reach are a known source of endless verification bounce-backs, so
-          // these are the ones that survived the confirmation card, not the
-          // ones a model produced unseen.
-          acceptanceCriteria,
-          userAcceptanceChecks,
-          companion: { origin: 'task_create' },
-        });
-
-        const actionId = await recordAction({
-          capabilityId: 'task.create',
-          status: 'executed',
-          args: body.task,
-          taskId: task?.id,
-          result: {
-            id: task?.id,
-            acceptanceCriteria: acceptanceCriteria.length,
-            userAcceptanceChecks: userAcceptanceChecks.length,
-          },
-        });
-        if (task) {
-          // Best-effort: the row exists either way; this only says which act
-          // made it, and the act's own row already names the task.
-          await linkCompanionSource(prisma as unknown as CompanionDb, [task.id], actionId).catch(
-            (err: unknown) => logger.warn({ err, taskId: task.id }, 'companion source link failed'),
-          );
-        }
-
-        return { success: true, id: task?.id, task };
-      } catch (err) {
-        await recordAction({
-          capabilityId: 'task.create',
-          status: 'failed',
-          args: body.task,
-          errorMessage: err instanceof Error ? err.message : String(err),
-        });
-        logger.error({ err }, 'assistant task creation failed');
-        set.status = 500;
-        return { success: false, error: 'create_failed' };
-      }
-    },
-    {
-      body: t.Object({
-        confirmed: t.Boolean(),
-        task: t.Object({
-          title: t.String({ minLength: 1, maxLength: 500 }),
-          // Required, not optional: ラピ never guesses a theme, so a request
-          // without one is malformed rather than something to fill in here.
-          themeId: t.Number(),
-          description: t.Optional(t.String({ maxLength: 20000 })),
-          priority: t.Optional(t.String({ maxLength: 20 })),
-          dueDate: t.Optional(t.String()),
-          estimatedHours: t.Optional(t.Number()),
-          acceptanceCriteria: t.Optional(t.Array(t.String({ maxLength: 500 }), { maxItems: 10 })),
-          userAcceptanceChecks: t.Optional(t.Array(t.String({ maxLength: 500 }), { maxItems: 10 })),
-        }),
-      }),
-    },
-  )
+  // The confirmed create lives in assistant-task-create.ts (task 1604).
+  .use(assistantTaskCreateRoutes)
 
   .post(
     '/criteria/review',

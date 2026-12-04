@@ -6,7 +6,9 @@
  * POST /themes/:id/auto-run  { action: 'start' | 'pause' | 'stop', order?: 'priority' | 'created' }
  *   A 'pause' response additionally carries `stillRunning` / `heldQueueItems` /
  *   `unknown` / `note` — what the pause did NOT stop (see theme-pause-inflight).
- * GET  /themes/:id/auto-run  → ThemeAutoRunState
+ * GET  /themes/:id/auto-run  → ThemeAutoRunState + currentTask (head) + activeTasks (head and companions, task 1552)
+ *   + awaitingCi (tasks waiting for CI without holding a slot, task 1570; also while idle)
+ *   + awaitingApproval (plans waiting for a human without holding a slot, task 1738; also while idle)
  */
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../config';
@@ -20,11 +22,34 @@ import {
 } from '../../services/workflow/auto-run/theme-auto-run-service';
 import { ThemeAutoRunScheduler } from '../../services/workflow/auto-run/theme-auto-run-scheduler';
 import { describePauseScope } from '../../services/workflow/auto-run/theme-pause-inflight';
+import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
+import { parseCompanions } from '../../services/workflow/auto-run/parallel/companion-json';
+import { readVerifyReviewGate } from '../../services/workflow/verify-review-pending';
 import { logCycleEvent } from '../../services/observability';
+import { isRestartWaitActive } from '../../services/scheduling/auto-restart-merged-code/restart-wait';
 import { HTTP_STATUS } from '../../utils/common/http-status';
+import { loadThemeWaits } from './theme-auto-run-waits';
+
+// Dynamic import so route tests that never load the scheduler stay unaffected.
+async function readPendingUpdateCount(): Promise<number | null> {
+  try {
+    const mod =
+      await import('../../services/scheduling/auto-restart-merged-code/pending-update-count');
+    return await mod.getPendingUpdateCount();
+  } catch {
+    return null;
+  }
+}
 import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:theme-auto-run');
+
+// Task 1688: added only while a review is pending / held. A failed read leaves it
+// out rather than failing the whole auto-run state.
+async function reviewFields(taskId: number) {
+  const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
+  return verifyReview ? { verifyReview } : {};
+}
 
 export const themeAutoRunRoutes = new Elysia()
 
@@ -42,12 +67,28 @@ export const themeAutoRunRoutes = new Elysia()
       const state = await getOrCreateAutoRun(themeId);
 
       // Enrich with current task info if one is active
+      // NOTE: workflowMode and rework are read-only additions for the home
+      // progress strip — it draws the task's own phases (lightweight has no
+      // plan) and shows send-backs (2026-11-21).
       let currentTask = null;
       if (state.currentTaskId) {
-        currentTask = await prisma.task.findUnique({
+        const task = await prisma.task.findUnique({
           where: { id: state.currentTaskId },
-          select: { id: true, title: true, status: true, workflowStatus: true },
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            workflowStatus: true,
+            workflowMode: true,
+          },
         });
+        currentTask = task
+          ? {
+              ...task,
+              rework: await loadReworkSummary(state.currentTaskId),
+              ...(await reviewFields(task.id)),
+            }
+          : null;
       }
 
       // Count remaining eligible tasks for this theme. NOTE: this where clause
@@ -81,11 +122,50 @@ export const themeAutoRunRoutes = new Elysia()
         },
       });
 
+      // Task 1552: every running task of the theme, head first. `currentTask`
+      // stays the head so existing callers keep working.
+      const companionIds = parseCompanions(state.companionTasksJson).map((c) => c.taskId);
+      const companionRows = companionIds.length
+        ? await prisma.task.findMany({
+            where: { id: { in: companionIds } },
+            select: { id: true, title: true, status: true, workflowStatus: true },
+          })
+        : [];
+      const activeTasks = [
+        ...(currentTask
+          ? [
+              {
+                id: currentTask.id,
+                title: currentTask.title,
+                role: 'head' as const,
+                ...(currentTask.verifyReview ? { verifyReview: currentTask.verifyReview } : {}),
+              },
+            ]
+          : []),
+        ...(await Promise.all(
+          companionIds.flatMap((id) => {
+            const row = companionRows.find((r) => r.id === id);
+            if (!row) return [];
+            const entry = { id: row.id, title: row.title, role: 'companion' as const };
+            return [reviewFields(row.id).then((review) => ({ ...entry, ...review }))];
+          }),
+        )),
+      ];
+
+      const waits = await loadThemeWaits(themeId, state, companionIds);
+
+      // Auto-run is holding back new work so merged code can activate (task 1562).
+      const restartWait = isRestartWaitActive();
       return {
         success: true,
         autoRun: toPublicAutoRunState(state),
         currentTask,
+        activeTasks,
+        ...waits,
         remainingCount,
+        restartWait,
+        // For 「更新の取り込み待ち N件」; null when the count is unknown.
+        pendingUpdateCount: restartWait ? await readPendingUpdateCount() : null,
       };
     } catch (err) {
       log.error({ err, themeId }, '[theme-auto-run] Failed to get state');

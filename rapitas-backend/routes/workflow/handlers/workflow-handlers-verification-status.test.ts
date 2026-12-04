@@ -109,6 +109,23 @@ describe('handleRunVerificationStatus', () => {
     });
   });
 
+  it('completed: checks[test].passedCount をそのまま公開する（検証役の転記元、task 1542）', async () => {
+    getJobByRunIdMock.mockImplementation(async () => ({
+      runId: 'r2p',
+      taskId: 7,
+      status: 'completed',
+      startedAt: '2026-09-08T00:00:00.000Z',
+      finishedAt: '2026-09-08T00:02:00.000Z',
+      ok: true,
+      checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42, details: '' }],
+      revision: 'abc',
+    }));
+    const res = (await handleRunVerificationStatus(statusCtx('7', 'r2p'))) as {
+      checks: Array<{ passedCount?: number }>;
+    };
+    expect(res.checks[0].passedCount).toBe(42);
+  });
+
   it('failed: error を含めて返す', async () => {
     getJobByRunIdMock.mockImplementation(async () => ({
       runId: 'r3',
@@ -181,5 +198,53 @@ describe('handleRunVerificationLatest', () => {
     const res = await handleRunVerificationLatest(ctx);
     expect(ctx.set.status).toBe(404);
     expect(res).toMatchObject({ success: false });
+  });
+});
+
+// Task 1583 F6: the verifier reads why a run is unconfirmed and the gate's own
+// verdict from the API, not only from the handoff.
+describe('completed carries the unconfirmed reason and the machine-check verdict (task 1583)', () => {
+  const base = {
+    runId: 'r9',
+    taskId: 7,
+    status: 'completed' as const,
+    startedAt: '2026-11-29T00:00:00.000Z',
+    finishedAt: '2026-11-29T00:01:00.000Z',
+    ok: false,
+    unverifiable: true,
+  };
+
+  it('returns unverifiableReason, machineChecksOk and failedCheckNames as recorded', async () => {
+    getJobByRunIdMock.mockImplementation(async () => ({
+      ...base,
+      unverifiableReason: 'fingerprint_unavailable',
+      machineChecksOk: false,
+      failedCheckNames: ['lint'],
+    }));
+    const res = await handleRunVerificationStatus(statusCtx('7', 'r9'));
+    expect(res).toMatchObject({
+      status: 'completed',
+      unverifiableReason: 'fingerprint_unavailable',
+      machineChecksOk: false,
+      failedCheckNames: ['lint'],
+    });
+  });
+
+  it('a record without them (written before task 1583) does not invent them', async () => {
+    getJobByRunIdMock.mockImplementation(async () => ({ ...base }));
+    const res = JSON.parse(JSON.stringify(await handleRunVerificationStatus(statusCtx('7', 'r9'))));
+    for (const key of ['unverifiableReason', 'machineChecksOk', 'failedCheckNames'])
+      expect(Object.keys(res)).not.toContain(key);
+  });
+
+  it('failed responses are unchanged (no verdict fields)', async () => {
+    getJobByRunIdMock.mockImplementation(async () => ({
+      ...base,
+      status: 'failed' as const,
+      error: 'boom',
+      machineChecksOk: false,
+    }));
+    const res = JSON.parse(JSON.stringify(await handleRunVerificationStatus(statusCtx('7', 'r9'))));
+    expect(Object.keys(res)).not.toContain('machineChecksOk');
   });
 });

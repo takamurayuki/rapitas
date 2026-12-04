@@ -14,6 +14,7 @@
     "sortOldest": "古い順",
     "sortPriority": "優先度順",
     "sortDeadline": "期限順",
+    "sortDueDate": "期限",
     "viewList": "リスト表示",
     "viewKanban": "カンバン表示",
     "statusTodo": "未着手",
@@ -69,11 +70,17 @@
     "categoryFilter": {
       "addCategory": "カテゴリを追加"
     },
+    "filterPanel": {
+      "hide": "隠す",
+      "show": "フィルターを表示",
+      "showShort": "表示"
+    },
     "autoExecutionMode": {
       "startTitle": "このテーマのToDoタスクを上から順に自動実行します",
       "stopTitle": "自動実行を停止します",
       "paused": "一時停止中",
-      "runningLabel": "タスク自動実行中"
+      "runningLabel": "タスク自動実行中",
+      "start": "開始"
     },
     "todayTaskProgress": {
       "remainingCount": "残り {count} 件",
@@ -150,6 +157,9 @@
         "auto_verifier": "自動検証",
         "other": "その他"
       }
+    },
+    "toolbarGroup": {
+      "autoRun": "自動実行"
     }
   }
 }

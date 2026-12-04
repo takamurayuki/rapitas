@@ -79,3 +79,41 @@ test('読み取りに失敗しても例外を投げない', async () => {
   dbDown = true;
   expect(await settleDeferredVerifierEligibility(5, 9)).toBe('error');
 });
+
+// Task 1687: a deferral now stays at in_progress (the verify.md was never passed).
+test('in_progress に残った先送りも確定させ、保留はその状態のまま書く', async () => {
+  task = { workflowStatus: 'in_progress', status: 'in-progress', haltReason: null };
+  expect(await settleDeferredVerifierEligibility(5, 9)).toBe('held');
+  expect(holdForHumanReview.mock.calls[0][0].fromStatus).toBe('in_progress');
+});
+
+test('旧形式の verify_done の先送りは verify_done のまま保留する', async () => {
+  expect(await settleDeferredVerifierEligibility(5, 9)).toBe('held');
+  expect(holdForHumanReview.mock.calls[0][0].fromStatus).toBe('verify_done');
+});
+
+test('同じ保存の審査がまだ走っていれば、終わるまで待ってから確定させる', async () => {
+  const { reserveVerifyReview } = await import('./verify-review-pending');
+  task = { workflowStatus: 'in_progress', status: 'in-progress', haltReason: null };
+  const release = reserveVerifyReview(5)!;
+  let settled = false;
+  const run = settleDeferredVerifierEligibility(5, 9).then((r) => {
+    settled = true;
+    return r;
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  expect(settled).toBe(false);
+  expect(holdForHumanReview).not.toHaveBeenCalled();
+  release();
+  expect(await run).toBe('held');
+});
+
+test('別の停止理由（保留を含む）が立っていれば上書きしない', async () => {
+  task = {
+    workflowStatus: 'in_progress',
+    status: 'in-progress',
+    haltReason: 'awaiting_review_decision',
+  };
+  expect(await settleDeferredVerifierEligibility(5, 9)).toBe('none');
+  expect(holdForHumanReview).not.toHaveBeenCalled();
+});

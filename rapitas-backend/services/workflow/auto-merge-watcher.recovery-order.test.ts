@@ -37,6 +37,8 @@ const candidate = (taskId: number) => ({
   threshold: 5,
   completedAt: new Date(),
   mode: 'merge' as const,
+  integrationId: 1,
+  repository: 'owner/repo1' as never,
 });
 
 let candidates = [candidate(895), candidate(896)];
@@ -50,6 +52,8 @@ mock.module('./auto-merge-candidates', () => ({
 }));
 
 mock.module('./auto-merge-checks', () => ({
+  // Mirrors the real module: auto-merge-pending-timeout imports readPrState.
+  readPrState: async () => 'open',
   blockingChecks: () => blockingFixture,
   evaluateAutoMergeChecks: () => 'pending',
   readPrChecks: mock(() => Promise.resolve([])),
@@ -128,6 +132,7 @@ mock.module('./auto-merge-task-guard', () => ({
     processed.push(taskId);
     return Promise.resolve(false); // stop before process(); we only assert selection
   },
+  checkPreMergeDecision: async () => ({ ok: false, reason: 'stopped' }),
 }));
 
 // Verifier eligibility is fixed as confirmed here; refusal is covered through the

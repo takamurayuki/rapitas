@@ -22,8 +22,24 @@ mock.module('../../config/logger', () => ({
 }));
 
 const mockTaskUpdate = mock(() => Promise.resolve({}));
+const mockArtifactRead = mock(async (_args: unknown): Promise<{ content: string } | null> => null);
+/** Latest requirement-replan-exhausted transition, or null. */
+let exhaustedAtFixture: Date | null = null;
+/** When plan.md was last written, or null when there is no row. */
+let planUpdatedAtFixture: Date | null = null;
 mock.module('../../config/database', () => ({
-  prisma: { task: { update: mockTaskUpdate } },
+  prisma: {
+    task: { update: mockTaskUpdate },
+    workflowTransition: {
+      findFirst: () =>
+        Promise.resolve(exhaustedAtFixture ? { createdAt: exhaustedAtFixture } : null),
+    },
+    workflowFile: {
+      findUnique: mockArtifactRead,
+      findFirst: () =>
+        Promise.resolve(planUpdatedAtFixture ? { updatedAt: planUpdatedAtFixture } : null),
+    },
+  },
 }));
 
 let resolvedDir: { dir: string } | null = { dir: '/fake/tasks/1' };
@@ -68,7 +84,8 @@ mock.module('./workflow-plan-revision-context', () => ({
   getPendingPlanRevision: () => Promise.resolve(pendingRevisionFixture),
 }));
 
-const { reconcileStatusFromExistingArtifacts } = await import('./artifact-reuse-reconciler');
+const { reconcileStatusFromExistingArtifacts, predictStatusFromExistingArtifacts } =
+  await import('./artifact-reuse-reconciler');
 
 const REUSABLE_RESEARCH = '# 調査結果\n\n十分な内容の調査レポートです。要件を満たしています。';
 const REUSABLE_PLAN = '# 実装計画\n\n十分な内容の計画書です。チェックリストを含みます。';
@@ -77,12 +94,55 @@ const THIN_CONTENT = '短い';
 describe('reconcileStatusFromExistingArtifacts', () => {
   beforeEach(() => {
     pendingRevisionFixture = null;
+    exhaustedAtFixture = null;
+    planUpdatedAtFixture = null;
     mockTaskUpdate.mockClear();
     mockRecordTransition.mockClear();
     mockResolveWorkflowDir.mockClear();
     mockReadWorkflowFile.mockClear();
+    mockArtifactRead.mockReset();
     resolvedDir = { dir: '/fake/tasks/1' };
     fileContents = {};
+  });
+
+  test('predicts the same fast-forward without writing anything (task 1594)', async () => {
+    fileContents.research = REUSABLE_RESEARCH;
+    expect(await predictStatusFromExistingArtifacts(1, 'draft', false)).toBe('research_done');
+    expect(await predictStatusFromExistingArtifacts(1, 'plan_approved', false)).toBe(
+      'plan_approved',
+    );
+    expect(mockTaskUpdate).not.toHaveBeenCalled();
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+  });
+
+  test.each(['research', 'plan', 'directory'] as const)(
+    '厳密な予測では%sの読取失敗を伝播し、更新しない',
+    async (source) => {
+      const error = new Error('読取障害');
+      if (source === 'directory') mockResolveWorkflowDir.mockRejectedValueOnce(error);
+      else mockArtifactRead.mockRejectedValueOnce(error);
+      await expect(
+        predictStatusFromExistingArtifacts(
+          1,
+          source === 'plan' ? 'research_done' : 'draft',
+          true,
+          true,
+        ),
+      ).rejects.toThrow('読取障害');
+      expect(mockTaskUpdate).not.toHaveBeenCalled();
+      expect(mockRecordTransition).not.toHaveBeenCalled();
+      expect(mockReadWorkflowFile).not.toHaveBeenCalled();
+    },
+  );
+
+  test('厳密な予測は不存在と再利用可能な成果物を区別し、書戻しを呼ばない', async () => {
+    mockArtifactRead.mockResolvedValueOnce(null);
+    expect(await predictStatusFromExistingArtifacts(1, 'draft', false, true)).toBe('draft');
+    mockArtifactRead.mockResolvedValueOnce({ content: REUSABLE_RESEARCH });
+    expect(await predictStatusFromExistingArtifacts(1, 'draft', false, true)).toBe('research_done');
+    expect(mockTaskUpdate).not.toHaveBeenCalled();
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+    expect(mockReadWorkflowFile).not.toHaveBeenCalled();
   });
 
   test('leaves status unchanged when at draft with no research.md yet', async () => {
@@ -189,5 +249,41 @@ describe('reconcileStatusFromExistingArtifacts', () => {
     const result = await reconcileStatusFromExistingArtifacts(1, 'draft', true);
     expect(result).toEqual({ status: 'draft', advanced: false });
     expect(mockTaskUpdate).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-11-23: TempoRaid task 1347's verify found a counterexample to AC-5 that
+// the approved plan itself allowed; the requirement review concluded the plan
+// must be revised but its replan budget was spent
+// (requirement_replan_budget_exhausted). The task was blocked, the auto-retry
+// reset it to draft, and this reconciler fast-forwarded it to plan_created on
+// the very plan the review had rejected — a guaranteed repeat of the failure.
+describe('reconcileStatusFromExistingArtifacts — plan rejected by the requirement review', () => {
+  beforeEach(() => {
+    pendingRevisionFixture = null;
+    mockTaskUpdate.mockClear();
+    resolvedDir = { dir: '/fake/tasks/1347' };
+    fileContents = { research: REUSABLE_RESEARCH, plan: REUSABLE_PLAN };
+  });
+
+  test('does not reuse a plan.md written before the review exhausted its replan budget', async () => {
+    planUpdatedAtFixture = new Date('2026-11-23T08:00:00Z');
+    exhaustedAtFixture = new Date('2026-11-23T08:35:00Z');
+    const result = await reconcileStatusFromExistingArtifacts(1347, 'draft', true);
+    expect(result).toEqual({ status: 'research_done', advanced: true });
+  });
+
+  test('reuses a plan.md rewritten after that verdict', async () => {
+    exhaustedAtFixture = new Date('2026-11-23T08:35:00Z');
+    planUpdatedAtFixture = new Date('2026-11-23T09:10:00Z');
+    const result = await reconcileStatusFromExistingArtifacts(1347, 'draft', true);
+    expect(result).toEqual({ status: 'plan_created', advanced: true });
+  });
+
+  test('reuses the plan as before when the review never rejected it', async () => {
+    exhaustedAtFixture = null;
+    planUpdatedAtFixture = new Date('2026-11-23T08:00:00Z');
+    const result = await reconcileStatusFromExistingArtifacts(1347, 'draft', true);
+    expect(result).toEqual({ status: 'plan_created', advanced: true });
   });
 });

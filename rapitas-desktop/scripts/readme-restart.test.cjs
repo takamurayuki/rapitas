@@ -12,7 +12,10 @@ const fs = require('fs');
 const path = require('path');
 
 const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
-const devSource = fs.readFileSync(path.join(__dirname, 'dev.js'), 'utf8');
+const restartSource = fs.readFileSync(
+  path.join(__dirname, 'dev-stack', 'backend', 'restart.cjs'),
+  'utf8',
+);
 
 /** Returns the README section that documents the restart pull. */
 function restartSection() {
@@ -47,7 +50,7 @@ describe('README: restart pull', () => {
   });
 
   test('matches the implementation it describes', () => {
-    assert.match(devSource, /pullLatestOnLaunch\('restart'\)/);
+    assert.match(restartSource, /pullLatestOnLaunch\('restart'\)/);
     assert.ok(fs.existsSync(path.join(__dirname, 'dev-pull.cjs')));
   });
 });

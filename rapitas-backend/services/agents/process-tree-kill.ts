@@ -11,53 +11,26 @@
  * Not responsible for issuing the kill or the port-3001 guard — see
  * agent-process-tracker.ts.
  */
-import { execSync } from 'child_process';
 import { createLogger } from '../../config/logger';
+import { identityMismatch } from '../../../scripts/process-kill/verified-kill.cjs';
+import {
+  listWindowsProcessSnapshot,
+  type ProcessSnapshotEntry,
+} from './process-kill/process-snapshot';
+import type { ProcessIdentity } from './process-kill/verified-kill';
+
+export { listWindowsProcessSnapshot, type ProcessSnapshotEntry };
 
 const logger = createLogger('process-tree-kill');
 
-/** One process from a system snapshot. */
-export interface ProcessSnapshotEntry {
-  pid: number;
-  ppid: number;
-  cmd: string;
-}
-
 /**
- * Take a full process snapshot (pid / parent pid / command line) on Windows.
- *
- * @returns Snapshot entries, or [] when enumeration fails (fail-soft — the
- *          caller falls back to a plain `taskkill /T`) / 取得失敗時は空配列
+ * Whether `child` may be a child of `parent`: a child born before its parent
+ * belongs to an earlier holder of the parent's PID.
  */
-export function listWindowsProcessSnapshot(): ProcessSnapshotEntry[] {
-  try {
-    const raw = execSync(
-      'powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress"',
-      // NOTE: 15s timeout + 16MB buffer — a full snapshot with command lines
-      // is large, and a truncated/killed enumeration must degrade to [] rather
-      // than leave a half-parsed target set.
-      { stdio: 'pipe', timeout: 15_000, maxBuffer: 16 * 1024 * 1024 },
-    ).toString();
-    const parsed: unknown = JSON.parse(raw);
-    const rows = Array.isArray(parsed) ? parsed : [parsed];
-    const entries: ProcessSnapshotEntry[] = [];
-    for (const row of rows) {
-      if (typeof row !== 'object' || row === null) continue;
-      const r = row as Record<string, unknown>;
-      const pid = typeof r.ProcessId === 'number' ? r.ProcessId : NaN;
-      const ppid = typeof r.ParentProcessId === 'number' ? r.ParentProcessId : NaN;
-      if (!Number.isFinite(pid)) continue;
-      entries.push({
-        pid,
-        ppid: Number.isFinite(ppid) ? ppid : 0,
-        cmd: typeof r.CommandLine === 'string' ? r.CommandLine : '',
-      });
-    }
-    return entries;
-  } catch (err) {
-    logger.debug({ err }, '[process-tree-kill] snapshot enumeration failed');
-    return [];
-  }
+function plausibleChild(child: ProcessSnapshotEntry, parent: ProcessSnapshotEntry | undefined) {
+  if (!parent?.birth || !child.birth) return false;
+  if (!/^\d+$/.test(child.birth) || !/^\d+$/.test(parent.birth)) return false;
+  return BigInt(child.birth) >= BigInt(parent.birth);
 }
 
 /**
@@ -109,6 +82,8 @@ function collectAncestors(snapshot: ProcessSnapshotEntry[], pid: number): Set<nu
  * @param snapshot - Full process snapshot / プロセススナップショット
  * @param rootPid - Spawned root process id / 起動ルートのPID
  * @param workdir - Launch working directory, if known / 起動時の作業ディレクトリ
+ * @param spare - Pids the workdir match must never take: live agents and
+ *        their children (see {@link withDescendants}) / 照合から外すPID
  * @returns Target pids, root excluded (the caller decides whether the root
  *          itself is alive and killable) / ルートを除く対象PID集合
  */
@@ -116,23 +91,26 @@ export function collectKillTargets(
   snapshot: ProcessSnapshotEntry[],
   rootPid: number,
   workdir?: string,
+  spare: ReadonlySet<number> = new Set(),
 ): Set<number> {
   const targets = new Set<number>();
 
-  const childrenByParent = new Map<number, number[]>();
+  const byPid = new Map(snapshot.map((e) => [e.pid, e]));
+  const childrenByParent = new Map<number, ProcessSnapshotEntry[]>();
   for (const e of snapshot) {
     const siblings = childrenByParent.get(e.ppid);
-    if (siblings) siblings.push(e.pid);
-    else childrenByParent.set(e.ppid, [e.pid]);
+    if (siblings) siblings.push(e);
+    else childrenByParent.set(e.ppid, [e]);
   }
   const queue = [rootPid];
   while (queue.length > 0) {
     const cur = queue.shift();
     if (cur === undefined) break;
     for (const child of childrenByParent.get(cur) ?? []) {
-      if (targets.has(child)) continue; // PID-reuse cycle guard
-      targets.add(child);
-      queue.push(child);
+      if (targets.has(child.pid)) continue; // PID-reuse cycle guard
+      if (!plausibleChild(child, byPid.get(cur))) continue;
+      targets.add(child.pid);
+      queue.push(child.pid);
     }
   }
 
@@ -143,6 +121,11 @@ export function collectKillTargets(
       if (
         e.pid !== rootPid &&
         e.cmd.includes(workdir) &&
+        // NOTE: A live agent CLI names its worktree on its own command line
+        // (`codex exec --cd <worktree>`); the runtime launcher's sweep killed
+        // a running verifier that way, five times in a row (task 1527,
+        // 2026-11-22). Live agents and their children are never matched.
+        !spare.has(e.pid) &&
         !protectedAncestors.has(e.pid) &&
         !protectedRootAncestors.has(e.pid)
       ) {
@@ -176,11 +159,132 @@ export function collectKillTargets(
  *
  * @param rootPid - Process whose descendants should be remembered. / 対象プロセス
  * @param workdir - Optional launch cwd for command-line orphan matching. / 起動時cwd
- * @returns Descendant pids known at call time. / 呼び出し時点の子孫PID
+ * @returns Descendant identities known at call time. / 呼び出し時点の子孫の身元
  */
-export function captureDescendants(rootPid: number, workdir?: string): Set<number> {
-  if (process.platform !== 'win32') return new Set();
+export function captureDescendants(
+  rootPid: number,
+  workdir?: string,
+  rootIdentity?: ProcessIdentity | null,
+): ProcessIdentity[] {
+  if (process.platform !== 'win32') return [];
   const snapshot = listWindowsProcessSnapshot();
-  if (snapshot.length === 0) return new Set();
-  return collectKillTargets(snapshot, rootPid, workdir);
+  if (snapshot.length === 0) return [];
+  return toIdentities(
+    snapshot,
+    collectKillTargets(snapshot, verifiedWalkRoot(snapshot, rootPid, rootIdentity), workdir),
+  );
+}
+
+/**
+ * The root to walk descendants from: `rootPid`, unless its spawn record no
+ * longer matches the snapshot (the PID was reused), then -1 so only the
+ * command-line matches remain. A reused root's children belong to someone
+ * else (task 1575, R2).
+ *
+ * @param snapshot - Process snapshot / プロセス一覧
+ * @param rootPid - Agent CLI pid / エージェント CLI の PID
+ * @returns Root pid to walk, or -1 / 辿る起点の PID
+ */
+export function verifiedWalkRoot(
+  snapshot: ProcessSnapshotEntry[],
+  rootPid: number,
+  recorded?: ProcessIdentity | null,
+): number {
+  const row = snapshot.find((e) => e.pid === rootPid);
+  const mismatch =
+    !recorded || recorded.pid !== rootPid
+      ? 'no-identity'
+      : !row
+        ? snapshot.length
+          ? 'gone'
+          : 'table-unavailable'
+        : identityMismatch(
+            recorded,
+            {
+              ...row,
+              birth: row.birth ?? '',
+              exe: row.exe ?? '',
+            },
+            true,
+          );
+  if (mismatch && mismatch !== 'gone')
+    logger.warn(
+      { pid: rootPid, result: 'unresolved', why: mismatch },
+      '[process-tree-kill] root not verified',
+    );
+  return mismatch === null ? rootPid : -1;
+}
+
+/**
+ * Identities for snapshot pids, so a later kill can verify them.
+ *
+ * @param snapshot - Snapshot the pids came from / 取得元の一覧
+ * @param pids - Selected pids / 選んだ PID
+ * @returns Identities with birth and exe / 起動時刻と実行ファイル名つきの身元
+ */
+export function toIdentities(
+  snapshot: ProcessSnapshotEntry[],
+  pids: Iterable<number>,
+): ProcessIdentity[] {
+  const byPid = new Map(snapshot.map((e) => [e.pid, e]));
+  const out: ProcessIdentity[] = [];
+  for (const pid of pids) {
+    const e = byPid.get(pid);
+    if (e?.birth && e.exe) out.push({ pid, birth: e.birth, exe: e.exe, cmd: e.cmd, spec: 'known' });
+  }
+  return out;
+}
+
+/**
+ * The given pids plus every descendant reachable through live parent links in
+ * the snapshot.
+ *
+ * @param snapshot - Full process snapshot / プロセススナップショット
+ * @param roots - Starting pids / 起点のPID
+ * @returns The roots and their descendants / 起点と子孫のPID集合
+ */
+export function withDescendants(
+  snapshot: ProcessSnapshotEntry[],
+  roots: Iterable<number>,
+): Set<number> {
+  const byPid = new Map(snapshot.map((e) => [e.pid, e]));
+  const children = new Map<number, ProcessSnapshotEntry[]>();
+  for (const e of snapshot) {
+    const list = children.get(e.ppid);
+    if (list) list.push(e);
+    else children.set(e.ppid, [e]);
+  }
+  const out = new Set<number>();
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (out.has(cur)) continue;
+    out.add(cur);
+    for (const child of children.get(cur) ?? []) {
+      // 保護対象は親の時刻を確認できない場合も除外する。
+      const parent = byPid.get(cur);
+      if (!parent?.birth || !child.birth || plausibleChild(child, parent)) queue.push(child.pid);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a kill needs a Windows process snapshot: to find the tree when no
+ * descendants were captured, and always for a workdir sweep.
+ *
+ * NOTE: The snapshot used to be skipped whenever `knownTargets` was given, so
+ * the post-exit reap (which passes both) silently never swept its worktree
+ * (2026-11-22).
+ *
+ * @param platform - process.platform / 実行プラットフォーム
+ * @param opts - The kill options / 停止オプション
+ * @returns True when a snapshot must be taken / スナップショットが必要なら true
+ */
+export function needsProcessSnapshot(
+  platform: string,
+  opts: { workdir?: string; knownTargets?: Iterable<number> },
+): boolean {
+  if (platform !== 'win32') return false;
+  return !opts.knownTargets || !!opts.workdir;
 }

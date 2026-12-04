@@ -53,6 +53,14 @@ mock.module('node:child_process', () => ({
   ) => cb(null, { stdout: '', stderr: '' }),
 }));
 
+// Task 1687: whether a passing verify.md is under review / held at in_progress.
+let reviewGate: 'pending' | 'held' | null = null;
+mock.module('../../../../services/workflow/verify-review-pending', () => ({
+  readVerifyReviewGate: async () => reviewGate,
+}));
+const blockOnFailureMarkers = mock(async (_p: { completedPlanningPhase: boolean }) => false);
+mock.module('./success-execution-failure-block', () => ({ blockOnFailureMarkers }));
+
 const { handleSuccessfulExecution } = await import('./success-execution-handler');
 
 function params() {
@@ -77,6 +85,8 @@ beforeEach(() => {
   taskFindUnique.mockResolvedValue({ workflowStatus: 'verify_done', status: 'blocked' });
   sessionFindUnique.mockReset();
   sessionFindUnique.mockResolvedValue({ mode: null });
+  reviewGate = null;
+  blockOnFailureMarkers.mockClear();
 });
 
 describe('handleSuccessfulExecution — blocked guard', () => {
@@ -89,7 +99,23 @@ describe('handleSuccessfulExecution — blocked guard', () => {
     expect(call!.data).toMatchObject({ status: 'in-progress' });
     // The CAS — not an if on an earlier read — is what makes this safe against a
     // gate that blocks concurrently with this handler.
-    expect(call!.where).toMatchObject({ id: 632, status: { not: 'blocked' } });
+    // Task 1687: an in-progress task is not rewritten either — the write would
+    // move updatedAt under a review's receipt and fail its advance (stale_task).
+    expect(call!.where).toMatchObject({ id: 632, status: { notIn: ['blocked', 'in-progress'] } });
+  });
+
+  test('a verify.md under review at in_progress counts as a completed phase (task 1687)', async () => {
+    taskFindUnique.mockResolvedValue({ workflowStatus: 'in_progress', status: 'in-progress' });
+    reviewGate = 'pending';
+    await handleSuccessfulExecution(params());
+    expect(blockOnFailureMarkers.mock.calls[0][0].completedPlanningPhase).toBe(true);
+  });
+
+  test('an ordinary in_progress run is not a completed phase', async () => {
+    taskFindUnique.mockResolvedValue({ workflowStatus: 'in_progress', status: 'in-progress' });
+    reviewGate = null;
+    await handleSuccessfulExecution(params());
+    expect(blockOnFailureMarkers.mock.calls[0][0].completedPlanningPhase).toBe(false);
   });
 
   test('does not fall back to an unconditional update when the CAS matches nothing', async () => {

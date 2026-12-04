@@ -14,14 +14,23 @@ import {
   mkdirSync,
   readdirSync,
   readlinkSync,
-  rmdirSync,
+  realpathSync,
   rmSync,
-  symlinkSync,
-  unlinkSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createLogger } from '../../../../../config/logger';
 import { SCAN_DEPTH } from './project-manifests';
+import {
+  detachLinksSafely,
+  isManagedRoot,
+  isWorktreeLocal,
+  linkRootEntries,
+  managedRootIsUsable,
+  removeLink,
+  unlinkRootEntries,
+  type EntryResolver,
+} from './node-modules-root-entries';
+import { packagesNeedRelinkIn, workspaceResolver } from './node-modules-workspace-links';
 
 const logger = createLogger('git-operations/node-modules-link');
 
@@ -64,6 +73,9 @@ const INSTALL_MARKERS = ['.bin', '.package-lock.json', '.modules.yaml', '.yarn-s
  * @returns Whether it is a complete install / 完全なインストールか
  */
 export function holdsRealInstall(dir: string): boolean {
+  // A root this module built holds a COPY of `.modules.yaml`; that is not an
+  // install of its own and must stay eligible for re-sync.
+  if (isManagedRoot(join(dir, 'node_modules'))) return false;
   let entries: string[];
   try {
     entries = readdirSync(join(dir, 'node_modules'));
@@ -73,49 +85,30 @@ export function holdsRealInstall(dir: string): boolean {
   return entries.some((name) => INSTALL_MARKERS.includes(name));
 }
 
-/** What sits at a prospective link path. */
-export function inspectLinkPath(link: string): 'link' | 'real' | 'absent' {
+/**
+ * What sits at a prospective link path. `managed` is a real directory built by
+ * linkRootEntries (root node_modules whose entries are links).
+ */
+export function inspectLinkPath(link: string): 'link' | 'real' | 'managed' | 'absent' {
   try {
-    return lstatSync(link).isSymbolicLink() ? 'link' : 'real';
+    if (lstatSync(link).isSymbolicLink()) return 'link';
   } catch {
     return 'absent';
   }
-}
-
-/**
- * Remove a link (not its target).
- *
- * NOTE: `rmSync(..., { recursive: true })` must never be used here — on Windows
- * it descends THROUGH a junction and deletes the shared tree it points at.
- * unlink is the correct call for both POSIX symlinks and Windows junctions;
- * rmdir is the documented fallback for a junction unlink refuses.
- *
- * @param link - Link path to clear / 解除するリンクのパス
- * @returns Whether the path is now free / パスが空いたか
- */
-function removeLink(link: string): boolean {
-  for (const remove of [unlinkSync, rmdirSync]) {
-    try {
-      remove(link);
-      return true;
-    } catch {
-      /* try the next form */
-    }
-  }
-  logger.warn({ link }, '[nodeModulesLink] Could not remove a stale node_modules link');
-  return false;
+  return isManagedRoot(link) ? 'managed' : 'real';
 }
 
 /**
  * Delete a node_modules that {@link holdsRealInstall} rejected, so a link can
  * take its place.
  *
- * Safe to recurse here, unlike {@link removeLink}: this path is a real
- * directory (never a junction) whose only contents are regenerable tool caches
- * — that is what being rejected by holdsRealInstall means.
+ * キャッシュの深い位置にもリンクがあり得るため、再帰削除の前に
+ * 管理下エントリと残存リンクを個別に解除する。
  */
 function removeCacheOnlyNodeModules(link: string): boolean {
   try {
+    // A managed root holds junctions; recursing would follow them into main.
+    if (!unlinkRootEntries(link) || !detachLinksSafely(link)) return false;
     rmSync(link, { recursive: true, force: true });
     logger.info(
       `[nodeModulesLink] Removed a cache-only node_modules to link the shared tree: ${link}`,
@@ -156,6 +149,42 @@ export function discoverInstalledDirs(source: string): string[] {
 }
 
 /**
+ * Build the worktree's root node_modules as a real directory of links.
+ *
+ * pnpm 12 refuses to run recursively when this directory is itself a link, so
+ * the root alone is not linked wholesale. An old whole-directory link is
+ * replaced; a real install of the worktree's own is never touched.
+ */
+function linkManaged(
+  target: string,
+  link: string,
+  dir: string,
+  resolve: EntryResolver,
+  isPackage: boolean,
+): boolean {
+  const existing = inspectLinkPath(link);
+  if (existing === 'link') {
+    // A package-level link to somewhere other than the shared tree that still
+    // resolves is a project set up by an earlier version; keep it.
+    if (isPackage && !pointsAtShared(link, target) && holdsRealInstall(dir)) return true;
+    if (!removeLink(link)) return false;
+  } else if (existing === 'real') {
+    if (holdsRealInstall(dir)) return false;
+    if (!removeCacheOnlyNodeModules(link)) return false;
+  }
+  return linkRootEntries(target, link, resolve);
+}
+
+/** Whether `link` resolves to the shared `target` tree. */
+function pointsAtShared(link: string, target: string): boolean {
+  try {
+    return realpathSync(link) === realpathSync(target);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Link every node_modules `source` owns into `worktree`.
  *
  * A real install in the worktree is left alone; a cache-only directory is
@@ -170,34 +199,31 @@ export function discoverInstalledDirs(source: string): string[] {
  */
 export function linkNodeModules(source: string, worktree: string): string[] {
   const linked: string[] = [];
+  const resolve = workspaceResolver(source, worktree);
   for (const rel of discoverInstalledDirs(source)) {
     const target = join(source, rel, 'node_modules');
     const link = join(worktree, rel, 'node_modules');
-
-    let existing = inspectLinkPath(link);
-    if (existing === 'link') {
-      if (holdsRealInstall(join(worktree, rel))) {
-        linked.push(rel);
-        continue;
-      }
-      if (!removeLink(link)) continue;
-      existing = 'absent';
-    }
-    if (existing === 'real') {
-      if (holdsRealInstall(join(worktree, rel))) continue;
-      if (!removeCacheOnlyNodeModules(link)) continue;
-    }
-
     try {
-      mkdirSync(dirname(link), { recursive: true });
-      // 'junction' is honored on Windows (no admin needed), ignored on POSIX.
-      symlinkSync(target, link, 'junction');
-      linked.push(rel);
+      if (rel !== '') mkdirSync(dirname(link), { recursive: true });
+      if (linkManaged(target, link, join(worktree, rel), resolve, rel !== '')) linked.push(rel);
     } catch (err) {
       logger.warn({ err, link, target }, '[nodeModulesLink] Failed to link node_modules');
     }
   }
   return linked;
+}
+
+/**
+ * Whether a worktree's package-level node_modules still reaches the main
+ * checkout (one old junction, or a workspace link into the main tree), so a
+ * reused worktree must be re-linked.
+ *
+ * @param source - Project root / プロジェクトルート
+ * @param worktree - Worktree to check / 対象 worktree
+ * @returns Whether the packages must be re-linked / 張り直しが必要か
+ */
+export function packagesNeedRelink(source: string, worktree: string): boolean {
+  return packagesNeedRelinkIn(source, worktree, discoverInstalledDirs(source));
 }
 
 /**
@@ -208,15 +234,43 @@ export function linkNodeModules(source: string, worktree: string): string[] {
  * @returns Whether node_modules is usable as-is / そのまま使えるか
  */
 export function worktreeHasUsableModules(worktree: string): boolean {
-  const state = inspectLinkPath(join(worktree, 'node_modules'));
+  const nodeModules = join(worktree, 'node_modules');
+  const state = inspectLinkPath(nodeModules);
   if (state === 'absent') return false;
+  if (state === 'managed') return managedRootIsUsable(nodeModules);
   if (state === 'link') {
     try {
       // A dangling junction resolves to nothing; holdsRealInstall follows it.
-      readlinkSync(join(worktree, 'node_modules'));
+      readlinkSync(nodeModules);
     } catch {
       return false;
     }
   }
   return holdsRealInstall(worktree);
+}
+
+/**
+ * Whether a usable root node_modules still has a shape pnpm 12 refuses, so the
+ * bootstrap must re-link it even though dependencies resolve.
+ *
+ * NOTE: Two shapes, both seen on TempoRaid 1420's worktree (2026-11-24): the
+ * whole root is one junction (set up before #1717), or a managed root whose
+ * pnpm state directory was linked to the main tree's. Either way pnpm -r and
+ * --filter fail with ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH.
+ *
+ * @param worktree - Worktree to check / 対象 worktree
+ * @returns Whether the root must be re-linked / ルートの張り直しが必要か
+ */
+export function rootNeedsRelink(worktree: string): boolean {
+  const nodeModules = join(worktree, 'node_modules');
+  const state = inspectLinkPath(nodeModules);
+  if (state === 'link') return true;
+  if (state !== 'managed') return false;
+  try {
+    return readdirSync(nodeModules).some(
+      (name) => isWorktreeLocal(name) && lstatSync(join(nodeModules, name)).isSymbolicLink(),
+    );
+  } catch {
+    return false;
+  }
 }

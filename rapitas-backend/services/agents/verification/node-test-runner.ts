@@ -1,0 +1,121 @@
+/**
+ * node-test-runner
+ *
+ * Everything specific to `node --test` files in the verification gate: which
+ * files they are, the command that runs them, the reporter flags and how the
+ * TAP summary is read. Not responsible for running commands or judging a check.
+ */
+import { readFileSync } from 'fs';
+import { join, resolve } from 'path';
+import { quoteTestPaths } from './shell-safe-path';
+import { resolveVerifyTestWorkers } from './test-parallelism';
+
+const NODE_TEST_NAME_RE = /\.test\.[cm]js$/;
+/** Importing one of these means the file is not a `node --test` test. */
+const OTHER_RUNNERS = new Set(['bun:test', 'vitest', '@jest/globals', 'jest']);
+const NODE_COMMAND_RE = /^node --test(?=\s|$)/;
+
+/** TAP ends with this block; earlier `# ...` lines can be test console output. */
+const TAP_SUMMARY_RE =
+  /\n# tests (\d+)\n# suites \d+\n# pass (\d+)\n# fail (\d+)\n# cancelled (\d+)\n# skipped (\d+)\n# todo (\d+)\n# duration_ms [\d.]+\n*$/;
+
+/**
+ * Whether a `.test.cjs` / `.test.mjs` file is to be run by `node --test`: yes
+ * unless it imports another runner, since tests may reach `node:test` through
+ * a shared helper.
+ *
+ * @param projectRoot - Directory `file` is relative to / 基準ディレクトリ
+ * @param file - Test file / テストファイル
+ * @returns False for other names and other runners; true otherwise, including
+ *   unreadable files and syntax errors / 他の名前と他ランナーは false、読めない場合と構文の誤りは true
+ */
+export function isNodeTestFile(projectRoot: string, file: string): boolean {
+  if (!NODE_TEST_NAME_RE.test(file)) return false;
+  try {
+    // NOTE: scanImports finds nothing past a `#!` line, so that line is dropped first
+    // (`\s` also covers a leading byte-order mark).
+    const source = readFileSync(join(projectRoot, file), 'utf8').replace(/^\s*#!.*/, '');
+    // NOTE: Parsed, not regex-matched: a regex cannot tell code from comments and strings.
+    return !new Bun.Transpiler({ loader: 'js' })
+      .scanImports(source)
+      .some(({ path }) => OTHER_RUNNERS.has(path));
+  } catch {
+    // NOTE: A broken test must fail visibly under node, never be skipped silently.
+    return true;
+  }
+}
+
+/**
+ * Builds the command that runs exactly `files` with node's test runner.
+ *
+ * @param files - Test files relative to the cwd / 実行対象
+ * @param cores - Logical cores (defaults to this host) / 論理コア数
+ * @returns Shell command / 実行コマンド
+ */
+export function buildNodeTestCommand(files: string[], cores?: number): string {
+  const workers = resolveVerifyTestWorkers(cores);
+  const cap = workers === null ? '' : ` --test-concurrency=${workers}`;
+  // NOTE: `node`, not process.execPath — in the backend that is bun.
+  return `node --test${cap} ${quoteTestPaths(files)}`;
+}
+
+/** True for commands built by buildNodeTestCommand. */
+export function isNodeTestCommand(command: string): boolean {
+  return NODE_COMMAND_RE.test(command);
+}
+
+/**
+ * Adds a console report (spec, stdout) and a machine-readable one (TAP, file).
+ *
+ * @param command - Command from buildNodeTestCommand / 元のコマンド
+ * @param outFile - TAP destination / TAP の出力先
+ * @returns Command with reporter flags / レポーター付きコマンド
+ */
+export function withNodeReporter(command: string, outFile: string): string {
+  // NOTE: node ignores flags placed after the file arguments, so they go first.
+  return command.replace(
+    NODE_COMMAND_RE,
+    () =>
+      'node --test --test-reporter=spec --test-reporter-destination=stdout ' +
+      `--test-reporter=tap --test-reporter-destination="${outFile.replace(/\\/g, '/')}"`,
+  );
+}
+
+export type NodeTapReport = { passed: number; failed: number } | { reason: string };
+
+/**
+ * Reads the passed count from a completed TAP report of ONE test file.
+ *
+ * @param raw - TAP report content / レポート本文
+ * @param cwd - Directory the test ran in / 実行ディレクトリ
+ * @param file - The test file that was run / 実行したテストファイル
+ * @returns The count, or why it cannot be trusted / 通過件数か、読めない理由
+ */
+export function parseNodeTapReport(raw: string, cwd: string, file: string): NodeTapReport {
+  const tap = raw.replace(/\r\n/g, '\n');
+  if (!tap.startsWith('TAP version 13\n')) return { reason: 'the report is not TAP output' };
+  const summary = tap.match(TAP_SUMMARY_RE);
+  if (!summary) return { reason: 'the report has no complete summary (the run was cut off?)' };
+  const [tests, pass, fail, cancelled, skipped, todo] = summary.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  if (pass + fail + cancelled + skipped + todo !== tests) {
+    return { reason: 'the summary counts do not add up' };
+  }
+  // NOTE: A file that defines no test may be reported as one passing test named
+  // after the file itself; that entry is not a test case.
+  const target = resolve(cwd, file);
+  const selfEntries = [...tap.matchAll(/^ok \d+ - (.*)$/gm)].filter(
+    ([, name]) => resolve(cwd, name!.replace(/\\([\\#])/g, '$1')) === target,
+  ).length;
+  const passed = pass - selfEntries;
+  if (passed < 0 || passed + fail + cancelled === 0) {
+    return { reason: 'no test case was executed (no tests, or all skipped / todo)' };
+  }
+  return { passed, failed: fail + cancelled };
+}

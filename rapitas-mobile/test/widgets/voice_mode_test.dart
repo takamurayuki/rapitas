@@ -593,16 +593,18 @@ void main() {
       expect(location(), AppRoutes.notifications);
     });
 
-    testWidgets('タスクの検索バー：クリアがあればその左隣、無ければ右端', (tester) async {
+    testWidgets('タスクの検索バー：クリアがあればその左隣、無ければ右端（実行画面の検索バーと同じ）', (tester) async {
       await pumpApp(tester, '/tasks');
+      // 通常時はフィルター・検索の左隣
+      expect(tester.getRect(indicator).right, lessThanOrEqualTo(tester.getRect(find.byTooltip('検索')).left));
       await tester.tap(find.byTooltip('検索'));
       await settle(tester);
       final screen = tester.getRect(find.byType(MaterialApp).first);
       expect(tester.getRect(indicator).center.dx, closeTo(screen.right - 28, 0.01));
-      await tester.enterText(find.byType(TextField), 'abc');
+      await tester.enterText(find.byKey(const ValueKey('task-search-field')), 'abc');
       await settle(tester);
-      final clear = tester.getRect(find.widgetWithIcon(IconButton, Icons.clear));
-      expect(clear.right, closeTo(screen.right, 0.01), reason: 'クリアは従来どおり右端');
+      final clear = tester.getRect(find.byKey(const ValueKey('task-search-clear')));
+      expect(clear.right, closeTo(screen.right, 0.01), reason: 'クリアは右端');
       expect(tester.getRect(indicator).right, lessThanOrEqualTo(clear.left));
     });
 

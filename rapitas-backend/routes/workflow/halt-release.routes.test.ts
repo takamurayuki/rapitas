@@ -24,11 +24,17 @@ const releaseTaskHalt = mock(
 );
 mock.module('../../services/workflow/halt-release', () => ({
   releaseTaskHalt,
+  releaseHaltOnHumanAnswer: async () => false,
   MIN_HYPOTHESIS_CHARS: 10,
   HALT_RELEASED_CAUSE: 'halt_released',
 }));
 const recordTransition = mock(async (_p: Record<string, unknown>) => {});
 mock.module('../../services/workflow/transition-recorder', () => ({ recordTransition }));
+// Task 1537: a successful release asks the decision inbox to reconcile; never against a real DB here.
+const reconcile = mock((_reason: string) => {});
+mock.module('../../services/supervision/decision-inbox-service', () => ({
+  requestDecisionInboxReconcile: reconcile,
+}));
 
 const { default: routes } = await import('./halt-release.routes');
 
@@ -46,6 +52,7 @@ const post = (body: unknown, headers: Record<string, string> = { 'x-rapitas-sour
 beforeEach(() => {
   releaseTaskHalt.mockClear();
   recordTransition.mockClear();
+  reconcile.mockClear();
 });
 
 describe('POST /workflow/tasks/:taskId/release-halt', () => {
@@ -58,6 +65,7 @@ describe('POST /workflow/tasks/:taskId/release-halt', () => {
       previousHaltReason: 'budget_cost_exceeded',
     });
     expect(releaseTaskHalt).toHaveBeenCalledWith(5, HYPOTHESIS, 'ユーザー操作');
+    expect(reconcile).toHaveBeenCalledWith('halt-release');
   });
 
   test('refuses without the header and records the blocked attempt', async () => {
@@ -90,5 +98,12 @@ describe('POST /workflow/tasks/:taskId/release-halt', () => {
     const res = await post({ hypothesis: HYPOTHESIS });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ success: false, error: 'review_hold' });
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  test('a refused release does not reconcile the decision inbox', async () => {
+    await post({ hypothesis: HYPOTHESIS }, {});
+    await post({ hypothesis: '再試行' });
+    expect(reconcile).not.toHaveBeenCalled();
   });
 });

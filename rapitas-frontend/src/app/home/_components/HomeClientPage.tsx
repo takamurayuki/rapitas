@@ -1,32 +1,33 @@
 'use client';
 // HomeClientPage
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import React from 'react';
+import React, { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import type { Label, Theme, UserSettings } from '@/types';
-import { API_BASE_URL } from '@/utils/api';
+import type { Theme, UserSettings } from '@/types';
 import TaskSlidePanel from '@/feature/tasks/components/detail/TaskSlidePanel';
-import { useTaskDetailVisibilityStore } from '@/stores/task-detail-visibility-store';
 import { useExecutingTasksPolling } from '@/hooks/task/useExecutingTasksPolling';
 import { useAppModeStore } from '@/stores/app-mode-store';
-import { useTaskCacheStore } from '@/stores/task-cache-store';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { useTaskCompletionAnimation } from '@/feature/tasks/components/completion/TaskCompletionAnimation';
-import { useFilteredTasks } from '@/hooks/task/useFilteredTasks';
-import { useTaskSorting } from '@/hooks/task/useTaskSorting';
 import { useDebounce } from '@/hooks/common/useDebounce';
-import { useTaskAutoSync } from '@/hooks/task/useTaskAutoSync';
 import { requireAuth } from '@/contexts/AuthContext';
-import { useFilterDataStore } from '@/stores/filter-data-store';
 
 import { useHomeState } from '../_hooks/useHomeState';
 import { useThemeScroll } from '../_hooks/useThemeScroll';
 import { useHomeActions } from '../_hooks/useHomeActions';
-import { useHomeInit } from '../_hooks/useHomeInit';
 import { useHomeKeyboard } from '../_hooks/useHomeKeyboard';
 import { useHomeSyncEffects } from '../_hooks/useHomeSyncEffects';
-import { HomeToolbar } from './HomeToolbar';
-import { HomeFilterPanel } from './HomeFilterPanel';
+import { useHomeFilterHidden } from '../_hooks/useHomeFilterHidden';
+import { useRevealTaskInList } from '../_hooks/useRevealTaskInList';
+import {
+  isTodayTask,
+  useHomeBootstrap,
+  useHomeData,
+  useHomeLabels,
+  useHomeSelection,
+  useHomeTaskPanel,
+  useHomeVisibleTasks,
+} from '../_hooks/home-page';
+import { HomePageControls } from './home-page';
 import { HomeTaskList } from './HomeTaskList';
 
 function HomeClientPage() {
@@ -34,49 +35,40 @@ function HomeClientPage() {
   const searchParams = useSearchParams();
   const searchQuery = searchParams.get('search') || '';
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
-  const { showTaskDetail, hideTaskDetail } = useTaskDetailVisibilityStore();
   const appMode = useAppModeStore((state) => state.mode);
 
-  const tasks = useTaskCacheStore((s) => s.tasks);
-  const taskCacheInitialized = useTaskCacheStore((s) => s.initialized);
-  const taskCacheLoading = useTaskCacheStore((s) => s.loading);
-  // Initialization also finishes on fetch failure; readiness requires successful data.
-  const taskDataReady = useTaskCacheStore(
-    (s) => s.initialized && s.lastFetchedAt !== null && !s.loading && !s.lastError,
-  );
-  const fetchAllTasks = useTaskCacheStore((s) => s.fetchAll);
-  const fetchTaskUpdates = useTaskCacheStore((s) => s.fetchUpdates);
-
+  // NOTE: The hooks below register effects; keep their call order (labels,
+  // sync/init, ..., sync effects, keyboard, panel restore, polling).
   const {
+    tasks,
+    taskCacheInitialized,
+    taskCacheLoading,
+    taskDataReady,
+    fetchAllTasks,
+    fetchTaskUpdates,
+    fetchTasks,
     categories,
     themes,
-    isLoading: filtersLoading,
-    error: filtersError,
-    isInitialized: filtersInitialized,
-    initializeData: initializeFilterData,
-    refreshData: refreshFilterData,
+    filtersLoading,
+    filtersError,
+    filtersInitialized,
+    initializeFilterData,
+    refreshFilterData,
     shouldBackgroundRefresh,
     backgroundRefresh,
-  } = useFilterDataStore();
+  } = useHomeData();
 
   // --- Local UI state ---
+  const state = useHomeState();
   const {
     filter,
-    setFilter,
     categoryFilter,
     setCategoryFilter,
     themeFilter,
     setThemeFilter,
     priorityFilter,
-    setPriorityFilter,
     labelFilter,
     setLabelFilter,
-    isFilterExpanded,
-    setIsFilterExpanded,
-    sortBy,
-    setSortBy,
-    sortOrder,
-    setSortOrder,
     currentPage,
     setCurrentPage,
     itemsPerPage,
@@ -90,64 +82,22 @@ function HomeClientPage() {
     isSelectionMode,
     setIsSelectionMode,
     progressRingRef,
-  } = useHomeState();
+  } = state;
+  // Lifted here so the toolbar can merge the hidden filter into its band.
+  const [filterHidden, setFilterHidden] = useHomeFilterHidden();
 
   const [defaultTheme, setDefaultTheme] = useState<Theme | null>(null);
   const [globalSettings, setGlobalSettings] = useState<UserSettings | null>(null);
 
-  // Labels for the label filter row (fetched once; the filter panel scopes
-  // them to the selected theme/category).
-  const [labels, setLabels] = useState<Label[]>([]);
-  useEffect(() => {
-    fetch(`${API_BASE_URL}/labels`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: Label[]) => setLabels(Array.isArray(data) ? data : []))
-      .catch(() => setLabels([]));
-  }, []);
-
-  // Labels shown in the filter row: labels are category-scoped (2026-07
-  // migration), so resolve the active category — directly, or via the
-  // selected theme. Empty → the row is hidden.
-  const filterLabels = useMemo(() => {
-    const scopeCategoryId =
-      themeFilter !== null
-        ? (themes.find((t) => t.id === themeFilter)?.categoryId ?? null)
-        : categoryFilter;
-    if (scopeCategoryId === null) return labels;
-    return labels.filter((l) => l.categoryId === scopeCategoryId);
-  }, [labels, themeFilter, categoryFilter, themes]);
-
-  // A label filter pointing outside the current scope would silently hide
-  // every task — clear it when the theme/category scope changes.
-  useEffect(() => {
-    if (labelFilter !== null && !filterLabels.some((l) => l.id === labelFilter)) {
-      setLabelFilter(null);
-    }
-  }, [filterLabels, labelFilter, setLabelFilter]);
-
-  // fetchTasks: incremental after first load, full fetch otherwise
-  const fetchTasks = useCallback(async () => {
-    if (taskCacheInitialized) {
-      await fetchTaskUpdates();
-    } else {
-      await fetchAllTasks();
-    }
-  }, [taskCacheInitialized, fetchTaskUpdates, fetchAllTasks]);
-
-  // NOTE: skipDuringExecution was previously true, but auto-run keeps some
-  // task executing almost continuously, which silently disabled every sync
-  // trigger (interval/focus/visibility/restore) for the whole session — a
-  // just-completed task's stale badges (e.g. "次に着手" surviving past
-  // completion) then never self-corrected without a full reload. The fetch
-  // is already silent + an incremental diff, so letting it run during an
-  // execution costs nothing visible.
-  useTaskAutoSync({
-    enabled: true,
-    interval: 30000,
-    silent: true,
+  const filterLabels = useHomeLabels({
+    themes,
+    themeFilter,
+    categoryFilter,
+    labelFilter,
+    setLabelFilter,
   });
 
-  useHomeInit({
+  useHomeBootstrap({
     taskCacheInitialized,
     fetchAllTasks,
     fetchTaskUpdates,
@@ -158,7 +108,17 @@ function HomeClientPage() {
     setGlobalSettings,
   });
 
-  const { filteredTasks, statusCounts, todayTasksCounts } = useFilteredTasks({
+  const {
+    statusCounts,
+    sortedTasks,
+    completedTasksCount,
+    totalTasksCount,
+    totalPages,
+    paginatedTasks,
+    orderedIds,
+    visibleCategories,
+    themesInCategoryCount,
+  } = useHomeVisibleTasks({
     tasks,
     filter,
     categoryFilter,
@@ -167,32 +127,15 @@ function HomeClientPage() {
     labelFilter,
     searchQuery: debouncedSearchQuery,
     themes,
+    categories,
+    appMode,
+    sortBy: state.sortBy,
+    sortOrder: state.sortOrder,
+    currentPage,
+    itemsPerPage,
   });
-  const sortedTasks = useTaskSorting({
-    tasks: filteredTasks,
-    sortBy,
-    sortOrder,
-  });
-  const completedTasksCount = todayTasksCounts.completed;
-  const totalTasksCount = todayTasksCounts.total;
 
-  const {
-    themeScrollRef,
-    canScrollLeft,
-    canScrollRight,
-    isScrollNeeded,
-    scrollThemeLeft,
-    scrollThemeRight,
-  } = useThemeScroll([themes, categoryFilter]);
-
-  const isTodayTask = useCallback((task?: (typeof tasks)[number] | null) => {
-    if (!task || task.parentId) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const taskDate = new Date(task.createdAt);
-    taskDate.setHours(0, 0, 0, 0);
-    return taskDate.getTime() === today.getTime();
-  }, []);
+  const themeScroll = useThemeScroll([themes, categoryFilter]);
 
   const { triggerTaskCompletion } = useTaskCompletionAnimation(
     totalTasksCount,
@@ -213,32 +156,7 @@ function HomeClientPage() {
     fetchTasks,
   });
 
-  // Truly-empty workspace (no task at all, after the first fetch). The toolbar
-  // is hidden there — its counts and bulk-selection controls have nothing to act
-  // on, and they competed with the empty-state「タスクを作成」CTA. The FILTER
-  // panel stays: a new account already has categories (開発 / 学習), so hiding it
-  // left no way to choose the category or theme to work in before the first task
-  // existed.
-  const isEmptyWorkspace = taskCacheInitialized && tasks.length === 0;
-
-  const totalPages = Math.ceil(sortedTasks.length / itemsPerPage);
-  const paginatedTasks = sortedTasks.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage,
-  );
-
-  const visibleCategories = useMemo(() => {
-    return categories.filter((cat) => {
-      if (appMode === 'all') return true;
-      if (cat.mode === 'both') return true;
-      return cat.mode === appMode;
-    });
-  }, [categories, appMode]);
-
-  const themesInCategoryCount = useMemo(
-    () => themes.filter((t) => t.categoryId === categoryFilter).length,
-    [themes, categoryFilter],
-  );
+  const revealTask = useRevealTaskInList({ orderedIds, itemsPerPage, setCurrentPage });
 
   useHomeSyncEffects({
     filter,
@@ -268,41 +186,14 @@ function HomeClientPage() {
   });
 
   const { setTaskLoading, isTaskExecuting } = useExecutionStateStore();
-  const openTaskPanel = useCallback(
-    (taskId: number) => {
-      setTaskLoading(taskId);
-      setSelectedTaskId(taskId);
-      setIsPanelOpen(true);
-      showTaskDetail();
-      // NOTE: Encode the open panel in the URL so router.back() from the note split view
-      // returns here with ?panel=taskId, allowing the mount effect below to re-open it.
-      router.replace(
-        `/?panel=${taskId}${searchQuery ? `&search=${encodeURIComponent(searchQuery)}` : ''}`,
-      );
-    },
-    [router, searchQuery, showTaskDetail, setSelectedTaskId, setIsPanelOpen, setTaskLoading],
-  );
-
-  const closeTaskPanel = useCallback(() => {
-    setIsPanelOpen(false);
-    hideTaskDetail();
-    setTimeout(() => setSelectedTaskId(null), 300);
-    // Remove panel param from URL, preserving other params (e.g. ?search=).
-    const params = new URLSearchParams(window.location.search);
-    params.delete('panel');
-    const qs = params.toString();
-    router.replace('/' + (qs ? `?${qs}` : ''));
-  }, [router, hideTaskDetail, setIsPanelOpen, setSelectedTaskId]);
-
-  // Restore slide panel after returning from the note split view via router.back().
-  useEffect(() => {
-    const panelTaskId = searchParams.get('panel');
-    if (panelTaskId) {
-      openTaskPanel(Number(panelTaskId));
-    }
-    // NOTE: [] is intentional — runs once on mount only to restore URL-encoded panel state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const { openTaskPanel, closeTaskPanel } = useHomeTaskPanel({
+    router,
+    searchParams,
+    searchQuery,
+    setSelectedTaskId,
+    setIsPanelOpen,
+    setTaskLoading,
+  });
 
   // NOTE: Poll only to reflect executing state onto task cards (spinner). Do NOT
   // auto-open the detail panel on execution — its backdrop covered the list and
@@ -310,22 +201,14 @@ function HomeClientPage() {
   // manually via onTaskClick when they want to watch progress.
   useExecutingTasksPolling({ interval: 5000 });
 
-  const handleSelectAll = () => {
-    // Auto-executing tasks are excluded — bulk status change mid-execution
-    // could cause the agent to misbehave (see TaskCard's disabled checkbox).
-    const selectableTasks = paginatedTasks.filter((t) => !isTaskExecuting(t.id));
-    const allSelected = selectedTasks.size === selectableTasks.length && selectableTasks.length > 0;
-    if (allSelected) {
-      setSelectedTasks(new Set());
-      setIsSelectionMode(false);
-    } else setSelectedTasks(new Set(selectableTasks.map((t) => t.id)));
-  };
-
-  // The toolbar auto-execution toggle controls the ACTIVE development theme's
-  // auto-run. Resolve the selected (or default) theme and gate on isDevelopment;
-  // null hides the toggle for non-dev themes.
-  const selectedThemeForAutoRun = themes.find((th) => th.id === themeFilter) ?? defaultTheme;
-  const autoRunTheme = selectedThemeForAutoRun?.isDevelopment ? selectedThemeForAutoRun : null;
+  const { handleSelectAll, handleToggleSelectionMode } = useHomeSelection({
+    paginatedTasks,
+    selectedTasks,
+    setSelectedTasks,
+    isSelectionMode,
+    setIsSelectionMode,
+    isTaskExecuting,
+  });
 
   // --- Render ---
   // NOTE: scrollbar-thin (hover-only thin bar) — without it a bare
@@ -344,67 +227,33 @@ function HomeClientPage() {
           sm:py-4 / mb-4 / mt-6 a page of ten tasks overflowed a maximised
           1080p window on a day with something due (#1539). */}
       <div className="mx-auto max-w-6xl px-3 sm:px-4 md:px-6 pt-3 pb-1">
-        <>
-          {!isEmptyWorkspace && (
-            <HomeToolbar
-              completedTasksCount={completedTasksCount}
-              totalTasksCount={totalTasksCount}
-              hasVisibleTasks={!taskCacheInitialized || sortedTasks.length > 0}
-              isSelectionMode={isSelectionMode}
-              selectedTasksSize={selectedTasks.size}
-              paginatedTasks={paginatedTasks}
-              themeFilter={themeFilter}
-              defaultThemeId={defaultTheme?.id}
-              autoRunTheme={autoRunTheme}
-              onBulkUpdateStatus={bulkUpdateStatus}
-              onBulkDelete={bulkDelete}
-              onSelectAll={handleSelectAll}
-              onToggleSelectionMode={() => {
-                setIsSelectionMode(!isSelectionMode);
-                setSelectedTasks(new Set());
-              }}
-            />
-          )}
-
-          {!isSelectionMode && (
-            <HomeFilterPanel
-              categories={categories}
-              themes={themes}
-              categoryFilter={categoryFilter}
-              themeFilter={themeFilter}
-              filter={filter}
-              priorityFilter={priorityFilter}
-              labels={filterLabels}
-              labelFilter={labelFilter}
-              sortBy={sortBy}
-              sortOrder={sortOrder}
-              appMode={appMode}
-              globalSettings={globalSettings}
-              filtersLoading={filtersLoading}
-              filtersError={filtersError}
-              isFilterExpanded={isFilterExpanded}
-              isScrollNeeded={isScrollNeeded}
-              canScrollLeft={canScrollLeft}
-              canScrollRight={canScrollRight}
-              statusCounts={{ ...statusCounts, all: statusCounts.all ?? 0 }}
-              themeScrollRef={themeScrollRef as React.RefObject<HTMLDivElement>}
-              onCategoryChange={(catId, newThemeId) => {
-                setCategoryFilter(catId);
-                setThemeFilter(newThemeId);
-              }}
-              onThemeChange={setThemeFilter}
-              onFilterChange={setFilter}
-              onPriorityChange={setPriorityFilter}
-              onLabelChange={setLabelFilter}
-              onSortByChange={setSortBy}
-              onSortOrderToggle={() => setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'))}
-              onFilterExpandedToggle={() => setIsFilterExpanded(!isFilterExpanded)}
-              onScrollLeft={scrollThemeLeft}
-              onScrollRight={scrollThemeRight}
-              onRetry={refreshFilterData}
-            />
-          )}
-        </>
+        <HomePageControls
+          state={state}
+          themeScroll={themeScroll}
+          taskCount={tasks.length}
+          taskCacheInitialized={taskCacheInitialized}
+          sortedTasksCount={sortedTasks.length}
+          completedTasksCount={completedTasksCount}
+          totalTasksCount={totalTasksCount}
+          paginatedTasks={paginatedTasks}
+          categories={categories}
+          themes={themes}
+          filterLabels={filterLabels}
+          statusCounts={statusCounts}
+          appMode={appMode}
+          globalSettings={globalSettings}
+          defaultTheme={defaultTheme}
+          filtersLoading={filtersLoading}
+          filtersError={filtersError}
+          filterHidden={filterHidden}
+          setFilterHidden={setFilterHidden}
+          onRetry={refreshFilterData}
+          onRevealTask={revealTask}
+          onBulkUpdateStatus={bulkUpdateStatus}
+          onBulkDelete={bulkDelete}
+          onSelectAll={handleSelectAll}
+          onToggleSelectionMode={handleToggleSelectionMode}
+        />
 
         <HomeTaskList
           paginatedTasks={paginatedTasks}

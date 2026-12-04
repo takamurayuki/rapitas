@@ -35,6 +35,7 @@ import {
   type RapiDrag,
   type Viewport,
 } from './drag';
+import { useFlyFrom } from '../split/useFlyFrom';
 
 /**
  * How big the avatar is drawn in the corner, overriding the drawing's own
@@ -67,6 +68,8 @@ const TAG_COLOR: Record<Exclude<RapiAvatarState, 'idle'>, string> = {
 
 export interface RapiAvatarDockProps extends Omit<RapiAvatarProps, 'className' | 'style'> {
   /** 吹き出しの本文。idle のときは表示しない */
+  // NOTE: The per-task `lines` list (2026-11-20) was removed 2026-11-21: the
+  // home page's auto-run strip shows the running task and its phase now.
   message?: string;
   /** アバタークリック時（詳細パネルを開く等） */
   onClick?: () => void;
@@ -78,14 +81,27 @@ export interface RapiAvatarDockProps extends Omit<RapiAvatarProps, 'className' |
     RapiDrag,
     'position' | 'viewport' | 'grabbed' | 'dropKey' | 'handlers' | 'consumeClick'
   >;
+  /**
+   * Where she was drawn just before she came back from the split pane, so she
+   * walks home from there. No hop on the way back. / 分割表示から戻る前の位置
+   */
+  flyFrom?: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'> | null;
 }
 
 /** The fallback viewport only decides which side the bubble is on. */
 const WIDE: Viewport = { width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY };
 
-export function RapiAvatarDock({ message, onClick, drag, ...avatar }: RapiAvatarDockProps) {
+export function RapiAvatarDock({
+  message,
+  onClick,
+  drag,
+  flyFrom = null,
+  ...avatar
+}: RapiAvatarDockProps) {
   const label = useStateLabel();
   const name = useAvatarName();
+  const self = useRef<HTMLButtonElement>(null);
+  useFlyFrom(self, flyFrom, false);
 
   // ラピ jumps a little when poked. The timing lives here rather than in the
   // drawing so the drawing stays a pure function of its props.
@@ -127,6 +143,7 @@ export function RapiAvatarDock({ message, onClick, drag, ...avatar }: RapiAvatar
   }, [onClick, consumeClick]);
   const dark = avatar.theme === 'dark';
   const showBubble = avatar.state !== 'idle' && !!message;
+  const spoken = message;
 
   const position: AvatarPosition = drag?.position ?? DEFAULT_POSITION;
   const viewport = drag?.viewport ?? WIDE;
@@ -188,6 +205,7 @@ export function RapiAvatarDock({ message, onClick, drag, ...avatar }: RapiAvatar
         )}
       </div>
       <button
+        ref={self}
         type="button"
         onClick={poke}
         {...drag?.handlers}
@@ -195,7 +213,7 @@ export function RapiAvatarDock({ message, onClick, drag, ...avatar }: RapiAvatar
         // Marked so the panel's close-on-outside-click can skip her: closing
         // on pointerdown here would be undone by her own toggle on the click.
         data-rapi-avatar="true"
-        aria-label={`${name} ${label(avatar.state)}${message ? `: ${message}` : ''}`}
+        aria-label={`${name} ${label(avatar.state)}${spoken ? `: ${spoken}` : ''}`}
         style={{
           pointerEvents: 'auto',
           background: 'transparent',

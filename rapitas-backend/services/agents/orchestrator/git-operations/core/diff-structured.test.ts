@@ -360,3 +360,49 @@ describe('getDiff — resolveBaseRef fetches origin/<branch> itself (task 516: n
     expect(localDevelop).toBe(rootSha);
   });
 });
+
+// Task 1583 F4: the verifier-round caller needs "could not get the diff" apart
+// from "nothing changed"; every default caller keeps the old [] contract.
+describe('getDiff — strict mode reports a failed fetch (task 1583)', () => {
+  let repoDir: string;
+  let notGitDir: string;
+  beforeEach(() => {
+    repoDir = mkdtempSync(join(tmpdir(), 'getdiff-strict-'));
+    for (const cmd of [
+      'git init -q',
+      'git config user.email "t@e.com"',
+      'git config user.name "T"',
+    ])
+      execSync(cmd, { cwd: repoDir });
+    writeFileSync(join(repoDir, 'a.txt'), 'a\n');
+    execSync('git add a.txt', { cwd: repoDir });
+    execSync('git commit -q -m init', { cwd: repoDir });
+    writeFileSync(join(repoDir, 'b.txt'), 'b\n');
+    notGitDir = mkdtempSync(join(tmpdir(), 'getdiff-notgit-'));
+  }, 30_000);
+  afterEach(() => {
+    rmSync(repoDir, { recursive: true, force: true });
+    rmSync(notGitDir, { recursive: true, force: true });
+  });
+
+  test('a missing directory: strict throws, default and strict:false return []', async () => {
+    await expect(getDiff('/nope/strict', () => false, null, { strict: true })).rejects.toThrow(
+      /^getDiff\(strict\): working directory missing/,
+    );
+    expect(await getDiff('/nope/strict', () => false)).toEqual([]);
+    expect(await getDiff('/nope/strict', () => false, null, { strict: false })).toEqual([]);
+  });
+
+  test('a directory that is not a git repo: strict throws, default returns []', async () => {
+    await expect(getDiff(notGitDir, () => true, null, { strict: true })).rejects.toThrow(
+      /^getDiff\(strict\): /,
+    );
+    expect(await getDiff(notGitDir, () => true)).toEqual([]);
+  });
+
+  test('a real repo: strict returns the same list as the default', async () => {
+    const strict = await getDiff(repoDir, undefined, null, { strict: true });
+    expect(strict.map((f) => f.filename)).toEqual(['b.txt']);
+    expect(strict).toEqual(await getDiff(repoDir));
+  });
+});

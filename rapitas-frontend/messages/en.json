@@ -160,12 +160,6 @@
       "networkError": "A network error occurred",
       "googleAuthUrlFailed": "Failed to get the Google authentication URL"
     },
-    "loginForm": {
-      "usernameRequired": "Please enter your username",
-      "passwordRequired": "Please enter your password",
-      "passwordTooShort": "Password must be at least 6 characters",
-      "loginError": "An error occurred while logging in"
-    },
     "useSse": {
       "connectionError": "An error occurred with the SSE connection",
       "connectionErrorDetail": "A connection error occurred. Please check your network connection.",
@@ -186,10 +180,6 @@
     "useIdeaBox": {
       "fetchFailed": "Failed to fetch ideas",
       "submitFailed": "Failed to submit idea"
-    },
-    "useReportGenerator": {
-      "generateFailed": "Failed to generate the report ({status})",
-      "generateError": "An error occurred while generating the report"
     },
     "useScheduleReminders": {
       "eventAtTime": "You have an event at {time}"
@@ -337,6 +327,7 @@
     "sortOldest": "Oldest",
     "sortPriority": "Priority",
     "sortDeadline": "Deadline",
+    "sortDueDate": "Due date",
     "viewList": "List view",
     "viewKanban": "Kanban view",
     "statusTodo": "To Do",
@@ -392,11 +383,17 @@
     "categoryFilter": {
       "addCategory": "Add category"
     },
+    "filterPanel": {
+      "hide": "Hide",
+      "show": "Show filters",
+      "showShort": "Show"
+    },
     "autoExecutionMode": {
       "startTitle": "Automatically run this theme's To Do tasks in order",
       "stopTitle": "Stop auto-run",
       "paused": "Paused",
-      "runningLabel": "Auto-run active"
+      "runningLabel": "Auto-run active",
+      "start": "Start"
     },
     "todayTaskProgress": {
       "remainingCount": "{count} remaining",
@@ -473,6 +470,9 @@
         "auto_verifier": "Auto verifier",
         "other": "Other"
       }
+    },
+    "toolbarGroup": {
+      "autoRun": "Auto-run"
     }
   },
   "task": {
@@ -675,7 +675,8 @@
       "autoRunNextUp": "Next up",
       "autoRunNextUpTooltip": "Auto-run has picked this task, but no agent has started yet. The time shown is elapsed since the last update.",
       "autoRunQueued": "Queued",
-      "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task"
+      "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
+      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes"
     },
     "suggestionCard": {
       "category": {
@@ -1434,6 +1435,9 @@
     },
     "autoRunSettingsCard": {
       "description": "Settings for how task auto-run behaves.",
+      "maxConcurrencyLabel": "Auto-runs at the same time",
+      "maxConcurrencyDescription": "How many auto-run tasks may run at once across all themes (1-4). When a slot frees up, the theme with the higher auto-run priority picks its next task first.",
+      "maxConcurrencyEnvOverride": "Running with {value} because the AUTO_RUN_GLOBAL_MAX_CONCURRENCY environment variable is set. This setting takes effect once the variable is removed.",
       "backlogLimitLabel": "Auto-create from concerns/ideas (cap)",
       "backlogLimitDescription": "When auto-run runs out of tasks, automatically creates tasks from the concern backlog (or the idea box once resolved). Per-theme cap on simultaneous creation. 0 disables it.",
       "repairLimitLabel": "Verify-failure retry count (self-repair loop cap)",
@@ -1449,7 +1453,10 @@
       "selfRefillWindowDescription": "Runs the backlog self-refill (concerns/ideas → tasks) at most once a day, not before this time (high/urgent concerns are filed regardless). Clear it to disable self-refill.",
       "selfRefillWindowDisable": "Disable",
       "selfRefillWindowDisabled": "Disabled (no self-refill)",
-      "savingSuffix": " (saving…)"
+      "savingSuffix": " (saving…)",
+      "maxConcurrencyPerThemeLabel": "Auto-run tasks per theme",
+      "maxConcurrencyPerThemeDescription": "How many tasks one theme may run at once when their planned files do not collide (1–4, default 1). Never more than the limit above. A 2nd or later task is chosen only when its planned files, folders and dependencies do not overlap a running task.",
+      "maxConcurrencyPerThemeEnvOverride": "Running with {value} because the AUTO_RUN_THEME_MAX_CONCURRENCY environment variable is set. This setting takes effect once the variable is removed."
     },
     "executionDashboardSettingsCard": {
       "title": "Execution Dashboard",
@@ -1688,243 +1695,6 @@
     "newGroupName": "New group",
     "groupNamePlaceholder": "Group name"
   },
-  "rapiAvatar": {
-    "name": "Rapi",
-    "idle": "Idle",
-    "thinking": "Thinking",
-    "running": "Running",
-    "waiting": "Awaiting approval",
-    "done": "Done",
-    "error": "Error",
-    "message": {
-      "thinking": "Working out what to do.",
-      "running": "{count, plural, =1 {An agent is running.} other {# agents are running in parallel.}}",
-      "waiting": "A task is waiting for your approval.",
-      "done": "A task just finished.",
-      "error": "A task was blocked."
-    },
-    "intake": {
-      "title": "Ask Rapi",
-      "placeholder": "Say what you want to do (e.g. urgent fix the rapitas avatar 2 hours)",
-      "propose": "Draft it",
-      "proposing": "Reading that…",
-      "draftHeading": "File this?",
-      "file": "File it",
-      "filing": "Filing…",
-      "filed": "Filed",
-      "openFiled": "Open",
-      "discard": "Discard",
-      "error": "That did not work. Try again.",
-      "chooseTheme": "Choose a theme",
-      "unset": "Not set",
-      "field": {
-        "title": "Title",
-        "description": "Description",
-        "theme": "Theme",
-        "priority": "Priority",
-        "dueDate": "Due",
-        "estimatedHours": "Estimate (hours)",
-        "acceptanceCriteria": "Done when"
-      },
-      "reason": {
-        "matchedThemeName": "you wrote \"{value}\"",
-        "parsedFromText": "read from your text"
-      },
-      "priority": {
-        "urgent": "Urgent",
-        "high": "High",
-        "medium": "Medium",
-        "low": "Low"
-      },
-      "unclear": "Rapi could not work these out",
-      "fellBackToPatterns": "I could not read that properly, so these fields are guessed from how it was written. Check them carefully."
-    },
-    "cleanup": {
-      "title": "Clear tasks away",
-      "placeholder": "Say what to remove (e.g. duplicates, finished investigations)",
-      "propose": "Find candidates",
-      "looking": "Looking…",
-      "weighed": "Chosen from the {considered} most recent",
-      "remove": "Delete {count}",
-      "removing": "Deleting…",
-      "cancel": "Cancel",
-      "removed": "Deleted {count}",
-      "keptBack": "{count} could not be deleted (protected, or already gone)",
-      "undo": "Undo",
-      "unavailable": "I could not come up with candidates. Try narrowing by condition instead.",
-      "error": "That did not work. Try again."
-    },
-    "mode": {
-      "chat": "Talk",
-      "watch": "Needs you",
-      "create": "Add a task",
-      "ask": "Find tasks",
-      "consult": "This task",
-      "tidy": "Tidy up",
-      "roadmap": "Plan it out",
-      "change": "Change"
-    },
-    "roadmap": {
-      "title": "Plan it out",
-      "thinking": "Thinking it through…",
-      "unavailable": "I could not put a plan together. Try saying it more concretely.",
-      "failedDrafting": "I could not put the plan together ({detail})",
-      "failedCreating": "I could not create the tasks ({detail})",
-      "retry": "Try again",
-      "placement": "Theme: {theme} · Project: {project}",
-      "isNew": " (new)",
-      "noProject": "none",
-      "research": "Look the candidates up",
-      "researching": "Searching… (about a minute)",
-      "foundCandidates": "Found {count}, each with its source. Anything not established is left blank.",
-      "unresolvedAxes": "Nothing found for: {axes}",
-      "refine": "Plan it from these answers",
-      "deadline": "Deadline: {date}",
-      "create": "Create {count} from this plan",
-      "creating": "Creating…",
-      "created": "Created {count}.",
-      "stoppedAfter": "Stopped after {count}. The rest were not created.",
-      "noteWritten": "The assumptions and decisions are in a note.",
-      "progress": "{current} / {total}"
-    },
-    "greeting": "I am ラピ, the agent that works on rapitas with you. What are we doing today? Just write it in the box below.",
-    "prompt": {
-      "label": "Tell ラピ",
-      "placeholder": "Just say what you want to do",
-      "thinking": "Reading that…",
-      "cancel": "Cancel",
-      "ratherPlan": "Plan it out instead",
-      "send": "Send",
-      "hint": "Enter to send, Shift+Enter for a new line",
-      "failed": "Could not send that. Wait a moment and send it again."
-    },
-    "tidy": {
-      "byCondition": "By condition",
-      "byJudgement": "Let me pick",
-      "conditionHint": "Narrow by status and age, then choose from the list.",
-      "judgementHint": "I look over the recent tasks and point out duplicates and dead weight."
-    },
-    "watch": {
-      "title": "Waiting for you",
-      "looking": "Looking…",
-      "again": "Look again",
-      "failed": "Could not look.",
-      "allClear": "Nothing needs a hand right now.",
-      "needHand": "{count} waiting for a hand",
-      "waitingDays": "{days}d",
-      "showing": "Showing {shown} of them",
-      "category": {
-        "held": "Held out of auto-run",
-        "noTheme": "No theme",
-        "blocked": "Blocked",
-        "stalled": "In progress but stalled",
-        "overdue": "Overdue"
-      },
-      "why": {
-        "held": "Never selected, so nothing happens until it is released",
-        "noTheme": "Invisible to auto-run's selection, so it is never picked",
-        "blocked": "Not retried blindly by design — a manual retry is the way out",
-        "stalled": "In progress, but nothing has touched it for days",
-        "overdue": "Past its due date and not finished"
-      }
-    },
-    "consult": {
-      "about": "About “{title}”",
-      "noTask": "Open a task and you can talk about it here.",
-      "loading": "Loading…",
-      "loadFailed": "That task could not be loaded."
-    },
-    "bulk": {
-      "title": "Clear by condition",
-      "theme": "Theme",
-      "anyTheme": "All themes",
-      "status": "Status",
-      "statusLabel": {
-        "cancelled": "Cancelled",
-        "done": "Done",
-        "blocked": "Blocked",
-        "todo": "To do"
-      },
-      "age": "Last updated",
-      "anyAge": "Any age",
-      "olderThan": "Over {days} days ago",
-      "preview": "Count matches",
-      "counting": "Counting…",
-      "matched": "{total} matched",
-      "noMatches": "Nothing matched. Try loosening the conditions.",
-      "truncated": "Showing {shown} of them. Run again after deleting for the rest.",
-      "protectedExcluded": "{count} protected tasks are excluded",
-      "remove": "Delete {count}",
-      "removingBatch": "Deleting… {done}/{of}",
-      "cancel": "Cancel",
-      "removed": "Deleted {count}",
-      "keptBack": "{count} could not be deleted",
-      "undo": "Undo {count}",
-      "error": "That did not work. Try again."
-    },
-    "ask": {
-      "title": "Ask Rapi",
-      "placeholder": "e.g. what is blocked in rapitas? / how many done tasks are 90 days old?",
-      "ask": "Ask",
-      "asking": "Looking…",
-      "found": "{total} found",
-      "readAs": "Read as: {as}",
-      "withinDays": "within {days} days",
-      "beforeDays": "over {days} days ago",
-      "showing": "showing {shown}",
-      "unavailable": "I could not make sense of that. Try putting it another way.",
-      "error": "That did not work. Try again."
-    },
-    "change": {
-      "title": "Change a task",
-      "thinking": "Reading…",
-      "hint": "e.g. \"Mark the login bug done\", \"Raise the CSV export priority\"",
-      "unclear": "What I could not tell",
-      "error": "That did not work. Please try again.",
-      "task": "Task",
-      "apply": "Make this change",
-      "applying": "Changing…",
-      "cancel": "Cancel",
-      "applied": "Changed.",
-      "undo": "Undo",
-      "undone": "Undone.",
-      "conflict": "Cannot undo: changed since by someone else: {fields}",
-      "field": {
-        "status": "Status",
-        "priority": "Priority",
-        "themeId": "Theme",
-        "dueDate": "Due date"
-      },
-      "value": {
-        "todo": "To do",
-        "in-progress": "In progress",
-        "done": "Done",
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High",
-        "urgent": "Urgent",
-        "none": "None"
-      }
-    },
-    "spaces": {
-      "untitled": "New conversation",
-      "switch": "Switch conversation",
-      "startNew": "Start a new conversation",
-      "archived": "{kind} card (saved on mobile)",
-      "kind": {
-        "answer": "Answer",
-        "change": "Change",
-        "roadmap": "Plan",
-        "tidy": "Tidy",
-        "companion": "Companion"
-      },
-      "problem": {
-        "load": "Could not load this conversation.",
-        "save": "Could not save the conversation. It will be tried again as you keep talking.",
-        "limit": "There are too many conversations. Delete an old one to save this."
-      }
-    }
-  },
   "shortcuts": {
     "title": "Shortcut Settings",
     "description": "Manage global shortcuts and in-app shortcuts",
@@ -2044,7 +1814,7 @@
     "metrics": "Usage",
     "metricsSubtitle": "Usage statistics per agent",
     "pageTitle": "AI Agent Management",
-    "pageSubtitle": "Assign AI agents to each workflow phase and manage collaborative development",
+    "pageSubtitle": "Each workflow phase runs on a configuration built automatically from the usable providers",
     "noActiveAgents": "No active agents",
     "custom": "Custom",
     "confirmDelete": "Delete agent \"{name}\"?",
@@ -2058,10 +1828,10 @@
     "registeredAgents": "Registered Agents",
     "agent": "Agent",
     "workflowRoles": "Workflow Role Settings",
-    "workflowRolesDescription": "Configure AI agents and models for each phase.",
+    "workflowRolesDescription": "The agent and model of each phase are chosen automatically from the usable providers and the model tier table. Here you turn phases on or off and pick their system prompt.",
     "howToUse": "How to Use Workflow",
-    "step1Title": "Set Roles",
-    "step1Description": "Assign AI agents and models to each phase",
+    "step1Title": "Make providers usable",
+    "step1Description": "Log in to Claude Code or Codex and it joins the configuration automatically",
     "step2Title": "Start from Task",
     "step2Description": "Start workflow from task detail and execute each phase",
     "step3Title": "Approve and Complete",
@@ -2170,6 +1940,7 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "hostCpuNote": "Host-wide CPU usage. Not attributed to any specific theme.",
+      "rapitasCpuNote": "The gate uses the total CPU of the processes rapitas started (backend, agents, verification), averaged over the last {minutes} min. The host-wide value is for reference.",
       "currentCpu": "Current CPU usage",
       "threshold": "Threshold",
       "effectiveMaxConcurrency": "Effective concurrency",
@@ -2256,16 +2027,14 @@
       "defaultMessage": "An unexpected error occurred.",
       "retry": "Retry"
     },
-    "globalProviderPreference": {
-      "title": "Default Agent",
-      "subtitle": "Preferred provider for auto-selection. Used when a role has no individual override.",
-      "recheckTitle": "Re-probe CLI / API and discard cache",
-      "recheckButton": "Recheck",
-      "checking": "Checking…",
-      "available": "✓ Responding ({count} models detected)",
-      "noResponse": "No response",
-      "rechecking": "Rechecking… ({count}/{max})",
-      "footerNote": "Only checks whether the CLI responds (API keys are not checked; 5-minute cache)"
+    "phaseRouting": {
+      "title": "Usable providers",
+      "subtitle": "Where each phase runs is decided automatically from these providers and the model tier table",
+      "usable": "Usable",
+      "unavailable": "Unavailable",
+      "cooled": "Paused",
+      "loading": "Checking",
+      "failed": "Could not check"
     },
     "skipPermissionToggle": {
       "title": "Skip agent permission prompts",
@@ -2844,10 +2613,12 @@
     "researchTab": "Research",
     "qaTab": "Q&A",
     "planTab": "Plan",
+    "implementTab": "Implementation",
     "verifyTab": "Verify",
     "researchEmpty": "AI agent will generate research.md when research is executed",
     "questionEmpty": "AI agent will generate question.md if there are unclear points",
     "planEmpty": "AI agent will generate plan.md after research is complete",
+    "implementEmpty": "Changed files appear here once implementation starts",
     "verifyEmpty": "AI agent will generate verify.md after implementation is complete",
     "startImplementation": "Start implementation",
     "runAutoVerification": "Run auto verification",
@@ -2973,30 +2744,20 @@
       "tierComprehensiveDesc": "Large features, architecture changes",
       "loading": "Loading role settings...",
       "complexityRangeLabel": "Complexity range this workflow applies to",
-      "lightweightMaxLabel": "Lightweight complexity max",
-      "standardRangeAutoComputed": "(auto-computed from the lightweight/comprehensive settings)",
-      "comprehensiveMinLabel": "Comprehensive complexity min",
       "tierRolesCount": "Roles run in this tier ({count} phases)",
-      "autoSelect": "Auto-select",
+      "autoSelect": "Automatic",
       "enableRoleLabel": "Enable {role}",
-      "autoSelectMode": "Auto-select mode",
-      "autoSelectModeDesc": "Automatically picks the best model based on task complexity and budget",
-      "preferredProviderLabel": "Preferred provider (tiebreaker within the same performance tier)",
-      "followDefaultSetting": "Follow the default setting",
-      "crossProviderOption": "Cross-provider (pick a different AI than the previous phase)",
-      "crossProviderHint": "Choosing \"cross-provider\" evaluates with a different AI than the previous phase, reducing self-bias",
-      "defaultProviderHint": "Uses the global setting (\"Default AI provider\" in /settings), or can be overridden per role",
-      "aiAgentLabel": "AI agent",
-      "modelLabel": "Model",
-      "noAgentSelected": "No agent selected",
-      "noModelsAvailable": "No models available",
-      "selectModel": "Select a model",
+      "autoSelectMode": "The agent and model are chosen automatically",
       "systemPromptLabel": "System prompt",
       "default": "Default",
       "inputLabel": "Input:",
       "outputLabel": "Output:",
       "userApproval": "User approval",
-      "local": "local"
+      "autoRuleLoading": "Checking which providers this host can run",
+      "autoRuleFollowUpstream": "Chosen from the usable providers by the model tier table, preferring the provider of the previous phase",
+      "autoRuleDifferentProvider": "Runs on a different provider from the implementation, at the implementer’s tier or above",
+      "autoRuleDifferentProviderUnavailable": "No other provider is usable, so verification runs on the implementation’s provider. It switches automatically once one such as Codex is usable",
+      "complexityRangeFixed": "(fixed. A lightweight task with open items after research is promoted to standard)"
     },
     "statusIndicator": {
       "researching": "Researching",
@@ -3059,6 +2820,7 @@
       "autoApproveTooltipOff": "Auto-approve plan: OFF (manual approval required)",
       "autoApproveBadge": "Auto-approve {state}",
       "workflowDisabledToggle": {
+        "offChip": "No workflow",
         "onTooltip": "Workflow: OFF (implements directly, without research.md / plan.md)",
         "offTooltip": "Workflow: ON (runs the research / plan / verify phases as usual)",
         "lockedTooltip": "This can't be changed once the task's execution has started",
@@ -3070,13 +2832,7 @@
         "phase": {
           "research": "research (research.md)",
           "plan": "plan (plan.md)"
-        },
-        "severity": {
-          "high": "High",
-          "medium": "Medium",
-          "low": "Low"
-        },
-        "reasonsCount": "{count} issue(s)"
+        }
       },
       "criticHistory": {
         "title": "Quality gate history",
@@ -3206,7 +2962,9 @@
         "changeSet": "{files} file(s) changed (+{additions}/-{deletions})",
         "changeSetNone": "No commit data",
         "unavailableNote": "Test pass-rate delta and learning velocity cannot be computed with current data (no guessed or placeholder values are shown)"
-      }
+      },
+      "complexityPending": "Complexity -",
+      "complexityPendingTooltip": "Complexity is not assessed yet (the researcher assesses it)"
     },
     "planRevision": {
       "cta": "Request a revision",
@@ -3216,6 +2974,32 @@
       "submit": "Send request",
       "submitting": "Sending...",
       "failed": "Could not send the revision request"
+    },
+    "statusChange": {
+      "cta": "Change status",
+      "title": "Change the workflow status",
+      "current": "Current status",
+      "next": "New status",
+      "selectPlaceholder": "Select a status",
+      "reason": "Reason (required)",
+      "noteRunning": "A running phase is not stopped. Its result may overwrite the status.",
+      "noteVerifyDone": "Setting \"Verified\" does not run the commit or create a PR.",
+      "submit": "Apply change",
+      "submitting": "Applying...",
+      "failed": "Could not change the status",
+      "syncFailed": "The status was saved, but auto-run could not be updated. Press \"Apply change\" again.",
+      "missingFiles": "Files required by the new status are missing",
+      "status": {
+        "draft": "Draft",
+        "research_done": "Research done",
+        "plan_created": "Plan created",
+        "plan_approved": "Plan approved",
+        "in_progress": "In progress",
+        "awaiting_question": "Awaiting answer",
+        "verify_done": "Verified",
+        "completed": "Completed",
+        "blocked": "Blocked"
+      }
     },
     "dryRun": {
       "title": "Dry run",
@@ -3340,6 +3124,8 @@
     "readinessTimeoutMs": "Application readiness timeout (seconds)"
   },
   "themes": {
+    "autoRunPriorityLabel": "Auto-run priority",
+    "autoRunPriorityDescription": "When an auto-run slot frees up, tasks from the theme with the higher value are picked first (-100 to 100, default 0). Equal values go by theme ID, lowest first.",
     "title": "Themes",
     "subtitle": "Manage themes. You can also configure development project settings here.",
     "themeName": "Theme name",
@@ -3782,6 +3568,18 @@
         "title": "Auto-run: task skipped",
         "message": "\"{taskLabel}\" was skipped because it failed or was blocked: {reason}"
       },
+      "auto_run_ci_repair_parked": {
+        "title": "Auto-run: task held for a CI repair",
+        "message": "Task #{taskId} \"{taskLabel}\" was held because CI repair task #{repairTaskId} took its slot. It resumes after the repair."
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for CI repair task #{repairTaskId}, has resumed."
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for a CI repair, has resumed."
+      },
       "auto_run_task_vanished": {
         "title": "Auto-run: task not found",
         "message": "Task #{taskId}'s row could not be found, so auto-run skipped it and moved on."
@@ -3841,6 +3639,10 @@
       "knowledge_extracted": {
         "title": "Knowledge auto-extraction complete",
         "message": "Extracted {count} knowledge entries from task \"{taskTitle}\""
+      },
+      "goal_reflection_prompt": {
+        "title": "Reflect on this week's progress",
+        "message": "You can leave a 1-5 rating and a short note for {count} goal(s) in progress (about a minute)."
       },
       "knowledge_reminder": {
         "title": "Knowledge you might be forgetting ({count})",
@@ -3909,6 +3711,10 @@
       "auto_run_queue_stalled": {
         "title": "Auto-run: the queue is not draining (needs a look)",
         "message": "0 running tasks while the queue sat unconsumed for about {waitedMinutes} min{taskRef}. The workflow runner is already alive, so it cannot be auto-restarted — this may need investigation (e.g. an overlap-guard hold outliving its own ceiling)."
+      },
+      "auto_run_queue_stalled_restart_wait": {
+        "title": "Auto-run: the queue is held by a restart wait",
+        "message": "A restart wait (reason: {waitReason}) has lasted about {restartWaitMinutes} min and no new work is being started{taskRef}."
       },
       "worker_health_deviation": {
         "title": "Worker health: deviation from baseline detected",
@@ -4568,13 +4374,62 @@
     "pauseTitle": "Pause auto-run after current task completes",
     "resume": "Resume",
     "resumeTitle": "Resume auto-run",
+    "reconnecting": "Reconnecting",
+    "errorUnreachable": "Could not reach the server, so nothing changed. Press it again",
     "stop": "Stop",
     "stopTitle": "Stop auto-run and cancel the in-flight task",
     "awaitingApproval": "Awaiting approval",
     "statusIdle": "Idle",
     "statusRunning": "Running",
     "statusPaused": "Paused",
-    "statusStopping": "Stopping"
+    "statusStopping": "Stopping",
+    "pillRunning": "Auto-running",
+    "awaitingCi": {
+      "label": "Awaiting CI",
+      "more": "{count} more",
+      "card": "Awaiting CI",
+      "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "approvalWait": {
+      "label": "Awaiting approval",
+      "more": "{count} more",
+      "cause": {
+        "plan_growth_hold": "Plan rewrite limit reached",
+        "plan_forbidden_change_hold": "Change needs a human check",
+        "manual_plan_rejected": "Rejected, waiting for revision",
+        "manual_approval": "Waiting for manual approval"
+      }
+    },
+    "ciRepairHold": {
+      "card": "On hold for a CI fix",
+      "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
+      "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
+    },
+    "verifyReview": {
+      "pending": "In review",
+      "held": "Review on hold"
+    },
+    "progress": {
+      "label": "Auto-run progress",
+      "choosingNext": "Choosing the next task",
+      "restartWait": "Waiting to apply updates",
+      "restartWaitCount": "{count, plural, one {# update} other {# updates}} waiting to apply",
+      "selectTask": "Choose a task to show",
+      "awaitingAnswer": "Awaiting answer",
+      "rework": "Sent back {count}×",
+      "reworkWithRoute": "Sent back {count} times (from {from} to {to})",
+      "remaining": "{count} left",
+      "elapsedMinutes": "{minutes}m",
+      "elapsedHours": "{hours}h {minutes}m",
+      "steps": {
+        "research": "Research",
+        "plan": "Plan",
+        "implement": "Implement",
+        "verify": "Verify"
+      },
+      "parallel": "{count} running in parallel"
+    },
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
   },
   "quickCapture": {
     "modeIdea": "Idea",
@@ -5437,7 +5292,9 @@
       "branchNameHint": "(auto-generated if left blank)",
       "branchNamePlaceholder": "Will be auto-generated",
       "baseBranchLabel": "Base branch",
-      "baseBranchHint": "(PR target / branch source)"
+      "baseBranchHint": "(PR target / branch source)",
+      "settingsTitle": "Run settings",
+      "instructionsInTask": "Write instructions for the agent in the task description."
     },
     "executionRunningPanel": {
       "questionTitle": "Question from Claude Code",
@@ -5615,6 +5472,10 @@
       "providerError": "{provider} error: {detail}",
       "executionCompleted": "Execution complete",
       "executionFailed": "Execution failed ({status})",
+      "selfVerificationWaiting": "Waiting for self-verification result",
+      "selfVerificationPassed": "Self-verification: passed ({passed} passed / {failed} failed)",
+      "selfVerificationFailed": "Self-verification: failed ({passed} passed / {failed} failed)",
+      "selfVerificationUnverified": "Self-verification: unconfirmed ({passed} passed / {failed} failed)",
       "toolRead": "Read {path}",
       "toolEdit": "Edit {path}",
       "toolWrite": "Create {path}",
@@ -6030,6 +5891,10 @@
       "savedLinkFailed": "Saved to a note (linking it to the task failed)",
       "failed": "Could not save to a note",
       "open": "Open"
+    },
+    "copyReply": {
+      "copy": "Copy reply",
+      "copied": "Copied"
     }
   },
   "intelligence": {
@@ -6377,11 +6242,103 @@
     "linkPanelLabel": "Link actions",
     "markdownNote": {
       "view": "View",
-      "edit": "Edit Markdown",
-      "modeLabel": "Switch between view and edit",
+      "edit": "Edit",
+      "modeLabel": "Switch between view, edit and source",
       "sourceLabel": "Note body (Markdown)",
       "empty": "No content.",
-      "formatHint": "This note is written in Markdown (headings, lists, tables, code, Mermaid diagrams)"
+      "formatHint": "Saved as Markdown (headings, lists, tables, code, Mermaid diagrams, text colour, highlight, font size, underline)",
+      "source": "Source",
+      "surfaceLabel": "Note body (visual editing)",
+      "roundTripNotice": "Visual editing tidies some of the writing. To keep it exactly as written, edit the source.",
+      "toolbar": {
+        "label": "Formatting",
+        "bold": "Bold (Ctrl+B)",
+        "italic": "Italic (Ctrl+I)",
+        "underline": "Underline (Ctrl+U)",
+        "strike": "Strikethrough",
+        "paragraph": "Body text",
+        "h1": "Heading 1",
+        "h2": "Heading 2",
+        "h3": "Heading 3",
+        "bulletList": "Bulleted list",
+        "numberedList": "Numbered list",
+        "checklist": "Checklist",
+        "quote": "Quote",
+        "codeBlock": "Insert code block",
+        "noLanguage": "No language",
+        "diagram": "Insert diagram (Mermaid)",
+        "table": "Insert table",
+        "link": "Insert link",
+        "linkPlaceholder": "https://...",
+        "insert": "Insert",
+        "textColor": "Text colour",
+        "highlight": "Highlight",
+        "fontSize": "Font size",
+        "customColor": "Colour code (#RRGGBB)",
+        "apply": "Apply",
+        "columnHeading": "Column {n}",
+        "highlightColors": {
+          "yellow": "Yellow",
+          "green": "Green",
+          "blue": "Blue",
+          "pink": "Pink",
+          "orange": "Orange",
+          "purple": "Purple"
+        }
+      }
+    },
+    "migration": {
+      "notStartedTitle": "Move this PC's notes to the server",
+      "notStartedBody": "{count} notes exist only in this PC's browser. Once moved, this screen reads and writes the same notes as the phone. Until the move finishes, this screen keeps showing the PC's notes.",
+      "start": "Save a backup and start the move",
+      "startHint": "Starting first downloads the browser's notes as a JSON file. The browser copy stays as a read-only backup.",
+      "running": "Moving notes to the server",
+      "runningCount": "Moving notes to the server ({imported} / {total})",
+      "resumeHint": "If this is interrupted, it resumes the next time the notes page opens.",
+      "errorTitle": "The note move stopped part way",
+      "retry": "Resume",
+      "diffTitle": "{count} notes differ between this PC and the server. Choose which to keep",
+      "diffHint": "The newer side is selected by default. Nothing is sent until you press Apply.",
+      "differs": "Differs in",
+      "fieldTitle": "Title",
+      "fieldContent": "Body",
+      "fieldTags": "Tags",
+      "fieldDocType": "Type",
+      "pcUpdated": "PC: {date}",
+      "serverUpdated": "Server: {date}",
+      "choicePc": "Use the PC version",
+      "choiceServer": "Use the server version",
+      "choiceBoth": "Keep both",
+      "bothHint": "Keep both imports the PC version separately as {id}. Note chips in task descriptions do not lead to it.",
+      "htmlHint": "The PC version is in the old format (HTML). After the move it is shown read-only; use Convert to Markdown to edit it.",
+      "apply": "Apply choices",
+      "doneTitle": "The note move is complete",
+      "doneBody": "This screen now reads and writes the same notes as the phone. The browser copy is kept as a read-only backup.",
+      "rejectedLinks": "{count} links were not moved because their task was not found (including tasks in another workspace).",
+      "dismiss": "Close",
+      "untitled": "Untitled note",
+      "bothUnavailable": "{id} is already on the server with other content (or used by another workspace), so \"keep both\" is not available.",
+      "blockedTitle": "{count} notes cannot be moved because another workspace has a note with the same ID",
+      "blockedHint": "They are not on the server, so the migration is not finished. This screen keeps showing this PC's notes.",
+      "blockedRetry": "Check again"
+    },
+    "sync": {
+      "load_failed": "Could not load notes from the server.",
+      "save_failed": "Could not save the note to the server. The latest version was reloaded.",
+      "legacy_html": "An old-format (HTML) body cannot be saved. Use Convert to Markdown first.",
+      "conflict": "Another device edited this note at the same time. The latest version was reloaded.",
+      "link_failed": "Could not save the link to the task.",
+      "dismiss": "Close"
+    },
+    "legacyHtml": {
+      "badge": "Old format (HTML)",
+      "readOnly": "This note was written in the old rich editor as HTML, so it is shown read-only.",
+      "convert": "Convert to Markdown to edit",
+      "previewTitle": "Check the conversion",
+      "previewHint": "Fonts and borders are lost; text colour, highlight, font size and underline are kept. Check the result before saving.",
+      "save": "Save this",
+      "cancel": "Cancel",
+      "sourceLabel": "Converted Markdown"
     }
   },
   "logs": {
@@ -6478,7 +6435,11 @@
       "wholeWord": "Match whole word",
       "regex": "Use regular expression"
     },
-    "runDivider": "─────── run {n}/{total} ───────"
+    "runDivider": "─────── run {n}/{total} ───────",
+    "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
+    "reviewRunResult": "verdict: {verdict}, {findings} findings",
+    "reviewRunUnknown": "unknown",
+    "scrollToTop": "Jump to start"
   },
   "testCorrelation": {
     "pageTitle": "Test Failure Correlation Heatmap",
@@ -6675,7 +6636,61 @@
     "reject": "Reject and record",
     "submitting": "Recording…",
     "saved": "Saved to the audit record",
-    "saveError": "Failed to save the audit record"
+    "saveError": "Failed to save the audit record",
+    "lead": "Compares the plan declaration with what the agent actually did. Click a row to open the log around it.",
+    "editCount": "{n} edits",
+    "groups": {
+      "outFiles": {
+        "title": "Files changed outside the plan",
+        "hint": "Not in the plan declaration. A needed change should have its reason in verify.md."
+      },
+      "missing": {
+        "title": "Planned files left unchanged",
+        "hint": "Declared, but no recorded change touched them.",
+        "scriptNote": "Note: files rewritten by a script inside Bash (node, python, …) are not counted as changes yet, so some of these may actually be changed (fixed by #1624)."
+      },
+      "outOps": {
+        "title": "Out-of-plan commands and HTTP calls",
+        "hint": "Only the first line is shown. Hover a row for the full text, or click it to see the log."
+      }
+    }
+  },
+  "goalReflection": {
+    "title": "Reflect on this week's progress",
+    "intro": "For each goal, pick how much progress it felt like this week and leave a short note.",
+    "ratingLabel": "This week's progress on {name}",
+    "ratingOption": "{value}",
+    "ratingScale": "1 = barely moved / 5 = moved a lot",
+    "notePlaceholder": "A note (optional)",
+    "noteCount": "{count} / {max}",
+    "saved": "Recorded",
+    "save": "Save",
+    "saving": "Saving...",
+    "close": "Close",
+    "loading": "Loading...",
+    "noGoals": "No goals in progress. Goals with a milestone can be reflected on here.",
+    "loadFailed": "Could not load your reflections.",
+    "saveFailed": "Could not save.",
+    "savedAll": "Saved. You can edit it again during the same week.",
+    "nothingToSave": "Pick a rating to save.",
+    "settings": {
+      "title": "Weekly reflection reminder",
+      "description": "The day and time (Japan time) to be reminded to reflect on goals in progress. Defaults to Sunday 20:00.",
+      "dayLabel": "Day",
+      "timeLabel": "Time",
+      "save": "Save",
+      "saved": "Saved",
+      "failed": "Could not save",
+      "days": {
+        "0": "Sunday",
+        "1": "Monday",
+        "2": "Tuesday",
+        "3": "Wednesday",
+        "4": "Thursday",
+        "5": "Friday",
+        "6": "Saturday"
+      }
+    }
   },
   "triage": {
     "title": "Decision Triage",
@@ -6835,6 +6850,548 @@
       "description": "File each task under the milestone it works towards to see each milestone's progress",
       "fileLabel": "Milestone for \"{title}\"",
       "pick": "Choose a milestone"
+    },
+    "openInsights": "View product-purpose metrics",
+    "insights": {
+      "title": "Product-purpose metrics",
+      "subtitle": "Four measures of whether goals are being broken into milestones and reached",
+      "back": "Back to goals",
+      "loading": "Loading",
+      "period": {
+        "label": "Period",
+        "4w": "Last 4 weeks",
+        "all": "All time"
+      },
+      "noMaterial": "No material yet",
+      "noReflection": "No data until the weekly reflection exists",
+      "ratio": "{numerator} / {denominator}",
+      "percent": "{percent}%",
+      "metrics": {
+        "reachRate": {
+          "title": "Milestone reach rate",
+          "help": "Reached ÷ (reached + past due and not reached). Paused milestones are excluded"
+        },
+        "resumeRate": {
+          "title": "Resume rate after a stall",
+          "help": "Of stalls (14+ days without updates), the share followed by a milestone reached or a task completed"
+        },
+        "quality": {
+          "title": "Outcome quality",
+          "help": "Of the milestones reached, the share not undone later"
+        },
+        "feltProgress": {
+          "title": "Felt progress",
+          "help": "Trend of the weekly reflection ratings"
+        }
+      },
+      "goalList": {
+        "title": "By goal",
+        "empty": "No material yet",
+        "counts": "Reached {reached} / Open {open} / Paused {paused}",
+        "updated": "Last updated {date}",
+        "stalled": "Stalled",
+        "active": "Active",
+        "note": "Open includes milestones not yet due. Counts and last updates show the current state regardless of the period."
+      },
+      "limits": "There is no history table, so stalls and resumes are estimated from each row's last update time. Milestones undone before the undo record began are not counted in outcome quality."
+    }
+  },
+  "workflowImplementation": {
+    "loading": "Loading the implementation summary",
+    "loadFailed": "Could not load the implementation summary",
+    "none": "None",
+    "filesTitle": "Changed files",
+    "source": {
+      "worktree": "Diff of the working copy",
+      "pull_request": "Files of the pull request"
+    },
+    "errors": {
+      "base_not_found": "No merge base was found to compare against",
+      "worktree_failed": "The working copy could not be read",
+      "pull_request_failed": "The pull request could not be read",
+      "record_failed": "The commit records could not be read"
+    },
+    "noFiles": "No files changed",
+    "linesUnknown": "lines not counted",
+    "fileStatus": {
+      "added": "added",
+      "modified": "modified",
+      "deleted": "deleted",
+      "renamed": "renamed"
+    },
+    "planTitle": "Plan correspondence",
+    "untouched": "In the plan but not changed",
+    "unplanned": "Changed but not in the plan",
+    "planStatus": {
+      "no_plan": "There is no plan to compare with",
+      "no_files": "The plan names no files to compare with",
+      "unknown": "Unknown, because the changed files could not be read"
+    },
+    "commitsTitle": "Commits and PR",
+    "branch": "Branch",
+    "noPullRequest": "No pull request",
+    "noCommits": "No commits",
+    "ci": {
+      "pass": "passed",
+      "fail": "failed",
+      "pending": "running",
+      "unknown": "unknown",
+      "no_checks": "no checks"
+    },
+    "verification": {
+      "title": "Self-verification",
+      "none": "No self-verification record",
+      "status": {
+        "running": "Running",
+        "completed": "Completed",
+        "failed": "Could not run",
+        "interrupted": "Interrupted"
+      },
+      "unverifiable": "The verification is unconfirmed",
+      "stale": "Stale result (HEAD has moved since)",
+      "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
+      "testPassed": "Test cases passed: {count}",
+      "testPassedUnrecorded": "Test cases passed: not recorded",
+      "testFailed": "Failed test execution units: {count}",
+      "testNotRun": "Tests did not run",
+      "testUndecided": "Test failures could not be judged",
+      "result": {
+        "passed": "passed",
+        "failed": "failed",
+        "notRun": "not run"
+      },
+      "advisory": "(advisory)",
+      "commandsTitle": "Commands run",
+      "checksTitle": "Checks",
+      "exit": "exit {code}",
+      "exitNone": "no exit code",
+      "fileCount": "{count} files",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier (format)",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "Type check",
+        "other": "Other"
+      },
+      "package": {
+        "backend": "backend",
+        "frontend": "frontend"
+      }
+    }
+  },
+  "rapiAvatar": {
+    "name": "Rapi",
+    "idle": "Idle",
+    "thinking": "Thinking",
+    "running": "Running",
+    "waiting": "Awaiting approval",
+    "done": "Done",
+    "error": "Error",
+    "message": {
+      "thinking": "Working out what to do.",
+      "running": "{count, plural, =1 {An agent is running.} other {# agents are running in parallel.}}",
+      "waiting": "A task is waiting for your approval.",
+      "done": "A task just finished.",
+      "error": "A task was blocked."
+    },
+    "intake": {
+      "title": "Ask Rapi",
+      "placeholder": "Say what you want to do (e.g. urgent fix the rapitas avatar 2 hours)",
+      "propose": "Draft it",
+      "proposing": "Reading that…",
+      "draftHeading": "File this?",
+      "file": "File it",
+      "filing": "Filing…",
+      "filed": "Filed",
+      "openFiled": "Open",
+      "discard": "Discard",
+      "error": "That did not work. Try again.",
+      "chooseTheme": "Choose a theme",
+      "unset": "Not set",
+      "field": {
+        "title": "Title",
+        "description": "Description",
+        "theme": "Theme",
+        "priority": "Priority",
+        "dueDate": "Due",
+        "estimatedHours": "Estimate (hours)",
+        "acceptanceCriteria": "Done when"
+      },
+      "reason": {
+        "matchedThemeName": "you wrote \"{value}\"",
+        "parsedFromText": "read from your text"
+      },
+      "priority": {
+        "urgent": "Urgent",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      },
+      "unclear": "Rapi could not work these out",
+      "fellBackToPatterns": "I could not read that properly, so these fields are guessed from how it was written. Check them carefully."
+    },
+    "cleanup": {
+      "title": "Clear tasks away",
+      "placeholder": "Say what to remove (e.g. duplicates, finished investigations)",
+      "propose": "Find candidates",
+      "looking": "Looking…",
+      "weighed": "Chosen from the {considered} most recent",
+      "remove": "Delete {count}",
+      "removing": "Deleting…",
+      "cancel": "Cancel",
+      "removed": "Deleted {count}",
+      "keptBack": "{count} could not be deleted (protected, or already gone)",
+      "undo": "Undo",
+      "unavailable": "I could not come up with candidates. Try narrowing by condition instead.",
+      "error": "That did not work. Try again."
+    },
+    "mode": {
+      "chat": "Talk",
+      "watch": "Needs you",
+      "create": "Add a task",
+      "ask": "Find tasks",
+      "consult": "This task",
+      "tidy": "Tidy up",
+      "roadmap": "Plan it out",
+      "change": "Change",
+      "ideaTidy": "Tidy ideas",
+      "status": "Status",
+      "reply": "Reply to a question",
+      "operate": "Operate on a task"
+    },
+    "roadmap": {
+      "title": "Plan it out",
+      "thinking": "Thinking it through…",
+      "unavailable": "I could not put a plan together. Try saying it more concretely.",
+      "failedDrafting": "I could not put the plan together ({detail})",
+      "failedCreating": "I could not create the tasks ({detail})",
+      "retry": "Try again",
+      "placement": "Theme: {theme} · Project: {project}",
+      "isNew": " (new)",
+      "noProject": "none",
+      "research": "Look the candidates up",
+      "researching": "Searching… (about a minute)",
+      "foundCandidates": "Found {count}, each with its source. Anything not established is left blank.",
+      "unresolvedAxes": "Nothing found for: {axes}",
+      "refine": "Plan it from these answers",
+      "deadline": "Deadline: {date}",
+      "create": "Create {count} from this plan",
+      "creating": "Creating…",
+      "created": "Created {count}.",
+      "stoppedAfter": "Stopped after {count}. The rest were not created.",
+      "noteWritten": "The assumptions and decisions are in a note.",
+      "progress": "{current} / {total}"
+    },
+    "greeting": "I am ラピ, the agent that works on rapitas with you. What are we doing today? Just write it in the box below.",
+    "prompt": {
+      "label": "Tell ラピ",
+      "placeholder": "Just say what you want to do",
+      "thinking": "Reading that…",
+      "cancel": "Cancel",
+      "ratherPlan": "Plan it out instead",
+      "send": "Send",
+      "hint": "Enter to send, Shift+Enter for a new line",
+      "failed": "Could not send that. Wait a moment and send it again."
+    },
+    "tidy": {
+      "byCondition": "By condition",
+      "byJudgement": "Let me pick",
+      "conditionHint": "Narrow by status and age, then choose from the list.",
+      "judgementHint": "I look over the recent tasks and point out duplicates and dead weight."
+    },
+    "watch": {
+      "title": "Waiting for you",
+      "looking": "Looking…",
+      "again": "Look again",
+      "failed": "Could not look.",
+      "allClear": "Nothing needs a hand right now.",
+      "needHand": "{count} waiting for a hand",
+      "waitingDays": "{days}d",
+      "showing": "Showing {shown} of them",
+      "category": {
+        "held": "Held out of auto-run",
+        "noTheme": "No theme",
+        "blocked": "Blocked",
+        "stalled": "In progress but stalled",
+        "overdue": "Overdue",
+        "awaitingAnswer": "Awaiting an answer",
+        "halted": "Halted"
+      },
+      "why": {
+        "held": "Never selected, so nothing happens until it is released",
+        "noTheme": "Invisible to auto-run's selection, so it is never picked",
+        "blocked": "Not retried blindly by design — a manual retry is the way out",
+        "stalled": "In progress, but nothing has touched it for days",
+        "overdue": "Past its due date and not finished",
+        "awaitingAnswer": "Stopped until someone answers its question",
+        "halted": "A halt reason is still set, so auto-run will not select it"
+      },
+      "decisions": {
+        "title": "Needs your decision",
+        "none": "Nothing is waiting on your decision.",
+        "failed": "Could not read the decisions.",
+        "task": "#{id}",
+        "recommended": "Recommended: {key}",
+        "showing": "Showing {shown} of them",
+        "kind": {
+          "protectedPathPr": "PR changing a protected path",
+          "specDecision": "Spec decision",
+          "securitySpec": "Security-related spec",
+          "budgetHalt": "Halted at the cost cap"
+        }
+      }
+    },
+    "consult": {
+      "about": "About “{title}”",
+      "noTask": "Open a task and you can talk about it here.",
+      "loading": "Loading…",
+      "loadFailed": "That task could not be loaded."
+    },
+    "bulk": {
+      "title": "Clear by condition",
+      "theme": "Theme",
+      "anyTheme": "All themes",
+      "status": "Status",
+      "statusLabel": {
+        "cancelled": "Cancelled",
+        "done": "Done",
+        "blocked": "Blocked",
+        "todo": "To do"
+      },
+      "age": "Last updated",
+      "anyAge": "Any age",
+      "olderThan": "Over {days} days ago",
+      "preview": "Count matches",
+      "counting": "Counting…",
+      "matched": "{total} matched",
+      "noMatches": "Nothing matched. Try loosening the conditions.",
+      "truncated": "Showing {shown} of them. Run again after deleting for the rest.",
+      "protectedExcluded": "{count} protected tasks are excluded",
+      "remove": "Delete {count}",
+      "removingBatch": "Deleting… {done}/{of}",
+      "cancel": "Cancel",
+      "removed": "Deleted {count}",
+      "keptBack": "{count} could not be deleted",
+      "undo": "Undo {count}",
+      "error": "That did not work. Try again."
+    },
+    "ask": {
+      "title": "Ask Rapi",
+      "placeholder": "e.g. what is blocked in rapitas? / how many done tasks are 90 days old?",
+      "ask": "Ask",
+      "asking": "Looking…",
+      "found": "{total} found",
+      "readAs": "Read as: {as}",
+      "withinDays": "within {days} days",
+      "beforeDays": "over {days} days ago",
+      "showing": "showing {shown}",
+      "unavailable": "I could not make sense of that. Try putting it another way.",
+      "error": "That did not work. Try again."
+    },
+    "change": {
+      "title": "Change a task",
+      "thinking": "Reading…",
+      "hint": "e.g. \"Mark the login bug done\", \"Raise the CSV export priority\"",
+      "unclear": "What I could not tell",
+      "error": "That did not work. Please try again.",
+      "task": "Task",
+      "apply": "Make this change",
+      "applying": "Changing…",
+      "cancel": "Cancel",
+      "applied": "Changed.",
+      "undo": "Undo",
+      "undone": "Undone.",
+      "conflict": "Cannot undo: changed since by someone else: {fields}",
+      "field": {
+        "status": "Status",
+        "priority": "Priority",
+        "themeId": "Theme",
+        "dueDate": "Due date"
+      },
+      "value": {
+        "todo": "To do",
+        "in-progress": "In progress",
+        "done": "Done",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "urgent": "Urgent",
+        "none": "None"
+      }
+    },
+    "spaces": {
+      "untitled": "New conversation",
+      "switch": "Switch conversation",
+      "startNew": "Start a new conversation",
+      "archived": "{kind} card (saved on mobile)",
+      "kind": {
+        "answer": "Answer",
+        "change": "Change",
+        "roadmap": "Plan",
+        "tidy": "Tidy",
+        "companion": "Companion"
+      },
+      "problem": {
+        "load": "Could not load this conversation.",
+        "save": "Could not save the conversation. It will be tried again as you keep talking.",
+        "limit": "There are too many conversations. Delete an old one to save this."
+      }
+    },
+    "ideaTidy": {
+      "title": "Tidy ideas",
+      "looking": "Looking at the ideas…",
+      "nothing": "No ideas to merge or put away.",
+      "duplicates": "Merge similar ideas",
+      "mergeInto": "Merge “{title}”",
+      "unneeded": "Ideas to put away",
+      "reason": {
+        "used": "Already a task",
+        "stale": "Low priority, over 90 days old"
+      },
+      "apply": "Tidy {count}",
+      "working": "Tidying…",
+      "note": "Merged and put-away ideas are archived and leave the list. This can be undone.",
+      "done": "Merged {merged} and archived {archived}.",
+      "undone": "Undone.",
+      "undo": "Undo",
+      "error": "That did not work. Please try again.",
+      "byCondition": "By rules",
+      "byJudgement": "Let Rapi decide",
+      "conditionHint": "Lists near-identical ideas, and ideas already made into tasks or old at low priority.",
+      "judgementHint": "AI reads the ideas and lists the same idea in different words, and ideas not worth keeping.",
+      "reading": "Reading the ideas…",
+      "unavailable": "The AI did not give an answer. Please wait a moment and try again.",
+      "nothingTryJudgement": "No ideas match the rules. \"Let Rapi decide\" also looks for ideas close in meaning.",
+      "considered": "Read {count} ideas."
+    },
+    "split": {
+      "enter": "Show as split view",
+      "exit": "Back to floating"
+    }
+  },
+  "rapiSupervisor": {
+    "status": {
+      "title": "Current status",
+      "loading": "Reading the database and logs…",
+      "error": "Could not get the status",
+      "failed": "Could not be read",
+      "section": {
+        "slots": "Tasks in slots",
+        "awaitingCi": "Waiting for CI",
+        "awaitingApproval": "Awaiting approval",
+        "task": "Task",
+        "hold": "Why it is stopped",
+        "questions": "Waiting questions",
+        "ci": "CI results",
+        "bounces": "Recent bounces",
+        "bounceRate": "Bounces per phase"
+      }
+    },
+    "reply": {
+      "title": "Reply to a question",
+      "loading": "Reading the question…",
+      "error": "Could not read the question",
+      "choose": "Which task's question do you want to answer?",
+      "none": "No question is waiting",
+      "notAwaiting": "#{id} is not waiting for an answer (stage: {stage})",
+      "notFound": "Task #{id} was not found",
+      "noBlock": "#{id} has no choices. Answer it on the task screen",
+      "inputHint": "If a running agent is waiting for input, answer it in the task screen's input box",
+      "recommended": "Recommended",
+      "noRecommendation": "No recommendation. Pick one",
+      "keyMissing": "That option does not exist. Pick one",
+      "freeText": "Free text",
+      "freeTextPlaceholder": "Type your answer",
+      "mutatesGate": "Changes a gate condition",
+      "requiresOperatorAction": "Needs a person's work",
+      "confirm": "Send this answer",
+      "sending": "Sending…",
+      "sent": "Answered",
+      "failed": "Could not answer (HTTP {status})",
+      "unselected": "Some questions have no answer yet"
+    },
+    "operate": {
+      "title": "Operate on a task",
+      "loading": "Reading the task…",
+      "error": "Could not read the task",
+      "needsTask": "Name the task by number (e.g. stop 1600)",
+      "notFound": "Task #{id} was not found",
+      "dependency": {
+        "title": "Add a dependency",
+        "current": "Current dependencies",
+        "adding": "Adding",
+        "missing": "Unknown ids",
+        "none": "None"
+      },
+      "freeSlot": {
+        "title": "Free the slot",
+        "holds": "Why it is held",
+        "queued": "It has a queue item",
+        "notQueued": "It has no queue item",
+        "notHeld": "No hold is recorded. Free it anyway?",
+        "caution": "The task status and working tree stay. If the hold is not resolved it may be picked again; registering a dependency is recommended",
+        "inFlight": "It is running and cannot be released"
+      },
+      "stop": {
+        "title": "Stop the task",
+        "losses": "Stopping loses the following",
+        "understood": "I understand what is lost",
+        "loss": {
+          "uncommittedChanges": "Uncommitted changes in the working directory (reverted)",
+          "worktree": "The task worktree (removed)",
+          "statusToTodo": "The task status (back to todo)",
+          "queueItems": "Queue items (cancelled)",
+          "themeAutoRun": "This theme's auto-run (stopped)"
+        }
+      },
+      "confirm": "Confirm and run",
+      "sending": "Running…",
+      "done": "Done",
+      "failed": "Could not run (HTTP {status})"
+    },
+    "draft": {
+      "purpose": "Purpose",
+      "background": "Background",
+      "doItems": "To do",
+      "outOfScope": "Out of scope",
+      "cautions": "Cautions",
+      "fixedCriteria": "Criteria always included",
+      "fixedHint": "These two cannot be removed",
+      "similar": "Similar tasks",
+      "dependsOn": "Dependencies (comma-separated ids)",
+      "priorityReason": "Suggested priority: {reason}",
+      "dependencyError": "Filed, but the dependencies could not be registered: {error}"
+    },
+    "evidence": {
+      "title": "Evidence",
+      "none": "No evidence",
+      "unavailable": "Could not read the evidence (this is not \"no evidence\")",
+      "relevance": "relevance {value}",
+      "stale": "old: check it still holds",
+      "needsHuman": "Conflicting knowledge: a person needs to decide",
+      "omitted": "Evidence omitted for {count} more tasks"
+    }
+  },
+  "rapiDecisionApproval": {
+    "approve": "Approve for merge",
+    "confirmTitle": "You are approving this head commit. A merge cannot be undone.",
+    "pr": "PR #{number} in {repository}",
+    "head": "Head: {sha}",
+    "files": "Protected paths changed",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "sending": "Sending…",
+    "approved": "Approval recorded",
+    "changesRequested": "A GitHub change request still stands, so this cannot be approved.",
+    "error": {
+      "not_candidate": "This is not an open PR of this task.",
+      "lookup_failed": "Could not read the PR from GitHub.",
+      "not_open": "The PR is not open.",
+      "no_protected_path": "The PR changes no protected path.",
+      "head_changed": "The PR head changed. Review it again.",
+      "changes_requested": "The GitHub change request has not been lifted.",
+      "unknown": "Could not record the approval."
     }
   }
 }

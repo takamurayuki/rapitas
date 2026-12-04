@@ -1,0 +1,91 @@
+/**
+ * verifier-ground-truth テスト
+ *
+ * GROUND TRUTH ブロックが、下書きが既定オフなら外出し前と同一の文字列であること、
+ * 有効時だけ下書きが後ろに付くことを固定する。
+ */
+import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+
+mock.module('../../config/database', () => ({
+  prisma: {
+    agentExecution: { findFirst: async () => ({ id: 5 }) },
+    task: { findUnique: async () => ({ acceptanceCriteria: null }) },
+  },
+}));
+mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));
+mock.module('../agents/verification/acceptance-self-check', () => ({
+  resolveAcceptanceCriteria: () => [],
+}));
+const recordVerificationMeasurement = mock(async (..._a: unknown[]) => {});
+mock.module('../agents/verification/verification-measurement-record', () => ({
+  recordVerificationMeasurement,
+}));
+let measuredResult: unknown = null;
+mock.module('../agents/verification/automated-verifier', () => ({
+  runAutomatedVerification: async () => measuredResult,
+  renderVerificationMarkdown: () => 'RENDERED',
+  requiresTestsForTask: () => true,
+}));
+
+const { buildGroundTruthBlock } = await import('./verifier-ground-truth');
+
+const args = (language: 'ja' | 'en' = 'ja') => ({
+  taskId: 1626,
+  task: { title: 't', description: null },
+  language,
+  worktreePath: '/wt',
+  preferredBaseBranch: 'develop',
+  diffFingerprint: 'fp',
+});
+const measured = {
+  ok: false,
+  verdict: 'fail',
+  summary: '',
+  changedFiles: ['a.ts'],
+  checks: [{ name: 'test', ran: true, ok: false, errorCount: 1, passedCount: 3 }],
+};
+const KEY = 'RAPITAS_VERIFY_DRAFT_USE';
+let prev: string | undefined;
+beforeEach(() => {
+  prev = process.env[KEY];
+  delete process.env[KEY];
+  measuredResult = measured;
+  recordVerificationMeasurement.mockClear();
+});
+afterEach(() => {
+  if (prev === undefined) delete process.env[KEY];
+  else process.env[KEY] = prev;
+});
+
+test('既定（下書きオフ）は外出し前と同一の文字列で、実測を記録する', async () => {
+  const block = await buildGroundTruthBlock(args());
+  expect(block).toBe(
+    '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）\n\n' +
+      '> **これは worktree に対し実際に実行した lint/型/テストの結果です（総合: ❌ 失敗）。** verify.md の「テスト結果」「品質メトリクス」「総合判定」はこの実測と矛盾してはならない。実測が ❌ なら verify.md も ❌ 検証失敗 とし、合格を捏造しないこと。実測が ✅ なら自信を持って合格と記載してよい。\n\n' +
+      'RENDERED',
+  );
+  expect(recordVerificationMeasurement).toHaveBeenCalledTimes(1);
+});
+
+test('英語ヘッダーも従来どおり', async () => {
+  const block = await buildGroundTruthBlock(args('en'));
+  expect(
+    block.startsWith('# Automated verification — MEASURED on the worktree (GROUND TRUTH)'),
+  ).toBe(true);
+  expect(block).toContain('(overall: ❌ fail)');
+});
+
+test('下書きを有効にすると、変更ファイル表・件数・ゲート結果が後ろに付く', async () => {
+  process.env[KEY] = '1';
+  const block = await buildGroundTruthBlock(args());
+  expect(block).toContain('RENDERED\n\n# verify.md 下書き');
+  expect(block).toContain('| a.ts |');
+  expect(block).toContain('通過: 3');
+  expect(block).toContain('| test | 失敗 |');
+});
+
+test('実測が得られなければ空文字（下書きだけを単独で出さない）', async () => {
+  process.env[KEY] = '1';
+  measuredResult = null;
+  expect(await buildGroundTruthBlock(args())).toBe('');
+});

@@ -10,6 +10,7 @@ import { prisma } from '../../../../config';
 import type { WorkflowFileType } from '../../core/workflow-helpers';
 import type { WorkflowStatus } from '../../../../services/workflow/workflow-types';
 import { VERIFY_NON_CONVERGENCE_CAUSE } from '../../../../services/workflow/blocked-task-policy';
+import { RECORD_ONLY_TRANSITION_CAUSES } from '../../../../services/workflow/record-only-causes';
 
 /** Max age for a non-convergence transition to count as "just recorded by this call". */
 const CUTOFF_RECENCY_WINDOW_MS = 10_000;
@@ -33,7 +34,7 @@ const CUTOFF_RECENCY_WINDOW_MS = 10_000;
 export async function wasNonConvergenceCutoffJustRecorded(taskId: number): Promise<boolean> {
   const last = await prisma.workflowTransition
     .findFirst({
-      where: { taskId },
+      where: { taskId, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
       orderBy: { createdAt: 'desc' },
       select: { cause: true, createdAt: true },
     })

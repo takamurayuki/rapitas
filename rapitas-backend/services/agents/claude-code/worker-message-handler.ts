@@ -12,6 +12,7 @@ import { updateWaitingStateFromDetection, tolegacyQuestionType } from '../questi
 import type { QuestionWaitingState } from '../question-detection';
 import type { WorkerOutputMessage, WorkerInputMessage } from '../../../workers/output-parser-types';
 import { createLogger } from '../../../config/logger';
+import { auditToolInput } from '../process-kill/kill-command-audit';
 import { pickPrimaryModel } from './model-attribution';
 import type { AgentArtifact, AgentExecutionResult, GitCommitInfo } from '../base-agent';
 
@@ -147,6 +148,9 @@ export function handleWorkerMessage(ctx: WorkerMessageContext, msg: WorkerOutput
         });
       }
       for (const call of msg.toolCalls ?? []) {
+        // NOTE: Task 1575 — kill commands go to the kill audit in full (the
+        // display path cuts them at 500 chars).
+        auditToolInput({ agent: 'claude' }, call.name, call.input);
         try {
           ctx.toolUseHandler?.(call.name, call.input);
         } catch (err) {

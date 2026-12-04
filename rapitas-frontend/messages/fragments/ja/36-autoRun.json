@@ -6,12 +6,61 @@
     "pauseTitle": "現在のタスク完了後に自動実行を一時停止",
     "resume": "再開",
     "resumeTitle": "自動実行を再開",
+    "reconnecting": "再接続中",
+    "errorUnreachable": "サーバーに接続できず、操作できませんでした。もう一度押してください",
     "stop": "停止",
     "stopTitle": "自動実行を停止し実行中タスクをキャンセル",
     "awaitingApproval": "承認待ち",
     "statusIdle": "待機",
     "statusRunning": "実行中",
     "statusPaused": "一時停止",
-    "statusStopping": "停止中"
+    "statusStopping": "停止中",
+    "pillRunning": "自動実行中",
+    "awaitingCi": {
+      "label": "CI 待ち",
+      "more": "ほか {count} 件",
+      "card": "CI 待ち",
+      "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+    },
+    "approvalWait": {
+      "label": "承認待ち",
+      "more": "ほか {count} 件",
+      "cause": {
+        "plan_growth_hold": "計画の作り直しが上限",
+        "plan_forbidden_change_hold": "人の確認が必要な変更",
+        "manual_plan_rejected": "却下され改訂待ち",
+        "manual_approval": "手動の承認待ち"
+      }
+    },
+    "ciRepairHold": {
+      "card": "CIの修正の割り込みで保留中",
+      "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
+      "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
+    },
+    "verifyReview": {
+      "pending": "審査中",
+      "held": "審査保留"
+    },
+    "progress": {
+      "label": "自動実行の進み具合",
+      "choosingNext": "次のタスクを選んでいます",
+      "selectTask": "表示するタスクを選ぶ",
+      "awaitingAnswer": "回答待ち",
+      "restartWait": "取り込み待ち",
+      "restartWaitCount": "取り込み待ち {count}件",
+      "rework": "差し戻し {count}回",
+      "reworkWithRoute": "差し戻し {count}回（{from} から {to} へ）",
+      "remaining": "残り {count}件",
+      "elapsedMinutes": "{minutes}分",
+      "elapsedHours": "{hours}時間{minutes}分",
+      "steps": {
+        "research": "調査",
+        "plan": "計画",
+        "implement": "実装",
+        "verify": "検証"
+      },
+      "parallel": "並列で {count}件実行中"
+    },
+    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。"
   }
 }

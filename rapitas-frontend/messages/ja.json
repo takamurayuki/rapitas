@@ -160,12 +160,6 @@
       "networkError": "ネットワークエラーが発生しました",
       "googleAuthUrlFailed": "Google認証URLの取得に失敗しました"
     },
-    "loginForm": {
-      "usernameRequired": "ユーザー名を入力してください",
-      "passwordRequired": "パスワードを入力してください",
-      "passwordTooShort": "パスワードは6文字以上で入力してください",
-      "loginError": "ログイン中にエラーが発生しました"
-    },
     "useSse": {
       "connectionError": "SSE接続でエラーが発生しました",
       "connectionErrorDetail": "接続エラーが発生しました。ネットワーク接続を確認してください。",
@@ -186,10 +180,6 @@
     "useIdeaBox": {
       "fetchFailed": "アイデアの取得に失敗",
       "submitFailed": "アイデアの投稿に失敗"
-    },
-    "useReportGenerator": {
-      "generateFailed": "レポートの生成に失敗しました ({status})",
-      "generateError": "レポート生成中にエラーが発生しました"
     },
     "useScheduleReminders": {
       "eventAtTime": "{time} に予定があります"
@@ -337,6 +327,7 @@
     "sortOldest": "古い順",
     "sortPriority": "優先度順",
     "sortDeadline": "期限順",
+    "sortDueDate": "期限",
     "viewList": "リスト表示",
     "viewKanban": "カンバン表示",
     "statusTodo": "未着手",
@@ -392,11 +383,17 @@
     "categoryFilter": {
       "addCategory": "カテゴリを追加"
     },
+    "filterPanel": {
+      "hide": "隠す",
+      "show": "フィルターを表示",
+      "showShort": "表示"
+    },
     "autoExecutionMode": {
       "startTitle": "このテーマのToDoタスクを上から順に自動実行します",
       "stopTitle": "自動実行を停止します",
       "paused": "一時停止中",
-      "runningLabel": "タスク自動実行中"
+      "runningLabel": "タスク自動実行中",
+      "start": "開始"
     },
     "todayTaskProgress": {
       "remainingCount": "残り {count} 件",
@@ -473,6 +470,9 @@
         "auto_verifier": "自動検証",
         "other": "その他"
       }
+    },
+    "toolbarGroup": {
+      "autoRun": "自動実行"
     }
   },
   "task": {
@@ -675,7 +675,8 @@
       "autoRunNextUp": "次に着手",
       "autoRunNextUpTooltip": "自動実行がこのタスクを選択済みですが、まだエージェントは起動していません。表示中の時間は最終更新からの経過時間です",
       "autoRunQueued": "順番待ち",
-      "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています"
+      "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています",
+      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています"
     },
     "suggestionCard": {
       "category": {
@@ -1434,6 +1435,9 @@
     },
     "autoRunSettingsCard": {
       "description": "タスク自動実行（auto-run）の挙動に関する設定です。",
+      "maxConcurrencyLabel": "同時に動かす自動実行の数",
+      "maxConcurrencyDescription": "全テーマを合わせて、自動実行のタスクを同時にいくつ動かすかを決めます（1〜4）。枠が空くと、テーマの「自動実行の優先度」が高いテーマから先に次のタスクを選びます。",
+      "maxConcurrencyEnvOverride": "環境変数 AUTO_RUN_GLOBAL_MAX_CONCURRENCY が設定されているため、{value} で動いています。この設定は環境変数を外すと有効になります。",
       "backlogLimitLabel": "懸念・アイデアから自動起票（上限）",
       "backlogLimitDescription": "自動実行でタスクが無くなったとき、懸念バックログ（解決後はアイデアボックス）からタスクを自動起票します。テーマごとの同時起票上限。0で無効。",
       "repairLimitLabel": "検証失敗時のリトライ回数（自己改善ループ上限）",
@@ -1449,7 +1453,10 @@
       "selfRefillWindowDescription": "懸念・アイデアからのバックログ自己補充を、この時刻以降に1日1回だけ実行します（重大度 high 以上の懸念は時刻に関係なく起票）。空にすると自己補充を無効にします。",
       "selfRefillWindowDisable": "無効にする",
       "selfRefillWindowDisabled": "無効（自己補充しない）",
-      "savingSuffix": "（保存中…）"
+      "savingSuffix": "（保存中…）",
+      "maxConcurrencyPerThemeLabel": "1つのテーマで同時に動かす自動実行の数",
+      "maxConcurrencyPerThemeDescription": "同じテーマの中で、触るファイルが重ならないタスクを同時にいくつ動かすかを決めます（1〜4、既定 1）。上の「同時に動かす自動実行の数」を超えては動きません。2件目以降は、動いているタスクと計画のファイル・フォルダ・依存が重ならないものだけを選びます。",
+      "maxConcurrencyPerThemeEnvOverride": "環境変数 AUTO_RUN_THEME_MAX_CONCURRENCY が設定されているため、{value} で動いています。この設定は環境変数を外すと有効になります。"
     },
     "executionDashboardSettingsCard": {
       "title": "実行可視化ダッシュボード",
@@ -1688,243 +1695,6 @@
     "newGroupName": "新しいグループ",
     "groupNamePlaceholder": "グループ名"
   },
-  "rapiAvatar": {
-    "name": "ラピ",
-    "idle": "待機中",
-    "thinking": "思考中",
-    "running": "実行中",
-    "waiting": "承認待ち",
-    "done": "完了",
-    "error": "エラー",
-    "message": {
-      "thinking": "進め方を検討しています。",
-      "running": "{count, plural, =1 {エージェントが実行中です。} other {#件のエージェントが並列で実行中です。}}",
-      "waiting": "承認待ちのタスクがあります。",
-      "done": "タスクが完了しました。",
-      "error": "タスクがブロックされました。"
-    },
-    "intake": {
-      "title": "ラピに頼む",
-      "placeholder": "やりたいことを書いてください（例: 緊急 rapitas のアバターを直す 2時間）",
-      "propose": "下書きを作る",
-      "proposing": "読み取っています…",
-      "draftHeading": "この内容で起票しますか",
-      "file": "この内容で起票",
-      "filing": "起票しています…",
-      "filed": "起票しました",
-      "openFiled": "開く",
-      "discard": "やめる",
-      "error": "うまくいきませんでした。もう一度試してください。",
-      "chooseTheme": "テーマを選んでください",
-      "unset": "未設定",
-      "field": {
-        "title": "タイトル",
-        "description": "説明",
-        "theme": "テーマ",
-        "priority": "優先度",
-        "dueDate": "期日",
-        "estimatedHours": "見積もり（時間）",
-        "acceptanceCriteria": "完了条件"
-      },
-      "reason": {
-        "matchedThemeName": "「{value}」と書かれていたため",
-        "parsedFromText": "文章から読み取りました"
-      },
-      "priority": {
-        "urgent": "緊急",
-        "high": "高",
-        "medium": "中",
-        "low": "低"
-      },
-      "unclear": "ラピが判断できなかったこと",
-      "fellBackToPatterns": "うまく読み取れなかったので、書き方のパターンから推定しました。内容をよく確認してください。"
-    },
-    "cleanup": {
-      "title": "不要なタスクを片付ける",
-      "placeholder": "消したいものを書いてください（例: 重複しているタスク、終わった調査タスク）",
-      "propose": "候補を探す",
-      "looking": "探しています…",
-      "weighed": "直近 {considered} 件から選びました",
-      "remove": "{count}件を削除",
-      "removing": "削除しています…",
-      "cancel": "やめる",
-      "removed": "{count}件を削除しました",
-      "keptBack": "{count}件は削除できませんでした（保護されたタスクなど）",
-      "undo": "元に戻す",
-      "unavailable": "候補を挙げられませんでした。条件で絞るほうを試してみてください。",
-      "error": "うまくいきませんでした。もう一度試してください。"
-    },
-    "mode": {
-      "chat": "対話",
-      "watch": "要対応",
-      "create": "タスクを作る",
-      "ask": "タスクを探す",
-      "consult": "このタスク",
-      "tidy": "片付ける",
-      "roadmap": "計画を立てる",
-      "change": "変更する"
-    },
-    "roadmap": {
-      "title": "計画を立てる",
-      "thinking": "考えています…",
-      "unavailable": "計画を組めませんでした。もう少し具体的に書いてみてください。",
-      "failedDrafting": "計画を作れませんでした（{detail}）",
-      "failedCreating": "タスクを作れませんでした（{detail}）",
-      "retry": "もう一度試す",
-      "placement": "テーマ: {theme} ・ プロジェクト: {project}",
-      "isNew": "（新規）",
-      "noProject": "なし",
-      "research": "候補を調べる",
-      "researching": "調べています…（1分ほどかかります）",
-      "foundCandidates": "{count}件見つかりました（出典リンク付き。分からなかった欄は空欄のままです）",
-      "unresolvedAxes": "調べても分からなかった観点: {axes}",
-      "refine": "この回答で計画を作る",
-      "deadline": "期限: {date}",
-      "create": "この計画で{count}件作る",
-      "creating": "作っています…",
-      "created": "{count}件作りました。",
-      "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
-      "noteWritten": "前提と決めたことをノートに書きました。",
-      "progress": "{current} / {total}"
-    },
-    "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
-    "prompt": {
-      "label": "ラピに言う",
-      "placeholder": "やりたいことをそのまま書いてください",
-      "thinking": "読んでいます…",
-      "cancel": "やめる",
-      "ratherPlan": "計画として考える",
-      "send": "送る",
-      "hint": "Enter で送信、Shift+Enter で改行",
-      "failed": "送信できませんでした。少し待ってからもう一度送ってください。"
-    },
-    "tidy": {
-      "byCondition": "条件で",
-      "byJudgement": "おまかせ",
-      "conditionHint": "状態と期間で絞って、一覧から選んで消します。",
-      "judgementHint": "直近のタスクを見て、重複や不要そうなものを挙げます。"
-    },
-    "watch": {
-      "title": "手当てが要るもの",
-      "looking": "見ています…",
-      "again": "もう一度見る",
-      "failed": "見に行けませんでした。",
-      "allClear": "いま手当てが要るものはありません。",
-      "needHand": "{count}件が手当てを待っています",
-      "waitingDays": "{days}日",
-      "showing": "うち{shown}件を表示",
-      "category": {
-        "held": "自動実行の対象外",
-        "noTheme": "テーマ未設定",
-        "blocked": "ブロック中",
-        "stalled": "進行中のまま停滞",
-        "overdue": "期限切れ"
-      },
-      "why": {
-        "held": "選定されないので、解除するまで動きません",
-        "noTheme": "自動実行から見えないため、永久に選ばれません",
-        "blocked": "設計上ブラインド再試行されず、手動の再試行が脱出口です",
-        "stalled": "進行中ですが、しばらく何も動いていません",
-        "overdue": "期限を過ぎていて、まだ終わっていません"
-      }
-    },
-    "consult": {
-      "about": "「{title}」について",
-      "noTask": "タスクを開くと、そのタスクについて相談できます。",
-      "loading": "読み込んでいます…",
-      "loadFailed": "タスクを読み込めませんでした。"
-    },
-    "bulk": {
-      "title": "条件で絞って片付ける",
-      "theme": "テーマ",
-      "anyTheme": "すべてのテーマ",
-      "status": "状態",
-      "statusLabel": {
-        "cancelled": "中止",
-        "done": "完了",
-        "blocked": "ブロック",
-        "todo": "未着手"
-      },
-      "age": "最終更新",
-      "anyAge": "期間を問わない",
-      "olderThan": "{days}日以上前",
-      "preview": "該当件数を見る",
-      "counting": "数えています…",
-      "matched": "{total}件が該当しました",
-      "noMatches": "該当するタスクはありませんでした。条件をゆるめてみてください。",
-      "truncated": "うち{shown}件を表示しています。残りは削除後にもう一度実行してください。",
-      "protectedExcluded": "保護された{count}件は対象外です",
-      "remove": "{count}件を削除",
-      "removingBatch": "削除中… {done}/{of}",
-      "cancel": "やめる",
-      "removed": "{count}件を削除しました",
-      "keptBack": "{count}件は削除できませんでした",
-      "undo": "{count}件を元に戻す",
-      "error": "うまくいきませんでした。もう一度試してください。"
-    },
-    "ask": {
-      "title": "ラピに聞く",
-      "placeholder": "例: rapitasでブロックされているタスクは？ / 90日触っていない完了タスクは何件？",
-      "ask": "聞く",
-      "asking": "調べています…",
-      "found": "{total}件 見つかりました",
-      "readAs": "条件: {as}",
-      "withinDays": "{days}日以内",
-      "beforeDays": "{days}日以上前",
-      "showing": "うち{shown}件を表示",
-      "unavailable": "うまく読み取れませんでした。言い方を変えてみてください。",
-      "error": "うまくいきませんでした。もう一度試してください。"
-    },
-    "change": {
-      "title": "タスクを変更する",
-      "thinking": "読み取っています…",
-      "hint": "例「ログインのバグを完了にして」「CSV出力の優先度を上げて」",
-      "unclear": "読み取れなかったこと",
-      "error": "うまくいきませんでした。もう一度試してください。",
-      "task": "対象",
-      "apply": "この内容で変更する",
-      "applying": "変更しています…",
-      "cancel": "やめる",
-      "applied": "変更しました。",
-      "undo": "元に戻す",
-      "undone": "元に戻しました。",
-      "conflict": "その後に変更された項目があるため元に戻せません: {fields}",
-      "field": {
-        "status": "状態",
-        "priority": "優先度",
-        "themeId": "テーマ",
-        "dueDate": "期限"
-      },
-      "value": {
-        "todo": "未着手",
-        "in-progress": "進行中",
-        "done": "完了",
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "urgent": "緊急",
-        "none": "なし"
-      }
-    },
-    "spaces": {
-      "untitled": "新しい会話",
-      "switch": "会話を切り替える",
-      "startNew": "新しい会話を始める",
-      "archived": "{kind}のカード（モバイルの記録）",
-      "kind": {
-        "answer": "回答",
-        "change": "変更",
-        "roadmap": "計画",
-        "tidy": "片付け",
-        "companion": "伴走"
-      },
-      "problem": {
-        "load": "この会話を読み込めませんでした。",
-        "save": "会話を保存できませんでした。続けて話すと保存を試します。",
-        "limit": "会話の数が上限に達しています。古い会話を消すと保存できます。"
-      }
-    }
-  },
   "shortcuts": {
     "title": "ショートカット設定",
     "description": "グローバルショートカットとアプリ内ショートカットを管理できます",
@@ -2044,7 +1814,7 @@
     "metrics": "使用量",
     "metricsSubtitle": "各エージェントの使用量統計",
     "pageTitle": "AIエージェント管理",
-    "pageSubtitle": "ワークフローの各フェーズにAIエージェントを割り当て、協調開発を管理します",
+    "pageSubtitle": "ワークフローの各フェーズは、使えるプロバイダから自動で組まれた構成で実行されます",
     "noActiveAgents": "アクティブなエージェントがありません",
     "custom": "カスタム",
     "confirmDelete": "エージェント「{name}」を削除しますか？",
@@ -2058,10 +1828,10 @@
     "registeredAgents": "登録済みエージェント",
     "agent": "エージェント",
     "workflowRoles": "ワークフローロール設定",
-    "workflowRolesDescription": "各フェーズを担当するAIエージェントとモデルを設定します。成果物（Markdown）をバトンとして渡し、複数のAIが協調して開発を進めます。",
+    "workflowRolesDescription": "各フェーズのエージェントとモデルは、使えるプロバイダとモデルティア表から自動で決まります。ここではフェーズの有効・無効とシステムプロンプトを設定します。",
     "howToUse": "ワークフローの使い方",
-    "step1Title": "ロールを設定",
-    "step1Description": "各フェーズにAIエージェントとモデルを割り当て",
+    "step1Title": "プロバイダを使える状態にする",
+    "step1Description": "Claude Code や Codex にログインすると、自動で構成に加わります",
     "step2Title": "タスクで開始",
     "step2Description": "タスク詳細でワークフローを開始し、各フェーズを実行",
     "step3Title": "承認して完了",
@@ -2170,6 +1940,7 @@
       "enabled": "有効",
       "disabled": "無効",
       "hostCpuNote": "ホスト全体のCPU使用率です。特定テーマへの帰属は行いません。",
+      "rapitasCpuNote": "判定には rapitas が起動したプロセス（バックエンド・エージェント・検証）の CPU の合計を、直近 {minutes} 分の平均で使います。ホスト全体の値は参考です。",
       "currentCpu": "現在のCPU使用率",
       "threshold": "しきい値",
       "effectiveMaxConcurrency": "実効並列度",
@@ -2256,16 +2027,14 @@
       "defaultMessage": "予期しないエラーが発生しました。",
       "retry": "再試行"
     },
-    "globalProviderPreference": {
-      "title": "デフォルトエージェント",
-      "subtitle": "自動選択時の優先プロバイダ。ロール側で個別上書きされない場合に使われます",
-      "recheckTitle": "CLI / API へ再 probe してキャッシュを破棄",
-      "recheckButton": "再チェック",
-      "checking": "確認中…",
-      "available": "✓ 応答あり ({count} モデル検出)",
-      "noResponse": "応答なし",
-      "rechecking": "再チェック中… ({count}/{max})",
-      "footerNote": "CLI が応答するかのみを確認しています（API キーはチェック対象外。5分キャッシュ）"
+    "phaseRouting": {
+      "title": "使えるプロバイダ",
+      "subtitle": "フェーズの実行先は、ここに並ぶプロバイダとモデルティア表から自動で決まります",
+      "usable": "使える",
+      "unavailable": "使えない",
+      "cooled": "一時停止中",
+      "loading": "確認しています",
+      "failed": "確認できませんでした"
     },
     "skipPermissionToggle": {
       "title": "エージェントの許可確認をスキップ",
@@ -2844,10 +2613,12 @@
     "researchTab": "調査",
     "qaTab": "Q&A",
     "planTab": "計画",
+    "implementTab": "実装",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",
     "planEmpty": "調査完了後にAIエージェントがplan.mdを生成します",
+    "implementEmpty": "実装が始まると、変わったファイルなどがここに出ます",
     "verifyEmpty": "実装完了後にAIエージェントがverify.mdを生成します",
     "startImplementation": "実装開始",
     "runAutoVerification": "自動検証実行",
@@ -2973,30 +2744,20 @@
       "tierComprehensiveDesc": "大規模機能・アーキテクチャ変更",
       "loading": "ロール設定を読み込み中...",
       "complexityRangeLabel": "このワークフローを適用する複雑度範囲",
-      "lightweightMaxLabel": "簡単の複雑度上限",
-      "standardRangeAutoComputed": "（簡単・高度の設定から自動算出）",
-      "comprehensiveMinLabel": "詳細の複雑度下限",
       "tierRolesCount": "このティアで実行するロール（{count}フェーズ）",
-      "autoSelect": "自動選択",
+      "autoSelect": "自動",
       "enableRoleLabel": "{role}を有効化",
-      "autoSelectMode": "自動選択モード",
-      "autoSelectModeDesc": "タスクの複雑度と予算に応じて最適なモデルを自動選択します",
-      "preferredProviderLabel": "優先プロバイダ（同性能ティア時のタイブレーカー）",
-      "followDefaultSetting": "デフォルト設定に従う",
-      "crossProviderOption": "別プロバイダ（前フェーズと違うものを選ぶ）",
-      "crossProviderHint": "「別プロバイダ」を選ぶと直前フェーズと異なる AI で評価し、自己バイアスを軽減します",
-      "defaultProviderHint": "グローバル設定（/settings の「デフォルトAIプロバイダ」）の値を使うか、ロール個別に上書きできます",
-      "aiAgentLabel": "AIエージェント",
-      "modelLabel": "モデル",
-      "noAgentSelected": "エージェント未選択",
-      "noModelsAvailable": "利用可能なモデルなし",
-      "selectModel": "モデルを選択",
+      "autoSelectMode": "エージェントとモデルは自動で決まります",
       "systemPromptLabel": "システムプロンプト",
       "default": "デフォルト",
       "inputLabel": "入力:",
       "outputLabel": "出力:",
       "userApproval": "ユーザー承認",
-      "local": "ローカル"
+      "autoRuleLoading": "このホストで使えるプロバイダを確認しています",
+      "autoRuleFollowUpstream": "使えるプロバイダの中から、モデルティア表に沿って選びます。前のフェーズと同じプロバイダを優先します",
+      "autoRuleDifferentProvider": "実装と別のプロバイダで、実装役と同じティア以上のモデルを選びます",
+      "autoRuleDifferentProviderUnavailable": "別のプロバイダが使えないため、実装と同じプロバイダで検証します。Codex などを使える状態にすると自動で切り替わります",
+      "complexityRangeFixed": "（固定。調査で未確定事項が残ると、軽量は標準に引き上げられます）"
     },
     "statusIndicator": {
       "researching": "調査中",
@@ -3059,6 +2820,7 @@
       "autoApproveTooltipOff": "計画自動承認: OFF（手動承認が必要）",
       "autoApproveBadge": "自動承認 {state}",
       "workflowDisabledToggle": {
+        "offChip": "ワークフローなし",
         "onTooltip": "ワークフロー: OFF（research.md/plan.md を作らず直接実装します）",
         "offTooltip": "ワークフロー: ON（通常どおり調査/計画/検証のフェーズを実行します）",
         "lockedTooltip": "タスクの実行が開始されているため、この設定は変更できません",
@@ -3070,13 +2832,7 @@
         "phase": {
           "research": "研究内容(research.md)",
           "plan": "計画内容(plan.md)"
-        },
-        "severity": {
-          "high": "重大",
-          "medium": "中程度",
-          "low": "軽微"
-        },
-        "reasonsCount": "指摘 {count}件"
+        }
       },
       "criticHistory": {
         "title": "品質ゲートの指摘履歴",
@@ -3206,7 +2962,9 @@
         "changeSet": "変更ファイル {files}件（+{additions}/-{deletions}）",
         "changeSetNone": "コミットデータなし",
         "unavailableNote": "テスト成功率の上昇幅・学習速度は現行データでは算出できません（推測値・ダミー値は表示していません）"
-      }
+      },
+      "complexityPending": "複雑度 -",
+      "complexityPendingTooltip": "複雑度はまだ算出されていません（調査の担当が算出します）"
     },
     "planRevision": {
       "cta": "修正を依頼",
@@ -3216,6 +2974,32 @@
       "submit": "依頼する",
       "submitting": "依頼中...",
       "failed": "修正依頼を送信できませんでした"
+    },
+    "statusChange": {
+      "cta": "状態を変更",
+      "title": "ワークフローの状態を変更",
+      "current": "現在の状態",
+      "next": "変更後の状態",
+      "selectPlaceholder": "状態を選択",
+      "reason": "理由（必須）",
+      "noteRunning": "実行中の工程は停止しません。工程の結果で状態が上書きされることがあります。",
+      "noteVerifyDone": "「検証完了」にしても、コミットや PR の作成は実行されません。",
+      "submit": "変更する",
+      "submitting": "変更中...",
+      "failed": "状態を変更できませんでした",
+      "syncFailed": "状態は保存しましたが、自動実行への反映に失敗しました。もう一度「変更する」を押してください。",
+      "missingFiles": "変更先の状態に必要なファイルがありません",
+      "status": {
+        "draft": "下書き",
+        "research_done": "調査完了",
+        "plan_created": "計画作成済み",
+        "plan_approved": "計画承認済み",
+        "in_progress": "進行中",
+        "awaiting_question": "回答待ち",
+        "verify_done": "検証完了",
+        "completed": "完了",
+        "blocked": "ブロック"
+      }
     },
     "dryRun": {
       "title": "ドライラン",
@@ -3340,6 +3124,8 @@
     "readinessTimeoutMs": "画面の準備を待つ時間（秒）"
   },
   "themes": {
+    "autoRunPriorityLabel": "自動実行の優先度",
+    "autoRunPriorityDescription": "自動実行の枠が空いたとき、値が大きいテーマのタスクから先に選びます（-100〜100、既定 0）。同じ値ならテーマ ID の小さい順です。",
     "title": "テーマ一覧",
     "subtitle": "テーマを管理します。開発プロジェクトの設定もここで行えます。",
     "themeName": "テーマ名",
@@ -3782,6 +3568,18 @@
         "title": "自動実行: タスクをスキップしました",
         "message": "「{taskLabel}」が失敗またはブロックされたためスキップしました: {reason}"
       },
+      "auto_run_ci_repair_parked": {
+        "title": "自動実行: CI の修正の割り込みで保留しました",
+        "message": "タスク #{taskId}「{taskLabel}」を、CI の修正タスク #{repairTaskId} の割り込みで保留しました。修正の後に再開します。"
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "自動実行: 保留していたタスクを再開しました",
+        "message": "CI の修正タスク #{repairTaskId} の割り込みで保留していたタスク #{taskId}「{taskLabel}」の実行を再開しました。"
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "自動実行: 保留していたタスクを再開しました",
+        "message": "CI の修正の割り込みで保留していたタスク #{taskId}「{taskLabel}」の実行を再開しました。"
+      },
       "auto_run_task_vanished": {
         "title": "自動実行: タスクが見つかりませんでした",
         "message": "タスク #{taskId} の行が見つからないため、自動実行はこのタスクをスキップして次へ進みます。"
@@ -3841,6 +3639,10 @@
       "knowledge_extracted": {
         "title": "ナレッジ自動抽出完了",
         "message": "タスク「{taskTitle}」から{count}件のナレッジを抽出しました"
+      },
+      "goal_reflection_prompt": {
+        "title": "今週の前進を振り返りませんか",
+        "message": "進行中のゴール {count} 件について、1〜5 の評価と一言を残せます（1分ほどです）。"
       },
       "knowledge_reminder": {
         "title": "忘れかけているナレッジ（{count}件）",
@@ -3909,6 +3711,10 @@
       "auto_run_queue_stalled": {
         "title": "自動実行: キューが消費されていません（要調査）",
         "message": "実行中 0 件のままキュー待ちが約 {waitedMinutes} 分間消費されていません{taskRef}。ワークフローランナーは稼働中のため自動での再起動はできません — overlap-guard の保留超過など、原因調査が必要な可能性があります。"
+      },
+      "auto_run_queue_stalled_restart_wait": {
+        "title": "自動実行: 再起動の待ちでキューが止まっています",
+        "message": "再起動の待ち（理由: {waitReason}）が約 {restartWaitMinutes} 分間続き、新しい実行を始めていません{taskRef}。"
       },
       "worker_health_deviation": {
         "title": "ワーカー健全性: ベースラインからの逸脱を検知",
@@ -4568,13 +4374,62 @@
     "pauseTitle": "現在のタスク完了後に自動実行を一時停止",
     "resume": "再開",
     "resumeTitle": "自動実行を再開",
+    "reconnecting": "再接続中",
+    "errorUnreachable": "サーバーに接続できず、操作できませんでした。もう一度押してください",
     "stop": "停止",
     "stopTitle": "自動実行を停止し実行中タスクをキャンセル",
     "awaitingApproval": "承認待ち",
     "statusIdle": "待機",
     "statusRunning": "実行中",
     "statusPaused": "一時停止",
-    "statusStopping": "停止中"
+    "statusStopping": "停止中",
+    "pillRunning": "自動実行中",
+    "awaitingCi": {
+      "label": "CI 待ち",
+      "more": "ほか {count} 件",
+      "card": "CI 待ち",
+      "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+    },
+    "approvalWait": {
+      "label": "承認待ち",
+      "more": "ほか {count} 件",
+      "cause": {
+        "plan_growth_hold": "計画の作り直しが上限",
+        "plan_forbidden_change_hold": "人の確認が必要な変更",
+        "manual_plan_rejected": "却下され改訂待ち",
+        "manual_approval": "手動の承認待ち"
+      }
+    },
+    "ciRepairHold": {
+      "card": "CIの修正の割り込みで保留中",
+      "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
+      "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
+    },
+    "verifyReview": {
+      "pending": "審査中",
+      "held": "審査保留"
+    },
+    "progress": {
+      "label": "自動実行の進み具合",
+      "choosingNext": "次のタスクを選んでいます",
+      "selectTask": "表示するタスクを選ぶ",
+      "awaitingAnswer": "回答待ち",
+      "restartWait": "取り込み待ち",
+      "restartWaitCount": "取り込み待ち {count}件",
+      "rework": "差し戻し {count}回",
+      "reworkWithRoute": "差し戻し {count}回（{from} から {to} へ）",
+      "remaining": "残り {count}件",
+      "elapsedMinutes": "{minutes}分",
+      "elapsedHours": "{hours}時間{minutes}分",
+      "steps": {
+        "research": "調査",
+        "plan": "計画",
+        "implement": "実装",
+        "verify": "検証"
+      },
+      "parallel": "並列で {count}件実行中"
+    },
+    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。"
   },
   "quickCapture": {
     "modeIdea": "アイデア",
@@ -5437,7 +5292,9 @@
       "branchNameHint": "（空欄で自動生成）",
       "branchNamePlaceholder": "自動生成されます",
       "baseBranchLabel": "ベースブランチ",
-      "baseBranchHint": "（PR作成先 / 分岐元）"
+      "baseBranchHint": "（PR作成先 / 分岐元）",
+      "settingsTitle": "実行の設定",
+      "instructionsInTask": "エージェントへの指示は、タスクの説明に書いてください。"
     },
     "executionRunningPanel": {
       "questionTitle": "Claude Codeからの質問",
@@ -5615,6 +5472,10 @@
       "providerError": "{provider} エラー: {detail}",
       "executionCompleted": "実行完了",
       "executionFailed": "実行失敗 ({status})",
+      "selfVerificationWaiting": "自己検証の結果待ちです",
+      "selfVerificationPassed": "自己検証: 合格（通過 {passed} / 失敗 {failed}）",
+      "selfVerificationFailed": "自己検証: 不合格（通過 {passed} / 失敗 {failed}）",
+      "selfVerificationUnverified": "自己検証: 確認できず（通過 {passed} / 失敗 {failed}）",
       "toolRead": "読込 {path}",
       "toolEdit": "編集 {path}",
       "toolWrite": "作成 {path}",
@@ -6030,6 +5891,10 @@
       "savedLinkFailed": "ノートに保存しました（タスクへの紐付けは失敗しました）",
       "failed": "ノートに保存できませんでした",
       "open": "開く"
+    },
+    "copyReply": {
+      "copy": "返答をコピー",
+      "copied": "コピーしました"
     }
   },
   "intelligence": {
@@ -6377,11 +6242,103 @@
     "linkPanelLabel": "リンクの操作",
     "markdownNote": {
       "view": "表示",
-      "edit": "Markdown を編集",
-      "modeLabel": "表示と編集の切り替え",
+      "edit": "編集",
+      "modeLabel": "表示・編集・ソースの切り替え",
       "sourceLabel": "ノート本文（Markdown）",
       "empty": "本文はありません。",
-      "formatHint": "Markdown で書かれたノートです（見出し・箇条書き・表・コード・Mermaid の図）"
+      "formatHint": "Markdown で保存します（見出し・箇条書き・表・コード・Mermaid の図、文字色・ハイライト・文字サイズ・下線）",
+      "source": "ソース",
+      "surfaceLabel": "ノート本文（見た目で編集）",
+      "roundTripNotice": "ビジュアル編集で一部の書き方が整えられます。元の書き方を保つにはソースで編集してください。",
+      "toolbar": {
+        "label": "書式",
+        "bold": "太字 (Ctrl+B)",
+        "italic": "斜体 (Ctrl+I)",
+        "underline": "下線 (Ctrl+U)",
+        "strike": "取り消し線",
+        "paragraph": "本文",
+        "h1": "見出し1",
+        "h2": "見出し2",
+        "h3": "見出し3",
+        "bulletList": "箇条書き",
+        "numberedList": "番号付きリスト",
+        "checklist": "チェックリスト",
+        "quote": "引用",
+        "codeBlock": "コードブロック挿入",
+        "noLanguage": "言語の指定なし",
+        "diagram": "ダイアグラム挿入（Mermaid）",
+        "table": "テーブル挿入",
+        "link": "リンク挿入",
+        "linkPlaceholder": "https://...",
+        "insert": "挿入",
+        "textColor": "文字色",
+        "highlight": "ハイライト",
+        "fontSize": "文字サイズ",
+        "customColor": "カラーコード（#RRGGBB）",
+        "apply": "適用",
+        "columnHeading": "列{n}",
+        "highlightColors": {
+          "yellow": "黄",
+          "green": "緑",
+          "blue": "青",
+          "pink": "ピンク",
+          "orange": "オレンジ",
+          "purple": "紫"
+        }
+      }
+    },
+    "migration": {
+      "notStartedTitle": "このPCのノートをサーバーに移します",
+      "notStartedBody": "{count}件のノートがこのPCのブラウザの中にだけあります。移すと、スマホと同じノートをこの画面で読み書きします。移し終えるまで、この画面は今のPCのノートを表示します。",
+      "start": "控えを書き出して移行を始める",
+      "startHint": "始めると、まずブラウザのノートを JSON ファイルとしてダウンロードします。ブラウザの控えは移行後も読み取り専用で残ります。",
+      "running": "ノートをサーバーに移しています",
+      "runningCount": "ノートをサーバーに移しています（{imported} / {total} 件）",
+      "resumeHint": "途中で閉じても、次にノート画面を開いたときに続きから再開します。",
+      "errorTitle": "ノートの移行が途中で止まりました",
+      "retry": "続きから再開する",
+      "diffTitle": "{count}件のノートが PC とサーバーで違います。どちらを残すか選んでください",
+      "diffHint": "初期の選択は更新日時が新しいほうです。選んだ内容は「選択どおり反映する」を押すまで送りません。",
+      "differs": "違う項目",
+      "fieldTitle": "タイトル",
+      "fieldContent": "本文",
+      "fieldTags": "タグ",
+      "fieldDocType": "種類",
+      "pcUpdated": "PC：{date}",
+      "serverUpdated": "サーバー：{date}",
+      "choicePc": "PC の版を使う",
+      "choiceServer": "サーバーの版を使う",
+      "choiceBoth": "両方残す",
+      "bothHint": "「両方残す」は PC の版を {id} として別に取り込みます。タスクの説明にあるノートのチップからは辿れません。",
+      "htmlHint": "PC の版は旧形式（HTML）です。移した後は読み取り専用で表示し、「Markdown に変換して編集」で直せます。",
+      "apply": "選択どおり反映する",
+      "doneTitle": "ノートの移行が終わりました",
+      "doneBody": "これからはスマホと同じノートをこの画面で読み書きします。ブラウザの控えは読み取り専用で残しています。",
+      "rejectedLinks": "{count}件の紐付けは、タスクが見つからない（別のワークスペースのタスクを含む）ため移していません。",
+      "dismiss": "閉じる",
+      "untitled": "無題のノート",
+      "bothUnavailable": "{id} はすでにサーバーにあり内容が違う（または別のワークスペースが使っている）ため、「両方残す」は選べません。",
+      "blockedTitle": "{count}件のノートは、別のワークスペースに同じ ID のノートがあるため移せません",
+      "blockedHint": "これらはサーバーに入っていないので、移行は完了にしません。この画面は今の PC のノートを表示したままです。",
+      "blockedRetry": "もう一度確かめる"
+    },
+    "sync": {
+      "load_failed": "サーバーからノートを読み込めませんでした。",
+      "save_failed": "ノートをサーバーに保存できませんでした。最新の内容を読み直しました。",
+      "legacy_html": "旧形式（HTML）の本文は保存できません。「Markdown に変換して編集」から保存してください。",
+      "conflict": "ほかの端末の編集と重なったため保存できませんでした。最新の内容を読み直しました。",
+      "link_failed": "タスクへの紐付けを保存できませんでした。",
+      "dismiss": "閉じる"
+    },
+    "legacyHtml": {
+      "badge": "旧形式（HTML）",
+      "readOnly": "このノートは以前のリッチエディタで書かれた HTML のため、読み取り専用で表示しています。",
+      "convert": "Markdown に変換して編集",
+      "previewTitle": "変換結果の確認",
+      "previewHint": "フォントと枠線は失われます。文字色・ハイライト・文字サイズ・下線は残ります。内容を確かめてから保存してください。",
+      "save": "この内容で保存する",
+      "cancel": "やめる",
+      "sourceLabel": "変換後の Markdown"
     }
   },
   "logs": {
@@ -6478,7 +6435,11 @@
       "wholeWord": "単語単位で検索する",
       "regex": "正規表現を使用する"
     },
-    "runDivider": "─────── 実行 {n}/{total} ───────"
+    "runDivider": "─────── 実行 {n}/{total} ───────",
+    "reviewRunDivider": "─────── 差分レビュー {seat}（{model}） {n}/{total} ───────",
+    "reviewRunResult": "判定: {verdict}・指摘 {findings} 件",
+    "reviewRunUnknown": "不明",
+    "scrollToTop": "先頭へ"
   },
   "testCorrelation": {
     "pageTitle": "テスト失敗相関ヒートマップ",
@@ -6675,7 +6636,61 @@
     "reject": "却下して記録",
     "submitting": "記録中…",
     "saved": "監査記録に保存しました",
-    "saveError": "監査記録の保存に失敗しました"
+    "saveError": "監査記録の保存に失敗しました",
+    "lead": "計画の宣言と、担当が実際にしたことを比べています。行を押すと、その前後のログが開きます。",
+    "editCount": "{n}回",
+    "groups": {
+      "outFiles": {
+        "title": "計画外に変えたファイル",
+        "hint": "計画の宣言に無いファイルです。必要な変更なら、verify.md に理由が書かれているはずです。"
+      },
+      "missing": {
+        "title": "計画にあるのに変えていないファイル",
+        "hint": "宣言したのに、変更の記録が無いファイルです。",
+        "scriptNote": "注意: Bash の中のスクリプト（node・python など）で書き換えたファイルは、まだ変更として数えていません。実際には変えている場合があります（#1624 で直します）。"
+      },
+      "outOps": {
+        "title": "計画外のコマンドと外部アクセス",
+        "hint": "先頭の1行だけを出しています。全文は行にマウスを乗せるか、押してログで確かめてください。"
+      }
+    }
+  },
+  "goalReflection": {
+    "title": "今週の前進を振り返る",
+    "intro": "ゴールごとに、今週どれだけ進んだと感じるかを選んで、一言を残します。",
+    "ratingLabel": "{name} の今週の前進",
+    "ratingOption": "{value}",
+    "ratingScale": "1 = ほとんど進まなかった / 5 = 大きく進んだ",
+    "notePlaceholder": "一言（任意）",
+    "noteCount": "{count} / {max}",
+    "saved": "記録済み",
+    "save": "保存する",
+    "saving": "保存中...",
+    "close": "閉じる",
+    "loading": "読み込み中...",
+    "noGoals": "進行中のゴールがありません。節目を持つゴールがあると、ここで振り返りを残せます。",
+    "loadFailed": "振り返りを読み込めませんでした。",
+    "saveFailed": "保存できませんでした。",
+    "savedAll": "保存しました。同じ週のうちは、あとから直せます。",
+    "nothingToSave": "評価を選ぶと保存できます。",
+    "settings": {
+      "title": "週1回の振り返りの通知",
+      "description": "進行中のゴールの振り返りをうながす曜日と時刻（日本時間）。初期値は日曜 20:00 です。",
+      "dayLabel": "曜日",
+      "timeLabel": "時刻",
+      "save": "保存",
+      "saved": "保存しました",
+      "failed": "保存できませんでした",
+      "days": {
+        "0": "日曜日",
+        "1": "月曜日",
+        "2": "火曜日",
+        "3": "水曜日",
+        "4": "木曜日",
+        "5": "金曜日",
+        "6": "土曜日"
+      }
+    }
   },
   "triage": {
     "title": "判断トリアージ",
@@ -6835,6 +6850,548 @@
       "description": "どの節目に向けたタスクかを選ぶと、節目ごとの進み具合が分かります",
       "fileLabel": "「{title}」を入れる節目",
       "pick": "節目を選ぶ"
+    },
+    "openInsights": "製品の目的の指標を見る",
+    "insights": {
+      "title": "製品の目的の指標",
+      "subtitle": "ゴールを節目に分けて達成まで進めているかを、4つの指標で確かめます",
+      "back": "ゴール一覧へ",
+      "loading": "読み込み中",
+      "period": {
+        "label": "期間",
+        "4w": "直近4週",
+        "all": "全期間"
+      },
+      "noMaterial": "まだ材料がありません",
+      "noReflection": "週1回の振り返りがまだ無いため、データなしです",
+      "ratio": "{numerator} / {denominator}",
+      "percent": "{percent}%",
+      "metrics": {
+        "reachRate": {
+          "title": "節目への到達率",
+          "help": "到達 ÷（到達 ＋ 期日を過ぎて未到達）。一時停止は含めません"
+        },
+        "resumeRate": {
+          "title": "停滞からの再開率",
+          "help": "更新が14日以上なかった停滞のうち、その後に節目の到達かタスクの完了があった割合"
+        },
+        "quality": {
+          "title": "成果の品質",
+          "help": "到達した節目のうち、後で取り消されていないものの割合"
+        },
+        "feltProgress": {
+          "title": "本人が感じる前進",
+          "help": "週1回の振り返りの評価の推移"
+        }
+      },
+      "goalList": {
+        "title": "ゴール別",
+        "empty": "まだ材料がありません",
+        "counts": "到達 {reached} / 未到達 {open} / 休止 {paused}",
+        "updated": "最終更新 {date}",
+        "stalled": "停滞中",
+        "active": "進行中",
+        "note": "未到達は期日前の節目を含みます。件数と最終更新日は期間にかかわらず現在の状態です。"
+      },
+      "limits": "履歴の記録が無いため、停滞と再開は各行の最終更新時刻から推定しています。取り消しの記録が始まる前に取り消された節目は、成果の品質に含まれません。"
+    }
+  },
+  "workflowImplementation": {
+    "loading": "実装の要約を読み込んでいます",
+    "loadFailed": "実装の要約を取得できませんでした",
+    "none": "なし",
+    "filesTitle": "変わったファイル",
+    "source": {
+      "worktree": "作業用の場所の差分",
+      "pull_request": "PR の変更ファイル"
+    },
+    "errors": {
+      "base_not_found": "比較の基準になる分岐点が見つかりません",
+      "worktree_failed": "作業用の場所を読み取れませんでした",
+      "pull_request_failed": "PR の情報を取得できませんでした",
+      "record_failed": "コミットの記録を読み取れませんでした"
+    },
+    "noFiles": "変更されたファイルはありません",
+    "linesUnknown": "行数は未計測",
+    "fileStatus": {
+      "added": "追加",
+      "modified": "変更",
+      "deleted": "削除",
+      "renamed": "改名"
+    },
+    "planTitle": "計画との対応",
+    "untouched": "計画にあって触っていないファイル",
+    "unplanned": "計画にないのに触ったファイル",
+    "planStatus": {
+      "no_plan": "計画がないため、対応は比べません",
+      "no_files": "計画にファイルの記載がないため、対応は比べません",
+      "unknown": "変更ファイルを読み取れないため、対応は不明です"
+    },
+    "commitsTitle": "コミットとPR",
+    "branch": "ブランチ",
+    "noPullRequest": "PR はありません",
+    "noCommits": "コミットはありません",
+    "ci": {
+      "pass": "成功",
+      "fail": "失敗",
+      "pending": "実行中",
+      "unknown": "不明",
+      "no_checks": "チェックなし"
+    },
+    "verification": {
+      "title": "自己検証の結果",
+      "none": "自己検証の記録はありません",
+      "status": {
+        "running": "実行中",
+        "completed": "完了",
+        "failed": "実行に失敗",
+        "interrupted": "中断"
+      },
+      "unverifiable": "検証は未確定です",
+      "stale": "古い結果です（この後に HEAD が進んでいます）",
+      "checkCounts": "チェック: 通過 {passed}、失敗 {failed}、判定不能 {unknown}",
+      "testPassed": "テストの通過ケース数: {count}",
+      "testPassedUnrecorded": "テストの通過ケース数: 記録なし",
+      "testFailed": "テストの失敗した実行単位の数: {count}",
+      "testNotRun": "テストは実行なし",
+      "testUndecided": "テストの失敗件数は判定不能",
+      "result": {
+        "passed": "通過",
+        "failed": "失敗",
+        "notRun": "未実行"
+      },
+      "advisory": "（参考）",
+      "commandsTitle": "実行したコマンド",
+      "checksTitle": "チェックの内訳",
+      "exit": "終了コード {code}",
+      "exitNone": "終了コード記録なし",
+      "fileCount": "{count} ファイル",
+      "tool": {
+        "eslint": "ESLint",
+        "prettier": "Prettier（書式）",
+        "bunTest": "bun test",
+        "vitest": "Vitest",
+        "tsc": "型チェック",
+        "other": "その他"
+      },
+      "package": {
+        "backend": "バックエンド",
+        "frontend": "フロントエンド"
+      }
+    }
+  },
+  "rapiAvatar": {
+    "name": "ラピ",
+    "idle": "待機中",
+    "thinking": "思考中",
+    "running": "実行中",
+    "waiting": "承認待ち",
+    "done": "完了",
+    "error": "エラー",
+    "message": {
+      "thinking": "進め方を検討しています。",
+      "running": "{count, plural, =1 {エージェントが実行中です。} other {#件のエージェントが並列で実行中です。}}",
+      "waiting": "承認待ちのタスクがあります。",
+      "done": "タスクが完了しました。",
+      "error": "タスクがブロックされました。"
+    },
+    "intake": {
+      "title": "ラピに頼む",
+      "placeholder": "やりたいことを書いてください（例: 緊急 rapitas のアバターを直す 2時間）",
+      "propose": "下書きを作る",
+      "proposing": "読み取っています…",
+      "draftHeading": "この内容で起票しますか",
+      "file": "この内容で起票",
+      "filing": "起票しています…",
+      "filed": "起票しました",
+      "openFiled": "開く",
+      "discard": "やめる",
+      "error": "うまくいきませんでした。もう一度試してください。",
+      "chooseTheme": "テーマを選んでください",
+      "unset": "未設定",
+      "field": {
+        "title": "タイトル",
+        "description": "説明",
+        "theme": "テーマ",
+        "priority": "優先度",
+        "dueDate": "期日",
+        "estimatedHours": "見積もり（時間）",
+        "acceptanceCriteria": "完了条件"
+      },
+      "reason": {
+        "matchedThemeName": "「{value}」と書かれていたため",
+        "parsedFromText": "文章から読み取りました"
+      },
+      "priority": {
+        "urgent": "緊急",
+        "high": "高",
+        "medium": "中",
+        "low": "低"
+      },
+      "unclear": "ラピが判断できなかったこと",
+      "fellBackToPatterns": "うまく読み取れなかったので、書き方のパターンから推定しました。内容をよく確認してください。"
+    },
+    "cleanup": {
+      "title": "不要なタスクを片付ける",
+      "placeholder": "消したいものを書いてください（例: 重複しているタスク、終わった調査タスク）",
+      "propose": "候補を探す",
+      "looking": "探しています…",
+      "weighed": "直近 {considered} 件から選びました",
+      "remove": "{count}件を削除",
+      "removing": "削除しています…",
+      "cancel": "やめる",
+      "removed": "{count}件を削除しました",
+      "keptBack": "{count}件は削除できませんでした（保護されたタスクなど）",
+      "undo": "元に戻す",
+      "unavailable": "候補を挙げられませんでした。条件で絞るほうを試してみてください。",
+      "error": "うまくいきませんでした。もう一度試してください。"
+    },
+    "mode": {
+      "chat": "対話",
+      "watch": "要対応",
+      "create": "タスクを作る",
+      "ask": "タスクを探す",
+      "consult": "このタスク",
+      "tidy": "片付ける",
+      "roadmap": "計画を立てる",
+      "change": "変更する",
+      "ideaTidy": "アイデアを整理",
+      "status": "状況の確認",
+      "reply": "質問への回答",
+      "operate": "タスクの操作"
+    },
+    "roadmap": {
+      "title": "計画を立てる",
+      "thinking": "考えています…",
+      "unavailable": "計画を組めませんでした。もう少し具体的に書いてみてください。",
+      "failedDrafting": "計画を作れませんでした（{detail}）",
+      "failedCreating": "タスクを作れませんでした（{detail}）",
+      "retry": "もう一度試す",
+      "placement": "テーマ: {theme} ・ プロジェクト: {project}",
+      "isNew": "（新規）",
+      "noProject": "なし",
+      "research": "候補を調べる",
+      "researching": "調べています…（1分ほどかかります）",
+      "foundCandidates": "{count}件見つかりました（出典リンク付き。分からなかった欄は空欄のままです）",
+      "unresolvedAxes": "調べても分からなかった観点: {axes}",
+      "refine": "この回答で計画を作る",
+      "deadline": "期限: {date}",
+      "create": "この計画で{count}件作る",
+      "creating": "作っています…",
+      "created": "{count}件作りました。",
+      "stoppedAfter": "{count}件までで止まりました。残りは作られていません。",
+      "noteWritten": "前提と決めたことをノートに書きました。",
+      "progress": "{current} / {total}"
+    },
+    "greeting": "ぼくは rapitas 専属のエージェント、ラピです。今日は何をしますか？やりたいことを下の欄にそのまま書いてください。",
+    "prompt": {
+      "label": "ラピに言う",
+      "placeholder": "やりたいことをそのまま書いてください",
+      "thinking": "読んでいます…",
+      "cancel": "やめる",
+      "ratherPlan": "計画として考える",
+      "send": "送る",
+      "hint": "Enter で送信、Shift+Enter で改行",
+      "failed": "送信できませんでした。少し待ってからもう一度送ってください。"
+    },
+    "tidy": {
+      "byCondition": "条件で",
+      "byJudgement": "おまかせ",
+      "conditionHint": "状態と期間で絞って、一覧から選んで消します。",
+      "judgementHint": "直近のタスクを見て、重複や不要そうなものを挙げます。"
+    },
+    "watch": {
+      "title": "手当てが要るもの",
+      "looking": "見ています…",
+      "again": "もう一度見る",
+      "failed": "見に行けませんでした。",
+      "allClear": "いま手当てが要るものはありません。",
+      "needHand": "{count}件が手当てを待っています",
+      "waitingDays": "{days}日",
+      "showing": "うち{shown}件を表示",
+      "category": {
+        "held": "自動実行の対象外",
+        "noTheme": "テーマ未設定",
+        "blocked": "ブロック中",
+        "stalled": "進行中のまま停滞",
+        "overdue": "期限切れ",
+        "awaitingAnswer": "回答待ち",
+        "halted": "停止中"
+      },
+      "why": {
+        "held": "選定されないので、解除するまで動きません",
+        "noTheme": "自動実行から見えないため、永久に選ばれません",
+        "blocked": "設計上ブラインド再試行されず、手動の再試行が脱出口です",
+        "stalled": "進行中ですが、しばらく何も動いていません",
+        "overdue": "期限を過ぎていて、まだ終わっていません",
+        "awaitingAnswer": "質問に答えるまで止まっているタスクです",
+        "halted": "停止の理由が残っていて、自動実行に選ばれないタスクです"
+      },
+      "decisions": {
+        "title": "人の判断が必要なもの",
+        "none": "いま人の判断を待っているものはありません。",
+        "failed": "判断の一覧を読み込めませんでした。",
+        "task": "#{id}",
+        "recommended": "推奨: {key}",
+        "showing": "うち{shown}件を表示",
+        "kind": {
+          "protectedPathPr": "保護パスを変更するPR",
+          "specDecision": "仕様の判断",
+          "securitySpec": "セキュリティに関わる仕様",
+          "budgetHalt": "費用の上限で停止"
+        }
+      }
+    },
+    "consult": {
+      "about": "「{title}」について",
+      "noTask": "タスクを開くと、そのタスクについて相談できます。",
+      "loading": "読み込んでいます…",
+      "loadFailed": "タスクを読み込めませんでした。"
+    },
+    "bulk": {
+      "title": "条件で絞って片付ける",
+      "theme": "テーマ",
+      "anyTheme": "すべてのテーマ",
+      "status": "状態",
+      "statusLabel": {
+        "cancelled": "中止",
+        "done": "完了",
+        "blocked": "ブロック",
+        "todo": "未着手"
+      },
+      "age": "最終更新",
+      "anyAge": "期間を問わない",
+      "olderThan": "{days}日以上前",
+      "preview": "該当件数を見る",
+      "counting": "数えています…",
+      "matched": "{total}件が該当しました",
+      "noMatches": "該当するタスクはありませんでした。条件をゆるめてみてください。",
+      "truncated": "うち{shown}件を表示しています。残りは削除後にもう一度実行してください。",
+      "protectedExcluded": "保護された{count}件は対象外です",
+      "remove": "{count}件を削除",
+      "removingBatch": "削除中… {done}/{of}",
+      "cancel": "やめる",
+      "removed": "{count}件を削除しました",
+      "keptBack": "{count}件は削除できませんでした",
+      "undo": "{count}件を元に戻す",
+      "error": "うまくいきませんでした。もう一度試してください。"
+    },
+    "ask": {
+      "title": "ラピに聞く",
+      "placeholder": "例: rapitasでブロックされているタスクは？ / 90日触っていない完了タスクは何件？",
+      "ask": "聞く",
+      "asking": "調べています…",
+      "found": "{total}件 見つかりました",
+      "readAs": "条件: {as}",
+      "withinDays": "{days}日以内",
+      "beforeDays": "{days}日以上前",
+      "showing": "うち{shown}件を表示",
+      "unavailable": "うまく読み取れませんでした。言い方を変えてみてください。",
+      "error": "うまくいきませんでした。もう一度試してください。"
+    },
+    "change": {
+      "title": "タスクを変更する",
+      "thinking": "読み取っています…",
+      "hint": "例「ログインのバグを完了にして」「CSV出力の優先度を上げて」",
+      "unclear": "読み取れなかったこと",
+      "error": "うまくいきませんでした。もう一度試してください。",
+      "task": "対象",
+      "apply": "この内容で変更する",
+      "applying": "変更しています…",
+      "cancel": "やめる",
+      "applied": "変更しました。",
+      "undo": "元に戻す",
+      "undone": "元に戻しました。",
+      "conflict": "その後に変更された項目があるため元に戻せません: {fields}",
+      "field": {
+        "status": "状態",
+        "priority": "優先度",
+        "themeId": "テーマ",
+        "dueDate": "期限"
+      },
+      "value": {
+        "todo": "未着手",
+        "in-progress": "進行中",
+        "done": "完了",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "urgent": "緊急",
+        "none": "なし"
+      }
+    },
+    "spaces": {
+      "untitled": "新しい会話",
+      "switch": "会話を切り替える",
+      "startNew": "新しい会話を始める",
+      "archived": "{kind}のカード（モバイルの記録）",
+      "kind": {
+        "answer": "回答",
+        "change": "変更",
+        "roadmap": "計画",
+        "tidy": "片付け",
+        "companion": "伴走"
+      },
+      "problem": {
+        "load": "この会話を読み込めませんでした。",
+        "save": "会話を保存できませんでした。続けて話すと保存を試します。",
+        "limit": "会話の数が上限に達しています。古い会話を消すと保存できます。"
+      }
+    },
+    "ideaTidy": {
+      "title": "アイデアを整理",
+      "looking": "アイデアを見ています…",
+      "nothing": "まとめたり片付けたりするアイデアはありません。",
+      "duplicates": "似ているアイデアをまとめる",
+      "mergeInto": "「{title}」をまとめる",
+      "unneeded": "片付けるアイデア",
+      "reason": {
+        "used": "タスクにしたもの",
+        "stale": "90日以上前の低優先"
+      },
+      "apply": "{count}件を整理する",
+      "working": "整理しています…",
+      "note": "まとめたアイデアと片付けたアイデアはアーカイブされ、一覧から外れます。元に戻せます。",
+      "done": "{merged}件をまとめ、{archived}件をアーカイブしました。",
+      "undone": "元に戻しました。",
+      "undo": "元に戻す",
+      "error": "うまくいきませんでした。もう一度試してください。",
+      "byCondition": "条件で",
+      "byJudgement": "おまかせ",
+      "conditionHint": "文面がほぼ同じアイデアと、タスクにしたもの・古い低優先のものを挙げます。",
+      "judgementHint": "AI がアイデアを読み、言い回しが違っても同じ発想のものや、残す価値が低いものを挙げます。",
+      "reading": "アイデアを読んでいます…",
+      "unavailable": "AI が答えを返せませんでした。少し待ってからもう一度試してください。",
+      "nothingTryJudgement": "条件に当てはまるアイデアはありません。「おまかせ」なら、意味の近いアイデアも探します。",
+      "considered": "{count}件のアイデアを読みました。"
+    },
+    "split": {
+      "enter": "画面分割で表示",
+      "exit": "浮かべて表示に戻す"
+    }
+  },
+  "rapiSupervisor": {
+    "status": {
+      "title": "いまの状況",
+      "loading": "DB とログを読んでいます…",
+      "error": "状況を取得できませんでした",
+      "failed": "取得に失敗しました",
+      "section": {
+        "slots": "枠のタスク",
+        "awaitingCi": "CI 待ち",
+        "awaitingApproval": "承認待ち",
+        "task": "タスク",
+        "hold": "止まっている理由",
+        "questions": "回答待ちの質問",
+        "ci": "CI の結果",
+        "bounces": "最近の差し戻し",
+        "bounceRate": "段階1つあたりの差し戻し"
+      }
+    },
+    "reply": {
+      "title": "質問への回答",
+      "loading": "質問を読んでいます…",
+      "error": "質問を読めませんでした",
+      "choose": "どのタスクの質問に答えますか",
+      "none": "回答待ちの質問はありません",
+      "notAwaiting": "#{id} は回答待ちではありません（段階: {stage}）",
+      "notFound": "#{id} のタスクは見つかりません",
+      "noBlock": "#{id} の質問には選択肢がありません。タスク画面で答えてください",
+      "inputHint": "実行中のエージェントが入力を待っている場合は、タスク画面の入力欄で答えてください",
+      "recommended": "推奨",
+      "noRecommendation": "推奨がありません。選んでください",
+      "keyMissing": "指定の選択肢がありません。選んでください",
+      "freeText": "自由入力",
+      "freeTextPlaceholder": "回答を入力",
+      "mutatesGate": "ゲートの条件を変えます",
+      "requiresOperatorAction": "人の作業が必要です",
+      "confirm": "この内容で回答する",
+      "sending": "送信しています…",
+      "sent": "回答しました",
+      "failed": "回答できませんでした（HTTP {status}）",
+      "unselected": "未選択の質問があります"
+    },
+    "operate": {
+      "title": "タスクの操作",
+      "loading": "タスクを読んでいます…",
+      "error": "タスクを読めませんでした",
+      "needsTask": "どのタスクか番号で指定してください（例: 1600 を止めて）",
+      "notFound": "#{id} のタスクは見つかりません",
+      "dependency": {
+        "title": "依存の追加",
+        "current": "今の依存",
+        "adding": "追加する依存",
+        "missing": "見つからない番号",
+        "none": "なし"
+      },
+      "freeSlot": {
+        "title": "枠を空ける",
+        "holds": "保留の理由",
+        "queued": "キューの項目があります",
+        "notQueued": "キューの項目はありません",
+        "notHeld": "保留の記録がありません。本当に空けますか",
+        "caution": "タスクの状態と作業ツリーは残ります。保留が解けていなければ再び選ばれることがあります。その場合は依存の登録を勧めます",
+        "inFlight": "実行中のため解放できません"
+      },
+      "stop": {
+        "title": "タスクを止める",
+        "losses": "止めると次のものが失われます",
+        "understood": "失われるものを理解した",
+        "loss": {
+          "uncommittedChanges": "作業ディレクトリの未コミットの変更（取り消されます）",
+          "worktree": "作業用の worktree（削除されます）",
+          "statusToTodo": "タスクの状態（todo に戻ります）",
+          "queueItems": "キューの項目（取り消されます）",
+          "themeAutoRun": "このテーマの自動実行（止まります）"
+        }
+      },
+      "confirm": "確認して実行する",
+      "sending": "実行しています…",
+      "done": "実行しました",
+      "failed": "実行できませんでした（HTTP {status}）"
+    },
+    "draft": {
+      "purpose": "目的",
+      "background": "背景",
+      "doItems": "やること",
+      "outOfScope": "範囲外",
+      "cautions": "注意",
+      "fixedCriteria": "必ず入る完了条件",
+      "fixedHint": "この2件は削除できません",
+      "similar": "似たタスク",
+      "dependsOn": "依存（番号をカンマ区切り）",
+      "priorityReason": "優先度の案: {reason}",
+      "dependencyError": "起票しましたが、依存を登録できませんでした: {error}"
+    },
+    "evidence": {
+      "title": "根拠",
+      "none": "根拠なし",
+      "unavailable": "根拠の取得に失敗（根拠なしではない）",
+      "relevance": "関連度 {value}",
+      "stale": "古い: 要確認",
+      "needsHuman": "食い違う知識があり、人の判断が必要です",
+      "omitted": "ほか {count} 件のタスクは根拠を省略"
+    }
+  },
+  "rapiDecisionApproval": {
+    "approve": "承認してマージに進める",
+    "confirmTitle": "この先頭コミットを承認します。マージは取り消せません。",
+    "pr": "{repository} の PR #{number}",
+    "head": "先頭: {sha}",
+    "files": "変更する保護パス",
+    "confirm": "確定",
+    "cancel": "やめる",
+    "sending": "送信中…",
+    "approved": "承認を記録しました",
+    "changesRequested": "GitHub で差し戻し（Changes requested）が残っているため、承認できません。",
+    "error": {
+      "not_candidate": "このタスクの未マージ PR ではありません。",
+      "lookup_failed": "GitHub から PR を読み取れませんでした。",
+      "not_open": "PR は開いていません。",
+      "no_protected_path": "PR は保護パスを変更していません。",
+      "head_changed": "PR の先頭が変わりました。内容を確認し直してください。",
+      "changes_requested": "GitHub の差し戻しが解かれていません。",
+      "unknown": "承認を記録できませんでした。"
     }
   }
 }

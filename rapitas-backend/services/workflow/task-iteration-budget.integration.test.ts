@@ -5,7 +5,7 @@
  * 遷移列(reset→再実行で同じ status を 2 周)が既定閾値で halt されないこと、
  * 真の往復は no_progress で halt され diagnostics が付くことを検証する。
  */
-import { describe, test, expect, mock, beforeAll, afterAll } from 'bun:test';
+import { describe, test, expect, mock, beforeAll, afterAll, afterEach } from 'bun:test';
 
 const NOW = 1_700_000_000_000;
 const taskRow = { workflowStatus: 'verify_done', createdAt: new Date(NOW - 30 * 60_000) };
@@ -25,14 +25,22 @@ mock.module('../../config/database', () => ({
   ensureDatabaseConnection: () => Promise.resolve(),
   prisma: {
     task: { findUnique: mock(() => Promise.resolve(taskRow)) },
+    developerModeConfig: {
+      findUnique: mock(() => Promise.resolve({ agentSessions: [{ id: 1 }] })),
+    },
     agentExecution: {
-      count: mock(() => Promise.resolve(attempts)),
-      // Time-axis clock reads execution starts: a dense run within the last hour.
-      findMany: mock(() =>
+      // A `where.command` read asks for the review cost rows: none here.
+      findMany: mock((args: { where: { command?: string } }) =>
         Promise.resolve(
-          Array.from({ length: attempts }, (_, i) => ({
-            startedAt: new Date(NOW - (i + 1) * 60_000),
-          })),
+          args.where.command
+            ? []
+            : Array.from({ length: attempts }, (_, i) => ({
+                id: i + 1,
+                costUsd: 0,
+                claudeSessionId: null,
+                // Time-axis clock: a dense run within the last hour.
+                startedAt: new Date(NOW - (i + 1) * 60_000),
+              })),
         ),
       ),
     },
@@ -42,7 +50,15 @@ mock.module('../../config/database', () => ({
     },
   },
 }));
-const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+const warnings: string[] = [];
+const noopLogger = {
+  info: () => {},
+  warn: (...args: unknown[]) => void warnings.push(String(args[args.length - 1])),
+  error: () => {},
+  debug: () => {},
+};
+// A mock gap would fail open and pass every "not halted" expectation silently.
+afterEach(() => expect(warnings.filter((w) => w.includes('Read failed'))).toHaveLength(0));
 mock.module('../../config/logger', () => ({
   createLogger: () => noopLogger,
   logger: noopLogger,
@@ -51,6 +67,8 @@ mock.module('../../config/logger', () => ({
 mock.module('./task-budget', () => ({
   getTaskSpendUsd: () => Promise.resolve(0),
   getTaskSpendUsdSince: () => Promise.resolve(0),
+  resolveTaskBudgetUsd: () => Promise.resolve({ budgetUsd: 25, source: 'env' as const }),
+  taskBudgetHardMultiple: () => 2,
 }));
 mock.module('../memory/concern-backlog-service', () => ({
   submitConcern: () => Promise.resolve({ id: 1, outcome: 'created' as const }),

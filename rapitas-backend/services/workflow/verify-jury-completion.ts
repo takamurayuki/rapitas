@@ -71,7 +71,25 @@ export interface JuryGateCompletion {
   verdict: string;
   outcome: JuryGateOutcome;
   source: JuryGateSource;
+  /**
+   * Findings this run moved to follow-up concerns (task 1547 step 7); only
+   * when at least one was. Readers that predate it ignore it.
+   */
+  followUp?: { count: number; reasons: string[]; verdictChanged: boolean };
+  /**
+   * Seats of the review that decided this gate (jury-completion-seats.ts).
+   * Absent on records written before task 1589 and on human overrides; the
+   * below-tier relief treats an absent list as "seats not answered".
+   */
+  seats?: CompletionSeat[];
   completedAt: string;
+}
+
+/** One reviewer / verifier seat as kept on a completion record. */
+export interface CompletionSeat {
+  seatId: string;
+  role: string;
+  verdict: string;
 }
 
 const tails = new Map<number, Promise<void>>();

@@ -14,6 +14,7 @@
     "sortOldest": "Oldest",
     "sortPriority": "Priority",
     "sortDeadline": "Deadline",
+    "sortDueDate": "Due date",
     "viewList": "List view",
     "viewKanban": "Kanban view",
     "statusTodo": "To Do",
@@ -69,11 +70,17 @@
     "categoryFilter": {
       "addCategory": "Add category"
     },
+    "filterPanel": {
+      "hide": "Hide",
+      "show": "Show filters",
+      "showShort": "Show"
+    },
     "autoExecutionMode": {
       "startTitle": "Automatically run this theme's To Do tasks in order",
       "stopTitle": "Stop auto-run",
       "paused": "Paused",
-      "runningLabel": "Auto-run active"
+      "runningLabel": "Auto-run active",
+      "start": "Start"
     },
     "todayTaskProgress": {
       "remainingCount": "{count} remaining",
@@ -150,6 +157,9 @@
         "auto_verifier": "Auto verifier",
         "other": "Other"
       }
+    },
+    "toolbarGroup": {
+      "autoRun": "Auto-run"
     }
   }
 }

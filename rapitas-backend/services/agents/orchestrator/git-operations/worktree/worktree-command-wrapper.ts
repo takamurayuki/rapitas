@@ -17,6 +17,30 @@ import { appendExcludeBlock, resolveExcludeFile } from '../core/git-exclude';
 export const WRAPPER_RELATIVE_PATH = 'scripts/run-checked.cjs';
 
 /**
+ * Where the wrapper writes each command's full log. Local evidence for one
+ * run, never part of the project: task 1511 (2026-11-21) merged a trendline
+ * PR whose only file was one of these logs.
+ */
+export const VERIFICATION_LOGS_PATTERN = '.verification-logs/';
+
+/**
+ * Workflow artifacts an agent sometimes writes to disk at the repository
+ * root. They live in the WorkflowFile table; on disk they are strays, and
+ * task 1512 (2026-11-21) committed question.md into trendline. Root-anchored,
+ * so a project's own docs/plan.md is untouched, and an exclude never hides a
+ * file the project already tracks.
+ */
+export const WORKFLOW_ARTIFACT_PATTERNS: readonly string[] = [
+  '/question.md',
+  '/research.md',
+  '/plan.md',
+  '/verify.md',
+];
+
+/** Everything a worktree's local exclude list must hide, wrapper aside. */
+const RUN_ARTIFACT_PATTERNS = [VERIFICATION_LOGS_PATTERN, ...WORKFLOW_ARTIFACT_PATTERNS];
+
+/**
  * rapitas's own copy of the wrapper. Derived from this module's location so it
  * follows the checkout rather than an absolute path baked into a config.
  *
@@ -57,25 +81,60 @@ export async function ensureRunCheckedWrapper(
   source: string,
 ): Promise<WrapperAction> {
   const destination = join(worktreePath, WRAPPER_RELATIVE_PATH);
-  if (existsSync(destination)) return 'present';
-  if (!existsSync(source)) return 'source-missing';
+  // A wrapper already in place still writes logs, so they are excluded too.
+  const present = async (): Promise<WrapperAction> => {
+    await excludeQuietly(worktreePath, RUN_ARTIFACT_PATTERNS);
+    return 'present';
+  };
+  const content = await fsPromises.readFile(source, 'utf8').catch(() => null);
+  if (content === null) return existsSync(destination) ? present() : 'source-missing';
 
   await fsPromises.mkdir(dirname(destination), { recursive: true });
-  await fsPromises.copyFile(source, destination);
-
-  const excludeFile = resolveExcludeFile(worktreePath);
-  if (excludeFile) {
-    try {
-      await appendExcludeBlock(
-        excludeFile,
-        'Provisioned by rapitas so agents can run verification with a heartbeat.',
-        [WRAPPER_RELATIVE_PATH],
-      );
-    } catch {
-      // An unwritable exclude file is not worth failing the bootstrap over: the
-      // wrapper still works, it is merely visible to `git status`.
-    }
+  try {
+    // NOTE: 'wx' is the existence check: the file is created only if absent,
+    // so a project's own wrapper is never overwritten and there is no
+    // check-then-write window (CodeQL js/file-system-race).
+    await fsPromises.writeFile(destination, withLintDisabled(content), {
+      encoding: 'utf8',
+      flag: 'wx',
+    });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    return present();
   }
-
+  await excludeQuietly(worktreePath, [WRAPPER_RELATIVE_PATH, ...RUN_ARTIFACT_PATTERNS]);
   return 'copied';
+}
+
+/**
+ * Put `/* eslint-disable *\/` at the top of the copy, after a shebang line.
+ *
+ * NOTE: The git exclude hides the copy from commits but not from the
+ * project's `eslint .`. TempoRaid task 1347's `pnpm lint` failed with four
+ * errors, all `require()` in this CommonJS wrapper inside an ESM project, and
+ * the implementer stopped to ask (2026-11-23). The wrapper is rapitas's
+ * tooling, so the project's lint has nothing to say about it.
+ */
+function withLintDisabled(content: string): string {
+  const header = '/* eslint-disable */\n';
+  if (!content.startsWith('#!')) return header + content;
+  const end = content.indexOf('\n');
+  if (end === -1) return `${content}\n${header}`;
+  return content.slice(0, end + 1) + header + content.slice(end + 1);
+}
+
+/** Add patterns to the repository's local exclude list, ignoring failures. */
+async function excludeQuietly(worktreePath: string, patterns: readonly string[]): Promise<void> {
+  const excludeFile = resolveExcludeFile(worktreePath);
+  if (!excludeFile) return;
+  try {
+    await appendExcludeBlock(
+      excludeFile,
+      'Provisioned by rapitas so agents can run verification with a heartbeat.',
+      patterns,
+    );
+  } catch {
+    // An unwritable exclude file is not worth failing the bootstrap over: the
+    // wrapper still works, it is merely visible to `git status`.
+  }
 }

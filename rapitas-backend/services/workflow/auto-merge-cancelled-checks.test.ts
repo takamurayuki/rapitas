@@ -77,6 +77,8 @@ mock.module('../../config/database', () => ({
 }));
 
 mock.module('./auto-merge-checks', () => ({
+  // Mirrors the real module: auto-merge-pending-timeout imports readPrState.
+  readPrState: async () => 'open',
   ghPath: () => 'gh',
   readHeadSha: mock(async () => 'deadbeef'),
 }));
@@ -89,6 +91,9 @@ const {
   MAX_CANCELLED_RERUNS,
 } = await import('./auto-merge-cancelled-checks');
 
+/** `gh run view --json jobs` answer for a job that ran a step before its cancel. */
+const RAN_JOBS = JSON.stringify({ jobs: [{ databaseId: 1, steps: [{ name: 'Set up job' }] }] });
+
 const BLOCKING = new Set(['Build (ubuntu-latest)', 'Lint Code', 'Test Backend']);
 
 function check(name: string, bucket: string, link?: string): PrCheck {
@@ -100,6 +105,8 @@ const candidate = {
   prNumber: 848,
   cwd: 'C:/Projects/rapitas',
   baseBranch: 'develop',
+  integrationId: 1,
+  repository: 'takamurayuki/rapitas',
 } as unknown as Parameters<typeof handleCancelledChecks>[0];
 
 beforeEach(() => {
@@ -154,7 +161,7 @@ describe('handleCancelledChecks', () => {
     const handled = await handleCancelledChecks(candidate, [
       check('Build (ubuntu-latest)', 'cancel', 'https://github.com/o/r/actions/runs/777/job/1'),
     ]);
-    expect(handled).toBe(true);
+    expect(handled).toBeNull();
     expect(execCalls.some((c) => c.includes('run rerun 777') && c.includes('--failed'))).toBe(true);
     expect(recorded.some((t) => t.cause === CANCELLED_RERUN_CAUSE)).toBe(true);
     // No ci_repair bounce notification — this is not a code failure.
@@ -169,14 +176,15 @@ describe('handleCancelledChecks', () => {
   });
 
   it('falls through once the rerun budget for this head SHA is spent', async () => {
+    execBehavior = () => ({ stdout: RAN_JOBS, stderr: '' });
     priorRows = Array.from({ length: MAX_CANCELLED_RERUNS }, () => ({
       metadata: JSON.stringify({ headSha: 'deadbeef' }),
     }));
-    const handled = await handleCancelledChecks(candidate, [
+    const cancelled = [
       check('Build (ubuntu-latest)', 'cancel', 'https://github.com/o/r/actions/runs/777/job/1'),
-    ]);
-    expect(handled).toBe(false);
-    expect(execCalls).toEqual([]);
+    ];
+    expect(await handleCancelledChecks(candidate, cancelled)).toEqual(cancelled);
+    expect(execCalls.some((c) => c.includes('run rerun'))).toBe(false);
   });
 
   it('ignores a spent budget recorded against a different head SHA', async () => {
@@ -186,22 +194,23 @@ describe('handleCancelledChecks', () => {
     const handled = await handleCancelledChecks(candidate, [
       check('Build (ubuntu-latest)', 'cancel', 'https://github.com/o/r/actions/runs/777/job/1'),
     ]);
-    expect(handled).toBe(true);
+    expect(handled).toBeNull();
   });
 
   it('falls through when no run id can be extracted — nothing to rerun', async () => {
-    const handled = await handleCancelledChecks(candidate, [
-      check('External Check', 'cancel', 'https://external-ci.example/build/9'),
-    ]);
-    expect(handled).toBe(false);
+    const cancelled = [check('External Check', 'cancel', 'https://external-ci.example/build/9')];
+    expect(await handleCancelledChecks(candidate, cancelled)).toEqual(cancelled);
     expect(execCalls).toEqual([]);
   });
 
   it('falls through when gh refuses the rerun rather than claiming it handled it', async () => {
-    execBehavior = () => new Error('gh: run 777 cannot be rerun');
-    const handled = await handleCancelledChecks(candidate, [
+    execBehavior = (cmd) =>
+      cmd.includes('run rerun')
+        ? new Error('gh: run 777 cannot be rerun')
+        : { stdout: RAN_JOBS, stderr: '' };
+    const cancelled = [
       check('Build (ubuntu-latest)', 'cancel', 'https://github.com/o/r/actions/runs/777/job/1'),
-    ]);
-    expect(handled).toBe(false);
+    ];
+    expect(await handleCancelledChecks(candidate, cancelled)).toEqual(cancelled);
   });
 });

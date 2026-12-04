@@ -1,0 +1,105 @@
+{
+  "rapiSupervisor": {
+    "status": {
+      "title": "いまの状況",
+      "loading": "DB とログを読んでいます…",
+      "error": "状況を取得できませんでした",
+      "failed": "取得に失敗しました",
+      "section": {
+        "slots": "枠のタスク",
+        "awaitingCi": "CI 待ち",
+        "awaitingApproval": "承認待ち",
+        "task": "タスク",
+        "hold": "止まっている理由",
+        "questions": "回答待ちの質問",
+        "ci": "CI の結果",
+        "bounces": "最近の差し戻し",
+        "bounceRate": "段階1つあたりの差し戻し"
+      }
+    },
+    "reply": {
+      "title": "質問への回答",
+      "loading": "質問を読んでいます…",
+      "error": "質問を読めませんでした",
+      "choose": "どのタスクの質問に答えますか",
+      "none": "回答待ちの質問はありません",
+      "notAwaiting": "#{id} は回答待ちではありません（段階: {stage}）",
+      "notFound": "#{id} のタスクは見つかりません",
+      "noBlock": "#{id} の質問には選択肢がありません。タスク画面で答えてください",
+      "inputHint": "実行中のエージェントが入力を待っている場合は、タスク画面の入力欄で答えてください",
+      "recommended": "推奨",
+      "noRecommendation": "推奨がありません。選んでください",
+      "keyMissing": "指定の選択肢がありません。選んでください",
+      "freeText": "自由入力",
+      "freeTextPlaceholder": "回答を入力",
+      "mutatesGate": "ゲートの条件を変えます",
+      "requiresOperatorAction": "人の作業が必要です",
+      "confirm": "この内容で回答する",
+      "sending": "送信しています…",
+      "sent": "回答しました",
+      "failed": "回答できませんでした（HTTP {status}）",
+      "unselected": "未選択の質問があります"
+    },
+    "operate": {
+      "title": "タスクの操作",
+      "loading": "タスクを読んでいます…",
+      "error": "タスクを読めませんでした",
+      "needsTask": "どのタスクか番号で指定してください（例: 1600 を止めて）",
+      "notFound": "#{id} のタスクは見つかりません",
+      "dependency": {
+        "title": "依存の追加",
+        "current": "今の依存",
+        "adding": "追加する依存",
+        "missing": "見つからない番号",
+        "none": "なし"
+      },
+      "freeSlot": {
+        "title": "枠を空ける",
+        "holds": "保留の理由",
+        "queued": "キューの項目があります",
+        "notQueued": "キューの項目はありません",
+        "notHeld": "保留の記録がありません。本当に空けますか",
+        "caution": "タスクの状態と作業ツリーは残ります。保留が解けていなければ再び選ばれることがあります。その場合は依存の登録を勧めます",
+        "inFlight": "実行中のため解放できません"
+      },
+      "stop": {
+        "title": "タスクを止める",
+        "losses": "止めると次のものが失われます",
+        "understood": "失われるものを理解した",
+        "loss": {
+          "uncommittedChanges": "作業ディレクトリの未コミットの変更（取り消されます）",
+          "worktree": "作業用の worktree（削除されます）",
+          "statusToTodo": "タスクの状態（todo に戻ります）",
+          "queueItems": "キューの項目（取り消されます）",
+          "themeAutoRun": "このテーマの自動実行（止まります）"
+        }
+      },
+      "confirm": "確認して実行する",
+      "sending": "実行しています…",
+      "done": "実行しました",
+      "failed": "実行できませんでした（HTTP {status}）"
+    },
+    "draft": {
+      "purpose": "目的",
+      "background": "背景",
+      "doItems": "やること",
+      "outOfScope": "範囲外",
+      "cautions": "注意",
+      "fixedCriteria": "必ず入る完了条件",
+      "fixedHint": "この2件は削除できません",
+      "similar": "似たタスク",
+      "dependsOn": "依存（番号をカンマ区切り）",
+      "priorityReason": "優先度の案: {reason}",
+      "dependencyError": "起票しましたが、依存を登録できませんでした: {error}"
+    },
+    "evidence": {
+      "title": "根拠",
+      "none": "根拠なし",
+      "unavailable": "根拠の取得に失敗（根拠なしではない）",
+      "relevance": "関連度 {value}",
+      "stale": "古い: 要確認",
+      "needsHuman": "食い違う知識があり、人の判断が必要です",
+      "omitted": "ほか {count} 件のタスクは根拠を省略"
+    }
+  }
+}

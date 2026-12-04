@@ -6,12 +6,61 @@
     "pauseTitle": "Pause auto-run after current task completes",
     "resume": "Resume",
     "resumeTitle": "Resume auto-run",
+    "reconnecting": "Reconnecting",
+    "errorUnreachable": "Could not reach the server, so nothing changed. Press it again",
     "stop": "Stop",
     "stopTitle": "Stop auto-run and cancel the in-flight task",
     "awaitingApproval": "Awaiting approval",
     "statusIdle": "Idle",
     "statusRunning": "Running",
     "statusPaused": "Paused",
-    "statusStopping": "Stopping"
+    "statusStopping": "Stopping",
+    "pillRunning": "Auto-running",
+    "awaitingCi": {
+      "label": "Awaiting CI",
+      "more": "{count} more",
+      "card": "Awaiting CI",
+      "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "approvalWait": {
+      "label": "Awaiting approval",
+      "more": "{count} more",
+      "cause": {
+        "plan_growth_hold": "Plan rewrite limit reached",
+        "plan_forbidden_change_hold": "Change needs a human check",
+        "manual_plan_rejected": "Rejected, waiting for revision",
+        "manual_approval": "Waiting for manual approval"
+      }
+    },
+    "ciRepairHold": {
+      "card": "On hold for a CI fix",
+      "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
+      "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
+    },
+    "verifyReview": {
+      "pending": "In review",
+      "held": "Review on hold"
+    },
+    "progress": {
+      "label": "Auto-run progress",
+      "choosingNext": "Choosing the next task",
+      "restartWait": "Waiting to apply updates",
+      "restartWaitCount": "{count, plural, one {# update} other {# updates}} waiting to apply",
+      "selectTask": "Choose a task to show",
+      "awaitingAnswer": "Awaiting answer",
+      "rework": "Sent back {count}×",
+      "reworkWithRoute": "Sent back {count} times (from {from} to {to})",
+      "remaining": "{count} left",
+      "elapsedMinutes": "{minutes}m",
+      "elapsedHours": "{hours}h {minutes}m",
+      "steps": {
+        "research": "Research",
+        "plan": "Plan",
+        "implement": "Implement",
+        "verify": "Verify"
+      },
+      "parallel": "{count} running in parallel"
+    },
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
   }
 }

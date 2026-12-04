@@ -16,12 +16,20 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { createNotification } from '../communication/notification-service';
 import { logCycleEvent } from '../observability';
 import { hasLiveExecution } from './auto-run/auto-run-selection';
 import { resolveQueuedWaiters } from './queue-starvation-waiters';
 import { isCalendarHoldActive } from '../scheduling/calendar-slot/calendar-hold-state';
-import { classifyThemeWork } from './auto-run/auto-run-theme-parked';
+import {
+  notifyParkedOncePerWindow,
+  notifyOncePerWindow,
+} from './zero-progress/no-selection-notifications';
+import {
+  readAllCandidatesWaiting,
+  readSlotState,
+  readThemeWork,
+} from './zero-progress/no-selection-reads';
+import { listAwaitingCi } from './awaiting-ci-lookup';
 
 const log = createLogger('auto-run-no-selection-watch');
 
@@ -32,24 +40,24 @@ const log = createLogger('auto-run-no-selection-watch');
  */
 export const NO_SELECTION_THRESHOLD_MS = 10 * 60 * 1000;
 
-/** Re-notify window for the same theme. */
-const RENOTIFY_WINDOW_MS = 6 * 60 * 60 * 1000;
-
-const NOTIFY_TITLE = '自動実行が前進していません';
-
-/** Separate title: a parked theme is waiting for a person, not malfunctioning. */
-const PARKED_TITLE = '自動実行が人の対応を待っています';
-
 /** Episode anchors per theme; null entry = not currently in the state. */
 const sinceMs = new Map<number, number>();
 
 /** Themes already reported as parked in the CURRENT episode. */
 const parkedReported = new Set<number>();
 
+/** Themes already logged as waiting for a slot held by another theme in the CURRENT episode. */
+const slotWaitReported = new Set<number>();
+
+/** Themes already logged as waiting because every candidate is parked, in the CURRENT episode. */
+const parkedWaitReported = new Set<number>();
+
 /** Reset the tracker. Test-only — never call from production code. */
 export function resetNoSelectionTracker(): void {
   sinceMs.clear();
   parkedReported.clear();
+  slotWaitReported.clear();
+  parkedWaitReported.clear();
 }
 
 /**
@@ -60,6 +68,8 @@ export function resetNoSelectionTracker(): void {
 export function resetNoSelectionEpisode(themeId: number): void {
   sinceMs.delete(themeId);
   parkedReported.delete(themeId);
+  slotWaitReported.delete(themeId);
+  parkedWaitReported.delete(themeId);
 }
 
 /** What the watch concluded for one theme. */
@@ -68,7 +78,10 @@ export type NoSelectionVerdict =
   | 'progressing'
   | 'below-threshold'
   | 'reported'
-  | 'parked';
+  | 'parked'
+  | 'awaiting-ci'
+  | 'awaiting-parked'
+  | 'slot-held-by-other-theme';
 
 /**
  * Decide whether a theme's "running with no current task" state is a stall.
@@ -118,10 +131,62 @@ export async function checkNoSelectionProgress(
     progressing = true;
   }
   if (progressing) {
-    sinceMs.delete(themeId);
-    parkedReported.delete(themeId);
+    resetNoSelectionEpisode(themeId);
     return 'progressing';
   }
+
+  // Every global slot is in use by another theme: selection is correctly waiting its turn,
+  // which is neither a stall nor a human-wait (task 1535).
+  const slot = await readSlotState(themeId);
+  if (slot === 'unreadable') {
+    // Same policy as the progress signals above: an unreadable signal never manufactures a stall report.
+    sinceMs.delete(themeId);
+    return 'progressing';
+  }
+  if (slot === 'held') {
+    sinceMs.delete(themeId);
+    parkedReported.delete(themeId);
+    parkedWaitReported.delete(themeId);
+    if (!slotWaitReported.has(themeId)) {
+      slotWaitReported.add(themeId);
+      logCycleEvent('theme.waiting_for_slot', {
+        theme: themeId,
+        ok: true,
+        cause: 'slot_held_by_other_theme',
+        msg: 'theme selected nothing because every global auto-run slot is used by another theme — waiting for a slot, not stalled',
+      });
+    }
+    return 'slot-held-by-other-theme';
+  }
+  slotWaitReported.delete(themeId);
+
+  // Task 1571: while a task of this theme waits for CI, selection is held by the strict overlap
+  // check on purpose. The episode is dropped so the wait's end does not alarm at once.
+  if ((await listAwaitingCi(themeId)).length > 0) {
+    resetNoSelectionEpisode(themeId);
+    return 'awaiting-ci';
+  }
+
+  // Task 1691: every candidate is parked (task 1600) and nothing waits on a human, so selecting
+  // nothing is correct. Judged before the anchor so the wait's end is measured from scratch.
+  const candidates = await readAllCandidatesWaiting(themeId, nowMs);
+  if (candidates !== null) {
+    // Read the mark before the reset clears it, or every tick would log again.
+    const first = !parkedWaitReported.has(themeId);
+    resetNoSelectionEpisode(themeId);
+    parkedWaitReported.add(themeId);
+    if (first) {
+      logCycleEvent('theme.waiting_for_parked_candidates', {
+        theme: themeId,
+        ok: true,
+        cause: 'all_candidates_parked',
+        candidates,
+        msg: 'theme selected nothing because every candidate is parked — waiting, not stalled',
+      });
+    }
+    return 'awaiting-parked';
+  }
+  parkedWaitReported.delete(themeId);
 
   const anchor = sinceMs.get(themeId);
   if (anchor === undefined) {
@@ -172,104 +237,4 @@ export async function checkNoSelectionProgress(
   });
   await notifyOncePerWindow(themeId, stalledMinutes, nowMs);
   return 'reported';
-}
-
-/**
- * Classify the theme's own remaining backlog.
- *
- * Returns null on a read error so the caller falls through to the stall report
- * it would have made anyway: an unreadable task list must neither manufacture a
- * "parked" verdict nor silence a real stall.
- *
- * @param themeId - Theme whose backlog to weigh. / 対象テーマ
- * @returns The verdict, or null when the tasks could not be read. / 判定、読めなければ null
- */
-async function readThemeWork(
-  themeId: number,
-): Promise<{ parked: boolean; pending: number } | null> {
-  const tasks = await prisma.task
-    .findMany({
-      where: { themeId, status: { notIn: ['done', 'completed', 'cancelled'] } },
-      select: {
-        status: true,
-        workflowStatus: true,
-        haltReason: true,
-        autoRunExcluded: true,
-        workflowDisabled: true,
-      },
-    })
-    .catch(() => null);
-  if (!tasks) return null;
-  const verdict = classifyThemeWork(tasks);
-  return { parked: verdict.parked, pending: verdict.pending };
-}
-
-/**
- * Tell the operator the theme is waiting on them, at most once per window.
- *
- * A separate title and link from the stall notification on purpose: "auto-run
- * is not progressing" sends someone to debug the scheduler, and here the
- * scheduler is doing exactly the right thing.
- *
- * @param themeId - Parked theme. / 対象テーマ
- * @param pending - Non-terminal tasks, all of them held. / 保留中の件数
- * @param nowMs - Current time (ms). / 現在時刻
- */
-async function notifyParkedOncePerWindow(
-  themeId: number,
-  pending: number,
-  nowMs: number,
-): Promise<void> {
-  const link = `/themes/${themeId}`;
-  const recent = await prisma.notification
-    .findFirst({
-      where: { link, title: PARKED_TITLE, createdAt: { gt: new Date(nowMs - RENOTIFY_WINDOW_MS) } },
-      select: { id: true },
-    })
-    .catch(() => null);
-  if (recent) return;
-  await createNotification({
-    type: 'system',
-    title: PARKED_TITLE,
-    message:
-      `テーマ #${themeId} は残り ${pending} 件のタスクすべてが保留（自動実行の対象外・無効化・halt）` +
-      `または回答待ちのため、選定できるタスクがありません。系の不具合ではなく、人の判断を待っている状態です。` +
-      `保留の解除、または質問への回答をしてください。`,
-    link,
-    metadata: { themeId, pending, reason: 'all_work_held_or_awaiting_answer' },
-  }).catch(() => {});
-}
-
-/**
- * Surface the stall to the operator, at most once per window per theme.
- * Uses a plain system notification (same mechanism as the reconciler's orphan
- * flag) so a brand-new signal needs no i18n catalogue entry to reach a human.
- *
- * @param themeId - Stalled theme. / 対象テーマ
- * @param stalledMinutes - How long the state has persisted. / 継続時間(分)
- * @param nowMs - Current time (ms). / 現在時刻
- */
-async function notifyOncePerWindow(
-  themeId: number,
-  stalledMinutes: number,
-  nowMs: number,
-): Promise<void> {
-  const link = `/themes/${themeId}`;
-  const recent = await prisma.notification
-    .findFirst({
-      where: { link, title: NOTIFY_TITLE, createdAt: { gt: new Date(nowMs - RENOTIFY_WINDOW_MS) } },
-      select: { id: true },
-    })
-    .catch(() => null);
-  if (recent) return;
-  await createNotification({
-    type: 'system',
-    title: NOTIFY_TITLE,
-    message:
-      `テーマ #${themeId} は「実行中」を報告していますが、${stalledMinutes} 分間タスクを 1 件も選定しておらず、` +
-      `発行できるキュー項目も実行中のエージェントもありません。前進が止まっています。` +
-      `未終了のキュー項目を確認してください（halt / blocked のタスクの残骸が同時実行枠を占有していることがあります）。`,
-    link,
-    metadata: { themeId, stalledMinutes, reason: 'running_without_selection' },
-  }).catch(() => {});
 }

@@ -12,6 +12,7 @@ import { buildMemoryContext } from './workflow-memory-context';
 import { snapshotSection } from './workflow-context-snapshot';
 import { buildKnownPitfallsSection } from './workflow-pitfall-context';
 import { buildFileSizeAwarenessSection } from './workflow-file-size-context';
+import { buildIconPolicySection } from './workflow-icon-policy-context';
 import { buildHypothesisContext } from './workflow-hypothesis-context';
 import { buildCaseContext } from './workflow-case-context';
 import { buildCriticLessonsSection } from './phase-critic';
@@ -20,6 +21,11 @@ import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-sect
 import { budgetSection, resolveBudgetMode } from './workflow-context-budget';
 import { buildGoalAnchor } from './workflow-goal-anchor';
 import type { ImplementerTexts } from './workflow-role-prompts';
+import { liveProcessGuidance } from './live-process-guidance';
+import { planIdentityLine } from './plan-identity';
+import { buildSelfCheckHoldSection } from './self-check/self-check-record';
+import { buildPlanQuestionBlockSection } from './plan-question-block-record';
+import { withReviewViewpoints } from '../self-improvement/review-viewpoints';
 
 /**
  * Builds the TDD protocol instruction block appended to the implementer
@@ -94,6 +100,44 @@ export function buildDependencyChangeGuidance(language: 'ja' | 'en'): string {
         '- The worktree dependency tree is a shared link. `pnpm install` / `pnpm add` / `npm i` / `yarn add` are rejected in any shape; editing `package.json` installs nothing.\n' +
         '- Check installed binaries with `ls node_modules/.bin` and run them via `pnpm exec <tool>`.\n' +
         '- If a genuinely undeclared package is required, record its name, version, and why it is needed as a plain fact in your final summary (verify), and complete everything that does not need it.';
+}
+
+/**
+ * Guidance for when the pre-execution hook refuses a prisma operation.
+ *
+ * Task 1420: a chain was refused, but the incident log cut it at 200 chars, so which prisma
+ * step it contained is unknown (presumed generate/db push/migrate). Task 1347 is a separate
+ * case: it was refused for reading the generated client under the primary checkout.
+ * Conditional wording keeps this from misleading tasks whose own tree allows these.
+ *
+ * @param language - Output language. / 出力言語
+ * @returns Guidance block with leading blank line. / 先頭に空行を持つ案内ブロック
+ */
+export function buildPrismaOperationGuidance(language: 'ja' | 'en'): string {
+  return language === 'ja'
+    ? '\n\n## prisma 操作が拒否された場合\n' +
+        '- 実行前フックが `prisma generate` / `prisma db push` / `prisma migrate`（`db:prepare` 含む）を拒否した場合、または worktree の依存が共有リンクの場合は、これらを実行しないでください。連鎖コマンドは一部が該当するだけで全体が拒否されるため、分けて実行してください。\n' +
+        '- `prisma validate` と `prisma format` は拒否されません。対象プロジェクト自身の規則が worktree でのスキーマ編集を許す場合を除き、worktree でスキーマや migration を作らないでください。\n' +
+        '- 生成クライアントの内容を見たいときは、primary や `node_modules/.prisma` を読まず、`schema.prisma` 本体を読んでください。\n' +
+        '- 必要なスキーマ変更と migration の内容を verify に記録し、適用とクライアント再生成はメインチェックアウトでユーザーが行うものとしてください。'
+    : '\n\n## When a prisma operation is rejected\n' +
+        '- If the pre-execution hook rejects `prisma generate` / `prisma db push` / `prisma migrate` (including `db:prepare`), or the worktree dependencies are a shared link, do not run them. A chained command is rejected as a whole when any part matches, so run the parts separately.\n' +
+        '- `prisma validate` and `prisma format` are not rejected. Do not edit the Prisma schema or create migrations in the worktree unless the target project own rules allow it.\n' +
+        '- To inspect the generated client, read `schema.prisma` itself, not the primary checkout or `node_modules/.prisma`.\n' +
+        '- Record the needed schema change and migration in verify; applying it and regenerating the client is left to the user in the main checkout.';
+}
+
+/**
+ * The plan section of the implementer prompt: heading, the line identifying
+ * the saved approved version (planIdentityLine), then the plan itself.
+ *
+ * @param header - Section heading / 見出し
+ * @param plan - plan.md content / plan.md の内容
+ * @param language - Output language / 出力言語
+ * @returns The section, starting with a blank line / 空行から始まるセクション
+ */
+export function buildPlanSection(header: string, plan: string, language: 'ja' | 'en'): string {
+  return `\n\n${header}\n\n${planIdentityLine(plan, language)}\n\n${plan}`;
 }
 
 /**
@@ -204,8 +248,13 @@ export async function buildImplementerContext(
   if (fileSizeAwareness) {
     ctx += `\n\n${fileSizeAwareness}`;
   }
+  // ICON_POLICY.md is not @-imported by CLAUDE.md any more; point at it only for icon work.
+  const iconPolicy = buildIconPolicySection(plan, research, language);
+  if (iconPolicy) {
+    ctx += `\n\n${iconPolicy}`;
+  }
   if (plan) {
-    ctx += `\n\n${texts.planHeader}\n\n${plan}`;
+    ctx += buildPlanSection(texts.planHeader, plan, language);
   }
   if (question) {
     ctx += `\n\n${texts.reviewHeader}\n\n${question}`;
@@ -220,8 +269,14 @@ export async function buildImplementerContext(
         : '# Verification / CI feedback (previous failure — must address)';
     ctx += `\n\n${header}\n\n${feedbackBody}`;
   }
+  const hold = await buildSelfCheckHoldSection(taskId, language).catch(() => ''); // 1583: why the last self-check was held
+  if (hold) ctx += `\n\n${hold}`;
+  ctx += await buildPlanQuestionBlockSection(taskId, language); // 1596: stop at the question limit
   const implementerLead = plan ? texts.leadWithPlan : texts.leadNoPlan;
-  ctx += `\n\n${implementerLead}\n\n${texts.constraints}\n\n${questionFormat}\n\n${styleRule}`;
+  // Task 1586: past findings related to the change scope, rebuilt on every dispatch.
+  const scoped = { plan, research };
+  const constraints = await withReviewViewpoints(taskId, texts.constraints, scoped, language);
+  ctx += `\n\n${implementerLead}\n\n${constraints}\n\n${questionFormat}\n\n${styleRule}`;
   const tddSection = await buildTddProtocolSection(
     `${task.title}\n${task.description ?? ''}`,
     language,
@@ -230,6 +285,8 @@ export async function buildImplementerContext(
     ctx += tddSection;
   }
   ctx += buildDependencyChangeGuidance(language);
+  ctx += buildPrismaOperationGuidance(language);
+  ctx += `\n\n${liveProcessGuidance('implementer', language)}`;
   // research / verifyFeedback are budget-eligible: record BOTH the pre-budget
   // (raw) and injected (budgeted) size so the slimming effect is measurable
   // and the oversized-section culprit stays identifiable even in `log` mode.

@@ -18,7 +18,7 @@ const FENCE_RE = /```json:plan-declaration[^\n]*\n([\s\S]*?)```/;
 /** Example fence embedded in the planner guidance (parses as a valid declaration). */
 const EXAMPLE_FENCE =
   '```json:plan-declaration\n' +
-  '{"version":1,"files":["rapitas-backend/services/foo/**","rapitas-frontend/src/feature/foo/"],"commands":["bun","git"],"externalHosts":[]}\n' +
+  '{"version":1,"files":["rapitas-backend/services/foo/foo-service.ts","rapitas-backend/services/foo/new-folder/*"],"commands":["bun","git"],"externalHosts":[]}\n' +
   '```';
 
 /**
@@ -29,7 +29,7 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
   ja:
     '## 計画宣言（必須・機械可読）\n' +
     'plan.md に次の形式の `json:plan-declaration` フェンスを1個だけ含めてください。実行時の操作はこの宣言と照合され、逸脱タイムラインに表示されます。\n' +
-    '- `files`: 追加・変更するファイルの glob / ディレクトリパターン（1件以上。0件だと「計画が曖昧」として判定に使われません）\n' +
+    '- `files`: 実際に追加・変更するファイルを1つずつ書く（1件以上。0件だと「計画が曖昧」として判定に使われません）。今あるフォルダの `**` や `*.ts` のようなパターン、フォルダ全体の指定は使わないでください。まだ無いフォルダを作り、ファイル名が決まらないときに限り `<新フォルダ>/*` を認めます。今あるファイルを30件より多く覆うパターンがある計画は差し戻されます\n' +
     '- `commands`: 実行予定のコマンド名（引数は書かない）\n' +
     '- `"externalHosts"`: HTTP 通信する外部ホスト（localhost は不要。サブドメインは `*.example.com`）\n\n' +
     EXAMPLE_FENCE +
@@ -37,7 +37,7 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
   en:
     '## Plan declaration (REQUIRED, machine-readable)\n' +
     'Include exactly one `json:plan-declaration` fence in plan.md. Runtime operations are checked against it and shown on the deviation timeline.\n' +
-    '- `files`: glob / directory patterns of files you will add or modify (at least one; zero makes the plan "ambiguous" and it is not used for judging)\n' +
+    '- `files`: list each file you will actually add or modify, one by one (at least one; zero makes the plan "ambiguous" and it is not used for judging). Do not use patterns over existing folders (`**`, `*.ts`) or whole directories. Only for a folder that does not exist yet, when file names are undecided, `<new-folder>/*` is allowed. A plan with a pattern covering more than 30 existing files is sent back\n' +
     '- `commands`: command names you will run (no arguments)\n' +
     '- `"externalHosts"`: external hosts contacted over HTTP (localhost not needed; use `*.example.com` for subdomains)\n\n' +
     EXAMPLE_FENCE +
@@ -56,12 +56,68 @@ function toStringList(value: unknown): string[] {
   return out;
 }
 
+/**
+ * Remove commas that directly precede `]` or `}` outside string literals.
+ *
+ * @param text - Fence body / フェンス本文
+ * @returns The body without trailing commas / 末尾カンマを除いた本文
+ */
+function stripTrailingCommas(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (ch === '\\') {
+        out += text[i + 1] ?? '';
+        i++;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      const rest = text.slice(i + 1).trimStart();
+      if (rest.startsWith(']') || rest.startsWith('}')) continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * JSON.parse that also accepts trailing commas, reporting when it had to.
+ *
+ * NOTE: TempoRaid tasks 1411 and 1403 (2026-11-23) ended their files array
+ * with `"docs/design.md",`. Strict parsing dropped the whole fence and the
+ * scope check fell back to the prose section, judging against a different
+ * list than the declared one. A trailing comma is the only leniency: any
+ * other syntax error still rejects the fence.
+ */
+function parseFenceJson(body: string, warnings: string[]): unknown {
+  try {
+    return JSON.parse(body);
+  } catch (strictErr) {
+    const relaxed = stripTrailingCommas(body);
+    if (relaxed === body) throw strictErr;
+    const value: unknown = JSON.parse(relaxed);
+    warnings.push(`${PLAN_DECLARATION_FENCE} block had a trailing comma; read it anyway`);
+    return value;
+  }
+}
+
 /** Parse the fence body; null when absent or invalid (with a warning pushed). */
 function readFence(planContent: string, warnings: string[]): PlanDeclaration | null {
   const m = FENCE_RE.exec(planContent);
   if (!m) return null;
   try {
-    const raw = JSON.parse(m[1]) as Record<string, unknown> | null;
+    const raw = parseFenceJson(m[1], warnings) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       warnings.push(`${PLAN_DECLARATION_FENCE} block is not a JSON object`);
       return null;

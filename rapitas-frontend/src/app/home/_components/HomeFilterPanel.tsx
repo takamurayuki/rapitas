@@ -5,6 +5,7 @@ import { EnhancedSkeletonBlock } from '@/components/ui/LoadingSpinner';
 import { useTranslations } from 'next-intl';
 import { HomeCategoryFilter } from './HomeCategoryFilter';
 import { HomeThemeFilter } from './HomeThemeFilter';
+import { HOME_CARD_FRAME } from './home-card-frame';
 import React from 'react';
 
 interface HomeFilterPanelProps {
@@ -17,7 +18,7 @@ interface HomeFilterPanelProps {
   /** Theme-scoped labels for the label filter row (empty → row hidden). */
   labels: Label[];
   labelFilter: number | null;
-  sortBy: 'createdAt' | 'priority' | 'title';
+  sortBy: 'createdAt' | 'priority' | 'title' | 'dueDate';
   sortOrder: 'asc' | 'desc';
   appMode: string;
   globalSettings: UserSettings | null;
@@ -29,12 +30,16 @@ interface HomeFilterPanelProps {
   canScrollRight: boolean;
   statusCounts: { all: number; [key: string]: number };
   themeScrollRef: React.RefObject<HTMLDivElement>;
+  /** Whether the filter is folded away (useHomeFilterHidden). / 隠しているか */
+  filterHidden: boolean;
+  /** Hide or show the filter. / 隠す・表示する */
+  onFilterHiddenChange: (hidden: boolean) => void;
   onCategoryChange: (categoryId: number, newThemeId: number | null) => void;
   onThemeChange: (themeId: number) => void;
   onFilterChange: (status: string) => void;
   onPriorityChange: (priority: Priority | null) => void;
   onLabelChange: (labelId: number | null) => void;
-  onSortByChange: (sortBy: 'createdAt' | 'priority' | 'title') => void;
+  onSortByChange: (sortBy: 'createdAt' | 'priority' | 'title' | 'dueDate') => void;
   onSortOrderToggle: () => void;
   onFilterExpandedToggle: () => void;
   onScrollLeft: () => void;
@@ -69,6 +74,8 @@ export function HomeFilterPanel({
   canScrollRight,
   statusCounts,
   themeScrollRef,
+  filterHidden,
+  onFilterHiddenChange,
   onCategoryChange,
   onThemeChange,
   onFilterChange,
@@ -104,6 +111,10 @@ export function HomeFilterPanel({
       </div>
     );
   }
+
+  // Hidden: the toolbar's band names the category and theme instead (merged
+  // into the auto-run strip, 2026-11-21). Load errors above still show.
+  if (filterHidden) return null;
 
   // Only show the loading skeleton on the FIRST load (no data yet). Once
   // categories exist, keep the filter visible during a refresh (stale-while-
@@ -159,7 +170,7 @@ export function HomeFilterPanel({
   if (categories.length === 0) return null;
 
   return (
-    <div className="relative overflow-hidden border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm transition-all duration-300 hover:border-blue-500/50 mb-3">
+    <div className={`${HOME_CARD_FRAME} mb-3`}>
       <HomeCategoryFilter
         categories={categories}
         themes={themes}
@@ -168,6 +179,7 @@ export function HomeFilterPanel({
         appMode={appMode}
         globalSettings={globalSettings}
         onCategoryChange={onCategoryChange}
+        onHide={() => onFilterHiddenChange(true)}
       />
       <HomeThemeFilter
         themes={themes}

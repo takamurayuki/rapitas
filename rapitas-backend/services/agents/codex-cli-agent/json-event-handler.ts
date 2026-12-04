@@ -13,35 +13,16 @@ import {
   tolegacyQuestionType,
 } from '../question-detection';
 import { formatToolInfo } from './output-parser';
+import { displayCommand } from './command-display';
+import { formatCompletedCommand, type CodexItemPayload } from './command-item-display';
+import { addTurnUsage } from './codex-turn-usage';
 import { canonicalToolName } from '../common/tool-name-canonicalizer';
 import { createLogger } from '../../../config/logger';
+import { auditAgentCommand } from '../process-kill/kill-command-audit';
 import type { ProcessRunnerState, ProcessRunnerCallbacks } from './process-runner';
 import type { CodexCliAgentConfig } from './types';
 
 const logger = createLogger('codex-cli-agent/json-event-handler');
-
-/**
- * Shape of the `item` payload on official `--json` `item.*` events, per
- * https://github.com/openai/codex/blob/main/sdk/typescript/src/items.ts.
- * Fields beyond `agent_message`/`command_execution` are not implemented
- * (unconfirmed shapes) — see the `item.completed` default branch below.
- */
-type CodexItemPayload = {
-  id?: string;
-  type?: string;
-  text?: string;
-  command?: string;
-  exit_code?: number;
-  status?: 'in_progress' | 'completed' | 'failed';
-  aggregated_output?: string;
-};
-
-/**
- * Max chars of a failed command's aggregated_output shown inline in the live
- * log — mirrors the stderr tail length used on process close
- * (process-runner.ts's `state.errorBuffer.slice(-4096)`).
- */
-const FAILED_COMMAND_OUTPUT_TAIL_LIMIT = 4096;
 
 /**
  * Process a single parsed JSON event object from Codex CLI stdout.
@@ -100,6 +81,8 @@ export function processJsonEvent(
 
     case 'turn.completed':
       displayOutput += `\n[Result: completed]\n`;
+      // NOTE: usage is summed per turn; a missing or malformed usage is ignored, never thrown.
+      state.codexUsage = addTurnUsage(state.codexUsage, json.usage);
       break;
 
     case 'item.started': {
@@ -107,7 +90,10 @@ export function processJsonEvent(
       if (item?.type === 'command_execution' && typeof item.id === 'string') {
         const command = typeof item.command === 'string' ? item.command : '(unknown command)';
         state.activeCodexCommands.set(item.id, { command, startedAt: Date.now() });
-        displayOutput += `[Command] ${command} を開始しました\n`;
+        void auditAgentCommand(command, { agent: 'codex' })?.catch(() => {}); // full text (task 1575)
+        // NOTE: Shown short and without a trailing phrase, like Claude Code's
+        // `[Tool: Bash] $ <cmd>`; the raw wrapper made task 1519's log 55k chars.
+        displayOutput += `[Command] ${displayCommand(command)}\n`;
       } else {
         // NOTE: item.type shapes beyond command_execution are unconfirmed
         // against primary source — record the type only, no display/throw.
@@ -138,46 +124,7 @@ export function processJsonEvent(
           logger.info(`${logPrefix} Skipped duplicate agent_message item.completed: ${messageId}`);
         }
       } else if (item?.type === 'command_execution') {
-        const command = typeof item.command === 'string' ? item.command : '(unknown command)';
-        const started =
-          typeof item.id === 'string' ? state.activeCodexCommands.get(item.id) : undefined;
-        const durationLabel = started
-          ? `${((Date.now() - started.startedAt) / 1000).toFixed(1)}s, `
-          : '';
-        const exitCode = typeof item.exit_code === 'number' ? item.exit_code : undefined;
-        const failed = exitCode !== undefined ? exitCode !== 0 : item.status === 'failed';
-        const exitLabel = exitCode !== undefined ? `exit ${exitCode}` : (item.status ?? 'unknown');
-        const label = failed ? 'Command Failed' : 'Command Done';
-        const aggregatedOutput =
-          typeof item.aggregated_output === 'string' ? item.aggregated_output : undefined;
-
-        // NOTE: this is a log-visibility distinction only — a non-zero exit
-        // from a single command must not, by itself, decide the overall
-        // AgentExecutionResult.success. That is governed solely by
-        // state.turnFailed (see process-runner-close-result.ts).
-        displayOutput += `[${label}] ${command} (${durationLabel}${exitLabel})\n`;
-        if (failed) {
-          logger.warn(
-            { command, exitCode, aggregatedOutputLength: aggregatedOutput?.length ?? 0 },
-            `${logPrefix} ${label}: ${command} (${exitLabel})`,
-          );
-          // NOTE: surfaced inline (tail only) so a failing command's output is
-          // visible in the live log at the point of failure, not only on the
-          // stderr-tail diagnostic that process-runner.ts logs at process close.
-          if (aggregatedOutput) {
-            const tail =
-              aggregatedOutput.length > FAILED_COMMAND_OUTPUT_TAIL_LIMIT
-                ? aggregatedOutput.slice(-FAILED_COMMAND_OUTPUT_TAIL_LIMIT)
-                : aggregatedOutput;
-            displayOutput += `${tail}\n`;
-          }
-        } else {
-          logger.info(
-            { command, exitCode, aggregatedOutputLength: aggregatedOutput?.length ?? 0 },
-            `${logPrefix} ${label}: ${command} (${exitLabel})`,
-          );
-        }
-        if (typeof item.id === 'string') state.activeCodexCommands.delete(item.id);
+        displayOutput += formatCompletedCommand(item, state, logPrefix);
       } else {
         // NOTE: item.type shapes beyond agent_message/command_execution are
         // unconfirmed against primary source — record the type only.
