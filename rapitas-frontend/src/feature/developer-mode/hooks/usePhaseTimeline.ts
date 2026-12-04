@@ -23,6 +23,9 @@ export interface PhaseIterationSummary {
   testFail: number | null;
 }
 
+/** Whether an implement round changed code; `unknown` when it was not measured. */
+export type PhaseCodeChange = 'changed' | 'unchanged' | 'unknown';
+
 export interface PhaseIteration {
   iterationNumber: number;
   executionIds: number[];
@@ -36,6 +39,8 @@ export interface PhaseIteration {
   modelName?: string | null;
   /** What each execution of the round was, in executionIds order; absent on older backends. */
   runs?: PhaseRunLabel[];
+  /** Implement rounds only; absent on older backends. */
+  codeChange?: PhaseCodeChange;
 }
 
 /** A diff-review juror's own result for one run; unknown fields are null. */

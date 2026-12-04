@@ -8,6 +8,14 @@ import { mock } from 'bun:test';
 import type { QueueItem } from './workflow-queue';
 import type { WorkflowAdvanceResult } from './workflow-types';
 import type { TaskWorkflowState, TaskForPlanApproval } from '../task/task-resolver';
+import {
+  evaluatePlanGrowthMock,
+  raiseDecisionQuestionMock,
+  recordedTransitions,
+  registerPlanGateMocks,
+} from './workflow-runner.plan-gates.test-support';
+
+export { evaluatePlanGrowthMock, raiseDecisionQuestionMock, recordedTransitions };
 
 const warnMock = mock((..._a: unknown[]) => {});
 const loggerMock = { info: () => {}, warn: warnMock, error: () => {}, debug: () => {} };
@@ -31,8 +39,9 @@ export const fixtures = {
   decisionStatus: 'pass' as 'pass' | 'conflict' | 'hold',
 };
 
-export const recordedTransitions: Array<{ cause: string; metadata: Record<string, unknown> }> = [];
-
+export const transitionCreateMock = mock((_args: { data: Record<string, unknown> }) =>
+  Promise.resolve({}),
+);
 export const taskUpdateManyMock = mock(
   (args: { where: Record<string, unknown>; data: Record<string, unknown> }) =>
     Promise.resolve({ count: args.where.updatedAt === fixtures.updatedAt ? 1 : 0 }),
@@ -57,8 +66,21 @@ const prismaMock = {
       );
     }),
   },
-  workflowTransition: { findFirst: mock(() => Promise.resolve(null)) },
+  workflowTransition: {
+    findFirst: mock(() => Promise.resolve(null)),
+    create: transitionCreateMock,
+  },
+  $transaction: undefined as ((fn: (tx: unknown) => unknown) => unknown) | undefined,
 };
+
+// NOTE: The runner takes a client with $transaction for a real one and claims its queue
+// item first (hasTransactions), so it exists only from the growth verdict to the approval.
+function openApprovalTransaction(): void {
+  prismaMock.$transaction = (fn) => {
+    prismaMock.$transaction = undefined;
+    return fn(prismaMock);
+  };
+}
 
 // The execution lock imports config/database directly; keep it off a real database.
 mock.module('../../config/database', () => ({
@@ -180,31 +202,7 @@ mock.module('./subtask-completion-handler', () => ({
   isParentFinalizable: () => true,
 }));
 
-// The plan-hold modules stay real: they read prismaMock above (an unmocked database
-// would open a real connection, #1208). Only their side effects are doubled.
-mock.module('./transition-recorder', () => ({
-  recordTransition: mock((input: { cause: string; metadata: Record<string, unknown> }) => {
-    recordedTransitions.push(input);
-    return Promise.resolve();
-  }),
-}));
-
-mock.module('./auto-run/auto-run-notifications-shared', () => ({
-  notifyOnce: mock(() => Promise.resolve()),
-  taskLabel: mock(() => Promise.resolve('task')),
-}));
-
-export const raiseDecisionQuestionMock = mock(() => Promise.resolve(true));
-mock.module('./plan-decision', () => ({
-  buildOperatorDecisionSection: () => '',
-  collectOperatorDecisions: () => Promise.resolve([]),
-  evaluatePlanDecisions: () => Promise.resolve({ status: fixtures.decisionStatus }),
-  PLAN_DECISION_CHECKED_CAUSE: 'plan_decision_checked',
-  PLAN_DECISION_OVERRIDE_CAUSE: 'plan_decision_override',
-  applyPlanDecisionAnswer: () => Promise.resolve(null),
-  raiseDecisionQuestion: raiseDecisionQuestionMock,
-  PLAN_DECISION_QUESTION_CAUSE: 'plan_decision_conflict_question',
-}));
+registerPlanGateMocks(fixtures, openApprovalTransaction);
 
 const { WorkflowRunner } = await import('./workflow-runner');
 export { WorkflowRunner };
@@ -232,6 +230,9 @@ export function resetMocks(): void {
   fixtures.onPlanRead = null;
   fixtures.decisionStatus = 'pass';
   raiseDecisionQuestionMock.mockClear();
+  evaluatePlanGrowthMock.mockClear();
+  transitionCreateMock.mockClear();
+  prismaMock.$transaction = undefined;
   recordedTransitions.length = 0;
 }
 

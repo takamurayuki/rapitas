@@ -215,6 +215,13 @@ export async function prepareAndPersistContent(params: {
 
   await params.beforePersist?.();
 
+  // A heavy recommendation past the question budget must reach disk already
+  // marked for a person (see plan-question-budget-gate).
+  if (fileType === 'question') {
+    const { annotateHeavyQuestionForHuman } = await import('./plan-question-budget-gate');
+    content = await annotateHeavyQuestionForHuman(taskId, content, currentStatusForGuard);
+  }
+
   // Delegate to writeWorkflowFile so the previous version is archived to
   // WorkflowFileVersion. Mojibake sanitisation runs inside writeWorkflowFile.
   const savedContent = await writeWorkflowFile(taskId, fileType, content);

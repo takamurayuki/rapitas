@@ -13,6 +13,8 @@ import {
   buildSupervisorDraft,
   withFixedCriteria,
 } from './supervisor-draft';
+import { findCriterionIssues } from './criteria-rules';
+import { COMPLETENESS_CRITERIA, needsCompletenessCriteria } from './supervisor-draft-criteria';
 import { ago, source, task } from './status/status-source.fixture';
 import type { StatusSource } from './status/status-source';
 
@@ -161,6 +163,106 @@ describe('withFixedCriteria', () => {
     expect(out.slice(0, 2)).toEqual([...FIXED_CRITERIA]);
     expect(out.filter((c) => c === SPLIT_CRITERION)).toHaveLength(1);
     expect(out).toHaveLength(10);
+  });
+});
+
+describe('needsCompletenessCriteria (task 1744)', () => {
+  test.each([
+    ['残った開発プロセスを停止する', true],
+    ['不要なブランチを消す', true],
+    ['古い一時ファイルを掃除する', true],
+    ['DB の行と実ファイルを照合する', true],
+    ['停止しない不具合を直す', true],
+    ['削除されないので直す', true],
+    ['一時ファイルが削除されない', true],
+    ['残ったworktreeが掃除されないのを直す', true],
+    ['プロセスが止まらない', true],
+    ['停止しないことがある', true],
+    ['停止せず残る不具合を直す', true],
+    ['自動実行を止めないようにする', false],
+    ['サーバーを停止せずに反映する', false],
+    ['履歴は消さない', false],
+    ['削除は範囲外', false],
+    ['取り消し操作の表示を直す', false],
+    ['表示崩れを解消し、文言を直す', false],
+    ['差し戻しを減らす', false],
+    // One clause that is policy does not hide a real target in another.
+    ['履歴は消さない。古いログを削除する', true],
+    ['', false],
+  ])('%s → %s', (text, expected) => {
+    expect(needsCompletenessCriteria([text])).toBe(expected);
+  });
+
+  test('no text at all asks for nothing', () => {
+    expect(needsCompletenessCriteria([])).toBe(false);
+  });
+});
+
+describe('buildSupervisorDraft and the supervisor lessons (task 1744)', () => {
+  const targeted = { ...base, title: '古いログを削除する', text: '古いログを削除して' };
+
+  test('reads the real lesson file and names its headings in the cautions', async () => {
+    const d = await buildSupervisorDraft(source(), { ...base, text: 'これを起票して' });
+    const cautions = d.cautions.join('\n');
+    expect(cautions).toContain('監督の教訓（task-criteria-writing）');
+    expect(cautions).toContain('Define success by what was confirmed');
+  });
+
+  test('takes the headings from the reader it is given', async () => {
+    const d = await buildSupervisorDraft(
+      source(),
+      { ...base, text: 'これを起票して' },
+      { readLessons: async () => ({ status: 'ok', text: 'x', headings: ['差し替えた見出し'] }) },
+    );
+    expect(d.cautions.join('\n')).toContain('差し替えた見出し');
+  });
+
+  test('an unreadable lesson file still gives the draft and the criteria, and says so', async () => {
+    const d = await buildSupervisorDraft(source(), targeted, {
+      readLessons: async () => {
+        throw new Error('io');
+      },
+    });
+    expect(d.cautions.join('\n')).toContain('監督の教訓を読めませんでした');
+    expect(d.criteria.slice(2, 4)).toEqual([...COMPLETENESS_CRITERIA]);
+  });
+
+  test('every draft warns away from the live backend, its ports and the real GitHub', async () => {
+    const d = await buildSupervisorDraft(source(), { ...base, text: 'これを起票して' });
+    for (const text of [d.cautions.join('\n'), d.description]) {
+      expect(text).toContain('3000');
+      expect(text).toContain('3001');
+      expect(text).toContain('GitHub');
+    }
+  });
+
+  test('a targeted request carries the two added criteria after the fixed two', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `条件${i}`);
+    const d = await buildSupervisorDraft(source(), { ...targeted, proposedCriteria: ten });
+    const head = [...FIXED_CRITERIA, ...COMPLETENESS_CRITERIA];
+    expect(d.fixedCriteria).toEqual(head);
+    expect(d.criteria).toEqual([...head, ...ten.slice(0, 6)]);
+  });
+
+  test('each of the title, the request and the steps can make it targeted', async () => {
+    const plain = { ...base, text: 'これを起票して' };
+    for (const input of [
+      { ...plain, title: '一時ファイルを掃除する' },
+      { ...plain, text: '突き合わせのタスクを起票して' },
+      { ...plain, doItems: ['古い行を削除する'] },
+    ]) {
+      const d = await buildSupervisorDraft(source(), input);
+      expect(d.fixedCriteria).toHaveLength(4);
+    }
+    const outside = await buildSupervisorDraft(source(), {
+      ...plain,
+      outOfScope: ['古い行を削除する'],
+    });
+    expect(outside.fixedCriteria).toEqual([...FIXED_CRITERIA]);
+  });
+
+  test('the added criteria break no writing rule', () => {
+    for (const c of COMPLETENESS_CRITERIA) expect(findCriterionIssues(c, 'jury')).toEqual([]);
   });
 });
 

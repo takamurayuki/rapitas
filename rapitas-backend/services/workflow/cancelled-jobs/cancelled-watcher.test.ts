@@ -71,7 +71,11 @@ mock.module('../ci-self-repair', () => ({
 }));
 const mockSelfVerifyMiss = mock(async () => {});
 mock.module('../self-verify-miss', () => ({ recordSelfVerifyMiss: mockSelfVerifyMiss }));
-mock.module('../auto-merge-task-guard', () => ({ canContinueAutoMerge: async () => true }));
+mock.module('../auto-merge-task-guard', () => ({
+  canContinueAutoMerge: async () => true,
+  // merge-step imports it too; a mock without it stops the whole file at load.
+  checkPreMergeDecision: async () => ({ ok: true, headSha: 'sha-current' }),
+}));
 
 let priorReruns = 0;
 const prisma = {

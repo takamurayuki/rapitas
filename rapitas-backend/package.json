@@ -33,6 +33,7 @@
     "eval:phase-critic": "bun run scripts/eval-phase-critic.ts",
     "eval:private-set": "bun run scripts/eval-runner.ts",
     "eval:fault-injection": "bun run scripts/fault-injection-e2e.ts",
+    "diagnose:cpu-profile": "bun scripts/diagnostics/profile-isolated-run.ts",
     "generate:route-barrels": "node scripts/generate-route-barrels.cjs",
     "generate:route-barrels:check": "node scripts/generate-route-barrels.cjs --check",
     "db:push": "prisma db push",

@@ -14,6 +14,7 @@ import { themeAutoRunRoutes } from './theme-auto-run';
 import { taskSpecRoutes } from '../tasks/task-spec-routes';
 import { deviationRoutes } from './deviation';
 import budgetTaskBudgetOverrideRoute from './budget/task-budget-override.routes';
+import ciRepairCloseRoute from './ci-repair-close.routes';
 import corePhaseRoutingRoute from './core/phase-routing.routes';
 import executionDashboardRoute from './execution-dashboard.routes';
 import haltReleaseRoute from './halt-release.routes';
@@ -40,6 +41,7 @@ export const workflowDomainRoutes = new Elysia()
   .use(taskSpecRoutes)
   .use(deviationRoutes)
   .use(budgetTaskBudgetOverrideRoute)
+  .use(ciRepairCloseRoute)
   .use(corePhaseRoutingRoute)
   .use(executionDashboardRoute)
   .use(haltReleaseRoute)

@@ -12,6 +12,7 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 let restartWaiting = false;
 mock.module('../scheduling/auto-restart-merged-code/restart-wait', () => ({
   isRestartWaitActive: () => restartWaiting,
+  getRestartWaitStartedAt: () => (restartWaiting ? 0 : null),
 }));
 mock.module('./queue-theme-guard', () => ({ isQueueThemeRunning: async () => true }));
 mock.module('./workflow-orchestrator-overlap-guard', () => ({ isOverlapHeld: () => false }));
@@ -81,6 +82,10 @@ mock.module('../task/task-resolver', () => ({
 
 const { tryDequeueCandidate } = await import('./queue-dequeue-candidate');
 const { buildParkResult } = await import('./auto-run/parallel/parked-mark');
+const { noteRestartHold } =
+  await import('../scheduling/auto-restart-merged-code/boundary/restart-hold-state');
+const { recordUiRequest } =
+  await import('../scheduling/auto-restart-merged-code/ui-activity-tracker');
 
 const PARKED = buildParkResult({
   kind: 'recheck',
@@ -157,5 +162,17 @@ describe('tryDequeueCandidate — parked items', () => {
     expect(await tryDequeueCandidate(row(null) as never, 5)).toBeNull();
     expect(updates).toEqual([]);
     expect(stored.status).toBe('queued');
+  });
+
+  // Task 1685: the UI release reopens dispatch, never the park rule.
+  test('画面利用で解放した再起動待ちでも、待機印のある項目は取り出さない', async () => {
+    restartWaiting = true;
+    noteRestartHold('ui-active-deferred', Date.now());
+    recordUiRequest(Date.now());
+    stored = row(PARKED);
+    expect(await tryDequeueCandidate(row(PARKED) as never, 5)).toBeNull();
+    expect(updates).toEqual([]);
+    stored = row(null);
+    expect(await tryDequeueCandidate(row(null) as never, 5)).not.toBeNull();
   });
 });

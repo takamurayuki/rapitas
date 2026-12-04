@@ -18,6 +18,7 @@ import {
 import { DEFAULT_VERIFY_REPAIR_LIMIT } from './blocked-task-policy';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
 import { compareUnresolvedIssues, extractUnresolvedIssues } from './verify-unresolved-issues';
+import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer-marker';
 
 const log = createLogger('workflow:verify-self-repair');
 
@@ -56,14 +57,24 @@ export async function resolveRepairWindowStart(taskId: number): Promise<Date | n
   const [activityRow, transitionRow] = await Promise.all([
     prisma.activityLog
       .findFirst({
-        where: { taskId, action: { in: ['task_retried', 'acceptance_criteria_changed'] } },
+        // NOTE: A delegated answer of ラピ (task 1746) is not new work, so its
+        // criteria change and its question_resolved never open a new window.
+        where: {
+          taskId,
+          action: { in: ['task_retried', 'acceptance_criteria_changed'] },
+          AND: [notDelegatedActivity],
+        },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       })
       .catch(() => null),
     prisma.workflowTransition
       .findFirst({
-        where: { taskId, cause: { in: ['question_resolved', 'plan_invalid_replan'] } },
+        where: {
+          taskId,
+          cause: { in: ['question_resolved', 'plan_invalid_replan'] },
+          AND: [notDelegatedTransition],
+        },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       })

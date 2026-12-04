@@ -27,7 +27,7 @@ import {
   type InboxStore,
   type PrStateFetcher,
 } from './decision-inbox-types';
-import { protectedFilesAwaitingDecision } from './decision-inbox-pr-state';
+import { hasAppApproval, protectedFilesStillAwaiting } from './decision-inbox-pr-approval';
 import { findOpenPrCandidates } from './decision-inbox-pr-candidates';
 import { countDecisionRecords } from './decision-inbox-count';
 
@@ -122,6 +122,7 @@ export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): Inbo
     },
 
     findOpenPrCandidates: () => findOpenPrCandidates(db),
+    hasAppApproval: (key) => hasAppApproval(db, key),
 
     countTasksById: (ids) =>
       ids.length === 0 ? Promise.resolve(0) : db.task.count({ where: { id: { in: ids } } }),
@@ -222,7 +223,10 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
       if (material == null) return null;
       for (const pr of await findOpenPrCandidates(db, taskId)) {
         try {
-          if (protectedFilesAwaitingDecision(await fetchState(pr)).length > 0) return null;
+          const waiting = await protectedFilesStillAwaiting(await fetchState(pr), pr, (key) =>
+            hasAppApproval(db, key),
+          );
+          if (waiting.length > 0) return null;
         } catch {
           return null; // could not judge: keep the exclusion
         }

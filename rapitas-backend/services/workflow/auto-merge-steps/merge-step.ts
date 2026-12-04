@@ -14,6 +14,7 @@ import { canContinueAutoMerge, checkPreMergeDecision } from '../auto-merge-task-
 import { verifierConfirmedForCompletion } from '../verifier-completion-check';
 import { completeTaskRow } from '../auto-merge-completion';
 import { readHoldStatus } from './hold-status';
+import { recordAutoMergeHold } from './hold-record';
 import type { Candidate } from '../auto-merge-candidates';
 
 const log = createLogger('workflow:auto-merge-watcher');
@@ -72,7 +73,11 @@ export async function handleGreenPr(
 
   // A merge cannot be undone, so an unconfirmed verifier must not reach it
   // either — completeTaskRow's re-check would only fire after the fact.
-  if (!(await verifierConfirmedForCompletion(c.taskId, 'merge_watcher'))) return;
+  if (!(await verifierConfirmedForCompletion(c.taskId, 'merge_watcher'))) {
+    const detail = 'verifierConfirmedForCompletion refused';
+    await recordAutoMergeHold(c, 'verifier_unconfirmed', detail);
+    return;
+  }
   // Task 1537: the PR is re-read right before the merge is sent — a protected
   // path still waiting on a person, an exclusion or an unreadable PR holds it.
   const res = await mergePullRequest(
@@ -98,7 +103,14 @@ export async function handleGreenPr(
       { taskId: c.taskId, prNumber: c.prNumber, reason: res.error },
       '[auto-merge] Merge held before sending — re-evaluated next tick',
     );
+    await recordAutoMergeHold(c, res.error ?? 'held', 'merge held before sending');
     return;
+  }
+  // Recorded before the guard below, which returns on the same stop.
+  if (res.error?.startsWith('Merge canceled before')) {
+    await recordAutoMergeHold(c, 'stopped', res.error);
+  } else if (res.retriable) {
+    await recordAutoMergeHold(c, 'merge_retry', res.error ?? '');
   }
   if (!(await canContinueAutoMerge(c.taskId))) return;
   if (res.success) {

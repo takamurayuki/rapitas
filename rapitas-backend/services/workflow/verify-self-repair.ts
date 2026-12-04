@@ -89,6 +89,26 @@ async function fileSelfVerifyMiss(
 }
 
 /**
+ * Task 1731 (operator decision d1=B): during a GitHub outage, park a PR task whose self-verify
+ * passed on the PR head instead of bouncing it on CI. Never throws; on any import or read failure
+ * it does not hold, so the bounce proceeds exactly as before.
+ */
+async function holdForGithubOutage(
+  taskId: number,
+  currentStatus: string | null,
+  reason: string,
+  grounds: VerifyRepairGrounds | undefined,
+): Promise<boolean> {
+  try {
+    const { holdVerifyRepairForOutage } = await import('./github-outage/verify-hold');
+    return await holdVerifyRepairForOutage({ taskId, currentStatus, reason, grounds });
+  } catch (err) {
+    log.warn({ err, taskId }, '[verify-repair] GitHub outage hold check failed');
+    return false;
+  }
+}
+
+/**
  * Attempt a verify→implement self-repair bounce. Returns `bounced:false` (caller
  * should block) once the per-task attempt cap is reached, or when repairs are
  * disabled (RAPITAS_MAX_VERIFY_REPAIRS=0).
@@ -116,6 +136,11 @@ export async function attemptVerifyRepair(
     );
     return { bounced: false, stale: true };
   }
+
+  // NOTE: task 1731 — before the miss is filed and the budget is counted: a held task spends
+  // neither. stale:true makes every caller neither bounce nor block.
+  if (await holdForGithubOutage(taskId, currentStatus, reason, grounds))
+    return { bounced: false, stale: true };
 
   // NOTE: task 1602 — filed before the repair-cap check (which used to come
   // first) so a miss counts even when repairs are disabled or exhausted.

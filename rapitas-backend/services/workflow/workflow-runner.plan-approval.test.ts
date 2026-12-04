@@ -23,6 +23,8 @@ import {
   broadcastItemUpdateCalls,
   recordedTransitions,
   raiseDecisionQuestionMock,
+  evaluatePlanGrowthMock,
+  transitionCreateMock,
 } from './workflow-runner.phases.test-support';
 import { registerCritique } from './phase-critic/critic-inflight';
 
@@ -60,6 +62,14 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
       },
       data: { workflowStatus: 'plan_approved', status: 'in-progress' },
     });
+    expect(evaluatePlanGrowthMock).toHaveBeenCalledWith(QUEUE_ITEM.taskId, {
+      approver: 'system',
+      redispatch: false,
+    });
+    expect(transitionCreateMock).toHaveBeenCalledTimes(1);
+    expect(transitionCreateMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({ cause: 'auto_approve_plan', toStatus: 'plan_approved' }),
+    });
     expect(broadcastItemUpdateCalls).toContainEqual({
       event: 'phase_completed',
       phase: 'plan_created',
@@ -88,6 +98,21 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     await runAndSettle(WorkflowRunner.getInstance());
 
     expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed approval record does not announce the approval', async () => {
+    fixtures.planApproval = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
+    fixtures.states = [state({ workflowStatus: 'plan_created' })];
+    transitionCreateMock.mockImplementationOnce(() => Promise.reject(new Error('write failed')));
+    await runAndSettle(WorkflowRunner.getInstance());
+
+    expect(transitionCreateMock).toHaveBeenCalledTimes(1);
+    expect(broadcastItemUpdateCalls).not.toContainEqual({
+      event: 'phase_completed',
+      phase: 'plan_created',
+    });
+    // The error leaves the loop and reaches the item's retry path.
+    expect(queueMock.retryIfPossible).toHaveBeenCalledWith(QUEUE_ITEM.id, 'write failed');
   });
 
   test('does not approve while the plan critique is in flight', async () => {
@@ -234,6 +259,9 @@ describe('WorkflowRunner — plans that need a human (task 1601)', () => {
     };
     await runAndSettle(WorkflowRunner.getInstance());
 
+    // The write is attempted, misses on the judged version, and records nothing.
+    expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
+    expect(transitionCreateMock).not.toHaveBeenCalled();
     expect(broadcastItemUpdateCalls).not.toContainEqual({
       event: 'phase_completed',
       phase: 'plan_created',

@@ -90,6 +90,22 @@ describe('adoptRecommendedAnswer', () => {
     expect(mockApply).not.toHaveBeenCalled();
   });
 
+  test('leaves a question re-saved as a human hold to a person', async () => {
+    questionContent = `${questionMd()}\n<!-- rapitas:human-hold {"questionIds":["Q1"]} -->`;
+    expect(await adoptRecommendedAnswer(1537)).toBe(false);
+    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
+  });
+
+  // Unchanged behavior: only the hold marker stops this path.
+  test('still adopts when only a NON-recommended option is marked', async () => {
+    questionContent = questionMd().replace(
+      '"label":"既存コードを流用する"',
+      '"label":"既存コードを流用する","requiresOperatorAction":true',
+    );
+    expect(await adoptRecommendedAnswer(1347)).toBe(true);
+  });
+
   test('does nothing when question.md is gone', async () => {
     expect(await adoptRecommendedAnswer(1347)).toBe(false);
     expect(mockApply).not.toHaveBeenCalled();

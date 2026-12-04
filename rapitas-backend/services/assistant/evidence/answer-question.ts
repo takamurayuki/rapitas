@@ -6,8 +6,10 @@
  * as fenced DATA; with `false` it answers without any evidence section, so
  * task 1603's shadow answers can compare the two. A contradiction that needs a
  * human escalates WITHOUT calling the model. The decision text always carries
- * the evidence refs / dates / relevance, or `根拠なし`.
- * NOT responsible for saving the answer or for shadow-answer bookkeeping (1603).
+ * the evidence refs / dates / relevance, or `根拠なし`. Both modes read the
+ * supervisor lessons and the question body; unreadable lessons escalate.
+ * NOT responsible for saving the answer or for shadow-answer bookkeeping
+ * (services/supervision/shadow).
  */
 import { createLogger } from '../../../config/logger';
 import { sendAIMessage } from '../../../utils/ai-client';
@@ -18,6 +20,12 @@ import {
 import { gatherDecisionEvidence } from './gather-decision-evidence';
 import { EVIDENCE_NONE_TEXT, toEvidenceView, wrapEvidenceForPrompt } from './evidence-render';
 import type { DecisionTarget, EvidenceBundle } from './evidence-types';
+import {
+  loadLessons,
+  wrapLessonsForPrompt,
+  wrapQuestionBodyForPrompt,
+  type LessonsReader,
+} from '../lessons-source';
 
 const log = createLogger('assistant:answer-question');
 
@@ -33,9 +41,12 @@ export interface AnswerQuestionInput {
   files?: string[];
   gate?: DecisionTarget['gate'];
   useKnowledge: boolean;
+  /** Bound of the question body given to the model; the lessons-source default when absent. */
+  bodyMaxChars?: number;
   asOf?: Date;
   excludeTransitionId?: number;
   chooser?: AnswerChooser;
+  lessonsReader?: LessonsReader;
   now?: Date;
 }
 
@@ -44,6 +55,7 @@ export interface RapiAnswer {
   outcome: 'answered' | 'escalate';
   reason?:
     | 'no_options_block'
+    | 'lessons_unavailable'
     | 'needs_human'
     | 'evidence_unavailable'
     | 'model_unavailable'
@@ -167,6 +179,19 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
       usedKnowledge,
     };
   }
+  // NOTE: Read before the evidence search, so an answer that is not going to be
+  // given leaves no recall record behind (task 1744).
+  const lessons = await loadLessons(input.lessonsReader);
+  if (lessons.status !== 'ok') {
+    return {
+      outcome: 'escalate',
+      reason: 'lessons_unavailable',
+      selections: [],
+      decisionText: `監督の教訓を読めなかったため人に回す（${lessons.reason}）。`,
+      evidence: null,
+      usedKnowledge,
+    };
+  }
   const qText = questionText(block);
   const prose = questionSearchText(questionMarkdown)
     .replace(/^#{1,3}[^\S\r\n]+質問[^\S\r\n]*\r?$/gm, '')
@@ -218,7 +243,14 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
       usedKnowledge,
     };
   }
-  const prompt = evidence ? `${qText}\n\n${wrapEvidenceForPrompt(evidence.text)}` : qText;
+  const prompt = [
+    wrapLessonsForPrompt(lessons.text),
+    prose ? wrapQuestionBodyForPrompt(prose, input.bodyMaxChars) : '',
+    qText,
+    evidence ? wrapEvidenceForPrompt(evidence.text) : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   let raw: string;
   try {
     raw = await (input.chooser ?? defaultChooser)({ systemPrompt: SYSTEM_PROMPT, prompt });

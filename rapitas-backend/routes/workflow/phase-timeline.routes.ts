@@ -18,6 +18,10 @@ import {
   type RawPhaseTransition,
 } from '../../services/workflow/phase-segmentation';
 import { generateSummary } from '../../services/workflow/phase-summary-metrics';
+import {
+  classifyIterationCodeChange,
+  type IterationExecutionRow,
+} from '../../services/workflow/code-change-record/iteration-code-change';
 import { describePhaseRun, type PhaseRunLabel } from './phase-run-label';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../../services/workflow/plan-decision/plan-decision-causes';
@@ -69,10 +73,12 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
 
       const modelByExecutionId = new Map<number, string | null>();
       const runLabelByExecutionId = new Map<number, PhaseRunLabel>();
+      const rowByExecutionId = new Map<number, IterationExecutionRow>();
       for (const session of config?.agentSessions ?? []) {
         for (const e of session.agentExecutions) {
           modelByExecutionId.set(e.id, e.modelName);
           runLabelByExecutionId.set(e.id, describePhaseRun(e));
+          rowByExecutionId.set(e.id, e);
         }
       }
 
@@ -138,6 +144,10 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
               (id) => runLabelByExecutionId.get(id) ?? { executionId: id },
             ),
             summary: generateSummary(iteration, phase.phaseType, logText),
+            // Only implementer rounds are told apart by whether they changed code.
+            ...(phase.phaseType === 'implement' && {
+              codeChange: classifyIterationCodeChange(iteration.executionIds, rowByExecutionId),
+            }),
           };
         }),
       }));

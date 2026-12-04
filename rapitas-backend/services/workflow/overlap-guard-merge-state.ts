@@ -12,6 +12,8 @@ export const MERGE_OUTCOME_CAUSES = [
   'auto_merged',
   'auto_merge_exhausted',
   'auto_merge_conflict_filed',
+  // Task 1742: an in-app approval resumes a parked PR, so it is the newer outcome.
+  'auto_merge_approval_resumed',
 ] as const;
 
 /**

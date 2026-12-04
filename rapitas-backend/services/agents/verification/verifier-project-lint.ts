@@ -198,6 +198,14 @@ function mergeFailureMeasure(
   };
 }
 
+/** `details` without the leading timing note, so a merge lists the note only once. */
+function detailsBody({ details, timingNote }: VerificationCheck): string {
+  if (!timingNote) return details;
+  const lead = `${timingNote}\n\n`;
+  if (details.startsWith(lead)) return details.slice(lead.length);
+  return lead.startsWith(details) ? '' : details;
+}
+
 /** Merges per-project checks of the same kind into one aggregate check. Exported for tests. */
 export function mergeChecks(
   name: 'lint' | 'typecheck' | 'test' | 'format',
@@ -217,12 +225,16 @@ export function mergeChecks(
   // A part with not-run tests keeps its details even when it passed (task 1610).
   const noted = ran.filter((p) => p.notRunTests?.length);
   const notRunTests = noted.flatMap((p) => p.notRunTests ?? []);
+  // NOTE: timing notes lead, even from a part that passed after triage (task 1722).
+  const timingNote = ran.flatMap((p) => p.timingNote ?? []).join('\n\n') || undefined;
   const details = [
-    ...noted.map((p) => p.details),
-    ...refused.map((p) => p.details),
-    ...unverifiable.map((p) => p.details),
-    ...ran.filter((p) => !p.ok && !noted.includes(p)).map((p) => p.details),
+    ...(timingNote ? [timingNote] : []),
+    ...noted.map(detailsBody),
+    ...refused.map(detailsBody),
+    ...unverifiable.map(detailsBody),
+    ...ran.filter((p) => !p.ok && !noted.includes(p)).map(detailsBody),
   ]
+    .filter((body) => !timingNote || Boolean(body))
     .join('\n\n')
     .slice(0, MAX_DETAIL_CHARS);
   // Aggregate pre-existing failures across all project parts (only set for 'test').
@@ -241,5 +253,6 @@ export function mergeChecks(
     indeterminate: parts.some((p) => p.indeterminate) || undefined,
     indeterminateFailures: allIndeterminate.length > 0 ? allIndeterminate : undefined,
     notRunTests: notRunTests.length > 0 ? notRunTests : undefined,
+    ...(timingNote ? { timingNote } : {}),
   };
 }

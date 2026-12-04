@@ -32,7 +32,7 @@ import * as overlap from './auto-run-advance-scope';
 import { setCurrentTask } from './theme-auto-run-service';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { WorkflowQueueService } from '../workflow-queue';
-import { isRestartWaitActive } from '../../scheduling/auto-restart-merged-code/restart-wait';
+import { isDispatchHeldByRestartWait } from '../../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
@@ -67,7 +67,7 @@ export async function selectAndEnqueueNextTask(
   barrierHoldSince: Map<number, number>,
 ): Promise<void> {
   // Restart wait: no new task (head or companion) until merged code has activated.
-  if (isRestartWaitActive()) return;
+  if (isDispatchHeldByRestartWait()) return;
   if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
     return;
   // Task 1552: while the theme already runs a task (per-theme limit >= 2), a

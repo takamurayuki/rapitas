@@ -132,3 +132,43 @@ describe('isParkStillHeld', () => {
     expect(isParkStillHeld(m, { now: new Date('2026-11-28T12:30:00.000Z') })).toBe(false);
   });
 });
+
+describe('approval (task 1736): a plan waiting for a human gives its slot back', () => {
+  const approval = mark({ kind: 'approval', reason: 'plan awaiting human approval' });
+
+  test('round-trips through the stored result', () => {
+    expect(parseParkResult(buildParkResult(approval))).toEqual(approval);
+  });
+
+  test.each([
+    ['plan_created', true],
+    [undefined, true],
+    ['plan_approved', false],
+    ['research_done', false],
+    ['awaiting_question', false],
+    [null, false],
+  ] as const)('workflowStatus %p → held %p', (workflowStatus, held) => {
+    expect(isParkStillHeld(approval, { now: NOW, workflowStatus })).toBe(held);
+  });
+
+  test('has no expiry: a plan_created task waits however long it takes', () => {
+    const far = new Date('2027-11-28T12:00:00.000Z');
+    expect(isParkStillHeld(approval, { now: far, workflowStatus: 'plan_created' })).toBe(true);
+  });
+});
+
+describe('decision (task 1595): a selected task waiting on a human gives its slot back', () => {
+  const decision = mark({ kind: 'decision', reason: 'waiting on a human decision' });
+
+  test('round-trips through the stored result', () => {
+    expect(parseParkResult(buildParkResult(decision))).toEqual(decision);
+  });
+
+  test.each([
+    [true, true],
+    [undefined, true],
+    [false, false],
+  ] as const)('decisionPending %p → held %p', (decisionPending, held) => {
+    expect(isParkStillHeld(decision, { now: NOW, decisionPending })).toBe(held);
+  });
+});

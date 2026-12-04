@@ -11,7 +11,7 @@
 import { registerExecution } from './execution-ledger';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { withRestartGate } from './restart-gate';
-import { isRestartWaitActive } from './restart-wait';
+import { isDispatchHeldByRestartWait } from './boundary/restart-hold-state';
 import { addDeferredAdvance } from './restart-wait-store';
 
 /** A granted start; call `release` when the advance has finished (success or failure). */
@@ -28,7 +28,7 @@ const admitted = new AsyncLocalStorage<{
 
 /** 全入口の登録区間。完了Promiseは返り値の中に包み、完了までロックを保持しない。 */
 export function guardedStart<T>(start: () => Promise<T>, waiting: () => Promise<T>): Promise<T> {
-  return withRestartGate(() => (isRestartWaitActive() ? waiting() : start()));
+  return withRestartGate(() => (isDispatchHeldByRestartWait() ? waiting() : start()));
 }
 
 /** ロック取得済みの呼び出し元が登録を引き渡す。引き渡しは一度だけ使用できる。 */

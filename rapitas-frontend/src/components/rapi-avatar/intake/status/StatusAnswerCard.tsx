@@ -32,6 +32,7 @@ interface StatusAnswer {
 const SECTION_KEYS = [
   'slots',
   'awaitingCi',
+  'awaitingApproval',
   'task',
   'hold',
   'questions',

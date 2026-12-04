@@ -213,6 +213,10 @@ Preserve command exit codes before formatting output: piping a command into tail
   // RED is judged on re-runnable evidence only (red-evidence-guidance.ts).
   verifierInstruction += `\n${verifierRedEvidenceGuidance(language)}`;
   verifierInstruction += `\n\n${liveProcessGuidance('verifier', language)}`;
+  // NOTE: task 1731 — last, so no earlier CI instruction overrides it during a GitHub outage.
+  verifierInstruction += await import('./github-outage/verify-hold')
+    .then((m) => m.buildOutageVerifierNotice(language))
+    .catch(() => '');
   ctx += `\n\n${verifierInstruction}\n\n${styleRule}`;
   // prettier-ignore
   void recordContextMetrics(taskId, role, mode, { taskInfo, memory: verifierMemory, lessons: verifyLessons, repairRisk: verifyRepairRisk, hypothesis, gatePrecision, plan, diff: diffBlock, groundTruth: groundTruthBlock, instruction: verifierInstruction, styleRule });

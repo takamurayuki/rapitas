@@ -7,6 +7,7 @@
  * or excluding anything.
  */
 import type { PrDecisionSnapshot } from '../workflow/auto-run/open-pr-files-cache-decision';
+import type { PrApprovalKey } from './decision-inbox-pr-approval';
 
 /** The four decisions rapitas leaves to a person. / 人に残す判断の種類 */
 export const DECISION_KINDS = [
@@ -28,6 +29,18 @@ export interface DecisionItem {
   recommended: string;
   /** Why it is recommended; '' when there is none. / 推奨理由 */
   recommendedReason: string;
+  /** `protectedPathPr` only: what an in-app approval is bound to. / 承認対象 */
+  pr?: DecisionPrRef;
+}
+
+/** The PR a person is asked to approve, as it was when the inbox read it. */
+export interface DecisionPrRef {
+  number: number;
+  repository: string;
+  headSha: string;
+  protectedFiles: string[];
+  /** A GitHub CHANGES_REQUESTED stands, so the app cannot approve. / 差し戻し中 */
+  changesRequested: boolean;
 }
 
 /** The `GET /supervision/decisions` payload. */
@@ -99,6 +112,8 @@ export interface InboxStore {
   findAwaitingQuestions(): Promise<Array<{ taskId: number; title: string; content: string }>>;
   /** Open PRs tied to an unfinished task. */
   findOpenPrCandidates(): Promise<PrCandidate[]>;
+  /** Whether a person approved this PR head in the app (task 1742). */
+  hasAppApproval(key: PrApprovalKey): Promise<boolean>;
   /**
    * DB counts of the records the collectors classified (task 1537 verify, F4/F5):
    * the count is taken over the classified ids, so a DB filter that differs from

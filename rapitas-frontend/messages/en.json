@@ -160,12 +160,6 @@
       "networkError": "A network error occurred",
       "googleAuthUrlFailed": "Failed to get the Google authentication URL"
     },
-    "loginForm": {
-      "usernameRequired": "Please enter your username",
-      "passwordRequired": "Please enter your password",
-      "passwordTooShort": "Password must be at least 6 characters",
-      "loginError": "An error occurred while logging in"
-    },
     "useSse": {
       "connectionError": "An error occurred with the SSE connection",
       "connectionErrorDetail": "A connection error occurred. Please check your network connection.",
@@ -186,10 +180,6 @@
     "useIdeaBox": {
       "fetchFailed": "Failed to fetch ideas",
       "submitFailed": "Failed to submit idea"
-    },
-    "useReportGenerator": {
-      "generateFailed": "Failed to generate the report ({status})",
-      "generateError": "An error occurred while generating the report"
     },
     "useScheduleReminders": {
       "eventAtTime": "You have an event at {time}"
@@ -2830,6 +2820,7 @@
       "autoApproveTooltipOff": "Auto-approve plan: OFF (manual approval required)",
       "autoApproveBadge": "Auto-approve {state}",
       "workflowDisabledToggle": {
+        "offChip": "No workflow",
         "onTooltip": "Workflow: OFF (implements directly, without research.md / plan.md)",
         "offTooltip": "Workflow: ON (runs the research / plan / verify phases as usual)",
         "lockedTooltip": "This can't be changed once the task's execution has started",
@@ -4398,6 +4389,16 @@
       "more": "{count} more",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "approvalWait": {
+      "label": "Awaiting approval",
+      "more": "{count} more",
+      "cause": {
+        "plan_growth_hold": "Plan rewrite limit reached",
+        "plan_forbidden_change_hold": "Change needs a human check",
+        "manual_plan_rejected": "Rejected, waiting for revision",
+        "manual_approval": "Waiting for manual approval"
+      }
     },
     "ciRepairHold": {
       "card": "On hold for a CI fix",
@@ -6438,7 +6439,13 @@
     "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
     "reviewRunResult": "verdict: {verdict}, {findings} findings",
     "reviewRunUnknown": "unknown",
-    "scrollToTop": "Jump to start"
+    "scrollToTop": "Jump to start",
+    "codeChange": {
+      "changed": "Code changed {count}",
+      "unchanged": "No code change {count}",
+      "unknown": "Unknown {count}",
+      "unchangedHint": "Ended without a code change"
+    }
   },
   "testCorrelation": {
     "pageTitle": "Test Failure Correlation Heatmap",
@@ -7278,6 +7285,7 @@
       "section": {
         "slots": "Tasks in slots",
         "awaitingCi": "Waiting for CI",
+        "awaitingApproval": "Awaiting approval",
         "task": "Task",
         "hold": "Why it is stopped",
         "questions": "Waiting questions",
@@ -7369,6 +7377,27 @@
       "stale": "old: check it still holds",
       "needsHuman": "Conflicting knowledge: a person needs to decide",
       "omitted": "Evidence omitted for {count} more tasks"
+    }
+  },
+  "rapiDecisionApproval": {
+    "approve": "Approve for merge",
+    "confirmTitle": "You are approving this head commit. A merge cannot be undone.",
+    "pr": "PR #{number} in {repository}",
+    "head": "Head: {sha}",
+    "files": "Protected paths changed",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "sending": "Sending…",
+    "approved": "Approval recorded",
+    "changesRequested": "A GitHub change request still stands, so this cannot be approved.",
+    "error": {
+      "not_candidate": "This is not an open PR of this task.",
+      "lookup_failed": "Could not read the PR from GitHub.",
+      "not_open": "The PR is not open.",
+      "no_protected_path": "The PR changes no protected path.",
+      "head_changed": "The PR head changed. Review it again.",
+      "changes_requested": "The GitHub change request has not been lifted.",
+      "unknown": "Could not record the approval."
     }
   }
 }
