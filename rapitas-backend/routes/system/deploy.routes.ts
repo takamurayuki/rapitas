@@ -11,6 +11,9 @@
  *
  * GET reports; POST acts. They are separate because the POST restarts the
  * process, so it is not something to press in order to find out.
+ *
+ * GET also lists which IDs are counted as active executions and where each one
+ * is held, so a restart that keeps waiting can be traced from outside.
  */
 import { Elysia } from 'elysia';
 import {
@@ -20,6 +23,13 @@ import {
   type DeployInspection,
 } from '../../services/scheduling/auto-restart-merged-code/deploy-now';
 import { getAutoRestartMergedCodeScheduler } from '../../services/scheduling/auto-restart-merged-code';
+import {
+  getActiveExecutionDiagnostics,
+  type ActiveExecutionSnapshot,
+} from '../../services/agents/resumable-execution/current-active-task-ids';
+import { createLogger } from '../../config/logger';
+
+const log = createLogger('deploy-routes');
 
 /**
  * Collaborators of the router.
@@ -34,6 +44,7 @@ export interface DeployRouteDeps {
   startupCommit?: () => string | null;
   deploy?: (startupCommit: string | null) => Promise<DeployNowResult>;
   inspect?: (startupCommit: string | null) => Promise<DeployInspection>;
+  diagnose?: () => Promise<ActiveExecutionSnapshot>;
 }
 
 /**
@@ -47,9 +58,24 @@ export function createDeployRoutes(deps: DeployRouteDeps = {}) {
     deps.startupCommit ?? (() => getAutoRestartMergedCodeScheduler().getStartupCommit());
   const runDeploy = deps.deploy ?? deployNow;
   const runInspect = deps.inspect ?? inspectDeploy;
+  const runDiagnose = deps.diagnose ?? getActiveExecutionDiagnostics;
+
+  // The diagnostics are auxiliary: their failure must not hide ready/reason, and
+  // must not look like "zero counted". The error text stays in the log.
+  const readDiagnostics = async () => {
+    try {
+      return { available: true as const, ...(await runDiagnose()) };
+    } catch (err) {
+      log.warn({ err }, '[deploy] Failed to collect active execution diagnostics');
+      return { available: false as const };
+    }
+  };
 
   return new Elysia({ prefix: '/deploy' })
-    .get('/status', async () => await runInspect(startupCommit()))
+    .get('/status', async () => {
+      const inspection = await runInspect(startupCommit());
+      return { ...inspection, activeExecutionDiagnostics: await readDiagnostics() };
+    })
 
     .post('/now', async ({ set }) => {
       const result = await runDeploy(startupCommit());
