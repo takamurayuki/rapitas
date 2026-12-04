@@ -20,6 +20,7 @@ import { isSessionResumeFailure } from '../session-resume-detector';
 import { applyTaskStatusFromWorkflow } from '../../workflow/apply-task-status-from-workflow';
 import { handleResumeFailureFallbacks } from './fallback-handler';
 import { buildShutdownErrorMessage } from './shutdown-error';
+import { startExecutionHeartbeat } from './execution-heartbeat';
 import { withLlmCallScope, getLlmCallCount } from '../../../utils/llm-call-context';
 
 import {
@@ -168,6 +169,8 @@ export async function executeContinuationInternal(
         output: state.output,
       },
     });
+    // Awaited so the stretch (without the wait for the answer) is recorded before any result is saved.
+    await startExecutionHeartbeat(ctx.prisma, execution.id, { resumed: true });
 
     try {
       const agentTask = buildContinuationTask(taskId, task, response);

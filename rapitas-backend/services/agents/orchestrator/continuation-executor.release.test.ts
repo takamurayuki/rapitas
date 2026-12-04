@@ -19,6 +19,8 @@ import {
   makePrisma,
   makeCtx,
   resetMocks,
+  startHeartbeatMock,
+  stopHeartbeatMock,
 } from './continuation-executor.test-helpers';
 import type { OrchestratorContext } from './types';
 
@@ -109,6 +111,44 @@ describe('executeContinuationInternal() — 開始前の失敗でも登録を解
     expectReleased(ctx);
     expect(cleanupMock).toHaveBeenCalledTimes(1);
     expectStateUntouched(prisma);
+  });
+
+  test('running への更新後、agent 実行前に resumed で heartbeat を開始し、成功時に止める', async () => {
+    const { ctx } = setup();
+    let startedBeforeExecute = 0;
+    agentExecuteMock.mockImplementationOnce(async () => {
+      startedBeforeExecute = startHeartbeatMock.mock.calls.length;
+      return { success: true, output: 'done', waitingForInput: false };
+    });
+
+    await executeContinuationInternal(ctx, 10, 'r');
+
+    expect(startedBeforeExecute).toBe(1);
+    expect(startHeartbeatMock.mock.calls[0]?.slice(1)).toEqual([10, { resumed: true }]);
+    expect(stopHeartbeatMock).toHaveBeenCalledWith(10);
+  });
+
+  test('agent 実行が失敗しても heartbeat を止める', async () => {
+    agentExecuteMock.mockImplementationOnce(async () => {
+      throw new Error('agent boom');
+    });
+    const { ctx } = setup();
+
+    await expect(executeContinuationInternal(ctx, 10, 'r')).rejects.toThrow('agent boom');
+
+    expect(stopHeartbeatMock).toHaveBeenCalledWith(10);
+  });
+
+  test('後続の実行が登録を置き換えた後は、その heartbeat を止めない', async () => {
+    const { ctx } = setup();
+    agentExecuteMock.mockImplementationOnce(async () => {
+      ctx.activeExecutions.set(10, {} as never);
+      return { success: true, output: 'done', waitingForInput: false };
+    });
+
+    await executeContinuationInternal(ctx, 10, 'r');
+
+    expect(stopHeartbeatMock).not.toHaveBeenCalled();
   });
 
   test('ログ cleanup が reject しても Map は空になり、実行結果は変わらない', async () => {
