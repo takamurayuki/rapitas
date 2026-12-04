@@ -23,6 +23,23 @@ function createPidFiles(deps) {
   const devOwner = deps.owner || sharedOwner;
   const { isProcessRunning } = deps.query || portQuery;
   const stopFs = deps.fs || fs;
+  let ownerRecord;
+
+  function withOwnerLock(operation) {
+    const lockDir = path.join(DESKTOP_DATA_DIR, OWNER_FILE + '.lock');
+    try {
+      stopFs.mkdirSync(lockDir);
+    } catch (err) {
+      throw new Error(OWNER_FILE + ' のロック取得失敗 (' + (err.code || err.message) + ')', {
+        cause: err,
+      });
+    }
+    try {
+      return operation();
+    } finally {
+      stopFs.rmdirSync(lockDir);
+    }
+  }
 
   /** 明示停止では、実際に存在しないファイルだけを不在として扱う。 */
   function readStopPidFile(name) {
@@ -57,15 +74,31 @@ function createPidFiles(deps) {
     const record = { pid, birth, exe, startedAt: new Date().toISOString() };
     try {
       stopFs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
-      stopFs.writeFileSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE), JSON.stringify(record));
+      withOwnerLock(() => {
+        stopFs.writeFileSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE), JSON.stringify(record));
+        ownerRecord = record;
+      });
     } catch (err) {
-      throw new Error(OWNER_FILE + ' の書き込み失敗 (' + err.message + ')', { cause: err });
+      throw new Error(OWNER_FILE + ' の書き込み失敗 (' + (err.code || err.message) + ')', {
+        cause: err,
+      });
     }
   }
 
   function removeOwnerFileIfMine() {
-    // 起動側との排他がないため、照合直後にも別の起動元が記録を書き換えられる。
-    // 通常終了でも記録を保持し、次の明示停止で身元つきの終了確認に使う。
+    if (!ownerRecord) return;
+    try {
+      withOwnerLock(() => {
+        const current = readStopPidFile(OWNER_FILE);
+        const { pid, startedAt, birth } = ownerRecord;
+        if (current?.pid !== pid || current.startedAt !== startedAt || current.birth !== birth)
+          return;
+        stopFs.unlinkSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE));
+        ownerRecord = undefined;
+      });
+    } catch (err) {
+      log.warn(OWNER_FILE + ' の通常終了処理に失敗 (' + (err.code || err.message) + ')');
+    }
   }
 
   /**

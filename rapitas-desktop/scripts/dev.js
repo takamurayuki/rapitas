@@ -766,13 +766,13 @@ async function main() {
   }
   generateFrontendRegistries();
   generateRouteBarrels();
+  // 記録を保存できずに起動を中断した場合は、終了時の停止処理を抑える。
+  isCleaningUp = true;
   writeOwnerFile();
+  isCleaningUp = false;
   startBackend();
 
-  // バックエンドのヘルスチェック（ゾンビソケットへの接続を検出）。1回失敗した
-  // だけで諦めて黙って続行すると、「プロセスは生きているが外部から一切到達
-  // できない」壊れた状態にユーザーが気づけないまま取り残される事故になる
-  // （実際に発生し、ユーザーが手動で全プロセスを終了するまで復旧しなかった）。
+  // 起動直後のヘルスチェックでゾンビソケットを検出し、掃除してから再試行する。
   // ここでは cleanup の徹底度を上げながら最大3回まで試行し、それでもダメなら
   // 正直に状況を報告する。
   const MAX_STARTUP_HEALTH_RETRIES = 2; // 初回 + 最大2回リトライ = 最大3回試行

@@ -13,6 +13,19 @@ const { spawn, spawnSync } = require('node:child_process');
 const devStop = require('./dev-stop.cjs');
 
 const children = [];
+const fixturePorts = new Set();
+const blockedPorts = [];
+
+function assertFixturePort(port) {
+  if (fixturePorts.has(port) && port !== 3000 && port !== 3001) return;
+  blockedPorts.push(port);
+  assert.fail('テスト用の待ち受け以外への接続を遮断: ' + port);
+}
+
+function httpPostStatus(port, route, timeoutMs) {
+  assertFixturePort(port);
+  return devStop.httpPostStatusSync(port, route, timeoutMs);
+}
 
 /** Start a child that listens on an OS-assigned port and prints the port. */
 function listener() {
@@ -26,13 +39,18 @@ function listener() {
   );
   children.push(child);
   return new Promise((resolve, reject) => {
-    child.stdout.once('data', (d) => resolve({ child, port: Number(String(d).trim()) }));
+    child.stdout.once('data', (d) => {
+      const port = Number(String(d).trim());
+      fixturePorts.add(port);
+      resolve({ child, port });
+    });
     child.once('error', reject);
   });
 }
 
 /** Synchronous "is anything accepting on this port" check, in a child node. */
 function isListeningSync(port) {
+  assertFixturePort(port);
   const script = `require('net').connect(${port},'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))`;
   return spawnSync(process.execPath, ['-e', script], { timeout: 5_000 }).status === 0;
 }
@@ -50,7 +68,7 @@ function realDeps(owners, rapitas) {
     readPidFile: () => null,
     removePidFile: () => assert.fail('no PID file to remove'),
     killPidFile: () => assert.fail('no PID file to kill'),
-    httpPostStatus: devStop.httpPostStatusSync,
+    httpPostStatus,
     isListening: isListeningSync,
     listeningPids: (port) => (owners.has(port) ? [owners.get(port).pid] : []),
     isRapitasOwned: (pid) => rapitas.has(pid),
@@ -64,6 +82,7 @@ function realDeps(owners, rapitas) {
 test.after(() => {
   for (const c of children) if (c.exitCode === null) c.kill();
 });
+test.afterEach(() => assert.deepEqual(blockedPorts.splice(0), []));
 
 test('frees both OS-assigned ports owned by rapitas processes', async () => {
   const a = await listener();
@@ -111,9 +130,6 @@ test('httpPostStatusSync returns null when nothing listens', async () => {
   const gone = await listener();
   gone.child.kill();
   await new Promise((resolve) => gone.child.once('exit', resolve));
-  assert.equal(devStop.httpPostStatusSync(gone.port, '/agents/shutdown', 1_000), null);
-  assert.equal(
-    devStop.requestShutdown(gone.port, { httpPostStatus: devStop.httpPostStatusSync }),
-    'unreachable',
-  );
+  assert.equal(httpPostStatus(gone.port, '/agents/shutdown', 1_000), null);
+  assert.equal(devStop.requestShutdown(gone.port, { httpPostStatus }), 'unreachable');
 });
