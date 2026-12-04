@@ -6957,7 +6957,7 @@
         "interrupted": "中断"
       },
       "unverifiable": "検証は未確定です",
-      "stale": "古い結果です（この後に HEAD が進んでいます）",
+      "stale": "古い結果です（この後にコードが変わっています）",
       "checkCounts": "チェック: 通過 {passed}、失敗 {failed}、判定不能 {unknown}",
       "testPassed": "テストの通過ケース数: {count}",
       "testPassedUnrecorded": "テストの通過ケース数: 記録なし",

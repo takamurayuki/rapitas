@@ -47,6 +47,7 @@ function deps(over: Partial<SummaryDeps> = {}): SummaryDeps {
     recordedCommits: async () => [],
     implementerRuns: async () => ({ ran: false, windows: [] }),
     conflictWork: async () => null,
+    hashContent: async () => ({ 'a.ts': 'h1' }),
     ...over,
   };
 }
@@ -231,6 +232,65 @@ describe('buildImplementationSummary', () => {
     );
 
     expect(result.verification?.stale).toBe(true);
+  });
+
+  const recordedJob = async () => ({
+    runId: 'r',
+    taskId: 1,
+    status: 'completed' as const,
+    startedAt: '2026-01-01T00:00:00.000Z',
+    revision: 'older',
+    contentSnapshot: { 'a.ts': 'h1' },
+    checks: [],
+  });
+
+  test('judges a recorded job by the current content, not by HEAD', async () => {
+    const hashContent = mock(async () => ({ 'a.ts': 'h1' }));
+    const result = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, hashContent }),
+    );
+
+    expect(hashContent).toHaveBeenCalledWith('/home/u/wt', ['a.ts']);
+    expect(result.verification?.stale).toBe(false);
+  });
+
+  test('freshness is unknown when the content cannot be read or the worktree went away', async () => {
+    const failed = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, hashContent: () => Promise.reject(new Error('git')) }),
+    );
+    expect(failed.verification?.stale).toBeNull();
+    expect(failed.files.source).toBe('worktree');
+
+    const answers = [true, true, false];
+    const removed = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, isWorktreeRoot: async () => answers.shift() ?? false }),
+    );
+    expect(removed.files.source).toBe('worktree');
+    expect(removed.verification?.stale).toBeNull();
+
+    const hashContent = mock(async () => ({}));
+    const noWorktree = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, findWorktree: async () => null, hashContent }),
+    );
+    expect(noWorktree.verification?.stale).toBeNull();
+    expect(hashContent).not.toHaveBeenCalled();
+  });
+
+  test('a hanging content read stays within the section deadline', async () => {
+    const result = await buildImplementationSummary(
+      1,
+      deps({
+        sectionTimeoutMs: 100,
+        latestJob: recordedJob,
+        hashContent: () => new Promise<never>(() => {}),
+      }),
+    );
+
+    expect(result.verification?.stale).toBeNull();
   });
 
   test('a normal task has no conflict section and keeps its own files', async () => {
