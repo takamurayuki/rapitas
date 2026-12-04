@@ -48,8 +48,8 @@ function productFiles(src: string): string[] {
 function findRelativeApiStrings(src: string): string[] {
   const found: string[] = [];
   for (const file of productFiles(src)) {
+    // Every file is parsed: a raw-text prefilter would miss escaped spellings.
     const text = fs.readFileSync(path.join(src, file), 'utf8');
-    if (!text.includes('/api/')) continue;
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
     const visit = (node: ts.Node): void => {
       const literal =
@@ -123,6 +123,25 @@ describe('the checks themselves', () => {
       'a.ts: /api/one',
       'b.ts: /api/two',
       'c.tsx: /api/three/',
+      'd.ts: /api/four',
+    ]);
+  });
+
+  it('reports an escaped spelling of the same string', () => {
+    // Built from a lone backslash so no transform can decode the escapes here.
+    const bs = String.fromCharCode(92);
+    const files = {
+      'a.ts': `fetch("${bs}x2fapi${bs}x2fone");`,
+      'b.ts': `fetch('${bs}u002fapi/two');`,
+      'c.ts': `export const c = (id: string) => fetch(\`${bs}/api${bs}/three/\${id}\`);`,
+      'd.ts': `fetch('/a${bs}pi/four');`,
+    };
+    for (const text of Object.values(files)) expect(text).not.toContain('/api/');
+    const root = fixture(files);
+    expect(findRelativeApiStrings(root).sort()).toEqual([
+      'a.ts: /api/one',
+      'b.ts: /api/two',
+      'c.ts: /api/three/',
       'd.ts: /api/four',
     ]);
   });
