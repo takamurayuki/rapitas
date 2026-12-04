@@ -6984,6 +6984,15 @@
         "backend": "バックエンド",
         "frontend": "フロントエンド"
       }
+    },
+    "conflict": {
+      "title": "相手の PR で作業した",
+      "titleNoLink": "相手の PR #{number} で作業した",
+      "commitsTitle": "実装の実行中に作られたコミット",
+      "commitsNote": "同じ時間帯の別の push を含むことがあります",
+      "filesTitle": "解消で変えたファイル（自動マージとの差）",
+      "noFiles": "自動マージとの差はありません",
+      "filesError": "解消の変更を読めませんでした"
     }
   },
   "rapiAvatar": {
