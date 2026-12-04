@@ -8,6 +8,7 @@
  */
 import type { PrismaClient, Prisma } from '../../generated/prisma-postgres';
 import type { TransitionActor } from './transition-recorder';
+import { NOT_RECORD_ONLY } from './record-only-causes';
 
 /** Write a fresh hold revision, rejecting a concurrent task mutation. */
 export async function writeBlockedTask(
@@ -115,7 +116,7 @@ export async function writeBlockedTaskWithReasonInTx(
   let mismatchedCause: string | undefined;
   if (input.alreadyRecordedCause) {
     const latest = await tx.workflowTransition.findFirst({
-      where: { taskId },
+      where: { taskId, ...NOT_RECORD_ONLY },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: { id: true, cause: true, metadata: true, createdAt: true },
     });

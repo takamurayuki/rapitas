@@ -138,6 +138,8 @@ function isStorable(
   // Task 1600: a parked wait can end by time (operator hold, overlap ceiling) or by a PR or mark
   // the fingerprint does not read, so a refusal that names one is judged again every tick.
   if (result.rejected?.some((r) => r.reason.startsWith('parked_'))) return false;
+  // Task 1777: a solo wait ends by elapsed time, which the fingerprint does not read.
+  if (result.rejected?.some((r) => r.reason.startsWith('solo_wait'))) return false;
   if (context.facts.degraded) return false;
   // readWorkflowFile turns a failed query into null: a plan row that exists
   // but was read as null means the judgement used a missing plan by mistake.
