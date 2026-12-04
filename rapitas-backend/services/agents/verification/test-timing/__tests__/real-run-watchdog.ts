@@ -32,32 +32,10 @@ const DEFAULT_KILL_AT_SEC = 180;
 // read at arm time, so a reused PID is never hit. Only bun processes and direct
 // children are listed: other command lines on the runner stay out of the log.
 const SCRIPT = `
-pid=$1; start=$2; dir=$3; kill_at=$4; reports=" $5 "; deep=$6
+pid=$1; start=$2; dir=$3; kill_at=$4; reports=" $5 "
 start_of() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
 # printf, not echo: dash's echo would expand backslashes found in command lines.
 say() { printf '%s\n' "[watchdog] $*" >&2; }
-# Which system calls the spinning main thread makes. Needs root (Yama lets only an
-# ancestor read another process's calls), so CI runners only. -s 0 keeps buffer
-# contents out of the log.
-probe() {
-  root=
-  [ "$(id -u)" = 0 ] || root="sudo -n"
-  say "mem $(grep -E '^(VmSize|VmRSS|Threads)' "/proc/$pid/status" 2>&1 | tr '\\n\\t' '  ')"
-  say "io $(tr '\\n' ' ' 2>&1 < "/proc/$pid/io")"
-  say "query-engine mappings: $(grep -c query_engine "/proc/$pid/maps" 2>&1)"
-  for fd in $(ls "/proc/$pid/fd" 2>/dev/null | head -n 60); do
-    say "fd $fd -> $(readlink "/proc/$pid/fd/$fd")"
-  done
-  for n in 1 2 3 4 5 6 7 8 9 10; do
-    say "sample $n syscall=$($root cat "/proc/$pid/syscall" 2>&1) stack=$($root head -n 8 "/proc/$pid/stack" 2>&1 | tr '\\n' ' ')"
-  done
-  say "strace summary, 3s:"
-  $root timeout -s INT 3 strace -f -c -p "$pid" 2>&1 | head -n 40 >&2
-  say "strace calls with stacks, 1s:"
-  $root timeout -s INT 1 strace -f -k -yy -s 0 -p "$pid" 2>&1 | head -n 150 >&2
-  say "io $(tr '\\n' ' ' 2>&1 < "/proc/$pid/io")"
-  say "deep probe done"
-}
 dump() {
   say "$1s stage: $(tail -n 1 "$dir/stage" 2>/dev/null)"
   for p in /proc/[0-9]*; do
@@ -81,11 +59,6 @@ dump() {
     [ -n "$1" ] || continue
     say "thread tid=\${t##*/} name=$name state=$1 wchan=$(cat "$t/wchan" 2>/dev/null) utime=\${12} stime=\${13}"
   done
-  # Once per run: the later reports stay short.
-  if [ "$deep" = 1 ]; then
-    deep=0
-    probe
-  fi
 }
 began=$(date +%s)
 while [ ! -f "$dir/done" ] && [ "$(start_of "$pid")" = "$start" ]; do
@@ -118,8 +91,6 @@ export interface WatchdogTarget {
   dir: string;
   reportAtSec: number[];
   killAtSec: number;
-  /** Sample system calls once; uses `sudo -n`, so only for CI runners. */
-  deep?: boolean;
 }
 
 /** Executable and arguments of the watcher. */
@@ -132,8 +103,6 @@ export interface WatchdogCommand {
 export interface ArmOptions {
   reportAtSec?: number[];
   killAtSec?: number;
-  /** Defaults to true only on GitHub Actions. */
-  deep?: boolean;
   platform?: string;
   readStartTime?: () => string | null;
   spawnWatcher?: (command: WatchdogCommand) => void;
@@ -184,7 +153,6 @@ export function buildWatchdogCommand(target: WatchdogTarget): WatchdogCommand {
       target.dir,
       String(target.killAtSec),
       target.reportAtSec.join(' '),
-      target.deep ? '1' : '0',
     ],
   };
 }
@@ -224,7 +192,6 @@ export function armWatchdog(options: ArmOptions = {}): Watchdog {
   const {
     reportAtSec = DEFAULT_REPORT_AT_SEC,
     killAtSec = DEFAULT_KILL_AT_SEC,
-    deep = process.env.GITHUB_ACTIONS === 'true',
     platform = process.platform,
     readStartTime = ownStartTime,
     spawnWatcher = startWatcher,
@@ -244,7 +211,7 @@ export function armWatchdog(options: ArmOptions = {}): Watchdog {
     if (startTime !== null) {
       dir = mkdtempSync(join(tmpdir(), 'rapitas-watchdog-'));
       spawnWatcher(
-        buildWatchdogCommand({ pid: process.pid, startTime, dir, reportAtSec, killAtSec, deep }),
+        buildWatchdogCommand({ pid: process.pid, startTime, dir, reportAtSec, killAtSec }),
       );
     } else if (platform === 'linux') {
       say('[watchdog] not running: start time unreadable');

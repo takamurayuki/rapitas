@@ -74,15 +74,8 @@ describe('buildWatchdogCommand', () => {
       '/tmp/x y',
       '180',
       '60 120',
-      '0',
     ]);
     expect(command.args[1]).not.toContain('4321');
-  });
-
-  test('asks for the privileged probe only when told to', () => {
-    const target = { pid: 1, startTime: '1', dir: '/tmp/x', reportAtSec: [1], killAtSec: 2 };
-    expect(buildWatchdogCommand(target).args.at(-1)).toBe('0');
-    expect(buildWatchdogCommand({ ...target, deep: true }).args.at(-1)).toBe('1');
   });
 
   test('checks the done file and the start time again right before the kill', () => {
@@ -171,31 +164,10 @@ describe('armWatchdog without a watcher', () => {
 
 describe('the real watcher', () => {
   onLinux(
-    'samples the system calls of a spinning run when the deep probe is on',
-    async () => {
-      const result = await runScript([
-        'const dog = armWatchdog({ reportAtSec: [1], killAtSec: 30, deep: true });',
-        'const end = Date.now() + 15_000;',
-        'const { statSync } = require("node:fs");',
-        'while (Date.now() < end) statSync("/proc/self");',
-        'dog.disarm();',
-      ]);
-      expect(result.stderr).toContain('[watchdog] mem VmSize');
-      expect(result.stderr).toContain('[watchdog] io rchar');
-      expect(result.stderr).toContain('[watchdog] fd ');
-      expect(result.stderr).toContain('[watchdog] sample 10 syscall=');
-      expect(result.stderr).toContain('[watchdog] deep probe done');
-      // Once per run: the later reports stay short.
-      expect(result.stderr.split('deep probe done')).toHaveLength(2);
-    },
-    40_000,
-  );
-
-  onLinux(
     'fails a run whose event loop is blocked and prints where it stopped',
     async () => {
       const result = await runScript([
-        'const dog = armWatchdog({ reportAtSec: [1], killAtSec: 2, deep: false });',
+        'const dog = armWatchdog({ reportAtSec: [1], killAtSec: 2 });',
         "dog.stage('about to block');",
         BLOCK(30_000),
       ]);
