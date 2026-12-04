@@ -269,3 +269,8 @@ services/workflow/code-scanning/code-scanning-alerts.test.ts
 services/agents/verification/test-timing/test-file-timing.test.ts
 services/agents/verification/test-timing/test-file-timing.real-run.test.ts
 scripts/test-child-env.test.ts
+
+# Task 1787: no OS keyring call once Linux descriptor numbers reach select()'s limit
+utils/common/keyring-guard.test.ts
+utils/common/keyring-guard.call-sites.test.ts
+utils/common/keyring-guard.linux.test.ts
