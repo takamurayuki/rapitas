@@ -36,8 +36,12 @@ mock.module('./planner-interleaving-guidance', () => ({
 }));
 mock.module('./red-evidence-guidance', () => ({ verifierRedEvidenceGuidance: () => '' }));
 mock.module('./live-process-guidance', () => ({ liveProcessGuidance: () => '' }));
+let diffRecords: Array<Record<string, unknown>> = [];
 mock.module('../agents/orchestrator/git-operations/core/diff-structured', () => ({
-  getDiff: async () => [],
+  getDiff: async () => diffRecords,
+}));
+mock.module('./verify-round', () => ({
+  buildVerifyRoundContext: async () => '## 場面の表 SCENARIO_TABLE_ROUND',
 }));
 mock.module('../agents/verification/review-diff-fingerprint', () => ({
   fingerprintDiff: () => 'fp-1',
@@ -61,7 +65,7 @@ const runAutomatedVerification = mock(async (_wt: string, _opts: Record<string, 
 }));
 mock.module('../agents/verification/automated-verifier', () => ({
   runAutomatedVerification,
-  renderVerificationMarkdown: () => '',
+  renderVerificationMarkdown: () => 'MEASURED_RESULT',
   requiresTestsForTask,
 }));
 
@@ -76,11 +80,13 @@ mock.module('./plan-growth/plan-carve-out', () => ({
 }));
 
 const { buildVerifierContext } = await import('./workflow-verifier-context');
+const { PromptSections, splitIntoSections } = await import('./resume-prompt/prompt-sections');
+const { buildResumeBody, hashSections } = await import('./resume-prompt/resume-prompt-body');
 
 const texts = { planHeader: '', diffHeader: '', instruction: '' } as unknown as Parameters<
   typeof buildVerifierContext
 >[6];
-const build = () =>
+const build = (sections?: InstanceType<typeof PromptSections>) =>
   buildVerifierContext(
     1589,
     'verifier',
@@ -90,11 +96,13 @@ const build = () =>
     '',
     texts,
     '',
+    sections,
   );
 
 beforeEach(() => {
   carveOutSection = async () => '';
   testsRequired = true;
+  diffRecords = [];
   runAutomatedVerification.mockClear();
   requiresTestsForTask.mockClear();
 });
@@ -127,4 +135,48 @@ test('task 1622: no carve-out, no section; a failing section never breaks the co
     throw new Error('db down');
   };
   expect(await build()).not.toContain('範囲の切り出し');
+});
+
+test('task 1779: the short verifier body carries this run measurement and scenario table, not the diff', async () => {
+  diffRecords = [
+    {
+      filename: 'services/a.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+      patch: 'PATCH_BODY',
+    },
+  ];
+  const sections = new PromptSections();
+  const ctx = await build(sections);
+  expect(ctx).toContain('PATCH_BODY');
+  const parts = splitIntoSections(ctx, sections.list());
+  expect(parts).not.toBeNull();
+
+  const body = buildResumeBody({
+    sections: parts!,
+    previous: hashSections(parts!),
+    role: 'verifier',
+    language: 'ja',
+  });
+  expect(body).toContain('MEASURED_RESULT');
+  expect(body).toContain('SCENARIO_TABLE_ROUND');
+  expect(body).not.toContain('PATCH_BODY');
+  expect(body).toMatch(/modified\s+services\/a\.ts/);
+  expect(body).toContain('git merge-base HEAD origin/develop');
+  expect(body).toContain('git status');
+  expect(body).toContain('前回の diff と実測は判定に使わない');
+});
+
+test('task 1779: with no diff the verifier is still told not to judge on the previous one', async () => {
+  const sections = new PromptSections();
+  const parts = splitIntoSections(await build(sections), sections.list())!;
+  const body = buildResumeBody({
+    sections: parts,
+    previous: hashSections(parts),
+    role: 'verifier',
+    language: 'ja',
+  });
+  expect(body).toContain('前回の diff と実測は判定に使わない');
+  expect(body).toContain('git diff');
 });
