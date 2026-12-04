@@ -133,3 +133,54 @@ test('httpPostStatusSync returns null when nothing listens', async () => {
   assert.equal(httpPostStatus(gone.port, '/agents/shutdown', 1_000), null);
   assert.equal(devStop.requestShutdown(gone.port, { httpPostStatus }), 'unreachable');
 });
+
+const parent = { pid: 100, ppid: 0, birth: '100', exe: 'node.exe' };
+const child = { ...parent, pid: 200, ppid: parent.pid, birth: '200' };
+const orphan = { ...parent, pid: 300, ppid: parent.pid, birth: '300' };
+const grandchild = { ...orphan, ppid: child.pid };
+
+for (const [scenario, file, initial, lateRead, unverifiedChild, stopped] of [
+  ['バックエンドの再利用先が初回照会前に終了', 'backend.pid', [orphan], 0, orphan, []],
+  ['画面サーバーの再利用先が初回照会前に終了', 'frontend.pid', [orphan], 0, orphan, []],
+  ['起動元の再利用先が初回照会前に終了', 'dev.pid', [orphan], 0, orphan, []],
+  ['把握済みの子の再利用先が残存掃除前に終了', 'dev.pid', [parent, child], 2, grandchild, [100]],
+  ['把握済みの子の再利用先が最終照会前に終了', 'dev.pid', [parent, child], 3, grandchild, [100, 200]],
+  ['親が終了しても把握済みの子は停止', 'dev.pid', [parent, child], 0, null, [100, 200]],
+]) {
+  test('親の PID 再利用と子の停止確認 ' + scenario, () => {
+    const rows = new Map(initial.map((entry) => [entry.pid, entry]));
+    const stopRequests = [], stops = [];
+    const portReads = [];
+    let reads = 0;
+    const r = devStop.stopDevStack({ ports: [3001, 3000] }, {
+      now: () => 0,
+      readPidFile: (name) => name === file ? parent : null,
+      readProcesses: () => {
+        if (++reads === lateRead) {
+          rows.delete(child.pid);
+          rows.set(unverifiedChild.pid, unverifiedChild);
+        }
+        return [...rows.values()];
+      },
+      readListeners: (port) => { portReads.push(port); return []; },
+      isStray: () => false,
+      killPidFile: ({ pid }) => {
+        stopRequests.push(pid);
+        const result = rows.delete(pid) ? 'killed' : 'gone';
+        if (result === 'killed') stops.push(pid);
+        return { result, failed: false, targets: [{ pid, spec: 'pid-file', result, disposition: 'settled' }] };
+      },
+    });
+
+    assert.ok(!stopRequests.includes(unverifiedChild?.pid), '親を確認できない子への停止要求');
+    assert.deepEqual(stops, stopped);
+    assert.deepEqual([...rows.values()], unverifiedChild ? [unverifiedChild] : []);
+    assert.deepEqual(portReads, [3001, 3001, 3000]);
+    assert.deepEqual(r.busyPorts, []);
+    assert.equal(r.ok, !unverifiedChild);
+    if (unverifiedChild) {
+      const evidence = r.steps.filter((step) => step.step === 'confirm-processes').flatMap((step) => step.targets || []);
+      assert.equal(evidence.find((target) => target.pid === unverifiedChild.pid)?.why, 'no-identity');
+    }
+  });
+}

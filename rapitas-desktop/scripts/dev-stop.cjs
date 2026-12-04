@@ -92,18 +92,19 @@ function inspect(expected, current) {
   return ['alive', 'still-running', 'failed'];
 }
 
-/** 親の PID が再利用されたときは、新しい親の子を停止対象に含めない。 */
+/** 新しい子を停止対象に加えるには、同じ一覧で親の身元を確認する。 */
 function collect(rows, known, root, spec) {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   for (const parent of known.values()) {
     if (parent.root !== root || !hasIdentity(parent)) continue;
     const current = byPid.get(parent.pid);
+    const verified = current && matches(parent, current);
     for (const child of rows) {
       if (known.has(child.pid) || child.ppid !== parent.pid) continue;
       if (validBirth(child.birth) && BigInt(child.birth) < BigInt(parent.birth)) continue;
-      if (current && !matches(parent, current)) {
-        if (hasIdentity(current) && validBirth(child.birth) && BigInt(child.birth) >= BigInt(current.birth)) continue;
-        // 親の再利用か照会不全かを区別できない子は、停止せず未確認とする。
+      if (!verified) {
+        if (current && hasIdentity(current) && validBirth(child.birth) && BigInt(child.birth) >= BigInt(current.birth)) continue;
+        // 親が一覧にいない場合も、再利用先が残した子と区別できない。
         known.set(child.pid, { ...child, exe: '', root, spec });
       } else known.set(child.pid, { ...child, root, spec });
     }
