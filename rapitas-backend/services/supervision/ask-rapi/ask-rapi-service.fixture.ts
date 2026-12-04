@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { PrismaClient } from '../../../generated/prisma-sqlite';
 import { SQLITE_INIT_SQL } from '../../../src/generated/sqlite-init-sql';
+import type { AnswerRecord } from '../answer-records/answer-record-types';
 import type { AskRapiDb, AskRapiDeps, RapiAnswerReply } from './ask-rapi-service';
 
 /** Does nothing; also the executor of a promise that never settles. */
@@ -58,6 +59,38 @@ export const reply = (key = 'A', questionId = 'Q1'): RapiAnswerReply => ({
   outcome: 'answered',
   selections: [{ questionId, selectedKey: key, reason: '計画のとおり' }],
   decisionText: `${key} を選ぶ。根拠なし`,
+});
+
+/**
+ * A shadow answer record of 1603 for the same task.
+ *
+ * @param taskId - Task of the record. / タスク
+ * @returns The record, key `answer:1`. / 回答の記録
+ */
+export const answerRecordOf = (taskId: number): AnswerRecord => ({
+  version: 1,
+  key: 'answer:1',
+  taskId,
+  pauseTransitionId: null,
+  answerTransitionIds: [1],
+  answerCause: 'question_resolved',
+  answeredAt: new Date().toISOString(),
+  answeredBy: 'human',
+  category: 'design_choice',
+  questionKind: null,
+  questions: null,
+  answerText: null,
+  reason: null,
+  splitDeclined: false,
+  revisionRequested: false,
+  outcome: {
+    reQuestioned: null,
+    bounceCount: null,
+    completed: null,
+    observedAt: new Date().toISOString(),
+  },
+  unknownFields: [],
+  unknownReasons: {},
 });
 
 /**

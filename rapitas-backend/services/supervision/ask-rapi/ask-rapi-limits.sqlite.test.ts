@@ -6,8 +6,7 @@
  * that the records stay apart from the demotion and the records of 1603.
  */
 import { describe, expect, mock, test } from 'bun:test';
-import { noop, question, reply, setupAskRapiDb } from './ask-rapi-service.fixture';
-import type { AnswerRecord } from '../answer-records/answer-record-types';
+import { answerRecordOf, noop, question, reply, setupAskRapiDb } from './ask-rapi-service.fixture';
 import type { RapiAnswerReply as Reply } from './ask-rapi-service';
 
 const { db, startAsk, activate, runningTask, deps, fakeImplementer, askRows, failAskInsert } =
@@ -134,31 +133,7 @@ describe('ask-rapi limits and records', () => {
     const { taskId } = await runningTask();
     await fakeImplementer(taskId, question(), deps());
     const before = await askRows(taskId);
-    const record = {
-      version: 1,
-      key: 'answer:1',
-      taskId,
-      pauseTransitionId: null,
-      answerTransitionIds: [1],
-      answerCause: 'question_resolved',
-      answeredAt: new Date().toISOString(),
-      answeredBy: 'human',
-      category: 'design_choice',
-      questionKind: null,
-      questions: null,
-      answerText: null,
-      reason: null,
-      splitDeclined: false,
-      revisionRequested: false,
-      outcome: {
-        reQuestioned: null,
-        bounceCount: null,
-        completed: null,
-        observedAt: new Date().toISOString(),
-      },
-      unknownFields: [],
-      unknownReasons: {},
-    } as AnswerRecord;
+    const record = answerRecordOf(taskId);
     expect(await upsertAnswerRecords(db as never, [record])).toEqual({
       created: 1,
       updated: 0,

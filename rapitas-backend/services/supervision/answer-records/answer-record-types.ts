@@ -167,6 +167,7 @@ export const ASK_RAPI_REASONS = [
   'task_state_changed',
   'deadline_passed',
   'record_failed',
+  'state_unreadable',
 ] as const;
 export type AskRapiReason = (typeof ASK_RAPI_REASONS)[number];
 

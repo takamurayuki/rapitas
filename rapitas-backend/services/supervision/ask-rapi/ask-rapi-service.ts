@@ -156,7 +156,7 @@ async function settle(
  * @param content - The question, written as a question.md. / 質問
  * @param deps - Replacements. / 差し替え
  * @returns The response and the background settlement, or null when the task is missing. / 応答と裏の処理
- * @throws When the task's state cannot be read; the caller answers `unavailable`. / 状態を読めないとき
+ * @throws When the last transition cannot be read; the caller answers `unavailable`. / 遷移を読めないとき
  */
 export async function startAsk(
   taskId: number,
@@ -165,13 +165,21 @@ export async function startAsk(
 ): Promise<{ response: AskResponse; settled: Promise<void> } | null> {
   const db = deps.db ?? (await defaultDb());
   const now = (deps.now ?? (() => new Date()))();
-  const state = await readTaskState(db, taskId, deps);
-  if (!state) return null;
-  const last = await db.workflowTransition.findFirst({
-    where: { taskId },
-    orderBy: { id: 'desc' },
-    select: { id: true },
+  // An unreadable state is still recorded as a refusal (AC4); ラピ is not asked.
+  const state = await readTaskState(db, taskId, deps).catch((err) => {
+    log.warn({ err, taskId }, '[ask-rapi] could not read the task state — refusing');
+    return 'unreadable' as const;
   });
+  if (state === null) return null;
+  const known = state === 'unreadable' ? null : state;
+  const executionId = known?.runningExecutionId ?? null;
+  const last = known
+    ? await db.workflowTransition.findFirst({
+        where: { taskId },
+        orderBy: { id: 'desc' },
+        select: { id: true },
+      })
+    : null;
   const askId = randomUUID();
   const block = parseQuestionOptionsBlock(content);
   const done = Promise.resolve();
@@ -183,17 +191,19 @@ export async function startAsk(
       db,
       {
         taskId,
-        executionId: state.runningExecutionId,
+        executionId,
         questionSha256: sha256(content),
         build: (askCount) => {
-          const verdict = judgeAskEligibility({ ...state, content, askCount });
+          const verdict = known
+            ? judgeAskEligibility({ ...known, content, askCount })
+            : ({ ok: false, reason: 'state_unreadable', category: null } as const);
           accepted.block = verdict.ok ? verdict.block : null;
           const record: AskRapiRecord = {
             version: 1,
             kind: 'ask_rapi',
             key: `${ASK_RAPI_KEY_PREFIX}${askId}`,
             taskId,
-            executionId: state.runningExecutionId,
+            executionId,
             askIndex: askCount + 1,
             askedAt: now.toISOString(),
             deadlineAt: new Date(
@@ -234,7 +244,7 @@ export async function startAsk(
     return { response: toAskResponse(await expireIfDue(db, stored.ask, now)), settled: done };
   }
   const settled = accepted.block
-    ? settle(db, stored.ask, accepted.block, content, state.themeId, deps)
+    ? settle(db, stored.ask, accepted.block, content, known?.themeId ?? null, deps)
     : done;
   return { response: toAskResponse(stored.ask), settled };
 }
