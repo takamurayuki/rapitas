@@ -115,6 +115,11 @@ export interface VerificationResult {
 export interface VerificationOptions {
   /** plan.md content; parseable paths in it also drive the (advisory) scope check. */
   planContent?: string | null;
+  /**
+   * True only when the task was confirmed to have no plan. Lets a documentation-only
+   * change be judged on its criteria alone; a failed plan read must leave it unset.
+   */
+  planConfirmedAbsent?: boolean;
   /** Extra paths the tamper tripwire accepts — plan-less tasks' spec-declared tests. */
   tamperAllowlist?: string[];
   /**
