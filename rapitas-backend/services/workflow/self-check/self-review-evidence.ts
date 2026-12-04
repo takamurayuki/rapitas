@@ -6,7 +6,8 @@
  * Does not judge whether the finding is right, and never returns file contents.
  */
 import { createHash } from 'crypto';
-import { readFile, realpath, stat } from 'fs/promises';
+import { constants } from 'fs';
+import { open, realpath, type FileHandle } from 'fs/promises';
 import { isAbsolute, join, relative, sep } from 'path';
 
 /** Larger files are not accepted as evidence (and are never read). */
@@ -69,18 +70,26 @@ async function load(worktree: string, file: string): Promise<Loaded> {
     // A vanished worktree must not look like "every cited file was deleted".
     return { state: 'unreadable' };
   }
+  let handle: FileHandle | undefined;
   try {
     const target = await realpath(join(root, rel));
     const inside = relative(root, target);
     if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
       return { state: 'unreadable' };
     }
-    const info = await stat(target);
+    // Check and read through one handle, so the file cannot be swapped in between.
+    // O_NONBLOCK: open now precedes the type check and must not hang on a FIFO
+    // (the constant is undefined on Windows).
+    handle = await open(target, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const info = await handle.stat();
     if (!info.isFile()) return { state: 'unreadable' };
     if (info.size > MAX_EVIDENCE_FILE_BYTES) return { state: 'too_large' };
-    return { state: 'ok', buffer: await readFile(target) };
+    return { state: 'ok', buffer: await handle.readFile() };
   } catch (err) {
     return { state: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable' };
+  } finally {
+    // A failed close must not replace a result that is already decided.
+    await handle?.close().catch(() => {});
   }
 }
 
