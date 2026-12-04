@@ -190,7 +190,7 @@ export function TaskDetailQuickNav({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {/* NOTE: The ID lives in this existing toolbar so it adds no height and takes no width from the title; the bar is sticky, so it stays visible while scrolling. */}
-          <TaskIdChip id={task.id} className="text-xs" />
+          <TaskIdChip id={task.id} className="text-xs" withLabel />
           <TaskPomodoroButton
             taskTitle={task.title}
             isThisTaskTimer={isThisTaskTimer}

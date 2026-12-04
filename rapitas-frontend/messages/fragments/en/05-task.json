@@ -184,6 +184,7 @@
     "taskCard": {
       "copyTaskId": "Copy task ID",
       "taskIdCopied": "Copied",
+      "taskIdLabel": "Task ID",
       "retryFailed": "Failed to switch to retry",
       "protectedBadge": "Protected task (cannot delete)",
       "recurringBadge": "Recurring task",
