@@ -22,6 +22,7 @@ import { isTaskCalendarHeld } from '../scheduling/calendar-slot/calendar-hold-st
 import { isParallelRecheckHeldFresh } from './auto-run/parallel/recheck/recheck-state';
 import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
 import { isParkedResult } from './auto-run/parallel/parked-mark';
+import { isIdleDependencyWait } from './auto-run/parallel/slot/dependency-wait';
 
 /** How many queued items to weigh before giving up on the scan. */
 const WAITER_SCAN_LIMIT = 20;
@@ -124,6 +125,8 @@ export async function resolveQueuedWaiters(queuedCount: number): Promise<QueuedW
     if (isParallelRecheckHeldFresh(item.taskId)) continue;
     // Likewise an implementer waiting for selection to give it a theme slot (task 1574).
     if (await isAwaitingThemeSlot(prisma, item.taskId)) continue;
+    // Likewise a task waiting on a prerequisite (task 1785); an unreadable one still alerts.
+    if (await isIdleDependencyWait(prisma, item.taskId).catch(() => false)) continue;
     // A vanished task is the vanished-task policy's business, not ours.
     if (!task || isDispatchableWaiter(task)) dispatchable++;
   }

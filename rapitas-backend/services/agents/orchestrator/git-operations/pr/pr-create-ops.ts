@@ -13,6 +13,8 @@ import { runGhCommandWithBody } from '../../../../github/gh-client';
 import { titleMarkersAgree } from '../../../../github/pr-ownership';
 import { ghPath } from './gh-cli-path';
 import { ensurePrBase } from './pr-base-guard';
+import { pushBranchForPr } from './create';
+import { applyPrCommitLabel } from './label';
 
 // NOTE: execFile (array-args, no shell) instead of exec (shell string) — branch
 // names, base branches, and other caller-controlled values are passed as
@@ -27,68 +29,6 @@ const GIT_OP_TIMEOUT_MS = 60_000;
 // `git push` and `gh` calls hit the network; 120s gives real requests
 // headroom while still bounding a hang so the phase can't stall on it.
 const GIT_SLOW_OP_TIMEOUT_MS = 120_000;
-
-/** Matches git's various "remote is ahead / you must fetch first" push errors. */
-function isNonFastForwardError(message: string): boolean {
-  return /non-fast-forward|\[rejected\]|fetch first|tip of your current branch is behind|Updates were rejected/i.test(
-    message,
-  );
-}
-
-/**
- * Push the current branch for PR creation, tolerant of a DIVERGED remote branch.
- *
- * A plain `git push -u origin <branch>` fails non-fast-forward when origin already
- * has a branch of the same name from an earlier run (common because the branch
- * namer collapses many tasks to `feature/implement-task`). Rather than
- * force-pushing — which could rewrite a still-open PR or merged history — this
- * renames the local branch to a commit-unique name and pushes that, so a PR can
- * always be created without clobbering anything.
- *
- * @param cwd - Repository / worktree directory / リポジトリ・worktree ディレクトリ
- * @param branch - The branch the agent worked on / エージェントの作業ブランチ
- * @returns The branch name actually pushed (renamed on divergence) / 実際に push したブランチ名
- * @throws Re-throws non-divergence push failures (auth, network, etc.). / 分岐以外の push 失敗は再送出。
- */
-async function pushBranchForPr(cwd: string, branch: string): Promise<string> {
-  try {
-    await execFileAsync('git', ['push', '-u', 'origin', branch], {
-      cwd,
-      timeout: GIT_SLOW_OP_TIMEOUT_MS,
-    });
-    return branch;
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (!isNonFastForwardError(msg)) throw error;
-
-    const { stdout: sha } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
-      cwd,
-      timeout: GIT_OP_TIMEOUT_MS,
-    });
-    const unique = `${branch}-${sha.trim()}`;
-    logger.warn(
-      `[createPullRequest] origin/${branch} has diverged; pushing unique branch ${unique} instead`,
-    );
-    // Rename the local branch so HEAD (and gh's inferred PR head) match the push.
-    await execFileAsync('git', ['branch', '-M', unique], { cwd, timeout: GIT_OP_TIMEOUT_MS });
-    try {
-      await execFileAsync('git', ['push', '-u', 'origin', unique], {
-        cwd,
-        timeout: GIT_SLOW_OP_TIMEOUT_MS,
-      });
-    } catch (err2) {
-      const msg2 = err2 instanceof Error ? err2.message : String(err2);
-      if (!isNonFastForwardError(msg2)) throw err2;
-      // The commit-unique branch also diverged — it is tied to THIS exact commit,
-      // so a lease-guarded force can only restore identical work.
-      await execFileAsync('git', ['push', '-u', '--force-with-lease', 'origin', unique], {
-        cwd,
-        timeout: GIT_SLOW_OP_TIMEOUT_MS,
-      });
-    }
-    return unique;
-  }
-}
 
 /**
  * Prefix of the `error` string returned when the branch's existing open PR fails
@@ -336,6 +276,7 @@ export async function createPullRequest(
     // reused and its previous PR had merged to main. Read the actual base back and
     // force-retarget if it drifted, so PRs always land on the intended branch.
     await ensurePrBase(workingDirectory, prNumber, targetBranch);
+    await applyPrCommitLabel(workingDirectory, prNumber, title, targetBranch, currentBranch);
     // NOTE: Lazy import keeps the analytics graph (run-history-store imports child_process spawn) out of this module's static imports; a process-global bun mock.module elsewhere would otherwise break branch-pr-ops tests.
     void import('../../../../analytics/test-correlation/test-correlation-pr-scan-hook')
       .then(({ scanPrTestRiskAfterCreate }) =>
