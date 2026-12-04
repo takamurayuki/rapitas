@@ -6441,10 +6441,10 @@
     "reviewRunUnknown": "不明",
     "scrollToTop": "先頭へ",
     "codeChange": {
-      "changed": "コードを変えた回 {count}",
-      "unchanged": "変えずに終わった回 {count}",
+      "changed": "コード修正あり {count}",
+      "unchanged": "コード修正なし {count}",
       "unknown": "不明 {count}",
-      "unchangedHint": "コードを変えずに終わった回"
+      "unchangedHint": "コード修正なしで終わった回"
     }
   },
   "testCorrelation": {

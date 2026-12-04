@@ -245,6 +245,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
         iterations={iterations}
         activeIterationNumber={activeIterationNumber}
         onSelect={setSelectedIteration}
+        codeChangeCounts={tabs.find((tab) => tab.phaseType === selectedPhase)?.codeChangeCounts}
       />
 
       {activeIteration ? (

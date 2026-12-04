@@ -1,8 +1,9 @@
 /**
  * PhaseTimeline code-change tests
  *
- * The implement tab splits its rounds into changed / unchanged / unknown, and
- * rounds that ended without a code change are dimmed in the round chips.
+ * The implement log's round bar splits its rounds into changed / unchanged /
+ * unknown (kept out of the phase tab, where it took too much width), and rounds
+ * that ended without a code change are dimmed in the round chips.
  */
 import { render, screen } from '@testing-library/react';
 import { PhaseTimeline } from '../PhaseTimeline';
@@ -65,6 +66,8 @@ function renderRounds(rounds: Round[]) {
 const implementTab = () =>
   screen.findByRole('tab', { name: /phaseLabel\.implement/, selected: true });
 const count = (key: string, n: number) => `codeChange.${key}:{"count":${n}}`;
+const bar = () => screen.queryByTestId('phase-iteration-bar');
+const barText = () => bar()?.textContent ?? '';
 const chip = (n: number) => screen.getByRole('button', { name: `iterationChip:{"n":${n}}` });
 
 describe('PhaseTimeline code change split', () => {
@@ -78,9 +81,11 @@ describe('PhaseTimeline code change split', () => {
       { codeChange: 'unknown' },
     ]);
     const tab = await implementTab();
-    expect(tab).toHaveTextContent(count('changed', 1));
-    expect(tab).toHaveTextContent(count('unchanged', 2));
-    expect(tab).toHaveTextContent(count('unknown', 1));
+    expect(bar()).toHaveTextContent(count('changed', 1));
+    expect(bar()).toHaveTextContent(count('unchanged', 2));
+    expect(bar()).toHaveTextContent(count('unknown', 1));
+    // The tab itself stays narrow.
+    expect(tab).not.toHaveTextContent('codeChange.');
   });
 
   it('dims only the chips of rounds that ended without a code change', async () => {
@@ -104,32 +109,33 @@ describe('PhaseTimeline code change split', () => {
 
   it('neither counts nor dims a round that is still running', async () => {
     renderRounds([{ codeChange: 'changed' }, { codeChange: 'unchanged', status: 'running' }]);
-    const tab = await implementTab();
-    expect(tab).toHaveTextContent(count('changed', 1));
-    expect(tab).toHaveTextContent(count('unchanged', 0));
+    await implementTab();
+    expect(bar()).toHaveTextContent(count('changed', 1));
+    expect(bar()).toHaveTextContent(count('unchanged', 0));
     expect(chip(2)).not.toHaveClass('opacity-50');
   });
 
   it('shows the split for a single round, hiding a zero unknown count', async () => {
     renderRounds([{ codeChange: 'unchanged' }]);
-    const tab = await implementTab();
-    expect(tab).toHaveTextContent(count('changed', 0));
-    expect(tab).toHaveTextContent(count('unchanged', 1));
-    expect(tab).not.toHaveTextContent('codeChange.unknown');
+    await implementTab();
+    expect(bar()).toHaveTextContent(count('changed', 0));
+    expect(bar()).toHaveTextContent(count('unchanged', 1));
+    expect(barText()).not.toContain('codeChange.unknown');
     expect(screen.queryByRole('button', { name: /iterationChip/ })).toBeNull();
   });
 
   it('shows no split and dims nothing when the backend sends no codeChange', async () => {
     renderRounds([{}, {}]);
-    const tab = await implementTab();
-    expect(tab).not.toHaveTextContent('codeChange.');
+    await implementTab();
+    expect(barText()).not.toContain('codeChange.');
     expect(chip(1)).not.toHaveClass('opacity-50');
     expect(chip(2)).not.toHaveClass('opacity-50');
   });
 
   it('shows no split while the only round is still running', async () => {
     renderRounds([{ codeChange: 'unknown', status: 'running' }]);
-    expect(await implementTab()).not.toHaveTextContent('codeChange.');
+    await implementTab();
+    expect(barText()).not.toContain('codeChange.');
   });
 
   it.each([

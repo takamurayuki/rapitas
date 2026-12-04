@@ -6441,10 +6441,10 @@
     "reviewRunUnknown": "unknown",
     "scrollToTop": "Jump to start",
     "codeChange": {
-      "changed": "Changed code {count}",
+      "changed": "Code changed {count}",
       "unchanged": "No code change {count}",
       "unknown": "Unknown {count}",
-      "unchangedHint": "Ended without code changes"
+      "unchangedHint": "Ended without a code change"
     }
   },
   "testCorrelation": {

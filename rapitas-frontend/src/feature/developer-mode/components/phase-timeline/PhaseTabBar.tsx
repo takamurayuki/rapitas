@@ -47,7 +47,8 @@ export interface PhaseTabInfo {
    * means the phase is planned (complexity staging) but hasn't run yet. */
   latestStatus: PhaseRunStatus | 'pending';
   iterationCount: number;
-  /** Ended implement rounds by code change; absent when nothing is recorded. */
+  /** Ended implement rounds by code change; absent when nothing is recorded.
+   * Shown in the round bar above the log, not in the tab (it took too much width). */
   codeChangeCounts?: Record<PhaseCodeChange, number>;
 }
 
@@ -66,7 +67,7 @@ export function PhaseTabBar({ tabs, selected, onSelect }: PhaseTabBarProps) {
   const t = useTranslations('phaseTimeline');
   return (
     <div role="tablist" className="flex min-w-0 items-stretch gap-0.5 overflow-x-auto px-1 pt-1">
-      {tabs.map(({ phaseType, latestStatus, iterationCount, codeChangeCounts }) => {
+      {tabs.map(({ phaseType, latestStatus, iterationCount }) => {
         const PhaseIcon = PHASE_ICON[phaseType];
         const active = phaseType === selected;
         const StatusIcon =
@@ -91,15 +92,6 @@ export function PhaseTabBar({ tabs, selected, onSelect }: PhaseTabBarProps) {
             {iterationCount > 1 && (
               <span className="rounded bg-zinc-700 px-1 text-[10px] text-zinc-200">
                 {iterationCount}
-              </span>
-            )}
-            {codeChangeCounts && (
-              <span className="flex gap-1.5 whitespace-nowrap text-[10px] font-normal text-zinc-400">
-                <span>{t('codeChange.changed', { count: codeChangeCounts.changed })}</span>
-                <span>{t('codeChange.unchanged', { count: codeChangeCounts.unchanged })}</span>
-                {codeChangeCounts.unknown > 0 && (
-                  <span>{t('codeChange.unknown', { count: codeChangeCounts.unknown })}</span>
-                )}
               </span>
             )}
             {StatusIcon ? (
