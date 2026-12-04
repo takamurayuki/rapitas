@@ -19,12 +19,16 @@ const ROUTE_FILE = /^route\.[cm]?[jt]sx?$/;
 const TEST_FILE = /\.(test|spec)\.[^/]+$|(^|\/)__tests__\//;
 
 /** Every file under root, as forward-slash paths relative to it. */
-function listFiles(root: string): string[] {
+function listFiles(root: string, prefix = ''): string[] {
   if (!fs.existsSync(root)) return [];
-  return fs
-    .readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile())
-    .map((e) => path.relative(root, path.join(e.parentPath, e.name)).replace(/\\/g, '/'));
+  return fs.readdirSync(root).flatMap((name) => {
+    const full = path.join(root, name);
+    // NOTE: statSync follows links, so a linked file or directory cannot slip
+    // past; recursive readdir treats links differently per OS and Node version.
+    return fs.statSync(full).isDirectory()
+      ? listFiles(full, `${prefix}${name}/`)
+      : [`${prefix}${name}`];
+  });
 }
 
 /** Route handlers under `<src>/app`, relative to src. */
@@ -133,6 +137,22 @@ describe('the checks themselves', () => {
       'f.spec.tsx': "fetch('/api/in-spec');",
     });
     expect(findRelativeApiStrings(root)).toEqual([]);
+  });
+
+  it('follows a linked directory instead of skipping it', () => {
+    const outside = fixture({ 'route.ts': '' });
+    const root = fixture({ 'app/page.tsx': '' });
+    // A junction needs no elevated rights on Windows; elsewhere the type is ignored.
+    fs.symlinkSync(outside, path.join(root, 'app', 'linked'), 'junction');
+    expect(findRouteHandlers(root)).toEqual(['app/linked/route.ts']);
+  });
+
+  // File symlinks need elevated rights on Windows; CI runs this on Linux.
+  it.skipIf(process.platform === 'win32')('reports a route handler that is a file link', () => {
+    const outside = fixture({ 'handler.ts': '' });
+    const root = fixture({ 'app/a/page.tsx': '' });
+    fs.symlinkSync(path.join(outside, 'handler.ts'), path.join(root, 'app', 'a', 'route.ts'));
+    expect(findRouteHandlers(root)).toEqual(['app/a/route.ts']);
   });
 
   it('reports nothing for a tree with no app directory', () => {
