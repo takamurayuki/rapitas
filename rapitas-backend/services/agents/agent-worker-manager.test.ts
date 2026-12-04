@@ -3,145 +3,31 @@
  *
  * Verifies AgentWorkerManager's own logic: the singleton accessor, the private
  * ipc()/generateRequestId() plumbing, direct IPC delegation, delegation to the
- * agent-worker/* sub-modules (public-api, git-api, worker-shutdown), the
+ * agent-worker/* sub-modules (public-api, worker-shutdown), the
  * readiness guard on getActiveExecutionIdsAsync, and the orchestrator-compatible
  * sync stub methods. All sub-modules are mocked — this file does not exercise
- * their internal logic (covered by their own colocated tests).
+ * their internal logic (covered by their own colocated tests). Git delegation is
+ * covered by agent-worker-manager.git-delegation.test.ts.
  */
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
-import type { ChildProcess } from 'child_process';
+import { describe, it, expect, beforeEach } from 'bun:test';
 import type { AgentTask, AgentExecutionResult } from './base-agent';
 import type { ExecutionOptions } from './orchestrator/types';
-import type { PendingRequest } from './agent-worker/ipc';
 import type { WorkerState } from './agent-worker/lifecycle';
-
-const mockLoggerInstance = {
-  info: mock(() => {}),
-  debug: mock(() => {}),
-  warn: mock(() => {}),
-  error: mock(() => {}),
-};
-
-// Mirrors ALL real exports of config/logger.ts — mock.module is process-global,
-// so a partial mock would break any other module loaded later in this run.
-mock.module('../../config/logger', () => ({
-  logger: mockLoggerInstance,
-  createLogger: () => mockLoggerInstance,
-  getBackendLogFilePath: mock(() => '/tmp/test-backend.log'),
-}));
-
-// Mirrors ALL real exports of config/index.ts (see database.ts / db-provider.ts).
-mock.module('../../config', () => ({
-  prisma: {},
-  ensureDatabaseConnection: mock(async () => {}),
-  logger: mockLoggerInstance,
-  createLogger: () => mockLoggerInstance,
-  getDbProvider: () => 'postgresql',
-  getInsensitiveMode: () => ({}),
-  getProjectRoot: mock(() => '/fake/project/root'),
-}));
-
-const sendIPCRequestMock = mock(
-  async (
-    _workerProcess: ChildProcess | null,
-    _isWorkerReady: boolean,
-    _pendingRequests: Map<string, PendingRequest>,
-    _generateId: () => string,
-    _type: string,
-    _data: Record<string, unknown>,
-    _timeoutMs?: number,
-  ): Promise<unknown> => undefined,
-);
-
-// Mirrors ALL real exports of agent-worker/ipc.ts.
-mock.module('./agent-worker/ipc', () => ({
-  sendIPCRequest: sendIPCRequestMock,
-  handleIPCResponse: mock(() => {}),
-  rejectAllPendingRequests: mock(() => {}),
-}));
-
-const initializeWorkerMock = mock(async () => {});
-const gracefulShutdownMock = mock(async () => {});
-
-// Mirrors ALL real exports of agent-worker/worker-shutdown.ts.
-mock.module('./agent-worker/worker-shutdown', () => ({
-  initializeWorker: initializeWorkerMock,
-  gracefulShutdown: gracefulShutdownMock,
-}));
-
-const mockExecuteTask = mock(
-  async (): Promise<AgentExecutionResult> => ({
-    success: true,
-    output: '',
-  }),
-);
-const mockExecuteContinuation = mock(
-  async (): Promise<AgentExecutionResult> => ({
-    success: true,
-    output: '',
-  }),
-);
-const mockExecuteContinuationWithLock = mock(
-  async (): Promise<AgentExecutionResult> => ({
-    success: true,
-    output: '',
-  }),
-);
-const mockResumeInterruptedExecution = mock(
-  async (): Promise<AgentExecutionResult> => ({
-    success: true,
-    output: '',
-  }),
-);
-const mockGetSessionExecutionsAsync = mock(async () => [] as unknown[]);
-const mockGetQuestionTimeoutInfoAsync = mock(async () => null);
-const mockGetActiveExecutionIdsAsync = mock(async () => [] as number[]);
-
-// Mirrors ALL real exports of agent-worker/public-api.ts.
-mock.module('./agent-worker/public-api', () => ({
-  executeTask: mockExecuteTask,
-  executeContinuation: mockExecuteContinuation,
-  executeContinuationWithLock: mockExecuteContinuationWithLock,
-  resumeInterruptedExecution: mockResumeInterruptedExecution,
-  getSessionExecutionsAsync: mockGetSessionExecutionsAsync,
-  getQuestionTimeoutInfoAsync: mockGetQuestionTimeoutInfoAsync,
-  getActiveExecutionIdsAsync: mockGetActiveExecutionIdsAsync,
-}));
-
-const mockCreateBranch = mock(async () => true);
-const mockCreateWorktree = mock(async () => '/tmp/worktree');
-const mockRemoveWorktree = mock(async () => true);
-const mockCleanupStaleWorktrees = mock(async () => 0);
-const mockCreateCommit = mock(async () => ({
-  hash: 'h',
-  branch: 'b',
-  filesChanged: 0,
-  additions: 0,
-  deletions: 0,
-}));
-const mockCreatePullRequest = mock(async () => ({ success: true }));
-const mockMergePullRequest = mock(async () => ({ success: true }));
-const mockGetGitDiff = mock(async () => '');
-const mockGetFullGitDiff = mock(async () => '');
-const mockGetDiff = mock(async () => [] as unknown[]);
-const mockRevertChanges = mock(async () => true);
-const mockCommitChanges = mock(async () => ({ success: true }));
-
-// Mirrors ALL real exports of agent-worker/git-api.ts.
-mock.module('./agent-worker/git-api', () => ({
-  createBranch: mockCreateBranch,
-  createWorktree: mockCreateWorktree,
-  removeWorktree: mockRemoveWorktree,
-  cleanupStaleWorktrees: mockCleanupStaleWorktrees,
-  createCommit: mockCreateCommit,
-  createPullRequest: mockCreatePullRequest,
-  mergePullRequest: mockMergePullRequest,
-  getGitDiff: mockGetGitDiff,
-  getFullGitDiff: mockGetFullGitDiff,
-  getDiff: mockGetDiff,
-  revertChanges: mockRevertChanges,
-  commitChanges: mockCommitChanges,
-}));
+import {
+  freshState,
+  gracefulShutdownMock,
+  initializeWorkerMock,
+  mockExecuteContinuation,
+  mockExecuteContinuationWithLock,
+  mockExecuteTask,
+  mockGetActiveExecutionIdsAsync,
+  mockGetQuestionTimeoutInfoAsync,
+  mockGetSessionExecutionsAsync,
+  mockLoggerInstance,
+  mockResumeInterruptedExecution,
+  resetAgentWorkerManagerMocks,
+  sendIPCRequestMock,
+} from '../../tests/helpers/agent-worker-manager-mocks';
 
 const { AgentWorkerManager } = await import('./agent-worker-manager');
 
@@ -153,20 +39,6 @@ type ManagerWithPrivateIpc = {
   ipc: (type: string, data: Record<string, unknown>, timeoutMs?: number) => Promise<unknown>;
 };
 
-function freshState(): WorkerState {
-  return {
-    workerProcess: null,
-    pendingRequests: new Map<string, PendingRequest>(),
-    isWorkerReady: false,
-    isShuttingDown: false,
-    healthCheckInterval: null,
-    restartPromise: null,
-    requestIdCounter: 0,
-    readyResolve: null,
-    cachedActiveCount: 0,
-  };
-}
-
 describe('AgentWorkerManager', () => {
   let manager: InstanceType<typeof AgentWorkerManager>;
 
@@ -174,31 +46,7 @@ describe('AgentWorkerManager', () => {
     manager = AgentWorkerManager.getInstance();
     (manager as unknown as ManagerWithPrivateState).state = freshState();
 
-    sendIPCRequestMock.mockClear();
-    sendIPCRequestMock.mockImplementation(async () => undefined);
-    initializeWorkerMock.mockClear();
-    gracefulShutdownMock.mockClear();
-    mockExecuteTask.mockClear();
-    mockExecuteContinuation.mockClear();
-    mockExecuteContinuationWithLock.mockClear();
-    mockResumeInterruptedExecution.mockClear();
-    mockGetSessionExecutionsAsync.mockClear();
-    mockGetQuestionTimeoutInfoAsync.mockClear();
-    mockGetActiveExecutionIdsAsync.mockClear();
-    mockGetActiveExecutionIdsAsync.mockImplementation(async () => []);
-    mockCreateBranch.mockClear();
-    mockCreateWorktree.mockClear();
-    mockRemoveWorktree.mockClear();
-    mockCleanupStaleWorktrees.mockClear();
-    mockCreateCommit.mockClear();
-    mockCreatePullRequest.mockClear();
-    mockMergePullRequest.mockClear();
-    mockGetGitDiff.mockClear();
-    mockGetFullGitDiff.mockClear();
-    mockGetDiff.mockClear();
-    mockRevertChanges.mockClear();
-    mockCommitChanges.mockClear();
-    mockLoggerInstance.error.mockClear();
+    resetAgentWorkerManagerMocks();
   });
 
   describe('getInstance', () => {
@@ -218,27 +66,6 @@ describe('AgentWorkerManager', () => {
       expect(passedState).toBe((manager as unknown as ManagerWithPrivateState).state);
       expect(projectRoot).toBe('/fake/project/root');
       expect(typeof cleanupFn).toBe('function');
-    });
-
-    it('渡された cleanup 関数は cleanupStaleWorktrees 経由で git.cleanupStaleWorktrees に委譲する', async () => {
-      await manager.initialize();
-
-      const cleanupFn = initializeWorkerMock.mock.calls[0][1] as (
-        baseDir: string,
-      ) => Promise<number>;
-      mockCleanupStaleWorktrees.mockResolvedValueOnce(3);
-
-      const result = await cleanupFn('/some/base/dir');
-
-      expect(result).toBe(3);
-      // baseDir does not exist in the test env, so computeWorktreeKeepPaths
-      // (worktree-keep-list.ts) hits readdir's ENOENT branch and resolves []
-      // for the 3rd arg before this delegation is asserted.
-      expect(mockCleanupStaleWorktrees).toHaveBeenCalledWith(
-        expect.any(Function),
-        '/some/base/dir',
-        [],
-      );
     });
   });
 
@@ -489,110 +316,6 @@ describe('AgentWorkerManager', () => {
 
       expect(result).toEqual([100, 200]);
       expect(mockGetActiveExecutionIdsAsync).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('git.* への委譲', () => {
-    it('createBranch は git.createBranch に委譲する', async () => {
-      mockCreateBranch.mockResolvedValueOnce(true);
-      const result = await manager.createBranch('/repo', 'feature/x');
-      expect(result).toBe(true);
-      expect(mockCreateBranch).toHaveBeenCalledWith(expect.any(Function), '/repo', 'feature/x');
-    });
-
-    it('createWorktree は git.createWorktree にすべての引数を委譲する', async () => {
-      mockCreateWorktree.mockResolvedValueOnce('/tmp/wt-1');
-      const result = await manager.createWorktree('/repo', 'feature/x', 9, 'git@x', 'develop');
-      expect(result).toBe('/tmp/wt-1');
-      expect(mockCreateWorktree).toHaveBeenCalledWith(
-        expect.any(Function),
-        '/repo',
-        'feature/x',
-        9,
-        'git@x',
-        'develop',
-      );
-    });
-
-    it('removeWorktree は git.removeWorktree に委譲し、戻り値をそのまま返す', async () => {
-      mockRemoveWorktree.mockResolvedValueOnce(true);
-      const result = await manager.removeWorktree('/repo', '/tmp/wt-1');
-      expect(result).toBe(true);
-      expect(mockRemoveWorktree).toHaveBeenCalledWith(expect.any(Function), '/repo', '/tmp/wt-1');
-    });
-
-    it('removeWorktree が false を返した場合はそのまま false を返す', async () => {
-      mockRemoveWorktree.mockResolvedValueOnce(false);
-      const result = await manager.removeWorktree('/repo', '/tmp/wt-1');
-      expect(result).toBe(false);
-    });
-
-    it('cleanupStaleWorktrees は git.cleanupStaleWorktrees に委譲する', async () => {
-      mockCleanupStaleWorktrees.mockResolvedValueOnce(2);
-      const result = await manager.cleanupStaleWorktrees('/repo');
-      expect(result).toBe(2);
-      // '/repo' does not exist here either, so keepPaths resolves to [] — see
-      // the sibling assertion above for the full ENOENT-fallback rationale.
-      expect(mockCleanupStaleWorktrees).toHaveBeenCalledWith(expect.any(Function), '/repo', []);
-    });
-
-    it('commitChanges は git.commitChanges に委譲する', async () => {
-      await manager.commitChanges('/repo', 'msg', 'title');
-      expect(mockCommitChanges).toHaveBeenCalledWith(expect.any(Function), '/repo', 'msg', 'title');
-    });
-
-    it('createCommit は git.createCommit に委譲する', async () => {
-      await manager.createCommit('/repo', 'msg');
-      expect(mockCreateCommit).toHaveBeenCalledWith(expect.any(Function), '/repo', 'msg');
-    });
-
-    it('createPullRequest は git.createPullRequest に既定 baseBranch=main で委譲する', async () => {
-      await manager.createPullRequest('/repo', 'title', 'body');
-      expect(mockCreatePullRequest).toHaveBeenCalledWith(
-        expect.any(Function),
-        '/repo',
-        'title',
-        'body',
-        'main',
-      );
-    });
-
-    it('mergePullRequest は git.mergePullRequest に既定引数で委譲する', async () => {
-      await manager.mergePullRequest('/repo', 5);
-      expect(mockMergePullRequest).toHaveBeenCalledWith(
-        expect.any(Function),
-        '/repo',
-        5,
-        5,
-        'master',
-      );
-    });
-
-    it('getGitDiff は git.getGitDiff に委譲する', async () => {
-      mockGetGitDiff.mockResolvedValueOnce('diff-text');
-      const result = await manager.getGitDiff('/repo');
-      expect(result).toBe('diff-text');
-      expect(mockGetGitDiff).toHaveBeenCalledWith(expect.any(Function), '/repo');
-    });
-
-    it('getFullGitDiff は git.getFullGitDiff に委譲する', async () => {
-      await manager.getFullGitDiff('/repo');
-      expect(mockGetFullGitDiff).toHaveBeenCalledWith(expect.any(Function), '/repo');
-    });
-
-    it('getDiff は git.getDiff に委譲する', async () => {
-      const files = [{ filename: 'a.ts', status: 'modified', additions: 1, deletions: 0 }];
-      mockGetDiff.mockResolvedValueOnce(files);
-      const result = await manager.getDiff('/repo');
-      expect(result).toBe(files);
-      expect(mockGetDiff).toHaveBeenCalledWith(expect.any(Function), '/repo');
-    });
-
-    it('revertChanges は git.revertChanges に委譲する', async () => {
-      mockRevertChanges.mockResolvedValueOnce(false);
-      const result = await manager.revertChanges('/repo');
-      expect(result).toBe(false);
-      expect(mockRevertChanges).toHaveBeenCalledWith(expect.any(Function), '/repo');
     });
   });
 

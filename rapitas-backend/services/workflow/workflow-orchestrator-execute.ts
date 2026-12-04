@@ -86,6 +86,8 @@ export async function executeAgentWithFallback(params: {
         advanceFn,
         devConfigFn,
         params.assertOwnership,
+        // A fallback config does not hold the previous conversation (task 1779).
+        cfg !== resolvedAgentConfig,
       );
     }
     return await executeAPIAgent(

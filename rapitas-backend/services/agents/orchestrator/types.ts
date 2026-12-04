@@ -37,6 +37,11 @@ export type ExecutionOptions = {
    * automatically when the CLI rejects the id.
    */
   resumeSessionId?: string;
+  /**
+   * Full prompt, given when `task.description` is a short resume body that only
+   * makes sense inside the resumed conversation. Used wherever a new session starts.
+   */
+  freshSessionPrompt?: string;
   /** When false, successful execution does not mark Task.status as done. */
   autoCompleteTask?: boolean;
   /**
