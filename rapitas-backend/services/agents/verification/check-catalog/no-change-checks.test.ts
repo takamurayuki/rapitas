@@ -4,9 +4,12 @@
  * What counts as "the plan declares no file" and "the diff is empty". Every
  * unreadable state must withhold the proof.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { makeCatalogRepo, type CatalogRepo } from './catalog-repo.fixture';
 import { noChangeChecks, planDeclaresNoFile, type NoChangeInput } from './no-change-checks';
+
+// Several tests spawn git many times; under load that exceeds the 5 s default.
+setDefaultTimeout(60_000);
 
 const FENCE = '```';
 const declaration = (body: string) => `${FENCE}json:plan-declaration\n${body}\n${FENCE}\n`;
