@@ -13,9 +13,6 @@
     "rapitas-backend/services/memory/task-knowledge-extractor.ts": {
       "lineCount": 628
     },
-    "rapitas-backend/services/agents/orchestrator/task-executor.ts": {
-      "lineCount": 611
-    },
     "rapitas-backend/services/memory/concern-backlog-service.ts": {
       "lineCount": 628
     },
