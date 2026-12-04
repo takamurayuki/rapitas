@@ -29,6 +29,17 @@ describe.each([
     expect(text).toContain('errorCount');
   });
 
+  test('teaches the claim shape of a job that proved there was no change', () => {
+    for (const part of [
+      '`no-change`',
+      '`no-change-no-named-tests`',
+      '`{"ran":false,"failed":0,"passed":null}`',
+      language === 'ja' ? 'この例外を除いて' : 'except for this exception',
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+
   test('says failure history and RED checks may be written honestly', () => {
     expect(text).toContain(honestPhrase);
     expect(text).toContain(redPhrase);
