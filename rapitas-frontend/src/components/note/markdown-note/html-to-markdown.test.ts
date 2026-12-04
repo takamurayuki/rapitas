@@ -141,3 +141,44 @@ describe('htmlToMarkdown', () => {
     expect(htmlToMarkdown('<p onclick="x()">安全</p><script>alert(1)</script>')).toBe('安全');
   });
 });
+
+// Task 1761: text nodes arrive already escaped, so their cells must not change;
+// code, href and alt arrive raw, and their pipes need an odd run of backslashes.
+describe('htmlToMarkdown table cells with backslashes and pipes', () => {
+  const bodyRow = (cell: string) =>
+    htmlToMarkdown(
+      `<table><tr><th>A</th><th>B</th></tr><tr><td>${cell}</td><td>x</td></tr></table>`,
+    ).split('\n')[2];
+
+  // A trailing backslash cannot be written with String.raw.
+  it.each([
+    ['text with a backslash', String.raw`a\b`, String.raw`a\\b`],
+    ['text ending in a backslash', 'a\\', 'a\\\\'],
+    ['text with a pipe', 'a|b', String.raw`a\|b`],
+    ['text with a backslash before a pipe', String.raw`a\|b`, String.raw`a\\\|b`],
+    ['text with a mark before a pipe', '*x*|y', String.raw`\*x\*\|y`],
+    ['code with a backslash', String.raw`<code>a\b</code>`, String.raw`${'`'}a\b${'`'}`],
+    ['code ending in a backslash', '<code>a\\</code>', '`a\\`'],
+    ['code with a pipe', '<code>a|b</code>', '`a\\|b`'],
+    ['code with 1 backslash before a pipe', '<code>a\\|b</code>', '`a\\\\\\|b`'],
+    ['code with 2 backslashes before a pipe', '<code>a\\\\|b</code>', '`a\\\\\\|b`'],
+    ['code with 3 backslashes before a pipe', '<code>a\\\\\\|b</code>', '`a\\\\\\\\\\|b`'],
+    [
+      'an href with a backslash before a pipe',
+      String.raw`<a href="https://example.com/a\|b">t</a>`,
+      String.raw`[t](https://example.com/a\\\|b)`,
+    ],
+    [
+      'an alt with a backslash before a pipe',
+      String.raw`<img src="p.png" alt="a\|b">`,
+      String.raw`![a\\\|b](p.png)`,
+    ],
+  ])('writes %s', (_name, input, expected) => {
+    expect(bodyRow(input)).toBe(`| ${expected} | x |`);
+  });
+
+  it('keeps empty cells and consecutive pipes', () => {
+    expect(bodyRow('')).toBe('|  | x |');
+    expect(bodyRow('<code>||</code>')).toBe('| `\\|\\|` | x |');
+  });
+});

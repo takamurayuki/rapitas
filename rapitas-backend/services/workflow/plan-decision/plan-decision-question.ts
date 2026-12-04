@@ -22,7 +22,9 @@ const KIND_JA: Record<DecisionConflict['kind'], string> = {
   different_approach: '違う方式を採っている',
 };
 
-const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+// Backslashes first: escaping them after the pipe would double the pipe's own escape.
+const cell = (text: string) =>
+  text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
 /**
  * question.md body for a blocked plan.
