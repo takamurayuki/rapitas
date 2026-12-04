@@ -134,6 +134,7 @@ export async function runVerificationGateAndRecord(
   try {
     const verificationOptions = {
       planContent: cacheInputsBefore.planContent,
+      planConfirmedAbsent: cacheInputsBefore.planConfirmedAbsent,
       preferredBaseBranch: cacheInputsBefore.preferredBaseBranch,
       taskId,
       requireTests: cacheInputsBefore.requireTests,
