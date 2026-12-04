@@ -26,6 +26,7 @@ import {
   releaseExecutionResources,
 } from './task-executor-setup';
 import { mergeFallbackSegmentTime, handleExecutionSuccess } from './task-executor-completion';
+import { settleUnfinishedExecution } from './unfinished-execution-settlement';
 
 export { mergeFallbackSegmentTime, autoCompleteTaskDurable } from './task-executor-completion';
 
@@ -250,6 +251,10 @@ export async function executeTask(
         );
       throw error;
     }
+  } catch (error) {
+    // A row left `running`/`pending` here is counted by the restart gate with nothing running.
+    await settleUnfinishedExecution(ctx, execution.id, error);
+    throw error;
   } finally {
     await releaseExecutionResources(ctx, {
       executionId: execution.id,
