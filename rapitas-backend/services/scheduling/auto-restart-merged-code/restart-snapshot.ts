@@ -2,9 +2,9 @@
  * RestartSnapshot
  *
  * The execution count the restart checks use: a registration with no running
- * execution, no running queue item and no live CLI child for 30 minutes stops
- * counting. Only the count is corrected — nothing is released or deleted, and
- * `/health` keeps reporting the raw number.
+ * execution and no live CLI child for 30 minutes stops counting. Only the count
+ * is corrected — nothing is released or deleted, and `/health` keeps reporting
+ * the raw number.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,19 +32,13 @@ interface ExecutionRow {
   session: { config: { taskId: number } | null };
 }
 
-/** The two reads this module makes; nothing else of the client is used. */
+/** The one read this module makes; nothing else of the client is used. */
 interface RestartDb {
   agentExecution: {
     findMany(args: {
       where: Prisma.AgentExecutionWhereInput;
       select: typeof EXECUTION_SELECT;
     }): Promise<ExecutionRow[]>;
-  };
-  workflowQueueItem: {
-    findMany(args: {
-      where: Prisma.WorkflowQueueItemWhereInput;
-      select: { taskId: true };
-    }): Promise<Array<{ taskId: number }>>;
   };
 }
 
@@ -109,7 +103,7 @@ export function readLiveCliChildTaskIds(
   return taskIds;
 }
 
-/** 診断に含まれる登録を DB 上の実行およびキュー項目と照合する。 */
+/** 診断に含まれる登録を DB 上の実行と照合する。 */
 async function observeDb(db: RestartDb, ids: number[]): Promise<Map<number, DbSubstance>> {
   const executionIds = ids.filter((id) => id > 0);
   const rows = executionIds.length
@@ -124,26 +118,18 @@ async function observeDb(db: RestartDb, ids: number[]): Promise<Map<number, DbSu
   const taskIds = [...new Set(ids.map(taskIdOf))].filter((id): id is number => id !== undefined);
   const liveTaskIds = new Set<number>();
   if (taskIds.length > 0) {
-    const [running, queued] = await Promise.all([
-      db.agentExecution.findMany({
-        where: {
-          status: 'running',
-          session: { config: { taskId: { in: taskIds } } },
-        } satisfies Prisma.AgentExecutionWhereInput,
-        select: EXECUTION_SELECT,
-      }),
-      db.workflowQueueItem.findMany({
-        where: {
-          status: 'running',
-          taskId: { in: taskIds },
-        } satisfies Prisma.WorkflowQueueItemWhereInput,
-        select: { taskId: true },
-      }),
-    ]);
+    // NOTE: A `running` queue item is deliberately not substance — an item only waiting for
+    // another task stays `running`, and counting it kept a restart wait open (task 1780).
+    const running = await db.agentExecution.findMany({
+      where: {
+        status: 'running',
+        session: { config: { taskId: { in: taskIds } } },
+      } satisfies Prisma.AgentExecutionWhereInput,
+      select: EXECUTION_SELECT,
+    });
     for (const row of running) {
       if (row.session.config) liveTaskIds.add(row.session.config.taskId);
     }
-    for (const item of queued) liveTaskIds.add(item.taskId);
   }
 
   return new Map(

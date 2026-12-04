@@ -2,9 +2,9 @@
  * restart-snapshot.test
  *
  * Case table for the restart-only count: a registration with no substance stops
- * counting after the grace period, one backed by a running execution, a running
- * queue item or a live child keeps counting. Dependencies are injected; the fake
- * database really applies `where`, so a wrong query shows up here.
+ * counting after the grace period, one backed by a running execution or a live
+ * child keeps counting. Dependencies are injected; the fake database really
+ * applies `where`, so a wrong query shows up here.
  */
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
@@ -23,7 +23,7 @@ interface ExecutionRow {
   taskId: number;
 }
 
-type Failure = 'diagnose' | 'db' | 'queue' | 'pid';
+type Failure = 'diagnose' | 'db' | 'pid';
 
 /** A world the reader observes; tests mutate it between reads. */
 function makeWorld() {
@@ -31,7 +31,6 @@ function makeWorld() {
     now: 1_000_000,
     entries: [] as ActiveExecutionEntry[],
     executions: [] as ExecutionRow[],
-    queue: [] as Array<{ taskId: number; status: string }>,
     children: [] as Array<number | null>,
     failing: null as Failure | null,
     warnings: [] as string[],
@@ -39,7 +38,7 @@ function makeWorld() {
     workspaces: [] as Array<number | null>,
     base: { activeExecutionsDegraded: false } as { activeExecutionsDegraded: boolean },
     baseCount: null as number | null,
-    /** Holds the next queue query after it has taken its result. */
+    /** Holds the next per-task query after it has taken its result. */
     hold: null as null | { reached: () => void; release: Promise<void> },
   };
   const deps: RestartSnapshotDeps = {
@@ -57,7 +56,7 @@ function makeWorld() {
           const ids = (where.id as { in: number[] } | undefined)?.in;
           const taskIds = (where.session as { config: { taskId: { in: number[] } } } | undefined)
             ?.config.taskId.in;
-          return world.executions
+          const result = world.executions
             .filter((row) => !ids || ids.includes(row.id))
             .filter((row) => !where.status || row.status === where.status)
             .filter((row) => !taskIds || taskIds.includes(row.taskId))
@@ -66,21 +65,11 @@ function makeWorld() {
               status: row.status,
               session: { config: { taskId: row.taskId } },
             }));
-        },
-      },
-      workflowQueueItem: {
-        findMany: async ({ where }) => {
-          if (world.failing === 'queue') throw new Error('queue down');
-          const taskIds = (where.taskId as { in: number[] }).in;
-          const result = world.queue
-            .filter((row) => !where.status || row.status === where.status)
-            .filter((row) => taskIds.includes(row.taskId));
-          const hold = world.hold;
+          const hold = taskIds ? world.hold : null;
+          if (!hold) return result;
           world.hold = null;
-          if (hold) {
-            hold.reached();
-            await hold.release;
-          }
+          hold.reached();
+          await hold.release;
           return result;
         },
       },
@@ -185,25 +174,12 @@ describe('what keeps a registration counted', () => {
         ),
       1,
     ],
-    ['a queue item is running', -5, (w) => w.queue.push({ taskId: 5, status: 'running' }), 1],
-    [
-      'a queue item of the row task is running (positive id)',
-      11,
-      (w) => {
-        w.executions.push({ id: 11, status: 'failed', taskId: 5 });
-        w.queue.push({ taskId: 5, status: 'running' });
-      },
-      1,
-    ],
     ['a live cli child belongs to the task', -5, (w) => w.children.push(5), 1],
     ['a live cli child has no task id', -5, (w) => w.children.push(null), 1],
     [
-      'only a queued item and a completed execution exist',
+      'only a completed execution exists',
       -5,
-      (w) => {
-        w.queue.push({ taskId: 5, status: 'queued' });
-        w.executions.push({ id: 11, status: 'completed', taskId: 5 });
-      },
+      (w) => w.executions.push({ id: 11, status: 'completed', taskId: 5 }),
       0,
     ],
     [
@@ -224,7 +200,7 @@ describe('what keeps a registration counted', () => {
   test('a mix leaves only the registrations with substance', async () => {
     const { world, countAfter } = makeWorld();
     world.entries = [entry(-5), entry(-6), entry(-7)];
-    world.queue = [{ taskId: 6, status: 'running' }];
+    world.executions = [{ id: 12, status: 'running', taskId: 6 }];
     expect(await countAfter(SUBSTANCELESS_GRACE_MS)).toBe(1);
     expect(world.warnings).toHaveLength(2);
   });
@@ -253,10 +229,10 @@ describe('restarting the timer', () => {
     const { world, count, countAfter } = makeWorld();
     world.entries = [entry(-5)];
     await count();
-    world.queue = [{ taskId: 5, status: 'running' }];
+    world.executions = [{ id: 12, status: 'running', taskId: 5 }];
     world.now += SUBSTANCELESS_GRACE_MS;
     expect(await count()).toBe(1);
-    world.queue = [];
+    world.executions = [];
     expect(await countAfter(SUBSTANCELESS_GRACE_MS - 1000)).toBe(1);
     world.now += 1000;
     expect(await count()).toBe(0);
@@ -314,22 +290,15 @@ describe('restarting the timer', () => {
 });
 
 describe('overlapping reads', () => {
-  test.each(['キュー項目', '同じタスクの別実行', '登録 ID 自身の実行'])(
+  test.each(['同じタスクの別実行', '登録 ID 自身の実行'])(
     '照会の途中で %s が running になると除外せず、猶予を取り直す',
     async (kind) => {
       const { world, count, startStaleRead } = makeWorld();
       const ownExecution = { id: 11, taskId: 5, status: 'pending' };
       const otherExecution = { id: 12, taskId: 5, status: 'pending' };
-      const queueItem = { taskId: 5, status: 'queued' };
-      const row =
-        kind === 'キュー項目'
-          ? queueItem
-          : kind === '同じタスクの別実行'
-            ? otherExecution
-            : ownExecution;
+      const row = kind === '同じタスクの別実行' ? otherExecution : ownExecution;
       world.entries = [entry(row === ownExecution ? 11 : -5)];
       world.executions = [ownExecution, otherExecution];
-      world.queue = [queueItem];
       await count();
       world.now += SUBSTANCELESS_GRACE_MS;
       const finishRead = await startStaleRead();
@@ -344,7 +313,7 @@ describe('overlapping reads', () => {
   test.each([
     ['タスクに紐づく', 5, 1],
     ['対応不明の', null, 2],
-  ])('キュー照会中に起動した%s子プロセスを判定に反映する', async (_label, taskId, expected) => {
+  ])('DB 照会中に起動した%s子プロセスを判定に反映する', async (_label, taskId, expected) => {
     const { world, count, startStaleRead } = makeWorld();
     world.entries = [entry(-5), entry(-6)];
     expect(await count()).toBe(2);
@@ -360,17 +329,17 @@ describe('overlapping reads', () => {
     expect(world.warnings).toHaveLength(2);
   });
 
-  test('最後の DB 照会後に running になったキュー項目は次の回で数える', async () => {
+  test('最後の DB 照会後に running になった実行は次の回で数える', async () => {
     const { world, count } = makeWorld();
-    const queueItem = { taskId: 5, status: 'queued' };
+    const execution = { id: 12, taskId: 5, status: 'pending' };
     world.entries = [entry(-5)];
-    world.queue = [queueItem];
+    world.executions = [execution];
     expect(await count()).toBe(1);
     world.now += SUBSTANCELESS_GRACE_MS;
 
     Object.defineProperty(world, 'children', {
       get() {
-        queueItem.status = 'running';
+        execution.status = 'running';
         return [];
       },
     });
@@ -385,7 +354,7 @@ describe('overlapping reads', () => {
     await count();
     world.now += SUBSTANCELESS_GRACE_MS;
     const finishStale = await startStaleRead();
-    world.queue = [{ taskId: 5, status: 'running' }];
+    world.executions = [{ id: 12, status: 'running', taskId: 5 }];
     expect(await count()).toBe(1);
     // The newer read cleared the timer, so the older one can only start it again.
     expect(await finishStale()).toBe(1);
@@ -416,7 +385,7 @@ describe('overlapping reads', () => {
 });
 
 describe('failures keep the raw count', () => {
-  test.each<Failure>(['diagnose', 'db', 'queue', 'pid'])(
+  test.each<Failure>(['diagnose', 'db', 'pid'])(
     'a failing %s read returns the base value, warns once and keeps the timer',
     async (failure) => {
       const { world, count } = makeWorld();
