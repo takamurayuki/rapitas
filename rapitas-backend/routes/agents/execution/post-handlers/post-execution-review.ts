@@ -25,6 +25,7 @@ import {
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { isAwaitingRequiredMerge } from '../../../../services/workflow/verify-settle-artifact-recovery';
 import { publicationAborted } from '../../../../services/workflow/publication-cancellation-guard';
+import { trackPublication } from '../../../../services/workflow/publish/publication-activity';
 import { holdForRequiredMerge } from '../../../../services/workflow/required-merge-hold';
 import {
   cleanupWorktree,
@@ -56,7 +57,11 @@ interface ReviewParams {
  *
  * @param params - Execution context / 実行コンテキスト
  */
-export async function reviewAndCommitWorktree(params: ReviewParams): Promise<void> {
+export function reviewAndCommitWorktree(params: ReviewParams): Promise<void> {
+  return trackPublication(params.taskId, () => runReviewAndCommit(params));
+}
+
+async function runReviewAndCommit(params: ReviewParams): Promise<void> {
   const { taskId, taskTitle, sessionId, workDir, executionDir } = params;
 
   log.info({ taskId, executionDir }, 'Starting post-execution review pipeline');
