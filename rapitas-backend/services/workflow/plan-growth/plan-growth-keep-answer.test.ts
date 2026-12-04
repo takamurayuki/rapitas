@@ -185,25 +185,17 @@ describe('answers that give no keep allowance', () => {
     ['free text', undefined],
   ] as const;
   for (const [name, selections] of others) {
-    test(`operator ${name}: the growth is still carved out`, async () => {
-      const taskId = await pause();
-      await answerVia(taskId, 'operator', selections && [...selections]);
+    for (const source of ['operator', 'ui'] as const) {
+      test(`${source} ${name}: the growth is allowed as user input`, async () => {
+        const taskId = await pause();
+        await answerVia(taskId, source, selections && [...selections]);
 
-      const verdict = await resave(taskId, PLAN);
+        const verdict = await resave(taskId, PLAN);
 
-      expect(verdict.verdict).toBe('carved');
-      expect(await basesOf(taskId)).toEqual([]);
-    });
-
-    test(`ui ${name}: the growth is still allowed as user input`, async () => {
-      const taskId = await pause();
-      await answerVia(taskId, 'ui', selections && [...selections]);
-
-      const verdict = await resave(taskId, PLAN);
-
-      expect(verdict.verdict).toBe('pass');
-      expect(await basesOf(taskId)).toEqual(['user_input']);
-    });
+        expect(verdict.verdict).toBe('pass');
+        expect(await basesOf(taskId)).toEqual(['user_input']);
+      });
+    }
   }
 
   test('an override recorded without a source label gives nothing', async () => {
@@ -223,7 +215,8 @@ describe('answers that give no keep allowance', () => {
     expect(await basesOf(taskId)).toEqual([]);
   });
 
-  test('a revision after keep voids it even for the identical version', async () => {
+  /** Answers `keep`, then records a revision request from `revisionSource`. */
+  async function reviseAfterKeep(revisionSource: string): Promise<number> {
     const taskId = await pause(false);
     await answerVia(taskId, 'operator', keep);
     await db.workflowTransition.create({
@@ -233,12 +226,24 @@ describe('answers that give no keep allowance', () => {
         toStatus: 'research_done',
         actor: 'user',
         cause: 'plan_revision_requested',
-        metadata: JSON.stringify({ source: 'オペレーター', instruction: '直す' }),
+        metadata: JSON.stringify({ source: revisionSource, instruction: '直す' }),
       },
     });
+    return taskId;
+  }
+
+  test('a revision after keep voids it even for the identical version', async () => {
+    const taskId = await reviseAfterKeep('システム（自動採用）');
 
     expect((await resave(taskId, PLAN)).verdict).toBe('carved');
     expect(await basesOf(taskId)).toEqual([]);
+  });
+
+  test('an operator revision after keep allows as user input, not as keep', async () => {
+    const taskId = await reviseAfterKeep('オペレーター');
+
+    expect((await resave(taskId, PLAN)).verdict).toBe('pass');
+    expect(await basesOf(taskId)).toEqual(['user_input']);
   });
 });
 
