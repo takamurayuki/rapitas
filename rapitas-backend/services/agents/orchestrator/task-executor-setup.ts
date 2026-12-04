@@ -24,6 +24,7 @@ import {
 import { startExecutionHeartbeat, stopExecutionHeartbeat } from './execution-heartbeat';
 import { EXECUTION_OWNER_ID } from '../execution-owner';
 import { buildTaskRAGContext } from '../../memory/rag/context-builder';
+import { settleUnfinishedExecution } from './unfinished-execution-settlement';
 import { NOT_REVIEW_COST_ROW } from '../review-cost-rows';
 
 const logger = createLogger('task-executor');
@@ -161,6 +162,7 @@ export async function createExecutionResources(
 
     return { execution, state, agentInfo, fileLogger, logManager };
   } catch (error) {
+    await settleUnfinishedExecution(ctx, execution.id, error);
     await releaseExecutionResources(ctx, {
       executionId: execution.id,
       fileLogger,

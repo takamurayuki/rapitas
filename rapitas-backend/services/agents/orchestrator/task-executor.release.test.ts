@@ -101,12 +101,17 @@ const TASK: AgentTask = { id: 1, title: 'task', description: 'desc' };
 const OPTS: ExecutionOptions = { taskId: 1, sessionId: 1 };
 
 const updateMock = mock(async () => ({}));
+const settleMock = mock(async (_args: unknown) => ({ count: 1 }));
 
 function makeCtx(): OrchestratorContext {
   return {
     prisma: {
       aIAgentConfig: { findFirst: async () => null, findUnique: async () => null },
-      agentExecution: { create: async () => ({ id: 1 }), update: updateMock },
+      agentExecution: {
+        create: async () => ({ id: 1 }),
+        update: updateMock,
+        updateMany: settleMock,
+      },
       task: { update: async () => ({}) },
     },
     activeExecutions: new Map(),
@@ -138,6 +143,7 @@ beforeEach(() => {
     cleanupMock,
     flushMock,
     updateMock,
+    settleMock,
   ]) {
     m.mockClear();
   }
@@ -161,8 +167,11 @@ describe('executeTask() — 準備中の失敗でも登録を解放する', () =
     expect(cleanupMock).toHaveBeenCalledTimes(1);
     expect(flushMock).toHaveBeenCalledTimes(1);
     expect(removeAgentMock).toHaveBeenCalledWith('agent-1');
-    // The row is left as-is: the only write attempted is the failed one.
     expect(updateMock).toHaveBeenCalledTimes(1);
+    // The row must not stay `pending`: the restart gate would count it as running.
+    expect(settleMock).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: 'failed' }) }),
+    );
   });
 
   test('setupOutputHandler が失敗 → 全て解放する', async () => {
