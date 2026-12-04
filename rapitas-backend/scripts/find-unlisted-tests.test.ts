@@ -21,6 +21,7 @@ import {
   parseBaseline,
   type UnlistedPins,
 } from './find-unlisted-tests';
+import { parseGateManifest } from './gate-manifest-parser';
 
 const BACKEND_DIR = resolve(import.meta.dir, '..');
 
@@ -285,6 +286,19 @@ describe('runCheck on a fixture tree', () => {
     expect(collectTestFiles(root)).toEqual(['services/a.test.ts', 'tests/unit/u.test.ts']);
   });
 
+  it('skips generated and coverage only at the root, where they hold build output', () => {
+    const root = fixture({
+      'src/generated/new.test.ts': '',
+      'services/coverage/new.test.ts': '',
+      'services/node_modules/x.test.ts': '',
+    });
+    expect(collectTestFiles(root)).toEqual([
+      'services/a.test.ts',
+      'services/coverage/new.test.ts',
+      'src/generated/new.test.ts',
+    ]);
+  });
+
   it('mirrors the pathIgnorePatterns declared in bunfig.toml', () => {
     const bunfig = readFileSync(join(BACKEND_DIR, 'bunfig.toml'), 'utf-8');
     expect(bunfig).toContain('pathIgnorePatterns = ["tests/integration/**"]');
@@ -310,6 +324,27 @@ describe('this repository', () => {
     };
     const code = runCheck(BACKEND_DIR, pins, (line) => lines.push(line));
     expect({ code, lines: code === 0 ? [] : lines }).toEqual({ code: 0, lines: [] });
+  });
+
+  it('would have reported the ordering test before it was added to the gate', () => {
+    const target = 'routes/workflow/workflow-auto-commit-publish-guard.parallel-merge.test.ts';
+    const read = (name: string) => readFileSync(join(BACKEND_DIR, 'scripts', name), 'utf-8');
+    const report = (gate: string[]) =>
+      findUnlistedTests({
+        testFiles: [target],
+        manifests: [
+          gate,
+          parseGateManifest(read('route-regression-tests.txt')),
+          parseGateManifest(read('sqlite-compat-tests.txt')),
+        ],
+        exclusions: [],
+        baseline: parseBaseline(read('ci-gate-unlisted-baseline.txt')),
+        pins: pinsFor(read('ci-gate-unlisted-baseline.txt')),
+      }).unlisted;
+    const gate = parseGateManifest(read('ci-gate-tests.txt'));
+
+    expect(report(gate.filter((path) => path !== target))).toEqual([target]);
+    expect(report(gate)).toEqual([]);
   });
 
   it('runs the ordering test and this test in the required gate', () => {

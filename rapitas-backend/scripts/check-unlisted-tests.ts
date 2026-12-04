@@ -35,8 +35,9 @@ const MANIFESTS = [
 const EXCLUSIONS_FILE = 'ci-gate-unlisted-exclusions.json';
 const BASELINE_FILE = 'ci-gate-unlisted-baseline.txt';
 
-// Dot directories are skipped as well: `bun test` does not scan them.
-const SKIPPED_DIRS = new Set(['node_modules', 'generated', 'coverage']);
+// NOTE: Build output is skipped at the root only — src/generated and other nested
+// directories of the same name exist, and a test added there must still be seen.
+const SKIPPED_ROOT_DIRS = new Set(['generated', 'coverage']);
 // NOTE: Mirrors bunfig.toml pathIgnorePatterns; find-unlisted-tests.test.ts pins the pair.
 const IGNORED_PREFIX = 'tests/integration/';
 
@@ -71,7 +72,12 @@ export function collectTestFiles(rootDir: string): string[] {
     for (const entry of readdirSync(join(rootDir, relative), { withFileTypes: true })) {
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (!SKIPPED_DIRS.has(entry.name) && !entry.name.startsWith('.')) walk(path);
+        // Dot directories are skipped as well: `bun test` does not scan them.
+        const skipped =
+          entry.name === 'node_modules' ||
+          entry.name.startsWith('.') ||
+          SKIPPED_ROOT_DIRS.has(path);
+        if (!skipped) walk(path);
       } else if (isTestFilePath(path) && !path.startsWith(IGNORED_PREFIX)) {
         found.push(path);
       }
