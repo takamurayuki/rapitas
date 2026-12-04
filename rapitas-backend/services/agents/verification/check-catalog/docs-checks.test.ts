@@ -66,6 +66,22 @@ describe('namedTestMentions', () => {
     }
   });
 
+  test.each([undefined, null])('計画が無いと確認済み（%j）は完了条件だけを走査する', (plan) => {
+    expect(namedTestMentions(plan, undefined, true)).toEqual([]);
+    expect(namedTestMentions(plan, [], true)).toEqual([]);
+    expect(namedTestMentions(plan, ['書く'], true)).toEqual([]);
+    expect(namedTestMentions(plan, ['t/ok.test.cjs が通る'], true)).toEqual(['t/ok.test.cjs']);
+    expect(namedTestMentions(plan, ['`t/badあok.test.cjs`'], true)).toHaveLength(1);
+  });
+
+  test('空の計画行は不在の指定があっても確かめられない扱い', () => {
+    expect(namedTestMentions('', ['書く'], true)).toBeNull();
+  });
+
+  test('不在の指定は取得できた計画の走査を変えない', () => {
+    expect(namedTestMentions('t/a.test.ts', [], true)).toEqual(['t/a.test.ts']);
+  });
+
   test('is empty when the obtained plan and criteria name no test', () => {
     expect(namedTestMentions('文書を書く', undefined)).toEqual([]);
   });

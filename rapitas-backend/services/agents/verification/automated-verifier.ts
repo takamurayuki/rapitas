@@ -138,7 +138,11 @@ export async function runAutomatedVerification(
   // An empty or documentation-only diff selects no tests, so there would be no
   // measurement. Run the tests its plan / criteria name instead (named-tests.ts;
   // no triage). The docs exemption below is judged from these same inputs.
-  const namedTests = namedTestMentions(options.planContent, options.acceptanceCriteria);
+  const namedTests = namedTestMentions(
+    options.planContent,
+    options.acceptanceCriteria,
+    options.planConfirmedAbsent,
+  );
   if (allChanged.length === 0 || isDocsOnlyChange(allChanged)) {
     const named = await runNamedTests(workdir, [
       options.planContent,

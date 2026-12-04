@@ -78,6 +78,7 @@ describe('selectWorkflowTabs — implement tab (task 1608)', () => {
         hasPendingQuestion: false,
         effectiveStatus,
         changedFileCount,
+        implementerRan: false,
       }),
     );
 
@@ -123,5 +124,71 @@ describe('selectWorkflowTabs — implement tab (task 1608)', () => {
     expect(select('standard', 'in_progress', 0, true)).toEqual(['implement', 'verify']);
     expect(select('standard', 'draft', 0, true)).toEqual(['verify']);
     expect(select('standard', 'draft', 2, true)).toEqual(['implement', 'verify']);
+  });
+});
+
+describe('selectWorkflowTabs — implement tab once an implementer ran (task 1739)', () => {
+  const t = ((key: string) => key) as unknown as Parameters<typeof getWorkflowTabs>[1];
+
+  it.each([
+    {
+      name: 'ran and changed files',
+      input: { effectiveStatus: 'in_progress', changedFileCount: 3, implementerRan: true },
+      shown: true,
+    },
+    {
+      name: 'ran, no change on the own branch, sent back',
+      input: { effectiveStatus: 'research_done', changedFileCount: 0, implementerRan: true },
+      shown: true,
+    },
+    {
+      name: 'pushed a conflict resolution to the other PR',
+      input: {
+        effectiveStatus: 'awaiting_question',
+        changedFileCount: 0,
+        implementerRan: null,
+        hasConflictWork: true,
+      },
+      shown: true,
+    },
+    {
+      name: 'research and planning only',
+      input: { effectiveStatus: 'plan_created', changedFileCount: 0, implementerRan: false },
+      shown: false,
+    },
+    {
+      name: 'runs unreadable and no resolving commit: hidden by the old rule',
+      input: {
+        effectiveStatus: 'research_done',
+        changedFileCount: 0,
+        implementerRan: null,
+        hasConflictWork: false,
+      },
+      shown: false,
+    },
+    {
+      name: 'runs unreadable and no resolving commit, still implementing',
+      input: { effectiveStatus: 'in_progress', implementerRan: null, hasConflictWork: false },
+      shown: true,
+    },
+    {
+      name: 'runs unreadable and no resolving commit, own files changed',
+      input: { effectiveStatus: 'research_done', changedFileCount: 1, implementerRan: null },
+      shown: true,
+    },
+    {
+      name: 'ran without the workflow',
+      input: { effectiveStatus: 'research_done', implementerRan: true, workflowDisabled: true },
+      shown: true,
+    },
+  ])('$name', ({ input, shown }) => {
+    for (const mode of ['standard', 'lightweight']) {
+      const tabs = selectWorkflowTabs(getWorkflowTabs(mode, t), {
+        workflowDisabled: false,
+        hasPendingQuestion: false,
+        ...input,
+      });
+      expect(ids(tabs).includes('implement')).toBe(shown);
+    }
   });
 });
