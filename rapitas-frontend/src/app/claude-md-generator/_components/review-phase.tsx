@@ -2,7 +2,7 @@
 // review-phase
 
 import React from 'react';
-import type { ReviewQuestion, ReviewSpecResult } from '../../api/review-spec/review-prompt';
+import type { ReviewQuestion, ReviewSpecResult } from '../_types/types';
 import { PageWrap } from './page-wrap';
 
 interface ReviewPhaseProps {

@@ -3,14 +3,15 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import type { AppAnswers, AppProposal, GenerateResult, ProjectContext } from '../_types/types';
+import type {
+  AppAnswers,
+  AppProposal,
+  GenerateResult,
+  ProjectContext,
+  ReviewSpecResult,
+} from '../_types/types';
 import { proposeApps, generateClaudeMd, reviewSpec } from '../_utils/api';
-import {
-  formatReviewAnswers,
-  shouldReviewAgain,
-  MAX_REVIEW_ROUNDS,
-  type ReviewSpecResult,
-} from '../../api/review-spec/review-prompt';
+import { formatReviewAnswers, shouldReviewAgain, MAX_REVIEW_ROUNDS } from '../_utils/review-rounds';
 import { useThemeSetup, type SetupPhase } from './useThemeSetup';
 import { useOptionCatalog } from './useOptionCatalog';
 import { useGenerationHistory, type GenerationEntry } from './useGenerationHistory';

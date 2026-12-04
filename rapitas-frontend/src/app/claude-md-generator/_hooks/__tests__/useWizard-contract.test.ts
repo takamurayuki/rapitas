@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useWizard } from '../useWizard';
+import { PROPOSED_ID_PREFIX } from '../../_utils/constants';
 
 vi.mock('next-intl', () => {
   const t = (key: string) => key;
@@ -111,6 +112,10 @@ const backend = (overrides: Record<string, unknown> = {}) =>
 afterEach(() => vi.restoreAllMocks());
 
 describe('useWizard contract', () => {
+  it('keeps the proposed-id prefix the backend assigns', () => {
+    expect(PROPOSED_ID_PREFIX).toBe('ai_');
+  });
+
   it('returns the same 61 keys', () => {
     const { result } = renderHook(() => useWizard());
     expect(KEYS).toHaveLength(61);

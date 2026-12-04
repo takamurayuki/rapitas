@@ -92,3 +92,62 @@ export interface GenerateResult {
 
 /** Identifies one generated document tab. / 生成ドキュメントのタブ識別子 */
 export type DocKind = 'requirements' | 'design' | 'adr' | 'scaffold' | 'claude_md';
+
+/** The wizard's current screen. / ウィザードの現在の画面 */
+export type WizardPhase =
+  | 'intro'
+  | 'genre'
+  | 'sub'
+  | 'elements'
+  | 'platform'
+  | 'proposing'
+  | 'proposals'
+  // NOTE: Inserted between picking an app and generating its specification.
+  // Before this, the whole 4-document package derived from six categorical
+  // answers plus an AI-written paragraph — the user never stated a single fact
+  // about their own project, so every figure in the non-functional
+  // requirements was the model's invention (measured 2026-10-11 on TempoRaid).
+  | 'context'
+  | 'generating'
+  // NOTE: Between generation and the result. Before this the wizard was
+  // strictly one-way — result-phase had no refine path — so the first chance to
+  // notice a requirement gap was an implementation task bouncing. Measured
+  // 2026-10-11: TempoRaid's 12 tasks took 6 verify_repair rounds.
+  | 'reviewing'
+  | 'review'
+  | 'result';
+
+/** One thing the specification leaves open. */
+export interface ReviewQuestion {
+  /** Stable id used as the answer field's key. / 回答欄のキー */
+  id: string;
+  /** The question, in the user's language. / 質問文 */
+  question: string;
+  /** Why it matters — what goes wrong if it stays unanswered. / 未回答だと何が起きるか */
+  impact: string;
+  /** 2-4 concrete options, so answering is a choice not an essay. / 選択肢 */
+  options: string[];
+}
+
+/** What the review route returns. */
+export interface ReviewSpecResult {
+  /** Mechanical findings from the backend checker. / 機械検査の指摘 */
+  findings: { code: string; severity: 'error' | 'warning'; message: string }[];
+  /** Judgement questions from the model. / モデルが出した質問 */
+  questions: ReviewQuestion[];
+  /** True when the checker found no error-severity finding. / error が無ければ true */
+  implementable: boolean;
+  /** Set when the question round could not run. / 質問生成に失敗した理由 */
+  degradedReason?: string;
+}
+
+/** One proposed option, shaped like the wizard's DynamicItem. */
+export interface OptionCandidate {
+  id: string;
+  label: string;
+  /** Why this option suits the concept, shown as a tooltip. / 提案理由 */
+  reason?: string;
+}
+
+/** Which list the candidates are for. */
+export type CandidateLevel = 'genre' | 'subs' | 'elements';
