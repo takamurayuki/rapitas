@@ -15,6 +15,7 @@ export type StatusSectionKey =
   | 'awaitingCi'
   | 'awaitingApproval'
   | 'task'
+  | 'agent'
   | 'hold'
   | 'questions'
   | 'ci'

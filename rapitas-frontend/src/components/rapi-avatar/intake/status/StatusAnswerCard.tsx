@@ -34,6 +34,7 @@ const SECTION_KEYS = [
   'awaitingCi',
   'awaitingApproval',
   'task',
+  'agent',
   'hold',
   'questions',
   'ci',

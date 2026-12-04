@@ -7296,6 +7296,7 @@
         "awaitingCi": "CI 待ち",
         "awaitingApproval": "承認待ち",
         "task": "タスク",
+        "agent": "担当の状況",
         "hold": "止まっている理由",
         "questions": "回答待ちの質問",
         "ci": "CI の結果",
