@@ -29,7 +29,7 @@ sequenceDiagram
 | 4    | 担当は `GET /workflow/tasks/:id/ask-rapi/:askId` を10秒ごとに最大13回取りに行く                                                   |
 | 5    | `answered` なら選択に従って続け、最終サマリに `askId` と選択を書く。それ以外は question.md を書く                                 |
 
-コードは `rapitas-backend/services/supervision/ask-rapi/` にあります。
+コードは `rapitas-backend/services/supervision/ask-rapi/` にあります。統合テストは同じ場所の `ask-rapi-service`・`ask-rapi-limits`・`ask-rapi-races` の `.sqlite.test.ts` で、共通部品は `ask-rapi-service.fixture.ts` です。
 
 ## 適格判定
 
@@ -41,6 +41,8 @@ sequenceDiagram
 | 11    | タスクが `in_progress`（実装担当が動いている）                                                                                             | `not_implementer_phase`            |
 | 12    | 最新の実行が `running`                                                                                                                     | `no_running_execution`             |
 | 13    | その実行で受け付けた質問が3件未満                                                                                                          | `ask_limit_reached`                |
+
+タスクの状態を読めないときは、上の条件を調べずに `state_unreadable` で断り、記録してラピには聞きません。記録も書けなければ `record_failed` です。
 
 ## 回答の後の判定
 
