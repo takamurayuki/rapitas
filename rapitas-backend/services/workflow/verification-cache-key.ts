@@ -14,6 +14,7 @@ import { createLogger } from '../../config/logger';
 import { requiresTestsForTask } from '../agents/verification/automated-verifier';
 import { resolveAcceptanceCriteria } from '../agents/verification/acceptance-self-check';
 import { readWorkflowFile } from './workflow-file-utils';
+import { isPlanConfirmedAbsent } from './workflow-files/plan-absence';
 import { resolvePreferredBaseBranch } from '../task/task-resolver';
 import { runGitCommand } from '../github/git-exec';
 
@@ -28,6 +29,8 @@ const DEFAULT_MAX_UNTRACKED_FILES = 500;
 export interface VerificationCacheInputs {
   worktreePath: string;
   planContent?: string;
+  /** Set only when the task was confirmed to have no plan (not a failed read). */
+  planConfirmedAbsent?: boolean;
   acceptanceCriteria?: string[];
   requireTests: boolean;
   preferredBaseBranch?: string | null;
@@ -121,6 +124,12 @@ export async function computeVerificationCacheKey(
     hash.update(inputs.preferredBaseBranch ?? '');
     hash.update(sep);
     hash.update(inputs.taskText ?? '');
+    // NOTE: Absent and unknown both hash as an empty plan above; this mark makes a
+    // change between them mid-run visible. Added only when true, so other keys keep.
+    if (inputs.planConfirmedAbsent) {
+      hash.update(sep);
+      hash.update('plan-confirmed-absent');
+    }
     return hash.digest('hex');
   } catch (err) {
     log.warn(
@@ -157,11 +166,14 @@ export async function buildCacheInputs(
     }),
   ]);
   if (!taskRow) throw new Error('Verification task inputs are unavailable');
+  // readWorkflowFile answers null for "absent" and "read failed" alike, so ask again.
+  const planConfirmedAbsent = planContent === null && (await isPlanConfirmedAbsent(taskId));
   const taskText = `${taskRow.title}\n${taskRow.description ?? ''}`;
   const acceptanceCriteria = resolveAcceptanceCriteria(taskRow);
   return {
     worktreePath,
     planContent: planContent ?? undefined,
+    ...(planConfirmedAbsent ? { planConfirmedAbsent } : {}),
     acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
     requireTests: requiresTestsForTask(taskText),
     preferredBaseBranch,

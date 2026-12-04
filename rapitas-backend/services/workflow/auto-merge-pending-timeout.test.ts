@@ -23,6 +23,8 @@ function candidate(waitedMs: number): Candidate {
     threshold: 0,
     completedAt: new Date(NOW - waitedMs),
     mode: 'merge',
+    integrationId: 1,
+    repository: 'owner/repo1' as Candidate['repository'],
   };
 }
 
@@ -73,6 +75,16 @@ describe('handlePendingTimeout', () => {
     expect(d.mark).toHaveBeenCalledWith(1528, 'auto_merge_blocked', 'ci timeout');
     expect(d.notify).toHaveBeenCalledTimes(1);
     expect(d.syncLocalState).not.toHaveBeenCalled();
+  });
+
+  it('adds what the wait was for to the record', async () => {
+    const d = deps('open');
+    await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d, 'held: risk_hold: x');
+    expect(d.mark).toHaveBeenCalledWith(
+      1528,
+      'auto_merge_blocked',
+      'ci timeout (held: risk_hold: x)',
+    );
   });
 
   it('still declares the timeout when GitHub cannot be read', async () => {

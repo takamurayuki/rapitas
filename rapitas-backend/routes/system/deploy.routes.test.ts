@@ -19,12 +19,33 @@ import type {
   DeployInspection,
   DeployNowResult,
 } from '../../services/scheduling/auto-restart-merged-code/deploy-now';
+import type { ActiveExecutionSnapshot } from '../../services/agents/resumable-execution/current-active-task-ids';
 
 let inspected = 0;
 let deploys = 0;
 let result: DeployNowResult = { deployed: true, reason: 'deployed', aheadCount: 2 };
 let inspection: DeployInspection = { ready: true, reason: 'deployed', aheadCount: 2 };
 let seenCommit: string | null | undefined;
+const snapshot: ActiveExecutionSnapshot = {
+  collectedAt: '2026-12-04T05:20:00.000Z',
+  entries: [
+    {
+      id: 41,
+      sources: [
+        { source: 'worker', registeredAt: '2026-12-04T04:02:00.000Z' },
+        { source: 'orchestrator', registeredAt: null },
+      ],
+    },
+    {
+      id: -1757,
+      sources: [
+        { source: 'runner', registeredAt: '2026-12-04T04:03:00.000Z' },
+        { source: 'ledger', registeredAt: '2026-12-04T04:04:00.000Z' },
+      ],
+    },
+  ],
+};
+let diagnose: () => Promise<ActiveExecutionSnapshot> = async () => snapshot;
 
 const app = new Elysia().use(
   createDeployRoutes({
@@ -39,6 +60,7 @@ const app = new Elysia().use(
       seenCommit = commit;
       return inspection;
     },
+    diagnose: () => diagnose(),
   }),
 );
 
@@ -51,6 +73,7 @@ beforeEach(() => {
   seenCommit = undefined;
   result = { deployed: true, reason: 'deployed', aheadCount: 2 };
   inspection = { ready: true, reason: 'deployed', aheadCount: 2 };
+  diagnose = async () => snapshot;
 });
 
 describe('POST /deploy/now', () => {
@@ -92,6 +115,53 @@ describe('GET /deploy/status', () => {
     expect(deploys).toBe(0);
     expect(inspected).toBe(1);
   });
+
+  test('names each counted id with its sources and registration times while not ready', async () => {
+    inspection = { ready: false, reason: 'running-executions', aheadCount: 17 };
+    const res = await call('/deploy/status', 'GET');
+    expect(await res.json()).toEqual({
+      ready: false,
+      reason: 'running-executions',
+      aheadCount: 17,
+      activeExecutionDiagnostics: { available: true, ...snapshot },
+    });
+    expect(deploys).toBe(0);
+  });
+
+  test('reports zero counted ids as available with an empty list', async () => {
+    diagnose = async () => ({ collectedAt: snapshot.collectedAt, entries: [] });
+    const res = await call('/deploy/status', 'GET');
+    expect(await res.json()).toMatchObject({
+      activeExecutionDiagnostics: { available: true, entries: [] },
+    });
+  });
+
+  // A broken diagnostic must not take ready/reason with it, and must not read
+  // as "nothing is counted".
+  test('keeps the verdict and marks the diagnostics unavailable when collecting fails', async () => {
+    diagnose = async () => {
+      throw new Error('Worker not ready');
+    };
+    const res = await call('/deploy/status', 'GET');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ready: true,
+      reason: 'deployed',
+      aheadCount: 2,
+      activeExecutionDiagnostics: { available: false },
+    });
+  });
+
+  test('does not collect diagnostics on POST /deploy/now', async () => {
+    let collected = 0;
+    diagnose = async () => {
+      collected += 1;
+      return snapshot;
+    };
+    const res = await call('/deploy/now', 'POST');
+    expect(await res.json()).not.toHaveProperty('activeExecutionDiagnostics');
+    expect(collected).toBe(0);
+  });
 });
 
 // The default export is what the route barrel mounts; if it did not build,
@@ -105,6 +175,12 @@ describe('the mounted router', () => {
       .handle(new Request('http://localhost/deploy/status'));
     // Outside the dev orchestrator there is no startup commit, which is the
     // guard working rather than a failure.
-    expect(await res.json()).toMatchObject({ ready: false, reason: 'no-startup-commit' });
+    // The worker is never started under test, so the real collector must be
+    // wired in and report itself unavailable rather than an empty list.
+    expect(await res.json()).toMatchObject({
+      ready: false,
+      reason: 'no-startup-commit',
+      activeExecutionDiagnostics: { available: false },
+    });
   });
 });

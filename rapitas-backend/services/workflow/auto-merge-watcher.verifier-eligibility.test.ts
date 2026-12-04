@@ -123,6 +123,8 @@ const run = (mode: Mode) => {
       threshold: 0,
       completedAt: null,
       mode,
+      integrationId: 1,
+      repository: 'owner/repo1',
     },
     new Set(['Lint Code']),
   );

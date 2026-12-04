@@ -160,12 +160,6 @@
       "networkError": "ネットワークエラーが発生しました",
       "googleAuthUrlFailed": "Google認証URLの取得に失敗しました"
     },
-    "loginForm": {
-      "usernameRequired": "ユーザー名を入力してください",
-      "passwordRequired": "パスワードを入力してください",
-      "passwordTooShort": "パスワードは6文字以上で入力してください",
-      "loginError": "ログイン中にエラーが発生しました"
-    },
     "useSse": {
       "connectionError": "SSE接続でエラーが発生しました",
       "connectionErrorDetail": "接続エラーが発生しました。ネットワーク接続を確認してください。",
@@ -186,10 +180,6 @@
     "useIdeaBox": {
       "fetchFailed": "アイデアの取得に失敗",
       "submitFailed": "アイデアの投稿に失敗"
-    },
-    "useReportGenerator": {
-      "generateFailed": "レポートの生成に失敗しました ({status})",
-      "generateError": "レポート生成中にエラーが発生しました"
     },
     "useScheduleReminders": {
       "eventAtTime": "{time} に予定があります"
@@ -2830,6 +2820,7 @@
       "autoApproveTooltipOff": "計画自動承認: OFF（手動承認が必要）",
       "autoApproveBadge": "自動承認 {state}",
       "workflowDisabledToggle": {
+        "offChip": "ワークフローなし",
         "onTooltip": "ワークフロー: OFF（research.md/plan.md を作らず直接実装します）",
         "offTooltip": "ワークフロー: ON（通常どおり調査/計画/検証のフェーズを実行します）",
         "lockedTooltip": "タスクの実行が開始されているため、この設定は変更できません",
@@ -2841,13 +2832,7 @@
         "phase": {
           "research": "研究内容(research.md)",
           "plan": "計画内容(plan.md)"
-        },
-        "severity": {
-          "high": "重大",
-          "medium": "中程度",
-          "low": "軽微"
-        },
-        "reasonsCount": "指摘 {count}件"
+        }
       },
       "criticHistory": {
         "title": "品質ゲートの指摘履歴",
@@ -4401,8 +4386,19 @@
     "pillRunning": "自動実行中",
     "awaitingCi": {
       "label": "CI 待ち",
+      "more": "ほか {count} 件",
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+    },
+    "approvalWait": {
+      "label": "承認待ち",
+      "more": "ほか {count} 件",
+      "cause": {
+        "plan_growth_hold": "計画の作り直しが上限",
+        "plan_forbidden_change_hold": "人の確認が必要な変更",
+        "manual_plan_rejected": "却下され改訂待ち",
+        "manual_approval": "手動の承認待ち"
+      }
     },
     "ciRepairHold": {
       "card": "CIの修正の割り込みで保留中",
@@ -4421,7 +4417,7 @@
       "restartWait": "取り込み待ち",
       "restartWaitCount": "取り込み待ち {count}件",
       "rework": "差し戻し {count}回",
-      "reworkRoute": "（{from} → {to}）",
+      "reworkWithRoute": "差し戻し {count}回（{from} から {to} へ）",
       "remaining": "残り {count}件",
       "elapsedMinutes": "{minutes}分",
       "elapsedHours": "{hours}時間{minutes}分",
@@ -6443,7 +6439,13 @@
     "reviewRunDivider": "─────── 差分レビュー {seat}（{model}） {n}/{total} ───────",
     "reviewRunResult": "判定: {verdict}・指摘 {findings} 件",
     "reviewRunUnknown": "不明",
-    "scrollToTop": "先頭へ"
+    "scrollToTop": "先頭へ",
+    "codeChange": {
+      "changed": "コード修正あり {count}",
+      "unchanged": "コード修正なし {count}",
+      "unknown": "不明 {count}",
+      "unchangedHint": "コード修正なしで終わった回"
+    }
   },
   "testCorrelation": {
     "pageTitle": "テスト失敗相関ヒートマップ",
@@ -6982,6 +6984,15 @@
         "backend": "バックエンド",
         "frontend": "フロントエンド"
       }
+    },
+    "conflict": {
+      "title": "相手の PR で作業した",
+      "titleNoLink": "相手の PR #{number} で作業した",
+      "commitsTitle": "実装の実行中に作られたコミット",
+      "commitsNote": "同じ時間帯の別の push を含むことがあります",
+      "filesTitle": "解消で変えたファイル（自動マージとの差）",
+      "noFiles": "自動マージとの差はありません",
+      "filesError": "解消の変更を読めませんでした"
     }
   },
   "rapiAvatar": {
@@ -7130,6 +7141,20 @@
         "overdue": "期限を過ぎていて、まだ終わっていません",
         "awaitingAnswer": "質問に答えるまで止まっているタスクです",
         "halted": "停止の理由が残っていて、自動実行に選ばれないタスクです"
+      },
+      "decisions": {
+        "title": "人の判断が必要なもの",
+        "none": "いま人の判断を待っているものはありません。",
+        "failed": "判断の一覧を読み込めませんでした。",
+        "task": "#{id}",
+        "recommended": "推奨: {key}",
+        "showing": "うち{shown}件を表示",
+        "kind": {
+          "protectedPathPr": "保護パスを変更するPR",
+          "specDecision": "仕様の判断",
+          "securitySpec": "セキュリティに関わる仕様",
+          "budgetHalt": "費用の上限で停止"
+        }
       }
     },
     "consult": {
@@ -7269,7 +7294,9 @@
       "section": {
         "slots": "枠のタスク",
         "awaitingCi": "CI 待ち",
+        "awaitingApproval": "承認待ち",
         "task": "タスク",
+        "agent": "担当の状況",
         "hold": "止まっている理由",
         "questions": "回答待ちの質問",
         "ci": "CI の結果",
@@ -7360,6 +7387,27 @@
       "stale": "古い: 要確認",
       "needsHuman": "食い違う知識があり、人の判断が必要です",
       "omitted": "ほか {count} 件のタスクは根拠を省略"
+    }
+  },
+  "rapiDecisionApproval": {
+    "approve": "承認してマージに進める",
+    "confirmTitle": "この先頭コミットを承認します。マージは取り消せません。",
+    "pr": "{repository} の PR #{number}",
+    "head": "先頭: {sha}",
+    "files": "変更する保護パス",
+    "confirm": "確定",
+    "cancel": "やめる",
+    "sending": "送信中…",
+    "approved": "承認を記録しました",
+    "changesRequested": "GitHub で差し戻し（Changes requested）が残っているため、承認できません。",
+    "error": {
+      "not_candidate": "このタスクの未マージ PR ではありません。",
+      "lookup_failed": "GitHub から PR を読み取れませんでした。",
+      "not_open": "PR は開いていません。",
+      "no_protected_path": "PR は保護パスを変更していません。",
+      "head_changed": "PR の先頭が変わりました。内容を確認し直してください。",
+      "changes_requested": "GitHub の差し戻しが解かれていません。",
+      "unknown": "承認を記録できませんでした。"
     }
   }
 }

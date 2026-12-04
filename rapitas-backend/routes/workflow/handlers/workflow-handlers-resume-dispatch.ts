@@ -30,6 +30,11 @@ import { applyIntakeQuestionAnswerLocked, type AnswerSelection } from './workflo
 import { applyResumeFromQuestionAnswerLocked } from './workflow-handlers-resume-continuation';
 import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils';
 import {
+  appendAutoAnswerNote,
+  assertAutoAnswerStillCurrent,
+  type AutoAnswerSnapshot,
+} from './workflow-handlers-resume-auto-answer-guard';
+import {
   decideAnswerRouting,
   matchQuestionSelections,
 } from '../../../services/workflow/question-answer-routing';
@@ -76,6 +81,14 @@ export interface ApplyQuestionAnswerByKindParams {
   stopOverride?: boolean;
   /** 人の回答で旧改訂フラグの上書きを指定する。 */
   resumeImplementer?: boolean;
+  /**
+   * Set only by the no-reply auto-answer (task 1537): what it decided from.
+   * Re-checked inside the lock; the slot is claimed on the snapshot's
+   * `Task.updatedAt`, and the 自動採用 note is appended only after that.
+   */
+  autoAnswer?: AutoAnswerSnapshot;
+  /** ラピの委任回答だけが指定する。確定と同じトランザクションでテーマの停止を確かめる（task 1746）。 */
+  requireThemeRunning?: true;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
@@ -178,6 +191,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
       : [];
   await assertQuestionNotOutdated(taskId, target.id);
+  if (params.autoAnswer) await assertAutoAnswerStillCurrent(taskId, params.autoAnswer, target.id);
   // Must take the same override as guard 1. `isLatestExecutionCancelled`
   // cannot tell "the stop guard 1 already saw" from "a stop that landed since"
   // — it answers one boolean about the latest execution. Leaving this one
@@ -192,7 +206,12 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       ...(stopOverridden ? { stopOverridden: true } : {}),
     });
   }
-  await claimQuestionAnswerSlot(taskId);
+  await claimQuestionAnswerSlot(
+    taskId,
+    params.autoAnswer?.taskUpdatedAt,
+    params.requireThemeRunning,
+  );
+  if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
 
   // NOTE: The criteria question's 「推奨の完了条件に書き換える」 writes the
   // rewrite here, before the resume: the planner that runs next must read the
@@ -200,7 +219,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   if (target.cause === 'criteria_review_question') {
     const { applyCriteriaReviewSelection } =
       await import('../../../services/workflow/research-criteria-review');
-    await applyCriteriaReviewSelection(taskId, meta, selections);
+    await applyCriteriaReviewSelection(taskId, meta, selections, extraMetadata);
     // #1632: the file check this question held back runs now, before any resume.
     const { applyPendingResearchFileFit } =
       await import('../../../services/workflow/task-fit/file-split/research-file-fit-answer');
@@ -261,6 +280,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     recheckCompletionGate: strategy === 'resume_previous_no_gate',
     extraMetadata: {
       ...(extraMetadata ?? {}),
+      // Task 1603: the choice is kept so answer records need not guess it from the body.
+      ...(selections?.length ? { selections } : {}),
       kind,
       ...(sourceLabel ? { sourceLabel } : {}),
       ...overrideMetadata,

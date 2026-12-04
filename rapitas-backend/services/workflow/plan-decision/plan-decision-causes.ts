@@ -10,6 +10,8 @@
 export const PLAN_DECISION_QUESTION_CAUSE = 'plan_decision_conflict_question';
 /** Id of the one question in the options block. */
 export const PLAN_DECISION_QUESTION_ID = 'PD1';
+/** A person chose to keep this plan despite these decisions. */
+export const PLAN_DECISION_OVERRIDE_CAUSE = 'plan_decision_override';
 /**
  * A description update, kept only so decisions can be ordered in time. It is not
  * a workflow step: readers of "the latest transition" must skip it.

@@ -61,6 +61,23 @@ export function getLedgerTaskIds(now: number = Date.now()): number[] {
   return [...ids];
 }
 
+/**
+ * Every registration that still counts, with its registration time.
+ *
+ * Read-only, for diagnostics: unlike getLedgerTaskIds it neither warns nor marks
+ * an expired entry, so looking never changes what the restart check will log.
+ *
+ * @param now - Clock override for tests / 現在時刻（テスト用）
+ * @returns One item per registration younger than the max age / 期限内の登録ごとの一覧
+ */
+export function getLedgerRegistrations(
+  now: number = Date.now(),
+): Array<{ taskId: number; registeredAt: number }> {
+  return [...entries.values()]
+    .filter((entry) => now - entry.registeredAt < LEDGER_ENTRY_MAX_AGE_MS)
+    .map(({ taskId, registeredAt }) => ({ taskId, registeredAt }));
+}
+
 /** Forget every entry (tests). */
 export function resetExecutionLedger(): void {
   entries.clear();

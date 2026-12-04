@@ -53,6 +53,12 @@
     "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
     "reviewRunResult": "verdict: {verdict}, {findings} findings",
     "reviewRunUnknown": "unknown",
-    "scrollToTop": "Jump to start"
+    "scrollToTop": "Jump to start",
+    "codeChange": {
+      "changed": "Code changed {count}",
+      "unchanged": "No code change {count}",
+      "unknown": "Unknown {count}",
+      "unchangedHint": "Ended without a code change"
+    }
   }
 }

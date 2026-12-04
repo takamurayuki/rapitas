@@ -1,5 +1,5 @@
 /** 回答の保存・計画修正・枠待ち応答を実ハンドラで検証する。 */
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { describe, expect, test, beforeEach, mock } from 'bun:test';
 import {
   mockFindUnique,
   mockUpdate,
@@ -14,6 +14,13 @@ import {
   mockTriggerRedispatchAfterResume,
   resetAnswerMocks,
 } from './workflow-handlers-resume.test-helpers';
+// Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
+const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
+const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
+mock.module('./workflow-handlers-resume-decision-hold', () => ({
+  redispatchHeldByDecision: decisionHeld,
+  reconcileDecisionsAfterAnswer: decisionReconcile,
+}));
 
 const { handleAnswerWorkflowQuestion } = await import('./workflow-handlers-resume');
 

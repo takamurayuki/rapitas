@@ -41,7 +41,8 @@ const git = (...args: string[]) =>
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'named-tests-'));
-  git('init', '--quiet');
+  // NOTE: diffBaseRef tries develop first; any other initial branch costs extra `git merge-base` spawns.
+  git('init', '--quiet', '-b', 'develop');
   mkdirSync(join(root, 'tests'));
   writeFileSync(join(root, 'package.json'), '{"name":"fixture","private":true}\n');
   writeFileSync(join(root, 'tests', 'ok.test.cjs'), PASSING);

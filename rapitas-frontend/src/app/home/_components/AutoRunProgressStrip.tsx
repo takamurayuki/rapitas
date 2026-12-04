@@ -3,7 +3,7 @@
  * AutoRunProgressStrip
  *
  * Full-width strip under the home toolbar, shown while auto-run is on (or while
- * tasks still wait for CI, task 1570):
+ * tasks still wait for CI, task 1570, or a plan approval, task 1738):
  * the task being worked on (a link to its detail page), its phase, the
  * remaining backlog and the time since the run started. With several tasks
  * running in the theme (task 1552) it also lists the others. The toolbar panel
@@ -11,16 +11,22 @@
  * Not responsible for controlling the run or for fetching its state.
  */
 import Link from 'next/link';
-import { Hourglass, Repeat } from 'lucide-react';
+import { useRef } from 'react';
+import { Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useElapsedTime } from '@/hooks/common/useElapsedTime';
 import type {
   ActiveTask,
   AutoRunStatus,
+  AwaitingApprovalEntry,
   AwaitingCiEntry,
   CurrentTask,
 } from '@/hooks/workflow/useThemeAutoRun';
+import { AutoRunAwaitingApproval } from './auto-run/AutoRunAwaitingApproval';
 import { AutoRunAwaitingCi } from './auto-run/AutoRunAwaitingCi';
+import { AutoRunRemaining } from './auto-run/AutoRunRemaining';
+import { AutoRunRework } from './auto-run/AutoRunRework';
+import { useOptionalFits } from './auto-run/fit-one-line';
 import { isProgressStripVisible } from './auto-run/strip-visibility';
 import {
   phaseOfStatus,
@@ -37,7 +43,7 @@ import { useAutoRunTaskSelection } from './useAutoRunTaskSelection';
 import { useSelectedTaskStatus } from './useSelectedTaskStatus';
 
 interface AutoRunProgressStripProps {
-  /** Auto-run status; while idle or stopping only the CI wait shows. / 自動実行の状態 */
+  /** Auto-run status; while idle or stopping only the waits show. / 自動実行の状態 */
   status: AutoRunStatus;
   /** Task being worked on, or null between tasks. / 処理中のタスク */
   currentTask: CurrentTask | null;
@@ -60,6 +66,8 @@ interface AutoRunProgressStripProps {
   themeId?: number | null;
   /** Tasks waiting for CI without a slot. / CI待ちのタスク */
   awaitingCi?: AwaitingCiEntry[];
+  /** Plans waiting for a human without a slot. / 承認待ちのタスク */
+  awaitingApproval?: AwaitingApprovalEntry[];
   /** Called after a task is picked in the dropdown, to show it in the list. / 一覧で表示 */
   onTaskPicked?: (id: number) => void;
 }
@@ -79,7 +87,8 @@ const SEPARATOR = (
  * @param props.activeTasks - Running tasks of the theme / 動作中の全タスク
  * @param props.themeId - Theme for remembering the choice / テーマID
  * @param props.awaitingCi - Tasks waiting for CI / CI待ちのタスク
- * @returns The strip, or null while auto-run is off with no CI wait / 帯（表示なしは null）
+ * @param props.awaitingApproval - Plans waiting for a human / 承認待ちのタスク
+ * @returns The strip, or null while auto-run is off with nothing waiting / 帯（表示なしは null）
  */
 export function AutoRunProgressStrip({
   status,
@@ -92,6 +101,7 @@ export function AutoRunProgressStrip({
   activeTasks,
   themeId,
   awaitingCi,
+  awaitingApproval,
   onTaskPicked,
 }: AutoRunProgressStripProps) {
   const t = useTranslations('autoRun');
@@ -102,9 +112,13 @@ export function AutoRunProgressStrip({
   const otherStatus = useSelectedTaskStatus(otherId);
   // Idle or stopping: no task is being worked on, so only the wait and backlog show.
   const active = status === 'running' || status === 'paused';
-  const visible = isProgressStripVisible({ autoRun: { status }, awaitingCi });
+  const visible = isProgressStripVisible({ autoRun: { status }, awaitingCi, awaitingApproval });
   // Only re-renders the strip while running; the text below is minute-grained.
   useElapsedTime(startedAt, status === 'running');
+  // 「残り · 経過」 is the first thing to drop so the strip stays on one line (asked 2026-12-03).
+  const stripRef = useRef<HTMLDivElement>(null);
+  const remainingRef = useRef<HTMLSpanElement>(null);
+  const remainingFits = useOptionalFits(stripRef, remainingRef, visible);
 
   if (!visible) return null;
 
@@ -137,13 +151,8 @@ export function AutoRunProgressStrip({
   const rework = currentTask?.rework;
   const fromPhase = rework ? phaseSendBackLeft(rework, currentTask?.workflowMode) : null;
   const toPhase = rework ? phaseOfStatus(rework.lastToStatus, currentTask?.workflowMode) : null;
-  const reworkRoute =
-    rework && fromPhase && toPhase
-      ? t('progress.reworkRoute', {
-          from: t(`progress.steps.${fromPhase}`),
-          to: t(`progress.steps.${toPhase}`),
-        })
-      : null;
+  const reworkFrom = rework && fromPhase && toPhase ? t(`progress.steps.${fromPhase}`) : null;
+  const reworkTo = rework && fromPhase && toPhase ? t(`progress.steps.${toPhase}`) : null;
   const startMs = startedAt ? new Date(startedAt).getTime() : NaN;
   const minutes = Number.isNaN(startMs)
     ? null
@@ -160,11 +169,12 @@ export function AutoRunProgressStrip({
   // C's outline-less band with a top hairline.
   return (
     <div
+      ref={stripRef}
       data-testid="auto-run-progress-strip"
       aria-label={t('progress.label')}
       // NOTE: overflow-visible overrides the frame's overflow-hidden so the task menu
       // can drop below the strip instead of being clipped (2026-11-27).
-      className={`${HOME_CARD_FRAME} !overflow-visible mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-2 text-[13px]`}
+      className={`${HOME_CARD_FRAME} relative !overflow-visible mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 px-3.5 py-2 text-[13px]`}
     >
       {scope && (
         <>
@@ -223,17 +233,7 @@ export function AutoRunProgressStrip({
           )}
 
           {!other && currentTask.rework && (
-            // Repeat = 修復反復 (ICON_POLICY): the same concept, counted per task.
-            <span
-              data-testid="auto-run-rework"
-              className="inline-flex items-center gap-1 text-xs whitespace-nowrap text-amber-600 dark:text-amber-400"
-            >
-              <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="font-medium">
-                {t('progress.rework', { count: currentTask.rework.count })}
-              </span>
-              {reworkRoute && <span>{reworkRoute}</span>}
-            </span>
+            <AutoRunRework count={currentTask.rework.count} from={reworkFrom} to={reworkTo} />
           )}
         </>
       ) : (
@@ -242,7 +242,10 @@ export function AutoRunProgressStrip({
         </span>
       )}
 
+      {/* One spacer pushes the waits, 取り込み待ち and 残り right as a group (2026-12-03). */}
+      <span data-testid="auto-run-right-spacer" aria-hidden="true" className="ml-auto" />
       <AutoRunAwaitingCi entries={awaitingCi ?? []} />
+      <AutoRunAwaitingApproval entries={awaitingApproval ?? []} />
 
       {active && restartWait && (
         // Hourglass = 承認待ち／回答待ち／待機 (ICON_POLICY): the same "waiting" concept.
@@ -257,15 +260,12 @@ export function AutoRunProgressStrip({
         </span>
       )}
 
-      <span className="ml-auto text-xs whitespace-nowrap text-zinc-500 dark:text-zinc-400">
-        {t('progress.remaining', { count: remainingCount })}
-        {elapsed && (
-          <>
-            <span aria-hidden="true"> · </span>
-            {elapsed}
-          </>
-        )}
-      </span>
+      <AutoRunRemaining
+        count={remainingCount}
+        elapsed={elapsed}
+        fits={remainingFits}
+        remainingRef={remainingRef}
+      />
       {scope && (
         <>
           {SEPARATOR}

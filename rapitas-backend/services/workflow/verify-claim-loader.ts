@@ -23,7 +23,12 @@ export async function loadMeasuredVerification(
   if (parsed.kind !== 'ok') return undefined;
   try {
     const job = await getJobByRunId(taskId, parsed.claim.runId);
-    return { job };
+    if (parsed.claim.overall !== 'failure') return { job };
+    // Only a failure claim can be exempted; an unreadable context exempts nothing.
+    const exemption = await import('./verify-exemption-context')
+      .then((m) => m.loadVerifyExemptionContext(taskId))
+      .catch(() => undefined);
+    return exemption ? { job, exemption } : { job };
   } catch (error) {
     // Fail closed: an unreadable job must not let a success claim through.
     return { job: null, fetchError: error instanceof Error ? error.message : String(error) };

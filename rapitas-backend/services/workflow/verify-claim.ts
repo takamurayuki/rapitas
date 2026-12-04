@@ -10,6 +10,7 @@
 
 /** Claim a verify.md makes about its own result. / 検証レポートの主張 */
 import { quoteEvidenceLine } from './verify-repeat-evidence';
+import { checkDocsOnlyClaim } from './verify-claim.docs-only';
 
 export interface VerifyClaim {
   version: 1;
@@ -43,6 +44,21 @@ export interface MeasuredVerification {
   job: MeasuredJob | null;
   /** Set when the lookup itself threw, so the rejection can say so. / 取得に失敗した場合の理由 */
   fetchError?: string;
+  /** Present only when a `failure` claim may be exempted. / 免除の判定材料。無ければ何も免除しない */
+  exemption?: VerifyExemptionContext;
+}
+
+/**
+ * What nonrequired-failure.ts reads. Declared here so that module and its
+ * loader do not form an import cycle with this one.
+ */
+export interface VerifyExemptionContext {
+  /** Blocking check names and job ids of the target repository. / 必須の検査名と job 名 */
+  requiredNames: string[];
+  /** Advisory check names of the target repository. / 必須でない検査名 */
+  nonRequiredNames: string[];
+  /** The task's acceptance criteria. / 完了条件 */
+  criteria: string[];
 }
 
 export type VerifyClaimRejectCode =
@@ -52,6 +68,7 @@ export type VerifyClaimRejectCode =
   | 'job-not-ok'
   | 'run-id-mismatch'
   | 'tests-not-run'
+  | 'docs-checks-not-run'
   | 'sha-mismatch'
   | 'count-mismatch'
   | 'claim-contradicts-job';
@@ -211,6 +228,21 @@ export function checkVerifyClaim(
       evidence: quoteEvidenceLine(`overall=failure; ${measuredText}`),
     };
   }
+  return reconcileSuccessClaim(claim, job);
+}
+
+/**
+ * The conditions a success claim must meet against its job. Also required before
+ * a `failure` claim may be exempted (nonrequired-failure.ts). The caller must
+ * already have matched runId, sha and the measured counts' shape.
+ *
+ * @param claim - Parsed claim; `overall` is not read. / 主張
+ * @param job - Job the claim cites. / 主張が引く実測
+ * @returns `accepted` or the rejection. / 照合結果
+ */
+export function reconcileSuccessClaim(claim: VerifyClaim, job: MeasuredJob): VerifyClaimVerdict {
+  const test = job.checks?.find((c) => c.name === 'test');
+  const measuredRan = test?.ran ?? false;
   if (job.status !== 'completed') {
     return reject('job-not-completed', `job ${claim.runId} status is ${job.status}`);
   }
@@ -220,6 +252,10 @@ export function checkVerifyClaim(
       `report claims success but job ${claim.runId} measured ok=${String(job.ok)} unverifiable=${job.unverifiable === true}`,
     );
   }
+  // A documentation-only change has no test to run; the job's docs checks stand in for it.
+  const docsOnly = checkDocsOnlyClaim(claim, job);
+  if (docsOnly?.kind === 'accepted') return docsOnly;
+  if (docsOnly) return reject(docsOnly.code, docsOnly.message);
   // Success needs evidence that tests really ran and were counted — a job that is ok
   // because nothing ran (or nothing could be attributed) proves nothing.
   if (claim.tests.ran !== measuredRan) {

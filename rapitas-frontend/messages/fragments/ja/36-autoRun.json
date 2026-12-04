@@ -18,8 +18,19 @@
     "pillRunning": "自動実行中",
     "awaitingCi": {
       "label": "CI 待ち",
+      "more": "ほか {count} 件",
       "card": "CI 待ち",
       "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+    },
+    "approvalWait": {
+      "label": "承認待ち",
+      "more": "ほか {count} 件",
+      "cause": {
+        "plan_growth_hold": "計画の作り直しが上限",
+        "plan_forbidden_change_hold": "人の確認が必要な変更",
+        "manual_plan_rejected": "却下され改訂待ち",
+        "manual_approval": "手動の承認待ち"
+      }
     },
     "ciRepairHold": {
       "card": "CIの修正の割り込みで保留中",
@@ -38,7 +49,7 @@
       "restartWait": "取り込み待ち",
       "restartWaitCount": "取り込み待ち {count}件",
       "rework": "差し戻し {count}回",
-      "reworkRoute": "（{from} → {to}）",
+      "reworkWithRoute": "差し戻し {count}回（{from} から {to} へ）",
       "remaining": "残り {count}件",
       "elapsedMinutes": "{minutes}分",
       "elapsedHours": "{hours}時間{minutes}分",

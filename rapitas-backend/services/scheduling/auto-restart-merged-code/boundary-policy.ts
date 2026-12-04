@@ -51,6 +51,8 @@ export interface BoundaryRestartInput {
   deferCount: number;
   /** Deferral ceiling; reaching it forces the restart despite UI activity. */
   maxDeferrals: number;
+  /** A restart wait still releases dispatch for UI use; such deferrals are not counted. */
+  uiHoldOpen?: boolean;
 }
 
 /** Result of one boundary-restart gate evaluation. */
@@ -59,7 +61,7 @@ export interface BoundaryRestartDecision {
   action: BoundaryRestartAction;
   /** The first gate that failed, or 'ok' when all passed. */
   reason: string;
-  /** Defer count to persist: unchanged on wait, +1 on defer, 0 on restart. */
+  /** Defer count to persist: unchanged on wait, +1 on defer (0 while uiHoldOpen), 0 on restart. */
   nextDeferCount: number;
 }
 
@@ -154,6 +156,9 @@ export function decideBoundaryRestart(input: BoundaryRestartInput): BoundaryRest
   const uiActive =
     input.msSinceLastUiActivity !== null && input.msSinceLastUiActivity < input.uiQuietMs;
   if (uiActive) {
+    if (input.uiHoldOpen && input.maxDeferrals > 0) {
+      return { action: 'defer', reason: 'ui-active-deferred', nextDeferCount: 0 };
+    }
     if (input.deferCount < input.maxDeferrals) {
       return {
         action: 'defer',

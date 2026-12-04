@@ -22,7 +22,9 @@ const KIND_JA: Record<DecisionConflict['kind'], string> = {
   different_approach: '違う方式を採っている',
 };
 
-const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+// Backslashes first: escaping them after the pipe would double the pipe's own escape.
+const cell = (text: string) =>
+  text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
 /**
  * question.md body for a blocked plan.
@@ -189,7 +191,7 @@ export type DecisionAnswerOutcome = 'override' | 'revise_free_text' | 'none';
  * Apply a resume answer to the decision question. Only a person's `keep`
  * records an override; free text is never read as approval.
  *
- * @param input - Answer, actor and the pause metadata. / 回答と質問の遷移情報
+ * @param input - Answer, actor, who answered and the pause metadata. / 回答と回答元と質問の遷移情報
  * @returns `override` after recording it, `revise_free_text` when the caller
  *   must send the text back to the planner, otherwise `none`. / 回答の扱い
  */
@@ -199,8 +201,10 @@ export async function applyPlanDecisionAnswer(input: {
   answer?: string;
   selections?: { questionId: string; selectedKey: string | null }[];
   questionMeta: Record<string, unknown> | null | undefined;
+  /** Kept with the override: the growth gate allows only some sources. */
+  sourceLabel?: string;
 }): Promise<DecisionAnswerOutcome> {
-  const { taskId, actor, answer, selections, questionMeta } = input;
+  const { taskId, actor, answer, selections, questionMeta, sourceLabel } = input;
   if (actor !== 'user') return 'none';
   const picked = selections?.find((s) => s.questionId === PLAN_DECISION_QUESTION_ID);
   if (picked?.selectedKey !== 'keep') return answer?.trim() ? 'revise_free_text' : 'none';
@@ -215,7 +219,7 @@ export async function applyPlanDecisionAnswer(input: {
     actor,
     cause: PLAN_DECISION_OVERRIDE_CAUSE,
     phase: 'plan',
-    metadata: { planHash, decisionsHash },
+    metadata: { planHash, decisionsHash, ...(sourceLabel ? { sourceLabel } : {}) },
   });
   return 'override';
 }

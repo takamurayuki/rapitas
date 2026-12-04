@@ -18,6 +18,15 @@ const pr = {
   repo: 'o/r',
 };
 
+const conflict = {
+  prNumber: 7,
+  pullRequest: { number: 7, url: pr.url },
+  status: 'unreadable' as const,
+  commits: [{ sha: 'm', subject: 'merge /home/u/wt/a.ts', committedAt: '', isMerge: true }],
+  files: [],
+  filesError: null,
+};
+
 function deps(over: Partial<SummaryDeps> = {}): SummaryDeps {
   return {
     findWorktree: async () => ({ worktreePath: '/home/u/wt', branchName: 'feature/session' }),
@@ -36,6 +45,8 @@ function deps(over: Partial<SummaryDeps> = {}): SummaryDeps {
     readCiStatus: async () => 'pass' as const,
     latestJob: async () => null,
     recordedCommits: async () => [],
+    implementerRuns: async () => ({ ran: false, windows: [] }),
+    conflictWork: async () => null,
     ...over,
   };
 }
@@ -220,5 +231,63 @@ describe('buildImplementationSummary', () => {
     );
 
     expect(result.verification?.stale).toBe(true);
+  });
+
+  test('a normal task has no conflict section and keeps its own files', async () => {
+    const result = await buildImplementationSummary(
+      1,
+      deps({ implementerRuns: async () => ({ ran: true, windows: [] }) }),
+    );
+
+    expect(result.implementerRan).toBe(true);
+    expect(result.conflict).toBeNull();
+    expect(result.files.items).toEqual([file('a.ts')]);
+  });
+
+  test('passes the runs to the conflict read and redacts its commit subjects', async () => {
+    const runs = { ran: true, windows: [] };
+    const conflictWork = mock(async () => ({ ...conflict, status: 'found' as const }));
+    const result = await buildImplementationSummary(
+      1,
+      deps({ implementerRuns: async () => runs, conflictWork }),
+    );
+
+    expect(conflictWork).toHaveBeenCalledWith(1, runs, expect.any(Function));
+    expect(result.conflict?.commits[0]?.subject).toBe('merge a.ts');
+    expect(result.files.items).toEqual([file('a.ts')]);
+  });
+
+  test('unreadable runs are unknown, and the rest of the summary survives', async () => {
+    const conflictWork = mock(async () => null);
+    const result = await buildImplementationSummary(
+      1,
+      deps({ implementerRuns: () => Promise.reject(new Error('db')), conflictWork }),
+    );
+
+    expect(result.implementerRan).toBeNull();
+    expect(conflictWork).toHaveBeenCalledWith(1, null, expect.any(Function));
+    expect(result.files.source).toBe('worktree');
+  });
+
+  test('a conflict read that hangs or fails answers with its last partial view', async () => {
+    for (const end of [() => new Promise<never>(() => {}), () => Promise.reject(new Error('x'))]) {
+      const result = await buildImplementationSummary(
+        1,
+        deps({
+          sectionTimeoutMs: 100,
+          conflictWork: (_id, _runs, onPartial) => {
+            onPartial(conflict);
+            return end();
+          },
+        }),
+      );
+      expect(result.conflict).toMatchObject({ status: 'unreadable', prNumber: 7 });
+    }
+    // Not even classified: no conflict section rather than a guessed one.
+    const unclassified = await buildImplementationSummary(
+      1,
+      deps({ conflictWork: () => Promise.reject(new Error('db')) }),
+    );
+    expect(unclassified.conflict).toBeNull();
   });
 });

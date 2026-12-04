@@ -56,7 +56,15 @@ function matching(where: Where): Row[] {
 
 const db = {
   gitHubPullRequest: {
-    findMany: async () => [{ prNumber: 77, baseBranch: 'develop', linkedTaskId: TASK }],
+    findMany: async () => [
+      {
+        prNumber: 77,
+        baseBranch: 'develop',
+        linkedTaskId: TASK,
+        integrationId: 1,
+        integration: { ownerName: 'owner', repositoryName: 'repo' },
+      },
+    ],
   },
   task: {
     findMany: async () => [],
@@ -102,6 +110,13 @@ mock.module('../auto-merge-exhaustion', () => ({
   resetExhaustedRecheckCooldowns: () => {},
   markExhausted: async () => {},
   decideTerminalState: async () => ({ skip: false }),
+}));
+
+// Task 1537: a candidate needs a checkout of the PR's repository; this reads the git remote.
+const candidateLink = await import('../auto-merge-candidate-link');
+mock.module('../auto-merge-candidate-link', () => ({
+  ...candidateLink,
+  defaultCandidateDeps: { checkoutRepository: async () => 'owner/repo' },
 }));
 
 const { findCandidates } = await import('../auto-merge-candidates');
@@ -164,6 +179,13 @@ describe('CI-repair round → merge hold → watcher', () => {
     add('file_saved:verify', 'verify_done');
     await holdForRequiredMerge({ taskId: TASK, fromStatus: 'in_progress', source: 'test' });
     add('file_saved:verify', 'verify_done');
+    expect(await canContinueAutoMerge(TASK)).toBe(false);
+  });
+
+  // Task 1660: hold → ci_repair at verify_done passes only when the session worktree
+  // and PR head prove nothing changed; with no PR / worktree on record it fails closed.
+  test('hold → ci_repair at verify_done without a resolvable PR worktree stays withheld', async () => {
+    task.workflowStatus = 'verify_done';
     expect(await canContinueAutoMerge(TASK)).toBe(false);
   });
 

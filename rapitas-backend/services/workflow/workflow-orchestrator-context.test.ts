@@ -34,7 +34,11 @@ mock.module('../../config', () => ({
 }));
 mock.module('../../config/logger', () => ({ createLogger: () => noopLogger }));
 mock.module('./workflow-context-builder', () => ({
-  buildRoleContext: mock(() => Promise.resolve('ctx')),
+  buildRoleContext: mock(
+    async (...args: unknown[]) =>
+      (args[5] as { add: (k: string, t: string) => string } | undefined)?.add('taskInfo', 'ctx') ??
+      'ctx',
+  ),
 }));
 mock.module('./role-route-inputs', () => ({
   routeModelForRole: mock(() => Promise.resolve({ modelId: 'm', details: {} })),
@@ -43,6 +47,8 @@ mock.module('./role-route-inputs', () => ({
 
 const { reconcileTaskStatusBeforeRun, buildExecutionContext } =
   await import('./workflow-orchestrator-context');
+const { lookupContextSections, splitIntoSections } =
+  await import('./resume-prompt/prompt-sections');
 
 test('execution context identifies the active database without assuming the target project uses it', async () => {
   for (const provider of ['sqlite', 'postgresql']) {
@@ -61,6 +67,21 @@ test('execution context identifies the active database without assuming the targ
       );
     }
   }
+});
+
+test('task 1779: the parts of the assembled context can be looked up by the context', async () => {
+  dbProvider = 'sqlite';
+  const context = await buildExecutionContext(
+    1,
+    { role: 'implementer', outputFile: null, nextStatus: 'verify_done' },
+    {} as never,
+    'ja',
+    'standard',
+  );
+  const sections = lookupContextSections(context);
+  expect(sections?.map((s) => s.key)).toEqual(['taskInfo', 'environment']);
+  expect(splitIntoSections(context, sections!)).not.toBeNull();
+  expect(lookupContextSections(`${context} other`)).toBeNull();
 });
 
 describe('reconcileTaskStatusBeforeRun', () => {

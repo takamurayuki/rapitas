@@ -14,12 +14,13 @@ import { resolveTaskBudgetUsd } from './task-budget';
 import { readBudgetExecutionFacts } from './task-iteration-budget-reads';
 import { reportLifetimeSpendNotice } from './task-spend-notice';
 import { detectRepeatLoop, REPEAT_LOOP_WINDOW_MS } from './incident-signature-repeat-loop';
-import { activeClockStartMs } from './task-iteration-budget-active-clock';
+import { totalWorkedMs, workedUpperBoundMs } from './task-iteration-budget-active-clock';
+import { readExecutionSegments } from '../agents/execution-segment-store';
 import { countNonAdvancingTransitions } from './task-iteration-budget-status';
 import { isAwaitingMergeWithPr, sliceAfterLastSuccess } from './task-iteration-budget-success';
 import { submitConcern } from '../memory/concern-backlog-service';
 import type { IterationBudgetState } from './task-iteration-budget.types';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
 
 const log = createLogger('task-iteration-budget');
 
@@ -71,7 +72,7 @@ export async function resolveIterationBudgetForTask(
       prisma.workflowTransition.findMany({
         where: {
           taskId,
-          NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE },
+          NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } },
           createdAt: { gte: new Date(nowMs - REPEAT_LOOP_WINDOW_MS) },
         },
         select: {
@@ -123,6 +124,14 @@ export async function resolveIterationBudgetForTask(
       isHaltSideTransitionCause,
     );
 
+    // Time axis: worked time only. Segments are an unindexed read, so they are
+    // fetched only when the row columns alone cannot rule the halt out.
+    let workedMs = workedUpperBoundMs(executions.timedRows, nowMs, windowStartMs);
+    if (workedMs >= iterationTimeBudgetMs()) {
+      const segments = await readExecutionSegments(prisma, taskId);
+      workedMs = totalWorkedMs(executions.timedRows, segments, nowMs, windowStartMs);
+    }
+
     consecutiveReadFailures.delete(taskId);
     // Informational, never a halt input: the windowed `spentUsd` above is reset
     // by every retry/replan, so nobody was ever told how much a task had spent
@@ -131,14 +140,7 @@ export async function resolveIterationBudgetForTask(
     return resolveIterationBudgetState({
       nowMs,
       windowStartMs,
-      activeClockStartMs: activeClockStartMs(
-        // Time axis clock: the latest stretch of executions, so a task held or
-        // idle for days is not "over time" the second it is re-selected (#911).
-        executions.executionStartsMs,
-        windowStartMs,
-        nowMs,
-        iterationTimeBudgetMs(),
-      ),
+      activeClockStartMs: nowMs - workedMs,
       spentUsd: executions.spentUsd,
       costBudgetUsd: budget.budgetUsd,
       attemptsInWindow: executions.attemptsInWindow,

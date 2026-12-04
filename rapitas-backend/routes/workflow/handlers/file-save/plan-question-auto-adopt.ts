@@ -8,6 +8,7 @@
  */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
+import { readHumanHoldQuestionIds } from '../../../../services/workflow/plan-question-heavy-option';
 import {
   composeAutoAnswerText,
   isQuestionBlockEligibleForAutoAnswer,
@@ -31,7 +32,11 @@ export async function adoptRecommendedAnswer(taskId: number): Promise<boolean> {
     .findFirst({ where: { taskId, fileType: 'question' }, select: { content: true } })
     .catch(() => null);
   const block = file ? parseQuestionOptionsBlock(file.content) : null;
-  if (!file || !block || !isQuestionBlockEligibleForAutoAnswer(block).eligible) {
+  // A re-save may have turned the question into a human hold after the timer was set.
+  // NOTE: Only the hold marker counts here, not questionNeedsHuman — a light recommendation
+  // beside a marked NON-recommended option is still adopted past the budget, as before.
+  const held = file ? readHumanHoldQuestionIds(file.content).size > 0 : false;
+  if (!file || !block || held || !isQuestionBlockEligibleForAutoAnswer(block).eligible) {
     log.warn(
       { taskId },
       '[plan-question] question.md no longer adoptable — leaving it for a human',

@@ -44,6 +44,8 @@ beforeEach(() => {
             notes: ['サイクルログを読めませんでした（PR との重なりは未確認）'],
           },
           { key: 'awaitingCi', lines: ['取得に失敗しました'], failed: true },
+          { key: 'awaitingApproval', lines: ['承認待ちのタスクはありません'] },
+          { key: 'agent', lines: ['いま動いている担当はいません'] },
           {
             key: 'bounceRate',
             lines: ['判定: 減っている'],
@@ -65,6 +67,20 @@ describe('StatusAnswerCard', () => {
     expect(screen.getByText('rapiSupervisor.status.section.slots')).toBeTruthy();
     expect(screen.getByText(/サイクルログを読めませんでした/)).toBeTruthy();
     expect(screen.getByText(/段階1つあたりの差し戻し数/)).toBeTruthy();
+  });
+
+  it('titles the approval-wait section', async () => {
+    render(<StatusAnswerCard handedOver="いま何が動いている？" />);
+    await waitFor(() =>
+      expect(screen.getByText('rapiSupervisor.status.section.awaitingApproval')).toBeTruthy(),
+    );
+  });
+
+  it('titles the agent-activity section', async () => {
+    render(<StatusAnswerCard handedOver="1600 は何してる？" />);
+    await waitFor(() =>
+      expect(screen.getByText('rapiSupervisor.status.section.agent')).toBeTruthy(),
+    );
   });
 
   it('marks a failed section as a failure', async () => {

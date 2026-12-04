@@ -24,6 +24,7 @@ import { countHeldTasks, formatHeldTasks } from '../auto-run-held-tasks';
 import { countEscalatedBlocked } from '../../blocked-task-escalation';
 import { broadcastAutoRunUpdateImpl } from '../auto-run-lifecycle';
 import { recordTransition } from '../../transition-recorder';
+import { hasDecisionParkedWork } from '../parallel/decision-wait';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -142,6 +143,11 @@ export async function handleNoWorkFound(
       return;
     }
   }
+
+  // Task 1595: a task parked on a human decision is pending work. An idle theme resumes only for
+  // human-filed tasks while the idle timer counts, so a backlog-filed one would never restart
+  // after the decision and the timer would stop auto-run. Stay 'running' and let selection retry.
+  if (await hasDecisionParkedWork(prisma, themeId)) return;
 
   // All tasks done and backlog empty/capped/disabled/held — go idle but stay
   // ARMED (enabled:true) so processIdleThemes auto-resumes when new work

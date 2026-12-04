@@ -56,7 +56,8 @@ export function makeCatalogRepo(
     git('add', '-A');
     git('-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', message);
   };
-  git('init', '-q');
+  // NOTE: diffBaseRef tries develop first; any other initial branch costs extra `git merge-base` spawns.
+  git('init', '-q', '-b', 'develop');
   if (opts.withScripts !== false) {
     for (const rel of SCRIPTS) {
       mkdirSync(dirname(join(dir, rel)), { recursive: true });

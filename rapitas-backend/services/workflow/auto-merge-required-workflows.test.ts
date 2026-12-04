@@ -3,7 +3,8 @@
  *
  * Pins that a PR is only "complete" once every required workflow finished on its
  * head SHA, and that an unrun workflow is dispatched at most once (task 1021 —
- * PR #707 merged with file-size never having run).
+ * PR #707 merged with file-size never having run), and that an empty or
+ * unreadable run list falls back to the head commit's check-runs (task 1730).
  */
 import { describe, it, expect } from 'bun:test';
 import {
@@ -120,6 +121,9 @@ function makeDeps(over: Partial<RequiredWorkflowDeps> = {}): RequiredWorkflowDep
     readHead: async () => ({ sha: 'abc', ref: 'feature/x' }),
     readRuns: async () => [],
     readRunJobs: async () => null,
+    readCheckRuns: async () => null,
+    readWorkflowCheckNames: () => [],
+    canDispatch: () => true,
     dispatch: async (_cwd, file) => {
       dispatched.push(file);
       return true;
@@ -251,6 +255,165 @@ describe('checkRequiredWorkflows', () => {
     const r = await checkRequiredWorkflows('/repo', 14, deps, new Set(['Lint Code']));
     expect(r.complete).toBe(true);
     expect(jobReads).toBe(0);
+  });
+});
+
+// task 1730 (PR #1887): `gh run list` returned nothing for a run that had already
+// succeeded, so the gate waited for 90 minutes. The commit's check-runs knew.
+describe('checkRequiredWorkflows — check-runs fallback', () => {
+  const NAMES = ['Test Backend', 'Lint Code'];
+  const BLOCKING = new Set(NAMES);
+  const ok = (name: string, over: Record<string, unknown> = {}) => ({
+    name,
+    status: 'completed',
+    conclusion: 'success',
+    app: { slug: 'github-actions' },
+    ...over,
+  });
+  const ALL_OK = NAMES.map((n) => ok(n));
+  const SUCCESS_RUN = [{ status: 'completed', conclusion: 'success' }];
+
+  const rows: Array<{
+    title: string;
+    runs: Awaited<ReturnType<RequiredWorkflowDeps['readRuns']>>;
+    checks: Awaited<ReturnType<RequiredWorkflowDeps['readCheckRuns']>>;
+    blocking: Set<string> | undefined;
+    complete: boolean;
+    dispatches: number;
+    reads: number;
+  }> = [];
+  const row = (
+    title: string,
+    runs: (typeof rows)[number]['runs'],
+    checks: (typeof rows)[number]['checks'],
+    complete: boolean,
+    dispatches: number,
+    reads = 1,
+    blocking: Set<string> | undefined = BLOCKING,
+  ) => rows.push({ title, runs, checks, blocking, complete, dispatches, reads });
+
+  row('list has a finished green run', SUCCESS_RUN, null, true, 0, 0);
+  row('empty list, every required job succeeded', [], ALL_OK, true, 0);
+  row('empty list, no matching check-run', [], [ok('Other')], false, 1);
+  row('empty list, one required job absent', [], [ok('Test Backend')], false, 1);
+  row(
+    'empty list, a required job failed',
+    [],
+    [ok('Test Backend'), ok('Lint Code', { conclusion: 'failure' })],
+    false,
+    1,
+  );
+  row(
+    'empty list, a required job in progress',
+    [],
+    [ok('Test Backend'), ok('Lint Code', { status: 'in_progress', conclusion: null })],
+    false,
+    1,
+  );
+  row(
+    'empty list, a required job skipped',
+    [],
+    [ok('Test Backend'), ok('Lint Code', { conclusion: 'skipped' })],
+    false,
+    1,
+  );
+  row(
+    'empty list, a same-named check-run failed',
+    [],
+    [...ALL_OK, ok('Lint Code', { conclusion: 'failure' })],
+    false,
+    1,
+  );
+  row(
+    'empty list, success reported by another app',
+    [],
+    [ok('Test Backend'), ok('Lint Code', { app: { slug: 'other-ci' } })],
+    false,
+    1,
+  );
+  row('unreadable list, every required job succeeded', null, ALL_OK, true, 0);
+  row('unreadable list, unreadable check-runs', null, null, false, 0);
+  row('empty list, unreadable check-runs', [], null, false, 1);
+  rows.push({
+    title: 'empty list, no blocking set given',
+    runs: [],
+    checks: ALL_OK,
+    blocking: undefined,
+    complete: false,
+    dispatches: 1,
+    reads: 0,
+  });
+
+  rows.forEach((c, i) => {
+    it(`${c.title} -> ${c.complete ? 'finished' : 'not finished'}`, async () => {
+      const readShas: string[] = [];
+      const deps = makeDeps({
+        workflowExists: (_cwd, file) => file === 'test-lint.yml',
+        readRuns: async () => c.runs,
+        readCheckRuns: async (_cwd, sha) => {
+          readShas.push(sha);
+          return c.checks;
+        },
+        readWorkflowCheckNames: () => NAMES,
+      });
+      const r = await checkRequiredWorkflows('/repo', 100 + i, deps, c.blocking);
+      expect(r.complete).toBe(c.complete);
+      expect(r.waiting).toEqual(c.complete ? [] : ['test-lint.yml']);
+      expect(deps.dispatched.length).toBe(c.dispatches);
+      expect(readShas).toEqual(c.reads === 0 ? [] : ['abc']);
+    });
+  });
+
+  it('reads the check-runs once per call, however many workflows need them', async () => {
+    let reads = 0;
+    const deps = makeDeps({
+      readCheckRuns: async () => {
+        reads += 1;
+        return ALL_OK;
+      },
+      readWorkflowCheckNames: () => NAMES,
+    });
+    const r = await checkRequiredWorkflows('/repo', 130, deps, BLOCKING);
+    expect(r.complete).toBe(true);
+    expect(reads).toBe(1);
+  });
+
+  it('never completes from check-runs when the workflow has no blocking job name', async () => {
+    const deps = makeDeps({ readCheckRuns: async () => ALL_OK });
+    const r = await checkRequiredWorkflows('/repo', 131, deps, BLOCKING);
+    expect(r.complete).toBe(false);
+  });
+});
+
+describe('checkRequiredWorkflows — workflows without workflow_dispatch', () => {
+  const REASON = 'not dispatched: no workflow_dispatch trigger';
+
+  it('never dispatches them and records why it is waiting, call after call', async () => {
+    const deps = makeDeps({ canDispatch: () => false });
+    const a = await checkRequiredWorkflows('/repo', 140, deps);
+    const b = await checkRequiredWorkflows('/repo', 140, deps);
+    expect(deps.dispatched).toEqual([]);
+    for (const r of [a, b]) {
+      expect(r.complete).toBe(false);
+      expect(r.waiting).toEqual([`file-size.yml (${REASON})`, `test-lint.yml (${REASON})`]);
+    }
+  });
+
+  it('dispatches once when two calls for the same head overlap', async () => {
+    const deps = makeDeps({ canDispatch: (_cwd, file) => file !== 'test-lint.yml' });
+    await Promise.all([
+      checkRequiredWorkflows('/repo', 142, deps),
+      checkRequiredWorkflows('/repo', 142, deps),
+    ]);
+    expect(deps.dispatched).toEqual(['file-size.yml']);
+  });
+
+  it('still dispatches the dispatchable workflow exactly once', async () => {
+    const deps = makeDeps({ canDispatch: (_cwd, file) => file !== 'test-lint.yml' });
+    await checkRequiredWorkflows('/repo', 141, deps);
+    const r = await checkRequiredWorkflows('/repo', 141, deps);
+    expect(deps.dispatched).toEqual(['file-size.yml']);
+    expect(r.waiting).toEqual(['file-size.yml', `test-lint.yml (${REASON})`]);
   });
 });
 

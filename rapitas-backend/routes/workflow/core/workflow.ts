@@ -33,6 +33,7 @@ import {
 } from '../handlers/workflow-handlers-dry-run';
 import { handleImplementationSummary } from '../handlers/implementation/summary-handler';
 import { handleSelfCheck } from '../handlers/self-check';
+import { handleAskRapi, handleAskRapiStatus } from '../handlers/ask-rapi/ask-rapi-handler';
 import { computeRepairIterationMetrics } from '../../../services/workflow/repair-iteration-metrics';
 import { isValidEntityId } from '../../../utils/common/id-validation';
 
@@ -146,6 +147,14 @@ export const workflowRoutes = new Elysia({ prefix: '/workflow' })
    */
   .post('/tasks/:taskId/self-check', (ctx) =>
     handleSelfCheck(ctx as Parameters<typeof handleSelfCheck>[0]),
+  )
+
+  /** A running implementer asks ラピ without stopping (task 1605); POST returns at once, GET polls. */
+  .post('/tasks/:taskId/ask-rapi', (ctx) =>
+    handleAskRapi(ctx as Parameters<typeof handleAskRapi>[0]),
+  )
+  .get('/tasks/:taskId/ask-rapi/:askId', (ctx) =>
+    handleAskRapiStatus(ctx as Parameters<typeof handleAskRapiStatus>[0]),
   )
 
   /** Read-only summary of what the implementation changed (the 実装 tab). */

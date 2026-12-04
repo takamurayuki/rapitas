@@ -4,7 +4,7 @@ import type {
   PrismaClient,
   WorkflowQueueItem,
 } from '../../../../generated/prisma-postgres';
-import { isRestartWaitActive } from '../../../scheduling/auto-restart-merged-code/restart-wait';
+import { isDispatchHeldByRestartWait } from '../../../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import * as concurrency from '../auto-run-concurrency';
 import {
   reservationMembers,
@@ -25,9 +25,9 @@ import {
   logRepairWaiting,
   replaceableReservation,
 } from './ci-repair-handoff';
+import { NOT_RECORD_ONLY } from '../../record-only-causes';
 
 export { ReservationChanged, withReservationTransaction } from '../../repair-queue-acquire';
-
 type Tx = Prisma.TransactionClient;
 export const CI_REPAIR_CAUSE = 'ci_repair';
 export const CI_REPAIR_PRIORITY = 60;
@@ -112,7 +112,7 @@ export async function pendingRepairs(tx: Tx, themeId?: number): Promise<Workflow
     )
       continue;
     const transition = await tx.workflowTransition.findFirst({
-      where: { taskId: item.taskId, ...(admission ? { cause: CI_REPAIR_CAUSE } : {}) },
+      where: { taskId: item.taskId, ...(admission ? { cause: CI_REPAIR_CAUSE } : NOT_RECORD_ONLY) },
       orderBy: { id: 'desc' },
     });
     if (transition?.cause !== CI_REPAIR_CAUSE) continue;
@@ -229,7 +229,7 @@ export async function reserveNormalSelection(
 ) {
   return withReservationTransaction(db, async (tx) => {
     if (
-      isRestartWaitActive() ||
+      isDispatchHeldByRestartWait() ||
       (await pendingRepairs(tx, themeId)).length ||
       (await findResumeCandidate(tx, themeId))
     )
@@ -287,7 +287,7 @@ export async function checkThemeRepairBeforeSelection(
   db: PrismaClient,
   themeId: number,
 ): Promise<boolean> {
-  if (typeof db.$transaction !== 'function' || isRestartWaitActive()) return false;
+  if (typeof db.$transaction !== 'function' || isDispatchHeldByRestartWait()) return false;
   const decision = await withReservationTransaction(db, async (tx) => {
     const [repair] = await pendingRepairs(tx, themeId);
     if (!repair) return null;

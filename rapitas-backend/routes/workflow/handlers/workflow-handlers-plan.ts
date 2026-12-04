@@ -14,7 +14,7 @@ import { HTTP_STATUS } from '../../../utils/common/http-status';
 import { readPromptLanguage } from '../../../services/system/prompt-language-store';
 import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils';
 import { parsePlanFiles } from '../../../services/agents/verification/scope-check';
-import { isSchemaFilePath } from '../../../services/agents/verification/schema-change-gate';
+import { selectDeclaredSchemaPaths } from '../../../services/workflow/protected-plan-paths';
 import { humanSourceLabel } from '../../../utils/common/human-source';
 import { gatePlanApproval, runPlanApprovalEffects } from './workflow-handlers-plan-effects';
 
@@ -111,13 +111,17 @@ export async function handleApprovePlan({
     // override — plan.md declaring the file is necessary but not sufficient
     // (task 1059; see schema-change-gate.ts's module header). Rejection here
     // only applies to approvals; a rejection (approved:false) never needs it.
+    // NOTE: A declaration's files take precedence over the body, as on plan save
+    // (task 1718): prose mentions are not counted, and an undeclared schema
+    // change is still stopped by the verify-time schema-change gate.
     let forbiddenChangeUpdate: {
       forbiddenChangeOverride: true;
       forbiddenChangeOverrideReason: string;
     } | null = null;
     if (parsedBody.approved) {
       const planContent = await readWorkflowFile(taskId, 'plan').catch(() => null);
-      const declaresSchemaChange = parsePlanFiles(planContent ?? '').some(isSchemaFilePath);
+      const declaresSchemaChange =
+        selectDeclaredSchemaPaths(planContent ?? '', parsePlanFiles).length > 0;
       if (declaresSchemaChange) {
         const overrideReason = parsedBody.overrideReason?.trim();
         if (parsedBody.overrideForbiddenChange !== true || !overrideReason) {
