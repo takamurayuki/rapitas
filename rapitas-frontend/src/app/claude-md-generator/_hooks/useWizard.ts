@@ -1,46 +1,25 @@
 'use client';
-// use-wizard
+/**
+ * useWizard
+ *
+ * Composes the wizard's hooks into the single state-and-actions object the page
+ * renders from, and owns the hearing answers and the picked proposal.
+ * NOT responsible for proposal generation or the review round — see
+ * useProposalGeneration and useSpecReview.
+ */
 
 import { useState, useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
-import type {
-  AppAnswers,
-  AppProposal,
-  GenerateResult,
-  ProjectContext,
-  ReviewSpecResult,
-} from '../_types/types';
-import { proposeApps, generateClaudeMd, reviewSpec } from '../_utils/api';
-import { formatReviewAnswers, shouldReviewAgain, MAX_REVIEW_ROUNDS } from '../_utils/review-rounds';
+import type { AppAnswers, AppProposal, ProjectContext, WizardPhase } from '../_types/types';
+import { MAX_REVIEW_ROUNDS } from '../_utils/review-rounds';
 import { useThemeSetup, type SetupPhase } from './useThemeSetup';
 import { useOptionCatalog } from './useOptionCatalog';
-import { useGenerationHistory, type GenerationEntry } from './useGenerationHistory';
+import { useGenerationHistory } from './useGenerationHistory';
 import { useConceptCandidates } from './useConceptCandidates';
+import { useProposalGeneration } from './useProposalGeneration';
+import { useSpecReview } from './useSpecReview';
 
-export type WizardPhase =
-  | 'intro'
-  | 'genre'
-  | 'sub'
-  | 'elements'
-  | 'platform'
-  | 'proposing'
-  | 'proposals'
-  // NOTE: Inserted between picking an app and generating its specification.
-  // Before this, the whole 4-document package derived from six categorical
-  // answers plus an AI-written paragraph — the user never stated a single fact
-  // about their own project, so every figure in the non-functional
-  // requirements was the model's invention (measured 2026-10-11 on TempoRaid).
-  | 'context'
-  | 'generating'
-  // NOTE: Between generation and the result. Before this the wizard was
-  // strictly one-way — result-phase had no refine path — so the first chance to
-  // notice a requirement gap was an implementation task bouncing. Measured
-  // 2026-10-11: TempoRaid's 12 tasks took 6 verify_repair rounds.
-  | 'reviewing'
-  | 'review'
-  | 'result';
-
-export type { SetupPhase };
+export type { SetupPhase, WizardPhase };
 
 /**
  * Manages all wizard state and exposes typed actions to phase components.
@@ -57,19 +36,11 @@ export function useWizard() {
     scale: '',
     priority: '',
   });
-  const [proposals, setProposals] = useState<AppProposal[]>([]);
-  const [aiErrorMessage, setAiErrorMessage] = useState('');
   const [pickedProp, setPickedProp] = useState<AppProposal | null>(null);
   // Elicited project facts. Blank fields stay blank on purpose: the route sends
   // them as 未確認 so the generator records an assumption instead of inventing
   // a figure.
   const [projectContext, setProjectContext] = useState<ProjectContext>({});
-  const [result, setResult] = useState<GenerateResult | null>(null);
-  // The review round's findings/questions and the user's answers to them.
-  const [review, setReview] = useState<ReviewSpecResult | null>(null);
-  const [reviewAnswers, setReviewAnswers] = useState<Record<string, string>>({});
-  /** Review rounds already shown, so the wizard cannot be held open forever. */
-  const [reviewRound, setReviewRound] = useState(0);
   const setup = useThemeSetup(t);
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -77,6 +48,18 @@ export function useWizard() {
   const generations = useGenerationHistory();
   const candidates = useConceptCandidates();
   const { dynamicSubs, dynamicElements } = catalog;
+  const options = { dynamicSubs, dynamicElements, dynGenres: candidates.proposed.genre };
+  const proposalStep = useProposalGeneration({ t, ...options, setPhase });
+  const { runProposeApps } = proposalStep;
+  const spec = useSpecReview({
+    t,
+    answers,
+    pickedProp,
+    projectContext,
+    ...options,
+    recordGeneration: generations.record,
+    setPhase,
+  });
 
   // Platform phase local selections — kept at top level to avoid conditional hooks
   const [localPlatform, setLocalPlatform] = useState<string | null>(null);
@@ -134,57 +117,6 @@ export function useWizard() {
   };
 
   /**
-   * Maps the propose-apps route's stable error code to a translated message.
-   * The route never sends prose directly — only a locale-independent code —
-   * so the UI always shows an i18n string, never raw API text.
-   *
-   * @param code - error code from the route ('parse_failed' | 'server_error' | 'timeout' | 'connection_failed') / ルートからのエラーコード
-   * @returns translated error message / 翻訳済みエラーメッセージ
-   */
-  const translateAiErrorCode = (code: string): string => {
-    switch (code) {
-      case 'parse_failed':
-        return t('aiParseFailed');
-      case 'timeout':
-        return t('aiTimeout');
-      case 'connection_failed':
-        return t('aiConnectionFailed');
-      case 'server_error':
-        return t('aiServerError');
-      default:
-        return t('proposalGenerateFailed');
-    }
-  };
-
-  /**
-   * Runs AI proposal generation and transitions through proposing → proposals phases.
-   *
-   * @param overrideAnswers - answers snapshot including platform/scale/priority / プラットフォーム等を含む回答スナップショット
-   */
-  const runProposeApps = async (overrideAnswers: AppAnswers) => {
-    setPhase('proposing');
-    try {
-      const r = await proposeApps(
-        t,
-        overrideAnswers,
-        dynamicSubs,
-        dynamicElements,
-        candidates.proposed.genre,
-      );
-      setProposals(r.proposals || []);
-      if (r.aiFailed && r.errorCode) {
-        setAiErrorMessage(translateAiErrorCode(r.errorCode));
-      } else {
-        setAiErrorMessage('');
-      }
-    } catch {
-      setProposals([]);
-      setAiErrorMessage(t('proposalGenerateFailed'));
-    }
-    setPhase('proposals');
-  };
-
-  /**
    * Commits platform/scale/priority selections and triggers AI proposal generation.
    */
   const handlePlatformGenerate = async () => {
@@ -223,85 +155,6 @@ export function useWizard() {
   };
 
   /**
-   * Generates the final document package for the picked proposal.
-   *
-   * @param reviewAnswers - Answers to a previous round's questions / 壁打ちの回答
-   */
-  const handleGenerateClaudeMd = async (answersBlock?: string) => {
-    if (!pickedProp) return;
-    setPhase('generating');
-    let generated: GenerateResult | null = null;
-    try {
-      generated = await generateClaudeMd(
-        t,
-        answers,
-        pickedProp,
-        dynamicSubs,
-        dynamicElements,
-        projectContext,
-        answersBlock,
-        candidates.proposed.genre,
-      );
-      setResult(generated);
-    } catch {
-      setResult({
-        tech_rationale: '',
-        score: 90,
-        claude_md: t('errorOccurred'),
-      });
-      setPhase('result');
-      return;
-    }
-
-    // Review the documents before showing them as finished. A failure here must
-    // not strand the user on a spinner, so any problem falls through to result.
-    if (!generated) {
-      setPhase('result');
-      return;
-    }
-    // Recorded on the review path too; this covers the case where the review
-    // itself could not run, so a package is never produced without an entry.
-    setPhase('reviewing');
-    try {
-      const r = await reviewSpec({
-        requirements: generated.requirements,
-        design: generated.design,
-        adr: generated.adr,
-      });
-      setReview(r);
-      generations.record({ result: generated, review: r, answersBlock });
-      // The round that just finished counts BEFORE deciding, so the cap is a
-      // cap on rounds SHOWN rather than on regenerations attempted.
-      const shown = reviewRound + 1;
-      if (!shouldReviewAgain({ round: reviewRound, implementable: r.implementable })) {
-        setPhase('result');
-        return;
-      }
-      setReviewRound(shown);
-      // NOTE: answers are deliberately NOT cleared. Clearing them made every
-      // round look like a fresh interrogation and is why answering never
-      // reached the result (reported 2026-10-12). A question the model repeats
-      // keeps the answer already given; a new question starts empty.
-      setPhase('review');
-    } catch {
-      generations.record({ result: generated, review: null, answersBlock });
-      setPhase('result');
-    }
-  };
-
-  /**
-   * Restores a previously generated package without calling the model again.
-   *
-   * @param entry - The history entry to return to / 戻る履歴
-   */
-  const selectGeneration = (entry: GenerationEntry) => {
-    setResult(entry.result);
-    setReview(entry.review);
-    setReviewAnswers({});
-    setPhase('result');
-  };
-
-  /**
    * Starts the wizard with options derived from the user's own words.
    *
    * The genre screen is shown immediately and the proposals are appended when
@@ -320,36 +173,19 @@ export function useWizard() {
     void candidates.fetchFor('genre');
   };
 
-  /** Records one answer to a review question. */
-  const setReviewAnswer = (id: string, value: string) =>
-    setReviewAnswers((prev) => ({ ...prev, [id]: value }));
-
-  /** Regenerates the package with the review answers folded in. */
-  const handleRegenerateFromReview = async () => {
-    const block = formatReviewAnswers(review?.questions ?? [], reviewAnswers);
-    if (!block) return;
-    await handleGenerateClaudeMd(block);
-  };
-
-  /** Accepts the documents as they stand and moves to the result. */
-  const handleAcceptReview = () => setPhase('result');
-
   /**
    * Resets all wizard state back to the intro phase.
    */
   const handleRestart = () => {
     setPhase('intro');
     setAnswers({ genre: '', platform: '', scale: '', priority: '' });
-    setProposals([]);
+    proposalStep.reset();
     setPickedProp(null);
     setProjectContext({});
     catalog.reset();
     generations.reset();
     candidates.reset();
-    setReview(null);
-    setReviewAnswers({});
-    setReviewRound(0);
-    setResult(null);
+    spec.reset();
     setup.reset();
   };
 
@@ -372,9 +208,9 @@ export function useWizard() {
     phase,
     setPhase,
     answers,
-    proposals,
-    aiErrorMessage,
-    setAiErrorMessage,
+    proposals: proposalStep.proposals,
+    aiErrorMessage: proposalStep.aiErrorMessage,
+    setAiErrorMessage: proposalStep.setAiErrorMessage,
     pickedProp,
     setPickedProp,
     projectContext,
@@ -388,15 +224,15 @@ export function useWizard() {
     proposedLoading: candidates.loading,
     proposedReason: candidates.degraded,
     history: generations.history,
-    selectGeneration,
-    review,
-    reviewRound,
+    selectGeneration: spec.selectGeneration,
+    review: spec.review,
+    reviewRound: spec.reviewRound,
     maxReviewRounds: MAX_REVIEW_ROUNDS,
-    reviewAnswers,
-    setReviewAnswer,
-    handleRegenerateFromReview,
-    handleAcceptReview,
-    result,
+    reviewAnswers: spec.reviewAnswers,
+    setReviewAnswer: spec.setReviewAnswer,
+    handleRegenerateFromReview: spec.handleRegenerateFromReview,
+    handleAcceptReview: spec.handleAcceptReview,
+    result: spec.result,
     setupPhase: setup.setupPhase,
     agentTargetId: setup.agentTargetId,
     setAgentTargetId: setup.setAgentTargetId,
@@ -422,8 +258,8 @@ export function useWizard() {
     addCustomElement: catalog.addCustomElement,
     handlePlatformGenerate,
     handleRegenerateProposals,
-    handleGenerateClaudeMd,
-    handleCreateTheme: () => setup.createTheme(pickedProp, result),
+    handleGenerateClaudeMd: spec.handleGenerateClaudeMd,
+    handleCreateTheme: () => setup.createTheme(pickedProp, spec.result),
     handleRestart,
     handleResetSetup: setup.resetSetup,
     toggleSub,
