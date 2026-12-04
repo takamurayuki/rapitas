@@ -13,6 +13,7 @@ import PriorityInlineSelect from '@/feature/tasks/components/priority/PriorityIn
 import TaskStatusChange from '@/feature/tasks/components/status/TaskStatusChange';
 import { getStatusDisplay, renderStatusIcon } from '@/feature/tasks/config/StatusConfig';
 import { Lock, LockOpen } from 'lucide-react';
+import { TaskIdChip } from '@/feature/tasks/components/task-id/TaskIdChip';
 
 export interface CompactTaskDetailHeaderProps {
   task: Task;
@@ -35,6 +36,7 @@ export default function CompactTaskDetailHeader({
     <div className="flex items-center justify-between gap-3">
       {/* Title with Priority Icon */}
       <div className="flex items-center gap-2 flex-1 min-w-0">
+        <TaskIdChip id={task.id} className="text-base" />
         <InlineEditableText
           value={task.title}
           onSave={(v) => saveField('title', v)}

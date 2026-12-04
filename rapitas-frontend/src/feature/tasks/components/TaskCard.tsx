@@ -15,6 +15,7 @@ import TaskCardContextMenu from './task-card/TaskCardContextMenu';
 import TaskCardSubtaskPanel from './task-card/TaskCardSubtaskPanel';
 import TaskCardAutoRunToggle from './task-card/TaskCardAutoRunToggle';
 import { TaskCardMetaRow, TaskCardStatusIcon } from './task-card/card-parts';
+import { TaskIdChip } from './task-id/TaskIdChip';
 import styles from './TaskCard.module.css';
 
 interface TaskCardProps {
@@ -124,6 +125,7 @@ const TaskCard = memo(function TaskCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1 min-w-0">
             <div className="flex items-center gap-1 flex-1 min-w-0 overflow-hidden">
+              <TaskIdChip id={task.id} className="text-xs" />
               <h3
                 className={`font-medium text-zinc-900 dark:text-zinc-50 line-clamp-2 break-all sm:line-clamp-none sm:truncate text-sm min-w-0${
                   onOpenInPage && !isSelectionMode
