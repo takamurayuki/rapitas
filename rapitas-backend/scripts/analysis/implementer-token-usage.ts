@@ -50,10 +50,21 @@ function table(header: string[], rows: Array<Array<string | number>>): void {
   for (const row of rows) console.log(`| ${row.join(' | ')} |`);
 }
 
-function parseArgs(argv: string[]) {
+/**
+ * Read the command line options.
+ *
+ * @param argv - Arguments after the script path / スクリプト以降の引数
+ * @returns Backend origin, window length and window end / 起点・日数・終了時刻
+ * @throws {Error} When an option has no value or an unusable one / 値が無いか不正な場合
+ */
+export function parseArgs(argv: string[]) {
   const value = (name: string) => {
     const i = argv.indexOf(name);
-    return i === -1 ? undefined : argv[i + 1];
+    if (i === -1) return undefined;
+    const next = argv[i + 1];
+    // NOTE: Falling back to the default here would report a window nobody asked for.
+    if (next === undefined || next.startsWith('--')) throw new Error(`${name} needs a value`);
+    return next;
   };
   const days = Number(value('--days') ?? '7');
   const to = new Date(value('--to') ?? Date.now());
@@ -62,11 +73,20 @@ function parseArgs(argv: string[]) {
   return { baseUrl: value('--base-url') ?? 'http://127.0.0.1:3001', days, to };
 }
 
-async function main(argv: string[]): Promise<void> {
+/**
+ * Read the backend and print the report tables.
+ *
+ * @param argv - Command line options / コマンドライン引数
+ * @param get - GET implementation, replaced by tests / 取得関数
+ * @throws {Error} When an option is invalid or a read is incomplete / 引数不正か取得不完全の場合
+ */
+export async function main(
+  argv: string[],
+  get: FetchLike = (url) => fetch(url, { signal: AbortSignal.timeout(60_000) }),
+): Promise<void> {
   const { baseUrl, days, to } = parseArgs(argv);
   const from = new Date(to.getTime() - days * DAY_MS);
   const lookback = new Date(from.getTime() - LOOKBACK_DAYS * DAY_MS);
-  const get: FetchLike = (url) => fetch(url, { signal: AbortSignal.timeout(60_000) });
 
   const usage = await fetchUsage(baseUrl, lookback, to, get);
   const result = aggregateUsage(usage.rows, { from, to });
