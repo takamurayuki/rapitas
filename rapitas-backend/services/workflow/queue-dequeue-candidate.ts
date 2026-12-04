@@ -25,6 +25,7 @@ import {
   noteDequeueSkipIfOverlapHeld,
 } from './queue-dequeue-acquire';
 import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
+import { isIdleDependencyWait } from './auto-run/parallel/slot/dependency-wait';
 import { isParkedResult } from './auto-run/parallel/parked-mark';
 
 const log = createLogger('workflow-queue');
@@ -155,6 +156,12 @@ export async function tryDequeueCandidate(
     }
   }
 
+  // Task 1785: a task waiting on a prerequisite without a slot of its own would only be refused.
+  if (await isIdleDependencyWait(prisma, candidate.taskId)) {
+    noteDequeueSkipIfOverlapHeld(candidate.taskId, 'dependency_incomplete');
+    return null;
+  }
+
   // Task 1574: an implementer without a theme slot would only be held again; leave it queued
   // until selection gives it one. Read outside the Serializable transaction on purpose.
   const awaitingThemeSlot = await isAwaitingThemeSlot(prisma, candidate.taskId);
@@ -189,11 +196,22 @@ export async function tryDequeueCandidate(
   return mapToQueueItem(updated);
 }
 
+/**
+ * Whether a queued item may be offered to CI repair admission or yield resume.
+ *
+ * @param tx - Reservation transaction / 予約のトランザクション
+ * @param item - Queue item; a parked `result` is never ready / キュー項目
+ * @param parentId - Parent of the item's task / 親タスクID
+ * @returns False while a wait holds the item / 待ちがあれば false
+ */
 export async function dependenciesReady(
   tx: Prisma.TransactionClient,
-  item: Pick<WorkflowQueueItem, 'taskId' | 'dependencies' | 'orchestraSessionId'>,
+  item: Pick<WorkflowQueueItem, 'taskId' | 'dependencies' | 'orchestraSessionId'> &
+    Partial<Pick<WorkflowQueueItem, 'result'>>,
   parentId: number | null,
 ) {
+  // Task 1785: a parked or idle prerequisite wait must not stop the theme's other selections.
+  if (isParkedResult(item.result) || (await isIdleDependencyWait(tx, item.taskId))) return false;
   const ids = JSON.parse(item.dependencies || '[]') as number[];
   if (ids.length > 0) {
     const incomplete = await tx.task.count({ where: { id: { in: ids }, status: { not: 'done' } } });

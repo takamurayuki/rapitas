@@ -14,6 +14,7 @@ import {
   reservationMembers,
   writeThemeReservation,
 } from '../parallel/theme-active-set-reservation';
+import { isRepairHeldByDependency } from '../parallel/slot/dependency-wait';
 
 export type RepairAdmission = {
   transitionId: number;
@@ -101,7 +102,8 @@ export async function canResumeYield(
 ): Promise<boolean> {
   const repair = await tx.workflowQueueItem.findUnique({ where: { id: entry.repairItemId } });
   if (!repair) return false;
-  if (!isOpenItem(repair)) return true;
+  // A repair waiting on a prerequisite (maybe this very task) must not hold the yielder.
+  if (!isOpenItem(repair) || (await isRepairHeldByDependency(tx, repair))) return true;
   const admission = admissionOf(repair);
   if (admission) return admission.transitionId !== entry.transitionId;
   const continuation = readQueueResult(repair.result).ciRepairContinuation as
