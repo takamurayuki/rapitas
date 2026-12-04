@@ -109,7 +109,7 @@ export async function setupAskRapiDb(prefix: string) {
   init.exec(SQLITE_INIT_SQL);
   init.close();
   const db = new PrismaClient({
-    datasources: { db: { url: `file:${dbPath.replaceAll('\\', '/')}` } },
+    datasources: { db: { url: `file:${dbPath.replace(/\\/g, '/')}` } },
   });
   const logger = { info: noop, warn: noop, error: noop, debug: noop, fatal: noop };
   mock.module('../../../config/logger', () => ({ createLogger: () => logger, logger }));
@@ -133,6 +133,7 @@ export async function setupAskRapiDb(prefix: string) {
     await db.agentExecution.deleteMany();
     await db.agentSession.deleteMany();
     await db.developerModeConfig.deleteMany();
+    // eslint-disable-next-line local/no-unguarded-task-delete -- throwaway database in a temp dir
     await db.task.deleteMany();
   });
 
