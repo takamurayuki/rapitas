@@ -15,6 +15,7 @@ import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import type { WorkflowFileType } from '../../core/workflow-helpers';
 import { registerVerifyCompletion } from '../../../../services/workflow/verify-completion-inflight';
+import { trackPublication } from '../../../../services/workflow/publish/publication-activity';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
 import { runVerifyCompletionGate } from './verify-completion-gate';
@@ -73,7 +74,7 @@ export async function runVerifyPostSaveAutomation(params: {
     return { newStatus, taskMarkedDone: false, autoCommitPRResult: {} };
   }
 
-  const work = (async (): Promise<VerifyPostSaveOutcome> => {
+  const work = trackPublication(taskId, async (): Promise<VerifyPostSaveOutcome> => {
     try {
       return await reviewThenComplete({ ...params, newStatus });
     } catch (err) {
@@ -88,7 +89,7 @@ export async function runVerifyPostSaveAutomation(params: {
       }).catch(() => {});
       throw err;
     }
-  })();
+  });
 
   // Register synchronously, before the first await: the runner may poll this
   // task at any moment after the save, and must see it as live work.
