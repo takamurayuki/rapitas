@@ -21,7 +21,8 @@ export function buildHoldQuestion(p: {
 }): string {
   const lines = p.decision.blockers.map(
     (b) =>
-      `| ${b.kind} | ${b.detail.replace(/\|/g, '\\|')}${b.ids?.length ? `（${b.ids.slice(0, 8).join(', ')}）` : ''} |`,
+      // Backslashes first: escaping them after the pipe would double the pipe's own escape.
+      `| ${b.kind} | ${b.detail.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')}${b.ids?.length ? `（${b.ids.slice(0, 8).join(', ')}）` : ''} |`,
   );
   const kinds = [...new Set(p.decision.blockers.map((b) => b.kind))].join('、');
   const first = p.priorQuestions === 0;
