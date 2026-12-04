@@ -135,6 +135,30 @@ describe('question body', () => {
   });
 });
 
+// Task 1761: all three free-text columns escape backslashes before pipes.
+describe('conflict table cell escaping', () => {
+  test.each([
+    ['a backslash', String.raw`a\b`, String.raw`a\\b`],
+    ['a trailing backslash', '末尾\\', '末尾\\\\'],
+    ['a backslash before a pipe', String.raw`a\|b`, String.raw`a\\\|b`],
+    ['a pipe', 'a|b', String.raw`a\|b`],
+    ['plain text', 'abc', 'abc'],
+    ['a backslash before a newline', 'a\\\nb', String.raw`a\\ b`],
+  ])('escapes %s in every column', (_name, text, expected) => {
+    const body = renderDecisionQuestion({
+      status: 'conflict',
+      planHash: 'p',
+      decisionsHash: 'd',
+      conflicts: [
+        { decisionId: 'D1', decisionQuote: text, planQuote: text, kind: 'not_done', reason: text },
+      ],
+    });
+    expect(body.split('\n')).toContain(
+      `| ${expected} | ${expected} | 作らないとしている。${expected} |`,
+    );
+  });
+});
+
 describe('answering the decision question', () => {
   test('keep records the override and the same plan is not asked again', async () => {
     await pause();
