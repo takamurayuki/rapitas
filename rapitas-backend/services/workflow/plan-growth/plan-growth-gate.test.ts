@@ -2,9 +2,10 @@
  * plan-growth-gate.test
  *
  * Who may widen a plan, on a real SQLite database (task 1622, d2, d7): a
- * person's UI approval and a person's own input allow the growth, a purpose
- * defect allows it with its reason recorded (AC3); an operator or automatic
- * input, or an unknown verdict, carves it out.
+ * person's UI approval and a person's or the supervisor's (operator) input
+ * allow the growth, a purpose defect allows it with its reason recorded (AC3);
+ * a delegated or automatic input, an operator approval, or an unknown verdict
+ * carves it out.
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import {
@@ -35,9 +36,24 @@ describe('who widened the plan (d2, d7)', () => {
       pass: true,
     },
     {
-      name: 'an operator answer carves',
+      name: 'an operator answer passes',
       cause: 'question_resolved',
       meta: answer('オペレーター代理回答'),
+      pass: true,
+    },
+    {
+      name: 'a delegated Rapi answer carves',
+      cause: 'question_resolved',
+      meta: answer('ラピの委任回答'),
+      pass: false,
+    },
+    {
+      name: 'an operator keep without a kept-version record carves',
+      cause: 'question_resolved',
+      meta: {
+        ...answer('オペレーター代理回答'),
+        selections: [{ questionId: 'PD1', selectedKey: 'keep' }],
+      },
       pass: false,
     },
     {
@@ -59,9 +75,21 @@ describe('who widened the plan (d2, d7)', () => {
       pass: true,
     },
     {
-      name: 'an operator revise-plan carves',
+      name: 'an operator revise-plan passes',
       cause: 'plan_revision_requested',
       meta: { source: 'オペレーター', instruction: 'b も' },
+      pass: true,
+    },
+    {
+      name: 'a delegated Rapi revision carves',
+      cause: 'plan_revision_requested',
+      meta: { source: 'ラピの委任回答', instruction: 'b も' },
+      pass: false,
+    },
+    {
+      name: 'an unlabelled revision carves',
+      cause: 'plan_revision_requested',
+      meta: { instruction: 'b も' },
       pass: false,
     },
     {
@@ -90,11 +118,14 @@ describe('who widened the plan (d2, d7)', () => {
   test('with mixed inputs the latest decides', async () => {
     const a = await seed(plan(GROWN));
     await origin(a, 'question_resolved', answer('ユーザー選択'));
-    await origin(a, 'plan_revision_requested', { source: 'オペレーター', instruction: 'x' });
+    await origin(a, 'plan_revision_requested', {
+      source: 'システム（自動採用）',
+      instruction: 'x',
+    });
     expect((await evaluatePlanGrowth(a, system)).verdict).toBe('carved');
     const b = await seed(plan(GROWN));
-    await origin(b, 'question_resolved', answer('オペレーター代理回答'));
-    await origin(b, 'plan_revision_requested', { source: 'ユーザー', instruction: 'x' });
+    await origin(b, 'question_resolved', answer('推奨案の自動採用（無応答タイムアウト）'));
+    await origin(b, 'plan_revision_requested', { source: 'オペレーター', instruction: 'x' });
     expect((await evaluatePlanGrowth(b, system)).verdict).toBe('pass');
   });
 
