@@ -20,6 +20,13 @@ describe('TaskIdChip', () => {
     expect(screen.getByRole('button').textContent).toBe('#1781');
   });
 
+  it('prefixes the label only when asked', () => {
+    const { rerender } = render(<TaskIdChip id={1781} withLabel />);
+    expect(screen.getByRole('button').textContent).toBe('taskCard.taskIdLabel#1781');
+    rerender(<TaskIdChip id={1781} />);
+    expect(screen.getByRole('button').textContent).toBe('#1781');
+  });
+
   it('copies the ID and does not let the click reach the row', async () => {
     const onRowClick = vi.fn();
     render(

@@ -17,6 +17,11 @@ interface TaskIdChipProps {
   id: number;
   /** Extra classes for sizing in the host (card vs detail header). */
   className?: string;
+  /**
+   * Prefix the number with a "Task ID" label. For places where "#1781" stands
+   * alone with no title beside it (the detail toolbar) and would not read as an ID.
+   */
+  withLabel?: boolean;
 }
 
 /**
@@ -24,7 +29,7 @@ interface TaskIdChipProps {
  *
  * @param props - The task ID and optional classes / タスク ID と追加クラス
  */
-export function TaskIdChip({ id, className = '' }: TaskIdChipProps) {
+export function TaskIdChip({ id, className = '', withLabel = false }: TaskIdChipProps) {
   const t = useTranslations('task');
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -60,7 +65,7 @@ export function TaskIdChip({ id, className = '' }: TaskIdChipProps) {
         copied ? 'text-emerald-600 dark:text-emerald-400' : ''
       } ${className}`}
     >
-      #{id}
+      {withLabel && <span className="mr-1 font-sans">{t('taskCard.taskIdLabel')}</span>}#{id}
     </button>
   );
 }
