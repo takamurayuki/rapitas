@@ -5,6 +5,11 @@
  * reader of that output, with the reason when it cannot be read. Kept together
  * because the instruction and the reader change together. Pure; NOT responsible
  * for calling the model or storing anything.
+ *
+ * After changing the instruction or the reader, measure it on the past
+ * `invalid_choice` shadow drafts (read only; the DB settings are in the script's
+ * header): `bun scripts/compare-shadow-invalid-choice.ts --dry-run`, then
+ * without `--dry-run`, from rapitas-backend/.
  */
 import type { ParsedQuestionBlock } from '../../workflow/question-options-parser';
 
