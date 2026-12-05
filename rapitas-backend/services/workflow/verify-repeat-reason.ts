@@ -17,33 +17,50 @@ export const REPEATED_REASON_LIMIT = 3;
 /** Longest slice of the repeated reason copied into the stop message. */
 const MAX_DETAIL_REASON_CHARS = 500;
 
-/**
- * Per-run values, applied in this order. Counts, exit codes, PR numbers, gate names and file
- * names are deliberately kept: a changing count means the implementer is making progress.
- */
-const PER_RUN_VALUES: ReadonlyArray<[RegExp, string]> = [
-  [
-    /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g,
-    '<time>',
-  ],
+type Replacements = ReadonlyArray<[RegExp, string]>;
+
+/** Run ids, replaced everywhere: a UUID is per-run even inside a path. */
+const UUID_VALUES: Replacements = [
   // The second branch catches an id cut short by the 120-char evidence quote.
   [/\b[0-9a-f]{8}-(?:[0-9a-f]{4}(?:-[0-9a-f-]{0,22})?|[0-9a-f]{0,3}(?=»|$))/gi, '<uuid>'],
   // A cut before the 8th char leaves no UUID shape, so only a fragment in an id position counts.
   [/\b(job|runId|found is)(\s+)[0-9a-f-]{1,36}(?=»|$)/g, '$1$2<uuid>'],
+];
+
+/**
+ * A path or file name (it holds a separator or an extension). Kept verbatim apart from UUIDs:
+ * hex, dates or durations in a name tell two findings apart. The capture keeps it in split().
+ */
+const FILE_NAME = /([\w.\\/-]*(?:[\\/]|\.[A-Za-z][A-Za-z0-9]{0,5}(?![A-Za-z0-9]))[\w.\\/-]*)/;
+
+/**
+ * Other per-run values, applied in this order outside file names. Counts, exit codes, PR numbers
+ * and gate names are deliberately kept: a changing count means the implementer is making progress.
+ * A value joined to a word by a hyphen is part of a name and stays.
+ */
+const TEXT_VALUES: Replacements = [
+  [
+    /(?<![\w-])\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g,
+    '<time>',
+  ],
   // Three parts only, so a `file.ts:12:34` position is not read as a clock time.
   [/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '<time>'],
   [
-    /(?<![\w.])\d+(?:\.\d+)?[hm]\s?(?:\d+(?:\.\d+)?[ms]\s?)*\d+(?:\.\d+)?[ms](?![A-Za-z0-9])/g,
+    /(?<![\w.-])\d+(?:\.\d+)?[hm]\s?(?:\d+(?:\.\d+)?[ms]\s?)*\d+(?:\.\d+)?[ms](?![A-Za-z0-9])/g,
     '<dur>',
   ],
   [
-    /(?<![\w.])\d+(?:\.\d+)?\s?(?:(?:ms|seconds|sec|s|minutes|min)(?![A-Za-z])|ミリ秒|秒|分間|時間)/g,
+    /(?<![\w.-])\d+(?:\.\d+)?\s?(?:(?:ms|seconds|sec|s|minutes|min)(?![A-Za-z])|ミリ秒|秒|分間|時間)/g,
     '<dur>',
   ],
-  [/\b(sha|revision|commit)([\s:=]*)[0-9a-f]{4,40}\b/gi, '$1$2<sha>'],
+  [/\b(sha|revision|commit)([\s:=]+)[0-9a-f]{4,40}(?![\w-])/gi, '$1$2<sha>'],
   // Letters AND digits required, so a long plain number stays a count.
-  [/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, '<sha>'],
+  [/(?<![\w-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![\w-])/g, '<sha>'],
 ];
+
+function replaceAll(text: string, replacements: Replacements): string {
+  return replacements.reduce((t, [pattern, value]) => t.replace(pattern, value), text);
+}
 
 /**
  * Reduce a rejection reason to the part that is comparable across runs.
@@ -52,10 +69,11 @@ const PER_RUN_VALUES: ReadonlyArray<[RegExp, string]> = [
  * @returns Comparable text, or null when nothing is left / 比較用の文（空なら null）
  */
 export function normalizeRepairReason(reason: string): string | null {
-  const normalized = PER_RUN_VALUES.reduce(
-    (text, [pattern, replacement]) => text.replace(pattern, replacement),
-    stripJuryRepairAppendix(reason),
-  )
+  const normalized = replaceAll(stripJuryRepairAppendix(reason), UUID_VALUES)
+    .split(FILE_NAME)
+    // split() with a capture puts the file names at the odd positions.
+    .map((part, i) => (i % 2 === 1 ? part : replaceAll(part, TEXT_VALUES)))
+    .join('')
     .replace(/\s+/g, ' ')
     .trim();
   return normalized || null;

@@ -36,6 +36,10 @@ describe('normalizeRepairReason', () => {
     ['日本語の所要時間', '30秒で停止', '125秒で停止'],
     ['複合の所要時間', 'ran for 1m 30s', 'ran for 12m05s'],
     ['空白', 'a  b\n c ', 'a b c'],
+    ['文末の sha', 'stale head 1a2b3c4.', 'stale head 9f8e7d6.'],
+    ['ファイル名と並ぶ sha', 'a.test.ts at 1a2b3c4', 'a.test.ts at 9f8e7d6'],
+    ['sha の範囲', 'range 1a2b3c4..9f8e7d6', 'range 5e6f7a8..0b1c2d3'],
+    ['パス内の UUID', `logs/${UUID_1}.log`, `logs/${UUID_2}.log`],
   ])('%s の違いは同じ理由になる', (_name, a, b) => {
     expect(normalizeRepairReason(a)).toBe(normalizeRepairReason(b));
   });
@@ -48,6 +52,17 @@ describe('normalizeRepairReason', () => {
     ['ゲート名', 'lint=NG(1)', 'typecheck=NG(1)'],
     ['ファイル名', 'services/a.test.ts failed', 'services/b.test.ts failed'],
     ['行と列', 'foo.ts:12:34 error', 'foo.ts:12:35 error'],
+    ['16進のファイル名', 'tests/abc1234.test.ts failed', 'tests/abc1235.test.ts failed'],
+    ['パスの無い16進のファイル名', 'abc1234.ts failed', 'abc1235.ts failed'],
+    ['16進のディレクトリ名', 'src/abc1234/index failed', 'src/abc1235/index failed'],
+    ['Windows のパス', String.raw`src\abc1234\a failed`, String.raw`src\abc1235\a failed`],
+    ['日付入りのファイル名', 'docs/audit-2026-12-05.md', 'docs/audit-2026-12-04.md'],
+    ['時間入りのファイル名', 'tests/retry-5s.test.ts', 'tests/retry-9s.test.ts'],
+    ['複合の時間入りのファイル名', 'step-1m30s.ts', 'step-2m30s.ts'],
+    ['commit の後ろのファイル名', 'see commit cafe.test.ts', 'see commit beef.test.ts'],
+    ['語に続く16進らしい字', 'commitadded failed', 'commitfaded failed'],
+    ['ハイフンでつないだ名前', 'gate abc1234-check', 'gate abc1235-check'],
+    ['引用内のファイル名', '«❌ tests/abc1234.test.ts»', '«❌ tests/abc1235.test.ts»'],
   ])('%s の違いは別の理由になる', (_name, a, b) => {
     expect(normalizeRepairReason(a)).not.toBe(normalizeRepairReason(b));
   });

@@ -309,6 +309,35 @@ describe('attemptVerifyRepair same reason in a row (task 1797)', () => {
     expect(cutoffRow().metadata.repeatedReasonCount).toBe(3);
   });
 
+  const failedFile = (name: string) => `tests/${name}.test.ts failed`;
+
+  test('16進のファイル名だけが違う指摘は別の理由として継続する（受入基準2・3）', async () => {
+    const [a, b, c] = ['abc1234', 'abc1235', 'abc1236'].map(failedFile);
+    expect((await attempt(c, rows(a, b))).bounced).toBe(true);
+    expect((await attempt(b, rows(a, a))).bounced).toBe(true);
+    expect((await attempt(b, rows(a, a, b))).bounced).toBe(true);
+    expect(escalateBlockedTask).not.toHaveBeenCalled();
+  });
+
+  test.each<[string, string[], boolean]>([
+    ['同時刻の末尾が別の理由なら数え直す', ['A', 'A', 'B'], true],
+    ['同時刻の末尾が同じ理由なら止める', ['B', 'A', 'A'], false],
+  ])('%s（id 順で数える）', async (_name, inIdOrder, bounced) => {
+    resetRepairMocks();
+    mockPrisma.workflowFile.findFirst.mockResolvedValue({ id: 7 });
+    mockPrisma.userSettings.findFirst.mockResolvedValue({ verifyRepairLimit: 10 });
+    mockPrisma.workflowTransition.count.mockResolvedValue(3);
+    // The rows share one createdAt: only an id tie-break gives a defined order, so without it
+    // the database may return them in any order (reversed here).
+    const stored = inIdOrder.map((reason) => ({ metadata: JSON.stringify({ reason }) }));
+    mockPrisma.workflowTransition.findMany.mockImplementation(((args: { orderBy: unknown }) =>
+      Promise.resolve(
+        JSON.stringify(args.orderBy).includes('"id":"asc"') ? stored : [...stored].reverse(),
+      )) as never);
+
+    expect((await attemptVerifyRepair(1733, 'in_progress', 'A', 'v')).bounced).toBe(bounced);
+  });
+
   test.each<[string, string | null]>([
     ['壊れた JSON', '{bad'],
     ['理由の無い metadata', '{}'],

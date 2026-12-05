@@ -196,7 +196,8 @@ export async function detectRepairNonConvergence(
         ...(windowStart ? { createdAt: { gt: windowStart } } : {}),
       },
       select: { metadata: true },
-      orderBy: { createdAt: 'asc' },
+      // id breaks createdAt ties: the consecutive-run signal depends on the exact order.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
 
     const priorReasons: string[] = [];
