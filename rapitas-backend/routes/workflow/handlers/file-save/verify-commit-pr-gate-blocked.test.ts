@@ -191,3 +191,18 @@ test('a repeated-reason stop blocks the task and completes the cutoff row (task 
   expect(metadataOf(fake.state.rows[0])).toMatchObject({ taskStatusTo: 'blocked' });
   expect(failed).toEqual([REASON]);
 });
+
+test('a repeated-reason stop whose hold cannot be written still fails the execution', async () => {
+  priorTransition = null;
+  repeatedReasonStop = true;
+  fake.fail.taskUpdate = 2;
+  await handleVerifyGateBlocked({
+    taskId: 912,
+    gateReason: REASON,
+    gateRecoveryBlocked: null,
+    savedContent: '# verify',
+  });
+  expect(fake.holdRows()).toHaveLength(0);
+  expect(fake.state.rows).toHaveLength(1);
+  expect(failed).toEqual([REASON]);
+});

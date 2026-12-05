@@ -28,6 +28,8 @@ const PER_RUN_VALUES: ReadonlyArray<[RegExp, string]> = [
   ],
   // The second branch catches an id cut short by the 120-char evidence quote.
   [/\b[0-9a-f]{8}-(?:[0-9a-f]{4}(?:-[0-9a-f-]{0,22})?|[0-9a-f]{0,3}(?=»|$))/gi, '<uuid>'],
+  // A cut before the 8th char leaves no UUID shape, so only a fragment in an id position counts.
+  [/\b(job|runId|found is)(\s+)[0-9a-f-]{1,36}(?=»|$)/g, '$1$2<uuid>'],
   // Three parts only, so a `file.ts:12:34` position is not read as a clock time.
   [/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '<time>'],
   [

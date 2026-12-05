@@ -60,6 +60,19 @@ describe('normalizeRepairReason', () => {
     );
   });
 
+  test.each(['job', 'runId', 'but the job found is'])(
+    '%s の直後で先頭数桁だけ残った UUID も同じ理由になる',
+    (keyword) => {
+      expect(normalizeRepairReason(`«claimed ${keyword} 675b7a»`)).toBe(
+        normalizeRepairReason(`«claimed ${keyword} 0d1»`),
+      );
+    },
+  );
+
+  test('引用の末尾でも、id の位置でない件数は残す', () => {
+    expect(normalizeRepairReason('«measured 3»')).not.toBe(normalizeRepairReason('«measured 2»'));
+  });
+
   test('差分レビューの付録は比較に含めない', () => {
     const a = `差分レビュー不合格: x${JURY_REPAIR_APPENDIX_MARKER}\n- 反例A`;
     const b = `差分レビュー不合格: x${JURY_REPAIR_APPENDIX_MARKER}\n- 反例B`;
