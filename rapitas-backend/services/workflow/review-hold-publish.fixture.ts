@@ -44,17 +44,13 @@ mock.module('./verify-settle-artifact-recovery', () => ({
 }));
 export type Acpr = Record<string, unknown>;
 export const performAutoCommitAndPR = mock(async (..._a: unknown[]): Promise<Acpr> => ({}));
-// The REAL classifier: a stub that always says "changed" hid the path where a
-// no-change verdict swallowed a stop/publication error (G2 re-review item 2).
-export const { isNoChangeCompletion } =
-  await import('../../routes/workflow/workflow-auto-commit-classify');
 export const handleVerifyGateBlocked = mock(async (_p: unknown) => ({
   newStatus: 'plan_approved',
 }));
-// Injected by the route in production (services must not import routes).
+// Injected by the route in production (services must not import routes). The test file adds the
+// real `isNoChangeCompletion`, since this module is held to the same layer rule.
 export const PUBLISHER = {
   performAutoCommitAndPR,
-  isNoChangeCompletion,
   handleVerifyGateBlocked,
 } as unknown as OverridePublisher;
 

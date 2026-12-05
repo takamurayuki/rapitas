@@ -20,7 +20,14 @@ import {
   HOLD,
   CTX,
   publish,
+  PUBLISHER,
 } from './review-hold-publish.fixture';
+
+// The REAL classifier: a stub that always says "changed" hid the path where a
+// no-change verdict swallowed a stop/publication error (G2 re-review item 2).
+const { isNoChangeCompletion } =
+  await import('../../routes/workflow/workflow-auto-commit-classify');
+Object.assign(PUBLISHER, { isNoChangeCompletion });
 
 beforeEach(() => {
   currentSha.current = 'sha-5';
