@@ -4,10 +4,11 @@
  * Settles a phase advance that was held (`skipped`) or failed, for the runner's
  * item loop. A hold that names who it waits on — a re-check opponent, an open
  * auto-PR or an unfinished prerequisite (task 1600) — parks the queue item and
- * gives the theme slot back, so the slot goes to a task that can progress. Any
- * other hold is re-queued and any other failure retried, as before. Split out of
- * workflow-runner-item-loop.ts (file-size limit). Not responsible for deciding
- * to hold, nor for unparking (selection does that).
+ * gives the theme slot back, so the slot goes to a task that can progress. A
+ * prerequisite refusal that cannot park is re-queued without spending a retry
+ * (task 1785). Any other hold is re-queued and any other failure retried. Split
+ * out of workflow-runner-item-loop.ts (file-size limit). Not responsible for
+ * deciding to hold, nor for unparking (selection does that).
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
@@ -23,14 +24,16 @@ import {
 import { breakWallClockStreak } from './wall-clock-streak';
 import { isParkableResult, type ParkMark } from './auto-run/parallel/parked-mark';
 import { parkAndReleaseSlot, type ParkReleaseDeps } from './auto-run/parallel/park-release';
+import { releaseThemeSlot } from './auto-run/parallel/theme-active-set';
+import { resolveThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
 
 const log = createLogger('workflow-runner');
 
 /**
  * Priority of a CI repair item. NOTE: mirrors CI_REPAIR_PRIORITY in
  * auto-run/ci-wait/ci-repair-admission.ts — not imported, to keep that module
- * graph out of the runner. A repair item is never parked: its admission lives in
- * `result`, which the park must not disturb.
+ * graph out of the runner. A repair item is parked only for a prerequisite (task
+ * 1785), where its admission is carried beside the mark.
  */
 const CI_REPAIR_PRIORITY = 60;
 
@@ -87,7 +90,9 @@ async function tryPark(
   deps: HoldSettleDeps,
 ): Promise<'handled' | 'fallback'> {
   const mark = markOf(result, (deps.now ?? (() => new Date()))());
-  if (!mark || ctx.item.priority === CI_REPAIR_PRIORITY) return 'fallback';
+  if (!mark || (mark.kind !== 'dependency' && ctx.item.priority === CI_REPAIR_PRIORITY)) {
+    return 'fallback';
+  }
   try {
     const prisma = deps.prisma ?? (await defaultPrisma());
     const row = (await prisma.workflowQueueItem.findFirst({
@@ -95,8 +100,8 @@ async function tryPark(
       select: { themeId: true, result: true },
     })) as { themeId: number | null; result: string | null } | null;
     if (row?.themeId == null) return 'fallback';
-    // Other state in result (a repair continuation) would be lost under the mark.
-    if (!isParkableResult(row.result)) return 'fallback';
+    // Only the keys allowed for this kind may stay beside the mark.
+    if (!isParkableResult(row.result, mark.kind)) return 'fallback';
     const outcome = await (deps.park ?? parkAndReleaseSlot)(
       prisma,
       {
@@ -133,6 +138,33 @@ async function tryPark(
 }
 
 /**
+ * A prerequisite refusal that could not park: back to `queued` with no retry spent, and the task's
+ * own slot given back so the prerequisite can be selected. No mark is written — dequeue and the
+ * repair gates derive the wait from the dependency itself (slot/dependency-wait.ts).
+ */
+async function requeueDependencyWait(ctx: HoldSettleContext, deps: HoldSettleDeps): Promise<void> {
+  const { queue, item, currentStatus } = ctx;
+  // Only a write that applied proves the item is still ours; a stop that won keeps its slot logic.
+  if (!(await queue.updateStatus(item.id, 'queued', { currentPhase: currentStatus }))) return;
+  ctx.broadcast(item.id, item.taskId, 'execution_requeued', currentStatus);
+  log.info(
+    { taskId: item.taskId, phase: currentStatus },
+    '[WorkflowRunner] Waiting on a prerequisite — re-queued without spending a retry',
+  );
+  try {
+    const prisma = deps.prisma ?? (await defaultPrisma());
+    const slot = await resolveThemeSlot(prisma, item.taskId);
+    // A subtask's slot belongs to its parent.
+    if (slot.kind === 'enrolled' && slot.parentId == null) {
+      await releaseThemeSlot(prisma, slot.themeId, item.taskId, 'released');
+    }
+  } catch (err) {
+    // The item keeps its slot, is claimed again, and the refusal retries the park.
+    log.warn({ err, taskId: item.taskId }, '[WorkflowRunner] dependency slot release failed');
+  }
+}
+
+/**
  * Settle a held or failed advance. Returns false for a successful, non-held
  * advance, which the loop continues with.
  *
@@ -153,6 +185,11 @@ export async function settleHeldOrFailedAdvance(
     return false;
   }
   if ((await tryPark(ctx, result, deps)) === 'handled') return true;
+  // Task 1785: waiting for a prerequisite is not a failure, whether or not it could park.
+  if (!result.success && result.holdKind === 'dependency') {
+    await requeueDependencyWait(ctx, deps);
+    return true;
+  }
 
   // Another trigger already holds the task's execution lock and is
   // running this phase (the per-task mutex collapsed a duplicate). Do NOT

@@ -1,4 +1,9 @@
-import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
+import {
+  inspectZeroDiffTarget,
+  zeroDiffPrNumber,
+  type ZeroDiffReviewReceipt,
+  type ZeroDiffTarget,
+} from '../../../../services/workflow/zero-diff-pr-completion';
 /**
  * FileSave Verify Completion Gate
  *
@@ -38,6 +43,7 @@ export interface VerifyCompletionGateOutcome {
   conflictTask: { title: string | null; githubPrId: number | null } | null;
   isConflictResolutionTask: boolean;
   preferredBaseBranchForVerify: string | null;
+  zeroDiffTarget?: ZeroDiffTarget;
 }
 
 /**
@@ -62,7 +68,7 @@ export interface VerifyCompletionGateOutcome {
  * @returns Gate outcome + conflict-task classification + resolved base branch
  */
 export async function runVerifyCompletionGate(params: {
-  completionReceipt?: CompletionReviewReceipt;
+  completionReceipt?: ZeroDiffReviewReceipt;
   taskId: number;
   fileType: WorkflowFileType;
   newStatus: string | undefined;
@@ -76,20 +82,32 @@ export async function runVerifyCompletionGate(params: {
 
   const conflictTask =
     fileType === 'verify' && newStatus === 'verify_done'
-      ? await prisma.task
-          .findUnique({ where: { id: taskId }, select: { title: true, githubPrId: true } })
-          .catch(() => null)
+      ? await prisma.task.findUnique({
+          where: { id: taskId },
+          select: { title: true, githubPrId: true },
+        })
       : null;
   const isConflictResolutionTask =
     !!conflictTask &&
     conflictTask.githubPrId != null &&
     /^PR #\d+ の競合を解消/.test(conflictTask.title ?? '');
+  const claim = params.completionReceipt?.zeroDiffClaim;
+  const target =
+    claim || (await zeroDiffPrNumber(conflictTask?.title)) !== null
+      ? await inspectZeroDiffTarget(taskId)
+      : undefined;
+  const zeroDiffTarget = claim || target?.kind !== 'not_applicable' ? target : undefined;
 
   // Resolved once, shared by the completion gate and BOTH history-contamination
   // recovery call sites downstream (adversarial review / verification gate) — see
   // plan.md 申し送り: avoid recomputing resolvePreferredBaseBranch per branch.
   let preferredBaseBranchForVerify: string | null = null;
-  if (fileType === 'verify' && newStatus === 'verify_done' && !isConflictResolutionTask) {
+  if (
+    fileType === 'verify' &&
+    newStatus === 'verify_done' &&
+    !isConflictResolutionTask &&
+    !zeroDiffTarget
+  ) {
     const gateSession = await prisma.agentSession
       .findFirst({
         where: { config: { taskId }, worktreePath: { not: null } },
@@ -149,5 +167,6 @@ export async function runVerifyCompletionGate(params: {
     conflictTask,
     isConflictResolutionTask,
     preferredBaseBranchForVerify,
+    ...(zeroDiffTarget ? { zeroDiffTarget } : {}),
   };
 }

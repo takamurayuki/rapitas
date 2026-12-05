@@ -9,6 +9,7 @@
 import type { CommandEvidence } from '../agents/verification/command-evidence';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import type { SelfReviewResult } from './self-check/self-review-runner';
+import type { ContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 
 /** Why a completed job could not be confirmed (task 1583). */
 export type UnverifiableReason = 'inputs_changed' | 'fingerprint_unavailable';
@@ -40,6 +41,7 @@ export interface VerificationJobRecord extends MachineCheckFields {
   operation?: string;
   worktreePath?: string;
   revision?: string | null;
+  contentSnapshot?: ContentSnapshot | null;
   commands?: CommandEvidence[];
   changedFiles?: string[];
   fingerprintAtFinish?: string | null;
@@ -57,6 +59,7 @@ export interface StartPayload {
   operation?: string;
   worktreePath?: string;
   revision?: string | null;
+  contentSnapshot?: ContentSnapshot | null;
 }
 
 /** Payload of `verification_job_finished`. */
@@ -134,6 +137,7 @@ export function deriveRecord(
       operation: start.operation,
       worktreePath: start.worktreePath,
       revision: start.revision,
+      contentSnapshot: start.contentSnapshot,
       commands: finish.commands,
       changedFiles: finish.changedFiles,
       fingerprintAtFinish: finish.fingerprintAtFinish,
@@ -151,6 +155,7 @@ export function deriveRecord(
     operation: start.operation,
     worktreePath: start.worktreePath,
     revision: start.revision,
+    contentSnapshot: start.contentSnapshot,
   };
 }
 

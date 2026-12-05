@@ -250,6 +250,7 @@ services/workflow/auto-merge-checks.fail-closed.test.ts
 # without touching this file — the changed-tests gate would never pick it up.
 # Only the advisory full suite caught that on #1415.
 services/workflow/auto-merge-checks.test.ts
+services/workflow/auto-merge-checks.readers.test.ts
 services/goals/milestone-achievement.test.ts
 tests/routes/organization/goals-routes.test.ts
 tests/routes/organization/milestone-achievement-routes.test.ts
@@ -268,3 +269,13 @@ services/workflow/code-scanning/code-scanning-alerts.test.ts
 # Task 1722: per-file times of a timed-out test run reach the test check
 services/agents/verification/test-timing/test-file-timing.test.ts
 services/agents/verification/test-timing/test-file-timing.real-run.test.ts
+scripts/test-child-env.test.ts
+
+# Task 1787: no OS keyring call once Linux descriptor numbers reach select()'s limit
+utils/common/keyring-guard.test.ts
+utils/common/keyring-guard.call-sites.test.ts
+utils/common/keyring-guard.linux.test.ts
+
+# Task 1795: reads the real supervisor lesson document, so a removed heading or a
+# document over the size bound stops here instead of only in the advisory suite
+services/assistant/lessons-source.test.ts

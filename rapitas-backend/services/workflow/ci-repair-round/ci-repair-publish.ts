@@ -74,8 +74,8 @@ export interface CiRepairPublishDeps {
   push(cwd: string, branch: string): Promise<{ success: boolean; error?: string }>;
   record(input: RecordTransitionInput): Promise<void>;
   readWorkflowStatus(taskId: number): Promise<string | null>;
-  /** Conditional `status: blocked` write; may throw when it loses the CAS. */
-  block?(taskId: number): Promise<void>;
+  /** Conditional `status: blocked` write with its reason; may throw when it loses the CAS. */
+  block?(taskId: number, reason: string): Promise<void>;
   /** Hand back the task's `running` queue item so the runner stops advancing it. */
   releaseQueueItem?(taskId: number, outcome: CiRepairPublishOutcome): Promise<void>;
   /** Update the PR / re-run failed jobs for a no-diff round; true when the task was held. */

@@ -4,6 +4,8 @@ import type { CompletionReviewReceipt } from './requirement-replan-commit';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { writeBlockedTaskWithReasonInTx } from './blocked-task-write';
+import { isBlockedTaskConflict } from './blocked-write-support';
 
 /**
  * Block a reviewed task whose diff is empty, CAS on the receipt's version.
@@ -50,32 +52,25 @@ export async function blockReviewedEmptyDiff(
         });
         if (stop && (!execution?.startedAt || execution.startedAt <= stop.createdAt))
           throw new Error('Empty-diff block held: stop not resumed');
-        const updated = await tx.task.updateMany({
-          where: {
-            id: taskId,
+        await writeBlockedTaskWithReasonInTx(tx, {
+          taskId,
+          cause: 'verify_no_changes',
+          reason: reason || '実装の変更がないため停止しました',
+          actor: 'verifier',
+          phase: 'verify',
+          source: 'reviewed-empty-diff',
+          rowStatus: { fromStatus: atStatus, toStatus: atStatus },
+          invariantViolation: true,
+          invariantMessage:
+            'Verification passed without implementation changes or evidence justifying no change. Further verification is required.',
+          expected: {
             status: 'in-progress',
             workflowStatus: atStatus,
             updatedAt: receipt.evaluatedUpdatedAt,
           },
-          data: {
-            status: 'blocked',
-            updatedAt: new Date(Math.max(Date.now(), receipt.evaluatedUpdatedAt.getTime() + 1)),
-          },
-        });
-        if (updated.count !== 1) throw new Error('Empty-diff block held: task changed');
-        await tx.workflowTransition.create({
-          data: {
-            taskId,
-            fromStatus: atStatus,
-            toStatus: atStatus,
-            actor: 'verifier',
-            cause: 'verify_no_changes',
-            phase: 'verify',
-            metadata: JSON.stringify({ reason }),
-            invariantViolation: true,
-            invariantMessage:
-              'Verification passed without implementation changes or evidence justifying no change. Further verification is required.',
-          },
+        }).catch((err: unknown) => {
+          if (isBlockedTaskConflict(err)) throw new Error('Empty-diff block held: task changed');
+          throw err;
         });
       },
       { isolationLevel: 'Serializable' },

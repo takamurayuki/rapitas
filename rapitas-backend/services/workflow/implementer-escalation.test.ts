@@ -162,6 +162,25 @@ describe('測定値が読めないときは上げない', () => {
   });
 });
 
+describe('gpt-6.2-sol の2回の実行の実測を比べる', () => {
+  const SOL_62 = 'gpt-6.2-sol';
+  const runs = [run(0, SOL_62), run(10, SOL_62)];
+  const types = (n: number) => [check('typecheck', n)];
+  const failing = (n: number) => [testCheck(n, ['src/a.test.ts'])];
+
+  test.each<[string, Check[], Check[], string | null]>([
+    ['型検査 3→3', types(3), types(3), '3→3'],
+    ['型検査 3→5', types(3), types(5), '3→5'],
+    ['型検査 3→2', types(3), types(2), null],
+    ['型検査 0→0', types(0), types(0), null],
+    ['3→1 でも同じテストファイルが失敗', failing(3), failing(1), 'test.failureFiles'],
+  ])('%s', (_label, before, after, expected) => {
+    const r = judge(pair(before, after, CHANGED), runs);
+    if (expected === null) expect(r).toBeNull();
+    else expect(r?.reason).toContain(expected);
+  });
+});
+
 describe('同じ失敗テストファイル', () => {
   test('件数が減っても同じテストファイルが残れば上げる', () => {
     const r = judge(

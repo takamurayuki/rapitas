@@ -183,10 +183,9 @@ export interface IterationBudgetInput {
   /** False when the task's theme has auto-run disabled — mirrors detectStagnation's themeAutoRunEnabled gate. */
   themeAutoRunEnabled?: boolean | null;
   /**
-   * Start of the task's latest active stretch (see
-   * task-iteration-budget-active-clock.ts). The time axis measures from here,
-   * so wall-clock time spent unselected never counts as iterating; falls back
-   * to windowStartMs when absent.
+   * `nowMs` minus the time the task's executions actually worked in the window
+   * (see task-iteration-budget-active-clock.ts), so waits never count as
+   * iterating; falls back to windowStartMs when absent.
    */
   activeClockStartMs?: number;
   /**

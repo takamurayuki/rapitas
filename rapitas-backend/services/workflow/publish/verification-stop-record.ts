@@ -11,6 +11,7 @@ import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import type { GateOutcome } from '../../agents/verification/verification-gate';
 import { VERIFICATION_UNVERIFIABLE_HOLD_CAUSE } from '../blocked-task-policy';
+import { NOT_RECORD_ONLY } from '../record-only-causes';
 
 const log = createLogger('workflow:verification-stop');
 
@@ -223,7 +224,7 @@ export async function recordPublishGuardStop(
 export async function hasFreshVerificationStop(taskId: number): Promise<boolean> {
   try {
     const last = await prisma.workflowTransition.findFirst({
-      where: { taskId },
+      where: { taskId, ...NOT_RECORD_ONLY },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: { cause: true, createdAt: true },
     });

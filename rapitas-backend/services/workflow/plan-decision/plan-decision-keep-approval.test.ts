@@ -175,8 +175,9 @@ describe('keep overlapping other work', () => {
 });
 
 describe('keep does not skip the other gates', () => {
-  test('a protected path keeps the plan waiting', async () => {
-    await pause(declaring('.husky/pre-commit'));
+  // NOTE: An explicit protected file no longer holds (2026-12-05); a glob still does.
+  test('a whole-repo glob keeps the plan waiting', async () => {
+    await pause(declaring('**'));
 
     const result = await answer('keep');
 

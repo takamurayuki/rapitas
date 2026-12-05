@@ -658,6 +658,9 @@
       "blocked": "ブロック中"
     },
     "taskCard": {
+      "copyTaskId": "タスクIDをコピー",
+      "taskIdCopied": "コピーしました",
+      "taskIdLabel": "タスクID",
       "retryFailed": "再実行への切り替えに失敗しました",
       "protectedBadge": "保護されたタスク（削除不可）",
       "recurringBadge": "繰り返しタスク",
@@ -4546,7 +4549,6 @@
     "typeBug": "バグ",
     "typeRefactor": "リファクタ",
     "typeSecurity": "セキュリティ",
-    "typePerf": "パフォーマンス",
     "typeOther": "その他",
     "severityUrgent": "緊急",
     "severityHigh": "高",
@@ -6954,7 +6956,7 @@
         "interrupted": "中断"
       },
       "unverifiable": "検証は未確定です",
-      "stale": "古い結果です（この後に HEAD が進んでいます）",
+      "stale": "古い結果です（この後にコードが変わっています）",
       "checkCounts": "チェック: 通過 {passed}、失敗 {failed}、判定不能 {unknown}",
       "testPassed": "テストの通過ケース数: {count}",
       "testPassedUnrecorded": "テストの通過ケース数: 記録なし",

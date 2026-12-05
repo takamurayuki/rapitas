@@ -19,7 +19,7 @@ const DECISION_KINDS = ['protectedPathPr', 'specDecision', 'securitySpec', 'budg
 type DecisionKind = (typeof DECISION_KINDS)[number];
 
 /** Mirrors the backend `DecisionPrRef`. */
-interface DecisionPr {
+export interface DecisionPr {
   number: number;
   repository: string;
   headSha: string;
@@ -28,7 +28,7 @@ interface DecisionPr {
 }
 
 /** Mirrors the backend `DecisionItem`. */
-interface DecisionItem {
+export interface DecisionItem {
   taskId: number;
   kind: DecisionKind;
   summary: string;
@@ -68,8 +68,13 @@ interface ApprovalProps {
   onHeadChanged: (changed: boolean) => void;
 }
 
-/** Approve one PR head: a button, then a confirmation naming what would merge. */
-function ProtectedPrApproval({ taskId, pr, onChanged, onHeadChanged }: ApprovalProps) {
+/**
+ * Approve one PR head: a button, then a confirmation naming what would merge.
+ * Also used on the task page (ProtectedPrApprovalBanner).
+ *
+ * @param props - Task, PR head and refresh callbacks / 対象のタスク・PR と再取得
+ */
+export function ProtectedPrApproval({ taskId, pr, onChanged, onHeadChanged }: ApprovalProps) {
   const t = useTranslations('rapiDecisionApproval');
   const [confirming, setConfirming] = useState(false);
   const [state, setState] = useState<'idle' | 'sending' | 'approved'>('idle');

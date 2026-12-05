@@ -14,7 +14,7 @@ import {
 } from './forbidden-change-plan-hold';
 import { findProtectedPlanPaths } from './protected-plan-paths';
 import { isHeldForBreadth } from './plan-breadth/plan-breadth-records';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { NOT_RECORD_ONLY } from './record-only-causes';
 
 const log = createLogger('workflow:plan-human-hold');
 
@@ -46,8 +46,8 @@ function summarize(paths: string[]): string {
 
 /**
  * Whether this task's plan needs a human before it may be approved. Fails CLOSED
- * on a read error: nothing after plan approval asks a human about protected
- * paths. A task with no plan row yet is not held, because the effective
+ * on a read error. Explicit protected files do not hold (the PR waits for a
+ * person at merge); a glob over protected paths does. A task with no plan row yet is not held, because the effective
  * auto-approve setting is also asked before the plan is saved.
  *
  * @param taskId - Task whose plan is judged. / 対象タスク
@@ -70,7 +70,10 @@ export async function resolvePlanHumanHold(taskId: number): Promise<PlanHumanHol
     log.warn({ err, taskId }, '[plan-human-hold] plan unreadable — holding auto-approval');
     unreadable = true;
   }
-  const other = !!schemaHold || unreadable || protectedPaths.length > 0;
+  // NOTE: Since 2026-12-05 (user decision) a protected file named explicitly no
+  // longer holds the plan: a person still approves the PR before auto-merge
+  // (auto-merge-task-guard.ts). A glob such as `**` still holds — it names no file.
+  const other = !!schemaHold || unreadable || protectedPaths.some((p) => p.includes('*'));
   if (!other && !broad) return null;
 
   const schemaPaths = schemaHold?.paths ?? [];
@@ -139,7 +142,7 @@ export async function recordPlanHumanHold(taskId: number, hold: PlanHumanHold): 
     // Read BEFORE recording: a re-save/heal re-records the hold, and must not re-notify.
     const previous = await prisma.workflowTransition
       .findFirst({
-        where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+        where: { taskId, ...NOT_RECORD_ONLY },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { cause: true },
       })

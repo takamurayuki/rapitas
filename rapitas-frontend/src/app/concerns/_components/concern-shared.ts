@@ -5,9 +5,10 @@
  * Imported by ConcernsClient (filters / add form) and ConcernCard (rendering).
  */
 
-import { Bug, Wrench, ShieldAlert, Gauge, CircleDot } from 'lucide-react';
+import { Bug, Wrench, ShieldAlert, CircleDot } from 'lucide-react';
 
-export type ConcernType = 'bug' | 'refactor' | 'security' | 'perf' | 'other';
+// NOTE: 'perf' was retired on 2026-12-05; the backend reads legacy rows as 'other'.
+export type ConcernType = 'bug' | 'refactor' | 'security' | 'other';
 export type ConcernSeverity = 'urgent' | 'high' | 'medium' | 'low';
 export type ConcernStatus = 'open' | 'task_created' | 'dismissed' | 'resolved';
 
@@ -59,21 +60,16 @@ export const TYPE_META: Record<ConcernType, { icon: typeof Bug; badge: string }>
     icon: ShieldAlert,
     badge: 'bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300',
   },
-  perf: {
-    icon: Gauge,
-    badge: 'bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300',
-  },
   other: {
     icon: CircleDot,
     badge: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300',
   },
 };
-export const TYPE_ORDER: ConcernType[] = ['bug', 'refactor', 'security', 'perf', 'other'];
+export const TYPE_ORDER: ConcernType[] = ['bug', 'refactor', 'security', 'other'];
 export const TYPE_LABEL_KEY: Record<ConcernType, string> = {
   bug: 'typeBug',
   refactor: 'typeRefactor',
   security: 'typeSecurity',
-  perf: 'typePerf',
   other: 'typeOther',
 };
 

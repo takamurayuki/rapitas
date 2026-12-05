@@ -10,6 +10,8 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { resolveTaskWorkflowState, resolveTaskForPlanApproval } from '../task/task-resolver';
 import { isNonRunnableTaskSkip } from './queue-skip-policy';
+import { createRunScope } from './publish/publication-activity';
+import { abandonTimedOutRun } from '../scheduling/auto-restart-merged-code/abandoned/abandoned-run';
 import type { WorkflowRole, WorkflowAdvanceResult } from './workflow-types';
 import type { TaskWorkflowState } from '../task/task-resolver';
 
@@ -107,7 +109,8 @@ export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
 }
 
 /**
- * Race a phase's advanceWorkflow call against its timeout backstop.
+ * Race a phase's advanceWorkflow call against its timeout backstop. The timeout
+ * only stops the wait, so the run it leaves behind is marked abandoned.
  *
  * @param orchestrator - Orchestrator exposing advanceWorkflow. / ワークフロー進行を持つオーケストレータ
  * @param taskId - Task whose phase is advancing. / 進行対象タスクID
@@ -124,14 +127,22 @@ export async function raceWorkflowAdvance(
   // before silence, the hang is inside advanceWorkflow — between this log and
   // the next stage log (preflight done → overlap guard → prepare → probe).
   log.info({ taskId, phaseTimeoutMs }, '[WorkflowRunner] Advancing workflow (race armed)');
-  const executionPromise = orchestrator.advanceWorkflow(taskId);
+  const scope = createRunScope(taskId);
+  const executionPromise = scope.run(() => orchestrator.advanceWorkflow(taskId));
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => {
+    timer = setTimeout(() => {
+      try {
+        abandonTimedOutRun(taskId, scope);
+      } catch (err) {
+        log.warn({ err, taskId }, '[WorkflowRunner] Failed to mark the timed-out run abandoned');
+      }
       const mins = Math.round(phaseTimeoutMs / 60000);
       reject(new Error(`Phase execution timeout for task ${taskId} (${mins} minutes)`));
     }, phaseTimeoutMs);
   });
-  return Promise.race([executionPromise, timeoutPromise]);
+  // A run that settled in time must not be marked later by a timer left armed.
+  return Promise.race([executionPromise, timeoutPromise]).finally(() => clearTimeout(timer));
 }
 
 /**

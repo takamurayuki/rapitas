@@ -96,8 +96,8 @@ function followUpsOf(meta: Record<string, unknown>): number[] {
   return Array.isArray(ids) ? ids.filter((n): n is number => Number.isSafeInteger(n)) : [];
 }
 
-// One line and capped; `|` is escaped later at render time so the cut can
-// never split an escape sequence.
+// One line and capped; `\` and `|` are escaped later at render time so the cut
+// can never split an escape sequence.
 function excerpt(text: string): string {
   const chars = [...text.replace(/\s+/g, ' ').trim()];
   return chars.length > MAX_TEXT_CHARS
@@ -190,7 +190,7 @@ function idList(ids: number[]): string {
   return ids.length > MAX_LISTED_IDS ? `${shown} ほか ${ids.length - MAX_LISTED_IDS}件` : shown;
 }
 
-const cell = (text: string) => text.replace(/\|/g, '\\|');
+const cell = (text: string) => text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 const row = (cells: Array<string | number>) => `| ${cells.join(' | ')} |`;
 const countWithIds = (ids: number[]) =>
   `${ids.length}件${ids.length > 0 ? `（${idList(ids)}）` : ''}`;

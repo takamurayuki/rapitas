@@ -16,6 +16,7 @@ import { formatDate } from '@/utils/date';
 import type { TaskCardHook } from '../useTaskCard';
 import TaskCardSubtaskProgress from '../TaskCardSubtaskProgress';
 import TaskCardAutoRunQueueBadge from '../TaskCardAutoRunQueueBadge';
+import { TaskIdChip } from '../../task-id/TaskIdChip';
 
 interface TaskCardMetaRowProps {
   task: Task;
@@ -34,6 +35,8 @@ export function TaskCardMetaRow({ task, tc }: TaskCardMetaRowProps) {
     // Subtask progress + meta badges
     // NOTE: flex-wrap + min-w-0 で狭幅時にバッジを折返し、横スクロールを防ぐ
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400 min-w-0">
+      {/* NOTE: The ID leads this secondary row, not the title, so titles stay left-aligned and read first. */}
+      <TaskIdChip id={task.id} className="-ml-1" />
       {/* Elapsed time for a running/waiting agent — the #1 operator blind
           spot: a spinner alone doesn't say whether an agent has been
           stuck for 30s or 30min. */}

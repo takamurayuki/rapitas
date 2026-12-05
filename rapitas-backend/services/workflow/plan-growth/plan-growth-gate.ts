@@ -5,9 +5,10 @@
  * 1622): auto-approval, the runner's auto-approval and the approve-plan button.
  * A version grown past its baseline is not approved unless a person approved
  * it from the UI, a person or the supervisor kept that very version on the
- * plan/decision question (task 1750), a person's own input widened it, or the
- * model judged the growth a fix of the task's purpose; otherwise it is carved out, or,
- * after two carve-outs, held for a person. Recording the baseline after an
+ * plan/decision question (task 1750), a person's or the supervisor's input
+ * widened it (task 1776), or the model judged the growth a fix of the task's
+ * purpose; otherwise it is carved out, or, after two carve-outs, held for a
+ * person. Recording the baseline after an
  * approval is the caller's (recordPlanBaseline).
  */
 import { prisma } from '../../../config';
@@ -64,9 +65,14 @@ function parse(raw: string | null): Record<string, unknown> {
   }
 }
 
+// NOTE: Strict allow-lists: only a person or the supervisor (task 1776) may
+// widen a plan. Delegated (Rapi) and auto-adopted inputs are deliberately absent.
+const SCOPE_ANSWER_LABELS: ReadonlySet<string> = new Set(['ユーザー選択', 'オペレーター代理回答']);
+const SCOPE_REVISION_SOURCES: ReadonlySet<string> = new Set(['ユーザー', 'オペレーター']);
+
 /**
  * The latest scope-changing input since the last approval (d2), and whether a
- * person gave it. Strict allow-list: an unknown label is not a person.
+ * person or the supervisor gave it (`byUser`). An unknown label is neither.
  */
 async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUser: boolean }> {
   const approved = await prisma.workflowTransition.findFirst({
@@ -88,14 +94,16 @@ async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUse
   if (row.cause === REVISION_CAUSE) {
     const label = typeof meta.source === 'string' ? meta.source : null;
     const text = typeof meta.instruction === 'string' ? meta.instruction : '';
-    return { origin: { kind: 'revision', label, text }, byUser: label === 'ユーザー' };
+    const byUser = label !== null && SCOPE_REVISION_SOURCES.has(label);
+    return { origin: { kind: 'revision', label, text }, byUser };
   }
   const label = typeof meta.sourceLabel === 'string' ? meta.sourceLabel : null;
   const answer = meta.operatorAnswer as { answer?: unknown } | undefined;
   const text = typeof answer?.answer === 'string' ? answer.answer : '';
   // NOTE: A `keep` allows only the version it kept (readKeptPlans), never as
   // user input: otherwise it would also allow a later rewrite.
-  const byUser = label === 'ユーザー選択' && !isKeepSelection(meta.selections);
+  const byUser =
+    label !== null && SCOPE_ANSWER_LABELS.has(label) && !isKeepSelection(meta.selections);
   return { origin: { kind: 'question_answer', label, text }, byUser };
 }
 

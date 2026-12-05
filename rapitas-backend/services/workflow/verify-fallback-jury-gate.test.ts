@@ -133,7 +133,19 @@ describe('runFallbackJuryGate', () => {
     repair.mockResolvedValueOnce({ bounced: false });
     const out = await runFallbackJuryGate(params());
     expect(out).toEqual({ stop: true, phaseStatus: 'in_progress' });
-    expect(writeBlockedTask).toHaveBeenCalled();
+    expect(writeBlockedTask).toHaveBeenCalledTimes(1);
+    expect(recordTransition).toHaveBeenCalledTimes(1);
+    expect(recordTransition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cause: 'adversarial_review_failed',
+        sessionId: 3,
+        metadata: expect.objectContaining({
+          source: 'cli_epilogue',
+          reason: expect.any(String),
+          taskStatusTo: 'blocked',
+        }),
+      }),
+    );
   });
 
   test('a stale verdict stops without bouncing, blocking or recording', async () => {

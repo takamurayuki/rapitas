@@ -53,6 +53,24 @@ export type CommandGate = {
 export type GateEntry = TestSuiteGate | CommandGate;
 
 /**
+ * Environment every gate and shuffle `bun test` child gets: no session bus and a
+ * dummy encryption key, so a child never depends on the host's keyring or on
+ * generating a key.
+ *
+ * NOTE: Do not remove (tasks 1784, 1787). On Linux the keyring binding waits for
+ * D-Bus with select(), which breaks at descriptor 1024 and above, and a long
+ * `bun test --isolate` run passes that number. The product then skips the keyring
+ * and, with no key in the environment or in a key file, throws instead of
+ * generating one. The key here is not a secret; the paths without a key in the
+ * environment are covered by the keyring-guard and encryption-key-resolver tests,
+ * which clear or override it themselves.
+ */
+export const TEST_CHILD_ENV: Readonly<Record<string, string>> = {
+  DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent',
+  ENCRYPTION_KEY: '0'.repeat(64),
+};
+
+/**
  * Central registry of all CI gate definitions for rapitas-backend.
  * Registering a gate here makes it runnable via `bun scripts/run-gate.ts <id>`.
  */
@@ -69,6 +87,7 @@ export const GATES: readonly GateEntry[] = [
     // nearest 5%. Raise via the ADR's ratchet; if this fails, add tests for
     // the affected module — do not lower the floor.
     coverageFloor: { linesPct: 40, functionsPct: 50 },
+    env: { ...TEST_CHILD_ENV },
   },
   {
     kind: 'test-suite',
@@ -84,6 +103,7 @@ export const GATES: readonly GateEntry[] = [
     // same reason: there is nothing to measure without '--coverage', and a
     // floor that cannot be computed is a gate that cannot fail.
     args: ['--isolate'],
+    env: { ...TEST_CHILD_ENV },
   },
   {
     kind: 'test-suite',
@@ -99,6 +119,7 @@ export const GATES: readonly GateEntry[] = [
     // explicitly before invoking this gate; this mirrors that so local runs match CI.
     // RAPITAS_DB_PROVIDER forces the ORM to SQLite mode.
     env: {
+      ...TEST_CHILD_ENV,
       RAPITAS_DB_PROVIDER: 'sqlite',
       DATABASE_URL: 'file:./rapitas-ci.db',
     },

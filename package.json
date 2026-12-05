@@ -48,8 +48,6 @@
     "worktree:setup": "node scripts/setup-worktree.cjs",
     "worktree:check": "node scripts/setup-worktree.cjs --check",
     "worktree:teardown": "node scripts/setup-worktree.cjs --teardown",
-    "perf": "node scripts/measure-performance.cjs",
-    "perf:ci": "node scripts/measure-performance.cjs --ci",
     "prepare": "husky"
   },
   "devDependencies": {

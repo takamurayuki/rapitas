@@ -13,6 +13,7 @@ import { buildRoleContext } from './workflow-context-builder';
 import type { RoleTransition, WorkflowMode, WorkflowStatus } from './workflow-types';
 import type { ResolvedTask } from './workflow-orchestrator-preflight';
 import { routeModelForRole } from './role-route-inputs';
+import { PromptSections, registerContextSections } from './resume-prompt/prompt-sections';
 
 const log = createLogger('workflow-orchestrator');
 
@@ -33,12 +34,23 @@ export async function buildExecutionContext(
   language: 'ja' | 'en',
   workflowMode: WorkflowMode,
 ): Promise<string> {
-  let context = await buildRoleContext(taskId, transition.role, task, language, workflowMode);
+  // Task 1779: the parts are remembered so a resumed session gets only changes.
+  const sections = new PromptSections();
+  let context = await buildRoleContext(
+    taskId,
+    transition.role,
+    task,
+    language,
+    workflowMode,
+    sections,
+  );
   const provider = getDbProvider();
-  context +=
+  context += sections.add(
+    'environment',
     language === 'ja'
       ? `\n\n## 実行環境\n稼働中のRapitasバックエンドのDBプロバイダー: ${provider}\nRapitas自体を変更する場合、この実環境への互換性も検証してください。別の対象プロジェクトのDBはそのプロジェクトの設定から確認してください。`
-      : `\n\n## Runtime environment\nActive Rapitas backend database provider: ${provider}\nWhen changing Rapitas itself, verify compatibility with this running environment. For a different target project, determine its database from that project's configuration.`;
+      : `\n\n## Runtime environment\nActive Rapitas backend database provider: ${provider}\nWhen changing Rapitas itself, verify compatibility with this running environment. For a different target project, determine its database from that project's configuration.`,
+  );
 
   // Human-approved prompt-evolution addendum for this role (proposed by the
   // weekly evolution pipeline, approved on /system-prompts). Appended at the
@@ -48,7 +60,10 @@ export async function buildExecutionContext(
     const { getApprovedRoleAddendum } = await import('../self-learning/prompt-evolution-worker');
     const addendum = await getApprovedRoleAddendum(transition.role, taskId);
     if (addendum) {
-      context += `\n\n## 承認済みの改善ガイダンス(プロンプト進化)\n\n${addendum}`;
+      context += sections.add(
+        'approvedGuidance',
+        `\n\n## 承認済みの改善ガイダンス(プロンプト進化)\n\n${addendum}`,
+      );
       // Observability: role-evidence success rates before/after this line
       // starts appearing are the evolution's measured effect.
       log.info(
@@ -70,7 +85,10 @@ export async function buildExecutionContext(
       await import('../self-learning/experiment-loop/experiment-store');
     const experimentAddendum = await getActiveExperimentAddendum(transition.role);
     if (experimentAddendum) {
-      context += `\n\n## 実験中の改善ガイダンス(未承認・効果測定中)\n\n${experimentAddendum}`;
+      context += sections.add(
+        'experimentGuidance',
+        `\n\n## 実験中の改善ガイダンス(未承認・効果測定中)\n\n${experimentAddendum}`,
+      );
       log.info(
         { taskId, role: transition.role },
         '[experiment] Active-experiment addendum injected into role context',
@@ -80,6 +98,9 @@ export async function buildExecutionContext(
     // Experiment injection must never block the run.
   }
 
+  if (transition.role === 'implementer' || transition.role === 'verifier') {
+    registerContextSections(context, sections.list());
+  }
   return context;
 }
 

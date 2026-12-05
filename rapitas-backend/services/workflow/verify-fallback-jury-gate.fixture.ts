@@ -23,13 +23,32 @@ const workflowFileFindFirst = mock(
   async (_a: unknown): Promise<{ sha256: string } | null> => ({ sha256: state.verifySha }),
 );
 const sessionFindFirst = mock(async (_a: unknown) => ({ worktreePath: '/wt/from-session' }));
-mock.module('../../config', () => ({
-  prisma: {
-    task: { findUnique: taskFindUnique },
-    workflowFile: { findFirst: workflowFileFindFirst },
-    agentSession: { findFirst: sessionFindFirst },
+// A hold runs through the real aggregate writer: `writeBlockedTask` is its task update and the
+// row it writes reaches `recordTransition` like the other rows.
+const writeBlockedTask = mock(async (_a: unknown) => ({}));
+const db = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(db),
+  task: {
+    update: writeBlockedTask,
+    findUnique: async (a: unknown) => ({
+      ...(await taskFindUnique(a)),
+      updatedAt: new Date(0),
+      status: 'in-progress',
+      workflowStatus: 'in_progress',
+    }),
   },
+  workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) =>
+      recordTransition({ ...data, metadata: JSON.parse(data.metadata as string) }),
+  },
+  workflowFile: { findFirst: workflowFileFindFirst },
+  agentSession: { findFirst: sessionFindFirst },
+};
+// The gate reads `task.findUnique` directly too, so it keeps the unwrapped mock.
+mock.module('../../config', () => ({
+  prisma: { ...db, task: { ...db.task, findUnique: taskFindUnique } },
 }));
+mock.module('../../config/database', () => ({ prisma: db }));
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
@@ -98,8 +117,6 @@ mock.module('./verify-self-repair', () => ({ attemptVerifyRepair: repair }));
 
 const recordTransition = mock(async (_t: unknown) => {});
 mock.module('./transition-recorder', () => ({ recordTransition }));
-const writeBlockedTask = mock(async () => {});
-mock.module('./blocked-task-write', () => ({ writeBlockedTask }));
 const markFailed = mock(async () => {});
 mock.module('./publish/mark-latest-execution-failed', () => ({
   markLatestExecutionFailed: markFailed,
