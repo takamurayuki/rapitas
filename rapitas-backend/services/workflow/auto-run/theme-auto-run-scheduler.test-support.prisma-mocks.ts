@@ -6,6 +6,13 @@
  * file-size limit (task 1669).
  */
 import { mock } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// NOTE: the start guards read the restart-wait file from the data dir; without an empty one these
+// tests fail whenever the running server is waiting for a restart.
+process.env.RAPITAS_DATA_DIR = mkdtempSync(join(tmpdir(), 'rapitas-scheduler-test-'));
 
 // ---------------------------------------------------------------------------
 // Silent logger (mirrors the shape used elsewhere: info/warn/error/debug)
