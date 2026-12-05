@@ -310,6 +310,33 @@ describe('受入条件5: 関連度の上限・下限と記録', () => {
   });
 });
 
+describe('記録を止める指定（task 1793）', () => {
+  const target = { kind: 'question' as const, text: Q };
+
+  test('record: false は根拠を返すが memory_recall_attempt を書かない', async () => {
+    fullDb();
+    const bundle = await gatherDecisionEvidence(target, { now: NOW, record: false });
+    expect(bundle.status).toBe('ok');
+    expect(bundle.recorded).toBe(false);
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  test('回答の入口の recordEvidence: false も書かない', async () => {
+    fullDb();
+    const block = { questions: [{ id: 'Q1', summary: Q, options: [{ key: 'A', label: 'a' }] }] };
+    const r = await answerQuestionWithEvidence({
+      questionMarkdown: `${Q}\n\`\`\`json:options\n${JSON.stringify(block)}\n\`\`\``,
+      useKnowledge: true,
+      recordEvidence: false,
+      chooser: async () => '{"selections":[{"questionId":"Q1","selectedKey":"A"}]}',
+      lessonsReader: async () => ({ status: 'ok' as const, text: '教訓', headings: [] }),
+      now: NOW,
+    });
+    expect(r.outcome).toBe('answered');
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+});
+
 describe('受入条件3: 食い違いの相手も読む', () => {
   test('相手の行を読み、組として両方を示し、新しいほうを採る', async () => {
     setDb({
