@@ -126,8 +126,10 @@ describe('normalizeRepairReason', () => {
     ['{"runId":"%"}', '55', '56'],
     ['jobId: % / run id % ', 'a1', 'b2'],
     ['executionId %, session id %.', '331', '332'],
-    ['run % was interrupted', '90211', '90388'],
-    ['ジョブ % は失敗', '41', '42'],
+    ['run #% was interrupted', '90211', '90388'],
+    ['ジョブ #% は失敗', '41', '42'],
+    ['job % recorded no passed-test count', '41', '42'],
+    ['job % changes documentation only, so lint must have run', '41', '42'],
     ['ジョブID: % / 実行ID=%', '41', '42'],
     ['https://github.com/o/r/actions/runs/%/job/% failed', '37212345678', '37299999999'],
     ['«job % has no passing run» tail', '1700000000001', '1700000000002'],
@@ -147,6 +149,41 @@ describe('normalizeRepairReason', () => {
   ])('ID の位置でない違いは別の理由になる: %s', (_name, a, b) => {
     expect(normalizeRepairReason(a)).not.toBe(normalizeRepairReason(b));
   });
+
+  // A number after a bare noun can be a count; erasing it would stop a task that is progressing.
+  const COUNT_SHAPES = [
+    'run % times without success',
+    'Failed to run % tests',
+    'Could not run % checks',
+    'run % failed',
+    'tests run % has 1 failure',
+    'job % times',
+    'retried the job % times',
+    'execution % retries left',
+    'session % messages lost',
+    'ジョブ % 件が失敗',
+    'ジョブ%個が残った',
+    '実行 % 回で失敗',
+    'run id missing in % places',
+    'src/jobs/%/x failed',
+    '/api/runs/% returned 500',
+  ];
+
+  test.each(COUNT_SHAPES)('件数の位置は残す: %s', (shape) => {
+    const values = ['3', '4', '1000', '1001', '1200', '70000', '80000', '90000', '1000000'];
+    const keys = values.map((v) => normalizeRepairReason(shape.replace('%', v)));
+    expect(new Set(keys).size).toBe(values.length);
+  });
+
+  test.each(['run % tests', 'job % failed', 'ジョブ % は失敗'])(
+    '数字を含む名前は残す: %s',
+    (shape) => {
+      const keys = ['e2e', 'i18n', 'utf8', 'sha1'].map((v) =>
+        normalizeRepairReason(shape.replace('%', v)),
+      );
+      expect(new Set(keys).size).toBe(4);
+    },
+  );
 
   test('引用の120字で末尾が欠けた UUID も同じ理由になる', () => {
     // The quote cuts the line at 120 chars, here in the middle of the id.

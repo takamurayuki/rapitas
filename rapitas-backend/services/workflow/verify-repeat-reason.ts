@@ -42,26 +42,36 @@ const wholeWord = (source: string, flags = 'g') =>
   new RegExp(`${WORD_START}(?:${source})${WORD_END}`, flags);
 
 /**
- * Run and job ids need not be UUIDs, so whatever stands in an id position and holds a digit is
- * per-run. The position decides, not the shape: a bare number elsewhere stays a count.
+ * Run and job ids need not be UUIDs. A value is an id only where something SAYS so: an id label,
+ * `#`, a CI URL, or a sentence verify-claim builds around its runId. A bare noun is not enough
+ * (`run 1200 tests`, `job e2e failed`): erasing a count stops a task that is progressing, while
+ * keeping an unknown id only leaves it to the existing cutoffs and attempt limit.
  */
-const ID_TOKEN = String.raw`(?=[A-Za-z0-9_-]*\d)`;
-const ID_TAIL = String.raw`[A-Za-z0-9_-]+(?:\.\d+)*${WORD_END}`;
-const afterKeyword = (keyword: string, token = `${ID_TOKEN}${ID_TAIL}`) =>
-  new RegExp(String.raw`(${keyword})(["'\s:=#]+)${token}`, 'gi');
+const ID_TOKEN = String.raw`(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+(?:\.\d+)*${WORD_END}`;
+const afterMarker = (marker: string) =>
+  new RegExp(String.raw`(${marker})(["'\s:=#]+)${ID_TOKEN}`, 'gi');
+
+/** What verify-claim writes right after `job <runId>` (verify-claim*.ts). */
+const CLAIM_PREDICATE = [
+  'status is ',
+  'measured ok=',
+  'has no passing',
+  'recorded no passed-test',
+  'changes documentation only',
+].join('|');
 
 const ID_VALUES: Replacements = [
   [
-    afterKeyword(
+    afterMarker(
       String.raw`(?:run|job|execution|session)[ _-]?id|(?:ジョブ|実行)\s?ID|job found is`,
     ),
     '$1$2<id>',
   ],
-  [afterKeyword(String.raw`\b(?:job|execution)|ジョブ`), '$1$2<id>'],
-  // Bare `run` also counts things (`run 3 times`), so only a long token is an id there.
-  [afterKeyword(String.raw`\brun`, `(?=[A-Za-z0-9_-]{4})${ID_TOKEN}${ID_TAIL}`), '$1$2<id>'],
-  // CI URLs. Six digits or more, so a short numbered directory stays part of its path.
-  [/(\/(?:runs|jobs?)\/)\d{6,}(?![\w.])/g, '$1<id>'],
+  [afterMarker(String.raw`(?:\b(?:run|job|execution|session)|ジョブ)\s*(?=#)`), '$1$2<id>'],
+  [new RegExp(String.raw`\b(job )${ID_TOKEN}(?= (?:${CLAIM_PREDICATE}))`, 'g'), '$1<id>'],
+  // GitHub Actions run and job URLs, in this order: the job rule reads the replaced run id.
+  [/(\/actions\/runs\/)\d+(?![\w.])/g, '$1<id>'],
+  [/(\/actions\/runs\/<id>\/job\/)\d+(?![\w.])/g, '$1<id>'],
 ];
 
 /**

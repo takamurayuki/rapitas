@@ -291,6 +291,17 @@ describe('attemptVerifyRepair same reason in a row (task 1797)', () => {
     expect(cutoffRow().metadata.repeatedReasonCount).toBe(3);
   });
 
+  test.each<[string, string[]]>([
+    ['run %s times without success', ['1000', '1001', '1002']],
+    ['Failed to run %s tests', ['1200', '1100', '1000']],
+    ['Could not run %s checks', ['90000', '80000', '70000']],
+  ])('件数が変わる理由は数え直して止めない（受入基準3）: %s', async (shape, counts) => {
+    const [first, second, third] = counts.map((n) => shape.replace('%s', n));
+    const r = await attempt(third, rows(first, second));
+    expect(r.repeatedReasonCutoff).toBeUndefined();
+    expect(r.bounced).toBe(true);
+  });
+
   test('引用の無い理由も3回目で止まる', async () => {
     const dirty = 'PR #1718 が競合しています (mergeStateStatus=DIRTY)';
     const r = await attempt(dirty, rows(dirty, dirty));
