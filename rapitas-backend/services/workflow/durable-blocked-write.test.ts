@@ -178,11 +178,38 @@ describe('writeBlockedStatusDurable', () => {
       },
     });
     expect(result).toBe(false);
-    expect(transitionCreateMock).toHaveBeenCalledTimes(2);
+    // Two atomic attempts, then the best-effort failure row and its one retry.
+    expect(transitionCreateMock).toHaveBeenCalledTimes(4);
     expect(log.error.mock.calls[0][0]).toMatchObject({ taskId: 5, cause: 'some_check_failed' });
     await new Promise((resolve) => setTimeout(resolve, 0));
     const [params] = createNotificationMock.mock.calls[0] as [Record<string, unknown>];
     expect(params.metadata).toMatchObject({ taskId: 5, cause: 'some_check_failed' });
+  });
+
+  test.each([
+    ['records one row without taskStatusTo', undefined, 1],
+    ['adds no row when the cause is already recorded', 'some_check_failed', 0],
+  ])('when both hold attempts fail it %s', async (_label, alreadyRecordedCause, rows) => {
+    updateMock.mockRejectedValue(new Error('update failed'));
+    await writeBlockedStatusDurable({
+      taskId: 7,
+      log: noopLog(),
+      source: 'TestCaller',
+      notification: { title: 't', message: 'm' },
+      reason: {
+        cause: 'some_check_failed',
+        reason: 'check X failed',
+        actor: 'system',
+        source: 'x',
+        alreadyRecordedCause,
+      },
+    });
+    expect(transitionCreateMock).toHaveBeenCalledTimes(rows);
+    if (!rows) return;
+    const [args] = transitionCreateMock.mock.calls[0] as [{ data: { metadata: string } }];
+    const metadata = JSON.parse(args.data.metadata);
+    expect(metadata).toMatchObject({ reason: 'check X failed', blockWriteFailed: true });
+    expect(metadata).not.toHaveProperty('taskStatusTo');
   });
 
   test('reason を省略すると従来どおり行を書かずトランザクションも使わないこと', async () => {

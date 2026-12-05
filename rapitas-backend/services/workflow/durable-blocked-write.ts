@@ -3,6 +3,7 @@ import {
   writeBlockedTaskWithReason,
   type BlockedTaskReason,
 } from './blocked-task-write';
+import { recordUnheldBlockReason } from './blocked-write-support';
 /**
  * Durable Blocked-Status Write
  *
@@ -52,12 +53,14 @@ export async function writeBlockedStatusDurable(
 ): Promise<boolean> {
   const { taskId, log, source, notification, reason } = options;
   const cause = reason ? { cause: reason.cause } : {};
+  let lastError: unknown;
   const attempt = async () => {
     try {
       if (reason) await writeBlockedTaskWithReason(prisma, { taskId, ...reason });
       else await writeBlockedTask(prisma, taskId);
       return true;
-    } catch {
+    } catch (err) {
+      lastError = err;
       return false;
     }
   };
@@ -71,6 +74,11 @@ export async function writeBlockedStatusDurable(
     { taskId, source, ...cause },
     `[${source}] status=blocked write failed twice — loop may re-enter; escalating`,
   );
+  // The decision stays on record (latest-row vetoes and cause counts) even though the hold did
+  // not land. A caller that recorded the cause itself already has that row.
+  if (reason && !reason.alreadyRecordedCause) {
+    await recordUnheldBlockReason({ taskId, ...reason }, lastError);
+  }
   // Dynamic import mirrors the pre-existing orchestrator pattern (avoids a
   // routes/services import cycle) — best-effort, must never throw.
   import('../communication/notification-service')
