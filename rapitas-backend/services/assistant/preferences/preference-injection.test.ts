@@ -38,12 +38,7 @@ mock.module('../../../utils/ai-client', () => ({
 const { confirmPreference, correctPreference, createPreferenceCandidate, rejectPreference } =
   await import('./preference-store');
 const { confirmationMarker } = await import('./preference-guard');
-const {
-  buildCompanionContext,
-  formatCompanionContext,
-  COMPANION_RESEARCH_RULES,
-  MAX_COMPANION_CONTEXT_CHARS,
-} = await import('../companion-context');
+const { buildCompanionContext, COMPANION_RESEARCH_RULES } = await import('../companion-context');
 const { researchCandidates } = await import('../research');
 const { revalidatePendingBacklog, validateEntry } = await import('../../memory/validation');
 const { resolveContradiction } = await import('../../memory/contradiction-resolution');
@@ -258,40 +253,6 @@ describe('budget', () => {
         .map((t) => `- ${t}`),
     );
     expect(part).not.toContain(texts[0]);
-  });
-
-  const format = (patch: Partial<Parameters<typeof formatCompanionContext>[0]>) =>
-    formatCompanionContext({ profile: null, character: null, goals: [], ...patch });
-  const goals = Array.from({ length: 6 }, (_, i) => ({
-    name: `目標${i}${'あ'.repeat(90)}`,
-    themes: [],
-    milestones: [{ name: 'い'.repeat(90), paused: false, dueDate: null, criteria: [] }],
-  }));
-
-  test('the 2000-character ceiling holds and the introduction shrinks', () => {
-    const input = { profile: 'ぷ'.repeat(1200), character: 'き'.repeat(1200), goals };
-    const without = format(input);
-    const withPreference = format({ ...input, preferences: ['う'.repeat(90)] });
-    expect(withPreference.length).toBeLessThanOrEqual(MAX_COMPANION_CONTEXT_CHARS);
-    expect(withPreference).toContain(HEADING);
-    const count = (text: string) => text.split('ぷ').length + text.split('き').length;
-    expect(count(withPreference)).toBeLessThan(count(without));
-  });
-
-  test('one line is cut at 100 characters and newlines are flattened', () => {
-    const lines = section(format({ preferences: [`見出し:\n${'う'.repeat(300)}`] })).split('\n');
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toHaveLength(100);
-    expect(lines[1].startsWith('- 見出し: ')).toBe(true);
-  });
-
-  test('no preferences, blank ones, or no room: no heading', () => {
-    expect(format({ preferences: [] })).toBe('');
-    expect(format({ preferences: ['  '] })).toBe('');
-    const full = Array.from({ length: 40 }, () => goals[0]);
-    const context = format({ goals: full, preferences: ['う'.repeat(90)] });
-    expect(context).not.toContain(HEADING);
-    expect(context.length).toBeLessThanOrEqual(MAX_COMPANION_CONTEXT_CHARS);
   });
 });
 

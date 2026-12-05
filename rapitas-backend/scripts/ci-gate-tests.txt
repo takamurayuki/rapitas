@@ -291,4 +291,6 @@ services/assistant/lessons-source.test.ts
 services/assistant/preferences/preference-store.sqlite.test.ts
 services/assistant/preferences/preference-injection.test.ts
 services/assistant/preferences/preference-guard.sqlite.test.ts
+services/assistant/preferences/preference-operations.sqlite.test.ts
+services/assistant/preferences/preference-budget.test.ts
 
