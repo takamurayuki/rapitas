@@ -181,20 +181,32 @@ describe('WorkflowRunner — plans that need a human (task 1601)', () => {
     ];
   });
 
-  test.each([
-    '`rapitas-backend/services/workflow/phase-critic/phase-critic.ts`',
-    '`rapitas-backend/prisma/schema/task.prisma`',
-  ])('waits for a human on %s despite the global setting', async (path) => {
-    fixtures.planContent = planFor(path);
+  test.each(['`rapitas-backend/prisma/schema/task.prisma`'])(
+    'waits for a human on %s despite the global setting',
+    async (path) => {
+      fixtures.planContent = planFor(path);
+      await runAndSettle(WorkflowRunner.getInstance());
+
+      expect(taskUpdateManyMock).not.toHaveBeenCalled();
+      expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
+        currentPhase: 'plan_created',
+      });
+      expect(recordedTransitions).toHaveLength(1);
+      expect(recordedTransitions[0].cause).toBe('plan_forbidden_change_hold');
+      expect(recordedTransitions[0].metadata.paths).toEqual([path.replace(/`/g, '')]);
+    },
+  );
+
+  // NOTE: Since 2026-12-05 an explicit protected file no longer holds the plan
+  // when auto-approve is on; the PR still waits for a person before auto-merge.
+  test('approves a plan that changes a protected file despite the hold of task 1601', async () => {
+    fixtures.planContent = planFor(
+      '`rapitas-backend/services/workflow/phase-critic/phase-critic.ts`',
+    );
     await runAndSettle(WorkflowRunner.getInstance());
 
-    expect(taskUpdateManyMock).not.toHaveBeenCalled();
-    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
-      currentPhase: 'plan_created',
-    });
-    expect(recordedTransitions).toHaveLength(1);
-    expect(recordedTransitions[0].cause).toBe('plan_forbidden_change_hold');
-    expect(recordedTransitions[0].metadata.paths).toEqual([path.replace(/`/g, '')]);
+    expect(taskUpdateManyMock).toHaveBeenCalledTimes(1);
+    expect(recordedTransitions).toHaveLength(0);
   });
 
   test('still approves a plan that only leaves a protected path untouched', async () => {
