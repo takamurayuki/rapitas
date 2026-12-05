@@ -4,6 +4,7 @@
  * Every `bun test` child started by a gate or by the shuffle run must be cut off
  * from the session bus: a keyring read there spins forever once the process holds
  * descriptors above 1024 (task 1784). The spawn is faked, so no suite runs.
+ * Each child also gets a dummy key, so no module load has to find or generate one.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { GATES, TEST_CHILD_ENV, type TestSuiteGate } from './ci-gates';
@@ -12,6 +13,8 @@ import { runBatches } from './shuffle-test';
 
 const KEY = 'DBUS_SESSION_BUS_ADDRESS';
 const BLOCKED = 'unix:path=/nonexistent';
+const SECRET = 'ENCRYPTION_KEY';
+const DUMMY = '0'.repeat(64);
 const suites = GATES.filter((gate): gate is TestSuiteGate => gate.kind === 'test-suite');
 
 interface Call {
@@ -29,19 +32,24 @@ function fakeSpawn(codes: number[]) {
   return { calls, spawn };
 }
 
-let saved: string | undefined;
+// A developer machine or a runner may already point at a real bus or hold a real key.
+const INHERITED = { [KEY]: 'unix:path=/run/user/1000/bus', [SECRET]: 'f'.repeat(64) };
+const saved = new Map<string, string | undefined>();
 beforeAll(() => {
-  saved = process.env[KEY];
-  // A developer machine or a runner may already point at a real bus.
-  process.env[KEY] = 'unix:path=/run/user/1000/bus';
+  for (const [name, value] of Object.entries(INHERITED)) {
+    saved.set(name, process.env[name]);
+    process.env[name] = value;
+  }
 });
 afterAll(() => {
-  if (saved === undefined) delete process.env[KEY];
-  else process.env[KEY] = saved;
+  for (const [name, value] of saved) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 
-test('the shared value is an address nothing listens on', () => {
-  expect(TEST_CHILD_ENV).toEqual({ [KEY]: BLOCKED });
+test('the shared values are an address nothing listens on and a dummy key', () => {
+  expect(TEST_CHILD_ENV).toEqual({ [KEY]: BLOCKED, [SECRET]: DUMMY });
 });
 
 describe('gate children', () => {
@@ -52,7 +60,7 @@ describe('gate children', () => {
   });
 
   test.each(suites.map((gate) => [gate.id, gate] as const))(
-    '%s overrides an inherited bus address',
+    '%s overrides an inherited bus address and key',
     async (_id, gate) => {
       // Exit 1 keeps the backend gate away from its coverage floor check.
       const { calls, spawn } = fakeSpawn([1]);
@@ -61,6 +69,7 @@ describe('gate children', () => {
 
       expect(calls).toHaveLength(1);
       expect(calls[0]!.env[KEY]).toBe(BLOCKED);
+      expect(calls[0]!.env[SECRET]).toBe(DUMMY);
     },
   );
 
@@ -75,7 +84,7 @@ describe('gate children', () => {
 });
 
 describe('shuffle children', () => {
-  test('every batch gets the value and an early failure is not lost', async () => {
+  test('every batch gets the values and an early failure is not lost', async () => {
     const { calls, spawn } = fakeSpawn([2, 0]);
 
     expect(await runBatches([['a.test.ts'], ['b.test.ts']], '.', spawn)).toBe(2);
@@ -85,6 +94,7 @@ describe('shuffle children', () => {
       ['bun', 'test', '--isolate', 'b.test.ts'],
     ]);
     expect(calls.map((call) => call.env[KEY])).toEqual([BLOCKED, BLOCKED]);
+    expect(calls.map((call) => call.env[SECRET])).toEqual([DUMMY, DUMMY]);
     // The rest of the ambient environment still reaches the child.
     expect(calls[0]!.env.PATH ?? calls[0]!.env.Path).toBeDefined();
   });

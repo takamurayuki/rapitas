@@ -33,6 +33,16 @@ export const PARK_RESULT_PREFIX = '{"parked":';
  */
 const CARRIED_KEYS: ReadonlyArray<string> = ['ciRepairBoundaryPhase'];
 
+/**
+ * Keys a `dependency` park may also keep (task 1785): a CI repair waiting on a prerequisite
+ * resumes the same repair round. Every reader of these keys skips a parked item.
+ */
+const DEPENDENCY_CARRIED_KEYS: ReadonlyArray<string> = [
+  'ciRepairAdmission',
+  'ciRepairYield',
+  'ciRepairContinuation',
+];
+
 /** Facts needed to decide when the wait ends. */
 export interface ParkMark {
   kind: ParkKind;
@@ -95,12 +105,15 @@ export function carriedResultKeys(result: string | null | undefined): Record<str
  * Whether a mark may be written over this result without losing state.
  *
  * @param result - WorkflowQueueItem.result / 保存値
+ * @param kind - Kind of the mark to be written; `dependency` also keeps CI repair state / 印の種類
  * @returns True for null, or an object holding only `parked` and carried keys / park 可なら true
  */
-export function isParkableResult(result: string | null): boolean {
+export function isParkableResult(result: string | null, kind?: ParkKind): boolean {
   if (result === null) return true;
   const keys = Object.keys(resultObject(result) ?? {});
-  return keys.length > 0 && keys.every((k) => k === 'parked' || CARRIED_KEYS.includes(k));
+  const allowed =
+    kind === 'dependency' ? [...CARRIED_KEYS, ...DEPENDENCY_CARRIED_KEYS] : CARRIED_KEYS;
+  return keys.length > 0 && keys.every((k) => k === 'parked' || allowed.includes(k));
 }
 
 /**

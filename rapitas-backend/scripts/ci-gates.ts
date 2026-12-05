@@ -53,16 +53,21 @@ export type CommandGate = {
 export type GateEntry = TestSuiteGate | CommandGate;
 
 /**
- * Environment every gate and shuffle `bun test` child gets: no session bus.
+ * Environment every gate and shuffle `bun test` child gets: no session bus and a
+ * dummy encryption key, so a child never depends on the host's keyring or on
+ * generating a key.
  *
- * NOTE: Do not remove (task 1784). On Linux the keyring binding waits for D-Bus
- * with select(), which breaks at descriptor 1024 and above. `bun test --isolate`
- * passes that number late in a long run, and the next module that reads the
- * encryption key then spins forever. An address nothing listens on makes the
- * keyring fail at once, so the key comes from the file fallback instead.
+ * NOTE: Do not remove (tasks 1784, 1787). On Linux the keyring binding waits for
+ * D-Bus with select(), which breaks at descriptor 1024 and above, and a long
+ * `bun test --isolate` run passes that number. The product then skips the keyring
+ * and, with no key in the environment or in a key file, throws instead of
+ * generating one. The key here is not a secret; the paths without a key in the
+ * environment are covered by the keyring-guard and encryption-key-resolver tests,
+ * which clear or override it themselves.
  */
 export const TEST_CHILD_ENV: Readonly<Record<string, string>> = {
   DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent',
+  ENCRYPTION_KEY: '0'.repeat(64),
 };
 
 /**
