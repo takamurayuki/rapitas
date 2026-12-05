@@ -80,6 +80,14 @@ function taskUpdateCalls(): Array<{ data: Record<string, unknown> }> {
   return spies.taskUpdate.mock.calls.map((c) => c[0] as { data: Record<string, unknown> });
 }
 
+/** The reason the durable hold was asked to record. */
+function durableReason(): Record<string, unknown> {
+  const calls = spies.writeBlockedStatusDurable.mock.calls as unknown as Array<
+    [{ reason: Record<string, unknown> }]
+  >;
+  return calls[0][0].reason;
+}
+
 function recordedCauses(): string[] {
   return spies.recordTransition.mock.calls.map((c) => (c[0] as { cause: string }).cause);
 }
@@ -120,7 +128,13 @@ describe('executeCLIAgent — verify phase', () => {
 
     expect(result.status).toBe('in_progress');
     expect(spies.writeBlockedStatusDurable).toHaveBeenCalledTimes(1);
-    expect(recordedCauses()).toContain('verify_validation_failed');
+    // The row is written with the hold; nothing is recorded separately.
+    expect(durableReason()).toMatchObject({
+      cause: 'verify_validation_failed',
+      reason: 'missing sections',
+      sessionId: 100,
+    });
+    expect(recordedCauses()).toHaveLength(0);
     expect(spies.evaluateCompletionGate).not.toHaveBeenCalled();
   });
 
@@ -177,7 +191,7 @@ describe('executeCLIAgent — verify phase', () => {
 
     expect(result.status).toBe('in_progress');
     expect(spies.writeBlockedStatusDurable).toHaveBeenCalledTimes(1);
-    expect(recordedCauses()).toContain('verify_validation_failed');
+    expect(durableReason().cause).toBe('verify_validation_failed');
   });
 
   test('hard validation failure cut off for non-convergence blocks WITHOUT double-recording verify_validation_failed', async () => {
@@ -223,7 +237,7 @@ describe('executeCLIAgent — verify phase', () => {
     expect(result.status).toBe('in_progress');
     const blocked = taskUpdateCalls().find((c) => c.data.status === 'blocked');
     expect(blocked).toBeDefined();
-    expect(recordedCauses()).toContain('verify_no_changes');
+    expect(recordedCauses()).toEqual(['verify_no_changes']);
     expect(spies.performAutoCommitAndPR).not.toHaveBeenCalled();
   });
 
@@ -299,7 +313,12 @@ describe('executeCLIAgent — verify phase', () => {
     expect(result.status).toBe('in_progress');
     const blocked = taskUpdateCalls().find((c) => c.data.status === 'blocked');
     expect(blocked).toBeDefined();
-    expect(recordedCauses()).toContain('verify_pr_not_created');
+    expect(recordedCauses()).toEqual(['verify_pr_not_created']);
+    const row = (spies.recordTransition.mock.calls as unknown as Array<[{ metadata: string }]>)[0];
+    expect(JSON.parse(row[0].metadata)).toMatchObject({
+      reason: 'gh: permission denied',
+      taskStatusTo: 'blocked',
+    });
   });
 
   test('a throwing performAutoCommitAndPR is treated as PR-not-created (blocked), not a crash', async () => {

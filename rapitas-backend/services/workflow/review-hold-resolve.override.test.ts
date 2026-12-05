@@ -58,7 +58,7 @@ mock.module('./verify-self-repair', () => ({ attemptVerifyRepair }));
 mock.module('./publish/mark-latest-execution-failed', () => ({
   markLatestExecutionFailed: async () => {},
 }));
-mock.module('./blocked-task-write', () => ({ writeBlockedTask: async () => {} }));
+mock.module('./blocked-task-write', () => ({ writeBlockedTaskWithReason: async () => {} }));
 const recordTransition = mock(async (_t: Record<string, unknown>) => {});
 mock.module('./transition-recorder', () => ({ recordTransition }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => '# verify' }));

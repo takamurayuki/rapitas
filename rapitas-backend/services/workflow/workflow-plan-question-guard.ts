@@ -17,7 +17,6 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { writeBlockedStatusDurable } from './durable-blocked-write';
 import { transitionWaitedOnOperator } from './question-operator-action';
-import { recordTransition } from './transition-recorder';
 
 const log = createLogger('workflow:plan-question-guard');
 
@@ -193,16 +192,7 @@ export async function blockPlanQuestionOverBudget(
     { taskId, count, limit, axis },
     '[Workflow] plan-phase question budget exhausted — blocking instead of raising another round',
   );
-  await writeBlockedStatusDurable({
-    taskId,
-    log,
-    source: 'PlanQuestionGuard',
-    notification: {
-      title: 'plan質問の上限到達によるブロックに失敗',
-      message: `タスク #${taskId} を blocked にする更新が2回失敗しました。plan→question往復ループが再発する可能性があるため手動確認が必要です。`,
-    },
-  });
-  // 停止を優先し、モジュールの読み込みや収集が失敗しても受領済みの本文は残す。
+  // モジュールの読み込みや収集が失敗しても、停止は行い、受領済みの本文は残す（収集は時間制限つき）。
   const record = await Promise.resolve()
     .then(loadRecord)
     .then((m) => m.collectPlanQuestionBlockRecord(taskId, questionContent))
@@ -222,17 +212,26 @@ export async function blockPlanQuestionOverBudget(
         },
       };
     });
-  await recordTransition({
+  await writeBlockedStatusDurable({
     taskId,
-    fromStatus: 'plan_approved',
-    toStatus: 'plan_approved',
-    actor: 'system',
-    cause: report.cause,
-    phase: 'plan',
-    metadata: { count, limit, axis, ...record },
-    invariantViolation: true,
-    invariantMessage: `plan-phase question rounds reached the ${axis} lifetime cap (${count}/${limit}); blocked to stop the loop`,
-  }).catch(() => {});
+    log,
+    source: 'PlanQuestionGuard',
+    notification: {
+      title: 'plan質問の上限到達によるブロックに失敗',
+      message: `タスク #${taskId} を blocked にする更新が2回失敗しました。plan→question往復ループが再発する可能性があるため手動確認が必要です。`,
+    },
+    reason: {
+      cause: report.cause,
+      reason: report.describe(count, limit),
+      actor: 'system',
+      phase: 'plan',
+      source: 'workflow-plan-question-guard',
+      rowStatus: { fromStatus: 'plan_approved', toStatus: 'plan_approved' },
+      metadata: { count, limit, axis, ...record },
+      invariantViolation: true,
+      invariantMessage: `plan-phase question rounds reached the ${axis} lifetime cap (${count}/${limit}); blocked to stop the loop`,
+    },
+  });
   import('../communication/notification-service')
     .then(({ createNotification }) =>
       createNotification({

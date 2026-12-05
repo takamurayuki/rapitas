@@ -592,7 +592,7 @@ test('empty-diff audit preserves a readable diagnostic and gate reason', async (
   });
   expect(audit?.invariantMessage).toContain('without implementation changes');
   expect(audit?.invariantMessage).not.toContain('???');
-  expect(JSON.parse(audit!.metadata)).toEqual({ reason: 'no_changes' });
+  expect(JSON.parse(audit!.metadata)).toHaveProperty('reason', 'no_changes');
   expect(audit?.invariantViolation).toBe(true);
 });
 

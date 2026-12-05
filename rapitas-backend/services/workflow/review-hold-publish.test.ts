@@ -10,11 +10,27 @@ import type { OverridePublisher } from './publish/override-publisher';
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
 const updateMany = mock(async (_a: unknown) => ({ count: 1 }));
-mock.module('../../config/database', () => ({ prisma: { task: { updateMany } } }));
 const recordTransition = mock(async (_t: Record<string, unknown>) => {});
 mock.module('./transition-recorder', () => ({ recordTransition }));
-const writeBlockedTask = mock(async () => {});
-mock.module('./blocked-task-write', () => ({ writeBlockedTask }));
+// The holds run through the real aggregate writer; its row reaches `recordTransition` too.
+const holdUpdate = mock(async (_a: unknown) => ({}));
+const db = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(db),
+  task: {
+    updateMany,
+    update: holdUpdate,
+    findUnique: async () => ({
+      updatedAt: new Date(0),
+      status: 'in-progress',
+      workflowStatus: 'verify_done',
+    }),
+  },
+  workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) =>
+      recordTransition({ ...data, metadata: JSON.parse(data.metadata as string) }),
+  },
+};
+mock.module('../../config/database', () => ({ prisma: db }));
 let linked = false;
 mock.module('./workflow-cli-executor-helpers', () => ({ taskHasLinkedPr: async () => linked }));
 const holdForRequiredMerge = mock(async (_p: unknown) => true);
@@ -75,7 +91,7 @@ beforeEach(() => {
   mergeRequired = false;
   updateMany.mockClear();
   recordTransition.mockClear();
-  writeBlockedTask.mockClear();
+  holdUpdate.mockClear();
   holdForRequiredMerge.mockClear();
   handleVerifyGateBlocked.mockClear();
   performAutoCommitAndPR.mockReset().mockResolvedValue({
@@ -111,9 +127,14 @@ describe('publishAfterReviewOverride', () => {
       autoPRResult: { success: false, error: 'gh failed' },
     });
     expect(await publish()).toBe('pr_not_created');
-    expect(writeBlockedTask).toHaveBeenCalled();
+    expect(holdUpdate).toHaveBeenCalledTimes(1);
+    expect(recordTransition).toHaveBeenCalledTimes(1);
     expect(recordTransition).toHaveBeenCalledWith(
-      expect.objectContaining({ cause: 'verify_pr_not_created' }),
+      expect.objectContaining({
+        cause: 'verify_pr_not_created',
+        toStatus: 'verify_done',
+        metadata: expect.objectContaining({ reason: 'gh failed', taskStatusTo: 'blocked' }),
+      }),
     );
   });
 
@@ -166,11 +187,15 @@ describe('publishAfterReviewOverride', () => {
     });
     expect(await publish()).toBe('publication_failed');
     expect(updateMany).not.toHaveBeenCalled();
-    expect(writeBlockedTask).toHaveBeenCalled();
+    expect(holdUpdate).toHaveBeenCalledTimes(1);
+    expect(recordTransition).toHaveBeenCalledTimes(1);
     expect(recordTransition).toHaveBeenCalledWith(
       expect.objectContaining({
         cause: 'verify_publication_failed',
-        metadata: expect.objectContaining({ reason: expect.stringContaining('index.lock') }),
+        metadata: expect.objectContaining({
+          reason: expect.stringContaining('index.lock'),
+          taskStatusTo: 'blocked',
+        }),
       }),
     );
   });

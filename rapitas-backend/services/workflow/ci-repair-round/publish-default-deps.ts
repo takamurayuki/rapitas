@@ -7,6 +7,7 @@
  */
 import { prisma as defaultPrisma } from '../../../config';
 import type { CiRepairPublishDeps, CiRepairPublishOutcome } from './ci-repair-publish';
+import { CI_REPAIR_PUBLISH_FAILED_CAUSE } from './round-state';
 
 /**
  * Hand back the task's `running` queue item as `failed`, so the WorkflowRunner's
@@ -73,9 +74,18 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
     readWorkflowStatus: async (id) =>
       (await prisma.task.findUnique({ where: { id }, select: { workflowStatus: true } }))
         ?.workflowStatus ?? null,
-    // writeBlockedTask reads the latest updatedAt on every call, so a retry is a fresh CAS.
-    block: async (id) => {
-      await blocked.writeBlockedTask(prisma, id);
+    // The write reads the latest updatedAt on every call, so a retry is a fresh CAS. It
+    // completes the row blockCiRepairRound recorded just before.
+    block: async (id, reason) => {
+      await blocked.writeBlockedTaskWithReason(prisma, {
+        taskId: id,
+        cause: CI_REPAIR_PUBLISH_FAILED_CAUSE,
+        alreadyRecordedCause: CI_REPAIR_PUBLISH_FAILED_CAUSE,
+        reason,
+        actor: 'system',
+        phase: 'implement',
+        source: 'ci-repair-publish',
+      });
     },
     releaseQueueItem: releaseRunningQueueItem,
     recover: async (id) => (await recovery.recoverCiNoDiff(id)).recovered,
