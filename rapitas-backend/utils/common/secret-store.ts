@@ -1,4 +1,5 @@
 import { decrypt, encrypt, maskApiKey } from './encryption';
+import { checkKeyringAccess } from './keyring-guard';
 import { createLogger } from '../../config/logger';
 
 const log = createLogger('secret-store');
@@ -17,6 +18,13 @@ function isDesktopKeychainPreferred(): boolean {
 }
 
 function tryCreateEntry(account: string): KeyringEntry | null {
+  // NOTE: must stay synchronous up to the keyring call; see keyring-guard.ts.
+  const access = checkKeyringAccess();
+  if (!access.allowed) {
+    log.warn({ account }, access.reason);
+    return null;
+  }
+
   try {
     const mod = require('@napi-rs/keyring') as typeof import('@napi-rs/keyring');
     const entry = new mod.Entry(SERVICE_NAME, account);
