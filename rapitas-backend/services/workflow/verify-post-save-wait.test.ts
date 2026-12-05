@@ -26,6 +26,32 @@ mock.module('../../config/database', () => ({
 mock.module('./late-fail-verify/state', () => ({ hasUnresolvedLateFailVerify: async () => false }));
 const timeline = await import('../memory/timeline');
 mock.module('../memory/timeline', () => ({ ...timeline, appendEvent: async () => {} }));
+// head-selection-outcome only needs its skip list here. Its idle-path collaborators are
+// replaced because loading their graph makes bun hold ~50 more directory descriptors in
+// the single CI test process, pushing the later keyring tests past the 1024 limit.
+const unused = async () => {};
+mock.module('./auto-run/backlog-task-promoter', () => ({ promoteBacklogForTheme: unused }));
+mock.module('./auto-run/dev-restart-on-dry', () => ({ maybeRestartForUpdate: unused }));
+mock.module('../observability', () => ({ logCycleEvent: () => {} }));
+mock.module('./auto-run/auto-run-idle-timer', () => ({
+  getIdleStopMinutes: unused,
+  getSelfRefillWindowStart: unused,
+  isWithinSelfRefillWindow: unused,
+  shouldRefillBacklogNow: unused,
+  markSelfRefillSucceeded: unused,
+}));
+mock.module('./auto-run/auto-run-notifications', () => ({
+  notifyAllDone: unused,
+  notifyAllBlocked: unused,
+  notifyHeldTasks: unused,
+}));
+mock.module('./auto-run/auto-run-held-tasks', () => ({
+  countHeldTasks: unused,
+  formatHeldTasks: unused,
+}));
+mock.module('./blocked-task-escalation', () => ({ countEscalatedBlocked: unused }));
+mock.module('./auto-run/auto-run-lifecycle', () => ({ broadcastAutoRunUpdateImpl: () => {} }));
+mock.module('./auto-run/parallel/decision-wait', () => ({ hasDecisionParkedWork: unused }));
 const wait = await import('./verify-post-save-wait');
 const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
 const { publicationAborted } = await import('./publication-cancellation-guard');

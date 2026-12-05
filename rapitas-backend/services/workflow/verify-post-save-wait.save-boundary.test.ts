@@ -78,6 +78,9 @@ mock.module('./workflow-cli-executor-verify-gate', () => ({
     return 'completed';
   },
 }));
+// Plan approval never runs for a verify phase; loading its graph would only add directory
+// descriptors to the single CI test process, which the keyring tests need to stay below 1024.
+mock.module('./plan-auto-approve', () => ({ maybeAutoApprovePlan: async () => null }));
 // Preloaded so the dynamic imports on the save paths do not outlast a clock step.
 await import('./phase-critic/critic-rejection-guard');
 
