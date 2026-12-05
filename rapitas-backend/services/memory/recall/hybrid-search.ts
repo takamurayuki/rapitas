@@ -20,6 +20,7 @@ import { lexicalSearch, type LexicalHit } from './lexical-index';
 import { fuseRankings } from './rank-fusion';
 import { getRecallConfig } from './recall-config';
 import type { ForgettingStage, KnowledgeCategory } from '../types';
+import { notLearnedPreference } from '../../assistant/preferences/preference-guard';
 
 const log = createLogger('memory:recall:hybrid');
 
@@ -102,6 +103,7 @@ async function hydrate(
     id: { in: ids },
     validationStatus: { not: 'rejected' },
     forgettingStage: { in: stages },
+    AND: [notLearnedPreference()],
   };
   if (themeId !== undefined) where.themeId = themeId;
   if (category !== undefined) where.category = category;
