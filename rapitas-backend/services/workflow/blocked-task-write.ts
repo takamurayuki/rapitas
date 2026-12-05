@@ -44,6 +44,11 @@ export interface BlockedTaskReason {
   metadata?: Record<string, unknown>;
   /** Agent execution that led to the hold. / 関係する実行ID */
   executionId?: number | null;
+  /** Session column of a new row. / 行に残すセッションID */
+  sessionId?: number | null;
+  /** Invariant columns of a new row (a completed row keeps its own). / 行の不変条件違反の列 */
+  invariantViolation?: boolean;
+  invariantMessage?: string;
   /**
    * Cause the caller already recorded in this flow. When the latest row has it and was written no
    * earlier than the task revision read in the transaction, that row is completed with the reason
@@ -68,7 +73,7 @@ export interface BlockedTaskWriteInput extends BlockedTaskReason {
 
 /** Result of a reasoned hold write. */
 export interface BlockedTaskWriteResult {
-  task: Awaited<ReturnType<PrismaClient['task']['update']>>;
+  task: { id: number; title: string; status: string };
   /** False only when the fresh `alreadyRecordedCause` row was completed instead. / 新しい行を書いたか */
   transitionWritten: boolean;
 }
@@ -104,14 +109,18 @@ export async function writeBlockedTaskWithReasonInTx(
   if (expected.status !== undefined) where.status = expected.status;
   // An explicit null must stay in the condition; omitting it would match any workflowStatus.
   if (expected.workflowStatus !== undefined) where.workflowStatus = expected.workflowStatus;
-  const task = await tx.task.update({
-    where,
-    data: {
-      ...data,
-      status: 'blocked',
-      updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
-    },
-  });
+  const task = await tx.task
+    .update({
+      where,
+      data: {
+        ...data,
+        status: 'blocked',
+        updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
+      },
+      // Only what callers read: returning every column would tie each hold to the full schema.
+      select: { id: true, title: true, status: true },
+    })
+    .catch(rethrowConflict);
 
   let mismatchedCause: string | undefined;
   if (input.alreadyRecordedCause) {
@@ -169,6 +178,9 @@ export async function writeBlockedTaskWithReasonInTx(
       cause: input.cause,
       phase: input.phase ?? null,
       executionId: input.executionId ?? null,
+      sessionId: input.sessionId ?? null,
+      invariantViolation: input.invariantViolation ?? false,
+      invariantMessage: input.invariantMessage ?? null,
       metadata: JSON.stringify({
         ...question?.resume,
         ...input.metadata,
@@ -197,6 +209,17 @@ export async function writeBlockedTaskWithReason(
 ): Promise<BlockedTaskWriteResult> {
   assertReason(input);
   return db.$transaction((tx) => writeBlockedTaskWithReasonInTx(tx, input));
+}
+
+/**
+ * Marks a lost write condition so callers can tell it from a write failure (see
+ * `isBlockedTaskConflict`). P2025 is Prisma's "record to update not found".
+ */
+function rethrowConflict(err: unknown): never {
+  if ((err as { code?: unknown } | null)?.code !== 'P2025') throw err;
+  throw Object.assign(new Error((err as Error).message, { cause: err }), {
+    code: 'BLOCKED_TASK_CONFLICT',
+  });
 }
 
 /**

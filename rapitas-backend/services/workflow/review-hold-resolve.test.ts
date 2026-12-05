@@ -26,9 +26,26 @@ const findFirst = mock(
 // The task's completion criteria — the override binds to their revision (design 4.5).
 let criteria = { goals: '["g"]', constraints: null as string | null, acceptanceCriteria: '["a"]' };
 const taskFindUnique = mock(async (_q: unknown) => criteria);
-mock.module('../../config/database', () => ({
-  prisma: { agentSession: { findFirst }, task: { findUnique: taskFindUnique } },
-}));
+// The accept hold runs through the real aggregate writer; its row reaches `recordTransition` too.
+const holdUpdate = mock(async (_a: unknown) => ({}));
+const db = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(db),
+  agentSession: { findFirst },
+  task: {
+    update: holdUpdate,
+    findUnique: async (q: unknown) => ({
+      ...(await taskFindUnique(q)),
+      updatedAt: new Date(0),
+      status: 'in-progress',
+      workflowStatus: 'verify_done',
+    }),
+  },
+  workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) =>
+      recordTransition({ ...data, metadata: JSON.parse(data.metadata as string) }),
+  },
+};
+mock.module('../../config/database', () => ({ prisma: db }));
 
 const HOLD = {
   reason: 'unresolved_dispute' as const,
@@ -72,8 +89,6 @@ const markLatestExecutionFailed = mock(async () => {});
 mock.module('./publish/mark-latest-execution-failed', () => ({
   markLatestExecutionFailed,
 }));
-const writeBlockedTask = mock(async () => {});
-mock.module('./blocked-task-write', () => ({ writeBlockedTask }));
 const recordTransition = mock(async (_t: Record<string, unknown>) => {});
 mock.module('./transition-recorder', () => ({ recordTransition }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => '# verify' }));
@@ -119,7 +134,7 @@ beforeEach(() => {
   readReviewHold.mockReset().mockResolvedValue(HOLD);
   clearReviewHold.mockReset().mockResolvedValue(true);
   attemptVerifyRepair.mockReset().mockResolvedValue({ bounced: true, newStatus: 'plan_approved' });
-  writeBlockedTask.mockClear();
+  holdUpdate.mockClear();
   recordTransition.mockClear();
   recordJuryGateCompletion.mockClear();
   publishAfterReviewOverride.mockClear();
@@ -188,7 +203,7 @@ describe('resolveReviewHold', () => {
         metadata: expect.objectContaining({ source: 'review_hold_accept' }),
       }),
     );
-    expect(writeBlockedTask).not.toHaveBeenCalled();
+    expect(holdUpdate).not.toHaveBeenCalled();
   });
 
   test('(a) 受け入れで修復上限なら blocked', async () => {
@@ -200,7 +215,18 @@ describe('resolveReviewHold', () => {
       publisher: PUBLISHER,
     });
     expect(r).toMatchObject({ ok: true, outcome: 'blocked' });
-    expect(writeBlockedTask).toHaveBeenCalled();
+    expect(holdUpdate).toHaveBeenCalledTimes(1);
+    expect(recordTransition).toHaveBeenCalledTimes(1);
+    expect(recordTransition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cause: 'adversarial_review_failed',
+        metadata: expect.objectContaining({
+          source: 'review_hold_accept',
+          reason: expect.stringContaining('null 未処理'),
+          taskStatusTo: 'blocked',
+        }),
+      }),
+    );
   });
 
   // Task 1687: a hold written while the verify.md was under review sits at

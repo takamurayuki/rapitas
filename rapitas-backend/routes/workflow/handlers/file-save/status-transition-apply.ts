@@ -4,7 +4,10 @@
  * Persists a computed status transition, checks the workflow invariants and
  * records the transition. Not responsible for deciding the next status.
  */
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
+import {
+  blockTaskOrRecordReason,
+  INVARIANT_CUTOFF_CAUSE,
+} from '../../../../services/workflow/blocked-write-support';
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import type { WorkflowFileType } from '../../core/workflow-helpers';
@@ -109,11 +112,22 @@ export async function applyStatusTransition(params: {
       return false;
     });
     if (invariantCutoffRecorded) {
-      await writeBlockedTask(prisma, taskId).catch(() => {});
-      await markLatestExecutionFailed(
-        taskId,
-        `不変条件違反が複数サイクルで再発したためブロックしました: ${violations.map((v) => v.code).join(', ')}`,
+      const reason = `不変条件違反が複数サイクルで再発したためブロックしました: ${violations.map((v) => v.code).join(', ')}`;
+      const cause = INVARIANT_CUTOFF_CAUSE;
+      await blockTaskOrRecordReason(
+        prisma,
+        {
+          taskId,
+          cause,
+          alreadyRecordedCause: cause,
+          reason,
+          actor: 'system',
+          phase: 'verify',
+          source: 'status-transition-apply',
+        },
+        log,
       );
+      await markLatestExecutionFailed(taskId, reason);
     }
   }
   // awaiting_question への遷移時のみ、復帰先 status を metadata に保存する

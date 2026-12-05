@@ -13,10 +13,12 @@
  * in_progress review status — the task no longer reaches verify_done before
  * this verdict, and comparing against verify_done would discard every FAIL.
  */
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
+import {
+  blockTaskOrRecordReason,
+  resolveHoldCause,
+} from '../../../../services/workflow/blocked-write-support';
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
-import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import { markLatestExecutionFailed, wasNonConvergenceCutoffJustRecorded } from './shared';
 import { capFindingsForStorage } from '../../../../services/agents/verification/review-findings';
 import type { DiffReviewResult } from '../../../../services/agents/verification/adversarial-diff-review-verdict';
@@ -118,6 +120,24 @@ export async function applyFailVerdict(p: {
   const { buildJuryRepairReasonForTask } =
     await import('../../../../services/workflow/jury-repair-history');
   const reason = await buildJuryRepairReasonForTask(taskId, activeReview);
+  // The reason row written together with either hold below.
+  const holdRow = (extra: Record<string, unknown> = {}) => ({
+    reason: reason || '差分レビューが不合格のため停止しました',
+    actor: 'system' as const,
+    phase: 'verify',
+    source: 'verify-adversarial-review-fail',
+    rowStatus: { fromStatus: VERIFY_REVIEW_STATUS, toStatus: VERIFY_REVIEW_STATUS },
+    metadata: {
+      severity: activeReview.severity,
+      reasons: activeReview.reasons.slice(0, 5),
+      // Structured findings (severity / evidence / repro) for the
+      // desktop review history; reasons stay for older readers.
+      findings: capFindingsForStorage(activeReview.findings),
+      ...extra,
+    },
+    invariantViolation: true,
+    invariantMessage: reason,
+  });
 
   if (
     reviewStillFailing &&
@@ -161,26 +181,16 @@ export async function applyFailVerdict(p: {
         log,
         source: 'Workflow',
         notification: { title: blockedTitle, message: blockedMessage },
+        reason: {
+          cause: 'adversarial_review_failed',
+          ...holdRow({
+            recoveryOutcome: recovery.reason,
+            recoveryExhausted: recovery.reason === 'recovery_already_used',
+          }),
+        },
       });
       await notifyRecoveryFallbackBlocked(taskId, blockedTitle, blockedMessage);
       await markLatestExecutionFailed(taskId, reason);
-      await recordTransition({
-        taskId,
-        fromStatus: VERIFY_REVIEW_STATUS,
-        toStatus: VERIFY_REVIEW_STATUS,
-        actor: 'system',
-        cause: 'adversarial_review_failed',
-        phase: 'verify',
-        metadata: {
-          severity: activeReview.severity,
-          reasons: activeReview.reasons.slice(0, 5),
-          findings: capFindingsForStorage(activeReview.findings),
-          recoveryOutcome: recovery.reason,
-          recoveryExhausted: recovery.reason === 'recovery_already_used',
-        },
-        invariantViolation: true,
-        invariantMessage: reason,
-      }).catch(() => {});
       log.warn(
         { taskId, recoveryReason: recovery.reason, severity: activeReview.severity },
         '[Workflow] History-contamination recovery unavailable — task blocked (no implementer bounce)',
@@ -241,39 +251,23 @@ export async function applyFailVerdict(p: {
       );
     } else {
       verifyGateBlocked = true;
-      await writeBlockedTask(prisma, taskId).catch(() => {});
+      // A cutoff already recorded its own row for this rejection (task 674/715): the hold
+      // completes it. `cutoffRecorded` is the in-band signal (task 710); the DB read backs it up.
+      const cutoff = repair.cutoffRecorded || (await wasNonConvergenceCutoffJustRecorded(taskId));
+      await blockTaskOrRecordReason(
+        prisma,
+        {
+          taskId,
+          ...(await resolveHoldCause(taskId, cutoff, 'adversarial_review_failed')),
+          ...holdRow(),
+        },
+        log,
+      );
       await markLatestExecutionFailed(taskId, reason);
       log.warn(
         { taskId, severity: activeReview.severity },
         '[Workflow] Adversarial diff review FAILED and repairs exhausted — task stays blocked',
       );
-      // The non-convergence cutoff already recorded its OWN
-      // `verify_repair_non_convergence` transition for this rejection
-      // (verify-self-repair.ts) — recording `adversarial_review_failed`
-      // here too would duplicate it (task 674: two rows 43ms apart; task
-      // 715 recurred even with the wasNonConvergenceCutoffJustRecorded
-      // DB-read guard below, so `repair.cutoffRecorded` — the in-band
-      // signal from THIS exact attemptVerifyRepair() call, task 710 — is
-      // checked first as the authoritative source).
-      if (!repair.cutoffRecorded && !(await wasNonConvergenceCutoffJustRecorded(taskId))) {
-        await recordTransition({
-          taskId,
-          toStatus: VERIFY_REVIEW_STATUS,
-          fromStatus: VERIFY_REVIEW_STATUS,
-          actor: 'system',
-          cause: 'adversarial_review_failed',
-          phase: 'verify',
-          metadata: {
-            severity: activeReview.severity,
-            reasons: activeReview.reasons.slice(0, 5),
-            // Structured findings (severity / evidence / repro) for the
-            // desktop review history; reasons stay for older readers.
-            findings: capFindingsForStorage(activeReview.findings),
-          },
-          invariantViolation: true,
-          invariantMessage: reason,
-        }).catch(() => {});
-      }
     }
   }
 
