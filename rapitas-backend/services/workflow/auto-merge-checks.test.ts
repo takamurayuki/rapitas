@@ -86,7 +86,8 @@ describe('blockingChecks', () => {
   it('includes CodeQL and the HACK/FIXME ceiling as blocking checks (task 950)', () => {
     const set = blockingChecks();
     expect(set?.has('CodeQL Analysis (javascript)')).toBe(true);
-    expect(set?.has('CodeQL Analysis (typescript)')).toBe(true);
+    // The typescript leg was dropped: the javascript leg already analyses TypeScript.
+    expect(set?.has('CodeQL Analysis (typescript)')).toBe(false);
     expect(set?.has('Enforce HACK/FIXME ceilings (ADR-0004)')).toBe(true);
   });
 

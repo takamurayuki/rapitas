@@ -274,7 +274,8 @@ test('real tree: the committed gates file passes --check', () => {
 // 2026-11-03: Route Regression and Frozen Install Verification promoted (25/25
 // green on the last 25 merged develop PRs); branch protection updated to match.
 // 2026-12-02: Build (macos-latest) became conditional (push and tags only).
-test('real tree: required entries are exactly the 16 contexts branch protection requires', () => {
+// 2026-12-05: CodeQL Analysis (typescript) removed (same analysis as javascript).
+test('real tree: the required entries are exactly these 15 contexts', () => {
   const gates = JSON.parse(fs.readFileSync(REAL_GATES, 'utf8'));
   const required = gates.checks
     .filter((c) => c.mode === 'required')
@@ -287,7 +288,6 @@ test('real tree: required entries are exactly the 16 contexts branch protection 
     'Check Rust Code',
     'Check Rust Code (Windows)',
     'CodeQL Analysis (javascript)',
-    'CodeQL Analysis (typescript)',
     'Dependency Security Check',
     'Frozen Install Verification',
     'Lint Code',
