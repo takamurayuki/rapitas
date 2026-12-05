@@ -67,6 +67,52 @@ describe('normalizeRepairReason', () => {
     expect(normalizeRepairReason(a)).not.toBe(normalizeRepairReason(b));
   });
 
+  // Every way a value can be part of a name, crossed with every kind of per-run value.
+  const NAME_SHAPES = [
+    '%.ts',
+    '%.desktop',
+    '%.snapshot',
+    '%.properties',
+    '%.7z',
+    '%.3gp',
+    '%.test.ts.snap',
+    '%@2x.png',
+    '%+extra',
+    '%~1',
+    '%_old',
+    'x_%',
+    '.%',
+    'name.%',
+    'dir/%',
+    '%/index',
+    '@scope/%',
+    '%テスト.md',
+    'テスト%.md',
+  ];
+  const VALUE_PAIRS: [string, string][] = [
+    ['abc1234', 'abc1235'],
+    ['2026-12-05', '2026-12-04'],
+    ['30s', '31s'],
+    ['1m30s', '2m30s'],
+  ];
+
+  test.each(NAME_SHAPES)('名前の形 %s の中の値が違えば別の理由になる', (shape) => {
+    for (const [a, b] of VALUE_PAIRS) {
+      const key = (v: string) => normalizeRepairReason(`${shape.replace('%', v)} failed`);
+      expect(key(a)).not.toBe(key(b));
+    }
+  });
+
+  test.each(['% failed', '(%) failed', '"%", failed', 'value=% failed', 'failed at %.'])(
+    '語全体が値なら同じ理由になる: %s',
+    (shape) => {
+      for (const [a, b] of VALUE_PAIRS) {
+        const key = (v: string) => normalizeRepairReason(shape.replace('%', v));
+        expect(key(a)).toBe(key(b));
+      }
+    },
+  );
+
   test('引用の120字で末尾が欠けた UUID も同じ理由になる', () => {
     // The quote cuts the line at 120 chars, here in the middle of the id.
     const line = (id: string) => `${'x'.repeat(100)} ${id}`;

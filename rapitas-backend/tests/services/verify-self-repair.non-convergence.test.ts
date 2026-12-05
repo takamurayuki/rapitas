@@ -309,10 +309,12 @@ describe('attemptVerifyRepair same reason in a row (task 1797)', () => {
     expect(cutoffRow().metadata.repeatedReasonCount).toBe(3);
   });
 
-  const failedFile = (name: string) => `tests/${name}.test.ts failed`;
-
-  test('16進のファイル名だけが違う指摘は別の理由として継続する（受入基準2・3）', async () => {
-    const [a, b, c] = ['abc1234', 'abc1235', 'abc1236'].map(failedFile);
+  test.each<[string, (name: string) => string]>([
+    ['パス付き', (name) => `tests/${name}.test.ts failed`],
+    ['長い拡張子', (name) => `${name}.desktop failed`],
+    ['数字始まりの拡張子', (name) => `${name}.7z failed`],
+  ])('16進のファイル名（%s）だけが違う指摘は継続する（受入基準2・3）', async (_name, failed) => {
+    const [a, b, c] = ['abc1234', 'abc1235', 'abc1236'].map(failed);
     expect((await attempt(c, rows(a, b))).bounced).toBe(true);
     expect((await attempt(b, rows(a, a))).bounced).toBe(true);
     expect((await attempt(b, rows(a, a, b))).bounced).toBe(true);

@@ -28,34 +28,44 @@ const UUID_VALUES: Replacements = [
 ];
 
 /**
- * A path or file name (it holds a separator or an extension). Kept verbatim apart from UUIDs:
- * hex, dates or durations in a name tell two findings apart. The capture keeps it in split().
+ * A value is replaced only when it is a whole word: touching a name character, directly or across
+ * one dot, makes it part of a file name, path or identifier, which tells two findings apart. This
+ * is a rule on the surroundings, so it needs no list of extensions. `a..b` ranges stay two words.
  */
-const FILE_NAME = /([\w.\\/-]*(?:[\\/]|\.[A-Za-z][A-Za-z0-9]{0,5}(?![A-Za-z0-9]))[\w.\\/-]*)/;
+const NAME_CHAR = String.raw`[\w\\/@+~-]`;
+const WORD_START = String.raw`(?<!${NAME_CHAR}\.?)(?<!(?<!\.)\.)`;
+// The second branch is a name that goes on in Japanese up to its extension (`<value>テスト.md`);
+// Japanese prose after a value has no extension, so it still counts as a word end.
+const WORD_END = String.raw`(?!\.?${NAME_CHAR}|[\u3040-\u30ff\u4e00-\u9fff]+\.[A-Za-z0-9])`;
+
+const wholeWord = (source: string, flags = 'g') =>
+  new RegExp(`${WORD_START}(?:${source})${WORD_END}`, flags);
 
 /**
- * Other per-run values, applied in this order outside file names. Counts, exit codes, PR numbers
- * and gate names are deliberately kept: a changing count means the implementer is making progress.
- * A value joined to a word by a hyphen is part of a name and stays.
+ * Other per-run values, applied in this order. Counts, exit codes, PR numbers and gate names are
+ * deliberately kept: a changing count means the implementer is making progress.
  */
 const TEXT_VALUES: Replacements = [
   [
-    /(?<![\w-])\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g,
+    wholeWord(
+      String.raw`\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`,
+    ),
     '<time>',
   ],
   // Three parts only, so a `file.ts:12:34` position is not read as a clock time.
-  [/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '<time>'],
+  [wholeWord(String.raw`\d{1,2}:\d{2}:\d{2}(?:\.\d+)?`), '<time>'],
+  [wholeWord(String.raw`\d+(?:\.\d+)?[hm]\s?(?:\d+(?:\.\d+)?[ms]\s?)*\d+(?:\.\d+)?[ms]`), '<dur>'],
   [
-    /(?<![\w.-])\d+(?:\.\d+)?[hm]\s?(?:\d+(?:\.\d+)?[ms]\s?)*\d+(?:\.\d+)?[ms](?![A-Za-z0-9])/g,
+    wholeWord(String.raw`\d+(?:\.\d+)?\s?(?:ms|seconds|sec|s|minutes|min|ミリ秒|秒|分間|時間)`),
     '<dur>',
   ],
+  // The keyword already marks the value, so only the end needs the whole-word check.
   [
-    /(?<![\w.-])\d+(?:\.\d+)?\s?(?:(?:ms|seconds|sec|s|minutes|min)(?![A-Za-z])|ミリ秒|秒|分間|時間)/g,
-    '<dur>',
+    new RegExp(String.raw`\b(sha|revision|commit)([\s:=]+)[0-9a-f]{4,40}${WORD_END}`, 'gi'),
+    '$1$2<sha>',
   ],
-  [/\b(sha|revision|commit)([\s:=]+)[0-9a-f]{4,40}(?![\w-])/gi, '$1$2<sha>'],
   // Letters AND digits required, so a long plain number stays a count.
-  [/(?<![\w-])(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}(?![\w-])/g, '<sha>'],
+  [wholeWord(String.raw`(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}`), '<sha>'],
 ];
 
 function replaceAll(text: string, replacements: Replacements): string {
@@ -69,11 +79,10 @@ function replaceAll(text: string, replacements: Replacements): string {
  * @returns Comparable text, or null when nothing is left / 比較用の文（空なら null）
  */
 export function normalizeRepairReason(reason: string): string | null {
-  const normalized = replaceAll(stripJuryRepairAppendix(reason), UUID_VALUES)
-    .split(FILE_NAME)
-    // split() with a capture puts the file names at the odd positions.
-    .map((part, i) => (i % 2 === 1 ? part : replaceAll(part, TEXT_VALUES)))
-    .join('')
+  const normalized = replaceAll(
+    replaceAll(stripJuryRepairAppendix(reason), UUID_VALUES),
+    TEXT_VALUES,
+  )
     .replace(/\s+/g, ' ')
     .trim();
   return normalized || null;
