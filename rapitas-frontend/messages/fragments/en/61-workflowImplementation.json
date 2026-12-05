@@ -51,7 +51,7 @@
         "interrupted": "Interrupted"
       },
       "unverifiable": "The verification is unconfirmed",
-      "stale": "Stale result (HEAD has moved since)",
+      "stale": "Stale result (the code has changed since)",
       "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
       "testPassed": "Test cases passed: {count}",
       "testPassedUnrecorded": "Test cases passed: not recorded",

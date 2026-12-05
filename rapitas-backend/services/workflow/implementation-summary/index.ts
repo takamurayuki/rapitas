@@ -23,6 +23,7 @@ import {
 import { readConflictWork, type ConflictIo } from './conflict-source';
 import { readImplementerRuns } from './implementer-run';
 import { readWorktreeChanges, type CommitEntry } from './worktree-changes';
+import { hashPaths } from './verification-view/content-snapshot';
 import {
   findTaskPullRequest,
   readPullRequestCiStatus,
@@ -119,6 +120,7 @@ export function getImplementationSummary(taskId: number): Promise<Implementation
         readChecks: readPrChecks,
       }),
     latestJob: getLatestJob,
+    hashContent: hashPaths,
     recordedCommits: readRecordedCommits,
     implementerRuns: (id) => readImplementerRuns(id, prisma, resolveEffectiveWorkflowDisabled),
     conflictWork: (id, runs, onPartial) => readConflictWork(id, runs, conflictIo, onPartial),
