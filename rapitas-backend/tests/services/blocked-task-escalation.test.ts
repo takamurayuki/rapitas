@@ -81,6 +81,43 @@ describe('escalateBlockedTask', () => {
     expect(recordTransition).not.toHaveBeenCalled();
   });
 
+  test('repeatable: 通知済みでも通知1件と blocked_escalated 遷移を記録する（task 1797）', async () => {
+    mockPrisma.workflowTransition.count.mockResolvedValue(1);
+
+    const did = await escalateBlockedTask(
+      prisma,
+      task,
+      'verify_no_convergence',
+      NOW,
+      '同じ理由が3回',
+      'verify_done',
+      { repeatable: true },
+    );
+
+    expect(did).toBe(true);
+    expect(createNotification).toHaveBeenCalledTimes(1);
+    expect((recordTransition.mock.calls[0][0] as { cause: string }).cause).toBe(
+      'blocked_escalated',
+    );
+  });
+
+  test('repeatable: false は従来どおり1回限り', async () => {
+    mockPrisma.workflowTransition.count.mockResolvedValue(1);
+
+    const did = await escalateBlockedTask(
+      prisma,
+      task,
+      'verify_no_convergence',
+      NOW,
+      undefined,
+      null,
+      { repeatable: false },
+    );
+
+    expect(did).toBe(false);
+    expect(createNotification).not.toHaveBeenCalled();
+  });
+
   test('awaiting_question: 通知のみ（人間の回答が必要 — concern 化しない）', async () => {
     const did = await escalateBlockedTask(prisma, task, 'awaiting_question', NOW);
 

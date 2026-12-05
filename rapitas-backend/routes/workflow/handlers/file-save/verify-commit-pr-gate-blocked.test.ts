@@ -46,10 +46,23 @@ mock.module('../../../../services/workflow/verify-self-repair-budget', () => ({
   resolveRepairWindowStart: () => Promise.resolve(null),
 }));
 const repairCalls: string[] = [];
+// When set, the mocked repair stops the loop the way the real cutoff does: it records its row first.
+let repeatedReasonStop = false;
 mock.module('../../../../services/workflow/verify-self-repair', () => ({
   attemptVerifyRepair: (_id: number, _s: string, reason: string) => {
     repairCalls.push(reason);
-    return Promise.resolve({ bounced: true, newStatus: 'plan_approved', attempt: 2 });
+    if (!repeatedReasonStop) {
+      return Promise.resolve({ bounced: true, newStatus: 'plan_approved', attempt: 2 });
+    }
+    fake.state.rows.push({
+      id: 1,
+      taskId: 912,
+      cause: 'verify_repair_non_convergence',
+      createdAt: new Date(),
+      toStatus: 'verify_done',
+      metadata: JSON.stringify({ reason, repeatedReason: reason }),
+    });
+    return Promise.resolve({ bounced: false, cutoffRecorded: true, repeatedReasonCutoff: true });
   },
 }));
 
@@ -63,6 +76,7 @@ beforeEach(() => {
   fake = createBlockedWriteFakeDb({ tasks: [{ id: 912, workflowStatus: 'verify_done' }] });
   failed.length = 0;
   repairCalls.length = 0;
+  repeatedReasonStop = false;
 });
 
 test('signature strips the prose around the check summary', () => {
@@ -159,4 +173,21 @@ test('no prior bounce → self-repair as before', async () => {
     savedContent: '# verify',
   });
   expect(repairCalls).toEqual([REASON]);
+});
+
+test('a repeated-reason stop blocks the task and completes the cutoff row (task 1797)', async () => {
+  priorTransition = null;
+  repeatedReasonStop = true;
+  const out = await handleVerifyGateBlocked({
+    taskId: 912,
+    gateReason: REASON,
+    gateRecoveryBlocked: null,
+    savedContent: '# verify',
+  });
+  expect(out).toEqual({});
+  expect(fake.state.tasks[0].status).toBe('blocked');
+  expect(fake.state.rows).toHaveLength(1);
+  expect(fake.state.rows[0]).toMatchObject({ cause: 'verify_repair_non_convergence' });
+  expect(metadataOf(fake.state.rows[0])).toMatchObject({ taskStatusTo: 'blocked' });
+  expect(failed).toEqual([REASON]);
 });

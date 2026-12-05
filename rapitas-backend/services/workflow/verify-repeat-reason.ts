@@ -1,0 +1,114 @@
+/**
+ * verify-repeat-reason
+ *
+ * Pure helpers that decide whether the SAME rejection reason has been handed back
+ * several times in a row, ignoring values that change with every run (task 1797:
+ * 1733 was bounced 9 times for one reason differing only by runId).
+ * Not responsible for DB access or for recording the cutoff.
+ */
+import { isFirstMethodReview, stripJuryRepairAppendix } from './jury-repair-reason';
+
+/**
+ * Consecutive identical reasons (current included) that stop the loop. Fixed on purpose: reusing
+ * RAPITAS_VERIFY_NONCONVERGENCE_THRESHOLD would let a value of 1 stop on the first rejection.
+ */
+export const REPEATED_REASON_LIMIT = 3;
+
+/** Longest slice of the repeated reason copied into the stop message. */
+const MAX_DETAIL_REASON_CHARS = 500;
+
+/**
+ * Per-run values, applied in this order. Counts, exit codes, PR numbers, gate names and file
+ * names are deliberately kept: a changing count means the implementer is making progress.
+ */
+const PER_RUN_VALUES: ReadonlyArray<[RegExp, string]> = [
+  [
+    /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/g,
+    '<time>',
+  ],
+  // The second branch catches an id cut short by the 120-char evidence quote.
+  [/\b[0-9a-f]{8}-(?:[0-9a-f]{4}(?:-[0-9a-f-]{0,22})?|[0-9a-f]{0,3}(?=»|$))/gi, '<uuid>'],
+  // Three parts only, so a `file.ts:12:34` position is not read as a clock time.
+  [/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '<time>'],
+  [
+    /(?<![\w.])\d+(?:\.\d+)?[hm]\s?(?:\d+(?:\.\d+)?[ms]\s?)*\d+(?:\.\d+)?[ms](?![A-Za-z0-9])/g,
+    '<dur>',
+  ],
+  [
+    /(?<![\w.])\d+(?:\.\d+)?\s?(?:(?:ms|seconds|sec|s|minutes|min)(?![A-Za-z])|ミリ秒|秒|分間|時間)/g,
+    '<dur>',
+  ],
+  [/\b(sha|revision|commit)([\s:=]*)[0-9a-f]{4,40}\b/gi, '$1$2<sha>'],
+  // Letters AND digits required, so a long plain number stays a count.
+  [/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, '<sha>'],
+];
+
+/**
+ * Reduce a rejection reason to the part that is comparable across runs.
+ *
+ * @param reason - Repair-bounce reason / 差し戻し理由
+ * @returns Comparable text, or null when nothing is left / 比較用の文（空なら null）
+ */
+export function normalizeRepairReason(reason: string): string | null {
+  const normalized = PER_RUN_VALUES.reduce(
+    (text, [pattern, replacement]) => text.replace(pattern, replacement),
+    stripJuryRepairAppendix(reason),
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized || null;
+}
+
+/** Verdict of the same-reason-in-a-row check. */
+export interface RepeatedReasonVerdict {
+  /** True when the loop must stop. / 打ち切るか */
+  cutoff: boolean;
+  /** The current reason without its jury appendix (when cutoff). / 繰り返した理由 */
+  repeatedReason?: string;
+  /** Length of the consecutive run, current included (when cutoff). / 連続回数 */
+  count?: number;
+}
+
+/**
+ * Count how many times in a row the current reason has now been given.
+ *
+ * @param current - Reason about to trigger a bounce / 今回の理由
+ * @param priorSequence - Prior reasons of the window, oldest first; null (unreadable row) breaks
+ *          the run / 過去の理由（古い順、null は連続を切る）
+ * @returns Verdict / 判定
+ */
+export function detectRepeatedReason(
+  current: string,
+  priorSequence: ReadonlyArray<string | null>,
+): RepeatedReasonVerdict {
+  const key = normalizeRepairReason(current);
+  if (key === null) return { cutoff: false };
+  // NOTE: Same one-time grace as the other detectors: the first method review in the window
+  // must reach the implementer (task 1547 R2).
+  const readable = priorSequence.filter((r): r is string => r !== null);
+  if (isFirstMethodReview(current, readable)) return { cutoff: false };
+
+  let count = 1;
+  for (let i = priorSequence.length - 1; i >= 0; i--) {
+    const prior = priorSequence[i];
+    if (prior === null || normalizeRepairReason(prior) !== key) break;
+    count++;
+  }
+  if (count < REPEATED_REASON_LIMIT) return { cutoff: false };
+  return { cutoff: true, repeatedReason: stripJuryRepairAppendix(current), count };
+}
+
+/**
+ * The stop message shown to the person and stored on the cutoff row.
+ *
+ * @param repeatedReason - Reason without its appendix / 繰り返した理由
+ * @param count - Length of the consecutive run / 連続回数
+ * @returns Message / 停止文
+ */
+export function buildRepeatedReasonDetail(repeatedReason: string, count: number): string {
+  return (
+    `同じ理由の検証の差し戻しが${count}回続いたため、残りの回数を使わず止めました。` +
+    '実装者の修正では解消できない可能性があります。' +
+    `繰り返した理由: ${repeatedReason.slice(0, MAX_DETAIL_REASON_CHARS)}`
+  );
+}
