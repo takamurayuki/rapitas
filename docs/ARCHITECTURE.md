@@ -290,7 +290,7 @@ the standard Next.js build.
 
 Which of these block a merge is defined in one place, `.github/quality-gates.json`
 (`required` / `advisory`); branch protection and the auto-merge both read it.
-Other workflows (`e2e.yml`, `browser-e2e.yml`, `performance.yml`,
+Other workflows (`e2e.yml`, `browser-e2e.yml`,
 `dependency-review.yml`, `security.yml`, `mobile.yml`) are listed there too.
 
 See also: `.github/CI_CD_SETUP.md`.

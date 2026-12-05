@@ -17,6 +17,7 @@
  * 先に解決されモックが発火しない（innovation-session.test.ts:38-63 準拠）。
  */
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { MIN_OCCURRENCES_TO_FILE } from './log-health-filing-threshold';
 
 // ─── 定数 ────────────────────────────────────────────────────────────────────
 
@@ -45,17 +46,23 @@ function startOfTodayMs(): number {
 // ─── Pino NDJSON ヘルパ ──────────────────────────────────────────────────────
 
 /**
- * Pino 形式の NDJSON 行を 1 行生成する。
+ * Pino 形式の NDJSON で、同じ問題を起票の下限（MIN_OCCURRENCES_TO_FILE）回ぶん生成する。
+ *
+ * NOTE: 1〜2回だけの warn/error は起票しなくなった（2026-12-05）ため、1件として
+ * 数えられる問題は下限の回数ぶん出す。
  *
  * @param level - pino 数値レベル（warn=40 / error=50）
  * @param msg - ログメッセージ
  * @param name - ロガー名
  * @param time - epoch ms。省略時は今日の 1 時間後（since クランプを通過させる）
- * @returns NDJSON 文字列（改行なし）
+ * @returns 改行区切りの NDJSON 文字列
  */
 function pinoLine(level: number, msg: string, name: string, time?: number): string {
   const since = startOfTodayMs();
-  return JSON.stringify({ level, msg, name, time: time ?? since + 3_600_000 });
+  const at = time ?? since + 3_600_000;
+  return Array.from({ length: MIN_OCCURRENCES_TO_FILE }, (_, i) =>
+    JSON.stringify({ level, msg, name, time: at + i }),
+  ).join('\n');
 }
 
 // ─── モック宣言（await import より前に配置すること） ─────────────────────────

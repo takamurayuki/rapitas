@@ -112,11 +112,16 @@ function resetMocks() {
 // ─── Pure helper tests ────────────────────────────────────────────────────────
 
 describe('normalizeConcernType', () => {
-  it.each(['bug', 'refactor', 'security', 'perf', 'other'] as const)(
+  it.each(['bug', 'refactor', 'security', 'other'] as const)(
     'accepts valid type "%s"',
-    (t: 'bug' | 'refactor' | 'security' | 'perf' | 'other') =>
-      expect(normalizeConcernType(t)).toBe(t),
+    (t: 'bug' | 'refactor' | 'security' | 'other') => expect(normalizeConcernType(t)).toBe(t),
   );
+
+  // PERF was retired (2026-12-05): legacy rows and callers that still send it
+  // read as 'other', not the unknown-value default 'bug'.
+  it('maps the retired "perf" type to "other"', () => {
+    expect(normalizeConcernType('perf')).toBe('other');
+  });
 
   it.each([
     { name: 'unknown string to "bug"', input: 'unknown' },
@@ -997,7 +1002,7 @@ describe('getConcernStats', () => {
 
 describe('CONCERN_TYPES (SSOT array)', () => {
   it('contains all expected concern type strings', () => {
-    expect(CONCERN_TYPES).toEqual(['bug', 'refactor', 'security', 'perf', 'other']);
+    expect(CONCERN_TYPES).toEqual(['bug', 'refactor', 'security', 'other']);
   });
 });
 
@@ -1008,7 +1013,7 @@ describe('CONCERN_SEVERITIES (SSOT array)', () => {
 });
 
 describe('isConcernType (generated guard)', () => {
-  it.each(['bug', 'refactor', 'security', 'perf', 'other'] as const)(
+  it.each(['bug', 'refactor', 'security', 'other'] as const)(
     'returns true for valid type "%s"',
     (t) => {
       expect(isConcernType(t)).toBe(true);

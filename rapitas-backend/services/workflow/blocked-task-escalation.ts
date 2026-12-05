@@ -15,8 +15,6 @@
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
-import { submitConcern } from '../memory/concern-backlog-service';
-import { resolveSelfDevelopmentThemeId } from './self-development-theme';
 import type { BlockedExclusionReason } from './blocked-task-policy';
 import { BLOCKED_REESCALATION_INTERVAL_MS } from './blocked-task-policy';
 import { buildResumeQuestion, loadConditionState } from './resume-condition';
@@ -79,29 +77,20 @@ const REASON_COPY: Record<BlockedExclusionReason, { needs: string; notificationT
   },
 };
 
-const ESCALATION_CONCERN_TITLE_RE = /blocked タスク #\d+ が自動再試行の対象外のまま滞留/;
-
-/** True when the title is one {@link escalateBlockedTask} itself generated for a concern. / 自動起票懸念の題名か */
-function isEscalationConcernTitle(title: string): boolean {
-  return ESCALATION_CONCERN_TITLE_RE.test(title);
-}
-
 /**
  * Escalate one excluded blocked task, exactly once per task.
  *
- * Path by reason: `awaiting_question` → notification only (a human answer is
- * required; a concern would file a task no agent can resolve — mirrors
- * self-incident-watcher's policy). All other reasons → self-development
- * concern (dedupKey-permanent) + notification. Ends by recording the
- * `blocked_escalated` transition that gates every later call.
+ * Sends one notification saying what the task needs (an answer, a split or a
+ * manual look), then records the `blocked_escalated` transition that gates
+ * every later call. No concern is filed.
  *
  * @param prisma - Prisma client. / Prismaクライアント
  * @param task - Blocked task (id/title/themeId). / 対象タスク
  * @param reason - Exclusion classification. / 除外理由
  * @param nowMs - Current time (ms). / 現在時刻
  * @param detail - Case-specific evidence appended to the notification message
- *          and the concern detail (e.g. which criterion was flagged how many
- *          times — the static REASON_COPY cannot carry that). / 個別根拠文
+ *          (e.g. which criterion was flagged how many times — the static
+ *          REASON_COPY cannot carry that). / 個別根拠文
  * @param workflowStatus - The task's actual workflowStatus at escalation time,
  *          when the caller has it on hand. Recorded as the transition's
  *          fromStatus/toStatus instead of the hardcoded `'blocked'` literal,
@@ -137,9 +126,8 @@ export async function escalateBlockedTask(
   const rq = buildResumeQuestion(reason);
   const resumeQuestion = rq.kind === 'question' ? rq : null;
 
-  // Best-effort side effects: a notification/concern failure must not abort
-  // the escalation — the transition below still marks it handled, and the
-  // concern path has its own permanent dedupKey. The row is created directly
+  // Best-effort side effect: a notification failure must not abort the
+  // escalation — the transition below still marks it handled. The row is created directly
   // (auto-run-notifications pattern): createNotification's NotificationType
   // union doesn't carry these escalation-specific types.
   try {
@@ -170,33 +158,9 @@ export async function escalateBlockedTask(
     log.warn({ err, taskId: task.id, reason }, '[blocked-escalation] notification failed');
   }
 
-  // NOTE: A concern filed by this very function stalling again must not file another
-  // concern about itself — that produced the #1283 → #1291 → #1305 chain. The
-  // notification above still tells the operator; only the concern cascade stops.
-  // Detection is by the filed title (no origin column is readable here).
-  if (reason !== 'awaiting_question' && !isEscalationConcernTitle(task.title)) {
-    try {
-      const selfThemeId = await resolveSelfDevelopmentThemeId();
-      await submitConcern({
-        ...(selfThemeId != null ? { themeId: selfThemeId } : {}),
-        title: `blocked タスク #${task.id} が自動再試行の対象外のまま滞留`,
-        detail: [
-          `タスク #${task.id}「${task.title}」が status=blocked のまま自動再試行から除外されています。`,
-          `除外理由: ${reason} — ${copy.needs}`,
-          ...(detail ? [detail] : []),
-          `検出時刻: ${new Date(nowMs).toISOString()}`,
-          '成功証拠（PR実在）は確認できなかったため、done への自動是正は行っていません。',
-        ].join('\n'),
-        type: 'other',
-        severity: 'medium',
-        originTaskId: task.id,
-        source: 'blocked_escalation',
-        dedupKey: `blocked-escalation:${reason}:${task.id}`,
-      });
-    } catch (err) {
-      log.warn({ err, taskId: task.id, reason }, '[blocked-escalation] concern filing failed');
-    }
-  }
+  // NOTE: This used to also file a concern ("blocked タスク #N が自動再試行の対象外のまま
+  // 滞留"). Retired 2026-12-05: 88 of 99 sat open — the task's own blocked status
+  // and this notification already say it, so the concern was only backlog noise.
 
   await recordTransition({
     taskId: task.id,
