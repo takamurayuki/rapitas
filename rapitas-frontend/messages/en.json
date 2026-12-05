@@ -658,6 +658,9 @@
       "blocked": "Blocked"
     },
     "taskCard": {
+      "copyTaskId": "Copy task ID",
+      "taskIdCopied": "Copied",
+      "taskIdLabel": "Task ID",
       "retryFailed": "Failed to switch to retry",
       "protectedBadge": "Protected task (cannot delete)",
       "recurringBadge": "Recurring task",
@@ -4546,7 +4549,6 @@
     "typeBug": "Bug",
     "typeRefactor": "Refactor",
     "typeSecurity": "Security",
-    "typePerf": "Performance",
     "typeOther": "Other",
     "severityUrgent": "Urgent",
     "severityHigh": "High",
@@ -6954,7 +6956,7 @@
         "interrupted": "Interrupted"
       },
       "unverifiable": "The verification is unconfirmed",
-      "stale": "Stale result (HEAD has moved since)",
+      "stale": "Stale result (the code has changed since)",
       "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
       "testPassed": "Test cases passed: {count}",
       "testPassedUnrecorded": "Test cases passed: not recorded",

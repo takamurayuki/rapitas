@@ -104,3 +104,35 @@ export async function protectedFilesStillAwaiting(
   });
   return approved ? [] : hit;
 }
+
+/** Whether plan auto-approve stands in for the person; throws when unreadable. */
+export type AutoApproveReader = (taskId: number) => Promise<boolean>;
+
+const readEffectiveAutoApprove: AutoApproveReader = async (taskId) => {
+  // NOTE: Lazy: the policy pulls in Prisma, and most readers of this module never get here.
+  const { resolveEffectiveAutoApprovePlan } = await import('../workflow/plan-auto-approve.policy');
+  return resolveEffectiveAutoApprovePlan(taskId);
+};
+
+/**
+ * The protected files that still wait for a person, counting plan auto-approve
+ * as that person (2026-12-05 user decision), so the inbox agrees with the merge
+ * guard. A standing CHANGES_REQUESTED or an unreadable setting keeps them waiting.
+ *
+ * @param state - The PR's current state / PRの現在の状態
+ * @param pr - Which PR of which task / 対象PR
+ * @param read - Approval record reader / 承認記録の読み取り
+ * @param autoApproves - Auto-approve reader (tests) / 自動承認の設定の読み取り
+ * @returns Protected files awaiting a person; [] when none / 人の判断待ちの保護パス
+ * @throws Whatever `read` throws / 承認記録の読み取り失敗
+ */
+export async function protectedFilesAwaitingPerson(
+  state: PrDecisionState,
+  pr: { taskId: number; prNumber: number; repository: string | null },
+  read: AppApprovalReader,
+  autoApproves: AutoApproveReader = readEffectiveAutoApprove,
+): Promise<string[]> {
+  const hit = await protectedFilesStillAwaiting(state, pr, read);
+  if (hit.length === 0 || hasStandingChangesRequest(state)) return hit;
+  return (await autoApproves(pr.taskId).catch(() => false)) ? [] : hit;
+}

@@ -21,6 +21,8 @@ import {
   RETRY_REDISPATCH_GRACE_MS,
 } from './blocked-task-policy';
 import { NOT_RECORD_ONLY } from './record-only-causes';
+import { writeBlockedTaskWithReason } from './blocked-task-write';
+import { isBlockedTaskConflict } from './blocked-write-support';
 
 const log = createLogger('blocked-retry-handoff');
 
@@ -152,22 +154,24 @@ async function handoff(
   n: number,
   reason: string,
 ): Promise<boolean> {
-  // NOTE: conditional update — a concurrent pass that already moved the task wins.
-  const { count } = await prisma.task.updateMany({
-    where: { id: taskId, status: 'todo', workflowStatus: 'draft' },
-    data: { status: 'blocked', updatedAt: new Date() },
-  });
-  if (count === 0) return false;
-  await recordTransition({
-    taskId,
-    fromStatus: 'draft',
-    toStatus: 'draft',
-    actor: 'system',
-    cause: BLOCKED_RETRY_HANDOFF_CAUSE,
-    // workflowStatus stays draft (same as orphan_requeue_exhausted); only the task
-    // status moved todo -> blocked, so that is carried in metadata.
-    metadata: { reason, n, statusFrom: 'todo', statusTo: 'blocked' },
-  }).catch(() => {});
+  // NOTE: conditional write — a concurrent pass that already moved the task wins.
+  try {
+    await writeBlockedTaskWithReason(prisma, {
+      taskId,
+      cause: BLOCKED_RETRY_HANDOFF_CAUSE,
+      reason,
+      actor: 'system',
+      source: 'blocked-retry-handoff',
+      // workflowStatus stays draft (same as orphan_requeue_exhausted); only the task
+      // status moved todo -> blocked, so that is carried in metadata.
+      rowStatus: { fromStatus: 'draft', toStatus: 'draft' },
+      metadata: { n, statusFrom: 'todo', statusTo: 'blocked' },
+      expected: { status: 'todo', workflowStatus: 'draft' },
+    });
+  } catch (err) {
+    if (isBlockedTaskConflict(err)) return false;
+    throw err;
+  }
   log.info({ taskId, n, reason }, '[blocked-retry-handoff] stranded draft -> blocked (escalation)');
   return true;
 }

@@ -16,8 +16,8 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { writeBlockedStatusDurable } from './durable-blocked-write';
+import { recordUnheldBlockReason } from './blocked-write-support';
 import { transitionWaitedOnOperator } from './question-operator-action';
-import { recordTransition } from './transition-recorder';
 
 const log = createLogger('workflow:plan-question-guard');
 
@@ -170,7 +170,9 @@ const AXIS_REPORT: Record<
 /**
  * Block a task whose plan-phase question rounds exhausted the lifetime
  * budget: mark it `blocked`, record an invariant-violation transition (with the
- * refused question and the implementation changes so far), and notify a human. Does not touch or remove the question.md already saved —
+ * refused question and the implementation changes so far), and notify a human. A task completed,
+ * stopped or resumed while the record was being collected, or one that cannot be read, is left as
+ * it is; only the reason row is kept. Does not touch or remove the question.md already saved —
  * the caller is responsible for refusing the NEW save that triggered this.
  *
  * @param taskId - Task id / タスクID
@@ -193,16 +195,20 @@ export async function blockPlanQuestionOverBudget(
     { taskId, count, limit, axis },
     '[Workflow] plan-phase question budget exhausted — blocking instead of raising another round',
   );
-  await writeBlockedStatusDurable({
-    taskId,
-    log,
-    source: 'PlanQuestionGuard',
-    notification: {
-      title: 'plan質問の上限到達によるブロックに失敗',
-      message: `タスク #${taskId} を blocked にする更新が2回失敗しました。plan→question往復ループが再発する可能性があるため手動確認が必要です。`,
-    },
-  });
-  // 停止を優先し、モジュールの読み込みや収集が失敗しても受領済みの本文は残す。
+  // NOTE: Read BEFORE collecting the record. Collection takes time, and the hold must only land
+  // on the revision this decision was made about, never over a later completion or stop.
+  const before = await Promise.resolve()
+    .then(() =>
+      prisma.task.findUnique({
+        where: { id: taskId },
+        select: { status: true, workflowStatus: true, updatedAt: true },
+      }),
+    )
+    .catch((err: unknown) => {
+      log.warn({ err, taskId }, '[plan-question] task unreadable — not blocking');
+      return null;
+    });
+  // モジュールの読み込みや収集が失敗しても、停止は行い、受領済みの本文は残す（収集は時間制限つき）。
   const record = await Promise.resolve()
     .then(loadRecord)
     .then((m) => m.collectPlanQuestionBlockRecord(taskId, questionContent))
@@ -222,17 +228,33 @@ export async function blockPlanQuestionOverBudget(
         },
       };
     });
-  await recordTransition({
-    taskId,
-    fromStatus: 'plan_approved',
-    toStatus: 'plan_approved',
-    actor: 'system',
+  const hold = {
     cause: report.cause,
+    reason: report.describe(count, limit),
+    actor: 'system' as const,
     phase: 'plan',
+    source: 'workflow-plan-question-guard',
+    rowStatus: { fromStatus: 'plan_approved', toStatus: 'plan_approved' },
     metadata: { count, limit, axis, ...record },
     invariantViolation: true,
     invariantMessage: `plan-phase question rounds reached the ${axis} lifetime cap (${count}/${limit}); blocked to stop the loop`,
-  }).catch(() => {});
+  };
+  if (!before) {
+    await recordUnheldBlockReason({ taskId, ...hold }, new Error('task unreadable before hold'));
+    return;
+  }
+  const held = await writeBlockedStatusDurable({
+    taskId,
+    log,
+    source: 'PlanQuestionGuard',
+    notification: {
+      title: 'plan質問の上限到達によるブロックに失敗',
+      message: `タスク #${taskId} を blocked にする更新が2回失敗しました。plan→question往復ループが再発する可能性があるため手動確認が必要です。`,
+    },
+    reason: { ...hold, expected: before },
+  });
+  // Nobody is told the task is blocked when it is not.
+  if (!held) return;
   import('../communication/notification-service')
     .then(({ createNotification }) =>
       createNotification({

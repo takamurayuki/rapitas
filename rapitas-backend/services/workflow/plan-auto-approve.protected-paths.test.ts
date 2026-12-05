@@ -122,19 +122,16 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
     expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(false);
   });
 
-  test('holds a plan that changes a protected path despite the global setting', async () => {
+  // NOTE: Changed 2026-12-05 (user decision, task 1791 sat with no way to approve
+  // it): with auto-approve on, a plan naming protected files is approved. A
+  // person still approves the PR itself — auto-merge waits for that
+  // (auto-merge-task-guard.ts checkPreMergeDecision).
+  test('approves a plan that changes a protected path when auto-approve is on', async () => {
     planContent = plan('| ファイル | 変更内容 |', '| --- | --- |', `| ${PROTECTED} | 変更 |`);
-    expect(await run()).toEqual({ newStatus: 'plan_created', autoApproved: false });
-    expect(approvals).toHaveLength(0);
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0].cause).toBe('plan_forbidden_change_hold');
-    expect(recorded[0].metadata.protectedPaths).toEqual([PROTECTED]);
-    expect(recorded[0].metadata.paths).toEqual([PROTECTED]);
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0].themeId).toBe(7);
-    expect(notifications[0].title).toBe('計画の承認待ち（保護パスの変更）');
-    expect(notifications[0].message).toContain(PROTECTED);
-    expect(notifications[0].message).not.toContain('overrideForbiddenChange');
+    expect((await run()).autoApproved).toBe(true);
+    expect(approvals).toHaveLength(1);
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_plan']);
+    expect(notifications).toHaveLength(0);
   });
 
   test('holds a schema plan and records the schema path', async () => {
@@ -146,7 +143,7 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
 
   test('does not notify again when the newest cause is already the hold', async () => {
     latestCause = 'plan_forbidden_change_hold';
-    planContent = plan('- `.husky/pre-commit`');
+    planContent = declared(['**']);
     await run();
     expect(recorded).toHaveLength(1);
     expect(notifications).toHaveLength(0);
@@ -205,8 +202,10 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
 });
 
 describe('resolveEffectiveAutoApprovePlan: protected paths (task 1601)', () => {
-  test('is false for a protected-path plan and true without a plan yet', async () => {
+  test('is true for a protected-path plan, false for a whole-repo glob, true without a plan', async () => {
     planContent = plan('- `scripts/pre-commit-check.cjs`');
+    expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(true);
+    planContent = declared(['**']);
     expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(false);
     planContent = null;
     expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(true);

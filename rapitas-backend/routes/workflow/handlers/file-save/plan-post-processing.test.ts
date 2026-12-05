@@ -173,6 +173,27 @@ describe('runPlanPostProcessing — 宣言を本文より先に読む（task 160
   });
 });
 
+describe('runPlanPostProcessing — 行番号付きの引用だけのplan（task 1764）', () => {
+  test('1746 と同じ形は保留を記録せず、自動承認の処理へ進む', async () => {
+    savedPlan = [
+      '## 設計判断の根拠',
+      '',
+      '| 判断 | 根拠 |',
+      '| --- | --- |',
+      '| 列の型を使う | `rapitas-backend/prisma/schema/workflow.prisma:175` |',
+      '| 時刻の列を使う | `rapitas-backend/prisma/schema/time.prisma:56` |',
+      '',
+      '## 変更予定ファイル',
+      '',
+      '- `src/foo.ts`',
+    ].join('\n');
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
+    expect(recorded).toHaveLength(0);
+  });
+});
+
 describe('runPlanPostProcessing — スキーマ変更を含まないplan（回帰確認）', () => {
   test('従来通り maybeAutoApprovePlan が呼ばれる', async () => {
     const content = '対象ファイル: `src/foo.ts`';

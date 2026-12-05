@@ -37,6 +37,12 @@ mock.module('../memory/vulnerability-scan', () => ({
 mock.module('../system/log-health-check', () => ({
   runLogHealthCheck: mockRunLogHealthCheck,
 }));
+const mockExpireStaleAutoConcerns = mock(() => Promise.resolve(0));
+mock.module('../memory/concern-source-hygiene', () => ({
+  expireStaleAutoConcerns: mockExpireStaleAutoConcerns,
+  getConcernSourceStats: mock(() => Promise.resolve([])),
+  CONCERN_EXPIRY_DAYS: 14,
+}));
 mock.module('../self-improvement/loop-watcher', () => ({
   runLoopReview: mockRunLoopReview,
 }));
@@ -172,5 +178,23 @@ describe('runBacklogJobNow (scheduled)', () => {
     );
     expect(mockCreateNotification).not.toHaveBeenCalled();
     expect(mockMarkScheduleRun).not.toHaveBeenCalled();
+  });
+});
+
+describe('health_check also expires stale automatic concerns', () => {
+  test('runs the expiry after the log health check', async () => {
+    mockExpireStaleAutoConcerns.mockReset().mockResolvedValue(3);
+
+    await runBacklogJobNow('health_check', undefined, { source: 'scheduled' });
+
+    expect(mockRunLogHealthCheck).toHaveBeenCalled();
+    expect(mockExpireStaleAutoConcerns).toHaveBeenCalledTimes(1);
+  });
+
+  test('an expiry failure does not fail the health check', async () => {
+    mockExpireStaleAutoConcerns.mockReset().mockRejectedValue(new Error('db'));
+    mockRunLogHealthCheck.mockReset().mockResolvedValue(2);
+
+    expect(await runBacklogJobNow('health_check', undefined, { source: 'scheduled' })).toBe(2);
   });
 });

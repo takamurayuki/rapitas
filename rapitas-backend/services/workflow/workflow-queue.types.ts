@@ -28,6 +28,8 @@ export interface EnqueueOptions {
   orchestraSessionId?: number;
   /** Set by the theme auto-run scheduler to scope concurrency and completion tracking. */
   themeId?: number;
+  /** Parked mark written with the row, so the item is never dispatchable unmarked. */
+  parkResult?: string;
 }
 
 export interface QueueState {

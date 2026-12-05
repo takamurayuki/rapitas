@@ -37,6 +37,7 @@ import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
 } from './ci-wait/ci-repair-admission';
+import { releaseCiRepairDependencyWaits } from './ci-wait/ci-repair-dependency-release';
 import { releaseThemeSlot } from './parallel/theme-active-set';
 import {
   collectHeadSkipIds,
@@ -68,6 +69,8 @@ export async function selectAndEnqueueNextTask(
 ): Promise<void> {
   // Restart wait: no new task (head or companion) until merged code has activated.
   if (isDispatchHeldByRestartWait()) return;
+  // Task 1785: a repair whose prerequisite finished must be visible to the check below.
+  await timeStage('repair_check', () => releaseCiRepairDependencyWaits(prisma, themeId));
   if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
     return;
   // Task 1552: while the theme already runs a task (per-theme limit >= 2), a

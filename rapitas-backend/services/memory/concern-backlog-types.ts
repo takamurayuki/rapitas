@@ -10,7 +10,9 @@ import { narrowEnum } from '../../utils/common/type-guards';
 import type { RecurrencePolicy } from './concern-recurrence-policy';
 
 /** What kind of concern this is. */
-export const CONCERN_TYPES = ['bug', 'refactor', 'security', 'perf', 'other'] as const;
+// NOTE: 'perf' was retired on 2026-12-05 — none of its 42 concerns carried a
+// measurement; most were feature ideas. normalizeConcernType still reads it.
+export const CONCERN_TYPES = ['bug', 'refactor', 'security', 'other'] as const;
 export type ConcernType = (typeof CONCERN_TYPES)[number];
 
 /** How serious / urgent the concern is. */
@@ -36,6 +38,8 @@ export interface LinkedIssueRef {
 
 /** Coerces an arbitrary value to a valid concern type (default 'bug'). */
 export function normalizeConcernType(value: unknown): ConcernType {
+  // Legacy rows and older callers still send the retired 'perf'; it is not a bug.
+  if (value === 'perf') return 'other';
   return narrowEnum(value, CONCERN_TYPES, 'bug');
 }
 /** Coerces an arbitrary value to a valid severity (default 'medium'). */

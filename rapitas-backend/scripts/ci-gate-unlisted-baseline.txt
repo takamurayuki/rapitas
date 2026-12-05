@@ -1,5 +1,5 @@
 # Test files no required gate ran when the reverse-drift check landed (task 1704).
-# Generated from origin/develop d3fb13ac6 with: bun scripts/check-unlisted-tests.ts --print-unlisted
+# Generated from origin/develop 29f6940d5 with: bun scripts/check-unlisted-tests.ts --print-unlisted
 #
 # Never add or replace lines (the sha256 in find-unlisted-tests.ts rejects it).
 # After moving a file into a manifest, or deleting it, prefix its line with '-'
@@ -85,6 +85,7 @@ routes/ai/assistant-intake.criteria.test.ts
 routes/ai/assistant-intake.routes.test.ts
 routes/ai/assistant-profile.routes.test.ts
 routes/ai/assistant-query.routes.evidence.test.ts
+routes/ai/assistant-query.routes.shadow.test.ts
 routes/ai/assistant-query.routes.test.ts
 routes/ai/assistant-research.routes.test.ts
 routes/ai/assistant-roadmap.commit.test.ts
@@ -138,6 +139,7 @@ routes/tasks/task-delete-snapshot.test.ts
 routes/tasks/task-dependencies.routes.test.ts
 routes/tasks/task-get-revision.test.ts
 routes/tasks/task-retry-handler.test.ts
+routes/workflow/auto-run-activity.routes.test.ts
 routes/workflow/budget/task-budget-override.routes.test.ts
 routes/workflow/ci-repair-close.routes.test.ts
 routes/workflow/commit-cwd.test.ts
@@ -156,6 +158,7 @@ routes/workflow/handlers/file-save/late-fail/__tests__/late-fail-hold.test.ts
 routes/workflow/handlers/file-save/late-fail/__tests__/late-fail-nonrequired.test.ts
 routes/workflow/handlers/file-save/late-fail/__tests__/late-fail-pipeline.test.ts
 routes/workflow/handlers/file-save/late-fail/__tests__/late-fail-save.test.ts
+routes/workflow/handlers/file-save/late-fail/transition.blocked-row.test.ts
 routes/workflow/handlers/file-save/plan-post-processing.plan-split.test.ts
 routes/workflow/handlers/file-save/plan-post-processing.test.ts
 routes/workflow/handlers/file-save/plan-question-auto-adopt.test.ts
@@ -167,12 +170,13 @@ routes/workflow/handlers/file-save/status-transition.verify-review.test.ts
 routes/workflow/handlers/file-save/verify-adversarial-review.completion-seats.test.ts
 routes/workflow/handlers/file-save/verify-adversarial-review.follow-up-record.test.ts
 routes/workflow/handlers/file-save/verify-adversarial-review.hold.test.ts
-routes/workflow/handlers/file-save/verify-adversarial-review.repair-evidence.test.ts
+routes/workflow/handlers/file-save/verify-adversarial-review.jury-lock.test.ts
 routes/workflow/handlers/file-save/verify-adversarial-review.test.ts
 routes/workflow/handlers/file-save/verify-commit-pr-gate-blocked.test.ts
 routes/workflow/handlers/file-save/verify-commit-pr-pipeline.published-head.test.ts
 routes/workflow/handlers/file-save/verify-completion-gate.verifier-eligibility.test.ts
 routes/workflow/handlers/file-save/verify-post-save-pipeline.tier-relief.test.ts
+routes/workflow/handlers/file-save/verify-pr-not-created-hold.blocked-row.test.ts
 routes/workflow/handlers/file-save/verify-review-guard.test.ts
 routes/workflow/handlers/file-save/verify-review-order.test.ts
 routes/workflow/handlers/implementation/summary-handler.test.ts
@@ -188,6 +192,7 @@ routes/workflow/handlers/workflow-handlers-mode.test.ts
 routes/workflow/handlers/workflow-handlers-plan-revision.test.ts
 routes/workflow/handlers/workflow-handlers-plan.deviation-audit.test.ts
 routes/workflow/handlers/workflow-handlers-plan.growth.test.ts
+routes/workflow/handlers/workflow-handlers-plan.schema-section.test.ts
 routes/workflow/handlers/workflow-handlers-plan.test.ts
 routes/workflow/handlers/workflow-handlers-resume-auto-answer-guard.test.ts
 routes/workflow/handlers/workflow-handlers-resume-continuation-entry.test.ts
@@ -199,6 +204,7 @@ routes/workflow/handlers/workflow-handlers-resume-dispatch.selections.test.ts
 routes/workflow/handlers/workflow-handlers-resume-dispatch.test.ts
 routes/workflow/handlers/workflow-handlers-resume-intake.test.ts
 routes/workflow/handlers/workflow-handlers-resume-plan-revision.test.ts
+routes/workflow/handlers/workflow-handlers-resume-redispatch.busy-head.sqlite.test.ts
 routes/workflow/handlers/workflow-handlers-resume-redispatch.sqlite.test.ts
 routes/workflow/handlers/workflow-handlers-resume-redispatch.test.ts
 routes/workflow/handlers/workflow-handlers-resume-regression.test.ts
@@ -234,6 +240,7 @@ scripts/analysis/implementer-token-usage-classify.test.ts
 scripts/analysis/implementer-token-usage-fetch.test.ts
 scripts/analysis/implementer-token-usage.test.ts
 scripts/check-ssot-drift.test.ts
+scripts/compare-shadow-invalid-choice.test.ts
 scripts/dev/port-utils.test.ts
 scripts/dev/prisma-sync.test.ts
 scripts/diagnostics/isolated-env.test.ts
@@ -395,6 +402,9 @@ services/agents/orchestrator/git-operations/core/diff-structured.test.ts
 services/agents/orchestrator/git-operations/core/git-exclude.test.ts
 services/agents/orchestrator/git-operations/core/resolve-worktree-base-dir.test.ts
 services/agents/orchestrator/git-operations/pr/branch-pr-ops-merge-revert.test.ts
+services/agents/orchestrator/git-operations/pr/label/pr-commit-label.test.ts
+services/agents/orchestrator/git-operations/pr/label/pr-create-ops-label.test.ts
+services/agents/orchestrator/git-operations/pr/label/release-notes-config.test.ts
 services/agents/orchestrator/git-operations/pr/pr-create-ops.test.ts
 services/agents/orchestrator/git-operations/pr/pr-draft-ops.test.ts
 services/agents/orchestrator/git-operations/pr/pr-merge-ops.test.ts
@@ -652,6 +662,7 @@ services/assistant/criteria-proposal.test.ts
 services/assistant/criteria-rules.test.ts
 services/assistant/delete-filter.test.ts
 services/assistant/delete-proposal.test.ts
+services/assistant/evidence/answer-question-choice.test.ts
 services/assistant/evidence/answer-question-recall.test.ts
 services/assistant/evidence/answer-question.test.ts
 services/assistant/evidence/evidence-conflicts.edge-cases.test.ts
@@ -663,7 +674,6 @@ services/assistant/evidence/gather-decision-evidence.limits.test.ts
 services/assistant/evidence/gather-decision-evidence.test.ts
 services/assistant/intent-reader.test.ts
 services/assistant/intent-router.test.ts
-services/assistant/lessons-source.test.ts
 services/assistant/profile-interview.test.ts
 services/assistant/research.test.ts
 services/assistant/roadmap-commit.companion.test.ts
@@ -671,6 +681,8 @@ services/assistant/roadmap-commit.test.ts
 services/assistant/roadmap-draft.profile.test.ts
 services/assistant/roadmap-draft.test.ts
 services/assistant/roadmap-interview.test.ts
+services/assistant/shadow/intent-shadow-records.test.ts
+services/assistant/shadow/intent-shadow.test.ts
 services/assistant/status/bounce-rate.test.ts
 services/assistant/status/operate-proposal.test.ts
 services/assistant/status/reply-proposal.test.ts
@@ -767,10 +779,7 @@ services/memory/concern-backlog-service.test.ts
 services/memory/concern-recurrence-candidates.test.ts
 services/memory/concern-recurrence-policy.test.ts
 services/memory/concern-relevance-check.test.ts
-services/memory/concern-search-benchmark.test.ts
-services/memory/concern-search-parser.test.ts
-services/memory/concern-search-score.test.ts
-services/memory/concern-search-service.test.ts
+services/memory/concern-source-hygiene.test.ts
 services/memory/concern-task-spec.test.ts
 services/memory/consolidation-chunking.test.ts
 services/memory/consolidation.test.ts
@@ -909,6 +918,7 @@ services/reporting/watch-metrics/watch-metrics-db.test.ts
 services/reporting/watch-metrics/watch-metrics-report.test.ts
 services/reporting/watch-metrics/watch-metrics-section.test.ts
 services/reporting/watch-metrics/watch-metrics-trend.test.ts
+services/scheduling/auto-restart-merged-code/abandoned/restart-snapshot.abandoned.test.ts
 services/scheduling/auto-restart-merged-code/boundary-policy.test.ts
 services/scheduling/auto-restart-merged-code/boundary/merge-hold-cap.test.ts
 services/scheduling/auto-restart-merged-code/boundary/merge-hold-decision.test.ts
@@ -1032,6 +1042,7 @@ services/supervision/ask-rapi/ask-rapi-eligibility.test.ts
 services/supervision/ask-rapi/ask-rapi-limits.sqlite.test.ts
 services/supervision/ask-rapi/ask-rapi-races.sqlite.test.ts
 services/supervision/ask-rapi/ask-rapi-service.sqlite.test.ts
+services/supervision/decision-inbox-pr-approval.auto-approve.test.ts
 services/supervision/delegation/delegation-demotion.test.ts
 services/supervision/delegation/delegation-pass.sqlite.test.ts
 services/supervision/delegation/delegation-theme-pause.sqlite.test.ts
@@ -1063,7 +1074,9 @@ services/system/log-format-parser.test.ts
 services/system/log-health-check.causal.test.ts
 services/system/log-health-check.integration.test.ts
 services/system/log-health-check.test.ts
+services/system/log-health-filing-threshold.test.ts
 services/system/log-health-suppressions.agent-crud.test.ts
+services/system/log-health-suppressions.agent-output.test.ts
 services/system/log-health-suppressions.backlog-job.test.ts
 services/system/log-health-suppressions.briefing-delivery.test.ts
 services/system/log-health-suppressions.held-auto-run-excluded.test.ts
@@ -1144,6 +1157,8 @@ services/usage-budget/usage-budget-store.test.ts
 services/workflow/__tests__/ci-wait-predicate-substitution.test.ts
 services/workflow/__tests__/ci-wait-progress.sqlite.test.ts
 services/workflow/__tests__/ci-wait-reconciler.sqlite.test.ts
+services/workflow/__tests__/dependency-wait-attempts.sqlite.test.ts
+services/workflow/__tests__/dependency-wait-resume.sqlite.test.ts
 services/workflow/__tests__/no-selection-parked.sqlite.test.ts
 services/workflow/__tests__/queue-dequeue-ui-release.test.ts
 services/workflow/__tests__/queue-stall-restart-wait-notice.test.ts
@@ -1178,6 +1193,7 @@ services/workflow/auto-merge-required-workflows.test.ts
 services/workflow/auto-merge-steps/hold-records.test.ts
 services/workflow/auto-merge-steps/hold-status.test.ts
 services/workflow/auto-merge-task-guard.approval.test.ts
+services/workflow/auto-merge-task-guard.auto-approve.test.ts
 services/workflow/auto-merge-task-guard.idle.integration.test.ts
 services/workflow/auto-merge-task-guard.log.test.ts
 services/workflow/auto-merge-watcher.hold-records.test.ts
@@ -1202,6 +1218,7 @@ services/workflow/auto-run/auto-run-eligibility.test.ts
 services/workflow/auto-run/auto-run-execution-presence.test.ts
 services/workflow/auto-run/auto-run-global-active-count.parked.test.ts
 services/workflow/auto-run/auto-run-global-active-count.test.ts
+services/workflow/auto-run/auto-run-hang-backstop-transition.blocked-row.test.ts
 services/workflow/auto-run/auto-run-held-tasks.test.ts
 services/workflow/auto-run/auto-run-hold-check.test.ts
 services/workflow/auto-run/auto-run-idle-timer.test.ts
@@ -1291,7 +1308,9 @@ services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.invalidatio
 services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.parked.test.ts
 services/workflow/auto-run/selection-reuse/__tests__/selection-tick-performance.sqlite.test.ts
 services/workflow/auto-run/self-detect-relevance.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.advance-active-hang.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.advance-active.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.advance-select-found.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.advance-select.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.advance-terminal.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.calendar-hold.test.ts
@@ -1326,6 +1345,8 @@ services/workflow/blocked-retry-resume-stage.worktree.test.ts
 services/workflow/blocked-task-write.row-options.test.ts
 services/workflow/blocked-task-write.test.ts
 services/workflow/blocked-unstarted-restore.test.ts
+services/workflow/blocked-write-paths.test.ts
+services/workflow/blocked-write-support.test.ts
 services/workflow/budget-dispatch-guard.test.ts
 services/workflow/cancelled-jobs/cancelled-wait.test.ts
 services/workflow/cancelled-jobs/cancelled-watcher.test.ts
@@ -1340,6 +1361,7 @@ services/workflow/ci-repair-round/auto-merge-ci-repair-no-change.test.ts
 services/workflow/ci-repair-round/auto-merge-ci-repair-round.test.ts
 services/workflow/ci-repair-round/auto-merge-ci-repair-settle-codeql.test.ts
 services/workflow/ci-repair-round/auto-merge-ci-repair-settle.test.ts
+services/workflow/ci-repair-round/ci-repair-block.blocked-row.test.ts
 services/workflow/ci-repair-round/ci-repair-publish.failure.test.ts
 services/workflow/ci-repair-round/ci-repair-publish.test.ts
 services/workflow/ci-repair-round/ci-repair-round.test.ts
@@ -1362,6 +1384,7 @@ services/workflow/complexity-analyzer/analyzers.test.ts
 services/workflow/complexity-analyzer/core.test.ts
 services/workflow/complexity-analyzer/learning.test.ts
 services/workflow/complexity-score.test.ts
+services/workflow/conflict-pr-precheck.test.ts
 services/workflow/criteria-jury-lock.acceptance.test.ts
 services/workflow/criteria-review.test.ts
 services/workflow/delegated-answer-window.sqlite.test.ts
@@ -1385,6 +1408,7 @@ services/workflow/implementation-summary/conflict-source.test.ts
 services/workflow/implementation-summary/implementer-run.test.ts
 services/workflow/implementation-summary/plan-correspondence.test.ts
 services/workflow/implementation-summary/pull-request-source.test.ts
+services/workflow/implementation-summary/verification-view/content-snapshot.test.ts
 services/workflow/implementation-summary/verification-view/redact-paths.test.ts
 services/workflow/implementation-summary/verification-view/verification-view.test.ts
 services/workflow/implementation-summary/worktree-changes.test.ts
@@ -1516,6 +1540,7 @@ services/workflow/pr-in-flight-wait.test.ts
 services/workflow/pr-state-reconciler.test.ts
 services/workflow/pre-pr-base-sync-aux-cli.test.ts
 services/workflow/pre-pr-base-sync-format.test.ts
+services/workflow/pre-pr-base-sync-generated.test.ts
 services/workflow/pre-pr-base-sync.test.ts
 services/workflow/primary-checkout-guidance.test.ts
 services/workflow/probe/probe-alert.test.ts
@@ -1528,6 +1553,8 @@ services/workflow/process-retro/retro-review.test.ts
 services/workflow/prompt-part-metrics.test.ts
 services/workflow/protected-plan-paths.test.ts
 services/workflow/publication-only-partial.test.ts
+services/workflow/publish/auto-commit-local-save-stage.test.ts
+services/workflow/publish/publication-activity.test.ts
 services/workflow/publish/verification-stop-record.test.ts
 services/workflow/question-answer-routing.test.ts
 services/workflow/question-auto-answer-override-gate.test.ts
@@ -1537,6 +1564,8 @@ services/workflow/question-options-parser.test.ts
 services/workflow/queue-dequeue-candidate-decision.test.ts
 services/workflow/queue-dequeue-candidate.parked.test.ts
 services/workflow/queue-dequeue-candidate.test.ts
+services/workflow/queue-dequeue-order.sqlite.test.ts
+services/workflow/queue-dequeue-order.test.ts
 services/workflow/queue-failure-mark-policy.test.ts
 services/workflow/queue-provider-gate.test.ts
 services/workflow/queue-skip-policy.test.ts
@@ -1559,6 +1588,7 @@ services/workflow/required-merge-hold.routes.integration.test.ts
 services/workflow/required-merge-hold.sqlite.test.ts
 services/workflow/required-merge-hold.test.ts
 services/workflow/requirement-replan-conflict.test.ts
+services/workflow/requirement-replan-exhausted.blocked-row.test.ts
 services/workflow/requirement-review-claim.test.ts
 services/workflow/research-complexity.apply.test.ts
 services/workflow/research-complexity.escalation.test.ts
@@ -1568,6 +1598,7 @@ services/workflow/research-criteria-review.test.ts
 services/workflow/research-risk.test.ts
 services/workflow/review-hold-publish.test.ts
 services/workflow/review-hold-publish.verifier-eligibility.test.ts
+services/workflow/review-hold-resolve.blocked-row.test.ts
 services/workflow/review-hold-resolve.override.test.ts
 services/workflow/review-hold-resolve.test.ts
 services/workflow/review-hold-state.test.ts
@@ -1584,8 +1615,10 @@ services/workflow/role-route-inputs.review-floor.test.ts
 services/workflow/role-route-inputs.test.ts
 services/workflow/routing-policy.repair-escalation.test.ts
 services/workflow/routing-policy.test.ts
+services/workflow/schema-citation-only.test.ts
 services/workflow/self-check/self-check-1568.test.ts
 services/workflow/self-check/self-check-apply.test.ts
+services/workflow/self-check/self-check-block.blocked-row.test.ts
 services/workflow/self-check/self-check-block.test.ts
 services/workflow/self-check/self-check-handoff.inputs-changed.test.ts
 services/workflow/self-check/self-check-handoff.panel.test.ts
@@ -1617,6 +1650,7 @@ services/workflow/self-verify-miss/miss-record.test.ts
 services/workflow/self-verify-miss/miss-summary.test.ts
 services/workflow/self-verify-miss/self-verify-miss-wiring.test.ts
 services/workflow/stale-pr-reaper.test.ts
+services/workflow/subtask-completion-handler.blocked-row.test.ts
 services/workflow/subtask-completion-handler.reconcile.test.ts
 services/workflow/subtask-completion-handler.required-merge.test.ts
 services/workflow/subtask-completion-handler.test.ts
@@ -1700,16 +1734,19 @@ services/workflow/verify-draft/verify-draft-reconcile.test.ts
 services/workflow/verify-draft/verify-draft-shadow.test.ts
 services/workflow/verify-evidence-similarity.test.ts
 services/workflow/verify-exemption-context.test.ts
+services/workflow/verify-fallback-jury-fail.blocked-row.test.ts
 services/workflow/verify-fallback-jury-gate.completion-seats.test.ts
 services/workflow/verify-fallback-jury-gate.completion.test.ts
 services/workflow/verify-fallback-jury-gate.locking.test.ts
 services/workflow/verify-fallback-jury-gate.test.ts
+services/workflow/verify-hard-fail-repair.blocked-row.test.ts
 services/workflow/verify-invariant-repair.test.ts
 services/workflow/verify-jury-completion.test.ts
 services/workflow/verify-previous-round.test.ts
 services/workflow/verify-repair-feedback-content.test.ts
 services/workflow/verify-repair-pollution.test.ts
 services/workflow/verify-repeat-evidence.test.ts
+services/workflow/verify-repeat-reason.test.ts
 services/workflow/verify-resolved-failure.test.ts
 services/workflow/verify-review-pending.test.ts
 services/workflow/verify-round/changed-file-hashes.test.ts
@@ -1734,6 +1771,7 @@ services/workflow/workflow-cli-executor-epilogue.timeout.test.ts
 services/workflow/workflow-cli-executor-epilogue.verify-claim.test.ts
 services/workflow/workflow-cli-executor-helpers.test.ts
 services/workflow/workflow-cli-executor-helpers.verify-claim.test.ts
+services/workflow/workflow-cli-executor-no-change-block.blocked-row.test.ts
 services/workflow/workflow-cli-executor-postprocess.test.ts
 services/workflow/workflow-cli-executor-prompt.test.ts
 services/workflow/workflow-cli-executor-verify-gate.http-review.test.ts
@@ -1777,6 +1815,8 @@ services/workflow/workflow-orchestrator-overlap-guard.cross-theme.test.ts
 services/workflow/workflow-orchestrator-overlap-guard.hold-kind.test.ts
 services/workflow/workflow-orchestrator-overlap-guard.merge-outcome.test.ts
 services/workflow/workflow-orchestrator-overlap-guard.repair.test.ts
+services/workflow/workflow-orchestrator-plan-guard.blocked-row.test.ts
+services/workflow/workflow-orchestrator-preflight.conflict-pr.test.ts
 services/workflow/workflow-orchestrator-preflight.dependency-hold.test.ts
 services/workflow/workflow-orchestrator-protected-path-guard.test.ts
 services/workflow/workflow-orchestrator.budget-guard.test.ts
@@ -1787,6 +1827,7 @@ services/workflow/workflow-orchestrator.restart-wait.test.ts
 services/workflow/workflow-orchestrator.theme-slot.test.ts
 services/workflow/workflow-paths.test.ts
 services/workflow/workflow-pitfall-context.test.ts
+services/workflow/workflow-plan-question-guard.blocked-row.test.ts
 services/workflow/workflow-plan-question-guard.test.ts
 services/workflow/workflow-plan-revision-context.test.ts
 services/workflow/workflow-planner-context.decisions.test.ts
@@ -1850,6 +1891,8 @@ services/workflow/workflow-verification-evidence-prompt.test.ts
 services/workflow/workflow-verifier-context.test.ts
 services/workflow/worktree-rebuild-recovery.test.ts
 services/workflow/worktree-reuse.test.ts
+services/workflow/zero-diff-pr-completion.test.ts
+services/workflow/zero-diff-pr-wiring.test.ts
 src/services/user-behavior-service.test.ts
 tests/config/desktop-sqlite-new-indexes.test.ts
 tests/config/desktop-sqlite-startup-vacuum.test.ts
@@ -2025,6 +2068,7 @@ tests/services/verification-gate.test.ts
 tests/services/verification-scope-and-tests.test.ts
 tests/services/verify-convergence.test.ts
 tests/services/verify-repair-unresolved-cutoff.test.ts
+tests/services/verify-self-repair.non-convergence.test.ts
 tests/services/workflow-case-context.test.ts
 tests/services/workflow-md-extraction.test.ts
 tests/services/workflow-memory-context.test.ts
@@ -2095,6 +2139,7 @@ utils/common/mojibake-detector.test.ts
 utils/common/pid-alive.test.ts
 utils/common/shutdown-error.generated.test.ts
 utils/common/shutdown-error.test.ts
+utils/common/task-commit-subject.test.ts
 utils/common/type-guards.test.ts
 utils/common/windows-shell-escape.test.ts
 utils/database/fail-closed-count.test.ts

@@ -6,8 +6,13 @@
  */
 import { describe, expect, test, beforeEach } from 'bun:test';
 
-const { mockFindMany, mockUpdate, mockWorkflowTransitionFindFirst } =
-  await import('./save-file-core-mocks.test-helpers');
+const {
+  mockFindMany,
+  mockUpdate,
+  mockWorkflowTransitionFindFirst,
+  mockTransitionCreate,
+  mockTransitionUpdate,
+} = await import('./save-file-core-mocks.test-helpers');
 const {
   mockResolveWorkflowDir,
   mockCheckInvariants,
@@ -95,10 +100,15 @@ describe('handleSaveFile — validateVerify 失敗によるバウンスは冗長
       set: makeSet(),
     });
 
-    expect(mockRecordTransition).toHaveBeenCalledTimes(1);
-    expect(mockRecordTransition).toHaveBeenCalledWith(
-      expect.objectContaining({ cause: 'verify_validation_failed' }),
-    );
+    // Exactly one row, written with the hold (not by a second recorder call).
+    expect(mockRecordTransition).not.toHaveBeenCalled();
+    expect(mockTransitionCreate).toHaveBeenCalledTimes(1);
+    expect(mockTransitionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        cause: 'verify_validation_failed',
+        metadata: expect.stringContaining('"taskStatusTo":"blocked"'),
+      }),
+    });
   });
 
   // Regression (task 674, independently converged on by task 705 during
@@ -128,9 +138,12 @@ describe('handleSaveFile — validateVerify 失敗によるバウンスは冗長
     // The history-based completion rescue is gone. The latest-row lookup is
     // wasNonConvergenceCutoffJustRecorded reading the row attemptVerifyRepair
     // (mocked below) just recorded.
-    mockWorkflowTransitionFindFirst.mockResolvedValueOnce({
+    // The latest row stays the cutoff row for every read, as in the real table.
+    mockWorkflowTransitionFindFirst.mockResolvedValue({
+      id: 7,
       cause: 'verify_repair_non_convergence',
       createdAt: new Date(),
+      metadata: '{}',
     });
     mockAttemptVerifyRepair.mockResolvedValueOnce({ bounced: false });
 
@@ -149,5 +162,14 @@ describe('handleSaveFile — validateVerify 失敗によるバウンスは冗長
     );
     // ...but the duplicate transition for the same rejection must not be recorded.
     expect(mockRecordTransition).not.toHaveBeenCalled();
+    // ...the cutoff row is completed with the hold instead of a second row.
+    expect(mockTransitionCreate).not.toHaveBeenCalled();
+    expect(mockTransitionUpdate).toHaveBeenCalledTimes(1);
+    expect(mockTransitionUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 7 },
+        data: { metadata: expect.stringContaining('"taskStatusTo":"blocked"') },
+      }),
+    );
   });
 });

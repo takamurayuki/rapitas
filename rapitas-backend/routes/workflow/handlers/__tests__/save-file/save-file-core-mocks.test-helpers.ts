@@ -51,11 +51,23 @@ export const mockExecutionUpdateMany = mock((_args: unknown) => Promise.resolve(
 export const mockFindFirst = mock(() => Promise.resolve<unknown>(null));
 const mockCreate = mock(() => Promise.resolve({}));
 export const mockWorkflowTransitionFindFirst = mock(() => Promise.resolve<unknown>(null));
+// A reasoned hold writes its row through the transaction client, not transition-recorder.
+export const mockTransitionCreate = mock((_args: unknown) => Promise.resolve({}));
+export const mockTransitionUpdate = mock((_args: unknown) => Promise.resolve({}));
+/** The blocked writer's revision read: it must not consume a test's queued findUnique values. */
+const isRevisionRead = (select?: Record<string, unknown>) =>
+  !!select?.updatedAt &&
+  Object.keys(select).every((k) => /^(updatedAt|status|workflowStatus)$/.test(k));
 export const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
   task: {
     findUnique: (args: { select?: Record<string, unknown> }) =>
-      args.select?.updatedAt && Object.keys(args.select).length === 1
-        ? Promise.resolve({ updatedAt: new Date(0) })
+      isRevisionRead(args.select)
+        ? Promise.resolve({
+            updatedAt: new Date(0),
+            status: 'in-progress',
+            workflowStatus: 'in_progress',
+          })
         : mockFindUnique(args),
     findMany: mockFindMany,
     update: mockUpdate,
@@ -69,7 +81,11 @@ export const mockPrisma = {
   // Used by the validateVerify false-negative guard (priorVerifyPass check)
   // AND wasNonConvergenceCutoffJustRecorded (file-save/shared.ts) — both read
   // the latest WorkflowTransition row for the task.
-  workflowTransition: { findFirst: mockWorkflowTransitionFindFirst },
+  workflowTransition: {
+    findFirst: mockWorkflowTransitionFindFirst,
+    create: mockTransitionCreate,
+    update: mockTransitionUpdate,
+  },
   // Fallback source in resolvePreferredBaseBranch (task-resolver.ts) when the
   // task's theme has no defaultBranch — reached whenever mockFindUnique
   // resolves a task without a `theme` field for this test.

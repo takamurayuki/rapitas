@@ -184,17 +184,20 @@ fails:
 2. **Open a draft PR early** so CI runs against your branch.
 3. **Fill in the PR template** completely. The "test plan" section is not
    optional.
-4. **Wait for CI to pass.** Which checks block a merge is defined in one
-   place, [`.github/quality-gates.json`](.github/quality-gates.json) (entries
-   with `"mode": "required"`). Today they are:
+4. **Wait for CI to pass.** Which checks block a merge is defined in
+   [`.github/quality-gates.json`](.github/quality-gates.json) (entries with
+   `"mode": "required"`). Branch protection on `develop` and `main` currently
+   requires:
    - the test and lint jobs in `test-lint.yml` (Lint Code, Check Frontend,
      Check Rust Code on Linux and Windows, Test Backend, Test SQLite
      Compatible Suite, Route Regression, Frozen Install Verification)
-   - `Build (ubuntu-latest)`, `Build (macos-latest)`, `Build (windows-latest)`
-     from `tauri-build.yml`
-   - the security scan jobs from `security-scan.yml` (CodeQL Analysis,
-     Dependency Security Check, NPM Security Audit, Rust Security Audit)
+   - `Build (ubuntu-latest)` and `Build (windows-latest)` from `tauri-build.yml`
+   - the security scan jobs from `security-scan.yml` (`CodeQL Analysis
+     (javascript)`, which analyses TypeScript too, Dependency Security Check,
+     NPM Security Audit, Rust Security Audit)
    - `Secret scanning` from `gitleaks.yml`
+   - `Fault Injection E2E` and `Browser E2E` (required by branch protection,
+     still listed as advisory in the gates file)
 
    `Version Sync Check` and the Markdown lint are advisory.
 5. **Mark "Ready for review"** and request a code owner (see `.github/CODEOWNERS`).

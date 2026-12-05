@@ -13,11 +13,20 @@ mock.module('../../memory/concern-backlog-service', () => ({
 
 const revision = new Date(0);
 const mockTaskUpdate = mock(async (_args: unknown) => ({}));
-mock.module('../../../config/database', () => ({
-  prisma: {
-    task: { update: mockTaskUpdate, findUnique: mock(async () => ({ updatedAt: revision })) },
+const mockRowCreate = mock(async (_args: unknown) => ({}));
+const db = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(db),
+  task: {
+    update: mockTaskUpdate,
+    findUnique: mock(async () => ({
+      updatedAt: revision,
+      status: 'in-progress',
+      workflowStatus: 'draft',
+    })),
   },
-}));
+  workflowTransition: { create: mockRowCreate },
+};
+mock.module('../../../config/database', () => ({ prisma: db }));
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config/logger', () => ({
@@ -33,6 +42,7 @@ describe('alertPermanentProbeFailure', () => {
     mockSubmitConcern.mockImplementation(async () => 1);
     mockTaskUpdate.mockClear();
     mockTaskUpdate.mockImplementation(async () => ({}));
+    mockRowCreate.mockClear();
   });
 
   it('files a concern with a per-task-per-target dedupKey and blocks the task', async () => {
@@ -49,6 +59,18 @@ describe('alertPermanentProbeFailure', () => {
     expect(mockTaskUpdate).toHaveBeenCalledWith({
       where: { id: 673, updatedAt: revision },
       data: { status: 'blocked', updatedAt: expect.any(Date) },
+      select: expect.any(Object),
+    });
+    expect(mockRowCreate).toHaveBeenCalledTimes(1);
+    const { data } = mockRowCreate.mock.calls[0][0] as {
+      data: { cause: string; metadata: string };
+    };
+    expect(data.cause).toBe('probe_permanent_failure');
+    expect(JSON.parse(data.metadata)).toMatchObject({
+      reason: expect.stringContaining('db'),
+      taskStatusTo: 'blocked',
+      targetId: 'db',
+      errorMessage: 'ECONNREFUSED',
     });
   });
 
@@ -67,5 +89,6 @@ describe('alertPermanentProbeFailure', () => {
     });
 
     await expect(alertPermanentProbeFailure(1, 'db', 'researcher', 'x')).resolves.toBeUndefined();
+    expect(mockRowCreate).not.toHaveBeenCalled();
   });
 });

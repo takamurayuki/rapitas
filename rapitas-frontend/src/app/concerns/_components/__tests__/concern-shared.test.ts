@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Bug, Wrench, ShieldAlert, Gauge, CircleDot } from 'lucide-react';
+import { Bug, Wrench, ShieldAlert, CircleDot } from 'lucide-react';
 import {
   TYPE_META,
   TYPE_ORDER,
@@ -20,7 +20,6 @@ describe('TYPE_META', () => {
     expect(TYPE_META.bug.icon).toBe(Bug);
     expect(TYPE_META.refactor.icon).toBe(Wrench);
     expect(TYPE_META.security.icon).toBe(ShieldAlert);
-    expect(TYPE_META.perf.icon).toBe(Gauge);
     expect(TYPE_META.other.icon).toBe(CircleDot);
   });
 
@@ -32,8 +31,9 @@ describe('TYPE_META', () => {
 });
 
 describe('TYPE_ORDER / TYPE_LABEL_KEY', () => {
-  it('lists all five concern types', () => {
-    expect(TYPE_ORDER).toEqual(['bug', 'refactor', 'security', 'perf', 'other']);
+  // NOTE: 'perf' was retired on 2026-12-05.
+  it('lists all four concern types', () => {
+    expect(TYPE_ORDER).toEqual(['bug', 'refactor', 'security', 'other']);
   });
 
   it('has a label key for every type in TYPE_ORDER', () => {
