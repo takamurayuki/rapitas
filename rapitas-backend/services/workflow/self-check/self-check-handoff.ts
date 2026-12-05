@@ -276,6 +276,7 @@ export function countPriorQuestions(causesNewestFirst: readonly string[]): numbe
     SELF_CHECK_CAUSES.hold,
     'phase_completed:implementer',
     'question_resolved',
+    'question_auto_adopted',
   ]);
   let questions = 0;
   for (const cause of causesNewestFirst) {
