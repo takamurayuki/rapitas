@@ -18,6 +18,7 @@ import { createLogger } from '../../../../config/logger';
 import { resolveStoredSecret } from '../../../../utils/common/secret-store';
 import type { DiscoveredModel, ProviderProbeResult } from '../types';
 import { classifyTier, inferCostPer1k } from '../tier-classifier';
+import { isClaudeAlias, lookupClaudeAlias } from '../claude-alias-map';
 
 const log = createLogger('model-discovery:claude');
 
@@ -157,6 +158,24 @@ async function detectClaudeCli(): Promise<boolean> {
 }
 
 /**
+ * Replace a bare alias with the official id an earlier run reported for it.
+ * Without an API key this is the only source of official ids.
+ */
+async function withOfficialId(model: DiscoveredModel): Promise<DiscoveredModel> {
+  if (!isClaudeAlias(model.id)) return model;
+  const found = await lookupClaudeAlias(model.id);
+  if (found.status !== 'fresh') return model;
+  const tier = classifyTier(found.model);
+  return {
+    ...model,
+    id: found.model,
+    label: found.model,
+    tier,
+    costPer1kTokens: inferCostPer1k(found.model, tier),
+  };
+}
+
+/**
  * Probe Claude. Always queries BOTH REST and CLI in parallel and merges the
  * results — `cliOnly` only changes whether an answer counts as "available",
  * not how many models we surface, so the availability widget and the model
@@ -191,7 +210,9 @@ export async function probeClaude(
       merged.delete(id);
     }
   }
-  const models = Array.from(merged.values());
+  // Aliases still left have no versioned sibling. Mapped in place, so the
+  // order (the router's last-resort pick is the first model) is unchanged.
+  const models = await Promise.all(Array.from(merged.values(), withOfficialId));
 
   // Availability rule:
   // - cliOnly: CLI must be detected

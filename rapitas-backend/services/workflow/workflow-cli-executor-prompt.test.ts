@@ -6,7 +6,11 @@
  * 警告文言の注入を検証する。
  */
 import { describe, it, expect } from 'bun:test';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { buildCliAgentPrompt } from './workflow-cli-executor-prompt';
+import { readAgentsMdConstraints } from './workflow-agents-md-context';
 import type { RoleTransition } from './workflow-types';
 
 const baseParams = {
@@ -98,4 +102,35 @@ describe('buildCliAgentPrompt — 新規依存が必要になった実装者へ�
     expect(impl).toContain('do not install/add it in the worktree');
     expect(impl).toContain('package name, version, and why it is needed');
   });
+});
+
+describe('buildCliAgentPrompt — 実行役別の AGENTS.md 注入', () => {
+  const MARK = '対象リポジトリ自身のAGENTS.md';
+  function build(agentType: string | undefined, withClaudeMd: boolean): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cli-prompt-'));
+    try {
+      writeFileSync(path.join(dir, 'AGENTS.md'), 'RULE_X');
+      if (withClaudeMd) writeFileSync(path.join(dir, 'CLAUDE.md'), 'c');
+      return buildCliAgentPrompt({
+        ...baseParams,
+        transition: transitionFor('implementer', null),
+        agentsMd: readAgentsMdConstraints(dir, agentType),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('claude-code + CLAUDE.md ありでは節を入れない', () => {
+    expect(build('claude-code', true)).not.toContain(MARK);
+  });
+  it('claude-code + CLAUDE.md なしでは節を入れる', () => {
+    expect(build('claude-code', false)).toContain(MARK);
+  });
+  it.each(['codex', 'gemini', 'custom', 'unknown-agent', undefined])(
+    '%s では CLAUDE.md があっても節を入れる',
+    (t) => {
+      expect(build(t, true)).toContain('RULE_X');
+    },
+  );
 });

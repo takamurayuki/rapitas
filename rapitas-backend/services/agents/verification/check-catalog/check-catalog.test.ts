@@ -106,6 +106,28 @@ describe('coverage lookups', () => {
     expect(ciCoverageOf('Check Rust Code').uncoveredSteps).toContain('Run Clippy');
   });
 
+  // task 1686: these two are run only in part (binary needed / changed tests only).
+  test('secret scanning and the SQLite suite map to self-verify checks, but only in part', () => {
+    expect(CI_JOB_STEPS['Secret scanning']!.steps).toEqual([
+      { step: 'Run gitleaks', checkId: 'gitleaks', partial: true },
+    ]);
+    expect(CI_JOB_STEPS['Test SQLite Compatible Suite']!.steps).toContainEqual({
+      step: 'Run SQLite compatible tests',
+      checkId: 'sqlite-compat',
+      command: 'bun run test:sqlite',
+      partial: true,
+    });
+    for (const [job, step] of [
+      ['Secret scanning', 'Run gitleaks'],
+      ['Test SQLite Compatible Suite', 'Run SQLite compatible tests'],
+    ] as const) {
+      expect(ciCoverageOf(job)).toEqual({ status: 'partial', uncoveredSteps: [step] });
+    }
+    for (const id of ['gitleaks', 'sqlite-compat']) {
+      expect(CHECK_CATALOG.find((e) => e.id === id)?.selfVerify).toBe(true);
+    }
+  });
+
   test('a job outside the table is missing', () => {
     expect(ciCoverageOf('Knip (frontend)')).toEqual({ status: 'missing', uncoveredSteps: [] });
   });

@@ -1,8 +1,8 @@
 /**
  * plan-human-hold
  *
- * Resolves why a plan must wait for a human (schema change, protected path or an
- * unreadable plan), records that wait and notifies once. Not responsible for the
+ * Resolves why a plan must wait for a human (schema change, protected path, a
+ * too-broad file declaration or an unreadable plan), records it, notifies once. Not responsible for the
  * auto-approve settings or for flipping the task status.
  */
 import { prisma } from '../../config/database';
@@ -13,7 +13,8 @@ import {
   PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
 } from './forbidden-change-plan-hold';
 import { findProtectedPlanPaths } from './protected-plan-paths';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { isHeldForBreadth } from './plan-breadth/plan-breadth-records';
+import { NOT_RECORD_ONLY } from './record-only-causes';
 
 const log = createLogger('workflow:plan-human-hold');
 
@@ -32,6 +33,8 @@ export interface PlanHumanHold {
   instruction: string;
   /** The plan could not be read, so it cannot be cleared. / 計画の読み取り失敗 */
   unreadable: boolean;
+  /** Set when the file declaration stayed too broad (task 1679). / 宣言が広い */
+  broadDeclaration?: boolean;
 }
 
 /** `a, b, … ほか N 件` for a notification body. */
@@ -54,6 +57,7 @@ export async function resolvePlanHumanHold(taskId: number): Promise<PlanHumanHol
   const schemaHold = await resolveForbiddenChangePlanHold(taskId);
   let protectedPaths: string[] = [];
   let unreadable = false;
+  let broad = false;
   try {
     const plan = await prisma.workflowFile.findFirst({
       where: { taskId, fileType: 'plan' },
@@ -61,24 +65,32 @@ export async function resolvePlanHumanHold(taskId: number): Promise<PlanHumanHol
       select: { content: true },
     });
     protectedPaths = findProtectedPlanPaths(plan?.content);
+    broad = await isHeldForBreadth(taskId, plan?.content);
   } catch (err) {
     log.warn({ err, taskId }, '[plan-human-hold] plan unreadable — holding auto-approval');
     unreadable = true;
   }
-  if (!schemaHold && !unreadable && protectedPaths.length === 0) return null;
+  const other = !!schemaHold || unreadable || protectedPaths.length > 0;
+  if (!other && !broad) return null;
 
   const schemaPaths = schemaHold?.paths ?? [];
-  const instruction =
-    schemaHold?.instruction ??
-    (unreadable
-      ? `タスク #${taskId} の計画を読み取れないため自動承認しません。計画を確認して承認か差し戻しをしてください。`
-      : `タスク #${taskId} の計画は保護パスの変更を含みます: ${summarize(protectedPaths)}。内容を確認して承認か差し戻しをしてください。`);
+  const broadText = `タスク #${taskId} の計画は「変えるファイル」の宣言が広いままです。宣言を確認して承認か差し戻しをしてください。`;
+  let instruction = broadText;
+  if (other) {
+    instruction =
+      schemaHold?.instruction ??
+      (unreadable
+        ? `タスク #${taskId} の計画を読み取れないため自動承認しません。計画を確認して承認か差し戻しをしてください。`
+        : `タスク #${taskId} の計画は保護パスの変更を含みます: ${summarize(protectedPaths)}。内容を確認して承認か差し戻しをしてください。`);
+    if (broad) instruction += ` ${broadText}`;
+  }
   return {
     paths: [...new Set([...schemaPaths, ...protectedPaths])],
     schemaPaths,
     protectedPaths,
     instruction,
     unreadable,
+    ...(broad ? { broadDeclaration: true } : {}),
   };
 }
 
@@ -100,6 +112,8 @@ async function notifyHold(
       if (others.length > 0) message += ` 保護パスの変更も含みます: ${summarize(others)}`;
     } else if (hold.unreadable) {
       title = '計画の承認待ち（計画の読み取り失敗）';
+    } else if (hold.broadDeclaration && hold.protectedPaths.length === 0) {
+      title = '計画の承認待ち（変えるファイルの宣言が広い）';
     }
     await notifyOnce({
       type: 'auto_run_awaiting_approval',
@@ -125,7 +139,7 @@ export async function recordPlanHumanHold(taskId: number, hold: PlanHumanHold): 
     // Read BEFORE recording: a re-save/heal re-records the hold, and must not re-notify.
     const previous = await prisma.workflowTransition
       .findFirst({
-        where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+        where: { taskId, ...NOT_RECORD_ONLY },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: { cause: true },
       })

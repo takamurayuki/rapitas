@@ -141,12 +141,13 @@ describe('summarizeTaskSplits', () => {
     expect(s.followUpTaskIds).toEqual([41]);
   });
 
-  test('10: rows of other causes are ignored', () => {
-    const s = summarize([
-      { taskId: 1, cause: 'plan_critic_failed', metadata: '{"result":"kept"}', createdAt: at(1) },
-    ]);
-    expect(formatTaskSplitSection(s)).toContain('分割の判定はありませんでした。');
-  });
+  test.each(['plan_critic_failed', 'task_fit_split_declined'])(
+    '10: 集計対象外の原因 %s は件数に加えない',
+    (cause) => {
+      const s = summarize([{ taskId: 1, cause, metadata: '{"result":"kept"}', createdAt: at(1) }]);
+      expect(formatTaskSplitSection(s)).toContain('分割の判定はありませんでした。');
+    },
+  );
 
   test('11: no rows and a failed lookup read differently', () => {
     const empty = formatTaskSplitSection(summarizeTaskSplits([]));
@@ -182,5 +183,31 @@ describe('formatTaskSplitSection', () => {
   test('appends after the body', () => {
     const out = appendTaskSplitSection('本文\n\n', summarizeTaskSplits([]));
     expect(out.startsWith('本文\n\n## タスクの分割')).toBe(true);
+  });
+});
+
+// Task 1761: both free-text cells escape backslashes before pipes.
+describe('formatTaskSplitSection cell escaping', () => {
+  const head = 'a'.repeat(59);
+  const render = (meta: Record<string, unknown>) =>
+    formatTaskSplitSection(summarize([judged(12, { result: 'kept', ...meta })])).split('\n');
+
+  test.each([
+    ['a backslash', String.raw`a\b`, String.raw`a\\b`],
+    ['a trailing backslash', '末尾\\', '末尾\\\\'],
+    ['a backslash before a pipe', String.raw`a\|b`, String.raw`a\\\|b`],
+    ['a pipe', 'a|b', String.raw`a\|b`],
+    ['plain text', 'abc', 'abc'],
+  ])('escapes %s in the explanation and in an unknown reason', (_name, text, expected) => {
+    expect(render({ keepReason: 'indivisible', keepReasonText: text })).toContain(
+      `| 分けられない（indivisible） | 1 | #12 | ${expected} |`,
+    );
+    expect(render({ keepReason: text })).toContain(`| ${expected} | 1 | #12 | — |`);
+  });
+
+  test('escapes a backslash left as the 60th character by the cut', () => {
+    expect(render({ keepReason: 'indivisible', keepReasonText: `${head}\\zz` })).toContain(
+      `| 分けられない（indivisible） | 1 | #12 | ${head}\\\\… |`,
+    );
   });
 });

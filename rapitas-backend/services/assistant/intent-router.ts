@@ -25,6 +25,7 @@
 import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
 import { classifyByRule } from './status/status-intent';
+import { replaceUrls, stripUrls } from '../ai/page-reading/url-extraction';
 
 const logger = createLogger('assistant-router');
 
@@ -121,6 +122,7 @@ const SYSTEM_PROMPT = `あなたは rapitas というタスク管理アプリの
 1. 出力は JSON オブジェクトのみ。前後に説明文を付けない。
 2. 行き先を1つだけ選ぶ。
 3. どの行き先にも当てはまらないなら intent に "unknown" を入れる。無理に選ばない。
+   リンク先を読む・要約する・翻訳する依頼も "unknown" にする（会話がページを読んで答える）。
    タスクと関係のない一般的な質問（一般知識・言葉の意味・計算・日常の質問・雑談）はどの行き先にも当てはまらない。"unknown" にする（会話でそのまま答える）。
 4. reason には「なぜその行き先にしたか」を日本語で1文だけ書く。
 
@@ -137,6 +139,19 @@ const IDEA_TIDY_RE =
 
 /** Reason shown when the rule, not the model, decided. */
 const IDEA_TIDY_REASON = 'アイデアの整理を頼まれたため。';
+
+/**
+ * The decision inbox question (task 1537), decided by rule so the answer does
+ * not depend on the model: 「判断が必要なものは？」, ignoring spaces and the
+ * trailing punctuation. `watch` is the card that shows the inbox.
+ */
+const DECISION_INBOX_UTTERANCE = '判断が必要なものは';
+const DECISION_INBOX_REASON = '人の判断が必要な項目を尋ねられたため。';
+
+function isDecisionInboxQuestion(utterance: string): boolean {
+  const bare = utterance.replace(/[\s\u3000]+/g, '').replace(/[?？。.!！、,]+$/u, '');
+  return bare === DECISION_INBOX_UTTERANCE;
+}
 
 /** Reason shown when the status/reply/operate rules decided. */
 const RULE_REASON: Record<RuleIntent | 'change' | 'create', string> = {
@@ -181,7 +196,14 @@ export async function routeIntent(
   acceptsIntents?: readonly string[],
 ): Promise<RoutedIntent | null> {
   const utterance = text.trim();
-  if (!utterance) return null;
+  // A bare link is for the conversation to read, and the words inside a link
+  // must not pick a destination.
+  const words = stripUrls(utterance).trim();
+  if (!words) return null;
+  if (isDecisionInboxQuestion(utterance)) {
+    logger.info({ utterance }, 'routed to the decision inbox by rule');
+    return { intent: 'watch', reason: DECISION_INBOX_REASON };
+  }
   // NOTE: the rules run before the idea tidy (plan step order 1-6): "アイデアを
   // 整理するタスクを起票して" asks to file a task, not to tidy ideas.
   // Only for a client that can draw the new cards, so a client that cannot
@@ -196,7 +218,7 @@ export async function routeIntent(
       return { intent: rule.intent, reason: RULE_REASON[rule.intent] };
     }
   }
-  if (IDEA_TIDY_RE.test(utterance)) {
+  if (IDEA_TIDY_RE.test(words)) {
     logger.info({ utterance }, 'routed to the idea tidy by rule');
     return { intent: 'ideaTidy', reason: IDEA_TIDY_REASON };
   }
@@ -214,7 +236,9 @@ export async function routeIntent(
       provider: 'ollama',
       systemPrompt: SYSTEM_PROMPT,
       maxTokens: 256,
-      messages: [{ role: 'user', content: `${context}\n\n入力:\n${utterance}` }],
+      messages: [
+        { role: 'user', content: `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}` },
+      ],
     });
     raw = extractJson(response.content);
   } catch (err) {

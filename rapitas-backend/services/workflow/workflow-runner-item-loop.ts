@@ -5,7 +5,8 @@
  * at a time and settles the queue item (completed / waiting_approval / requeued / failed).
  * Extracted from workflow-runner.ts (file-size split); the loop first checks that the queue item
  * is still the runner's own (task 1568). Not responsible for dequeuing or for error handling —
- * see workflow-runner-item-errors.ts.
+ * see workflow-runner-item-errors.ts — nor for settling a held or failed phase
+ * (workflow-runner-hold-result.ts).
  */
 import { createLogger } from '../../config/logger';
 import type { QueueItem, WorkflowQueueService } from './workflow-queue';
@@ -17,7 +18,6 @@ import {
   resolvePhaseTimeoutMs,
   raceWorkflowAdvance,
   waitBeforeNextPhase,
-  logPhaseFailure,
   propagateSubtaskCompletion,
 } from './workflow-runner-item-helpers';
 import { taskVanishedMessage } from './queue-vanished-task-policy';
@@ -32,7 +32,15 @@ import {
 import { finishRepairImplementation } from './auto-run/ci-wait/ci-repair-handoff';
 import { guardQueueWrites } from './workflow-runner-queue-guard';
 import { settlePlanCreated } from './workflow-runner-plan-approval';
+import { settleHeldOrFailedAdvance } from './workflow-runner-hold-result';
 import type { ActiveExecution } from './workflow-runner.types';
+import { deferVerifyItem, VERIFY_SETTLE_HARD_CAP_MS } from './workflow-runner-verify-settle';
+import {
+  VERIFY_REVIEW_STATUS,
+  isVerifyReviewPending,
+  readVerifyReviewGate,
+  waitForVerifyReviewSettled,
+} from './verify-review-pending';
 
 const log = createLogger('workflow-runner');
 
@@ -146,6 +154,27 @@ export async function runItemPhaseLoop(
       break;
     }
 
+    // Task 1687: a passing verify.md waits at in_progress while its review runs
+    // ("審査中") or a person decides a hold — never re-dispatch the verifier then.
+    if (currentStatus === VERIFY_REVIEW_STATUS) {
+      // An unreadable row must not re-dispatch a verifier beside a running review: the
+      // in-memory reservation needs no database. A hold is still caught by the halt guard.
+      const gate = await readVerifyReviewGate(item.taskId).catch(() =>
+        isVerifyReviewPending(item.taskId) ? ('pending' as const) : null,
+      );
+      if (gate === 'pending') {
+        const { signal } = abortController;
+        await waitForVerifyReviewSettled(item.taskId, VERIFY_SETTLE_HARD_CAP_MS, signal);
+        continue;
+      }
+      if (gate === 'held') {
+        if (await deferVerifyItem(queue, item.id, 'review_hold')) {
+          deps.broadcastItemUpdate(item.id, item.taskId, 'workflow_completed', currentStatus);
+        }
+        break;
+      }
+    }
+
     // plan_created: auto-approve, hand back, or wait for a human
     if (currentStatus === 'plan_created') {
       const next = await settlePlanCreated(queue, item, deps.broadcastItemUpdate);
@@ -193,34 +222,14 @@ export async function runItemPhaseLoop(
       break;
     }
 
-    // Another trigger already holds the task's execution lock and is
-    // running this phase (the per-task mutex collapsed a duplicate). Do NOT
-    // fail the item — return it to the queue so the next poll re-checks
-    // once the in-flight phase has advanced the workflowStatus.
-    if (result.skipped) {
-      log[result.held ? 'debug' : 'info'](
-        { taskId: item.taskId, phase: currentStatus, held: result.held },
-        result.held
-          ? `[WorkflowRunner] Implementer held (${result.held}) — re-queuing item`
-          : '[WorkflowRunner] Phase already running elsewhere — re-queuing item',
-      );
-      if (await queue.updateStatus(item.id, 'queued', { currentPhase: currentStatus })) {
-        deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', currentStatus);
-      }
-      break;
-    }
-
-    if (!result.success) {
-      // Surface WHY the phase failed. This used to be swallowed — only the
-      // generic "Max retries (3) exceeded" surfaced — which hid root causes
-      // like "role has no agent assigned" behind a silent retry loop.
-      logPhaseFailure(log, item.taskId, currentStatus, result);
-      // Persist the reason on the queue item so it is visible after retries.
-      const outcome = await queue.retryIfPossible(item.id, result.error ?? undefined);
-      if (outcome !== 'superseded') {
-        const event = outcome === 'retried' ? 'execution_retrying' : 'execution_failed';
-        deps.broadcastItemUpdate(item.id, item.taskId, event, currentStatus);
-      }
+    // Held or failed: a hold that names who it waits on gives the theme slot back (task 1600);
+    // anything else is re-queued or retried as before (workflow-runner-hold-result.ts).
+    if (
+      await settleHeldOrFailedAdvance(
+        { queue, item, currentStatus, broadcast: deps.broadcastItemUpdate },
+        result,
+      )
+    ) {
       break;
     }
 

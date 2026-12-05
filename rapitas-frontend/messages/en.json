@@ -160,12 +160,6 @@
       "networkError": "A network error occurred",
       "googleAuthUrlFailed": "Failed to get the Google authentication URL"
     },
-    "loginForm": {
-      "usernameRequired": "Please enter your username",
-      "passwordRequired": "Please enter your password",
-      "passwordTooShort": "Password must be at least 6 characters",
-      "loginError": "An error occurred while logging in"
-    },
     "useSse": {
       "connectionError": "An error occurred with the SSE connection",
       "connectionErrorDetail": "A connection error occurred. Please check your network connection.",
@@ -186,10 +180,6 @@
     "useIdeaBox": {
       "fetchFailed": "Failed to fetch ideas",
       "submitFailed": "Failed to submit idea"
-    },
-    "useReportGenerator": {
-      "generateFailed": "Failed to generate the report ({status})",
-      "generateError": "An error occurred while generating the report"
     },
     "useScheduleReminders": {
       "eventAtTime": "You have an event at {time}"
@@ -668,6 +658,9 @@
       "blocked": "Blocked"
     },
     "taskCard": {
+      "copyTaskId": "Copy task ID",
+      "taskIdCopied": "Copied",
+      "taskIdLabel": "Task ID",
       "retryFailed": "Failed to switch to retry",
       "protectedBadge": "Protected task (cannot delete)",
       "recurringBadge": "Recurring task",
@@ -2830,6 +2823,7 @@
       "autoApproveTooltipOff": "Auto-approve plan: OFF (manual approval required)",
       "autoApproveBadge": "Auto-approve {state}",
       "workflowDisabledToggle": {
+        "offChip": "No workflow",
         "onTooltip": "Workflow: OFF (implements directly, without research.md / plan.md)",
         "offTooltip": "Workflow: ON (runs the research / plan / verify phases as usual)",
         "lockedTooltip": "This can't be changed once the task's execution has started",
@@ -2841,13 +2835,7 @@
         "phase": {
           "research": "research (research.md)",
           "plan": "plan (plan.md)"
-        },
-        "severity": {
-          "high": "High",
-          "medium": "Medium",
-          "low": "Low"
-        },
-        "reasonsCount": "{count} issue(s)"
+        }
       },
       "criticHistory": {
         "title": "Quality gate history",
@@ -3582,6 +3570,18 @@
       "auto_run_task_skipped": {
         "title": "Auto-run: task skipped",
         "message": "\"{taskLabel}\" was skipped because it failed or was blocked: {reason}"
+      },
+      "auto_run_ci_repair_parked": {
+        "title": "Auto-run: task held for a CI repair",
+        "message": "Task #{taskId} \"{taskLabel}\" was held because CI repair task #{repairTaskId} took its slot. It resumes after the repair."
+      },
+      "auto_run_ci_repair_resumed": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for CI repair task #{repairTaskId}, has resumed."
+      },
+      "auto_run_ci_repair_resumed_no_repair": {
+        "title": "Auto-run: held task resumed",
+        "message": "Task #{taskId} \"{taskLabel}\", held for a CI repair, has resumed."
       },
       "auto_run_task_vanished": {
         "title": "Auto-run: task not found",
@@ -4389,13 +4389,28 @@
     "pillRunning": "Auto-running",
     "awaitingCi": {
       "label": "Awaiting CI",
+      "more": "{count} more",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "approvalWait": {
+      "label": "Awaiting approval",
+      "more": "{count} more",
+      "cause": {
+        "plan_growth_hold": "Plan rewrite limit reached",
+        "plan_forbidden_change_hold": "Change needs a human check",
+        "manual_plan_rejected": "Rejected, waiting for revision",
+        "manual_approval": "Waiting for manual approval"
+      }
     },
     "ciRepairHold": {
       "card": "On hold for a CI fix",
       "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
       "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
+    },
+    "verifyReview": {
+      "pending": "In review",
+      "held": "Review on hold"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -4405,7 +4420,7 @@
       "selectTask": "Choose a task to show",
       "awaitingAnswer": "Awaiting answer",
       "rework": "Sent back {count}×",
-      "reworkRoute": "({from} → {to})",
+      "reworkWithRoute": "Sent back {count} times (from {from} to {to})",
       "remaining": "{count} left",
       "elapsedMinutes": "{minutes}m",
       "elapsedHours": "{hours}h {minutes}m",
@@ -6427,7 +6442,13 @@
     "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
     "reviewRunResult": "verdict: {verdict}, {findings} findings",
     "reviewRunUnknown": "unknown",
-    "scrollToTop": "Jump to start"
+    "scrollToTop": "Jump to start",
+    "codeChange": {
+      "changed": "Code changed {count}",
+      "unchanged": "No code change {count}",
+      "unknown": "Unknown {count}",
+      "unchangedHint": "Ended without a code change"
+    }
   },
   "testCorrelation": {
     "pageTitle": "Test Failure Correlation Heatmap",
@@ -6885,8 +6906,6 @@
     }
   },
   "workflowImplementation": {
-    "openExecutionLog": "Open implementation in the execution log",
-    "noExecutionLog": "The execution log is not shown on this screen",
     "loading": "Loading the implementation summary",
     "loadFailed": "Could not load the implementation summary",
     "none": "None",
@@ -6938,7 +6957,7 @@
         "interrupted": "Interrupted"
       },
       "unverifiable": "The verification is unconfirmed",
-      "stale": "Stale result (HEAD has moved since)",
+      "stale": "Stale result (the code has changed since)",
       "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
       "testPassed": "Test cases passed: {count}",
       "testPassedUnrecorded": "Test cases passed: not recorded",
@@ -6968,6 +6987,15 @@
         "backend": "backend",
         "frontend": "frontend"
       }
+    },
+    "conflict": {
+      "title": "Worked on another pull request",
+      "titleNoLink": "Worked on another pull request, #{number}",
+      "commitsTitle": "Commits made while the implementation ran",
+      "commitsNote": "May include other pushes from the same period",
+      "filesTitle": "Files changed to resolve (difference from the automatic merge)",
+      "noFiles": "No difference from the automatic merge",
+      "filesError": "The resolution changes could not be read"
     }
   },
   "rapiAvatar": {
@@ -7116,6 +7144,20 @@
         "overdue": "Past its due date and not finished",
         "awaitingAnswer": "Stopped until someone answers its question",
         "halted": "A halt reason is still set, so auto-run will not select it"
+      },
+      "decisions": {
+        "title": "Needs your decision",
+        "none": "Nothing is waiting on your decision.",
+        "failed": "Could not read the decisions.",
+        "task": "#{id}",
+        "recommended": "Recommended: {key}",
+        "showing": "Showing {shown} of them",
+        "kind": {
+          "protectedPathPr": "PR changing a protected path",
+          "specDecision": "Spec decision",
+          "securitySpec": "Security-related spec",
+          "budgetHalt": "Halted at the cost cap"
+        }
       }
     },
     "consult": {
@@ -7255,7 +7297,9 @@
       "section": {
         "slots": "Tasks in slots",
         "awaitingCi": "Waiting for CI",
+        "awaitingApproval": "Awaiting approval",
         "task": "Task",
+        "agent": "Agent activity",
         "hold": "Why it is stopped",
         "questions": "Waiting questions",
         "ci": "CI results",
@@ -7346,6 +7390,27 @@
       "stale": "old: check it still holds",
       "needsHuman": "Conflicting knowledge: a person needs to decide",
       "omitted": "Evidence omitted for {count} more tasks"
+    }
+  },
+  "rapiDecisionApproval": {
+    "approve": "Approve for merge",
+    "confirmTitle": "You are approving this head commit. A merge cannot be undone.",
+    "pr": "PR #{number} in {repository}",
+    "head": "Head: {sha}",
+    "files": "Protected paths changed",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "sending": "Sending…",
+    "approved": "Approval recorded",
+    "changesRequested": "A GitHub change request still stands, so this cannot be approved.",
+    "error": {
+      "not_candidate": "This is not an open PR of this task.",
+      "lookup_failed": "Could not read the PR from GitHub.",
+      "not_open": "The PR is not open.",
+      "no_protected_path": "The PR changes no protected path.",
+      "head_changed": "The PR head changed. Review it again.",
+      "changes_requested": "The GitHub change request has not been lifted.",
+      "unknown": "Could not record the approval."
     }
   }
 }

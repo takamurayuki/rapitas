@@ -172,7 +172,8 @@ export async function reportTaskSpendNotice(
 }
 
 /**
- * Read a task's lifetime spend and report it if it crossed a tier.
+ * Report a task's lifetime spend if it crossed a tier, reading the spend only
+ * when the caller does not already have it.
  *
  * Swallows every error for the same reason {@link reportTaskSpendNotice} does:
  * the sole caller is the dispatch-time budget evaluation, and a notice must
@@ -181,15 +182,18 @@ export async function reportTaskSpendNotice(
  *
  * @param taskId - Task to report on. / 対象タスク
  * @param workflowStatus - Current status, for the recorded row. / 現在のstatus
+ * @param knownLifetimeUsd - Lifetime spend already read by the caller (0 counts) / 読み取り済みの生涯費用
  * @returns The tier reported, or null. / 通知した段
  */
 export async function reportLifetimeSpendNotice(
   taskId: number,
   workflowStatus: string | null,
+  knownLifetimeUsd?: number,
 ): Promise<number | null> {
   try {
-    const { getTaskSpendUsd } = await import('./task-budget');
-    return await reportTaskSpendNotice(taskId, await getTaskSpendUsd(taskId), workflowStatus);
+    const lifetimeUsd =
+      knownLifetimeUsd ?? (await (await import('./task-budget')).getTaskSpendUsd(taskId));
+    return await reportTaskSpendNotice(taskId, lifetimeUsd, workflowStatus);
   } catch (err) {
     log.warn({ err, taskId }, '[spend-notice] lifetime spend read failed — skipping the notice');
     return null;

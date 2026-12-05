@@ -11,6 +11,9 @@
  * `reliefMode:'evaluate'` で1回判定し直す（合格の記録はこの時点だけで書く）。
  * 先送り・古い保存・差分レビューが止めた回は判定し直さない（表 E の T5）。
  * 受領情報（completionReceipt）が commit/PR まで届くことも、ここで確かめる。
+ *
+ * task 1687: 判定し直しが ok のときだけ in_progress → verify_done へ進め
+ * （advanceReviewedVerify）、commit/PR には進めた後の受領情報を渡す。
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
 import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
@@ -64,17 +67,50 @@ mock.module('../../../../services/workflow/verifier-eligibility', () => ({
   VERIFIER_ELIGIBILITY_SETTLED_CAUSE: 'verifier_eligibility_settled',
 }));
 
+// Task 1687: the advance after a passed review returns the receipt of the new version.
+const advanced = (r: CompletionReviewReceipt) => ({ ...r, evaluatedUpdatedAt: new Date(9_000) });
+const advanceReviewedVerify = mock(async (_db: unknown, r: CompletionReviewReceipt) => {
+  order.push('advance');
+  return advanced(r);
+});
+mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
+  advanceReviewedVerify,
+}));
+mock.module('../../../../services/workflow/transition-recorder', () => ({
+  recordTransition: async () => {},
+}));
+mock.module('../../../../config', () => ({
+  prisma: {
+    task: {
+      findUnique: async () => ({ status: 'in-progress', haltReason: 'awaiting_review_decision' }),
+    },
+  },
+}));
+
 const { runVerifyPostSaveAutomation } = await import('./verify-post-save-pipeline');
 const { resetVerifyCompletionRegistry } =
   await import('../../../../services/workflow/verify-completion-inflight');
 
-const run = (completionReceipt?: CompletionReviewReceipt) =>
+const RECEIPT = {
+  taskId: 1589,
+  executionId: null,
+  evaluatedUpdatedAt: new Date(1_000),
+  review: {
+    snapshotDigest: 'd',
+    durationMs: 1,
+    tokensUsed: 0,
+    modelName: null,
+    verdict: { kind: 'no_mismatch', reason: 'ok' },
+  },
+} satisfies CompletionReviewReceipt;
+
+const run = (completionReceipt: CompletionReviewReceipt = RECEIPT) =>
   runVerifyPostSaveAutomation({
     taskId: 1589,
     fileType: 'verify',
     newStatus: 'verify_done',
     savedContent: '# 検証結果',
-    ...(completionReceipt ? { completionReceipt } : {}),
+    completionReceipt,
   });
 
 beforeEach(() => {
@@ -86,13 +122,16 @@ beforeEach(() => {
   order.length = 0;
   holdIfVerifierIneligible.mockClear();
   commitPrMock.mockClear();
+  advanceReviewedVerify.mockClear();
 });
 
 test('持ち越し → 差分レビュー合格 → 判定し直して ok なら commit/PR へ進める', async () => {
   await run();
-  expect(order).toEqual(['gate', 'review', 'relief', 'commit']);
+  expect(order).toEqual(['gate', 'review', 'relief', 'advance', 'commit']);
   expect(holdIfVerifierIneligible.mock.calls[0][0]).toMatchObject({
     taskId: 1589,
+    // Task 1687: a hold from this re-judgement stays where the review runs.
+    fromStatus: 'in_progress',
     source: 'http_save',
     phase: 'in_run',
   });
@@ -103,8 +142,11 @@ test('持ち越し → 差分レビュー合格 → 判定し直して ok なら
 
 test('判定し直しで条件が欠けていれば（held）、commit/PR を止める', async () => {
   reliefOutcome = 'held';
-  await run();
+  const out = await run();
   expect(commitPrMock.mock.calls[0][0].verifyGateBlocked).toBe(true);
+  // Task 1687: not a pass — no advance to verify_done.
+  expect(advanceReviewedVerify).not.toHaveBeenCalled();
+  expect(out.reviewOutcome).toBe('held');
 });
 
 test('差分レビューが止めた回は判定し直さない', async () => {
@@ -117,7 +159,7 @@ test('差分レビューが止めた回は判定し直さない', async () => {
 test('T5: 適格な検証役でも、差分レビューが止めなければ evaluate で1回判定し直す', async () => {
   gateOutcome = { ...gateOutcome, reliefPending: false };
   await run();
-  expect(order).toEqual(['gate', 'review', 'relief', 'commit']);
+  expect(order).toEqual(['gate', 'review', 'relief', 'advance', 'commit']);
   expect(holdIfVerifierIneligible).toHaveBeenCalledTimes(1);
   expect(holdIfVerifierIneligible.mock.calls[0][0].reliefMode).toBe('evaluate');
   expect(commitPrMock.mock.calls[0][0].verifyGateBlocked).toBe(false);
@@ -156,7 +198,9 @@ test('受領情報を非同期の審査をまたいで commit/PR まで保つ', 
   } satisfies CompletionReviewReceipt;
   await run(receipt);
   expect(gateMock).toHaveBeenCalledWith(expect.objectContaining({ completionReceipt: receipt }));
+  // Task 1687: commit/PR gets the receipt of the version the advance wrote.
+  expect(advanceReviewedVerify.mock.calls[0][1]).toBe(receipt);
   expect(commitPrMock).toHaveBeenCalledWith(
-    expect.objectContaining({ completionReceipt: receipt }),
+    expect.objectContaining({ completionReceipt: advanced(receipt) }),
   );
 });

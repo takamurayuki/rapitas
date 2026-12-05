@@ -4,10 +4,8 @@
  * The 実装 tab must show the changed files, the plan correspondence, commits
  * and PR, the self-verification result and a working link to the execution log.
  */
-import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
-import { PhaseTimeline } from '@/feature/developer-mode/components/phase-timeline';
+import { render, screen, within } from '@testing-library/react';
 import { ImplementationTab } from './ImplementationTab';
-import { usePhaseFocusStore } from '@/feature/developer-mode/components/phase-timeline/phase-focus-store';
 import type { ImplementationSummary } from './implementation-summary.types';
 
 vi.mock('next-intl', () => ({
@@ -90,11 +88,9 @@ describe('ImplementationTab', () => {
     expect(screen.getByText(/typecheck: verification.unverifiable/)).toBeInTheDocument();
   });
 
-  beforeEach(() => usePhaseFocusStore.setState({ request: null }));
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    document.getElementById('td-execution')?.remove();
   });
 
   it('shows changed files, plan correspondence, commits, PR and verification', () => {
@@ -129,8 +125,6 @@ describe('ImplementationTab', () => {
     expect(within(verification).getByText('verification.tool.bunTest')).toBeInTheDocument();
     expect(within(verification).getByText(/verification\.fileCount.*1/)).toBeInTheDocument();
     expect(within(verification).getByText('verification.stale')).toBeInTheDocument();
-
-    expect(screen.getByRole('button', { name: 'openExecutionLog' })).toBeInTheDocument();
   });
 
   it('keeps check details closed until opened', () => {
@@ -138,60 +132,6 @@ describe('ImplementationTab', () => {
     const details = screen.getByText('boom').closest('details');
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
-  });
-
-  it('asks the execution log for its implement tab and scrolls to it', () => {
-    const target = document.createElement('div');
-    target.id = 'td-execution';
-    target.scrollIntoView = vi.fn();
-    document.body.appendChild(target);
-    show();
-
-    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
-
-    expect(usePhaseFocusStore.getState().request).toEqual({ taskId: 5 });
-    expect(target.scrollIntoView).toHaveBeenCalled();
-  });
-
-  it('selects the implement tab of the mounted execution log when pressed', async () => {
-    const phase = (phaseType: string, status: string) => ({
-      phaseType,
-      iterations: [{ iterationNumber: 1, executionIds: [1], status, logLineCount: 0, summary: {} }],
-    });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: () =>
-          Promise.resolve({
-            success: true,
-            workflowMode: 'standard',
-            logs: [],
-            phases: [phase('implement', 'completed'), phase('verify', 'running')],
-          }),
-      }),
-    );
-    render(<PhaseTimeline taskId={5} isRunning liveLogs={[]} />);
-    show();
-    const tab = (name: RegExp) => screen.getByRole('tab', { name });
-    await waitFor(() => expect(tab(/phaseLabel.verify/)).toHaveAttribute('aria-selected', 'true'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
-
-    expect(tab(/phaseLabel.implement/)).toHaveAttribute('aria-selected', 'true');
-    vi.unstubAllGlobals();
-  });
-
-  it('explains when no execution log can take the request, until one does', () => {
-    vi.useFakeTimers();
-    show();
-    fireEvent.click(screen.getByRole('button', { name: 'openExecutionLog' }));
-    act(() => void vi.advanceTimersByTime(500));
-    expect(screen.getByText('noExecutionLog')).toBeInTheDocument();
-
-    act(() => usePhaseFocusStore.getState().clear());
-    expect(screen.queryByText('noExecutionLog')).toBeNull();
   });
 
   it('says nothing changed, with no plan, PR or verification record', () => {
@@ -261,5 +201,72 @@ describe('ImplementationTab', () => {
     });
     expect(screen.getByText('verification.status.running')).toBeInTheDocument();
     expect(screen.queryByText(/checkCounts|testFailed|testNotRun/)).toBeNull();
+  });
+});
+
+describe('ImplementationTab — conflict resolution on another PR', () => {
+  const url = 'https://github.com/o/r/pull/1892';
+  const conflict: NonNullable<ImplementationSummary['conflict']> = {
+    prNumber: 1892,
+    pullRequest: { number: 1892, url },
+    status: 'found',
+    commits: [{ sha: '1234567890abcdef', subject: 'merge', committedAt: '', isMerge: true }],
+    files: [{ path: 'src/resolved.ts', status: 'modified', additions: 5, deletions: 7 }],
+    filesError: null,
+  };
+  const section = () => within(screen.getByTestId('implementation-conflict'));
+
+  it('shows the resolving commits, their note, the resolved files and the PR link', () => {
+    show({ conflict });
+
+    expect(section().getByText('conflict.title')).toBeInTheDocument();
+    expect(section().getByText('conflict.commitsTitle')).toBeInTheDocument();
+    expect(section().getByText('conflict.commitsNote')).toBeInTheDocument();
+    expect(section().getByText('1234567')).toBeInTheDocument();
+    expect(section().getByText('src/resolved.ts')).toBeInTheDocument();
+    expect(section().getByText('+5')).toBeInTheDocument();
+    expect(section().getByRole('link', { name: /#1892/ })).toHaveAttribute('href', url);
+  });
+
+  it.each(['not_found', 'unreadable'] as const)(
+    'on %s says only that it worked on the other PR',
+    (status) => {
+      show({ conflict: { ...conflict, status, commits: [], files: [] } });
+
+      expect(section().getByText('conflict.title')).toBeInTheDocument();
+      expect(section().getByRole('link')).toHaveAttribute('href', url);
+      expect(section().queryByText(/conflict\.(noFiles|commitsTitle|filesTitle)/)).toBeNull();
+    },
+  );
+
+  it('keeps the commits and links the PR when the files cannot be read', () => {
+    show({ conflict: { ...conflict, files: [], filesError: 'objects_missing' } });
+
+    expect(section().getByText('merge')).toBeInTheDocument();
+    expect(section().getByText('conflict.filesError')).toBeInTheDocument();
+    expect(section().queryByText('conflict.noFiles')).toBeNull();
+    expect(section().getAllByRole('link', { name: /#1892/ })).toHaveLength(2);
+  });
+
+  it('says so when the resolution does not differ from the automatic merge', () => {
+    show({ conflict: { ...conflict, files: [] } });
+
+    expect(section().getByText('conflict.noFiles')).toBeInTheDocument();
+  });
+
+  it('names the PR without a link when there is no PR record', () => {
+    show({
+      conflict: { ...conflict, pullRequest: null, status: 'unreadable', commits: [], files: [] },
+    });
+
+    expect(section().getByText('conflict.titleNoLink:{"number":1892}')).toBeInTheDocument();
+    expect(section().queryByRole('link')).toBeNull();
+  });
+
+  it('has no conflict section for a normal task or an older backend', () => {
+    show({ conflict: null });
+    show();
+
+    expect(screen.queryByTestId('implementation-conflict')).toBeNull();
   });
 });

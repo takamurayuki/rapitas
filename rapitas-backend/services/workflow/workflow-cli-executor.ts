@@ -16,12 +16,12 @@ import { resolveTaskWithTheme } from '../task/task-resolver';
 import { getAgentTimeoutMs } from '../agents/execution-timeouts';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { resolveExecutionWorkdir } from './workflow-cli-executor-worktree';
-import { buildCliAgentPrompt } from './workflow-cli-executor-prompt';
-import { buildColdStartHandoffPrompt } from './workflow-cli-executor-coldstart-prompt';
+import { selectExecutionPrompt } from './resume-prompt/resume-prompt-select';
 import { readAgentsMdConstraints } from './workflow-agents-md-context';
 import { harvestInvestigationOutput, runPhaseEpilogue } from './workflow-cli-executor-epilogue';
 import { runPostProcessing } from './workflow-cli-executor-postprocess';
 import { resolvePhaseResumeDecision } from './phase-session-resume';
+import { finalizeAgentSession } from './workflow-cli-executor-session';
 
 const log = createLogger('workflow:cli-executor');
 
@@ -30,46 +30,6 @@ const log = createLogger('workflow:cli-executor');
 // of truth now lives in git-operations/worktree/worktree-usable so every execution entry
 // point (orchestrator, continue-execution route) shares the same check.
 export { canReuseWorktree } from '../agents/orchestrator/git-operations/worktree/worktree-usable';
-
-/**
- * Drive the AgentSession this phase created to a terminal status.
- *
- * NOTE: the session was created 'active' and nothing ever updated it, so every
- * CLI-driven role left its session 'active' until the orphan sweep relabelled
- * it 'interrupted'. That erased the population every outcome measurement reads
- * (prompt-evolution, role evidence) — task 893. Best-effort by design: a
- * bookkeeping write must never change the phase's own result.
- *
- * @param sessionId - Session opened for this phase. / このフェーズのセッションID
- * @param success - Whether the phase succeeded. / フェーズが成功したか
- */
-async function finalizeAgentSession(
-  sessionId: number,
-  success: boolean,
-  cancelled = false,
-): Promise<void> {
-  try {
-    await prisma.agentSession.updateMany({
-      where: {
-        id: sessionId,
-        status: { in: ['active', 'running'] },
-        ...(cancelled
-          ? {}
-          : {
-              agentExecutions: {
-                none: { status: { in: ['canceling', 'cancelling', 'cancelled', 'canceled'] } },
-              },
-            }),
-      },
-      data: {
-        status: cancelled ? 'cancelled' : success ? 'completed' : 'failed',
-        lastActivityAt: new Date(),
-      },
-    });
-  } catch {
-    /* session bookkeeping is never worth failing (or delaying) the phase for */
-  }
-}
 
 /**
  * Execute a CLI agent (claude-code, codex, gemini) via AgentOrchestrator.
@@ -88,6 +48,8 @@ async function finalizeAgentSession(
  * @param language - Output language. / 出力言語
  * @param advanceWorkflow - Callback to start the next phase (for auto-advance). / 次フェーズを開始するコールバック
  * @param getOrCreateDevConfig - Callback to resolve the dev config record. / devConfigレコードを解決するコールバック
+ * @param assertOwnership - Throws when this run lost its claim. / 取得を失っていれば例外
+ * @param forceFullPrompt - Send the full body (another agent config took over). / 全文を送る
  * @returns Phase execution result. / フェーズ実行結果
  */
 export async function executeCLIAgent(
@@ -101,6 +63,7 @@ export async function executeCLIAgent(
   advanceWorkflow: (taskId: number, language: 'ja' | 'en') => Promise<WorkflowAdvanceResult>,
   getOrCreateDevConfig: (taskId: number) => Promise<{ id: number }>,
   assertOwnership?: () => void,
+  forceFullPrompt?: boolean,
 ): Promise<WorkflowAdvanceResult> {
   const orchestrator = AgentOrchestrator.getInstance(prisma);
 
@@ -120,7 +83,7 @@ export async function executeCLIAgent(
   // Target repository's OWN AGENTS.md — never rapitas' own (task 892 premise
   // #4: fixing rapitas-specific rules onto other themes previously caused a
   // false-investigation incident, task580 in workflow-cli-executor-worktree.ts).
-  const agentsMd = readAgentsMdConstraints(effectiveWorkDir);
+  const agentsMd = readAgentsMdConstraints(effectiveWorkDir, agentConfig.agentType);
 
   const devConfig = await getOrCreateDevConfig(taskId);
   assertOwnership?.();
@@ -153,25 +116,22 @@ export async function executeCLIAgent(
     workingDirectory: effectiveWorkDir,
     agentType: agentConfig.agentType,
   });
-  const fullPrompt =
-    resumeDecision.coldStartReason === 'prompt_too_long_exhausted'
-      ? buildColdStartHandoffPrompt({
-          taskId,
-          task,
-          systemPrompt,
-          transition,
-          workflowStatus: taskWithTheme?.workflowStatus,
-          agentsMd,
-          language,
-        })
-      : buildCliAgentPrompt({
-          taskId,
-          language,
-          systemPrompt,
-          context,
-          transition,
-          agentsMd,
-        });
+  // Task 1779: a resumed conversation already holds the instructions, so only
+  // what changed is sent; every doubt resolves to the full body.
+  const selection = await selectExecutionPrompt({
+    taskId,
+    sessionId: session.id,
+    task,
+    agentType: agentConfig.agentType,
+    language,
+    systemPrompt,
+    context,
+    transition,
+    agentsMd,
+    workflowStatus: taskWithTheme?.workflowStatus,
+    resumeDecision,
+    forceFullPrompt,
+  });
 
   // For the harvest guard below: a critic rejection recorded AFTER this point
   // means the artifact this phase produced was already judged and bounced.
@@ -189,7 +149,7 @@ export async function executeCLIAgent(
       {
         id: taskId,
         title: `[${transition.role}] ${task.title}`,
-        description: fullPrompt,
+        description: selection.prompt,
         workingDirectory: effectiveWorkDir,
       },
       {
@@ -200,6 +160,7 @@ export async function executeCLIAgent(
         workingDirectory: effectiveWorkDir,
         modelIdOverride: agentConfig.modelId || undefined,
         resumeSessionId: resumeDecision.sessionId ?? undefined,
+        freshSessionPrompt: selection.freshSessionPrompt,
         // Role-aware wall-clock cap: implementer gets 2x the base (task 546).
         timeout: getAgentTimeoutMs(transition.role),
         autoCompleteTask: false,
@@ -227,6 +188,8 @@ export async function executeCLIAgent(
         outputLastMessageFile: undefined,
       },
     );
+    // Before the epilogue, which may start the next run that reads this record.
+    await selection.commit(result);
 
     assertOwnership?.();
     // Attempt summary (task 900): character/byte length + session-reuse +
@@ -238,8 +201,9 @@ export async function executeCLIAgent(
         taskId,
         role: transition.role,
         attemptId: session.id,
-        promptChars: fullPrompt.length,
-        promptBytes: Buffer.byteLength(fullPrompt, 'utf8'),
+        promptMode: selection.mode,
+        promptChars: selection.prompt.length,
+        promptBytes: Buffer.byteLength(selection.prompt, 'utf8'),
         sessionReused: resumeDecision.sessionId !== null,
         coldStartReason: resumeDecision.coldStartReason,
         requestedModel: agentConfig.modelId ?? 'auto',

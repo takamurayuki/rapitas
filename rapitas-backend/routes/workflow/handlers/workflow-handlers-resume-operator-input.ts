@@ -22,6 +22,8 @@ export interface OperatorInputParams {
   questionExcerpt: string;
   /** The transition that raised the pause. / 質問を起こした遷移 */
   pause: { cause?: string | null; metadata?: unknown } | null;
+  /** Who answered; recorded with a `keep` override. / 回答元ラベル */
+  sourceLabel?: unknown;
 }
 
 /** What the resume must still do with the person's input. */
@@ -37,11 +39,11 @@ export interface OperatorInput {
  * task status moves, so an approval attempt that sees the resumed status also
  * sees the override. The returned metadata is recorded by the caller.
  *
- * @param params - Answer and the pause it replies to. / 回答と質問
+ * @param params - Answer, who gave it and the pause it replies to. / 回答と回答元と質問
  * @returns Metadata to record and any revision to send back. / 記録内容と修正指示
  */
 export async function recordOperatorInput(params: OperatorInputParams): Promise<OperatorInput> {
-  const { taskId, actor, answer, selections, questionExcerpt, pause } = params;
+  const { taskId, actor, answer, selections, questionExcerpt, pause, sourceLabel } = params;
   const text = answer?.trim();
   if (pause?.cause !== PLAN_DECISION_QUESTION_CAUSE) {
     const operatorAnswer =
@@ -57,6 +59,7 @@ export async function recordOperatorInput(params: OperatorInputParams): Promise<
     answer,
     selections,
     questionMeta: readQuestionMetadata(pause.metadata),
+    sourceLabel: typeof sourceLabel === 'string' ? sourceLabel : undefined,
   });
   return {
     metadata: {},

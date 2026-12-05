@@ -15,42 +15,13 @@
 import { createLogger } from '../../config/logger';
 import { readWorkflowFile } from './workflow-file-utils';
 import type { Provider } from '../ai/model-discovery/types';
-import type { RouteShortfall } from '../ai/route-shortfall';
+import { resolveClaudeModelName } from '../ai/model-discovery/claude-alias-map';
 import { raiseFloorToExecutor, REVIEW_ROLES } from './review-floor';
+import type { RoleRouteResult, RoleRouteTask } from './role-route-types';
+
+export type { RoleRouteResult, RoleRouteTask } from './role-route-types';
 
 const log = createLogger('role-route-inputs');
-
-/** The task fields routing needs. Accepts any richer record. */
-export interface RoleRouteTask {
-  title: string;
-  description?: string | null;
-  labels?: unknown;
-  themeId?: number | null;
-}
-
-/** Outcome of a routing decision. */
-export interface RoleRouteResult {
-  /** Model id to run with. Never empty — falls back to the `sonnet` alias. */
-  modelId: string;
-  /** Structured log/audit payload describing how it was chosen. */
-  details: Record<string, unknown>;
-  /**
-   * Set when the chosen model misses the route's requirement (floor, role
-   * suitability, no candidates, excluded provider). The phase may still run —
-   * that is the caller's decision — but a review role's verdict on such a
-   * model is not accepted as a verification (verifier-eligibility.ts).
-   */
-  constraintShortfall?: RouteShortfall;
-  /** True when routing itself failed and `modelId` is the bare fallback alias. */
-  routingFailed?: boolean;
-}
-
-/**
- * Roles whose floor counts verified capability bounces as retries. A bounce
- * rejects the implementer's diff; review roles follow it up through
- * raiseFloorToExecutor rather than escalating on their own.
- */
-const REPAIR_ESCALATED_ROLES = new Set(['implementer']);
 
 /** Roles whose routing also inspects plan.md for risky planned file paths. */
 const PLAN_AWARE_ROLES = new Set(['implementer', 'verifier', 'auto_verifier']);
@@ -72,10 +43,22 @@ export function shouldAutoSelectModel(roleModelId: string | null | undefined): b
 }
 
 /**
+ * Put the official Claude id on the result. Done on the way out because pinned
+ * decisions, the discovery cache and the fallback never pass through discovery.
+ */
+async function withResolvedModelName(result: RoleRouteResult): Promise<RoleRouteResult> {
+  const { taskId, role } = result.details;
+  const modelId = await resolveClaudeModelName(result.modelId, { taskId, role });
+  if (modelId === result.modelId) return result;
+  const details = { ...result.details, model: modelId, requestedModel: result.modelId };
+  return { ...result, modelId, details };
+}
+
+/**
  * Pick the model for one workflow phase.
  *
- * Never throws: any failure resolves to the bare `sonnet` alias (the CLI maps
- * it to the current release, so it cannot go stale like a pinned id).
+ * Never throws: any failure falls back to the `sonnet` alias, replaced by its
+ * official id while the learned mapping is fresh (claude-alias-map.ts).
  *
  * @param opts.taskId - Task being executed. / 実行対象タスクID
  * @param opts.role - Workflow role about to run. / 実行ロール
@@ -141,16 +124,11 @@ export async function routeModelForRole(opts: {
     // defense in depth.
     const themeEscalation = await recentThemeEscalation(task.themeId ?? null).catch(() => 0);
     const taskRetries = queueItem?.retryCount ?? 0;
-    // The repair loop bounces back to the implementer WITHOUT bumping the
-    // queue's retryCount, so a rejected weak model used to run again on the
-    // same floor and pin. Count the bounces by cause; only verified capability
-    // gaps escalate (infrastructure / requirement / unfounded ones do not).
-    const repairCauses = REPAIR_ESCALATED_ROLES.has(role)
-      ? await import('./repair-escalation')
-          .then((m) => m.summarizeRepairCauses(taskId))
-          .catch(() => null)
-      : null;
-    const capabilityRepairs = repairCauses?.capability ?? 0;
+    // The implementer starts on standard and moves up only on measured results
+    // of earlier runs; review roles follow it through raiseFloorToExecutor.
+    const isImplementer = role === 'implementer';
+    const { loadImplementerSignals, implementerCeiling } = await import('./implementer-escalation');
+    const { repairCauses, escalation } = await loadImplementerSignals(role, taskId);
 
     const planContent = PLAN_AWARE_ROLES.has(role)
       ? await readWorkflowFile(taskId, 'plan').catch(() => null)
@@ -176,10 +154,10 @@ export async function routeModelForRole(opts: {
       });
 
     // Evidence is consulted only on the safe path: a task that already failed,
-    // and high-risk work, keep their premium floors and never downgrade on
-    // history.
+    // and high-risk work, never downgrade on history. The implementer never
+    // does either — it starts on standard at every complexity.
     const provenTier =
-      taskRetries === 0 && capabilityRepairs === 0 && !riskHigh
+      !isImplementer && taskRetries === 0 && !riskHigh
         ? await resolveProvenTier(role).catch(() => undefined)
         : undefined;
 
@@ -213,7 +191,7 @@ export async function routeModelForRole(opts: {
       // the previous failure - a spend limit or a timeout could not.
       retryCause: queueItem?.errorMessage ?? null,
       premiumJustified: premiumAdvantage?.justified,
-      capabilityRepairs,
+      measuredEscalation: escalation?.reason,
     });
     // A review role judges the implementer's work, so its floor is at least the
     // executor's tier — the same rule the jury seats follow (G2 routing1 item 4).
@@ -228,7 +206,15 @@ export async function routeModelForRole(opts: {
     // and 514, 2026-11-20/21). The runaway cap (economy) still applies — the
     // resulting hold is then the intended stop.
     const lifted = reviewFloor != null && budget?.capTier === 'standard' && minTier === 'premium';
-    const hardCapTier = lifted ? undefined : budget?.capTier;
+    const ceiling = isImplementer
+      ? implementerCeiling({
+          escalation,
+          budgetCapTier: budget?.capTier,
+          budgetReason: budget?.reason,
+        })
+      : null;
+    const budgetCapTier = lifted ? undefined : budget?.capTier;
+    const hardCapTier = ceiling ? ceiling.hardCapTier : budgetCapTier;
     if (lifted) {
       log.info(
         { taskId, role, spentUsd: budget?.spentUsd },
@@ -245,7 +231,8 @@ export async function routeModelForRole(opts: {
       minTierReason,
       riskSource: evidence?.source ?? 'task_text_keywords',
       hardCapTier,
-      hardCapReason: hardCapTier ? budget?.reason : undefined,
+      hardCapReason: ceiling ? ceiling.hardCapReason : hardCapTier ? budget?.reason : undefined,
+      reasonNote: ceiling?.reasonNote,
       capTier: provenTier,
       includeAlternatives: false,
     });
@@ -257,7 +244,7 @@ export async function routeModelForRole(opts: {
         '[role-route-inputs] route misses its requirement — returned to the caller, not hidden',
       );
     }
-    return {
+    return withResolvedModelName({
       modelId: route.recommendedModel,
       ...(shortfall ? { constraintShortfall: shortfall } : {}),
       details: {
@@ -270,6 +257,7 @@ export async function routeModelForRole(opts: {
         provenTier: provenTier ?? null,
         taskRetries,
         repairCauses,
+        measuredEscalation: escalation?.reason ?? null,
         themeEscalation,
         riskHigh,
         riskReason: riskReason ?? null,
@@ -288,13 +276,13 @@ export async function routeModelForRole(opts: {
         executorVerified: reviewFloor?.executor.verified ?? null,
         constraintShortfall: shortfall ?? null,
       },
-    };
+    });
   } catch (err) {
     log.warn({ err, taskId, role }, 'Smart Router failed, falling back to the sonnet alias');
-    return {
+    return withResolvedModelName({
       modelId: 'sonnet',
       routingFailed: true,
       details: { taskId, role, model: 'sonnet', fallback: true },
-    };
+    });
   }
 }

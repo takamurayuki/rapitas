@@ -4,6 +4,7 @@
  * Response shapes of GET /themes/:id/auto-run, split out of useThemeAutoRun.ts
  * (file size). The hook re-exports them, so existing imports are unchanged.
  */
+import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
 
 export type AutoRunStatus = 'idle' | 'running' | 'paused' | 'stopping';
 
@@ -36,6 +37,8 @@ export interface CurrentTask {
    * copied from the response's `activeTasks`; absent or empty = one at a time.
    */
   companions?: ActiveTask[];
+  /** Set while the saved verify.md is under review or held (task 1688). */
+  verifyReview?: VerifyReviewState;
 }
 
 /** One running task of the theme, head first (task 1552). */
@@ -44,6 +47,8 @@ export interface ActiveTask {
   title: string;
   /** `head` = currentTask, `companion` = a 2nd+ task running alongside it. */
   role: 'head' | 'companion';
+  /** This task's own review state (task 1688). */
+  verifyReview?: VerifyReviewState;
 }
 
 /** How often the task was sent back, and the most recent send-back. */
@@ -64,6 +69,17 @@ export interface AwaitingCiEntry {
   since: string;
 }
 
+/** A task whose plan waits for a human without holding a slot (task 1738). */
+export interface AwaitingApprovalEntry {
+  taskId: number;
+  title: string;
+  /** Why it waits; a value this build does not know reads as a manual approval. */
+  cause: string;
+  /** The rejection reason, or null. / 却下理由 */
+  detail: string | null;
+  since: string;
+}
+
 /** Auto-run state plus the current task and the remaining backlog count. */
 export interface AutoRunData {
   autoRun: ThemeAutoRunState;
@@ -77,4 +93,6 @@ export interface AutoRunData {
   pendingUpdateCount?: number | null;
   /** Tasks waiting for CI without a slot, also while idle; absent from older backends. */
   awaitingCi?: AwaitingCiEntry[];
+  /** Plans waiting for a human without a slot, also while idle; absent from older backends. */
+  awaitingApproval?: AwaitingApprovalEntry[];
 }

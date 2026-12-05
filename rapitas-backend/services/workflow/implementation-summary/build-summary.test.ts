@@ -18,6 +18,15 @@ const pr = {
   repo: 'o/r',
 };
 
+const conflict = {
+  prNumber: 7,
+  pullRequest: { number: 7, url: pr.url },
+  status: 'unreadable' as const,
+  commits: [{ sha: 'm', subject: 'merge /home/u/wt/a.ts', committedAt: '', isMerge: true }],
+  files: [],
+  filesError: null,
+};
+
 function deps(over: Partial<SummaryDeps> = {}): SummaryDeps {
   return {
     findWorktree: async () => ({ worktreePath: '/home/u/wt', branchName: 'feature/session' }),
@@ -36,6 +45,9 @@ function deps(over: Partial<SummaryDeps> = {}): SummaryDeps {
     readCiStatus: async () => 'pass' as const,
     latestJob: async () => null,
     recordedCommits: async () => [],
+    implementerRuns: async () => ({ ran: false, windows: [] }),
+    conflictWork: async () => null,
+    hashContent: async () => ({ 'a.ts': 'h1' }),
     ...over,
   };
 }
@@ -220,5 +232,122 @@ describe('buildImplementationSummary', () => {
     );
 
     expect(result.verification?.stale).toBe(true);
+  });
+
+  const recordedJob = async () => ({
+    runId: 'r',
+    taskId: 1,
+    status: 'completed' as const,
+    startedAt: '2026-01-01T00:00:00.000Z',
+    revision: 'older',
+    contentSnapshot: { 'a.ts': 'h1' },
+    checks: [],
+  });
+
+  test('judges a recorded job by the current content, not by HEAD', async () => {
+    const hashContent = mock(async () => ({ 'a.ts': 'h1' }));
+    const result = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, hashContent }),
+    );
+
+    expect(hashContent).toHaveBeenCalledWith('/home/u/wt', ['a.ts']);
+    expect(result.verification?.stale).toBe(false);
+  });
+
+  test('freshness is unknown when the content cannot be read or the worktree went away', async () => {
+    const failed = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, hashContent: () => Promise.reject(new Error('git')) }),
+    );
+    expect(failed.verification?.stale).toBeNull();
+    expect(failed.files.source).toBe('worktree');
+
+    const answers = [true, true, false];
+    const removed = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, isWorktreeRoot: async () => answers.shift() ?? false }),
+    );
+    expect(removed.files.source).toBe('worktree');
+    expect(removed.verification?.stale).toBeNull();
+
+    const hashContent = mock(async () => ({}));
+    const noWorktree = await buildImplementationSummary(
+      1,
+      deps({ latestJob: recordedJob, findWorktree: async () => null, hashContent }),
+    );
+    expect(noWorktree.verification?.stale).toBeNull();
+    expect(hashContent).not.toHaveBeenCalled();
+  });
+
+  test('a hanging content read stays within the section deadline', async () => {
+    const result = await buildImplementationSummary(
+      1,
+      deps({
+        sectionTimeoutMs: 100,
+        latestJob: recordedJob,
+        hashContent: () => new Promise<never>(() => {}),
+      }),
+    );
+
+    expect(result.verification?.stale).toBeNull();
+  });
+
+  test('a normal task has no conflict section and keeps its own files', async () => {
+    const result = await buildImplementationSummary(
+      1,
+      deps({ implementerRuns: async () => ({ ran: true, windows: [] }) }),
+    );
+
+    expect(result.implementerRan).toBe(true);
+    expect(result.conflict).toBeNull();
+    expect(result.files.items).toEqual([file('a.ts')]);
+  });
+
+  test('passes the runs to the conflict read and redacts its commit subjects', async () => {
+    const runs = { ran: true, windows: [] };
+    const conflictWork = mock(async () => ({ ...conflict, status: 'found' as const }));
+    const result = await buildImplementationSummary(
+      1,
+      deps({ implementerRuns: async () => runs, conflictWork }),
+    );
+
+    expect(conflictWork).toHaveBeenCalledWith(1, runs, expect.any(Function));
+    expect(result.conflict?.commits[0]?.subject).toBe('merge a.ts');
+    expect(result.files.items).toEqual([file('a.ts')]);
+  });
+
+  test('unreadable runs are unknown, and the rest of the summary survives', async () => {
+    const conflictWork = mock(async () => null);
+    const result = await buildImplementationSummary(
+      1,
+      deps({ implementerRuns: () => Promise.reject(new Error('db')), conflictWork }),
+    );
+
+    expect(result.implementerRan).toBeNull();
+    expect(conflictWork).toHaveBeenCalledWith(1, null, expect.any(Function));
+    expect(result.files.source).toBe('worktree');
+  });
+
+  test('a conflict read that hangs or fails answers with its last partial view', async () => {
+    for (const end of [() => new Promise<never>(() => {}), () => Promise.reject(new Error('x'))]) {
+      const result = await buildImplementationSummary(
+        1,
+        deps({
+          sectionTimeoutMs: 100,
+          conflictWork: (_id, _runs, onPartial) => {
+            onPartial(conflict);
+            return end();
+          },
+        }),
+      );
+      expect(result.conflict).toMatchObject({ status: 'unreadable', prNumber: 7 });
+    }
+    // Not even classified: no conflict section rather than a guessed one.
+    const unclassified = await buildImplementationSummary(
+      1,
+      deps({ conflictWork: () => Promise.reject(new Error('db')) }),
+    );
+    expect(unclassified.conflict).toBeNull();
   });
 });

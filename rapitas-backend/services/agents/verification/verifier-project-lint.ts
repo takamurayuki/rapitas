@@ -186,6 +186,26 @@ export async function formatProject(
   };
 }
 
+/** Failed-case total (undefined unless every part has one) and the worst exit code. */
+function mergeFailureMeasure(
+  ran: VerificationCheck[],
+): Pick<VerificationCheck, 'failedCount' | 'exitCode'> {
+  const counted = ran.length > 0 && ran.every((p) => typeof p.failedCount === 'number');
+  const codes = ran.flatMap((p) => (typeof p.exitCode === 'number' ? [p.exitCode] : []));
+  return {
+    failedCount: counted ? ran.reduce((s, p) => s + (p.failedCount as number), 0) : undefined,
+    exitCode: codes.length > 0 ? Math.max(...codes) : undefined,
+  };
+}
+
+/** `details` without the leading timing note, so a merge lists the note only once. */
+function detailsBody({ details, timingNote }: VerificationCheck): string {
+  if (!timingNote) return details;
+  const lead = `${timingNote}\n\n`;
+  if (details.startsWith(lead)) return details.slice(lead.length);
+  return lead.startsWith(details) ? '' : details;
+}
+
 /** Merges per-project checks of the same kind into one aggregate check. Exported for tests. */
 export function mergeChecks(
   name: 'lint' | 'typecheck' | 'test' | 'format',
@@ -193,20 +213,28 @@ export function mergeChecks(
 ): VerificationCheck {
   const unverifiable = parts.filter((p) => p.unverifiable);
   const ran = parts.filter((p) => p.ran);
-  if (ran.length === 0 && unverifiable.length === 0) {
+  // NOTE: a part refused before anything ran (named-tests, task 1699) is a failure,
+  // not "not applicable" — dropping it would turn the refusal into a pass.
+  const refused = parts.filter((p) => !p.ran && !p.ok && !p.unverifiable);
+  if (ran.length === 0 && unverifiable.length === 0 && refused.length === 0) {
     return { name, ran: false, ok: true, errorCount: 0, details: `${name}: not applicable` };
   }
-  const errorCount = ran.reduce((s, p) => s + p.errorCount, 0);
-  // Any unverifiable part fails the merged check (fail closed).
-  const ok = unverifiable.length === 0 && errorCount === 0;
+  const errorCount = [...ran, ...refused].reduce((s, p) => s + p.errorCount, 0);
+  // Any unverifiable or refused part fails the merged check (fail closed).
+  const ok = unverifiable.length === 0 && refused.length === 0 && errorCount === 0;
   // A part with not-run tests keeps its details even when it passed (task 1610).
   const noted = ran.filter((p) => p.notRunTests?.length);
   const notRunTests = noted.flatMap((p) => p.notRunTests ?? []);
+  // NOTE: timing notes lead, even from a part that passed after triage (task 1722).
+  const timingNote = ran.flatMap((p) => p.timingNote ?? []).join('\n\n') || undefined;
   const details = [
-    ...noted.map((p) => p.details),
-    ...unverifiable.map((p) => p.details),
-    ...ran.filter((p) => !p.ok && !noted.includes(p)).map((p) => p.details),
+    ...(timingNote ? [timingNote] : []),
+    ...noted.map(detailsBody),
+    ...refused.map(detailsBody),
+    ...unverifiable.map(detailsBody),
+    ...ran.filter((p) => !p.ok && !noted.includes(p)).map(detailsBody),
   ]
+    .filter((body) => !timingNote || Boolean(body))
     .join('\n\n')
     .slice(0, MAX_DETAIL_CHARS);
   // Aggregate pre-existing failures across all project parts (only set for 'test').
@@ -218,11 +246,13 @@ export function mergeChecks(
     ok,
     errorCount,
     passedCount: name === 'test' ? sumPassedCounts(parts) : undefined,
+    ...(name === 'test' ? mergeFailureMeasure(ran) : {}),
     details: details || `${name}: ok`,
     unverifiable: unverifiable.length > 0 || undefined,
     preExistingFailures: allPreExisting.length > 0 ? allPreExisting : undefined,
     indeterminate: parts.some((p) => p.indeterminate) || undefined,
     indeterminateFailures: allIndeterminate.length > 0 ? allIndeterminate : undefined,
     notRunTests: notRunTests.length > 0 ? notRunTests : undefined,
+    ...(timingNote ? { timingNote } : {}),
   };
 }

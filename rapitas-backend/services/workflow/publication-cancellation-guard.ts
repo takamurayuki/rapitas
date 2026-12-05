@@ -13,6 +13,8 @@ import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
+import { isCurrentPublicationAbandoned } from './publish/publication-activity';
 
 const log = createLogger('workflow:publication-cancellation-guard');
 
@@ -90,10 +92,26 @@ export const PUBLICATION_CANCELLED_ERROR = 'タスクが停止されたため、
  *
  * @param taskId - Task being published. / 公開対象タスクID
  * @param step - Boundary name, for the log line. / 判定地点の名前
+ * An unresolved late verification failure (task 1663) stops publication the
+ * same way, and so does failing to read it. Work left behind by a phase timeout
+ * (task 1789) is withheld from memory alone: no stop intent is recorded, so the
+ * retry is not stopped with it.
+ *
  * @returns True when publication must stop here. / 中断すべきなら true
  */
 export async function publicationAborted(taskId: number, step: string): Promise<boolean> {
-  if (!(await isLatestExecutionCancelled(taskId))) return false;
-  log.warn({ taskId, step }, '[publication-guard] Task was stopped — withholding this step');
-  return true;
+  if (isCurrentPublicationAbandoned(taskId)) {
+    log.warn({ taskId, step }, '[publication-guard] Run timed out — withholding this step');
+    return true;
+  }
+  if (await isLatestExecutionCancelled(taskId)) {
+    log.warn({ taskId, step }, '[publication-guard] Task was stopped — withholding this step');
+    return true;
+  }
+  const failed = await hasUnresolvedLateFailVerify(taskId).catch((err) => {
+    log.warn({ err, taskId, step }, '[publication-guard] Late-fail lookup failed');
+    return true;
+  });
+  if (failed) log.warn({ taskId, step }, '[publication-guard] Late verify failure — withholding');
+  return failed;
 }

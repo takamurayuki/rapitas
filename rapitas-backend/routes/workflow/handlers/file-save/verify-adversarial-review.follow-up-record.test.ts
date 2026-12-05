@@ -9,13 +9,14 @@
  * verify-adversarial-review.test.ts.
  */
 import { describe, expect, test, mock, beforeEach } from 'bun:test';
+// Task 1687: a passing verify.md is reviewed while the task sits at in_progress.
 
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
 
 const mockFindUnique = mock(() =>
-  Promise.resolve({ workflowStatus: 'verify_done', updatedAt: new Date(0) }),
+  Promise.resolve({ workflowStatus: 'in_progress', updatedAt: new Date(0) }),
 );
 let storedVerifySha: string | null = 'sha-v1';
 const mockPrisma = {
@@ -96,7 +97,7 @@ beforeEach(() => {
   juryRun.acquire = true;
   mockFindUnique
     .mockReset()
-    .mockResolvedValue({ workflowStatus: 'verify_done', updatedAt: new Date(0) });
+    .mockResolvedValue({ workflowStatus: 'in_progress', updatedAt: new Date(0) });
   mockRepair.mockReset().mockResolvedValue({ bounced: false });
   mockReview.mockReset();
 });

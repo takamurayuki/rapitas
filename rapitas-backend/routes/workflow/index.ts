@@ -13,7 +13,9 @@ import { workflowLearningRoutes } from './workflow-learning';
 import { themeAutoRunRoutes } from './theme-auto-run';
 import { taskSpecRoutes } from '../tasks/task-spec-routes';
 import { deviationRoutes } from './deviation';
+import autoRunActivityRoute from './auto-run-activity.routes';
 import budgetTaskBudgetOverrideRoute from './budget/task-budget-override.routes';
+import ciRepairCloseRoute from './ci-repair-close.routes';
 import corePhaseRoutingRoute from './core/phase-routing.routes';
 import executionDashboardRoute from './execution-dashboard.routes';
 import haltReleaseRoute from './halt-release.routes';
@@ -21,6 +23,7 @@ import phaseTimelineRoute from './phase-timeline.routes';
 import queueSlotReleaseRoute from './queue-slot-release.routes';
 import resumeConditionRoute from './resume-condition.routes';
 import reviewHoldRoute from './review-hold.routes';
+import themeSlotReleaseRoute from './theme-slot-release.routes';
 
 export { workflowRoutes } from './core/workflow';
 export { workflowRolesRoutes } from './core/workflow-roles';
@@ -38,11 +41,14 @@ export const workflowDomainRoutes = new Elysia()
   .use(themeAutoRunRoutes)
   .use(taskSpecRoutes)
   .use(deviationRoutes)
+  .use(autoRunActivityRoute)
   .use(budgetTaskBudgetOverrideRoute)
+  .use(ciRepairCloseRoute)
   .use(corePhaseRoutingRoute)
   .use(executionDashboardRoute)
   .use(haltReleaseRoute)
   .use(phaseTimelineRoute)
   .use(queueSlotReleaseRoute)
   .use(resumeConditionRoute)
-  .use(reviewHoldRoute);
+  .use(reviewHoldRoute)
+  .use(themeSlotReleaseRoute);

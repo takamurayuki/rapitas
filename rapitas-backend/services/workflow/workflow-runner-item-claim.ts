@@ -18,14 +18,14 @@ import { ADVANCING_PHASE, CI_WAIT_PHASE, isCiWaitTask } from './awaiting-ci';
 import { AWAITING_REQUIRED_MERGE_CAUSE } from './required-merge-hold';
 import { isItemStillOwned } from './awaiting-ci-lookup';
 import type { ItemClaim } from './workflow-runner.types';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
 import {
-  canResumeYield,
   ownedPhase,
   resumedPhase,
   withQueueResult,
   yieldOf,
 } from './auto-run/ci-wait/ci-repair-handoff';
+import { decideYield } from './auto-run/ci-wait/ci-repair-stale-yield';
 import {
   parkAtPhaseBoundary,
   reportPhaseBoundary,
@@ -85,7 +85,7 @@ export async function taskParkedForCi(tx: ClaimTx, taskId: number): Promise<bool
   });
   if (!isCiWaitTask(task) || task?.haltReason) return false;
   const last = await tx.workflowTransition.findFirst({
-    where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+    where: { taskId, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
     orderBy: { createdAt: 'desc' },
     select: { cause: true },
   });
@@ -251,11 +251,7 @@ export async function claimAdvance(
       if (item?.themeId == null) return;
       const entry = yieldOf(item);
       if (entry) {
-        allowed =
-          entry.state === 'resuming' &&
-          entry.phase === currentStatus &&
-          (await canResumeYield(tx, entry));
-        if (allowed) resume = { claim, taskId, themeId: item.themeId, entry };
+        ({ allowed, resume } = await decideYield(tx, claim, taskId, item, entry, currentStatus));
         return;
       }
       boundary = await parkAtPhaseBoundary(tx, claim, taskId, currentStatus);

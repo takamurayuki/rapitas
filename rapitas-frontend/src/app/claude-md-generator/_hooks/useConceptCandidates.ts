@@ -2,11 +2,8 @@
 // use-concept-candidates
 
 import { useState } from 'react';
-import type { DynamicItem } from '../_types/types';
-import type {
-  CandidateLevel,
-  OptionCandidate,
-} from '../../api/generate-option-candidates/candidates';
+import { API_BASE_URL } from '@/utils/api';
+import type { CandidateLevel, DynamicItem, OptionCandidate } from '../_types/types';
 
 /** lucide glyph for AI-proposed options. */
 // NOTE: `Sparkles` already means 「AI生成/おすすめ操作」 in ICON_POLICY, so this
@@ -54,7 +51,7 @@ export function useConceptCandidates() {
     setLoading((p) => ({ ...p, [level]: true }));
     setDegraded((p) => ({ ...p, [level]: undefined }));
     try {
-      const res = await fetch('/api/generate-option-candidates', {
+      const res = await fetch(`${API_BASE_URL}/ai/claude-md/generate-option-candidates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ concept, level, picked }),

@@ -20,6 +20,7 @@ import {
   statusIconColor,
 } from '@/feature/tasks/config/StatusConfig';
 import { useTranslations } from 'next-intl';
+import BorderSpinner from '@/components/ui/spinner/BorderSpinner';
 import { ModernCheckbox } from '@/components/ui/ModernCheckbox';
 import { SubtaskEditForm } from './SubtaskEditForm';
 import type { Task, Priority } from '@/types';
@@ -155,7 +156,7 @@ export function SubtaskItem({
                     // Mirror the task-list status icon exactly: StatusConfig colours
                     // + renderStatusIcon glyph in a rounded box, and — when the
                     // subtask is in-progress/running — the same outer-border
-                    // spinning loader the task list uses (icon-outer-border-spin).
+                    // spinning loader the task list uses (BorderSpinner).
                     const cfg = getStatusDisplay(t, subtask.status);
                     return (
                       <div
@@ -164,32 +165,7 @@ export function SubtaskItem({
                       >
                         {/* Spinner only while an agent is actually executing this
                             subtask — not for a manually-set in-progress status. */}
-                        {showRunning && (
-                          <svg
-                            className="absolute -inset-0.5 w-[calc(100%+4px)] h-[calc(100%+4px)] pointer-events-none"
-                            viewBox="0 0 32 32"
-                            fill="none"
-                            aria-hidden="true"
-                          >
-                            <rect
-                              x="1"
-                              y="1"
-                              width="30"
-                              height="30"
-                              rx="7"
-                              stroke="#3b82f6"
-                              strokeWidth="2"
-                              strokeDasharray="20 87.96"
-                              strokeLinecap="round"
-                              fill="none"
-                              style={{
-                                animation: 'icon-outer-border-spin 1.5s linear infinite',
-                                willChange: 'stroke-dashoffset',
-                                transform: 'translateZ(0)',
-                              }}
-                            />
-                          </svg>
-                        )}
+                        {showRunning && <BorderSpinner shape={32} color="#3b82f6" />}
                         {renderStatusIcon(subtask.status)}
                       </div>
                     );

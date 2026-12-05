@@ -13,12 +13,14 @@ import type { RecordTransitionInput } from '../transition-recorder';
 import {
   CI_REPAIR_FIX_PUSHED_CAUSE,
   CI_REPAIR_NO_DIFF_CAUSE,
-  CI_REPAIR_PUBLISH_FAILED_CAUSE,
   type CiRepairRoundRecord,
 } from './round-state';
 import type { GitRunner, PublishTarget } from './publish-target';
 import { pushToPrBranch, revParse } from './ci-repair-push-step';
 import { loadDefaultDeps } from './publish-default-deps';
+import { blockCiRepairRound, transition } from './ci-repair-block';
+
+export { blockCiRepairRound };
 
 const log = createLogger('workflow:ci-repair-publish');
 
@@ -28,6 +30,8 @@ export type CiRepairPublishOutcome =
   | 'canceled'
   | 'pushed'
   | 'no_diff'
+  /** No diff, and the branch was updated / the failed jobs re-run (task 1659). */
+  | 'recovered'
   | 'target_unresolved'
   | 'git_unreadable'
   | 'presave_failed'
@@ -74,6 +78,10 @@ export interface CiRepairPublishDeps {
   block?(taskId: number): Promise<void>;
   /** Hand back the task's `running` queue item so the runner stops advancing it. */
   releaseQueueItem?(taskId: number, outcome: CiRepairPublishOutcome): Promise<void>;
+  /** Update the PR / re-run failed jobs for a no-diff round; true when the task was held. */
+  recover?(taskId: number): Promise<boolean>;
+  /** True when this round was already recovered; re-asserts its merge hold. */
+  resumeRecovery?(taskId: number): Promise<boolean>;
 }
 
 const PROCEEDING: ReadonlySet<CiRepairPublishOutcome> = new Set([
@@ -104,7 +112,10 @@ export async function pushCiRepairFixIfDue(
 ): Promise<CiRepairPublishResult> {
   const d = injected ?? (await loadDefaultDeps());
   const round = await d.readRound(taskId);
-  if (!round?.inRound) return done('not_ci_repair_round');
+  if (!round?.inRound) {
+    // The question path may have recovered the round during this run: keep the verifier out.
+    return done((await d.resumeRecovery?.(taskId)) ? 'recovered' : 'not_ci_repair_round');
+  }
   const failedHeadSha = round.failedHeadSha;
   if (await d.isCancelled(taskId)) return done('canceled', { failedHeadSha });
 
@@ -157,11 +168,23 @@ export async function pushCiRepairFixIfDue(
   if (!fetched || !localHead || !remoteHead) {
     return done('git_unreadable', { ...evidence(), reason: 'fetch / rev-parse' });
   }
-  if (failedHeadSha && localHead === failedHeadSha) {
+  // NOTE: Task 1659 — after an update-branch the worktree HEAD is behind the failed head. It
+  // holds nothing new, so it is no diff; merging and "pushing" it would record a fix.
+  const staleOnly =
+    !!failedHeadSha &&
+    localHead !== failedHeadSha &&
+    remoteHead === failedHeadSha &&
+    (await d.git(['rev-list', '--count', `${failedHeadSha}..HEAD`], cwd).catch(() => '')).trim() ===
+      '0';
+  if (failedHeadSha && (localHead === failedHeadSha || staleOnly)) {
     await d.record(
       transition(taskId, await d.readWorkflowStatus(taskId), CI_REPAIR_NO_DIFF_CAUSE, evidence()),
     );
-    return done('no_diff', evidence());
+    const recovered = await d.recover?.(taskId).catch((err: unknown) => {
+      log.warn({ err, taskId }, '[ci-repair-publish] no-diff recovery crashed');
+      return false;
+    });
+    return done(recovered ? 'recovered' : 'no_diff', evidence());
   }
 
   if (localHead !== remoteHead) {
@@ -180,78 +203,6 @@ export async function pushCiRepairFixIfDue(
     '[ci-repair-publish] fix pushed',
   );
   return done('pushed', ev);
-}
-
-function transition(
-  taskId: number,
-  status: string | null,
-  cause: string,
-  metadata: Record<string, unknown>,
-  extra: Partial<RecordTransitionInput> = {},
-): RecordTransitionInput {
-  const s = status ?? 'in_progress';
-  return {
-    taskId,
-    fromStatus: s,
-    toStatus: s,
-    actor: 'system',
-    cause,
-    phase: 'implement',
-    metadata,
-    ...extra,
-  };
-}
-
-/**
- * Stop a CI-repair round whose publication failed: record
- * `ci_repair_publish_failed` (one-line reason for the supervisor), then block
- * the task so no verifier judges the stale head. Never throws.
- *
- * @param taskId - Task id / タスクID
- * @param result - Failed publication result / 失敗した公開処理の結果
- * @param injected - Deps override (tests) / 依存の差し替え
- */
-export async function blockCiRepairRound(
-  taskId: number,
-  result: CiRepairPublishResult,
-  injected?: CiRepairPublishDeps,
-): Promise<void> {
-  const d = injected ?? (await loadDefaultDeps());
-  const status = await d.readWorkflowStatus(taskId).catch(() => null);
-  await d.record(
-    transition(
-      taskId,
-      status,
-      CI_REPAIR_PUBLISH_FAILED_CAUSE,
-      {
-        outcome: result.outcome,
-        reason: result.reason ?? null,
-        localHead: result.localHead ?? null,
-        remoteHead: result.remoteHead ?? null,
-        dirtyCount: result.dirtyCount ?? null,
-        failedHeadSha: result.failedHeadSha ?? null,
-      },
-      {
-        invariantViolation: true,
-        invariantMessage: `CI repair fix was not published (${result.outcome}); verifier not started`,
-      },
-    ),
-  );
-  // Lost the updatedAt CAS: another path rewrote the task. block re-reads the row, so retry once.
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    try {
-      await d.block?.(taskId);
-      break;
-    } catch (err) {
-      log.warn({ err, taskId, attempt }, '[ci-repair-publish] could not write blocked');
-    }
-  }
-  // NOTE: Task 1599 R3 — released whether or not blocked landed: the runner re-checks
-  // isItemStillOwned each pass, and this is a different row from the task's CAS.
-  await d.releaseQueueItem?.(taskId, result.outcome).catch((err: unknown) => {
-    log.warn({ err, taskId }, '[ci-repair-publish] could not release the queue item');
-  });
-  log.warn({ taskId, ...result }, '[ci-repair-publish] CI repair round blocked');
 }
 
 /**
@@ -274,7 +225,8 @@ export async function publishCiRepairFixBeforeVerify(
     result = done('publish_crashed', { reason: err instanceof Error ? err.message : String(err) });
   }
   // A stop owns its own outcome: neither a publish failure nor a reason to start the verifier.
-  if (result.outcome === 'canceled') return false;
+  // A recovered round is held for the merge: nothing to verify and nothing to block.
+  if (result.outcome === 'canceled' || result.outcome === 'recovered') return false;
   if (result.proceed) return true;
   await blockCiRepairRound(taskId, result, injected).catch((err: unknown) => {
     log.error({ err, taskId }, '[ci-repair-publish] settling the failed round crashed');

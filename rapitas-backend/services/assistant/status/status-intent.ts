@@ -13,6 +13,7 @@
  *
  * Pure. Not responsible for answering anything.
  */
+import { stripUrls } from '../../ai/page-reading/url-extraction';
 
 /** What a status question is about. */
 export type StatusFocus = 'running' | 'task' | 'questions' | 'bounces' | 'ci';
@@ -33,9 +34,9 @@ function normalize(text: string): string {
   return text.normalize('NFKC').trim();
 }
 
-/** Every task number in the sentence, in order. */
+/** Every task number in the sentence, in order. Numbers inside a link are not task numbers. */
 export function taskIdsIn(text: string): number[] {
-  return [...normalize(text).matchAll(/#?(\d{2,6})/g)].map((m) => Number(m[1]));
+  return [...normalize(stripUrls(text)).matchAll(/#?(\d{2,6})/g)].map((m) => Number(m[1]));
 }
 
 const REPLY_RE = /(答えて|答えといて|回答して|回答しておいて|で回答|返答して)/;
@@ -50,7 +51,9 @@ const CREATE_RE =
 const BOUNCE_RE = /差し戻し|差戻し/;
 const CI_RE = /(^|[^a-z])ci([^a-z]|$)/i;
 const QUESTIONS_RE = /(回答待ち|質問は|質問ある|質問がある|待っている質問|答えを待)/;
-const TASK_STATUS_RE = /(なぜ|なんで|止ま|状況|状態|進捗|どうなって|どう\?|どこまで)/;
+// Only consulted for a sentence that names a task, so "何してる？" alone stays with the model.
+const TASK_STATUS_RE =
+  /(なぜ|なんで|止ま|状況|状態|進捗|どうなって|どう\?|どこまで|(何|なに)を?(して|やって)(る|た|ます|い(る|た|ます))|(何|なに)に(詰ま|つま))/;
 const RUNNING_RE =
   /((いま|今|現在).*(動いて|実行中|走って|進んで|状況|状態))|何が動いて|動いているもの|実行中のタスク|タスクの状況/;
 
@@ -72,7 +75,8 @@ function replyKey(text: string): string | null {
  * @returns The rule's route, or null to fall through to the model / 規則の判定（該当なしは null）
  */
 export function classifyByRule(text: string): RuleRoute | null {
-  const s = normalize(text);
+  // A link's words and numbers say nothing about what is being asked.
+  const s = normalize(stripUrls(text));
   if (!s) return null;
   const ids = taskIdsIn(s);
   const first = ids[0] ?? null;

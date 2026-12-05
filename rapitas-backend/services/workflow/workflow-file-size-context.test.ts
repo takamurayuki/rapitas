@@ -28,6 +28,8 @@ beforeAll(() => {
   writeFixture('rapitas-backend/services/workflow/mid.ts', 350); // soft
   writeFixture('rapitas-backend/services/workflow/small.ts', 100); // within
   writeFixture('rapitas-frontend/src/components/big-panel.tsx', 600); // hard, frontend
+  writeFixture('rapitas-backend/services/workflow/mid.test.ts', 450); // test within 500
+  writeFixture('rapitas-backend/services/workflow/__tests__/long.ts', 650); // test over 500
 });
 
 afterAll(() => {
@@ -43,6 +45,7 @@ describe('classifyFileSizeRows', () => {
         resolvedPath: 'rapitas-backend/services/workflow/huge.ts',
         lines: 700,
         severity: 'hard',
+        limit: 300,
       },
     ]);
   });
@@ -52,6 +55,18 @@ describe('classifyFileSizeRows', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].severity).toBe('soft');
     expect(rows[0].lines).toBe(350);
+  });
+
+  test('lets a test file reach 500 lines before warning (12-01 policy)', () => {
+    expect(classifyFileSizeRows(repoRoot, ['services/workflow/mid.test.ts'])).toEqual([]);
+  });
+
+  test('warns on a test file over 500 lines as soft (CI does not gate tests)', () => {
+    const rows = classifyFileSizeRows(repoRoot, ['services/workflow/__tests__/long.ts']);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].severity).toBe('soft');
+    expect(rows[0].limit).toBe(500);
+    expect(formatFileSizeAwarenessSection(rows)).toContain('500');
   });
 
   test('ignores files within limits', () => {

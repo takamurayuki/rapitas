@@ -15,7 +15,11 @@ mock.module('../../../config/logger', () => ({
   createLogger: () => noopLogger,
 }));
 mock.module('../../observability', () => ({ logCycleEvent: mock(() => {}) }));
-mock.module('../blocked-task-write', () => ({ writeBlockedTask: mock(async () => {}) }));
+mock.module('../blocked-task-write', () => ({
+  writeBlockedTask: mock(async () => {}),
+  writeBlockedTaskWithReason: mock(async () => ({ task: {}, transitionWritten: true })),
+  writeBlockedTaskWithReasonInTx: mock(async () => ({ task: {}, transitionWritten: true })),
+}));
 
 let taskState: { status: string; workflowStatus: string | null } | null = null;
 mock.module('../../task/task-resolver', () => ({

@@ -2,12 +2,18 @@
  * api
  *
  * API call helpers and label-resolution utilities for the CLAUDE.md generator.
- * All network requests to /api/* routes are contained here so the wizard
+ * The wizard's requests to the backend windows are contained here so the
  * components remain free of fetch logic.
  */
 
-import type { AppAnswers, AppProposal, DynamicItem, ProjectContext } from '../_types/types';
-import type { ReviewSpecResult } from '../../api/review-spec/review-prompt';
+import { API_BASE_URL } from '@/utils/api';
+import type {
+  AppAnswers,
+  AppProposal,
+  DynamicItem,
+  ProjectContext,
+  ReviewSpecResult,
+} from '../_types/types';
 
 /**
  * Resolves human-readable labels for all wizard answers using the i18n function.
@@ -77,7 +83,7 @@ export async function proposeApps(
     dynGenres,
   );
 
-  const response = await fetch('/api/generate-proposals', {
+  const response = await fetch(`${API_BASE_URL}/ai/claude-md/generate-proposals`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ genre, subs, elems, plat, scale, prio }),
@@ -129,7 +135,7 @@ export async function generateClaudeMd(
     dynGenres,
   );
 
-  const response = await fetch('/api/generate-claude-md', {
+  const response = await fetch(`${API_BASE_URL}/claude-md-generator/generate-claude-md`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -171,7 +177,7 @@ export async function reviewSpec(docs: {
   design?: string;
   adr?: string;
 }): Promise<ReviewSpecResult> {
-  const response = await fetch('/api/review-spec', {
+  const response = await fetch(`${API_BASE_URL}/claude-md/review-spec`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({

@@ -6,7 +6,7 @@
  * task names, plus the wording variants a person actually types.
  */
 import { describe, expect, test } from 'bun:test';
-import { classifyByRule } from './status-intent';
+import { classifyByRule, taskIdsIn } from './status-intent';
 
 describe('classifyByRule', () => {
   const cases: Array<[string, Record<string, unknown> | null]> = [
@@ -16,6 +16,14 @@ describe('classifyByRule', () => {
     ['1600 はなぜ止まっている？', { intent: 'status', focus: 'task', taskId: 1600 }],
     ['#1600の状況は？', { intent: 'status', focus: 'task', taskId: 1600 }],
     ['１６００はなぜ止まってるの', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['1600 は何してる？', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['#1600 はいま何をしていますか', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['1600 はなにをやってる', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['1600 は何に詰まってる？', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['1600 は何してます？', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['1600 は何してた？', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['1600 は何をしていた', { intent: 'status', focus: 'task', taskId: 1600 }],
+    ['何してる？', null],
     ['回答待ちの質問は？', { intent: 'status', focus: 'questions' }],
     ['差し戻しは減っている？', { intent: 'status', focus: 'bounces' }],
     ['CI はどうなった？', { intent: 'status', focus: 'ci' }],
@@ -58,5 +66,23 @@ describe('classifyByRule', () => {
       intent: 'status',
       focus: 'task',
     });
+  });
+});
+
+describe('URLs in a sentence', () => {
+  test('words and numbers inside a URL do not route to a status card', () => {
+    expect(classifyByRule('https://example.com/ci/guide を読んで')).toBeNull();
+    expect(classifyByRule('https://example.com/posts/1600 はなぜ人気なの')).toBeNull();
+    expect(classifyByRule('https://example.com/1600')).toBeNull();
+  });
+
+  test('the rest of the sentence still routes, without the URL number as a task', () => {
+    expect(classifyByRule('https://example.com/1600 を元に起票して')).toEqual({ intent: 'create' });
+    expect(classifyByRule('https://example.com/1600 を止めて')).toMatchObject({
+      intent: 'operate',
+      kind: 'stop',
+      taskId: null,
+    });
+    expect(taskIdsIn('#1588 の件 https://example.com/1600')).toEqual([1588]);
   });
 });

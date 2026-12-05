@@ -166,6 +166,28 @@ describe('tidying the idea box', () => {
   });
 });
 
+// Task 1537: 「判断が必要なものは？」 reaches the watch card (the decision inbox) by rule.
+describe('the decision inbox question', () => {
+  test.each([
+    '判断が必要なものは？',
+    '判断が必要なものは?',
+    ' 判断が 必要なものは ',
+    '判断が必要なものは。',
+  ])('%s goes to watch without asking the model', async (text) => {
+    reply = says('create');
+    const out = await routeIntent(text, false);
+    expect(out?.intent).toBe('watch');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('other sentences still go through the model', async () => {
+    reply = says('ask');
+    const out = await routeIntent('判断が必要なものは何件？', false);
+    expect(out?.intent).toBe('ask');
+    expect(sent).toHaveLength(1);
+  });
+});
+
 // Task 1604: status, reply and operate are decided by rule, before the model,
 // and only for a client that can draw them.
 describe('the supervisor sentences', () => {
@@ -240,5 +262,26 @@ describe('rule order against the idea tidy', () => {
     expect((await routeIntent('アイデアを整理するタスクを起票して', false))?.intent).toBe(
       'ideaTidy',
     );
+  });
+});
+
+describe('sentences with a URL', () => {
+  test('a link is not read as a status question', async () => {
+    reply = says('unknown');
+    const out = await routeIntent('https://example.com/ci/guide を読んで', false, ['status']);
+    expect(out).toBeNull();
+  });
+
+  test('the model sees a placeholder instead of the URL', async () => {
+    reply = says('create');
+    await routeIntent('https://example.com/page を直したい', false);
+    expect(sent[0].content).toContain('(リンク)');
+    expect(sent[0].content).not.toContain('example.com');
+    expect(sent[0].systemPrompt).toContain('リンク先を読む');
+  });
+
+  test('a bare URL is not sent to the model', async () => {
+    expect(await routeIntent('https://example.com/a', false, ['status'])).toBeNull();
+    expect(sent).toHaveLength(0);
   });
 });

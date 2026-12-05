@@ -4,7 +4,16 @@
  * A fixed StatusSource for the status-answer tests: tasks, transitions, cycle
  * events and question.md bodies handed in as data. Test-only.
  */
-import type { CycleEvent, StatusSource, StatusTask, StatusTransition } from './status-source';
+import type { ImplementerRun } from '../../workflow/code-change-record/bounce-attribution';
+import type {
+  AwaitingApprovalTask,
+  CycleEvent,
+  RunningAgent,
+  StatusInquiryRecord,
+  StatusSource,
+  StatusTask,
+  StatusTransition,
+} from './status-source';
 import type { answerStatus } from './status-answer';
 
 export const NOW = new Date('2026-11-29T03:00:00Z');
@@ -35,6 +44,14 @@ export interface Fixture {
   failTasks?: boolean;
   allPrerequisites?: Record<number, Array<{ id: number; title: string; status: string }>>;
   queued?: number[];
+  implementerRuns?: ImplementerRun[];
+  failImplementerRuns?: boolean;
+  awaitingApproval?: AwaitingApprovalTask[];
+  failAwaitingApproval?: boolean;
+  runningAgents?: Record<number, RunningAgent>;
+  /** Receives every recorded status inquiry. */
+  inquiries?: StatusInquiryRecord[];
+  failRecordInquiry?: boolean;
 }
 
 export function source(f: Fixture = {}): StatusSource {
@@ -59,14 +76,29 @@ export function source(f: Fixture = {}): StatusSource {
             : (q.causes ?? []).includes(r.cause ?? '') ||
               (q.causePrefixes ?? []).some((p) => (r.cause ?? '').startsWith(p))),
       ),
+    listImplementerRuns: async ({ taskIds, since }) => {
+      if (f.failImplementerRuns) throw new Error('db down');
+      return (f.implementerRuns ?? []).filter(
+        (r) => r.createdAt >= since || taskIds.includes(r.taskId),
+      );
+    },
     readQuestion: async (id) => f.questions?.[id] ?? null,
     listAwaitingCi: async () => [{ taskId: 1590, title: 'CI待ち', since: ago(5).toISOString() }],
+    listAwaitingApproval: async () => {
+      if (f.failAwaitingApproval) throw new Error('db down');
+      return f.awaitingApproval ?? [];
+    },
     openPrerequisites: async (id) => f.prerequisites?.[id] ?? [],
     listPrerequisites: async (id) => f.allPrerequisites?.[id] ?? f.prerequisites?.[id] ?? [],
     hasActiveQueueItem: async (id) => (f.queued ?? []).includes(id),
     readCycleEvents: async () => (f.events === undefined ? [] : f.events),
     isOverlapHeld: async (id) => (f.overlapHeld ?? []).includes(id),
     listOpenTasksSince: async () => [],
+    readRunningAgent: async (id) => f.runningAgents?.[id] ?? null,
+    recordStatusInquiry: async (record) => {
+      if (f.failRecordInquiry) throw new Error('db down');
+      f.inquiries?.push(record);
+    },
   };
 }
 

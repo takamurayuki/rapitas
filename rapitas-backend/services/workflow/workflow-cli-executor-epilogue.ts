@@ -19,6 +19,7 @@ import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { maybeAutoApprovePlan } from './plan-auto-approve';
 import { WF_STATUS_RANK } from './workflow-cli-executor-helpers';
 import { resolveVerifyPhaseStatus } from './workflow-cli-executor-verify-gate';
+import { registerVerifyCompletion } from './verify-completion-inflight';
 import { requirementReplannedSince } from './requirement-replan-guard';
 import { reserveCritique } from './phase-critic/critic-inflight';
 import {
@@ -29,6 +30,7 @@ import {
   advanceNoOutputPhase,
   writeForwardAdvance,
 } from './workflow-cli-executor-epilogue-advance';
+import { isWallClockTimeoutError } from './wall-clock-streak';
 
 // NOTE: Moved to workflow-cli-executor-epilogue-artifact.ts to keep this file
 // under the size limit; re-exported so workflow-cli-executor.ts keeps its import.
@@ -130,7 +132,7 @@ export async function runPhaseEpilogue(params: {
     const nextRank = WF_STATUS_RANK[transition.nextStatus] ?? 0;
 
     if (isVerifyPhase) {
-      phaseStatus = await resolveVerifyPhaseStatus({
+      const work = resolveVerifyPhaseStatus({
         taskId,
         transition,
         session,
@@ -139,6 +141,11 @@ export async function runPhaseEpilogue(params: {
         validation,
         resolvedWorktreePath,
       });
+      // NOTE: Registered with no await in between (task 1678): the settle wait
+      // otherwise saw nothing running once the verifier's exit grace passed and
+      // blocked task 1597 while this was still committing / opening its PR.
+      registerVerifyCompletion(taskId, work);
+      phaseStatus = await work;
       if (phaseStatus === 'research_done') {
         return {
           effectiveSuccess: false,
@@ -223,6 +230,12 @@ export async function runPhaseEpilogue(params: {
     } else {
       // Already at/past this phase's nextStatus (HTTP handler advanced it).
       phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+      // The harvest may have overwritten an HTTP-saved plan: check it too (task 1679).
+      if (transition.outputFile === 'plan' && currentWfStatus === 'plan_created') {
+        const { applyPlanBreadthGate } = await import('./plan-breadth');
+        const breadth = await applyPlanBreadthGate({ taskId, content: fileContent, language });
+        if (breadth.bounced) phaseStatus = 'research_done' as WorkflowAdvanceResult['status'];
+      }
     }
     if (!effectiveSuccess) {
       log.info(
@@ -247,8 +260,13 @@ export async function runPhaseEpilogue(params: {
   } else {
     effectiveSuccess = false;
     phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+    // Task 1715: keep a timeout's own message in front, or the repeat halt never sees
+    // that a researcher / planner / verifier timed out.
+    const timeoutPrefix = isWallClockTimeoutError(result.errorMessage)
+      ? `${result.errorMessage} `
+      : '';
     phaseError =
-      `${transition.outputFile}.md was not saved. ` +
+      `${timeoutPrefix}${transition.outputFile}.md was not saved. ` +
       'The workflow phase cannot be completed until the required file is written via the workflow API.';
     log.warn(
       {

@@ -19,6 +19,11 @@ import { readMergeState, readHeadSha, updatePrBranch } from './auto-merge-checks
 import type { Candidate } from './auto-merge-candidates';
 import { readBaseFailingJobs, splitInheritedFailures } from './auto-merge-ci-attribution';
 import { handleEnvFailureRerun } from './auto-merge-env-rerun';
+import { readHoldStatus } from './auto-merge-steps/hold-status';
+import {
+  UPDATE_SPENDING_CAUSES,
+  isRecoveryResultPending,
+} from './ci-repair-round/no-diff-recovery/records';
 
 const log = createLogger('workflow:auto-merge-ci-failure');
 
@@ -47,7 +52,8 @@ function parseHeadShaFromMetadata(metadata: string | null): string | null {
 async function hasAttemptedUpdateBranchFor(taskId: number, headSha: string): Promise<boolean> {
   const rows = await prisma.workflowTransition
     .findMany({
-      where: { taskId, cause: UPDATE_BRANCH_ATTEMPTED_CAUSE },
+      // Task 1659: a no-diff recovery's update spends the same per-head attempt.
+      where: { taskId, cause: { in: UPDATE_SPENDING_CAUSES } },
       select: { metadata: true },
     })
     .catch(() => []);
@@ -70,10 +76,11 @@ async function attemptUpdateBranchIfBehind(c: Candidate): Promise<boolean> {
   if (await hasAttemptedUpdateBranchFor(c.taskId, headSha)) return false;
 
   const ok = await updatePrBranch(c.cwd, c.prNumber);
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: UPDATE_BRANCH_ATTEMPTED_CAUSE,
     phase: 'verify',
@@ -107,10 +114,11 @@ async function hasInheritedHoldFor(taskId: number, headSha: string): Promise<boo
 async function holdForInheritedFailures(c: Candidate, inherited: string[]): Promise<void> {
   const headSha = (await readHeadSha(c.cwd, c.prNumber)) ?? 'unknown';
   if (await hasInheritedHoldFor(c.taskId, headSha)) return;
+  const status = await readHoldStatus(c.taskId);
   await recordTransition({
     taskId: c.taskId,
-    fromStatus: 'completed',
-    toStatus: 'completed',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: CI_INHERITED_HOLD_CAUSE,
     phase: 'verify',
@@ -186,6 +194,9 @@ export async function handleCiFailure(
   tryHandleConflict: (c: Candidate, reason: string) => Promise<boolean>,
   appendix?: string,
 ): Promise<void> {
+  // Task 1659: a failure read before CI answered a no-diff recovery must not park the PR.
+  if (await isRecoveryResultPending(c, failedChecks)) return;
+
   // Cheapest first: a BEHIND branch often fails CI purely from base drift —
   // pull base in and let the fresh CI run decide before spending anything.
   if (await attemptUpdateBranchIfBehind(c)) return;

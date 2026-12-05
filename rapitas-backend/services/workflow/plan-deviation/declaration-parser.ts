@@ -18,7 +18,7 @@ const FENCE_RE = /```json:plan-declaration[^\n]*\n([\s\S]*?)```/;
 /** Example fence embedded in the planner guidance (parses as a valid declaration). */
 const EXAMPLE_FENCE =
   '```json:plan-declaration\n' +
-  '{"version":1,"files":["rapitas-backend/services/foo/**","rapitas-frontend/src/feature/foo/"],"commands":["bun","git"],"externalHosts":[]}\n' +
+  '{"version":1,"files":["rapitas-backend/services/foo/foo-service.ts","rapitas-backend/services/foo/new-folder/*"],"commands":["bun","git"],"externalHosts":[]}\n' +
   '```';
 
 /**
@@ -29,7 +29,7 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
   ja:
     '## 計画宣言（必須・機械可読）\n' +
     'plan.md に次の形式の `json:plan-declaration` フェンスを1個だけ含めてください。実行時の操作はこの宣言と照合され、逸脱タイムラインに表示されます。\n' +
-    '- `files`: 追加・変更するファイルの glob / ディレクトリパターン（1件以上。0件だと「計画が曖昧」として判定に使われません）\n' +
+    '- `files`: 実際に追加・変更するファイルを1つずつ書く（1件以上。0件だと「計画が曖昧」として判定に使われません）。今あるフォルダの `**` や `*.ts` のようなパターン、フォルダ全体の指定は使わないでください。まだ無いフォルダを作り、ファイル名が決まらないときに限り `<新フォルダ>/*` を認めます。今あるファイルを30件より多く覆うパターンがある計画は差し戻されます\n' +
     '- `commands`: 実行予定のコマンド名（引数は書かない）\n' +
     '- `"externalHosts"`: HTTP 通信する外部ホスト（localhost は不要。サブドメインは `*.example.com`）\n\n' +
     EXAMPLE_FENCE +
@@ -37,7 +37,7 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
   en:
     '## Plan declaration (REQUIRED, machine-readable)\n' +
     'Include exactly one `json:plan-declaration` fence in plan.md. Runtime operations are checked against it and shown on the deviation timeline.\n' +
-    '- `files`: glob / directory patterns of files you will add or modify (at least one; zero makes the plan "ambiguous" and it is not used for judging)\n' +
+    '- `files`: list each file you will actually add or modify, one by one (at least one; zero makes the plan "ambiguous" and it is not used for judging). Do not use patterns over existing folders (`**`, `*.ts`) or whole directories. Only for a folder that does not exist yet, when file names are undecided, `<new-folder>/*` is allowed. A plan with a pattern covering more than 30 existing files is sent back\n' +
     '- `commands`: command names you will run (no arguments)\n' +
     '- `"externalHosts"`: external hosts contacted over HTTP (localhost not needed; use `*.example.com` for subdomains)\n\n' +
     EXAMPLE_FENCE +

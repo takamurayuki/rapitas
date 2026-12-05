@@ -37,6 +37,17 @@ mock.module('../communication/notification-service', () => ({
   createNotification: createNotificationMock,
 }));
 
+let collectFails = false;
+mock.module('./plan-question-block-record', () => ({
+  collectPlanQuestionBlockRecord: async (_taskId: number, pendingQuestion: string) => {
+    if (collectFails) throw new Error('collect failed');
+    return {
+      pendingQuestion,
+      implementationChanges: { status: 'unknown', files: [], totalFiles: 0, worktreePath: null },
+    };
+  },
+}));
+
 const { checkPlanQuestionBudget, blockPlanQuestionOverBudget } =
   await import('./workflow-plan-question-guard');
 
@@ -73,7 +84,7 @@ describe('checkPlanQuestionBudget', () => {
   test('a DB error is treated as exhausted on both axes (fail-closed)', async () => {
     findManyMock.mockRejectedValueOnce(new Error('db down'));
     const result = await checkPlanQuestionBudget(42);
-    expect(result).toMatchObject({ allowed: false, count: 3, limit: 3 });
+    expect(result).toMatchObject({ allowed: false, count: 3, limit: 3, unreadable: true });
     findManyMock.mockRejectedValueOnce(new Error('db down'));
     const operator = await checkPlanQuestionBudget(42, true);
     expect(operator.allowed).toBe(false);
@@ -155,6 +166,62 @@ describe('blockPlanQuestionOverBudget', () => {
     expect(notificationArgs).toMatchObject({
       type: 'system',
       metadata: { taskId: 7, count: 3, limit: 3, reason: 'plan_question_budget_exhausted' },
+    });
+  });
+
+  test('records the refused question and the implementation changes', async () => {
+    await blockPlanQuestionOverBudget(7, 5, 3, 'agent', '# 出そうとした質問');
+
+    const [transitionArgs] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
+    expect(transitionArgs.metadata).toMatchObject({
+      count: 5,
+      limit: 3,
+      axis: 'agent',
+      pendingQuestion: '# 出そうとした質問',
+      implementationChanges: { status: 'unknown' },
+    });
+  });
+
+  test.each([
+    ['収集の失敗', 'agent', 'Q', false],
+    ['import の失敗', 'operator', '# 出そうとした質問', true],
+    ['空の本文', 'agent', '', false],
+    ['本文の上限ちょうど', 'operator', '問'.repeat(6000), true],
+    ['収集失敗時の本文の上限超過', 'agent', '問'.repeat(6001), false],
+    ['import 失敗時の本文の上限超過', 'operator', '問'.repeat(6001), true],
+  ] as const)('%s でも質問と確認不能の記録を残す', async (_name, axis, question, importFails) => {
+    collectFails = !importFails;
+    const loadRecord = importFails
+      ? async (): Promise<typeof import('./plan-question-block-record')> => {
+          throw new Error('import failed');
+        }
+      : undefined;
+    try {
+      await blockPlanQuestionOverBudget(7, 5, 3, axis, question, loadRecord);
+    } finally {
+      collectFails = false;
+    }
+    expect(writeBlockedStatusDurableMock).toHaveBeenCalledTimes(1);
+    expect(recordTransitionMock).toHaveBeenCalledTimes(1);
+    const [transition] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
+    expect(transition).toMatchObject({
+      cause: axis === 'agent' ? 'plan_question_budget_exhausted' : 'operator_action_wait_exhausted',
+      metadata: {
+        count: 5,
+        limit: 3,
+        axis,
+        pendingQuestion:
+          question.length > 6000
+            ? `${question.slice(0, 6000)}\n（以下省略: 全${question.length}字）`
+            : question,
+        implementationChanges: {
+          status: 'unknown',
+          files: [],
+          totalFiles: 0,
+          worktreePath: null,
+          note: expect.stringContaining(importFails ? 'import failed' : 'collect failed'),
+        },
+      },
     });
   });
 

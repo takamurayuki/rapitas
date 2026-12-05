@@ -1,6 +1,7 @@
 'use client';
 // TaskCardSubtaskPanel
 import { useTranslations } from 'next-intl';
+import BorderSpinner from '@/components/ui/spinner/BorderSpinner';
 import type { Task } from '@/types';
 import SubtaskStatusButtons from '@/feature/tasks/components/status/SubtaskStatusButtons';
 import {
@@ -67,32 +68,7 @@ export default function TaskCardSubtaskPanel({
             >
               {/* Spinner only while an agent is actually executing this subtask
                   (not for a manually-set in-progress status). */}
-              {isExecuting && (
-                <svg
-                  className="absolute -inset-0.5 w-[calc(100%+4px)] h-[calc(100%+4px)] pointer-events-none"
-                  viewBox="0 0 32 32"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <rect
-                    x="1"
-                    y="1"
-                    width="30"
-                    height="30"
-                    rx="7"
-                    stroke="#3b82f6"
-                    strokeWidth="2"
-                    strokeDasharray="20 87.96"
-                    strokeLinecap="round"
-                    fill="none"
-                    style={{
-                      animation: 'icon-outer-border-spin 1.5s linear infinite',
-                      willChange: 'stroke-dashoffset',
-                      transform: 'translateZ(0)',
-                    }}
-                  />
-                </svg>
-              )}
+              {isExecuting && <BorderSpinner shape={32} color="#3b82f6" />}
               {renderStatusIcon(subtask.status)}
             </div>
             <span

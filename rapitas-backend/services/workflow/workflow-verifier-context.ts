@@ -17,26 +17,14 @@ import { resolvePreferredBaseBranch } from '../task/task-resolver';
 import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
 import type { VerifierTexts } from './workflow-role-prompts';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { buildVerifyRoundContext } from './verify-round';
 import { withInterleavingCheck } from './planner-interleaving-guidance';
 import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
 import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
-
-/** Newest real run of the task (the one whose output is being measured), for audit. */
-async function latestRunExecutionId(taskId: number): Promise<number | null> {
-  try {
-    const row = await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true },
-    });
-    return row?.id ?? null;
-  } catch {
-    return null;
-  }
-}
+import { buildGroundTruthBlock } from './verifier-ground-truth';
+import { PromptSections } from './resume-prompt/prompt-sections';
+import { buildDiffSubstitute } from './resume-prompt/resume-prompt-body';
 
 // NOTE: auto_verifier shares the verifier context — both must emit the validator-required
 // headings, AND both must be measured: recordContextMetrics below is called with the
@@ -54,6 +42,7 @@ async function latestRunExecutionId(taskId: number): Promise<number | null> {
  * @param taskInfo - Pre-built task-info block. / タスク情報ブロック
  * @param texts - Verifier prompt texts for the language. / verifier用テキスト
  * @param styleRule - Report style rule block. / 文体ルールブロック
+ * @param sections - Collects the parts for a resumed session. / 再開時に比べる部分の収集先
  * @returns Assembled verifier context string. / verifier用コンテキスト文字列
  */
 export async function buildVerifierContext(
@@ -65,9 +54,10 @@ export async function buildVerifierContext(
   taskInfo: string,
   texts: VerifierTexts,
   styleRule: string,
+  sections: PromptSections = new PromptSections(),
 ): Promise<string> {
   const plan = await readWorkflowFile(taskId, 'plan');
-  let ctx = `${taskInfo}
+  let ctx = `${sections.add('taskInfo', taskInfo)}
 
 ## Verification and publication evidence
 Report technical verification and downstream publication (push, CI, merge) separately. An unattempted publication step is pending, not a failed test and not completed. Use a pending marker for it; never claim 100% or M/M completion when the same checklist contains unfinished items. Include unfinished items in the denominator, or explicitly label a separate implementation-only count.
@@ -75,19 +65,21 @@ For each CI result, record the commit SHA it tested. A failure on an older commi
 Preserve command exit codes before formatting output: piping a command into tail and reading $? reports tail's status. Save the original command status and full output; do not claim success from the pipe's status.`;
   // Task 1599: in a CI-repair round, name the one head SHA whose CI may be judged.
   const ciRepairJudge = await loadCiRepairJudgeSection(taskId).catch(() => '');
-  if (ciRepairJudge) ctx += `\n\n${ciRepairJudge}`;
+  if (ciRepairJudge) {
+    ctx += sections.add('ciRepairJudge', `\n\n${ciRepairJudge}`, { policy: 'always' });
+  }
   // Task 1622: name the follow-ups a grown plan was carved out to, for verify.md.
   const carveOut = await import('./plan-growth/plan-carve-out')
     .then((m) => m.buildCarveOutVerifierSection(taskId, language))
     .catch(() => '');
-  if (carveOut) ctx += `\n\n${carveOut}`;
+  if (carveOut) ctx += sections.add('carveOut', `\n\n${carveOut}`);
   // Recall prior knowledge for the verifier too — failure lessons from
   // similar tasks tell it exactly which regressions to probe for.
   const verifierMemory = await observeWorkflowStage(taskId, 'context.buildMemoryContext', () =>
     snapshotSection(taskId, 'memory', () => buildMemoryContext(taskId, task, language)),
   );
   if (verifierMemory) {
-    ctx += `\n\n${verifierMemory}`;
+    ctx += sections.add('memory', `\n\n${verifierMemory}`);
   }
   // Cross-task learning loop: recurring verify.md rejections (measured-vs-
   // claimed contradictions, output-discipline violations) injected BEFORE
@@ -98,14 +90,14 @@ Preserve command exit codes before formatting output: piping a command into tail
     () => snapshotSection(taskId, 'lessons', () => buildCriticLessonsSection('verify', language)),
   );
   if (verifyLessons) {
-    ctx += `\n\n${verifyLessons}`;
+    ctx += sections.add('lessons', `\n\n${verifyLessons}`);
   }
   // Repair-risk tactics — see the researcher context for rationale.
   const verifyRepairRisk = await snapshotSection(taskId, 'repairRisk', () =>
     buildRepairRiskTacticSection(taskId, task, 'verify', language),
   );
   if (verifyRepairRisk) {
-    ctx += `\n\n${verifyRepairRisk}`;
+    ctx += sections.add('repairRisk', `\n\n${verifyRepairRisk}`);
   }
   // Hypothesis ledger: the verifier is the ONLY phase that explicitly JUDGES
   // whether each open hypothesis's prediction held — its `## 仮説評価` verdicts
@@ -117,20 +109,20 @@ Preserve command exit codes before formatting output: piping a command into tail
     buildHypothesisContext(taskId, language),
   );
   if (hypothesis) {
-    ctx += `\n\n${hypothesis}`;
+    ctx += sections.add('hypothesis', `\n\n${hypothesis}`);
   }
   // Gate-precision calibration: before bouncing again on a criterion this
   // theme has repeatedly disputed, check whether the ambiguity is in the
   // requirement rather than the implementation.
   const gatePrecision = await buildGatePrecisionContext(taskId, language);
   if (gatePrecision) {
-    ctx += `\n\n${gatePrecision}`;
+    ctx += sections.add('gatePrecision', `\n\n${gatePrecision}`);
   }
   // Carry-over, then the scenario table (round 1) or narrowed scope, plus the self-check (1583).
   const round = await buildVerifyRoundContext(taskId, language).catch(() => '');
-  if (round) ctx += `\n\n${round}`;
+  if (round) ctx += sections.add('round', `\n\n${round}`, { policy: 'always' });
   if (plan) {
-    ctx += `\n\n${texts.planHeader}\n\n${plan}`;
+    ctx += sections.add('plan', `\n\n${texts.planHeader}\n\n${plan}`);
   }
   // Append the branch diff so the verifier reviews ACTUAL changes, using the
   // agent's worktree and getDiff's merge-base. (The old `git diff HEAD~1` at
@@ -181,75 +173,25 @@ Preserve command exit codes before formatting output: piping a command into tail
       const diffText = patches || fallbackList;
       if (diffText.trim()) {
         diffBlock = `${texts.diffHeader}\n\n\`\`\`diff\n${diffText.substring(0, 50000)}\n\`\`\``;
-        ctx += `\n\n${diffBlock}`;
+        const substitute = buildDiffSubstitute(records, preferredBaseBranchForContext, language);
+        ctx += sections.add('diff', `\n\n${diffBlock}`, { policy: 'replace', substitute });
       }
     } catch {
       // Continue even if diff retrieval fails — verify.md can still be written.
     }
 
-    // GROUND TRUTH: run the SAME automated lint/typecheck/test gate the PR
-    // pipeline uses, on the agent's worktree, and inject its REAL result. The
-    // verifier was observed FABRICATING "全テスト通過 224/224" for work whose
-    // tests actually fail (or that wasn't even committed) — self-reported test
-    // results are unreliable. Anchoring verify.md to the measured result kills
-    // the hallucination at the source AND stops the prose honesty-gate from
-    // false-bouncing a genuinely-green change. Fail-soft: if the verifier
-    // crashes/skips, the verifier falls back to self-report (status quo).
-    try {
-      const [
-        { runAutomatedVerification, renderVerificationMarkdown, requiresTestsForTask },
-        { resolveAcceptanceCriteria },
-        planForGate,
-        taskRowForGate,
-      ] = await Promise.all([
-        import('../agents/verification/automated-verifier'),
-        import('../agents/verification/acceptance-self-check'),
-        readWorkflowFile(taskId, 'plan'),
-        // Acceptance criteria for the ADVISORY acceptance self-check (task
-        // 617) — its criterion↔diff mapping rides the GROUND TRUTH block
-        // into verify.md, persisting the correspondence for later audit.
-        prisma.task
-          .findUnique({ where: { id: taskId }, select: { acceptanceCriteria: true } })
-          .catch(() => null),
-      ]);
-      const gateCriteria = resolveAcceptanceCriteria({
-        acceptanceCriteria: taskRowForGate?.acceptanceCriteria ?? null,
-        description: task.description,
-      });
-      const measured = await runAutomatedVerification(diffSession.worktreePath, {
-        planContent: planForGate ?? undefined,
-        preferredBaseBranch: preferredBaseBranchForContext,
-        taskId,
-        acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
-        taskText: `${task.title}\n${task.description ?? ''}`,
-        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
-        // coverage / red-state are measured here too and a below-tier relief
-        // (task 1589) rests on the same check set the gate would run.
-        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
-      }).catch(() => null);
-      if (measured) {
-        // NOTE: Kept server-side as raw data so the adversarial jury can read
-        // the measurement without the verifier's own prose (independence).
-        const { recordVerificationMeasurement } =
-          await import('../agents/verification/verification-measurement-record');
-        await recordVerificationMeasurement(taskId, measured, {
-          worktreePath: diffSession.worktreePath,
-          diffFingerprint: measuredDiffFingerprint,
-          executionId: await latestRunExecutionId(taskId),
-        }).catch(() => {});
-        const header =
-          language === 'ja'
-            ? '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）'
-            : '# Automated verification — MEASURED on the worktree (GROUND TRUTH)';
-        const rule =
-          language === 'ja'
-            ? `> **これは worktree に対し実際に実行した lint/型/テストの結果です（総合: ${measured.ok ? '✅ 合格' : '❌ 失敗'}）。** verify.md の「テスト結果」「品質メトリクス」「総合判定」はこの実測と矛盾してはならない。実測が ❌ なら verify.md も ❌ 検証失敗 とし、合格を捏造しないこと。実測が ✅ なら自信を持って合格と記載してよい。`
-            : `> **These are lint/type/test results actually RUN on the worktree (overall: ${measured.ok ? '✅ pass' : '❌ fail'}).** verify.md's test-results / quality-metrics / overall verdict MUST NOT contradict this. If measured ❌, mark verify.md ❌ Fail — never fabricate a pass. If measured ✅, you may confidently report pass.`;
-        groundTruthBlock = `${header}\n\n${rule}\n\n${renderVerificationMarkdown(measured)}`;
-        ctx += `\n\n${groundTruthBlock}`;
-      }
-    } catch {
-      // Fail-soft — verify.md can still be written from the agent's own checks.
+    // GROUND TRUTH: measured lint/typecheck/test result of the worktree (and,
+    // when enabled, the machine-filled verify draft). See verifier-ground-truth.ts.
+    groundTruthBlock = await buildGroundTruthBlock({
+      taskId,
+      task,
+      language,
+      worktreePath: diffSession.worktreePath,
+      preferredBaseBranch: preferredBaseBranchForContext,
+      diffFingerprint: measuredDiffFingerprint,
+    });
+    if (groundTruthBlock) {
+      ctx += sections.add('groundTruth', `\n\n${groundTruthBlock}`, { policy: 'always' });
     }
   }
   // Lightweight workflow has no plan.md — verify against the task/research
@@ -280,8 +222,14 @@ Preserve command exit codes before formatting output: piping a command into tail
   // RED is judged on re-runnable evidence only (red-evidence-guidance.ts).
   verifierInstruction += `\n${verifierRedEvidenceGuidance(language)}`;
   verifierInstruction += `\n\n${liveProcessGuidance('verifier', language)}`;
-  ctx += `\n\n${verifierInstruction}\n\n${styleRule}`;
+  // NOTE: task 1731 — last, so no earlier CI instruction overrides it during a GitHub outage.
+  const outageNotice = await import('./github-outage/verify-hold')
+    .then((m) => m.buildOutageVerifierNotice(language))
+    .catch(() => '');
+  ctx += `\n\n${sections.add('instruction', verifierInstruction)}`;
+  ctx += sections.add('outageNotice', outageNotice, { policy: 'always' });
+  ctx += `\n\n${styleRule}`;
   // prettier-ignore
-  void recordContextMetrics(taskId, role, mode, { taskInfo, memory: verifierMemory, lessons: verifyLessons, repairRisk: verifyRepairRisk, hypothesis, gatePrecision, plan, diff: diffBlock, groundTruth: groundTruthBlock, instruction: verifierInstruction, styleRule });
+  void recordContextMetrics(taskId, role, mode, { taskInfo, memory: verifierMemory, lessons: verifyLessons, repairRisk: verifyRepairRisk, hypothesis, gatePrecision, plan, diff: diffBlock, groundTruth: groundTruthBlock, instruction: verifierInstruction + outageNotice, styleRule });
   return ctx;
 }

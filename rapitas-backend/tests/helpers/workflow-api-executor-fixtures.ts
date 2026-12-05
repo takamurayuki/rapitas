@@ -9,17 +9,26 @@ import type { RoleTransition } from '../../services/workflow/workflow-types';
 
 export const mockSessionCreate = mock(() => Promise.resolve({ id: 1 }));
 export const mockSessionUpdate = mock(() => Promise.resolve({}));
+export const mockSessionFindFirst = mock(() =>
+  Promise.resolve<{ worktreePath: string | null; branchName: string | null } | null>(null),
+);
 export const mockExecutionCreate = mock(() => Promise.resolve({ id: 10 }));
 export const mockExecutionUpdate = mock(() => Promise.resolve({}));
 export const mockTaskUpdate = mock(() => Promise.resolve({}));
-// The verify honesty gate reads the task's LIVE workflowStatus for its CAS
-// snapshot (workflow-api-executor.ts) — while the verifier runs, that is still
-// 'in_progress'; verify_done is only written after the gate passes.
-export const mockTaskFindUnique = mock(() => Promise.resolve({ workflowStatus: 'in_progress' }));
+// Read back after a verify.md save to report the task's real state.
+export const mockTaskFindUnique = mock(() =>
+  Promise.resolve<{ workflowStatus: string; status?: string; haltReason?: string | null }>({
+    workflowStatus: 'in_progress',
+  }),
+);
 
 mock.module('../../config', () => ({
   prisma: {
-    agentSession: { create: mockSessionCreate, update: mockSessionUpdate },
+    agentSession: {
+      create: mockSessionCreate,
+      update: mockSessionUpdate,
+      findFirst: mockSessionFindFirst,
+    },
     agentExecution: { create: mockExecutionCreate, update: mockExecutionUpdate },
     task: { update: mockTaskUpdate, findUnique: mockTaskFindUnique },
   },
@@ -92,34 +101,18 @@ mock.module('../../utils/ai-client', () => ({
   sendAIMessage: mockSendAIMessage,
 }));
 
-export const mockWriteBlockedStatusDurable = mock(() => Promise.resolve(true));
-mock.module('../../services/workflow/durable-blocked-write', () => ({
-  writeBlockedStatusDurable: mockWriteBlockedStatusDurable,
-}));
-
-export const mockValidateVerify = mock(() => ({
-  ok: true,
-  missingSections: [] as string[],
-  severity: 0,
-  summary: '',
-}));
-mock.module('../../services/workflow/phase-output-validator', () => ({
-  validateVerify: mockValidateVerify,
-}));
-
-export const MEASURED = { job: { status: 'completed', ok: true, revision: 'abc1234' } };
-export const mockLoadMeasuredVerification = mock(
-  async (_taskId: number, _content: string): Promise<typeof MEASURED | undefined> => MEASURED,
+/** The shared save pipeline verify.md goes through (task 1689). */
+export const mockHandleSaveFile = mock(
+  async (_ctx: {
+    params: { taskId: string; fileType: string };
+    body: unknown;
+    set: { status: number };
+    assertOwnership?: () => void;
+  }): Promise<Record<string, unknown>> => ({ success: true, workflowStatus: 'verify_done' }),
 );
-mock.module('../../services/workflow/verify-claim-loader', () => ({
-  loadMeasuredVerification: mockLoadMeasuredVerification,
-}));
-
-export const mockAttemptVerifyRepair = mock(() =>
-  Promise.resolve<{ bounced: boolean; newStatus?: string; attempt?: number }>({ bounced: false }),
-);
-mock.module('../../services/workflow/verify-self-repair', () => ({
-  attemptVerifyRepair: mockAttemptVerifyRepair,
+mock.module('../../services/workflow/verify-save-port', () => ({
+  getVerifyFileSaver: () => mockHandleSaveFile,
+  registerVerifyFileSaver: () => {},
 }));
 
 // NOTE: The guard hits the real DB module (config/database) which this test
@@ -188,12 +181,10 @@ export function resetMocks() {
   });
   mockSendAIMessage.mockReset();
   mockSendAIMessage.mockResolvedValue({ content: 'local llm output', tokensUsed: 0 });
-  mockWriteBlockedStatusDurable.mockReset();
-  mockWriteBlockedStatusDurable.mockResolvedValue(true);
-  mockValidateVerify.mockReset();
-  mockValidateVerify.mockReturnValue({ ok: true, missingSections: [], severity: 0, summary: '' });
-  mockAttemptVerifyRepair.mockReset();
-  mockAttemptVerifyRepair.mockResolvedValue({ bounced: false });
+  mockSessionFindFirst.mockReset();
+  mockSessionFindFirst.mockResolvedValue(null);
+  mockHandleSaveFile.mockReset();
+  mockHandleSaveFile.mockResolvedValue({ success: true, workflowStatus: 'verify_done' });
   mockCriticRejectedSince.mockReset();
   mockCriticRejectedSince.mockResolvedValue(false);
   mockAdvanceWorkflow.mockClear();

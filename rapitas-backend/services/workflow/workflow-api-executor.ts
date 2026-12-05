@@ -3,19 +3,20 @@
  *
  * Calls API-type workflow agents (anthropic-api, openai, azure-openai) directly,
  * receives text output, persists the execution record in the database, and saves
- * the resulting workflow file. Does not spawn subprocesses.
+ * the resulting workflow file (verify.md goes through the HTTP save pipeline,
+ * see workflow-api-executor-verify). Does not spawn subprocesses.
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
 import { writeWorkflowFile } from './workflow-file-utils';
-import { callAnthropicAPI, callOpenAIAPI, decryptApiKey } from './workflow-api-callers';
+import { decryptApiKey } from './workflow-api-callers';
 import { resolveTaskWithTheme } from '../task/task-resolver';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
-import { assessComplexity } from '../local-llm/complexity-assessor';
-import { sendAIMessage } from '../../utils/ai-client';
 import { finalizeExecution } from './workflow-api-executor-finalize';
-import { runCriticRejectionGate, runVerifyOutputGate } from './workflow-api-executor-gates';
+import { runCriticRejectionGate } from './workflow-api-executor-gates';
+import { generateAgentOutput } from './workflow-api-executor-generate';
+import { inheritedWorktree, saveAPIVerify } from './workflow-api-executor-verify';
 
 const log = createLogger('workflow-api-executor');
 
@@ -54,9 +55,15 @@ export async function executeAPIAgent(
   assertOwnership?: () => void,
 ): Promise<WorkflowAdvanceResult> {
   const devConfig = await getOrCreateDevConfig(taskId);
+  const worktree = transition.outputFile === 'verify' ? await inheritedWorktree(devConfig.id) : {};
   assertOwnership?.();
   const session = await prisma.agentSession.create({
-    data: { configId: devConfig.id, mode: `workflow-${transition.role}`, status: 'active' },
+    data: {
+      configId: devConfig.id,
+      mode: `workflow-${transition.role}`,
+      status: 'active',
+      ...worktree,
+    },
   });
 
   const execution = await prisma.agentExecution.create({
@@ -75,6 +82,8 @@ export async function executeAPIAgent(
     .then(({ linkPendingDecisions }) => linkPendingDecisions(taskId, execution.id))
     .catch(() => {});
 
+  // Set once the verify save has closed this run: it is not closed a second time.
+  let runClosed = false;
   try {
     let apiKey = '';
     if (agentConfig.apiKeyEncrypted) {
@@ -96,83 +105,29 @@ export async function executeAPIAgent(
       enhancedSystemPrompt += `\n\n## 作業ディレクトリ\nこのタスクの実装は以下のディレクトリで行ってください: ${themeWorkDir}\nrapitasプロジェクト内にファイルを作成しないでください。`;
     }
 
-    let output = '';
     const startTime = Date.now();
-
-    // NOTE: Complexity-based local LLM routing — low-complexity researcher/verifier phases
-    // use Ollama with RAG to reduce API costs while maintaining quality.
-    const complexity = assessComplexity(task, transition.role, context.length);
-    assertOwnership?.();
-
-    if (complexity.canUseLocalLLM) {
-      log.info(
-        { role: transition.role, score: complexity.score, reasons: complexity.reasons },
-        '[WorkflowAPIExecutor] Delegating to local LLM (low complexity)',
-      );
-      try {
-        const localResponse = await sendAIMessage({
-          provider: 'ollama',
-          messages: [{ role: 'user', content: context }],
-          systemPrompt: enhancedSystemPrompt,
-          maxTokens: 4096,
-          enableRAG: true,
-          skipCache: false,
-        });
-        output = localResponse.content;
-      } catch (localError) {
-        // NOTE: Fall through to paid API if local LLM fails.
-        log.warn(
-          { err: localError },
-          '[WorkflowAPIExecutor] Local LLM failed, falling back to paid API',
-        );
-        output = '';
-      }
-    }
-
-    if (!output) {
-      assertOwnership?.();
-      if (agentConfig.agentType === 'anthropic-api') {
-        output = await callAnthropicAPI(
-          apiKey,
-          agentConfig.modelId || 'claude-sonnet-4-20250514',
-          enhancedSystemPrompt,
-          context,
-        );
-      } else if (agentConfig.agentType === 'openai') {
-        output = await callOpenAIAPI(
-          apiKey,
-          agentConfig.modelId || 'gpt-4o',
-          enhancedSystemPrompt,
-          context,
-        );
-      } else if (agentConfig.agentType === 'azure-openai') {
-        output = await callOpenAIAPI(
-          apiKey,
-          agentConfig.modelId || 'gpt-4o',
-          enhancedSystemPrompt,
-          context,
-          agentConfig.endpoint || undefined,
-        );
-      } else {
-        throw new Error(`未対応のAPIエージェントタイプ: ${agentConfig.agentType}`);
-      }
-    }
+    const { output, modelName } = await generateAgentOutput({
+      task,
+      role: transition.role,
+      agentConfig,
+      apiKey,
+      systemPrompt: enhancedSystemPrompt,
+      context,
+      assertOwnership,
+    });
 
     const executionTimeMs = Date.now() - startTime;
     assertOwnership?.();
     let repairEntryStatus: WorkflowAdvanceResult['status'] | undefined;
-    const gateRun = {
-      taskId,
-      transition,
-      output,
-      executionTimeMs,
-      executionId: execution.id,
-      sessionId: session.id,
-    };
 
     if (transition.outputFile && output.trim()) {
       const rejected = await runCriticRejectionGate({
-        ...gateRun,
+        taskId,
+        transition,
+        output,
+        executionTimeMs,
+        executionId: execution.id,
+        sessionId: session.id,
         outputFile: transition.outputFile,
         startTime,
       });
@@ -184,22 +139,39 @@ export async function executeAPIAgent(
       const { extractMarkdownFromOutput } = await import('./workflow-file-utils');
       const cleaned = extractMarkdownFromOutput(output, transition.outputFile) ?? output;
       assertOwnership?.();
+      // verify.md takes the HTTP save's gates, independent review and commit/PR.
+      if (transition.outputFile === 'verify') {
+        runClosed = true;
+        return await saveAPIVerify({
+          taskId,
+          transition,
+          content: cleaned,
+          output,
+          modelName,
+          language,
+          executionTimeMs,
+          executionId: execution.id,
+          sessionId: session.id,
+          assertOwnership,
+        });
+      }
       const persistedOutput = await writeWorkflowFile(taskId, transition.outputFile, cleaned);
 
-      // verify.md honesty gate + self-repair — API agents save directly here
-      // (bypassing the workflow file HTTP handler), so without this they could
-      // advance a hallucinated "all pass" verify.md straight to verify_done and
-      // auto-PR. Mirror the CLI path: validate, and on failure bounce back to
-      // the implementer (bounded) instead of advancing.
-      const verdict = await runVerifyOutputGate({ ...gateRun, persistedOutput, assertOwnership });
-      if (verdict.blockedResult) return verdict.blockedResult;
-      repairEntryStatus = verdict.repairEntryStatus;
+      // A plan sent back for a broad declaration stays at research_done (task 1679).
+      if (transition.outputFile === 'plan') {
+        const { applyPlanBreadthGate } = await import('./plan-breadth');
+        const where = { id: taskId };
+        const current = await prisma.task.findUnique({ where, select: { workflowStatus: true } });
+        const fromStatus = current?.workflowStatus ?? undefined;
+        const input = { taskId, content: persistedOutput, fromStatus, language };
+        if ((await applyPlanBreadthGate(input)).bounced) repairEntryStatus = 'research_done';
+      }
 
-      // The repair transaction already committed this exact version and its queue receipt.
+      // The breadth gate already persisted the status of a plan it sent back.
       if (!repairEntryStatus)
         await prisma.task.update({
           where: { id: taskId },
-          data: { workflowStatus: verdict.nextStatus },
+          data: { workflowStatus: transition.nextStatus },
         });
     } else if (transition.outputFile) {
       throw new Error(`${transition.outputFile}.md was not generated`);
@@ -254,6 +226,12 @@ export async function executeAPIAgent(
           completedAt: new Date(),
           errorMessage,
         },
+      });
+    } else if (runClosed) {
+      // Already in the learning ledger as completed: only correct the row.
+      await prisma.agentExecution.update({
+        where: { id: execution.id },
+        data: { status: 'failed', errorMessage },
       });
     } else {
       await finalizeExecution(execution.id, 'failed', { output: `Error: ${errorMessage}` });

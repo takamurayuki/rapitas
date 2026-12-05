@@ -15,6 +15,7 @@ import { snapshotSection } from './workflow-context-snapshot';
 import { buildRejectedPlanContext } from './workflow-rejected-plan-context';
 import { buildPlanRevisionContext } from './workflow-plan-revision-context';
 import { buildOperatorDecisionSection } from './plan-decision/operator-decisions';
+import { buildPlanBreadthContext } from './plan-breadth/plan-breadth-records';
 import { buildCaseContext } from './workflow-case-context';
 import { buildPlaybookContext } from '../memory/playbook/playbook-inject';
 import { buildCriticFeedback, buildCriticLessonsSection } from './phase-critic';
@@ -103,6 +104,9 @@ ${planRevision}`;
     ctx += `
 
 ${decisions}`;
+  // The previous plan declared too many files (task 1679).
+  const breadth = await buildPlanBreadthContext(taskId, language);
+  if (breadth) ctx += `\n\n${breadth}`;
   // On a critic-gate bounce, lead with the issues the prior plan missed.
   const planCritic = await buildCriticFeedback(taskId, 'plan', language);
   if (planCritic) {

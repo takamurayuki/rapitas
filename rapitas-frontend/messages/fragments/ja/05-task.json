@@ -182,6 +182,9 @@
       "blocked": "ブロック中"
     },
     "taskCard": {
+      "copyTaskId": "タスクIDをコピー",
+      "taskIdCopied": "コピーしました",
+      "taskIdLabel": "タスクID",
       "retryFailed": "再実行への切り替えに失敗しました",
       "protectedBadge": "保護されたタスク（削除不可）",
       "recurringBadge": "繰り返しタスク",

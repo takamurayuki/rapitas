@@ -87,14 +87,25 @@ describe('the other PR merged first', () => {
 
 describe('the auto-commit route keeps that order', () => {
   const route = readFileSync(join(import.meta.dir, 'workflow-auto-commit.ts'), 'utf8');
+  // NOTE: Task 1585 (a9fbd0ef6) moved the PR-creation lock out of the route into
+  // runPrCreationStage. The route now reaches the lock only through that stage,
+  // so the order is: guard -> refusal return -> PR stage, and the stage claims
+  // the lock. Asserting the lock in the route itself failed with -1.
+  const stage = readFileSync(
+    join(import.meta.dir, '..', '..', 'services', 'workflow', 'publish', 'auto-commit-pr-stage.ts'),
+    'utf8',
+  );
 
   test('the guard runs before the PR-creation lock, and a refusal returns before it', () => {
     const guardAt = route.indexOf('await syncAndReverifyBeforePublish(');
     const refusalAt = route.indexOf('if (!guard.ok)', guardAt);
-    const lockAt = route.indexOf('await claimPrCreationLock(');
+    const stageAt = route.indexOf('await runPrCreationStage(', refusalAt);
     expect(guardAt).toBeGreaterThan(-1);
     expect(refusalAt).toBeGreaterThan(guardAt);
-    expect(lockAt).toBeGreaterThan(refusalAt);
-    expect(route.slice(refusalAt, lockAt)).toContain('return { ...result, error: guard.error }');
+    expect(stageAt).toBeGreaterThan(refusalAt);
+    expect(route.slice(refusalAt, stageAt)).toContain('return { ...result, error: guard.error }');
+    // The route must not claim the lock on its own before the guard has run.
+    expect(route.slice(0, refusalAt)).not.toContain('claimPrCreationLock(');
+    expect(stage).toContain('await claimPrCreationLock(');
   });
 });

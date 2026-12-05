@@ -239,6 +239,11 @@ export async function guardImplementOverlap(
         status: currentStatus,
         skipped: true,
         held: `open auto-PR still changes ${summary}`,
+        // Task 1600: facts for the runner's park only — the judgement above is unchanged.
+        holdKind: 'overlap',
+        holdPeerPrNumbers: prs,
+        holdFiles: [...new Set(hits.flatMap((h) => h.files))],
+        holdUntil: new Date((holdSince.get(taskId) ?? now) + maxHoldMs).toISOString(),
       },
     };
   } catch (err) {

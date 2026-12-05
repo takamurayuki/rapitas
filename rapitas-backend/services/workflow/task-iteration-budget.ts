@@ -24,6 +24,7 @@
  */
 
 import { prisma } from '../../config/database';
+import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer-marker';
 import type {
   HaltReason,
   IterationBudgetState,
@@ -69,6 +70,11 @@ const HALT_SIDE_CAUSES = new Set([
   'auto_run_hang_backstop',
   // NOTE: The budget dispatch guard's own stop (budget-dispatch-guard.ts).
   'budget_verifier_tier_held',
+  // NOTE: Task 1715's repeat-timeout records are same-status rows; counted, they
+  // would trip `no_progress` before the repeat halt does.
+  'wall_clock_timeout',
+  'wall_clock_streak_reset',
+  'wall_clock_repeat_halted',
 ]);
 
 /**
@@ -126,7 +132,9 @@ export async function resolveIterationWindowStart(taskId: number): Promise<Date 
   const [row, criteria] = await Promise.all([
     prisma.workflowTransition
       .findFirst({
-        where: { taskId, cause: { in: WINDOW_RESET_CAUSES } },
+        // NOTE: A delegated answer of ラピ (task 1746) is not new work; its
+        // question_resolved and criteria_review_adopted keep the window.
+        where: { taskId, cause: { in: WINDOW_RESET_CAUSES }, AND: [notDelegatedTransition] },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       })
@@ -135,7 +143,7 @@ export async function resolveIterationWindowStart(taskId: number): Promise<Date 
     (async () => {
       try {
         return await prisma.activityLog.findFirst({
-          where: { taskId, action: 'acceptance_criteria_changed' },
+          where: { taskId, action: 'acceptance_criteria_changed', AND: [notDelegatedActivity] },
           orderBy: { createdAt: 'desc' },
           select: { createdAt: true },
         });
@@ -175,10 +183,9 @@ export interface IterationBudgetInput {
   /** False when the task's theme has auto-run disabled — mirrors detectStagnation's themeAutoRunEnabled gate. */
   themeAutoRunEnabled?: boolean | null;
   /**
-   * Start of the task's latest active stretch (see
-   * task-iteration-budget-active-clock.ts). The time axis measures from here,
-   * so wall-clock time spent unselected never counts as iterating; falls back
-   * to windowStartMs when absent.
+   * `nowMs` minus the time the task's executions actually worked in the window
+   * (see task-iteration-budget-active-clock.ts), so waits never count as
+   * iterating; falls back to windowStartMs when absent.
    */
   activeClockStartMs?: number;
   /**

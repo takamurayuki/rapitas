@@ -35,10 +35,13 @@ import { ciTimingRoutes } from './monitoring/ci-timing';
 import calendarSharesCalendarSharesRoute from './calendar-shares/calendar-shares.routes';
 import calendarSlotsCalendarSlotsRoute from './calendar-slots/calendar-slots.routes';
 import canaryRoute from './canary.routes';
+import cpuProfileCpuProfileRoute from './cpu-profile/cpu-profile.routes';
 import deployRoute from './deploy.routes';
 import embedCheckEmbedCheckRoute from './embed-check/embed-check.routes';
 import mobileLinkMobileLinkRoute from './mobile-link/mobile-link.routes';
 import outageGuidanceRoute from './outage-guidance.routes';
+import rapiDelegationRoute from './rapi-delegation.routes';
+import supervisionDecisionsRoute from './supervision-decisions.routes';
 import tenancyRoute from './tenancy.routes';
 import userDatabaseRoute from './user-database.routes';
 
@@ -99,9 +102,12 @@ export const systemDomainRoutes = new Elysia()
   .use(calendarSharesCalendarSharesRoute)
   .use(calendarSlotsCalendarSlotsRoute)
   .use(canaryRoute)
+  .use(cpuProfileCpuProfileRoute)
   .use(deployRoute)
   .use(embedCheckEmbedCheckRoute)
   .use(mobileLinkMobileLinkRoute)
   .use(outageGuidanceRoute)
+  .use(rapiDelegationRoute)
+  .use(supervisionDecisionsRoute)
   .use(tenancyRoute)
   .use(userDatabaseRoute);

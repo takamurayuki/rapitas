@@ -24,6 +24,7 @@ mock.module('../../../../config', () => ({
         return {};
       },
     },
+    workflowFile: { findFirst: async () => null },
     workflowTransition: { findFirst: async () => null },
   },
 }));

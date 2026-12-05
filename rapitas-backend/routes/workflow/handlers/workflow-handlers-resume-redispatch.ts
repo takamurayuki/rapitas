@@ -9,12 +9,15 @@
  * fail the caller's own response.
  */
 
-import { createLogger } from '../../../config';
+import { createLogger, prisma } from '../../../config';
 import { resolveTaskThemeId } from '../../../services/task/task-resolver';
 import { startWithDirectSlotIfPaused } from '../../../services/workflow/workflow-direct-slot';
 import { WorkflowQueueService } from '../../../services/workflow/workflow-queue';
 import { getAutoRunState } from '../../../services/workflow/auto-run/theme-auto-run-service';
 import { claimThemeHeadIfUnchanged } from '../../../services/workflow/auto-run/head-claim/claim-theme-head';
+import { buildParkResult } from '../../../services/workflow/auto-run/parallel/parked-mark';
+
+import { redispatchHeldByDecision } from './workflow-handlers-resume-decision-hold';
 
 const log = createLogger('routes:workflow:resume');
 
@@ -44,7 +47,11 @@ export async function triggerReExecutionAfterAnswer(
   try {
     const theme = await resolveTaskThemeId(taskId);
     const state = theme?.themeId ? await getAutoRunState(theme.themeId) : null;
-    if (state?.enabled && state.status === 'running') {
+    const autoRunActive = !!state?.enabled && state.status === 'running';
+    // Task 1537: a task still waiting on a person (or excluded, on the auto-run path) is not re-run.
+    // 'started', not 'waiting_slot': the answer is saved and nothing waits for a slot.
+    if (await redispatchHeldByDecision(taskId, autoRunActive)) return 'started';
+    if (autoRunActive) {
       // The manual execute route rejects AUTO_RUN_ACTIVE. Queue through the
       // scheduler instead; a successful claim also rebases lastRunAt so the
       // question's waiting time cannot trip the resumed run's hard ceiling.
@@ -84,6 +91,56 @@ export async function triggerReExecutionAfterAnswer(
 }
 
 /**
+ * Whether theme selection can pick the task (see tick/candidate-query.ts). A
+ * parked item of any other task would never be lifted and would block later
+ * enqueues as a duplicate.
+ */
+async function isSelectable(taskId: number): Promise<boolean> {
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: { parentId: true, status: true, workflowStatus: true, workflowDisabled: true },
+  });
+  if (!task || task.parentId != null || task.workflowDisabled) return false;
+  if (task.workflowStatus === 'awaiting_question') return false;
+  if (task.status === 'todo') return true;
+  return (
+    task.status === 'in-progress' &&
+    task.workflowStatus !== 'completed' &&
+    task.workflowStatus !== 'verify_done'
+  );
+}
+
+/**
+ * Record the answered task in the queue while the head runs another task. The
+ * mark is written with the row, so it is neither dispatched nor counted until
+ * selection (or the tick, for a companion slot) lifts it. The head is untouched.
+ */
+async function enqueueParkedWhileHeadBusy(taskId: number, themeId: number): Promise<void> {
+  if (!(await isSelectable(taskId))) return;
+  // NOTE: reuses the 'decision' kind, whose release paths already exist; the reason tells them apart.
+  const parkResult = buildParkResult({
+    kind: 'decision',
+    peerTaskIds: [],
+    peerPrNumbers: [],
+    files: [],
+    since: new Date().toISOString(),
+    until: null,
+    reason: 'answered — waiting for a theme slot',
+  });
+  try {
+    await WorkflowQueueService.getInstance().enqueue({
+      taskId,
+      themeId,
+      priority: 50,
+      parkResult,
+    });
+    log.info({ taskId, themeId }, '[Workflow:Resume] Head busy — queued parked until a slot opens');
+  } catch (err) {
+    log.warn({ err, taskId, themeId }, '[Workflow:Resume] Parked enqueue failed');
+  }
+}
+
+/**
  * Best-effort re-dispatch nudge after an implementation-phase question is
  * resolved (task 830).
  *
@@ -98,14 +155,13 @@ export async function triggerReExecutionAfterAnswer(
  * shape task 830 investigated, for however long it takes the theme to happen
  * to reselect it (or never, if another task keeps winning selection).
  *
- * Only acts when it is PROVABLY SAFE — the theme is enabled+running AND
- * either has no current task or is already tracking this exact task. It
+ * Only acts when the theme is enabled+running. It claims the head only when
+ * the theme has no current task or is already tracking this exact task, and
  * NEVER reassigns a theme that is mid-flight on a DIFFERENT task: doing so
  * would let two agents run concurrently for the same theme (the "multiple
  * agents launched before others finished" class of bug guarded against
- * elsewhere in the auto-run scheduler). When the theme is genuinely busy
- * elsewhere, this task legitimately waits its turn — normal selection picks
- * it up once the current task frees the theme.
+ * elsewhere in the auto-run scheduler). In that case the task gets a parked
+ * queue item (task 1788) and waits until selection lifts the mark.
  *
  * The head claim is only attempted AFTER `enqueue` has actually succeeded —
  * claiming the theme's `currentTaskId` for a task with no matching
@@ -132,9 +188,12 @@ export async function triggerRedispatchAfterResume(taskId: number): Promise<void
 
     const state = await getAutoRunState(themeId);
     if (!state || !state.enabled || state.status !== 'running') return;
+    // Task 1537: reconcile first; a remaining decision or a person's exclusion holds the nudge.
+    if (await redispatchHeldByDecision(taskId, true)) return;
+
+    // NOTE: task 1788 — a busy head used to leave the answered task with no queue item at all.
     if (state.currentTaskId !== null && state.currentTaskId !== taskId) {
-      // Theme is mid-flight on a different task — leave it to normal
-      // backlog selection once that task completes.
+      await enqueueParkedWhileHeadBusy(taskId, themeId);
       return;
     }
 

@@ -18,13 +18,28 @@
     "pillRunning": "Auto-running",
     "awaitingCi": {
       "label": "Awaiting CI",
+      "more": "{count} more",
       "card": "Awaiting CI",
       "cardTooltip": "Waiting for CI and the merge without holding a slot"
+    },
+    "approvalWait": {
+      "label": "Awaiting approval",
+      "more": "{count} more",
+      "cause": {
+        "plan_growth_hold": "Plan rewrite limit reached",
+        "plan_forbidden_change_hold": "Change needs a human check",
+        "manual_plan_rejected": "Rejected, waiting for revision",
+        "manual_approval": "Waiting for manual approval"
+      }
     },
     "ciRepairHold": {
       "card": "On hold for a CI fix",
       "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
       "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
+    },
+    "verifyReview": {
+      "pending": "In review",
+      "held": "Review on hold"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -34,7 +49,7 @@
       "selectTask": "Choose a task to show",
       "awaitingAnswer": "Awaiting answer",
       "rework": "Sent back {count}×",
-      "reworkRoute": "({from} → {to})",
+      "reworkWithRoute": "Sent back {count} times (from {from} to {to})",
       "remaining": "{count} left",
       "elapsedMinutes": "{minutes}m",
       "elapsedHours": "{hours}h {minutes}m",

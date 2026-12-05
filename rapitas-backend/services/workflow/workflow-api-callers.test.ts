@@ -135,6 +135,28 @@ describe('callOpenAIAPI', () => {
   });
 });
 
+describe('onModel — the model the response reports', () => {
+  test.each([
+    ['anthropic', { content: [] }],
+    ['openai', { choices: [] }],
+  ])('%s: passes the reported model on, and nothing when unreported', async (provider, body) => {
+    const seen: string[] = [];
+    const onModel = (model: string) => seen.push(model);
+    const invoke = () =>
+      provider === 'openai'
+        ? callOpenAIAPI('key', 'asked-for', '', 'q', undefined, onModel)
+        : callAnthropicAPI('key', 'asked-for', '', 'q', onModel);
+
+    stubResponse.json = async () => body;
+    await invoke();
+    expect(seen).toEqual([]);
+
+    stubResponse.json = async () => ({ ...body, model: 'answered-20261101' });
+    await invoke();
+    expect(seen).toEqual(['answered-20261101']);
+  });
+});
+
 describe('decryptApiKey', () => {
   test('round-trips a value produced by the real encrypt() helper', async () => {
     const plaintext = 'sk-super-secret-key';

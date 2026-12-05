@@ -103,7 +103,7 @@ mock.module('../../../../config/database', () => ({
 const { AutoRestartMergedCodeScheduler } = await import('../index');
 const { isRestartWaitActive, resetRestartWaitCache } = await import('../restart-wait');
 const { writeRestartWaitState } = await import('../restart-wait-store');
-const { recordUiRequest, resetUiActivity } = await import('../ui-activity-tracker');
+const { resetUiActivity } = await import('../ui-activity-tracker');
 
 const MINUTE = 60 * 1000;
 const LIMIT = 5 * MINUTE;
@@ -255,22 +255,6 @@ describe('auto-merge hold ceiling during a restart wait', () => {
     resetRestartWaitCache();
     expect(await evaluateAt(scheduler, LIMIT)).toBe(false);
     expect(await evaluateAt(scheduler, 2 * LIMIT)).toBe(true);
-  });
-
-  test('UI deferrals still apply past the ceiling, up to their own limit', async () => {
-    startWait();
-    const scheduler = makeScheduler();
-    await evaluateAt(scheduler, 0);
-    for (let i = 0; i < 5; i += 1) {
-      setSystemTime(new Date(t0 + LIMIT + i * 1000));
-      recordUiRequest(Date.now());
-      expect(await evaluateAt(scheduler, LIMIT + i * 1000)).toBe(false);
-    }
-    expect(deferCount).toBe(5);
-    setSystemTime(new Date(t0 + LIMIT + 6000));
-    recordUiRequest(Date.now());
-    expect(await evaluateAt(scheduler, LIMIT + 6000)).toBe(true);
-    expect(shutdowns).toBe(1);
   });
 
   test('a wait ending mid-evaluation exempts nothing at the final re-check', async () => {

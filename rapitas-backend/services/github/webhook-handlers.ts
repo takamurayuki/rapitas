@@ -9,6 +9,7 @@
 import { PrismaClient } from '../../generated/prisma-postgres';
 import { realtimeService } from '../communication/realtime-service';
 import { makeOwnerRepoString } from './owner-repo';
+import { requestDecisionInboxReconcileOn } from '../supervision/decision-inbox-service';
 import type { GitHubWebhookPayload } from './types';
 
 type PrismaClientInstance = InstanceType<typeof PrismaClient>;
@@ -70,6 +71,8 @@ export async function handlePullRequestEvent(
       },
     });
   }
+  // Task 1537: a close, merge or new head changes whether the PR still waits on a person.
+  requestDecisionInboxReconcileOn(prisma, `pull_request.${action}`);
 }
 
 /**
@@ -111,6 +114,8 @@ export async function handlePullRequestReviewEvent(
       },
     });
   }
+  // Task 1537: an approval, a dismissal or changes requested on GitHub re-decide the PR.
+  requestDecisionInboxReconcileOn(prisma, `pull_request_review.${action}`);
 }
 
 /**

@@ -2,12 +2,19 @@
  * process-snapshot/snapshot-reader
  *
  * Reads the machine-wide Windows process table, with CPU time and working set,
- * in one asynchronous PowerShell call. Not responsible for when it is read
- * (snapshot-feed) or for the synchronous reads the kill path uses
- * (process-table.cjs via process-tree-kill's listWindowsProcessSnapshot).
+ * asynchronously: through the persistent PowerShell reader when it is on,
+ * otherwise (or when it cannot answer) with one PowerShell call. Not
+ * responsible for when it is read (snapshot-feed) or for the synchronous reads
+ * the kill path uses (process-table.cjs via listWindowsProcessSnapshot).
  */
 import * as childProcess from 'child_process';
 import type { ProcessSnapshotEntry } from '../process-tree-kill';
+// NOTE: Side effect: binds child_process and turns the reader on in the backend.
+import '../process-kill/child-process-binding';
+import {
+  isPersistentReaderEnabled,
+  readWithReader,
+} from '../../../../scripts/process-kill/table/persistent-reader.cjs';
 
 /** One process row with the resource columns the sampler needs. */
 export type ResourceSnapshotEntry = ProcessSnapshotEntry & {
@@ -78,35 +85,36 @@ export function parseResourceTable(raw: string): ResourceSnapshotEntry[] {
 }
 
 /**
- * Read the whole process table without blocking the event loop.
+ * The one-shot read: one powershell.exe (the old path, and the reader's fallback).
  *
- * @returns Every process with its resource columns / 全プロセスの行
- * @throws {Error} When PowerShell fails, times out or prints no table / 取得に失敗したとき
+ * @param timeout - Ceiling in ms / 上限（ms）
+ * @returns Script output and the child's pid / 出力と子の PID
  */
-export function readResourceSnapshot(): Promise<ResourceSnapshotEntry[]> {
+function readOnce(timeout: number): Promise<{ body: string; pid?: number }> {
   return new Promise((resolve, reject) => {
     try {
       // Looked up on the namespace at call time so tests that mock child_process reach it.
-      childProcess.execFile(
+      const child = childProcess.execFile(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command', SCRIPT],
-        {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: READ_TIMEOUT_MS,
-          maxBuffer: 32 * 1024 * 1024,
-        },
-        (err, stdout) => {
-          if (err) return reject(err);
-          try {
-            resolve(parseResourceTable(String(stdout)));
-          } catch (e) {
-            reject(e);
-          }
-        },
+        { encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
+        (err, stdout) => (err ? reject(err) : resolve({ body: String(stdout), pid: child?.pid })),
       );
     } catch (err) {
       reject(err);
     }
   });
+}
+
+/**
+ * Read the whole process table without blocking the event loop.
+ *
+ * @returns Every process with its resource columns / 全プロセスの行
+ * @throws {Error} When PowerShell fails, times out or prints no table / 取得に失敗したとき
+ */
+export async function readResourceSnapshot(): Promise<ResourceSnapshotEntry[]> {
+  const out = isPersistentReaderEnabled()
+    ? await readWithReader({ kind: 'resource' }, readOnce, READ_TIMEOUT_MS)
+    : await readOnce(READ_TIMEOUT_MS);
+  return parseResourceTable(out.body);
 }

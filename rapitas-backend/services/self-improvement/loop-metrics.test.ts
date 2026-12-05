@@ -3,10 +3,28 @@
  *
  * Unit tests for the pure metric core: repair-reason classification and
  * window bucketing. computeLoopMetrics (prisma query) is a thin shell over
- * these and is not exercised here.
+ * these; its run read is checked with a mocked prisma.
  */
-import { describe, it, expect } from 'bun:test';
-import { classifyRepairReason, bucketTransitions, type TransitionRowLite } from './loop-metrics';
+import { describe, it, expect, mock } from 'bun:test';
+import type { TransitionRowLite } from './loop-metrics';
+
+const dbRows: { transitions: TransitionRowLite[]; runs: unknown[] | Error } = {
+  transitions: [],
+  runs: [],
+};
+mock.module('../../config/database', () => ({
+  prisma: {
+    workflowTransition: { findMany: async () => dbRows.transitions },
+    agentExecution: {
+      findMany: async ({ where }: { where: { createdAt: object } }) => {
+        if (dbRows.runs instanceof Error) throw dbRows.runs;
+        return 'gte' in where.createdAt ? dbRows.runs : [];
+      },
+    },
+  },
+}));
+const { classifyRepairReason, bucketTransitions, computeLoopMetrics } =
+  await import('./loop-metrics');
 
 describe('classifyRepairReason', () => {
   it('maps each known reason family to its bucket', () => {
@@ -100,6 +118,15 @@ describe('bucketTransitions', () => {
     ];
     const w = bucketTransitions(rows, NOW, 7, 1);
     expect(w[0]!.counts.completed).toBe(1);
+  });
+
+  it('counts completed→completed rows only for the completion causes', () => {
+    const held = ['auto_merge_blocked', 'transition_rejected', null];
+    const rows = [...held, 'auto_merged', 'pr_ci_completed'].map((cause) =>
+      row(1, { toStatus: 'completed', fromStatus: 'completed', cause }),
+    );
+    expect(bucketTransitions(rows.slice(0, held.length), NOW, 7, 1)[0]!.counts.completed).toBe(0);
+    expect(bucketTransitions(rows, NOW, 7, 1)[0]!.counts.completed).toBe(2);
   });
 });
 
@@ -205,5 +232,68 @@ describe('bucketTransitions bounce breakdown', () => {
     expect(previous!.contradictionPatterns).toEqual([expect.objectContaining({ count: 1 })]);
     expect(current!.topBounceTasks).toEqual([{ taskId: 1, count: 1 }]);
     expect(current!.counts.verify_repair_auto_gate).toBe(1);
+  });
+});
+
+describe('code-change breakdown of bounces', () => {
+  const bounce = (daysAgo: number, cause: string, taskId: number) =>
+    row(daysAgo, { cause, taskId });
+  const rows = [
+    bounce(1, 'verify_repair', 1),
+    bounce(1, 'ci_repair', 2),
+    bounce(1, 'plan_critic_failed', 1),
+  ];
+  const run = { id: 1, taskId: 1, createdAt: row(2, {}).createdAt, executionTimeMs: 10 };
+  const expected = {
+    bounces: { afterChanged: 0, afterUnchanged: 0, afterUnknown: 1, noImplementerRun: 1 },
+    unchangedRuns: 0,
+  };
+
+  it('sums to verify_repair + ci_repair and to bounceKinds', () => {
+    const [w] = bucketTransitions(rows, NOW, 7, 1, [{ ...run, artifacts: null }]);
+    expect(w!.codeChange).toEqual(expected);
+    const total = w!.counts.verify_repair_total + w!.counts.ci_repair;
+    expect(Object.values(w!.codeChange!.bounces).reduce((a, b) => a + b, 0)).toBe(total);
+    expect(Object.values(w!.bounceKinds!).reduce((a, b) => a + b, 0)).toBe(total);
+  });
+
+  it('omits the field without runs and keeps null for a failed read', () => {
+    expect('codeChange' in bucketTransitions(rows, NOW, 7, 1)[0]!).toBe(false);
+    expect(bucketTransitions(rows, NOW, 7, 1, null)[0]!.codeChange).toBeNull();
+  });
+
+  it('puts a bounce and a run exactly one window old into the older window', () => {
+    const record = { type: 'code_change', version: 1, changedFiles: [], incomplete: false };
+    const artifacts = JSON.stringify([
+      { ...record, open: false, logSequence: 0, executionTimeMs: 10 },
+    ]);
+    const edge = { ...run, createdAt: row(7, {}).createdAt, artifacts };
+    const [newer, older] = bucketTransitions([bounce(7, 'ci_repair', 1)], NOW, 7, 2, [edge]);
+    expect(newer!.codeChange!.unchangedRuns).toBe(0);
+    expect(older!.codeChange!.unchangedRuns).toBe(1);
+    expect(older!.codeChange!.bounces.afterUnchanged).toBe(1);
+  });
+
+  it('computeLoopMetrics reads the runs into each window', async () => {
+    dbRows.transitions = rows;
+    dbRows.runs = [
+      {
+        ...run,
+        artifacts: null,
+        session: { config: { taskId: 1 } },
+      },
+    ];
+    const { windows } = await computeLoopMetrics({ now: NOW, windowCount: 2 });
+    expect(windows[0]!.codeChange).toEqual(expected);
+    expect(windows[1]!.codeChange!.bounces.noImplementerRun).toBe(0);
+  });
+
+  it('computeLoopMetrics keeps the counts when the run read fails', async () => {
+    dbRows.transitions = rows;
+    dbRows.runs = new Error('db down');
+    const { windows } = await computeLoopMetrics({ now: NOW, windowCount: 1 });
+    expect(windows[0]!.counts.verify_repair_total).toBe(1);
+    expect(windows[0]!.counts.ci_repair).toBe(1);
+    expect(windows[0]!.codeChange).toBeNull();
   });
 });

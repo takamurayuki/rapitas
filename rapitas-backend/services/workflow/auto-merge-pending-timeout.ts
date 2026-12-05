@@ -71,11 +71,13 @@ async function syncLocalStateInDb(
  *
  * @param c - The auto-merge candidate. / 自動マージ候補
  * @param deps - Clock, GitHub read, local sync, mark and notify. / 依存
+ * @param waitDetail - What the wait was for on this pass, appended to the record. / 待っていた内容
  * @returns What happened. / 判定結果
  */
 export async function handlePendingTimeout(
   c: Candidate,
   deps: Partial<PendingTimeoutDeps> & Pick<PendingTimeoutDeps, 'mark'>,
+  waitDetail?: string,
 ): Promise<PendingTimeoutOutcome> {
   const d: PendingTimeoutDeps = {
     now: Date.now,
@@ -97,7 +99,8 @@ export async function handlePendingTimeout(
     return 'settled';
   }
 
-  await d.mark(c.taskId, 'auto_merge_blocked', 'ci timeout');
+  const reason = waitDetail ? `ci timeout (${waitDetail})` : 'ci timeout';
+  await d.mark(c.taskId, 'auto_merge_blocked', reason);
   await d.notify({
     taskId: c.taskId,
     type: 'auto_merge_timeout',

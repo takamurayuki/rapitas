@@ -15,7 +15,7 @@ import {
   type ValidationResult,
 } from './phase-output-validator';
 import type { MeasuredVerification } from './verify-claim';
-import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
 
 const execAsync = promisify(exec);
 
@@ -61,7 +61,7 @@ const VALIDATION_FAILURE_RECENCY_WINDOW_MS = 30_000;
 export async function wasVerifyValidationFailureJustRecorded(taskId: number): Promise<boolean> {
   const last = await prisma.workflowTransition
     .findFirst({
-      where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+      where: { taskId, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
       orderBy: { createdAt: 'desc' },
       select: { cause: true, createdAt: true },
     })

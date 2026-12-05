@@ -33,6 +33,8 @@
  */
 import { Elysia } from 'elysia';
 import { createLogger } from '../../config/logger';
+import { isLongRunningRequest } from '../../config/server-timeouts';
+import { recordRequestPeer } from '../system/cpu-profile/request-peer';
 import { runInWorkspace } from './workspace-context';
 import { readSessionToken, resolveWorkspaceForSession } from './session-workspace';
 
@@ -56,7 +58,15 @@ interface FetchableApp {
 export function wrapAppWithWorkspaceScope(app: FetchableApp) {
   const forward = (request: Request): Response | Promise<Response> => app.fetch(request);
 
-  return new Elysia().all('/*', async ({ request }) => {
+  return new Elysia().all('/*', async ({ request, server }) => {
+    // NOTE: Must happen here: `app` does not listen, so its `server` is null and
+    // only the front door can change the socket's idle timeout.
+    if (isLongRunningRequest(request.method, request.url)) server?.timeout(request, 0);
+    // NOTE: Recorded here for the same reason — only the listening front door
+    // knows the socket peer; the operator-only CPU profile route reads it to
+    // require a direct loopback caller. Before any await so it is never missed.
+    recordRequestPeer(request, server?.requestIP(request)?.address);
+
     let workspaceId: number | null = null;
     try {
       const token = readSessionToken(request.headers.get('cookie'));

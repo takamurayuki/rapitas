@@ -31,6 +31,17 @@ const GIT_OP_TIMEOUT_MS = 60_000;
 // headroom while still bounding a hang so the phase can't stall on it.
 const GIT_SLOW_OP_TIMEOUT_MS = 120_000;
 
+/** The selected PR's repository and the decision check run right before the merge (task 1537). */
+export interface MergeTarget {
+  /** `owner/repo`, passed as `--repo` to every gh call. */
+  repository: string;
+  /** Re-reads the PR; ok carries the head the merge is pinned to. */
+  confirm: () => Promise<{ ok: true; headSha: string } | { ok: false; reason: string }>;
+}
+
+/** gh's refusal when `--match-head-commit` no longer matches the PR head. */
+const HEAD_MOVED_RE = /head branch was modified|match-head-commit|expected head|head sha/i;
+
 /** GitHub's authoritative view of one PR, as read (never mutated) by the recovery path. */
 export interface AuthoritativeMergeState {
   /** PR number GitHub echoed back — compare against the requested number. / GitHubが返したPR番号 */
@@ -99,6 +110,8 @@ export async function readAuthoritativeMergeState(
  * @param prNumber - PR number to merge / マージするPR番号
  * @param commitThreshold - Minimum commit count for squash strategy (default 5) / squash戦略に切り替えるコミット数の閾値
  * @param baseBranch - Branch to check out after merge (default 'master') / マージ後にチェックアウトするブランチ
+ * @param canProceed - Task/stop guard, re-run before and after publication / 停止ガード
+ * @param target - The selected repository and the pre-merge decision check (task 1537) / 対象リポジトリと直前確認
  * @returns Result with success flag and merge strategy used / 成功フラグと使用したマージ戦略を含む結果
  */
 export async function mergePullRequest(
@@ -107,8 +120,15 @@ export async function mergePullRequest(
   commitThreshold: number = 5,
   baseBranch: string = 'master',
   canProceed?: () => Promise<boolean>,
+  target?: MergeTarget,
 ): Promise<{
   success: boolean;
+  /**
+   * Task 1537: the merge was not sent (or GitHub refused a moved head) because
+   * the PR waits on a person or could not be confirmed. Not a merge failure —
+   * the caller re-evaluates on a later tick.
+   */
+  held?: boolean;
   mergeStrategy?: 'squash' | 'merge';
   error?: string;
   /**
@@ -118,10 +138,20 @@ export async function mergePullRequest(
    */
   retriable?: boolean;
 }> {
+  const repoArgs = target ? ['--repo', target.repository] : [];
   try {
     const { stdout } = await execFileAsync(
       ghPath(),
-      ['pr', 'view', String(prNumber), '--json', 'commits', '--jq', '.commits | length'],
+      [
+        'pr',
+        'view',
+        String(prNumber),
+        '--json',
+        'commits',
+        '--jq',
+        '.commits | length',
+        ...repoArgs,
+      ],
       { cwd: workingDirectory, encoding: 'utf8', timeout: GIT_SLOW_OP_TIMEOUT_MS },
     );
     const commitCount = parseInt(stdout.trim(), 10) || 1;
@@ -131,10 +161,19 @@ export async function mergePullRequest(
     if (canProceed && !(await canProceed()))
       return { success: false, error: 'Merge canceled before publication' };
 
+    // Task 1537: the decision is read at the send boundary, and the merge is
+    // pinned to the head it judged — a commit pushed after the check is not merged.
+    let headArgs: string[] = [];
+    if (target) {
+      const verdict = await target.confirm();
+      if (!verdict.ok) return { success: false, held: true, error: verdict.reason };
+      headArgs = ['--match-head-commit', verdict.headSha];
+    }
+
     try {
       await execFileAsync(
         ghPath(),
-        ['pr', 'merge', String(prNumber), mergeFlag, '--delete-branch'],
+        ['pr', 'merge', String(prNumber), mergeFlag, '--delete-branch', ...repoArgs, ...headArgs],
         {
           cwd: workingDirectory,
           encoding: 'utf8',
@@ -149,8 +188,17 @@ export async function mergePullRequest(
       // left task completion to the later recovery sweep. Ask GitHub before
       // calling it a failure; anything not MERGED keeps the original error path
       // (head-behind update, retriable, etc.).
-      const landed = await readAuthoritativeMergeState(workingDirectory, prNumber);
-      if (landed?.state !== 'MERGED') throw mergeErr;
+      const landed = await readAuthoritativeMergeState(
+        workingDirectory,
+        prNumber,
+        target?.repository,
+      );
+      if (landed?.state !== 'MERGED') {
+        const msg = mergeErr instanceof Error ? mergeErr.message : String(mergeErr);
+        if (target && HEAD_MOVED_RE.test(msg))
+          return { success: false, held: true, error: 'head changed after the pre-merge check' };
+        throw mergeErr;
+      }
       logger.warn(
         { prNumber, workingDirectory, err: mergeErr },
         '[mergePullRequest] gh exited non-zero after the merge landed (local branch cleanup) — continuing on GitHub state',
@@ -159,7 +207,7 @@ export async function mergePullRequest(
 
     const confirmation = await execFileAsync(
       ghPath(),
-      ['pr', 'view', String(prNumber), '--json', 'number,state,mergedAt,baseRefName'],
+      ['pr', 'view', String(prNumber), '--json', 'number,state,mergedAt,baseRefName', ...repoArgs],
       { cwd: workingDirectory, encoding: 'utf8', timeout: GIT_SLOW_OP_TIMEOUT_MS },
     );
     const actual = JSON.parse(confirmation.stdout);
@@ -225,7 +273,7 @@ export async function mergePullRequest(
       try {
         if (canProceed && !(await canProceed()))
           return { success: false, error: 'Merge canceled before branch update' };
-        await execFileAsync(ghPath(), ['pr', 'update-branch', String(prNumber)], {
+        await execFileAsync(ghPath(), ['pr', 'update-branch', String(prNumber), ...repoArgs], {
           cwd: workingDirectory,
           encoding: 'utf8',
           timeout: GIT_SLOW_OP_TIMEOUT_MS,

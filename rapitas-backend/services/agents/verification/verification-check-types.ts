@@ -30,7 +30,16 @@ export type VerificationCheckName =
   | 'docs-drift'
   | 'todos'
   | 'secret'
-  | 'attribution';
+  | 'attribution'
+  // NOTE: task 1686 — checks only CI ran before (ci-only-checks/).
+  | 'gitleaks'
+  | 'sqlite-compat'
+  // NOTE: task 1713 — present only when every changed file is documentation; the claim
+  // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
+  | 'docs-only'
+  // NOTE: separate from docs-only: only this proves the plan and criteria name no test.
+  | 'docs-no-named-tests'
+  | 'docs-style';
 
 export interface VerificationCheck {
   name: VerificationCheckName;
@@ -47,7 +56,18 @@ export interface VerificationCheck {
    * execute — the gate fails closed instead of silently treating it as passed.
    */
   unverifiable?: boolean;
+  /**
+   * True when the check SHOULD have run but did not, and the gate lets it pass
+   * (task 1686). Distinct from "not applicable"; never counted as passed.
+   */
+  notExecuted?: boolean;
   passedCount?: number;
+  /** Failed test CASES measured from the runner report (not failed commands: see errorCount). */
+  failedCount?: number;
+  /** Worst exit code of the test commands that ran (0 = all exited 0). */
+  exitCode?: number;
+  /** Per-file times of a timed-out test run (task 1722); also leads `details`. */
+  timingNote?: string;
   cause?: RuntimeEnvCause;
   /**
    * Test files that failed before the agent's changes (pre-existing failures).
@@ -95,6 +115,11 @@ export interface VerificationResult {
 export interface VerificationOptions {
   /** plan.md content; parseable paths in it also drive the (advisory) scope check. */
   planContent?: string | null;
+  /**
+   * True only when the task was confirmed to have no plan. Lets a documentation-only
+   * change be judged on its criteria alone; a failed plan read must leave it unset.
+   */
+  planConfirmedAbsent?: boolean;
   /** Extra paths the tamper tripwire accepts — plan-less tasks' spec-declared tests. */
   tamperAllowlist?: string[];
   /**

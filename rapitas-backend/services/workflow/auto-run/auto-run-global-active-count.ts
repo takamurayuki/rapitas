@@ -6,6 +6,7 @@
  * Paused/stopping themes stop holding a slot once their agent has finished.
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
+import { PARK_RESULT_PREFIX } from './parallel/parked-mark';
 import { countAwaitingThemeSlotItems } from './parallel/slot/theme-slot-policy';
 
 /** Theme statuses that will not dispatch a next phase on their own (pause family and stopping). */
@@ -92,12 +93,47 @@ export async function getGlobalAutoRunActiveCount(prisma: PrismaClient): Promise
     idle = await countIdleRunningItems(prisma, haltedThemeIds).catch(() => 0);
   }
   if (total === 0) return 0;
+  const parked = await countParkedQueuedItems(prisma, inactiveThemeIds);
   const waiting = await countAwaitingThemeSlotItems(prisma, {
     status: 'queued',
     themeId: {
       not: null,
       ...(inactiveThemeIds.length > 0 ? { notIn: inactiveThemeIds } : {}),
     },
+    // Parked items are subtracted above; excluding them here keeps one item from counting twice.
+    OR: [{ result: null }, { NOT: { result: { startsWith: PARK_RESULT_PREFIX } } }],
   });
-  return Math.max(0, total - idle - waiting);
+  return Math.max(0, total - idle - parked - waiting);
+}
+
+/**
+ * Count the parked `queued` items the total above included (task 1600). A parked item gave its
+ * theme slot back and is not dispatched, so it must not hold a global slot either: on 2026-11-28
+ * the parked 1590 kept the limit (2) full while its slot sat empty. Unlike the slot wait of task
+ * 1574, a parked item is excluded whatever phase comes next. A failed lookup subtracts nothing,
+ * so the limit is never under-reported.
+ *
+ * @param prisma - Prisma client instance
+ * @param inactiveThemeIds - Themes whose queued items were not counted / 数えなかったテーマ
+ * @returns number of parked queued items to subtract / 差し引く待機中の件数
+ */
+async function countParkedQueuedItems(
+  prisma: PrismaClient,
+  inactiveThemeIds: number[],
+): Promise<number> {
+  try {
+    // findMany, not count: parked rows are few, and a count double that ignores `where`
+    // would subtract every queued item.
+    const rows = await prisma.workflowQueueItem.findMany({
+      where: {
+        themeId: inactiveThemeIds.length > 0 ? { notIn: inactiveThemeIds } : { not: null },
+        status: 'queued',
+        result: { startsWith: PARK_RESULT_PREFIX },
+      },
+      select: { id: true },
+    });
+    return Array.isArray(rows) ? rows.length : 0;
+  } catch {
+    return 0;
+  }
 }

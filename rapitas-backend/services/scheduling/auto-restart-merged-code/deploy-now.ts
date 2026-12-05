@@ -34,6 +34,7 @@ import {
 import { dependencyGate } from './dependency-preflight';
 import { writeLastRestartAt } from './settings-store';
 import { restartQueueDepth } from './boundary-policy';
+import { readRestartSnapshot } from './restart-snapshot';
 
 const logger = createLogger('deploy-now');
 
@@ -134,7 +135,7 @@ export async function inspectDeploy(startupCommit: string | null): Promise<Deplo
   if (aheadCount === null) return { ready: false, reason: 'ahead-unknown' };
   if (aheadCount <= 0) return { ready: false, reason: 'nothing-to-activate', aheadCount: 0 };
 
-  const snapshot = await getAgentSystemSnapshot();
+  const snapshot = await readRestartSnapshot(getAgentSystemSnapshot);
   const blocker = findBlocker(
     snapshot,
     countLiveTrackedProcesses('cli-agent'),
@@ -168,7 +169,7 @@ export async function deployNow(startupCommit: string | null): Promise<DeployNow
   if (aheadCount === null) return { deployed: false, reason: 'ahead-unknown' };
   if (aheadCount <= 0) return { deployed: false, reason: 'nothing-to-activate', aheadCount: 0 };
 
-  const snapshot = await getAgentSystemSnapshot();
+  const snapshot = await readRestartSnapshot(getAgentSystemSnapshot);
   const blocker = findBlocker(
     snapshot,
     countLiveTrackedProcesses('cli-agent'),

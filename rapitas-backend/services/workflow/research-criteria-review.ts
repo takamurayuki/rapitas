@@ -31,12 +31,8 @@ import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-w
 import { parseSpecArray } from '../intake/spec-quality-checker';
 import { extractResearchCriteriaReview, type CriteriaReview } from './criteria-review';
 import { listOpenItems } from './mode-escalation';
-import {
-  CRITERIA_OPTION,
-  CRITERIA_QUESTION_ID,
-  reviewQuestion,
-  taskFitOnlyQuestion,
-} from './research-criteria-question';
+import { reviewQuestion, taskFitOnlyQuestion } from './research-criteria-question';
+import { adoptChosenRewrite } from './research-criteria-adopt';
 import { extractTaskFit, judgeTaskFit } from './task-fit/task-fit';
 import { taskFitQuestions, type TaskFitQuestions } from './task-fit/task-fit-question';
 import {
@@ -239,44 +235,26 @@ async function ask(
  * @param taskId - Task being answered / 回答対象のタスク
  * @param questionMeta - Metadata of the criteria_review_question transition / 質問の遷移メタデータ
  * @param selections - The person's choices / 選択結果
+ * @param answerMeta - Extra metadata of the answer; omitted means a person answered / 回答の追加メタデータ
  * @returns True when the criteria were rewritten / 書き換えた場合 true
  */
 export async function applyCriteriaReviewSelection(
   taskId: number,
   questionMeta: Record<string, unknown> | null | undefined,
   selections: { questionId: string; selectedKey: string | null }[] | undefined,
+  answerMeta?: Record<string, unknown>,
 ): Promise<boolean> {
   const stored = questionMeta?.taskFit as StoredTaskFit | undefined;
-  const rewrite = () => adoptChosenRewrite(taskId, questionMeta, selections);
+  const rewrite = () =>
+    adoptChosenRewrite(taskId, questionMeta, selections, answerMeta, (id, metadata) =>
+      record(id, RESEARCH_CRITERIA_CAUSES.adopted, metadata),
+    );
   if (stored?.mode === 'deferred') return applyDeferredAnswer(taskId, stored, selections, rewrite);
   if (await applyTaskFitSelections(taskId, stored, selections)) return true;
   return rewrite();
 }
 
-async function adoptChosenRewrite(
-  taskId: number,
-  questionMeta: Record<string, unknown> | null | undefined,
-  selections: { questionId: string; selectedKey: string | null }[] | undefined,
-): Promise<boolean> {
-  const picked = selections?.find((s) => s.questionId === CRITERIA_QUESTION_ID);
-  if (picked?.selectedKey !== CRITERIA_OPTION.adopt) return false;
-  const proposed = parseSpecArray(questionMeta?.proposedCriteria);
-  if (proposed.length === 0) {
-    log.warn({ taskId }, '[research-criteria] adopt chosen but the question kept no rewrite');
-    return false;
-  }
-  const written = await writeTaskCriteria(db, {
-    taskId,
-    next: { acceptanceCriteria: proposed },
-    actor: 'user:research-criteria-review',
-  });
-  if (!written.ok) {
-    log.warn({ taskId, reason: written.reason }, '[research-criteria] chosen rewrite refused');
-    return false;
-  }
-  await record(taskId, RESEARCH_CRITERIA_CAUSES.adopted, { after: proposed, chosenBy: 'person' });
-  return true;
-}
+// NOTE: adoptChosenRewrite moved to research-criteria-adopt.ts (task 1746, file size).
 
 async function record(
   taskId: number,

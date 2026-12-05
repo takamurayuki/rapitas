@@ -13,12 +13,13 @@
 /**
  * What a call may use.
  *
- * `none` is the default and what every caller but research gets. `web`
- * opens search and page fetching and nothing else. It is a per-call
- * argument rather than a setting, so no amount of prompt text can talk a
- * text-generation call into reaching the network.
+ * `none` is the default for text generation. `web` (research) opens search
+ * and page fetching. `search` (chat page reading) opens search only: the
+ * pages it finds are fetched by the backend behind the URL guard. It is a
+ * per-call argument rather than a setting, so no amount of prompt text can
+ * talk a text-generation call into reaching the network.
  */
-export type CliToolAccess = 'none' | 'web';
+export type CliToolAccess = 'none' | 'web' | 'search';
 
 /** Tools disabled for pure text generation — no repo/file/shell/network access. */
 const DISALLOWED_TOOLS =
@@ -26,6 +27,21 @@ const DISALLOWED_TOOLS =
 
 /** The two tools a research call may use, and no others. */
 const WEB_TOOLS = 'WebSearch,WebFetch';
+
+/** Search only: fetching is denied outright, and no MCP server is loaded. */
+const SEARCH_ONLY_ARGS = [
+  '--effort',
+  'low',
+  '--tools',
+  'WebSearch',
+  '--allowedTools',
+  'WebSearch',
+  '--disallowedTools',
+  DISALLOWED_TOOLS.split(',')
+    .filter((tool) => tool !== 'WebSearch')
+    .join(','),
+  '--strict-mcp-config',
+];
 
 /** Auxiliary calls generate text; they do not need the coding-agent prompt or tools. */
 const TEXT_ONLY_ARGS = [
@@ -48,6 +64,7 @@ const TEXT_ONLY_ARGS = [
  * @returns The arguments to pass / 渡す引数
  */
 export function toolArgsFor(access: CliToolAccess): string[] {
+  if (access === 'search') return SEARCH_ONLY_ARGS;
   return access === 'web'
     ? ['--allowedTools', WEB_TOOLS]
     : ['--disallowedTools', DISALLOWED_TOOLS, ...TEXT_ONLY_ARGS];

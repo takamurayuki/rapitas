@@ -5,7 +5,7 @@
  * の遷移を反復原因・同一status反復として数えないこと(task 995, 984/985 の12秒halt
  * ループ)を、DB配線込みで検証する。
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 
 // 呼び出し環境の閾値上書きに依存しないよう既定値へ固定する
 process.env.RAPITAS_ITERATION_NO_PROGRESS_STATUS_REPEAT_MIN = '2';
@@ -33,11 +33,24 @@ mock.module('../../config/database', () => ({
         Promise.resolve({ workflowStatus: 'verify_done', createdAt: new Date(NOW_MS - 3_600_000) }),
       ),
     },
+    developerModeConfig: {
+      findUnique: mock(() => Promise.resolve({ agentSessions: [{ id: 1 }] })),
+    },
     agentExecution: {
-      count: mock(() => Promise.resolve(5)),
-      // Time-axis clock reads execution starts; keep them recent so only the
-      // axes under test can halt.
-      findMany: mock(() => Promise.resolve([{ startedAt: new Date(NOW_MS - 60_000) }])),
+      // A `where.command` read asks for the review cost rows: none here.
+      findMany: mock((args: { where: { command?: string } }) =>
+        Promise.resolve(
+          args.where.command
+            ? []
+            : Array.from({ length: 5 }, (_, i) => ({
+                id: i + 1,
+                costUsd: 0,
+                claudeSessionId: null,
+                // Recent starts, so only the axes under test can halt.
+                startedAt: new Date(NOW_MS - 60_000),
+              })),
+        ),
+      ),
     },
     workflowTransition: {
       findFirst: mock(() => Promise.resolve(null)),
@@ -45,7 +58,15 @@ mock.module('../../config/database', () => ({
     },
   },
 }));
-const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
+const warnings: string[] = [];
+const noopLogger = {
+  info: () => {},
+  warn: (...args: unknown[]) => void warnings.push(String(args[args.length - 1])),
+  error: () => {},
+  debug: () => {},
+};
+// A mock gap would fail open and pass every "not halted" expectation silently.
+afterEach(() => expect(warnings.filter((w) => w.includes('Read failed'))).toHaveLength(0));
 mock.module('../../config/logger', () => ({
   createLogger: () => noopLogger,
   logger: noopLogger,

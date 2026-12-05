@@ -197,6 +197,16 @@ export async function waitForVerifyCompletion(
     if (['blocked', 'failed', 'canceling', 'canceled', 'cancelled'].includes(t.status))
       return 'stuck';
     if (signal.aborted) return 'stuck';
+    // Task 1766: a runner that re-claimed the item after a restart runs no advance, so nothing
+    // else moves it to the CI-wait phase. Asked every pass: the hold may be recorded mid-wait.
+    if (itemId !== undefined && claimedAt !== undefined) {
+      try {
+        const { handOverWaitingItem } = await import('./workflow-runner-wait-handoff');
+        await handOverWaitingItem(taskId, { itemId, claimedAt });
+      } catch {
+        // The wait's verdict must not depend on the hand-over; the next pass retries.
+      }
+    }
     // Never call a task stuck WHILE its commit/PR automation is still
     // running: that work is unbounded (scoped tests, git push, `gh pr create`
     // over the network), so the fixed window was always a guess. Task 580's
@@ -208,9 +218,13 @@ export async function waitForVerifyCompletion(
     // commit / PR epilogue starts only after it exits, so nothing is in flight
     // yet. Task 1547's Codex verifier exited 110 s after saving and was blocked
     // at the 60 s window before its PR existed (2026-11-25).
+    // NOTE: In-flight is asked again after the awaited lookup (task 1678): the epilogue can
+    // register and settle the deferral during it, which would read as neither.
     const stillWorking =
       Date.now() < hardDeadline &&
-      (hasVerifyCompletionInFlight(taskId) || (await verifierStillRunning(taskId)));
+      (hasVerifyCompletionInFlight(taskId) ||
+        (await verifierStillRunning(taskId)) ||
+        hasVerifyCompletionInFlight(taskId));
     if (!stillWorking && Date.now() >= deadline) {
       const recovery = await import('./verify-settle-artifact-recovery').catch(() => null);
       const pendingMerge = await Promise.resolve(

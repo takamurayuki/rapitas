@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useThemeSetup } from '../useThemeSetup';
+import { API_BASE_URL } from '@/utils/api';
 import type { AppProposal, GenerateResult } from '../../_types/types';
 
 const t = (key: string) => key;
@@ -42,5 +43,20 @@ describe('useThemeSetup error reporting', () => {
     await act(() => hook.current.createTheme(proposal, result));
 
     expect(hook.current.setupError).toBe('themeCreateError');
+  });
+});
+
+describe('useThemeSetup request', () => {
+  it('posts to the backend window, not a Next.js route', async () => {
+    const fetchSpy = respond(200, { success: true, projectPath: 'D:/work/app' });
+    const { result: hook } = renderHook(() => useThemeSetup(t));
+
+    await act(() => hook.current.createTheme(proposal, result));
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `${API_BASE_URL}/claude-md/setup-theme`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(hook.current.createdThemePath).toBe('D:/work/app');
   });
 });

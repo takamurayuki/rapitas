@@ -1,24 +1,26 @@
 /**
  * workflow-api-executor.persistence.test
  *
- * Covers executeAPIAgent's output persistence and truncation, the verify.md
- * honesty/self-repair gate, and the implementer -> verifier auto-advance.
+ * Covers executeAPIAgent's output persistence and truncation, handing verify.md
+ * to the shared save pipeline, and the implementer -> verifier auto-advance.
+ * The gates and review behind that pipeline: .verify-review.test.
  */
 import { describe, test, expect, beforeEach } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
+import { RequirementReplanHeldError } from '../../middleware/error-handler';
 import {
-  mockSessionUpdate,
+  mockSessionCreate,
+  mockSessionFindFirst,
   mockExecutionUpdate,
   mockTaskUpdate,
+  mockTaskFindUnique,
   noopLog,
   mockWriteWorkflowFile,
   mockExtractMarkdown,
   mockCallAnthropicAPI,
-  mockWriteBlockedStatusDurable,
-  mockValidateVerify,
-  MEASURED,
-  mockLoadMeasuredVerification,
-  mockAttemptVerifyRepair,
+  mockHandleSaveFile,
   mockAdvanceWorkflow,
   resetMocks,
   run,
@@ -69,113 +71,162 @@ describe('executeAPIAgent — output persistence edge cases', () => {
   });
 });
 
-describe('executeAPIAgent — verify.md honesty gate', () => {
+const runVerify = (assertOwnership?: () => void) =>
+  run({
+    transition: { role: 'verifier', outputFile: 'verify', nextStatus: 'verify_done' },
+    assertOwnership,
+  });
+
+/** Make the model call report `model` through the onModel callback. */
+function reportModel(model: string) {
+  mockCallAnthropicAPI.mockImplementation((async (...args: unknown[]) => {
+    (args[4] as (name: string) => void)(model);
+    return 'report';
+  }) as never);
+}
+
+const executionWrites = () =>
+  mockExecutionUpdate.mock.calls.map(
+    (call) => (call as unknown as [{ data: Record<string, unknown> }])[0].data,
+  );
+
+describe('executeAPIAgent — verify.md goes to the shared save pipeline', () => {
   beforeEach(resetMocks);
 
-  test('実測取得中に停止されたら完了・修復へ進まない（D5）', async () => {
+  test('hands the report to handleSaveFile instead of writing or advancing itself', async () => {
+    mockTaskFindUnique.mockResolvedValue({ workflowStatus: 'verify_done', status: 'in-progress' });
+    const assertOwnership = () => {};
+
+    const result = await runVerify(assertOwnership);
+
+    expect(mockHandleSaveFile).toHaveBeenCalledWith({
+      params: { taskId: '1', fileType: 'verify' },
+      body: { content: 'anthropic output', language: 'ja' },
+      set: { status: 200 },
+      assertOwnership,
+    });
+    expect(mockWriteWorkflowFile).not.toHaveBeenCalled();
+    expect(mockTaskUpdate).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ success: true, status: 'verify_done', executionId: 10 });
+  });
+
+  test('closes the run with the reported model before the save, and only once', async () => {
+    reportModel('claude-opus-5-5');
+    let writesAtSave = 0;
+    mockHandleSaveFile.mockImplementation(async () => {
+      writesAtSave = executionWrites().length;
+      return { success: true };
+    });
+
+    await runVerify();
+
+    expect(writesAtSave).toBe(1);
+    expect(executionWrites()).toEqual([
+      expect.objectContaining({ status: 'completed', modelName: 'claude-opus-5-5' }),
+    ]);
+  });
+
+  test('records no model when the response names none', async () => {
+    await runVerify();
+    expect(executionWrites()[0]).not.toHaveProperty('modelName');
+  });
+
+  test.each([
+    ['a bounce', { workflowStatus: 'plan_approved', status: 'in-progress' }, true],
+    ['a blocked task', { workflowStatus: 'in_progress', status: 'blocked' }, false],
+    [
+      'a review hold',
+      { workflowStatus: 'in_progress', status: 'blocked', haltReason: 'awaiting_review_decision' },
+      true,
+    ],
+  ])('reports %s with the real status', async (_label, row, success) => {
+    mockTaskFindUnique.mockResolvedValue(row);
+    const result = await runVerify();
+    expect(result.success).toBe(success);
+    expect(result.status as string).toBe(row.workflowStatus);
+  });
+
+  test('a 202 (another review pending) stores nothing and reports the live status', async () => {
+    mockHandleSaveFile.mockImplementation(async (ctx) => {
+      ctx.set.status = 202;
+      return { success: true, reviewPending: true };
+    });
+    const result = await runVerify();
+    expect(result).toMatchObject({ success: true, status: 'in_progress' });
+    expect(mockTaskUpdate).not.toHaveBeenCalled();
+  });
+
+  test('a 422 rejection fails the execution without a second ledger write', async () => {
+    mockHandleSaveFile.mockImplementation(async (ctx) => {
+      ctx.set.status = 422;
+      return { error: 'rejected report' };
+    });
+    await expect(runVerify()).rejects.toThrow('rejected report');
+    expect(executionWrites().at(-1)).toEqual({
+      status: 'failed',
+      errorMessage: 'rejected report',
+    });
+  });
+
+  test('a requirement-replan hold is passed on unchanged', async () => {
+    mockHandleSaveFile.mockRejectedValue(new RequirementReplanHeldError('theme_paused'));
+    await expect(runVerify()).rejects.toBeInstanceOf(RequirementReplanHeldError);
+  });
+
+  test('an unreadable task row after the save is not a failed run', async () => {
+    mockTaskFindUnique.mockRejectedValue(new Error('db busy'));
+    const result = await runVerify();
+    expect(result).toMatchObject({ success: true, status: 'verify_done' });
+  });
+
+  test('a stop after the run is closed prevents the save（D5）', async () => {
     let stopped = false;
-    mockLoadMeasuredVerification.mockImplementationOnce(async () => {
-      expect(mockTaskUpdate).not.toHaveBeenCalled();
+    mockExecutionUpdate.mockImplementationOnce(async () => {
       stopped = true;
-      return MEASURED;
+      return {};
     });
     await expect(
-      run({
-        transition: { role: 'verifier', outputFile: 'verify', nextStatus: 'verify_done' },
-        assertOwnership: () => {
-          if (stopped) throw new ExecutionCancelledError('ownership revoked');
-        },
+      runVerify(() => {
+        if (stopped) throw new ExecutionCancelledError('ownership revoked');
       }),
     ).rejects.toThrow('ownership revoked');
-    expect(mockTaskUpdate).not.toHaveBeenCalled();
-    expect(mockAttemptVerifyRepair).not.toHaveBeenCalled();
-    expect(mockAdvanceWorkflow).not.toHaveBeenCalled();
+    expect(mockHandleSaveFile).not.toHaveBeenCalled();
+    expect(executionWrites().at(-1)).toMatchObject({ status: 'cancelled' });
+  });
+});
+
+describe('executeAPIAgent — verifier worktree', () => {
+  beforeEach(resetMocks);
+
+  const sessionData = () =>
+    (mockSessionCreate.mock.calls[0] as unknown as [{ data: Record<string, unknown> }])[0].data;
+
+  test('copies an existing worktree and branch to the verifier session', async () => {
+    mockSessionFindFirst.mockResolvedValue({ worktreePath: tmpdir(), branchName: 'feature/t1' });
+    await runVerify();
+    expect(sessionData()).toMatchObject({ worktreePath: tmpdir(), branchName: 'feature/t1' });
   });
 
-  function runVerify(context: string = 'context') {
-    return run({
-      transition: { role: 'verifier', outputFile: 'verify', nextStatus: 'verify_done' },
-      context,
+  test('copies nothing when the directory is gone', async () => {
+    mockSessionFindFirst.mockResolvedValue({
+      worktreePath: join(tmpdir(), 'rapitas-no-such-worktree-1689'),
+      branchName: 'feature/t1',
     });
-  }
-
-  test('advances normally when verify.md passes validation', async () => {
-    mockValidateVerify.mockReturnValue({ ok: true, missingSections: [], severity: 0, summary: '' });
-    const result = await runVerify();
-    expect(mockAttemptVerifyRepair).not.toHaveBeenCalled();
-    expect(result.status).toBe('verify_done');
-    expect(mockTaskUpdate).toHaveBeenCalledWith({
-      where: { id: 1 },
-      data: { workflowStatus: 'verify_done' },
-    });
+    await runVerify();
+    expect(sessionData()).not.toHaveProperty('worktreePath');
+    expect(sessionData()).not.toHaveProperty('branchName');
   });
 
-  test('does not repair a low-severity validation failure', async () => {
-    mockValidateVerify.mockReturnValue({
-      ok: false,
-      missingSections: ['x'],
-      severity: 40,
-      summary: 'minor gaps',
-    });
+  test('a failed read copies nothing and still verifies', async () => {
+    mockSessionFindFirst.mockRejectedValue(new Error('db busy'));
     const result = await runVerify();
-    expect(mockAttemptVerifyRepair).not.toHaveBeenCalled();
-    expect(result.status).toBe('verify_done');
+    expect(sessionData()).not.toHaveProperty('worktreePath');
+    expect(result.success).toBe(true);
   });
 
-  test('bounces back to the implementer when repair succeeds on a high-severity failure', async () => {
-    mockValidateVerify.mockReturnValue({
-      ok: false,
-      missingSections: ['pass/fail'],
-      severity: 90,
-      summary: 'contradicts itself',
-    });
-    mockAttemptVerifyRepair.mockResolvedValue({
-      bounced: true,
-      newStatus: 'plan_approved',
-      attempt: 1,
-    });
-
-    mockWriteWorkflowFile.mockResolvedValueOnce('persisted verification');
-    const result = await runVerify();
-    // The measured job the report's claim cites is looked up by task id and handed on as the 3rd argument.
-    expect(mockLoadMeasuredVerification).toHaveBeenCalledWith(1, 'persisted verification');
-    expect(mockValidateVerify).toHaveBeenCalledWith('persisted verification', undefined, MEASURED);
-
-    expect(mockAttemptVerifyRepair).toHaveBeenCalledWith(
-      1,
-      'in_progress',
-      'contradicts itself',
-      'persisted verification',
-    );
-    expect(mockTaskUpdate).not.toHaveBeenCalled();
-    expect(result.status).toBe('plan_approved');
-  });
-
-  test('blocks durably once repair attempts are exhausted, without advancing workflowStatus', async () => {
-    mockValidateVerify.mockReturnValue({
-      ok: false,
-      missingSections: [],
-      severity: 100,
-      summary: 'exhausted repairs',
-    });
-    mockAttemptVerifyRepair.mockResolvedValue({ bounced: false });
-
-    const result = await runVerify();
-
-    expect(mockWriteBlockedStatusDurable).toHaveBeenCalledWith(
-      expect.objectContaining({ taskId: 1, source: 'WorkflowAPIExecutor' }),
-    );
-    expect(result.success).toBe(false);
-    expect(result.error).toBe('exhausted repairs');
-    expect(mockTaskUpdate).not.toHaveBeenCalled();
-    expect(mockSessionUpdate).toHaveBeenCalledWith({
-      where: { id: 1 },
-      data: expect.objectContaining({ status: 'failed' }),
-    });
-    expect(mockExecutionUpdate).toHaveBeenCalledWith({
-      where: { id: 10 },
-      data: expect.objectContaining({ status: 'completed' }),
-    });
+  test('other roles do not look a worktree up', async () => {
+    await run();
+    expect(mockSessionFindFirst).not.toHaveBeenCalled();
   });
 });
 

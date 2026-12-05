@@ -103,4 +103,18 @@ export interface WorkflowAdvanceResult {
    * / 実装フェーズをオープンPRとのファイル重複で保留した理由。
    */
   held?: string;
+  /**
+   * Task 1600: what kind of wait `held` (or a dependency refusal) is, set only when the wait
+   * names who it waits on. The runner then parks the item and gives the theme slot back; without
+   * it the item is re-queued as before. / 枠を手放して待つ保留の種類
+   */
+  holdKind?: 'recheck' | 'overlap' | 'dependency';
+  /** Tasks waited on (recheck opponent, prerequisites). / 待つ相手のタスク */
+  holdPeerTaskIds?: number[];
+  /** Open auto-PRs waited on (overlap). / 待つ相手のPR */
+  holdPeerPrNumbers?: number[];
+  /** Files that overlapped, for the record. / 重なったファイル */
+  holdFiles?: string[];
+  /** ISO time the wait ends regardless (overlap ceiling). / 待機の期限 */
+  holdUntil?: string;
 }

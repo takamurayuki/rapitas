@@ -66,6 +66,7 @@ const { countDispatchableQueued } =
   await import('../../../../../scheduling/auto-restart-merged-code/dispatchable-queue-depth');
 const { guardParallelRecheck } = await import('../../recheck/recheck-gate');
 const { resetRecheckHoldState } = await import('../../recheck/recheck-state');
+const { buildParkResult } = await import('../../parked-mark');
 
 const envBefore = {
   global: process.env.AUTO_RUN_GLOBAL_MAX_CONCURRENCY,
@@ -196,6 +197,28 @@ describe('other readers of queued items', () => {
     expect(peers.map((p) => p.taskId)).toEqual([headId]);
     expect(await resolveQueuedWaiters(1)).toEqual({ working: false, dispatchable: 0 });
     expect(await countDispatchableQueued(db as never, false)).toBe(0);
+  });
+
+  // Task 1690: the item is both slot-waiting and parked; subtracting it twice
+  // would hide the runnable item beside it.
+  test('a parked slot-waiter is excluded once, beside a runnable item', async () => {
+    await advanceImplementer(waitingId);
+    const result = buildParkResult({
+      kind: 'recheck',
+      peerTaskIds: [headId],
+      peerPrNumbers: [],
+      files: ['lib/beta/b.ts'],
+      since: new Date().toISOString(),
+      until: null,
+      reason: 'waiting for a peer',
+    });
+    await db.workflowQueueItem.updateMany({ where: { taskId: waitingId }, data: { result } });
+    await db.workflowQueueItem.updateMany({
+      where: { taskId: headId },
+      data: { status: 'queued' },
+    });
+    expect(await countDispatchableQueued(db as never, false)).toBe(1);
+    expect(await resolveQueuedWaiters(2)).toEqual({ working: false, dispatchable: 1 });
   });
 
   test('a queued item that holds its slot is still counted', async () => {

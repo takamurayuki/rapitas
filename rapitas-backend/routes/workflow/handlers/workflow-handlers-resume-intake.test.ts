@@ -146,7 +146,33 @@ describe('handleAnswerWorkflowQuestion — intake answer', () => {
         metadata: {
           selections: [{ questionId: 'Q1', selectedKey: 'B' }],
           kind: 'spec_change',
+          sourceLabel: 'ユーザー選択',
         },
+      }),
+    );
+  });
+  // Task 1603: answer records tell a proxy answer from a person's by this label.
+  test.each([
+    ['operator', 'オペレーター代理回答'],
+    ['ui', 'ユーザー選択'],
+  ])('keeps who answered (x-rapitas-source %s) on intake_question_answered', async (src, label) => {
+    mockFindUnique.mockResolvedValue({
+      id: 12,
+      description: null,
+      goals: null,
+      workflowStatus: 'awaiting_question',
+      status: 'todo',
+    });
+    await handleAnswerWorkflowQuestion({
+      params: { taskId: '12' },
+      body: { answer: '目的は速さ' },
+      set: {},
+      headers: { 'x-rapitas-source': src },
+    });
+    expect(mockRecordTransition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cause: 'intake_question_answered',
+        metadata: expect.objectContaining({ sourceLabel: label }),
       }),
     );
   });

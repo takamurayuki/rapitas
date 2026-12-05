@@ -42,6 +42,8 @@ export async function prepareAndPersistContent(params: {
   fileType: WorkflowFileType;
   body: unknown;
   currentStatusForGuard: WorkflowStatus;
+  /** Runs after every rejection check, immediately before the content is written. */
+  beforePersist?: () => Promise<void>;
 }): Promise<ContentPrepOutcome> {
   const { taskId, fileType, body, currentStatusForGuard } = params;
 
@@ -200,6 +202,24 @@ export async function prepareAndPersistContent(params: {
         },
       };
     }
+  }
+
+  // Task 1659: in a no-diff CI-repair round the system re-runs / updates instead of asking.
+  // After every rejection check, before anything is written.
+  if (fileType === 'question') {
+    const { interceptCiNoDiffQuestion } =
+      await import('../../../../services/workflow/ci-repair-round/no-diff-recovery/question-intercept');
+    const intercepted = await interceptCiNoDiffQuestion(taskId, content);
+    if (intercepted) return { ok: false, status: HTTP_STATUS.OK, body: intercepted };
+  }
+
+  await params.beforePersist?.();
+
+  // A heavy recommendation past the question budget must reach disk already
+  // marked for a person (see plan-question-budget-gate).
+  if (fileType === 'question') {
+    const { annotateHeavyQuestionForHuman } = await import('./plan-question-budget-gate');
+    content = await annotateHeavyQuestionForHuman(taskId, content, currentStatusForGuard);
   }
 
   // Delegate to writeWorkflowFile so the previous version is archived to

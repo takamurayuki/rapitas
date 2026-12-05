@@ -3,6 +3,7 @@ import type { Task } from '@/types';
 import type { WorkflowStatus } from '@/types';
 import WorkflowViewer from '@/components/workflow/WorkflowViewer';
 import WorkflowStatusIndicator from '@/components/workflow/WorkflowStatusIndicator';
+import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
 import { GitBranch } from 'lucide-react';
 import { Toggle } from '@/components/ui/Toggle';
 import { useTranslations } from 'next-intl';
@@ -73,6 +74,9 @@ export default function TaskWorkflowSection({
   // Why a freshly saved research.md / plan.md was rolled back.
   const criticRejection = useCriticRejection(taskId, currentWorkflowStatus);
 
+  // Reported by the viewer, which owns the files fetch (task 1688).
+  const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
+
   // Compute the *effective* auto-approve state by OR-ing the task-level flag
   // with the global UserSettings entries — matches the backend rule in
   // `_handlePlanAutoApprove`. Without this the indicator showed OFF when only
@@ -136,6 +140,7 @@ export default function TaskWorkflowSection({
               size="sm"
               workflowMode={task?.workflowMode}
               blockedCause={isBlocked ? blockedCause : undefined}
+              verifyReview={verifyReview}
             />
             {/* Loading spinner lives on the left so the right chips end flush
                 with the card padding (matching the title's left inset). */}
@@ -173,43 +178,55 @@ export default function TaskWorkflowSection({
                 state: effectiveAutoApprove ? 'ON' : 'OFF',
               })}
             </span>
-            {/* Per-task "skip the multi-phase workflow" toggle — locked once
-                the task has left 'todo' (server-enforced too, see
-                handleSetWorkflowDisabled). Reflects task.workflowDisabled;
-                the global setting can independently force this on regardless
-                of the task-level value (see effectiveWorkflowDisabled). */}
-            <span
-              className="flex shrink-0 items-center gap-1.5"
-              title={
-                workflowToggleLocked
-                  ? t('taskWorkflowSection.workflowDisabledToggle.lockedTooltip')
-                  : workflowDisabledGloballyForced
-                    ? t('taskWorkflowSection.workflowDisabledToggle.globallyForcedTooltip')
-                    : effectiveWorkflowDisabled
-                      ? t('taskWorkflowSection.workflowDisabledToggle.onTooltip')
-                      : t('taskWorkflowSection.workflowDisabledToggle.offTooltip')
-              }
-            >
-              {/* One colour in both states: the switch already carries the
+            {/* NOTE: The switch is shown only while it can still be flipped. Once
+                the task has left 'todo' (server-enforced lock, see
+                handleSetWorkflowDisabled) or the global setting forces it, a
+                greyed-out switch on every task only added noise — it was used on
+                2 of 411 tasks. When the workflow is off, a muted chip keeps that
+                state visible instead. */}
+            {workflowToggleLocked || workflowDisabledGloballyForced ? (
+              effectiveWorkflowDisabled && (
+                <span
+                  className="flex shrink-0 items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
+                  title={
+                    workflowDisabledGloballyForced
+                      ? t('taskWorkflowSection.workflowDisabledToggle.globallyForcedTooltip')
+                      : t('taskWorkflowSection.workflowDisabledToggle.onTooltip')
+                  }
+                >
+                  {t('taskWorkflowSection.workflowDisabledToggle.offChip')}
+                </span>
+              )
+            ) : (
+              <span
+                className="flex shrink-0 items-center gap-1.5"
+                title={
+                  effectiveWorkflowDisabled
+                    ? t('taskWorkflowSection.workflowDisabledToggle.onTooltip')
+                    : t('taskWorkflowSection.workflowDisabledToggle.offTooltip')
+                }
+              >
+                {/* One colour in both states: the switch already carries the
                   state, and recolouring the name made the label itself read as
                   a status. */}
-              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                {t('taskWorkflowSection.workflowDisabledToggle.label')}
-              </span>
-              {/* Reads as the label says: ON = the workflow RUNS. The underlying
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  {t('taskWorkflowSection.workflowDisabledToggle.label')}
+                </span>
+                {/* Reads as the label says: ON = the workflow RUNS. The underlying
                   flag is `workflowDisabled`, so the switch is its inverse — a
                   switch named ワークフロー that was on while the workflow was off
                   would state the opposite of the truth. Indigo, not amber: with
                   this polarity ON is the ordinary state, not a warning. */}
-              <Toggle
-                checked={!effectiveWorkflowDisabled}
-                onChange={handleToggleWorkflowDisabled}
-                disabled={workflowToggleLocked || isTogglingWorkflowDisabled}
-                size="sm"
-                color="indigo"
-                srLabel={t('taskWorkflowSection.workflowDisabledToggle.label')}
-              />
-            </span>
+                <Toggle
+                  checked={!effectiveWorkflowDisabled}
+                  onChange={handleToggleWorkflowDisabled}
+                  disabled={isTogglingWorkflowDisabled}
+                  size="sm"
+                  color="indigo"
+                  srLabel={t('taskWorkflowSection.workflowDisabledToggle.label')}
+                />
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -248,6 +265,7 @@ export default function TaskWorkflowSection({
         showWorkflowMode={true}
         criticRejectionPhase={criticRejection?.phase ?? null}
         workflowDisabled={effectiveWorkflowDisabled}
+        onVerifyReviewChange={setVerifyReview}
       />
 
       {criticRejection && <CriticRejectionBanner criticRejection={criticRejection} />}

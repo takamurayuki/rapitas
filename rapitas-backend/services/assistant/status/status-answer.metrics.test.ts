@@ -45,3 +45,42 @@ describe('差し戻しと CI', () => {
     expect(body).toContain('conflict in a.ts');
   });
 });
+
+describe('差し戻しの変更有無の内訳', () => {
+  const transitions = [
+    {
+      taskId: 1580,
+      cause: 'verify_repair',
+      fromStatus: 'verify_done',
+      toStatus: 'in_progress',
+      metadata: null,
+      createdAt: ago(30),
+    },
+  ];
+  const implementerRuns = [
+    { id: 1, taskId: 1580, createdAt: ago(60), artifacts: null, executionTimeMs: 10 },
+  ];
+
+  test('the breakdown reaches the answer text', async () => {
+    const a = await answerStatus(source({ transitions, implementerRuns }), {
+      focus: 'bounces',
+      taskId: null,
+    });
+    const body = text(a);
+    expect(body).toContain('当日: 1件 / 0段階');
+    expect(body).toContain(
+      '当日の内訳: コードを変えた回の後 0件、変えずに終わった回の後 0件、不明 1件、実装の実行なし 0件／変更0件で終わった実装の実行 0件',
+    );
+    expect(body).toContain('基準（前の7日）の内訳:');
+  });
+
+  test('the totals survive a failed run read', async () => {
+    const a = await answerStatus(source({ transitions, failImplementerRuns: true }), {
+      focus: 'bounces',
+      taskId: null,
+    });
+    const body = text(a);
+    expect(body).toContain('当日: 1件 / 0段階');
+    expect(body).toContain('内訳: 取得できませんでした');
+  });
+});

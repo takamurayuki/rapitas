@@ -1,4 +1,3 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 /**
  * Post-Execution Review Pipeline
  *
@@ -26,6 +25,7 @@ import {
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { isAwaitingRequiredMerge } from '../../../../services/workflow/verify-settle-artifact-recovery';
 import { publicationAborted } from '../../../../services/workflow/publication-cancellation-guard';
+import { trackPublication } from '../../../../services/workflow/publish/publication-activity';
 import { holdForRequiredMerge } from '../../../../services/workflow/required-merge-hold';
 import {
   cleanupWorktree,
@@ -35,6 +35,7 @@ import {
   resolveBaseBranch,
   runAIReview,
 } from './post-execution-review-helpers';
+import { enforcePlanGate, handleEmptyDiff } from './post-execution-review-blocks';
 
 const log = createLogger('routes:post-execution-review');
 
@@ -56,7 +57,11 @@ interface ReviewParams {
  *
  * @param params - Execution context / 実行コンテキスト
  */
-export async function reviewAndCommitWorktree(params: ReviewParams): Promise<void> {
+export function reviewAndCommitWorktree(params: ReviewParams): Promise<void> {
+  return trackPublication(params.taskId, () => runReviewAndCommit(params));
+}
+
+async function runReviewAndCommit(params: ReviewParams): Promise<void> {
   const { taskId, taskTitle, sessionId, workDir, executionDir } = params;
 
   log.info({ taskId, executionDir }, 'Starting post-execution review pipeline');
@@ -69,146 +74,11 @@ export async function reviewAndCommitWorktree(params: ReviewParams): Promise<voi
   // 1. Get the diff from the worktree
   const diff = await getDiff(executionDir);
   if (!diff.trim()) {
-    // NOTE: Workflow files (research.md / plan.md / verify.md) are stored
-    // OUTSIDE the worktree at `~/.rapitas/workflows/...` so their creation does
-    // NOT show up in `git diff`. If the agent followed the workflow correctly
-    // (saved research/plan via the workflow API and then exited without code
-    // changes), `task.workflowStatus` will have transitioned to a planning
-    // state. Treat that as a successful planning phase — NOT a blocked failure.
-    const taskState = await prisma.task
-      .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
-      .catch(() => null);
-    const planningStatuses = new Set(['research_done', 'plan_created', 'plan_approved']);
-    if (taskState?.workflowStatus && planningStatuses.has(taskState.workflowStatus)) {
-      log.info(
-        { taskId, sessionId, workflowStatus: taskState.workflowStatus },
-        'Agent completed planning phase (research/plan saved). Awaiting user approval before implementation.',
-      );
-      await prisma.task
-        // Canonical task.status is hyphenated 'in-progress' (see StatusConfig);
-        // the underscore form is the separate workflowStatus value.
-        .update({ where: { id: taskId }, data: { status: 'in-progress' } })
-        .catch((err) => log.warn({ err, taskId }, 'Failed to update task status'));
-      // Worktree is preserved so the next execution (after user approves the
-      // plan in the UI) can pick up where this one left off.
-      return;
-    }
-
-    // NOTE: Empty diff with no planning artifacts almost always means the agent
-    // gave up mid-task without making any change (CLI crashed, vitest EPERM,
-    // agent hallucinated completion, ignored the workflow instruction, etc.).
-    // DO NOT silently mark the task as done — surface it to the user as
-    // `blocked` so they can inspect the worktree and re-run.
-    log.warn(
-      { taskId, sessionId, workflowStatus: taskState?.workflowStatus ?? null },
-      'Agent reported success but produced no diff and no planning artifacts — marking task as blocked',
-    );
-    await writeBlockedTask(prisma, taskId).catch((err) =>
-      log.warn({ err, taskId }, 'Failed to update task to blocked'),
-    );
-    await prisma.agentSession
-      .update({
-        where: { id: sessionId },
-        data: {
-          status: 'failed',
-          completedAt: new Date(),
-          errorMessage:
-            'Agent finished but produced no file changes and no workflow artifacts (research.md/plan.md). Possible causes: verification command crashed, agent ignored the workflow instruction, or hallucinated completion. Worktree preserved for inspection.',
-        },
-      })
-      .catch((err) => log.warn({ err, sessionId }, 'Failed to update session to failed'));
-    // NOTE: Worktree intentionally preserved (not cleaned up) so the user can
-    // inspect what the agent did/did not do. The worktree-cleanup-scheduler
-    // will eventually remove it after the configured retention window.
+    await handleEmptyDiff(taskId, sessionId);
     return;
   }
 
-  // NOTE: If the agent produced code changes but did NOT save a plan.md via
-  // the workflow API, the agent ignored the workflow instructions entirely
-  // (codex CLI is known to do this — it's optimized for "implement now" and
-  // does not respect "save plan and stop" instructions). Revert the worktree
-  // to discard the unauthorized changes and block the task so the user is
-  // forced to re-run the planning phase.
-  // EXCEPTION: codex agents run without workflow enforcement, so missing
-  // plan.md is expected for them. Skip the revert for codex sessions.
-  const taskWithStatus = await prisma.task
-    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
-    .catch(() => null);
-  const status = taskWithStatus?.workflowStatus;
-  const planFile = await prisma.workflowFile
-    .findFirst({ where: { taskId, fileType: 'plan' }, select: { id: true } })
-    .catch(() => null);
-  const planExists = !!planFile;
-
-  // Look up the agent type via session → execution → agentConfig chain.
-  const execution = await prisma.agentExecution
-    .findFirst({
-      where: { sessionId },
-      orderBy: { createdAt: 'desc' },
-      select: { agentConfig: { select: { agentType: true } } },
-    })
-    .catch(() => null);
-  const reviewIsCodexAgent = execution?.agentConfig?.agentType === 'codex';
-
-  if (!planExists && !reviewIsCodexAgent) {
-    log.error(
-      { taskId, sessionId, workflowStatus: status, diffSize: diff.length },
-      'Agent produced code changes WITHOUT saving plan.md — workflow violated. Reverting worktree and blocking task.',
-    );
-    // Discard the agent's unauthorized changes so the user has a clean slate
-    // to retry from. The branch + worktree are preserved (just the working
-    // tree is reset to HEAD).
-    try {
-      await execAsync('git reset --hard HEAD', { cwd: executionDir, timeout: 30000 });
-      await execAsync('git clean -fd', { cwd: executionDir, timeout: 30000 });
-      log.info({ taskId, executionDir }, 'Reverted unauthorized agent changes');
-    } catch (revertErr) {
-      log.warn(
-        { err: revertErr, taskId },
-        'Failed to revert worktree (proceeding to mark blocked)',
-      );
-    }
-    await writeBlockedTask(prisma, taskId).catch((err) =>
-      log.warn({ err, taskId }, 'Failed to update task to blocked'),
-    );
-    await prisma.agentSession
-      .update({
-        where: { id: sessionId },
-        data: {
-          status: 'failed',
-          completedAt: new Date(),
-          errorMessage:
-            'ワークフロー違反: エージェントが plan.md を保存せずに直接コードを変更しました (codex CLI は「計画して停止」指示を無視する傾向があります)。worktree の未承認変更は破棄しました。タスクを再実行すれば調査・計画フェーズからやり直します。',
-        },
-      })
-      .catch((err) => log.warn({ err, sessionId }, 'Failed to update session to failed'));
-    return;
-  }
-
-  // NOTE: plan.md exists but isn't approved yet — agent jumped ahead from
-  // planning to implementation in a single run. Preserve the diff (it might
-  // be salvageable) but block the commit/PR until user approves the plan.
-  if (status === 'plan_created') {
-    log.warn(
-      { taskId, sessionId, workflowStatus: status },
-      'Agent produced code changes but plan.md is not yet approved — blocking commit/PR until user approves the plan',
-    );
-    await writeBlockedTask(prisma, taskId).catch((err) =>
-      log.warn({ err, taskId }, 'Failed to update task to blocked'),
-    );
-    await prisma.agentSession
-      .update({
-        where: { id: sessionId },
-        data: {
-          status: 'failed',
-          completedAt: new Date(),
-          errorMessage:
-            'Agent implemented before the user approved plan.md. Worktree changes preserved for review. Approve the plan in the UI and re-run, or discard the worktree.',
-        },
-      })
-      .catch((err) => log.warn({ err, sessionId }, 'Failed to update session to failed'));
-    return;
-  }
+  if (await enforcePlanGate({ taskId, sessionId, executionDir, diffSize: diff.length })) return;
 
   // 1.5 Automated verification gate — run REAL lint + typecheck + scoped tests
   // (+ plan-scope when a plan exists) on the agent's changes (not the agent's

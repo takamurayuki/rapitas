@@ -45,6 +45,7 @@ mock.module('../../services/workflow/auto-run/auto-run-rework-summary', () => ({
 }));
 
 const { themeAutoRunRoutes } = await import('./theme-auto-run');
+const { reserveVerifyReview } = await import('../../services/workflow/verify-review-pending');
 
 async function getState() {
   const response = await themeAutoRunRoutes.handle(
@@ -74,4 +75,23 @@ test('one running task → activeTasks has only the head (the pre-task display)'
   autoRunState = { currentTaskId: 10, status: 'running', companionTasksJson: null };
   const body = await getState();
   expect(body.activeTasks).toEqual([{ id: 10, title: 'head task', role: 'head' }]);
+});
+
+// Task 1688: the review state belongs to its own task only.
+test('a companion under review is the only entry marked', async () => {
+  autoRunState = {
+    currentTaskId: 10,
+    status: 'running',
+    companionTasksJson: '[{"taskId":11,"since":1000}]',
+  };
+  const before = tasks[11].workflowStatus;
+  tasks[11].workflowStatus = 'in_progress';
+  const release = reserveVerifyReview(11);
+  const body = await getState();
+  release?.();
+  tasks[11].workflowStatus = before;
+  expect(body.activeTasks).toEqual([
+    { id: 10, title: 'head task', role: 'head' },
+    { id: 11, title: 'companion task', role: 'companion', verifyReview: 'pending' } as never,
+  ]);
 });

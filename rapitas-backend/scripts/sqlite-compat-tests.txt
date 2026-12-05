@@ -66,6 +66,8 @@ tests/services/verify-self-repair.test.ts
 services/workflow/workflow-queue.dequeue.test.ts
 services/workflow/workflow-api-executor.test.ts
 services/workflow/workflow-api-executor.persistence.test.ts
+services/workflow/workflow-api-executor.verify-review.test.ts
+services/workflow/workflow-api-executor.verify-guards.test.ts
 services/workflow/verify-self-repair-feedback.test.ts
 services/agents/codex-cli-agent/stop-running.test.ts
 services/agents/codex-cli-agent/process-runner.errors.test.ts
@@ -102,6 +104,12 @@ utils/ai-client/claude-cli-provider.errors.test.ts
 utils/ai-client/claude-cli-provider.parsing.test.ts
 utils/ai-client/claude-cli-provider.tracking.test.ts
 routes/workflow/handlers/workflow-handlers-files.test.ts
+routes/workflow/handlers/__tests__/save-file/status-guard.test.ts
+routes/workflow/handlers/__tests__/save-file/content-gates.test.ts
+routes/workflow/handlers/__tests__/save-file/verify-bounce.test.ts
+routes/workflow/handlers/__tests__/save-file/adversarial-review.test.ts
+routes/workflow/handlers/__tests__/save-file/history-recovery.test.ts
+routes/workflow/handlers/__tests__/save-file/invariants.test.ts
 services/agents/orchestrator/git-operations/pr/branch-pr-ops.test.ts
 services/workflow/phase-session-resume.test.ts
 tests/routes/workflow/workflow-routes.test.ts

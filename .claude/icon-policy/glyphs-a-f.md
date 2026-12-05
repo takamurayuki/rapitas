@@ -46,3 +46,4 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `ChartLine` | 製品の目的の指標（`/goals/insights` の見出しと、ゴール一覧からの入口リンク — 節目到達率・再開率・成果の品質・前進感の推移を見るページ。注: `ChartNoAxesCombined`＝自己成長台帳、`BarChart2`＝知識の成長トレンドとは別概念） |
 | `Code` | 実装フェーズ（実行ログの段階タブ `PhaseTabBar`、ワークフローの次の担当ボタン「実装開始」、ワークフローの「実装」タブとそのタブから実行ログの実装を開くリンク — 同一概念の再利用、#1608） |
 | `ArrowUpToLine` / `ArrowDownToLine` | 実行ログの先頭へ・末尾へ移る（実行ログの段階タブの行の右端 `LogJumpButtons`、2026-11-29。旧・ログの上に浮かべた「末尾へ」ボタンの `ArrowDown` を置き換え） |
+| `ArrowRight` | 段階の移り（自動実行の帯の「差し戻し N回」にマウスを乗せたときの吹き出しで、差し戻しの元の段階から戻った先の段階を結ぶ。`AutoRunRework`。注: `ArrowLeftRight`＝左右の入れ替え、`ArrowUpToLine`/`ArrowDownToLine`＝ログの先頭・末尾、`CircleArrowRight`＝次に着手とは別概念） |

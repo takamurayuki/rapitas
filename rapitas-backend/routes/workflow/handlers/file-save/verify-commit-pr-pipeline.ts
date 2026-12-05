@@ -129,6 +129,16 @@ export async function runVerifyCommitPrPipeline(params: {
     }
   }
 
+  // Task 1663: a late failure may have bounced the task while publication ran.
+  // The published report no longer speaks for it, so write nothing more.
+  const bouncedTo = await prisma.task
+    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
+    .then((row) => row?.workflowStatus)
+    .catch(() => undefined);
+  if (bouncedTo === 'plan_approved' || bouncedTo === 'research_done') {
+    return { newStatus: bouncedTo, taskMarkedDone: false, autoCommitPRResult };
+  }
+
   const commit = autoCommitPRResult.autoCommitResult;
   const pr = autoCommitPRResult.autoPRResult;
   const merge = autoCommitPRResult.autoMergeResult;
@@ -242,6 +252,8 @@ export async function runVerifyCommitPrPipeline(params: {
       // defer-or-complete decision itself lives in completion-gate.ts's
       // shouldDeferCompletionForCi — this pipeline only calls it. The watcher
       // verifies the external result before completing the task.
+      // Task 1664: persisted so a later operator-only answer can prove the PR is unchanged.
+      const publishedHead = autoCommitPRResult.publishedRevision;
       const landingMode = autoCommitPRResult.requested
         ? resolveLandingMode(autoCommitPRResult.requested)
         : 'none';
@@ -260,7 +272,7 @@ export async function runVerifyCommitPrPipeline(params: {
           actor: 'system',
           cause: 'verify_passed_awaiting_ci',
           phase: 'verify',
-          metadata: { landingMode, pr: pr?.success, prNumber: pr?.prNumber },
+          metadata: { landingMode, pr: pr?.success, prNumber: pr?.prNumber, publishedHead },
         });
         log.info(
           { taskId, landingMode, prNumber: pr?.prNumber },

@@ -78,6 +78,23 @@ describe('decisionFor — what the person must decide, from current columns', ()
     ).toEqual({ kind: 'review_hold', holdReason: 'unresolved_dispute', link: '/tasks/7/decide' });
   });
 
+  // Task 1687: a hold of a verify.md under review sits at in_progress.
+  test('a review hold at in_progress asks for accept/override too', () => {
+    expect(
+      decisionFor(
+        task(7, { workflowStatus: 'in_progress', haltReason: 'awaiting_review_decision' }),
+        'ineligible_verifier',
+      ),
+    ).toEqual({ kind: 'review_hold', holdReason: 'ineligible_verifier', link: '/tasks/7/decide' });
+  });
+
+  test('a review hold at any other status is not offered as a review decision', () => {
+    const d = decisionFor(
+      task(7, { workflowStatus: 'plan_approved', haltReason: 'awaiting_review_decision' }),
+    );
+    expect(d?.kind).not.toBe('review_hold');
+  });
+
   test('any other halt asks for a release, carrying the halt code', () => {
     for (const code of ['budget_cost_exceeded', 'no_progress', 'jury_result_discarded']) {
       expect(decisionFor(task(7, { haltReason: code }))).toEqual({

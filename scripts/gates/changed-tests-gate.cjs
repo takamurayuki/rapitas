@@ -90,6 +90,35 @@ function judgeBun({ wanted, exitCode, junit }) {
   return problems;
 }
 
+/**
+ * Split the files into consecutive batches, keeping order.
+ *
+ * @param {string[]} files - Files to run / 実行するファイル
+ * @param {number} size - Most files per batch / 1回あたりの最大件数
+ * @returns {string[][]} Batches / 分割したまとまり
+ * @throws {Error} When size is not a positive integer / size が正の整数でないとき
+ */
+function batchesOf(files, size) {
+  if (!Number.isInteger(size) || size < 1) throw new Error(`batch size must be >= 1: ${size}`);
+  const out = [];
+  for (let i = 0; i < files.length; i += size) out.push(files.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Judge every batch; the run is green only when each batch is.
+ *
+ * @param {{wanted: string[], exitCode: number|null, junit: string|null}[]} results - One per batch / まとまりごとの結果
+ * @returns {string[]} Reasons it fails; empty = pass / 失敗理由
+ */
+function judgeBatches(results) {
+  if (!results.length) return ['no batch was run, so nothing was judged'];
+  return results.flatMap((r) => judgeBun(r));
+}
+
+/** Files per bun process; see the NOTE in main(). */
+const BATCH_SIZE = 50;
+
 function changedFiles(base) {
   const out = execFileSync('git', ['diff', '--name-only', '--diff-filter=AMR', `${base}...HEAD`], {
     cwd: ROOT,
@@ -136,19 +165,26 @@ function main() {
     process.exit(res.status === 0 ? 0 : 1);
   }
 
-  const report = path.join(tmp, 'junit.xml');
-  const res = spawnSync(
-    'bun',
-    ['test', '--isolate', '--reporter=junit', `--reporter-outfile=${report}`, ...run],
-    { cwd, stdio: 'inherit', shell: process.platform === 'win32' },
-  );
-  let junit = null;
-  try {
-    junit = fs.readFileSync(report, 'utf8');
-  } catch {
-    junit = null;
-  }
-  const problems = judgeBun({ wanted: run, exitCode: res.error ? null : res.status, junit });
+  // NOTE: One bun process per batch, not one for every file. A release PR to
+  // main changes ~1000 test files; a single process stalled about 210 files
+  // in, twice, until the job timed out (PR #1921, 2026-12-04). The full suite
+  // (parallel-test.ts) already runs one process per file and does not stall.
+  const results = batchesOf(run, BATCH_SIZE).map((batch, i) => {
+    const report = path.join(tmp, `junit-${i}.xml`);
+    const res = spawnSync(
+      'bun',
+      ['test', '--isolate', '--reporter=junit', `--reporter-outfile=${report}`, ...batch],
+      { cwd, stdio: 'inherit', shell: process.platform === 'win32' },
+    );
+    let junit = null;
+    try {
+      junit = fs.readFileSync(report, 'utf8');
+    } catch {
+      junit = null;
+    }
+    return { wanted: batch, exitCode: res.error ? null : res.status, junit };
+  });
+  const problems = judgeBatches(results);
   if (problems.length) {
     console.error(`\n[changed-tests] backend FAILED:`);
     for (const p of problems) console.error(`  - ${p}`);
@@ -161,4 +197,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { selectChangedTests, filesInJunit, judgeBun };
+module.exports = { selectChangedTests, filesInJunit, judgeBun, batchesOf, judgeBatches };

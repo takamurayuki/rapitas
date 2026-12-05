@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Bell, Play, RotateCw } from 'lucide-react';
+import { Bell, Play, RotateCw, SquarePause } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 import {
   extractNotificationI18n,
@@ -130,8 +130,42 @@ function readBackendNotificationTypes(): string[] {
   return [...union.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
 }
 
+describe('CI repair preemption notifications', () => {
+  it('draws parking as pause and resuming as resume', () => {
+    expect(resolveNotificationIcon('auto_run_ci_repair_parked').Icon).toBe(SquarePause);
+    expect(resolveNotificationIcon('auto_run_ci_repair_resumed').Icon).toBe(Play);
+  });
+
+  it.each(['ja', 'en'])('has %s copy that names the target task', (locale) => {
+    const fragment = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), `messages/fragments/${locale}/26-notification.json`),
+        'utf-8',
+      ),
+    ) as { notification: { types: Record<string, { title: string; message: string }> } };
+    const keys = [
+      'auto_run_ci_repair_parked',
+      'auto_run_ci_repair_resumed',
+      'auto_run_ci_repair_resumed_no_repair',
+    ];
+    for (const key of keys) {
+      const copy = fragment.notification.types[key];
+      expect(copy?.title).toBeTruthy();
+      expect(copy.message).toContain('{taskId}');
+      expect(copy.message).toContain('{taskLabel}');
+      expect(copy.message.includes('{repairTaskId}')).toBe(!key.endsWith('_no_repair'));
+    }
+  });
+});
+
 // Types sent via direct prisma.notification.create (not in the NotificationType union).
-const DIRECT_TYPES = ['pr_approved', 'pr_changes_requested', 'github_sync_complete'];
+const DIRECT_TYPES = [
+  'pr_approved',
+  'pr_changes_requested',
+  'github_sync_complete',
+  'auto_run_ci_repair_parked',
+  'auto_run_ci_repair_resumed',
+];
 const LEGACY_TYPES = ['approval_request', 'agent_execution_complete'];
 
 describe('resolveNotificationIcon coverage of backend types', () => {

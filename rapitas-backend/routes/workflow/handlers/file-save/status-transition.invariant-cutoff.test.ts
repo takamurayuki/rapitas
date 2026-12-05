@@ -15,12 +15,15 @@ mock.module('../../../../services/workflow/requirement-replan-service', () => ({
   attemptRequirementReplan: async () => ({
     committed: false,
     reason: 'no_mismatch',
-    completionReceipt: { taskId: 715 },
+    completionReceipt: { taskId: 715, evaluatedUpdatedAt: new Date(0) },
   }),
 }));
 
+// Task 1687: the save checks the receipt (assertReviewedTaskCurrent) and enters
+// the review with a CAS (task.updateMany); verify_done comes after the jury.
 mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
   advanceReviewedVerify: async (_db: unknown, receipt: unknown) => receipt,
+  assertReviewedTaskCurrent: async () => {},
 }));
 
 mock.module('../../../../config/logger', () => ({
@@ -31,6 +34,7 @@ const mockTaskUpdate = mock(() => Promise.resolve({})) as any;
 const mockPrisma = {
   task: {
     update: mockTaskUpdate,
+    updateMany: mock(() => Promise.resolve({ count: 1 })),
     findUnique: mock(() => Promise.resolve({ updatedAt: new Date(0) })),
   },
   workflowTransition: { findFirst: mock(() => Promise.resolve(null)) },

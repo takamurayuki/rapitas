@@ -43,6 +43,10 @@ export async function computeAndApplyStatusTransition(params: {
   fileType: WorkflowFileType;
   currentStatus: string | null | undefined;
   savedContent: string;
+  /** A failing verify.md admitted at verify_done (task 1663). */
+  lateFail?: boolean;
+  /** Throws once the saving run was stopped (in-process callers). */
+  assertOwnership?: () => void;
 }): Promise<StatusTransitionOutcome> {
   const { taskId, fileType, savedContent } = params;
   let completionReceipt: CompletionReviewReceipt | undefined;
@@ -85,6 +89,18 @@ export async function computeAndApplyStatusTransition(params: {
         };
       }
     }
+  }
+
+  if (params.lateFail && fileType === 'verify') {
+    const { runLateFailTransition } = await import('./late-fail/transition');
+    const { newStatus: bouncedTo } = await runLateFailTransition(taskId, savedContent);
+    // The bounce (or the hold) is already persisted: no generic status write.
+    return {
+      newStatus: bouncedTo,
+      researchCompleted: false,
+      verifyRerunAlreadyDone: false,
+      verifyRepairBounced: true,
+    };
   }
 
   // Auto-update workflowStatus
@@ -145,7 +161,13 @@ export async function computeAndApplyStatusTransition(params: {
     // #1215 では「運用者作業が終わるまで保留にする」という正当な
     // エスカレーションが 3/3 で弾かれて blocked になった（B6）。
     if (currentStatus === 'plan_approved') {
-      await enforcePlanQuestionBudget(taskId, questionWaitsOnOperator, questionBlock);
+      await enforcePlanQuestionBudget(
+        taskId,
+        questionWaitsOnOperator,
+        questionBlock,
+        undefined,
+        savedContent,
+      );
     }
     // 質問.md が保存されたらユーザー回答待ち状態に遷移する。
     // 復帰先 status は transition log の metadata.previousStatus に保存しておき、
@@ -158,7 +180,8 @@ export async function computeAndApplyStatusTransition(params: {
     log.info(`[Workflow] Question saved: transitioning ${currentStatus} → awaiting_question`);
     newStatus = 'awaiting_question';
   } else if (fileType === 'verify') {
-    const gate = await runVerifySaveGate({ taskId, currentStatus, savedContent });
+    const { assertOwnership } = params;
+    const gate = await runVerifySaveGate({ taskId, currentStatus, savedContent, assertOwnership });
     if (gate.replanned) {
       return {
         newStatus: 'research_done',

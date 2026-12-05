@@ -15,12 +15,17 @@
  * anything. Acting would also have to settle who wins when the existing
  * watchers disagree with her.
  *
- * Changes nothing. The only thing a click does is open a task.
+ * The survey itself changes nothing.
+ *
+ * The same response carries the decision inbox (task 1537), rendered by
+ * DecisionInbox: what only a person can decide. Approving a protected-path PR
+ * there (task 1742) is the one write reachable from this tab.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { createLogger } from '@/lib/logger';
+import { DecisionInbox, type DecisionList } from './DecisionInbox';
 import { EvidenceList } from './EvidenceList';
 import type { EvidenceView } from './task-draft-types';
 
@@ -44,6 +49,8 @@ interface Finding {
 interface Survey {
   total: number;
   categories: Finding[];
+  /** null = the inbox could not be read; absent = an older backend without it. */
+  decisions?: DecisionList | null;
   /** Evidence for the first few tasks only (task 1606); `omitted` counts the rest. */
   evidence?: { byTask: Record<number, EvidenceView>; omitted: number };
 }
@@ -60,19 +67,23 @@ export function TaskWatch() {
   const [survey, setSurvey] = useState<Survey | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const latestLook = useRef(0);
 
   const look = useCallback(async () => {
+    // A slow earlier read must not bring back a decision a later one saw settled.
+    const turn = ++latestLook.current;
     setLoading(true);
     setFailed(false);
     try {
       const res = await fetch(`${API_BASE_URL}/assistant/supervision`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setSurvey((await res.json()) as Survey);
+      const next = (await res.json()) as Survey;
+      if (turn === latestLook.current) setSurvey(next);
     } catch (err) {
       logger.warn({ err }, 'could not survey the backlog');
-      setFailed(true);
+      if (turn === latestLook.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (turn === latestLook.current) setLoading(false);
     }
   }, []);
 
@@ -110,6 +121,10 @@ export function TaskWatch() {
           <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
             {survey.total === 0 ? t('allClear') : t('needHand', { count: survey.total })}
           </p>
+
+          {survey.decisions !== undefined && (
+            <DecisionInbox decisions={survey.decisions} onChanged={() => void look()} />
+          )}
 
           {needing.map((finding) => (
             <div

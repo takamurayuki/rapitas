@@ -8,11 +8,13 @@ import type { AgentOrchestrator } from '../../../agents/agent-orchestrator';
 import { createLogger } from '../../../../config/logger';
 import { logCycleEvent } from '../../../observability';
 import type { Capacity } from './ci-repair-admission';
+import { reportRepairResumed } from './ci-repair-notify';
 import type { ItemClaim } from '../../workflow-runner.types';
 import {
   reservationMembers,
   writeThemeReservation,
 } from '../parallel/theme-active-set-reservation';
+import { isRepairHeldByDependency } from '../parallel/slot/dependency-wait';
 
 export type RepairAdmission = {
   transitionId: number;
@@ -100,7 +102,8 @@ export async function canResumeYield(
 ): Promise<boolean> {
   const repair = await tx.workflowQueueItem.findUnique({ where: { id: entry.repairItemId } });
   if (!repair) return false;
-  if (!isOpenItem(repair)) return true;
+  // A repair waiting on a prerequisite (maybe this very task) must not hold the yielder.
+  if (!isOpenItem(repair) || (await isRepairHeldByDependency(tx, repair))) return true;
   const admission = admissionOf(repair);
   if (admission) return admission.transitionId !== entry.transitionId;
   const continuation = readQueueResult(repair.result).ciRepairContinuation as
@@ -189,7 +192,7 @@ export function observeResumeDispatch(
       return;
     resume.removeListener?.();
     resume.recorded = (async () => {
-      const { claim, entry, taskId, themeId } = resume;
+      const { claim, entry, taskId } = resume;
       const current = await db.workflowQueueItem.findUnique({ where: { id: claim.itemId } });
       if (!current || yieldOf(current)?.state !== 'resuming') return;
       const result = readQueueResult(current.result);
@@ -205,15 +208,7 @@ export function observeResumeDispatch(
         },
         data: { result: JSON.stringify(result) },
       });
-      if (updated.count === 1)
-        logCycleEvent('task.resumed_after_ci_repair', {
-          theme: themeId,
-          task: taskId,
-          repairItemId: entry.repairItemId,
-          victimItemId: claim.itemId,
-          phase: entry.phase,
-          executionId: event.executionId,
-        });
+      if (updated.count === 1) await reportRepairResumed(resume, event.executionId);
     })().catch((err) =>
       log.warn({ err, taskId: resume.taskId }, 'CI 修正後の再開記録を確定できませんでした'),
     );

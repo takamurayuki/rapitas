@@ -3,6 +3,8 @@
  *
  * The two resolutions a human may take on a review hold: accept the findings
  * (repair loop) or override (commit/PR proceeds, bound to this artifact+diff).
+ * This file covers accept; override is in review-hold-resolve.override.test.ts
+ * (split for the file-size limit, same doubles).
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import type { OverridePublisher } from './publish/override-publisher';
@@ -43,7 +45,8 @@ const HOLD = {
   ],
   severity: 90,
 };
-const readReviewHold = mock(async (_id: number): Promise<typeof HOLD | null> => HOLD);
+type Hold = typeof HOLD & { heldAt?: 'in_progress' | 'verify_done' };
+const readReviewHold = mock(async (_id: number): Promise<Hold | null> => HOLD);
 const clearReviewHold = mock(async (_p: unknown) => true);
 mock.module('./review-hold', () => ({
   readReviewHold,
@@ -97,7 +100,6 @@ const registerVerifyCompletion = mock((_id: number, _w: Promise<unknown>) => {})
 mock.module('./verify-completion-inflight', () => ({ registerVerifyCompletion }));
 
 const { resolveReviewHold } = await import('./review-hold-resolve');
-const { computeCriteriaRevision } = await import('../task/task-criteria-revision');
 
 // Stand-in for the route's commit/PR operations; the service only passes it on.
 const PUBLISHER = {
@@ -201,164 +203,37 @@ describe('resolveReviewHold', () => {
     expect(writeBlockedTask).toHaveBeenCalled();
   });
 
-  test('(b) 上書き → この成果物と差分に束ねて通過を記録し、commit/PR を背景で始める', async () => {
+  // Task 1687: a hold written while the verify.md was under review sits at
+  // in_progress — accepting it bounces from there, never from verify_done.
+  test('(a) 受け入れ: in_progress の保留は in_progress から差し戻す（task 1687）', async () => {
+    readReviewHold.mockResolvedValue({ ...HOLD, heldAt: 'in_progress' });
     const r = await resolveReviewHold({
       taskId: 5,
-      action: 'override',
-      resolvedBy: 'ユーザー操作',
+      action: 'accept',
+      resolvedBy: 'u',
+      publisher: PUBLISHER,
+    });
+    expect(r).toMatchObject({ ok: true, outcome: 'bounced' });
+    expect(attemptVerifyRepair.mock.calls[0][1]).toBe('in_progress');
+    expect(recordTransition).toHaveBeenCalledWith(
+      expect.objectContaining({ cause: 'adversarial_review_failed', fromStatus: 'in_progress' }),
+    );
+  });
+
+  test('(a) 受け入れ: in_progress の保留で修復上限なら in_progress のまま blocked（task 1687）', async () => {
+    readReviewHold.mockResolvedValue({ ...HOLD, heldAt: 'in_progress' });
+    attemptVerifyRepair.mockResolvedValue({ bounced: false });
+    const r = await resolveReviewHold({
+      taskId: 5,
+      action: 'accept',
+      resolvedBy: 'u',
       publisher: PUBLISHER,
     });
     expect(r).toEqual({
       ok: true,
-      action: 'override',
-      outcome: 'publishing',
-      workflowStatus: 'verify_done',
-    });
-    expect(recordJuryGateCompletion).toHaveBeenCalledWith({
-      taskId: 5,
-      verifySha256: 'sha-5',
-      diffFingerprint: 'fp-5',
-      criteriaRevision: computeCriteriaRevision(criteria),
-      verdict: 'hold',
-      outcome: 'passed',
-      source: 'human_override',
-    });
-    // The route's publisher is what publishes — passed through untouched.
-    expect(publishAfterReviewOverride).toHaveBeenCalledWith(
-      5,
-      '# verify',
-      {
-        binding: { verifySha256: 'sha-5', diffFingerprint: 'fp-5', worktreePath: '/wt/5' },
-        hold: HOLD,
-      },
-      PUBLISHER,
-    );
-    // ...and it is not written into the hold's resolution record.
-    expect(clearReviewHold.mock.calls[0][0]).not.toHaveProperty('publisher');
-    // The resolution records the commit-stable target the completion paths
-    // compare against (verify.md sha256 + publish worktree + git tree id).
-    expect(clearReviewHold.mock.calls[0][0]).toMatchObject({
-      target: {
-        verifySha256: 'sha-5',
-        treeId: 'tree-5',
-        worktreePath: '/wt/5',
-        criteriaRevision: computeCriteriaRevision(criteria),
-      },
-    });
-    expect(stagedTreeIdentity).toHaveBeenCalledWith('/wt/5');
-    // Registered in flight so the runner's verify-settle wait sees live work.
-    expect(registerVerifyCompletion.mock.calls[0][0]).toBe(5);
-    expect(attemptVerifyRepair).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    ['verify.md の sha256', () => (sha = null)],
-    ['差分の fingerprint', () => (fp = null)],
-    ['差分の git tree', () => (tree = null)],
-  ])('(b) 上書きで %s が取得できなければ、保留を解かず公開もしない', async (_l, unset) => {
-    unset();
-    const r = await resolveReviewHold({
-      taskId: 5,
-      action: 'override',
-      resolvedBy: 'u',
-      publisher: PUBLISHER,
-    });
-    expect(r).toEqual({ ok: false, reason: 'unbound' });
-    expect(clearReviewHold).not.toHaveBeenCalled();
-    expect(recordJuryGateCompletion).not.toHaveBeenCalled();
-    expect(publishAfterReviewOverride).not.toHaveBeenCalled();
-    expect(recordTransition).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cause: 'adversarial_review_override_refused',
-        toStatus: 'verify_done',
-        metadata: expect.objectContaining({ reason: expect.any(String) }),
-      }),
-    );
-  });
-
-  test('(b) 上書きは公開処理と同じ「最後に動いたセッション」の worktree に束ねる', async () => {
-    // A was created last, B was active last — commit/PR publishes from B.
-    sessions = [
-      { worktreePath: '/wt/A', createdAt: 9, lastActivityAt: 1 },
-      { worktreePath: '/wt/B', createdAt: 1, lastActivityAt: 9 },
-    ];
-    await resolveReviewHold({
-      taskId: 5,
-      action: 'override',
-      resolvedBy: 'u',
-      publisher: PUBLISHER,
-    });
-    expect(publishAfterReviewOverride).toHaveBeenCalledWith(
-      5,
-      '# verify',
-      expect.objectContaining({ binding: expect.objectContaining({ worktreePath: '/wt/B' }) }),
-      PUBLISHER,
-    );
-  });
-
-  test('(b) 公開処理が使うセッションに worktree が無ければ、上書きを受け付けない', async () => {
-    // Publication would fall back to the theme directory — not what was reviewed.
-    sessions = [
-      { worktreePath: '/wt/A', createdAt: 1, lastActivityAt: 1 },
-      { worktreePath: null, createdAt: 2, lastActivityAt: 9 },
-    ];
-    const r = await resolveReviewHold({
-      taskId: 5,
-      action: 'override',
-      resolvedBy: 'u',
-      publisher: PUBLISHER,
-    });
-    expect(r).toEqual({ ok: false, reason: 'unbound' });
-    expect(clearReviewHold).not.toHaveBeenCalled();
-    expect(publishAfterReviewOverride).not.toHaveBeenCalled();
-  });
-
-  describe('the override is bound to the criteria revision of the held review (design 4.5)', () => {
-    const heldUnder = (revision: string) => ({ ...HOLD, criteriaRevision: revision });
-
-    test('criteria changed since the hold → refused (criteria_changed_since), the hold stays', async () => {
-      readReviewHold.mockResolvedValue(heldUnder(computeCriteriaRevision(criteria)) as never);
-      criteria = { ...criteria, acceptanceCriteria: '["a","新しい条件"]' };
-      const r = await resolveReviewHold({
-        taskId: 5,
-        action: 'override',
-        resolvedBy: 'u',
-        publisher: PUBLISHER,
-      });
-      expect(r).toEqual({ ok: false, reason: 'criteria_changed_since' });
-      expect(clearReviewHold).not.toHaveBeenCalled();
-      expect(recordJuryGateCompletion).not.toHaveBeenCalled();
-      expect(publishAfterReviewOverride).not.toHaveBeenCalled();
-      expect(recordTransition).toHaveBeenCalledWith(
-        expect.objectContaining({
-          cause: 'adversarial_review_override_refused',
-          metadata: expect.objectContaining({ reason: 'criteria_changed_since' }),
-        }),
-      );
-    });
-
-    test('same revision → the override proceeds', async () => {
-      readReviewHold.mockResolvedValue(heldUnder(computeCriteriaRevision(criteria)) as never);
-      const r = await resolveReviewHold({
-        taskId: 5,
-        action: 'override',
-        resolvedBy: 'u',
-        publisher: PUBLISHER,
-      });
-      expect(r).toEqual(expect.objectContaining({ ok: true, outcome: 'publishing' }));
-    });
-
-    test('a hold from before revisions existed binds to the current criteria', async () => {
-      const r = await resolveReviewHold({
-        taskId: 5,
-        action: 'override',
-        resolvedBy: 'u',
-        publisher: PUBLISHER,
-      });
-      expect(r).toEqual(expect.objectContaining({ ok: true }));
-      expect(recordJuryGateCompletion).toHaveBeenCalledWith(
-        expect.objectContaining({ criteriaRevision: computeCriteriaRevision(criteria) }),
-      );
+      action: 'accept',
+      outcome: 'blocked',
+      workflowStatus: 'in_progress',
     });
   });
 });

@@ -4,9 +4,10 @@
  * A task draft at the grain the outside supervisor files at: the request
  * quoted as the purpose, the background with the numbers and task ids behind
  * it, what to do, what is out of scope, the cautions (protected paths,
- * schema), and completion criteria that always say how far to test and that
- * long files are split. With it come similar tasks and a dependency and
- * priority proposal, each with the reason it was proposed.
+ * schema, the supervisor lessons), and completion criteria that always say how
+ * far to test and that long files are split — plus, when every target has to be
+ * handled, that only what was confirmed counts. With it come similar tasks and
+ * a dependency and priority proposal, each with the reason it was proposed.
  *
  * The facts come from the database, not the model, so a task number in the
  * background is one that exists. Writes nothing: the card is confirmed first.
@@ -16,20 +17,22 @@ import { BOUNCE_NUMERATOR_CAUSES } from './status/bounce-rate';
 import { HOLD_LOOKBACK_MS, OVERLAP_EVENTS, describeHolds, holdLine } from './status/status-hold';
 import { taskIdsIn } from './status/status-intent';
 import type { StatusSource } from './status/status-source';
-import { MAX_CRITERIA } from './criteria-text';
+import { loadLessons, type LessonsReader, type SupervisorLessons } from './lessons-source';
+import {
+  COMPLETENESS_CRITERIA,
+  FIXED_CRITERIA,
+  ISOLATION_CAUTION,
+  needsCompletenessCriteria,
+  withFixedCriteria,
+} from './supervisor-draft-criteria';
 
-// NOTE: the same wording as this repository's own task criteria (task 1590):
-// "the changed files' tests and the tests that import them", compared once
-// against the old code, never a whole directory. Kept as one criterion so the
-// jury can check it.
-export const TEST_SCOPE_CRITERION =
-  '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体は実行しない';
-
-/** The file-size rule (COMPONENT_SPLITTING_POLICY.md) as a criterion. */
-export const SPLIT_CRITERION = '300行を超えるファイルに触るときは、300行以内に収まるように分割する';
-
-/** Criteria every supervisor-grade draft carries, in this order. */
-export const FIXED_CRITERIA = [TEST_SCOPE_CRITERION, SPLIT_CRITERION] as const;
+// Re-exported: the criteria moved out (file-size limit) and callers keep their imports.
+export {
+  FIXED_CRITERIA,
+  SPLIT_CRITERION,
+  TEST_SCOPE_CRITERION,
+  withFixedCriteria,
+} from './supervisor-draft-criteria';
 
 /**
  * Bigram-Jaccard score above which a task is shown as similar. Titles of the
@@ -89,19 +92,6 @@ export interface SupervisorDraft {
   description: string;
 }
 
-/**
- * The fixed criteria first, then the rest, without duplicates, at most ten.
- *
- * @param criteria - Criteria in any order / 完了条件
- * @returns The list to file / 起票する完了条件
- */
-export function withFixedCriteria(criteria: readonly string[]): string[] {
-  const rest = criteria
-    .map((c) => c.trim())
-    .filter((c) => c && !FIXED_CRITERIA.includes(c as never));
-  return [...FIXED_CRITERIA, ...[...new Set(rest)]].slice(0, MAX_CRITERIA);
-}
-
 /** Priority from the request's urgency words. */
 function priorityOf(text: string): SupervisorDraft['priority'] {
   const urgent = text.match(/急ぎ|至急|先に|優先して|最優先/);
@@ -109,6 +99,14 @@ function priorityOf(text: string): SupervisorDraft['priority'] {
   const later = text.match(/いつか|後で|あとで|余裕があれば/);
   if (later) return { value: 'low', reason: `依頼文に「${later[0]}」があるため` };
   return { value: 'medium', reason: '依頼文に緊急度を示す言葉がないため' };
+}
+
+// NOTE: Names the document without its path: a path in every description would
+// make every filed task look like it touches the same file.
+function lessonCaution(lessons: SupervisorLessons): string {
+  return lessons.status === 'ok'
+    ? `監督の教訓（task-criteria-writing）: ${lessons.headings.join(' / ')}`
+    : '監督の教訓を読めませんでした。完了条件を人が確かめてください';
 }
 
 function cautionsOf(text: string): string[] {
@@ -198,11 +196,13 @@ async function factsOf(source: StatusSource, ids: number[]): Promise<string[]> {
  *
  * @param source - Where the facts are read from / 事実の読み取り元
  * @param input - The request and what the reader understood of it / 依頼文と読み取り結果
+ * @param deps - Where the supervisor lessons are read from / 教訓の読み取り元
  * @returns The six sections and the proposals / 6節と提案
  */
 export async function buildSupervisorDraft(
   source: StatusSource,
   input: SupervisorDraftInput,
+  deps: { readLessons?: LessonsReader } = {},
 ): Promise<SupervisorDraft> {
   const ids = [...new Set(taskIdsIn(input.text))];
   const similar = await similarTasks(source, input);
@@ -234,7 +234,15 @@ export async function buildSupervisorDraft(
   const purpose = `「${input.text.trim()}」`;
   const doItems = input.doItems.length > 0 ? input.doItems : [input.title];
   const outOfScope = input.outOfScope.length > 0 ? input.outOfScope : ['指定なし'];
-  const cautions = cautionsOf([input.text, ...input.doItems].join('\n'));
+  const cautions = [
+    ...cautionsOf([input.text, ...input.doItems].join('\n')),
+    ISOLATION_CAUTION,
+    lessonCaution(await loadLessons(deps.readLessons)),
+  ];
+  // Only the request itself: background and out-of-scope name other work.
+  const extra = needsCompletenessCriteria([input.title, input.text, ...doItems])
+    ? [...COMPLETENESS_CRITERIA]
+    : [];
   const bg = background.length > 0 ? background : ['DB で確認できた根拠はありません'];
 
   const description = [
@@ -260,8 +268,8 @@ export async function buildSupervisorDraft(
     doItems,
     outOfScope,
     cautions,
-    criteria: withFixedCriteria(input.proposedCriteria),
-    fixedCriteria: [...FIXED_CRITERIA],
+    criteria: withFixedCriteria(input.proposedCriteria, extra),
+    fixedCriteria: [...FIXED_CRITERIA, ...extra],
     similar,
     dependsOn,
     priority: priorityOf(input.text),

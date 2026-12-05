@@ -8,6 +8,7 @@
  *   `unknown` / `note` — what the pause did NOT stop (see theme-pause-inflight).
  * GET  /themes/:id/auto-run  → ThemeAutoRunState + currentTask (head) + activeTasks (head and companions, task 1552)
  *   + awaitingCi (tasks waiting for CI without holding a slot, task 1570; also while idle)
+ *   + awaitingApproval (plans waiting for a human without holding a slot, task 1738; also while idle)
  */
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../config';
@@ -23,10 +24,11 @@ import { ThemeAutoRunScheduler } from '../../services/workflow/auto-run/theme-au
 import { describePauseScope } from '../../services/workflow/auto-run/theme-pause-inflight';
 import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
 import { parseCompanions } from '../../services/workflow/auto-run/parallel/companion-json';
-import { listAwaitingCi } from '../../services/workflow/awaiting-ci-lookup';
+import { readVerifyReviewGate } from '../../services/workflow/verify-review-pending';
 import { logCycleEvent } from '../../services/observability';
 import { isRestartWaitActive } from '../../services/scheduling/auto-restart-merged-code/restart-wait';
 import { HTTP_STATUS } from '../../utils/common/http-status';
+import { loadThemeWaits } from './theme-auto-run-waits';
 
 // Dynamic import so route tests that never load the scheduler stay unaffected.
 async function readPendingUpdateCount(): Promise<number | null> {
@@ -41,6 +43,13 @@ async function readPendingUpdateCount(): Promise<number | null> {
 import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:theme-auto-run');
+
+// Task 1688: added only while a review is pending / held. A failed read leaves it
+// out rather than failing the whole auto-run state.
+async function reviewFields(taskId: number) {
+  const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
+  return verifyReview ? { verifyReview } : {};
+}
 
 export const themeAutoRunRoutes = new Elysia()
 
@@ -74,7 +83,11 @@ export const themeAutoRunRoutes = new Elysia()
           },
         });
         currentTask = task
-          ? { ...task, rework: await loadReworkSummary(state.currentTaskId) }
+          ? {
+              ...task,
+              rework: await loadReworkSummary(state.currentTaskId),
+              ...(await reviewFields(task.id)),
+            }
           : null;
       }
 
@@ -120,20 +133,26 @@ export const themeAutoRunRoutes = new Elysia()
         : [];
       const activeTasks = [
         ...(currentTask
-          ? [{ id: currentTask.id, title: currentTask.title, role: 'head' as const }]
+          ? [
+              {
+                id: currentTask.id,
+                title: currentTask.title,
+                role: 'head' as const,
+                ...(currentTask.verifyReview ? { verifyReview: currentTask.verifyReview } : {}),
+              },
+            ]
           : []),
-        ...companionIds.flatMap((id) => {
-          const row = companionRows.find((r) => r.id === id);
-          return row ? [{ id: row.id, title: row.title, role: 'companion' as const }] : [];
-        }),
+        ...(await Promise.all(
+          companionIds.flatMap((id) => {
+            const row = companionRows.find((r) => r.id === id);
+            if (!row) return [];
+            const entry = { id: row.id, title: row.title, role: 'companion' as const };
+            return [reviewFields(row.id).then((review) => ({ ...entry, ...review }))];
+          }),
+        )),
       ];
 
-      // Task 1570: CI waits that hold no slot. An idle theme holds none, so a
-      // currentTaskId left over from before must not hide its task.
-      const heldIds = new Set(
-        state.status === 'idle' ? [] : [state.currentTaskId, ...companionIds],
-      );
-      const awaitingCi = (await listAwaitingCi(themeId)).filter((e) => !heldIds.has(e.taskId));
+      const waits = await loadThemeWaits(themeId, state, companionIds);
 
       // Auto-run is holding back new work so merged code can activate (task 1562).
       const restartWait = isRestartWaitActive();
@@ -142,7 +161,7 @@ export const themeAutoRunRoutes = new Elysia()
         autoRun: toPublicAutoRunState(state),
         currentTask,
         activeTasks,
-        awaitingCi,
+        ...waits,
         remainingCount,
         restartWait,
         // For 「更新の取り込み待ち N件」; null when the count is unknown.

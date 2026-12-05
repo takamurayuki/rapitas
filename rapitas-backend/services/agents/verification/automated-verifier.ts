@@ -31,8 +31,12 @@ import {
 } from './verifier-changed-files';
 import { formatProject, lintProject, mergeChecks } from './verifier-project-lint';
 import { testProject, typecheckProject } from './verifier-project-typecheck-test';
+import { runNamedTests } from './named-tests';
 import { coverageCheck, tamperCheck } from './verifier-task-gates';
 import { runCatalogChecks } from './check-catalog/catalog-checks';
+import { namedTestMentions } from './check-catalog/docs-checks';
+import { isDocsOnlyChange } from './docs-only-files';
+import { runCiOnlyChecks } from './ci-only-checks';
 import { attachFailureHints } from './check-catalog/failure-hints';
 import type {
   VerificationCheck,
@@ -131,6 +135,21 @@ export async function runAutomatedVerification(
     if (test) testParts.push(test);
     if (format) formatParts.push(format);
   }
+  // An empty or documentation-only diff selects no tests, so there would be no
+  // measurement. Run the tests its plan / criteria name instead (named-tests.ts;
+  // no triage). The docs exemption below is judged from these same inputs.
+  const namedTests = namedTestMentions(
+    options.planContent,
+    options.acceptanceCriteria,
+    options.planConfirmedAbsent,
+  );
+  if (allChanged.length === 0 || isDocsOnlyChange(allChanged)) {
+    const named = await runNamedTests(workdir, [
+      options.planContent,
+      ...(options.acceptanceCriteria ?? []),
+    ]);
+    if (named) testParts.push(named);
+  }
 
   const coverage = coverageCheck(coverageCandidates(workdir, allChanged), options.requireTests);
   const { maybeRunRedStateCheck } = await import('./red-state-check');
@@ -146,7 +165,9 @@ export async function runAutomatedVerification(
   const parity = await ciParityChecks(workdir, allChanged);
   // Task 1602: the checks the real gates run that the scoped commands above
   // cannot see (import-graph, docs-drift, HACK/FIXME ceilings, pre-save dry-run).
-  const catalog = await runCatalogChecks(workdir, allChanged, options.taskId);
+  const catalog = await runCatalogChecks(workdir, allChanged, options.taskId, namedTests);
+  // Task 1686: checks only CI ran before (gitleaks, SQLite compatible suite).
+  const ciOnly = await runCiOnlyChecks(workdir, allChanged, options.preferredBaseBranch);
   // Acceptance self-check (ADVISORY, task 617): criterion↔diff token matching
   // over the FULL diff (criteria may reference docs/config, not just code).
   const acceptance =
@@ -165,6 +186,7 @@ export async function runAutomatedVerification(
     ...(generatedSync ? [generatedSync] : []),
     ...parity,
     ...catalog,
+    ...ciOnly,
     ...hardGateChecks,
     ...(coverage ? [coverage] : []),
     ...(redState ? [redState] : []),
@@ -202,11 +224,13 @@ export async function runAutomatedVerification(
     .map((c) =>
       c.unverifiable
         ? `${c.name}=UNVERIFIED`
-        : !c.ran
-          ? `${c.name}=skip`
-          : c.ok
-            ? `${c.name}=ok`
-            : `${c.name}=NG(${c.errorCount})`,
+        : c.notExecuted
+          ? `${c.name}=未実行`
+          : !c.ran
+            ? `${c.name}=skip`
+            : c.ok
+              ? `${c.name}=ok`
+              : `${c.name}=NG(${c.errorCount})`,
     )
     .join(' / ');
 

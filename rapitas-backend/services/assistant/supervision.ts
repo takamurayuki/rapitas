@@ -23,6 +23,7 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
+import { listInboxHeldTaskIds } from '../supervision/decision-inbox-service';
 
 const logger = createLogger('assistant-supervision');
 
@@ -136,7 +137,11 @@ function common(): Record<string, unknown> {
 }
 
 /** What each category asks the database for. */
-function conditionFor(category: SupervisionCategory, now: Date): Record<string, unknown> {
+function conditionFor(
+  category: SupervisionCategory,
+  now: Date,
+  inboxHeldIds: number[] = [],
+): Record<string, unknown> {
   const notFinished = { notIn: [...TERMINAL] };
 
   switch (category) {
@@ -145,7 +150,11 @@ function conditionFor(category: SupervisionCategory, now: Date): Record<string, 
         ...common(),
         status: notFinished,
         OR: [{ autoRunExcluded: true }, { workflowDisabled: true }],
-        NOT: AUTO_FILED_IDEA,
+        // Tasks the decision inbox holds are reported there; counting them here too doubles them.
+        NOT:
+          inboxHeldIds.length > 0
+            ? [AUTO_FILED_IDEA, { id: { in: inboxHeldIds } }]
+            : AUTO_FILED_IDEA,
       };
     case 'noTheme':
       return { ...common(), status: notFinished, themeId: null };
@@ -182,10 +191,12 @@ function conditionFor(category: SupervisionCategory, now: Date): Record<string, 
  */
 export async function surveyBacklog(): Promise<SupervisionSurvey> {
   const now = new Date();
+  // Best-effort: if the inbox cannot be read, `held` simply keeps its previous (wider) meaning.
+  const inboxHeldIds = await listInboxHeldTaskIds().catch(() => [] as number[]);
 
   const categories = await Promise.all(
     SUPERVISION_CATEGORIES.map(async (category) => {
-      const where = conditionFor(category, now);
+      const where = conditionFor(category, now, inboxHeldIds);
       const [total, tasks] = await Promise.all([
         prisma.task.count({ where }),
         prisma.task.findMany({

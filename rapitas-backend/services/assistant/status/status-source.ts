@@ -1,13 +1,16 @@
 /**
  * StatusSource
  *
- * The reads ラピ's status answers are built from, as one injectable interface.
+ * The reads ラピ's status answers are built from, plus the one write they make
+ * (the record of a status inquiry), as one injectable interface.
  * The real one (`status-prisma-source.ts`) reads the database, the cycle log
  * and the in-memory overlap guard; tests hand in fixed data instead, so the
  * answers can be checked without a database or a log file.
  *
  * Not responsible for composing answers — see `status-answer.ts`.
  */
+import type { AwaitingApprovalEntry } from '../../workflow/awaiting-approval-lookup';
+import type { ImplementerRun } from '../../workflow/code-change-record/bounce-attribution';
 
 /**
  * Most transitions one read returns. The real source keeps the NEWEST rows
@@ -23,6 +26,39 @@ export const MAX_TRANSITIONS = 2000;
  * (plan R4), so this is not a ceiling on "回答待ちの質問は？".
  */
 export const MAX_WAITING_TASKS = 20;
+
+/** Newest log rows of a running execution a status inquiry reads. */
+export const STATUS_LOG_ROWS = 40;
+
+/** The execution that is working on a task right now, with its latest output. */
+export interface RunningAgent {
+  executionId: number;
+  /** `AgentSession.mode`, e.g. `workflow-implementer`. */
+  role: string | null;
+  startedAt: Date | null;
+  /** Oldest first, at most {@link STATUS_LOG_ROWS}. */
+  chunks: Array<{ text: string; at: Date }>;
+}
+
+/** One status conversation between ラピ and a task's agent, as stored. */
+export interface StatusInquiryRecord {
+  version: 1;
+  kind: 'status_inquiry';
+  /** `status:<uuid>` — never the `ask:` prefix the daily report counts. */
+  key: string;
+  taskId: number;
+  executionId: number | null;
+  role: string | null;
+  /** Masked. */
+  question: string;
+  answeredBy: 'rapi';
+  outcome: 'answered' | 'refused' | 'timed_out';
+  reason: 'no_running_agent' | 'read_failed' | 'deadline_passed' | null;
+  /** Masked, as shown. */
+  answerLines: string[];
+  askedAt: string;
+  finishedAt: string;
+}
 
 /** A theme whose auto-run holds slots right now. */
 export interface ThemeSlots {
@@ -73,6 +109,9 @@ export interface AwaitingCiTask {
   since: string;
 }
 
+/** A task whose plan waits for a human. */
+export type AwaitingApprovalTask = AwaitingApprovalEntry;
+
 /** A prerequisite that is not finished. */
 export interface OpenPrerequisite {
   id: number;
@@ -97,7 +136,7 @@ export interface TransitionQuery {
   causePrefixes?: readonly string[];
 }
 
-/** Everything a status answer may read. Every member is injectable. */
+/** Everything a status answer may read or record. Every member is injectable. */
 export interface StatusSource {
   now(): Date;
   listActiveThemes(): Promise<ThemeSlots[]>;
@@ -112,9 +151,13 @@ export interface StatusSource {
   ): Promise<StatusTask[]>;
   /** The newest {@link MAX_TRANSITIONS} matching rows, returned oldest first. / 遷移 */
   listTransitions(query: TransitionQuery): Promise<StatusTransition[]>;
+  /** Implementer runs since `since`, plus the older ones of `taskIds`. / 実装の実行 */
+  listImplementerRuns(query: { taskIds: number[]; since: Date }): Promise<ImplementerRun[]>;
   /** question.md's content, or null when the task has none. / question.md の本文 */
   readQuestion(taskId: number): Promise<string | null>;
   listAwaitingCi(themeId: number): Promise<AwaitingCiTask[]>;
+  /** Approval waits of every theme, idle ones included; throws when unreadable. / 承認待ち */
+  listAwaitingApproval(): Promise<AwaitingApprovalTask[]>;
   openPrerequisites(taskId: number): Promise<OpenPrerequisite[]>;
   /** Every prerequisite, finished or not. / すべての依存先 */
   listPrerequisites(taskId: number): Promise<OpenPrerequisite[]>;
@@ -129,4 +172,8 @@ export interface StatusSource {
   isOverlapHeld(taskId: number): Promise<boolean>;
   /** Unfinished tasks updated since `since`, for the similarity search. / 類似検索の候補 */
   listOpenTasksSince(since: Date): Promise<SimilarCandidate[]>;
+  /** The task's running execution, or null when none runs; reads only. / 実行中の担当 */
+  readRunningAgent(taskId: number): Promise<RunningAgent | null>;
+  /** Store one inquiry; throws when it cannot be written. / 会話の記録 */
+  recordStatusInquiry(record: StatusInquiryRecord): Promise<void>;
 }

@@ -16,13 +16,17 @@ import { isTaskTerminalForQueue } from './queue-terminal-task-guard';
 import { mapToQueueItem } from './queue-item-mapper';
 import { taskVanishedMessage } from './queue-vanished-task-policy';
 import type { QueueItem, WorkflowQueueItemRow } from './workflow-queue.types';
-import { isRestartWaitActive } from '../scheduling/auto-restart-merged-code/restart-wait';
+import { readClaimDecision } from './queue-dequeue-candidate-decision';
+import { logCycleEvent } from '../observability';
+import { isDispatchHeldByRestartWait } from '../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import {
   acquireDequeueCandidate,
   mayNeedCiRepairReservation,
   noteDequeueSkipIfOverlapHeld,
 } from './queue-dequeue-acquire';
 import { isAwaitingThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
+import { isIdleDependencyWait } from './auto-run/parallel/slot/dependency-wait';
+import { isParkedResult } from './auto-run/parallel/parked-mark';
 
 const log = createLogger('workflow-queue');
 
@@ -42,7 +46,9 @@ export async function tryDequeueCandidate(
   maxConcurrency: number,
 ): Promise<QueueItem | null> {
   // A restart wait is draining the running work so merged code can activate; nothing new may start.
-  if (isRestartWaitActive()) return null;
+  if (isDispatchHeldByRestartWait()) return null;
+  // Task 1600: a parked item gave its theme slot back; it waits queued until selection unparks it.
+  if (isParkedResult((candidate as { result?: string | null }).result)) return null;
   const deps = JSON.parse(candidate.dependencies || '[]') as number[];
 
   // Check if all dependency tasks are completed (or cancelled)
@@ -150,6 +156,12 @@ export async function tryDequeueCandidate(
     }
   }
 
+  // Task 1785: a task waiting on a prerequisite without a slot of its own would only be refused.
+  if (await isIdleDependencyWait(prisma, candidate.taskId)) {
+    noteDequeueSkipIfOverlapHeld(candidate.taskId, 'dependency_incomplete');
+    return null;
+  }
+
   // Task 1574: an implementer without a theme slot would only be held again; leave it queued
   // until selection gives it one. Read outside the Serializable transaction on purpose.
   const awaitingThemeSlot = await isAwaitingThemeSlot(prisma, candidate.taskId);
@@ -159,17 +171,47 @@ export async function tryDequeueCandidate(
     return null;
   }
 
-  const updated = await acquireDequeueCandidate(candidate, deps, maxConcurrency, awaitingThemeSlot);
+  // Human-decision check (task 1537): a task that came to wait on a person —
+  // or that a person excluded — after it was selected is not started. GitHub
+  // is read here, outside the transaction; the item stays queued for a later pass.
+  const decision = await readClaimDecision(candidate.taskId);
+  if (decision.blocked) {
+    logCycleEvent('task.dequeue_skipped', {
+      task: candidate.taskId,
+      reason: decision.reason,
+      msg: 'claim refused: the task waits on a human decision or is excluded',
+    });
+    return null;
+  }
+
+  const updated = await acquireDequeueCandidate(
+    candidate,
+    deps,
+    maxConcurrency,
+    awaitingThemeSlot,
+    decision,
+  );
   if (!updated) return null;
   log.info(`[WorkflowQueue] Dequeued task ${candidate.taskId} (item ${candidate.id})`);
   return mapToQueueItem(updated);
 }
 
+/**
+ * Whether a queued item may be offered to CI repair admission or yield resume.
+ *
+ * @param tx - Reservation transaction / 予約のトランザクション
+ * @param item - Queue item; a parked `result` is never ready / キュー項目
+ * @param parentId - Parent of the item's task / 親タスクID
+ * @returns False while a wait holds the item / 待ちがあれば false
+ */
 export async function dependenciesReady(
   tx: Prisma.TransactionClient,
-  item: Pick<WorkflowQueueItem, 'taskId' | 'dependencies' | 'orchestraSessionId'>,
+  item: Pick<WorkflowQueueItem, 'taskId' | 'dependencies' | 'orchestraSessionId'> &
+    Partial<Pick<WorkflowQueueItem, 'result'>>,
   parentId: number | null,
 ) {
+  // Task 1785: a parked or idle prerequisite wait must not stop the theme's other selections.
+  if (isParkedResult(item.result) || (await isIdleDependencyWait(tx, item.taskId))) return false;
   const ids = JSON.parse(item.dependencies || '[]') as number[];
   if (ids.length > 0) {
     const incomplete = await tx.task.count({ where: { id: { in: ids }, status: { not: 'done' } } });

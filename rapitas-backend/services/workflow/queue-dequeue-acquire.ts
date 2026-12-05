@@ -4,6 +4,7 @@ import type { WorkflowQueueItem } from '../../generated/prisma-postgres';
 import { logCycleEvent } from '../observability';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { isQueueThemeRunning } from './queue-theme-guard';
+import { claimStillAllowed, type ClaimDecision } from './queue-dequeue-candidate-decision';
 import {
   canAcquireRepairQueue,
   clearAcquiredRepairReceipt,
@@ -20,6 +21,7 @@ import {
   prepareRepairAcquisition,
 } from './auto-run/ci-wait/ci-repair-preempt-park';
 import { resolveThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
+import { isParkedResult } from './auto-run/parallel/parked-mark';
 import type { WorkflowQueueItemRow } from './workflow-queue.types';
 
 /**
@@ -74,6 +76,7 @@ export async function acquireDequeueCandidate(
   deps: number[],
   maxConcurrency: number,
   awaitingThemeSlot: boolean,
+  decision: ClaimDecision,
 ): Promise<WorkflowQueueItem | null> {
   const acquired = await withReservationTransaction(prisma, async (tx) => {
     // Re-check status (another worker may have acquired it)
@@ -83,6 +86,11 @@ export async function acquireDequeueCandidate(
     if (!current || current.status !== 'queued') {
       return null; // Already acquired by another worker
     }
+    // Task 1600: re-read inside the transaction — a park may have landed after the candidate list
+    // was read. Checked before the repair admission, which would cancel a non-receipt result.
+    if (isParkedResult(current.result)) return null;
+    // The verdict read before the transaction is stale if the task was excluded or changed since.
+    if (!(await claimStillAllowed(tx, candidate.taskId, decision))) return null;
     if (!(await canAcquireRepairQueue(tx, current))) {
       // Overlap-held tasks never write a repair receipt (task 954: this
       // admission check is orthogonal to guardImplementOverlap), so

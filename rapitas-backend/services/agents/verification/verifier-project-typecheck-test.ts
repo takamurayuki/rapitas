@@ -19,8 +19,8 @@ import { isShellSafePath } from './shell-safe-path';
 import { annotateTestCheck } from './test-check-notes';
 import { triageTestFailures } from './test-triage';
 import { buildTriagedTestCheck } from './test-triage-report';
+import { attachTiming, runTimedTests, type TimedRun } from './test-timing/test-file-timing';
 import { runCmd } from './verify-command-runner';
-import { runMeasuredTests } from './verification-test-measurement';
 import { resolveBin, unverifiableCheck } from './verifier-project-lint';
 import { CODE_EXTENSIONS } from './verifier-changed-files';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from './verification-check-types';
@@ -224,37 +224,39 @@ export async function testProject(
   projectRoot: string,
   workdir: string,
   relFiles: string[],
+  // `timeoutMs` and `run` are overridden by tests only.
+  opts: { skipTriage?: boolean; timeoutMs?: number; run?: TimedRun } = {},
 ): Promise<VerificationCheck | null> {
   const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
   const unsafePaths = findUnsafeTestPaths(projectRoot, workdir, relFiles);
   if (commands.length === 0 && unsafePaths.length === 0) return null;
   // One `--isolate` run per command gives every file its own module registry (no mock leaks).
-  const failures: string[] = [];
-  // NOTE: heavy: true (from develop) keeps the scoped test runs in the heavy-command lane.
-  const measured = await runMeasuredTests(
-    commands,
-    projectRoot,
-    TEST_TIMEOUT_MS,
-    (c, cwd, timeoutMs) => runCmd(c, cwd, { timeoutMs, heavy: true }),
-  );
-  for (const { command, res } of measured.runs) {
-    if (res.code === 0) continue;
-    const detail =
-      res.code === 124
-        ? `timed out after ${TEST_TIMEOUT_MS / 1000}s`
-        : (res.stdout || res.stderr).slice(-MAX_DETAIL_CHARS);
-    failures.push(`${command} failed:\n${detail}`);
-  }
+  const { measured, failures, timingNote } = await runTimedTests(commands, projectRoot, {
+    timeoutMs: opts.timeoutMs ?? TEST_TIMEOUT_MS,
+    run: opts.run,
+  });
   const ok = failures.length === 0;
   const notRunTests = findNotRunTests(projectRoot, workdir, relFiles);
   const failed = new Set(measured.runs.filter((r) => r.res.code !== 0).map((r) => r.command));
-  const annotate = (check: VerificationCheck, isCounted = (c: string) => failed.has(c)) =>
-    annotateTestCheck(check, measured.runs, notRunTests, isCounted, unsafePaths);
-  // When tests fail, triage pre-existing vs. new failures so the gate doesn't
-  // block on tests that were already red before this change (RAPITAS_TEST_TRIAGE
-  // defaults on; set to '0' or 'false' to disable).
+  const annotate = (check: VerificationCheck, isCounted = (c: string) => failed.has(c)) => {
+    const measuredCheck = {
+      ...check,
+      failedCount: measured.failedCount,
+      exitCode: measured.exitCode,
+    };
+    const noted = annotateTestCheck(
+      measuredCheck,
+      measured.runs,
+      notRunTests,
+      isCounted,
+      unsafePaths,
+    );
+    return attachTiming(noted, timingNote);
+  };
+  // Triage pre-existing vs. new failures so the gate doesn't block on tests already red
+  // before this change (RAPITAS_TEST_TRIAGE=0|false disables; opts.skipTriage skips it).
   const triageFlag = (process.env.RAPITAS_TEST_TRIAGE ?? '').trim().toLowerCase();
-  if (!ok && triageFlag !== '0' && triageFlag !== 'false') {
+  if (!ok && !opts.skipTriage && triageFlag !== '0' && triageFlag !== 'false') {
     const projectRel = relFiles.map((f) =>
       relative(projectRoot, join(workdir, f)).replace(/\\/g, '/'),
     );

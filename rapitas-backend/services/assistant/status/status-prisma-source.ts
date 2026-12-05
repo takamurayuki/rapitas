@@ -2,15 +2,18 @@
  * StatusPrismaSource
  *
  * The real {@link StatusSource}: the database, the cycle log and the overlap
- * guard's memory. Reads only.
+ * guard's memory. Reads only, except that a status inquiry adds its own
+ * `AssistantAction` row (`recordStatusInquiry`).
  *
- * The scheduler-side helpers (CI lookup, overlap guard) are imported lazily,
+ * The scheduler-side helpers (CI and approval lookups, overlap guard) are imported lazily,
  * so loading ラピ's routes does not pull the whole auto-run graph in with them.
  */
 import { prisma } from '../../../config/database';
 import { parseCompanions } from '../../workflow/auto-run/parallel/companion-json';
 import { listPrerequisites, openPrerequisites } from '../../task/task-dependencies';
+import { loadImplementerRuns } from '../../workflow/code-change-record/bounce-attribution';
 import { cycleLogPathsSince, readCycleEventsFrom } from './cycle-log-reader';
+import { loadRunningAgent, saveStatusInquiry } from './status-inquiry';
 import type {
   SimilarCandidate,
   StatusSource,
@@ -125,6 +128,9 @@ export function createPrismaStatusSource(): StatusSource {
       return rows.reverse();
     },
 
+    listImplementerRuns: (query: { taskIds: number[]; since: Date }) =>
+      loadImplementerRuns(prisma, query),
+
     async readQuestion(taskId: number): Promise<string | null> {
       const row = await prisma.workflowFile.findFirst({
         where: { taskId, fileType: 'question' },
@@ -142,6 +148,11 @@ export function createPrismaStatusSource(): StatusSource {
         title: e.title,
         since: e.since,
       }));
+    },
+
+    async listAwaitingApproval() {
+      const { readAwaitingApproval } = await import('../../workflow/awaiting-approval-lookup');
+      return readAwaitingApproval();
     },
 
     openPrerequisites: (taskId: number) => openPrerequisites(taskId),
@@ -175,5 +186,9 @@ export function createPrismaStatusSource(): StatusSource {
         take: MAX_SIMILAR_CANDIDATES,
       });
     },
+
+    readRunningAgent: (taskId: number) => loadRunningAgent(prisma, taskId),
+
+    recordStatusInquiry: (record) => saveStatusInquiry(prisma, record),
   };
 }

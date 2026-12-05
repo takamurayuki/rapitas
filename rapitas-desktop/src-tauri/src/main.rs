@@ -35,6 +35,8 @@ mod shortcut_config;
 
 mod app_icon;
 mod app_setup;
+mod app_tray;
+mod app_window_events;
 mod browser;
 mod dev_server_wait;
 mod frame_options;
@@ -42,12 +44,14 @@ mod link_webview;
 mod main_window;
 mod pomodoro_float;
 mod quick_capture;
+mod quit;
 mod rapi_float;
 mod shortcuts;
 mod toast;
 mod today_todo;
 mod voice_commands;
 mod window_commands;
+mod window_visibility;
 
 fn main() {
     app_setup::run();

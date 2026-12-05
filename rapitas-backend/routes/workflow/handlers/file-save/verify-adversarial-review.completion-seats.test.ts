@@ -8,6 +8,7 @@
  * verify-adversarial-review.follow-up-record.test.ts.
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
+// Task 1687: a passing verify.md is reviewed while the task sits at in_progress.
 
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -16,7 +17,7 @@ mock.module('../../../../config/logger', () => ({
 const mockPrisma = {
   task: {
     findUnique: mock(() =>
-      Promise.resolve({ workflowStatus: 'verify_done', updatedAt: new Date(0) }),
+      Promise.resolve({ workflowStatus: 'in_progress', updatedAt: new Date(0) }),
     ),
     update: mock(() => Promise.resolve({})),
     updateMany: mock(() => Promise.resolve({ count: 1 })),

@@ -19,6 +19,7 @@ import {
   completionRecordBatchOps,
   onTaskCompleted,
 } from '../notes/deliverables/deliverable-completion';
+import { buildInboxInvalidation } from '../supervision/decision-inbox-ownership';
 
 type PrismaInstance = InstanceType<typeof PrismaClient>;
 
@@ -29,6 +30,13 @@ export interface ManualCompletion {
   /** The one time written to completedAt, updatedAt and the record. */
   completionAt: Date;
   workspaceId: number | null;
+  /**
+   * `autoRunExcluded` when the person set it explicitly; undefined when the
+   * update leaves it alone. A set value writes the decision inbox's
+   * invalidation mark in the same transaction as the task update (task 1537),
+   * so the flag never changes without the record that a person took it over.
+   */
+  explicitAutoRunExcluded?: boolean;
 }
 
 /**
@@ -47,13 +55,22 @@ export async function writeTaskStatusUpdate(
   status: string | undefined,
   completion: ManualCompletion,
 ): Promise<void> {
-  const { completing, completionAt, workspaceId } = completion;
+  const { completing, completionAt, workspaceId, explicitAutoRunExcluded } = completion;
+  const invalidation =
+    explicitAutoRunExcluded === undefined
+      ? null
+      : await buildInboxInvalidation(prisma, taskId, explicitAutoRunExcluded, 'PATCH /tasks/:id');
+  const invalidationOps = invalidation ? [prisma.assistantAction.create(invalidation)] : [];
   // NOTE: atomic by design (acceptance 1) — a failed release also fails the status update.
   // Terminal status: release the theme's currentTaskId in the SAME transaction (task 1009).
   if ((status === 'done' || status === 'cancelled') && typeof prisma.$transaction === 'function') {
     if (typeof prisma.themeAutoRun.findMany === 'function') {
       const recorded = await prisma.$transaction(async (tx) => {
         await tx.task.update(updateArgs);
+        // NOTE: The person's mark goes in this transaction too (task 1537). It was only in
+        // the batch branch below, so a terminal status with the flag lost the mark once
+        // this interactive branch became the real client's path.
+        if (invalidation) await tx.assistantAction.create(invalidation);
         await releaseCurrentTaskIfMatches(tx, taskId, status === 'done' ? 'completed' : 'released');
         const ops =
           completing && tx.taskDeliverableCompletion
@@ -83,6 +100,7 @@ export async function writeTaskStatusUpdate(
       prisma.task.update(updateArgs),
       prisma.themeAutoRun.updateMany(releaseCurrentArgs(taskId)),
       ...recordOps,
+      ...invalidationOps,
     ]);
     // Task 1552: a companion slot lives in JSON, which a batch transaction
     // cannot edit by value; freed right after (best effort, never throws).
@@ -96,7 +114,12 @@ export async function writeTaskStatusUpdate(
     }
     return;
   }
-  await prisma.task.update(updateArgs);
+  if (invalidationOps.length > 0 && typeof prisma.$transaction === 'function') {
+    // Task row first, so the person's mark is ordered after any inbox mark already committed.
+    await prisma.$transaction([prisma.task.update(updateArgs), ...invalidationOps]);
+  } else {
+    await prisma.task.update(updateArgs);
+  }
   await releaseThemeCurrentOnTerminal(prisma, taskId, status);
   if (completing) {
     onTaskCompleted(taskId, 'manual', { recorded: false, completedAt: completionAt, db: prisma });

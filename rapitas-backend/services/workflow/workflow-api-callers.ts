@@ -13,6 +13,7 @@
  * @param model - Model identifier (e.g. "claude-sonnet-4-20250514"). / モデルID
  * @param systemPrompt - System prompt text. / システムプロンプト
  * @param userMessage - User message text. / ユーザーメッセージ
+ * @param onModel - Receives the model the response reports, when it does. / 応答が報告したモデル名の受け口
  * @returns Concatenated text content from the response. / レスポンスのテキスト内容
  * @throws {Error} When the API responds with a non-2xx status. / APIが非2xxを返した場合
  */
@@ -21,6 +22,7 @@ export async function callAnthropicAPI(
   model: string,
   systemPrompt: string,
   userMessage: string,
+  onModel?: (model: string) => void,
 ): Promise<string> {
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -43,7 +45,11 @@ export async function callAnthropicAPI(
     throw new Error(`Anthropic API error (${response.status}): ${errorBody}`);
   }
 
-  const data = (await response.json()) as { content: Array<{ type: string; text: string }> };
+  const data = (await response.json()) as {
+    content: Array<{ type: string; text: string }>;
+    model?: string;
+  };
+  if (data.model) onModel?.(data.model);
   return data.content
     .filter((block) => block.type === 'text')
     .map((block) => block.text)
@@ -58,6 +64,7 @@ export async function callAnthropicAPI(
  * @param systemPrompt - System prompt text. / システムプロンプト
  * @param userMessage - User message text. / ユーザーメッセージ
  * @param endpoint - Optional custom base URL for Azure OpenAI. / Azureカスタムベースurl（省略可）
+ * @param onModel - Receives the model the response reports, when it does. / 応答が報告したモデル名の受け口
  * @returns The first choice's message content. / 最初の選択肢のメッセージ内容
  * @throws {Error} When the API responds with a non-2xx status. / APIが非2xxを返した場合
  */
@@ -67,6 +74,7 @@ export async function callOpenAIAPI(
   systemPrompt: string,
   userMessage: string,
   endpoint?: string,
+  onModel?: (model: string) => void,
 ): Promise<string> {
   const baseUrl = endpoint || 'https://api.openai.com/v1';
   const response = await fetch(`${baseUrl}/chat/completions`, {
@@ -90,7 +98,11 @@ export async function callOpenAIAPI(
     throw new Error(`OpenAI API error (${response.status}): ${errorBody}`);
   }
 
-  const data = (await response.json()) as { choices: Array<{ message: { content: string } }> };
+  const data = (await response.json()) as {
+    choices: Array<{ message: { content: string } }>;
+    model?: string;
+  };
+  if (data.model) onModel?.(data.model);
   return data.choices[0]?.message?.content || '';
 }
 

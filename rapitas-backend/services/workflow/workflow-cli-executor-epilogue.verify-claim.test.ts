@@ -62,9 +62,10 @@ mock.module('./workflow-file-utils', () => ({
   writeWorkflowFile: mock(async () => undefined),
   extractMarkdownFromOutput: () => null,
 }));
-mock.module('./verify-review-pending', () => ({
-  resolveSettledWorkflowState: async () => ({ workflowStatus: 'in_progress' }),
-}));
+// NOTE: The stale mock of './verify-review-pending' (left from the reverted
+// #1726, exporting resolveSettledWorkflowState) was removed: task 1687 adds a
+// real module of that name, and no HTTP review is reserved here, so the real
+// awaitHttpVerifyReview returns at once.
 mock.module('./requirement-replan-guard', () => ({
   requirementReplannedSince: async () => false,
 }));

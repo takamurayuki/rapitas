@@ -6,6 +6,13 @@
 import { describe, test, expect, mock } from 'bun:test';
 import { shouldAutoSelectModel, routeModelForRole } from './role-route-inputs';
 
+// The alias resolution reads the timeline; it must not reach the real database.
+mock.module('../memory/timeline', () => ({
+  appendEvent: async () => ({ id: 1 }),
+  queryEvents: async () => ({ events: [], total: 0, limit: 50, offset: 0 }),
+  deleteEvents: async () => 0,
+}));
+
 describe('shouldAutoSelectModel', () => {
   test("'auto' / null / 空文字は自動選択", () => {
     expect(shouldAutoSelectModel('auto')).toBe(true);
@@ -102,9 +109,10 @@ describe('routeModelForRole', () => {
       unknown,
       Record<string, unknown>,
     ];
-    // capTier stays undefined — an unknown spend lookup must not be read as
-    // "no ceiling" nor invent a new one; it just defers to the existing floor.
-    expect(options.hardCapTier).toBeUndefined();
+    // An unknown spend lookup must not invent a budget ceiling: the only
+    // ceiling left is the implementer's own standard start (task 1757).
+    expect(options.hardCapTier).toBe('standard');
+    expect(r.details.budgetCapTier).toBeNull();
     expect(r.details.budgetSpendUnknown).toBe(true);
     expect(r.details.budgetUnknownReason).toContain('db down');
   });

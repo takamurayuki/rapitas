@@ -17,7 +17,7 @@
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { type TestSuiteGate, GATES, getGate } from './ci-gates';
-import { enforceCoverageFloor } from './coverage-floor';
+import { enforceCoverageFloor, prepareTestCwdRecord } from './coverage-floor';
 import { parseGateManifest, validateManifestFiles } from './gate-manifest-parser';
 import { parseFilesArg } from './parse-files-arg';
 
@@ -141,12 +141,15 @@ function buildEnv(gateEnv?: Record<string, string>): Record<string, string> {
  *
  * @param gate - The test-suite gate to run / 実行するテストスイートゲート
  * @param changedFiles - Changed file paths from git diff, or `null` to run all tests
+ * @param deps - Test seams: backend root and spawn (default: real backend, Bun.spawn) / テスト用の差し込み口
  * @returns The bun test subprocess exit code (0 = all tests passed / skip, non-0 = failure)
  */
-async function runTestSuiteGate(
+export async function runTestSuiteGate(
   gate: TestSuiteGate,
   changedFiles: string[] | null = null,
+  deps: { backendDir?: string; spawn?: typeof Bun.spawn } = {},
 ): Promise<number> {
+  const backendDir = deps.backendDir ?? BACKEND_DIR;
   const manifestPath = resolve(SCRIPTS_DIR, gate.manifest);
 
   let manifestText: string;
@@ -170,7 +173,7 @@ async function runTestSuiteGate(
 
   // NOTE: Drift check generalises the validateFiles() guard from run-sqlite-tests.cjs:48-62
   // to all test-suite gates, including backend-tests which previously had no drift detection.
-  const missing = validateManifestFiles(files, BACKEND_DIR);
+  const missing = validateManifestFiles(files, backendDir);
   if (missing.length > 0) {
     console.error(
       `[run-gate] Drift detected — the following files in ${gate.manifest} do not exist on disk:`,
@@ -207,22 +210,28 @@ async function runTestSuiteGate(
   console.log(`[run-gate] ${gate.description}`);
   console.log(`[run-gate] Running ${filteredFiles.length} test file(s)...`);
 
-  const proc = Bun.spawn(['bun', ...args], {
-    cwd: BACKEND_DIR,
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: buildEnv(gate.env),
-  });
+  // The test process records its own cwd here, for diagnostics if lcov goes missing.
+  const cwdRecord = prepareTestCwdRecord();
+  try {
+    const proc = (deps.spawn ?? Bun.spawn)(['bun', ...args], {
+      cwd: backendDir,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: { ...buildEnv(gate.env), ...cwdRecord.env },
+    });
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) return exitCode;
 
-  const exitCode = await proc.exited;
-  if (exitCode !== 0) return exitCode;
-
-  // Coverage floor applies only to FULL manifest runs — a --files-filtered
-  // subset loads fewer modules, so its percentage cannot be compared to the
-  // floor calibrated against the whole gate suite.
-  if (gate.coverageFloor && filteredFiles.length === files.length) {
-    return enforceCoverageFloor(gate, BACKEND_DIR);
+    // Coverage floor applies only to FULL manifest runs — a --files-filtered
+    // subset loads fewer modules, so its percentage cannot be compared to the
+    // floor calibrated against the whole gate suite.
+    if (gate.coverageFloor && filteredFiles.length === files.length) {
+      const record = cwdRecord.dir ? { dir: cwdRecord.dir, pid: proc.pid } : undefined;
+      return enforceCoverageFloor(gate, backendDir, record);
+    }
+    return 0;
+  } finally {
+    cwdRecord.cleanup();
   }
-  return 0;
 }
 
 /**

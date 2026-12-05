@@ -24,18 +24,15 @@ vi.mock('next-intl', () => ({
 import { RapiAvatar } from '../RapiAvatar';
 import { RapiAvatarDock } from '../RapiAvatarDock';
 
-/** The group carrying the stretch. */
-const stretch = (el: HTMLElement) =>
-  el.querySelector('[data-startle="true"]') as SVGGElement | null;
+/** The layer carrying the stretch. */
+const stretch = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-startle="true"]');
 
 /** The keyframes the drawing carries with it. */
 const keyframes = (el: HTMLElement) => el.querySelector('style')?.textContent ?? '';
 
-/** Every blink in the drawing. */
-const blinks = (el: HTMLElement) =>
-  Array.from(el.querySelectorAll('animate')).filter(
-    (a) => a.getAttribute('attributeName') === 'ry',
-  );
+/** The keyframes the eyes blink with, '' when they hold still. */
+const blink = (el: HTMLElement) =>
+  el.querySelector<HTMLElement>('[data-rapi-motion="blink"]')!.style.animationName;
 
 const eyes = (el: HTMLElement) =>
   Array.from(el.querySelectorAll('ellipse')).filter((e) => e.getAttribute('fill') === '#FFFFFF');
@@ -57,7 +54,7 @@ describe('the drawing', () => {
   it('is driven by CSS, not by SMIL that would never run', () => {
     const { container } = render(<RapiAvatar state="idle" startled startleKey={1} />);
     expect(stretch(container)?.style.animation).toContain('rapi-startle');
-    expect(container.querySelectorAll('animateTransform[data-startle]')).toHaveLength(0);
+    expect(stretch(container)?.querySelectorAll('animate, animateTransform')).toHaveLength(0);
   });
 
   it('carries the keyframes it refers to', () => {
@@ -79,7 +76,8 @@ describe('the drawing', () => {
   // down through the front of it.
   it('grows upward from her base', () => {
     const { container } = render(<RapiAvatar state="idle" startled startleKey={1} />);
-    expect(stretch(container)?.style.transformOrigin).toContain('bottom');
+    // The underside of the body: y 107 of the 120-unit box.
+    expect(stretch(container)?.style.transformOrigin).toBe('50% 89.1667%');
   });
 
   it('runs the stretch once, not forever', () => {
@@ -89,8 +87,9 @@ describe('the drawing', () => {
 
   // Being startled is the opposite of a slow blink.
   it('stops blinking while startled', () => {
+    expect(blink(render(<RapiAvatar state="idle" />).container)).toBe('rapi-blink');
     const { container } = render(<RapiAvatar state="idle" startled startleKey={1} />);
-    expect(blinks(container)).toHaveLength(0);
+    expect(blink(container)).toBe('');
   });
 
   // Taller, not bigger. Growing both ways reads as a zoom; the eyes should
