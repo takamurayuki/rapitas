@@ -32,6 +32,13 @@ mock.module('../../services/memory/concern-backlog-service', () => ({
   normalizeConcernSeverity: (v: unknown) => v ?? 'medium',
 }));
 
+const mockGetConcernSourceStats = mock(() => Promise.resolve([])) as ReturnType<typeof mock>;
+mock.module('../../services/memory/concern-source-hygiene', () => ({
+  getConcernSourceStats: mockGetConcernSourceStats,
+  expireStaleAutoConcerns: mock(() => Promise.resolve(0)),
+  CONCERN_EXPIRY_DAYS: 14,
+}));
+
 const mockCloseIssueForConcern = mock(() => Promise.resolve()) as ReturnType<typeof mock>;
 mock.module('../../services/github/concern-bridge', () => ({
   closeIssueForConcern: mockCloseIssueForConcern,
@@ -162,5 +169,27 @@ describe('POST /concerns', () => {
 
     expect(res.status).toBe(500);
     expect(body.error).toBe('懸念の登録に失敗しました');
+  });
+});
+
+describe('GET /concerns/stats/by-source', () => {
+  it('returns the per-source outcome counts', async () => {
+    const stats = [
+      {
+        source: 'agent',
+        total: 2,
+        open: 1,
+        taskCreated: 1,
+        dismissed: 0,
+        resolved: 0,
+        promotedRate: 0.5,
+      },
+    ];
+    mockGetConcernSourceStats.mockResolvedValue(stats);
+
+    const res = await concernBacklogRoutes.handle(new Request(`${BASE}/stats/by-source`));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(stats);
   });
 });

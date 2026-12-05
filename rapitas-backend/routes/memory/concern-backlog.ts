@@ -7,6 +7,7 @@
  */
 import { Elysia, t } from 'elysia';
 import { createLogger } from '../../config/logger';
+import { getConcernSourceStats } from '../../services/memory/concern-source-hygiene';
 import {
   submitConcern,
   listConcerns,
@@ -52,6 +53,9 @@ export const concernBacklogRoutes = new Elysia()
   )
 
   .get('/concerns/stats', async () => getConcernStats())
+
+  /** Outcome counts per filing source, to find which sources are noise. */
+  .get('/concerns/stats/by-source', async () => getConcernSourceStats())
 
   /** File a new concern (agents + users). */
   .post(
