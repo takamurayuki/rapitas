@@ -242,20 +242,6 @@
       "reason": "continue-on-error: size trend report."
     },
     {
-      "name": "Backend Performance",
-      "workflow": "performance.yml",
-      "job": "backend-performance",
-      "mode": "advisory",
-      "reason": "Measurement report; shared-runner timings are too noisy to block on."
-    },
-    {
-      "name": "Frontend Bundle Size",
-      "workflow": "performance.yml",
-      "job": "frontend-bundle",
-      "mode": "advisory",
-      "reason": "Measurement report; shared-runner timings are too noisy to block on."
-    },
-    {
       "name": "Post Preview Info",
       "workflow": "pr-preview.yml",
       "job": "preview-info",
