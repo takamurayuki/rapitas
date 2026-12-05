@@ -16,8 +16,11 @@ const logger = createLogger('git-operations/pr-create-ops');
 
 // Local git reads/writes; bounds a lock-contention or auth-prompt hang.
 const GIT_OP_TIMEOUT_MS = 60_000;
-// `git push` hits the network.
-const GIT_SLOW_OP_TIMEOUT_MS = 120_000;
+// NOTE: `git push` runs the pre-push hook, which typechecks both packages
+// (~30s idle). Under load it outran the old 120s; the kill then reported a
+// push that had already landed as failed and blocked the task (1800,
+// 2026-12-06). 10 minutes still bounds an auth-prompt hang.
+const GIT_SLOW_OP_TIMEOUT_MS = 600_000;
 
 /** Matches git's various "remote is ahead / you must fetch first" push errors. */
 function isNonFastForwardError(message: string): boolean {
