@@ -248,6 +248,13 @@ statically exported and copied into `rapitas-desktop/public/` (the release
 `frontendDist`). Releases are triggered
 by tags matching `v*`.
 
+On pull requests the build jobs always run and report their required checks, but
+the heavy steps run only when the change can affect the desktop build. Pushes,
+tags and manual runs always do the full build, and so does any pull request whose
+change set cannot be read. A break caused by other backend or frontend sources is
+therefore caught on the push to `develop`/`main`, not on the pull request. The
+path list lives in `scripts/ci/tauri-relevance.cjs`.
+
 ### Web
 
 ```bash
@@ -286,7 +293,7 @@ the standard Next.js build.
 | File size | `file-size.yml` | Per-file line limits with a ratchet baseline |
 | HACK/FIXME ceilings | `todos-check.yml` | ADR-0004 |
 | Markdown lint | `markdownlint.yml` | Advisory |
-| Tauri build | `tauri-build.yml` | 4 platforms; tag-driven release |
+| Tauri build | `tauri-build.yml` | 4 platforms (PRs: Linux and Windows, heavy steps only for relevant changes); tag-driven release |
 
 Which of these block a merge is defined in one place, `.github/quality-gates.json`
 (`required` / `advisory`); branch protection and the auto-merge both read it.
