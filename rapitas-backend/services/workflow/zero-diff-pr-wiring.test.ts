@@ -479,3 +479,22 @@ test('同じ検証を並行して処理しても完了遷移は1件だけ', asyn
   expect(rows.filter((r) => r.cause === 'conflict_resolution_completed')).toHaveLength(1);
   expect(await taskState(params.taskId)).toEqual({ status: 'done', workflowStatus: 'completed' });
 });
+
+test('CLI の PR 未作成処理はブロック理由を遷移1件に記録する', async () => {
+  const { task, session } = await fixture();
+  const { blockVerifyWithoutRequiredPr } = await import('./workflow-cli-executor-pr-missing-block');
+  await blockVerifyWithoutRequiredPr({
+    taskId: task.id,
+    workflowStatus: 'in_progress',
+    actor: 'verifier',
+    sessionId: session.id,
+    prError: '',
+  });
+  expect(await taskState(task.id)).toEqual({ status: 'blocked', workflowStatus: 'in_progress' });
+  const rows = await db.workflowTransition.findMany({ where: { taskId: task.id } });
+  expect(rows.map((row) => row.cause)).toEqual(['verify_pr_not_created']);
+  expect(JSON.parse(rows[0].metadata!)).toMatchObject({
+    reason: 'PRが作成されませんでした',
+    taskStatusTo: 'blocked',
+  });
+});

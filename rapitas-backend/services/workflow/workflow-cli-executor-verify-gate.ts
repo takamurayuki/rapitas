@@ -16,7 +16,6 @@ import { RequirementReplanHeldError } from '../../middleware/error-handler';
 import type { ZeroDiffVerifyValidation } from './zero-diff-pr-verify-claim';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import type { TransitionActor } from './transition-recorder';
-import { blockTaskOrRecordReason } from './blocked-write-support';
 import { evaluateCompletionGate } from './completion-gate';
 import {
   isAwaitingRequiredMerge,
@@ -30,6 +29,7 @@ import {
 } from './workflow-cli-executor-helpers';
 import { waitForInFlightPr, PR_CREATION_IN_FLIGHT_ERROR } from './pr-in-flight-wait';
 import * as finalizeStep from './verify-gate-finalize';
+import { blockVerifyWithoutRequiredPr } from './workflow-cli-executor-pr-missing-block';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -243,25 +243,13 @@ export async function resolveVerifyPhaseStatus(params: {
           '[WorkflowCLIExecutor] verify passed with NO diff (already implemented) — completing WITHOUT a PR.',
         );
       } else if (prRequested && !prSatisfied) {
-        // Verify passed but no PR was produced — do NOT complete. Keep the
-        // task actionable (blocked) so "完了" always implies a PR.
-        await blockTaskOrRecordReason(
-          prisma,
-          {
-            taskId,
-            cause: 'verify_pr_not_created',
-            reason: prError || 'PRが作成されませんでした',
-            actor: transition.role as TransitionActor,
-            phase: 'verify',
-            source: 'workflow-cli-executor-verify-gate',
-            sessionId: session.id,
-            rowStatus: { fromStatus: currentWfStatus, toStatus: currentWfStatus },
-            invariantViolation: true,
-            invariantMessage:
-              '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
-          },
-          log,
-        );
+        await blockVerifyWithoutRequiredPr({
+          taskId,
+          workflowStatus: currentWfStatus,
+          actor: transition.role as TransitionActor,
+          sessionId: session.id,
+          prError,
+        });
         phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
         // Fail CLOSED on an unreadable automation policy: it cannot prove the
         // merge is NOT required, and a wrong completion is irreversible whereas
