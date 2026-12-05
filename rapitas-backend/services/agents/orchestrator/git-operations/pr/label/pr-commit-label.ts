@@ -55,6 +55,8 @@ const LABEL_PRIORITY: readonly PrLabel[] = [
   'chore',
 ];
 
+import { commitSafeTitle } from '../../../../../../utils/common/task-commit-subject';
+
 const CONVENTIONAL_SUBJECT = /^([a-z]+)(?:\([^()]*\))?!?: \S/;
 
 // git folds newlines and trims the subject, so both sides are compared normalised.
@@ -72,7 +74,11 @@ export function autoCommitSubjectsFor(prTitle: string): string[] {
   if (!match) return [];
   const [, taskId, taskTitle] = match;
   // Workflow / post-execution commits use the first form, the approval path the second.
-  return [`feat(task-${taskId}): ${taskTitle}`, `feat: ${taskTitle}`];
+  // Older commits kept the title as written; newer ones use the commitlint-safe title.
+  const safe = commitSafeTitle(taskTitle);
+  const subjects = [`feat(task-${taskId}): ${taskTitle}`, `feat: ${taskTitle}`];
+  if (safe !== taskTitle) subjects.push(`feat(task-${taskId}): ${safe}`, `feat: ${safe}`);
+  return subjects;
 }
 
 function topLabel(subjects: string[]): PrLabel | null {

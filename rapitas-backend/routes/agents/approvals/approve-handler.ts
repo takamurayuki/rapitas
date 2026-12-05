@@ -7,6 +7,7 @@
  */
 
 import { Elysia, t } from 'elysia';
+import { commitSafeTitle } from '../../../utils/common/task-commit-subject';
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { NotFoundError, ValidationError, parseId } from '../../../middleware/error-handler';
@@ -132,7 +133,7 @@ export const approveRoutes = new Elysia()
         const workDir = proposedChanges.workingDirectory;
         const commitResult = await orchestrator.commitChanges(
           workDir,
-          `feat: ${task.title}`,
+          `feat: ${commitSafeTitle(task.title)}`,
           task.title,
         );
 
