@@ -15,6 +15,15 @@
  */
 import { describe, expect, test, beforeEach, mock } from 'bun:test';
 
+// Keeps the companion context off the real database.
+mock.module('../../config/database', () => ({
+  ensureDatabaseConnection: () => Promise.resolve(),
+  prisma: {
+    userSettings: { findFirst: async () => null },
+    project: { findMany: async () => [] },
+  },
+}));
+
 /** What the model was handed. */
 let sent: { systemPrompt?: string; content: string }[] = [];
 /** The reply the stub returns. */

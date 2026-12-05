@@ -163,29 +163,15 @@ export function buildRoadmapMessage(input: {
   projects: NamedRef[];
   answers?: RoadmapAnswer[];
   today: Date;
-  /** The standing self-introduction, when one is set. / 自己紹介 */
-  profile?: string | null;
-  /** How they work and what they value, when written. / 人となり */
-  character?: string | null;
+  /** What is known about the user (buildCompanionContext). / 利用者の前提 */
+  context?: string;
 }): string {
   const parts = [`今日の日付: ${isoDay(input.today)}`];
-  // Before the request, and labelled. Unlabelled, the model reads the
+  // Before the request, and labelled: unlabelled, the model reads the
   // introduction as part of what was asked for and plans a career summary
-  // instead of a job search. Omitted entirely when empty — a heading with
-  // nothing under it reads as "this person has no situation", which is
-  // worse than saying nothing at all.
-  const profile = input.profile?.trim();
-  if (profile) parts.push(`この人について（毎回の前提。聞き直さないこと）:\n${profile}`);
-  // Kept as its own section rather than appended to the facts. Merged, it
-  // reads as more constraints and a preference becomes a requirement —
-  // "人数の多い場が苦手" should shape which roles are proposed, not rule
-  // out every step that involves other people.
-  const character = input.character?.trim();
-  if (character) {
-    parts.push(
-      `この人の進め方・価値観（何を良しとするか。計画の形をこれに合わせること）:\n${character}`,
-    );
-  }
+  // instead of a job search. Omitted entirely when empty.
+  const context = input.context?.trim();
+  if (context) parts.push(context);
   parts.push(
     `既存のテーマ:\n${list(input.themes)}`,
     `既存のプロジェクト:\n${list(input.projects)}`,
