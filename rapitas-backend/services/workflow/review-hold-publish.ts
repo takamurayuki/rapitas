@@ -76,6 +76,8 @@ export async function publishAfterReviewOverride(
         }) as Awaited<ReturnType<OverridePublisher['performAutoCommitAndPR']>>,
     );
 
+  // NOTE(merge #1732): outcome handling lives in publish/publication-settle.ts. develop's inline
+  // changes here (guarded blocked writes via blockTaskOrRecordReason) must be reflected there.
   return settlePublication({
     taskId,
     verifyContent,

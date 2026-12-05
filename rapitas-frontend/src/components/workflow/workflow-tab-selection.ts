@@ -28,6 +28,10 @@ export interface WorkflowTabSelectionOptions {
   effectiveStatus?: string | null;
   /** Changed files in the implementation summary. / 変更ファイル数 */
   changedFileCount?: number;
+  /** An implementer ran at some point, whatever the status is now. / 実装が走ったか */
+  implementerRan?: boolean | null;
+  /** Resolving commits were found on another PR. / 相手のPRの解消コミットがある */
+  hasConflictWork?: boolean;
 }
 
 // Statuses at which implementation has started even before any file changed.
@@ -59,13 +63,21 @@ export function selectWorkflowTabs<T extends WorkflowTabLike>(
     tabHasContent,
     effectiveStatus,
     changedFileCount = 0,
+    implementerRan,
+    hasConflictWork = false,
   }: WorkflowTabSelectionOptions,
 ): T[] {
   return allTabs.filter((t) => {
     // One rule for every mode, disabled tasks included: they implement too. A
-    // task sent back to an earlier status still shows what was already changed.
+    // task sent back to an earlier status still shows what was done, even with no
+    // change on its own branch (a conflict resolution pushes to another PR).
     if (t.id === 'implement') {
-      return IMPLEMENTING_STATUSES.has(effectiveStatus ?? '') || changedFileCount > 0;
+      return (
+        implementerRan === true ||
+        hasConflictWork ||
+        IMPLEMENTING_STATUSES.has(effectiveStatus ?? '') ||
+        changedFileCount > 0
+      );
     }
     if (t.id === 'question') return hasPendingQuestion;
     if (!workflowDisabled) return true;

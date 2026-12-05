@@ -18,10 +18,11 @@ import { performAutoCommitAndPR, isNoChangeCompletion } from '../../workflow-aut
 import { resolveLandingMode } from '../../../../services/workflow/automation-policy';
 import { shouldDeferCompletionForCi } from '../../../../services/workflow/completion-gate';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
+import { holdForMissingPr } from './verify-pr-not-created-hold';
 import { handleVerifyGateBlocked } from './verify-commit-pr-gate-blocked';
 import { runVerifyCompletionSideEffects } from './verify-commit-pr-side-effects';
 import { holdPublishWait } from '../../../../services/workflow/github-outage/publish-wait';
-import { blockForMissingPr, resolvePrPublication } from './verify-commit-pr-publish-outcome';
+import { resolvePrPublication } from './verify-commit-pr-publish-outcome';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -199,7 +200,24 @@ export async function runVerifyCommitPrPipeline(params: {
     } else if (noChangeCompletion) {
       await finalize('verify_no_change_confirmed');
     } else if (prRequested && !prSatisfied) {
-      await blockForMissingPr(taskId, autoCommitPRResult);
+      // Verify passed but no PR was produced — do NOT complete. Keep the task
+      // actionable (blocked) and surface why, so "完了" always implies a PR.
+      const reason =
+        pr?.error || commit?.error || autoCommitPRResult.error || 'PRが作成されませんでした';
+      await holdForMissingPr(taskId, reason, {
+        commit: commit?.success,
+        prError: pr?.error,
+        error: autoCommitPRResult.error,
+      });
+      log.warn(
+        {
+          taskId,
+          prError: pr?.error,
+          commitOk: commit?.success,
+          error: autoCommitPRResult.error,
+        },
+        '[Workflow] verify passed but no PR created — NOT completing (completion requires a PR).',
+      );
     } else {
       // CI-gated completion: when changes land via a PR, completion is NOT at
       // PR creation — `pr` mode completes when the PR's CI goes green, `merge`

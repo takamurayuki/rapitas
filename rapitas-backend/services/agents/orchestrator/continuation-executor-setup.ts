@@ -21,6 +21,7 @@ import {
   type LogChunkManager,
 } from './execution-helpers';
 import { buildContinuationAgentConfig } from './continuation-agent-config';
+import { stopExecutionHeartbeat } from './execution-heartbeat';
 
 const logger = createLogger('continuation-executor');
 
@@ -233,6 +234,11 @@ export async function releaseContinuationResources(
       logger.warn({ err, executionId, step: name }, '[ContinuationExecutor] Release step failed');
     }
   };
+  // A superseding run (a resume of the same row) owns the timer once it has replaced this state.
+  const registered = ctx.activeExecutions.get(executionId);
+  if (!registered || registered === agentInfo.state) {
+    await step('heartbeat', () => stopExecutionHeartbeat(executionId));
+  }
   await step('logCleanup', () => logManager?.cleanup());
   await step('flush', () => fileLogger.flush());
   ctx.activeExecutions.delete(executionId);

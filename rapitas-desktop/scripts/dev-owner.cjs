@@ -12,6 +12,13 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const vk = require('../../scripts/process-kill/verified-kill.cjs');
+const {
+  recordSpawnIdentitySync,
+  identityFields,
+  resolveOwnerToken,
+  pidFileIdentity,
+  summarizePidFileKill,
+} = require('./dev-owner-identity.cjs');
 
 /** Exit handlers have ~5 s after a console window closes; kills get 4 s of it. */
 const CLEANUP_KILL_BUDGET_MS = 4_000;
@@ -171,32 +178,6 @@ Get-CimInstance Win32_Process -Filter "${filter}" | ForEach-Object { $b=''; if (
 }
 
 /**
- * Record a child's exact identity (birth and exe) right after spawn, so a
- * later restart can stop the old backend by it. Read while the child runs
- * (our handle keeps its PID from being reused); a child that has already
- * exited records nothing, and is then never killed by PID.
- *
- * @param {import('child_process').ChildProcess | null} child - Child / 子プロセス
- * @param {(pid: number) => object | null} [read] - Identity reader / 身元の読み取り
- * @returns {object | null} Recorded identity / 記録した身元
- */
-function recordSpawnIdentitySync(child, read = vk.readIdentitySync) {
-  return vk.recordSpawnIdentitySync(child, read);
-}
-
-/**
- * PID-file fields proving which process the PID was: the exact identity read
- * at spawn, or nothing (then the file is never used to kill).
- *
- * @param {number} pid - Child pid / 子の PID
- * @returns {{birth?: string, exe?: string}} Fields / 項目
- */
-function identityFields(pid) {
-  const id = vk.spawnIdentity(pid);
-  return id ? { birth: id.birth, exe: id.exe } : {};
-}
-
-/**
  * Stop a child dev.js spawned, with its tree, after checking its PID is still
  * the child (exact identity recorded at spawn). Without a verified identity it
  * never kills by PID: only a live child is stopped through its own handle,
@@ -255,49 +236,15 @@ function killProcessTree(child, opts) {
 }
 
 /**
- * This dev.js's owner token, read once at startup. Null (and a warning) when
- * the identity cannot be read: servers then start without an owner and keep
- * their old parent watch.
+ * PID ファイルの身元を照合して停止し、ルートと全子孫の結果を返す。
  *
- * @param {(pid: number) => object | null} [read] - Identity reader / 身元の読み取り
- * @returns {string | null} Token / トークン
+ * @param {object} info - PID ファイルの内容
+ * @param {{source: string, tree?: boolean, backendPolicy?: string, deps?: object}} opts - 停止条件
+ * @returns {{result: string, failed: boolean, targets: object[]}} 停止結果
  */
-function resolveOwnerToken(read = vk.readIdentitySync) {
-  try {
-    const me = read(process.pid);
-    if (me && me.birth && me.exe)
-      return vk.formatOwnerToken({ pid: process.pid, birth: me.birth, exe: me.exe });
-  } catch {}
-  console.warn('  Could not read this dev.js identity; servers will not watch their owner.');
-  return null;
-}
-
-/**
- * Identity for a PID file that dev.js wrote, or null for a file that proves
- * nothing.
- *
- * @param {{pid: number, birth?: string, exe?: string}} info - File / ファイルの内容
- * @returns {object | null} Identity / 身元
- */
-function pidFileIdentity(info) {
-  if (!info || !Number.isInteger(info.pid)) return null;
-  // NOTE: Only an exact birth plus exe proves the PID (task 1575, Q1); files
-  // with just a spawn time (startedAt / spawnedAtMs) are legacy and never killed.
-  if (typeof info.birth === 'string' && /^\d+$/.test(info.birth) && info.exe)
-    return { pid: info.pid, birth: info.birth, exe: info.exe };
-  return null;
-}
-
-/**
- * Kill the process a PID file recorded, only while its identity still matches.
- *
- * @param {object} info - PID file content / PID ファイルの内容
- * @param {{source: string, tree?: boolean, deps?: object}} opts - Context / 文脈
- * @returns {'killed' | 'gone' | 'refused' | 'legacy'} Outcome / 結果
- */
-function killPidFileProcess(info, opts) {
+function killPidFileProcessDetailed(info, opts) {
   const identity = pidFileIdentity(info);
-  if (!identity) return 'legacy';
+  if (!identity) return { result: 'legacy', failed: false, targets: [] };
   const report = runKill(
     {
       targets: [{ ...identity, spec: 'pid-file' }],
@@ -311,8 +258,12 @@ function killPidFileProcess(info, opts) {
     },
     opts.deps,
   );
-  const t = report.targets.find((x) => x.pid === info.pid);
-  return t ? (t.result === 'pending' ? 'refused' : t.result) : 'gone';
+  return summarizePidFileKill(identity.pid, report);
+}
+
+/** 起動や再起動の呼び出し側には従来どおりルートの結果を返す。 */
+function killPidFileProcess(info, opts) {
+  return killPidFileProcessDetailed(info, opts).result;
 }
 
 module.exports = {
@@ -325,6 +276,7 @@ module.exports = {
   resolveOwnerToken,
   pidFileIdentity,
   killPidFileProcess,
+  killPidFileProcessDetailed,
   recordSpawnIdentitySync,
   identityFields,
   ALLOW_OWN_BACKEND: vk.ALLOW_OWN_BACKEND,

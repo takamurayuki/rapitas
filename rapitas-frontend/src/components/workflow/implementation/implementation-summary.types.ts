@@ -35,6 +35,16 @@ export interface ImplementationVerification {
   }[];
 }
 
+/** What a conflict-resolution task did on the other pull request. */
+export interface ImplementationConflict {
+  prNumber: number;
+  pullRequest: { number: number; url: string } | null;
+  status: 'found' | 'not_found' | 'unreadable';
+  commits: { sha: string; subject: string; committedAt: string; isMerge: boolean }[];
+  files: ImplementationFile[];
+  filesError: 'objects_missing' | 'remerge_failed' | null;
+}
+
 export interface ImplementationSummary {
   taskId: number;
   files: {
@@ -55,4 +65,7 @@ export interface ImplementationSummary {
   branch: string | null;
   pullRequest: { number: number; url: string; state: string; ciStatus: string } | null;
   verification: ImplementationVerification | null;
+  /** Optional: an older backend does not send it. / 旧バックエンドは返さない */
+  implementerRan?: boolean | null;
+  conflict?: ImplementationConflict | null;
 }

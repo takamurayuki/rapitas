@@ -123,14 +123,21 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     expect(mockReviewDiffAdversarially).toHaveBeenCalledTimes(1);
     expect(mockWriteBlockedStatusDurable).toHaveBeenCalledTimes(1);
     expect(mockNotifyRecoveryBlocked).toHaveBeenCalledTimes(1);
-    expect(mockRecordTransition).toHaveBeenCalledWith(
+    // The row is written with the hold, from the reason the durable write is given.
+    expect(mockWriteBlockedStatusDurable).toHaveBeenCalledWith(
       expect.objectContaining({
-        cause: 'adversarial_review_failed',
-        metadata: expect.objectContaining({
-          recoveryOutcome: 'recovery_already_used',
-          recoveryExhausted: true,
+        reason: expect.objectContaining({
+          cause: 'adversarial_review_failed',
+          metadata: expect.objectContaining({
+            recoveryOutcome: 'recovery_already_used',
+            recoveryExhausted: true,
+          }),
         }),
       }),
+    );
+    // No second row for the same stop through the recorder.
+    expect(mockRecordTransition).not.toHaveBeenCalledWith(
+      expect.objectContaining({ cause: 'adversarial_review_failed' }),
     );
     expect((result as { workflowStatus?: string }).workflowStatus).not.toBe('completed');
   });
@@ -188,14 +195,21 @@ describe('handleSaveFile — 履歴汚染リカバリ（worktree再構築）', (
     expect(mockAttemptVerifyRepair).not.toHaveBeenCalled();
     expect(mockWriteBlockedStatusDurable).toHaveBeenCalledTimes(1);
     expect(mockNotifyRecoveryBlocked).toHaveBeenCalledTimes(1);
-    expect(mockRecordTransition).toHaveBeenCalledWith(
+    // The row is written with the hold, from the reason the durable write is given.
+    expect(mockWriteBlockedStatusDurable).toHaveBeenCalledWith(
       expect.objectContaining({
-        cause: 'verification_gate_failed',
-        metadata: expect.objectContaining({
-          recoveryOutcome: 'recovery_already_used',
-          recoveryExhausted: true,
+        reason: expect.objectContaining({
+          cause: 'verification_gate_failed',
+          metadata: expect.objectContaining({
+            recoveryOutcome: 'recovery_already_used',
+            recoveryExhausted: true,
+          }),
         }),
       }),
+    );
+    // No second row for the same stop through the recorder.
+    expect(mockRecordTransition).not.toHaveBeenCalledWith(
+      expect.objectContaining({ cause: 'verification_gate_failed' }),
     );
     expect((result as { workflowStatus?: string }).workflowStatus).not.toBe('completed');
   });

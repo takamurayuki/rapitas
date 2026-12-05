@@ -658,6 +658,9 @@
       "blocked": "Blocked"
     },
     "taskCard": {
+      "copyTaskId": "Copy task ID",
+      "taskIdCopied": "Copied",
+      "taskIdLabel": "Task ID",
       "retryFailed": "Failed to switch to retry",
       "protectedBadge": "Protected task (cannot delete)",
       "recurringBadge": "Recurring task",
@@ -4546,7 +4549,6 @@
     "typeBug": "Bug",
     "typeRefactor": "Refactor",
     "typeSecurity": "Security",
-    "typePerf": "Performance",
     "typeOther": "Other",
     "severityUrgent": "Urgent",
     "severityHigh": "High",
@@ -6954,7 +6956,7 @@
         "interrupted": "Interrupted"
       },
       "unverifiable": "The verification is unconfirmed",
-      "stale": "Stale result (HEAD has moved since)",
+      "stale": "Stale result (the code has changed since)",
       "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
       "testPassed": "Test cases passed: {count}",
       "testPassedUnrecorded": "Test cases passed: not recorded",
@@ -6984,6 +6986,15 @@
         "backend": "backend",
         "frontend": "frontend"
       }
+    },
+    "conflict": {
+      "title": "Worked on another pull request",
+      "titleNoLink": "Worked on another pull request, #{number}",
+      "commitsTitle": "Commits made while the implementation ran",
+      "commitsNote": "May include other pushes from the same period",
+      "filesTitle": "Files changed to resolve (difference from the automatic merge)",
+      "noFiles": "No difference from the automatic merge",
+      "filesError": "The resolution changes could not be read"
     }
   },
   "rapiAvatar": {
@@ -7287,6 +7298,7 @@
         "awaitingCi": "Waiting for CI",
         "awaitingApproval": "Awaiting approval",
         "task": "Task",
+        "agent": "Agent activity",
         "hold": "Why it is stopped",
         "questions": "Waiting questions",
         "ci": "CI results",

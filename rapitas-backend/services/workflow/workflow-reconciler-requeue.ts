@@ -10,6 +10,8 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { isPublishWaitParked } from './github-outage/publish-wait-records';
 import { recordTransition } from './transition-recorder';
+import { writeBlockedTaskWithReason } from './blocked-task-write';
+import { isBlockedTaskConflict } from './blocked-write-support';
 import { MAX_ORPHAN_REQUEUE_AGE_MS, ORPHAN_REQUEUE_EXHAUSTED_CAUSE } from './blocked-task-policy';
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
 import { readTaskAwaitingCi } from './awaiting-ci-lookup';
@@ -101,22 +103,24 @@ export async function requeueOrphanTasks(
       // pipeline instead. workflowStatus is intentionally left unchanged —
       // requeueBlockedTasks' own reset (blocked_auto_retry) is what resets it
       // to 'draft', preserving that existing artifact-reuse behavior.
-      await prisma.task.update({
-        where: { id: t.id },
-        data: { status: 'blocked', updatedAt: new Date() },
-      });
-      await recordTransition({
-        taskId: t.id,
-        fromStatus: t.workflowStatus,
-        toStatus: t.workflowStatus ?? 'draft',
-        actor: 'system',
-        cause: ORPHAN_REQUEUE_EXHAUSTED_CAUSE,
-        metadata: { reason: 'orphan_requeue_attempts_exhausted', attempts },
-      }).catch(() => {});
-      log.info(
-        { taskId: t.id, attempts, wf: t.workflowStatus },
-        '[reconciler] Orphan requeue budget exhausted -> blocked (joins blocked-task retry/escalation pipeline)',
-      );
+      try {
+        await writeBlockedTaskWithReason(prisma, {
+          taskId: t.id,
+          cause: ORPHAN_REQUEUE_EXHAUSTED_CAUSE,
+          reason: 'orphan_requeue_attempts_exhausted',
+          actor: 'system',
+          source: 'workflow-reconciler-requeue',
+          rowStatus: { fromStatus: t.workflowStatus, toStatus: t.workflowStatus ?? 'draft' },
+          metadata: { attempts },
+        });
+        log.info(
+          { taskId: t.id, attempts, wf: t.workflowStatus },
+          '[reconciler] Orphan requeue budget exhausted -> blocked (joins blocked-task retry/escalation pipeline)',
+        );
+      } catch (err) {
+        // A task that changed since it was read is left for the next pass; the rest still heal.
+        if (!isBlockedTaskConflict(err)) throw err;
+      }
       continue;
     }
 

@@ -28,7 +28,10 @@ export interface WorkflowViewerProps {
   workflowMode?: WorkflowMode | null;
   complexityScore?: number | null;
   workflowModeOverride?: boolean;
-  /** Effective state — already OR'd with global UserSettings by the caller. */
+  /**
+   * Effective state — already OR'd with global UserSettings by the caller.
+   * No longer hides the approve action (see isPlanAwaitingApproval).
+   */
   autoApprovePlan?: boolean;
   /** Where the effective ON state originates. Optional informational hint. */
   autoApprovePlanSource?: 'task' | 'global' | 'subtask-global';
@@ -65,7 +68,6 @@ export default function WorkflowViewer({
   onPlanApprovalRequest,
   onStatusChange,
   onWorkflowModeChange,
-  autoApprovePlan = false,
   className = '',
   criticRejectionPhase = null,
   workflowDisabled = false,
@@ -123,6 +125,8 @@ export default function WorkflowViewer({
     workflowDisabled,
     effectiveStatus,
     changedFileCount: implementation.summary?.files.items.length ?? 0,
+    implementerRan: implementation.summary?.implementerRan,
+    hasConflictWork: !!implementation.summary?.conflict?.commits.length,
     files,
     tabStatus,
     activeTab,
@@ -134,14 +138,12 @@ export default function WorkflowViewer({
     onVerifyReviewChange?.(verifyReview);
   }, [verifyReview, onVerifyReviewChange]);
 
-  // Show the approval banner/button during plan_created — UNLESS auto-approve is
-  // effective, in which case the plan is approved automatically and no manual
-  // approval prompt should appear.
+  // NOTE: Shown even with auto-approve on. An auto-approved plan leaves
+  // plan_created at once, so a plan still here was held for a person (protected
+  // glob, schema change, broad declaration…) — hiding the button left task 1791
+  // with no way to approve it (2026-12-05).
   const isPlanAwaitingApproval =
-    tabStatus.plan &&
-    effectiveStatus === 'plan_created' &&
-    !!onPlanApprovalRequest &&
-    !autoApprovePlan;
+    tabStatus.plan && effectiveStatus === 'plan_created' && !!onPlanApprovalRequest;
 
   // Approval button within plan tab
   const showApprovalButton = activeTab === 'plan' && isPlanAwaitingApproval;

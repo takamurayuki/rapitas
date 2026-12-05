@@ -15,6 +15,7 @@ import {
   type ValidationResult,
 } from './phase-output-validator';
 import type { MeasuredVerification } from './verify-claim';
+import type { ZeroDiffVerifyValidation } from './zero-diff-pr-verify-claim';
 import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
 
 const execAsync = promisify(exec);
@@ -153,10 +154,13 @@ export async function validateOutputWithMeasured(
   outputFile: string,
   content: string,
   planContent?: string,
-): Promise<ValidationResult> {
-  const measured =
-    outputFile === 'verify'
-      ? await (await import('./verify-claim-loader')).loadMeasuredVerification(taskId, content)
-      : undefined;
-  return validateOutput(outputFile, content, planContent, measured);
+): Promise<ZeroDiffVerifyValidation> {
+  if (outputFile !== 'verify') return validateOutput(outputFile, content, planContent);
+  const measured = await (
+    await import('./verify-claim-loader')
+  ).loadMeasuredVerification(taskId, content);
+  const validation = validateVerify(content, planContent, measured);
+  if (validation.ok) return validation;
+  const { allowZeroDiffTestsNotRun } = await import('./zero-diff-pr-verify-claim');
+  return allowZeroDiffTestsNotRun(taskId, content, planContent, measured, validation);
 }

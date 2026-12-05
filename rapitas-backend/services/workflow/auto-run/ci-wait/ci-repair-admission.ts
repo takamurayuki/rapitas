@@ -25,9 +25,9 @@ import {
   logRepairWaiting,
   replaceableReservation,
 } from './ci-repair-handoff';
+import { NOT_RECORD_ONLY } from '../../record-only-causes';
 
 export { ReservationChanged, withReservationTransaction } from '../../repair-queue-acquire';
-
 type Tx = Prisma.TransactionClient;
 export const CI_REPAIR_CAUSE = 'ci_repair';
 export const CI_REPAIR_PRIORITY = 60;
@@ -112,7 +112,7 @@ export async function pendingRepairs(tx: Tx, themeId?: number): Promise<Workflow
     )
       continue;
     const transition = await tx.workflowTransition.findFirst({
-      where: { taskId: item.taskId, ...(admission ? { cause: CI_REPAIR_CAUSE } : {}) },
+      where: { taskId: item.taskId, ...(admission ? { cause: CI_REPAIR_CAUSE } : NOT_RECORD_ONLY) },
       orderBy: { id: 'desc' },
     });
     if (transition?.cause !== CI_REPAIR_CAUSE) continue;

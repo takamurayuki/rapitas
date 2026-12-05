@@ -5,6 +5,7 @@
  * candidate whose wait still holds never takes a slot (task 1600), then the
  * parallel-safety filter or the open-PR deferral (task 573 B) picks one, and a
  * chosen candidate whose parked wait ended is claimed before it is returned.
+ * A long-refused any-scoped task narrows the candidates first (task 1777).
  * Split out of auto-run-selection.ts (file-size limit). Not responsible for
  * reading or ordering the candidates.
  */
@@ -22,6 +23,7 @@ import {
   type ParkedGate,
   type ParkedSelectionDeps,
 } from './parallel/parked-selection';
+import { planSoloDrain } from './parallel/solo-drain/solo-drain';
 
 /** Fields of a candidate the walk reads. */
 export interface PickCandidate {
@@ -35,6 +37,8 @@ export interface PickOptions {
   parallelFilter?: ParallelFilter;
   scopeOverlap?: ScopeOverlapContext;
   parked?: ParkedSelectionDeps;
+  /** Clock of the solo wait (task 1777); tests only. / テスト用の時計 */
+  now?: () => Date;
 }
 
 /**
@@ -93,6 +97,17 @@ export async function pickSelectableCandidate(
   themeId: number,
   eligible: PickCandidate[],
   options: PickOptions = {},
+): Promise<SelectionResult> {
+  const solo = await planSoloDrain(prisma, themeId, eligible, options);
+  if (solo.refusal) return solo.refusal;
+  return solo.settle(await walkCandidates(prisma, themeId, solo.pool, options));
+}
+
+async function walkCandidates(
+  prisma: PrismaClient,
+  themeId: number,
+  eligible: PickCandidate[],
+  options: PickOptions,
 ): Promise<SelectionResult> {
   let gate: ParkedGate;
   try {

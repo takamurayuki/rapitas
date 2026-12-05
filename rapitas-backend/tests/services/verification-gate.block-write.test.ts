@@ -111,7 +111,11 @@ describe('verification gate — reason row', () => {
     rowCreate.mockImplementation(() => Promise.reject(new Error('insert failed')));
     const outcome = await run();
     expect(outcome.ok).toBe(false);
-    expect(rowCreate).toHaveBeenCalledTimes(2);
+    // Two hold attempts, then the recorder's two tries at keeping the unheld reason.
+    const failed = rowCreate.mock.calls.map(
+      (c) => JSON.parse(c[0].data.metadata as string).blockWriteFailed === true,
+    );
+    expect(failed).toEqual([false, false, true, true]);
     await flushNotification();
     expect(createNotification).toHaveBeenCalledTimes(1);
   });
@@ -133,7 +137,11 @@ describe('blockTaskForVerification — durable write fault injection', () => {
     const outcome = await run();
     expect(outcome.ok).toBe(false);
     expect(taskUpdate).toHaveBeenCalledTimes(2);
-    expect(rowCreate).not.toHaveBeenCalled();
+    // No hold row: only the reason is kept, and it must never read as a hold.
+    expect(rowCreate).toHaveBeenCalledTimes(1);
+    const kept = JSON.parse(rowCreate.mock.calls[0][0].data.metadata as string);
+    expect(kept).toMatchObject({ blockWriteFailed: true });
+    expect(kept.taskStatusTo).toBeUndefined();
     // FAIL-CLOSED ESCALATION: the loop-stopping write never landed — a human
     // must be notified instead of the task silently staying un-blocked.
     await flushNotification();

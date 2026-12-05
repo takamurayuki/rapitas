@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import type { ReplanReviewResult } from './requirement-replan-review';
+import { writeBlockedTaskWithReason } from './blocked-task-write';
+import { isBlockedTaskConflict } from './blocked-write-support';
+import { REQUIREMENT_REVIEW_INTERVENTION_CAUSE } from './blocked-write-causes';
 import { PROCESS_INSTANCE_ID } from './verification-job-store';
 
 const AUTOMATIC_REQUEST_KEY = 'automatic';
@@ -222,9 +225,19 @@ export async function parkRequirementReviewForIntervention(
   taskId: number,
   reviewedUpdatedAt: Date,
 ): Promise<boolean> {
-  const updated = await models(db).task.updateMany({
-    where: { id: taskId, status: 'in-progress', updatedAt: reviewedUpdatedAt },
-    data: { status: 'blocked' },
-  });
-  return updated.count === 1;
+  try {
+    await writeBlockedTaskWithReason(db, {
+      taskId,
+      cause: REQUIREMENT_REVIEW_INTERVENTION_CAUSE,
+      reason: '要件レビューの結果が得られないため、人の確認を待って停止しました',
+      actor: 'system',
+      phase: 'verify',
+      source: 'requirement-review-claim',
+      expected: { status: 'in-progress', updatedAt: reviewedUpdatedAt },
+    });
+    return true;
+  } catch (err) {
+    if (isBlockedTaskConflict(err)) return false;
+    throw err;
+  }
 }

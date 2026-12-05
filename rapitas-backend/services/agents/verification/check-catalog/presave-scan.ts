@@ -8,7 +8,8 @@
  * (routes/workflow/workflow-auto-commit-presave.ts) imports them from here.
  * Not responsible for staging, committing, or the tamper/scope checks.
  */
-import { readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prisma } from '../../../../config';
 
@@ -87,12 +88,20 @@ export async function scanForSecrets(gitCwd: string, files: string[]): Promise<s
     }
     if (!TEXT_EXT_RE.test(rel)) continue;
     const abs = join(gitCwd, rel);
+    let handle: FileHandle | undefined;
     try {
-      const info = await stat(abs);
+      // Check and read through one handle, so the file cannot be swapped in between.
+      // O_NONBLOCK: open now precedes the type check and must not hang on a FIFO
+      // (the constant is undefined on Windows).
+      handle = await open(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      const info = await handle.stat();
       if (!info.isFile() || info.size > SECRET_SCAN_MAX_BYTES) continue;
-      if (SECRET_CONTENT_RE.test(await readFile(abs, 'utf8'))) hits.push(rel);
+      if (SECRET_CONTENT_RE.test(await handle.readFile('utf8'))) hits.push(rel);
     } catch {
       // Deleted or unreadable paths carry nothing to leak.
+    } finally {
+      // A failed close must not turn a finished scan into an error.
+      await handle?.close().catch(() => {});
     }
   }
   return hits;
