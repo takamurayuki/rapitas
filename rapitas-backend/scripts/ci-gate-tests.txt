@@ -275,3 +275,7 @@ scripts/test-child-env.test.ts
 utils/common/keyring-guard.test.ts
 utils/common/keyring-guard.call-sites.test.ts
 utils/common/keyring-guard.linux.test.ts
+
+# Task 1795: reads the real supervisor lesson document, so a removed heading or a
+# document over the size bound stops here instead of only in the advisory suite
+services/assistant/lessons-source.test.ts
