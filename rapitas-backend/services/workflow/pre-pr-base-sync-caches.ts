@@ -1,14 +1,12 @@
 /**
  * PrePrBaseSyncCaches
  *
- * Removes the frontend's Next.js build output from a task worktree before the
- * pre-PR base sync. The verify phase's runtime check leaves `.next` built for
- * the tree it saw; once base is merged in (or a merge is aborted) that output
- * no longer matches the sources. The re-verify's runtime check then spends its
- * whole health-check window recompiling against the stale cache (task 1801,
- * 2026-12-06), and the pre-push typecheck, which includes `.next/dev/types`,
- * fails in seconds (task 1654, same night).
- * Not responsible for any other generated output.
+ * Removes the route types Next.js generated in a task worktree before the
+ * pre-PR base sync. The verify phase's runtime check leaves `.next/dev/types`
+ * describing the tree it saw; once base is merged in (or a merge is aborted)
+ * they no longer match the sources, and the pre-push typecheck, whose tsconfig
+ * includes them, fails in seconds (task 1654, 2026-12-06).
+ * Not responsible for the compile cache, which it deliberately keeps.
  */
 import { join } from 'path';
 import { createLogger } from '../../config/logger';
@@ -22,11 +20,14 @@ async function removeDir(path: string): Promise<void> {
   await rm(path, { recursive: true, force: true });
 }
 
-/** Next.js output directories under the frontend package; all are rebuilt on demand. */
-export const NEXT_BUILD_DIRS = ['rapitas-frontend/.next', 'rapitas-frontend/.next-tauri'];
+// NOTE: Only the generated types go. Removing all of `.next` threw away the
+// Turbopack cache, and the cold compile of "/" took ~142s against the runtime
+// check's 120s window, so every re-verify after a base sync failed (task 1800).
+/** Generated route-type directories; Next.js writes them again on the next start. */
+export const NEXT_BUILD_DIRS = ['rapitas-frontend/.next/dev/types', 'rapitas-frontend/.next/types'];
 
 /**
- * Delete the Next.js build output in a worktree. Never throws: a directory that
+ * Delete the generated Next.js route types in a worktree. Never throws: a directory that
  * cannot be removed is logged and left for the caller's normal path.
  *
  * @param gitCwd - Task worktree root / タスクの worktree のルート
@@ -43,7 +44,7 @@ export async function clearNextBuildCaches(
       await remove(join(gitCwd, dir));
       cleared.push(dir);
     } catch (err) {
-      log.warn({ err, gitCwd, dir }, '[base-sync] could not clear Next.js build output');
+      log.warn({ err, gitCwd, dir }, '[base-sync] could not clear Next.js route types');
     }
   }
   return cleared;

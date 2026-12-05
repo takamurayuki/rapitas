@@ -1,9 +1,10 @@
 /**
  * pre-pr-base-sync-caches.test.ts
  *
- * Tests that the pre-PR base sync clears stale Next.js build output before it
- * merges, so the re-verify and the pre-push typecheck never read a cache built
- * for another tree. Uses a throwaway temp directory and injected git stubs.
+ * Tests that the pre-PR base sync clears stale Next.js route types before it
+ * merges, so the pre-push typecheck never reads types built for another tree,
+ * while the compile cache survives so the re-verify's runtime check stays warm.
+ * Uses a throwaway temp directory and injected git stubs.
  */
 import { describe, it, expect, mock, afterEach } from 'bun:test';
 import { mkdtemp, mkdir, writeFile, rm, stat } from 'fs/promises';
@@ -23,6 +24,9 @@ async function worktreeWithNextOutput(): Promise<string> {
   const types = join(root, 'rapitas-frontend', '.next', 'dev', 'types');
   await mkdir(types, { recursive: true });
   await writeFile(join(types, 'routes.d.ts'), 'type AppRoutes = "/stale"');
+  const cache = join(root, 'rapitas-frontend', '.next', 'dev', 'cache');
+  await mkdir(cache, { recursive: true });
+  await writeFile(join(cache, 'turbopack.bin'), 'warm');
   await mkdir(join(root, 'rapitas-frontend', 'src'), { recursive: true });
   await writeFile(join(root, 'rapitas-frontend', 'src', 'keep.ts'), 'export {}');
   return root;
@@ -35,10 +39,12 @@ const exists = (path: string) =>
   );
 
 describe('clearNextBuildCaches', () => {
-  it('removes .next and leaves the sources alone', async () => {
+  it('removes the route types and keeps the compile cache and the sources', async () => {
     const root = await worktreeWithNextOutput();
     await clearNextBuildCaches(root);
-    expect(await exists(join(root, 'rapitas-frontend', '.next'))).toBe(false);
+    const next = join(root, 'rapitas-frontend', '.next');
+    expect(await exists(join(next, 'dev', 'types'))).toBe(false);
+    expect(await exists(join(next, 'dev', 'cache', 'turbopack.bin'))).toBe(true);
     expect(await exists(join(root, 'rapitas-frontend', 'src', 'keep.ts'))).toBe(true);
   });
 
@@ -50,13 +56,15 @@ describe('clearNextBuildCaches', () => {
   });
 });
 
-describe('syncBaseIntoBranch clears stale build output', () => {
-  it('removes .next before the merge, so the re-verify builds from the merged tree', async () => {
+describe('syncBaseIntoBranch clears stale route types', () => {
+  it('removes the route types before the merge and keeps the compile cache', async () => {
     const root = await worktreeWithNextOutput();
+    let typesAtMerge: boolean | null = null;
     let cacheAtMerge: boolean | null = null;
     const runGit: BaseSyncDeps['runGit'] = async (args) => {
       if (args[0] === 'merge') {
-        cacheAtMerge = await exists(join(root, 'rapitas-frontend', '.next'));
+        typesAtMerge = await exists(join(root, 'rapitas-frontend', '.next', 'dev', 'types'));
+        cacheAtMerge = await exists(join(root, 'rapitas-frontend', '.next', 'dev', 'cache'));
         return 'Merge made by the ort strategy.';
       }
       if (args[0] === 'diff') return 'a.ts';
@@ -73,6 +81,7 @@ describe('syncBaseIntoBranch clears stale build output', () => {
       },
     });
     expect(result.status).toBe('clean');
-    expect(cacheAtMerge).toBe(false);
+    expect(typesAtMerge).toBe(false);
+    expect(cacheAtMerge).toBe(true);
   });
 });

@@ -5,7 +5,11 @@
  * open/close calls injected so every case runs on any OS.
  */
 import { describe, it, expect } from 'bun:test';
+import { closeSync, openSync } from 'fs';
+import { join } from 'path';
 import { checkKeyringAccess, KEYRING_FD_LIMIT, KEYRING_FD_PROBE_COUNT } from './keyring-guard';
+
+const GUARD_PATH = join(import.meta.dir, 'keyring-guard.ts');
 
 /** Fake descriptor table: `open` returns the given numbers in order. */
 function fakeTable(next: (index: number) => number) {
@@ -88,7 +92,23 @@ describe('checkKeyringAccess', () => {
     expect(attempted).toEqual(table.opened);
   });
 
+  // NOTE: Runs in a fresh process. The gate suite runs ~160 files in one process
+  // and its descriptor count is not this module's to assert: three extra test
+  // files pushed it past 1024 on Linux CI and failed this case for an unrelated
+  // PR (#1979, task 1803). The descriptors held below reproduce that pressure.
   it('works with the real open/close on the host platform', () => {
-    expect(checkKeyringAccess()).toEqual({ allowed: true });
+    const held: number[] = [];
+    if (process.platform === 'linux') {
+      for (let i = 0; i < KEYRING_FD_LIMIT; i += 1) held.push(openSync('/dev/null', 'r'));
+    }
+    try {
+      const script = `import { checkKeyringAccess } from ${JSON.stringify(GUARD_PATH)};
+console.log(JSON.stringify(checkKeyringAccess()));`;
+      const run = Bun.spawnSync([process.execPath, '-e', script], { stderr: 'pipe' });
+      expect(run.exitCode).toBe(0);
+      expect(JSON.parse(run.stdout.toString().trim())).toEqual({ allowed: true });
+    } finally {
+      for (const fd of held) closeSync(fd);
+    }
   });
 });
