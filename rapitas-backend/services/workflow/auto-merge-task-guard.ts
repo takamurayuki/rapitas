@@ -157,6 +157,8 @@ export interface PreMergeDeps {
   }) => Promise<PrDecisionSnapshot>;
   /** In-app approval records (task 1742); omitted = the production read. */
   hasAppApproval?: AppApprovalReader;
+  /** Whether plan auto-approve stands in for the person; omitted = the production read. */
+  autoApprovesProtected?: (taskId: number) => Promise<boolean>;
 }
 
 const defaultPreMergeDeps: PreMergeDeps = {
@@ -189,7 +191,10 @@ export async function checkPreMergeDecision(
     const { protectedFilesStillAwaiting, hasAppApproval } =
       await import('../supervision/decision-inbox-pr-approval');
     const read = deps.hasAppApproval ?? ((key) => hasAppApproval(prisma, key));
-    if ((await protectedFilesStillAwaiting(state, target, read)).length > 0)
+    // NOTE: 2026-12-05 user decision — auto-approve on stands in for the person.
+    const { protectedAutoApproved } = await import('./auto-merge-protected-auto-approve');
+    const waiting = (await protectedFilesStillAwaiting(state, target, read)).length > 0;
+    if (waiting && !(await protectedAutoApproved(state, target.taskId, deps.autoApprovesProtected)))
       return { ok: false, reason: 'awaiting_human_approval' };
     headSha = state.headSha;
   } catch {
