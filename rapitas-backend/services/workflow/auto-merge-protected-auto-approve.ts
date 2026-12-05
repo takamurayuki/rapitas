@@ -16,6 +16,10 @@ import { PROTECTED_AUTO_APPROVED_CAUSE } from './record-only-causes';
 import { recordTransition } from './transition-recorder';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
 import { hasStandingChangesRequest } from '../supervision/decision-inbox-pr-state';
+import {
+  protectedFilesStillAwaiting,
+  type AppApprovalReader,
+} from '../supervision/decision-inbox-pr-approval';
 import type { PrDecisionState } from '../supervision/decision-inbox-types';
 
 /**
@@ -90,4 +94,26 @@ async function recordOnce(target: ProtectedMergeTarget, headSha: string): Promis
   } catch (err) {
     log.warn({ err, taskId, prNumber }, '[auto-merge] could not record the auto-approval');
   }
+}
+
+/**
+ * Whether a PR must still wait for a person: it touches protected paths that no
+ * person approved, and auto-approve does not stand in (2026-12-05 user decision).
+ *
+ * @param state - The PR's current state / PRの現在の状態
+ * @param pr - Task, PR number and repository / 対象のタスクとPR
+ * @param readApproval - In-app approval reader / アプリ内承認の読み取り
+ * @param readAutoApprove - Setting reader (tests) / 自動承認の設定の読み取り
+ * @returns True when the merge must wait / マージを待たせるなら true
+ * @throws When the approval records cannot be read; the caller holds / 承認記録を読めない場合
+ */
+export async function protectedPrHeld(
+  state: PrDecisionState,
+  pr: { taskId: number; prNumber: number; repository: string },
+  readApproval: AppApprovalReader,
+  readAutoApprove?: (taskId: number) => Promise<boolean>,
+): Promise<boolean> {
+  const files = await protectedFilesStillAwaiting(state, pr, readApproval);
+  if (files.length === 0) return false;
+  return !(await protectedAutoApproved(state, { ...pr, files }, readAutoApprove));
 }

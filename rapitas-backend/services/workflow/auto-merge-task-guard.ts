@@ -188,14 +188,10 @@ export async function checkPreMergeDecision(
   try {
     const state = await deps.fetchState(target);
     if (state.state !== 'OPEN' || !state.headSha) return { ok: false, reason: 'lookup_failed' };
-    const { protectedFilesStillAwaiting, hasAppApproval } =
-      await import('../supervision/decision-inbox-pr-approval');
+    const { hasAppApproval } = await import('../supervision/decision-inbox-pr-approval');
     const read = deps.hasAppApproval ?? ((key) => hasAppApproval(prisma, key));
-    // NOTE: 2026-12-05 user decision — auto-approve on stands in for the person.
-    const { protectedAutoApproved } = await import('./auto-merge-protected-auto-approve');
-    const files = await protectedFilesStillAwaiting(state, target, read);
-    const auto = { ...target, files };
-    if (files.length > 0 && !(await protectedAutoApproved(state, auto, deps.autoApprovesProtected)))
+    const { protectedPrHeld } = await import('./auto-merge-protected-auto-approve');
+    if (await protectedPrHeld(state, target, read, deps.autoApprovesProtected))
       return { ok: false, reason: 'awaiting_human_approval' };
     headSha = state.headSha;
   } catch {
