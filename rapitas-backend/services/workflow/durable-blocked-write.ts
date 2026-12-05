@@ -1,10 +1,3 @@
-import {
-  writeBlockedTask,
-  writeBlockedTaskWithReason,
-  type BlockedTaskReason,
-  type BlockedTaskWriteInput,
-} from './blocked-task-write';
-import { isBlockedTaskConflict, recordUnheldBlockReason } from './blocked-write-support';
 /**
  * Durable Blocked-Status Write
  *
@@ -16,6 +9,12 @@ import { isBlockedTaskConflict, recordUnheldBlockReason } from './blocked-write-
  * helper retries once, and on continued failure escalates via a Notification
  * so a human intervenes instead of the loop silently repeating.
  */
+import {
+  writeBlockedTaskWithReason,
+  type BlockedTaskReason,
+  type BlockedTaskWriteInput,
+} from './blocked-task-write';
+import { isBlockedTaskConflict, recordUnheldBlockReason } from './blocked-write-support';
 import { prisma } from '../../config/database';
 import type { createLogger } from '../../config/logger';
 
@@ -35,12 +34,12 @@ export interface DurableBlockWriteOptions {
     message: string;
   };
   /**
-   * Why the task is blocked. When given, the hold and its WorkflowTransition row are written in
-   * one transaction (task 1667); omitted, the legacy reason-less write is used.
+   * Why the task is blocked; the hold and its WorkflowTransition row are written in one
+   * transaction (task 1667).
    * `expected` holds the task to an earlier read: once it has changed, the hold is withdrawn.
-   * ブロック理由（指定時は理由の行と同一トランザクションで書く）
+   * ブロック理由（理由の行と同一トランザクションで書く）
    */
-  reason?: BlockedTaskReason & Pick<BlockedTaskWriteInput, 'expected'>;
+  reason: BlockedTaskReason & Pick<BlockedTaskWriteInput, 'expected'>;
 }
 
 /**
@@ -55,12 +54,11 @@ export async function writeBlockedStatusDurable(
   options: DurableBlockWriteOptions,
 ): Promise<boolean> {
   const { taskId, log, source, notification, reason } = options;
-  const cause = reason ? { cause: reason.cause } : {};
+  const cause = { cause: reason.cause };
   let lastError: unknown;
   const attempt = async () => {
     try {
-      if (reason) await writeBlockedTaskWithReason(prisma, { taskId, ...reason });
-      else await writeBlockedTask(prisma, taskId);
+      await writeBlockedTaskWithReason(prisma, { taskId, ...reason });
       return true;
     } catch (err) {
       lastError = err;
@@ -72,7 +70,7 @@ export async function writeBlockedStatusDurable(
 
   // The task moved past the read the caller decided on: that change wins, so this is neither
   // retried nor escalated as a failed write. The decision is still kept on record.
-  if (reason?.expected && isBlockedTaskConflict(lastError)) {
+  if (reason.expected && isBlockedTaskConflict(lastError)) {
     log.warn(
       { taskId, source, ...cause },
       `[${source}] task changed since it was read — not blocking`,
@@ -90,7 +88,7 @@ export async function writeBlockedStatusDurable(
   );
   // The decision stays on record (latest-row vetoes and cause counts) even though the hold did
   // not land. A caller that recorded the cause itself already has that row.
-  if (reason && !reason.alreadyRecordedCause) {
+  if (!reason.alreadyRecordedCause) {
     await recordUnheldBlockReason({ taskId, ...reason }, lastError);
   }
   // Dynamic import mirrors the pre-existing orchestrator pattern (avoids a

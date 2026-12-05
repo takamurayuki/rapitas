@@ -4,6 +4,7 @@ import { stagedSeverity } from "../eslint-shared.mjs";
 import noRawPrismaInsensitive from "./eslint-rules/no-raw-prisma-insensitive.mjs";
 import noUnscopedPrNumberLookup from "./eslint-rules/no-unscoped-pr-number-lookup.mjs";
 import noUnguardedTaskDelete from "./eslint-rules/no-unguarded-task-delete.mjs";
+import noDirectBlockedWrite from "./eslint-rules/no-direct-blocked-write.mjs";
 import preferTestEachForSimilar from "./eslint-rules/prefer-test-each-for-similar.mjs";
 import requireValidatedIdParam from "./eslint-rules/require-validated-id-param.mjs";
 
@@ -13,6 +14,7 @@ const localPlugin = {
     "no-raw-prisma-insensitive": noRawPrismaInsensitive,
     "no-unscoped-pr-number-lookup": noUnscopedPrNumberLookup,
     "no-unguarded-task-delete": noUnguardedTaskDelete,
+    "no-direct-blocked-write": noDirectBlockedWrite,
     "prefer-test-each-for-similar": preferTestEachForSimilar,
     "require-validated-id-param": requireValidatedIdParam,
   },
@@ -62,6 +64,7 @@ export default [
       "local/no-raw-prisma-insensitive": "error",
       "local/no-unscoped-pr-number-lookup": "error",
       "local/no-unguarded-task-delete": "error",
+      "local/no-direct-blocked-write": "error",
       "local/require-validated-id-param": "error",
     },
   },
@@ -78,6 +81,15 @@ export default [
     plugins: { local: localPlugin },
     rules: {
       "local/no-unguarded-task-delete": "off",
+    },
+  },
+  // Exclude the blocked-hold writer itself — it writes the reason row in the same
+  // transaction, and every other path must call it to block a task.
+  {
+    files: ["services/workflow/blocked-task-write.ts"],
+    plugins: { local: localPlugin },
+    rules: {
+      "local/no-direct-blocked-write": "off",
     },
   },
   // Exclude getInsensitiveMode() definition itself — it is the correct reference implementation.
@@ -125,6 +137,8 @@ export default [
       // Tests mock the client and assert on `task.delete` being called (or NOT
       // called) — those assertions are how the guard is proven.
       "local/no-unguarded-task-delete": "off",
+      // Tests set up blocked rows and assert on mocked task writes.
+      "local/no-direct-blocked-write": "off",
       "local/require-validated-id-param": "off",
       "local/prefer-test-each-for-similar": "warn",
     },
