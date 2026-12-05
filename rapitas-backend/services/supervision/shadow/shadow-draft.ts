@@ -13,6 +13,7 @@ import {
   type AnswerChooser,
   type RapiAnswer,
 } from '../../assistant/evidence/answer-question';
+import { invalidChoiceOf } from '../../assistant/evidence/choice-format';
 import { wrapEvidenceForPrompt } from '../../assistant/evidence/evidence-render';
 import { gatherDecisionEvidence } from '../../assistant/evidence/gather-decision-evidence';
 import {
@@ -44,11 +45,12 @@ const FREE_TEXT_PROMPT = [
 /** Hex SHA-256 of a question text. */
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
-const variantOf = (a: Pick<RapiAnswer, 'outcome' | 'reason' | 'selections' | 'decisionText'>) => ({
+const variantOf = (a: RapiAnswer): ShadowVariant => ({
   outcome: a.outcome,
   reason: a.reason ?? null,
   selections: a.selections,
   text: a.decisionText.slice(0, SHADOW_TEXT_MAX_CHARS),
+  ...(a.invalidChoice ? { invalidChoice: a.invalidChoice } : {}),
 });
 
 const escalate = (reason: NonNullable<RapiAnswer['reason']>): ShadowVariant => ({
@@ -117,13 +119,18 @@ async function draftFreeText(input: DraftInput, deps: ShadowAnswerDeps): Promise
           messages: [{ role: 'user', content }],
         })
       ).content);
+  let raw: string;
   let text: string;
   try {
-    text = (await chooser({ systemPrompt: FREE_TEXT_PROMPT, prompt })).trim();
+    raw = await chooser({ systemPrompt: FREE_TEXT_PROMPT, prompt });
+    // Inside the try: a response without text is a model failure, not a crash.
+    text = raw.trim();
   } catch {
     return escalate('model_unavailable');
   }
-  if (!text) return escalate('invalid_choice');
+  if (!text) {
+    return { ...escalate('invalid_choice'), invalidChoice: invalidChoiceOf('empty_output', raw) };
+  }
   return {
     outcome: 'answered',
     reason: null,
