@@ -16,7 +16,6 @@ import { createLogger } from '../../../config/logger';
 import { resolveTaskWorkflowState } from '../../task/task-resolver';
 import { logCycleEvent } from '../../observability';
 import { stopTaskTreeAgents } from '../../agents/stop-task-agents';
-import { writeBlockedTask } from '../blocked-task-write';
 import { COOLDOWN_MS, MAX_TASK_WALL_MS } from './auto-run-selection';
 import { setCurrentTask } from './theme-auto-run-service';
 import { releaseThemeSlot, retrackThemeSlot } from './parallel/theme-active-set';
@@ -78,10 +77,9 @@ export async function forceStopOverWallBudget(p: HangBackstopStop): Promise<void
   await stopTaskTreeAgents(p.taskId);
   // Read the row BEFORE the blocked write so the transition carries the pre-stop status.
   const wallBudgetState = await resolveTaskWorkflowState(p.taskId);
-  await writeBlockedTask(p.prisma, p.taskId).catch(() => {});
-  // Task 793: leave a transition row so retro analysis can tell why it went blocked.
+  // Task 793: the row written with the hold lets retro analysis tell why it went blocked.
   // Task 1166: flag a never-executed (queue-wait) block so the reconciler skips the draft reset.
-  await recordHangBackstopBlock(p.taskId, wallBudgetState, wallMinutes, p.neverExecuted);
+  await recordHangBackstopBlock(p.prisma, p.taskId, wallBudgetState, wallMinutes, p.neverExecuted);
   // Task 1552: the stop above is already per task (stopTaskTreeAgents); the
   // release frees only this task's slot when companions share the theme.
   await releaseThemeSlot(

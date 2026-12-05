@@ -1,4 +1,3 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
 import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
 /**
  * FileSave Verify Commit/PR Pipeline
@@ -19,7 +18,7 @@ import { performAutoCommitAndPR, isNoChangeCompletion } from '../../workflow-aut
 import { resolveLandingMode } from '../../../../services/workflow/automation-policy';
 import { shouldDeferCompletionForCi } from '../../../../services/workflow/completion-gate';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
-import { markLatestExecutionFailed } from './shared';
+import { holdForMissingPr } from './verify-pr-not-created-hold';
 import { handleVerifyGateBlocked } from './verify-commit-pr-gate-blocked';
 import { runVerifyCompletionSideEffects } from './verify-commit-pr-side-effects';
 import {
@@ -215,25 +214,10 @@ export async function runVerifyCommitPrPipeline(params: {
       // actionable (blocked) and surface why, so "完了" always implies a PR.
       const reason =
         pr?.error || commit?.error || autoCommitPRResult.error || 'PRが作成されませんでした';
-      await writeBlockedTask(prisma, taskId).catch(() => {});
-      await markLatestExecutionFailed(
-        taskId,
-        `検証は通過しましたがPRが作成されませんでした: ${reason}。完了にはPR作成が必要です。まだ自動リカバリの再試行回数に余裕があれば、数分以内にPR再作成のみを行う軽量な自動リトライが1回行われます — 緊急でなければ、今すぐの手動リトライは控えて自動リトライの結果を待ってください。`,
-      );
-      await recordTransition({
-        taskId,
-        fromStatus: 'verify_done',
-        toStatus: 'verify_done',
-        actor: 'system',
-        cause: 'verify_pr_not_created',
-        phase: 'verify',
-        metadata: {
-          commit: commit?.success,
-          prError: pr?.error,
-          error: autoCommitPRResult.error,
-        },
-        invariantViolation: true,
-        invariantMessage: '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
+      await holdForMissingPr(taskId, reason, {
+        commit: commit?.success,
+        prError: pr?.error,
+        error: autoCommitPRResult.error,
       });
       log.warn(
         {

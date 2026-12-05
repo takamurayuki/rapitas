@@ -4,6 +4,10 @@
  * re-running the implementer; a different failure still bounces.
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
+import {
+  createBlockedWriteFakeDb,
+  metadataOf,
+} from '../../../../tests/helpers/blocked-write-fake-db';
 
 let priorTransition: { metadata: string; createdAt: Date } | null = null;
 mock.module('../../../../config', () => ({
@@ -12,28 +16,30 @@ mock.module('../../../../config', () => ({
     task: { updateMany: () => Promise.resolve({ count: 1 }) },
   },
 }));
+// The holds run through the real durable writer, so the rows counted are the ones it leaves.
+let fake = createBlockedWriteFakeDb({ tasks: [{ id: 912 }] });
+mock.module('../../../../config/database', () => ({
+  prisma: {
+    get task() {
+      return fake.db.task;
+    },
+    get workflowTransition() {
+      return fake.db.workflowTransition;
+    },
+    $transaction: <T>(fn: (tx: unknown) => Promise<T>) => fake.db.$transaction(fn),
+  },
+}));
+mock.module('../../../../services/workflow/worktree-rebuild-recovery', () => ({
+  notifyRecoveryFallbackBlocked: () => Promise.resolve(),
+}));
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
-}));
-const recorded: Array<Record<string, unknown>> = [];
-mock.module('../../../../services/workflow/transition-recorder', () => ({
-  recordTransition: (t: Record<string, unknown>) => {
-    recorded.push(t);
-    return Promise.resolve();
-  },
 }));
 const failed: string[] = [];
 mock.module('./shared', () => ({
   markLatestExecutionFailed: (_id: number, msg: string) => {
     failed.push(msg);
     return Promise.resolve();
-  },
-}));
-const blockedWrites: number[] = [];
-mock.module('../../../../services/workflow/durable-blocked-write', () => ({
-  writeBlockedStatusDurable: (o: { taskId: number }) => {
-    blockedWrites.push(o.taskId);
-    return Promise.resolve(true);
   },
 }));
 mock.module('../../../../services/workflow/verify-self-repair-budget', () => ({
@@ -54,9 +60,8 @@ const REASON =
   '自動検証に失敗しました（自動検証: lint=ok / typecheck=ok / test=ok / format=ok / runtime=UNVERIFIED）。ローカルコミットは保持し、push/PR を中止してタスクをブロックしました。';
 
 beforeEach(() => {
-  recorded.length = 0;
+  fake = createBlockedWriteFakeDb({ tasks: [{ id: 912, workflowStatus: 'verify_done' }] });
   failed.length = 0;
-  blockedWrites.length = 0;
   repairCalls.length = 0;
 });
 
@@ -81,13 +86,52 @@ test('same signature as the last bounce → hold: blocked + diagnosis, no implem
   });
   expect(out).toEqual({});
   expect(repairCalls).toEqual([]);
-  expect(blockedWrites).toEqual([912]);
+  expect(fake.state.tasks[0].status).toBe('blocked');
   expect(failed).toEqual([REASON]);
-  expect(recorded[0]).toMatchObject({
+  expect(fake.state.rows).toHaveLength(1);
+  expect(fake.state.rows[0]).toMatchObject({
     taskId: 912,
     cause: 'verification_gate_repeat_hold',
-    metadata: { priorAttempt: 1 },
   });
+  expect(metadataOf(fake.state.rows[0])).toMatchObject({
+    priorAttempt: 1,
+    reason: REASON,
+    taskStatusTo: 'blocked',
+  });
+});
+
+test('unavailable contamination recovery holds with one verification_gate_failed row', async () => {
+  await handleVerifyGateBlocked({
+    taskId: 912,
+    gateReason: REASON,
+    gateRecoveryBlocked: 'recovery_already_used',
+    savedContent: '# verify',
+  });
+  expect(repairCalls).toEqual([]);
+  expect(fake.state.tasks[0].status).toBe('blocked');
+  expect(fake.state.rows).toHaveLength(1);
+  expect(fake.state.rows[0]).toMatchObject({
+    cause: 'verification_gate_failed',
+    invariantViolation: true,
+    toStatus: 'verify_done',
+  });
+  expect(metadataOf(fake.state.rows[0])).toMatchObject({
+    reason: REASON,
+    taskStatusTo: 'blocked',
+    recoveryExhausted: true,
+  });
+});
+
+test('a hold that cannot be written keeps its reason without marking a hold', async () => {
+  fake.fail.taskUpdate = 2;
+  await handleVerifyGateBlocked({
+    taskId: 912,
+    gateReason: REASON,
+    gateRecoveryBlocked: 'recovery_already_used',
+    savedContent: '# verify',
+  });
+  expect(fake.state.rows).toHaveLength(1);
+  expect(fake.holdRows()).toHaveLength(0);
 });
 
 test('a different failure than the last bounce still goes to self-repair', async () => {
@@ -103,7 +147,7 @@ test('a different failure than the last bounce still goes to self-repair', async
   });
   expect(repairCalls).toEqual([REASON]);
   expect(out).toEqual({ newStatus: 'plan_approved' });
-  expect(blockedWrites).toEqual([]);
+  expect(fake.state.rows).toHaveLength(0);
 });
 
 test('no prior bounce → self-repair as before', async () => {

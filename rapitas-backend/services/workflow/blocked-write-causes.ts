@@ -1,8 +1,8 @@
 /**
  * blocked-write-causes
  *
- * WorkflowTransition causes recorded when the execution post-processing, verification gate and
- * manual-update paths block a task. Not responsible for the write (blocked-task-write).
+ * WorkflowTransition causes recorded when the execution post-processing, verification gate,
+ * manual-update, probe and requirement-review paths block a task. Not responsible for the write (blocked-task-write).
  */
 
 /** The agent stopped to wait for user input. */
@@ -40,3 +40,9 @@ export const MANUAL_BLOCK_MCP_CAUSE = 'manual_block_mcp';
 
 /** A batch request set the status to blocked. */
 export const MANUAL_BLOCK_BATCH_CAUSE = 'manual_block_batch';
+
+/** A requirement review ended without a usable result and was parked for a person. */
+export const REQUIREMENT_REVIEW_INTERVENTION_CAUSE = 'requirement_review_intervention';
+
+/** A preflight probe target failed permanently before a phase run. */
+export const PROBE_PERMANENT_FAILURE_CAUSE = 'probe_permanent_failure';
