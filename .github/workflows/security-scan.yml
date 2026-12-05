@@ -225,7 +225,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ['javascript', 'typescript']
+        # No typescript leg: CodeQL's javascript analysis already covers TypeScript.
+        language: ['javascript']
 
     steps:
       - name: Checkout repository
