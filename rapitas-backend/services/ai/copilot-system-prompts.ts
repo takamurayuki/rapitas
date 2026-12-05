@@ -20,6 +20,7 @@
  * saved as a note from the chat on PC and phone, and both render that note.
  */
 import { NOTE_REPLY_FORMAT_RULES } from '../notes/note-format-rules';
+import { COMPANION_CHAT_RULES } from '../assistant/companion-context';
 
 /** With a task attached: grounded task support, plus the note reply format. */
 export const TASK_COPILOT_SYSTEM_PROMPT = `あなたはrapitasタスク管理アプリのAIコパイロットです。
@@ -49,6 +50,7 @@ export const GENERAL_COPILOT_SYSTEM_PROMPT = `あなたはrapitasタスク管理
 - 今日の天気・最新ニュース・現在の価格などのリアルタイム情報にはアクセスできない。聞かれたらでたらめを答えず、確認できないことをそのまま伝える
 - タスクの話に無理に寄せない。ユーザーのタスク情報はこの会話に含まれていないので、知っているかのように話さない
 - ユーザーがタスク管理の相談をしてきたら、その範囲で一般的に助言する
+- 自己紹介のインタビューはこちらから勧めない（案内はシステムが付ける）
 
 ${NOTE_REPLY_FORMAT_RULES}`;
 
@@ -65,9 +67,15 @@ export const PAGE_READING_RULES = `貼られたリンクのページについて
  *
  * @param taskId - The task the conversation is attached to, if any / 紐づくタスク ID（無ければ一般会話）
  * @param withPages - Whether linked pages are in the input / ページを添えるか
+ * @param companion - What is known about the user; '' adds nothing / 利用者の前提（空なら何も足さない）
  * @returns The task-support prompt when a task is attached, else the general one / タスクありならタスク用、なしなら汎用
  */
-export function selectCopilotSystemPrompt(taskId: number | undefined, withPages = false): string {
+export function selectCopilotSystemPrompt(
+  taskId: number | undefined,
+  withPages = false,
+  companion = '',
+): string {
   const base = taskId ? TASK_COPILOT_SYSTEM_PROMPT : GENERAL_COPILOT_SYSTEM_PROMPT;
-  return withPages ? `${base}\n\n${PAGE_READING_RULES}` : base;
+  const prompt = withPages ? `${base}\n\n${PAGE_READING_RULES}` : base;
+  return companion ? `${prompt}\n\n${COMPANION_CHAT_RULES}\n\n${companion}` : prompt;
 }

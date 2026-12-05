@@ -23,7 +23,8 @@ const DECISION_WORDS =
  */
 const DECISION_CALLS = [
   /approve-plan/,
-  /answer-question/,
+  // The URL form only; a sibling import `from './answer-question'` is not the route.
+  /(?<!from '\.)\/answer-question\b/,
   /review-hold\/resolve/,
   /release-halt/,
   /revise-plan/,
@@ -63,6 +64,19 @@ describe('ラピ has no decision operations', () => {
   test('the companion digest is declared as a read', () => {
     const digest = ASSISTANT_CAPABILITIES.find((c) => c.id === 'companion.digest');
     expect(digest).toMatchObject({ writes: false, requiresConfirmation: false });
+  });
+
+  // NOTE: task 1801 — `evidence/answer-question.ts` shares its name with the
+  // route, so the bare word flagged its imports, comments and logger name.
+  test.each([
+    [`'/workflow/tasks/1/answer-question'`, true],
+    ['`${base}/tasks/${id}/answer-question`', true],
+    [`base + '/answer-question'`, true],
+    [`from './answer-question';`, false],
+    [`createLogger('assistant:answer-question')`, false],
+    [' * answer-question', false],
+  ])('the scan reads %s as reaching a decision: %p', (source, expected) => {
+    expect(DECISION_CALLS.some((re) => re.test(source))).toBe(expected);
   });
 
   test('none of her code reaches a human-only decision route or sends the human header', () => {
