@@ -45,7 +45,9 @@ const VERDICTS: Record<Verdict, string> = {
 };
 
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '不明');
-const cell = (s: string) => s.replace(/\|/g, '\\|');
+// NOTE: Backslashes must be escaped together with pipes, or an input `\|` would
+// become an escaped backslash followed by a live column separator.
+const cell = (s: string) => s.replace(/[\\|]/g, '\\$&');
 const num = (n: number | null) => (n === null ? '-' : String(n));
 
 function verdictText(c: Comparison): string {

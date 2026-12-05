@@ -101,6 +101,20 @@ describe('run', () => {
     expect([result.code, result.stdout]).toEqual([1, '']);
   });
 
+  it('見出しのバックスラッシュと縦棒は表の列を増やさないように逃がす', async () => {
+    // The heading ends a backslash right before a pipe: escaping only the pipe
+    // would turn it into an escaped backslash followed by a live separator.
+    const title = String.raw`a\|b \d`;
+    const result = await run(
+      ARGS,
+      deps({
+        readLessons: () => [{ file: 'a.md', markdown: `# T\n## ${title}\n` }],
+        lessonKinds: { [`a.md::${title}`]: 'ci_failure' as const },
+      }),
+    );
+    expect(result.stdout).toContain(String.raw`| a\\\|b \\d (a.md) | 2026-10-01 |`);
+  });
+
   it('archived の知識は専用経路だけの除外と分かる形で一覧に載せる', async () => {
     const routes = fixtureRoutes();
     const archived = knowledge(12, 'playbook', 'task_1', '2026-10-01T00:00:00Z');
