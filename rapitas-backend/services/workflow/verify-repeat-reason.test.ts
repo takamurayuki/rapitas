@@ -98,7 +98,7 @@ describe('normalizeRepairReason', () => {
 
   test.each(NAME_SHAPES)('名前の形 %s の中の値が違えば別の理由になる', (shape) => {
     for (const [a, b] of VALUE_PAIRS) {
-      const key = (v: string) => normalizeRepairReason(`${shape.replace('%', v)} failed`);
+      const key = (v: string) => normalizeRepairReason(`${shape.replaceAll('%', v)} failed`);
       expect(key(a)).not.toBe(key(b));
     }
   });
@@ -107,7 +107,7 @@ describe('normalizeRepairReason', () => {
     '語全体が値なら同じ理由になる: %s',
     (shape) => {
       for (const [a, b] of VALUE_PAIRS) {
-        const key = (v: string) => normalizeRepairReason(shape.replace('%', v));
+        const key = (v: string) => normalizeRepairReason(shape.replaceAll('%', v));
         expect(key(a)).toBe(key(b));
       }
     },
@@ -171,7 +171,7 @@ describe('normalizeRepairReason', () => {
 
   test.each(COUNT_SHAPES)('件数の位置は残す: %s', (shape) => {
     const values = ['3', '4', '1000', '1001', '1200', '70000', '80000', '90000', '1000000'];
-    const keys = values.map((v) => normalizeRepairReason(shape.replace('%', v)));
+    const keys = values.map((v) => normalizeRepairReason(shape.replaceAll('%', v)));
     expect(new Set(keys).size).toBe(values.length);
   });
 
@@ -179,7 +179,7 @@ describe('normalizeRepairReason', () => {
     '数字を含む名前は残す: %s',
     (shape) => {
       const keys = ['e2e', 'i18n', 'utf8', 'sha1'].map((v) =>
-        normalizeRepairReason(shape.replace('%', v)),
+        normalizeRepairReason(shape.replaceAll('%', v)),
       );
       expect(new Set(keys).size).toBe(4);
     },
