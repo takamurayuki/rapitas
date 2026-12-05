@@ -33,6 +33,8 @@ import { matchCopilotIntent, respondToIntent } from './copilot-intent-responder'
 // NOTE: Task conversations and task-free conversations speak under different
 // system prompts (see copilot-system-prompts for why).
 import { selectCopilotSystemPrompt } from './copilot-system-prompts';
+import { buildCompanionContext } from '../assistant/companion-context';
+import { withProfileInvite, withProfileInviteStream } from '../assistant/profile-invite';
 // NOTE: Links in a message are read by the backend (the model gets no fetch tool).
 import {
   extractUrls,
@@ -134,14 +136,15 @@ export async function sendCopilotMessage(
 
   // 1. Check cache. The system prompt is part of the key, so task and
   // task-free answers to the same message never share an entry.
-  const systemPrompt = selectCopilotSystemPrompt(taskId, !!pages);
+  const companion = await buildCompanionContext();
+  const systemPrompt = selectCopilotSystemPrompt(taskId, !!pages, companion);
   const cacheMessages = [{ role: 'user', content: contextPrompt }];
   const cacheKey = generateCacheKey('copilot', 'auto', systemPrompt, cacheMessages);
   // A page changes between reads, so a link is never answered from the cache.
   const cachedEntry = pages ? null : getCachedResponse(cacheKey);
   if (cachedEntry) {
     log.debug('Cache hit for copilot message');
-    const content = finalize(cachedEntry.content);
+    const content = await withProfileInvite(finalize(cachedEntry.content), taskId);
     await saveCopilotMessage('user', message, taskId);
     await saveCopilotMessage('assistant', content, taskId);
     return { content, model: 'cache', tier: 'free', cached: true };
@@ -170,12 +173,14 @@ export async function sendCopilotMessage(
     maxTokens: tier === 'economy' && !pages ? 800 : 2000,
   });
 
-  const content = finalize(response.content);
+  const reply = finalize(response.content);
 
   // 5. Cache the response
   if (!pages && !readBefore) {
-    setCachedResponse(cacheKey, content, response.tokensUsed || 0, 'claude', model);
+    setCachedResponse(cacheKey, reply, response.tokensUsed || 0, 'claude', model);
   }
+  // Appended after caching: a cached reply must not carry the one-time invitation.
+  const content = await withProfileInvite(reply, taskId);
 
   // 6. Save to DB
   await saveCopilotMessage('user', message, taskId);
@@ -234,11 +239,11 @@ export async function streamCopilotMessage(
     provider: 'claude',
     model,
     messages,
-    systemPrompt: selectCopilotSystemPrompt(taskId),
+    systemPrompt: selectCopilotSystemPrompt(taskId, false, await buildCompanionContext()),
     maxTokens: tier === 'economy' ? 800 : 2000,
   });
 
-  return { stream, model, tier };
+  return { stream: withProfileInviteStream(stream, taskId), model, tier };
 }
 
 /** Save a copilot message to DB. */

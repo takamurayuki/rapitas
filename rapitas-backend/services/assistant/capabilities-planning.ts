@@ -43,6 +43,14 @@ export const PLANNING_CAPABILITIES = [
     undo: 'delete-what-was-made',
   },
   {
+    // The one-time suggestion to take the interview below. The row is also what
+    // keeps it from being suggested again (profile-invite.ts).
+    id: 'profile.invite',
+    writes: false,
+    requiresConfirmation: false,
+    undo: 'nothing-to-undo',
+  },
+  {
     // Asks the user who they are, with choices, a round at a time. Reads
     // nothing and writes nothing — the answers live on the screen until the
     // write-up below is applied to the settings card and saved by hand.
