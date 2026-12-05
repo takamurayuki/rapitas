@@ -15,6 +15,7 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 
 const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
   task: {
     findUnique: mock(() =>
       Promise.resolve({
@@ -78,6 +79,12 @@ const mockPrisma = {
   // The counter under test — REJECTS to simulate a DB hiccup.
   workflowTransition: {
     findFirst: async () => null,
+    // The hold's reason row is written through the transaction; observe it like a recorded row.
+    create: async ({ data }: { data: { metadata: string } }) =>
+      (recordTransition as (row: unknown) => Promise<void>)({
+        ...data,
+        metadata: JSON.parse(data.metadata),
+      }),
     count: mock(() => Promise.reject(new Error('connection reset'))),
   },
 };
