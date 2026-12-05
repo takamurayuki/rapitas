@@ -106,8 +106,8 @@ export async function syncBaseIntoBranch(p: {
     ? (p.deps as BaseSyncDeps)
     : { ...(await defaultDeps()), ...p.deps };
 
-  // NOTE: Stale Next.js output made the re-verify time out and the pre-push
-  // typecheck fail (tasks 1801/1654); it is rebuilt on demand, so drop it first.
+  // NOTE: Stale generated route types made the pre-push typecheck fail
+  // (task 1654); Next.js writes them again on start, so drop them first.
   await clearNextBuildCaches(p.gitCwd);
 
   // 1. Fetch the base. Infra failure (offline, missing remote/branch) must not
