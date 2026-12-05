@@ -274,3 +274,6 @@ scripts/test-child-env.test.ts
 utils/common/keyring-guard.test.ts
 utils/common/keyring-guard.call-sites.test.ts
 utils/common/keyring-guard.linux.test.ts
+
+# Task 1671: only the reasoned hold writer may store status=blocked
+eslint-rules/no-direct-blocked-write.test.mjs
