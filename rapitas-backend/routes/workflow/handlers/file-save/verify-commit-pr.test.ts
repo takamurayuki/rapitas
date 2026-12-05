@@ -31,7 +31,20 @@ const mockUpdateMany = mock(
     return Promise.resolve({ count: 1 });
   },
 ) as any;
+const transitionCalls: Array<{ cause: string }> = [];
+// The hold and its reason row are written together (task 1669): rows reach this fake as `tx`.
+const mockTransitionFindFirst = mock(async (): Promise<unknown> => null);
+const mockTransitionUpdate = mock(async (_a: unknown) => ({}));
 const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
+  workflowTransition: {
+    findFirst: mockTransitionFindFirst,
+    update: mockTransitionUpdate,
+    create: async ({ data }: { data: { cause: string; metadata: string } }) => {
+      transitionCalls.push(data);
+      return data;
+    },
+  },
   task: {
     updateMany: mockUpdateMany,
     update: mock(() => Promise.resolve({})),
@@ -41,9 +54,9 @@ const mockPrisma = {
   agentSession: { findFirst: mock(() => Promise.resolve(null)) },
 };
 mock.module('../../../../config', () => ({ prisma: mockPrisma }));
+mock.module('../../../../config/database', () => ({ prisma: mockPrisma }));
 
 // ---- transition-recorder mock (the duplicate-detection target) ----
-const transitionCalls: Array<{ cause: string }> = [];
 const mockRecordTransition = mock((args: { cause: string }) => {
   transitionCalls.push(args);
   return Promise.resolve();
@@ -115,7 +128,13 @@ mock.module('./conflict-pr-merge-state', () => ({
     return Promise.resolve(prVerdictFixture);
   },
 }));
-let repairFixture: { bounced: boolean; newStatus?: string; attempt?: number; stale?: boolean } = {
+let repairFixture: {
+  bounced: boolean;
+  newStatus?: string;
+  attempt?: number;
+  stale?: boolean;
+  cutoffRecorded?: boolean;
+} = {
   bounced: true,
   newStatus: 'plan_approved',
   attempt: 1,
@@ -294,6 +313,32 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクは PR の mergea
     expect(res.taskMarkedDone).toBe(false);
     expect(mockPrisma.task.update).toHaveBeenCalledTimes(1);
     expect(transitionCalls.map((t) => t.cause)).toEqual(['conflict_pr_still_dirty']);
+    const row = transitionCalls[0] as unknown as { metadata: string };
+    expect(JSON.parse(row.metadata)).toMatchObject({ taskStatusTo: 'blocked', prNumber: 534 });
+    expect(JSON.parse(row.metadata).reason).toContain('#534');
+  });
+
+  test.each([
+    'verify_repair_non_repairable',
+    'verify_repair_non_convergence',
+    'verify_repair_lifetime_exceeded',
+    'verify_invariant_no_convergence',
+  ])('打ち切り %s の行を補完し、行を追加しない', async (cause) => {
+    prVerdictFixture = { dirty: true, state: 'DIRTY' };
+    repairFixture = { bounced: false, cutoffRecorded: true };
+    mockTransitionUpdate.mockClear();
+    mockTransitionFindFirst.mockResolvedValue({
+      id: 1,
+      cause,
+      metadata: '{}',
+      createdAt: new Date(),
+    });
+    await runVerifyCommitPrCompletion(conflictParams());
+    expect(transitionCalls).toHaveLength(0);
+    expect(mockTransitionUpdate).toHaveBeenCalledTimes(1);
+    const completed = mockTransitionUpdate.mock.calls[0][0] as { data: { metadata: string } };
+    expect(JSON.parse(completed.data.metadata).taskStatusTo).toBe('blocked');
+    mockTransitionFindFirst.mockResolvedValue(null);
   });
 
   test('DIRTY でも verdict が stale なら何もしない（先に進んだワークフローを壊さない）', async () => {

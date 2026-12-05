@@ -20,7 +20,14 @@ const mockTaskUpdate = mock(() => Promise.resolve({})) as any;
 // Task 1687: a passing verify.md enters the review with a CAS to in_progress.
 const mockTaskUpdateMany = mock(async (_a: unknown) => ({ count: 1 }));
 const mockWorkflowTransitionFindFirst = mock(() => Promise.resolve(null)) as any;
+// The hold and its reason row are written together (task 1669): rows reach this fake as `tx`.
+const mockTransitionCreate = mock(async ({ data }: { data: { cause: string } }) => {
+  transitionCalls.push(data);
+  return data;
+});
+const mockTransitionUpdate = mock(async (_a: unknown) => ({}));
 const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
   task: {
     update: mockTaskUpdate,
     updateMany: mockTaskUpdateMany,
@@ -28,9 +35,14 @@ const mockPrisma = {
       Promise.resolve({ githubPrId: null as number | null, updatedAt: new Date(0) }),
     ),
   },
-  workflowTransition: { findFirst: mockWorkflowTransitionFindFirst },
+  workflowTransition: {
+    findFirst: mockWorkflowTransitionFindFirst,
+    create: mockTransitionCreate,
+    update: mockTransitionUpdate,
+  },
 };
 mock.module('../../../../config', () => ({ prisma: mockPrisma }));
+mock.module('../../../../config/database', () => ({ prisma: mockPrisma }));
 
 mock.module('../../../../services/workflow/completion-gate', () => ({
   researchConcludesNoChange: () => false,
@@ -117,6 +129,8 @@ describe('computeAndApplyStatusTransition — 非収束カットオフの二重�
       summary: 'verify.md self-contradicts',
     });
     transitionCalls.length = 0;
+    mockTransitionCreate.mockClear();
+    mockTransitionUpdate.mockClear();
     mockRecordTransition.mockClear();
     mockTaskUpdate.mockClear();
     mockPrisma.task.findUnique
@@ -258,12 +272,29 @@ describe('computeAndApplyStatusTransition — 非収束カットオフの二重�
     });
   }
 
-  test('cutoffRecorded:true なら DB 読み取りガードが false でも verify_validation_failed を記録しないこと', async () => {
+  test.each([
+    'verify_repair_non_repairable',
+    'verify_repair_non_convergence',
+    'verify_repair_lifetime_exceeded',
+    'verify_invariant_no_convergence',
+  ])('打ち切り %s の行を補完し、行を追加しないこと', async (cause) => {
     mockAttemptVerifyRepair.mockResolvedValueOnce({ bounced: false, cutoffRecorded: true });
+    mockWorkflowTransitionFindFirst.mockResolvedValue({
+      id: 1,
+      cause,
+      metadata: '{}',
+      createdAt: new Date(),
+    });
 
     const result = await computeAndApplyStatusTransition(buildParams());
 
-    expect(transitionCalls.some((c) => c.cause === 'verify_validation_failed')).toBe(false);
+    expect(transitionCalls).toHaveLength(0);
+    expect(mockTransitionUpdate).toHaveBeenCalledTimes(1);
+    const completed = mockTransitionUpdate.mock.calls[0][0] as { data: { metadata: string } };
+    expect(JSON.parse(completed.data.metadata)).toMatchObject({
+      reason: 'verify.md self-contradicts',
+      taskStatusTo: 'blocked',
+    });
     // ブロック処理・実行失敗マークは cutoffRecorded の値に関わらず従来どおり実行される。
     expect(mockTaskUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -281,6 +312,14 @@ describe('computeAndApplyStatusTransition — 非収束カットオフの二重�
     await computeAndApplyStatusTransition(buildParams());
 
     expect(transitionCalls.filter((c) => c.cause === 'verify_validation_failed')).toHaveLength(1);
+    expect(transitionCalls).toHaveLength(1);
+    const row = transitionCalls[0] as unknown as { metadata: string; invariantViolation: boolean };
+    expect(row.invariantViolation).toBe(true);
+    expect(JSON.parse(row.metadata)).toMatchObject({
+      reason: 'verify.md self-contradicts',
+      taskStatusTo: 'blocked',
+      sizeBytes: 'verify body'.length,
+    });
     expect(mockTaskUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 715, updatedAt: new Date(0) },

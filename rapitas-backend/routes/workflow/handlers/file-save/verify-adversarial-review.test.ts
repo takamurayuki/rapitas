@@ -5,6 +5,9 @@ import {
   mockFindUnique,
   mockTaskUpdate,
   mockUpdateMany,
+  mockTransitionFindFirst,
+  mockTransitionUpdate,
+  mockTryRecover,
   appendedEvents,
   completionRecords,
   transitionCalls,
@@ -30,12 +33,44 @@ describe('runAdversarialDiffReview — 非収束カットオフの二重記録�
     mockAttemptVerifyRepair.mockReset().mockResolvedValue({ bounced: false });
   });
 
-  test('cutoffRecorded:true なら DB 読み取りガードが false でも adversarial_review_failed を記録しないこと', async () => {
+  test.each(['recovery_already_used', 'patch_apply_conflict'])(
+    'worktree再構築が %s なら理由の行1件と同時にブロックすること',
+    async (recoveryReason) => {
+      mockTryRecover.mockResolvedValueOnce({ recovered: false, reason: recoveryReason });
+      await runAdversarialDiffReview(buildParams());
+      expect(mockAttemptVerifyRepair).not.toHaveBeenCalled();
+      expect(transitionCalls).toHaveLength(1);
+      const row = transitionCalls[0] as unknown as { cause: string; metadata: string };
+      expect(row.cause).toBe('adversarial_review_failed');
+      expect(JSON.parse(row.metadata)).toMatchObject({
+        taskStatusTo: 'blocked',
+        recoveryOutcome: recoveryReason,
+      });
+    },
+  );
+
+  test.each([
+    'verify_repair_non_repairable',
+    'verify_repair_non_convergence',
+    'verify_repair_lifetime_exceeded',
+    'verify_invariant_no_convergence',
+  ])('打ち切り %s の行を補完し、行を追加しないこと', async (cause) => {
     mockAttemptVerifyRepair.mockResolvedValueOnce({ bounced: false, cutoffRecorded: true });
+    mockTransitionUpdate.mockClear();
+    mockTransitionFindFirst.mockResolvedValue({
+      id: 1,
+      cause,
+      metadata: '{}',
+      createdAt: new Date(),
+    });
 
     const result = await runAdversarialDiffReview(buildParams());
 
-    expect(transitionCalls.some((c) => c.cause === 'adversarial_review_failed')).toBe(false);
+    expect(transitionCalls).toHaveLength(0);
+    expect(mockTransitionUpdate).toHaveBeenCalledTimes(1);
+    const completed = mockTransitionUpdate.mock.calls[0][0] as { data: { metadata: string } };
+    expect(JSON.parse(completed.data.metadata).taskStatusTo).toBe('blocked');
+    mockTransitionFindFirst.mockResolvedValue(null);
     // ブロック処理・実行失敗マークは cutoffRecorded の値に関わらず従来どおり実行される。
     expect(mockTaskUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -53,6 +88,13 @@ describe('runAdversarialDiffReview — 非収束カットオフの二重記録�
     await runAdversarialDiffReview(buildParams());
 
     expect(transitionCalls.filter((c) => c.cause === 'adversarial_review_failed')).toHaveLength(1);
+    expect(transitionCalls).toHaveLength(1);
+    const row = transitionCalls[0] as unknown as { metadata: string };
+    expect(JSON.parse(row.metadata)).toMatchObject({
+      taskStatusTo: 'blocked',
+      severity: 92,
+      reasons: ['実装が空'],
+    });
     expect(mockTaskUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 715, updatedAt: new Date(0) },
