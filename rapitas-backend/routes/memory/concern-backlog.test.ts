@@ -81,6 +81,29 @@ describe('POST /concerns', () => {
     });
   });
 
+  // NOTE: Agents file with originTaskId and no source; they were all labelled
+  // 'user', so a person's concerns and an agent's could not be told apart (2026-12-05).
+  it.each([
+    {
+      name: 'originTaskId あり・source 省略 → agent',
+      body: { originTaskId: 1790 },
+      source: 'agent',
+    },
+    { name: 'originTaskId なし・source 省略 → user', body: {}, source: 'user' },
+    {
+      name: 'source 明示はそのまま',
+      body: { originTaskId: 1790, source: 'supervisor' },
+      source: 'supervisor',
+    },
+  ])('出どころ: $name', async ({ body, source }) => {
+    mockSubmitConcern.mockResolvedValue({ id: 1, outcome: 'created', reason: 'new', stored: true });
+
+    await postConcern({ title: 'タイトル', detail: '詳細', ...body });
+
+    const input = (mockSubmitConcern.mock.calls[0] as unknown as [{ source: string }])[0];
+    expect(input.source).toBe(source);
+  });
+
   it('theme-saturation で抑制された場合、outcome:suppressed を返し新規行は作られない', async () => {
     // submitConcern が既存行 (id:5) を anchor として返す時点で新規 KnowledgeEntry
     // は作成されていない（submitConcern 内部で create() を呼ばない分岐）ため、

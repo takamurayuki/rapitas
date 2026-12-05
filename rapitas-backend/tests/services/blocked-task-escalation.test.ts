@@ -54,20 +54,14 @@ describe('escalateBlockedTask', () => {
     resolveSelfDevelopmentThemeId.mockReset().mockResolvedValue(9);
   });
 
-  test('初回: 通知 + concern + blocked_escalated 遷移を記録し true', async () => {
+  // NOTE: The concern this used to file ("blocked タスク #N が…滞留") was retired
+  // on 2026-12-05: 88 of 99 sat open, and the task's own status already says it.
+  test('初回: 通知 + blocked_escalated 遷移を記録し true（懸念は起票しない）', async () => {
     const did = await escalateBlockedTask(prisma, task, 'verify_repair_exhausted', NOW);
 
     expect(did).toBe(true);
     expect(createNotification).toHaveBeenCalledTimes(1);
-    expect(submitConcern).toHaveBeenCalledTimes(1);
-    const concern = submitConcern.mock.calls[0][0] as {
-      themeId: number;
-      dedupKey: string;
-      originTaskId: number;
-    };
-    expect(concern.themeId).toBe(9); // 自己開発テーマ行き
-    expect(concern.dedupKey).toBe('blocked-escalation:verify_repair_exhausted:597');
-    expect(concern.originTaskId).toBe(597);
+    expect(submitConcern).not.toHaveBeenCalled();
     const rt = recordTransition.mock.calls[0][0] as {
       cause: string;
       metadata: { reason: string };
@@ -114,21 +108,16 @@ describe('escalateBlockedTask', () => {
     expect(n.data.message).toContain('受入基準1');
     expect(n.data.message).toContain('2回');
     expect(n.data.message).toContain('タスク分割または仕様の見直し');
-    // concern 側 detail にも同じ根拠が入ること
-    expect(submitConcern).toHaveBeenCalledTimes(1);
-    const concern = submitConcern.mock.calls[0][0] as { detail: string; dedupKey: string };
-    expect(concern.detail).toContain('受入基準1');
-    expect(concern.detail).toContain('2回');
-    expect(concern.dedupKey).toBe('blocked-escalation:verify_no_convergence:597');
+    expect(submitConcern).not.toHaveBeenCalled();
     const rt = recordTransition.mock.calls[0][0] as { metadata: { reason: string } };
     expect(rt.metadata.reason).toBe('verify_no_convergence');
   });
 
-  test('task 713: pr_recovery_exhausted は通知+concernを行いPR作成の手動確認を促すmessageになる', async () => {
+  test('task 713: pr_recovery_exhausted は通知でPR作成の手動確認を促すmessageになる', async () => {
     const did = await escalateBlockedTask(prisma, task, 'pr_recovery_exhausted', NOW);
 
     expect(did).toBe(true);
-    expect(submitConcern).toHaveBeenCalledTimes(1);
+    expect(submitConcern).not.toHaveBeenCalled();
     const n = createNotification.mock.calls[0][0] as { data: { type: string; message: string } };
     expect(n.data.type).toBe('blocked_escalation');
     expect(n.data.message).toContain('PR');

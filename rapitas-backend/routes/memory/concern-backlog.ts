@@ -70,7 +70,9 @@ export const concernBacklogRoutes = new Elysia()
           location: body.location?.trim() || undefined,
           originTaskId: body.originTaskId ?? undefined,
           themeId: body.themeId ?? undefined,
-          source: body.source ?? 'user',
+          // Agents send originTaskId without a source; labelling them 'user' hid
+          // whose concerns were noise (2026-12-05).
+          source: body.source ?? (body.originTaskId != null ? 'agent' : 'user'),
         });
         return {
           success: true,
