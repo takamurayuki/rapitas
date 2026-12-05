@@ -198,6 +198,22 @@ export async function handleVerifyGateBlocked(params: {
     );
     return {};
   }
+  // The other exhaustion paths leave the hold to their callers; the repeated-reason stop
+  // (task 1797) must land as blocked here too.
+  if (repair.repeatedReasonCutoff) {
+    const { blockTaskOrRecordReason, resolveHoldCause } =
+      await import('../../../../services/workflow/blocked-write-support');
+    const { prisma: db } = await import('../../../../config/database');
+    await blockTaskOrRecordReason(
+      db,
+      {
+        taskId,
+        ...gateHoldRow(gateReason),
+        ...(await resolveHoldCause(taskId, true, 'verification_gate_failed')),
+      },
+      log,
+    );
+  }
   await markLatestExecutionFailed(taskId, gateReason);
   log.warn(
     { taskId, reason: gateReason },

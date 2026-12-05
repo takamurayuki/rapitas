@@ -27,7 +27,7 @@ import {
   type InboxStore,
   type PrStateFetcher,
 } from './decision-inbox-types';
-import { hasAppApproval, protectedFilesStillAwaiting } from './decision-inbox-pr-approval';
+import { hasAppApproval, protectedFilesAwaitingPerson } from './decision-inbox-pr-approval';
 import { findOpenPrCandidates } from './decision-inbox-pr-candidates';
 import { countDecisionRecords } from './decision-inbox-count';
 
@@ -123,6 +123,11 @@ export function createPrismaInboxStore(db: PrismaInstance = defaultPrisma): Inbo
 
     findOpenPrCandidates: () => findOpenPrCandidates(db),
     hasAppApproval: (key) => hasAppApproval(db, key),
+    autoApprovesPlan: async (taskId) => {
+      const { resolveEffectiveAutoApprovePlan } =
+        await import('../workflow/plan-auto-approve.policy');
+      return resolveEffectiveAutoApprovePlan(taskId);
+    },
 
     countTasksById: (ids) =>
       ids.length === 0 ? Promise.resolve(0) : db.task.count({ where: { id: { in: ids } } }),
@@ -223,7 +228,7 @@ export function createPrismaExclusionStore(db: PrismaInstance = defaultPrisma): 
       if (material == null) return null;
       for (const pr of await findOpenPrCandidates(db, taskId)) {
         try {
-          const waiting = await protectedFilesStillAwaiting(await fetchState(pr), pr, (key) =>
+          const waiting = await protectedFilesAwaitingPerson(await fetchState(pr), pr, (key) =>
             hasAppApproval(db, key),
           );
           if (waiting.length > 0) return null;

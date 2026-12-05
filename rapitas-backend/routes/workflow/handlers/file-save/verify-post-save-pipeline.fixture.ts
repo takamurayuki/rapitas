@@ -101,6 +101,8 @@ mock.module('../../../../config', () => ({
 // NOTE: verify-completion-inflight is intentionally NOT mocked — this test
 // exercises the real registry to prove hasVerifyCompletionInFlight() actually
 // observes the whole pipeline's lifetime.
+// Load before any test: a cold dynamic import of this module outlasts tick()'s fixed turns.
+await import('../../../../services/workflow/review-hold-state');
 export const { runVerifyPostSaveAutomation } = await import('./verify-post-save-pipeline');
 export const { hasVerifyCompletionInFlight, resetVerifyCompletionRegistry } =
   await import('../../../../services/workflow/verify-completion-inflight');

@@ -9,6 +9,7 @@
  * If review finds issues, the worktree is preserved for manual inspection.
  */
 import { prisma } from '../../../../config/database';
+import { taskCommitSubject } from '../../../../utils/common/task-commit-subject';
 import { createLogger } from '../../../../config/logger';
 import { createCommit } from '../../../../services/agents/orchestrator/git-operations/core/core-ops';
 import { createPullRequest } from '../../../../services/agents/orchestrator/git-operations/pr/branch-pr-ops';
@@ -148,7 +149,7 @@ async function runReviewAndCommit(params: ReviewParams): Promise<void> {
   if (await publicationAborted(taskId, 'before_commit')) return;
 
   // 3. Commit
-  const commitMsg = review.commitMessage || `feat(task-${taskId}): ${taskTitle}`;
+  const commitMsg = review.commitMessage || taskCommitSubject(taskId, taskTitle);
   let commitHash: string;
   try {
     const commitResult = await createCommit(executionDir, commitMsg);

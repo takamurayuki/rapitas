@@ -13,10 +13,9 @@ import { createLogger } from '../../config/logger';
 import { readWorkflowFile } from './workflow-file-utils';
 import { isExpectedReplanHold } from './requirement-replan-policy';
 import { RequirementReplanHeldError } from '../../middleware/error-handler';
-import type { ValidationResult } from './phase-output-validator';
+import type { ZeroDiffVerifyValidation } from './zero-diff-pr-verify-claim';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import type { TransitionActor } from './transition-recorder';
-import { blockTaskOrRecordReason } from './blocked-write-support';
 import { evaluateCompletionGate } from './completion-gate';
 import {
   isAwaitingRequiredMerge,
@@ -30,6 +29,7 @@ import {
 } from './workflow-cli-executor-helpers';
 import { waitForInFlightPr, PR_CREATION_IN_FLIGHT_ERROR } from './pr-in-flight-wait';
 import * as finalizeStep from './verify-gate-finalize';
+import { blockVerifyWithoutRequiredPr } from './workflow-cli-executor-pr-missing-block';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -51,7 +51,7 @@ export async function resolveVerifyPhaseStatus(params: {
   session: { id: number };
   currentWfStatus: string;
   fileContent: Awaited<ReturnType<typeof readWorkflowFile>>;
-  validation: ValidationResult;
+  validation: ZeroDiffVerifyValidation;
   resolvedWorktreePath: string | null;
 }): Promise<WorkflowAdvanceResult['status']> {
   const { taskId, transition, session, fileContent, validation } = params;
@@ -119,10 +119,38 @@ export async function resolveVerifyPhaseStatus(params: {
       validation,
     });
   } else {
-    // Completion gate: a passing verify may only complete the task when it
-    // is backed by REAL code changes, or verify.md explicitly justifies a
-    // no-op. Otherwise it's the silent-skip pattern (agent claimed work it
-    // never did — empty diff, no commit) and we block for inspection.
+    const eligibilityInput = {
+      taskId,
+      fromStatus: currentWfStatus,
+      source: 'cli_epilogue' as const,
+      sessionId: session.id,
+      phase: 'after_run' as const,
+    };
+    const receipt = replan.completionReceipt;
+    if (receipt?.review?.verdict.kind === 'no_mismatch' || validation.zeroDiffClaim) {
+      const { inspectZeroDiffTarget, settleZeroDiffConflict } =
+        await import('./zero-diff-pr-completion');
+      const target = await inspectZeroDiffTarget(taskId, resolvedWorktreePath);
+      if (target.kind !== 'not_applicable' || validation.zeroDiffClaim) {
+        if (!receipt || receipt.taskId !== taskId)
+          throw new Error('Missing server completion review receipt');
+        const { holdIfVerifierIneligible } = await import('./verifier-eligibility');
+        const eligibility = await holdIfVerifierIneligible({
+          ...eligibilityInput,
+          reliefMode: 'evaluate',
+        });
+        if (eligibility.outcome !== 'ok' || !validation.ok) return stopAt;
+        const settled = await settleZeroDiffConflict({
+          receipt,
+          target,
+          workflowStatus: currentWfStatus,
+          claim: validation.zeroDiffClaim,
+          sessionId: session.id,
+        });
+        return settled === 'completed' ? 'completed' : stopAt;
+      }
+    }
+    // 通常の空差分には verify.md に根拠が必要。
     const gate = await evaluateCompletionGate(
       resolvedWorktreePath,
       typeof fileContent === 'string' ? fileContent : '',
@@ -140,26 +168,11 @@ export async function resolveVerifyPhaseStatus(params: {
         reason: gate.reason,
       });
     } else {
-      // NOTE: The verifier-eligibility check runs HERE, before the PR branch —
-      // inside the fallback jury gate an existing-PR re-verify skipped it (G2
-      // routing1 re-review item 3). The run has ended: unreported = unverified.
-      // Every verifier is judged again AFTER the jury (task 1589): a below-tier one
-      // may be relieved, and only then is a pass recorded for the tier ledger.
+      // 既存 PR があっても、差分審査の前後で検証者の適格性を判定する。
       const { holdIfVerifierIneligible } = await import('./verifier-eligibility');
-      const eligibilityInput = {
-        taskId,
-        fromStatus: currentWfStatus,
-        source: 'cli_epilogue' as const,
-        sessionId: session.id,
-        phase: 'after_run' as const,
-      };
       const first = await holdIfVerifierIneligible({ ...eligibilityInput, reliefMode: 'pending' });
       if (first.outcome !== 'ok' && first.outcome !== 'relief_pending') return stopAt;
-      // Completion REQUIRES a PR — mirror the HTTP file-save handler
-      // (workflow-handlers-files.ts). This queue path used to mark the task done
-      // WITHOUT a PR, so auto-run tasks completing here produced no PR at all.
-      // NOTE: A PR linked in an earlier round is not proof this round reached it:
-      // task 514's repair commit was never pushed, so commit/PR always runs here.
+      // 既存 PR のリンクがあっても、今回の変更を届けるために公開処理を行う。
       let prSatisfied = false;
       let prRequested = true;
       let prError: string | undefined;
@@ -230,30 +243,14 @@ export async function resolveVerifyPhaseStatus(params: {
           '[WorkflowCLIExecutor] verify passed with NO diff (already implemented) — completing WITHOUT a PR.',
         );
       } else if (prRequested && !prSatisfied) {
-        // Verify passed but no PR was produced — do NOT complete. Keep the
-        // task actionable (blocked) so "完了" always implies a PR.
-        await blockTaskOrRecordReason(
-          prisma,
-          {
-            taskId,
-            cause: 'verify_pr_not_created',
-            reason: prError || 'PRが作成されませんでした',
-            actor: transition.role as TransitionActor,
-            phase: 'verify',
-            source: 'workflow-cli-executor-verify-gate',
-            sessionId: session.id,
-            rowStatus: { fromStatus: currentWfStatus, toStatus: currentWfStatus },
-            invariantViolation: true,
-            invariantMessage:
-              '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
-          },
-          log,
-        );
+        await blockVerifyWithoutRequiredPr({
+          taskId,
+          workflowStatus: currentWfStatus,
+          actor: transition.role as TransitionActor,
+          sessionId: session.id,
+          prError,
+        });
         phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-        log.warn(
-          { taskId, prError },
-          '[WorkflowCLIExecutor] Verify passed but no PR — blocking (completion requires a PR).',
-        );
         // Fail CLOSED on an unreadable automation policy: it cannot prove the
         // merge is NOT required, and a wrong completion is irreversible whereas
         // holding self-heals on the next tick.

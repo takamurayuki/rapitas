@@ -63,6 +63,15 @@ describe('autoCommitSubjectsFor', () => {
     expect(autoCommitSubjectsFor(PR_TITLE)).toEqual([AUTO, 'feat: ラベルを付ける']);
   });
 
+  test('英大文字で始まるタイトルは、元の件名と commitlint 用の件名の両方を返すこと', () => {
+    expect(autoCommitSubjectsFor('[Task-1792] Tauri のビルド')).toEqual([
+      'feat(task-1792): Tauri のビルド',
+      'feat: Tauri のビルド',
+      'feat(task-1792): tauri のビルド',
+      'feat: tauri のビルド',
+    ]);
+  });
+
   test('形式外のタイトルは空配列を返すこと', () => {
     expect(autoCommitSubjectsFor('feat: a')).toEqual([]);
     expect(autoCommitSubjectsFor('')).toEqual([]);
@@ -75,13 +84,17 @@ describe('自動コミットの件名テンプレート', () => {
   const backend = join(import.meta.dir, '../../../../../..');
   const read = (path: string): string => readFileSync(join(backend, path), 'utf8');
 
+  // NOTE: Since 2026-12-05 the title goes through commitSafeTitle (commitlint
+  // subject-case); autoCommitSubjectsFor rebuilds both forms.
   test('ワークフローの自動コミットが feat(task-N): <タスク名> を使うこと', () => {
     expect(read('services/workflow/publish/auto-commit-local-save-stage.ts')).toContain(
-      'message: `feat(task-${taskId}): ${p.taskTitle}`',
+      'message: taskCommitSubject(taskId, p.taskTitle)',
     );
   });
 
   test('承認経路の自動コミットが feat: <タスク名> を使うこと', () => {
-    expect(read('routes/agents/approvals/approve-handler.ts')).toContain('`feat: ${task.title}`');
+    expect(read('routes/agents/approvals/approve-handler.ts')).toContain(
+      '`feat: ${commitSafeTitle(task.title)}`',
+    );
   });
 });

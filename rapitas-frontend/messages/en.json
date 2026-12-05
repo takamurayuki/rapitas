@@ -4549,7 +4549,6 @@
     "typeBug": "Bug",
     "typeRefactor": "Refactor",
     "typeSecurity": "Security",
-    "typePerf": "Performance",
     "typeOther": "Other",
     "severityUrgent": "Urgent",
     "severityHigh": "High",

@@ -1,4 +1,7 @@
-import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
+import {
+  settleZeroDiffConflict,
+  type ZeroDiffReviewReceipt,
+} from '../../../../services/workflow/zero-diff-pr-completion';
 /**
  * FileSave Verify Post-Save Pipeline
  *
@@ -62,7 +65,7 @@ export const VERIFY_REVIEW_ABORTED_CAUSE = 'verify_review_aborted';
  * @returns The completion outcome (pass-through when the save was not a passing verify) / 完了処理の結果
  */
 export async function runVerifyPostSaveAutomation(params: {
-  completionReceipt?: CompletionReviewReceipt;
+  completionReceipt?: ZeroDiffReviewReceipt;
   taskId: number;
   fileType: WorkflowFileType;
   newStatus: string | undefined;
@@ -98,7 +101,7 @@ export async function runVerifyPostSaveAutomation(params: {
 }
 
 async function reviewThenComplete(params: {
-  completionReceipt?: CompletionReviewReceipt;
+  completionReceipt?: ZeroDiffReviewReceipt;
   taskId: number;
   fileType: WorkflowFileType;
   newStatus: string;
@@ -112,18 +115,21 @@ async function reviewThenComplete(params: {
     newStatus,
     savedContent,
   });
-  const { conflictTask, isConflictResolutionTask, preferredBaseBranchForVerify } = completionGate;
+  const { conflictTask, isConflictResolutionTask, preferredBaseBranchForVerify, zeroDiffTarget } =
+    completionGate;
 
-  const adversarial = await runAdversarialDiffReview({
-    taskId,
-    executionId: params.completionReceipt?.executionId,
-    fileType,
-    newStatus,
-    verifyGateBlocked: completionGate.verifyGateBlocked,
-    isConflictResolutionTask,
-    savedContent,
-    preferredBaseBranchForVerify,
-  });
+  const adversarial = zeroDiffTarget
+    ? { newStatus, verifyGateBlocked: completionGate.verifyGateBlocked, staleVerifyRequest: false }
+    : await runAdversarialDiffReview({
+        taskId,
+        executionId: params.completionReceipt?.executionId,
+        fileType,
+        newStatus,
+        verifyGateBlocked: completionGate.verifyGateBlocked,
+        isConflictResolutionTask,
+        savedContent,
+        preferredBaseBranchForVerify,
+      });
 
   // NOTE: The verifier is judged again only now, once the jury did not stop
   // (task 1589): a below-tier relief needs the jury's pass on this diff, and
@@ -155,6 +161,27 @@ async function reviewThenComplete(params: {
   // A review that moved the task (a bounce) is never a pass, even unflagged.
   const passed =
     !verifyGateBlocked && !adversarial.staleVerifyRequest && adversarial.newStatus === newStatus;
+  if (zeroDiffTarget) {
+    const base = { taskMarkedDone: false, autoCommitPRResult: {}, newStatus: VERIFY_REVIEW_STATUS };
+    if (!passed) {
+      const stopped = await classifyStop(taskId, {
+        bounced: false,
+        deferred: completionGate.completionDeferred,
+      });
+      return { ...base, reviewOutcome: stopped };
+    }
+    if (!receipt || receipt.taskId !== taskId)
+      throw new Error('Missing server completion review receipt');
+    const settled = await settleZeroDiffConflict({
+      receipt,
+      target: zeroDiffTarget,
+      workflowStatus: VERIFY_REVIEW_STATUS,
+      claim: receipt.zeroDiffClaim,
+    });
+    return settled === 'completed'
+      ? { ...base, newStatus: 'completed', taskMarkedDone: true, reviewOutcome: 'passed' }
+      : { ...base, reviewOutcome: 'blocked' };
+  }
   if (passed) {
     try {
       if (!receipt) throw new Error('Missing server completion review receipt');

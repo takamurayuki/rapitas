@@ -51,6 +51,13 @@ describe('isNonRunnableTaskSkip', () => {
     );
   });
 
+  test('相手の PR が close 済みで中止した競合解消タスクは再試行せず取り消す', () => {
+    expect(
+      isNonRunnableTaskSkip('相手の PR が close 済み（未マージ）のため中止しました: PR #7'),
+    ).toBe(true);
+    expect(isNonRunnableTaskSkip('相手の PR がマージ済み')).toBe(false);
+  });
+
   test('本物の失敗は従来どおり再試行対象のまま', () => {
     const failures = [
       'research.md was not saved. The workflow phase cannot be completed until the required file is written',

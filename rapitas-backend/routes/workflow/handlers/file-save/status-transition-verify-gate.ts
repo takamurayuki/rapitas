@@ -12,9 +12,9 @@ import {
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import { markLatestExecutionFailed, wasNonConvergenceCutoffJustRecorded } from './shared';
-import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
 import { RequirementReplanHeldError } from '../../../../middleware/error-handler';
 import { isExpectedReplanHold } from '../../../../services/workflow/requirement-replan-policy';
+import type { ZeroDiffReviewReceipt } from '../../../../services/workflow/zero-diff-pr-completion';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -23,7 +23,7 @@ export type VerifySaveGateResult =
   | { replanned: true }
   | {
       replanned: false;
-      completionReceipt: CompletionReviewReceipt | undefined;
+      completionReceipt: ZeroDiffReviewReceipt | undefined;
       newStatus: string | undefined;
       verifyRepairBounced: boolean;
     };
@@ -72,6 +72,7 @@ export async function runVerifySaveGate(params: {
     }
     throw new Error(`Requirement replan review held: ${replan.reason}`);
   }
+  let completionReceipt: ZeroDiffReviewReceipt | undefined = replan.completionReceipt;
   // No plan contradiction is not proof that requirements passed. All existing
   // verification, repair and commit/PR/merge gates still run below.
   // Run the verify validator (catches "claims all-pass but body says
@@ -86,10 +87,16 @@ export async function runVerifySaveGate(params: {
     const { loadMeasuredVerification } =
       await import('../../../../services/workflow/verify-claim-loader');
     const measured = await loadMeasuredVerification(taskId, savedContent);
-    const baseValidation = validateVerify(
+    const plan = await loadPlanContentForVerify(taskId);
+    const initialValidation = validateVerify(savedContent, plan, measured);
+    const { allowZeroDiffTestsNotRun } =
+      await import('../../../../services/workflow/zero-diff-pr-verify-claim');
+    const baseValidation = await allowZeroDiffTestsNotRun(
+      taskId,
       savedContent,
-      await loadPlanContentForVerify(taskId),
+      plan,
       measured,
+      initialValidation,
     );
     // A stop during the measured read must neither bounce nor advance.
     assertOwnership?.();
@@ -107,7 +114,13 @@ export async function runVerifySaveGate(params: {
     const verifyValidation = await applyDraftRejections(baseValidation, savedContent, measured, {
       recorded,
     });
-    if (!verifyValidation.ok && verifyValidation.severity >= 80) {
+    let rejected = !verifyValidation.ok && verifyValidation.severity >= 80;
+    if (!verifyValidation.ok && !rejected) {
+      const { inspectZeroDiffTarget } =
+        await import('../../../../services/workflow/zero-diff-pr-completion');
+      rejected = (await inspectZeroDiffTarget(taskId)).kind !== 'not_applicable';
+    }
+    if (rejected) {
       // A historical pass or PR does not establish that this HEAD passed.
       // Current validation failures must repair or hold; never infer completion
       // from stale evidence (task 906).
@@ -184,6 +197,9 @@ export async function runVerifySaveGate(params: {
         // transition + auto-commit/PR pipeline below.
       }
     } else {
+      if (completionReceipt && verifyValidation.ok && baseValidation.zeroDiffClaim) {
+        completionReceipt = { ...completionReceipt, zeroDiffClaim: baseValidation.zeroDiffClaim };
+      }
       log.info(`[Workflow] Verification saved: setting newStatus to verify_done`);
       newStatus = 'verify_done';
     }
@@ -196,7 +212,7 @@ export async function runVerifySaveGate(params: {
 
   return {
     replanned: false,
-    completionReceipt: replan.completionReceipt,
+    completionReceipt,
     newStatus,
     verifyRepairBounced,
   };
