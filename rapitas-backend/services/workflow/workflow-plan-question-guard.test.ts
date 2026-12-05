@@ -12,7 +12,9 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 
 const findManyMock = mock(() => Promise.resolve([] as { metadata: unknown }[]));
+const TASK = { status: 'in-progress', workflowStatus: 'plan_approved', updatedAt: new Date(0) };
 const mockPrisma = {
+  task: { findUnique: mock(() => Promise.resolve(TASK)) },
   workflowTransition: {
     findMany: findManyMock,
   },

@@ -47,6 +47,17 @@ describe('blockCiRepairRound with the production block', () => {
     });
   });
 
+  test('a hold that fails once is retried and still leaves one row', async () => {
+    fake = createBlockedWriteFakeDb({ tasks: [{ id: 1 }] });
+    fake.fail.taskUpdate = 1;
+    await stop();
+    expect(fake.state.tasks[0].status).toBe('blocked');
+    expect(fake.state.rows).toHaveLength(1);
+    expect(fake.holdRows()).toHaveLength(1);
+    expect(fake.state.rows[0].cause).toBe('ci_repair_publish_failed');
+    expect(metadataOf(fake.state.rows[0]).reason).toBeTruthy();
+  });
+
   test('two failed holds add no second row', async () => {
     fake = createBlockedWriteFakeDb({ tasks: [{ id: 1 }] });
     fake.fail.taskUpdate = 2;

@@ -2,8 +2,9 @@ import {
   writeBlockedTask,
   writeBlockedTaskWithReason,
   type BlockedTaskReason,
+  type BlockedTaskWriteInput,
 } from './blocked-task-write';
-import { recordUnheldBlockReason } from './blocked-write-support';
+import { isBlockedTaskConflict, recordUnheldBlockReason } from './blocked-write-support';
 /**
  * Durable Blocked-Status Write
  *
@@ -36,9 +37,10 @@ export interface DurableBlockWriteOptions {
   /**
    * Why the task is blocked. When given, the hold and its WorkflowTransition row are written in
    * one transaction (task 1667); omitted, the legacy reason-less write is used.
+   * `expected` holds the task to an earlier read: once it has changed, the hold is withdrawn.
    * ブロック理由（指定時は理由の行と同一トランザクションで書く）
    */
-  reason?: BlockedTaskReason;
+  reason?: BlockedTaskReason & Pick<BlockedTaskWriteInput, 'expected'>;
 }
 
 /**
@@ -47,6 +49,7 @@ export interface DurableBlockWriteOptions {
  *
  * @param options - Target task, logger, and notification copy. / 対象タスク・ロガー・通知内容
  * @returns True when the write eventually succeeded. / 書き込みが最終的に成功したか
+ *   (false also when `reason.expected` no longer matches / 前提の版が変わった場合も false)
  */
 export async function writeBlockedStatusDurable(
   options: DurableBlockWriteOptions,
@@ -66,6 +69,17 @@ export async function writeBlockedStatusDurable(
   };
 
   if (await attempt()) return true;
+
+  // The task moved past the read the caller decided on: that change wins, so this is neither
+  // retried nor escalated as a failed write. The decision is still kept on record.
+  if (reason?.expected && isBlockedTaskConflict(lastError)) {
+    log.warn(
+      { taskId, source, ...cause },
+      `[${source}] task changed since it was read — not blocking`,
+    );
+    await recordUnheldBlockReason({ taskId, ...reason }, lastError);
+    return false;
+  }
 
   log.warn({ taskId, source, ...cause }, `[${source}] status=blocked write failed — retrying once`);
   if (await attempt()) return true;

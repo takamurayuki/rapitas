@@ -39,6 +39,17 @@ describe('failClosedHandoff with the production block', () => {
     expect(metadataOf(fake.state.rows[0]).reason).toBeTruthy();
   });
 
+  test('a hold that fails once is retried and still leaves one row', async () => {
+    fake = createBlockedWriteFakeDb({ tasks: [{ id: 1 }] });
+    fake.fail.taskUpdate = 1;
+    await failClosedHandoff(1, 'hold', new Error('x'));
+    expect(fake.state.tasks[0].status).toBe('blocked');
+    expect(fake.state.rows).toHaveLength(1);
+    expect(fake.holdRows()).toHaveLength(1);
+    expect(fake.state.rows[0].cause).toBe(SELF_CHECK_UNAVAILABLE_CAUSE);
+    expect(metadataOf(fake.state.rows[0]).reason).toBeTruthy();
+  });
+
   test('two failed holds add no second row', async () => {
     fake = createBlockedWriteFakeDb({ tasks: [{ id: 1 }] });
     fake.fail.taskUpdate = 2;
