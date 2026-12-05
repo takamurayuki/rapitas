@@ -3,30 +3,14 @@
  *
  * Conditional hold writes shared by failure paths. `writeBlockedTaskWithReason` writes the hold
  * and its WorkflowTransition reason row in one transaction, so a hold without a recorded reason
- * cannot land. `writeBlockedTask` is the legacy reason-less form kept until every caller has
- * moved (tasks 1669 / 1670, removed in 1671).
+ * cannot land. This is the only module allowed to store `status: 'blocked'`
+ * (`local/no-direct-blocked-write`).
+ * NOTE: the reason-less `writeBlockedTask` was removed (task 1671) once every caller had moved;
+ * keeping it would leave a way to block a task with no recorded reason.
  */
 import type { PrismaClient, Prisma } from '../../generated/prisma-postgres';
 import type { TransitionActor } from './transition-recorder';
 import { NOT_RECORD_ONLY } from './record-only-causes';
-
-/** Write a fresh hold revision, rejecting a concurrent task mutation. */
-export async function writeBlockedTask(
-  db: Pick<PrismaClient, 'task'>,
-  taskId: number,
-  data: Prisma.TaskUpdateInput = {},
-) {
-  const current = await db.task.findUnique({ where: { id: taskId }, select: { updatedAt: true } });
-  if (!current) throw new Error(`Cannot block missing task ${taskId}`);
-  return db.task.update({
-    where: { id: taskId, updatedAt: current.updatedAt },
-    data: {
-      ...data,
-      status: 'blocked',
-      updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
-    },
-  });
-}
 
 /** Why a task is being blocked; stored on the WorkflowTransition row written with the hold. */
 export interface BlockedTaskReason {

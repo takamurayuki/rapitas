@@ -13,6 +13,7 @@
 import { createLogger } from '../../config/logger';
 import { settleGeneratedConflicts, type RunNode } from './pre-pr-base-sync-generated';
 import { resolveConflictsWithAuxCli } from './pre-pr-base-sync-aux-cli';
+import { clearNextBuildCaches } from './pre-pr-base-sync-caches';
 
 // NOTE: Re-exported so existing importers keep working after the split.
 export { resolveConflictsWithAuxCli };
@@ -104,6 +105,10 @@ export async function syncBaseIntoBranch(p: {
   const deps: BaseSyncDeps = fullyInjected
     ? (p.deps as BaseSyncDeps)
     : { ...(await defaultDeps()), ...p.deps };
+
+  // NOTE: Stale Next.js output made the re-verify time out and the pre-push
+  // typecheck fail (tasks 1801/1654); it is rebuilt on demand, so drop it first.
+  await clearNextBuildCaches(p.gitCwd);
 
   // 1. Fetch the base. Infra failure (offline, missing remote/branch) must not
   //    block PR creation for every task — fail open.

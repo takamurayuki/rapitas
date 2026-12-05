@@ -34,6 +34,13 @@ mock.module('../communication/notification-service', () => ({
 
 const { writeBlockedStatusDurable } = await import('./durable-blocked-write');
 
+const REASON = {
+  cause: 'some_check_failed',
+  reason: 'check X failed',
+  actor: 'system' as const,
+  source: 'x',
+};
+
 function noopLog() {
   return { warn: mock(() => {}), error: mock(() => {}) };
 }
@@ -59,6 +66,7 @@ describe('writeBlockedStatusDurable', () => {
       log,
       source: 'TestCaller',
       notification: { title: 't', message: 'm' },
+      reason: REASON,
     });
 
     expect(result).toBe(true);
@@ -76,6 +84,7 @@ describe('writeBlockedStatusDurable', () => {
       log,
       source: 'TestCaller',
       notification: { title: 't', message: 'm' },
+      reason: REASON,
     });
 
     expect(result).toBe(true);
@@ -95,6 +104,7 @@ describe('writeBlockedStatusDurable', () => {
       log,
       source: 'WorkflowOrchestrator',
       notification: { title: 'ブロック処理の書き込みに失敗', message: 'タスク #3 が2回失敗' },
+      reason: REASON,
     });
 
     expect(result).toBe(false);
@@ -122,6 +132,7 @@ describe('writeBlockedStatusDurable', () => {
       log: noopLog(),
       source: 'TestCaller',
       notification: { title: 't', message: 'm' },
+      reason: REASON,
     });
 
     const [callArgs] = updateMock.mock.calls[0] as [
@@ -141,12 +152,7 @@ describe('writeBlockedStatusDurable', () => {
       log: noopLog(),
       source: 'TestCaller',
       notification: { title: 't', message: 'm' },
-      reason: {
-        cause: 'some_check_failed',
-        reason: 'check X failed',
-        actor: 'system',
-        source: 'x',
-      },
+      reason: REASON,
     });
     expect(result).toBe(true);
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
@@ -170,12 +176,7 @@ describe('writeBlockedStatusDurable', () => {
       log,
       source: 'TestCaller',
       notification: { title: 't', message: 'm' },
-      reason: {
-        cause: 'some_check_failed',
-        reason: 'check X failed',
-        actor: 'system',
-        source: 'x',
-      },
+      reason: REASON,
     });
     expect(result).toBe(false);
     // Two atomic attempts, then the best-effort failure row and its one retry.
@@ -196,13 +197,7 @@ describe('writeBlockedStatusDurable', () => {
       log: noopLog(),
       source: 'TestCaller',
       notification: { title: 't', message: 'm' },
-      reason: {
-        cause: 'some_check_failed',
-        reason: 'check X failed',
-        actor: 'system',
-        source: 'x',
-        alreadyRecordedCause,
-      },
+      reason: { ...REASON, alreadyRecordedCause },
     });
     expect(transitionCreateMock).toHaveBeenCalledTimes(rows);
     if (!rows) return;
@@ -210,17 +205,5 @@ describe('writeBlockedStatusDurable', () => {
     const metadata = JSON.parse(args.data.metadata);
     expect(metadata).toMatchObject({ reason: 'check X failed', blockWriteFailed: true });
     expect(metadata).not.toHaveProperty('taskStatusTo');
-  });
-
-  test('reason を省略すると従来どおり行を書かずトランザクションも使わないこと', async () => {
-    updateMock.mockResolvedValueOnce({});
-    await writeBlockedStatusDurable({
-      taskId: 6,
-      log: noopLog(),
-      source: 'TestCaller',
-      notification: { title: 't', message: 'm' },
-    });
-    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-    expect(transitionCreateMock).not.toHaveBeenCalled();
   });
 });
