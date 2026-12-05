@@ -7,8 +7,13 @@
  */
 
 import { API_BASE_URL } from '@/utils/api';
-import type { AppAnswers, AppProposal, DynamicItem, ProjectContext } from '../_types/types';
-import type { ReviewSpecResult } from '../../api/review-spec/review-prompt';
+import type {
+  AppAnswers,
+  AppProposal,
+  DynamicItem,
+  ProjectContext,
+  ReviewSpecResult,
+} from '../_types/types';
 
 /**
  * Resolves human-readable labels for all wizard answers using the i18n function.

@@ -64,6 +64,8 @@ export interface PlanQuestionBudgetResult {
   operatorLimit: number;
   /** Which axis was exhausted; absent when allowed. / 尽きた軸（許可時は未設定） */
   exhausted?: ExhaustedQuestionAxis;
+  /** Set when the history could not be read, so the counts are the fail-closed stand-ins. / 履歴を読めず上限値を代用 */
+  unreadable?: true;
 }
 
 /** The prior rounds, or null when the history could not be read. */
@@ -126,6 +128,7 @@ export async function checkPlanQuestionBudget(
       operatorCount: operatorLimit,
       operatorLimit,
       exhausted: waitsOnOperator ? 'operator' : 'agent',
+      unreadable: true,
     };
   }
 
@@ -166,20 +169,24 @@ const AXIS_REPORT: Record<
 
 /**
  * Block a task whose plan-phase question rounds exhausted the lifetime
- * budget: mark it `blocked`, record an invariant-violation transition, and
- * notify a human. Does not touch or remove the question.md already saved —
+ * budget: mark it `blocked`, record an invariant-violation transition (with the
+ * refused question and the implementation changes so far), and notify a human. Does not touch or remove the question.md already saved —
  * the caller is responsible for refusing the NEW save that triggered this.
  *
  * @param taskId - Task id / タスクID
  * @param count - The exhausted lifetime count, for the log/notification. / 到達したライフタイム回数
  * @param limit - The configured cap, for the log/notification. / 設定上の上限
  * @param axis - Which axis ran out; decides the recorded cause and wording. / 尽きた軸
+ * @param questionContent - The question that was about to be asked. / 出そうとした質問
+ * @param loadRecord - 記録モジュールの読み込み（失敗経路の検証用に差し替え可能）
  */
 export async function blockPlanQuestionOverBudget(
   taskId: number,
   count: number,
   limit: number,
   axis: ExhaustedQuestionAxis = 'agent',
+  questionContent = '',
+  loadRecord = () => import('./plan-question-block-record'),
 ): Promise<void> {
   const report = AXIS_REPORT[axis];
   log.warn(
@@ -195,6 +202,26 @@ export async function blockPlanQuestionOverBudget(
       message: `タスク #${taskId} を blocked にする更新が2回失敗しました。plan→question往復ループが再発する可能性があるため手動確認が必要です。`,
     },
   });
+  // 停止を優先し、モジュールの読み込みや収集が失敗しても受領済みの本文は残す。
+  const record = await Promise.resolve()
+    .then(loadRecord)
+    .then((m) => m.collectPlanQuestionBlockRecord(taskId, questionContent))
+    .catch((err: unknown) => {
+      log.warn({ err, taskId }, '[plan-question] could not collect the block record');
+      return {
+        pendingQuestion:
+          questionContent.length > 6000
+            ? `${questionContent.slice(0, 6000)}\n（以下省略: 全${questionContent.length}字）`
+            : questionContent,
+        implementationChanges: {
+          status: 'unknown' as const,
+          files: [],
+          totalFiles: 0,
+          worktreePath: null,
+          note: `停止時の変更を確認できませんでした: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      };
+    });
   await recordTransition({
     taskId,
     fromStatus: 'plan_approved',
@@ -202,7 +229,7 @@ export async function blockPlanQuestionOverBudget(
     actor: 'system',
     cause: report.cause,
     phase: 'plan',
-    metadata: { count, limit, axis },
+    metadata: { count, limit, axis, ...record },
     invariantViolation: true,
     invariantMessage: `plan-phase question rounds reached the ${axis} lifetime cap (${count}/${limit}); blocked to stop the loop`,
   }).catch(() => {});

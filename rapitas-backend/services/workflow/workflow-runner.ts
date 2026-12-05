@@ -137,6 +137,14 @@ export class WorkflowRunner {
     return [...this.activeExecutions.values()].map((e) => e.taskId);
   }
 
+  /** Registered executions with their start times (read-only restart diagnostics). */
+  getActiveRegistrations(): Array<{ taskId: number; startedAt: Date }> {
+    return [...this.activeExecutions.values()].map(({ taskId, startedAt }) => ({
+      taskId,
+      startedAt,
+    }));
+  }
+
   /**
    * Abort the in-flight phase loop(s) for a task. Used by stop paths (auto-run
    * stop / manual stop) so the runner does NOT advance to or retry another

@@ -3,6 +3,8 @@
  *
  * Verifies that the workflows the auto-merge gate depends on (file-size ratchet,
  * test/lint) actually FINISHED on a PR's head SHA, and dispatches an unrun one.
+ * When the run list is empty or unreadable, the head commit's check-runs are the
+ * second source of evidence: GitHub's run search can lag behind them (task 1730).
  * NOT responsible for the merge decision itself — auto-merge-premerge-gate
  * composes this with the local ratchet check.
  *
@@ -11,10 +13,17 @@
  * ratchet-pinned file over its baseline and turning develop red (task 1021).
  */
 import { exec } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { createLogger } from '../../config/logger';
+import {
+  allRequiredSucceeded,
+  hasWorkflowDispatch,
+  parseCheckRuns,
+  readWorkflowCheckNames,
+  type CheckRun,
+} from './auto-merge-required-workflows-check-runs';
 
 const execAsync = promisify(exec);
 
@@ -98,6 +107,9 @@ export interface RequiredWorkflowDeps {
   readHead: (cwd: string, prNumber: number) => Promise<{ sha: string; ref: string } | null>;
   readRuns: (cwd: string, file: string, sha: string) => Promise<WorkflowRun[] | null>;
   readRunJobs: (cwd: string, runId: number) => Promise<WorkflowJob[] | null>;
+  readCheckRuns: (cwd: string, sha: string) => Promise<CheckRun[] | null>;
+  readWorkflowCheckNames: (file: string) => string[];
+  canDispatch: (cwd: string, file: string) => boolean;
   dispatch: (cwd: string, file: string, ref: string) => Promise<boolean>;
 }
 
@@ -144,12 +156,39 @@ const defaultDeps: RequiredWorkflowDeps = {
       return null;
     }
   },
+  readCheckRuns: async (cwd, sha) => {
+    try {
+      const { stdout } = await execAsync(
+        `${ghPath()} api "repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100"`,
+        // Each check-run embeds its whole app object, so 100 can exceed the 1 MB default.
+        { cwd, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
+      );
+      const runs = parseCheckRuns(stdout);
+      if (!runs) log.warn({ sha }, '[auto-merge] Check-runs response is truncated or malformed');
+      return runs;
+    } catch (err) {
+      log.warn({ err, sha }, '[auto-merge] Failed to read commit check-runs');
+      return null;
+    }
+  },
+  readWorkflowCheckNames: (file) => readWorkflowCheckNames(file),
+  canDispatch: (cwd, file) => {
+    try {
+      return hasWorkflowDispatch(
+        readFileSync(path.join(cwd, '.github', 'workflows', file), 'utf8'),
+      );
+    } catch (err) {
+      log.warn({ err, file }, '[auto-merge] Failed to read workflow definition');
+      return false;
+    }
+  },
   dispatch: async (cwd, file, ref) => {
     try {
       await execAsync(`${ghPath()} workflow run ${file} --ref "${ref}"`, { cwd, encoding: 'utf8' });
       return true;
     } catch (err) {
-      // Workflows without a workflow_dispatch trigger reject this; not fatal.
+      // `canDispatch` reads the local checkout, which can differ from the PR head,
+      // so GitHub may still reject this; not fatal.
       log.warn({ err, file, ref }, '[auto-merge] workflow_dispatch failed');
       return false;
     }
@@ -158,14 +197,18 @@ const defaultDeps: RequiredWorkflowDeps = {
 
 /**
  * Check that every required workflow defined in the repo completed on the PR head.
- * Unrun workflows are dispatched once per head SHA. Fails closed on gh errors.
+ * A workflow whose run list is empty or unreadable is complete when every
+ * blocking job it owns succeeded in the head's check-runs. Otherwise an unrun
+ * workflow is dispatched once per head SHA, if it declares workflow_dispatch.
+ * Fails closed when neither source can be read.
  *
  * @param cwd - Repo working directory / リポジトリ作業ディレクトリ
  * @param prNumber - PR number / PR番号
  * @param deps - Injectable side effects (tests). / 依存注入
  * @param blocking - Job names that gate the merge; a run held open or reddened
  *   only by jobs OUTSIDE this set no longer blocks (task 1145). Omit to keep the
- *   stricter run-level judgement. / マージをゲートするジョブ名
+ *   stricter run-level judgement (check-runs are then never consulted).
+ *   / マージをゲートするジョブ名
  * @returns complete=true only when nothing is missing/running/failed; waiting lists the rest. / 完走判定
  */
 export async function checkRequiredWorkflows(
@@ -182,13 +225,11 @@ export async function checkRequiredWorkflows(
   if (!head) return { complete: false, waiting: ['(head unreadable)'] };
 
   const waiting: string[] = [];
+  // Every workflow is judged against the same commit, so one read serves them all.
+  let checkRunsRead: Promise<CheckRun[] | null> | undefined;
   for (const file of files) {
     const runs = await deps.readRuns(cwd, file, head.sha);
-    if (runs === null) {
-      waiting.push(file);
-      continue;
-    }
-    const verdict = evaluateWorkflowRuns(runs);
+    const verdict = runs === null ? null : evaluateWorkflowRuns(runs);
     if (verdict === 'complete') continue;
 
     // The run is not green as a whole. Before waiting, ask the narrower
@@ -196,7 +237,7 @@ export async function checkRequiredWorkflows(
     // 'missing' is never escalated — there is no run to inspect, and that is
     // the case this module exists for. A job read that fails keeps the stricter
     // run-level verdict (fails closed).
-    if (blocking && verdict !== 'missing') {
+    if (blocking && runs && verdict !== 'missing') {
       const runId = runs[0]?.databaseId;
       const jobs = runId == null ? null : await deps.readRunJobs(cwd, runId);
       if (jobs && evaluateWorkflowJobs(jobs, blocking) === 'complete') {
@@ -208,13 +249,37 @@ export async function checkRequiredWorkflows(
       }
     }
 
-    waiting.push(file);
-    if (verdict === 'missing') {
-      const key = `${cwd}:${prNumber}:${head.sha}:${file}`;
-      if (!dispatched.has(key)) {
-        dispatched.add(key);
-        await deps.dispatch(cwd, file, head.ref);
+    // No run to judge (empty or unreadable list): ask the commit itself.
+    if (blocking && (verdict === null || verdict === 'missing')) {
+      const required = deps.readWorkflowCheckNames(file).filter((name) => blocking.has(name));
+      if (required.length > 0) {
+        checkRunsRead ??= deps.readCheckRuns(cwd, head.sha);
+        const checkRuns = await checkRunsRead;
+        if (checkRuns && allRequiredSucceeded(checkRuns, required)) {
+          log.info(
+            { file, prNumber, sha: head.sha },
+            '[auto-merge] Run list has no run, but its required check-runs succeeded',
+          );
+          continue;
+        }
       }
+    }
+
+    // An unreadable list is not proof that nothing ran, so it never dispatches.
+    if (verdict !== 'missing') {
+      waiting.push(file);
+      continue;
+    }
+    // The gate joins `waiting` with ', ' into its hold reason, so no commas here.
+    if (!deps.canDispatch(cwd, file)) {
+      waiting.push(`${file} (not dispatched: no workflow_dispatch trigger)`);
+      continue;
+    }
+    waiting.push(file);
+    const key = `${cwd}:${prNumber}:${head.sha}:${file}`;
+    if (!dispatched.has(key)) {
+      dispatched.add(key);
+      await deps.dispatch(cwd, file, head.ref);
     }
   }
   return { complete: waiting.length === 0, waiting };

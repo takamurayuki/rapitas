@@ -32,6 +32,7 @@ import { withCommandEvidence, type CommandEvidence } from '../agents/verificatio
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
 import { runSelfReviewForJob } from './self-check/self-review-once';
+import { captureContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 import type { SelfReviewResult } from './self-check/self-review-runner';
 
 // NOTE: Re-exported so existing importers and mock.module of this file keep working after the split.
@@ -89,6 +90,12 @@ export async function beginVerificationRun(
 ): Promise<BeginVerificationRunResult> {
   const cacheInputsBefore = await buildCacheInputs(taskId, worktreePath);
   const keyBefore = await computeVerificationCacheKey(cacheInputsBefore);
+  // NOTE: Taken right after the fingerprint: a later edit makes the finish
+  // fingerprint differ, so the run ends up unverifiable.
+  const contentSnapshot = await captureContentSnapshot(
+    worktreePath,
+    cacheInputsBefore.preferredBaseBranch,
+  );
   const runId = randomUUID();
   const revision = (
     await runGitCommand(['rev-parse', 'HEAD'], worktreePath, {
@@ -100,6 +107,7 @@ export async function beginVerificationRun(
     operation: `POST /workflow/tasks/${taskId}/run-verification`,
     worktreePath,
     revision: revision || null,
+    contentSnapshot,
   });
   // NOTE: Lets agent watchdogs in any process see the run (task 1582) — the
   // waiting CLI prints nothing while the gate runs and was killed as hung.
@@ -134,6 +142,7 @@ export async function runVerificationGateAndRecord(
   try {
     const verificationOptions = {
       planContent: cacheInputsBefore.planContent,
+      planConfirmedAbsent: cacheInputsBefore.planConfirmedAbsent,
       preferredBaseBranch: cacheInputsBefore.preferredBaseBranch,
       taskId,
       requireTests: cacheInputsBefore.requireTests,

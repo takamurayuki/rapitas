@@ -8,7 +8,7 @@
  * `resume-from-question` shares the same kind-based routing and
  * competing-answer guards as `answer-question`.
  */
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { describe, expect, test, beforeEach, mock } from 'bun:test';
 import {
   mockFindFirstTransition,
   mockUpdate,
@@ -18,6 +18,14 @@ import {
   mockTriggerRedispatchAfterResume,
   resetContinuationMocks,
 } from './workflow-handlers-resume-continuation.test-helpers';
+
+// Task 1537's decision hold reconciles the inbox against the DB and GitHub; stubbed so this file stays in-memory.
+const decisionHeld = mock(async (_taskId: number, _checkExclusion: boolean) => false);
+const decisionReconcile = mock(async (_taskId: number, _reason: string) => {});
+mock.module('./workflow-handlers-resume-decision-hold', () => ({
+  redispatchHeldByDecision: decisionHeld,
+  reconcileDecisionsAfterAnswer: decisionReconcile,
+}));
 
 const { applyResumeFromQuestionAnswerLocked } =
   await import('./workflow-handlers-resume-continuation');

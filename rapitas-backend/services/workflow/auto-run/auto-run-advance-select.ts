@@ -32,11 +32,12 @@ import * as overlap from './auto-run-advance-scope';
 import { setCurrentTask } from './theme-auto-run-service';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 import { WorkflowQueueService } from '../workflow-queue';
-import { isRestartWaitActive } from '../../scheduling/auto-restart-merged-code/restart-wait';
+import { isDispatchHeldByRestartWait } from '../../scheduling/auto-restart-merged-code/boundary/restart-hold-state';
 import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
 } from './ci-wait/ci-repair-admission';
+import { releaseCiRepairDependencyWaits } from './ci-wait/ci-repair-dependency-release';
 import { releaseThemeSlot } from './parallel/theme-active-set';
 import {
   collectHeadSkipIds,
@@ -67,7 +68,9 @@ export async function selectAndEnqueueNextTask(
   barrierHoldSince: Map<number, number>,
 ): Promise<void> {
   // Restart wait: no new task (head or companion) until merged code has activated.
-  if (isRestartWaitActive()) return;
+  if (isDispatchHeldByRestartWait()) return;
+  // Task 1785: a repair whose prerequisite finished must be visible to the check below.
+  await timeStage('repair_check', () => releaseCiRepairDependencyWaits(prisma, themeId));
   if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
     return;
   // Task 1552: while the theme already runs a task (per-theme limit >= 2), a

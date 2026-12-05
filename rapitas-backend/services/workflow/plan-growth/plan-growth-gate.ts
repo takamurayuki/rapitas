@@ -4,9 +4,11 @@
  * The one check every plan approval path runs right before approving (task
  * 1622): auto-approval, the runner's auto-approval and the approve-plan button.
  * A version grown past its baseline is not approved unless a person approved
- * it from the UI, a person's own input widened it, or the model judged the
- * growth a fix of the task's purpose; otherwise the growth is carved out, or,
- * after two carve-outs, held for a person. Recording the baseline after an
+ * it from the UI, a person or the supervisor kept that very version on the
+ * plan/decision question (task 1750), a person's or the supervisor's input
+ * widened it (task 1776), or the model judged the growth a fix of the task's
+ * purpose; otherwise it is carved out, or, after two carve-outs, held for a
+ * person. Recording the baseline after an
  * approval is the caller's (recordPlanBaseline).
  */
 import { prisma } from '../../../config';
@@ -27,6 +29,7 @@ import {
   type GrowthOrigin,
 } from './plan-carve-out';
 import { judgePlanGrowth } from './plan-growth-judge';
+import { isKeepSelection, readKeptPlans } from './plan-keep-allowance';
 import { judgePurposeDefect } from './purpose-defect-judge';
 
 const log = createLogger('plan-growth-gate');
@@ -62,9 +65,14 @@ function parse(raw: string | null): Record<string, unknown> {
   }
 }
 
+// NOTE: Strict allow-lists: only a person or the supervisor (task 1776) may
+// widen a plan. Delegated (Rapi) and auto-adopted inputs are deliberately absent.
+const SCOPE_ANSWER_LABELS: ReadonlySet<string> = new Set(['ユーザー選択', 'オペレーター代理回答']);
+const SCOPE_REVISION_SOURCES: ReadonlySet<string> = new Set(['ユーザー', 'オペレーター']);
+
 /**
  * The latest scope-changing input since the last approval (d2), and whether a
- * person gave it. Strict allow-list: an unknown label is not a person.
+ * person or the supervisor gave it (`byUser`). An unknown label is neither.
  */
 async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUser: boolean }> {
   const approved = await prisma.workflowTransition.findFirst({
@@ -86,12 +94,17 @@ async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUse
   if (row.cause === REVISION_CAUSE) {
     const label = typeof meta.source === 'string' ? meta.source : null;
     const text = typeof meta.instruction === 'string' ? meta.instruction : '';
-    return { origin: { kind: 'revision', label, text }, byUser: label === 'ユーザー' };
+    const byUser = label !== null && SCOPE_REVISION_SOURCES.has(label);
+    return { origin: { kind: 'revision', label, text }, byUser };
   }
   const label = typeof meta.sourceLabel === 'string' ? meta.sourceLabel : null;
   const answer = meta.operatorAnswer as { answer?: unknown } | undefined;
   const text = typeof answer?.answer === 'string' ? answer.answer : '';
-  return { origin: { kind: 'question_answer', label, text }, byUser: label === 'ユーザー選択' };
+  // NOTE: A `keep` allows only the version it kept (readKeptPlans), never as
+  // user input: otherwise it would also allow a later rewrite.
+  const byUser =
+    label !== null && SCOPE_ANSWER_LABELS.has(label) && !isKeepSelection(meta.selections);
+  return { origin: { kind: 'question_answer', label, text }, byUser };
 }
 
 async function recordHold(taskId: number, sha256: string, reason: string): Promise<void> {
@@ -154,10 +167,11 @@ async function evaluate(
       return { verdict: 'status_moved' };
     }
     const { readWorkflowFile } = await import('../workflow-file-utils');
-    const [content, state, origin] = await Promise.all([
+    const [content, state, origin, keptPlans] = await Promise.all([
       readWorkflowFile(taskId, 'plan'),
       readGrowthState(taskId),
       readOrigin(taskId),
+      readKeptPlans(taskId),
     ]);
     // 読み取り関数はDB失敗や本文欠落をnullで返す。空の計画として承認しない。
     if (content == null) {
@@ -165,14 +179,14 @@ async function evaluate(
         ? { verdict: 'pass', content: null }
         : { verdict: 'hold', reason: 'unreadable' };
     }
-    read = { task, content, state, origin };
+    read = { task, content, state, origin, keptPlans };
   } catch (err) {
     log.warn({ err, taskId }, '[plan-growth-gate] could not read the growth state');
     // d7: a person's UI approval goes through; anything else waits (d6).
     if (opts.approver === 'ui') return { verdict: 'pass', content: null };
     return { verdict: 'hold', reason: 'unreadable' };
   }
-  const { task, content, state, origin } = read;
+  const { task, content, state, origin, keptPlans } = read;
   if (!state.baseline) return { verdict: 'pass', content };
   const sha256 = planSha(content);
   const growth = judgePlanGrowth({
@@ -188,6 +202,8 @@ async function evaluate(
     return { verdict: 'pass', content };
   };
   if (opts.approver === 'ui') return allow('ui_approval', 'approved by a person from the UI');
+  const keptBy = keptPlans.get(sha256);
+  if (keptBy) return allow('plan_decision_keep', `question_answer: ${keptBy}`);
   if (origin.byUser) return allow('user_input', `${origin.origin.kind}: ${origin.origin.label}`);
   let judged: RecordedJudgement | undefined = state.judged.get(sha256);
   if (!judged) {

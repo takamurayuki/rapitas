@@ -9,6 +9,7 @@
  * calls it; this test plays the screen.
  *
  * The database, the file store and the transition recorder are stand-ins.
+ * The transition is written by restoreStatusWithAnswer's transaction.
  * The dispatch between handler and resume is replaced by a recorder so the
  * test can hand its arguments to the real resume step, as the dispatch does
  * for an execution_continuation question (workflow-handlers-resume-dispatch.ts).
@@ -42,23 +43,48 @@ const QUESTION = [
   '```',
 ].join('\n');
 
-const prismaStub = {
-  task: {
-    findUnique: async () => ({
-      id: 1588,
-      status: 'in-progress',
-      workflowStatus: 'awaiting_question',
-      workflowMode: null,
-      parentId: null,
-    }),
-    update: async () => ({}),
-    updateMany: async () => ({ count: 1 }),
-  },
+const taskStub = {
+  findUnique: async () => ({
+    id: 1588,
+    status: 'in-progress',
+    workflowStatus: 'awaiting_question',
+    workflowMode: null,
+    parentId: null,
+  }),
+  update: async () => ({}),
+  updateMany: async () => ({ count: 1 }),
+};
+
+const findTransition = async () => ({
+  metadata: { previousStatus: 'in_progress' },
+  fromStatus: 'in_progress',
+});
+
+// NOTE: question_resolved is written by restoreStatusWithAnswer's transaction
+// (tx.workflowTransition.create), not recordTransition, so the stub records it here.
+const txStub = {
   workflowTransition: {
-    findFirst: async () => ({
-      metadata: { previousStatus: 'in_progress' },
-      fromStatus: 'in_progress',
-    }),
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      transitions.push({
+        ...data,
+        metadata: typeof data.metadata === 'string' ? JSON.parse(data.metadata) : data.metadata,
+      });
+      return {};
+    },
+    findFirst: findTransition,
+  },
+  task: taskStub,
+};
+
+const prismaStub = {
+  $transaction: async <T>(fn: (tx: typeof txStub) => Promise<T>): Promise<T> => fn(txStub),
+  task: taskStub,
+  workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      transitions.push(data);
+      return data;
+    },
+    findFirst: findTransition,
   },
 };
 mock.module('../../../config', () => ({ prisma: prismaStub, createLogger: () => noopLogger }));

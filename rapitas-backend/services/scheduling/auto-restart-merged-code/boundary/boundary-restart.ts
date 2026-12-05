@@ -39,7 +39,13 @@ import {
   resolveRestartMaxDeferrals,
   resolveRestartMergeHoldMaxMs,
 } from './restart-timing-config';
-import { getMergeHeldMs, noteRestartHold } from './restart-hold-state';
+import {
+  getMergeHeldMs,
+  isUiDispatchReleased,
+  isUiHoldOpen,
+  noteRestartHold,
+  sealUiRelease,
+} from './restart-hold-state';
 import type { SchedulerRunState, SystemSnapshot } from './boundary.types';
 
 const logger = createLogger('auto-restart-merged-code-scheduler');
@@ -115,6 +121,7 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
     maxDeferrals: resolveRestartMaxDeferrals(),
     mergeHeldMs: getMergeHeldMs(now),
     mergeHoldMaxMs: resolveRestartMergeHoldMaxMs(),
+    uiHoldOpen: isUiHoldOpen(now),
   });
   if (decision.action !== 'restart') noteRestartHold(decision.reason, now);
 
@@ -148,6 +155,16 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
   }
   if (decision.action === 'defer') {
     writeDeferCount(decision.nextDeferCount);
+    // Once per reason change: without it the log cannot tell when the deferral began.
+    if (state.lastBoundaryWaitReason !== decision.reason) {
+      state.lastBoundaryWaitReason = decision.reason;
+      logCycleEvent('restart.waiting', {
+        cause: decision.reason,
+        aheadCount,
+        deferCount: decision.nextDeferCount,
+        dispatchReleased: isUiDispatchReleased(now),
+      });
+    }
     logger.info(
       { deferCount: decision.nextDeferCount, aheadCount },
       '[AutoRestartMergedCode] UI active at task boundary — restart deferred',
@@ -155,7 +172,26 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
     return false;
   }
 
-  // restart: clean-tree check → ff → notify → stamps → shutdown (exit 75).
+  // Sealed before the pull: work started on the UI release would be cut off by the shutdown.
+  const releaseSeal = await sealUiRelease(Date.now());
+  let fired = false;
+  try {
+    fired = await fireBoundaryRestart(context, startupCommit, branch, aheadCount, decision.reason);
+    return fired;
+  } finally {
+    // A fired restart stays sealed until the process exits.
+    if (!fired) releaseSeal();
+  }
+}
+
+/** Clean-tree check → ff → notify → stamps → shutdown (exit 75). */
+async function fireBoundaryRestart(
+  { getSnapshot }: BoundaryRestartContext,
+  startupCommit: string,
+  branch: string,
+  aheadCount: number,
+  reason: string,
+): Promise<boolean> {
   if (!(await isWorkingTreeClean())) {
     noteRestartHold('working-tree-dirty', Date.now());
     logger.warn('[AutoRestartMergedCode] Working tree dirty at boundary — restart skipped');
@@ -184,7 +220,7 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
   writeLastRestartAt(Date.now());
   writeDeferCount(0);
   logger.warn(
-    { aheadCount, branch, reason: decision.reason, startupCommit },
+    { aheadCount, branch, reason, startupCommit },
     '[AutoRestartMergedCode] Task-boundary restart to activate merged code',
   );
   scheduleShutdownSequence('[auto-restart-boundary]', 75);

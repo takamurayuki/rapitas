@@ -19,6 +19,8 @@ interface WorkflowQuestionTabInput {
   workflowDisabled: boolean;
   effectiveStatus: WorkflowStatus | null;
   changedFileCount: number;
+  implementerRan?: boolean | null;
+  hasConflictWork: boolean;
   files: WorkflowFilesData | null;
   tabStatus: { research: boolean; question: boolean; plan: boolean; verify: boolean };
   activeTab: WorkflowTabId;
@@ -36,6 +38,8 @@ export function useWorkflowQuestionTab({
   workflowDisabled,
   effectiveStatus,
   changedFileCount,
+  implementerRan,
+  hasConflictWork,
   files,
   tabStatus,
   activeTab,
@@ -62,6 +66,8 @@ export function useWorkflowQuestionTab({
     tabHasContent: tabStatus,
     effectiveStatus,
     changedFileCount,
+    implementerRan,
+    hasConflictWork,
   });
 
   // Number badged on the Q&A tab: structured `json:options` question count when

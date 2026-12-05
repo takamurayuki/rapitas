@@ -9,8 +9,10 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { createAssistantStatusRoutes } from './assistant-status.routes';
 import { source, task } from '../../services/assistant/status/status-source.fixture';
 import type { RecordActionInput } from '../../services/assistant/action-log';
+import type { StatusInquiryRecord } from '../../services/assistant/status/status-source';
 
 let audited: RecordActionInput[] = [];
+let inquiries: StatusInquiryRecord[] = [];
 
 const QUESTION = [
   '```json:options',
@@ -33,6 +35,15 @@ const app = createAssistantStatusRoutes({
     source({
       tasks: [task(1600), task(1588, { workflowStatus: 'awaiting_question' })],
       questions: { 1588: QUESTION },
+      runningAgents: {
+        1600: {
+          executionId: 7,
+          role: 'workflow-implementer',
+          startedAt: null,
+          chunks: [{ text: '[Tool: Read] a.ts', at: new Date('2026-11-29T02:59:00Z') }],
+        },
+      },
+      inquiries,
     }),
   record: async (input) => {
     audited.push(input);
@@ -53,6 +64,7 @@ async function post(path: string, body: unknown) {
 
 beforeEach(() => {
   audited = [];
+  inquiries = [];
 });
 
 describe('POST /assistant/status', () => {
@@ -61,6 +73,20 @@ describe('POST /assistant/status', () => {
     expect(status).toBe(200);
     expect(json).toMatchObject({ success: true, focus: 'task', taskId: 1600 });
     expect(audited[0]).toMatchObject({ capabilityId: 'task.status', status: 'executed' });
+  });
+
+  test('a numbered question returns the agent section and records the sentence', async () => {
+    const { json } = await post('status', { text: '1600 は何してる？' });
+    const sections = json.sections as Array<{ key: string; lines: string[] }>;
+    const lines = sections.find((s) => s.key === 'agent')?.lines;
+    expect(lines).toContain('直近の操作: [Tool: Read] a.ts');
+    expect(inquiries).toHaveLength(1);
+    expect(inquiries[0]).toMatchObject({ question: '1600 は何してる？', outcome: 'answered' });
+  });
+
+  test('a question without a task number records no conversation', async () => {
+    await post('status', { text: 'いま何が動いている？' });
+    expect(inquiries).toHaveLength(0);
   });
 
   test('a sentence without a status rule is answered as what is running', async () => {

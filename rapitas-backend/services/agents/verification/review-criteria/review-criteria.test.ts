@@ -120,6 +120,27 @@ describe('buildScenarioRows', () => {
   });
 });
 
+// Task 1761: backslashes are escaped before pipes, and the 120 cap is applied
+// to the unescaped text so it never splits an escape sequence.
+describe('renderScenarioTable cell escaping', () => {
+  const head = 'a'.repeat(119);
+  test.each([
+    ['a backslash', String.raw`a\b`, String.raw`a\\b`],
+    ['a trailing backslash', '末尾\\', '末尾\\\\'],
+    ['a backslash before a pipe', String.raw`a\|b`, String.raw`a\\\|b`],
+    ['a pipe', 'a|b', String.raw`a\|b`],
+    ['plain text', 'abc', 'abc'],
+    ['a backslash before a newline', 'a\\\nb', String.raw`a\\ b`],
+    ['a backslash as the 120th character', `${head}\\zz`, `${head}\\\\`],
+    ['a pipe as the 120th character', `${head}|`, `${head}\\|`],
+  ])('escapes %s', (_name, criterion, expected) => {
+    const table = renderScenarioTable([
+      { id: 'AC1-main', criterionIndex: 1, criterion, perspective: 'main' },
+    ]);
+    expect(table.split('\n')[2]).toBe(`| AC1-main | ${expected} | main |`);
+  });
+});
+
 describe('classifyPerspective', () => {
   test.each([
     ['二重の完了', 'duplicate'],

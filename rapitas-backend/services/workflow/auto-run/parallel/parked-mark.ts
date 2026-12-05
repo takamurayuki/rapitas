@@ -10,9 +10,18 @@
  */
 
 /** Why a task was parked. */
-export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator';
+export type ParkKind = 'overlap' | 'recheck' | 'dependency' | 'operator' | 'approval' | 'decision';
 
-const PARK_KINDS: ReadonlyArray<ParkKind> = ['overlap', 'recheck', 'dependency', 'operator'];
+// NOTE: 'approval' (task 1736) — a plan waiting for a human gives its slot back and waits here.
+const PARK_KINDS: ReadonlyArray<ParkKind> = [
+  'overlap',
+  'recheck',
+  'dependency',
+  'operator',
+  'approval',
+  // Task 1595: a selected, not yet dequeued task that came to wait on a human.
+  'decision',
+];
 
 /** Every parked mark starts with this; buildParkResult keeps `parked` the first key. */
 export const PARK_RESULT_PREFIX = '{"parked":';
@@ -23,6 +32,16 @@ export const PARK_RESULT_PREFIX = '{"parked":';
  * `ciRepairBoundaryPhase` is written by every acquisition (claimAdvance).
  */
 const CARRIED_KEYS: ReadonlyArray<string> = ['ciRepairBoundaryPhase'];
+
+/**
+ * Keys a `dependency` park may also keep (task 1785): a CI repair waiting on a prerequisite
+ * resumes the same repair round. Every reader of these keys skips a parked item.
+ */
+const DEPENDENCY_CARRIED_KEYS: ReadonlyArray<string> = [
+  'ciRepairAdmission',
+  'ciRepairYield',
+  'ciRepairContinuation',
+];
 
 /** Facts needed to decide when the wait ends. */
 export interface ParkMark {
@@ -50,6 +69,10 @@ export interface ParkHoldInputs {
   openPrNumbers?: ReadonlySet<number>;
   /** Number of unfinished prerequisites of the parked task. */
   openPrerequisiteCount?: number;
+  /** The parked task's workflowStatus (approval waits); null when the task is gone. */
+  workflowStatus?: string | null;
+  /** Whether the parked task still waits on a human (decision waits). */
+  decisionPending?: boolean;
 }
 
 /** A stored result as a plain JSON object, or null when it is not one. */
@@ -82,12 +105,15 @@ export function carriedResultKeys(result: string | null | undefined): Record<str
  * Whether a mark may be written over this result without losing state.
  *
  * @param result - WorkflowQueueItem.result / 保存値
+ * @param kind - Kind of the mark to be written; `dependency` also keeps CI repair state / 印の種類
  * @returns True for null, or an object holding only `parked` and carried keys / park 可なら true
  */
-export function isParkableResult(result: string | null): boolean {
+export function isParkableResult(result: string | null, kind?: ParkKind): boolean {
   if (result === null) return true;
   const keys = Object.keys(resultObject(result) ?? {});
-  return keys.length > 0 && keys.every((k) => k === 'parked' || CARRIED_KEYS.includes(k));
+  const allowed =
+    kind === 'dependency' ? [...CARRIED_KEYS, ...DEPENDENCY_CARRIED_KEYS] : CARRIED_KEYS;
+  return keys.length > 0 && keys.every((k) => k === 'parked' || allowed.includes(k));
 }
 
 /**
@@ -177,5 +203,12 @@ export function isParkStillHeld(mark: ParkMark, inputs: ParkHoldInputs): boolean
       return inputs.openPrerequisiteCount == null || inputs.openPrerequisiteCount > 0;
     case 'operator':
       return mark.until != null && beforeUntil;
+    case 'approval':
+      // Approved, revised or turned into a question all leave plan_created; a rejection does not.
+      if (inputs.workflowStatus === undefined) return true;
+      return inputs.workflowStatus === 'plan_created';
+    case 'decision':
+      // Only a positive "nothing to decide" ends the wait.
+      return inputs.decisionPending !== false;
   }
 }

@@ -167,6 +167,15 @@ mock.module('../../../utils/llm-call-context', () => ({
   getLlmCallCount: getLlmCallCountMock,
 }));
 
+export const startHeartbeatMock = mock(async (..._args: unknown[]) => {});
+export const stopHeartbeatMock = mock((..._args: unknown[]) => {});
+mock.module('./execution-heartbeat', () => ({
+  startExecutionHeartbeat: startHeartbeatMock,
+  stopExecutionHeartbeat: stopHeartbeatMock,
+  HEARTBEAT_INTERVAL_MS: 15_000,
+  LEASE_STALE_MS: 90_000,
+}));
+
 // ── 動的 import（全 mock.module 宣言後） ──────────────────────────────────────
 
 export const { executeContinuation, executeContinuationWithLock, executeContinuationInternal } =
@@ -272,4 +281,6 @@ export function resetMocks(): void {
   withLlmCallScopeMock.mockClear();
   getLlmCallCountMock.mockClear();
   incrementLlmCallMock.mockClear();
+  startHeartbeatMock.mockClear();
+  stopHeartbeatMock.mockClear();
 }

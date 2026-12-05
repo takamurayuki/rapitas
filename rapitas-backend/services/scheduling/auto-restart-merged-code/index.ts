@@ -16,6 +16,7 @@ import { runPollerCycle } from './boundary/poller-restart';
 import { resolveIntervalMs } from './boundary/restart-timing-config';
 import type { SchedulerRunState } from './boundary/boundary.types';
 import { captureStartupCommit } from './git-io';
+import { readRestartSnapshot } from './restart-snapshot';
 import { readLatestAutoRestartAt } from './settings-store';
 import { tickRestartWait } from './restart-wait';
 
@@ -129,7 +130,7 @@ export class AutoRestartMergedCodeScheduler {
   private restartContext(): BoundaryRestartContext {
     return {
       startupCommit: this.startupCommit,
-      getSnapshot: getAgentSystemSnapshot,
+      getSnapshot: () => readRestartSnapshot(getAgentSystemSnapshot),
       state: this.runState,
       noteAhead: (aheadCount, changedPaths) => this.noteAhead(aheadCount, changedPaths),
     };

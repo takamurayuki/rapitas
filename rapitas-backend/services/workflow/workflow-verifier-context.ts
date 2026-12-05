@@ -23,6 +23,8 @@ import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
 import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 import { buildGroundTruthBlock } from './verifier-ground-truth';
+import { PromptSections } from './resume-prompt/prompt-sections';
+import { buildDiffSubstitute } from './resume-prompt/resume-prompt-body';
 
 // NOTE: auto_verifier shares the verifier context — both must emit the validator-required
 // headings, AND both must be measured: recordContextMetrics below is called with the
@@ -40,6 +42,7 @@ import { buildGroundTruthBlock } from './verifier-ground-truth';
  * @param taskInfo - Pre-built task-info block. / タスク情報ブロック
  * @param texts - Verifier prompt texts for the language. / verifier用テキスト
  * @param styleRule - Report style rule block. / 文体ルールブロック
+ * @param sections - Collects the parts for a resumed session. / 再開時に比べる部分の収集先
  * @returns Assembled verifier context string. / verifier用コンテキスト文字列
  */
 export async function buildVerifierContext(
@@ -51,9 +54,10 @@ export async function buildVerifierContext(
   taskInfo: string,
   texts: VerifierTexts,
   styleRule: string,
+  sections: PromptSections = new PromptSections(),
 ): Promise<string> {
   const plan = await readWorkflowFile(taskId, 'plan');
-  let ctx = `${taskInfo}
+  let ctx = `${sections.add('taskInfo', taskInfo)}
 
 ## Verification and publication evidence
 Report technical verification and downstream publication (push, CI, merge) separately. An unattempted publication step is pending, not a failed test and not completed. Use a pending marker for it; never claim 100% or M/M completion when the same checklist contains unfinished items. Include unfinished items in the denominator, or explicitly label a separate implementation-only count.
@@ -61,19 +65,21 @@ For each CI result, record the commit SHA it tested. A failure on an older commi
 Preserve command exit codes before formatting output: piping a command into tail and reading $? reports tail's status. Save the original command status and full output; do not claim success from the pipe's status.`;
   // Task 1599: in a CI-repair round, name the one head SHA whose CI may be judged.
   const ciRepairJudge = await loadCiRepairJudgeSection(taskId).catch(() => '');
-  if (ciRepairJudge) ctx += `\n\n${ciRepairJudge}`;
+  if (ciRepairJudge) {
+    ctx += sections.add('ciRepairJudge', `\n\n${ciRepairJudge}`, { policy: 'always' });
+  }
   // Task 1622: name the follow-ups a grown plan was carved out to, for verify.md.
   const carveOut = await import('./plan-growth/plan-carve-out')
     .then((m) => m.buildCarveOutVerifierSection(taskId, language))
     .catch(() => '');
-  if (carveOut) ctx += `\n\n${carveOut}`;
+  if (carveOut) ctx += sections.add('carveOut', `\n\n${carveOut}`);
   // Recall prior knowledge for the verifier too — failure lessons from
   // similar tasks tell it exactly which regressions to probe for.
   const verifierMemory = await observeWorkflowStage(taskId, 'context.buildMemoryContext', () =>
     snapshotSection(taskId, 'memory', () => buildMemoryContext(taskId, task, language)),
   );
   if (verifierMemory) {
-    ctx += `\n\n${verifierMemory}`;
+    ctx += sections.add('memory', `\n\n${verifierMemory}`);
   }
   // Cross-task learning loop: recurring verify.md rejections (measured-vs-
   // claimed contradictions, output-discipline violations) injected BEFORE
@@ -84,14 +90,14 @@ Preserve command exit codes before formatting output: piping a command into tail
     () => snapshotSection(taskId, 'lessons', () => buildCriticLessonsSection('verify', language)),
   );
   if (verifyLessons) {
-    ctx += `\n\n${verifyLessons}`;
+    ctx += sections.add('lessons', `\n\n${verifyLessons}`);
   }
   // Repair-risk tactics — see the researcher context for rationale.
   const verifyRepairRisk = await snapshotSection(taskId, 'repairRisk', () =>
     buildRepairRiskTacticSection(taskId, task, 'verify', language),
   );
   if (verifyRepairRisk) {
-    ctx += `\n\n${verifyRepairRisk}`;
+    ctx += sections.add('repairRisk', `\n\n${verifyRepairRisk}`);
   }
   // Hypothesis ledger: the verifier is the ONLY phase that explicitly JUDGES
   // whether each open hypothesis's prediction held — its `## 仮説評価` verdicts
@@ -103,20 +109,20 @@ Preserve command exit codes before formatting output: piping a command into tail
     buildHypothesisContext(taskId, language),
   );
   if (hypothesis) {
-    ctx += `\n\n${hypothesis}`;
+    ctx += sections.add('hypothesis', `\n\n${hypothesis}`);
   }
   // Gate-precision calibration: before bouncing again on a criterion this
   // theme has repeatedly disputed, check whether the ambiguity is in the
   // requirement rather than the implementation.
   const gatePrecision = await buildGatePrecisionContext(taskId, language);
   if (gatePrecision) {
-    ctx += `\n\n${gatePrecision}`;
+    ctx += sections.add('gatePrecision', `\n\n${gatePrecision}`);
   }
   // Carry-over, then the scenario table (round 1) or narrowed scope, plus the self-check (1583).
   const round = await buildVerifyRoundContext(taskId, language).catch(() => '');
-  if (round) ctx += `\n\n${round}`;
+  if (round) ctx += sections.add('round', `\n\n${round}`, { policy: 'always' });
   if (plan) {
-    ctx += `\n\n${texts.planHeader}\n\n${plan}`;
+    ctx += sections.add('plan', `\n\n${texts.planHeader}\n\n${plan}`);
   }
   // Append the branch diff so the verifier reviews ACTUAL changes, using the
   // agent's worktree and getDiff's merge-base. (The old `git diff HEAD~1` at
@@ -167,7 +173,8 @@ Preserve command exit codes before formatting output: piping a command into tail
       const diffText = patches || fallbackList;
       if (diffText.trim()) {
         diffBlock = `${texts.diffHeader}\n\n\`\`\`diff\n${diffText.substring(0, 50000)}\n\`\`\``;
-        ctx += `\n\n${diffBlock}`;
+        const substitute = buildDiffSubstitute(records, preferredBaseBranchForContext, language);
+        ctx += sections.add('diff', `\n\n${diffBlock}`, { policy: 'replace', substitute });
       }
     } catch {
       // Continue even if diff retrieval fails — verify.md can still be written.
@@ -183,7 +190,9 @@ Preserve command exit codes before formatting output: piping a command into tail
       preferredBaseBranch: preferredBaseBranchForContext,
       diffFingerprint: measuredDiffFingerprint,
     });
-    if (groundTruthBlock) ctx += `\n\n${groundTruthBlock}`;
+    if (groundTruthBlock) {
+      ctx += sections.add('groundTruth', `\n\n${groundTruthBlock}`, { policy: 'always' });
+    }
   }
   // Lightweight workflow has no plan.md — verify against the task/research
   // requirements instead of a plan checklist that doesn't exist.
@@ -213,8 +222,14 @@ Preserve command exit codes before formatting output: piping a command into tail
   // RED is judged on re-runnable evidence only (red-evidence-guidance.ts).
   verifierInstruction += `\n${verifierRedEvidenceGuidance(language)}`;
   verifierInstruction += `\n\n${liveProcessGuidance('verifier', language)}`;
-  ctx += `\n\n${verifierInstruction}\n\n${styleRule}`;
+  // NOTE: task 1731 — last, so no earlier CI instruction overrides it during a GitHub outage.
+  const outageNotice = await import('./github-outage/verify-hold')
+    .then((m) => m.buildOutageVerifierNotice(language))
+    .catch(() => '');
+  ctx += `\n\n${sections.add('instruction', verifierInstruction)}`;
+  ctx += sections.add('outageNotice', outageNotice, { policy: 'always' });
+  ctx += `\n\n${styleRule}`;
   // prettier-ignore
-  void recordContextMetrics(taskId, role, mode, { taskInfo, memory: verifierMemory, lessons: verifyLessons, repairRisk: verifyRepairRisk, hypothesis, gatePrecision, plan, diff: diffBlock, groundTruth: groundTruthBlock, instruction: verifierInstruction, styleRule });
+  void recordContextMetrics(taskId, role, mode, { taskInfo, memory: verifierMemory, lessons: verifyLessons, repairRisk: verifyRepairRisk, hypothesis, gatePrecision, plan, diff: diffBlock, groundTruth: groundTruthBlock, instruction: verifierInstruction + outageNotice, styleRule });
   return ctx;
 }

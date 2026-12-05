@@ -17,6 +17,7 @@ import {
   resolveThemeForWorkingDirectory,
 } from '../../../services/github/pr-task-resolver';
 import { makeOwnerRepoString } from '../../../services/github/owner-repo';
+import { requestDecisionInboxReconcileOn } from '../../../services/supervision/decision-inbox-service';
 
 const githubService = new GitHubService(prisma);
 
@@ -105,6 +106,8 @@ export const pullRequestWriteRoutes = new Elysia()
           link: pr.url,
         },
       });
+      // Task 1537: a person's approval settles the inbox's protected-path decision.
+      requestDecisionInboxReconcileOn(prisma, 'pr-approved');
 
       return { success: true };
     },
@@ -195,6 +198,7 @@ export const pullRequestWriteRoutes = new Elysia()
       await prisma.gitHubPullRequest
         .update({ where: { id: pr.id }, data: { state: 'merged', updatedAt: new Date() } })
         .catch(() => {});
+      requestDecisionInboxReconcileOn(prisma, 'pr-merged'); // task 1537
 
       // Pull the merged changes into the LOCAL base branch so the working copy
       // reflects the merge. Best-effort — a sync failure doesn't fail the merge.

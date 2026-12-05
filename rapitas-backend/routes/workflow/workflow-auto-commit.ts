@@ -13,6 +13,8 @@ import { createLogger } from '../../config/logger';
 import { runVerificationGate } from '../../services/agents/verification/verification-gate';
 import { resolveAutomationPolicy } from '../../services/workflow/automation-policy';
 import { resolveCommitCwd } from './commit-cwd';
+import { resolveAutoCommitGitTarget } from '../../services/workflow/publish/auto-commit-git-target';
+import { trackPublication } from '../../services/workflow/publish/publication-activity';
 import { syncHarnessIfDrifted } from '../../services/workflow/harness-drift-sync';
 import type { AutoCommitPRResult } from '../../services/workflow/publish/workflow-auto-commit-types';
 import type { PublishBinding } from '../../services/workflow/publish/workflow-auto-commit-binding';
@@ -54,10 +56,18 @@ export { countCommitsAhead, isNoChangeCompletion } from './workflow-auto-commit-
  * @param opts.binding - Review-hold override: publish only this worktree + verify.md + diff / 上書きの対象
  * @returns Result object containing outcomes of each step / 各ステップの結果オブジェクト
  */
-export async function performAutoCommitAndPR(
+export function performAutoCommitAndPR(
   taskId: number,
   verifyContent: string,
   opts: { binding?: PublishBinding } = {},
+): Promise<AutoCommitPRResult> {
+  return trackPublication(taskId, () => runAutoCommitAndPR(taskId, verifyContent, opts));
+}
+
+async function runAutoCommitAndPR(
+  taskId: number,
+  verifyContent: string,
+  opts: { binding?: PublishBinding },
 ): Promise<AutoCommitPRResult> {
   const result: AutoCommitPRResult = {};
 
@@ -116,34 +126,12 @@ export async function performAutoCommitAndPR(
       );
     }
 
-    const latestSession = task.developerModeConfig?.agentSessions?.[0];
-    const branchName = latestSession?.branchName;
-    const targetBranch =
-      ((execConfig as Record<string, unknown> | null)?.targetBranch as string) ||
-      task.theme?.defaultBranch ||
-      'develop';
-
-    // CRITICAL: git commit / push / PR commands MUST run inside the
-    // per-task worktree, not the dev project root. Earlier code passed
-    // `workingDirectory` (project root) to all git commands, which:
-    //   - committed against whatever branch was checked out at the root
-    //   - never touched the agent's actual changes (those live in the
-    //     worktree on the task branch)
-    //   - silently produced "no diff" or no-op commits
-    // Fall back to `workingDirectory` only when no worktree exists, so
-    // callers that already work without isolation keep functioning.
-    const gitCwd = latestSession?.worktreePath || workingDirectory;
-    if (latestSession?.worktreePath) {
-      log.info(
-        { taskId, worktreePath: latestSession.worktreePath, branchName },
-        '[Workflow] Running git operations inside per-task worktree',
-      );
-    } else {
-      log.warn(
-        { taskId, workingDirectory, branchName },
-        '[Workflow] No worktree on session — git operations will run on the dev project root (NOT isolated)',
-      );
-    }
+    const { latestSession, branchName, targetBranch, gitCwd } = resolveAutoCommitGitTarget({
+      taskId,
+      task,
+      execConfig,
+      workingDirectory,
+    });
 
     // Ordering (2026-09-13): pre-save checks → local save on the task branch →
     // base sync → gate on the synced code → push/PR only after the gate passes.

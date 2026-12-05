@@ -17,6 +17,7 @@ import { NOT_REVIEW_COST_ROW } from '../../../../../services/agents/review-cost-
 import { withTaskLifecycleLock } from '../../../../../services/workflow/task-lifecycle-lock';
 import { LATE_FAIL_VERIFY_CAUSE } from '../../../../../services/workflow/late-fail-verify/state';
 import { parseVerifyClaim } from '../../../../../services/workflow/verify-claim';
+import { isNonRequiredOnlyFailure } from '../../../../../services/workflow/nonrequired-failure';
 import { hasNonpassingVerifyVerdict } from '../../../../../services/workflow/nonpassing-verify-verdict';
 import { isPublicationOnlyPartial } from '../../../../../services/workflow/publication-only-partial';
 import {
@@ -69,7 +70,12 @@ async function statesFailure(taskId: number, content: string): Promise<boolean> 
     '',
   );
   const claim = parseVerifyClaim(own);
-  if (claim.kind === 'ok' && claim.claim.overall === 'failure') return true;
+  if (claim.kind === 'ok' && claim.claim.overall === 'failure') {
+    // Same exemption as the save gate, or a late save would bounce what the gate passes.
+    const { loadMeasuredVerification } =
+      await import('../../../../../services/workflow/verify-claim-loader');
+    return !isNonRequiredOnlyFailure(own, await loadMeasuredVerification(taskId, own));
+  }
   if (!hasNonpassingVerifyVerdict(own) || isPublicationOnlyPartial(own)) return false;
   const declared = parseOutOfScopeCriteria(await loadPlanContentForVerify(taskId));
   return !isDeclaredScopeReductionOnly(own, declared);

@@ -42,6 +42,8 @@ const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_IDLE_BOUNDARY_POLLS = 2;
 // 5 min — past the 3 min queue-stall threshold, so the stall is recorded first.
 const DEFAULT_MERGE_HOLD_MAX_MS = 5 * 60 * 1000;
+// 30 min — same yardstick as RESTART_WAIT_AFTER_MS: one agent phase may go to the UI user.
+const DEFAULT_UI_HOLD_MAX_MS = 30 * 60 * 1000;
 
 /** Parse a positive-integer env var, falling back on absent/invalid values. */
 function resolvePositiveIntEnv(name: string, fallback: number): number {
@@ -121,6 +123,16 @@ export function resolveRestartUiQuietMs(): number {
  */
 export function resolveRestartMergeHoldMaxMs(): number {
   return resolvePositiveIntEnv('RAPITAS_RESTART_MERGE_HOLD_MAX_MS', DEFAULT_MERGE_HOLD_MAX_MS);
+}
+
+/**
+ * Resolve how long a UI-activity deferral may keep dispatch open during a
+ * restart wait, measured from the wait's first UI deferral.
+ *
+ * @returns Ceiling in ms (RAPITAS_RESTART_UI_HOLD_MAX_MS, default 30 min) / UI利用中の解放の上限
+ */
+export function resolveRestartUiHoldMaxMs(): number {
+  return resolvePositiveIntEnv('RAPITAS_RESTART_UI_HOLD_MAX_MS', DEFAULT_UI_HOLD_MAX_MS);
 }
 
 /**
