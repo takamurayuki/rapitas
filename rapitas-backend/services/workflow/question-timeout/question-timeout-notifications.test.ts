@@ -49,6 +49,8 @@ describe('question-timeout notifications', () => {
       'no_reason',
       'override_hold',
       'already_excluded',
+      'file_split_human_required',
+      'file_split_apply_failed',
     ]) {
       await notifyQuestionWaitingHuman(1, 't', reason, 30);
       const { key, params } = lastI18n();

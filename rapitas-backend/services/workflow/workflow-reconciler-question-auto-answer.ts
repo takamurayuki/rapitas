@@ -34,6 +34,7 @@ import {
   type AdoptAnswerDeps,
 } from './question-timeout/question-auto-adopt';
 import { notifyOnce, readPassRecords } from './question-timeout/question-timeout-pass-records';
+import { FILE_SPLIT_CAUSES } from './task-fit/file-split/file-split-causes';
 import { applyQuestionAnswerByKind } from '../../routes/workflow/handlers/workflow-handlers-resume-dispatch';
 
 const log = createLogger('workflow-reconciler');
@@ -157,7 +158,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   const pause = await prisma.workflowTransition.findFirst({
     where: { taskId: task.id, toStatus: 'awaiting_question' },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, cause: true, createdAt: true },
+    select: { id: true, cause: true, createdAt: true, fromStatus: true, metadata: true },
   });
   if (!pause) return 'skipped';
 
@@ -202,6 +203,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   const overrideHold = (await resolveHumanOverrideHold(task.id)).hold;
 
   const decision = classifyStaleQuestion({
+    pause,
     content: questionFile.content,
     themeAutoRunStopped,
     adoptedCount: records.adoptedCount,
@@ -212,8 +214,14 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
 
   const notify = async (reason: QuestionNotifyReason): Promise<Outcome> => {
     if (records.notifiedForPause) return 'skipped';
-    await notifyOnce(task, pause.id, reason, minutes);
-    return 'notified';
+    const fileSplit =
+      pause.cause === FILE_SPLIT_CAUSES.question || reason === 'file_split_human_required';
+    if (fileSplit && !task.updatedAt) return 'skipped';
+    const version =
+      fileSplit && task.updatedAt
+        ? { ...questionFile, pauseTransitionId: pause.id, taskUpdatedAt: task.updatedAt }
+        : undefined;
+    return (await notifyOnce(task, pause.id, reason, minutes, version)) ? 'notified' : 'skipped';
   };
   if (decision.action === 'notify') return notify(decision.reason);
   if (decision.action === 'hold') {
@@ -238,6 +246,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
         questionContent: questionFile.content,
         questionUpdatedAt: questionFile.updatedAt,
         block: decision.block,
+        fileSplitKeep: decision.fileSplitKeep,
         timeoutMs: ctx.timeoutMs,
         elapsedMinutes,
       },
@@ -247,7 +256,16 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
   } catch (err) {
     // A human answered first or the question changed (F3): nothing recorded, nothing sent.
     const code = (err as { code?: unknown })?.code;
-    if (code === 'question_outdated' || code === 'question_already_answered') return 'skipped';
+    if (
+      code === 'question_outdated' ||
+      code === 'question_already_answered' ||
+      code === 'question_auto_adopt_cap'
+    )
+      return 'skipped';
+    if (decision.fileSplitKeep) {
+      log.warn({ err, taskId: task.id }, '[reconciler] ファイル件数の質問に回答できませんでした');
+      return notify('file_split_apply_failed');
+    }
     throw err;
   }
   return 'adopted';

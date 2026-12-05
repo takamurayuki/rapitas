@@ -14,6 +14,12 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { notifyQuestionWaitingHuman } from '../../communication/question-timeout-notifications';
+import { withTaskLifecycleLock } from '../task-lifecycle-lock';
+import {
+  observedQuestionWhere,
+  readLatestTimeoutPause,
+  type ObservedQuestionVersion,
+} from '../task-fit/file-split/file-split-timeout-keep';
 import {
   QUESTION_AUTO_ADOPTED_CAUSE,
   QUESTION_TIMEOUT_NOTIFIED_CAUSE,
@@ -40,8 +46,12 @@ export interface PassRecords {
  * @param pauseId - The current `awaiting_question` transition / 現在の停止記録ID
  * @returns The records / 記録
  */
-export async function readPassRecords(taskId: number, pauseId: number): Promise<PassRecords> {
-  const rows = (await prisma.workflowTransition.findMany({
+export async function readPassRecords(
+  taskId: number,
+  pauseId: number,
+  db: Pick<typeof prisma, 'workflowTransition'> = prisma,
+): Promise<PassRecords> {
+  const rows = (await db.workflowTransition.findMany({
     where: {
       taskId,
       cause: { in: [QUESTION_AUTO_ADOPTED_CAUSE, QUESTION_TIMEOUT_NOTIFIED_CAUSE] },
@@ -79,19 +89,48 @@ export async function notifyOnce(
   pauseId: number,
   reason: QuestionNotifyReason,
   minutes: number,
-): Promise<void> {
-  await prisma.workflowTransition.create({
-    data: {
-      taskId: task.id,
-      fromStatus: 'awaiting_question',
-      toStatus: QUESTION_TIMEOUT_STATUS,
-      actor: 'system',
-      cause: QUESTION_TIMEOUT_NOTIFIED_CAUSE,
-      metadata: JSON.stringify({ pauseTransitionId: pauseId, reason }),
-    },
-  });
+  version?: ObservedQuestionVersion & { taskUpdatedAt: Date },
+): Promise<boolean> {
+  const data = {
+    taskId: task.id,
+    fromStatus: 'awaiting_question',
+    toStatus: QUESTION_TIMEOUT_STATUS,
+    actor: 'system',
+    cause: QUESTION_TIMEOUT_NOTIFIED_CAUSE,
+    metadata: JSON.stringify({ pauseTransitionId: pauseId, reason }),
+  };
+  if (version) {
+    const recorded = await withTaskLifecycleLock(task.id, () =>
+      prisma.$transaction(async (tx) => {
+        // 回答と同じ順序で行を確保し、見回り同士と本文保存の割り込みを直列化する。
+        const locked = await tx.task.updateMany({
+          where: {
+            id: task.id,
+            workflowStatus: 'awaiting_question',
+            updatedAt: version.taskUpdatedAt,
+          },
+          data: { updatedAt: version.taskUpdatedAt },
+        });
+        if (locked.count !== 1 || (await readLatestTimeoutPause(tx, task.id))?.id !== pauseId) {
+          return false;
+        }
+        if ((await readPassRecords(task.id, pauseId, tx)).notifiedForPause) return false;
+        const same = await tx.workflowFile.updateMany({
+          where: observedQuestionWhere(task.id, version),
+          data: { updatedAt: version.updatedAt },
+        });
+        if (same.count !== 1) return false;
+        await tx.workflowTransition.create({ data });
+        return true;
+      }),
+    );
+    if (!recorded) return false;
+  } else {
+    await prisma.workflowTransition.create({ data });
+  }
   await notifyQuestionWaitingHuman(task.id, task.title, reason, minutes).catch((err) => {
     log.warn({ err, taskId: task.id }, '[reconciler] failed to send question-waiting notice');
   });
   log.info({ taskId: task.id, reason }, '[reconciler] question left for a human — notified once');
+  return true;
 }

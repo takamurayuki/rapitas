@@ -75,7 +75,7 @@ const savedEnvMs = process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS;
 function settings(s: { enabled?: boolean; minutes?: number; enabledAt?: number }) {
   writeFileSync(
     join(dir, '.question-auto-answer.json'),
-    JSON.stringify({ enabled: true, minutes: 15, enabledAt: 0, ...s }),
+    JSON.stringify({ enabled: true, enabledAt: 0, ...s }),
   );
 }
 

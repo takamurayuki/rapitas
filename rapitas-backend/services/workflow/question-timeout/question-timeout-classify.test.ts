@@ -34,8 +34,67 @@ const FREE_Q: Q = {
 };
 
 const base = { themeAutoRunStopped: false, adoptedCount: 0, overrideHold: false };
-const classify = (content: string, over: Partial<typeof base> = {}) =>
-  classifyStaleQuestion({ content, ...base, ...over });
+const classify = (
+  content: string,
+  over: Partial<Parameters<typeof classifyStaleQuestion>[0]> = {},
+) => classifyStaleQuestion({ content, ...base, ...over });
+
+describe('ファイル件数の質問の時間切れ分類', () => {
+  const keep = { key: 'keep', label: '分けずに進める', planImpact: 'none' };
+  const split = { key: 'split', label: '分ける' };
+  const revise = { key: 'revise', label: '見直す' };
+  const question = {
+    ...OK_Q,
+    id: 'file_split',
+    options: [keep, split, revise],
+    recommended: 'keep',
+  };
+  const pauseFor = (stage: string, previousStatus: string, fromStatus = previousStatus) => ({
+    id: 1,
+    cause: 'task_fit_file_split_question',
+    fromStatus,
+    metadata: JSON.stringify({ previousStatus, fileSplit: { stage } }),
+  });
+  const pause = pauseFor('plan', 'plan_created');
+
+  test.each([pause, pauseFor('research', 'research_done')])(
+    '$fromStatus へ戻る keep を採用する',
+    (stop) => {
+      expect(classify(md([question]), { pause: stop })).toMatchObject({
+        action: 'adopt',
+        fileSplitKeep: true,
+      });
+    },
+  );
+
+  test.each([
+    ['印の無い split', [{ ...question, recommended: 'split' }], pause],
+    ['印の無い revise', [{ ...question, recommended: 'revise' }], pause],
+    ['重複キー', [{ ...question, options: [keep, keep] }], pause],
+    ['別の問いが併存', [question, OK_Q], pause],
+    ['専用の停止記録なし', [question], { ...pause, cause: 'file_saved:question' }],
+    ['停止メタデータの欠落', [question], { ...pause, metadata: '{}' }],
+    ['停止前の段階が不一致', [question], pauseFor('plan', 'plan_created', 'research_done')],
+    ['メタデータ内の段階が不一致', [question], pauseFor('research', 'plan_created')],
+  ] as const)('%s は待ち通知', (_label, questions, stop) => {
+    expect(classify(md([...questions]), { pause: stop })).toEqual({
+      action: 'notify',
+      reason: 'file_split_human_required',
+    });
+  });
+
+  test('印、保護パス、推奨なしの通常分類を保つ', () => {
+    const marked = { ...question, options: [{ ...keep, requiresOperatorAction: true }] };
+    expect(classify(md([marked]), { pause })).toEqual({ action: 'notify', reason: 'marked' });
+    expect(
+      classify(md([question], 'prisma/schema/workflow.prisma の判断\n'), { pause }),
+    ).toMatchObject({ action: 'notify', reason: 'protected_path' });
+    expect(classify(md([{ ...question, recommended: '' }]), { pause })).toEqual({
+      action: 'hold',
+      reason: 'no_recommendation',
+    });
+  });
+});
 
 describe('classifyStaleQuestion', () => {
   test('adopts an eligible question', () => {

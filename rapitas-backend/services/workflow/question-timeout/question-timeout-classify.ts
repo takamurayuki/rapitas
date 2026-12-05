@@ -17,6 +17,11 @@ import {
   type ParsedQuestionOption,
 } from '../question-options-parser';
 import type { QuestionHoldReason } from './question-hold-record';
+import {
+  isEligibleFileSplitKeep,
+  isFileSplitQuestion,
+  type FileSplitPause,
+} from '../task-fit/file-split/file-split-timeout-keep';
 
 /** Adoptions per task before the pass stops adopting (the 1403 spin is why a cap exists). */
 export const MAX_AUTO_ADOPTIONS_PER_TASK = 5;
@@ -28,16 +33,20 @@ export type QuestionNotifyReason =
   | 'marked'
   | 'no_reason'
   | 'override_hold'
-  | 'already_excluded';
+  | 'already_excluded'
+  | 'file_split_human_required'
+  | 'file_split_apply_failed';
 
 /** What to do with one stale question. */
 export type StaleQuestionDecision =
-  | { action: 'adopt'; block: ParsedQuestionBlock }
+  | { action: 'adopt'; block: ParsedQuestionBlock; fileSplitKeep?: true }
   | { action: 'hold'; reason: QuestionHoldReason }
   | { action: 'notify'; reason: QuestionNotifyReason; paths?: string[] };
 
 /** Input of {@link classifyStaleQuestion}. */
 export interface ClassifyStaleQuestionInput {
+  /** 最新の停止記録。 */
+  pause?: FileSplitPause;
   /** question.md body. / 質問の本文 */
   content: string;
   /** Theme auto-run is stopped (ThemeAutoRun.enabled=false). / テーマの自動実行が停止中か */
@@ -122,5 +131,10 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
     return { action: 'hold', reason: 'auto_adopt_cap' };
   }
   if (input.overrideHold) return { action: 'notify', reason: 'override_hold' };
+  if (isFileSplitQuestion(block, input.pause)) {
+    return isEligibleFileSplitKeep(block, input.pause)
+      ? { action: 'adopt', block, fileSplitKeep: true }
+      : { action: 'notify', reason: 'file_split_human_required' };
+  }
   return { action: 'adopt', block };
 }

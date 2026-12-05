@@ -119,7 +119,6 @@ describe('healStaleQuestionAutoAnswer — scope', () => {
     'intake_question',
     'file_saved:question',
     'criteria_review_question',
-    'task_fit_file_split_question',
     'some_other_cause',
   ])('cause %s は人の回答と同じ applyQuestionAnswerByKind で採用する', async (cause) => {
     seed();
@@ -218,6 +217,15 @@ describe('healStaleQuestionAutoAnswer — scope', () => {
     expect(result.scanned).toBe(2);
     expect(result.autoAnswered).toBe(1);
     expect(result.skipped).toBe(1);
+  });
+
+  test('質問本文を読めなければ、回答・保留・通知を行わない', async () => {
+    seed();
+    db.workflowFile.findFirst = async () => {
+      throw new Error('本文の読み取り失敗');
+    };
+    expect(await run(16)).toMatchObject({ skipped: 1, autoAnswered: 0, held: 0, notified: 0 });
+    expect(applyMock).not.toHaveBeenCalled();
   });
 });
 

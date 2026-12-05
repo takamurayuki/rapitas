@@ -6,6 +6,8 @@
  * the filters those modules use, so a test fails loudly on an unexpected shape.
  * Test support only — never imported by product code.
  */
+import { createHash } from 'node:crypto';
+import type { PrismaClient } from '../../../generated/prisma-sqlite';
 
 export interface FakeTask {
   id: number;
@@ -211,4 +213,64 @@ export function questionMd(over: Record<string, unknown> = {}, prose = '# 仕様
     ...over,
   };
   return `${prose}\`\`\`json:options\n${JSON.stringify({ questions: [q] })}\n\`\`\``;
+}
+
+export const FILE_SPLIT_REASON = '実装中の変更が分割先とずれるおそれがあるためです。';
+export const fileDigest = (content: string) => ({
+  sha256: createHash('sha256').update(content).digest('hex'),
+  sizeBytes: Buffer.byteLength(content),
+});
+
+/** ファイル件数の確認に使う本文と停止メタデータを一時 DB に用意する。 */
+export async function seedFileSplitQuestion(
+  db: PrismaClient,
+  now: Date,
+  stage: 'plan' | 'research' = 'plan',
+  recommended = 'keep',
+) {
+  const previousStatus = stage === 'plan' ? 'plan_created' : 'research_done';
+  const task = await db.task.create({
+    data: { title: '大きさの確認', status: 'in-progress', workflowStatus: 'awaiting_question' },
+  });
+  const content = questionMd({
+    id: 'file_split',
+    summary: '大きいタスクを分けるか',
+    options: [
+      { key: 'keep', label: '分けずに進める', planImpact: 'none' },
+      { key: recommended === 'split' ? 'split' : 'revise', label: '範囲を見直す' },
+    ],
+    recommended,
+    recommendedReason: FILE_SPLIT_REASON,
+  });
+  const file = await db.workflowFile.create({
+    data: {
+      taskId: task.id,
+      fileType: 'question',
+      content,
+      ...fileDigest(content),
+      updatedAt: now,
+    },
+  });
+  const parts = recommended === 'split' ? [{ title: '前半' }, { title: '後半' }] : [];
+  const pause = await db.workflowTransition.create({
+    data: {
+      taskId: task.id,
+      fromStatus: previousStatus,
+      toStatus: 'awaiting_question',
+      actor: 'system',
+      phase: stage,
+      cause: 'task_fit_file_split_question',
+      createdAt: now,
+      metadata: JSON.stringify({
+        previousStatus,
+        kind: 'execution_continuation',
+        fileSplit: { stage, parts, basis: 'file_count_and_subsystems', progress: 'present' },
+      }),
+    },
+  });
+  const planContent = '既存の計画';
+  const plan = await db.workflowFile.create({
+    data: { taskId: task.id, fileType: 'plan', content: planContent, ...fileDigest(planContent) },
+  });
+  return { task, file, pause, plan, previousStatus };
 }

@@ -36,6 +36,7 @@ import {
   matchQuestionSelections,
 } from '../../../services/workflow/question-answer-routing';
 import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
+import type { TimeoutFileSplitKeep } from '../../../services/workflow/task-fit/file-split/file-split-timeout-keep';
 // NOTE: The revision routing moved out for file size (#1632).
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
 
@@ -79,6 +80,8 @@ export interface ApplyQuestionAnswerByKindParams {
   resumeImplementer?: boolean;
   /** Unattended answers only: refuse when the question changed since read (task 1654). / 読んだ質問の版 */
   expectedQuestion?: ExpectedQuestionVersion;
+  /** ファイル件数の質問に時間切れで回答する見回り専用。 */
+  timeoutFileSplitKeep?: TimeoutFileSplitKeep;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
@@ -175,6 +178,9 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   await assertQuestionNotOutdated(taskId, target.id);
   if (params.expectedQuestion)
     await assertQuestionVersion(taskId, target.id, params.expectedQuestion);
+  if (params.timeoutFileSplitKeep && target.cause !== FILE_SPLIT_CAUSES.question) {
+    throw new ValidationError('ファイル件数の質問の停止記録がありません。');
+  }
   // Must take the same override as guard 1. `isLatestExecutionCancelled`
   // cannot tell "the stop guard 1 already saw" from "a stop that landed since"
   // — it answers one boolean about the latest execution. Leaving this one
@@ -184,10 +190,15 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   // The size question (#1632) has its own answer: split withdraws the plan first.
   if (target.cause === FILE_SPLIT_CAUSES.question) {
     const { answerFileSplitQuestion } = await import('./resume/file-split-route');
-    return answerFileSplitQuestion(params, meta, {
-      kind,
-      ...(stopOverridden ? { stopOverridden: true } : {}),
-    });
+    return answerFileSplitQuestion(
+      params,
+      meta,
+      {
+        kind,
+        ...(stopOverridden ? { stopOverridden: true } : {}),
+      },
+      target,
+    );
   }
   await claimQuestionAnswerSlot(taskId);
 
