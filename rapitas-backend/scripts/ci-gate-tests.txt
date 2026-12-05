@@ -286,3 +286,9 @@ eslint-rules/no-direct-blocked-write.test.mjs
 # document over the size bound stops here instead of only in the advisory suite
 services/assistant/lessons-source.test.ts
 
+# Task 1802: only user-confirmed, unchanged preferences reach the prompt, removed
+# ones are never stored again, and automatic processing leaves them alone
+services/assistant/preferences/preference-store.sqlite.test.ts
+services/assistant/preferences/preference-injection.test.ts
+services/assistant/preferences/preference-guard.sqlite.test.ts
+
