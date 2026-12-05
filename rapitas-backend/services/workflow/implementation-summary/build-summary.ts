@@ -17,6 +17,7 @@ import type { ConflictView } from './conflict-source';
 import type { ImplementerRuns } from './implementer-run';
 import type { CiStatus, PullRequestRef } from './pull-request-source';
 import { buildVerificationView, redactPaths, type VerificationView } from './verification-view';
+import type { ContentSnapshot, CurrentContent } from './verification-view/content-snapshot';
 import type { VerificationJobRecord } from '../verification-job-store';
 
 /** I/O the summary needs. */
@@ -28,6 +29,7 @@ export interface SummaryDeps {
   preferredBaseBranch: (taskId: number) => Promise<string | null>;
   readWorktree: (path: string, preferredBaseBranch: string | null) => Promise<WorktreeChanges>;
   readPlan: (taskId: number) => Promise<string | null>;
+  hashContent: (worktreePath: string, paths: string[]) => Promise<ContentSnapshot>;
   findPullRequest: (taskId: number) => Promise<PullRequestRef | null>;
   readPrFiles: (pr: PullRequestRef) => Promise<ChangedFile[]>;
   readPrCommits: (pr: PullRequestRef) => Promise<CommitEntry[]>;
@@ -200,15 +202,32 @@ export async function buildImplementationSummary(
     ).catch(() => partial);
   };
 
-  const [read, pullRequest, job, plan, conflict] = await Promise.all([
-    readChanges(),
+  const changesPromise = readChanges();
+  const jobPromise = bounded(() => deps.latestJob(taskId), sectionMs).catch(() => null);
+  // Only a live worktree can be compared with the job's content record.
+  const readCurrentContent = async (): Promise<CurrentContent | null> => {
+    const [{ changes }, job] = await Promise.all([changesPromise, jobPromise]);
+    const path = (await sessionPromise)?.worktreePath;
+    const recorded = job?.contentSnapshot;
+    if (!recorded || !changes || !path) return null;
+    return bounded(async () => {
+      const hashes = await deps.hashContent(path, Object.keys(recorded));
+      // A worktree removed meanwhile would read every file as deleted.
+      if (!(await deps.isWorktreeRoot(path))) return null;
+      return { changedPaths: changes.files.map((f) => f.path), hashes };
+    }).catch(() => null);
+  };
+
+  const [read, pullRequest, job, plan, conflict, currentContent] = await Promise.all([
+    changesPromise,
     readPr(),
-    bounded(() => deps.latestJob(taskId), sectionMs).catch(() => null),
+    jobPromise,
     bounded(() => deps.readPlan(taskId)).then(
       (content) => ({ content, failed: false }),
       () => ({ content: null, failed: true }),
     ),
     readConflict(),
+    readCurrentContent(),
   ]);
   const session = await sessionPromise;
   const { pr } = await prPromise;
@@ -231,6 +250,7 @@ export async function buildImplementationSummary(
     pullRequest,
     verification: buildVerificationView(job, {
       currentHead: read.changes?.head ?? null,
+      currentContent,
       worktreePaths,
     }),
     implementerRan: (await runsPromise)?.ran ?? null,

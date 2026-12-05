@@ -18,6 +18,7 @@ import {
   type VerificationJobOutcome,
   type VerificationJobRecord,
 } from './verification-job-record';
+import type { ContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 
 // NOTE: Task 1583 — payload shapes and derivation moved to verification-job-record.ts
 // (line limit). Types only are re-exported, so mock.module of this store is unaffected.
@@ -52,6 +53,8 @@ export interface VerificationJobContext {
   operation: string;
   worktreePath: string;
   revision: string | null;
+  /** Content of the task's changed files at start; null when not recorded. */
+  contentSnapshot?: ContentSnapshot | null;
 }
 
 /** Correlation id shared by every TimelineEvent of one task's verification jobs. */
@@ -89,6 +92,7 @@ export async function recordJobStart(
       operation: context.operation,
       worktreePath: context.worktreePath,
       revision: context.revision,
+      contentSnapshot: context.contentSnapshot,
     },
   });
 }

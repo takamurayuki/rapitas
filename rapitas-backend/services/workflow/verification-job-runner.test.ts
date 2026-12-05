@@ -61,6 +61,14 @@ mock.module('./verification-job-store', () => ({
   recordJobFinish: recordJobFinishMock,
 }));
 
+// Mirrors every value export of the module.
+const captureContentSnapshotMock = mock(async () => ({ 'a.ts': 'h1' }));
+mock.module('./implementation-summary/verification-view/content-snapshot', () => ({
+  captureContentSnapshot: captureContentSnapshotMock,
+  hashPaths: mock(async () => ({})),
+  isContentChanged: () => null,
+}));
+
 const markStartedMock = mock((_ref: unknown) => {});
 const markFinishedMock = mock((_ref: unknown) => {});
 mock.module('./self-verification-activity', () => ({
@@ -91,6 +99,7 @@ beforeEach(() => {
   renderVerificationMarkdownMock.mockClear();
   readWorkflowFileMock.mockClear();
   resolvePreferredBaseBranchMock.mockClear();
+  captureContentSnapshotMock.mockClear();
   recordJobStartMock.mockClear();
   recordJobFinishMock.mockClear();
   markStartedMock.mockClear();
@@ -118,7 +127,9 @@ describe('beginVerificationRun', () => {
       operation: 'POST /workflow/tasks/1/run-verification',
       worktreePath: 'C:/wt/task-1',
       revision: 'head-1',
+      contentSnapshot: { 'a.ts': 'h1' },
     });
+    expect(captureContentSnapshotMock).toHaveBeenCalledWith('C:/wt/task-1', 'develop');
     // The gate itself must NOT run in the fast path.
     expect(runAutomatedVerificationMock).not.toHaveBeenCalled();
   });

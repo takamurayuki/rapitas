@@ -85,6 +85,29 @@ describe('buildVerificationView', () => {
     expect(buildVerificationView(job({ revision: null }), context)?.stale).toBeNull();
   });
 
+  // Plan rules 1-6: a recorded content decides alone; without one, HEAD does.
+  const recorded = { 'a.ts': 'h1' };
+  const same = { changedPaths: ['a.ts'], hashes: { 'a.ts': 'h1' } };
+  test.each([
+    ['no record, same HEAD', null, 'aaa', same, false],
+    ['no record, moved HEAD', undefined, 'bbb', same, true],
+    ['record, unreadable current content', recorded, 'aaa', null, null],
+    ['record, an added path', recorded, 'aaa', { ...same, changedPaths: ['a.ts', 'b.ts'] }, true],
+    ['record, a changed value', recorded, 'aaa', { ...same, hashes: { 'a.ts': 'h2' } }, true],
+    ['record, a value not read', recorded, 'aaa', { ...same, hashes: {} }, null],
+    ['record, same content on a moved HEAD', recorded, 'bbb', same, false],
+    ['record, same content and no HEAD', recorded, null, same, false],
+    ['empty record, empty change list', {}, 'bbb', { changedPaths: [], hashes: {} }, false],
+  ] as const)('freshness: %s', (_name, contentSnapshot, currentHead, currentContent, stale) => {
+    const view = buildVerificationView(job({ contentSnapshot }), {
+      ...context,
+      currentHead,
+      currentContent: currentContent as never,
+    });
+    expect(view?.stale).toBe(stale);
+    expect(view).not.toHaveProperty('contentSnapshot');
+  });
+
   test('reports running, interrupted, failed and unverifiable jobs without zero counts', () => {
     for (const status of ['running', 'interrupted', 'failed'] as const) {
       const view = buildVerificationView(job({ status, ok: undefined }), context);
