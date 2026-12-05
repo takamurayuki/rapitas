@@ -113,6 +113,41 @@ describe('normalizeRepairReason', () => {
     },
   );
 
+  // A run or job id need not be a UUID: whatever stands in an id position is per-run.
+  test.each<[string, string, string]>([
+    ['job % has no passing run', '4821', '4822'],
+    ['job % status is failed', '7', '12'],
+    ['job % measured ok=false', 'j-98ab12', 'j-77cd34'],
+    ['job #% failed', '12', '13'],
+    ['claimed runId % but the job found is 1', '1001', '1002'],
+    ['claimed runId 1 but the job found is %', '1001', '1002'],
+    ['no verification job found for runId %', 'run_8fk2j9', 'run_3hd7q1'],
+    ['runId=% failed', '1796465127374', '1796465946067'],
+    ['{"runId":"%"}', '55', '56'],
+    ['jobId: % / run id % ', 'a1', 'b2'],
+    ['executionId %, session id %.', '331', '332'],
+    ['run % was interrupted', '90211', '90388'],
+    ['ジョブ % は失敗', '41', '42'],
+    ['ジョブID: % / 実行ID=%', '41', '42'],
+    ['https://github.com/o/r/actions/runs/%/job/% failed', '37212345678', '37299999999'],
+    ['«job % has no passing run» tail', '1700000000001', '1700000000002'],
+  ])('ID の位置の値は同じ理由になる: %s', (shape, a, b) => {
+    const key = (id: string) => normalizeRepairReason(shape.replaceAll('%', id));
+    expect(key(a)).toBe(key(b));
+  });
+
+  test.each<[string, string, string]>([
+    ['run の後の少ない回数', 'run 3 times', 'run 4 times'],
+    ['id でない語の後の件数', '12 jobs: found is 5', '12 jobs: found is 6'],
+    ['job の後のファイル名', 'job abc1234.test.ts', 'job abc1235.test.ts'],
+    ['job の後のパス', 'job src/a1/x', 'job src/a2/x'],
+    ['job 名 (ハイフン連結)', 'check job-1001 failed', 'check job-1002 failed'],
+    ['id の後に続く件数', 'job 4821 measured 3', 'job 4821 measured 2'],
+    ['短いパス内の番号', 'src/jobs/12/x', 'src/jobs/13/x'],
+  ])('ID の位置でない違いは別の理由になる: %s', (_name, a, b) => {
+    expect(normalizeRepairReason(a)).not.toBe(normalizeRepairReason(b));
+  });
+
   test('引用の120字で末尾が欠けた UUID も同じ理由になる', () => {
     // The quote cuts the line at 120 chars, here in the middle of the id.
     const line = (id: string) => `${'x'.repeat(100)} ${id}`;

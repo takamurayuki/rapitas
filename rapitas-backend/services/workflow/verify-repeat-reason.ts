@@ -24,7 +24,7 @@ const UUID_VALUES: Replacements = [
   // The second branch catches an id cut short by the 120-char evidence quote.
   [/\b[0-9a-f]{8}-(?:[0-9a-f]{4}(?:-[0-9a-f-]{0,22})?|[0-9a-f]{0,3}(?=»|$))/gi, '<uuid>'],
   // A cut before the 8th char leaves no UUID shape, so only a fragment in an id position counts.
-  [/\b(job|runId|found is)(\s+)[0-9a-f-]{1,36}(?=»|$)/g, '$1$2<uuid>'],
+  [/\b(job|runId|job found is)(\s+)[0-9a-f-]{1,36}(?=»|$)/g, '$1$2<uuid>'],
 ];
 
 /**
@@ -42,10 +42,33 @@ const wholeWord = (source: string, flags = 'g') =>
   new RegExp(`${WORD_START}(?:${source})${WORD_END}`, flags);
 
 /**
+ * Run and job ids need not be UUIDs, so whatever stands in an id position and holds a digit is
+ * per-run. The position decides, not the shape: a bare number elsewhere stays a count.
+ */
+const ID_TOKEN = String.raw`(?=[A-Za-z0-9_-]*\d)`;
+const ID_TAIL = String.raw`[A-Za-z0-9_-]+(?:\.\d+)*${WORD_END}`;
+const afterKeyword = (keyword: string, token = `${ID_TOKEN}${ID_TAIL}`) =>
+  new RegExp(String.raw`(${keyword})(["'\s:=#]+)${token}`, 'gi');
+
+const ID_VALUES: Replacements = [
+  [
+    afterKeyword(
+      String.raw`(?:run|job|execution|session)[ _-]?id|(?:ジョブ|実行)\s?ID|job found is`,
+    ),
+    '$1$2<id>',
+  ],
+  [afterKeyword(String.raw`\b(?:job|execution)|ジョブ`), '$1$2<id>'],
+  // Bare `run` also counts things (`run 3 times`), so only a long token is an id there.
+  [afterKeyword(String.raw`\brun`, `(?=[A-Za-z0-9_-]{4})${ID_TOKEN}${ID_TAIL}`), '$1$2<id>'],
+  // CI URLs. Six digits or more, so a short numbered directory stays part of its path.
+  [/(\/(?:runs|jobs?)\/)\d{6,}(?![\w.])/g, '$1<id>'],
+];
+
+/**
  * Other per-run values, applied in this order. Counts, exit codes, PR numbers and gate names are
  * deliberately kept: a changing count means the implementer is making progress.
  */
-const TEXT_VALUES: Replacements = [
+const TIME_VALUES: Replacements = [
   [
     wholeWord(
       String.raw`\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?`,
@@ -59,6 +82,9 @@ const TEXT_VALUES: Replacements = [
     wholeWord(String.raw`\d+(?:\.\d+)?\s?(?:ms|seconds|sec|s|minutes|min|ミリ秒|秒|分間|時間)`),
     '<dur>',
   ],
+];
+
+const SHA_VALUES: Replacements = [
   // The keyword already marks the value, so only the end needs the whole-word check.
   [
     new RegExp(String.raw`\b(sha|revision|commit)([\s:=]+)[0-9a-f]{4,40}${WORD_END}`, 'gi'),
@@ -79,10 +105,13 @@ function replaceAll(text: string, replacements: Replacements): string {
  * @returns Comparable text, or null when nothing is left / 比較用の文（空なら null）
  */
 export function normalizeRepairReason(reason: string): string | null {
-  const normalized = replaceAll(
-    replaceAll(stripJuryRepairAppendix(reason), UUID_VALUES),
-    TEXT_VALUES,
-  )
+  // Order matters: times go before ids (`run 2026-...`), ids before the sha shape.
+  const normalized = replaceAll(stripJuryRepairAppendix(reason), [
+    ...UUID_VALUES,
+    ...TIME_VALUES,
+    ...ID_VALUES,
+    ...SHA_VALUES,
+  ])
     .replace(/\s+/g, ' ')
     .trim();
   return normalized || null;

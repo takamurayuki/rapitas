@@ -280,6 +280,17 @@ describe('attemptVerifyRepair same reason in a row (task 1797)', () => {
     expect(eArgs[6]).toEqual({ repeatable: true });
   });
 
+  test.each<[string, string[]]>([
+    ['数値', ['1001', '1002', '1003']],
+    ['短い数値', ['7', '8', '9']],
+    ['UUID でない英数字', ['run_8fk2j9', 'run_3hd7q1', 'run_5mz0p4']],
+  ])('%s の runId だけが違う理由も3回目で止まる（受入基準1）', async (_name, ids) => {
+    const [first, second, third] = ids.map(notRun);
+    const r = await attempt(third, rows(first, second));
+    expect(r.repeatedReasonCutoff).toBe(true);
+    expect(cutoffRow().metadata.repeatedReasonCount).toBe(3);
+  });
+
   test('引用の無い理由も3回目で止まる', async () => {
     const dirty = 'PR #1718 が競合しています (mergeStateStatus=DIRTY)';
     const r = await attempt(dirty, rows(dirty, dirty));
