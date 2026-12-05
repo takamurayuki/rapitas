@@ -5,10 +5,12 @@
  * self-repair bounce or block. Not responsible for persisting a verify_done
  * advance (status-transition-apply does).
  */
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
+import {
+  blockTaskOrRecordReason,
+  resolveHoldCause,
+} from '../../../../services/workflow/blocked-write-support';
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
-import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import { markLatestExecutionFailed, wasNonConvergenceCutoffJustRecorded } from './shared';
 import { RequirementReplanHeldError } from '../../../../middleware/error-handler';
 import { isExpectedReplanHold } from '../../../../services/workflow/requirement-replan-policy';
@@ -162,38 +164,35 @@ export async function runVerifySaveGate(params: {
           { taskId, summary: verifyValidation.summary },
           '[Workflow] verify.md failed validation and repairs exhausted — blocking task',
         );
-        await writeBlockedTask(prisma, taskId).catch(() => {});
+        // A cutoff already recorded its own row for this rejection (task 674/705/715): the
+        // hold completes it instead of adding `verify_validation_failed`. `cutoffRecorded` is
+        // the in-band signal (task 710); the DB read is the backstop.
+        const cutoff = repair.cutoffRecorded || (await wasNonConvergenceCutoffJustRecorded(taskId));
+        await blockTaskOrRecordReason(
+          prisma,
+          {
+            taskId,
+            ...(await resolveHoldCause(taskId, cutoff, 'verify_validation_failed')),
+            reason: verifyValidation.summary || 'verify.md が検証を通過しませんでした',
+            actor: 'verifier',
+            phase: 'verify',
+            source: 'status-transition-verify-gate',
+            rowStatus: {
+              fromStatus: currentStatus ?? null,
+              toStatus: currentStatus ?? 'in_progress',
+            },
+            metadata: { sizeBytes: savedContent.length },
+            invariantViolation: true,
+            invariantMessage: verifyValidation.summary,
+          },
+          log,
+        );
         // Align the execution/session to failed so the log viewer doesn't show
         // 「完了」 while the task is blocked (the status gap).
         await markLatestExecutionFailed(
           taskId,
           `検証に失敗したためブロックしました: ${verifyValidation.summary}`,
         );
-        // The non-convergence cutoff already recorded its OWN
-        // `verify_repair_non_convergence` transition for this rejection
-        // (verify-self-repair.ts) — recording `verify_validation_failed`
-        // here too would duplicate it (task 674: two rows 43ms apart;
-        // task 705 independently hit the same duplicate-record defect and
-        // converged on this same DB-read check during merge; task 715
-        // recurred even with that DB-read guard, so `repair.cutoffRecorded`
-        // — the in-band signal from THIS exact attemptVerifyRepair() call,
-        // task 710 — is checked first as the authoritative source).
-        if (!repair.cutoffRecorded && !(await wasNonConvergenceCutoffJustRecorded(taskId))) {
-          await recordTransition({
-            taskId,
-            fromStatus: currentStatus ?? null,
-            toStatus: currentStatus ?? 'in_progress',
-            actor: 'verifier',
-            cause: 'verify_validation_failed',
-            phase: 'verify',
-            metadata: {
-              sizeBytes: savedContent.length,
-              reason: verifyValidation.summary,
-            },
-            invariantViolation: true,
-            invariantMessage: verifyValidation.summary,
-          });
-        }
         // newStatus stays undefined — caller skips the verify_done
         // transition + auto-commit/PR pipeline below.
       }

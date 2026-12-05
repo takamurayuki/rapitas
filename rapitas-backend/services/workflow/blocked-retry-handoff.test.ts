@@ -45,14 +45,27 @@ const selectCalls: number[] = [];
 let selectTakesTask = false;
 
 const fakePrisma = {
+  // The hand-off holds through the aggregate writer (task 1669): read, conditional update, row.
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(fakePrisma),
   task: {
     findMany: () => Promise.resolve(candidates),
+    findUnique: () =>
+      Promise.resolve({ updatedAt: OLD, status: 'todo', workflowStatus: 'draft' as string }),
+    update: (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (updateManyCount === 0) {
+        return Promise.reject(Object.assign(new Error('not found'), { code: 'P2025' }));
+      }
+      updateManyCalls.push(args);
+      return Promise.resolve({});
+    },
     updateMany: (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
       updateManyCalls.push(args);
       return Promise.resolve({ count: updateManyCount });
     },
   },
   workflowTransition: {
+    create: ({ data }: { data: Record<string, unknown> }) =>
+      recordTransition({ ...data, metadata: JSON.parse(data.metadata as string) }),
     findFirst: (args: { where: { cause?: string } }) =>
       Promise.resolve(
         args.where.cause === 'blocked_retry_redispatch'
@@ -124,6 +137,12 @@ describe('settleStrandedRetryDrafts (task 1262)', () => {
     expect(recordTransition.mock.calls[1][0].metadata).toMatchObject({
       statusFrom: 'todo',
       statusTo: 'blocked',
+      reason: 'not_selected',
+      taskStatusTo: 'blocked',
+    });
+    expect(recordTransition.mock.calls[1][0]).toMatchObject({
+      fromStatus: 'draft',
+      toStatus: 'draft',
     });
   });
 
@@ -134,6 +153,10 @@ describe('settleStrandedRetryDrafts (task 1262)', () => {
 
     expect(selectCalls.length).toBe(0);
     expect(causes()).toEqual([BLOCKED_RETRY_HANDOFF_CAUSE]);
+    expect(recordTransition.mock.calls[0][0].metadata).toMatchObject({
+      reason: 'no_theme',
+      taskStatusTo: 'blocked',
+    });
   });
 
   test('kicked は redispatch を記録するだけで blocked にしない', async () => {

@@ -34,7 +34,19 @@ const mockTaskUpdate = mock(() => Promise.resolve({}));
 const mockUpdateMany = mock(() => Promise.resolve({ count: 1 }));
 // verify.md's sha256 as stored; mutable so a test can re-save mid-review.
 const state: { storedVerifySha: string | null } = { storedVerifySha: null };
+// The hold and its reason row are written together (task 1669): rows reach this fake as `tx`.
+const mockTransitionFindFirst = mock(async (): Promise<unknown> => null);
+const mockTransitionUpdate = mock(async (_a: unknown) => ({}));
 const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
+  workflowTransition: {
+    findFirst: mockTransitionFindFirst,
+    update: mockTransitionUpdate,
+    create: async ({ data }: { data: { cause: string } }) => {
+      transitionCalls.push(data);
+      return data;
+    },
+  },
   task: { findUnique: mockFindUnique, update: mockTaskUpdate, updateMany: mockUpdateMany },
   agentSession: { findFirst: mock(() => Promise.resolve({ worktreePath: '/wt/1' })) },
   workflowFile: {
@@ -44,6 +56,7 @@ const mockPrisma = {
   },
 };
 mock.module('../../../../config', () => ({ prisma: mockPrisma }));
+mock.module('../../../../config/database', () => ({ prisma: mockPrisma }));
 
 const appendedEvents: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
 mock.module('../../../../services/memory/timeline', () => ({
@@ -89,10 +102,11 @@ mock.module('../../../../services/agents/verification/adversarial-diff-review', 
   reviewDiffAdversarially: mockReviewDiffAdversarially,
 }));
 
+const mockTryRecover = mock(() =>
+  Promise.resolve({ recovered: false, reason: 'no_offending_files' }),
+);
 mock.module('../../../../services/workflow/worktree-rebuild-recovery', () => ({
-  tryRecoverFromHistoryContamination: mock(() =>
-    Promise.resolve({ recovered: false, reason: 'no_offending_files' }),
-  ),
+  tryRecoverFromHistoryContamination: mockTryRecover,
   notifyRecoveryFallbackBlocked: mock(() => Promise.resolve()),
 }));
 
@@ -129,6 +143,9 @@ export {
   mockFindUnique,
   mockTaskUpdate,
   mockUpdateMany,
+  mockTransitionFindFirst,
+  mockTransitionUpdate,
+  mockTryRecover,
   appendedEvents,
   completionRecords,
   transitionCalls,

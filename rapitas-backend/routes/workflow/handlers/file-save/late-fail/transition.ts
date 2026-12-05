@@ -9,7 +9,10 @@
 
 import { prisma } from '../../../../../config';
 import { createLogger } from '../../../../../config/logger';
-import { writeBlockedTask } from '../../../../../services/workflow/blocked-task-write';
+import {
+  blockTaskOrRecordReason,
+  resolveHoldCause,
+} from '../../../../../services/workflow/blocked-write-support';
 import { buildNotificationI18n } from '../../../../../services/communication/notification-i18n';
 import { markLatestExecutionFailed } from '../shared';
 import { requeueLateFailRepair } from './requeue';
@@ -108,8 +111,25 @@ export async function runLateFailTransition(
       return { newStatus: repair.newStatus };
     }
     if (!repair.stale) {
-      await writeBlockedTask(prisma, taskId).catch((err) =>
-        log.warn({ err, taskId }, '[Workflow] Late-fail block write failed'),
+      // The hold completes the row already on record (the cutoff, else the admission), so
+      // `hasFreshVerifyRejection` keeps reading a rejection as the latest one.
+      const { cause } = await resolveHoldCause(
+        taskId,
+        repair.cutoffRecorded,
+        LATE_FAIL_VERIFY_CAUSE,
+      );
+      await blockTaskOrRecordReason(
+        prisma,
+        {
+          taskId,
+          cause,
+          alreadyRecordedCause: cause,
+          reason: `検証に失敗したためブロックしました: ${summary}`,
+          actor: 'system',
+          phase: 'verify',
+          source: 'late-fail-transition',
+        },
+        log,
       );
       await markLatestExecutionFailed(taskId, `検証に失敗したためブロックしました: ${summary}`);
     }

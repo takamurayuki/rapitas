@@ -15,6 +15,8 @@ const {
   mockExecutionUpdateMany,
   mockFindFirst,
   mockWorkflowTransitionFindFirst,
+  mockTransitionCreate,
+  mockTransitionUpdate,
 } = await import('./save-file-core-mocks.test-helpers');
 const {
   mockResolveWorkflowDir,
@@ -68,6 +70,8 @@ export function resetSaveFileMocks(): void {
   mockValidateVerify.mockReset();
   mockValidateVerify.mockReturnValue({ ok: true, missingSections: [], severity: 0, summary: 'ok' });
   mockRecordTransition.mockClear();
+  mockTransitionCreate.mockClear();
+  mockTransitionUpdate.mockClear();
   mockTryRecover.mockReset();
   mockTryRecover.mockResolvedValue({ recovered: false, reason: 'no_offending_files' });
   mockNotifyRecoveryBlocked.mockClear();
