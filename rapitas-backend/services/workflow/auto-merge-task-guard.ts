@@ -193,8 +193,9 @@ export async function checkPreMergeDecision(
     const read = deps.hasAppApproval ?? ((key) => hasAppApproval(prisma, key));
     // NOTE: 2026-12-05 user decision — auto-approve on stands in for the person.
     const { protectedAutoApproved } = await import('./auto-merge-protected-auto-approve');
-    const waiting = (await protectedFilesStillAwaiting(state, target, read)).length > 0;
-    if (waiting && !(await protectedAutoApproved(state, target.taskId, deps.autoApprovesProtected)))
+    const files = await protectedFilesStillAwaiting(state, target, read);
+    const auto = { ...target, files };
+    if (files.length > 0 && !(await protectedAutoApproved(state, auto, deps.autoApprovesProtected)))
       return { ok: false, reason: 'awaiting_human_approval' };
     headSha = state.headSha;
   } catch {
