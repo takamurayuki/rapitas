@@ -33,7 +33,9 @@ const WAIT_REASON_LABELS: Record<string, string> = {
   override_hold: '人の上書きでしか解けない検査が落ちている',
   already_excluded: '自動実行の対象外にされている',
   file_split_human_required: 'ファイル件数による分割には人の判断が必要',
-  file_split_apply_failed: '分割せず続行する回答を適用できなかった',
+  file_split_apply_failed: '大きさの確認への回答を適用できなかった',
+  plan_decision_human_required: '計画と決定事項の質問には人の判断が必要',
+  plan_decision_apply_failed: '計画と決定事項の質問への回答を適用できなかった',
 };
 
 const WAIT_REASON_LABELS_EN: Record<string, string> = {
@@ -44,7 +46,9 @@ const WAIT_REASON_LABELS_EN: Record<string, string> = {
   override_hold: 'a check only a human override can clear is failing',
   already_excluded: 'the task is excluded from auto-run',
   file_split_human_required: 'the file-count split question needs a human decision',
-  file_split_apply_failed: 'the answer to continue without splitting could not be applied',
+  file_split_apply_failed: 'the answer to the file-count question could not be applied',
+  plan_decision_human_required: 'the plan decision question needs a human decision',
+  plan_decision_apply_failed: 'the answer to the plan decision question could not be applied',
 };
 
 /**

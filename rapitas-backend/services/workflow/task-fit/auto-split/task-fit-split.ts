@@ -9,23 +9,23 @@
  */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
-import { writeTaskCriteria, type CriteriaWriteDb } from '../../../task/task-criteria-write';
 import { parseSpecArray } from '../../../intake/spec-quality-checker';
-import { recordTaskFit, TASK_FIT_CAUSES, withDecisions } from '../task-fit-apply';
-import { hasBeenSplit, isSplitChild, SPLIT_MARKER_PREFIX } from './task-fit-split-judge';
+import { recordTaskFit, TASK_FIT_CAUSES } from '../task-fit-apply';
+import { hasBeenSplit, isSplitChild } from './task-fit-split-judge';
 import { undoPartialSplit } from './task-fit-split-undo';
-import { isExcludedByOperator } from '../../question-timeout/question-hold-record';
+import type { DroppedDependency, SplitPart } from './task-fit-split-parts';
 import {
-  assignLeftoverCriteria,
-  withCommonCriteria,
-  type DroppedDependency,
-  type SplitPart,
-} from './task-fit-split-parts';
+  DECISION_SUMMARY,
+  fileFollowUps,
+  finishSplit,
+  linkParts,
+  narrowSplit,
+  prepareParts,
+  splitRecord,
+  writeDecisionLine,
+} from './task-fit-split-writes';
 
 const log = createLogger('task-fit-split');
-
-/** Summary of the decision line a split writes into the description. */
-const DECISION_SUMMARY = '分割';
 
 /** Outcome of runTaskFitSplit. */
 export interface TaskFitSplitResult {
@@ -51,7 +51,7 @@ export interface TaskFitSplitOptions {
 // reach here, and both would see "not split yet". One backend process, so an
 // in-process chain is enough.
 const chains = new Map<number, Promise<unknown>>();
-function serialized<T>(taskId: number, fn: () => Promise<T>): Promise<T> {
+export function serializeTaskFitSplit<T>(taskId: number, fn: () => Promise<T>): Promise<T> {
   const run = (chains.get(taskId) ?? Promise.resolve()).then(fn, fn);
   const tail = run.catch(() => undefined);
   chains.set(taskId, tail);
@@ -59,103 +59,6 @@ function serialized<T>(taskId: number, fn: () => Promise<T>): Promise<T> {
     if (chains.get(taskId) === tail) chains.delete(taskId);
   });
   return run;
-}
-
-const fileList = (files: string[]) => (files.length > 0 ? files.join('、') : 'なし');
-
-function childDescription(taskId: number, index: number, part: SplitPart, original: string) {
-  return [
-    `${SPLIT_MARKER_PREFIX}${taskId} / ${index + 1}`,
-    '',
-    '## このタスクの範囲',
-    `- 目的: ${part.title}`,
-    `- 範囲: ${part.scope}`,
-    `- 対象ファイル: ${fileList(part.files)}`,
-    '',
-    `## 元のタスク #${taskId} の説明（参考）`,
-    original,
-  ].join('\n');
-}
-
-function decisionText(parts: SplitPart[], ids: number[]): string {
-  const [first] = parts;
-  if (parts.every((p) => p.files.length === 0)) {
-    const rest = ids.map((id) => `#${id}`).join('、');
-    return `このタスクは1部目「${first.title}」（${first.scope}）に絞る。残りは ${rest}`;
-  }
-  const rest = parts
-    .slice(1)
-    .map((p, i) => `#${ids[i]}「${p.title}」（対象: ${fileList(p.files)}）`)
-    .join('、');
-  return `このタスクは1部目「${first.title}」（${first.scope}。対象: ${fileList(first.files)}）に絞る。残りは ${rest}`;
-}
-
-async function writeDecisionLine(taskId: number, text: string): Promise<void> {
-  // Read right before writing so an edit made meanwhile is kept.
-  const row = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { description: true },
-  });
-  if (!row) return;
-  await prisma.task.update({
-    where: { id: taskId },
-    data: {
-      description: withDecisions(row.description ?? '', [{ summary: DECISION_SUMMARY, text }]),
-    },
-  });
-}
-
-async function fileFollowUps(taskId: number, parts: SplitPart[], followUps: number[]) {
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: {
-      description: true,
-      themeId: true,
-      priority: true,
-      projectId: true,
-      constraints: true,
-      outOfScope: true,
-      workspaceId: true,
-      autoRunExcluded: true,
-    },
-  });
-  if (!task) throw new Error('task not found');
-  // NOTE: Imported here so that loading this module (the planner context
-  // does) does not pull the whole task service in.
-  const { createTask } = await import('../../../task/task-mutations');
-  const constraints = parseSpecArray(task.constraints);
-  const outOfScope = parseSpecArray(task.outOfScope);
-  for (const [i, part] of parts.slice(1).entries()) {
-    const marker = `${SPLIT_MARKER_PREFIX}${taskId} / ${i + 2}`;
-    const existing = await prisma.task.findFirst({
-      where: { description: { contains: marker } },
-      select: { id: true, title: true },
-    });
-    if (existing && existing.title !== part.title) throw new Error(`marker_conflict: ${marker}`);
-    const filed =
-      existing ??
-      (await createTask(prisma, {
-        title: part.title,
-        description: childDescription(taskId, i + 1, part, task.description ?? ''),
-        themeId: task.themeId ?? undefined,
-        priority: task.priority ?? undefined,
-        projectId: task.projectId ?? undefined,
-        constraints: constraints.length > 0 ? constraints : undefined,
-        outOfScope: outOfScope.length > 0 ? outOfScope : undefined,
-        acceptanceCriteria: part.acceptanceCriteria,
-      }));
-    if (!filed) throw new Error(`could not file part ${i + 2}`);
-    followUps.push(filed.id);
-    // Out of auto-run until every dependency is in place (lifted at the end).
-    await prisma.task.update({
-      where: { id: filed.id },
-      data: {
-        autoRunExcluded: true,
-        ...(task.workspaceId != null ? { workspaceId: task.workspaceId } : {}),
-      },
-    });
-  }
-  return task;
 }
 
 async function split(
@@ -177,48 +80,21 @@ async function split(
     if (await hasBeenSplit(taskId))
       return { ok: false, skipped: 'already_split', followUpTaskIds: [] };
     before = parseSpecArray(current.acceptanceCriteria);
-    const byPurpose = input.length > 0 && input.every((p) => p.purposeIds.length > 0);
-    const leftover = byPurpose
-      ? assignLeftoverCriteria(input, before)
-      : { parts: input, unassigned: [] };
-    const parts = leftover.parts.map((p) => ({
-      ...p,
-      acceptanceCriteria: withCommonCriteria(p.acceptanceCriteria),
-    }));
-    const task = await fileFollowUps(taskId, parts, followUps);
+    const { parts, unassigned } = prepareParts(input, before);
+    const { createTask } = await import('../../../task/task-mutations');
+    const task = await fileFollowUps(prisma, taskId, parts, followUps, (input) =>
+      createTask(prisma, input),
+    );
     const { setPrerequisites } = await import('../../../task/task-dependencies');
-    const ids = [taskId, ...followUps];
-    for (const [i, part] of parts.entries()) {
-      const waits = part.dependsOn.map((j) => ids[j]).filter((id) => id !== undefined);
-      if (i === 0 || waits.length === 0) continue;
-      const linked = await setPrerequisites(ids[i], waits);
-      if (!linked.ok) throw new Error(`dependency of #${ids[i]} refused`);
-    }
-    const written = await writeTaskCriteria(prisma as unknown as CriteriaWriteDb, {
-      taskId,
-      next: { acceptanceCriteria: parts[0].acceptanceCriteria },
-      actor: opts.actor ?? 'system:task-fit',
-    });
-    if (!written.ok) throw new Error(`criteria refused: ${written.reason}`);
+    await linkParts(taskId, parts, followUps, setPrerequisites);
+    await narrowSplit(prisma, taskId, parts[0], opts);
     narrowed = true;
-    // A question hold alone must not be inherited by the parts (task 1654).
-    if (!(await isExcludedByOperator(prisma, taskId, task.autoRunExcluded))) {
-      for (const id of followUps) {
-        await prisma.task.update({ where: { id }, data: { autoRunExcluded: false } });
-      }
-    }
-    const text = decisionText(parts, followUps);
-    await writeDecisionLine(taskId, text);
-    await recordTaskFit(taskId, TASK_FIT_CAUSES.splitApplied, {
-      stage: opts.stage ?? 'research',
-      before,
-      after: parts[0].acceptanceCriteria,
-      followUpTaskIds: followUps,
-      kept: pick(parts[0]),
-      moved: parts.slice(1).map((p, i) => ({ taskId: followUps[i], ...pick(p) })),
-      unassignedCriteria: leftover.unassigned,
-      droppedDependencies: opts.droppedDependencies ?? [],
-    });
+    const text = await finishSplit(prisma, taskId, task.autoRunExcluded, parts, followUps);
+    await recordTaskFit(
+      taskId,
+      TASK_FIT_CAUSES.splitApplied,
+      splitRecord(opts, parts, before, followUps, unassigned),
+    );
     return { ok: true, followUpTaskIds: followUps, decision: { summary: DECISION_SUMMARY, text } };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -233,13 +109,6 @@ async function split(
     return { ok: false, error, followUpTaskIds: followUps };
   }
 }
-
-const pick = (p: SplitPart) => ({
-  purposeIds: p.purposeIds,
-  title: p.title,
-  scope: p.scope,
-  files: p.files,
-});
 
 /**
  * File parts 2.. as follow-ups, link the declared dependencies, then narrow
@@ -259,7 +128,7 @@ export function runTaskFitSplit(
   if (parts.length < 2) {
     return Promise.resolve({ ok: false, error: 'fewer than two parts', followUpTaskIds: [] });
   }
-  return serialized(taskId, () => split(taskId, parts, opts));
+  return serializeTaskFitSplit(taskId, () => split(taskId, parts, opts));
 }
 
 /**
@@ -272,7 +141,7 @@ export function runTaskFitSplit(
 export async function noteSplitFailure(taskId: number, result: TaskFitSplitResult): Promise<void> {
   const filed = result.followUpTaskIds.map((id) => `#${id}`).join('、');
   const text = `自動の分割に失敗（${result.error ?? '不明'}）。${filed ? `起票済みの ${filed} は自動実行の対象外のまま` : '後続は起票していない'}`;
-  await writeDecisionLine(taskId, text).catch((err) =>
+  await writeDecisionLine(prisma, taskId, text).catch((err) =>
     log.warn({ err, taskId }, '[task-fit] could not note the failed split'),
   );
 }

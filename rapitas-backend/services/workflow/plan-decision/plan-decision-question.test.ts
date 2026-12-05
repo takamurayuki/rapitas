@@ -2,8 +2,8 @@
  * plan-decision-question.test
  *
  * What each answer to the decision question does, through the real resume path:
- * keep stops re-asking, free text goes back to the planner, nobody but a person
- * can override, and the pause is never auto-answered.
+ * keep stops re-asking, free text returns to the planner, and a time-out
+ * answer requires the documented stop and recommendation.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { createFakeDb } from './plan-decision-test-db';
@@ -110,20 +110,39 @@ describe('question body', () => {
     expect(route('keep')).toBe('resume');
   });
 
-  // NOTE: Task 1654 (d2=C) removed the cause allow-list: every cause is
-  // classified. The decision question stays unadopted because its recommended
-  // `revise` changes the approach (planImpact 'approach', d8), so a human decides.
-  test('is never adopted by the no-response auto answer', async () => {
+  test('正規の停止にある推奨 revise は採用し、停止がない場合は待つ', async () => {
     const { classifyStaleQuestion } = await import('../question-timeout/question-timeout-classify');
-    expect(PLAN_DECISION_QUESTION_CAUSE).toBeTruthy();
-    expect(
-      classifyStaleQuestion({
-        content: question,
-        themeAutoRunStopped: false,
-        adoptedCount: 0,
-        overrideHold: false,
+    const input = {
+      content: question,
+      themeAutoRunStopped: false,
+      adoptedCount: 0,
+      overrideHold: false,
+    };
+    const pause = {
+      id: 1,
+      cause: PLAN_DECISION_QUESTION_CAUSE,
+      fromStatus: 'plan_created',
+      metadata: JSON.stringify({
+        previousStatus: 'plan_created',
+        planHash: hashText(PLAN),
+        decisionsHash: hashDecisions([]),
       }),
-    ).toEqual({ action: 'notify', reason: 'marked' });
+    };
+    expect(classifyStaleQuestion(input)).toEqual({
+      action: 'notify',
+      reason: 'plan_decision_human_required',
+    });
+    expect(classifyStaleQuestion({ ...input, pause })).toMatchObject({
+      action: 'adopt',
+      dedicated: { kind: 'plan_decision', choice: 'revise' },
+    });
+    for (const flag of ['requiresOperatorAction', 'mutatesGate', 'planRevision']) {
+      const content = question.replace('"key": "revise"', `"key": "revise", "${flag}": true`);
+      expect(classifyStaleQuestion({ ...input, pause, content })).toEqual({
+        action: 'notify',
+        reason: 'marked',
+      });
+    }
   });
 });
 
@@ -167,7 +186,7 @@ describe('answering the decision question', () => {
     await pause();
     await resume({});
     await pause();
-    await resume({ actor: 'system', answer: 'keep', selections: keep });
+    await expect(resume({ actor: 'system', answer: 'keep', selections: keep })).rejects.toThrow();
 
     expect(rows('plan_decision_override')).toHaveLength(0);
     expect(rows('plan_revision_requested')).toHaveLength(0);

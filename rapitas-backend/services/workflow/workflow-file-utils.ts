@@ -11,6 +11,7 @@ import { readFile } from 'fs/promises';
 import { createHash } from 'crypto';
 import { join } from 'path';
 import { prisma } from '../../config';
+import type { Prisma } from '../../generated/prisma-postgres';
 import { sanitizeMarkdownContent } from '../../utils/common/mojibake-detector';
 import { createLogger } from '../../config/logger';
 import { getTaskWorkflowDir } from './workflow-paths';
@@ -242,25 +243,34 @@ export async function archiveWorkflowFile(
   fileType: WorkflowFileType,
 ): Promise<boolean> {
   try {
-    return await prisma.$transaction(async (tx) => {
-      const existing = await tx.workflowFile.findUnique({
-        where: { taskId_fileType: { taskId, fileType } },
-      });
-      if (!existing) return false;
-      await tx.workflowFileVersion.create({
-        data: {
-          taskId,
-          fileType,
-          content: existing.content,
-          sha256: existing.sha256,
-          sizeBytes: existing.sizeBytes,
-        },
-      });
-      await tx.workflowFile.delete({ where: { taskId_fileType: { taskId, fileType } } });
-      return true;
-    });
+    return await prisma.$transaction((tx) =>
+      archiveWorkflowFileInTransaction(tx, taskId, fileType),
+    );
   } catch (err) {
     log.warn({ err, taskId, fileType }, '[WorkflowFileUtils] Failed to archive workflow file');
     return false;
   }
+}
+
+/** 観測した版だけを退避する。失敗時は呼び出し元の保存も取り消される。 */
+export async function archiveWorkflowFileInTransaction(
+  tx: Prisma.TransactionClient,
+  taskId: number,
+  fileType: WorkflowFileType,
+  observed?: { content: string; updatedAt: Date },
+): Promise<boolean> {
+  const existing = await tx.workflowFile.findUnique({
+    where: { taskId_fileType: { taskId, fileType } },
+  });
+  if (!existing) return false;
+  if (observed) {
+    const deleted = await tx.workflowFile.deleteMany({
+      where: { taskId, fileType, content: observed.content, updatedAt: observed.updatedAt },
+    });
+    if (deleted.count !== 1) return false;
+  }
+  const { content, sha256, sizeBytes } = existing;
+  await tx.workflowFileVersion.create({ data: { taskId, fileType, content, sha256, sizeBytes } });
+  if (!observed) await tx.workflowFile.delete({ where: { taskId_fileType: { taskId, fileType } } });
+  return true;
 }

@@ -13,7 +13,7 @@ import { composeAutoAnswerText, type ParsedQuestionBlock } from '../question-opt
 import { createHash } from 'crypto';
 import { notifyQuestionAutoAnswered } from '../../communication/notification-service';
 import { QUESTION_AUTO_ADOPTED_CAUSE, QUESTION_TIMEOUT_STATUS } from './question-hold-record';
-import type { TimeoutFileSplitKeep } from '../task-fit/file-split/file-split-timeout-keep';
+import type { TimeoutDedicatedAnswer } from '../task-fit/file-split/file-split-timeout-keep';
 
 const log = createLogger('workflow-reconciler');
 
@@ -30,7 +30,7 @@ export interface AdoptAnswerParams {
   extraMetadata: Record<string, unknown>;
   /** The question read; refused with 409 inside the answer lock when it changed. / 読んだ質問の版 */
   expectedQuestion: { pauseTransitionId: number; content: string };
-  timeoutFileSplitKeep?: TimeoutFileSplitKeep;
+  timeoutDedicatedAnswer?: TimeoutDedicatedAnswer;
 }
 
 /**
@@ -55,7 +55,7 @@ export interface AdoptRecommendedInput {
   block: ParsedQuestionBlock;
   timeoutMs: number;
   elapsedMinutes: number;
-  fileSplitKeep?: true;
+  dedicated?: boolean;
 }
 
 /**
@@ -92,21 +92,21 @@ async function pinQuestionVersion(
     }),
     prisma.workflowFile.findFirst({
       where: { taskId, fileType: 'question' },
-      select: { content: true, ...(input.fileSplitKeep ? { updatedAt: true } : {}) },
+      select: { content: true, ...(input.dedicated ? { updatedAt: true } : {}) },
     }),
   ]);
   const changed =
     latestPause?.id !== input.pause.id
       ? 'pause_changed'
       : file?.content !== input.questionContent ||
-          (input.fileSplitKeep && file.updatedAt.getTime() !== input.questionUpdatedAt.getTime())
+          (input.dedicated && file.updatedAt.getTime() !== input.questionUpdatedAt.getTime())
         ? 'content_changed'
         : null;
   if (changed) {
     log.info({ taskId, reason: changed }, '[reconciler] question changed since read; not adopted');
     return null;
   }
-  if (input.fileSplitKeep) return input.questionContent;
+  if (input.dedicated) return input.questionContent;
   // A retry after a failed answer must not stack a second note.
   if (input.questionContent.includes(AUTO_ADOPT_NOTE_HEADING)) return input.questionContent;
   const content = `${input.questionContent}${note}`;
@@ -171,8 +171,8 @@ export async function adoptRecommendedAnswer(
       pauseTransitionId: pause.id,
     },
     expectedQuestion: { pauseTransitionId: pause.id, content: expectedContent },
-    ...(input.fileSplitKeep && {
-      timeoutFileSplitKeep: {
+    ...(input.dedicated && {
+      timeoutDedicatedAnswer: {
         updatedAt: input.questionUpdatedAt,
         note: expectedContent.includes(AUTO_ADOPT_NOTE_HEADING) ? '' : note,
         timeoutMs,
@@ -192,7 +192,7 @@ export async function adoptRecommendedAnswer(
   // toStatus would be read as the newest pause, so the sentinel is used instead.
   const toStatus =
     applied.toStatus === 'awaiting_question' ? QUESTION_TIMEOUT_STATUS : applied.toStatus;
-  if (!input.fileSplitKeep)
+  if (!input.dedicated)
     await prisma.workflowTransition
       .create({
         data: {

@@ -8,6 +8,8 @@
 import { PrismaClient } from '../../generated/prisma-postgres';
 import { buildNotificationI18n } from '../communication/notification-i18n';
 import { createSubtask, createParentTask } from './task-create-helpers';
+import { TASK_FULL_INCLUDE } from './task-include';
+import type { Prisma } from '../../generated/prisma-postgres';
 import { syncParentStatusFromSubtasks } from './task-parent-status-sync';
 import { writeTaskStatusUpdate } from './task-status-write';
 import { prepareThemeFollow } from '../notes/placement/note-follow';
@@ -55,52 +57,69 @@ export async function createTask(prisma: PrismaInstance, input: CreateTaskInput)
     await syncParentStatusFromSubtasks(prisma, parentId);
   }
 
-  // NOTE: Broadcast task creation via SSE for real-time list updates.
-  if (task) {
-    // NOTE: Gap resolution — link SearchMiss to the new task so it can be resolved on completion.
-    // If searchMissId is provided (task created from SearchMissPanel), link directly.
-    // Otherwise, fall back to title-match auto-linking for tasks created via normal flow.
-    if (searchMissId) {
-      linkTaskToMiss(prisma, searchMissId, task.id).catch(() => {});
-    } else {
-      autoLinkMatchingMisses(prisma, task.id, title).catch(() => {});
-    }
+  if (task) publishTaskCreation(prisma, task, { parentId, title, searchMissId });
+  return task;
+}
 
-    realtimeService.sendTaskUpdate(task.id, 'task_created', {
-      taskId: task.id,
-      title: task.title,
-      status: task.status,
-      parentId: task.parentId,
-      timestamp: new Date().toISOString(),
-    });
-
-    // Persist a Notification row so the bell shows the new task and the
-    // user can jump straight to its detail page. `link: /tasks/:id` is
-    // what `NotificationBell` wraps in <Link>, giving us the click-to-
-    // navigate behavior for free. Best-effort: a notification failure
-    // must NEVER block the actual task creation.
-    prisma.notification
-      .create({
-        data: {
-          type: 'task_created',
-          title: parentId ? 'サブタスクを作成しました' : 'タスクを作成しました',
-          message: task.title,
-          link: `/tasks/${task.id}`,
-          metadata: JSON.stringify({
-            taskId: task.id,
-            parentId: task.parentId ?? null,
-            i18n: buildNotificationI18n(parentId ? 'task_created_subtask' : 'task_created', {
-              taskTitle: task.title,
-            }),
-          }),
-        },
-      })
-      .catch(() => {
-        /* notification failure is non-fatal */
-      });
+function publishTaskCreation(
+  prisma: PrismaInstance,
+  task: Prisma.TaskGetPayload<{ include: typeof TASK_FULL_INCLUDE }>,
+  { parentId, title, searchMissId }: Pick<CreateTaskInput, 'parentId' | 'title' | 'searchMissId'>,
+) {
+  // NOTE: Gap resolution — link SearchMiss to the new task so it can be resolved on completion.
+  // If searchMissId is provided (task created from SearchMissPanel), link directly.
+  // Otherwise, fall back to title-match auto-linking for tasks created via normal flow.
+  if (searchMissId) {
+    linkTaskToMiss(prisma, searchMissId, task.id).catch(() => {});
+  } else {
+    autoLinkMatchingMisses(prisma, task.id, title).catch(() => {});
   }
 
-  return task;
+  realtimeService.sendTaskUpdate(task.id, 'task_created', {
+    taskId: task.id,
+    title: task.title,
+    status: task.status,
+    parentId: task.parentId,
+    timestamp: new Date().toISOString(),
+  });
+
+  // Persist a Notification row so the bell shows the new task and the
+  // user can jump straight to its detail page. `link: /tasks/:id` is
+  // what `NotificationBell` wraps in <Link>, giving us the click-to-
+  // navigate behavior for free. Best-effort: a notification failure
+  // must NEVER block the actual task creation.
+  prisma.notification
+    .create({
+      data: {
+        type: 'task_created',
+        title: parentId ? 'サブタスクを作成しました' : 'タスクを作成しました',
+        message: task.title,
+        link: `/tasks/${task.id}`,
+        metadata: JSON.stringify({
+          taskId: task.id,
+          parentId: task.parentId ?? null,
+          i18n: buildNotificationI18n(parentId ? 'task_created_subtask' : 'task_created', {
+            taskTitle: task.title,
+          }),
+        }),
+      },
+    })
+    .catch(() => {
+      /* notification failure is non-fatal */
+    });
+}
+
+/** トランザクションで作成した分割後続の確定後処理。 */
+export async function finishSplitTaskCreation(
+  prisma: PrismaInstance,
+  id: number,
+  input: CreateTaskInput,
+) {
+  const task = await prisma.task.findUnique({ where: { id }, include: TASK_FULL_INCLUDE });
+  if (!task) return;
+  const { finishParentTaskCreation } = await import('./task-create-helpers');
+  await finishParentTaskCreation(prisma, task, input.title, input);
+  publishTaskCreation(prisma, task, input);
 }
 
 /** Read the task, then write criteria and columns. Returns the values read. */

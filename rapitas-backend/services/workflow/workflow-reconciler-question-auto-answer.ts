@@ -17,6 +17,7 @@ import {
 import { resolveHumanOverrideHold } from './question-auto-answer-override-gate';
 import {
   classifyStaleQuestion,
+  isPlanDecisionTimeoutQuestion,
   type QuestionNotifyReason,
 } from './question-timeout/question-timeout-classify';
 import { holdQuestionTask, releaseResolvedQuestionHolds } from './question-timeout/question-hold';
@@ -34,7 +35,8 @@ import {
   type AdoptAnswerDeps,
 } from './question-timeout/question-auto-adopt';
 import { notifyOnce, readPassRecords } from './question-timeout/question-timeout-pass-records';
-import { FILE_SPLIT_CAUSES } from './task-fit/file-split/file-split-causes';
+import { parseQuestionOptionsBlock } from './question-options-parser';
+import { isFileSplitQuestion } from './task-fit/file-split/file-split-timeout-keep';
 import { applyQuestionAnswerByKind } from '../../routes/workflow/handlers/workflow-handlers-resume-dispatch';
 
 const log = createLogger('workflow-reconciler');
@@ -214,11 +216,12 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
 
   const notify = async (reason: QuestionNotifyReason): Promise<Outcome> => {
     if (records.notifiedForPause) return 'skipped';
-    const fileSplit =
-      pause.cause === FILE_SPLIT_CAUSES.question || reason === 'file_split_human_required';
-    if (fileSplit && !task.updatedAt) return 'skipped';
+    const block = parseQuestionOptionsBlock(questionFile.content);
+    const dedicated =
+      isPlanDecisionTimeoutQuestion(block, pause) || isFileSplitQuestion(block, pause);
+    if (dedicated && !task.updatedAt) return 'skipped';
     const version =
-      fileSplit && task.updatedAt
+      dedicated && task.updatedAt
         ? { ...questionFile, pauseTransitionId: pause.id, taskUpdatedAt: task.updatedAt }
         : undefined;
     return (await notifyOnce(task, pause.id, reason, minutes, version)) ? 'notified' : 'skipped';
@@ -246,7 +249,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
         questionContent: questionFile.content,
         questionUpdatedAt: questionFile.updatedAt,
         block: decision.block,
-        fileSplitKeep: decision.fileSplitKeep,
+        dedicated: Boolean(decision.dedicated),
         timeoutMs: ctx.timeoutMs,
         elapsedMinutes,
       },
@@ -262,9 +265,13 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
       code === 'question_auto_adopt_cap'
     )
       return 'skipped';
-    if (decision.fileSplitKeep) {
+    if (decision.dedicated) {
       log.warn({ err, taskId: task.id }, '[reconciler] ファイル件数の質問に回答できませんでした');
-      return notify('file_split_apply_failed');
+      return notify(
+        decision.dedicated.kind === 'file_split'
+          ? 'file_split_apply_failed'
+          : 'plan_decision_apply_failed',
+      );
     }
     throw err;
   }

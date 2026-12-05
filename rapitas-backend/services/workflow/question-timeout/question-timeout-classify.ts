@@ -17,8 +17,13 @@ import {
   type ParsedQuestionOption,
 } from '../question-options-parser';
 import type { QuestionHoldReason } from './question-hold-record';
+import { readQuestionMetadata } from '../question-kind-resolver';
 import {
-  isEligibleFileSplitKeep,
+  PLAN_DECISION_QUESTION_CAUSE,
+  PLAN_DECISION_QUESTION_ID,
+} from '../plan-decision/plan-decision-causes';
+import {
+  readTimeoutFileSplitChoice,
   isFileSplitQuestion,
   type FileSplitPause,
 } from '../task-fit/file-split/file-split-timeout-keep';
@@ -35,11 +40,17 @@ export type QuestionNotifyReason =
   | 'override_hold'
   | 'already_excluded'
   | 'file_split_human_required'
-  | 'file_split_apply_failed';
+  | 'file_split_apply_failed'
+  | 'plan_decision_human_required'
+  | 'plan_decision_apply_failed';
+
+type DedicatedChoice =
+  | { kind: 'file_split'; choice: 'keep' | 'split' | 'revise' }
+  | { kind: 'plan_decision'; choice: 'keep' | 'revise' };
 
 /** What to do with one stale question. */
 export type StaleQuestionDecision =
-  | { action: 'adopt'; block: ParsedQuestionBlock; fileSplitKeep?: true }
+  | { action: 'adopt'; block: ParsedQuestionBlock; dedicated?: DedicatedChoice }
   | { action: 'hold'; reason: QuestionHoldReason }
   | { action: 'notify'; reason: QuestionNotifyReason; paths?: string[] };
 
@@ -69,10 +80,39 @@ function isMarked(option: ParsedQuestionOption): boolean {
   return (
     option.requiresOperatorAction === true ||
     option.mutatesGate === true ||
-    option.planRevision === true ||
-    option.planImpact === 'criteria' ||
-    option.planImpact === 'approach'
+    option.planRevision === true
   );
+}
+
+export function isPlanDecisionTimeoutQuestion(
+  block: ParsedQuestionBlock | null,
+  pause?: FileSplitPause,
+): boolean {
+  return (
+    pause?.cause === PLAN_DECISION_QUESTION_CAUSE ||
+    !!block?.questions.some((q) => q.id === PLAN_DECISION_QUESTION_ID)
+  );
+}
+
+function readPlanDecisionChoice(block: ParsedQuestionBlock, pause?: FileSplitPause) {
+  const [q] = block.questions;
+  if (
+    pause?.cause !== PLAN_DECISION_QUESTION_CAUSE ||
+    pause.fromStatus !== 'plan_created' ||
+    block.questions.length !== 1 ||
+    q.id !== PLAN_DECISION_QUESTION_ID ||
+    new Set(q.options.map((option) => option.key)).size !== q.options.length
+  )
+    return;
+  const { previousStatus, planHash, decisionsHash } = readQuestionMetadata(pause.metadata);
+  if (
+    previousStatus !== 'plan_created' ||
+    ![planHash, decisionsHash].every(
+      (hash) => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash),
+    )
+  )
+    return;
+  if (q.recommended === 'keep' || q.recommended === 'revise') return q.recommended;
 }
 
 /**
@@ -124,6 +164,26 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
   if (block.questions.some((q) => isMarked(recommendedOption(q) as ParsedQuestionOption))) {
     return { action: 'notify', reason: 'marked' };
   }
+  let dedicated: DedicatedChoice | undefined;
+  if (isFileSplitQuestion(block, input.pause)) {
+    const choice = readTimeoutFileSplitChoice(block, input.pause);
+    if (!choice) return { action: 'notify', reason: 'file_split_human_required' };
+    dedicated = { kind: 'file_split', choice };
+  } else if (isPlanDecisionTimeoutQuestion(block, input.pause)) {
+    const choice = readPlanDecisionChoice(block, input.pause);
+    if (!choice) return { action: 'notify', reason: 'plan_decision_human_required' };
+    dedicated = { kind: 'plan_decision', choice };
+  }
+  if (
+    block.questions.some((q) => {
+      const impact = recommendedOption(q)?.planImpact;
+      return (
+        impact === 'criteria' ||
+        (impact === 'approach' && (!dedicated || dedicated.choice === 'keep'))
+      );
+    })
+  )
+    return { action: 'notify', reason: 'marked' };
   if (block.questions.some((q) => !q.recommendedReason.trim())) {
     return { action: 'notify', reason: 'no_reason' };
   }
@@ -131,10 +191,5 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
     return { action: 'hold', reason: 'auto_adopt_cap' };
   }
   if (input.overrideHold) return { action: 'notify', reason: 'override_hold' };
-  if (isFileSplitQuestion(block, input.pause)) {
-    return isEligibleFileSplitKeep(block, input.pause)
-      ? { action: 'adopt', block, fileSplitKeep: true }
-      : { action: 'notify', reason: 'file_split_human_required' };
-  }
-  return { action: 'adopt', block };
+  return { action: 'adopt', block, ...(dedicated && { dedicated }) };
 }

@@ -7,6 +7,7 @@
  */
 import { ValidationError } from '../../../../middleware/error-handler';
 import { createLogger } from '../../../../config/logger';
+import { prisma } from '../../../../config';
 import {
   applyFileSplitAnswer,
   readFileSplitChoice,
@@ -14,6 +15,7 @@ import {
 import type { QuestionKind } from '../../../../services/workflow/question-kind-resolver';
 import type { WorkflowStatus } from '../../../../services/workflow/workflow-types';
 import { classifyStaleQuestion } from '../../../../services/workflow/question-timeout/question-timeout-classify';
+import { resolveHumanOverrideHold } from '../../../../services/workflow/question-auto-answer-override-gate';
 import type { FileSplitPause } from '../../../../services/workflow/task-fit/file-split/file-split-timeout-keep';
 import {
   claimQuestionAnswerSlot,
@@ -23,35 +25,58 @@ import type { ApplyQuestionAnswerByKindParams } from '../workflow-handlers-resum
 
 const log = createLogger('task-fit-file-split-answer');
 
-function readTimeoutKeep(params: ApplyQuestionAnswerByKindParams, pause: FileSplitPause) {
-  const { actor, timeoutFileSplitKeep, expectedQuestion, selections } = params;
+export async function readDedicatedTimeoutAnswer(
+  params: ApplyQuestionAnswerByKindParams,
+  pause: FileSplitPause,
+) {
+  const { actor, timeoutDedicatedAnswer, expectedQuestion, selections } = params;
   if (
     actor !== 'system' ||
-    !timeoutFileSplitKeep ||
+    !timeoutDedicatedAnswer ||
     !expectedQuestion ||
     expectedQuestion.pauseTransitionId !== pause.id ||
     params.stopOverride ||
     params.resumeImplementer ||
     !params.answer ||
-    selections?.length !== 1 ||
-    selections[0].questionId !== 'file_split' ||
-    selections[0].selectedKey !== 'keep'
+    selections?.length !== 1
   )
     return undefined;
+  const task = await prisma.task.findUnique({
+    where: { id: params.taskId },
+    select: { themeId: true },
+  });
+  if (!task) return undefined;
+  const autoRun =
+    task.themeId == null
+      ? null
+      : await prisma.themeAutoRun.findFirst({
+          where: { themeId: task.themeId },
+          select: { enabled: true },
+        });
   const decision = classifyStaleQuestion({
     content: expectedQuestion.content,
     pause,
-    themeAutoRunStopped: false,
+    themeAutoRunStopped: autoRun?.enabled === false,
     adoptedCount: 0,
-    overrideHold: false,
+    overrideHold: (await resolveHumanOverrideHold(params.taskId)).hold,
   });
-  if (decision.action !== 'adopt' || !decision.fileSplitKeep) return undefined;
+  if (decision.action !== 'adopt' || !decision.dedicated) return undefined;
+  const [question] = decision.block.questions;
+  if (
+    selections[0].questionId !== question.id ||
+    selections[0].selectedKey !== decision.dedicated.choice
+  )
+    return undefined;
   return {
-    ...timeoutFileSplitKeep,
-    version: { ...expectedQuestion, updatedAt: timeoutFileSplitKeep.updatedAt },
-    cause: pause.cause,
-    recommendedReason: decision.block.questions[0].recommendedReason,
-    answer: params.answer,
+    dedicated: decision.dedicated,
+    question,
+    write: {
+      ...timeoutDedicatedAnswer,
+      version: { ...expectedQuestion, updatedAt: timeoutDedicatedAnswer.updatedAt },
+      cause: pause.cause,
+      recommendedReason: question.recommendedReason,
+      answer: params.answer,
+    },
   };
 }
 
@@ -74,20 +99,23 @@ export async function answerFileSplitQuestion(
   pause: FileSplitPause,
 ): Promise<{ taskId: number; ok: true; toStatus: WorkflowStatus; kind: QuestionKind }> {
   const { taskId, actor, answer, selections, sourceLabel, extraMetadata } = params;
-  const timeoutKeep = readTimeoutKeep(params, pause);
-  const choice = params.timeoutFileSplitKeep
-    ? timeoutKeep && 'keep'
+  const timeout = params.timeoutDedicatedAnswer
+    ? await readDedicatedTimeoutAnswer(params, pause)
+    : undefined;
+  const timeoutAnswer = timeout?.dedicated.kind === 'file_split' ? timeout.write : undefined;
+  const choice = params.timeoutDedicatedAnswer
+    ? timeout?.dedicated.kind === 'file_split' && timeout.dedicated.choice
     : readFileSplitChoice({ actor, selections, meta });
   if (!choice) {
     throw new ValidationError('この質問は、示した選択肢を選んで回答してください。');
   }
-  if (!timeoutKeep) await claimQuestionAnswerSlot(taskId);
+  if (!timeoutAnswer) await claimQuestionAnswerSlot(taskId);
   const toStatus = await applyFileSplitAnswer({
     taskId,
     choice,
     answer,
     meta,
-    timeoutKeep,
+    timeoutAnswer,
     extraMetadata: { ...(extraMetadata ?? {}), ...audit, ...(sourceLabel ? { sourceLabel } : {}) },
   });
   if (!toStatus) throw questionAlreadyAnswered();
@@ -95,7 +123,7 @@ export async function answerFileSplitQuestion(
     import('../workflow-handlers-resume-redispatch').then(({ triggerRedispatchAfterResume }) =>
       triggerRedispatchAfterResume(taskId),
     );
-  if (timeoutKeep) {
+  if (timeoutAnswer) {
     await redispatch().catch((err) => log.warn({ err, taskId }, '[task-fit] 再ディスパッチに失敗'));
   } else {
     await redispatch();

@@ -41,19 +41,32 @@ const classify = (
 
 describe('ファイル件数の質問の時間切れ分類', () => {
   const keep = { key: 'keep', label: '分けずに進める', planImpact: 'none' };
-  const split = { key: 'split', label: '分ける' };
-  const revise = { key: 'revise', label: '見直す' };
+  const split = { key: 'split', label: '分ける', planImpact: 'approach' };
+  const revise = { key: 'revise', label: '見直す', planImpact: 'approach' };
+  const parts = ['前半', '後半'].map((title, i) => ({
+    title,
+    scope: title,
+    files: [`src/${i}.ts`],
+    acceptanceCriteria: [title],
+    dependsOn: [],
+    purposeIds: [],
+  }));
   const question = {
     ...OK_Q,
     id: 'file_split',
     options: [keep, split, revise],
     recommended: 'keep',
   };
-  const pauseFor = (stage: string, previousStatus: string, fromStatus = previousStatus) => ({
+  const pauseFor = (
+    stage: string,
+    previousStatus: string,
+    fromStatus = previousStatus,
+    proposed = parts,
+  ) => ({
     id: 1,
     cause: 'task_fit_file_split_question',
     fromStatus,
-    metadata: JSON.stringify({ previousStatus, fileSplit: { stage } }),
+    metadata: JSON.stringify({ previousStatus, fileSplit: { stage, parts: proposed } }),
   });
   const pause = pauseFor('plan', 'plan_created');
 
@@ -62,14 +75,29 @@ describe('ファイル件数の質問の時間切れ分類', () => {
     (stop) => {
       expect(classify(md([question]), { pause: stop })).toMatchObject({
         action: 'adopt',
-        fileSplitKeep: true,
+        dedicated: { kind: 'file_split', choice: 'keep' },
       });
     },
   );
 
   test.each([
-    ['印の無い split', [{ ...question, recommended: 'split' }], pause],
-    ['印の無い revise', [{ ...question, recommended: 'revise' }], pause],
+    ['split', split, pause],
+    ['revise', revise, pauseFor('plan', 'plan_created', 'plan_created', [])],
+  ] as const)('提示されている %s の推奨を採用する', (choice, option, stop) => {
+    expect(
+      classify(md([{ ...question, options: [keep, option], recommended: choice }]), {
+        pause: stop,
+      }),
+    ).toMatchObject({ action: 'adopt', dedicated: { kind: 'file_split', choice } });
+  });
+
+  test.each([
+    [
+      '分割案の不足',
+      [{ ...question, recommended: 'split' }],
+      pauseFor('plan', 'plan_created', 'plan_created', []),
+    ],
+    ['提示条件の異なる revise', [{ ...question, recommended: 'revise' }], pause],
     ['重複キー', [{ ...question, options: [keep, keep] }], pause],
     ['別の問いが併存', [question, OK_Q], pause],
     ['専用の停止記録なし', [question], { ...pause, cause: 'file_saved:question' }],

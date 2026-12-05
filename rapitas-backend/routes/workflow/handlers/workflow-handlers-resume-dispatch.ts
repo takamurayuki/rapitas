@@ -36,7 +36,8 @@ import {
   matchQuestionSelections,
 } from '../../../services/workflow/question-answer-routing';
 import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
-import type { TimeoutFileSplitKeep } from '../../../services/workflow/task-fit/file-split/file-split-timeout-keep';
+import type { TimeoutDedicatedAnswer } from '../../../services/workflow/task-fit/file-split/file-split-timeout-keep';
+import { PLAN_DECISION_QUESTION_CAUSE } from '../../../services/workflow/plan-decision/plan-decision-causes';
 // NOTE: The revision routing moved out for file size (#1632).
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
 
@@ -80,8 +81,8 @@ export interface ApplyQuestionAnswerByKindParams {
   resumeImplementer?: boolean;
   /** Unattended answers only: refuse when the question changed since read (task 1654). / 読んだ質問の版 */
   expectedQuestion?: ExpectedQuestionVersion;
-  /** ファイル件数の質問に時間切れで回答する見回り専用。 */
-  timeoutFileSplitKeep?: TimeoutFileSplitKeep;
+  /** 専用質問に時間切れで回答する見回り専用。 */
+  timeoutDedicatedAnswer?: TimeoutDedicatedAnswer;
 }
 
 const VALID_KINDS = new Set<QuestionKind>([
@@ -178,8 +179,13 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   await assertQuestionNotOutdated(taskId, target.id);
   if (params.expectedQuestion)
     await assertQuestionVersion(taskId, target.id, params.expectedQuestion);
-  if (params.timeoutFileSplitKeep && target.cause !== FILE_SPLIT_CAUSES.question) {
-    throw new ValidationError('ファイル件数の質問の停止記録がありません。');
+  if (
+    params.timeoutDedicatedAnswer &&
+    (actor !== 'system' ||
+      (target.cause !== FILE_SPLIT_CAUSES.question &&
+        target.cause !== PLAN_DECISION_QUESTION_CAUSE))
+  ) {
+    throw new ValidationError('専用質問の停止記録がありません。');
   }
   // Must take the same override as guard 1. `isLatestExecutionCancelled`
   // cannot tell "the stop guard 1 already saw" from "a stop that landed since"
@@ -187,6 +193,10 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   // absolute would therefore re-seal the very dead end the override exists to
   // open, for every sealed pause, not just for the mid-answer race.
   stopOverridden = (await assertTaskNotStopping(taskId, params)) || stopOverridden;
+  if (target.cause === PLAN_DECISION_QUESTION_CAUSE && actor === 'system') {
+    const { answerPlanDecisionOnTimeout } = await import('./resume/plan-decision-timeout-route');
+    return answerPlanDecisionOnTimeout(params, target);
+  }
   // The size question (#1632) has its own answer: split withdraws the plan first.
   if (target.cause === FILE_SPLIT_CAUSES.question) {
     const { answerFileSplitQuestion } = await import('./resume/file-split-route');

@@ -10,6 +10,8 @@ import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import { recordTransition } from '../../transition-recorder';
 import { archiveWorkflowFile } from '../../workflow-file-utils';
+import type { Prisma } from '../../../../generated/prisma-postgres';
+import { questionChanged } from './file-split-timeout-keep';
 import { scheduleWorkflowRedispatch } from '../../workflow-redispatch';
 import type { TaskFitMetrics } from '../auto-split/task-fit-measure';
 import type { AutoSplitJudgement } from '../auto-split/task-fit-split-judge';
@@ -108,6 +110,32 @@ export interface SplitAfterPlanInput {
   redispatch?: boolean;
 }
 
+function rollbackRow(taskId: number, fromStatus: string, content: string, reasons: string[]) {
+  return {
+    taskId,
+    fromStatus,
+    toStatus: 'research_done',
+    actor: 'system',
+    cause: TASK_FIT_PLAN_CAUSES.rollback,
+    phase: 'plan',
+    metadata: JSON.stringify({ contentHash: hashOf(content), reasons }),
+  };
+}
+
+/** 版を確認して計画を退避し、未承認のまま取り下げた履歴を残す。 */
+export async function withdrawPlanForTimeoutSplit(
+  tx: Prisma.TransactionClient,
+  taskId: number,
+  plan: { content: string; updatedAt: Date },
+  reasons: string[],
+) {
+  const { archiveWorkflowFileInTransaction } = await import('../../workflow-file-utils');
+  if (!(await archiveWorkflowFileInTransaction(tx, taskId, 'plan', plan))) throw questionChanged();
+  await tx.workflowTransition.create({
+    data: rollbackRow(taskId, 'awaiting_question', plan.content, reasons),
+  });
+}
+
 /**
  * d2: withdraw the plan first, so a stop at any point leaves nothing at
  * plan_created for the reconciler to approve.
@@ -133,18 +161,7 @@ export async function splitAfterPlan(input: SplitAfterPlanInput): Promise<PlanFi
     });
     if (moved.count === 0) return false;
     await tx.workflowTransition.create({
-      data: {
-        taskId,
-        fromStatus: from,
-        toStatus: 'research_done',
-        actor: 'system',
-        cause: TASK_FIT_PLAN_CAUSES.rollback,
-        phase: 'plan',
-        metadata: JSON.stringify({
-          contentHash: hashOf(planContent),
-          reasons: auto.decision.reasons,
-        }),
-      },
+      data: rollbackRow(taskId, from, planContent, auto.decision.reasons),
     });
     return true;
   });

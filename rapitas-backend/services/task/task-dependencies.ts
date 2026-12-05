@@ -183,27 +183,34 @@ export async function setPrerequisites(
   taskId: number,
   requested: number[],
 ): Promise<{ ok: true; ids: number[] } | DependencyRefusal> {
-  return db.$transaction(async (tx) => {
-    const existing = await tx.task.findMany({
-      where: { id: { in: [...new Set(requested)] } },
-      select: { id: true },
-    });
-    const edges = await tx.taskDependency.findMany({
-      select: { taskId: true, dependsOnTaskId: true },
-    });
-    const checked = validateDependencies(
-      taskId,
-      requested,
-      new Set(existing.map((t) => t.id)),
-      edges,
-    );
-    if (!checked.ok) return checked;
-    await tx.taskDependency.deleteMany({ where: { taskId } });
-    if (checked.ids.length > 0) {
-      await tx.taskDependency.createMany({
-        data: checked.ids.map((dependsOnTaskId) => ({ taskId, dependsOnTaskId })),
-      });
-    }
-    return checked;
+  return db.$transaction((tx) => setPrerequisitesInTransaction(tx, taskId, requested));
+}
+
+/** 依存の検証と保存を、呼び出し元のトランザクションで行う。 */
+export async function setPrerequisitesInTransaction(
+  tx: Pick<typeof db, 'task' | 'taskDependency'>,
+  taskId: number,
+  requested: number[],
+): Promise<{ ok: true; ids: number[] } | DependencyRefusal> {
+  const existing = await tx.task.findMany({
+    where: { id: { in: [...new Set(requested)] } },
+    select: { id: true },
   });
+  const edges = await tx.taskDependency.findMany({
+    select: { taskId: true, dependsOnTaskId: true },
+  });
+  const checked = validateDependencies(
+    taskId,
+    requested,
+    new Set(existing.map((t) => t.id)),
+    edges,
+  );
+  if (!checked.ok) return checked;
+  await tx.taskDependency.deleteMany({ where: { taskId } });
+  if (checked.ids.length > 0) {
+    await tx.taskDependency.createMany({
+      data: checked.ids.map((dependsOnTaskId) => ({ taskId, dependsOnTaskId })),
+    });
+  }
+  return checked;
 }

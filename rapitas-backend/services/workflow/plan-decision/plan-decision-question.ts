@@ -199,15 +199,16 @@ export async function applyPlanDecisionAnswer(input: {
   answer?: string;
   selections?: { questionId: string; selectedKey: string | null }[];
   questionMeta: Record<string, unknown> | null | undefined;
+  timeoutDb?: Pick<typeof prisma, 'workflowTransition'>;
 }): Promise<DecisionAnswerOutcome> {
-  const { taskId, actor, answer, selections, questionMeta } = input;
-  if (actor !== 'user') return 'none';
+  const { taskId, actor, answer, selections, questionMeta, timeoutDb } = input;
+  if (actor !== 'user' && !(actor === 'system' && timeoutDb)) return 'none';
   const picked = selections?.find((s) => s.questionId === PLAN_DECISION_QUESTION_ID);
   if (picked?.selectedKey !== 'keep') return answer?.trim() ? 'revise_free_text' : 'none';
 
   const { planHash, decisionsHash } = questionMeta ?? {};
   if (typeof planHash !== 'string' || typeof decisionsHash !== 'string') return 'none';
-  await recordTransition({
+  const transition = {
     taskId,
     fromStatus: 'awaiting_question',
     // NOTE: Not 'awaiting_question' — readers take the newest row into that status as the pause.
@@ -216,6 +217,13 @@ export async function applyPlanDecisionAnswer(input: {
     cause: PLAN_DECISION_OVERRIDE_CAUSE,
     phase: 'plan',
     metadata: { planHash, decisionsHash },
-  });
+  };
+  if (timeoutDb) {
+    await timeoutDb.workflowTransition.create({
+      data: { ...transition, metadata: JSON.stringify(transition.metadata) },
+    });
+  } else {
+    await recordTransition(transition);
+  }
   return 'override';
 }
