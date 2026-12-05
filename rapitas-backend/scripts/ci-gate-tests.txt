@@ -276,6 +276,10 @@ utils/common/keyring-guard.test.ts
 utils/common/keyring-guard.call-sites.test.ts
 utils/common/keyring-guard.linux.test.ts
 
+# Task 1671: only the reasoned hold writer may store status=blocked
+eslint-rules/no-direct-blocked-write.test.mjs
+
 # Task 1795: reads the real supervisor lesson document, so a removed heading or a
 # document over the size bound stops here instead of only in the advisory suite
 services/assistant/lessons-source.test.ts
+
