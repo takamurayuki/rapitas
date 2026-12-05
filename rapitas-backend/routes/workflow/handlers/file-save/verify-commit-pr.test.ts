@@ -7,211 +7,29 @@
  * verify_no_change_confirmed が242ms差で二重記録された実測不具合の回帰防止)。
  * ゲート失敗分岐・PR必須ゲートは workflow-handlers-files.test.ts が担当する。
  */
-import { describe, expect, test, mock, beforeEach } from 'bun:test';
-
-// ---- logger mock ----
-mock.module('../../../../config/logger', () => ({
-  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
-}));
-
-// ---- prisma mock with an in-memory workflowStatus for CAS simulation ----
-// updateMany honours the `workflowStatus: 'verify_done'` where-clause against
-// this shared state, so the FIRST completion flips it and the SECOND gets
-// count:0 — the same row-level outcome as two concurrent real requests.
-let dbWorkflowStatus = 'verify_done';
-let completionRefusal: string | null = null;
-const updateManyCalls: unknown[] = [];
-const mockUpdateMany = mock(
-  (args: { where: { id: number; workflowStatus?: string }; data: Record<string, unknown> }) => {
-    updateManyCalls.push(args);
-    if (args.where.workflowStatus && args.where.workflowStatus !== dbWorkflowStatus) {
-      return Promise.resolve({ count: 0 });
-    }
-    dbWorkflowStatus = (args.data.workflowStatus as string) ?? dbWorkflowStatus;
-    return Promise.resolve({ count: 1 });
-  },
-) as any;
-const transitionCalls: Array<{ cause: string }> = [];
-// The hold and its reason row are written together (task 1669): rows reach this fake as `tx`.
-const mockTransitionFindFirst = mock(async (): Promise<unknown> => null);
-const mockTransitionUpdate = mock(async (_a: unknown) => ({}));
-const mockPrisma = {
-  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
-  workflowTransition: {
-    findFirst: mockTransitionFindFirst,
-    update: mockTransitionUpdate,
-    create: async ({ data }: { data: { cause: string; metadata: string } }) => {
-      transitionCalls.push(data);
-      return data;
-    },
-  },
-  task: {
-    updateMany: mockUpdateMany,
-    update: mock(() => Promise.resolve({})),
-    findUnique: mock(() => Promise.resolve({ githubPrId: null, updatedAt: new Date(0) })),
-  },
-  gitHubPullRequest: { findFirst: mock(() => Promise.resolve(null)) },
-  agentSession: { findFirst: mock(() => Promise.resolve(null)) },
-};
-mock.module('../../../../config', () => ({ prisma: mockPrisma }));
-mock.module('../../../../config/database', () => ({ prisma: mockPrisma }));
-
-// ---- transition-recorder mock (the duplicate-detection target) ----
-const mockRecordTransition = mock((args: { cause: string }) => {
-  transitionCalls.push(args);
-  return Promise.resolve();
-}) as any;
-mock.module('../../../../services/workflow/transition-recorder', () => ({
-  recordTransition: mockRecordTransition,
-}));
-
-// Atomic DB behavior is covered with real SQLite in requirement-replan-commit.test.ts.
-mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
-  assertReviewedTaskCurrent: async () => undefined,
-  completeReviewedTask: async (_db: unknown, _receipt: unknown, completion: { cause: string }) => {
-    if (completionRefusal) return { committed: false, reason: completionRefusal };
-    if (dbWorkflowStatus === 'completed') return { committed: false, reason: 'already_completed' };
-    dbWorkflowStatus = 'completed';
-    transitionCalls.push({ cause: completion.cause });
-    return { committed: true, reason: completion.cause };
-  },
-}));
-
-// ---- workflow-auto-commit mock ----
-// Drives the no-change branch: PR requested but not produced, zero-diff commit.
-let autoCommitPRResultFixture: Record<string, unknown> = {};
-mock.module('../../workflow-auto-commit', () => ({
-  performAutoCommitAndPR: mock(() => Promise.resolve(autoCommitPRResultFixture)),
-  isNoChangeCompletion: () => true,
-}));
-
-// ---- remaining collaborators (not exercised by these paths) ----
-mock.module('../../../../services/workflow/automation-policy', () => ({
-  resolveLandingMode: () => 'none',
-  // task 948: mirror this named export — bun mock.module is process-global,
-  // and a full-module mock missing it breaks any later test in the same run
-  // that imports the real automation-policy export.
-  isStagedCompletionEnabled: () =>
-    process.env.RAPITAS_STAGED_COMPLETION !== 'false' &&
-    process.env.RAPITAS_STAGED_COMPLETION !== '0',
-}));
-// The real completion-gate.ts pulls in diff-structured.ts → ai-client/index.ts,
-// which imports createLogger from '../../config' — a module this file mocks
-// down to just { prisma }. Mock shouldDeferCompletionForCi directly (mirroring
-// its real logic under the default staged-completion-enabled state) instead
-// of loading that whole chain, same as verify-commit-pr-pipeline.test.ts.
-mock.module('../../../../services/workflow/completion-gate', () => ({
-  shouldDeferCompletionForCi: (landingMode: string) =>
-    landingMode === 'merge' || landingMode === 'pr',
-}));
-mock.module('../../../../services/workflow/verify-completion-inflight', () => ({
-  registerVerifyCompletion: () => {},
-}));
-mock.module('./shared', () => ({
-  markLatestExecutionFailed: mock(() => Promise.resolve()),
-}));
-mock.module('./verify-commit-pr-gate-blocked', () => ({
-  handleVerifyGateBlocked: mock(() => Promise.resolve({})),
-}));
-const sideEffectsCalls: number[] = [];
-mock.module('./verify-commit-pr-side-effects', () => ({
-  runVerifyCompletionSideEffects: (taskId: number) => {
-    sideEffectsCalls.push(taskId);
-  },
-}));
-
-let prVerdictFixture: { dirty: boolean; state: string | null } = { dirty: false, state: 'CLEAN' };
-const prVerdictCalls: Array<{ taskId: number; prNumber: number }> = [];
-mock.module('./conflict-pr-merge-state', () => ({
-  readConflictPrVerdict: (taskId: number, prNumber: number) => {
-    prVerdictCalls.push({ taskId, prNumber });
-    return Promise.resolve(prVerdictFixture);
-  },
-}));
-let repairFixture: {
-  bounced: boolean;
-  newStatus?: string;
-  attempt?: number;
-  stale?: boolean;
-  cutoffRecorded?: boolean;
-} = {
-  bounced: true,
-  newStatus: 'plan_approved',
-  attempt: 1,
-};
-const repairCalls: Array<{ reason: string }> = [];
-mock.module('../../../../services/workflow/verify-self-repair', () => ({
-  attemptVerifyRepair: (_taskId: number, _status: string | null, reason: string) => {
-    repairCalls.push({ reason });
-    return Promise.resolve(repairFixture);
-  },
-}));
-// Required-merge gate (task 895). Default false so the CAS suites above keep
-// exercising the completion path unchanged.
-let awaitingRequiredMerge = false;
-mock.module('../../../../services/workflow/verify-settle-artifact-recovery', () => ({
-  isAwaitingRequiredMerge: () => Promise.resolve(awaitingRequiredMerge),
-}));
-const mockHoldForRequiredMerge = mock(() => Promise.resolve(true));
-mock.module('../../../../services/workflow/required-merge-hold', () => ({
-  holdForRequiredMerge: mockHoldForRequiredMerge,
-  AWAITING_REQUIRED_MERGE_CAUSE: 'verify_awaiting_required_merge',
-}));
-
-const { runVerifyCommitPrCompletion } = await import('./verify-commit-pr');
-
-/** Builds the params for one completion invocation. / 1回分の完了処理パラメータを組み立てる。 */
-function buildParams(overrides: Partial<Parameters<typeof runVerifyCommitPrCompletion>[0]> = {}) {
-  return {
-    taskId: 594,
-    completionReceipt: {
-      taskId: 594,
-      executionId: null,
-      evaluatedUpdatedAt: new Date(),
-      review: {
-        snapshotDigest: 'test',
-        durationMs: 1,
-        tokensUsed: 1,
-        modelName: null,
-        verdict: { kind: 'no_mismatch' as const, reason: 'test' },
-      },
-    },
-    fileType: 'verify' as const,
-    newStatus: 'verify_done',
-    verifyGateBlocked: false,
-    staleVerifyRequest: false,
-    isConflictResolutionTask: false,
-    conflictTask: null,
-    savedContent: '# 検証結果',
-    preferredBaseBranchForVerify: null,
-    ...overrides,
-  };
-}
-
-beforeEach(() => {
-  completionRefusal = null;
-  awaitingRequiredMerge = false;
-  mockHoldForRequiredMerge.mockClear();
-  dbWorkflowStatus = 'verify_done';
-  updateManyCalls.length = 0;
-  transitionCalls.length = 0;
-  sideEffectsCalls.length = 0;
-  mockRecordTransition.mockClear();
-  prVerdictFixture = { dirty: false, state: 'CLEAN' };
-  prVerdictCalls.length = 0;
-  repairFixture = { bounced: true, newStatus: 'plan_approved', attempt: 1 };
-  repairCalls.length = 0;
-  mockPrisma.task.update.mockClear();
-  autoCommitPRResultFixture = {
-    requested: { autoCommit: true, autoCreatePR: true, autoMergePR: false },
-    autoCommitResult: { success: true, filesChanged: 0 },
-    autoPRResult: { success: false, error: 'nothing to compare' },
-  };
-});
+import { describe, expect, test } from 'bun:test';
+import {
+  dbWorkflowStatus,
+  completionRefusal,
+  updateManyCalls,
+  transitionCalls,
+  mockTransitionFindFirst,
+  mockTransitionUpdate,
+  mockPrisma,
+  sideEffectsCalls,
+  prVerdictFixture,
+  prVerdictCalls,
+  repairFixture,
+  repairCalls,
+  awaitingRequiredMerge,
+  mockHoldForRequiredMerge,
+  buildParams,
+  runVerifyCommitPrCompletion,
+} from './verify-commit-pr.fixture';
 
 describe('runVerifyCommitPrCompletion — 完了遷移のCAS（二重記録防止）', () => {
   test('conflict completion refuses a stop without writing completion or side effects', async () => {
-    completionRefusal = 'stop_not_resumed';
+    completionRefusal.current = 'stop_not_resumed';
     await expect(
       runVerifyCommitPrCompletion(
         buildParams({
@@ -222,7 +40,7 @@ describe('runVerifyCommitPrCompletion — 完了遷移のCAS（二重記録防�
     ).rejects.toThrow('Reviewed conflict completion held');
     expect(transitionCalls).toEqual([]);
     expect(sideEffectsCalls).toEqual([]);
-    expect(dbWorkflowStatus).toBe('verify_done');
+    expect(dbWorkflowStatus.current).toBe('verify_done');
   });
   test('no-change完了を並行2回起動しても verify_no_change_confirmed 遷移が1回のみ記録されること', async () => {
     const [r1, r2] = await Promise.all([
@@ -244,7 +62,7 @@ describe('runVerifyCommitPrCompletion — 完了遷移のCAS（二重記録防�
 
   test('CAS空振り側（後着）は taskMarkedDone:false を返し newStatus を上書きしないこと', async () => {
     // 先着が既に completed へ進めた状態を模擬
-    dbWorkflowStatus = 'completed';
+    dbWorkflowStatus.current = 'completed';
 
     const res = await runVerifyCommitPrCompletion(buildParams());
 
@@ -273,7 +91,7 @@ describe('runVerifyCommitPrCompletion — 完了遷移のCAS（二重記録防�
   });
 
   test('conflict-resolution完了のCAS空振り側は遷移を記録せず taskMarkedDone:false を返すこと', async () => {
-    dbWorkflowStatus = 'completed';
+    dbWorkflowStatus.current = 'completed';
 
     const res = await runVerifyCommitPrCompletion(
       buildParams({
@@ -295,7 +113,7 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクは PR の mergea
     });
 
   test('PR が DIRTY のままなら完了せず self-repair で差し戻す（#762 再起票の再発防止）', async () => {
-    prVerdictFixture = { dirty: true, state: 'DIRTY' };
+    prVerdictFixture.current = { dirty: true, state: 'DIRTY' };
     const res = await runVerifyCommitPrCompletion(conflictParams());
     expect(prVerdictCalls).toEqual([{ taskId: 594, prNumber: 534 }]);
     expect(res.taskMarkedDone).toBe(false);
@@ -307,8 +125,8 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクは PR の mergea
   });
 
   test('DIRTY かつ修復予算を使い切っていればブロックし conflict_pr_still_dirty を記録', async () => {
-    prVerdictFixture = { dirty: true, state: 'DIRTY' };
-    repairFixture = { bounced: false };
+    prVerdictFixture.current = { dirty: true, state: 'DIRTY' };
+    repairFixture.current = { bounced: false };
     const res = await runVerifyCommitPrCompletion(conflictParams());
     expect(res.taskMarkedDone).toBe(false);
     expect(mockPrisma.task.update).toHaveBeenCalledTimes(1);
@@ -324,8 +142,8 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクは PR の mergea
     'verify_repair_lifetime_exceeded',
     'verify_invariant_no_convergence',
   ])('打ち切り %s の行を補完し、行を追加しない', async (cause) => {
-    prVerdictFixture = { dirty: true, state: 'DIRTY' };
-    repairFixture = { bounced: false, cutoffRecorded: true };
+    prVerdictFixture.current = { dirty: true, state: 'DIRTY' };
+    repairFixture.current = { bounced: false, cutoffRecorded: true };
     mockTransitionUpdate.mockClear();
     mockTransitionFindFirst.mockResolvedValue({
       id: 1,
@@ -342,8 +160,8 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクは PR の mergea
   });
 
   test('DIRTY でも verdict が stale なら何もしない（先に進んだワークフローを壊さない）', async () => {
-    prVerdictFixture = { dirty: true, state: 'DIRTY' };
-    repairFixture = { bounced: false, stale: true };
+    prVerdictFixture.current = { dirty: true, state: 'DIRTY' };
+    repairFixture.current = { bounced: false, stale: true };
     const res = await runVerifyCommitPrCompletion(conflictParams());
     expect(res.taskMarkedDone).toBe(false);
     expect(mockPrisma.task.update).not.toHaveBeenCalled();
@@ -379,7 +197,7 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクの必須マー�
     });
 
   test('autoMergePR要求時はPRが非DIRTYでも完了させず verify_done で保留する', async () => {
-    awaitingRequiredMerge = true;
+    awaitingRequiredMerge.current = true;
 
     const res = await runVerifyCommitPrCompletion(conflictParams());
 
@@ -395,7 +213,7 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクの必須マー�
   });
 
   test('autoMergePR未要求なら従来どおり非DIRTYで完了する', async () => {
-    awaitingRequiredMerge = false;
+    awaitingRequiredMerge.current = false;
 
     const res = await runVerifyCommitPrCompletion(conflictParams());
 
@@ -409,7 +227,7 @@ describe('runVerifyCommitPrCompletion — 競合解消タスクの必須マー�
 
 test('unknown conflict PR evidence cannot complete a task', async () => {
   for (const state of [null, 'UNKNOWN']) {
-    prVerdictFixture = { dirty: false, state };
+    prVerdictFixture.current = { dirty: false, state };
     const result = await runVerifyCommitPrCompletion(
       buildParams({
         isConflictResolutionTask: true,

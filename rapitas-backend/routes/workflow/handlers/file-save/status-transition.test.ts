@@ -10,109 +10,26 @@
  * recordTransition を止めることを実証する。ブロック処理・実行失敗マークは
  * cutoffRecorded の値に関わらず従来どおり実行されることも検証する。
  */
-import { describe, expect, test, mock, beforeEach } from 'bun:test';
-
-mock.module('../../../../config/logger', () => ({
-  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
-}));
-
-const mockTaskUpdate = mock(() => Promise.resolve({})) as any;
-// Task 1687: a passing verify.md enters the review with a CAS to in_progress.
-const mockTaskUpdateMany = mock(async (_a: unknown) => ({ count: 1 }));
-const mockWorkflowTransitionFindFirst = mock(() => Promise.resolve(null)) as any;
-// The hold and its reason row are written together (task 1669): rows reach this fake as `tx`.
-const mockTransitionCreate = mock(async ({ data }: { data: { cause: string } }) => {
-  transitionCalls.push(data);
-  return data;
-});
-const mockTransitionUpdate = mock(async (_a: unknown) => ({}));
-const mockPrisma = {
-  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
-  task: {
-    update: mockTaskUpdate,
-    updateMany: mockTaskUpdateMany,
-    findUnique: mock(() =>
-      Promise.resolve({ githubPrId: null as number | null, updatedAt: new Date(0) }),
-    ),
-  },
-  workflowTransition: {
-    findFirst: mockWorkflowTransitionFindFirst,
-    create: mockTransitionCreate,
-    update: mockTransitionUpdate,
-  },
-};
-mock.module('../../../../config', () => ({ prisma: mockPrisma }));
-mock.module('../../../../config/database', () => ({ prisma: mockPrisma }));
-
-mock.module('../../../../services/workflow/completion-gate', () => ({
-  researchConcludesNoChange: () => false,
-}));
-
-const transitionCalls: Array<{ cause: string }> = [];
-const mockRecordTransition = mock((args: { cause: string }) => {
-  transitionCalls.push(args);
-  return Promise.resolve();
-}) as any;
-mock.module('../../../../services/workflow/transition-recorder', () => ({
-  recordTransition: mockRecordTransition,
-}));
-
-mock.module('../../../../services/workflow/workflow-invariants', () => ({
-  checkWorkflowInvariants: mock(() => Promise.resolve([])),
-}));
-
-const mockMarkLatestExecutionFailed = mock(() => Promise.resolve()) as any;
-// The DB-read guard is forced to `false` throughout — simulating the task 715
-// recurrence where this guard alone failed to catch the duplicate — so every
-// test here isolates whether `repair.cutoffRecorded` alone stops the record.
-const mockWasNonConvergenceCutoffJustRecorded = mock(() => Promise.resolve(false)) as any;
-mock.module('./shared', () => ({
-  markLatestExecutionFailed: mockMarkLatestExecutionFailed,
-  wasNonConvergenceCutoffJustRecorded: mockWasNonConvergenceCutoffJustRecorded,
-}));
-
-const mockValidateVerify = mock(() => ({
-  ok: false,
-  missingSections: [],
-  severity: 80,
-  summary: 'verify.md self-contradicts',
-}));
-mock.module('../../../../services/workflow/phase-output-validator', () => ({
-  validateVerify: mockValidateVerify,
-}));
-
-const mockAttemptVerifyRepair = mock(() => Promise.resolve({ bounced: false })) as any;
-const mockRequirementReplan = mock(
-  async (): Promise<{
-    committed: boolean;
-    reason: string;
-    completionReceipt?: { taskId: number; evaluatedUpdatedAt: Date };
-  }> => ({ committed: false, reason: 'no_mismatch' }),
-);
-const advanceVerify = mock(async (_db: unknown, receipt: unknown) => receipt);
-const assertVerify = mock(async (_db: unknown, _receipt: unknown) => {});
-mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
-  advanceReviewedVerify: advanceVerify,
-  assertReviewedTaskCurrent: assertVerify,
-}));
-mock.module('../../../../services/workflow/requirement-replan-service', () => ({
-  attemptRequirementReplan: mockRequirementReplan,
-}));
-mock.module('../../../../services/workflow/verify-self-repair', () => ({
-  attemptVerifyRepair: mockAttemptVerifyRepair,
-}));
-
-const { computeAndApplyStatusTransition } = await import('./status-transition');
-const { RequirementReplanHeldError } = await import('../../../../middleware/error-handler');
-
-function buildParams() {
-  return {
-    taskId: 715,
-    fileType: 'verify' as const,
-    currentStatus: 'in_progress',
-    savedContent: 'verify body',
-  };
-}
+import { beforeEach, describe, expect, test } from 'bun:test';
+import {
+  mockTaskUpdate,
+  mockTaskUpdateMany,
+  mockWorkflowTransitionFindFirst,
+  mockTransitionCreate,
+  mockTransitionUpdate,
+  mockPrisma,
+  transitionCalls,
+  mockRecordTransition,
+  mockMarkLatestExecutionFailed,
+  mockValidateVerify,
+  mockAttemptVerifyRepair,
+  mockRequirementReplan,
+  advanceVerify,
+  assertVerify,
+  buildParams,
+  computeAndApplyStatusTransition,
+  RequirementReplanHeldError,
+} from './status-transition.fixture';
 
 describe('computeAndApplyStatusTransition — 非収束カットオフの二重記録防止', () => {
   beforeEach(() => {

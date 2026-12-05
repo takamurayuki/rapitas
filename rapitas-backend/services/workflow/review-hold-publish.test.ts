@@ -4,91 +4,30 @@
  * An override waives the review only: the verification gate inside commit/PR
  * still decides, a missing PR still blocks, a requested merge still waits.
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
-import type { OverridePublisher } from './publish/override-publisher';
-
-const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
-mock.module('../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
-const updateMany = mock(async (_a: unknown) => ({ count: 1 }));
-const recordTransition = mock(async (_t: Record<string, unknown>) => {});
-mock.module('./transition-recorder', () => ({ recordTransition }));
-// The holds run through the real aggregate writer; its row reaches `recordTransition` too.
-const holdUpdate = mock(async (_a: unknown) => ({}));
-const db = {
-  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(db),
-  task: {
-    updateMany,
-    update: holdUpdate,
-    findUnique: async () => ({
-      updatedAt: new Date(0),
-      status: 'in-progress',
-      workflowStatus: 'verify_done',
-    }),
-  },
-  workflowTransition: {
-    create: async ({ data }: { data: Record<string, unknown> }) =>
-      recordTransition({ ...data, metadata: JSON.parse(data.metadata as string) }),
-  },
-};
-mock.module('../../config/database', () => ({ prisma: db }));
-let linked = false;
-mock.module('./workflow-cli-executor-helpers', () => ({ taskHasLinkedPr: async () => linked }));
-const holdForRequiredMerge = mock(async (_p: unknown) => true);
-mock.module('./required-merge-hold', () => ({ holdForRequiredMerge }));
-let mergeRequired = false;
-mock.module('./verify-settle-artifact-recovery', () => ({
-  isAwaitingRequiredMerge: async () => mergeRequired,
-  isAwaitingStagedPrCompletion: async () => false,
-}));
-type Acpr = Record<string, unknown>;
-const performAutoCommitAndPR = mock(async (..._a: unknown[]): Promise<Acpr> => ({}));
-// The REAL classifier: a stub that always says "changed" hid the path where a
-// no-change verdict swallowed a stop/publication error (G2 re-review item 2).
-const { isNoChangeCompletion } =
-  await import('../../routes/workflow/workflow-auto-commit-classify');
-const handleVerifyGateBlocked = mock(async (_p: unknown) => ({ newStatus: 'plan_approved' }));
-// Injected by the route in production (services must not import routes).
-const PUBLISHER = {
+import { beforeEach, describe, expect, test } from 'bun:test';
+import {
+  updateMany,
+  recordTransition,
+  holdUpdate,
+  linked,
+  holdForRequiredMerge,
+  mergeRequired,
   performAutoCommitAndPR,
-  isNoChangeCompletion,
   handleVerifyGateBlocked,
-} as unknown as OverridePublisher;
-
-let currentSha: string | null = 'sha-5';
-let currentFp: string | null = 'fp-5';
-mock.module('./verify-jury-completion', () => ({ readVerifySha256: async () => currentSha }));
-mock.module('../agents/verification/review-diff-fingerprint', () => ({
-  currentDiffFingerprint: async () => currentFp,
-}));
-const holdForHumanReview = mock(async (_p: Record<string, unknown>) => 'held' as const);
-mock.module('./review-hold', () => ({ holdForHumanReview }));
-
-// Verifier eligibility is fixed as confirmed here; refusal is covered through the
-// real check in the *.verifier-eligibility.test.ts files.
-mock.module('./verifier-completion-check', () => ({
-  verifierConfirmedForCompletion: async () => true,
-}));
-
-const { publishAfterReviewOverride } = await import('./review-hold-publish');
-
-const HOLD = {
-  reason: 'unresolved_dispute' as const,
-  detail: '検証席が判定できませんでした',
-  findings: [{ severity: 'blocker' as const, summary: 'null 未処理', gating: true }],
-  severity: 90,
-};
-const CTX = {
-  binding: { verifySha256: 'sha-5', diffFingerprint: 'fp-5', worktreePath: '/wt/5' },
-  hold: HOLD,
-};
-const publish = () => publishAfterReviewOverride(5, '# verify', CTX, PUBLISHER);
+  currentSha,
+  currentFp,
+  holdForHumanReview,
+  HOLD,
+  CTX,
+  publish,
+} from './review-hold-publish.fixture';
 
 beforeEach(() => {
-  currentSha = 'sha-5';
-  currentFp = 'fp-5';
+  currentSha.current = 'sha-5';
+  currentFp.current = 'fp-5';
   holdForHumanReview.mockClear();
-  linked = false;
-  mergeRequired = false;
+  linked.current = false;
+  mergeRequired.current = false;
   updateMany.mockClear();
   recordTransition.mockClear();
   holdUpdate.mockClear();
@@ -139,7 +78,7 @@ describe('publishAfterReviewOverride', () => {
   });
 
   test('マージが求められていれば watcher 待ちの保留', async () => {
-    mergeRequired = true;
+    mergeRequired.current = true;
     expect(await publish()).toBe('held_for_merge');
     expect(holdForRequiredMerge).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -152,7 +91,7 @@ describe('publishAfterReviewOverride', () => {
   });
 
   test('上書き後に verify.md が変わっていれば公開せず、保留へ戻す', async () => {
-    currentSha = 'sha-6';
+    currentSha.current = 'sha-6';
     expect(await publish()).toBe('binding_mismatch');
     expect(performAutoCommitAndPR).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
@@ -163,17 +102,17 @@ describe('publishAfterReviewOverride', () => {
   });
 
   test('上書き後に差分が変わっていれば公開せず、保留へ戻す', async () => {
-    currentFp = 'fp-other';
+    currentFp.current = 'fp-other';
     expect(await publish()).toBe('binding_mismatch');
     expect(performAutoCommitAndPR).not.toHaveBeenCalled();
     expect(holdForHumanReview).toHaveBeenCalled();
   });
 
   test('識別子が取得できなければ公開せず、保留へ戻す', async () => {
-    currentFp = null;
+    currentFp.current = null;
     expect(await publish()).toBe('binding_mismatch');
-    currentFp = 'fp-5';
-    currentSha = null;
+    currentFp.current = 'fp-5';
+    currentSha.current = null;
     expect(await publish()).toBe('binding_mismatch');
     expect(performAutoCommitAndPR).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
@@ -201,7 +140,7 @@ describe('publishAfterReviewOverride', () => {
   });
 
   test('停止（公開の取り消し）やエラーが返れば、PR がリンク済みでも完了にしない', async () => {
-    linked = true;
+    linked.current = true;
     performAutoCommitAndPR.mockResolvedValue({
       requested: { autoCommit: true, autoCreatePR: true, autoMergePR: false },
       autoCommitResult: { success: true, filesChanged: 2 },
@@ -221,7 +160,7 @@ describe('publishAfterReviewOverride', () => {
   });
 
   test('commit/PR が例外で落ちたら完了にしない', async () => {
-    linked = true;
+    linked.current = true;
     performAutoCommitAndPR.mockRejectedValue(new Error('boom'));
     expect(await publish()).toBe('publication_failed');
     expect(updateMany).not.toHaveBeenCalled();
@@ -292,7 +231,7 @@ describe('publishAfterReviewOverride', () => {
   });
 
   test('PR がリンク済みでも、PR ステップ（push）が失敗していれば完了にしない', async () => {
-    linked = true;
+    linked.current = true;
     performAutoCommitAndPR.mockResolvedValue({
       requested: { autoCommit: true, autoCreatePR: true, autoMergePR: false },
       autoCommitResult: { success: true, filesChanged: 1 },

@@ -9,96 +9,26 @@
  * to land. Worktree resolution and non-verify output handling are covered in
  * the sibling split files.
  */
-import { describe, test, expect, beforeEach, mock } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import {
-  wf,
-  spies,
-  resetWfMockState,
-  installWorkflowCliExecutorMocks,
-} from '../../tests/helpers/workflow-cli-executor-mock-state';
-import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
-
-type RepairResult = {
-  bounced: boolean;
-  newStatus?: string;
-  attempt?: number;
-  stale?: boolean;
-  cutoffRecorded?: boolean;
-};
-
-// task 705: this file is the only workflow-cli-executor split suite that
-// exercises the verify phase's hardFail branch, which now dynamically
-// imports verify-self-repair. Mocked locally (not in the shared barrel —
-// no other split file reaches this module) so hardFail tests control the
-// repair outcome instead of hitting the real Prisma calls against the
-// shared prismaMock (which has no workflowTransition/userSettings fields).
-let hasFreshVerifyRejectionImpl: (taskId: number) => Promise<boolean> = async () => false;
-let attemptVerifyRepairImpl: (
-  taskId: number,
-  currentStatus: string | null,
-  reason: string,
-  verifyContent: string,
-) => Promise<RepairResult> = async () => ({ bounced: false });
-const mockHasFreshVerifyRejection = mock((taskId: number) => hasFreshVerifyRejectionImpl(taskId));
-const mockAttemptVerifyRepair = mock(
-  (taskId: number, currentStatus: string | null, reason: string, verifyContent: string) =>
-    attemptVerifyRepairImpl(taskId, currentStatus, reason, verifyContent),
-);
-mock.module('./verify-self-repair', () => ({
-  hasFreshVerifyRejection: mockHasFreshVerifyRejection,
-  attemptVerifyRepair: mockAttemptVerifyRepair,
-}));
-
-installWorkflowCliExecutorMocks();
-const { executeCLIAgent } = await import('./workflow-cli-executor');
-
-const advanceWorkflow = (): Promise<WorkflowAdvanceResult> =>
-  Promise.resolve({ success: true, role: 'implementer', status: 'verify_done' });
-const getOrCreateDevConfig = (): Promise<{ id: number }> => Promise.resolve({ id: 42 });
-const task = { title: 'Verify the thing', description: 'desc' };
-const agentConfig = { id: 1, agentType: 'claude-code', name: 'Agent', modelId: null };
-
-function verifyTransition(): RoleTransition {
-  return { role: 'verifier', outputFile: 'verify', nextStatus: 'completed' };
-}
-
-async function run(): Promise<WorkflowAdvanceResult> {
-  return executeCLIAgent(
-    1,
-    task,
-    agentConfig,
-    'system prompt',
-    'context',
-    verifyTransition(),
-    'ja',
-    advanceWorkflow,
-    getOrCreateDevConfig,
-  );
-}
-
-function taskUpdateCalls(): Array<{ data: Record<string, unknown> }> {
-  return spies.taskUpdate.mock.calls.map((c) => c[0] as { data: Record<string, unknown> });
-}
-
-/** The reason the durable hold was asked to record. */
-function durableReason(): Record<string, unknown> {
-  const calls = spies.writeBlockedStatusDurable.mock.calls as unknown as Array<
-    [{ reason: Record<string, unknown> }]
-  >;
-  return calls[0][0].reason;
-}
-
-function recordedCauses(): string[] {
-  return spies.recordTransition.mock.calls.map((c) => (c[0] as { cause: string }).cause);
-}
+  hasFreshVerifyRejectionImpl,
+  attemptVerifyRepairImpl,
+  mockHasFreshVerifyRejection,
+  mockAttemptVerifyRepair,
+  run,
+  taskUpdateCalls,
+  durableReason,
+  recordedCauses,
+} from './workflow-cli-executor.verify.fixture';
+import { wf, spies, resetWfMockState } from '../../tests/helpers/workflow-cli-executor-mock-state';
 
 describe('executeCLIAgent — verify phase', () => {
   beforeEach(() => {
     resetWfMockState();
     wf.readWorkflowFileImpl = async () => '# Verify\nAll checks passed.';
     wf.taskWorkflowState = { ...wf.taskWorkflowState!, workflowStatus: 'in_progress' };
-    hasFreshVerifyRejectionImpl = async () => false;
-    attemptVerifyRepairImpl = async () => ({ bounced: false });
+    hasFreshVerifyRejectionImpl.current = async () => false;
+    attemptVerifyRepairImpl.current = async () => ({ bounced: false });
     mockHasFreshVerifyRejection.mockClear();
     mockAttemptVerifyRepair.mockClear();
   });
@@ -148,7 +78,7 @@ describe('executeCLIAgent — verify phase', () => {
       severity: 90,
       summary: 'missing sections',
     };
-    attemptVerifyRepairImpl = async () => ({
+    attemptVerifyRepairImpl.current = async () => ({
       bounced: true,
       newStatus: 'plan_approved',
       attempt: 1,
@@ -169,7 +99,7 @@ describe('executeCLIAgent — verify phase', () => {
       severity: 90,
       summary: 'missing sections',
     };
-    attemptVerifyRepairImpl = async () => ({ bounced: false, stale: true });
+    attemptVerifyRepairImpl.current = async () => ({ bounced: false, stale: true });
 
     const result = await run();
 
@@ -185,7 +115,7 @@ describe('executeCLIAgent — verify phase', () => {
       severity: 90,
       summary: 'missing sections',
     };
-    attemptVerifyRepairImpl = async () => ({ bounced: false });
+    attemptVerifyRepairImpl.current = async () => ({ bounced: false });
 
     const result = await run();
 
@@ -201,7 +131,7 @@ describe('executeCLIAgent — verify phase', () => {
       severity: 90,
       summary: 'missing sections',
     };
-    attemptVerifyRepairImpl = async () => ({ bounced: false, cutoffRecorded: true });
+    attemptVerifyRepairImpl.current = async () => ({ bounced: false, cutoffRecorded: true });
 
     const result = await run();
 

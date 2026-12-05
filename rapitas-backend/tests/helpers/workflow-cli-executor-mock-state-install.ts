@@ -266,7 +266,7 @@ const prismaMock: Record<string, unknown> = {
             status: 'in-progress',
             workflowStatus: 'in_progress',
           })
-        : spies.taskFindUnique(args),
+        : (spies.taskFindUnique as (a: unknown) => Promise<unknown>)(args),
   },
   agentSession: { create: spies.agentSessionCreate, updateMany: spies.agentSessionUpdate },
   gitHubPullRequest: { findFirst: spies.gitHubPrFindFirst },
