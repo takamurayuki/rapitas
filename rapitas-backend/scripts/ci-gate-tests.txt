@@ -283,3 +283,8 @@ eslint-rules/no-direct-blocked-write.test.mjs
 # document over the size bound stops here instead of only in the advisory suite
 services/assistant/lessons-source.test.ts
 
+# Task 1704: this ordering test failed from 11/28 in the advisory full suite only,
+# because no required gate ran it. The second file covers the pretest:ci check that
+# now rejects new test files no gate runs.
+routes/workflow/workflow-auto-commit-publish-guard.parallel-merge.test.ts
+scripts/find-unlisted-tests.test.ts
