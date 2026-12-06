@@ -2,12 +2,14 @@ import 'package:dio/dio.dart';
 import 'api_client.dart';
 import '../models/rapi.dart';
 
+part 'assistant_service_proposals.part.dart';
+
 /// ラピ（/assistant/*）と会話（/copilot/chat）の API。
 ///
 /// ラピは「ユーザーがやること／ラピがやること」の境界を守るエージェントで、
 /// その境界は専用 API の側にある（下書きは何も作らない・作成は confirmed 必須・
 /// テーマは推測で埋めない）。ここでは汎用化せず API をそのまま写す。
-class AssistantService {
+class AssistantService with _AssistantProposalOps {
   final ApiClient _client;
 
   AssistantService(this._client);
@@ -16,6 +18,7 @@ class AssistantService {
   /// （Ollama）の生成を待つので、既定の 30 秒では足りないことがある。
   static const Duration receiveTimeout = Duration(seconds: 120);
 
+  @override
   Future<Response<dynamic>> _post(String path, Object data) =>
       _guard(() => _client.post(path, data: data, receiveTimeout: receiveTimeout));
 
@@ -63,10 +66,12 @@ class AssistantService {
         .data);
     final draft = body['draft'];
     if (draft is! Map) throw const AssistantException('no_draft');
-    return TaskDraft.fromJson(
+    final parsed = TaskDraft.fromJson(
       Map<String, dynamic>.from(draft),
       source: body['source'] is String ? body['source'] as String : null,
     );
+    rememberProposalId(parsed, draft['proposalId']);
+    return parsed;
   }
 
   /// ユーザーが確認した下書きからタスクを作る。作成されたタスクの ID を返す。
@@ -317,7 +322,9 @@ class AssistantService {
     if (body['available'] != true) return null;
     final draft = body['draft'];
     if (draft is! Map) throw const AssistantException('unexpected_response');
-    return RoadmapDraft.fromJson(Map<String, dynamic>.from(draft));
+    final parsed = RoadmapDraft.fromJson(Map<String, dynamic>.from(draft));
+    rememberProposalId(parsed, draft['proposalId']);
+    return parsed;
   }
 
   /// ユーザーが確認した計画 [draft] を、そのまま confirmed: true で作る。
@@ -344,24 +351,6 @@ class AssistantService {
       throw const AssistantException('unexpected_response');
     }
     return RoadmapCommitResult.fromJson(body);
-  }
-
-  /// 作成結果の形と辻褄を確かめる（バックエンド services/assistant/roadmap-commit.ts の RoadmapResult）。
-  /// - taskIds：要素はすべて整数で、送った手順数 [stepCount] を超えない
-  /// - themeId / projectId：整数か null（キーが無いのも null とみなす）
-  /// - failedAfter：null か整数。整数なら 0 以上・[stepCount] 未満（どれかの手順で止まった）で、
-  ///   作れた件数 taskIds.length と一致する（サーバーは failedAfter = taskIds.length を入れる）
-  static bool _isValidCommitResult(Map<String, dynamic> body, int stepCount) {
-    bool intOrNull(dynamic v) => v == null || v is int;
-    final ids = body['taskIds'];
-    if (ids is! List || ids.any((id) => id is! int) || ids.length > stepCount) return false;
-    if (!intOrNull(body['themeId']) || !intOrNull(body['projectId'])) return false;
-    final failedAfter = body['failedAfter'];
-    if (failedAfter == null) return true;
-    return failedAfter is int &&
-        failedAfter >= 0 &&
-        failedAfter < stepCount &&
-        failedAfter == ids.length;
   }
 
   // ---- 片付け（tidy）----
