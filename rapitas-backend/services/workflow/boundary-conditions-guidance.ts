@@ -109,8 +109,8 @@ ${renderRows(rows)}`;
   }
   if (status === 'not-applicable') {
     return en
-      ? `# Boundary conditions\nThe plan's \`${BOUNDARY_HEADING}\` marks every viewpoint 該当なし; no row-by-row tests are required. If you find a boundary while implementing, test it.`
-      : `# 境界条件\n計画の \`${BOUNDARY_HEADING}\` は全て該当なしです。行ごとのテストは求められません。実装中に境界を見つけたらテストを書いてください。`;
+      ? `# Boundary conditions\nThe plan's \`${BOUNDARY_HEADING}\` marks every viewpoint 該当なし; no row-by-row tests are required up front. If you find a boundary while implementing, add a row to the table first, then write its test and confirm RED for that row.`
+      : `# 境界条件\n計画の \`${BOUNDARY_HEADING}\` は全て該当なしです。最初から求められる行ごとのテストはありません。実装中に境界を見つけたら、表に行を足してからテストを書き、その行の RED（旧実装で落ちること）を確かめてください。`;
   }
   return en
     ? `# Boundary conditions\nThe plan has no boundary table (${BOUNDARY_HEADING}). List the boundaries yourself (${BOUNDARY_VIEWPOINTS.map((v) => v.en).join('; ')}) and write a test with RED per boundary.`

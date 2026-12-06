@@ -108,3 +108,21 @@ describe('boundaryReviewSection / withBoundaryCheck', () => {
     expect(withBoundaryCheck('BASE', TABLE, 'ja')).toContain('観点');
   });
 });
+
+describe('implementerBoundarySection when every row is 該当なし', () => {
+  const ALL_NA = `${BOUNDARY_HEADING}\n| 入力や状況 | 期待する振る舞い | 確かめるテストの名前 |\n| --- | --- | --- |\n| 順序 | 該当なし（無し） | なし |\n`;
+  test('a boundary found later must be added to the table first, then tested with RED (ja)', () => {
+    const s = implementerBoundarySection(ALL_NA, 'ja');
+    expect(s).toContain('表に行を足してから');
+    expect(s).toContain('RED');
+  });
+  test('same duty in English', () => {
+    const s = implementerBoundarySection(ALL_NA, 'en');
+    expect(s).toContain('add a row to the table first');
+    expect(s).toContain('RED');
+  });
+  test('a heading that only says 対象なし carries the same duty', () => {
+    const s = implementerBoundarySection(`${BOUNDARY_HEADING}\n対象なし（純関数）`, 'ja');
+    expect(s).toContain('表に行を足してから');
+  });
+});
