@@ -193,7 +193,7 @@
       "tableOfContents": "Contents",
       "approveToImplementHint": "Review the content and approve to move to the implementation phase",
       "approveAndImplement": "Approve & start implementation",
-      "regenerating": "Regenerating after a quality check — nothing was lost."
+      "regenerating": "The new content will appear here when it is ready."
     },
     "fileEditor": {
       "planSaved": "Plan saved",

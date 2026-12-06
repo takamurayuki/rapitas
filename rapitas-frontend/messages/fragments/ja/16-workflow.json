@@ -193,7 +193,7 @@
       "tableOfContents": "目次",
       "approveToImplementHint": "内容を確認して承認すると実装フェーズに移行します",
       "approveAndImplement": "承認して実装開始",
-      "regenerating": "品質チェックにより再生成中です（内容が失われたわけではありません）"
+      "regenerating": "新しい内容ができると、ここに表示されます"
     },
     "fileEditor": {
       "planSaved": "計画を保存しました",
