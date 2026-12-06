@@ -106,11 +106,15 @@ class FakeNoteService implements NoteService {
   /// 設定すると [organizeNotes] はこれが完了するまで応答しない（画面を離れた後の応答の再現）
   Completer<void>? organizeGate;
 
+  /// 設定すると [organizeNotes] はこれを投げる（通信失敗などの再現）
+  Object? organizeError;
+
   @override
   Future<OrganizeResult> organizeNotes() async {
     calls.add('organize');
     if (organizeGate != null) await organizeGate!.future;
     if (organizeBusy) throw OrganizeRunningException();
+    if (organizeError != null) throw organizeError!;
     return organizeResult ?? const OrganizeResult(runId: 1, status: 'succeeded', moved: [], createdFolders: []);
   }
 

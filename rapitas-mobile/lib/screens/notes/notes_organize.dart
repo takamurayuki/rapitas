@@ -58,19 +58,22 @@ class _NotesOrganizeActionState extends ConsumerState<NotesOrganizeAction> {
 
   Future<void> _organize() async {
     setState(() => _running = true);
-    final messenger = ScaffoldMessenger.of(context);
     OrganizeResult? result;
+    String? error;
     try {
       result = await ref.read(noteServiceProvider).organizeNotes();
     } on OrganizeRunningException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+      error = e.toString();
     } catch (_) {
-      messenger.showSnackBar(const SnackBar(content: Text('フォルダに整理できませんでした')));
+      error = 'フォルダに整理できませんでした';
     }
-    // NOTE: mounted is checked before ref is touched (review stage2-C must-fix 3): the screen may
-    // have been left while the POST ran, and a disposed widget's ref throws. Nothing is lost by
-    // skipping: both providers are autoDispose, so they are read again when the list reopens.
+    // NOTE: mounted is checked before anything is shown or ref is touched (review stage2-C
+    // must-fix 3, re-review C3): the screen may have been left while the POST ran, and then
+    // neither the result nor a 409 / network error belongs to what is on screen; a disposed
+    // widget's ref also throws. Nothing is lost by skipping: both providers are autoDispose, so
+    // they are read again when the list reopens.
     if (!mounted) return;
+    if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
     setState(() => _running = false);
     ref.invalidate(noteOrganizeLastRunProvider);
     if (result == null) return;

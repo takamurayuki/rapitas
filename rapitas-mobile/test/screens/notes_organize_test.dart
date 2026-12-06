@@ -171,6 +171,48 @@ void main() {
     expect(find.textContaining('件を移動し'), findsNothing);
   });
 
+  Future<void> leaveDuringRun(WidgetTester tester) async {
+    final gate = Completer<void>();
+    service.organizeGate = gate;
+    Widget app(Widget home) => ProviderScope(
+          overrides: [noteServiceProvider.overrideWithValue(service)],
+          child: MaterialApp(home: home),
+        );
+    await tester.pumpWidget(app(const NotesScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('フォルダに整理'));
+    await tester.pump();
+    await tester.pumpWidget(app(const Scaffold(body: Text('別の画面'))));
+    gate.complete();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('実行中（409）の応答が画面を離れた後に来ても、何も表示しない', (tester) async {
+    service.organizeBusy = true;
+    await leaveDuringRun(tester);
+    expect(tester.takeException(), isNull);
+    expect(service.calls, contains('organize'));
+    expect(find.text('自動整理を実行中です。終わってからもう一度お試しください。'), findsNothing);
+    expect(find.text('別の画面'), findsOneWidget);
+  });
+
+  testWidgets('通信失敗が画面を離れた後に来ても、何も表示しない', (tester) async {
+    service.organizeError = Exception('dummy network failure');
+    await leaveDuringRun(tester);
+    expect(tester.takeException(), isNull);
+    expect(service.calls, contains('organize'));
+    expect(find.text('フォルダに整理できませんでした'), findsNothing);
+    expect(find.text('別の画面'), findsOneWidget);
+  });
+
+  testWidgets('画面にいる間の通信失敗は知らせる', (tester) async {
+    service.organizeError = Exception('dummy network failure');
+    await _pump(tester, service);
+    await tester.tap(find.byTooltip('フォルダに整理'));
+    await tester.pumpAndSettle();
+    expect(find.text('フォルダに整理できませんでした'), findsOneWidget);
+  });
+
   test('応答の JSON を読む', () {
     final r = OrganizeResult.fromJson({
       'runId': 3,
