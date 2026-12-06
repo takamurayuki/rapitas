@@ -64,6 +64,11 @@ export type TimelineEventType =
   // the one-time tier comparison notice — see workflow/verifier-tier-relief/.
   | 'verifier_tier_verdict'
   | 'verifier_tier_comparison_notified'
+  // NOTE: task 1627 — one shadow comparison of the light jury seats with the
+  // current ones, and one review the light seats actually decided
+  // (see agents/verification/light-seat/).
+  | 'light_seat_shadow'
+  | 'light_seat_saved'
   // A review could not be settled and the task was held for a human, and the
   // human's resolution — see workflow/review-hold.ts.
   | 'review_hold'
