@@ -25,6 +25,7 @@ import { requestWorkspaceId } from '../note-scope';
 import { belongsTo, inWorkspaceOf } from './placement-scope';
 import { resolveEffectiveTheme } from './effective-theme';
 import { columnsFor, type PlacementColumns } from './placement-types';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 
 /** A note in the theme being deleted. */
 export interface ThemeNote {
@@ -166,10 +167,13 @@ export async function deleteThemeWithNotes(
     return before;
   };
   const transaction = (db as { $transaction?: unknown }).$transaction;
-  if (typeof transaction === 'function') {
-    return (await (db.$transaction as (fn: (tx: PrismaTx) => Promise<unknown>) => Promise<unknown>)(
-      (tx) => run(tx),
-    )) as Record<string, unknown> | null;
-  }
-  return run(db);
+  const deleted =
+    typeof transaction === 'function'
+      ? ((await (db.$transaction as (fn: (tx: PrismaTx) => Promise<unknown>) => Promise<unknown>)(
+          (tx) => run(tx),
+        )) as Record<string, unknown> | null)
+      : await run(db);
+  // The theme's notes moved; ラピ's note index is dropped like on any move (nav78 §2.3).
+  if (deleted) invalidateNoteLexicalIndex(ws);
+  return deleted;
 }

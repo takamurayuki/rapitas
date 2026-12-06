@@ -21,6 +21,7 @@ import type { PrismaInstance } from '../note-record';
 import { resolveEffectiveTheme } from './effective-theme';
 import { inWorkspaceOf, type ScopedTask } from './placement-scope';
 import { hasMarker, PLACEMENT_INITIAL_KEY, writeMarker } from './migration-marker';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 
 const logger = createLogger('note-placement-initial');
 
@@ -60,6 +61,8 @@ async function placeOne(
       },
       data: { themeId: only, updatedAt: note.updatedAt },
     });
+    // A new theme changes the same-theme bonus ラピ's note index carries (nav78 §2.3).
+    if (moved.count === 1) invalidateNoteLexicalIndex(note.workspaceId ?? null);
     return moved.count === 1;
   });
 }

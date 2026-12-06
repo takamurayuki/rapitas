@@ -44,14 +44,22 @@ mock.module('../local-llm/response-cache', () => ({
   generateCacheKey: () => 'k',
 }));
 // All four runtime exports mirrored: mock.module replaces the whole module.
+let knowledge: Record<string, unknown[]> = {};
 mock.module('../agents/agent-knowledge-sharing', () => ({
-  gatherSharedKnowledge: () => Promise.resolve({}),
-  formatKnowledgeContext: () => '',
+  gatherSharedKnowledge: () => Promise.resolve(knowledge),
+  formatKnowledgeContext: (k: Record<string, unknown[] | undefined>) =>
+    [
+      (k.warnings ?? []).length > 0 ? '⚠️ 過去の失敗パターンに基づく警告:\n- w' : '',
+      (k.relevantKnowledge ?? []).length > 0 ? '📚 関連する既存ナレッジ:\n- k' : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
   extractMethodFromVerify: () => [],
   updatePatternsFromExecution: () => Promise.resolve(),
 }));
 
-const { buildTaskContext, CONTEXT_TRANSITIONS } = await import('./copilot-task-context');
+const { buildTaskContext, buildTaskContextWithMeta, CONTEXT_TRANSITIONS } =
+  await import('./copilot-task-context');
 const { sendCopilotMessage } = await import('./copilot-chat-service');
 
 const CRITERIA = [
@@ -172,5 +180,35 @@ describe('the consult input sent to the model', () => {
     expect(last).toContain('plan_created');
     expect(last).toContain('budget_time_exceeded');
     expect(last).toContain('cause_0');
+  });
+});
+
+describe('buildTaskContextWithMeta — related knowledge flag (nav78 §2.6 rule 2)', () => {
+  beforeEach(() => {
+    knowledge = {};
+  });
+
+  it('is false with no knowledge, and buildTaskContext returns the same text', async () => {
+    const meta = await buildTaskContextWithMeta(1);
+    expect(meta.includesRelatedKnowledge).toBe(false);
+    expect(await buildTaskContext(1)).toBe(meta.context);
+  });
+
+  it('is true only when the related-knowledge section is in the context', async () => {
+    knowledge = { warnings: ['w'], relevantKnowledge: [] };
+    expect((await buildTaskContextWithMeta(1)).includesRelatedKnowledge).toBe(false);
+    knowledge = { warnings: [], relevantKnowledge: [{ title: 'k' }] };
+    const meta = await buildTaskContextWithMeta(1);
+    expect(meta.includesRelatedKnowledge).toBe(true);
+    expect(meta.context).toContain('関連する既存ナレッジ');
+  });
+
+  it('is false when the task does not exist', async () => {
+    knowledge = { relevantKnowledge: [{ title: 'k' }] };
+    taskRow = null;
+    expect(await buildTaskContextWithMeta(1)).toEqual({
+      context: '',
+      includesRelatedKnowledge: false,
+    });
   });
 });

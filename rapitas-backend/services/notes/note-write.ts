@@ -41,6 +41,7 @@ import {
 } from './placement/placement-write';
 import { isReservedNoteId } from './placement/placement-types';
 import { attachPlacement } from './placement/placed-record';
+import { invalidateNoteLexicalIndex } from './memory/note-lexical-index';
 
 const logger = createLogger('note-write');
 
@@ -163,6 +164,7 @@ export async function saveNote(
           data: { id, title: '', ...data, ...extra, version, workspaceId: requestWorkspaceId() },
           include: WITH_LINKS,
         });
+        invalidateNoteLexicalIndex(requestWorkspaceId());
         return (await attachPlacement(prisma, [row as NoteRow]))[0] as NoteRecord;
       } catch (error) {
         // Created concurrently (or the id is held outside this workspace):
@@ -178,6 +180,8 @@ export async function saveNote(
       data: { ...data, ...extra, version },
     });
     if (updated.count === 1) {
+      // ラピ's note index holds this text; drop it so the next request rebuilds (nav78 §2.3).
+      invalidateNoteLexicalIndex(requestWorkspaceId());
       const row = await prisma.note.findFirst({
         where: { id, ...scopeWhere() },
         include: WITH_LINKS,
@@ -271,6 +275,7 @@ export async function importNotes(
       record(id, isInScope(await findHolder(prisma, id)) ? 'skipped' : 'conflict');
     }
   }
+  if (importedIds.length > 0) invalidateNoteLexicalIndex(requestWorkspaceId());
   logger.info(
     {
       imported: importedIds.length,

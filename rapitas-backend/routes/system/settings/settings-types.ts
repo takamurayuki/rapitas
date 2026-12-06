@@ -55,6 +55,8 @@ export interface UserSettingsUpdateBody {
   activeMode?: string;
   /** Global off-switch for the multi-phase workflow (see Task.workflowDisabled for the per-task equivalent). */
   workflowDisabledGlobally?: boolean;
+  /** Whether ラピ may be given the user's notes (nav78 §2.7; default ON). */
+  noteMemoryEnabled?: boolean;
 }
 
 /** Body for POST /settings/api-key */
