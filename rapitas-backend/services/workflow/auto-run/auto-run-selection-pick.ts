@@ -36,6 +36,8 @@ export interface PickOptions {
   parallelFilter?: ParallelFilter;
   scopeOverlap?: ScopeOverlapContext;
   parked?: ParkedSelectionDeps;
+  /** Task 1820: urgent/high candidates past the aging threshold; they go before released parks. */
+  agedIds?: number[];
   /** Clock of the solo wait (task 1777); tests only. / テスト用の時計 */
   now?: () => Date;
 }
@@ -127,6 +129,15 @@ async function walkCandidates(
   const own: ParallelRejection[] = [...gate.held];
   const heldIds = new Set(gate.held.map((r) => r.taskId));
   let remaining = eligible.filter((c) => !heldIds.has(c.id));
+  // Task 1820: an aged task that is not a park returning to the slot is evaluated before every
+  // released park, even a park that has itself waited past the threshold (1600 keeps its slot
+  // for parks only while nobody else has waited that long). Stable: the order inside each group
+  // is unchanged.
+  if (options.agedIds?.length) {
+    const aged = new Set(options.agedIds);
+    const first = (c: PickCandidate) => aged.has(c.id) && !gate.released.has(c.id);
+    remaining = [...remaining.filter(first), ...remaining.filter((c) => !first(c))];
+  }
 
   // Bounded: every pass either returns or drops one candidate.
   for (;;) {

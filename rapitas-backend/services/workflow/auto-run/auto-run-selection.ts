@@ -11,6 +11,12 @@ import type { ParallelFilter } from './parallel/parallel-types';
 import { priorityRank, valueBandScore } from './auto-run-selection-rank';
 import { pickSelectableCandidate } from './auto-run-selection-pick';
 import { fetchSelectionCandidates } from './tick/candidate-query';
+import {
+  clearWait,
+  noteCandidatesSeen,
+  promoteAged,
+  recordAgedOutcome,
+} from './auto-run-wait-aging';
 
 /** Minimum fields from Task used in selection logic. */
 export interface SelectableTask {
@@ -183,9 +189,23 @@ export async function selectNextTask(
   }
   // order === 'created' keeps the DB createdAt-asc order as-is.
 
+  // Task 1820: urgent/high candidates waiting past the threshold are evaluated first, ahead of a
+  // task returning from a park. Both head and companion selection pass through here.
+  noteCandidatesSeen(themeId, eligible);
+  const { ordered, agedIds } = promoteAged(themeId, eligible);
+
   // Task 1600: a parked candidate that still waits is refused before the filter and the
   // open-PR deferral (task 573 B) pick one; a chosen one whose wait ended is claimed.
-  return pickSelectableCandidate(prisma, themeId, eligible, { parallelFilter, scopeOverlap });
+  const result = await pickSelectableCandidate(prisma, themeId, ordered, {
+    parallelFilter,
+    scopeOverlap,
+    agedIds,
+  });
+  if (agedIds.length > 0) {
+    recordAgedOutcome(themeId, agedIds, result.found ? result.taskId : null, result.rejected);
+  }
+  if (result.found) clearWait(themeId, result.taskId);
+  return result;
 }
 
 /**
