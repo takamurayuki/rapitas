@@ -27,6 +27,17 @@ mock.module('../agents/verification/automated-verifier', () => ({
   requiresTestsForTask: () => true,
 }));
 
+// The job path is covered by verifier-ground-truth.job.test.ts; here it is
+// unavailable so these cases pin the direct-run output. Mirrors every value export.
+mock.module('./verification-job-runner', () => ({
+  beginVerificationRun: async () => {
+    throw new Error('job path not under test here');
+  },
+  runVerificationGateAndRecord: async () => null,
+  buildCacheInputs: async () => ({}),
+  computeVerificationCacheKey: async () => null,
+}));
+
 const { buildGroundTruthBlock } = await import('./verifier-ground-truth');
 
 const args = (language: 'ja' | 'en' = 'ja') => ({

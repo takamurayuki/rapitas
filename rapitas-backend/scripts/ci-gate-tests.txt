@@ -22,6 +22,9 @@ services/ai/weekly-review-service.test.ts
 services/task/task-resolver.test.ts
 services/task/next-up-wait-reason.test.ts
 services/task/auto-run-card-status.wait-reason.test.ts
+services/workflow/verification-job-store.reuse.test.ts
+services/workflow/verification-job-runner.reuse.test.ts
+services/workflow/verifier-ground-truth.job.test.ts
 services/agents/verification/automated-verifier.test.ts
 services/agents/verification/automated-verifier.report.test.ts
 services/agents/verification/automated-verifier.task-gates.test.ts

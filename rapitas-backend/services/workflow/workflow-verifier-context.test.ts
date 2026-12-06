@@ -79,6 +79,18 @@ mock.module('./plan-growth/plan-carve-out', () => ({
   buildCarveOutVerifierSection: () => carveOutSection(),
 }));
 
+// NOTE: the ground truth now measures through a verification job first
+// (verifier-ground-truth.job.test.ts); unavailable here so these cases keep
+// pinning the direct run's inputs. Mirrors every value export.
+mock.module('./verification-job-runner', () => ({
+  beginVerificationRun: async () => {
+    throw new Error('job path not under test here');
+  },
+  runVerificationGateAndRecord: async () => null,
+  buildCacheInputs: async () => ({}),
+  computeVerificationCacheKey: async () => null,
+}));
+
 const { buildVerifierContext } = await import('./workflow-verifier-context');
 const { PromptSections, splitIntoSections } = await import('./resume-prompt/prompt-sections');
 const { buildResumeBody, hashSections } = await import('./resume-prompt/resume-prompt-body');
