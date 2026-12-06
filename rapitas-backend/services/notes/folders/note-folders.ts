@@ -12,13 +12,16 @@
  *
  * Deleting a folder moves its notes to 未分類 (never deletes them), in the same
  * transaction as the delete, without relying on the FK (a self-healed desktop
- * database may have the column without it).
+ * database may have the column without it). Every note it moves is marked
+ * `organizeExempt` and loses the folder organizer's records in that same
+ * transaction (nav78 §3.2), whoever had put it in the folder.
  *
  * Not responsible for placing notes into folders — see placement-write.
  */
 import type { PrismaInstance, PrismaTx } from '../note-record';
 import { requestWorkspaceId } from '../note-scope';
 import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
+import { detachCarryoversFromFolder, releaseFromOrganizer } from '../organize/organize-release';
 
 /** Longest folder name accepted. */
 export const MAX_FOLDER_NAME = 100;
@@ -201,10 +204,24 @@ export async function deleteNoteFolder(db: PrismaInstance, id: number): Promise<
       select: { id: true },
     });
     if (!folder) throw new NoteFolderError('folder_not_found', 404);
+    const inside = (await tx.note.findMany({
+      where: { folderId: id, workspaceId: ws },
+      select: { id: true },
+    })) as { id: string }[];
+    // NOTE: every note sent to 未分類 by the delete is exempted, not only the
+    // organizer's (nav78 §3.2): its own placements were rejected with the
+    // folder, and a person's were overridden by it — neither is the
+    // organizer's to place again.
     const moved = await tx.note.updateMany({
       where: { folderId: id, workspaceId: ws },
-      data: { folderId: null },
+      data: { folderId: null, organizeExempt: true },
     });
+    await releaseFromOrganizer(
+      tx,
+      inside.map((n) => n.id),
+    );
+    await detachCarryoversFromFolder(tx, ws, id);
+    await tx.noteAutoOrganization.deleteMany({ where: { workspaceId: ws, folderId: id } });
     await tx.noteFolder.deleteMany({ where: { id, workspaceId: ws } });
     return moved.count as number;
   };

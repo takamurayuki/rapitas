@@ -13,6 +13,10 @@
  * 2. Everything else — and (1) with no such theme — goes directly under the
  *    deleted theme's category, or 未分類 when it has none.
  *
+ * A note that ends up in 未分類 is marked `organizeExempt` in its move's own
+ * write (nav78 §3.2): its theme was a person's (or a following) placement,
+ * and the delete must not turn it into the folder organizer's to place.
+ *
  * The moves and the theme delete run in one interactive transaction (the FK's
  * SetNull alone would drop the category too). Inside it only findFirst /
  * findMany / updateMany / deleteMany are used: the workspace extension cannot
@@ -26,6 +30,7 @@ import { belongsTo, inWorkspaceOf } from './placement-scope';
 import { resolveEffectiveTheme } from './effective-theme';
 import { columnsFor, type PlacementColumns } from './placement-types';
 import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
+import { releaseFromOrganizer } from '../organize/organize-release';
 
 /** A note in the theme being deleted. */
 export interface ThemeNote {
@@ -157,12 +162,16 @@ export async function deleteThemeWithNotes(
     if (!before || !belongsTo(before, ws)) return null;
     const plan = await planThemeDelete(tx, themeId, ws);
     if (!plan) return null;
+    const unclassified: string[] = [];
     for (const move of plan.moves) {
+      const toNone = move.to.themeId === null && move.to.categoryId === null;
       await tx.note.updateMany({
         where: { id: move.noteId, themeId, workspaceId: ws },
-        data: move.to,
+        data: toNone ? { ...move.to, organizeExempt: true } : move.to,
       });
+      if (toNone) unclassified.push(move.noteId);
     }
+    await releaseFromOrganizer(tx, unclassified);
     await tx.theme.deleteMany({ where: { id: themeId, workspaceId: ws } });
     return before;
   };
