@@ -24,7 +24,8 @@ import {
   type PrismaInstance,
 } from './note-record';
 import { attachPlacement } from './placement/placed-record';
-import { scopeWhere } from './note-scope';
+import { requestWorkspaceId, scopeWhere } from './note-scope';
+import { invalidateNoteLexicalIndex } from './memory/note-lexical-index';
 import { taskFilterCondition } from './read/note-query';
 
 // NOTE: the shapes, limits and the write moved out (note-record, note-limits,
@@ -93,6 +94,7 @@ export async function getNote(prisma: PrismaInstance, id: string): Promise<NoteR
  */
 export async function deleteNote(prisma: PrismaInstance, id: string): Promise<boolean> {
   const removed = await prisma.note.deleteMany({ where: { id } });
+  if (removed.count > 0) invalidateNoteLexicalIndex(requestWorkspaceId());
   return removed.count > 0;
 }
 

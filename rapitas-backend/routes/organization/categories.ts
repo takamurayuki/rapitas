@@ -7,6 +7,7 @@ import { prisma } from '../../config/database';
 import { categorySchema } from '../../schemas/category.schema';
 import { NotFoundError, ValidationError } from '../../middleware/error-handler';
 import { isValidEntityId } from '../../utils/common/id-validation';
+import { invalidateNoteLexicalIndex } from '../../services/notes/memory/note-lexical-index';
 
 // Default category definitions
 const DEFAULT_CATEGORIES = [
@@ -276,6 +277,8 @@ export const categoriesRoutes = new Elysia({ prefix: '/categories' })
         where: { defaultCategoryId: id },
         data: { defaultCategoryId: null },
       });
+      // Its notes became 未分類 through SetNull; ラピ's note index is dropped like on any move (nav78 §2.3).
+      invalidateNoteLexicalIndex((category as { workspaceId?: number | null }).workspaceId ?? null);
       return deleted;
     },
     {
