@@ -20,7 +20,7 @@
  * `organizeNotesNow` takes the shared in-process guard first, so a second
  * manual request in the same workspace is refused with organize_running.
  *
- * Not responsible for the scheduled trigger (stage 3).
+ * Not responsible for the scheduled trigger — see organize-scheduled.
  */
 import type { PrismaInstance } from '../note-record';
 import { requestWorkspaceId } from '../note-scope';
