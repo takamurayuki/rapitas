@@ -6546,6 +6546,15 @@
       "unchanged": "No code change {count}",
       "unknown": "Unknown {count}",
       "unchangedHint": "Ended without a code change"
+    },
+    "errorCard": {
+      "heading": "Error of the last run",
+      "findingCount": "{count} finding(s)",
+      "criterion": "Criterion {n}",
+      "evidence": "Evidence",
+      "counterexamples": "Counterexamples of the same kind and how to fix them",
+      "showAll": "Show all",
+      "showLess": "Show less"
     }
   },
   "testCorrelation": {
