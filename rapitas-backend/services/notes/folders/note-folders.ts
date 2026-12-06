@@ -18,6 +18,7 @@
  */
 import type { PrismaInstance, PrismaTx } from '../note-record';
 import { requestWorkspaceId } from '../note-scope';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 
 /** Longest folder name accepted. */
 export const MAX_FOLDER_NAME = 100;
@@ -207,5 +208,8 @@ export async function deleteNoteFolder(db: PrismaInstance, id: number): Promise<
     await tx.noteFolder.deleteMany({ where: { id, workspaceId: ws } });
     return moved.count as number;
   };
-  return (await db.$transaction((tx: PrismaTx) => run(tx))) as number;
+  const moved = (await db.$transaction((tx: PrismaTx) => run(tx))) as number;
+  // Moved notes change place; ラピ's note index is dropped like on any move (nav78 §2.3).
+  if (moved > 0) invalidateNoteLexicalIndex(ws);
+  return moved;
 }

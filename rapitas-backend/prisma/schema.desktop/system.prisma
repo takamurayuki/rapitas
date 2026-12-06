@@ -93,6 +93,11 @@ model UserSettings {
   reflectionPromptDow         Int       @default(0)
   reflectionPromptTime        String    @default("20:00")
   reflectionPromptLastWeek    String?
+  // ラピのノート参照 (nav78 §2.7): when false, no note is selected for or passed to
+  // the copilot, even when the user explicitly asks it to look at notes. Affects
+  // later requests only; references already saved on replies stay.
+  // See services/ai/copilot-note-memory.ts.
+  noteMemoryEnabled           Boolean   @default(true)
   // Global automation defaults (task-level overrides win, then these, then env).
   autoCommitDefault           Boolean   @default(false) // Default: auto-commit on completion
   autoCreatePRDefault         Boolean   @default(false) // Default: auto-create PR on completion

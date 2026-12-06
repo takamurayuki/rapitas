@@ -130,6 +130,7 @@ mixin _RapiSendOps on _RapiChatBase {
               role: RapiRole.assistant,
               text: reply.content,
               inHistory: true,
+              noteReferences: reply.references,
             ));
     }
   }
