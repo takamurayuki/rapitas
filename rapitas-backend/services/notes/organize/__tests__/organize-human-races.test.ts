@@ -15,6 +15,8 @@
  * - A person's folder delete removes every carry-over row bound for that
  *   folder, failure history or not.
  * - A category delete whose row is already gone answers 404, not success.
+ * - A folder / category / theme another workspace's note points at is not
+ *   deleted: the delete ends in placement_changed (409), keeping both.
  *
  * mock.module is process-global — run this file with --isolate.
  */
@@ -262,5 +264,37 @@ describe('B4 a category delete that removed nothing is not a success', () => {
     const res = await request(app, '/categories/7', { method: 'DELETE' });
     expect(res.status).toBe(404);
     expect(note('B001').organizeExempt).toBe(false);
+  });
+});
+
+describe('B5 a delete does not go through while another workspace’s note points at it', () => {
+  // NOTE: the FKs are folderId / categoryId / themeId alone, so the delete's
+  // emptiness check must not be narrowed to the request's workspace: another
+  // partition's note would otherwise reach 未分類 through SetNull, unmarked.
+  it('a folder: answers 409 and keeps the folder and that note', async () => {
+    db.rows('note').push(lineNote('W1', 'B', 50, { workspaceId: 2, folderId: 3 }));
+    const res = await request(app, '/note-folders/3', { method: 'DELETE' });
+    expect(res.status).toBe(409);
+    expect(db.find('noteFolder', { id: 3 })).toBeDefined();
+    expect(note('W1')).toMatchObject({ folderId: 3, workspaceId: 2 });
+  });
+
+  it('a category: answers 409 and keeps the category and that note', async () => {
+    db.rows('category').push({ id: 7, name: 'c', workspaceId: null });
+    db.rows('note').push(lineNote('W1', 'B', 50, { workspaceId: 2, categoryId: 7 }));
+    const res = await request(app, '/categories/7', { method: 'DELETE' });
+    expect(res.status).toBe(409);
+    expect(db.find('category', { id: 7 })).toBeDefined();
+    expect(note('W1')).toMatchObject({ categoryId: 7, workspaceId: 2 });
+  });
+
+  it('a theme: throws placement_changed and keeps the theme and that note', async () => {
+    db.rows('theme').push({ id: 70, name: 't', categoryId: null, workspaceId: null });
+    db.rows('note').push(lineNote('W1', 'B', 50, { workspaceId: 2, themeId: 70 }));
+    await expect(deleteThemeWithNotes(db.prisma, 70, null)).rejects.toMatchObject({
+      code: 'placement_changed',
+    });
+    expect(db.find('theme', { id: 70 })).toBeDefined();
+    expect(note('W1')).toMatchObject({ themeId: 70, workspaceId: 2 });
   });
 });

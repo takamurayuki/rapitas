@@ -224,8 +224,11 @@ export async function deleteNoteFolder(db: PrismaInstance, id: number): Promise<
     await tx.noteAutoOrganization.deleteMany({ where: { workspaceId: ws, folderId: id } });
     // The delete re-checks emptiness: a note filed after the move must not
     // reach 未分類 through the FK's SetNull without its exempt mark.
+    // NOTE: the check counts every workspace's notes, as the organizer's
+    // clean-up does (organize-write): the FK is folderId alone, so another
+    // workspace's note in the folder would be SetNull'd unmarked.
     const gone = await tx.noteFolder.deleteMany({
-      where: { id, workspaceId: ws, notes: { none: { workspaceId: ws } } },
+      where: { id, workspaceId: ws, notes: { none: {} } },
     });
     if (gone.count !== 1) throw new PlacementChangedError();
     return moved.length;

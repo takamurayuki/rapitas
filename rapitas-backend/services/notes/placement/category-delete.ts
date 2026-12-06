@@ -51,9 +51,11 @@ export async function deleteCategoryWithNotes(
     );
     // NOTE: the delete re-checks that no note is left under the category, so
     // one placed after the move is not sent to 未分類 by the FK's SetNull
-    // without its mark (review stage2-B must-fix 2).
+    // without its mark (review stage2-B must-fix 2). Every workspace's notes
+    // count: the FK is categoryId alone, so another workspace's note left
+    // under it would be SetNull'd unmarked.
     const gone = await tx.category.deleteMany({
-      where: { id: category.id, notes: { none: { workspaceId: ws } } },
+      where: { id: category.id, notes: { none: {} } },
     });
     if (gone.count === 1) return ids.length;
     // NOTE: zero rows deleted is never a success (review stage2-B must-fix 4),

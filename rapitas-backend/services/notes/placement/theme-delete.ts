@@ -181,8 +181,10 @@ export async function deleteThemeWithNotes(
     await releaseFromOrganizer(tx, unclassified);
     // The delete re-checks that the theme holds no note: one placed after the
     // plan is moved on the retry, not sent to 未分類 unmarked by the FK's SetNull.
+    // NOTE: every workspace's notes count — the FK is themeId alone, so
+    // another workspace's note in the theme would be SetNull'd the same way.
     const gone = await tx.theme.deleteMany({
-      where: { id: themeId, workspaceId: ws, notes: { none: { workspaceId: ws } } },
+      where: { id: themeId, workspaceId: ws, notes: { none: {} } },
     });
     if (gone.count !== 1) throw new PlacementChangedError();
     return before;

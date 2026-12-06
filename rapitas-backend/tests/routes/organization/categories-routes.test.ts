@@ -293,7 +293,7 @@ describe('DELETE /categories/:id', () => {
       data: { categoryId: null, organizeExempt: true },
     });
     expect(mockPrisma.category.deleteMany).toHaveBeenCalledWith({
-      where: { id: 1, notes: { none: { workspaceId: null } } },
+      where: { id: 1, notes: { none: {} } },
     });
   });
 
