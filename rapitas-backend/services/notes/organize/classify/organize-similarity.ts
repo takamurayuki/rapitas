@@ -140,8 +140,20 @@ export class SimilarityCache {
   }
 }
 
-function sharesTag(a: string[], b: string[]): boolean {
-  return a.length > 0 && b.some((t) => a.includes(t));
+/**
+ * Whether one of the note's tags is carried by at least half the folder's notes.
+ *
+ * NOTE: counted per tag (review stage2-A should-fix): "shares a tag with half
+ * the folder" means the same tag. Counting notes that share *any* tag let
+ * one note tagged 旅行 and another tagged 家計 add up to half, which is not
+ * a common line.
+ */
+function tagHeldByHalf(tags: string[], members: OrganizeFeatures[]): boolean {
+  for (const tag of new Set(tags)) {
+    const holders = members.filter((m) => m.tags.includes(tag)).length;
+    if (holders > 0 && holders * 2 >= members.length) return true;
+  }
+  return false;
 }
 
 /** The single most common non-null docType, or null on a tie or none. */
@@ -181,8 +193,7 @@ export function folderFit(
   const sims = members.map((m) => cache.sim(note, m)).sort((x, y) => y - x);
   const top = sims.slice(0, FOLDER_FIT_TOP_K);
   let fit = top.reduce((s, v) => s + v, 0) / top.length;
-  const tagged = members.filter((m) => sharesTag(note.tags, m.tags)).length;
-  if (tagged > 0 && tagged * 2 >= members.length) fit += FOLDER_FIT_TAG_BONUS;
+  if (tagHeldByHalf(note.tags, members)) fit += FOLDER_FIT_TAG_BONUS;
   const dominant = dominantDocType(members);
   if (dominant !== null && note.docType === dominant) fit += FOLDER_FIT_DOCTYPE_BONUS;
   return fit;

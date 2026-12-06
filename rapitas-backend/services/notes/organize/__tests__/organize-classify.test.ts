@@ -141,6 +141,22 @@ describe('folder fit', () => {
     // 1 of 2 is half — tag bonus too.
     expect(folderFit(f('n'), [f('b1'), f('b3')], cache)).toBeCloseTo(0.05, 10);
   });
+
+  it('counts the half per tag: different tags of the note do not add up', () => {
+    const rows = [
+      lineNote('n', 'A', 0, { tags: '["旅行","家計"]' }),
+      lineNote('b1', 'B', 1, { tags: '["旅行"]' }),
+      lineNote('b2', 'B', 2, { tags: '["家計"]' }),
+      lineNote('b3', 'B', 3, { tags: '[]' }),
+      lineNote('b4', 'B', 4, { tags: '[]' }),
+      lineNote('b5', 'B', 5, { tags: '["旅行"]' }),
+    ];
+    const { cache, f } = world(rows);
+    // 旅行 1 of 4 and 家計 1 of 4: two notes share *a* tag, but no one tag reaches half.
+    expect(folderFit(f('n'), ['b1', 'b2', 'b3', 'b4'].map(f), cache)).toBe(0);
+    // 旅行 2 of 4 reaches half on its own.
+    expect(folderFit(f('n'), ['b1', 'b5', 'b3', 'b4'].map(f), cache)).toBeCloseTo(0.05, 10);
+  });
 });
 
 describe('assignment under θ and δ', () => {
