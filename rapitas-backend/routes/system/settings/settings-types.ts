@@ -57,6 +57,8 @@ export interface UserSettingsUpdateBody {
   workflowDisabledGlobally?: boolean;
   /** Whether ラピ may be given the user's notes (nav78 §2.7; default ON). */
   noteMemoryEnabled?: boolean;
+  /** Whether the hourly job organizes notes into folders (nav78 §3.4; default OFF). */
+  noteOrganizeScheduledEnabled?: boolean;
 }
 
 /** Body for POST /settings/api-key */

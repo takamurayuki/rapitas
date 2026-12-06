@@ -85,6 +85,25 @@ describe('NoteOrganizeBar (dummy data)', () => {
     expect(line.textContent).not.toContain('残りは次回');
   });
 
+  // nav78 §4.3-4: a scheduled run is shown the same way as the last organize.
+  it('shows a scheduled run as the latest run, leftovers included', async () => {
+    const scheduled: OrganizeRun = {
+      ...LAST_RUN,
+      id: 9,
+      trigger: 'scheduled',
+      status: 'partial',
+      movedCount: 2,
+      createdFolders: 0,
+      deferredCount: 1,
+      deferredReasons: { move_cap: 1 },
+    };
+    render(<Harness api={fakeApi({ latest: async () => scheduled })} />);
+    const line = await screen.findByTestId('note-organize-last');
+    await waitFor(() => expect(line.textContent).toContain('2件を移動し、フォルダを0件作りました'));
+    expect(line.textContent).toContain('前回の自動整理');
+    expect(line.textContent).toContain('残りは次回');
+  });
+
   it('runs on the button and shows the counts, the moves and their folders', async () => {
     render(<Harness api={fakeApi()} />);
     fireEvent.click(screen.getByRole('button', { name: /フォルダに整理/ }));

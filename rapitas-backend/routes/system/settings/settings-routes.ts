@@ -33,8 +33,12 @@ import { readMergeBarrierEnabled } from '../../../services/scheduling/merge-barr
 import { fetchAvailableModels } from './model-fetcher';
 import { readPromptLanguage } from '../../../services/system/prompt-language-store';
 import { readRapiCharacter, readRapiProfile } from '../../../services/system/rapi-profile-store';
-import { noteMemoryEnabledOf } from '../../../services/notes/memory/note-memory-setting';
-import { applyNoteMemoryEnabled } from './settings-note-memory';
+import {
+  applyNoteSettings,
+  noteSettingsFor,
+  saveWithNoteOrganizeSchedule,
+} from './settings-note-fields';
+import { saveSettingsRow } from './settings-row-save';
 
 const log = createLogger('routes:settings');
 
@@ -54,7 +58,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
 
     return {
       ...settings,
-      noteMemoryEnabled: noteMemoryEnabledOf(settings as Record<string, unknown>),
+      ...(await noteSettingsFor(settings as Record<string, unknown>)),
       autoRestartOnMergedCode: readAutoRestartEnabled(),
       retroReviewEnabled: readRetroReviewEnabled(),
       uiLocale: readPromptLanguage(),
@@ -81,51 +85,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
   .patch(
     '/',
     async ({ body, set }) => {
-      const {
-        developerModeDefault,
-        aiTaskAnalysisDefault,
-        autoResumeInterruptedTasks,
-        autoExecuteAfterCreate,
-        autoGenerateTitle,
-        autoGenerateTitleDelay,
-        autoCreateAfterTitleGeneration,
-        autoApprovePlan,
-        autoComplexityAnalysis,
-        autoCreateFromBacklogLimit,
-        autoCommitDefault,
-        autoCreatePRDefault,
-        autoMergePRDefault,
-        mergeCommitThresholdDefault,
-        defaultAiProvider,
-        defaultCategoryId,
-        activeMode,
-        ollamaUrl,
-        ollamaDefaultModel,
-        titleGenerationProvider,
-        skipAgentPermissionPrompts,
-      } = body as {
-        developerModeDefault?: boolean;
-        aiTaskAnalysisDefault?: boolean;
-        autoResumeInterruptedTasks?: boolean;
-        autoExecuteAfterCreate?: boolean;
-        autoGenerateTitle?: boolean;
-        autoGenerateTitleDelay?: number;
-        autoCreateAfterTitleGeneration?: boolean;
-        autoApprovePlan?: boolean;
-        autoComplexityAnalysis?: boolean;
-        autoCreateFromBacklogLimit?: number;
-        autoCommitDefault?: boolean;
-        autoCreatePRDefault?: boolean;
-        autoMergePRDefault?: boolean;
-        mergeCommitThresholdDefault?: number;
-        defaultAiProvider?: string;
-        defaultCategoryId?: number;
-        activeMode?: string;
-        ollamaUrl?: string;
-        ollamaDefaultModel?: string;
-        titleGenerationProvider?: string | null;
-        skipAgentPermissionPrompts?: boolean;
-      };
+      const { ollamaUrl } = body as { ollamaUrl?: string };
 
       // NOTE: ollamaUrl is fetched server-side (see services/local-llm,
       // services/ai/model-discovery/probes/ollama-probe.ts) — without this
@@ -140,70 +100,21 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
       }
 
       try {
-        let settings = await prisma.userSettings.findFirst();
-        if (!settings) {
-          settings = await prisma.userSettings.create({
-            data: {
-              developerModeDefault: developerModeDefault ?? false,
-              aiTaskAnalysisDefault: aiTaskAnalysisDefault ?? false,
-              autoResumeInterruptedTasks: autoResumeInterruptedTasks ?? false,
-              autoExecuteAfterCreate: autoExecuteAfterCreate ?? false,
-              autoGenerateTitle: autoGenerateTitle ?? false,
-              ...(autoGenerateTitleDelay !== undefined && { autoGenerateTitleDelay }),
-              autoCreateAfterTitleGeneration: autoCreateAfterTitleGeneration ?? false,
-              autoApprovePlan: autoApprovePlan ?? false,
-              ...(autoComplexityAnalysis !== undefined && { autoComplexityAnalysis }),
-              ...(autoCreateFromBacklogLimit !== undefined && { autoCreateFromBacklogLimit }),
-              ...(autoCommitDefault !== undefined && { autoCommitDefault }),
-              ...(autoCreatePRDefault !== undefined && { autoCreatePRDefault }),
-              ...(autoMergePRDefault !== undefined && { autoMergePRDefault }),
-              ...(mergeCommitThresholdDefault !== undefined && { mergeCommitThresholdDefault }),
-              ...(defaultCategoryId !== undefined && { defaultCategoryId }),
-              ...(activeMode !== undefined && { activeMode }),
-              ...(ollamaUrl !== undefined && { ollamaUrl }),
-              ...(ollamaDefaultModel !== undefined && { ollamaDefaultModel }),
-              ...(titleGenerationProvider !== undefined && { titleGenerationProvider }),
-            },
-          });
-        } else {
-          settings = await prisma.userSettings.update({
-            where: { id: settings.id },
-            data: {
-              ...(developerModeDefault !== undefined && { developerModeDefault }),
-              ...(aiTaskAnalysisDefault !== undefined && { aiTaskAnalysisDefault }),
-              ...(autoResumeInterruptedTasks !== undefined && { autoResumeInterruptedTasks }),
-              ...(autoExecuteAfterCreate !== undefined && { autoExecuteAfterCreate }),
-              ...(autoGenerateTitle !== undefined && { autoGenerateTitle }),
-              ...(autoGenerateTitleDelay !== undefined && { autoGenerateTitleDelay }),
-              ...(autoCreateAfterTitleGeneration !== undefined && {
-                autoCreateAfterTitleGeneration,
-              }),
-              ...(autoApprovePlan !== undefined && { autoApprovePlan }),
-              ...(autoComplexityAnalysis !== undefined && { autoComplexityAnalysis }),
-              ...(autoCreateFromBacklogLimit !== undefined && { autoCreateFromBacklogLimit }),
-              ...(autoCommitDefault !== undefined && { autoCommitDefault }),
-              ...(autoCreatePRDefault !== undefined && { autoCreatePRDefault }),
-              ...(autoMergePRDefault !== undefined && { autoMergePRDefault }),
-              ...(mergeCommitThresholdDefault !== undefined && { mergeCommitThresholdDefault }),
-              ...(defaultAiProvider !== undefined && { defaultAiProvider }),
-              ...(defaultCategoryId !== undefined && { defaultCategoryId }),
-              ...(activeMode !== undefined && { activeMode }),
-              ...(ollamaUrl !== undefined && { ollamaUrl }),
-              ...(ollamaDefaultModel !== undefined && { ollamaDefaultModel }),
-              ...(titleGenerationProvider !== undefined && { titleGenerationProvider }),
-              ...(skipAgentPermissionPrompts !== undefined && { skipAgentPermissionPrompts }),
-            },
-          });
-        }
+        // NOTE: The body save moved to settings-row-save.ts unchanged; a PATCH that
+        // carries noteOrganizeScheduledEnabled runs it in one transaction with that
+        // write, so a failed write of the setting keeps none of the body (nav78 §1.5).
+        const extraBody = body as UserSettingsUpdateBody;
+        const settings = await saveWithNoteOrganizeSchedule(extraBody, (db) =>
+          saveSettingsRow(db, body),
+        );
 
         // NOTE: Moved to settings-extra-fields.ts — cast-written columns pending
         // client regen (restartOnAutoRunDry / verifyRepairLimit /
         // workflowDisabledGlobally) plus the file-backed autoRestartOnMergedCode
         // toggle, which has no Prisma column at all.
-        const extraBody = body as UserSettingsUpdateBody;
         const settingsRef = settings as Record<string, unknown>;
         await applyPendingClientColumns(settings.id, extraBody, settingsRef);
-        await applyNoteMemoryEnabled(settings.id, extraBody, settingsRef);
+        await applyNoteSettings(settings.id, extraBody, settingsRef);
         applyAutoRestartOnMergedCode(extraBody, settingsRef);
         applyRetroReviewEnabled(extraBody, settingsRef);
         applyMergeBarrierEnabled(extraBody, settingsRef);

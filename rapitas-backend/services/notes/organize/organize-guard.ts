@@ -4,8 +4,8 @@
  * The in-process "a run is in progress" guard of the folder organizer
  * (nav78 §3.5 重複防止), one per workspace, shared by every trigger: the
  * manual route answers 409 `organize_running` when it cannot take it, and
- * the stage-3 scheduled step is meant to skip the workspace (no run record)
- * through the same `tryStartOrganize`.
+ * the scheduled step (organize-scheduled) skips the workspace for that tick
+ * (no run record) through the same `tryStartOrganize`.
  *
  * Scope is this process only — the backend runs as one process (the desktop
  * app starts one backend). Two processes on one database are not covered;
