@@ -26,11 +26,7 @@ import {
   loadPlacementLookup,
   type PlacementLookup,
 } from '../notes/placement/describe-placement';
-import {
-  isPassableContent,
-  noteDocCodes,
-  versionMark,
-} from '../notes/memory/note-lexical-index';
+import { isPassableContent, noteDocCodes, versionMark } from '../notes/memory/note-lexical-index';
 import { MIN_EXCERPT_CHARS, RECHECK_PREFETCH } from './copilot-note-memory-config';
 import { buildNoteContext, cutExcerpt, type NoteContextEntry } from './copilot-note-context';
 import { scoreNote, themeBonus } from './copilot-note-scoring';
@@ -286,10 +282,7 @@ export async function finalizeNoteMemory(
  * @param count - Notes to keep / 残す件数
  * @returns The trimmed selection / 末尾を落とした選択
  */
-export function keepFirstNotes(
-  selection: NoteMemorySelection,
-  count: number,
-): NoteMemorySelection {
+export function keepFirstNotes(selection: NoteMemorySelection, count: number): NoteMemorySelection {
   if (count >= selection.entries.length) return selection;
   const entries = selection.entries.slice(0, Math.max(0, count));
   return {

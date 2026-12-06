@@ -12,7 +12,11 @@ import { prepareLexicalQuery, scoreDocument, toBigramCodes } from '../memory/rec
 import type { NoteLexicalIndex } from '../notes/memory/note-lexical-index';
 import { describePlacement, type PlacementLookup } from '../notes/placement/describe-placement';
 import type { PlacementColumns } from '../notes/placement/placement-types';
-import { MIN_QUERY_BIGRAMS, PREVIOUS_TURN_WEIGHT, SAME_THEME_BONUS } from './copilot-note-memory-config';
+import {
+  MIN_QUERY_BIGRAMS,
+  PREVIOUS_TURN_WEIGHT,
+  SAME_THEME_BONUS,
+} from './copilot-note-memory-config';
 
 /** One query the notes are matched against. */
 export interface NoteQuery {
