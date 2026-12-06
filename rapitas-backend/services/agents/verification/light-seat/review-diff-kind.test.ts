@@ -106,6 +106,53 @@ describe('classifyDiffFile', () => {
     const eof = '@@ -1 +1 @@\n-  "a": "1"\n\\ No newline at end of file\n+  "a": "2"';
     expect(kindOf(path, 'modified', eof)).toBe('message-fragment');
   });
+
+  // Same key name, different parent object, one contiguous change block.
+  it.each([
+    [
+      'a.title を削除し b.title を追加',
+      [
+        '-    "title": "A"',
+        '-  },',
+        '-  "b": {',
+        '-    "x": "1"',
+        '+    "x": "1"',
+        '+  },',
+        '+  "b": {',
+        '+    "title": "A"',
+      ],
+    ],
+    [
+      'errors.required を削除し labels.required を追加',
+      ['-    "required": "R"', '+  },', '+  "labels": {', '+    "required": "R"'],
+    ],
+    [
+      'ルートの title を削除し dialog 内に title を追加',
+      ['-  "title": "T",', '-  "dialog": {', '+  "dialog": {', '+    "title": "T",'],
+    ],
+    [
+      '同じ字下げで別の階層へ移す',
+      ['-    "title": "A"', '+  },', '+  "b": {', '+    "title": "A"'],
+    ],
+    ['字下げだけが違う同名キー', ['-  "title": "T",', '+    "title": "T",']],
+    ['親キーの名前の変更', ['-  "errors": {', '+  "labels": {']],
+    ['値がオブジェクトに変わる', ['-  "title": "T",', '+  "title": { "x": "T" },']],
+    ['1行に2エントリ', ['-  "a": "1", "b": "2"', '+  "a": "1", "c": "2"']],
+    ['配列の要素の削除', ['-    "one",']],
+    ['変更行がない', [' Binary files differ']],
+  ])('文言の断片: %s は code', (_label, lines) => {
+    const path = 'rapitas-frontend/messages/fragments/ja/02-task.json';
+    expect(kindOf(path, 'modified', ['@@ -1 +1 @@', ...lines].join('\n'))).toBe('code');
+  });
+
+  it('文言の断片: 値の変更、キーの追記、追加ファイルは軽い', () => {
+    const path = 'rapitas-frontend/messages/fragments/ja/02-task.json';
+    const appended =
+      '@@ -1 +1,2 @@\r\n-    "a": "{n}件"\r\n+    "a": "{n} 件",\r\n+    "b": "\\"x\\""';
+    expect(kindOf(path, 'modified', appended)).toBe('message-fragment');
+    const created = '@@ -0,0 +1,3 @@\n+{\n+  "a": { "b": "c" }\n+}';
+    expect(kindOf(path, 'added', created)).toBe('message-fragment');
+  });
 });
 
 describe('classifyReviewDiff', () => {

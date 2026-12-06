@@ -37,30 +37,49 @@ export interface ReviewDiffClassification {
 /** Agent rule documents and the knowledge base change how gates behave. */
 const RULE_DOC_RE = /(^|\/)(\.claude\/|docs\/ai-kb\/|(agents|claude)\.md$)/;
 const FRAGMENT_RE = /(^|\/)rapitas-frontend\/messages\/fragments\/(ja|en)\/[^/]+\.json$/;
-const JSON_KEY_RE = /"((?:[^"\\]|\\.)*)"\s*:/g;
+/** One whole line holding exactly one string entry: indentation, key, value. */
+const STRING_ENTRY_RE =
+  /^([ \t]*"(?:[^"\\]|\\.)*")[ \t]*:[ \t]*"(?:[^"\\]|\\.)*"[ \t]*,?[ \t]*\r?$/;
 
 /**
- * Whether any contiguous change block removes a message key more often than it
- * adds it. Counted per block, not per patch: the same key name added in another
- * section must not cancel a removal here.
+ * Whether an edit to an existing fragment only changes string entries in place,
+ * keeping every key it touches.
+ *
+ * NOTE: A patch does not show which object a key belongs to, so a key removed in
+ * one object and added in another (same block, same name) cannot be told from a
+ * value edit by counting names. Instead every changed line must be a single
+ * string entry (or blank): then no brace, array or nesting line changed, the
+ * removed and added entries of one contiguous block sit between the same context
+ * lines — in the same object — and per-block balance by indentation + key is
+ * exact. Anything else is 'code'.
  */
-function removesKeys(patch: string): boolean {
+function editsStringEntriesOnly(patch: string): boolean {
   const balance = new Map<string, number>();
+  let changed = 0;
   const blockRemoves = () => [...balance.values()].some((n) => n < 0);
   for (const line of patch.split('\n')) {
     // "\ No newline at end of file" sits between the two sides of one edit.
     if (line.startsWith('---') || line.startsWith('+++') || line.startsWith('\\')) continue;
     const delta = line.startsWith('-') ? -1 : line.startsWith('+') ? 1 : 0;
     if (delta === 0) {
-      if (blockRemoves()) return true;
+      if (blockRemoves()) return false;
       balance.clear();
       continue;
     }
-    for (const m of line.matchAll(JSON_KEY_RE)) {
-      balance.set(m[1], (balance.get(m[1]) ?? 0) + delta);
-    }
+    const body = line.slice(1);
+    if (body.trim() === '') continue;
+    const entry = STRING_ENTRY_RE.exec(body);
+    if (!entry) return false;
+    changed += 1;
+    balance.set(entry[1], (balance.get(entry[1]) ?? 0) + delta);
   }
-  return blockRemoves();
+  return changed > 0 && !blockRemoves();
+}
+
+/** A new file removes nothing; an edit must keep every key it touches. */
+function isLightFragmentChange(file: ReviewDiffFile): boolean {
+  if (!file.patch) return false;
+  return file.status === 'added' || editsStringEntriesOnly(file.patch);
 }
 
 /**
@@ -80,7 +99,7 @@ export function classifyDiffFile(file: ReviewDiffFile): ReviewDiffKind {
   if (path.includes(' => ') || path.includes(' -> ')) return 'code';
   if (isGeneratedArtifact(path)) return 'generated';
   if (isCoverageTestFile(path)) return 'test';
-  if (FRAGMENT_RE.test(path) && file.patch && !removesKeys(file.patch)) return 'message-fragment';
+  if (FRAGMENT_RE.test(path) && isLightFragmentChange(file)) return 'message-fragment';
   return lower.endsWith('.md') ? 'docs' : 'code';
 }
 
