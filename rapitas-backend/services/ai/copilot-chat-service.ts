@@ -33,6 +33,7 @@ import {
   type NoteMemorySelection,
   type NoteReference,
 } from './copilot-note-memory';
+import { fitNotesToCliPrompt } from './copilot-note-fit';
 import { isExplicitNoteRequest } from './copilot-note-memory-config';
 import {
   copilotCacheKey,
@@ -200,7 +201,9 @@ export async function sendCopilotMessage(
   const rechecked = notePlan
     ? await safely('re-check', () => finalizeNoteMemory(notePlan, noteDeps))
     : null;
-  const notes = rechecked;
+  // The CLI route cuts an over-long input from the tail; a note that would
+  // not reach the model whole must not be in the references either.
+  const notes = rechecked ? fitNotesToCliPrompt(rechecked, render) : null;
   const references = notes?.references ?? [];
   const { prompt: finalPrompt, messages, systemPrompt } = render(notes);
   const finalize = (reply: string) =>
