@@ -3,9 +3,11 @@
  * NoteOrganizeBar
  *
  * 「フォルダに整理」 on the /notes page (nav78 §3.7): the button, the result of
- * the run just made (「N件を移動し、フォルダをM件作りました」, the moved notes
- * with their folders, and 「残りは次回の整理で扱います」 when something was
- * skipped, failed or carried over), and otherwise the latest run.
+ * the run just made (「N件を移動し、フォルダをM件作りました」, every moved note
+ * with its folder, and 「残りは次回の整理で扱います」 when something was
+ * skipped, failed or carried over), and otherwise the latest run. A run the
+ * server stopped after consecutive write failures (status `failed`, §3.5) is
+ * shown as a failure, with what it wrote before stopping.
  *
  * Not responsible for calling the server — see useNoteOrganize.
  */
@@ -13,9 +15,6 @@ import { useTranslations } from 'next-intl';
 import { FolderInput, X } from 'lucide-react';
 import { hasLeftovers } from './note-organize-api';
 import type { NoteOrganizeState } from './useNoteOrganize';
-
-/** Moved notes listed before the rest is summarised as a count. */
-const MAX_LISTED = 50;
 
 /** The date of a run as the page shows it (local date and time). */
 function formatRunDate(iso: string): string {
@@ -36,12 +35,24 @@ interface Props {
 export default function NoteOrganizeBar({ organize }: Props) {
   const t = useTranslations('notes.organize');
   const { running, result, lastRun, failure } = organize;
+  const aborted = result?.status === 'failed';
 
   const lastLine = (() => {
     if (!lastRun) return null;
     const date = formatRunDate(lastRun.startedAt);
     if (lastRun.status === 'running') return t('lastRunRunning', { date });
-    if (lastRun.status === 'failed') return t('lastRunFailed', { date });
+    if (lastRun.status === 'failed') {
+      // A run aborted after writing some moves keeps them (§3.5); say how many.
+      const wrote = lastRun.movedCount > 0 || lastRun.createdFolders > 0;
+      const line = wrote
+        ? t('lastRunFailedCounts', {
+            date,
+            moved: lastRun.movedCount,
+            created: lastRun.createdFolders,
+          })
+        : t('lastRunFailed', { date });
+      return hasLeftovers(lastRun) ? `${line} ${t('leftover')}` : line;
+    }
     const line = t('lastRun', {
       date,
       moved: lastRun.movedCount,
@@ -79,9 +90,21 @@ export default function NoteOrganizeBar({ organize }: Props) {
       {result && (
         <div className="mt-2 rounded-lg border border-indigo-100 dark:border-indigo-900 bg-white dark:bg-zinc-800 p-3">
           <div className="flex items-start justify-between gap-2">
-            <p className="font-medium text-zinc-800 dark:text-zinc-100" role="status">
-              {t('result', { moved: result.moved.length, created: result.createdFolders.length })}
-            </p>
+            {aborted ? (
+              <div role="alert" className="text-red-600 dark:text-red-400">
+                <p className="font-medium">{t('aborted')}</p>
+                <p>
+                  {t('abortedResult', {
+                    moved: result.moved.length,
+                    created: result.createdFolders.length,
+                  })}
+                </p>
+              </div>
+            ) : (
+              <p className="font-medium text-zinc-800 dark:text-zinc-100" role="status">
+                {t('result', { moved: result.moved.length, created: result.createdFolders.length })}
+              </p>
+            )}
             <button
               type="button"
               onClick={organize.dismiss}
@@ -92,17 +115,15 @@ export default function NoteOrganizeBar({ organize }: Props) {
             </button>
           </div>
           {result.moved.length > 0 && (
+            // NOTE: every move is listed (review stage2-C must-fix 2). A run writes
+            // at most MOVE_CAP (100) moves, so the scrolling list stays bounded;
+            // cutting it at 50 hid where the rest went.
             <ul className="mt-2 max-h-48 overflow-y-auto space-y-0.5" aria-label={t('movedList')}>
-              {result.moved.slice(0, MAX_LISTED).map((m) => (
+              {result.moved.map((m) => (
                 <li key={m.noteId} className="truncate">
                   {t('movedItem', { title: m.title || t('untitled'), folder: m.folderName })}
                 </li>
               ))}
-              {result.moved.length > MAX_LISTED && (
-                <li className="text-zinc-400">
-                  {t('moreMoved', { count: result.moved.length - MAX_LISTED })}
-                </li>
-              )}
             </ul>
           )}
           {hasLeftovers(result) && (

@@ -6,7 +6,10 @@
  * shown on open, a run's result 「N件を移動し、フォルダをM件作りました」 with
  * the moved notes and their folders, 「残りは次回の整理で扱います」 only when
  * something was skipped, failed or carried over, the 409 refusal, and the
- * note list reloaded after a run that moved notes.
+ * note list reloaded after a run that moved notes. Also: a run aborted after
+ * consecutive failures (status `failed`) shown as a failure with what it
+ * wrote, every move of a 100-move run listed, and the previous result closed
+ * when a new run starts.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -129,5 +132,68 @@ describe('NoteOrganizeBar (dummy data)', () => {
     render(<Harness api={fakeApi({ latest: async () => ({ ...LAST_RUN, status: 'failed' }) })} />);
     const line = await screen.findByTestId('note-organize-last');
     await waitFor(() => expect(line.textContent).toContain('完了できませんでした'));
+  });
+
+  it('shows an aborted run as a failure with what it wrote and the rest for next time', async () => {
+    const aborted: OrganizeResult = {
+      ...RESULT,
+      status: 'failed',
+      failedCount: 10,
+      deferredCount: 20,
+      deferredReasons: { aborted: 20 },
+    };
+    render(<Harness api={fakeApi({ run: async () => aborted })} />);
+    fireEvent.click(screen.getByRole('button', { name: /フォルダに整理/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('途中で打ち切りました');
+    expect(alert).toHaveTextContent('打ち切りまでに3件を移動し、フォルダを1件作りました');
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('list', { name: '移動したノート' })).toHaveTextContent(
+      '京都旅行の持ち物 → 旅行',
+    );
+    expect(screen.getByText('残りは次回の整理で扱います。')).toBeInTheDocument();
+  });
+
+  it('shows the counts written before an aborted latest run', async () => {
+    const latest = async () => ({ ...LAST_RUN, status: 'failed' as const, deferredCount: 20 });
+    render(<Harness api={fakeApi({ latest })} />);
+    const line = await screen.findByTestId('note-organize-last');
+    await waitFor(() => expect(line.textContent).toContain('完了できませんでした'));
+    expect(line.textContent).toContain('4件を移動し、フォルダを1件作りました');
+    expect(line.textContent).toContain('残りは次回の整理で扱います');
+  });
+
+  it('lists every move of a full run (the 100-move cap), not only the first 50', async () => {
+    const moved = Array.from({ length: 100 }, (_, i) => ({
+      noteId: `m${i}`,
+      title: `メモ${i + 1}`,
+      folderName: i < 60 ? '旅行' : '家計',
+    }));
+    render(<Harness api={fakeApi({ run: async () => ({ ...RESULT, moved }) })} />);
+    fireEvent.click(screen.getByRole('button', { name: /フォルダに整理/ }));
+    const list = await screen.findByRole('list', { name: '移動したノート' });
+    expect(list.querySelectorAll('li')).toHaveLength(100);
+    expect(list).toHaveTextContent('メモ51 → 旅行');
+    expect(list).toHaveTextContent('メモ100 → 家計');
+  });
+
+  it('closes the previous result when a new run starts, so a refusal is not shown beside it', async () => {
+    let call = 0;
+    const run = async (): Promise<OrganizeResult> => {
+      call += 1;
+      if (call === 1) return RESULT;
+      throw new NoteOrganizeError(409, 'organize_running');
+    };
+    render(<Harness api={fakeApi({ run })} />);
+    const button = screen.getByRole('button', { name: /フォルダに整理/ });
+    fireEvent.click(button);
+    expect(await screen.findByRole('status')).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('自動整理を実行中です');
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('list', { name: '移動したノート' })).toBeNull();
+    // With the card closed, the latest-run line is back.
+    const line = screen.getByTestId('note-organize-last');
+    await waitFor(() => expect(line.textContent).toContain('前回の自動整理'));
   });
 });

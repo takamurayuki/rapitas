@@ -58,6 +58,10 @@ export function useNoteOrganize(api: NoteOrganizeApi = noteOrganizeApi): NoteOrg
   const organize = useCallback(async () => {
     setRunning(true);
     setFailure(null);
+    // NOTE: the previous result card closes as the new run starts (review
+    // stage2-C should-fix), so a refusal or failure is never shown beside an
+    // older success as if it were this run's.
+    setResult(null);
     try {
       const next = await api.run();
       setResult(next);
