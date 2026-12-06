@@ -39,18 +39,28 @@ const RULE_DOC_RE = /(^|\/)(\.claude\/|docs\/ai-kb\/|(agents|claude)\.md$)/;
 const FRAGMENT_RE = /(^|\/)rapitas-frontend\/messages\/fragments\/(ja|en)\/[^/]+\.json$/;
 const JSON_KEY_RE = /"((?:[^"\\]|\\.)*)"\s*:/g;
 
-/** Whether any message key appears more often on removed lines than on added ones. */
+/**
+ * Whether any contiguous change block removes a message key more often than it
+ * adds it. Counted per block, not per patch: the same key name added in another
+ * section must not cancel a removal here.
+ */
 function removesKeys(patch: string): boolean {
   const balance = new Map<string, number>();
+  const blockRemoves = () => [...balance.values()].some((n) => n < 0);
   for (const line of patch.split('\n')) {
-    if (line.startsWith('---') || line.startsWith('+++')) continue;
+    // "\ No newline at end of file" sits between the two sides of one edit.
+    if (line.startsWith('---') || line.startsWith('+++') || line.startsWith('\\')) continue;
     const delta = line.startsWith('-') ? -1 : line.startsWith('+') ? 1 : 0;
-    if (delta === 0) continue;
+    if (delta === 0) {
+      if (blockRemoves()) return true;
+      balance.clear();
+      continue;
+    }
     for (const m of line.matchAll(JSON_KEY_RE)) {
       balance.set(m[1], (balance.get(m[1]) ?? 0) + delta);
     }
   }
-  return [...balance.values()].some((n) => n < 0);
+  return blockRemoves();
 }
 
 /**

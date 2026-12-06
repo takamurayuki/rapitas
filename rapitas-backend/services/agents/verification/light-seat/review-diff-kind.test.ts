@@ -95,6 +95,17 @@ describe('classifyDiffFile', () => {
       'message-fragment',
     );
   });
+
+  it('文言の断片: 離れた場所の同名キーの追加は、削除を相殺しない', () => {
+    const path = 'rapitas-frontend/messages/fragments/en/02-task.json';
+    const moved = '@@ -1,5 +1,5 @@\n-  "title": "A",\n   },\n   "other": {\n+  "title": "A",';
+    expect(kindOf(path, 'modified', moved)).toBe('code');
+    const twoHunks = '@@ -1 +0,0 @@\n-  "title": "A",\n@@ -9,0 +9 @@\n+  "title": "B",';
+    expect(kindOf(path, 'modified', twoHunks)).toBe('code');
+    // The end-of-file marker sits between the two sides of one edit.
+    const eof = '@@ -1 +1 @@\n-  "a": "1"\n\\ No newline at end of file\n+  "a": "2"';
+    expect(kindOf(path, 'modified', eof)).toBe('message-fragment');
+  });
 });
 
 describe('classifyReviewDiff', () => {
