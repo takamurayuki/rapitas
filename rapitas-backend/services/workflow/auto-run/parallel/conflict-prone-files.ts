@@ -146,6 +146,23 @@ export function globToSuffixRegex(glob: string): RegExp {
   return new RegExp(`(?:^|/)${body}$`);
 }
 
+const APPEND_ONLY_MANIFEST_RE =
+  /^(?:(?:rapitas-backend\/)?scripts\/)?(?:ci-gate-tests|sqlite-compat-tests|route-regression-tests)\.txt$/;
+
+/**
+ * Whether `file` is an append-only gate list (one test path per line).
+ *
+ * NOTE: Two tasks that each add a line to such a list do not collide in meaning, and git keeps
+ * both lines when they land in different places, so the overlap rules skip these files. The set
+ * is closed on purpose: a new manifest must be added here, not matched by `*-tests.txt`.
+ *
+ * @param file - Path, `/` or `\` separated / パス
+ * @returns True for the three gate lists / 追記専用リストならtrue
+ */
+export function isAppendOnlyManifest(file: string): boolean {
+  return APPEND_ONLY_MANIFEST_RE.test(file.replace(/\\/g, '/'));
+}
+
 /**
  * Whether `file` matches `glob`, also trying the glob without its package folder.
  *
