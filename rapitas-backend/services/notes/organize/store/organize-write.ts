@@ -4,20 +4,25 @@
  * The folder organizer's own writes (nav78 §3.5 1件の書き込み, 後始末):
  *
  * - One move: a conditional `updateMany` that re-checks the §3.1 target rule
- *   and the folderId / updatedAt read at evaluation time, writes only
- *   `folderId` plus that same `updatedAt` (so @updatedAt does not advance and
- *   `version` is untouched), and — in the same transaction — creates or
- *   updates the NoteAutoOrganization record and drops the carry-over row.
- *   Zero rows matched means a person (or anything else) got there first: the
- *   move is skipped, never forced.
- * - Removing a folder this run created that ended up empty.
+ *   — condition 8 included, as a relation filter on the note's
+ *   NoteAutoOrganization row — and the folderId / updatedAt read at
+ *   evaluation time, writes only `folderId` plus that same `updatedAt` (so
+ *   @updatedAt does not advance and `version` is untouched), and — in the
+ *   same transaction — creates or updates the NoteAutoOrganization record and
+ *   drops the carry-over row. Zero rows matched, or a record that no longer
+ *   names the folder the note was read in, means someone else got there
+ *   first: the move is skipped, never forced.
+ * - Settling a folder this run created: it stays only when at least
+ *   MIN_GROUP_SIZE of the organizer's notes are in it; an emptier one is
+ *   removed and the notes it holds go back to 未分類 with their records.
  *
  * Never goes through saveNote or placement-write: those are the client paths
  * whose moves set organizeExempt (§3.2 整理自身の書き込み).
  */
 import type { PrismaInstance, PrismaTx } from '../../note-record';
+import { MIN_GROUP_SIZE } from '../organize-config';
 import { detachCarryoversFromFolder } from '../organize-release';
-import { targetWhere, type SnapshotNote } from './organize-snapshot';
+import { placedByOrganizerWhere, targetWhere, type SnapshotNote } from './organize-snapshot';
 
 /** One move the run writes. */
 export interface MoveRequest {
@@ -27,6 +32,18 @@ export interface MoveRequest {
   folderCreated: boolean;
   runId: number;
   now: Date;
+}
+
+/** Thrown inside a transaction to roll it back when a re-check fails. */
+class RecheckFailed extends Error {
+  constructor() {
+    super('organizer re-check failed');
+    this.name = 'OrganizeRecheckFailed';
+  }
+}
+
+function isWriteConflict(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 'P2034';
 }
 
 /**
@@ -44,67 +61,128 @@ export async function writeMove(
   move: MoveRequest,
 ): Promise<'moved' | 'skipped'> {
   const { note, toFolderId, folderCreated, runId, now } = move;
-  return (await db.$transaction(async (tx: PrismaTx) => {
-    // A note in a folder is the organizer's to move only while its record
-    // still names that folder (§3.1 condition 8).
-    if (note.folderId !== null) {
-      const record = await tx.noteAutoOrganization.findFirst({
-        where: { noteId: note.id, folderId: note.folderId },
-        select: { noteId: true },
+  try {
+    return (await db.$transaction(async (tx: PrismaTx) => {
+      // NOTE: condition 8 rides on the note's own conditional update (review
+      // stage2-A must-fix 1). A separate read before it could not stop a
+      // record that changed between that read and the write.
+      const updated = await tx.note.updateMany({
+        where: {
+          id: note.id,
+          workspaceId,
+          folderId: note.folderId,
+          updatedAt: note.updatedAt,
+          ...targetWhere(),
+          ...placedByOrganizerWhere(note.folderId),
+        },
+        // NOTE: updatedAt is written back as read so @updatedAt does not move
+        // (§3.5): an organizer move is not an edit, and the content-conditional
+        // write keyed on updatedAt (version NULL rows) must not see a conflict.
+        data: { folderId: toFolderId, updatedAt: note.updatedAt },
       });
-      if (!record) return 'skipped';
-    }
-    const updated = await tx.note.updateMany({
-      where: {
-        id: note.id,
-        workspaceId,
-        folderId: note.folderId,
-        updatedAt: note.updatedAt,
-        ...targetWhere(),
-      },
-      // NOTE: updatedAt is written back as read so @updatedAt does not move
-      // (§3.5): an organizer move is not an edit, and the content-conditional
-      // write keyed on updatedAt (version NULL rows) must not see a conflict.
-      data: { folderId: toFolderId, updatedAt: note.updatedAt },
-    });
-    if (updated.count !== 1) return 'skipped';
-    const record = { folderId: toFolderId, folderCreated, runId, organizedAt: now };
-    const kept = await tx.noteAutoOrganization.updateMany({
-      where: { noteId: note.id },
-      data: record,
-    });
-    if (kept.count === 0) {
-      await tx.noteAutoOrganization.create({ data: { ...record, noteId: note.id, workspaceId } });
-    }
-    await tx.noteOrganizeCarryover.deleteMany({ where: { noteId: note.id } });
-    return 'moved';
-  })) as 'moved' | 'skipped';
+      if (updated.count !== 1) return 'skipped';
+      const record = { folderId: toFolderId, folderCreated, runId, organizedAt: now };
+      if (note.folderId !== null) {
+        // The record is rewritten only while it still names the folder the
+        // note was read in; the row lock this takes keeps condition 8 true up
+        // to the commit. Anything else rolls the move back as a skip.
+        const kept = await tx.noteAutoOrganization.updateMany({
+          where: { noteId: note.id, folderId: note.folderId },
+          data: record,
+        });
+        if (kept.count !== 1) throw new RecheckFailed();
+      } else {
+        const kept = await tx.noteAutoOrganization.updateMany({
+          where: { noteId: note.id },
+          data: record,
+        });
+        if (kept.count === 0) {
+          await tx.noteAutoOrganization.create({
+            data: { ...record, noteId: note.id, workspaceId },
+          });
+        }
+      }
+      await tx.noteOrganizeCarryover.deleteMany({ where: { noteId: note.id } });
+      return 'moved';
+    })) as 'moved' | 'skipped';
+  } catch (error) {
+    if (error instanceof RecheckFailed) return 'skipped';
+    throw error;
+  }
 }
 
+/** What settling a folder this run created did. */
+export interface FolderSettlement {
+  /** The folder was deleted. */
+  removed: boolean;
+  /** The organizer's notes it held, put back in 未分類 (always empty unless removed). */
+  reverted: string[];
+}
+
+const KEPT: FolderSettlement = { removed: false, reverted: [] };
+
 /**
- * Remove a folder this run created if it is still empty (§3.5 フォルダを作った
- * が移動できなかった場合). The emptiness check, the carry-over detach and the
- * delete are one transaction, so a note a person put in meanwhile keeps it.
+ * Settle a folder this run created (§3.5 フォルダを作ったが移動できなかった
+ * 場合, 冪等性): it stays when it holds at least MIN_GROUP_SIZE notes, or any
+ * note the organizer did not put there. Otherwise its notes (the organizer's,
+ * at most MIN_GROUP_SIZE − 1) go back to 未分類 — their records dropped,
+ * updatedAt kept — and the folder is deleted, with the carry-over rows bound
+ * for it detached, all in one Serializable transaction.
+ *
+ * NOTE: the delete itself re-checks that the folder holds no note (review
+ * stage2-A must-fix 2): a note filed between the read above and the delete
+ * keeps the folder, instead of being sent to 未分類 by the FK's SetNull. On
+ * PostgreSQL a filing that commits after this transaction's snapshot is
+ * refused as a serialization failure (P2034), which also keeps the folder.
  *
  * @param db - Client / クライアント
  * @param workspaceId - The workspace / ワークスペース
  * @param folderId - The folder / フォルダ
- * @returns true when the folder was removed / 消したら true
+ * @returns Whether it was removed, and which notes went back / 削除の有無と戻したノート
  */
-export async function removeIfEmpty(
+export async function settleCreatedFolder(
   db: PrismaInstance,
   workspaceId: number | null,
   folderId: number,
-): Promise<boolean> {
-  return (await db.$transaction(async (tx: PrismaTx) => {
-    const inside = await tx.note.findFirst({
+): Promise<FolderSettlement> {
+  const settle = async (tx: PrismaTx): Promise<FolderSettlement> => {
+    const inside = (await tx.note.findMany({
       where: { workspaceId, folderId },
-      select: { id: true },
-    });
-    if (inside) return false;
+      select: { id: true, updatedAt: true },
+    })) as { id: string; updatedAt: Date }[];
+    const ours = (await tx.noteAutoOrganization.findMany({
+      where: { workspaceId, folderId },
+      select: { noteId: true },
+    })) as { noteId: string }[];
+    const ourIds = new Set(ours.map((r) => r.noteId));
+    if (inside.length >= MIN_GROUP_SIZE || inside.some((n) => !ourIds.has(n.id))) return KEPT;
+    for (const n of inside) {
+      const back = await tx.note.updateMany({
+        where: {
+          id: n.id,
+          workspaceId,
+          folderId,
+          updatedAt: n.updatedAt,
+          ...placedByOrganizerWhere(folderId),
+        },
+        data: { folderId: null, updatedAt: n.updatedAt },
+      });
+      if (back.count !== 1) throw new RecheckFailed();
+    }
     await detachCarryoversFromFolder(tx, workspaceId, folderId);
     await tx.noteAutoOrganization.deleteMany({ where: { workspaceId, folderId } });
-    await tx.noteFolder.deleteMany({ where: { id: folderId, workspaceId } });
-    return true;
-  })) as boolean;
+    const gone = await tx.noteFolder.deleteMany({
+      where: { id: folderId, workspaceId, notes: { none: { workspaceId } } },
+    });
+    if (gone.count !== 1) throw new RecheckFailed();
+    return { removed: true, reverted: inside.map((n) => n.id) };
+  };
+  try {
+    return (await db.$transaction((tx: PrismaTx) => settle(tx), {
+      isolationLevel: 'Serializable',
+    })) as FolderSettlement;
+  } catch (error) {
+    if (error instanceof RecheckFailed || isWriteConflict(error)) return KEPT;
+    throw error;
+  }
 }

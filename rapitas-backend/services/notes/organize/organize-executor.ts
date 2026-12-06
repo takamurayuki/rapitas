@@ -15,6 +15,10 @@
  *   each note is re-checked against that folder under the θ / δ rule.
  * - ABORT_AFTER_CONSECUTIVE_FAILURES throws in a row among history-free moves
  *   stop the writes (`aborted`); what was written stays.
+ * - An exception escaping one item (e.g. the 409 re-check's read) fails that
+ *   item's notes only; the run goes on and its record is still finished.
+ * - A new folder the run-end settlement removed (fewer than MIN_GROUP_SIZE
+ *   notes stayed in it) takes its notes back out of `moved` (revertMoves).
  *
  * Every note gets at most one outcome per run: moved, skipped, failed, or one
  * carry-over reason (the first it hits).
@@ -72,6 +76,8 @@ export class OrganizeExecutor {
   skippedCount = 0;
   failedCount = 0;
   aborted = false;
+  /** Something outside any item threw; the run is recorded as failed. */
+  crashed = false;
   private readonly done = new Set<string>();
   private readonly carries = new Map<string, Carry>();
   private readonly groupStates: GroupState[];
@@ -97,9 +103,74 @@ export class OrganizeExecutor {
 
   /** Write the first half, then the second. */
   async run(): Promise<void> {
-    for (const item of this.plan.first) await this.runItem(item, 'first');
-    for (const item of this.plan.second) await this.runItem(item, 'second');
+    for (const item of [...this.plan.first, ...this.plan.second]) await this.runSafely(item);
     await this.writeCarries();
+  }
+
+  /**
+   * One item, with anything it throws kept to its own notes (review stage2-A
+   * must-fix 5): a group's unwritten notes take its reason (name_conflict
+   * after a 409), a lone move counts as failed.
+   */
+  private async runSafely(item: PlanItem): Promise<void> {
+    try {
+      await this.runItem(item);
+    } catch (error) {
+      this.count(`group_failed:${this.noteKind(error)}`);
+      if (item.kind === 'group') {
+        const state = this.groupStates[item.groupIndex];
+        state.reason = state.reason ?? 'naming_failed';
+        for (const n of this.plan.groups[item.groupIndex]) this.defer(n.features.id, state.reason);
+      } else if (!this.done.has(item.noteId) && !this.deferred.has(item.noteId)) {
+        this.done.add(item.noteId);
+        this.failedCount += 1;
+      }
+    }
+  }
+
+  /**
+   * Stop after something outside any item threw: every note not yet written
+   * or counted is `aborted`, and the run is recorded as failed.
+   *
+   * @param error - What was thrown / 例外
+   */
+  abortRest(error: unknown): void {
+    this.crashed = true;
+    this.count(`run_failed:${this.noteKind(error)}`);
+    for (const item of [...this.plan.first, ...this.plan.second]) {
+      const ids =
+        item.kind === 'group'
+          ? this.plan.groups[item.groupIndex].map((n) => n.features.id)
+          : [item.noteId];
+      for (const id of ids) this.defer(id, 'aborted');
+    }
+  }
+
+  /**
+   * Take back the moves into a new folder the settlement removed (§3.5
+   * 冪等性: a new folder stays only with MIN_GROUP_SIZE notes really in it).
+   * The notes went back to 未分類, so they are no longer moves; each is
+   * counted under one carry-over reason.
+   *
+   * NOTE: the reason is the first carry-over reason among the group's other
+   * notes in group order (the reason the group could not fill the folder:
+   * aborted, move_cap, retry_cap…); when those were all skipped or failed it
+   * is seed_failed — the group could not continue past its seed, its notes
+   * are re-evaluated next run, and no carry-over row is written.
+   *
+   * @param folderId - The removed folder / 消したフォルダ
+   * @param noteIds - Its notes put back in 未分類 / 未分類へ戻したノート
+   */
+  revertMoves(folderId: number, noteIds: string[]): void {
+    const index = this.groupStates.findIndex((g) => g.folderId === folderId);
+    const others = index < 0 ? [] : this.plan.groups[index].map((n) => n.features.id);
+    const reason =
+      others.map((id) => this.deferred.get(id)).find((r) => r !== undefined) ?? 'seed_failed';
+    const back = new Set(noteIds);
+    for (let i = this.moved.length - 1; i >= 0; i -= 1) {
+      if (back.has(this.moved[i].noteId)) this.moved.splice(i, 1);
+    }
+    for (const id of noteIds) this.deferred.set(id, reason);
   }
 
   private noteKind(error: unknown): string {
@@ -116,8 +187,8 @@ export class OrganizeExecutor {
     if (carry && (reason === 'move_cap' || reason === 'aborted')) this.carries.set(noteId, carry);
   }
 
-  private async runItem(item: PlanItem, half: 'first' | 'second'): Promise<void> {
-    if (item.kind === 'group') return this.runGroup(item.groupIndex, half);
+  private async runItem(item: PlanItem): Promise<void> {
+    if (item.kind === 'group') return this.runGroup(item.groupIndex);
     if (item.groupIndex === undefined) {
       await this.write(item.noteId, item.folderId, item.folderCreated, item.failCount > 0);
       return;
@@ -125,7 +196,7 @@ export class OrganizeExecutor {
     await this.runGroupMember(item);
   }
 
-  /** A history member of a group started in the first half. */
+  /** A member with a failure history of a group this run started (or tried to). */
   private async runGroupMember(item: PlannedMove): Promise<void> {
     const state = this.groupStates[item.groupIndex as number];
     const dest = state.dest.get(item.noteId);
@@ -201,7 +272,7 @@ export class OrganizeExecutor {
     for (const id of ids) this.defer(id, reason);
   }
 
-  private async runGroup(index: number, half: 'first' | 'second'): Promise<void> {
+  private async runGroup(index: number): Promise<void> {
     const group = this.plan.groups[index];
     const state = this.groupStates[index];
     const ids = group.map((n) => n.features.id);
@@ -228,7 +299,7 @@ export class OrganizeExecutor {
       folder = { id: created.id, name: created.name };
     } catch (error) {
       if (error instanceof NoteFolderError && error.code === 'folder_name_taken') {
-        return this.runNameConflict(index, name, half);
+        return this.runNameConflict(index, name);
       }
       this.count(`folder_create_failed:${this.noteKind(error)}`);
       return this.deferAll(ids, 'naming_failed', state);
@@ -245,9 +316,9 @@ export class OrganizeExecutor {
     }
     const carry = { folderId: folder.id, seedNoteId: seed };
     for (const member of group.slice(1)) {
-      // History members of a first-half group wait for the second half.
-      if (half === 'first' && member.hasHistory) continue;
-      await this.write(member.features.id, folder.id, true, member.hasHistory, { carry });
+      // Members with a history are their own second-half items (organize-plan).
+      if (member.hasHistory) continue;
+      await this.write(member.features.id, folder.id, true, false, { carry });
     }
   }
 
@@ -255,7 +326,7 @@ export class OrganizeExecutor {
    * The generated name is taken (§3.3 同名の扱い): only the notes that meet the
    * θ / δ rule for that existing folder go in, as ordinary assignments.
    */
-  private async runNameConflict(index: number, name: string, half: 'first' | 'second') {
+  private async runNameConflict(index: number, name: string) {
     const group = this.plan.groups[index];
     const state = this.groupStates[index];
     state.reason = 'name_conflict';
@@ -274,8 +345,8 @@ export class OrganizeExecutor {
       }
       this.folderNames.set(existing.id, existing.name);
       state.dest.set(id, { folderId: existing.id, created: false });
-      if (half === 'first' && member.hasHistory) continue;
-      await this.write(id, existing.id, false, member.hasHistory);
+      if (member.hasHistory) continue;
+      await this.write(id, existing.id, false, false);
     }
   }
 

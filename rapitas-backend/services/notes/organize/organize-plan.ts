@@ -9,8 +9,10 @@
  *   their record's runId, (b) moves to existing folders by fit, (c) new-folder
  *   groups in their creation order;
  * - second half (failure history): the same items with failCount ≥ 1, fewest
- *   failures first, then the first-half order; a group whose seed has a
- *   history is started here as a whole.
+ *   failures first per note, then the first-half order. A group whose seed has
+ *   a history is started here (seed, then its history-free notes); each of its
+ *   notes with a history is its own item at that note's failCount, never
+ *   before the seed's turn.
  *
  * Groups past the per-run folder cap are not planned (`folder_cap`), held
  * notes are not planned (`failure_held`).
@@ -38,6 +40,8 @@ export interface PlannedMove {
   /** The destination was created by the organizer for this note's group. */
   folderCreated: boolean;
   failCount: number;
+  /** Second-half order: failCount, or the seed's when that is higher (a member waits for its seed). */
+  turn: number;
   rank: number;
   /** Set when the destination is a group this run creates (index into groups). */
   groupIndex?: number;
@@ -49,6 +53,7 @@ export interface PlannedGroup {
   groupIndex: number;
   /** The seed's failCount (0 = started in the first half). */
   failCount: number;
+  turn: number;
   rank: number;
 }
 
@@ -135,6 +140,7 @@ export async function buildOrganizePlan(
       folderId: c.folderId,
       folderCreated: true,
       failCount: failCount(c.noteId),
+      turn: failCount(c.noteId),
       rank: rank++,
     });
   }
@@ -145,6 +151,7 @@ export async function buildOrganizePlan(
       folderId: a.folderId,
       folderCreated: false,
       failCount: failCount(a.noteId),
+      turn: failCount(a.noteId),
       rank: rank++,
     });
   }
@@ -154,18 +161,22 @@ export async function buildOrganizePlan(
     .flatMap((g) => g.notes.map((n) => n.features.id));
   groups.forEach((group, groupIndex) => {
     const seedFails = failCount(group[0].features.id);
-    all.push({ kind: 'group', groupIndex, failCount: seedFails, rank: rank++ });
-    // A group started in the first half writes its history-free notes there;
-    // its notes with a history wait for the second half, to the same folder.
-    if (seedFails > 0) return;
+    all.push({ kind: 'group', groupIndex, failCount: seedFails, turn: seedFails, rank: rank++ });
+    // The group item writes the seed and the history-free notes. Each note
+    // with a history is its own second-half item, to the same folder.
+    // NOTE: ordered by the note's own failCount (review stage2-A must-fix 4),
+    // not pulled forward with a seed that failed fewer times; `turn` only
+    // keeps it from coming before the seed's group is started.
     for (const member of group.slice(1)) {
       if (!member.hasHistory) continue;
+      const own = failCount(member.features.id);
       all.push({
         kind: 'move',
         noteId: member.features.id,
         folderId: -1,
         folderCreated: true,
-        failCount: failCount(member.features.id),
+        failCount: own,
+        turn: Math.max(own, seedFails),
         rank: rank++,
         groupIndex,
       });
@@ -174,7 +185,7 @@ export async function buildOrganizePlan(
   const first = all.filter((i) => i.failCount === 0);
   const second = all
     .filter((i) => i.failCount > 0)
-    .sort((a, b) => a.failCount - b.failCount || a.rank - b.rank);
+    .sort((a, b) => a.turn - b.turn || a.rank - b.rank);
   return {
     notes,
     groups,

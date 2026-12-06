@@ -156,7 +156,8 @@ export function targetKind(note: SnapshotNote, snapshot: OrganizeSnapshot): Targ
 
 /**
  * The §3.1 conditions a move re-checks in its own `updateMany` (the
- * workspace, the read folderId and updatedAt are added by the writer).
+ * workspace, the read folderId and updatedAt, and condition 8 through
+ * placedByOrganizerWhere are added by the writer).
  *
  * @returns A `where` fragment / where 条件の断片
  */
@@ -170,6 +171,18 @@ export function targetWhere() {
     categoryId: null,
     organizeExempt: false,
   };
+}
+
+/**
+ * §3.1 condition 8 as a `where` fragment of the move itself: a note read in a
+ * folder is the organizer's to move only while its NoteAutoOrganization row
+ * still names that folder. Nothing is added for a note read in 未分類.
+ *
+ * @param folderId - The folder the note was read in (null = 未分類) / 評価時のフォルダ
+ * @returns A `where` fragment / where 条件の断片
+ */
+export function placedByOrganizerWhere(folderId: number | null) {
+  return folderId === null ? {} : { autoOrganization: { is: { folderId } } };
 }
 
 /**

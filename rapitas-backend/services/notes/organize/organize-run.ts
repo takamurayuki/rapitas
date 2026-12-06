@@ -8,8 +8,10 @@
  *
  * Result values (§3.5 結果の値):
  * - failed — the plan could not be made (all counts 0), or the writes were
- *   aborted after consecutive failures (counts so far + `aborted`). Always
- *   with an errorSummary.
+ *   aborted after consecutive failures (counts so far + `aborted`), or the
+ *   writes stopped on an unexpected exception (likewise). Always with an
+ *   errorSummary. Once the plan exists, the settlement of the new folders and
+ *   the record's finish always run.
  * - partial — ran to the end with any skip, failure or carry-over.
  * - succeeded — ran to the end with none.
  *
@@ -33,7 +35,7 @@ import {
   finishRunRecord,
   type DeferredReasons,
 } from './organize-record';
-import { loadOrganizeSnapshot, removeIfEmpty } from './store';
+import { loadOrganizeSnapshot, settleCreatedFolder } from './store';
 
 const logger = createLogger('notes:organize');
 
@@ -127,16 +129,25 @@ export async function runNoteOrganize(
     throw new OrganizePlanError(runId, error);
   }
 
-  await executor.run();
+  try {
+    await executor.run();
+  } catch (error) {
+    // NOTE: the moves so far stay; the clean-up and the record below must
+    // still run so the row never stays `running` (review stage2-A must-fix 5).
+    logger.warn({ err: error, runId, workspaceId }, 'folder organize writes stopped');
+    executor.abortRest(error);
+  }
   const createdFolders: { id: number; name: string }[] = [];
   for (const folder of executor.createdFolders) {
     let removed = false;
     try {
-      removed = await removeIfEmpty(db, workspaceId, folder.id);
+      const settled = await settleCreatedFolder(db, workspaceId, folder.id);
+      removed = settled.removed;
+      if (removed) executor.revertMoves(folder.id, settled.reverted);
     } catch (error) {
-      // A leftover empty folder is harmless: it has no notes and no fit.
-      executor.errorKinds.set('empty_folder_cleanup_failed', 1);
-      logger.warn({ err: error, runId, folderId: folder.id }, 'empty folder not removed');
+      // A leftover folder is harmless: next run re-evaluates against it.
+      executor.errorKinds.set('new_folder_settle_failed', 1);
+      logger.warn({ err: error, runId, folderId: folder.id }, 'new folder not settled');
     }
     if (!removed) createdFolders.push(folder);
   }
@@ -146,7 +157,8 @@ export async function runNoteOrganize(
     deferredReasons[reason] = (deferredReasons[reason] ?? 0) + 1;
   }
   const leftovers = executor.skippedCount + executor.failedCount + deferredTotal(deferredReasons);
-  const status = executor.aborted ? 'failed' : leftovers > 0 ? 'partial' : 'succeeded';
+  const stopped = executor.aborted || executor.crashed;
+  const status = stopped ? 'failed' : leftovers > 0 ? 'partial' : 'succeeded';
   const outcome = {
     status,
     movedCount: executor.moved.length,
