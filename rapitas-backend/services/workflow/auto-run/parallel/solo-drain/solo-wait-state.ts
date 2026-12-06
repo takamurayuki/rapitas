@@ -9,6 +9,7 @@
 import type { PrismaClient } from '../../../../../generated/prisma-postgres';
 import { logCycleEvent } from '../../../../observability';
 import { SOLO_WAIT_ENDED_CAUSE, SOLO_WAIT_STARTED_CAUSE } from '../../../record-only-causes';
+import type { SoloBlocker } from './solo-startable';
 
 /** A wait that started and has not ended. */
 export interface SoloWait {
@@ -73,6 +74,9 @@ export async function writeSoloWait(
     themeId: number;
     reason: string;
     now: Date;
+    /** What made the task unstartable. / 始められなかった条件 */
+    condition?: SoloBlocker['condition'];
+    detail?: SoloBlocker['detail'];
   },
 ): Promise<void> {
   const task = await prisma.task.findUnique({
@@ -89,7 +93,13 @@ export async function writeSoloWait(
       actor: 'system',
       cause,
       createdAt: input.now,
-      metadata: JSON.stringify({ themeId: input.themeId, reason: input.reason }),
+      // JSON.stringify drops the two keys when the wait did not end on a condition.
+      metadata: JSON.stringify({
+        themeId: input.themeId,
+        reason: input.reason,
+        condition: input.condition,
+        detail: input.detail,
+      }),
     },
   });
   logCycleEvent('task.deferred', {
@@ -98,6 +108,7 @@ export async function writeSoloWait(
     cause: 'solo_wait',
     edge: input.edge,
     reason: input.reason,
+    ...(input.condition ? { condition: input.condition, detail: input.detail } : {}),
     msg:
       input.edge === 'started'
         ? 'any-scoped task refused — its solo-start wait begins'
