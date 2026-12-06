@@ -1164,6 +1164,7 @@ CREATE TABLE "Note" (
     "followsTask" BOOLEAN NOT NULL DEFAULT false,
     "source" TEXT NOT NULL DEFAULT 'manual',
     "sourceRef" TEXT,
+    "organizeExempt" BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT "Note_themeId_fkey" FOREIGN KEY ("themeId") REFERENCES "Theme" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "Note_categoryId_fkey" FOREIGN KEY ("categoryId") REFERENCES "Category" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "Note_folderId_fkey" FOREIGN KEY ("folderId") REFERENCES "NoteFolder" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
@@ -1198,6 +1199,47 @@ CREATE TABLE "NoteMigrationMarker" (
     "workspaceId" INTEGER,
     "appliedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "detail" TEXT
+);
+
+-- CreateTable
+CREATE TABLE "NoteAutoOrganization" (
+    "noteId" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" INTEGER,
+    "folderId" INTEGER NOT NULL,
+    "folderCreated" BOOLEAN NOT NULL DEFAULT false,
+    "runId" INTEGER NOT NULL,
+    "organizedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "NoteAutoOrganization_noteId_fkey" FOREIGN KEY ("noteId") REFERENCES "Note" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "NoteOrganizeRun" (
+    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "workspaceId" INTEGER,
+    "trigger" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'running',
+    "movedCount" INTEGER NOT NULL DEFAULT 0,
+    "createdFolders" INTEGER NOT NULL DEFAULT 0,
+    "skippedCount" INTEGER NOT NULL DEFAULT 0,
+    "failedCount" INTEGER NOT NULL DEFAULT 0,
+    "deferredCount" INTEGER NOT NULL DEFAULT 0,
+    "deferredReasons" TEXT NOT NULL DEFAULT '{}',
+    "errorSummary" TEXT,
+    "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "finishedAt" DATETIME
+);
+
+-- CreateTable
+CREATE TABLE "NoteOrganizeCarryover" (
+    "noteId" TEXT NOT NULL PRIMARY KEY,
+    "workspaceId" INTEGER,
+    "folderId" INTEGER,
+    "seedNoteId" TEXT,
+    "failCount" INTEGER NOT NULL DEFAULT 0,
+    "lastFailedAt" DATETIME,
+    "failedAtVersion" TEXT,
+    "runId" INTEGER NOT NULL,
+    CONSTRAINT "NoteOrganizeCarryover_noteId_fkey" FOREIGN KEY ("noteId") REFERENCES "Note" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 -- CreateTable
@@ -1451,6 +1493,8 @@ CREATE TABLE "UserSettings" (
     "reflectionPromptDow" INTEGER NOT NULL DEFAULT 0,
     "reflectionPromptTime" TEXT NOT NULL DEFAULT '20:00',
     "reflectionPromptLastWeek" TEXT,
+    "noteMemoryEnabled" BOOLEAN NOT NULL DEFAULT true,
+    "noteOrganizeScheduledEnabled" BOOLEAN NOT NULL DEFAULT false,
     "autoCommitDefault" BOOLEAN NOT NULL DEFAULT false,
     "autoCreatePRDefault" BOOLEAN NOT NULL DEFAULT false,
     "autoMergePRDefault" BOOLEAN NOT NULL DEFAULT false,
@@ -2475,6 +2519,21 @@ CREATE INDEX "TaskDeliverableCompletion_state_idx" ON "TaskDeliverableCompletion
 
 -- CreateIndex
 CREATE INDEX "NoteMigrationMarker_workspaceId_idx" ON "NoteMigrationMarker"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "NoteAutoOrganization_workspaceId_idx" ON "NoteAutoOrganization"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "NoteAutoOrganization_folderId_idx" ON "NoteAutoOrganization"("folderId");
+
+-- CreateIndex
+CREATE INDEX "NoteOrganizeRun_workspaceId_trigger_startedAt_idx" ON "NoteOrganizeRun"("workspaceId", "trigger", "startedAt");
+
+-- CreateIndex
+CREATE INDEX "NoteOrganizeCarryover_workspaceId_idx" ON "NoteOrganizeCarryover"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "NoteOrganizeCarryover_folderId_idx" ON "NoteOrganizeCarryover"("folderId");
 
 -- CreateIndex
 CREATE INDEX "NoteTaskLink_taskId_idx" ON "NoteTaskLink"("taskId");

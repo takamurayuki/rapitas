@@ -19,6 +19,7 @@ import {
 import NoteTabContent from '@/components/note/note-tab-content';
 import AITabContent from '@/components/note/ai-tab-content';
 import { NoteMigrationBanner, useNoteMigration } from '@/components/note/migration';
+import { NoteOrganizeBar, useNoteOrganize } from '@/components/note/organize';
 
 export default function NotesPage() {
   const t = useTranslations('notes');
@@ -28,6 +29,8 @@ export default function NotesPage() {
   // Until this browser's notes are on the server the page keeps showing them
   // as before, with the migration band above (design §5.3 step 7).
   const migration = useNoteMigration();
+  // 「フォルダに整理」 and the latest run (nav78 §3.7).
+  const organize = useNoteOrganize();
 
   const TABS: { id: ModalTab; label: string; icon: React.ElementType }[] = [
     { id: 'note', label: t('common.note'), icon: NotebookTabs },
@@ -93,6 +96,7 @@ export default function NotesPage() {
       </div>
 
       <NoteMigrationBanner migration={migration} />
+      <NoteOrganizeBar organize={organize} />
 
       {/* Tab body */}
       <div className="flex-1 min-h-0 overflow-hidden">

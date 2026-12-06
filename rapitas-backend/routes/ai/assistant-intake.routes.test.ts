@@ -185,9 +185,18 @@ describe('POST /assistant/task-draft', () => {
 
   // NOTE: task 1604 added one read — the open tasks, for the supervisor-grade
   // draft's similar-task search. Still reads only, and still one write.
+  // NOTE: task 1801 added the companion context — the profile, the way of
+  // working and the current goals. Three more reads, no more writes.
   test('reads the themes and the open tasks, and writes only its own record', async () => {
     await postDraft({ text: 'rapitas のアバターを直す' });
-    expect(calls).toEqual(['theme.findMany', 'task.findMany', AUDIT_WRITE]);
+    expect(calls).toEqual([
+      'theme.findMany',
+      'userSettings.findFirst',
+      'userSettings.findFirst',
+      'project.findMany',
+      'task.findMany',
+      AUDIT_WRITE,
+    ]);
   });
 
   test('returns the supervisor-grade sections with the two fixed criteria', async () => {

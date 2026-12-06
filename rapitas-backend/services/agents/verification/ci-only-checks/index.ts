@@ -8,6 +8,7 @@
 import type { VerificationCheck } from '../verification-check-types';
 import { gitleaksCheck } from './gitleaks-check';
 import { sqliteCompatCheck } from './sqlite-compat-check';
+import { timeCheck } from '../check-timing';
 
 export { gitleaksCheck, gitleaksRunner, GITLEAKS_VERSION } from './gitleaks-check';
 export { sqliteCompatCheck, sqliteCompatEnv } from './sqlite-compat-check';
@@ -26,8 +27,8 @@ export async function runCiOnlyChecks(
   preferredBaseBranch?: string | null,
 ): Promise<VerificationCheck[]> {
   const results = [
-    await gitleaksCheck(workdir, preferredBaseBranch),
-    await sqliteCompatCheck(workdir, allChanged),
+    await timeCheck('gitleaks', () => gitleaksCheck(workdir, preferredBaseBranch)),
+    await timeCheck('sqlite-compat', () => sqliteCompatCheck(workdir, allChanged)),
   ];
   return results.filter((check): check is VerificationCheck => check !== null);
 }

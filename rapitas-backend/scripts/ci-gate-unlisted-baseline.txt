@@ -1,5 +1,5 @@
 # Test files no required gate ran when the reverse-drift check landed (task 1704).
-# Generated from origin/develop 29f6940d5 with: bun scripts/check-unlisted-tests.ts --print-unlisted
+# Generated from origin/develop 62f941173 with: bun scripts/check-unlisted-tests.ts --print-unlisted
 #
 # Never add or replace lines (the sha256 in find-unlisted-tests.ts rejects it).
 # After moving a file into a manifest, or deleting it, prefix its line with '-'
@@ -107,6 +107,8 @@ routes/memory/knowledge.test.ts
 routes/memory/notes-draft.routes.test.ts
 routes/memory/notes-stage0.routes.test.ts
 routes/memory/notes.routes.test.ts
+routes/memory/notes/notes-organize-scheduled.routes.test.ts
+routes/memory/notes/notes-organize.routes.test.ts
 routes/memory/notes/notes-stage1.folders-batch.test.ts
 routes/memory/notes/notes-stage1.read.test.ts
 routes/memory/notes/notes-stage1.scope.test.ts
@@ -131,6 +133,9 @@ routes/system/mcp-jsonrpc.test.ts
 routes/system/mobile-link/mobile-link.routes.test.ts
 routes/system/outage-guidance.routes.test.ts
 routes/system/rapi-delegation.routes.test.ts
+routes/system/settings/settings-note-memory.test.ts
+routes/system/settings/settings-note-organize-scope.test.ts
+routes/system/settings/settings-note-organize.test.ts
 routes/system/supervision-decisions.approve.routes.test.ts
 routes/system/supervision-decisions.routes.test.ts
 routes/system/top-level-health-route.readiness.test.ts
@@ -239,6 +244,8 @@ scripts/analysis/implementer-token-usage-aggregate.test.ts
 scripts/analysis/implementer-token-usage-classify.test.ts
 scripts/analysis/implementer-token-usage-fetch.test.ts
 scripts/analysis/implementer-token-usage.test.ts
+scripts/analysis/learning-effect/fetch.test.ts
+scripts/analysis/learning-effect/learning-effect-report.test.ts
 scripts/check-ssot-drift.test.ts
 scripts/compare-shadow-invalid-choice.test.ts
 scripts/dev/port-utils.test.ts
@@ -521,6 +528,7 @@ services/agents/verification/check-catalog/docs-checks.test.ts
 services/agents/verification/check-catalog/failure-hints.test.ts
 services/agents/verification/check-catalog/presave-scan.test.ts
 services/agents/verification/ci-only-checks/ci-only-checks.self-verify.test.ts
+services/agents/verification/ci-only-checks/gitleaks-check.heavy-slot.test.ts
 services/agents/verification/ci-only-checks/gitleaks-check.test.ts
 services/agents/verification/ci-only-checks/sqlite-compat-check.test.ts
 services/agents/verification/ci-parity-checks.test.ts
@@ -611,9 +619,19 @@ services/agents/verification/verify-command-runner.kill.test.ts
 services/agents/verification/verify-command-runner.test.ts
 services/agents/verification/verify-command-runner.timeout-hold.test.ts
 services/agents/worker-health/worker-health-alert-service.test.ts
+services/ai/__tests__/copilot-chat-service.notes-cache.test.ts
+services/ai/__tests__/copilot-chat-service.notes-cli-fit.test.ts
+services/ai/__tests__/copilot-chat-service.notes-recheck-final.test.ts
+services/ai/__tests__/copilot-chat-service.notes-recheck-order.test.ts
+services/ai/__tests__/copilot-chat-service.notes-recheck.test.ts
+services/ai/__tests__/copilot-chat-service.notes.test.ts
+services/ai/__tests__/copilot-note-memory.perf.test.ts
 services/ai/ai-code-review.test.ts
 services/ai/copilot-chat-service.test.ts
+services/ai/copilot-chat-support.test.ts
 services/ai/copilot-intent-responder.test.ts
+services/ai/copilot-note-context.test.ts
+services/ai/copilot-system-prompts.notes.test.ts
 services/ai/copilot-task-context.test.ts
 services/ai/error-diagnosis/diagnose-error.test.ts
 services/ai/error-diagnosis/error-diagnosis-aggregator.test.ts
@@ -658,6 +676,9 @@ services/analytics/test-correlation/test-correlation-pr-scan-hook.test.ts
 services/assistant/action-log.test.ts
 services/assistant/capabilities.decisions.test.ts
 services/assistant/capabilities.test.ts
+services/assistant/companion-context.scenes.test.ts
+services/assistant/companion-context.test.ts
+services/assistant/companion-goals.sqlite.test.ts
 services/assistant/criteria-proposal.test.ts
 services/assistant/criteria-rules.test.ts
 services/assistant/delete-filter.test.ts
@@ -675,6 +696,7 @@ services/assistant/evidence/gather-decision-evidence.test.ts
 services/assistant/intent-reader.test.ts
 services/assistant/intent-router.test.ts
 services/assistant/profile-interview.test.ts
+services/assistant/profile-invite.test.ts
 services/assistant/research.test.ts
 services/assistant/roadmap-commit.companion.test.ts
 services/assistant/roadmap-commit.test.ts
@@ -852,6 +874,8 @@ services/notes/deliverables/deliverable-create.test.ts
 services/notes/deliverables/deliverable-eligibility.test.ts
 services/notes/folders/note-folders.race.test.ts
 services/notes/inline-html/note-inline-html.test.ts
+services/notes/memory/note-index-invalidation.test.ts
+services/notes/memory/note-lexical-index.test.ts
 services/notes/note-content-kind.test.ts
 services/notes/note-draft.test.ts
 services/notes/note-format-rules.test.ts
@@ -859,6 +883,20 @@ services/notes/note-links.test.ts
 services/notes/note-migration.test.ts
 services/notes/note-service.test.ts
 services/notes/note-write.test.ts
+services/notes/organize/__tests__/organize-caps.test.ts
+services/notes/organize/__tests__/organize-classify.test.ts
+services/notes/organize/__tests__/organize-failures.test.ts
+services/notes/organize/__tests__/organize-human-races.test.ts
+services/notes/organize/__tests__/organize-human.test.ts
+services/notes/organize/__tests__/organize-naming.test.ts
+services/notes/organize/__tests__/organize-races.test.ts
+services/notes/organize/__tests__/organize-rerun.test.ts
+services/notes/organize/__tests__/organize-retry-order.test.ts
+services/notes/organize/__tests__/organize-scheduled-schema.sqlite.test.ts
+services/notes/organize/__tests__/organize-scheduled-targets.test.ts
+services/notes/organize/__tests__/organize-scheduled.test.ts
+services/notes/organize/__tests__/organize-schema.sqlite.test.ts
+services/notes/organize/__tests__/organize-targets.test.ts
 services/notes/placement/notes-schema.sqlite.test.ts
 services/notes/placement/placement-consistency-job.test.ts
 services/notes/placement/placement-follow.test.ts
@@ -888,6 +926,7 @@ services/outage-guidance/__tests__/outage-simulation.test.ts
 services/outage-guidance/__tests__/outage-slack-notifier.test.ts
 services/process-lifecycle/exit-policy.test.ts
 services/rapi-chat/rapi-chat-services.test.ts
+services/rapi-chat/snapshot-limits.text-payload.test.ts
 services/reporting/answer-delegation-section.test.ts
 services/reporting/ask-rapi-section.test.ts
 services/reporting/briefing/__tests__/briefing-core.test.ts
@@ -976,6 +1015,10 @@ services/self-improvement/gate-precision-summary.test.ts
 services/self-improvement/gate-precision-watcher.test.ts
 services/self-improvement/growth-ledger-metrics.test.ts
 services/self-improvement/growth-ledger/grouping.test.ts
+services/self-improvement/learning-effect/before-after.test.ts
+services/self-improvement/learning-effect/lesson-catalog.test.ts
+services/self-improvement/learning-effect/rejection-kind.test.ts
+services/self-improvement/learning-effect/rejection-weekly.test.ts
 services/self-improvement/loop-metrics.test.ts
 services/self-improvement/loop-watcher.test.ts
 services/self-improvement/miss-approval-mode.test.ts
@@ -1051,6 +1094,7 @@ services/supervision/intervention-detector.test.ts
 services/supervision/knowledge-reuse-comparison.test.ts
 services/supervision/knowledge-reuse-evaluator.test.ts
 services/supervision/observation-gap-detector.test.ts
+services/supervision/post-merge-defect-signals.test.ts
 services/supervision/shadow/shadow-answer.test.ts
 services/supervision/shadow/shadow-backfill.test.ts
 services/supervision/shadow/shadow-compare.test.ts
@@ -1211,6 +1255,7 @@ services/workflow/auto-run/auto-run-active-decision.resumed-stage-select.test.ts
 services/workflow/auto-run/auto-run-advance-active.question-race.test.ts
 services/workflow/auto-run/auto-run-advance-gates.calendar.test.ts
 services/workflow/auto-run/auto-run-advance-scope.strict.test.ts
+services/workflow/auto-run/auto-run-advance-scope.test.ts
 services/workflow/auto-run/auto-run-advance-select.test.ts
 services/workflow/auto-run/auto-run-concurrency.per-theme.test.ts
 services/workflow/auto-run/auto-run-concurrency.test.ts
@@ -1229,6 +1274,7 @@ services/workflow/auto-run/auto-run-release-awaiting-ci.test.ts
 services/workflow/auto-run/auto-run-resolve-outcome.awaiting-ci.test.ts
 services/workflow/auto-run/auto-run-rework-summary.test.ts
 services/workflow/auto-run/auto-run-scope-overlap.generic-basename.test.ts
+services/workflow/auto-run/auto-run-scope-overlap.test.ts
 services/workflow/auto-run/auto-run-selection.parked.test.ts
 services/workflow/auto-run/auto-run-selection.strict-overlap.test.ts
 services/workflow/auto-run/auto-run-selection.test.ts
@@ -1269,6 +1315,7 @@ services/workflow/auto-run/parallel/__tests__/companion-selection.test.ts
 services/workflow/auto-run/parallel/__tests__/global-active-slots.test.ts
 services/workflow/auto-run/parallel/__tests__/import-relation.cache.test.ts
 services/workflow/auto-run/parallel/__tests__/import-relation.test.ts
+services/workflow/auto-run/parallel/__tests__/manifest-overlap.test.ts
 services/workflow/auto-run/parallel/__tests__/parallel-lifecycle.test.ts
 services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.patterns.test.ts
 services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.scope.test.ts

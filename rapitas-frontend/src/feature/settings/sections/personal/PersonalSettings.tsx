@@ -16,7 +16,10 @@
 import { useTranslations } from 'next-intl';
 import { requireAuth } from '@/contexts/AuthContext';
 import { RapiProfileCard } from '../../components/rapi-profile';
+import RapiLearnedCard from '../../components/rapi-profile/RapiLearnedCard';
 import CalendarShareCard from '../../components/CalendarShareCard';
+import { NoteMemoryCard } from '../../components/note-memory/NoteMemoryCard';
+import { NoteOrganizeScheduleCard } from '../../components/note-organize/NoteOrganizeScheduleCard';
 
 function PersonalSettingsPage() {
   const t = useTranslations('settings');
@@ -27,6 +30,9 @@ function PersonalSettingsPage() {
 
       <div className="space-y-6">
         <RapiProfileCard />
+        <RapiLearnedCard />
+        <NoteMemoryCard />
+        <NoteOrganizeScheduleCard />
         <CalendarShareCard />
       </div>
     </div>

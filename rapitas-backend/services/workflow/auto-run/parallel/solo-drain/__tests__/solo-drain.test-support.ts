@@ -38,6 +38,7 @@ export interface FakeTask {
   haltReason: string | null;
   autoRunExcluded: boolean;
   unmetDependency: boolean;
+  workflowDisabled?: boolean;
 }
 
 export interface FakeTransition {
@@ -163,8 +164,12 @@ export function soloDb(opts: SoloDbOptions) {
       }),
     },
     task: {
-      findUnique: async (a: { where: { id: number } }) =>
-        tasks.find((t) => t.id === a.where.id) ?? null,
+      findUnique: async (a: { where: { id: number } }) => {
+        const row = tasks.find((t) => t.id === a.where.id);
+        if (!row) return null;
+        // The unfinished prerequisites, as the relation read of the real client returns them.
+        return { ...row, dependencies: row.unmetDependency ? [{ dependsOnTaskId: 99 }] : [] };
+      },
       findMany: async (a: { where: Where }) => {
         const { themeId, id, AND } = a.where;
         // The candidate query is the only one with an AND clause here.

@@ -22,6 +22,11 @@
  */
 import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
+import {
+  attachCompanionContext,
+  buildCompanionContext,
+  COMPANION_RESEARCH_RULES,
+} from './companion-context';
 
 const logger = createLogger('assistant-research');
 
@@ -170,27 +175,29 @@ export async function researchCandidates(input: {
 
   const decided = (input.decisions ?? []).map((d) => `- ${d.question} → ${d.answer}`).join('\n');
 
+  const request = attachCompanionContext(
+    SYSTEM_PROMPT,
+    [
+      `やりたいこと:\n${goal}`,
+      decided ? `決まっている条件:\n${decided}` : '',
+      `比較の観点:\n${axes.map((a) => `- ${a}`).join('\n')}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    COMPANION_RESEARCH_RULES,
+    await buildCompanionContext(),
+  );
+
   let raw: Record<string, unknown> | null = null;
   const started = Date.now();
   try {
     const response = await sendAIMessage({
       provider: 'ollama',
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: request.systemPrompt,
       maxTokens: 4096,
       timeoutMs: RESEARCH_TIMEOUT_MS,
       tools: 'web',
-      messages: [
-        {
-          role: 'user',
-          content: [
-            `やりたいこと:\n${goal}`,
-            decided ? `決まっている条件:\n${decided}` : '',
-            `比較の観点:\n${axes.map((a) => `- ${a}`).join('\n')}`,
-          ]
-            .filter(Boolean)
-            .join('\n\n'),
-        },
-      ],
+      messages: [{ role: 'user', content: request.content }],
     });
     raw = extractJson(response.content);
   } catch (err) {

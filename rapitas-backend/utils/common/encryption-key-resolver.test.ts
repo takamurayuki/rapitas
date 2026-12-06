@@ -1,4 +1,7 @@
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test';
+import { closeSync, openSync } from 'fs';
+import { join } from 'path';
+import { KEYRING_FD_LIMIT } from './keyring-guard';
 
 // CRITICAL: route any keychain interaction this file triggers into a
 // throw-away service. Without this override, a test run with no
@@ -16,6 +19,39 @@ const { resolveEncryptionKey, getKeySource, __resetKeyCache } =
   await import('./encryption-key-resolver');
 
 const originalKey = process.env.ENCRYPTION_KEY;
+const RESOLVER_PATH = join(import.meta.dir, 'encryption-key-resolver.ts');
+
+/**
+ * Resolve the key in a fresh process, so the keyring guard sees that process's
+ * descriptors rather than the gate suite's.
+ *
+ * @param envKey - ENCRYPTION_KEY for the child, or undefined to unset it / 子プロセスの ENCRYPTION_KEY
+ * @returns The resolved key and its source / 解決したキーとその出所
+ */
+function resolveInFreshProcess(envKey: string | undefined): { key: string; source: string | null } {
+  const script = `const { resolveEncryptionKey, getKeySource } = await import(${JSON.stringify(RESOLVER_PATH)});
+const key = resolveEncryptionKey();
+console.log(JSON.stringify({ key, source: getKeySource() }));`;
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    RAPITAS_KEYCHAIN_SERVICE: 'rapitas-test',
+    ENCRYPTION_KEY: envKey,
+  };
+  if (envKey === undefined) delete env.ENCRYPTION_KEY;
+  // Reproduces the gate suite's descriptor pressure in this process; the child must not see it.
+  const held: number[] = [];
+  if (process.platform === 'linux') {
+    for (let i = 0; i < KEYRING_FD_LIMIT; i += 1) held.push(openSync('/dev/null', 'r'));
+  }
+  try {
+    const run = Bun.spawnSync([process.execPath, '-e', script], { env, stderr: 'pipe' });
+    expect(run.exitCode).toBe(0);
+    const lines = run.stdout.toString().trim().split('\n');
+    return JSON.parse(lines[lines.length - 1]);
+  } finally {
+    for (const fd of held) closeSync(fd);
+  }
+}
 
 /** Wipe any throw-away keychain entry written by the resolver during tests. */
 function clearTestKeychainEntry() {
@@ -49,12 +85,15 @@ describe('resolveEncryptionKey / getKeySource', () => {
     expect(getKeySource()).toBe('env');
   });
 
+  // NOTE: The two fall-through cases run in a fresh process. In the gate suite
+  // (~160 files in one process) the descriptor count passes 1024 on Linux CI,
+  // the keyring guard then refuses by design, and these cases failed for
+  // unrelated PRs and on develop (2026-12-06, PR #1986).
   test('ignores an ENCRYPTION_KEY of the wrong length and falls through', () => {
-    process.env.ENCRYPTION_KEY = 'too-short';
-    const key = resolveEncryptionKey();
+    const { key, source } = resolveInFreshProcess('too-short');
     expect(key).not.toBe('too-short');
     expect(key).toHaveLength(64);
-    expect(getKeySource()).not.toBe('env');
+    expect(source).not.toBe('env');
   });
 
   test('caches the resolved key across repeated calls', () => {
@@ -76,8 +115,7 @@ describe('resolveEncryptionKey / getKeySource', () => {
   });
 
   test('always resolves to a 64-hex-char key even with no env override', () => {
-    delete process.env.ENCRYPTION_KEY;
-    const key = resolveEncryptionKey();
+    const { key } = resolveInFreshProcess(undefined);
     expect(key).toMatch(/^[0-9a-f]{64}$/);
   });
 });

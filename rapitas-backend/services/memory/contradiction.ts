@@ -23,6 +23,7 @@ import {
   SUPERVISOR_LESSON_SOURCE,
   type LessonVersion,
 } from './supervisor-lesson-version';
+import { isLearnedPreference } from '../assistant/preferences/preference-guard';
 
 export { parseContradictionClaims };
 export { resolveContradiction, getUnresolvedContradictions } from './contradiction-resolution';
@@ -57,7 +58,7 @@ export async function detectContradictions(
     where: { id: entryId },
   });
 
-  if (!entry) return 0;
+  if (!entry || isLearnedPreference(entry)) return 0; // preferences are the user's to judge
   const lesson = entry.sourceType === SUPERVISOR_LESSON_SOURCE;
   if ((expected && !lesson) || (lesson && !isCurrentLesson(entry, expected))) return 0;
 
@@ -96,7 +97,7 @@ export async function detectContradictions(
       const candidateEntry = await prisma.knowledgeEntry.findUnique({
         where: { id: candidate.knowledgeEntryId },
       });
-      if (!candidateEntry) continue;
+      if (!candidateEntry || isLearnedPreference(candidateEntry)) continue;
       if (
         candidateEntry.sourceType === SUPERVISOR_LESSON_SOURCE &&
         !isCurrentLesson(candidateEntry)

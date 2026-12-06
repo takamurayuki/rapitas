@@ -33,5 +33,19 @@ export const RECORD_ONLY_TRANSITION_CAUSES: string[] = [
   SOLO_WAIT_ENDED_CAUSE,
 ];
 
+/**
+ * Auto-merge watcher records written while the PR still waits for CI to finish
+ * (a re-run or a branch update is in flight, or the only failures are the
+ * base branch's). Display readers skip them when asking "is this task waiting
+ * for CI?"; stuck holds (blocked, exhausted, conflict) are deliberately absent.
+ * NOTE: the scheduling readers in awaiting-ci-lookup.ts do not use this yet.
+ */
+export const CI_WAIT_CONTINUING_CAUSES: string[] = [
+  'auto_merge_ci_inherited_hold',
+  'auto_merge_update_branch_attempted',
+  'auto_merge_env_failure_rerun',
+  'auto_merge_cancelled_rerun',
+];
+
 /** Where-fragment that skips every record-only row. */
 export const NOT_RECORD_ONLY = { NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } };

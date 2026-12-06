@@ -37,6 +37,54 @@ describe('子の theme 関連を取得しない一覧の CI 待ち注釈', () =>
     ['子のテーマは未設定', 'none', true, '/repo', null, 'verify_awaiting_required_merge', false],
     ['子は停止中', 'same', true, '/repo', 'manual_stop', 'verify_awaiting_required_merge', false],
     ['子の最新 cause は修復', 'same', true, '/repo', null, 'ci_repair', false],
+    // The watcher records this hold while the PR's only failing checks come from
+    // the base branch; the task is still waiting for CI (2026-12-06, PR #1993).
+    [
+      '子の最新 cause は base 由来の失敗での保留',
+      'same',
+      true,
+      '/repo',
+      null,
+      'auto_merge_ci_inherited_hold',
+      true,
+    ],
+    [
+      '子の最新 cause はブランチ更新の試行',
+      'same',
+      true,
+      '/repo',
+      null,
+      'auto_merge_update_branch_attempted',
+      true,
+    ],
+    [
+      '子の最新 cause は環境要因の再実行',
+      'same',
+      true,
+      '/repo',
+      null,
+      'auto_merge_env_failure_rerun',
+      true,
+    ],
+    [
+      '子の最新 cause は取り消しの再実行',
+      'same',
+      true,
+      '/repo',
+      null,
+      'auto_merge_cancelled_rerun',
+      true,
+    ],
+    // Stuck holds are not a CI wait: the watcher gave up or needs a person.
+    [
+      '子の最新 cause は自動マージの打ち切り',
+      'same',
+      true,
+      '/repo',
+      null,
+      'auto_merge_exhausted',
+      false,
+    ],
   ] as const)(
     '%s',
     async (_name, kind, isDevelopment, workingDirectory, haltReason, cause, expected) => {

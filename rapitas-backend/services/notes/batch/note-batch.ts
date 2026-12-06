@@ -27,6 +27,7 @@ import { createLogger } from '../../../config/logger';
 import type { NoteTaskMeta, PrismaInstance, PrismaTx } from '../note-record';
 import { MAX_NOTE_CONTENT, MAX_NOTE_TAGS, MAX_NOTE_TITLE } from '../note-limits';
 import { requestWorkspaceId } from '../note-scope';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 import { prepareNewMarkdownContent } from '../inline-html';
 import { isUniqueViolation } from '../note-write';
 import { resolveEffectiveTheme } from '../placement/effective-theme';
@@ -175,6 +176,9 @@ async function runOne(db: PrismaInstance, item: BatchItem): Promise<BatchResult>
     if (mine) return skipExisting();
     return reject(item.id, 409, 'id_conflict');
   }
+  // Dropped again after the commit: a rebuild that read the rows before it
+  // must not stay cached without this note (nav78 §2.3).
+  invalidateNoteLexicalIndex(ws);
   return { id: item.id, status: 'created', linksAdded: new Set(item.taskIds).size };
 }
 
