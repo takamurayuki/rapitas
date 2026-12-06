@@ -6,6 +6,7 @@
  */
 import { globHits, isAppendOnlyManifest } from './parallel/conflict-prone-files';
 import { timeStageSync } from './tick/tick-stage-timer';
+import type { ScopeOverlapContext } from './auto-run-selection-types';
 
 /**
  * Path-boundary-safe file match: equal, or one is the other's `/`-suffix.
@@ -65,6 +66,23 @@ export function overlappingFiles(planFiles: string[], openPrFiles: string[]): st
     if (plan.some((p) => fileMatches(p, pr))) out.add(pr);
   }
   return [...out];
+}
+
+/**
+ * The open-PR files a candidate is judged against: every open PR except the
+ * candidate's own. A task returned to `todo` with its PR still open would
+ * otherwise overlap itself and be passed over forever.
+ *
+ * @param scope - Open-PR context / オープンPRの文脈
+ * @param taskId - Candidate task / 候補のタスクID
+ * @returns Files of the other open PRs (deduped) / 自分以外のオープンPRの変更ファイル
+ */
+export function openPrFilesExcept(
+  scope: Pick<ScopeOverlapContext, 'openPrFiles' | 'openPrs'>,
+  taskId: number,
+): string[] {
+  if (!scope.openPrs) return scope.openPrFiles;
+  return [...new Set(scope.openPrs.filter((pr) => pr.taskId !== taskId).flatMap((pr) => pr.files))];
 }
 
 /**

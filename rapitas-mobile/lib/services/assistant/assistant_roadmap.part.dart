@@ -30,7 +30,9 @@ mixin _AssistantRoadmap on _AssistantBase {
     if (body['available'] != true) return null;
     final draft = body['draft'];
     if (draft is! Map) throw const AssistantException('unexpected_response');
-    return RoadmapDraft.fromJson(Map<String, dynamic>.from(draft));
+    final parsed = RoadmapDraft.fromJson(Map<String, dynamic>.from(draft));
+    rememberProposalId(parsed, draft['proposalId']);
+    return parsed;
   }
 
   /// ユーザーが確認した計画 [draft] を、そのまま confirmed: true で作る。

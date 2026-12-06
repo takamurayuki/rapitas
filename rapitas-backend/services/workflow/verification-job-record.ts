@@ -83,6 +83,8 @@ export interface FinishPayload extends MachineCheckFields {
   changedFiles?: string[];
   selfReview?: SelfReviewResult;
   checkTiming?: CheckTimingReport;
+  /** Set when this job recorded an earlier passing run on the same code instead of re-running. */
+  reusedFromRunId?: string;
 }
 
 /**
@@ -183,6 +185,8 @@ export interface VerificationJobOutcome extends MachineCheckFields {
   selfReview?: SelfReviewResult;
   /** Diagnostic breakdown (task 1804); never part of `ok`. */
   checkTiming?: CheckTimingReport;
+  /** Earlier passing run on the same code whose result this job records. */
+  reusedFromRunId?: string;
 }
 
 const MAX_CHECK_DETAILS_CHARS = 4_000;
@@ -232,5 +236,6 @@ export function buildFinishPayload(
     changedFiles: outcome.changedFiles?.slice(0, MAX_CHANGED_FILES),
     selfReview: outcome.selfReview,
     checkTiming: outcome.checkTiming && snapshotCheckTiming(outcome.checkTiming),
+    reusedFromRunId: outcome.reusedFromRunId,
   };
 }

@@ -256,7 +256,8 @@ describe('self-verification activity markers (task 1582)', () => {
     const { cacheInputsBefore, keyBefore } = await beginVerificationRun(5, 'C:/wt/task-5');
     await expect(
       runVerificationGateAndRecord(5, 'run-d', 'C:/wt/task-5', cacheInputsBefore, keyBefore),
-    ).resolves.toBeUndefined();
+      // NOTE: the run now returns its gate result (2026-12-07); resolving is what matters.
+    ).resolves.toMatchObject({ ok: true });
     expect(recordJobFinishMock).toHaveBeenCalledTimes(1);
   });
 });
