@@ -132,6 +132,73 @@ describe('A2 a note put in a new folder during its clean-up keeps the folder', (
     expect(note('P1')).toMatchObject({ folderId: g.id, organizeExempt: true });
     expect(result.createdFolders).toEqual([{ id: g.id, name: 'G系統' }]);
   });
+
+  it('keeps the folder while a note of another workspace points at it (fix2 A2)', async () => {
+    // The FK is folderId alone, so a note of another partition can reference
+    // the folder; deleting it would SetNull that note into its 未分類.
+    db = organizeDb({
+      notes: [...lineNotes('G', 3), lineNote('W1', 'B', 50, { workspaceId: 2 })],
+    });
+    const view = hookedDb(db, {
+      noteFolder: {
+        async create(args, next) {
+          const created = (await next(args)) as Row;
+          commit('note', { id: 'W1' }, { folderId: created.id });
+          return created;
+        },
+      },
+      note: {
+        async updateMany(args, next) {
+          const id = (args.where as Row).id;
+          if (isMove(args) && (id === 'G002' || id === 'G003')) throw new Error('injected');
+          return next(args);
+        },
+      },
+    });
+    const result = await organize(view);
+    const g = folderNamed(db, 'G系統') as Row;
+    expect(g).toBeDefined();
+    expect(note('W1')).toMatchObject({ folderId: g.id, workspaceId: 2 });
+    // Nothing was undone: the seed stays where it was written.
+    expect(note('G001').folderId).toBe(g.id);
+    expect(result.createdFolders).toEqual([{ id: g.id, name: 'G系統' }]);
+    expect(result.moved.map((m) => m.noteId)).toEqual(['G001']);
+  });
+});
+
+describe('A3 the seed goes back only while it is still the organizer’s to move (fix2)', () => {
+  it('keeps a seed linked to a task after its move, and keeps its folder', async () => {
+    db = organizeDb({ notes: lineNotes('G', 3) });
+    const view = hookedDb(db, {
+      note: {
+        async updateMany(args, next) {
+          const id = (args.where as Row).id;
+          if (isMove(args) && id === 'G002') {
+            // A person links the moved seed to a task before the clean-up.
+            db.concurrently((rows) =>
+              rows('noteTaskLink').push({
+                id: 900,
+                noteId: 'G001',
+                taskId: 1,
+                meta: null,
+                workspaceId: null,
+              }),
+            );
+          }
+          if (isMove(args) && (id === 'G002' || id === 'G003')) throw new Error('injected');
+          return next(args);
+        },
+      },
+    });
+    const result = await organize(view);
+    const g = folderNamed(db, 'G系統') as Row;
+    expect(g).toBeDefined();
+    expect(note('G001').folderId).toBe(g.id);
+    expect(record('G001')).toMatchObject({ folderId: g.id });
+    expect(result.moved.map((m) => m.noteId)).toEqual(['G001']);
+    expect(result.createdFolders).toEqual([{ id: g.id, name: 'G系統' }]);
+    expect(lastRun(db)).toMatchObject({ movedCount: 1, createdFolders: 1, failedCount: 2 });
+  });
 });
 
 describe('A3 a new folder only stays when two notes really moved in', () => {

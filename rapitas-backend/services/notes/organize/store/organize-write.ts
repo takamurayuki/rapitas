@@ -127,10 +127,12 @@ const KEPT: FolderSettlement = { removed: false, reverted: [] };
  * note the organizer did not put there. Otherwise its notes (the organizer's,
  * at most MIN_GROUP_SIZE − 1) go back to 未分類 — their records dropped,
  * updatedAt kept — and the folder is deleted, with the carry-over rows bound
- * for it detached, all in one Serializable transaction.
+ * for it detached, all in one Serializable transaction. A note that no longer
+ * meets the §3.1 target rule (e.g. linked to a task since its move) is not
+ * put back, and then the folder stays as it is.
  *
- * NOTE: the delete itself re-checks that the folder holds no note (review
- * stage2-A must-fix 2): a note filed between the read above and the delete
+ * NOTE: the delete itself re-checks that the folder holds no note of any
+ * workspace (review stage2-A must-fix 2): a note filed between the read above and the delete
  * keeps the folder, instead of being sent to 未分類 by the FK's SetNull. On
  * PostgreSQL a filing that commits after this transaction's snapshot is
  * refused as a serialization failure (P2034), which also keeps the folder.
@@ -157,12 +159,17 @@ export async function settleCreatedFolder(
     const ourIds = new Set(ours.map((r) => r.noteId));
     if (inside.length >= MIN_GROUP_SIZE || inside.some((n) => !ourIds.has(n.id))) return KEPT;
     for (const n of inside) {
+      // NOTE: the put-back is a move of the organizer's like any other, so it
+      // re-checks the §3.1 target rule too (review stage2 re-review A3): a seed
+      // a person linked to a task (or re-placed) since its move stays where it
+      // is, and the rollback keeps the folder with it.
       const back = await tx.note.updateMany({
         where: {
           id: n.id,
           workspaceId,
           folderId,
           updatedAt: n.updatedAt,
+          ...targetWhere(),
           ...placedByOrganizerWhere(folderId),
         },
         data: { folderId: null, updatedAt: n.updatedAt },
@@ -171,8 +178,11 @@ export async function settleCreatedFolder(
     }
     await detachCarryoversFromFolder(tx, workspaceId, folderId);
     await tx.noteAutoOrganization.deleteMany({ where: { workspaceId, folderId } });
+    // NOTE: emptiness is checked over every note, not this workspace's only
+    // (review stage2 re-review A2): the FK is folderId alone, so a note of
+    // another partition pointing here would be sent to its 未分類 by SetNull.
     const gone = await tx.noteFolder.deleteMany({
-      where: { id: folderId, workspaceId, notes: { none: { workspaceId } } },
+      where: { id: folderId, workspaceId, notes: { none: {} } },
     });
     if (gone.count !== 1) throw new RecheckFailed();
     return { removed: true, reverted: inside.map((n) => n.id) };
