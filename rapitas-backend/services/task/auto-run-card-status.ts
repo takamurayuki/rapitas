@@ -15,10 +15,7 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaiting-ci';
-import {
-  CI_WAIT_CONTINUING_CAUSES,
-  RECORD_ONLY_TRANSITION_CAUSES,
-} from '../workflow/record-only-causes';
+import { NOT_CI_WAIT_SKIPPED } from '../workflow/record-only-causes';
 import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
 import { loadNextUpWaitReasons, type NextUpWaitReason } from './next-up-wait-reason';
 
@@ -176,12 +173,7 @@ async function tasksAwaitingCi(prisma: PrismaClient, candidates: number[]): Prom
       // NOTE: the watcher's own re-run / inherited-failure records came after the
       // hold and hid it, so CI-waiting tasks showed no 「CI 待ち」 (2026-12-06).
       const last = await prisma.workflowTransition.findFirst({
-        where: {
-          taskId: id,
-          NOT: {
-            cause: { in: [...RECORD_ONLY_TRANSITION_CAUSES, ...CI_WAIT_CONTINUING_CAUSES] },
-          },
-        },
+        where: { taskId: id, ...NOT_CI_WAIT_SKIPPED },
         orderBy: { createdAt: 'desc' },
         select: { cause: true },
       });

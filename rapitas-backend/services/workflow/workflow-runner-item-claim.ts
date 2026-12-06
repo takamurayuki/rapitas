@@ -18,7 +18,7 @@ import { ADVANCING_PHASE, CI_WAIT_PHASE, isCiWaitTask } from './awaiting-ci';
 import { AWAITING_REQUIRED_MERGE_CAUSE } from './required-merge-hold';
 import { isItemStillOwned } from './awaiting-ci-lookup';
 import type { ItemClaim } from './workflow-runner.types';
-import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
+import { NOT_CI_WAIT_SKIPPED } from './record-only-causes';
 import {
   ownedPhase,
   resumedPhase,
@@ -85,7 +85,7 @@ export async function taskParkedForCi(tx: ClaimTx, taskId: number): Promise<bool
   });
   if (!isCiWaitTask(task) || task?.haltReason) return false;
   const last = await tx.workflowTransition.findFirst({
-    where: { taskId, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
+    where: { taskId, ...NOT_CI_WAIT_SKIPPED },
     orderBy: { createdAt: 'desc' },
     select: { cause: true },
   });
