@@ -1604,6 +1604,7 @@ CREATE TABLE "UserSettings" (
     "reflectionPromptTime" TEXT NOT NULL DEFAULT '20:00',
     "reflectionPromptLastWeek" TEXT,
     "noteMemoryEnabled" BOOLEAN NOT NULL DEFAULT true,
+    "noteOrganizeScheduledEnabled" BOOLEAN NOT NULL DEFAULT false,
     "autoCommitDefault" BOOLEAN NOT NULL DEFAULT false,
     "autoCreatePRDefault" BOOLEAN NOT NULL DEFAULT false,
     "autoMergePRDefault" BOOLEAN NOT NULL DEFAULT false,
