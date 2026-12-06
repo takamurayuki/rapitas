@@ -35,10 +35,10 @@ const { request, json } = await import('../../../../tests/helpers/notes-stage1-s
 const { notesRoutes } = await import('../../../../routes/memory/notes.routes');
 
 type Row = Record<string, unknown>;
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
 let nowMs = Date.parse('2026-12-01T00:00:00Z');
-const tick = (days = 0) => {
-  nowMs += days * DAY;
+const tick = (hours = 0) => {
+  nowMs += hours * HOUR;
   return runScheduledNoteOrganize(db.prisma as never, {
     now: () => new Date(nowMs),
     nameFolder: fixedNamer(),
@@ -145,7 +145,8 @@ describe('§4.3-5 the stage-2 conditions hold on the scheduled path', () => {
     });
     const before = placements(db);
     const folders = db.rows('noteFolder').length;
-    await tick(1);
+    // The first hourly tick past the 24 hours (exactly 24 still holds, §4.3-1).
+    await tick(25);
     expect(lastRun(db)).toMatchObject({ trigger: 'scheduled' });
     const runs = db.rows('noteOrganizeRun').filter((r) => r.workspaceId === null);
     expect(runs).toHaveLength(2);

@@ -19,11 +19,7 @@
 import { createLogger } from '../../../config/logger';
 import type { PrismaInstance } from '../note-record';
 import { inWorkspaceOf } from '../placement/placement-scope';
-import {
-  SCHEDULED_FAILURE_LIMIT,
-  SCHEDULED_INTERVAL_MS,
-  STALE_RUN_MS,
-} from './organize-config';
+import { SCHEDULED_FAILURE_LIMIT, SCHEDULED_INTERVAL_MS, STALE_RUN_MS } from './organize-config';
 import { tryStartOrganize } from './organize-guard';
 import type { FolderNamer } from './organize-naming';
 import { runNoteOrganize } from './organize-run';
@@ -66,9 +62,12 @@ function effectiveStatus(row: ScheduledRunRow, now: Date): string {
 }
 
 /**
- * The thinning of §3.5 定期実行の間引き over one workspace's scheduled runs.
+ * The thinning of §3.5 定期実行の間引き over one workspace's scheduled runs,
+ * all measured from each run's `startedAt`.
  *
- * - A succeeded / partial scheduled run started less than 24 hours ago → no run.
+ * - A succeeded / partial scheduled run started 24 hours ago or less → no
+ *   run (§4.3-1: no run within 24 hours, exactly 24 included; the first
+ *   tick past them runs).
  * - SCHEDULED_FAILURE_LIMIT or more failed scheduled runs started less than
  *   24 hours ago → no run. The window thus lasts until 24 hours after the
  *   oldest of those failures, when it drops out of the count.
@@ -82,12 +81,17 @@ export function scheduledRunDecision(
   rows: ScheduledRunRow[],
   now: Date,
 ): 'run' | 'throttled' | 'failure_limit' {
-  const recent = rows.filter(
-    (r) => now.getTime() - new Date(r.startedAt).getTime() < SCHEDULED_INTERVAL_MS,
-  );
-  const statuses = recent.map((r) => effectiveStatus(r, now));
-  if (statuses.some((s) => s === 'succeeded' || s === 'partial')) return 'throttled';
-  const failed = statuses.filter((s) => s === 'failed').length;
+  const elapsed = (r: ScheduledRunRow) => now.getTime() - new Date(r.startedAt).getTime();
+  // NOTE: The two bounds differ on purpose (exactly 24 hours: a success still
+  // holds, a failure has left the window) — see the doc comment above.
+  const holds = rows.some((r) => {
+    const s = effectiveStatus(r, now);
+    return (s === 'succeeded' || s === 'partial') && elapsed(r) <= SCHEDULED_INTERVAL_MS;
+  });
+  if (holds) return 'throttled';
+  const failed = rows.filter(
+    (r) => elapsed(r) < SCHEDULED_INTERVAL_MS && effectiveStatus(r, now) === 'failed',
+  ).length;
   return failed >= SCHEDULED_FAILURE_LIMIT ? 'failure_limit' : 'run';
 }
 
@@ -100,7 +104,8 @@ async function recentScheduledRuns(
     where: {
       workspaceId,
       trigger: 'scheduled',
-      startedAt: { gt: new Date(now.getTime() - SCHEDULED_INTERVAL_MS) },
+      // gte: a success started exactly 24 hours ago still holds (scheduledRunDecision).
+      startedAt: { gte: new Date(now.getTime() - SCHEDULED_INTERVAL_MS) },
     },
     select: { status: true, startedAt: true, finishedAt: true },
   })) as ScheduledRunRow[];

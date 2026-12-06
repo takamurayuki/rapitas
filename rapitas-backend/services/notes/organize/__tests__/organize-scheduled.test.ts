@@ -4,11 +4,12 @@
  * nav78 §4.3 completion conditions 1–3 for the scheduled step of the hourly
  * notes job, over the in-memory database with an injected clock:
  *
- * 1. Thinning — no run (and no record) within 24 hours of the last
- *    succeeded / partial scheduled run, a run on the first tick past it; a
- *    failed scheduled run is retried on the next tick, and three failed ones
- *    within 24 hours stop further tries until the oldest leaves the window;
- *    manual runs count for nothing.
+ * 1. Thinning — no run (and no record) within 24 hours of the startedAt of
+ *    the last succeeded / partial scheduled run, exactly 24 hours included;
+ *    a run on the first tick past it; a failed scheduled run is retried on
+ *    the next tick, and three failed ones started less than 24 hours ago
+ *    stop further tries until the oldest leaves the window (exactly 24 hours
+ *    after its start); manual runs count for nothing.
  * 2. Setting off — no settings row, a row without the column, or `false`:
  *    no run and no record.
  * 3. Concurrency — a manual run in progress makes the tick skip the
@@ -35,7 +36,7 @@ mock.module('../../../../utils/ai-client', () => ({
 const { lineNotes, organizeDb, fixedNamer } =
   await import('../../../../tests/helpers/notes-organize-fixture');
 const { hookedDb } = await import('./organize-test-harness');
-const { runScheduledNoteOrganize } = await import('../organize-scheduled');
+const { runScheduledNoteOrganize, scheduledRunDecision } = await import('../organize-scheduled');
 const { organizeNotesNow } = await import('../organize-run');
 const { OrganizeRunningError, tryStartOrganize } = await import('../organize-guard');
 const { runNotesJobsOnce } = await import('../../jobs/notes-jobs');
@@ -57,7 +58,9 @@ async function tickAt(hours: number, client: unknown = db.prisma) {
   return runScheduledNoteOrganize(client as never, { now, nameFolder: fixedNamer() });
 }
 
-function seed(settings: Row[] = [{ id: 1, workspaceId: null, noteOrganizeScheduledEnabled: true }]) {
+function seed(
+  settings: Row[] = [{ id: 1, workspaceId: null, noteOrganizeScheduledEnabled: true }],
+) {
   db = organizeDb({
     notes: [
       ...lineNotes('G', 3),
@@ -93,28 +96,70 @@ beforeEach(() => {
 });
 
 describe('§4.3-1 thinning', () => {
-  it('runs once, skips every tick within 24 hours, and runs on the first tick past them', async () => {
+  it('runs once, skips every tick within 24 hours (exactly 24 included), and runs on the first tick past them', async () => {
     expect((await tickAt(0)).get(null)).toBe('ran');
     expect(runsOf('scheduled')).toHaveLength(1);
     expect(runsOf('scheduled')[0]).toMatchObject({ status: 'succeeded', movedCount: 3 });
-    for (let h = 1; h <= 23; h += 1) {
+    for (let h = 1; h <= 24; h += 1) {
       expect([h, (await tickAt(h)).get(null)]).toEqual([h, 'throttled']);
     }
-    nowMs = T0 + 24 * HOUR - 1;
-    expect((await runScheduledNoteOrganize(db.prisma as never, { now })).get(null)).toBe(
-      'throttled',
-    );
     expect(runsOf('scheduled')).toHaveLength(1);
-    expect((await tickAt(24)).get(null)).toBe('ran');
+    expect((await tickAt(25)).get(null)).toBe('ran');
     expect(runsOf('scheduled')).toHaveLength(2);
-    expect(runsOf('scheduled')[1].startedAt).toEqual(at(24));
+    expect(runsOf('scheduled')[1].startedAt).toEqual(at(25));
+  });
+
+  it('holds at exactly 24 hours after a succeeded / partial run and runs just past it', async () => {
+    for (const status of ['succeeded', 'partial']) {
+      seed();
+      pastRun('scheduled', status, at(-24));
+      expect([status, (await tickAt(0)).get(null)]).toEqual([status, 'throttled']);
+      expect(runsOf('scheduled')).toHaveLength(1);
+      nowMs = T0 + 1;
+      const outcome = (await runScheduledNoteOrganize(db.prisma as never, { now })).get(null);
+      expect([status, outcome]).toEqual([status, 'ran']);
+      expect(runsOf('scheduled')).toHaveLength(2);
+    }
+  });
+
+  it('counts the 24 hours from startedAt, not finishedAt', async () => {
+    // Started 24.5 hours ago, finished 23 hours ago: the start is past the window.
+    pastRun('scheduled', 'succeeded', at(-24.5), { finishedAt: at(-23) });
+    expect((await tickAt(0)).get(null)).toBe('ran');
+    seed();
+    // Started 23.5 hours ago, finished just now: held until 24 hours after the start.
+    pastRun('scheduled', 'partial', at(-23.5), { finishedAt: at(0) });
+    expect((await tickAt(0)).get(null)).toBe('throttled');
+    expect((await tickAt(0.5)).get(null)).toBe('throttled');
+    expect((await tickAt(1)).get(null)).toBe('ran');
+    // Failures count by startedAt too: one started outside the window, though it ended inside.
+    seed();
+    pastRun('scheduled', 'failed', at(-24.5), { finishedAt: at(-23) });
+    pastRun('scheduled', 'failed', at(-2));
+    pastRun('scheduled', 'failed', at(-1));
+    expect((await tickAt(0)).get(null)).toBe('ran');
+  });
+
+  it('judges a run it is handed by startedAt, whatever its finishedAt', () => {
+    // The query above already drops runs started before the window; the judgement must agree on its own.
+    const row = (status: string, start: number, end: number) => ({
+      status,
+      startedAt: at(start),
+      finishedAt: at(end),
+    });
+    expect(scheduledRunDecision([row('succeeded', -25, -1)], at(0))).toBe('run');
+    expect(scheduledRunDecision([row('partial', -24, -24)], at(0))).toBe('throttled');
+    const failures = [row('failed', -24, -1), row('failed', -2, -2), row('failed', -1, -1)];
+    expect(scheduledRunDecision(failures, at(0))).toBe('run');
+    expect(scheduledRunDecision(failures, at(-0.5))).toBe('failure_limit');
   });
 
   it('counts a partial scheduled run as the start of the 24 hours', async () => {
     pastRun('scheduled', 'partial', at(-23));
     expect((await tickAt(0)).get(null)).toBe('throttled');
+    expect((await tickAt(1)).get(null)).toBe('throttled');
     expect(runsOf('scheduled')).toHaveLength(1);
-    expect((await tickAt(1)).get(null)).toBe('ran');
+    expect((await tickAt(2)).get(null)).toBe('ran');
   });
 
   it('retries a failed run on the next tick and stops after three failures within 24 hours', async () => {
@@ -146,6 +191,19 @@ describe('§4.3-1 thinning', () => {
     expect((await tickAt(25, flaky)).get(null)).toBe('throttled');
   });
 
+  it('drops the oldest failure out of the count exactly 24 hours after its start', async () => {
+    pastRun('scheduled', 'failed', at(-24));
+    pastRun('scheduled', 'failed', at(-2));
+    pastRun('scheduled', 'failed', at(-1));
+    nowMs = T0 - 1;
+    expect((await runScheduledNoteOrganize(db.prisma as never, { now })).get(null)).toBe(
+      'failure_limit',
+    );
+    expect(runsOf('scheduled')).toHaveLength(3);
+    expect((await tickAt(0)).get(null)).toBe('ran');
+    expect(runsOf('scheduled')).toHaveLength(4);
+  });
+
   it('keeps trying hourly while fewer than three failed runs are in the window', async () => {
     pastRun('scheduled', 'failed', at(-1));
     pastRun('scheduled', 'failed', at(-30)); // outside the window
@@ -174,8 +232,8 @@ describe('§4.3-1 thinning', () => {
     expect((await tickAt(0)).get(null)).toBe('ran');
     // A manual run after the scheduled one does not move the next scheduled run.
     pastRun('manual', 'succeeded', at(12));
-    expect((await tickAt(23)).get(null)).toBe('throttled');
-    expect((await tickAt(24)).get(null)).toBe('ran');
+    expect((await tickAt(24)).get(null)).toBe('throttled');
+    expect((await tickAt(25)).get(null)).toBe('ran');
     expect(runsOf('scheduled')).toHaveLength(2);
   });
 
@@ -189,7 +247,9 @@ describe('§4.3-1 thinning', () => {
     expect(outcomes.get(null)).toBe('throttled');
     expect(outcomes.get(2)).toBe('ran');
     expect(runsOf('scheduled', 2)).toHaveLength(1);
-    expect(db.rows('note').filter((n) => n.workspaceId === 2 && n.folderId !== null)).toHaveLength(3);
+    expect(db.rows('note').filter((n) => n.workspaceId === 2 && n.folderId !== null)).toHaveLength(
+      3,
+    );
   });
 });
 
@@ -217,7 +277,9 @@ describe('§4.3-2 setting off', () => {
     expect(db.rows('noteOrganizeRun').map((r) => [r.workspaceId, r.trigger])).toEqual([
       [2, 'scheduled'],
     ]);
-    expect(db.rows('note').filter((n) => n.workspaceId === null && n.folderId !== null)).toEqual([]);
+    expect(db.rows('note').filter((n) => n.workspaceId === null && n.folderId !== null)).toEqual(
+      [],
+    );
   });
 
   it('reads a setting it cannot read as off', async () => {

@@ -52,8 +52,9 @@ export const STALE_RUN_MS = 60 * 60 * 1000;
 /**
  * The scheduled run's spacing and failure window (§3.5 定期実行の間引き): no
  * scheduled run within this long of the last succeeded / partial scheduled
- * run's startedAt, and none while the window holds SCHEDULED_FAILURE_LIMIT
- * failed scheduled runs.
+ * run's startedAt (exactly this long included), and none while the window
+ * holds SCHEDULED_FAILURE_LIMIT failed scheduled runs started less than this
+ * long ago.
  */
 export const SCHEDULED_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
