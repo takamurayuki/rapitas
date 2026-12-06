@@ -36,6 +36,12 @@ export interface SeatRequirement {
    * than each of them is preferred, in this order.
    */
   independentOf: readonly string[];
+  /**
+   * The floor stays `minTier` (not raised to the executor's), and the lowest
+   * tier ranks before differing from the executor's model. Only for reviews a
+   * machine check can already settle.
+   */
+  fixedFloor?: boolean;
 }
 
 /**
@@ -87,7 +93,7 @@ export interface SeatPlan {
  * raises nothing; an unverified one counts as premium.
  */
 function requiredTierOf(req: SeatRequirement, executor: ExecutorRef): TableTier {
-  if (executor.tier === 'free') return req.minTier;
+  if (req.fixedFloor || executor.tier === 'free') return req.minTier;
   return strongerTier<AnyTier>(req.minTier, executor.tier) as TableTier;
 }
 
@@ -112,8 +118,11 @@ function refsOf(
  * Lexicographic preference key, smaller is better:
  * vendor differs from each ref in priority order → model differs from each
  * ref in priority order → lowest sufficient tier → cheapest → table order.
+ * With `fixedFloor`, differing from the EXECUTOR's model ranks after the tier:
+ * otherwise a standard executor would push the light seat up to premium.
  */
 function preferenceKey(
+  req: SeatRequirement,
   entry: ModelTierEntry,
   refs: ReturnType<typeof refsOf>,
   index: number,
@@ -122,12 +131,14 @@ function preferenceKey(
   // Two calls to one model are one opinion (two-seat-review's same_model rule),
   // so a different model is preferred before a cheaper one, in ref order.
   const sameModel = refs.map((r) => (r.modelId !== null && r.modelId === entry.modelId ? 1 : 0));
+  const deferred = (i: number) => req.fixedFloor === true && req.independentOf[i] === 'executor';
   return [
     ...sameVendor,
-    ...sameModel,
+    ...sameModel.filter((_, i) => !deferred(i)),
     // Negated: a larger rank is a cheaper tier, and the lowest tier that meets
     // the floor is preferred — the floor is the requirement, not a target.
     -tierRank(entry.tier),
+    ...sameModel.filter((_, i) => deferred(i)),
     costPer1kOf(entry) ?? Number.MAX_SAFE_INTEGER,
     index,
   ];
@@ -257,7 +268,7 @@ export function planSeats(args: {
       continue;
     }
     const ranked = eligible
-      .map((entry) => ({ entry, key: preferenceKey(entry, refs, candidates.indexOf(entry)) }))
+      .map((entry) => ({ entry, key: preferenceKey(req, entry, refs, candidates.indexOf(entry)) }))
       .sort((a, b) => compareKeys(a.key, b.key));
     const chosen = ranked[0].entry;
     filled.set(req.seatId, {
