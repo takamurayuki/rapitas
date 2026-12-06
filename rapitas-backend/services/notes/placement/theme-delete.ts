@@ -191,9 +191,7 @@ export async function deleteThemeWithNotes(
   };
   const transaction = (db as { $transaction?: unknown }).$transaction;
   const deleted =
-    typeof transaction === 'function'
-      ? await deleteWithPlacementRetry(db, run)
-      : await run(db);
+    typeof transaction === 'function' ? await deleteWithPlacementRetry(db, run) : await run(db);
   // The theme's notes moved; ラピ's note index is dropped like on any move (nav78 §2.3).
   if (deleted) invalidateNoteLexicalIndex(ws);
   return deleted;

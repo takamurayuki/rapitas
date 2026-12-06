@@ -174,7 +174,12 @@ describe('B2 deletes release exactly the notes they moved', () => {
 
   it('a folder: a note filed after the move is not left to SetNull', async () => {
     view = hookedDb(db, {
-      noteFolder: { deleteMany: once(() => true, () => place('B002', { folderId: 3 })) },
+      noteFolder: {
+        deleteMany: once(
+          () => true,
+          () => place('B002', { folderId: 3 }),
+        ),
+      },
     });
     const res = await request(app, '/note-folders/3', { method: 'DELETE' });
     expect(res.status).toBe(200);
@@ -195,7 +200,12 @@ describe('B2 deletes release exactly the notes they moved', () => {
           },
         ),
       },
-      category: { deleteMany: once(() => true, () => place('B003', { categoryId: 7 })) },
+      category: {
+        deleteMany: once(
+          () => true,
+          () => place('B003', { categoryId: 7 }),
+        ),
+      },
     });
     const res = await request(app, '/categories/7', { method: 'DELETE' });
     expect(res.status).toBe(200);
@@ -220,7 +230,12 @@ describe('B2 deletes release exactly the notes they moved', () => {
           },
         ),
       },
-      theme: { deleteMany: once(() => true, () => place('B003', { themeId: 70 })) },
+      theme: {
+        deleteMany: once(
+          () => true,
+          () => place('B003', { themeId: 70 }),
+        ),
+      },
     });
     await deleteThemeWithNotes(view, 70, null);
     expect(note('B001')).toMatchObject({ folderId: 1, organizeExempt: false });

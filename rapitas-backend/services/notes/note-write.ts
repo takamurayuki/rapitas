@@ -126,9 +126,11 @@ export function readVersionCondition(row: {
  * @param row - The row as read / 読んだ行
  * @returns A `where` fragment / where 条件の断片
  */
-export function readPlacementCondition(
-  row: Pick<NoteRow, 'themeId' | 'categoryId' | 'folderId'>,
-): { themeId: number | null; categoryId: number | null; folderId: number | null } {
+export function readPlacementCondition(row: Pick<NoteRow, 'themeId' | 'categoryId' | 'folderId'>): {
+  themeId: number | null;
+  categoryId: number | null;
+  folderId: number | null;
+} {
   return {
     themeId: row.themeId ?? null,
     categoryId: row.categoryId ?? null,
