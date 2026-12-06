@@ -228,14 +228,41 @@ describe('A3 a new folder only stays when two notes really moved in', () => {
       failedCount: 2,
       status: 'partial',
     });
-    // The seed is counted under seed_failed: its group could not form (see fix1 notes).
-    expect(reasons(lastRun(db))).toEqual({ seed_failed: 1 });
-    expect(lastRun(db).deferredCount).toBe(1);
+    // NOTE: the put-back seed is not a carry-over (§3.5: a carry-over is a move
+    // that was not written; this one was written and then undone), so it is in
+    // no deferred reason and not in deferredCount (fix2 notes).
+    expect(reasons(lastRun(db))).toEqual({});
+    expect(lastRun(db).deferredCount).toBe(0);
+    expect(result.deferredCount).toBe(0);
+    expect(result.deferredReasons).toEqual({});
 
     // With the failures gone, the next run forms the group again.
     await organize(db);
     const g = folderNamed(db, 'G系統') as Row;
     expect(inFolder(db, g.id as number)).toEqual(['G001', 'G002', 'G003']);
+  });
+
+  it('does not pass the other notes’ reason on to the put-back seed (fix2)', async () => {
+    // G002–G011 fail in a row (10 history-free failures) → abort; G012 is aborted.
+    db = organizeDb({ notes: lineNotes('G', 12) });
+    const failing = new Set(lineNotes('G', 10, { from: 2 }).map((n) => n.id as string));
+    const view = hookedDb(db, {
+      note: {
+        async updateMany(args, next) {
+          if (isMove(args) && failing.has((args.where as Row).id as string)) {
+            throw new Error('injected');
+          }
+          return next(args);
+        },
+      },
+    });
+    const result = await organize(view);
+    expect(db.rows('noteFolder')).toHaveLength(0);
+    expect(note('G001').folderId).toBeNull();
+    expect(result).toMatchObject({ status: 'failed', failedCount: 10, deferredCount: 1 });
+    expect(result.deferredReasons).toEqual({ aborted: 1 });
+    expect(lastRun(db)).toMatchObject({ movedCount: 0, createdFolders: 0, deferredCount: 1 });
+    expect(reasons(lastRun(db))).toEqual({ aborted: 1 });
   });
 
   it('keeps a folder two notes moved into', async () => {

@@ -21,7 +21,8 @@
  *   notes stayed in it) takes its notes back out of `moved` (revertMoves).
  *
  * Every note gets at most one outcome per run: moved, skipped, failed, or one
- * carry-over reason (the first it hits).
+ * carry-over reason (the first it hits) — or none, for a moved note the
+ * settlement put back in 未分類 (written, then undone; not a carry-over).
  *
  * Not responsible for planning or the run record — see organize-plan, organize-run.
  */
@@ -59,7 +60,6 @@ interface GroupState {
   dest: Map<string, { folderId: number; created: boolean }>;
   /** The reason for notes with no destination. */
   reason?: OrganizeDeferredReason;
-  folderId?: number;
 }
 
 interface Carry {
@@ -149,28 +149,24 @@ export class OrganizeExecutor {
   /**
    * Take back the moves into a new folder the settlement removed (§3.5
    * 冪等性: a new folder stays only with MIN_GROUP_SIZE notes really in it).
-   * The notes went back to 未分類, so they are no longer moves; each is
-   * counted under one carry-over reason.
+   * The notes went back to 未分類, so they are no longer moves.
    *
-   * NOTE: the reason is the first carry-over reason among the group's other
-   * notes in group order (the reason the group could not fill the folder:
-   * aborted, move_cap, retry_cap…); when those were all skipped or failed it
-   * is seed_failed — the group could not continue past its seed, its notes
-   * are re-evaluated next run, and no carry-over row is written.
+   * NOTE: they are not carry-overs either (review stage2 re-review A3): §3.5
+   * defines a carry-over as a note whose move had (or could have) a
+   * destination but was not written, and these moves were written and then
+   * undone by the settlement. So they take no deferred reason — neither
+   * seed_failed (which counts a group's notes other than the seed) nor the
+   * other notes' reason (retry_cap etc. would claim a try that never
+   * happened) — and deferredCount stays the sum of deferredReasons. Next run
+   * re-evaluates them from 未分類, which is what happens to them.
    *
-   * @param folderId - The removed folder / 消したフォルダ
    * @param noteIds - Its notes put back in 未分類 / 未分類へ戻したノート
    */
-  revertMoves(folderId: number, noteIds: string[]): void {
-    const index = this.groupStates.findIndex((g) => g.folderId === folderId);
-    const others = index < 0 ? [] : this.plan.groups[index].map((n) => n.features.id);
-    const reason =
-      others.map((id) => this.deferred.get(id)).find((r) => r !== undefined) ?? 'seed_failed';
+  revertMoves(noteIds: string[]): void {
     const back = new Set(noteIds);
     for (let i = this.moved.length - 1; i >= 0; i -= 1) {
       if (back.has(this.moved[i].noteId)) this.moved.splice(i, 1);
     }
-    for (const id of noteIds) this.deferred.set(id, reason);
   }
 
   private noteKind(error: unknown): string {
@@ -306,7 +302,6 @@ export class OrganizeExecutor {
     }
     this.createdFolders.push(folder);
     this.folderNames.set(folder.id, folder.name);
-    state.folderId = folder.id;
     for (const id of ids) state.dest.set(id, { folderId: folder.id, created: true });
     const seed = ids[0];
     const seedOutcome = await this.write(seed, folder.id, true, seedHistory, { seed: true });

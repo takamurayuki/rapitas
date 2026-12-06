@@ -143,7 +143,7 @@ export async function runNoteOrganize(
     try {
       const settled = await settleCreatedFolder(db, workspaceId, folder.id);
       removed = settled.removed;
-      if (removed) executor.revertMoves(folder.id, settled.reverted);
+      if (removed) executor.revertMoves(settled.reverted);
     } catch (error) {
       // A leftover folder is harmless: next run re-evaluates against it.
       executor.errorKinds.set('new_folder_settle_failed', 1);
