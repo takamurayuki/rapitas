@@ -6,14 +6,16 @@
  * the notes screen shows, the latest run (a stale `running` row reads as
  * failed), 409 `organize_running` for a second run of the same workspace while
  * one is in progress (another workspace is not blocked), and a run whose plan
- * cannot be made answering 500 with a `failed` record.
+ * cannot be made answering 500 with a `failed` record. The result carries the
+ * record's errorSummary, which tells a stop after consecutive write failures
+ * from one after an unexpected error.
  *
  * The folder namer's model call is replaced; it can be held open to keep a
  * run in progress.
  *
  * mock.module is process-global — run this file with --isolate.
  */
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { Elysia } from 'elysia';
 import type { Stage1Db } from '../../../tests/helpers/notes-stage1-db';
 
@@ -37,6 +39,7 @@ const { lineNotes, organizeDb } = await import('../../../tests/helpers/notes-org
 const { request } = await import('../../../tests/helpers/notes-stage1-seed');
 const { notesOrganizeRoutes } = await import('./notes-organize.routes');
 const { notesRoutes } = await import('../notes.routes');
+const { OrganizeExecutor } = await import('../../../services/notes/organize/organize-executor');
 
 // The organize routes registered next to the note CRUD, as the barrel does.
 const app = new Elysia().use(notesRoutes).use(notesOrganizeRoutes);
@@ -69,6 +72,7 @@ describe('POST /notes/organize', () => {
       failedCount: 0,
       deferredCount: 0,
       deferredReasons: {},
+      errorSummary: null,
     });
     expect(typeof body.runId).toBe('number');
     const moved = body.moved as Row[];
@@ -99,6 +103,24 @@ describe('POST /notes/organize', () => {
     // The refused request left no run record of its own.
     expect(db.rows('noteOrganizeRun').filter((r) => r.workspaceId === null)).toHaveLength(1);
     expect((await post()).status).toBe(200);
+  });
+
+  it('answers errorSummary, so a run stopped by an unexpected error is told apart (fix2 C1)', async () => {
+    const run = spyOn(OrganizeExecutor.prototype, 'run').mockImplementation(async () => {
+      throw new Error('unexpected');
+    });
+    try {
+      const { status, body } = await post();
+      expect(status).toBe(200);
+      expect(body.status).toBe('failed');
+      expect(body.errorSummary).toContain('run_failed:Error');
+      // Not the consecutive-write-failure stop the screens word differently.
+      expect(body.errorSummary).not.toContain('aborted_after_consecutive_failures');
+      const latest = (await runs()).body.run as Row;
+      expect(latest).toMatchObject({ status: 'failed', errorSummary: body.errorSummary });
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it('answers 500 organize_failed and records a failed run when the plan cannot be made', async () => {

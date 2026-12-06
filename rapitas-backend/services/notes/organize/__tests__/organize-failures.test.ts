@@ -88,8 +88,10 @@ describe('7(b) a note that keeps failing never blocks the rest', () => {
     const at = (h: number) => () => new Date(t0 + h * 3_600_000);
     const failing = failingWrites(db, inRange(1, 10));
 
-    await organize(failing, { now: at(1) });
+    const first = await organize(failing, { now: at(1) });
     expect(lastRun(db)).toMatchObject({ status: 'failed', failedCount: 10, movedCount: 0 });
+    // The answer says why it stopped, as the record does (fix2 C1).
+    expect(first.errorSummary).toBe(lastRun(db).errorSummary as string);
     expect(reasons(lastRun(db))).toEqual({ aborted: 20 });
     expect(lastRun(db).errorSummary).toContain('aborted_after_consecutive_failures');
 

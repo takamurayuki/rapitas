@@ -6,10 +6,12 @@
  * - `POST /notes/organize` — run it now for the request's workspace. 409
  *   `organize_running` while a run of that workspace is in progress in this
  *   process; 500 `organize_failed` (with the run id) when the plan could not
- *   be made. Otherwise the result: moved notes, created folders and the
- *   skip / failure / carry-over counts.
- * - `GET /notes/organize/runs` — the workspace's latest run (or null), for
- *   「前回の自動整理」 on the notes screen.
+ *   be made. Otherwise the result: moved notes, created folders, the
+ *   skip / failure / carry-over counts and the run record's errorSummary
+ *   (`aborted_after_consecutive_failures` first when the writes stopped after
+ *   consecutive failures; the screens word that stop apart from others).
+ * - `GET /notes/organize/runs` — the workspace's latest run (or null, with
+ *   the same errorSummary), for 「前回の自動整理」 on the notes screen.
  *
  * Not responsible for the scheduled trigger (stage 3).
  */

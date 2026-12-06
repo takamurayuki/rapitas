@@ -10,7 +10,9 @@
  * - failed — the plan could not be made (all counts 0), or the writes were
  *   aborted after consecutive failures (counts so far + `aborted`), or the
  *   writes stopped on an unexpected exception (likewise). Always with an
- *   errorSummary. Once the plan exists, the settlement of the new folders and
+ *   errorSummary, which the manual result returns too: only a stop after
+ *   consecutive failures starts with ABORTED_SUMMARY, so the screens can tell
+ *   the two stops apart. Once the plan exists, the settlement of the new folders and
  *   the record's finish always run.
  * - partial — ran to the end with any skip, failure or carry-over.
  * - succeeded — ran to the end with none.
@@ -58,7 +60,22 @@ export interface OrganizeResult {
   failedCount: number;
   deferredCount: number;
   deferredReasons: DeferredReasons;
+  /**
+   * The run record's errorSummary (error kinds and counts, never note text).
+   * A `failed` run stopped after consecutive write failures has
+   * ABORTED_SUMMARY as its first part; any other `failed` run does not.
+   */
+  errorSummary: string | null;
 }
+
+/**
+ * The errorSummary part of a run stopped after consecutive write failures
+ * (§3.5 連続失敗による打ち切り).
+ *
+ * NOTE: the screens match this exact token to word the stop as "writes kept
+ * failing" (review stage2 re-review C1); renaming it changes the API contract.
+ */
+const ABORTED_SUMMARY = 'aborted_after_consecutive_failures';
 
 /** The plan could not be made; the run is recorded as failed. */
 export class OrganizePlanError extends Error {
@@ -73,7 +90,7 @@ export class OrganizePlanError extends Error {
 
 function summarize(kinds: Map<string, number>, aborted: boolean): string | null {
   const parts = [...kinds.entries()].map(([k, n]) => `${k}=${n}`);
-  if (aborted) parts.unshift('aborted_after_consecutive_failures');
+  if (aborted) parts.unshift(ABORTED_SUMMARY);
   return parts.length > 0 ? parts.join('; ') : null;
 }
 
@@ -189,6 +206,7 @@ export async function runNoteOrganize(
     failedCount: executor.failedCount,
     deferredCount: deferredTotal(deferredReasons),
     deferredReasons,
+    errorSummary: outcome.errorSummary,
   };
 }
 
