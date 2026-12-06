@@ -113,8 +113,71 @@ const CASES: Case[] = [
   },
   {
     name: 'a table in a later section is not read as the boundary table',
-    plan: `${BOUNDARY_HEADING}\n本文のみ。対象なし\n\n## 別\n${HEAD}\n| a | b | c |`,
+    plan: `${BOUNDARY_HEADING}\n対象なし（本文なし）\n\n## 別\n${HEAD}\n| a | b | c |`,
     status: 'not-applicable',
+  },
+  {
+    name: 'prose that only mentions n/a is invalid: 該当なしとは判断できない',
+    plan: plan(`${BOUNDARY_HEADING}
+該当なしとは判断できない。空入力の検討が必要。`),
+    status: 'invalid',
+  },
+  {
+    name: 'prose that only mentions n/a is invalid: 対象なしではない。表はこ',
+    plan: plan(`${BOUNDARY_HEADING}
+対象なしではない。表はこれから作成する。`),
+    status: 'invalid',
+  },
+  {
+    name: 'prose that only mentions n/a is invalid: 各観点について「該当なし',
+    plan: plan(`${BOUNDARY_HEADING}
+各観点について「該当なし」と書けるか未確認。`),
+    status: 'invalid',
+  },
+  {
+    name: 'prose that only mentions n/a is invalid: 前回は対象なしとしたが、',
+    plan: plan(`${BOUNDARY_HEADING}
+前回は対象なしとしたが、今回は並行実行のテストが必要。`),
+    status: 'invalid',
+  },
+  {
+    name: 'n/a statement with several prose lines is invalid',
+    plan: plan(`${BOUNDARY_HEADING}
+対象なし（理由）
+補足の文章`),
+    status: 'invalid',
+  },
+  {
+    name: 'fullwidth bar inside an ASCII row stays cell content: preserves-fullwidth-pipe',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 全角の｜を入力 | 入力を保持する | preserves-fullwidth-pipe |`),
+    status: 'ok',
+    rows: [['全角の｜を入力', '入力を保持する', 'preserves-fullwidth-pipe']],
+  },
+  {
+    name: 'fullwidth bar inside an ASCII row stays cell content: returns-fullwidth-pipe',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 記号を変換 | ｜を返す | returns-fullwidth-pipe |`),
+    status: 'ok',
+    rows: [['記号を変換', '｜を返す', 'returns-fullwidth-pipe']],
+  },
+  {
+    name: 'fullwidth bar inside an ASCII row stays cell content: handles-fullwidth-pipe',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| A｜B を入力 | 1文字列として扱う | handles-fullwidth-pipe |`),
+    status: 'ok',
+    rows: [['A｜B を入力', '1文字列として扱う', 'handles-fullwidth-pipe']],
+  },
+  {
+    name: 'a cell that only starts with 該当なし is still a row that needs a test',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 空 | 該当なしとは言えず空を返す | t-empty |`),
+    status: 'ok',
+    rows: [['空', '該当なしとは言えず空を返す', 't-empty']],
   },
 ];
 

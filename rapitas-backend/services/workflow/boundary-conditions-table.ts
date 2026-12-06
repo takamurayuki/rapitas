@@ -39,16 +39,25 @@ export interface BoundaryConditions {
 
 const norm = (s: string): string => s.normalize('NFKC').replace(/\s+/g, '');
 
+const FULLWIDTH_BAR = '｜';
+const isTableLine = (l: string): boolean => /^[|｜]/.test(l.trim());
+
+// NOTE: The delimiter is decided per line by its first character. A fullwidth bar
+// inside an ASCII-delimited row is cell content (e.g. a row testing that input),
+// so it must not be rewritten to a delimiter.
 const splitRow = (line: string): string[] => {
-  const body = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const trimmed = line.trim();
+  const bar = trimmed.startsWith(FULLWIDTH_BAR) ? FULLWIDTH_BAR : '|';
+  const inner = trimmed.slice(1);
+  const body = inner.endsWith(bar) ? inner.slice(0, -1) : inner;
   const cells: string[] = [];
   let cur = '';
   for (let i = 0; i < body.length; i++) {
     // An escaped bar stays inside its cell.
-    if (body[i] === '\\' && body[i + 1] === '|') {
-      cur += '|';
+    if (body[i] === '\\' && body[i + 1] === bar) {
+      cur += bar;
       i++;
-    } else if (body[i] === '|') {
+    } else if (body[i] === bar) {
       cells.push(cur.trim());
       cur = '';
     } else cur += body[i];
@@ -56,6 +65,16 @@ const splitRow = (line: string): string[] => {
   cells.push(cur.trim());
   return cells;
 };
+
+// Whole-line form only: free prose that merely mentions the words ("対象なしではない")
+// must not count as a statement that nothing applies.
+const NOT_APPLICABLE_LINE = /^対象なし(?:[（(].+[）)])?$/;
+const NOT_APPLICABLE_CELL = /^該当なし(?:[（(].+[）)])?$/;
+const stripMarkup = (s: string): string =>
+  s
+    .normalize('NFKC')
+    .trim()
+    .replace(/^[`*_>\s]+|[`*_\s]+$/g, '');
 
 const result = (status: BoundaryStatus, rows: BoundaryRow[] = [], na: BoundaryRow[] = []) => ({
   status,
@@ -71,8 +90,7 @@ const result = (status: BoundaryStatus, rows: BoundaryRow[] = [], na: BoundaryRo
  */
 export function parseBoundaryConditions(plan: string | null | undefined): BoundaryConditions {
   if (!plan) return result('absent');
-  // NFKC turns the fullwidth bar into "|", and the line split tolerates CRLF.
-  const lines = plan.split(/\r?\n/).map((l) => l.replace(/｜/g, '|'));
+  const lines = plan.split(/\r?\n/);
   const level = (l: string) => /^(#{1,3})\s/.exec(l.normalize('NFKC'))?.[1].length ?? 0;
   const start = lines.findIndex(
     (l) => level(l) > 0 && norm(l.replace(/^#+/, '')) === norm(BOUNDARY_HEADING.slice(2)),
@@ -88,9 +106,10 @@ export function parseBoundaryConditions(plan: string | null | undefined): Bounda
     }
   }
   const section = lines.slice(start + 1, end);
-  const t = section.findIndex((l) => l.trim().startsWith('|'));
+  const t = section.findIndex(isTableLine);
   if (t < 0) {
-    return /対象なし|該当なし/.test(section.join('\n').normalize('NFKC'))
+    const prose = section.map(stripMarkup).filter(Boolean);
+    return prose.length === 1 && NOT_APPLICABLE_LINE.test(prose[0])
       ? result('not-applicable')
       : result('invalid');
   }
@@ -99,7 +118,7 @@ export function parseBoundaryConditions(plan: string | null | undefined): Bounda
   if (idx.some((i) => i < 0)) return result('invalid');
   const rows: BoundaryRow[] = [];
   const na: BoundaryRow[] = [];
-  for (let i = t + 1; i < section.length && section[i].trim().startsWith('|'); i++) {
+  for (let i = t + 1; i < section.length && isTableLine(section[i]); i++) {
     const cells = splitRow(section[i]);
     if (cells.every((c) => /^:?-*:?$/.test(c))) continue; // separator row
     const row = {
@@ -108,9 +127,7 @@ export function parseBoundaryConditions(plan: string | null | undefined): Bounda
       test: cells[idx[2]] ?? '',
     };
     if (!row.condition && !row.expected && !row.test) continue;
-    (/^該当なし/.test(row.expected.normalize('NFKC').replace(/^[\s`*_]+/, '')) ? na : rows).push(
-      row,
-    );
+    (NOT_APPLICABLE_CELL.test(stripMarkup(row.expected)) ? na : rows).push(row);
   }
   if (rows.length > 0) return result('ok', rows, na);
   return na.length > 0 ? result('not-applicable', [], na) : result('invalid');
