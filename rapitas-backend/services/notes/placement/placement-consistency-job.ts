@@ -26,6 +26,7 @@ import { createLogger } from '../../../config/logger';
 import type { PrismaInstance, PrismaTx } from '../note-record';
 import { followOne } from './note-follow';
 import { inWorkspaceOf } from './placement-scope';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 import { runAcrossAllWorkspaces } from '../../tenancy/workspace-context';
 
 const logger = createLogger('note-placement-check');
@@ -88,6 +89,11 @@ async function checkOne(db: PrismaInstance, row: FollowingRow): Promise<Outcome>
         return n.count === 1 ? 'normalized' : 'none';
       }
       return (await followOne(tx, row)) ? 'moved' : 'none';
+    }).then((outcome) => {
+      // followOne dropped the index inside the transaction; drop it again
+      // after the commit so a rebuild from the old rows is not kept (nav78 §2.3).
+      if (outcome === 'moved') invalidateNoteLexicalIndex(ws);
+      return outcome;
     }),
   );
 }

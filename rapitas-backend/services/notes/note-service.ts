@@ -93,8 +93,18 @@ export async function getNote(prisma: PrismaInstance, id: string): Promise<NoteR
  * @returns Whether there was one to delete / 削除できたか
  */
 export async function deleteNote(prisma: PrismaInstance, id: string): Promise<boolean> {
+  // The delete is not scoped to the request's workspace (the NULL context can
+  // remove another workspace's note), so the note's own partition is read
+  // first: its index must not keep the note in its IDF and rankings (nav78 §2.3).
+  const owner = (await prisma.note.findFirst({
+    where: { id },
+    select: { workspaceId: true },
+  })) as { workspaceId: number | null } | null;
   const removed = await prisma.note.deleteMany({ where: { id } });
-  if (removed.count > 0) invalidateNoteLexicalIndex(requestWorkspaceId());
+  if (removed.count > 0) {
+    invalidateNoteLexicalIndex(requestWorkspaceId());
+    if (owner) invalidateNoteLexicalIndex(owner.workspaceId ?? null);
+  }
   return removed.count > 0;
 }
 

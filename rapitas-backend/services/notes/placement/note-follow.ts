@@ -87,7 +87,11 @@ export async function followTaskThemeChange(db: PrismaInstance, taskId: number):
   })) as FollowingNote[];
   let moved = 0;
   for (const note of notes) if (await followOne(db, note)) moved += 1;
-  if (moved > 0) logger.info({ taskId, moved }, 'deliverable notes followed their task');
+  if (moved > 0) {
+    // Once more after every move is written, for a rebuild that started in between (nav78 §2.3).
+    invalidateNoteLexicalIndex(requestWorkspaceId());
+    logger.info({ taskId, moved }, 'deliverable notes followed their task');
+  }
   return moved;
 }
 
