@@ -72,6 +72,7 @@ export async function buildScopeOverlapContext(
 
   return {
     openPrFiles,
+    openPrs: openAutoPrs.map((pr, i) => ({ taskId: pr.linkedTaskId ?? null, files: fileSets[i] })),
     strict: waitingIds.size > 0,
     ciWaitPrFiles: [...ciFiles],
     confirmedCiWaitPrs,

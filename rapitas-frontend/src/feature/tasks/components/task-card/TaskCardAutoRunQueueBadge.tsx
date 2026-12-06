@@ -12,10 +12,10 @@
  * executing — the existing running badge/spin-border already covers that,
  * and this badge must never duplicate it.
  */
-import { Layers3, CircleArrowRight, ClockArrowUp, SquarePause } from 'lucide-react';
+import { Layers3, ClockArrowUp, SquarePause } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { Task } from '@/types';
-import { useElapsedTime } from '@/hooks/common/useElapsedTime';
+import TaskCardNextUpWaitBadge from './TaskCardNextUpWaitBadge';
 
 interface TaskCardAutoRunQueueBadgeProps {
   task: Task;
@@ -42,12 +42,6 @@ export default function TaskCardAutoRunQueueBadge({
   // slot is "waiting its turn", not "about to start" — showing 次に着手 for
   // 30〜65 minutes made it look stuck (2026-11-25).
   const waitingForSlot = Boolean(task.autoRunCurrent && task.autoRunWaitingForSlot);
-  const nextUpActive =
-    Boolean(task.autoRunCurrent) && !isExecuting && !waitingForSlot && !awaitingCi && !repairHold;
-  // task.updatedAt approximates "since the last real progress" — the same
-  // timestamp this session's supervisor kept checking by hand to tell a
-  // stuck overlap-guard hold apart from normal dispatch latency.
-  const waitingElapsed = useElapsedTime(nextUpActive ? task.updatedAt : null, nextUpActive);
 
   if (isExecuting) return null;
 
@@ -77,29 +71,15 @@ export default function TaskCardAutoRunQueueBadge({
     );
   }
 
-  if (waitingForSlot) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 px-1.5 py-0.5 text-zinc-500 dark:text-zinc-400"
-        title={t('taskCard.autoRunWaitingForSlotTooltip')}
-      >
-        <Layers3 className="w-3 h-3" aria-hidden="true" />
-        {t('taskCard.autoRunQueued')}
-      </span>
-    );
-  }
-
   if (task.autoRunCurrent) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 shrink-0 rounded-full border border-zinc-300 dark:border-zinc-600 px-1.5 py-0.5 font-medium text-zinc-600 dark:text-zinc-300"
-        title={t('taskCard.autoRunNextUpTooltip')}
-      >
-        <CircleArrowRight className="w-3 h-3" aria-hidden="true" />
-        {t('taskCard.autoRunNextUp')}
-        {waitingElapsed && <span>{waitingElapsed}</span>}
-      </span>
-    );
+    // NOTE: the old waiting-for-slot / bare 「次に着手」 branches are folded into
+    // the reason badge, which also says what else the pick may wait for (2026-12-06).
+    const reason =
+      task.autoRunWaitReason ??
+      (waitingForSlot
+        ? { kind: 'slot_full' as const, blockingTaskIds: [], since: null, needsAction: false }
+        : null);
+    return <TaskCardNextUpWaitBadge reason={reason} />;
   }
 
   if (task.autoRunQueued) {

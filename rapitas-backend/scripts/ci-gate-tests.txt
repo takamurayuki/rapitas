@@ -20,6 +20,12 @@ tests/metrics-collector.test.ts
 tests/registry.test.ts
 services/ai/weekly-review-service.test.ts
 services/task/task-resolver.test.ts
+services/task/next-up-wait-reason.test.ts
+services/workflow/auto-run/auto-run-advance-scope.own-pr.test.ts
+services/task/auto-run-card-status.wait-reason.test.ts
+services/workflow/verification-job-store.reuse.test.ts
+services/workflow/verification-job-runner.reuse.test.ts
+services/workflow/verifier-ground-truth.job.test.ts
 services/agents/verification/automated-verifier.test.ts
 services/agents/verification/automated-verifier.report.test.ts
 services/agents/verification/automated-verifier.task-gates.test.ts
@@ -306,3 +312,10 @@ services/assistant/preferences/preference-budget.test.ts
 
 # Task 1813: gate lists keep both lines when two tasks append side by side (real git).
 services/workflow/auto-run/manifest-merge.git.test.ts
+# Task 1806: what may become a preference candidate, how a draft's end is judged,
+# and where the proposal is stored. None touches a real database.
+services/assistant/preferences/preference-candidates.test.ts
+services/assistant/preferences/proposal-outcome.test.ts
+routes/ai/assistant-proposal-outcome.test.ts
+routes/ai/assistant-intake.proposal.test.ts
+routes/ai/assistant-roadmap.proposal.test.ts

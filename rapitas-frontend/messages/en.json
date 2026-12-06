@@ -679,7 +679,31 @@
       "autoRunNextUpTooltip": "Auto-run has picked this task, but no agent has started yet. The time shown is elapsed since the last update.",
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
-      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes"
+      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "nextUpWait": {
+        "label": {
+          "slot_full": "Slot full",
+          "restart_wait": "Deploy wait",
+          "preparing": "Getting ready to start",
+          "between_phases": "Moving to the next phase",
+          "awaiting_approval": "Awaiting approval",
+          "dispatch_pending": "Checking before start",
+          "unknown": "Reason unknown"
+        },
+        "tooltip": {
+          "slot_full": "Other tasks are using every run slot. It starts when one of them finishes",
+          "restart_wait": "New work is held back so pending changes can be deployed. It starts after the running tasks finish and the deploy completes",
+          "preparing": "It has a slot and is getting ready before the agent starts (workspace setup, checks run ahead)",
+          "between_phases": "The agent's work is done; checks, the commit and the PR are moving it to the next phase",
+          "awaiting_approval": "Waiting for the plan to be approved",
+          "dispatch_pending": "Picked, but not in a slot yet. Checking that its work does not collide with running tasks",
+          "unknown": "Could not determine why it has not started"
+        },
+        "blockedBy": "waiting for {ids}",
+        "needsAction": "Needs action",
+        "needsActionTooltip": "Waiting will not resolve this: what it waits on is stuck, or the wait is too long",
+        "waitIsFine": "It will proceed on its own"
+      }
     },
     "suggestionCard": {
       "category": {
@@ -2821,7 +2845,7 @@
       "tableOfContents": "Contents",
       "approveToImplementHint": "Review the content and approve to move to the implementation phase",
       "approveAndImplement": "Approve & start implementation",
-      "regenerating": "Regenerating after a quality check — nothing was lost."
+      "regenerating": "The new content will appear here when it is ready."
     },
     "fileEditor": {
       "planSaved": "Plan saved",
@@ -3062,6 +3086,40 @@
         "current_sha_unresolved": "Could not resolve the current base branch SHA",
         "check_failed": "Failed to check for drift"
       }
+    },
+    "scenarioTable": {
+      "title": "Check results per acceptance criterion",
+      "lead": "Each acceptance criterion checked against six scenarios. Select a cell to see the file and the reason.",
+      "summary": "Met {pass} / Not met {fail} / N/A {na}",
+      "unknownCount": "Unclear {count}",
+      "criterion": "Criterion",
+      "perspective": {
+        "main": "Normal",
+        "ordering": "Order",
+        "read_failure": "Read failure",
+        "boundary": "Boundary",
+        "real_call": "Real path",
+        "duplicate": "Duplicate"
+      },
+      "perspectiveHint": {
+        "main": "Works in normal use",
+        "ordering": "Correct when operations happen in another order",
+        "read_failure": "Does not break when reading data fails",
+        "boundary": "Correct at the edge values (exactly the threshold, one before)",
+        "real_call": "Works when called through the production path, not only as a unit",
+        "duplicate": "Safe when the same operation happens twice"
+      },
+      "verdict": {
+        "pass": "Met",
+        "fail": "Not met",
+        "na": "N/A",
+        "unknown": "Unclear"
+      },
+      "empty": "none",
+      "file": "File",
+      "reason": "Reason",
+      "showTable": "Show the original table",
+      "hideTable": "Hide the original table"
     }
   },
   "categories": {
@@ -6488,6 +6546,15 @@
       "unchanged": "No code change {count}",
       "unknown": "Unknown {count}",
       "unchangedHint": "Ended without a code change"
+    },
+    "errorCard": {
+      "heading": "Error of the last run",
+      "findingCount": "{count} finding(s)",
+      "criterion": "Criterion {n}",
+      "evidence": "Evidence",
+      "counterexamples": "Counterexamples of the same kind and how to fix them",
+      "showAll": "Show all",
+      "showLess": "Show less"
     }
   },
   "testCorrelation": {
