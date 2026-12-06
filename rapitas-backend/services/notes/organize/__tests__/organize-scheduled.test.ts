@@ -128,10 +128,14 @@ describe('§4.3-1 thinning', () => {
     expect(runsOf('scheduled')[1].startedAt).toEqual(at(25));
   });
 
-  it('holds at exactly 24 hours after a succeeded / partial run and runs just past it', async () => {
+  it('holds 1ms before and at exactly 24 hours after a succeeded / partial run and runs just past it', async () => {
     for (const status of ['succeeded', 'partial']) {
       seed();
       pastRun('scheduled', status, at(-24));
+      nowMs = T0 - 1;
+      const before = (await runScheduledNoteOrganize(db.prisma as never, { now })).get(null);
+      expect([status, before]).toEqual([status, 'throttled']);
+      expect(runsOf('scheduled')).toHaveLength(1);
       expect([status, (await tickAt(0)).get(null)]).toEqual([status, 'throttled']);
       expect(runsOf('scheduled')).toHaveLength(1);
       nowMs = T0 + 1;
