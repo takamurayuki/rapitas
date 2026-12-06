@@ -25,7 +25,7 @@ import 'dart:convert';
 /// 1つの返答に持つ出典の件数の上限（サーバーが渡すのは最大4件。余裕を見た値）
 const int rapiNoteRefsMax = 10;
 
-/// 保存・表示するタイトルの文字数の上限（サーバーの見出しの切り詰めと同じ 100 字）
+/// 保存・表示するタイトルの文字数の上限（コードポイント単位。サーバーの見出しの切り詰めと同じ 100 字）
 const int rapiNoteRefTitleMax = 100;
 
 /// payload の封筒の版（rapi_snapshot_encode.dart の rapiSnapshotVersion と同じ値）
@@ -75,7 +75,11 @@ class RapiNoteReference {
   int get hashCode => Object.hash(noteId, title, updatedAt);
 }
 
-String _cut(String s) => s.length > rapiNoteRefTitleMax ? s.substring(0, rapiNoteRefTitleMax) : s;
+// NOTE: コードポイント（rune）単位で数えて切る。UTF-16 の単位で切ると絵文字などのサロゲートペアが
+// 分断され、壊れた文字列が保存される。サーバー側の検査（text-references-payload.ts）も同じ数え方。
+String _cut(String s) => s.runes.length > rapiNoteRefTitleMax
+    ? String.fromCharCodes(s.runes.take(rapiNoteRefTitleMax))
+    : s;
 
 /// 出典の一覧を読む。並びは受け取ったまま、読めない項目は飛ばし、[rapiNoteRefsMax] 件で切る。
 ///

@@ -128,6 +128,30 @@ void main() {
       expect(back.first.title.length, rapiNoteRefTitleMax);
     });
 
+    test('タイトルはコードポイント単位で切り、サロゲートペアを分断しない', () {
+      // 絵文字1字は UTF-16 で2単位。101字の絵文字タイトルは 100 字（200単位）に切る。
+      final emoji = '😀' * 101;
+      final saved = encodeRapiMessage(
+          RapiMessage(
+            id: 1,
+            role: RapiRole.assistant,
+            text: '答え',
+            noteReferences: [RapiNoteReference(noteId: 'n', title: emoji)],
+          ),
+          clientId: 'c1')!;
+      final title = decodeNoteRefsPayload(saved.payload).single.title;
+      expect(title.runes.length, rapiNoteRefTitleMax);
+      expect(title, '😀' * rapiNoteRefTitleMax);
+      // 100字ちょうど（UTF-16 では 200単位）は切らない。
+      final exact = RapiNoteReference.tryParse({'noteId': 'n', 'title': '😀' * 100})!;
+      expect(exact.title, '😀' * 100);
+      // 単独のサロゲートが残っていない（壊れた UTF-16 ではない）。
+      expect(utf8.decode(utf8.encode(title)), title);
+      // 奇数位置で切れる混在（「あ」＋絵文字）でも分断しない。
+      final mixed = RapiNoteReference.tryParse({'noteId': 'n', 'title': 'あ${'😀' * 100}'})!;
+      expect(mixed.title, 'あ${'😀' * 99}');
+    });
+
     test('カードの行は出典を持たない（カードの封筒は変えない）', () {
       final saved = encodeRapiMessage(
           RapiMessage(
