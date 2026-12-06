@@ -21,12 +21,16 @@ mock.module('../../../config/database', () => ({
   ensureDatabaseConnection: async () => {},
 }));
 // Holds only the next namer call open, so one run can be kept in progress
-// while a run in another workspace goes through.
+// while a run in another workspace goes through; `arrive` tells the test the
+// held run has reached the namer (its guard is taken).
 let held: Promise<void> | null = null;
+let arrive: (() => void) | null = null;
 mock.module('../../../utils/ai-client', () => ({
   sendAIMessage: async () => {
     const wait = held;
     held = null;
+    arrive?.();
+    arrive = null;
     await wait;
     return { content: 'NAME: まとめ' };
   },
@@ -47,6 +51,7 @@ const HOUR = 60 * 60 * 1000;
 
 beforeEach(() => {
   held = null;
+  arrive = null;
   db = organizeDb({
     notes: [
       ...lineNotes('G', 3),
@@ -98,16 +103,21 @@ describe('§4.3-3 a manual request during a scheduled run', () => {
   it('answers 409 organize_running and writes no record; another workspace is not blocked', async () => {
     let open: () => void = () => {};
     held = new Promise<void>((r) => (open = r));
+    const reached = new Promise<void>((r) => (arrive = r));
     const scheduled = runScheduledNoteOrganize(db.prisma as never);
-    await new Promise((r) => setTimeout(r, 10));
-    const refused = await post();
-    expect(refused.status).toBe(409);
-    expect(refused.body).toMatchObject({ success: false, error: 'organize_running' });
-    expect(db.rows('noteOrganizeRun').map((r) => r.trigger)).toEqual(['scheduled']);
-    // While the NULL partition's scheduled run waits, workspace 2 has not started yet.
-    const elsewhere = await post(2);
-    expect(elsewhere.status).toBe(200);
-    open();
+    try {
+      // Sent only once the scheduled run holds the guard and waits in its namer.
+      await reached;
+      const refused = await post();
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ success: false, error: 'organize_running' });
+      expect(db.rows('noteOrganizeRun').map((r) => r.trigger)).toEqual(['scheduled']);
+      // While the NULL partition's scheduled run waits, workspace 2 has not started yet.
+      const elsewhere = await post(2);
+      expect(elsewhere.status).toBe(200);
+    } finally {
+      open();
+    }
     const outcomes = await scheduled;
     expect(outcomes.get(null)).toBe('ran');
   });

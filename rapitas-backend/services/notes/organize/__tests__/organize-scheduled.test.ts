@@ -14,7 +14,9 @@
  *    no run and no record.
  * 3. Concurrency — a manual run in progress makes the tick skip the
  *    workspace with no record; a scheduled run in progress refuses a manual
- *    one with organize_running.
+ *    one with organize_running. The competing request is sent only once the
+ *    run in progress has reached its namer (holdNamer), and the namer is
+ *    released in `finally`.
  *
  * mock.module is process-global — run this file with --isolate.
  */
@@ -88,6 +90,23 @@ function pastRun(trigger: string, status: string, startedAt: Date, extra: Row = 
     finishedAt: status === 'running' ? null : startedAt,
     ...extra,
   });
+}
+
+/**
+ * A namer that stops the run in progress (guard held) until opened, and says
+ * when the run has reached it — the point a competing request must wait for.
+ */
+function holdNamer() {
+  let open: () => void = () => {};
+  let arrive: () => void = () => {};
+  const gate = new Promise<void>((r) => (open = r));
+  const reached = new Promise<void>((r) => (arrive = r));
+  const namer = async () => {
+    arrive();
+    await gate;
+    return 'G系統';
+  };
+  return { namer, reached, open };
 }
 
 beforeEach(() => {
@@ -297,18 +316,15 @@ describe('§4.3-2 setting off', () => {
 
 describe('§4.3-3 concurrency (the guard shared with the manual run)', () => {
   it('skips a workspace whose manual run is in progress, with no record', async () => {
-    let open: () => void = () => {};
-    const gate = new Promise<void>((r) => (open = r));
-    const manual = organizeNotesNow(db.prisma as never, {
-      nameFolder: async () => {
-        await gate;
-        return 'G系統';
-      },
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    expect((await tickAt(0)).get(null)).toBe('running');
-    expect(runsOf('scheduled')).toEqual([]);
-    open();
+    const hold = holdNamer();
+    const manual = organizeNotesNow(db.prisma as never, { nameFolder: hold.namer });
+    try {
+      await hold.reached;
+      expect((await tickAt(0)).get(null)).toBe('running');
+      expect(runsOf('scheduled')).toEqual([]);
+    } finally {
+      hold.open();
+    }
     await manual;
     expect(runsOf('manual')).toHaveLength(1);
     // The manual run does not thin the next tick.
@@ -324,19 +340,17 @@ describe('§4.3-3 concurrency (the guard shared with the manual run)', () => {
   });
 
   it('refuses a manual run while a scheduled run is in progress', async () => {
-    let open: () => void = () => {};
-    const gate = new Promise<void>((r) => (open = r));
+    const hold = holdNamer();
     nowMs = T0;
-    const scheduled = runScheduledNoteOrganize(db.prisma as never, {
-      now,
-      nameFolder: async () => {
-        await gate;
-        return 'G系統';
-      },
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    await expect(organizeNotesNow(db.prisma as never)).rejects.toBeInstanceOf(OrganizeRunningError);
-    open();
+    const scheduled = runScheduledNoteOrganize(db.prisma as never, { now, nameFolder: hold.namer });
+    try {
+      await hold.reached;
+      await expect(organizeNotesNow(db.prisma as never)).rejects.toBeInstanceOf(
+        OrganizeRunningError,
+      );
+    } finally {
+      hold.open();
+    }
     expect((await scheduled).get(null)).toBe('ran');
     expect(db.rows('noteOrganizeRun').map((r) => r.trigger)).toEqual(['scheduled']);
   });
