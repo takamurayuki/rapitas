@@ -21,6 +21,7 @@ tests/registry.test.ts
 services/ai/weekly-review-service.test.ts
 services/task/task-resolver.test.ts
 services/task/next-up-wait-reason.test.ts
+services/workflow/auto-run/auto-run-advance-scope.own-pr.test.ts
 services/task/auto-run-card-status.wait-reason.test.ts
 services/workflow/verification-job-store.reuse.test.ts
 services/workflow/verification-job-runner.reuse.test.ts

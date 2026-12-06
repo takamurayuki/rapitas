@@ -18,6 +18,7 @@ import {
   shouldYieldToHigherPriorityTheme,
 } from './auto-run-concurrency';
 import { overlappingFiles, selectNextTask, recentThemeSuccessRate } from './auto-run-selection';
+import { openPrFilesExcept } from './auto-run-scope-overlap';
 // Namespace import: tests mock open-pr-files-cache with only the theme lookup.
 import * as openPrCache from './open-pr-files-cache';
 import { delegateToCompanionSelection } from './parallel/companion-entry';
@@ -225,7 +226,10 @@ export async function selectAndEnqueueNextTask(
         task: deferredId,
         cause: 'scope_overlap',
         prNumbers: repositoryPrs.map((p) => p.prNumber),
-        files: overlappingFiles(planFiles, scopeOverlap.openPrFiles).slice(0, 20),
+        files: overlappingFiles(planFiles, openPrFilesExcept(scopeOverlap, deferredId)).slice(
+          0,
+          20,
+        ),
         selected: result.taskId,
         msg: 'candidate deferred — plan files overlap an open auto-PR',
       });
