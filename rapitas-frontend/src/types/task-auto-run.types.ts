@@ -8,6 +8,26 @@
 /** A CI repair hold. repairTaskId is the repair task, null when unknown. */
 export type CiRepairHold = { repairTaskId: number | null };
 
+/** What a picked-but-not-started task waits for (server: next-up-wait-reason.ts). */
+export type NextUpWaitKind =
+  | 'slot_full'
+  | 'restart_wait'
+  | 'preparing'
+  | 'awaiting_approval'
+  | 'dispatch_pending'
+  | 'unknown';
+
+/** Why a 「次に着手」 task has not started, and whether a person should step in. */
+export type NextUpWaitReason = {
+  kind: NextUpWaitKind;
+  /** Tasks whose work it waits on. */
+  blockingTaskIds: number[];
+  /** When the wait began (ISO), or null when unknown. */
+  since: string | null;
+  /** True when waiting will not resolve it by itself. */
+  needsAction: boolean;
+};
+
 /** Auto-run opt-out and the server-computed card flags of one task. */
 export type TaskAutoRunFlags = {
   /**
@@ -43,4 +63,6 @@ export type TaskAutoRunFlags = {
   autoRunAwaitingCi?: boolean;
   /** Set while the task is parked because a CI repair took its slot. */
   autoRunCiRepairHold?: CiRepairHold | null;
+  /** Why the current pick has not started; null while it executes or is not picked. */
+  autoRunWaitReason?: NextUpWaitReason | null;
 };

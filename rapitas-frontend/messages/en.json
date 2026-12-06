@@ -679,7 +679,29 @@
       "autoRunNextUpTooltip": "Auto-run has picked this task, but no agent has started yet. The time shown is elapsed since the last update.",
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
-      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes"
+      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "nextUpWait": {
+        "label": {
+          "slot_full": "Slot full",
+          "restart_wait": "Deploy wait",
+          "preparing": "Preparing",
+          "awaiting_approval": "Awaiting approval",
+          "dispatch_pending": "Starting",
+          "unknown": "Reason unknown"
+        },
+        "tooltip": {
+          "slot_full": "Other tasks are using every run slot. It starts when one of them finishes",
+          "restart_wait": "New work is held back so pending changes can be deployed. It starts after the running tasks finish and the deploy completes",
+          "preparing": "Preparing the work. No agent has started yet",
+          "awaiting_approval": "Waiting for the plan to be approved",
+          "dispatch_pending": "A slot is free, but it has not started yet (for example, an overlap check)",
+          "unknown": "Could not determine why it has not started"
+        },
+        "blockedBy": "waiting for {ids}",
+        "needsAction": "Needs action",
+        "needsActionTooltip": "Waiting will not resolve this: what it waits on is stuck, or the wait is too long",
+        "waitIsFine": "It will proceed on its own"
+      }
     },
     "suggestionCard": {
       "category": {

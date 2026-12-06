@@ -1,0 +1,110 @@
+/**
+ * TaskCardAutoRunQueueBadge — wait reason of a 「次に着手」 task
+ *
+ * The card must say what a picked task waits for, which tasks it waits on, and
+ * whether a person should step in; an unknown reason says so instead of a bare
+ * 「次に着手」 (2026-12-06: 1819 sat on 「次に着手」 while a deploy wait waited
+ * on a stuck task, and nothing on screen said it needed action).
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import TaskCardAutoRunQueueBadge from './TaskCardAutoRunQueueBadge';
+import type { Task } from '@/types';
+import ja from '../../../../../messages/fragments/ja/05-task.json';
+
+// Resolve keys against the real Japanese fragment so the test reads the shipped text.
+vi.mock('next-intl', () => ({
+  useTranslations: (ns: string) => (key: string, values?: Record<string, string | number>) => {
+    if (ns !== 'task') return key;
+    const text = key
+      .split('.')
+      .reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], ja.task);
+    if (typeof text !== 'string') return key;
+    return text.replace(/\{(\w+)\}/g, (_, v: string) => String(values?.[v]));
+  },
+}));
+
+const pick = (reason: Task['autoRunWaitReason']): Task =>
+  ({
+    id: 1819,
+    title: 'Task',
+    status: 'todo',
+    priority: 'high',
+    createdAt: '2026-12-06T13:00:00Z',
+    updatedAt: '2026-12-06T13:00:00Z',
+    autoRunCurrent: true,
+    autoRunWaitReason: reason,
+  }) as Task;
+
+describe('TaskCardAutoRunQueueBadge wait reason', () => {
+  it.each([
+    ['slot_full', '枠待ち'],
+    ['restart_wait', '反映待ち'],
+    ['preparing', '準備中'],
+    ['awaiting_approval', '承認待ち'],
+    ['dispatch_pending', '開始待ち'],
+    ['unknown', '理由不明'],
+  ] as const)('%s shows 「次に着手」 with the reason 「%s」', (kind, label) => {
+    render(
+      <TaskCardAutoRunQueueBadge
+        task={pick({ kind, blockingTaskIds: [], since: null, needsAction: false })}
+        isExecuting={false}
+      />,
+    );
+    const badge = screen.getByTestId('next-up-wait-badge');
+    expect(badge.textContent).toContain('次に着手');
+    expect(badge.textContent).toContain(label);
+    expect(badge.getAttribute('title')).toContain('待てば進みます');
+    expect(screen.queryByText('要対応')).toBeNull();
+  });
+
+  it('names the tasks it waits on', () => {
+    render(
+      <TaskCardAutoRunQueueBadge
+        task={pick({
+          kind: 'slot_full',
+          blockingTaskIds: [1806, 1820],
+          since: null,
+          needsAction: false,
+        })}
+        isExecuting={false}
+      />,
+    );
+    expect(screen.getByTestId('next-up-wait-badge').textContent).toContain(
+      '#1806, #1820 の終了待ち',
+    );
+  });
+
+  it('marks a wait that will not resolve by itself as 要対応', () => {
+    render(
+      <TaskCardAutoRunQueueBadge
+        task={pick({
+          kind: 'restart_wait',
+          blockingTaskIds: [1806],
+          since: '2026-12-06T13:21:04Z',
+          needsAction: true,
+        })}
+        isExecuting={false}
+      />,
+    );
+    const badge = screen.getByTestId('next-up-wait-badge');
+    expect(badge.textContent).toContain('要対応');
+    expect(badge.getAttribute('data-needs-action')).toBe('true');
+    expect(badge.getAttribute('title')).toContain('待っても進まない状態です');
+  });
+
+  it('says 理由不明 when a picked task carries no reason at all', () => {
+    render(<TaskCardAutoRunQueueBadge task={pick(null)} isExecuting={false} />);
+    expect(screen.getByTestId('next-up-wait-badge').textContent).toContain('理由不明');
+  });
+
+  it('shows nothing while the task executes', () => {
+    const { container } = render(
+      <TaskCardAutoRunQueueBadge
+        task={pick({ kind: 'preparing', blockingTaskIds: [], since: null, needsAction: true })}
+        isExecuting
+      />,
+    );
+    expect(container.textContent).toBe('');
+  });
+});
