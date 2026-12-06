@@ -286,13 +286,27 @@ describe('DELETE /categories/:id', () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id: 1, name: '削除対象' });
+    // nav78 stage 2 fix 1: the move is keyed on the ids read (the released set is
+    // the moved set) and the delete re-checks that no note is left under it.
     expect(mockPrisma.note.updateMany).toHaveBeenCalledWith({
-      where: { categoryId: 1, workspaceId: null },
+      where: { categoryId: 1, workspaceId: null, id: { in: ['n1'] } },
       data: { categoryId: null, organizeExempt: true },
     });
     expect(mockPrisma.category.deleteMany).toHaveBeenCalledWith({
-      where: { id: 1 },
+      where: { id: 1, notes: { none: { workspaceId: null } } },
     });
+  });
+
+  test('削除が0件なら成功を返さず404を返すこと（既に削除されていた場合）', async () => {
+    mockPrisma.category.findUnique.mockResolvedValue({ id: 1, name: '削除対象' });
+    mockPrisma.category.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.category.findFirst.mockResolvedValue(null);
+
+    const res = await app.handle(
+      new Request('http://localhost/categories/1', { method: 'DELETE' }),
+    );
+
+    expect(res.status).toBe(404);
   });
 
   test('デフォルトカテゴリも削除できること（実DBでの挙動は categories-delete.sqlite.test）', async () => {

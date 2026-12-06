@@ -120,6 +120,23 @@ export function readVersionCondition(row: {
 }
 
 /**
+ * The placement a row was read with, as a `where` fragment: a write that
+ * sends a placement only lands while the note still sits where it was read.
+ *
+ * @param row - The row as read / 読んだ行
+ * @returns A `where` fragment / where 条件の断片
+ */
+export function readPlacementCondition(
+  row: Pick<NoteRow, 'themeId' | 'categoryId' | 'folderId'>,
+): { themeId: number | null; categoryId: number | null; folderId: number | null } {
+  return {
+    themeId: row.themeId ?? null,
+    categoryId: row.categoryId ?? null,
+    folderId: row.folderId ?? null,
+  };
+}
+
+/**
  * Whether a person's write moves an existing note to a different place.
  *
  * NOTE: only a placement that ends up different counts (nav78 §3.2): sending
@@ -201,7 +218,17 @@ export async function saveNote(
     }
 
     const version = computeNoteVersion(finalVersionFields(current, data));
-    const where = { id, ...scopeWhere(), ...readVersionCondition(current) };
+    // NOTE: a write that sends a placement is also conditional on the
+    // placement it read (review stage2-B must-fix 1). The organizer moves a
+    // note without touching version / updatedAt, so without this a re-sent
+    // 未分類 could land on a note it just filed, unmarked and with its record
+    // kept; a lost race re-reads and decides "did the placement change" again.
+    const where = {
+      id,
+      ...scopeWhere(),
+      ...readVersionCondition(current),
+      ...(columns ? readPlacementCondition(current) : {}),
+    };
     // A person's move overrides the folder organizer for good (nav78 §3.2):
     // the exempt mark rides on the same conditional write, and the
     // organizer's records go in the same transaction.

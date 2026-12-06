@@ -268,8 +268,9 @@ describe('DELETE /themes/:id', () => {
 
     expect(res.status).toBe(200);
     // NOTE: notes stage 1 deletes through deleteThemeWithNotes (notes re-placed first).
+    // nav78 stage 2 fix 1: the delete also re-checks that no note is left in the theme.
     expect(mockPrisma.theme.deleteMany).toHaveBeenCalledWith({
-      where: { id: 1, workspaceId: null },
+      where: { id: 1, workspaceId: null, notes: { none: { workspaceId: null } } },
     });
     expect(await res.json()).toMatchObject({ id: 1, name: '削除対象' });
   });
