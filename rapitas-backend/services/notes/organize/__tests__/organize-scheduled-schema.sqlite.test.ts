@@ -25,9 +25,9 @@ describe('noteOrganizeScheduledEnabled', () => {
     const db = new Database(':memory:');
     db.exec(SQLITE_INIT_SQL);
     db.exec(`INSERT INTO "UserSettings" ("updatedAt") VALUES ('${NOW}')`);
-    expect(db.query('SELECT "noteOrganizeScheduledEnabled" AS v FROM "UserSettings"').get()).toEqual(
-      { v: 0 },
-    );
+    expect(
+      db.query('SELECT "noteOrganizeScheduledEnabled" AS v FROM "UserSettings"').get(),
+    ).toEqual({ v: 0 });
   });
 
   it('is declared off by default in the PostgreSQL init SQL', () => {
@@ -48,9 +48,9 @@ describe('noteOrganizeScheduledEnabled', () => {
     db.exec('CREATE TABLE "UserSettings" ("id" INTEGER PRIMARY KEY)');
     db.exec('INSERT INTO "UserSettings" ("id") VALUES (1)');
     db.exec(read(`${CHANGE}.sqlite.sql`));
-    expect(db.query('SELECT "noteOrganizeScheduledEnabled" AS v FROM "UserSettings"').get()).toEqual(
-      { v: 0 },
-    );
+    expect(
+      db.query('SELECT "noteOrganizeScheduledEnabled" AS v FROM "UserSettings"').get(),
+    ).toEqual({ v: 0 });
   });
 
   it('is added as off by the PostgreSQL schema change', () => {
