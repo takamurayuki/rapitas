@@ -6,11 +6,19 @@ import '../../providers/service_providers.dart';
 import '../../utils/date_formatter.dart';
 
 // ノート一覧の「フォルダに整理」（nav78 §3.7）：AppBar の操作、結果のシート、一覧の上の前回の表示。
+// 連続失敗で打ち切った実行（status が failed）は失敗として、打ち切りまでの件数と残りの案内を添えて見せる。
 // スマホのノート画面はフォルダを表示しない（一覧はフラット）ので、結果は移動先のフォルダ名で見せる。
 
 /// 結果の見出し「N件を移動し、フォルダをM件作りました」
 String organizeResultHeadline(OrganizeResult r) =>
     '${r.moved.length}件を移動し、フォルダを${r.createdFolders.length}件作りました';
+
+/// 連続失敗で書き込みを打ち切った実行（status が failed。§3.5）の見出し
+const organizeAbortedText = '書き込みの失敗が続いたため、整理を途中で打ち切りました';
+
+/// 打ち切りまでに確定した移動・作成の件数
+String organizeAbortedCounts(OrganizeResult r) =>
+    '打ち切りまでに${r.moved.length}件を移動し、フォルダを${r.createdFolders.length}件作りました';
 
 /// 前回の自動整理の1行
 String organizeLastRunLine(OrganizeRun run) {
@@ -19,7 +27,12 @@ String organizeLastRunLine(OrganizeRun run) {
     case 'running':
       return '自動整理を実行中です（$date 開始）';
     case 'failed':
-      return '前回の自動整理（$date）は完了できませんでした';
+      // 打ち切りまでに書いた移動は残る（§3.5）ので、件数があれば添える。
+      final wrote = run.movedCount > 0 || run.createdFolders > 0;
+      final failed = wrote
+          ? '前回の自動整理（$date）は完了できませんでした（${run.movedCount}件を移動し、フォルダを${run.createdFolders}件作りました）'
+          : '前回の自動整理（$date）は完了できませんでした';
+      return run.hasLeftovers ? '$failed。$organizeLeftoverText' : failed;
   }
   final line = '前回の自動整理（$date）：${run.movedCount}件を移動し、フォルダを${run.createdFolders}件作りました';
   return run.hasLeftovers ? '$line。$organizeLeftoverText' : line;
@@ -45,17 +58,20 @@ class _NotesOrganizeActionState extends ConsumerState<NotesOrganizeAction> {
     OrganizeResult? result;
     try {
       result = await ref.read(noteServiceProvider).organizeNotes();
-      if (result.moved.isNotEmpty) ref.invalidate(noteListProvider);
     } on OrganizeRunningException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.toString())));
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('フォルダに整理できませんでした')));
-    } finally {
-      ref.invalidate(noteOrganizeLastRunProvider);
-      if (mounted) setState(() => _running = false);
     }
+    // NOTE: mounted is checked before ref is touched (review stage2-C must-fix 3): the screen may
+    // have been left while the POST ran, and a disposed widget's ref throws. Nothing is lost by
+    // skipping: both providers are autoDispose, so they are read again when the list reopens.
+    if (!mounted) return;
+    setState(() => _running = false);
+    ref.invalidate(noteOrganizeLastRunProvider);
+    if (result == null) return;
+    if (result.moved.isNotEmpty) ref.invalidate(noteListProvider);
     // NOTE: the sheet opens after the button is released, so it does not stay busy while the result is read.
-    if (result == null || !mounted) return;
     final shown = result;
     await showModalBottomSheet<void>(
       context: context,
@@ -91,6 +107,7 @@ class OrganizeResultView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final aborted = result.status == 'failed';
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
@@ -98,7 +115,15 @@ class OrganizeResultView extends StatelessWidget {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           children: [
-            Text(organizeResultHeadline(result), style: theme.textTheme.titleMedium),
+            if (aborted) ...[
+              Text(
+                organizeAbortedText,
+                style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.error),
+              ),
+              const SizedBox(height: 4),
+              Text(organizeAbortedCounts(result)),
+            ] else
+              Text(organizeResultHeadline(result), style: theme.textTheme.titleMedium),
             if (result.moved.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text('移動したノート', style: muted),

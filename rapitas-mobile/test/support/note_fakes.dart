@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:rapitas_mobile/models/note.dart';
 import 'package:rapitas_mobile/models/note_organize.dart';
 import 'package:rapitas_mobile/services/note_service.dart';
@@ -101,9 +103,13 @@ class FakeNoteService implements NoteService {
   /// true なら [organizeNotes] が「実行中（409）」で断る
   bool organizeBusy = false;
 
+  /// 設定すると [organizeNotes] はこれが完了するまで応答しない（画面を離れた後の応答の再現）
+  Completer<void>? organizeGate;
+
   @override
   Future<OrganizeResult> organizeNotes() async {
     calls.add('organize');
+    if (organizeGate != null) await organizeGate!.future;
     if (organizeBusy) throw OrganizeRunningException();
     return organizeResult ?? const OrganizeResult(runId: 1, status: 'succeeded', moved: [], createdFolders: []);
   }
