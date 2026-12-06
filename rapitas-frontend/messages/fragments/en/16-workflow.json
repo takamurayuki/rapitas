@@ -434,6 +434,40 @@
         "current_sha_unresolved": "Could not resolve the current base branch SHA",
         "check_failed": "Failed to check for drift"
       }
+    },
+    "scenarioTable": {
+      "title": "Check results per acceptance criterion",
+      "lead": "Each acceptance criterion checked against six scenarios. Select a cell to see the file and the reason.",
+      "summary": "Met {pass} / Not met {fail} / N/A {na}",
+      "unknownCount": "Unclear {count}",
+      "criterion": "Criterion",
+      "perspective": {
+        "main": "Normal",
+        "ordering": "Order",
+        "read_failure": "Read failure",
+        "boundary": "Boundary",
+        "real_call": "Real path",
+        "duplicate": "Duplicate"
+      },
+      "perspectiveHint": {
+        "main": "Works in normal use",
+        "ordering": "Correct when operations happen in another order",
+        "read_failure": "Does not break when reading data fails",
+        "boundary": "Correct at the edge values (exactly the threshold, one before)",
+        "real_call": "Works when called through the production path, not only as a unit",
+        "duplicate": "Safe when the same operation happens twice"
+      },
+      "verdict": {
+        "pass": "Met",
+        "fail": "Not met",
+        "na": "N/A",
+        "unknown": "Unclear"
+      },
+      "empty": "none",
+      "file": "File",
+      "reason": "Reason",
+      "showTable": "Show the original table",
+      "hideTable": "Hide the original table"
     }
   }
 }

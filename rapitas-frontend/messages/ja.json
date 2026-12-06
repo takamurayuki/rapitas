@@ -679,7 +679,29 @@
       "autoRunNextUpTooltip": "自動実行がこのタスクを選択済みですが、まだエージェントは起動していません。表示中の時間は最終更新からの経過時間です",
       "autoRunQueued": "順番待ち",
       "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています",
-      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています"
+      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています",
+      "nextUpWait": {
+        "label": {
+          "slot_full": "枠待ち",
+          "restart_wait": "反映待ち",
+          "preparing": "準備中",
+          "awaiting_approval": "承認待ち",
+          "dispatch_pending": "開始待ち",
+          "unknown": "理由不明"
+        },
+        "tooltip": {
+          "slot_full": "同時に動かせる枠を他のタスクが使っています。そのタスクが終われば始まります",
+          "restart_wait": "本番への反映を待つため、新しいタスクの開始を控えています。動いているタスクが終わると反映され、その後に始まります",
+          "preparing": "作業の準備をしています。エージェントはまだ起動していません",
+          "awaiting_approval": "計画の承認を待っています",
+          "dispatch_pending": "枠は空いていますが、作業の重なりの確認などでまだ始まっていません",
+          "unknown": "始まらない理由を特定できませんでした"
+        },
+        "blockedBy": "{ids} の終了待ち",
+        "needsAction": "要対応",
+        "needsActionTooltip": "待っても進まない状態です。待っている相手が止まっているか、待ち時間が長すぎます",
+        "waitIsFine": "待てば進みます"
+      }
     },
     "suggestionCard": {
       "category": {
@@ -3062,6 +3084,40 @@
         "current_sha_unresolved": "現在のベースブランチのSHAを取得できませんでした",
         "check_failed": "環境変化の確認に失敗しました"
       }
+    },
+    "scenarioTable": {
+      "title": "完了条件ごとの確認結果",
+      "lead": "完了条件ひとつひとつを、6つの場面に当てはめて確かめた結果です。マスを選ぶと、対象のファイルと根拠が出ます。",
+      "summary": "満たす {pass} ／ 未達 {fail} ／ 対象外 {na}",
+      "unknownCount": "判定不明 {count}",
+      "criterion": "完了条件",
+      "perspective": {
+        "main": "正常",
+        "ordering": "順序",
+        "read_failure": "読み取り失敗",
+        "boundary": "境界",
+        "real_call": "実経路",
+        "duplicate": "重複"
+      },
+      "perspectiveHint": {
+        "main": "ふつうの使い方で動くか",
+        "ordering": "操作の順序が変わっても正しいか",
+        "read_failure": "データの読み取りに失敗しても壊れないか",
+        "boundary": "境目の値（ちょうど閾値、1つ手前など）で正しいか",
+        "real_call": "部品単体でなく、本番の経路から呼んで動くか",
+        "duplicate": "同じ操作が2回起きても大丈夫か"
+      },
+      "verdict": {
+        "pass": "満たす",
+        "fail": "未達",
+        "na": "対象外",
+        "unknown": "判定不明"
+      },
+      "empty": "なし",
+      "file": "対象ファイル",
+      "reason": "根拠",
+      "showTable": "元の表を表示",
+      "hideTable": "元の表を隠す"
     }
   },
   "categories": {
