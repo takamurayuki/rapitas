@@ -128,6 +128,11 @@
     "copyReply": {
       "copy": "Copy reply",
       "copied": "Copied"
+    },
+    "noteRefs": {
+      "heading": "Notes given for this answer",
+      "unavailable": "Unavailable note",
+      "untitled": "(Untitled note)"
     }
   }
 }
