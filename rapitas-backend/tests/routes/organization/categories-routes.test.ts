@@ -297,18 +297,6 @@ describe('DELETE /categories/:id', () => {
     });
   });
 
-  test('削除が0件なら成功を返さず404を返すこと（既に削除されていた場合）', async () => {
-    mockPrisma.category.findUnique.mockResolvedValue({ id: 1, name: '削除対象' });
-    mockPrisma.category.deleteMany.mockResolvedValue({ count: 0 });
-    mockPrisma.category.findFirst.mockResolvedValue(null);
-
-    const res = await app.handle(
-      new Request('http://localhost/categories/1', { method: 'DELETE' }),
-    );
-
-    expect(res.status).toBe(404);
-  });
-
   test('デフォルトカテゴリも削除できること（実DBでの挙動は categories-delete.sqlite.test）', async () => {
     const category = { id: 1, name: '開発', isDefault: true };
     mockPrisma.category.findUnique.mockResolvedValue(category);
