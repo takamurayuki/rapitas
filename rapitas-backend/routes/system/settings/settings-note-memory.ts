@@ -21,6 +21,7 @@ const log = createLogger('routes:settings:note-memory');
  * @param settingsId - UserSettings row id / 対象UserSettings行のid
  * @param body - PATCH body (written only when defined) / PATCHボディ
  * @param settingsRef - Response object to mirror the value onto / 反映先レスポンスオブジェクト
+ * @throws {Error} When the write fails; the response is left untouched / 書き込みに失敗した場合
  */
 export async function applyNoteMemoryEnabled(
   settingsId: number,
@@ -29,14 +30,20 @@ export async function applyNoteMemoryEnabled(
 ): Promise<void> {
   if (typeof body.noteMemoryEnabled === 'boolean') {
     const noteMemoryEnabled = body.noteMemoryEnabled;
-    await prisma.userSettings
-      .update({
+    // NOTE: A failed write is no longer swallowed: it rejects, and the PATCH
+    // handler answers 500 instead of echoing the requested value as saved
+    // (the screen would show a switch the server never stored).
+    try {
+      await prisma.userSettings.update({
         where: { id: settingsId },
         data: { noteMemoryEnabled } as unknown as Parameters<
           typeof prisma.userSettings.update
         >[0]['data'],
-      })
-      .catch((err) => log.warn({ err }, 'noteMemoryEnabled persist failed'));
+      });
+    } catch (err: unknown) {
+      log.warn({ err }, 'noteMemoryEnabled persist failed');
+      throw err;
+    }
     settingsRef.noteMemoryEnabled = noteMemoryEnabled;
     return;
   }
