@@ -4,7 +4,7 @@
  * Pure file-overlap checks between a candidate's plan files and the changed files of open auto-PRs
  * (task 573 B). Split out of auto-run-selection.ts (file-size limit) and re-exported there.
  */
-import { globHits } from './parallel/conflict-prone-files';
+import { globHits, isAppendOnlyManifest } from './parallel/conflict-prone-files';
 import { timeStageSync } from './tick/tick-stage-timer';
 
 /**
@@ -56,10 +56,12 @@ function fileMatches(a: string, b: string): boolean {
 export function overlappingFiles(planFiles: string[], openPrFiles: string[]): string[] {
   const plan = planFiles
     .map((f) => f.replace(/\\/g, '/'))
-    .filter((f) => f.length > 0 && !f.endsWith('/'));
+    .filter((f) => f.length > 0 && !f.endsWith('/') && !isAppendOnlyManifest(f));
   const out = new Set<string>();
   for (const prFile of openPrFiles) {
     const pr = prFile.replace(/\\/g, '/');
+    // NOTE: Append-only gate lists never count as an overlap, on either side (task 1812).
+    if (isAppendOnlyManifest(pr)) continue;
     if (plan.some((p) => fileMatches(p, pr))) out.add(pr);
   }
   return [...out];
