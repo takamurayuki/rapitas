@@ -107,6 +107,11 @@ const CASES: Case[] = [
     rows: [['a', 'b', '']],
   },
   {
+    name: 'a top-level heading after the section ends it',
+    plan: `${BOUNDARY_HEADING}\n対象なし\n\n# 付録\n${HEAD}\n| a | b | c |`,
+    status: 'not-applicable',
+  },
+  {
     name: 'a table in a later section is not read as the boundary table',
     plan: `${BOUNDARY_HEADING}\n本文のみ。対象なし\n\n## 別\n${HEAD}\n| a | b | c |`,
     status: 'not-applicable',

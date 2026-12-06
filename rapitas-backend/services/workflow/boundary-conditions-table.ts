@@ -73,7 +73,7 @@ export function parseBoundaryConditions(plan: string | null | undefined): Bounda
   if (!plan) return result('absent');
   // NFKC turns the fullwidth bar into "|", and the line split tolerates CRLF.
   const lines = plan.split(/\r?\n/).map((l) => l.replace(/｜/g, '|'));
-  const level = (l: string) => /^(#{2,3})\s/.exec(l.normalize('NFKC'))?.[1].length ?? 0;
+  const level = (l: string) => /^(#{1,3})\s/.exec(l.normalize('NFKC'))?.[1].length ?? 0;
   const start = lines.findIndex(
     (l) => level(l) > 0 && norm(l.replace(/^#+/, '')) === norm(BOUNDARY_HEADING.slice(2)),
   );

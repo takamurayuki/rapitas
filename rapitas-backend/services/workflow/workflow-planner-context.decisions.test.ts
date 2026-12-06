@@ -87,5 +87,7 @@ describe('buildPlannerContext: operator decisions', () => {
     const ctx = await build();
     expect(ctx).toContain('## 境界条件');
     expect(ctx).toContain('確かめるテストの名前');
+    expect(ctx).toContain('上限と下限ちょうど');
+    expect(ctx).toContain('該当なし（理由）');
   });
 });
