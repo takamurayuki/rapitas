@@ -7,7 +7,11 @@
  * (only §3.1 targets move; every other kind keeps its three placement
  * columns, other workspaces included), §4.2-9 (a move leaves `updatedAt` and
  * `version` as they were), §4.2-2 (a note a person moved away is not taken
- * back) and §4.2-5(c) (a rerun with nothing new moves and creates nothing).
+ * back) and §4.2-5(c) (a rerun with nothing new moves and creates nothing,
+ * the folder list — ids and names — included). §4.2-6 continues across the
+ * thinning: a partial scheduled run's move_cap carry-overs wait out the 24
+ * hours and go into the same folder id on the next run allowed — even
+ * where an ordinary assignment would not decide (two folders fit alike).
  *
  * mock.module is process-global — run this file with --isolate.
  */
@@ -29,12 +33,22 @@ mock.module('../../../../utils/ai-client', () => ({
 
 const { lineNote, lineNotes, organizeDb, fixedNamer } =
   await import('../../../../tests/helpers/notes-organize-fixture');
-const { placements, lastRun } = await import('./organize-test-harness');
+const { placements, lastRun, reasons, inFolder, folderNamed } =
+  await import('./organize-test-harness');
 const { runScheduledNoteOrganize } = await import('../organize-scheduled');
 const { request, json } = await import('../../../../tests/helpers/notes-stage1-seed');
 const { notesRoutes } = await import('../../../../routes/memory/notes.routes');
+const { noteFoldersRoutes } = await import('../../../../routes/memory/notes/note-folders.routes');
 
 type Row = Record<string, unknown>;
+/** Every folder as [id, name, workspaceId], by id. */
+const folderList = () =>
+  db
+    .rows('noteFolder')
+    .map((f) => [f.id, f.name, f.workspaceId ?? null])
+    .sort((a, b) => (a[0] as number) - (b[0] as number));
+const ids = (prefix: string, from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => `${prefix}${String(from + i).padStart(3, '0')}`);
 const HOUR = 60 * 60 * 1000;
 let nowMs = Date.parse('2026-12-01T00:00:00Z');
 const tick = (hours = 0) => {
@@ -144,7 +158,7 @@ describe('§4.3-5 the stage-2 conditions hold on the scheduled path', () => {
       organizeExempt: true,
     });
     const before = placements(db);
-    const folders = db.rows('noteFolder').length;
+    const folders = folderList();
     // The first hourly tick past the 24 hours (exactly 24 still holds, §4.3-1).
     await tick(25);
     expect(lastRun(db)).toMatchObject({ trigger: 'scheduled' });
@@ -152,6 +166,64 @@ describe('§4.3-5 the stage-2 conditions hold on the scheduled path', () => {
     expect(runs).toHaveLength(2);
     expect(runs[1]).toMatchObject({ status: 'succeeded', movedCount: 0, createdFolders: 0 });
     expect(placements(db)).toEqual(before);
-    expect(db.rows('noteFolder')).toHaveLength(folders);
+    expect(folderList()).toEqual(folders);
+  });
+});
+
+describe('§4.2-6 carry-overs across the scheduled thinning', () => {
+  it('a partial run’s move_cap carry-overs wait out the 24 hours, then join the same folder id', async () => {
+    db = organizeDb({
+      notes: lineNotes('G', 150),
+      extra: { userSettings: [{ id: 1, workspaceId: null, noteOrganizeScheduledEnabled: true }] },
+    });
+    expect((await tick()).get(null)).toBe('ran');
+    const g = folderNamed(db, 'G系統') as Row;
+    expect(lastRun(db)).toMatchObject({ trigger: 'scheduled', status: 'partial', movedCount: 100 });
+    expect(reasons(lastRun(db))).toEqual({ move_cap: 50 });
+    const carry = () => db.rows('noteOrganizeCarryover');
+    expect(
+      carry()
+        .map((c) => c.noteId)
+        .sort(),
+    ).toEqual(ids('G', 101, 150));
+    for (const c of carry()) expect(c).toMatchObject({ folderId: g.id });
+
+    // Every hourly tick up to 24 hours (exactly 24 included) is thinned: nothing moves.
+    for (let h = 1; h <= 24; h += 1)
+      expect([h, (await tick(1)).get(null)]).toEqual([h, 'throttled']);
+    expect(db.rows('noteOrganizeRun')).toHaveLength(1);
+    expect(carry()).toHaveLength(50);
+    expect(inFolder(db, g.id as number)).toEqual(ids('G', 1, 100));
+
+    // Meanwhile a person files three G notes (not the seed G001) in a folder of
+    // their own: G now fits two folders alike, so only the carry-over decides.
+    const app = new Elysia().use(notesRoutes).use(noteFoldersRoutes);
+    const made = await request(app, '/note-folders', json('POST', { name: 'G控え' }));
+    const own = (made.body as { folder: { id: number } }).folder.id;
+    for (const id of ids('G', 2, 4)) {
+      const moved = await request(
+        app,
+        `/notes/${id}`,
+        json('PATCH', { placement: { kind: 'folder', id: own } }),
+      );
+      expect([id, moved.status]).toEqual([id, 200]);
+    }
+    const folders = folderList();
+
+    // The first tick allowed takes the carry-overs into the same folder.
+    expect((await tick(1)).get(null)).toBe('ran');
+    expect(lastRun(db)).toMatchObject({
+      trigger: 'scheduled',
+      status: 'succeeded',
+      movedCount: 50,
+      createdFolders: 0,
+      deferredCount: 0,
+    });
+    expect(inFolder(db, g.id as number)).toEqual(
+      ['G001', ...ids('G', 5, 100), ...ids('G', 101, 150)].sort(),
+    );
+    expect(inFolder(db, own)).toEqual(ids('G', 2, 4));
+    expect(carry()).toHaveLength(0);
+    expect(folderList()).toEqual(folders);
   });
 });
