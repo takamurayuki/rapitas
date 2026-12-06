@@ -22,10 +22,12 @@ mixin _AssistantTasks on _AssistantBase {
         .data);
     final draft = body['draft'];
     if (draft is! Map) throw const AssistantException('no_draft');
-    return TaskDraft.fromJson(
+    final parsed = TaskDraft.fromJson(
       Map<String, dynamic>.from(draft),
       source: body['source'] is String ? body['source'] as String : null,
     );
+    rememberProposalId(parsed, draft['proposalId']);
+    return parsed;
   }
 
   /// ユーザーが確認した下書きからタスクを作る。作成されたタスクの ID を返す。

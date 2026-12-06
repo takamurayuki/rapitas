@@ -309,3 +309,11 @@ services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.te
 # does not generate, so they are listed in sqlite-compat-tests.txt
 services/assistant/preferences/preference-budget.test.ts
 
+
+# Task 1806: what may become a preference candidate, how a draft's end is judged,
+# and where the proposal is stored. None touches a real database.
+services/assistant/preferences/preference-candidates.test.ts
+services/assistant/preferences/proposal-outcome.test.ts
+routes/ai/assistant-proposal-outcome.test.ts
+routes/ai/assistant-intake.proposal.test.ts
+routes/ai/assistant-roadmap.proposal.test.ts
