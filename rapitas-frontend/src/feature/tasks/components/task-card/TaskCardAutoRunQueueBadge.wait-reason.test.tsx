@@ -40,10 +40,10 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
   it.each([
     ['slot_full', '枠待ち'],
     ['restart_wait', '反映待ち'],
-    ['preparing', '準備中'],
+    ['preparing', '起動の準備中'],
     ['between_phases', '次の段階へ'],
     ['awaiting_approval', '承認待ち'],
-    ['dispatch_pending', '開始待ち'],
+    ['dispatch_pending', '着手前の確認中'],
     ['unknown', '理由不明'],
   ] as const)('%s shows 「次に着手」 with the reason 「%s」', (kind, label) => {
     render(
