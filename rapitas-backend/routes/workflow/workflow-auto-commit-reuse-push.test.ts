@@ -33,6 +33,18 @@ describe('pushExistingPrBranch', () => {
     ]);
   });
 
+  // The repo's pre-push hook typechecks the frontend and the backend before the
+  // push leaves; that alone took over two minutes while two tasks ran, and the
+  // old 120 s limit killed the push mid-hook (tasks 1813 and 1818, 2026-12-06).
+  test('allows the pre-push typecheck time to finish (at least 10 minutes)', async () => {
+    let timeout = 0;
+    await pushExistingPrBranch('C:\\wt', 'b', (_args, opts) => {
+      timeout = opts.timeout;
+      return Promise.resolve({});
+    });
+    expect(timeout).toBeGreaterThanOrEqual(600_000);
+  });
+
   test('a rejected push is reported as failure with the git message, never as success', async () => {
     const run = () => Promise.reject(new Error('! [rejected] non-fast-forward'));
     const out = await pushExistingPrBranch('C:\\wt\\task-1002', 'bugfix/t1002-update-task', run);
