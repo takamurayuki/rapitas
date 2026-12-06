@@ -13,8 +13,17 @@ const mockPrisma = {
     create: mock(() => Promise.resolve({ id: 1 })),
     update: mock(() => Promise.resolve({})),
     delete: mock(() => Promise.resolve({})),
+    deleteMany: mock(() => Promise.resolve({ count: 1 })),
     count: mock(() => Promise.resolve(0)),
   },
+  // The delete's transaction (nav78 §3.2): notes under the category move to 未分類.
+  note: {
+    findMany: mock(() => Promise.resolve([] as { id: string }[])),
+    updateMany: mock(() => Promise.resolve({ count: 0 })),
+  },
+  noteAutoOrganization: { deleteMany: mock(() => Promise.resolve({ count: 0 })) },
+  noteOrganizeCarryover: { deleteMany: mock(() => Promise.resolve({ count: 0 })) },
+  $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
   theme: {
     updateMany: mock(() => Promise.resolve({ count: 0 })),
   },
@@ -255,20 +264,33 @@ describe('DELETE /categories/:id', () => {
 
   beforeEach(() => {
     resetAllMocks();
+    mockPrisma.note.findMany.mockResolvedValue([{ id: 'n1' }]);
+    mockPrisma.note.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.category.deleteMany.mockResolvedValue({ count: 1 });
+    mockPrisma.noteAutoOrganization.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.noteOrganizeCarryover.deleteMany.mockResolvedValue({ count: 0 });
     app = createApp();
   });
 
-  test('カテゴリを削除すること', async () => {
+  // NOTE: the delete is one transaction since nav78 stage 2 (§3.2): the
+  // category's notes move to 未分類 with organizeExempt first, then the
+  // category goes — through deleteMany, the unique delete cannot run inside a
+  // transaction under the workspace extension.
+  test('カテゴリを削除すること（ノートは未分類へ移して対象外の印を付ける）', async () => {
     const category = { id: 1, name: '削除対象', isDefault: false };
     mockPrisma.category.findUnique.mockResolvedValue(category);
-    mockPrisma.category.delete.mockResolvedValue(category);
 
     const res = await app.handle(
       new Request('http://localhost/categories/1', { method: 'DELETE' }),
     );
 
     expect(res.status).toBe(200);
-    expect(mockPrisma.category.delete).toHaveBeenCalledWith({
+    expect(await res.json()).toMatchObject({ id: 1, name: '削除対象' });
+    expect(mockPrisma.note.updateMany).toHaveBeenCalledWith({
+      where: { categoryId: 1, workspaceId: null },
+      data: { categoryId: null, organizeExempt: true },
+    });
+    expect(mockPrisma.category.deleteMany).toHaveBeenCalledWith({
       where: { id: 1 },
     });
   });
@@ -276,7 +298,6 @@ describe('DELETE /categories/:id', () => {
   test('デフォルトカテゴリも削除できること（実DBでの挙動は categories-delete.sqlite.test）', async () => {
     const category = { id: 1, name: '開発', isDefault: true };
     mockPrisma.category.findUnique.mockResolvedValue(category);
-    mockPrisma.category.delete.mockResolvedValue(category);
 
     const res = await app.handle(
       new Request('http://localhost/categories/1', { method: 'DELETE' }),

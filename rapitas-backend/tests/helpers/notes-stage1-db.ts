@@ -3,13 +3,14 @@
  *
  * An in-memory stand-in for the Prisma delegates the notes stage-1 services
  * use (Note, NoteTaskLink, NoteFolder, Task, Theme, Category,
- * TaskDeliverableCompletion, WorkflowFile, NoteMigrationMarker, and the
- * TaskCompanion / AssistantAction rows a roadmap commit leaves), with the
- * semantics those services rely on:
+ * TaskDeliverableCompletion, WorkflowFile, NoteMigrationMarker, the
+ * TaskCompanion / AssistantAction rows a roadmap commit leaves, and the folder
+ * organizer's NoteAutoOrganization / NoteOrganizeRun / NoteOrganizeCarryover
+ * plus UserSettings), with the semantics those services rely on:
  *
  * - `where` matches on equality (NULL only matches NULL), plus the operators
  *   the services use (in, notIn, not, contains, startsWith, lt/lte/gt/gte,
- *   OR / AND / NOT, `taskLinks.some`, a 1-1 relation `null`).
+ *   OR / AND / NOT, `taskLinks.some` / `taskLinks.none`, a 1-1 relation `null`).
  * - `create` throws P2002 on a taken key; `updateMany` / `deleteMany` return
  *   how many rows the condition hit.
  * - `@updatedAt` is stamped unless the write names `updatedAt` itself.
@@ -39,6 +40,10 @@ const TABLES = [
   'noteMigrationMarker',
   'taskCompanion',
   'assistantAction',
+  'noteAutoOrganization',
+  'noteOrganizeRun',
+  'noteOrganizeCarryover',
+  'userSettings',
 ] as const;
 export type TableName = (typeof TABLES)[number];
 
@@ -55,6 +60,10 @@ const UNIQUE: Record<TableName, string[][]> = {
   noteMigrationMarker: [['key']],
   taskCompanion: [['id'], ['taskId']],
   assistantAction: [['id']],
+  noteAutoOrganization: [['noteId']],
+  noteOrganizeRun: [['id']],
+  noteOrganizeCarryover: [['noteId']],
+  userSettings: [['id']],
 };
 
 /** Defaults applied on create, mirroring the schema. */
@@ -75,6 +84,7 @@ const DEFAULTS: Partial<Record<TableName, Row>> = {
     followsTask: false,
     source: 'manual',
     sourceRef: null,
+    organizeExempt: false,
   },
   noteTaskLink: { workspaceId: null, meta: null },
   noteFolder: { workspaceId: null, sortOrder: 0 },
@@ -94,6 +104,28 @@ const DEFAULTS: Partial<Record<TableName, Row>> = {
   noteMigrationMarker: { detail: null },
   taskCompanion: { workspaceId: null, origin: 'roadmap_commit', sourceActionId: null },
   assistantAction: { workspaceId: null, status: 'executed', resultJson: null },
+  noteAutoOrganization: { workspaceId: null, folderCreated: false },
+  noteOrganizeRun: {
+    workspaceId: null,
+    status: 'running',
+    movedCount: 0,
+    createdFolders: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    deferredCount: 0,
+    deferredReasons: '{}',
+    errorSummary: null,
+    finishedAt: null,
+  },
+  noteOrganizeCarryover: {
+    workspaceId: null,
+    folderId: null,
+    seedNoteId: null,
+    failCount: 0,
+    lastFailedAt: null,
+    failedAtVersion: null,
+  },
+  userSettings: { workspaceId: null, defaultCategoryId: null },
 };
 
 const STAMPS_UPDATED_AT = new Set<TableName>(['note', 'task', 'noteFolder', 'theme', 'category']);
@@ -106,6 +138,8 @@ const AUTO_ID = new Set<TableName>([
   'workflowFile',
   'taskCompanion',
   'assistantAction',
+  'noteOrganizeRun',
+  'userSettings',
 ]);
 
 function same(a: unknown, b: unknown): boolean {
@@ -146,6 +180,8 @@ export function createStage1Db(seed: Partial<Record<TableName, Row[]>> = {}) {
       row.updatedAt = row.updatedAt ?? now;
     }
     if (table === 'noteMigrationMarker') row.appliedAt = row.appliedAt ?? now;
+    if (table === 'noteAutoOrganization') row.organizedAt = row.organizedAt ?? now;
+    if (table === 'noteOrganizeRun') row.startedAt = row.startedAt ?? now;
     return row;
   };
 
@@ -156,10 +192,10 @@ export function createStage1Db(seed: Partial<Record<TableName, Row[]>> = {}) {
     expected: unknown,
   ): boolean | undefined => {
     if (table === 'note' && key === 'taskLinks') {
-      const some = (expected as { some?: Where }).some ?? {};
-      return state.noteTaskLink.some(
-        (l) => l.noteId === row.id && matches('noteTaskLink', l, some),
-      );
+      const rel = expected as { some?: Where; none?: Where };
+      const hit = (w: Where) =>
+        state.noteTaskLink.some((l) => l.noteId === row.id && matches('noteTaskLink', l, w));
+      return rel.none !== undefined ? !hit(rel.none) : hit(rel.some ?? {});
     }
     if (table === 'task' && key === 'deliverableCompletion') {
       const has = state.taskDeliverableCompletion.some((c) => c.taskId === row.id);
@@ -305,7 +341,11 @@ export function createStage1Db(seed: Partial<Record<TableName, Row[]>> = {}) {
     state[table] = state[table].filter((r) => !rows.includes(r));
     for (const row of rows) {
       const id = row.id;
-      if (table === 'note') state.noteTaskLink = state.noteTaskLink.filter((l) => l.noteId !== id);
+      if (table === 'note') {
+        state.noteTaskLink = state.noteTaskLink.filter((l) => l.noteId !== id);
+        state.noteAutoOrganization = state.noteAutoOrganization.filter((r) => r.noteId !== id);
+        state.noteOrganizeCarryover = state.noteOrganizeCarryover.filter((r) => r.noteId !== id);
+      }
       if (table === 'task') {
         state.noteTaskLink = state.noteTaskLink.filter((l) => l.taskId !== id);
         state.taskDeliverableCompletion = state.taskDeliverableCompletion.filter(
