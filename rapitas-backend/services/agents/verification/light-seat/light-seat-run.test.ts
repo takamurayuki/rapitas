@@ -4,7 +4,8 @@
  * Which jury decides a review, driven through the real review entry point so
  * the wiring from the diff to the route is covered: heavy for code and
  * protected files, shadow until the criteria hold, light (with sampling)
- * afterwards. Infrastructure is mocked at the module boundary.
+ * afterwards. Infrastructure is mocked at the module boundary. The light seat
+ * assignment itself is in tests/services/jury-seats-light.test.ts.
  */
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 
@@ -83,8 +84,6 @@ const { runTwoSeatJury } = await import('../two-seat-jury-run');
 const { flushLightShadows } = await import('./light-seat-run');
 const { isSampledReview } = await import('./light-seat-ledger');
 const { fingerprintDiff } = await import('../review-diff-fingerprint');
-const { assignSeats } = await import('../jury-seats');
-const { executorRefOf } = await import('../../../ai/model-tier-table/seat-planner');
 const { __resetCooldowns } = await import('../../../ai/provider-cooldown');
 
 const SEAT_KEY = 'codex:gpt-6.1-sol+claude:sonnet';
@@ -279,44 +278,5 @@ describe('軽い席の判定', () => {
     satisfy('claude:sonnet+claude:opus');
     await review();
     expect(events('light_seat_saved')[0].payload).toMatchObject({ savedCalls: 1 });
-  });
-});
-
-describe('assignSeats の light', () => {
-  const reviewers = (executor: string, providers: Array<'claude' | 'chatgpt'>, light = true) =>
-    assignSeats({
-      auxMode: 'cli',
-      providers,
-      executor: executorRefOf(executor),
-      ...(light ? { profile: 'light' as const } : {}),
-    }).reviewers.map((s) => s.model);
-
-  it.each(['claude-opus-5-5', 'claude-sonnet-5-5'])('実行役 %s でも sol と sonnet', (executor) => {
-    expect(reviewers(executor, ['claude', 'chatgpt'])).toEqual(LIGHT);
-  });
-
-  it('単一ベンダーは別の2モデル', () => {
-    expect(reviewers('claude-opus-5-5', ['claude'])).toEqual([
-      'claude-sonnet-5-5',
-      'claude-opus-5-5',
-    ]);
-  });
-
-  it('検証席は今のまま premium', () => {
-    const seating = assignSeats({
-      auxMode: 'cli',
-      providers: ['claude', 'chatgpt'],
-      executor: executorRefOf('claude-sonnet-5-5'),
-      profile: 'light',
-    });
-    expect(seating.plan.seats.map((s) => s.requiredTier)).toEqual([
-      'standard',
-      'standard',
-      'premium',
-    ]);
-  });
-
-  it('profile なしの割り当ては変わらない', () => {
-    expect(reviewers('claude-opus-5-5', ['claude', 'chatgpt'], false)).toEqual(HEAVY);
   });
 });

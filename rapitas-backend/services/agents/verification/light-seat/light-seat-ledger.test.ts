@@ -14,15 +14,17 @@ let problems: Problem[] = [];
 let readError: Error | null = null;
 const appendEvent = mock((_e: unknown) => Promise.resolve({ id: 1 }));
 
+type Query = { where: { id?: { gt: number } }; orderBy: { id: 'asc' | 'desc' }; take: number };
+/** Honours the paging arguments, so a read that stops short is visible. */
+const findMany = async (q: Query) => {
+  if (readError) throw readError;
+  const all = stored.map((r, i) => ({ id: i + 1, ...r }));
+  const after = all.filter((r) => r.id > (q.where.id?.gt ?? 0));
+  if (q.orderBy.id === 'desc') after.reverse();
+  return after.slice(0, q.take);
+};
 mock.module('../../../../config/database', () => ({
-  prisma: {
-    timelineEvent: {
-      findMany: mock(async () => {
-        if (readError) throw readError;
-        return stored;
-      }),
-    },
-  },
+  prisma: { timelineEvent: { findMany: mock(findMany) } },
 }));
 mock.module('../../../memory/timeline', () => ({ appendEvent }));
 mock.module('../../../workflow/verifier-tier-relief/relief-ledger', () => ({
@@ -233,6 +235,38 @@ describe('記録', () => {
     appendEvent.mockImplementationOnce(() => Promise.reject(new Error('locked')));
     const { match: _match, ...entry } = row(1);
     await expect(recordLightShadow(entry)).resolves.toBeUndefined();
+  });
+});
+
+describe('台帳の読み取り範囲', () => {
+  const keep = (list: LightShadowRow[]) => list.map((r) => ({ payload: JSON.stringify(r) }));
+  /** Fifty diffs reviewed `rounds` times; only the very first record disagrees. */
+  const repeated = (rounds: number) =>
+    Array.from({ length: rounds * 50 }, (_, i) =>
+      row((i % 50) + 1, {
+        reviewedAt: at(i),
+        ...(i === 0 ? { heavyVerdict: 'fail' as const, match: false } : {}),
+      }),
+    );
+
+  it('1000行を超えても最古の不一致が残り、後の一致する重複に置き換わらない', async () => {
+    const others = Array.from({ length: 1200 }, (_, i) => row(i + 1, { seatKey: 'other' }));
+    stored = keep([...repeated(21), ...others]);
+    const summary = await loadLightSeatLedger(KEY);
+    expect(summary).toMatchObject({
+      matched: 49,
+      mismatched: 1,
+      lightPassed: 50,
+      lightBounced: 1,
+      satisfied: false,
+    });
+  });
+
+  it('ちょうど1000行・2000行の区切りでも欠けない', async () => {
+    for (const rounds of [20, 40]) {
+      stored = keep(repeated(rounds));
+      expect(await loadLightSeatLedger(KEY)).toMatchObject({ matched: 49, mismatched: 1 });
+    }
   });
 });
 

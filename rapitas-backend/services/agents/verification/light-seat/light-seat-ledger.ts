@@ -31,8 +31,8 @@ export const LIGHT_MIN_AGREEMENT = 0.98;
 export const LIGHT_WINDOW = 100;
 /** After the switch, one review in this many still runs the current seats. */
 export const LIGHT_SAMPLE_EVERY = 5;
-/** Newest shadow rows read: far more than the window, without reading forever. */
-const ROW_LIMIT = 1000;
+/** Shadow rows read per page; every page is read (readShadowRows). */
+const PAGE_SIZE = 1000;
 
 /** One shadow comparison as the caller reports it. */
 export interface LightShadowEntry {
@@ -169,6 +169,37 @@ function parseRow(raw: string): LightShadowRow | null {
 }
 
 /**
+ * Every stored comparison, page by page.
+ *
+ * NOTE: A newest-N cap cut before the de-duplication: an old mismatch fell out
+ * and a later agreeing review of the same diff took its place, turning unmet
+ * criteria into met ones. A partial read therefore throws.
+ */
+async function readShadowRows(): Promise<LightShadowRow[]> {
+  const { prisma } = await import('../../../../config/database');
+  const rows: LightShadowRow[] = [];
+  let afterId = 0;
+  for (;;) {
+    const page = await prisma.timelineEvent.findMany({
+      where: { eventType: LIGHT_SHADOW_EVENT, id: { gt: afterId } },
+      orderBy: { id: 'asc' },
+      take: PAGE_SIZE,
+      select: { id: true, payload: true },
+    });
+    for (const event of page) {
+      const row = parseRow(event.payload);
+      if (row) rows.push(row);
+    }
+    if (page.length < PAGE_SIZE) return rows;
+    const lastId = page[page.length - 1]?.id;
+    if (typeof lastId !== 'number' || lastId <= afterId) {
+      throw new Error('light seat ledger: cannot read past a full page');
+    }
+    afterId = lastId;
+  }
+}
+
+/**
  * Read the stored comparisons and judge one light reviewer pair.
  *
  * @param seatKey - Light reviewer pair / 対象の席の組
@@ -180,16 +211,7 @@ export async function loadLightSeatLedger(
   seatKey: string,
   extra?: LightShadowRow,
 ): Promise<LightSeatSummary> {
-  const { prisma } = await import('../../../../config/database');
-  const events = await prisma.timelineEvent.findMany({
-    where: { eventType: LIGHT_SHADOW_EVENT },
-    orderBy: { id: 'desc' },
-    take: ROW_LIMIT,
-    select: { payload: true },
-  });
-  const rows = events
-    .map((e) => parseRow(e.payload))
-    .filter((r): r is LightShadowRow => r !== null);
+  const rows = await readShadowRows();
   if (extra) rows.push(extra);
   const taskIds = [...new Set(rows.filter((r) => r.seatKey === seatKey).map((r) => r.taskId))];
   const { loadProblems } = await import('../../../workflow/verifier-tier-relief/relief-ledger');
