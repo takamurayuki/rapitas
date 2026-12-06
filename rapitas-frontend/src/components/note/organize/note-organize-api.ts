@@ -28,6 +28,8 @@ export interface OrganizeResult {
   failedCount: number;
   deferredCount: number;
   deferredReasons: OrganizeDeferredReasons;
+  /** The run record's error kinds and counts (null when nothing went wrong). */
+  errorSummary: string | null;
 }
 
 /** A run as `GET /notes/organize/runs` answers it. */
@@ -41,6 +43,7 @@ export interface OrganizeRun {
   failedCount: number;
   deferredCount: number;
   deferredReasons: OrganizeDeferredReasons;
+  errorSummary: string | null;
   startedAt: string;
   finishedAt: string | null;
 }
@@ -116,4 +119,22 @@ export function hasLeftovers(counts: {
   deferredCount: number;
 }): boolean {
   return counts.skippedCount + counts.failedCount + counts.deferredCount > 0;
+}
+
+/**
+ * The errorSummary part the server writes first when it stopped the writes
+ * after consecutive failures (§3.5 連続失敗による打ち切り).
+ */
+const STOPPED_BY_WRITE_FAILURES = 'aborted_after_consecutive_failures';
+
+/**
+ * Whether a `failed` run was stopped because writes kept failing — the only
+ * stop the screen may word that way; any other stop (an unexpected error,
+ * or an older server with no errorSummary) is shown neutrally.
+ *
+ * @param errorSummary - The run's errorSummary / 実行記録の errorSummary
+ * @returns true for a stop after consecutive write failures / 連続失敗による打ち切りなら true
+ */
+export function stoppedByWriteFailures(errorSummary: string | null | undefined): boolean {
+  return (errorSummary ?? '').split('; ')[0] === STOPPED_BY_WRITE_FAILURES;
 }

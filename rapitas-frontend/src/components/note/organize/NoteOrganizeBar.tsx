@@ -6,14 +6,15 @@
  * the run just made (「N件を移動し、フォルダをM件作りました」, every moved note
  * with its folder, and 「残りは次回の整理で扱います」 when something was
  * skipped, failed or carried over), and otherwise the latest run. A run the
- * server stopped after consecutive write failures (status `failed`, §3.5) is
- * shown as a failure, with what it wrote before stopping.
+ * server stopped (status `failed`, §3.5) is shown as a failure, with what it
+ * wrote before stopping; it says writes kept failing only when errorSummary
+ * says that was the cause.
  *
  * Not responsible for calling the server — see useNoteOrganize.
  */
 import { useTranslations } from 'next-intl';
 import { FolderInput, X } from 'lucide-react';
-import { hasLeftovers } from './note-organize-api';
+import { hasLeftovers, stoppedByWriteFailures } from './note-organize-api';
 import type { NoteOrganizeState } from './useNoteOrganize';
 
 /** The date of a run as the page shows it (local date and time). */
@@ -92,7 +93,11 @@ export default function NoteOrganizeBar({ organize }: Props) {
           <div className="flex items-start justify-between gap-2">
             {aborted ? (
               <div role="alert" className="text-red-600 dark:text-red-400">
-                <p className="font-medium">{t('aborted')}</p>
+                {/* NOTE: "writes kept failing" only when the server says so (review
+                    stage2 re-review C1); an unexpected error also ends as failed. */}
+                <p className="font-medium">
+                  {stoppedByWriteFailures(result.errorSummary) ? t('aborted') : t('abortedOther')}
+                </p>
                 <p>
                   {t('abortedResult', {
                     moved: result.moved.length,

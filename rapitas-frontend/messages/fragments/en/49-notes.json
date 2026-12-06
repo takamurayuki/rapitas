@@ -348,6 +348,7 @@
       "lastRunFailed": "The last organize ({date}) did not complete.",
       "lastRunFailedCounts": "The last organize ({date}) did not complete (moved {moved} notes and created {created} folders).",
       "aborted": "Organizing stopped partway because writes kept failing.",
+      "abortedOther": "Organizing stopped partway.",
       "abortedResult": "Before it stopped, {moved} notes were moved and {created} folders created.",
       "lastRunRunning": "Organizing is in progress (started {date}).",
       "busy": "Organizing is already in progress. Please try again when it finishes.",

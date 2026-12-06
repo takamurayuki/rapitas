@@ -8,7 +8,7 @@
  * something was skipped, failed or carried over, the 409 refusal, and the
  * note list reloaded after a run that moved notes. Also: a run aborted after
  * consecutive failures (status `failed`) shown as a failure with what it
- * wrote, every move of a 100-move run listed, and the previous result closed
+ * wrote — blaming write failures only when errorSummary says so — every move of a 100-move run listed, and the previous result closed
  * when a new run starts.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -44,6 +44,7 @@ const LAST_RUN: OrganizeRun = {
   failedCount: 0,
   deferredCount: 0,
   deferredReasons: {},
+  errorSummary: null,
   startedAt: '2026-12-05T09:30:00.000Z',
   finishedAt: '2026-12-05T09:30:02.000Z',
 };
@@ -60,6 +61,7 @@ const RESULT: OrganizeResult = {
   failedCount: 0,
   deferredCount: 0,
   deferredReasons: {},
+  errorSummary: null,
 };
 
 function fakeApi(over: Partial<NoteOrganizeApi> = {}): NoteOrganizeApi {
@@ -141,17 +143,34 @@ describe('NoteOrganizeBar (dummy data)', () => {
       failedCount: 10,
       deferredCount: 20,
       deferredReasons: { aborted: 20 },
+      errorSummary: 'aborted_after_consecutive_failures; move_failed:Error=10',
     };
     render(<Harness api={fakeApi({ run: async () => aborted })} />);
     fireEvent.click(screen.getByRole('button', { name: /フォルダに整理/ }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('途中で打ち切りました');
+    expect(alert).toHaveTextContent('書き込みの失敗が続いたため、整理を途中で打ち切りました。');
     expect(alert).toHaveTextContent('打ち切りまでに3件を移動し、フォルダを1件作りました');
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.getByRole('list', { name: '移動したノート' })).toHaveTextContent(
       '京都旅行の持ち物 → 旅行',
     );
     expect(screen.getByText('残りは次回の整理で扱います。')).toBeInTheDocument();
+  });
+
+  it('does not blame write failures for a run stopped by anything else (fix2 C1)', async () => {
+    const stopped: OrganizeResult = {
+      ...RESULT,
+      status: 'failed',
+      deferredCount: 2,
+      deferredReasons: { aborted: 2 },
+      errorSummary: 'run_failed:Error=1',
+    };
+    render(<Harness api={fakeApi({ run: async () => stopped })} />);
+    fireEvent.click(screen.getByRole('button', { name: /フォルダに整理/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('整理を途中で打ち切りました。');
+    expect(alert).not.toHaveTextContent('書き込みの失敗');
+    expect(alert).toHaveTextContent('打ち切りまでに3件を移動し、フォルダを1件作りました');
   });
 
   it('shows the counts written before an aborted latest run', async () => {
