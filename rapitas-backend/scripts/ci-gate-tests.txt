@@ -310,6 +310,8 @@ services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.te
 services/assistant/preferences/preference-budget.test.ts
 
 
+# Task 1813: gate lists keep both lines when two tasks append side by side (real git).
+services/workflow/auto-run/manifest-merge.git.test.ts
 # Task 1806: what may become a preference candidate, how a draft's end is judged,
 # and where the proposal is stored. None touches a real database.
 services/assistant/preferences/preference-candidates.test.ts
