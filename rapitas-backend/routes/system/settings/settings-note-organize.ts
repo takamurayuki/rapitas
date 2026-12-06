@@ -5,7 +5,8 @@
  * §1.5 / §3.4, Q2 = (b)) on the row of the request's workspace — the NULL
  * partition included — by an explicit `workspaceId` condition, the same row
  * the scheduled job reads (organize-schedule-setting). A PATCH that carries
- * it saves it in one transaction with the body update.
+ * it saves it in one transaction with the body update and, when present,
+ * `noteMemoryEnabled`.
  * Not responsible for HTTP routing (settings-routes.ts) nor for the other
  * settings columns, whose row resolution is left as it was.
  */
@@ -14,6 +15,7 @@ import { createLogger } from '../../../config/logger';
 import type { PrismaInstance, PrismaTx } from '../../../services/notes/note-record';
 import { scopeWhere } from '../../../services/notes/note-scope';
 import { isNoteOrganizeScheduledEnabled } from '../../../services/notes/organize/organize-schedule-setting';
+import { writeNoteMemoryEnabled } from './settings-note-memory';
 import type { UserSettingsUpdateBody } from './settings-types';
 
 const log = createLogger('routes:settings:note-organize');
@@ -57,16 +59,18 @@ export async function writeNoteOrganizeScheduledEnabled(
 
 /**
  * Run the PATCH body's save, and — when the body carries
- * `noteOrganizeScheduledEnabled` — store it in the same transaction, so a
- * failed write of it leaves none of the body's fields saved. A PATCH without
- * it runs the save as before, with no transaction.
+ * `noteOrganizeScheduledEnabled` — store it, and `noteMemoryEnabled` when
+ * the body carries that too, in the same transaction, so a failed write of
+ * either leaves none of the body's fields saved. A PATCH without it runs the
+ * save as before, with no transaction (`noteMemoryEnabled` is then written
+ * afterwards by applyNoteMemoryEnabled).
  *
  * @param body - PATCH body / PATCHボディ
  * @param save - Saves the body's columns with the given client / 本体の保存
  * @returns What `save` returned (the body's row) / 本体の保存結果
- * @throws {Error} When either write fails (nothing of either is kept) / いずれかの書き込みに失敗した場合
+ * @throws {Error} When any write fails (nothing of any is kept) / いずれかの書き込みに失敗した場合
  */
-export async function saveWithNoteOrganizeSchedule<T>(
+export async function saveWithNoteOrganizeSchedule<T extends { id: number }>(
   body: UserSettingsUpdateBody,
   save: (db: PrismaTx) => Promise<T>,
 ): Promise<T> {
@@ -76,6 +80,11 @@ export async function saveWithNoteOrganizeSchedule<T>(
   return prisma.$transaction(async (tx: PrismaTx) => {
     const row = await save(tx);
     await writeNoteOrganizeScheduledEnabled(tx, value);
+    // NOTE: Written here, not after the commit: a failure after the commit would
+    // answer 500 with the body and the schedule already saved (nav78 §1.5).
+    if (typeof body.noteMemoryEnabled === 'boolean') {
+      await writeNoteMemoryEnabled(tx, row.id, body.noteMemoryEnabled);
+    }
     return row;
   }) as Promise<T>;
 }

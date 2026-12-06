@@ -163,6 +163,38 @@ describe('PATCH /settings saves the field with the body or not at all', () => {
     });
   });
 
+  it('a failed noteMemoryEnabled write in the same PATCH keeps all three values', async () => {
+    seed([
+      {
+        id: 1,
+        workspaceId: null,
+        autoGenerateTitle: false,
+        noteMemoryEnabled: true,
+        noteOrganizeScheduledEnabled: false,
+      },
+    ]);
+    client = hookedDb(db, {
+      userSettings: {
+        update: async (args, next) => {
+          if ('noteMemoryEnabled' in (args.data as Row)) throw new Error('db down');
+          return next(args);
+        },
+      },
+    }) as unknown as Row;
+    const { status } = await patch({
+      autoGenerateTitle: true,
+      noteMemoryEnabled: false,
+      noteOrganizeScheduledEnabled: true,
+    });
+    expect(status).toBe(500);
+    expect(rowOf(null)).toMatchObject({
+      autoGenerateTitle: false,
+      noteMemoryEnabled: true,
+      noteOrganizeScheduledEnabled: false,
+    });
+    expect(await jobReads(null)).toBe(false);
+  });
+
   it('a failed creation of the partition’s row leaves the body fields unsaved too', async () => {
     seed([{ id: 1, workspaceId: 2, autoGenerateTitle: false }]);
     client = hookedDb(db, {

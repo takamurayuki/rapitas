@@ -138,15 +138,22 @@ describe('the notes fields together (GET / PATCH /settings)', () => {
     expect((await noteSettingsFor({})).noteOrganizeScheduledEnabled).toBe(true);
   });
 
-  test('a PATCH writes noteMemoryEnabled here and mirrors both', async () => {
+  test('a PATCH with the schedule only mirrors both: they were written in its transaction', async () => {
     const ref: Record<string, unknown> = {};
     await applyNoteSettings(
       7,
       { noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true },
       ref,
     );
-    // The schedule is written with the body update (saveWithNoteOrganizeSchedule), not here.
-    expect(updates).toEqual([{ where: { id: 7 }, data: { noteMemoryEnabled: false } }]);
+    // Both are written with the body update (saveWithNoteOrganizeSchedule), not here.
+    expect(updates).toEqual([]);
     expect(ref).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true });
+  });
+
+  test('a PATCH of noteMemoryEnabled without the schedule writes it here', async () => {
+    const ref: Record<string, unknown> = {};
+    await applyNoteSettings(7, { noteMemoryEnabled: false }, ref);
+    expect(updates).toEqual([{ where: { id: 7 }, data: { noteMemoryEnabled: false } }]);
+    expect(ref).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: false });
   });
 });

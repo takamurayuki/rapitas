@@ -42,8 +42,9 @@ export async function noteSettingsFor(row: Record<string, unknown>): Promise<{
 
 /**
  * Write `noteMemoryEnabled` when a PATCH body carries it, and mirror both
- * columns on the response. `noteOrganizeScheduledEnabled` itself is written
- * with the body update (saveWithNoteOrganizeSchedule), before this runs.
+ * columns on the response. A PATCH that carries `noteOrganizeScheduledEnabled`
+ * has already written both inside the body's transaction
+ * (saveWithNoteOrganizeSchedule), so only the mirroring is left then.
  *
  * @param settingsId - UserSettings row id / 対象UserSettings行のid
  * @param body - PATCH body / PATCHボディ
@@ -55,6 +56,7 @@ export async function applyNoteSettings(
   body: UserSettingsUpdateBody,
   settingsRef: Record<string, unknown>,
 ): Promise<void> {
-  await applyNoteMemoryEnabled(settingsId, body, settingsRef);
+  const writtenInTransaction = typeof body.noteOrganizeScheduledEnabled === 'boolean';
+  await applyNoteMemoryEnabled(settingsId, body, settingsRef, writtenInTransaction);
   await mirrorNoteOrganizeScheduledEnabled(body, settingsRef);
 }
