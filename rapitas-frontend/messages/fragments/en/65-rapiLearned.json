@@ -1,0 +1,19 @@
+{
+  "rapiLearned": {
+    "title": "What Rapi learned",
+    "description": "Preferences Rapi noticed from what you did. She only uses the ones you mark as right or fix yourself.",
+    "empty": "Nothing yet.",
+    "loadFailed": "Could not load.",
+    "pending": "Not confirmed",
+    "confirmed": "Confirmed",
+    "confirm": "That's right",
+    "edit": "Fix",
+    "remove": "Remove",
+    "save": "Save",
+    "cancel": "Cancel",
+    "editLabel": "Corrected text",
+    "changed": "It had changed, so the list was reloaded.",
+    "invalid": "This text cannot be saved. Use 1-200 characters and no secrets.",
+    "failed": "That did not work. Please try again."
+  }
+}
