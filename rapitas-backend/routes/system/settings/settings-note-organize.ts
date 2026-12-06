@@ -15,8 +15,6 @@ import type { UserSettingsUpdateBody } from './settings-types';
 
 const log = createLogger('routes:settings:note-organize');
 
-// Re-exported so the GET handler mirrors the same effective value (off when absent).
-export { noteOrganizeScheduledEnabledOf };
 
 /**
  * Persist `noteOrganizeScheduledEnabled` when the PATCH body carries it, and

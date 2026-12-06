@@ -32,6 +32,7 @@ mock.module('../../../config/logger', () => {
 });
 
 const { applyNoteOrganizeScheduledEnabled } = await import('./settings-note-organize');
+const { applyNoteSettings, noteSettingsOf } = await import('./settings-note-fields');
 const { isNoteOrganizeScheduledEnabled, noteOrganizeScheduledEnabledOf } =
   await import('../../../services/notes/organize/organize-schedule-setting');
 const { runInWorkspace } = await import('../../../services/tenancy/workspace-context');
@@ -98,5 +99,31 @@ describe('reading the setting', () => {
     findFails = true;
     settingsRow = { noteOrganizeScheduledEnabled: true };
     expect(await isNoteOrganizeScheduledEnabled(db)).toBe(false);
+  });
+});
+
+describe('the notes fields together (GET / PATCH /settings)', () => {
+  test('mirror each column with its own default', () => {
+    expect(noteSettingsOf({})).toEqual({
+      noteMemoryEnabled: true,
+      noteOrganizeScheduledEnabled: false,
+    });
+    expect(
+      noteSettingsOf({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true }),
+    ).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true });
+  });
+
+  test('write both columns a PATCH carries', async () => {
+    const ref: Record<string, unknown> = {};
+    await applyNoteSettings(
+      7,
+      { noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true },
+      ref,
+    );
+    expect(updates).toEqual([
+      { where: { id: 7 }, data: { noteMemoryEnabled: false } },
+      { where: { id: 7 }, data: { noteOrganizeScheduledEnabled: true } },
+    ]);
+    expect(ref).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true });
   });
 });
