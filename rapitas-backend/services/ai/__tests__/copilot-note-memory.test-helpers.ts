@@ -78,10 +78,12 @@ function idMatches(where: Where, id: string | number): boolean {
 }
 
 function pick<T extends object>(row: T, select?: Record<string, unknown>): Record<string, unknown> {
-  if (!select) return { ...row };
+  // A row's fields read by name; T itself has no index signature.
+  const fields = row as unknown as Record<string, unknown>;
+  if (!select) return { ...fields };
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(select)) {
-    if (select[key] === true) out[key] = (row as Record<string, unknown>)[key];
+    if (select[key] === true) out[key] = fields[key];
   }
   return out;
 }
