@@ -4,7 +4,8 @@
  * The chips under a reply (nav78 design §2.5): headed 「回答時に渡したノート」
  * (never 参照した/使った), a chip opens the note on the notes page, and a note
  * the server no longer has for this workspace (404) becomes
- * 「参照できないノート」 without navigating.
+ * 「参照できないノート」 without navigating. In ラピ's own desktop window the
+ * chip asks the main window to open the note instead of navigating itself.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -19,7 +20,15 @@ vi.mock('@/stores/note-store', () => ({
   useNoteStore: { getState: () => ({ setCurrentNote }) },
 }));
 
+const sent: Array<{ target: string; event: string; payload: unknown }> = [];
+vi.mock('@/components/rapi-avatar/float/tauri-bus', () => ({
+  sendToWindow: (target: string, event: string, payload?: unknown) => {
+    sent.push({ target, event, payload });
+  },
+}));
+
 import { NoteReferenceChips } from '../NoteReferenceChips';
+import { RapiEnvironmentProvider } from '@/components/rapi-avatar/float/rapi-environment';
 
 const REFS = [
   { noteId: 'n1', title: '議事録', updatedAt: '2026-12-06T00:00:00.000Z' },
@@ -35,6 +44,7 @@ function answer(status: number) {
 beforeEach(() => {
   push.mockReset();
   setCurrentNote.mockReset();
+  sent.length = 0;
   answer(200);
 });
 
@@ -82,5 +92,41 @@ describe('NoteReferenceChips', () => {
     await waitFor(() => expect(screen.getByText('議事録')).not.toBeDisabled());
     expect(push).not.toHaveBeenCalled();
     expect(screen.queryByText('unavailable')).toBeNull();
+  });
+
+  describe("in ラピ's own desktop window", () => {
+    const inFloat = (floating: boolean) =>
+      render(
+        <RapiEnvironmentProvider
+          value={{ pathname: '/tasks', panelParam: null, dark: false, floating }}
+        >
+          <NoteReferenceChips references={REFS} />
+        </RapiEnvironmentProvider>,
+      );
+
+    it('asks the main window to open the note, and does not navigate itself', async () => {
+      inFloat(true);
+      fireEvent.click(screen.getByText('議事録'));
+      await waitFor(() =>
+        expect(sent).toEqual([{ target: 'main', event: 'rapi-float://open-note', payload: 'n1' }]),
+      );
+      expect(push).not.toHaveBeenCalled();
+      expect(setCurrentNote).not.toHaveBeenCalled();
+    });
+
+    it('still marks a missing note unavailable without asking the main window', async () => {
+      answer(404);
+      inFloat(true);
+      fireEvent.click(screen.getByText('議事録'));
+      expect(await screen.findByText('unavailable')).toBeInTheDocument();
+      expect(sent).toEqual([]);
+    });
+
+    it('in the main document (her environment provided, not floating) navigates as before', async () => {
+      inFloat(false);
+      fireEvent.click(screen.getByText('議事録'));
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/notes'));
+      expect(sent).toEqual([]);
+    });
   });
 });

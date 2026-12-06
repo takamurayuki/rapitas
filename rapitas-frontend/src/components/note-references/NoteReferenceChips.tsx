@@ -6,7 +6,8 @@
  * Under one of ラピ's replies: the notes she was given for it, headed
  * 「回答時に渡したノート」 (nav78 design §2.5 — what the code knows is which
  * notes were passed, not which were used, so it never says 参照した/使った).
- * A chip opens the note on the notes page; a note that is gone or in another
+ * A chip opens the note on the notes page — in the main window when the
+ * chips sit in ラピ's own desktop window; a note that is gone or in another
  * workspace (the server answers 404) turns into 「参照できないノート」 and
  * does not navigate.
  * Not responsible for parsing — see note-references.ts.
@@ -17,6 +18,9 @@ import { useRouter } from 'next/navigation';
 import { API_BASE_URL } from '@/utils/api';
 import { useNoteStore } from '@/stores/note-store';
 import type { NoteReference } from './note-references';
+import { useRapiEnvironment } from '@/components/rapi-avatar/float/rapi-environment';
+import { OPEN_NOTE_EVENT } from '@/components/rapi-avatar/float/rapi-float-protocol';
+import { sendToWindow } from '@/components/rapi-avatar/float/tauri-bus';
 
 type ChipState = 'idle' | 'checking' | 'unavailable';
 
@@ -39,6 +43,9 @@ export async function checkNote(noteId: string): Promise<'ok' | 'missing' | 'err
 function Chip({ reference }: { reference: NoteReference }) {
   const t = useTranslations('copilot.noteRefs');
   const router = useRouter();
+  // In her own desktop window (Tauri), this router would load the notes page
+  // into the transparent overlay; the main window opens it instead.
+  const floating = useRapiEnvironment()?.floating === true;
   const [state, setState] = useState<ChipState>('idle');
 
   const open = async () => {
@@ -51,6 +58,10 @@ function Chip({ reference }: { reference: NoteReference }) {
     }
     setState('idle');
     if (result !== 'ok') return;
+    if (floating) {
+      sendToWindow('main', OPEN_NOTE_EVENT, reference.noteId);
+      return;
+    }
     // The notes page shows the store's current note, so select it before going there.
     useNoteStore.getState().setCurrentNote(reference.noteId);
     router.push('/notes');
