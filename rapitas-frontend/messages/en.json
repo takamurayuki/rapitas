@@ -6354,6 +6354,26 @@
       "save": "Save this",
       "cancel": "Cancel",
       "sourceLabel": "Converted Markdown"
+    },
+    "organize": {
+      "regionLabel": "Automatic folder organizing",
+      "button": "Organize into folders",
+      "running": "Organizing…",
+      "result": "Moved {moved} notes and created {created} folders",
+      "movedList": "Moved notes",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(Untitled)",
+      "leftover": "The rest will be handled in the next run.",
+      "lastRun": "Last organize ({date}): moved {moved} notes and created {created} folders.",
+      "lastRunFailed": "The last organize ({date}) did not complete.",
+      "lastRunFailedCounts": "The last organize ({date}) did not complete (moved {moved} notes and created {created} folders).",
+      "aborted": "Organizing stopped partway because writes kept failing.",
+      "abortedOther": "Organizing stopped partway.",
+      "abortedResult": "Before it stopped, {moved} notes were moved and {created} folders created.",
+      "lastRunRunning": "Organizing is in progress (started {date}).",
+      "busy": "Organizing is already in progress. Please try again when it finishes.",
+      "failed": "Could not organize into folders.",
+      "close": "Close"
     }
   },
   "logs": {
