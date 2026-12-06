@@ -7,6 +7,7 @@ import { prisma } from '../../config/database';
 import { categorySchema } from '../../schemas/category.schema';
 import { NotFoundError, ValidationError } from '../../middleware/error-handler';
 import { isValidEntityId } from '../../utils/common/id-validation';
+import { deleteCategoryWithNotes } from '../../services/notes/placement/category-delete';
 
 // Default category definitions
 const DEFAULT_CATEGORIES = [
@@ -269,14 +270,20 @@ export const categoriesRoutes = new Elysia({ prefix: '/categories' })
         throw new NotFoundError('Category not found');
       }
 
-      const deleted = await prisma.category.delete({ where: { id } });
+      // NOTE: one transaction that moves the category's notes to 未分類 with
+      // organizeExempt before deleting it (nav78 §3.2). The FK's SetNull alone
+      // left no chance to mark them for the folder organizer.
+      await deleteCategoryWithNotes(
+        prisma,
+        category as { id: number; workspaceId?: number | null },
+      );
       // defaultCategoryId is a plain Int (no FK), so clear it here rather than
       // leave the task list's initial selection pointing at a deleted row.
       await prisma.userSettings.updateMany({
         where: { defaultCategoryId: id },
         data: { defaultCategoryId: null },
       });
-      return deleted;
+      return category;
     },
     {
       params: t.Object({ id: t.String() }),

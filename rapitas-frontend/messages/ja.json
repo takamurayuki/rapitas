@@ -1622,6 +1622,14 @@
         "failed": "通信に失敗しました。もう一度試してください。"
       }
     },
+    "noteMemory": {
+      "title": "ラピにノートを渡す",
+      "description": "オンのとき、ラピとの会話で、タスクに紐づくノートと発言に関係するノートをラピに渡して答えさせます。渡したノートは返答の下に「回答時に渡したノート」として出ます。",
+      "offNote": "オフは、これから送る発言でノートを渡さないようにするだけです。これまでの返答に残った内容や出典は消えません。過去の会話の内容を消したい場合は、会話を削除してください。",
+      "srLabel": "ラピにノートを渡す",
+      "loadError": "設定を読み込めませんでした。表示は既定（オン）です。",
+      "saveError": "保存できませんでした。もう一度お試しください。"
+    },
     "userDatabaseCard": {
       "title": "自分のデータベースを使う",
       "description": "データを自分の PostgreSQL（Supabase など）に置きます。設定しなければ、これまでどおりこの端末に保存されます。",
@@ -5897,6 +5905,11 @@
     "copyReply": {
       "copy": "返答をコピー",
       "copied": "コピーしました"
+    },
+    "noteRefs": {
+      "heading": "回答時に渡したノート",
+      "unavailable": "参照できないノート",
+      "untitled": "（無題のノート）"
     }
   },
   "intelligence": {
@@ -6341,6 +6354,26 @@
       "save": "この内容で保存する",
       "cancel": "やめる",
       "sourceLabel": "変換後の Markdown"
+    },
+    "organize": {
+      "regionLabel": "フォルダへの自動整理",
+      "button": "フォルダに整理",
+      "running": "整理しています…",
+      "result": "{moved}件を移動し、フォルダを{created}件作りました",
+      "movedList": "移動したノート",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(無題)",
+      "leftover": "残りは次回の整理で扱います。",
+      "lastRun": "前回の自動整理（{date}）：{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunFailed": "前回の自動整理（{date}）は完了できませんでした。",
+      "lastRunFailedCounts": "前回の自動整理（{date}）は完了できませんでした（{moved}件を移動し、フォルダを{created}件作りました）。",
+      "aborted": "書き込みの失敗が続いたため、整理を途中で打ち切りました。",
+      "abortedOther": "整理を途中で打ち切りました。",
+      "abortedResult": "打ち切りまでに{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunRunning": "自動整理を実行中です（{date} 開始）。",
+      "busy": "自動整理を実行中です。終わってからもう一度お試しください。",
+      "failed": "フォルダに整理できませんでした。",
+      "close": "閉じる"
     }
   },
   "logs": {
@@ -7411,5 +7444,22 @@
       "changes_requested": "GitHub の差し戻しが解かれていません。",
       "unknown": "承認を記録できませんでした。"
     }
+  },
+  "rapiLearned": {
+    "title": "ラピが学んだこと",
+    "description": "ラピがあなたの行動から気づいた好みです。「そのとおり」か「直す」を選んだものだけを、ラピが伴走に使います。",
+    "empty": "まだありません。",
+    "loadFailed": "読み込めませんでした。",
+    "pending": "未確認",
+    "confirmed": "確認済み",
+    "confirm": "そのとおり",
+    "edit": "直す",
+    "remove": "消す",
+    "save": "保存",
+    "cancel": "取消",
+    "editLabel": "直した文",
+    "changed": "内容が変わっていたため、読み直しました。",
+    "invalid": "この文は保存できません。1〜200文字で、秘密の情報を含めずに書いてください。",
+    "failed": "操作できませんでした。もう一度お試しください。"
   }
 }

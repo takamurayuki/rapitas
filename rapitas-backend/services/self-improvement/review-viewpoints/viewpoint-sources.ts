@@ -13,6 +13,17 @@ import {
 import { stripJuryRepairAppendix } from '../../workflow/jury-repair-reason';
 import type { SelfVerifyMissLesson } from '../../workflow/self-verify-miss/miss-summary';
 import { bouncePatternId } from '../bounce-reason-classifier';
+import {
+  DIFF_PREFIX,
+  REPAIR,
+  REPLAN,
+  REVIEW_FAILED,
+  list,
+  near,
+  records,
+  shadowedRows,
+  str,
+} from './rejection-pair';
 import { MISS_SETTLE_MS, type ViewpointSource } from './viewpoint-catalog';
 import type { ViewpointOrigin } from './viewpoint-classify';
 
@@ -40,9 +51,6 @@ export interface FindingDraft {
   occurredAt: Date;
 }
 
-const REPAIR = 'verify_repair';
-const REVIEW_FAILED = 'adversarial_review_failed';
-const REPLAN = 'requirement_evidence_replan';
 /** Transition causes that carry a rejection. `ci_repair` is mechanical and excluded. */
 export const VIEWPOINT_CAUSES: string[] = [
   REPAIR,
@@ -52,23 +60,16 @@ export const VIEWPOINT_CAUSES: string[] = [
   REPLAN,
 ];
 
-const DIFF_PREFIX = '差分レビュー不合格';
 const ACCEPTED_PREFIX = '差分レビュー不合格（人間が指摘を受け入れ）';
 const DIFF_PREFIX_RE = /^差分レビュー不合格(?:（[^）]*）)?\s*[:：]?\s*/;
 const MAX_PER_ROW = 10;
 const MAX_TEXT = 300;
 const MAX_FILES = 20;
-const MISS_SUMMARY_CHARS = 500;
 
 type Meta = Record<string, unknown>;
 interface Row extends TransitionRow {
   meta: Meta;
 }
-
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
-const head = (v: string) => v.trim().slice(0, MISS_SUMMARY_CHARS);
-const near = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) <= MISS_SETTLE_MS;
 
 /** One line, without HTML comment markers, capped. */
 function clean(text: string): string {
@@ -175,40 +176,6 @@ function itemsOf(row: Row): { origin: ViewpointOrigin; source: ViewpointSource; 
     plain(t, [...new Set([...pathsIn(t), ...shared])].slice(0, MAX_FILES)),
   );
   return { origin: source, source, items };
-}
-
-/** Whether a transition records the rejection whose reason starts with `summary`. */
-function records(row: Row, summary: string): boolean {
-  if (row.cause === REPLAN) return false;
-  if (row.cause !== REVIEW_FAILED) return head(str(row.meta.reason)) === summary;
-  const reasons = list(row.meta.reasons);
-  if (reasons.length === 0) return false;
-  if (row.meta.source === 'review_hold_accept') return head(reasons[0]!) === summary;
-  return summary.startsWith(head(`${DIFF_PREFIX}: ${reasons.join(' / ')}`));
-}
-
-/**
- * Rows that repeat a rejection another row carries, mapped to the row kept.
- * An accepted hold keeps its review row; every other pair keeps the bounce row
- * (the CLI epilogue path writes both).
- */
-function shadowedRows(rows: Row[]): Map<number, number> {
-  const out = new Map<number, number>();
-  for (const review of rows.filter((r) => r.cause === REVIEW_FAILED)) {
-    const accept = review.meta.source === 'review_hold_accept';
-    const bounce = rows.find(
-      (r) =>
-        r.cause === REPAIR &&
-        r.taskId === review.taskId &&
-        !out.has(r.id) &&
-        near(r.createdAt, review.createdAt) &&
-        records(review, head(str(r.meta.reason))),
-    );
-    if (!bounce) continue;
-    if (accept) out.set(bounce.id, review.id);
-    else out.set(review.id, bounce.id);
-  }
-  return out;
 }
 
 function parseRows(rows: readonly TransitionRow[]): Row[] {

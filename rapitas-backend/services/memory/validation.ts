@@ -14,6 +14,10 @@ import {
   SUPERVISOR_LESSON_SOURCE,
   type LessonVersion,
 } from './supervisor-lesson-version';
+import {
+  isLearnedPreference,
+  notLearnedPreference,
+} from '../assistant/preferences/preference-guard';
 
 const log = createLogger('memory:validation');
 
@@ -41,6 +45,12 @@ export async function validateEntry(
       status: 'skipped',
       reason: '対象のKnowledgeEntryが見つかりません（削除された可能性があります）',
     };
+  }
+
+  // Only the user validates a learned preference; writing here would also
+  // overwrite the confirmation marker.
+  if (isLearnedPreference(entry)) {
+    return { status: 'skipped', reason: '利用者の確認を待つ好みは自動検証しない' };
   }
 
   const lesson = entry.sourceType === SUPERVISOR_LESSON_SOURCE;
@@ -210,7 +220,12 @@ export async function revalidatePendingBacklog(limit?: number): Promise<{
   const entries = await prisma.knowledgeEntry.findMany({
     // Archived knowledge is excluded — it is already out of recall, so
     // validating it spends LLM budget on entries no prompt will ever see.
-    where: { validationStatus: 'pending', forgettingStage: { not: 'archived' } },
+    // Unconfirmed preferences stay pending for good and would fill every budget.
+    where: {
+      validationStatus: 'pending',
+      forgettingStage: { not: 'archived' },
+      AND: [notLearnedPreference()],
+    },
     select: { id: true },
     orderBy: { id: 'asc' },
     take: budget,

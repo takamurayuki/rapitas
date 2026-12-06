@@ -12,6 +12,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { appendEvent } from './timeline';
+import { notLearnedPreference } from '../assistant/preferences/preference-guard';
 
 const log = createLogger('memory:forgetting');
 
@@ -86,6 +87,8 @@ export async function runForgettingSweep(): Promise<{
   const entries = await prisma.knowledgeEntry.findMany({
     where: {
       forgettingStage: { in: ['active', 'dormant'] },
+      // A preference the user confirmed must not decay into the archive.
+      AND: [notLearnedPreference()],
     },
     select: {
       id: true,

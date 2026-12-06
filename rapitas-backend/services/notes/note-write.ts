@@ -28,6 +28,7 @@ import {
   type NoteRecord,
   type NoteRow,
   type PrismaInstance,
+  type PrismaTx,
   type SanitizedNoteInput,
 } from './note-record';
 import { computeNoteVersion, type NoteVersionFields } from './note-version';
@@ -41,6 +42,9 @@ import {
 } from './placement/placement-write';
 import { isReservedNoteId } from './placement/placement-types';
 import { attachPlacement } from './placement/placed-record';
+import { invalidateNoteLexicalIndex } from './memory/note-lexical-index';
+import { releaseFromOrganizer } from './organize/organize-release';
+import type { PlacementColumns } from './placement/placement-types';
 
 const logger = createLogger('note-write');
 
@@ -116,6 +120,46 @@ export function readVersionCondition(row: {
 }
 
 /**
+ * The placement a row was read with, as a `where` fragment: a write that
+ * sends a placement only lands while the note still sits where it was read.
+ *
+ * @param row - The row as read / 読んだ行
+ * @returns A `where` fragment / where 条件の断片
+ */
+export function readPlacementCondition(
+  row: Pick<NoteRow, 'themeId' | 'categoryId' | 'folderId'>,
+): { themeId: number | null; categoryId: number | null; folderId: number | null } {
+  return {
+    themeId: row.themeId ?? null,
+    categoryId: row.categoryId ?? null,
+    folderId: row.folderId ?? null,
+  };
+}
+
+/**
+ * Whether a person's write moves an existing note to a different place.
+ *
+ * NOTE: only a placement that ends up different counts (nav78 §3.2): sending
+ * the current placement again, or a body-only save, is not a move and does
+ * not exempt the note from the folder organizer.
+ *
+ * @param current - The row as read / 読んだ行
+ * @param columns - The resolved placement the write sets, or null / 書き込む置き場所
+ * @returns true when the placement columns change / 置き場所が変わるなら true
+ */
+export function placementChanges(
+  current: Pick<NoteRow, 'themeId' | 'categoryId' | 'folderId'>,
+  columns: PlacementColumns | null,
+): boolean {
+  if (!columns) return false;
+  return (
+    (current.themeId ?? null) !== columns.themeId ||
+    (current.categoryId ?? null) !== columns.categoryId ||
+    (current.folderId ?? null) !== columns.folderId
+  );
+}
+
+/**
  * Write a note under the id the caller chose, creating or updating it.
  *
  * The caller owning the id is the point: a browser's existing note keeps the
@@ -163,6 +207,7 @@ export async function saveNote(
           data: { id, title: '', ...data, ...extra, version, workspaceId: requestWorkspaceId() },
           include: WITH_LINKS,
         });
+        invalidateNoteLexicalIndex(requestWorkspaceId());
         return (await attachPlacement(prisma, [row as NoteRow]))[0] as NoteRecord;
       } catch (error) {
         // Created concurrently (or the id is held outside this workspace):
@@ -173,11 +218,33 @@ export async function saveNote(
     }
 
     const version = computeNoteVersion(finalVersionFields(current, data));
-    const updated = await prisma.note.updateMany({
-      where: { id, ...scopeWhere(), ...readVersionCondition(current) },
-      data: { ...data, ...extra, version },
-    });
+    // NOTE: a write that sends a placement is also conditional on the
+    // placement it read (review stage2-B must-fix 1). The organizer moves a
+    // note without touching version / updatedAt, so without this a re-sent
+    // 未分類 could land on a note it just filed, unmarked and with its record
+    // kept; a lost race re-reads and decides "did the placement change" again.
+    const where = {
+      id,
+      ...scopeWhere(),
+      ...readVersionCondition(current),
+      ...(columns ? readPlacementCondition(current) : {}),
+    };
+    // A person's move overrides the folder organizer for good (nav78 §3.2):
+    // the exempt mark rides on the same conditional write, and the
+    // organizer's records go in the same transaction.
+    const updated = placementChanges(current, columns)
+      ? ((await prisma.$transaction(async (tx: PrismaTx) => {
+          const moved = await tx.note.updateMany({
+            where,
+            data: { ...data, ...extra, version, organizeExempt: true },
+          });
+          if (moved.count === 1) await releaseFromOrganizer(tx, [id]);
+          return moved;
+        })) as { count: number })
+      : await prisma.note.updateMany({ where, data: { ...data, ...extra, version } });
     if (updated.count === 1) {
+      // ラピ's note index holds this text; drop it so the next request rebuilds (nav78 §2.3).
+      invalidateNoteLexicalIndex(requestWorkspaceId());
       const row = await prisma.note.findFirst({
         where: { id, ...scopeWhere() },
         include: WITH_LINKS,
@@ -271,6 +338,7 @@ export async function importNotes(
       record(id, isInScope(await findHolder(prisma, id)) ? 'skipped' : 'conflict');
     }
   }
+  if (importedIds.length > 0) invalidateNoteLexicalIndex(requestWorkspaceId());
   logger.info(
     {
       imported: importedIds.length,

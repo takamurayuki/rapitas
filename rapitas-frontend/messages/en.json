@@ -1622,6 +1622,14 @@
         "failed": "The request failed. Please try again."
       }
     },
+    "noteMemory": {
+      "title": "Give ラピ your notes",
+      "description": "When on, ラピ is given the notes linked to the task and notes related to what you say, and answers with them. The notes given are listed under the reply as \"Notes given for this answer\".",
+      "offNote": "Turning this off only stops notes being given from now on. Earlier replies and their sources stay; to remove what past conversations contain, delete the conversation.",
+      "srLabel": "Give ラピ your notes",
+      "loadError": "Could not load the setting; showing the default (on).",
+      "saveError": "Could not save. Please try again."
+    },
     "userDatabaseCard": {
       "title": "Use your own database",
       "description": "Keep your data in your own PostgreSQL (Supabase or similar). Unset, data stays on this device as before.",
@@ -5897,6 +5905,11 @@
     "copyReply": {
       "copy": "Copy reply",
       "copied": "Copied"
+    },
+    "noteRefs": {
+      "heading": "Notes given for this answer",
+      "unavailable": "Unavailable note",
+      "untitled": "(Untitled note)"
     }
   },
   "intelligence": {
@@ -6341,6 +6354,26 @@
       "save": "Save this",
       "cancel": "Cancel",
       "sourceLabel": "Converted Markdown"
+    },
+    "organize": {
+      "regionLabel": "Automatic folder organizing",
+      "button": "Organize into folders",
+      "running": "Organizing…",
+      "result": "Moved {moved} notes and created {created} folders",
+      "movedList": "Moved notes",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(Untitled)",
+      "leftover": "The rest will be handled in the next run.",
+      "lastRun": "Last organize ({date}): moved {moved} notes and created {created} folders.",
+      "lastRunFailed": "The last organize ({date}) did not complete.",
+      "lastRunFailedCounts": "The last organize ({date}) did not complete (moved {moved} notes and created {created} folders).",
+      "aborted": "Organizing stopped partway because writes kept failing.",
+      "abortedOther": "Organizing stopped partway.",
+      "abortedResult": "Before it stopped, {moved} notes were moved and {created} folders created.",
+      "lastRunRunning": "Organizing is in progress (started {date}).",
+      "busy": "Organizing is already in progress. Please try again when it finishes.",
+      "failed": "Could not organize into folders.",
+      "close": "Close"
     }
   },
   "logs": {
@@ -7411,5 +7444,22 @@
       "changes_requested": "The GitHub change request has not been lifted.",
       "unknown": "Could not record the approval."
     }
+  },
+  "rapiLearned": {
+    "title": "What Rapi learned",
+    "description": "Preferences Rapi noticed from what you did. She only uses the ones you mark as right or fix yourself.",
+    "empty": "Nothing yet.",
+    "loadFailed": "Could not load.",
+    "pending": "Not confirmed",
+    "confirmed": "Confirmed",
+    "confirm": "That's right",
+    "edit": "Fix",
+    "remove": "Remove",
+    "save": "Save",
+    "cancel": "Cancel",
+    "editLabel": "Corrected text",
+    "changed": "It had changed, so the list was reloaded.",
+    "invalid": "This text cannot be saved. Use 1-200 characters and no secrets.",
+    "failed": "That did not work. Please try again."
   }
 }

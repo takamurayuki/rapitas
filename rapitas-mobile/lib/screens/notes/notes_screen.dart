@@ -10,9 +10,10 @@ import '../../widgets/centered_message.dart';
 import '../../widgets/swipe_to_delete.dart';
 import '../../widgets/voice_mode_indicator.dart';
 import '../../widgets/voice_scroll_target.dart';
+import 'notes_organize.dart';
 
 /// ノート一覧（全ノート）。並びはサーバーのまま（ピン留め優先・更新の新しい順）。
-/// 追加は AppBar の＋、削除は行の横スワイプ（右から左）＋確認ダイアログ（バックログ一覧と同じ方式）。
+/// 追加は AppBar の＋、フォルダへの自動整理は AppBar の整理ボタン（notes_organize.dart）、削除は行の横スワイプ（右から左）＋確認ダイアログ（バックログ一覧と同じ方式）。
 class NotesScreen extends ConsumerStatefulWidget {
   const NotesScreen({super.key});
 
@@ -64,6 +65,7 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
         title: const Text('ノート'),
         actions: [
           const VoiceModeIndicator(trailing: false),
+          const NotesOrganizeAction(),
           IconButton(
             icon: const Icon(Icons.add),
             tooltip: 'ノートを追加',
@@ -71,7 +73,9 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
           ),
         ],
       ),
-      body: VoiceScrollTarget(
+      body: Column(children: [
+        const NotesOrganizeLastRun(),
+        Expanded(child: VoiceScrollTarget(
         path: NotePaths.list,
         child: RefreshIndicator(
           onRefresh: () async {
@@ -118,7 +122,8 @@ class _NotesScreenState extends ConsumerState<NotesScreen> {
             ),
           ),
         ),
-      ),
+      )),
+      ]),
     );
   }
 }

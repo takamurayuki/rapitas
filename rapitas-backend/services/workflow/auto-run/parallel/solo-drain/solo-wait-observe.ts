@@ -1,16 +1,14 @@
 /**
  * solo-wait-observe
  *
- * Task 1777: whether an any-scoped task could start at all, and which refused or
- * never-judged candidates of a selection start a solo wait. Not responsible for
- * ending waits or for holding new work back (solo-drain).
+ * Task 1777: which refused or never-judged candidates of a selection start a solo
+ * wait. Not responsible for judging whether a task could start at all
+ * (solo-startable), for ending waits or for holding new work back (solo-drain).
  */
 import type { PrismaClient } from '../../../../../generated/prisma-postgres';
-import type { ScopeOverlapContext, SelectionResult } from '../../auto-run-selection-types';
-import { hasScopeOverlap } from '../../auto-run-scope-overlap';
-import { fetchSelectionCandidates } from '../../tick/candidate-query';
+import type { SelectionResult } from '../../auto-run-selection-types';
 import { PARKED_STILL_HELD } from '../parked-selection';
-import { isParkedItemStillHeld, readParkedItems, type ParkInputDeps } from '../parked-item';
+import { findSoloBlocker, type StartableContext } from './solo-startable';
 import { writeSoloWait } from './solo-wait-state';
 
 // NOTE: parallel-safety-rules and parallel-filter are loaded with `await import()` on purpose:
@@ -24,7 +22,7 @@ const PARALLEL_REASONS: ReadonlySet<string> = new Set([
   'import_relation',
   'candidate_plan_missing',
   'active_plan_missing',
-  // Counted only after isSoloStartable, which leaves re-check marks as the sole held kind.
+  // Counted only after findSoloBlocker, which leaves re-check marks as the sole held kind.
   PARKED_STILL_HELD,
 ]);
 
@@ -67,74 +65,8 @@ export async function isAnyScopedPlan(plan: string | null | undefined): Promise<
   return conflictProneHits(collectPlanFiles(plan)).some((h) => h.scope === 'any');
 }
 
-/** What {@link isSoloStartable} needs besides the task. */
-export interface StartableContext {
-  prisma: PrismaClient;
-  plans: PlanReader;
-  /** Open-PR context of the theme being selected for. / 選定中テーマの文脈 */
-  selectingThemeId: number;
-  scopeOverlap?: ScopeOverlapContext;
-  parked?: ParkInputDeps;
-}
-
-/**
- * Whether the task could take a slot if nothing else ran: its theme runs, the
- * candidate query returns it, nothing human or sequential holds it, and (during
- * a CI wait of its theme) its plan avoids the open PRs.
- *
- * @param ctx - Client and context / 判定の材料
- * @param taskId - Task / タスクID
- * @param themeId - Theme of the task / タスクのテーマ
- * @returns True when startable / 開始可能なら true
- * @throws {Error} When a read fails / 読み取り失敗時
- */
-export async function isSoloStartable(
-  ctx: StartableContext,
-  taskId: number,
-  themeId: number,
-): Promise<boolean> {
-  const { prisma } = ctx;
-  const run = await prisma.themeAutoRun.findFirst({ where: { themeId } });
-  if (!run || run.status !== 'running' || run.enabled === false) return false;
-  const candidate = (await fetchSelectionCandidates(prisma, themeId, [])).find(
-    (c) => c.id === taskId,
-  );
-  if (!candidate || candidate.status === 'blocked') return false;
-  if (candidate.workflowStatus === 'plan_created') return false;
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { haltReason: true, description: true },
-  });
-  if (!task || task.haltReason) return false;
-
-  const { extractDependencyRefs } = await import('../parallel-safety-rules');
-  const plan = (await ctx.plans([taskId])).get(taskId);
-  const refs = [
-    ...extractDependencyRefs(task.description, taskId),
-    ...extractDependencyRefs(plan, taskId),
-  ];
-  if (refs.length > 0) {
-    const rows = await prisma.task.findMany({
-      where: { id: { in: refs } },
-      select: { id: true, status: true },
-    });
-    if (rows.some((r) => r.status !== 'done')) return false;
-  }
-
-  for (const item of await readParkedItems(prisma, [taskId])) {
-    // A re-check mark clears by itself once nothing runs; the other kinds may not.
-    if (item.mark.kind !== 'recheck' && (await isParkedItemStillHeld(prisma, item, ctx.parked))) {
-      return false;
-    }
-  }
-
-  const scope = themeId === ctx.selectingThemeId ? ctx.scopeOverlap : undefined;
-  if (scope?.strict && candidate.status !== 'in-progress') {
-    const files = await scope.getPlanFiles(taskId);
-    if (hasScopeOverlap(files, scope.openPrFiles)) return false;
-  }
-  return true;
-}
+// NOTE: Removed isSoloStartable (task 1809) — a boolean could not say why a wait ended, and it
+// read the open PRs only during a CI wait. findSoloBlocker (solo-startable) replaces it.
 
 /** Tasks running on the repository, and those of the selecting theme. */
 export interface RunningTasks {
@@ -209,7 +141,7 @@ export async function observeSoloWaits(input: ObserveInput): Promise<void> {
       where: { id: taskId },
       select: { themeId: true },
     });
-    if (task?.themeId == null || !(await isSoloStartable(input, taskId, task.themeId))) continue;
+    if (task?.themeId == null || (await findSoloBlocker(input, taskId, task.themeId))) continue;
     await writeSoloWait(prisma, {
       edge: 'started',
       taskId,
