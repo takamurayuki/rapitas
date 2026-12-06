@@ -16,6 +16,7 @@
 import { useTranslations } from 'next-intl';
 import { requireAuth } from '@/contexts/AuthContext';
 import { RapiProfileCard } from '../../components/rapi-profile';
+import RapiLearnedCard from '../../components/rapi-profile/RapiLearnedCard';
 import CalendarShareCard from '../../components/CalendarShareCard';
 
 function PersonalSettingsPage() {
@@ -27,6 +28,7 @@ function PersonalSettingsPage() {
 
       <div className="space-y-6">
         <RapiProfileCard />
+        <RapiLearnedCard />
         <CalendarShareCard />
       </div>
     </div>
