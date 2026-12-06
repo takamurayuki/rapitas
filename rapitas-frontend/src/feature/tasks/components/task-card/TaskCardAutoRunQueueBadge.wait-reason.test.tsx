@@ -41,6 +41,7 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
     ['slot_full', '枠待ち'],
     ['restart_wait', '反映待ち'],
     ['preparing', '準備中'],
+    ['between_phases', '次の段階へ'],
     ['awaiting_approval', '承認待ち'],
     ['dispatch_pending', '開始待ち'],
     ['unknown', '理由不明'],

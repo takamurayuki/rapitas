@@ -13,6 +13,7 @@ export type NextUpWaitKind =
   | 'slot_full'
   | 'restart_wait'
   | 'preparing'
+  | 'between_phases'
   | 'awaiting_approval'
   | 'dispatch_pending'
   | 'unknown';

@@ -685,6 +685,7 @@
           "slot_full": "Slot full",
           "restart_wait": "Deploy wait",
           "preparing": "Preparing",
+          "between_phases": "Moving to the next phase",
           "awaiting_approval": "Awaiting approval",
           "dispatch_pending": "Starting",
           "unknown": "Reason unknown"
@@ -693,6 +694,7 @@
           "slot_full": "Other tasks are using every run slot. It starts when one of them finishes",
           "restart_wait": "New work is held back so pending changes can be deployed. It starts after the running tasks finish and the deploy completes",
           "preparing": "Preparing the work. No agent has started yet",
+          "between_phases": "The agent's work is done; checks, the commit and the PR are moving it to the next phase",
           "awaiting_approval": "Waiting for the plan to be approved",
           "dispatch_pending": "A slot is free, but it has not started yet (for example, an overlap check)",
           "unknown": "Could not determine why it has not started"

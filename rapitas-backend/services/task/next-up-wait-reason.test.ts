@@ -8,6 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   PREPARING_STUCK_MS,
+  BETWEEN_PHASES_STUCK_MS,
   DISPATCH_STUCK_MS,
   RESTART_WAIT_STUCK_MS,
   decideNextUpWaitReason,
@@ -117,6 +118,38 @@ describe('decideNextUpWaitReason', () => {
       kind: 'preparing',
       blocking: [],
       needsAction: true,
+    },
+    {
+      // 2026-12-07 02:23: 1806 の検証役は 02:16 に終わり、検査・コミットに進んでいたのに
+      // 枠を取った 02:02 から数えて「準備中・要対応」と出た。
+      name: 'この枠でエージェントが一度終わった後（段階の切り替え中）、時間内 → 待てば進む',
+      over: {
+        ownItem: { status: 'running', updatedAt: min(21), createdAt: min(21) },
+        lastAgentEndedAt: min(7),
+      },
+      kind: 'between_phases',
+      blocking: [],
+      needsAction: false,
+    },
+    {
+      name: '段階の切り替え中のまま上限を超えた → 対応が要る',
+      over: {
+        ownItem: { status: 'running', updatedAt: min(80), createdAt: min(80) },
+        lastAgentEndedAt: min(BETWEEN_PHASES_STUCK_MS / 60_000 + 1),
+      },
+      kind: 'between_phases',
+      blocking: [],
+      needsAction: true,
+    },
+    {
+      name: '前の枠で終わったエージェントは数えない（この枠ではまだ準備中）',
+      over: {
+        ownItem: { status: 'running', updatedAt: min(2), createdAt: min(2) },
+        lastAgentEndedAt: min(30),
+      },
+      kind: 'preparing',
+      blocking: [],
+      needsAction: false,
     },
     {
       name: '計画の承認待ち → 対応が要る',

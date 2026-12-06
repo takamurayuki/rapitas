@@ -19,6 +19,12 @@ import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-conc
  * an agent; 1806 sat in preparation for over 6 minutes before it was freed.
  */
 export const PREPARING_STUCK_MS = 20 * 60_000;
+/**
+ * After the agent of this slot has finished, the hand-over (verify gates,
+ * commit, PR) runs without an agent. The post-save gate alone takes several
+ * minutes, so this is longer than the preparation limit.
+ */
+export const BETWEEN_PHASES_STUCK_MS = 30 * 60_000;
 /** A pick whose own item stays queued this long with a free slot is stuck. */
 export const DISPATCH_STUCK_MS = 15 * 60_000;
 /** A restart wait drains running work; tasks run 30〜60 minutes, so beyond this it needs a look. */
@@ -29,6 +35,7 @@ export type NextUpWaitKind =
   | 'slot_full'
   | 'restart_wait'
   | 'preparing'
+  | 'between_phases'
   | 'awaiting_approval'
   | 'dispatch_pending'
   | 'unknown';
@@ -53,8 +60,10 @@ interface ItemLike {
 /** Inputs of {@link decideNextUpWaitReason}; all already read from the database. */
 export interface NextUpWaitInput {
   taskId: number;
-  /** The task's own live queue item, if any. */
-  ownItem: (ItemLike & { status: string }) | null;
+  /** The task's own live queue item, if any; createdAt is when it took the slot. */
+  ownItem: (ItemLike & { status: string; createdAt?: number }) | null;
+  /** Epoch ms the task's latest agent execution ended, or null. */
+  lastAgentEndedAt?: number | null;
   /** Tasks with an agent execution in flight. */
   executingTaskIds: Set<number>;
   /** Other tasks holding a slot (running / waiting_approval queue items). */
@@ -89,6 +98,19 @@ export function decideNextUpWaitReason(input: NextUpWaitInput): NextUpWaitReason
       blockingTaskIds: [],
       since: iso(ownItem.updatedAt),
       needsAction: true,
+    };
+  }
+  // NOTE: An agent that already ended under this slot means preparation is over and the
+  // task is between phases (gates, commit, PR); counting from the slot start mislabelled
+  // 1806 as stuck in preparation on 2026-12-07.
+  const slotStart = ownItem?.createdAt ?? ownItem?.updatedAt;
+  const ended = input.lastAgentEndedAt;
+  if (ownItem?.status === 'running' && ended != null && slotStart != null && ended >= slotStart) {
+    return {
+      kind: 'between_phases',
+      blockingTaskIds: [],
+      since: iso(ended),
+      needsAction: now - ended > BETWEEN_PHASES_STUCK_MS,
     };
   }
   if (ownItem?.status === 'running') {
@@ -149,7 +171,7 @@ export async function loadNextUpWaitReasons(
   try {
     const items = await prisma.workflowQueueItem.findMany({
       where: { status: { in: LIVE_ITEM_STATUSES }, themeId: { not: null } },
-      select: { taskId: true, status: true, updatedAt: true },
+      select: { taskId: true, status: true, updatedAt: true, createdAt: true },
     });
     const executions = await prisma.agentExecution.findMany({
       where: { status: { in: EXECUTING_STATUSES } },
@@ -161,7 +183,9 @@ export async function loadNextUpWaitReasons(
       taskId: i.taskId,
       status: i.status,
       updatedAt: new Date(i.updatedAt).getTime(),
+      createdAt: i.createdAt == null ? undefined : new Date(i.createdAt).getTime(),
     });
+    const lastEnded = await loadLastAgentEndedAt(prisma, pickedTaskIds);
     const holders = items.filter((i) => HOLDER_STATUSES.includes(i.status)).map(toItem);
     const restartWaitStartedAt = getRestartWaitStartedAt(now);
     for (const taskId of pickedTaskIds) {
@@ -169,6 +193,7 @@ export async function loadNextUpWaitReasons(
       const reason = decideNextUpWaitReason({
         taskId,
         ownItem: own ? toItem(own) : null,
+        lastAgentEndedAt: lastEnded.get(taskId) ?? null,
         executingTaskIds,
         holders,
         slotLimit: limit,
@@ -181,4 +206,35 @@ export async function loadNextUpWaitReasons(
   } catch {
     return reasons;
   }
+}
+
+/**
+ * When each task's latest agent execution ended, matched through the session
+ * config as for the executing set. A failed read gives an empty map, which
+ * keeps the 「準備中」 reading.
+ *
+ * @param prisma - Prisma client. / Prisma クライアント
+ * @param taskIds - Picked tasks. / 選ばれているタスク
+ * @returns Epoch ms per task id. / タスクごとの終了時刻
+ */
+async function loadLastAgentEndedAt(
+  prisma: PrismaClient,
+  taskIds: number[],
+): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  try {
+    const rows = await prisma.agentExecution.findMany({
+      where: { completedAt: { not: null }, session: { config: { taskId: { in: taskIds } } } },
+      orderBy: { completedAt: 'desc' },
+      take: 50,
+      select: { completedAt: true, session: { select: { config: { select: { taskId: true } } } } },
+    });
+    for (const r of rows) {
+      const id = r.session.config.taskId;
+      if (r.completedAt && !out.has(id)) out.set(id, new Date(r.completedAt).getTime());
+    }
+  } catch {
+    // Empty on failure: the card falls back to the preparation reading.
+  }
+  return out;
 }
