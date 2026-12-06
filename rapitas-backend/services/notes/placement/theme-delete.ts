@@ -13,6 +13,10 @@
  * 2. Everything else — and (1) with no such theme — goes directly under the
  *    deleted theme's category, or 未分類 when it has none.
  *
+ * A note that ends up in 未分類 is marked `organizeExempt` in its move's own
+ * write (nav78 §3.2): its theme was a person's (or a following) placement,
+ * and the delete must not turn it into the folder organizer's to place.
+ *
  * The moves and the theme delete run in one interactive transaction (the FK's
  * SetNull alone would drop the category too). Inside it only findFirst /
  * findMany / updateMany / deleteMany are used: the workspace extension cannot
@@ -26,6 +30,11 @@ import { belongsTo, inWorkspaceOf } from './placement-scope';
 import { resolveEffectiveTheme } from './effective-theme';
 import { columnsFor, type PlacementColumns } from './placement-types';
 import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
+import {
+  PlacementChangedError,
+  deleteWithPlacementRetry,
+  releaseFromOrganizer,
+} from '../organize/organize-release';
 
 /** A note in the theme being deleted. */
 export interface ThemeNote {
@@ -143,6 +152,7 @@ export async function planThemeDelete(
  * @param themeId - The theme / テーマID
  * @param expectedWorkspaceId - The request's workspace (NULL = NULL partition) / 要求のワークスペース
  * @returns The deleted theme row, or null when there was none in scope / 削除したテーマ（範囲外・無ければ null）
+ * @throws {ConflictError} placement_changed (409) when notes kept being placed in it / 削除中にノートが入り続けたとき
  */
 export async function deleteThemeWithNotes(
   db: PrismaInstance,
@@ -157,22 +167,31 @@ export async function deleteThemeWithNotes(
     if (!before || !belongsTo(before, ws)) return null;
     const plan = await planThemeDelete(tx, themeId, ws);
     if (!plan) return null;
+    const unclassified: string[] = [];
     for (const move of plan.moves) {
-      await tx.note.updateMany({
+      const toNone = move.to.themeId === null && move.to.categoryId === null;
+      const moved = await tx.note.updateMany({
         where: { id: move.noteId, themeId, workspaceId: ws },
-        data: move.to,
+        data: toNone ? { ...move.to, organizeExempt: true } : move.to,
       });
+      // NOTE: only a note this delete really moved is released (review
+      // stage2-B must-fix 2); one that left the theme meanwhile keeps its records.
+      if (toNone && moved.count === 1) unclassified.push(move.noteId);
     }
-    await tx.theme.deleteMany({ where: { id: themeId, workspaceId: ws } });
+    await releaseFromOrganizer(tx, unclassified);
+    // The delete re-checks that the theme holds no note: one placed after the
+    // plan is moved on the retry, not sent to 未分類 unmarked by the FK's SetNull.
+    // NOTE: every workspace's notes count — the FK is themeId alone, so
+    // another workspace's note in the theme would be SetNull'd the same way.
+    const gone = await tx.theme.deleteMany({
+      where: { id: themeId, workspaceId: ws, notes: { none: {} } },
+    });
+    if (gone.count !== 1) throw new PlacementChangedError();
     return before;
   };
   const transaction = (db as { $transaction?: unknown }).$transaction;
   const deleted =
-    typeof transaction === 'function'
-      ? ((await (db.$transaction as (fn: (tx: PrismaTx) => Promise<unknown>) => Promise<unknown>)(
-          (tx) => run(tx),
-        )) as Record<string, unknown> | null)
-      : await run(db);
+    typeof transaction === 'function' ? await deleteWithPlacementRetry(db, run) : await run(db);
   // The theme's notes moved; ラピ's note index is dropped like on any move (nav78 §2.3).
   if (deleted) invalidateNoteLexicalIndex(ws);
   return deleted;

@@ -87,6 +87,11 @@ export type UserSettings = {
    * a server that predates it; read as on.
    */
   noteMemoryEnabled?: boolean;
+  /**
+   * Whether the hourly job organizes notes into folders (nav78 §3.4). Absent
+   * from a server that predates it; read as off.
+   */
+  noteOrganizeScheduledEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 };

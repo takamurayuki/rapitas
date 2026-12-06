@@ -433,6 +433,14 @@
       "loadError": "Could not load the setting; showing the default (on).",
       "saveError": "Could not save. Please try again."
     },
+    "noteOrganizeSchedule": {
+      "title": "Organize notes into folders regularly",
+      "description": "When on, notes not linked to a task are sorted into folders automatically, at most once a day. Notes a person placed, or placed on a theme or category, are not moved. Off by default.",
+      "resultNote": "The result shows as \"Last organize\" the next time you open the notes screen (no notification).",
+      "srLabel": "Organize notes into folders regularly",
+      "loadError": "Could not load the setting; showing the default (off).",
+      "saveError": "Could not save. Please try again."
+    },
     "userDatabaseCard": {
       "title": "Use your own database",
       "description": "Keep your data in your own PostgreSQL (Supabase or similar). Unset, data stays on this device as before.",

@@ -19,6 +19,7 @@ import { RapiProfileCard } from '../../components/rapi-profile';
 import RapiLearnedCard from '../../components/rapi-profile/RapiLearnedCard';
 import CalendarShareCard from '../../components/CalendarShareCard';
 import { NoteMemoryCard } from '../../components/note-memory/NoteMemoryCard';
+import { NoteOrganizeScheduleCard } from '../../components/note-organize/NoteOrganizeScheduleCard';
 
 function PersonalSettingsPage() {
   const t = useTranslations('settings');
@@ -31,6 +32,7 @@ function PersonalSettingsPage() {
         <RapiProfileCard />
         <RapiLearnedCard />
         <NoteMemoryCard />
+        <NoteOrganizeScheduleCard />
         <CalendarShareCard />
       </div>
     </div>
