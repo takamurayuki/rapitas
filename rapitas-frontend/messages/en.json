@@ -1622,6 +1622,12 @@
         "failed": "The request failed. Please try again."
       }
     },
+    "noteMemory": {
+      "title": "Give ラピ your notes",
+      "description": "When on, ラピ is given the notes linked to the task and notes related to what you say, and answers with them. The notes given are listed under the reply as \"Notes given for this answer\".",
+      "offNote": "Turning this off only stops notes being given from now on. Earlier replies and their sources stay; to remove what past conversations contain, delete the conversation.",
+      "srLabel": "Give ラピ your notes"
+    },
     "userDatabaseCard": {
       "title": "Use your own database",
       "description": "Keep your data in your own PostgreSQL (Supabase or similar). Unset, data stays on this device as before.",
@@ -5897,6 +5903,11 @@
     "copyReply": {
       "copy": "Copy reply",
       "copied": "Copied"
+    },
+    "noteRefs": {
+      "heading": "Notes given for this answer",
+      "unavailable": "Unavailable note",
+      "untitled": "(Untitled note)"
     }
   },
   "intelligence": {
