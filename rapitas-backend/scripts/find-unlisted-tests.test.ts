@@ -213,7 +213,13 @@ describe('baseline ratchet', () => {
       listed: ['promoted.test.ts'],
     },
   ])('fails when a change $name', ({ baseline, testFiles, listed }) => {
-    const report = check({ testFiles, manifests: [listed], baseline, pins: pinsFor(shrunk) });
+    // Spread: it.each infers readonly tuples, which the mutable string[] parameters reject.
+    const report = check({
+      testFiles: [...testFiles],
+      manifests: [[...listed]],
+      baseline,
+      pins: pinsFor(shrunk),
+    });
     // Nothing but the pins can see these: every file is covered and no line is stale.
     expect(report.unlisted).toEqual([]);
     expect(report.staleBaseline).toEqual([]);
