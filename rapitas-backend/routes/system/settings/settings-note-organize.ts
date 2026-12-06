@@ -72,11 +72,12 @@ export async function saveWithNoteOrganizeSchedule<T>(
 ): Promise<T> {
   const value = body.noteOrganizeScheduledEnabled;
   if (typeof value !== 'boolean') return save(prisma as unknown as PrismaTx);
-  return prisma.$transaction(async (tx) => {
-    const row = await save(tx as unknown as PrismaTx);
-    await writeNoteOrganizeScheduledEnabled(tx as unknown as PrismaTx, value);
+  // Typed like note-write.ts: without it the callback parameter is an implicit any.
+  return prisma.$transaction(async (tx: PrismaTx) => {
+    const row = await save(tx);
+    await writeNoteOrganizeScheduledEnabled(tx, value);
     return row;
-  });
+  }) as Promise<T>;
 }
 
 /**
