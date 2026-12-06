@@ -136,6 +136,9 @@ services/tenancy/session-workspace.test.ts
 services/tenancy/workspace-backfill.test.ts
 services/tenancy/workspace-provisioning.test.ts
 routes/system/tenancy.routes.test.ts
+routes/system/post-merge-defects.routes.test.ts
+services/supervision/post-merge-defect-rate.test.ts
+services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
 
