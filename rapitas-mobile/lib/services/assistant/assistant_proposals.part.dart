@@ -1,7 +1,7 @@
-part of 'assistant_service.dart';
+part of '../assistant_service.dart';
 
 // 提案の記録ID（draft.proposalId）と採否の通知（task 1806）。
-// assistant_service.dart を増やさないための別ファイル。
+// NOTE: 1814 で assistant_service.dart が assistant/*.part.dart に分割されたため、ここへ移した。
 
 /// 下書きごとの提案の記録ID。モデル（TaskDraft / RoadmapDraft）の形は変えず、
 /// 取り込んだ下書きの実体に対応づけて持つ。
@@ -26,9 +26,7 @@ void notifyProposal(AssistantService service, int id, String outcome,
 }
 
 /// 採否の通知。失敗しても作成や破棄を止めない。
-mixin _AssistantProposalOps {
-  Future<Response<dynamic>> _post(String path, Object data);
-
+mixin _AssistantProposalOps on _AssistantBase {
   /// 提案 [id] の結果を伝える。[outcome] は 'adopted'（[taskIds] 付き）か 'declined'。
   /// 書き換えの有無はサーバーが保存済みの提案と作成内容を比べて決める。
   Future<void> reportProposal(int id, String outcome,
@@ -43,22 +41,4 @@ mixin _AssistantProposalOps {
       // 記録の失敗は利用者の操作に影響させない
     }
   }
-}
-
-/// 作成結果の形と辻褄を確かめる（バックエンド services/assistant/roadmap-commit.ts の RoadmapResult）。
-/// - taskIds：要素はすべて整数で、送った手順数 [stepCount] を超えない
-/// - themeId / projectId：整数か null（キーが無いのも null とみなす）
-/// - failedAfter：null か整数。整数なら 0 以上・[stepCount] 未満（どれかの手順で止まった）で、
-///   作れた件数 taskIds.length と一致する（サーバーは failedAfter = taskIds.length を入れる）
-bool _isValidCommitResult(Map<String, dynamic> body, int stepCount) {
-  bool intOrNull(dynamic v) => v == null || v is int;
-  final ids = body['taskIds'];
-  if (ids is! List || ids.any((id) => id is! int) || ids.length > stepCount) return false;
-  if (!intOrNull(body['themeId']) || !intOrNull(body['projectId'])) return false;
-  final failedAfter = body['failedAfter'];
-  if (failedAfter == null) return true;
-  return failedAfter is int &&
-      failedAfter >= 0 &&
-      failedAfter < stepCount &&
-      failedAfter == ids.length;
 }

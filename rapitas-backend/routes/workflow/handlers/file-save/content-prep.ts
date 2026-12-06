@@ -13,6 +13,7 @@ import {
   writeWorkflowFile,
   sliceFromReportHeading,
 } from '../../../../services/workflow/workflow-file-utils';
+import { notifyVerifySaved } from '../../../../services/workflow/verify-post-save-wait';
 import { detectReplacementLoss } from '../../../../utils/common/mojibake-detector';
 import { looksLogPolluted } from '../../../../services/workflow/phase-output-validator';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
@@ -225,6 +226,9 @@ export async function prepareAndPersistContent(params: {
   // Delegate to writeWorkflowFile so the previous version is archived to
   // WorkflowFileVersion. Mojibake sanitisation runs inside writeWorkflowFile.
   const savedContent = await writeWorkflowFile(taskId, fileType, content);
+  // Task 1803: the post-save limit starts at the write itself; an await before this
+  // would let the phase limit abandon a publication whose report is already saved.
+  if (fileType === 'verify') notifyVerifySaved(taskId);
 
   // Code-grounded complexity: when research.md is saved, apply the score the
   // research agent embedded and re-select the workflow mode (both directions).

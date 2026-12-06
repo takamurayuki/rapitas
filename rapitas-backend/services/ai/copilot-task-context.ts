@@ -74,6 +74,18 @@ async function recentTransitions(taskId: number): Promise<TransitionLine[]> {
   }
 }
 
+/** The task context and what it carries that the response cache must know. */
+export interface TaskContextResult {
+  /** The context text; empty when the task does not exist. */
+  context: string;
+  /**
+   * Whether the 「関連する既存ナレッジ」 section is in it. Such a request is kept
+   * out of the response cache (nav78 design §2.6 rule 2); warnings and
+   * success patterns do not count.
+   */
+  includesRelatedKnowledge: boolean;
+}
+
 /**
  * Build the context string for a consult about one task.
  *
@@ -81,6 +93,18 @@ async function recentTransitions(taskId: number): Promise<TransitionLine[]> {
  * @returns The context, or empty when the task does not exist / 文脈（タスクが無ければ空）
  */
 export async function buildTaskContext(taskId: number): Promise<string> {
+  return (await buildTaskContextWithMeta(taskId)).context;
+}
+
+/**
+ * Build the task context and say whether related knowledge went into it.
+ * NOTE: Kept beside buildTaskContext rather than changing its return type, so
+ * existing callers that expect a string keep working unchanged.
+ *
+ * @param taskId - The task being discussed / 相談対象のタスク
+ * @returns The context and whether related knowledge is in it / 文脈と関連ナレッジの有無
+ */
+export async function buildTaskContextWithMeta(taskId: number): Promise<TaskContextResult> {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     include: {
@@ -97,7 +121,7 @@ export async function buildTaskContext(taskId: number): Promise<string> {
     },
   });
 
-  if (!task) return '';
+  if (!task) return { context: '', includesRelatedKnowledge: false };
 
   const parts: string[] = [
     `## タスク: ${task.title}`,
@@ -167,12 +191,17 @@ export async function buildTaskContext(taskId: number): Promise<string> {
   // Ground the copilot in the knowledge OS: past success/failure patterns and
   // related knowledge for this task (the same context agents receive before
   // execution). Non-fatal — falls back to task-local context on error.
+  let includesRelatedKnowledge = false;
   try {
-    const knowledgeContext = formatKnowledgeContext(await gatherSharedKnowledge(taskId));
-    if (knowledgeContext) parts.push(`\n${knowledgeContext}`);
+    const knowledge = await gatherSharedKnowledge(taskId);
+    const knowledgeContext = formatKnowledgeContext(knowledge);
+    if (knowledgeContext) {
+      parts.push(`\n${knowledgeContext}`);
+      includesRelatedKnowledge = (knowledge?.relevantKnowledge?.length ?? 0) > 0;
+    }
   } catch {
     // ignore — keep task-local context only
   }
 
-  return parts.join('\n');
+  return { context: parts.join('\n'), includesRelatedKnowledge };
 }

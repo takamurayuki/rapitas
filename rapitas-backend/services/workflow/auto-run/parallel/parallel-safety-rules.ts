@@ -18,6 +18,7 @@ import {
   PACKAGE_DIR_RE,
   globHits,
   globToSuffixRegex,
+  isAppendOnlyManifest,
   normPath as norm,
   patternsCannotMeet,
   type ConflictProneScope,
@@ -159,7 +160,10 @@ export function overlappingEntries(a: PlanFileSet, b: PlanFileSet): string[] {
     [a.patterns, b.files],
     [b.patterns, a.files],
   ] as const) {
-    for (const p of pats) for (const f of files) if (globHits(p, f)) out.add(f);
+    for (const p of pats) {
+      // NOTE: A pattern such as `scripts/*.txt` also reaches the gate lists; they stay out (task 1812).
+      for (const f of files) if (!isAppendOnlyManifest(f) && globHits(p, f)) out.add(f);
+    }
   }
   for (const pa of a.patterns) {
     for (const pb of b.patterns) {

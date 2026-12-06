@@ -21,6 +21,7 @@ import { IdeaTidy } from '../../intake/cleanup';
 import { ReceivedStamp, TypingDots, stampGlyphFor } from '@/components/ui/chat';
 import type { PromptDestination } from '../RapiPrompt';
 import type { RapiMessage } from './conversation-types';
+import { NoteReferenceChips } from '@/components/note-references';
 
 /**
  * Her replies are Markdown (headings, lists, bold — the same text the mobile
@@ -225,6 +226,7 @@ export function RapiThread({ messages, sending, rethinkAsPlan }: Props) {
             glyph={m.role === 'user' ? stampGlyphFor(m.readAs) : undefined}
           >
             {markdown ? <MarkdownView content={m.text} density="chat" /> : m.text}
+            {m.role === 'assistant' && <NoteReferenceChips references={m.references} />}
           </Bubble>
         );
       })}

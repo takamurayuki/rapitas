@@ -7,6 +7,7 @@
  * the card that answers it, all in one thread.
  */
 import type { PromptDestination } from '../RapiPrompt';
+import type { NoteReference } from '@/components/note-references';
 
 /** Who a line is from. `system` is the routing note between the two. */
 export type RapiRole = 'user' | 'assistant' | 'system';
@@ -61,4 +62,9 @@ export interface RapiMessage {
    * (`restoreReadMarks`). / ラピが確認したときの意図
    */
   readAs?: string;
+  /**
+   * For an `assistant` reply: the notes ラピ was given for it (nav78 §2.5),
+   * shown as chips while the panel is open. Never saved. / 回答時に渡したノート
+   */
+  references?: NoteReference[];
 }

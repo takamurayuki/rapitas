@@ -30,6 +30,7 @@ import {
   sameColumns,
   type PlacementColumns,
 } from './placement-types';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 
 const logger = createLogger('note-follow');
 
@@ -62,6 +63,8 @@ export async function followOne(db: PrismaTx, note: FollowingNote): Promise<bool
     },
     data: target,
   });
+  // A theme move changes the same-theme bonus; drop ラピ's note index (nav78 §2.3).
+  if (moved.count === 1) invalidateNoteLexicalIndex(requestWorkspaceId());
   return moved.count === 1;
 }
 
@@ -84,7 +87,11 @@ export async function followTaskThemeChange(db: PrismaInstance, taskId: number):
   })) as FollowingNote[];
   let moved = 0;
   for (const note of notes) if (await followOne(db, note)) moved += 1;
-  if (moved > 0) logger.info({ taskId, moved }, 'deliverable notes followed their task');
+  if (moved > 0) {
+    // Once more after every move is written, for a rebuild that started in between (nav78 §2.3).
+    invalidateNoteLexicalIndex(requestWorkspaceId());
+    logger.info({ taskId, moved }, 'deliverable notes followed their task');
+  }
   return moved;
 }
 
@@ -208,5 +215,6 @@ export async function resetPlacementToTask(db: PrismaInstance, id: string): Prom
     data: { ...placement, followsTask: true },
   });
   if (updated.count !== 1) return { ok: false, status: 409, error: 'note_changed' };
+  invalidateNoteLexicalIndex(ws);
   return { ok: true, placement };
 }

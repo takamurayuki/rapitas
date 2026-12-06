@@ -90,13 +90,32 @@ const INDEPENDENT_OF: Record<SeatId, readonly string[]> = {
   verifier: ['executor'],
 };
 
+/**
+ * The jury for a diff machine checks can settle (light-seat/): both reviewers
+ * fixed at `standard`; the verifier is unchanged.
+ */
+export const LIGHT_SEATS: readonly SeatDefinition[] = DEFAULT_SEATS.map((d) =>
+  d.role === 'reviewer' ? { ...d, tier: 'standard' } : d,
+);
+
+function requirementsOf(
+  defs: readonly SeatDefinition[],
+  light: boolean,
+): readonly SeatRequirement[] {
+  return defs.map((d) => ({
+    seatId: d.seatId,
+    role: d.role,
+    minTier: d.tier,
+    independentOf: INDEPENDENT_OF[d.seatId],
+    ...(light && d.role === 'reviewer' ? { fixedFloor: true } : {}),
+  }));
+}
+
 /** The jury's seats as planner requirements. */
-export const JURY_SEAT_REQUIREMENTS: readonly SeatRequirement[] = DEFAULT_SEATS.map((d) => ({
-  seatId: d.seatId,
-  role: d.role,
-  minTier: d.tier,
-  independentOf: INDEPENDENT_OF[d.seatId],
-}));
+export const JURY_SEAT_REQUIREMENTS: readonly SeatRequirement[] = requirementsOf(
+  DEFAULT_SEATS,
+  false,
+);
 
 const PROVIDER_OF_VENDOR: Record<ModelVendor, AIProvider> = {
   anthropic: 'claude',
@@ -199,6 +218,7 @@ function readOverrides(): Record<string, string> {
  * @param args.providers - Shorthand: these providers are configured / 設定済みとみなすプロバイダ
  * @param args.executor - The executor, resolved from its runs / 実行役
  * @param args.executorModel - Shorthand for `executor` from a model id / 実行役のモデル
+ * @param args.profile - 'light': the reviewer seats of LIGHT_SEATS, no overrides / 軽い席
  * @returns Seats, the plan behind them, and unusable vendors / 席の割り当て
  */
 export function assignSeats(
@@ -208,6 +228,7 @@ export function assignSeats(
     providers?: AIProvider[];
     executor?: ExecutorRef;
     executorModel?: string | null;
+    profile?: 'light';
   } = {},
 ): JurySeating {
   const auxMode = args.auxMode ?? getAuxAiMode();
@@ -228,11 +249,13 @@ export function assignSeats(
   candidates.sort(
     (a, b) => availability.usable.indexOf(a.vendor) - availability.usable.indexOf(b.vendor),
   );
+  const light = args.profile === 'light';
+  const defs = light ? LIGHT_SEATS : DEFAULT_SEATS;
   const plan = planSeats({
-    requirements: JURY_SEAT_REQUIREMENTS,
+    requirements: light ? requirementsOf(LIGHT_SEATS, true) : JURY_SEAT_REQUIREMENTS,
     candidates,
     executor: args.executor ?? executorRefOf(args.executorModel),
-    overrides: cli ? readOverrides() : undefined,
+    overrides: cli && !light ? readOverrides() : undefined,
   });
 
   const resolve = (def: SeatDefinition): SeatAssignment => {
@@ -241,7 +264,7 @@ export function assignSeats(
     const shortfall = plan.shortfalls.find((s) => s.seatId === def.seatId);
     return unmetSeat(def, shortfall?.reason ?? '席の要件を満たすモデルがない');
   };
-  const [r1, r2, v] = DEFAULT_SEATS;
+  const [r1, r2, v] = defs;
   return {
     reviewers: [resolve(r1), resolve(r2)],
     verifier: resolve(v),

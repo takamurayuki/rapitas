@@ -13,13 +13,14 @@ import * as concurrency from '../../auto-run-concurrency';
 import type { ScopeOverlapContext, SelectionResult } from '../../auto-run-selection-types';
 import { PARKED_CLAIM_LOST, PARKED_READ_FAILED } from '../parked-selection';
 import { loadRecheckPeerTaskIds, type ParkInputDeps } from '../parked-item';
+import { clearDrainedClock, drainedTooLong, hasStalledBlocker } from './solo-drain-release';
+import { findSoloBlocker, type SoloBlocker } from './solo-startable';
 import { repositoryThemeIds } from '../repository-peers';
 import { activeTaskIds, readThemeActiveSet } from '../theme-active-set';
 import { readOpenSoloWaits, writeSoloWait, type SoloWait } from './solo-wait-state';
 import {
   createPlanReader,
   isAnyScopedPlan,
-  isSoloStartable,
   observeSoloWaits,
   type PlanReader,
   type RunningTasks,
@@ -29,19 +30,12 @@ const log = createLogger('solo-drain');
 
 /** A refusal this long old holds new work back. */
 export const SOLO_DRAIN_AFTER_MS = 30 * 60_000;
-/** Other themes evaluating this long with nothing running means the target cannot be selected. */
-const DRAINED_LIMIT_MS = 5 * 60_000;
-/** A longer silence between evaluations restarts that measurement. */
-const DRAINED_GAP_MS = 60_000;
 
 const TRANSIENT_REFUSALS: ReadonlySet<string> = new Set([
   'filter_error',
   PARKED_READ_FAILED,
   PARKED_CLAIM_LOST,
 ]);
-
-// In memory only: a restart merely delays the release by up to five minutes.
-const drainedClocks = new WeakMap<PrismaClient, Map<number, { first: number; last: number }>>();
 
 /** What the solo wait allows one selection to do. */
 export interface SoloPlan<T> {
@@ -87,49 +81,20 @@ async function readSetup(prisma: PrismaClient, themeId: number): Promise<Setup |
   return { themeIds: repo.themeIds, cwd: repo.cwd, perThemeLimit: perTheme.effective };
 }
 
-/** Whether a running task has no way to finish: its theme stopped and nothing executes it. */
-async function hasStalledBlocker(
-  prisma: PrismaClient,
-  running: ReadonlySet<number>,
-): Promise<boolean> {
-  for (const taskId of running) {
-    const task = await prisma.task.findUnique({ where: { id: taskId }, select: { themeId: true } });
-    if (task?.themeId == null) continue;
-    const run = await prisma.themeAutoRun.findFirst({ where: { themeId: task.themeId } });
-    if (run?.status === 'running') continue;
-    const items = await prisma.workflowQueueItem.findMany({
-      where: { taskId: { in: [taskId] }, status: 'running' },
-      select: { id: true },
-    });
-    if (items.length === 0) return true;
-  }
-  return false;
-}
-
-/** True once other themes have kept finding nothing running for the limit. */
-function drainedTooLong(prisma: PrismaClient, taskId: number, now: number): boolean {
-  const clocks = drainedClocks.get(prisma) ?? new Map<number, { first: number; last: number }>();
-  drainedClocks.set(prisma, clocks);
-  const seen = clocks.get(taskId);
-  const first = seen && now - seen.last <= DRAINED_GAP_MS ? seen.first : now;
-  clocks.set(taskId, { first, last: now });
-  return now - first >= DRAINED_LIMIT_MS;
-}
-
 async function endWait(
   prisma: PrismaClient,
   wait: SoloWait,
   reason: string,
   now: Date,
+  blocker?: SoloBlocker,
 ): Promise<void> {
-  drainedClocks.get(prisma)?.delete(wait.taskId);
-  await writeSoloWait(prisma, { ...wait, edge: 'ended', reason, now });
+  clearDrainedClock(prisma, wait.taskId);
+  await writeSoloWait(prisma, { ...wait, ...blocker, edge: 'ended', reason, now });
 }
 
 /** End every wait whose task started, left the any scope or can no longer start. */
 async function validateWaits(
   prisma: PrismaClient,
-  themeId: number,
   waits: SoloWait[],
   running: ReadonlySet<number>,
   plans: PlanReader,
@@ -137,20 +102,17 @@ async function validateWaits(
   now: Date,
 ): Promise<SoloWait[]> {
   const kept: SoloWait[] = [];
-  const ctx = {
-    prisma,
-    plans,
-    selectingThemeId: themeId,
-    scopeOverlap: options.scopeOverlap,
-    parked: options.parked,
-  };
+  const ctx = { prisma, plans, scopeOverlap: options.scopeOverlap, parked: options.parked };
   for (const wait of waits) {
     let reason: string | null = null;
+    let blocker: SoloBlocker | null = null;
     if (running.has(wait.taskId)) reason = 'started';
     else if (!(await isAnyScopedPlan((await plans([wait.taskId])).get(wait.taskId)))) {
       reason = 'not_any';
-    } else if (!(await isSoloStartable(ctx, wait.taskId, wait.themeId))) reason = 'unstartable';
-    if (reason) await endWait(prisma, wait, reason, now);
+    } else if ((blocker = await findSoloBlocker(ctx, wait.taskId, wait.themeId))) {
+      reason = 'unstartable';
+    }
+    if (reason) await endWait(prisma, wait, reason, now, blocker ?? undefined);
     else kept.push(wait);
   }
   return kept;
@@ -177,15 +139,7 @@ async function buildPlan<T extends { id: number }>(
   const waits =
     open.length === 0
       ? []
-      : await validateWaits(
-          prisma,
-          themeId,
-          open,
-          (await loadRunning()).running,
-          plans,
-          options,
-          now,
-        );
+      : await validateWaits(prisma, open, (await loadRunning()).running, plans, options, now);
 
   const target = waits
     .filter((w) => now.getTime() - w.since.getTime() >= SOLO_DRAIN_AFTER_MS)
@@ -195,7 +149,6 @@ async function buildPlan<T extends { id: number }>(
     await observeSoloWaits({
       prisma,
       plans,
-      selectingThemeId: themeId,
       scopeOverlap: options.scopeOverlap,
       parked: options.parked,
       candidateIds: eligible.map((c) => c.id),
@@ -226,7 +179,7 @@ async function buildPlan<T extends { id: number }>(
     },
   };
   if (running.size > 0) {
-    drainedClocks.get(prisma)?.delete(target.taskId);
+    clearDrainedClock(prisma, target.taskId);
     if (!(await hasStalledBlocker(prisma, running))) return refuse;
     await endWait(prisma, target, 'blocker_stalled', now);
     return normal;
@@ -237,7 +190,7 @@ async function buildPlan<T extends { id: number }>(
     return normal;
   }
 
-  drainedClocks.get(prisma)?.delete(target.taskId);
+  clearDrainedClock(prisma, target.taskId);
   const only = eligible.filter((c) => c.id === target.taskId);
   if (only.length === 0) {
     await endWait(prisma, target, 'cannot_start_alone', now);

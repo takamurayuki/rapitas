@@ -104,6 +104,10 @@ config/logger.test.ts
 services/agents/abstraction/interfaces.test.ts
 utils/common/semaphore.test.ts
 services/agents/verification/test-triage.spawn.test.ts
+services/agents/verification/light-seat/review-diff-kind.test.ts
+services/agents/verification/light-seat/light-seat-ledger.test.ts
+services/agents/verification/light-seat/light-seat-run.test.ts
+tests/services/jury-seats-light.test.ts
 utils/common/encryption-key-resolver.fs-mocked.test.ts
 config/database.test.ts
 routes/agents/execution/routes/respond-route.test.ts
@@ -255,6 +259,10 @@ services/workflow/auto-merge-checks.readers.test.ts
 # Stale Next.js output in a task worktree timed out the re-verify and failed the
 # pre-push typecheck (tasks 1801/1654); the pre-PR base sync must clear it.
 services/workflow/pre-pr-base-sync-caches.test.ts
+# Task 1803: waiting after the verify.md save is not counted to the phase limit.
+services/workflow/verify-post-save-wait.test.ts
+services/workflow/verify-post-save-wait.loop.test.ts
+services/workflow/verify-post-save-wait.save-boundary.test.ts
 services/goals/milestone-achievement.test.ts
 tests/routes/organization/goals-routes.test.ts
 tests/routes/organization/milestone-achievement-routes.test.ts
@@ -286,6 +294,9 @@ eslint-rules/no-direct-blocked-write.test.mjs
 # Task 1795: reads the real supervisor lesson document, so a removed heading or a
 # document over the size bound stops here instead of only in the advisory suite
 services/assistant/lessons-source.test.ts
+
+# Task 1809: a task that cannot start alone is never waited for, and why is recorded
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts
 
 # Task 1802: confirmed preferences stay inside their prompt budget. The real
 # SQLite tests of the same feature load generated/prisma-sqlite, which this job
