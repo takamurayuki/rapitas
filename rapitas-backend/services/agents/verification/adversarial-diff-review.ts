@@ -29,6 +29,7 @@ import { parseAcceptanceCriteria } from './review-acceptance-criteria';
 import { getDiff } from '../orchestrator/git-operations/core/diff-structured';
 import { fingerprintDiff } from './review-diff-fingerprint';
 import { buildJuryDiffText } from './jury-diff-text';
+import { loadJuryMeasurementInputs } from './jury-measurement-inputs';
 import { summarisePanel } from './juror-unknown-reason';
 import { runTwoSeatJury } from './two-seat-jury-run';
 import { readWorkflowFile } from '../../workflow/workflow-file-utils';
@@ -76,37 +77,6 @@ export {
   jurorIsRested,
   recordJurorOutcome,
 } from './juror-call';
-
-/**
- * The measured verification and verify.md's claim for the jury prompt.
- * Only a measurement taken on THIS worktree and THIS diff is shown; an older
- * one is history, never counter-evidence against the current claim.
- * Never throws: a missing measurement just means the jury is told so.
- *
- * @param taskId - Task under review / 対象タスク
- * @param target - Worktree and diff fingerprint being reviewed / 審査対象の worktree と差分
- * @returns Rendered measurement and claim (null when absent), and whether a non-matching one was skipped / 実測と自己申告
- */
-async function loadJuryMeasurementInputs(
-  taskId: number,
-  target: { worktreePath: string; diffFingerprint: string | null },
-): Promise<{ measuredVerification: string | null; verifyClaim: string | null; stale: boolean }> {
-  try {
-    const { loadMeasurementForTarget, renderMeasurementForJury, extractVerifyClaim } =
-      await import('./verification-measurement-record');
-    const [m, verify] = await Promise.all([
-      loadMeasurementForTarget(taskId, target),
-      readWorkflowFile(taskId, 'verify').catch(() => null),
-    ]);
-    return {
-      measuredVerification: m.current ? renderMeasurementForJury(m.current) : null,
-      verifyClaim: extractVerifyClaim(verify),
-      stale: m.stale,
-    };
-  } catch {
-    return { measuredVerification: null, verifyClaim: null, stale: false };
-  }
-}
 
 /**
  * Run the adversarial diff review for a task with the two-reviewer jury.
@@ -200,7 +170,8 @@ export async function reviewDiffAdversarially(params: {
     const run = await runTwoSeatJury(
       prompt,
       { taskTitle, acceptanceCriteria, planContent, diffText },
-      { taskId },
+      // A dry run records nothing, so it never enters the light-seat route.
+      { taskId, ...(suppressEventLog ? {} : { diff: { files: diff, diffFingerprint } }) },
     );
     const jurors = run.result.jurors ?? [];
     seen.jurors = jurors;

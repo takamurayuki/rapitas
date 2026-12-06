@@ -130,3 +130,12 @@ services/tenancy/workspace-backfill.integration.test.ts
 # Task 1795: jury bounce over a real SQLite file (loads generated/prisma-sqlite,
 # so it cannot go in ci-gate-tests.txt); it broke unnoticed outside this gate.
 routes/workflow/handlers/file-save/verify-adversarial-review.repair-evidence.test.ts
+
+# Task 1802: only user-confirmed, unchanged preferences reach the prompt, removed
+# ones are never stored again, and automatic processing leaves them alone (real
+# SQLite via generated/prisma-sqlite, so not in ci-gate-tests.txt)
+services/assistant/preferences/preference-store.sqlite.test.ts
+services/assistant/preferences/preference-injection.test.ts
+services/assistant/preferences/preference-guard.sqlite.test.ts
+services/assistant/preferences/preference-operations.sqlite.test.ts
+routes/ai/assistant-preferences.routes.test.ts

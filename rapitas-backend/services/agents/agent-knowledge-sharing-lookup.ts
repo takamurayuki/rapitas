@@ -8,6 +8,10 @@
  */
 import { prisma } from '../../config/database';
 import { getInsensitiveMode } from '../../config/db-provider';
+import { notLearnedPreference } from '../assistant/preferences/preference-guard';
+import { extractKeywords, inferTaskCategory } from './agent-knowledge-keywords';
+
+export { extractKeywords, inferTaskCategory };
 
 /**
  * Whether a pattern's actions are only the legacy pointer back to a task.
@@ -124,6 +128,7 @@ export async function findRelevantKnowledgeForAgent(task: {
     where: {
       forgettingStage: { in: ['active', 'dormant'] },
       validationStatus: { not: 'rejected' },
+      AND: [notLearnedPreference()],
       confidence: { gte: 0.5 },
       OR: keywords.slice(0, 4).map((kw) => ({
         OR: [
@@ -230,61 +235,6 @@ export async function generateWarnings(task: {
   }
 
   return warnings.slice(0, 3);
-}
-
-export function extractKeywords(text: string): string[] {
-  const stopWords = new Set([
-    'の',
-    'を',
-    'に',
-    'は',
-    'が',
-    'で',
-    'と',
-    'する',
-    'した',
-    'です',
-    'ます',
-    'a',
-    'an',
-    'the',
-    'is',
-    'are',
-    'for',
-    'and',
-    'or',
-    'but',
-    'in',
-    'on',
-    'at',
-    'to',
-    'from',
-    'by',
-    'with',
-    'as',
-    'of',
-    'add',
-    'update',
-    'fix',
-  ]);
-
-  return text
-    .toLowerCase()
-    .split(/[\s\-_\/\\:;,.\(\)\[\]{}]+/)
-    .filter((w) => w.length >= 2 && !stopWords.has(w))
-    .slice(0, 10);
-}
-
-export function inferTaskCategory(title: string, labels: string[]): string {
-  const text = `${title} ${labels.join(' ')}`.toLowerCase();
-
-  if (text.match(/bug|fix|修正|エラー|error|不具合/)) return 'bug_fix';
-  if (text.match(/feature|機能|実装|implement|新規/)) return 'feature_implementation';
-  if (text.match(/refactor|リファクタ|整理|cleanup/)) return 'refactoring';
-  if (text.match(/test|テスト|spec/)) return 'testing';
-  if (text.match(/debug|デバッグ|調査|investigate/)) return 'debugging';
-
-  return 'feature_implementation';
 }
 
 export async function upsertPattern(input: {

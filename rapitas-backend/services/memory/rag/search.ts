@@ -11,6 +11,7 @@ import { generateEmbedding } from './embedding';
 import { searchSimilar } from './vector-index';
 import { parseTagsAsStrings } from '../utils';
 import { getRecallConfig } from '../recall/recall-config';
+import { notLearnedPreference } from '../../assistant/preferences/preference-guard';
 import type { VectorSearchResult, KnowledgeSearchOptions, ForgettingStage } from '../types';
 
 /**
@@ -87,6 +88,8 @@ export async function searchKnowledge(options: KnowledgeSearchOptions): Promise<
     // Never recall REFUTED knowledge as guidance — it has been disproven (e.g. a
     // refuted hypothesis). Surfacing it would teach the agent a known-wrong lesson.
     validationStatus: { not: 'rejected' },
+    // Learned preferences reach prompts only through the confirmed companion context.
+    AND: [notLearnedPreference()],
   };
   if (Array.isArray(forgettingStage)) {
     if (forgettingStage.length > 0) where.forgettingStage = { in: forgettingStage };

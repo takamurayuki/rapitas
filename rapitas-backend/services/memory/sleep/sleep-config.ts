@@ -8,6 +8,7 @@
  */
 import type { OutcomeClass } from './outcome-collect';
 import type { SleepDb } from './sleep-db';
+import { notLearnedPreference } from '../../assistant/preferences/preference-guard';
 
 /**
  * Source types the sleep may re-weigh, merge or mark. Hypotheses, concerns,
@@ -129,6 +130,7 @@ export async function loadMergeCandidates(
       sourceType: { in: [...SLEEP_SOURCE_TYPES] },
       validationStatus: { in: [...MERGEABLE_STATUSES] },
       OR: [{ pinnedUntil: null }, { pinnedUntil: { lte: now } }],
+      AND: [notLearnedPreference()],
     },
     select: {
       id: true,
