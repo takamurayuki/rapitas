@@ -49,6 +49,8 @@ export const systemSchemas = {
     titleGenerationProvider: t.Optional(t.Union([t.String(), t.Null()])),
     skipAgentPermissionPrompts: t.Optional(t.Boolean()),
     workflowDisabledGlobally: t.Optional(t.Boolean()),
+    // ラピのノート参照 (nav78 §2.7): default ON; see settings-note-memory.ts.
+    noteMemoryEnabled: t.Optional(t.Boolean()),
   }),
 
   aiProviderConfig: t.Object({
