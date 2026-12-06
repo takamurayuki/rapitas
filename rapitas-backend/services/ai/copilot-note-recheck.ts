@@ -2,15 +2,21 @@
  * CopilotNoteRecheck
  *
  * The last look at the chosen notes before the model call (nav78 design §2.3
- * steps 6–7): run the lazy re-reads (copilot-note-recheck-reads.ts) and cut
- * the excerpts from the re-read body. The NOTE-DATA block and the references
- * are built only from the notes that passed there.
+ * steps 6–7): run the lazy re-reads (copilot-note-recheck-reads.ts), then
+ * re-read what they kept one last time
+ * in a single query and drop any note whose version, placement or task link
+ * is no longer the one confirmed — the lazy rounds are separate queries, so a
+ * note confirmed early could change while a later round was awaited. The
+ * NOTE-DATA block and the references are built only from that last read, and
+ * nothing that could change a note is awaited after it.
  *
  * Not responsible for choosing the candidates — see copilot-note-memory.ts.
  */
 import { randomUUID } from 'crypto';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
+import type { PrismaInstance } from '../notes/note-record';
+import { versionMark } from '../notes/memory/note-lexical-index';
 import {
   describePlacement,
   emptyLookup,
@@ -18,7 +24,12 @@ import {
 } from '../notes/placement/describe-placement';
 import { MIN_EXCERPT_CHARS } from './copilot-note-memory-config';
 import { buildNoteContext, cutExcerpt, type NoteContextEntry } from './copilot-note-context';
-import { lazyRecheck, type Checked } from './copilot-note-recheck-reads';
+import {
+  lazyRecheck,
+  readRecheckRows,
+  type Checked,
+  type RecheckRow,
+} from './copilot-note-recheck-reads';
 import type {
   NoteMemoryDeps,
   NoteMemoryPlan,
@@ -27,6 +38,38 @@ import type {
 } from './copilot-note-memory';
 
 const log = createLogger('copilot-note-memory');
+
+/** Whether the last read still shows the note as it was confirmed. */
+function unchanged(c: Checked, latest: RecheckRow | undefined, ws: number | null): boolean {
+  if (!latest || (latest.workspaceId ?? null) !== ws) return false;
+  if (versionMark(latest) !== versionMark(c.row)) return false;
+  if (
+    latest.themeId !== c.row.themeId ||
+    latest.categoryId !== c.row.categoryId ||
+    latest.folderId !== c.row.folderId
+  ) {
+    return false;
+  }
+  return c.kind !== 'task' || (latest.taskLinks ?? []).length > 0;
+}
+
+/**
+ * One query over everything the lazy rounds kept; a note that changed is
+ * dropped, not refilled (its slot was settled by a read that is now stale).
+ */
+async function lastLook(db: PrismaInstance, plan: NoteMemoryPlan, chosen: Checked[]) {
+  const rows = await readRecheckRows(
+    db,
+    chosen.map((c) => c.row.id),
+    plan.ws,
+    plan.taskId,
+  );
+  const latest = new Map(rows.map((r) => [r.id, r]));
+  return chosen.flatMap((c) => {
+    const row = latest.get(c.row.id);
+    return row && unchanged(c, row, plan.ws) ? [{ ...c, row }] : [];
+  });
+}
 
 /** Step 7 and the block's headings: excerpts within the budget, placement names. */
 function toEntries(
@@ -81,6 +124,11 @@ export async function finalizeNoteMemory(
   let reads = 0;
   if (plan.candidates.length > 0) {
     ({ chosen, lookup, reads } = await lazyRecheck(db, plan, plan.taskThemeId, deps));
+    if (chosen.length > 0) {
+      // NOTE: The last await on note state; the block below is built from this read only.
+      chosen = await lastLook(db, plan, chosen);
+      reads += 1;
+    }
   }
   const pairs = toEntries(chosen, plan, lookup);
   const elapsedMs = plan.planMs + (performance.now() - started);
