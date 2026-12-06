@@ -6354,6 +6354,23 @@
       "save": "この内容で保存する",
       "cancel": "やめる",
       "sourceLabel": "変換後の Markdown"
+    },
+    "organize": {
+      "regionLabel": "フォルダへの自動整理",
+      "button": "フォルダに整理",
+      "running": "整理しています…",
+      "result": "{moved}件を移動し、フォルダを{created}件作りました",
+      "movedList": "移動したノート",
+      "movedItem": "{title} → {folder}",
+      "moreMoved": "ほか{count}件",
+      "untitled": "(無題)",
+      "leftover": "残りは次回の整理で扱います。",
+      "lastRun": "前回の自動整理（{date}）：{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunFailed": "前回の自動整理（{date}）は完了できませんでした。",
+      "lastRunRunning": "自動整理を実行中です（{date} 開始）。",
+      "busy": "自動整理を実行中です。終わってからもう一度お試しください。",
+      "failed": "フォルダに整理できませんでした。",
+      "close": "閉じる"
     }
   },
   "logs": {

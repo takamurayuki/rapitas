@@ -1,0 +1,115 @@
+'use client';
+/**
+ * NoteOrganizeBar
+ *
+ * 「フォルダに整理」 on the /notes page (nav78 §3.7): the button, the result of
+ * the run just made (「N件を移動し、フォルダをM件作りました」, the moved notes
+ * with their folders, and 「残りは次回の整理で扱います」 when something was
+ * skipped, failed or carried over), and otherwise the latest run.
+ *
+ * Not responsible for calling the server — see useNoteOrganize.
+ */
+import { useTranslations } from 'next-intl';
+import { FolderInput, X } from 'lucide-react';
+import { hasLeftovers } from './note-organize-api';
+import type { NoteOrganizeState } from './useNoteOrganize';
+
+/** Moved notes listed before the rest is summarised as a count. */
+const MAX_LISTED = 50;
+
+/** The date of a run as the page shows it (local date and time). */
+function formatRunDate(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+interface Props {
+  organize: NoteOrganizeState;
+}
+
+/**
+ * The organizer's button, result and latest-run line.
+ *
+ * @param props.organize - State from useNoteOrganize / 整理の状態
+ */
+export default function NoteOrganizeBar({ organize }: Props) {
+  const t = useTranslations('notes.organize');
+  const { running, result, lastRun, failure } = organize;
+
+  const lastLine = (() => {
+    if (!lastRun) return null;
+    const date = formatRunDate(lastRun.startedAt);
+    if (lastRun.status === 'running') return t('lastRunRunning', { date });
+    if (lastRun.status === 'failed') return t('lastRunFailed', { date });
+    const line = t('lastRun', {
+      date,
+      moved: lastRun.movedCount,
+      created: lastRun.createdFolders,
+    });
+    return hasLeftovers(lastRun) ? `${line} ${t('leftover')}` : line;
+  })();
+
+  return (
+    <section
+      aria-label={t('regionLabel')}
+      className="px-5 py-2 border-b border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-600 dark:text-zinc-300"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <p className="truncate" data-testid="note-organize-last">
+          {result ? null : lastLine}
+        </p>
+        <button
+          type="button"
+          onClick={() => void organize.organize()}
+          disabled={running}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-600 bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-60 shrink-0"
+        >
+          <FolderInput className="w-3.5 h-3.5 text-indigo-500" />
+          {running ? t('running') : t('button')}
+        </button>
+      </div>
+
+      {failure && (
+        <p role="alert" className="mt-2 text-red-600 dark:text-red-400">
+          {failure === 'busy' ? t('busy') : t('failed')}
+        </p>
+      )}
+
+      {result && (
+        <div className="mt-2 rounded-lg border border-indigo-100 dark:border-indigo-900 bg-white dark:bg-zinc-800 p-3">
+          <div className="flex items-start justify-between gap-2">
+            <p className="font-medium text-zinc-800 dark:text-zinc-100" role="status">
+              {t('result', { moved: result.moved.length, created: result.createdFolders.length })}
+            </p>
+            <button
+              type="button"
+              onClick={organize.dismiss}
+              aria-label={t('close')}
+              className="p-0.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {result.moved.length > 0 && (
+            <ul className="mt-2 max-h-48 overflow-y-auto space-y-0.5" aria-label={t('movedList')}>
+              {result.moved.slice(0, MAX_LISTED).map((m) => (
+                <li key={m.noteId} className="truncate">
+                  {t('movedItem', { title: m.title || t('untitled'), folder: m.folderName })}
+                </li>
+              ))}
+              {result.moved.length > MAX_LISTED && (
+                <li className="text-zinc-400">
+                  {t('moreMoved', { count: result.moved.length - MAX_LISTED })}
+                </li>
+              )}
+            </ul>
+          )}
+          {hasLeftovers(result) && (
+            <p className="mt-2 text-amber-700 dark:text-amber-400">{t('leftover')}</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
