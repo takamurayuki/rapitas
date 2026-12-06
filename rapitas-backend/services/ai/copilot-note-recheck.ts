@@ -2,8 +2,8 @@
  * CopilotNoteRecheck
  *
  * The last look at the chosen notes before the model call (nav78 design §2.3
- * steps 6–7): run the lazy re-reads (copilot-note-recheck-reads.ts), then
- * re-read what they kept one last time
+ * steps 6–7): resolve the task's effective theme once, run the lazy re-reads
+ * (copilot-note-recheck-reads.ts), then re-read what they kept one last time
  * in a single query and drop any note whose version, placement or task link
  * is no longer the one confirmed — the lazy rounds are separate queries, so a
  * note confirmed early could change while a later round was awaited. The
@@ -22,6 +22,7 @@ import {
   emptyLookup,
   type PlacementLookup,
 } from '../notes/placement/describe-placement';
+import { resolveEffectiveTheme } from '../notes/placement/effective-theme';
 import { MIN_EXCERPT_CHARS } from './copilot-note-memory-config';
 import { buildNoteContext, cutExcerpt, type NoteContextEntry } from './copilot-note-context';
 import {
@@ -38,6 +39,20 @@ import type {
 } from './copilot-note-memory';
 
 const log = createLogger('copilot-note-memory');
+
+/**
+ * The task's effective theme at the re-check (§2.2 b(n), §2.3 step 6(c)),
+ * resolved once for every note: the plan's value can be stale after the page
+ * fetch, and a changed bonus is re-measured like a changed text.
+ */
+async function currentTaskTheme(db: PrismaInstance, plan: NoteMemoryPlan): Promise<number | null> {
+  const needed =
+    plan.index !== null &&
+    plan.taskId !== undefined &&
+    plan.queries.length > 0 &&
+    plan.candidates.some((c) => c.kind === 'keyword');
+  return needed ? resolveEffectiveTheme(db, plan.taskId as number) : null;
+}
 
 /** Whether the last read still shows the note as it was confirmed. */
 function unchanged(c: Checked, latest: RecheckRow | undefined, ws: number | null): boolean {
@@ -123,7 +138,8 @@ export async function finalizeNoteMemory(
   let lookup = emptyLookup();
   let reads = 0;
   if (plan.candidates.length > 0) {
-    ({ chosen, lookup, reads } = await lazyRecheck(db, plan, plan.taskThemeId, deps));
+    const taskThemeId = await currentTaskTheme(db, plan);
+    ({ chosen, lookup, reads } = await lazyRecheck(db, plan, taskThemeId, deps));
     if (chosen.length > 0) {
       // NOTE: The last await on note state; the block below is built from this read only.
       chosen = await lastLook(db, plan, chosen);

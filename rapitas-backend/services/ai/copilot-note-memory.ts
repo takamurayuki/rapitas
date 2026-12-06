@@ -94,7 +94,7 @@ export interface NoteMemoryPlan {
   limits: NoteMemoryLimits;
   queries: NoteQuery[];
   index: NoteLexicalIndex | null;
-  /** The task's effective theme (b(n)); null = no bonus. */
+  /** The task's effective theme when the plan was made (b(n)); null = no bonus. The re-check resolves it again. */
   taskThemeId: number | null;
   taskId?: number;
   /** Every candidate in step-5 order: task notes (all of them), then keyword notes. */

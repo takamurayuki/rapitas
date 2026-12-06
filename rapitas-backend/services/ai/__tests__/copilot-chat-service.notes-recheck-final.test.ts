@@ -1,10 +1,13 @@
 /**
  * copilot-chat-service note re-check freshness tests (nav78 design §2.2, §2.3 steps 6–7)
  *
- * Covers what the second review found the re-check missing: the lazy
- * re-reads span several queries, so a note confirmed in an early round and
- * then rewritten, deleted, moved or unlinked before a later round is dropped
- * by the one last re-read, and the block is built from that last read.
+ * Covers what the second review found the re-check missing:
+ *   - the lazy re-reads span several queries, so a note confirmed in an early
+ *     round and then rewritten, deleted, moved or unlinked before a later
+ *     round is dropped by the one last re-read, and the block is built from
+ *     that last read;
+ *   - the task's effective theme is resolved again at the re-check, so a theme
+ *     change while a linked page is being fetched re-measures b(n).
  */
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { PrismaInstance } from '../../notes/note-record';
@@ -22,8 +25,9 @@ import {
 
 const h = setupNoteChatMocks();
 const { sendCopilotMessage } = await import('../copilot-chat-service');
-const { ensureNoteLexicalIndex, resetNoteLexicalIndexes, invalidateNoteLexicalIndex } =
+const { ensureNoteLexicalIndex, resetNoteLexicalIndexes, invalidateNoteLexicalIndex, versionMark } =
   await import('../../notes/memory/note-lexical-index');
+const { toBigramCodes, prepareLexicalQuery } = await import('../../memory/recall/lexical-index');
 
 const refIds = (r: { references: Array<{ noteId: string }> }) => r.references.map((x) => x.noteId);
 const lastInput = () => h.sent.at(-1)!.messages.at(-1)!.content;
@@ -98,5 +102,74 @@ describe('the last re-read after the lazy rounds', () => {
     });
     expect(refIds(out)).toEqual(['T03']);
     expect(lastInput()).not.toContain('ソラマメ計画メモ01');
+  });
+});
+
+describe('the task’s effective theme is resolved again at the re-check', () => {
+  const THEME = 50;
+  const page = '<html><head><title>記事</title></head><body><p>記事の本文です。</p></body></html>';
+  const message = `${P} https://example.com/a`;
+  const pageDeps = (during: () => void) => ({
+    fetchImpl: (async () => {
+      during();
+      return new Response(page, { headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch,
+    resolver: async () => ['93.184.216.34'],
+    search: async () => [],
+  });
+  // An index whose idf puts the note's one bigram at 32% of the message's idf
+  // mass: below τ (0.35) alone, above it with the same-theme bonus (0.05).
+  const syntheticIndex = () => {
+    const codes = toBigramCodes(prepareLexicalQuery(message));
+    const c0 = codes[0];
+    const w = (0.32 * (codes.length - 1)) / 0.68;
+    const idf = new Map<number, number>();
+    for (const c of codes) idf.set(c, c === c0 ? w : 1);
+    const note = h.state.db.notes.get('B')!;
+    return {
+      docs: [
+        {
+          id: 'B',
+          codes: Int32Array.of(c0),
+          mark: versionMark(note),
+          updatedAt: note.updatedAt.getTime(),
+          themeId: note.themeId,
+          categoryId: note.categoryId,
+          folderId: note.folderId,
+          eligible: true,
+        },
+      ],
+      idf,
+      unseenIdf: 1,
+      builtAt: Date.now(),
+    };
+  };
+
+  beforeEach(() => {
+    h.state.db = emptyDb();
+    h.sent.length = 0;
+    h.state.db.themes.push({ id: THEME, workspaceId: null, name: 'テーマA', categoryId: null });
+    h.state.db.themes.push({ id: 51, workspaceId: null, name: 'テーマB', categoryId: null });
+    h.state.db.tasks.push({ id: 8, workspaceId: null, themeId: THEME, parentId: null, title: 't' });
+    addNote(h.state.db, { id: 'B', title: 'ソラマメ', content: '本文', themeId: THEME });
+  });
+
+  const askB = (during: () => void) => {
+    const index = syntheticIndex();
+    return sendCopilotMessage({ message, taskId: 8 }, pageDeps(during), {
+      peekIndex: () => index,
+    });
+  };
+
+  test('baseline: the note in the task theme passes with the bonus', async () => {
+    expect(refIds(await askB(() => {}))).toEqual(['B']);
+    expect(lastInput()).toContain('記事の本文です。');
+  });
+
+  test('the task’s theme changes during the page fetch: re-measured without the bonus and dropped', async () => {
+    const out = await askB(() => {
+      h.state.db.tasks.find((t) => t.id === 8)!.themeId = 51;
+    });
+    expect(refIds(out)).toEqual([]);
   });
 });
