@@ -11,6 +11,7 @@ import {
   renderDiffReviewJudgingRules,
   renderDiffReviewRubric,
 } from './review-criteria';
+import { boundaryReviewSection } from '../../workflow/boundary-conditions-guidance';
 
 /** Reason prefixes a juror uses for notes that must NOT drive the verdict. */
 export const NON_VERDICT_REASON_RE = /^\s*(?:要確認|管轄外)\s*[:：]/;
@@ -59,6 +60,9 @@ export function buildDiffReviewPrompt(p: {
   const measured = p.measuredVerification?.trim()
     ? p.measuredVerification.trim()
     : '(実測データなし — この節を根拠にした指摘はしない)';
+  // NOTE: Extracted from the full plan, not the 6000-char slice — a table late in the plan must still reach the jury. '' keeps the prompt byte-identical without a table.
+  const boundary = boundaryReviewSection(p.planContent, 'ja');
+  const boundaryBlock = boundary ? `\n${boundary}\n` : '';
   const claim = p.verifyClaim?.trim() ? p.verifyClaim.trim().slice(0, 300) : '(記載なし)';
   return `あなたはシニアコードレビュアーです。下記タスクの「最終差分」が要件を満たすか、**粗探しをする姿勢で**厳しく評価してください。実装者の自己申告は信用せず、差分そのもの（と下の実測データ）だけを根拠に判断します。
 
@@ -70,7 +74,7 @@ ${description}
 ${goals ? `\n### 目的 (goals)\n${goals}\n` : ''}${constraints ? `\n### 制約 (constraints)\n${constraints}\n` : ''}
 ## 計画 (plan.md)
 ${p.planContent.slice(0, 6000) || '(計画なし)'}
-
+${boundaryBlock}
 ## 受入基準
 ${ac}
 
