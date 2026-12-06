@@ -4,8 +4,9 @@
  * The write paths that must drop ラピ's per-workspace note index (nav78 design
  * §2.3 索引): the migration resolve, the initial placement, and — after their
  * transaction commits, so a rebuild that read the pre-commit rows is thrown
- * away — the linked-note creates and the consistency job's follow; and a delete from the NULL context drops the
- * deleted note's own workspace too.
+ * away — the linked-note creates and the consistency job's follow and
+ * normalisations; and a delete from the NULL context drops the deleted note's
+ * own workspace too.
  *
  * The index module is replaced by a spy that records, per drop, whether a
  * transaction of the in-memory database was still open.
@@ -131,6 +132,37 @@ describe('after the transaction commits', () => {
     (db.find('task', { id: 101 }) as Record<string, unknown>).themeId = 11;
     expect(await runPlacementConsistencyCheck(p())).toMatchObject({ moved: 1 });
     expect(committedDropOf(null)).toBe(true);
+  });
+
+  // A normalisation writes the note too, so @updatedAt moves and the index's
+  // tie-break order (updatedAt) would go stale if it were kept.
+  it('the consistency job’s normalisation of a note whose source task is gone', async () => {
+    db = trackTransactions(seedStage1());
+    (db.find('note', { id: 'deliverable-task-101' }) as Record<string, unknown>).sourceTaskId =
+      null;
+    expect(await runPlacementConsistencyCheck(p())).toMatchObject({ moved: 0, normalized: 1 });
+    expect(committedDropOf(null)).toBe(true);
+  });
+
+  it('the consistency job’s normalisation of a dangling source task id', async () => {
+    db = trackTransactions(seedStage1());
+    (db.find('note', { id: 'deliverable-task-101' }) as Record<string, unknown>).sourceTaskId =
+      4242;
+    expect(await runPlacementConsistencyCheck(p())).toMatchObject({ moved: 0, normalized: 1 });
+    expect(committedDropOf(null)).toBe(true);
+  });
+
+  it('the consistency job’s clearing of a stopped note’s dangling source, in its workspace', async () => {
+    db = trackTransactions(seedStage1());
+    db.rows('note').push({
+      ...(db.find('note', { id: 'other-ws' }) as Record<string, unknown>),
+      id: 'ws2-moved',
+      source: 'deliverable',
+      sourceTaskId: 4243,
+      followsTask: false,
+    });
+    expect(await runPlacementConsistencyCheck(p())).toMatchObject({ moved: 0, normalized: 1 });
+    expect(committedDropOf(2)).toBe(true);
   });
 
   it('runs inside workspace 2 for a workspace-2 note', async () => {

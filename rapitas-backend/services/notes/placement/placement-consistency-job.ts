@@ -90,9 +90,10 @@ async function checkOne(db: PrismaInstance, row: FollowingRow): Promise<Outcome>
       }
       return (await followOne(tx, row)) ? 'moved' : 'none';
     }).then((outcome) => {
-      // followOne dropped the index inside the transaction; drop it again
-      // after the commit so a rebuild from the old rows is not kept (nav78 §2.3).
-      if (outcome === 'moved') invalidateNoteLexicalIndex(ws);
+      // Drop after the commit so a rebuild from the pre-commit rows is not kept
+      // (nav78 §2.3). NOTE: a normalisation writes the row too — @updatedAt
+      // moves, and the index orders ties by it — so it drops as a move does.
+      if (outcome === 'moved' || outcome === 'normalized') invalidateNoteLexicalIndex(ws);
       return outcome;
     }),
   );
@@ -144,6 +145,8 @@ async function clearDanglingSources(db: PrismaInstance): Promise<number> {
           return updated.count as number;
         }),
       );
+      // After the commit, for the same reason as checkOne's normalisation.
+      if (n > 0) invalidateNoteLexicalIndex(row.workspaceId ?? null);
       cleared += n;
     } catch (err) {
       logger.warn({ err, noteId: row.id }, 'dangling source clear failed for one note; continuing');
