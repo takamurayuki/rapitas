@@ -19,16 +19,29 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { assessComplexity } from '../local-llm/complexity-assessor';
-import {
-  getCachedResponse,
-  setCachedResponse,
-  generateCacheKey,
-} from '../local-llm/response-cache';
+import { getCachedResponse, setCachedResponse } from '../local-llm/response-cache';
 import { sendAIMessage, sendAIMessageStream } from '../../utils/ai-client';
 import type { AIMessage } from '../../utils/ai-client';
 // NOTE: Task context moved to its own module (companion stage 1 widened it with
 // criteria, workflow stage, halt reason and recent transitions).
-import { buildTaskContext } from './copilot-task-context';
+import { buildTaskContext, buildTaskContextWithMeta } from './copilot-task-context';
+// NOTE: ラピ's note access (nav78 stage 1): selection, the setting and the cache rules.
+import {
+  selectNoteMemory,
+  type NoteMemoryDeps,
+  type NoteMemoryInput,
+  type NoteMemorySelection,
+  type NoteReference,
+} from './copilot-note-memory';
+import { isExplicitNoteRequest } from './copilot-note-memory-config';
+import {
+  copilotCacheKey,
+  ideaExtractionInput,
+  mayUseResponseCache,
+  replyMetadata,
+} from './copilot-chat-support';
+import { isNoteMemoryEnabled } from '../notes/memory/note-memory-setting';
+import { requestWorkspaceId } from '../notes/note-scope';
 import { matchCopilotIntent, respondToIntent } from './copilot-intent-responder';
 // NOTE: Task conversations and task-free conversations speak under different
 // system prompts (see copilot-system-prompts for why).
@@ -83,71 +96,113 @@ export interface CopilotChatResult {
   tier: string;
   cached: boolean;
   tokensUsed?: number;
+  /**
+   * The notes passed to the model for this reply (nav78 §2.5): exactly those,
+   * in order. Shown by the app as 「回答時に渡したノート」, never in `content`.
+   */
+  references: NoteReference[];
 }
 
 /**
  * Send a copilot chat message. Checks the template-intent shortcut, then the
  * response cache, before calling Claude via the CLI subscription. A message
  * with a link skips both shortcuts: the pages are read and passed as data.
+ * The user's notes are chosen and passed as data too (copilot-note-memory)
+ * unless the workspace turned that off.
  *
  * @param options - The message, task and history / 発言・タスク・履歴
  * @param pageDeps - Injectable fetch, DNS and search for tests / テスト用の差し替え
+ * @param noteDeps - Injectable note-selection hooks for tests / ノート選択のテスト用差し替え
  */
 export async function sendCopilotMessage(
   options: CopilotChatOptions,
   pageDeps?: PageReadingDeps,
+  noteDeps?: NoteMemoryDeps,
 ): Promise<CopilotChatResult> {
   const { message, taskId, conversationHistory = [] } = options;
   const hasLink = extractUrls(message).urls.length > 0;
   // Once a page has been read in this conversation, its text may steer later
-  // replies too, so they are sanitised and kept out of the shared cache.
+  // replies too, so they are sanitised.
   const readBefore = hasPageMarkers(conversationHistory);
+  // Off means "do not pass my notes", even when asked to (§2.2).
+  const noteMemoryOn = await isNoteMemoryEnabled();
+  const explicitNotes = noteMemoryOn && isExplicitNoteRequest(message);
 
   // 0. Deterministic template answer for common factual questions (subtask
   // progress, blocked reason, due/estimate, status/priority) — skips the
   // LLM entirely, so it costs neither local-model inference nor Claude Code
   // CLI subscription usage. Falls through to the normal cascade below when
   // the message isn't a recognized intent, or the DB has nothing to say.
-  if (taskId && !hasLink) {
+  // An explicit ask for notes wins over the template answer (§2.2).
+  if (taskId && !hasLink && !explicitNotes) {
     const intent = matchCopilotIntent(message);
     if (intent) {
       const templated = await respondToIntent(intent, taskId);
       if (templated) {
         await saveCopilotMessage('user', message, taskId);
         await saveCopilotMessage('assistant', templated, taskId);
-        return { content: templated, model: 'template', tier: 'free', cached: false };
+        return {
+          content: templated,
+          model: 'template',
+          tier: 'free',
+          cached: false,
+          references: [],
+        };
       }
     }
   }
 
   // Build context
   let contextPrompt = message;
+  let includesRelatedKnowledge = false;
   if (taskId) {
-    const context = await buildTaskContext(taskId);
-    if (context) {
-      contextPrompt = `${context}\n\n---\nユーザー: ${message}`;
+    const built = await buildTaskContextWithMeta(taskId);
+    includesRelatedKnowledge = built.includesRelatedKnowledge;
+    if (built.context) {
+      contextPrompt = `${built.context}\n\n---\nユーザー: ${message}`;
     }
   }
+
+  // Notes are chosen after the task context and before the system prompt and
+  // the cache lookup (§2.3), so both can depend on whether any were passed.
+  const notes = noteMemoryOn
+    ? await selectNotesSafely(
+        { message, conversationHistory, taskId, explicit: explicitNotes },
+        noteDeps,
+      )
+    : null;
+  const references = notes?.references ?? [];
+  if (notes?.block) contextPrompt = `${contextPrompt}\n\n---\n${notes.block}`;
 
   const pages = hasLink ? await preparePageReading(message, pageDeps) : null;
   if (pages) contextPrompt = `${contextPrompt}\n\n---\n${pages.contextBlock}`;
   const finalize = (reply: string) =>
-    pages ? pages.finalizeReply(reply) : readBefore ? sanitizeReply(reply) : reply;
+    pages
+      ? pages.finalizeReply(reply)
+      : readBefore || references.length > 0
+        ? sanitizeReply(reply)
+        : reply;
 
   // 1. Check cache. The system prompt is part of the key, so task and
   // task-free answers to the same message never share an entry.
   const companion = await buildCompanionContext();
-  const systemPrompt = selectCopilotSystemPrompt(taskId, !!pages, companion);
-  const cacheMessages = [{ role: 'user', content: contextPrompt }];
-  const cacheKey = generateCacheKey('copilot', 'auto', systemPrompt, cacheMessages);
-  // A page changes between reads, so a link is never answered from the cache.
-  const cachedEntry = pages ? null : getCachedResponse(cacheKey);
+  const systemPrompt = selectCopilotSystemPrompt(taskId, !!pages, companion, references.length > 0);
+  const useCache = mayUseResponseCache({
+    withPages: !!pages,
+    noteCount: references.length,
+    includesRelatedKnowledge,
+    historyLength: conversationHistory.length,
+  });
+  const cacheKey = useCache
+    ? copilotCacheKey(systemPrompt, contextPrompt, requestWorkspaceId())
+    : null;
+  const cachedEntry = cacheKey ? getCachedResponse(cacheKey) : null;
   if (cachedEntry) {
     log.debug('Cache hit for copilot message');
     const content = await withProfileInvite(finalize(cachedEntry.content), taskId);
     await saveCopilotMessage('user', message, taskId);
     await saveCopilotMessage('assistant', content, taskId);
-    return { content, model: 'cache', tier: 'free', cached: true };
+    return { content, model: 'cache', tier: 'free', cached: true, references: [] };
   }
 
   // 2. Select model
@@ -163,6 +218,10 @@ export async function sendCopilotMessage(
     })),
     { role: 'user' as const, content: contextPrompt },
   ];
+  if (references.length > 0) {
+    // Real-device checks of §4.1 read what the model was given from this log.
+    log.debug({ systemPrompt, messages, references }, 'Copilot input with notes');
+  }
 
   // 4. Call LLM
   const response = await sendAIMessage({
@@ -176,7 +235,7 @@ export async function sendCopilotMessage(
   const reply = finalize(response.content);
 
   // 5. Cache the response
-  if (!pages && !readBefore) {
+  if (cacheKey) {
     setCachedResponse(cacheKey, reply, response.tokensUsed || 0, 'claude', model);
   }
   // Appended after caching: a cached reply must not carry the one-time invitation.
@@ -184,12 +243,18 @@ export async function sendCopilotMessage(
 
   // 6. Save to DB
   await saveCopilotMessage('user', message, taskId);
-  await saveCopilotMessage('assistant', content, taskId);
+  await saveCopilotMessage('assistant', content, taskId, replyMetadata(references));
 
   // 7. Extract ideas periodically from longer conversations (fire-and-forget).
-  // Page-derived text must not file ideas on the user's behalf.
-  if (!pages && conversationHistory.length >= 5 && conversationHistory.length % 5 === 0) {
-    const ownTurns = conversationHistory.filter((turn) => !hasPageMarkers([turn]));
+  // Page- and note-derived text must not file ideas on the user's behalf, so
+  // such requests skip it and the rest read only the user's own turns.
+  if (
+    !pages &&
+    references.length === 0 &&
+    conversationHistory.length >= 5 &&
+    conversationHistory.length % 5 === 0
+  ) {
+    const ownTurns = ideaExtractionInput(conversationHistory);
     import('../memory/idea-extractor')
       .then(({ extractIdeasFromCopilotChat }) => {
         extractIdeasFromCopilotChat(ownTurns, taskId).catch(() => {});
@@ -203,7 +268,21 @@ export async function sendCopilotMessage(
     tier,
     cached: false,
     tokensUsed: response.tokensUsed,
+    references,
   };
+}
+
+/** Note selection must never fail the chat: on error, no notes are passed. */
+async function selectNotesSafely(
+  input: NoteMemoryInput,
+  deps?: NoteMemoryDeps,
+): Promise<NoteMemorySelection | null> {
+  try {
+    return await selectNoteMemory(input, deps);
+  } catch (err) {
+    log.warn({ err }, 'Note selection failed; answering without notes');
+    return null;
+  }
 }
 
 /**
@@ -246,15 +325,16 @@ export async function streamCopilotMessage(
   return { stream: withProfileInviteStream(stream, taskId), model, tier };
 }
 
-/** Save a copilot message to DB. */
+/** Save a copilot message to DB; `metadata` is the references JSON when notes were passed. */
 async function saveCopilotMessage(
   role: 'user' | 'assistant',
   content: string,
   taskId?: number,
+  metadata?: string,
 ): Promise<void> {
   try {
     await prisma.copilotMessage.create({
-      data: { taskId: taskId ?? null, role, content },
+      data: { taskId: taskId ?? null, role, content, ...(metadata ? { metadata } : {}) },
     });
   } catch (err) {
     log.warn({ err }, 'Failed to save copilot message');
