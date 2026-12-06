@@ -48,6 +48,28 @@ void main() {
     expect(find.text('前回の自動整理（2026/12/05 18:30）：4件を移動し、フォルダを1件作りました'), findsOneWidget);
   });
 
+  // nav78 §4.3-4：定期実行の記録も、サーバーの応答の形のまま前回の自動整理として出る。
+  testWidgets('定期実行の記録も前回の自動整理として出す', (tester) async {
+    service.lastRun = OrganizeRun.fromJson({
+      'id': 9,
+      'trigger': 'scheduled',
+      'status': 'partial',
+      'movedCount': 2,
+      'createdFolders': 0,
+      'skippedCount': 0,
+      'failedCount': 0,
+      'deferredCount': 1,
+      'deferredReasons': {'move_cap': 1},
+      'errorSummary': null,
+      'startedAt': '2026-12-05T09:30:00.000Z',
+      'finishedAt': '2026-12-05T09:30:02.000Z',
+    });
+    await _pump(tester, service);
+    expect(find.textContaining('前回の自動整理（'), findsOneWidget);
+    expect(find.textContaining('2件を移動し、フォルダを0件作りました'), findsOneWidget);
+    expect(find.textContaining('残りは次回'), findsOneWidget);
+  });
+
   testWidgets('記録が無ければ前回の表示は出さない', (tester) async {
     await _pump(tester, service);
     expect(find.textContaining('前回の自動整理'), findsNothing);
