@@ -95,9 +95,9 @@ export async function moveOutExempt(
   where: Record<string, unknown>,
   clear: { folderId: null } | { categoryId: null },
 ): Promise<string[]> {
-  const ids = (
-    (await tx.note.findMany({ where, select: { id: true } })) as { id: string }[]
-  ).map((n) => n.id);
+  const ids = ((await tx.note.findMany({ where, select: { id: true } })) as { id: string }[]).map(
+    (n) => n.id,
+  );
   if (ids.length === 0) return [];
   const moved = await tx.note.updateMany({
     where: { ...where, id: { in: ids } },
