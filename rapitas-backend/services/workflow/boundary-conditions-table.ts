@@ -66,10 +66,11 @@ const splitRow = (line: string): string[] => {
   return cells;
 };
 
-// NOTE: Only a whole cell counts as n/a ("該当なし" or "該当なし（理由）", spaces before the
-// parenthesis allowed): prose that merely mentions the words is a row that needs a test.
+// NOTE: Only a whole cell counts as n/a, and only with a non-blank reason ("該当なし（理由）",
+// spaces before the parenthesis allowed). A bare or empty-reason "該当なし", or prose that merely
+// mentions the words, is a row that still needs a test.
 // A section-wide "対象なし" is deliberately not accepted — every viewpoint gets its own row.
-const NOT_APPLICABLE_CELL = /^該当なし\s*(?:\(.+\))?$/;
+const NOT_APPLICABLE_CELL = /^該当なし\s*\(\s*[^\s)].*\)$/;
 const stripMarkup = (s: string): string =>
   s
     .normalize('NFKC')

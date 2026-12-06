@@ -210,14 +210,16 @@ ${HEAD}
     na: 1,
   },
   {
-    name: 'n/a cell accepted: no reason',
+    name: 'n/a cell rejected: no reason keeps the row under test',
     plan: plan(`${BOUNDARY_HEADING}
 ${HEAD}
 | 空 | 空を返す | t-empty |
 | 順序 | 該当なし | なし |`),
     status: 'ok',
-    rows: [['空', '空を返す', 't-empty']],
-    na: 1,
+    rows: [
+      ['空', '空を返す', 't-empty'],
+      ['順序', '該当なし', 'なし'],
+    ],
   },
   {
     name: 'n/a cell accepted: fullwidth parentheses',
@@ -246,6 +248,20 @@ describe('parseBoundaryConditions (case table)', () => {
       expect(r.status).toBe(c.status as never);
       expect(r.rows.map((x) => [x.condition, x.expected, x.test])).toEqual(c.rows ?? []);
       expect(r.notApplicableRows.length).toBe(c.na ?? 0);
+    });
+  }
+});
+
+describe('a n/a cell must carry its reason', () => {
+  const cases = ['該当なし', '該当なし ', '該当なし（）', '該当なし()', '該当なし（ ）'];
+  for (const cell of cases) {
+    test(`"${cell}" is not an exemption from the row's test`, () => {
+      const r = parseBoundaryConditions(
+        `${BOUNDARY_HEADING}\n${HEAD}\n| 順序 | ${cell} | t-order |`,
+      );
+      expect(r.status).toBe('ok');
+      expect(r.rows.map((x) => x.test)).toEqual(['t-order']);
+      expect(r.notApplicableRows.length).toBe(0);
     });
   }
 });
