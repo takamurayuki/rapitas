@@ -27,6 +27,7 @@ RapiMessage decodeSavedMessage(SavedMessage s, {required int id}) {
     RapiCompanionCard? companion,
     RapiCriteriaCard? criteria,
     bool unsupported = false,
+    List<RapiNoteReference> noteReferences = const [],
   }) =>
       RapiMessage(
         id: id,
@@ -44,12 +45,13 @@ RapiMessage decodeSavedMessage(SavedMessage s, {required int id}) {
         archived: true,
         savedAt: s.createdAt ?? s.clientCreatedAt,
         unsupported: unsupported,
+        noteReferences: noteReferences,
       );
 
   final payload = s.payload;
-  if (s.kind == 'text' || payload == null) {
-    return base(unsupported: s.kind != 'text');
-  }
+  // 本文だけの行の payload は出典だけ（nav78 §2.5）。読めなくても本文は出せるので unsupported にしない
+  if (s.kind == 'text') return base(noteReferences: decodeNoteRefsPayload(payload));
+  if (payload == null) return base(unsupported: true);
   try {
     final env = jsonDecode(payload);
     if (env is! Map) return base(unsupported: true);
