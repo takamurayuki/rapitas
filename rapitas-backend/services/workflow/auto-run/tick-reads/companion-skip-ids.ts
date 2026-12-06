@@ -13,6 +13,7 @@ import { createLogger } from '../../../../config/logger';
 import { timeStage } from '../tick/tick-stage-timer';
 import type { SelectionResult } from '../auto-run-selection-types';
 import { usesLegacyTickReads } from './tick-read-mode';
+import { detachedPostSaveTaskIds } from '../../verify-post-save-wait';
 
 const log = createLogger('companion-skip-ids');
 
@@ -65,7 +66,8 @@ export async function loadCompanionSkipTaskIds(
         select: { id: true },
       })
       .catch(() => [] as Array<{ id: number }>);
-    return [...skipRows.map((t) => t.id), ...halted.map((t) => t.id)];
+    // Task 1803: still publishing after a post-save release — not startable.
+    return [...skipRows.map((t) => t.id), ...halted.map((t) => t.id), ...detachedPostSaveTaskIds()];
   });
 }
 

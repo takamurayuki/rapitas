@@ -259,6 +259,10 @@ services/workflow/auto-merge-checks.readers.test.ts
 # Stale Next.js output in a task worktree timed out the re-verify and failed the
 # pre-push typecheck (tasks 1801/1654); the pre-PR base sync must clear it.
 services/workflow/pre-pr-base-sync-caches.test.ts
+# Task 1803: waiting after the verify.md save is not counted to the phase limit.
+services/workflow/verify-post-save-wait.test.ts
+services/workflow/verify-post-save-wait.loop.test.ts
+services/workflow/verify-post-save-wait.save-boundary.test.ts
 services/goals/milestone-achievement.test.ts
 tests/routes/organization/goals-routes.test.ts
 tests/routes/organization/milestone-achievement-routes.test.ts

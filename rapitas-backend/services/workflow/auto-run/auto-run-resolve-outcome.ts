@@ -32,6 +32,7 @@ import { selectAndEnqueueNextTask } from './auto-run-advance-select';
 import { userActedAfter } from './auto-run-recovery-history';
 import { resumeOrReleaseVanishedItem } from './auto-run-resolve-reenqueue';
 import { isAwaitingCiItem, isCountedAsCompleted } from '../awaiting-ci';
+import { isPostSaveWaitSlotRelease } from '../verify-post-save-wait';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -92,14 +93,16 @@ export async function resolveCurrentTaskOutcome(
   // not stand in for the task's completion — that also covers the window where ci-self-repair has
   // already moved the task out of verify_done but has not queued its repair item yet. Never
   // re-enqueue it below: that would take the slot straight back.
-  if (isAwaitingCiItem(terminalItem) && task?.status === 'in-progress') {
+  // Task 1803: an item handed off while its post-save work still runs is released the same way.
+  const ciWait = isAwaitingCiItem(terminalItem) && task?.status === 'in-progress';
+  if (ciWait || isPostSaveWaitSlotRelease(terminalItem, task)) {
     await releaseThemeSlot(prisma, themeId, currentTaskId, 'released');
     broadcastAutoRunUpdateImpl(themeId);
     logCycleEvent('task.skipped', {
       theme: themeId,
       task: currentTaskId,
-      cause: 'awaiting_ci_slot_released',
-      msg: 'task waits for CI / merge — slot released so the theme can start the next task',
+      cause: ciWait ? 'awaiting_ci_slot_released' : 'post_save_wait_slot_released',
+      msg: 'task waits for CI / merge / publication — slot released for the next task',
     });
     await selectAndEnqueueNextTask(
       prisma,
