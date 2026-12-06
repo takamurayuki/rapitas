@@ -66,6 +66,7 @@ function toResponse(record: VerificationJobRecord) {
         unverifiableReason: record.unverifiableReason,
         machineChecksOk: record.machineChecksOk,
         failedCheckNames: record.failedCheckNames,
+        checkTiming: record.checkTiming,
       };
     case 'failed':
       return {
@@ -78,6 +79,7 @@ function toResponse(record: VerificationJobRecord) {
         status: 'failed',
         error: record.error,
         finishedAt: record.finishedAt,
+        checkTiming: record.checkTiming,
       };
     case 'interrupted':
       return {
