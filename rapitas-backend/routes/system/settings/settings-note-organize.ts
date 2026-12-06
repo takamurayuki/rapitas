@@ -2,51 +2,97 @@
  * SettingsNoteOrganize
  *
  * Reads and writes `UserSettings.noteOrganizeScheduledEnabled` (nav78 design
- * §3.4, Q2 = (b)) the same way settings-note-memory handles
- * noteMemoryEnabled: a cast write, and the value mirrored onto the response —
- * with the column default (off) when the row does not carry it yet (a Prisma
- * client generated before the column existed).
- * Not responsible for HTTP routing; see settings-routes.ts.
+ * §1.5 / §3.4, Q2 = (b)) on the row of the request's workspace — the NULL
+ * partition included — by an explicit `workspaceId` condition, the same row
+ * the scheduled job reads (organize-schedule-setting). A PATCH that carries
+ * it saves it in one transaction with the body update.
+ * Not responsible for HTTP routing (settings-routes.ts) nor for the other
+ * settings columns, whose row resolution is left as it was.
  */
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
-import { noteOrganizeScheduledEnabledOf } from '../../../services/notes/organize/organize-schedule-setting';
+import type { PrismaInstance, PrismaTx } from '../../../services/notes/note-record';
+import { scopeWhere } from '../../../services/notes/note-scope';
+import { isNoteOrganizeScheduledEnabled } from '../../../services/notes/organize/organize-schedule-setting';
 import type { UserSettingsUpdateBody } from './settings-types';
 
 const log = createLogger('routes:settings:note-organize');
 
+type UpdateData = Parameters<typeof prisma.userSettings.update>[0]['data'];
+type CreateData = Parameters<typeof prisma.userSettings.create>[0]['data'];
 
 /**
- * Persist `noteOrganizeScheduledEnabled` when the PATCH body carries it, and
- * make sure the response always carries the effective value.
+ * Store the value on the request workspace's row, creating that row when the
+ * partition has none.
  *
- * @param settingsId - UserSettings row id / 対象UserSettings行のid
- * @param body - PATCH body (written only when defined) / PATCHボディ
- * @param settingsRef - Response object to mirror the value onto / 反映先レスポンスオブジェクト
- * @throws {Error} When the write fails; the response is left untouched / 書き込みに失敗した場合
+ * NOTE: The unscoped `findFirst()` the other settings use passes straight
+ * through the workspace extension when no workspace is resolved, so it can
+ * return another workspace's row; this column switches unattended note moves
+ * on, so it is never written there (nav78 §1.5).
+ *
+ * @param db - Client or transaction client / クライアント（トランザクション内も可）
+ * @param value - The value to store / 保存する値
+ * @throws {Error} When the read or the write fails / 読み取り・書き込みに失敗した場合
  */
-export async function applyNoteOrganizeScheduledEnabled(
-  settingsId: number,
+export async function writeNoteOrganizeScheduledEnabled(
+  db: PrismaTx,
+  value: boolean,
+): Promise<void> {
+  const where = scopeWhere();
+  try {
+    // No `select`: a client generated before the column existed rejects selecting it.
+    const row = await db.userSettings.findFirst({ where });
+    // Cast: a client generated before the column existed does not type it.
+    const data = { noteOrganizeScheduledEnabled: value };
+    if (row) {
+      await db.userSettings.update({ where: { id: row.id }, data: data as unknown as UpdateData });
+    } else {
+      await db.userSettings.create({ data: { ...where, ...data } as unknown as CreateData });
+    }
+  } catch (err: unknown) {
+    log.warn({ err }, 'noteOrganizeScheduledEnabled persist failed');
+    throw err;
+  }
+}
+
+/**
+ * Run the PATCH body's save, and — when the body carries
+ * `noteOrganizeScheduledEnabled` — store it in the same transaction, so a
+ * failed write of it leaves none of the body's fields saved. A PATCH without
+ * it runs the save as before, with no transaction.
+ *
+ * @param body - PATCH body / PATCHボディ
+ * @param save - Saves the body's columns with the given client / 本体の保存
+ * @returns What `save` returned (the body's row) / 本体の保存結果
+ * @throws {Error} When either write fails (nothing of either is kept) / いずれかの書き込みに失敗した場合
+ */
+export async function saveWithNoteOrganizeSchedule<T>(
+  body: UserSettingsUpdateBody,
+  save: (db: PrismaTx) => Promise<T>,
+): Promise<T> {
+  const value = body.noteOrganizeScheduledEnabled;
+  if (typeof value !== 'boolean') return save(prisma as unknown as PrismaTx);
+  return prisma.$transaction(async (tx) => {
+    const row = await save(tx as unknown as PrismaTx);
+    await writeNoteOrganizeScheduledEnabled(tx as unknown as PrismaTx, value);
+    return row;
+  });
+}
+
+/**
+ * Put the effective value on a PATCH response: the stored value when the
+ * body carried it (saveWithNoteOrganizeSchedule wrote it), otherwise the
+ * request workspace's row read as the scheduled job reads it.
+ *
+ * @param body - PATCH body / PATCHボディ
+ * @param settingsRef - Response object to mirror the value onto / 反映先レスポンスオブジェクト
+ */
+export async function mirrorNoteOrganizeScheduledEnabled(
   body: UserSettingsUpdateBody,
   settingsRef: Record<string, unknown>,
 ): Promise<void> {
-  if (typeof body.noteOrganizeScheduledEnabled === 'boolean') {
-    const noteOrganizeScheduledEnabled = body.noteOrganizeScheduledEnabled;
-    // NOTE: A failed write rejects so the PATCH answers 500 instead of echoing
-    // a value the server never stored (same as noteMemoryEnabled).
-    try {
-      await prisma.userSettings.update({
-        where: { id: settingsId },
-        data: { noteOrganizeScheduledEnabled } as unknown as Parameters<
-          typeof prisma.userSettings.update
-        >[0]['data'],
-      });
-    } catch (err: unknown) {
-      log.warn({ err }, 'noteOrganizeScheduledEnabled persist failed');
-      throw err;
-    }
-    settingsRef.noteOrganizeScheduledEnabled = noteOrganizeScheduledEnabled;
-    return;
-  }
-  settingsRef.noteOrganizeScheduledEnabled = noteOrganizeScheduledEnabledOf(settingsRef);
+  settingsRef.noteOrganizeScheduledEnabled =
+    typeof body.noteOrganizeScheduledEnabled === 'boolean'
+      ? body.noteOrganizeScheduledEnabled
+      : await isNoteOrganizeScheduledEnabled(prisma as unknown as PrismaInstance);
 }

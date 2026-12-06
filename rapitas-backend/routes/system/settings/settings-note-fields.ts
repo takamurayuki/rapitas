@@ -8,35 +8,47 @@
  * Not responsible for either column's rules — see settings-note-memory.ts
  * and settings-note-organize.ts.
  */
+import { prisma } from '../../../config/database';
 import { noteMemoryEnabledOf } from '../../../services/notes/memory/note-memory-setting';
-import { noteOrganizeScheduledEnabledOf } from '../../../services/notes/organize/organize-schedule-setting';
+import type { PrismaInstance } from '../../../services/notes/note-record';
+import { isNoteOrganizeScheduledEnabled } from '../../../services/notes/organize/organize-schedule-setting';
 import { applyNoteMemoryEnabled } from './settings-note-memory';
-import { applyNoteOrganizeScheduledEnabled } from './settings-note-organize';
+import { mirrorNoteOrganizeScheduledEnabled } from './settings-note-organize';
 import type { UserSettingsUpdateBody } from './settings-types';
+
+export { saveWithNoteOrganizeSchedule } from './settings-note-organize';
 
 /**
  * The effective values of the notes columns for GET /settings.
  *
- * @param row - The settings row / 設定行
+ * NOTE: `noteOrganizeScheduledEnabled` is read from the request workspace's
+ * own row (explicit condition, as the scheduled job reads it), not from
+ * `row` — the unscoped row GET resolves may belong to another workspace.
+ *
+ * @param row - The settings row GET resolved / GETが解決した設定行
  * @returns Both values, with each column's default when absent / 既定値で補った2項目
  */
-export function noteSettingsOf(row: Record<string, unknown>): {
+export async function noteSettingsFor(row: Record<string, unknown>): Promise<{
   noteMemoryEnabled: boolean;
   noteOrganizeScheduledEnabled: boolean;
-} {
+}> {
   return {
     noteMemoryEnabled: noteMemoryEnabledOf(row),
-    noteOrganizeScheduledEnabled: noteOrganizeScheduledEnabledOf(row),
+    noteOrganizeScheduledEnabled: await isNoteOrganizeScheduledEnabled(
+      prisma as unknown as PrismaInstance,
+    ),
   };
 }
 
 /**
- * Write the notes columns a PATCH body carries and mirror both on the response.
+ * Write `noteMemoryEnabled` when a PATCH body carries it, and mirror both
+ * columns on the response. `noteOrganizeScheduledEnabled` itself is written
+ * with the body update (saveWithNoteOrganizeSchedule), before this runs.
  *
  * @param settingsId - UserSettings row id / 対象UserSettings行のid
  * @param body - PATCH body / PATCHボディ
  * @param settingsRef - Response object to mirror the values onto / 反映先レスポンスオブジェクト
- * @throws {Error} When a write fails / 書き込みに失敗した場合
+ * @throws {Error} When the noteMemoryEnabled write fails / 書き込みに失敗した場合
  */
 export async function applyNoteSettings(
   settingsId: number,
@@ -44,5 +56,5 @@ export async function applyNoteSettings(
   settingsRef: Record<string, unknown>,
 ): Promise<void> {
   await applyNoteMemoryEnabled(settingsId, body, settingsRef);
-  await applyNoteOrganizeScheduledEnabled(settingsId, body, settingsRef);
+  await mirrorNoteOrganizeScheduledEnabled(body, settingsRef);
 }

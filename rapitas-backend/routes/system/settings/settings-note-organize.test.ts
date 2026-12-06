@@ -1,14 +1,18 @@
 /**
  * noteOrganizeScheduledEnabled settings tests (nav78 design §1.5, §3.4, Q2 = (b))
  *
- * The PATCH helper writes and mirrors the value; reads fall back to the
- * column default (off) for a missing row or a row without the column; the
- * service reads the current workspace's row with an explicit condition and
- * reads an unreadable setting as off.
+ * The PATCH helpers write the request workspace's row by an explicit
+ * condition (creating it when missing) and mirror the value; reads fall back
+ * to the column default (off) for a missing row or a row without the column;
+ * GET and the job read the current workspace's row with an explicit
+ * condition and read an unreadable setting as off. The route-level behaviour
+ * (other workspaces' rows, the transaction) is in
+ * settings-note-organize-scope.test.ts.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 const updates: unknown[] = [];
+const creates: unknown[] = [];
 const finds: unknown[] = [];
 let settingsRow: Record<string, unknown> | null = null;
 let findFails = false;
@@ -16,6 +20,11 @@ let updateFails = false;
 const userSettings = {
   update: async (args: unknown) => {
     updates.push(args);
+    if (updateFails) throw new Error('db down');
+    return {};
+  },
+  create: async (args: unknown) => {
+    creates.push(args);
     if (updateFails) throw new Error('db down');
     return {};
   },
@@ -31,8 +40,9 @@ mock.module('../../../config/logger', () => {
   return { createLogger: () => logger, logger, getBackendLogFilePath: () => '' };
 });
 
-const { applyNoteOrganizeScheduledEnabled } = await import('./settings-note-organize');
-const { applyNoteSettings, noteSettingsOf } = await import('./settings-note-fields');
+const { writeNoteOrganizeScheduledEnabled, mirrorNoteOrganizeScheduledEnabled } =
+  await import('./settings-note-organize');
+const { applyNoteSettings, noteSettingsFor } = await import('./settings-note-fields');
 const { isNoteOrganizeScheduledEnabled, noteOrganizeScheduledEnabledOf } =
   await import('../../../services/notes/organize/organize-schedule-setting');
 const { runInWorkspace } = await import('../../../services/tenancy/workspace-context');
@@ -40,41 +50,52 @@ const db = { userSettings } as never;
 
 beforeEach(() => {
   updates.length = 0;
+  creates.length = 0;
   finds.length = 0;
   settingsRow = null;
   findFails = false;
   updateFails = false;
 });
 
-describe('applyNoteOrganizeScheduledEnabled (PATCH /settings)', () => {
-  test('writes the value and mirrors it on the response', async () => {
-    const ref: Record<string, unknown> = {};
-    await applyNoteOrganizeScheduledEnabled(7, { noteOrganizeScheduledEnabled: true }, ref);
+describe('writing the value (PATCH /settings)', () => {
+  test("updates the request workspace's row, found by an explicit condition", async () => {
+    settingsRow = { id: 7, workspaceId: 4 };
+    await runInWorkspace(4, () => writeNoteOrganizeScheduledEnabled(db, true));
+    expect(finds).toEqual([{ where: { workspaceId: 4 } }]);
     expect(updates).toEqual([{ where: { id: 7 }, data: { noteOrganizeScheduledEnabled: true } }]);
-    expect(ref.noteOrganizeScheduledEnabled).toBe(true);
+    expect(creates).toHaveLength(0);
   });
 
-  test('a failed write rejects and never reports the requested value as saved', async () => {
+  test("creates the NULL partition's row when it has none", async () => {
+    await writeNoteOrganizeScheduledEnabled(db, true);
+    expect(finds).toEqual([{ where: { workspaceId: null } }]);
+    expect(creates).toEqual([{ data: { workspaceId: null, noteOrganizeScheduledEnabled: true } }]);
+    expect(updates).toHaveLength(0);
+  });
+
+  test('a failed write rejects', async () => {
+    settingsRow = { id: 7, workspaceId: null };
     updateFails = true;
+    await expect(writeNoteOrganizeScheduledEnabled(db, true)).rejects.toThrow('db down');
+  });
+
+  test('the response carries the value the body stored, without reading again', async () => {
     const ref: Record<string, unknown> = { noteOrganizeScheduledEnabled: false };
-    await expect(
-      applyNoteOrganizeScheduledEnabled(7, { noteOrganizeScheduledEnabled: true }, ref),
-    ).rejects.toThrow('db down');
-    expect(ref.noteOrganizeScheduledEnabled).toBe(false);
-  });
-
-  test('without the field nothing is written and the default (off) shows', async () => {
-    const ref: Record<string, unknown> = {};
-    await applyNoteOrganizeScheduledEnabled(7, {}, ref);
-    expect(updates).toHaveLength(0);
-    expect(ref.noteOrganizeScheduledEnabled).toBe(false);
-  });
-
-  test('without the field a stored true is kept on the response', async () => {
-    const ref: Record<string, unknown> = { noteOrganizeScheduledEnabled: true };
-    await applyNoteOrganizeScheduledEnabled(7, { noteMemoryEnabled: false }, ref);
-    expect(updates).toHaveLength(0);
+    await mirrorNoteOrganizeScheduledEnabled({ noteOrganizeScheduledEnabled: true }, ref);
     expect(ref.noteOrganizeScheduledEnabled).toBe(true);
+    expect(finds).toHaveLength(0);
+  });
+
+  test("without the field the response reads the request workspace's row, not the body's row", async () => {
+    settingsRow = { noteOrganizeScheduledEnabled: true };
+    const ref: Record<string, unknown> = { noteOrganizeScheduledEnabled: false };
+    await runInWorkspace(4, () => mirrorNoteOrganizeScheduledEnabled({}, ref));
+    expect(ref.noteOrganizeScheduledEnabled).toBe(true);
+    expect(finds).toEqual([{ where: { workspaceId: 4 } }]);
+    settingsRow = null;
+    await mirrorNoteOrganizeScheduledEnabled({ noteMemoryEnabled: false }, ref);
+    expect(ref.noteOrganizeScheduledEnabled).toBe(false);
+    expect(updates).toHaveLength(0);
   });
 });
 
@@ -103,27 +124,29 @@ describe('reading the setting', () => {
 });
 
 describe('the notes fields together (GET / PATCH /settings)', () => {
-  test('mirror each column with its own default', () => {
-    expect(noteSettingsOf({})).toEqual({
+  test("GET mirrors noteMemoryEnabled from the row and the schedule from the workspace's own row", async () => {
+    expect(await noteSettingsFor({})).toEqual({
       noteMemoryEnabled: true,
       noteOrganizeScheduledEnabled: false,
     });
+    // The row GET resolved says true, but the NULL partition has no row: off.
     expect(
-      noteSettingsOf({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true }),
-    ).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true });
+      await noteSettingsFor({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true }),
+    ).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: false });
+    expect(finds).toEqual([{ where: { workspaceId: null } }, { where: { workspaceId: null } }]);
+    settingsRow = { noteOrganizeScheduledEnabled: true };
+    expect((await noteSettingsFor({})).noteOrganizeScheduledEnabled).toBe(true);
   });
 
-  test('write both columns a PATCH carries', async () => {
+  test('a PATCH writes noteMemoryEnabled here and mirrors both', async () => {
     const ref: Record<string, unknown> = {};
     await applyNoteSettings(
       7,
       { noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true },
       ref,
     );
-    expect(updates).toEqual([
-      { where: { id: 7 }, data: { noteMemoryEnabled: false } },
-      { where: { id: 7 }, data: { noteOrganizeScheduledEnabled: true } },
-    ]);
+    // The schedule is written with the body update (saveWithNoteOrganizeSchedule), not here.
+    expect(updates).toEqual([{ where: { id: 7 }, data: { noteMemoryEnabled: false } }]);
     expect(ref).toEqual({ noteMemoryEnabled: false, noteOrganizeScheduledEnabled: true });
   });
 });
