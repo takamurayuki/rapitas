@@ -92,9 +92,18 @@ describe('boundaryReviewSection / withBoundaryCheck', () => {
     ]) {
       expect(boundaryReviewSection(plan, 'ja')).toBe('');
     }
-    for (const plan of [null, '', '# x', `${BOUNDARY_HEADING}\n対象なし`]) {
+    for (const plan of [null, '', '# x']) {
       expect(withBoundaryCheck('BASE', plan, 'ja')).toBe('BASE');
     }
+    // A section-wide 対象なし is not a table: it is flagged, never accepted.
+    expect(
+      withBoundaryCheck(
+        'BASE',
+        `${BOUNDARY_HEADING}
+対象なし`,
+        'ja',
+      ),
+    ).toContain('不正');
   });
   test('verifier instruction is extended only when rows exist', () => {
     expect(withBoundaryCheck('BASE', TABLE, 'ja')).toStartWith('BASE');
@@ -121,8 +130,31 @@ describe('implementerBoundarySection when every row is 該当なし', () => {
     expect(s).toContain('add a row to the table first');
     expect(s).toContain('RED');
   });
-  test('a heading that only says 対象なし carries the same duty', () => {
+  test('a heading that only says 対象なし is flagged as a malformed table', () => {
     const s = implementerBoundarySection(`${BOUNDARY_HEADING}\n対象なし（純関数）`, 'ja');
-    expect(s).toContain('表に行を足してから');
+    expect(s).toContain('不正');
+  });
+});
+
+describe('planner guidance writes the same n/a form the reader accepts', () => {
+  test('no section-wide 対象なし escape is offered, in either language', () => {
+    for (const lang of ['ja', 'en']) {
+      expect(plannerBoundaryGuidance(lang)).not.toContain('対象なし');
+    }
+  });
+  test('both languages tell the planner to write 該当なし with a parenthesised reason', () => {
+    expect(plannerBoundaryGuidance('ja')).toContain('該当なし（理由）');
+    expect(plannerBoundaryGuidance('en')).toContain('該当なし（reason）');
+  });
+  test('the form the planner is told to write is read as a n/a row', () => {
+    const row = (cell: string) =>
+      `${BOUNDARY_HEADING}
+| 入力や状況 | 期待する振る舞い | 確かめるテストの名前 |
+| - | - | - |
+| 空 | 空を返す | t |
+| 順序 | ${cell} | なし |`;
+    for (const cell of ['該当なし（理由）', '該当なし（reason）']) {
+      expect(implementerBoundarySection(row(cell), 'ja')).not.toContain('順序');
+    }
   });
 });

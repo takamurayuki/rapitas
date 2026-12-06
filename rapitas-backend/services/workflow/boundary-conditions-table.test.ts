@@ -43,9 +43,9 @@ const CASES: Case[] = [
     status: 'invalid',
   },
   {
-    name: 'not-applicable for a heading that only says 対象なし',
+    name: 'a heading that only says 対象なし is invalid, not a way out of the table',
     plan: plan(`${BOUNDARY_HEADING}\n対象なし（純関数）`),
-    status: 'not-applicable',
+    status: 'invalid',
   },
   {
     name: 'parseBoundaryConditions marks all-n/a table',
@@ -109,12 +109,12 @@ const CASES: Case[] = [
   {
     name: 'a top-level heading after the section ends it',
     plan: `${BOUNDARY_HEADING}\n対象なし\n\n# 付録\n${HEAD}\n| a | b | c |`,
-    status: 'not-applicable',
+    status: 'invalid',
   },
   {
     name: 'a table in a later section is not read as the boundary table',
     plan: `${BOUNDARY_HEADING}\n対象なし（本文なし）\n\n## 別\n${HEAD}\n| a | b | c |`,
-    status: 'not-applicable',
+    status: 'invalid',
   },
   {
     name: 'prose that only mentions n/a is invalid: 該当なしとは判断できない',
@@ -178,6 +178,64 @@ ${HEAD}
 | 空 | 該当なしとは言えず空を返す | t-empty |`),
     status: 'ok',
     rows: [['空', '該当なしとは言えず空を返す', 't-empty']],
+  },
+  {
+    name: 'n/a cell accepted: half-width space before reason',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 空 | 空を返す | t-empty |
+| 順序 | 該当なし (no shared state) | なし |`),
+    status: 'ok',
+    rows: [['空', '空を返す', 't-empty']],
+    na: 1,
+  },
+  {
+    name: 'n/a cell accepted: space before fullwidth reason',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 空 | 空を返す | t-empty |
+| 順序 | 該当なし （共有状態なし） | なし |`),
+    status: 'ok',
+    rows: [['空', '空を返す', 't-empty']],
+    na: 1,
+  },
+  {
+    name: 'n/a cell accepted: fullwidth space before reason',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 空 | 空を返す | t-empty |
+| 順序 | 該当なし　（順序なし） | なし |`),
+    status: 'ok',
+    rows: [['空', '空を返す', 't-empty']],
+    na: 1,
+  },
+  {
+    name: 'n/a cell accepted: no reason',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 空 | 空を返す | t-empty |
+| 順序 | 該当なし | なし |`),
+    status: 'ok',
+    rows: [['空', '空を返す', 't-empty']],
+    na: 1,
+  },
+  {
+    name: 'n/a cell accepted: fullwidth parentheses',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 空 | 空を返す | t-empty |
+| 順序 | 該当なし（理由） | なし |`),
+    status: 'ok',
+    rows: [['空', '空を返す', 't-empty']],
+    na: 1,
+  },
+  {
+    name: 'n/a cell rejected: reason text after the parenthesis',
+    plan: plan(`${BOUNDARY_HEADING}
+${HEAD}
+| 順序 | 該当なし（無し）とは言えない | t |`),
+    status: 'ok',
+    rows: [['順序', '該当なし（無し）とは言えない', 't']],
   },
 ];
 

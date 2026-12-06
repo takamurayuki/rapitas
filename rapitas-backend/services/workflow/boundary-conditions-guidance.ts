@@ -49,7 +49,7 @@ ${BOUNDARY_VIEWPOINTS.map((v) => `- ${v.ja}`).join('\n')}
 
 - 当てはまらない観点も省かず、観点を「${COL_IN}」に、「${COL_OUT}」に \`${NA_JA}\` と書く（理由は1行）。
 - 当てはまる行の「${COL_TEST}」には、実装で書くテストの名前を書く。
-- 表全体が当てはまらない場合も、見出しの下に \`対象なし（理由）\` と書く。`;
+- 見出しだけを書いて表を省くことはできない。全ての観点を表の行にする。`;
 
 const PLANNER_EN = `${BOUNDARY_HEADING} (REQUIRED)
 Add a \`${BOUNDARY_HEADING}\` section to plan.md and list, as a table, the boundaries the implementation is most likely to break. The implementer writes one test per row.
@@ -60,9 +60,9 @@ Add a \`${BOUNDARY_HEADING}\` section to plan.md and list, as a table, the bound
 Viewpoints to consider (make a row for each that applies):
 ${BOUNDARY_VIEWPOINTS.map((v) => `- ${v.en}`).join('\n')}
 
-- Do not skip a viewpoint that does not apply: put it in "${COL_IN}" and write \`該当なし (reason)\` (one line) in "${COL_OUT}".
+- Do not skip a viewpoint that does not apply: put it in "${COL_IN}" and write \`該当なし（reason）\` (one line) in "${COL_OUT}".
 - For an applicable row, name the test the implementer will write in "${COL_TEST}".
-- If nothing applies at all, write \`対象なし (reason)\` under the heading.`;
+- A heading without the table is not accepted; every viewpoint gets a row.`;
 
 /**
  * Planner directive to write the boundary-conditions table.

@@ -66,10 +66,10 @@ const splitRow = (line: string): string[] => {
   return cells;
 };
 
-// Whole-line form only: free prose that merely mentions the words ("対象なしではない")
-// must not count as a statement that nothing applies.
-const NOT_APPLICABLE_LINE = /^対象なし(?:[（(].+[）)])?$/;
-const NOT_APPLICABLE_CELL = /^該当なし(?:[（(].+[）)])?$/;
+// NOTE: Only a whole cell counts as n/a ("該当なし" or "該当なし（理由）", spaces before the
+// parenthesis allowed): prose that merely mentions the words is a row that needs a test.
+// A section-wide "対象なし" is deliberately not accepted — every viewpoint gets its own row.
+const NOT_APPLICABLE_CELL = /^該当なし\s*(?:\(.+\))?$/;
 const stripMarkup = (s: string): string =>
   s
     .normalize('NFKC')
@@ -108,10 +108,7 @@ export function parseBoundaryConditions(plan: string | null | undefined): Bounda
   const section = lines.slice(start + 1, end);
   const t = section.findIndex(isTableLine);
   if (t < 0) {
-    const prose = section.map(stripMarkup).filter(Boolean);
-    return prose.length === 1 && NOT_APPLICABLE_LINE.test(prose[0])
-      ? result('not-applicable')
-      : result('invalid');
+    return result('invalid');
   }
   const header = splitRow(section[t]).map(norm);
   const idx = BOUNDARY_COLUMNS.map((c) => header.indexOf(norm(c)));
