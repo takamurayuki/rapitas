@@ -20,8 +20,9 @@ const logger = createLogger('NoteOrganizeScheduleCard');
 
 /**
  * The switch card. It stays disabled until the first read settles, so a
- * late read can never put back the value a save just replaced; a failed save
- * leaves the switch where it was and says so.
+ * late read can never put back the value a save just replaced. The switch
+ * moves only when the PATCH answer carries the requested value; anything
+ * else is a failed save, which leaves the switch where it was and says so.
  */
 export function NoteOrganizeScheduleCard() {
   const t = useTranslations('settings.noteOrganizeSchedule');
@@ -68,6 +69,11 @@ export function NoteOrganizeScheduleCard() {
         body: JSON.stringify({ noteOrganizeScheduledEnabled: next }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // NOTE: A 2xx alone is not proof of the stored value (a server without
+      // the column answers 2xx and omits it), so the answer must carry it.
+      const saved = ((await res.json()) as { noteOrganizeScheduledEnabled?: unknown } | null)
+        ?.noteOrganizeScheduledEnabled;
+      if (saved !== next) throw new Error(`saved value ${String(saved)} is not ${next}`);
       setEnabled(next);
     } catch (err) {
       // NOTE: The switch only moves once the server has stored the value.

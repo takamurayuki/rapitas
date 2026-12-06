@@ -3,8 +3,11 @@
  *
  * The scheduled-organize switch (nav78 design §3.4, Q2 = (b)): reads the
  * setting (absent = off), PATCHes `noteOrganizeScheduledEnabled`, and says
- * where the result shows. A failed save leaves the switch as it was and shows
- * the failure; the switch is disabled until the first read settles.
+ * where the result shows. The switch moves only when the PATCH answer
+ * carries the requested value as a boolean; a failed save — an HTTP error, or
+ * a 2xx answer that lacks the value or carries another — leaves the switch as
+ * it was and shows the failure. The switch is disabled until the first read
+ * settles.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -21,6 +24,17 @@ function serve(settings: Record<string, unknown>) {
   ) as unknown as typeof fetch;
 }
 
+/** GET answers `settings`; PATCH answers `patched` (the server's saved row). */
+function serveBoth(settings: Record<string, unknown>, patched: unknown) {
+  global.fetch = vi.fn((_url: string, init?: RequestInit) =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve(init?.method === 'PATCH' ? patched : settings),
+    }),
+  ) as unknown as typeof fetch;
+}
+
 beforeEach(() => serve({}));
 
 describe('NoteOrganizeScheduleCard', () => {
@@ -31,7 +45,10 @@ describe('NoteOrganizeScheduleCard', () => {
   });
 
   it('shows on when the server says so, and PATCHes the new value', async () => {
-    serve({ noteOrganizeScheduledEnabled: true });
+    serveBoth(
+      { noteOrganizeScheduledEnabled: true },
+      { id: 1, noteOrganizeScheduledEnabled: false },
+    );
     render(<NoteOrganizeScheduleCard />);
     await waitFor(() => expect(screen.getByRole('checkbox')).toBeChecked());
     fireEvent.click(screen.getByRole('checkbox'));
@@ -54,6 +71,42 @@ describe('NoteOrganizeScheduleCard', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('saveError'));
     expect(screen.getByRole('checkbox')).not.toBeChecked();
+  });
+
+  it.each([
+    ['lacks the value', { id: 1 }],
+    ['carries the other value', { id: 1, noteOrganizeScheduledEnabled: false }],
+    ['carries a non-boolean', { id: 1, noteOrganizeScheduledEnabled: 'true' }],
+    ['is not an object', null],
+  ])('a 2xx answer that %s is a failed save', async (_label, patched) => {
+    serveBoth({ noteOrganizeScheduledEnabled: false }, patched);
+    render(<NoteOrganizeScheduleCard />);
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('saveError'));
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('checkbox')).not.toBeDisabled();
+  });
+
+  it('a 2xx answer whose body cannot be read is a failed save', async () => {
+    serve({ noteOrganizeScheduledEnabled: true });
+    render(<NoteOrganizeScheduleCard />);
+    await waitFor(() => expect(screen.getByRole('checkbox')).toBeChecked());
+    global.fetch = vi.fn(() =>
+      Promise.resolve({ ok: true, status: 200, json: () => Promise.reject(new SyntaxError('x')) }),
+    ) as unknown as typeof fetch;
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('saveError'));
+    expect(screen.getByRole('checkbox')).toBeChecked();
+  });
+
+  it('switches on once the answer carries the stored true', async () => {
+    serveBoth({}, { id: 1, noteOrganizeScheduledEnabled: true });
+    render(<NoteOrganizeScheduleCard />);
+    await waitFor(() => expect(screen.getByRole('checkbox')).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => expect(screen.getByRole('checkbox')).toBeChecked());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('a failed read shows off and says so', async () => {
