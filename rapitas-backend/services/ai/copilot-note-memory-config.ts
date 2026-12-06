@@ -58,16 +58,13 @@ export const MIN_QUERY_BIGRAMS = 4;
 /** Once the remaining total budget falls below this, no more notes are taken. */
 export const MIN_EXCERPT_CHARS = 200;
 
-/** Candidates re-read in the one pre-injection query (§2.3 step 6). */
-export const RECHECK_PREFETCH = 10;
-
 /**
- * Of the prefetched candidates, at most this many are task-linked: the task
- * cap (2) plus two spares, so a dropped task note can be replaced by the next
- * one while a task with many linked notes still leaves room for keyword
- * candidates in the prefetch.
+ * Candidates re-read before injection, at most, task and keyword notes
+ * together (§2.3 step 6). Re-read in step-5 order as slots need filling.
+ * NOTE: A separate task-note prefetch cap (4) was removed — it left valid
+ * task notes past the 4th unchecked while this budget still had room.
  */
-export const RECHECK_TASK_PREFETCH = 4;
+export const RECHECK_PREFETCH = 10;
 
 /** How long a workspace's lexical index is trusted before it is rebuilt. */
 export const NOTE_INDEX_TTL_MS = 10 * 60 * 1000;

@@ -27,9 +27,9 @@ import type { AIMessage } from '../../utils/ai-client';
 import { buildTaskContext, buildTaskContextWithMeta } from './copilot-task-context';
 // NOTE: ラピ's note access (nav78 stage 1): selection, the setting and the cache rules.
 import {
-  selectNoteMemory,
+  finalizeNoteMemory,
+  planNoteMemory,
   type NoteMemoryDeps,
-  type NoteMemoryInput,
   type NoteMemorySelection,
   type NoteReference,
 } from './copilot-note-memory';
@@ -163,19 +163,46 @@ export async function sendCopilotMessage(
     }
   }
 
-  // Notes are chosen after the task context and before the system prompt and
-  // the cache lookup (§2.3), so both can depend on whether any were passed.
-  const notes = noteMemoryOn
-    ? await selectNotesSafely(
-        { message, conversationHistory, taskId, explicit: explicitNotes },
-        noteDeps,
+  // Notes are planned after the task context (§2.3). Their text is read again
+  // only at the end, just before the model call, so a delete, move, unlink or
+  // rewrite during the page fetch or the companion read is not injected.
+  const notePlan = noteMemoryOn
+    ? await safely('plan', () =>
+        planNoteMemory({ message, conversationHistory, taskId, explicit: explicitNotes }, noteDeps),
       )
     : null;
-  const references = notes?.references ?? [];
-  if (notes?.block) contextPrompt = `${contextPrompt}\n\n---\n${notes.block}`;
 
   const pages = hasLink ? await preparePageReading(message, pageDeps) : null;
-  if (pages) contextPrompt = `${contextPrompt}\n\n---\n${pages.contextBlock}`;
+  const companion = await buildCompanionContext();
+
+  // The model's input for a given set of notes: task context and message, then
+  // the notes, then the pages.
+  const render = (selected: NoteMemorySelection | null) => {
+    let prompt = contextPrompt;
+    if (selected?.block) prompt = `${prompt}\n\n---\n${selected.block}`;
+    if (pages) prompt = `${prompt}\n\n---\n${pages.contextBlock}`;
+    const messages: AIMessage[] = [
+      ...conversationHistory.map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content,
+      })),
+      { role: 'user' as const, content: prompt },
+    ];
+    const withNotes = (selected?.references.length ?? 0) > 0;
+    return {
+      prompt,
+      messages,
+      systemPrompt: selectCopilotSystemPrompt(taskId, !!pages, companion, withNotes),
+    };
+  };
+
+  // Step 6 — the last await before the model call (§2.3, §2.8).
+  const rechecked = notePlan
+    ? await safely('re-check', () => finalizeNoteMemory(notePlan, noteDeps))
+    : null;
+  const notes = rechecked;
+  const references = notes?.references ?? [];
+  const { prompt: finalPrompt, messages, systemPrompt } = render(notes);
   const finalize = (reply: string) =>
     pages
       ? pages.finalizeReply(reply)
@@ -184,9 +211,8 @@ export async function sendCopilotMessage(
         : reply;
 
   // 1. Check cache. The system prompt is part of the key, so task and
-  // task-free answers to the same message never share an entry.
-  const companion = await buildCompanionContext();
-  const systemPrompt = selectCopilotSystemPrompt(taskId, !!pages, companion, references.length > 0);
+  // task-free answers to the same message never share an entry. Nothing that
+  // passes notes reads it, so no await sits between the re-check and the call.
   const useCache = mayUseResponseCache({
     withPages: !!pages,
     noteCount: references.length,
@@ -194,7 +220,7 @@ export async function sendCopilotMessage(
     historyLength: conversationHistory.length,
   });
   const cacheKey = useCache
-    ? copilotCacheKey(systemPrompt, contextPrompt, requestWorkspaceId())
+    ? copilotCacheKey(systemPrompt, finalPrompt, requestWorkspaceId())
     : null;
   const cachedEntry = cacheKey ? getCachedResponse(cacheKey) : null;
   if (cachedEntry) {
@@ -210,14 +236,6 @@ export async function sendCopilotMessage(
 
   log.info({ model, tier, messageLength: message.length }, 'Copilot routing');
 
-  // 3. Build messages
-  const messages: AIMessage[] = [
-    ...conversationHistory.map((m) => ({
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
-    })),
-    { role: 'user' as const, content: contextPrompt },
-  ];
   if (references.length > 0) {
     // Real-device checks of §4.1 read what the model was given from this log.
     log.debug({ systemPrompt, messages, references }, 'Copilot input with notes');
@@ -273,14 +291,11 @@ export async function sendCopilotMessage(
 }
 
 /** Note selection must never fail the chat: on error, no notes are passed. */
-async function selectNotesSafely(
-  input: NoteMemoryInput,
-  deps?: NoteMemoryDeps,
-): Promise<NoteMemorySelection | null> {
+async function safely<T>(phase: string, run: () => Promise<T>): Promise<T | null> {
   try {
-    return await selectNoteMemory(input, deps);
+    return await run();
   } catch (err) {
-    log.warn({ err }, 'Note selection failed; answering without notes');
+    log.warn({ err, phase }, 'Note selection failed; answering without notes');
     return null;
   }
 }

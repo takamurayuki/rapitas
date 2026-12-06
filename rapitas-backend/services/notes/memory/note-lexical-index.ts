@@ -34,6 +34,8 @@ export interface NoteIndexRow {
   version: string | null;
   updatedAt: Date;
   themeId: number | null;
+  categoryId?: number | null;
+  folderId?: number | null;
 }
 
 /** One indexed note. */
@@ -44,8 +46,14 @@ export interface NoteIndexDoc {
   /** The version mark the codes were made from (see versionMark). */
   mark: string;
   updatedAt: number;
-  /** For the same-theme bonus; the theme column decides placement first. */
+  /**
+   * The placement columns, for the same-theme bonus. The bonus reads them
+   * through describePlacement (copilot-note-scoring themeBonus), never as a
+   * bare column comparison.
+   */
   themeId: number | null;
+  categoryId: number | null;
+  folderId: number | null;
   /** False for legacy editor HTML and empty bodies (§2.3 step 3). */
   eligible: boolean;
 }
@@ -110,6 +118,8 @@ export async function buildNoteLexicalIndex(rows: NoteIndexRow[]): Promise<NoteL
       mark: versionMark(row),
       updatedAt: row.updatedAt.getTime(),
       themeId: row.themeId,
+      categoryId: row.categoryId ?? null,
+      folderId: row.folderId ?? null,
       eligible: isPassableContent(row.content),
     });
     if (docs.length % 32 === 0) await yieldToIO();
@@ -141,6 +151,8 @@ async function loadRows(workspaceId: number | null): Promise<NoteIndexRow[]> {
       version: true,
       updatedAt: true,
       themeId: true,
+      categoryId: true,
+      folderId: true,
     },
     orderBy: { id: 'asc' },
   })) as (NoteIndexRow & { workspaceId: number | null })[];
