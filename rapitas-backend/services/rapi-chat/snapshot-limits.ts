@@ -204,7 +204,14 @@ export function validateItem(
 
   const payload = item.payload === undefined ? null : item.payload;
   if (kind === 'text') {
-    if (payload !== null) return { ok: false, code: 'invalid_payload' };
+    // NOTE: A text reply may carry the notes passed for it (nav78 §2.5):
+    // `{"v":1,"kind":"text","text":{"references":[...]}}`, held to the same
+    // envelope and size checks as a card. A plain text row stays NULL.
+    if (payload !== null) {
+      if (typeof payload !== 'string') return { ok: false, code: 'invalid_payload' };
+      const code = checkPayload(payload, 'text');
+      if (code) return { ok: false, code };
+    }
   } else {
     if (typeof payload !== 'string') return { ok: false, code: 'invalid_payload' };
     const code = checkPayload(payload, kind as MessageKind);
