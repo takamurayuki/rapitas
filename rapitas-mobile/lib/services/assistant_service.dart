@@ -8,6 +8,7 @@ part 'assistant/assistant_criteria.part.dart';
 part 'assistant/assistant_roadmap.part.dart';
 part 'assistant/assistant_tidy.part.dart';
 part 'assistant/assistant_chat.part.dart';
+part 'assistant/assistant_proposals.part.dart';
 
 /// ラピ（/assistant/*）と会話（/copilot/chat）の API。
 ///
@@ -15,7 +16,13 @@ part 'assistant/assistant_chat.part.dart';
 /// その境界は専用 API の側にある（下書きは何も作らない・作成は confirmed 必須・
 /// テーマは推測で埋めない）。ここでは汎用化せず API をそのまま写す。
 class AssistantService extends _AssistantBase
-    with _AssistantTasks, _AssistantCriteria, _AssistantRoadmap, _AssistantTidy, _AssistantChat {
+    with
+        _AssistantTasks,
+        _AssistantCriteria,
+        _AssistantRoadmap,
+        _AssistantTidy,
+        _AssistantChat,
+        _AssistantProposalOps {
   AssistantService(super.client);
 
   /// assistant 系の受信タイムアウト。/assistant/ask などはデスクトップ側のローカル AI

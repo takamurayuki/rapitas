@@ -4,6 +4,7 @@
 import type { ExecutionLogStatus } from '../ExecutionLogViewer';
 import { SubtaskLogTabs } from '../SubtaskLogTabs';
 import { PhaseTimeline } from '../phase-timeline';
+import { ExecutionErrorCard } from '../phase-timeline/ExecutionErrorCard';
 import { DeviationTimeline } from '../deviation-timeline';
 import type { Task } from '@/types';
 import type { ParallelExecutionStatus } from '@/feature/tasks/components/status/SubtaskExecutionStatus';
@@ -169,18 +170,11 @@ export function ExecutionBody({
     return showLogs ? <PhaseTimeline taskId={taskId} isRunning={false} liveLogs={logs} /> : null;
   }
 
-  // Failed state — error detail shown inline only if message exists
+  // Failed state — the error is shown as a card inside the execution log (2026-12-07).
   if (isFailed) {
-    return (
-      <div className="space-y-2">
-        {typeof executionError === 'string' && executionError && (
-          <p className="text-[10px] text-red-600 dark:text-red-400 line-clamp-2 px-1">
-            {executionError}
-          </p>
-        )}
-        {showLogs && <PhaseTimeline taskId={taskId} isRunning={false} liveLogs={logs} />}
-      </div>
-    );
+    const error = typeof executionError === 'string' && executionError ? executionError : null;
+    if (!showLogs) return error ? <ExecutionErrorCard message={error} /> : null;
+    return <PhaseTimeline taskId={taskId} isRunning={false} liveLogs={logs} errorMessage={error} />;
   }
 
   // Saved workflow phases can exist even without a current execution.

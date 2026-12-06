@@ -41,6 +41,8 @@ export interface Milestone {
 }
 
 export interface Draft {
+  /** Audit row of this proposal; the id the outcome is reported under (task 1806). */
+  proposalId?: number;
   goal: string;
   themeChoice: Placement;
   projectChoice: Placement;
