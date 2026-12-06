@@ -29,6 +29,11 @@ import {
 import { recordJobStart, recordJobFinish } from './verification-job-store';
 import { failedCheckNamesOf } from './verification-job-record';
 import { withCommandEvidence, type CommandEvidence } from '../agents/verification/command-evidence';
+import {
+  createCheckTimingLog,
+  snapshotCheckTiming,
+  withCheckTimingLog,
+} from '../agents/verification/check-timing';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
 import { runSelfReviewForJob } from './self-check/self-review-once';
@@ -137,6 +142,7 @@ export async function runVerificationGateAndRecord(
 ): Promise<void> {
   const startedAt = Date.now();
   const commands: CommandEvidence[] = [];
+  const timing = createCheckTimingLog();
   // Default covers the crash path; overwritten once the gate produced a verdict.
   let outcome: ActivityOutcome = { ok: false, unverifiable: true, passed: 0, failed: 0 };
   try {
@@ -159,7 +165,7 @@ export async function runVerificationGateAndRecord(
       cacheInputsBefore,
     ).catch(() => undefined);
     const result = await withCommandEvidence(commands, () =>
-      runAutomatedVerification(worktreePath, verificationOptions),
+      withCheckTimingLog(timing, () => runAutomatedVerification(worktreePath, verificationOptions)),
     );
     const selfReview = await selfReviewPromise;
     log.info(
@@ -204,6 +210,7 @@ export async function runVerificationGateAndRecord(
         fingerprintAtFinish: keyAfter,
         commands,
         selfReview,
+        checkTiming: snapshotCheckTiming(timing),
       });
       return;
     }
@@ -221,6 +228,7 @@ export async function runVerificationGateAndRecord(
       fingerprintAtFinish: keyAfter,
       commands,
       selfReview,
+      checkTiming: snapshotCheckTiming(timing),
     });
   } catch (err) {
     log.warn({ err, taskId, runId }, '[self-verification] gate run failed');
@@ -229,6 +237,7 @@ export async function runVerificationGateAndRecord(
       error: err instanceof Error ? err.message : String(err),
       durationMs: Date.now() - startedAt,
       commands,
+      checkTiming: snapshotCheckTiming(timing),
     }).catch((finishErr) => {
       log.warn(
         { err: finishErr, taskId, runId },

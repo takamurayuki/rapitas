@@ -91,6 +91,7 @@ mock.module('./self-check/self-review-once', () => ({
 
 const { beginVerificationRun, runVerificationGateAndRecord } =
   await import('./verification-job-runner');
+const { timeCheck } = await import('../agents/verification/check-timing');
 
 beforeEach(() => {
   runGitCommandMock.mockClear();
@@ -257,6 +258,25 @@ describe('self-verification activity markers (task 1582)', () => {
       runVerificationGateAndRecord(5, 'run-d', 'C:/wt/task-5', cacheInputsBefore, keyBefore),
     ).resolves.toBeUndefined();
     expect(recordJobFinishMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('per-check timing (task 1804)', () => {
+  it.each(['completed', 'unverifiable', 'failed'])('is recorded when %s', async (branch) => {
+    runAutomatedVerificationMock.mockImplementation(async () => {
+      await timeCheck('lint', async () => {});
+      if (branch === 'failed') throw new Error('boom');
+      return { ok: true, summary: 'ok', checks: [] };
+    });
+    let diffCall = 0;
+    runGitCommandMock.mockImplementation(async (args: string[]) => {
+      if (args[0] === 'diff') return branch === 'unverifiable' ? `d${diffCall++}` : '';
+      return args[0] === 'rev-parse' ? 'head-1' : '';
+    });
+    const { cacheInputsBefore, keyBefore } = await beginVerificationRun(6, 'C:/wt/task-6');
+    await runVerificationGateAndRecord(6, 'run-t', 'C:/wt/task-6', cacheInputsBefore, keyBefore);
+    const [, , outcome] = recordJobFinishMock.mock.calls[0] as unknown[];
+    expect(outcome).toMatchObject({ checkTiming: { checks: [{ check: 'lint' }] } });
   });
 });
 

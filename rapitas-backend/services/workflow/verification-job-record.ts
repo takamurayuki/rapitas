@@ -7,6 +7,7 @@
  * import the store, so the store can re-export these types without a cycle.
  */
 import type { CommandEvidence } from '../agents/verification/command-evidence';
+import { snapshotCheckTiming, type CheckTimingReport } from '../agents/verification/check-timing';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import type { SelfReviewResult } from './self-check/self-review-runner';
 import type { ContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
@@ -46,6 +47,8 @@ export interface VerificationJobRecord extends MachineCheckFields {
   changedFiles?: string[];
   fingerprintAtFinish?: string | null;
   selfReview?: SelfReviewResult;
+  /** Per-check durations and concurrency (task 1804); absent for older jobs. */
+  checkTiming?: CheckTimingReport;
 }
 
 /** Payload of `verification_job_started`. */
@@ -79,6 +82,7 @@ export interface FinishPayload extends MachineCheckFields {
   commands?: CommandEvidence[];
   changedFiles?: string[];
   selfReview?: SelfReviewResult;
+  checkTiming?: CheckTimingReport;
 }
 
 /**
@@ -142,6 +146,7 @@ export function deriveRecord(
       changedFiles: finish.changedFiles,
       fingerprintAtFinish: finish.fingerprintAtFinish,
       selfReview: finish.selfReview,
+      checkTiming: finish.checkTiming,
     };
   }
   const startedAtMs = new Date(start.startedAt).getTime();
@@ -176,6 +181,8 @@ export interface VerificationJobOutcome extends MachineCheckFields {
   changedFiles?: string[];
   /** Advisory self-review (task 1583); never part of `ok`. */
   selfReview?: SelfReviewResult;
+  /** Diagnostic breakdown (task 1804); never part of `ok`. */
+  checkTiming?: CheckTimingReport;
 }
 
 const MAX_CHECK_DETAILS_CHARS = 4_000;
@@ -224,5 +231,6 @@ export function buildFinishPayload(
     commands: outcome.commands,
     changedFiles: outcome.changedFiles?.slice(0, MAX_CHANGED_FILES),
     selfReview: outcome.selfReview,
+    checkTiming: outcome.checkTiming && snapshotCheckTiming(outcome.checkTiming),
   };
 }
