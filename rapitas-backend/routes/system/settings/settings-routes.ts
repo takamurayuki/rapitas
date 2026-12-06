@@ -35,6 +35,10 @@ import { readPromptLanguage } from '../../../services/system/prompt-language-sto
 import { readRapiCharacter, readRapiProfile } from '../../../services/system/rapi-profile-store';
 import { noteMemoryEnabledOf } from '../../../services/notes/memory/note-memory-setting';
 import { applyNoteMemoryEnabled } from './settings-note-memory';
+import {
+  applyNoteOrganizeScheduledEnabled,
+  noteOrganizeScheduledEnabledOf,
+} from './settings-note-organize';
 
 const log = createLogger('routes:settings');
 
@@ -55,6 +59,9 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
     return {
       ...settings,
       noteMemoryEnabled: noteMemoryEnabledOf(settings as Record<string, unknown>),
+      noteOrganizeScheduledEnabled: noteOrganizeScheduledEnabledOf(
+        settings as Record<string, unknown>,
+      ),
       autoRestartOnMergedCode: readAutoRestartEnabled(),
       retroReviewEnabled: readRetroReviewEnabled(),
       uiLocale: readPromptLanguage(),
@@ -204,6 +211,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
         const settingsRef = settings as Record<string, unknown>;
         await applyPendingClientColumns(settings.id, extraBody, settingsRef);
         await applyNoteMemoryEnabled(settings.id, extraBody, settingsRef);
+        await applyNoteOrganizeScheduledEnabled(settings.id, extraBody, settingsRef);
         applyAutoRestartOnMergedCode(extraBody, settingsRef);
         applyRetroReviewEnabled(extraBody, settingsRef);
         applyMergeBarrierEnabled(extraBody, settingsRef);

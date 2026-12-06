@@ -51,6 +51,8 @@ export const systemSchemas = {
     workflowDisabledGlobally: t.Optional(t.Boolean()),
     // ラピのノート参照 (nav78 §2.7): default ON; see settings-note-memory.ts.
     noteMemoryEnabled: t.Optional(t.Boolean()),
+    // Scheduled folder organize (nav78 §3.4): default OFF; see settings-note-organize.ts.
+    noteOrganizeScheduledEnabled: t.Optional(t.Boolean()),
   }),
 
   aiProviderConfig: t.Object({
