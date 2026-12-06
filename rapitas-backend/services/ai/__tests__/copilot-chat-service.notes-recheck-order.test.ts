@@ -72,14 +72,33 @@ describe('step 6 — dropped task notes are refilled from the next task note', (
   });
 
   test('the re-read budget (10) is shared: once spent, nothing more is filled', async () => {
-    // T01–T09 unlinked: re-reading them and K01 spends the 10 re-reads, so T10
-    // is never confirmed and only K01 (already confirmed) is passed.
+    // T01–T09 unlinked: the 10 re-reads go to T01–T10 in step-5 order, so T10
+    // is passed and no keyword note is ever confirmed (none is passed).
     const ids = linkTaskNotes(10);
     await ensureNoteLexicalIndex(null);
     const out = await sendCopilotMessage({ message: P, taskId: 8 }, undefined, {
       beforeRecheck: unlink(ids.slice(0, 9)),
     });
-    expect(refIds(out)).toEqual(['K01']);
+    expect(refIds(out)).toEqual(['T10']);
+  });
+
+  test('explicit, 2 keyword and 9 task notes, the first 8 unlinked: the 9th task note is passed', async () => {
+    // Task notes that do not match the message, so the keyword candidates are K01 and K02 only.
+    h.state.db = emptyDb();
+    seedKeywordNotes(h.state.db, null, 2);
+    const ids: string[] = [];
+    for (let i = 1; i <= 9; i++) {
+      const id = `T${String(i).padStart(2, '0')}`;
+      addNote(h.state.db, { id, title: `記録${i}`, content: body3000('作業の記録') }, i);
+      ids.push(id);
+    }
+    linkToTask(h.state.db, 8, null, ids);
+    await ensureNoteLexicalIndex(null);
+    const out = await sendCopilotMessage({ message: E, taskId: 8 }, undefined, {
+      beforeRecheck: unlink(ids.slice(0, 8)),
+    });
+    // Step-5 order spends the 10 re-reads on T01–T09 and then K01; K02 is past the budget.
+    expect(refIds(out)).toEqual(['T09', 'K01']);
   });
 });
 

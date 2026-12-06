@@ -2,36 +2,24 @@
  * CopilotNoteRecheck
  *
  * The last look at the chosen notes before the model call (nav78 design §2.3
- * steps 5–7): re-read each candidate by id and the request's workspace, check
- * it ((a) deleted / moved out / unlinked / empty, (b)–(c) keyword notes whose
- * text or same-theme bonus changed are re-scored against τ, (d) task notes
- * are not re-scored), refill a dropped slot from the next candidate in step-5
- * order, and cut the excerpts from the re-read body. The NOTE-DATA block and
- * the references are built only from the notes that passed here.
- *
- * Re-reads are lazy and share one budget (RECHECK_PREFETCH rows): each round
- * reads only the candidates the current plan would pass, so a dropped task
- * note is replaced by the next task note and a long list of task links can
- * never starve the keyword candidates of re-reads.
+ * steps 6–7): run the lazy re-reads (copilot-note-recheck-reads.ts) and cut
+ * the excerpts from the re-read body. The NOTE-DATA block and the references
+ * are built only from the notes that passed there.
  *
  * Not responsible for choosing the candidates — see copilot-note-memory.ts.
  */
 import { randomUUID } from 'crypto';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import type { PrismaInstance } from '../notes/note-record';
 import {
   describePlacement,
   emptyLookup,
-  loadPlacementLookup,
   type PlacementLookup,
 } from '../notes/placement/describe-placement';
-import { isPassableContent, noteDocCodes, versionMark } from '../notes/memory/note-lexical-index';
-import { MIN_EXCERPT_CHARS, RECHECK_PREFETCH } from './copilot-note-memory-config';
+import { MIN_EXCERPT_CHARS } from './copilot-note-memory-config';
 import { buildNoteContext, cutExcerpt, type NoteContextEntry } from './copilot-note-context';
-import { scoreNote, themeBonus } from './copilot-note-scoring';
+import { lazyRecheck, type Checked } from './copilot-note-recheck-reads';
 import type {
-  NoteCandidate,
   NoteMemoryDeps,
   NoteMemoryPlan,
   NoteMemorySelection,
@@ -39,162 +27,6 @@ import type {
 } from './copilot-note-memory';
 
 const log = createLogger('copilot-note-memory');
-
-/** A row as step 6 re-reads it. */
-interface RecheckRow {
-  id: string;
-  workspaceId: number | null;
-  title: string;
-  content: string;
-  version: string | null;
-  updatedAt: Date;
-  themeId: number | null;
-  categoryId: number | null;
-  folderId: number | null;
-  taskLinks?: { taskId: number }[];
-}
-
-/** A candidate that passed the re-check. */
-interface Checked {
-  row: RecheckRow;
-  queryCodes: Int32Array | null;
-}
-
-/**
- * Where the stage-2 per-placement "記憶に使わない" exclusion (NoteMemoryExclusion,
- * design Q1 (b)) plugs in.
- * TODO: Check NoteMemoryExclusion here once stage 2 adds it; until then nothing is excluded by placement.
- */
-function excludedByPlacement(
-  _row: Pick<RecheckRow, 'themeId' | 'categoryId' | 'folderId'>,
-): boolean {
-  return false;
-}
-
-/** Step 6's read of one batch: id + workspace, with the link to this task when there is one. */
-async function readRows(
-  db: PrismaInstance,
-  ids: string[],
-  ws: number | null,
-  taskId: number | undefined,
-): Promise<RecheckRow[]> {
-  return (await db.note.findMany({
-    where: { id: { in: ids }, workspaceId: ws },
-    select: {
-      id: true,
-      workspaceId: true,
-      title: true,
-      content: true,
-      version: true,
-      updatedAt: true,
-      themeId: true,
-      categoryId: true,
-      folderId: true,
-      ...(taskId ? { taskLinks: { where: { taskId }, select: { taskId: true } } } : {}),
-    },
-  })) as RecheckRow[];
-}
-
-function mergeLookup(into: PlacementLookup, from: PlacementLookup): void {
-  for (const [id, row] of from.themes) into.themes.set(id, row);
-  for (const [id, row] of from.categories) into.categories.set(id, row);
-  for (const [id, row] of from.folders) into.folders.set(id, row);
-}
-
-/** Step 5's order over what has not been dropped: task notes up to their cap, then keyword notes. */
-function budgetPlan(
-  candidates: NoteCandidate[],
-  plan: NoteMemoryPlan,
-  results: Map<string, Checked | null>,
-): NoteCandidate[] {
-  const out: NoteCandidate[] = [];
-  let taskTaken = 0;
-  for (const c of candidates) {
-    if (out.length >= plan.limits.maxNotes) break;
-    if (results.get(c.id) === null) continue;
-    if (c.kind === 'task' && taskTaken >= plan.limits.maxTaskNotes) continue;
-    out.push(c);
-    if (c.kind === 'task') taskTaken += 1;
-  }
-  return out;
-}
-
-/** (a)–(d) for one candidate against its re-read row. */
-function check(
-  c: NoteCandidate,
-  row: RecheckRow | undefined,
-  plan: NoteMemoryPlan,
-  lookup: PlacementLookup,
-): Checked | null {
-  if (!row || (row.workspaceId ?? null) !== plan.ws) return null;
-  if (!isPassableContent(row.content) || excludedByPlacement(row)) return null;
-  if (c.kind === 'task') {
-    return (row.taskLinks ?? []).length > 0 ? { row, queryCodes: c.queryCodes } : null;
-  }
-  if (!plan.index) return null; // keyword candidates only exist with an index
-  const sameText = versionMark(row) === c.mark;
-  const bonus = themeBonus(row, plan.taskThemeId, lookup);
-  if (sameText && bonus === c.bonus) return { row, queryCodes: c.queryCodes };
-  // The text or the effective theme changed since the selection: measure again.
-  const docCodes = sameText && c.codes ? c.codes : noteDocCodes(row.title, row.content);
-  const rescored = scoreNote(plan.queries, docCodes, plan.index, bonus);
-  return rescored.score >= plan.limits.threshold ? { row, queryCodes: rescored.queryCodes } : null;
-}
-
-/** Steps 5–6: re-read and check in budget order until the plan holds. */
-async function recheck(
-  db: PrismaInstance,
-  plan: NoteMemoryPlan,
-  deps: NoteMemoryDeps,
-): Promise<{ chosen: Checked[]; lookup: PlacementLookup; reads: number }> {
-  const rows = new Map<string, RecheckRow>();
-  const fetched = new Set<string>();
-  const results = new Map<string, Checked | null>();
-  const lookup = emptyLookup();
-  let reads = 0;
-  for (;;) {
-    const current = budgetPlan(plan.candidates, plan, results);
-    const unread = current.filter((c) => !fetched.has(c.id));
-    const batch = unread.slice(0, Math.max(0, RECHECK_PREFETCH - fetched.size));
-    // Past the shared budget a candidate is never confirmed, so it is never passed.
-    for (const c of unread.slice(batch.length)) results.set(c.id, null);
-    if (batch.length > 0) {
-      if (reads === 0) await deps.beforeRecheck?.(current.map((c) => c.id));
-      const found = await readRows(
-        db,
-        batch.map((c) => c.id),
-        plan.ws,
-        plan.taskId,
-      );
-      for (const c of batch) fetched.add(c.id);
-      for (const r of found) rows.set(r.id, r);
-      reads += 1;
-      const ids = (key: 'themeId' | 'categoryId' | 'folderId') =>
-        found.flatMap((r) => (r[key] != null ? [r[key] as number] : []));
-      mergeLookup(
-        lookup,
-        await loadPlacementLookup(db, {
-          themeIds: [...ids('themeId'), ...(plan.taskThemeId !== null ? [plan.taskThemeId] : [])],
-          categoryIds: ids('categoryId'),
-          folderIds: ids('folderId'),
-        }),
-      );
-    }
-    let droppedAny = false;
-    for (const c of current) {
-      if (results.has(c.id)) {
-        if (results.get(c.id) === null) droppedAny = true;
-        continue;
-      }
-      const checked = check(c, rows.get(c.id), plan, lookup);
-      results.set(c.id, checked);
-      if (!checked) droppedAny = true;
-    }
-    if (!droppedAny) {
-      return { chosen: current.map((c) => results.get(c.id) as Checked), lookup, reads };
-    }
-  }
-}
 
 /** Step 7 and the block's headings: excerpts within the budget, placement names. */
 function toEntries(
@@ -244,10 +76,12 @@ export async function finalizeNoteMemory(
 ): Promise<NoteMemorySelection> {
   const started = performance.now();
   const db = deps.db ?? prisma;
-  const { chosen, lookup, reads } =
-    plan.candidates.length > 0
-      ? await recheck(db, plan, deps)
-      : { chosen: [], lookup: emptyLookup(), reads: 0 };
+  let chosen: Checked[] = [];
+  let lookup = emptyLookup();
+  let reads = 0;
+  if (plan.candidates.length > 0) {
+    ({ chosen, lookup, reads } = await lazyRecheck(db, plan, plan.taskThemeId, deps));
+  }
   const pairs = toEntries(chosen, plan, lookup);
   const elapsedMs = plan.planMs + (performance.now() - started);
   log.info(
