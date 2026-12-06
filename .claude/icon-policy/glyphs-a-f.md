@@ -11,6 +11,7 @@ Part of `.claude/ICON_POLICY.md` §3 (ESTABLISHED MEANINGS), split alphabeticall
 | `CopyCheck`               | 一括選択モード（複数タスク/サブタスクの一括操作。旧 `ListChecks` — `ListTodo`＝サブタスクと視覚的に紛らわしいため 2026-07 に移行） |
 | `CheckCircle2`            | 完了したワークフロータブ                 |
 | `FolderOpen`              | 汎用フォルダ（ディレクトリ選択・ログ等） |
+| `FolderInput`             | ノートの自動フォルダ整理（「フォルダに整理」, nav78 §3.7） |
 | `CalendarRange`           | スケジュールグループ (nav: habitsAchievements umbrella) |
 | `Folders`                 | カテゴリ一覧ページヘッダー               |
 | `BarChart2`               | 知識の成長トレンドチャートヘッダー       |

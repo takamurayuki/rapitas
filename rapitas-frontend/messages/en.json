@@ -1622,6 +1622,22 @@
         "failed": "The request failed. Please try again."
       }
     },
+    "noteMemory": {
+      "title": "Give ラピ your notes",
+      "description": "When on, ラピ is given the notes linked to the task and notes related to what you say, and answers with them. The notes given are listed under the reply as \"Notes given for this answer\".",
+      "offNote": "Turning this off only stops notes being given from now on. Earlier replies and their sources stay; to remove what past conversations contain, delete the conversation.",
+      "srLabel": "Give ラピ your notes",
+      "loadError": "Could not load the setting; showing the default (on).",
+      "saveError": "Could not save. Please try again."
+    },
+    "noteOrganizeSchedule": {
+      "title": "Organize notes into folders regularly",
+      "description": "When on, notes not linked to a task are sorted into folders automatically, at most once a day. Notes a person placed, or placed on a theme or category, are not moved. Off by default.",
+      "resultNote": "The result shows as \"Last organize\" the next time you open the notes screen (no notification).",
+      "srLabel": "Organize notes into folders regularly",
+      "loadError": "Could not load the setting; showing the default (off).",
+      "saveError": "Could not save. Please try again."
+    },
     "userDatabaseCard": {
       "title": "Use your own database",
       "description": "Keep your data in your own PostgreSQL (Supabase or similar). Unset, data stays on this device as before.",
@@ -5897,6 +5913,11 @@
     "copyReply": {
       "copy": "Copy reply",
       "copied": "Copied"
+    },
+    "noteRefs": {
+      "heading": "Notes given for this answer",
+      "unavailable": "Unavailable note",
+      "untitled": "(Untitled note)"
     }
   },
   "intelligence": {
@@ -6341,6 +6362,26 @@
       "save": "Save this",
       "cancel": "Cancel",
       "sourceLabel": "Converted Markdown"
+    },
+    "organize": {
+      "regionLabel": "Automatic folder organizing",
+      "button": "Organize into folders",
+      "running": "Organizing…",
+      "result": "Moved {moved} notes and created {created} folders",
+      "movedList": "Moved notes",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(Untitled)",
+      "leftover": "The rest will be handled in the next run.",
+      "lastRun": "Last organize ({date}): moved {moved} notes and created {created} folders.",
+      "lastRunFailed": "The last organize ({date}) did not complete.",
+      "lastRunFailedCounts": "The last organize ({date}) did not complete (moved {moved} notes and created {created} folders).",
+      "aborted": "Organizing stopped partway because writes kept failing.",
+      "abortedOther": "Organizing stopped partway.",
+      "abortedResult": "Before it stopped, {moved} notes were moved and {created} folders created.",
+      "lastRunRunning": "Organizing is in progress (started {date}).",
+      "busy": "Organizing is already in progress. Please try again when it finishes.",
+      "failed": "Could not organize into folders.",
+      "close": "Close"
     }
   },
   "logs": {

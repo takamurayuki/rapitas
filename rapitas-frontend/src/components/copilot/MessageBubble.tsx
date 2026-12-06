@@ -18,6 +18,7 @@ import { ReceivedStamp, stampGlyphFor } from '@/components/ui/chat';
 import { AnalysisResultCard, TierBadge } from './CopilotChatComponents';
 import { SaveToNoteButton } from './SaveToNoteButton';
 import { CopyReplyButton } from './CopyReplyButton';
+import { NoteReferenceChips } from '@/components/note-references';
 
 /**
  * Single chat message bubble with optional action buttons.
@@ -79,6 +80,8 @@ export function MessageBubble({
             <MarkdownView content={msg.content} density="chat" />
           </div>
         )}
+        {/* The notes she was given for this reply, under it (nav78 §2.5). */}
+        {isTextReply && <NoteReferenceChips references={msg.references} />}
         {isTextReply && <CopyReplyButton text={msg.content} className="absolute right-1 top-1" />}
         {/* Read once her answer came back (nav63); never on a failed send. */}
         {isUser && msg.readAs && !msg.failed && (

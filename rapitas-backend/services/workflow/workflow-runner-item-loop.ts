@@ -34,6 +34,7 @@ import { guardQueueWrites } from './workflow-runner-queue-guard';
 import { settlePlanCreated } from './workflow-runner-plan-approval';
 import { settleHeldOrFailedAdvance } from './workflow-runner-hold-result';
 import type { ActiveExecution } from './workflow-runner.types';
+import { isPostSaveRelease, settlePostSaveRelease } from './verify-post-save-wait';
 import { deferVerifyItem, VERIFY_SETTLE_HARD_CAP_MS } from './workflow-runner-verify-settle';
 import {
   VERIFY_REVIEW_STATUS,
@@ -205,7 +206,8 @@ export async function runItemPhaseLoop(
           currentStatus,
         );
         if (abortController.signal.aborted) return null;
-        return { completion: raceWorkflowAdvance(orchestrator, item.taskId, phaseTimeoutMs) };
+        const race = { phase: currentStatus };
+        return { completion: raceWorkflowAdvance(orchestrator, item.taskId, phaseTimeoutMs, race) };
       },
     );
     if (!dispatch) break;
@@ -215,6 +217,19 @@ export async function runItemPhaseLoop(
       break;
     }
     if (await handOffAfterAdvance(claim, item.taskId)) break;
+    // Task 1803: still publishing past the post-save limit — free the slot, never retry.
+    if (isPostSaveRelease(result)) {
+      await settlePostSaveRelease({
+        queue,
+        item,
+        phase: currentStatus,
+        result,
+        broadcast: deps.broadcastItemUpdate,
+        // The queue-driven subtask path notifies the parent only on an in-loop completion.
+        onRunFinished: () => propagateSubtaskCompletion(item.taskId, task.parentId),
+      });
+      break;
+    }
     if (result.superseded) {
       if (await queue.updateStatus(item.id, 'queued', { currentPhase: result.status })) {
         deps.broadcastItemUpdate(item.id, item.taskId, 'execution_requeued', result.status);
