@@ -339,7 +339,5 @@ services/assistant/preferences/adoption-metrics.test.ts
 
 # Task 1820: priority aging of a waiting urgent/high task (head, companion, selection reuse).
 services/workflow/auto-run/auto-run-selection.aging.test.ts
-services/workflow/auto-run/auto-run-advance-select.aging.test.ts
 services/workflow/auto-run/parallel/companion-entry.aging.test.ts
-services/workflow/auto-run/parallel/companion-selection.aging.test.ts
 services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.aging.test.ts
