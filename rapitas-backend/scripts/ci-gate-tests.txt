@@ -296,3 +296,6 @@ services/assistant/lessons-source.test.ts
 # does not generate, so they are listed in sqlite-compat-tests.txt
 services/assistant/preferences/preference-budget.test.ts
 
+
+# Task 1813: gate lists keep both lines when two tasks append side by side (real git).
+services/workflow/auto-run/manifest-merge.git.test.ts
