@@ -4,7 +4,8 @@
  * Shared plumbing for the folder organizer's scenario tests: run the
  * organizer against an in-memory database, read the run record and the
  * placement columns back, and wrap a database so chosen note writes throw
- * (the "書き込み層を差し替える" injection of §4.2 conditions 7 and 8).
+ * (the "書き込み層を差し替える" injection of §4.2 conditions 7 and 8) or run
+ * a hook first (another writer's change between a check and a write).
  *
  * The test files mock config/database themselves (mock.module paths are
  * relative to the test file); this module only takes the database.
@@ -64,6 +65,41 @@ export function failingWrites(db: Stage1Db, failing: (noteId: string) => boolean
     },
   };
   const view: Record<string, unknown> = { ...inner, note: wrappedNote };
+  view.$transaction = async (arg: unknown) =>
+    (inner.$transaction as (a: unknown) => Promise<unknown>)(
+      typeof arg === 'function'
+        ? (_tx: unknown) => (arg as (t: unknown) => Promise<unknown>)(view)
+        : arg,
+    );
+  return view as unknown as PrismaInstance;
+}
+
+/** A hook around one delegate method: `next` runs the real call. */
+export type DelegateHook = (args: Row, next: (args: Row) => Promise<unknown>) => Promise<unknown>;
+
+/**
+ * A database view whose chosen delegate methods run through hooks, inside
+ * transactions too — the "書き込み層を差し替える" way to put another writer's
+ * change between a check and the write that relies on it.
+ *
+ * @param db - The in-memory database / データベース
+ * @param hooks - table → method → hook / 差し込み
+ * @returns The view / 差し替えたクライアント
+ */
+export function hookedDb(
+  db: Stage1Db,
+  hooks: Record<string, Record<string, DelegateHook>>,
+): PrismaInstance {
+  const inner = db.prisma as Record<string, unknown>;
+  const view: Record<string, unknown> = { ...inner };
+  for (const [table, methods] of Object.entries(hooks)) {
+    const delegate = inner[table] as Record<string, (args: Row) => Promise<unknown>>;
+    const wrapped: Record<string, unknown> = { ...delegate };
+    for (const [name, hook] of Object.entries(methods)) {
+      wrapped[name] = (args: Row) => hook(args, (a) => delegate[name](a));
+    }
+    view[table] = wrapped;
+  }
   view.$transaction = async (arg: unknown) =>
     (inner.$transaction as (a: unknown) => Promise<unknown>)(
       typeof arg === 'function'

@@ -1,22 +1,18 @@
 /**
  * notes-stage1-db
  *
- * An in-memory stand-in for the Prisma delegates the notes stage-1 services
- * use (Note, NoteTaskLink, NoteFolder, Task, Theme, Category,
- * TaskDeliverableCompletion, WorkflowFile, NoteMigrationMarker, the
- * TaskCompanion / AssistantAction rows a roadmap commit leaves, and the folder
- * organizer's NoteAutoOrganization / NoteOrganizeRun / NoteOrganizeCarryover
- * plus UserSettings), with the semantics those services rely on:
+ * An in-memory stand-in for the Prisma delegates the notes services use (the note,
+ * folder, task, theme and category tables, the stage-1 records and the folder
+ * organizer's tables — see TABLES), with the semantics those services rely on:
  *
- * - `where` matches on equality (NULL only matches NULL), plus the operators
- *   the services use (in, notIn, not, contains, startsWith, lt/lte/gt/gte,
- *   OR / AND / NOT, `taskLinks.some` / `taskLinks.none`, a 1-1 relation `null`).
- * - `create` throws P2002 on a taken key; `updateMany` / `deleteMany` return
- *   how many rows the condition hit.
+ * - `where`: equality (NULL only matches NULL), in / notIn / not / contains /
+ *   startsWith / lt..gte, OR / AND / NOT, `taskLinks.some|none`, a 1-1 relation
+ *   `null`, a note's `autoOrganization.is`, and `notes.some|none` on a holder.
+ * - `create` throws P2002 on a taken key; `updateMany` / `deleteMany` return counts.
  * - `@updatedAt` is stamped unless the write names `updatedAt` itself.
  * - The schema's onDelete rules (Cascade / SetNull) are applied on delete.
- * - `$transaction(fn)` rolls every table back when `fn` throws, so atomicity
- *   is testable as behaviour. The array form runs the operations in order.
+ * - `$transaction(fn)` rolls every table back when `fn` throws (the array form runs
+ *   in order); `concurrently` applies another writer's commit that survives that.
  *
  * Not a general Prisma fake: only what these services call.
  */
@@ -128,6 +124,13 @@ const DEFAULTS: Partial<Record<TableName, Row>> = {
   userSettings: { workspaceId: null, defaultCategoryId: null },
 };
 
+/** Tables whose `notes` relation filter (`some` / `none`) is supported, by the note column. */
+const NOTE_HOLDERS: Partial<Record<TableName, string>> = {
+  noteFolder: 'folderId',
+  category: 'categoryId',
+  theme: 'themeId',
+};
+
 const STAMPS_UPDATED_AT = new Set<TableName>(['note', 'task', 'noteFolder', 'theme', 'category']);
 const AUTO_ID = new Set<TableName>([
   'noteTaskLink',
@@ -205,6 +208,19 @@ export function createStage1Db(seed: Partial<Record<TableName, Row[]>> = {}) {
     if (table === 'taskDeliverableCompletion' && key === 'task') {
       const task = state.task.find((t) => t.id === row.taskId);
       return !!task && matches('task', task, expected as Where);
+    }
+    if (table === 'note' && key === 'autoOrganization') {
+      const rec = state.noteAutoOrganization.find((r) => r.noteId === row.id);
+      const rel = expected as { is?: Where | null };
+      if (rel.is === null) return !rec;
+      return !!rec && matches('noteAutoOrganization', rec, rel.is ?? {});
+    }
+    const holder = NOTE_HOLDERS[table];
+    if (holder && key === 'notes') {
+      const rel = expected as { some?: Where; none?: Where };
+      const hit = (w: Where) =>
+        state.note.some((n) => n[holder] === row.id && matches('note', n, w));
+      return rel.none !== undefined ? !hit(rel.none) : hit(rel.some ?? {});
     }
     return undefined;
   };
@@ -444,16 +460,25 @@ export function createStage1Db(seed: Partial<Record<TableName, Row[]>> = {}) {
     >;
 
   const prisma: Record<string, unknown> = Object.fromEntries(TABLES.map((t) => [t, delegate(t)]));
+  const open: Record<TableName, Row[]>[] = [];
   prisma.$transaction = async (arg: unknown) => {
     calls.push('$transaction');
     if (Array.isArray(arg)) return Promise.all(arg);
     const snapshot = clone();
+    open.push(snapshot);
     try {
       return await (arg as (tx: unknown) => Promise<unknown>)(prisma);
     } catch (error) {
       state = snapshot;
       throw error;
+    } finally {
+      open.splice(open.indexOf(snapshot), 1);
     }
+  };
+  // Another writer's committed change: applied to the live rows and to every open
+  // transaction's rollback copy, so a rollback here does not undo it.
+  const concurrently = (change: (rows: (t: TableName) => Row[]) => void) => {
+    for (const s of [state, ...open]) change((t) => s[t]);
   };
 
   for (const t of TABLES) for (const row of seed[t] ?? []) state[t].push(fillDefaults(t, row));
@@ -464,6 +489,7 @@ export function createStage1Db(seed: Partial<Record<TableName, Row[]>> = {}) {
     find: (t: TableName, where: Where) => state[t].find((r) => matches(t, r, where)),
     calls,
     hooks,
+    concurrently,
     tick,
     now: () => new Date(clock),
   };
