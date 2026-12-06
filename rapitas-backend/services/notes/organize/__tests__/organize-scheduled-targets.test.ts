@@ -11,7 +11,9 @@
  * the folder list — ids and names — included). §4.2-6 continues across the
  * thinning: a partial scheduled run's move_cap carry-overs wait out the 24
  * hours and go into the same folder id on the next run allowed — even
- * where an ordinary assignment would not decide (two folders fit alike).
+ * where an ordinary assignment would not decide (two folders fit alike) —
+ * and the next run allowed after that, with nothing done in between, moves
+ * and creates nothing (§4.2-5(c)).
  *
  * mock.module is process-global — run this file with --isolate.
  */
@@ -224,6 +226,20 @@ describe('§4.2-6 carry-overs across the scheduled thinning', () => {
     );
     expect(inFolder(db, own)).toEqual(ids('G', 2, 4));
     expect(carry()).toHaveLength(0);
+    expect(folderList()).toEqual(folders);
+
+    // §4.2-5(c) with nothing done in between: the next run allowed (25 hours on)
+    // moves and creates nothing, and every placement and the folder list stay.
+    const settled = placements(db);
+    expect((await tick(25)).get(null)).toBe('ran');
+    expect(db.rows('noteOrganizeRun')).toHaveLength(3);
+    expect(lastRun(db)).toMatchObject({
+      trigger: 'scheduled',
+      status: 'succeeded',
+      movedCount: 0,
+      createdFolders: 0,
+    });
+    expect(placements(db)).toEqual(settled);
     expect(folderList()).toEqual(folders);
   });
 });
