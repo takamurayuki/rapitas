@@ -8,7 +8,7 @@
  */
 import type { PrismaClient } from '../../../../../generated/prisma-postgres';
 import type { ScopeOverlapContext } from '../../auto-run-selection-types';
-import { hasScopeOverlap, overlappingFiles } from '../../auto-run-scope-overlap';
+import { hasScopeOverlap, openPrFilesExcept, overlappingFiles } from '../../auto-run-scope-overlap';
 import { fetchSelectionCandidates } from '../../tick/candidate-query';
 import { isParkedItemStillHeld, readParkedItems, type ParkInputDeps } from '../parked-item';
 import type { PlanReader } from './solo-wait-observe';
@@ -128,8 +128,11 @@ export async function findSoloBlocker(
   const scope = ctx.scopeOverlap;
   if (scope && task.status !== 'in-progress') {
     const planFiles = await scope.getPlanFiles(taskId);
-    if (hasScopeOverlap(planFiles, scope.openPrFiles)) {
-      const files = overlappingFiles(planFiles, scope.openPrFiles).slice(0, MAX_RECORDED_FILES);
+    if (hasScopeOverlap(planFiles, openPrFilesExcept(scope, taskId))) {
+      const files = overlappingFiles(planFiles, openPrFilesExcept(scope, taskId)).slice(
+        0,
+        MAX_RECORDED_FILES,
+      );
       return { condition: 'open_pr_overlap', detail: { files } };
     }
   }

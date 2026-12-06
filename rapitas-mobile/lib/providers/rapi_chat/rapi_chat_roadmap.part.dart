@@ -137,8 +137,14 @@ mixin _RapiRoadmapOps on _RapiChatBase {
 
   /// 「やめる」：作成前のカードを下げる（何も作っていない）
   void cancelRoadmap(int messageId) {
-    final phase = _roadmapOf(messageId)?.phase;
+    final card = _roadmapOf(messageId);
+    final phase = card?.phase;
     if (phase != RapiRoadmapPhase.questions && phase != RapiRoadmapPhase.ready) return;
+    // 作成前に利用者が下げた計画は断り。サーバーが記録できた提案だけ伝える
+    final proposalId = proposalIdOf(card?.draft);
+    if (proposalId != null) {
+      notifyProposal(ref.read(assistantServiceProvider), proposalId, 'declined');
+    }
     state = state.copyWith(
         messages: state.messages.where((m) => m.id != messageId).toList());
   }
@@ -156,6 +162,12 @@ mixin _RapiRoadmapOps on _RapiChatBase {
     _setRoadmap(messageId, card.copyWith(phase: RapiRoadmapPhase.committing, error: null));
     try {
       final result = await ref.read(assistantServiceProvider).roadmapCommit(card.confirmedDraft);
+      final proposalId = proposalIdOf(card.draft);
+      final made = result.taskIds.map(int.tryParse).whereType<int>().toList();
+      if (proposalId != null && made.isNotEmpty) {
+        notifyProposal(ref.read(assistantServiceProvider), proposalId, 'adopted',
+            taskIds: made);
+      }
       _refreshAfterRoadmap(card);
       _setRoadmap(
           messageId,

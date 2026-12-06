@@ -12,7 +12,7 @@
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import type { ParallelFilter, ParallelRejection } from './parallel/parallel-types';
 import type { ScopeOverlapContext, SelectionResult } from './auto-run-selection-types';
-import { hasScopeOverlap } from './auto-run-scope-overlap';
+import { hasScopeOverlap, openPrFilesExcept } from './auto-run-scope-overlap';
 import { pickWithParallelFilter } from './auto-run-selection-parallel';
 import {
   PARKED_CLAIM_LOST,
@@ -65,7 +65,10 @@ export async function pickWithScopeOverlap(
         candidate.status === 'in-progress'
           ? []
           : await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length === 0 || !hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
+      if (
+        planFiles.length === 0 ||
+        !hasScopeOverlap(planFiles, openPrFilesExcept(scopeOverlap, candidate.id))
+      ) {
         const hit = { found: true as const, taskId: candidate.id };
         return deferred.length > 0 ? { ...hit, deferred } : hit;
       }

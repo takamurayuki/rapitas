@@ -27,6 +27,29 @@ async function latestRunExecutionId(taskId: number): Promise<number | null> {
 }
 
 /**
+ * Run the gate as a recorded verification job (same inputs and record as the
+ * verifier's own run-verification), or null when the job path is unavailable.
+ */
+async function measureThroughJob(taskId: number, worktreePath: string) {
+  try {
+    const runner = await import('./verification-job-runner');
+    const { runId, cacheInputsBefore, keyBefore } = await runner.beginVerificationRun(
+      taskId,
+      worktreePath,
+    );
+    return await runner.runVerificationGateAndRecord(
+      taskId,
+      runId,
+      worktreePath,
+      cacheInputsBefore,
+      keyBefore,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Measure the worktree and render the GROUND TRUTH block.
  *
  * GROUND TRUTH: the verifier was observed FABRICATING "全テスト通過 224/224" for
@@ -66,17 +89,22 @@ export async function buildGroundTruthBlock(p: {
       acceptanceCriteria: taskRowForGate?.acceptanceCriteria ?? null,
       description: task.description,
     });
-    const measured = await runAutomatedVerification(worktreePath, {
-      planContent: planForGate ?? undefined,
-      preferredBaseBranch: p.preferredBaseBranch,
-      taskId,
-      acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
-      taskText: `${task.title}\n${task.description ?? ''}`,
-      // NOTE: Same expression as the enforced gate (verification-gate.ts), so
-      // coverage / red-state are measured here too and a below-tier relief
-      // (task 1589) rests on the same check set the gate would run.
-      requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
-    }).catch(() => null);
+    // NOTE: measured as a recorded verification job, so the verifier's own run on
+    // the same code reuses it instead of running the gate again (2026-12-07).
+    const viaJob = await measureThroughJob(taskId, worktreePath);
+    const measured =
+      viaJob ??
+      (await runAutomatedVerification(worktreePath, {
+        planContent: planForGate ?? undefined,
+        preferredBaseBranch: p.preferredBaseBranch,
+        taskId,
+        acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
+        taskText: `${task.title}\n${task.description ?? ''}`,
+        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
+        // coverage / red-state are measured here too and a below-tier relief
+        // (task 1589) rests on the same check set the gate would run.
+        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
+      }).catch(() => null));
     if (!measured) return '';
     // NOTE: Kept server-side as raw data so the adversarial jury can read
     // the measurement without the verifier's own prose (independence).
