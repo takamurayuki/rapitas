@@ -14,6 +14,7 @@ import assistantCleanupRoute from './assistant-cleanup.routes';
 import assistantCompanionRoute from './assistant-companion.routes';
 import assistantCriteriaRoute from './assistant-criteria.routes';
 import assistantIntakeRoute from './assistant-intake.routes';
+import assistantPreferencesRoute from './assistant-preferences.routes';
 import assistantProfileRoute from './assistant-profile.routes';
 import assistantQueryRoute from './assistant-query.routes';
 import assistantResearchRoute from './assistant-research.routes';
@@ -40,6 +41,7 @@ export const aiDomainRoutes = new Elysia()
   .use(assistantCompanionRoute)
   .use(assistantCriteriaRoute)
   .use(assistantIntakeRoute)
+  .use(assistantPreferencesRoute)
   .use(assistantProfileRoute)
   .use(assistantQueryRoute)
   .use(assistantResearchRoute)

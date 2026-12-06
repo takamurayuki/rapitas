@@ -102,3 +102,4 @@ src/app/claude-md-generator/_hooks/__tests__/useSpecReview.test.ts
 src/app/claude-md-generator/_hooks/__tests__/useWizard-contract.test.ts
 src/app/claude-md-generator/_utils/__tests__/review-rounds.test.ts
 src/__tests__/static-export-routes.test.ts
+src/feature/settings/components/rapi-profile/RapiLearnedCard.test.tsx

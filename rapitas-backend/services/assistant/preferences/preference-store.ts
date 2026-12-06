@@ -36,6 +36,8 @@ export interface PreferenceOptions {
   db?: Pick<typeof prisma, 'knowledgeEntry' | '$transaction'>;
   /** Runs between the read and the write; tests use it to interleave. */
   afterRead?: () => Promise<void>;
+  /** The text the user was looking at; confirm / correct are `stale` if it differs. */
+  expectedContent?: string;
 }
 
 /** Outcome of storing one candidate. */
@@ -151,12 +153,28 @@ async function readOwned(db: NonNullable<PreferenceOptions['db']>, id: number) {
   return row && isLearnedPreference(row) ? row : null;
 }
 
+// An archived row is never injected, so reporting success would be false; a
+// removed one must never be brought back by a late confirm or correct.
+const isGone = (row: { forgettingStage: string; validationStatus: string }) =>
+  row.forgettingStage === 'archived' || row.validationStatus === 'rejected';
+
+const isOutdated = (row: { content: string }, opts: PreferenceOptions) =>
+  opts.expectedContent !== undefined && opts.expectedContent !== row.content;
+
+// NOTE: repeats isGone in the write itself — a removal can land after the read.
+const stillAsRead = (id: number, content: string) => ({
+  id,
+  content,
+  forgettingStage: { not: 'archived' },
+  validationStatus: { not: 'rejected' },
+});
+
 /**
  * Record that the user agreed with the text as it is now.
  *
  * @param id - Preference row id / 好みの行 id
  * @param opts - Client and test hook / クライアントとテスト用フック
- * @returns ok, not_found, or stale when the text changed meanwhile / 結果
+ * @returns ok, not_found (also removed or archived), or stale when the text changed / 結果
  * @throws When the database cannot be read or written / DB の読み書きに失敗した場合
  */
 export async function confirmPreference(
@@ -165,11 +183,11 @@ export async function confirmPreference(
 ): Promise<PreferenceWriteResult> {
   const db = opts.db ?? prisma;
   const row = await readOwned(db, id);
-  // An archived row is never injected, so reporting success would be false.
-  if (!row || row.forgettingStage === 'archived') return { status: 'not_found' };
+  if (!row || isGone(row)) return { status: 'not_found' };
+  if (isOutdated(row, opts)) return { status: 'stale' };
   await opts.afterRead?.();
   const { count } = await db.knowledgeEntry.updateMany({
-    where: { id, content: row.content, forgettingStage: { not: 'archived' } },
+    where: stillAsRead(id, row.content),
     data: {
       validationStatus: 'validated',
       validationMethod: confirmationMarker(row.content),
@@ -198,10 +216,11 @@ export async function correctPreference(
   const reason = contentError(next);
   if (reason) return { status: 'invalid', reason };
   const row = await readOwned(db, id);
-  if (!row || row.forgettingStage === 'archived') return { status: 'not_found' };
+  if (!row || isGone(row)) return { status: 'not_found' };
+  if (isOutdated(row, opts)) return { status: 'stale' };
   await opts.afterRead?.();
   const { count } = await db.knowledgeEntry.updateMany({
-    where: { id, content: row.content, forgettingStage: { not: 'archived' } },
+    where: stillAsRead(id, row.content),
     data: {
       title: titleOf(next),
       content: next,
