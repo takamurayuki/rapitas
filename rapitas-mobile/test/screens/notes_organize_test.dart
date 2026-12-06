@@ -99,6 +99,7 @@ void main() {
       failedCount: 10,
       deferredCount: 20,
       deferredReasons: {'aborted': 20},
+      errorSummary: 'aborted_after_consecutive_failures; move_failed:Error=10',
     );
     await _pump(tester, service);
     await tester.tap(find.byTooltip('フォルダに整理'));
@@ -108,6 +109,24 @@ void main() {
     expect(find.text('1件を移動し、フォルダを0件作りました'), findsNothing);
     expect(find.text('→ 雑記'), findsOneWidget);
     expect(find.text('残りは次回の整理で扱います'), findsOneWidget);
+  });
+
+  testWidgets('連続失敗以外で打ち切った実行（failed）は、原因を書き込みの失敗と言わない', (tester) async {
+    service.organizeResult = const OrganizeResult(
+      runId: 12,
+      status: 'failed',
+      moved: [OrganizeMovedNote(noteId: 'd1', title: '【ダミー】メモ', folderName: '雑記')],
+      createdFolders: [],
+      deferredCount: 2,
+      deferredReasons: {'aborted': 2},
+      errorSummary: 'run_failed:Error=1',
+    );
+    await _pump(tester, service);
+    await tester.tap(find.byTooltip('フォルダに整理'));
+    await tester.pumpAndSettle();
+    expect(find.text('整理を途中で打ち切りました'), findsOneWidget);
+    expect(find.textContaining('書き込みの失敗'), findsNothing);
+    expect(find.text('打ち切りまでに1件を移動し、フォルダを0件作りました'), findsOneWidget);
   });
 
   testWidgets('打ち切った前回の実行は、確定した件数と残りの案内を添えて出す', (tester) async {
@@ -166,7 +185,12 @@ void main() {
       'failedCount': 1,
       'deferredCount': 2,
       'deferredReasons': {'move_cap': 2},
+      'errorSummary': 'aborted_after_consecutive_failures; move_failed:Error=1',
     });
+    expect(r.errorSummary, 'aborted_after_consecutive_failures; move_failed:Error=1');
+    expect(r.stoppedByWriteFailures, isTrue);
+    expect(OrganizeResult.fromJson({'status': 'failed', 'errorSummary': 'run_failed:Error=1'}).stoppedByWriteFailures, isFalse);
+    expect(OrganizeResult.fromJson({'status': 'failed'}).stoppedByWriteFailures, isFalse);
     expect(r.moved.single.folderName, 'F');
     expect(r.createdFolders, ['F']);
     expect(r.hasLeftovers, isTrue);

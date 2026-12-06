@@ -52,6 +52,9 @@ class OrganizeResult with OrganizeLeftovers {
   final int deferredCount;
   final Map<String, int> deferredReasons;
 
+  /// 実行記録の errorSummary（失敗の種類と件数。問題が無ければ null）
+  final String? errorSummary;
+
   const OrganizeResult({
     required this.runId,
     required this.status,
@@ -61,7 +64,14 @@ class OrganizeResult with OrganizeLeftovers {
     this.failedCount = 0,
     this.deferredCount = 0,
     this.deferredReasons = const {},
+    this.errorSummary,
   });
+
+  /// 書き込みの連続失敗で打ち切った実行か（§3.5）。サーバーはこのときだけ errorSummary の先頭に
+  /// `aborted_after_consecutive_failures` を書く。予期しない例外での打ち切りや、errorSummary を
+  /// 返さない古いサーバーでは false（画面は原因を言わずに「途中で打ち切りました」とだけ出す）。
+  bool get stoppedByWriteFailures =>
+      (errorSummary ?? '').split('; ').first == 'aborted_after_consecutive_failures';
 
   factory OrganizeResult.fromJson(Map<String, dynamic> json) => OrganizeResult(
         runId: _int(json['runId']),
@@ -78,6 +88,7 @@ class OrganizeResult with OrganizeLeftovers {
         failedCount: _int(json['failedCount']),
         deferredCount: _int(json['deferredCount']),
         deferredReasons: _reasons(json['deferredReasons']),
+        errorSummary: json['errorSummary'] is String ? json['errorSummary'] as String : null,
       );
 }
 

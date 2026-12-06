@@ -6,7 +6,8 @@ import '../../providers/service_providers.dart';
 import '../../utils/date_formatter.dart';
 
 // ノート一覧の「フォルダに整理」（nav78 §3.7）：AppBar の操作、結果のシート、一覧の上の前回の表示。
-// 連続失敗で打ち切った実行（status が failed）は失敗として、打ち切りまでの件数と残りの案内を添えて見せる。
+// 打ち切った実行（status が failed）は失敗として、打ち切りまでの件数と残りの案内を添えて見せる。
+// 原因を「書き込みの失敗が続いた」と言うのは、サーバーの errorSummary がそう示すときだけ。
 // スマホのノート画面はフォルダを表示しない（一覧はフラット）ので、結果は移動先のフォルダ名で見せる。
 
 /// 結果の見出し「N件を移動し、フォルダをM件作りました」
@@ -15,6 +16,9 @@ String organizeResultHeadline(OrganizeResult r) =>
 
 /// 連続失敗で書き込みを打ち切った実行（status が failed。§3.5）の見出し
 const organizeAbortedText = '書き込みの失敗が続いたため、整理を途中で打ち切りました';
+
+/// それ以外の理由（予期しない例外など）で打ち切った実行の見出し。原因は言わない。
+const organizeAbortedOtherText = '整理を途中で打ち切りました';
 
 /// 打ち切りまでに確定した移動・作成の件数
 String organizeAbortedCounts(OrganizeResult r) =>
@@ -117,7 +121,7 @@ class OrganizeResultView extends StatelessWidget {
           children: [
             if (aborted) ...[
               Text(
-                organizeAbortedText,
+                result.stoppedByWriteFailures ? organizeAbortedText : organizeAbortedOtherText,
                 style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.error),
               ),
               const SizedBox(height: 4),
