@@ -83,6 +83,24 @@ const result = (status: BoundaryStatus, rows: BoundaryRow[] = [], na: BoundaryRo
   notApplicableRows: na,
 });
 
+// NOTE: Lines inside a ``` / ~~~ block (markers included) are blanked so an example heading or
+// table in a fence is not read as structure. An unclosed fence runs to the end, as in Markdown.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+const blankFencedLines = (lines: string[]): string[] => {
+  let open: string | null = null;
+  return lines.map((l) => {
+    if (open === null) {
+      const m = FENCE_OPEN.exec(l);
+      if (!m) return l;
+      open = m[1];
+      return '';
+    }
+    const t = l.trim();
+    if (t.length >= open.length && t.split('').every((c) => c === open![0])) open = null;
+    return '';
+  });
+};
+
 /**
  * Read the first `## 境界条件` (or `###`) table of a plan.
  *
@@ -91,7 +109,7 @@ const result = (status: BoundaryStatus, rows: BoundaryRow[] = [], na: BoundaryRo
  */
 export function parseBoundaryConditions(plan: string | null | undefined): BoundaryConditions {
   if (!plan) return result('absent');
-  const lines = plan.split(/\r?\n/);
+  const lines = blankFencedLines(plan.split(/\r?\n/));
   const level = (l: string) => /^(#{1,3})\s/.exec(l.normalize('NFKC'))?.[1].length ?? 0;
   const start = lines.findIndex(
     (l) => level(l) > 0 && norm(l.replace(/^#+/, '')) === norm(BOUNDARY_HEADING.slice(2)),

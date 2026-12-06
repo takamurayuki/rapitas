@@ -265,3 +265,38 @@ describe('a n/a cell must carry its reason', () => {
     });
   }
 });
+
+describe('fenced code blocks are neither heading, table nor section end', () => {
+  const ROW = '| a | b | c |';
+  for (const f of ['```', '~~~', '````']) {
+    const close = f;
+    test(`${f}: a heading and table only inside a fence are absent`, () => {
+      const p = `# 計画\n${f}\n${BOUNDARY_HEADING}\n${HEAD}\n${ROW}\n${close}\n`;
+      expect(parseBoundaryConditions(p).status).toBe('absent');
+    });
+    test(`${f}: a fenced example table before the real one is skipped`, () => {
+      const p = `${BOUNDARY_HEADING}\n${f}\n| 入力や状況 | 期待する振る舞い | 確かめるテストの名前 |\n| - | - | - |\n| x | y | z |\n${close}\n${HEAD}\n${ROW}`;
+      const r = parseBoundaryConditions(p);
+      expect(r.status).toBe('ok');
+      expect(r.rows.map((x) => x.condition)).toEqual(['a']);
+    });
+    test(`${f}: a fenced heading does not end the section`, () => {
+      const p = `${BOUNDARY_HEADING}\n${f}\n## 例\n${close}\n${HEAD}\n${ROW}`;
+      const r = parseBoundaryConditions(p);
+      expect(r.status).toBe('ok');
+      expect(r.rows.length).toBe(1);
+    });
+    test(`${f}: a fenced boundary heading before the real one is skipped`, () => {
+      const p = `${f}\n${BOUNDARY_HEADING}\n${close}\n${BOUNDARY_HEADING}\n${HEAD}\n${ROW}`;
+      expect(parseBoundaryConditions(p).rows.length).toBe(1);
+    });
+  }
+  test('an unclosed fence hides everything after it', () => {
+    const p = `${BOUNDARY_HEADING}\n\`\`\`\n${HEAD}\n${'| a | b | c |'}`;
+    expect(parseBoundaryConditions(p).status).toBe('invalid');
+  });
+  test('a shorter or different-char line does not close a fence', () => {
+    const p = `${BOUNDARY_HEADING}\n\`\`\`\`\n\`\`\`\n~~~\n${HEAD}\n| a | b | c |`;
+    expect(parseBoundaryConditions(p).status).toBe('invalid');
+  });
+});
