@@ -24,6 +24,7 @@ import {
   recordSessionActionUsage,
   flushPendingSessionRecomputes,
   pendingSessionRecomputeCount,
+  readTotals,
   type SessionTotalsDb,
 } from './session-cost-totals';
 
@@ -290,5 +291,151 @@ describe('updateSessionUsage', () => {
     const row = await base.agentSession.findUniqueOrThrow({ where: { id: s } });
     expect(row.totalLlmCallCount).toBe(3);
     expect(await totals(s)).toEqual({ cost: 3, tokens: 30 });
+  });
+});
+
+describe('usage reads that fail or return a non-array', () => {
+  type Read = 'own' | 'chain' | 'action';
+  const READS: Read[] = ['own', 'chain', 'action'];
+  const LABELS: Record<Read, string> = {
+    own: 'agentExecution.findMany(own)',
+    chain: 'agentExecution.findMany(chain)',
+    action: 'agentAction.findMany',
+  };
+  type ReadError = Error & { sessionId?: number; read?: string; code?: string };
+
+  /** Structural fake; `broken` replaces exactly ONE call (the `nth` of that read). */
+  const fakeDb = (
+    broken?: { read: Read; nth?: number; result: () => unknown },
+    ownRows: unknown[] = [
+      { id: 1, costUsd: 1, tokensUsed: 10, claudeSessionId: 'c1', startedAt: t(0) },
+    ],
+  ) => {
+    const calls: Read[] = [];
+    const state = { writes: 0 };
+    const answer = async (read: Read, rows: unknown[]) => {
+      const nth = calls.filter((c) => c === read).length;
+      calls.push(read);
+      const hit = broken?.read === read && nth === (broken.nth ?? 0);
+      return (hit ? await broken.result() : rows) as never;
+    };
+    const fake: SessionTotalsDb = {
+      agentExecution: {
+        findMany: ({ where }) =>
+          'sessionId' in where ? answer('own', ownRows) : answer('chain', []),
+      },
+      agentAction: { findMany: () => answer('action', []) },
+      agentSession: {
+        updateMany: async () => {
+          state.writes += 1;
+          return { count: 1 };
+        },
+        update: async () => ({}),
+      },
+    };
+    return { fake, calls, state };
+  };
+
+  const caught = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: unknown) => e as ReadError,
+    );
+
+  const expectReadError = (err: ReadError | null, read: Read, detail: string) => {
+    expect(err?.name).toBe('SessionUsageReadError');
+    expect(err?.sessionId).toBe(5);
+    expect(err?.read).toBe(LABELS[read]);
+    expect(err?.message).toBe(
+      `[session-cost] usage read failed: session=5 read=${LABELS[read]}: ${detail}`,
+    );
+  };
+
+  const drain = async () => {
+    await flushPendingSessionRecomputes();
+    expect(pendingSessionRecomputeCount()).toBe(0);
+  };
+
+  test('empty usage arrays are zero totals, not an error', async () => {
+    const none = fakeDb(undefined, []);
+    expect(await readTotals(none.fake, 5)).toEqual({ totalCostUsd: 0, totalTokensUsed: 0 });
+    // An empty chain / action result next to own rows is just as valid.
+    const own = fakeDb();
+    expect(await readTotals(own.fake, 5)).toEqual({ totalCostUsd: 1, totalTokensUsed: 10 });
+    expect(own.calls).toEqual(READS);
+  });
+
+  test('a non-array usage read is one SessionUsageReadError', async () => {
+    const values: Array<[unknown, string]> = [
+      [undefined, 'undefined'],
+      [null, 'null'],
+      [{}, 'object'],
+      ['rows', 'string'],
+    ];
+    for (const [i, read] of READS.entries()) {
+      for (const [value, type] of values) {
+        const { fake, calls } = fakeDb({ read, result: () => value });
+        const err = await caught(readTotals(fake, 5));
+        expectReadError(err, read, `expected an array, got ${type}`);
+        expect(calls).toEqual(READS.slice(0, i + 1));
+      }
+    }
+  });
+
+  test('a session without CLI ids issues no chain read', async () => {
+    const { fake, calls } = fakeDb(undefined, [
+      { id: 1, costUsd: 1, tokensUsed: 10, claudeSessionId: null, startedAt: t(0) },
+    ]);
+    await readTotals(fake, 5);
+    expect(calls).toEqual(['own', 'action']);
+  });
+
+  test('a rejected usage read keeps its original message', async () => {
+    for (const [i, read] of READS.entries()) {
+      const cause = Object.assign(new Error('トランザクションを開始できません'), { code: 'P2028' });
+      const { fake, calls } = fakeDb({ read, result: () => Promise.reject(cause) });
+      const err = await caught(readTotals(fake, 5));
+      expectReadError(err, read, 'トランザクションを開始できません');
+      expect(err?.cause).toBe(cause);
+      expect(err?.code).toBe('P2028');
+      expect(calls).toEqual(READS.slice(0, i + 1));
+    }
+  });
+
+  test('a non-Error rejection keeps its text', async () => {
+    const { fake } = fakeDb({ read: 'action', result: () => Promise.reject('socket closed') });
+    const err = await caught(readTotals(fake, 5));
+    expectReadError(err, 'action', 'socket closed');
+    expect(err?.cause).toBe('socket closed');
+    expect(err?.code).toBeUndefined();
+  });
+
+  // Both ways a read can break: a non-array result and a rejection.
+  const BREAKAGES = [() => 'rows', () => Promise.reject(new Error('down'))];
+
+  test('a broken first read writes no totals and leaves one retry', async () => {
+    for (const read of READS) {
+      for (const result of BREAKAGES) {
+        const { fake, state } = fakeDb({ read, result });
+        const err = await caught(recomputeSessionTotals(fake, 5));
+        expect(err?.name).toBe('SessionUsageReadError');
+        expect(state.writes).toBe(0);
+        expect(pendingSessionRecomputeCount()).toBe(1);
+        await drain();
+      }
+    }
+  });
+
+  test('a non-array verification read does not write again', async () => {
+    for (const read of READS) {
+      for (const result of BREAKAGES) {
+        const { fake, state } = fakeDb({ read, nth: 1, result });
+        const err = await caught(recomputeSessionTotals(fake, 5));
+        expect(err?.name).toBe('SessionUsageReadError');
+        expect(state.writes).toBe(1);
+        expect(pendingSessionRecomputeCount()).toBe(1);
+        await drain();
+      }
+    }
   });
 });

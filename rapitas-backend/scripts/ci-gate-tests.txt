@@ -353,6 +353,8 @@ services/workflow/conflict-resolution/classify.test.ts
 services/workflow/conflict-resolution/classify.boundary.test.ts
 # Supervisor 2026-12-07: hang-backstop execution reads through the sessionId index
 services/workflow/auto-run/task-execution-sessions.test.ts
+# Task 1836: unregistered / misplaced tests caught by self-verify.
+services/agents/verification/ci-only-checks/unlisted-tests-check.test.ts
 # Supervisor 2026-12-07: the sweep test helper's wait has a deadline
 services/agents/session-cost-sweep.test-helpers.test.ts
 # Supervisor 2026-12-07: skip the runtime smoke when no change reaches the launched app

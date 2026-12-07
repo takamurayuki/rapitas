@@ -23,12 +23,14 @@ import {
   isTestFilePath,
   normalizePath,
   parseBaseline,
+  type UnlistedInput,
   type UnlistedPins,
   type UnlistedReport,
 } from './find-unlisted-tests';
 import { parseGateManifest } from './gate-manifest-parser';
 
-const MANIFESTS = [
+/** Gate lists, in the order of `UnlistedInput.manifests`. */
+export const MANIFESTS = [
   'ci-gate-tests.txt',
   'route-regression-tests.txt',
   'sqlite-compat-tests.txt',
@@ -98,6 +100,25 @@ const readManifests = (rootDir: string): string[][] =>
   MANIFESTS.map((name) => parseGateManifest(readScript(rootDir, name)));
 
 /**
+ * Reads everything the judgement needs from a backend tree. Shared with the
+ * self-verifier's `unlisted-tests` check so both read the inputs the same way.
+ *
+ * @param rootDir - Backend root directory / バックエンドのルート
+ * @param pins - Expected baseline hash, count and exclusion limit / 固定値
+ * @returns Input for findUnlistedTests / 判定の入力
+ * @throws {Error} When an input cannot be read or parsed / 入力を読めない・解析できない場合
+ */
+export function loadUnlistedInput(rootDir: string, pins: UnlistedPins = PINS): UnlistedInput {
+  return {
+    testFiles: collectTestFiles(rootDir),
+    manifests: readManifests(rootDir),
+    exclusions: JSON.parse(readScript(rootDir, EXCLUSIONS_FILE)) as unknown,
+    baseline: parseBaseline(readScript(rootDir, BASELINE_FILE)),
+    pins,
+  };
+}
+
+/**
  * Runs the check against a backend tree and reports every violation.
  *
  * @param rootDir - Backend root directory / バックエンドのルート
@@ -112,13 +133,7 @@ export function runCheck(
 ): number {
   let report: UnlistedReport;
   try {
-    report = findUnlistedTests({
-      testFiles: collectTestFiles(rootDir),
-      manifests: readManifests(rootDir),
-      exclusions: JSON.parse(readScript(rootDir, EXCLUSIONS_FILE)) as unknown,
-      baseline: parseBaseline(readScript(rootDir, BASELINE_FILE)),
-      pins,
-    });
+    report = findUnlistedTests(loadUnlistedInput(rootDir, pins));
   } catch (err) {
     // An unreadable input must never pass as "nothing to report".
     log(`[check-unlisted-tests] FAILED: ${err instanceof Error ? err.message : String(err)}`);
