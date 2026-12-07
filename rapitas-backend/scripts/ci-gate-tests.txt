@@ -11,6 +11,7 @@ services/task/task-resolver.test.ts
 services/task/next-up-wait-reason.test.ts
 services/task/next-up-needs-action-log.test.ts
 services/task/auto-run-card-status.needs-action-log.test.ts
+services/workflow/repair-scope-guidance.test.ts
 services/workflow/auto-run/auto-run-advance-scope.own-pr.test.ts
 services/task/auto-run-card-status.wait-reason.test.ts
 services/workflow/verification-job-store.reuse.test.ts
