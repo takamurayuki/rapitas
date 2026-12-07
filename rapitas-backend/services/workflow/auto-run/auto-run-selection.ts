@@ -9,6 +9,7 @@ import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from './auto-run-concurrency';
 import type { ParallelFilter } from './parallel/parallel-types';
 import { priorityRank, valueBandScore } from './auto-run-selection-rank';
+import { putSupervisorPicksFirst } from './supervisor-pick';
 import { pickSelectableCandidate } from './auto-run-selection-pick';
 import { fetchSelectionCandidates } from './tick/candidate-query';
 import {
@@ -192,7 +193,10 @@ export async function selectNextTask(
   // Task 1820: urgent/high candidates waiting past the threshold are evaluated first, ahead of a
   // task returning from a park. Both head and companion selection pass through here.
   noteCandidatesSeen(themeId, eligible);
-  const { ordered, agedIds } = promoteAged(themeId, eligible);
+  const aged = promoteAged(themeId, eligible);
+  const agedIds = aged.agedIds;
+  // The supervisor's pick outranks priority and aging; the filters below still apply.
+  const ordered = putSupervisorPicksFirst(aged.ordered);
 
   // Task 1600: a parked candidate that still waits is refused before the filter and the
   // open-PR deferral (task 573 B) pick one; a chosen one whose wait ended is claimed.
