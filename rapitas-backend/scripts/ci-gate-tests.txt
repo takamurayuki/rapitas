@@ -381,3 +381,5 @@ services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-chan
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
 services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
+# Task 1831: a continuing parallel re-check hold is logged every five minutes
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
