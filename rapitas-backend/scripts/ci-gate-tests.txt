@@ -198,13 +198,7 @@ utils/common/keyring-guard.call-sites.test.ts
 utils/common/keyring-guard.linux.test.ts
 eslint-rules/no-direct-blocked-write.test.mjs
 services/assistant/lessons-source.test.ts
-# Task 1782: no code of ラピ reaches a human-only decision route or sends its header
 services/assistant/capabilities.decisions.test.ts
-# Task 1809: a task that cannot start alone is never waited for, and why is recorded
-services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts
-# Task 1802: confirmed preferences stay inside their prompt budget. The real
-# SQLite tests of the same feature load generated/prisma-sqlite, which this job
-# does not generate, so they are listed in sqlite-compat-tests.txt
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts
 services/assistant/preferences/preference-budget.test.ts
 services/workflow/boundary-conditions-table.test.ts
