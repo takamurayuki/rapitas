@@ -56,6 +56,49 @@ describe('readNoRepoChange', () => {
     expect(readNoRepoChange(plan)).toEqual(expected);
   });
 
+  // Text that only mentions or quotes the syntax is not a second declaration.
+  const REAL = declared({ ...MARK, files: [] });
+  const OPENER = '```json:plan-declaration';
+  const QUOTED = fence('{"version":1,"files":["a/b/c.ts"]}');
+  test.each([
+    ['inline code naming the opener', `開始記号は \`\` ${OPENER} \`\` です。\n\n${REAL}`],
+    ['mention ending a line', `開始記号は ${OPENER}\n\n${REAL}`],
+    ['mention after the declaration', `${REAL}\n開始記号 ${OPENER} を使った。\n`],
+    ['triple-backtick inline span at line start', `${OPENER}\`\`\` は開始記号。\n\n${REAL}`],
+    ['one-line HTML comment', `<!-- 構文: ${OPENER} -->\n\n${REAL}`],
+    ['multi-line HTML comment', `<!--\n${QUOTED}-->\n\n${REAL}`],
+    ['comment opened mid-line', `メモ <!--\n${OPENER}\n-->\n\n${REAL}`],
+    ['inside a longer outer fence', `\`\`\`\`markdown\n${QUOTED}\`\`\`\`\n\n${REAL}`],
+    ['inside a tilde fence', `~~~\n${QUOTED}~~~\n\n${REAL}`],
+    ['inside a blockquote', `> ${OPENER}\n> {"files":["a/b/c.ts"]}\n> \`\`\`\n\n${REAL}`],
+    ['inside an indented code block', `説明:\n\n    ${OPENER}\n\n${REAL}`],
+    ['comment marker in inline code', `\`<!--\` は使わない。\n\n${REAL}`],
+    ['closer glued to the JSON', `${OPENER}\n{"files":[],"repositoryChanges":"none"}\`\`\`\n`],
+    ['fence indented under a list item', `- 宣言\n\n  ${REAL.slice(REAL.indexOf(OPENER))}`],
+    [
+      'glued closer after a backtick in a value',
+      `${OPENER}\n{"files":[],"commands":["a\`b"],"repositoryChanges":"none"}\`\`\`\n`,
+    ],
+    ['comment closed and reopened on one line', `<!-- a\n--> b <!--\n${OPENER}\n-->\n\n${REAL}`],
+  ])('%s → still declared', (_name, plan) => {
+    expect(readNoRepoChange(plan)).toEqual(EXEMPT);
+  });
+
+  test.each([
+    ['only inside an HTML comment', `<!--\n${REAL}-->\n`],
+    ['only inside an outer fence', `\`\`\`\`markdown\n${REAL}\`\`\`\`\n`],
+    ['after a comment that never closes', `<!--\n${REAL}`],
+    ['after a code block that never closes', `\`\`\`text\n${REAL}`],
+  ])('a declaration %s is not honoured', (_name, plan) => {
+    expect(readNoRepoChange(plan).exempt).toBe(false);
+  });
+
+  test('a quoted example does not replace the files the plan declares', () => {
+    const plan = `<!--\n${REAL}-->\n\n${declared({ files: ['a/b/c.ts'] })}`;
+    expect(parsePlanDeclaration(plan).declaration.files).toEqual(['a/b/c.ts']);
+    expect(readNoRepoChange(plan)).toEqual(NONE);
+  });
+
   test('a contradiction is reported as a parse warning', () => {
     const { warnings } = parsePlanDeclaration(declared({ ...MARK, files: ['a/b/c.ts'] }));
     expect(warnings.join(' ')).toContain('repositoryChanges');

@@ -120,31 +120,74 @@ function parseFenceJson(body: string, warnings: string[]): unknown {
   }
 }
 
+/** Whether a prose line leaves an HTML comment open (a `<!--` in inline code does not). */
+function opensComment(line: string): boolean {
+  const bare = line.replace(/(`+).*?\1/g, '');
+  return bare.lastIndexOf('<!--') > bare.lastIndexOf('-->');
+}
+
+/**
+ * Bodies of the declaration fences markdown would render as such. Text that only
+ * mentions or quotes the opener (inline, in a comment, in another code block, in
+ * a quote) is not one.
+ */
+function declarationBlocks(planContent: string): string[] {
+  const bodies: string[] = [];
+  let open: { marker: string; declares: boolean; lines: string[] } | null = null;
+  let inComment = false;
+  for (const line of planContent.split(/\r?\n/)) {
+    if (inComment) {
+      inComment = !line.includes('-->') || opensComment(`<!--${line}`);
+    } else if (open) {
+      const end = line.trimEnd();
+      // A declaration may glue its closer to the JSON, as FENCE_RE always allowed.
+      const closes = open.declares
+        ? end.endsWith(open.marker)
+        : /^ {0,3}(`+|~+)$/.exec(end)?.[1].startsWith(open.marker);
+      if (!closes) open.lines.push(line);
+      else {
+        if (open.declares) bodies.push([...open.lines, end.replace(/`+$/, '')].join('\n'));
+        open = null;
+      }
+    } else {
+      // A backtick opener whose info holds a backtick is an inline code span.
+      const fence = /^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$/.exec(line);
+      if (!fence) inComment = opensComment(line);
+      else {
+        const marker = fence[1] ?? fence[3];
+        const declares = !!fence[1] && fence[2].startsWith(PLAN_DECLARATION_FENCE);
+        open = { marker, declares, lines: [] };
+      }
+    }
+  }
+  return bodies;
+}
+
 /**
  * The no-change flags of a fence. Honoured only for the exact value, an empty or
- * omitted `files` and a single fence: a second one may be the real declaration
- * behind a quoted example.
+ * omitted `files` and a single declaration fence.
  */
 function readNoChangeFlags(
   raw: Record<string, unknown>,
-  planContent: string,
+  fences: number,
   warnings: string[],
 ): Pick<PlanDeclaration, 'noRepoChange' | 'noRepoChangeConflict'> {
   if (raw.repositoryChanges !== 'none') return {};
   const noFiles = raw.files === undefined || (Array.isArray(raw.files) && raw.files.length === 0);
-  if (noFiles && planContent.split(`\`\`\`${PLAN_DECLARATION_FENCE}`).length === 2) {
-    return { noRepoChange: true };
-  }
-  warnings.push('"repositoryChanges":"none" ignored: files are listed or there are two fences');
+  if (noFiles && fences === 1) return { noRepoChange: true };
+  warnings.push('"repositoryChanges":"none" ignored: it needs no files and exactly one fence');
   return { noRepoChangeConflict: true };
 }
 
 /** Parse the fence body; null when absent or invalid (with a warning pushed). */
 function readFence(planContent: string, warnings: string[]): PlanDeclaration | null {
-  const m = FENCE_RE.exec(planContent);
-  if (!m) return null;
+  const blocks = declarationBlocks(planContent);
+  // NOTE: The loose match stays as the fallback so an oddly placed fence is still read for
+  // its files; it just cannot declare "no change".
+  const body = blocks[0] ?? FENCE_RE.exec(planContent)?.[1];
+  if (body === undefined) return null;
   try {
-    const raw = parseFenceJson(m[1], warnings) as Record<string, unknown> | null;
+    const raw = parseFenceJson(body, warnings) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       warnings.push(`${PLAN_DECLARATION_FENCE} block is not a JSON object`);
       return null;
@@ -154,7 +197,7 @@ function readFence(planContent: string, warnings: string[]): PlanDeclaration | n
       files: toStringList(raw.files),
       commands: toStringList(raw.commands),
       externalHosts: toStringList(raw.externalHosts).map((h) => h.toLowerCase()),
-      ...readNoChangeFlags(raw, planContent, warnings),
+      ...readNoChangeFlags(raw, blocks.length, warnings),
     };
   } catch (err) {
     warnings.push(

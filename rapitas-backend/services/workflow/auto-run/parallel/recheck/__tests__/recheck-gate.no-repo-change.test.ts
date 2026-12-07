@@ -63,7 +63,11 @@ beforeEach(() => {
 describe('no repository change', () => {
   test.each([
     ['mark, empty files', declared([]), plan(RUNNING_FILE)],
-    ['mark, prose naming the running file', plan(RUNNING_FILE) + declared([]), plan(RUNNING_FILE)],
+    [
+      'mark, prose naming the running file',
+      `${plan(RUNNING_FILE)}\n${declared([])}`,
+      plan(RUNNING_FILE),
+    ],
     ['mark, running task without a plan', declared([]), null],
     ['ordinary plan, running task declares no change', plan('src/beta/b.ts'), declared([])],
   ])('%s → proceeds', async (_name, candidate, active) => {
