@@ -130,7 +130,7 @@ test('(c) a reader that dies mid-request falls back once and is restarted', asyn
 });
 
 test('(d) a silent reader times out: fallback once, kill, and its late answer is never used', async () => {
-  setup({ maxReaderWaitMs: 50 });
+  setup({ maxReaderWaitMs: 50, timeoutsToKill: 1 });
   fx.behave = () => {};
   const t = await readTable({ pids: [5], timeoutMs: 2000 });
   assert.equal(t.rows[0].pid, 111);
@@ -197,6 +197,42 @@ test('(h) three startup failures in a row hold spawning for 60 s', async () => {
   assert.equal((await readTable({ pids: [5], timeoutMs: 5000 })).rows[0].pid, 203);
   assert.equal(fx.spawns.length, 4);
 });
+
+// NOTE: On 2026-12-07 a loaded PC made every read pass 8 s; killing the reader
+// on each timeout respawned powershell.exe ~7 times a minute plus a one-shot per
+// read. A slow reader is kept; only `timeoutsToKill` timeouts in a row kill it.
+const SLOW_CASES = [
+  // [name, answers in time per request, expected kills, expected spawns]
+  ['one late answer keeps the reader', [false, true], 0, 1],
+  ['two late answers in a row keep the reader', [false, false, true], 0, 1],
+  ['an answer in time resets the count', [false, false, true, false, false, true], 0, 1],
+  ['three late answers in a row kill once and respawn', [false, false, false, true], 1, 2],
+];
+for (const [name, inTime, kills, spawns] of SLOW_CASES) {
+  test(`(slow) ${name}`, async () => {
+    setup({ maxReaderWaitMs: 30 });
+    let n = 0;
+    fx.behave = (req, child) => {
+      const late = !inTime[n++];
+      setTimeout(
+        () => child.reply({ id: req.id, ok: true, body: tableBody(child.value) }),
+        late ? 80 : 0,
+      );
+    };
+    for (let i = 0; i < inTime.length; i++) {
+      const t = await readTable({ pids: [5], timeoutMs: 2000 });
+      // A late answer is never used: the read takes the one-shot fallback (111).
+      assert.equal(t.rows[0].pid, inTime[i] ? 200 + fx.spawns.length - 1 : 111, `read ${i}`);
+      await tick(100); // let the late answer arrive before the next read
+    }
+    assert.equal(
+      fx.spawns.reduce((s, c) => s + c.kills, 0),
+      kills,
+    );
+    assert.equal(fx.spawns.length, spawns);
+    assert.equal(legacyReads(), inTime.filter((x) => !x).length);
+  });
+}
 
 test('(i) two concurrent reads share one reader and both get answers', async () => {
   setup();
