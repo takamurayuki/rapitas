@@ -265,3 +265,4 @@ services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
 services/workflow/auto-run/auto-run-selection.supervisor-pick.test.ts
 services/workflow/verification-merge-guard.git.test.ts
 services/workflow/verification-job-begin.git.test.ts
+services/workflow/auto-run/scope-deferral-log.test.ts
