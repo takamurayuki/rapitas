@@ -2911,6 +2911,9 @@ CREATE INDEX "PomodoroSession_workspaceId_idx" ON "PomodoroSession"("workspaceId
 CREATE INDEX "ActivityLog_workspaceId_idx" ON "ActivityLog"("workspaceId");
 
 -- CreateIndex
+CREATE INDEX "ActivityLog_taskId_action_createdAt_idx" ON "ActivityLog"("taskId", "action", "createdAt");
+
+-- CreateIndex
 CREATE INDEX "DailyScheduleBlock_workspaceId_idx" ON "DailyScheduleBlock"("workspaceId");
 
 -- CreateIndex

@@ -152,3 +152,4 @@ services/workflow/awaiting-ci-lookup.sqlite.test.ts
 services/task/auto-run-card-status.awaiting-ci.shared-cases.test.ts
 # Supervisor 2026-12-07: AgentExecution.claudeSessionId index created at startup and used
 tests/config/desktop-sqlite-chain-index.test.ts
+tests/config/desktop-sqlite-activity-log-index.test.ts
