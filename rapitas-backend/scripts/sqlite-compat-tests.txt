@@ -144,6 +144,9 @@ routes/ai/assistant-preferences.routes.test.ts
 services/assistant/preferences/preference-sources.sqlite.test.ts
 routes/ai/assistant-proposal-outcome.sqlite.test.ts
 
+# Task 1820: priority aging on real SQLite rows (needs the generated SQLite client)
+services/workflow/auto-run/auto-run-advance-select.aging.test.ts
+services/workflow/auto-run/parallel/companion-selection.aging.test.ts
 # Task 1823: CI-wait judgement (slot scheduling, claim, card display) on real SQLite
 services/workflow/awaiting-ci-lookup.sqlite.test.ts
 services/task/auto-run-card-status.awaiting-ci.shared-cases.test.ts
