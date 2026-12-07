@@ -397,3 +397,5 @@ services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.
 services/scheduling/auto-restart-merged-code/aux-children.test.ts
 # The CLI epilogue does not judge again a verify.md changed only by the gate's own repair feedback
 services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
+# The supervisor's pick label puts a task at the head of auto-run selection
+services/workflow/auto-run/auto-run-selection.supervisor-pick.test.ts
