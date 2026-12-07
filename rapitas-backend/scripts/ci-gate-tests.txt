@@ -345,3 +345,8 @@ services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.aging.test.
 # Task 1821: conflict file typing and the record kept on the PR-not-created hold
 services/workflow/conflict-resolution/classify.test.ts
 services/workflow/conflict-resolution/classify.boundary.test.ts
+# Task 1824: a hung preparation stage frees its runner/ledger/lock claims and requeues the item.
+services/workflow/workflow-stage-timing.test.ts
+services/workflow/workflow-stage-limit.settle.test.ts
+services/workflow/workflow-stage-limit.integration.test.ts
+services/workflow/workflow-stage-limit.requeue.integration.test.ts
