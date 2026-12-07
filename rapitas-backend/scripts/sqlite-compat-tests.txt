@@ -156,4 +156,4 @@ tests/config/desktop-sqlite-activity-log-index.test.ts
 # Task 1824: the stage-limit integration tests drive the real runner on a temporary SQLite client
 services/workflow/workflow-stage-limit.integration.test.ts
 services/workflow/workflow-stage-limit.requeue.integration.test.ts
-services/agents/execution-session-index.sqlite.test.ts
+config/execution-session-index.sqlite.test.ts

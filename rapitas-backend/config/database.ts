@@ -11,7 +11,7 @@ import {
   createWorkspaceExtension,
   type BaseClientLike,
 } from '../services/tenancy/workspace-extension';
-import { createExecutionSessionIndexExtension } from '../services/agents/execution-session-index';
+import { createExecutionSessionIndexExtension } from './execution-session-index';
 
 const log = createLogger('database');
 log.info(`Connecting to ${dbProvider}`);
@@ -41,7 +41,7 @@ const baseClient = new PrismaClient();
 export const prisma = baseClient
   .$extends(createWorkspaceExtension(getOwnedModels(), baseClient as unknown as BaseClientLike))
   // AgentExecution reads filtered through their session go through the sessionId index
-  // (execution-session-index.ts). The session ids are read through this same scoped client.
+  // (config/execution-session-index.ts). The session ids are read through this same scoped client.
   .$extends(
     createExecutionSessionIndexExtension(async (filter, take) =>
       (
