@@ -248,7 +248,7 @@ async function runChecks(
       c.unverifiable
         ? `${c.name}=UNVERIFIED`
         : c.notExecuted
-          ? `${c.name}=未実行`
+          ? `${c.name}=CIで実行`
           : !c.ran
             ? `${c.name}=skip`
             : c.ok
