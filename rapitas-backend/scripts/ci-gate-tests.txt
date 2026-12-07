@@ -165,6 +165,7 @@ services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
 tests/services/auth-service.test.ts
+tests/services/verification-gate-reuse.test.ts
 
 # カレンダー連携のアカウント分離。資格情報はキーチェーンの固定1キーに入って
 # いたため、誰か1人が連携すると全アカウントがそのカレンダーを読んでいた。
@@ -342,6 +343,11 @@ routes/workflow/workflow-auto-commit-publish-guard.parallel-merge.test.ts
 scripts/find-unlisted-tests.test.ts
 services/assistant/preferences/adoption-metrics.test.ts
 
+
+# Task 1820: priority aging of a waiting urgent/high task (head, companion, selection reuse).
+services/workflow/auto-run/auto-run-selection.aging.test.ts
+services/workflow/auto-run/parallel/companion-entry.aging.test.ts
+services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.aging.test.ts
 # Task 1821: conflict file typing and the record kept on the PR-not-created hold
 services/workflow/conflict-resolution/classify.test.ts
 services/workflow/conflict-resolution/classify.boundary.test.ts

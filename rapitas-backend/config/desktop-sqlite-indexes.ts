@@ -64,4 +64,6 @@ export const TASK_1560_INDEXES = [
   'AgentExecution_completedAt_idx',
   'AgentSession_configId_idx',
   'TimelineEvent_eventType_createdAt_idx',
+  // Session cost totals read a CLI chain by claudeSessionId (2026-12-07 CPU fix).
+  'AgentExecution_claudeSessionId_idx',
 ] as const;
