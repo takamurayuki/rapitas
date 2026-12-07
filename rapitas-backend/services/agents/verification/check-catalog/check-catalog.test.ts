@@ -128,6 +128,20 @@ describe('coverage lookups', () => {
     }
   });
 
+  // task 1836: only the pretest:ci registration check of that step runs in self-verify.
+  test('the backend gate suite step maps to unlisted-tests, but only in part', () => {
+    expect(CI_JOB_STEPS['Test Backend']!.steps).toContainEqual({
+      step: 'Run backend gate suite with coverage',
+      checkId: 'unlisted-tests',
+      command: 'bun run test:ci',
+      partial: true,
+    });
+    const backend = ciCoverageOf('Test Backend');
+    expect(backend.status).toBe('partial');
+    expect(backend.uncoveredSteps).toContain('Run backend gate suite with coverage');
+    expect(CHECK_CATALOG.find((e) => e.id === 'unlisted-tests')?.selfVerify).toBe(true);
+  });
+
   test('a job outside the table is missing', () => {
     expect(ciCoverageOf('Knip (frontend)')).toEqual({ status: 'missing', uncoveredSteps: [] });
   });
