@@ -21,6 +21,10 @@ const EXAMPLE_FENCE =
   '{"version":1,"files":["rapitas-backend/services/foo/foo-service.ts","rapitas-backend/services/foo/new-folder/*"],"commands":["bun","git"],"externalHosts":[]}\n' +
   '```';
 
+// NOTE: A fence body, not a second fence — a plan copying two fences loses the declaration.
+const NO_CHANGE_EXAMPLE_BODY =
+  '`{"version":1,"files":[],"repositoryChanges":"none","commands":["curl"],"externalHosts":[]}`';
+
 /**
  * Planner instruction asking for the declaration fence (ja/en). Lives next to
  * the parser so the prompt and the parser never disagree on the fence shape.
@@ -33,6 +37,8 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
     '- `commands`: 実行予定のコマンド名（引数は書かない）\n' +
     '- `"externalHosts"`: HTTP 通信する外部ホスト（localhost は不要。サブドメインは `*.example.com`）\n\n' +
     EXAMPLE_FENCE +
+    '\n\n調査・集計・報告だけで、リポジトリのファイルを1件も追加・変更・削除しない計画に限り、上のフェンスの中で `files` を空にして `"repositoryChanges":"none"` を書いてください（verify.md などのワークフロー成果物は `files` に書きません）。この宣言がある計画は並行の重なり判定を受けません。1件でも変更するなら書かないでください。`files` との併記や、フェンスが2個以上ある計画では無効です。フェンスの中身の例: ' +
+    NO_CHANGE_EXAMPLE_BODY +
     '\n\n受入基準を意図的に対象外とする場合のみ、`json:out-of-scope-criteria` フェンスを1個だけ追加できます（例: ```json:out-of-scope-criteria {"version":1,"criteria":[{"id":3,"reason":"懸念#9903で追跡"}]}```）。`id` は受入条件の番号、`reason` は必須です。文言での縮小は認められません。',
   en:
     '## Plan declaration (REQUIRED, machine-readable)\n' +
@@ -41,6 +47,8 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
     '- `commands`: command names you will run (no arguments)\n' +
     '- `"externalHosts"`: external hosts contacted over HTTP (localhost not needed; use `*.example.com` for subdomains)\n\n' +
     EXAMPLE_FENCE +
+    '\n\nOnly for a plan that adds, modifies and deletes no repository file at all (investigation, aggregation, reporting), leave `files` empty inside the fence above and write `"repositoryChanges":"none"` (workflow artifacts such as verify.md do not go in `files`). A plan declaring this skips the parallel overlap judgement. Omit it if even one file changes. It is not honoured next to listed `files` or when the plan has two or more fences. Example fence body: ' +
+    NO_CHANGE_EXAMPLE_BODY +
     '\n\nOnly when deliberately excluding an acceptance criterion, add exactly one `json:out-of-scope-criteria` fence (e.g. ```json:out-of-scope-criteria {"version":1,"criteria":[{"id":3,"reason":"tracked in concern #9903"}]}```). `id` is the criterion number and `reason` is required. Wording-based scope reduction is not honoured.',
 };
 
@@ -112,12 +120,74 @@ function parseFenceJson(body: string, warnings: string[]): unknown {
   }
 }
 
+/** Whether a prose line leaves an HTML comment open (a `<!--` in inline code does not). */
+function opensComment(line: string): boolean {
+  const bare = line.replace(/(`+).*?\1/g, '');
+  return bare.lastIndexOf('<!--') > bare.lastIndexOf('-->');
+}
+
+/**
+ * Bodies of the declaration fences markdown would render as such. Text that only
+ * mentions or quotes the opener (inline, in a comment, in another code block, in
+ * a quote) is not one.
+ */
+function declarationBlocks(planContent: string): string[] {
+  const bodies: string[] = [];
+  let open: { marker: string; declares: boolean; lines: string[] } | null = null;
+  let inComment = false;
+  for (const line of planContent.split(/\r?\n/)) {
+    if (inComment) {
+      inComment = !line.includes('-->') || opensComment(`<!--${line}`);
+    } else if (open) {
+      const end = line.trimEnd();
+      // A declaration may glue its closer to the JSON, as FENCE_RE always allowed.
+      const closes = open.declares
+        ? end.endsWith(open.marker)
+        : /^ {0,3}(`+|~+)$/.exec(end)?.[1].startsWith(open.marker);
+      if (!closes) open.lines.push(line);
+      else {
+        if (open.declares) bodies.push([...open.lines, end.replace(/`+$/, '')].join('\n'));
+        open = null;
+      }
+    } else {
+      // A backtick opener whose info holds a backtick is an inline code span.
+      const fence = /^ {0,3}(?:(`{3,})([^`]*)|(~{3,})(.*))$/.exec(line);
+      if (!fence) inComment = opensComment(line);
+      else {
+        const marker = fence[1] ?? fence[3];
+        const declares = !!fence[1] && fence[2].startsWith(PLAN_DECLARATION_FENCE);
+        open = { marker, declares, lines: [] };
+      }
+    }
+  }
+  return bodies;
+}
+
+/**
+ * The no-change flags of a fence. Honoured only for the exact value, an empty or
+ * omitted `files` and a single declaration fence.
+ */
+function readNoChangeFlags(
+  raw: Record<string, unknown>,
+  fences: number,
+  warnings: string[],
+): Pick<PlanDeclaration, 'noRepoChange' | 'noRepoChangeConflict'> {
+  if (raw.repositoryChanges !== 'none') return {};
+  const noFiles = raw.files === undefined || (Array.isArray(raw.files) && raw.files.length === 0);
+  if (noFiles && fences === 1) return { noRepoChange: true };
+  warnings.push('"repositoryChanges":"none" ignored: it needs no files and exactly one fence');
+  return { noRepoChangeConflict: true };
+}
+
 /** Parse the fence body; null when absent or invalid (with a warning pushed). */
 function readFence(planContent: string, warnings: string[]): PlanDeclaration | null {
-  const m = FENCE_RE.exec(planContent);
-  if (!m) return null;
+  const blocks = declarationBlocks(planContent);
+  // NOTE: The loose match stays as the fallback so an oddly placed fence is still read for
+  // its files; it just cannot declare "no change".
+  const body = blocks[0] ?? FENCE_RE.exec(planContent)?.[1];
+  if (body === undefined) return null;
   try {
-    const raw = parseFenceJson(m[1], warnings) as Record<string, unknown> | null;
+    const raw = parseFenceJson(body, warnings) as Record<string, unknown> | null;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       warnings.push(`${PLAN_DECLARATION_FENCE} block is not a JSON object`);
       return null;
@@ -127,6 +197,7 @@ function readFence(planContent: string, warnings: string[]): PlanDeclaration | n
       files: toStringList(raw.files),
       commands: toStringList(raw.commands),
       externalHosts: toStringList(raw.externalHosts).map((h) => h.toLowerCase()),
+      ...readNoChangeFlags(raw, blocks.length, warnings),
     };
   } catch (err) {
     warnings.push(

@@ -10,6 +10,7 @@ import { parsePlanFiles } from '../../../agents/verification/scope-check';
 import { parsePlanDeclaration } from '../../plan-deviation/declaration-parser';
 import { overlappingFiles } from '../auto-run-selection';
 import type { ParallelVerdict } from './parallel-types';
+import { readNoRepoChange } from './no-repo-change';
 import { isLikelyFile, isWorkflowRecordName } from './plan-file-tokens';
 import { sharedDirectories } from './shared-directories';
 import {
@@ -74,6 +75,8 @@ export function collectPlanFiles(plan: string | null | undefined): PlanFileSet {
     } else if (fromDeclaration || isLikelyFile(p)) files.add(p);
   };
   const { declaration, source } = parsePlanDeclaration(plan);
+  // A declared no-change plan names files only to investigate them (task 1830).
+  if (declaration.noRepoChange) return out;
   // NOTE: A plan with a declaration fence is judged by it alone — its prose also names files it
   // promises NOT to touch, which made one plan collide with every candidate (2026-11-29).
   if (source === 'fence' && declaration.files.length > 0) {
@@ -262,6 +265,8 @@ export function judgePair(
     );
   }
 
+  // A side that changes nothing cannot overlap, unlike one that forgot its files.
+  if ([candidate, active].some((s) => readNoRepoChange(s.plan).exempt)) return { ok: true };
   const cand = collectPlanFiles(candidate.plan);
   const act = collectPlanFiles(active.plan);
   const candMissing = isEmptyPlanFileSet(cand);

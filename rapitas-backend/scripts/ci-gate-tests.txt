@@ -375,3 +375,9 @@ services/agents/session-cost-sweep.test-helpers.test.ts
 # Supervisor 2026-12-07: skip the runtime smoke when no change reaches the launched app
 services/agents/verification/runtime-smoke/runtime-scope.test.ts
 services/agents/verification/runtime-verification-stage.scope.test.ts
+# Task 1830: a plan declaring no repository change is not held by the parallel judgements
+services/workflow/auto-run/parallel/__tests__/no-repo-change.test.ts
+services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-change.test.ts
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
+services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts

@@ -32,6 +32,10 @@ export interface PlanDeclaration {
   commands: string[];
   /** Hosts the plan will contact over HTTP (`*.example.com` allows subdomains). */
   externalHosts: string[];
+  /** The fence says `"repositoryChanges":"none"` and names no files (task 1830). */
+  noRepoChange?: boolean;
+  /** The fence says it but also names files, or is not the only fence; not honoured. */
+  noRepoChangeConflict?: boolean;
 }
 
 /** Result of parsing plan.md for a declaration. */
