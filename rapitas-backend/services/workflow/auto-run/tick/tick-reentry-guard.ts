@@ -9,8 +9,12 @@ import { createLogger } from '../../../../config/logger';
 const log = createLogger('theme-auto-run-scheduler');
 
 /**
- * A tick running longer than this no longer blocks the next one: one `await`
- * that never settles would otherwise stop auto-run for good.
+ * How often an unfinished tick is reported. It still blocks the next one.
+ *
+ * NOTE: A tick past this used to be abandoned and a new one started. Nothing
+ * stops the old one, so the two ran side by side and more piled up every period
+ * (task 1839). An `await` that never settles now halts auto-run until a restart;
+ * the repeated warning is how that gets noticed.
  */
 export const STALE_TICK_MS = 5 * 60 * 1000;
 
@@ -35,24 +39,29 @@ export function createTickGuard(
 ): () => Promise<boolean> {
   const now = deps.now ?? Date.now;
   const warn = deps.warn ?? ((entry, message) => log.warn(entry, message));
-  let current: { startedAt: number } | null = null;
+  let current: { startedAt: number; warnAfterMs: number } | null = null;
 
   return async () => {
     // No await between this check and the claim below, so two calls cannot both pass.
     const startedAt = now();
     if (current) {
       const runningMs = startedAt - current.startedAt;
-      if (runningMs <= STALE_TICK_MS) return false;
-      warn({ runningMs }, '[ThemeAutoRunScheduler] Previous tick is stuck — starting another');
+      if (runningMs > current.warnAfterMs) {
+        // The next period boundary, so a long gap between calls is not replayed.
+        current.warnAfterMs = (Math.floor(runningMs / STALE_TICK_MS) + 1) * STALE_TICK_MS;
+        warn(
+          { runningMs },
+          '[ThemeAutoRunScheduler] Previous tick is still running — not starting another',
+        );
+      }
+      return false;
     }
-    const mine = { startedAt };
-    current = mine;
+    current = { startedAt, warnAfterMs: STALE_TICK_MS };
     try {
       await run();
       return true;
     } finally {
-      // A stale tick finishing late must not release its successor's claim.
-      if (current === mine) current = null;
+      current = null;
     }
   };
 }

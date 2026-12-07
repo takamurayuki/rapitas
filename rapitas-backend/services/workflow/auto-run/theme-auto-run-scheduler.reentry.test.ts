@@ -10,6 +10,7 @@ import {
   resetSchedulerSingleton,
   resetAllMocks,
   mockFindByStatuses,
+  mockLogWarn,
 } from './theme-auto-run-scheduler.test-support';
 
 let poll: () => void = () => {};
@@ -100,6 +101,45 @@ describe('scheduler tick re-entry', () => {
       expect(Math.max(...tickMs)).toBeLessThan(Math.max(...overlappingTickMs));
     } finally {
       scheduler.stop();
+    }
+  });
+
+  it('a hung tick is warned and not restarted by the timer', async () => {
+    let now = 1_000_000;
+    // Before getInstance(): the guard takes its clock when the scheduler is built.
+    const clockSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    let finish: () => void = () => {};
+    mockFindByStatuses.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([]);
+        }),
+    );
+    const warnings = () =>
+      (mockLogWarn.mock.calls as unknown as Array<[unknown, string]>).filter(([, message]) =>
+        String(message).includes('still running'),
+      );
+    const scheduler = ThemeAutoRunScheduler.getInstance();
+    try {
+      scheduler.start(false);
+      const fiveMinutes = 5 * 60 * 1000;
+      for (const periods of [1, 2]) {
+        now = 1_000_000 + periods * fiveMinutes + 1;
+        poll();
+        poll();
+        expect(mockFindByStatuses).toHaveBeenCalledTimes(1);
+        expect(warnings()).toHaveLength(periods);
+      }
+
+      finish();
+      await Bun.sleep(5);
+      poll();
+      expect(mockFindByStatuses).toHaveBeenCalledTimes(2);
+      finish();
+      await Bun.sleep(5);
+    } finally {
+      scheduler.stop();
+      clockSpy.mockRestore();
     }
   });
 });
