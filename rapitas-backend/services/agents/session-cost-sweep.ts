@@ -17,11 +17,15 @@
  */
 import { createLogger } from '../../config/logger';
 import {
+  pendingSessionRecomputeCount,
   readTotals,
   recomputeSessionTotals,
   scheduleSessionRecompute,
   type SessionTotalsDb,
 } from './session-cost-totals';
+import { SweepStopped, stopAwareReads } from './session-cost-sweep-stop';
+import { pause, throttleDelayMs } from './session-cost-sweep-throttle';
+import { DEFAULT_MAX_PENDING } from './keyed-retry-queue';
 import { createFileSweepCursorStore, type SweepCursorStore } from './session-cost-sweep-cursor';
 
 const log = createLogger('agents:session-cost-sweep');
@@ -63,6 +67,12 @@ export interface SweepOptions {
   signal?: AbortSignal;
   /** Where the position survives restarts; defaults to the data-dir file. */
   cursorStore?: SweepCursorStore;
+  /** Hold the sweep while this many deferred repairs wait (default 100). */
+  maxPending?: number;
+  /** Number of waiting deferred repairs; defaults to the shared queue's size. */
+  pendingCount?: () => number;
+  /** Abortable wait; defaults to a real timer (tests inject one). */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /** Outcome of a sweep; `completed` is false when it was stopped first. */
@@ -71,30 +81,6 @@ export interface SweepResult {
   repaired: number;
   deferred: number;
   completed: boolean;
-}
-
-class SweepStopped extends Error {}
-
-/** `db` whose comparison reads refuse to start once `signal` has aborted. */
-function stopAwareReads(db: SessionTotalsDb, signal: AbortSignal): SessionTotalsDb {
-  const guard = () => {
-    if (signal.aborted) throw new SweepStopped('session sweep stopped');
-  };
-  return {
-    ...db,
-    agentExecution: {
-      findMany: async (args) => {
-        guard();
-        return db.agentExecution.findMany(args);
-      },
-    },
-    agentAction: {
-      findMany: async (args) => {
-        guard();
-        return db.agentAction.findMany(args);
-      },
-    },
-  };
 }
 
 /**
@@ -114,14 +100,19 @@ function stopAwareReads(db: SessionTotalsDb, signal: AbortSignal): SessionTotals
  * @param db - Prisma client (or a structural fake) / Prisma クライアント
  * @param s - The session's stored totals / 保存済みの合計
  * @param signal - Stop of the sweep / 走査の停止
- * @returns 'ok' (already right), 'repaired', 'deferred' or 'stopped' / 結果
+ * @param canDefer - Whether the retry queue has room, asked right before this
+ *   would add to it / 再試行キューに空きがあるか（登録の直前に確認）
+ * @returns 'ok' (already right), 'repaired', 'deferred', 'held' (no room:
+ *   nothing registered, come back later) or 'stopped' / 結果
  */
 export async function repairSessionIfStale(
   db: SessionTotalsDb,
   s: StoredSessionTotals,
   signal?: AbortSignal,
-): Promise<'ok' | 'repaired' | 'deferred' | 'stopped'> {
+  canDefer: () => boolean = () => true,
+): Promise<'ok' | 'repaired' | 'deferred' | 'held' | 'stopped'> {
   if (signal?.aborted) return 'stopped';
+  let recomputing = false;
   try {
     const want = await readTotals(signal ? stopAwareReads(db, signal) : db, s.id);
     if (signal?.aborted) return 'stopped';
@@ -132,6 +123,9 @@ export async function repairSessionIfStale(
     ) {
       return 'ok';
     }
+    // The read took time: another path may have filled the queue meanwhile.
+    if (!canDefer()) return 'held';
+    recomputing = true;
     // A false result means the verification was deferred (already scheduled).
     return (await recomputeSessionTotals(db, s.id)) ? 'repaired' : 'deferred';
   } catch (err) {
@@ -148,28 +142,16 @@ export async function repairSessionIfStale(
       );
       return 'stopped';
     }
-    // recomputeSessionTotals schedules its own retry before throwing; this
-    // covers the comparison read, which fails before reaching it. The queue
-    // coalesces per session, so scheduling twice is harmless.
+    // recomputeSessionTotals schedules its own retry before throwing; below
+    // covers the comparison read, which fails before reaching it.
+    if (recomputing) return 'deferred';
+    // No await between this check and the registration.
+    if (!canDefer()) return 'held';
     log.warn({ err, sessionId: s.id }, '[session-cost] Repair failed; deferred retry scheduled');
     scheduleSessionRecompute(db, s.id);
     return 'deferred';
   }
 }
-
-/** Resolve after `ms`, or as soon as `signal` aborts; the timer never holds the process. */
-const pause = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve) => {
-    if (signal?.aborted) return resolve();
-    const t = setTimeout(done, ms);
-    (t as { unref?: () => void }).unref?.();
-    function done() {
-      clearTimeout(t);
-      signal?.removeEventListener('abort', done);
-      resolve();
-    }
-    signal?.addEventListener('abort', done, { once: true });
-  });
 
 /**
  * Walk every session by id, batch by batch, repairing stale totals. A failed
@@ -197,6 +179,11 @@ export async function sweepAllSessionTotals(
   // Starting at 0 the first pass is already the whole lap.
   let wrapped = start === 0;
   let failures = 0;
+  const maxPending = opts.maxPending ?? DEFAULT_MAX_PENDING;
+  const pendingCount = opts.pendingCount ?? pendingSessionRecomputeCount;
+  const sleep = opts.sleep ?? pause;
+  let holds = 0;
+  const canDefer = () => pendingCount() < maxPending;
   while (!opts.signal?.aborted) {
     let page: StoredSessionTotals[];
     try {
@@ -223,16 +210,28 @@ export async function sweepAllSessionTotals(
       res.completed = true;
       break;
     }
+    let held = false;
     for (const s of page) {
-      const outcome = await repairSessionIfStale(db, s, opts.signal);
-      if (outcome === 'stopped') break;
+      // NOTE: A full retry queue means repairs keep failing; reading on would
+      // queue a page more (07:13-07:18 storm). The cursor stays put, so a held
+      // session is picked up again, never dropped.
+      const outcome = canDefer()
+        ? await repairSessionIfStale(db, s, opts.signal, canDefer)
+        : 'held';
+      held = outcome === 'held';
+      if (held || outcome === 'stopped') break;
+      holds = 0;
       res.checked++;
       if (outcome === 'repaired') res.repaired++;
       if (outcome === 'deferred') res.deferred++;
       cursor = s.id;
       store.write(cursor);
     }
-    await pause(opts.pauseMs ?? DEFAULT_PAUSE_MS, opts.signal);
+    if (held && holds === 0) {
+      log.warn({ cursor, maxPending }, '[session-cost] Retry queue full; sweep holding');
+    }
+    const pauseMs = opts.pauseMs ?? DEFAULT_PAUSE_MS;
+    await sleep(held ? throttleDelayMs(holds++, pauseMs) : pauseMs, opts.signal);
   }
   return res;
 }
