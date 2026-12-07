@@ -4,16 +4,13 @@
  * Background pass over EVERY AgentSession that re-derives its totals from the
  * usage rows and repairs the ones that disagree, in paced batches started
  * after a delay so the boot is not slowed. It is the second stage behind the
- * window-bounded startup recovery (session-cost-recovery.ts): a session whose
- * deferred retry kept failing at its read never had its updatedAt bumped, and
- * after a long enough outage plus a restart it fell outside that window
- * (re-review3 P2). Not responsible for the recompute itself
- * (session-cost-totals.ts).
+ * window-bounded startup recovery (session-cost-recovery.ts): a session whose deferred
+ * retry kept failing at its read fell outside that window after an outage plus a
+ * restart (re-review3 P2). Not responsible for the recompute (session-cost-totals.ts).
  *
- * The position is persisted after every session (session-cost-sweep-cursor.ts)
- * and the walk wraps at the last id, so boots that each end early still move
- * it forward and reach every session (re-review4 P2). Once stopped it issues
- * no further DB call, and the shutdown drain waits for the stage in flight.
+ * The position is persisted per session (session-cost-sweep-cursor.ts) and the walk
+ * wraps at the last id, so boots that end early still reach every session (re-review4
+ * P2). Once stopped it makes no DB call; the shutdown drain waits for the stage in flight.
  */
 import { createLogger } from '../../config/logger';
 import {
@@ -163,12 +160,15 @@ export async function repairSessionIfStale(
   }
 }
 
-/** Resolve after `ms`, or as soon as `signal` aborts; the timer never holds the process. */
+// NOTE: Only longer pauses are unref'd: under bun test (1.3.13, Windows) an unref'd timer that is
+// the only pending work never fires, so the sweep tests spun at ~0.8 core forever (2026-12-07).
+const UNREF_MIN_PAUSE_MS = 100;
+/** Resolve after `ms`, or as soon as `signal` aborts; a long pause never holds the process. */
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
     if (signal?.aborted) return resolve();
     const t = setTimeout(done, ms);
-    (t as { unref?: () => void }).unref?.();
+    if (ms >= UNREF_MIN_PAUSE_MS) (t as { unref?: () => void }).unref?.();
     function done() {
       clearTimeout(t);
       signal?.removeEventListener('abort', done);

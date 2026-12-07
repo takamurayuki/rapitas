@@ -353,3 +353,5 @@ services/workflow/conflict-resolution/classify.test.ts
 services/workflow/conflict-resolution/classify.boundary.test.ts
 # Supervisor 2026-12-07: hang-backstop execution reads through the sessionId index
 services/workflow/auto-run/task-execution-sessions.test.ts
+# Supervisor 2026-12-07: the sweep test helper's wait has a deadline
+services/agents/session-cost-sweep.test-helpers.test.ts
