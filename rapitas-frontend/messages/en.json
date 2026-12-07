@@ -4484,8 +4484,10 @@
       "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
     },
     "verifyReview": {
-      "pending": "In review",
-      "held": "Review on hold"
+      "pending": "Diff review",
+      "held": "Diff review on hold",
+      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass opens the PR",
+      "heldTooltip": "The diff review stopped it; waiting for a person's decision"
     },
     "progress": {
       "label": "Auto-run progress",

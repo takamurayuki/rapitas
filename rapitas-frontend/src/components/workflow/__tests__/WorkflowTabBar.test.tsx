@@ -170,6 +170,14 @@ describe('WorkflowTabBar verify tab and the independent review', () => {
     expect(check(r)).toBeNull();
   });
 
+  // 「検証成功」の後に理由なく「審査中」と出て、何を待っているか分からなかった (2026-12-08).
+  it.each(['pending', 'held'] as const)('the %s badge says what is being reviewed', (review) => {
+    const r = renderVerify('in_progress', review);
+    expect(r.getByTestId('verify-review-badge').getAttribute('title')).toBe(
+      `verifyReview.${review}Tooltip`,
+    );
+  });
+
   it.each(['verify_done', 'completed'] as const)('%s without a review shows the check', (s) => {
     const r = renderVerify(s, null);
     expect(check(r)).not.toBeNull();
