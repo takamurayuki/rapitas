@@ -191,7 +191,7 @@ describe('type (a): develop moved or split a file the task edited', () => {
       });
       const rec = classifyConflicts('develop', facts);
       expect(rec?.files.map((x) => x.path)).toEqual(['svc/x.ts']);
-      expect(['moved_or_split', 'other']).toContain(rec?.files[0].type);
+      expect(['moved_or_split', 'other']).toContain(rec?.files[0].type ?? 'not recorded');
     },
     T,
   );
