@@ -17,8 +17,8 @@ import {
   resolveAutoRunMaxConcurrency,
   shouldYieldToHigherPriorityTheme,
 } from './auto-run-concurrency';
-import { overlappingFiles, selectNextTask, recentThemeSuccessRate } from './auto-run-selection';
-import { openPrFilesExcept } from './auto-run-scope-overlap';
+import { selectNextTask, recentThemeSuccessRate } from './auto-run-selection';
+import { logScopeDeferrals } from './scope-deferral-log';
 // Namespace import: tests mock open-pr-files-cache with only the theme lookup.
 import * as openPrCache from './open-pr-files-cache';
 import { delegateToCompanionSelection } from './parallel/companion-entry';
@@ -218,23 +218,14 @@ export async function selectAndEnqueueNextTask(
 
   // Observability (task 573 B3): record WHY each passed-over candidate was
   // deferred — the involved open PRs and the exact overlapping files.
-  if (result.found && result.deferred && result.deferred.length > 0 && scopeOverlap) {
-    for (const deferredId of result.deferred) {
-      const planFiles = await scopeOverlap.getPlanFiles(deferredId).catch(() => []);
-      logCycleEvent('task.deferred', {
-        theme: themeId,
-        task: deferredId,
-        cause: 'scope_overlap',
-        prNumbers: repositoryPrs.map((p) => p.prNumber),
-        files: overlappingFiles(planFiles, openPrFilesExcept(scopeOverlap, deferredId)).slice(
-          0,
-          20,
-        ),
-        selected: result.taskId,
-        msg: 'candidate deferred — plan files overlap an open auto-PR',
-      });
-    }
-  }
+  // NOTE: Moved to scope-deferral-log so the companion selection records the same thing.
+  await logScopeDeferrals(
+    themeId,
+    result,
+    scopeOverlap,
+    repositoryPrs.map((p) => p.prNumber),
+    'head',
+  );
 
   if (result.rejected && result.rejected.length > 0) {
     const { logParallelRejections } = await import('./parallel/companion-selection');

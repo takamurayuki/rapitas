@@ -2,7 +2,8 @@
  * windows-job-native
  *
  * Spawn-free Windows observations for auxiliary CLI ownership: the private
- * job's active process count through kernel32, and "this PID does not exist".
+ * job's active process count through kernel32, a live process's birth time,
+ * and "this PID does not exist".
  * Not responsible for deciding what an observation means, nor for stopping
  * anything; callers fall back to the PowerShell helpers whenever this returns
  * no answer.
@@ -32,7 +33,21 @@ type Kernel32 = {
   ) => number;
   CloseHandle: (handle: unknown) => number;
   GetLastError: () => number;
+  OpenProcess: (access: number, inherit: number, pid: number) => unknown;
+  GetProcessTimes: (
+    process: unknown,
+    creation: unknown,
+    exit: unknown,
+    kernel: unknown,
+    user: unknown,
+  ) => number;
+  GetExitCodeProcess: (process: unknown, code: unknown) => number;
 };
+
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const STILL_ACTIVE = 259;
+// FILETIME counts 100 ns from 1601-01-01; .NET ticks count 100 ns from 0001-01-01.
+const FILETIME_TO_DOTNET_TICKS = 504_911_232_000_000_000n;
 
 let kernel32: Kernel32 | null | undefined;
 let toPtr: ((view: ArrayBufferView) => unknown) | undefined;
@@ -53,6 +68,12 @@ function load(): Kernel32 | null {
       },
       CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
       GetLastError: { args: [], returns: FFIType.u32 },
+      OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+      GetProcessTimes: {
+        args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
+        returns: FFIType.i32,
+      },
+      GetExitCodeProcess: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     });
     toPtr = ptr as (view: ArrayBufferView) => unknown;
     kernel32 = lib.symbols as unknown as Kernel32;
@@ -93,6 +114,47 @@ export function queryAuxJobNative(token: string): WindowsJobObservation | null {
       return { kind: 'present', activeProcesses: active };
     } finally {
       k.CloseHandle(job);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read a running process's creation time in the form the PowerShell helper
+ * reports it (`CreationDate.ToUniversalTime().Ticks`), so identities recorded
+ * by either path compare equal.
+ *
+ * NOTE: WMI's CreationDate carries microseconds, so the 100 ns FILETIME is
+ * truncated to a multiple of 10 ticks to match (checked against live PIDs).
+ *
+ * @param pid - Process id / PID
+ * @returns Birth ticks as a decimal string, or null when it cannot be read this way (use PowerShell) / 起動時刻（読めなければ null）
+ */
+export function processBirthNative(pid: number): string | null {
+  const k = load();
+  if (!k || !toPtr) return null;
+  try {
+    const handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if (!handle) return null;
+    try {
+      // An exited process stays openable while anyone holds a handle; leave
+      // that case to PowerShell rather than report it as running.
+      const code = new Uint32Array(1);
+      if (!k.GetExitCodeProcess(handle, toPtr(code)) || code[0] !== STILL_ACTIVE) return null;
+      const times = new BigUint64Array(4);
+      const ok = k.GetProcessTimes(
+        handle,
+        toPtr(times.subarray(0, 1)),
+        toPtr(times.subarray(1, 2)),
+        toPtr(times.subarray(2, 3)),
+        toPtr(times.subarray(3, 4)),
+      );
+      if (!ok || times[0] === 0n) return null;
+      const ticks = times[0] + FILETIME_TO_DOTNET_TICKS;
+      return (ticks - (ticks % 10n)).toString();
+    } finally {
+      k.CloseHandle(handle);
     }
   } catch {
     return null;

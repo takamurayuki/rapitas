@@ -4,6 +4,7 @@ import type { CompletionReviewReceipt } from './requirement-replan-commit';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import { writeBlockedTaskWithReasonInTx } from './blocked-task-write';
 import { isBlockedTaskConflict } from './blocked-write-support';
 
@@ -26,11 +27,15 @@ export async function blockReviewedEmptyDiff(
   await withTaskLifecycleLock(taskId, () =>
     db.$transaction(
       async (tx) => {
-        const execution = await tx.agentExecution.findFirst({
-          where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-          orderBy: { id: 'desc' },
-          select: { id: true, status: true, startedAt: true },
-        });
+        // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+        const ofTask = await taskExecutionFilter(tx, taskId);
+        const execution = ofTask
+          ? await tx.agentExecution.findFirst({
+              where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+              orderBy: { id: 'desc' },
+              select: { id: true, status: true, startedAt: true },
+            })
+          : null;
         if ((execution?.id ?? null) !== receipt.executionId)
           throw new Error('Empty-diff block held: execution superseded');
         if (['canceled', 'cancelled', 'canceling', 'cancelling'].includes(execution?.status ?? ''))

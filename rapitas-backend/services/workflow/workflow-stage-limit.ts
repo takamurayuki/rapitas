@@ -20,6 +20,24 @@ export function shortStageLimitMs(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_STAGE_LIMIT_MS;
 }
 
+/**
+ * Limit for the verifier's context stage. It runs the measured lint, typecheck and
+ * tests of the worktree (verifier-ground-truth), which takes minutes; under the
+ * short limit it was cut and restarted from scratch on every try (2026-12-08).
+ */
+export const VERIFIER_CONTEXT_LIMIT_MS =
+  Number(process.env.RAPITAS_VERIFIER_CONTEXT_LIMIT_MS) || 20 * 60_000;
+
+/**
+ * Limit for the context stage of a role.
+ *
+ * @param role - Role about to run / 実行するロール
+ * @returns Limit in milliseconds / 上限（ミリ秒）
+ */
+export function contextStageLimitMs(role: string): number {
+  return role === 'verifier' ? VERIFIER_CONTEXT_LIMIT_MS : shortStageLimitMs();
+}
+
 /** A preparation stage did not settle within its limit; the item goes back to the queue. */
 export class WorkflowStageTimeoutError extends Error {
   override readonly name = 'WorkflowStageTimeoutError';

@@ -126,6 +126,7 @@ services/workflow/verify-repair-recovery.test.ts
 services/tenancy/workspace-scoping.integration.test.ts
 services/tenancy/workspace-request.integration.test.ts
 services/tenancy/workspace-backfill.integration.test.ts
+config/database.request-timing.sqlite.test.ts
 
 # Task 1795: jury bounce over a real SQLite file (loads generated/prisma-sqlite,
 # so it cannot go in ci-gate-tests.txt); it broke unnoticed outside this gate.
@@ -156,4 +157,10 @@ tests/config/desktop-sqlite-activity-log-index.test.ts
 # Task 1824: the stage-limit integration tests drive the real runner on a temporary SQLite client
 services/workflow/workflow-stage-limit.integration.test.ts
 services/workflow/workflow-stage-limit.requeue.integration.test.ts
-services/agents/execution-session-index.sqlite.test.ts
+tests/services/candidate-shadow-reservation.sqlite.test.ts
+services/workflow/workflow-stage-limit.verifier.integration.test.ts
+# Task 1843: query plans of the task-scoped AgentExecution reads on a temporary SQLite database
+services/workflow/auto-run/task-execution-sessions.query-plan.sqlite.test.ts
+config/execution-session-index.sqlite.test.ts
+# Task 1852: task 1732 reproduction with the real shared client in child processes
+tests/setup/sqlite-schema-skew.sqlite.test.ts

@@ -16,6 +16,7 @@ import { createLogger } from '../../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
 import { executorRefOf, UNVERIFIED_EXECUTOR, type ExecutorRef } from './seat-planner';
 import { tierRank } from './tier-table';
+import { taskExecutionFilter } from '../../workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('model-tier-table:executor-model');
 
@@ -48,14 +49,14 @@ export async function resolveExecutor(taskId: number | null | undefined): Promis
     // NOTE: No modelName filter and no row cap — both used to drop runs that
     // may have contributed (an unreported repair run, an older retry), letting
     // the remaining known runs decide a LOWER floor (G2 routing1 item 3).
-    const runs = await prisma.agentExecution.findMany({
-      where: {
-        ...NOT_REVIEW_COST_ROW,
-        session: { mode: IMPLEMENTER_SESSION_MODE, config: { taskId } },
-      },
-      select: { modelName: true },
-      orderBy: { createdAt: 'desc' },
-    });
+    const ofTask = await taskExecutionFilter(prisma, taskId, { mode: IMPLEMENTER_SESSION_MODE });
+    const runs = ofTask
+      ? await prisma.agentExecution.findMany({
+          where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+          select: { modelName: true },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
     let best: ExecutorRef | null = null;
     for (const run of runs ?? []) {
       const ref = executorRefOf(run.modelName);

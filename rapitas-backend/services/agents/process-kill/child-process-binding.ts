@@ -3,7 +3,8 @@
  *
  * Hands the backend's own `child_process` module to the shared process table
  * (scripts/process-kill/table/child-process.cjs), and turns the persistent
- * process-table reader on for this process. Imported for its side effect only.
+ * process-table reader and its launch-count log on for this process. Imported
+ * for its side effect only.
  *
  * Why: bun's mock.module replaces `child_process` for ESM imports but not for
  * the shared CommonJS file's require(). Without this binding, a backend test
@@ -21,6 +22,8 @@ import {
   bindChildProcess,
   enableByDefault,
 } from '../../../../scripts/process-kill/table/persistent-reader.cjs';
+import { startReaderStatsLog } from '../process-snapshot/reader-stats-log';
 
 bindChildProcess(childProcess);
 enableByDefault();
+startReaderStatsLog();

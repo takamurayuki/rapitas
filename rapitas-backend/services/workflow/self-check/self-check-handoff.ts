@@ -12,6 +12,7 @@
  */
 import { buildScenarioRows, type ScenarioRow } from '../../agents/verification/review-criteria';
 import type { SelfReviewResult } from './self-review-runner';
+import { describeUnfinishedJob } from '../verification-refusal';
 
 /** Blocker kinds — each one the implementer can clear itself. */
 export type HandoffBlockerKind =
@@ -73,6 +74,9 @@ export interface HandoffJob {
   failedCheckNames?: string[];
   fingerprintAtFinish?: string | null;
   selfReview?: SelfReviewResult;
+  /** Why a failed job failed, including a refused measurement. */
+  error?: string;
+  changedFileCount?: number;
 }
 
 /** Inputs of {@link decideHandoff}. */
@@ -114,7 +118,7 @@ export function decideHandoff(input: HandoffInput): HandoffDecision {
     blockers.push({
       kind: 'no_self_verification',
       detail: job
-        ? `最新の自己検証が ${job.status} のまま。run-verification を実行して completed を待つ`
+        ? describeUnfinishedJob(job)
         : '自己検証の記録がない。run-verification を実行する',
     });
     return done();

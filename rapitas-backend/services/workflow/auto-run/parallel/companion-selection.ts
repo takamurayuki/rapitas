@@ -38,6 +38,7 @@ import { markPlanlessCompanion } from './recheck/recheck-companion-mark';
 import type { PlanlessAdmission } from './parallel-filter';
 import { timeStage, withTimedPlanReads } from '../tick/tick-stage-timer';
 import { selectWithReuse } from '../selection-reuse';
+import { logScopeDeferrals } from '../scope-deferral-log';
 import { loadCompanionSkipTaskIds, selectExcludingStaleTerminal } from '../tick-reads';
 import {
   checkThemeRepairBeforeSelection,
@@ -204,6 +205,15 @@ async function selectCompanionTaskOnce(
       ),
   });
   logParallelRejections(themeId, result.rejected, 'companion');
+  // NOTE: Only the head path recorded these, and while a head runs every selection is this
+  // one — the stale PR #1785 kept 1781 from starting with no line naming either (2026-12-08).
+  await logScopeDeferrals(
+    themeId,
+    result,
+    scopeOverlap,
+    openPrs.map((p) => p.prNumber),
+    'companion',
+  );
   if (!result.found) return { selected: null, reason: result.reason, rejected: result.rejected };
 
   const taskId = result.taskId;

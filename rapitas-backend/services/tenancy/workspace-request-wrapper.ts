@@ -34,6 +34,7 @@
 import { Elysia } from 'elysia';
 import { createLogger } from '../../config/logger';
 import { isLongRunningRequest } from '../../config/server-timeouts';
+import { timeRequest } from '../../middleware/request-timing';
 import { recordRequestPeer } from '../system/cpu-profile/request-peer';
 import { runInWorkspace } from './workspace-context';
 import { readSessionToken, resolveWorkspaceForSession } from './session-workspace';
@@ -67,17 +68,20 @@ export function wrapAppWithWorkspaceScope(app: FetchableApp) {
     // require a direct loopback caller. Before any await so it is never missed.
     recordRequestPeer(request, server?.requestIP(request)?.address);
 
-    let workspaceId: number | null = null;
-    try {
-      const token = readSessionToken(request.headers.get('cookie'));
-      if (token !== null) workspaceId = await resolveWorkspaceForSession(token);
-    } catch (error) {
-      // Scoping is a narrowing, so failing to apply it degrades to the
-      // pre-tenancy behaviour rather than to an outage — but it must be
-      // visible, not silent.
-      log.error({ err: error }, 'failed to resolve a workspace; serving the request unscoped');
-    }
-    if (workspaceId === null) return forward(request);
-    return runInWorkspace(workspaceId, () => forward(request));
+    // Timed from here so a slow session lookup shows up in the record too.
+    return timeRequest(request, async () => {
+      let workspaceId: number | null = null;
+      try {
+        const token = readSessionToken(request.headers.get('cookie'));
+        if (token !== null) workspaceId = await resolveWorkspaceForSession(token);
+      } catch (error) {
+        // Scoping is a narrowing, so failing to apply it degrades to the
+        // pre-tenancy behaviour rather than to an outage — but it must be
+        // visible, not silent.
+        log.error({ err: error }, 'failed to resolve a workspace; serving the request unscoped');
+      }
+      if (workspaceId === null) return forward(request);
+      return runInWorkspace(workspaceId, () => forward(request));
+    });
   });
 }

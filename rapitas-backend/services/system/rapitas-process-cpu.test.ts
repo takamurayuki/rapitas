@@ -121,7 +121,13 @@ describe('readProcessSnapshot through the persistent reader', () => {
   test('a silent reader times out: one one-shot read, a kill, and a new reader next time', async () => {
     // NOTE: timeoutsToKill 1 keeps this the stuck-reader case (slow readers are kept;
     // persistent-reader.test.cjs pins those).
-    reader.configurePersistentReader({ maxReaderWaitMs: 50, timeoutsToKill: 1 });
+    // startupGraceMs and holdMs 0: kill at once and replace on the next read.
+    reader.configurePersistentReader({
+      maxReaderWaitMs: 50,
+      timeoutsToKill: 1,
+      startupGraceMs: 0,
+      holdMs: 0,
+    });
     behave = () => {};
     expect((await readProcessSnapshot()).rows[0]!.cpuMs).toBe(500);
     expect(execFiles.length).toBe(1);

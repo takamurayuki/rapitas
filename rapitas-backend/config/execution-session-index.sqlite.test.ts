@@ -10,8 +10,8 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PrismaClient } from '../../generated/prisma-sqlite';
-import { SQLITE_INIT_SQL } from '../../src/generated/sqlite-init-sql';
+import { PrismaClient } from '../generated/prisma-sqlite';
+import { SQLITE_INIT_SQL } from '../src/generated/sqlite-init-sql';
 import {
   createExecutionSessionIndexExtension,
   MAX_SESSION_IDS,
