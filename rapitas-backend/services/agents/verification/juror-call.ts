@@ -97,11 +97,21 @@ export function recordJurorOutcome(juror: string, timedOut: boolean, nowMs: numb
  * and OpenAI through Claude would be one vote counted three times
  * (jury-panel.ts).
  *
+ * A 'candidate' call (candidate-shadow/) decides nothing, so it must not touch
+ * what production seating reads: no timeout history and no vendor cooldown, for
+ * a success, a failure, a timeout or a late answer.
+ *
  * @param seat - The juror to ask. / 問い合わせる陪審員
  * @param prompt - Shared review prompt. / 共通レビュープロンプト
+ * @param mode - 'candidate' leaves shared juror state alone. / 候補の影の呼び出しか
  * @returns The juror's verdict ('unknown' on error/timeout/unparseable). / 判定
  */
-export async function askJuror(seat: JurorSpec, prompt: string): Promise<JurorVerdict> {
+export async function askJuror(
+  seat: JurorSpec,
+  prompt: string,
+  mode: 'production' | 'candidate' = 'production',
+): Promise<JurorVerdict> {
+  const production = mode === 'production';
   const { provider, model, label } = seat;
   // One shape per cause: four different failures used to land on the same
   // bare 'unknown', which is why a slide in the unknown rate could not be
@@ -130,7 +140,7 @@ export async function askJuror(seat: JurorSpec, prompt: string): Promise<JurorVe
         messages: [{ role: 'user', content: prompt }],
       }).then((res): JurorVerdict => {
         const v = parseReviewVerdict(res.content);
-        recordJurorOutcome(label, false, Date.now());
+        if (production) recordJurorOutcome(label, false, Date.now());
         return {
           provider,
           model,
@@ -154,7 +164,7 @@ export async function askJuror(seat: JurorSpec, prompt: string): Promise<JurorVe
       }),
       new Promise<JurorVerdict>((resolve) => {
         timer = setTimeout(() => {
-          recordJurorOutcome(label, true, Date.now());
+          if (production) recordJurorOutcome(label, true, Date.now());
           log.warn(
             { juror: label, timeoutMs },
             '[adversarial-review] Juror timed out — counting as unknown',
@@ -165,6 +175,12 @@ export async function askJuror(seat: JurorSpec, prompt: string): Promise<JurorVe
     ]);
     return verdict;
   } catch (err) {
+    if (!production) {
+      // The class only: raw CLI output can carry the input or credentials.
+      const failure = err instanceof Error ? err.name : typeof err;
+      log.warn({ juror: label, failure }, '[adversarial-review] Candidate call failed');
+      return unknownFor('error');
+    }
     log.warn({ err, juror: label }, '[adversarial-review] Juror failed');
     // Quota/auth on the seat's CLI cools that vendor for the next review
     // (routing2b); the verdict itself stays 'unknown' as before.
