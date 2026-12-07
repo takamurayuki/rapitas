@@ -6,7 +6,7 @@
  */
 import type { ParallelFilter, ParallelRejection, ParallelVerdict } from './parallel/parallel-types';
 import type { ScopeOverlapContext, SelectionResult } from './auto-run-selection-types';
-import { hasScopeOverlap } from './auto-run-scope-overlap';
+import { hasScopeOverlap, openPrFilesExcept } from './auto-run-scope-overlap';
 
 /** Run the filter on one candidate; a thrown filter refuses it (safe side). */
 async function judgeCandidate(
@@ -43,7 +43,10 @@ export async function pickWithParallelFilter(
     }
     if (scopeOverlap && scopeOverlap.openPrFiles.length > 0 && candidate.status !== 'in-progress') {
       const planFiles = await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length > 0 && hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
+      if (
+        planFiles.length > 0 &&
+        hasScopeOverlap(planFiles, openPrFilesExcept(scopeOverlap, candidate.id))
+      ) {
         fallback ??= candidate.id;
         deferred.push(candidate.id);
         continue;

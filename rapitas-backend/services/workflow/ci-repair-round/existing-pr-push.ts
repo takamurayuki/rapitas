@@ -17,8 +17,10 @@ import { createLogger } from '../../../config/logger';
 const execFileAsync = promisify(execFile);
 const log = createLogger('routes:workflow:auto-commit:reuse-push');
 
-// `git push` hits the network; 120s bounds a hang without cutting real pushes short.
-const GIT_PUSH_TIMEOUT_MS = 120_000;
+// NOTE: the limit also covers the pre-push hook, which typechecks the frontend and
+// the backend first. That took over 120 s under load, so the old limit killed real
+// pushes mid-hook (tasks 1813 and 1818, 2026-12-06). 10 min still bounds a hang.
+const GIT_PUSH_TIMEOUT_MS = 600_000;
 
 const NON_FAST_FORWARD_RE = /non-fast-forward|fetch first|tip of your current branch is behind/i;
 

@@ -15,6 +15,7 @@ import {
   CI_REPAIR_NO_DIFF_CAUSE,
   type CiRepairRoundRecord,
 } from './round-state';
+import type { StrategyResult } from '../conflict-resolution/resolve-strategies';
 import type { GitRunner, PublishTarget } from './publish-target';
 import { pushToPrBranch, revParse } from './ci-repair-push-step';
 import { loadDefaultDeps } from './publish-default-deps';
@@ -72,6 +73,8 @@ export interface CiRepairPublishDeps {
   }): Promise<{ success: boolean; hash?: string; error?: string }>;
   git: GitRunner;
   push(cwd: string, branch: string): Promise<{ success: boolean; error?: string }>;
+  /** Resolve a conflicted merge of the remote head by type; absent = abort as before. */
+  resolveConflicts?(p: { taskId: number; cwd: string }): Promise<StrategyResult>;
   record(input: RecordTransitionInput): Promise<void>;
   readWorkflowStatus(taskId: number): Promise<string | null>;
   /** Conditional `status: blocked` write with its reason; may throw when it loses the CAS. */

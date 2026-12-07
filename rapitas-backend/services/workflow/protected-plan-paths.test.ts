@@ -275,4 +275,14 @@ describe('selectDeclaredSchemaPaths', () => {
     expect(selectDeclaredSchemaPaths('本文', () => ['src/foo.ts', SCHEMA])).toEqual([SCHEMA]);
     expect(selectDeclaredSchemaPaths('', () => [])).toEqual([]);
   });
+
+  test('宣言がなく引用だけなら、readBody が拾ったスキーマも返さない（task 1764）', () => {
+    const cited = `${section('- `src/foo.ts`')}\n## 調査\n\n\`${SCHEMA}:175\`\n`;
+    expect(selectDeclaredSchemaPaths(cited, () => [SCHEMA])).toEqual([]);
+  });
+
+  test('行番号の無い出現が混ざれば、readBody の結果をそのまま返す（task 1764）', () => {
+    const mixed = `${section('- `src/foo.ts`')}\n## 調査\n\n\`${SCHEMA}:175\` \`${SCHEMA}\`\n`;
+    expect(selectDeclaredSchemaPaths(mixed, () => [SCHEMA])).toEqual([SCHEMA]);
+  });
 });

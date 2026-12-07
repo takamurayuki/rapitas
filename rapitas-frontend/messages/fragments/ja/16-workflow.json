@@ -193,7 +193,7 @@
       "tableOfContents": "目次",
       "approveToImplementHint": "内容を確認して承認すると実装フェーズに移行します",
       "approveAndImplement": "承認して実装開始",
-      "regenerating": "品質チェックにより再生成中です（内容が失われたわけではありません）"
+      "regenerating": "新しい内容ができると、ここに表示されます"
     },
     "fileEditor": {
       "planSaved": "計画を保存しました",
@@ -434,6 +434,40 @@
         "current_sha_unresolved": "現在のベースブランチのSHAを取得できませんでした",
         "check_failed": "環境変化の確認に失敗しました"
       }
+    },
+    "scenarioTable": {
+      "title": "完了条件ごとの確認結果",
+      "lead": "完了条件ひとつひとつを、6つの場面に当てはめて確かめた結果です。マスを選ぶと、対象のファイルと根拠が出ます。",
+      "summary": "満たす {pass} ／ 未達 {fail} ／ 対象外 {na}",
+      "unknownCount": "判定不明 {count}",
+      "criterion": "完了条件",
+      "perspective": {
+        "main": "正常",
+        "ordering": "順序",
+        "read_failure": "読み取り失敗",
+        "boundary": "境界",
+        "real_call": "実経路",
+        "duplicate": "重複"
+      },
+      "perspectiveHint": {
+        "main": "ふつうの使い方で動くか",
+        "ordering": "操作の順序が変わっても正しいか",
+        "read_failure": "データの読み取りに失敗しても壊れないか",
+        "boundary": "境目の値（ちょうど閾値、1つ手前など）で正しいか",
+        "real_call": "部品単体でなく、本番の経路から呼んで動くか",
+        "duplicate": "同じ操作が2回起きても大丈夫か"
+      },
+      "verdict": {
+        "pass": "満たす",
+        "fail": "未達",
+        "na": "対象外",
+        "unknown": "判定不明"
+      },
+      "empty": "なし",
+      "file": "対象ファイル",
+      "reason": "根拠",
+      "showTable": "元の表を表示",
+      "hideTable": "元の表を隠す"
     }
   }
 }

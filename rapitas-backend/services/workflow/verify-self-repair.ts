@@ -9,30 +9,26 @@
  * from WorkflowTransition rows — no schema change); once exhausted the caller
  * blocks as before. Not responsible for spawning agents.
  *
- * Split into verify-self-repair-{budget,feedback,resume}.ts (task 764) and
+ * Split into verify-self-repair-{budget,feedback,resume,cutoff}.ts (tasks 764, 1797) and
  * verify-tamper-verdict.ts (task 1602) — this file keeps the orchestration
  * (attemptVerifyRepair) and re-exports what external callers import.
  */
 import { prisma } from '../../config/database';
 import { commitVerifyRepair, type RepairRoute } from './verify-repair-commit';
 import { createLogger } from '../../config/logger';
-import {
-  VERIFY_NON_CONVERGENCE_CAUSE,
-  VERIFY_REPAIR_LIFETIME_CAUSE,
-  MAX_VERIFY_REPAIR_LIFETIME,
-} from './blocked-task-policy';
+import { VERIFY_REPAIR_LIFETIME_CAUSE, MAX_VERIFY_REPAIR_LIFETIME } from './blocked-task-policy';
 import {
   resolveMaxRepairs,
   countPriorRepairs,
   countLifetimeRepairs,
-  detectRepairNonConvergence,
   resolveRepairWindowStart,
 } from './verify-self-repair-budget';
 import { ensureRunnerResumes, resolveRepairCaller } from './verify-self-repair-resume';
-import { buildUnchangedUnresolvedDetail } from './verify-unresolved-issues';
+import { attemptNonConvergenceCutoff } from './verify-self-repair-cutoff';
 import { attemptInvariantCutoff } from './verify-invariant-repair';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { isTamperOnlyVerdict, recordRepairCutoff } from './verify-tamper-verdict';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 export {
   isTamperOnlyVerdict,
@@ -60,6 +56,8 @@ export interface VerifyRepairResult {
   stale?: boolean;
   /** True when this call already recorded its own terminal transition (non-convergence cutoff) — callers must skip their own `verify_validation_failed` record to avoid double-recording (task 705). */
   cutoffRecorded?: boolean;
+  /** True when the cutoff fired because one reason came back several times in a row (task 1797). */
+  repeatedReasonCutoff?: boolean;
 }
 
 /** Grounds stored with the bounce, plus how the self-verify miss is filed. */
@@ -161,11 +159,15 @@ export async function attemptVerifyRepair(
     (currentStatus !== null && evaluatedTask.workflowStatus !== currentStatus)
   )
     return { bounced: false, stale: true };
-  const evaluatedExecution = await prisma.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  const evaluatedExecution = ofTask
+    ? await prisma.agentExecution.findFirst({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      })
+    : null;
   const caller = resolveRepairCaller();
   const prior = await countPriorRepairs(taskId);
   if (prior >= max) {
@@ -192,43 +194,10 @@ export async function attemptVerifyRepair(
     return { bounced: false, cutoffRecorded: true };
   }
 
-  // Non-convergence cutoff (task 619): same criterion flagged threshold+ times
-  // (not necessarily consecutive) with a non-shrinking indicted set means treading water — escalate.
-  const verdict = await detectRepairNonConvergence(taskId, reason, verifyContent);
-  if (verdict.cutoff) {
-    const detail = verdict.unchangedUnresolved
-      ? buildUnchangedUnresolvedDetail(verdict.unchangedUnresolved)
-      : verdict.repeatedEvidence
-        ? `同じ検証指摘「${verdict.repeatedEvidence.split('\n')[0]}」が${verdict.count}回の差し戻しで繰り返され、実装側で解消されていません。実装者では直せない指摘（存在しない前提・環境で実行不能な項目・計画の誤り）の可能性が高く、計画または仕様の見直しが必要です。`
-        : `受入基準${verdict.criterionIndex}が${verdict.count}回の差し戻しで指摘され、指摘集合が減っていません。タスク分割または仕様の見直しが必要です。`;
-    await recordRepairCutoff({
-      taskId,
-      currentStatus,
-      detail,
-      cause: VERIFY_NON_CONVERGENCE_CAUSE,
-      metadata: {
-        criterionIndex: verdict.criterionIndex,
-        count: verdict.count,
-        previousCriteria: verdict.previousCriteria,
-        currentCriteria: verdict.currentCriteria,
-        repeatedEvidence: verdict.repeatedEvidence,
-        unchangedUnresolved: verdict.unchangedUnresolved,
-        reason,
-      },
-    });
-    log.warn(
-      {
-        taskId,
-        criterionIndex: verdict.criterionIndex,
-        count: verdict.count,
-        previousCriteria: verdict.previousCriteria,
-        currentCriteria: verdict.currentCriteria,
-        repeatedEvidence: verdict.repeatedEvidence,
-      },
-      '[verify-repair] Repair loop not converging — cutting off (caller should block)',
-    );
-    return { bounced: false, cutoffRecorded: true };
-  }
+  // Non-convergence cutoff (task 619): the same criterion, evidence, 残課題 or whole reason
+  // (task 1797) keeps coming back — treading water, so escalate instead of bouncing.
+  const stuck = await attemptNonConvergenceCutoff(taskId, currentStatus, reason, verifyContent);
+  if (stuck) return stuck;
 
   // Lifetime cap (task 946): the windowed budget above resets on
   // question_resolved/task_retried/acceptance_criteria_changed/

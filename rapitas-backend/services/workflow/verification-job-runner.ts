@@ -29,9 +29,18 @@ import {
 import { recordJobStart, recordJobFinish } from './verification-job-store';
 import { failedCheckNamesOf } from './verification-job-record';
 import { withCommandEvidence, type CommandEvidence } from '../agents/verification/command-evidence';
-import type { VerificationCheck } from '../agents/verification/automated-verifier';
+import {
+  createCheckTimingLog,
+  snapshotCheckTiming,
+  withCheckTimingLog,
+} from '../agents/verification/check-timing';
+import type {
+  VerificationCheck,
+  VerificationResult,
+} from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
 import { runSelfReviewForJob } from './self-check/self-review-once';
+import { reuseEarlierPass } from './verification-job-reuse';
 import { captureContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 import type { SelfReviewResult } from './self-check/self-review-runner';
 
@@ -127,6 +136,7 @@ export async function beginVerificationRun(
  * @param worktreePath - Task's agent worktree. / worktreeパス
  * @param cacheInputsBefore - Inputs captured at start time. / 開始時点の入力
  * @param keyBefore - Fingerprint captured at start time. / 開始時点の指紋
+ * @returns The gate result (reused or fresh), or null when the run failed. / 検査の結果
  */
 export async function runVerificationGateAndRecord(
   taskId: number,
@@ -134,12 +144,18 @@ export async function runVerificationGateAndRecord(
   worktreePath: string,
   cacheInputsBefore: VerificationCacheInputs,
   keyBefore: string | null,
-): Promise<void> {
+): Promise<VerificationResult | null> {
   const startedAt = Date.now();
   const commands: CommandEvidence[] = [];
+  const timing = createCheckTimingLog();
   // Default covers the crash path; overwritten once the gate produced a verdict.
   let outcome: ActivityOutcome = { ok: false, unverifiable: true, passed: 0, failed: 0 };
   try {
+    const reused = await reuseEarlierPass(taskId, runId, keyBefore, startedAt);
+    if (reused) {
+      outcome = { ok: true, unverifiable: false, ...countChecks(reused.checks) };
+      return reused;
+    }
     const verificationOptions = {
       planContent: cacheInputsBefore.planContent,
       planConfirmedAbsent: cacheInputsBefore.planConfirmedAbsent,
@@ -159,7 +175,7 @@ export async function runVerificationGateAndRecord(
       cacheInputsBefore,
     ).catch(() => undefined);
     const result = await withCommandEvidence(commands, () =>
-      runAutomatedVerification(worktreePath, verificationOptions),
+      withCheckTimingLog(timing, () => runAutomatedVerification(worktreePath, verificationOptions)),
     );
     const selfReview = await selfReviewPromise;
     log.info(
@@ -204,8 +220,9 @@ export async function runVerificationGateAndRecord(
         fingerprintAtFinish: keyAfter,
         commands,
         selfReview,
+        checkTiming: snapshotCheckTiming(timing),
       });
-      return;
+      return result;
     }
     outcome = { ok: result.ok, unverifiable: false, ...counts };
     await recordJobFinish(taskId, runId, {
@@ -221,7 +238,9 @@ export async function runVerificationGateAndRecord(
       fingerprintAtFinish: keyAfter,
       commands,
       selfReview,
+      checkTiming: snapshotCheckTiming(timing),
     });
+    return result;
   } catch (err) {
     log.warn({ err, taskId, runId }, '[self-verification] gate run failed');
     await recordJobFinish(taskId, runId, {
@@ -229,12 +248,14 @@ export async function runVerificationGateAndRecord(
       error: err instanceof Error ? err.message : String(err),
       durationMs: Date.now() - startedAt,
       commands,
+      checkTiming: snapshotCheckTiming(timing),
     }).catch((finishErr) => {
       log.warn(
         { err: finishErr, taskId, runId },
         '[self-verification] failed to record job failure',
       );
     });
+    return null;
   } finally {
     safeMark('finish', () =>
       getActivityStore().markFinished({ runId, taskId, worktreePath, ...outcome }),

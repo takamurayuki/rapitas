@@ -12,7 +12,7 @@
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import type { ParallelFilter, ParallelRejection } from './parallel/parallel-types';
 import type { ScopeOverlapContext, SelectionResult } from './auto-run-selection-types';
-import { hasScopeOverlap } from './auto-run-scope-overlap';
+import { hasScopeOverlap, openPrFilesExcept } from './auto-run-scope-overlap';
 import { isPublishWaitParked } from '../github-outage/publish-wait-records';
 import { pickWithParallelFilter } from './auto-run-selection-parallel';
 import {
@@ -37,6 +37,8 @@ export interface PickOptions {
   parallelFilter?: ParallelFilter;
   scopeOverlap?: ScopeOverlapContext;
   parked?: ParkedSelectionDeps;
+  /** Task 1820: urgent/high candidates past the aging threshold; they go before released parks. */
+  agedIds?: number[];
   /** Clock of the solo wait (task 1777); tests only. / テスト用の時計 */
   now?: () => Date;
 }
@@ -64,7 +66,10 @@ export async function pickWithScopeOverlap(
         candidate.status === 'in-progress'
           ? []
           : await scopeOverlap.getPlanFiles(candidate.id).catch(() => []);
-      if (planFiles.length === 0 || !hasScopeOverlap(planFiles, scopeOverlap.openPrFiles)) {
+      if (
+        planFiles.length === 0 ||
+        !hasScopeOverlap(planFiles, openPrFilesExcept(scopeOverlap, candidate.id))
+      ) {
         const hit = { found: true as const, taskId: candidate.id };
         return deferred.length > 0 ? { ...hit, deferred } : hit;
       }
@@ -139,6 +144,15 @@ async function walkCandidates(
     });
   }
   let remaining = eligible.filter((c) => !heldIds.has(c.id));
+  // Task 1820: an aged task that is not a park returning to the slot is evaluated before every
+  // released park, even a park that has itself waited past the threshold (1600 keeps its slot
+  // for parks only while nobody else has waited that long). Stable: the order inside each group
+  // is unchanged.
+  if (options.agedIds?.length) {
+    const aged = new Set(options.agedIds);
+    const first = (c: PickCandidate) => aged.has(c.id) && !gate.released.has(c.id);
+    remaining = [...remaining.filter(first), ...remaining.filter((c) => !first(c))];
+  }
 
   // Bounded: every pass either returns or drops one candidate.
   for (;;) {

@@ -9,6 +9,7 @@ import { createLogger } from '../../config/logger';
 import { appendEvent } from './timeline';
 import type { ContradictionResolution } from './types';
 import { SUPERVISOR_LESSON_SOURCE } from './supervisor-lesson-version';
+import { notLearnedPreference } from '../assistant/preferences/preference-guard';
 
 const log = createLogger('memory:contradiction');
 
@@ -31,18 +32,20 @@ export async function resolveContradiction(
     throw new Error(`Contradiction not found: ${contradictionId}`);
   }
 
+  // No resolution may validate or discard a learned preference: the filter sits in
+  // each write, so nothing can slip in between a read and the update.
+  const discard = (id: number) =>
+    prisma.knowledgeEntry.updateMany({
+      where: { id, AND: [notLearnedPreference()] },
+      data: { forgettingStage: 'archived', validationStatus: 'rejected' },
+    });
+
   switch (resolution) {
     case 'keep_a':
-      await prisma.knowledgeEntry.update({
-        where: { id: contradiction.entryBId },
-        data: { forgettingStage: 'archived', validationStatus: 'rejected' },
-      });
+      await discard(contradiction.entryBId);
       break;
     case 'keep_b':
-      await prisma.knowledgeEntry.update({
-        where: { id: contradiction.entryAId },
-        data: { forgettingStage: 'archived', validationStatus: 'rejected' },
-      });
+      await discard(contradiction.entryAId);
       break;
     case 'merge':
     case 'dismiss':
@@ -50,6 +53,7 @@ export async function resolveContradiction(
         where: {
           id: { in: [contradiction.entryAId, contradiction.entryBId] },
           NOT: { sourceType: SUPERVISOR_LESSON_SOURCE, validationStatus: 'rejected' },
+          AND: [notLearnedPreference()],
         },
         data: { validationStatus: 'validated' },
       });

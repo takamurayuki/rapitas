@@ -7,7 +7,7 @@
  * Merging those is a human call.
  */
 import { createLogger } from '../../config/logger';
-import { protectedFilesStillAwaiting, type PrApprovalKey } from './decision-inbox-pr-approval';
+import { protectedFilesAwaitingPerson, type PrApprovalKey } from './decision-inbox-pr-approval';
 import { hasStandingChangesRequest } from './decision-inbox-pr-state';
 import type {
   DecisionItem,
@@ -71,7 +71,12 @@ export async function collectProtectedPathPrs(
       unknownTaskIds.add(pr.taskId);
       continue;
     }
-    const hit = await protectedFilesStillAwaiting(state, pr, readApproval);
+    const hit = await protectedFilesAwaitingPerson(
+      state,
+      pr,
+      readApproval,
+      store.autoApprovesPlan?.bind(store) ?? (async () => false),
+    );
     if (hit.length === 0) continue;
     prs.push({ integrationId: pr.integrationId, prNumber: pr.prNumber });
     items.push({

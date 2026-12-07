@@ -679,7 +679,32 @@
       "autoRunNextUpTooltip": "自動実行がこのタスクを選択済みですが、まだエージェントは起動していません。表示中の時間は最終更新からの経過時間です",
       "autoRunQueued": "順番待ち",
       "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています",
-      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています"
+      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています",
+      "nextUpWait": {
+        "label": {
+          "slot_full": "枠待ち",
+          "restart_wait": "再起動待ち",
+          "preparing": "起動の準備中",
+          "between_phases": "次の段階へ",
+          "awaiting_approval": "承認待ち",
+          "dispatch_pending": "着手前の確認中",
+          "unknown": "理由不明"
+        },
+        "tooltip": {
+          "slot_full": "同時に動かせる枠を他のタスクが使っています。そのタスクが終われば始まります",
+          "restart_wait": "develop に入った変更を反映するため、バックエンドの再起動を待っています。再起動の間は新しいタスクを始めません。括弧内のタスクは再起動が終了を待っている実行中のタスクで、このタスクが依存しているわけではありません。それらが終わると再起動し、その後に始まります",
+          "preparing": "枠に入り、エージェントを起動する前の下ごしらえ（作業場所の用意や検査の事前実行）をしています",
+          "between_phases": "エージェントの作業は終わり、検査・コミット・PR の作成などで次の段階に進めています",
+          "awaiting_approval": "計画の承認を待っています",
+          "dispatch_pending": "選ばれましたが、まだ枠に入っていません。動いているタスクと作業が重ならないかなどを確かめています",
+          "unknown": "始まらない理由を特定できませんでした"
+        },
+        "blockedBy": "{ids} の終了待ち",
+        "needsAction": "要対応",
+        "needsActionTooltip": "待っても進まない状態です。待っている相手が止まっているか、待ち時間が長すぎます",
+        "waitIsFine": "待てば進みます",
+        "restartBlockedBy": "{ids} の終了後に再起動"
+      }
     },
     "suggestionCard": {
       "category": {
@@ -1621,6 +1646,22 @@
         "unavailable": "ラピに聞けませんでした。ローカルLLMが起動しているか確認してください。",
         "failed": "通信に失敗しました。もう一度試してください。"
       }
+    },
+    "noteMemory": {
+      "title": "ラピにノートを渡す",
+      "description": "オンのとき、ラピとの会話で、タスクに紐づくノートと発言に関係するノートをラピに渡して答えさせます。渡したノートは返答の下に「回答時に渡したノート」として出ます。",
+      "offNote": "オフは、これから送る発言でノートを渡さないようにするだけです。これまでの返答に残った内容や出典は消えません。過去の会話の内容を消したい場合は、会話を削除してください。",
+      "srLabel": "ラピにノートを渡す",
+      "loadError": "設定を読み込めませんでした。表示は既定（オン）です。",
+      "saveError": "保存できませんでした。もう一度お試しください。"
+    },
+    "noteOrganizeSchedule": {
+      "title": "ノートを定期的にフォルダへ整理する",
+      "description": "オンのとき、タスクに紐づいていないノートを1日に1回まで自動でフォルダへ整理します。人が置いたノートやテーマ・カテゴリに置いたノートは動かしません。既定はオフです。",
+      "resultNote": "整理の結果は、次にノート画面を開いたときに「前回の自動整理」として表示します（通知は出しません）。",
+      "srLabel": "ノートを定期的にフォルダへ整理する",
+      "loadError": "設定を読み込めませんでした。表示は既定（オフ）です。",
+      "saveError": "保存できませんでした。もう一度お試しください。"
     },
     "userDatabaseCard": {
       "title": "自分のデータベースを使う",
@@ -2805,7 +2846,7 @@
       "tableOfContents": "目次",
       "approveToImplementHint": "内容を確認して承認すると実装フェーズに移行します",
       "approveAndImplement": "承認して実装開始",
-      "regenerating": "品質チェックにより再生成中です（内容が失われたわけではありません）"
+      "regenerating": "新しい内容ができると、ここに表示されます"
     },
     "fileEditor": {
       "planSaved": "計画を保存しました",
@@ -3046,6 +3087,40 @@
         "current_sha_unresolved": "現在のベースブランチのSHAを取得できませんでした",
         "check_failed": "環境変化の確認に失敗しました"
       }
+    },
+    "scenarioTable": {
+      "title": "完了条件ごとの確認結果",
+      "lead": "完了条件ひとつひとつを、6つの場面に当てはめて確かめた結果です。マスを選ぶと、対象のファイルと根拠が出ます。",
+      "summary": "満たす {pass} ／ 未達 {fail} ／ 対象外 {na}",
+      "unknownCount": "判定不明 {count}",
+      "criterion": "完了条件",
+      "perspective": {
+        "main": "正常",
+        "ordering": "順序",
+        "read_failure": "読み取り失敗",
+        "boundary": "境界",
+        "real_call": "実経路",
+        "duplicate": "重複"
+      },
+      "perspectiveHint": {
+        "main": "ふつうの使い方で動くか",
+        "ordering": "操作の順序が変わっても正しいか",
+        "read_failure": "データの読み取りに失敗しても壊れないか",
+        "boundary": "境目の値（ちょうど閾値、1つ手前など）で正しいか",
+        "real_call": "部品単体でなく、本番の経路から呼んで動くか",
+        "duplicate": "同じ操作が2回起きても大丈夫か"
+      },
+      "verdict": {
+        "pass": "満たす",
+        "fail": "未達",
+        "na": "対象外",
+        "unknown": "判定不明"
+      },
+      "empty": "なし",
+      "file": "対象ファイル",
+      "reason": "根拠",
+      "showTable": "元の表を表示",
+      "hideTable": "元の表を隠す"
     }
   },
   "categories": {
@@ -5897,6 +5972,11 @@
     "copyReply": {
       "copy": "返答をコピー",
       "copied": "コピーしました"
+    },
+    "noteRefs": {
+      "heading": "回答時に渡したノート",
+      "unavailable": "参照できないノート",
+      "untitled": "（無題のノート）"
     }
   },
   "intelligence": {
@@ -6341,6 +6421,26 @@
       "save": "この内容で保存する",
       "cancel": "やめる",
       "sourceLabel": "変換後の Markdown"
+    },
+    "organize": {
+      "regionLabel": "フォルダへの自動整理",
+      "button": "フォルダに整理",
+      "running": "整理しています…",
+      "result": "{moved}件を移動し、フォルダを{created}件作りました",
+      "movedList": "移動したノート",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(無題)",
+      "leftover": "残りは次回の整理で扱います。",
+      "lastRun": "前回の自動整理（{date}）：{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunFailed": "前回の自動整理（{date}）は完了できませんでした。",
+      "lastRunFailedCounts": "前回の自動整理（{date}）は完了できませんでした（{moved}件を移動し、フォルダを{created}件作りました）。",
+      "aborted": "書き込みの失敗が続いたため、整理を途中で打ち切りました。",
+      "abortedOther": "整理を途中で打ち切りました。",
+      "abortedResult": "打ち切りまでに{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunRunning": "自動整理を実行中です（{date} 開始）。",
+      "busy": "自動整理を実行中です。終わってからもう一度お試しください。",
+      "failed": "フォルダに整理できませんでした。",
+      "close": "閉じる"
     }
   },
   "logs": {
@@ -6447,6 +6547,15 @@
       "unchanged": "コード修正なし {count}",
       "unknown": "不明 {count}",
       "unchangedHint": "コード修正なしで終わった回"
+    },
+    "errorCard": {
+      "heading": "最後の実行のエラー",
+      "findingCount": "指摘 {count}件",
+      "criterion": "受入基準{n}",
+      "evidence": "根拠",
+      "counterexamples": "同種の反例と修正方針",
+      "showAll": "すべて表示",
+      "showLess": "閉じる"
     }
   },
   "testCorrelation": {
@@ -7411,5 +7520,22 @@
       "changes_requested": "GitHub の差し戻しが解かれていません。",
       "unknown": "承認を記録できませんでした。"
     }
+  },
+  "rapiLearned": {
+    "title": "ラピが学んだこと",
+    "description": "ラピがあなたの行動から気づいた好みです。「そのとおり」か「直す」を選んだものだけを、ラピが伴走に使います。",
+    "empty": "まだありません。",
+    "loadFailed": "読み込めませんでした。",
+    "pending": "未確認",
+    "confirmed": "確認済み",
+    "confirm": "そのとおり",
+    "edit": "直す",
+    "remove": "消す",
+    "save": "保存",
+    "cancel": "取消",
+    "editLabel": "直した文",
+    "changed": "内容が変わっていたため、読み直しました。",
+    "invalid": "この文は保存できません。1〜200文字で、秘密の情報を含めずに書いてください。",
+    "failed": "操作できませんでした。もう一度お試しください。"
   }
 }

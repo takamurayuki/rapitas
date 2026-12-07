@@ -19,6 +19,7 @@ import type { BlockedExclusionReason } from './blocked-task-policy';
 import { BLOCKED_REESCALATION_INTERVAL_MS } from './blocked-task-policy';
 import { buildResumeQuestion, loadConditionState } from './resume-condition';
 import { buildNotificationI18n } from '../communication/notification-i18n';
+import { REASON_COPY } from './blocked-task-escalation-copy';
 
 type PrismaClientInstance = InstanceType<typeof PrismaClient>;
 
@@ -35,50 +36,8 @@ export const BLOCKED_ESCALATED_CAUSE = 'blocked_escalated';
  */
 export const BLOCKED_REESCALATED_CAUSE = 'blocked_reescalated';
 
-/** Per-reason copy: what the human/system must do next. */
-const REASON_COPY: Record<BlockedExclusionReason, { needs: string; notificationType: string }> = {
-  awaiting_question: {
-    needs: '質問への回答が必要です。回答するまでこのタスクは再開されません。',
-    notificationType: 'blocked_escalation_needs_answer',
-  },
-  verify_repair_exhausted: {
-    needs: '検証修復の予算を使い切りました。タスクの分割が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  verification_unverifiable: {
-    needs:
-      '検証環境の問題で正しさを確認できないため保留中です（自動再試行はしません）。検証環境（runtime ハーネス／base 同期）を復旧し、検証の再実行またはタスクの手動再試行で再開してください。',
-    notificationType: 'blocked_escalation',
-  },
-  verify_no_convergence: {
-    needs:
-      '差し戻しが収束していません（同一の受入基準が繰り返し未対応）。タスク分割または仕様の見直しが必要です。' +
-      '再計画はエージェントからは実行できません — タスク詳細ページの「計画の修正を依頼」（POST /workflow/tasks/:id/revise-plan）から人が依頼してください。',
-    notificationType: 'blocked_escalation',
-  },
-  retry_cap_exhausted: {
-    needs: '自動再試行の上限に達しました。手動での調査が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  pr_recovery_exhausted: {
-    needs:
-      'PR作成の自動復旧（軽量リトライ）を繰り返しても PR を作成できませんでした。GitHub 連携・権限・リポジトリ状態の手動確認が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  abandoned_old: {
-    needs: '長期間放置されています（自動再試行の対象期間外）。手動での調査が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  manual_correction_pending: {
-    needs:
-      'PRが着地していないことが手動/システムにより判定済みです（自動再試行はしません）。' +
-      '再実装タスクとの重複作業がないか確認した上で、再挑戦するか本タスクをクローズしてください。',
-    notificationType: 'blocked_escalation',
-  },
-};
-
 /**
- * Escalate one excluded blocked task, exactly once per task.
+ * Escalate one excluded blocked task, exactly once per task unless `repeatable`.
  *
  * Sends one notification saying what the task needs (an answer, a split or a
  * manual look), then records the `blocked_escalated` transition that gates
@@ -98,6 +57,8 @@ const REASON_COPY: Record<BlockedExclusionReason, { needs: string; notificationT
  *          workflowStatus are distinct columns) and misled a prior incident
  *          investigation (task 770). Omitted callers keep the old behavior. /
  *          エスカレーション時点の実際の workflowStatus（省略時は従来通り）
+ * @param options - `repeatable` skips the one-per-task gate: a stop the implementer
+ *          cannot fix (task 1797) must reach the person every time. / 毎回通知するか
  * @returns true when escalated now; false when already escalated (or the
  *          idempotency check failed — fail-closed against duplicates). / 実施有無
  */
@@ -108,18 +69,21 @@ export async function escalateBlockedTask(
   nowMs: number,
   detail?: string,
   workflowStatus?: string | null,
+  options?: { repeatable?: boolean },
 ): Promise<boolean> {
   // Permanent idempotency gate. A count failure escalates NOTHING — repeating
   // a notification is worse than deferring it to the next cycle.
-  let already: number;
-  try {
-    already = await prisma.workflowTransition.count({
-      where: { taskId: task.id, cause: BLOCKED_ESCALATED_CAUSE },
-    });
-  } catch {
-    return false;
+  if (!options?.repeatable) {
+    let already: number;
+    try {
+      already = await prisma.workflowTransition.count({
+        where: { taskId: task.id, cause: BLOCKED_ESCALATED_CAUSE },
+      });
+    } catch {
+      return false;
+    }
+    if (already >= 1) return false;
   }
-  if (already >= 1) return false;
 
   const copy = REASON_COPY[reason];
   // Task 1290: the ONE structured question that can release this stop (none for non-resumable reasons).
@@ -170,7 +134,7 @@ export async function escalateBlockedTask(
     cause: BLOCKED_ESCALATED_CAUSE,
     metadata: { reason },
   }).catch(() => {});
-  log.info({ taskId: task.id, reason }, '[blocked-escalation] escalated blocked task (once)');
+  log.info({ taskId: task.id, reason }, '[blocked-escalation] escalated blocked task');
   return true;
 }
 

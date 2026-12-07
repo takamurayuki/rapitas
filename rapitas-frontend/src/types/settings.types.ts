@@ -82,6 +82,16 @@ export type UserSettings = {
    * apply. See Task.workflowDisabled for the per-task equivalent.
    */
   workflowDisabledGlobally?: boolean;
+  /**
+   * Whether ラピ is given the user's notes in chat (nav78 §2.7). Absent from
+   * a server that predates it; read as on.
+   */
+  noteMemoryEnabled?: boolean;
+  /**
+   * Whether the hourly job organizes notes into folders (nav78 §3.4). Absent
+   * from a server that predates it; read as off.
+   */
+  noteOrganizeScheduledEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 };

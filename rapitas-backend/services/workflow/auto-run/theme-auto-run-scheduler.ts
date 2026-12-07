@@ -52,6 +52,7 @@ import {
 import { advanceThemeOnce } from './tick/advance-theme';
 import { haltIfIterationBudgetExceededImpl } from './tick/iteration-halt';
 import { recoverThemeAutoRunsOnStartup } from './tick/recover-on-startup';
+import { createTickGuard } from './tick/tick-reentry-guard';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -64,6 +65,8 @@ export class ThemeAutoRunScheduler {
   // Per-theme epoch ms when the merge-barrier hold began (task 573 C). Memory-
   // only on purpose: a restart simply restarts the hold window.
   private barrierHoldSince = new Map<number, number>();
+  // A slow tick used to overlap the next ones (3 at once, task 1839).
+  private readonly guardedTick = createTickGuard(() => this.tick());
 
   static getInstance(): ThemeAutoRunScheduler {
     if (!ThemeAutoRunScheduler.instance) {
@@ -89,8 +92,8 @@ export class ThemeAutoRunScheduler {
 
     if (this.running) return;
     this.running = true;
-    this.tick();
-    this.pollTimer = setInterval(() => this.tick(), POLL_INTERVAL_MS);
+    void this.guardedTick();
+    this.pollTimer = setInterval(() => this.guardedTick(), POLL_INTERVAL_MS);
     log.info('[ThemeAutoRunScheduler] Started');
   }
 

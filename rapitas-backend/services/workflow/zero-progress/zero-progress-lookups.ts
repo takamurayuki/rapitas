@@ -8,6 +8,7 @@
 import { prisma } from '../../../config/database';
 import { isTaskTerminalForQueue } from '../queue-terminal-task-guard';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
 
 /**
  * The task's most recent execution, for alarm diagnosis only.
@@ -22,8 +23,11 @@ export async function lastExecutionOf(
   taskId: number,
 ): Promise<{ createdAt: Date; status: string } | null> {
   try {
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    if (!ofTask) return null;
     return await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
+      where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
       orderBy: { createdAt: 'desc' },
       select: { createdAt: true, status: true },
     });

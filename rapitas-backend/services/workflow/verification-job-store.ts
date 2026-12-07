@@ -169,3 +169,57 @@ export async function getLatestJob(taskId: number): Promise<VerificationJobRecor
   );
   return getJobByRunId(taskId, (latestStart.payload as StartPayload).runId);
 }
+
+/**
+ * The newest passing run on exactly this fingerprint, taken by this backend
+ * process, so a caller can reuse it instead of running the gate again.
+ *
+ * NOTE: the same lint/typecheck/test gate ran up to three times per verify
+ * round on unchanged code (task 1828 follow-up, 2026-12-07). Only a passing,
+ * confirmed run is reused: a failure may be a flaky test and is re-run; a run
+ * from an earlier process may have used older gate code (a restart is a
+ * deploy). Any read failure means "nothing reusable".
+ *
+ * @param taskId - Task to look up. / 対象タスクID
+ * @param fingerprint - Verification cache key of the code now. / 現在のコードの指紋
+ * @returns The reusable run's record, or null. / 使い回せる実行、無ければ null
+ */
+export async function findReusablePassingJob(
+  taskId: number,
+  fingerprint: string | null,
+): Promise<VerificationJobRecord | null> {
+  if (!fingerprint) return null;
+  try {
+    const { events } = await queryEvents({ correlationId: correlationIdFor(taskId), limit: 200 });
+    const starts = new Map<string, StartPayload>();
+    for (const e of events) {
+      if (e.eventType !== 'verification_job_started') continue;
+      const p = e.payload as StartPayload;
+      starts.set(p.runId, p);
+    }
+    const finishes = events
+      .filter((e) => e.eventType === 'verification_job_finished')
+      .map((e) => e.payload as FinishPayload)
+      .sort((a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime());
+    for (const finish of finishes) {
+      const start = starts.get(finish.runId);
+      if (
+        start &&
+        start.processInstanceId === PROCESS_INSTANCE_ID &&
+        start.fingerprint === fingerprint &&
+        finish.fingerprintAtFinish === fingerprint &&
+        finish.status === 'completed' &&
+        finish.ok === true &&
+        finish.unverifiable !== true
+      ) {
+        return deriveRecord(taskId, finish.runId, start, finish, {
+          processInstanceId: PROCESS_INSTANCE_ID,
+          staleRunningMs: STALE_RUNNING_MS,
+        });
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

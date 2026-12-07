@@ -11,7 +11,7 @@ import type { PrismaClient } from '../../../generated/prisma-postgres';
 import * as prCache from './open-pr-files-cache';
 import type { ScopeOverlapContext } from './auto-run-selection-types';
 import { readTaskAwaitingCi } from '../awaiting-ci-lookup';
-import { hasScopeOverlap } from './auto-run-scope-overlap';
+import { overlappingFiles } from './auto-run-scope-overlap';
 import type { ParallelFilter } from './parallel/parallel-types';
 
 type ScopePr = { prNumber: number; linkedTaskId?: number | null };
@@ -72,6 +72,7 @@ export async function buildScopeOverlapContext(
 
   return {
     openPrFiles,
+    openPrs: openAutoPrs.map((pr, i) => ({ taskId: pr.linkedTaskId ?? null, files: fileSets[i] })),
     strict: waitingIds.size > 0,
     ciWaitPrFiles: [...ciFiles],
     confirmedCiWaitPrs,
@@ -119,8 +120,14 @@ export function filterCiWaitOverlap(
   if (!scope?.ciWaitPrFiles?.length) return next;
   return async (candidate) => {
     const files = await scope.getCiWaitPlanFiles(candidate.id);
-    if (hasScopeOverlap(files, scope.ciWaitPrFiles)) {
-      return { ok: false, reason: 'file_overlap', detail: 'CI 待ち PR と重複' };
+    const overlap = overlappingFiles(files, scope.ciWaitPrFiles);
+    if (overlap.length > 0) {
+      // NOTE: File names are kept so deferrals can be counted per file; the leading sentence is unchanged.
+      return {
+        ok: false,
+        reason: 'file_overlap',
+        detail: `CI 待ち PR と重複: ${overlap.slice(0, 20).join(', ')}`,
+      };
     }
     return next ? next(candidate) : { ok: true };
   };

@@ -32,6 +32,7 @@ import { startEventLoopLagWatchdog } from './event-loop-lag-watchdog';
 import { startResourceTelemetryIfEnabled } from './resource-telemetry';
 import { WorkflowQueueService } from '../workflow/workflow-queue';
 import { startHomeStateWatcher } from '../communication/home-state/home-state-watcher';
+import { startPreferenceCandidateScheduler } from '../assistant/preferences/preference-scheduler';
 
 const log = createLogger('server');
 
@@ -114,6 +115,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
     ['notes-jobs', () => startNotesJobsTask()],
     ['home-state-watcher', () => startHomeStateWatcher()],
+    ['preference-candidate-scheduler', () => startPreferenceCandidateScheduler()],
   ]);
   markWarmupComplete();
   log.info('Startup warm-up complete');

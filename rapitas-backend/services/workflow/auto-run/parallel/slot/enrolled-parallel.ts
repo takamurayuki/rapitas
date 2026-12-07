@@ -9,6 +9,7 @@
 import { createLogger } from '../../../../../config/logger';
 import type { ThemeActiveSet } from '../parallel-types';
 import type { PeerActiveTask } from '../repository-peers';
+import { noteContradiction, readNoRepoChange } from '../no-repo-change';
 import { HANG_BACKSTOP_HEARTBEAT_MS } from '../../auto-run-liveness';
 import {
   holdImplementer,
@@ -144,14 +145,19 @@ export async function guardEnrolledParallel(
   if (opponents.length > 0) {
     const readPlan = planReader(input);
     const rules = await import('../parallel-safety-rules');
-    if (rules.isEmptyPlanFileSet(rules.collectPlanFiles(await readPlan(ctx.taskId)))) {
-      return hold(noOpponent('candidate_files_missing', 'no planned files to compare'));
+    const candPlan = await readPlan(ctx.taskId);
+    const { exempt, conflict } = readNoRepoChange(candPlan);
+    // A declared no-change plan is still judged below: stated dependencies hold it.
+    if (!exempt && rules.isEmptyPlanFileSet(rules.collectPlanFiles(candPlan))) {
+      const missing = noOpponent('candidate_files_missing', 'no planned files to compare');
+      missing.comparedTaskIds = opponents.map((o) => o.taskId);
+      return hold(noteContradiction(missing, conflict));
     }
     const collision = await findCollision(
       { judge: d.judge, prisma: ctx.prisma, taskId: ctx.taskId, cwd, readPlan },
       opponents,
     );
-    if (collision) return hold(collision);
+    if (collision) return hold(noteContradiction(collision, conflict));
   }
   await recordPassedAfterHold(
     ctx,

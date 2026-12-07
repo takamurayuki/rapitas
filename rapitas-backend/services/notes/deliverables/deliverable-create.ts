@@ -28,6 +28,7 @@ import { createLogger } from '../../../config/logger';
 import { runAcrossAllWorkspaces } from '../../tenancy/workspace-context';
 import type { PrismaInstance, PrismaTx } from '../note-record';
 import { requestWorkspaceId } from '../note-scope';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 import { prepareNewMarkdownContent } from '../inline-html';
 import { computeContentSha256 } from '../note-version';
 import { isUniqueViolation } from '../note-write';
@@ -209,6 +210,9 @@ async function attempt(db: PrismaInstance, taskId: number): Promise<DeliverableO
       if (isUniqueViolation(error)) return settle(db, record, 'created');
       throw error;
     }
+    // Dropped again after the commit: a rebuild that read the rows before it
+    // must not stay cached without this note (nav78 §2.3).
+    invalidateNoteLexicalIndex(ws);
     logger.info({ taskId, noteId: id, kind }, 'deliverable note created');
     return 'created';
   });

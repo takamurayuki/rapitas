@@ -126,3 +126,39 @@ services/workflow/verify-repair-recovery.test.ts
 services/tenancy/workspace-scoping.integration.test.ts
 services/tenancy/workspace-request.integration.test.ts
 services/tenancy/workspace-backfill.integration.test.ts
+config/database.request-timing.sqlite.test.ts
+
+# Task 1795: jury bounce over a real SQLite file (loads generated/prisma-sqlite,
+# so it cannot go in ci-gate-tests.txt); it broke unnoticed outside this gate.
+routes/workflow/handlers/file-save/verify-adversarial-review.repair-evidence.test.ts
+
+# Task 1802: only user-confirmed, unchanged preferences reach the prompt, removed
+# ones are never stored again, and automatic processing leaves them alone (real
+# SQLite via generated/prisma-sqlite, so not in ci-gate-tests.txt)
+services/assistant/preferences/preference-store.sqlite.test.ts
+services/assistant/preferences/preference-injection.test.ts
+services/assistant/preferences/preference-guard.sqlite.test.ts
+services/assistant/preferences/preference-operations.sqlite.test.ts
+routes/ai/assistant-preferences.routes.test.ts
+
+# Task 1806: the preference scan's database side on real SQLite
+services/assistant/preferences/preference-sources.sqlite.test.ts
+routes/ai/assistant-proposal-outcome.sqlite.test.ts
+
+# Task 1820: priority aging on real SQLite rows (needs the generated SQLite client)
+services/workflow/auto-run/auto-run-advance-select.aging.test.ts
+services/workflow/auto-run/parallel/companion-selection.aging.test.ts
+# Task 1823: CI-wait judgement (slot scheduling, claim, card display) on real SQLite
+services/workflow/awaiting-ci-lookup.sqlite.test.ts
+services/task/auto-run-card-status.awaiting-ci.shared-cases.test.ts
+# Supervisor 2026-12-07: AgentExecution.claudeSessionId index created at startup and used
+tests/config/desktop-sqlite-chain-index.test.ts
+tests/config/desktop-sqlite-activity-log-index.test.ts
+# Task 1824: the stage-limit integration tests drive the real runner on a temporary SQLite client
+services/workflow/workflow-stage-limit.integration.test.ts
+services/workflow/workflow-stage-limit.requeue.integration.test.ts
+tests/services/candidate-shadow-reservation.sqlite.test.ts
+services/workflow/workflow-stage-limit.verifier.integration.test.ts
+# Task 1843: query plans of the task-scoped AgentExecution reads on a temporary SQLite database
+services/workflow/auto-run/task-execution-sessions.query-plan.sqlite.test.ts
+config/execution-session-index.sqlite.test.ts

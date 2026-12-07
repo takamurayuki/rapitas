@@ -32,6 +32,8 @@ import {
   buildTddProtocolSection,
 } from './workflow-implementer-guidance';
 import { PromptSections } from './resume-prompt/prompt-sections';
+import { implementerBoundarySection } from './boundary-conditions-guidance';
+import { implementerEntryPointSection } from './entry-point-guidance';
 
 export {
   buildDependencyChangeGuidance,
@@ -159,6 +161,10 @@ export async function buildImplementerContext(
   if (plan) {
     ctx += sections.add('plan', buildPlanSection(texts.planHeader, plan, language));
   }
+  // NOTE: Added even without a plan or table — the "no table" notice tells the
+  // implementer to list the boundaries itself instead of skipping them.
+  ctx += sections.add('boundary', `\n\n${implementerBoundarySection(plan, language)}`);
+  ctx += sections.add('entryPoint', `\n\n${implementerEntryPointSection(plan, language)}`);
   if (question) {
     ctx += sections.add('question', `\n\n${texts.reviewHeader}\n\n${question}`);
   }

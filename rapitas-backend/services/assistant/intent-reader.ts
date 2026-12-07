@@ -26,6 +26,11 @@ import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
 import type { DraftField, TaskDraft, ThemeRef } from './task-draft';
 import { CRITERIA_RULES_PROMPT } from './criteria-rules';
+import {
+  attachCompanionContext,
+  buildCompanionContext,
+  COMPANION_DRAFT_RULES,
+} from './companion-context';
 
 const logger = createLogger('assistant-intent');
 
@@ -168,23 +173,24 @@ export async function readTaskIntent(
     .map((t) => `- id=${t.id} 名前="${t.name}"${t.description ? ` 用途="${t.description}"` : ''}`)
     .join('\n');
 
+  // NOTE: evidence is capped so past records never outweigh the utterance (task 1606).
+  const request = attachCompanionContext(
+    SYSTEM_PROMPT,
+    `テーマ一覧:\n${themeList}\n\nユーザーの発話:\n${utterance}` +
+      (evidence ? `\n\n関係する過去の記録:\n${evidence.slice(0, MAX_EVIDENCE_CHARS)}` : ''),
+    COMPANION_DRAFT_RULES,
+    await buildCompanionContext(),
+  );
+
   let raw: RawIntent | null = null;
   try {
     const response = await sendAIMessage({
       // 'ollama' is the house routing for auxiliary work: local model first,
       // then the subscription CLI. It is not an API-billed call.
       provider: 'ollama',
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: request.systemPrompt,
       maxTokens: 1024,
-      messages: [
-        {
-          role: 'user',
-          // NOTE: evidence is capped so past records never outweigh the utterance (task 1606).
-          content:
-            `テーマ一覧:\n${themeList}\n\nユーザーの発話:\n${utterance}` +
-            (evidence ? `\n\n関係する過去の記録:\n${evidence.slice(0, MAX_EVIDENCE_CHARS)}` : ''),
-        },
-      ],
+      messages: [{ role: 'user', content: request.content }],
     });
     raw = extractJson(response.content);
   } catch (err) {

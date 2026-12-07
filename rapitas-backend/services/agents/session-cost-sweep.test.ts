@@ -10,7 +10,7 @@
  * dropping it.
  * Runs against a real SQLite database built from the production init SQL.
  */
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test, beforeAll } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -35,6 +35,14 @@ import {
   RECOVERY_WINDOW_MS,
   type SessionRecoveryDb,
 } from './session-cost-recovery';
+
+// The sweep's timers are unref'd; without a ref'd one, bun on Windows never
+// wakes for them and the whole file hangs.
+let keepAlive: ReturnType<typeof setInterval>;
+beforeAll(() => {
+  keepAlive = setInterval(() => {}, 50);
+});
+afterAll(() => clearInterval(keepAlive));
 
 const dir = mkdtempSync(join(tmpdir(), 'rapitas-session-sweep-'));
 const dbPath = join(dir, 'test.db');

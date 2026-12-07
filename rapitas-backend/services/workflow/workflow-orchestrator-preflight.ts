@@ -89,6 +89,17 @@ export async function runPreflight(taskId: number) {
     return { done: true as const, result };
   }
 
+  // Task 1796: a conflict task whose PR is already merged/closed is settled
+  // before every phase. Imported lazily — only tasks carrying a PR need it.
+  if (task.githubPrId != null) {
+    const { closeSettledConflictPrTask } = await import('./conflict-pr-precheck');
+    const settled = await closeSettledConflictPrTask(
+      task,
+      narrowWorkflowStatus(task.workflowStatus),
+    );
+    if (settled) return { done: true as const, result: settled };
+  }
+
   // Build the transition table from the (DB-backed, UI-editable) mode config.
   // Single source of truth — see workflow-mode-config.ts.
   let workflowMode = narrowWorkflowMode(task.workflowMode);

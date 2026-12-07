@@ -25,6 +25,12 @@ const TIMEOUT_MS = 120_000;
 /** gitleaks' --exit-code for "leaks found", as the CI action passes it. */
 const LEAKS_CODE = 2;
 
+// NOTE: Only subcommands measured under 3 s may skip the heavy slot (task 1805):
+// `version` took 35 / 6 / 8 ms on the verification host (binary absent, so the
+// time until the spawn failed). `git` and `dir` could not be measured, so they
+// keep queueing behind other tasks' heavy commands.
+const SLOTLESS_COMMANDS: ReadonlySet<string> = new Set(['version']);
+
 /** Runs gitleaks with an argument list. */
 export type GitleaksRun = (args: string[], cwd: string) => Promise<CmdResult>;
 
@@ -35,7 +41,8 @@ export const gitleaksRunner: { run: GitleaksRun } = {
     // CI sets neither: a host value would swap the rules.
     delete env.GITLEAKS_CONFIG;
     delete env.GITLEAKS_CONFIG_TOML;
-    return runArgv('gitleaks', args, cwd, { heavy: true, timeoutMs: TIMEOUT_MS, env });
+    const heavy = !SLOTLESS_COMMANDS.has(args[0] ?? '');
+    return runArgv('gitleaks', args, cwd, { heavy, timeoutMs: TIMEOUT_MS, env });
   },
 };
 

@@ -18,7 +18,11 @@ List<File> _dartFiles(String dir) => Directory(dir)
     .where((f) => f.path.endsWith('.dart'))
     .toList();
 
-String _rel(File f) => f.path.substring(f.path.indexOf('lib/'));
+// NOTE: Windows の listSync は '\' 区切りで返すため、'/' に揃えてから切り出す。
+String _rel(File f) {
+  final path = f.path.replaceAll(r'\', '/');
+  return path.substring(path.indexOf('lib/'));
+}
 
 /// コメント行を除いた本文（注意書きの言及は数えない）
 String _code(File f) =>
@@ -70,6 +74,7 @@ void main() {
       ..._dartFiles('lib/screens/rapi'),
       File('lib/providers/rapi_chat_provider.dart'),
       File('lib/services/assistant_service.dart'),
+      ..._dartFiles('lib/services/assistant'),
       File('lib/services/voice_command_flow.dart'),
     ]) {
       expect(_code(f), isNot(contains('decision_sections')), reason: _rel(f));
