@@ -149,12 +149,19 @@ for (const [name, props, expected] of ONE_SHOT_FAILURES) {
   });
 }
 
-test('a sync one-shot that times out is counted', () => {
-  const failure = Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' });
-  bindChildProcess({ spawnSync: () => ({ error: failure, status: null }) });
-  assert.throws(() => readTableSync(), /ETIMEDOUT/);
-  assert.equal(reader.getReaderStats().oneShotTimeouts, 1);
-});
+// readTableSync runs powershell.exe or ps; both branches are checked on every OS,
+// because the Linux CI runner and a Windows workstation each take only one.
+for (const platform of ['win32', 'linux']) {
+  test(`a sync one-shot that times out is counted on ${platform}`, (t) => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { ...real, value: platform });
+    t.after(() => Object.defineProperty(process, 'platform', real));
+    const failure = Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    bindChildProcess({ spawnSync: () => ({ error: failure, status: null }) });
+    assert.throws(() => readTableSync(), /ETIMEDOUT/);
+    assert.equal(reader.getReaderStats().oneShotTimeouts, 1);
+  });
+}
 
 test('sync one-shots are counted by scope', () => {
   assert.throws(() => readTableSync(), /spawn failed/);

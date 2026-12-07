@@ -65,6 +65,7 @@ function readTableSync(opts = {}) {
     timeout,
     env: PS_ENV,
   });
+  noteOneShotFailure(r.error);
   if (r.error) throw describeReadError(r.error, 'spawn', r);
   // ps exits 1 when -p names only dead PIDs; that is an empty table, not a failure.
   if (r.status !== 0 && !(opts.pids && r.status === 1))

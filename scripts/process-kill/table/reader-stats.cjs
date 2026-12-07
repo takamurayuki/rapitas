@@ -12,7 +12,7 @@ const KEYS = [
   'legacyCalls', // async one-shot fallbacks
   'timeouts', // requests the reader did not answer in time (sent or queued)
   'timeoutKills', // readers killed for timing out
-  'oneShotTimeouts', // one-shot powershell.exe runs (async or sync) that hit their ceiling
+  'oneShotTimeouts', // one-shot table reads (async or sync) that hit their ceiling
   'coalesced', // full-table reads that joined another one
   'syncFull', // synchronous one-shots of the whole table
   'syncPid', // synchronous one-shots of named PIDs
