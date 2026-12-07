@@ -110,7 +110,7 @@ mock.module('../agents/agent-orchestrator', () => ({
 /** What each replaced stage body does; absent = finishes at once. */
 export const stageBody = new Map<string, () => Promise<unknown>>();
 const run = async (stage: string) => void (await stageBody.get(stage)?.());
-const transition = { role: 'implementer', nextStatus: 'in_progress', outputFile: null };
+export const transition = { role: 'implementer', nextStatus: 'in_progress', outputFile: null };
 let agentRun: () => Promise<unknown> = async () => {};
 /** Replace what the spawned agent does until the next test. */
 export function setAgentRun(next: () => Promise<unknown>): void {

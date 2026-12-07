@@ -6,7 +6,7 @@
  * API agents (anthropic-api, openai, etc.) call APIs directly and save output files on their behalf.
  */
 import { observeWorkflowStage } from './workflow-stage-timing';
-import { shortStageLimitMs } from './workflow-stage-limit';
+import { contextStageLimitMs, shortStageLimitMs } from './workflow-stage-limit';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { ownedPhase, resumedPhase } from './auto-run/ci-wait/ci-repair-handoff';
@@ -252,7 +252,7 @@ export class WorkflowOrchestrator {
       taskId,
       'context',
       () => buildExecutionContext(taskId, transition, task, language, workflowMode),
-      shortStageLimitMs(),
+      contextStageLimitMs(transition.role), // verifier context runs the measured checks
     );
     const effectiveModelId = await resolveEffectiveModel(
       taskId,

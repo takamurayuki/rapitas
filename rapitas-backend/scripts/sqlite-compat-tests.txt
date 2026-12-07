@@ -156,6 +156,7 @@ tests/config/desktop-sqlite-activity-log-index.test.ts
 # Task 1824: the stage-limit integration tests drive the real runner on a temporary SQLite client
 services/workflow/workflow-stage-limit.integration.test.ts
 services/workflow/workflow-stage-limit.requeue.integration.test.ts
+services/workflow/workflow-stage-limit.verifier.integration.test.ts
 # Task 1843: query plans of the task-scoped AgentExecution reads on a temporary SQLite database
 services/workflow/auto-run/task-execution-sessions.query-plan.sqlite.test.ts
 config/execution-session-index.sqlite.test.ts
