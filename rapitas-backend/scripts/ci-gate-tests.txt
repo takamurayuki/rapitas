@@ -345,3 +345,5 @@ services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.aging.test.
 # Task 1821: conflict file typing and the record kept on the PR-not-created hold
 services/workflow/conflict-resolution/classify.test.ts
 services/workflow/conflict-resolution/classify.boundary.test.ts
+# Supervisor 2026-12-07: hang-backstop execution reads through the sessionId index
+services/workflow/auto-run/task-execution-sessions.test.ts
