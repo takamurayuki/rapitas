@@ -75,7 +75,7 @@ jobs:
         # workflow_dispatch this action creates the release when it is missing,
         # which a plain `gh release upload` does not, and the swap cannot be
         # exercised without publishing a release.
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2 # zizmor: ignore[superfluous-actions]
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v2 # zizmor: ignore[superfluous-actions]
         with:
           files: update.json
         env:
