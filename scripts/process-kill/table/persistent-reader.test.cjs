@@ -24,8 +24,11 @@ const tableBody = (pid, extra = {}) =>
 
 let fx;
 
+// Most cases test one mechanism at a time: no startup grace, no coalescing wait.
+const ISOLATED = { startupGraceMs: 0, coalesceMs: 0 };
+
 /** Fake child_process whose reader children answer through `fx.behave`. */
-function setup(opts = {}) {
+function setup(opts = {}, base = ISOLATED) {
   fx = {
     spawns: [],
     execFiles: [],
@@ -82,7 +85,7 @@ function setup(opts = {}) {
   });
   reader.resetPersistentReader();
   reader.setPersistentReaderEnabled(true);
-  reader.configurePersistentReader(opts);
+  reader.configurePersistentReader({ ...base, ...opts });
 }
 
 test.afterEach(() => {
@@ -130,7 +133,7 @@ test('(c) a reader that dies mid-request falls back once and is restarted', asyn
 });
 
 test('(d) a silent reader times out: fallback once, kill, and its late answer is never used', async () => {
-  setup({ maxReaderWaitMs: 50, timeoutsToKill: 1 });
+  setup({ maxReaderWaitMs: 50, timeoutsToKill: 1, holdMs: 0 });
   fx.behave = () => {};
   const t = await readTable({ pids: [5], timeoutMs: 2000 });
   assert.equal(t.rows[0].pid, 111);
@@ -210,7 +213,7 @@ const SLOW_CASES = [
 ];
 for (const [name, inTime, kills, spawns] of SLOW_CASES) {
   test(`(slow) ${name}`, async () => {
-    setup({ maxReaderWaitMs: 30 });
+    setup({ maxReaderWaitMs: 30, holdMs: 0 });
     let n = 0;
     fx.behave = (req, child) => {
       const late = !inTime[n++];
@@ -233,6 +236,92 @@ for (const [name, inTime, kills, spawns] of SLOW_CASES) {
     assert.equal(legacyReads(), inTime.filter((x) => !x).length);
   });
 }
+
+// Task 1840: production startupGraceMs (30 s) and holdMs (60 s); only the clock
+// is injected, so these rows also pin the two defaults.
+let clock;
+const read = () => readTable({ pids: [5], timeoutMs: 2000 });
+const kills = () => fx.spawns.reduce((sum, child) => sum + child.kills, 0);
+const answer = (req, child) => child.reply({ id: req.id, ok: true, body: tableBody(child.value) });
+
+function holdSetup() {
+  clock = 1_000_000;
+  setup({ maxReaderWaitMs: 30, now: () => clock }, { coalesceMs: 0 });
+  fx.behave = () => {};
+}
+
+/** Let `count` reads time out when the reader (started by the first) is `ageMs` old. */
+async function timeOut(count, ageMs) {
+  for (let i = 0; i < count; i++) {
+    const pending = read();
+    if (i === 0) clock += ageMs;
+    assert.equal((await pending).rows[0].pid, 111);
+  }
+}
+
+const HOLD_CASES = [
+  // [name, reader age at the timeouts, timeouts, kills, probes: [ms after, answered by, spawns]]
+  ['a cold reader is kept during startup', 0, 5, 0, [[0, 200, 1]]],
+  ['still cold 1ms before startupGraceMs', 29_999, 3, 0, [[0, 200, 1]]],
+  ['grace ends at exactly startupGraceMs', 30_000, 3, 1, [[0, 111, 1]]],
+  ['two timeouts after the grace keep the reader', 60_000, 2, 0, [[0, 200, 1]]],
+  ['three timeouts hold the respawn', 60_000, 3, 1, [[0, 111, 1]]],
+  ['still held 1ms before the end', 60_000, 3, 1, [[59_999, 111, 1]]],
+  [
+    'respawns after the hold',
+    60_000,
+    3,
+    1,
+    [
+      [59_999, 111, 1],
+      [1, 201, 2],
+    ],
+  ],
+];
+for (const [name, ageMs, timeouts, expectedKills, probes] of HOLD_CASES) {
+  test(`(hold) ${name}`, async () => {
+    holdSetup();
+    await timeOut(timeouts, ageMs);
+    assert.equal(kills(), expectedKills);
+    assert.equal(reader.getReaderStats().timeouts, timeouts);
+    assert.equal(reader.getReaderStats().timeoutKills, expectedKills);
+    fx.behave = answer;
+    for (const [later, answeredBy, spawns] of probes) {
+      clock += later;
+      assert.equal((await read()).rows[0].pid, answeredBy);
+      assert.equal(fx.spawns.length, spawns);
+    }
+  });
+}
+
+// An answer, even a late or a failed one, proves the reader finished starting.
+const WARMING_ANSWERS = [
+  ['a late answer ends the grace', (req, child) => setTimeout(() => answer(req, child), 60)],
+  ['an ok:false answer ends the grace', (req, child) => child.reply({ id: req.id, ok: false })],
+];
+for (const [name, first] of WARMING_ANSWERS) {
+  test(`(hold) ${name}`, async () => {
+    holdSetup();
+    fx.behave = first;
+    await timeOut(1, 0);
+    await tick(80);
+    fx.behave = () => {};
+    await timeOut(2, 0);
+    assert.equal(kills(), 0);
+    await timeOut(1, 0);
+    assert.equal(kills(), 1);
+    assert.equal(fx.spawns.length, 1);
+  });
+}
+
+test('(hold) the reader started after a hold gets its own startup grace', async () => {
+  holdSetup();
+  await timeOut(3, 60_000);
+  clock += 60_000;
+  await timeOut(5, 0);
+  assert.equal(fx.spawns.length, 2);
+  assert.equal(kills(), 1);
+});
 
 test('(i) two concurrent reads share one reader and both get answers', async () => {
   setup();
@@ -259,6 +348,7 @@ test('(j) a request that times out while queued falls back without killing the r
   assert.equal(queued.rows[0].pid, 111);
   assert.equal(legacyReads(), 1);
   assert.equal(fx.spawns[0].kills, 0);
+  assert.equal(reader.getReaderStats().timeouts, 1);
   while (!release) await tick();
   release();
   assert.equal((await first).rows[0].pid, 200);
