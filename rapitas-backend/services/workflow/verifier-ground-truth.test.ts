@@ -6,9 +6,12 @@
  */
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 
+const findExecution = mock(async (..._a: unknown[]) => ({ id: 5 }));
+let sessions: Array<{ id: number }> = [{ id: 11 }];
 mock.module('../../config/database', () => ({
   prisma: {
-    agentExecution: { findFirst: async () => ({ id: 5 }) },
+    agentExecution: { findFirst: findExecution },
+    developerModeConfig: { findUnique: async () => ({ agentSessions: sessions }) },
     task: { findUnique: async () => ({ acceptanceCriteria: null }) },
   },
 }));
@@ -62,6 +65,8 @@ beforeEach(() => {
   delete process.env[KEY];
   measuredResult = measured;
   recordVerificationMeasurement.mockClear();
+  findExecution.mockClear();
+  sessions = [{ id: 11 }];
 });
 afterEach(() => {
   if (prev === undefined) delete process.env[KEY];
@@ -76,6 +81,21 @@ test('既定（下書きオフ）は外出し前と同一の文字列で、実�
       'RENDERED',
   );
   expect(recordVerificationMeasurement).toHaveBeenCalledTimes(1);
+});
+
+test('latest-run: ground truth', async () => {
+  await buildGroundTruthBlock(args());
+  const [read] = findExecution.mock.calls[0] as [{ where: Record<string, unknown> }];
+  expect(read.where.sessionId).toEqual({ in: [11] });
+  expect(read.where.session).toBeUndefined();
+  expect(recordVerificationMeasurement.mock.calls[0][2]).toMatchObject({ executionId: 5 });
+});
+
+test('latest-run: ground truth records no execution for a task without sessions', async () => {
+  sessions = [];
+  await buildGroundTruthBlock(args());
+  expect(findExecution).not.toHaveBeenCalled();
+  expect(recordVerificationMeasurement.mock.calls[0][2]).toMatchObject({ executionId: null });
 });
 
 test('英語ヘッダーも従来どおり', async () => {

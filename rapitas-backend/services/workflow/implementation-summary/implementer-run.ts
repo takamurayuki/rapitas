@@ -6,6 +6,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
 
 const IMPLEMENTER_MODE = 'workflow-implementer';
 const IMPLEMENTER_CAUSE = 'phase_completed:implementer';
@@ -51,16 +52,21 @@ export async function readImplementerRuns(
       where: { taskId, cause: IMPLEMENTER_CAUSE },
       select: { id: true },
     }),
-    db.agentExecution.findMany({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: { createdAt: 'asc' },
-      select: {
-        startedAt: true,
-        completedAt: true,
-        createdAt: true,
-        session: { select: { mode: true } },
-      },
-    }),
+    // Session ids first: the relation filter scanned AgentExecution on SQLite.
+    taskExecutionFilter(db, taskId).then((ofTask) =>
+      ofTask
+        ? db.agentExecution.findMany({
+            where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              startedAt: true,
+              completedAt: true,
+              createdAt: true,
+              session: { select: { mode: true } },
+            },
+          })
+        : [],
+    ),
   ]);
 
   // Without the workflow one agent implements, whatever its session is called;

@@ -14,6 +14,7 @@ import {
   startRequirementReviewHeartbeat,
 } from './requirement-review-claim';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('workflow:requirement-replan');
 
@@ -53,11 +54,15 @@ export async function attemptRequirementReplan(
         const verify = files.find((f) => f.fileType === 'verify');
         const planPolicy = await readReviewedPlanPolicy(tx, task.workflowMode ?? 'comprehensive');
         if (!verify || (planPolicy.includePlan && !plan)) return null;
-        const execution = await tx.agentExecution.findFirst({
-          where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-          orderBy: { id: 'desc' },
-          select: { id: true },
-        });
+        // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+        const ofTask = await taskExecutionFilter(tx, taskId);
+        const execution = ofTask
+          ? await tx.agentExecution.findFirst({
+              where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+              orderBy: { id: 'desc' },
+              select: { id: true },
+            })
+          : null;
         return {
           executionId: execution?.id ?? null,
           updatedAt: task.updatedAt,

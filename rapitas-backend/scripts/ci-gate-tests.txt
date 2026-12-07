@@ -384,6 +384,13 @@ services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-cha
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
 # Task 1840: periodic log of process-table reader launches and timeouts
 services/agents/process-snapshot/reader-stats-log.test.ts
+# Task 1843: task-scoped AgentExecution reads go through the sessionId index
+services/workflow/auto-run/task-execution-sessions.tx.test.ts
+services/workflow/auto-run/task-execution-sessions.latest-run.test.ts
+services/workflow/auto-run/task-execution-sessions.aggregate.test.ts
+# Task 1843: split from stale-execution-recovery.test.ts (500-line limit)
+services/agents/orchestrator/stale-execution-recovery.successor.test.ts
+services/agents/orchestrator/stale-execution-recovery.sessions.test.ts
 # Task 1831: a continuing parallel re-check hold is logged every five minutes
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
 # A restart no longer waits on an aux CLI child older than the longest aux call
