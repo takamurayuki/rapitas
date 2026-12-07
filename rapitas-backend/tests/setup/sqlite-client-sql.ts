@@ -10,8 +10,8 @@
  * the preload can intercept it.
  */
 import { execFileSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { extractInitSql, type SqlRead } from './sqlite-schema-skew';
 
@@ -78,26 +78,28 @@ export function loadClientSql(options: ClientSqlOptions): SqlRead {
     const cached = readCache(cachePath);
     if (cached !== null) return { ok: true, sql: cached };
 
-    mkdirSync(cacheDir, { recursive: true });
-    const unique = `${process.pid}-${randomUUID()}`;
-    const schemaCopy = join(cacheDir, `${unique}.prisma`);
-    const pending = join(cacheDir, `${unique}.tmp`);
+    // The cache lives under the shared OS temp folder: write only inside a fresh
+    // owner-only folder so another user cannot pre-create or redirect a file.
+    mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const scratch = mkdtempSync(join(cacheDir, 'gen-'));
+    const schemaCopy = join(scratch, 'schema.prisma');
+    const pending = join(scratch, 'pending.sql');
     try {
-      writeFileSync(schemaCopy, schema);
+      writeFileSync(schemaCopy, schema, { mode: 0o600, flag: 'wx' });
       const sql = options.runDiff(schemaCopy);
       if (!sql.includes('CREATE TABLE')) {
         return { ok: false, reason: 'migrate diff の出力に表が無い' };
       }
       try {
-        writeFileSync(pending, `${CACHE_HEADER}${sha256(sql)}\n${sql}`);
+        const body = `${CACHE_HEADER}${sha256(sql)}\n${sql}`;
+        writeFileSync(pending, body, { mode: 0o600, flag: 'wx' });
         rename(pending, cachePath);
       } catch {
         // A reader holding the target (Windows) only costs the next run a diff.
       }
       return { ok: true, sql };
     } finally {
-      rmSync(schemaCopy, { force: true });
-      rmSync(pending, { force: true });
+      rmSync(scratch, { recursive: true, force: true });
     }
   } catch (error) {
     return { ok: false, reason: `クライアント側の SQL を作れない (${message(error)})` };

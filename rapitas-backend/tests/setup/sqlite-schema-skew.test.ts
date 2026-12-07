@@ -8,9 +8,17 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import * as initSqlModule from '../../src/generated/sqlite-init-sql';
 import { gitEnv, loadClientSql, type ClientSqlOptions } from './sqlite-client-sql';
 import { SKEW_PREFIX, type SqlRead } from './sqlite-schema-skew';
@@ -246,6 +254,36 @@ describe('loadClientSql cache', () => {
     expect(diffed).toBe('schema-1');
     const hash = createHash('sha256').update('schema-1').digest('hex');
     expect(readdirSync(join(root, 'single-read'))).toEqual([`${hash}.sql`]);
+  });
+
+  test('writes scratch files only inside a fresh private folder', () => {
+    const cacheDir = join(root, 'private');
+    const written: string[] = [];
+    const modes: number[] = [];
+    const observe = (path: string) => {
+      written.push(dirname(path));
+      modes.push(statSync(path).mode & 0o077);
+    };
+    loadClientSql(
+      options('private', {
+        runDiff: (copy) => {
+          observe(copy);
+          return SQL;
+        },
+        rename: (from, to) => {
+          observe(from);
+          renameSync(from, to);
+        },
+      }),
+    );
+    expect(written).toHaveLength(2);
+    for (const folder of written) {
+      expect(folder).not.toBe(cacheDir);
+      expect(dirname(folder)).toBe(cacheDir);
+    }
+    // Windows reports no POSIX permission bits.
+    if (process.platform !== 'win32') expect(modes).toEqual([0, 0]);
+    expect(readdirSync(cacheDir)).toHaveLength(1);
   });
 
   test('uses generated SQL when rename fails', () => {
