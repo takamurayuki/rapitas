@@ -16,6 +16,7 @@ import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { maskDeviationText } from './plan-deviation/deviation-mask';
 import { isWallClockTimeoutError, recordTimeoutAndCount } from './wall-clock-streak';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 export { isWallClockTimeoutError, WALL_CLOCK_TIMEOUT_CAUSE } from './wall-clock-streak';
 
@@ -96,8 +97,10 @@ async function defaultReadLatestRun(
   prisma: PrismaClient,
 ): Promise<LatestRun | null> {
   // NOTE: the queue item's startedAt spans several phases, so the execution row is preferred.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  if (!ofTask) return null;
   const row = await prisma.agentExecution.findFirst({
-    where: { session: { config: { taskId } }, ...NOT_REVIEW_COST_ROW },
+    where: { ...ofTask, ...NOT_REVIEW_COST_ROW },
     orderBy: { createdAt: 'desc' },
     select: { startedAt: true, completedAt: true, output: true },
   });

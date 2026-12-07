@@ -29,6 +29,7 @@ import { checkNoSelectionProgress, resetNoSelectionEpisode } from './auto-run-no
 import { lastExecutionOf } from './zero-progress/zero-progress-lookups';
 import { isQuietlyWaiting } from './zero-progress/zero-progress-wait-reasons';
 import { isParallelRecheckHeldFresh } from './auto-run/parallel/recheck/recheck-state';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('workflow-reconciler-zero-progress');
 
@@ -99,17 +100,23 @@ export async function detectZeroProgressWhileRunning(nowMs: number): Promise<num
     // as zero, and raised a spin alarm while it was heartbeating. Count any
     // row created, heartbeating, or completed after the anchor.
     const since = new Date(tracked.since);
-    const executionCount = await prisma.agentExecution
-      .count({
-        where: {
-          session: { config: { taskId } },
-          OR: [
-            { createdAt: { gte: since } },
-            { heartbeatAt: { gte: since } },
-            { completedAt: { gte: since } },
-          ],
-        },
-      })
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    // No session is a real count of zero, not an unreadable one.
+    const executionCount = await taskExecutionFilter(prisma, taskId)
+      .then((ofTask) =>
+        ofTask
+          ? prisma.agentExecution.count({
+              where: {
+                ...ofTask,
+                OR: [
+                  { createdAt: { gte: since } },
+                  { heartbeatAt: { gte: since } },
+                  { completedAt: { gte: since } },
+                ],
+              },
+            })
+          : 0,
+      )
       .catch(() => null);
     // Fail-open on an unreadable count; any real execution means this is a
     // legitimately long phase, not a spin.

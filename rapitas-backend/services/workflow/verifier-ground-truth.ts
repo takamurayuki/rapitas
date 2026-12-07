@@ -9,14 +9,18 @@
 import { prisma } from '../../config/database';
 import { readWorkflowFile } from './workflow-file-utils';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import { isVerifyDraftEnabled } from './verify-draft/verify-draft-config';
 import { buildVerifyDraft, fromVerificationResult } from './verify-draft/verify-draft-build';
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
   try {
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    if (!ofTask) return null;
     const row = await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
+      where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
       orderBy: { createdAt: 'desc' },
       select: { id: true },
     });

@@ -22,9 +22,8 @@
  *    stopped either way) — "could not check" never allows completion.
  */
 import { createLogger } from '../../config/logger';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import type { ExecutorRef } from '../ai/model-tier-table/seat-planner';
-import { REVIEW_ROLES } from './review-floor';
+import { readLatestReviewRun } from './verifier-latest-run';
 import { judgeModelForReview } from './verifier-model-eligibility';
 import type { CompletionCheckSource } from './verifier-completion-check';
 import {
@@ -100,18 +99,7 @@ export async function judgeVerifierEligibility(
   phase: EligibilityPhase = 'after_run',
 ): Promise<VerifierEligibility> {
   try {
-    const { prisma } = await import('../../config/database');
-    const run = await prisma.agentExecution.findFirst({
-      where: {
-        ...NOT_REVIEW_COST_ROW,
-        session: {
-          mode: { in: [...REVIEW_ROLES].map((r) => `workflow-${r}`) },
-          config: { taskId },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { modelName: true, status: true, session: { select: { mode: true } } },
-    });
+    const run = await readLatestReviewRun(taskId);
     if (!run) return { status: 'no_verifier_run' };
     const role = (run.session?.mode ?? 'workflow-verifier').replace(/^workflow-/, '');
     const model = run.modelName?.trim();

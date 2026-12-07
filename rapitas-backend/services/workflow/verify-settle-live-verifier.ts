@@ -14,6 +14,7 @@ import {
   VERIFIER_ELIGIBILITY_DEFERRED_CAUSE,
   VERIFIER_ELIGIBILITY_SETTLED_CAUSE,
 } from './verifier-eligibility-deferral';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 // NOTE: Mirrors REVIEW_HOLD_CAUSE / REVIEW_HOLD_RESOLVED_CAUSE of review-hold.ts (pinned by a
 // test). Not imported: many runner tests mock that module without these two exports.
@@ -69,13 +70,14 @@ export async function isVerifierStillRunning(taskId: number): Promise<boolean> {
   try {
     const { hasLiveExecution } = await import('./auto-run/auto-run-selection');
     if (await hasLiveExecution(prisma, taskId)) return true;
-    const justExited = await prisma.agentExecution.findFirst({
-      where: {
-        session: { config: { taskId } },
-        completedAt: { gte: new Date(Date.now() - VERIFIER_EXIT_GRACE_MS) },
-      },
-      select: { id: true },
-    });
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    const justExited = ofTask
+      ? await prisma.agentExecution.findFirst({
+          where: { ...ofTask, completedAt: { gte: new Date(Date.now() - VERIFIER_EXIT_GRACE_MS) } },
+          select: { id: true },
+        })
+      : null;
     if (justExited != null) return true;
     return await isEligibilityDeferralOpen(taskId);
   } catch {

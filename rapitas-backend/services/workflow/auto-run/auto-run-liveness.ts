@@ -98,12 +98,17 @@ export async function resolveLastProgressAt(
         select: { createdAt: true },
       })
       .catch(() => null),
-    prisma.agentExecution
-      .findFirst({
-        where: { session: { config: { taskId } }, heartbeatAt: { not: null } },
-        orderBy: { heartbeatAt: 'desc' },
-        select: { heartbeatAt: true },
-      })
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    taskExecutionFilter(prisma, taskId)
+      .then((ofTask) =>
+        ofTask
+          ? prisma.agentExecution.findFirst({
+              where: { ...ofTask, heartbeatAt: { not: null } },
+              orderBy: { heartbeatAt: 'desc' },
+              select: { heartbeatAt: true },
+            })
+          : null,
+      )
       .catch(() => null),
   ]);
   return Math.max(
