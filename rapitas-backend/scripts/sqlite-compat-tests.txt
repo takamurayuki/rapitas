@@ -143,3 +143,7 @@ routes/ai/assistant-preferences.routes.test.ts
 # Task 1806: the preference scan's database side on real SQLite
 services/assistant/preferences/preference-sources.sqlite.test.ts
 routes/ai/assistant-proposal-outcome.sqlite.test.ts
+
+# Task 1823: CI-wait judgement (slot scheduling, claim, card display) on real SQLite
+services/workflow/awaiting-ci-lookup.sqlite.test.ts
+services/task/auto-run-card-status.awaiting-ci.shared-cases.test.ts
