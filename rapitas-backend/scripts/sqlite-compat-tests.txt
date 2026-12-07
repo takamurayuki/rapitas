@@ -126,6 +126,7 @@ services/workflow/verify-repair-recovery.test.ts
 services/tenancy/workspace-scoping.integration.test.ts
 services/tenancy/workspace-request.integration.test.ts
 services/tenancy/workspace-backfill.integration.test.ts
+config/database.request-timing.sqlite.test.ts
 
 # Task 1795: jury bounce over a real SQLite file (loads generated/prisma-sqlite,
 # so it cannot go in ci-gate-tests.txt); it broke unnoticed outside this gate.

@@ -31,7 +31,7 @@ const baseClient = new PrismaClient();
  * NOTE: request timing is registered FIRST, which makes it the outermost hook.
  * The workspace extension re-issues some calls on `baseClient`; a timing hook
  * placed inside it would never see those, under-counting every signed-in
- * request's database time.
+ * request's database time (pinned by database.request-timing.sqlite.test.ts).
  *
  * `baseClient` is handed to the extension so a unique read can be re-issued as
  * findFirst without re-entering the hook — see workspace-extension.

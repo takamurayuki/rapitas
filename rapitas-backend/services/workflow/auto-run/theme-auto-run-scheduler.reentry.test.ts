@@ -26,45 +26,46 @@ beforeEach(() => {
 
 afterEach(() => timerSpy.mockRestore());
 
-/** The state read as a one-at-a-time resource, like a busy database writer. */
-function serialStateRead() {
-  const waiting: Array<() => void> = [];
-  let tail: Promise<unknown> = Promise.resolve();
-  const queue = { depth: 0 };
-  mockFindByStatuses.mockImplementation(() => {
-    queue.depth += 1;
-    const turn = tail.then(() => new Promise<void>((done) => waiting.push(done)));
-    tail = turn;
-    return turn.then(() => {
-      queue.depth -= 1;
-      return [];
+const READ_COST_MS = 100;
+
+/**
+ * A one-at-a-time resource, like a busy database writer, on a virtual clock.
+ * `use` resolves to how long the job waited for the jobs queued before it.
+ */
+function serialResource() {
+  let clockMs = 0;
+  let tail: Promise<number> = Promise.resolve(0);
+  return (costMs: number): Promise<number> => {
+    const turn = tail.then(() => {
+      const startedAt = clockMs;
+      clockMs += costMs;
+      return startedAt;
     });
-  });
-  const finishOne = async () => {
-    await Bun.sleep(1);
-    waiting.shift()?.();
-    await Bun.sleep(5);
+    tail = turn;
+    return turn;
   };
-  return { queue, finishOne };
 }
 
 describe('scheduler tick re-entry', () => {
   it('a tick that is still running is not started again', async () => {
-    const { queue, finishOne } = serialStateRead();
+    const use = serialResource();
+    mockFindByStatuses.mockImplementation(() => use(READ_COST_MS).then(() => []));
     const scheduler = ThemeAutoRunScheduler.getInstance();
     try {
       scheduler.start(false);
       poll();
       poll();
+      // A request arriving now queues behind every tick read already issued.
+      const requestWait = use(0);
 
       expect(mockFindByStatuses).toHaveBeenCalledTimes(1);
-      // Work a later request on the same resource would have to wait behind.
-      expect(queue.depth).toBe(1);
+      // One read, not the three the overlapping ticks used to put in front of it.
+      expect(await requestWait).toBe(READ_COST_MS);
 
-      await finishOne();
+      await Bun.sleep(5);
       poll();
       expect(mockFindByStatuses).toHaveBeenCalledTimes(2);
-      await finishOne();
+      await Bun.sleep(5);
     } finally {
       scheduler.stop();
     }
