@@ -94,3 +94,49 @@ test('a birth within 1 s with the same exe is still the owner', async () => {
   await w.tick();
   assert.deepEqual(gone, []);
 });
+
+function probedWatch(alive, reads) {
+  const gone = [];
+  let readCalls = 0;
+  const w = ow.createOwnerWatch({
+    owner: OWNER,
+    isAlive: () => alive.shift(),
+    readIdentity: async () => {
+      readCalls++;
+      return reads.shift();
+    },
+    onGone: (reason) => gone.push(reason),
+    schedule: () => () => {},
+  });
+  return { w, gone, readCalls: () => readCalls };
+}
+
+test('a PID the OS reports absent is a miss without reading the process table', async () => {
+  const { w, gone, readCalls } = probedWatch([false, false], []);
+  await w.tick();
+  await w.tick();
+  assert.deepEqual(gone, ['owner-gone']);
+  assert.equal(readCalls(), 0);
+});
+
+test('a live PID is confirmed by the table only every Nth tick', async () => {
+  const live = { birth: OWNER.birth, exe: 'node.exe' };
+  const n = ow.IDENTITY_CHECK_EVERY;
+  const { w, gone, readCalls } = probedWatch(Array(2 * n).fill(true), Array(2).fill(live));
+  for (let i = 0; i < 2 * n; i++) await w.tick();
+  assert.deepEqual(gone, []);
+  assert.equal(readCalls(), 2);
+});
+
+test('a reused PID is still caught on the confirming read', async () => {
+  const other = { birth: '639000000020000000', exe: 'node.exe' };
+  const n = ow.IDENTITY_CHECK_EVERY;
+  const { w, gone } = probedWatch(Array(2 * n).fill(true), [other, other]);
+  for (let i = 0; i < 2 * n; i++) await w.tick();
+  assert.deepEqual(gone, ['owner-pid-reused']);
+});
+
+test('probePidAlive reads the OS: this process is alive, a free PID is not', () => {
+  assert.equal(ow.probePidAlive(process.pid), true);
+  assert.equal(ow.probePidAlive(2 ** 30), false);
+});
