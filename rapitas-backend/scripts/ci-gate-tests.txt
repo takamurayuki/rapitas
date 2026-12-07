@@ -117,6 +117,11 @@ services/agents/verification/light-seat/light-seat-run.test.ts
 tests/services/jury-seats-light.test.ts
 utils/common/encryption-key-resolver.fs-mocked.test.ts
 config/database.test.ts
+# 要求の計時と見回りの再入防止（task 1839）
+config/database.request-timing.test.ts
+middleware/request-timing.test.ts
+services/workflow/auto-run/tick/tick-reentry-guard.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.reentry.test.ts
 routes/agents/execution/routes/respond-route.test.ts
 services/workflow/halt-release.test.ts
 services/workflow/task-iteration-budget.window-reset-causes.test.ts
