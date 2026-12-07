@@ -388,4 +388,3 @@ services/agents/process-snapshot/reader-stats-log.test.ts
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
 # A restart no longer waits on an aux CLI child older than the longest aux call
 services/scheduling/auto-restart-merged-code/aux-children.test.ts
-services/agents/agent-process-tracker.test.ts
