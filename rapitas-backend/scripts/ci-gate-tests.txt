@@ -336,3 +336,6 @@ routes/workflow/workflow-auto-commit-publish-guard.parallel-merge.test.ts
 scripts/find-unlisted-tests.test.ts
 services/assistant/preferences/adoption-metrics.test.ts
 
+# Task 1821: conflict file typing and the record kept on the PR-not-created hold
+services/workflow/conflict-resolution/classify.test.ts
+services/workflow/conflict-resolution/classify.boundary.test.ts
