@@ -168,6 +168,9 @@ model AgentExecution {
   @@index([workspaceId])
   @@index([sessionId])
   @@index([completedAt])
+  // Session cost totals read every row of a CLI chain by claudeSessionId; without
+  // this each read scanned the table (~0.8 s, ~100 MB/s of reads, 2026-12-07).
+  @@index([claudeSessionId])
 }
 
 model AgentExecutionLog {
