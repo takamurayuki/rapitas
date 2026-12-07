@@ -2116,6 +2116,9 @@ CREATE INDEX "AgentExecution_sessionId_idx" ON "AgentExecution"("sessionId");
 CREATE INDEX "AgentExecution_completedAt_idx" ON "AgentExecution"("completedAt");
 
 -- CreateIndex
+CREATE INDEX "AgentExecution_claudeSessionId_idx" ON "AgentExecution"("claudeSessionId");
+
+-- CreateIndex
 CREATE INDEX "AgentExecutionLog_executionId_sequenceNumber_idx" ON "AgentExecutionLog"("executionId", "sequenceNumber");
 
 -- CreateIndex
@@ -2906,6 +2909,9 @@ CREATE INDEX "PomodoroSession_workspaceId_idx" ON "PomodoroSession"("workspaceId
 
 -- CreateIndex
 CREATE INDEX "ActivityLog_workspaceId_idx" ON "ActivityLog"("workspaceId");
+
+-- CreateIndex
+CREATE INDEX "ActivityLog_taskId_action_createdAt_idx" ON "ActivityLog"("taskId", "action", "createdAt");
 
 -- CreateIndex
 CREATE INDEX "DailyScheduleBlock_workspaceId_idx" ON "DailyScheduleBlock"("workspaceId");

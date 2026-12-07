@@ -223,7 +223,9 @@ describe('readResourceSnapshot through the persistent reader', () => {
   });
 
   test('a silent reader times out: one one-shot read, a kill, and a new reader next time', async () => {
-    reader.configurePersistentReader({ maxReaderWaitMs: 50 });
+    // NOTE: A reader is killed only after timeoutsToKill timeouts in a row
+    // (persistent-reader.test.cjs pins the slow-reader cases); 1 keeps this the stuck case.
+    reader.configurePersistentReader({ maxReaderWaitMs: 50, timeoutsToKill: 1 });
     behave = () => {};
     expect((await readResourceSnapshot())[0]!.pid).toBe(111);
     expect(calls.execFile.length).toBe(1);

@@ -9,12 +9,16 @@
 /** Longest wait while the retry queue is full; matches the page-read backoff cap. */
 export const THROTTLE_MAX_MS = 60_000;
 
-/** Resolve after `ms`, or as soon as `signal` aborts; the timer never holds the process. */
+// NOTE: Only longer pauses are unref'd: under bun test (1.3.13, Windows) an unref'd timer that is
+// the only pending work never fires, so the sweep tests spun at ~0.8 core forever (2026-12-07).
+const UNREF_MIN_PAUSE_MS = 100;
+
+/** Resolve after `ms`, or as soon as `signal` aborts; a long pause never holds the process. */
 export const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
     if (signal?.aborted) return resolve();
     const t = setTimeout(done, ms);
-    (t as { unref?: () => void }).unref?.();
+    if (ms >= UNREF_MIN_PAUSE_MS) (t as { unref?: () => void }).unref?.();
     function done() {
       clearTimeout(t);
       signal?.removeEventListener('abort', done);

@@ -195,6 +195,27 @@ describe('owner watch (dev.js launch)', () => {
     for (let i = 0; i < 5; i++) await h.tick();
     expect(h.shutdowns).toEqual([]);
   });
+
+  test('a live owner is not re-read from the process table on every tick', async () => {
+    const live = { birth: OWNER_BIRTH, exe: 'node.exe' };
+    const identities = [live, live, live, live, live, live];
+    const h = harness({ identities, parentAlive: true });
+    h.run({ RAPITAS_DEV_OWNER: `38140:${OWNER_BIRTH}:node.exe` });
+    for (let i = 0; i < 6; i++) await h.tick();
+    // One confirming read; the other five ticks only asked the OS (no PowerShell).
+    expect(identities.length).toBe(5);
+    expect(h.shutdowns).toEqual([]);
+  });
+
+  test('an owner the OS reports gone shuts down without reading the table', async () => {
+    const identities = [{ birth: OWNER_BIRTH, exe: 'node.exe' }];
+    const h = harness({ identities, parentAlive: false, tableBefore: [], tableAfter: [] });
+    h.run({ RAPITAS_DEV_OWNER: `38140:${OWNER_BIRTH}:node.exe` });
+    await h.tick();
+    await h.tick();
+    expect(identities.length).toBe(1);
+    expect(h.shutdowns.length).toBe(1);
+  });
 });
 
 describe('no owner (hand-started bun)', () => {

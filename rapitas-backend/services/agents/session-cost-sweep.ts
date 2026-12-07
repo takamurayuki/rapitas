@@ -4,16 +4,13 @@
  * Background pass over EVERY AgentSession that re-derives its totals from the
  * usage rows and repairs the ones that disagree, in paced batches started
  * after a delay so the boot is not slowed. It is the second stage behind the
- * window-bounded startup recovery (session-cost-recovery.ts): a session whose
- * deferred retry kept failing at its read never had its updatedAt bumped, and
- * after a long enough outage plus a restart it fell outside that window
- * (re-review3 P2). Not responsible for the recompute itself
- * (session-cost-totals.ts).
+ * window-bounded startup recovery (session-cost-recovery.ts): a session whose deferred
+ * retry kept failing at its read fell outside that window after an outage plus a
+ * restart (re-review3 P2). Not responsible for the recompute (session-cost-totals.ts).
  *
- * The position is persisted after every session (session-cost-sweep-cursor.ts)
- * and the walk wraps at the last id, so boots that each end early still move
- * it forward and reach every session (re-review4 P2). Once stopped it issues
- * no further DB call, and the shutdown drain waits for the stage in flight.
+ * The position is persisted per session (session-cost-sweep-cursor.ts) and the walk
+ * wraps at the last id, so boots that end early still reach every session (re-review4
+ * P2). Once stopped it makes no DB call; the shutdown drain waits for the stage in flight.
  */
 import { createLogger } from '../../config/logger';
 import {
@@ -73,7 +70,13 @@ export interface SweepOptions {
   pendingCount?: () => number;
   /** Abortable wait; defaults to a real timer (tests inject one). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Clock for the once-a-day lap (tests). */
+  now?: () => number;
 }
+
+// NOTE: A session read scans AgentExecution by claudeSessionId (no index, ~1.1 s on 1.1 GB), so a lap
+// per boot held a core for ~1 h after each restart (2026-12-07). One finished lap a day is enough.
+const MIN_LAP_INTERVAL_MS = 24 * 60 * 60_000;
 
 /** Outcome of a sweep; `completed` is false when it was stopped first. */
 export interface SweepResult {
@@ -175,6 +178,10 @@ export async function sweepAllSessionTotals(
   const store = opts.cursorStore ?? createFileSweepCursorStore();
   const res: SweepResult = { checked: 0, repaired: 0, deferred: 0, completed: false };
   const start = store.read();
+  const now = opts.now ?? Date.now;
+  if (start === 0 && now() - store.completedAt() < MIN_LAP_INTERVAL_MS) {
+    return { ...res, completed: true };
+  }
   let cursor = start;
   // Starting at 0 the first pass is already the whole lap.
   let wrapped = start === 0;
@@ -207,6 +214,7 @@ export async function sweepAllSessionTotals(
         continue;
       }
       store.write(0);
+      store.markCompleted(now());
       res.completed = true;
       break;
     }

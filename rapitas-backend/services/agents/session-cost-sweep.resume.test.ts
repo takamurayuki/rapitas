@@ -103,6 +103,37 @@ describe('sweep position across restarts (re-review4 P2-1)', () => {
   });
 });
 
+// NOTE: Each session's read scans AgentExecution by claudeSessionId (no index,
+// ~1.1 s on a 1.1 GB DB). Starting a fresh lap on every boot held one core for
+// about an hour after each restart (2026-12-07). A finished lap is enough for a day.
+describe('a finished lap is not repeated on every boot', () => {
+  const DAY = 24 * 60 * 60_000;
+  const CASES: Array<[string, number, number | undefined, number]> = [
+    // [name, start cursor, finished this long ago (undefined = never), sessions read]
+    ['never finished: runs the whole lap', 0, undefined, 6],
+    ['finished an hour ago: reads nothing', 0, 60 * 60_000, 0],
+    ['finished just under a day ago: reads nothing', 0, DAY - 1, 0],
+    ['finished a day ago: runs again', 0, DAY, 6],
+    ['a lap in progress always continues', 3, 60 * 60_000, 6],
+  ];
+  for (const [name, start, ago, reads] of CASES) {
+    test(name, async () => {
+      const now = 10 * DAY;
+      const f = fakeDb(6);
+      const cursorStore = createMemorySweepCursorStore(start);
+      if (ago !== undefined) cursorStore.markCompleted(now - ago);
+      const res = await sweepAllSessionTotals(asSweepDb(f), {
+        ...FAST,
+        cursorStore,
+        now: () => now,
+      });
+      expect(f.state.reads).toHaveLength(reads);
+      expect(res.completed).toBe(true);
+      if (reads > 0) expect(cursorStore.completedAt()).toBe(now);
+    });
+  }
+});
+
 describe('stopping a running sweep (re-review4 P2-2)', () => {
   /** The review's repro: hold a stage of session 1, run the drain, then release it. */
   const startHeld = async (kind: Kind) => {

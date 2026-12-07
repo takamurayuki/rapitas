@@ -83,4 +83,36 @@ describe('attachAutoRunCardStatus wait reason', () => {
     );
     expect(holder.autoRunWaitReason ?? null).toBeNull();
   });
+
+  // NOTE: 2026-12-07 1826 had a running agent but its card said 「次に着手・理由不明」:
+  // the card could not tell "executing" from "reason unreadable" in a null reason.
+  test('an executing pick is not shown as next up', async () => {
+    restartWaitStartedAt = null;
+    const [pick, holder] = await attachAutoRunCardStatus(
+      prismaWith({
+        items: [
+          { taskId: 1819, status: 'queued', updatedAt: ago(1) },
+          { taskId: 1806, status: 'running', updatedAt: ago(30) },
+        ],
+        executing: [1806],
+      }),
+      rows(),
+    );
+    expect(holder.autoRunCurrent).toBe(false);
+    expect(holder.autoRunQueued).toBe(false);
+    // A pick that is not executing stays next up.
+    expect(pick.autoRunCurrent).toBe(true);
+  });
+
+  test('when the reasons cannot be read, a pick stays next up (shown as unknown)', async () => {
+    restartWaitStartedAt = null;
+    const prisma = prismaWith({ items: [], executing: [1806] });
+    (prisma as unknown as { agentExecution: { findMany: () => Promise<never> } }).agentExecution = {
+      findMany: async () => {
+        throw new Error('busy');
+      },
+    };
+    const [, holder] = await attachAutoRunCardStatus(prisma, rows());
+    expect(holder.autoRunCurrent).toBe(true);
+  });
 });
