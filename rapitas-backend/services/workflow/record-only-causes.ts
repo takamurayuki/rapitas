@@ -38,7 +38,8 @@ export const RECORD_ONLY_TRANSITION_CAUSES: string[] = [
  * (a re-run or a branch update is in flight, or the only failures are the
  * base branch's). Display readers skip them when asking "is this task waiting
  * for CI?"; stuck holds (blocked, exhausted, conflict) are deliberately absent.
- * NOTE: the scheduling readers in awaiting-ci-lookup.ts do not use this yet.
+ * NOTE: the slot-scheduling readers (awaiting-ci-lookup.ts), the claim check and the card
+ * display all skip these through NOT_CI_WAIT_SKIPPED, so they cannot disagree (task 1823).
  */
 export const CI_WAIT_CONTINUING_CAUSES: string[] = [
   'auto_merge_ci_inherited_hold',
@@ -46,6 +47,15 @@ export const CI_WAIT_CONTINUING_CAUSES: string[] = [
   'auto_merge_env_failure_rerun',
   'auto_merge_cancelled_rerun',
 ];
+
+/** Every cause a "is the task waiting for CI?" reader skips: record-only plus continuing. */
+export const CI_WAIT_SKIPPED_CAUSES: string[] = [
+  ...RECORD_ONLY_TRANSITION_CAUSES,
+  ...CI_WAIT_CONTINUING_CAUSES,
+];
+
+/** Where-fragment for the CI-wait readers: skips record-only and continuing rows. */
+export const NOT_CI_WAIT_SKIPPED = { NOT: { cause: { in: CI_WAIT_SKIPPED_CAUSES } } };
 
 /** Where-fragment that skips every record-only row. */
 export const NOT_RECORD_ONLY = { NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } };
