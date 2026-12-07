@@ -771,7 +771,7 @@ jobs:
         # `artifacts/**` globs, generated notes and create-or-update behaviour
         # would all have to be re-implemented in shell, and the swap cannot be
         # exercised without pushing a release tag.
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2 # zizmor: ignore[superfluous-actions]
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v2 # zizmor: ignore[superfluous-actions]
         with:
           draft: false
           prerelease: false
