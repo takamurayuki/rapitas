@@ -50,6 +50,7 @@ describe('request timing on the shared client', () => {
     expect(registered.map((extension) => extension.name)).toEqual([
       'request-timing',
       'workspace-scope',
+      'execution-session-index',
     ]);
 
     const hook = registered[0].query.$allOperations!;
