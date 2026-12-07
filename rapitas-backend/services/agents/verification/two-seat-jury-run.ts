@@ -15,10 +15,12 @@ import { resolveExecutor } from '../../ai/model-tier-table/executor-model';
 import { resolveConfiguredVendors } from '../../ai/model-tier-table/configured-vendors';
 import { getAuxAiMode } from '../../../utils/ai-client';
 import { askJuror, jurorIsRested } from './juror-call';
+import type { JurorSpec } from './jury-panel';
 import { mapJurors } from './juror-scheduling';
 import { askVerifier, buildVerifierPrompt } from './verifier-seat';
 import { compareReviewers, composeTwoSeatResult, type SeatedJuror } from './two-seat-review';
 import { runWithLightSeatPolicy, type LightSeatDiff } from './light-seat/light-seat-run';
+import { startCandidateShadow } from './candidate-shadow/candidate-shadow-run';
 import type { DiffReviewResult } from './adversarial-diff-review-verdict';
 
 const log = createLogger('verification:adversarial-diff-review');
@@ -180,7 +182,7 @@ export async function runTwoSeatJury(
     recordSeatShortfalls(taskId, heavy);
     return ask(heavy);
   }
-  return runWithLightSeatPolicy({
+  const current = await runWithLightSeatPolicy({
     taskId,
     diff,
     heavy,
@@ -188,6 +190,10 @@ export async function runTwoSeatJury(
     ask,
     recordShortfalls: (seating) => recordSeatShortfalls(taskId, seating),
   });
+  // Started once the verdict is fixed and never awaited (candidate-shadow/).
+  const askCandidate = (seat: JurorSpec) => askJuror(seat, prompt, 'candidate');
+  startCandidateShadow({ taskId, diff, prompt, current, ask: askCandidate });
+  return current;
 }
 
 /** Ask the planned seats and compose their answers. */

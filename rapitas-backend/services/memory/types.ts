@@ -69,6 +69,8 @@ export type TimelineEventType =
   // (see agents/verification/light-seat/).
   | 'light_seat_shadow'
   | 'light_seat_saved'
+  // NOTE: task 1707 — one candidate-model comparison (agents/verification/candidate-shadow/).
+  | 'candidate_shadow'
   // A review could not be settled and the task was held for a human, and the
   // human's resolution — see workflow/review-hold.ts.
   | 'review_hold'

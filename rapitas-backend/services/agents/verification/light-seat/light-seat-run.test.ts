@@ -67,7 +67,11 @@ mock.module('../../../../config/database', () => ({
     },
     agentExecutionConfig: { findUnique: mock(async () => null) },
     task: { findUnique: mock(async () => ({ title: 'Task', acceptanceCriteria: null })) },
+    $transaction: async (op: (tx: unknown) => unknown) =>
+      op((await import('../../../../config/database')).prisma),
     timelineEvent: {
+      findFirst: mock(async () => null),
+      create: mock(async () => ({ id: 1 })),
       findMany: mock(async () => {
         if (ledgerError) throw ledgerError;
         return ledgerRows;
@@ -82,6 +86,7 @@ mock.module('../../../../config/logger', () => ({
 const { reviewDiffAdversarially, resetJurorHealth } = await import('../adversarial-diff-review');
 const { runTwoSeatJury } = await import('../two-seat-jury-run');
 const { flushLightShadows } = await import('./light-seat-run');
+const { flushCandidateShadows } = await import('../candidate-shadow/candidate-shadow-run');
 const { isSampledReview } = await import('./light-seat-ledger');
 const { fingerprintDiff } = await import('../review-diff-fingerprint');
 const { __resetCooldowns } = await import('../../../ai/provider-cooldown');
@@ -240,6 +245,37 @@ describe('影の実行', () => {
     satisfy('other');
     await review();
     expect(seatPolicy()).toBe('shadow');
+  });
+});
+
+describe('候補の影の実行（candidate-shadow/）', () => {
+  const CANDIDATE = 'gpt-9-candidate';
+  const KEYS = ['RAPITAS_CANDIDATE_SHADOW_RATE', 'RAPITAS_CANDIDATE_SHADOW_CANDIDATES'] as const;
+  afterEach(() => {
+    for (const key of KEYS) delete process.env[key];
+  });
+
+  it.each([
+    ['影の実行', () => {}, 'shadow'],
+    ['軽い席の判定', () => satisfy(), 'light'],
+  ])('重い席と軽い席の採用結果を候補の有無で保持する（%s）', async (...row) => {
+    const [, arrange, policy] = row;
+    arrange();
+    const without = await review();
+    appendEvent.mockClear();
+    sendAIMessage.mockClear();
+    process.env.RAPITAS_CANDIDATE_SHADOW_RATE = '1';
+    process.env.RAPITAS_CANDIDATE_SHADOW_CANDIDATES = `codex:${CANDIDATE}`;
+    const result = await review();
+    await flushCandidateShadows();
+    expect([result.verdict, result.seats]).toEqual([without.verdict, without.seats]);
+    expect(seatPolicy()).toBe(policy);
+    expect(events('candidate_shadow').map((e) => e.payload.role)).toEqual([
+      'reviewer-1',
+      'reviewer-2',
+    ]);
+    // Started once per review, from one place.
+    expect(sendAIMessage.mock.calls.filter((c) => c[0].model === CANDIDATE)).toHaveLength(2);
   });
 });
 
