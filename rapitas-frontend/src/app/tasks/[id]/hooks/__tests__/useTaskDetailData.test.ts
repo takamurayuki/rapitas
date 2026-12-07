@@ -20,13 +20,15 @@ vi.mock('next-intl', () => ({
   useTranslations: () => mockT,
 }));
 
+const mockLog = vi.hoisted(() => ({
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  transientError: vi.fn(),
+}));
 vi.mock('@/lib/logger', () => ({
-  createLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
+  createLogger: () => mockLog,
 }));
 
 vi.mock('@/lib/task-api', () => ({
@@ -168,5 +170,42 @@ describe('useTaskDetailData', () => {
     });
 
     expect(result.current.task?.workflowStatus).toBe('plan_created');
+  });
+
+  // 2026-12-07: under auto-run load every API response slowed to 5–30 s and the
+  // 5 s poll's GET gave up after its retries. That was logged as console.error,
+  // which the dev overlay shows as an error, though the next poll recovers.
+  it('reports a timed-out background refresh as transient, not as an error', async () => {
+    let pollFails = false;
+    mockApiFetch.mockImplementation((path: string) => {
+      if (path.match(/^\/tasks\/\d+$/)) {
+        if (pollFails) {
+          return Promise.reject(new Error('Request timeout after 15002ms — GET /tasks/1'));
+        }
+        return Promise.resolve(makeTask({ workflowStatus: 'in_progress' }));
+      }
+      return Promise.resolve([]);
+    });
+    for (const fn of Object.values(mockLog)) fn.mockClear();
+
+    const { result } = renderHook(() => useTaskDetailData({ resolvedTaskId: '1' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    pollFails = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    const refreshErrors = mockLog.error.mock.calls.filter(
+      (c) => c[0] === 'Failed to refresh task:',
+    );
+    expect(refreshErrors).toHaveLength(0);
+    expect(mockLog.transientError).toHaveBeenCalledWith(
+      'Failed to refresh task:',
+      expect.objectContaining({ message: expect.stringContaining('Request timeout after') }),
+    );
+    // The task already on screen stays; a failed refresh must not blank it.
+    expect(result.current.task?.workflowStatus).toBe('in_progress');
   });
 });
