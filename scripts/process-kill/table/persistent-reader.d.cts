@@ -23,6 +23,8 @@ export interface ReaderOutput {
 /** Timing knobs (tests). */
 export interface ReaderConfig {
   maxReaderWaitMs?: number;
+  /** Timeouts in a row (no answer between) before a slow reader is killed. */
+  timeoutsToKill?: number;
   recycleAfter?: number;
   recycleAfterMs?: number;
   failuresToHold?: number;

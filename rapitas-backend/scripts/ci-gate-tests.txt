@@ -165,6 +165,7 @@ services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
 tests/services/auth-service.test.ts
+tests/services/verification-gate-reuse.test.ts
 
 # カレンダー連携のアカウント分離。資格情報はキーチェーンの固定1キーに入って
 # いたため、誰か1人が連携すると全アカウントがそのカレンダーを読んでいた。
