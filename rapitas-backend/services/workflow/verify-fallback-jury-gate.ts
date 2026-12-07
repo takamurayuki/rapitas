@@ -125,11 +125,19 @@ async function runGateLocked(params: {
   const currentFingerprint = await currentDiffFingerprint(taskId, worktreePath);
   const done =
     verifySha256 && currentFingerprint && criteriaRevision
-      ? await findJuryGateCompletion(taskId, {
+      ? ((await findJuryGateCompletion(taskId, {
           verifySha256,
           diffFingerprint: currentFingerprint,
           criteriaRevision,
-        })
+        })) ??
+        // NOTE: A FAIL's own repair-feedback block changes the sha; the verifier's
+        // text, diff and criteria are what was judged (1839, 2026-12-08).
+        (await (
+          await import('./verify-jury-feedback-match')
+        ).findCompletionBeforeFeedback(taskId, {
+          diffFingerprint: currentFingerprint,
+          criteriaRevision,
+        })))
       : null;
   if (done?.outcome === 'passed') return { stop: false, skipped: 'already_reviewed' };
   if (done?.outcome === 'stopped') {

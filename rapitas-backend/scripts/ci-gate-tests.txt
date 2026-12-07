@@ -395,3 +395,5 @@ services/agents/orchestrator/stale-execution-recovery.sessions.test.ts
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
 # A restart no longer waits on an aux CLI child older than the longest aux call
 services/scheduling/auto-restart-merged-code/aux-children.test.ts
+# The CLI epilogue does not judge again a verify.md changed only by the gate's own repair feedback
+services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
