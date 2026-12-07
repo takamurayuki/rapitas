@@ -39,7 +39,7 @@ const pick = (reason: Task['autoRunWaitReason']): Task =>
 describe('TaskCardAutoRunQueueBadge wait reason', () => {
   it.each([
     ['slot_full', '枠待ち'],
-    ['restart_wait', '反映待ち'],
+    ['restart_wait', '再起動待ち'],
     ['preparing', '起動の準備中'],
     ['between_phases', '次の段階へ'],
     ['awaiting_approval', '承認待ち'],
@@ -74,6 +74,24 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
     expect(screen.getByTestId('next-up-wait-badge').textContent).toContain(
       '#1806, #1820 の終了待ち',
     );
+  });
+
+  it('a restart wait names the running tasks as what the restart waits for, not as a dependency', () => {
+    render(
+      <TaskCardAutoRunQueueBadge
+        task={pick({
+          kind: 'restart_wait',
+          blockingTaskIds: [1707],
+          since: null,
+          needsAction: false,
+        })}
+        isExecuting={false}
+      />,
+    );
+    const badge = screen.getByTestId('next-up-wait-badge');
+    expect(badge.textContent).toContain('#1707 の終了後に再起動');
+    expect(badge.textContent).not.toContain('の終了待ち');
+    expect(badge.getAttribute('title')).toContain('依存しているわけではありません');
   });
 
   it('marks a wait that will not resolve by itself as 要対応', () => {
