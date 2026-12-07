@@ -228,6 +228,7 @@ export async function guardParallelRecheck(
       return { done: false };
     }
     const missing = noOpponent('candidate_files_missing', 'no planned files to compare');
+    missing.comparedTaskIds = opponents.map((o) => o.taskId);
     return hold(ctx, markAt, noteContradiction(missing, conflict));
   }
 

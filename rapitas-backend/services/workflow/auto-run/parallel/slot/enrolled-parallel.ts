@@ -150,6 +150,7 @@ export async function guardEnrolledParallel(
     // A declared no-change plan is still judged below: stated dependencies hold it.
     if (!exempt && rules.isEmptyPlanFileSet(rules.collectPlanFiles(candPlan))) {
       const missing = noOpponent('candidate_files_missing', 'no planned files to compare');
+      missing.comparedTaskIds = opponents.map((o) => o.taskId);
       return hold(noteContradiction(missing, conflict));
     }
     const collision = await findCollision(
