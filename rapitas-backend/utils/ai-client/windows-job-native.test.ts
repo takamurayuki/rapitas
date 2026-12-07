@@ -6,10 +6,10 @@
  * PowerShell path must still run whenever the direct query cannot answer.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { observeWindowsAuxJob } from './windows-aux-job';
-import { pidIsAbsent, queryAuxJobNative } from './windows-job-native';
+import { pidIsAbsent, processBirthNative, queryAuxJobNative } from './windows-job-native';
 
 describe.skipIf(process.platform !== 'win32')(
   'observeWindowsAuxJob prefers the direct query',
@@ -86,5 +86,43 @@ describe.skipIf(process.platform !== 'win32')('queryAuxJobNative on Windows', ()
   test('pidIsAbsent: only a PID the OS denies existing is absent', () => {
     expect(pidIsAbsent(process.pid)).toBe(false);
     expect(pidIsAbsent(2 ** 30)).toBe(true);
+  });
+});
+
+describe.skipIf(process.platform !== 'win32')('processBirthNative on Windows', () => {
+  test('matches the birth PowerShell reports, so stored identities still compare equal', async () => {
+    const script = `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${process.pid}').CreationDate.ToUniversalTime().Ticks.ToString()`;
+    const viaPowerShell = await new Promise<string>((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        { windowsHide: true },
+        (error, stdout) => (error ? reject(error) : resolve(stdout.trim())),
+      );
+    });
+    expect(viaPowerShell).toMatch(/^\d+$/);
+    expect(processBirthNative(process.pid)).toBe(viaPowerShell);
+  }, 30_000);
+
+  test('a PID it cannot open gives no answer rather than a guess', () => {
+    expect(processBirthNative(2 ** 30)).toBeNull();
+  });
+
+  test('an exited process still held open gives no answer', async () => {
+    const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });
+    const { dlopen, FFIType } = await import('bun:ffi');
+    const k32 = dlopen('kernel32.dll', {
+      OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+      CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+    });
+    // Holding a handle keeps the exited process object (and its PID) alive.
+    const handle = k32.symbols.OpenProcess(0x1000, 0, child.pid!);
+    try {
+      await new Promise((r) => child.once('exit', r));
+      expect(processBirthNative(child.pid!)).toBeNull();
+    } finally {
+      k32.symbols.CloseHandle(handle);
+      k32.close();
+    }
   });
 });

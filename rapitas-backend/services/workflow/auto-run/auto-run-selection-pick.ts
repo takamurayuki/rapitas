@@ -24,12 +24,15 @@ import {
   type ParkedSelectionDeps,
 } from './parallel/parked-selection';
 import { planSoloDrain } from './parallel/solo-drain/solo-drain';
+import { putSupervisorPicksFirst } from './supervisor-pick';
 
 /** Fields of a candidate the walk reads. */
 export interface PickCandidate {
   id: number;
   status: string;
   workflowStatus: string | null;
+  /** Stored labels (JSON string array); carries the supervisor pick. */
+  labels?: string | null;
 }
 
 /** How to pick among the candidates that may take a slot. */
@@ -153,6 +156,9 @@ async function walkCandidates(
     const first = (c: PickCandidate) => aged.has(c.id) && !gate.released.has(c.id);
     remaining = [...remaining.filter(first), ...remaining.filter((c) => !first(c))];
   }
+  // NOTE: After the aged reorder, which otherwise puts aged tasks back ahead of the pick
+  // (aged 1654 was judged before the pick 1781 on 2026-12-08).
+  remaining = putSupervisorPicksFirst(remaining);
 
   // Bounded: every pass either returns or drops one candidate.
   for (;;) {

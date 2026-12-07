@@ -11,10 +11,14 @@ services/task/task-resolver.test.ts
 services/task/next-up-wait-reason.test.ts
 services/task/next-up-needs-action-log.test.ts
 services/task/auto-run-card-status.needs-action-log.test.ts
+services/workflow/repair-scope-guidance.test.ts
 services/workflow/auto-run/auto-run-advance-scope.own-pr.test.ts
 services/task/auto-run-card-status.wait-reason.test.ts
 services/workflow/verification-job-store.reuse.test.ts
 services/workflow/verification-job-runner.reuse.test.ts
+services/workflow/verification-job-runner.inflight.test.ts
+services/workflow/verification-job-runner.restart.test.ts
+services/workflow/verification-environment.test.ts
 services/workflow/verifier-ground-truth.job.test.ts
 services/agents/verification/automated-verifier.test.ts
 services/agents/verification/automated-verifier.report.test.ts
@@ -108,6 +112,8 @@ config/database.test.ts
 # 要求の計時と見回りの再入防止（task 1839）
 config/database.request-timing.test.ts
 middleware/request-timing.test.ts
+middleware/request-timing-loop-lag.test.ts
+services/system/log-health-suppressions.request-timing.test.ts
 services/workflow/auto-run/tick/tick-reentry-guard.test.ts
 services/workflow/auto-run/theme-auto-run-scheduler.reentry.test.ts
 routes/agents/execution/routes/respond-route.test.ts
@@ -262,3 +268,6 @@ services/workflow/github-outage/__tests__/publish-resume.test.ts
 services/workflow/github-outage/__tests__/publish-selection.test.ts
 services/workflow/github-outage/__tests__/publish-wait.test.ts
 services/workflow/github-outage/__tests__/publish-watcher.test.ts
+services/workflow/verification-merge-guard.git.test.ts
+services/workflow/verification-job-begin.git.test.ts
+services/workflow/auto-run/scope-deferral-log.test.ts

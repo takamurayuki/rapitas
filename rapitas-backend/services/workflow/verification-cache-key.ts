@@ -2,7 +2,8 @@
  * Verification Cache Key
  *
  * Fingerprints a task worktree plus the task's DB-sourced verification inputs
- * so a self-verification run can detect inputs that changed while it ran.
+ * so a self-verification run can detect inputs that changed while it ran and
+ * identify runs on the same code.
  * Moved unchanged out of verification-job-runner.ts to keep that file under
  * the 300-line split threshold; not responsible for running the gate.
  */
@@ -39,8 +40,10 @@ export interface VerificationCacheInputs {
 
 /**
  * Fingerprint Git content and the supplied task inputs to detect changes
- * during verification. This is not a complete identity for external state
- * and must never authorize reuse of a completed verification result.
+ * during verification. This is not a complete identity for external state:
+ * on its own it only lets a request wait for a run in progress, and reusing a
+ * completed pass additionally requires the environment id to match
+ * (verification-environment.ts).
  * Structured path/content-digest pairs avoid ambiguous binary boundaries.
  *
  * @param inputs - Worktree and task inputs observed for this run.

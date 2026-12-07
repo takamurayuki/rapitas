@@ -1,9 +1,9 @@
 /**
  * RequestTiming
  *
- * Splits one slow request into the wait before it ran, the time in the handler
- * and the time with a database query in flight, and logs it. NOT a metrics
- * store: only requests above the threshold leave a trace.
+ * Logs a request whose handler was slow, with the time a database query was in
+ * flight. Event-loop stalls are logged apart (request-timing-loop-lag). NOT a
+ * metrics store: only requests above the threshold leave a trace.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createLogger } from '../config/logger';
@@ -12,10 +12,13 @@ import { readLoopLag, type LoopLagReading } from './request-timing-loop-lag';
 
 const log = createLogger('request-timing');
 
-/** A request is logged only when its total time is above this. */
+/** A request is logged only when its handler time is above this. */
 export const SLOW_REQUEST_THRESHOLD_MS = 1000;
 
-/** Time sources of one request; replaced in tests. */
+/**
+ * Time sources of one request; replaced in tests. `readLag` is called once per
+ * arrival: the real one also counts the request on the current stall line.
+ */
 export interface RequestClock {
   now: () => number;
   readLag: () => LoopLagReading;
@@ -77,10 +80,10 @@ export const requestTimingExtension = {
 };
 
 /**
- * Run one request and log it when it was slow.
+ * Run one request and log it when its handler was slow.
  *
- * `totalMs` is `waitMs + handlerMs`. `waitMs` is only the time the event loop
- * was held at arrival; a socket queued while the loop is running is not in it.
+ * Only `handlerMs` decides; a stall before the handler ran is not added to it.
+ * `loopLagLast10sMs` is context on the record, never part of the decision.
  * Windows whose answer takes minutes by design are not measured.
  *
  * @param request - The incoming request / 受け付けた要求
@@ -96,8 +99,8 @@ export async function timeRequest(
 ): Promise<Response> {
   if (isLongRunningRequest(request.method, request.url)) return run();
 
-  // Read before anything awaits, or the lag at arrival is no longer visible.
-  const { waitMs, loopLagLast10sMs } = clock.readLag();
+  // Read before anything awaits: the request is counted at its arrival.
+  const { loopLagLast10sMs } = clock.readLag();
   const tally: DbTally = { now: clock.now, dbMs: 0, dbQueries: 0, inFlight: 0, busySince: 0 };
   const startedAt = clock.now();
   let status = 500;
@@ -110,8 +113,7 @@ export async function timeRequest(
   } finally {
     const endedAt = clock.now();
     const handlerMs = endedAt - startedAt;
-    const totalMs = waitMs + handlerMs;
-    if (totalMs > SLOW_REQUEST_THRESHOLD_MS) {
+    if (handlerMs > SLOW_REQUEST_THRESHOLD_MS) {
       const dbMs = tally.dbMs + (tally.inFlight > 0 ? endedAt - tally.busySince : 0);
       log.warn(
         {
@@ -119,8 +121,6 @@ export async function timeRequest(
           // The query string can carry secrets.
           path: new URL(request.url).pathname,
           status,
-          totalMs: Math.round(totalMs),
-          waitMs: Math.round(waitMs),
           handlerMs: Math.round(handlerMs),
           dbMs: Math.round(dbMs),
           dbQueries: tally.dbQueries,

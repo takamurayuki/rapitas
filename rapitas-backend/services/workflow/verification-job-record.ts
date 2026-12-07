@@ -43,12 +43,16 @@ export interface VerificationJobRecord extends MachineCheckFields {
   worktreePath?: string;
   revision?: string | null;
   contentSnapshot?: ContentSnapshot | null;
+  /** Files the task changed when the run started; absent when not counted. */
+  changedFileCount?: number;
   commands?: CommandEvidence[];
   changedFiles?: string[];
   fingerprintAtFinish?: string | null;
   selfReview?: SelfReviewResult;
   /** Per-check durations and concurrency (task 1804); absent for older jobs. */
   checkTiming?: CheckTimingReport;
+  /** Environment the verdict was measured in (task 1848); null when unidentified. */
+  environmentId?: string | null;
 }
 
 /** Payload of `verification_job_started`. */
@@ -63,6 +67,8 @@ export interface StartPayload {
   worktreePath?: string;
   revision?: string | null;
   contentSnapshot?: ContentSnapshot | null;
+  /** Kept on the start event: an interrupted run has no finish event. */
+  changedFileCount?: number;
 }
 
 /** Payload of `verification_job_finished`. */
@@ -83,8 +89,25 @@ export interface FinishPayload extends MachineCheckFields {
   changedFiles?: string[];
   selfReview?: SelfReviewResult;
   checkTiming?: CheckTimingReport;
-  /** Set when this job recorded an earlier passing run on the same code instead of re-running. */
+  /** Set when this job recorded another run on the same code instead of running the gate. */
   reusedFromRunId?: string;
+  environmentId?: string | null;
+}
+
+/**
+ * Passed/failed counts over the checks that actually ran.
+ *
+ * @param checks - Gate checks / 検査の結果
+ * @returns Counts / 件数
+ */
+export function countChecks(checks: Pick<VerificationCheck, 'ran' | 'ok'>[]): {
+  passed: number;
+  failed: number;
+} {
+  return {
+    passed: checks.filter((c) => c.ran && c.ok).length,
+    failed: checks.filter((c) => c.ran && !c.ok).length,
+  };
 }
 
 /**
@@ -144,11 +167,13 @@ export function deriveRecord(
       worktreePath: start.worktreePath,
       revision: start.revision,
       contentSnapshot: start.contentSnapshot,
+      changedFileCount: start.changedFileCount,
       commands: finish.commands,
       changedFiles: finish.changedFiles,
       fingerprintAtFinish: finish.fingerprintAtFinish,
       selfReview: finish.selfReview,
       checkTiming: finish.checkTiming,
+      environmentId: finish.environmentId,
     };
   }
   const startedAtMs = new Date(start.startedAt).getTime();
@@ -163,6 +188,7 @@ export function deriveRecord(
     worktreePath: start.worktreePath,
     revision: start.revision,
     contentSnapshot: start.contentSnapshot,
+    changedFileCount: start.changedFileCount,
   };
 }
 
@@ -185,8 +211,10 @@ export interface VerificationJobOutcome extends MachineCheckFields {
   selfReview?: SelfReviewResult;
   /** Diagnostic breakdown (task 1804); never part of `ok`. */
   checkTiming?: CheckTimingReport;
-  /** Earlier passing run on the same code whose result this job records. */
+  /** Run on the same code whose result this job records (not a measurement of its own). */
   reusedFromRunId?: string;
+  /** Unchanged environment id across the run; reuse requires it to match. */
+  environmentId?: string | null;
 }
 
 const MAX_CHECK_DETAILS_CHARS = 4_000;
@@ -237,5 +265,6 @@ export function buildFinishPayload(
     selfReview: outcome.selfReview,
     checkTiming: outcome.checkTiming && snapshotCheckTiming(outcome.checkTiming),
     reusedFromRunId: outcome.reusedFromRunId,
+    environmentId: outcome.environmentId,
   };
 }
