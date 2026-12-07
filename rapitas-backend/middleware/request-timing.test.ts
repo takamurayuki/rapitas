@@ -1,10 +1,11 @@
 /**
  * request-timing.test
  *
- * A slow request is logged with its wait, handler and database time; a fast one
- * is not. The stall cases block the event loop for real.
+ * A request whose handler was slow is logged with its handler and database time;
+ * a fast one is not. Two stall cases block the event loop for real; the front-door
+ * one drives the clock by hand so its line count can be exact.
  */
-import { beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
 type Entry = Record<string, unknown>;
 const warn = mock((_entry: Entry, _message: string) => {});
@@ -21,6 +22,14 @@ const { wrapAppWithWorkspaceScope } = await import('../services/tenancy/workspac
 const slowEntries = (): Entry[] =>
   warn.mock.calls.filter(([, message]) => message === 'Slow request').map(([entry]) => entry);
 
+const stallLines = () =>
+  warn.mock.calls
+    .filter(([, message]) => message === 'Event loop held')
+    .map(([entry]) => entry as { stallMs: number; requestsAfter: number });
+
+/** Stall lines that counted a request. */
+const countedLines = () => stallLines().filter((line) => line.requestsAfter > 0);
+
 const get = (path = '/tasks/1') => new Request(`http://localhost${path}`);
 
 /** A hand-driven clock with no event-loop lag. */
@@ -28,7 +37,7 @@ function fakeClock() {
   let at = 0;
   return {
     now: () => at,
-    readLag: () => ({ waitMs: 0, loopLagLast10sMs: 0 }),
+    readLag: () => ({ loopLagLast10sMs: 0 }),
     advance: (ms: number) => {
       at += ms;
     },
@@ -69,8 +78,6 @@ describe('slow request record', () => {
         method: 'GET',
         path: '/tasks/1',
         status: 201,
-        totalMs: 1500,
-        waitMs: 0,
         handlerMs: 1500,
         dbMs: 0,
         dbQueries: 0,
@@ -95,15 +102,25 @@ describe('slow request record', () => {
     expect(slowEntries().map((entry) => entry.path)).toEqual(['/t/1001']);
   });
 
-  it('counts the wait before the handler towards the total', async () => {
-    const clock = { ...fakeClock(), readLag: () => ({ waitMs: 1200, loopLagLast10sMs: 3000 }) };
+  it('does not record a fast handler however much the loop lagged', async () => {
+    const clock = { ...fakeClock(), readLag: () => ({ loopLagLast10sMs: 3000 }) };
     await timeRequest(get(), () => new Response('ok'), clock);
-    expect(slowEntries()[0]).toMatchObject({
-      totalMs: 1200,
-      waitMs: 1200,
-      handlerMs: 0,
-      loopLagLast10sMs: 3000,
-    });
+    expect(slowEntries()).toEqual([]);
+  });
+
+  it('keeps the recent loop lag on a slow record as a reference only', async () => {
+    const clock = { ...fakeClock(), readLag: () => ({ loopLagLast10sMs: 3000 }) };
+    await timeRequest(
+      get(),
+      () => {
+        clock.advance(1200);
+        return new Response('ok');
+      },
+      clock,
+    );
+    expect(slowEntries()[0]).toMatchObject({ handlerMs: 1200, loopLagLast10sMs: 3000 });
+    expect(slowEntries()[0]).not.toHaveProperty('waitMs');
+    expect(slowEntries()[0]).not.toHaveProperty('totalMs');
   });
 
   it('keeps database time per request and counts overlap once', async () => {
@@ -216,31 +233,48 @@ describe('slow request record', () => {
   });
 });
 
-describe('wait measured from real event-loop stalls', () => {
+/** Let a line left pending by an earlier request be written (500 ms plus a sample). */
+const drainStall = () => Bun.sleep(900);
+
+// NOTE: These two hold the loop for real, so a loaded runner can add holds of its
+// own and therefore extra lines. They assert only what such a hold cannot change;
+// the exact line count is pinned on a hand-driven clock.
+describe('real event-loop stalls', () => {
   /** Start the sampler with one fast request, then let it take samples. */
   async function warmUp(): Promise<void> {
     await timeRequest(get('/warm'), () => new Response('ok'));
-    await Bun.sleep(450);
+    await drainStall();
     warn.mockClear();
   }
 
-  it('records a request that runs before the lag timer after a real stall', async () => {
+  /** Wait for the line that counted the request, not for a fixed time. */
+  async function waitForCountedLine(): Promise<void> {
+    const deadline = performance.now() + 5000;
+    while (countedLines().length === 0 && performance.now() < deadline) await Bun.sleep(50);
+  }
+
+  it('keeps a request that runs before the lag timer out of the slow record', async () => {
     await warmUp();
     stall(1300);
     await timeRequest(get('/before'), () => new Response('ok'));
-    expect(slowEntries()).toHaveLength(1);
-    expect(slowEntries()[0].waitMs as number).toBeGreaterThanOrEqual(1000);
+    await waitForCountedLine();
+    expect(slowEntries()).toEqual([]);
+    expect(countedLines()).toHaveLength(1);
+    expect(countedLines()[0].requestsAfter).toBe(1);
+    expect(countedLines()[0].stallMs).toBeGreaterThanOrEqual(1000);
   }, 10_000);
 
-  it('records a request that runs after the lag timer after a real stall', async () => {
+  it('keeps a request that runs after the lag timer out of the slow record', async () => {
     await warmUp();
     stall(1300);
-    // The overdue sample runs first and absorbs the lag.
+    // The overdue sample runs first and detects the stall.
     await Bun.sleep(20);
     await timeRequest(get('/after'), () => new Response('ok'));
-    expect(slowEntries()).toHaveLength(1);
-    expect(slowEntries()[0].waitMs as number).toBeGreaterThanOrEqual(1000);
-    expect(slowEntries()[0].loopLagLast10sMs as number).toBeGreaterThanOrEqual(1000);
+    await waitForCountedLine();
+    expect(slowEntries()).toEqual([]);
+    expect(countedLines()).toHaveLength(1);
+    expect(countedLines()[0].requestsAfter).toBe(1);
+    expect(stallLines().some((line) => line.stallMs >= 1000)).toBe(true);
   }, 10_000);
 });
 
@@ -264,4 +298,42 @@ describe('production entry', () => {
     expect(entry.handlerMs as number).toBeGreaterThanOrEqual(1000);
     expect(entry.dbMs as number).toBeGreaterThanOrEqual(1000);
   }, 10_000);
+
+  it('records a stall as its own line through the listening front door', async () => {
+    const listener = wrapAppWithWorkspaceScope({
+      fetch: async () => new Response('ok'),
+    }).listen({ port: 0, hostname: '127.0.0.1' });
+    const url = `http://127.0.0.1:${listener.server!.port}/health`;
+    try {
+      await (await fetch(url)).text();
+      // Only the clock is controlled; listener, wrapper, sampler timer and logger
+      // are real. A hold of the runner's own then adds no time and no line.
+      let at = performance.now();
+      const clock = spyOn(performance, 'now').mockImplementation(() => at);
+      // Small steps, so the real sampler always runs before 250 ms pile up.
+      const pass = async (ms: number) => {
+        for (let left = ms; left > 0; left -= 50) {
+          at += 50;
+          await Bun.sleep(100);
+        }
+      };
+      try {
+        await pass(700);
+        warn.mockClear();
+        at += 3200;
+        await (await fetch(url)).text();
+        await pass(700);
+      } finally {
+        clock.mockRestore();
+      }
+    } finally {
+      await listener.stop(true);
+    }
+    expect(slowEntries()).toEqual([]);
+    expect(stallLines()).toHaveLength(1);
+    expect(stallLines()[0].requestsAfter).toBe(1);
+    // 3000 ms, plus up to two steps since the last sample.
+    expect(stallLines()[0].stallMs).toBeGreaterThanOrEqual(3000);
+    expect(stallLines()[0].stallMs).toBeLessThanOrEqual(3100);
+  }, 15_000);
 });

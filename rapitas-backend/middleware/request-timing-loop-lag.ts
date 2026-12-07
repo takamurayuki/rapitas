@@ -1,62 +1,108 @@
 /**
  * RequestTimingLoopLag
  *
- * Samples how late a short interval timer fires, so a request can tell how long
- * the event loop was held when it arrived. NOT a stall alarm: that is
+ * Samples how late a short interval timer fires and logs each event-loop stall as
+ * one line, with the number of requests handled right after it. A stall is never
+ * charged to a request: JavaScript cannot tell a request that arrived during the
+ * stall from one that arrived after it. NOT a stall alarm: that is
  * services/system/event-loop-lag-watchdog.
  */
+import { createLogger } from '../config/logger';
+
+const log = createLogger('request-timing-loop-lag');
 
 const SAMPLE_INTERVAL_MS = 200;
-// A sample this fresh belongs to the stall the arriving request just sat through.
-const RECENT_WINDOW_MS = 500;
+// Requests handled this soon after a stall was seen are counted on its line.
+const AFTER_STALL_WINDOW_MS = 500;
 const SUM_WINDOW_MS = 10_000;
-// Timer jitter below this is normal on Windows and would only pile up in the sum.
+// Timer jitter below this is normal on Windows and would only pile up as stalls.
 const NOISE_FLOOR_MS = 50;
 
-/** Event-loop lag seen by one arriving request. */
+/** Event-loop lag around one arriving request. */
 export interface LoopLagReading {
-  /** Estimated time the loop was held at arrival; leans high. */
-  waitMs: number;
   /** Sum of the sampled lags over the last 10 s, to expose many short stalls. */
   loopLagLast10sMs: number;
 }
 
-let lastSampleAt: number | null = null;
-let samples: Array<{ at: number; lagMs: number }> = [];
-
-/** Lag accumulated since the previous sample, beyond the expected interval. */
-const overdueMs = (at: number, since: number): number =>
-  Math.max(0, at - since - SAMPLE_INTERVAL_MS);
-
-function takeSample(): void {
-  const at = performance.now();
-  const lagMs = overdueMs(at, lastSampleAt ?? at);
-  lastSampleAt = at;
-  samples = samples.filter((sample) => at - sample.at <= SUM_WINDOW_MS);
-  if (lagMs > NOISE_FLOOR_MS) samples.push({ at, lagMs });
+/** One stall of the event loop, as logged. */
+export interface LoopStall {
+  /** Lateness beyond the sample interval; up to 200 ms shorter than the real hold. */
+  stallMs: number;
+  /** Requests handled within 500 ms of the stall being seen. */
+  requestsAfter: number;
 }
 
 /**
- * Read the lag at this instant, starting the sampler on first use.
+ * Build a stall detector with its own state.
  *
- * Both orders after a stall are covered: the request may run before the overdue
- * timer (lag not sampled yet) or after it (lag already in the newest sample).
- * Time a socket waits while the loop is running is NOT included.
+ * Both the sampler and arriving requests detect, because after a stall either may
+ * run first. A hold of 250 ms or less can fall under the noise floor, depending
+ * on where in the sample interval it starts.
+ *
+ * @param now - Monotonic time in ms / 単調増加の時刻
+ * @param report - Receives each stall once, after its window closes / 止まり1回につき1回呼ぶ出力先
+ * @returns `sample` for the timer and `observeRequest` for each arrival / タイマー用と要求到着用の関数
+ */
+export function createLoopStallMonitor(now: () => number, report: (stall: LoopStall) => void) {
+  let lastSampleAt: number | null = null;
+  let samples: Array<{ at: number; lagMs: number }> = [];
+  let pending: (LoopStall & { detectedAt: number }) | null = null;
+
+  const flush = (): void => {
+    if (!pending) return;
+    const { stallMs, requestsAfter } = pending;
+    pending = null;
+    report({ stallMs: Math.round(stallMs), requestsAfter });
+  };
+
+  const detect = (at: number): void => {
+    if (pending && at - pending.detectedAt > AFTER_STALL_WINDOW_MS) flush();
+    samples = samples.filter((sample) => at - sample.at <= SUM_WINDOW_MS);
+    if (lastSampleAt === null) {
+      lastSampleAt = at;
+      return;
+    }
+    const lagMs = at - lastSampleAt - SAMPLE_INTERVAL_MS;
+    if (lagMs <= NOISE_FLOOR_MS) return;
+    // The previous stall's count ends here, so no request is counted twice.
+    flush();
+    pending = { detectedAt: at, stallMs: lagMs, requestsAfter: 0 };
+    samples.push({ at, lagMs });
+    lastSampleAt = at;
+  };
+
+  return {
+    sample(): void {
+      const at = now();
+      detect(at);
+      lastSampleAt = at;
+    },
+    observeRequest(): LoopLagReading {
+      // NOTE: does not move `lastSampleAt` unless a stall is detected — steady
+      // traffic would otherwise split a lag into pieces below the noise floor.
+      detect(now());
+      if (pending) pending.requestsAfter += 1;
+      return { loopLagLast10sMs: samples.reduce((sum, sample) => sum + sample.lagMs, 0) };
+    },
+  };
+}
+
+const monitor = createLoopStallMonitor(
+  () => performance.now(),
+  (stall) => log.warn(stall, 'Event loop held'),
+);
+let sampling = false;
+
+/**
+ * Count one arriving request and read the recent lag, starting the sampler on
+ * first use.
  *
  * @returns The lag as seen now / 現時点のイベントループの遅れ
  */
 export function readLoopLag(): LoopLagReading {
-  const at = performance.now();
-  if (lastSampleAt === null) {
-    lastSampleAt = at;
-    setInterval(takeSample, SAMPLE_INTERVAL_MS).unref?.();
+  if (!sampling) {
+    sampling = true;
+    setInterval(monitor.sample, SAMPLE_INTERVAL_MS).unref?.();
   }
-  let recent = 0;
-  let sum = 0;
-  for (const sample of samples) {
-    const age = at - sample.at;
-    if (age <= RECENT_WINDOW_MS) recent = Math.max(recent, sample.lagMs);
-    if (age <= SUM_WINDOW_MS) sum += sample.lagMs;
-  }
-  return { waitMs: Math.max(overdueMs(at, lastSampleAt), recent), loopLagLast10sMs: sum };
+  return monitor.observeRequest();
 }
