@@ -11,7 +11,7 @@
  *    stopped the sweep must not issue another DB call.
  * Uses a structural fake DB that counts every call and can hold one.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test, afterAll, beforeAll } from 'bun:test';
 import { sweepAllSessionTotals, startBackgroundSessionSweep } from './session-cost-sweep';
 import { createMemorySweepCursorStore } from './session-cost-sweep-cursor';
 import { drainSessionRecomputesForShutdown } from './session-cost-recovery';
@@ -27,6 +27,14 @@ import {
   type Fake,
   type Kind,
 } from './session-cost-sweep.test-helpers';
+
+// The sweep's timers are unref'd; without a ref'd one, bun on Windows never
+// wakes for them and the whole file hangs.
+let keepAlive: ReturnType<typeof setInterval>;
+beforeAll(() => {
+  keepAlive = setInterval(() => {}, 50);
+});
+afterAll(() => clearInterval(keepAlive));
 
 afterEach(async () => {
   await drainSessionRecomputesForShutdown({ timeoutMs: 200 });
