@@ -18,8 +18,9 @@ mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null
 mock.module('../agents/verification/acceptance-self-check', () => ({
   resolveAcceptanceCriteria: () => [],
 }));
+const record = mock(async (..._a: unknown[]) => {});
 mock.module('../agents/verification/verification-measurement-record', () => ({
-  recordVerificationMeasurement: async () => {},
+  recordVerificationMeasurement: record,
 }));
 const direct = mock(async () => ({
   ok: false,
@@ -42,10 +43,12 @@ const begin = mock(async (..._a: unknown[]) => ({
 let jobResult: unknown = null;
 const runAndRecord = mock(async (..._a: unknown[]) => jobResult);
 let beginFails = false;
+let beginRefuses = false;
 // Mirrors every value export of the module.
 mock.module('./verification-job-runner', () => ({
   beginVerificationRun: async (...a: unknown[]) => {
     if (beginFails) throw new Error('timeline down');
+    if (beginRefuses) throw new VerificationRefusedError('commit the merge first', 'r', 783);
     return begin(...a);
   },
   runVerificationGateAndRecord: runAndRecord,
@@ -54,6 +57,7 @@ mock.module('./verification-job-runner', () => ({
 }));
 
 const { buildGroundTruthBlock } = await import('./verifier-ground-truth');
+const { VerificationRefusedError } = await import('./verification-refusal');
 
 const args = {
   taskId: 1825,
@@ -66,6 +70,8 @@ const args = {
 
 beforeEach(() => {
   beginFails = false;
+  beginRefuses = false;
+  record.mockClear();
   jobResult = { ok: true, verdict: 'pass', summary: 'via-job', changedFiles: [], checks: [] };
   direct.mockClear();
   begin.mockClear();
@@ -95,4 +101,21 @@ test('falls back to a direct run when the job produced no result', async () => {
   const block = await buildGroundTruthBlock(args);
   expect(direct).toHaveBeenCalledTimes(1);
   expect(block).toContain('RENDERED direct');
+});
+
+test('拒否されたら直接の測定に落ちず、未達のブロックを返す', async () => {
+  beginRefuses = true;
+  for (const [language, mark] of [
+    ['en', 'NOT MET (not measured)'],
+    ['ja', '未達（未測定）'],
+  ] as const) {
+    const block = await buildGroundTruthBlock({ ...args, language });
+    expect(block).toContain(mark);
+    expect(block).toContain('commit the merge first');
+    expect(block).not.toContain('✅');
+  }
+  expect(direct).not.toHaveBeenCalled();
+  expect(runAndRecord).not.toHaveBeenCalled();
+  // Recorded as failed, so an older pass of the same diff is not reviewed instead.
+  expect(record.mock.calls[0]?.[1]).toMatchObject({ ok: false, verdict: 'fail', checks: [] });
 });

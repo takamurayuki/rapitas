@@ -43,6 +43,8 @@ export interface VerificationJobRecord extends MachineCheckFields {
   worktreePath?: string;
   revision?: string | null;
   contentSnapshot?: ContentSnapshot | null;
+  /** Files the task changed when the run started; absent when not counted. */
+  changedFileCount?: number;
   commands?: CommandEvidence[];
   changedFiles?: string[];
   fingerprintAtFinish?: string | null;
@@ -65,6 +67,8 @@ export interface StartPayload {
   worktreePath?: string;
   revision?: string | null;
   contentSnapshot?: ContentSnapshot | null;
+  /** Kept on the start event: an interrupted run has no finish event. */
+  changedFileCount?: number;
 }
 
 /** Payload of `verification_job_finished`. */
@@ -163,6 +167,7 @@ export function deriveRecord(
       worktreePath: start.worktreePath,
       revision: start.revision,
       contentSnapshot: start.contentSnapshot,
+      changedFileCount: start.changedFileCount,
       commands: finish.commands,
       changedFiles: finish.changedFiles,
       fingerprintAtFinish: finish.fingerprintAtFinish,
@@ -183,6 +188,7 @@ export function deriveRecord(
     worktreePath: start.worktreePath,
     revision: start.revision,
     contentSnapshot: start.contentSnapshot,
+    changedFileCount: start.changedFileCount,
   };
 }
 

@@ -54,6 +54,8 @@ export interface VerificationJobContext {
   revision: string | null;
   /** Content of the task's changed files at start; null when not recorded. */
   contentSnapshot?: ContentSnapshot | null;
+  /** Files the task changed at start; absent when they could not be counted. */
+  changedFileCount?: number;
 }
 
 /** Correlation id shared by every TimelineEvent of one task's verification jobs. */
@@ -92,6 +94,7 @@ export async function recordJobStart(
       worktreePath: context.worktreePath,
       revision: context.revision,
       contentSnapshot: context.contentSnapshot,
+      changedFileCount: context.changedFileCount,
     },
   });
 }

@@ -2,8 +2,8 @@
  * Verification Job Runner
  *
  * Splits the implementer self-verification flow into a fast synchronous part
- * (`beginVerificationRun` — fingerprint the worktree, mint a runId, persist
- * the start event) and a slow background part (`runVerificationGateAndRecord`
+ * (`beginVerificationRun`, now in verification-job-begin.ts and re-exported
+ * here) and a slow background part (`runVerificationGateAndRecord`
  * — actually run lint/typecheck/tests/runtime and persist the finish event).
  * The POST handler (workflow-handlers-verification.ts) awaits only the fast
  * part before responding; the slow part continues after the HTTP response
@@ -14,19 +14,17 @@
  * parts also write the cross-process activity marker (self-verification-activity)
  * that agent watchdogs read so they do not kill an agent waiting on the gate.
  */
-import { randomUUID } from 'crypto';
 import { createLogger } from '../../config/logger';
 import {
   runAutomatedVerification,
   renderVerificationMarkdown,
 } from '../agents/verification/automated-verifier';
-import { runGitCommand } from '../github/git-exec';
 import {
   buildCacheInputs,
   computeVerificationCacheKey,
   type VerificationCacheInputs,
 } from './verification-cache-key';
-import { recordJobStart, recordJobFinish } from './verification-job-store';
+import { recordJobFinish } from './verification-job-store';
 import {
   countChecks,
   failedCheckNamesOf,
@@ -42,13 +40,9 @@ import type { VerificationResult } from '../agents/verification/automated-verifi
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
 import { runSelfReviewForJob } from './self-check/self-review-once';
 import { environmentIdOnce, recordJoinedResult, reuseEarlierPass } from './verification-job-reuse';
-import {
-  acquireMeasurement,
-  pinMeasurement,
-  type MeasurementLease,
-} from './verification-job-inflight';
+import { acquireMeasurement, type MeasurementLease } from './verification-job-inflight';
 import { computeEnvironmentId } from './verification-environment';
-import { captureContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
+import { safeMark } from './verification-job-begin';
 import type { SelfReviewResult } from './self-check/self-review-runner';
 
 // NOTE: Re-exported so existing importers and mock.module of this file keep working after the split.
@@ -57,69 +51,9 @@ export {
   computeVerificationCacheKey,
   type VerificationCacheInputs,
 } from './verification-cache-key';
+export { beginVerificationRun, type BeginVerificationRunResult } from './verification-job-begin';
 
 const log = createLogger('services:workflow:verification-job-runner');
-
-/**
- * Write a marker without ever failing the job: a lost marker only means a
- * watchdog may stop waiting early, which is the pre-1582 behaviour.
- */
-function safeMark(action: string, fn: () => void): void {
-  try {
-    fn();
-  } catch (err) {
-    log.warn({ err, action }, '[self-verification] activity marker write failed');
-  }
-}
-
-/** Fast-path result of starting a verification job — everything the POST handler awaits. */
-export interface BeginVerificationRunResult {
-  runId: string;
-  cacheInputsBefore: VerificationCacheInputs;
-  keyBefore: string | null;
-}
-
-/**
- * Fingerprint the worktree, mint a runId, and persist the start event. This
- * is the ONLY part of a verification job the POST handler awaits — it must
- * stay fast (no gate execution) so the response returns well within
- * `index.ts`'s `idleTimeout: 30`.
- *
- * @param taskId - Task to verify. / 対象タスクID
- * @param worktreePath - Task's agent worktree. / worktreeパス
- * @returns The new job's runId and the inputs/fingerprint captured at start time. / 起動結果
- */
-export async function beginVerificationRun(
-  taskId: number,
-  worktreePath: string,
-): Promise<BeginVerificationRunResult> {
-  const cacheInputsBefore = await buildCacheInputs(taskId, worktreePath);
-  const keyBefore = await computeVerificationCacheKey(cacheInputsBefore);
-  pinMeasurement(cacheInputsBefore, taskId, keyBefore);
-  // NOTE: Taken right after the fingerprint: a later edit makes the finish
-  // fingerprint differ, so the run ends up unverifiable.
-  const contentSnapshot = await captureContentSnapshot(
-    worktreePath,
-    cacheInputsBefore.preferredBaseBranch,
-  );
-  const runId = randomUUID();
-  const revision = (
-    await runGitCommand(['rev-parse', 'HEAD'], worktreePath, {
-      timeoutMs: 5_000,
-      skipLog: true,
-    }).catch(() => '')
-  ).trim();
-  await recordJobStart(taskId, runId, keyBefore, {
-    operation: `POST /workflow/tasks/${taskId}/run-verification`,
-    worktreePath,
-    revision: revision || null,
-    contentSnapshot,
-  });
-  // NOTE: Lets agent watchdogs in any process see the run (task 1582) — the
-  // waiting CLI prints nothing while the gate runs and was killed as hung.
-  safeMark('start', () => getActivityStore().markStarted({ runId, taskId, worktreePath }));
-  return { runId, cacheInputsBefore, keyBefore };
-}
 
 /**
  * Run the automated verification gate on the task's worktree and persist the
