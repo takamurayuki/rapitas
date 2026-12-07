@@ -71,6 +71,7 @@ services/github/git-retry-policy-registry.test.ts
 services/github/git-retry-telemetry.test.ts
 tests/helpers/boundary-values.test.ts
 tests/setup/global-state-guard.test.ts
+tests/setup/test-tmpdir.test.ts
 utils/ai-client/chatgpt-provider.test.ts
 utils/ai-client/claude-cli-provider.test.ts
 utils/ai-client/claude-provider.test.ts
