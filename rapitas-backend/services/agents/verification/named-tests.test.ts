@@ -19,7 +19,7 @@ mock.module('./runtime-verification-stage', () => ({
   runRuntimeVerificationStage: async () => null,
 }));
 const { runAutomatedVerification } = await import('./automated-verifier');
-const { extractNamedTests, resolveNamedTests } = await import('./named-tests');
+const { extractNamedTests, resolveNamedTests, scanNamedTests } = await import('./named-tests');
 
 const PASSING = `const { test } = require('node:test');
 const assert = require('node:assert');
@@ -64,6 +64,96 @@ describe('extractNamedTests', () => {
     ]);
     expect(names).toEqual(['tests/ok.test.cjs', 'services/a/b.test.ts']);
   });
+});
+
+const fence = (info: string, ...lines: string[]) => ['```' + info, ...lines, '```'].join('\n');
+/** The line task 1815's plan really carried: one word, so the whole of it was rejected. */
+const LINE_1815 =
+  '{"version":1,"files":["rapitas-backend/scripts/ci-gate-tests.txt","rapitas-backend/services/workflow/auto-run/manifest-merge.git.test.ts"],"commands":["bun"],"externalHosts":[]}';
+const DECLARATION = fence('json:plan-declaration', LINE_1815);
+const BROKEN = '{"files":["t/hidden.test.cjs"]';
+const TRAILING = '{"files":["t/a.test.ts",],}';
+const PROSE_BAD = ['bad$ok.test.cjs', 'badあok.test.cjs', 'bad,ok.test.cjs', 't/bad,ok.test.cjs'];
+
+// Task 1833. Rows about text that must STILL be scanned also carry a real declaration,
+// so each one proves that stripping it leaves the rest of the body alone.
+describe('scanNamedTests and machine-readable fences', () => {
+  const rows: Array<{ name: string; body: string; names: string[]; rejected: string[] }> = [
+    { name: 'declaration fence line is not rejected', body: DECLARATION, names: [], rejected: [] },
+    {
+      name: 'declared test files are not named tests',
+      body: fence('json:plan-declaration', '{', '  "files": [', '    "t/a.test.ts"', '  ]', '}'),
+      names: [],
+      rejected: [],
+    },
+    {
+      name: 'prose bad names stay rejected',
+      body: [DECLARATION, ...PROSE_BAD.map((w) => w + ' を確認')].join('\n'),
+      names: [],
+      rejected: PROSE_BAD,
+    },
+    {
+      name: 'only prose mentions are collected',
+      body: ['t/before.test.ts を確認', DECLARATION, 't/after.test.ts を確認', DECLARATION].join(
+        '\n',
+      ),
+      names: ['t/before.test.ts', 't/after.test.ts'],
+      rejected: [],
+    },
+    {
+      name: 'unreadable json fence is still scanned',
+      body: [DECLARATION, fence('json:plan-declaration', BROKEN)].join('\n'),
+      names: [],
+      rejected: [BROKEN],
+    },
+    {
+      name: 'non-json fence is still scanned',
+      body: [
+        DECLARATION,
+        fence('bash', 'bun test t/a.test.ts'),
+        fence('json criteria-review', '"t/b.test.ts"'),
+      ].join('\n'),
+      names: ['t/a.test.ts', 't/b.test.ts'],
+      rejected: [],
+    },
+    {
+      name: 'unclosed json fence is not stripped',
+      body: [DECLARATION, '```json:plan-declaration', BROKEN, 't/after.test.ts'].join('\n'),
+      names: ['t/after.test.ts'],
+      rejected: [BROKEN],
+    },
+    {
+      name: 'an unclosed json fence does not swallow the next declaration',
+      body: ['```json:plan-declaration', 't/kept.test.ts', DECLARATION].join('\n'),
+      names: ['t/kept.test.ts'],
+      rejected: [],
+    },
+    {
+      name: 'trailing comma json fence is stripped',
+      body: fence('json:out-of-scope-criteria', TRAILING),
+      names: [],
+      rejected: [],
+    },
+    {
+      name: 'crlf fence is stripped',
+      body: (DECLARATION + '\nt/a.test.ts を確認\n').replace(/\n/g, '\r\n'),
+      names: ['t/a.test.ts'],
+      rejected: [],
+    },
+    { name: 'an empty body names nothing', body: '', names: [], rejected: [] },
+    {
+      name: 'body without fences is unchanged',
+      body: 't/a.test.ts と bad$ok.test.cjs を確認',
+      names: ['t/a.test.ts'],
+      rejected: ['bad$ok.test.cjs'],
+    },
+  ];
+  for (const row of rows) {
+    test(row.name, () => {
+      const { names, rejected } = scanNamedTests([row.body]);
+      expect({ names, rejected }).toEqual({ names: row.names, rejected: row.rejected });
+    });
+  }
 });
 
 describe('resolveNamedTests', () => {
@@ -118,6 +208,18 @@ describe('runAutomatedVerification with an empty diff', () => {
     expect(t.ok).toBe(false);
     expect(t.details).toContain('nope.test.cjs');
     expect(r.ok).toBe(false);
+  }, 60000);
+
+  test('a plan declaration neither blocks the prose names nor adds its own', async () => {
+    const r = await runAutomatedVerification(root, {
+      planContent: ['`tests/ok.test.cjs`', DECLARATION].join('\n'),
+    });
+    expect(testCheck(r)).toMatchObject({ ran: true, ok: true, passedCount: 2 });
+  }, 60000);
+
+  test('a plan that names tests only in its declaration leaves the check not-run', async () => {
+    const r = await runAutomatedVerification(root, { planContent: DECLARATION });
+    expect(testCheck(r)).toMatchObject({ ran: false, ok: true });
   }, 60000);
 
   test('with no named test the check stays not-run (unchanged behaviour)', async () => {
