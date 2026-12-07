@@ -151,6 +151,9 @@ describe('attemptCiRepair', () => {
     expect(content).toContain('CIからの差し戻し');
     expect(content).toContain('Check Frontend');
     expect(content).toContain('Lint Code');
+    // Only protected paths stop a repair; the old blanket rule made implementers ask (2026-12-08).
+    expect(content).toContain('質問せずに変更');
+    expect(content).not.toContain('plan.md 記載外のファイルは変更しない');
   });
 
   test('境界値: prior = max-1 は bounce する（attempt = max）こと', async () => {

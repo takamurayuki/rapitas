@@ -13,6 +13,7 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { getRestartWaitStartedAt } from '../scheduling/auto-restart-merged-code/restart-wait';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
+import { recordNeedsActionJudgment } from './next-up-needs-action-log';
 
 /**
  * A queue item running with no agent for this long is treated as stuck. Long
@@ -216,7 +217,7 @@ export async function loadNextUpWaits(
     const restartWaitStartedAt = getRestartWaitStartedAt(now);
     for (const taskId of pickedTaskIds) {
       const own = items.find((i) => i.taskId === taskId);
-      const reason = decideNextUpWaitReason({
+      const waitInput: NextUpWaitInput = {
         taskId,
         ownItem: own ? toItem(own) : null,
         lastAgentEndedAt: lastEnded.get(taskId) ?? null,
@@ -225,7 +226,10 @@ export async function loadNextUpWaits(
         slotLimit: limit,
         restartWaitStartedAt,
         now,
-      });
+      };
+      const reason = decideNextUpWaitReason(waitInput);
+      // NOTE: The judgment is kept nowhere else; a restart-time 要対応 on 1848 (2026-12-08) could not be explained.
+      recordNeedsActionJudgment(waitInput, reason);
       if (reason) reasons.set(taskId, reason);
       else executing.add(taskId);
     }
