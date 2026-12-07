@@ -21,11 +21,9 @@ const EXAMPLE_FENCE =
   '{"version":1,"files":["rapitas-backend/services/foo/foo-service.ts","rapitas-backend/services/foo/new-folder/*"],"commands":["bun","git"],"externalHosts":[]}\n' +
   '```';
 
-/** Example of a plan that changes no repository file (replaces the one above, task 1830). */
-const NO_CHANGE_EXAMPLE_FENCE =
-  '```json:plan-declaration\n' +
-  '{"version":1,"files":[],"repositoryChanges":"none","commands":["curl"],"externalHosts":[]}\n' +
-  '```';
+// NOTE: A fence body, not a second fence — a plan copying two fences loses the declaration.
+const NO_CHANGE_EXAMPLE_BODY =
+  '`{"version":1,"files":[],"repositoryChanges":"none","commands":["curl"],"externalHosts":[]}`';
 
 /**
  * Planner instruction asking for the declaration fence (ja/en). Lives next to
@@ -39,8 +37,8 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
     '- `commands`: 実行予定のコマンド名（引数は書かない）\n' +
     '- `"externalHosts"`: HTTP 通信する外部ホスト（localhost は不要。サブドメインは `*.example.com`）\n\n' +
     EXAMPLE_FENCE +
-    '\n\n調査・集計・報告だけで、リポジトリのファイルを1件も追加・変更・削除しない計画に限り、上の形の代わりに `files` を空にして `"repositoryChanges":"none"` を書いてください（verify.md などのワークフロー成果物は `files` に書きません）。この宣言がある計画は並行の重なり判定を受けません。1件でも変更するなら書かないでください。`files` との併記や、フェンスが2個以上ある計画では無効です。\n\n' +
-    NO_CHANGE_EXAMPLE_FENCE +
+    '\n\n調査・集計・報告だけで、リポジトリのファイルを1件も追加・変更・削除しない計画に限り、上のフェンスの中で `files` を空にして `"repositoryChanges":"none"` を書いてください（verify.md などのワークフロー成果物は `files` に書きません）。この宣言がある計画は並行の重なり判定を受けません。1件でも変更するなら書かないでください。`files` との併記や、フェンスが2個以上ある計画では無効です。フェンスの中身の例: ' +
+    NO_CHANGE_EXAMPLE_BODY +
     '\n\n受入基準を意図的に対象外とする場合のみ、`json:out-of-scope-criteria` フェンスを1個だけ追加できます（例: ```json:out-of-scope-criteria {"version":1,"criteria":[{"id":3,"reason":"懸念#9903で追跡"}]}```）。`id` は受入条件の番号、`reason` は必須です。文言での縮小は認められません。',
   en:
     '## Plan declaration (REQUIRED, machine-readable)\n' +
@@ -49,8 +47,8 @@ export const PLAN_DECLARATION_GUIDANCE: Readonly<Record<'ja' | 'en', string>> = 
     '- `commands`: command names you will run (no arguments)\n' +
     '- `"externalHosts"`: external hosts contacted over HTTP (localhost not needed; use `*.example.com` for subdomains)\n\n' +
     EXAMPLE_FENCE +
-    '\n\nOnly for a plan that adds, modifies and deletes no repository file at all (investigation, aggregation, reporting), use this instead of the form above: leave `files` empty and write `"repositoryChanges":"none"` (workflow artifacts such as verify.md do not go in `files`). A plan declaring this skips the parallel overlap judgement. Omit it if even one file changes. It is not honoured next to listed `files` or when the plan has two or more fences.\n\n' +
-    NO_CHANGE_EXAMPLE_FENCE +
+    '\n\nOnly for a plan that adds, modifies and deletes no repository file at all (investigation, aggregation, reporting), leave `files` empty inside the fence above and write `"repositoryChanges":"none"` (workflow artifacts such as verify.md do not go in `files`). A plan declaring this skips the parallel overlap judgement. Omit it if even one file changes. It is not honoured next to listed `files` or when the plan has two or more fences. Example fence body: ' +
+    NO_CHANGE_EXAMPLE_BODY +
     '\n\nOnly when deliberately excluding an acceptance criterion, add exactly one `json:out-of-scope-criteria` fence (e.g. ```json:out-of-scope-criteria {"version":1,"criteria":[{"id":3,"reason":"tracked in concern #9903"}]}```). `id` is the criterion number and `reason` is required. Wording-based scope reduction is not honoured.',
 };
 

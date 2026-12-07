@@ -85,9 +85,12 @@ describe('noteContradiction', () => {
 
 describe('planner guidance', () => {
   test.each(['ja', 'en'] as const)('%s example without changes reads as declared', (lang) => {
-    const fences = PLAN_DECLARATION_GUIDANCE[lang].match(
-      /```json:plan-declaration\n[\s\S]*?```/g,
-    ) as string[];
-    expect(fences.map((f) => readNoRepoChange(f))).toEqual([NONE, EXEMPT]);
+    const body = /`(\{"version":1,"files":\[\],[^`]*\})`/.exec(PLAN_DECLARATION_GUIDANCE[lang]);
+    expect(readNoRepoChange(fence(body?.[1] ?? ''))).toEqual(EXEMPT);
+  });
+
+  // Two fences in the instruction invite a plan with two, which voids the declaration.
+  test.each(['ja', 'en'] as const)('%s guidance shows a single declaration fence', (lang) => {
+    expect(PLAN_DECLARATION_GUIDANCE[lang].match(/```json:plan-declaration\n/g)).toHaveLength(1);
   });
 });
