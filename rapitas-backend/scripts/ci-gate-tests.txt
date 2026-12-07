@@ -383,3 +383,5 @@ services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-cha
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
 # Task 1840: periodic log of process-table reader launches and timeouts
 services/agents/process-snapshot/reader-stats-log.test.ts
+# Task 1831: a continuing parallel re-check hold is logged every five minutes
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
