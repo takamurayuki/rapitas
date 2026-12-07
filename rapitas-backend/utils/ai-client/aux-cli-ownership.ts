@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { LinuxAuxScope } from './linux-aux-cgroup';
 import { withOwnershipFileLock } from './ownership-file-lock';
+import { pidIsAbsent } from './windows-job-native';
 
 const execute = promisify(execFile);
 
@@ -50,6 +51,8 @@ const defaults: ObservationDependencies = {
   platform: process.platform,
   read: (path) => readFile(path, 'utf8'),
   windows: async (pid) => {
+    // NOTE: a PID the OS denies is absent with no PowerShell start (2026-12-07 CPU fix).
+    if (pidIsAbsent(pid)) return 'null';
     // pid is validated as a positive integer before interpolation.
     const script = `$ErrorActionPreference='Stop'; $p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($null -eq $p) { 'null' } else { @{pid=[int]$p.ProcessId; birth=$p.CreationDate.ToUniversalTime().Ticks.ToString()} | ConvertTo-Json -Compress }`;
     const { stdout } = await execute(

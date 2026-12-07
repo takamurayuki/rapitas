@@ -78,6 +78,7 @@ utils/ai-client/credentials.test.ts
 utils/ai-client/error-handler.test.ts
 utils/ai-client/gemini-provider.test.ts
 utils/ai-client/ollama-provider.test.ts
+utils/ai-client/windows-job-native.test.ts
 utils/llm-call-context.test.ts
 utils/log-parsers/custom-log-parsers.test.ts
 utils/log-parsers/http-log-parsers.test.ts
