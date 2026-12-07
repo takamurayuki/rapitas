@@ -13,11 +13,11 @@
 
 const os = require('os');
 const { childProcess, bindChildProcess } = require('./child-process.cjs');
-const { READER_ARGS } = require('./reader-script.cjs');
+const { READER_ARGS, normalizeRequest: normalize } = require('./reader-script.cjs');
 
-const KINDS = new Set(['table', 'resource', 'cpu']);
 const DEFAULTS = {
   maxReaderWaitMs: 8_000,
+  timeoutsToKill: 3,
   recycleAfter: 200,
   recycleAfterMs: 30 * 60_000,
   failuresToHold: 3,
@@ -141,6 +141,7 @@ function ensureChild() {
   const gen = ++state.gen;
   stats.spawns += 1;
   Object.assign(state, { child, served: 0, startedAt: Date.now(), buf: '', answered: false });
+  state.timeouts = 0;
   if (child.stdout.setEncoding) child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => gen === state.gen && onData(String(chunk)));
   child.on('exit', () => gen === state.gen && discard(state.answered ? 'exit-late' : 'exit'));
@@ -179,6 +180,7 @@ function onLine(line) {
   state.inflight = null;
   state.served += 1;
   state.answered = true;
+  state.timeouts = 0;
   if (msg.ok === true && typeof msg.body === 'string') {
     state.failures = 0;
     const pid = state.child.pid;
@@ -206,11 +208,17 @@ function runLegacy(job) {
   });
 }
 
+// NOTE: A late reader is usually just slow (WMI under load; its late answer is dropped as stale);
+// killing it per timeout respawned powershell ~7/min (2026-12-07). Kill after timeoutsToKill in a row.
 function onJobTimeout(job) {
   if (job.settled) return;
-  if (state.inflight === job) return discard('timeout');
-  state.queue = state.queue.filter((j) => j !== job);
+  const sent = state.inflight === job;
+  if (sent) state.timeouts = (state.timeouts || 0) + 1;
+  if (sent && state.timeouts >= config.timeoutsToKill) return discard('timeout');
+  if (sent) state.inflight = null;
+  else state.queue = state.queue.filter((j) => j !== job);
   runLegacy(job);
+  pump();
 }
 
 function maybeRecycle() {
@@ -238,14 +246,6 @@ function pump() {
   }
   maybeRecycle();
   if (state.child) setRef(state.child, Boolean(state.inflight || state.queue.length));
-}
-
-function normalize(request) {
-  if (!request || !KINDS.has(request.kind)) return null;
-  const pids = (request.pids || []).map(Number);
-  if (!pids.every((p) => Number.isSafeInteger(p) && p > 0)) return null;
-  const port = Number.isSafeInteger(request.port) ? request.port : 3001;
-  return { kind: request.kind, pids, withPort: Boolean(request.withPort), port };
 }
 
 /**

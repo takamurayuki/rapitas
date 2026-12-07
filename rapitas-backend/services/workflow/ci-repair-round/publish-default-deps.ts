@@ -8,6 +8,7 @@
 import { prisma as defaultPrisma } from '../../../config';
 import type { CiRepairPublishDeps, CiRepairPublishOutcome } from './ci-repair-publish';
 import { CI_REPAIR_PUBLISH_FAILED_CAUSE } from './round-state';
+import { resolveByStrategyDefault } from '../conflict-resolution/resolve-default-dep';
 
 /**
  * Hand back the task's `running` queue item as `failed`, so the WorkflowRunner's
@@ -70,6 +71,7 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
       }),
     git: target.defaultGitRunner,
     push: (cwd, branch) => push.pushExistingPrBranch(cwd, branch),
+    resolveConflicts: ({ taskId, cwd }) => resolveByStrategyDefault({ gitCwd: cwd, taskId }),
     record: (input) => recorder.recordTransition(input),
     readWorkflowStatus: async (id) =>
       (await prisma.task.findUnique({ where: { id }, select: { workflowStatus: true } }))

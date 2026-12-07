@@ -9,6 +9,7 @@
 import type { VerificationCheck } from './automated-verifier';
 import { createLogger } from '../../../config/logger';
 import { withHeavyCheckSlot } from './heavy-check-slot';
+import { runtimeTouchedBy } from './runtime-smoke/runtime-scope';
 const log = createLogger('verification:runtime-stage');
 
 /**
@@ -16,12 +17,24 @@ const log = createLogger('verification:runtime-stage');
  * (task 1805). Mirrors the two `null` exits of runRuntimeSmokeCheck, which
  * re-reads the config inside the slot and stays authoritative.
  */
-async function isRuntimeApplicable(workdir: string, taskId?: number): Promise<boolean> {
+async function isRuntimeApplicable(
+  workdir: string,
+  taskId?: number,
+  changedFiles?: readonly string[],
+): Promise<boolean> {
   if (process.env.RAPITAS_RUNTIME_VERIFY === '0') return false;
   try {
     const { resolveRuntimeConfig } = await import('./runtime-smoke/runtime-config');
     // A broken config is non-null: it must still reach the check and fail there.
-    return (await resolveRuntimeConfig({ workdir, taskId })) !== null;
+    const resolved = await resolveRuntimeConfig({ workdir, taskId });
+    if (resolved === null) return false;
+    // A change that cannot reach the launched app skips the launch (runtime-scope.ts).
+    const start = resolved.config?.start;
+    if (start && changedFiles && !runtimeTouchedBy(start, changedFiles)) {
+      log.info({ taskId, start }, 'Runtime smoke skipped: no change reaches the launched app');
+      return false;
+    }
+    return true;
   } catch (err) {
     // Never drop the check because its applicability could not be read.
     log.warn({ err, workdir, taskId }, 'Runtime applicability unknown; running the check');
@@ -43,16 +56,19 @@ async function isRuntimeApplicable(workdir: string, taskId?: number): Promise<bo
  *
  * @param workdir - Worktree to check. / 検査する worktree
  * @param taskId - Task id, for leases and logs. / タスク ID
+ * @param changedFiles - The diff's changed files; when none reach the launched app, the stage is
+ *          skipped. Omitted means unknown and the app is launched. / 変更されたファイル
  * @returns The runtime check, null when not applicable, or an unverifiable one when it could not
  *          run. / runtime の検査結果（対象外は null）
  */
 export async function runRuntimeVerificationStage(
   workdir: string,
   taskId?: number,
+  changedFiles?: readonly string[],
 ): Promise<VerificationCheck | null> {
   try {
     const { runRuntimeSmokeCheck } = await import('./runtime-smoke');
-    if (!(await isRuntimeApplicable(workdir, taskId))) return null;
+    if (!(await isRuntimeApplicable(workdir, taskId, changedFiles))) return null;
     return await withHeavyCheckSlot(`runtime-smoke:${taskId ?? 'adhoc'}`, () =>
       runRuntimeSmokeCheck(workdir, 'adhoc', taskId),
     );

@@ -233,7 +233,7 @@ async function runChecks(
   if (staticOk) {
     const { runRuntimeVerificationStage } = await import('./runtime-verification-stage');
     const runtime = await timeCheck('runtime', () =>
-      runRuntimeVerificationStage(workdir, options.taskId),
+      runRuntimeVerificationStage(workdir, options.taskId, allChanged),
     );
     if (runtime) checks.push(runtime);
   }
@@ -248,7 +248,7 @@ async function runChecks(
       c.unverifiable
         ? `${c.name}=UNVERIFIED`
         : c.notExecuted
-          ? `${c.name}=未実行`
+          ? `${c.name}=CIで実行`
           : !c.ran
             ? `${c.name}=skip`
             : c.ok

@@ -21,6 +21,23 @@ const { resolveEncryptionKey, getKeySource, __resetKeyCache } =
 const originalKey = process.env.ENCRYPTION_KEY;
 const RESOLVER_PATH = join(import.meta.dir, 'encryption-key-resolver.ts');
 
+/** Prefix of the child's result line; the resolver's log lines share its stdout. */
+const RESULT_MARK = 'RESOLVED_KEY_RESULT ';
+
+/**
+ * Read the marked result line from the child's stdout. Not the last line: the
+ * logger writes asynchronously, so a log line can be flushed after the result.
+ *
+ * @param stdout - The child's whole stdout / 子プロセスの標準出力
+ * @returns The resolved key and its source / 解決したキーとその出所
+ * @throws {Error} When no result line was printed / 結果の行が無いとき
+ */
+function readChildResult(stdout: string): { key: string; source: string | null } {
+  const line = stdout.split('\n').find((l) => l.startsWith(RESULT_MARK));
+  if (!line) throw new Error(`no result line in child stdout:\n${stdout}`);
+  return JSON.parse(line.slice(RESULT_MARK.length));
+}
+
 /**
  * Resolve the key in a fresh process, so the keyring guard sees that process's
  * descriptors rather than the gate suite's.
@@ -31,7 +48,7 @@ const RESOLVER_PATH = join(import.meta.dir, 'encryption-key-resolver.ts');
 function resolveInFreshProcess(envKey: string | undefined): { key: string; source: string | null } {
   const script = `const { resolveEncryptionKey, getKeySource } = await import(${JSON.stringify(RESOLVER_PATH)});
 const key = resolveEncryptionKey();
-console.log(JSON.stringify({ key, source: getKeySource() }));`;
+console.log(${JSON.stringify(RESULT_MARK)} + JSON.stringify({ key, source: getKeySource() }));`;
   const env: Record<string, string | undefined> = {
     ...process.env,
     RAPITAS_KEYCHAIN_SERVICE: 'rapitas-test',
@@ -46,8 +63,7 @@ console.log(JSON.stringify({ key, source: getKeySource() }));`;
   try {
     const run = Bun.spawnSync([process.execPath, '-e', script], { env, stderr: 'pipe' });
     expect(run.exitCode).toBe(0);
-    const lines = run.stdout.toString().trim().split('\n');
-    return JSON.parse(lines[lines.length - 1]);
+    return readChildResult(run.stdout.toString());
   } finally {
     for (const fd of held) closeSync(fd);
   }
@@ -112,6 +128,17 @@ describe('resolveEncryptionKey / getKeySource', () => {
     const second = resolveEncryptionKey();
     expect(second).not.toBe(first);
     expect(second).toBe('e'.repeat(64));
+  });
+
+  test('the child result is read even when a log line is flushed after it', () => {
+    // The logger writes asynchronously, so "Generated new key" can land after the
+    // result; reading the last line then failed in CI with "Expected ']'" (2026-12-07).
+    const stdout = [
+      `${RESULT_MARK}{"key":"${'a'.repeat(64)}","source":"generated"}`,
+      '[2026-12-07 09:01:13.900] INFO (encryption-key-resolver): Generated new key',
+      '',
+    ].join('\n');
+    expect(readChildResult(stdout)).toEqual({ key: 'a'.repeat(64), source: 'generated' });
   });
 
   test('always resolves to a 64-hex-char key even with no env override', () => {

@@ -17,7 +17,7 @@ import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaiting-ci';
 import { NOT_CI_WAIT_SKIPPED } from '../workflow/record-only-causes';
 import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
-import { loadNextUpWaitReasons, type NextUpWaitReason } from './next-up-wait-reason';
+import { loadNextUpWaits, type NextUpWaitReason } from './next-up-wait-reason';
 
 /** Minimal shape this module needs from a task-list row. */
 export interface TaskLikeForAutoRunCardStatus {
@@ -227,7 +227,7 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
   );
   const pickedTaskIds = autoRuns.flatMap((a) => runningTaskIds(a));
   const waitingForSlot = await currentPicksWaitingForSlot(prisma, pickedTaskIds);
-  const waitReasons = await loadNextUpWaitReasons(prisma, pickedTaskIds);
+  const { reasons: waitReasons, executing } = await loadNextUpWaits(prisma, pickedTaskIds);
   // Independent of the theme's run state: the wait continues while paused or idle.
   const awaitingCi = await tasksAwaitingCi(prisma, collectCiWaitCandidates(tasks));
 
@@ -241,9 +241,13 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
         themeSupportsAutoRun(task.theme) &&
         !isTerminalTaskStatus(task.status)
       ) {
-        const current = currentTaskIdsByTheme.get(task.themeId as number)?.has(task.id) ?? false;
+        // NOTE: An executing pick is running, not next up; its card said 「次に着手・理由不明」
+        // when the client missed the execution (1826, 2026-12-07).
+        const current =
+          (currentTaskIdsByTheme.get(task.themeId as number)?.has(task.id) ?? false) &&
+          !executing.has(task.id);
         task.autoRunCurrent = current;
-        task.autoRunQueued = !current && looksAutoRunEligible(task);
+        task.autoRunQueued = !current && !executing.has(task.id) && looksAutoRunEligible(task);
         task.autoRunWaitingForSlot = current && waitingForSlot.has(task.id);
         task.autoRunWaitReason = current ? (waitReasons.get(task.id) ?? null) : null;
       } else {
