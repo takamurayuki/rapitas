@@ -382,6 +382,8 @@ services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-chan
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
 services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
+# Task 1840: periodic log of process-table reader launches and timeouts
+services/agents/process-snapshot/reader-stats-log.test.ts
 # Task 1843: task-scoped AgentExecution reads go through the sessionId index
 services/workflow/auto-run/task-execution-sessions.tx.test.ts
 services/workflow/auto-run/task-execution-sessions.latest-run.test.ts
