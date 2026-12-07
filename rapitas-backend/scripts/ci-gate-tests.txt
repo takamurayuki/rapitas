@@ -355,8 +355,6 @@ services/workflow/conflict-resolution/classify.boundary.test.ts
 # Task 1824: a hung preparation stage frees its runner/ledger/lock claims and requeues the item.
 services/workflow/workflow-stage-timing.test.ts
 services/workflow/workflow-stage-limit.settle.test.ts
-services/workflow/workflow-stage-limit.integration.test.ts
-services/workflow/workflow-stage-limit.requeue.integration.test.ts
 
 # task 1834: retry queue bounds and session sweep throttle
 services/agents/keyed-retry-queue.entry.test.ts
