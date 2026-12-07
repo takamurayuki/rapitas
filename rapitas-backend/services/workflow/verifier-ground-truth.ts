@@ -12,6 +12,11 @@ import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import { isVerifyDraftEnabled } from './verify-draft/verify-draft-config';
 import { buildVerifyDraft, fromVerificationResult } from './verify-draft/verify-draft-build';
+import {
+  VerificationRefusedError,
+  refusedGroundTruthBlock,
+  refusedMeasurement,
+} from './verification-refusal';
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
@@ -33,6 +38,8 @@ async function latestRunExecutionId(taskId: number): Promise<number | null> {
 /**
  * Run the gate as a recorded verification job (same inputs and record as the
  * verifier's own run-verification), or null when the job path is unavailable.
+ * A refusal is returned, not swallowed: the direct fallback would measure the
+ * very merge the job refused to measure.
  */
 async function measureThroughJob(taskId: number, worktreePath: string) {
   try {
@@ -48,8 +55,8 @@ async function measureThroughJob(taskId: number, worktreePath: string) {
       cacheInputsBefore,
       keyBefore,
     );
-  } catch {
-    return null;
+  } catch (err) {
+    return err instanceof VerificationRefusedError ? err : null;
   }
 }
 
@@ -96,8 +103,9 @@ export async function buildGroundTruthBlock(p: {
     // NOTE: measured as a recorded verification job, so the verifier's own run on
     // the same code reuses it instead of running the gate again (2026-12-07).
     const viaJob = await measureThroughJob(taskId, worktreePath);
+    const refusal = viaJob instanceof VerificationRefusedError ? viaJob.message : null;
     const measured =
-      viaJob ??
+      (viaJob instanceof VerificationRefusedError ? refusedMeasurement(viaJob.message) : viaJob) ??
       (await runAutomatedVerification(worktreePath, {
         planContent: planForGate ?? undefined,
         preferredBaseBranch: p.preferredBaseBranch,
@@ -119,6 +127,8 @@ export async function buildGroundTruthBlock(p: {
       diffFingerprint: p.diffFingerprint,
       executionId: await latestRunExecutionId(taskId),
     }).catch(() => {});
+    // No verify draft either: there is nothing measured to fill it with.
+    if (refusal) return refusedGroundTruthBlock(language, refusal);
     const header =
       language === 'ja'
         ? '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）'
