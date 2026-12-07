@@ -140,19 +140,19 @@ ratchet 一覧(id-param-migration-baseline)は撤去した。空の一覧に対�
 
 ## `tests/config/sqlite-boot-order.test.ts`
 
-#1000: the entrypoint must finish the desktop SQLite init before loading the
+Issue #1000: the entrypoint must finish the desktop SQLite init before loading the
 server graph; a query at import time corrupted Prisma's view of the WAL.
 
 ## `services/system/user-database/user-database-url.test.ts`
 
-#1285: a user's own PostgreSQL database. The integration test creates and
+Issue #1285: a user's own PostgreSQL database. The integration test creates and
 initializes a throwaway database on the job's PostgreSQL service — the only
 place the generated DDL is applied for real before a user runs it.
 
 ## `services/workflow/quality-gates-definition.test.ts`
 
-#1410: the auto-merge reads its blocking checks from .github/quality-gates.json
-and must merge nothing (fail closed) when that file cannot be read.
+Issue #1410: the auto-merge reads its blocking checks from
+.github/quality-gates.json and must merge nothing (fail closed) when that file cannot be read.
 
 ## `services/workflow/auto-merge-checks.test.ts`
 
