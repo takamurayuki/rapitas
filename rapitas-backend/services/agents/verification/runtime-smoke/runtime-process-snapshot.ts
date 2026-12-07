@@ -29,22 +29,57 @@ export function ownsRuntimePort(
   return owners.length > 0 && owners.every((owner) => pids.has(owner.pid));
 }
 
-const windowsScript = `
+/** What a snapshot read includes. */
+export interface RuntimeSnapshotOptions {
+  /**
+   * Read the TCP listener table too (default true). Get-NetTCPConnection alone
+   * costs ~1 s of CPU per call (measured 2026-12-07), so a poll that only
+   * follows the process tree passes false.
+   */
+  listeners?: boolean;
+}
+
+/**
+ * The PowerShell program of one Windows snapshot.
+ *
+ * @param opts - Whether to read listeners / 待受を読むか
+ * @returns Script text / スクリプト
+ */
+export function buildWindowsRuntimeScript(opts: RuntimeSnapshotOptions = {}): string {
+  const listeners =
+    opts.listeners === false
+      ? `$listeners = $null
+$protected = @()`
+      : `$listeners = @(Get-NetTCPConnection -State Listen | ForEach-Object { [pscustomobject]@{port=[int]$_.LocalPort; pid=[int]$_.OwningProcess} })
+$protected = @($listeners | Where-Object port -eq 3001 | ForEach-Object {$_.pid})`;
+  return `
 $ErrorActionPreference = 'Stop'
 # execFile decodes UTF-8. CP932 bytes for characters such as ソ contain 0x5c,
 # which otherwise becomes an invalid JSON escape and blocks verified cleanup.
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
-$rows = @(Get-CimInstance Win32_Process | ForEach-Object {
+$rows = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine | ForEach-Object {
   [pscustomobject]@{pid=[int]$_.ProcessId; parentPid=[int]$_.ParentProcessId; birth=([string]$_.CreationDate.ToUniversalTime().Ticks); exe=[string]$_.Name; command=[string]$_.CommandLine}
 })
-$listeners = @(Get-NetTCPConnection -State Listen | ForEach-Object { [pscustomobject]@{port=[int]$_.LocalPort; pid=[int]$_.OwningProcess} })
-$protected = @($listeners | Where-Object port -eq 3001 | ForEach-Object {$_.pid})
+${listeners}
 @{processes=$rows; protectedPids=$protected; listeners=$listeners} | ConvertTo-Json -Depth 4 -Compress
 `;
+}
 
-export function parseWindowsRuntimeSnapshot(raw: string): RuntimeProcessSnapshot {
+/**
+ * Parse and validate one Windows snapshot; anything incomplete rejects it.
+ *
+ * @param raw - Script output / スクリプトの出力
+ * @param opts - What the read asked for / 読み取りの指定
+ * @returns Snapshot / スナップショット
+ * @throws {Error} When a field is missing or malformed / 欠損・不正のとき
+ */
+export function parseWindowsRuntimeSnapshot(
+  raw: string,
+  opts: RuntimeSnapshotOptions = {},
+): RuntimeProcessSnapshot {
   const value = JSON.parse(raw);
+  const withListeners = opts.listeners !== false;
   if (!Array.isArray(value.processes) || !Array.isArray(value.protectedPids)) {
     throw new Error('Incomplete OS process snapshot');
   }
@@ -64,22 +99,23 @@ export function parseWindowsRuntimeSnapshot(raw: string): RuntimeProcessSnapshot
     throw new Error('Invalid protected process list');
   }
   if (
-    !Array.isArray(value.listeners) ||
-    !value.listeners.every(
-      (v: { port: number; pid: number }) =>
-        Number.isInteger(v?.port) &&
-        v.port > 0 &&
-        v.port < 65536 &&
-        Number.isInteger(v.pid) &&
-        v.pid > 0,
-    )
+    withListeners &&
+    (!Array.isArray(value.listeners) ||
+      !value.listeners.every(
+        (v: { port: number; pid: number }) =>
+          Number.isInteger(v?.port) &&
+          v.port > 0 &&
+          v.port < 65536 &&
+          Number.isInteger(v.pid) &&
+          v.pid > 0,
+      ))
   ) {
     throw new Error('Missing or invalid listener ownership');
   }
   return {
     processes: value.processes,
     protectedPids: new Set<number>([process.pid, ...value.protectedPids]),
-    listeners: value.listeners,
+    listeners: withListeners ? value.listeners : undefined,
   };
 }
 
@@ -122,11 +158,20 @@ export function parseLinuxRuntimeListeners(raw: string): Array<{ port: number; p
   return listeners;
 }
 
-export async function readRuntimeProcessSnapshot(): Promise<RuntimeProcessSnapshot> {
+/**
+ * Read the OS process table (and, by default, the listener table).
+ *
+ * @param opts - Whether to read listeners / 待受を読むか
+ * @returns Snapshot / スナップショット
+ * @throws {Error} When the read fails or is incomplete / 読み取り失敗・不完全のとき
+ */
+export async function readRuntimeProcessSnapshot(
+  opts: RuntimeSnapshotOptions = {},
+): Promise<RuntimeProcessSnapshot> {
   if (process.platform === 'win32') {
     const { stdout } = await exec(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', windowsScript],
+      ['-NoProfile', '-NonInteractive', '-Command', buildWindowsRuntimeScript(opts)],
       {
         windowsHide: true,
         // Measured 2026-09-27: enumerating 525 processes plus the listener table
@@ -140,7 +185,7 @@ export async function readRuntimeProcessSnapshot(): Promise<RuntimeProcessSnapsh
         maxBuffer: 16 * 1024 * 1024,
       },
     );
-    return parseWindowsRuntimeSnapshot(stdout);
+    return parseWindowsRuntimeSnapshot(stdout, opts);
   }
   if (process.platform !== 'linux') {
     // Do not silently substitute PID-only identity on an unsupported OS.
