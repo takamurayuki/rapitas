@@ -71,6 +71,7 @@ services/github/git-retry-policy-registry.test.ts
 services/github/git-retry-telemetry.test.ts
 tests/helpers/boundary-values.test.ts
 tests/setup/global-state-guard.test.ts
+tests/setup/test-tmpdir.test.ts
 utils/ai-client/chatgpt-provider.test.ts
 utils/ai-client/claude-cli-provider.test.ts
 utils/ai-client/claude-provider.test.ts
@@ -385,3 +386,6 @@ services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-chan
 services/agents/process-snapshot/reader-stats-log.test.ts
 # Task 1831: a continuing parallel re-check hold is logged every five minutes
 services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
+# A restart no longer waits on an aux CLI child older than the longest aux call
+services/scheduling/auto-restart-merged-code/aux-children.test.ts
+services/agents/agent-process-tracker.test.ts
