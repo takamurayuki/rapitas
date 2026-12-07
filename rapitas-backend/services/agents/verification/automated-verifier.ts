@@ -233,7 +233,7 @@ async function runChecks(
   if (staticOk) {
     const { runRuntimeVerificationStage } = await import('./runtime-verification-stage');
     const runtime = await timeCheck('runtime', () =>
-      runRuntimeVerificationStage(workdir, options.taskId),
+      runRuntimeVerificationStage(workdir, options.taskId, allChanged),
     );
     if (runtime) checks.push(runtime);
   }
