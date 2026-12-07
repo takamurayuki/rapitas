@@ -15,6 +15,7 @@ import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
 import { isCurrentPublicationAbandoned } from './publish/publication-activity';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('workflow:publication-cancellation-guard');
 
@@ -38,11 +39,16 @@ const CANCELLED_EXECUTION_STATUSES = new Set(['cancelled', 'canceled', 'cancelin
  */
 export async function isLatestExecutionCancelled(taskId: number): Promise<boolean> {
   try {
-    const latest = await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, status: true, startedAt: true },
-    });
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    // A failed id lookup throws into this try, so publication is still withheld.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    const latest = ofTask
+      ? await prisma.agentExecution.findFirst({
+          where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { id: true, status: true, startedAt: true },
+        })
+      : null;
     const stop = await prisma.workflowTransition.findFirst({
       where: {
         taskId,

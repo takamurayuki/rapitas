@@ -22,6 +22,7 @@ import {
 } from '../delegation/delegation-policy';
 import { judgeAskEligibility, type AskEligibilityInput } from './ask-rapi-eligibility';
 import type { AskRapiStoreDb, StoredAsk } from './ask-rapi-store';
+import { taskExecutionFilter } from '../../workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('supervision:ask-rapi');
 
@@ -118,11 +119,15 @@ export async function readTaskState(
     }
   }
   const stopping = await (deps.isStopping ?? defaultIsStopping)(taskId).catch(() => true);
-  const latestRun = await db.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, status: true },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(db, taskId);
+  const latestRun = ofTask
+    ? await db.agentExecution.findFirst({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, status: true },
+      })
+    : null;
   return {
     themeId: task.themeId,
     activeKinds,

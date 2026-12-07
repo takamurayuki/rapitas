@@ -28,6 +28,7 @@ import { attemptNonConvergenceCutoff } from './verify-self-repair-cutoff';
 import { attemptInvariantCutoff } from './verify-invariant-repair';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { isTamperOnlyVerdict, recordRepairCutoff } from './verify-tamper-verdict';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 export {
   isTamperOnlyVerdict,
@@ -158,11 +159,15 @@ export async function attemptVerifyRepair(
     (currentStatus !== null && evaluatedTask.workflowStatus !== currentStatus)
   )
     return { bounced: false, stale: true };
-  const evaluatedExecution = await prisma.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  const evaluatedExecution = ofTask
+    ? await prisma.agentExecution.findFirst({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      })
+    : null;
   const caller = resolveRepairCaller();
   const prior = await countPriorRepairs(taskId);
   if (prior >= max) {
