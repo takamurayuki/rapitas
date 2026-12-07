@@ -36,11 +36,16 @@ export default function TaskCardNextUpWaitBadge({ reason }: TaskCardNextUpWaitBa
   // stuck wait on 2026-12-06; say 「理由不明」 instead of looking normal.
   const r = reason ?? UNKNOWN;
   const elapsed = useElapsedTime(r.since, r.since != null);
+  // NOTE: In a restart wait the listed tasks are what the restart waits for, not
+  // a dependency of this task; 「#1707 の終了待ち」 read as one on 2026-12-08.
   const blockedBy =
     r.blockingTaskIds.length > 0
-      ? t('taskCard.nextUpWait.blockedBy', {
-          ids: r.blockingTaskIds.map((id) => `#${id}`).join(', '),
-        })
+      ? t(
+          r.kind === 'restart_wait'
+            ? 'taskCard.nextUpWait.restartBlockedBy'
+            : 'taskCard.nextUpWait.blockedBy',
+          { ids: r.blockingTaskIds.map((id) => `#${id}`).join(', ') },
+        )
       : null;
   const title = [
     t(`taskCard.nextUpWait.tooltip.${r.kind}`),

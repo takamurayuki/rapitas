@@ -11,6 +11,7 @@ import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
 // NOTE: not './index' — the barrel also loads the writing side and its logger.
 import { readCodeChange } from './code-change-record';
+import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
 
 const IMPLEMENTER_MODE = 'workflow-implementer';
 
@@ -125,16 +126,13 @@ export async function loadImplementerRuns(
   query: { taskIds: readonly number[]; since: Date },
 ): Promise<ImplementerRun[]> {
   const read = async (createdAt: { gte: Date } | { lt: Date }, taskIds?: number[]) => {
+    const scope = taskIds
+      ? await taskExecutionFilter(db, taskIds, { mode: IMPLEMENTER_MODE })
+      : { session: { mode: IMPLEMENTER_MODE } };
+    if (!scope) return [];
     // No `take`: a cap would turn old runs into "no implementer run".
     const rows = await db.agentExecution.findMany({
-      where: {
-        ...NOT_REVIEW_COST_ROW,
-        createdAt,
-        session: {
-          mode: IMPLEMENTER_MODE,
-          ...(taskIds ? { config: { taskId: { in: taskIds } } } : {}),
-        },
-      },
+      where: { ...NOT_REVIEW_COST_ROW, createdAt, ...scope },
       select: {
         id: true,
         createdAt: true,

@@ -6,6 +6,7 @@
  */
 import { prisma } from '../../../config/database';
 import { RUNNING_ITEM_STALE_MS, POST_PHASE_GRACE_MS } from '../queue-stall-policy';
+import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
 
 /** One 'running' queue item considered by the sweep. */
 type SweepCandidate = {
@@ -76,11 +77,11 @@ export async function collectSweepCandidates(nowMs: number): Promise<SweepCandid
  */
 export async function finishedPhaseRecently(taskId: number, nowMs: number): Promise<boolean> {
   try {
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    if (!ofTask) return false;
     const recent = await prisma.agentExecution.findFirst({
-      where: {
-        session: { config: { taskId } },
-        completedAt: { gte: new Date(nowMs - POST_PHASE_GRACE_MS) },
-      },
+      where: { ...ofTask, completedAt: { gte: new Date(nowMs - POST_PHASE_GRACE_MS) } },
       select: { id: true },
     });
     return recent != null;

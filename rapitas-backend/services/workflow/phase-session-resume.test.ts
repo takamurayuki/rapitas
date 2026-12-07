@@ -36,6 +36,12 @@ const {
 
 const SESSION = '36c6ecd3-6e3b-40bd-9806-c589d4fe312e';
 const base = { taskId: 641, role: 'implementer', agentType: 'claude-code' as string | null };
+/** A completed candidate row as the lookup selects it. */
+const row = (id: number, claudeSessionId = SESSION) => ({
+  id,
+  claudeSessionId,
+  status: 'completed',
+});
 
 let realProfile: string | undefined;
 let realHome: string | undefined;
@@ -91,7 +97,7 @@ describe('resolvePhaseResumeSessionId', () => {
   test('returns the prior session when every guard passes', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     expect(await resolvePhaseResumeSessionId({ ...base, workingDirectory })).toBe(SESSION);
   });
 
@@ -109,7 +115,7 @@ describe('resolvePhaseResumeSessionId', () => {
   test.each(COLD_START_GUARDS)('cold-starts when %s', async (_name, arrange, overrides) => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     arrange();
     expect(
       await resolvePhaseResumeSessionId({ ...base, ...overrides, workingDirectory }),
@@ -119,7 +125,7 @@ describe('resolvePhaseResumeSessionId', () => {
   test('cold-starts when a prior resume of that session already failed (task 894)', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     findFirst.mockResolvedValue({ id: 3879 });
     expect(await resolvePhaseResumeSessionId({ ...base, workingDirectory })).toBeNull();
     const where = (findFirst.mock.calls[0] as unknown[])[0] as { where: Record<string, unknown> };
@@ -127,7 +133,7 @@ describe('resolvePhaseResumeSessionId', () => {
   });
 
   test('cold-starts when the CLI transcript is gone (a --resume would fail the run)', async () => {
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     expect(
       await resolvePhaseResumeSessionId({ ...base, workingDirectory: 'C:\\wt\\task-641' }),
     ).toBeNull();
@@ -136,12 +142,13 @@ describe('resolvePhaseResumeSessionId', () => {
   test('scopes the lookup to this task and role, but NOT to worktreePath', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     await resolvePhaseResumeSessionId({ ...base, workingDirectory });
     const args = findMany.mock.calls[0]![0] as {
-      where: { status: string; session: { mode: string; config: { taskId: number } } };
+      where: { status?: string; session: { mode: string; config: { taskId: number } } };
     };
-    expect(args.where.status).toBe('completed');
+    // The completed test runs in code so SQLite keeps the sessionId index (task 1843).
+    expect(args.where.status).toBeUndefined();
     expect(args.where.session.mode).toBe('workflow-implementer');
     expect(args.where.session.config.taskId).toBe(641);
     // worktreePath is cleared on worktree cleanup (measured: 72% of implementer
@@ -156,10 +163,7 @@ describe('resolvePhaseResumeSessionId', () => {
     // The newest session was filed elsewhere (worktree since recreated); only
     // the older one belongs to the directory this phase will run in.
     plantTranscript(workingDirectory, older);
-    findMany.mockResolvedValue([
-      { id: 12, claudeSessionId: SESSION },
-      { id: 9, claudeSessionId: older },
-    ]);
+    findMany.mockResolvedValue([row(12), row(9, older)]);
     expect(await resolvePhaseResumeSessionId({ ...base, workingDirectory })).toBe(older);
   });
 
@@ -175,7 +179,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
   test('全ガード通過 → coldStartReason: resumed', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     expect(await resolvePhaseResumeDecision({ ...base, workingDirectory })).toEqual({
       sessionId: SESSION,
       coldStartReason: 'resumed',
@@ -185,7 +189,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
   test('直近の失敗が auth 理由 → 除外せず再開し、coldStartReason: resumed', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     findFirst.mockResolvedValue({ id: 3879, errorMessage: `${AUTH_FAILURE_MARKER}...` });
     expect(await resolvePhaseResumeDecision({ ...base, workingDirectory })).toEqual({
       sessionId: SESSION,
@@ -196,7 +200,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
   test('直近の失敗が transient(API Overload) 理由 → 除外せず再開する', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     findFirst.mockResolvedValue({ id: 3879, errorMessage: `${API_OVERLOAD_MARKER}529` });
     expect(await resolvePhaseResumeDecision({ ...base, workingDirectory })).toEqual({
       sessionId: SESSION,
@@ -207,7 +211,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
   test('直近の失敗が prompt_too_long 理由 → 除外し coldStartReason: prompt_too_long_exhausted', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     findFirst.mockResolvedValue({ id: 3879, errorMessage: `${PROMPT_TOO_LONG_MARKER}...` });
     expect(await resolvePhaseResumeDecision({ ...base, workingDirectory })).toEqual({
       sessionId: null,
@@ -218,7 +222,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
   test('直近の失敗が未分類(other) 理由 → 除外し coldStartReason: other_failure_exhausted', async () => {
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     findFirst.mockResolvedValue({ id: 3879, errorMessage: 'unrelated build error' });
     expect(await resolvePhaseResumeDecision({ ...base, workingDirectory })).toEqual({
       sessionId: null,
@@ -234,7 +238,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
   });
 
   test('CLIトランスクリプトが無い → coldStartReason: transcript_missing', async () => {
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     expect(
       await resolvePhaseResumeDecision({ ...base, workingDirectory: 'C:\\wt\\task-641' }),
     ).toEqual({ sessionId: null, coldStartReason: 'transcript_missing' });
@@ -252,7 +256,7 @@ describe('resolvePhaseResumeDecision — 理由別分岐 (task 900)', () => {
     // findFirst の呼び出し引数自体で orderBy 指定を検証する（プレモーテム#3）。
     const workingDirectory = 'C:\\wt\\task-641';
     plantTranscript(workingDirectory, SESSION);
-    findMany.mockResolvedValue([{ id: 9, claudeSessionId: SESSION }]);
+    findMany.mockResolvedValue([row(9)]);
     findFirst.mockResolvedValue({ id: 3880, errorMessage: `${PROMPT_TOO_LONG_MARKER}...` });
     await resolvePhaseResumeDecision({ ...base, workingDirectory });
     const args = (findFirst.mock.calls[0] as unknown[])[0] as { orderBy: Record<string, unknown> };

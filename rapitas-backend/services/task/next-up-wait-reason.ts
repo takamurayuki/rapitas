@@ -12,6 +12,7 @@
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { getRestartWaitStartedAt } from '../scheduling/auto-restart-merged-code/restart-wait';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
+import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
 
 /**
  * A queue item running with no agent for this long is treated as stuck. Long
@@ -249,8 +250,11 @@ async function loadLastAgentEndedAt(
 ): Promise<Map<number, number>> {
   const out = new Map<number, number>();
   try {
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTasks = await taskExecutionFilter(prisma, taskIds);
+    if (!ofTasks) return out;
     const rows = await prisma.agentExecution.findMany({
-      where: { completedAt: { not: null }, session: { config: { taskId: { in: taskIds } } } },
+      where: { completedAt: { not: null }, ...ofTasks },
       orderBy: { completedAt: 'desc' },
       take: 50,
       select: { completedAt: true, session: { select: { config: { select: { taskId: true } } } } },
