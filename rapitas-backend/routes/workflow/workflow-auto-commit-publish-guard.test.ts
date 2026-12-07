@@ -152,6 +152,35 @@ test('unresolved conflict: withheld + notified, no gate call', async () => {
   expect(r.verdict).toBe('fail');
 });
 
+test('unresolved conflict: the blocking result carries a typed conflictRecord', async () => {
+  syncFixture = {
+    status: 'conflict_unresolved',
+    changedFiles: 0,
+    conflicts: ['x.ts', 'y.ts'],
+    detail: 'c',
+  };
+  const r = await run('unknown');
+  // 'C:/wt' is not a repository, so no git facts are readable → every file is `other`.
+  const record = (r.baseSync as { conflictRecord?: unknown }).conflictRecord;
+  expect(record).toMatchObject({
+    version: 1,
+    baseBranch: 'develop',
+    files: [
+      { path: 'x.ts', type: 'other' },
+      { path: 'y.ts', type: 'other' },
+    ],
+    nextEntry: 'resolve_conflicts_first',
+  });
+  expect(r.baseSync.conflicts).toEqual(['x.ts', 'y.ts']);
+  expect(notified).toEqual(['base_sync_conflict_unresolved']);
+});
+
+test('a reverify failure carries no conflictRecord', async () => {
+  syncFixture = { status: 'reverify_failed', changedFiles: 1, conflicts: [], detail: 'r' };
+  const r = await run('unknown');
+  expect('conflictRecord' in r.baseSync).toBe(false);
+});
+
 test('HEAD unreadable after the sync → refuse to publish', async () => {
   headFixture = null;
   const r = await run('unknown');

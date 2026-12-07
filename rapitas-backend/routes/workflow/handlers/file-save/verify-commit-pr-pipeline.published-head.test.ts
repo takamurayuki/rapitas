@@ -10,6 +10,8 @@ import type { CompletionReviewReceipt } from '../../../../services/workflow/requ
 const HEAD = 'a'.repeat(40);
 let transitions: Array<{ cause: string; metadata?: Record<string, unknown> }> = [];
 let publishedRevision: string | null | undefined;
+let noPrResult: Record<string, unknown> | null = null;
+let holds: Array<{ reason: string; metadata: Record<string, unknown> }> = [];
 
 mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
   assertReviewedTaskCurrent: async () => undefined,
@@ -20,7 +22,12 @@ mock.module('../../../../config/logger', () => ({
 }));
 mock.module('../../../../config', () => ({
   prisma: {
-    task: { findUnique: async () => ({ workflowStatus: 'verify_done', githubPrId: 623 }) },
+    task: {
+      findUnique: async () => ({
+        workflowStatus: 'verify_done',
+        githubPrId: noPrResult ? null : 623,
+      }),
+    },
     gitHubPullRequest: { findFirst: async () => null },
   },
 }));
@@ -35,6 +42,11 @@ mock.module('../../../../services/workflow/automation-policy', () => ({
 mock.module('../../../../services/workflow/completion-gate', () => ({
   shouldDeferCompletionForCi: () => true,
 }));
+mock.module('./verify-pr-not-created-hold', () => ({
+  holdForMissingPr: async (_id: number, reason: string, metadata: Record<string, unknown>) => {
+    holds.push({ reason, metadata });
+  },
+}));
 mock.module('./shared', () => ({ markLatestExecutionFailed: async () => {} }));
 mock.module('./verify-commit-pr-gate-blocked', () => ({
   handleVerifyGateBlocked: async () => ({}),
@@ -43,12 +55,13 @@ mock.module('./verify-commit-pr-side-effects', () => ({
   runVerifyCompletionSideEffects: () => {},
 }));
 mock.module('../../workflow-auto-commit', () => ({
-  performAutoCommitAndPR: async () => ({
-    requested: { autoCommit: true, autoCreatePR: true, autoMergePR: true },
-    autoCommitResult: { success: true, filesChanged: 1 },
-    autoPRResult: { success: true, prNumber: 623 },
-    publishedRevision,
-  }),
+  performAutoCommitAndPR: async () =>
+    noPrResult ?? {
+      requested: { autoCommit: true, autoCreatePR: true, autoMergePR: true },
+      autoCommitResult: { success: true, filesChanged: 1 },
+      autoPRResult: { success: true, prNumber: 623 },
+      publishedRevision,
+    },
   isNoChangeCompletion: () => false,
 }));
 
@@ -69,6 +82,8 @@ async function awaitingCiMetadata(): Promise<Record<string, unknown> | undefined
 describe('verify_passed_awaiting_ci publishedHead', () => {
   beforeEach(() => {
     transitions = [];
+    holds = [];
+    noPrResult = null;
   });
 
   test('records the published HEAD', async () => {
@@ -79,5 +94,55 @@ describe('verify_passed_awaiting_ci publishedHead', () => {
   test.each([null, undefined])('leaves no head when publication gave %p', async (value) => {
     publishedRevision = value;
     expect((await awaitingCiMetadata())?.publishedHead ?? null).toBeNull();
+  });
+});
+
+describe('verify_pr_not_created hold carries the conflict record (task 1821)', () => {
+  const record = {
+    version: 1,
+    baseBranch: 'develop',
+    files: [{ path: 'a.ts', type: 'moved_or_split' }],
+    types: ['moved_or_split'],
+    nextEntry: 'resolve_conflicts_first',
+  };
+  const noPr = (baseSyncResult?: unknown) => ({
+    requested: { autoCommit: true, autoCreatePR: true, autoMergePR: false },
+    autoCommitResult: { success: true, filesChanged: 1 },
+    error: 'base(develop)とのマージ競合を自動解消できなかったため、auto-PRを中止しました。',
+    baseSyncResult,
+  });
+  const run = () =>
+    runVerifyCommitPrPipeline({
+      taskId: 1664,
+      completionReceipt: receipt,
+      savedContent: '# 検証結果',
+      preferredBaseBranchForVerify: null,
+    });
+
+  beforeEach(() => {
+    holds = [];
+    noPrResult = null;
+  });
+
+  test('passes the record from the base-sync result into the hold metadata', async () => {
+    noPrResult = noPr({
+      status: 'conflict_unresolved',
+      conflicts: ['a.ts'],
+      conflictRecord: record,
+    });
+    await run();
+    expect(holds).toHaveLength(1);
+    expect(holds[0].metadata.conflictRecord).toEqual(record);
+    expect(holds[0].metadata.error).toContain('マージ競合');
+  });
+
+  test.each([
+    ['no base-sync result', undefined],
+    ['a malformed record', { status: 'conflict_unresolved', conflictRecord: { version: 7 } }],
+  ])('leaves the key out for %s', async (_n, baseSyncResult) => {
+    noPrResult = noPr(baseSyncResult);
+    await run();
+    expect(holds).toHaveLength(1);
+    expect('conflictRecord' in holds[0].metadata).toBe(false);
   });
 });

@@ -18,6 +18,7 @@ import { performAutoCommitAndPR, isNoChangeCompletion } from '../../workflow-aut
 import { resolveLandingMode } from '../../../../services/workflow/automation-policy';
 import { shouldDeferCompletionForCi } from '../../../../services/workflow/completion-gate';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
+import { conflictRecordMetadata } from '../../../../services/workflow/conflict-resolution/classify';
 import { holdForMissingPr } from './verify-pr-not-created-hold';
 import { handleVerifyGateBlocked } from './verify-commit-pr-gate-blocked';
 import { runVerifyCompletionSideEffects } from './verify-commit-pr-side-effects';
@@ -218,6 +219,8 @@ export async function runVerifyCommitPrPipeline(params: {
         commit: commit?.success,
         prError: pr?.error,
         error: autoCommitPRResult.error,
+        // Typed conflict files, so a re-run starts at the conflict stage (task 1821).
+        ...conflictRecordMetadata(autoCommitPRResult.baseSyncResult),
       });
       log.warn(
         {
