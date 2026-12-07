@@ -263,3 +263,4 @@ services/scheduling/auto-restart-merged-code/aux-children.test.ts
 services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
 # The supervisor's pick label puts a task at the head of auto-run selection
 services/workflow/auto-run/auto-run-selection.supervisor-pick.test.ts
+services/workflow/auto-run/scope-deferral-log.test.ts
