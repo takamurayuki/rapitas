@@ -66,6 +66,35 @@ describe('selectNextTask — supervisor picks go first', () => {
     });
   }
 
+  // 2026-12-08 04:53: aged 1654 was judged before the pick 1781 — the pick stage moved aged
+  // candidates back to the front after the supervisor's order had been applied.
+  test('a pick runs before a high task that has waited past the aging threshold', async () => {
+    let now = 1_000_000;
+    resetWaitAging(() => now);
+    const s = setup({
+      candidates: [
+        { id: 30, priority: 'high' },
+        { id: 31, priority: 'medium', labels: PICK },
+      ],
+      items: [],
+    });
+    const refuseAll: ParallelFilter = async () => ({
+      ok: false,
+      reason: 'file_overlap',
+      detail: 't',
+    });
+    await s.select(refuseAll); // starts the wait clock of both
+    now += 3 * 60 * 60_000;
+    const judged: number[] = [];
+    const record: ParallelFilter = async ({ id }) => {
+      judged.push(id);
+      return { ok: true };
+    };
+    const result = await s.select(record);
+    expect(result.found && result.taskId).toBe(31);
+    expect(judged[0]).toBe(31);
+  });
+
   test('a pick the parallel filter refuses gives way to the next candidate', async () => {
     const s = setup({
       candidates: [
