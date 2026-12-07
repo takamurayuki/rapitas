@@ -17,6 +17,7 @@ import type { WorkflowAdvanceResult } from '../../../workflow-agent-executor';
 import type { RoleTransition, WorkflowStatus } from '../../../workflow-types';
 import type { ParallelVerdict, ThemeActiveSet } from '../parallel-types';
 import type { PeerActiveTask } from '../repository-peers';
+import { noteContradiction, readNoRepoChange } from '../no-repo-change';
 import { clearRecheckHold, readRecheckMark } from './recheck-state';
 import { writeRecheckPassed } from './recheck-passed';
 import {
@@ -217,21 +218,24 @@ export async function guardParallelRecheck(
     { [taskId]: workflowMode },
   );
   const rules = await import('../parallel-safety-rules');
-  const candFiles = rules.collectPlanFiles(await readPlan(taskId));
-  if (rules.isEmptyPlanFileSet(candFiles)) {
+  const candPlan = await readPlan(taskId);
+  const { exempt, conflict } = readNoRepoChange(candPlan);
+  // A declared no-change plan is still judged below: stated dependencies hold it.
+  if (!exempt && rules.isEmptyPlanFileSet(rules.collectPlanFiles(candPlan))) {
     // Nothing running means nothing to overlap; the mark stays for the next advance.
     if (!requireEnrollment && opponents.length === 0) {
       clearRecheckHold(taskId);
       return { done: false };
     }
-    return hold(ctx, markAt, noOpponent('candidate_files_missing', 'no planned files to compare'));
+    const missing = noOpponent('candidate_files_missing', 'no planned files to compare');
+    return hold(ctx, markAt, noteContradiction(missing, conflict));
   }
 
   const collision = await findCollision(
     { judge: d.judge, prisma, taskId, cwd: input.cwd, readPlan },
     opponents,
   );
-  if (collision) return hold(ctx, markAt, collision);
+  if (collision) return hold(ctx, markAt, noteContradiction(collision, conflict));
 
   clearRecheckHold(taskId);
   const compared = opponents.map((o) => o.taskId);
