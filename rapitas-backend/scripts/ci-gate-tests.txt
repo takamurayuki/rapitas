@@ -356,6 +356,7 @@ services/workflow/conflict-resolution/resolve-strategies.rollback.git.test.ts
 services/workflow/conflict-resolution/resolve-strategies.failure.git.test.ts
 services/workflow/conflict-resolution/resolve-verify.test.ts
 services/workflow/pre-pr-base-sync.strategy.test.ts
+services/workflow/pre-pr-base-sync.entry.git.test.ts
 services/workflow/ci-repair-round/ci-repair-push-step.strategy.test.ts
 # Supervisor 2026-12-07: hang-backstop execution reads through the sessionId index
 services/workflow/auto-run/task-execution-sessions.test.ts
