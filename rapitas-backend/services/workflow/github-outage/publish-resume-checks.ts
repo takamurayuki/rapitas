@@ -49,20 +49,19 @@ export async function mayStillPublish(wait: OpenPublishWait): Promise<boolean> {
  * @param taskId - Waiting task / 待っているタスク
  */
 export async function blockMissingWorktree(taskId: number): Promise<void> {
-  const [{ prisma }, { writeBlockedTask }, { recordTransition }] = await Promise.all([
+  const [{ prisma }, { writeBlockedTaskWithReason }] = await Promise.all([
     import('../../../config/database'),
     import('../blocked-task-write'),
-    import('../transition-recorder'),
   ]);
-  await writeBlockedTask(prisma, taskId);
-  await recordTransition({
+  await writeBlockedTaskWithReason(prisma, {
     taskId,
-    fromStatus: 'verify_done',
-    toStatus: 'verify_done',
+    expected: { status: 'in-progress', workflowStatus: 'verify_done' },
     actor: 'system',
     cause: 'verify_pr_not_created',
+    source: 'publish_resume',
     phase: 'verify',
-    metadata: { publishResume: true, reason: '公開する worktree が見つかりません' },
+    reason: '公開する worktree が見つかりません',
+    metadata: { publishResume: true },
     invariantViolation: true,
     invariantMessage: '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
   });

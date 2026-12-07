@@ -236,11 +236,22 @@ describe('復旧後', () => {
     expect(await parked()).toBe(false);
   });
 
-  test('公開する worktree が無ければ blocked にする', async () => {
+  test('公開する worktree が無ければ理由を1件記録して blocked にする', async () => {
     resume._setPublishResumeDepsForTests({ worktreeExists: () => false });
     await resume.resumePublishWaits();
+    await resume.resumePublishWaits();
     expect(world.task.status).toBe('blocked');
-    expect(causes()).toContain('verify_pr_not_created');
+    const reasons = world.transitions.filter((row) => row.cause === 'verify_pr_not_created');
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatchObject({ fromStatus: 'verify_done', toStatus: 'verify_done' });
+    expect(JSON.parse(reasons[0].metadata)).toMatchObject({
+      publishResume: true,
+      reason: '公開する worktree が見つかりません',
+      taskStatusFrom: 'in-progress',
+      taskStatusTo: 'blocked',
+    });
+    expect(await waitOpen()).toBe(true);
+    expect(await parked()).toBe(false);
     expect(performAutoCommitAndPR).not.toHaveBeenCalled();
   });
 
