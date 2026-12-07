@@ -3,12 +3,14 @@
  *
  * Read-only lookup that lets the post-verify.md pass/fail gate (runVerificationGate)
  * adopt an earlier passing run on exactly the same code instead of running
- * lint/typecheck/tests again. It writes no job record: the gate has its own
- * outcome, and the used run id is returned for the caller to log.
+ * lint/typecheck/tests again, waiting first for one that is still running on that
+ * code. It writes no job record: the gate has its own outcome, and the used run
+ * id is returned for the caller to log.
  * Not responsible for deciding which runs qualify — findReusablePassingJob is.
  */
 import { createLogger } from '../../config/logger';
 import type { VerificationResult } from '../agents/verification/automated-verifier';
+import { waitForMeasurement } from './verification-job-inflight';
 
 const log = createLogger('services:workflow:verification-gate-reuse');
 
@@ -61,18 +63,24 @@ export async function findReusableGatePass(
     ) {
       return null;
     }
-    const inputs = await keyModule.buildCacheInputs(taskId, worktreePath);
-    // NOTE: The gate and the fingerprint read the plan separately. If they differ (e.g. the gate
-    // failed to read it and ran its tamper check without a plan), a pass measured against the
-    // fingerprint's plan says nothing about the gate's input — run instead (F3).
-    if ((inputs.planContent || null) !== (planContent || null)) {
-      log.info(
-        { taskId, reason: 'plan-differs-from-fingerprint' },
-        '[verification-gate] reuse skipped',
-      );
-      return null;
-    }
-    const key = await keyModule.computeVerificationCacheKey(inputs);
+    const currentKey = async (): Promise<string | null> => {
+      const inputs = await keyModule.buildCacheInputs(taskId, worktreePath);
+      // NOTE: The gate and the fingerprint read the plan separately. If they differ (e.g. the
+      // gate failed to read it and ran its tamper check without a plan), a pass measured against
+      // the fingerprint's plan says nothing about the gate's input — run instead (F3).
+      if ((inputs.planContent || null) !== (planContent || null)) {
+        log.info(
+          { taskId, reason: 'plan-differs-from-fingerprint' },
+          '[verification-gate] reuse skipped',
+        );
+        return null;
+      }
+      return keyModule.computeVerificationCacheKey(inputs);
+    };
+    let key = await currentKey();
+    // NOTE: Only a recorded pass is adopted below; after a failure or the wait limit the gate
+    // runs itself. The code may have moved while waiting, so it is fingerprinted again.
+    if (key && (await waitForMeasurement(taskId, key))) key = await currentKey();
     if (!key) return null;
     const earlier = await store.findReusablePassingJob(taskId, key);
     // NOTE: "Passing" is the store's rule (ok === true, not unverifiable). It is not re-derived

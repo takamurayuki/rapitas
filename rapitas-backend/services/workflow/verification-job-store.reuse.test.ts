@@ -3,8 +3,8 @@
  *
  * The same lint/typecheck/test gate ran up to three times per verify round on
  * unchanged code (before the verifier, the verifier's own run, after save).
- * A passing run is reusable only on the exact same fingerprint, from this same
- * backend process (same gate code), and never when it failed or was unconfirmed.
+ * A passing run is reusable only on the exact same fingerprint and the same
+ * verification environment, and never when it failed or was unconfirmed.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
@@ -40,6 +40,10 @@ mock.module('../memory/timeline', () => ({
   },
 }));
 
+mock.module('./verification-environment', () => ({
+  computeEnvironmentId: async () => 'env-1',
+}));
+
 const { recordJobStart, recordJobFinish, findReusablePassingJob, PROCESS_INSTANCE_ID } =
   await import('./verification-job-store');
 
@@ -54,6 +58,8 @@ async function job(
     unverifiable?: boolean;
     status?: 'completed' | 'failed';
     finish?: boolean;
+    environmentId?: string | null;
+    check?: Record<string, unknown>;
   },
 ) {
   await recordJobStart(7, runId, opts.key ?? KEY, { worktreePath: 'C:/wt/7' });
@@ -62,7 +68,8 @@ async function job(
     status: opts.status ?? 'completed',
     ok: opts.ok ?? true,
     unverifiable: opts.unverifiable ?? false,
-    checks: [{ name: 'typecheck', ran: true, ok: true, details: '' }] as never,
+    checks: [{ name: 'typecheck', ran: true, ok: true, details: '', ...opts.check }] as never,
+    environmentId: opts.environmentId === undefined ? 'env-1' : opts.environmentId,
     summary: 'ok',
     markdown: '# ok',
     fingerprintAtFinish: opts.finishKey ?? opts.key ?? KEY,
@@ -111,13 +118,33 @@ describe('findReusablePassingJob', () => {
       setup: () => job('r1', { finishKey: 'changed' }),
       reused: null,
     },
+    {
+      name: 'a run measured in a different environment is not reused',
+      setup: () => job('r1', { environmentId: 'env-0' }),
+      reused: null,
+    },
+    {
+      name: 'a run without an environment id is not reused',
+      setup: () => job('r1', { environmentId: null }),
+      reused: null,
+    },
+    {
+      name: 'a run with an indeterminate check is not reused',
+      setup: () => job('r1', { check: { indeterminate: true } }),
+      reused: null,
+    },
+    {
+      name: 'a run with an unverifiable check is not reused',
+      setup: () => job('r1', { check: { unverifiable: true } }),
+      reused: null,
+    },
   ])('$name', async ({ setup, reused }) => {
     await setup();
     const hit = await findReusablePassingJob(7, KEY);
     expect(hit?.runId ?? null).toBe(reused);
   });
 
-  test('a run from an earlier backend process (older gate code) is not reused', async () => {
+  test('a record from before environment ids existed is not reused', async () => {
     store.push({
       eventType: 'verification_job_started',
       correlationId: 'verify-job-7',

@@ -83,6 +83,8 @@ mock.module('../../services/workflow/verification-cache-key', () => ({
 
 const { runVerificationGate } =
   await import('../../services/agents/verification/verification-gate');
+const { acquireMeasurement, inflightLimits } =
+  await import('../../services/workflow/verification-job-inflight');
 
 const WT = 'C:\\repo\\app\\.worktrees\\task-1';
 const PROTECTED_TEST = 'rapitas-backend/services/agents/verification/foo.test.ts';
@@ -314,5 +316,73 @@ describe('runVerificationGate reuse: F1/F2/F3 regressions', () => {
 
     expect(runAutomatedVerification).not.toHaveBeenCalled();
     expect(outcome.reusedFromRunId).toBe('run-earlier-1');
+  });
+});
+
+describe('runVerificationGate waits for a running measurement (task 1848)', () => {
+  /**
+   * Resolves once the gate has fingerprinted the code and run on as far as it
+   * can: without the wait it would have queried the store by then.
+   */
+  async function fingerprinted(): Promise<void> {
+    while (computeVerificationCacheKey.mock.calls.length === 0) await Bun.sleep(1);
+    await Bun.sleep(0);
+  }
+
+  /** Registers a measurement as running, the way the job runner does. */
+  async function running(key: string): Promise<() => void> {
+    const { lease } = await acquireMeasurement(1, key);
+    return () => lease!.release();
+  }
+
+  test('gate waits for a running measurement and adopts a pass', async () => {
+    const finish = await running('fp-1');
+    findReusablePassingJob.mockResolvedValue(null);
+    const gate = runVerificationGate(1, WT);
+    await fingerprinted();
+    expect(findReusablePassingJob).not.toHaveBeenCalled();
+    findReusablePassingJob.mockResolvedValue(earlierRun);
+    finish();
+
+    expect((await gate).reusedFromRunId).toBe('run-earlier-1');
+    expect(runAutomatedVerification).not.toHaveBeenCalled();
+  });
+
+  test('gate runs itself after a running failure', async () => {
+    const finish = await running('fp-1');
+    findReusablePassingJob.mockResolvedValue(null);
+    const gate = runVerificationGate(1, WT);
+    await fingerprinted();
+    expect(runAutomatedVerification).not.toHaveBeenCalled();
+    finish();
+
+    expect((await gate).reusedFromRunId).toBeUndefined();
+    expect(runAutomatedVerification).toHaveBeenCalledTimes(1);
+  });
+
+  test('gate runs itself past the wait limit', async () => {
+    const waitMs = inflightLimits.waitMs;
+    const finish = await running('fp-1');
+    findReusablePassingJob.mockResolvedValue(null);
+    inflightLimits.waitMs = 5;
+    try {
+      await runVerificationGate(1, WT);
+      expect(runAutomatedVerification).toHaveBeenCalledTimes(1);
+    } finally {
+      inflightLimits.waitMs = waitMs;
+      finish();
+    }
+  });
+
+  test('gate recomputes key after waiting', async () => {
+    const finish = await running('fp-1');
+    const gate = runVerificationGate(1, WT);
+    await fingerprinted();
+    computeVerificationCacheKey.mockResolvedValue('fp-2');
+    finish();
+    await gate;
+
+    expect(findReusablePassingJob).toHaveBeenCalledWith(1, 'fp-2');
+    expect(findReusablePassingJob).not.toHaveBeenCalledWith(1, 'fp-1');
   });
 });
