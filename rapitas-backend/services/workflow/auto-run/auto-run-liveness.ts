@@ -10,6 +10,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { taskExecutionFilter } from './task-execution-sessions';
 import { RECORD_ONLY_TRANSITION_CAUSES } from '../record-only-causes';
 
 /**
@@ -40,8 +41,11 @@ export async function isAwaitingUserAnswer(prisma: PrismaClient, taskId: number)
   });
   if (task?.workflowStatus === 'awaiting_question') return true;
 
+  // NOTE: Through the sessionId index; the relation filter scanned the table (task-execution-sessions.ts).
+  const byTask = await taskExecutionFilter(prisma, taskId);
+  if (!byTask) return false;
   const latest = await prisma.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
+    where: { ...NOT_REVIEW_COST_ROW, ...byTask },
     orderBy: { createdAt: 'desc' },
     select: { question: true },
   });
