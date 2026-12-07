@@ -19,7 +19,7 @@ export const TEST_SCOPE_CRITERION =
 // withCommonCriteria dedupes on that substring.
 /** The line-limit criterion every split task carries. */
 export const LINE_LIMIT_CRITERION =
-  '変更する製品のファイルは300行以内、テストファイルは500行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない';
+  '変更する製品のファイルは300行以内、テストファイルは500行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
 
 /** One part a split files; part 0 stays in the task. */
 export interface SplitPart {
