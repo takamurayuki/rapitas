@@ -69,7 +69,7 @@ export function performAutoCommitAndPR(
 async function runAutoCommitAndPR(
   taskId: number,
   verifyContent: string,
-  opts: { binding?: PublishBinding },
+  opts: PublishOptions,
 ): Promise<AutoCommitPRResult> {
   const result: AutoCommitPRResult = {};
 

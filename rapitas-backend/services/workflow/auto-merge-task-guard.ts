@@ -171,11 +171,8 @@ const defaultPreMergeDeps: PreMergeDeps = {
 };
 
 /**
- * The last check before a merge is sent: an open PR that changes a protected
- * path needs a person's approval of its current head — on GitHub, or in the app
- * (task 1742) — with the PR read fresh from GitHub (not the inbox's 60-second
- * sync). Then the task/theme/stop guard and the
- * task's current `autoRunExcluded`. Fails closed on any read failure.
+ * Before sending a merge, read the current PR head and its approvals from GitHub and the app.
+ * Then check the task, theme, stop, and exclusion state. Read failures withhold the merge.
  *
  * @param target - The selected PR / 選定済みのPR
  * @param deps - Injectable GitHub read (tests) / テスト用注入

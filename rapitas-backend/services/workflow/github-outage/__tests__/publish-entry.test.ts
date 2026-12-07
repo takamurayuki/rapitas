@@ -105,6 +105,21 @@ beforeEach(async () => {
   await useFakeStatusPage();
 });
 
+test('CLI は障害待ちが確定したら既存 PR を照会せずに保留する', async () => {
+  linkOpenPr();
+  world.pushOk = false;
+  world.status = OUTAGE;
+  const helpers = await import('../../workflow-cli-executor-helpers');
+  const lookup = spyOn(helpers, 'taskHasLinkedPr');
+  try {
+    await cli();
+    expect(lookup).not.toHaveBeenCalled();
+    expectWaiting();
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
 for (const [name, run] of [
   ['HTTP の verify 保存', http],
   ['CLI の verify 後処理', cli],

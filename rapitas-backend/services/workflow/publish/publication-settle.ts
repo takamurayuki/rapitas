@@ -14,7 +14,7 @@ import { createLogger } from '../../../config/logger';
 import { recordTransition } from '../transition-recorder';
 import { holdForHumanReview, type ReviewHoldDetails } from '../review-hold';
 import { verifierConfirmedForCompletion } from '../verifier-completion-check';
-import { writeBlockedTask } from '../blocked-task-write';
+import { blockTaskOrRecordReason } from '../blocked-write-support';
 import { taskHasLinkedPr } from '../workflow-cli-executor-helpers';
 import { holdForRequiredMerge } from '../required-merge-hold';
 import {
@@ -130,19 +130,29 @@ export async function settlePublication(p: {
       filesChanged: typeof filesChanged === 'number' && filesChanged > 0 ? filesChanged : undefined,
     });
 
+  const hold = (cause: string, reason: string, invariantMessage: string) =>
+    blockTaskOrRecordReason(
+      prisma,
+      {
+        taskId,
+        cause,
+        reason,
+        actor: 'system',
+        phase: 'verify',
+        source: metadata.reviewOverride === true ? 'review-hold-publish' : p.source,
+        rowStatus: { fromStatus: 'verify_done', toStatus: 'verify_done' },
+        metadata,
+        invariantViolation: true,
+        invariantMessage,
+      },
+      log,
+    );
   const blockPublication = async (failure: string): Promise<'publication_failed'> => {
-    await writeBlockedTask(prisma, taskId).catch(() => {});
-    await recordTransition({
-      taskId,
-      fromStatus: 'verify_done',
-      toStatus: 'verify_done',
-      actor: 'system',
-      cause: 'verify_publication_failed',
-      phase: 'verify',
-      metadata: { reason: failure, ...metadata },
-      invariantViolation: true,
-      invariantMessage: '上書き後の commit/PR が成功しなかったため、完了にしません。',
-    }).catch(() => {});
+    await hold(
+      'verify_publication_failed',
+      failure || 'commit/PR が失敗しました',
+      'commit/PR が成功しなかったため、完了にしません。',
+    );
     log.warn(
       { taskId, failure },
       '[review-hold] Publication after override failed — not completed',
@@ -157,21 +167,11 @@ export async function settlePublication(p: {
   if (overall) return blockPublication(overall);
 
   if (prRequested && !prSatisfied && !noChange) {
-    await writeBlockedTask(prisma, taskId).catch(() => {});
-    await recordTransition({
-      taskId,
-      fromStatus: 'verify_done',
-      toStatus: 'verify_done',
-      actor: 'system',
-      cause: 'verify_pr_not_created',
-      phase: 'verify',
-      metadata: {
-        reason: acpr.autoPRResult?.error ?? acpr.error ?? 'PRが作成されませんでした',
-        ...metadata,
-      },
-      invariantViolation: true,
-      invariantMessage: '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
-    }).catch(() => {});
+    await hold(
+      'verify_pr_not_created',
+      acpr.autoPRResult?.error || acpr.error || 'PRが作成されませんでした',
+      '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
+    );
     return 'pr_not_created';
   }
 

@@ -1,14 +1,10 @@
 /**
  * FileSave Verify Commit/PR — publication outcome
  *
- * Whether the pipeline's push / PR creation satisfied the PR requirement, and the block written
- * when it did not. Split out of verify-commit-pr-pipeline.ts (file-size limit). Not responsible
- * for publishing or for completing the task.
+ * 公開結果から待機状態と PR 要件の成否を判定する。
  */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
-import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import {
   publicationStateAfter,
   type PublicationState,
@@ -18,7 +14,6 @@ import {
   PR_CREATION_IN_FLIGHT_ERROR,
 } from '../../../../services/workflow/pr-in-flight-wait';
 import type { AutoCommitPRResult } from '../../../../services/workflow/publish/workflow-auto-commit-types';
-import { markLatestExecutionFailed } from './shared';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -59,37 +54,4 @@ export async function resolvePrPublication(
     }
   }
   return { state, prSatisfied };
-}
-
-/**
- * Verify passed but no PR was produced — do NOT complete. Keep the task
- * actionable (blocked) and surface why, so "完了" always implies a PR.
- *
- * @param taskId - Task id / タスクID
- * @param result - The publication result that produced no PR / PRを作れなかった結果
- */
-export async function blockForMissingPr(taskId: number, result: AutoCommitPRResult): Promise<void> {
-  const commit = result.autoCommitResult;
-  const pr = result.autoPRResult;
-  const reason = pr?.error || commit?.error || result.error || 'PRが作成されませんでした';
-  await writeBlockedTask(prisma, taskId).catch(() => {});
-  await markLatestExecutionFailed(
-    taskId,
-    `検証は通過しましたがPRが作成されませんでした: ${reason}。完了にはPR作成が必要です。まだ自動リカバリの再試行回数に余裕があれば、数分以内にPR再作成のみを行う軽量な自動リトライが1回行われます — 緊急でなければ、今すぐの手動リトライは控えて自動リトライの結果を待ってください。`,
-  );
-  await recordTransition({
-    taskId,
-    fromStatus: 'verify_done',
-    toStatus: 'verify_done',
-    actor: 'system',
-    cause: 'verify_pr_not_created',
-    phase: 'verify',
-    metadata: { commit: commit?.success, prError: pr?.error, error: result.error },
-    invariantViolation: true,
-    invariantMessage: '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
-  });
-  log.warn(
-    { taskId, prError: pr?.error, commitOk: commit?.success, error: result.error },
-    '[Workflow] verify passed but no PR created — NOT completing (completion requires a PR).',
-  );
 }

@@ -232,5 +232,12 @@ describe('レビュー保留を人が上書きした後の公開', () => {
     expect(await publish()).toBe('pr_not_created');
     expect(world.task.status).toBe('blocked');
     expect(await waitOpen()).toBe(false);
+    const blocks = world.transitions.filter((row) => row.cause === 'verify_pr_not_created');
+    expect(blocks).toHaveLength(1);
+    expect(JSON.parse(blocks[0].metadata as string)).toMatchObject({
+      reviewOverride: true,
+      taskStatusFrom: 'in-progress',
+      taskStatusTo: 'blocked',
+    });
   });
 });
