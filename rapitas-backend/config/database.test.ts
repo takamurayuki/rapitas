@@ -73,10 +73,11 @@ describe('ensureDatabaseConnection', () => {
     expect(typeof prisma.$connect).toBe('function');
   });
 
-  it('wraps the exported client in the timing and workspace extensions', () => {
-    // Without this, dropping a $extends call from database.ts would leave
-    // every query unscoped (or untimed) and nothing here would notice — the
-    // other tests only need a client that connects.
-    expect(extendsCalls).toBe(2);
+  it('wraps the exported client in the timing, workspace and session-index extensions', () => {
+    // Without this, dropping an $extends call from database.ts would leave
+    // every query unscoped or untimed, or every AgentExecution read by task
+    // scanning the table, and nothing here would notice — the other tests only
+    // need a client that connects.
+    expect(extendsCalls).toBe(3);
   });
 });

@@ -71,6 +71,7 @@ services/github/git-retry-policy-registry.test.ts
 services/github/git-retry-telemetry.test.ts
 tests/helpers/boundary-values.test.ts
 tests/setup/global-state-guard.test.ts
+tests/setup/test-tmpdir.test.ts
 utils/ai-client/chatgpt-provider.test.ts
 utils/ai-client/claude-cli-provider.test.ts
 utils/ai-client/claude-provider.test.ts
@@ -380,3 +381,24 @@ services/agents/session-cost-sweep.test-helpers.test.ts
 # Supervisor 2026-12-07: skip the runtime smoke when no change reaches the launched app
 services/agents/verification/runtime-smoke/runtime-scope.test.ts
 services/agents/verification/runtime-verification-stage.scope.test.ts
+# Task 1830: a plan declaring no repository change is not held by the parallel judgements
+services/workflow/auto-run/parallel/__tests__/no-repo-change.test.ts
+services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-change.test.ts
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
+services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
+# Task 1840: periodic log of process-table reader launches and timeouts
+services/agents/process-snapshot/reader-stats-log.test.ts
+# Task 1843: task-scoped AgentExecution reads go through the sessionId index
+services/workflow/auto-run/task-execution-sessions.tx.test.ts
+services/workflow/auto-run/task-execution-sessions.latest-run.test.ts
+services/workflow/auto-run/task-execution-sessions.aggregate.test.ts
+# Task 1843: split from stale-execution-recovery.test.ts (500-line limit)
+services/agents/orchestrator/stale-execution-recovery.successor.test.ts
+services/agents/orchestrator/stale-execution-recovery.sessions.test.ts
+# Task 1831: a continuing parallel re-check hold is logged every five minutes
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
+# A restart no longer waits on an aux CLI child older than the longest aux call
+services/scheduling/auto-restart-merged-code/aux-children.test.ts
+# The CLI epilogue does not judge again a verify.md changed only by the gate's own repair feedback
+services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts

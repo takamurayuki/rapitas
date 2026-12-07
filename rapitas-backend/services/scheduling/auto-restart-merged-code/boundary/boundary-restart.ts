@@ -10,7 +10,7 @@ import { createLogger } from '../../../../config/logger';
 import { logCycleEvent } from '../../../observability/cycle-event-logger';
 import { createNotification } from '../../../communication/notification-service';
 import { scheduleShutdownSequence } from '../../../system/shutdown-sequence';
-import { countLiveTrackedProcesses } from '../../../agents/agent-process-tracker';
+import { countBlockingAuxChildren } from '../aux-children';
 import { AutoMergeWatcher } from '../../../workflow/auto-merge-watcher';
 import {
   decideBoundaryRestart,
@@ -67,7 +67,7 @@ function finalRecheckBlocker(recheck: SystemSnapshot): string | null {
     if (recheck.runningExecutions > 0) return 'running-executions';
     return 'queue-not-empty';
   }
-  if (countLiveTrackedProcesses('cli-agent') > 0) return 'aux-cli-children-alive';
+  if (countBlockingAuxChildren() > 0) return 'aux-cli-children-alive';
   if (!AutoMergeWatcher.getInstance().isMerging()) return null;
   // Same ceiling as the decision, recomputed: a wait that ended meanwhile exempts nothing.
   const expired = isMergeHoldExpired({
@@ -111,7 +111,7 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
     activeExecutions: snapshot.activeExecutions,
     runningExecutions: snapshot.runningExecutions,
     queueDepth: restartQueueDepth(snapshot),
-    auxChildren: countLiveTrackedProcesses('cli-agent'),
+    auxChildren: countBlockingAuxChildren(),
     isMerging: AutoMergeWatcher.getInstance().isMerging(),
     msSinceLastRestart: lastRestartAt === 0 ? null : now - lastRestartAt,
     minRestartIntervalMs: resolveRestartMinIntervalMs(),
@@ -139,7 +139,7 @@ export async function runBoundaryRestart(context: BoundaryRestartContext): Promi
         {
           reason: decision.reason,
           aheadCount,
-          auxChildren: countLiveTrackedProcesses('cli-agent'),
+          auxChildren: countBlockingAuxChildren(),
           deferCount,
           msSinceLastUiActivity: lastUiAt === 0 ? null : now - lastUiAt,
         },

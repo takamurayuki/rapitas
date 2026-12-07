@@ -4,6 +4,7 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer-marker';
 
 export interface RepairAdmission {
@@ -65,11 +66,15 @@ export async function commitVerifyRepair(
           task.updatedAt.getTime() !== input.updatedAt.getTime()
         )
           return { committed: false, reason: 'stale_task' };
-        const execution = await tx.agentExecution.findFirst({
-          where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          select: { id: true, status: true, startedAt: true },
-        });
+        // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+        const ofTask = await taskExecutionFilter(tx, taskId);
+        const execution = ofTask
+          ? await tx.agentExecution.findFirst({
+              where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              select: { id: true, status: true, startedAt: true },
+            })
+          : null;
         if ((execution?.id ?? null) !== input.executionId)
           return { committed: false, reason: 'execution_superseded' };
         if (['canceled', 'cancelled', 'canceling', 'cancelling'].includes(execution?.status ?? ''))
