@@ -319,6 +319,12 @@ services/workflow/boundary-conditions-guidance.test.ts
 services/workflow/workflow-implementer-context.boundary.test.ts
 services/workflow/workflow-verifier-context.boundary.test.ts
 services/agents/verification/adversarial-diff-review-prompt.boundary.test.ts
+services/workflow/entry-point-table.test.ts
+services/workflow/entry-point-guidance.test.ts
+services/workflow/workflow-planner-context.entry-point.test.ts
+services/workflow/workflow-implementer-context.entry-point.test.ts
+services/workflow/workflow-verifier-context.entry-point.test.ts
+services/agents/verification/adversarial-diff-review-prompt.entry-point.test.ts
 
 # Task 1813: gate lists keep both lines when two tasks append side by side (real git).
 services/workflow/auto-run/manifest-merge.git.test.ts
@@ -349,3 +355,5 @@ services/workflow/conflict-resolution/classify.boundary.test.ts
 services/workflow/auto-run/task-execution-sessions.test.ts
 # Task 1836: unregistered / misplaced tests caught by self-verify.
 services/agents/verification/ci-only-checks/unlisted-tests-check.test.ts
+# Supervisor 2026-12-07: the sweep test helper's wait has a deadline
+services/agents/session-cost-sweep.test-helpers.test.ts

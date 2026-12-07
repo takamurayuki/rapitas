@@ -20,6 +20,7 @@ import type { VerifierTexts } from './workflow-role-prompts';
 import { buildVerifyRoundContext } from './verify-round';
 import { withInterleavingCheck } from './planner-interleaving-guidance';
 import { withBoundaryCheck } from './boundary-conditions-guidance';
+import { withEntryPointCheck } from './entry-point-guidance';
 import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
 import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
@@ -220,6 +221,7 @@ Preserve command exit codes before formatting output: piping a command into tail
   }
   verifierInstruction = withInterleavingCheck(verifierInstruction, plan, language);
   verifierInstruction = withBoundaryCheck(verifierInstruction, plan, language);
+  verifierInstruction = withEntryPointCheck(verifierInstruction, plan, language);
   // NOTE: Task 1521 bounced on "pre-fix run history unconfirmed" each round;
   // RED is judged on re-runnable evidence only (red-evidence-guidance.ts).
   verifierInstruction += `\n${verifierRedEvidenceGuidance(language)}`;
