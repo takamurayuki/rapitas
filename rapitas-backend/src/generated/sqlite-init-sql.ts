@@ -1963,6 +1963,9 @@ CREATE INDEX "AgentExecution_sessionId_idx" ON "AgentExecution"("sessionId");
 CREATE INDEX "AgentExecution_completedAt_idx" ON "AgentExecution"("completedAt");
 
 -- CreateIndex
+CREATE INDEX "AgentExecution_claudeSessionId_idx" ON "AgentExecution"("claudeSessionId");
+
+-- CreateIndex
 CREATE INDEX "AgentExecutionLog_executionId_sequenceNumber_idx" ON "AgentExecutionLog"("executionId", "sequenceNumber");
 
 -- CreateIndex
