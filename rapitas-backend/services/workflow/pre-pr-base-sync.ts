@@ -14,6 +14,11 @@ import { createLogger } from '../../config/logger';
 import { settleGeneratedConflicts, type RunNode } from './pre-pr-base-sync-generated';
 import { resolveConflictsWithAuxCli } from './pre-pr-base-sync-aux-cli';
 import { clearNextBuildCaches } from './pre-pr-base-sync-caches';
+import type { StrategyResult } from './conflict-resolution/resolve-strategies';
+import {
+  resolveByStrategyDefault,
+  strategyStopDetail,
+} from './conflict-resolution/resolve-default-dep';
 
 // NOTE: Re-exported so existing importers keep working after the split.
 export { resolveConflictsWithAuxCli };
@@ -53,6 +58,12 @@ export interface BaseSyncDeps {
   runVerify: (taskId: number, gitCwd: string, sessionId?: number) => Promise<boolean>;
   /** Runs `node <args>`; regenerates conflicted generated files (default: real node). */
   runNode?: RunNode;
+  /** Type-based (a)/(b) resolution run before the aux AI (task 1827); absent = skipped. */
+  resolveByStrategy?: (p: {
+    gitCwd: string;
+    taskId: number;
+    sessionId?: number;
+  }) => Promise<StrategyResult>;
 }
 
 /** Build the production deps (lazy imports keep the test module graph light). */
@@ -61,6 +72,7 @@ async function defaultDeps(): Promise<BaseSyncDeps> {
   return {
     runGit: (args, cwd, opts) => runGitCommand(args, cwd, opts),
     resolveConflicts: resolveConflictsWithAuxCli,
+    resolveByStrategy: resolveByStrategyDefault,
     runVerify: async (taskId, gitCwd, sessionId) => {
       const { runVerificationGate } = await import('../agents/verification/verification-gate');
       const gate = await runVerificationGate(taskId, gitCwd, sessionId);
@@ -168,15 +180,29 @@ export async function syncBaseIntoBranch(p: {
     );
     let resolvedOk = false;
     let infraUnavailableDetail: string | null = null;
+    let strategyResolved = false;
+    let strategyStop: string | null = null;
     try {
       // NOTE: Generated files are rebuilt first — the messages JSON alone exceeds
       // the aux prompt limit and withheld every PR whose conflicts included it.
       const { runGit, runNode } = deps;
       const rest = await settleGeneratedConflicts({ gitCwd: p.gitCwd, conflicts, runGit, runNode });
       const { gitCwd, taskId, baseBranch } = p;
+      // NOTE: resolved = verified + committed; rolled_back / rollback_failed = stop;
+      // not_applicable = untouched, so the aux path below is unchanged.
+      const strategy =
+        rest.length > 0 && deps.resolveByStrategy
+          ? await deps
+              .resolveByStrategy({ gitCwd, taskId, sessionId: p.sessionId })
+              .catch(() => null)
+          : null;
+      strategyResolved = strategy?.status === 'resolved';
+      strategyStop = strategyStopDetail(strategy, conflicts.length);
       resolvedOk =
-        rest.length === 0 ||
-        (await deps.resolveConflicts({ gitCwd, taskId, baseBranch, conflicts: rest }));
+        strategyResolved ||
+        (!strategyStop &&
+          (rest.length === 0 ||
+            (await deps.resolveConflicts({ gitCwd, taskId, baseBranch, conflicts: rest }))));
     } catch (err) {
       if (err instanceof Error && err.name === 'ClaudeCliUnavailableError') {
         infraUnavailableDetail = err.message;
@@ -185,6 +211,9 @@ export async function syncBaseIntoBranch(p: {
     }
 
     if (!resolvedOk) {
+      if (strategyStop) {
+        return { status: 'conflict_unresolved', changedFiles: 0, conflicts, detail: strategyStop };
+      }
       // See the "merge failed without conflicts" branch above for why skipLog
       // is combined with our own warn log on failure.
       await deps.runGit(['merge', '--abort'], p.gitCwd, { skipLog: true }).catch((err) => {
@@ -213,7 +242,9 @@ export async function syncBaseIntoBranch(p: {
     }
 
     const changedFiles = await countMergeChangedFiles(deps.runGit, p.gitCwd);
-    const verifyOk = await deps.runVerify(p.taskId, p.gitCwd, p.sessionId).catch(() => false);
+    const verifyOk =
+      strategyResolved ||
+      (await deps.runVerify(p.taskId, p.gitCwd, p.sessionId).catch(() => false));
     if (!verifyOk) {
       return {
         status: 'reverify_failed',
