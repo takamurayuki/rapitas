@@ -27,20 +27,27 @@ import {
   type VerificationCacheInputs,
 } from './verification-cache-key';
 import { recordJobStart, recordJobFinish } from './verification-job-store';
-import { failedCheckNamesOf } from './verification-job-record';
+import {
+  countChecks,
+  failedCheckNamesOf,
+  type VerificationJobOutcome,
+} from './verification-job-record';
 import { withCommandEvidence, type CommandEvidence } from '../agents/verification/command-evidence';
 import {
   createCheckTimingLog,
   snapshotCheckTiming,
   withCheckTimingLog,
 } from '../agents/verification/check-timing';
-import type {
-  VerificationCheck,
-  VerificationResult,
-} from '../agents/verification/automated-verifier';
+import type { VerificationResult } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
 import { runSelfReviewForJob } from './self-check/self-review-once';
-import { reuseEarlierPass } from './verification-job-reuse';
+import { environmentIdOnce, recordJoinedResult, reuseEarlierPass } from './verification-job-reuse';
+import {
+  acquireMeasurement,
+  pinMeasurement,
+  type MeasurementLease,
+} from './verification-job-inflight';
+import { computeEnvironmentId } from './verification-environment';
 import { captureContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 import type { SelfReviewResult } from './self-check/self-review-runner';
 
@@ -63,17 +70,6 @@ function safeMark(action: string, fn: () => void): void {
   } catch (err) {
     log.warn({ err, action }, '[self-verification] activity marker write failed');
   }
-}
-
-/** Passed/failed counts over the checks that actually ran. */
-function countChecks(checks: Pick<VerificationCheck, 'ran' | 'ok'>[]): {
-  passed: number;
-  failed: number;
-} {
-  return {
-    passed: checks.filter((c) => c.ran && c.ok).length,
-    failed: checks.filter((c) => c.ran && !c.ok).length,
-  };
 }
 
 /** Fast-path result of starting a verification job — everything the POST handler awaits. */
@@ -99,6 +95,7 @@ export async function beginVerificationRun(
 ): Promise<BeginVerificationRunResult> {
   const cacheInputsBefore = await buildCacheInputs(taskId, worktreePath);
   const keyBefore = await computeVerificationCacheKey(cacheInputsBefore);
+  pinMeasurement(cacheInputsBefore, taskId, keyBefore);
   // NOTE: Taken right after the fingerprint: a later edit makes the finish
   // fingerprint differ, so the run ends up unverifiable.
   const contentSnapshot = await captureContentSnapshot(
@@ -150,8 +147,31 @@ export async function runVerificationGateAndRecord(
   const timing = createCheckTimingLog();
   // Default covers the crash path; overwritten once the gate produced a verdict.
   let outcome: ActivityOutcome = { ok: false, unverifiable: true, passed: 0, failed: 0 };
+  let lease: MeasurementLease | null = null;
   try {
-    const reused = await reuseEarlierPass(taskId, runId, keyBefore, startedAt);
+    // NOTE: Must stay the first await — it registers this run synchronously, so
+    // two simultaneous requests for the same code cannot both measure.
+    const slot = await acquireMeasurement(taskId, keyBefore, cacheInputsBefore);
+    lease = slot.lease;
+    if (slot.shared) {
+      const { result } = slot.shared;
+      const confirmed = await recordJoinedResult(
+        taskId,
+        runId,
+        worktreePath,
+        keyBefore,
+        slot.shared,
+        startedAt,
+      );
+      outcome = {
+        ok: confirmed && result.ok,
+        unverifiable: !confirmed,
+        ...countChecks(result.checks),
+      };
+      return result;
+    }
+    const environmentAtStart = environmentIdOnce(taskId, worktreePath);
+    const reused = await reuseEarlierPass(taskId, runId, keyBefore, startedAt, environmentAtStart);
     if (reused) {
       outcome = { ok: true, unverifiable: false, ...countChecks(reused.checks) };
       return reused;
@@ -174,6 +194,7 @@ export async function runVerificationGateAndRecord(
       worktreePath,
       cacheInputsBefore,
     ).catch(() => undefined);
+    const environmentBefore = keyBefore ? await environmentAtStart() : null;
     const result = await withCommandEvidence(commands, () =>
       withCheckTimingLog(timing, () => runAutomatedVerification(worktreePath, verificationOptions)),
     );
@@ -225,7 +246,11 @@ export async function runVerificationGateAndRecord(
       return result;
     }
     outcome = { ok: result.ok, unverifiable: false, ...counts };
-    await recordJobFinish(taskId, runId, {
+    // A dependency or setting that moved during the run makes the pass unreusable.
+    const environmentAfter = environmentBefore
+      ? await computeEnvironmentId(taskId, worktreePath)
+      : null;
+    const recorded: VerificationJobOutcome = {
       status: 'completed',
       ok: result.ok,
       unverifiable: false,
@@ -239,7 +264,10 @@ export async function runVerificationGateAndRecord(
       commands,
       selfReview,
       checkTiming: snapshotCheckTiming(timing),
-    });
+      environmentId: environmentBefore === environmentAfter ? environmentBefore : null,
+    };
+    await recordJobFinish(taskId, runId, recorded);
+    lease?.publish({ runId, result, recorded });
     return result;
   } catch (err) {
     log.warn({ err, taskId, runId }, '[self-verification] gate run failed');
@@ -257,6 +285,7 @@ export async function runVerificationGateAndRecord(
     });
     return null;
   } finally {
+    lease?.release();
     safeMark('finish', () =>
       getActivityStore().markFinished({ runId, taskId, worktreePath, ...outcome }),
     );
