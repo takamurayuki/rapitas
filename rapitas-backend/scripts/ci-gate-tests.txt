@@ -344,3 +344,9 @@ services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.aging.test.
 # Task 1821: conflict file typing and the record kept on the PR-not-created hold
 services/workflow/conflict-resolution/classify.test.ts
 services/workflow/conflict-resolution/classify.boundary.test.ts
+services/workflow/conflict-resolution/resolve-strategies.git.test.ts
+services/workflow/conflict-resolution/resolve-strategies.rollback.git.test.ts
+services/workflow/conflict-resolution/resolve-strategies.failure.git.test.ts
+services/workflow/conflict-resolution/resolve-verify.test.ts
+services/workflow/pre-pr-base-sync.strategy.test.ts
+services/workflow/ci-repair-round/ci-repair-push-step.strategy.test.ts
