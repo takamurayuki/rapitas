@@ -98,22 +98,40 @@ export async function overrideDrift(
 }
 
 /**
- * The pre-publication hold must not stand for the published commit's merge wait.
+ * Read the latest merge hold's ID so holds recorded in the same millisecond can be distinguished.
+ *
+ * @param taskId - Waiting task / 待っているタスク
+ * @returns Latest merge hold ID, or null / 最新のマージ待ちの ID（無ければ null）
+ */
+export async function readLatestMergeHoldId(taskId: number): Promise<number | null> {
+  const [{ prisma }, { AWAITING_REQUIRED_MERGE_CAUSE }] = await Promise.all([
+    import('../../../config/database'),
+    import('../awaiting-ci'),
+  ]);
+  const hold = await prisma.workflowTransition.findFirst({
+    where: { taskId, cause: AWAITING_REQUIRED_MERGE_CAUSE },
+    orderBy: { id: 'desc' },
+    select: { id: true },
+  });
+  return hold?.id ?? null;
+}
+
+/**
+ * Start a fresh merge wait for the published commit if settlement reused the previous hold.
  *
  * @param taskId - Published task / 公開したタスク
- * @param since - When this resume started / 再開した時刻
+ * @param previousHoldId - Latest hold before publication / 公開前の最新のマージ待ちの ID
  */
-export async function recordFreshMergeHold(taskId: number, since: Date): Promise<void> {
-  const [{ prisma }, { AWAITING_REQUIRED_MERGE_CAUSE }, { recordTransition }] = await Promise.all([
-    import('../../../config/database'),
+export async function recordFreshMergeHold(
+  taskId: number,
+  previousHoldId: number | null,
+): Promise<void> {
+  const latestHoldId = await readLatestMergeHoldId(taskId);
+  if (latestHoldId !== null && (previousHoldId === null || latestHoldId > previousHoldId)) return;
+  const [{ AWAITING_REQUIRED_MERGE_CAUSE }, { recordTransition }] = await Promise.all([
     import('../awaiting-ci'),
     import('../transition-recorder'),
   ]);
-  const fresh = await prisma.workflowTransition.findFirst({
-    where: { taskId, cause: AWAITING_REQUIRED_MERGE_CAUSE, createdAt: { gte: since } },
-    select: { id: true },
-  });
-  if (fresh) return;
   await recordTransition({
     taskId,
     fromStatus: 'verify_done',

@@ -20,6 +20,7 @@ import {
   blockMissingWorktree,
   mayStillPublish,
   overrideDrift,
+  readLatestMergeHoldId,
   recordFreshMergeHold,
 } from './publish-resume-checks';
 
@@ -202,7 +203,7 @@ async function resumeVerifyPublication(wait: OpenPublishWait): Promise<void> {
       import('../pr-in-flight-wait'),
     ]);
   const verifyContent = (await readWorkflowFile(taskId, 'verify')) ?? '';
-  const startedAt = new Date();
+  const previousHoldId = await readLatestMergeHoldId(taskId);
   // NOTE: No binding — the commit already exists, so the pre-commit diff check cannot match.
   const acpr = await operations
     .performAutoCommitAndPR(taskId, verifyContent, {
@@ -230,7 +231,7 @@ async function resumeVerifyPublication(wait: OpenPublishWait): Promise<void> {
     source: SOURCE,
     metadata: { publishResume: true },
   });
-  if (outcome === 'held_for_merge') await recordFreshMergeHold(taskId, startedAt);
+  if (outcome === 'held_for_merge') await recordFreshMergeHold(taskId, previousHoldId);
   log.info({ taskId, outcome }, '[publish-resume] Published after the outage');
 }
 

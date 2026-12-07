@@ -5,7 +5,7 @@
  * published and proceeds; a gate failure or a block leaves it selectable and a later success
  * closes the wait; nothing completes or merges while the wait is open.
  */
-import { describe, test, expect, beforeEach, mock, spyOn } from 'bun:test';
+import { describe, test, expect, beforeEach, mock, setSystemTime, spyOn } from 'bun:test';
 import {
   installPublishHarness,
   useFakeStatusPage,
@@ -131,6 +131,22 @@ describe('復旧後', () => {
     expect(world.task.status).toBe('in-progress');
     expect(causes().at(-1)).toBe('verify_awaiting_required_merge');
     expect(await canContinueAutoMerge(TASK_ID)).toBe(true);
+  });
+
+  test('公開前のマージ待ちが再開と同時刻でも、公開後に新しい待ちを記録する', async () => {
+    const mergeHold = 'verify_awaiting_required_merge';
+    const now = new Date();
+    seedTransition(mergeHold, { createdAt: now });
+    setSystemTime(now);
+    try {
+      await resume.resumePublishWaits();
+      expect(world.pushes).toBe(1);
+      expect(await waitOpen()).toBe(false);
+      expect(causes().filter((cause) => cause === mergeHold)).toHaveLength(2);
+      expect(causes().slice(-2)).toEqual(['publish_outage_closed', mergeHold]);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('監視役の待ち一覧に残っていても再開する', async () => {
