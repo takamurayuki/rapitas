@@ -13,9 +13,13 @@ import { allFitFiles, normalizeFitPath, type FitPurpose } from './task-fit-measu
 /** The test-scope criterion every split task carries. */
 export const TEST_SCOPE_CRITERION =
   '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）';
-/** The 300-line criterion every split task carries. */
+// NOTE: States the test allowance explicitly. The bare "300 lines" wording made
+// verifiers reject tests the policy allows (COMPONENT_SPLITTING_POLICY §2-1),
+// forcing replans (1827, 1813, 1808 on 2026-12-07). Keep "300行" in it:
+// withCommonCriteria dedupes on that substring.
+/** The line-limit criterion every split task carries. */
 export const LINE_LIMIT_CRITERION =
-  '変更するファイルは300行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない';
+  '変更する製品のファイルは300行以内、テストファイルは500行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない';
 
 /** One part a split files; part 0 stays in the task. */
 export interface SplitPart {

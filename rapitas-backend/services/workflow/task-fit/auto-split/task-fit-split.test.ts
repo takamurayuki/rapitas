@@ -134,6 +134,13 @@ describe('building the parts', () => {
     expect(withCommonCriteria(['x', TEST_SCOPE_CRITERION, LINE_LIMIT_CRITERION])).toHaveLength(3);
   });
 
+  // NOTE: A bare "300 lines" criterion made verifiers reject 459-line tests the
+  // policy allows (COMPONENT_SPLITTING_POLICY §2-1) and forced replans (1827, 1813, 1808).
+  it('states the 500-line allowance for tests in the line-limit criterion', () => {
+    expect(LINE_LIMIT_CRITERION).toContain('製品のファイルは300行以内');
+    expect(LINE_LIMIT_CRITERION).toContain('テストファイルは500行以内');
+  });
+
   it('keeps a criterion no purpose took in part 1', () => {
     const { parts } = build([purpose('a'), purpose('b')]);
     const left = assignLeftoverCriteria(parts, ['a が通る', ' b が 通る', '誰も取らない']);
