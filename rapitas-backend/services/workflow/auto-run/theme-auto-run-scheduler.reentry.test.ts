@@ -70,4 +70,36 @@ describe('scheduler tick re-entry', () => {
       scheduler.stop();
     }
   });
+
+  it('a tick takes less time than it would with ticks overlapping', async () => {
+    // Every call below is issued at virtual time 0, so the time a tick's read
+    // finishes is how long that tick took.
+    const use = serialResource();
+    const tickMs: number[] = [];
+    mockFindByStatuses.mockImplementation(() =>
+      use(READ_COST_MS).then((startedAt) => {
+        tickMs.push(startedAt + READ_COST_MS);
+        return [];
+      }),
+    );
+    // Control: what three ticks cost each when they are all in flight at once.
+    const overlapping = serialResource();
+    const overlappingTickMs = await Promise.all(
+      [1, 2, 3].map(async () => (await overlapping(READ_COST_MS)) + READ_COST_MS),
+    );
+
+    const scheduler = ThemeAutoRunScheduler.getInstance();
+    try {
+      scheduler.start(false);
+      poll();
+      poll();
+      await Bun.sleep(5);
+
+      expect(overlappingTickMs).toEqual([100, 200, 300]);
+      expect(tickMs).toEqual([READ_COST_MS]);
+      expect(Math.max(...tickMs)).toBeLessThan(Math.max(...overlappingTickMs));
+    } finally {
+      scheduler.stop();
+    }
+  });
 });
