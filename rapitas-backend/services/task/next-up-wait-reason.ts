@@ -166,8 +166,33 @@ export async function loadNextUpWaitReasons(
   pickedTaskIds: number[],
   now: number = Date.now(),
 ): Promise<Map<number, NextUpWaitReason>> {
+  return (await loadNextUpWaits(prisma, pickedTaskIds, now)).reasons;
+}
+
+/** Wait reasons plus the picks known to be executing. */
+export interface NextUpWaits {
+  reasons: Map<number, NextUpWaitReason>;
+  /** Picks with an agent in flight; empty when the state could not be read. */
+  executing: Set<number>;
+}
+
+/**
+ * Like {@link loadNextUpWaitReasons}, but also says which picks are executing,
+ * so a pick without a reason can be told apart from an unreadable one.
+ *
+ * @param prisma - Prisma client. / Prisma クライアント
+ * @param pickedTaskIds - Head and companion picks of running themes. / 選ばれているタスク
+ * @param now - Clock override for tests. / 現在時刻
+ * @returns Reasons and executing picks. / 待ちの理由と実行中のタスク
+ */
+export async function loadNextUpWaits(
+  prisma: PrismaClient,
+  pickedTaskIds: number[],
+  now: number = Date.now(),
+): Promise<NextUpWaits> {
   const reasons = new Map<number, NextUpWaitReason>();
-  if (pickedTaskIds.length === 0) return reasons;
+  const executing = new Set<number>();
+  if (pickedTaskIds.length === 0) return { reasons, executing };
   try {
     const items = await prisma.workflowQueueItem.findMany({
       where: { status: { in: LIVE_ITEM_STATUSES }, themeId: { not: null } },
@@ -201,10 +226,11 @@ export async function loadNextUpWaitReasons(
         now,
       });
       if (reason) reasons.set(taskId, reason);
+      else executing.add(taskId);
     }
-    return reasons;
+    return { reasons, executing };
   } catch {
-    return reasons;
+    return { reasons: new Map(), executing: new Set() };
   }
 }
 
