@@ -8,15 +8,16 @@
  * and the stages that would start apps or models are faked; the real DB, the
  * real data directory and ports 3000/3001 are never touched.
  */
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claimBlock, job } from '../../tests/helpers/verify-claim-fixtures';
 import {
-  makeCatalogRepo,
-  type CatalogRepo,
-} from '../agents/verification/check-catalog/catalog-repo.fixture';
+  makeDocsClaimRepo,
+  useUntrackedSpawn,
+  type DocsClaimRepo,
+} from './claim-repo.test-support';
 import type { MeasuredJob, MeasuredVerification } from './verify-claim';
 
 const TASK_ID = 1728;
@@ -73,6 +74,7 @@ mock.module('./self-check/self-review-once', () => ({
   runSelfReviewForJob: async () => undefined,
 }));
 
+await useUntrackedSpawn();
 const { beginVerificationRun, runVerificationGateAndRecord } =
   await import('./verification-job-runner');
 const { checkVerifyClaim } = await import('./verify-claim');
@@ -86,7 +88,18 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-let repo: CatalogRepo | null = null;
+// One repository for the file: each test only adds untracked files and reset() removes them.
+let repo: DocsClaimRepo;
+beforeAll(() => {
+  repo = makeDocsClaimRepo();
+}, 60000);
+afterAll(() => {
+  try {
+    repo.assertPristine();
+  } finally {
+    repo.cleanup();
+  }
+});
 beforeEach(() => {
   planRow = null;
   planQueryFails = false;
@@ -94,34 +107,18 @@ beforeEach(() => {
   finished = null;
 });
 afterEach(() => {
-  repo?.cleanup();
-  repo = null;
+  repo.reset();
   rmSync(join(dataDir, 'workflows'), { recursive: true, force: true });
 });
 
-const REPO = join(import.meta.dir, '..', '..', '..');
-const fromRepo = (rel: string) => readFileSync(join(REPO, rel), 'utf8');
-const NODE_TEST = "const { test } = require('node:test');\nconst a = require('node:assert');\n";
 const DOC = { 'docs/probe.md': '# Probe\n\nPlain prose.\n' };
-
-/** A repo with the real docs scripts and one passing test in the BASE. */
-function makeRepo(files: Record<string, string>): CatalogRepo {
-  const r = makeCatalogRepo({
-    'scripts/docs/check-docs-style.cjs': fromRepo('scripts/docs/check-docs-style.cjs'),
-    'scripts/docs/docs-style-ignore.json': '{"exceptions":[]}\n',
-    'package.json': '{"name":"f","private":true}\n',
-    't/ok.test.cjs': `${NODE_TEST}test('a', () => a.ok(true));\ntest('b', () => a.ok(true));\n`,
-  });
-  for (const [rel, body] of Object.entries(files)) r.write(rel, body);
-  return r;
-}
 
 /** Run one self-verification job the way the POST handler does. */
 async function runJob(
   files: Record<string, string> = DOC,
   duringRun: () => void = () => {},
 ): Promise<{ event: Finish; measured: MeasuredVerification }> {
-  repo = makeRepo(files);
+  repo.add(files);
   const begun = await beginVerificationRun(TASK_ID, repo.dir);
   duringRun();
   await runVerificationGateAndRecord(
