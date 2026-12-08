@@ -212,6 +212,8 @@
           "restart_wait": "Restart wait",
           "preparing": "Getting ready to start",
           "between_phases": "Moving to the next phase",
+          "post_save": "Final checks",
+          "post_save_review": "Diff review",
           "awaiting_approval": "Awaiting approval",
           "dispatch_pending": "Checking before start",
           "unknown": "Reason unknown"
@@ -221,6 +223,8 @@
           "restart_wait": "The backend is waiting to restart so merged changes take effect, and no new work starts until it does. The tasks in brackets are running tasks the restart waits for; this task does not depend on them. It starts after they finish and the restart completes",
           "preparing": "It has a slot and is getting ready before the agent starts (workspace setup, checks run ahead)",
           "between_phases": "The agent's work is done; checks, the commit and the PR are moving it to the next phase",
+          "post_save": "The diff review passed. The commit, the runtime checks, the develop sync and the PR are in progress",
+          "post_save_review": "Another model is reading the change's diff; a pass moves on to the final checks",
           "awaiting_approval": "Waiting for the plan to be approved",
           "dispatch_pending": "Picked, but not in a slot yet. Checking that its work does not collide with running tasks",
           "unknown": "Could not determine why it has not started"

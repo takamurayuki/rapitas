@@ -14,6 +14,7 @@ import { getRestartWaitStartedAt } from '../scheduling/auto-restart-merged-code/
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
 import { recordNeedsActionJudgment } from './next-up-needs-action-log';
+import { loadPostSaveStates, postSaveReason, type PostSaveState } from './next-up-post-save';
 
 /**
  * A queue item running with no agent for this long is treated as stuck. Long
@@ -38,6 +39,7 @@ export type NextUpWaitKind =
   | 'restart_wait'
   | 'preparing'
   | 'between_phases'
+  | 'post_save'
   | 'awaiting_approval'
   | 'dispatch_pending'
   | 'unknown';
@@ -45,6 +47,8 @@ export type NextUpWaitKind =
 /** Why a 「次に着手」 task has not started, as shown on its card. */
 export interface NextUpWaitReason {
   kind: NextUpWaitKind;
+  /** Only for `post_save`: whether the diff review has passed. */
+  reviewStage?: PostSaveState['reviewStage'];
   /** Tasks whose work it waits on (slot holders), oldest first as listed. */
   blockingTaskIds: number[];
   /** When the wait began (ISO), or null when unknown. */
@@ -66,6 +70,8 @@ export interface NextUpWaitInput {
   ownItem: (ItemLike & { status: string; createdAt?: number }) | null;
   /** Epoch ms the task's latest agent execution ended, or null. */
   lastAgentEndedAt?: number | null;
+  /** Set while the work after a saved verify.md is running. */
+  postSave?: PostSaveState | null;
   /** Tasks with an agent execution in flight. */
   executingTaskIds: Set<number>;
   /** Other tasks holding a slot (running / waiting_approval queue items). */
@@ -102,6 +108,9 @@ export function decideNextUpWaitReason(input: NextUpWaitInput): NextUpWaitReason
       needsAction: true,
     };
   }
+  // Ahead of the slot readings, which would hide it under 「次の段階へ」 or 「理由不明」;
+  // a queued item means the work is not running.
+  if (input.postSave && ownItem?.status !== 'queued') return postSaveReason(input.postSave, now);
   // NOTE: An agent that already ended under this slot means preparation is over and the
   // task is between phases (gates, commit, PR); counting from the slot start mislabelled
   // 1806 as stuck in preparation on 2026-12-07.
@@ -213,6 +222,7 @@ export async function loadNextUpWaits(
       createdAt: i.createdAt == null ? undefined : new Date(i.createdAt).getTime(),
     });
     const lastEnded = await loadLastAgentEndedAt(prisma, pickedTaskIds);
+    const postSave = await loadPostSaveStates(prisma, pickedTaskIds);
     const holders = items.filter((i) => HOLDER_STATUSES.includes(i.status)).map(toItem);
     const restartWaitStartedAt = getRestartWaitStartedAt(now);
     for (const taskId of pickedTaskIds) {
@@ -221,6 +231,7 @@ export async function loadNextUpWaits(
         taskId,
         ownItem: own ? toItem(own) : null,
         lastAgentEndedAt: lastEnded.get(taskId) ?? null,
+        postSave: postSave.get(taskId) ?? null,
         executingTaskIds,
         holders,
         slotLimit: limit,
