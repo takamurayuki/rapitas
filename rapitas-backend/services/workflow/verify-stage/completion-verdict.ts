@@ -36,8 +36,9 @@ export interface VerifyRecords {
   settles: RecordedSettle[];
 }
 
+// An unreviewed stage did go on to publication, so it is not a stop.
 const wentThrough = (result: VerifyStageResult | null) =>
-  result === 'passed' || result === 'skipped';
+  result === 'passed' || result === 'skipped' || result === 'unreviewed';
 
 /**
  * @param stages - Stage runs of one execution or session / 対象の段

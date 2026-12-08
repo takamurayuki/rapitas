@@ -329,6 +329,18 @@ describe('GET /tasks/:id/execution-status', () => {
     expect(after.verifyStages).toMatchObject([{ stage: 'pr_creation', result: 'passed' }]);
   });
 
+  test('execution-status reports an unreviewed stage', async () => {
+    await withStageOwner(
+      42,
+      () => executionId,
+      () => recorder.recordUnreviewedStage(42, 'no jury'),
+    );
+    await flushVerifyStageWrites();
+    const body = await executionStatusOf();
+    expect(body.verifyStages).toMatchObject([{ stage: 'diff_review', result: 'unreviewed' }]);
+    expect(body.verifyCompletion?.state).toBe('checking');
+  });
+
   // The log must not say 完了 just because the stage records cannot be read.
   test('unreadable stage records keep a busy verifier running', async () => {
     await during('pr_creation', async () => {

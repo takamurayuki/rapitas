@@ -920,7 +920,8 @@
           "stopped": "停止",
           "held": "保留",
           "skipped": "対象外",
-          "interrupted": "途切れ"
+          "interrupted": "途切れ",
+          "unreviewed": "未レビュー"
         },
         "gate": {
           "reused": "結果の使い回し",

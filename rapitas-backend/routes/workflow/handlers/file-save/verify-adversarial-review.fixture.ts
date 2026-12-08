@@ -96,6 +96,8 @@ const mockReviewDiffAdversarially = mock(
     severity: number;
     reasons: string[];
     diffFingerprint?: string;
+    unknownReason?: string;
+    unavailableRisk?: unknown;
   }> => ({ verdict: 'fail', severity: 92, reasons: ['実装が空'] }),
 );
 mock.module('../../../../services/agents/verification/adversarial-diff-review', () => ({

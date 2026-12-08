@@ -32,7 +32,9 @@ import {
 } from './jury-review-run';
 import { completionSeats } from './jury-completion-seats';
 import { applyFallbackFail } from './verify-fallback-jury-fail';
-import { traceVerifyStage } from './verify-stage/stage-recorder';
+import { recordUnreviewedStage, traceVerifyStage } from './verify-stage/stage-recorder';
+import { cliDiffReviewEnd, diffReviewGap } from './verify-stage/stage-ends';
+import type { StageEnd } from './verify-stage/stage-types';
 import { markVerifyReviewDecided } from './verify-review-stage';
 
 /** Same title shape verify-completion-gate.ts uses to skip the jury for conflict fixes. */
@@ -118,7 +120,10 @@ async function runGateLocked(params: {
       .catch(() => null);
     worktreePath = s?.worktreePath ?? null;
   }
-  if (!worktreePath) return { stop: false, skipped: 'no_worktree' };
+  if (!worktreePath) {
+    await recordUnreviewedStage(taskId, 'worktree がないためレビューしていません');
+    return { stop: false, skipped: 'no_worktree' };
+  }
 
   // The artifact version is read BEFORE the review: a verify.md saved while
   // the jury runs must not inherit this verdict. Reuse also needs the same
@@ -167,9 +172,7 @@ async function runGateLocked(params: {
         'diff_review',
         () => reviewAndApplyLocked({ ...params, worktreePath }, run),
         // A null outcome is a verdict that was discarded as stale.
-        ({ seen }) => ({
-          result: seen.outcome === 'passed' ? 'passed' : seen.outcome ? 'stopped' : 'skipped',
-        }),
+        ({ seen, gap }) => cliDiffReviewEnd(seen.outcome, gap),
       ),
     async () => ({
       stop: true,
@@ -199,7 +202,7 @@ async function reviewAndApplyLocked(
     sessionId: number;
   },
   run: JuryRunHandle,
-): Promise<{ result: FallbackJuryOutcome; seen: JuryRunSeen }> {
+): Promise<{ result: FallbackJuryOutcome; seen: JuryRunSeen; gap?: StageEnd | null }> {
   const { taskId, currentWfStatus, verifyContent, actor, sessionId, worktreePath } = params;
   const { reviewDiffAdversarially } =
     await import('../agents/verification/adversarial-diff-review');
@@ -266,7 +269,7 @@ async function reviewAndApplyLocked(
   }
   if (!review || review.verdict !== 'fail') {
     await complete('passed', currentWfStatus);
-    return { result: { stop: false }, seen: seen('passed') };
+    return { result: { stop: false }, seen: seen('passed'), gap: diffReviewGap(review) };
   }
 
   // Extracted to verify-fallback-jury-fail.ts (file-size split); unchanged.
