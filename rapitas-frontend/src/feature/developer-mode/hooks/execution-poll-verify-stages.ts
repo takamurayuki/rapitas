@@ -14,7 +14,15 @@ export interface VerifyStageRow {
   stageRunId: string;
   startedAt: string;
   /** Null while the stage is running. */
-  result: 'passed' | 'failed' | 'stopped' | 'held' | 'skipped' | 'interrupted' | null;
+  result:
+    | 'passed'
+    | 'failed'
+    | 'stopped'
+    | 'held'
+    | 'skipped'
+    | 'interrupted'
+    | 'unreviewed'
+    | null;
   durationMs: number | null;
   reason: string | null;
   gate?: 'reused' | 'ran';

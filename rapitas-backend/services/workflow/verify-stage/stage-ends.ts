@@ -83,13 +83,54 @@ export function prCreationEnd(
 }
 
 /**
+ * Tells a review that gave no verdict apart from one that did.
+ *
+ * @param review - Jury result; null when the review threw / 審査結果（例外は null）
+ * @returns How to record the stage, or null for a real verdict / 判定が無い場合の段の終了
+ */
+export function diffReviewGap(
+  review: { verdict: string; unknownReason?: string; unavailableRisk?: unknown } | null,
+): StageEnd | null {
+  const unread = (reason: string): StageEnd => ({ result: 'unreviewed', reason });
+  if (!review) return unread('レビューが例外で終了しました');
+  if (review.verdict !== 'unknown') return null;
+  if (review.unknownReason === 'error') return unread('レビューが例外で終了しました');
+  if (review.unknownReason === 'disabled') {
+    return unread('レビューが無効か、worktree がありません');
+  }
+  if (review.unknownReason || review.unavailableRisk) {
+    return unread('レビュー役の判定が得られませんでした');
+  }
+  // Only the empty-diff return carries neither field: there was nothing to read.
+  return { result: 'skipped', reason: 'レビュー対象の差分がありません' };
+}
+
+/**
+ * @param outcome - What the CLI gate did; null when the verdict was discarded / CLI の結果
+ * @param gap - {@link diffReviewGap} of the review that let it through / 判定が無い場合の終了
+ * @returns Recorded end / 段の終了
+ */
+export function cliDiffReviewEnd(
+  outcome: string | null | undefined,
+  gap: StageEnd | null | undefined,
+): StageEnd {
+  if (outcome === 'passed') return gap ?? { result: 'passed' };
+  return { result: outcome ? 'stopped' : 'skipped' };
+}
+
+/**
  * @param review - HTTP adversarial review outcome / 差分レビューの結果
  * @param reviewedStatus - Status the save was reviewing / 審査対象の状態
  * @param isConflictResolutionTask - Conflict tasks skip the jury / 競合解消タスクは省略
  * @returns Recorded end / 段の終了
  */
 export function httpDiffReviewEnd(
-  review: { newStatus?: string; verifyGateBlocked: boolean; staleVerifyRequest: boolean },
+  review: {
+    newStatus?: string;
+    verifyGateBlocked: boolean;
+    staleVerifyRequest: boolean;
+    reviewGap?: StageEnd;
+  },
   reviewedStatus: string,
   isConflictResolutionTask: boolean,
 ): StageEnd {
@@ -98,5 +139,5 @@ export function httpDiffReviewEnd(
   const stopped = review.verifyGateBlocked || review.newStatus !== reviewedStatus;
   return stopped
     ? { result: 'stopped', reason: '差分レビューがこの検証を止めました' }
-    : { result: 'passed' };
+    : (review.reviewGap ?? { result: 'passed' });
 }
