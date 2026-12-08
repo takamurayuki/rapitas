@@ -56,35 +56,8 @@ vi.mock('@/utils/api', () => ({
   API_BASE_URL: 'http://localhost:3001',
 }));
 
-vi.mock('@/utils/labels', () => ({
-  getLabelsArray: (labels: unknown) => {
-    if (!labels) return [];
-    if (typeof labels === 'string') {
-      try {
-        const parsed = JSON.parse(labels);
-        return Array.isArray(parsed) ? parsed : [];
-      } catch {
-        return [];
-      }
-    }
-    if (Array.isArray(labels)) return labels;
-    return [];
-  },
-  hasLabels: (labels: unknown) => {
-    if (!labels) return false;
-    if (Array.isArray(labels)) return labels.length > 0;
-    if (typeof labels === 'string') {
-      try {
-        const parsed = JSON.parse(labels);
-        return Array.isArray(parsed) && parsed.length > 0;
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  },
-}));
-
+// NOTE: '@/utils/labels' is not mocked — it is pure, and a partial copy here broke the
+// card when the module gained getUserLabels (the mock replaced the whole module).
 // Mock PriorityIcon component
 vi.mock('@/feature/tasks/components/priority/PriorityIcon', () => ({
   default: ({ priority }: { priority: string | null | undefined; size?: string }) =>
