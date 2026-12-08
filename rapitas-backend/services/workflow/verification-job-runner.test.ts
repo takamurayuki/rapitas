@@ -149,6 +149,7 @@ describe('runVerificationGateAndRecord', () => {
     expect(taskId).toBe(2);
     expect(runId).toBe('run-x');
     expect(outcome).toMatchObject({ status: 'completed', ok: true, unverifiable: false });
+    expect(outcome).toHaveProperty('acceptanceCriteria', []);
   });
 
   it('runAutomatedVerification が例外を投げた場合 status:failed で記録する', async () => {
