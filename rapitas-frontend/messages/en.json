@@ -3628,6 +3628,14 @@
         "title": "Auto-adopted the recommended answer",
         "message": "Auto-adopted the recommendation '{recommendedLabel}' for task \"{taskTitle}\"'s question ({elapsedMinutes} min unanswered). Correct the criteria and re-run if you want a different answer."
       },
+      "question_held": {
+        "title": "Held a task whose question has no answer",
+        "message": "Task \"{taskTitle}\"'s question has been unanswered for {minutes} min and has no option to choose, so the task is held ({reasonLabelEn}). Answering returns it to auto-run."
+      },
+      "question_timeout_waiting": {
+        "title": "A question is waiting for a human answer",
+        "message": "Task \"{taskTitle}\"'s question has been unanswered for {minutes} min. It is not adopted automatically ({reasonLabelEn})."
+      },
       "pomodoro_completed": {
         "title": "Pomodoro complete",
         "message": "Pomodoro #{completedCount} for \"{taskTitle}\" is complete"
@@ -7571,6 +7579,16 @@
       "needsHuman": "Conflicting knowledge: a person needs to decide",
       "omitted": "Evidence omitted for {count} more tasks"
     }
+  },
+  "questionTimeoutSettings": {
+    "toggleLabel": "Move unanswered questions forward",
+    "toggleDescription": "A question still unanswered after the set time takes its recommended option. A question without one holds the task, which returns to auto-run once answered. Questions about protected paths or the schema, and recommendations that need operator work, are not adopted; you are notified once.",
+    "minutesLabel": "Wait for an answer",
+    "minutesDescription": "After this time (5 to 240 minutes) the question is handled as set above.",
+    "minutesSuffix": "min",
+    "envOverride": "RAPITAS_QUESTION_AUTO_ANSWER_MS overrides this with {value} min",
+    "rangeError": "Enter a whole number from {min} to {max} minutes. Not saved",
+    "savingSuffix": "Saving..."
   },
   "rapiDecisionApproval": {
     "approve": "Approve for merge",

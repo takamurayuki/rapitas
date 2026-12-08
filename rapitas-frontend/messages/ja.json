@@ -3628,6 +3628,14 @@
         "title": "質問の推奨案を自動採用しました",
         "message": "タスク「{taskTitle}」の質問で推奨『{recommendedLabel}』を自動採用しました（{elapsedMinutes}分無応答）。変更する場合は基準を訂正して再実行してください。"
       },
+      "question_held": {
+        "title": "回答の無い質問のタスクを保留にしました",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答が無く、選べる推奨案が無いため保留にしました（{reasonLabel}）。回答すると自動実行に戻ります。"
+      },
+      "question_timeout_waiting": {
+        "title": "人の回答が要る質問が待っています",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答がありません。自動では採用しません（{reasonLabel}）。"
+      },
       "pomodoro_completed": {
         "title": "ポモドーロ完了",
         "message": "「{taskTitle}」のポモドーロ #{completedCount} が完了しました"
@@ -7571,6 +7579,16 @@
       "needsHuman": "食い違う知識があり、人の判断が必要です",
       "omitted": "ほか {count} 件のタスクは根拠を省略"
     }
+  },
+  "questionTimeoutSettings": {
+    "toggleLabel": "回答の無い質問を自動で進める",
+    "toggleDescription": "決めた時間を過ぎても回答の無い質問は、推奨案を自動で採用します。推奨案の無い質問はタスクを保留にし、回答されたら自動実行に戻します。保護パスやスキーマを問う質問と、運用者の作業を求める推奨は採用せず、1回だけ通知します。",
+    "minutesLabel": "質問を待つ時間",
+    "minutesDescription": "この時間（5〜240分）を過ぎると、上の切り替えのとおりに処理します。",
+    "minutesSuffix": "分",
+    "envOverride": "環境変数 RAPITAS_QUESTION_AUTO_ANSWER_MS が {value} 分で上書きしています",
+    "rangeError": "{min}〜{max}分の整数を入れてください。保存していません",
+    "savingSuffix": "保存中..."
   },
   "rapiDecisionApproval": {
     "approve": "承認してマージに進める",

@@ -299,5 +299,15 @@ services/workflow/verify-claim.no-change.integration.test.ts
 services/workflow/verify-claim.no-change.test.ts
 # Task 1794: prefilled verify-claim template on the verification status API.
 services/workflow/verify-claim-template.test.ts
+# Task 1654: auto-answer of unanswered questions
+services/workflow/question-timeout/question-hold-approval-pause.test.ts
+services/workflow/question-timeout/question-hold-record.test.ts
+services/workflow/question-timeout/question-hold-split-writer.test.ts
+services/workflow/question-timeout/question-hold.test.ts
+services/workflow/question-timeout/question-timeout-classify.test.ts
+services/workflow/question-timeout/question-timeout-notifications.test.ts
+services/workflow/question-timeout/question-timeout-settings-store.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-hold.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-scope.test.ts
 # Task 1798: criteria rows of a verify-claim, judged against the job.
 services/workflow/verify-claim-criteria.test.ts
