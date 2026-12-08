@@ -4,7 +4,8 @@
  * The task 1654 flow from the production entry performAutoCommitAndPR: every
  * stage leaves a start and a finish with its duration. The pre-PR base sync, the
  * publish guard and the git push are the real ones; the gate, git queries and
- * GitHub are doubles that advance a manual clock.
+ * GitHub are doubles that advance a manual clock. The last block starts one step
+ * earlier, at the verify.md save, so the diff review and the publication are one run.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -24,6 +25,7 @@ mock.module('../../services/memory/timeline', () => ({
     rows.push(e);
     return { id: rows.length };
   },
+  queryEvents: async () => [],
 }));
 
 let now = 0;
@@ -54,6 +56,7 @@ mock.module('../../config', () => ({
     },
   },
   getProjectRoot: () => 'C:\\Projects\\other',
+  createLogger: () => ({ info: () => {}, debug: () => {}, warn: () => {}, error: () => {} }),
 }));
 
 let abortAtStep: string | null = null;
@@ -68,6 +71,7 @@ mock.module('../../services/workflow/automation-policy', () => ({
     autoMergePR: false,
   }),
   isStagedCompletionEnabled: () => true,
+  resolveLandingMode: () => 'pr',
 }));
 
 type Gate = import('../../services/agents/verification/verification-gate').GateOutcome;
@@ -150,7 +154,47 @@ mock.module('./workflow-auto-commit-presave', () => ({
   },
 }));
 
+// The save entry: the review verdict and the completion writes are doubles.
+const REVIEW_PASS = {
+  newStatus: 'verify_done',
+  verifyGateBlocked: false,
+  staleVerifyRequest: false,
+};
+mock.module('./handlers/file-save/verify-completion-gate', () => ({
+  runVerifyCompletionGate: async () => ({
+    verifyGateBlocked: false,
+    conflictTask: null,
+    isConflictResolutionTask: false,
+    preferredBaseBranchForVerify: 'develop',
+  }),
+}));
+mock.module('./handlers/file-save/verify-adversarial-review', () => ({
+  runAdversarialDiffReview: async () => {
+    spend(60_000);
+    return REVIEW_PASS;
+  },
+}));
+mock.module('../../services/workflow/verifier-eligibility', () => ({
+  holdIfVerifierIneligible: async () => ({ outcome: 'ok' }),
+}));
+mock.module('../../services/workflow/requirement-replan-commit', () => ({
+  advanceReviewedVerify: async (_db: unknown, receipt: unknown) => receipt,
+  assertReviewedTaskCurrent: async () => {},
+  completeReviewedTask: async () => ({ committed: true }),
+}));
+mock.module('../../services/workflow/transition-recorder', () => ({
+  recordTransition: async () => {},
+}));
+mock.module('../../services/workflow/completion-gate', () => ({
+  shouldDeferCompletionForCi: () => true,
+}));
+mock.module('./handlers/file-save/verify-commit-pr-publish-outcome', () => ({
+  resolvePrPublication: async () => ({ state: 'normal', prSatisfied: true }),
+}));
+
 const autoCommit = await import('./workflow-auto-commit');
+const { runVerifyPostSaveAutomation } =
+  await import('./handlers/file-save/verify-post-save-pipeline');
 const { flushVerifyStageWrites, resetVerifyStageState, setVerifyStageClock } =
   await import('../../services/workflow/verify-stage/stage-recorder');
 const performAutoCommitAndPR = (taskId: number, verify: string) =>
@@ -343,5 +387,49 @@ describe('production entries below the pipeline', () => {
       ['verify_stage_started', 'push', 6],
       ['verify_stage_finished', 'push', 6],
     ]);
+  }, 60_000);
+});
+
+describe('verify.md save to PR — the whole 1654 flow', () => {
+  test('save, diff review, gate, base sync, re-check and PR are timed in one run', async () => {
+    gateQueue = [{ ok: true, result: null, verdict: 'pass', reusedFromRunId: 'self-check-1' }];
+    gateDurations.push(120_000, 90_000, 80_000);
+
+    const outcome = await runVerifyPostSaveAutomation({
+      taskId: 1654,
+      fileType: 'verify',
+      newStatus: 'verify_done',
+      savedContent: '# verify',
+      completionReceipt: { taskId: 1654, executionId: 1 } as never,
+    });
+    await flushVerifyStageWrites();
+
+    expect(outcome.reviewOutcome).toBe('passed');
+    expect(outcome.autoCommitPRResult.autoPRResult?.success).toBe(true);
+    expect(startedStages()).toEqual([
+      'diff_review',
+      'pre_save_check',
+      'local_commit',
+      'harness_sync',
+      'verification_gate',
+      'base_sync',
+      'base_sync_gate',
+      'reverification_gate',
+      'pr_creation',
+      'push',
+    ]);
+    expect(finished()).toHaveLength(startedStages().length);
+    expect(Object.fromEntries(finished().map((p) => [p.stage, [p.result, p.durationMs]]))).toEqual({
+      diff_review: ['passed', 60_000],
+      pre_save_check: ['passed', 2_000],
+      local_commit: ['passed', 1_000],
+      harness_sync: ['skipped', 500],
+      verification_gate: ['passed', 120_000],
+      base_sync: ['passed', 173_000],
+      base_sync_gate: ['passed', 90_000],
+      reverification_gate: ['passed', 80_000],
+      push: ['passed', 0],
+      pr_creation: ['passed', 4_000],
+    });
   }, 60_000);
 });
