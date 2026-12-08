@@ -8,6 +8,19 @@
  */
 import { isResolvedFailureLine } from './verify-resolved-failure';
 
+const REPAIR_FEEDBACK_RE =
+  /<!--\s*repair-feedback:start\s*-->[\s\S]*?<!--\s*repair-feedback:end\s*-->/gi;
+
+/**
+ * The report without the quoted repair feedback, which belongs to the previous round.
+ *
+ * @param content - verify.md body / verify.md 本文
+ * @returns The report's own text / この報告自身の本文
+ */
+export function stripRepairFeedback(content: string): string {
+  return content.replace(REPAIR_FEEDBACK_RE, '');
+}
+
 /**
  * Remove regions that must NOT feed the self-contradiction scan:
  * (a) marker-delimited repair-feedback blocks appended by verify-self-repair —
@@ -34,8 +47,7 @@ import { isResolvedFailureLine } from './verify-resolved-failure';
  * @returns Content with non-evidence regions removed / 走査対象本文
  */
 export function stripNonEvidenceRegions(content: string): string {
-  return content
-    .replace(/<!--\s*repair-feedback:start\s*-->[\s\S]*?<!--\s*repair-feedback:end\s*-->/gi, '')
+  return stripRepairFeedback(content)
     .replace(/```text[^\S\n]*\n[\s\S]*?\n[ \t]*```/gi, '')
     .replace(/(^|\n)#{1,4}\s*残課題[^\n]*\n[\s\S]*?(?=\n#{1,4}\s|$)/i, '$1');
 }

@@ -288,4 +288,28 @@ describe('AutoRunProgressStrip — verify review', () => {
     expect(stepState('verify')).toBe(state);
     expect(document.querySelector('[data-step="verify"]')?.textContent).toBe(text);
   });
+
+  // The diff review ends verification; the stage after it is named beside the steps (2026-12-08).
+  it.each([
+    ['in_progress', 'checking'],
+    ['in_progress', 'syncing'],
+    ['verify_done', 'publishing'],
+  ] as const)(
+    '%s + %s checks verify and names the stage after it',
+    (workflowStatus, verifyReview) => {
+      renderTask({ workflowStatus, verifyReview });
+      expect(stepState('verify')).toBe('done');
+      expect(document.querySelector('[data-step="verify"]')?.textContent).toBe(
+        'autoRun.progress.steps.verify',
+      );
+      expect(document.querySelector('[data-testid="post-verify-stage"]')?.textContent).toBe(
+        `autoRun.verifyReview.${verifyReview}`,
+      );
+    },
+  );
+
+  it('names no stage after the steps while the diff review runs', () => {
+    renderTask({ workflowStatus: 'in_progress', verifyReview: 'pending' });
+    expect(document.querySelector('[data-testid="post-verify-stage"]')).toBeNull();
+  });
 });

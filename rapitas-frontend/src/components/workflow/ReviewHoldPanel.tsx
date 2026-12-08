@@ -14,7 +14,7 @@ import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { JuryFindingRow } from './JuryFindingRow';
 import type { AwaitingHuman, DisplayFinding, RawTimelineEvent } from './review-history';
-import { deriveJuryReviewHistory } from './review-history';
+import { deriveJuryReviewHistory, toHoldReason } from './review-history';
 
 type Action = 'accept' | 'override';
 
@@ -33,10 +33,7 @@ function toHoldState(raw: Record<string, unknown>): HoldState {
     } satisfies RawTimelineEvent,
   ]);
   return {
-    reason:
-      raw.reason === 'unresolved_dispute' || raw.reason === 'ineligible_verifier'
-        ? raw.reason
-        : 'jury_unavailable_high_risk',
+    reason: toHoldReason(raw.reason) ?? 'jury_unavailable_high_risk',
     detail: typeof raw.detail === 'string' ? raw.detail : '',
     findings: entry?.findings ?? [],
   };

@@ -5,7 +5,7 @@
  * 宣言が解釈不能な場合は従来どおり不合格になることを検証する。
  */
 import { describe, expect, test } from 'bun:test';
-import { validateVerify } from './phase-output-validator';
+import { validateVerifyByProse as validateVerify } from './phase-output-validator-legacy-prose';
 
 const verify = (rows: string[]) => `# 検証レポート
 

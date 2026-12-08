@@ -287,3 +287,43 @@ describe('a verify.md while the passing one is still under review (task 1687)', 
     expect(await countCause(task.id, 'verify_repair')).toBe(0);
   });
 });
+
+// Task 1799: wording is read only when the report carries no readable claim.
+describe('申告がある保存と無い保存の受付（task 1799）', () => {
+  const successClaim = `\`\`\`json:verify-claim\n${JSON.stringify({
+    version: 1,
+    overall: 'success',
+    runId: 'r1',
+    sha: 'abc',
+    tests: { ran: true, failed: 0, passed: 2 },
+  })}\n\`\`\`\n`;
+
+  test('成功申告があれば本文の不合格は受け付けない', async () => {
+    const task = await createVerifiedTask();
+    await addRun(task.id, 'workflow-verifier');
+    await expect(saveVerify(task.id, `${FAIL_REPORT}\n${successClaim}`)).rejects.toThrow(
+      'Invalid workflow transition',
+    );
+    expect((await readTask(task.id)).workflowStatus).toBe('verify_done');
+    expect(await readVerify(task.id)).toBe(PASS_REPORT);
+    expect(await countCause(task.id, LATE_FAIL)).toBe(0);
+  });
+
+  test.each([
+    ['申告なし', FAIL_REPORT],
+    ['壊れた申告', `${FAIL_REPORT}\n\`\`\`json:verify-claim\n{`],
+  ])('%sの不合格は文言判定で受け付け、不合格の要約で差し戻す', async (_name, content) => {
+    const task = await createVerifiedTask();
+    await addRun(task.id, 'workflow-verifier');
+    const { body } = await saveVerify(task.id, content);
+    expect(body.lateFailAdmitted).toBe(true);
+    expect((await readTask(task.id)).workflowStatus).toBe('plan_approved');
+    const row = await db.workflowTransition.findFirstOrThrow({
+      where: { taskId: task.id, cause: 'verify_repair' },
+    });
+    const { reason } = JSON.parse(row.metadata ?? '{}') as { reason: string };
+    expect(reason).toStartWith(
+      'verify.md explicitly reports a failed or partial overall verdict; repair is required.',
+    );
+  });
+});

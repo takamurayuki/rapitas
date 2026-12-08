@@ -78,7 +78,9 @@ test('既定（下書きオフ）は外出し前と同一の文字列で、実�
   expect(block).toBe(
     '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）\n\n' +
       '> **これは worktree に対し実際に実行した lint/型/テストの結果です（総合: ❌ 失敗）。** verify.md の「テスト結果」「品質メトリクス」「総合判定」はこの実測と矛盾してはならない。実測が ❌ なら verify.md も ❌ 検証失敗 とし、合格を捏造しないこと。実測が ✅ なら自信を持って合格と記載してよい。\n\n' +
-      'RENDERED',
+      'RENDERED\n\n## verify.md の申告ひな形は作れませんでした\n\n' +
+      '理由: 自己検証ジョブを起動または実行できなかった（直接の測定には引用できる runId が無い）\n\n' +
+      '自己検証を実行できる場合は、最後の GET 応答の `claimTemplate` を `# 検証レポート` の見出しの後に貼ってください。実行できない場合は、値を推測して申告を作らないでください。',
   );
   expect(recordVerificationMeasurement).toHaveBeenCalledTimes(1);
 });
@@ -119,4 +121,10 @@ test('実測が得られなければ空文字（下書きだけを単独で出�
   process.env[KEY] = '1';
   measuredResult = null;
   expect(await buildGroundTruthBlock(args())).toBe('');
+});
+
+test('ジョブが使えなければ作れない理由を書く', async () => {
+  const block = await buildGroundTruthBlock(args('en'));
+  expect(block).toContain('## No claim template could be built');
+  expect(block).toContain('the self-verification job could not be started or run');
 });
