@@ -170,3 +170,4 @@ services/workflow/workflow-reconciler-question-auto-answer-dedicated.sqlite.test
 services/workflow/workflow-reconciler-question-auto-answer-file-split-choices.sqlite.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-file-split.sqlite.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-real.test.ts
+services/workflow/plan-decision/plan-decision-question-race.sqlite.test.ts
