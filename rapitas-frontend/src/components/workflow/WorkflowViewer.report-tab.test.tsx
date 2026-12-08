@@ -116,6 +116,31 @@ describe('WorkflowViewer — report tab', () => {
     expect(tab('reportTab')).toBeNull();
   });
 
+  it('follows a report saved after the first read and keeps it on a failed reload', async () => {
+    serveFiles(absent('report'));
+    await renderLoaded();
+    expect(tab('reportTab')).toBeNull();
+    const reload = () => fireEvent.click(screen.getByRole('button', { name: 'tabBar.reload' }));
+
+    serveFiles(saved('report', 'first body'));
+    reload();
+    await waitFor(() => expect(tab('reportTab')).not.toBeNull());
+    fireEvent.click(tab('reportTab')!);
+    expect(await screen.findByText('first body')).toBeTruthy();
+
+    // Only the report changed: the unchanged-response shortcut must not drop it.
+    serveFiles(saved('report', 'second body'));
+    reload();
+    expect(await screen.findByText('second body')).toBeTruthy();
+
+    const failing = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    vi.stubGlobal('fetch', failing);
+    reload();
+    await waitFor(() => expect(failing).toHaveBeenCalled());
+    expect(screen.getAllByRole('button', { name: /^reportTab/ })).toHaveLength(1);
+    expect(screen.getByText('second body')).toBeTruthy();
+  });
+
   it.each([
     ['in_progress', false],
     ['verify_done', true],
