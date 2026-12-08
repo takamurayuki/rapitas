@@ -211,7 +211,7 @@ describe('syncBaseIntoBranch', () => {
     expect(result.status).toBe('conflict_unresolved');
   });
 
-  it('conflict → resolver rejects with ClaudeCliUnavailableError → skipped (fail-open, not conflict_unresolved)', async () => {
+  it('conflict → resolver rejects with ClaudeCliUnavailableError → conflict_unresolved (task 1862)', async () => {
     const { runGit, calls, callsWithOpts } = makeGit({
       failOn: ['merge'],
       conflictFiles: ['src/x.ts'],
@@ -226,7 +226,8 @@ describe('syncBaseIntoBranch', () => {
       taskId: 705,
       deps: deps({ runGit, resolveConflicts }),
     });
-    expect(result.status).toBe('skipped');
+    expect(result.status).toBe('conflict_unresolved');
+    expect(result.detail).toContain('Claude CLI timed out after 120000ms');
     expect(result.conflicts).toEqual(['src/x.ts']);
     expect(calls.some((c) => c.includes('merge') && c.includes('--abort'))).toBe(true);
     const abortCall = callsWithOpts.find(

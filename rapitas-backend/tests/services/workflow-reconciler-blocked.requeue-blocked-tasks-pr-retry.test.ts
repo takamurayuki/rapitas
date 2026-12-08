@@ -9,6 +9,7 @@ import {
   mockPrisma,
   recordTransition,
   attemptPrOnlyRecovery,
+  prFailureRows,
   NOW,
 } from '../helpers/workflow-reconciler-blocked-mocks';
 
@@ -174,5 +175,67 @@ describe('requeueBlockedTasks 回帰（受入基準2・4）', () => {
 
     expect(attemptPrOnlyRecovery).toHaveBeenCalledTimes(1);
     expect(retried).toBe(1);
+  });
+});
+
+describe('同じ理由の PR 未作成はくり返さない（task 1862）', () => {
+  const NOT_CREATED = 'verify_pr_not_created';
+  const LIGHT = 'verify_pr_retry_lightweight';
+  const arm = (counts: Record<string, number>) => {
+    mockPrisma.task.findMany.mockResolvedValue([{ id: 1654, workflowStatus: 'verify_done' }]);
+    mockPrisma.workflowTransition.count.mockImplementation((args: unknown) =>
+      Promise.resolve(counts[(args as { where: { cause: string } }).where.cause] ?? 0),
+    );
+  };
+  const untouched = () => {
+    expect(mockPrisma.task.update).not.toHaveBeenCalled();
+    expect(recordTransition).not.toHaveBeenCalled();
+  };
+
+  test('same reason skips retry and full reset', async () => {
+    arm({ [NOT_CREATED]: 1 });
+    mockPrisma.workflowTransition.findMany.mockResolvedValue(
+      prFailureRows([NOT_CREATED, 'task_retried', NOT_CREATED]),
+    );
+
+    expect(await requeueBlockedTasks(NOW)).toBe(0);
+    expect(attemptPrOnlyRecovery).not.toHaveBeenCalled();
+    untouched();
+  });
+
+  test('a lightweight retry that fails the same way never falls back to a full reset', async () => {
+    arm({ [NOT_CREATED]: 1 });
+    // The retry itself writes the lightweight row, so it appears only after the call.
+    mockPrisma.workflowTransition.findMany.mockImplementation(() =>
+      Promise.resolve(
+        prFailureRows(
+          attemptPrOnlyRecovery.mock.calls.length > 0 ? [NOT_CREATED, LIGHT] : [NOT_CREATED],
+        ),
+      ),
+    );
+
+    expect(await requeueBlockedTasks(NOW)).toBe(0);
+    expect(attemptPrOnlyRecovery).toHaveBeenCalledTimes(1);
+    untouched();
+  });
+
+  test('two writers of one attempt still get their one lightweight retry', async () => {
+    arm({ [NOT_CREATED]: 2 });
+    mockPrisma.workflowTransition.findMany.mockResolvedValue(
+      prFailureRows([NOT_CREATED, NOT_CREATED]),
+    );
+    attemptPrOnlyRecovery.mockResolvedValue('held');
+
+    expect(await requeueBlockedTasks(NOW)).toBe(1);
+    expect(attemptPrOnlyRecovery).toHaveBeenCalledTimes(1);
+  });
+
+  test('an unreadable history leaves the task untouched', async () => {
+    arm({ [NOT_CREATED]: 1 });
+    mockPrisma.workflowTransition.findMany.mockRejectedValue(new Error('db down'));
+
+    expect(await requeueBlockedTasks(NOW)).toBe(0);
+    expect(attemptPrOnlyRecovery).not.toHaveBeenCalled();
+    untouched();
   });
 });
