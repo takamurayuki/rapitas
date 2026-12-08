@@ -317,3 +317,6 @@ services/workflow/phase-output-validator.verify-contradiction.test.ts
 services/workflow/repair-cause.claim-unreadable.test.ts
 services/agents/verification/unresolved-review-findings.test.ts
 services/workflow/jury-wait/jury-wait-resume.test.ts
+
+# Task 1877: stale CI repair reservations (decision table).
+services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts

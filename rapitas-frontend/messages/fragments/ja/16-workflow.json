@@ -165,7 +165,10 @@
         "verifyPrNotCreated": "検証は通過しましたがPRが作成されませんでした。GitHub連携やcommit漏れを確認してください。",
         "verifyValidationFailed": "検証内容に自己矛盾・不備があり、自動修復の上限に達しました。verify.mdを確認してください。",
         "verifyNoChanges": "検証は通過しましたが実装による変更が検出されませんでした。",
-        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。"
+        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。",
+        "ciRepairStalePrMerged": "PRはマージ済みのため、CI修正の予約を取り消しました。結果を確認してください。",
+        "ciRepairStaleHeadChanged": "待っている間にPRの先頭が変わり検査が通ったため、CI修正の予約を取り消しました。未検証の変更を確認してください。",
+        "ciRepairStaleUnconfirmed": "PRの状態を60分確認できないため、CI修正の予約を取り消しました。PRを確認してください。"
       },
       "verifyDone": "検証完了"
     },

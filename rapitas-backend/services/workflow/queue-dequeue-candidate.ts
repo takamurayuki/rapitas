@@ -184,6 +184,12 @@ export async function tryDequeueCandidate(
     return null;
   }
 
+  // Task 1877: the PR may have moved on while this repair held no slot.
+  if (candidate.result?.includes('"slotReturned"')) {
+    const stale = await import('./auto-run/ci-wait/ci-repair-stale-reservation');
+    if (!(await stale.mayClaimReturnedRepair(prisma as never, candidate.id))) return null;
+  }
+
   const updated = await acquireDequeueCandidate(
     candidate,
     deps,

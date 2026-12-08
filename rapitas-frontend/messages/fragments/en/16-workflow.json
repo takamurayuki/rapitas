@@ -165,7 +165,10 @@
         "verifyPrNotCreated": "Verify passed but no PR was created. Check the GitHub integration and for missing commits.",
         "verifyValidationFailed": "The verify content was self-contradictory or incomplete and hit the auto-repair limit. Check verify.md.",
         "verifyNoChanges": "Verify passed but no code changes were detected from the implementation.",
-        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked."
+        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked.",
+        "ciRepairStalePrMerged": "The PR is already merged, so the queued CI repair was cancelled. Check the result.",
+        "ciRepairStaleHeadChanged": "The PR head changed and its checks passed while the CI repair waited, so the repair was cancelled. Review the unverified changes.",
+        "ciRepairStaleUnconfirmed": "The PR state could not be confirmed for 60 minutes, so the queued CI repair was cancelled. Check the PR."
       },
       "verifyDone": "Verified"
     },

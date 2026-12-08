@@ -264,30 +264,6 @@ export async function finishRepairImplementation(
   return true;
 }
 
-export async function findResumeCandidate(tx: Prisma.TransactionClient, themeId: number) {
-  const items = await tx.workflowQueueItem.findMany({
-    where: { themeId, status: 'queued', result: { contains: '"ciRepairYield"' } },
-    orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
-  });
-  for (const item of items) {
-    const entry = yieldOf(item);
-    if (!entry || !(await canResumeYield(tx, entry))) continue;
-    const { dependenciesReady } = await import('../../queue-dequeue-candidate');
-    const task = await tx.task.findUnique({ where: { id: item.taskId } });
-    if (
-      !task ||
-      !['todo', 'in-progress'].includes(task.status) ||
-      task.workflowDisabled ||
-      task.haltReason ||
-      (task.workflowStatus ?? 'draft') !== entry.phase ||
-      !(await dependenciesReady(tx, item, task.parentId))
-    )
-      continue;
-    return item;
-  }
-  return null;
-}
-
 export function replaceableReservation(capacity: Capacity, taskId: number) {
   const busy = new Set(capacity.running.map((item) => item.taskId));
   if (capacity.global.has(taskId) && capacity.local.has(taskId)) return undefined;
