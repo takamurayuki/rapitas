@@ -39,14 +39,14 @@
     },
     "verifyReview": {
       "pending": "差分レビュー中",
-      "checking": "完了前の検査中",
+      "checking": "PR 準備中",
       "held": "差分レビュー保留",
-      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると完了前の検査に進みます",
+      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると PR の準備に進みます",
       "checkingTooltip": "差分レビューは合格しました。機械の検査（lint・型検査・テスト）を進めています",
       "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています",
-      "syncing": "develop の取り込みと再検査中",
+      "syncing": "PR 準備中",
       "syncingTooltip": "develop の最新を取り込み、取り込んだあとのコードを検査し直しています",
-      "publishing": "PR の作成中",
+      "publishing": "PR 作成中",
       "publishingTooltip": "ブランチを送り、PR を作っています"
     },
     "progress": {
