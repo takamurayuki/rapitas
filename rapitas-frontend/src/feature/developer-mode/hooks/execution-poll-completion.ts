@@ -8,6 +8,7 @@
 
 import { type ExecutionStreamState, trimLogs } from './execution-stream-types';
 import { logger, type PollRefs } from './execution-poll-shared';
+import { verifyCompletionText } from './execution-poll-verify-stages';
 
 /** Translator function shape accepted by the poll-completion handlers. */
 export type PollTranslate = (key: string, params?: Record<string, string | number>) => string;
@@ -239,6 +240,7 @@ export function handleCompleted(
     completionMessage =
       '\n' + (phaseKey ? t(phaseKey) : t('workflowPhase.default', { mode: sessionMode })) + '\n';
   }
+  completionMessage = verifyCompletionText(data, t('completedLog')) ?? completionMessage;
 
   // When the whole task has finished AND an auto-PR was created, surface it in
   // the log — the run previously ended at "[調査完了]…次のフェーズへ" with no

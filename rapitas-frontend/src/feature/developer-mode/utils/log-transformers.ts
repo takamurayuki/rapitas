@@ -19,6 +19,7 @@ import {
 } from './log-display-utils';
 import { mergeSuccessResults } from './log-result-merge';
 import { orderSelfVerificationResults } from './log-self-verification-order';
+import { rephraseVerifierResults } from './log-verifier-result';
 
 // Narrative preview cap — roughly three wrapped lines in the viewer; the full
 // passage stays available via `detail` (click-to-expand).
@@ -217,7 +218,9 @@ export function transformLogsToSimple(
   // NOTE: Task 1582 — 「実行完了」 is held behind the self-verification verdict.
   // Ordering runs BEFORE the merge so the merged completion lands after the verdict.
   const tokens = collapseMarkdownBlocks(
-    mergeSuccessResults(orderSelfVerificationResults(splitLogsIntoLines(logs))),
+    rephraseVerifierResults(
+      mergeSuccessResults(orderSelfVerificationResults(splitLogsIntoLines(logs))),
+    ),
   );
   const entries: UserFriendlyLogEntry[] = [];
   for (const token of tokens) {

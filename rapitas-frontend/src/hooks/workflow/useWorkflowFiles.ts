@@ -6,7 +6,10 @@ import type { WorkflowFile, WorkflowStatus, WorkflowPathInfo } from '@/types';
 import { API_BASE_URL } from '@/utils/api';
 import { sharedEventSource } from '@/lib/sse/shared-event-source';
 import { isPollHidden, resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
-import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
+import type {
+  VerifyReviewState,
+  VerifyStopState,
+} from '@/components/workflow/viewer/verify-review';
 
 /**
  * SSE events that mean this task's workflow files or status may have changed:
@@ -17,8 +20,8 @@ import type { VerifyReviewState } from '@/components/workflow/viewer/verify-revi
 const WORKFLOW_CHANGE_EVENTS = ['phase_transition', 'item_update', 'task_updated'] as const;
 
 /**
- * Refresh interval while `in_progress`: a review starts and ends without a
- * broadcast and without a status change (task 1688).
+ * Refresh interval while `in_progress`, or while a post-verify stage runs after
+ * `verify_done`: both start and end without a broadcast (task 1688).
  */
 const REVIEW_REFRESH_MS = 10_000;
 
@@ -59,6 +62,7 @@ export function useWorkflowFiles(taskId: number | null) {
   const [workflowStatus, setWorkflowStatus] = useState<WorkflowStatus | null>(null);
   const [workflowPath, setWorkflowPath] = useState<WorkflowPathInfo | null>(null);
   const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
+  const [verifyStop, setVerifyStop] = useState<VerifyStopState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInitialFetch = useRef(true);
@@ -101,6 +105,7 @@ export function useWorkflowFiles(taskId: number | null) {
         setWorkflowStatus(data.workflowStatus || null);
         setWorkflowPath(data.path || null);
         setVerifyReview(data.verifyReview ?? null);
+        setVerifyStop(data.verifyStop ?? null);
       } catch (err) {
         setError(err instanceof Error ? err.message : t('useWorkflowFiles.fetchFailed'));
       } finally {
@@ -120,6 +125,7 @@ export function useWorkflowFiles(taskId: number | null) {
     setWorkflowStatus(null);
     setWorkflowPath(null);
     setVerifyReview(null);
+    setVerifyStop(null);
     fetchFiles();
     const pending = pendingTasks.current;
     return () => {
@@ -150,8 +156,10 @@ export function useWorkflowFiles(taskId: number | null) {
 
   const hidden = usePollHidden();
   const wasHidden = useRef(false);
+  const needsRefresh =
+    workflowStatus === 'in_progress' || (workflowStatus === 'verify_done' && !!verifyReview);
   useEffect(() => {
-    if (workflowStatus !== 'in_progress') return;
+    if (!needsRefresh) return;
     // Return from the background: catch up now instead of at the next tick.
     if (wasHidden.current && !hidden) void fetchFiles();
     wasHidden.current = hidden;
@@ -162,7 +170,7 @@ export function useWorkflowFiles(taskId: number | null) {
       resolvePollInterval(REVIEW_REFRESH_MS, hidden),
     );
     return () => clearInterval(timer);
-  }, [workflowStatus, fetchFiles, hidden]);
+  }, [needsRefresh, fetchFiles, hidden]);
 
   const hasAnyFile = useMemo(() => {
     if (!files) return false;
@@ -176,6 +184,7 @@ export function useWorkflowFiles(taskId: number | null) {
     workflowStatus,
     workflowPath,
     verifyReview,
+    verifyStop,
     isLoading,
     error,
     refetch: fetchFiles,

@@ -10,7 +10,13 @@ describe('verify review: the checks after a passed diff review', () => {
   });
 
   it('has a tone for every state the backend can send', () => {
-    expect(Object.keys(VERIFY_REVIEW_TONE).sort()).toEqual(['checking', 'held', 'pending']);
+    expect(Object.keys(VERIFY_REVIEW_TONE).sort()).toEqual([
+      'checking',
+      'held',
+      'pending',
+      'publishing',
+      'syncing',
+    ]);
   });
 
   it.each([

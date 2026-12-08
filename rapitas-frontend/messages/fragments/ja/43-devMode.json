@@ -885,6 +885,44 @@
         "todo": "未着手",
         "waiting": "待機中",
         "success": "成功"
+      },
+      "verifyStage": {
+        "heading": "完了前の処理を進めています",
+        "started": "{stage}を開始しました",
+        "ended": "{stage}: {result}",
+        "endedDetail": "{stage}: {result}（{detail}）",
+        "endedGate": "{stage}: {result}（{duration}、{gate}）",
+        "seconds": "{seconds}秒",
+        "minutes": "{minutes}分{seconds}秒",
+        "stoppedAt": "{stage}で停止しました: {reason}",
+        "stoppedNoReason": "{stage}で停止しました",
+        "cutOff": "{stage}の途中で途切れました",
+        "awaitingCi": "CI の通過とマージを待っています",
+        "verifierRunEnded": "検証役の実行が終了",
+        "name": {
+          "diff_review": "差分レビュー",
+          "pre_save_check": "保存前の確認",
+          "local_commit": "コミット",
+          "harness_sync": "検査の仕組みの更新取り込み",
+          "verification_gate": "完了前の検査",
+          "base_sync": "develop の取り込み",
+          "base_sync_gate": "取り込み後の検査",
+          "reverification_gate": "再検査",
+          "push": "プッシュ",
+          "pr_creation": "PR の作成"
+        },
+        "result": {
+          "passed": "合格",
+          "failed": "失敗",
+          "stopped": "停止",
+          "held": "保留",
+          "skipped": "対象外",
+          "interrupted": "途切れ"
+        },
+        "gate": {
+          "reused": "結果の使い回し",
+          "ran": "走らせ直し"
+        }
       }
     }
   }
