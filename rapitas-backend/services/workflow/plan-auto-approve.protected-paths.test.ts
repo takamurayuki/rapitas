@@ -242,6 +242,24 @@ describe.each(ROUTES)('%sの自動承認は広い宣言を保留する', (_route
 
   test.each(UNNAMED.glob)('? と波括弧の glob は保留する: %s', expectHeld);
 
+  test.each([
+    'services/agents/verification/generated.v1',
+    'services/agents/verification/cache.d',
+    '.github/workflows/generated.v1',
+    '.husky/hooks.d',
+    '.husky/_',
+  ])('ドットを含むディレクトリは名指しにせず保留する: %s', expectHeld);
+
+  test.each([
+    '.github/workflows/ci.yml',
+    'services/agents/verification/x.d.ts',
+    'scripts/primary-guard-hook.test.cjs',
+    '.husky/pre-push',
+  ])('既知の拡張子とフック名の名指しは承認する: %s', async (file) => {
+    planContent = declared([file]);
+    expect(await approve()).toBe(true);
+  });
+
   test.each([PROTECTED, '.husky/pre-commit', 'rapitas-backend/.husky/commit-msg'])(
     '拡張子の無いフックは名指しとして扱う: %s',
     async (file) => {

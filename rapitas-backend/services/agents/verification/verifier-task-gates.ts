@@ -7,7 +7,8 @@
  * (file-size limit, task 1602); does not run lint, tsc or tests.
  */
 import { parsePlanDeclaration } from '../../workflow/plan-deviation/declaration-parser';
-import { matchesAnyPattern, normalizePath } from '../../workflow/plan-deviation/glob-match';
+import { normalizePath } from '../../workflow/plan-deviation/glob-match';
+import { declarationCovers } from '../../workflow/protected-declaration-scope';
 import { isCoverageExempt, isCoverageTestFile } from './coverage-test-files';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from './verification-check-types';
 
@@ -116,7 +117,7 @@ export function tamperCheck(
       // A declaration may be package-relative; no other suffix of the path counts.
       const full = normalizePath(file);
       const inPackage = full.replace(/^rapitas-[^/]+\//, '');
-      return matchesAnyPattern(full, declared) || matchesAnyPattern(inPackage, declared);
+      return declared.some((d) => declarationCovers(full, d) || declarationCovers(inPackage, d));
     }
     const f = norm(file);
     return plan.some((p) => f === p || f.endsWith(`/${p}`) || p.endsWith(`/${f}`) || f.includes(p));

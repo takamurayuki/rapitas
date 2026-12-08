@@ -26,9 +26,13 @@ const TARGETS = [
 const COMPARED = TARGETS.flatMap((target) => [target, `rapitas-backend/${target}`]);
 
 const GLOB_RE = /[*?{]/;
-/** Git hooks are the protected files that carry no extension; `_` is a directory. */
-const HOOK_FILE_RE = /(^|\/)\.husky\/(?!_$)[^/]+$/;
-const EXTENSION_RE = /^.+\.[^.]+$/;
+// NOTE: Listed, not "anything after a dot": `generated.v1` or `hooks.d` is a
+// directory, and calling it a file skipped the human approval. An unlisted
+// extension is only held, so a missing entry costs one approval.
+const FILE_NAME_RE = /^.+\.(ts|tsx|js|jsx|cjs|mjs|json|ya?ml|prisma|md|txt|sh|sql|toml|snap)$/;
+/** Git hooks are the protected files that carry no extension. */
+const HOOK_FILE_RE =
+  /(^|\/)\.husky\/(applypatch-msg|pre-applypatch|post-applypatch|pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit|pre-rebase|post-checkout|post-merge|pre-push|pre-auto-gc|post-rewrite)$/;
 
 /** The boundary the tamper check matches with: `/` separators, no leading `/`. */
 const bounded = (path: string) => normalizePath(path).replace(/^\/+/, '');
@@ -73,5 +77,19 @@ export function isParentOfProtectedTarget(raw: string): boolean {
 export function namesOneFile(raw: string): boolean {
   const path = bounded(raw);
   if (GLOB_RE.test(path) || path.endsWith('/')) return false;
-  return EXTENSION_RE.test(path.slice(path.lastIndexOf('/') + 1)) || HOOK_FILE_RE.test(path);
+  return FILE_NAME_RE.test(path.slice(path.lastIndexOf('/') + 1)) || HOOK_FILE_RE.test(path);
+}
+
+/**
+ * Whether a declaration entry covers a changed path. A single named file covers
+ * only itself: the approval hold lets it through, so a directory that happens to
+ * carry a file-like name must cover nothing under it.
+ *
+ * @param file - Changed path. / 変更されたパス
+ * @param entry - Declared entry. / 宣言の項目
+ * @returns True when the entry covers the path. / 覆えば true
+ */
+export function declarationCovers(file: string, entry: string): boolean {
+  if (namesOneFile(entry)) return bounded(file) === bounded(entry);
+  return matchesAnyPattern(file, [entry]);
 }

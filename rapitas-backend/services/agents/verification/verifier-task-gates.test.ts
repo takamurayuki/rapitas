@@ -85,6 +85,30 @@ describe('tamperCheck — a declaration with files is the only source', () => {
   });
 });
 
+describe('tamperCheck — a declared single file never covers what is under it', () => {
+  // A directory may be named like a file; the approval hold lets such an entry
+  // through as one file, so it must not allow anything below it.
+  test.each([
+    ['services/agents/verification/fixtures.ts', 'services/agents/verification/fixtures.ts/x.ts'],
+    ['services/agents/verification/data.json', 'services/agents/verification/data.json/x.ts'],
+    ['.github/workflows/ci.yml', '.github/workflows/ci.yml/extra.yml'],
+    ['.husky/pre-commit', '.husky/pre-commit/run'],
+  ])('名指しの宣言は配下を許さない: %s', (entry, below) => {
+    expect(tamperCheck([below], [], declaring(entry))?.ok).toBe(false);
+    expect(tamperCheck([entry], [], declaring(entry))?.ok).toBe(true);
+  });
+
+  // These are held for a person, so an approved plan may work below them.
+  test.each([
+    ['services/agents/verification/generated.v1', 'services/agents/verification/generated.v1/x.ts'],
+    ['services/agents/verification/cache.d', 'services/agents/verification/cache.d/x.ts'],
+    ['.github/workflows/generated.v1', '.github/workflows/generated.v1/ci.yml'],
+    ['.husky/hooks.d', '.husky/hooks.d/pre-commit'],
+  ])('ディレクトリの宣言は配下を覆う: %s', (entry, below) => {
+    expect(tamperCheck([below], [], declaring(entry))?.ok).toBe(true);
+  });
+});
+
 describe('tamperCheck — without a usable declaration the body rule is unchanged', () => {
   test.each([
     ['no fence', BODY],
