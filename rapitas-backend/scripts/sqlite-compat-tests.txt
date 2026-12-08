@@ -164,3 +164,9 @@ services/workflow/auto-run/task-execution-sessions.query-plan.sqlite.test.ts
 config/execution-session-index.sqlite.test.ts
 # Task 1852: task 1732 reproduction with the real shared client in child processes
 tests/setup/sqlite-schema-skew.sqlite.test.ts
+# Task 1654: auto-answer of unanswered questions
+services/workflow/question-timeout/question-hold-writers.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-dedicated.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-file-split-choices.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-file-split.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-real.test.ts

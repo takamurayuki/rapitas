@@ -41,6 +41,7 @@ import { resolveForbiddenChangePlanHold } from '../forbidden-change-plan-hold';
 import { isManualPlanApprovalHeld } from '../plan-auto-approve';
 import { isAutoResumablePauseStatus, narrowAutoRunStatus } from './theme-auto-run-types';
 import { releaseThemeSlot } from './parallel/theme-active-set';
+import { isExcludedByOperator } from '../question-timeout/question-hold-record';
 import type { ApprovalParkHooks } from './auto-run-release-awaiting-approval';
 
 const log = createLogger('workflow:approval-pause-release');
@@ -154,7 +155,8 @@ export async function resolveApprovalPauseFacts(
   return {
     pauseStatus,
     planApproved,
-    autoRunExcluded: !!task?.autoRunExcluded,
+    // A question hold alone is not the operator's "do not select" (task 1654).
+    autoRunExcluded: await isExcludedByOperator(prisma, taskId, !!task?.autoRunExcluded),
     forbiddenChangeHeld: !!forbiddenHold,
     manualRejectionHeld,
     planCreated: task?.workflowStatus === 'plan_created',

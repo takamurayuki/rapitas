@@ -20,6 +20,7 @@ const sendAIMessage = mock(async () => ({ content: aiReply, tokensUsed: 1 }));
 mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage }));
 mock.module('../workflow-file-utils', () => ({
   readWorkflowFile: async () => question,
+  archiveWorkflowFile: async () => {},
   writeWorkflowFile: async (_t: number, _f: string, content: string) => content,
 }));
 mock.module('../../task/task-resolver', () => ({
@@ -276,7 +277,8 @@ describe('answers that must not approve', () => {
   test('a system actor picking keep', async () => {
     await pause();
 
-    await answer('keep', { actor: 'system' });
+    // Task 1654: a system answer to this question needs the timeout pass's own payload.
+    await expect(answer('keep', { actor: 'system' })).rejects.toThrow('推奨を選んでください');
 
     expect(causes()).not.toContain('auto_approve_plan');
     expect(db.state.task.workflowStatus).not.toBe('plan_approved');
