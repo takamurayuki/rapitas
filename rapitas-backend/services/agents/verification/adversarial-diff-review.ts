@@ -169,7 +169,15 @@ export async function reviewDiffAdversarially(params: {
     // only on a disagreement, shown only the disputed findings.
     const run = await runTwoSeatJury(
       prompt,
-      { taskTitle, acceptanceCriteria, planContent, diffText },
+      // worktreePath and the file list feed the verifier's code excerpts.
+      {
+        taskTitle,
+        acceptanceCriteria,
+        planContent,
+        diffText,
+        worktreePath,
+        changedFiles: seen.changedFiles,
+      },
       // A dry run records nothing, so it never enters the light-seat route.
       { taskId, ...(suppressEventLog ? {} : { diff: { files: diff, diffFingerprint } }) },
     );
