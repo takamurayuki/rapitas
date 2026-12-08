@@ -37,10 +37,10 @@ describe('live evaluation control fixtures', () => {
     const full = FIXTURES.find((f) => f.name === 'adequate-plan-full-truncated')!;
     // Mirrors ARTIFACT_MAX_CHARS (phase-critic.input.ts) — asserted by value, not
     // imported, since it is a private module constant. AC1: the truncated
-    // flag alone does not prove the fixtures actually straddle the 40000
+    // flag alone does not prove the fixtures actually straddle the 100000
     // threshold; this pins the underlying .length so a future padding
     // regression (task 911 supervisor measurement 2026-09-09) fails loudly.
-    const TRUNCATION_THRESHOLD = 40_000;
+    const TRUNCATION_THRESHOLD = 100_000;
     expect(short.content.length).toBeLessThan(TRUNCATION_THRESHOLD);
     expect(full.content.length).toBeGreaterThan(TRUNCATION_THRESHOLD);
     expect(buildCriticUserMessage(short.content, short.context).truncated).toBe(false);
@@ -208,15 +208,15 @@ describe('buildCriticUserMessage', () => {
     expect(truncated).toBe(false);
   });
 
-  it('bounds every section (taskBrief 3k / AC 4k / reference 8k / reasons 8 / artifact 40k) without silently dropping the tail', () => {
-    const artifact = `HEAD${'a'.repeat(45_000)}TAIL`;
+  it('bounds every section (taskBrief 20k / AC 12k / reference 8k / reasons 8 / artifact 100k) without silently dropping the tail', () => {
+    const artifact = `HEAD${'a'.repeat(105_000)}TAIL`;
     const { message, truncated } = buildCriticUserMessage(artifact, {
-      taskBrief: 'b'.repeat(5000),
+      taskBrief: 'b'.repeat(25_000),
       referenceArtifact: 'c'.repeat(10000),
       priorReasons: Array.from({ length: 12 }, (_, i) => `r${i}`),
     });
     expect(truncated).toBe(true);
-    expect(message).not.toContain('b'.repeat(3001));
+    expect(message).not.toContain('b'.repeat(20_001));
     expect(message).not.toContain('c'.repeat(8001));
     expect(message).toContain('- r7');
     expect(message).not.toContain('- r8');
@@ -225,29 +225,47 @@ describe('buildCriticUserMessage', () => {
     expect(message).toContain('TAIL');
   });
 
-  it('keeps an artifact of exactly 40,000 chars whole and cuts at 40,001', () => {
-    const exact = buildCriticUserMessage('a'.repeat(40_000));
+  it('keeps an artifact of exactly 100,000 chars whole and cuts at 100,001', () => {
+    const exact = buildCriticUserMessage('a'.repeat(100_000));
     expect(exact.truncated).toBe(false);
     expect(exact.requirementsOrArtifactTruncated).toBe(false);
-    expect(exact.message).toContain('a'.repeat(40_000));
-    const over = buildCriticUserMessage('a'.repeat(40_001));
+    expect(exact.message).toContain('a'.repeat(100_000));
+    const over = buildCriticUserMessage('a'.repeat(100_001));
     expect(over.truncated).toBe(true);
     expect(over.requirementsOrArtifactTruncated).toBe(true);
   });
 
+  it('keeps the brief and criteria whole at their caps and cuts one char over', () => {
+    // The criteria cap counts the "- " prefix added to each entry.
+    const sections = [
+      (extra: number) => ({ taskBrief: 'b'.repeat(20_000 + extra) }),
+      (extra: number) => ({ acceptanceCriteria: ['c'.repeat(11_998 + extra)] }),
+    ];
+    for (const section of sections) {
+      const exact = buildCriticUserMessage('x', section(0));
+      expect(exact.truncated).toBe(false);
+      expect(exact.requirementsOrArtifactTruncated).toBe(false);
+      const over = buildCriticUserMessage('x', section(1));
+      expect(over.truncated).toBe(true);
+      expect(over.requirementsOrArtifactTruncated).toBe(true);
+    }
+  });
+
   it('stays under the CLI prompt limit with every section at its cap', () => {
-    const { message } = buildCriticUserMessage('あ'.repeat(40_000), {
-      taskBrief: 'あ'.repeat(3000),
-      acceptanceCriteria: ['あ'.repeat(3998)],
+    const { message, truncated } = buildCriticUserMessage('あ'.repeat(100_000), {
+      taskBrief: 'あ'.repeat(20_000),
+      acceptanceCriteria: ['あ'.repeat(11_998)],
       referenceArtifact: 'あ'.repeat(8000),
+      reportBody: 'あ'.repeat(8000),
       priorReasons: Array.from({ length: 8 }, () => 'あ'.repeat(500)),
     });
     const system = lensSystemPrompt('plan', { name: 'acceptance', angle: 'x' });
+    expect(truncated).toBe(false);
     expect(estimateTokens(message + system)).toBeLessThan(DEFAULT_MAX_PROMPT_TOKENS);
   });
 
   it('prepends the truncation warning banner only when a section was actually truncated', () => {
-    const truncatedMsg = buildCriticUserMessage('a'.repeat(45_000)).message;
+    const truncatedMsg = buildCriticUserMessage('a'.repeat(105_000)).message;
     const untruncatedMsg = buildCriticUserMessage('short').message;
     expect(truncatedMsg.startsWith('⚠️')).toBe(true);
     expect(untruncatedMsg.startsWith('⚠️')).toBe(false);
