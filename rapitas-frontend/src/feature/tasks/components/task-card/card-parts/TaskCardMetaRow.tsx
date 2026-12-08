@@ -11,11 +11,12 @@ import { Tag, Clock } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { Task } from '@/types';
 import { getIconComponent } from '@/components/category/icon-data';
-import { getLabelsArray, hasLabels } from '@/utils/labels';
+import { getUserLabels } from '@/utils/labels';
 import { formatDate } from '@/utils/date';
 import type { TaskCardHook } from '../useTaskCard';
 import TaskCardSubtaskProgress from '../TaskCardSubtaskProgress';
 import TaskCardAutoRunQueueBadge from '../TaskCardAutoRunQueueBadge';
+import TaskCardSupervisorPickBadge from '../TaskCardSupervisorPickBadge';
 import { TaskIdChip } from '../../task-id/TaskIdChip';
 
 interface TaskCardMetaRowProps {
@@ -30,6 +31,8 @@ interface TaskCardMetaRowProps {
  */
 export function TaskCardMetaRow({ task, tc }: TaskCardMetaRowProps) {
   const t = useTranslations('task');
+  // The supervisor pick has its own named badge; counting it here showed a bare tag icon.
+  const userLabels = getUserLabels(task.labels);
 
   return (
     // Subtask progress + meta badges
@@ -57,6 +60,7 @@ export function TaskCardMetaRow({ task, tc }: TaskCardMetaRowProps) {
         </span>
       )}
       <TaskCardAutoRunQueueBadge task={task} isExecuting={Boolean(tc.executionElapsed)} />
+      <TaskCardSupervisorPickBadge labels={task.labels} />
       {tc.localSubtasks.length > 0 && (
         <TaskCardSubtaskProgress
           subtasks={tc.localSubtasks}
@@ -113,12 +117,12 @@ export function TaskCardMetaRow({ task, tc }: TaskCardMetaRowProps) {
             )}
           </span>
         </>
-      ) : hasLabels(task.labels) ? (
+      ) : userLabels.length > 0 ? (
         <>
           <span className="text-zinc-300 dark:text-zinc-700">•</span>
           <span className="inline-flex items-center gap-0.5 shrink-0">
             <Tag className="w-3 h-3" />
-            {getLabelsArray(task.labels).length}
+            {userLabels.length}
           </span>
         </>
       ) : null}
