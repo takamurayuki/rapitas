@@ -1,5 +1,13 @@
+/**
+ * encryption-key-resolver tests
+ *
+ * Covers key resolution, and how the result of a child process is read: only the
+ * marked line counts, and an unreadable run reports both streams with key values
+ * redacted. Does not cover keychain failure modes (see keyring-guard tests).
+ */
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test';
-import { closeSync, openSync } from 'fs';
+import { closeSync, mkdtempSync, openSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import { KEYRING_FD_LIMIT } from './keyring-guard';
 
@@ -24,48 +32,123 @@ const RESOLVER_PATH = join(import.meta.dir, 'encryption-key-resolver.ts');
 /** Prefix of the child's result line; the resolver's log lines share its stdout. */
 const RESULT_MARK = 'RESOLVED_KEY_RESULT ';
 
+/** What a finished child process left behind. */
+interface ChildRun {
+  exitCode: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Payload of the marked line; `home` is the child's os.homedir(). */
+interface ChildResult {
+  key: string;
+  source: string | null;
+  home?: string;
+}
+
 /**
- * Read the marked result line from the child's stdout. Not the last line: the
- * logger writes asynchronously, so a log line can be flushed after the result.
+ * Hide key values before child output reaches a test log.
  *
- * @param stdout - The child's whole stdout / 子プロセスの標準出力
- * @returns The resolved key and its source / 解決したキーとその出所
- * @throws {Error} When no result line was printed / 結果の行が無いとき
+ * @param text - Text that may carry a key / 鍵を含みうる文字列
+ * @returns The text with key values replaced, no lines removed / 鍵の値だけ伏せた文字列
  */
-function readChildResult(stdout: string): { key: string; source: string | null } {
-  const line = stdout.split('\n').find((l) => l.startsWith(RESULT_MARK));
-  if (!line) throw new Error(`no result line in child stdout:\n${stdout}`);
-  return JSON.parse(line.slice(RESULT_MARK.length));
+function redactKeys(text: string): string {
+  return (
+    text
+      // A `key` field cut off mid-value is shorter than 64 digits but still secret.
+      .replace(/("key"\s*:\s*")[0-9a-fA-F]+/g, '$1<redacted-key>')
+      .replace(/[0-9a-fA-F]{64,}/g, '<redacted-key>')
+  );
+}
+
+/**
+ * Read the marked result line from a child run. Not the last line: the logger
+ * writes asynchronously, so a log line can be flushed after the result.
+ *
+ * @param run - The finished child process / 終了した子プロセス
+ * @returns The payload of the first marked line / 最初の目印の行の内容
+ * @throws {Error} On abnormal exit, no marked line, or a marked line that is not
+ * JSON; carries both streams, redacted / 異常終了・目印なし・JSON でないとき
+ */
+function readChildResult(run: ChildRun): ChildResult {
+  const fail = (reason: string): Error =>
+    new Error(
+      redactKeys(
+        `${reason}\nexitCode: ${run.exitCode}\nsignal: ${run.signal}\n` +
+          `--- stdout ---\n${run.stdout}\n--- stderr ---\n${run.stderr}`,
+      ),
+    );
+  if (run.exitCode !== 0) throw fail('child exited abnormally');
+  const line = run.stdout.split('\n').find((l) => l.startsWith(RESULT_MARK));
+  if (!line) throw fail('no result line in child stdout');
+  try {
+    return JSON.parse(line.slice(RESULT_MARK.length));
+  } catch {
+    // The parser's message is dropped on purpose: it can quote part of the key.
+    throw fail('result line is not JSON');
+  }
+}
+
+/**
+ * Run a script in a fresh Bun process and capture both streams.
+ *
+ * @param script - Source passed to `bun -e` / 子で実行するソース
+ * @param env - The child's whole environment / 子の環境変数
+ * @returns Exit status and output / 終了状態と出力
+ */
+function spawnChild(script: string, env: Record<string, string | undefined>): ChildRun {
+  // NOTE: No exit-code assertion here — it failed without showing the child's
+  // output. readChildResult judges the exit code and reports both streams.
+  const run = Bun.spawnSync([process.execPath, '-e', script], {
+    env,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  return {
+    exitCode: run.exitCode,
+    signal: run.signalCode ?? null,
+    stdout: run.stdout.toString(),
+    stderr: run.stderr.toString(),
+  };
 }
 
 /**
  * Resolve the key in a fresh process, so the keyring guard sees that process's
- * descriptors rather than the gate suite's.
+ * descriptors rather than the gate suite's. The child gets a throw-away home so
+ * it never reads or creates the user's real key file.
  *
  * @param envKey - ENCRYPTION_KEY for the child, or undefined to unset it / 子プロセスの ENCRYPTION_KEY
- * @returns The resolved key and its source / 解決したキーとその出所
+ * @returns The child's result and the home it was given / 子の結果と渡したホーム
+ * @throws {Error} When the child's result cannot be read / 子の結果が読めないとき
  */
-function resolveInFreshProcess(envKey: string | undefined): { key: string; source: string | null } {
+function resolveInFreshProcess(envKey: string | undefined): ChildResult & { isolatedHome: string } {
+  // The leading newline keeps the mark at the start of a line even after unterminated output.
   const script = `const { resolveEncryptionKey, getKeySource } = await import(${JSON.stringify(RESOLVER_PATH)});
+const { writeSync } = await import('fs');
+const { homedir } = await import('os');
 const key = resolveEncryptionKey();
-console.log(${JSON.stringify(RESULT_MARK)} + JSON.stringify({ key, source: getKeySource() }));`;
+const result = { key, source: getKeySource(), home: homedir() };
+writeSync(1, '\\n' + ${JSON.stringify(RESULT_MARK)} + JSON.stringify(result) + '\\n');`;
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'key-resolver-'));
   const env: Record<string, string | undefined> = {
     ...process.env,
+    HOME: isolatedHome,
+    USERPROFILE: isolatedHome,
     RAPITAS_KEYCHAIN_SERVICE: 'rapitas-test',
     ENCRYPTION_KEY: envKey,
   };
   if (envKey === undefined) delete env.ENCRYPTION_KEY;
   // Reproduces the gate suite's descriptor pressure in this process; the child must not see it.
   const held: number[] = [];
-  if (process.platform === 'linux') {
-    for (let i = 0; i < KEYRING_FD_LIMIT; i += 1) held.push(openSync('/dev/null', 'r'));
-  }
   try {
-    const run = Bun.spawnSync([process.execPath, '-e', script], { env, stderr: 'pipe' });
-    expect(run.exitCode).toBe(0);
-    return readChildResult(run.stdout.toString());
+    if (process.platform === 'linux') {
+      for (let i = 0; i < KEYRING_FD_LIMIT; i += 1) held.push(openSync('/dev/null', 'r'));
+    }
+    return { ...readChildResult(spawnChild(script, env)), isolatedHome };
   } finally {
     for (const fd of held) closeSync(fd);
+    rmSync(isolatedHome, { recursive: true, force: true });
   }
 }
 
@@ -106,10 +189,12 @@ describe('resolveEncryptionKey / getKeySource', () => {
   // the keyring guard then refuses by design, and these cases failed for
   // unrelated PRs and on develop (2026-12-06, PR #1986).
   test('ignores an ENCRYPTION_KEY of the wrong length and falls through', () => {
-    const { key, source } = resolveInFreshProcess('too-short');
-    expect(key).not.toBe('too-short');
-    expect(key).toHaveLength(64);
+    const { key, source, home, isolatedHome } = resolveInFreshProcess('too-short');
+    // Booleans and lengths only: a failed matcher on `key` itself would print a real key.
+    expect(key === 'too-short').toBe(false);
+    expect(key.length).toBe(64);
     expect(source).not.toBe('env');
+    expect(home).toBe(isolatedHome);
   });
 
   test('caches the resolved key across repeated calls', () => {
@@ -130,19 +215,98 @@ describe('resolveEncryptionKey / getKeySource', () => {
     expect(second).toBe('e'.repeat(64));
   });
 
-  test('the child result is read even when a log line is flushed after it', () => {
-    // The logger writes asynchronously, so "Generated new key" can land after the
-    // result; reading the last line then failed in CI with "Expected ']'" (2026-12-07).
-    const stdout = [
-      `${RESULT_MARK}{"key":"${'a'.repeat(64)}","source":"generated"}`,
-      '[2026-12-07 09:01:13.900] INFO (encryption-key-resolver): Generated new key',
-      '',
-    ].join('\n');
-    expect(readChildResult(stdout)).toEqual({ key: 'a'.repeat(64), source: 'generated' });
+  test('always resolves to a 64-hex-char key even with no env override', () => {
+    const { key, home, isolatedHome } = resolveInFreshProcess(undefined);
+    expect(/^[0-9a-f]{64}$/.test(key)).toBe(true);
+    expect(home).toBe(isolatedHome);
+  });
+});
+
+// Low-entropy dummies: realistic-looking keys would trip the secret scanner.
+const DUMMY_KEY = 'a'.repeat(64);
+const MARKED = `${RESULT_MARK}{"key":"${DUMMY_KEY}","source":"generated"}`;
+const LOG = '[2026-12-07 09:01:13.900] INFO (encryption-key-resolver): Generated new key';
+
+/** A clean exit with empty streams, overridden per case. */
+function childRun(overrides: Partial<ChildRun>): ChildRun {
+  return { exitCode: 0, signal: null, stdout: '', stderr: '', ...overrides };
+}
+
+/** The failure message of a run that must not be readable. */
+function failureOf(run: ChildRun): string {
+  try {
+    readChildResult(run);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('readChildResult did not fail');
+}
+
+describe('reading the child result', () => {
+  // The logger writes asynchronously, so a log line can land after the result;
+  // reading the last line then failed in CI with "Expected ']'" (2026-12-07).
+  test.each([
+    ['mark only', `${MARKED}\n`],
+    ['log before', `${LOG}\n${MARKED}\n`],
+    ['log after', `${MARKED}\n${LOG}\n`],
+    ['log both', `${LOG}\n${MARKED}\n${LOG}\n`],
+    ['bracket-like noise', `[warn\n{not json\n${MARKED}\n[1,\n{\n`],
+    ['CRLF', `${LOG}\r\n${MARKED}\r\n${LOG}\r\n`],
+    ['first of two marks', `${MARKED}\n${RESULT_MARK}{"key":"second","source":"env"}\n`],
+  ])('reads only the marked line: %s', (_name, stdout) => {
+    expect(readChildResult(childRun({ stdout }))).toEqual({ key: DUMMY_KEY, source: 'generated' });
   });
 
-  test('always resolves to a 64-hex-char key even with no env override', () => {
-    const { key } = resolveInFreshProcess(undefined);
-    expect(key).toMatch(/^[0-9a-f]{64}$/);
+  const noMark = `${LOG}\nsecond log line\n`;
+  const marked = `${LOG}\n${RESULT_MARK}{"source":"env"}\n`;
+  const stderr = 'warning: first\nwarning: second\n';
+  test.each<[string, Partial<ChildRun>]>([
+    ['empty output', {}],
+    ['no marked line', { stdout: noMark, stderr }],
+    ['truncated JSON', { stdout: `${LOG}\n${RESULT_MARK}{"source":"gen\n${LOG}\n`, stderr }],
+    ['non-zero exit with a mark', { exitCode: 3, stdout: marked, stderr }],
+    ['killed by signal', { exitCode: null, signal: 'SIGKILL', stdout: marked, stderr }],
+  ])('fails with both streams: %s', (_name, overrides) => {
+    const run = childRun(overrides);
+    const message = failureOf(run);
+    expect(message).toContain(`exitCode: ${run.exitCode}\nsignal: ${run.signal}\n`);
+    expect(message).toContain(`--- stdout ---\n${run.stdout}`);
+    expect(message).toContain(`--- stderr ---\n${run.stderr}`);
+  });
+
+  const upper = 'A1'.repeat(32);
+  const short = 'b'.repeat(63);
+  test.each<[string, Partial<ChildRun>, string[], string[]]>([
+    ['63 hex', { stdout: `seen ${short}\n` }, [], [`seen ${short}`]],
+    ['64 hex', { stdout: `seen ${DUMMY_KEY}\n` }, [DUMMY_KEY], ['seen <redacted-key>']],
+    ['65 hex', { stderr: `seen ${'c'.repeat(65)}\n` }, ['c'.repeat(8)], ['seen <redacted-key>']],
+    ['uppercase hex', { stderr: `seen ${upper}\n` }, [upper], ['seen <redacted-key>']],
+    [
+      'truncated key field',
+      { stdout: `${RESULT_MARK}{"key":"${'d'.repeat(20)}` },
+      ['d'.repeat(20)],
+      [`${RESULT_MARK}{"key":"<redacted-key>`],
+    ],
+    [
+      'both streams',
+      { exitCode: 1, stdout: `${LOG}\n${MARKED}\n`, stderr: `at ${upper}\ntrace kept\n` },
+      [DUMMY_KEY, upper],
+      [LOG, '"source":"generated"', 'at <redacted-key>\ntrace kept'],
+    ],
+  ])('redacts key values: %s', (_name, overrides, hidden, kept) => {
+    const message = failureOf(childRun(overrides));
+    for (const value of hidden) expect(message).not.toContain(value);
+    for (const text of kept) expect(message).toContain(text);
+  });
+
+  test('a child that exits non-zero fails with its stdout and stderr', () => {
+    const script = `const { writeSync } = await import('fs');
+writeSync(1, 'child stdout line\\n');
+writeSync(2, 'child stderr line ' + 'e'.repeat(64) + '\\n');
+process.exit(3);`;
+    const message = failureOf(spawnChild(script, { ...process.env }));
+    expect(message).toContain('exitCode: 3');
+    expect(message).toContain('child stdout line');
+    expect(message).toContain('child stderr line <redacted-key>');
   });
 });
