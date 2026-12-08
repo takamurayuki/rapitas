@@ -313,4 +313,5 @@ services/workflow/workflow-reconciler-question-auto-answer-scope.test.ts
 services/workflow/verify-claim-criteria.test.ts
 # Task 1866: report deliverable declaration, judged once and walked through the stages.
 services/workflow/report-deliverable/report-declaration.test.ts
+services/workflow/report-deliverable/report-flow.chain.test.ts
 services/workflow/report-deliverable/report-flow.test.ts
