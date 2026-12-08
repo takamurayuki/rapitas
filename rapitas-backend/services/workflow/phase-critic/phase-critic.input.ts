@@ -13,8 +13,9 @@
 // NOTE: The brief, criteria and artifact caps were raised from 3,000 / 4,000 /
 // 40,000 (task 1884). A cut in any of them downgrades a pass to unknown, and all
 // 34 such downgrades in the 7 days to 2026-12-09 had a brief over 3,000 (max
-// 6,369; 4 also had a plan over 40,000, max 47,303). All sections at their cap
-// stay well under the CLI prompt limit (see phase-critic.input.test.ts).
+// 6,369; 4 also had a plan over 40,000, max 47,303). The criteria cap caused
+// none of them (max 1,605) and was raised for headroom. All sections at their
+// cap stay well under the CLI prompt limit (see phase-critic.input.test.ts).
 const TASK_BRIEF_MAX_CHARS = 20_000;
 const REFERENCE_ARTIFACT_MAX_CHARS = 8000;
 const ARTIFACT_MAX_CHARS = 100_000;
