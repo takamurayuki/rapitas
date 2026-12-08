@@ -20,6 +20,7 @@ import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runSqliteProbe } from '../../tests/setup/sqlite-skew-probe';
 
 // Spawning bun, booting Elysia and opening SQLite exceeds the 5s default under
 // suite load on Windows.
@@ -49,16 +50,11 @@ beforeAll(async () => {
   workDir = mkdtempSync(join(tmpdir(), 'workspace-request-'));
   const outPath = join(workDir, 'probe.json');
   const script = join(import.meta.dir, 'workspace-request-probe.ts');
-  const child = Bun.spawn([process.execPath, 'run', script, outPath], {
+  const { out, err, code } = await runSqliteProbe({
+    script,
+    args: [outPath],
     cwd: join(import.meta.dir, '..', '..'),
-    stdout: 'pipe',
-    stderr: 'pipe',
   });
-  const [out, err, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
   if (code !== 0) {
     throw new Error(`probe failed (exit ${code})\nstdout:\n${out}\nstderr:\n${err}`);
   }

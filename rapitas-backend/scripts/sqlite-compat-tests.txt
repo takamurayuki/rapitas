@@ -162,3 +162,5 @@ services/workflow/workflow-stage-limit.verifier.integration.test.ts
 # Task 1843: query plans of the task-scoped AgentExecution reads on a temporary SQLite database
 services/workflow/auto-run/task-execution-sessions.query-plan.sqlite.test.ts
 config/execution-session-index.sqlite.test.ts
+# Task 1852: task 1732 reproduction with the real shared client in child processes
+tests/setup/sqlite-schema-skew.sqlite.test.ts
