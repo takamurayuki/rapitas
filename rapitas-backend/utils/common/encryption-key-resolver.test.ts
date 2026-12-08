@@ -6,7 +6,7 @@
  * redacted. Does not cover keychain failure modes (see keyring-guard tests).
  */
 import { describe, test, expect, afterEach, beforeEach } from 'bun:test';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from 'fs';
+import { closeSync, mkdtempSync, openSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { KEYRING_FD_LIMIT } from './keyring-guard';
@@ -29,11 +29,8 @@ const { resolveEncryptionKey, getKeySource, __resetKeyCache } =
 const originalKey = process.env.ENCRYPTION_KEY;
 const RESOLVER_PATH = join(import.meta.dir, 'encryption-key-resolver.ts');
 
-/** Prefix of the child's result line. */
+/** Prefix of the child's result line; the resolver's log lines share its stdout. */
 const RESULT_MARK = 'RESOLVED_KEY_RESULT ';
-
-/** Env var naming the file the child writes its result to. */
-const RESULT_FILE_ENV = 'KEY_RESOLVER_RESULT_FILE';
 
 /** What a finished child process left behind. */
 interface ChildRun {
@@ -41,8 +38,6 @@ interface ChildRun {
   signal: string | null;
   stdout: string;
   stderr: string;
-  /** Content of the child's result file, when it wrote one. */
-  resultText?: string;
 }
 
 /** Payload of the marked line; `home` is the child's os.homedir(). */
@@ -85,11 +80,8 @@ function readChildResult(run: ChildRun): ChildResult {
       ),
     );
   if (run.exitCode !== 0) throw fail('child exited abnormally');
-  // NOTE: The result file wins over stdout — the logger shares stdout and once
-  // overwrote the start of the result there (CI, 2026-12-08).
-  const source = run.resultText ?? run.stdout;
-  const line = source.split('\n').find((l) => l.startsWith(RESULT_MARK));
-  if (!line) throw fail('no result line from the child');
+  const line = run.stdout.split('\n').find((l) => l.startsWith(RESULT_MARK));
+  if (!line) throw fail('no result line in child stdout');
   try {
     return JSON.parse(line.slice(RESULT_MARK.length));
   } catch {
@@ -103,18 +95,13 @@ function readChildResult(run: ChildRun): ChildResult {
  *
  * @param script - Source passed to `bun -e` / 子で実行するソース
  * @param env - The child's whole environment / 子の環境変数
- * @param resultFile - File the child may write its result to / 子が結果を書くファイル
- * @returns Exit status, output and the result file's content / 終了状態・出力・結果ファイルの内容
+ * @returns Exit status and output / 終了状態と出力
  */
-function spawnChild(
-  script: string,
-  env: Record<string, string | undefined>,
-  resultFile?: string,
-): ChildRun {
+function spawnChild(script: string, env: Record<string, string | undefined>): ChildRun {
   // NOTE: No exit-code assertion here — it failed without showing the child's
   // output. readChildResult judges the exit code and reports both streams.
   const run = Bun.spawnSync([process.execPath, '-e', script], {
-    env: resultFile ? { ...env, [RESULT_FILE_ENV]: resultFile } : env,
+    env,
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -123,7 +110,6 @@ function spawnChild(
     signal: run.signalCode ?? null,
     stdout: run.stdout.toString(),
     stderr: run.stderr.toString(),
-    resultText: resultFile && existsSync(resultFile) ? readFileSync(resultFile, 'utf8') : undefined,
   };
 }
 
@@ -137,16 +123,14 @@ function spawnChild(
  * @throws {Error} When the child's result cannot be read / 子の結果が読めないとき
  */
 function resolveInFreshProcess(envKey: string | undefined): ChildResult & { isolatedHome: string } {
-  // The result goes to its own file: stdout belongs to the resolver's logger.
+  // The leading newline keeps the mark at the start of a line even after unterminated output.
   const script = `const { resolveEncryptionKey, getKeySource } = await import(${JSON.stringify(RESOLVER_PATH)});
-const { writeFileSync } = await import('fs');
+const { writeSync } = await import('fs');
 const { homedir } = await import('os');
 const key = resolveEncryptionKey();
 const result = { key, source: getKeySource(), home: homedir() };
-writeFileSync(process.env.${RESULT_FILE_ENV}, ${JSON.stringify(RESULT_MARK)} + JSON.stringify(result) + '\\n');`;
+writeSync(1, '\\n' + ${JSON.stringify(RESULT_MARK)} + JSON.stringify(result) + '\\n');`;
   const isolatedHome = mkdtempSync(join(tmpdir(), 'key-resolver-'));
-  // Outside the child's home, so the resolver never sees it as a key file.
-  const resultDir = mkdtempSync(join(tmpdir(), 'key-resolver-result-'));
   const env: Record<string, string | undefined> = {
     ...process.env,
     HOME: isolatedHome,
@@ -161,12 +145,10 @@ writeFileSync(process.env.${RESULT_FILE_ENV}, ${JSON.stringify(RESULT_MARK)} + J
     if (process.platform === 'linux') {
       for (let i = 0; i < KEYRING_FD_LIMIT; i += 1) held.push(openSync('/dev/null', 'r'));
     }
-    const run = spawnChild(script, env, join(resultDir, 'result.txt'));
-    return { ...readChildResult(run), isolatedHome };
+    return { ...readChildResult(spawnChild(script, env)), isolatedHome };
   } finally {
     for (const fd of held) closeSync(fd);
     rmSync(isolatedHome, { recursive: true, force: true });
-    rmSync(resultDir, { recursive: true, force: true });
   }
 }
 
@@ -273,29 +255,6 @@ describe('reading the child result', () => {
     ['first of two marks', `${MARKED}\n${RESULT_MARK}{"key":"second","source":"env"}\n`],
   ])('reads only the marked line: %s', (_name, stdout) => {
     expect(readChildResult(childRun({ stdout }))).toEqual({ key: DUMMY_KEY, source: 'generated' });
-  });
-
-  // The logger and the result once shared stdout; a log line then overwrote the
-  // start of the result in CI (2026-12-08, PR #2036: stdout was the log line
-  // followed by the tail `:"/tmp/key-resolver-…"}`). The result now has its own file.
-  test('reads the result file even when stdout lost the marked line', () => {
-    const clobbered = `${LOG}\n:"/tmp/key-resolver-x"}\n`;
-    const run = childRun({ stdout: clobbered, resultText: `${MARKED}\n` });
-    expect(readChildResult(run)).toEqual({ key: DUMMY_KEY, source: 'generated' });
-  });
-
-  test('a real child writes its result to the file and nothing marked to stdout', () => {
-    const script = `const { writeFileSync } = await import('fs');
-writeFileSync(process.env.${RESULT_FILE_ENV}, ${JSON.stringify(MARKED)} + '\\n');
-process.stdout.write('noise only\\n');`;
-    const dir = mkdtempSync(join(tmpdir(), 'key-resolver-'));
-    try {
-      const run = spawnChild(script, { ...process.env }, join(dir, 'result.txt'));
-      expect(run.stdout.includes(RESULT_MARK)).toBe(false);
-      expect(readChildResult(run)).toEqual({ key: DUMMY_KEY, source: 'generated' });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 
   const noMark = `${LOG}\nsecond log line\n`;
