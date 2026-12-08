@@ -16,7 +16,11 @@ import {
   type CatalogRepo,
 } from '../../agents/verification/check-catalog/catalog-repo.fixture';
 
-type Row = { deliverable?: string | null; parentId?: number | null };
+type Row = {
+  deliverable?: string | null;
+  parentId?: number | null;
+  theme?: { defaultBranch: string };
+};
 const rows = new Map<number, Row>();
 const findUnique = mock(async (args: { where: { id: number } }) => {
   const row = rows.get(args.where.id);
@@ -276,6 +280,23 @@ describe('report-declaration', () => {
     expect(report).toContain('成果物は報告');
     expect(report).toContain('{"ran":false,"failed":0,"passed":null}');
     expect(await promptOf(14)).toBe(applyPlanModeDirective(role, '', false));
+  });
+
+  // The implementer-run and self-check routes pass no base: it must be the theme's
+  // branch, the same one verification and the completion gate are given.
+  test('分岐元の省略はテーマの分岐元で判定する', async () => {
+    await withRepo(async (repo) => {
+      repo.git('checkout', '-q', '-b', 'release');
+      repo.write('src/released.ts', 'export const r = 1;\n');
+      repo.commit('ahead of develop');
+      repo.git('checkout', '-q', '-b', 'work');
+      rows.set(15, { deliverable: 'report', theme: { defaultBranch: 'release' } });
+      expect(await resolveReportVerdict(15, repo.dir)).toEqual({ kind: 'exempt' });
+      expect(await resolveReportVerdict(15, repo.dir, 'develop')).toEqual({
+        kind: 'violation',
+        files: ['src/released.ts'],
+      });
+    });
   });
 
   test('調査役と計画役の指示は宣言があっても変わらない', () => {
