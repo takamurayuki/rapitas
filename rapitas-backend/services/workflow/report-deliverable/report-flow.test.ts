@@ -38,6 +38,7 @@ import type { AgentExecutionResult } from '../../agents/base-agent';
 const DECLARED = 1;
 const UNDECLARED = 2;
 let worktreePath = '';
+let workflowStatus = 'in_progress';
 
 const holdAttempt = mock(async () => ({ count: 0 }));
 mock.module('../../../config/logger', () => ({
@@ -56,7 +57,7 @@ mock.module('../../../config/database', () =>
           deliverable: args.where.id === DECLARED ? 'report' : null,
           parentId: null,
           githubPrId: null,
-          workflowStatus: 'in_progress',
+          workflowStatus,
           theme: null,
         })),
         count: mock(async () => 0),
@@ -65,6 +66,7 @@ mock.module('../../../config/database', () =>
       agentSession: prismaModelMock({ findFirst: mock(async () => ({ worktreePath })) }),
       timelineEvent: prismaModelMock({ findMany: mock(async () => []) }),
       workflowFile: prismaModelMock(),
+      gitHubPullRequest: prismaModelMock(),
     }),
   ),
 );
@@ -85,6 +87,24 @@ mock.module('../verifier-eligibility', () => ({
 }));
 const blockEmptyDiff = mock(async (..._args: unknown[]) => {});
 mock.module('../reviewed-empty-diff', () => ({ blockReviewedEmptyDiff: blockEmptyDiff }));
+// The publication after the gate: what committing an empty diff reports.
+const { isNoChangeCompletion } =
+  await import('../../../routes/workflow/workflow-auto-commit-classify');
+mock.module('../../../routes/workflow/workflow-auto-commit', () => ({
+  isNoChangeCompletion,
+  performAutoCommitAndPR: async () => ({
+    requested: { autoCommit: true, autoCreatePR: true, autoMergePR: false },
+    autoCommitResult: { success: false, filesChanged: 0 },
+  }),
+}));
+const completeTask = mock(async (..._args: unknown[]) => ({ committed: true, reason: 'ok' }));
+mock.module('../requirement-replan-commit', () => ({
+  assertReviewedTaskCurrent: async () => {},
+  completeReviewedTask: completeTask,
+}));
+mock.module('../../../routes/workflow/handlers/file-save/verify-commit-pr-side-effects', () => ({
+  runVerifyCompletionSideEffects: () => {},
+}));
 await useUntrackedSpawn();
 
 const { ClaudeCodeAgent } = await import('../../agents/claude-code/agent-core');
@@ -93,6 +113,8 @@ const { runAutomatedVerification } = await import('../../agents/verification/aut
 const { checkVerifyClaim } = await import('../verify-claim');
 const { runVerifyCompletionGate } =
   await import('../../../routes/workflow/handlers/file-save/verify-completion-gate');
+const { runVerifyCommitPrPipeline } =
+  await import('../../../routes/workflow/handlers/file-save/verify-commit-pr-pipeline');
 
 setDefaultTimeout(60_000);
 
@@ -117,6 +139,7 @@ beforeAll(() => {
 afterAll(() => clean.cleanup());
 beforeEach(() => {
   worktreePath = clean.dir;
+  workflowStatus = 'in_progress';
   holdAttempt.mockClear();
   runtimeStage.mockClear();
   blockEmptyDiff.mockClear();
@@ -182,6 +205,11 @@ async function changed(arrange: (r: CatalogRepo) => void, run: () => Promise<voi
 }
 
 describe('report-flow: 宣言あり・変更0件', () => {
+  test('調査の実行は失敗にならない', async () => {
+    workflowStatus = 'research_done';
+    expect(await endImplementerRun(DECLARED)).toMatchObject({ success: true });
+  });
+
   test('実装の実行は失敗にならない', async () => {
     expect(await endImplementerRun(DECLARED)).toMatchObject({ success: true });
   });
@@ -203,6 +231,17 @@ describe('report-flow: 宣言あり・変更0件', () => {
   test('完了ゲートで止まらない', async () => {
     expect((await completionGate(DECLARED)).verifyGateBlocked).toBe(false);
     expect(blockEmptyDiff).not.toHaveBeenCalled();
+  });
+
+  test('公開の段は PR なしで完了にする', async () => {
+    const outcome = await runVerifyCommitPrPipeline({
+      completionReceipt: { taskId: DECLARED } as never,
+      taskId: DECLARED,
+      savedContent: '# 検証\n\nPASS\n',
+      preferredBaseBranchForVerify: 'develop',
+    });
+    expect(outcome).toMatchObject({ taskMarkedDone: true, newStatus: 'completed' });
+    expect(completeTask.mock.calls[0]?.[2]).toEqual({ cause: 'verify_no_change_confirmed' });
   });
 });
 
