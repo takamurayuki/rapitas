@@ -58,17 +58,21 @@ export const mockTransitionUpdate = mock((_args: unknown) => Promise.resolve({})
 const isRevisionRead = (select?: Record<string, unknown>) =>
   !!select?.updatedAt &&
   Object.keys(select).every((k) => /^(updatedAt|status|workflowStatus)$/.test(k));
+/** The report-declaration read (task 1866): these tasks are undeclared; same reason as below. */
+const isDeclarationRead = (select?: Record<string, unknown>) => !!select?.deliverable;
 export const mockPrisma = {
   $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
   task: {
     findUnique: (args: { select?: Record<string, unknown> }) =>
-      isRevisionRead(args.select)
-        ? Promise.resolve({
-            updatedAt: new Date(0),
-            status: 'in-progress',
-            workflowStatus: 'in_progress',
-          })
-        : mockFindUnique(args),
+      isDeclarationRead(args.select)
+        ? Promise.resolve({ deliverable: null, parentId: null })
+        : isRevisionRead(args.select)
+          ? Promise.resolve({
+              updatedAt: new Date(0),
+              status: 'in-progress',
+              workflowStatus: 'in_progress',
+            })
+          : mockFindUnique(args),
     findMany: mockFindMany,
     update: mockUpdate,
     updateMany: mockUpdateMany,
