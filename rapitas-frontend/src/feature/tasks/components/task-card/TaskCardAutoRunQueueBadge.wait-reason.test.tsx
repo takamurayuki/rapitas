@@ -59,6 +59,35 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
     expect(screen.queryByText('要対応')).toBeNull();
   });
 
+  const postSave = (reviewStage: 'pending' | 'checking', needsAction = false) =>
+    pick({ kind: 'post_save', reviewStage, blockingTaskIds: [], since: null, needsAction });
+
+  it('post_save は完了前の検査中とツールチップを出す', () => {
+    render(<TaskCardAutoRunQueueBadge task={postSave('checking')} isExecuting={false} />);
+    const badge = screen.getByTestId('next-up-wait-badge');
+    expect(badge.textContent).toContain('完了前の検査中');
+    expect(badge.getAttribute('title')).toBe(
+      '差分レビューは合格しました。コミット・実行時の検査・develop の取り込み・PR の作成を進めています\n待てば進みます',
+    );
+  });
+
+  it('審査前は差分レビュー中を出す', () => {
+    render(<TaskCardAutoRunQueueBadge task={postSave('pending')} isExecuting={false} />);
+    const badge = screen.getByTestId('next-up-wait-badge');
+    expect(badge.textContent).toContain('差分レビュー中');
+    expect(badge.textContent).not.toContain('完了前の検査中');
+    expect(badge.getAttribute('title')).toBe(
+      '別のモデルが変更の差分を読んで確かめています。合格すると完了前の検査に進みます\n待てば進みます',
+    );
+  });
+
+  it.each(['pending', 'checking'] as const)('post_save（%s）が上限を超えたら要対応', (stage) => {
+    render(<TaskCardAutoRunQueueBadge task={postSave(stage, true)} isExecuting={false} />);
+    const badge = screen.getByTestId('next-up-wait-badge');
+    expect(badge.textContent).toContain('要対応');
+    expect(badge.getAttribute('title')).toContain('待っても進まない状態です');
+  });
+
   it('names the tasks it waits on', () => {
     render(
       <TaskCardAutoRunQueueBadge
