@@ -279,3 +279,8 @@ services/workflow/verify-review-stage.test.ts
 tests/setup/sqlite-schema-skew.test.ts
 # Task 1859: shared throw-away repositories of the verify-claim integration tests
 services/workflow/claim-repo.test.ts
+services/agents/orchestrator/git-operations/pr/create/pr-branch-push.test.ts
+routes/workflow/workflow-auto-commit-publish-guard.cli-timeout.test.ts
+services/workflow/publish/pr-only-missing.test.ts
+services/workflow/publish/publication-failure-metadata.test.ts
+services/workflow/pr-failure-repeat.test.ts

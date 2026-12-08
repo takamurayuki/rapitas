@@ -13,6 +13,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createLogger } from '../../../config/logger';
+import { annotatePushError } from '../../agents/orchestrator/git-operations/pr/create/push-failure-output';
 
 const execFileAsync = promisify(execFile);
 const log = createLogger('routes:workflow:auto-commit:reuse-push');
@@ -28,6 +29,8 @@ const NON_FAST_FORWARD_RE = /non-fast-forward|fetch first|tip of your current br
 export interface ReusePushResult {
   success: boolean;
   error?: string;
+  /** Masked tail of the hook/git output of a failed push. / push の出力の末尾 */
+  pushOutput?: string;
 }
 
 /** Minimal git runner shape — injectable so tests never mock child_process globally. */
@@ -65,20 +68,26 @@ export async function pushExistingPrBranch(
     await run(['push', 'origin', branch], { cwd, timeout: GIT_PUSH_TIMEOUT_MS });
     log.info({ cwd, branch }, '[Workflow] Pushed task branch to the existing PR');
     return { success: true };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+  } catch (raw) {
+    const message = raw instanceof Error ? raw.message : String(raw);
+    // NOTE: the raw error carries unmasked stdout/stderr, so only the rebuilt one is logged.
+    const err = annotatePushError(raw);
+    const { pushOutput } = err;
     if (NON_FAST_FORWARD_RE.test(message)) {
       // NOTE: A non-fast-forward rejection means the remote PR branch advanced (conflict
       // resolution / ci_repair pushed first). It is a safe, expected refusal and the failure
       // is surfaced to the caller via the returned error, so ERROR would double-report it.
       // Auth/network failures below stay ERROR.
       log.warn(
-        { err, cwd, branch },
+        { err, cwd, branch, pushOutput },
         '[Workflow] Push to the existing PR branch rejected (non-fast-forward)',
       );
     } else {
-      log.error({ err, cwd, branch }, '[Workflow] Push to the existing PR branch failed');
+      log.error(
+        { err, cwd, branch, pushOutput },
+        '[Workflow] Push to the existing PR branch failed',
+      );
     }
-    return { success: false, error: message };
+    return { success: false, error: err.message, pushOutput };
   }
 }

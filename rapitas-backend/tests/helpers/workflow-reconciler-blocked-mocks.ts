@@ -20,6 +20,7 @@ export const mockPrisma = {
   workflowTransition: {
     count: mock(() => Promise.resolve(0)),
     findFirst: mock(() => Promise.resolve(null as unknown)),
+    findMany: mock(() => Promise.resolve([] as unknown[])),
   },
   themeAutoRun: { findMany: mock(() => Promise.resolve([{ themeId: 1 }] as unknown[])) },
   userSettings: { findFirst: mock(() => Promise.resolve(null as unknown)) },
@@ -121,6 +122,7 @@ export function resetBlockedReconcilerMocks(): void {
   mockPrisma.task.update.mockReset().mockResolvedValue({});
   mockPrisma.agentExecution.findFirst.mockReset().mockResolvedValue(null);
   mockPrisma.workflowTransition.count.mockReset().mockResolvedValue(0);
+  mockPrisma.workflowTransition.findMany.mockReset().mockResolvedValue([]);
   installResumeFixtures(mockPrisma);
   mockPrisma.themeAutoRun.findMany.mockReset().mockResolvedValue([{ themeId: 1 }]);
   mockPrisma.userSettings.findFirst.mockReset().mockResolvedValue(null);
@@ -130,4 +132,21 @@ export function resetBlockedReconcilerMocks(): void {
   escalateBlockedTask.mockReset().mockResolvedValue(true);
   reescalateIfOverdue.mockReset().mockResolvedValue(false);
   attemptPrOnlyRecovery.mockReset().mockResolvedValue('failed');
+}
+
+/**
+ * Missing-PR history rows for the repeat judgement, oldest first.
+ *
+ * @param causes - Row causes; every failure row carries the same hook output. / 行の cause
+ * @param metadata - Metadata of the failure rows. / 失敗の行の metadata
+ * @returns Rows as `workflowTransition.findMany` returns them. / 行の一覧
+ */
+export function prFailureRows(
+  causes: string[],
+  metadata: Record<string, unknown> = {
+    prError: 'Command failed: git push',
+    pushOutput: '[stdout]\n❌ Frontend typecheck failed',
+  },
+) {
+  return causes.map((cause) => ({ cause, metadata: JSON.stringify(metadata) }));
 }

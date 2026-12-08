@@ -17,6 +17,7 @@ import {
   collectConflictFacts,
   type ConflictRecord,
 } from '../../services/workflow/conflict-resolution/classify';
+import { isPrOnlyMissing } from '../../services/workflow/publish/pr-only-missing';
 import { listWorkingTreeChanges, readHeadRevision } from './workflow-auto-commit-presave';
 
 const log = createLogger('routes:workflow:auto-commit:publish-guard');
@@ -70,7 +71,9 @@ async function typeConflicts(
 /**
  * Merge origin/<base> into the task branch and re-verify the final code when
  * the merge changed anything. Withholds publication on unresolved conflicts,
- * a failed re-verification, or a HEAD that differs from the verified one.
+ * a failed re-verification, or a HEAD that differs from the verified one. The
+ * one exception: conflicts on a branch whose verified commit is already on
+ * origin with no PR — the PR is opened so conflict resolution can pick it up.
  *
  * @param p - Task, worktree, base branch, session and the HEAD the gate verified / 入力
  * @returns Whether HEAD may be published, with the sync and verification facts / 結果
@@ -82,6 +85,8 @@ export async function syncAndReverifyBeforePublish(p: {
   sessionId?: number;
   verifiedRevision: string | null;
   verdict: 'pass' | 'fail' | 'unknown';
+  /** Head branch of the PR; without it the PR-only exception never applies. */
+  branchName?: string | null;
 }): Promise<PublishGuardResult> {
   const { taskId, gitCwd, baseBranch } = p;
   // The gate verified the WORKING TREE; a push publishes HEAD. Anything left
@@ -123,12 +128,31 @@ export async function syncAndReverifyBeforePublish(p: {
     verdict: p.verdict,
   };
 
-  if (baseSync.status === 'conflict_unresolved' || baseSync.status === 'reverify_failed') {
+  let prOnlyMissing = false;
+  if (baseSync.status === 'conflict_unresolved') {
+    const conflictRecord = await typeConflicts(gitCwd, baseBranch, baseSync.conflicts);
+    if (conflictRecord) out.baseSync = { ...baseSync, conflictRecord };
+    // A merge left behind (failed rollback) must stay a conflict stop.
+    prOnlyMissing =
+      (await listWorkingTreeChanges(gitCwd))?.length === 0 &&
+      (await isPrOnlyMissing({
+        taskId,
+        gitCwd,
+        branchName: p.branchName,
+        verifiedRevision: p.verifiedRevision,
+      }));
+  }
+  if (prOnlyMissing) {
+    // Nothing new is sent to origin; the HEAD / clean-tree checks below still apply.
+    await notify({
+      taskId,
+      type: 'base_sync_conflict_unresolved',
+      title: 'PR作成前のbase取り込みで競合を解消できませんでした',
+      message: `タスク ${taskId}: ${baseSync.detail}。対象: ${baseSync.conflicts.join(', ').slice(0, 500)}。ブランチは検証済みの版で公開済みのため、PRを作成して競合解消に回します。`,
+    });
+    log.warn({ taskId, baseSync }, '[Workflow] unresolved conflict, only the PR is missing');
+  } else if (baseSync.status === 'conflict_unresolved' || baseSync.status === 'reverify_failed') {
     out.verdict = 'fail';
-    if (baseSync.status === 'conflict_unresolved') {
-      const conflictRecord = await typeConflicts(gitCwd, baseBranch, baseSync.conflicts);
-      if (conflictRecord) out.baseSync = { ...baseSync, conflictRecord };
-    }
     // Withhold the PR; keep the worktree (NO cleanup) as the backstop for the
     // conflict-task / AutoMergeWatcher defense line and for a re-run.
     if (baseSync.status === 'reverify_failed') {

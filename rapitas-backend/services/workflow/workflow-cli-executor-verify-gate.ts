@@ -32,6 +32,7 @@ import * as finalizeStep from './verify-gate-finalize';
 import { holdPublishWait, publicationStateAfter } from './github-outage/publish-wait';
 import type { PublicationState } from './github-outage/publish-wait';
 import { blockVerifyWithoutRequiredPr } from './workflow-cli-executor-pr-missing-block';
+import { publicationFailureMetadata } from './publish/publication-failure-metadata';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -178,6 +179,7 @@ export async function resolveVerifyPhaseStatus(params: {
       let prSatisfied = false;
       let prRequested = true;
       let prError: string | undefined;
+      let failure: ReturnType<typeof publicationFailureMetadata> = {};
       let publication: PublicationState = 'normal';
       let noChangeCompletion = false;
       if (!prSatisfied) {
@@ -213,6 +215,7 @@ export async function resolveVerifyPhaseStatus(params: {
         prRequested = acpr.requested ? acpr.requested.autoCreatePR : true;
         prSatisfied = !prRequested || acpr.autoPRResult?.success === true;
         prError = acpr.autoPRResult?.error ?? acpr.error;
+        failure = publicationFailureMetadata(acpr);
         // Lost the PR-creation lock to the HTTP save's epilogue: the PR is
         // being made right now, so wait for it instead of blocking (task 1027).
         if (prRequested && !prSatisfied && prError === PR_CREATION_IN_FLIGHT_ERROR) {
@@ -258,6 +261,7 @@ export async function resolveVerifyPhaseStatus(params: {
           actor: transition.role as TransitionActor,
           sessionId: session.id,
           prError,
+          failure,
         });
         phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
         // Both policy reads below fail closed so an unreadable policy keeps the task held.
