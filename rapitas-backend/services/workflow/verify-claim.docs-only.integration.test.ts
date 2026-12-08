@@ -6,53 +6,47 @@
  * and its checks handed to checkVerifyClaim. No check is hand-built here, so
  * a broken wiring between the job and the claim shows up.
  */
-import { afterEach, describe, expect, mock, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { checkVerifyClaim, type MeasuredJob, type MeasuredVerification } from './verify-claim';
 import { claimBlock, job } from '../../tests/helpers/verify-claim-fixtures';
 import {
-  makeCatalogRepo,
-  type CatalogRepo,
-} from '../agents/verification/check-catalog/catalog-repo.fixture';
+  createRepoPool,
+  makeDocsClaimRepo,
+  useUntrackedSpawn,
+  type DocsClaimRepo,
+} from './claim-repo.test-support';
 
 // The runtime-smoke stage is not what this test is about; the rest runs for real.
 mock.module('../agents/verification/runtime-verification-stage', () => ({
   runRuntimeVerificationStage: async () => null,
 }));
+await useUntrackedSpawn();
 const { runAutomatedVerification } = await import('../agents/verification/automated-verifier');
 
-const REPO = join(import.meta.dir, '..', '..', '..');
-const fromRepo = (rel: string) => readFileSync(join(REPO, rel), 'utf8');
 const NODE_TEST = "const { test } = require('node:test');\nconst a = require('node:assert');\n";
 const NO_NAMES = '文書を1つ書き足すだけの計画';
 
-let repo: CatalogRepo | null = null;
-afterEach(() => {
-  repo?.cleanup();
-  repo = null;
-});
+// Tests run concurrently (`--max-concurrency`); the pool gives each its own repository.
+let pool: ReturnType<typeof createRepoPool<DocsClaimRepo>>;
+beforeAll(() => {
+  const bad = { 't/bad.test.cjs': `${NODE_TEST}test('r', () => a.ok(false));\n` };
+  pool = createRepoPool(2, () => makeDocsClaimRepo(bad));
+}, 60000);
+afterAll(() => pool.close());
 
-/** A repo with the real docs scripts and one passing / one failing test in the BASE. */
-function makeRepo(): CatalogRepo {
-  return makeCatalogRepo({
-    'scripts/docs/check-docs-style.cjs': fromRepo('scripts/docs/check-docs-style.cjs'),
-    'scripts/docs/docs-style-ignore.json': '{"exceptions":[]}\n',
-    'package.json': '{"name":"f","private":true}\n',
-    't/ok.test.cjs': `${NODE_TEST}test('a', () => a.ok(true));\ntest('b', () => a.ok(true));\n`,
-    't/bad.test.cjs': `${NODE_TEST}test('r', () => a.ok(false));\n`,
-  });
-}
+// Includes the wait for a pooled repository when more than two tests run at once.
+const LIMIT_MS = 240000;
 
-async function measure(
+function measure(
   files: Record<string, string>,
   planContent: string | null | undefined,
   acceptanceCriteria: string[] = [],
 ): Promise<MeasuredVerification> {
-  repo = makeRepo();
-  for (const [rel, body] of Object.entries(files)) repo.write(rel, body);
-  const r = await runAutomatedVerification(repo.dir, { planContent, acceptanceCriteria });
-  return job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
+  return pool.use(async (repo) => {
+    repo.add(files);
+    const r = await runAutomatedVerification(repo.dir, { planContent, acceptanceCriteria });
+    return job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
+  });
 }
 
 const find = (m: MeasuredVerification, name: string) => m.job?.checks?.find((c) => c.name === name);
@@ -61,48 +55,64 @@ const ranClaim = (passed: number) => claimBlock({ tests: { ran: true, failed: 0,
 const DOC = { 'docs/probe.md': '# Probe\n\nPlain prose.\n' };
 
 describe('a documentation-only job, measured for real', () => {
-  test('with no named test and passing docs checks the claim is accepted', async () => {
-    const m = await measure(DOC, NO_NAMES);
-    for (const name of ['docs-only', 'docs-no-named-tests', 'docs-style', 'docs-drift']) {
-      expect(find(m, name)).toMatchObject({ ran: true, ok: true });
-    }
-    expect(find(m, 'test')).toMatchObject({ ran: false });
-    expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
+  test.concurrent(
+    'with no named test and passing docs checks the claim is accepted',
+    async () => {
+      const m = await measure(DOC, NO_NAMES);
+      for (const name of ['docs-only', 'docs-no-named-tests', 'docs-style', 'docs-drift']) {
+        expect(find(m, name)).toMatchObject({ ran: true, ok: true });
+      }
+      expect(find(m, 'test')).toMatchObject({ ran: false });
+      expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
 
-    // Control: the same job without the docs proofs is what the old branch saw.
-    const proofs = ['docs-only', 'docs-no-named-tests'];
-    const checks = (m.job!.checks as NonNullable<MeasuredJob['checks']>).filter(
-      (c) => !proofs.includes(c.name),
-    );
-    expect(checkVerifyClaim(notRunClaim, job({ checks }))).toMatchObject({
-      code: 'tests-not-run',
-    });
-  }, 60000);
+      // Control: the same job without the docs proofs is what the old branch saw.
+      const proofs = ['docs-only', 'docs-no-named-tests'];
+      const checks = (m.job!.checks as NonNullable<MeasuredJob['checks']>).filter(
+        (c) => !proofs.includes(c.name),
+      );
+      expect(checkVerifyClaim(notRunClaim, job({ checks }))).toMatchObject({
+        code: 'tests-not-run',
+      });
+    },
+    LIMIT_MS,
+  );
 
-  test('named-test-in-plan-must-run-and-reject-failure', async () => {
-    const m = await measure(DOC, 't/bad.test.cjs を実行する');
-    expect(find(m, 'test')).toMatchObject({ ran: true, ok: false });
-    expect(find(m, 'docs-no-named-tests')).toBeUndefined();
-    expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
-    expect(checkVerifyClaim(ranClaim(0), m)).toMatchObject({ code: 'job-not-ok' });
-  }, 60000);
+  test.concurrent(
+    'named-test-in-plan-must-run-and-reject-failure',
+    async () => {
+      const m = await measure(DOC, 't/bad.test.cjs を実行する');
+      expect(find(m, 'test')).toMatchObject({ ran: true, ok: false });
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+      expect(checkVerifyClaim(ranClaim(0), m)).toMatchObject({ code: 'job-not-ok' });
+    },
+    LIMIT_MS,
+  );
 
-  test('a test named only by a criterion is run too', async () => {
-    const m = await measure(DOC, NO_NAMES, ['t/bad.test.cjs が通る']);
-    expect(find(m, 'test')).toMatchObject({ ran: true, ok: false });
-    expect(find(m, 'docs-no-named-tests')).toBeUndefined();
-    expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
-  }, 60000);
+  test.concurrent(
+    'a test named only by a criterion is run too',
+    async () => {
+      const m = await measure(DOC, NO_NAMES, ['t/bad.test.cjs が通る']);
+      expect(find(m, 'test')).toMatchObject({ ran: true, ok: false });
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    LIMIT_MS,
+  );
 
-  test('a passing named test goes through the measured-test path', async () => {
-    const m = await measure(DOC, 't/ok.test.cjs を実行する');
-    expect(find(m, 'test')).toMatchObject({ ran: true, ok: true, passedCount: 2 });
-    expect(find(m, 'docs-no-named-tests')).toBeUndefined();
-    expect(checkVerifyClaim(ranClaim(2), m)).toEqual({ kind: 'accepted' });
-    expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
-  }, 60000);
+  test.concurrent(
+    'a passing named test goes through the measured-test path',
+    async () => {
+      const m = await measure(DOC, 't/ok.test.cjs を実行する');
+      expect(find(m, 'test')).toMatchObject({ ran: true, ok: true, passedCount: 2 });
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(checkVerifyClaim(ranClaim(2), m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    LIMIT_MS,
+  );
 
-  test.each([
+  test.concurrent.each([
     ['missing', 't/nope.test.cjs を実行する'],
     ['unsafe', '`t/badあok.test.cjs` を実行する'],
   ])(
@@ -113,12 +123,12 @@ describe('a documentation-only job, measured for real', () => {
       expect(find(m, 'test')).toMatchObject({ ran: false, ok: false });
       expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
     },
-    60000,
+    LIMIT_MS,
   );
 
   // 不在を確かめた指定（planConfirmedAbsent）が無い呼び出しは、計画未取得なら例外を使わない。
   // 指定がある場合は verify-claim.plan-absence.integration.test.ts で確かめる。
-  test.each([undefined, null, ''])(
+  test.concurrent.each([undefined, null, ''])(
     '計画未取得（%j）では文書検査が通ってもテスト実測を求める',
     async (plan) => {
       const m = await measure(DOC, plan, ['文書を更新する']);
@@ -129,10 +139,10 @@ describe('a documentation-only job, measured for real', () => {
       expect(find(m, 'docs-no-named-tests')).toBeUndefined();
       expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'tests-not-run' });
     },
-    60000,
+    LIMIT_MS,
   );
 
-  test.each([undefined, null, ''])(
+  test.concurrent.each([undefined, null, ''])(
     '計画未取得（%j）でも完了条件の成功テストを実測し通常経路で受理する',
     async (plan) => {
       const m = await measure(DOC, plan, ['t/ok.test.cjs が通る']);
@@ -141,10 +151,10 @@ describe('a documentation-only job, measured for real', () => {
       expect(checkVerifyClaim(ranClaim(2), m)).toEqual({ kind: 'accepted' });
       expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
     },
-    60000,
+    LIMIT_MS,
   );
 
-  test.each([
+  test.concurrent.each([
     [undefined, 't/bad.test.cjs', true],
     [null, 't/bad.test.cjs', true],
     ['', 't/bad.test.cjs', true],
@@ -160,25 +170,37 @@ describe('a documentation-only job, measured for real', () => {
       expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'job-not-ok' });
       expect(checkVerifyClaim(ranClaim(0), m)).toMatchObject({ code: 'job-not-ok' });
     },
-    60000,
+    LIMIT_MS,
   );
 
-  test('a plain .txt document is checked and accepted', async () => {
-    const m = await measure({ 'docs/note.txt': 'Plain note.\n' }, NO_NAMES);
-    expect(find(m, 'docs-style')).toMatchObject({ ran: true, ok: true });
-    expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
-  }, 60000);
+  test.concurrent(
+    'a plain .txt document is checked and accepted',
+    async () => {
+      const m = await measure({ 'docs/note.txt': 'Plain note.\n' }, NO_NAMES);
+      expect(find(m, 'docs-style')).toMatchObject({ ran: true, ok: true });
+      expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
+    },
+    LIMIT_MS,
+  );
 
-  test('txt-style-violation-must-fail', async () => {
-    const m = await measure({ 'docs/note.txt': 'done ✅\n' }, NO_NAMES);
-    expect(find(m, 'docs-style')).toMatchObject({ ran: true, ok: false });
-    expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'job-not-ok' });
-  }, 60000);
+  test.concurrent(
+    'txt-style-violation-must-fail',
+    async () => {
+      const m = await measure({ 'docs/note.txt': 'done ✅\n' }, NO_NAMES);
+      expect(find(m, 'docs-style')).toMatchObject({ ran: true, ok: false });
+      expect(checkVerifyClaim(notRunClaim, m)).toMatchObject({ code: 'job-not-ok' });
+    },
+    LIMIT_MS,
+  );
 
-  test('one code file among documents keeps the test requirement', async () => {
-    const m = await measure({ ...DOC, 'src/c.js': 'module.exports = 1;\n' }, NO_NAMES);
-    expect(find(m, 'docs-only')).toBeUndefined();
-    expect(find(m, 'docs-no-named-tests')).toBeUndefined();
-    expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
-  }, 60000);
+  test.concurrent(
+    'one code file among documents keeps the test requirement',
+    async () => {
+      const m = await measure({ ...DOC, 'src/c.js': 'module.exports = 1;\n' }, NO_NAMES);
+      expect(find(m, 'docs-only')).toBeUndefined();
+      expect(find(m, 'docs-no-named-tests')).toBeUndefined();
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    LIMIT_MS,
+  );
 });

@@ -47,8 +47,11 @@ export default function TaskCardNextUpWaitBadge({ reason }: TaskCardNextUpWaitBa
           { ids: r.blockingTaskIds.map((id) => `#${id}`).join(', ') },
         )
       : null;
+  // The same words as the workflow header uses for the two halves of this work.
+  const textKey =
+    r.kind === 'post_save' && r.reviewStage === 'pending' ? 'post_save_review' : r.kind;
   const title = [
-    t(`taskCard.nextUpWait.tooltip.${r.kind}`),
+    t(`taskCard.nextUpWait.tooltip.${textKey}`),
     r.needsAction
       ? t('taskCard.nextUpWait.needsActionTooltip')
       : t('taskCard.nextUpWait.waitIsFine'),
@@ -66,7 +69,7 @@ export default function TaskCardNextUpWaitBadge({ reason }: TaskCardNextUpWaitBa
     >
       <CircleArrowRight className="w-3 h-3 shrink-0" aria-hidden="true" />
       <span className="shrink-0 font-medium">{t('taskCard.autoRunNextUp')}</span>
-      <span className="shrink-0">· {t(`taskCard.nextUpWait.label.${r.kind}`)}</span>
+      <span className="shrink-0">· {t(`taskCard.nextUpWait.label.${textKey}`)}</span>
       {blockedBy && <span className="truncate">({blockedBy})</span>}
       {elapsed && <span className="shrink-0">{elapsed}</span>}
       {r.needsAction && (

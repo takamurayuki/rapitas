@@ -212,6 +212,7 @@ async function runAutoCommitAndPR(
         sessionId: latestSession?.id,
         verifiedRevision: result.verifiedRevision ?? null,
         verdict: result.verdict ?? 'fail',
+        branchName: branchName ?? result.autoCommitResult.branch,
       });
       result.baseSyncResult = guard.baseSync;
       result.verifiedRevision = guard.verifiedRevision;

@@ -18,7 +18,7 @@ import { performAutoCommitAndPR, isNoChangeCompletion } from '../../workflow-aut
 import { resolveLandingMode } from '../../../../services/workflow/automation-policy';
 import { shouldDeferCompletionForCi } from '../../../../services/workflow/completion-gate';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
-import { conflictRecordMetadata } from '../../../../services/workflow/conflict-resolution/classify';
+import { publicationFailureMetadata } from '../../../../services/workflow/publish/publication-failure-metadata';
 import { holdForMissingPr } from './verify-pr-not-created-hold';
 import { handleVerifyGateBlocked } from './verify-commit-pr-gate-blocked';
 import { runVerifyCompletionSideEffects } from './verify-commit-pr-side-effects';
@@ -205,19 +205,16 @@ export async function runVerifyCommitPrPipeline(params: {
       // actionable (blocked) and surface why, so "完了" always implies a PR.
       const reason =
         pr?.error || commit?.error || autoCommitPRResult.error || 'PRが作成されませんでした';
-      await holdForMissingPr(taskId, reason, {
-        commit: commit?.success,
-        prError: pr?.error,
-        error: autoCommitPRResult.error,
-        // Typed conflict files, so a re-run starts at the conflict stage (task 1821).
-        ...conflictRecordMetadata(autoCommitPRResult.baseSyncResult),
-      });
+      // Push output + typed conflict files, so a re-run starts at the conflict stage (task 1821).
+      const failure = publicationFailureMetadata(autoCommitPRResult);
+      await holdForMissingPr(taskId, reason, { commit: commit?.success, ...failure });
       log.warn(
         {
           taskId,
           prError: pr?.error,
           commitOk: commit?.success,
           error: autoCommitPRResult.error,
+          pushOutput: failure.pushOutput,
         },
         '[Workflow] verify passed but no PR created — NOT completing (completion requires a PR).',
       );

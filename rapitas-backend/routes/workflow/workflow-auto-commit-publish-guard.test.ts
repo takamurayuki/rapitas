@@ -35,10 +35,25 @@ mock.module('../../services/agents/verification/verification-gate', () => ({
     return Promise.resolve(gateFixture);
   },
 }));
+// The published head and open-PR lookup the guard reads for a PR-only retry.
+let publishedHead: string | null = null;
+mock.module(
+  '../../services/agents/orchestrator/git-operations/pr/create/remote-branch-head',
+  () => ({
+    readLocalBranchHead: async () => publishedHead,
+    readRemoteBranchHead: async () => publishedHead,
+    isBranchAlreadyPublished: async () => publishedHead !== null,
+  }),
+);
+mock.module('../../config/database', () => ({
+  prisma: { gitHubPullRequest: { findFirst: async () => null } },
+}));
+const messages: string[] = [];
 const notified: string[] = [];
 mock.module('../../services/workflow/auto-merge-notify', () => ({
-  notify: (n: { type: string }) => {
+  notify: (n: { type: string; message: string }) => {
     notified.push(n.type);
+    messages.push(n.message);
     return Promise.resolve();
   },
 }));
@@ -54,6 +69,7 @@ const run = (verdict: 'pass' | 'fail' | 'unknown' = 'pass') =>
     baseBranch: 'develop',
     verifiedRevision: A,
     verdict,
+    branchName: 'feature/x',
   });
 
 beforeEach(() => {
@@ -63,6 +79,8 @@ beforeEach(() => {
   syncFixture = { status: 'clean', changedFiles: 0, conflicts: [], detail: '' };
   headFixture = A;
   dirtyQueue = [];
+  publishedHead = null;
+  messages.length = 0;
 });
 
 test('a dirty tree after the gate withholds publication before any sync', async () => {
@@ -187,4 +205,46 @@ test('HEAD unreadable after the sync → refuse to publish', async () => {
   expect(r.ok).toBe(false);
   expect(r.error).toContain('検証済みの版と HEAD が一致しない');
   expect(r.verdict).toBe('fail');
+});
+
+const unresolved = {
+  status: 'conflict_unresolved',
+  changedFiles: 0,
+  conflicts: ['x.ts'],
+  detail: 'c',
+};
+
+test('unresolved conflict with a published head proceeds to PR', async () => {
+  syncFixture = { ...unresolved };
+  publishedHead = A;
+
+  const r = await run('pass');
+
+  expect(r).toMatchObject({ ok: true, verdict: 'pass', headRevision: A, reverified: false });
+  expect(r.error).toBeUndefined();
+  expect(r.baseSync.conflictRecord?.files.map((f) => f.path)).toEqual(['x.ts']);
+  expect(notified).toEqual(['base_sync_conflict_unresolved']);
+  expect(messages[0]).toContain('x.ts');
+  expect(messages[0]).toContain('PRを作成して競合解消に回します');
+});
+
+test('dirty tree still withholds the pr-only path', async () => {
+  syncFixture = { ...unresolved };
+  publishedHead = A;
+  dirtyQueue = [[], ['UU x.ts']];
+
+  const r = await run('pass');
+
+  expect(r.ok).toBe(false);
+  expect(r.verdict).toBe('fail');
+  // A merge left behind must not be announced as "a PR will be created".
+  expect(r.error).toContain('マージ競合');
+  expect(messages[0]).toContain('PRは作成していません');
+});
+
+test('a re-verification failure never takes the pr-only path', async () => {
+  syncFixture = { status: 'reverify_failed', changedFiles: 1, conflicts: [], detail: 'r' };
+  publishedHead = A;
+
+  expect((await run('pass')).ok).toBe(false);
 });

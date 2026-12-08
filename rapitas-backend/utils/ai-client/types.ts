@@ -43,9 +43,10 @@ export type AIRequestOptions = {
    * the Claude Code CLI, as always. `'codex'` is set only by the review
    * jury's OpenAI seats (routing2b) — the provider name is deliberately NOT
    * used for this, so a chat that names `chatgpt` keeps going to Claude.
-   * Ignored outside `cli` mode.
+   * `'agy'` (Antigravity CLI, Gemini API key) is set only by the candidate
+   * shadow. Ignored outside `cli` mode.
    */
-  cliRoute?: 'claude' | 'codex';
+  cliRoute?: 'claude' | 'codex' | 'agy';
 };
 
 export type AIResponse = {

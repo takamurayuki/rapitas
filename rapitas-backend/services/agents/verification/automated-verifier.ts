@@ -37,6 +37,7 @@ import { runCatalogChecks } from './check-catalog/catalog-checks';
 import { namedTestMentions } from './check-catalog/docs-checks';
 import { isDocsOnlyChange } from './docs-only-files';
 import { runCiOnlyChecks } from './ci-only-checks';
+import { noChangeChecks } from './check-catalog/no-change-checks';
 import { attachFailureHints } from './check-catalog/failure-hints';
 import { timeCheck, timeCheckSync, trackVerificationSuite } from './check-timing';
 import { relative } from 'node:path';
@@ -186,6 +187,13 @@ async function runChecks(
   const catalog = await runCatalogChecks(workdir, allChanged, options.taskId, namedTests);
   // Task 1686: checks only CI ran before (gitleaks, SQLite compatible suite).
   const ciOnly = await runCiOnlyChecks(workdir, allChanged, options.preferredBaseBranch);
+  // Task 1781: the proof that "no change needed" is real, so no test run is asked for.
+  const noChange = await noChangeChecks(workdir, {
+    allChanged,
+    planContent: options.planContent,
+    namedTests,
+    preferredBaseBranch: options.preferredBaseBranch,
+  });
   // Acceptance self-check (ADVISORY, task 617): criterion↔diff token matching
   // over the FULL diff (criteria may reference docs/config, not just code).
   const criteria = options.acceptanceCriteria ?? [];
@@ -207,6 +215,7 @@ async function runChecks(
     ...(generatedSync ? [generatedSync] : []),
     ...parity,
     ...catalog,
+    ...noChange,
     ...ciOnly,
     ...hardGateChecks,
     ...(coverage ? [coverage] : []),

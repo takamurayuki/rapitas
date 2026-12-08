@@ -53,6 +53,10 @@ export interface VerificationJobRecord extends MachineCheckFields {
   checkTiming?: CheckTimingReport;
   /** Environment the verdict was measured in (task 1848); null when unidentified. */
   environmentId?: string | null;
+  /** Criteria the run was measured against (task 1794); absent for older jobs. */
+  acceptanceCriteria?: string[];
+  /** Run whose result this job records instead of its own measurement. */
+  reusedFromRunId?: string;
 }
 
 /** Payload of `verification_job_started`. */
@@ -92,6 +96,7 @@ export interface FinishPayload extends MachineCheckFields {
   /** Set when this job recorded another run on the same code instead of running the gate. */
   reusedFromRunId?: string;
   environmentId?: string | null;
+  acceptanceCriteria?: string[];
 }
 
 /**
@@ -174,6 +179,8 @@ export function deriveRecord(
       selfReview: finish.selfReview,
       checkTiming: finish.checkTiming,
       environmentId: finish.environmentId,
+      acceptanceCriteria: finish.acceptanceCriteria,
+      reusedFromRunId: finish.reusedFromRunId,
     };
   }
   const startedAtMs = new Date(start.startedAt).getTime();
@@ -215,6 +222,8 @@ export interface VerificationJobOutcome extends MachineCheckFields {
   reusedFromRunId?: string;
   /** Unchanged environment id across the run; reuse requires it to match. */
   environmentId?: string | null;
+  /** Never truncated: the claim template numbers its rows by position. */
+  acceptanceCriteria?: string[];
 }
 
 const MAX_CHECK_DETAILS_CHARS = 4_000;
@@ -266,5 +275,6 @@ export function buildFinishPayload(
     checkTiming: outcome.checkTiming && snapshotCheckTiming(outcome.checkTiming),
     reusedFromRunId: outcome.reusedFromRunId,
     environmentId: outcome.environmentId,
+    acceptanceCriteria: outcome.acceptanceCriteria,
   };
 }

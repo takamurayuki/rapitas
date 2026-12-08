@@ -46,6 +46,8 @@ export interface CreatePullRequestResult {
   prUrl?: string;
   prNumber?: number;
   error?: string;
+  /** Masked tail of a failed push's output, kept apart from `error`. / push の出力の末尾 */
+  pushOutput?: string;
   /**
    * Set when the head branch's existing open PR belongs to ANOTHER task
    * (task-identity marker mismatch) — the PR that was found but refused.
@@ -289,6 +291,7 @@ export async function createPullRequest(
     return {
       success: false,
       error: error instanceof Error ? error.message : String(error),
+      pushOutput: (error as { pushOutput?: string } | null)?.pushOutput,
     };
   }
 }

@@ -11,6 +11,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLogger } from '../../../../config/logger';
+import { AGY_MODEL_RE } from '../../../../utils/ai-client/agy-cli-args';
 import { executorRefOf } from '../../../ai/model-tier-table/executor-ref';
 import { findModelEntry, type ModelVendor } from '../../../ai/model-tier-table/tier-table';
 import { NOT_REVIEW_COST_ROW } from '../../review-cost-rows';
@@ -22,7 +23,7 @@ const log = createLogger('verification:candidate-shadow');
 // NOTE: Matched as text before conversion — Number() would accept '0x1' or '5e-1'.
 const RATE_RE = /^(?:0(?:\.\d*)?|\.\d+|1(?:\.0*)?)$/;
 /** The model id reaches the CLI's argv, so it must not look like an option. */
-const CANDIDATE_RE = /^(codex|claude):([A-Za-z0-9][A-Za-z0-9._-]*)$/;
+const CANDIDATE_RE = /^(codex|claude|agy):([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 const OPENAI_ID_RE = /^(?:gpt-|codex|o\d)/i;
 /** The content screen skips larger files, so a larger input cannot be cleared. */
 const MAX_SCANNED_BYTES = 512 * 1024;
@@ -75,19 +76,26 @@ export interface CandidateModel {
 }
 
 /**
- * Resolve a candidate id. Only the Claude and Codex CLI routes exist; any other
- * id is left unrun.
+ * Resolve a candidate id. Only the Claude, Codex and Antigravity (`agy`) CLI
+ * routes exist; any other id is left unrun.
  *
  * NOTE: The label is prefixed so a candidate's timeouts never rest the
  * production seat running the same model (juror-call.ts keys health by label).
  *
- * @param key - Candidate id (`codex:<model>` / `claude:<alias>`) / 候補の識別子
+ * @param key - Candidate id (`codex:<model>` / `claude:<alias>` / `agy:<model>`) / 候補の識別子
  * @returns The seat, or null when there is no route / 経路が無ければ null
  */
 export function resolveCandidate(key: string): CandidateModel | null {
   const parsed = CANDIDATE_RE.exec(key);
   if (!parsed) return null;
   const [, route, id] = parsed;
+  if (route === 'agy') {
+    if (!AGY_MODEL_RE.test(id!)) return null;
+    return {
+      vendor: 'google',
+      spec: { provider: 'gemini', cliRoute: 'agy', model: id!, label: `candidate:agy:${id}` },
+    };
+  }
   const entry = findModelEntry(id);
   if (route === 'codex') {
     const model = entry

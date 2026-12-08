@@ -14,6 +14,7 @@ export type NextUpWaitKind =
   | 'restart_wait'
   | 'preparing'
   | 'between_phases'
+  | 'post_save'
   | 'awaiting_approval'
   | 'dispatch_pending'
   | 'unknown';
@@ -21,6 +22,8 @@ export type NextUpWaitKind =
 /** Why a 「次に着手」 task has not started, and whether a person should step in. */
 export type NextUpWaitReason = {
   kind: NextUpWaitKind;
+  /** Only for `post_save`: `pending` = diff review running, `checking` = review passed. */
+  reviewStage?: 'pending' | 'checking';
   /** Tasks whose work it waits on. */
   blockingTaskIds: number[];
   /** When the wait began (ISO), or null when unknown. */
