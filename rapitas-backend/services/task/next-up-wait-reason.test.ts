@@ -14,6 +14,7 @@ import {
   decideNextUpWaitReason,
   type NextUpWaitInput,
 } from './next-up-wait-reason';
+import { POST_SAVE_STUCK_MS, toPostSaveState } from './next-up-post-save';
 
 const NOW = Date.parse('2026-12-06T13:30:00Z');
 const min = (m: number) => NOW - m * 60_000;
@@ -205,5 +206,80 @@ describe('decideNextUpWaitReason', () => {
       }),
     );
     expect(reason?.kind).toBe('restart_wait');
+  });
+});
+
+describe('decideNextUpWaitReason: 検証の保存後の処理', () => {
+  const saved = (cause: string, at: number = min(11)) =>
+    toPostSaveState(1819, { cause, createdAt: new Date(at) });
+  const decide = (over: Partial<NextUpWaitInput>) =>
+    decideNextUpWaitReason(input({ postSave: saved('file_saved:verify'), ...over }));
+
+  test.each([
+    ['file_saved:verify', 'pending'],
+    ['verify_review_admitted', 'checking'],
+    ['verifier_eligibility_deferred', 'pending'],
+    ['verifier_eligibility_settled', 'pending'],
+  ])('保存後: 対象の遷移 %s', (cause, reviewStage) => {
+    expect(decide({ postSave: saved(cause) })).toEqual({
+      kind: 'post_save',
+      reviewStage: reviewStage as 'pending' | 'checking',
+      blockingTaskIds: [],
+      since: new Date(min(11)).toISOString(),
+      needsAction: false,
+    });
+  });
+
+  test('保存後: 項目が無くても検査中', () => {
+    expect(decide({ ownItem: null })?.kind).toBe('post_save');
+  });
+
+  test('保存後の遷移が無ければ理由不明のまま', () => {
+    expect(toPostSaveState(1819, null)).toBeNull();
+    expect(toPostSaveState(1819, { cause: null, createdAt: new Date(min(1)) })).toBeNull();
+    expect(decide({ postSave: null })?.kind).toBe('unknown');
+  });
+
+  test('保存後: running の項目でも段階の切り替えより優先', () => {
+    const reason = decide({
+      ownItem: { status: 'running', updatedAt: min(21), createdAt: min(21) },
+      lastAgentEndedAt: min(12),
+    });
+    expect(reason?.kind).toBe('post_save');
+  });
+
+  test('保存後: queued は着手前の確認中', () => {
+    expect(decide({ ownItem: { status: 'queued', updatedAt: min(3) } })?.kind).toBe(
+      'dispatch_pending',
+    );
+  });
+
+  test('保存後: 承認待ちが優先', () => {
+    expect(decide({ ownItem: { status: 'waiting_approval', updatedAt: min(1) } })?.kind).toBe(
+      'awaiting_approval',
+    );
+  });
+
+  test.each(['verify_awaiting_required_merge', 'verify_passed_awaiting_ci', 'publish_outage_wait'])(
+    '次の遷移 %s で保存後の表示が外れる',
+    (cause) => {
+      expect(saved(cause)).toBeNull();
+      expect(decide({ postSave: saved(cause) })?.kind).toBe('unknown');
+    },
+  );
+
+  test('保存後: 30分ちょうどは要対応にしない', () => {
+    expect(POST_SAVE_STUCK_MS).toBe(30 * 60_000);
+    const reason = decide({ postSave: saved('file_saved:verify', NOW - POST_SAVE_STUCK_MS) });
+    expect(reason?.needsAction).toBe(false);
+  });
+
+  test('保存後: 30分を超えたら要対応', () => {
+    const reason = decide({ postSave: saved('file_saved:verify', NOW - POST_SAVE_STUCK_MS - 1) });
+    expect(reason).toMatchObject({ kind: 'post_save', needsAction: true });
+  });
+
+  test('保存後: 実行中は理由を出さない', () => {
+    expect(decide({ executingTaskIds: new Set([1819]) })).toBeNull();
   });
 });

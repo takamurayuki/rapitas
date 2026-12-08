@@ -4,7 +4,7 @@
  * The task list's card status must carry the wait reason for picked tasks, so
  * the card can say what they wait for and whether to step in (2026-12-06).
  */
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect, mock, afterEach } from 'bun:test';
 import type { PrismaClient } from '../../generated/prisma-postgres';
 
 let restartWaitStartedAt: number | null = null;
@@ -14,6 +14,8 @@ mock.module('../scheduling/auto-restart-merged-code/restart-wait', () => ({
 }));
 
 const { attachAutoRunCardStatus } = await import('./auto-run-card-status');
+const { markVerifyReviewDecided, resetVerifyReviewStage } =
+  await import('../workflow/verify-review-stage');
 type Row = import('./auto-run-card-status').TaskLikeForAutoRunCardStatus;
 
 const devTheme = { isDevelopment: true, workingDirectory: 'C:/Projects/rapitas' };
@@ -114,5 +116,118 @@ describe('attachAutoRunCardStatus wait reason', () => {
     };
     const [, holder] = await attachAutoRunCardStatus(prisma, rows());
     expect(holder.autoRunCurrent).toBe(true);
+  });
+});
+
+type Transition = { id: number; taskId: number; cause: string; createdAt: Date };
+
+/** Applies taskId, NOT.cause.in and orderBy, so the reader's filters are really tested. */
+function transitionTable(table: Transition[]) {
+  return {
+    findFirst: async (args: {
+      where: { taskId: number; NOT?: { cause: { in: string[] } } };
+      orderBy: Record<string, 'asc' | 'desc'> | Array<Record<string, 'asc' | 'desc'>>;
+    }) => {
+      const order = [args.orderBy].flat().flatMap((o) => Object.entries(o));
+      const value = (row: Transition, key: string) => Number(row[key as 'id' | 'createdAt']);
+      return (
+        table
+          .filter((r) => r.taskId === args.where.taskId)
+          .filter((r) => !args.where.NOT?.cause.in.includes(r.cause))
+          .sort((a, b) => {
+            for (const [key, dir] of order) {
+              const diff = value(a, key) - value(b, key);
+              if (diff !== 0) return dir === 'desc' ? -diff : diff;
+            }
+            return 0;
+          })[0] ?? null
+      );
+    },
+  };
+}
+
+/** Card status of pick 1819 (no queue item, no agent) over the given transitions. */
+async function pickWith(table: Transition[]) {
+  restartWaitStartedAt = null;
+  const prisma = prismaWith({ items: [], executing: [] });
+  Object.assign(prisma, { workflowTransition: transitionTable(table) });
+  const [pick] = await attachAutoRunCardStatus(prisma, rows());
+  return pick.autoRunWaitReason;
+}
+
+const transition = (id: number, cause: string, createdAt: Date, taskId = 1819): Transition => ({
+  id,
+  taskId,
+  cause,
+  createdAt,
+});
+
+describe('attachAutoRunCardStatus: 検証の保存後の処理', () => {
+  afterEach(() => resetVerifyReviewStage());
+
+  test('保存後の遷移がカードの待ちの理由に届く', async () => {
+    const at = ago(11);
+    expect(await pickWith([transition(1, 'verifier_eligibility_settled', at)])).toEqual({
+      kind: 'post_save',
+      reviewStage: 'pending',
+      blockingTaskIds: [],
+      since: at.toISOString(),
+      needsAction: false,
+    });
+  });
+
+  test('合格の記録があれば完了前の検査中になる', async () => {
+    markVerifyReviewDecided(1819);
+    expect(await pickWith([transition(1, 'file_saved:verify', ago(2))])).toMatchObject({
+      kind: 'post_save',
+      reviewStage: 'checking',
+    });
+  });
+
+  test('別のタスクの遷移は読まない', async () => {
+    const reason = await pickWith([transition(1, 'file_saved:verify', ago(2), 1700)]);
+    expect(reason?.kind).toBe('unknown');
+  });
+
+  test('同時刻の遷移は後の行を読む', async () => {
+    const at = ago(2);
+    const reason = await pickWith([
+      transition(1, 'file_saved:verify', at),
+      transition(2, 'verify_review_admitted', at),
+    ]);
+    expect(reason).toMatchObject({ kind: 'post_save', reviewStage: 'checking' });
+  });
+
+  test('記録専用の行を飛ばす', async () => {
+    const reason = await pickWith([
+      transition(1, 'verify_review_admitted', ago(5)),
+      transition(2, 'auto_merge_held', ago(1)),
+    ]);
+    expect(reason).toMatchObject({ kind: 'post_save', reviewStage: 'checking' });
+  });
+
+  test('GitHub 障害待ちは保存後の表示にしない', async () => {
+    const reason = await pickWith([
+      transition(1, 'verify_review_admitted', ago(5)),
+      transition(2, 'publish_outage_wait', ago(1)),
+    ]);
+    expect(reason?.kind).toBe('unknown');
+  });
+
+  test('遷移が読めなくても他の理由は残る', async () => {
+    restartWaitStartedAt = null;
+    const prisma = prismaWith({
+      items: [{ taskId: 1819, status: 'queued', updatedAt: ago(1) }],
+      executing: [],
+    });
+    Object.assign(prisma, {
+      workflowTransition: {
+        findFirst: async () => {
+          throw new Error('busy');
+        },
+      },
+    });
+    const [pick] = await attachAutoRunCardStatus(prisma, rows());
+    expect(pick.autoRunWaitReason?.kind).toBe('dispatch_pending');
   });
 });
