@@ -10,6 +10,13 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { resolveTaskWorkflowState, resolveTaskForPlanApproval } from '../task/task-resolver';
 import { isNonRunnableTaskSkip } from './queue-skip-policy';
+import { createRunScope } from './publish/publication-activity';
+import { abandonTimedOutRun } from '../scheduling/auto-restart-merged-code/abandoned/abandoned-run';
+import {
+  armPhaseBackstop,
+  createPostSaveRelease,
+  type PostSaveRaceOptions,
+} from './verify-post-save-wait';
 import type { WorkflowRole, WorkflowAdvanceResult } from './workflow-types';
 import type { TaskWorkflowState } from '../task/task-resolver';
 
@@ -107,31 +114,50 @@ export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
 }
 
 /**
- * Race a phase's advanceWorkflow call against its timeout backstop.
+ * Race a phase's advanceWorkflow call against its timeout backstop. The timeout
+ * only stops the wait, so the run it leaves behind is marked abandoned.
+ *
+ * Once an `in_progress` run saved verify.md, what is left is system-side waiting
+ * (task 1803): the phase limit no longer applies, and reaching the post-save limit
+ * ends only the wait — the run is neither abandoned nor reported as timed out.
  *
  * @param orchestrator - Orchestrator exposing advanceWorkflow. / ワークフロー進行を持つオーケストレータ
  * @param taskId - Task whose phase is advancing. / 進行対象タスクID
  * @param phaseTimeoutMs - Timeout backstop in milliseconds. / タイムアウト(ミリ秒)
- * @returns The phase result, or rejects with the timeout error. / フェーズ結果
+ * @param options - Phase being run, post-save limit and timers. / 段階・保存後の上限・タイマー
+ * @returns The phase result or a post-save release; rejects with the timeout error. / フェーズ結果
  */
 export async function raceWorkflowAdvance(
   orchestrator: { advanceWorkflow(taskId: number): Promise<WorkflowAdvanceResult> },
   taskId: number,
   phaseTimeoutMs: number,
+  options: PostSaveRaceOptions = {},
 ): Promise<WorkflowAdvanceResult> {
   // NOTE: Breadcrumb for the silent first-advance hang after a restart
   // (2026-08-30: 16 min with zero log lines). If this line is the last one
   // before silence, the hang is inside advanceWorkflow — between this log and
   // the next stage log (preflight done → overlap guard → prepare → probe).
   log.info({ taskId, phaseTimeoutMs }, '[WorkflowRunner] Advancing workflow (race armed)');
-  const executionPromise = orchestrator.advanceWorkflow(taskId);
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => {
-      const mins = Math.round(phaseTimeoutMs / 60000);
-      reject(new Error(`Phase execution timeout for task ${taskId} (${mins} minutes)`));
-    }, phaseTimeoutMs);
+  const scope = createRunScope(taskId);
+  let disarm = () => {};
+  // Armed before the run starts, so a save made at once is not missed.
+  const backstop = new Promise<WorkflowAdvanceResult>((resolve, reject) => {
+    disarm = armPhaseBackstop(taskId, phaseTimeoutMs, options, {
+      onTimeout: () => {
+        try {
+          abandonTimedOutRun(taskId, scope);
+        } catch (err) {
+          log.warn({ err, taskId }, '[WorkflowRunner] Failed to mark the timed-out run abandoned');
+        }
+        const mins = Math.round(phaseTimeoutMs / 60000);
+        reject(new Error(`Phase execution timeout for task ${taskId} (${mins} minutes)`));
+      },
+      onPostSaveLimit: () => resolve(createPostSaveRelease(taskId, executionPromise)),
+    });
   });
-  return Promise.race([executionPromise, timeoutPromise]);
+  const executionPromise = scope.run(() => orchestrator.advanceWorkflow(taskId));
+  // A run that settled in time must not be marked later by a timer left armed.
+  return Promise.race([executionPromise, backstop]).finally(() => disarm());
 }
 
 /**

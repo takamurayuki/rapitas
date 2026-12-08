@@ -38,11 +38,13 @@ import { markPlanlessCompanion } from './recheck/recheck-companion-mark';
 import type { PlanlessAdmission } from './parallel-filter';
 import { timeStage, withTimedPlanReads } from '../tick/tick-stage-timer';
 import { selectWithReuse } from '../selection-reuse';
+import { logScopeDeferrals } from '../scope-deferral-log';
 import { loadCompanionSkipTaskIds, selectExcludingStaleTerminal } from '../tick-reads';
 import {
   checkThemeRepairBeforeSelection,
   reserveNormalSelection,
 } from '../ci-wait/ci-repair-admission';
+import { releaseCiRepairDependencyWaits } from '../ci-wait/ci-repair-dependency-release';
 
 const log = createLogger('companion-selection');
 const selectingThemes = new WeakMap<PrismaClient, Set<number>>();
@@ -118,6 +120,8 @@ async function selectCompanionTaskOnce(
   order: 'priority' | 'created',
   deps: CompanionSelectionDeps = {},
 ): Promise<CompanionSelectionResult> {
+  // Task 1785: while a head runs, this is the only selection that sees a finished repair wait.
+  await timeStage('repair_check', () => releaseCiRepairDependencyWaits(prisma, themeId));
   if (await timeStage('repair_check', () => checkThemeRepairBeforeSelection(prisma, themeId)))
     return { selected: null, reason: 'ci_repair' };
   const perTheme = await timeStage('slot_resource_gate', () =>
@@ -201,6 +205,15 @@ async function selectCompanionTaskOnce(
       ),
   });
   logParallelRejections(themeId, result.rejected, 'companion');
+  // NOTE: Only the head path recorded these, and while a head runs every selection is this
+  // one — the stale PR #1785 kept 1781 from starting with no line naming either (2026-12-08).
+  await logScopeDeferrals(
+    themeId,
+    result,
+    scopeOverlap,
+    openPrs.map((p) => p.prNumber),
+    'companion',
+  );
   if (!result.found) return { selected: null, reason: result.reason, rejected: result.rejected };
 
   const taskId = result.taskId;

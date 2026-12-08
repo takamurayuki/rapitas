@@ -87,3 +87,7 @@ routes/workflow/handlers/workflow-handlers-dry-run.id-validation.test.ts
 #   不正ID -> 400・DB未到達 / DB失敗 -> 500 / 正常・履歴0件 -> 200 空の履歴
 # 「履歴が空」で 404 にはしない（フロントには「タスクが消えた」と読める）。
 routes/workflow/core/workflow.read-http-contract.test.ts
+# Task 1843: /agents/executing-tasks reads executions by session ids
+routes/agents/execution-management/agent-resume-router.executing.test.ts
+# タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
+services/workflow/github-outage/__tests__/publish-entry.test.ts

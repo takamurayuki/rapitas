@@ -11,17 +11,22 @@
  */
 'use strict';
 
-const os = require('os');
-const { childProcess, bindChildProcess } = require('./child-process.cjs');
-const { READER_ARGS } = require('./reader-script.cjs');
+const { bindChildProcess } = require('./child-process.cjs');
+const { normalizeRequest: normalize } = require('./reader-script.cjs');
+const { spawnReaderChild, setRef } = require('./reader-child.cjs');
+const stats = require('./reader-stats.cjs');
+const { bump, getReaderStats, resetReaderStats } = stats;
+const { flushCoalesced } = require('./coalesce.cjs');
 
-const KINDS = new Set(['table', 'resource', 'cpu']);
 const DEFAULTS = {
   maxReaderWaitMs: 8_000,
+  timeoutsToKill: 3,
   recycleAfter: 200,
   recycleAfterMs: 30 * 60_000,
   failuresToHold: 3,
   holdMs: 60_000,
+  startupGraceMs: 30_000,
+  coalesceMs: 200,
   now: () => Date.now(),
 };
 
@@ -29,7 +34,6 @@ let config = { ...DEFAULTS };
 let explicitEnabled = null;
 let enabledByDefault = false;
 let state = freshState();
-let stats = { spawns: 0, staleDropped: 0, legacyCalls: 0 };
 
 function freshState() {
   return { child: null, gen: 0, queue: [], inflight: null, nextId: 1, failures: 0, holdUntil: 0 };
@@ -61,33 +65,9 @@ function configurePersistentReader(opts = {}) {
   config = { ...DEFAULTS, ...opts };
 }
 
-/** @returns {{spawns: number, staleDropped: number, legacyCalls: number}} Counters / 計数 */
-function getReaderStats() {
-  return { ...stats };
-}
-
-/**
- * Start a reader process owned by `ownerPid`; it exits when stdin closes or
- * the owner exits.
- *
- * @param {number} ownerPid - Owner process / 持ち主の PID
- * @returns {import('child_process').ChildProcess} Reader / 読み取り役
- */
-function spawnReaderChild(ownerPid) {
-  const child = childProcess.spawn('powershell.exe', READER_ARGS, {
-    stdio: ['pipe', 'pipe', 'ignore'],
-    windowsHide: true,
-    cwd: os.tmpdir(),
-  });
-  // NOTE: Matches the one-shot cpu read, which ran at BELOW_NORMAL (libuv maps 10 to it).
-  if (process.platform === 'win32' && child.pid) {
-    try {
-      os.setPriority(child.pid, 10);
-    } catch {}
-  }
-  child.stdin.on('error', () => {});
-  child.stdin.write(JSON.stringify({ owner: ownerPid }) + '\n');
-  return child;
+/** @returns {number} How long read.cjs collects identical full-table reads / 合流の窓 */
+function getCoalesceMs() {
+  return config.coalesceMs;
 }
 
 function inHold() {
@@ -100,11 +80,6 @@ function recordFailure() {
     state.failures = 0;
     state.holdUntil = config.now() + config.holdMs;
   }
-}
-
-function setRef(child, on) {
-  const m = on ? 'ref' : 'unref';
-  for (const h of [child, child.stdout, child.stdin]) if (h && typeof h[m] === 'function') h[m]();
 }
 
 /** Forget the current reader: later output from it is ignored, and stdin EOF ends it. */
@@ -139,8 +114,10 @@ function ensureChild() {
     return false;
   }
   const gen = ++state.gen;
-  stats.spawns += 1;
-  Object.assign(state, { child, served: 0, startedAt: Date.now(), buf: '', answered: false });
+  bump('spawns');
+  Object.assign(state, { child, served: 0, startedAt: config.now(), buf: '', answered: false });
+  state.warm = false; // true once it has answered anything
+  state.timeouts = 0;
   if (child.stdout.setEncoding) child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => gen === state.gen && onData(String(chunk)));
   child.on('exit', () => gen === state.gen && discard(state.answered ? 'exit-late' : 'exit'));
@@ -153,7 +130,13 @@ function discard(reason) {
   const child = dropChild();
   if (!child) return;
   // ChildProcess#kill reports failure by its return value and does not throw.
-  if (reason === 'timeout') child.kill();
+  if (reason === 'timeout') {
+    child.kill();
+    bump('timeoutKills');
+    // Under load a replacement is just as slow: do not start one right away (task 1840).
+    state.failures = 0;
+    state.holdUntil = config.now() + config.holdMs;
+  }
   if (reason === 'exit' || reason === 'unparseable') recordFailure();
   drainToLegacy();
 }
@@ -174,11 +157,13 @@ function onLine(line) {
     msg = JSON.parse(line);
   } catch {}
   if (!msg || typeof msg !== 'object' || !Number.isInteger(msg.id)) return discard('unparseable');
+  state.warm = true;
   const job = state.inflight;
-  if (!job || msg.id !== job.id) return void (stats.staleDropped += 1);
+  if (!job || msg.id !== job.id) return void bump('staleDropped');
   state.inflight = null;
   state.served += 1;
   state.answered = true;
+  state.timeouts = 0;
   if (msg.ok === true && typeof msg.body === 'string') {
     state.failures = 0;
     const pid = state.child.pid;
@@ -198,24 +183,39 @@ function settle(job, fn) {
 
 function runLegacy(job) {
   settle(job, () => {
-    stats.legacyCalls += 1;
+    bump('legacyCalls');
     const remaining = Math.max(1, job.deadline - Date.now());
     Promise.resolve()
       .then(() => job.legacy(remaining))
-      .then((r) => job.resolve({ body: r.body, pid: r.pid, via: 'legacy' }), job.reject);
+      .then(
+        (r) => job.resolve({ body: r.body, pid: r.pid, via: 'legacy' }),
+        (err) => {
+          stats.noteOneShotFailure(err);
+          job.reject(err);
+        },
+      );
   });
 }
 
+// NOTE: A late reader is usually just slow (WMI under load; its late answer is dropped as stale);
+// killing it per timeout respawned powershell ~7/min (2026-12-07). Kill after timeoutsToKill in a row.
+// A reader still starting (no answer yet, within startupGraceMs) is not counted against.
 function onJobTimeout(job) {
   if (job.settled) return;
-  if (state.inflight === job) return discard('timeout');
-  state.queue = state.queue.filter((j) => j !== job);
+  bump('timeouts');
+  const sent = state.inflight === job;
+  const starting = !state.warm && config.now() - state.startedAt < config.startupGraceMs;
+  if (sent && !starting) state.timeouts += 1;
+  if (sent && state.timeouts >= config.timeoutsToKill) return discard('timeout');
+  if (sent) state.inflight = null;
+  else state.queue = state.queue.filter((j) => j !== job);
   runLegacy(job);
+  pump();
 }
 
 function maybeRecycle() {
   if (!state.child || state.inflight || state.queue.length) return;
-  const age = Date.now() - state.startedAt;
+  const age = config.now() - state.startedAt;
   if (state.served >= config.recycleAfter || age >= config.recycleAfterMs) dropChild();
 }
 
@@ -238,14 +238,6 @@ function pump() {
   }
   maybeRecycle();
   if (state.child) setRef(state.child, Boolean(state.inflight || state.queue.length));
-}
-
-function normalize(request) {
-  if (!request || !KINDS.has(request.kind)) return null;
-  const pids = (request.pids || []).map(Number);
-  if (!pids.every((p) => Number.isSafeInteger(p) && p > 0)) return null;
-  const port = Number.isSafeInteger(request.port) ? request.port : 3001;
-  return { kind: request.kind, pids, withPort: Boolean(request.withPort), port };
 }
 
 /**
@@ -278,9 +270,10 @@ function shutdownPersistentReader() {
 
 /** Shut down and forget every counter, override and hold (tests). */
 function resetPersistentReader() {
+  flushCoalesced(); // before the shutdown, which sends their reads to the one-shot path
   shutdownPersistentReader();
   state = { ...freshState(), gen: state.gen };
-  stats = { spawns: 0, staleDropped: 0, legacyCalls: 0 };
+  resetReaderStats();
   explicitEnabled = null;
   enabledByDefault = false;
   config = { ...DEFAULTS };
@@ -293,6 +286,7 @@ module.exports = {
   isPersistentReaderEnabled,
   configurePersistentReader,
   getReaderStats,
+  getCoalesceMs,
   spawnReaderChild,
   readWithReader,
   shutdownPersistentReader,

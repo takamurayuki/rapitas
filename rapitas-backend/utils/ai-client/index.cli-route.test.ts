@@ -25,6 +25,13 @@ mock.module('./codex-cli-provider', () => ({
   CODEX_AUX_PREAMBLE: '',
   __resetCodexCliStatusForTests: () => {},
 }));
+const mockCallAgyCli = mock(() =>
+  Promise.resolve({ content: '{"verdict":"pass","severity":0,"reasons":[]}', tokensUsed: 4 }),
+);
+mock.module('./agy-cli-provider', () => ({
+  callAgyCli: mockCallAgyCli,
+  AgyCliUnavailableError: class extends Error {},
+}));
 const mockCallChatGPT = mock(() => Promise.resolve({ content: 'paid-gpt', tokensUsed: 3 }));
 mock.module('./chatgpt-provider', () => ({
   callChatGPT: mockCallChatGPT,
@@ -39,6 +46,8 @@ mock.module('./credentials', () => ({
   getOllamaUrl: () => Promise.resolve('http://localhost:11434'),
   isValidApiKeyFormat: () => true,
 }));
+// The juror call's imports reach the database client; no query is made here.
+mock.module('../../config/database', () => ({ prisma: {} }));
 mock.module('../../services/local-llm', () => ({
   isLocalLLMEnabled: () => false,
   ensureLocalLLM: () => Promise.resolve({ url: '', model: '' }),
@@ -48,6 +57,9 @@ mock.module('../../config', () => ({
 }));
 
 const { sendAIMessage } = await import('./index');
+const { askJuror } = await import('../../services/agents/verification/juror-call');
+const { resolveCandidate } =
+  await import('../../services/agents/verification/candidate-shadow/candidate-shadow-policy');
 const messages = [{ role: 'user' as const, content: 'review this' }];
 
 afterEach(() => {
@@ -55,6 +67,7 @@ afterEach(() => {
   mockCallClaudeCli.mockClear();
   mockCallCodexCli.mockClear();
   mockCallChatGPT.mockClear();
+  mockCallAgyCli.mockClear();
 });
 
 describe('sendAIMessage cliRoute (cli mode)', () => {
@@ -90,6 +103,25 @@ describe('sendAIMessage cliRoute (cli mode)', () => {
       sendAIMessage({ provider: 'chatgpt', model: 'gpt-6-astra', cliRoute: 'codex', messages }),
     ).rejects.toThrow('usage limit');
     expect(mockCallClaudeCli).not.toHaveBeenCalled();
+  });
+
+  test('cliRoute agy reaches the Antigravity CLI from the juror call', async () => {
+    const seat = resolveCandidate('agy:gemini-4-hydrogen-medium')!.spec;
+    const verdict = await askJuror(seat, 'review this', 'candidate');
+    expect(verdict.verdict).toBe('pass');
+    expect(mockCallAgyCli).toHaveBeenCalledWith(
+      'gemini-4-hydrogen-medium',
+      [{ role: 'user', content: 'review this' }],
+      expect.any(String),
+    );
+    expect(mockCallClaudeCli).not.toHaveBeenCalled();
+    expect(mockCallCodexCli).not.toHaveBeenCalled();
+  });
+
+  test("provider 'gemini' without cliRoute never reaches the Antigravity CLI", async () => {
+    const res = await sendAIMessage({ provider: 'gemini', model: 'gemini-4-neon', messages });
+    expect(res.content).toBe('claude-cli');
+    expect(mockCallAgyCli).not.toHaveBeenCalled();
   });
 
   test('api mode ignores cliRoute and uses the paid provider', async () => {

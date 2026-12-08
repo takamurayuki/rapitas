@@ -7,6 +7,7 @@
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
+import { isPublishWaitOpen } from './github-outage/publish-wait-records';
 
 const log = createLogger('blocked-retry-writes');
 
@@ -50,6 +51,8 @@ export async function annotateRetryRow(
  * @returns True when the completion was written. / 書き込めたら true
  */
 export async function completeMergedTask(prisma: PrismaClient, taskId: number): Promise<boolean> {
+  // Task 1732: a merged PR does not carry a commit that still waits to be published.
+  if (await isPublishWaitOpen(prisma, taskId).catch(() => true)) return false;
   const { completeWithRecord } = await import('../notes/deliverables/deliverable-completion');
   return completeWithRecord(prisma as never, taskId, 'reconciler_restore', (db, at) =>
     db.task.updateMany({

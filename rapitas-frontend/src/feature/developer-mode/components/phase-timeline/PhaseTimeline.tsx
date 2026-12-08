@@ -23,6 +23,7 @@ import { PhaseIterationChips } from './code-change';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
+import { ExecutionErrorCard } from './ExecutionErrorCard';
 import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
 const POLL_INTERVAL_MS = 5000;
@@ -33,14 +34,18 @@ export interface PhaseTimelineProps {
   isRunning: boolean;
   /** Raw flat live log lines from useExecutionManager, fed to the running iteration's pane. */
   liveLogs: string[];
+  /** The last execution's error, shown as a card inside the log. */
+  errorMessage?: string | null;
 }
 
 /**
  * @param taskId - Task whose execution log to render / タスクID
  * @param isRunning - Whether the task's agent is currently executing (drives polling + live tail) / 実行中かどうか
  * @param liveLogs - Raw live log lines forwarded to the running pane / ライブログ行
+ * @param errorMessage - Last execution's error, shown inside the log / 最後の実行のエラー
  */
-export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProps) {
+export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: PhaseTimelineProps) {
+  const errorCard = errorMessage ? <ExecutionErrorCard message={errorMessage} /> : null;
   const t = useTranslations('phaseTimeline');
   // Localizes machine log lines in the flat fallback views (same translator
   // the pane uses — keeps bubble language uniform).
@@ -190,8 +195,13 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
     // line ("まだ実行していません") was redundant: the execution button and
     // the instruction box are already on screen saying exactly that
     // (operator feedback, 2026-10-23). The absence is the message.
-    if (entries.length === 0) return null;
-    return <SimpleLogEntryList entries={entries} />;
+    if (entries.length === 0) return errorCard;
+    return (
+      <>
+        {errorCard}
+        <SimpleLogEntryList entries={entries} />
+      </>
+    );
   }
 
   // Header badge from TASK status: 進行中 until every flow is done — a phase
@@ -247,6 +257,10 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
         onSelect={setSelectedIteration}
         codeChangeCounts={tabs.find((tab) => tab.phaseType === selectedPhase)?.codeChangeCounts}
       />
+
+      {/* NOTE: Inside the log box (2026-12-07, asked) — the error used to sit above the log
+          as one clamped 10px line. */}
+      {errorCard}
 
       {activeIteration ? (
         <PhaseTabPane

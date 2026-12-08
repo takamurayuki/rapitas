@@ -27,7 +27,7 @@ const CONCERN_CATEGORY_MAP: Record<string, ConcernType> = {
   bug_noticed: 'bug',
   security: 'security',
   tech_debt: 'refactor',
-  performance: 'perf',
+  // NOTE: performance ideas no longer map to a concern type (perf retired 2026-12-05).
 };
 
 const MIN_CHAT_LENGTH = 5;

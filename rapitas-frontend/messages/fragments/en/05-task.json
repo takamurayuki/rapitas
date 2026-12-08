@@ -182,6 +182,9 @@
       "blocked": "Blocked"
     },
     "taskCard": {
+      "copyTaskId": "Copy task ID",
+      "taskIdCopied": "Copied",
+      "taskIdLabel": "Task ID",
       "retryFailed": "Failed to switch to retry",
       "protectedBadge": "Protected task (cannot delete)",
       "recurringBadge": "Recurring task",
@@ -190,6 +193,8 @@
       "retryAriaLabel": "Retry task",
       "protectedDeleteError": "Protected tasks cannot be deleted",
       "elapsedTimeTooltip": "Elapsed time since the agent started executing",
+      "supervisorPickLabel": "Supervisor pick",
+      "supervisorPickTooltip": "The supervisor chose this task to run first. It is selected ahead of priority when a slot frees.",
       "executingCannotSelect": "Excluded from bulk status change while auto-executing",
       "runningLabel": "Running",
       "waitingForInputLabel": "Awaiting answer",
@@ -200,7 +205,32 @@
       "autoRunNextUpTooltip": "Auto-run has picked this task, but no agent has started yet. The time shown is elapsed since the last update.",
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
-      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes"
+      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "nextUpWait": {
+        "label": {
+          "slot_full": "Slot full",
+          "restart_wait": "Restart wait",
+          "preparing": "Getting ready to start",
+          "between_phases": "Moving to the next phase",
+          "awaiting_approval": "Awaiting approval",
+          "dispatch_pending": "Checking before start",
+          "unknown": "Reason unknown"
+        },
+        "tooltip": {
+          "slot_full": "Other tasks are using every run slot. It starts when one of them finishes",
+          "restart_wait": "The backend is waiting to restart so merged changes take effect, and no new work starts until it does. The tasks in brackets are running tasks the restart waits for; this task does not depend on them. It starts after they finish and the restart completes",
+          "preparing": "It has a slot and is getting ready before the agent starts (workspace setup, checks run ahead)",
+          "between_phases": "The agent's work is done; checks, the commit and the PR are moving it to the next phase",
+          "awaiting_approval": "Waiting for the plan to be approved",
+          "dispatch_pending": "Picked, but not in a slot yet. Checking that its work does not collide with running tasks",
+          "unknown": "Could not determine why it has not started"
+        },
+        "blockedBy": "waiting for {ids}",
+        "needsAction": "Needs action",
+        "needsActionTooltip": "Waiting will not resolve this: what it waits on is stuck, or the wait is too long",
+        "waitIsFine": "It will proceed on its own",
+        "restartBlockedBy": "restart after {ids} finish"
+      }
     },
     "suggestionCard": {
       "category": {

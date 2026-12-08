@@ -15,6 +15,7 @@ import {
   CI_REPAIR_NO_DIFF_CAUSE,
   type CiRepairRoundRecord,
 } from './round-state';
+import type { StrategyResult } from '../conflict-resolution/resolve-strategies';
 import type { GitRunner, PublishTarget } from './publish-target';
 import { pushToPrBranch, revParse } from './ci-repair-push-step';
 import { loadDefaultDeps } from './publish-default-deps';
@@ -72,16 +73,22 @@ export interface CiRepairPublishDeps {
   }): Promise<{ success: boolean; hash?: string; error?: string }>;
   git: GitRunner;
   push(cwd: string, branch: string): Promise<{ success: boolean; error?: string }>;
+  /** Resolve a conflicted merge of the remote head by type; absent = abort as before. */
+  resolveConflicts?(p: { taskId: number; cwd: string }): Promise<StrategyResult>;
   record(input: RecordTransitionInput): Promise<void>;
   readWorkflowStatus(taskId: number): Promise<string | null>;
-  /** Conditional `status: blocked` write; may throw when it loses the CAS. */
-  block?(taskId: number): Promise<void>;
+  /** Conditional `status: blocked` write with its reason; may throw when it loses the CAS. */
+  block?(taskId: number, reason: string): Promise<void>;
   /** Hand back the task's `running` queue item so the runner stops advancing it. */
   releaseQueueItem?(taskId: number, outcome: CiRepairPublishOutcome): Promise<void>;
   /** Update the PR / re-run failed jobs for a no-diff round; true when the task was held. */
   recover?(taskId: number): Promise<boolean>;
   /** True when this round was already recovered; re-asserts its merge hold. */
   resumeRecovery?(taskId: number): Promise<boolean>;
+  /** Task 1732: keep the round waiting when GitHub explains the failure; true when it waits. */
+  holdForOutage?(taskId: number, result: CiRepairPublishResult): Promise<boolean>;
+  /** Close an earlier outage wait once the round's head is on the PR. */
+  closeOutageWait?(taskId: number, reason: string): Promise<void>;
 }
 
 const PROCEEDING: ReadonlySet<CiRepairPublishOutcome> = new Set([
@@ -224,10 +231,21 @@ export async function publishCiRepairFixBeforeVerify(
     // NOTE: Task 1599 R1 — a crash is not a success: the fix may be unpublished.
     result = done('publish_crashed', { reason: err instanceof Error ? err.message : String(err) });
   }
+  if (['pushed', 'no_diff', 'recovered'].includes(result.outcome)) {
+    const d = injected ?? (await loadDefaultDeps());
+    // NOTE: Task 1732 — an unclosed wait only holds the merge; it must not lose this round's result.
+    await d.closeOutageWait?.(taskId, result.outcome).catch((err: unknown) => {
+      log.warn({ err, taskId }, '[ci-repair-publish] could not close the outage wait');
+    });
+  }
   // A stop owns its own outcome: neither a publish failure nor a reason to start the verifier.
   // A recovered round is held for the merge: nothing to verify and nothing to block.
   if (result.outcome === 'canceled' || result.outcome === 'recovered') return false;
   if (result.proceed) return true;
+  const waits = await (injected ?? (await loadDefaultDeps()))
+    .holdForOutage?.(taskId, result)
+    .catch(() => false);
+  if (waits) return false;
   await blockCiRepairRound(taskId, result, injected).catch((err: unknown) => {
     log.error({ err, taskId }, '[ci-repair-publish] settling the failed round crashed');
   });

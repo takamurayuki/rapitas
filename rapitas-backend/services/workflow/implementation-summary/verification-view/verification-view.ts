@@ -7,6 +7,7 @@
 import { homedir, tmpdir } from 'node:os';
 import type { VerificationJobRecord } from '../../verification-job-store';
 import { redactPaths, type RedactRoots } from './redact-paths';
+import { isContentChanged, type CurrentContent } from './content-snapshot';
 
 /** One check as shown to the user. */
 export interface VerificationCheckView {
@@ -27,7 +28,10 @@ export interface VerificationView {
   ok: boolean | null;
   unverifiable: boolean;
   finishedAt: string | null;
-  /** True when HEAD moved since the run; null when it cannot be told. / 古い結果か */
+  /**
+   * True when the code changed since the run (without a content record: HEAD moved);
+   * null when it cannot be told. / 古い結果か
+   */
   stale: boolean | null;
   checkCounts: { passed: number; failed: number; unknown: number } | null;
   /** Passed test CASES, when recorded. / 通過ケース数 */
@@ -44,12 +48,16 @@ const TEST_COMMAND_RE = /(test|vitest|jest|pytest)/i;
  * Build the view of a verification job.
  *
  * @param job - Latest job, or null. / 直近の検証ジョブ
- * @param context - Current HEAD and live worktree paths. / 現在のHEADと作業場所
+ * @param context - Current HEAD, content and live worktree paths. / 現在のHEAD・中身・作業場所
  * @returns View with absolute paths removed, or null without a job. / 表示用データ
  */
 export function buildVerificationView(
   job: VerificationJobRecord | null,
-  context: { currentHead: string | null; worktreePaths: string[] },
+  context: {
+    currentHead: string | null;
+    worktreePaths: string[];
+    currentContent?: CurrentContent | null;
+  },
 ): VerificationView | null {
   if (!job) return null;
   const roots: RedactRoots = {
@@ -62,6 +70,16 @@ export function buildVerificationView(
   const undecided = (c: { unverifiable?: boolean; indeterminate?: boolean }) =>
     Boolean(c.unverifiable || c.indeterminate);
   const test = checks?.find((c) => c.name === 'test');
+  // A recorded content decides alone: the verified work is committed after the run,
+  // which moves HEAD without changing a byte. Jobs without a record compare HEAD.
+  let stale: boolean | null = null;
+  if (job.contentSnapshot) {
+    if (context.currentContent) {
+      stale = isContentChanged(job.contentSnapshot, context.currentContent);
+    }
+  } else if (job.revision && context.currentHead) {
+    stale = job.revision !== context.currentHead;
+  }
 
   return {
     runId: job.runId,
@@ -69,7 +87,7 @@ export function buildVerificationView(
     ok: job.ok ?? null,
     unverifiable: job.unverifiable ?? false,
     finishedAt: job.finishedAt ?? null,
-    stale: job.revision && context.currentHead ? job.revision !== context.currentHead : null,
+    stale,
     // A job without checks has no counts; zeros would read as "nothing failed".
     checkCounts: checks
       ? {

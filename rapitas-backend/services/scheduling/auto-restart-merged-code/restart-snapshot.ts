@@ -2,20 +2,22 @@
  * RestartSnapshot
  *
  * The execution count the restart checks use: a registration with no running
- * execution and no live CLI child for 30 minutes stops counting. Only the count
- * is corrected — nothing is released or deleted, and `/health` keeps reporting
+ * execution, no live CLI child and no publication for 30 minutes stops counting —
+ * at once when the phase timeout abandoned its run. Only the count is corrected — nothing is released or deleted, and `/health` keeps reporting
  * the raw number.
  */
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { createLogger } from '../../../config/logger';
 import type { Prisma } from '../../../generated/prisma-postgres';
 import type {
   ActiveExecutionEntry,
   ActiveExecutionSnapshot,
 } from '../../agents/resumable-execution/current-active-task-ids';
-import { PID_DIR, isProcessAlive } from '../../agents/process-reap/pid-files';
 import { runAcrossAllWorkspaces } from '../../tenancy/workspace-context';
+import { isAbandonedEntry, isPublicationRunning } from './abandoned/abandoned-run';
+import { readLiveCliChildTaskIds } from './abandoned/live-cli-children';
+import { getAbandonedAt } from './execution-ledger';
+
+export { readLiveCliChildTaskIds };
 
 /** How long a registration must stay without substance before it stops counting. */
 export const SUBSTANCELESS_GRACE_MS = 30 * 60 * 1000;
@@ -48,6 +50,10 @@ export interface RestartSnapshotDeps {
   loadDb: () => Promise<RestartDb>;
   /** Task id of every live cli-agent child, null when its task cannot be determined. */
   listCliChildTaskIds: () => Array<number | null>;
+  /** When the phase timeout abandoned the task, or null. */
+  abandonedAt: (taskId: number) => number | null;
+  /** Whether review / commit / push / PR work of the task is running. */
+  isPublishing: (taskId: number) => boolean;
   now: () => number;
   warn: (fields: Record<string, unknown>, message: string) => void;
 }
@@ -62,45 +68,6 @@ interface Tracked {
   /** When it was first seen without substance; null while it is not being timed. */
   since: number | null;
   warned: boolean;
-}
-
-/**
- * Task ids of the live cli-agent children, without touching the PID files.
- *
- * Unlike countLiveTrackedProcesses it never turns a read failure into "none".
- *
- * @param pidDir - PID file directory / PIDファイルのディレクトリ
- * @param isAlive - Liveness check / 生存確認
- * @returns One item per live child, null without a task id / 生存中の子ごとのタスクID（無ければnull）
- * @throws {Error} When the directory or a PID file cannot be read or parsed / 読めない・壊れている場合
- */
-export function readLiveCliChildTaskIds(
-  pidDir: string = PID_DIR,
-  isAlive: (pid: number) => boolean = isProcessAlive,
-): Array<number | null> {
-  let files: string[];
-  try {
-    files = readdirSync(pidDir);
-  } catch (error) {
-    // No directory means nothing was ever spawned; anything else is "unreadable".
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const taskIds: Array<number | null> = [];
-  for (const file of files) {
-    if (!file.startsWith('cli-agent-') || !file.endsWith('.pid')) continue;
-    const info = JSON.parse(readFileSync(join(pidDir, file), 'utf-8')) as {
-      pid?: unknown;
-      taskId?: unknown;
-    } | null;
-    if (typeof info?.pid !== 'number') throw new Error(`Unreadable PID file: ${file}`);
-    if (!isAlive(info.pid)) continue;
-    const { taskId } = info;
-    taskIds.push(
-      typeof taskId === 'number' && Number.isSafeInteger(taskId) && taskId > 0 ? taskId : null,
-    );
-  }
-  return taskIds;
 }
 
 /** 診断に含まれる登録を DB 上の実行と照合する。 */
@@ -169,12 +136,17 @@ export function createRestartSnapshotReader(overrides: Partial<RestartSnapshotDe
       return prisma as unknown as RestartDb;
     },
     listCliChildTaskIds: () => readLiveCliChildTaskIds(),
+    abandonedAt: (taskId) => getAbandonedAt(taskId),
+    isPublishing: isPublicationRunning,
     now: () => Date.now(),
     warn: (fields, message) => createLogger('restart-snapshot').warn(fields, message),
     ...overrides,
   };
   const tracked = new Map<number, Tracked>();
   let failing = false;
+
+  const isAbandoned = (entry: ActiveExecutionEntry, taskId: number | undefined): boolean =>
+    taskId !== undefined && isAbandonedEntry(entry, deps.abandonedAt(taskId));
 
   // NOTE: Synchronous on purpose — two concurrent reads must not interleave here.
   const countExcluded = (
@@ -202,19 +174,24 @@ export function createRestartSnapshotReader(overrides: Partial<RestartSnapshotDe
       if (
         hasUnattributedChild ||
         observed?.running ||
-        (observed?.taskId !== undefined && childTaskIds.has(observed.taskId))
+        (observed?.taskId !== undefined &&
+          (childTaskIds.has(observed.taskId) || deps.isPublishing(observed.taskId)))
       ) {
         state.since = null;
         continue;
       }
       state.since ??= now;
-      if (!rechecked || now - state.since < SUBSTANCELESS_GRACE_MS) continue;
+      if (!rechecked) continue;
+      const abandoned = isAbandoned(entry, observed?.taskId);
+      if (!abandoned && now - state.since < SUBSTANCELESS_GRACE_MS) continue;
       excluded += 1;
       if (!state.warned) {
         state.warned = true;
         deps.warn(
           { id: entry.id, sources: entry.sources, withoutSubstanceSince: state.since },
-          '実体の無い実行の登録が30分続いたため再起動の判定で数えません（登録は残ります）',
+          abandoned
+            ? '時間切れで打ち切った実行に実体が無いため再起動の判定で数えません（登録は残ります）'
+            : '実体の無い実行の登録が30分続いたため再起動の判定で数えません（登録は残ります）',
         );
       }
     }
@@ -242,16 +219,14 @@ export function createRestartSnapshotReader(overrides: Partial<RestartSnapshotDe
           db,
           entries.map(({ id }) => id),
         );
-        // 計時中の登録を除外する前に、最初の照会中に実体が戻っていないか再照合する。
+        // 計時中か放棄済みの登録を除外する前に、最初の照会中に実体が戻っていないか再照合する。
         const candidateIds = entries
           .filter((entry) => {
+            const observed = substance.get(entry.id);
+            if (observed?.running) return false;
+            if (isAbandoned(entry, observed?.taskId)) return true;
             const state = tracked.get(entry.id);
-            return (
-              state &&
-              state.since !== null &&
-              state.signature === signatureOf(entry) &&
-              !substance.get(entry.id)?.running
-            );
+            return state && state.since !== null && state.signature === signatureOf(entry);
           })
           .map(({ id }) => id);
         confirmed = candidateIds.length ? await observeDb(db, candidateIds) : new Map();

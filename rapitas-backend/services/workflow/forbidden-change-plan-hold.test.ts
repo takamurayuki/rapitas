@@ -139,6 +139,25 @@ describe('resolveForbiddenChangePlanHold: 宣言を先に見る (task 1601)', ()
   });
 });
 
+describe('resolveForbiddenChangePlanHold: 宣言なしの引用 (task 1764)', () => {
+  const background = (mention: string) => `## 背景\n\n${mention}\n\n${planWith(['src/foo.ts'])}`;
+
+  test('does not hold for a line-numbered citation outside the changed-files section', async () => {
+    planContent = background(`\`${SCHEMA}:175\``);
+
+    expect(await resolveForbiddenChangePlanHold(1764)).toBeNull();
+  });
+
+  test.each([
+    ['節の外の行番号なしの出現', background(`\`${SCHEMA}\``)],
+    ['節の無い本文の引用', `\`${SCHEMA}:175\``],
+  ])('holds: %s', async (_label, plan) => {
+    planContent = plan;
+
+    expect((await resolveForbiddenChangePlanHold(1764))?.paths).toEqual([SCHEMA]);
+  });
+});
+
 describe('buildOverrideInstruction', () => {
   test('names the endpoint, the flag, and the restart consequence', () => {
     const text = buildOverrideInstruction(1100, [SCHEMA]);

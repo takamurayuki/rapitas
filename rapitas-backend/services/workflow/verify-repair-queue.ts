@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '../../generated/prisma-postgres';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 export interface RepairQueueReceipt {
   updatedAt: Date;
@@ -87,11 +88,15 @@ export async function readRepairQueueEligibility(
     task.updatedAt.getTime() !== receipt.updatedAt.getTime()
   )
     return 'held';
-  const execution = await tx.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true, status: true, startedAt: true },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(tx, taskId);
+  const execution = ofTask
+    ? await tx.agentExecution.findFirst({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, status: true, startedAt: true },
+      })
+    : null;
   if (
     (execution?.id ?? null) !== receipt.executionId ||
     ['canceled', 'cancelled', 'canceling', 'cancelling'].includes(execution?.status ?? '')

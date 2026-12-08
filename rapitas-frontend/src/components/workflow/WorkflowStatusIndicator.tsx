@@ -175,7 +175,11 @@ export default function WorkflowStatusIndicator({
   // notification feed / transitions log today. Surface whatever we have as a
   // tooltip rather than leaving a bare red badge.
   const title =
-    status === 'blocked' ? (blockedCause ?? t('statusIndicator.blockedGenericHint')) : undefined;
+    status === 'blocked'
+      ? (blockedCause ?? t('statusIndicator.blockedGenericHint'))
+      : review
+        ? tAutoRun(`verifyReview.${review}Tooltip`)
+        : undefined;
 
   return (
     <span

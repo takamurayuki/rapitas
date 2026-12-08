@@ -10,6 +10,7 @@ import { prisma } from '../../config/database';
 import { createNotification } from '../communication/notification-service';
 import { ACTIVE_EXEC, STALE_TASK_MS } from './workflow-reconciler-requeue';
 import { shouldFlagOrphanTask } from './orphan-flag-policy';
+import { isPublishWaitParked } from './github-outage/publish-wait-records';
 
 /** Re-notify window: the same task is surfaced at most once per this period. */
 const RENOTIFY_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -40,6 +41,7 @@ export async function flagOrphanTasks(nowMs: number): Promise<number> {
         ? await isAwaitingRequiredMerge(t.id).catch(() => true)
         : false;
     if (!shouldFlagOrphanTask(t.workflowStatus, awaitingMerge)) continue;
+    if (await isPublishWaitParked(prisma, t.id)) continue;
 
     const liveExec = await prisma.agentExecution
       .findFirst({

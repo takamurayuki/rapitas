@@ -14,6 +14,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { overrideTargetDrift, parseHoldMetadata, readOverrideTarget } from './review-hold-records';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
+import { isPublishWaitOpen } from './github-outage/publish-wait-records';
 
 const log = createLogger('workflow:verifier-completion-check');
 
@@ -65,6 +66,7 @@ async function overrideStillCovers(
  *  - a current review hold (without a second hold write — tick-driven callers
  *    ask every minute). The current hold wins over any earlier override;
  *  - an unresolved late verification failure (task 1663);
+ *  - an open publication wait (task 1732), except for the paths that publish first;
  *  - then, unless the newest record is a human override of the ineligible-
  *    verifier hold whose bound target is still current, a verifier that is
  *    not confirmed eligible (held for a human, best-effort).
@@ -127,6 +129,11 @@ export async function verifierConfirmedForCompletion(
     }
     if (await hasUnresolvedLateFailVerify(taskId)) {
       log.warn({ taskId, source }, '[completion-check] Late verify failure unresolved — refusing');
+      return false;
+    }
+    const publishesFirst = source === 'blocked_pr_retry' || source === 'override_publish';
+    if (!publishesFirst && (await isPublishWaitOpen(prisma, taskId))) {
+      log.warn({ taskId, source }, '[completion-check] Publication outstanding — refusing');
       return false;
     }
     if (

@@ -11,6 +11,7 @@ import { hasUsableProvider } from './queue-provider-gate';
 import { retryQueueItem, type RetryClaim } from './queue/queue-retry';
 import { isCountedAsCompleted } from './awaiting-ci';
 import { tryDequeueCandidate } from './queue-dequeue-candidate';
+import { orderByTaskPriority } from './queue-dequeue-order';
 import { mapToQueueItem } from './queue-item-mapper';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { logCycleEvent } from '../observability';
@@ -111,6 +112,7 @@ export class WorkflowQueueService {
         status: 'queued',
         currentPhase: narrowWorkflowStatus(task.workflowStatus),
         dependencies: JSON.stringify(dependencies),
+        ...(options.parkResult ? { result: options.parkResult } : {}),
       },
     });
 
@@ -145,7 +147,7 @@ export class WorkflowQueueService {
       orderBy: [{ priority: 'desc' }, { queuedAt: 'asc' }],
     });
 
-    for (const candidate of candidates) {
+    for (const candidate of await orderByTaskPriority(candidates)) {
       try {
         const result = await tryDequeueCandidate(candidate, this.getMaxConcurrency());
         if (result) return result;

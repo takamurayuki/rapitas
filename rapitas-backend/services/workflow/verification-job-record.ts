@@ -7,8 +7,10 @@
  * import the store, so the store can re-export these types without a cycle.
  */
 import type { CommandEvidence } from '../agents/verification/command-evidence';
+import { snapshotCheckTiming, type CheckTimingReport } from '../agents/verification/check-timing';
 import type { VerificationCheck } from '../agents/verification/automated-verifier';
 import type { SelfReviewResult } from './self-check/self-review-runner';
+import type { ContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 
 /** Why a completed job could not be confirmed (task 1583). */
 export type UnverifiableReason = 'inputs_changed' | 'fingerprint_unavailable';
@@ -40,10 +42,17 @@ export interface VerificationJobRecord extends MachineCheckFields {
   operation?: string;
   worktreePath?: string;
   revision?: string | null;
+  contentSnapshot?: ContentSnapshot | null;
+  /** Files the task changed when the run started; absent when not counted. */
+  changedFileCount?: number;
   commands?: CommandEvidence[];
   changedFiles?: string[];
   fingerprintAtFinish?: string | null;
   selfReview?: SelfReviewResult;
+  /** Per-check durations and concurrency (task 1804); absent for older jobs. */
+  checkTiming?: CheckTimingReport;
+  /** Environment the verdict was measured in (task 1848); null when unidentified. */
+  environmentId?: string | null;
 }
 
 /** Payload of `verification_job_started`. */
@@ -57,6 +66,9 @@ export interface StartPayload {
   operation?: string;
   worktreePath?: string;
   revision?: string | null;
+  contentSnapshot?: ContentSnapshot | null;
+  /** Kept on the start event: an interrupted run has no finish event. */
+  changedFileCount?: number;
 }
 
 /** Payload of `verification_job_finished`. */
@@ -76,6 +88,26 @@ export interface FinishPayload extends MachineCheckFields {
   commands?: CommandEvidence[];
   changedFiles?: string[];
   selfReview?: SelfReviewResult;
+  checkTiming?: CheckTimingReport;
+  /** Set when this job recorded another run on the same code instead of running the gate. */
+  reusedFromRunId?: string;
+  environmentId?: string | null;
+}
+
+/**
+ * Passed/failed counts over the checks that actually ran.
+ *
+ * @param checks - Gate checks / 検査の結果
+ * @returns Counts / 件数
+ */
+export function countChecks(checks: Pick<VerificationCheck, 'ran' | 'ok'>[]): {
+  passed: number;
+  failed: number;
+} {
+  return {
+    passed: checks.filter((c) => c.ran && c.ok).length,
+    failed: checks.filter((c) => c.ran && !c.ok).length,
+  };
 }
 
 /**
@@ -134,10 +166,14 @@ export function deriveRecord(
       operation: start.operation,
       worktreePath: start.worktreePath,
       revision: start.revision,
+      contentSnapshot: start.contentSnapshot,
+      changedFileCount: start.changedFileCount,
       commands: finish.commands,
       changedFiles: finish.changedFiles,
       fingerprintAtFinish: finish.fingerprintAtFinish,
       selfReview: finish.selfReview,
+      checkTiming: finish.checkTiming,
+      environmentId: finish.environmentId,
     };
   }
   const startedAtMs = new Date(start.startedAt).getTime();
@@ -151,6 +187,8 @@ export function deriveRecord(
     operation: start.operation,
     worktreePath: start.worktreePath,
     revision: start.revision,
+    contentSnapshot: start.contentSnapshot,
+    changedFileCount: start.changedFileCount,
   };
 }
 
@@ -171,6 +209,12 @@ export interface VerificationJobOutcome extends MachineCheckFields {
   changedFiles?: string[];
   /** Advisory self-review (task 1583); never part of `ok`. */
   selfReview?: SelfReviewResult;
+  /** Diagnostic breakdown (task 1804); never part of `ok`. */
+  checkTiming?: CheckTimingReport;
+  /** Run on the same code whose result this job records (not a measurement of its own). */
+  reusedFromRunId?: string;
+  /** Unchanged environment id across the run; reuse requires it to match. */
+  environmentId?: string | null;
 }
 
 const MAX_CHECK_DETAILS_CHARS = 4_000;
@@ -219,5 +263,8 @@ export function buildFinishPayload(
     commands: outcome.commands,
     changedFiles: outcome.changedFiles?.slice(0, MAX_CHANGED_FILES),
     selfReview: outcome.selfReview,
+    checkTiming: outcome.checkTiming && snapshotCheckTiming(outcome.checkTiming),
+    reusedFromRunId: outcome.reusedFromRunId,
+    environmentId: outcome.environmentId,
   };
 }

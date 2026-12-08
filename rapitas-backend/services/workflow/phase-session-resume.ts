@@ -18,6 +18,7 @@ import { join } from 'path';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { classifySessionFailureReason } from '../agents/claude-code/failure-reason-markers';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('workflow:phase-session-resume');
 
@@ -153,16 +154,21 @@ export async function resolvePhaseResumeDecision(
     // below is the STRONGER test anyway: the CLI itself filed the transcript
     // under the cwd, so its presence proves the session belongs to this
     // directory regardless of what the DB column says.
-    const candidates = await prisma.agentExecution.findMany({
-      where: {
-        status: 'completed',
-        claudeSessionId: { not: null },
-        session: { mode: `workflow-${q.role}`, config: { taskId: q.taskId } },
-      },
-      orderBy: { id: 'desc' },
-      take: CANDIDATE_LIMIT,
-      select: { id: true, claudeSessionId: true },
-    });
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofRole = await taskExecutionFilter(prisma, q.taskId, { mode: `workflow-${q.role}` });
+    // The status test and the cap run here: `status` in the where clause made
+    // SQLite read every completed row through the status index.
+    const candidates = ofRole
+      ? (
+          await prisma.agentExecution.findMany({
+            where: { claudeSessionId: { not: null }, ...ofRole },
+            orderBy: { id: 'desc' },
+            select: { id: true, claudeSessionId: true, status: true },
+          })
+        )
+          .filter((row) => row.status === 'completed')
+          .slice(0, CANDIDATE_LIMIT)
+      : [];
 
     for (const candidate of candidates) {
       const sessionId = candidate.claudeSessionId;

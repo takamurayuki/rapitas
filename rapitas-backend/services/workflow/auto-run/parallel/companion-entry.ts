@@ -12,6 +12,7 @@ import { createLogger } from '../../../../config/logger';
 import * as concurrency from '../auto-run-concurrency';
 import { activeTaskIds, loadThemeActiveSet, parseCompanions } from './theme-active-set';
 import { timeStage } from '../tick/tick-stage-timer';
+import { observeHeadSkipped } from '../auto-run-wait-aging';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -51,6 +52,7 @@ export async function delegateToCompanionSelection(
   if (activeTaskIds(set).length === 0) return false;
   // 上限の引き下げは新規追加だけを止め、生存中の先頭を保護する。
   if ((await timeStage('slot_resource_gate', () => effectivePerThemeLimit(prisma))) < 2) {
+    await observeHeadSkipped(prisma, themeId, 'per_theme_limit', activeTaskIds(set));
     return true;
   }
   try {
@@ -61,7 +63,11 @@ export async function delegateToCompanionSelection(
     const held = await timeStage('slot_resource_gate', () =>
       checkResourceContentionGate(prisma, themeId, activeTaskIds(set).length),
     );
-    if (held) return true;
+    if (held) {
+      await observeHeadSkipped(prisma, themeId, 'resource_gate', activeTaskIds(set));
+      return true;
+    }
+    await observeHeadSkipped(prisma, themeId, 'delegated_companion', activeTaskIds(set));
     const { selectCompanionTask } = await import('./companion-selection');
     await selectCompanionTask(prisma, themeId, order);
   } catch (err) {

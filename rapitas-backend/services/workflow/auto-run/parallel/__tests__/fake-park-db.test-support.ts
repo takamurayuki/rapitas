@@ -145,6 +145,8 @@ interface Candidate {
   id: number;
   priority: string;
   status?: string;
+  /** Task.labels as stored (JSON string array). */
+  labels?: string;
 }
 
 export function setupParkedSelection(opts: {
@@ -184,6 +186,7 @@ export function setupParkedSelection(opts: {
           priority: c.priority,
           createdAt: new Date(1_000 + i),
           complexityScore: null,
+          labels: c.labels ?? '[]',
         })),
       count: async () => 0,
       update: async (a: unknown) => taskWrites.push(a),

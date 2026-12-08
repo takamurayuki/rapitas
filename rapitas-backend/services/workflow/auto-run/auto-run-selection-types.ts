@@ -59,6 +59,12 @@ export type SelectionResult =
  */
 export interface ScopeOverlapContext {
   openPrFiles: string[];
+  /**
+   * Changed files per open PR with the task it belongs to, so a candidate is not
+   * deferred by its own PR (2026-12-07: 1813/1818 back at `todo` with their PRs
+   * open were passed over on every tick). Absent = every file counts for everyone.
+   */
+  openPrs?: ReadonlyArray<{ taskId: number | null; files: readonly string[] }>;
   getPlanFiles: (taskId: number) => Promise<string[]>;
   /**
    * Task 1568: set while a task of the theme waits for CI. When every candidate overlaps the open

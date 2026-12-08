@@ -14,22 +14,54 @@ const taskFindUnique = mock(
   }),
 );
 // verify.md's stored sha256 — the artifact version the gate judges.
-const state: { verifySha: string; currentFp: string | null; timeline: Ev[] } = {
+// verifyContent / versions: the current text and the archived versions (WorkflowFileVersion).
+const state: {
+  verifySha: string;
+  currentFp: string | null;
+  timeline: Ev[];
+  verifyContent: string;
+  versions: { sha256: string; content: string }[];
+} = {
   verifySha: 'sha-v1',
   currentFp: 'fp-A',
   timeline: [],
+  verifyContent: '# verify',
+  versions: [],
 };
 const workflowFileFindFirst = mock(
-  async (_a: unknown): Promise<{ sha256: string } | null> => ({ sha256: state.verifySha }),
+  async (_a: unknown): Promise<{ sha256: string; content: string } | null> => ({
+    sha256: state.verifySha,
+    content: state.verifyContent,
+  }),
 );
 const sessionFindFirst = mock(async (_a: unknown) => ({ worktreePath: '/wt/from-session' }));
-mock.module('../../config', () => ({
-  prisma: {
-    task: { findUnique: taskFindUnique },
-    workflowFile: { findFirst: workflowFileFindFirst },
-    agentSession: { findFirst: sessionFindFirst },
+// A hold runs through the real aggregate writer: `writeBlockedTask` is its task update and the
+// row it writes reaches `recordTransition` like the other rows.
+const writeBlockedTask = mock(async (_a: unknown) => ({}));
+const db = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(db),
+  task: {
+    update: writeBlockedTask,
+    findUnique: async (a: unknown) => ({
+      ...(await taskFindUnique(a)),
+      updatedAt: new Date(0),
+      status: 'in-progress',
+      workflowStatus: 'in_progress',
+    }),
   },
+  workflowTransition: {
+    create: async ({ data }: { data: Record<string, unknown> }) =>
+      recordTransition({ ...data, metadata: JSON.parse(data.metadata as string) }),
+  },
+  workflowFile: { findFirst: workflowFileFindFirst },
+  workflowFileVersion: { findMany: async (_a: unknown) => state.versions },
+  agentSession: { findFirst: sessionFindFirst },
+};
+// The gate reads `task.findUnique` directly too, so it keeps the unwrapped mock.
+mock.module('../../config', () => ({
+  prisma: { ...db, task: { ...db.task, findUnique: taskFindUnique } },
 }));
+mock.module('../../config/database', () => ({ prisma: db }));
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
@@ -98,8 +130,6 @@ mock.module('./verify-self-repair', () => ({ attemptVerifyRepair: repair }));
 
 const recordTransition = mock(async (_t: unknown) => {});
 mock.module('./transition-recorder', () => ({ recordTransition }));
-const writeBlockedTask = mock(async () => {});
-mock.module('./blocked-task-write', () => ({ writeBlockedTask }));
 const markFailed = mock(async () => {});
 mock.module('./publish/mark-latest-execution-failed', () => ({
   markLatestExecutionFailed: markFailed,
@@ -136,6 +166,8 @@ beforeEach(() => {
   state.verifySha = 'sha-v1';
   state.currentFp = 'fp-A';
   state.timeline = [];
+  state.verifyContent = '# verify';
+  state.versions = [];
   workflowFileFindFirst.mockClear();
   review.mockReset().mockImplementation(async () => ({
     verdict: 'pass',

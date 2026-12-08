@@ -18,7 +18,8 @@ import { sanitize, WITH_LINKS, type NoteRow, type PrismaInstance } from './note-
 import { computeContentSha256, computeNoteVersion } from './note-version';
 import { finalVersionFields } from './note-write';
 import { backfillNoteVersions } from './note-version-backfill';
-import { scopeWhere } from './note-scope';
+import { requestWorkspaceId, scopeWhere } from './note-scope';
+import { invalidateNoteLexicalIndex } from './memory/note-lexical-index';
 
 /** One note as the manifest lists it: everything compared, but no body. */
 export interface ManifestEntry {
@@ -149,7 +150,11 @@ export async function resolveMigrationItem(
     where: { id, ...scopeWhere(), version: item.ifVersion },
     data: { ...fields, version: sentVersion },
   });
-  if (updated.count === 1) return { id, status: 'applied' };
+  if (updated.count === 1) {
+    // The text ラピ's note index was built from changed (nav78 §2.3).
+    invalidateNoteLexicalIndex(requestWorkspaceId());
+    return { id, status: 'applied' };
+  }
 
   // Step 3: it moved on (or was never at ifVersion). Report where it is now.
   const now = await currentEntry(prisma, id);

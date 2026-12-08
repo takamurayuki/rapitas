@@ -9,14 +9,8 @@
 import { isSchemaFilePath } from '../agents/verification/schema-change-gate';
 import { PLAN_FILES_SECTION_HEADINGS } from './plan-declared-files';
 import { parsePlanDeclaration } from './plan-deviation/declaration-parser';
-
-/** Directories protected as a whole. */
-const DIR_RE =
-  /(^|\/)(services\/agents\/verification|\.github\/workflows|\.husky|prisma\/schema)(\/|$)/;
-
-/** Name prefixes protected inside a directory. */
-const PREFIX_RE =
-  /(^|\/)(services\/workflow\/(completion-gate|phase-output-validator|verify-self-repair|phase-critic)|scripts\/(pre-commit-check|auto-fix-commit|primary-guard-hook))/;
+import { PROTECTED_DIR_RE, PROTECTED_PREFIX_RE } from './protected-path-patterns';
+import { isCitationOnlySchemaMention } from './schema-citation-only';
 
 /** What a glob or parent directory is compared against. */
 const TARGETS = [
@@ -126,7 +120,8 @@ function covers(path: string): boolean {
 function judge(raw: string, broad: boolean, out: Set<string>): void {
   const path = normalize(raw);
   const lower = path.toLowerCase();
-  if (DIR_RE.test(lower) || PREFIX_RE.test(lower) || (broad && covers(lower))) out.add(path);
+  const hit = PROTECTED_DIR_RE.test(lower) || PROTECTED_PREFIX_RE.test(lower);
+  if (hit || (broad && covers(lower))) out.add(path);
 }
 
 const plain = (cell: string) => cell.replace(/[*_`~]/g, '').trim();
@@ -229,19 +224,25 @@ function declaredFiles(planContent: string): string[] | null {
  *
  * NOTE: With a declaration, prose such as "no schema change needed" is ignored.
  * A schema file left out of it is not held here; the verify-time schema-change
- * gate still refuses it without a human override.
+ * gate still refuses it without a human override. Without a declaration, the
+ * body result is dropped only when every schema mention is a line-numbered
+ * citation (see isCitationOnlySchemaMention).
  *
  * @param planContent - plan.md text. / plan.md の内容
  * @param readBody - How the caller reads paths from the body. / 本文の読み方
  * @returns Declared prisma/schema entries (directories and globs included), or
- *   the schema files readBody finds. / スキーマのパス一覧
+ *   the schema files readBody finds, [] when those are only cited.
+ *   / スキーマのパス一覧(引用だけなら空)
  */
 export function selectDeclaredSchemaPaths(
   planContent: string,
   readBody: (content: string) => string[],
 ): string[] {
   const files = declaredFiles(planContent);
-  if (!files) return readBody(planContent).filter(isSchemaFilePath);
+  if (!files) {
+    const found = readBody(planContent).filter(isSchemaFilePath);
+    return found.length > 0 && isCitationOnlySchemaMention(planContent) ? [] : found;
+  }
   // Bounded by `/` or the end, so the generated schema.desktop never matches.
   return files.filter((file) => /(^|\/)prisma\/schema(\/|$)/.test(normalize(file).toLowerCase()));
 }

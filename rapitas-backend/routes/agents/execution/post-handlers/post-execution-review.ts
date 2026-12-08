@@ -9,6 +9,7 @@
  * If review finds issues, the worktree is preserved for manual inspection.
  */
 import { prisma } from '../../../../config/database';
+import { taskCommitSubject } from '../../../../utils/common/task-commit-subject';
 import { createLogger } from '../../../../config/logger';
 import { createCommit } from '../../../../services/agents/orchestrator/git-operations/core/core-ops';
 import { createPullRequest } from '../../../../services/agents/orchestrator/git-operations/pr/branch-pr-ops';
@@ -25,6 +26,7 @@ import {
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { isAwaitingRequiredMerge } from '../../../../services/workflow/verify-settle-artifact-recovery';
 import { publicationAborted } from '../../../../services/workflow/publication-cancellation-guard';
+import { trackPublication } from '../../../../services/workflow/publish/publication-activity';
 import { holdForRequiredMerge } from '../../../../services/workflow/required-merge-hold';
 import {
   cleanupWorktree,
@@ -56,7 +58,11 @@ interface ReviewParams {
  *
  * @param params - Execution context / 実行コンテキスト
  */
-export async function reviewAndCommitWorktree(params: ReviewParams): Promise<void> {
+export function reviewAndCommitWorktree(params: ReviewParams): Promise<void> {
+  return trackPublication(params.taskId, () => runReviewAndCommit(params));
+}
+
+async function runReviewAndCommit(params: ReviewParams): Promise<void> {
   const { taskId, taskTitle, sessionId, workDir, executionDir } = params;
 
   log.info({ taskId, executionDir }, 'Starting post-execution review pipeline');
@@ -143,7 +149,7 @@ export async function reviewAndCommitWorktree(params: ReviewParams): Promise<voi
   if (await publicationAborted(taskId, 'before_commit')) return;
 
   // 3. Commit
-  const commitMsg = review.commitMessage || `feat(task-${taskId}): ${taskTitle}`;
+  const commitMsg = review.commitMessage || taskCommitSubject(taskId, taskTitle);
   let commitHash: string;
   try {
     const commitResult = await createCommit(executionDir, commitMsg);

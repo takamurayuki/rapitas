@@ -131,4 +131,21 @@ const READER_ARGS = [
   Buffer.from(READER_SCRIPT, 'utf16le').toString('base64'),
 ];
 
-module.exports = { READER_SCRIPT, READER_ARGS };
+const KINDS = new Set(['table', 'resource', 'cpu']);
+
+/**
+ * Reduce a read request to the allow-listed keys of the Request line above.
+ * Moved here from persistent-reader.cjs, which had reached the 300-line limit.
+ *
+ * @param {{kind?: string, pids?: unknown[], withPort?: boolean, port?: number}} request - Caller's request / 呼び出し元の要求
+ * @returns {{kind: string, pids: number[], withPort: boolean, port: number} | null} Request, or null when invalid / 正規化した要求（不正なら null）
+ */
+function normalizeRequest(request) {
+  if (!request || !KINDS.has(request.kind)) return null;
+  const pids = (request.pids || []).map(Number);
+  if (!pids.every((p) => Number.isSafeInteger(p) && p > 0)) return null;
+  const port = Number.isSafeInteger(request.port) ? request.port : 3001;
+  return { kind: request.kind, pids, withPort: Boolean(request.withPort), port };
+}
+
+module.exports = { READER_SCRIPT, READER_ARGS, normalizeRequest };

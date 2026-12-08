@@ -4,7 +4,8 @@
  * Asks the seats of the two-reviewer jury for one review: both reviewers with
  * the same prompt in separate calls (blind — neither sees the other's verdict
  * or findings), and the verifier seat only when the reviewers disagree, with
- * only the disputed findings. Returns the composed result.
+ * only the disputed findings. Returns the composed result. A diff machine
+ * checks can settle is routed through light-seat/.
  * Not responsible for the prompt inputs (adversarial-diff-review.ts), the
  * decision rules (two-seat-review.ts) or availability policy.
  */
@@ -14,9 +15,12 @@ import { resolveExecutor } from '../../ai/model-tier-table/executor-model';
 import { resolveConfiguredVendors } from '../../ai/model-tier-table/configured-vendors';
 import { getAuxAiMode } from '../../../utils/ai-client';
 import { askJuror, jurorIsRested } from './juror-call';
+import type { JurorSpec } from './jury-panel';
 import { mapJurors } from './juror-scheduling';
 import { askVerifier, buildVerifierPrompt } from './verifier-seat';
 import { compareReviewers, composeTwoSeatResult, type SeatedJuror } from './two-seat-review';
+import { runWithLightSeatPolicy, type LightSeatDiff } from './light-seat/light-seat-run';
+import { startCandidateShadow } from './candidate-shadow/candidate-shadow-run';
 import type { DiffReviewResult } from './adversarial-diff-review-verdict';
 
 const log = createLogger('verification:adversarial-diff-review');
@@ -54,6 +58,8 @@ export interface SeatingSummary {
   }>;
   shortfalls: JurySeating['plan']['shortfalls'];
   unavailable: JurySeating['unavailable'];
+  /** Set when the diff was eligible for the light seats (light-seat/). */
+  seatPolicy?: 'shadow' | 'sampled' | 'light';
 }
 
 function summariseSeating(seating: JurySeating): SeatingSummary {
@@ -154,12 +160,13 @@ function restedSeat(seat: SeatAssignment): SeatedJuror {
  * @param prompt - Reviewer prompt (identical for both reviewers) / レビュー席のプロンプト
  * @param inputs - Inputs for the verifier prompt / 検証席のプロンプト入力
  * @param opts.taskId - Task under review, to find the executor's model / 対象タスクID
+ * @param opts.diff - Reviewed diff; without it the light seats are never considered / 審査対象の差分
  * @returns The composed result and the seat plan / 結果と席の計画
  */
 export async function runTwoSeatJury(
   prompt: string,
   inputs: VerifierInputs,
-  opts: { taskId?: number } = {},
+  opts: { taskId?: number; diff?: LightSeatDiff } = {},
 ): Promise<TwoSeatRun> {
   // The executor comes from the implementer's run records and the vendors from
   // this host's configuration — never assumed (G2 routing1 review items 2, 3).
@@ -168,8 +175,33 @@ export async function runTwoSeatJury(
     resolveExecutor(opts.taskId),
     resolveConfiguredVendors(auxMode),
   ]);
-  const seating = assignSeats({ auxMode, vendors, executor });
-  recordSeatShortfalls(opts.taskId, seating);
+  const heavy = assignSeats({ auxMode, vendors, executor });
+  const { taskId, diff } = opts;
+  const ask = (seating: JurySeating) => askSeats(seating, prompt, inputs);
+  if (taskId === undefined || !diff) {
+    recordSeatShortfalls(taskId, heavy);
+    return ask(heavy);
+  }
+  const current = await runWithLightSeatPolicy({
+    taskId,
+    diff,
+    heavy,
+    assignLight: () => assignSeats({ auxMode, vendors, executor, profile: 'light' }),
+    ask,
+    recordShortfalls: (seating) => recordSeatShortfalls(taskId, seating),
+  });
+  // Started once the verdict is fixed and never awaited (candidate-shadow/).
+  const askCandidate = (seat: JurorSpec) => askJuror(seat, prompt, 'candidate');
+  startCandidateShadow({ taskId, diff, prompt, current, ask: askCandidate });
+  return current;
+}
+
+/** Ask the planned seats and compose their answers. */
+async function askSeats(
+  seating: JurySeating,
+  prompt: string,
+  inputs: VerifierInputs,
+): Promise<TwoSeatRun> {
   const { reviewers, verifier } = seating;
   const now = Date.now();
   const fillable = reviewers.filter((s) => !s.unmet);

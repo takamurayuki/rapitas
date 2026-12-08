@@ -199,6 +199,7 @@ function main() {
 function watchOwnerAndCleanup(opts, deps = {}) {
   const d = {
     readIdentity: vk.readIdentity,
+    isAlive: vk.probePidAlive,
     readTableSync: () => vk.readTableSync({ withPort: true, timeoutMs: 8000 }),
     killSync: (req) => vk.verifiedKillSync(req),
     auditUnavailable: (table) =>
@@ -216,6 +217,9 @@ function watchOwnerAndCleanup(opts, deps = {}) {
   return vk.createOwnerWatch({
     owner: opts.owner,
     readIdentity: d.readIdentity,
+    // NOTE: one-shot PowerShell per tick cost ~0.8 s CPU every 10 s; the OS
+    // probe answers most ticks (2026-12-07 CPU reduction).
+    isAlive: d.isAlive,
     schedule: d.schedule,
     onGone: (reason) => {
       const deadlineMs = Date.now() + 8000;

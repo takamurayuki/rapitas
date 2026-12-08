@@ -1,16 +1,19 @@
 /**
  * ci-only-checks
  *
- * The checks only CI ran before (task 1686), scoped to the change: gitleaks
- * secret scanning and the SQLite compatible suite. Not responsible for the
- * overall verdict.
+ * The checks only CI ran before (tasks 1686, 1836), scoped to the change:
+ * gitleaks secret scanning, the SQLite compatible suite and the test
+ * registration check. Not responsible for the overall verdict.
  */
 import type { VerificationCheck } from '../verification-check-types';
 import { gitleaksCheck } from './gitleaks-check';
 import { sqliteCompatCheck } from './sqlite-compat-check';
+import { hasUnlistedTestsGate, unlistedTestsCheck } from './unlisted-tests-check';
+import { timeCheck } from '../check-timing';
 
 export { gitleaksCheck, gitleaksRunner, GITLEAKS_VERSION } from './gitleaks-check';
 export { sqliteCompatCheck, sqliteCompatEnv } from './sqlite-compat-check';
+export { hasUnlistedTestsGate, unlistedTestsCheck } from './unlisted-tests-check';
 
 /**
  * Run every CI-only check that applies to this repository.
@@ -26,8 +29,12 @@ export async function runCiOnlyChecks(
   preferredBaseBranch?: string | null,
 ): Promise<VerificationCheck[]> {
   const results = [
-    await gitleaksCheck(workdir, preferredBaseBranch),
-    await sqliteCompatCheck(workdir, allChanged),
+    await timeCheck('gitleaks', () => gitleaksCheck(workdir, preferredBaseBranch)),
+    await timeCheck('sqlite-compat', () => sqliteCompatCheck(workdir, allChanged)),
+    // Gated outside timeCheck: a repository without the CI check records no timing.
+    hasUnlistedTestsGate(workdir)
+      ? await timeCheck('unlisted-tests', async () => unlistedTestsCheck(workdir, allChanged))
+      : null,
   ];
   return results.filter((check): check is VerificationCheck => check !== null);
 }

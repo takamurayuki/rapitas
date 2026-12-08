@@ -157,6 +157,14 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
       'rapitas-backend で RAPITAS_DB_PROVIDER=sqlite、DATABASE_URL=file:./rapitas-ci.db を指定して bun test --isolate <file> を実行し、原因を直してください。一覧から外して回避しないでください。',
   },
   {
+    id: 'unlisted-tests',
+    selfVerify: true,
+    gateMessage:
+      'CI の Test Backend の pretest:ci（scripts/check-unlisted-tests.ts）が、一覧に無いテストで落ちます。',
+    fixHint:
+      'details が示す一覧（rapitas-backend/scripts/ci-gate-tests.txt、route-regression-tests.txt、sqlite-compat-tests.txt）にテストを登録してください。SQLite の生成物を読むテストは sqlite-compat-tests.txt だけに載せます。ベースラインや除外に足して回避しないでください。',
+  },
+  {
     id: 'attribution',
     selfVerify: true,
     presaveName: 'attribution',

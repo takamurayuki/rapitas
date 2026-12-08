@@ -5,9 +5,11 @@
  * without spending retry budget; any other error stops the phase's agents and retries or fails the
  * item. Extracted from workflow-runner.ts (file-size split); behaviour unchanged.
  */
+import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import type { QueueItem } from './workflow-queue';
 import { isShutdownError } from '../agents/orchestrator/shutdown-error';
+import { WorkflowStageTimeoutError } from './workflow-stage-limit';
 import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
 import {
   notifyParentOnSubtaskFailure,
@@ -16,11 +18,76 @@ import {
 import { claimOf, handOffAfterAdvance } from './workflow-runner-item-claim';
 import { guardQueueWrites } from './workflow-runner-queue-guard';
 import type { ItemLoopDeps } from './workflow-runner-item-loop';
-import type { ActiveExecution } from './workflow-runner.types';
+import type { ActiveExecution, ItemClaim } from './workflow-runner.types';
 import { handleWallClockTimeoutFailure, type WallClockHaltDeps } from './wall-clock-repeat-halt';
 import { breakWallClockStreak, isWallClockTimeoutError } from './wall-clock-streak';
 
 const log = createLogger('workflow-runner');
+
+const REQUEUE_ANSWER_WAIT_MS = 5_000;
+const REQUEUE_RETRY_MIN_MS = 1_000;
+const REQUEUE_RETRY_MAX_MS = 30_000;
+
+/**
+ * Put an item whose preparation hung back in the queue, retrying until a write is answered:
+ * nobody else would pick up a `running` item this runner has let go of. A write that fails and
+ * one that stays unanswered are both followed by another attempt.
+ * NOTE: one conditional statement instead of the claim transaction — that path reports a failed
+ * write and a lost claim alike. The condition also makes an old attempt that lands late
+ * harmless. A process restart ends the retries; startup recovery then owns the item.
+ *
+ * @returns Resolves once the first attempt is answered or overdue, so the runner slot is never
+ *   held by a silent database. / 初回の応答か期限切れで解決
+ */
+function requeueStuckItem(
+  claim: ItemClaim,
+  taskId: number,
+  currentPhase: string,
+  errorMessage: string,
+  onRequeued: () => void,
+): Promise<void> {
+  return new Promise((release) => {
+    let answered = false;
+    const write = async () =>
+      prisma.workflowQueueItem.updateMany({
+        where: { id: claim.itemId, status: 'running', startedAt: claim.claimedAt },
+        data: { status: 'queued', currentPhase, errorMessage },
+      });
+    const attempt = (retryInMs: number): void => {
+      if (answered) return;
+      let followed = false;
+      const follow = (reason: Record<string, unknown>): void => {
+        release();
+        if (followed || answered) return;
+        followed = true;
+        log.warn(
+          { ...reason, itemId: claim.itemId, taskId, retryInMs },
+          '[WorkflowRunner] Requeue after a stuck stage not confirmed — will retry',
+        );
+        const next = Math.min(retryInMs * 2, REQUEUE_RETRY_MAX_MS);
+        setTimeout(() => attempt(next), retryInMs);
+      };
+      const overdue = setTimeout(
+        () => follow({ unansweredMs: REQUEUE_ANSWER_WAIT_MS }),
+        REQUEUE_ANSWER_WAIT_MS,
+      );
+      write().then(
+        ({ count }) => {
+          clearTimeout(overdue);
+          // 0: handed back, taken again, or an earlier attempt landed — nothing left to do.
+          answered = true;
+          release();
+          if (count === 1) onRequeued();
+        },
+        (err: unknown) => {
+          clearTimeout(overdue);
+          follow({ err });
+        },
+      );
+    };
+    attempt(REQUEUE_RETRY_MIN_MS);
+  });
+}
 
 /**
  * Settle a queue item after its phase loop threw.
@@ -63,6 +130,19 @@ export async function settleItemError(
     if (applied) {
       deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase);
     }
+    return;
+  }
+
+  // A preparation stage that never settled: not the task's fault, so no retry is spent. The
+  // stage name and wait are kept in the item's errorMessage.
+  if (error instanceof WorkflowStageTimeoutError) {
+    log.error(
+      { taskId: item.taskId, stage: error.stage, elapsedMs: error.elapsedMs },
+      `[WorkflowRunner] Preparation stage stuck — requeuing: ${errorMsg}`,
+    );
+    await requeueStuckItem(claim, item.taskId, execution.currentPhase, errorMsg, () =>
+      deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase),
+    );
     return;
   }
 

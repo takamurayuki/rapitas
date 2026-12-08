@@ -16,6 +16,7 @@
  *  - the task is already blocked and awaiting a human
  *  - the task is parked on a question and needs an answer
  *  - the task opted out of phase-by-phase execution entirely
+ *  - the conflict task's PR was closed without merging (the task was cancelled)
  *
  * Measured 2026-08-23: retrying these burned every task's three retries within
  * seconds and, worse, replaced the recorded failure reason with
@@ -25,7 +26,7 @@
  * retries came from the awaiting_question variant alone.
  */
 const NON_RUNNABLE_SKIP_RE =
-  /(ブロック中のため自動実行をスキップ|では次のフェーズを実行できません|ワークフロー無効モードのため自動実行|Requirement replan review held: requires_human:|Requirement replan review held: budget_exhausted|Requirement replan review held: not_reviewable|Requirement replan review held: theme_paused)/;
+  /(ブロック中のため自動実行をスキップ|では次のフェーズを実行できません|ワークフロー無効モードのため自動実行|Requirement replan review held: requires_human:|Requirement replan review held: budget_exhausted|Requirement replan review held: not_reviewable|Requirement replan review held: theme_paused|相手の PR が close 済み（未マージ）のため中止)/;
 
 /**
  * Whether a phase result means "not runnable now", as opposed to "failed".

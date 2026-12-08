@@ -10,14 +10,23 @@ import type { EvidenceBundle, EvidenceItem } from './evidence-types';
 
 const mockGather = mock(async (_t: Record<string, unknown>, _o?: unknown) => bundle('ok'));
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
-mock.module('../../../config/logger', () => ({ createLogger: () => noop, logger: noop }));
+// NOTE: the shadow-answer import below pulls in these modules; keep it off the real DB.
+mock.module('../../../config/logger', () => ({
+  createLogger: () => noop,
+  logger: noop,
+  getBackendLogFilePath: () => '/tmp/backend.log',
+}));
+mock.module('../../../config/database', () => ({ prisma: {} }));
+mock.module('../../../utils/ai-client', () => ({ sendAIMessage: async () => ({ content: '' }) }));
 mock.module('./gather-decision-evidence', () => ({
   gatherDecisionEvidence: mockGather,
   KNOWLEDGE_RECALL_LIMIT: 15,
   EVIDENCE_MAX_CHARS: { question: 6000, task_draft: 2000, status: 6000, coordination: 6000 },
+  WITHHELD_PREFIX: '食い違いの相手を読めないため使わなかった知識: ',
 }));
 
 const { answerQuestionWithEvidence, questionSearchText } = await import('./answer-question');
+const { generateShadowAnswer } = await import('../../supervision/shadow/shadow-answer');
 
 const NOW = new Date('2026-11-30T00:00:00Z');
 function item(id: number, at = '2026-11-20'): EvidenceItem {
@@ -355,5 +364,86 @@ describe('取得失敗と回答欄の除去（task 1606 C2/C4）', () => {
     expect(target.text).not.toContain('LEAK_ANSWER_BODY');
     expect(target.text).not.toContain('LEAK_USAGE');
     expect(prompts[0]).not.toContain('LEAK');
+  });
+});
+
+describe('影の回答の行に読めなかった理由と生出力を残す（task 1793）', () => {
+  /** Stores one shadow row through the real draft path and returns its parsed resultJson. */
+  async function storedRow(content: string, raw: string) {
+    const created: { resultJson: string }[] = [];
+    const reads = {
+      task: {
+        findUnique: async () => ({ id: 7, workflowStatus: 'awaiting_question', themeId: 1 }),
+      },
+      workflowTransition: {
+        findMany: async () => [
+          {
+            id: 5,
+            taskId: 7,
+            toStatus: 'awaiting_question',
+            cause: 'file_saved:question',
+            actor: 'agent',
+            metadata: null,
+            createdAt: NOW,
+          },
+        ],
+      },
+      workflowFile: { findFirst: async () => ({ content }) },
+    };
+    const tx = {
+      ...reads,
+      $executeRaw: async () => 1,
+      assistantAction: {
+        findMany: async () => [],
+        create: async (args: { data: { resultJson: string } }) => void created.push(args.data),
+      },
+    };
+    const db = { ...reads, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) };
+    const saved = await generateShadowAnswer(
+      db as unknown as Parameters<typeof generateShadowAnswer>[0],
+      7,
+      5,
+      {
+        chooser: async () => raw,
+        lessonsReader: async () => ({ status: 'ok' as const, text: '教訓', headings: [] }),
+        now: NOW,
+      },
+    );
+    expect(saved).toBe('created');
+    return JSON.parse(created[0].resultJson);
+  }
+
+  test('2,000文字を超える出力は種類と先頭2,000文字が両方の案に入る', async () => {
+    const raw = `{"selections":[{"questionId":"Q1","selectedKey":"Z","reason":"${'長'.repeat(2500)}"}]}`;
+    const row = await storedRow(QUESTION, raw);
+    for (const name of ['withKnowledge', 'withoutKnowledge']) {
+      expect(row.variants[name]).toMatchObject({ outcome: 'escalate', reason: 'invalid_choice' });
+      expect(row.variants[name].invalidChoice).toEqual({
+        kind: 'unknown_key',
+        rawHead: raw.slice(0, 2000),
+      });
+    }
+  });
+
+  test('自由記述の空白だけの出力は empty_output と trim 前の出力を残す', async () => {
+    const row = await storedRow('# 質問\n何を良くしたいですか', '  \n ');
+    for (const name of ['withKnowledge', 'withoutKnowledge']) {
+      expect(row.variants[name].invalidChoice).toEqual({ kind: 'empty_output', rawHead: '  \n ' });
+    }
+  });
+
+  test('自由記述で文字列でない応答は、例外にせず model_unavailable にする', async () => {
+    const row = await storedRow('# 質問\n何を良くしたいですか', undefined as unknown as string);
+    expect(row.variants.withKnowledge).toMatchObject({
+      outcome: 'escalate',
+      reason: 'model_unavailable',
+    });
+  });
+
+  test('読めた回答の行には invalidChoice がない', async () => {
+    const row = await storedRow(QUESTION, answerJson);
+    expect(row.variants.withKnowledge.outcome).toBe('answered');
+    expect(row.variants.withKnowledge).not.toHaveProperty('invalidChoice');
+    expect(row.variants.withoutKnowledge).not.toHaveProperty('invalidChoice');
   });
 });

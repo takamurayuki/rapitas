@@ -39,6 +39,8 @@ import { isDocsOnlyChange } from './docs-only-files';
 import { runCiOnlyChecks } from './ci-only-checks';
 import { noChangeChecks } from './check-catalog/no-change-checks';
 import { attachFailureHints } from './check-catalog/failure-hints';
+import { timeCheck, timeCheckSync, trackVerificationSuite } from './check-timing';
+import { relative } from 'node:path';
 import type {
   VerificationCheck,
   VerificationOptions,
@@ -101,20 +103,33 @@ export async function runAutomatedVerification(
   workdir: string,
   options: VerificationOptions = {},
 ): Promise<VerificationResult> {
-  const changedFiles = await getChangedCodeFiles(workdir, options.preferredBaseBranch);
+  return trackVerificationSuite(() => runChecks(workdir, options));
+}
+
+async function runChecks(
+  workdir: string,
+  options: VerificationOptions,
+): Promise<VerificationResult> {
   // Full diff (not just code files): scope violations and tampering can live in docs/config/CI too.
-  const allChanged = await getAllChangedFiles(workdir, options.preferredBaseBranch);
+  const [changedFiles, allChanged] = await timeCheck('changed-files', async () => [
+    await getChangedCodeFiles(workdir, options.preferredBaseBranch),
+    await getAllChangedFiles(workdir, options.preferredBaseBranch),
+  ]);
   const planFiles = options.planContent ? parsePlanFiles(options.planContent) : null;
 
   const scopeCheck: VerificationCheck | null =
-    options.planContent && planFiles ? evaluateScopeCheck(allChanged, planFiles) : null;
+    options.planContent && planFiles
+      ? timeCheckSync('scope', () => evaluateScopeCheck(allChanged, planFiles))
+      : null;
   // Anti-tampering + schema-change (task 892) HARD gates — always evaluated,
   // even with no code file changed (a CI/hook-only diff is exactly the case).
   const allow = options.tamperAllowlist ?? [];
   const tamperPlan = allow.length ? [...(planFiles ?? []), ...allow] : planFiles;
-  const tamper = tamperCheck(allChanged, tamperPlan);
-  const forbiddenChangeOverride = await resolveForbiddenChangeOverride(options.taskId);
-  const schemaGate = schemaChangeGateCheck(allChanged, planFiles, forbiddenChangeOverride);
+  const tamper = timeCheckSync('tamper', () => tamperCheck(allChanged, tamperPlan));
+  const schemaGate = await timeCheck('schema-change', async () => {
+    const override = await resolveForbiddenChangeOverride(options.taskId);
+    return schemaChangeGateCheck(allChanged, planFiles, override);
+  });
   const hardGateChecks = collectHardGateChecks(scopeCheck, tamper, schemaGate);
   // An empty diff skips scoped static commands, but does not prove that a
   // configured runtime works (for example after restoring a merged task).
@@ -125,11 +140,13 @@ export async function runAutomatedVerification(
   const testParts: VerificationCheck[] = [];
   const formatParts: VerificationCheck[] = [];
   for (const [projectRoot, relFiles] of groups) {
+    const at = { project: relative(workdir, projectRoot).replace(/\\/g, '/') || '.' };
     const [lint, type, test, format] = await runProjectChecks({
-      lint: () => lintProject(projectRoot, workdir, relFiles),
-      type: () => typecheckProject(projectRoot, workdir, relFiles),
-      test: () => testProject(projectRoot, workdir, relFiles),
-      format: () => formatProject(projectRoot, workdir, relFiles),
+      lint: () => timeCheck('lint', () => lintProject(projectRoot, workdir, relFiles), at),
+      type: () =>
+        timeCheck('typecheck', () => typecheckProject(projectRoot, workdir, relFiles), at),
+      test: () => timeCheck('test', () => testProject(projectRoot, workdir, relFiles), at),
+      format: () => timeCheck('format', () => formatProject(projectRoot, workdir, relFiles), at),
     });
     if (lint) lintParts.push(lint);
     if (type) typeParts.push(type);
@@ -145,24 +162,25 @@ export async function runAutomatedVerification(
     options.planConfirmedAbsent,
   );
   if (allChanged.length === 0 || isDocsOnlyChange(allChanged)) {
-    const named = await runNamedTests(workdir, [
-      options.planContent,
-      ...(options.acceptanceCriteria ?? []),
-    ]);
+    const names = [options.planContent, ...(options.acceptanceCriteria ?? [])];
+    const named = await timeCheck('test', () => runNamedTests(workdir, names), {
+      project: 'named',
+    });
     if (named) testParts.push(named);
   }
 
-  const coverage = coverageCheck(coverageCandidates(workdir, allChanged), options.requireTests);
-  const { maybeRunRedStateCheck } = await import('./red-state-check');
-  const redState = await maybeRunRedStateCheck(
-    workdir,
-    changedFiles,
-    coverage,
-    options.preferredBaseBranch,
+  const coverage = timeCheckSync('coverage', () =>
+    coverageCheck(coverageCandidates(workdir, allChanged), options.requireTests),
   );
+  const redState = await timeCheck('red-state', async () => {
+    const { maybeRunRedStateCheck } = await import('./red-state-check');
+    return maybeRunRedStateCheck(workdir, changedFiles, coverage, options.preferredBaseBranch);
+  });
   // CI-parity checks (prettier, Prisma generated-artifact sync, line-limit
   // ratchet): each hard-fails CI, so catching it here saves a ci_repair round.
-  const generatedSync = generatedSyncCheck(allChanged);
+  const generatedSync = timeCheckSync('generated-sync', () => generatedSyncCheck(allChanged), {
+    project: 'prisma',
+  });
   const parity = await ciParityChecks(workdir, allChanged);
   // Task 1602: the checks the real gates run that the scoped commands above
   // cannot see (import-graph, docs-drift, HACK/FIXME ceilings, pre-save dry-run).
@@ -178,13 +196,16 @@ export async function runAutomatedVerification(
   });
   // Acceptance self-check (ADVISORY, task 617): criterion↔diff token matching
   // over the FULL diff (criteria may reference docs/config, not just code).
+  const criteria = options.acceptanceCriteria ?? [];
   const acceptance =
-    options.acceptanceCriteria && options.acceptanceCriteria.length > 0
-      ? evaluateAcceptanceSelfCheck({
-          criteria: options.acceptanceCriteria,
-          changedFiles: allChanged,
-          taskText: options.taskText ?? '',
-        })
+    criteria.length > 0
+      ? timeCheckSync('acceptance', () =>
+          evaluateAcceptanceSelfCheck({
+            criteria,
+            changedFiles: allChanged,
+            taskText: options.taskText ?? '',
+          }),
+        )
       : null;
   const checks = [
     mergeChecks('lint', lintParts),
@@ -220,7 +241,9 @@ export async function runAutomatedVerification(
   // verify-repair loop as any other check.
   if (staticOk) {
     const { runRuntimeVerificationStage } = await import('./runtime-verification-stage');
-    const runtime = await runRuntimeVerificationStage(workdir, options.taskId);
+    const runtime = await timeCheck('runtime', () =>
+      runRuntimeVerificationStage(workdir, options.taskId, allChanged),
+    );
     if (runtime) checks.push(runtime);
   }
 
@@ -234,7 +257,7 @@ export async function runAutomatedVerification(
       c.unverifiable
         ? `${c.name}=UNVERIFIED`
         : c.notExecuted
-          ? `${c.name}=未実行`
+          ? `${c.name}=CIで実行`
           : !c.ran
             ? `${c.name}=skip`
             : c.ok

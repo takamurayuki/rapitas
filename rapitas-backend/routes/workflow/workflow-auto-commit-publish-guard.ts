@@ -11,6 +11,12 @@ import { createLogger } from '../../config/logger';
 import { runVerificationGate } from '../../services/agents/verification/verification-gate';
 import { notify } from '../../services/workflow/auto-merge-notify';
 import { syncBaseIntoBranch, type BaseSyncResult } from '../../services/workflow/pre-pr-base-sync';
+import {
+  buildConflictRecord,
+  classifyConflicts,
+  collectConflictFacts,
+  type ConflictRecord,
+} from '../../services/workflow/conflict-resolution/classify';
 import { listWorkingTreeChanges, readHeadRevision } from './workflow-auto-commit-presave';
 
 const log = createLogger('routes:workflow:auto-commit:publish-guard');
@@ -19,7 +25,8 @@ const log = createLogger('routes:workflow:auto-commit:publish-guard');
 export interface PublishGuardResult {
   /** True when the current HEAD is verified and may be pushed. */
   ok: boolean;
-  baseSync: BaseSyncResult;
+  /** Sync outcome; `conflictRecord` is set when it stopped on conflicts. */
+  baseSync: BaseSyncResult & { conflictRecord?: ConflictRecord };
   /** HEAD that the (re-)verification covered. */
   verifiedRevision: string | null;
   /** HEAD after the sync — must equal verifiedRevision to publish. */
@@ -39,6 +46,25 @@ export interface PublishGuardResult {
    * must never look like `'unknown'` (draft-permitted).
    */
   verdict: 'pass' | 'fail' | 'unknown';
+}
+
+/**
+ * Type the conflicted files from ref diffs (the merge was already aborted, so
+ * no index state exists). Never throws: a failed classification must not
+ * cost the hold or the notification, so it falls back to untyped records.
+ */
+async function typeConflicts(
+  gitCwd: string,
+  baseBranch: string,
+  paths: string[],
+): Promise<ConflictRecord | null> {
+  try {
+    const facts = await collectConflictFacts({ gitCwd, baseBranch, paths });
+    return classifyConflicts(baseBranch, facts);
+  } catch (err) {
+    log.warn({ err }, '[Workflow] conflict classification failed — recording untyped files');
+    return buildConflictRecord(baseBranch, paths);
+  }
 }
 
 /**
@@ -99,6 +125,10 @@ export async function syncAndReverifyBeforePublish(p: {
 
   if (baseSync.status === 'conflict_unresolved' || baseSync.status === 'reverify_failed') {
     out.verdict = 'fail';
+    if (baseSync.status === 'conflict_unresolved') {
+      const conflictRecord = await typeConflicts(gitCwd, baseBranch, baseSync.conflicts);
+      if (conflictRecord) out.baseSync = { ...baseSync, conflictRecord };
+    }
     // Withhold the PR; keep the worktree (NO cleanup) as the backstop for the
     // conflict-task / AutoMergeWatcher defense line and for a re-run.
     if (baseSync.status === 'reverify_failed') {

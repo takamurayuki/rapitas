@@ -58,14 +58,7 @@
       "workflow": "security-scan.yml",
       "job": "codeql",
       "mode": "required",
-      "reason": "PR #769 merged with a new high alert before CodeQL finished (task 950)."
-    },
-    {
-      "name": "CodeQL Analysis (typescript)",
-      "workflow": "security-scan.yml",
-      "job": "codeql",
-      "mode": "required",
-      "reason": "Same matrix job as the javascript leg; both languages must pass."
+      "reason": "PR #769 merged with a new high alert before CodeQL finished (task 950). The javascript analysis covers TypeScript too."
     },
     {
       "name": "Dependency Security Check",
@@ -178,7 +171,7 @@
       "workflow": "security.yml",
       "job": "security",
       "mode": "advisory",
-      "reason": "Caller of the shared security-ci kit (CodeQL, gitleaks, zizmor, actionlint, osv-scanner), added 2026-11-11 without a classification, which turned --check red on every push. Red since it landed: zizmor and actionlint flag the existing workflows and osv-scanner flags dependencies. Advisory until those findings are fixed; the repository's own CodeQL and Gitleaks workflows keep running.",
+      "reason": "Caller of the shared security-ci kit (gitleaks, zizmor, actionlint, osv-scanner; CodeQL runs once, in security-scan.yml), added 2026-11-11 without a classification, which turned --check red on every push. Red since it landed: zizmor and actionlint flag the existing workflows and osv-scanner flags dependencies. Advisory until those findings are fixed; the repository's own CodeQL and Gitleaks workflows keep running.",
       "expires": "2027-02-01"
     },
     {
@@ -240,20 +233,6 @@
       "job": "bundle-size",
       "mode": "advisory",
       "reason": "continue-on-error: size trend report."
-    },
-    {
-      "name": "Backend Performance",
-      "workflow": "performance.yml",
-      "job": "backend-performance",
-      "mode": "advisory",
-      "reason": "Measurement report; shared-runner timings are too noisy to block on."
-    },
-    {
-      "name": "Frontend Bundle Size",
-      "workflow": "performance.yml",
-      "job": "frontend-bundle",
-      "mode": "advisory",
-      "reason": "Measurement report; shared-runner timings are too noisy to block on."
     },
     {
       "name": "Post Preview Info",

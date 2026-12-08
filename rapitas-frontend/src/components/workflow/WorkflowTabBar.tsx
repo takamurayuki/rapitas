@@ -161,6 +161,7 @@ export function WorkflowTabBar({
                 ) : review ? (
                   <span
                     data-testid="verify-review-badge"
+                    title={tAutoRun(`verifyReview.${review}Tooltip`)}
                     className={`flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-full ${VERIFY_REVIEW_TONE[review].badge}`}
                   >
                     <Hourglass className="h-2.5 w-2.5" />

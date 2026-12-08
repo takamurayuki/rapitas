@@ -45,6 +45,17 @@ export function getMaxPromptTokens(): number {
 }
 
 /**
+ * How many leading characters of a prompt survive guardPromptSize: a caller
+ * whose data sits at the tail can tell which parts would be cut.
+ *
+ * @param maxTokens - Ceiling override; the configured one when omitted / 上限（省略時は設定値）
+ * @returns Characters kept / 残る文字数
+ */
+export function keptPromptChars(maxTokens: number = getMaxPromptTokens()): number {
+  return maxTokens * CHARS_PER_TOKEN;
+}
+
+/**
  * Trim a prompt to the token ceiling by dropping its tail, logging a warning when it does.
  *
  * The head is kept because instructions precede variable data in our prompts.
@@ -61,7 +72,7 @@ export function guardPromptSize(
   const estimated = estimateTokens(prompt);
   if (estimated <= maxTokens) return prompt;
 
-  const trimmed = prompt.slice(0, maxTokens * CHARS_PER_TOKEN);
+  const trimmed = prompt.slice(0, keptPromptChars(maxTokens));
   log.warn(
     {
       label: opts.label,

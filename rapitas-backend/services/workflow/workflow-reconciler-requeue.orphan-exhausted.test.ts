@@ -8,14 +8,21 @@
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
+const rowCreate = mock(async (_a: unknown) => ({}));
 const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
   task: {
     findMany: mock(() => Promise.resolve([] as unknown[])),
+    findUnique: mock(async () => ({
+      updatedAt: new Date(0),
+      status: 'in-progress',
+      workflowStatus: 'research_done',
+    })),
     update: mock(() => Promise.resolve({})),
   },
   agentExecution: { findFirst: mock(() => Promise.resolve(null as unknown)) },
   workflowQueueItem: { findFirst: mock(async (): Promise<{ id: number } | null> => null) },
-  workflowTransition: { count: mock(() => Promise.resolve(0)) },
+  workflowTransition: { count: mock(() => Promise.resolve(0)), create: rowCreate },
 };
 const recordTransition = mock(() => Promise.resolve());
 
@@ -44,6 +51,7 @@ beforeEach(() => {
   mockPrisma.agentExecution.findFirst.mockReset().mockResolvedValue(null);
   mockPrisma.workflowTransition.count.mockReset().mockResolvedValue(0);
   recordTransition.mockReset().mockResolvedValue(undefined);
+  rowCreate.mockClear();
   mockPrisma.workflowQueueItem.findFirst.mockReset().mockResolvedValue(null);
 });
 
@@ -57,21 +65,49 @@ describe('requeueOrphanTasks — 回収上限到達後のblocked遷移', () => {
     const requeued = await requeueOrphanTasks(NOW);
 
     expect(requeued).toBe(0);
-    expect(mockPrisma.task.update).toHaveBeenCalledWith({
-      where: { id: 968 },
-      data: expect.objectContaining({ status: 'blocked' }),
-    });
+    expect(mockPrisma.task.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 968, updatedAt: new Date(0) },
+        data: expect.objectContaining({ status: 'blocked' }),
+      }),
+    );
     // workflowStatus はこの遷移で書き換えない — blocked_auto_retry が改めて
     // draft へリセットする既存挙動をそのまま活かすため。
-    const updateArgs = mockPrisma.task.update.mock.calls[0]?.[0] as {
+    const updateArgs = (mockPrisma.task.update.mock.calls as unknown as Array<[unknown]>)[0][0] as {
       data: Record<string, unknown>;
     };
     expect(updateArgs.data).not.toHaveProperty('workflowStatus');
+    expect(recordTransition).not.toHaveBeenCalled();
+    expect(rowCreate).toHaveBeenCalledTimes(1);
+    const { data } = rowCreate.mock.calls[0][0] as {
+      data: { taskId: number; cause: string; toStatus: string; metadata: string };
+    };
+    expect(data).toMatchObject({
+      taskId: 968,
+      cause: 'orphan_requeue_exhausted',
+      toStatus: 'research_done',
+    });
+    expect(JSON.parse(data.metadata)).toMatchObject({
+      reason: 'orphan_requeue_attempts_exhausted',
+      attempts: 2,
+      taskStatusTo: 'blocked',
+    });
+  });
+
+  test('読み取り後に変化したタスクは止めず、残りのタスクの回収を続ける', async () => {
+    mockPrisma.task.findMany.mockResolvedValueOnce([
+      { id: 968, title: '競合', workflowStatus: 'research_done' },
+      { id: 969, title: '再試行1回目', workflowStatus: 'research_done' },
+    ]);
+    mockPrisma.workflowTransition.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
+    mockPrisma.task.update.mockRejectedValueOnce(
+      Object.assign(new Error('not found'), { code: 'P2025' }),
+    );
+
+    expect(await requeueOrphanTasks(NOW)).toBe(1);
+    expect(rowCreate).not.toHaveBeenCalled();
     expect(recordTransition).toHaveBeenCalledWith(
-      expect.objectContaining({
-        taskId: 968,
-        cause: 'orphan_requeue_exhausted',
-      }),
+      expect.objectContaining({ taskId: 969, cause: 'reconciler_requeue' }),
     );
   });
 

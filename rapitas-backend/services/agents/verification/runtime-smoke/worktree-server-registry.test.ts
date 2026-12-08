@@ -105,7 +105,9 @@ const cfg = {
   checkPaths: ['/'],
 };
 const { registry } = await import('./runtime-server-registry-types');
-const { stopOwnedAndVerify } = await import('./runtime-server-registry-lifecycle');
+const { stopOwnedAndVerify, startupTracking } = await import('./runtime-server-registry-lifecycle');
+// The timer-driven cases below were written against the former 2.5 s period.
+startupTracking.intervalMs = 2_500;
 
 async function quarantineAfterUnconfirmedStop() {
   const acquired = await acquireRuntimeServer(testWorkdir, cfg);

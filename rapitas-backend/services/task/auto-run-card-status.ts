@@ -15,8 +15,9 @@ import type { PrismaClient } from '../../generated/prisma-postgres';
 import { resolveAutoRunMaxConcurrency } from '../workflow/auto-run/auto-run-concurrency';
 import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaiting-ci';
-import { RECORD_ONLY_TRANSITION_CAUSES } from '../workflow/record-only-causes';
+import { NOT_CI_WAIT_SKIPPED } from '../workflow/record-only-causes';
 import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
+import { loadNextUpWaits, type NextUpWaitReason } from './next-up-wait-reason';
 
 /** Minimal shape this module needs from a task-list row. */
 export interface TaskLikeForAutoRunCardStatus {
@@ -44,6 +45,8 @@ export interface TaskLikeForAutoRunCardStatus {
   autoRunAwaitingCi?: boolean;
   /** Set while parked for a CI repair (task 1554); the three pick flags are then false. */
   autoRunCiRepairHold?: CiRepairHold | null;
+  /** Why a picked task has not started (null unless autoRunCurrent and not executing). */
+  autoRunWaitReason?: NextUpWaitReason | null;
   subtasks?: TaskLikeForAutoRunCardStatus[];
   [key: string]: unknown;
 }
@@ -167,8 +170,10 @@ async function tasksAwaitingCi(prisma: PrismaClient, candidates: number[]): Prom
     const waiting = new Set<number>();
     for (const { id, theme } of parked) {
       if (!themeSupportsAutoRun(theme)) continue;
+      // NOTE: the watcher's own re-run / inherited-failure records came after the
+      // hold and hid it, so CI-waiting tasks showed no 「CI 待ち」 (2026-12-06).
       const last = await prisma.workflowTransition.findFirst({
-        where: { taskId: id, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
+        where: { taskId: id, ...NOT_CI_WAIT_SKIPPED },
         orderBy: { createdAt: 'desc' },
         select: { cause: true },
       });
@@ -220,10 +225,9 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
   const currentTaskIdsByTheme = new Map<number, Set<number>>(
     autoRuns.map((a) => [a.themeId, new Set(runningTaskIds(a))]),
   );
-  const waitingForSlot = await currentPicksWaitingForSlot(
-    prisma,
-    autoRuns.flatMap((a) => runningTaskIds(a)),
-  );
+  const pickedTaskIds = autoRuns.flatMap((a) => runningTaskIds(a));
+  const waitingForSlot = await currentPicksWaitingForSlot(prisma, pickedTaskIds);
+  const { reasons: waitReasons, executing } = await loadNextUpWaits(prisma, pickedTaskIds);
   // Independent of the theme's run state: the wait continues while paused or idle.
   const awaitingCi = await tasksAwaitingCi(prisma, collectCiWaitCandidates(tasks));
 
@@ -237,14 +241,20 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
         themeSupportsAutoRun(task.theme) &&
         !isTerminalTaskStatus(task.status)
       ) {
-        const current = currentTaskIdsByTheme.get(task.themeId as number)?.has(task.id) ?? false;
+        // NOTE: An executing pick is running, not next up; its card said 「次に着手・理由不明」
+        // when the client missed the execution (1826, 2026-12-07).
+        const current =
+          (currentTaskIdsByTheme.get(task.themeId as number)?.has(task.id) ?? false) &&
+          !executing.has(task.id);
         task.autoRunCurrent = current;
-        task.autoRunQueued = !current && looksAutoRunEligible(task);
+        task.autoRunQueued = !current && !executing.has(task.id) && looksAutoRunEligible(task);
         task.autoRunWaitingForSlot = current && waitingForSlot.has(task.id);
+        task.autoRunWaitReason = current ? (waitReasons.get(task.id) ?? null) : null;
       } else {
         task.autoRunCurrent = false;
         task.autoRunQueued = false;
         task.autoRunWaitingForSlot = false;
+        task.autoRunWaitReason = null;
       }
       // A task waiting for CI or a CI repair is neither next up nor queued.
       task.autoRunAwaitingCi = awaitingCi.has(task.id);
@@ -252,6 +262,7 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
         task.autoRunCurrent = false;
         task.autoRunQueued = false;
         task.autoRunWaitingForSlot = false;
+        task.autoRunWaitReason = null;
       }
       if (task.subtasks?.length) apply(task.subtasks as T[]);
     }

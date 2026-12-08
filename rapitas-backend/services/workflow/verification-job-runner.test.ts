@@ -61,6 +61,14 @@ mock.module('./verification-job-store', () => ({
   recordJobFinish: recordJobFinishMock,
 }));
 
+// Mirrors every value export of the module.
+const captureContentSnapshotMock = mock(async () => ({ 'a.ts': 'h1' }));
+mock.module('./implementation-summary/verification-view/content-snapshot', () => ({
+  captureContentSnapshot: captureContentSnapshotMock,
+  hashPaths: mock(async () => ({})),
+  isContentChanged: () => null,
+}));
+
 const markStartedMock = mock((_ref: unknown) => {});
 const markFinishedMock = mock((_ref: unknown) => {});
 mock.module('./self-verification-activity', () => ({
@@ -83,6 +91,7 @@ mock.module('./self-check/self-review-once', () => ({
 
 const { beginVerificationRun, runVerificationGateAndRecord } =
   await import('./verification-job-runner');
+const { timeCheck } = await import('../agents/verification/check-timing');
 
 beforeEach(() => {
   runGitCommandMock.mockClear();
@@ -91,6 +100,7 @@ beforeEach(() => {
   renderVerificationMarkdownMock.mockClear();
   readWorkflowFileMock.mockClear();
   resolvePreferredBaseBranchMock.mockClear();
+  captureContentSnapshotMock.mockClear();
   recordJobStartMock.mockClear();
   recordJobFinishMock.mockClear();
   markStartedMock.mockClear();
@@ -118,7 +128,9 @@ describe('beginVerificationRun', () => {
       operation: 'POST /workflow/tasks/1/run-verification',
       worktreePath: 'C:/wt/task-1',
       revision: 'head-1',
+      contentSnapshot: { 'a.ts': 'h1' },
     });
+    expect(captureContentSnapshotMock).toHaveBeenCalledWith('C:/wt/task-1', 'develop');
     // The gate itself must NOT run in the fast path.
     expect(runAutomatedVerificationMock).not.toHaveBeenCalled();
   });
@@ -244,8 +256,28 @@ describe('self-verification activity markers (task 1582)', () => {
     const { cacheInputsBefore, keyBefore } = await beginVerificationRun(5, 'C:/wt/task-5');
     await expect(
       runVerificationGateAndRecord(5, 'run-d', 'C:/wt/task-5', cacheInputsBefore, keyBefore),
-    ).resolves.toBeUndefined();
+      // NOTE: the run now returns its gate result (2026-12-07); resolving is what matters.
+    ).resolves.toMatchObject({ ok: true });
     expect(recordJobFinishMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('per-check timing (task 1804)', () => {
+  it.each(['completed', 'unverifiable', 'failed'])('is recorded when %s', async (branch) => {
+    runAutomatedVerificationMock.mockImplementation(async () => {
+      await timeCheck('lint', async () => {});
+      if (branch === 'failed') throw new Error('boom');
+      return { ok: true, summary: 'ok', checks: [] };
+    });
+    let diffCall = 0;
+    runGitCommandMock.mockImplementation(async (args: string[]) => {
+      if (args[0] === 'diff') return branch === 'unverifiable' ? `d${diffCall++}` : '';
+      return args[0] === 'rev-parse' ? 'head-1' : '';
+    });
+    const { cacheInputsBefore, keyBefore } = await beginVerificationRun(6, 'C:/wt/task-6');
+    await runVerificationGateAndRecord(6, 'run-t', 'C:/wt/task-6', cacheInputsBefore, keyBefore);
+    const [, , outcome] = recordJobFinishMock.mock.calls[0] as unknown[];
+    expect(outcome).toMatchObject({ checkTiming: { checks: [{ check: 'lint' }] } });
   });
 });
 

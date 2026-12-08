@@ -34,6 +34,8 @@ export type VerificationCheckName =
   // NOTE: task 1686 — checks only CI ran before (ci-only-checks/).
   | 'gitleaks'
   | 'sqlite-compat'
+  // NOTE: task 1836 — CI's pretest:ci registration check, scoped to the changed tests.
+  | 'unlisted-tests'
   // NOTE: task 1713 — present only when every changed file is documentation; the claim
   // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
   | 'docs-only'

@@ -15,3 +15,11 @@
 *.ttf binary
 *.eot binary
 *.lock binary
+
+# Gate lists are append-only (one test path per line). When two tasks append
+# next to each other, keep both lines instead of conflicting. Only local merges
+# honour this (syncBaseIntoBranch); GitHub's server-side merge ignores it.
+rapitas-backend/scripts/ci-gate-tests.txt merge=union
+rapitas-backend/scripts/sqlite-compat-tests.txt merge=union
+rapitas-backend/scripts/route-regression-tests.txt merge=union
+rapitas-frontend/scripts/ci-gate-tests.txt merge=union

@@ -69,7 +69,8 @@ const WHOLE_DEMAND =
   /(?<!足した|追加した|新しい|新規の|ファイルの|するテストの|\.(?:test|spec)\.[cm]?[jt]sx?`?\s?の)(?:変更前(?:に|から)通っていた(?:既存の)?(?:すべての|全ての|全)?テスト|(?:既存の)?(?:(?:すべて|全て|全件|全部)の(?:既存の)?テスト|全テスト)|既存のテスト(?=[がはも](?:すべて|全て|全件|全部)))(?:ファイル|スイート)?([がはも])(?:変更後[もで]も?)?(?:すべて|全て|全件|全部)?(?=通|成功|パス|pass|green)/gi;
 
 // A criterion about the wording itself quotes it; quotes are not demands.
-const QUOTED = /(「[^」]*」|『[^』]*』)/;
+// Split with it to get the quoted parts at the odd positions.
+export const QUOTED = /(「[^」]*」|『[^』]*』)/;
 
 /** Wording that limits the tests to the ones the change touches. */
 const SCOPED_RANGE =

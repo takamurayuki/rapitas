@@ -52,12 +52,12 @@ const singles = (items: EvidenceItem[]): EvidenceUnit[] =>
  * Gather, rank and render the evidence for one ラピ decision.
  *
  * @param target - What the decision is about. / 判断の対象
- * @param opts - Optional clock (tests). / 現在時刻
+ * @param opts - Clock (tests); `record: false` writes no recall record. / 現在時刻と記録の有無
  * @returns Evidence bundle (status ok / none / unavailable). / 根拠
  */
 export async function gatherDecisionEvidence(
   target: DecisionTarget,
-  opts: { now?: Date } = {},
+  opts: { now?: Date; record?: boolean } = {},
 ): Promise<EvidenceBundle> {
   const started = Date.now();
   const now = opts.now ?? new Date();
@@ -140,12 +140,14 @@ export async function gatherDecisionEvidence(
     droppedByChars: rendered.droppedByChars,
   };
   // Awaited: a failed write is reported on the bundle, never assumed recorded.
-  bundle.recorded = await recordEvidenceAttempt(
-    target,
-    bundle,
-    knowledge.hits,
-    failures,
-    Date.now() - started,
-  );
+  if (opts.record !== false) {
+    bundle.recorded = await recordEvidenceAttempt(
+      target,
+      bundle,
+      knowledge.hits,
+      failures,
+      Date.now() - started,
+    );
+  }
   return bundle;
 }

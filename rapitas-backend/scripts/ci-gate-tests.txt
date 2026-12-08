@@ -1,18 +1,6 @@
-# CI ゲートスイート — テストマニフェスト
-#
-# このファイルに記載されたテストのみが `bun run test:ci` で実行される。
-# 1 行 1 ファイル（rapitas-backend/ からの相対パス）。
-# '#' 始まりはコメント、空行は無視される。
-#
-# --- ルール ---
-# - このリストは唯一の情報源 (single source of truth) である。
-#   .github/workflows/test-lint.yml の test-backend ジョブはこのファイルを参照する。
-# - 追加前に `bun run test:ci` でローカルグリーンを確認してから追記すること。
-# - 削除する場合はコメントアウトし、懸念バックログへ起票してから除外すること。
-# - ゲートスイートの拡張は TESTING_POLICY.md の「ゲート昇格パス」に従うこと。
-# --------------
-
-# ===== ゲートスイート（初期値 = test-backend 移行時の 10 ファイル） =====
+# CI ゲートスイートのテスト一覧（1 行 1 ファイル、rapitas-backend/ からの相対パス）。
+# '#' 始まりと空行は無視される。`bun run test:ci` と test-backend ジョブがここを読む。
+# 追加・削除のルールと各登録の経緯は ci-gate-tests-notes.md に書く（この一覧には足さない）。
 tests/debug-log-analyzer.test.ts
 tests/debug-log-parsers.test.ts
 tests/event-emitter.test.ts
@@ -20,9 +8,22 @@ tests/metrics-collector.test.ts
 tests/registry.test.ts
 services/ai/weekly-review-service.test.ts
 services/task/task-resolver.test.ts
+services/task/next-up-wait-reason.test.ts
+services/task/next-up-needs-action-log.test.ts
+services/task/auto-run-card-status.needs-action-log.test.ts
+services/workflow/repair-scope-guidance.test.ts
+services/workflow/auto-run/auto-run-advance-scope.own-pr.test.ts
+services/task/auto-run-card-status.wait-reason.test.ts
+services/workflow/verification-job-store.reuse.test.ts
+services/workflow/verification-job-runner.reuse.test.ts
+services/workflow/verification-job-runner.inflight.test.ts
+services/workflow/verification-job-runner.restart.test.ts
+services/workflow/verification-environment.test.ts
+services/workflow/verifier-ground-truth.job.test.ts
 services/agents/verification/automated-verifier.test.ts
 services/agents/verification/automated-verifier.report.test.ts
 services/agents/verification/automated-verifier.task-gates.test.ts
+services/agents/verification/check-timing.test.ts
 tests/integration/claude-code-agent.integration.test.ts
 tests/middleware/error-handler.test.ts
 scripts/gen-resolver-boundary-tests.test.ts
@@ -43,10 +44,6 @@ routes/agents/monitoring/decision-trace-router.test.ts
 routes/agents/cli-tools/types.test.ts
 services/ai/smart-model-router.decision-trace.test.ts
 services/scheduling/decision-trace-consistency-scheduler.test.ts
-
-# ===== Coverage-floor drift closure (2026-07-22): existing test files for
-# production modules the gate was already measuring coverage against, but
-# never ran — see TESTING_POLICY.md §6 for the promotion path this follows. =====
 config/cache-ttl.test.ts
 config/db-provider.test.ts
 services/agents/abstraction/agent-retry.test.ts
@@ -64,6 +61,7 @@ services/github/git-retry-policy-registry.test.ts
 services/github/git-retry-telemetry.test.ts
 tests/helpers/boundary-values.test.ts
 tests/setup/global-state-guard.test.ts
+tests/setup/test-tmpdir.test.ts
 utils/ai-client/chatgpt-provider.test.ts
 utils/ai-client/claude-cli-provider.test.ts
 utils/ai-client/claude-provider.test.ts
@@ -71,13 +69,12 @@ utils/ai-client/credentials.test.ts
 utils/ai-client/error-handler.test.ts
 utils/ai-client/gemini-provider.test.ts
 utils/ai-client/ollama-provider.test.ts
+utils/ai-client/windows-job-native.test.ts
 utils/llm-call-context.test.ts
 utils/log-parsers/custom-log-parsers.test.ts
 utils/log-parsers/http-log-parsers.test.ts
 utils/log-parsers/system-log-parsers.test.ts
 services/agents/worktree-keep-list.test.ts
-
-# ===== New tests written 2026-07-22 to close remaining function-coverage gap =====
 services/github/owner-repo.test.ts
 services/memory/utils.test.ts
 utils/database/db-helpers.test.ts
@@ -103,21 +100,28 @@ config/logger.test.ts
 services/agents/abstraction/interfaces.test.ts
 utils/common/semaphore.test.ts
 services/agents/verification/test-triage.spawn.test.ts
+services/agents/verification/light-seat/review-diff-kind.test.ts
+services/agents/verification/light-seat/light-seat-ledger.test.ts
+services/agents/verification/light-seat/light-seat-run.test.ts
+services/agents/verification/candidate-shadow/candidate-shadow-policy.test.ts
+services/agents/verification/candidate-shadow/candidate-shadow-ledger.test.ts
+services/agents/verification/candidate-shadow/candidate-shadow-run.test.ts
+services/agents/verification/candidate-shadow/candidate-shadow-agy.test.ts
+utils/ai-client/agy-cli-provider.test.ts
+tests/services/jury-seats-light.test.ts
 utils/common/encryption-key-resolver.fs-mocked.test.ts
 config/database.test.ts
+# 要求の計時と見回りの再入防止（task 1839）
+config/database.request-timing.test.ts
+middleware/request-timing.test.ts
+middleware/request-timing-loop-lag.test.ts
+services/system/log-health-suppressions.request-timing.test.ts
+services/workflow/auto-run/tick/tick-reentry-guard.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.reentry.test.ts
 routes/agents/execution/routes/respond-route.test.ts
 services/workflow/halt-release.test.ts
 services/workflow/task-iteration-budget.window-reset-causes.test.ts
 services/agents/orchestrator/git-operations/worktree/worktree-removal-backoff.test.ts
-
-# ===== テナンシー（#1255） =====
-# この層のテストは1件もゲートに入っておらず、stage 1/2/3 はいずれも
-# 必須ゲートがテナンシーを1度も実行しないままマージされた。
-# ドリフト検出はマニフェストに書かれたファイルの存在だけを見るので、
-# 層ごと欠けていても気付けない。
-# 統合テスト3件 (workspace-scoping / workspace-request / workspace-backfill)
-# はここに置けない: このゲートのジョブは postgres クライアントしか生成せず、
-# 3件はいずれも generated/prisma-sqlite を読む。sqlite-compat-tests.txt 側に置く。
 services/tenancy/owned-models.test.ts
 services/tenancy/workspace-scope.test.ts
 services/tenancy/workspace-extension.test.ts
@@ -125,131 +129,57 @@ services/tenancy/session-workspace.test.ts
 services/tenancy/workspace-backfill.test.ts
 services/tenancy/workspace-provisioning.test.ts
 routes/system/tenancy.routes.test.ts
+routes/system/post-merge-defects.routes.test.ts
+services/supervision/post-merge-defect-rate.test.ts
+services/supervision/post-merge-defect-deadline.test.ts
 tests/schema/workspace-tenancy.test.ts
 tests/schema/prisma-unique-writes.test.ts
-
-# スキーマのリテラルを固定しているドリフトテスト2件。どちらもゲート外で、
-# usage-budget 側は @@unique([budgetId, themeId]) をそのまま固定していたため
-# 本変更で赤になり、気付いたのは advisory の Full Suite だった。
-# .prisma を読むだけなので本番コードを import せず、カバレッジ床に影響しない。
 services/usage-budget/usage-budget-schema-drift.test.ts
 services/self-improvement/pr-risk/pr-risk-schema-drift.test.ts
-
-# ユニーク制約を変えて壊れた「呼び出し元」のテスト16件は、意図的にここへ
-# 入れていない。入れると Test Backend が measure する母数が広がり、行
-# 64.92%→42.16% / 関数 48.73%→47.09% とカバレッジ床（関数50%）を割る。
-# 正しさのゲートを床の失敗と引き換えにはしない。
-# 代わりに上の prisma-unique-writes.test.ts が原因側を静的に捕まえる
-# （CI の tsc が報告した10件と完全一致することを確認済み）。
-# 症状側（71件の実行時失敗）を捕まえたのは advisory の Full Suite だけで、
-# これはマージをブロックしない。マニフェストは全1375件中180件しか指しておらず、
-# 必須ゲートを広げるにはカバレッジ床の引き上げ計画と併せる必要がある。
-
-# Googleログイン: 未設定時の拒否と、コールバックでのワークスペース付与。
-# このフローは従来テストが1件も無く、ワークスペースを作らないまま
-# セッションを発行していた（＝全ワークスペースのデータが見える）。
 routes/system/auth/google-oauth.test.ts
 tests/routes/system/auth-routes.test.ts
 tests/services/auth-service.test.ts
-
-# カレンダー連携のアカウント分離。資格情報はキーチェーンの固定1キーに入って
-# いたため、誰か1人が連携すると全アカウントがそのカレンダーを読んでいた。
-# OAuthコールバックには SameSite=Strict でセッションCookieが届かないので、
-# どのワークスペースの連携かは state で運ぶ必要がある（ここを間違えると
-# 他人のワークスペースにトークンが入る）。
+tests/services/verification-gate-reuse.test.ts
 services/scheduling/calendar-slot/token-store.test.ts
 routes/system/calendar-slots/calendar-slots-handlers.test.ts
 services/scheduling/calendar-slot/calendar-store.test.ts
 services/scheduling/calendar-slot/calendar-sync-service.test.ts
-
-# コールバック後の戻り先URL。既定が localhost だと、Cookie は 127.0.0.1 の
-# ホストに紐づくうえ SameSite=Strict がポートを無視してホストで比較するため、
-# Googleから戻った直後の画面がCookieを送らず「ログイン済みなのにゲスト」になる。
 config/frontend-url.test.ts
-
-# パスワードリセット（オーナー復旧手段）。ログインがデータの見え方を決める
-# ようになった結果、パスワードを失ったオーナーは自分のデータを失う。
-# SQL が静かに何もしない事故（列名の打ち間違い）を実DBで捕まえる。
 services/core/password-reset.test.ts
 scripts/reset-password.test.ts
-
-# ===== 仮説台帳（#1321: 集計が forgettingStage=active 限定で supported を 0 と報告していた） =====
 services/memory/hypothesis-service.ledger-scope.test.ts
 services/workflow/workflow-hypothesis-context.test.ts
-
-# ===== 添付ファイル配信のセキュリティ（inline 実行・認可・symlink 迂回） =====
 routes/tasks/attachment-serving.test.ts
 routes/tasks/resources-upload-source.test.ts
 tests/routes/tasks/resources-routes.test.ts
-
-# ===== 外部URL取得のSSRF対策（アドレス方針・リダイレクト再検査・本文上限） =====
 routes/system/url-fetch-guard.test.ts
 tests/routes/system/url-metadata-routes.test.ts
-
-# ===== 書き込み経路の整合性（#1330: 一括削除の保護迂回・ラベル全消失） =====
-# NOTE: The two UNIT files only. Adding the route-level tests
-# (batch-v2 / tasks.subtask-admin / stop-route) pulled their whole route
-# modules into the coverage denominator and took functions from 51.5% to
-# 46.9%, under the 50% floor — ADR-0002 says add tests, never lower the floor,
-# and covering those 600-line routes is its own task. The logic these fixes
-# introduced lives in the two modules below and is fully covered here; the
-# route wiring is still tested, just outside the gate.
 services/task/task-deletion.test.ts
 services/task/task-label-replace.test.ts
 services/task/task-cleanup.test.ts
 services/task/completed-task-cleanup.test.ts
 services/task/task-worktree-cleanup.test.ts
 eslint-rules/no-unguarded-task-delete.test.mjs
-
-# ===== CORS 方針（#1336） =====
-# exposeHeaders は「間違っていても何も起きない」設定。漏れるとフロント(:3000)は
-# :3001 の応答ヘッダを読めず、依存機能(X-Server-Cursor)が静かに無効化される。
-# CSRF ガード(middleware/local-auth.ts)が持っていた許可オリジンの複製も
-# この resolver に寄せたので、空文字 CORS_ORIGIN の扱いの差分もここで固定する。
 config/cors-options.test.ts
-
-# ===== ツールチェーン固定のドリフト検出（#1340 step 1） =====
-# チェック自身が「走っているが何も測っていない」側に落ちないよう、捕まえるべき
-# もの（latest・メジャーのみ・matrix宣言の古い版）と見逃すべきもの（${{ }} 式・
-# コメント）の両方を固定する。
 scripts/check-toolchain-drift.test.ts
-
-# ===== id の厳密検証（#1335 レビュー: parseInt は 5abc を 5 として扱っていた） =====
-# db-helpers.parseId は 37 箇所から使われており、そのテストは 42abc -> 42 を
-# 「意図した挙動」として固定していた。弾くべき入力と通すべき入力の両方を置く。
 utils/common/id-validation.test.ts
-
-# ===== 変更操作のid検証ルール（#1349） =====
-# parseInt は読めない文字で止まるため、/tasks/5abc が行5に届いていた。実機で
-# 再現済み: POST /tasks/1475abc/stop-execution が 200 を返し、行1475の
-# ステータスを todo に戻し executionGenerationId を 0→1 にした。
-# 変更操作(POST/PATCH/PUT/DELETE)の全106箇所が移行を終えたので、未移行ファイルの
-# ratchet 一覧(id-param-migration-baseline)は撤去した。空の一覧に対するテストは
-# 自明に通るだけで何も測らない。GET を対象に広げるときは同じ形で作り直す。
 eslint-rules/require-validated-id-param.test.mjs
-# #1000: the entrypoint must finish the desktop SQLite init before loading the
-# server graph; a query at import time corrupted Prisma's view of the WAL.
 tests/config/sqlite-boot-order.test.ts
 services/system/label-category-backfill.test.ts
-
-# #1285: a user's own PostgreSQL database. The integration test creates and
-# initializes a throwaway database on the job's PostgreSQL service — the only
-# place the generated DDL is applied for real before a user runs it.
 services/system/user-database/user-database-url.test.ts
 services/system/user-database/user-database-store.test.ts
 services/system/user-database/user-database-init.test.ts
 services/system/user-database/user-database-init.integration.test.ts
 config/user-database-override.test.ts
 routes/system/user-database.routes.test.ts
-
-# #1410: the auto-merge reads its blocking checks from .github/quality-gates.json
-# and must merge nothing (fail closed) when that file cannot be read.
 services/workflow/quality-gates-definition.test.ts
 services/workflow/auto-merge-checks.fail-closed.test.ts
-# Reads .github/quality-gates.json, so a reclassification there can break it
-# without touching this file — the changed-tests gate would never pick it up.
-# Only the advisory full suite caught that on #1415.
 services/workflow/auto-merge-checks.test.ts
+services/workflow/auto-merge-checks.readers.test.ts
+services/workflow/pre-pr-base-sync-caches.test.ts
+services/workflow/verify-post-save-wait.test.ts
+services/workflow/verify-post-save-wait.loop.test.ts
+services/workflow/verify-post-save-wait.save-boundary.test.ts
 services/goals/milestone-achievement.test.ts
 tests/routes/organization/goals-routes.test.ts
 tests/routes/organization/milestone-achievement-routes.test.ts
@@ -261,10 +191,91 @@ services/agents/orchestrator/git-operations/branch-hygiene/worktree-sweep.test.t
 services/agents/orchestrator/git-operations/branch-hygiene/scratch-sweep.test.ts
 services/scheduling/worktree-cleanup-scheduler.test.ts
 services/agents/orchestrator/git-operations/branch-hygiene/local-branch-prune.test.ts
-
-# Task 1611: CodeQL alert reading and the scope rules of its CI repair
 services/workflow/code-scanning/code-scanning-alerts.test.ts
-
-# Task 1722: per-file times of a timed-out test run reach the test check
 services/agents/verification/test-timing/test-file-timing.test.ts
 services/agents/verification/test-timing/test-file-timing.real-run.test.ts
+scripts/test-child-env.test.ts
+utils/common/keyring-guard.test.ts
+utils/common/keyring-guard.call-sites.test.ts
+utils/common/keyring-guard.linux.test.ts
+eslint-rules/no-direct-blocked-write.test.mjs
+services/assistant/lessons-source.test.ts
+services/assistant/capabilities.decisions.test.ts
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts
+services/assistant/preferences/preference-budget.test.ts
+services/workflow/boundary-conditions-table.test.ts
+services/workflow/boundary-conditions-guidance.test.ts
+services/workflow/workflow-implementer-context.boundary.test.ts
+services/workflow/workflow-verifier-context.boundary.test.ts
+services/agents/verification/adversarial-diff-review-prompt.boundary.test.ts
+services/workflow/entry-point-table.test.ts
+services/workflow/entry-point-guidance.test.ts
+services/workflow/workflow-planner-context.entry-point.test.ts
+services/workflow/workflow-implementer-context.entry-point.test.ts
+services/workflow/workflow-verifier-context.entry-point.test.ts
+services/agents/verification/adversarial-diff-review-prompt.entry-point.test.ts
+services/workflow/auto-run/manifest-merge.git.test.ts
+services/assistant/preferences/preference-candidates.test.ts
+services/assistant/preferences/proposal-outcome.test.ts
+routes/ai/assistant-proposal-outcome.test.ts
+routes/ai/assistant-intake.proposal.test.ts
+routes/ai/assistant-roadmap.proposal.test.ts
+routes/workflow/workflow-auto-commit-publish-guard.parallel-merge.test.ts
+scripts/find-unlisted-tests.test.ts
+services/assistant/preferences/adoption-metrics.test.ts
+services/workflow/auto-run/auto-run-selection.aging.test.ts
+services/workflow/auto-run/parallel/companion-entry.aging.test.ts
+services/workflow/auto-run/selection-reuse/__tests__/selection-reuse.aging.test.ts
+services/workflow/conflict-resolution/classify.test.ts
+services/workflow/conflict-resolution/classify.boundary.test.ts
+services/workflow/workflow-stage-timing.test.ts
+services/workflow/workflow-stage-limit.settle.test.ts
+services/agents/keyed-retry-queue.entry.test.ts
+services/agents/session-cost-sweep.throttle.test.ts
+services/workflow/conflict-resolution/resolve-strategies.git.test.ts
+services/workflow/conflict-resolution/resolve-strategies.rollback.git.test.ts
+services/workflow/conflict-resolution/resolve-strategies.failure.git.test.ts
+services/workflow/conflict-resolution/resolve-verify.test.ts
+services/workflow/pre-pr-base-sync.strategy.test.ts
+services/workflow/pre-pr-base-sync.entry.git.test.ts
+services/workflow/ci-repair-round/ci-repair-push-step.strategy.test.ts
+services/workflow/auto-run/task-execution-sessions.test.ts
+services/agents/verification/ci-only-checks/unlisted-tests-check.test.ts
+services/agents/session-cost-sweep.test-helpers.test.ts
+services/agents/verification/runtime-smoke/runtime-scope.test.ts
+services/agents/verification/runtime-verification-stage.scope.test.ts
+services/workflow/auto-run/parallel/__tests__/no-repo-change.test.ts
+services/workflow/auto-run/parallel/__tests__/parallel-safety-rules.no-repo-change.test.ts
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-gate.no-repo-change.test.ts
+services/workflow/auto-run/parallel/slot/__tests__/enrolled-parallel.no-repo-change.test.ts
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.no-repo-change.test.ts
+# Task 1840: periodic log of process-table reader launches and timeouts
+services/agents/process-snapshot/reader-stats-log.test.ts
+# Task 1843: task-scoped AgentExecution reads go through the sessionId index
+services/workflow/auto-run/task-execution-sessions.tx.test.ts
+services/workflow/auto-run/task-execution-sessions.latest-run.test.ts
+services/workflow/auto-run/task-execution-sessions.aggregate.test.ts
+# Task 1843: split from stale-execution-recovery.test.ts (500-line limit)
+services/agents/orchestrator/stale-execution-recovery.successor.test.ts
+services/agents/orchestrator/stale-execution-recovery.sessions.test.ts
+# Task 1831: a continuing parallel re-check hold is logged every five minutes
+services/workflow/auto-run/parallel/recheck/__tests__/recheck-hold.elapsed.test.ts
+# A restart no longer waits on an aux CLI child older than the longest aux call
+services/scheduling/auto-restart-merged-code/aux-children.test.ts
+# The CLI epilogue does not judge again a verify.md changed only by the gate's own repair feedback
+services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
+# The supervisor's pick label puts a task at the head of auto-run selection
+services/workflow/auto-run/auto-run-selection.supervisor-pick.test.ts
+services/workflow/github-outage/__tests__/publish-entry-recovery.test.ts
+services/workflow/github-outage/__tests__/publish-resume.test.ts
+services/workflow/github-outage/__tests__/publish-selection.test.ts
+services/workflow/github-outage/__tests__/publish-wait.test.ts
+services/workflow/github-outage/__tests__/publish-watcher.test.ts
+services/workflow/verification-merge-guard.git.test.ts
+services/workflow/verification-job-begin.git.test.ts
+services/workflow/auto-run/scope-deferral-log.test.ts
+services/workflow/verify-review-stage.test.ts
+# Task 1852: filling init SQL columns the shared SQLite client expects (pure and preload wiring)
+tests/setup/sqlite-schema-skew.test.ts
+# Task 1859: shared throw-away repositories of the verify-claim integration tests
+services/workflow/claim-repo.test.ts

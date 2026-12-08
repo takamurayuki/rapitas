@@ -15,6 +15,7 @@ import {
   type VerificationJobRecord,
 } from '../../../services/workflow/verification-job-store';
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { changedFileCountNote } from '../../../services/workflow/verification-refusal';
 
 const log = createLogger('routes:workflow:self-verification-status');
 
@@ -66,6 +67,7 @@ function toResponse(record: VerificationJobRecord) {
         unverifiableReason: record.unverifiableReason,
         machineChecksOk: record.machineChecksOk,
         failedCheckNames: record.failedCheckNames,
+        checkTiming: record.checkTiming,
       };
     case 'failed':
       return {
@@ -77,7 +79,9 @@ function toResponse(record: VerificationJobRecord) {
         commands: record.commands,
         status: 'failed',
         error: record.error,
+        changedFileCount: record.changedFileCount,
         finishedAt: record.finishedAt,
+        checkTiming: record.checkTiming,
       };
     case 'interrupted':
       return {
@@ -89,7 +93,13 @@ function toResponse(record: VerificationJobRecord) {
         commands: record.commands,
         status: 'interrupted',
         startedAt: record.startedAt,
-        note: 'サーバープロセス再起動または長時間無応答のため中断と判定されました',
+        changedFileCount: record.changedFileCount,
+        note: [
+          'サーバープロセス再起動または長時間無応答のため中断と判定されました',
+          changedFileCountNote(record.changedFileCount),
+        ]
+          .filter(Boolean)
+          .join('。'),
       };
     default:
       // Exhaustive switch above covers every VerificationJobRecord['status'];

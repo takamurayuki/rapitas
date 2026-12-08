@@ -11,7 +11,8 @@ import { createLogger } from '../../config/logger';
 import type { readWorkflowFile } from './workflow-file-utils';
 import type { ValidationResult } from './phase-output-validator';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
-import { recordTransition, type TransitionActor } from './transition-recorder';
+import type { TransitionActor } from './transition-recorder';
+import { resolveHoldCause } from './blocked-write-support';
 import { writeBlockedStatusDurable } from './durable-blocked-write';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
@@ -70,24 +71,20 @@ export async function resolveHardFailVerify(params: {
         title: 'ブロック処理の書き込みに失敗',
         message: `タスク #${taskId} を blocked にする更新が2回失敗しました（検証バリデーション不合格）。手動確認が必要です。`,
       },
-    });
-    // Skip when attemptVerifyRepair() already recorded its own terminal
-    // transition (non-convergence cutoff) — avoids double-recording one
-    // verify failure as two transitions (task 705).
-    if (!repair.cutoffRecorded) {
-      await recordTransition({
-        taskId,
-        fromStatus: currentWfStatus,
-        toStatus: currentWfStatus,
+      // A cutoff recorded by attemptVerifyRepair() is completed instead of adding a second
+      // row for one verify failure (task 705).
+      reason: {
+        ...(await resolveHoldCause(taskId, repair.cutoffRecorded, 'verify_validation_failed')),
+        reason: validation.summary || 'verify.md が検証を通過しませんでした',
         actor: transition.role as TransitionActor,
-        cause: 'verify_validation_failed',
         phase: 'verify',
+        source: 'verify-hard-fail-repair',
         sessionId: session.id,
-        metadata: { reason: validation.summary },
+        rowStatus: { fromStatus: currentWfStatus, toStatus: currentWfStatus },
         invariantViolation: true,
         invariantMessage: validation.summary,
-      });
-    }
+      },
+    });
     return currentWfStatus as WorkflowAdvanceResult['status'];
   }
 }

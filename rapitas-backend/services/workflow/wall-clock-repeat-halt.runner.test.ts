@@ -133,6 +133,30 @@ function harness() {
   return { calls, settle, fail, throwError };
 }
 
+/** Race timers on a hand-advanced clock counted in minutes. */
+function minuteClock() {
+  let now = 0;
+  const live = new Set<{ at: number; fn: () => void }>();
+  return {
+    timers: {
+      setTimeout: (fn: () => void, ms: number) => {
+        const timer = { at: now + ms / 60_000, fn };
+        live.add(timer);
+        return timer;
+      },
+      clearTimeout: (timer: unknown) => void live.delete(timer as { at: number; fn: () => void }),
+    },
+    advanceTo(minute: number) {
+      for (const timer of [...live].sort((a, b) => a.at - b.at)) {
+        if (timer.at > minute || !live.delete(timer)) continue;
+        now = timer.at;
+        timer.fn();
+      }
+      now = minute;
+    },
+  };
+}
+
 const haltReason = async () =>
   (
     await db.$queryRawUnsafe<Array<{ haltReason: string | null }>>(
@@ -186,6 +210,63 @@ describe('two timeouts in a row halt the task, per role', () => {
     expect(calls.statuses).toEqual(['cancelled']);
     expect(calls.events.at(-1)).toBe('execution_failed');
   });
+
+  // Task 1803: a run cut off BEFORE verify.md was saved still counts toward the halt.
+  test('a real in_progress race with no verify.md save halts on the second timeout', async () => {
+    await seed('in_progress');
+    const { calls, throwError } = harness();
+    const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
+    const race = raceWorkflowAdvance as (...args: unknown[]) => Promise<unknown>;
+    for (let run = 0; run < 2; run++) {
+      const hung = { advanceWorkflow: () => new Promise<never>(() => {}) };
+      const error = await race(hung, 1, 5, { phase: 'in_progress' }).catch((err: Error) => err);
+      expect(error).toBeInstanceOf(Error);
+      await throwError('in_progress', (error as Error).message);
+    }
+    await expectHalted(calls, 'in_progress');
+  });
+
+  // Task 1803: once verify.md is saved, running past the limits records no timeout.
+  for (const savedAt of [5, 25, 29, null]) {
+    const name = savedAt === null ? 'no save (control)' : `verify.md saved at minute ${savedAt}`;
+    test(`timeout records after a 30 minute in_progress run: ${name}`, async () => {
+      await seed('in_progress');
+      const { throwError } = harness();
+      const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
+      const race = raceWorkflowAdvance as (...args: unknown[]) => Promise<object>;
+      const clock = minuteClock();
+      const hung = { advanceWorkflow: () => new Promise<never>(() => {}) };
+      const outcome = race(hung, 1, 30 * 60_000, { phase: 'in_progress', timers: clock.timers })
+        // What the runner does with each end of the race.
+        .then(
+          async (result) => {
+            const wait = await import('./verify-post-save-wait');
+            expect(wait.isPostSaveRelease(result as never)).toBe(true);
+            await wait.settlePostSaveRelease({
+              queue: { updateStatus: async () => true },
+              item: { id: 5, taskId: 1 },
+              phase: 'in_progress',
+              result: result as never,
+              broadcast: () => {},
+              prisma: client(),
+            });
+            wait.resetPostSaveWait();
+          },
+          (err: Error) => throwError('in_progress', err.message),
+        );
+      if (savedAt !== null) {
+        clock.advanceTo(savedAt);
+        (await import('./verify-post-save-wait')).notifyVerifySaved(1);
+      }
+      clock.advanceTo(savedAt === null ? 30 : savedAt + 15);
+      await outcome;
+      const rows = await db.$queryRawUnsafe<unknown[]>(
+        "SELECT id FROM WorkflowTransition WHERE cause = 'wall_clock_timeout'",
+      );
+      expect(rows).toHaveLength(savedAt === null ? 1 : 0);
+      expect(await haltReason()).toBeNull();
+    });
+  }
 
   test('rollback rows (same status or backwards) do not cut the streak', async () => {
     await seed('in_progress');

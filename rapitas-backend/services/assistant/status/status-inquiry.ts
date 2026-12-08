@@ -19,6 +19,7 @@ import {
   type StatusInquiryRecord,
   type StatusSource,
 } from './status-source';
+import { taskExecutionFilter } from '../../workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('assistant:status-inquiry');
 
@@ -183,8 +184,10 @@ export async function loadRunningAgent(
   taskId: number,
 ): Promise<RunningAgent | null> {
   // Same definition of "running" as ask-rapi-state.ts.
+  const ofTask = await taskExecutionFilter(db, taskId);
+  if (!ofTask) return null;
   const latest = await db.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
+    where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, status: true, startedAt: true, session: { select: { mode: true } } },
   });
