@@ -22,9 +22,20 @@ const log = createLogger('routes:workflow:handlers:files');
 
 const FALLBACK_SUMMARY = '合格の保存後に、不合格の verify.md が提出されました。';
 
-/** The validator's summary of the rejection, for the repair feedback. */
+/**
+ * The summary of the rejection, for the repair feedback: the validator's, or the
+ * stated verdict when no claim can be read.
+ */
 async function rejectionSummary(taskId: number, content: string): Promise<string> {
   try {
+    // NOTE: such a report was admitted on its wording; the validator would only say
+    // "claim missing", and the repair classifier would then drop a real failure.
+    const { parseVerifyClaim } = await import('../../../../../services/workflow/verify-claim');
+    if (parseVerifyClaim(content).kind !== 'ok') {
+      const { NONPASSING_VERDICT_SUMMARY, quoteNonpassingRows } =
+        await import('../../../../../services/workflow/phase-output-validator-sections');
+      return NONPASSING_VERDICT_SUMMARY + quoteNonpassingRows(content);
+    }
     const { validateVerify } =
       await import('../../../../../services/workflow/phase-output-validator');
     const { loadPlanContentForVerify } =

@@ -37,6 +37,12 @@ mock.module('./requeue', () => ({ requeueLateFailRepair: async () => {} }));
 const { runLateFailTransition } = await import('./transition');
 
 const ADMITTED = 'late_fail_verify_admitted';
+// A readable failure claim keeps the validator's summary as the repair feedback.
+const CLAIMED_FAIL = [
+  '```json:verify-claim',
+  '{"version":1,"overall":"failure","runId":"r","sha":"s","tests":{"ran":true,"failed":1,"passed":0}}',
+  '```',
+].join(String.fromCharCode(10));
 const seed = (causes: string[]) =>
   createBlockedWriteFakeDb({
     tasks: [{ id: 1, workflowStatus: 'verify_done' }],
@@ -55,7 +61,7 @@ beforeEach(() => {
 
 describe('runLateFailTransition hold', () => {
   test('completes the admission row with reason and taskStatusTo', async () => {
-    await runLateFailTransition(1, 'FAIL');
+    await runLateFailTransition(1, CLAIMED_FAIL);
     expect(fake.state.tasks[0].status).toBe('blocked');
     expect(fake.state.rows).toHaveLength(1);
     expect(fake.state.rows[0].cause).toBe(ADMITTED);
@@ -71,14 +77,22 @@ describe('runLateFailTransition hold', () => {
   ])('completes the %s row, leaving one hold row', async (cause) => {
     repair = { bounced: false, cutoffRecorded: true };
     fake = seed([ADMITTED, cause]);
-    await runLateFailTransition(1, 'FAIL');
+    await runLateFailTransition(1, CLAIMED_FAIL);
     expect(fake.state.rows).toHaveLength(2);
     expect(fake.holdRows().map((r) => r.cause)).toEqual([cause]);
   });
 
+  test('申告なしの不合格は不合格の要約で差し戻す', async () => {
+    await runLateFailTransition(1, '- ❌ parseFoo が失敗');
+    const { reason } = metadataOf(fake.state.rows[0]);
+    expect(reason).toContain('failed or partial overall verdict');
+    expect(reason).toContain('parseFoo');
+    expect(reason).not.toContain('F1');
+  });
+
   test('a stale verdict holds nothing', async () => {
     repair = { bounced: false, stale: true };
-    await runLateFailTransition(1, 'FAIL');
+    await runLateFailTransition(1, CLAIMED_FAIL);
     expect(fake.state.tasks[0].status).toBe('in-progress');
     expect(fake.holdRows()).toHaveLength(0);
   });
