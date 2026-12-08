@@ -10,7 +10,8 @@ import { recordTransition, type TransitionActor } from '../transition-recorder';
 import { withTaskLifecycleLock } from '../task-lifecycle-lock';
 import { PLAN_DECISION_OVERRIDE_CAUSE, type PlanDecisionEvaluation } from './plan-decision-gate';
 import type { DecisionConflict } from './plan-decision-judge';
-import { PLAN_DECISION_QUESTION_CAUSE, PLAN_DECISION_QUESTION_ID } from './plan-decision-causes';
+import { PLAN_DECISION_QUESTION_ID } from './plan-decision-causes';
+import { parkForDecisionQuestion, type ParkResult } from './plan-decision-park';
 
 const log = createLogger('workflow:plan-decision-question');
 
@@ -88,88 +89,62 @@ export function renderDecisionQuestion(evaluation: Blocking): string {
   ].join('\n');
 }
 
+/** The pause could not be written; nothing of it was left behind. */
+export class DecisionQuestionWriteError extends Error {
+  constructor(taskId: number, cause: unknown) {
+    super(`plan-decision question could not be saved for task ${taskId}`, { cause });
+    this.name = 'DecisionQuestionWriteError';
+  }
+}
+
+const MAX_PARK_ATTEMPTS = 3;
+
+async function parkWithRetry(
+  taskId: number,
+  evaluation: Blocking,
+  stopped: () => boolean,
+): Promise<ParkResult> {
+  const question = renderDecisionQuestion(evaluation);
+  let failure: unknown;
+  for (let attempt = 1; attempt <= MAX_PARK_ATTEMPTS; attempt++) {
+    try {
+      const result = await parkForDecisionQuestion(taskId, evaluation, question, stopped);
+      if (result.outcome !== 'cas_missed') return result;
+      failure = new Error('the task row changed before the update');
+    } catch (err) {
+      failure = err;
+    }
+    log.warn({ err: failure, taskId, attempt }, '[plan-decision] could not save the question');
+  }
+  throw new DecisionQuestionWriteError(taskId, failure);
+}
+
 /**
  * Save the question and park the task. Must NOT be called while holding the
  * task lifecycle lock (it is not re-entrant).
  *
  * @param taskId - Task whose plan is blocked. / 対象タスク
  * @param evaluation - Why it is blocked. / 評価結果
- * @param snapshot - Task `updatedAt` read before judging (CAS guard). / 判定前の updatedAt
  * @param stopped - True once a stop revoked this attempt. / 停止されたか
- * @returns True when the task moved to awaiting_question. / 質問に回したら true
+ * @returns True when the task moved to awaiting_question; false when asking no
+ *   longer applies. / 質問に回したら true
+ * @throws {DecisionQuestionWriteError} Every attempt to write failed. / 保存に失敗し続けた
  */
 export async function raiseDecisionQuestion(
   taskId: number,
   evaluation: Blocking,
-  snapshot: { updatedAt: Date },
   stopped: () => boolean = () => false,
 ): Promise<boolean> {
-  const { planHash, decisionsHash, conflicts } = evaluation;
-  // NOTE: Loaded lazily for the same reason as the judge's AI client.
-  const { writeWorkflowFile } = await import('../workflow-file-utils');
-  const raised = await withTaskLifecycleLock(taskId, async () => {
-    if (stopped()) return false;
-    const current = await prisma.task.findUnique({
-      where: { id: taskId },
-      select: { workflowStatus: true, status: true, updatedAt: true, title: true },
-    });
-    if (
-      current?.workflowStatus !== 'plan_created' ||
-      current.status !== 'in-progress' ||
-      current.updatedAt.getTime() !== snapshot.updatedAt.getTime()
-    ) {
-      return false;
-    }
-    // A person may have answered "keep" while the model was judging.
-    const overrides = await prisma.workflowTransition.findMany({
-      where: { taskId, cause: PLAN_DECISION_OVERRIDE_CAUSE },
-      select: { metadata: true },
-    });
-    if (
-      overrides.some((o) => o.metadata?.includes(planHash) && o.metadata.includes(decisionsHash))
-    ) {
-      return false;
-    }
-    // Written before the status moves: a question.md without a pause is simply
-    // overwritten next time, a pause without a question could not be answered.
-    await writeWorkflowFile(taskId, 'question', renderDecisionQuestion(evaluation));
-    const moved = await prisma.$transaction(async (tx) => {
-      const updated = await tx.task.updateMany({
-        where: {
-          id: taskId,
-          workflowStatus: 'plan_created',
-          status: 'in-progress',
-          updatedAt: snapshot.updatedAt,
-        },
-        data: { workflowStatus: 'awaiting_question', updatedAt: new Date() },
-      });
-      if (updated.count !== 1) return false;
-      await tx.workflowTransition.create({
-        data: {
-          taskId,
-          fromStatus: 'plan_created',
-          toStatus: 'awaiting_question',
-          actor: 'system',
-          cause: PLAN_DECISION_QUESTION_CAUSE,
-          phase: 'plan',
-          metadata: JSON.stringify({
-            previousStatus: 'plan_created',
-            kind: 'execution_continuation',
-            planHash,
-            decisionsHash,
-            conflicts,
-          }),
-        },
-      });
-      await tx.workflowQueueItem.updateMany({
-        where: { taskId, status: 'waiting_approval' },
-        data: { status: 'queued' },
-      });
-      return true;
-    });
-    return moved ? { title: current.title } : false;
-  });
-  if (!raised) return false;
+  const result = await withTaskLifecycleLock(taskId, () =>
+    parkWithRetry(taskId, evaluation, stopped),
+  );
+  if (result.outcome !== 'parked') {
+    log.info(
+      { taskId, reason: result.outcome === 'not_applicable' ? result.reason : result.outcome },
+      '[plan-decision] question not raised',
+    );
+    return false;
+  }
   log.warn(
     { taskId, status: evaluation.status },
     '[plan-decision] plan not auto-approved — asked the operator',
@@ -177,7 +152,7 @@ export async function raiseDecisionQuestion(
   try {
     const { notifyIntakeQuestionPending } =
       await import('../../communication/notification-service');
-    await notifyIntakeQuestionPending({ taskId, taskTitle: raised.title });
+    await notifyIntakeQuestionPending({ taskId, taskTitle: result.title });
   } catch (err) {
     log.warn({ err, taskId }, '[plan-decision] question notification failed');
   }

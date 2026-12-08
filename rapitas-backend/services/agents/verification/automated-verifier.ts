@@ -38,6 +38,10 @@ import { namedTestMentions } from './check-catalog/docs-checks';
 import { isDocsOnlyChange } from './docs-only-files';
 import { runCiOnlyChecks } from './ci-only-checks';
 import { noChangeChecks } from './check-catalog/no-change-checks';
+import {
+  reportViolationCheck,
+  resolveReportVerdict,
+} from '../../workflow/report-deliverable/report-declaration';
 import { attachFailureHints } from './check-catalog/failure-hints';
 import { timeCheck, timeCheckSync, trackVerificationSuite } from './check-timing';
 import { relative } from 'node:path';
@@ -116,6 +120,10 @@ async function runChecks(
     await getAllChangedFiles(workdir, options.preferredBaseBranch),
   ]);
   const planFiles = options.planContent ? parsePlanFiles(options.planContent) : null;
+  // Task 1866: judged here, not by callers, so every route agrees. `exempt` is a
+  // declared report with a confirmed empty diff: nothing for tests or an app launch.
+  const report = await resolveReportVerdict(options.taskId, workdir, options.preferredBaseBranch);
+  const exempt = report.kind === 'exempt';
 
   const scopeCheck: VerificationCheck | null =
     options.planContent && planFiles
@@ -163,7 +171,7 @@ async function runChecks(
     options.acceptanceCriteria,
     options.planConfirmedAbsent,
   );
-  if (allChanged.length === 0 || isDocsOnlyChange(allChanged)) {
+  if (!exempt && (allChanged.length === 0 || isDocsOnlyChange(allChanged))) {
     const names = [options.planContent, ...(options.acceptanceCriteria ?? [])];
     const named = await timeCheck('test', () => runNamedTests(workdir, names), {
       project: 'named',
@@ -195,6 +203,7 @@ async function runChecks(
     planContent: options.planContent,
     namedTests,
     preferredBaseBranch: options.preferredBaseBranch,
+    reportDeclared: exempt,
   });
   // Acceptance self-check (ADVISORY, task 617): criterion↔diff token matching
   // over the FULL diff (criteria may reference docs/config, not just code).
@@ -218,6 +227,7 @@ async function runChecks(
     ...parity,
     ...catalog,
     ...noChange,
+    ...(report.kind === 'violation' ? [reportViolationCheck(report.files)] : []),
     ...ciOnly,
     ...hardGateChecks,
     ...(coverage ? [coverage] : []),
@@ -241,7 +251,7 @@ async function runChecks(
   // once the static checks pass — launching the app costs ~a minute and a
   // static failure bounces anyway. A runtime failure joins the same
   // verify-repair loop as any other check.
-  if (staticOk) {
+  if (staticOk && !exempt) {
     const { runRuntimeVerificationStage } = await import('./runtime-verification-stage');
     const runtime = await timeCheck('runtime', () =>
       runRuntimeVerificationStage(workdir, options.taskId, allChanged),

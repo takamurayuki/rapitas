@@ -10,6 +10,7 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { resolveWorkflowDir, readWorkflowFile } from './workflow-file-utils';
 import { applyPlanModeDirective } from './workflow-context-builder';
+import { readReportDeclared } from './report-deliverable/report-declaration';
 import type { WorkflowAdvanceResult } from './workflow-agent-executor';
 import type { RoleTransition, WorkflowStatus } from './workflow-types';
 // NOTE: imported from the prompt sub-module, never from './workflow-orchestrator'
@@ -146,6 +147,7 @@ export async function prepareAgentAndPrompt(
       transition.role,
       systemPromptContent || '',
       !!planContent?.trim(),
+      { reportDeliverable: await readReportDeclared(taskId) },
     );
   }
 

@@ -52,23 +52,19 @@ async function seedDecision(choice: 'revise' | 'keep' = 'revise') {
     data: { taskId: task.id, fileType: 'plan', content, ...fileDigest(content) },
   });
   expect(
-    await raiseDecisionQuestion(
-      task.id,
-      {
-        status: 'conflict',
-        ...hashes,
-        conflicts: [
-          {
-            kind: 'different_approach',
-            decisionId: 'D1',
-            decisionQuote: '保存場所は DB',
-            planQuote: 'ファイルに保存する',
-            reason: '保存先が異なる',
-          },
-        ],
-      },
-      task,
-    ),
+    await raiseDecisionQuestion(task.id, {
+      status: 'conflict',
+      ...hashes,
+      conflicts: [
+        {
+          kind: 'different_approach',
+          decisionId: 'D1',
+          decisionQuote: '保存場所は DB',
+          planQuote: 'ファイルに保存する',
+          reason: '保存先が異なる',
+        },
+      ],
+    }),
   ).toBe(true);
   let file = await question(task.id);
   if (choice === 'keep') {

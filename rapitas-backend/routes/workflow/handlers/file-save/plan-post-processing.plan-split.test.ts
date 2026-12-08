@@ -105,6 +105,7 @@ mock.module('../../../../services/workflow/workflow-runner-item-helpers', () => 
 }));
 mock.module('../../../../services/agents/task-execution-lock', () => ({
   isTaskExecutionLocked: () => false,
+  getTaskExecutionCancellationVersion: () => 0,
 }));
 
 const A = 'rapitas-backend/services/alpha/a.ts';
