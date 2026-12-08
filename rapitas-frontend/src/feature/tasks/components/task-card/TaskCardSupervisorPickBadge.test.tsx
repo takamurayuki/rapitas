@@ -15,6 +15,18 @@ describe('TaskCardSupervisorPickBadge', () => {
     expect(badge).toHaveAttribute('title', 'taskCard.supervisorPickTooltip');
   });
 
+  it('keeps the badge while the picked task is still to run', () => {
+    render(<TaskCardSupervisorPickBadge labels={'["supervisor-pick"]'} status="in-progress" />);
+    expect(screen.getByTestId('supervisor-pick-badge')).toBeInTheDocument();
+  });
+
+  it('renders nothing once the picked task is done, even if the label was left on', () => {
+    const { container } = render(
+      <TaskCardSupervisorPickBadge labels={'["supervisor-pick"]'} status="done" />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it('renders nothing without the pick', () => {
     const { container } = render(<TaskCardSupervisorPickBadge labels={'["other"]'} />);
     expect(container).toBeEmptyDOMElement();
