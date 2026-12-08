@@ -49,11 +49,11 @@ mock.module('../../../config/database', () => ({
   prisma: {
     agentExecution: {
       findFirst: agentExecutionFindFirst,
-      findMany: mock(() => Promise.resolve([{ modelName: 'claude-sonnet-5-5' }])), // executor
+      // The implementer's run (executor-model.ts): Sonnet, a standard executor.
+      findMany: mock(() => Promise.resolve([{ modelName: 'claude-sonnet-5-5' }])),
     },
     agentExecutionConfig: { findUnique: agentExecutionConfigFindUnique },
     task: { findUnique: taskFindUnique },
-    timelineEvent: { findMany: async () => [] }, // no earlier review of the task
   },
 }));
 mock.module('../../../config/logger', () => ({

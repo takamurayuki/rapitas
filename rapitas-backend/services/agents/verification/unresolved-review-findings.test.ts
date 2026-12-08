@@ -35,7 +35,14 @@ mock.module('../../workflow/workflow-file-utils', () => ({
 }));
 mock.module('../../memory/timeline', () => ({
   appendEvent: async () => ({ id: 1 }),
-  queryEvents: async () => ({ events: [], total: 0 }),
+  // Like the real one: payloads come back parsed, and a corrupt one fails the page.
+  queryEvents: async (o: { limit: number }) => {
+    const rows = await prismaFake.timelineEvent.findMany({ take: o.limit });
+    return {
+      events: rows.map((e) => ({ ...e, payload: JSON.parse(e.payload as string) })),
+      total: rows.length,
+    };
+  },
 }));
 mock.module('../orchestrator/git-operations/core/diff-structured', () => ({
   getDiff: async () => [

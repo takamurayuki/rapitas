@@ -26,24 +26,6 @@ export type UnresolvedReview =
   /** Could not be established: the caller must treat it as open. */
   | { state: 'unknown' };
 
-/** Minimal DB surface (injectable for tests). */
-export interface ReviewHistoryDb {
-  timelineEvent: {
-    findMany: (args: {
-      where: Record<string, unknown>;
-      select: { payload: true; createdAt: true };
-      orderBy: Array<Record<string, 'desc'>>;
-      take: number;
-    }) => Promise<Array<{ payload: string; createdAt: Date }>>;
-  };
-  workflowTransition: {
-    findMany: (args: {
-      where: Record<string, unknown>;
-      select: { metadata: true; createdAt: true };
-    }) => Promise<Array<{ metadata: string | null; createdAt: Date }>>;
-  };
-}
-
 interface RecordedReview {
   taskId?: unknown;
   verdict?: unknown;
@@ -51,13 +33,41 @@ interface RecordedReview {
   findings?: unknown;
 }
 
-function parseObject(raw: string | null): Record<string, unknown> | null {
+function parseObject(raw: unknown): Record<string, unknown> | null {
   try {
-    const v = JSON.parse(raw ?? '') as unknown;
+    const v = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw;
     return v && typeof v === 'object' ? (v as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+interface ReviewEvent {
+  id?: number;
+  payload: unknown;
+  createdAt: Date;
+}
+
+/** The task's newest review events, newest first. */
+async function readReviewEvents(taskId: number): Promise<ReviewEvent[]> {
+  const filter = { eventType: 'adversarial_review' as const, correlationId: `task-${taskId}` };
+  let rows: ReviewEvent[];
+  try {
+    const { queryEvents } = await import('../../memory/timeline');
+    rows = (await queryEvents({ ...filter, limit: REVIEW_HISTORY_LIMIT })).events;
+  } catch (err) {
+    // queryEvents fails the whole page on one corrupt payload; read it raw to skip that row.
+    if (!(err instanceof SyntaxError)) throw err;
+    const { prisma } = await import('../../../config/database');
+    rows = await prisma.timelineEvent.findMany({
+      where: filter,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: REVIEW_HISTORY_LIMIT,
+    });
+  }
+  return [...rows].sort(
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (b.id ?? 0) - (a.id ?? 0),
+  );
 }
 
 /** A review nobody judged (every reviewer silent) must not hide an older verdict. */
@@ -82,8 +92,9 @@ function stopsPass(findings: unknown): ReviewFinding[] {
   );
 }
 
-async function overriddenAfter(db: ReviewHistoryDb, taskId: number, at: Date): Promise<boolean> {
-  const rows = await db.workflowTransition.findMany({
+async function overriddenAfter(taskId: number, at: Date): Promise<boolean> {
+  const { prisma } = await import('../../../config/database');
+  const rows = await prisma.workflowTransition.findMany({
     where: { taskId, cause: RESOLVED_CAUSE, createdAt: { gt: at } },
     select: { metadata: true, createdAt: true },
   });
@@ -100,22 +111,11 @@ async function overriddenAfter(db: ReviewHistoryDb, taskId: number, at: Date): P
  * Never throws.
  *
  * @param taskId - Task / 対象タスク
- * @param deps - Optional DB override / DB の差し替え
  * @returns The open findings, resolved, none, or unknown / 未解消の状態
  */
-export async function readUnresolvedReviewFindings(
-  taskId: number,
-  deps: { db?: ReviewHistoryDb } = {},
-): Promise<UnresolvedReview> {
+export async function readUnresolvedReviewFindings(taskId: number): Promise<UnresolvedReview> {
   try {
-    const db =
-      deps.db ?? ((await import('../../../config/database')).prisma as unknown as ReviewHistoryDb);
-    const rows = await db.timelineEvent.findMany({
-      where: { eventType: 'adversarial_review', correlationId: `task-${taskId}` },
-      select: { payload: true, createdAt: true },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: REVIEW_HISTORY_LIMIT,
-    });
+    const rows = await readReviewEvents(taskId);
     for (const row of rows) {
       const review = parseObject(row.payload) as RecordedReview | null;
       if (!review || review.taskId !== taskId || !wasDecided(review)) continue;
@@ -123,7 +123,7 @@ export async function readUnresolvedReviewFindings(
       if (review.verdict !== 'fail' && review.verdict !== 'hold') continue;
       const findings = stopsPass(review.findings);
       if (review.verdict === 'fail' && findings.length === 0) return { state: 'resolved' };
-      if (await overriddenAfter(db, taskId, row.createdAt)) return { state: 'resolved' };
+      if (await overriddenAfter(taskId, row.createdAt)) return { state: 'resolved' };
       return { state: 'unresolved', findings, decidedAt: row.createdAt };
     }
     // A full page of undecided events may hide an older fail.
