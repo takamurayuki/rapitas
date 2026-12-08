@@ -275,3 +275,5 @@ services/workflow/auto-run/scope-deferral-log.test.ts
 services/workflow/verify-review-stage.test.ts
 # Task 1852: filling init SQL columns the shared SQLite client expects (pure and preload wiring)
 tests/setup/sqlite-schema-skew.test.ts
+# Task 1859: shared throw-away repositories of the verify-claim integration tests
+services/workflow/claim-repo.test.ts
