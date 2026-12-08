@@ -8,6 +8,11 @@
  * task's prose is used only when no evidence exists at all.
  * Not responsible for what happens to a high-risk change (the review hold).
  *
+ * A diff of the process-stopping machinery, or of the hook that refuses kill
+ * commands, is also high here: a defect there can stop the backend or the dev
+ * parent process, so nobody-reviewed must not proceed. NOTE: kept out of
+ * risk-evidence.ts on purpose — that predicate also drives model routing.
+ *
  * Why: this decision used to be detectHighRisk over title + description + plan
  * alone, while routing had already moved to evidence first (task 661 measured
  * every prose-floor premium pick it inspected as a false positive). The same
@@ -15,6 +20,56 @@
  */
 import { detectHighRisk } from './risk-detection';
 import { isRiskyDeclaredPath, resolveRiskFromEvidence } from './risk-evidence';
+
+/** Repo-root directories whose every file belongs to process stopping (lowercase). */
+export const PROCESS_STOP_DIRS: readonly string[] = [
+  'scripts/process-kill/',
+  'rapitas-backend/services/agents/process-kill/',
+  'rapitas-backend/services/agents/process-reap/',
+];
+
+/**
+ * Single files whose main job is stopping processes, choosing or protecting the
+ * targets, recording their identity, or refusing kill commands (lowercase).
+ */
+export const PROCESS_STOP_FILES: readonly string[] = [
+  'scripts/primary-guard-hook.cjs',
+  'rapitas-backend/services/agents/claude-code/agent-guard-settings.ts',
+  'rapitas-backend/services/agents/process-tree-kill.ts',
+  'rapitas-backend/services/agents/safe-kill-targets.ts',
+  'rapitas-backend/services/agents/agent-process-tracker.ts',
+  'rapitas-backend/services/agents/agent-process-tracker-protection.ts',
+  'rapitas-backend/services/agents/backend-process-identity.ts',
+  'rapitas-backend/services/agents/agent-reap.ts',
+  'rapitas-backend/services/agents/descendant-tracker.ts',
+  'rapitas-backend/services/agents/descendant-worktree-record.ts',
+  'rapitas-backend/services/agents/verification/runtime-smoke/runtime-process-stop.ts',
+  'rapitas-backend/services/agents/verification/runtime-smoke/runtime-process-identity.ts',
+  'rapitas-backend/utils/ai-client/aux-cli-cleanup.ts',
+  'rapitas-backend/services/system/owner-watch.ts',
+  'rapitas-backend/scripts/dev/port-utils.ts',
+  'rapitas-desktop/scripts/dev-stop.cjs',
+  'rapitas-desktop/scripts/dev-owner.cjs',
+  'rapitas-desktop/scripts/dev-owner-identity.cjs',
+  'rapitas-desktop/scripts/dev-established-cleanup.cjs',
+  'rapitas-desktop/scripts/orphan-worktree-trees.cjs',
+  'rapitas-desktop/scripts/dev-stack/port-kill.cjs',
+  'rapitas-desktop/scripts/dev-stack/port-free.cjs',
+  'rapitas-desktop/scripts/dev-stack/ghost-socket.cjs',
+  'rapitas-desktop/scripts/dev-stack/stray-bun.cjs',
+  'rapitas-desktop/scripts/dev-stack/stray-helpers.cjs',
+  'rapitas-desktop/scripts/dev-stack/pid-files.cjs',
+  'rapitas-desktop/scripts/dev-stack/process-identity.cjs',
+  'rapitas-desktop/scripts/dev-stack/lifecycle/shutdown.cjs',
+  'rapitas-desktop/scripts/dev-stack/backend/stop.cjs',
+];
+
+// Prefix match for directories, exact match for files: a look-alike name must
+// not park an unrelated change.
+function isProcessStopPath(raw: string): boolean {
+  const p = raw.split('\\').join('/').toLowerCase();
+  return PROCESS_STOP_DIRS.some((d) => p.startsWith(d)) || PROCESS_STOP_FILES.includes(p);
+}
 
 /** Where the decision came from, recorded with the review for auditing. */
 export type JuryRiskSource =
@@ -50,7 +105,9 @@ export function resolveJuryUnavailableRisk(input: {
   title?: string | null;
   description?: string | null;
 }): JuryUnavailableRisk {
-  const risky = (input.changedFiles ?? []).filter(isRiskyDeclaredPath);
+  const risky = (input.changedFiles ?? []).filter(
+    (f) => isRiskyDeclaredPath(f) || isProcessStopPath(f),
+  );
   if (risky.length > 0) {
     return {
       high: true,
