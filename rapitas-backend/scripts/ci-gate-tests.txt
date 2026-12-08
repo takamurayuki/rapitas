@@ -106,6 +106,8 @@ services/agents/verification/light-seat/light-seat-run.test.ts
 services/agents/verification/candidate-shadow/candidate-shadow-policy.test.ts
 services/agents/verification/candidate-shadow/candidate-shadow-ledger.test.ts
 services/agents/verification/candidate-shadow/candidate-shadow-run.test.ts
+services/agents/verification/candidate-shadow/candidate-shadow-agy.test.ts
+utils/ai-client/agy-cli-provider.test.ts
 tests/services/jury-seats-light.test.ts
 utils/common/encryption-key-resolver.fs-mocked.test.ts
 config/database.test.ts
