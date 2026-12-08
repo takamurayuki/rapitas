@@ -13,6 +13,7 @@ const {
   readWithReader,
   getCoalesceMs,
 } = require('./persistent-reader.cjs');
+const { isIdentityReaderEnabled } = require('./reader-enablement.cjs');
 const { coalesce } = require('./coalesce.cjs');
 const { bump, noteOneShotFailure } = require('./reader-stats.cjs');
 const {
@@ -120,7 +121,7 @@ function readWindowsOnce(opts, timeout) {
  * Read through the persistent reader. Overlapping full-table reads with the same
  * scope and ceiling share one read; the window comes out of that ceiling.
  *
- * @param {{pids?: number[], withPort?: boolean}} opts - Scope / 取得範囲
+ * @param {{pids?: number[], withPort?: boolean, identity?: boolean}} opts - Scope / 取得範囲
  * @param {number} timeout - Ceiling for the whole call / 呼び出し全体の上限
  * @returns {Promise<string>} Script output / 出力
  */
@@ -129,7 +130,7 @@ function readReaderBody(opts, timeout) {
   const read = async (ceiling) => {
     const request = { kind: 'table', ...scope, port: 3001 };
     const legacy = (left) => readWindowsOnce(scope, left);
-    return (await readWithReader(request, legacy, ceiling)).body;
+    return (await readWithReader(request, legacy, ceiling, { identity: opts.identity })).body;
   };
   const windowMs = getCoalesceMs();
   if (scope.pids.length || windowMs <= 0 || timeout <= windowMs * 2) return read(timeout);
@@ -139,12 +140,14 @@ function readReaderBody(opts, timeout) {
 /**
  * Read the process table without blocking the event loop.
  *
- * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number}} [opts] - Scope / 取得範囲
+ * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number, identity?: boolean}} [opts]
+ *   - Scope; `identity` marks a spawn identity read / 取得範囲と身元の読み取りの指定
  * @returns {Promise<{rows: Array<object>, portOwners: number[]}>} Table / プロセス表
  */
 async function readTable(opts = {}) {
   const timeout = opts.timeoutMs || 15_000;
-  if (isPersistentReaderEnabled()) return parseWindowsTable(await readReaderBody(opts, timeout));
+  const useReader = opts.identity ? isIdentityReaderEnabled() : isPersistentReaderEnabled();
+  if (useReader) return parseWindowsTable(await readReaderBody(opts, timeout));
   const deadline = Date.now() + timeout;
   const result = await new Promise((resolve, reject) => {
     const done = (parse) => (err, stdout) => {

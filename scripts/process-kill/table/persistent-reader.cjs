@@ -17,6 +17,9 @@ const { spawnReaderChild, setRef } = require('./reader-child.cjs');
 const stats = require('./reader-stats.cjs');
 const { bump, getReaderStats, resetReaderStats } = stats;
 const { flushCoalesced } = require('./coalesce.cjs');
+// NOTE: Moved out so identity reads can have their own rule (task 1865); re-exported below.
+const enablement = require('./reader-enablement.cjs');
+const { enableByDefault, setPersistentReaderEnabled, isPersistentReaderEnabled } = enablement;
 
 const DEFAULTS = {
   maxReaderWaitMs: 8_000,
@@ -31,33 +34,10 @@ const DEFAULTS = {
 };
 
 let config = { ...DEFAULTS };
-let explicitEnabled = null;
-let enabledByDefault = false;
 let state = freshState();
 
 function freshState() {
   return { child: null, gen: 0, queue: [], inflight: null, nextId: 1, failures: 0, holdUntil: 0 };
-}
-
-/** Turn the reader on for this process (backend only; see child-process-binding.ts). */
-function enableByDefault() {
-  enabledByDefault = true;
-}
-
-/** @param {boolean | null} value - Force on/off (tests, measurement); null = default / 上書き */
-function setPersistentReaderEnabled(value) {
-  explicitEnabled = value === null ? null : Boolean(value);
-}
-
-/**
- * Off unless the backend enabled it, on Windows, outside NODE_ENV=test; so mocked
- * tests and node scripts (dev.js, run-checked) keep the one-shot path.
- *
- * @returns {boolean} Whether reads go through the reader / 有効なら true
- */
-function isPersistentReaderEnabled() {
-  if (explicitEnabled !== null) return explicitEnabled;
-  return enabledByDefault && process.platform === 'win32' && process.env.NODE_ENV !== 'test';
 }
 
 /** @param {Partial<typeof DEFAULTS>} [opts] - Timing knobs (tests); unset keys use the defaults / 設定 */
@@ -248,13 +228,15 @@ function pump() {
  * @param {{kind: 'table'|'resource'|'cpu', pids?: number[], withPort?: boolean, port?: number}} request - What to read / 読む内容
  * @param {(remainingMs: number) => Promise<{body: string, pid?: number}>} legacy - The old one-shot read / 従来の読み取り
  * @param {number} timeoutMs - Ceiling for the whole call / 呼び出し全体の上限
+ * @param {{identity?: boolean}} [opts] - A spawn identity read / 身元の読み取りか
  * @returns {Promise<{body: string, pid?: number, via: 'reader'|'legacy'}>} Output / 出力
  */
-function readWithReader(request, legacy, timeoutMs) {
+function readWithReader(request, legacy, timeoutMs, opts = {}) {
+  const enabled = opts.identity ? enablement.isIdentityReaderEnabled : isPersistentReaderEnabled;
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;
     const job = { request: normalize(request), legacy, deadline, resolve, reject };
-    if (!job.request || !isPersistentReaderEnabled() || inHold()) return runLegacy(job);
+    if (!job.request || !enabled() || inHold()) return runLegacy(job);
     const budget = Math.max(1, Math.min(Math.floor(timeoutMs / 2), config.maxReaderWaitMs));
     job.timer = setTimeout(() => onJobTimeout(job), budget);
     state.queue.push(job);
@@ -274,8 +256,7 @@ function resetPersistentReader() {
   shutdownPersistentReader();
   state = { ...freshState(), gen: state.gen };
   resetReaderStats();
-  explicitEnabled = null;
-  enabledByDefault = false;
+  enablement.resetEnablement();
   config = { ...DEFAULTS };
 }
 

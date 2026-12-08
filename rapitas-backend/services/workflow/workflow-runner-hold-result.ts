@@ -29,14 +29,6 @@ import { resolveThemeSlot } from './auto-run/parallel/slot/theme-slot-policy';
 
 const log = createLogger('workflow-runner');
 
-/**
- * Priority of a CI repair item. NOTE: mirrors CI_REPAIR_PRIORITY in
- * auto-run/ci-wait/ci-repair-admission.ts — not imported, to keep that module
- * graph out of the runner. A repair item is parked only for a prerequisite (task
- * 1785), where its admission is carried beside the mark.
- */
-const CI_REPAIR_PRIORITY = 60;
-
 /** What the loop hands over. */
 export interface HoldSettleContext {
   queue: GuardedQueue;
@@ -90,9 +82,9 @@ async function tryPark(
   deps: HoldSettleDeps,
 ): Promise<'handled' | 'fallback'> {
   const mark = markOf(result, (deps.now ?? (() => new Date()))());
-  if (!mark || (mark.kind !== 'dependency' && ctx.item.priority === CI_REPAIR_PRIORITY)) {
-    return 'fallback';
-  }
+  // NOTE: CI repair items park too (task 1877) — held for an overlap, one kept its slot for over an
+  // hour and stopped every other selection of the theme. Its repair state is carried by the mark.
+  if (!mark) return 'fallback';
   try {
     const prisma = deps.prisma ?? (await defaultPrisma());
     const row = (await prisma.workflowQueueItem.findFirst({
