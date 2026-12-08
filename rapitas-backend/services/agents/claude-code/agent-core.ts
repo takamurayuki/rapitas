@@ -200,7 +200,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       resolve,
       () => this.workerArtifacts,
       () => this.workerCommits,
-      () => isLegitimateNoCodePause(taskId),
+      () => isLegitimateNoCodePause(taskId, workDir),
       this.config.investigationMode || this.config.investigationOutputType === 'verify',
       resourceStats,
     );

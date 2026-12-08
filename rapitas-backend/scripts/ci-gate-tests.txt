@@ -311,3 +311,6 @@ services/workflow/workflow-reconciler-question-auto-answer-hold.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-scope.test.ts
 # Task 1798: criteria rows of a verify-claim, judged against the job.
 services/workflow/verify-claim-criteria.test.ts
+# Task 1866: report deliverable declaration, judged once and walked through the stages.
+services/workflow/report-deliverable/report-declaration.test.ts
+services/workflow/report-deliverable/report-flow.test.ts

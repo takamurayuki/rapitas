@@ -7,14 +7,19 @@
  * the run itself (git-diff-checker.ts).
  */
 import { prisma } from '../../../config/database';
+import { resolveReportVerdict } from '../../workflow/report-deliverable/report-declaration';
 
 /**
  * Judge a run that changed no code.
  *
  * @param taskId - Task the run belongs to / タスクID
+ * @param workDir - Directory the run worked in / 実行ディレクトリ
  * @returns True when the missing code change is expected / 変更が無くて正しいとき true
  */
-export async function isLegitimateNoCodePause(taskId: number | undefined): Promise<boolean> {
+export async function isLegitimateNoCodePause(
+  taskId: number | undefined,
+  workDir: string,
+): Promise<boolean> {
   if (!taskId) return false;
   try {
     const t = await prisma.task.findUnique({
@@ -41,7 +46,9 @@ export async function isLegitimateNoCodePause(taskId: number | undefined): Promi
     // Without this, a split parent was reported as a "no code changes"
     // failure even though splitting was the correct outcome.
     const subtaskCount = await prisma.task.count({ where: { parentId: taskId } });
-    return subtaskCount > 0;
+    if (subtaskCount > 0) return true;
+    // Task 1866: a declared report with a confirmed empty diff owes no code.
+    return (await resolveReportVerdict(taskId, workDir)).kind === 'exempt';
   } catch {
     return false;
   }
