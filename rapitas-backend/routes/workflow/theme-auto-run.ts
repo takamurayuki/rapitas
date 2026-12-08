@@ -25,6 +25,7 @@ import { describePauseScope } from '../../services/workflow/auto-run/theme-pause
 import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
 import { parseCompanions } from '../../services/workflow/auto-run/parallel/companion-json';
 import { readVerifyReviewGate } from '../../services/workflow/verify-review-pending';
+import { toVerifyReviewDisplay } from '../../services/workflow/verify-review-stage';
 import { logCycleEvent } from '../../services/observability';
 import { isRestartWaitActive } from '../../services/scheduling/auto-restart-merged-code/restart-wait';
 import { HTTP_STATUS } from '../../utils/common/http-status';
@@ -47,7 +48,8 @@ const log = createLogger('routes:theme-auto-run');
 // Task 1688: added only while a review is pending / held. A failed read leaves it
 // out rather than failing the whole auto-run state.
 async function reviewFields(taskId: number) {
-  const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
+  const gate = await readVerifyReviewGate(taskId).catch(() => null);
+  const verifyReview = toVerifyReviewDisplay(taskId, gate);
   return verifyReview ? { verifyReview } : {};
 }
 

@@ -57,7 +57,12 @@ export async function handleGetFiles({
     // Task 1687: lets the UI tell "審査中" / held apart from an ordinary in_progress.
     const { readVerifyReviewGate } =
       await import('../../../services/workflow/verify-review-pending');
-    const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
+    const { toVerifyReviewDisplay } =
+      await import('../../../services/workflow/verify-review-stage');
+    const verifyReview = toVerifyReviewDisplay(
+      taskId,
+      await readVerifyReviewGate(taskId).catch(() => null),
+    );
 
     return {
       research,
