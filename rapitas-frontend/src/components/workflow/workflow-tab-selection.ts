@@ -80,6 +80,8 @@ export function selectWorkflowTabs<T extends WorkflowTabLike>(
       );
     }
     if (t.id === 'question') return hasPendingQuestion;
+    // Only report tasks have a body: no tab without one, in every mode.
+    if (t.id === 'report') return tabHasContent?.report === true;
     if (!workflowDisabled) return true;
     // Disabled ⇒ verify is the only tab a FUTURE run will fill. But a task can
     // be disabled after it already produced research.md / plan.md, and hiding

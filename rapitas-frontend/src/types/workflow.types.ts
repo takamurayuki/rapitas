@@ -19,7 +19,7 @@ export type WorkflowStatus =
 
 export type WorkflowMode = 'lightweight' | 'standard' | 'comprehensive';
 
-export type WorkflowFileType = 'research' | 'question' | 'plan' | 'verify';
+export type WorkflowFileType = 'research' | 'question' | 'plan' | 'verify' | 'report';
 
 export type WorkflowFile = {
   type: WorkflowFileType;
