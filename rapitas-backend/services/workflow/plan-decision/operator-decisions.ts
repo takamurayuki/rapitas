@@ -48,7 +48,7 @@ export async function collectOperatorDecisions(
   db: Pick<typeof prisma, 'task' | 'workflowTransition'> = prisma,
 ): Promise<OperatorDecision[]> {
   const [task, rows] = await Promise.all([
-    db.task.findUnique({ where: { id: taskId }, select: { description: true } }),
+    db.task.findUnique({ where: { id: taskId }, select: { description: true, createdAt: true } }),
     db.workflowTransition.findMany({
       where: {
         taskId,
@@ -71,7 +71,8 @@ export async function collectOperatorDecisions(
   // Decisions a split did not carry into this task are not its constraints (#1661).
   const excluded = readExcludedSummaries(description);
   const sections = listDescriptionSections(dropExcludedDecisionLines(description));
-  return orderDecisions(sections, filterExcludedAnswers(rows, excluded)).map((decision, index) => ({
+  const answers = filterExcludedAnswers(rows, excluded);
+  return orderDecisions(sections, answers, task?.createdAt).map((decision, index) => ({
     id: `D${index + 1}`,
     ...decision,
   }));

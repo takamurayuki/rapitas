@@ -315,3 +315,4 @@ services/workflow/verify-claim-criteria.test.ts
 services/workflow/phase-output-validator.claim-required.test.ts
 services/workflow/phase-output-validator.verify-contradiction.test.ts
 services/workflow/repair-cause.claim-unreadable.test.ts
+services/workflow/plan-decision/plan-decision-judge-input.test.ts
