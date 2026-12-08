@@ -136,6 +136,7 @@ export async function runPreSaveChecks(p: {
   const tamper = tamperCheck(
     changedFiles,
     allow.length ? [...(planFiles ?? []), ...allow] : planFiles,
+    planContent,
   );
   const scope = planFiles ? evaluateScopeCheck(changedFiles, planFiles) : null;
   // Name/token screen only — a floor against bulk-staging credentials, not a

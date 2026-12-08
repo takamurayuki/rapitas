@@ -125,7 +125,9 @@ async function runChecks(
   // even with no code file changed (a CI/hook-only diff is exactly the case).
   const allow = options.tamperAllowlist ?? [];
   const tamperPlan = allow.length ? [...(planFiles ?? []), ...allow] : planFiles;
-  const tamper = timeCheckSync('tamper', () => tamperCheck(allChanged, tamperPlan));
+  const tamper = timeCheckSync('tamper', () =>
+    tamperCheck(allChanged, tamperPlan, options.planContent),
+  );
   const schemaGate = await timeCheck('schema-change', async () => {
     const override = await resolveForbiddenChangeOverride(options.taskId);
     return schemaChangeGateCheck(allChanged, planFiles, override);

@@ -12,7 +12,7 @@ import {
   resolveForbiddenChangePlanHold,
   PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE,
 } from './forbidden-change-plan-hold';
-import { findProtectedPlanPaths } from './protected-plan-paths';
+import { findProtectedPlanPaths, findUnnamedProtectedDeclarations } from './protected-plan-paths';
 import { isHeldForBreadth } from './plan-breadth/plan-breadth-records';
 import { NOT_RECORD_ONLY } from './record-only-causes';
 
@@ -47,8 +47,9 @@ function summarize(paths: string[]): string {
 /**
  * Whether this task's plan needs a human before it may be approved. Fails CLOSED
  * on a read error. Explicit protected files do not hold (the PR waits for a
- * person at merge); a glob over protected paths does. A task with no plan row yet is not held, because the effective
- * auto-approve setting is also asked before the plan is saved.
+ * person at merge); a glob or directory over protected paths does. A task with
+ * no plan row yet is not held, because the effective auto-approve setting is also
+ * asked before the plan is saved.
  *
  * @param taskId - Task whose plan is judged. / 対象タスク
  * @returns The hold, or null when auto-approval may proceed. / 保留内容、無ければ null
@@ -58,6 +59,7 @@ export async function resolvePlanHumanHold(taskId: number): Promise<PlanHumanHol
   let protectedPaths: string[] = [];
   let unreadable = false;
   let broad = false;
+  let unnamed = false;
   try {
     const plan = await prisma.workflowFile.findFirst({
       where: { taskId, fileType: 'plan' },
@@ -65,6 +67,7 @@ export async function resolvePlanHumanHold(taskId: number): Promise<PlanHumanHol
       select: { content: true },
     });
     protectedPaths = findProtectedPlanPaths(plan?.content);
+    unnamed = findUnnamedProtectedDeclarations(plan?.content).length > 0;
     broad = await isHeldForBreadth(taskId, plan?.content);
   } catch (err) {
     log.warn({ err, taskId }, '[plan-human-hold] plan unreadable — holding auto-approval');
@@ -72,8 +75,10 @@ export async function resolvePlanHumanHold(taskId: number): Promise<PlanHumanHol
   }
   // NOTE: Since 2026-12-05 (user decision) a protected file named explicitly no
   // longer holds the plan: a person still approves the PR before auto-merge
-  // (auto-merge-task-guard.ts). A glob such as `**` still holds — it names no file.
-  const other = !!schemaHold || unreadable || protectedPaths.some((p) => p.includes('*'));
+  // (auto-merge-task-guard.ts). A glob (`**`, `?`, braces) or a directory in the
+  // declaration still holds — it names no file. A `*` in the body holds too.
+  const other =
+    !!schemaHold || unreadable || unnamed || protectedPaths.some((p) => p.includes('*'));
   if (!other && !broad) return null;
 
   const schemaPaths = schemaHold?.paths ?? [];
