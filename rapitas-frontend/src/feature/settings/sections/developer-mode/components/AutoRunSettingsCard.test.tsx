@@ -163,3 +163,22 @@ describe('AutoRunSettingsCard — auto-run concurrency (task 1543)', () => {
     expect((screen.getByLabelText('maxConcurrencyLabel') as HTMLInputElement).disabled).toBe(false);
   });
 });
+
+describe('AutoRunSettingsCard — unanswered questions (task 1654)', () => {
+  it('has the wait-minutes field and the off switch, showing the server values', () => {
+    renderCard({ questionAutoAnswerEnabled: false, questionAutoAnswerMinutes: 45 });
+    expect((screen.getByLabelText('minutesLabel') as HTMLInputElement).value).toBe('45');
+    const toggle = screen.getByRole('switch', { name: 'toggleLabel' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('commits the minutes and the switch as the PATCH payload keys', () => {
+    const onUpdateSettings = renderCard({ questionAutoAnswerMinutes: 15 });
+    const input = screen.getByLabelText('minutesLabel');
+    fireEvent.change(input, { target: { value: '30' } });
+    fireEvent.blur(input);
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ questionAutoAnswerMinutes: 30 });
+    fireEvent.click(screen.getByRole('switch', { name: 'toggleLabel' }));
+    expect(onUpdateSettings).toHaveBeenLastCalledWith({ questionAutoAnswerEnabled: false });
+  });
+});

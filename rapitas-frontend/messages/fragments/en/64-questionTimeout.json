@@ -1,0 +1,12 @@
+{
+  "questionTimeoutSettings": {
+    "toggleLabel": "Move unanswered questions forward",
+    "toggleDescription": "A question still unanswered after the set time takes its recommended option. A question without one holds the task, which returns to auto-run once answered. Questions about protected paths or the schema, and recommendations that need operator work, are not adopted; you are notified once.",
+    "minutesLabel": "Wait for an answer",
+    "minutesDescription": "After this time (5 to 240 minutes) the question is handled as set above.",
+    "minutesSuffix": "min",
+    "envOverride": "RAPITAS_QUESTION_AUTO_ANSWER_MS overrides this with {value} min",
+    "rangeError": "Enter a whole number from {min} to {max} minutes. Not saved",
+    "savingSuffix": "Saving..."
+  }
+}
