@@ -26,10 +26,11 @@ const TARGETS = [
 const COMPARED = TARGETS.flatMap((target) => [target, `rapitas-backend/${target}`]);
 
 const GLOB_RE = /[*?{]/;
-// NOTE: Listed, not "anything after a dot": `generated.v1` or `hooks.d` is a
-// directory, and calling it a file skipped the human approval. An unlisted
-// extension is only held, so a missing entry costs one approval.
-const FILE_NAME_RE = /^.+\.(ts|tsx|js|jsx|cjs|mjs|json|ya?ml|prisma|md|txt|sh|sql|toml|snap)$/;
+// NOTE: Any extension, not a list of known ones: a declared string cannot tell a
+// file from a directory, so a list only moved the question to the next name.
+// The guard is declarationCovers — a named entry never covers what is under it.
+// A leading dot is not an extension (`.github`, `.husky`).
+const FILE_NAME_RE = /^.+\.[^.]+$/;
 /** Git hooks are the protected files that carry no extension. */
 const HOOK_FILE_RE =
   /(^|\/)\.husky\/(applypatch-msg|pre-applypatch|post-applypatch|pre-commit|pre-merge-commit|prepare-commit-msg|commit-msg|post-commit|pre-rebase|post-checkout|post-merge|pre-push|pre-auto-gc|post-rewrite)$/;

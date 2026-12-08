@@ -242,22 +242,32 @@ describe.each(ROUTES)('%sの自動承認は広い宣言を保留する', (_route
 
   test.each(UNNAMED.glob)('? と波括弧の glob は保留する: %s', expectHeld);
 
+  // A leading dot is not an extension, and a trailing `/` always means directory.
   test.each([
+    '.github',
+    '.husky',
+    '.husky/_',
+    'services/agents/verification',
+    'services/agents/verification/generated.v1/',
+  ])('ファイル名の形でない項目と末尾 / の項目は保留する: %s', expectHeld);
+
+  // The string alone cannot tell a file from a directory (AC3); what is under
+  // such a name is refused by the tamper check instead.
+  test.each([
+    'services/agents/verification/fixtures.ts',
+    'services/agents/verification/data.json',
     'services/agents/verification/generated.v1',
     'services/agents/verification/cache.d',
-    '.github/workflows/generated.v1',
-    '.husky/hooks.d',
-    '.husky/_',
-  ])('ドットを含むディレクトリは名指しにせず保留する: %s', expectHeld);
-
-  test.each([
-    '.github/workflows/ci.yml',
     'services/agents/verification/x.d.ts',
+    '.github/workflows/ci.yml',
+    '.github/workflows/generated.v1',
     'scripts/primary-guard-hook.test.cjs',
+    '.husky/hooks.d',
     '.husky/pre-push',
-  ])('既知の拡張子とフック名の名指しは承認する: %s', async (file) => {
+  ])('ファイル名の形の項目は名指しとして承認する: %s', async (file) => {
     planContent = declared([file]);
     expect(await approve()).toBe(true);
+    expect(recorded.map((r) => r.cause)).not.toContain('plan_forbidden_change_hold');
   });
 
   test.each([PROTECTED, '.husky/pre-commit', 'rapitas-backend/.husky/commit-msg'])(

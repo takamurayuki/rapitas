@@ -146,6 +146,25 @@ test.each([
   expect(r.tamper?.ok).toBe(ok);
 });
 
+test.each(['generated.v1', 'cache.d', 'fixtures.ts'])(
+  '保存前検査は名指しの宣言の配下を落とす: %s',
+  async (name) => {
+    const entry = `services/agents/verification/${name}`;
+    planFixture = [
+      '```json:plan-declaration',
+      JSON.stringify({ version: 1, files: [entry] }),
+      '```',
+    ].join('\n');
+    const input = { taskId: 1, gitCwd: dir, preferredBaseBranch: 'develop' };
+    changedFixture = [`rapitas-backend/${entry}/x.ts`];
+    const below = await runPreSaveChecks(input);
+    expect(below.tamper?.ok).toBe(false);
+    expect(below.ok).toBe(false);
+    changedFixture = [`rapitas-backend/${entry}`];
+    expect((await runPreSaveChecks(input)).tamper?.ok).toBe(true);
+  },
+);
+
 test('secret material by name or content is a hard failure; .env.example is allowed', async () => {
   changedFixture = ['.env', '.env.example', 'src/leak.ts', 'src/a.ts'];
   planFixture = null;

@@ -89,23 +89,30 @@ describe('tamperCheck — a declared single file never covers what is under it',
   // A directory may be named like a file; the approval hold lets such an entry
   // through as one file, so it must not allow anything below it.
   test.each([
-    ['services/agents/verification/fixtures.ts', 'services/agents/verification/fixtures.ts/x.ts'],
-    ['services/agents/verification/data.json', 'services/agents/verification/data.json/x.ts'],
-    ['.github/workflows/ci.yml', '.github/workflows/ci.yml/extra.yml'],
-    ['.husky/pre-commit', '.husky/pre-commit/run'],
-  ])('名指しの宣言は配下を許さない: %s', (entry, below) => {
-    expect(tamperCheck([below], [], declaring(entry))?.ok).toBe(false);
+    ['services/agents/verification/fixtures.ts', 'x.ts'],
+    ['services/agents/verification/data.json', 'x.ts'],
+    ['services/agents/verification/generated.v1', 'x.ts'],
+    ['services/agents/verification/cache.d', 'x.ts'],
+    ['.github/workflows/ci.yml', 'extra.yml'],
+    ['.github/workflows/generated.v1', 'ci.yml'],
+    ['.husky/pre-commit', 'run'],
+    ['.husky/hooks.d', 'pre-commit'],
+  ])('名指しの宣言は配下を許さない: %s', (entry, child) => {
+    expect(tamperCheck([`${entry}/${child}`], [], declaring(entry))?.ok).toBe(false);
+    // The package-stripped comparison must not reach below the entry either.
+    const packaged = `rapitas-backend/${entry}/${child}`;
+    expect(tamperCheck([packaged], [], declaring(entry))?.ok).toBe(false);
     expect(tamperCheck([entry], [], declaring(entry))?.ok).toBe(true);
   });
 
-  // These are held for a person, so an approved plan may work below them.
+  // A trailing `/` declares a directory: held for a person, then covers below.
   test.each([
-    ['services/agents/verification/generated.v1', 'services/agents/verification/generated.v1/x.ts'],
-    ['services/agents/verification/cache.d', 'services/agents/verification/cache.d/x.ts'],
-    ['.github/workflows/generated.v1', '.github/workflows/generated.v1/ci.yml'],
-    ['.husky/hooks.d', '.husky/hooks.d/pre-commit'],
-  ])('ディレクトリの宣言は配下を覆う: %s', (entry, below) => {
-    expect(tamperCheck([below], [], declaring(entry))?.ok).toBe(true);
+    ['services/agents/verification/generated.v1/', 'x.ts'],
+    ['services/agents/verification/cache.d/', 'x.ts'],
+    ['.github/workflows/generated.v1/', 'ci.yml'],
+    ['.husky/hooks.d/', 'pre-commit'],
+  ])('ディレクトリの宣言は配下を覆う: %s', (entry, child) => {
+    expect(tamperCheck([`${entry}${child}`], [], declaring(entry))?.ok).toBe(true);
   });
 });
 
