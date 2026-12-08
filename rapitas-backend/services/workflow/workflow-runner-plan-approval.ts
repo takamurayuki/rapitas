@@ -35,13 +35,17 @@ async function leaveForQuestion(queue: QueueWriter, item: Item, broadcast: Broad
   return 'break' as const;
 }
 
-/** Wait for a person's approval, unless another path has already asked a question. */
+/**
+ * Wait for a person's approval. When a question is already on the task, the guarded
+ * writer requeues the item instead (atomically); the read here only picks the event.
+ */
 async function waitForApproval(queue: QueueWriter, item: Item, broadcast: Broadcast) {
-  if ((await readTask(item.taskId))?.workflowStatus === 'awaiting_question') {
-    return leaveForQuestion(queue, item, broadcast);
-  }
   await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
-  broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
+  const asked = (await readTask(item.taskId))?.workflowStatus === 'awaiting_question';
+  const [event, phase] = asked
+    ? ['execution_requeued', 'awaiting_question']
+    : ['waiting_approval', 'plan_created'];
+  broadcast(item.id, item.taskId, event, phase);
   return 'break' as const;
 }
 

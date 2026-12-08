@@ -100,6 +100,9 @@ const { settlePlanCreated } = await import('../workflow-runner-plan-approval');
 const { raiseDecisionQuestion } = await import('./plan-decision-question');
 const { collectOperatorDecisions, hashDecisions, hashText } = await import('./operator-decisions');
 const { registerCritique } = await import('../phase-critic/critic-inflight');
+const { guardQueueWrites } = await import('../workflow-runner-queue-guard');
+const { claimOf } = await import('../workflow-runner-item-claim');
+const { WorkflowQueueService } = await import('../workflow-queue');
 const { applyQuestionAnswerByKind } =
   await import('../../../routes/workflow/handlers/workflow-handlers-resume-dispatch');
 
@@ -187,6 +190,35 @@ function fakeQueue() {
 }
 const runner = (taskId: number, q: ReturnType<typeof fakeQueue>) =>
   settlePlanCreated(q.queue, { id: 1, taskId }, () => {});
+
+/** The runner's real queue writer over a claimed item; the hook runs just before an approval wait. */
+async function claimedRunner(taskId: number, beforeApprovalWait?: () => Promise<unknown>) {
+  const item = await db.workflowQueueItem.create({
+    data: { taskId, status: 'running', currentPhase: 'plan_created', startedAt: new Date() },
+  });
+  const guarded = guardQueueWrites(
+    WorkflowQueueService.getInstance(),
+    claimOf(item as unknown as Parameters<typeof claimOf>[0]),
+    taskId,
+    () => 'plan_created',
+  );
+  const queue: typeof guarded = {
+    ...guarded,
+    updateStatus: async (id, status, extra) => {
+      if (status === 'waiting_approval') await beforeApprovalWait?.();
+      return guarded.updateStatus(id, status, extra);
+    },
+  };
+  const events: string[] = [];
+  return {
+    events,
+    run: () =>
+      settlePlanCreated(queue, { id: item.id, taskId }, (_item, _task, event, phase) =>
+        events.push(`${event}:${phase}`),
+      ),
+    row: () => db.workflowQueueItem.findUniqueOrThrow({ where: { id: item.id } }),
+  };
+}
 
 /** Moves the task row the moment a question body is written. */
 async function touchTaskOnQuestionSave() {
@@ -384,10 +416,38 @@ describe('from the runner (settlePlanCreated)', () => {
       workflowStatus: 'awaiting_question',
       autoApprovePlan: false,
     });
-    const q = fakeQueue();
+    const claimed = await claimedRunner(taskId);
 
-    expect(await runner(taskId, q)).toBe('break');
-    expect(q.writes).toEqual([{ status: 'queued', currentPhase: 'awaiting_question' }]);
+    expect(await claimed.run()).toBe('break');
+    expect(await claimed.row()).toMatchObject({
+      status: 'queued',
+      currentPhase: 'awaiting_question',
+    });
+  });
+
+  test('a question parked just before the approval wait is not overwritten', async () => {
+    const { taskId, evaluation } = await seed1857({ autoApprovePlan: false });
+    const claimed = await claimedRunner(taskId, () => raiseDecisionQuestion(taskId, evaluation));
+
+    expect(await claimed.run()).toBe('break');
+
+    expect((await state(taskId)).workflowStatus).toBe('awaiting_question');
+    expect(await claimed.row()).toMatchObject({
+      status: 'queued',
+      currentPhase: 'awaiting_question',
+    });
+    expect(claimed.events).toEqual(['execution_requeued:awaiting_question']);
+  });
+
+  test('a question parked after the approval wait releases the item', async () => {
+    const { taskId, evaluation } = await seed1857({ autoApprovePlan: false });
+    const claimed = await claimedRunner(taskId);
+
+    await claimed.run();
+    expect(await claimed.row()).toMatchObject({ status: 'waiting_approval' });
+    expect(claimed.events).toEqual(['waiting_approval:plan_created']);
+    expect(await raiseDecisionQuestion(taskId, evaluation)).toBe(true);
+    expect(await claimed.row()).toMatchObject({ status: 'queued' });
   });
 
   test('a manual rejection still waits for approval without a question', async () => {
