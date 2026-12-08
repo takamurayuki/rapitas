@@ -148,6 +148,18 @@ describe('execution log — post-verify stages', () => {
     expect(h.messages()).not.toContain('完了');
   });
 
+  it('an unreviewed stage is worded as not reviewed', async () => {
+    const h = makeHarness();
+    await h.poll(verifier('completed', [row('diff_review', 'unreviewed')], verdict('done')));
+    expect(h.messages()).toContain('差分レビュー: 未レビュー（2秒）');
+    expect(h.messages()).not.toContain('差分レビュー: 合格（2秒）');
+    expect(h.messages()).toContain('完了');
+    const line = transformLogsToSimple(h.getState().logs).find((e) =>
+      e.message.startsWith('差分レビュー: '),
+    );
+    expect(line?.category).toBe('warning');
+  });
+
   it('executePoll renders stages before completion', async () => {
     const h = makeHarness();
     await h.poll(
