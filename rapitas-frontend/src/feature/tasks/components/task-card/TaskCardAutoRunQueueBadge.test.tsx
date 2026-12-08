@@ -228,6 +228,8 @@ describe('TaskCardAutoRunQueueBadge', () => {
     expect(badge.closest('[title]')?.getAttribute('title')).toBe(
       ja.autoRun.ciRepairHold.cardTooltip,
     );
+    // Amber is kept for tasks that wait on the user; this hold resolves by itself.
+    expect(badge.closest('[title]')?.className).not.toContain('amber');
     expect(screen.queryByText('taskCard.autoRunNextUp')).toBeNull();
     expect(screen.queryByText('awaitingCi.card')).toBeNull();
   });

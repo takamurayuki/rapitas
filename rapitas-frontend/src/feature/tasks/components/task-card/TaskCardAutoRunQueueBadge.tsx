@@ -48,7 +48,7 @@ export default function TaskCardAutoRunQueueBadge({
   if (repairHold) {
     return (
       <span
-        className="inline-flex min-w-0 items-center gap-1 rounded-full border border-amber-300 dark:border-amber-600 px-1.5 py-0.5 text-amber-700 dark:text-amber-300"
+        className="inline-flex min-w-0 items-center gap-1 rounded-full border border-zinc-300 dark:border-zinc-600 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300"
         title={tAutoRun('ciRepairHold.cardTooltip')}
       >
         <SquarePause className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -79,6 +79,11 @@ export default function TaskCardAutoRunQueueBadge({
       (waitingForSlot
         ? { kind: 'slot_full' as const, blockingTaskIds: [], since: null, needsAction: false }
         : null);
+    // NOTE: A task that waits for an answer or an approval already reads as waiting
+    // (amber card, see useTaskCard); a 「次に着手」 badge beside it, often with
+    // 「理由不明」, only added noise (user decision, 2026-12-08).
+    const awaitingAnswer = task.workflowStatus === 'awaiting_question' && task.status !== 'done';
+    if (awaitingAnswer || reason?.kind === 'awaiting_approval') return null;
     return <TaskCardNextUpWaitBadge reason={reason} />;
   }
 
