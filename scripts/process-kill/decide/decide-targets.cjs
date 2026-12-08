@@ -59,9 +59,17 @@ function usesStrictBirth(request) {
  * @param {Array<object> | null} rows - Process table, or null when unreadable / プロセス表
  * @param {Set<number>} [protectedPids] - Extra protected pids / 追加の保護 PID
  * @param {Iterable<number>} [portOwners] - Backend-port listeners / backend のポートの持ち主
+ * @param {(pid: number) => boolean} [spawnedByCaller] - Whether `selfPid` itself
+ *        spawned that pid; without it every ancestor link is protected / 呼び出し元が起動した PID か
  * @returns {{kill: Array<object>, outcomes: Array<object>, backendPolicy: string, backendPolicyWhy?: string}} Decision / 判定
  */
-function decideKillTargets(request, rows, protectedPids = new Set(), portOwners = []) {
+function decideKillTargets(
+  request,
+  rows,
+  protectedPids = new Set(),
+  portOwners = [],
+  spawnedByCaller = undefined,
+) {
   const targets = request.targets || [];
   const { policy, why: policyWhy } = backendPolicy.effectiveBackendPolicy(request);
   const meta = { backendPolicy: policy, ...(policyWhy ? { backendPolicyWhy: policyWhy } : {}) };
@@ -89,7 +97,8 @@ function decideKillTargets(request, rows, protectedPids = new Set(), portOwners 
     return r.cmd ? backendPolicy.notOwnBackend(r) : 'not-own-backend';
   };
   const selfPid = request.selfPid ?? process.pid;
-  const prot = new Set([...protectedPids, selfPid, ...ancestorsOf(byPid, selfPid)]);
+  const ancestors = ancestorsOf(byPid, selfPid, spawnedByCaller);
+  const prot = new Set([...protectedPids, selfPid, ...ancestors]);
   const spare = new Set(request.sparePids || []);
   const kill = [];
   const outcomes = [];

@@ -60,6 +60,13 @@ function remaining(request, d) {
   return Math.max(0, Math.min(timeout, request.deadlineMs - d.now()));
 }
 
+// NOTE: the spawn registry only knows this process's own children, so it says
+// nothing about the ancestors of any other selfPid.
+function spawnedByCaller(request) {
+  if ((request.selfPid ?? process.pid) !== process.pid) return undefined;
+  return (pid) => spawns.spawnRecordForPid(pid) !== null;
+}
+
 function decide(request, tbl) {
   if (tbl?.portOwnersKnown === false || (request.requirePortOwners && !knownPortOwners(tbl)))
     return portRefusal(request, tbl);
@@ -68,6 +75,7 @@ function decide(request, tbl) {
     tbl && tbl.rows,
     new Set(request.protectedPids || []),
     (tbl && tbl.portOwners) || [],
+    spawnedByCaller(request),
   );
 }
 
