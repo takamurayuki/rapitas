@@ -8,9 +8,18 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
+import { detectRepeatedReason } from './verify-repeat-reason';
 import { validateVerify } from './phase-output-validator';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
-import { SHA, claimBlock, report, job } from '../../tests/helpers/verify-claim-fixtures';
+import { buildClaimTemplate, renderClaimTemplate } from './verify-claim-template';
+import {
+  RUN,
+  SHA,
+  claimBlock,
+  criterion,
+  report,
+  job,
+} from '../../tests/helpers/verify-claim-fixtures';
 
 describe('validateVerify with a verify-claim block', () => {
   test.each([
@@ -267,5 +276,154 @@ describe('validateVerify with a verify-claim block', () => {
     expect(key).toContain('overall=failure');
     expect(key).toContain('failed=2');
     expect(detectRepeatedEvidence(summary, [summary, summary], 3).cutoff).toBe(true);
+  });
+});
+
+describe('validateVerify with criteria rows', () => {
+  const CRITERIA = ['条件A', '条件B'];
+  const measured = (over: Parameters<typeof job>[0] = {}) =>
+    job({ acceptanceCriteria: CRITERIA, ...over });
+  const unmetFirst = [criterion(1, 'unmet'), criterion(2)];
+  const allMet = [criterion(1), criterion(2)];
+
+  test.each([
+    [
+      '実測の failed が1以上（件数を正しく転記しても通らない）',
+      { tests: { ran: true, failed: 1, passed: 42 }, criteria: allMet },
+      measured({
+        checks: [{ name: 'test', ran: true, ok: true, errorCount: 1, passedCount: 42 }],
+      }),
+      'count-mismatch',
+    ],
+    ['runId 不一致', { criteria: allMet }, measured({ runId: 'other-run' }), 'run-id-mismatch'],
+    ['unmet があるのに success', { criteria: unmetFirst }, measured(), 'criteria-unmet'],
+  ])('overall=success は差し戻す: %s', (_label, over, evidence, code) => {
+    const r = validateVerify(report(claimBlock(over), 'x'), undefined, evidence);
+    expect(r.ok).toBe(false);
+    expect(r.summary).toContain(code);
+  });
+
+  test('unmet の成功申告は validateVerify が差し戻す', () => {
+    // The job would otherwise end in tests-not-run, which the zero-diff exception strips.
+    const noTests = measured({ checks: [{ name: 'test', ran: false, ok: true, errorCount: 0 }] });
+    const block = claimBlock({
+      criteria: unmetFirst,
+      tests: { ran: false, failed: 0, passed: null },
+    });
+    const r = validateVerify(report(block, 'x'), undefined, noTests);
+    expect(r.summary).toContain('criteria-unmet');
+  });
+
+  test.each(['docs-only', 'no-change'])('失敗件数があればテストなし分岐を使わない: %s', (mark) => {
+    const names =
+      mark === 'docs-only'
+        ? ['docs-only', 'docs-no-named-tests', 'docs-style', 'docs-drift']
+        : ['no-change', 'no-change-no-named-tests'];
+    const checks = [
+      ...names.map((name) => ({ name, ran: true, ok: true, errorCount: 0 })),
+      { name: 'test', ran: false, ok: true, errorCount: 1 },
+    ];
+    const block = claimBlock({ tests: { ran: false, failed: 0, passed: null } });
+    expect(checkVerifyClaim(block, job({ checks })).kind).toBe('rejected');
+  });
+
+  test('ひな形の overall と status と evidence だけを埋めた verify.md が通る', () => {
+    const evidence = measured({ runId: RUN });
+    const template = renderClaimTemplate(
+      buildClaimTemplate(
+        { runId: RUN, revision: SHA, checks: evidence.job?.checks as never },
+        CRITERIA,
+      ),
+    );
+    const filled = template
+      .replace('"overall": ""', '"overall": "success"')
+      .replaceAll('"status": ""', '"status": "met"')
+      .replaceAll('"evidence": ""', '"evidence": "テストで確認"');
+    expect(validateVerify(report(filled), undefined, evidence).ok).toBe(true);
+    expect(validateVerify(report(template), undefined, evidence).ok).toBe(false);
+  });
+
+  test('理由のある unverifiable は成功を認め、理由のないものは差し戻す', () => {
+    const rows = (reason: string) => [criterion(1, 'unverifiable', reason), criterion(2)];
+    const judge = (reason: string) =>
+      validateVerify(report(claimBlock({ criteria: rows(reason) }), 'x'), undefined, measured());
+    expect(judge('実機がない').ok).toBe(true);
+    expect(judge('').ok).toBe(false);
+    expect(judge('').summary).toContain('criteria[1].evidence');
+  });
+
+  test('記録のないジョブは件数照合を省いた理由を判定結果に残す', () => {
+    const verdict = checkVerifyClaim(claimBlock({ criteria: allMet }), job());
+    expect(verdict).toMatchObject({ kind: 'accepted' });
+    expect(verdict.kind === 'accepted' && verdict.note).toContain('件数の照合を省略');
+    expect(checkVerifyClaim(claimBlock({ criteria: allMet }), measured())).toEqual({
+      kind: 'accepted',
+    });
+  });
+
+  test('unmet の失敗申告は免除されない', () => {
+    const exemption = { requiredNames: [], nonRequiredNames: ['gitleaks'], criteria: [] };
+    const judge = (criteria: unknown) =>
+      validateVerify(
+        report(
+          claimBlock({ overall: 'failure', criteria }),
+          '| gitleaks | ❌ | 既存の失敗で無関係 |',
+        ),
+        undefined,
+        { ...measured(), exemption },
+      );
+    expect(judge(allMet).ok).toBe(true);
+    expect(judge(unmetFirst).ok).toBe(false);
+    expect(judge(unmetFirst).severity).toBe(90);
+  });
+
+  test('unmet の番号が違えば反復で打ち切らない', () => {
+    const summary = (unmet: number) =>
+      validateVerify(
+        report(
+          claimBlock({
+            overall: 'failure',
+            criteria: [1, 2].map((i) => criterion(i, i === unmet ? 'unmet' : 'met')),
+          }),
+          '説明のみ',
+        ),
+        undefined,
+        measured(),
+      ).summary;
+    expect(extractRepeatKey(summary(1))).toContain('unmet-criteria=1;');
+    expect(detectRepeatedEvidence(summary(2), [summary(1), summary(1)], 3).cutoff).toBe(false);
+    expect(detectRepeatedEvidence(summary(1), [summary(1), summary(1)], 3).cutoff).toBe(true);
+  });
+});
+
+describe('多数の未達条件の反復検知（引用の120文字を超える一覧）', () => {
+  const COUNT = 41;
+  const measured = job({ acceptanceCriteria: Array(COUNT).fill('条件') });
+  const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  const summary = (overall: 'success' | 'failure', unmet: number[]) => {
+    const criteria = upTo(COUNT).map((i) => criterion(i, unmet.includes(i) ? 'unmet' : 'met'));
+    return validateVerify(report(claimBlock({ overall, criteria }), 'x'), undefined, measured)
+      .summary;
+  };
+  /** Both detectors the repair budget runs, after two identical earlier bounces. */
+  const cutoffs = (current: string, prior: string) => [
+    detectRepeatedEvidence(current, [prior, prior], 3).cutoff,
+    detectRepeatedReason(current, [prior, prior]).cutoff,
+  ];
+  const BASE = [...upTo(35), 40];
+
+  describe.each(['failure', 'success'] as const)('overall=%s', (overall) => {
+    test.each([
+      ['末尾の番号が違う', [...upTo(35), 41]],
+      ['末尾に1件増えた', [...BASE, 41]],
+      ['末尾の1件が減った', upTo(35)],
+    ])('別の指摘として打ち切らない: %s', (_label, unmet) => {
+      expect(cutoffs(summary(overall, unmet), summary(overall, BASE))).toEqual([false, false]);
+    });
+
+    test('同じ未達の集合は打ち切る', () => {
+      const same = summary(overall, [...BASE].reverse());
+      expect(cutoffs(same, summary(overall, BASE))).toEqual([true, true]);
+    });
   });
 });

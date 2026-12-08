@@ -94,3 +94,23 @@ describe('isSameFinding', () => {
     expect(isSameFinding(T1168_B1, T1168_B2)).toBe(false);
   });
 });
+
+describe('unmet-criteria の印', () => {
+  const finding = (marker: string) =>
+    `overall=failure; ${marker}test ran=true failed=0 passed=42; job status=completed ok=true`;
+
+  test('番号が違えば、文面がほぼ同じでも別の指摘とする', () => {
+    const one = finding('unmet-criteria=1; ');
+    const two = finding('unmet-criteria=2; ');
+    expect(evidenceSimilarity(one, two)).toBeGreaterThanOrEqual(EVIDENCE_SIMILARITY_THRESHOLD);
+    expect(isSameFinding(one, two)).toBe(false);
+    expect(isSameFinding(finding('unmet-criteria=1,3; '), one)).toBe(false);
+    expect(isSameFinding(one, finding(''))).toBe(false);
+  });
+
+  test('番号が同じ指摘と、印のない指摘は従来どおり数える', () => {
+    const one = finding('unmet-criteria=1,3; ');
+    expect(isSameFinding(one, one)).toBe(true);
+    expect(isSameFinding(finding(''), finding(''))).toBe(true);
+  });
+});

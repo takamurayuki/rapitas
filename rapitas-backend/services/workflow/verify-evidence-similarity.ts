@@ -63,16 +63,23 @@ export function evidenceSimilarity(a: string, b: string): number {
   return (2 * shared) / (left.size + right.size);
 }
 
+// NOTE: Unmet criterion numbers differ by a character or two, far inside the
+// similarity threshold, so they are compared exactly (verify-claim-criteria.ts).
+function unmetCriteria(finding: string): string {
+  return /unmet-criteria=(set-\d+|[\d,]+)/.exec(finding)?.[1] ?? '';
+}
+
 /**
  * Whether two quoted findings are the same finding.
  *
- * Strictly wider than the `===` it replaces: an identical pair scores 1 and so
- * always qualifies.
+ * An identical pair scores 1 and so always qualifies. Findings that name
+ * different unmet criteria never match.
  *
  * @param a - One quoted finding / 引用証拠その1
  * @param b - The other / 引用証拠その2
  * @returns Whether they should be counted as one finding / 同一指摘と数えるか
  */
 export function isSameFinding(a: string, b: string): boolean {
+  if (unmetCriteria(a) !== unmetCriteria(b)) return false;
   return evidenceSimilarity(a, b) >= EVIDENCE_SIMILARITY_THRESHOLD;
 }

@@ -55,6 +55,38 @@ describe.each([
     expect(parseVerifyClaim(text).kind).toBe('ok');
   });
 
+  test('claimTemplate を貼り、criteria の status の語と unverifiable の理由を述べる', () => {
+    for (const part of [
+      '`claimTemplate`',
+      '`claimTemplateReason`',
+      '`met` / `unmet` / `unverifiable`',
+      '`json:verify-criteria`',
+      language === 'ja'
+        ? '`unverifiable` は `evidence` に理由'
+        : '`unverifiable` requires a reason in `evidence`',
+      language === 'ja'
+        ? '`unmet` が1件でもあれば `overall` は `failure`'
+        : 'any `unmet` row requires `overall` to be `failure`',
+    ]) {
+      expect(text).toContain(part);
+    }
+    const parsed = parseVerifyClaim(text);
+    expect(parsed.kind === 'ok' && parsed.claim.criteria).toMatchObject([
+      { index: 1, status: 'met' },
+    ]);
+  });
+
+  test('検証担当の文脈に claimTemplate の案内が入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      1798,
+      'verifier',
+      { title: '申告', description: null },
+      language,
+    );
+    expect(context).toContain('`claimTemplate`');
+  });
+
   test('names passedCount as the source of tests.passed', () => {
     expect(text).toContain('passedCount');
     expect(text).toContain('errorCount');
