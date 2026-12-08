@@ -14,12 +14,15 @@ import {
   GATE_STAGES,
   STAGE_FINISHED_EVENT,
   STAGE_STARTED_EVENT,
+  STAGES_SETTLED_EVENT,
   stageCorrelationId,
+  type StagesSettledPayload,
   type StageEnd,
   type StageFinishedPayload,
   type StageStartedPayload,
   type VerifyStage,
 } from './stage-types';
+import { stageOwner } from './stage-owner';
 
 /** Tells this boot's stages apart from ones a restart cut off. */
 export const STAGE_INSTANCE_ID = randomUUID();
@@ -43,10 +46,13 @@ function sanitizeReason(reason: string | null | undefined): string | null {
   return Array.from(oneLine).slice(0, REASON_MAX_CHARS).join('');
 }
 
-async function write(
-  eventType: typeof STAGE_STARTED_EVENT | typeof STAGE_FINISHED_EVENT,
-  payload: StageStartedPayload | StageFinishedPayload,
-): Promise<void> {
+type StageEvent =
+  | typeof STAGE_STARTED_EVENT
+  | typeof STAGE_FINISHED_EVENT
+  | typeof STAGES_SETTLED_EVENT;
+type StagePayload = StageStartedPayload | StageFinishedPayload | StagesSettledPayload;
+
+async function write(eventType: StageEvent, payload: StagePayload): Promise<void> {
   try {
     const { appendEvent } = await import('../../memory/timeline');
     await appendEvent({
@@ -62,10 +68,7 @@ async function write(
 
 // Queued, never awaited by the stage: a stalled database must not hold up
 // publication behind its own audit trail. One queue per task keeps the order.
-function enqueue(
-  eventType: typeof STAGE_STARTED_EVENT | typeof STAGE_FINISHED_EVENT,
-  payload: StageStartedPayload | StageFinishedPayload,
-): void {
+function enqueue(eventType: StageEvent, payload: StagePayload): void {
   const { taskId } = payload;
   const next = (writes.get(taskId) ?? Promise.resolve()).then(() => write(eventType, payload));
   writes.set(taskId, next);
@@ -93,6 +96,7 @@ export async function traceVerifyStage<T>(
 ): Promise<T> {
   const stageRunId = randomUUID();
   const startedAt = clock();
+  const executionId = stageOwner(taskId);
   const runs = running.get(taskId) ?? new Map<string, { stage: VerifyStage; seq: number }>();
   running.set(taskId, runs.set(stageRunId, { stage, seq: ++sequence }));
   enqueue(STAGE_STARTED_EVENT, {
@@ -101,6 +105,7 @@ export async function traceVerifyStage<T>(
     stageRunId,
     instanceId: STAGE_INSTANCE_ID,
     startedAt: new Date(startedAt).toISOString(),
+    executionId,
   });
 
   let end: StageEnd = { result: 'failed' };
@@ -116,6 +121,7 @@ export async function traceVerifyStage<T>(
       taskId,
       stage,
       stageRunId,
+      executionId,
       result: end.result,
       durationMs: clock() - startedAt,
       reason: sanitizeReason(end.reason),
@@ -148,6 +154,27 @@ export async function recordStoppedStage(
     async () => null,
     () => ({ result: 'stopped', reason }),
   );
+}
+
+/**
+ * Record that a publication of the surrounding run is over. Queued behind the
+ * stage records, so it is always read after them.
+ *
+ * @param taskId - Task id / タスクID
+ * @param outcome - How the publication ended / 公開の結果
+ * @param reason - Why it did not pass / 理由
+ */
+export function recordStagesSettled(
+  taskId: number,
+  outcome: StagesSettledPayload['outcome'],
+  reason?: string | null,
+): void {
+  enqueue(STAGES_SETTLED_EVENT, {
+    taskId,
+    executionId: stageOwner(taskId),
+    outcome,
+    reason: sanitizeReason(reason),
+  });
 }
 
 /**

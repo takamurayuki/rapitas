@@ -20,6 +20,7 @@ let recordsUnreadable = false;
 let workflowStatus = 'in_progress';
 let sessionMode = 'workflow-verifier';
 let executionStatus = 'completed';
+let executionId = 7;
 
 const prisma = {
   task: {
@@ -49,7 +50,7 @@ const prisma = {
           status: 'active',
           mode: sessionMode,
           createdAt: new Date(0),
-          agentExecutions: [{ id: 7, status: executionStatus, output: 'done' }],
+          agentExecutions: [{ id: executionId, status: executionStatus, output: 'done' }],
         },
       ],
     }),
@@ -59,7 +60,17 @@ const prisma = {
     create: async () => ({ id: 5 }),
   },
   gitHubPullRequest: { findFirst: async () => null },
-  agentExecution: { findFirst: async () => null, findMany: async () => [] },
+  agentExecution: {
+    findFirst: async () => ({ id: executionId, status: executionStatus }),
+    findMany: async () => [],
+    findUnique: async ({ where }: { where: { id: number } }) => ({
+      status: 'completed',
+      session: {
+        mode: 'workflow-verifier',
+        config: { taskId: where.id === 999 ? 1 : 42 },
+      },
+    }),
+  },
 };
 mock.module('../../config', () => ({ prisma }));
 mock.module('../../config/database', () => ({ prisma }));
@@ -159,6 +170,7 @@ const { executeCLIAgent } = await import('../../services/workflow/workflow-cli-e
 const recorder = await import('../../services/workflow/verify-stage/stage-recorder');
 const { flushVerifyStageWrites, hasVerifyStageWork, resetVerifyStageState, traceVerifyStage } =
   recorder;
+const { withStageOwner } = await import('../../services/workflow/verify-stage/stage-owner');
 const { markVerifyReviewDecided, resetVerifyReviewStage } =
   await import('../../services/workflow/verify-review-stage');
 const { reserveVerifyReview, resetVerifyReviewReservations } =
@@ -175,11 +187,13 @@ const autoRun = async () => {
   const res = await themeAutoRunRoutes.handle(new Request('http://localhost/themes/2/auto-run'));
   return (await res.json()) as { currentTask: Reported; activeTasks: Reported[] };
 };
-const executionStatusOf = async () => {
+const executionStatusOf = async (search = '') => {
   const app = new Elysia().use(statusRoute);
-  const res = await app.handle(new Request('http://localhost/tasks/42/execution-status'));
+  const url = `http://localhost/tasks/42/execution-status${search}`;
+  const res = await app.handle(new Request(url));
   return (await res.json()) as {
     executionStatus: string;
+    verifyCompletion?: { executionId: number | null; state: string; readable: boolean } | null;
     verifyStages?: { stage: string; result: string | null }[];
   };
 };
@@ -187,7 +201,13 @@ const executionStatusOf = async () => {
 /** Run `check` while `stage` is running. */
 async function during(stage: Stage, check: () => Promise<void>) {
   let release!: () => void;
-  const running = traceVerifyStage(42, stage, () => new Promise<void>((r) => (release = r)));
+  // As in production, the stage belongs to the run being reported.
+  const running = withStageOwner(
+    42,
+    () => executionId,
+    () => traceVerifyStage(42, stage, () => new Promise<void>((r) => (release = r))),
+  );
+  await new Promise((r) => setTimeout(r, 0));
   await check();
   release();
   await running;
@@ -199,6 +219,7 @@ beforeEach(() => {
   workflowStatus = 'in_progress';
   sessionMode = 'workflow-verifier';
   executionStatus = 'completed';
+  executionId = 7;
   epilogueProbe = async () => {};
   resetVerifyStageState();
   resetVerifyReviewStage();
@@ -320,6 +341,61 @@ describe('GET /tasks/:id/execution-status', () => {
   });
 });
 
+describe('execution-status verdict', () => {
+  const publishAs = async (id: number) => {
+    await withStageOwner(
+      42,
+      () => id,
+      async () => {
+        await traceVerifyStage(42, 'pr_creation', async () => null);
+        recorder.recordStagesSettled(42, 'passed');
+      },
+    );
+    await flushVerifyStageWrites();
+  };
+
+  test('api reports checking for a new run over old success records', async () => {
+    await publishAs(7);
+    expect((await executionStatusOf()).verifyCompletion).toMatchObject({
+      executionId: 7,
+      state: 'done',
+    });
+    executionId = 8;
+    const body = await executionStatusOf();
+    expect(body.verifyCompletion).toMatchObject({ executionId: 8, state: 'checking' });
+    expect(body.verifyStages).toEqual([]);
+  });
+
+  test('an older run is judged by its own records when asked for', async () => {
+    await publishAs(7);
+    executionId = 8;
+    const older = await executionStatusOf('?verifyExecutionId=7');
+    expect(older.verifyCompletion).toMatchObject({ executionId: 7, state: 'done' });
+    expect(older.verifyStages).toMatchObject([{ stage: 'pr_creation' }]);
+    // Another task's execution proves nothing.
+    const foreign = await executionStatusOf('?verifyExecutionId=999');
+    expect(foreign.verifyCompletion).toMatchObject({ executionId: null, state: 'checking' });
+  });
+
+  test('unreadable records keep checking and say so', async () => {
+    await publishAs(7);
+    recordsUnreadable = true;
+    const body = await executionStatusOf();
+    recordsUnreadable = false;
+    expect(body.verifyCompletion).toMatchObject({ state: 'checking', readable: false });
+  });
+
+  test('overlapping publications stay checking until both end', async () => {
+    let release!: () => void;
+    const slow = trackPublication(42, () => new Promise<void>((r) => (release = r)));
+    await publishAs(7);
+    expect((await executionStatusOf()).verifyCompletion?.state).toBe('checking');
+    release();
+    await slow;
+    expect((await executionStatusOf()).verifyCompletion?.state).toBe('done');
+  });
+});
+
 describe('executeCLIAgent', () => {
   const run = (role: string) =>
     executeCLIAgent(
@@ -344,6 +420,16 @@ describe('executeCLIAgent', () => {
     await run('verifier');
     expect(seen).toEqual(['running']);
     expect(hasVerifyStageWork(42)).toBe(false);
+  });
+
+  test('verifier epilogue stages carry the session execution', async () => {
+    executionId = 31;
+    epilogueProbe = async () => {
+      await traceVerifyStage(42, 'push', async () => null);
+    };
+    await run('verifier');
+    await flushVerifyStageWrites();
+    expect(events.map((e) => JSON.parse(e.payload).executionId)).toEqual([31, 31]);
   });
 
   test('other roles take no hold, and a throwing epilogue releases it', async () => {

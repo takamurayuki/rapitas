@@ -23,6 +23,7 @@ import { runPostProcessing } from './workflow-cli-executor-postprocess';
 import { resolvePhaseResumeDecision } from './phase-session-resume';
 import { finalizeAgentSession } from './workflow-cli-executor-session';
 import { holdVerifyEpilogue } from './verify-stage/stage-recorder';
+import { sessionExecution, withStageOwner } from './verify-stage/stage-owner';
 
 const log = createLogger('workflow:cli-executor');
 
@@ -225,15 +226,19 @@ export async function executeCLIAgent(
     });
 
     assertOwnership?.();
-    const { effectiveSuccess, phaseStatus, phaseError, superseded } = await runPhaseEpilogue({
-      taskId,
-      transition,
-      session,
-      result,
-      resolvedWorktreePath,
-      language,
-      phaseStartedAt,
-    });
+    const epilogue = () =>
+      runPhaseEpilogue({
+        taskId,
+        transition,
+        session,
+        result,
+        resolvedWorktreePath,
+        language,
+        phaseStartedAt,
+      });
+    const { effectiveSuccess, phaseStatus, phaseError, superseded } = await (releaseEpilogue
+      ? withStageOwner(taskId, () => sessionExecution(session.id), epilogue)
+      : epilogue());
 
     releaseEpilogue?.();
     sessionSucceeded = effectiveSuccess;

@@ -55,6 +55,10 @@ export const GATE_STAGES: ReadonlySet<VerifyStage> = new Set<VerifyStage>([
 
 export const STAGE_STARTED_EVENT = 'verify_stage_started';
 export const STAGE_FINISHED_EVENT = 'verify_stage_finished';
+/** One publication of a run is over: the only evidence a run can be 完了. */
+export const STAGES_SETTLED_EVENT = 'verify_stages_settled';
+
+export type VerifySettleOutcome = 'passed' | 'failed' | 'stopped' | 'held' | 'interrupted';
 
 export interface StageStartedPayload {
   taskId: number;
@@ -62,6 +66,8 @@ export interface StageStartedPayload {
   stageRunId: string;
   instanceId: string;
   startedAt: string;
+  /** Verifier execution the stage belongs to; null when it cannot be told. */
+  executionId?: number | null;
 }
 
 export interface StageFinishedPayload {
@@ -74,6 +80,25 @@ export interface StageFinishedPayload {
   reason: string | null;
   gate?: 'reused' | 'ran';
   reusedFromRunId?: string;
+  executionId?: number | null;
+}
+
+export interface StagesSettledPayload {
+  taskId: number;
+  executionId: number | null;
+  outcome: VerifySettleOutcome;
+  reason: string | null;
+}
+
+/** Whether a verifier run may be called 完了 (completion-verdict.ts). */
+export interface VerifyCompletion {
+  executionId: number | null;
+  state: 'done' | 'stopped' | 'checking';
+  /** Work for the run is still going in this process. */
+  live: boolean;
+  /** False when the records could not be read. */
+  readable: boolean;
+  stop: VerifyStop | null;
 }
 
 /** How a stage's work ended, as classified by the caller. */

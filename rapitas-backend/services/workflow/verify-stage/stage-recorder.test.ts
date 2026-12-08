@@ -57,6 +57,23 @@ beforeEach(() => {
 });
 
 describe('traceVerifyStage', () => {
+  test('start, finish and settle carry the owning execution', async () => {
+    const { withStageOwner } = await import('./stage-owner');
+    await withStageOwner(
+      7,
+      () => 55,
+      async () => {
+        await traceVerifyStage(7, 'push', async () => null);
+        recorder.recordStagesSettled(7, 'passed');
+      },
+    );
+    await traceVerifyStage(7, 'push', async () => null);
+    await flushVerifyStageWrites();
+
+    expect(rows.map((r) => r.payload.executionId)).toEqual([55, 55, 55, null, null]);
+    expect(rows[2].eventType).toBe('verify_stages_settled');
+  });
+
   test('writes a start and a finish with name, duration and result', async () => {
     const value = await traceVerifyStage(7, 'pre_save_check', async () => {
       now += 4_200;

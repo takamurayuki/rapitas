@@ -38,9 +38,9 @@ import {
 import {
   recordStoppedStage,
   traceVerifyStage,
-  withVerifyStageTask,
 } from '../../services/workflow/verify-stage/stage-recorder';
 import * as ends from '../../services/workflow/verify-stage/stage-ends';
+import { settlePublication } from '../../services/workflow/verify-stage/publication-settle';
 
 const log = createLogger('routes:workflow:auto-commit');
 
@@ -64,9 +64,8 @@ export function performAutoCommitAndPR(
   verifyContent: string,
   opts: PublishOptions = {},
 ): Promise<AutoCommitPRResult> {
-  return trackPublication(taskId, () =>
-    withVerifyStageTask(taskId, () => runAutoCommitAndPR(taskId, verifyContent, opts)),
-  );
+  const run = () => runAutoCommitAndPR(taskId, verifyContent, opts);
+  return trackPublication(taskId, () => settlePublication(taskId, run, isNoChangeCompletion));
 }
 
 async function runAutoCommitAndPR(

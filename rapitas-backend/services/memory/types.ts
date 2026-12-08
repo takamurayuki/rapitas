@@ -98,6 +98,7 @@ export type TimelineEventType =
   // NOTE: task 1861 — one post-verify stage's start / end (workflow/verify-stage/).
   | 'verify_stage_started'
   | 'verify_stage_finished'
+  | 'verify_stages_settled'
   // NOTE: task 723 — a user-triggered dry-run of the verify gate + jury,
   // recorded so results can be listed/compared without a new table.
   | 'dry_run_executed'

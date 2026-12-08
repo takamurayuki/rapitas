@@ -127,7 +127,13 @@ export const statusRoute = new Elysia().get(
       }
 
       // Task 1861: a verifier run is not complete until its post-verify stages are.
-      const verify = await readExecutionVerifyView(taskId, latestSession);
+      // The verdict is about the parent session's own run, never a subtask's.
+      const ownExecution = latestSession.agentExecutions[0];
+      const verify = await readExecutionVerifyView(
+        taskId,
+        { mode: latestSession.mode, executionId: ownExecution?.id, status: ownExecution?.status },
+        query.verifyExecutionId ? parseId(query.verifyExecutionId, 'execution ID') : undefined,
+      );
       if (verify.pending && effectiveExecutionStatus === 'completed') {
         effectiveExecutionStatus = 'running';
       }
@@ -207,6 +213,7 @@ export const statusRoute = new Elysia().get(
         executionId: latestExecution?.id,
         executionStatus: effectiveExecutionStatus,
         verifyStages: verify.stages,
+        verifyCompletion: verify.completion,
         output,
         outputLength: fullOutput.length,
         errorMessage: latestExecution?.errorMessage,
@@ -259,6 +266,7 @@ export const statusRoute = new Elysia().get(
     }),
     query: t.Object({
       outputOffset: t.Optional(t.String()),
+      verifyExecutionId: t.Optional(t.String()),
     }),
   },
 );

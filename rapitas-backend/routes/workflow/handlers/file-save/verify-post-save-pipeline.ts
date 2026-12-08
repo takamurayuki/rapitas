@@ -25,7 +25,11 @@ import { runVerifyCompletionGate } from './verify-completion-gate';
 import { runAdversarialDiffReview } from './verify-adversarial-review';
 import { runVerifyCommitPrCompletion, type CommitPrCompletionOutcome } from './verify-commit-pr';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
-import { traceVerifyStage } from '../../../../services/workflow/verify-stage/stage-recorder';
+import {
+  recordStagesSettled,
+  traceVerifyStage,
+} from '../../../../services/workflow/verify-stage/stage-recorder';
+import { withStageOwner } from '../../../../services/workflow/verify-stage/stage-owner';
 import { httpDiffReviewEnd } from '../../../../services/workflow/verify-stage/stage-ends';
 import { markVerifyReviewDecided } from '../../../../services/workflow/verify-review-stage';
 
@@ -81,8 +85,11 @@ export async function runVerifyPostSaveAutomation(params: {
   }
 
   const work = trackPublication(taskId, async (): Promise<VerifyPostSaveOutcome> => {
+    const review = () => reviewThenComplete({ ...params, newStatus });
+    const executionId = params.completionReceipt?.executionId;
     try {
-      return await reviewThenComplete({ ...params, newStatus });
+      // The stages below belong to the run whose verify.md this is.
+      return await (executionId ? withStageOwner(taskId, () => executionId, review) : review());
     } catch (err) {
       await recordTransition({
         taskId,
@@ -190,6 +197,7 @@ async function reviewThenComplete(params: {
       workflowStatus: VERIFY_REVIEW_STATUS,
       claim: receipt.zeroDiffClaim,
     });
+    if (settled === 'completed') await recordZeroDiffCompletion(taskId);
     return settled === 'completed'
       ? { ...base, newStatus: 'completed', taskMarkedDone: true, reviewOutcome: 'passed' }
       : { ...base, reviewOutcome: 'blocked' };
@@ -247,6 +255,17 @@ async function reviewThenComplete(params: {
     preferredBaseBranchForVerify,
   });
   return { ...outcome, reviewOutcome };
+}
+
+/** A zero-diff conflict completes without publishing: leave the evidence publishing would. */
+async function recordZeroDiffCompletion(taskId: number): Promise<void> {
+  await traceVerifyStage(
+    taskId,
+    'pr_creation',
+    async () => null,
+    () => ({ result: 'skipped', reason: '差分がないため公開はありません' }),
+  );
+  recordStagesSettled(taskId, 'passed');
 }
 
 /** Name a stop for the save response, from the stages' flags and the task row. */

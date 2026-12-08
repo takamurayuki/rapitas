@@ -352,6 +352,16 @@ describe('performAutoCommitAndPR — stage records', () => {
     expect(endOf('pr_creation')).toMatchObject({ result: 'stopped' });
   });
 
+  test('a failed publication never settles as passed', async () => {
+    const settled = () =>
+      rows.filter((r) => r.eventType === 'verify_stages_settled').map((r) => r.payload.outcome);
+    prFails = true;
+    await performAutoCommitAndPR(1654, '# verify');
+    abortAtStep = 'entry';
+    await performAutoCommitAndPR(1654, '# verify');
+    expect(settled()).toEqual(['failed', 'stopped']);
+  });
+
   test('append failure does not alter the pipeline', async () => {
     appendFails = true;
     prFails = true;
@@ -391,7 +401,7 @@ describe('production entries below the pipeline', () => {
 });
 
 describe('verify.md save to PR — the whole 1654 flow', () => {
-  test('save, diff review, gate, base sync, re-check and PR are timed in one run', async () => {
+  test('1654 flow records durations and one settle', async () => {
     gateQueue = [{ ok: true, result: null, verdict: 'pass', reusedFromRunId: 'self-check-1' }];
     gateDurations.push(120_000, 90_000, 80_000);
 
@@ -431,5 +441,11 @@ describe('verify.md save to PR — the whole 1654 flow', () => {
       push: ['passed', 0],
       pr_creation: ['passed', 4_000],
     });
+    // Every record of the run is its own, and the publication ends exactly once.
+    const own = rows.filter((r) => r.eventType.startsWith('verify_stage'));
+    expect(new Set(own.map((r) => r.payload.executionId))).toEqual(new Set([1]));
+    const settles = rows.filter((r) => r.eventType === 'verify_stages_settled');
+    expect(settles.map((r) => r.payload.outcome)).toEqual(['passed']);
+    expect(own.at(-1)?.eventType).toBe('verify_stages_settled');
   }, 60_000);
 });

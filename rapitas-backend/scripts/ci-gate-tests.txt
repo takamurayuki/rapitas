@@ -277,6 +277,8 @@ services/workflow/verify-review-stage.test.ts
 tests/setup/sqlite-schema-skew.test.ts
 services/workflow/verify-stage/stage-recorder.test.ts
 services/workflow/verify-stage/stage-query.test.ts
+services/workflow/verify-stage/completion-verdict.test.ts
+services/workflow/verify-stage/publication-settle.test.ts
 routes/workflow/workflow-auto-commit.stages.test.ts
 routes/workflow/handlers/file-save/verify-post-save-pipeline.stages.test.ts
 services/workflow/verify-fallback-jury-gate.stages.test.ts

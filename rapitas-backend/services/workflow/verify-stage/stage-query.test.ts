@@ -66,7 +66,9 @@ mock.module('../../memory/timeline', () => ({
   },
 }));
 
-const { listVerifyStages, readVerifyStop, sweepInterruptedStages } = await import('./stage-query');
+const { readRunStages, readVerifyStop, sweepInterruptedStages } = await import('./stage-query');
+const listVerifyStages = async (taskId: number, executionId = 7) =>
+  (await readRunStages(taskId, executionId)).rows;
 const { STAGE_INSTANCE_ID, flushVerifyStageWrites, resetVerifyStageState, traceVerifyStage } =
   await import('./stage-recorder');
 const { completeWarmupThenSweep } = await import('../../system/startup-after-ready');
@@ -78,6 +80,7 @@ const start = (stageRunId: string, stage: string, instanceId = 'previous-boot', 
     stageRunId,
     instanceId,
     startedAt: new Date(nextAt).toISOString(),
+    executionId: 7,
   });
 const finish = (stageRunId: string, stage: string, result: string, reason: string | null = null) =>
   insert('verify_stage_finished', {
@@ -102,7 +105,14 @@ beforeEach(() => {
   resetVerifyStageState();
 });
 
-describe('listVerifyStages', () => {
+const settle = (outcome: string, executionId = 7) =>
+  insert('verify_stages_settled', { taskId: 4, executionId, outcome, reason: null });
+const settles = () =>
+  table
+    .filter((r) => r.eventType === 'verify_stages_settled')
+    .map((r) => JSON.parse(r.payload) as Record<string, unknown>);
+
+describe('readRunStages', () => {
   test('pairs start and finish; an unfinished stage has no result', async () => {
     start('a', 'verification_gate');
     finish('a', 'verification_gate', 'passed');
@@ -114,15 +124,14 @@ describe('listVerifyStages', () => {
     ]);
   });
 
-  test('stages started before the session are left out', async () => {
+  test('stages of another run are left out of the rows, not out of the records', async () => {
     start('old', 'push');
-    sessionCreatedAt = new Date(nextAt + 1);
-    finish('old', 'push', 'interrupted');
-    start('new', 'diff_review');
+    finish('old', 'push', 'passed');
 
-    expect((await listVerifyStages(4, sessionCreatedAt)).map((s) => s.stage)).toEqual([
-      'diff_review',
-    ]);
+    const read = await readRunStages(4, 8);
+    expect(read.rows).toEqual([]);
+    expect(read.records.stages).toHaveLength(1);
+    expect((await readRunStages(4, null)).rows).toEqual([]);
   });
 });
 
@@ -189,6 +198,55 @@ describe('sweepInterruptedStages', () => {
 
   test('sweep skips current instance', async () => {
     start('mine', 'push', STAGE_INSTANCE_ID);
+    expect(await sweepInterruptedStages()).toBe(0);
+  });
+});
+
+describe('a restart between two stages', () => {
+  const between = () => {
+    start('a', 'verification_gate');
+    finish('a', 'verification_gate', 'passed');
+  };
+
+  test('restart before settle is recorded as interrupted', async () => {
+    resetReadinessForTests();
+    between();
+
+    await completeWarmupThenSweep();
+
+    expect(settles()).toMatchObject([{ executionId: 7, outcome: 'interrupted' }]);
+    expect(writesWhenReady).toEqual([true]);
+    expect(await readVerifyStop(4)).toMatchObject({
+      stage: 'verification_gate',
+      result: 'interrupted',
+    });
+    expect(await sweepInterruptedStages()).toBe(0);
+  });
+
+  test('sweep leaves this boot untouched', async () => {
+    start('mine', 'push', STAGE_INSTANCE_ID);
+    finish('mine', 'push', 'passed');
+    expect(await sweepInterruptedStages()).toBe(0);
+  });
+
+  test('a settled run and a run that already names its stop are left alone', async () => {
+    between();
+    settle('passed');
+    expect(await sweepInterruptedStages()).toBe(0);
+    start('b', 'diff_review');
+    finish('b', 'diff_review', 'stopped');
+    expect(await sweepInterruptedStages()).toBe(0);
+  });
+
+  test('records from before runs were attributed are not rewritten', async () => {
+    insert('verify_stage_started', {
+      taskId: 4,
+      stage: 'push',
+      stageRunId: 'legacy',
+      instanceId: 'previous-boot',
+      startedAt: new Date(nextAt).toISOString(),
+    });
+    finish('legacy', 'push', 'passed');
     expect(await sweepInterruptedStages()).toBe(0);
   });
 });
