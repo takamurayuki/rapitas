@@ -8,7 +8,11 @@
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { checkVerifyClaim, type MeasuredJob, type MeasuredVerification } from './verify-claim';
-import { claimBlock, job } from '../../tests/helpers/verify-claim-fixtures';
+import {
+  claimBlock,
+  job,
+  ACCEPTED_WITHOUT_SNAPSHOT,
+} from '../../tests/helpers/verify-claim-fixtures';
 import {
   createRepoPool,
   makeDocsClaimRepo,
@@ -63,7 +67,7 @@ describe('a documentation-only job, measured for real', () => {
         expect(find(m, name)).toMatchObject({ ran: true, ok: true });
       }
       expect(find(m, 'test')).toMatchObject({ ran: false });
-      expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(notRunClaim, m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
 
       // Control: the same job without the docs proofs is what the old branch saw.
       const proofs = ['docs-only', 'docs-no-named-tests'];
@@ -106,7 +110,7 @@ describe('a documentation-only job, measured for real', () => {
       const m = await measure(DOC, 't/ok.test.cjs を実行する');
       expect(find(m, 'test')).toMatchObject({ ran: true, ok: true, passedCount: 2 });
       expect(find(m, 'docs-no-named-tests')).toBeUndefined();
-      expect(checkVerifyClaim(ranClaim(2), m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(ranClaim(2), m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
       expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
     },
     LIMIT_MS,
@@ -148,7 +152,7 @@ describe('a documentation-only job, measured for real', () => {
       const m = await measure(DOC, plan, ['t/ok.test.cjs が通る']);
       expect(find(m, 'docs-no-named-tests')).toBeUndefined();
       expect(find(m, 'test')).toMatchObject({ ran: true, ok: true, passedCount: 2 });
-      expect(checkVerifyClaim(ranClaim(2), m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(ranClaim(2), m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
       expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
     },
     LIMIT_MS,
@@ -178,7 +182,7 @@ describe('a documentation-only job, measured for real', () => {
     async () => {
       const m = await measure({ 'docs/note.txt': 'Plain note.\n' }, NO_NAMES);
       expect(find(m, 'docs-style')).toMatchObject({ ran: true, ok: true });
-      expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(notRunClaim, m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
     },
     LIMIT_MS,
   );

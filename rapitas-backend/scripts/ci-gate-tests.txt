@@ -289,3 +289,5 @@ services/workflow/verify-claim.no-change.integration.test.ts
 services/workflow/verify-claim.no-change.test.ts
 # Task 1794: prefilled verify-claim template on the verification status API.
 services/workflow/verify-claim-template.test.ts
+# Task 1798: criteria rows of a verify-claim, judged against the job.
+services/workflow/verify-claim-criteria.test.ts

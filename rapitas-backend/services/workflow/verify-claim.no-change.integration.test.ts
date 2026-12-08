@@ -11,7 +11,12 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkVerifyClaim, type MeasuredJob, type MeasuredVerification } from './verify-claim';
 import { validateVerify } from './phase-output-validator';
-import { claimBlock, job, report } from '../../tests/helpers/verify-claim-fixtures';
+import {
+  claimBlock,
+  job,
+  report,
+  ACCEPTED_WITHOUT_SNAPSHOT,
+} from '../../tests/helpers/verify-claim-fixtures';
 import { useUntrackedSpawn } from './claim-repo.test-support';
 import {
   makeCatalogRepo,
@@ -95,7 +100,7 @@ describe('a "no change needed" job, measured for real', () => {
     'row 1: %s and an empty diff accepts the claim',
     async (_label, plan) => {
       const m = await measure(plan);
-      expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(notRunClaim, m)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
       for (const proof of PROOFS) {
         expect(m.job?.checks?.find((c) => c.name === proof)).toMatchObject({ ran: true, ok: true });
       }
