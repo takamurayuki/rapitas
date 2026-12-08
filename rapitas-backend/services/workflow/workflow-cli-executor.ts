@@ -22,6 +22,8 @@ import { harvestInvestigationOutput, runPhaseEpilogue } from './workflow-cli-exe
 import { runPostProcessing } from './workflow-cli-executor-postprocess';
 import { resolvePhaseResumeDecision } from './phase-session-resume';
 import { finalizeAgentSession } from './workflow-cli-executor-session';
+import { holdVerifyEpilogue } from './verify-stage/stage-recorder';
+import { sessionExecution, withStageOwner } from './verify-stage/stage-owner';
 
 const log = createLogger('workflow:cli-executor');
 
@@ -143,6 +145,8 @@ export async function executeCLIAgent(
   // returns or throws, so the original result/exception propagates unchanged.
   let sessionSucceeded = false;
   let sessionCancelled = false;
+  // The execution row turns `completed` before the epilogue registers any stage.
+  const releaseEpilogue = transition.role === 'verifier' ? holdVerifyEpilogue(taskId) : undefined;
   try {
     assertOwnership?.();
     const result = await orchestrator.executeTask(
@@ -222,16 +226,21 @@ export async function executeCLIAgent(
     });
 
     assertOwnership?.();
-    const { effectiveSuccess, phaseStatus, phaseError, superseded } = await runPhaseEpilogue({
-      taskId,
-      transition,
-      session,
-      result,
-      resolvedWorktreePath,
-      language,
-      phaseStartedAt,
-    });
+    const epilogue = () =>
+      runPhaseEpilogue({
+        taskId,
+        transition,
+        session,
+        result,
+        resolvedWorktreePath,
+        language,
+        phaseStartedAt,
+      });
+    const { effectiveSuccess, phaseStatus, phaseError, superseded } = await (releaseEpilogue
+      ? withStageOwner(taskId, () => sessionExecution(session.id), epilogue)
+      : epilogue());
 
+    releaseEpilogue?.();
     sessionSucceeded = effectiveSuccess;
     const finalResult: WorkflowAdvanceResult = {
       success: effectiveSuccess,
@@ -259,6 +268,7 @@ export async function executeCLIAgent(
     sessionCancelled = error instanceof ExecutionCancelledError;
     throw error;
   } finally {
+    releaseEpilogue?.();
     await finalizeAgentSession(session.id, sessionSucceeded, sessionCancelled);
   }
 }

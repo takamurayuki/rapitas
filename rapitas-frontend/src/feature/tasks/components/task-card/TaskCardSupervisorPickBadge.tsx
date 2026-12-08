@@ -23,10 +23,11 @@ export default function TaskCardSupervisorPickBadge({ labels }: { labels: unknow
   return (
     <span
       data-testid="supervisor-pick-badge"
-      className="inline-flex items-center gap-0.5 shrink-0 rounded-full border border-violet-300 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 dark:border-violet-600 dark:text-violet-300"
+      // Same size as the running badge beside it in the meta row (text-xs, 12px icon).
+      className="inline-flex items-center gap-1 shrink-0 rounded-full border border-violet-300 px-1.5 py-0.5 font-medium text-violet-700 dark:border-violet-600 dark:text-violet-300"
       title={t('taskCard.supervisorPickTooltip')}
     >
-      <UserCheck className="w-2.5 h-2.5" aria-hidden="true" />
+      <UserCheck className="w-3 h-3" aria-hidden="true" />
       {t('taskCard.supervisorPickLabel')}
     </span>
   );

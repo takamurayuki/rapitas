@@ -121,6 +121,31 @@ describe('候補の識別子', () => {
     expect(resolveCandidate('claude:claude-new-9')).toBeNull();
   });
 
+  it('Antigravity の候補は google の席になり、本番と別のラベルを持つ', () => {
+    expect(resolveCandidate('agy:gemini-4-hydrogen-medium')).toEqual({
+      vendor: 'google',
+      spec: {
+        provider: 'gemini',
+        cliRoute: 'agy',
+        model: 'gemini-4-hydrogen-medium',
+        label: 'candidate:agy:gemini-4-hydrogen-medium',
+      },
+    });
+  });
+
+  it.each([
+    'agy:claude-opus-5-5',
+    'agy:gpt-6.1-sol',
+    'agy:Gemini-4-neon',
+    'agy:gemini-4_neon',
+    'agy:--help',
+    'agy:ｇｅｍｉｎｉ-4',
+    'agy:',
+    'AGY:gemini-4-neon',
+  ])('Antigravity に渡せない識別子 %p は実行しない', (key) => {
+    expect(resolveCandidate(key)).toBeNull();
+  });
+
   it.each([
     'gemini:gemini-pro',
     'codex:claude-opus-5-5',

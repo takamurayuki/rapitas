@@ -11,6 +11,7 @@
  * Not responsible for commit/push/PR execution — see workflow-auto-commit.ts.
  */
 import { createLogger } from '../../config/logger';
+import { runBaseSyncGate } from './verify-stage/staged-gate';
 import { settleGeneratedConflicts, type RunNode } from './pre-pr-base-sync-generated';
 import { resolveConflictsWithAuxCli } from './pre-pr-base-sync-aux-cli';
 import { clearNextBuildCaches } from './pre-pr-base-sync-caches';
@@ -27,7 +28,7 @@ const log = createLogger('workflow:pre-pr-base-sync');
 
 /** Terminal classification of one base-sync attempt. */
 export type BaseSyncStatus =
-  | 'skipped' // infra failure (fetch/merge setup, or conflict-resolver CLI unavailable) — fail-open, PR proceeds
+  | 'skipped' // infra failure (fetch/merge setup) with no conflicts — fail-open, PR proceeds
   | 'clean' // base merged cleanly (or already up to date); re-verify OK when needed
   | 'resolved' // real conflicts resolved by the injected resolver; re-verify OK
   | 'conflict_unresolved' // conflicts remain — merge aborted, PR must be withheld
@@ -73,11 +74,7 @@ async function defaultDeps(): Promise<BaseSyncDeps> {
     runGit: (args, cwd, opts) => runGitCommand(args, cwd, opts),
     resolveConflicts: resolveConflictsWithAuxCli,
     resolveByStrategy: resolveByStrategyDefault,
-    runVerify: async (taskId, gitCwd, sessionId) => {
-      const { runVerificationGate } = await import('../agents/verification/verification-gate');
-      const gate = await runVerificationGate(taskId, gitCwd, sessionId);
-      return gate.ok;
-    },
+    runVerify: runBaseSyncGate,
   };
 }
 
@@ -220,24 +217,22 @@ export async function syncBaseIntoBranch(p: {
         log.warn({ taskId: p.taskId, err }, '[base-sync] merge --abort itself failed');
       });
 
+      // NOTE: an unavailable resolver is NOT fail-open once conflicts exist (task 1862):
+      // pushing the unmerged branch only failed later in the pre-push hook, with no reason.
+      let cause = '';
       if (infraUnavailableDetail !== null) {
+        cause = `（補助AI CLIが利用できません: ${infraUnavailableDetail}）`;
         log.warn(
           { taskId: p.taskId, conflicts, detail: infraUnavailableDetail },
-          '[base-sync] conflict resolver infra unavailable — failing open',
+          '[base-sync] conflict resolver infra unavailable — withholding publication',
         );
-        return {
-          status: 'skipped',
-          changedFiles: 0,
-          conflicts,
-          detail: `補助AI CLIが一時的に利用できないため base 取り込みをスキップしました（${infraUnavailableDetail}）`,
-        };
       }
 
       return {
         status: 'conflict_unresolved',
         changedFiles: 0,
         conflicts,
-        detail: `origin/${p.baseBranch} とのマージ競合 ${conflicts.length} 件を自動解消できませんでした`,
+        detail: `origin/${p.baseBranch} とのマージ競合 ${conflicts.length} 件を自動解消できませんでした${cause}`,
       };
     }
 

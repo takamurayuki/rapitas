@@ -108,6 +108,8 @@ services/agents/verification/light-seat/light-seat-run.test.ts
 services/agents/verification/candidate-shadow/candidate-shadow-policy.test.ts
 services/agents/verification/candidate-shadow/candidate-shadow-ledger.test.ts
 services/agents/verification/candidate-shadow/candidate-shadow-run.test.ts
+services/agents/verification/candidate-shadow/candidate-shadow-agy.test.ts
+utils/ai-client/agy-cli-provider.test.ts
 tests/services/jury-seats-light.test.ts
 utils/common/encryption-key-resolver.fs-mocked.test.ts
 config/database.test.ts
@@ -277,3 +279,23 @@ services/workflow/auto-run/scope-deferral-log.test.ts
 services/workflow/verify-review-stage.test.ts
 # Task 1852: filling init SQL columns the shared SQLite client expects (pure and preload wiring)
 tests/setup/sqlite-schema-skew.test.ts
+services/workflow/verify-stage/stage-recorder.test.ts
+services/workflow/verify-stage/stage-query.test.ts
+services/workflow/verify-stage/completion-verdict.test.ts
+services/workflow/verify-stage/publication-settle.test.ts
+routes/workflow/workflow-auto-commit.stages.test.ts
+routes/workflow/handlers/file-save/verify-post-save-pipeline.stages.test.ts
+services/workflow/verify-fallback-jury-gate.stages.test.ts
+routes/workflow/verify-stage-display.test.ts
+# Task 1859: shared throw-away repositories of the verify-claim integration tests
+services/workflow/claim-repo.test.ts
+services/agents/orchestrator/git-operations/pr/create/pr-branch-push.test.ts
+routes/workflow/workflow-auto-commit-publish-guard.cli-timeout.test.ts
+services/workflow/publish/pr-only-missing.test.ts
+services/workflow/publish/publication-failure-metadata.test.ts
+services/workflow/pr-failure-repeat.test.ts
+services/agents/verification/check-catalog/no-change-checks.test.ts
+services/workflow/verify-claim.no-change.integration.test.ts
+services/workflow/verify-claim.no-change.test.ts
+# Task 1794: prefilled verify-claim template on the verification status API.
+services/workflow/verify-claim-template.test.ts

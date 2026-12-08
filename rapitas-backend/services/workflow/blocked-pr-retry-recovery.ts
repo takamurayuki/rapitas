@@ -22,6 +22,7 @@ import { verifierConfirmedForCompletion } from './verifier-completion-check';
 import { settleLinkedPrRetry } from './blocked-pr-retry-linked';
 import { isPublishWaitOpen } from './github-outage/publish-wait-records';
 import { holdPublishWait, publicationStateAfter } from './github-outage/publish-wait';
+import { publicationFailureMetadata } from './publish/publication-failure-metadata';
 
 const log = createLogger('workflow:blocked-pr-retry-recovery');
 
@@ -161,6 +162,7 @@ export async function attemptPrOnlyRecovery(taskId: number): Promise<BlockedPrRe
     (acpr.autoPRResult?.success === true || (await taskHasLinkedPr(taskId)));
 
   if (!prSatisfied) {
+    const failure = publicationFailureMetadata(acpr);
     await recordTransition({
       taskId,
       fromStatus: 'verify_done',
@@ -168,14 +170,10 @@ export async function attemptPrOnlyRecovery(taskId: number): Promise<BlockedPrRe
       actor: 'system',
       cause: PR_RETRY_LIGHTWEIGHT_CAUSE,
       phase: 'verify',
-      metadata: {
-        commit: acpr.autoCommitResult?.success,
-        prError: acpr.autoPRResult?.error,
-        error: acpr.error,
-      },
+      metadata: { commit: acpr.autoCommitResult?.success, ...failure },
     });
     log.warn(
-      { taskId, prError: acpr.autoPRResult?.error, error: acpr.error },
+      { taskId, prError: failure.prError, error: failure.error, pushOutput: failure.pushOutput },
       '[blocked-pr-retry-recovery] Lightweight PR retry failed — falling through to existing fallback',
     );
     return 'failed';

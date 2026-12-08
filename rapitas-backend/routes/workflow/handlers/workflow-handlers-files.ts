@@ -64,6 +64,10 @@ export async function handleGetFiles({
       await readVerifyReviewGate(taskId).catch(() => null),
     );
 
+    // Task 1861: which stage stopped, once nothing is running any more.
+    const { readVerifyStop } = await import('../../../services/workflow/verify-stage/stage-query');
+    const verifyStop = verifyReview ? null : await readVerifyStop(taskId);
+
     return {
       research,
       question,
@@ -71,6 +75,7 @@ export async function handleGetFiles({
       verify,
       workflowStatus: task.workflowStatus || null,
       verifyReview,
+      verifyStop,
       path: { taskId, categoryId, themeId },
     };
   } catch (err) {

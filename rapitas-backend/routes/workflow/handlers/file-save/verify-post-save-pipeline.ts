@@ -25,6 +25,13 @@ import { runVerifyCompletionGate } from './verify-completion-gate';
 import { runAdversarialDiffReview } from './verify-adversarial-review';
 import { runVerifyCommitPrCompletion, type CommitPrCompletionOutcome } from './verify-commit-pr';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
+import {
+  recordStagesSettled,
+  traceVerifyStage,
+} from '../../../../services/workflow/verify-stage/stage-recorder';
+import { withStageOwner } from '../../../../services/workflow/verify-stage/stage-owner';
+import { httpDiffReviewEnd } from '../../../../services/workflow/verify-stage/stage-ends';
+import { markVerifyReviewDecided } from '../../../../services/workflow/verify-review-stage';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -78,8 +85,11 @@ export async function runVerifyPostSaveAutomation(params: {
   }
 
   const work = trackPublication(taskId, async (): Promise<VerifyPostSaveOutcome> => {
+    const review = () => reviewThenComplete({ ...params, newStatus });
+    const executionId = params.completionReceipt?.executionId;
     try {
-      return await reviewThenComplete({ ...params, newStatus });
+      // The stages below belong to the run whose verify.md this is.
+      return await (executionId ? withStageOwner(taskId, () => executionId, review) : review());
     } catch (err) {
       await recordTransition({
         taskId,
@@ -118,18 +128,27 @@ async function reviewThenComplete(params: {
   const { conflictTask, isConflictResolutionTask, preferredBaseBranchForVerify, zeroDiffTarget } =
     completionGate;
 
+  const reviewDiff = () =>
+    runAdversarialDiffReview({
+      taskId,
+      executionId: params.completionReceipt?.executionId,
+      fileType,
+      newStatus,
+      verifyGateBlocked: completionGate.verifyGateBlocked,
+      isConflictResolutionTask,
+      savedContent,
+      preferredBaseBranchForVerify,
+    });
   const adversarial = zeroDiffTarget
     ? { newStatus, verifyGateBlocked: completionGate.verifyGateBlocked, staleVerifyRequest: false }
-    : await runAdversarialDiffReview({
-        taskId,
-        executionId: params.completionReceipt?.executionId,
-        fileType,
-        newStatus,
-        verifyGateBlocked: completionGate.verifyGateBlocked,
-        isConflictResolutionTask,
-        savedContent,
-        preferredBaseBranchForVerify,
-      });
+    : completionGate.verifyGateBlocked
+      ? // The completion gate already stopped: the jury does not run, so no stage.
+        await reviewDiff()
+      : await traceVerifyStage(taskId, 'diff_review', reviewDiff, (review) =>
+          httpDiffReviewEnd(review, newStatus, isConflictResolutionTask),
+        );
+  // No jury for a conflict fix: what follows is the final checks, not a review.
+  if (isConflictResolutionTask) markVerifyReviewDecided(taskId);
 
   // NOTE: The verifier is judged again only now, once the jury did not stop
   // (task 1589): a below-tier relief needs the jury's pass on this diff, and
@@ -178,6 +197,7 @@ async function reviewThenComplete(params: {
       workflowStatus: VERIFY_REVIEW_STATUS,
       claim: receipt.zeroDiffClaim,
     });
+    if (settled === 'completed') await recordZeroDiffCompletion(taskId);
     return settled === 'completed'
       ? { ...base, newStatus: 'completed', taskMarkedDone: true, reviewOutcome: 'passed' }
       : { ...base, reviewOutcome: 'blocked' };
@@ -235,6 +255,17 @@ async function reviewThenComplete(params: {
     preferredBaseBranchForVerify,
   });
   return { ...outcome, reviewOutcome };
+}
+
+/** A zero-diff conflict completes without publishing: leave the evidence publishing would. */
+async function recordZeroDiffCompletion(taskId: number): Promise<void> {
+  await traceVerifyStage(
+    taskId,
+    'pr_creation',
+    async () => null,
+    () => ({ result: 'skipped', reason: '差分がないため公開はありません' }),
+  );
+  recordStagesSettled(taskId, 'passed');
 }
 
 /** Name a stop for the save response, from the stages' flags and the task row. */

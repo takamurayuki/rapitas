@@ -14,6 +14,7 @@ import {
   FetchErrorBanner,
 } from './WorkflowBanners';
 import { WorkflowTabBar } from './WorkflowTabBar';
+import VerifyStageNotice from './VerifyStageNotice';
 import { WorkflowFileContent } from './WorkflowFileContent';
 import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
 import { useWorkflowQuestionTab } from './viewer/useWorkflowQuestionTab';
@@ -91,6 +92,7 @@ export default function WorkflowViewer({
     tabStatus,
     handleAdvance,
     verifyReview = null,
+    verifyStop = null,
   } = useWorkflowViewer({
     taskId,
     workflowStatus,
@@ -189,6 +191,8 @@ export default function WorkflowViewer({
 
       {/* Fetch error display */}
       {error && <FetchErrorBanner error={error} isLoading={isLoading} onRefetch={refetch} />}
+
+      <VerifyStageNotice stop={verifyStop} className="mb-2" />
 
       {/* Tab header */}
       <WorkflowTabBar
