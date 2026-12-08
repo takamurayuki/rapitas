@@ -72,10 +72,7 @@ test('stale ancestor ppid reused by our child no longer protects it', async () =
   }
   const rows = reusedTable();
   const { deps } = harness(rows);
-  const asyncResult = await vk.verifiedKill(
-    { targets: [rows[2]], tree: true, selfPid: 300 },
-    deps,
-  );
+  const asyncResult = await vk.verifiedKill({ targets: [rows[2]], tree: true, selfPid: 300 }, deps);
   assert.deepEqual(asyncResult.killed, [8244, 7080]);
   // The real parent below the stale link is still protected.
   assert.equal(stop(rows, 200).outcome.why, 'protected-pid');
