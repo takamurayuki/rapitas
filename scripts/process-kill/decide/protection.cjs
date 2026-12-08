@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const { normExe } = require('./identity.cjs');
+const { normExe, bornNotBefore } = require('./identity.cjs');
 
 /** Never killed, even when their identity matches: they were the 2026-11-27 casualties. */
 const ALWAYS_PROTECTED_NAMES = new Set([
@@ -27,6 +27,8 @@ const ALWAYS_PROTECTED_NAMES = new Set([
 /** conhost is protected when it belongs to the user's shell (parent explorer). */
 const CONSOLE_HOST_NAMES = new Set(['conhost']);
 
+const birthKnown = (row) => /^\d+$/.test(row.birth);
+
 /**
  * PIDs of the ancestors of `pid`, which the caller must never stop.
  *
@@ -38,8 +40,13 @@ function ancestorsOf(byPid, pid) {
   const out = new Set();
   let cur = byPid.get(pid);
   while (cur && cur.ppid > 0 && !out.has(cur.ppid)) {
+    const parent = byPid.get(cur.ppid);
+    // NOTE: ppid survives the parent's exit, so a "parent" born after its child
+    // only reuses the PID (task 1858: our own cmd.exe). Stop only when both
+    // births are known; an undated link stays protected.
+    if (parent && birthKnown(parent) && birthKnown(cur) && !bornNotBefore(cur, parent)) break;
     out.add(cur.ppid);
-    cur = byPid.get(cur.ppid);
+    cur = parent;
   }
   return out;
 }
