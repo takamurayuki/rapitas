@@ -27,7 +27,31 @@ function readRows(data: Record<string, unknown>): VerifyStageRow[] {
 // A line break inside a reason would split the marker into two log lines.
 const oneLine = (text: string | null) => (text ?? '').replace(/[\r\n]+/g, ' ');
 
-function markerLines(rows: VerifyStageRow[]): string[] {
+/**
+ * Hidden line that makes the verifier's own result read as 「検証役の実行が終了」
+ * rather than 「実行完了」 (log-verifier-result).
+ */
+export const VERIFIER_RUN_MARKER = '[VerifyStage] verifier-run';
+
+const SUCCESS_RESULT = /^\[Result:\s*(completed|success)\b/;
+
+/** Whether the last run in the log shows a success result nothing rewords yet. */
+function lastRunNeedsMarker(logs: string[]): boolean {
+  const lines = logs.flatMap((entry) => entry.split('\n'));
+  let hasResult = false;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].startsWith('[VerifyStage] ')) return false;
+    if (SUCCESS_RESULT.test(lines[i])) hasResult = true;
+    if (/\bStarting execution\b/.test(lines[i])) break;
+  }
+  return hasResult;
+}
+
+/**
+ * @param rows - Stage runs in start order / 開始順の段の一覧
+ * @returns The fixed-form log lines; none without stages / 段の行
+ */
+export function verifyStageMarkerLines(rows: VerifyStageRow[]): string[] {
   if (rows.length === 0) return [];
   const lines = [`[VerifyStage] heading run=${rows[0].stageRunId}`];
   for (const row of rows) {
@@ -42,19 +66,34 @@ function markerLines(rows: VerifyStageRow[]): string[] {
 }
 
 /**
- * Appends the stage lines the log does not have yet.
+ * Appends the stage lines the log does not have yet. While a verifier run is
+ * still busy, its printed result is also marked — the stages may not have
+ * arrived yet, or could not be read.
  *
  * @param data - Raw status payload / 生のステータスレスポンス
- * @returns State updater, or null when the response carries no stages / 段がなければnull
+ * @param rolledOver - First response of a new execution / 実行が切り替わった回
+ * @returns State updater, or null when there can be nothing to add / 追加がなければnull
  */
 export function appendVerifyStageLines(
   data: Record<string, unknown>,
+  rolledOver = false,
 ): ((prev: ExecutionStreamState) => ExecutionStreamState) | null {
-  const lines = markerLines(readRows(data));
-  if (lines.length === 0) return null;
+  const stageLines = verifyStageMarkerLines(readRows(data));
+  // Without output of its own (none yet, or the response that switched runs) the
+  // last run in the log is still an earlier one.
+  const busy =
+    !rolledOver &&
+    data.sessionMode === 'workflow-verifier' &&
+    data.executionStatus === 'running' &&
+    Number(data.outputLength) > 0;
+  if (stageLines.length === 0 && !busy) return null;
   return (prev) => {
     const seen = new Set(prev.logs.flatMap((entry) => entry.split('\n')));
-    const fresh = lines.filter((line) => !seen.has(line));
+    const fresh = stageLines.filter((line) => !seen.has(line));
+    // Not deduplicated against the whole log: every verifier run needs its own.
+    if (busy && fresh.length === 0 && lastRunNeedsMarker(prev.logs)) {
+      fresh.push(VERIFIER_RUN_MARKER);
+    }
     if (fresh.length === 0) return prev;
     return { ...prev, logs: trimLogs([...prev.logs, `${fresh.join('\n')}\n`]) };
   };

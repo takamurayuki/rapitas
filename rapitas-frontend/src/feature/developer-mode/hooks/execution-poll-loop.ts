@@ -86,11 +86,11 @@ export async function executePoll(
     // task's history in one scroll).
     const newExecutionId =
       typeof data.executionId === 'number' ? (data.executionId as number) : null;
-    if (
+    const rolledOver =
       newExecutionId !== null &&
       refs.lastExecutionIdRef.current !== null &&
-      newExecutionId !== refs.lastExecutionIdRef.current
-    ) {
+      newExecutionId !== refs.lastExecutionIdRef.current;
+    if (rolledOver) {
       logger.info(
         'Phase rollover detected: new executionId',
         newExecutionId,
@@ -177,7 +177,7 @@ export async function executePoll(
 
     // After the output diff and before the status dispatch, so the stages land
     // between the agent's last words and the completion line.
-    const addStageLines = appendVerifyStageLines(data);
+    const addStageLines = appendVerifyStageLines(data, rolledOver);
     if (addStageLines) setState(addStageLines);
 
     // NOTE: Absorb race after continuation: temporarily ignore terminal status

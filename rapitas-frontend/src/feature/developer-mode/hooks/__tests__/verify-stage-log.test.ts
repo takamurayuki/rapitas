@@ -46,7 +46,9 @@ function makeHarness() {
     await executePoll(1, refs, cursor, setState, () => {});
   };
   const messages = () => transformLogsToSimple(state.logs).map((e) => e.message);
-  return { poll, messages, getState: () => state };
+  /** Logs restored on page load, before the first poll. */
+  const seed = (logs: string[]) => setState({ ...state, logs });
+  return { poll, seed, messages, getState: () => state };
 }
 
 const row = (stage: string, result: string | null, extra: Record<string, unknown> = {}) => ({
@@ -157,5 +159,52 @@ describe('execution log — post-verify stages', () => {
     const raw = h.getState().logs.join('');
     expect(raw).toContain('検証フェーズが完了しました');
     expect(raw).not.toContain('[VerifyStage]');
+  });
+
+  const resultChunk = 'Starting execution\n[Result: completed (12.0s)]\n';
+  const withOutput = { output: resultChunk, outputLength: resultChunk.length, executionId: 5 };
+
+  // Also what an unreadable stage list looks like: still running, no rows.
+  it('a running verifier with no stage yet never shows 実行完了', async () => {
+    const h = makeHarness();
+    await h.poll(verifier('running', [], withOutput));
+    expect(h.messages().join('\n')).not.toContain('実行完了');
+    expect(h.messages()).toContain('検証役の実行が終了 - 12.0s');
+  });
+
+  it('a restored log is reworded while the post-verify work runs', async () => {
+    const h = makeHarness();
+    h.seed([resultChunk]);
+    await h.poll(verifier('running', [], { outputLength: resultChunk.length, executionId: 5 }));
+    expect(h.messages().join('\n')).not.toContain('実行完了');
+  });
+
+  it('a verifier without output yet leaves the previous run worded as before', async () => {
+    const h = makeHarness();
+    h.seed([resultChunk]);
+    await h.poll(verifier('running', [], { outputLength: 0, executionId: 6 }));
+    expect(h.messages()).toContain('実行完了 - 12.0s');
+  });
+
+  it('the poll that switches runs does not reword the previous one', async () => {
+    const h = makeHarness();
+    h.seed([resultChunk]);
+    const implementer = { ...verifier('running', []), sessionMode: 'workflow-implementer' };
+    await h.poll({ ...implementer, executionId: 4 });
+    await h.poll(verifier('running', [], { outputLength: 900, executionId: 5 }));
+    expect(h.messages()).toContain('実行完了 - 12.0s');
+  });
+
+  it('a second verifier run is reworded too, once per run', async () => {
+    const h = makeHarness();
+    await h.poll(verifier('running', [], withOutput));
+    const second = { ...withOutput, executionId: 6, outputLength: resultChunk.length };
+    await h.poll(verifier('running', [], { ...second, output: '' }));
+    await h.poll(verifier('running', [], second));
+    // A repeat carries no new output past the offset.
+    await h.poll(verifier('running', [], { ...second, output: '' }));
+    expect(h.messages().join('\n')).not.toContain('実行完了');
+    const markers = h.getState().logs.join('').split('[VerifyStage] verifier-run').length - 1;
+    expect(markers).toBe(2);
   });
 });

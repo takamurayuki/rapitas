@@ -87,6 +87,7 @@ const JA_TEMPLATES: Record<string, string> = {
   'verifyStage.minutes': '{minutes}分{seconds}秒',
   'verifyStage.stoppedAt': '{stage}で停止しました: {reason}',
   'verifyStage.stoppedNoReason': '{stage}で停止しました',
+  'verifyStage.done': '完了',
   'verifyStage.cutOff': '{stage}の途中で途切れました',
   'verifyStage.awaitingCi': 'CI の通過とマージを待っています',
   'verifyStage.verifierRunEnded': '検証役の実行が終了',

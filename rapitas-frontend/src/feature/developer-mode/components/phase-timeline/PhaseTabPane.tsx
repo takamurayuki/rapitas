@@ -30,7 +30,7 @@ import {
 } from './phase-log-search';
 import type { LogScrollControls, LogScrollPosition } from './LogJumpButtons';
 import { fetchExecutionLogLines } from './phase-log-fetch';
-import { buildRunLogLines } from './run-log';
+import { appendMissingLines, buildRunLogLines, useVerifyStageLines } from './run-log';
 
 // Re-exported: callers imported these from this file before the split.
 export { buildSearchMatcher, type SearchOpts } from './phase-log-search';
@@ -59,6 +59,8 @@ export interface PhaseTabPaneProps {
   /** Real-time SSE lines for the CURRENT execution (sliced from its start
    * banner by the parent) — null when this iteration is not live. */
   liveLogLines: string[] | null;
+  /** Set on the latest verifier iteration, whose post-verify stages follow its log. */
+  verifyTaskId?: number | null;
   /** Receives the pane's scroll actions for the tab-row jump buttons. */
   scrollControlsRef?: React.MutableRefObject<LogScrollControls | null>;
   /** Reports whether the pane is at its top / bottom. */
@@ -74,6 +76,7 @@ export interface PhaseTabPaneProps {
  * @param onMatchCount - Occurrence-count reporter for the header / ヒット数通知
  * @param isLive - Whether this iteration is running / 実行中かどうか
  * @param liveLogLines - Real-time lines while running / ライブログ行
+ * @param verifyTaskId - Task of the latest verifier iteration / 最新の検証の反復ならタスクID
  */
 export function PhaseTabPane({
   iteration,
@@ -84,6 +87,7 @@ export function PhaseTabPane({
   onMatchCount,
   isLive,
   liveLogLines,
+  verifyTaskId = null,
   scrollControlsRef,
   onScrollPosition,
 }: PhaseTabPaneProps) {
@@ -167,7 +171,11 @@ export function PhaseTabPane({
     const at = startIdx >= 0 ? startIdx + 1 : 0;
     return [...logs.slice(0, at), `Model: ${iteration.modelName}`, ...logs.slice(at)];
   }, [fetchedLogs, isLive, liveLogLines, iteration.modelName, iteration.runs, t]);
-  const entries = useMemo(() => transformLogsToSimple(rawLogs, tLog), [rawLogs, tLog]);
+  const verifyLines = useVerifyStageLines(verifyTaskId, iteration);
+  const entries = useMemo(
+    () => transformLogsToSimple(appendMissingLines(rawLogs, verifyLines), tLog),
+    [rawLogs, verifyLines, tLog],
+  );
 
   const matcher = useMemo(
     () => buildSearchMatcher(searchQuery, searchOpts),

@@ -38,6 +38,14 @@ export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
 
   return [
     {
+      pattern: /^\[VerifyStage\] verifier-run\b/,
+      transform: () => ({ category: 'hidden', message: '' }),
+    },
+    {
+      pattern: /^\[VerifyStage\] done\b/,
+      transform: () => ({ category: 'success', message: t('verifyStage.done'), iconName: 'Check' }),
+    },
+    {
       pattern: /^\[VerifyStage\] heading\b/,
       transform: () => ({
         category: 'progress',

@@ -896,6 +896,7 @@
         "minutes": "{minutes}m {seconds}s",
         "stoppedAt": "Stopped at {stage}: {reason}",
         "stoppedNoReason": "Stopped at {stage}",
+        "done": "Completed",
         "cutOff": "Cut off during {stage}",
         "awaitingCi": "Waiting for CI to pass and the merge",
         "verifierRunEnded": "Verifier run ended",

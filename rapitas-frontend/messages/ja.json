@@ -5631,6 +5631,7 @@
         "minutes": "{minutes}分{seconds}秒",
         "stoppedAt": "{stage}で停止しました: {reason}",
         "stoppedNoReason": "{stage}で停止しました",
+        "done": "完了",
         "cutOff": "{stage}の途中で途切れました",
         "awaitingCi": "CI の通過とマージを待っています",
         "verifierRunEnded": "検証役の実行が終了",
