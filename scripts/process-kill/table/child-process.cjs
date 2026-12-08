@@ -31,4 +31,14 @@ function bindChildProcess(impl) {
   boundChildProcess = impl || null;
 }
 
-module.exports = { childProcess, bindChildProcess };
+/**
+ * The function a call would run now (bound or real).
+ *
+ * @param {'spawn' | 'spawnSync' | 'execFile'} name - Function name / 関数名
+ * @returns {Function} Implementation / 実体
+ */
+function currentImpl(name) {
+  return pick(name);
+}
+
+module.exports = { childProcess, bindChildProcess, currentImpl };

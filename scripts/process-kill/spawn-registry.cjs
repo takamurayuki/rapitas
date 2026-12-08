@@ -41,7 +41,7 @@ function readIdentityBatched(pid, deps = {}) {
     const timer = setTimeout(() => {
       if (batch === current) batch = null;
       const pids = [...current.pids];
-      read({ pids, timeoutMs: READ_TIMEOUT_MS }).then(
+      read({ pids, timeoutMs: READ_TIMEOUT_MS, identity: true }).then(
         (t) => {
           const rows = new Map((t.rows || []).map((r) => [r.pid, r]));
           for (const w of current.waiters) {
