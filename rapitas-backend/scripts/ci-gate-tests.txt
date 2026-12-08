@@ -322,6 +322,7 @@ services/workflow/repair-cause.claim-unreadable.test.ts
 services/workflow/plan-decision/plan-decision-judge-input.test.ts
 services/agents/verification/unresolved-review-findings.test.ts
 services/workflow/jury-wait/jury-wait-resume.test.ts
+services/agents/process-kill/__tests__/identity-reader-wiring.test.ts
 services/agents/verification/verifier-material/finding-references.test.ts
 services/agents/verification/verifier-material/excerpt.test.ts
 services/agents/verification/verifier-material/collect-verifier-material.test.ts
