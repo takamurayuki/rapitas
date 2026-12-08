@@ -9,6 +9,7 @@
 import { createLogger } from '../../config/logger';
 import { isApiRecoveryMode } from './api-recovery-mode';
 import { markWarmupComplete, markWarmupStage } from './startup-readiness';
+import { completeWarmupThenSweep } from './startup-after-ready';
 import { workerManager } from '../core/orchestrator-instance';
 import { AIOrchestra } from '../workflow/ai-orchestra';
 import { AutoMergeWatcher } from '../workflow/auto-merge-watcher';
@@ -117,7 +118,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['home-state-watcher', () => startHomeStateWatcher()],
     ['preference-candidate-scheduler', () => startPreferenceCandidateScheduler()],
   ]);
-  markWarmupComplete();
+  void completeWarmupThenSweep();
   log.info('Startup warm-up complete');
 };
 

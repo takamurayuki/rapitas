@@ -4,7 +4,10 @@
  * Response shapes of GET /themes/:id/auto-run, split out of useThemeAutoRun.ts
  * (file size). The hook re-exports them, so existing imports are unchanged.
  */
-import type { VerifyReviewState } from '@/components/workflow/viewer/verify-review';
+import type {
+  VerifyReviewState,
+  VerifyStopState,
+} from '@/components/workflow/viewer/verify-review';
 
 export type AutoRunStatus = 'idle' | 'running' | 'paused' | 'stopping';
 
@@ -39,6 +42,8 @@ export interface CurrentTask {
   companions?: ActiveTask[];
   /** Set while the saved verify.md is under review or held (task 1688). */
   verifyReview?: VerifyReviewState;
+  /** Set when the post-verify work stopped partway. */
+  verifyStop?: VerifyStopState;
 }
 
 /** One running task of the theme, head first (task 1552). */
@@ -49,6 +54,8 @@ export interface ActiveTask {
   role: 'head' | 'companion';
   /** This task's own review state (task 1688). */
   verifyReview?: VerifyReviewState;
+  /** This task's own post-verify stop. */
+  verifyStop?: VerifyStopState;
 }
 
 /** How often the task was sent back, and the most recent send-back. */

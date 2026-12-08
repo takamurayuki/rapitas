@@ -19,6 +19,9 @@ import {
 } from '../../services/workflow/conflict-resolution/classify';
 import { isPrOnlyMissing } from '../../services/workflow/publish/pr-only-missing';
 import { listWorkingTreeChanges, readHeadRevision } from './workflow-auto-commit-presave';
+import { traceVerifyStage } from '../../services/workflow/verify-stage/stage-recorder';
+import { publishGuardEnd } from '../../services/workflow/verify-stage/stage-ends';
+import { gateEnd } from '../../services/workflow/verify-stage/staged-gate';
 
 const log = createLogger('routes:workflow:auto-commit:publish-guard');
 
@@ -68,6 +71,18 @@ async function typeConflicts(
   }
 }
 
+/** What the guard needs to sync and re-verify. */
+interface PublishGuardInput {
+  taskId: number;
+  gitCwd: string;
+  baseBranch: string;
+  sessionId?: number;
+  verifiedRevision: string | null;
+  verdict: 'pass' | 'fail' | 'unknown';
+  /** Head branch of the PR; without it the PR-only exception never applies. */
+  branchName?: string | null;
+}
+
 /**
  * Merge origin/<base> into the task branch and re-verify the final code when
  * the merge changed anything. Withholds publication on unresolved conflicts,
@@ -78,16 +93,12 @@ async function typeConflicts(
  * @param p - Task, worktree, base branch, session and the HEAD the gate verified / 入力
  * @returns Whether HEAD may be published, with the sync and verification facts / 結果
  */
-export async function syncAndReverifyBeforePublish(p: {
-  taskId: number;
-  gitCwd: string;
-  baseBranch: string;
-  sessionId?: number;
-  verifiedRevision: string | null;
-  verdict: 'pass' | 'fail' | 'unknown';
-  /** Head branch of the PR; without it the PR-only exception never applies. */
-  branchName?: string | null;
-}): Promise<PublishGuardResult> {
+export function syncAndReverifyBeforePublish(p: PublishGuardInput): Promise<PublishGuardResult> {
+  // The whole guard is one stage, so even an early refusal carries a stage name.
+  return traceVerifyStage(p.taskId, 'base_sync', () => guardPublication(p), publishGuardEnd);
+}
+
+async function guardPublication(p: PublishGuardInput): Promise<PublishGuardResult> {
   const { taskId, gitCwd, baseBranch } = p;
   // The gate verified the WORKING TREE; a push publishes HEAD. Anything left
   // uncommitted or untracked after the gate (the verifier CLI is still alive
@@ -194,7 +205,12 @@ export async function syncAndReverifyBeforePublish(p: {
       },
       '[Workflow] base sync moved HEAD — re-running the verification gate on the final code',
     );
-    const regate = await runVerificationGate(taskId, gitCwd, p.sessionId);
+    const regate = await traceVerifyStage(
+      taskId,
+      'reverification_gate',
+      () => runVerificationGate(taskId, gitCwd, p.sessionId),
+      gateEnd,
+    );
     out.reverified = true;
     out.verdict = regate.verdict;
     if (!regate.ok) {

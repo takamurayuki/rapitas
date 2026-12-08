@@ -2,7 +2,7 @@
  * verify-review-stage
  *
  * Tells the UI which part of the post-verify work a task is in: the independent
- * diff review, or the checks and publication that follow a passed review.
+ * diff review, or the stage of the checks and publication that follow it.
  * Display only — the dispatchers keep reading verify-review-pending.ts, whose
  * `pending` covers both parts.
  *
@@ -10,8 +10,12 @@
  * decision together with the pending state it qualifies.
  */
 
-/** `pending` = diff review running, `checking` = review passed, final checks running. */
-export type VerifyReviewDisplay = 'pending' | 'checking' | 'held';
+import { hasTrackedPublication } from './publish/publication-activity';
+import { currentVerifyStage } from './verify-stage/stage-recorder';
+import { STAGE_DISPLAY, type VerifyStageDisplay } from './verify-stage/stage-types';
+
+/** `pending` = diff review, `checking` / `syncing` / `publishing` = what follows it. */
+export type VerifyReviewDisplay = VerifyStageDisplay | 'held';
 
 const decided = new Set<number>();
 
@@ -38,14 +42,20 @@ export function clearVerifyReviewDecided(taskId: number): void {
  *
  * @param taskId - Task id / タスクID
  * @param gate - Gate from readVerifyReviewGate / 審査の判定
- * @returns `checking` when the review already passed, else the gate / 表示用の状態
+ * @returns The running stage's value, else `checking` between stages / 表示用の状態
  */
 export function toVerifyReviewDisplay(
   taskId: number,
   gate: 'pending' | 'held' | null,
 ): VerifyReviewDisplay | null {
-  if (gate === 'pending' && decided.has(taskId)) return 'checking';
-  return gate;
+  if (gate === 'held') return gate;
+  const stage = currentVerifyStage(taskId);
+  if (stage) return STAGE_DISPLAY[stage];
+  // A running publication is past the review, whether or not a jury ran for it
+  // (retries, zero-diff saves) and also past verify_done, where the gate is gone.
+  if (hasTrackedPublication(taskId)) return 'checking';
+  if (gate === 'pending') return decided.has(taskId) ? 'checking' : 'pending';
+  return null;
 }
 
 /** Clear every remembered decision (tests only). */
