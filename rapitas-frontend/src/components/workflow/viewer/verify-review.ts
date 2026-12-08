@@ -36,6 +36,17 @@ export function effectiveVerifyReview(
   return review ?? null;
 }
 
+/**
+ * Whether the review state is a stage AFTER the diff review passed. Verification
+ * itself is over by then: the stages that follow deliver the verified work.
+ *
+ * @param review - Review state / 審査状態
+ * @returns true for the final checks, the develop sync and the push / PR / 差分レビュー後の段ならtrue
+ */
+export function isPastDiffReview(review: VerifyReviewState | null | undefined): boolean {
+  return review === 'checking' || review === 'syncing' || review === 'publishing';
+}
+
 // Every automatic stage shares the running hue.
 const RUNNING_TONE = {
   badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
