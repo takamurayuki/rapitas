@@ -94,8 +94,9 @@ export async function parkForDecisionQuestion(
     });
     if (updated.count !== 1) return { outcome: 'cas_missed' };
 
-    const key = { taskId_fileType: { taskId, fileType: 'question' } };
-    const previous = await tx.workflowFile.findUnique({ where: key });
+    // The key is spelled inside each `where` so tests/schema/prisma-unique-writes can check it.
+    const questionFile = { taskId, fileType: 'question' };
+    const previous = await tx.workflowFile.findUnique({ where: { taskId_fileType: questionFile } });
     if (previous) {
       await tx.workflowFileVersion.create({
         data: {
@@ -108,8 +109,8 @@ export async function parkForDecisionQuestion(
       });
     }
     await tx.workflowFile.upsert({
-      where: key,
-      create: { taskId, fileType: 'question', ...body },
+      where: { taskId_fileType: questionFile },
+      create: { ...questionFile, ...body },
       update: body,
     });
     await tx.workflowTransition.create({
