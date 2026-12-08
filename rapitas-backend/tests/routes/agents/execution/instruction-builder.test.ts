@@ -166,6 +166,21 @@ describe('buildFullInstruction — workflowDisabled（ワークフロー無効�
     expect(out).toContain('ワークフロー無効モード');
   });
 
+  test('無効モードの指示に自己検証と申告の手順がある', () => {
+    const out = buildFullInstruction({ taskTitle: 'T', taskId: 605, workflowDisabled: true });
+    const run = out.indexOf('POST http://127.0.0.1:3001/workflow/tasks/605/run-verification');
+    const save = out.indexOf('--data-binary @.wf-verify.md');
+    expect(run).toBeGreaterThan(-1);
+    expect(save).toBeGreaterThan(run); // 自己検証の後に保存する
+    expect(out).toContain('pollUrl');
+    expect(out).toContain('claimTemplate');
+    expect(out).toContain('claimTemplateReason');
+    expect(out).toContain('```json:verify-claim');
+    expect(out).toContain('`# 検証レポート` の見出しの後');
+    expect(out).toContain('\n# 検証レポート\n');
+    expect(out).toContain('実行中はコードを書き換えないでください');
+  });
+
   test('workflowDisabled=false（デフォルト）では注入されない', () => {
     const out = buildFullInstruction({
       taskTitle: 'T',
