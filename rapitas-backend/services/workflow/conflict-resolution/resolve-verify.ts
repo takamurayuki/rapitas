@@ -9,6 +9,7 @@
 
 import { posix } from 'path';
 import { createLogger } from '../../../config/logger';
+import { runBaseSyncGate } from '../verify-stage/staged-gate';
 
 const log = createLogger('workflow:resolve-verify');
 
@@ -35,10 +36,7 @@ export interface ResolveVerifyDeps {
 }
 
 const defaultDeps: ResolveVerifyDeps = {
-  runGate: async (taskId, cwd, sessionId) => {
-    const { runVerificationGate } = await import('../../agents/verification/verification-gate');
-    return (await runVerificationGate(taskId, cwd, sessionId)).ok;
-  },
+  runGate: runBaseSyncGate,
   runGrep: async (args, cwd) => {
     const proc = Bun.spawn(['git', ...args], { cwd, stdout: 'pipe', stderr: 'ignore' });
     const stdout = await new Response(proc.stdout).text();

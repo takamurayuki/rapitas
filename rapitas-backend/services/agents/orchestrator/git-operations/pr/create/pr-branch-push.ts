@@ -8,6 +8,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createLogger } from '../../../../../../config/logger';
+import { traceCurrentVerifyStage } from '../../../../../workflow/verify-stage/stage-recorder';
 import { annotatePushError } from './push-failure-output';
 import { isBranchAlreadyPublished } from './remote-branch-head';
 
@@ -50,7 +51,11 @@ function isNonFastForwardError(message: string): boolean {
  * @throws Non-divergence push failures (auth, network, hook), masked and carrying `pushOutput`. /
  *         分岐以外の push 失敗は伏せ字済みの例外にして送出。
  */
-export async function pushBranchForPr(cwd: string, branch: string): Promise<string> {
+export function pushBranchForPr(cwd: string, branch: string): Promise<string> {
+  return traceCurrentVerifyStage('push', () => pushOrRename(cwd, branch));
+}
+
+async function pushOrRename(cwd: string, branch: string): Promise<string> {
   // Only the PR is missing: pushing again would just re-run the hook (task 1862).
   if (await isBranchAlreadyPublished(cwd, branch)) {
     logger.info(`[createPullRequest] origin/${branch} already has this commit — skipping push`);

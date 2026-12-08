@@ -9,7 +9,7 @@ import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { createLogger } from '@/lib/logger';
 import { useDeveloperModeConfig } from './useDeveloperModeConfig';
 import { useAgentExecutionActions } from './useAgentExecutionActions';
-import { isPhaseAutoAdvancing } from './execution-poll-completion';
+import { markRestoredOutput, readRestoredRun } from './execution-poll-verifier-completion';
 import { useExecutionStateRecheck } from './useExecutionStateRecheck';
 
 const logger = createLogger('useDeveloperMode');
@@ -165,8 +165,8 @@ export function useDeveloperMode(taskId: number) {
       // between two phases read the single just-finished row as a genuine
       // completion: the completed badge, Reset button, and "PRを開く" button
       // all appeared before the task had actually finished.
-      const isStillAdvancing =
-        statusData.executionStatus === 'completed' && isPhaseAutoAdvancing(statusData);
+      // A verifier row is only complete once the server's verdict says so.
+      const { status, isStillAdvancing } = readRestoredRun(statusData);
 
       if (
         statusData.executionStatus === 'running' ||
@@ -206,10 +206,10 @@ export function useDeveloperMode(taskId: number) {
         // Display interrupted state as idle (treat as non-running after server restart)
         setIsExecuting(false);
         setExecutionStatus('idle');
-      } else if (statusData.executionStatus === 'completed') {
+      } else if (status === 'completed') {
         setIsExecuting(false);
         setExecutionStatus('completed');
-      } else if (statusData.executionStatus === 'failed') {
+      } else if (status === 'failed') {
         setIsExecuting(false);
         setExecutionStatus('failed');
       }
@@ -224,9 +224,9 @@ export function useDeveloperMode(taskId: number) {
       // fire for them.
       const success = isStillAdvancing
         ? undefined
-        : statusData.executionStatus === 'completed'
+        : status === 'completed'
           ? true
-          : statusData.executionStatus === 'failed'
+          : status === 'failed'
             ? false
             : undefined;
 
@@ -235,7 +235,7 @@ export function useDeveloperMode(taskId: number) {
         sessionId: statusData.sessionId,
         executionId: statusData.executionId,
         message: t('stateRestored'),
-        output: fullOutput,
+        output: markRestoredOutput(statusData, fullOutput),
         waitingForInput: statusData.waitingForInput,
         question: statusData.question,
         error: statusData.errorMessage || undefined,

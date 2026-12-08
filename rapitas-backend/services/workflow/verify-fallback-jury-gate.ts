@@ -32,6 +32,8 @@ import {
 } from './jury-review-run';
 import { completionSeats } from './jury-completion-seats';
 import { applyFallbackFail } from './verify-fallback-jury-fail';
+import { traceVerifyStage } from './verify-stage/stage-recorder';
+import { markVerifyReviewDecided } from './verify-review-stage';
 
 /** Same title shape verify-completion-gate.ts uses to skip the jury for conflict fixes. */
 const CONFLICT_RESOLUTION_TITLE_RE = /^PR #\d+ の競合を解消/;
@@ -96,6 +98,7 @@ async function runGateLocked(params: {
     .findUnique({ where: { id: taskId }, select: { title: true, githubPrId: true } })
     .catch(() => null);
   if (task?.githubPrId != null && CONFLICT_RESOLUTION_TITLE_RE.test(task.title ?? '')) {
+    markVerifyReviewDecided(taskId);
     return { stop: false, skipped: 'conflict_resolution' };
   }
 
@@ -139,7 +142,10 @@ async function runGateLocked(params: {
           criteriaRevision,
         })))
       : null;
-  if (done?.outcome === 'passed') return { stop: false, skipped: 'already_reviewed' };
+  if (done?.outcome === 'passed') {
+    markVerifyReviewDecided(taskId);
+    return { stop: false, skipped: 'already_reviewed' };
+  }
   if (done?.outcome === 'stopped') {
     // This exact artifact + diff was already rejected and the rejection was
     // acted on; it owns the next step. Report the live status, never commit.
@@ -155,7 +161,16 @@ async function runGateLocked(params: {
   // design 4.5.1); the identifiers the run records are read after the lock.
   return withJuryRun(
     { taskId, source: 'cli_epilogue' },
-    (run) => reviewAndApplyLocked({ ...params, worktreePath }, run),
+    (run) =>
+      traceVerifyStage(
+        taskId,
+        'diff_review',
+        () => reviewAndApplyLocked({ ...params, worktreePath }, run),
+        // A null outcome is a verdict that was discarded as stale.
+        ({ seen }) => ({
+          result: seen.outcome === 'passed' ? 'passed' : seen.outcome ? 'stopped' : 'skipped',
+        }),
+      ),
     async () => ({
       stop: true,
       phaseStatus: await liveStatus(taskId, currentWfStatus),

@@ -1,0 +1,111 @@
+/**
+ * phase-timeline/run-log/useVerifyStageLines
+ *
+ * The lines the stored log of a verifier iteration does not have: its post-verify
+ * stages and where the run stands according to the server's verdict. Not
+ * responsible for judging completion (backend) or wording (log-patterns).
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { API_BASE_URL } from '@/utils/api';
+import { IDLE_POLL_LIMIT } from '../../../hooks/execution-poll-verifier-completion';
+import {
+  readRows,
+  readVerdict,
+  verdictLines,
+  verifierRunLine,
+  verifyStageMarkerLines,
+} from '../../../hooks/execution-poll-verify-stages';
+import type { PhaseIteration } from '../../../hooks/usePhaseTimeline';
+
+const RETRY_MS = 2000;
+// Past the end of any output: only the status and the stages are wanted.
+const NO_OUTPUT = Number.MAX_SAFE_INTEGER;
+const BUSY = new Set(['running', 'pending', 'waiting_for_input']);
+
+interface Snapshot {
+  key: string;
+  data: Record<string, unknown>;
+}
+
+// The response describes the task's latest run; stages and verdict are of the one asked for.
+const asRun = (data: Record<string, unknown>, executionId: number) => ({ ...data, executionId });
+
+/** Whether another read could still change what is shown, and if it is bounded. */
+function pollAgain(data: Record<string, unknown>, executionId: number, idle: number): boolean {
+  const verdict = readVerdict(asRun(data, executionId));
+  if (verdict.state !== 'checking') return false;
+  const running = data.executionId === executionId && BUSY.has(String(data.executionStatus));
+  return running || verdict.live || !verdict.readable || idle < IDLE_POLL_LIMIT;
+}
+
+function linesFor(data: Record<string, unknown>, executionId: number, failed: boolean): string[] {
+  const run = asRun(data, executionId);
+  const proven =
+    (data.verifyCompletion as { executionId?: unknown } | null | undefined)?.executionId ===
+    executionId;
+  const closing = verdictLines(run).filter(
+    // A failed iteration is not being checked any more.
+    (line) => !(failed && line.startsWith('[VerifyStage] checking')),
+  );
+  const stages = proven ? verifyStageMarkerLines(readRows(run)) : [];
+  return [verifierRunLine(executionId), ...stages, ...closing];
+}
+
+/**
+ * @param taskId - Task of a verifier iteration, null for other phases / 対象でなければnull
+ * @param iteration - The shown iteration / 表示中の反復
+ * @returns Lines to add after the stored log / 保存ログの後に足す行
+ */
+export function useVerifyStageLines(taskId: number | null, iteration: PhaseIteration): string[] {
+  const executionId = Math.max(0, ...iteration.executionIds);
+  const failed = iteration.status === 'failed';
+  const key = `${taskId}:${executionId}`;
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+
+  useEffect(() => {
+    if (taskId === null) return;
+    let cancelled = false;
+    let idle = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      // Unreadable is not finished: keep the last snapshot and ask again.
+      let again = true;
+      try {
+        const res = await fetch(
+          `${API_BASE_URL}/tasks/${taskId}/execution-status?outputOffset=${NO_OUTPUT}&verifyExecutionId=${executionId}`,
+        );
+        if (res.ok) {
+          const data = (await res.json()) as Record<string, unknown>;
+          if (cancelled) return;
+          setSnapshot({ key, data });
+          again = pollAgain(data, executionId, ++idle);
+        }
+      } catch {
+        // Same as above.
+      }
+      if (!cancelled && again) timer = setTimeout(() => void read(), RETRY_MS);
+    };
+    void read();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [taskId, executionId, key, iteration.status, iteration.logLineCount]);
+
+  return useMemo(() => {
+    if (taskId === null) return [];
+    // Not read yet is the same as nothing proven.
+    return linesFor(snapshot?.key === key ? snapshot.data : {}, executionId, failed);
+  }, [taskId, executionId, key, failed, snapshot]);
+}
+
+/**
+ * @param logs - Log entries, possibly several lines each / ログの配列
+ * @param extra - Lines to add / 足す行
+ * @returns The log followed by the lines it does not already have / 重複を除いた連結
+ */
+export function appendMissingLines(logs: string[], extra: string[]): string[] {
+  if (extra.length === 0) return logs;
+  const seen = new Set(logs.flatMap((entry) => entry.split('\n')));
+  return [...logs, ...extra.filter((line) => !seen.has(line))];
+}
