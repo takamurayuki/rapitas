@@ -39,6 +39,8 @@ export function createFakeDb() {
   const state = {
     task: {} as Record<string, unknown>,
     plan: null as string | null,
+    /** Question bodies saved inside the pause transaction, oldest first. */
+    questions: [] as string[],
     userSettings: null as Record<string, unknown> | null,
     transitions: [] as FakeTransition[],
     queueItems: [] as { status: string }[],
@@ -55,11 +57,13 @@ export function createFakeDb() {
       parentId: null,
       workflowStatus: 'plan_created',
       status: 'in-progress',
+      createdAt: new Date(500),
       updatedAt: new Date(1000),
       themeId: null,
       forbiddenChangeOverride: false,
     };
     state.plan = null;
+    state.questions = [];
     state.userSettings = null;
     state.transitions = [];
     state.queueItems = [];
@@ -123,7 +127,13 @@ export function createFakeDb() {
     workflowFile: {
       findFirst: async () =>
         state.plan === null ? null : { content: state.plan, updatedAt: new Date(1500) },
+      findUnique: async () => null,
+      upsert: async (args: { create: { content: string } }) => {
+        state.questions.push(args.create.content);
+        return {};
+      },
     },
+    workflowFileVersion: { create: async () => ({}) },
     workflowTransition: {
       findFirst: async (args: { where: Where }) => match(args.where)[0] ?? null,
       findMany: async (args: { where: Where; orderBy?: unknown }) => match(args.where),

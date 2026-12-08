@@ -138,9 +138,13 @@ export async function maybeAutoApprovePlan(
   const decisions = await evaluatePlanDecisions(taskId);
   if (decisions.status !== 'pass') {
     const stopped = () => getTaskExecutionCancellationVersion(taskId) !== cancellationVersion;
+    // A failed write leaves nothing behind; the runner raises it again.
     const asked =
       decisions.status !== 'hold' &&
-      (await raiseDecisionQuestion(taskId, decisions, task, stopped));
+      (await raiseDecisionQuestion(taskId, decisions, stopped).catch((err) => {
+        log.warn({ err, taskId }, '[plan-auto-approve] decision question could not be saved');
+        return false;
+      }));
     return { newStatus: asked ? 'awaiting_question' : 'plan_created', autoApproved: false };
   }
   // A version grown past the first approved one is carved out, not approved (task 1622).

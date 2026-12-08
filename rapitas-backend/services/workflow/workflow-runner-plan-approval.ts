@@ -7,11 +7,86 @@
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
-import { isTaskExecutionLocked } from '../agents/task-execution-lock';
+import {
+  getTaskExecutionCancellationVersion,
+  isTaskExecutionLocked,
+} from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
-import { shouldAutoApprovePlan } from './workflow-runner-item-helpers';
+import { shouldAutoApprovePlan, type BlockedPlan } from './workflow-runner-item-helpers';
 
 const log = createLogger('workflow-runner');
+
+type QueueWriter = {
+  updateStatus(id: number, status: string, extra?: { currentPhase?: string }): Promise<unknown>;
+};
+type Item = { id: number; taskId: number };
+type Broadcast = (itemId: number, taskId: number, event: string, phase: string) => void;
+
+const readTask = (taskId: number) =>
+  prisma.task.findUnique({
+    where: { id: taskId },
+    select: { workflowStatus: true, updatedAt: true },
+  });
+
+/** Hand the item back for a question already on the task: it is not an approval wait. */
+async function leaveForQuestion(queue: QueueWriter, item: Item, broadcast: Broadcast) {
+  await queue.updateStatus(item.id, 'queued', { currentPhase: 'awaiting_question' });
+  broadcast(item.id, item.taskId, 'execution_requeued', 'awaiting_question');
+  return 'break' as const;
+}
+
+/**
+ * Wait for a person's approval. When a question is already on the task, the guarded
+ * writer requeues the item instead (atomically); the read here only picks the event.
+ */
+async function waitForApproval(queue: QueueWriter, item: Item, broadcast: Broadcast) {
+  await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
+  const asked = (await readTask(item.taskId))?.workflowStatus === 'awaiting_question';
+  const [event, phase] = asked
+    ? ['execution_requeued', 'awaiting_question']
+    : ['waiting_approval', 'plan_created'];
+  broadcast(item.id, item.taskId, event, phase);
+  return 'break' as const;
+}
+
+/**
+ * Ask the operator about a plan the decision check blocked (task 1870). A write
+ * failure is thrown on to the item's retry path, never turned into an approval wait.
+ */
+async function askAboutBlockedPlan(
+  queue: QueueWriter,
+  item: Item,
+  broadcast: Broadcast,
+  blocked: BlockedPlan,
+  judged: { updatedAt: Date },
+  version: number,
+): Promise<'continue' | 'break'> {
+  const { isManualPlanApprovalHeld } = await import('./plan-auto-approve.policy');
+  if (await isManualPlanApprovalHeld(item.taskId)) return waitForApproval(queue, item, broadcast);
+  if (hasCritiqueInFlight(item.taskId)) {
+    await awaitCriticSettled(item.taskId);
+    return 'continue';
+  }
+  if (isTaskExecutionLocked(item.taskId)) {
+    await queue.updateStatus(item.id, 'queued', { currentPhase: 'plan_created' });
+    broadcast(item.id, item.taskId, 'execution_requeued', 'plan_created');
+    return 'break';
+  }
+  const { raiseDecisionQuestion } = await import('./plan-decision');
+  const stopped = () =>
+    getTaskExecutionCancellationVersion(item.taskId) !== version ||
+    hasCritiqueInFlight(item.taskId);
+  if (await raiseDecisionQuestion(item.taskId, blocked, stopped)) {
+    return leaveForQuestion(queue, item, broadcast);
+  }
+  const now = await readTask(item.taskId);
+  if (now?.workflowStatus === 'awaiting_question') return leaveForQuestion(queue, item, broadcast);
+  const moved =
+    now?.workflowStatus !== 'plan_created' ||
+    now.updatedAt.getTime() !== judged.updatedAt.getTime();
+  if (moved || hasCritiqueInFlight(item.taskId)) return 'continue';
+  return waitForApproval(queue, item, broadcast);
+}
 
 /**
  * Settle one loop pass for a plan_created task.
@@ -22,22 +97,25 @@ const log = createLogger('workflow-runner');
  * @returns 'continue' to re-read the status, 'break' to leave the loop. / ループの次の動き
  */
 export async function settlePlanCreated(
-  queue: {
-    updateStatus(id: number, status: string, extra?: { currentPhase?: string }): Promise<unknown>;
-  },
-  item: { id: number; taskId: number },
-  broadcast: (itemId: number, taskId: number, event: string, phase: string) => void,
+  queue: QueueWriter,
+  item: Item,
+  broadcast: Broadcast,
 ): Promise<'continue' | 'break'> {
+  const version = getTaskExecutionCancellationVersion(item.taskId);
   // NOTE: Read BEFORE the plan is judged: a plan saved while judging moves the
   // task row, and the conditional approval below must then miss (task 1601).
   const judged = await prisma.task.findUnique({
     where: { id: item.taskId },
     select: { updatedAt: true },
   });
-  if (!judged || !(await shouldAutoApprovePlan(item.taskId))) {
-    await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
-    broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
-    return 'break';
+  let blocked = null as BlockedPlan | null;
+  const onBlocked = (evaluation: BlockedPlan) => {
+    blocked = evaluation;
+  };
+  if (!judged || !(await shouldAutoApprovePlan(item.taskId, onBlocked))) {
+    return judged && blocked
+      ? askAboutBlockedPlan(queue, item, broadcast, blocked, judged, version)
+      : waitForApproval(queue, item, broadcast);
   }
   // Task 1622: a version grown past the first approved one is carved out, not approved.
   // The loop drives the planner itself, so no redispatch; held versions wait for a person.
@@ -48,11 +126,7 @@ export async function settlePlanCreated(
   }
   const { evaluatePlanGrowth } = await import('./plan-growth/plan-growth-gate');
   const growth = await evaluatePlanGrowth(item.taskId, { approver: 'system', redispatch: false });
-  if (growth.verdict === 'hold') {
-    await queue.updateStatus(item.id, 'waiting_approval', { currentPhase: 'plan_created' });
-    broadcast(item.id, item.taskId, 'waiting_approval', 'plan_created');
-    return 'break';
-  }
+  if (growth.verdict === 'hold') return waitForApproval(queue, item, broadcast);
   if (growth.verdict !== 'pass') return 'continue';
 
   // NOTE: No await may be added between these two checks and the update below.
