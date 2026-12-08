@@ -20,6 +20,8 @@ mock.module('../role-recommender', () => ({
 
 const { handleSaveFile, handleGetFiles } =
   await import('../../../routes/workflow/handlers/workflow-handlers-files');
+const { handleGetFile } =
+  await import('../../../routes/workflow/handlers/workflow-handlers-file-read');
 const { prepareAgentAndPrompt } = await import('../workflow-orchestrator-agent-prep');
 const { buildGoalAnchor } = await import('../workflow-goal-anchor');
 const { TASK_TOOL_DEFINITIONS } = await import('../../mcp/task-tool-definitions');
@@ -130,6 +132,14 @@ describe('announcing the report body', () => {
     expect(list.report).toMatchObject({ type: 'report', exists: true, content: BODY });
     expect(list.verify).toMatchObject({ type: 'verify', exists: false });
     expect(list.research).toMatchObject({ type: 'research', exists: false });
+  });
+
+  test('serves the whole body at the URL the sections point to', async () => {
+    addTask(1);
+    const long = `HEAD${'c'.repeat(30_000)}TAIL`;
+    await save(1, long);
+    const file = await handleGetFile({ params: { taskId: '1', fileType: 'report' } });
+    expect(file).toMatchObject({ type: 'report', exists: true, content: long });
   });
 
   test.each(['implementer', 'verifier'] as const)(
