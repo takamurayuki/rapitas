@@ -66,7 +66,7 @@ export function evidenceSimilarity(a: string, b: string): number {
 // NOTE: Unmet criterion numbers differ by a character or two, far inside the
 // similarity threshold, so they are compared exactly (verify-claim-criteria.ts).
 function unmetCriteria(finding: string): string {
-  return /unmet-criteria=([\d,]+)/.exec(finding)?.[1] ?? '';
+  return /unmet-criteria=(set-\d+|[\d,]+)/.exec(finding)?.[1] ?? '';
 }
 
 /**

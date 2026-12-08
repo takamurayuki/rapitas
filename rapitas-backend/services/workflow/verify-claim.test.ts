@@ -8,6 +8,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
+import { detectRepeatedReason } from './verify-repeat-reason';
 import { validateVerify } from './phase-output-validator';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
 import { buildClaimTemplate, renderClaimTemplate } from './verify-claim-template';
@@ -392,5 +393,37 @@ describe('validateVerify with criteria rows', () => {
     expect(extractRepeatKey(summary(1))).toContain('unmet-criteria=1;');
     expect(detectRepeatedEvidence(summary(2), [summary(1), summary(1)], 3).cutoff).toBe(false);
     expect(detectRepeatedEvidence(summary(1), [summary(1), summary(1)], 3).cutoff).toBe(true);
+  });
+});
+
+describe('多数の未達条件の反復検知（引用の120文字を超える一覧）', () => {
+  const COUNT = 41;
+  const measured = job({ acceptanceCriteria: Array(COUNT).fill('条件') });
+  const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  const summary = (overall: 'success' | 'failure', unmet: number[]) => {
+    const criteria = upTo(COUNT).map((i) => criterion(i, unmet.includes(i) ? 'unmet' : 'met'));
+    return validateVerify(report(claimBlock({ overall, criteria }), 'x'), undefined, measured)
+      .summary;
+  };
+  /** Both detectors the repair budget runs, after two identical earlier bounces. */
+  const cutoffs = (current: string, prior: string) => [
+    detectRepeatedEvidence(current, [prior, prior], 3).cutoff,
+    detectRepeatedReason(current, [prior, prior]).cutoff,
+  ];
+  const BASE = [...upTo(35), 40];
+
+  describe.each(['failure', 'success'] as const)('overall=%s', (overall) => {
+    test.each([
+      ['末尾の番号が違う', [...upTo(35), 41]],
+      ['末尾に1件増えた', [...BASE, 41]],
+      ['末尾の1件が減った', upTo(35)],
+    ])('別の指摘として打ち切らない: %s', (_label, unmet) => {
+      expect(cutoffs(summary(overall, unmet), summary(overall, BASE))).toEqual([false, false]);
+    });
+
+    test('同じ未達の集合は打ち切る', () => {
+      const same = summary(overall, [...BASE].reverse());
+      expect(cutoffs(same, summary(overall, BASE))).toEqual([true, true]);
+    });
   });
 });

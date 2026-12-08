@@ -5,7 +5,9 @@
  * duplicates are sent back naming the key, and `unmet` forbids a success claim.
  */
 import { describe, expect, test } from 'bun:test';
-import { judgeCriteria } from './verify-claim-criteria';
+import { judgeCriteria, unmetMarker } from './verify-claim-criteria';
+import { quoteEvidenceLine } from './verify-repeat-evidence';
+import { normalizeRepairReason } from './verify-repeat-reason';
 import { checkVerifyClaim } from './verify-claim';
 import { claimBlock, criterion, job } from '../../tests/helpers/verify-claim-fixtures';
 
@@ -130,5 +132,28 @@ describe('judgeCriteria', () => {
     const crlf = checkVerifyClaim(block.replace(/\n/g, '\r\n'), measured);
     expect(crlf).toEqual(lf);
     expect(crlf).toMatchObject({ kind: 'rejected', code: 'criteria-invalid' });
+  });
+});
+
+describe('unmetMarker', () => {
+  const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  const quoted = (unmet: number[]) =>
+    quoteEvidenceLine(`overall=failure; ${unmetMarker(unmet)}test ran=true`);
+
+  test('未達がなければ印を付けず、短い一覧は番号のまま', () => {
+    expect(unmetMarker([])).toBe('');
+    expect(unmetMarker([1, 3])).toBe('unmet-criteria=1,3; ');
+    // 1..23 is 59 characters, the longest prefix that stays plain.
+    expect(unmetMarker(upTo(23))).toStartWith('unmet-criteria=1,2,');
+    expect(unmetMarker(upTo(24))).toStartWith('unmet-criteria=set-');
+  });
+
+  test('切り詰めと実行ごとの値の除去を経ても、違う集合は区別できる', () => {
+    for (const size of [24, 41, 500]) {
+      const one = quoted(upTo(size));
+      const other = quoted([...upTo(size - 1), size + 1]);
+      expect(normalizeRepairReason(one)).not.toBe(normalizeRepairReason(other));
+      expect(quoted(upTo(size))).toBe(one);
+    }
   });
 });

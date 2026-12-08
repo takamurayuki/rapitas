@@ -6,12 +6,15 @@
  * Pure: it reads no job and does not decide the report's overall result
  * (verify-claim.ts calls it).
  */
+import { createHash } from 'node:crypto';
 
 const STATUSES = ['met', 'unmet', 'unverifiable'];
 const ROW_SHAPE = '{"index":1,"status":"met","evidence":"..."}';
 // Bounds a reason when a huge index would otherwise list millions of gaps.
 const MAX_LISTED_INDEXES = 10;
 const MAX_SHOWN_VALUE_CHARS = 40;
+// A longer list would be cut by the 120-char evidence quote (verify-repeat-evidence.ts).
+const MAX_PLAIN_UNMET_CHARS = 60;
 
 /** Recorded on the verdict so a skipped count check is never silent. */
 export const NO_SNAPSHOT_NOTE = '完了条件の記録がないため件数の照合を省略';
@@ -149,7 +152,7 @@ export function judgeCriteria(
     return {
       kind: 'rejected',
       code: 'criteria-unmet',
-      message: `overall は failure が必要。${listed}`,
+      message: `${unmetMarker(unmet)}overall は failure が必要。${listed}`,
     };
   }
   return recorded === undefined
@@ -172,14 +175,20 @@ export function judgeClaimCriteria(
 }
 
 /**
- * Evidence token for the repeat detector, which treats different tokens as
- * different findings (verify-evidence-similarity.ts).
+ * Evidence token for the repeat detectors, which treat different tokens as
+ * different findings. A long list gets a digest of the whole set ahead of it,
+ * so truncating the quote cannot make two sets look alike.
  *
  * @param unmet - Unmet indexes, ascending. / 未達の番号（昇順）
- * @returns `unmet-criteria=1,3; ` or an empty string. / 反復検知の印
+ * @returns `unmet-criteria=1,3; `, `unmet-criteria=set-<digits> ...; ` or ''. / 反復検知の印
  */
 export function unmetMarker(unmet: readonly number[]): string {
-  return unmet.length > 0 ? `unmet-criteria=${unmet.join(',')}; ` : '';
+  if (unmet.length === 0) return '';
+  const list = unmet.join(',');
+  if (list.length <= MAX_PLAIN_UNMET_CHARS) return `unmet-criteria=${list}; `;
+  // NOTE: Decimal on purpose: normalizeRepairReason erases hex that looks like a sha.
+  const digest = parseInt(createHash('sha256').update(list).digest('hex').slice(0, 12), 16);
+  return `unmet-criteria=set-${digest} ${list}; `;
 }
 
 /**
