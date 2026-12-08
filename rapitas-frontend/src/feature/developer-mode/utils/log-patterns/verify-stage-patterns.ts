@@ -38,8 +38,16 @@ export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
 
   return [
     {
-      pattern: /^\[VerifyStage\] verifier-run\b/,
+      pattern: /^\[VerifyStage\] (verifier-run|boundary)\b/,
       transform: () => ({ category: 'hidden', message: '' }),
+    },
+    {
+      pattern: /^\[VerifyStage\] checking\b/,
+      transform: () => ({
+        category: 'progress',
+        message: t('verifyStage.checking'),
+        iconName: 'Loader',
+      }),
     },
     {
       pattern: /^\[VerifyStage\] done\b/,
@@ -83,13 +91,15 @@ export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
       },
     },
     {
-      pattern: /^\[VerifyStage\] stopped stage=(\S+) result=(\w+) reason=(.*)$/,
+      pattern: /^\[VerifyStage\] stopped(?: exec=\S+)? stage=(\S+) result=(\w+) reason=(.*)$/,
       transform: (_l, m) => {
         const [, stage, result, reason] = m;
         const params = { stage: name(stage), reason };
         const key =
           result === 'interrupted'
-            ? 'verifyStage.cutOff'
+            ? reason
+              ? 'verifyStage.cutOffReason'
+              : 'verifyStage.cutOff'
             : reason
               ? 'verifyStage.stoppedAt'
               : 'verifyStage.stoppedNoReason';

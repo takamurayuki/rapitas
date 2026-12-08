@@ -17,6 +17,8 @@ mock.module('../../config/logger', () => ({
 type Event = { eventType: string; correlationId: string; payload: string; createdAt: Date };
 let events: Event[] = [];
 let recordsUnreadable = false;
+/** One-shot: runs after the rows were taken and before they are returned. */
+let whileReading: (() => Promise<void>) | null = null;
 let workflowStatus = 'in_progress';
 let sessionMode = 'workflow-verifier';
 let executionStatus = 'completed';
@@ -38,7 +40,11 @@ const prisma = {
   timelineEvent: {
     findMany: async () => {
       if (recordsUnreadable) throw new Error('database is locked');
-      return events;
+      const taken = [...events];
+      const hook = whileReading;
+      whileReading = null;
+      await hook?.();
+      return taken;
     },
   },
   developerModeConfig: {
@@ -193,7 +199,12 @@ const executionStatusOf = async (search = '') => {
   const res = await app.handle(new Request(url));
   return (await res.json()) as {
     executionStatus: string;
-    verifyCompletion?: { executionId: number | null; state: string; readable: boolean } | null;
+    verifyCompletion?: {
+      executionId: number | null;
+      state: string;
+      live: boolean;
+      readable: boolean;
+    } | null;
     verifyStages?: { stage: string; result: string | null }[];
   };
 };
@@ -383,6 +394,21 @@ describe('execution-status verdict', () => {
     const body = await executionStatusOf();
     recordsUnreadable = false;
     expect(body.verifyCompletion).toMatchObject({ state: 'checking', readable: false });
+  });
+
+  test('not live is never paired with a missing settle', async () => {
+    let release!: () => void;
+    const work = trackPublication(42, () => new Promise<void>((r) => (release = r)));
+    // The publication writes its records and ends while the response reads them.
+    whileReading = async () => {
+      await publishAs(7);
+      release();
+      await work;
+    };
+    const first = await executionStatusOf();
+    expect(first.verifyCompletion).toMatchObject({ state: 'checking', live: true });
+    const next = await executionStatusOf();
+    expect(next.verifyCompletion).toMatchObject({ state: 'done', live: false });
   });
 
   test('overlapping publications stay checking until both end', async () => {

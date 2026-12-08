@@ -48,7 +48,7 @@ export interface ExecutionStatusFlags {
 export function deriveExecutionStatusFlags(input: ExecutionStatusFlagInput): ExecutionStatusFlags {
   const {
     pollingStatus,
-    sseStatus,
+    sseStatus: rawSseStatus,
     pollingWaitingForInput,
     pollingError,
     sseError,
@@ -61,6 +61,13 @@ export function deriveExecutionStatusFlags(input: ExecutionStatusFlagInput): Exe
     isRestoredTerminal,
     logsLength,
   } = input;
+
+  // The stream reports the agent process ending; the poller knows whether the
+  // post-verify work behind it is still going or stopped.
+  const sseStatus =
+    rawSseStatus === 'completed' && (pollingStatus === 'running' || pollingStatus === 'failed')
+      ? 'idle'
+      : rawSseStatus;
 
   const isTerminalStatus =
     pollingStatus === 'completed' ||

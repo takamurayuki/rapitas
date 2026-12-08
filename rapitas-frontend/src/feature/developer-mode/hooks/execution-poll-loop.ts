@@ -8,7 +8,8 @@
  */
 
 import { type ExecutionStreamState, trimLogs } from './execution-stream-types';
-import { appendVerifyStageLines } from './execution-poll-verify-stages';
+import { appendVerifyStageLines, isVerifierRun, runBoundary } from './execution-poll-verify-stages';
+import { handleVerifierCompleted, resetVerifierIdle } from './execution-poll-verifier-completion';
 import { handleWaitingForInput } from './execution-poll-waiting';
 import { API_BASE_URL } from '@/utils/api';
 import { logger, type PollRefs } from './execution-poll-shared';
@@ -86,8 +87,6 @@ export async function executePoll(
     // task's history in one scroll).
     const newExecutionId =
       typeof data.executionId === 'number' ? (data.executionId as number) : null;
-    // Read before the id is stored below.
-    const firstResponse = refs.lastExecutionIdRef.current === null;
     const rolledOver =
       newExecutionId !== null &&
       refs.lastExecutionIdRef.current !== null &&
@@ -149,6 +148,10 @@ export async function executePoll(
       setState((prev) => (prev.sessionMode === mode ? prev : { ...prev, sessionMode: mode }));
     }
 
+    // Before the output diff, so a new run's lines never join its neighbour's.
+    const addBoundary = runBoundary(refs.lastExecutionIdRef, rolledOver, data);
+    if (addBoundary) setState(addBoundary);
+
     // Append new output diff
     if (typeof data.outputLength === 'number') {
       const nextOutputLength = Math.max(0, data.outputLength as number);
@@ -179,7 +182,7 @@ export async function executePoll(
 
     // After the output diff and before the status dispatch, so the stages land
     // between the agent's last words and the completion line.
-    const addStageLines = appendVerifyStageLines(data, firstResponse);
+    const addStageLines = appendVerifyStageLines(data);
     if (addStageLines) setState(addStageLines);
 
     // NOTE: Absorb race after continuation: temporarily ignore terminal status
@@ -201,7 +204,12 @@ export async function executePoll(
     }
 
     // Dispatch by status
-    if (data.executionStatus === 'completed') {
+    if (data.executionStatus !== 'completed') resetVerifierIdle(refs);
+    if (data.executionStatus === 'completed' && isVerifierRun(data)) {
+      const { update, stop } = handleVerifierCompleted(data, refs, t);
+      setState(update);
+      if (stop) stopPolling();
+    } else if (data.executionStatus === 'completed') {
       const updater = handleCompleted(data, refs, t);
       if (updater) {
         setState(updater);

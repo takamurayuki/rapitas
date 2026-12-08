@@ -67,6 +67,7 @@ const row = (stage: string, result: string | null, extra: Record<string, unknown
 
 const verifier = (executionStatus: string, verifyStages: unknown[], extra = {}) => ({
   executionStatus,
+  executionId: 5,
   sessionMode: 'workflow-verifier',
   taskStatus: 'in-progress',
   workflowStatus: 'verify_done',
@@ -75,6 +76,11 @@ const verifier = (executionStatus: string, verifyStages: unknown[], extra = {}) 
 });
 
 const done = { taskStatus: 'done', workflowStatus: 'completed' };
+const verdict = (state: string, stop: unknown = null) => ({
+  verifyCompletion: { executionId: 5, state, live: false, readable: true, stop },
+});
+const stoppedAt = (stage: string, result: string, reason: string) =>
+  verdict('stopped', { stage, result, reason });
 
 describe('execution log — post-verify stages', () => {
   const originalFetch = global.fetch;
@@ -93,22 +99,22 @@ describe('execution log — post-verify stages', () => {
       verifier(
         'completed',
         [row('verification_gate', 'passed', { gate: 'reused' }), row('pr_creation', 'passed')],
-        done,
+        { ...done, ...verdict('done') },
       ),
     );
     const all = h.messages();
     expect(all).toContain('完了前の検査: 合格（2秒、結果の使い回し）');
     expect(all).toContain('PR の作成: 合格（2秒）');
-    const completion = all.findIndex((m) => m.includes('実行が完了しました'));
+    const completion = all.indexOf('完了');
     expect(completion).toBeGreaterThan(all.indexOf('PR の作成: 合格（2秒）'));
     expect(all.join('\n')).not.toContain('CI');
   });
 
   it('awaiting ci is noted after completion', async () => {
     const h = makeHarness();
-    await h.poll(verifier('completed', [row('pr_creation', 'passed')]));
+    await h.poll(verifier('completed', [row('pr_creation', 'passed')], verdict('done')));
     const all = h.messages().join('\n');
-    expect(all).toContain('実行が完了しました');
+    expect(h.messages()).toContain('完了');
     expect(all).toContain('CI の通過とマージを待っています');
   });
 
@@ -124,7 +130,8 @@ describe('execution log — post-verify stages', () => {
       .filter((l) => l.startsWith('[VerifyStage] end')).length;
     expect(count).toBe(1);
 
-    await h.poll(verifier('completed', stopped));
+    const stop = stoppedAt('verification_gate', 'failed', 'lint failed');
+    await h.poll(verifier('completed', stopped, stop));
     const all = h.messages();
     expect(all.join('\n')).toContain('完了前の検査で停止しました: lint failed');
     expect(all.join('\n')).not.toContain('実行が完了しました');
@@ -133,16 +140,25 @@ describe('execution log — post-verify stages', () => {
 
   it('an interrupted stage is named as cut off', async () => {
     const h = makeHarness();
-    await h.poll(verifier('completed', [row('base_sync', 'interrupted', { durationMs: null })]));
-    expect(h.messages().join('\n')).toContain('develop の取り込みの途中で途切れました');
+    const stop = stoppedAt('base_sync', 'interrupted', 'server restarted');
+    await h.poll(
+      verifier('completed', [row('base_sync', 'interrupted', { durationMs: null })], stop),
+    );
+    expect(h.messages()).toContain('develop の取り込みの途中で途切れました: server restarted');
+    expect(h.messages()).not.toContain('完了');
   });
 
   it('executePoll renders stages before completion', async () => {
     const h = makeHarness();
-    await h.poll(verifier('completed', [row('push', 'passed')], { output: 'last words\n' }));
+    await h.poll(
+      verifier('completed', [row('push', 'passed')], {
+        ...verdict('done'),
+        output: 'last words\n',
+      }),
+    );
     const raw = h.getState().logs.join('');
     expect(raw.indexOf('last words')).toBeLessThan(raw.indexOf('[VerifyStage] end'));
-    expect(raw.indexOf('[VerifyStage] end')).toBeLessThan(raw.indexOf('実行が完了しました'));
+    expect(raw.indexOf('[VerifyStage] end')).toBeLessThan(raw.indexOf('[VerifyStage] done'));
   });
 
   it('verifier result line is not shown as completed while stages follow', () => {
@@ -157,12 +173,10 @@ describe('execution log — post-verify stages', () => {
     expect(messages).toEqual(['実行完了 - 12.0s']);
   });
 
-  it('no stages keeps legacy display and log', async () => {
+  it('a completed run with no stages is being checked, not 完了', async () => {
     const h = makeHarness();
-    await h.poll(verifier('completed', []));
-    const raw = h.getState().logs.join('');
-    expect(raw).toContain('検証フェーズが完了しました');
-    expect(raw).not.toContain('[VerifyStage]');
+    await h.poll(verifier('completed', [], done));
+    expect(h.messages()).toEqual(['完了前の検査中']);
   });
 
   const resultChunk = 'Starting execution\n[Result: completed (12.0s)]\n';
@@ -180,7 +194,7 @@ describe('execution log — post-verify stages', () => {
   it('a result carried by the response itself is enough to reword it', async () => {
     const h = makeHarness();
     await h.poll(verifier('running', [], { output: '[Result: completed (12.0s)]\n' }));
-    expect(h.messages()).toEqual(['検証役の実行が終了 - 12.0s']);
+    expect(h.messages()).toEqual(['検証役の実行が終了 - 12.0s', '完了前の検査中']);
   });
 
   it('a restored log is reworded while the post-verify work runs', async () => {
@@ -190,11 +204,12 @@ describe('execution log — post-verify stages', () => {
     expect(h.messages().join('\n')).not.toContain('実行完了');
   });
 
-  it('a verifier without output yet leaves the previous run worded as before', async () => {
+  it('a restored result of an undecidable run is not called 完了', async () => {
     const h = makeHarness();
     h.seed([resultChunk]);
     await h.poll(verifier('running', [], { outputLength: 0, executionId: 6 }));
-    expect(h.messages()).toContain('実行完了 - 12.0s');
+    expect(h.messages().join('\n')).not.toContain('実行完了');
+    expect(h.messages()).toContain('完了前の検査中');
   });
 
   it('the poll that switches runs does not reword the previous one', async () => {

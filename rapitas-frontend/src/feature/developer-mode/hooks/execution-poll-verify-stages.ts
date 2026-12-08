@@ -1,9 +1,9 @@
 /**
  * executionPollVerifyStages
  *
- * Turns the post-verify stages in an execution-status response into fixed-form
- * `[VerifyStage] …` log lines and picks the closing text of a verifier run.
- * Not responsible for wording them (utils/log-patterns/verify-stage-patterns).
+ * Reads the server's completion verdict and turns a verifier run's stages into
+ * fixed-form `[VerifyStage] …` log lines. Not responsible for judging
+ * completion (the backend does) or wording the lines (log-patterns).
  */
 
 import { type ExecutionStreamState, trimLogs } from './execution-stream-types';
@@ -20,32 +20,56 @@ export interface VerifyStageRow {
   gate?: 'reused' | 'ran';
 }
 
-function readRows(data: Record<string, unknown>): VerifyStageRow[] {
+/** Whether a verifier run may be called 完了, as judged by the backend. */
+export interface VerifyVerdict {
+  state: 'done' | 'stopped' | 'checking';
+  live: boolean;
+  readable: boolean;
+  stop: { stage: string; result: string; reason: string | null } | null;
+}
+
+type Update = (prev: ExecutionStreamState) => ExecutionStreamState;
+
+const SUCCESS_RESULT = /^\[Result:\s*(completed|success)\b/;
+const BOUNDARY = /^\[VerifyStage\] boundary\b/;
+
+/** @returns Whether the payload describes a verifier run / 検証役の実行か */
+export function isVerifierRun(data: Record<string, unknown>): boolean {
+  return data.sessionMode === 'workflow-verifier';
+}
+
+/**
+ * @param data - Raw status payload / 生のステータスレスポンス
+ * @returns The verdict about this very execution; anything else is `checking` / この実行の判定
+ */
+export function readVerdict(data: Record<string, unknown>): VerifyVerdict {
+  const verdict = data.verifyCompletion as
+    | (VerifyVerdict & { executionId: number | null })
+    | null
+    | undefined;
+  if (!verdict || verdict.executionId !== data.executionId) {
+    return { state: 'checking', live: false, readable: true, stop: null };
+  }
+  return verdict;
+}
+
+/** @returns The payload's stage rows / 段の一覧 */
+export function readRows(data: Record<string, unknown>): VerifyStageRow[] {
   return Array.isArray(data.verifyStages) ? (data.verifyStages as VerifyStageRow[]) : [];
+}
+
+/**
+ * Hidden line that makes a verifier's own result read as 「検証役の実行が終了」
+ * rather than 「実行完了」 (log-verifier-result).
+ *
+ * @param executionId - The run / 実行ID
+ */
+export function verifierRunLine(executionId: unknown): string {
+  return `[VerifyStage] verifier-run exec=${executionId ?? '-'}`;
 }
 
 // A line break inside a reason would split the marker into two log lines.
 const oneLine = (text: string | null) => (text ?? '').replace(/[\r\n]+/g, ' ');
-
-/**
- * Hidden line that makes the verifier's own result read as 「検証役の実行が終了」
- * rather than 「実行完了」 (log-verifier-result).
- */
-export const VERIFIER_RUN_MARKER = '[VerifyStage] verifier-run';
-
-const SUCCESS_RESULT = /^\[Result:\s*(completed|success)\b/;
-
-/** Whether the last run in the log shows a success result nothing rewords yet. */
-function lastRunNeedsMarker(logs: string[]): boolean {
-  const lines = logs.flatMap((entry) => entry.split('\n'));
-  let hasResult = false;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i].startsWith('[VerifyStage] ')) return false;
-    if (SUCCESS_RESULT.test(lines[i])) hasResult = true;
-    if (/\bStarting execution\b/.test(lines[i])) break;
-  }
-  return hasResult;
-}
 
 /**
  * @param rows - Stage runs in start order / 開始順の段の一覧
@@ -66,78 +90,89 @@ export function verifyStageMarkerLines(rows: VerifyStageRow[]): string[] {
 }
 
 /**
- * Appends the stage lines the log does not have yet. While a verifier run is
- * still busy, its printed result is also marked — the stages may not have
- * arrived yet, or could not be read.
+ * The lines that say where the run stands. Only a `done` verdict yields 完了.
  *
  * @param data - Raw status payload / 生のステータスレスポンス
- * @param firstResponse - No run has been followed yet / まだどの実行も追っていない回
- * @returns State updater, or null when there can be nothing to add / 追加がなければnull
+ * @returns The closing lines / 締めの行
  */
-export function appendVerifyStageLines(
-  data: Record<string, unknown>,
-  firstResponse = false,
-): ((prev: ExecutionStreamState) => ExecutionStreamState) | null {
-  const stageLines = verifyStageMarkerLines(readRows(data));
-  const output = typeof data.output === 'string' ? data.output : '';
-  // A result is this run's only when the response carries it, or when it sits in
-  // the log restored before the first poll. Looking back on any later poll would
-  // reword an earlier run's result.
-  const carriesResult = output.split('\n').some((line) => SUCCESS_RESULT.test(line));
-  const restoredLog = firstResponse && (output !== '' || Number(data.outputLength) > 0);
-  const busy =
-    data.sessionMode === 'workflow-verifier' &&
-    data.executionStatus === 'running' &&
-    (carriesResult || restoredLog);
-  if (stageLines.length === 0 && !busy) return null;
-  return (prev) => {
-    const seen = new Set(prev.logs.flatMap((entry) => entry.split('\n')));
-    const fresh = stageLines.filter((line) => !seen.has(line));
-    // Not deduplicated against the whole log: every verifier run needs its own.
-    if (busy && fresh.length === 0 && lastRunNeedsMarker(prev.logs)) {
-      fresh.push(VERIFIER_RUN_MARKER);
-    }
-    if (fresh.length === 0) return prev;
-    return { ...prev, logs: trimLogs([...prev.logs, `${fresh.join('\n')}\n`]) };
-  };
-}
-
-const wentThrough = (row: VerifyStageRow) => row.result === 'passed' || row.result === 'skipped';
-const endedAt = (row: VerifyStageRow) => Date.parse(row.startedAt) + (row.durationMs ?? 0);
-
-/** The stage that ended last; stages nest, so start order alone is not enough. */
-function lastEnded(rows: VerifyStageRow[]): VerifyStageRow | undefined {
-  let last: VerifyStageRow | undefined;
-  for (const row of rows) {
-    if (!row.result) continue;
-    if (!last || endedAt(row) > endedAt(last)) last = row;
-    // Same millisecond: a stop must not be hidden by a stage that went through.
-    else if (endedAt(row) === endedAt(last) && wentThrough(last)) last = row;
+export function verdictLines(data: Record<string, unknown>): string[] {
+  const { state, stop } = readVerdict(data);
+  const exec = `exec=${data.executionId ?? '-'}`;
+  if (state === 'stopped' && stop) {
+    return [
+      `[VerifyStage] stopped ${exec} stage=${stop.stage} result=${stop.result}` +
+        ` reason=${oneLine(stop.reason)}`,
+    ];
   }
-  return last;
+  if (state !== 'done') return [`[VerifyStage] checking ${exec}`];
+  const published = readRows(data).some((r) => r.stage === 'pr_creation' && r.result === 'passed');
+  const awaitingCi = published && data.workflowStatus !== 'completed';
+  return [`[VerifyStage] done ${exec}`, ...(awaitingCi ? ['[VerifyStage] awaiting-ci'] : [])];
 }
 
 /**
- * The closing log text of a verifier run that recorded stages.
+ * @param logs - Log entries / ログの配列
+ * @param lines - Lines to add / 足す行
+ * @returns The log plus the lines it does not have yet; the same array when none / 重複なしの連結
+ */
+export function withNewLines(logs: string[], lines: string[]): string[] {
+  const seen = new Set(logs.flatMap((entry) => entry.split('\n')));
+  const fresh = lines.filter((line) => !seen.has(line));
+  return fresh.length === 0 ? logs : trimLogs([...logs, `\n${fresh.join('\n')}\n`]);
+}
+
+const append =
+  (build: (logs: string[]) => string[]): Update =>
+  (prev) => {
+    const logs = withNewLines(prev.logs, build(prev.logs));
+    return logs === prev.logs ? prev : { ...prev, logs };
+  };
+
+/** Whether the run at the end of the log has printed a success result. */
+function lastRunHasResult(logs: string[]): boolean {
+  const lines = logs.flatMap((entry) => entry.split('\n'));
+  for (let i = lines.length - 1; i >= 0 && !BOUNDARY.test(lines[i]); i--) {
+    if (SUCCESS_RESULT.test(lines[i])) return true;
+  }
+  return false;
+}
+
+// Role of the run being followed, per poller (keyed by its execution-id ref).
+const followedRole = new WeakMap<object, unknown>();
+
+/**
+ * A line separating a verifier run from its neighbour, so rewording one never
+ * touches the other. Call before the response's output is appended.
+ *
+ * @param poller - Stable object identifying the poller / ポーラーの識別子
+ * @param rolledOver - The response belongs to a new execution / 実行が切り替わった回
+ * @param data - Raw status payload / 生のステータスレスポンス
+ * @returns State updater, or null / 区切りの追加
+ */
+export function runBoundary(
+  poller: object,
+  rolledOver: boolean,
+  data: Record<string, unknown>,
+): Update | null {
+  const previous = followedRole.get(poller);
+  followedRole.set(poller, data.sessionMode);
+  const verifierSide = isVerifierRun(data) || previous === 'workflow-verifier';
+  if (!rolledOver || !verifierSide) return null;
+  return append(() => [`[VerifyStage] boundary exec=${data.executionId ?? '-'}`]);
+}
+
+/**
+ * Adds a verifier run's hidden mark and stages, and says 完了前の検査中 once its
+ * result is in but nothing proves the run is complete.
  *
  * @param data - Raw status payload / 生のステータスレスポンス
- * @param completedText - The plain completion line / 通常の完了文
- * @returns The text, or null to keep the phase's usual message / 段がなければnull
+ * @returns State updater, or null for other roles / 検証役以外はnull
  */
-export function verifyCompletionText(
-  data: Record<string, unknown>,
-  completedText: string,
-): string | null {
-  const rows = readRows(data);
-  if (data.sessionMode !== 'workflow-verifier' || rows.length === 0) return null;
-  const last = lastEnded(rows);
-  if (last && !wentThrough(last)) {
-    return (
-      `\n[VerifyStage] stopped stage=${last.stage} result=${last.result}` +
-      ` reason=${oneLine(last.reason)}\n`
-    );
-  }
-  const published = rows.some((r) => r.stage === 'pr_creation' && r.result === 'passed');
-  const awaitingCi = published && data.workflowStatus !== 'completed';
-  return `\n${completedText}\n${awaitingCi ? '[VerifyStage] awaiting-ci\n' : ''}`;
+export function appendVerifyStageLines(data: Record<string, unknown>): Update | null {
+  if (!isVerifierRun(data)) return null;
+  const lines = [verifierRunLine(data.executionId), ...verifyStageMarkerLines(readRows(data))];
+  const unproven = readVerdict(data).state === 'checking';
+  return append((logs) =>
+    unproven && lastRunHasResult(logs) ? [...lines, ...verdictLines(data)] : lines,
+  );
 }

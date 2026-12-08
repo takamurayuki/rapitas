@@ -1,9 +1,8 @@
 /**
  * PhaseTabPane verify stages tests
  *
- * The task detail's execution record shows the post-verify stages of the latest
- * verifier run and does not say 完了 before they are over. The stored log of a
- * finished execution row is all the pane has otherwise.
+ * The task detail's execution record shows the post-verify stages of a verifier
+ * run and says 完了 only when the server's verdict proves that very run.
  */
 import { render, screen, waitFor } from '@testing-library/react';
 import { PhaseTabPane } from '../PhaseTabPane';
@@ -50,7 +49,16 @@ const row = (stage: string, result: string | null, reason: string | null = null)
   durationMs: result ? 2000 : null,
   reason,
 });
+const verdict = (state: string, extra = {}) => ({
+  executionId: 42,
+  state,
+  live: false,
+  readable: true,
+  stop: null,
+  ...extra,
+});
 const status = (executionStatus: string, verifyStages: unknown[], extra = {}) => ({
+  verifyCompletion: verdict('checking', { live: executionStatus === 'running' }),
   executionStatus,
   executionId: 42,
   sessionMode: 'workflow-verifier',
@@ -129,7 +137,10 @@ describe('execution record of the latest verifier run', () => {
   it('keeps reading until the work ends, then says 完了 after the stages', async () => {
     statuses = [
       status('running', [row('pr_creation', null)]),
-      status('completed', [row('pr_creation', 'passed')], { workflowStatus: 'verify_done' }),
+      status('completed', [row('pr_creation', 'passed')], {
+        workflowStatus: 'verify_done',
+        verifyCompletion: verdict('done'),
+      }),
     ];
     const { container } = pane();
     await screen.findByText(/verifyStage\.done/, undefined, { timeout: 8000 });
@@ -141,23 +152,47 @@ describe('execution record of the latest verifier run', () => {
   }, 15_000);
 
   it('names the stop instead of 完了', async () => {
-    statuses = [status('completed', [row('verification_gate', 'failed', 'lint failed')])];
+    const stop = { stage: 'verification_gate', result: 'failed', reason: 'lint failed' };
+    statuses = [
+      status('completed', [row('verification_gate', 'failed', 'lint failed')], {
+        verifyCompletion: verdict('stopped', { stop }),
+      }),
+    ];
     const { container } = pane();
     await screen.findByText(/verifyStage\.stoppedAt/);
     expect(text(container)).not.toContain('verifyStage.done');
   });
 
-  it('keeps the stored wording for a finished run with no stages', async () => {
+  it('a finished run with no stages is still being checked', async () => {
     statuses = [status('completed', [])];
-    pane();
-    await screen.findByText(/executionCompleted/);
+    const { container } = pane();
+    await screen.findByText(/verifyStage.checking/);
+    await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
+    expect(text(container)).not.toContain('executionCompleted');
+    expect(text(container)).not.toContain('verifyStage.done');
   });
 
-  it('keeps the stored wording when the status belongs to another run', async () => {
-    statuses = [status('running', [row('push', null)], { executionId: 99 })];
+  it('a verdict about another run proves nothing', async () => {
+    statuses = [
+      status('completed', [row('push', 'passed')], {
+        executionId: 99,
+        verifyCompletion: verdict('done', { executionId: 99 }),
+      }),
+    ];
     const { container } = pane();
-    await screen.findByText(/executionCompleted/);
+    await screen.findByText(/verifyStage.checking/);
+    await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
+    expect(text(container)).not.toContain('executionCompleted');
+    expect(text(container)).not.toContain('verifyStage.done');
     expect(text(container)).not.toContain('verifyStage.started');
+  });
+
+  it('an older iteration uses the same verdict', async () => {
+    // The task has moved on to run 99; the response still judges run 42.
+    statuses = [status('running', [], { executionId: 99, verifyCompletion: verdict('done') })];
+    render(<PhaseTimeline taskId={7} isRunning={false} liveLogs={[]} />);
+    await screen.findByText(/verifyStage.done/, undefined, { timeout: 5000 });
+    expect(requested.some((u) => u.includes('verifyExecutionId=42'))).toBe(true);
   });
 
   it('asks for nothing outside the latest verifier run', async () => {

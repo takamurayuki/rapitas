@@ -59,7 +59,7 @@ export interface PhaseTabPaneProps {
   /** Real-time SSE lines for the CURRENT execution (sliced from its start
    * banner by the parent) — null when this iteration is not live. */
   liveLogLines: string[] | null;
-  /** Set on the latest verifier iteration, whose post-verify stages follow its log. */
+  /** Set on a verifier iteration, whose post-verify stages follow its log. */
   verifyTaskId?: number | null;
   /** Receives the pane's scroll actions for the tab-row jump buttons. */
   scrollControlsRef?: React.MutableRefObject<LogScrollControls | null>;
@@ -76,7 +76,7 @@ export interface PhaseTabPaneProps {
  * @param onMatchCount - Occurrence-count reporter for the header / ヒット数通知
  * @param isLive - Whether this iteration is running / 実行中かどうか
  * @param liveLogLines - Real-time lines while running / ライブログ行
- * @param verifyTaskId - Task of the latest verifier iteration / 最新の検証の反復ならタスクID
+ * @param verifyTaskId - Task of a verifier iteration / 検証の反復ならタスクID
  */
 export function PhaseTabPane({
   iteration,
