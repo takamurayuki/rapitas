@@ -33,8 +33,9 @@ export interface JurorSpec {
   /**
    * Which subscription CLI serves the seat on a CLI host (routing2b); passed
    * through to sendAIMessage. Omitted means the Claude CLI, as before.
+   * `'agy'` is used by shadow candidates only, never by a production seat.
    */
-  cliRoute?: 'claude' | 'codex';
+  cliRoute?: 'claude' | 'codex' | 'agy';
 }
 
 /** Providers used as jurors when more than one vendor is reachable. */

@@ -14,6 +14,7 @@ import type { JurorSpec } from '../jury-panel';
 import type { LightSeatDiff } from '../light-seat/light-seat-run';
 import { classifyReviewDiff } from '../light-seat/review-diff-kind';
 import type { TwoSeatRun } from '../two-seat-jury-run';
+import { recordCandidateFailure } from './candidate-shadow-failure-record';
 import { recordCandidateRow, reserveShadowRun } from './candidate-shadow-ledger';
 import {
   isIndependentOfImplementers,
@@ -110,6 +111,22 @@ async function shadowOne(
         { taskId, candidate: key, role: ours.role, failure: theirs.unknownReason },
         '[candidate-shadow] no comparison recorded',
       );
+      // Antigravity only (task 1817): its checks refuse far more often than the
+      // other routes fail, and an unrecorded refusal would look like "not run".
+      if (candidate.spec.cliRoute === 'agy') {
+        await recordCandidateFailure({
+          kind: 'failure',
+          taskId,
+          role: ours.role,
+          candidateKey: key,
+          vendor: candidate.vendor,
+          model: candidate.spec.model,
+          reason: theirs.unknownReason === 'timeout' ? 'timeout' : 'error',
+          diffFingerprint,
+          reviewedAt,
+          reservationId,
+        });
+      }
       continue;
     }
     const judged = ours.verdict !== 'unknown' && theirs.verdict !== 'unknown';
@@ -130,6 +147,8 @@ async function shadowOne(
       diffFingerprint,
       reviewedAt,
       reservationId,
+      vendor: candidate.vendor,
+      model: candidate.spec.model,
     });
   }
 }
@@ -169,8 +188,10 @@ async function shadowAll(
  * Start the candidate shadows for one finished review. Returns at once and never
  * throws; with the default settings it does nothing.
  *
- * Skipped outside CLI mode (a candidate must not reach a paid API), for a diff
- * with protected files, and when the input to screen is missing.
+ * Skipped outside CLI mode (a `claude`/`codex` candidate must not reach a paid
+ * API), for a diff with protected files, and when the input to screen is missing.
+ * NOTE: An `agy` candidate runs on the saved Gemini API key, so it can be billed;
+ * configuring one is the operator's choice and the daily cap still applies.
  *
  * @param args - Task, diff, sent text, current run and the asker / タスク・差分・本文・今の結果・問い合わせ関数
  */

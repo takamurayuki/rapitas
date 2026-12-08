@@ -6,6 +6,7 @@
  * compared with the seat that decided. Not responsible for running, storing or
  * judging anything.
  */
+import type { ModelVendor } from '../../../ai/model-tier-table/tier-table';
 import type { ReviewVerdict } from '../adversarial-diff-review-verdict';
 
 /** NOTE: Separate from light_seat_shadow, whose reader would count these rows. */
@@ -61,6 +62,28 @@ export interface CandidateShadowRow {
   reviewedAt: string;
   /** The daily slot this run took. Absent on rows written before slots were stored. */
   reservationId?: string;
+  /** Company and model of the candidate. Absent on rows written before task 1817. */
+  vendor?: ModelVendor;
+  model?: string;
+}
+
+/**
+ * A call that never answered, kept for the Antigravity route only.
+ *
+ * NOTE: Deliberately lacks the comparison's fields, so the ledger's reader skips
+ * it and it can never hide a later comparison of the same diff and role.
+ */
+export interface CandidateFailureRow {
+  kind: 'failure';
+  taskId: number;
+  role: string;
+  candidateKey: string;
+  vendor: ModelVendor;
+  model: string;
+  reason: 'error' | 'timeout';
+  diffFingerprint: string;
+  reviewedAt: string;
+  reservationId: string;
 }
 
 /** How one candidate has done so far. */
