@@ -9,7 +9,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { API_BASE_URL } from '@/utils/api';
 import type { WorkflowMode } from './CompactWorkflowSelector';
-import type { WorkflowTabId } from './workflow-viewer-utils';
+import type { WorkflowTabId, WorkflowTabStatus } from './workflow-viewer-utils';
 import { useEffectiveWorkflowStatus } from './viewer/useEffectiveWorkflowStatus';
 import { useWorkflowViewerSettings } from './viewer/useWorkflowViewerSettings';
 import { useWorkflowTracking } from './viewer/useWorkflowTracking';
@@ -147,16 +147,18 @@ export function useWorkflowViewer({
   const activeFile = useMemo(() => {
     // The implement tab has no artifact file.
     if (!files || activeTab === 'implement') return null;
-    return files[activeTab];
+    return files[activeTab] ?? null;
   }, [files, activeTab]);
 
-  const tabStatus = useMemo(() => {
+  const tabStatus = useMemo((): WorkflowTabStatus => {
     if (!files) return { research: false, question: false, plan: false, verify: false };
     return {
       research: files.research.exists,
       question: files.question.exists,
       plan: files.plan.exists,
       verify: files.verify.exists,
+      // A blank body is no body: it must not add a tab.
+      report: !!files.report?.exists && !!files.report.content?.trim(),
     };
   }, [files]);
 

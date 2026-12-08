@@ -9,7 +9,7 @@ import { useEffect, useRef } from 'react';
 import type { WorkflowFile, WorkflowStatus } from '@/types';
 import { useExecutionStateStore } from '@/stores/execution-state-store';
 import type { WorkflowFilesData } from '@/hooks/workflow/useWorkflowFiles';
-import type { WorkflowTab, WorkflowTabId } from '../workflow-viewer-utils';
+import type { WorkflowTab, WorkflowTabId, WorkflowTabStatus } from '../workflow-viewer-utils';
 import { parseIntakeQuestions, parseOptionsBlock } from '../workflow-question-utils';
 import { selectWorkflowTabs } from '../workflow-tab-selection';
 
@@ -22,7 +22,7 @@ interface WorkflowQuestionTabInput {
   implementerRan?: boolean | null;
   hasConflictWork: boolean;
   files: WorkflowFilesData | null;
-  tabStatus: { research: boolean; question: boolean; plan: boolean; verify: boolean };
+  tabStatus: WorkflowTabStatus;
   activeTab: WorkflowTabId;
   setActiveTab: (tab: WorkflowTabId) => void;
   activeFile: WorkflowFile | null;
@@ -63,7 +63,7 @@ export function useWorkflowQuestionTab({
   const workflowTabs = selectWorkflowTabs(allWorkflowTabs, {
     workflowDisabled,
     hasPendingQuestion,
-    tabHasContent: tabStatus,
+    tabHasContent: { ...tabStatus, report: !!tabStatus.report },
     effectiveStatus,
     changedFileCount,
     implementerRan,

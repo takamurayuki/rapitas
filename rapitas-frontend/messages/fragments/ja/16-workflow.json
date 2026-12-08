@@ -5,6 +5,8 @@
     "qaTab": "Q&A",
     "planTab": "計画",
     "implementTab": "実装",
+    "reportTab": "報告",
+    "reportEmpty": "報告タスクの担当が本文を保存すると、ここに表示されます",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",

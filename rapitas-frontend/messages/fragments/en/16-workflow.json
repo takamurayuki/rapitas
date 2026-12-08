@@ -5,6 +5,8 @@
     "qaTab": "Q&A",
     "planTab": "Plan",
     "implementTab": "Implementation",
+    "reportTab": "Report",
+    "reportEmpty": "The report body appears here once the agent saves it",
     "verifyTab": "Verify",
     "researchEmpty": "AI agent will generate research.md when research is executed",
     "questionEmpty": "AI agent will generate question.md if there are unclear points",

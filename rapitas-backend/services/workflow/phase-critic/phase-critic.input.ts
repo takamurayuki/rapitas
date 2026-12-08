@@ -17,6 +17,7 @@ const REFERENCE_ARTIFACT_MAX_CHARS = 8000;
 // the CLI prompt limit (see phase-critic.input.test.ts).
 const ARTIFACT_MAX_CHARS = 40_000;
 const ACCEPTANCE_CRITERIA_MAX_CHARS = 4000;
+const REPORT_BODY_MAX_CHARS = 8000;
 
 /** Marker inserted where a section's middle was cut. */
 const TRUNCATION_MARKER =
@@ -66,6 +67,8 @@ export interface CriticContext {
   taskBrief?: string;
   /** Prior-phase document the artifact builds on (research.md for plan). / 先行フェーズ文書 */
   referenceArtifact?: string;
+  /** Saved report body of a report task, for the plan critic. / 報告の本文 */
+  reportBody?: string;
   /** Reasons from this phase's previous critic rejection. / 前回の差し戻し理由 */
   priorReasons?: string[];
   /**
@@ -118,6 +121,15 @@ export function buildCriticUserMessage(
     truncated = truncated || t.truncated;
     parts.push(
       `# 先行フェーズ文書（参考資料 — 批評対象ではない。ここに既にある情報の再記載を要求しないこと）\n${t.text}`,
+    );
+  }
+  if (context?.reportBody?.trim()) {
+    // NOTE: Reference material like the prior-phase document, so a cut here does
+    // not count as cut requirements.
+    const t = truncateWithNotice(context.reportBody, REPORT_BODY_MAX_CHARS);
+    truncated = truncated || t.truncated;
+    parts.push(
+      `# 報告の本文（参考資料 — 批評対象ではない。ここに既にある情報の再記載を要求しないこと）\n${t.text}`,
     );
   }
   if (context?.priorReasons?.length) {

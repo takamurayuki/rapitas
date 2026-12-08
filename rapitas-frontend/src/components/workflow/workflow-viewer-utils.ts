@@ -7,7 +7,7 @@
  */
 
 import type { WorkflowFileType, WorkflowStatus, WorkflowRole } from '@/types';
-import { Search, FileText, FlaskConical, MessageSquare, Code } from 'lucide-react';
+import { Search, FileText, FlaskConical, MessageSquare, Code, Newspaper } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import type { WorkflowMode } from './CompactWorkflowSelector';
 
@@ -17,6 +17,11 @@ type WorkflowT = ReturnType<typeof useTranslations<'workflow'>>;
 
 /** Display-only tab id: the implement tab has no artifact file behind it. */
 export type WorkflowTabId = WorkflowFileType | 'implement';
+
+/** Which tabs have a saved body. `report` is optional: only report tasks have one. */
+export type WorkflowTabStatus = Record<Exclude<WorkflowFileType, 'report'>, boolean> & {
+  report?: boolean;
+};
 
 export interface WorkflowTab {
   id: WorkflowTabId;
@@ -60,6 +65,12 @@ export const getWorkflowTabs = (workflowMode: string, t: WorkflowT): WorkflowTab
       emptyText: t('implementEmpty'),
     },
     {
+      id: 'report',
+      label: t('reportTab'),
+      icon: Newspaper,
+      emptyText: t('reportEmpty'),
+    },
+    {
       id: 'verify',
       label: t('verifyTab'),
       icon: FlaskConical,
@@ -79,7 +90,7 @@ export const getWorkflowTabs = (workflowMode: string, t: WorkflowT): WorkflowTab
       // in awaiting_question with no question visible (task 857, 2026-09-06).
       // selectWorkflowTabs still hides Q&A until a question actually exists.
       return allTabs.filter((tab) =>
-        ['research', 'question', 'implement', 'verify'].includes(tab.id),
+        ['research', 'question', 'implement', 'report', 'verify'].includes(tab.id),
       );
     case 'standard':
     case 'comprehensive':
