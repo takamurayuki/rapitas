@@ -87,9 +87,13 @@ mock.module('./plan-approval-queue-sync', () => ({
   syncAfterPlanApprovalAndNotifyTheme: async () => ({ released: 0 }),
 }));
 mock.module('../memory/decision-journal', () => ({ recordPlanDecision: async () => {} }));
+// The runner path reads `prisma` from the config barrel; give it the same double.
+const { prisma: prismaDouble } = await import('../../config/database');
+mock.module('../../config', () => ({ prisma: prismaDouble }));
 
 const { maybeAutoApprovePlan, resolveEffectiveAutoApprovePlan } =
   await import('./plan-auto-approve');
+const { shouldAutoApprovePlan } = await import('./workflow-runner-item-helpers');
 
 const plan = (...rows: string[]) => ['## 変更予定ファイル', '', ...rows, ''].join('\n');
 const PROTECTED = 'rapitas-backend/services/workflow/phase-critic/phase-critic.ts';
@@ -199,6 +203,68 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
     planUnreadable = false;
     expect((await run()).autoApproved).toBe(true);
   });
+});
+
+/** Declarations that name no file yet reach a protected path. */
+const UNNAMED = {
+  parent: ['services/agents', 'rapitas-backend', 'prisma', '.github', '.husky'],
+  directory: ['services/agents/verification/', 'services/agents/verification'],
+  glob: [
+    'services/agents/verificatio?/x.ts',
+    'services/{agents,workflow}/**',
+    'services/{agents,workflow}/x.ts',
+    'rapitas-*/services/**',
+    '/services/**',
+    'services\\agents',
+  ],
+};
+const BROAD = [...UNNAMED.parent, ...UNNAMED.directory, ...UNNAMED.glob];
+
+/** Both automatic approval entry points, answering "was it approved". */
+const ROUTES: Array<[string, () => Promise<boolean>]> = [
+  ['保存時', async () => (await run()).autoApproved],
+  ['runner ', () => shouldAutoApprovePlan(1601)],
+];
+
+describe.each(ROUTES)('%sの自動承認は広い宣言を保留する', (_route, approve) => {
+  const expectHeld = async (file: string) => {
+    planContent = declared([file]);
+    expect(await approve()).toBe(false);
+    expect(approvals).toHaveLength(0);
+    expect(recorded.map((r) => r.cause)).toEqual(['plan_forbidden_change_hold']);
+    expect(recorded[0].metadata.protectedPaths).toHaveLength(1);
+  };
+
+  test.each([...UNNAMED.parent, ...UNNAMED.directory])(
+    '親と保護ディレクトリは保留し名指しは承認する: %s',
+    expectHeld,
+  );
+
+  test.each(UNNAMED.glob)('? と波括弧の glob は保留する: %s', expectHeld);
+
+  test.each([PROTECTED, '.husky/pre-commit', 'rapitas-backend/.husky/commit-msg'])(
+    '拡張子の無いフックは名指しとして扱う: %s',
+    async (file) => {
+      planContent = declared([file]);
+      expect(await approve()).toBe(true);
+      expect(recorded.map((r) => r.cause)).not.toContain('plan_forbidden_change_hold');
+    },
+  );
+
+  test.each(['rapitas-frontend', 'src/lib/', 'src/foo.ts'])(
+    '保護対象を含まないディレクトリは検出しない: %s',
+    async (file) => {
+      planContent = declared([file]);
+      expect(await approve()).toBe(true);
+    },
+  );
+});
+
+test('広い宣言の計画はマージ前の判定でも自動承認にしない', async () => {
+  for (const file of BROAD) {
+    planContent = declared([file]);
+    expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(false);
+  }
 });
 
 describe('resolveEffectiveAutoApprovePlan: protected paths (task 1601)', () => {
