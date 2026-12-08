@@ -199,7 +199,8 @@ Preserve command exit codes before formatting output: piping a command into tail
   }
   // The claim block is required, so say why no template came with this context.
   if (!groundTruthBlock) {
-    const gap = claimTemplateGapSection(language, { kind: 'no-measurement' });
+    const kind = diffSession?.worktreePath ? 'measurement-failed' : 'no-worktree';
+    const gap = claimTemplateGapSection(language, { kind });
     ctx += sections.add('claimTemplate', `\n\n${gap}`, { policy: 'always' });
   }
   // Lightweight workflow has no plan.md — verify against the task/research

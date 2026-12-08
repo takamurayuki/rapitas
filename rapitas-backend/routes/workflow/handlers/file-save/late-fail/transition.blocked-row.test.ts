@@ -90,6 +90,17 @@ describe('runLateFailTransition hold', () => {
     expect(reason).not.toContain('F1');
   });
 
+  test('引用された前回の指摘の中の申告は、この報告の申告として読まない', async () => {
+    const quoted = ['<!-- repair-feedback:start -->', CLAIMED_FAIL, '<!-- repair-feedback:end -->'];
+    await runLateFailTransition(
+      1,
+      ['- ❌ parseFoo が失敗', ...quoted].join(String.fromCharCode(10)),
+    );
+    const { reason } = metadataOf(fake.state.rows[0]);
+    expect(reason).toContain('failed or partial overall verdict');
+    expect(reason).not.toContain('F1');
+  });
+
   test('a stale verdict holds nothing', async () => {
     repair = { bounced: false, stale: true };
     await runLateFailTransition(1, CLAIMED_FAIL);

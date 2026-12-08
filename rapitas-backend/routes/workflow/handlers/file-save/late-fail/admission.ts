@@ -17,6 +17,7 @@ import { withTaskLifecycleLock } from '../../../../../services/workflow/task-lif
 import { LATE_FAIL_VERIFY_CAUSE } from '../../../../../services/workflow/late-fail-verify/state';
 import { parseVerifyClaim } from '../../../../../services/workflow/verify-claim';
 import { isNonRequiredOnlyFailure } from '../../../../../services/workflow/nonrequired-failure';
+import { stripRepairFeedback } from '../../../../../services/workflow/verify-scan-text';
 import { hasNonpassingVerifyVerdict } from '../../../../../services/workflow/nonpassing-verify-verdict';
 import { isPublicationOnlyPartial } from '../../../../../services/workflow/publication-only-partial';
 import {
@@ -64,10 +65,7 @@ async function statesFailure(taskId: number, content: string): Promise<boolean> 
     await import('../../../../../services/workflow/workflow-file-utils');
   const report = sliceFromReportHeading(content, 'verify');
   // Quoted repair feedback is the previous round's verdict, not this report's.
-  const own = report.replace(
-    /<!--\s*repair-feedback:start\s*-->[\s\S]*?<!--\s*repair-feedback:end\s*-->/gi,
-    '',
-  );
+  const own = stripRepairFeedback(report);
   const claim = parseVerifyClaim(own);
   if (claim.kind === 'ok') {
     // Task 1799: wording is read only without a readable claim. Exemption as in the save gate.

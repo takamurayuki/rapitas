@@ -10,7 +10,8 @@
 export type ClaimTemplateGap =
   | { kind: 'job-unavailable' }
   | { kind: 'refused'; detail: string }
-  | { kind: 'no-measurement' }
+  | { kind: 'no-worktree' }
+  | { kind: 'measurement-failed' }
   | { kind: 'template-null'; detail: string }
   | { kind: 'job-not-found'; runId: string }
   | { kind: 'lookup-failed'; detail: string };
@@ -25,10 +26,12 @@ function describeGap(gap: ClaimTemplateGap, ja: boolean): string {
       return ja
         ? `自己検証ジョブが拒否された: ${gap.detail}`
         : `the self-verification job was refused: ${gap.detail}`;
-    case 'no-measurement':
+    case 'no-worktree':
       return ja
-        ? '実測が無い（worktree が無いか、測定に失敗した）'
-        : 'there is no measurement (no worktree, or the measurement failed)';
+        ? '作業ツリー（worktree）が無いため実測していない'
+        : 'nothing was measured because there is no worktree';
+    case 'measurement-failed':
+      return ja ? 'worktree の実測に失敗した' : 'measuring the worktree failed';
     case 'template-null':
       return `claimTemplateReason=${gap.detail}`;
     case 'job-not-found':

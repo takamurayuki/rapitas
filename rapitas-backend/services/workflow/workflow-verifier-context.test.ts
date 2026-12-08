@@ -229,8 +229,14 @@ test('実測が無くても作れない理由が入る', async () => {
   const sections = new PromptSections();
   const ctx = await build(sections);
   expect(ctx).toContain('申告ひな形は作れませんでした');
-  expect(ctx).toContain('実測が無い（worktree が無いか、測定に失敗した）');
+  expect(ctx).toContain('理由: 作業ツリー（worktree）が無いため実測していない');
   expect(splitIntoSections(ctx, sections.list())).not.toBeNull();
+});
+
+test('worktree があって測定に失敗したときは、その理由が入る', async () => {
+  runAutomatedVerification.mockRejectedValueOnce(new Error('boom'));
+  const ctx = await build();
+  expect(ctx).toContain('理由: worktree の実測に失敗した');
 });
 
 test('ひな形が文脈に入る', async () => {

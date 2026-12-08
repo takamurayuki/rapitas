@@ -31,7 +31,11 @@ async function rejectionSummary(taskId: number, content: string): Promise<string
     // NOTE: such a report was admitted on its wording; the validator would only say
     // "claim missing", and the repair classifier would then drop a real failure.
     const { parseVerifyClaim } = await import('../../../../../services/workflow/verify-claim');
-    if (parseVerifyClaim(content).kind !== 'ok') {
+    const { stripRepairFeedback } =
+      await import('../../../../../services/workflow/verify-scan-text');
+    // Same text as admission.ts judged: a quoted claim is the previous round's.
+    const own = stripRepairFeedback(content);
+    if (parseVerifyClaim(own).kind !== 'ok') {
       const { NONPASSING_VERDICT_SUMMARY, quoteNonpassingRows } =
         await import('../../../../../services/workflow/phase-output-validator-sections');
       return NONPASSING_VERDICT_SUMMARY + quoteNonpassingRows(content);
@@ -43,9 +47,9 @@ async function rejectionSummary(taskId: number, content: string): Promise<string
     const { loadMeasuredVerification } =
       await import('../../../../../services/workflow/verify-claim-loader');
     const verdict = validateVerify(
-      content,
+      own,
       await loadPlanContentForVerify(taskId),
-      await loadMeasuredVerification(taskId, content),
+      await loadMeasuredVerification(taskId, own),
     );
     return verdict.ok ? FALLBACK_SUMMARY : verdict.summary;
   } catch (err) {
