@@ -24,8 +24,8 @@ const FILE_BLOCK_RE = /<<<RAPITAS_FILE:\s*(.+?)\s*>>>\r?\n([\s\S]*?)<<<RAPITAS_F
  * fully resolved content in delimited blocks. On success the files are written
  * back, staged, and the merge is concluded non-interactively. Re-throws when
  * the aux CLI itself is unavailable (`ClaudeCliUnavailableError` — timeout,
- * spawn failure, or a CLI-reported error) so the caller can fail open instead
- * of treating an infra outage as an unresolvable content conflict. All other
+ * spawn failure, or a CLI-reported error) so the caller can record that cause
+ * on the unresolved result (conflicts then withhold the PR). All other
  * failures (missing/markered file, git operation failure) return false.
  *
  * @param p - Worktree cwd, task id, base branch and conflicted files / 対象情報
@@ -127,7 +127,7 @@ export async function resolveConflictsWithAuxCli(p: {
     if (err instanceof Error && err.name === 'ClaudeCliUnavailableError') {
       log.warn(
         { err, taskId: p.taskId },
-        '[base-sync] aux CLI unavailable — propagating for fail-open classification',
+        '[base-sync] aux CLI unavailable — propagating its cause to the caller',
       );
       throw err;
     }

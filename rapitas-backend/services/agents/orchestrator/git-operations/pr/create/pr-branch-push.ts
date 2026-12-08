@@ -8,6 +8,8 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createLogger } from '../../../../../../config/logger';
+import { annotatePushError } from './push-failure-output';
+import { isBranchAlreadyPublished } from './remote-branch-head';
 
 // NOTE: execFile (array-args, no shell) so branch names are literal argv elements.
 const execFileAsync = promisify(execFile);
@@ -21,6 +23,9 @@ const GIT_OP_TIMEOUT_MS = 60_000;
 // push that had already landed as failed and blocked the task (1800,
 // 2026-12-06). 10 minutes still bounds an auth-prompt hang.
 const GIT_SLOW_OP_TIMEOUT_MS = 600_000;
+// NOTE: a typechecking hook can outgrow execFile's 1MB default, and the overflow
+// error would then replace the real reason.
+const PUSH_OPTS = { timeout: GIT_SLOW_OP_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 };
 
 /** Matches git's various "remote is ahead / you must fetch first" push errors. */
 function isNonFastForwardError(message: string): boolean {
@@ -41,15 +46,27 @@ function isNonFastForwardError(message: string): boolean {
  *
  * @param cwd - Repository / worktree directory / リポジトリ・worktree ディレクトリ
  * @param branch - The branch the agent worked on / エージェントの作業ブランチ
- * @returns The branch name actually pushed (renamed on divergence) / 実際に push したブランチ名
- * @throws Re-throws non-divergence push failures (auth, network, etc.). / 分岐以外の push 失敗は再送出。
+ * @returns The branch name actually published (renamed on divergence) / 実際に公開したブランチ名
+ * @throws Non-divergence push failures (auth, network, hook), masked and carrying `pushOutput`. /
+ *         分岐以外の push 失敗は伏せ字済みの例外にして送出。
  */
 export async function pushBranchForPr(cwd: string, branch: string): Promise<string> {
+  // Only the PR is missing: pushing again would just re-run the hook (task 1862).
+  if (await isBranchAlreadyPublished(cwd, branch)) {
+    logger.info(`[createPullRequest] origin/${branch} already has this commit — skipping push`);
+    return branch;
+  }
   try {
-    await execFileAsync('git', ['push', '-u', 'origin', branch], {
-      cwd,
-      timeout: GIT_SLOW_OP_TIMEOUT_MS,
-    });
+    return await pushWithDivergenceFallback(cwd, branch);
+  } catch (error) {
+    // Masked only here, after divergence was classified on the raw message.
+    throw annotatePushError(error);
+  }
+}
+
+async function pushWithDivergenceFallback(cwd: string, branch: string): Promise<string> {
+  try {
+    await execFileAsync('git', ['push', '-u', 'origin', branch], { cwd, ...PUSH_OPTS });
     return branch;
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -66,10 +83,7 @@ export async function pushBranchForPr(cwd: string, branch: string): Promise<stri
     // Rename the local branch so HEAD (and gh's inferred PR head) match the push.
     await execFileAsync('git', ['branch', '-M', unique], { cwd, timeout: GIT_OP_TIMEOUT_MS });
     try {
-      await execFileAsync('git', ['push', '-u', 'origin', unique], {
-        cwd,
-        timeout: GIT_SLOW_OP_TIMEOUT_MS,
-      });
+      await execFileAsync('git', ['push', '-u', 'origin', unique], { cwd, ...PUSH_OPTS });
     } catch (err2) {
       const msg2 = err2 instanceof Error ? err2.message : String(err2);
       if (!isNonFastForwardError(msg2)) throw err2;
@@ -77,7 +91,7 @@ export async function pushBranchForPr(cwd: string, branch: string): Promise<stri
       // so a lease-guarded force can only restore identical work.
       await execFileAsync('git', ['push', '-u', '--force-with-lease', 'origin', unique], {
         cwd,
-        timeout: GIT_SLOW_OP_TIMEOUT_MS,
+        ...PUSH_OPTS,
       });
     }
     return unique;
