@@ -16,6 +16,7 @@ mock.module('../../config/logger', () => ({
 
 type Event = { eventType: string; correlationId: string; payload: string; createdAt: Date };
 let events: Event[] = [];
+let recordsUnreadable = false;
 let workflowStatus = 'in_progress';
 let sessionMode = 'workflow-verifier';
 let executionStatus = 'completed';
@@ -33,7 +34,12 @@ const prisma = {
     findMany: async () => [],
     count: async () => 0,
   },
-  timelineEvent: { findMany: async () => events },
+  timelineEvent: {
+    findMany: async () => {
+      if (recordsUnreadable) throw new Error('database is locked');
+      return events;
+    },
+  },
   developerModeConfig: {
     findUnique: async () => ({
       id: 1,
@@ -277,6 +283,16 @@ describe('GET /tasks/:id/execution-status', () => {
     const after = await executionStatusOf();
     expect(after.executionStatus).toBe('completed');
     expect(after.verifyStages).toMatchObject([{ stage: 'pr_creation', result: 'passed' }]);
+  });
+
+  // The log must not say 完了 just because the stage records cannot be read.
+  test('unreadable stage records keep a busy verifier running', async () => {
+    await during('pr_creation', async () => {
+      recordsUnreadable = true;
+      const body = await executionStatusOf();
+      recordsUnreadable = false;
+      expect(body).toMatchObject({ executionStatus: 'running', verifyStages: [] });
+    });
   });
 
   test('other roles and failed runs are left as they are', async () => {
