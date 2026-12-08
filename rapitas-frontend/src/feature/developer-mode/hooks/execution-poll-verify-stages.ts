@@ -85,7 +85,7 @@ export function appendVerifyStageLines(
     !rolledOver &&
     data.sessionMode === 'workflow-verifier' &&
     data.executionStatus === 'running' &&
-    Number(data.outputLength) > 0;
+    (Boolean(data.output) || Number(data.outputLength) > 0);
   if (stageLines.length === 0 && !busy) return null;
   return (prev) => {
     const seen = new Set(prev.logs.flatMap((entry) => entry.split('\n')));

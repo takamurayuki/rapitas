@@ -172,6 +172,13 @@ describe('execution log — post-verify stages', () => {
     expect(h.messages()).toContain('検証役の実行が終了 - 12.0s');
   });
 
+  // The verification's counter-example: output alone, no length and no run id.
+  it('a result carried by the response itself is enough to reword it', async () => {
+    const h = makeHarness();
+    await h.poll(verifier('running', [], { output: '[Result: completed (12.0s)]\n' }));
+    expect(h.messages()).toEqual(['検証役の実行が終了 - 12.0s']);
+  });
+
   it('a restored log is reworded while the post-verify work runs', async () => {
     const h = makeHarness();
     h.seed([resultChunk]);
