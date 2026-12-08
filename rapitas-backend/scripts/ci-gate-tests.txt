@@ -284,3 +284,6 @@ routes/workflow/workflow-auto-commit-publish-guard.cli-timeout.test.ts
 services/workflow/publish/pr-only-missing.test.ts
 services/workflow/publish/publication-failure-metadata.test.ts
 services/workflow/pr-failure-repeat.test.ts
+services/agents/verification/check-catalog/no-change-checks.test.ts
+services/workflow/verify-claim.no-change.integration.test.ts
+services/workflow/verify-claim.no-change.test.ts
