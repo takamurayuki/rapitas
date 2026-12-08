@@ -115,7 +115,7 @@ export function judgeSettlePrecondition(
  * green, and a round opened by it waits for the row. A name reported twice is judged
  * on every row.
  */
-function judgeChecks(
+export function judgeChecks(
   checks: PrCheck[],
   gates: SettleGates,
   failedChecks: string[],
