@@ -40,9 +40,14 @@ describe('validateVerify with a verify-claim block', () => {
     expect(r.ok).toBe(true);
   });
 
-  test('the same prose is sent back without a claim block (legacy detection)', () => {
-    expect(validateVerify(report(''), undefined, job()).ok).toBe(false);
-    expect(validateVerify(report('')).ok).toBe(false);
+  test('the same prose is sent back without a claim block (claim-missing)', () => {
+    for (const result of [
+      validateVerify(report(''), undefined, job()),
+      validateVerify(report('')),
+    ]) {
+      expect(result.ok).toBe(false);
+      expect(result.summary).toStartWith('verify-claim claim-missing:');
+    }
   });
 
   test('成功主張と実測が一致しても必須セクションの欠落は拒否する', () => {

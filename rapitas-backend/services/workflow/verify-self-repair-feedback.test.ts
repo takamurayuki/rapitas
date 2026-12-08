@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
-import { validateVerify } from './phase-output-validator';
+import { validateVerifyByProse as validateVerify } from './phase-output-validator-legacy-prose';
 import {
   sanitizeRepairReason,
   buildRepairFeedbackBlock,

@@ -56,6 +56,30 @@ mock.module('./verification-job-runner', () => ({
   computeVerificationCacheKey: async () => null,
 }));
 
+const completedJob = {
+  runId: 'run-1',
+  status: 'completed',
+  revision: 'abc123',
+  acceptanceCriteria: ['c1', 'c2'],
+  checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42 }],
+};
+let storedJob: Record<string, unknown> | null = completedJob;
+let lookupFails = false;
+// Mirrors every value export of the module.
+mock.module('./verification-job-store', () => ({
+  PROCESS_INSTANCE_ID: 'proc',
+  STALE_RUNNING_MS: 1,
+  correlationIdFor: (id: number) => `verification-${id}`,
+  recordJobStart: async () => {},
+  recordJobFinish: async () => {},
+  getJobByRunId: async () => {
+    if (lookupFails) throw new Error('events down');
+    return storedJob;
+  },
+  getLatestJob: async () => null,
+  findReusablePassingJob: async () => null,
+}));
+
 const { buildGroundTruthBlock } = await import('./verifier-ground-truth');
 const { VerificationRefusedError } = await import('./verification-refusal');
 
@@ -71,6 +95,8 @@ const args = {
 beforeEach(() => {
   beginFails = false;
   beginRefuses = false;
+  lookupFails = false;
+  storedJob = completedJob;
   record.mockClear();
   jobResult = { ok: true, verdict: 'pass', summary: 'via-job', changedFiles: [], checks: [] };
   direct.mockClear();
@@ -118,4 +144,37 @@ test('拒否されたら直接の測定に落ちず、未達のブロックを�
   expect(runAndRecord).not.toHaveBeenCalled();
   // Recorded as failed, so an older pass of the same diff is not reviewed instead.
   expect(record.mock.calls[0]?.[1]).toMatchObject({ ok: false, verdict: 'fail', checks: [] });
+});
+
+test('ひな形が文脈に入る', async () => {
+  const block = await buildGroundTruthBlock({ ...args, language: 'ja' });
+  expect(block).toContain('\n```json:verify-claim\n');
+  expect(block).toContain('"runId": "run-1"');
+  expect(block).toContain('"sha": "abc123"');
+  expect(block).toContain('"tests": {"ran": true, "failed": 0, "passed": 42}');
+  expect(block).toContain('"index": 2');
+  expect(block).toContain('`# 検証レポート` の見出しの後');
+});
+
+test('拒否されたら作れない理由を書く', async () => {
+  beginRefuses = true;
+  const block = await buildGroundTruthBlock({ ...args, language: 'ja' });
+  expect(block).toContain('申告ひな形は作れませんでした');
+  expect(block).toContain('自己検証ジョブが拒否された: commit the merge first');
+  expect(block).not.toContain('```json:verify-claim');
+});
+
+test('ひな形が null なら理由を書く', async () => {
+  for (const [job, fails, reason] of [
+    [{ ...completedJob, unverifiable: true }, false, 'claimTemplateReason=unverifiable'],
+    [null, false, 'ジョブ run-1 の記録が見つからない'],
+    [completedJob, true, 'ジョブの参照に失敗した: events down'],
+  ] as const) {
+    storedJob = job;
+    lookupFails = fails;
+    const block = await buildGroundTruthBlock({ ...args, language: 'ja' });
+    expect(block).toContain(reason);
+    expect(block).toContain('RENDERED via-job'); // 実測は残る
+    expect(block).not.toContain('```json:verify-claim');
+  }
 });

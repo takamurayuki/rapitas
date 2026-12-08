@@ -1,5 +1,6 @@
 /** 差分0件の競合解消に限り、正常なテスト未実行の申告を検証する。 */
-import { validateVerify, type ValidationResult } from './phase-output-validator';
+import type { ValidationResult } from './phase-output-validator';
+import { validateVerifyByProse } from './phase-output-validator-legacy-prose';
 import { checkVerifyClaim, parseVerifyClaim, type MeasuredVerification } from './verify-claim';
 import {
   confirmZeroDiffPr,
@@ -46,7 +47,13 @@ export async function allowZeroDiffTestsNotRun(
   if (!fence) return validation;
   const tail = content.slice(fence.index + fence[0].length);
   if (!/^[ \t]*(?:\r?\n|$)/.test(tail)) return validation;
-  const checked = validateVerify(content.slice(0, fence.index) + tail, plan, measured);
+  // NOTE: this path runs no test, so the wording verdict still has to pass here. The
+  // log check is repeated because removing the block changes the noise ratio.
+  const prose = content.slice(0, fence.index) + tail;
+  // Imported here: suites that replace the validator export only what their path calls.
+  const { looksLogPolluted } = await import('./phase-output-validator');
+  if (looksLogPolluted(prose)) return validation;
+  const checked = validateVerifyByProse(prose, plan);
   if (!checked.ok) return validation;
 
   const target = await inspectZeroDiffTarget(taskId);
