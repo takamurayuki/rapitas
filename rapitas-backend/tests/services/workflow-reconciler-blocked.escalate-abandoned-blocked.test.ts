@@ -12,6 +12,7 @@ import {
   reescalateIfOverdue,
   NOW,
   blockedTask,
+  prFailureRows,
 } from '../helpers/workflow-reconciler-blocked-mocks';
 
 installBlockedReconcilerMocks();
@@ -175,5 +176,59 @@ describe('escalateAbandonedBlocked（受入基準5まわり・プレモーテム
 
     expect(escalated).toBe(1);
     expect(reescalateIfOverdue).not.toHaveBeenCalled();
+  });
+});
+
+describe('同じ理由の PR 未作成は理由つきで人に上げる（task 1862）', () => {
+  const NOT_CREATED = 'verify_pr_not_created';
+  const conflict = {
+    reason: 'base(develop)とのマージ競合を自動解消できませんでした',
+    conflictRecord: {
+      version: 1,
+      baseBranch: 'develop',
+      files: [
+        { path: 'src/a.ts', type: 'other' },
+        { path: 'src/b.ts', type: 'other' },
+      ],
+      types: ['other'],
+      nextEntry: 'resolve_conflicts_first',
+    },
+  };
+  const arm = (causes: string[]) => {
+    mockPrisma.task.findMany.mockResolvedValue([blockedTask({ id: 1654 })]);
+    mockPrisma.workflowTransition.count.mockImplementation((args: unknown) =>
+      Promise.resolve((args as { where: { cause: string } }).where.cause === NOT_CREATED ? 1 : 0),
+    );
+    mockPrisma.workflowTransition.findMany.mockResolvedValue(prFailureRows(causes, conflict));
+  };
+
+  test('repeat escalation names the same reason and files', async () => {
+    arm([NOT_CREATED, 'verify_pr_retry_lightweight']);
+
+    expect(await escalateAbandonedBlocked(NOW)).toBe(1);
+
+    const call = escalateBlockedTask.mock.calls[0] as unknown[];
+    expect(call[2]).toBe('pr_recovery_exhausted');
+    expect(call[4]).toContain('同じ理由で連続して失敗しました');
+    expect(call[4]).toContain('マージ競合');
+    expect(call[4]).toContain('src/a.ts, src/b.ts');
+    expect(call[6]).toEqual({ repeatable: true });
+  });
+
+  test('second pass does not re-notify', async () => {
+    arm([NOT_CREATED, 'verify_pr_retry_lightweight', 'blocked_escalated']);
+    escalateBlockedTask.mockResolvedValue(false);
+
+    expect(await escalateAbandonedBlocked(NOW)).toBe(0);
+
+    expect((escalateBlockedTask.mock.calls[0] as unknown[])[6]).toBeUndefined();
+    expect(reescalateIfOverdue).toHaveBeenCalledTimes(1);
+  });
+
+  test('a single failure stays with the retry pass', async () => {
+    arm([NOT_CREATED]);
+
+    expect(await escalateAbandonedBlocked(NOW)).toBe(0);
+    expect(escalateBlockedTask).not.toHaveBeenCalled();
   });
 });

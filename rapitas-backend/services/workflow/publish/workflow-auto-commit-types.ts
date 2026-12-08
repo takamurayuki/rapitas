@@ -39,7 +39,14 @@ export type AutoCommitPRResult = {
     filesChanged?: number;
     error?: string;
   };
-  autoPRResult?: { success: boolean; prUrl?: string; prNumber?: number; error?: string };
+  autoPRResult?: {
+    success: boolean;
+    prUrl?: string;
+    prNumber?: number;
+    error?: string;
+    /** Masked tail of a failed push's output; never merged into `error` (it is classified). */
+    pushOutput?: string;
+  };
   /**
    * Pre-PR base-branch sync outcome (task 573 A). Kept as an INDEPENDENT field —
    * its detail must never be concatenated into the commit/PR error blob, or

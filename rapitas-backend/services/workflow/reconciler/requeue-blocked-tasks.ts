@@ -24,6 +24,7 @@ import {
 import { loadResumeReleases, sweepResumeConditions } from '../resume-condition';
 import { hasLiveExecution } from '../workflow-reconciler-undispatchable';
 import { isExcludedFromBlockedRetry } from './blocked-retry-exclusions';
+import { readPrFailureRepeat } from '../pr-failure-repeat';
 
 const log = createLogger('workflow-reconciler');
 
@@ -148,6 +149,12 @@ export async function requeueBlockedTasks(nowMs: number): Promise<number> {
       })
       .catch(() => 0);
     if (prNotCreated > 0) {
+      // Task 1862: the same reason again (or an unreadable history) gets neither a
+      // retry nor a reset; the escalation pass raises it with the reason.
+      const sameReason = async () =>
+        !releases.includes('pr_recovery_exhausted') &&
+        (await readPrFailureRepeat(prisma, t.id)).verdict !== 'none';
+      if (await sameReason()) continue;
       const lightweightAttempted = await prisma.workflowTransition
         .count({
           where: {
@@ -185,6 +192,7 @@ export async function requeueBlockedTasks(nowMs: number): Promise<number> {
           );
           continue;
         }
+        if (await sameReason()) continue;
       }
     }
 

@@ -22,6 +22,7 @@ import {
   isAwaitingStagedPrCompletion,
 } from '../verify-settle-artifact-recovery';
 import { holdPublishWait, publicationStateAfter } from '../github-outage/publish-wait';
+import { publicationFailureMetadata } from './publication-failure-metadata';
 import type { PublishBinding } from './workflow-auto-commit-binding';
 import type { AutoCommitPRResult } from './workflow-auto-commit-types';
 import type { OverridePublisher } from './override-publisher';
@@ -141,7 +142,8 @@ export async function settlePublication(p: {
         phase: 'verify',
         source: metadata.reviewOverride === true ? 'review-hold-publish' : p.source,
         rowStatus: { fromStatus: 'verify_done', toStatus: 'verify_done' },
-        metadata,
+        // Stop rows only; completion rows keep the caller's metadata as is.
+        metadata: { ...metadata, ...publicationFailureMetadata(acpr) },
         invariantViolation: true,
         invariantMessage,
       },
@@ -154,7 +156,7 @@ export async function settlePublication(p: {
       'commit/PR が成功しなかったため、完了にしません。',
     );
     log.warn(
-      { taskId, failure },
+      { taskId, failure, pushOutput: acpr.autoPRResult?.pushOutput },
       '[review-hold] Publication after override failed — not completed',
     );
     return 'publication_failed';
@@ -171,6 +173,10 @@ export async function settlePublication(p: {
       'verify_pr_not_created',
       acpr.autoPRResult?.error || acpr.error || 'PRが作成されませんでした',
       '検証通過後にPRが作成されませんでした。PR作成成功まで完了にしません。',
+    );
+    log.warn(
+      { taskId, pushOutput: acpr.autoPRResult?.pushOutput },
+      '[review-hold] No PR was created — not completed',
     );
     return 'pr_not_created';
   }

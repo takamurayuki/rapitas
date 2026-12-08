@@ -34,7 +34,7 @@ export interface PrStageDeps {
   pushExistingPrBranch: (
     gitCwd: string,
     branch: string,
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; error?: string; pushOutput?: string }>;
   logAutoPR: (taskId: number, title: string, prUrl?: string, prNumber?: number) => Promise<unknown>;
 }
 
@@ -100,6 +100,7 @@ export async function runPrCreationStage(p: {
             prUrl: existingOpenPr.url,
             prNumber: existingOpenPr.prNumber,
             error: `既存 PR #${existingOpenPr.prNumber} への push に失敗しました: ${pushed.error}`,
+            pushOutput: pushed.pushOutput,
           };
       // Draft→ready promotion (task 1099): the automated half of the draft/ready OR condition.
       if (pushed.success && result.verdict === 'pass') {
@@ -171,7 +172,10 @@ export async function runPrCreationStage(p: {
         // (task 687), leaving log-health-check unable to diagnose repeats.
         const logPrOutcome = benignNoChange ? log.warn.bind(log) : log.error.bind(log);
         logPrOutcome(
-          { err: new Error(prResult.error ?? 'unknown error') },
+          {
+            err: new Error(prResult.error ?? 'unknown error'),
+            pushOutput: result.autoPRResult?.pushOutput,
+          },
           benignNoChange
             ? `[Workflow] Auto-PR skipped for task ${taskId}: already implemented, no changes to publish`
             : `[Workflow] Auto-PR creation failed for task ${taskId}`,
