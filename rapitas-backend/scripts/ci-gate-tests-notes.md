@@ -190,6 +190,10 @@ Task 1671: only the reasoned hold writer may store status=blocked
 Task 1795: reads the real supervisor lesson document, so a removed heading or a
 document over the size bound stops here instead of only in the advisory suite
 
+## `services/assistant/capabilities.decisions.test.ts`
+
+Task 1782: no code of ラピ reaches a human-only decision route or sends its header
+
 ## `services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts`
 
 Task 1809: a task that cannot start alone is never waited for, and why is recorded

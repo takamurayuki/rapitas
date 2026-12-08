@@ -19,6 +19,9 @@ import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
 import { holdForRequiredMerge } from './required-merge-hold';
 import { isLatestExecutionCancelled } from './publication-cancellation-guard';
 import { verifierConfirmedForCompletion } from './verifier-completion-check';
+import { settleLinkedPrRetry } from './blocked-pr-retry-linked';
+import { isPublishWaitOpen } from './github-outage/publish-wait-records';
+import { holdPublishWait, publicationStateAfter } from './github-outage/publish-wait';
 
 const log = createLogger('workflow:blocked-pr-retry-recovery');
 
@@ -130,61 +133,11 @@ export async function attemptPrOnlyRecovery(taskId: number): Promise<BlockedPrRe
     return 'verifier_unconfirmed';
   }
   // Another process may have already landed the PR (e.g. a concurrent manual
-  // retry) — avoid a redundant second PR-creation attempt.
-  if (await taskHasLinkedPr(taskId)) {
-    // A requested auto-merge is not satisfied by the PR merely existing — the
-    // watcher must confirm GitHub merged it, so this path must NOT complete the
-    // task (task 895). holdForRequiredMerge's DEFAULT set excludes `blocked` on
-    // purpose (a `blocked` row can be stop-derived) — canReviveBlockedPrRetry
-    // re-confirms the theme/execution are not stopped before this recovery is
-    // allowed to widen that set for THIS task. A decline here is reported as
-    // `declined_stopped`, NOT the same `false`/`failed` a genuine PR-creation
-    // failure gets — collapsing them previously let the caller's blind full
-    // reset re-dispatch a new execution over a stopped task (task 895 verifier
-    // finding, 2nd repair round).
-    if (await isAwaitingRequiredMerge(taskId).catch(() => true)) {
-      if (!(await canReviveBlockedPrRetry(taskId))) {
-        log.info(
-          { taskId },
-          '[blocked-pr-retry-recovery] Required-merge hold skipped — block is stop-derived or the task already moved on',
-        );
-        return 'declined_stopped';
-      }
-      const held = await holdForRequiredMerge({
-        taskId,
-        fromStatus: 'verify_done',
-        source: 'blocked-pr-retry-recovery',
-        fromStatusIn: ['blocked'],
-        metadata: { lightweightRetry: true, reason: 'PR already linked' },
-      });
-      if (!held) {
-        log.warn(
-          { taskId },
-          '[blocked-pr-retry-recovery] Required-merge hold CAS lost — task moved on concurrently, not claiming recovery',
-        );
-        return 'cas_lost';
-      }
-      return 'held';
-    }
-    const completed = await prisma.task
-      .updateMany({
-        where: { id: taskId, workflowStatus: 'verify_done' },
-        data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
-      })
-      .catch(() => ({ count: 0 }));
-    if (completed.count > 0) {
-      await recordTransition({
-        taskId,
-        fromStatus: 'verify_done',
-        toStatus: 'completed',
-        actor: 'system',
-        cause: 'verify_passed',
-        phase: 'verify',
-        metadata: { lightweightRetry: true, reason: 'PR already linked' },
-      });
-      log.info({ taskId }, '[blocked-pr-retry-recovery] PR already linked — completed in place');
-    }
-    return 'completed';
+  // retry) — avoid a redundant second PR-creation attempt. NOTE: Task 1732 — not while a
+  // publication is outstanding: the linked PR does not carry that commit yet.
+  const outstanding = await isPublishWaitOpen(prisma, taskId).catch(() => true);
+  if (!outstanding && (await taskHasLinkedPr(taskId))) {
+    return settleLinkedPrRetry(taskId, canReviveBlockedPrRetry);
   }
 
   const verifyContent = (await readWorkflowFile(taskId, 'verify')) ?? '';
@@ -192,10 +145,20 @@ export async function attemptPrOnlyRecovery(taskId: number): Promise<BlockedPrRe
   // Dynamic import avoids a routes↔services import cycle (mirrors
   // workflow-cli-executor-verify-gate.ts's own performAutoCommitAndPR call).
   const { performAutoCommitAndPR } = await import('../../routes/workflow/workflow-auto-commit');
-  const acpr = await performAutoCommitAndPR(taskId, verifyContent).catch(
-    () => ({}) as Awaited<ReturnType<typeof performAutoCommitAndPR>>,
-  );
-  const prSatisfied = acpr.autoPRResult?.success === true || (await taskHasLinkedPr(taskId));
+  const acpr = await performAutoCommitAndPR(taskId, verifyContent, {
+    outageWait: { source: 'blocked_pr_retry' },
+  }).catch(() => ({}) as Awaited<ReturnType<typeof performAutoCommitAndPR>>);
+  // Task 1732: during a GitHub outage this is a wait — no retry cause, no full reset.
+  const publication = await publicationStateAfter(prisma, taskId, acpr);
+  if (publication === 'waiting') {
+    if (!(await canReviveBlockedPrRetry(taskId))) return 'declined_stopped';
+    const source = 'blocked-pr-retry-recovery';
+    const held = await holdPublishWait({ taskId, source, fromStatusIn: ['blocked'] });
+    return held ? 'held' : 'cas_lost';
+  }
+  const prSatisfied =
+    publication === 'normal' &&
+    (acpr.autoPRResult?.success === true || (await taskHasLinkedPr(taskId)));
 
   if (!prSatisfied) {
     await recordTransition({

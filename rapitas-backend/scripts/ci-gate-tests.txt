@@ -198,6 +198,7 @@ utils/common/keyring-guard.call-sites.test.ts
 utils/common/keyring-guard.linux.test.ts
 eslint-rules/no-direct-blocked-write.test.mjs
 services/assistant/lessons-source.test.ts
+services/assistant/capabilities.decisions.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts
 services/assistant/preferences/preference-budget.test.ts
 services/workflow/boundary-conditions-table.test.ts
@@ -263,9 +264,15 @@ services/scheduling/auto-restart-merged-code/aux-children.test.ts
 services/workflow/verify-fallback-jury-gate.repair-feedback.test.ts
 # The supervisor's pick label puts a task at the head of auto-run selection
 services/workflow/auto-run/auto-run-selection.supervisor-pick.test.ts
+services/workflow/github-outage/__tests__/publish-entry-recovery.test.ts
+services/workflow/github-outage/__tests__/publish-resume.test.ts
+services/workflow/github-outage/__tests__/publish-selection.test.ts
+services/workflow/github-outage/__tests__/publish-wait.test.ts
+services/workflow/github-outage/__tests__/publish-watcher.test.ts
 services/workflow/verification-merge-guard.git.test.ts
 services/workflow/verification-job-begin.git.test.ts
 services/workflow/auto-run/scope-deferral-log.test.ts
+services/workflow/verify-review-stage.test.ts
 # Task 1852: filling init SQL columns the shared SQLite client expects (pure and preload wiring)
 tests/setup/sqlite-schema-skew.test.ts
 # Task 1859: shared throw-away repositories of the verify-claim integration tests

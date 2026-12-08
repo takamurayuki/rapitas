@@ -22,10 +22,8 @@ import { conflictRecordMetadata } from '../../../../services/workflow/conflict-r
 import { holdForMissingPr } from './verify-pr-not-created-hold';
 import { handleVerifyGateBlocked } from './verify-commit-pr-gate-blocked';
 import { runVerifyCompletionSideEffects } from './verify-commit-pr-side-effects';
-import {
-  waitForInFlightPr,
-  PR_CREATION_IN_FLIGHT_ERROR,
-} from '../../../../services/workflow/pr-in-flight-wait';
+import { holdPublishWait } from '../../../../services/workflow/github-outage/publish-wait';
+import { resolvePrPublication } from './verify-commit-pr-publish-outcome';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -81,7 +79,9 @@ export async function runVerifyCommitPrPipeline(params: {
     await assertReviewedTaskCurrent(prisma, params.completionReceipt);
   };
   await assertCurrent();
-  const commitPrWork = performAutoCommitAndPR(taskId, savedContent).catch((err) => {
+  // Task 1732: this path can resume, so a push/PR failure during a GitHub outage waits.
+  const publishOptions = { outageWait: { source: 'verify_http' } };
+  const commitPrWork = performAutoCommitAndPR(taskId, savedContent, publishOptions).catch((err) => {
     log.warn({ err, taskId }, '[Workflow] Auto-commit/PR threw');
     return {} as Awaited<ReturnType<typeof performAutoCommitAndPR>>;
   });
@@ -113,10 +113,12 @@ export async function runVerifyCommitPrPipeline(params: {
     );
     if (recovery.recovered) {
       await assertCurrent();
-      autoCommitPRResult = await performAutoCommitAndPR(taskId, savedContent).catch((err) => {
-        log.warn({ err, taskId }, '[Workflow] Auto-commit/PR retry after worktree rebuild threw');
-        return {} as Awaited<ReturnType<typeof performAutoCommitAndPR>>;
-      });
+      autoCommitPRResult = await performAutoCommitAndPR(taskId, savedContent, publishOptions).catch(
+        (err) => {
+          log.warn({ err, taskId }, '[Workflow] Auto-commit/PR retry after worktree rebuild threw');
+          return {} as Awaited<ReturnType<typeof performAutoCommitAndPR>>;
+        },
+      );
       log.info(
         { taskId, retryBlocked: autoCommitPRResult.verificationBlocked === true },
         '[Workflow] Verification gate re-ran after worktree rebuild recovery',
@@ -175,32 +177,17 @@ export async function runVerifyCommitPrPipeline(params: {
     const prRequested = autoCommitPRResult.requested
       ? autoCommitPRResult.requested.autoCreatePR
       : true; // requested unset (e.g. threw) → default flow expects a PR
-    let prSatisfied = pr?.success === true;
-    // Lost the PR-creation lock to the CLI executor's epilogue: the PR is being
-    // made right now — wait for it rather than blocking the task (task 1027).
-    if (prRequested && !prSatisfied && pr?.error === PR_CREATION_IN_FLIGHT_ERROR) {
-      log.info({ taskId }, '[Workflow] PR creation in flight elsewhere — waiting');
-      prSatisfied = await waitForInFlightPr(taskId);
-    }
-    if (prRequested && !prSatisfied) {
-      const linked = await prisma.gitHubPullRequest
-        .findFirst({ where: { linkedTaskId: taskId }, select: { id: true } })
-        .catch(() => null);
-      if (linked) {
-        prSatisfied = true;
-      } else {
-        const taskRow = await prisma.task
-          .findUnique({ where: { id: taskId }, select: { githubPrId: true } })
-          .catch(() => null);
-        prSatisfied = taskRow?.githubPrId != null;
-      }
-    }
+    // Task 1732: judged before the linked-PR fallback — an existing PR proves nothing while a
+    // push waits for GitHub or is still unpublished.
+    const publication = await resolvePrPublication(taskId, autoCommitPRResult, prRequested);
+    const prSatisfied = publication.prSatisfied;
 
     // No-diff / already-implemented: nothing to PR because the code already
     // satisfies the task — complete as no-change instead of wrongly blocking
     // (mirrors research "## 結論: 修正不要"). Classifier excludes base-branch
     // errors and real committed changes (task 485).
     const noChangeCompletion =
+      publication.state === 'normal' &&
       prRequested &&
       !prSatisfied &&
       isNoChangeCompletion({
@@ -208,7 +195,10 @@ export async function runVerifyCommitPrPipeline(params: {
         filesChanged: commit?.filesChanged,
       });
 
-    if (noChangeCompletion) {
+    if (publication.state === 'waiting') {
+      // GitHub outage: hold, with no block and no retry count; the resume loop publishes.
+      await holdPublishWait({ taskId, source: 'verify_http' });
+    } else if (noChangeCompletion) {
       await finalize('verify_no_change_confirmed');
     } else if (prRequested && !prSatisfied) {
       // Verify passed but no PR was produced — do NOT complete. Keep the task

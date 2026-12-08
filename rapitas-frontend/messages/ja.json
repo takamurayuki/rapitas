@@ -669,6 +669,8 @@
       "retryAriaLabel": "タスクを再実行",
       "protectedDeleteError": "保護されたタスクは削除できません",
       "elapsedTimeTooltip": "エージェントの実行開始からの経過時間",
+      "supervisorPickLabel": "監督の指名",
+      "supervisorPickTooltip": "監督が先に進めると決めたタスクです。枠が空くと、優先度に関係なく先に選ばれます",
       "executingCannotSelect": "自動実行中のため一括ステータス変更の対象から除外されています",
       "runningLabel": "実行中",
       "waitingForInputLabel": "回答待ち",
@@ -4485,8 +4487,10 @@
     },
     "verifyReview": {
       "pending": "差分レビュー中",
+      "checking": "完了前の検査中",
       "held": "差分レビュー保留",
-      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると PR を作ります",
+      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると完了前の検査に進みます",
+      "checkingTooltip": "差分レビューは合格しました。機械の検査（lint・型検査・テスト）と develop の取り込みを進めています。すべて通ると PR を作ります",
       "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています"
     },
     "progress": {

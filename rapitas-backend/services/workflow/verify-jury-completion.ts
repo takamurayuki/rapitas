@@ -175,6 +175,10 @@ export async function readVerifySha256(taskId: number): Promise<string | null> {
 export async function recordJuryGateCompletion(
   c: Omit<JuryGateCompletion, 'completedAt'>,
 ): Promise<void> {
+  // The UI shows "final checks" instead of "diff review" from here (verify-review-stage.ts).
+  const stage = await import('./verify-review-stage');
+  if (c.outcome === 'passed') stage.markVerifyReviewDecided(c.taskId);
+  else stage.clearVerifyReviewDecided(c.taskId);
   try {
     const { appendEvent } = await import('../memory/timeline');
     await appendEvent({

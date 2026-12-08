@@ -674,7 +674,7 @@ services/analytics/test-correlation/run-history-store.test.ts
 services/analytics/test-correlation/test-correlation-notifier.test.ts
 services/analytics/test-correlation/test-correlation-pr-scan-hook.test.ts
 services/assistant/action-log.test.ts
-services/assistant/capabilities.decisions.test.ts
+-services/assistant/capabilities.decisions.test.ts
 services/assistant/capabilities.test.ts
 services/assistant/companion-context.scenes.test.ts
 services/assistant/companion-context.test.ts

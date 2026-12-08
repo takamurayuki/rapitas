@@ -13,6 +13,7 @@ import type { PrismaClient } from '../../../generated/prisma-postgres';
 import type { ParallelFilter, ParallelRejection } from './parallel/parallel-types';
 import type { ScopeOverlapContext, SelectionResult } from './auto-run-selection-types';
 import { hasScopeOverlap, openPrFilesExcept } from './auto-run-scope-overlap';
+import { isPublishWaitParked } from '../github-outage/publish-wait-records';
 import { pickWithParallelFilter } from './auto-run-selection-parallel';
 import {
   PARKED_CLAIM_LOST,
@@ -134,6 +135,17 @@ async function walkCandidates(
   }
   const own: ParallelRejection[] = [...gate.held];
   const heldIds = new Set(gate.held.map((r) => r.taskId));
+  // Task 1732: only an in-progress task can be waiting to publish.
+  for (const c of eligible) {
+    if (c.status !== 'in-progress' || heldIds.has(c.id)) continue;
+    if (!(await isPublishWaitParked(prisma, c.id))) continue;
+    heldIds.add(c.id);
+    own.push({
+      taskId: c.id,
+      reason: 'publish_outage_wait',
+      detail: 'GitHub の障害による公開待ち',
+    });
+  }
   let remaining = eligible.filter((c) => !heldIds.has(c.id));
   // Task 1820: an aged task that is not a park returning to the slot is evaluated before every
   // released park, even a park that has itself waited past the threshold (1600 keeps its slot

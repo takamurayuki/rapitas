@@ -46,7 +46,7 @@ interface SimpleLogEntryProps extends HighlightProps {
  * @param searchQuery - Active search query. / 検索クエリ
  * @param highlightText - Match highlighter from the viewer. / 検索ハイライト関数
  */
-export const SimpleLogEntry: React.FC<SimpleLogEntryProps> = ({
+const SimpleLogEntryRow: React.FC<SimpleLogEntryProps> = ({
   entry,
   index,
   isNewEntry = false,
@@ -108,6 +108,33 @@ export const SimpleLogEntry: React.FC<SimpleLogEntryProps> = ({
     </div>
   );
 };
+
+/** Entries hold only primitives, so field equality is content equality. */
+function sameEntry(a: UserFriendlyLogEntry, b: UserFriendlyLogEntry): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a) as (keyof UserFriendlyLogEntry)[];
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
+function sameRowProps(prev: SimpleLogEntryProps, next: SimpleLogEntryProps): boolean {
+  return (
+    prev.index === next.index &&
+    prev.isNewEntry === next.isNewEntry &&
+    prev.isLastEntry === next.isLastEntry &&
+    prev.searchQuery === next.searchQuery &&
+    prev.highlightText === next.highlightText &&
+    sameEntry(prev.entry, next.entry)
+  );
+}
+
+/**
+ * One classified log entry (see SimpleLogEntryRow).
+ *
+ * NOTE: memo compares entries by content — the execution panel rebuilds every
+ * entry object on each ~1 s poll, which redrew all ~130 rows every second
+ * (about 100 row renders a second, measured 2026-12-08).
+ */
+export const SimpleLogEntry = React.memo(SimpleLogEntryRow, sameRowProps);
 
 /**
  * Renders a list of simple log entries.

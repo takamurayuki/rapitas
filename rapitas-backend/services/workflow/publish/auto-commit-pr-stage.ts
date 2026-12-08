@@ -20,9 +20,10 @@ import {
   releasePrCreationLock,
 } from '../../github/pr-duplicate-guard';
 import { notify } from '../auto-merge-notify';
+import { settlePrStagePublication } from '../github-outage/publish-wait';
 import { PR_CREATION_IN_FLIGHT_ERROR } from '../pr-in-flight-wait';
 import { PUBLICATION_CANCELLED_ERROR, publicationAborted } from '../publication-cancellation-guard';
-import type { AutoCommitPRResult } from './workflow-auto-commit-types';
+import type { AutoCommitPRResult, PublishOptions } from './workflow-auto-commit-types';
 
 const log = createLogger('routes:workflow:auto-commit');
 
@@ -52,6 +53,7 @@ export async function runPrCreationStage(p: {
   branchName: string | null | undefined;
   targetBranch: string;
   result: AutoCommitPRResult;
+  outageWait?: PublishOptions['outageWait'];
   deps: PrStageDeps;
 }): Promise<AutoCommitPRResult | null> {
   const { taskId, task, gitCwd, branchName, targetBranch, orchestrator, result } = p;
@@ -75,6 +77,10 @@ export async function runPrCreationStage(p: {
     return null;
   }
   try {
+    // Task 1732: an exclusion, stop, hold or new run may have arrived while the gate ran.
+    const mayPublish = p.outageWait?.mayPublish;
+    if (mayPublish && !(await mayPublish().catch(() => false)))
+      return { ...result, error: PUBLICATION_CANCELLED_ERROR };
     const existingOpenPr = await findOpenPrForTask(prisma, taskId);
     if (existingOpenPr) {
       log.info(
@@ -190,6 +196,16 @@ export async function runPrCreationStage(p: {
       error: prError instanceof Error ? prError.message : String(prError),
     };
   } finally {
+    // Task 1732: recorded before the lock is released, so the lock's loser reads it.
+    await settlePrStagePublication({
+      db: prisma,
+      taskId,
+      result,
+      gitCwd,
+      repositoryUrl: task.theme?.repositoryUrl,
+      request: p.outageWait,
+      isNoChangeCompletion: p.deps.isNoChangeCompletion,
+    });
     await releasePrCreationLock(prisma, taskId);
   }
   return null;

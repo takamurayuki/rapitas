@@ -89,3 +89,5 @@ routes/workflow/handlers/workflow-handlers-dry-run.id-validation.test.ts
 routes/workflow/core/workflow.read-http-contract.test.ts
 # Task 1843: /agents/executing-tasks reads executions by session ids
 routes/agents/execution-management/agent-resume-router.executing.test.ts
+# タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
+services/workflow/github-outage/__tests__/publish-entry.test.ts

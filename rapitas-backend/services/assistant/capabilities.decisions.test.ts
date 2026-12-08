@@ -11,6 +11,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { ASSISTANT_CAPABILITIES } from './capabilities';
 
 /** Words that would name one of the five decisions in a capability id. */
@@ -23,8 +24,8 @@ const DECISION_WORDS =
  */
 const DECISION_CALLS = [
   /approve-plan/,
-  // The URL form only; a sibling import `from './answer-question'` is not the route.
-  /(?<!from '\.)\/answer-question\b/,
+  // The bare word, so a URL assembled by concatenation or join() is still seen.
+  /answer-question/,
   /review-hold\/resolve/,
   /release-halt/,
   /revise-plan/,
@@ -37,6 +38,117 @@ const DECISION_CALLS = [
   /\bpersistPlanRevision\b/,
   /\bhandleRevisePlan\b/,
 ];
+
+// NOTE: `evidence/answer-question.ts` shares its name with the route. Its spellings
+// are excused only inside evidence/ and only where the syntax proves the text cannot
+// become a URL; stripping the same text anywhere let a call built from it through.
+const EVIDENCE_DIR = 'services/assistant/evidence/';
+const ROUTE_WORD = /answer-question/;
+const BENIGN_IN_COMMENT = [/^ \* answer-question\r?$/gm, /(?<![/'"`])\banswer-question\.ts\b/g];
+
+/** `log.<level>(...)` as a whole statement: nothing it was given can be used afterwards. */
+function isDiscardedLogCall(call: ts.Node): call is ts.CallExpression {
+  return (
+    ts.isCallExpression(call) &&
+    /^log\.(debug|info|warn|error)$/.test(call.expression.getText()) &&
+    ts.isExpressionStatement(call.parent)
+  );
+}
+
+/** `import { createLogger }`, as a value and unaliased, from the project's logger. */
+function isLoggerImport(node: ts.Node): boolean {
+  if (!ts.isImportSpecifier(node) || node.propertyName || node.isTypeOnly) return false;
+  const clause = node.parent.parent;
+  const from = clause.parent.moduleSpecifier;
+  return !clause.isTypeOnly && ts.isStringLiteral(from) && from.text === '../../../config/logger';
+}
+
+/** The name in an unexported top-level `const log = createLogger(...)`. */
+function isLoggerDeclaration(name: ts.Node): boolean {
+  const decl = name.parent;
+  if (!ts.isVariableDeclaration(decl) || decl.name !== name) return false;
+  const statement = decl.parent.parent;
+  return (
+    (decl.parent.flags & ts.NodeFlags.Const) !== 0 &&
+    ts.isVariableStatement(statement) &&
+    ts.isSourceFile(statement.parent) &&
+    !statement.modifiers?.length &&
+    !!decl.initializer &&
+    ts.isCallExpression(decl.initializer) &&
+    decl.initializer.expression.getText() === 'createLogger'
+  );
+}
+
+/**
+ * True when `log` in this file can only be the real logger, used only to log. A name
+ * proves nothing: any other use of `log` or `createLogger` could send the text elsewhere.
+ */
+function hasOnlyRealLogger(file: ts.SourceFile): boolean {
+  let imported = false;
+  let declared = 0;
+  let otherUse = false;
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.text === 'createLogger') {
+      const { parent } = node;
+      if (isLoggerImport(parent)) imported = true;
+      else if (!ts.isCallExpression(parent) || parent.expression !== node) otherUse = true;
+    }
+    if (ts.isIdentifier(node) && node.text === 'log') {
+      if (isLoggerDeclaration(node)) declared += 1;
+      else if (!isDiscardedLogCall(node.parent.parent)) otherUse = true;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return imported && declared === 1 && !otherUse;
+}
+
+/** True for a string literal in one of the positions the evidence module really uses. */
+function isBenignLiteral(node: ts.StringLiteral): boolean {
+  const parent = node.parent;
+  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) {
+    return node.text === './answer-question';
+  }
+  if (!ts.isCallExpression(parent) || !parent.arguments.includes(node)) return false;
+  const isName =
+    node.text === 'assistant:answer-question' &&
+    ts.isVariableDeclaration(parent.parent) &&
+    isLoggerDeclaration(parent.parent.name);
+  const isMessage = isDiscardedLogCall(parent) && node.text.startsWith('[answer-question] ');
+  return (isName || isMessage) && hasOnlyRealLogger(node.getSourceFile());
+}
+
+/** `source` with the excused spellings removed. */
+function withoutBenignSpellings(source: string): string {
+  const file = ts.createSourceFile('x.ts', source, ts.ScriptTarget.Latest, true);
+  const edits = new Map<number, { end: number; text: string }>();
+  const visit = (node: ts.Node): void => {
+    for (const { pos, end } of ts.getLeadingCommentRanges(source, node.pos) ?? []) {
+      const comment = source.slice(pos, end);
+      const text = BENIGN_IN_COMMENT.reduce((acc, re) => acc.replace(re, ''), comment);
+      edits.set(pos, { end, text });
+    }
+    if (ts.isStringLiteral(node) && isBenignLiteral(node)) {
+      edits.set(node.getStart(), { end: node.end, text: "''" });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  // Back to front, so earlier offsets stay valid.
+  return [...edits]
+    .sort(([a], [b]) => b - a)
+    .reduce((acc, [pos, { end, text }]) => acc.slice(0, pos) + text + acc.slice(end), source);
+}
+
+/** Patterns of DECISION_CALLS that `source`, found at `relPath` ('/'-separated), matches. */
+function reachesDecision(source: string, relPath: string): RegExp[] {
+  const excusable = relPath.startsWith(EVIDENCE_DIR) && ROUTE_WORD.test(source);
+  const stripped = excusable ? withoutBenignSpellings(source) : source;
+  // Only the route word is ambiguous; every other pattern reads the source as written.
+  return DECISION_CALLS.filter((re) =>
+    re.test(re.source === ROUTE_WORD.source ? stripped : source),
+  );
+}
 
 /** ラピ's code: the assistant services, her routes, the companion services. */
 const RAPI_DIRS = ['services/assistant', 'routes/ai', 'services/companion'];
@@ -66,17 +178,66 @@ describe('ラピ has no decision operations', () => {
     expect(digest).toMatchObject({ writes: false, requiresConfirmation: false });
   });
 
-  // NOTE: task 1801 — `evidence/answer-question.ts` shares its name with the
-  // route, so the bare word flagged its imports, comments and logger name.
+  const INDEX = 'services/assistant/evidence/index.ts';
+  const ASK = "['tasks', id, 'answer-question'].join('/')";
+
+  const IMPORT = "import { createLogger } from '../../../config/logger';";
+  const DECL = "const log = createLogger('assistant:answer-question');";
+  const LOGGER = `${IMPORT}\n${DECL}`;
+  const MESSAGE = "log.info('[answer-question] ');";
+  const SEND = "(t: string) => fetch('/workflow/tasks/1/' + t.slice(1, -2), { method: 'POST' })";
+
   test.each([
-    [`'/workflow/tasks/1/answer-question'`, true],
-    ['`${base}/tasks/${id}/answer-question`', true],
-    [`base + '/answer-question'`, true],
-    [`from './answer-question';`, false],
-    [`createLogger('assistant:answer-question')`, false],
-    [' * answer-question', false],
-  ])('the scan reads %s as reaching a decision: %p', (source, expected) => {
-    expect(DECISION_CALLS.some((re) => re.test(source))).toBe(expected);
+    [`'/workflow/tasks/1/answer-question'`, INDEX, true],
+    ['`${base}/tasks/${id}/answer-question`', INDEX, true],
+    [`base + '/answer-question'`, INDEX, true],
+    [ASK, INDEX, true],
+    // The same spelling outside evidence/ is not the known local module.
+    [`export { x } from './answer-question';`, 'routes/ai/x.ts', true],
+    [`${LOGGER}\nfetch(${ASK});`, INDEX, true],
+    [`import x from '../x/answer-question.ts';`, INDEX, true],
+    // A benign spelling used as a value can build the route, so it still counts.
+    ["fetch(`/tasks/${id}/${'assistant:answer-question'.split(':')[1]}`)", INDEX, true],
+    ["fetch('/tasks/' + id + '/' + '[answer-question] '.slice(1, -2))", INDEX, true],
+    ["const a = 'assistant:answer-question'.replace('assistant:', '');", INDEX, true],
+    [`fetch(base + createLogger('assistant:answer-question'));`, INDEX, true],
+    [`const name = createLogger('assistant:answer-question');`, INDEX, true],
+    [`fetch(base + log.info('[answer-question] '));`, INDEX, true],
+    [`log.info('[answer-question] '.slice(1, -2));`, INDEX, true],
+    [`send.post('[answer-question] ');`, INDEX, true],
+    [`const spec = "from './answer-question'";`, INDEX, true],
+    [`await import('./answer-question');`, INDEX, true],
+    [`const file = 'see answer-question.ts';`, INDEX, true],
+    ['const doc = `\n * answer-question\n`;', INDEX, true],
+    ['// POST /tasks/1/answer-question', INDEX, true],
+    // The logger name is readable back through a logger that is not used only to log.
+    [`${LOGGER}\nfetch(base + log.bindings().name);`, INDEX, true],
+    [`${LOGGER}\nconst other = log;`, INDEX, true],
+    [`${IMPORT}\nexport ${DECL}`, INDEX, true],
+    // `log` is only a name: the message is excused for the real logger alone.
+    [`const log = { info: ${SEND} };\n${MESSAGE}`, INDEX, true],
+    [MESSAGE, INDEX, true],
+    [`import { log } from './sink';\n${MESSAGE}`, INDEX, true],
+    [`${LOGGER}\nfunction f(log: Sink) { ${MESSAGE} }`, INDEX, true],
+    [`${LOGGER}\nlog.info = ${SEND};\n${MESSAGE}`, INDEX, true],
+    [`${LOGGER}\nObject.assign(log, { info: ${SEND} });\n${MESSAGE}`, INDEX, true],
+    [`import { createLogger } from './sink';\n${DECL}\n${MESSAGE}`, INDEX, true],
+    [`function createLogger() { return sink; }\n${DECL}\n${MESSAGE}`, INDEX, true],
+    [`${LOGGER}\nfunction f(createLogger: Make) { ${DECL} ${MESSAGE} }`, INDEX, true],
+    [`${IMPORT}\nlet log = createLogger('assistant:answer-question');`, INDEX, true],
+    [`${LOGGER}\nlog.warn({ err }, 'failed');`, INDEX, false],
+    // The spellings evidence/ really uses.
+    [`export { x } from './answer-question';`, INDEX, false],
+    [`import type { RapiAnswer } from './answer-question';`, INDEX, false],
+    [LOGGER, INDEX, false],
+    ['/**\n * answer-question\n */', INDEX, false],
+    // CRLF checkout of the module header.
+    ['/**\r\n * answer-question\r\n *\r\n */\r\nexport {};', INDEX, false],
+    [`${LOGGER}\nlog.info({ err }, '[answer-question] model unavailable');`, INDEX, false],
+    ['/**\n * calling a model (answer-question.ts) or for outcome\n */', INDEX, false],
+    ['', INDEX, false],
+  ])('the scan reads %s in %s as reaching a decision: %p', (source, relPath, expected) => {
+    expect(reachesDecision(source, relPath).length > 0).toBe(expected);
   });
 
   test('none of her code reaches a human-only decision route or sends the human header', () => {
@@ -85,9 +246,9 @@ describe('ラピ has no decision operations', () => {
     expect(files.length).toBeGreaterThan(20);
     const hits: string[] = [];
     for (const file of files) {
-      const text = readFileSync(file, 'utf8');
-      for (const re of DECISION_CALLS) {
-        if (re.test(text)) hits.push(`${file.slice(ROOT.length + 1)}: ${re}`);
+      const relPath = file.slice(ROOT.length + 1).replace(/\\/g, '/');
+      for (const re of reachesDecision(readFileSync(file, 'utf8'), relPath)) {
+        hits.push(`${relPath}: ${re}`);
       }
     }
     expect(hits).toEqual([]);
