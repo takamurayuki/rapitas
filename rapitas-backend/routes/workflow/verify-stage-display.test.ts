@@ -244,6 +244,18 @@ describe('files and auto-run report stage display', () => {
     await publication;
   });
 
+  // A retry or a zero-diff save publishes without a jury, so no pass is remembered.
+  test('a publication still at in_progress never shows the diff review', async () => {
+    reserveVerifyReview(42);
+    await expectBoth('pending');
+    let release!: () => void;
+    const publication = trackPublication(42, () => new Promise<void>((r) => (release = r)));
+    await expectBoth('checking');
+    await during('diff_review', () => expectBoth('pending'));
+    release();
+    await publication;
+  });
+
   test('row5 failed stage shows name and reason', async () => {
     await traceVerifyStage(
       42,

@@ -51,9 +51,11 @@ export function toVerifyReviewDisplay(
   if (gate === 'held') return gate;
   const stage = currentVerifyStage(taskId);
   if (stage) return STAGE_DISPLAY[stage];
+  // A running publication is past the review, whether or not a jury ran for it
+  // (retries, zero-diff saves) and also past verify_done, where the gate is gone.
+  if (hasTrackedPublication(taskId)) return 'checking';
   if (gate === 'pending') return decided.has(taskId) ? 'checking' : 'pending';
-  // Past verify_done the gate is gone while the publication is still running.
-  return hasTrackedPublication(taskId) ? 'checking' : null;
+  return null;
 }
 
 /** Clear every remembered decision (tests only). */
