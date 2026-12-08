@@ -4,9 +4,40 @@
  * The verifier prompt (ja/en) teaches the `json:verify-claim` block and states
  * that failure history and RED checks may be written honestly (task 1542).
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { buildRoleTexts } from './workflow-role-prompts';
 import { parseVerifyClaim } from './verify-claim';
+
+const setupPlan = '# テスト用の計画\n\n## 変更予定ファイル\n\nなし';
+const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
+mock.module('../../config/database', () => ({
+  prisma: { agentSession: { findFirst: async () => null } },
+}));
+mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => setupPlan }));
+mock.module('./workflow-researcher-context', () => ({ buildResearcherContext: async () => '' }));
+mock.module('./workflow-planner-context', () => ({ buildPlannerContext: async () => '' }));
+mock.module('./workflow-implementer-context', () => ({ buildImplementerContext: async () => '' }));
+mock.module('./workflow-stage-timing', () => ({ observeWorkflowStage: passThrough }));
+mock.module('./workflow-context-snapshot', () => ({ snapshotSection: passThrough }));
+mock.module('./workflow-memory-context', () => ({ buildMemoryContext: async () => '' }));
+mock.module('./workflow-hypothesis-context', () => ({ buildHypothesisContext: async () => '' }));
+mock.module('./phase-critic', () => ({ buildCriticLessonsSection: async () => '' }));
+mock.module('./workflow-gate-precision-context', () => ({
+  buildGatePrecisionContext: async () => '',
+}));
+mock.module('./workflow-context-metrics', () => ({ recordContextMetrics: async () => {} }));
+mock.module('./learning/repair-risk-tactic-section', () => ({
+  buildRepairRiskTacticSection: async () => '',
+}));
+mock.module('./verify-round', () => ({ buildVerifyRoundContext: async () => '' }));
+mock.module('./verifier-ground-truth', () => ({ buildGroundTruthBlock: async () => '' }));
+mock.module('./ci-repair-round/judge-section', () => ({
+  loadCiRepairJudgeSection: async () => '',
+}));
+mock.module('./plan-growth/plan-carve-out', () => ({
+  buildCarveOutVerifierSection: async () => '',
+}));
+mock.module('./github-outage/verify-hold', () => ({ buildOutageVerifierNotice: async () => '' }));
 
 describe.each([
   ['ja', '正直に書いてかまいません', 'RED の確認'],
@@ -27,6 +58,36 @@ describe.each([
   test('names passedCount as the source of tests.passed', () => {
     expect(text).toContain('passedCount');
     expect(text).toContain('errorCount');
+  });
+
+  test('teaches the claim shape of a job that proved there was no change', () => {
+    for (const part of [
+      '`no-change`',
+      '`no-change-no-named-tests`',
+      '`{"ran":false,"failed":0,"passed":null}`',
+      '`ran=false`',
+      '`ok=true`',
+      '`unverifiable`',
+      '`indeterminate`',
+      language === 'ja' ? 'この例外を除いて' : 'except for this exception',
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+
+  test('includes the no-change claim guidance in the verifier context', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      1781,
+      'verifier',
+      { title: '修正不要', description: null },
+      language,
+    );
+    expect(context).toContain(setupPlan);
+    expect(context).toContain('`no-change-no-named-tests`');
+    expect(context).toContain('`{"ran":false,"failed":0,"passed":null}`');
+    expect(context).toContain('`indeterminate`');
+    expect(context).toContain(language === 'ja' ? 'この例外を除いて' : 'except for this exception');
   });
 
   test('says failure history and RED checks may be written honestly', () => {
