@@ -28,6 +28,7 @@ import { ALLOWED_FILE_TYPES_BY_STATUS } from './shared';
 import { rejectionMessage } from './support/rejection-message';
 import type { LateFailAdmission, LateFailRequest } from './late-fail/admission';
 import { guardVerifyReview } from './verify-review-guard';
+import { readReportDeclared } from '../../../../services/workflow/report-deliverable/report-declaration';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -90,7 +91,7 @@ export async function resolveTargetTask(taskId: number): Promise<ResolvedWorkflo
  * @param resolved - Resolved workflow context (mutated on fast-forward) / 解決済みコンテキスト
  * @param lateFailRequest - Body and source, to admit a failing verify.md at verify_done / 遅れた不合格の判定材料
  * @returns ok:true with the status the guard evaluated against (post fast-forward), or ok:false with an HTTP response to return as-is
- * @throws {ValidationError} When the file type is not allowed in the current status
+ * @throws {ValidationError} When the file type is not allowed in the current status, or an undeclared task saves a report
  */
 export async function guardStatusTransition(
   taskId: number,
@@ -98,6 +99,10 @@ export async function guardStatusTransition(
   resolved: ResolvedWorkflowTask,
   lateFailRequest?: LateFailRequest,
 ): Promise<GuardStatusTransitionOutcome> {
+  // An unreadable declaration reads as undeclared, so the save is refused.
+  if (fileType === 'report' && !(await readReportDeclared(taskId))) {
+    throw new ValidationError('report can only be saved by a task declared deliverable=report.');
+  }
   // NOTE: normalizeWorkflowStatus handles null/undefined/empty-string — an empty workflowStatus
   // would cause ALLOWED_FILE_TYPES_BY_STATUS[""] to return undefined and skip the guard entirely.
   let currentStatusForGuard = normalizeWorkflowStatus(resolved.task.workflowStatus);

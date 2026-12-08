@@ -313,6 +313,9 @@ services/workflow/workflow-reconciler-question-auto-answer-scope.test.ts
 services/workflow/verify-claim-criteria.test.ts
 # Task 1866: report deliverable declaration, judged once and walked through the stages.
 services/workflow/report-deliverable/report-declaration.test.ts
+services/workflow/report-deliverable/report-body.test.ts
+services/workflow/report-deliverable/report-body-critic.test.ts
+services/workflow/report-deliverable/report-body-handoff.test.ts
 services/workflow/report-deliverable/report-flow.chain.test.ts
 services/workflow/report-deliverable/report-flow.test.ts
 # Task 1799: the claim block is required, and a claim-only bounce is no capability failure.

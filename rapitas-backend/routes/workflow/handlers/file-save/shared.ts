@@ -59,7 +59,9 @@ export { markLatestExecutionFailed } from '../../../../services/workflow/publish
  * a phase that can legitimately produce that artifact.
  */
 export const ALLOWED_FILE_TYPES_BY_STATUS: Record<WorkflowStatus, ReadonlySet<WorkflowFileType>> = {
-  draft: new Set(['research', 'question']),
+  // NOTE: 'report' (task 1868) is open until verification, for declared tasks only
+  // (guards.ts). Without it here a draft save would fast-forward the task.
+  draft: new Set(['research', 'question', 'report']),
   // 'verify' is allowed here for the LIGHTWEIGHT single-session flow
   // (research→implement→verify, NO plan phase — e.g. conflict-resolution
   // tasks): one agent reaches verify.md while workflowStatus is still
@@ -67,8 +69,8 @@ export const ALLOWED_FILE_TYPES_BY_STATUS: Record<WorkflowStatus, ReadonlySet<Wo
   // Without this the save is rejected and the agent must manually PUT
   // /status to in_progress first. Forward-only; the completion gate
   // (evaluateCompletionGate) still blocks completions with no real diff.
-  research_done: new Set(['plan', 'question', 'research', 'verify']),
-  plan_created: new Set(['plan', 'question']),
+  research_done: new Set(['plan', 'question', 'research', 'verify', 'report']),
+  plan_created: new Set(['plan', 'question', 'report']),
   // 'verify' is allowed here for the dev-mode single-session flow: ONE agent
   // does research→plan→implement→verify in a single run, so it reaches
   // verify.md while workflowStatus is still plan_approved (no separate
@@ -76,10 +78,10 @@ export const ALLOWED_FILE_TYPES_BY_STATUS: Record<WorkflowStatus, ReadonlySet<Wo
   // surfaced a ValidationError in the UI and stranded the run with no
   // commit/PR. Forward-only; the completion gate (evaluateCompletionGate)
   // still blocks completions that have no real code diff.
-  plan_approved: new Set(['verify', 'question']),
-  in_progress: new Set(['verify', 'question']),
+  plan_approved: new Set(['verify', 'question', 'report']),
+  in_progress: new Set(['verify', 'question', 'report']),
   // 質問待ち中も同じファイルが書ける（質問解消は別 API か question.md 削除で行う）
-  awaiting_question: new Set(['research', 'plan', 'verify', 'question']),
+  awaiting_question: new Set(['research', 'plan', 'verify', 'question', 'report']),
   // 'question' only (never 'verify' — see retry-rollback-contract.test.ts /
   // guards.ts for why verify_done must stay unable to record a verify.md).
   // A question raised while sitting at verify_done resolves to
