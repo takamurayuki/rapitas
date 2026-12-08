@@ -43,11 +43,18 @@ function linesFor(data: Record<string, unknown>, executionId: number, failed: bo
   const proven =
     (data.verifyCompletion as { executionId?: unknown } | null | undefined)?.executionId ===
     executionId;
+  const stages = proven ? verifyStageMarkerLines(readRows(run)) : [];
+  // NOTE: 完了前の検査中 names the work AFTER the verifier. While the verifier's own
+  // run is still busy and no stage has started, saying it reads as "verification
+  // is over" when it is not (reported on task 1799, 2026-12-08).
+  const verifying =
+    stages.length === 0 &&
+    data.executionId === executionId &&
+    BUSY.has(String(data.executionStatus));
   const closing = verdictLines(run).filter(
     // A failed iteration is not being checked any more.
-    (line) => !(failed && line.startsWith('[VerifyStage] checking')),
+    (line) => !((failed || verifying) && line.startsWith('[VerifyStage] checking')),
   );
-  const stages = proven ? verifyStageMarkerLines(readRows(run)) : [];
   return [verifierRunLine(executionId), ...stages, ...closing];
 }
 
