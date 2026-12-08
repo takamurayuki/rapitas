@@ -126,6 +126,22 @@ describe('execution record of the latest verifier run', () => {
     expect(text(container)).not.toContain('executionCompleted');
   });
 
+  it('does not say 完了前の検査中 while the verifier itself is still running', async () => {
+    statuses = [status('running', [])];
+    const { container } = pane();
+    await screen.findByText(/verifierRunEnded/);
+    await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(text(container)).not.toContain('verifyStage.checking');
+  });
+
+  it('says 完了前の検査中 once the verifier has ended and nothing is proven', async () => {
+    statuses = [status('completed', [])];
+    const { container } = pane();
+    await screen.findByText(/verifyStage\.checking/);
+    expect(text(container)).not.toContain('verifyStage.done');
+  });
+
   it('says no completion when the status cannot be read', async () => {
     statuses = [null];
     const { container } = pane();
