@@ -6,11 +6,13 @@
  * handed to checkVerifyClaim. No check is hand-built here, so a broken wiring
  * between the job and the claim shows up.
  */
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkVerifyClaim, type MeasuredJob, type MeasuredVerification } from './verify-claim';
-import { claimBlock, job } from '../../tests/helpers/verify-claim-fixtures';
+import { validateVerify } from './phase-output-validator';
+import { claimBlock, job, report } from '../../tests/helpers/verify-claim-fixtures';
+import { useUntrackedSpawn } from './claim-repo.test-support';
 import {
   makeCatalogRepo,
   type CatalogRepo,
@@ -20,6 +22,7 @@ import {
 mock.module('../agents/verification/runtime-verification-stage', () => ({
   runRuntimeVerificationStage: async () => null,
 }));
+await useUntrackedSpawn();
 const { runAutomatedVerification } = await import('../agents/verification/automated-verifier');
 
 const FENCE = '```';
@@ -29,29 +32,40 @@ const ZERO_PLAN = section('なし（修正不要）') + declaration('{"version":
 const PROOFS = ['no-change', 'no-change-no-named-tests'];
 const NODE_TEST = "const { test } = require('node:test');\n";
 
-let repo: CatalogRepo | null = null;
-afterEach(() => {
-  repo?.cleanup();
-  repo = null;
-});
+function makeRepo(): CatalogRepo {
+  return makeCatalogRepo(
+    {
+      'package.json': '{"name":"f","private":true}\n',
+      'src/a.js': 'module.exports = 1;\n',
+      't/ok.test.cjs': `${NODE_TEST}test('a', () => {});\n`,
+    },
+    { withScripts: false },
+  );
+}
+
+let cleanRepo: CatalogRepo;
+beforeAll(() => {
+  cleanRepo = makeRepo();
+}, 60000);
+afterAll(() => cleanRepo?.cleanup());
 
 async function measure(
   planContent: string | null | undefined,
-  arrange: (r: CatalogRepo) => void = () => {},
+  arrange?: (r: CatalogRepo) => void,
   acceptanceCriteria: string[] = [],
 ): Promise<MeasuredVerification> {
-  repo = makeCatalogRepo({
-    'package.json': '{"name":"f","private":true}\n',
-    'src/a.js': 'module.exports = 1;\n',
-    't/ok.test.cjs': `${NODE_TEST}test('a', () => {});\n`,
-  });
-  arrange(repo);
-  const r = await runAutomatedVerification(repo.dir, {
-    planContent,
-    planConfirmedAbsent: planContent === undefined,
-    acceptanceCriteria,
-  });
-  return job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
+  const repo = arrange ? makeRepo() : cleanRepo;
+  try {
+    arrange?.(repo);
+    const r = await runAutomatedVerification(repo.dir, {
+      planContent,
+      planConfirmedAbsent: planContent === undefined,
+      acceptanceCriteria,
+    });
+    return job({ ok: r.ok, unverifiable: r.unverifiable, checks: r.checks });
+  } finally {
+    if (arrange) repo.cleanup();
+  }
 }
 
 const names = (m: MeasuredVerification) => m.job!.checks!.map((c) => c.name as string);
@@ -82,6 +96,9 @@ describe('a "no change needed" job, measured for real', () => {
     async (_label, plan) => {
       const m = await measure(plan);
       expect(checkVerifyClaim(notRunClaim, m)).toEqual({ kind: 'accepted' });
+      for (const proof of PROOFS) {
+        expect(m.job?.checks?.find((c) => c.name === proof)).toMatchObject({ ran: true, ok: true });
+      }
 
       // Control: the same job without the proofs is what the old branch saw.
       const checks = (m.job!.checks as NonNullable<MeasuredJob['checks']>).filter(
@@ -93,6 +110,16 @@ describe('a "no change needed" job, measured for real', () => {
     },
     60000,
   );
+
+  test('accepts a verified no-change report through validateVerify', async () => {
+    const m = await measure(ZERO_PLAN);
+    const content = report(notRunClaim, '| テスト | 未実行 | 計画・実差分とも0件 |').replace(
+      '✅ 検証成功。全テスト通過。',
+      '✅ 検証成功（修正不要）\n\n## 結論: 修正不要\n証拠から計画と実差分がともに0件と確認した。',
+    );
+    const result = validateVerify(content, ZERO_PLAN, m);
+    expect(result.ok).toBe(true);
+  }, 60000);
 
   test.each<[string, (r: CatalogRepo) => void]>([
     ['an untracked file', (r) => r.write('src/new.js', 'module.exports = 3;\n')],
@@ -153,9 +180,17 @@ describe('a "no change needed" job, measured for real', () => {
     expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
   }, 60000);
 
-  test('row 6: a criterion that names a test gives no exemption', async () => {
-    const m = await measure(ZERO_PLAN, undefined, ['t/ok.test.cjs が通る']);
-    expect(names(m)).not.toContain('no-change-no-named-tests');
-    expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
-  }, 60000);
+  test.each<[string, string, string[]]>([
+    ['in the plan', `${ZERO_PLAN}\n## 検証\n\nt/ok.test.cjs が通る`, []],
+    ['in a criterion', ZERO_PLAN, ['t/ok.test.cjs が通る']],
+  ])(
+    'row 6: a test named %s gives no exemption',
+    async (_label, plan, criteria) => {
+      const m = await measure(plan, undefined, criteria);
+      expect(names(m)).toContain('no-change');
+      expect(names(m)).not.toContain('no-change-no-named-tests');
+      expect(checkVerifyClaim(notRunClaim, m).kind).toBe('rejected');
+    },
+    60000,
+  );
 });

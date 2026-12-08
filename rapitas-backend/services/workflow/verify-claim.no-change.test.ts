@@ -59,7 +59,16 @@ describe('checkNoChangeClaim', () => {
 
   test('the earlier job conditions still come first', () => {
     const notRun = claimBlock({ tests: { ran: false, failed: 0, passed: null } });
-    expect(checkVerifyClaim(notRun, job({ checks: CHECKS }))).toEqual({ kind: 'accepted' });
+    const measured = job({ checks: CHECKS, runId: RUN });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(checkVerifyClaim(notRun, measured)).toEqual({ kind: 'accepted' });
+    }
+    expect(checkVerifyClaim(notRun, job({ checks: CHECKS, runId: 'another-run' }))).toMatchObject({
+      code: 'run-id-mismatch',
+    });
+    expect(checkVerifyClaim(notRun, job({ checks: CHECKS, revision: 'deadbeef' }))).toMatchObject({
+      code: 'sha-mismatch',
+    });
     expect(checkVerifyClaim(notRun, job({ checks: CHECKS, ok: false }))).toMatchObject({
       code: 'job-not-ok',
     });

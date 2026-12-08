@@ -20,7 +20,7 @@ import { runCmd } from '../verify-command-runner';
 import { diffBaseRef } from '../verifier-changed-files';
 
 const FENCE_MARK = '```';
-const DECLARATION_OPEN = '```json:plan-declaration';
+const DECLARATION_CANDIDATE_RE = /`{3,}[ \t]*json:plan-declaration/gi;
 // Line-anchored on both ends: a half-written fence must not read as a declaration.
 const DECLARATION_RE = /^```json:plan-declaration[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/m;
 
@@ -49,7 +49,7 @@ export function planDeclaresNoFile(planContent: string | null | undefined): bool
   if (!planContent?.trim()) return false;
   // An unclosed fence can hide the section that follows it.
   if ((planContent.split(FENCE_MARK).length - 1) % 2 !== 0) return false;
-  const openings = planContent.split(DECLARATION_OPEN).length - 1;
+  const openings = [...planContent.matchAll(DECLARATION_CANDIDATE_RE)].length;
   if (openings > 1) return false;
   if (openings === 1) {
     const body = DECLARATION_RE.exec(planContent)?.[1];
@@ -88,7 +88,7 @@ async function diffIsEmpty(
   ];
   for (const args of reads) {
     const res = await run(`git ${args}`, workdir);
-    if (res.code !== 0 || res.stdout.trim() !== '') return false;
+    if (res.code !== 0 || res.stdout !== '') return false;
   }
   return true;
 }

@@ -38,6 +38,8 @@ describe('planDeclaresNoFile', () => {
     ['an unclosed fence', `${section('なし')}${FENCE}\n## 変更予定ファイル\n\`a.ts\`\n`],
     ['two declaration fences', ZERO_PLAN + EMPTY],
     ['an indented declaration fence', section('なし') + `  ${EMPTY}`],
+    ['a declaration fence after prose', section('なし') + `宣言 ${EMPTY}`],
+    ['an uppercase declaration tag', ZERO_PLAN.replace('plan-declaration', 'PLAN-DECLARATION')],
     ['missing files', section('なし') + declaration('{"version":1}')],
     ['non-array files', section('なし') + declaration('{"files":{}}')],
     ['numeric items', section('なし') + declaration('{"files":[123]}')],
@@ -46,6 +48,7 @@ describe('planDeclaresNoFile', () => {
     ['declared files', section('なし') + declaration('{"files":["a.ts"]}')],
     ['a path in the section only', section('`src/a.ts`') + EMPTY],
     ['a path in a fence-less section', section('`src/a.ts`')],
+    ['a Windows path in a CRLF section', section('`src\\a.ts`').replace(/\n/g, '\r\n')],
   ])('withholds for %s', (_label, plan) => {
     expect(planDeclaresNoFile(plan)).toBe(false);
   });
@@ -83,6 +86,7 @@ describe('noChangeChecks', () => {
     for (const answer of [
       { code: 1, stdout: '' },
       { code: 0, stdout: 'src/a.ts\n' },
+      { code: 0, stdout: ' \n' },
     ]) {
       let call = 0;
       const run = async () => (call++ === target ? answer : { code: 0, stdout: '' });
