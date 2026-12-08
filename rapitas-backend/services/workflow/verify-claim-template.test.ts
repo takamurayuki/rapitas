@@ -5,18 +5,20 @@
  * copied from the measurement, boundaries, the criteria snapshot lookup, and the
  * join with the current claim reconciliation (task 1794).
  */
-import { describe, it, expect } from 'bun:test';
-import {
-  buildClaimTemplate,
-  renderClaimTemplate,
-  resolveClaimTemplate,
-} from './verify-claim-template';
+import { describe, it, expect, mock } from 'bun:test';
 import { checkVerifyClaim, parseVerifyClaim } from './verify-claim';
 import {
   buildFinishPayload,
   deriveRecord,
   type VerificationJobRecord,
 } from './verification-job-record';
+
+const warnMock = mock((_fields: unknown, _message: string) => {});
+mock.module('../../config/logger', () => ({
+  createLogger: () => ({ warn: warnMock }),
+}));
+const { buildClaimTemplate, renderClaimTemplate, resolveClaimTemplate } =
+  await import('./verify-claim-template');
 
 type Check = NonNullable<VerificationJobRecord['checks']>[number];
 
@@ -209,10 +211,14 @@ describe('resolveClaimTemplate', () => {
     const boom = async (): Promise<VerificationJobRecord | null> => {
       throw new Error('database unavailable');
     };
+    warnMock.mockClear();
     expect(await resolveClaimTemplate(7, reused('a', 'b'), boom)).toEqual({
       claimTemplate: null,
       claimTemplateReason: 'criteria-snapshot-missing',
     });
+    // A failed read must stay distinguishable from an old job in the log.
+    expect(warnMock).toHaveBeenCalledTimes(1);
+    expect(warnMock.mock.calls[0][0]).toMatchObject({ taskId: 7, runId: 'a' });
   });
 });
 

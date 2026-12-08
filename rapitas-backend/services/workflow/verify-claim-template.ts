@@ -6,7 +6,10 @@
  * Not responsible for judging a claim (verify-claim.ts) or for reading job rows:
  * the caller injects the lookup.
  */
+import { createLogger } from '../../config/logger';
 import type { VerificationJobRecord } from './verification-job-record';
+
+const log = createLogger('services:workflow:verify-claim-template');
 
 /** A claim with the measured values filled in; blank fields are the agent's. */
 export interface ClaimTemplate {
@@ -131,7 +134,13 @@ export async function resolveClaimTemplate(
   if (record.status !== 'completed') return none('not-completed');
   if (record.unverifiable === true) return none('unverifiable');
   if (!record.revision) return none('revision-missing');
-  const criteria = await findCriteria(taskId, record, lookup).catch(() => null);
+  const criteria = await findCriteria(taskId, record, lookup).catch((err: unknown) => {
+    log.warn(
+      { err, taskId, runId: record.runId },
+      '[claim-template] criteria snapshot read failed',
+    );
+    return null;
+  });
   if (!criteria) return none('criteria-snapshot-missing');
   return { claimTemplate: renderClaimTemplate(buildClaimTemplate(record, criteria)) };
 }
