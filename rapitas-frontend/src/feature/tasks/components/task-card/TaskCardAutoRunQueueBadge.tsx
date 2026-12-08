@@ -79,11 +79,11 @@ export default function TaskCardAutoRunQueueBadge({
       (waitingForSlot
         ? { kind: 'slot_full' as const, blockingTaskIds: [], since: null, needsAction: false }
         : null);
-    // NOTE: A task that waits for an answer already reads as waiting (amber card
-    // and 入力待ち); 「次に着手 · 理由不明」 beside it only added a false alarm
-    // (user report, 2026-12-08). A known reason is still shown.
+    // NOTE: A task that waits for an answer or an approval already reads as waiting
+    // (amber card, see useTaskCard); a 「次に着手」 badge beside it, often with
+    // 「理由不明」, only added noise (user decision, 2026-12-08).
     const awaitingAnswer = task.workflowStatus === 'awaiting_question' && task.status !== 'done';
-    if (awaitingAnswer && (reason == null || reason.kind === 'unknown')) return null;
+    if (awaitingAnswer || reason?.kind === 'awaiting_approval') return null;
     return <TaskCardNextUpWaitBadge reason={reason} />;
   }
 

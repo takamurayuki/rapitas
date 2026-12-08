@@ -42,7 +42,6 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
     ['restart_wait', '再起動待ち'],
     ['preparing', '起動の準備中'],
     ['between_phases', '次の段階へ'],
-    ['awaiting_approval', '承認待ち'],
     ['dispatch_pending', '着手前の確認中'],
     ['unknown', '理由不明'],
   ] as const)('%s shows 「次に着手」 with the reason 「%s」', (kind, label) => {
@@ -158,13 +157,24 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('keeps a known reason on a task that waits for an answer', () => {
+  it('shows nothing for a task that waits for an answer even with a known reason', () => {
     const task = {
       ...pick({ kind: 'restart_wait', blockingTaskIds: [], since: null, needsAction: false }),
       workflowStatus: 'awaiting_question',
     } as Task;
-    render(<TaskCardAutoRunQueueBadge task={task} isExecuting={false} />);
-    expect(screen.getByTestId('next-up-wait-badge').textContent).toContain('再起動待ち');
+    const { container } = render(<TaskCardAutoRunQueueBadge task={task} isExecuting={false} />);
+    expect(container.textContent).toBe('');
+  });
+
+  it('shows nothing for a task that waits for an approval', () => {
+    const task = pick({
+      kind: 'awaiting_approval',
+      blockingTaskIds: [],
+      since: null,
+      needsAction: true,
+    });
+    const { container } = render(<TaskCardAutoRunQueueBadge task={task} isExecuting={false} />);
+    expect(container.textContent).toBe('');
   });
 
   it('shows nothing while the task executes', () => {

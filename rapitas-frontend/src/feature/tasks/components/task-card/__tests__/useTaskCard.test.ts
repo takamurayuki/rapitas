@@ -186,6 +186,23 @@ describe('useTaskCard', () => {
       expect(result.current.cardBorderColor).toBe(result.current.waitingAmberConfig.borderColor);
     });
 
+    it('承認待ち（待ちの理由が awaiting_approval）でもカードボーダーがamberになること', () => {
+      mockStoreState.status = null;
+      const task = createMockTask({
+        status: 'in-progress',
+        autoRunWaitReason: {
+          kind: 'awaiting_approval',
+          blockingTaskIds: [],
+          since: null,
+          needsAction: true,
+        },
+      });
+      const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
+
+      expect(result.current.isWaitingForInput).toBe(true);
+      expect(result.current.cardBorderColor).toBe(result.current.waitingAmberConfig.borderColor);
+    });
+
     it('startedAtがある場合、実行中はexecutionElapsedが文字列になること', () => {
       mockStoreState.status = 'running';
       mockStoreState.startedAt = new Date(Date.now() - 5000).toISOString();
