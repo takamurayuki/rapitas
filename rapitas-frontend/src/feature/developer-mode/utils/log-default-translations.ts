@@ -109,6 +109,7 @@ const JA_TEMPLATES: Record<string, string> = {
   'verifyStage.result.held': '保留',
   'verifyStage.result.skipped': '対象外',
   'verifyStage.result.interrupted': '途切れ',
+  'verifyStage.result.unreviewed': '未レビュー',
   'verifyStage.gate.reused': '結果の使い回し',
   'verifyStage.gate.ran': '走らせ直し',
 };

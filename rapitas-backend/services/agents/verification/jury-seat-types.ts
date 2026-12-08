@@ -26,9 +26,16 @@ export type FindingVerification = 'holds' | 'refuted' | 'undetermined';
  * accepted as a verification (verifier-eligibility.ts).
  */
 export type ReviewHoldReason =
+  /** No reviewer answered and the evidence says the change is high risk. */
   | 'jury_unavailable_high_risk'
+  /** A serious disagreement the verifier seat could not decide. */
   | 'unresolved_dispute'
-  | 'ineligible_verifier';
+  /** The verdict came from a model not allowed to verify. */
+  | 'ineligible_verifier'
+  /** No reviewer answered while the previous review's findings are open; being retried. */
+  | 'jury_wait_unresolved_findings'
+  /** That wait ran out: nobody re-read the findings, so a human decides. */
+  | 'jury_wait_expired';
 
 /** How the two reviewers' results were reconciled. */
 export type DisputeBasis =

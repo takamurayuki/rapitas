@@ -193,6 +193,16 @@ describe('deriveJuryReviewHistory — two-reviewer form', () => {
     expect(entry.judgedCount).toBe(2);
   });
 
+  it.each(['jury_wait_unresolved_findings', 'jury_wait_expired'])(
+    'keeps the jury-wait reasons (%s)',
+    (reason) => {
+      const [entry] = deriveJuryReviewHistory([
+        twoSeat({ awaitingHuman: { reason, detail: '待機' } }),
+      ]);
+      expect(entry.awaitingHuman).toEqual({ reason, detail: '待機' });
+    },
+  );
+
   it('a refuted finding is kept on the record but marked as dropped', () => {
     const [entry] = deriveJuryReviewHistory([
       twoSeat({

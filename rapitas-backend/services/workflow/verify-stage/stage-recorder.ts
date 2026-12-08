@@ -157,6 +157,21 @@ export async function recordStoppedStage(
 }
 
 /**
+ * Record a diff review that the work went past without anybody reading the diff.
+ *
+ * @param taskId - Task id / タスクID
+ * @param reason - Why nobody read it / 読まれなかった理由
+ */
+export async function recordUnreviewedStage(taskId: number, reason: string): Promise<void> {
+  await traceVerifyStage(
+    taskId,
+    'diff_review',
+    async () => null,
+    () => ({ result: 'unreviewed', reason }),
+  );
+}
+
+/**
  * Record that a publication of the surrounding run is over. Queued behind the
  * stage records, so it is always read after them.
  *

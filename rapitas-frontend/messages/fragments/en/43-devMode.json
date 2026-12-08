@@ -920,7 +920,8 @@
           "stopped": "stopped",
           "held": "held",
           "skipped": "skipped",
-          "interrupted": "cut off"
+          "interrupted": "cut off",
+          "unreviewed": "not reviewed"
         },
         "gate": {
           "reused": "reused result",

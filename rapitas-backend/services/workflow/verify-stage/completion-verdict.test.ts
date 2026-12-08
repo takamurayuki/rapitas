@@ -125,3 +125,23 @@ describe('judgeVerifyCompletion', () => {
     expect(judge(records).state).toBe('done');
   });
 });
+
+describe('judgeVerifyCompletion — unreviewed stage', () => {
+  test('an unreviewed last stage is not a stop', () => {
+    const records = { stages: [stage(0, 'unreviewed')], settles: [] };
+    expect(judge(records)).toMatchObject({ state: 'checking', stop: null });
+  });
+
+  test('an unreviewed stage with a passed settle is done', () => {
+    const records = { stages: [stage(0, 'unreviewed')], settles: [settle(2)] };
+    expect(judge(records)).toMatchObject({ state: 'done', stop: null });
+  });
+
+  test('a later failure is blamed on its stage, not on the unreviewed one', () => {
+    const records = {
+      stages: [stage(0, 'failed', 7, 'lint'), stage(2, 'unreviewed')],
+      settles: [settle(4, 'failed')],
+    };
+    expect(judge(records).stop).toMatchObject({ reason: 'lint' });
+  });
+});
