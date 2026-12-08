@@ -86,6 +86,8 @@ export async function executePoll(
     // task's history in one scroll).
     const newExecutionId =
       typeof data.executionId === 'number' ? (data.executionId as number) : null;
+    // Read before the id is stored below.
+    const firstResponse = refs.lastExecutionIdRef.current === null;
     const rolledOver =
       newExecutionId !== null &&
       refs.lastExecutionIdRef.current !== null &&
@@ -177,7 +179,7 @@ export async function executePoll(
 
     // After the output diff and before the status dispatch, so the stages land
     // between the agent's last words and the completion line.
-    const addStageLines = appendVerifyStageLines(data, rolledOver);
+    const addStageLines = appendVerifyStageLines(data, firstResponse);
     if (addStageLines) setState(addStageLines);
 
     // NOTE: Absorb race after continuation: temporarily ignore terminal status

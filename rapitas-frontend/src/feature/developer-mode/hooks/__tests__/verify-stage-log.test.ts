@@ -45,10 +45,14 @@ function makeHarness() {
       })) as unknown as typeof fetch;
     await executePoll(1, refs, cursor, setState, () => {});
   };
+  const failedPoll = async () => {
+    global.fetch = (() => Promise.resolve({ ok: false, status: 500 })) as unknown as typeof fetch;
+    await executePoll(1, refs, cursor, setState, () => {});
+  };
   const messages = () => transformLogsToSimple(state.logs).map((e) => e.message);
   /** Logs restored on page load, before the first poll. */
   const seed = (logs: string[]) => setState({ ...state, logs });
-  return { poll, seed, messages, getState: () => state };
+  return { poll, failedPoll, seed, messages, getState: () => state };
 }
 
 const row = (stage: string, result: string | null, extra: Record<string, unknown> = {}) => ({
@@ -200,6 +204,51 @@ describe('execution log — post-verify stages', () => {
     await h.poll({ ...implementer, executionId: 4 });
     await h.poll(verifier('running', [], { outputLength: 900, executionId: 5 }));
     expect(h.messages()).toContain('実行完了 - 12.0s');
+  });
+
+  const implementerRun = {
+    ...verifier('running', []),
+    sessionMode: 'workflow-implementer',
+    executionId: 4,
+    output: 'Starting execution\n[Result: completed (3.0s)]\n',
+  };
+
+  it('the poll that switches runs rewords a result it carries, and only that one', async () => {
+    const h = makeHarness();
+    await h.poll(implementerRun);
+    await h.poll(verifier('running', [], withOutput));
+    expect(h.messages()).toContain('実行完了 - 3.0s');
+    expect(h.messages()).toContain('検証役の実行が終了 - 12.0s');
+    expect(h.messages()).not.toContain('実行完了 - 12.0s');
+  });
+
+  // The switching response is cut at the previous run's offset: no start line.
+  it('a result arriving with the switch without its start line is reworded', async () => {
+    const h = makeHarness();
+    await h.poll({ ...implementerRun, output: 'Starting execution\nold run\n' });
+    await h.poll(
+      verifier('running', [], { executionId: 5, output: '[Result: completed (12.0s)]\n' }),
+    );
+    expect(h.messages().join('\n')).not.toContain('実行完了');
+  });
+
+  it('later polls of the new run never reword the previous result', async () => {
+    const h = makeHarness();
+    await h.poll(implementerRun);
+    await h.poll(verifier('running', [], { executionId: 5, outputLength: 900 }));
+    await h.poll(verifier('running', [], { executionId: 5, output: 'reading\n' }));
+    await h.poll(verifier('running', [], { executionId: 5, outputLength: 900 }));
+    expect(h.messages()).toContain('実行完了 - 3.0s');
+  });
+
+  it('a failed read of the switching poll changes nothing and the retry rewords', async () => {
+    const h = makeHarness();
+    await h.poll(implementerRun);
+    const before = h.getState().logs;
+    await h.failedPoll();
+    expect(h.getState().logs).toBe(before);
+    await h.poll(verifier('running', [], withOutput));
+    expect(h.messages()).not.toContain('実行完了 - 12.0s');
   });
 
   it('a second verifier run is reworded too, once per run', async () => {

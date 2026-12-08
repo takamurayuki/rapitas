@@ -71,21 +71,24 @@ export function verifyStageMarkerLines(rows: VerifyStageRow[]): string[] {
  * arrived yet, or could not be read.
  *
  * @param data - Raw status payload / 生のステータスレスポンス
- * @param rolledOver - First response of a new execution / 実行が切り替わった回
+ * @param firstResponse - No run has been followed yet / まだどの実行も追っていない回
  * @returns State updater, or null when there can be nothing to add / 追加がなければnull
  */
 export function appendVerifyStageLines(
   data: Record<string, unknown>,
-  rolledOver = false,
+  firstResponse = false,
 ): ((prev: ExecutionStreamState) => ExecutionStreamState) | null {
   const stageLines = verifyStageMarkerLines(readRows(data));
-  // Without output of its own (none yet, or the response that switched runs) the
-  // last run in the log is still an earlier one.
+  const output = typeof data.output === 'string' ? data.output : '';
+  // A result is this run's only when the response carries it, or when it sits in
+  // the log restored before the first poll. Looking back on any later poll would
+  // reword an earlier run's result.
+  const carriesResult = output.split('\n').some((line) => SUCCESS_RESULT.test(line));
+  const restoredLog = firstResponse && (output !== '' || Number(data.outputLength) > 0);
   const busy =
-    !rolledOver &&
     data.sessionMode === 'workflow-verifier' &&
     data.executionStatus === 'running' &&
-    (Boolean(data.output) || Number(data.outputLength) > 0);
+    (carriesResult || restoredLog);
   if (stageLines.length === 0 && !busy) return null;
   return (prev) => {
     const seen = new Set(prev.logs.flatMap((entry) => entry.split('\n')));
