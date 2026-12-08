@@ -311,10 +311,15 @@ services/workflow/workflow-reconciler-question-auto-answer-hold.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-scope.test.ts
 # Task 1798: criteria rows of a verify-claim, judged against the job.
 services/workflow/verify-claim-criteria.test.ts
+# Task 1866: report deliverable declaration, judged once and walked through the stages.
+services/workflow/report-deliverable/report-declaration.test.ts
+services/workflow/report-deliverable/report-flow.chain.test.ts
+services/workflow/report-deliverable/report-flow.test.ts
 # Task 1799: the claim block is required, and a claim-only bounce is no capability failure.
 services/workflow/phase-output-validator.claim-required.test.ts
 services/workflow/phase-output-validator.verify-contradiction.test.ts
 services/workflow/repair-cause.claim-unreadable.test.ts
+services/workflow/plan-decision/plan-decision-judge-input.test.ts
 services/agents/verification/unresolved-review-findings.test.ts
 services/workflow/jury-wait/jury-wait-resume.test.ts
 services/agents/verification/verifier-material/finding-references.test.ts

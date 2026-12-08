@@ -25,6 +25,7 @@ import {
 import { buildHoldQuestion } from './self-check-question';
 import { failClosedHandoff, type FailClosedStage } from './self-check-block';
 import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
+import { resolveReportVerdict } from '../report-deliverable/report-declaration';
 
 /** Fail-closed stop applied when the handoff cannot be decided (self-check-block.ts). */
 type FailClosed = (taskId: number, stage: FailClosedStage, err: unknown) => Promise<void>;
@@ -42,6 +43,8 @@ export interface SelfCheckDeps {
     description: string | null;
   } | null>;
   findWorktree(taskId: number): Promise<string | null>;
+  /** True for a declared report task with a confirmed empty diff (task 1866). */
+  reportExempt?(taskId: number, worktreePath: string): Promise<boolean>;
   latestJob(taskId: number): Promise<HandoffJob | null>;
   loadRecord(taskId: number): Promise<SelfCheckRecord | null>;
   currentFingerprint(taskId: number, worktreePath: string): Promise<string | null>;
@@ -74,6 +77,8 @@ export function defaultSelfCheckDeps(): SelfCheckDeps {
           select: { worktreePath: true },
         })
       )?.worktreePath ?? null,
+    reportExempt: async (taskId, worktreePath) =>
+      (await resolveReportVerdict(taskId, worktreePath)).kind === 'exempt',
     latestJob: async (taskId) => (await import('../verification-job-store')).getLatestJob(taskId),
     loadRecord: loadSelfCheckRecord,
     currentFingerprint: async (taskId, worktreePath) => {
@@ -188,6 +193,11 @@ export async function applySelfCheckHandoff(
     title = task.title;
     const worktreePath = await deps.findWorktree(taskId);
     if (!worktreePath) return 'proceed';
+    // A failed read counts as "not exempt": the usual self-check then decides.
+    if (await deps.reportExempt?.(taskId, worktreePath).catch(() => false)) {
+      log.info({ taskId }, '[self-check] report deliverable with no change — nothing to hold');
+      return 'proceed';
+    }
     ({ decision, runId } = await evaluateHandoff(taskId, worktreePath, deps, task));
   } catch (err) {
     return stopClosed('evaluate', err);
