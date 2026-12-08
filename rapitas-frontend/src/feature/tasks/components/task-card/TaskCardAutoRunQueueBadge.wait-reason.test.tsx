@@ -146,6 +146,27 @@ describe('TaskCardAutoRunQueueBadge wait reason', () => {
     expect(screen.getByTestId('next-up-wait-badge').textContent).toContain('理由不明');
   });
 
+  it.each<[string, Task['autoRunWaitReason']]>([
+    ['no reason', null],
+    [
+      'an unknown reason',
+      { kind: 'unknown', blockingTaskIds: [], since: null, needsAction: false },
+    ],
+  ])('shows nothing for a task that waits for an answer with %s', (_name, reason) => {
+    const task = { ...pick(reason), workflowStatus: 'awaiting_question' } as Task;
+    const { container } = render(<TaskCardAutoRunQueueBadge task={task} isExecuting={false} />);
+    expect(container.textContent).toBe('');
+  });
+
+  it('keeps a known reason on a task that waits for an answer', () => {
+    const task = {
+      ...pick({ kind: 'restart_wait', blockingTaskIds: [], since: null, needsAction: false }),
+      workflowStatus: 'awaiting_question',
+    } as Task;
+    render(<TaskCardAutoRunQueueBadge task={task} isExecuting={false} />);
+    expect(screen.getByTestId('next-up-wait-badge').textContent).toContain('再起動待ち');
+  });
+
   it('shows nothing while the task executes', () => {
     const { container } = render(
       <TaskCardAutoRunQueueBadge
