@@ -16,6 +16,7 @@ import { requiresTestsForTask } from '../agents/verification/automated-verifier'
 import { resolveAcceptanceCriteria } from '../agents/verification/acceptance-self-check';
 import { readWorkflowFile } from './workflow-file-utils';
 import { isPlanConfirmedAbsent } from './workflow-files/plan-absence';
+import { readReportDeclared } from './report-deliverable/report-declaration';
 import { resolvePreferredBaseBranch } from '../task/task-resolver';
 import { runGitCommand } from '../github/git-exec';
 
@@ -32,6 +33,8 @@ export interface VerificationCacheInputs {
   planContent?: string;
   /** Set only when the task was confirmed to have no plan (not a failed read). */
   planConfirmedAbsent?: boolean;
+  /** Set only when the task declares a report: that changes which checks run. */
+  reportDeclared?: boolean;
   acceptanceCriteria?: string[];
   requireTests: boolean;
   preferredBaseBranch?: string | null;
@@ -133,6 +136,10 @@ export async function computeVerificationCacheKey(
       hash.update(sep);
       hash.update('plan-confirmed-absent');
     }
+    if (inputs.reportDeclared) {
+      hash.update(sep);
+      hash.update('report-declared');
+    }
     return hash.digest('hex');
   } catch (err) {
     log.warn(
@@ -171,12 +178,14 @@ export async function buildCacheInputs(
   if (!taskRow) throw new Error('Verification task inputs are unavailable');
   // readWorkflowFile answers null for "absent" and "read failed" alike, so ask again.
   const planConfirmedAbsent = planContent === null && (await isPlanConfirmedAbsent(taskId));
+  const reportDeclared = await readReportDeclared(taskId);
   const taskText = `${taskRow.title}\n${taskRow.description ?? ''}`;
   const acceptanceCriteria = resolveAcceptanceCriteria(taskRow);
   return {
     worktreePath,
     planContent: planContent ?? undefined,
     ...(planConfirmedAbsent ? { planConfirmedAbsent } : {}),
+    ...(reportDeclared ? { reportDeclared } : {}),
     acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
     requireTests: requiresTestsForTask(taskText),
     preferredBaseBranch,
