@@ -11,6 +11,7 @@
  * Not responsible for commit/push/PR execution — see workflow-auto-commit.ts.
  */
 import { createLogger } from '../../config/logger';
+import { runBaseSyncGate } from './verify-stage/staged-gate';
 import { settleGeneratedConflicts, type RunNode } from './pre-pr-base-sync-generated';
 import { resolveConflictsWithAuxCli } from './pre-pr-base-sync-aux-cli';
 import { clearNextBuildCaches } from './pre-pr-base-sync-caches';
@@ -73,11 +74,7 @@ async function defaultDeps(): Promise<BaseSyncDeps> {
     runGit: (args, cwd, opts) => runGitCommand(args, cwd, opts),
     resolveConflicts: resolveConflictsWithAuxCli,
     resolveByStrategy: resolveByStrategyDefault,
-    runVerify: async (taskId, gitCwd, sessionId) => {
-      const { runVerificationGate } = await import('../agents/verification/verification-gate');
-      const gate = await runVerificationGate(taskId, gitCwd, sessionId);
-      return gate.ok;
-    },
+    runVerify: runBaseSyncGate,
   };
 }
 

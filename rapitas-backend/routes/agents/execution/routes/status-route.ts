@@ -14,6 +14,7 @@ import type { AgentExecutionWithExtras } from '../../../../types/agent-execution
 import { computeTaskActiveTime } from '../../../../services/agent-execution/task-active-time';
 import { parseId } from '../../../../middleware/error-handler';
 import { NOT_REVIEW_COST_ROW } from '../../../../services/agents/review-cost-rows';
+import { readExecutionVerifyView } from '../../../../services/workflow/verify-stage/execution-view';
 
 const log = createLogger('routes:agent-execution:status');
 const agentWorkerManager = AgentWorkerManager.getInstance();
@@ -125,6 +126,12 @@ export const statusRoute = new Elysia().get(
         }
       }
 
+      // Task 1861: a verifier run is not complete until its post-verify stages are.
+      const verify = await readExecutionVerifyView(taskId, latestSession);
+      if (verify.pending && effectiveExecutionStatus === 'completed') {
+        effectiveExecutionStatus = 'running';
+      }
+
       const latestExecution = activeExecution;
       const execExtras = latestExecution as typeof latestExecution & AgentExecutionWithExtras;
 
@@ -199,6 +206,7 @@ export const statusRoute = new Elysia().get(
         prNumber: prRow?.prNumber ?? null,
         executionId: latestExecution?.id,
         executionStatus: effectiveExecutionStatus,
+        verifyStages: verify.stages,
         output,
         outputLength: fullOutput.length,
         errorMessage: latestExecution?.errorMessage,

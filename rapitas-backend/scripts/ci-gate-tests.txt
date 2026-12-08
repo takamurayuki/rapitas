@@ -275,3 +275,9 @@ services/workflow/auto-run/scope-deferral-log.test.ts
 services/workflow/verify-review-stage.test.ts
 # Task 1852: filling init SQL columns the shared SQLite client expects (pure and preload wiring)
 tests/setup/sqlite-schema-skew.test.ts
+services/workflow/verify-stage/stage-recorder.test.ts
+services/workflow/verify-stage/stage-query.test.ts
+routes/workflow/workflow-auto-commit.stages.test.ts
+routes/workflow/handlers/file-save/verify-post-save-pipeline.stages.test.ts
+services/workflow/verify-fallback-jury-gate.stages.test.ts
+routes/workflow/verify-stage-display.test.ts

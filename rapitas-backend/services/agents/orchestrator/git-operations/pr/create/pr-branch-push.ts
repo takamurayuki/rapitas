@@ -8,6 +8,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createLogger } from '../../../../../../config/logger';
+import { traceCurrentVerifyStage } from '../../../../../workflow/verify-stage/stage-recorder';
 
 // NOTE: execFile (array-args, no shell) so branch names are literal argv elements.
 const execFileAsync = promisify(execFile);
@@ -44,7 +45,11 @@ function isNonFastForwardError(message: string): boolean {
  * @returns The branch name actually pushed (renamed on divergence) / 実際に push したブランチ名
  * @throws Re-throws non-divergence push failures (auth, network, etc.). / 分岐以外の push 失敗は再送出。
  */
-export async function pushBranchForPr(cwd: string, branch: string): Promise<string> {
+export function pushBranchForPr(cwd: string, branch: string): Promise<string> {
+  return traceCurrentVerifyStage('push', () => pushOrRename(cwd, branch));
+}
+
+async function pushOrRename(cwd: string, branch: string): Promise<string> {
   try {
     await execFileAsync('git', ['push', '-u', 'origin', branch], {
       cwd,
