@@ -142,7 +142,18 @@ export async function commitDuplicateRepair(
           },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         });
-        if (!base || base.executionId !== input.executionId) return { handled: false };
+        if (!base) return { handled: false };
+        // NOTE: A re-run verifier has a new execution id, so the id cannot tell whether an implementer
+        // worked in between; its completion row can. The latest-execution check above covers one still running.
+        const implemented = await tx.workflowTransition.findFirst({
+          where: {
+            taskId,
+            id: { gt: base.id },
+            cause: { startsWith: 'phase_completed:implementer' },
+          },
+          select: { id: true },
+        });
+        if (implemented) return { handled: false };
         let meta: Record<string, unknown>;
         try {
           meta = JSON.parse(base.metadata ?? '{}') as Record<string, unknown>;

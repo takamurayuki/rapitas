@@ -177,13 +177,49 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     expect(await count('verify_repair_non_repairable')).toBe(0);
   });
 
-  test('実装役が動いた後の失敗は attempt を増やす', async () => {
+  test('実装役が完了した後の失敗は attempt を増やす', async () => {
     await firstBounce(SUCCESS_A, REVIEW);
+    await raw.workflowTransition.create({
+      data: {
+        taskId,
+        fromStatus: 'plan_approved',
+        toStatus: 'in_progress',
+        actor: 'system',
+        cause: 'phase_completed:implementer',
+      },
+    });
     await execution(30);
     await saveVerify(FAIL_A);
     const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
     expect(r.attempt).toBe(2);
     expect(await count('verify_repair_duplicate')).toBe(0);
+  });
+
+  test('検証役だけが再起動して同じ SHA の失敗を保存しても数えない', async () => {
+    await firstBounce(SUCCESS_A, REVIEW);
+    await execution(30);
+    await saveVerify(FAIL_A);
+    const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
+    expect(r).toEqual({ bounced: false, stale: true });
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_duplicate')).toBe(1);
+    expect(await verifyBody()).toContain(REVIEW);
+    await expectWaitingForImplementer();
+  });
+
+  test('別の検証実行が追加の未達を報告したら指示に足し、数えない', async () => {
+    await firstBounce(SUCCESS_A, REVIEW);
+    await execution(30);
+    await saveVerify(FAIL_A);
+    await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
+    await execution(31);
+    await saveVerify(FAIL_A);
+    await attemptVerifyRepair(taskId, 'plan_approved', 'second rerun miss', FAIL_A);
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_duplicate')).toBe(2);
+    const body = await verifyBody();
+    expect(body).toContain('重複保存の未達XYZ');
+    expect(body).toContain('second rerun miss');
   });
 
   test('重複の後の再キューが失敗しても差し戻しとして数えない', async () => {
