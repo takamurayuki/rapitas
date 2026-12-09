@@ -341,3 +341,7 @@ services/agents/verification/verifier-material/verifier-material.wiring.test.ts
 
 # Task 1877: stale CI repair reservations (decision table).
 services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts
+
+# Task 1857: a task answered mid-implementation takes the slot before unstarted work.
+services/workflow/auto-run/auto-run-selection.answered.test.ts
+services/workflow/auto-run/answered-resume-priority.test.ts
