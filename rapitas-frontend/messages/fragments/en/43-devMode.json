@@ -887,19 +887,12 @@
         "success": "Success"
       },
       "verifyStage": {
-        "heading": "Running the steps before completion",
         "started": "Started: {stage}",
         "ended": "{stage}: {result}",
         "endedDetail": "{stage}: {result} ({detail})",
         "endedGate": "{stage}: {result} ({duration}, {gate})",
         "seconds": "{seconds}s",
         "minutes": "{minutes}m {seconds}s",
-        "stoppedAt": "Stopped at {stage}: {reason}",
-        "stoppedNoReason": "Stopped at {stage}",
-        "done": "Completed",
-        "cutOff": "Cut off during {stage}",
-        "cutOffReason": "Cut off during {stage}: {reason}",
-        "awaitingCi": "Waiting for CI to pass and the merge",
         "unknownStage": "the final checks",
         "name": {
           "diff_review": "Diff review",

@@ -108,7 +108,9 @@ describe('verifier completion', () => {
     });
     await h.poll(done);
     await h.poll(done);
-    expect(completionClaims(h.text())).toEqual(['完了']);
+    // The done marker is written once and is not worded in the log (the badge says it).
+    expect(h.state().logs.join('').split('[VerifyStage] done').length - 1).toBe(1);
+    expect(completionClaims(h.text())).toEqual([]);
     expect(h.state().status).toBe('completed');
     expect(h.stop).toHaveBeenCalled();
   });
@@ -166,7 +168,10 @@ describe('verifier completion', () => {
     const h = makeHarness();
     const stop = { stage: 'verification_gate', result: 'failed', reason: 'lint failed' };
     await h.poll(run('completed', verdict('stopped', { stop }), { taskStatus: 'blocked' }));
-    expect(h.text()).toContain('完了前の検査で停止しました: lint failed');
+    expect(h.state().logs.join('')).toContain(
+      '[VerifyStage] stopped exec=5 stage=verification_gate result=failed reason=lint failed',
+    );
+    expect(h.text()).not.toContain('停止しました');
     expect(h.state().status).toBe('failed');
     expect(h.stop).toHaveBeenCalled();
   });
@@ -183,7 +188,8 @@ describe('verifier completion', () => {
     // No agent works while CI runs: not 'running', but the poller stays on.
     expect(h.state().status).toBe('completed');
     expect(h.stop).not.toHaveBeenCalled();
-    expect(h.text()).toContain('CI の通過とマージを待っています');
+    expect(h.state().logs.join('')).toContain('[VerifyStage] awaiting-ci');
+    expect(h.text()).not.toContain('CI');
   });
 
   it('switch response with a new success result reads 実行完了 per run', async () => {

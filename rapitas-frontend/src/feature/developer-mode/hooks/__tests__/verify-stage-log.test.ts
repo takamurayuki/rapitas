@@ -1,8 +1,8 @@
 /**
  * verify-stage-log tests
  *
- * The execution log shows the post-verify stages and does not say 完了 before
- * they are over.
+ * The execution log of a verifier run shows the verifier and the diff review; the
+ * later stages stay as markers and are not shown.
  */
 import { executePoll } from '../execution-poll-loop';
 import type { PollRefs } from '../execution-poll-shared';
@@ -88,64 +88,88 @@ describe('execution log — post-verify stages', () => {
     global.fetch = originalFetch;
   });
 
-  it('row7 every stage finished then completion line', async () => {
+  // The verify tab shows the verifier and the diff review only (user request, 2026-12-09).
+  const raw = (h: ReturnType<typeof makeHarness>) => h.getState().logs.join('');
+
+  it('only the diff review of the post-verify stages is shown', async () => {
     const h = makeHarness();
-    await h.poll(verifier('running', [row('verification_gate', null)]));
-    expect(h.messages()).toContain('完了前の処理を進めています');
-    expect(h.messages()).toContain('完了前の検査を開始しました');
-    expect(h.messages().join('\n')).not.toContain('実行が完了しました');
+    await h.poll(verifier('running', [row('diff_review', null)]));
+    expect(h.messages()).toEqual(['差分レビューを開始しました']);
 
     await h.poll(
       verifier(
         'completed',
-        [row('verification_gate', 'passed', { gate: 'reused' }), row('pr_creation', 'passed')],
+        [
+          row('diff_review', 'passed'),
+          row('pre_save_check', 'passed'),
+          row('local_commit', 'passed'),
+          row('verification_gate', 'passed', { gate: 'reused' }),
+          row('base_sync', 'passed'),
+          row('push', 'passed'),
+          row('pr_creation', 'passed'),
+        ],
         { ...done, ...verdict('done') },
       ),
     );
-    const all = h.messages();
-    expect(all).toContain('完了前の検査: 合格（2秒、結果の使い回し）');
-    expect(all).toContain('PR の作成: 合格（2秒）');
-    const completion = all.indexOf('完了');
-    expect(completion).toBeGreaterThan(all.indexOf('PR の作成: 合格（2秒）'));
-    expect(all.join('\n')).not.toContain('CI');
+    expect(h.messages()).toEqual(['差分レビューを開始しました', '差分レビュー: 合格（2秒）']);
+    // The later stages stay in the log as markers: the card and the badge read them.
+    expect(raw(h)).toContain('[VerifyStage] end stage=pr_creation');
+    expect(raw(h)).toContain('[VerifyStage] done');
   });
 
-  it('awaiting ci is noted after completion', async () => {
+  it('the heading, the later stages, 完了 and the wait for CI are not shown', async () => {
     const h = makeHarness();
-    await h.poll(verifier('completed', [row('pr_creation', 'passed')], verdict('done')));
-    const all = h.messages().join('\n');
-    expect(h.messages()).toContain('完了');
-    expect(all).toContain('CI の通過とマージを待っています');
+    await h.poll(
+      verifier(
+        'completed',
+        [
+          row('diff_review', 'passed'),
+          row('verification_gate', 'passed'),
+          row('pr_creation', 'passed'),
+        ],
+        verdict('done'),
+      ),
+    );
+    expect(raw(h)).toContain('[VerifyStage] heading');
+    expect(raw(h)).toContain('[VerifyStage] awaiting-ci');
+    expect(h.messages()).toEqual(['差分レビューを開始しました', '差分レビュー: 合格（2秒）']);
   });
 
-  it('repeated poll does not duplicate rows, and a stop replaces the completion text', async () => {
+  it('repeated poll does not duplicate rows, and a later stop is not worded in the log', async () => {
     const h = makeHarness();
     const stopped = [row('verification_gate', 'failed', { reason: 'lint failed' })];
     await h.poll(verifier('running', stopped));
     await h.poll(verifier('running', stopped));
-    const count = h
-      .getState()
-      .logs.join('')
+    const count = raw(h)
       .split('\n')
       .filter((l) => l.startsWith('[VerifyStage] end')).length;
     expect(count).toBe(1);
 
     const stop = stoppedAt('verification_gate', 'failed', 'lint failed');
     await h.poll(verifier('completed', stopped, stop));
-    const all = h.messages();
-    expect(all.join('\n')).toContain('完了前の検査で停止しました: lint failed');
-    expect(all.join('\n')).not.toContain('実行が完了しました');
-    expect(all.join('\n')).not.toContain('検証フェーズが完了しました');
+    expect(raw(h)).toContain('[VerifyStage] stopped exec=5 stage=verification_gate result=failed');
+    expect(h.messages()).toEqual([]);
   });
 
-  it('an interrupted stage is named as cut off', async () => {
+  it('a failed diff review is shown as its result, without the stop sentence', async () => {
+    const h = makeHarness();
+    const rows = [row('diff_review', 'failed', { reason: 'missing test' })];
+    await h.poll(verifier('completed', rows, stoppedAt('diff_review', 'failed', 'missing test')));
+    expect(h.messages()).toEqual(['差分レビューを開始しました', '差分レビュー: 失敗（2秒）']);
+    const line = transformLogsToSimple(h.getState().logs).find((e) =>
+      e.message.startsWith('差分レビュー: '),
+    );
+    expect(line?.category).toBe('warning');
+  });
+
+  it('an interrupted later stage is not worded in the log', async () => {
     const h = makeHarness();
     const stop = stoppedAt('base_sync', 'interrupted', 'server restarted');
     await h.poll(
       verifier('completed', [row('base_sync', 'interrupted', { durationMs: null })], stop),
     );
-    expect(h.messages()).toContain('develop の取り込みの途中で途切れました: server restarted');
-    expect(h.messages()).not.toContain('完了');
+    expect(raw(h)).toContain('result=interrupted');
+    expect(h.messages()).toEqual([]);
   });
 
   it('an unreviewed stage is worded as not reviewed', async () => {
@@ -153,7 +177,6 @@ describe('execution log — post-verify stages', () => {
     await h.poll(verifier('completed', [row('diff_review', 'unreviewed')], verdict('done')));
     expect(h.messages()).toContain('差分レビュー: 未レビュー（2秒）');
     expect(h.messages()).not.toContain('差分レビュー: 合格（2秒）');
-    expect(h.messages()).toContain('完了');
     const line = transformLogsToSimple(h.getState().logs).find((e) =>
       e.message.startsWith('差分レビュー: '),
     );
@@ -168,9 +191,9 @@ describe('execution log — post-verify stages', () => {
         output: 'last words\n',
       }),
     );
-    const raw = h.getState().logs.join('');
-    expect(raw.indexOf('last words')).toBeLessThan(raw.indexOf('[VerifyStage] end'));
-    expect(raw.indexOf('[VerifyStage] end')).toBeLessThan(raw.indexOf('[VerifyStage] done'));
+    const text = raw(h);
+    expect(text.indexOf('last words')).toBeLessThan(text.indexOf('[VerifyStage] end'));
+    expect(text.indexOf('[VerifyStage] end')).toBeLessThan(text.indexOf('[VerifyStage] done'));
   });
 
   it('verifier result line reads 実行完了 like other phases while stages follow', () => {

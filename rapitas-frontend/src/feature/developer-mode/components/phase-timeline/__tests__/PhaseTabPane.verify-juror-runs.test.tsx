@@ -101,10 +101,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('a verify round that also lists juror runs', () => {
-  it('asks about the verifier run and shows its stages and 完了', async () => {
+  it('asks about the verifier run and shows its diff review, without 完了', async () => {
     const { container } = render(<PhaseTabPane {...props} verifyTaskId={7} />);
-    await screen.findByText(/verifyStage\.done/, undefined, { timeout: 5000 });
-    expect(container.textContent).toContain('verifyStage.endedDetail');
+    await screen.findByText(/verifyStage\.endedDetail/, undefined, { timeout: 5000 });
+    expect(container.textContent).not.toContain('verifyStage.done');
     expect(requested.some((u) => u.includes('verifyExecutionId=11609'))).toBe(true);
     expect(requested.some((u) => u.includes('verifyExecutionId=11614'))).toBe(false);
   });
