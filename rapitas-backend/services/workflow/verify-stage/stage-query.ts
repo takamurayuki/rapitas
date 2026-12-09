@@ -6,6 +6,7 @@
  * running stages (stage-recorder.ts) or judging completion
  * (completion-verdict.ts).
  */
+import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { hasTrackedPublication } from '../publish/publication-activity';
 import { recordedStop, type RecordedStage, type VerifyRecords } from './completion-verdict';
 import { STAGE_INSTANCE_ID, currentVerifyStage } from './stage-recorder';
@@ -34,9 +35,13 @@ interface TaskRecords extends VerifyRecords {
   settles: (VerifyRecords['settles'][number] & { taskId: number })[];
 }
 
-async function readRecords(where: { correlationId?: string }, since?: Date): Promise<TaskRecords> {
-  const { prisma } = await import('../../../config');
-  const events = await prisma.timelineEvent.findMany({
+async function readRecords(
+  where: { correlationId?: string },
+  since?: Date,
+  client?: Pick<PrismaClient, 'timelineEvent'>,
+): Promise<TaskRecords> {
+  const db = client ?? (await import('../../../config')).prisma;
+  const events = await db.timelineEvent.findMany({
     where: {
       ...where,
       eventType: { in: [STAGE_STARTED_EVENT, STAGE_FINISHED_EVENT, STAGES_SETTLED_EVENT] },
@@ -78,6 +83,16 @@ async function readRecords(where: { correlationId?: string }, since?: Date): Pro
     Object.assign(pair, { finished: payload, result, reason, finishedOrder: order });
   });
   return { stages: [...pairs.values()], settles };
+}
+
+/**
+ * @param client - Client to read with / 読み取りに使うクライアント
+ * @param taskId - Task id / タスクID
+ * @returns Every stage and settle record of the task, in order / タスクの段と終了の記録
+ * @throws {Error} When the records cannot be read / 読み取り失敗時
+ */
+export function readTaskStageRecords(client: Pick<PrismaClient, 'timelineEvent'>, taskId: number) {
+  return readRecords({ correlationId: stageCorrelationId(taskId) }, undefined, client);
 }
 
 function toRow({ started, finished }: Pair): VerifyStageRow {

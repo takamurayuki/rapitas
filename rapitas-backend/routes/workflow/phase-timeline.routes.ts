@@ -25,6 +25,7 @@ import {
 import { describePhaseRun, type PhaseRunLabel } from './phase-run-label';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from '../../services/workflow/plan-decision/plan-decision-causes';
+import { isTaskAwaitingCi } from '../../services/workflow/awaiting-ci-lookup';
 
 const log = createLogger('routes:phase-timeline');
 
@@ -158,6 +159,8 @@ const phaseTimelineRoutes = new Elysia({ prefix: '/workflow' }).get(
         phases: phasesWithSummary,
         workflowMode,
         taskStatus: task?.status ?? null,
+        // Parked for CI and the required merge: still in-progress, but nobody is working.
+        awaitingCi: await isTaskAwaitingCi(taskId, prisma),
         // Planned mode (complexity staging) — lets the UI render the full
         // expected tab strip before the first execution even starts.
         plannedMode: task?.workflowMode ?? null,

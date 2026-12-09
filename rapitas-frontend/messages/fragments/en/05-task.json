@@ -206,6 +206,13 @@
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
       "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "publicationStage": {
+        "check": "Final checks (checking)",
+        "sync": "Final checks (merging)",
+        "recheck": "Final checks (re-checking)",
+        "publish": "Final checks (opening PR)",
+        "tooltip": "Delivering the verified work: checks, the develop sync and the PR"
+      },
       "nextUpWait": {
         "label": {
           "slot_full": "Slot full",

@@ -39,6 +39,7 @@
     "prevMatch": "Previous match",
     "nextMatch": "Next match",
     "statusLabel": {
+      "awaitingCi": "Waiting for CI",
       "inProgress": "In progress",
       "blocked": "Blocked",
       "completed": "Completed",

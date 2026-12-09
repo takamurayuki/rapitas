@@ -74,6 +74,7 @@
       "stopped": "Stopped at {stage}: {reason}",
       "interrupted": "Cut off during {stage}",
       "noReason": "no reason recorded",
+      "unknownStage": "the final checks",
       "stage": {
         "diff_review": "diff review",
         "pre_save_check": "the pre-save check",

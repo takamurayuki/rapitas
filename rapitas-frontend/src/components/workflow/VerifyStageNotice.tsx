@@ -8,6 +8,7 @@
  */
 import { TriangleAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { isVerifyStage } from '@/types/verify-stage.types';
 import type { VerifyStopState } from './viewer/verify-review';
 
 /**
@@ -23,7 +24,10 @@ export default function VerifyStageNotice({
 }) {
   const t = useTranslations('autoRun');
   if (!stop) return null;
-  const stage = t(`verifyStop.stage.${stop.stage}`);
+  // The response is not checked at runtime: an unlisted name builds no key.
+  const stage = t(
+    isVerifyStage(stop.stage) ? `verifyStop.stage.${stop.stage}` : 'verifyStop.unknownStage',
+  );
   const text =
     stop.result === 'interrupted'
       ? t('verifyStop.interrupted', { stage })

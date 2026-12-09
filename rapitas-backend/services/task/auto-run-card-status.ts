@@ -18,6 +18,8 @@ import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaitin
 import { NOT_CI_WAIT_SKIPPED } from '../workflow/record-only-causes';
 import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
 import { loadNextUpWaits, type NextUpWaitReason } from './next-up-wait-reason';
+import { attachPublicationStage } from './publication-stage-status';
+import type { CardStage } from '../workflow/verify-stage/card-stage';
 
 /** Minimal shape this module needs from a task-list row. */
 export interface TaskLikeForAutoRunCardStatus {
@@ -47,6 +49,8 @@ export interface TaskLikeForAutoRunCardStatus {
   autoRunCiRepairHold?: CiRepairHold | null;
   /** Why a picked task has not started (null unless autoRunCurrent and not executing). */
   autoRunWaitReason?: NextUpWaitReason | null;
+  /** The post-verify step running right now, or null. */
+  publicationStage?: CardStage | null;
   subtasks?: TaskLikeForAutoRunCardStatus[];
   [key: string]: unknown;
 }
@@ -209,6 +213,8 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
   prisma: PrismaClient,
   tasks: T[],
 ): Promise<T[]> {
+  // Before the theme gate: manual and paused-theme publications run too.
+  await attachPublicationStage(prisma, tasks);
   const themeIds = [...new Set(collectThemeIds(tasks))];
   if (themeIds.length === 0) return tasks;
 
@@ -264,6 +270,8 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
         task.autoRunWaitingForSlot = false;
         task.autoRunWaitReason = null;
       }
+      // Publishing work is not waiting its turn.
+      if (task.publicationStage) task.autoRunQueued = false;
       if (task.subtasks?.length) apply(task.subtasks as T[]);
     }
   };

@@ -74,6 +74,7 @@
       "stopped": "{stage}で停止しました: {reason}",
       "interrupted": "{stage}の途中で途切れました",
       "noReason": "理由は記録されていません",
+      "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",
         "pre_save_check": "保存前の確認",

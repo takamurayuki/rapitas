@@ -169,7 +169,7 @@ describe('verifier completion', () => {
     expect(h.stop).toHaveBeenCalled();
   });
 
-  it('keeps following while the task is still progressing', async () => {
+  it('keeps following while the task waits for CI', async () => {
     const h = makeHarness();
     await h.poll(
       run('completed', verdict('done'), {
@@ -178,7 +178,8 @@ describe('verifier completion', () => {
         verifyStages: [row('pr_creation', 'passed')],
       }),
     );
-    expect(h.state().status).toBe('running');
+    // No agent works while CI runs: not 'running', but the poller stays on.
+    expect(h.state().status).toBe('completed');
     expect(h.stop).not.toHaveBeenCalled();
     expect(h.text()).toContain('CI の通過とマージを待っています');
   });

@@ -341,3 +341,7 @@ services/agents/verification/verifier-material/verifier-material.wiring.test.ts
 
 # Task 1877: stale CI repair reservations (decision table).
 services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts
+# Task 1850: post-verify stage on the task card and the CI wait on the execution log header.
+services/workflow/verify-stage/card-stage.test.ts
+routes/workflow/workflow-auto-commit.card-stage.test.ts
+routes/workflow/phase-timeline.awaiting-ci.test.ts
