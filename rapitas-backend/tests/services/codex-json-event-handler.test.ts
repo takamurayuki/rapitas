@@ -425,3 +425,41 @@ describe('a failed command shows only the end of its output', () => {
     expect(h.state.outputBuffer.split('\n').filter((l) => l.includes('at frame')).length).toBe(5);
   });
 });
+
+// The log shows 「実行完了 - 187.1s」 for other CLIs; Codex reported no duration.
+describe('a completed turn reports how long it ran', () => {
+  const run = (events: Array<Record<string, unknown>>, clock: number[]) => {
+    const h = createHarness();
+    const realNow = Date.now;
+    let i = 0;
+    Date.now = () => clock[Math.min(i++, clock.length - 1)];
+    try {
+      for (const event of events) processJsonEvent(event, h.state, h.callbacks, {}, '[Codex]');
+    } finally {
+      Date.now = realNow;
+    }
+    return h.emitted.join('');
+  };
+
+  test('turn.started then turn.completed carries the elapsed seconds', () => {
+    const out = run([{ type: 'turn.started' }, { type: 'turn.completed' }], [1_000, 188_100]);
+    expect(out).toBe('\n[Result: completed (187.1s)]\n');
+  });
+
+  test('each turn is timed from its own start', () => {
+    const out = run(
+      [
+        { type: 'turn.started' },
+        { type: 'turn.completed' },
+        { type: 'turn.started' },
+        { type: 'turn.completed' },
+      ],
+      [0, 2_000, 10_000, 15_500],
+    );
+    expect(out).toBe('\n[Result: completed (2.0s)]\n\n[Result: completed (5.5s)]\n');
+  });
+
+  test('a turn.completed with no turn.started keeps the bare result', () => {
+    expect(run([{ type: 'turn.completed' }], [5_000])).toBe('\n[Result: completed]\n');
+  });
+});
