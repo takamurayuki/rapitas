@@ -16,10 +16,20 @@ import { isSupervisorPick } from '@/utils/labels';
  * Badge for a task carrying the supervisor pick; renders nothing otherwise.
  *
  * @param props.labels - Task.labels as stored (JSON string or array). / 保存されたラベル
+ * @param props.status - Task.status; a done task shows no badge. / タスクの状態（完了なら出さない）
  */
-export default function TaskCardSupervisorPickBadge({ labels }: { labels: unknown }) {
+export default function TaskCardSupervisorPickBadge({
+  labels,
+  status,
+}: {
+  labels: unknown;
+  status?: string;
+}) {
   const t = useTranslations('task');
   if (!isSupervisorPick(labels)) return null;
+  // NOTE: The label is taken off by hand after the run, so it outlives the task; a pick
+  // only means "run this first", which says nothing once the task is done.
+  if (status === 'done') return null;
   return (
     <span
       data-testid="supervisor-pick-badge"
