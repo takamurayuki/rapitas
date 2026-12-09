@@ -187,5 +187,6 @@ services/workflow/ci-repair-round/merged-pr.entry.test.ts
 services/workflow/verify-repair-duplicate.sqlite.test.ts
 # Task 1888: late findings accumulate in the repair instruction; a stopped execution is left alone.
 services/workflow/verify-repair-duplicate.accumulate.sqlite.test.ts
+services/workflow/verify-repair-duplicate.new-verifier.sqlite.test.ts
 # Task 1875: post-verify state records on a real database.
 services/workflow/verify-stage/post-verify-state.sqlite.test.ts
