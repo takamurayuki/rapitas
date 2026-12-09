@@ -5,7 +5,8 @@
  * candidate whose wait still holds never takes a slot (task 1600), then the
  * parallel-safety filter or the open-PR deferral (task 573 B) picks one, and a
  * chosen candidate whose parked wait ended is claimed before it is returned.
- * A long-refused any-scoped task narrows the candidates first (task 1777).
+ * A long-refused any-scoped task narrows the candidates first (task 1777), and a
+ * task answered mid-implementation goes before unstarted work (task 1857).
  * Split out of auto-run-selection.ts (file-size limit). Not responsible for
  * reading or ordering the candidates.
  */
@@ -23,6 +24,11 @@ import {
   type ParkedGate,
   type ParkedSelectionDeps,
 } from './parallel/parked-selection';
+import {
+  findAnsweredResumes,
+  putAnsweredFirst,
+  recordAnsweredOutcome,
+} from './answered-resume-priority';
 import { planSoloDrain } from './parallel/solo-drain/solo-drain';
 import { putSupervisorPicksFirst } from './supervisor-pick';
 
@@ -33,6 +39,7 @@ export interface PickCandidate {
   workflowStatus: string | null;
   /** Stored labels (JSON string array); carries the supervisor pick. */
   labels?: string | null;
+  workflowMode?: string | null;
 }
 
 /** How to pick among the candidates that may take a slot. */
@@ -106,35 +113,49 @@ export async function pickSelectableCandidate(
   eligible: PickCandidate[],
   options: PickOptions = {},
 ): Promise<SelectionResult> {
+  // Read before the solo wait narrows the pool: an answered task it leaves out is still logged.
+  let gate: ParkedGate | null = null;
+  let readError = '';
+  try {
+    const ids = eligible.map((c) => c.id);
+    gate = await readParkedGate(prisma, themeId, ids, options.parked);
+  } catch (err) {
+    readError = String(err).slice(0, 200);
+  }
+  const answered = gate
+    ? await findAnsweredResumes(prisma, eligible, gate.released)
+    : new Set<number>();
   const solo = await planSoloDrain(prisma, themeId, eligible, options);
-  if (solo.refusal) return solo.refusal;
-  return solo.settle(await walkCandidates(prisma, themeId, solo.pool, options));
+  let result = solo.refusal;
+  if (!result) {
+    result = await solo.settle(
+      gate
+        ? await walkCandidates(prisma, solo.pool, gate, answered, options)
+        : {
+            found: false,
+            reason: 'parallel_conflict',
+            rejected: solo.pool.map((c) => ({
+              taskId: c.id,
+              reason: PARKED_READ_FAILED,
+              detail: readError,
+            })),
+          },
+    );
+  }
+  recordAnsweredOutcome(themeId, answered, result, new Set(solo.pool.map((c) => c.id)));
+  return result;
 }
 
 async function walkCandidates(
   prisma: PrismaClient,
-  themeId: number,
   eligible: PickCandidate[],
+  gate: ParkedGate,
+  answered: ReadonlySet<number>,
   options: PickOptions,
 ): Promise<SelectionResult> {
-  let gate: ParkedGate;
-  try {
-    gate = await readParkedGate(
-      prisma,
-      themeId,
-      eligible.map((c) => c.id),
-      options.parked,
-    );
-  } catch (err) {
-    const detail = String(err).slice(0, 200);
-    return {
-      found: false,
-      reason: 'parallel_conflict',
-      rejected: eligible.map((c) => ({ taskId: c.id, reason: PARKED_READ_FAILED, detail })),
-    };
-  }
-  const own: ParallelRejection[] = [...gate.held];
-  const heldIds = new Set(gate.held.map((r) => r.taskId));
+  const inPool = new Set(eligible.map((c) => c.id));
+  const own: ParallelRejection[] = gate.held.filter((r) => inPool.has(r.taskId));
+  const heldIds = new Set(own.map((r) => r.taskId));
   // Task 1732: only an in-progress task can be waiting to publish.
   for (const c of eligible) {
     if (c.status !== 'in-progress' || heldIds.has(c.id)) continue;
@@ -156,6 +177,8 @@ async function walkCandidates(
     const first = (c: PickCandidate) => aged.has(c.id) && !gate.released.has(c.id);
     remaining = [...remaining.filter(first), ...remaining.filter((c) => !first(c))];
   }
+  // Task 1857: after the aged reorder, so partial work also goes before an aged unstarted task.
+  remaining = putAnsweredFirst(remaining, answered);
   // NOTE: After the aged reorder, which otherwise puts aged tasks back ahead of the pick
   // (aged 1654 was judged before the pick 1781 on 2026-12-08).
   remaining = putSupervisorPicksFirst(remaining);
