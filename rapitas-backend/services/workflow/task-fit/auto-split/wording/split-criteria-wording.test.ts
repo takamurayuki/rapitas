@@ -134,6 +134,13 @@ describe('aligning the parts', () => {
     expect(own(parts[0]!.acceptanceCriteria)).toEqual(['新']);
     expect(own(parts[1]!.acceptanceCriteria)).toEqual([reference]);
   });
+
+  it('does not align an older split without purposes', () => {
+    const older = [part('a', ['旧']), part('b', ['旧'])].map((p) => ({ ...p, purposeIds: [] }));
+    const { parts, unassigned } = prepareParts(older, ['新'], REVISE as CriteriaRewrite);
+    expect(parts.map((p) => own(p.acceptanceCriteria))).toEqual([['旧'], ['旧']]);
+    expect(unassigned).toEqual([]);
+  });
 });
 
 describe('the review block', () => {
