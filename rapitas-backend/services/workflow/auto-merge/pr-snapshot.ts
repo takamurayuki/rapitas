@@ -19,6 +19,8 @@ const SNAPSHOT_FIELDS =
 export interface PrSnapshot {
   /** Lower-cased GitHub state: open | closed | merged. */
   state: string;
+  /** Base branch GitHub reports, when present. */
+  baseRef?: string;
   /** Stable text; equal fingerprints mean nothing GitHub-side changed. */
   fingerprint: string;
 }
@@ -64,7 +66,11 @@ export function snapshotFromJson(
     raw.mergeStateStatus,
     rollup,
   ]);
-  return { state: raw.state.toLowerCase(), fingerprint };
+  return {
+    state: raw.state.toLowerCase(),
+    fingerprint,
+    baseRef: typeof raw.baseRefName === 'string' ? raw.baseRefName : undefined,
+  };
 }
 
 /**

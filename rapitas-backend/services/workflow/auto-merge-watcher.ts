@@ -23,7 +23,6 @@ import { recoverMergedTasks } from './auto-merge-recovery';
 import { checkBaselineDrift } from './auto-merge-baseline-drift';
 import { reapStalePrs } from './stale-pr-reaper';
 import { reconcilePrStates } from './pr-state-reconciler';
-import { mark } from './auto-merge-steps';
 import { recordGuardRefusal } from './auto-merge-steps/hold-record';
 import {
   observeGithubOutage,
@@ -112,7 +111,7 @@ export class AutoMergeWatcher {
           if (await outageHoldsCandidate(c).catch(() => false)) continue;
           await runCandidate(c, blocking, {
             process: (cand, set) => this.process(cand, set),
-            settle: (cand, state) => settleTerminalPr(cand, state, { mark }),
+            settle: (cand, state, baseRef) => settleTerminalPr(cand, state, {}, baseRef),
           });
         } catch (err) {
           log.warn({ err, taskId: c.taskId }, '[auto-merge] Candidate failed');

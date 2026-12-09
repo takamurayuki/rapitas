@@ -30,7 +30,7 @@ export interface RunCandidateDeps {
   /** One gh call returning the PR's fingerprint, or null. */
   readSnapshot: (cwd: string, prNumber: number, repository: string) => Promise<PrSnapshot | null>;
   /** Take a merged/closed PR off the candidate list. */
-  settle: (c: Candidate, state: 'merged' | 'closed') => Promise<boolean>;
+  settle: (c: Candidate, state: 'merged' | 'closed', baseRef?: string) => Promise<boolean>;
   /** Local conditions that leave no GitHub trace; null = unknown (never memoize). */
   localKey: (c: Candidate, blocking: Set<string>) => Promise<string | null>;
   now: () => number;
@@ -91,7 +91,7 @@ export async function runCandidate(
   if (action === 'probe') {
     snapshot = await d.readSnapshot(c.cwd, c.prNumber, c.repository);
     if (snapshot && (snapshot.state === 'merged' || snapshot.state === 'closed')) {
-      if (await d.settle(c, snapshot.state)) forgetCandidate(key);
+      if (await d.settle(c, snapshot.state, snapshot.baseRef)) forgetCandidate(key);
       return;
     }
     if (snapshot && matchesHold(key, snapshot.fingerprint)) {
@@ -102,7 +102,7 @@ export async function runCandidate(
     // Fingerprint BEFORE evaluating: a CI change landing mid-evaluation must mismatch next time.
     snapshot = await d.readSnapshot(c.cwd, c.prNumber, c.repository);
     if (snapshot && (snapshot.state === 'merged' || snapshot.state === 'closed')) {
-      if (await d.settle(c, snapshot.state)) forgetCandidate(key);
+      if (await d.settle(c, snapshot.state, snapshot.baseRef)) forgetCandidate(key);
       return;
     }
   }
@@ -117,9 +117,10 @@ export async function runCandidate(
   if (verdict === 'error') {
     // A failed read may be a merged/closed PR whose merge ref is gone: ask GitHub right away.
     // Repo-scoped snapshot, so a same-numbered PR in another repo cannot settle this one.
-    const state = (await d.readSnapshot(c.cwd, c.prNumber, c.repository))?.state;
+    const after = await d.readSnapshot(c.cwd, c.prNumber, c.repository);
+    const state = after?.state;
     if (state === 'merged' || state === 'closed') {
-      if (await d.settle(c, state)) {
+      if (await d.settle(c, state, after?.baseRef)) {
         forgetCandidate(key);
         return;
       }
