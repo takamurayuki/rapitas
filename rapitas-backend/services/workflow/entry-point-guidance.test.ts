@@ -61,9 +61,9 @@ describe('implementer section', () => {
   test('rows plus the entry-point test and RED duty', () => {
     const ja = implementerEntryPointSection(TABLE, 'ja');
     expect(ja).toContain('foo() ← POST /x');
-    expect(ja).toContain('入口から呼んで部品の効果が出ることを確かめるテストを最低1つ');
+    expect(ja).toContain('入口から呼んで部品の効果が出ることを確かめるテストを書き');
     expect(ja).toContain('RED');
-    expect(implementerEntryPointSection(TABLE, 'en')).toContain('at least one test');
+    expect(implementerEntryPointSection(TABLE, 'en')).toContain('for each row');
   });
 
   test('absent plan returns guidance without throwing', () => {
@@ -106,5 +106,18 @@ describe('review section', () => {
     expect(withEntryPointCheck('I', null, 'ja')).toBe('I');
     expect(withEntryPointCheck('I', '## 本番の入口\n本文だけ', 'en')).toBe('I');
     expect(withEntryPointCheck('I', NA, 'en')).toBe('I');
+  });
+});
+
+describe('the implementer is held to the same unit the review checks', () => {
+  // The review checks every row; "at least one test" let a multi-row plan through with one
+  // entry covered and bounced it for the others (tasks 1581, 1886, 2026-12-09/10).
+  test('a usable table asks for a test per row, in both languages', () => {
+    const ja = implementerEntryPointSection(TABLE, 'ja');
+    expect(ja).toContain('表の行ごとに');
+    expect(ja).not.toContain('最低1つ');
+    const en = implementerEntryPointSection(TABLE, 'en');
+    expect(en).toContain('for each row');
+    expect(en).not.toContain('at least one');
   });
 });

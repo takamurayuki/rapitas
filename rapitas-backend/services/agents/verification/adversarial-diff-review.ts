@@ -133,6 +133,9 @@ export async function reviewDiffAdversarially(params: {
 
     const planContent = (await readWorkflowFile(taskId, 'plan')) ?? '';
     seen.planContent = planContent;
+    // NOTE: Read once so the reviewers and the verifier seat get the same text; readReportBody fails open to null.
+    const { readReportBody } = await import('../../workflow/report-deliverable/report-body');
+    const reportBody = await readReportBody(taskId).catch(() => null);
     const task = await prisma.task
       .findUnique({
         where: { id: taskId },
@@ -163,6 +166,7 @@ export async function reviewDiffAdversarially(params: {
       diffText,
       measuredVerification: measured.measuredVerification,
       verifyClaim: measured.verifyClaim,
+      reportBody,
     });
 
     // Two blind reviewers (same prompt, separate calls); the verifier seat
@@ -177,6 +181,7 @@ export async function reviewDiffAdversarially(params: {
         diffText,
         worktreePath,
         changedFiles: seen.changedFiles,
+        reportBody,
       },
       // A dry run records nothing, so it never enters the light-seat route.
       { taskId, ...(suppressEventLog ? {} : { diff: { files: diff, diffFingerprint } }) },
