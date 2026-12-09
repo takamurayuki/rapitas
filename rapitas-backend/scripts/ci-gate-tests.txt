@@ -341,3 +341,7 @@ services/agents/verification/verifier-material/verifier-material.wiring.test.ts
 
 # Task 1877: stale CI repair reservations (decision table).
 services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts
+
+# Task 1856: conflict-resolution tasks skip the size check
+services/github/conflict-task-identity.test.ts
+services/workflow/task-fit/file-split/__tests__/conflict-task-size-check.test.ts

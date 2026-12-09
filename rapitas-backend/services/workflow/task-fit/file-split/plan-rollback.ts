@@ -30,7 +30,8 @@ export type PlanFitResult =
   | 'unjudged'
   | 'status_moved'
   | 'asked'
-  | 'question_budget';
+  | 'question_budget'
+  | 'exempt';
 
 /** Outcome of settleFirstPlanFit. */
 export interface PlanFitOutcome {
