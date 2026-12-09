@@ -3,84 +3,93 @@
  *
  * A criteria rewrite and a split in one answer (#1891, seen on task 1864),
  * through the production entries only: settleCriteriaFromResearch,
- * applyCriteriaReviewSelection, writeSplitInTransaction and buildRoleTexts. The
- * criteria write updates the row as the real one does, so the split reads what
- * the answer settled, and the review record is the one the entry itself wrote.
+ * buildRoleTexts, and the answer dispatch (applyQuestionAnswerByKind) a person
+ * and the question timeout both use. The criteria write updates the row as the
+ * real one does, so the split reads what the answer settled, and the review
+ * record is the one the entry itself wrote.
  *
  * NOTE: Imports nothing the change adds, so the same file runs against the code
  * before it and fails on the verdict.
  */
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { scopeTestCriteria } from '../../../../intake/criteria-autofix';
+import {
+  addTransition,
+  metaOf as allMetaOf,
+  resetState,
+  state,
+  TASK_ID,
+} from '../../file-split/__tests__/file-split-fixture';
 
 type Row = Record<string, unknown>;
-const ORIGINAL = 7;
-let row: Row = {};
-let nextId = 100;
 let failRewriteRead = false;
-const filed: Row[] = [];
-const transitions: { cause: string; metadata: string }[] = [];
-const byId = (id: number) => (id === ORIGINAL ? row : filed.find((t) => t.id === id));
-const createTask = mock(async (_db: unknown, input: Row) => {
-  const task = { id: nextId++, ...input };
-  filed.push(task);
+
+const ROOT = '../../../../..';
+const file = async (_db: unknown, input: Row) => {
+  const task = { id: 200 + state.created.length, ...input };
+  state.created.push(task);
   return task;
-});
-const db = {
-  task: {
-    findUnique: async (a: { where: { id: number } }) => byId(a.where.id) ?? null,
-    findUniqueOrThrow: async (a: { where: { id: number } }) => byId(a.where.id)!,
-    findFirst: async (a: { where: { description: { contains: string } } }) =>
-      filed.find((t) => String(t.description).includes(a.where.description.contains)) ?? null,
-    update: async (a: { where: { id: number }; data: Row }) => {
-      Object.assign(byId(a.where.id) ?? {}, a.data);
-      return {};
-    },
-  },
-  workflowFile: { findFirst: async () => null },
-  workflowTransition: {
-    findFirst: async (a: { where: { cause?: string } }) => {
-      if (failRewriteRead && a.where.cause === 'criteria_reviewed') throw new Error('db down');
-      return [...transitions].reverse().find((t) => t.cause === a.where.cause) ?? null;
-    },
-    create: async (a: { data: { cause: string; metadata: string } }) =>
-      void transitions.push(a.data),
-  },
 };
-mock.module('../../../../../config', () => ({ prisma: db }));
-mock.module('../../../../../config/logger', () => ({
-  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
+mock.module(`${ROOT}/services/task/task-mutations`, () => ({
+  createTask: file,
+  finishSplitTaskCreation: async () => undefined,
 }));
-mock.module('../../../workflow-file-utils', () => ({ writeWorkflowFile: async () => undefined }));
-mock.module('../../../transition-recorder', () => ({
-  recordTransition: async (p: { cause: string; metadata?: Row }) =>
-    void transitions.push({ cause: p.cause, metadata: JSON.stringify(p.metadata ?? {}) }),
+mock.module(`${ROOT}/services/task/task-create-helpers`, () => ({
+  insertParentTask: (_tx: unknown, input: Row) => file(null, input),
 }));
-mock.module('../../../../communication/notification-service', () => ({
-  notifyIntakeQuestionPending: async () => undefined,
+mock.module(`${ROOT}/services/task/task-dependencies`, () => ({
+  setPrerequisites: async () => ({ ok: true }),
+  setPrerequisitesInTransaction: async () => ({ ok: true }),
 }));
-mock.module('../../../../task/task-criteria-write', () => ({
+mock.module(`${ROOT}/services/task/task-criteria-write`, () => ({
+  JURY_RESULT_DISCARDED_HALT_REASON: 'jury_result_discarded',
+  criteriaFreezeReason: () => null,
   writeTaskCriteria: async (
     _db: unknown,
     input: { taskId: number; next: { acceptanceCriteria: string[] } },
   ) => {
-    const saved = scopeTestCriteria(input.next.acceptanceCriteria);
-    byId(input.taskId)!.acceptanceCriteria = JSON.stringify(saved);
+    const saved = JSON.stringify(scopeTestCriteria(input.next.acceptanceCriteria));
+    const target =
+      input.taskId === TASK_ID ? state.task : state.created.find((t) => t.id === input.taskId);
+    target!.acceptanceCriteria = saved;
     return { ok: true };
   },
 }));
-mock.module('../../../../task/task-mutations', () => ({ createTask }));
-mock.module('../../../../task/task-create-helpers', () => ({
-  insertParentTask: (_tx: unknown, input: Row) => createTask(null, input),
+mock.module('../../../publication-cancellation-guard', () => ({
+  isLatestExecutionCancelled: async () => false,
+  publicationAborted: async () => false,
+  PUBLICATION_CANCELLED_ERROR: '',
 }));
-mock.module('../../../../task/task-dependencies', () => ({
-  setPrerequisites: async () => ({ ok: true }),
-  setPrerequisitesInTransaction: async () => ({ ok: true }),
+mock.module(`${ROOT}/routes/workflow/handlers/workflow-handlers-resume-redispatch`, () => ({
+  triggerRedispatchAfterResume: async () => undefined,
+  triggerReExecutionAfterAnswer: async () => undefined,
 }));
 
-const { settleCriteriaFromResearch, applyCriteriaReviewSelection } =
-  await import('../../../research-criteria-review');
-const { writeSplitInTransaction } = await import('../task-fit-split-writes');
+// The fixture has what a person's answer needs; the timeout answer needs more.
+const db = (await import(`${ROOT}/config`)).prisma as unknown as Record<string, Row>;
+const findTransition = db.workflowTransition!.findFirst as (a: {
+  where: { cause?: unknown };
+}) => Promise<unknown>;
+db.workflowTransition!.findFirst = async (a: { where: { cause?: unknown } }) => {
+  if (failRewriteRead && a.where.cause === 'criteria_reviewed') throw new Error('db down');
+  return findTransition(a);
+};
+db.task!.findUniqueOrThrow = async () => ({ ...state.task });
+db.themeAutoRun = { findFirst: async () => null };
+db.workflowFileVersion = { create: async () => ({}) };
+const askedAt = new Date(2);
+db.workflowFile = {
+  findFirst: async (a: { where: { content?: string } }) =>
+    a.where.content === undefined
+      ? null
+      : { taskId: TASK_ID, fileType: 'question', content: a.where.content },
+  updateMany: async () => ({ count: 1 }),
+};
+
+const { settleCriteriaFromResearch } = await import('../../../research-criteria-review');
+const { applyQuestionAnswerByKind } = await import(
+  `${ROOT}/routes/workflow/handlers/workflow-handlers-resume-dispatch`
+);
 const { buildRoleTexts } = await import('../../../workflow-role-prompts');
 
 const purpose = (id: string, acceptanceCriteria: string[]) => ({
@@ -105,16 +114,15 @@ interface Scenario {
 }
 
 async function research(s: Scenario): Promise<boolean> {
-  row = {
-    id: ORIGINAL,
+  resetState();
+  Object.assign(state.task, {
     title: '分ける',
     description: '元の説明',
     workflowStatus: 'research_done',
     acceptanceCriteria: JSON.stringify(s.original),
     autoRunExcluded: false,
-    theme: { isDevelopment: true },
     ...s.over,
-  };
+  });
   const review = s.proposed
     ? {
         verdict: 'revise',
@@ -131,25 +139,64 @@ async function research(s: Scenario): Promise<boolean> {
     openDecisions: s.openDecisions ?? [],
     purposes,
   };
-  return settleCriteriaFromResearch(
-    ORIGINAL,
-    '# 調査\n' + block('criteria-review', review) + block('task-fit', fit),
-  );
+  state.files.research = '# 調査\n' + block('criteria-review', review) + block('task-fit', fit);
+  return settleCriteriaFromResearch(TASK_ID, state.files.research);
 }
 
-const metaOf = (cause: string): Row =>
-  JSON.parse([...transitions].reverse().find((t) => t.cause === cause)?.metadata ?? 'null');
+const metaOf = (cause: string): Row => allMetaOf(cause).at(-1)!;
 const answer = (selections: [string, string][]) =>
-  applyCriteriaReviewSelection(
-    ORIGINAL,
-    metaOf('criteria_review_question'),
-    selections.map(([questionId, selectedKey]) => ({ questionId, selectedKey })),
-  );
+  applyQuestionAnswerByKind({
+    taskId: TASK_ID,
+    actor: 'user',
+    selections: selections.map(([questionId, selectedKey]) => ({ questionId, selectedKey })),
+  });
+
+// The question timeout adopting a pending "split by file count" recommendation.
+// NOTE: The pause is seeded by hand — file-split-question.ts recommends only keep
+// or revise today, while the timeout path also accepts a stored split.
+async function timeoutSplit(parts: object[]) {
+  const options = {
+    kind: 'execution_continuation',
+    questions: [
+      {
+        id: 'file_split',
+        summary: '分け方',
+        options: ['split', 'keep'].map((key) => ({ key, label: key, planImpact: 'none' })),
+        recommended: 'split',
+        recommendedReason: '推奨',
+      },
+    ],
+  };
+  state.files.question = block('json:options', options).replace('```json json:', '```json:');
+  state.task.workflowStatus = 'awaiting_question';
+  addTransition({
+    cause: 'task_fit_file_split_question',
+    fromStatus: 'research_done',
+    toStatus: 'awaiting_question',
+    metadata: JSON.stringify({
+      previousStatus: 'research_done',
+      kind: 'execution_continuation',
+      fileSplit: { stage: 'research', parts },
+    }),
+  });
+  return applyQuestionAnswerByKind({
+    taskId: TASK_ID,
+    actor: 'system',
+    answer: 'split',
+    selections: [{ questionId: 'file_split', selectedKey: 'split' }],
+    expectedQuestion: {
+      pauseTransitionId: state.transitions.at(-1)!.id,
+      content: state.files.question,
+    },
+    timeoutDedicatedAnswer: { updatedAt: askedAt, timeoutMs: 900_000, note: '' },
+  });
+}
+
 // The test-scope and 300-line criteria every split task gets are not compared.
 const own = (list: string[]) =>
   list.filter((c) => !c.includes('300行') && !c.includes('直接 import しているテスト'));
-const kept = () => own(JSON.parse(String(row.acceptanceCriteria)) as string[]);
-const followUp = () => own(filed[0]!.acceptanceCriteria as string[]);
+const kept = () => own(JSON.parse(String(state.task.acceptanceCriteria)) as string[]);
+const followUp = () => own(state.created[0]!.acceptanceCriteria as string[]);
 
 const ORIG = ['A を直す', 'B を直す'];
 const NEW = ['A のテストで確かめる', 'B のテストで確かめる'];
@@ -161,12 +208,8 @@ const TWO: Scenario = {
 };
 
 beforeEach(() => {
-  row = {};
-  nextId = 100;
+  resetState();
   failRewriteRead = false;
-  filed.length = 0;
-  transitions.length = 0;
-  createTask.mockClear();
 });
 
 describe('the boundary table', () => {
@@ -179,8 +222,6 @@ describe('the boundary table', () => {
 
   it('keep with a split writes only the original wording to each part', async () => {
     for (const parts of [TWO.parts, [[NEW[0]!], [NEW[1]!]]]) {
-      filed.length = 0;
-      transitions.length = 0;
       await research({ ...TWO, parts });
       await answer([['criteria', 'keep']]);
       expect(kept()).toEqual([ORIG[0]]);
@@ -192,7 +233,7 @@ describe('the boundary table', () => {
     await research({ ...TWO, parts: [ORIG] });
     await answer([['criteria', 'adopt']]);
     expect(kept()).toEqual(NEW);
-    expect(createTask).not.toHaveBeenCalled();
+    expect(state.created).toHaveLength(0);
   });
 
   it('a proposed criterion no part claims stays in part 1 and is recorded', async () => {
@@ -297,19 +338,16 @@ describe('the other entries', () => {
   });
 
   it('writeSplitInTransaction aligns the parts too', async () => {
-    await research(TWO);
-    row.acceptanceCriteria = JSON.stringify(NEW);
+    // One purpose: adopting rewrites the criteria and files nothing yet.
+    await research({ ...TWO, parts: [ORIG] });
+    await answer([['criteria', 'adopt']]);
     const part = (id: string, criterion: string, dependsOn: number[]) => ({
       ...purpose(id, [criterion]),
       purposeIds: [id],
       dependsOn,
     });
-    await writeSplitInTransaction(
-      db as never,
-      ORIGINAL,
-      [part('a', ORIG[0]!, []), part('b', ORIG[1]!, [0])],
-      {},
-    );
+    const answered = await timeoutSplit([part('a', ORIG[0]!, []), part('b', ORIG[1]!, [0])]);
+    expect(answered.toStatus).toBe('research_done');
     expect(kept()).toEqual([NEW[0]]);
     expect(followUp()).toEqual([NEW[1]]);
   });
@@ -318,7 +356,7 @@ describe('the other entries', () => {
     await research(TWO);
     failRewriteRead = true;
     await answer([['criteria', 'adopt']]);
-    expect(createTask).not.toHaveBeenCalled();
+    expect(state.created).toHaveLength(0);
     expect(metaOf('task_fit_split_failed')).toMatchObject({ error: 'db down' });
   });
 
