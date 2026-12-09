@@ -31,6 +31,8 @@ mock.module('../../config/database', () => ({
   prisma: {
     task: { update: mockTaskUpdate },
     workflowTransition: {
+      // The decision comparison (task 1894) finds no recorded check, so the plan is reused.
+      findMany: () => Promise.resolve([]),
       findFirst: () =>
         Promise.resolve(exhaustedAtFixture ? { createdAt: exhaustedAtFixture } : null),
     },

@@ -18,15 +18,16 @@ import {
   type DecisionConflict,
   type JudgeVerdict,
 } from './plan-decision-judge';
-import { PLAN_DECISION_OVERRIDE_CAUSE } from './plan-decision-causes';
+import { PLAN_DECISION_CHECKED_CAUSE, PLAN_DECISION_OVERRIDE_CAUSE } from './plan-decision-causes';
+import { dropKeptConflicts } from './plan-decision-keep-carry';
 
 // Defined in the dependency-free module so the growth gate can read it.
 export { PLAN_DECISION_OVERRIDE_CAUSE };
 
 const log = createLogger('workflow:plan-decision-gate');
 
-/** Every judgement made, with the decisions it was made against. */
-export const PLAN_DECISION_CHECKED_CAUSE = 'plan_decision_checked';
+// Defined in the dependency-free module so the reuse reconciler can read it.
+export { PLAN_DECISION_CHECKED_CAUSE };
 
 /** Judgements without an answer after which a person is asked instead. */
 export const MAX_INDETERMINATE = 3;
@@ -197,7 +198,10 @@ async function evaluate(taskId: number): Promise<PlanDecisionEvaluation> {
 
   if (verdict.result === 'consistent') return { status: 'pass' };
   if (verdict.result === 'conflict') {
-    return { status: 'conflict', planHash, decisionsHash, conflicts: verdict.conflicts };
+    // A keep already answered some of these conflicts for this decision set.
+    const open = await dropKeptConflicts(taskId, decisionsHash, verdict.conflicts);
+    if (open.length === 0) return { status: 'pass' };
+    return { status: 'conflict', planHash, decisionsHash, conflicts: open };
   }
   return unanswered + 1 >= MAX_INDETERMINATE
     ? { status: 'unjudged', planHash, decisionsHash, conflicts: [] }
