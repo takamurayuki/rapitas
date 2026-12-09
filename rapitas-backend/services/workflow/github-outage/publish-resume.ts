@@ -256,7 +256,8 @@ async function resumeCiRepair(wait: OpenPublishWait, themeId: number | null): Pr
     proceed: false,
     reason: err instanceof Error ? err.message : String(err),
   }));
-  if (result.outcome === 'canceled') return;
+  // A merged PR is the hand-over's to finish (the watcher retries it); nothing to block.
+  if (result.outcome === 'canceled' || result.outcome === 'pr_merged') return;
   if (result.outcome === 'recovered') {
     await records.closePublishWait(prisma, taskId, 'recovered');
     return;
