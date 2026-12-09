@@ -75,11 +75,14 @@ const IMPLEMENT_TAB: WorkflowTab = {
 
 /**
  * The implement tab has no artifact file, so its done check follows the status
- * (2026-11-29, user request): checked once verify passed, not while a repair
- * round is reworking the code even though verify.md still exists.
+ * (2026-11-29, user request): not while a repair round is reworking the code
+ * even though verify.md still exists. A repair round is `plan_approved`;
+ * `in_progress` is entered only when the implementer phase completed.
  */
 describe('WorkflowTabBar implement tab done check', () => {
-  const renderImplement = (effectiveStatus: 'in_progress' | 'verify_done' | 'completed') =>
+  const renderImplement = (
+    effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
+  ) =>
     render(
       <WorkflowTabBar
         tabs={[IMPLEMENT_TAB]}
@@ -102,8 +105,19 @@ describe('WorkflowTabBar implement tab done check', () => {
     ).not.toBeNull();
   });
 
-  it('shows no done check while implementation is still in progress, even with a verify.md', () => {
-    expect(renderImplement('in_progress').container.querySelector('svg.text-green-500')).toBeNull();
+  // Reported 2026-12-09: the check was missing during the verify phase. After
+  // the diff review passed, develop is merged in and the files the task touched
+  // change, so the self-verification read as stale (task 1845).
+  it('shows the done check while the verify phase runs, without a fresh self-verification', () => {
+    expect(
+      renderImplement('in_progress').container.querySelector('svg.text-green-500'),
+    ).not.toBeNull();
+  });
+
+  it('shows no done check while a repair round reworks the code, even with a verify.md', () => {
+    expect(
+      renderImplement('plan_approved').container.querySelector('svg.text-green-500'),
+    ).toBeNull();
   });
 });
 
@@ -114,17 +128,17 @@ describe('WorkflowTabBar implement tab and self-verification', () => {
         tabs={[IMPLEMENT_TAB]}
         activeTab="implement"
         tabStatus={{ research: true, question: false, plan: true, verify: false }}
-        effectiveStatus="in_progress"
+        effectiveStatus="plan_approved"
         onTabChange={() => {}}
         implementationVerified={implementationVerified}
       />,
     );
 
-  it('shows the done check while in progress once self-verification passed on the current code', () => {
+  it('shows the done check while implementing once self-verification passed on the current code', () => {
     expect(renderWith(true).container.querySelector('svg.text-green-500')).not.toBeNull();
   });
 
-  it('shows no done check while in progress without a fresh passing self-verification', () => {
+  it('shows no done check while implementing without a fresh passing self-verification', () => {
     expect(renderWith(false).container.querySelector('svg.text-green-500')).toBeNull();
   });
 });
