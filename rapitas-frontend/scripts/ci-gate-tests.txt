@@ -26,6 +26,7 @@ src/hooks/__tests__/useTaskSearch.test.ts
 src/hooks/__tests__/useTaskSorting.test.ts
 src/hooks/__tests__/useWindowResize.test.ts
 src/hooks/__tests__/useWorkflowFiles.test.ts
+src/hooks/__tests__/useWorkflowFiles.remount.test.ts
 src/lib/__tests__/cache-utils.test.ts
 src/lib/__tests__/cache-warmup.test.ts
 src/lib/__tests__/logger.test.ts
