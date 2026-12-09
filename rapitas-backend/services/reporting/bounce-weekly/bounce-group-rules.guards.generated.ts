@@ -1,0 +1,40 @@
+/**
+ * bounce-group-rules.guards.generated
+ *
+ * 自動生成ファイル — 手動編集不可。再生成: `bun run gen:type-guards`
+ * ソース: scripts/gen-type-guards.ts
+ *
+ * 命名規約:
+ *   is*     — 型ガード: unknown 値が対象型かを boolean で返す
+ *   narrow* — narrowing: DB 等からの raw string を対象型へ変換し、不正値を fallback で返す
+ */
+
+import type { BounceGroup } from './bounce-group-rules';
+import { BOUNCE_GROUPS } from './bounce-group-rules';
+
+import { isOneOf } from '../../../utils/common/type-guards';
+
+/**
+ * Type guard: narrows an unknown value to BounceGroup.
+ *
+ * @param s - Value to test. / 検査する値
+ * @returns True when `s` is a valid BounceGroup. / 有効なBounceGroupの場合true
+ */
+export function isBounceGroup(s: unknown): s is BounceGroup {
+  return isOneOf(s, BOUNCE_GROUPS);
+}
+
+/**
+ * Narrows a DB string (or null/undefined) to BounceGroup, returning a fallback
+ * when the value is absent or unrecognised.
+ *
+ * @param s - Raw value from the database. / DBからの生の値
+ * @param fallback - Value to return when `s` is invalid. Defaults to `'handover'`. / 無効時に返す値
+ * @returns A valid BounceGroup. / 有効なBounceGroup
+ */
+export function narrowBounceGroup(
+  s: string | null | undefined,
+  fallback: BounceGroup = 'handover',
+): BounceGroup {
+  return isBounceGroup(s) ? s : fallback;
+}
