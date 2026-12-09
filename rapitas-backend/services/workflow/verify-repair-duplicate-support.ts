@@ -9,7 +9,6 @@ import type { Prisma } from '../../generated/prisma-postgres';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { taskExecutionFilter } from './auto-run/task-execution-sessions';
-import type { TaskExecutionFilter } from './auto-run/task-execution-sessions';
 
 /**
  * Fold the reasons of the duplicates already recorded for a repair, then the new
@@ -128,19 +127,17 @@ export async function isRepairStopped(
  *
  * NOTE: Three independent signs, since no single row marks an implementer start:
  * its completion transition, a running/just-started queue item in the implement
- * phase, and an execution created after the repair whose command names the
- * implementer. A verifier that is still running does not trip any of them.
+ * phase, and an implementer-session execution that started after the repair.
+ * A verifier that is still running does not trip any of them.
  *
  * @param tx - Transaction client / トランザクション
  * @param taskId - Task id / タスクID
- * @param ofTask - Session filter of the task's executions / タスクの実行の絞り込み
  * @param base - The repair in flight (id and creation time) / 進行中の差し戻し
  * @returns True when an implementer has been active since the repair / 修正後に実装役が動いたか
  */
 export async function implementerActiveSince(
   tx: Prisma.TransactionClient,
   taskId: number,
-  ofTask: TaskExecutionFilter,
   base: { id: number; createdAt: Date },
 ): Promise<boolean> {
   const completed = await tx.workflowTransition.findFirst({
@@ -162,17 +159,13 @@ export async function implementerActiveSince(
     )
   )
     return true;
-  const executions = await tx.agentExecution.findMany({
-    where: { ...NOT_REVIEW_COST_ROW, ...ofTask, createdAt: { gte: base.createdAt } },
-    select: { command: true },
-  });
-  if (executions.some((e) => /implement/i.test(e.command))) return true;
-  // NOTE: The session mode is the reliable role marker (`workflow-implementer`); the command text is
-  // only a label and is not set that way on every path.
+  // NOTE: Only the session mode names the role (`workflow-implementer`). The command is free text
+  // (a verifier's prompt can quote the plan and say "implementer"), and createdAt is not a start:
+  // a row can be created before the repair and start after it, or stay pending and never start.
   const ofImplementer = await taskExecutionFilter(tx, taskId, { mode: 'workflow-implementer' });
   if (!ofImplementer) return false;
   const started = await tx.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, ...ofImplementer, createdAt: { gte: base.createdAt } },
+    where: { ...NOT_REVIEW_COST_ROW, ...ofImplementer, startedAt: { gte: base.createdAt } },
     select: { id: true },
   });
   return started !== null;

@@ -152,7 +152,7 @@ export async function commitDuplicateRepair(
         // NOTE: A re-run verifier has a new execution id, so the id cannot tell whether an implementer
         // worked in between; implementerActiveSince reads the implementer's own traces instead.
         if (!ofTask) return { handled: false };
-        const started = await implementerActiveSince(tx, taskId, ofTask, base);
+        const started = await implementerActiveSince(tx, taskId, base);
         let meta: Record<string, unknown> = {};
         try {
           meta = JSON.parse(base.metadata ?? '{}') as Record<string, unknown>;

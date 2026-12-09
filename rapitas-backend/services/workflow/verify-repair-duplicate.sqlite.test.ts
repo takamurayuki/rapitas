@@ -224,6 +224,22 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     expect(body).toContain('second rerun miss');
   });
 
+  // An implementer-session execution; startedAt null models a row that is created but never started.
+  const implementerExecution = async (createdAt: Date, startedAt: Date | null) => {
+    const base = await raw.agentSession.findUniqueOrThrow({ where: { id: sessionId } });
+    const session = await raw.agentSession.create({
+      data: { configId: base.configId, mode: 'workflow-implementer' },
+    });
+    return raw.agentExecution.create({
+      data: {
+        sessionId: session.id,
+        command: 'implement the plan',
+        status: startedAt ? 'running' : 'pending',
+        startedAt,
+        createdAt,
+      },
+    });
+  };
   // Implementer already started: a late verdict about the same code (or code we cannot read) is
   // a stale result — it changes no count, no status, no instruction and re-queues nothing.
   const IMPLEMENTER_SIGNS: Array<[string, () => Promise<unknown>]> = [
@@ -236,16 +252,11 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     ],
     [
       '実装役の実行が開始のみ',
-      () =>
-        raw.agentExecution.create({
-          data: {
-            sessionId,
-            command: '[workflow-implementer] task',
-            status: 'running',
-            startedAt: new Date(Date.now() + 5_000),
-            createdAt: new Date(Date.now() + 5_000),
-          },
-        }),
+      () => implementerExecution(new Date(Date.now() + 5_000), new Date(Date.now() + 5_000)),
+    ],
+    [
+      '作成は差し戻し前・開始は差し戻し後の実装役',
+      () => implementerExecution(new Date(Date.now() - 600_000), new Date(Date.now() + 5_000)),
     ],
     [
       '実装役が完了済み',
@@ -291,6 +302,44 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
         expect(late?.metadata).toContain('stale result');
         expect(late?.metadata ?? '').not.toContain('"attempt"');
       });
+
+  // Not started: a verifier whose prompt quotes the plan, and an implementer row that never started.
+  const NOT_STARTED: Array<[string, () => Promise<unknown>]> = [
+    [
+      '検証役の command が implementer を含む',
+      () =>
+        raw.agentExecution.create({
+          data: {
+            sessionId,
+            command: 'verify: the implementer must add tests (plan)',
+            status: 'running',
+            startedAt: new Date(Date.now() + 5_000),
+            createdAt: new Date(Date.now() + 5_000),
+          },
+        }),
+    ],
+    [
+      '実装役の実行が pending のまま（startedAt なし）',
+      () => implementerExecution(new Date(), null),
+    ],
+    [
+      '差し戻し前に開始した実装役',
+      () => implementerExecution(new Date(Date.now() - 900_000), new Date(Date.now() - 600_000)),
+    ],
+  ];
+  for (const [label, create] of NOT_STARTED)
+    test(`未着手として重複にする（${label}）`, async () => {
+      await firstBounce(SUCCESS_A, REVIEW);
+      await create();
+      await saveVerify(FAIL_A);
+      const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
+      expect(r).toEqual({ bounced: false, stale: true });
+      expect(await count('verify_repair')).toBe(1);
+      expect(await count('verify_repair_duplicate')).toBe(1);
+      expect(await count('verify_repair_late_result')).toBe(0);
+      expect(await status()).toBe('plan_approved');
+      expect(await verifyBody()).toContain(LATE);
+    });
 
   test('着手済みの遅れた結果が続いても冪等で、回数は増えない', async () => {
     await firstBounce(SUCCESS_A, REVIEW);
