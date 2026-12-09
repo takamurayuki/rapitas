@@ -3,7 +3,7 @@
  *
  * The CLI/orchestrator verify epilogue's handling of a HARD validation failure
  * of verify.md: bounce into the bounded verify→implement self-repair loop, or
- * block durably when repairs are exhausted. Extracted unchanged from
+ * block durably when repairs are exhausted or the failure is an infrastructure hold. Extracted unchanged from
  * workflow-cli-executor-verify-gate.ts (file-size split). Not responsible for
  * the passing-verify completion path.
  */
@@ -34,6 +34,20 @@ export async function resolveHardFailVerify(params: {
   validation: ValidationResult;
 }): Promise<WorkflowAdvanceResult['status']> {
   const { taskId, transition, session, currentWfStatus, fileContent, validation } = params;
+  // Task 1890: an unreadable passed count is held, never bounced to the implementer.
+  if (validation.infrastructureHold) {
+    const { holdForVerifyInfrastructure } = await import('./verify-infrastructure-hold-write');
+    await holdForVerifyInfrastructure({
+      taskId,
+      expectedWorkflowStatus: currentWfStatus,
+      summary: validation.summary,
+      checks: validation.infrastructureHold.checks,
+      actor: transition.role as TransitionActor,
+      source: 'verify-hard-fail-repair',
+      sessionId: session.id,
+    });
+    return currentWfStatus as WorkflowAdvanceResult['status'];
+  }
   // Give the CLI/orchestrator-driven epilogue the same self-repair chance
   // as the HTTP save path (status-transition.ts) — previously this branch
   // blocked directly, so every hard-fail evaluated here consumed a blind

@@ -120,7 +120,21 @@ export async function runVerifySaveGate(params: {
         await import('../../../../services/workflow/zero-diff-pr-completion');
       rejected = (await inspectZeroDiffTarget(taskId)).kind !== 'not_applicable';
     }
-    if (rejected) {
+    if (rejected && verifyValidation.infrastructureHold) {
+      // Task 1890: nothing for the implementer to fix — hold without a repair bounce.
+      const { holdForVerifyInfrastructure } =
+        await import('../../../../services/workflow/verify-infrastructure-hold-write');
+      assertOwnership?.();
+      const outcome = await holdForVerifyInfrastructure({
+        taskId,
+        expectedWorkflowStatus: currentStatus ?? null,
+        summary: verifyValidation.summary,
+        checks: verifyValidation.infrastructureHold.checks,
+        actor: 'verifier',
+        source: 'status-transition-verify-gate',
+      });
+      if (outcome === 'held') await markLatestExecutionFailed(taskId, verifyValidation.summary);
+    } else if (rejected) {
       // A historical pass or PR does not establish that this HEAD passed.
       // Current validation failures must repair or hold; never infer completion
       // from stale evidence (task 906).
