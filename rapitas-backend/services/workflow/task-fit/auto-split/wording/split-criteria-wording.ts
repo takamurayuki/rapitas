@@ -68,10 +68,32 @@ export async function readCriteriaRewrite(
   };
 }
 
+type Wording = 'original' | 'proposed';
+
+// The one wording that has a sentence of its own among the keys; null when
+// neither or both do.
+function wordingOf(keys: string[], original: string[], proposed: string[]): Wording | null {
+  const own = (list: string[], other: string[]) =>
+    keys.some((k) => list.includes(k) && !other.includes(k));
+  const isOriginal = own(original, proposed);
+  return isOriginal === own(proposed, original) ? null : isOriginal ? 'original' : 'proposed';
+}
+
+// A task whose criteria are exactly one wording settled on it, even when the
+// other wording contains all of them.
+function settledWording(now: string[], original: string[], proposed: string[]): Wording | null {
+  const is = (list: string[]) =>
+    now.every((k) => list.includes(k)) && list.every((k) => now.includes(k));
+  const isOriginal = is(original);
+  if (isOriginal !== is(proposed)) return isOriginal ? 'original' : 'proposed';
+  return wordingOf(now, original, proposed);
+}
+
 /**
- * Each part's criteria as the task words them now: a sentence of either
- * wording becomes itself and its counterparts, those the task still has.
- * Sentences of neither wording stay as they are.
+ * Each part's criteria as the task words them now. A sentence copied from the
+ * wording the task did not settle on becomes its counterparts; any other stays.
+ * A sentence both wordings have is read as the wording its part, else the whole
+ * split, was copied from. Sentences of neither wording stay as they are.
  *
  * @param parts - Parts of a purpose split / 部
  * @param current - The task's criteria now / 現在の完了条件
@@ -87,22 +109,46 @@ export function alignPartsToWording(
   const now = new Map(current.map((c) => [keyOf(c), c]));
   const original = rewrite.original.map(keyOf);
   const proposed = rewrite.proposed.map(keyOf);
-  const align = (criterion: string): string[] => {
+  const settled = settledWording([...now.keys()], original, proposed);
+  const splitSide = wordingOf(
+    parts.flatMap((p) => p.acceptanceCriteria.map(keyOf)),
+    original,
+    proposed,
+  );
+  const counterparts = (key: string, side: Wording): string[] =>
+    rewrite.replaces.flatMap((numbers, j) =>
+      numbers.flatMap((i) => {
+        const [from, to] =
+          side === 'original' ? [original[i], proposed[j]] : [proposed[j], original[i]];
+        return from === key && to !== undefined ? [to] : [];
+      }),
+    );
+  const align = (criterion: string, partSide: Wording | null): string[] => {
     const key = keyOf(criterion);
-    if (!now.has(key) && !original.includes(key) && !proposed.includes(key)) return [criterion];
-    const related = [key];
-    rewrite.replaces.forEach((numbers, j) => {
-      for (const i of numbers) {
-        if (original[i] === key) related.push(proposed[j]!);
-        if (proposed[j] === key && original[i] !== undefined) related.push(original[i]!);
-      }
-    });
+    const isOriginal = original.includes(key);
+    const isProposed = proposed.includes(key);
+    if (!now.has(key) && !isOriginal && !isProposed) return [criterion];
+    const side =
+      isOriginal === isProposed
+        ? isOriginal
+          ? partSide
+          : null
+        : isOriginal
+          ? 'original'
+          : 'proposed';
+    const others = side ? counterparts(key, side) : [];
+    // A sentence of the other wording moves even when the task has the same text.
+    const moves = side !== null && settled !== null && side !== settled;
+    const related = others.length > 0 && (moves || !now.has(key)) ? others : [key];
     return related.flatMap((k) => now.get(k) ?? []);
   };
-  return parts.map((p) => ({
-    ...p,
-    acceptanceCriteria: [...new Set(p.acceptanceCriteria.flatMap(align))],
-  }));
+  return parts.map((p) => {
+    const partSide = wordingOf(p.acceptanceCriteria.map(keyOf), original, proposed) ?? splitSide;
+    return {
+      ...p,
+      acceptanceCriteria: [...new Set(p.acceptanceCriteria.flatMap((c) => align(c, partSide)))],
+    };
+  });
 }
 
 /**

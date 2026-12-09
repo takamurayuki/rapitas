@@ -143,6 +143,65 @@ describe('aligning the parts', () => {
   });
 });
 
+describe('a sentence both wordings share', () => {
+  // [name, original, proposed, parts as copied, adopted?, expected per part]
+  type Row = [string, string[], string[], string[][], boolean, string[][]];
+  const AB = ['A', 'B'];
+  const BC = ['B', 'C'];
+  const rows: Row[] = [
+    ['adopt, parts copied the original', AB, BC, [['A'], ['B']], true, [['B'], ['C']]],
+    ['adopt, parts copied the proposal', AB, BC, [['B'], ['C']], true, [['B'], ['C']]],
+    ['keep, parts copied the original', AB, BC, [['A'], ['B']], false, [['A'], ['B']]],
+    ['keep, parts copied the proposal', AB, BC, [['B'], ['C']], false, [['A'], ['B']]],
+    ['adopt, the shared one comes first', AB, BC, [['B'], ['A']], true, [['C'], ['B']]],
+    ['adopt, a reordering', AB, ['B', 'A'], [['A'], ['B']], true, [['A'], ['B']]],
+    ['keep, a reordering', AB, ['B', 'A'], [['A'], ['B']], false, [['A'], ['B']]],
+    [
+      'adopt, shared only by whitespace',
+      ['A', 'B x'],
+      ['Bx', 'C'],
+      [['A'], ['B x']],
+      true,
+      [['Bx'], ['C']],
+    ],
+    [
+      'keep, shared only by whitespace',
+      ['A', 'B x'],
+      ['Bx', 'C'],
+      [['Bx'], ['C']],
+      false,
+      [['A'], ['B x']],
+    ],
+  ];
+
+  it.each(rows)('%s', (_name, original, proposed, copied, adopted, expected) => {
+    const aligned = alignPartsToWording(
+      [part('a', copied[0]!), part('b', copied[1]!)],
+      adopted ? proposed : original,
+      { original, proposed, replaces: [[0], [1]] },
+    );
+    expect(criteriaOf(aligned)).toEqual(expected);
+  });
+
+  it('keep reads the originals even when the proposal contains every one of them', () => {
+    const rewrite = { original: ['A', 'B'], proposed: ['B', 'C', 'A'], replaces: [[0], [], [1]] };
+    const parts = [part('a', ['B']), part('b', ['C', 'A'])];
+    expect(criteriaOf(alignPartsToWording(parts, ['A', 'B'], rewrite))).toEqual([['A'], ['B']]);
+  });
+
+  it('keeps an unchanged sentence declared without a number', () => {
+    const rewrite = { original: ['A', 'B'], proposed: ['A', 'C'], replaces: [[], [1]] };
+    const parts = [part('a', ['A']), part('b', ['B'])];
+    expect(criteriaOf(alignPartsToWording(parts, ['A', 'C'], rewrite))).toEqual([['A'], ['C']]);
+  });
+
+  it('follows a merge into a sentence the original already had', () => {
+    const rewrite = { original: ['A', 'B'], proposed: ['A'], replaces: [[0, 1]] };
+    const parts = [part('a', ['A']), part('b', ['B'])];
+    expect(criteriaOf(alignPartsToWording(parts, ['A'], rewrite))).toEqual([['A'], ['A']]);
+  });
+});
+
 describe('the review block', () => {
   const block = (extra: object) =>
     record({

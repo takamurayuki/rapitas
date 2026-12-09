@@ -205,6 +205,25 @@ describe('the boundary table', () => {
   });
 });
 
+describe('wordings that share a sentence', () => {
+  const proposed = [ORIG[1]!, 'C を直す'];
+  const shared = { ...TWO, proposed };
+
+  it('adopt does not pull the other part sentence in', async () => {
+    await research(shared);
+    await answer([['criteria', 'adopt']]);
+    expect(kept()).toEqual([proposed[0]]);
+    expect(followUp()).toEqual([proposed[1]]);
+  });
+
+  it('keep with parts copied from the proposal goes back to the originals', async () => {
+    await research({ ...shared, parts: [[proposed[0]!], [proposed[1]!]] });
+    await answer([['criteria', 'keep']]);
+    expect(kept()).toEqual([ORIG[0]]);
+    expect(followUp()).toEqual([ORIG[1]]);
+  });
+});
+
 describe('task 1864', () => {
   it('task 1864 shape leaves no pre-rewrite sentence', async () => {
     const original = ['表の5行を固定する', '入口を直す', '記録を残す', '画面を直す', '行数を守る'];
