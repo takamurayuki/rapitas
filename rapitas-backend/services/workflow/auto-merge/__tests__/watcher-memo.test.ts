@@ -36,7 +36,13 @@ const candidate = (over: Partial<Cand> = {}): Cand =>
   }) as Cand;
 
 function harness(
-  opts: { verdict?: Verdict; fp?: string | null; state?: string; local?: string | null } = {},
+  opts: {
+    verdict?: Verdict;
+    fp?: string | null;
+    state?: string;
+    local?: string | null;
+    afterProcess?: string;
+  } = {},
 ) {
   const h = {
     t: 1_000_000,
@@ -46,22 +52,20 @@ function harness(
     local: opts.local === undefined ? 'local-1' : opts.local,
     processCalls: 0,
     snapshotCalls: 0,
-    stateCalls: 0,
+    repos: [] as string[],
     settled: [] as string[],
   };
   const deps = {
     now: () => h.t,
     process: async () => {
       h.processCalls++;
+      if (opts.afterProcess) h.state = opts.afterProcess; // PR merged while the evaluation failed
       return h.verdict;
     },
-    readSnapshot: async () => {
+    readSnapshot: async (_cwd: string, _pr: number, repo: string) => {
       h.snapshotCalls++;
+      h.repos.push(repo);
       return h.fp === null ? null : { state: h.state, fingerprint: h.fp };
-    },
-    readState: async () => {
-      h.stateCalls++;
-      return h.state;
     },
     settle: async (_c: Cand, s: 'merged' | 'closed') => {
       h.settled.push(s);
@@ -163,14 +167,14 @@ describe('runCandidate terminal PRs', () => {
   });
 
   test('one failed read on a merged PR drops it at once (no 6 h wait)', async () => {
-    const { h, deps } = harness({ verdict: 'error', fp: null, state: 'merged' });
+    const { h, deps } = harness({ verdict: 'error', afterProcess: 'merged' });
     await runCandidate(candidate(), blocking, deps);
     expect(h.settled).toEqual(['merged']);
-    expect(h.stateCalls).toBe(1);
+    expect(h.repos).toEqual(['o/r', 'o/r']); // both reads scoped to the candidate repo
   });
 
   test('a failed read on a closed PR drops it as closed', async () => {
-    const { h, deps } = harness({ verdict: 'error', fp: null, state: 'closed' });
+    const { h, deps } = harness({ verdict: 'error', afterProcess: 'closed' });
     await runCandidate(candidate(), blocking, deps);
     expect(h.settled).toEqual(['closed']);
   });

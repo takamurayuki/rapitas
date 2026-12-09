@@ -6,7 +6,7 @@
  * no run is re-kicked (update-branch when behind, else an empty commit). Driven through the REAL
  * watcher tick with a fake GitHub whose runs change state as gh would.
  */
-import { describe, test, expect, beforeAll, beforeEach } from 'bun:test';
+import { describe, test, expect, beforeAll, beforeEach, mock } from 'bun:test';
 import {
   fx,
   spies,
@@ -20,6 +20,11 @@ import type { RunInfo, StatusSummary } from '../classify';
 import type { EmptyCommitResult } from '../sources';
 
 installWatcherHarness();
+// The snapshot is its own gh call; these fakes answer gh by command, so it is answered 'unknown' here.
+mock.module('../../auto-merge/pr-snapshot', () => ({
+  readPrSnapshot: async () => null,
+  snapshotFromJson: () => null,
+}));
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-03T00:00:00Z');

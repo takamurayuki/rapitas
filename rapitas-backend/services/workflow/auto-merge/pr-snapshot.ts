@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile);
 
 /** Fields that together decide merge / hold / fail for a PR. */
 const SNAPSHOT_FIELDS =
-  'state,headRefOid,baseRefName,baseRefOid,isDraft,mergeStateStatus,statusCheckRollup';
+  'number,url,state,headRefOid,baseRefName,baseRefOid,isDraft,mergeStateStatus,statusCheckRollup';
 
 /** What one snapshot tells the watcher. */
 export interface PrSnapshot {
@@ -38,8 +38,17 @@ interface RollupEntry {
  * @param raw - Parsed gh JSON. / gh の JSON
  * @returns The snapshot, or null when the payload has no state. / 状態が無ければ null
  */
-export function snapshotFromJson(raw: Record<string, unknown>): PrSnapshot | null {
+export function snapshotFromJson(
+  raw: Record<string, unknown>,
+  expect?: { prNumber: number; repository: string },
+): PrSnapshot | null {
   if (typeof raw.state !== 'string') return null;
+  if (expect) {
+    // Fail closed: an answer for another PR or repo must never settle or hold this one.
+    if (raw.number !== expect.prNumber) return null;
+    const url = typeof raw.url === 'string' ? raw.url.toLowerCase() : '';
+    if (!url.includes(`github.com/${expect.repository.toLowerCase()}/pull/`)) return null;
+  }
   const rollup = Array.isArray(raw.statusCheckRollup)
     ? (raw.statusCheckRollup as RollupEntry[])
         .map(
@@ -63,17 +72,25 @@ export function snapshotFromJson(raw: Record<string, unknown>): PrSnapshot | nul
  *
  * @param cwd - Repo working directory. / リポジトリ作業ディレクトリ
  * @param prNumber - PR number. / PR番号
- * @returns The snapshot, or null on any gh/parse failure. / 失敗時は null
+ * @param repository - owner/repo the candidate belongs to; passed as --repo so the cwd remote cannot decide. / 対象リポジトリ
+ * @returns The snapshot, or null on any gh/parse/identity failure. / 失敗時は null
  */
-export async function readPrSnapshot(cwd: string, prNumber: number): Promise<PrSnapshot | null> {
+export async function readPrSnapshot(
+  cwd: string,
+  prNumber: number,
+  repository: string,
+): Promise<PrSnapshot | null> {
   try {
     // NOTE: ghPath() is quoted for shell use on Windows; execFile needs the bare path.
     const { stdout } = await execFileAsync(
       ghPath().replace(/^"|"$/g, ''),
-      ['pr', 'view', String(prNumber), '--json', SNAPSHOT_FIELDS],
+      ['pr', 'view', String(prNumber), '--repo', repository, '--json', SNAPSHOT_FIELDS],
       { cwd, encoding: 'utf8', timeout: 30_000, windowsHide: true },
     );
-    return snapshotFromJson(JSON.parse(stdout) as Record<string, unknown>);
+    return snapshotFromJson(JSON.parse(stdout) as Record<string, unknown>, {
+      prNumber,
+      repository,
+    });
   } catch {
     return null;
   }

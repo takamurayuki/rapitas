@@ -160,8 +160,9 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   }
 
   if (state === 'pass') {
-    await handleGreenPr(c, tryHandleConflict);
-    return 'clear';
+    const outcome = await handleGreenPr(c, tryHandleConflict);
+    // Only a real completion/merge clears the memo; a hold or failure must not look finished.
+    return outcome === 'completed' ? 'clear' : outcome;
   }
 
   if (state === 'fail') {

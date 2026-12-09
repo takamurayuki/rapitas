@@ -7,9 +7,9 @@
  * NOT responsible for the evaluation itself (process-candidate.ts).
  */
 import { prisma } from '../../../config/database';
-import { readPrState } from '../auto-merge-checks';
 import { PENDING_TIMEOUT_MS } from '../auto-merge-pending-timeout';
 import type { Candidate } from '../auto-merge-candidates';
+import { AUTO_MERGE_HELD_CAUSE } from '../record-only-causes';
 import {
   decideFromMemo,
   forgetCandidate,
@@ -28,9 +28,7 @@ export interface RunCandidateDeps {
   /** Evaluate the candidate. */
   process: (c: Candidate, blocking: Set<string>) => Promise<Verdict>;
   /** One gh call returning the PR's fingerprint, or null. */
-  readSnapshot: (cwd: string, prNumber: number) => Promise<PrSnapshot | null>;
-  /** The PR's lifecycle state, lower-cased, or null. */
-  readState: (cwd: string, prNumber: number) => Promise<string | null>;
+  readSnapshot: (cwd: string, prNumber: number, repository: string) => Promise<PrSnapshot | null>;
   /** Take a merged/closed PR off the candidate list. */
   settle: (c: Candidate, state: 'merged' | 'closed') => Promise<boolean>;
   /** Local conditions that leave no GitHub trace; null = unknown (never memoize). */
@@ -45,7 +43,8 @@ export interface RunCandidateDeps {
 async function readLocalKey(c: Candidate, blocking: Set<string>): Promise<string | null> {
   try {
     const t = await prisma.workflowTransition.findFirst({
-      where: { taskId: c.taskId },
+      // The watcher's own hold records must not look like a local change, or every hold would defeat its memo.
+      where: { taskId: c.taskId, NOT: { cause: AUTO_MERGE_HELD_CAUSE } },
       orderBy: { id: 'desc' },
       select: { id: true },
     });
@@ -77,7 +76,6 @@ export async function runCandidate(
 ): Promise<void> {
   const d: RunCandidateDeps = {
     readSnapshot: readPrSnapshot,
-    readState: readPrState,
     localKey: readLocalKey,
     now: Date.now,
     ...deps,
@@ -91,7 +89,7 @@ export async function runCandidate(
 
   let snapshot: PrSnapshot | null = null;
   if (action === 'probe') {
-    snapshot = await d.readSnapshot(c.cwd, c.prNumber);
+    snapshot = await d.readSnapshot(c.cwd, c.prNumber, c.repository);
     if (snapshot && (snapshot.state === 'merged' || snapshot.state === 'closed')) {
       if (await d.settle(c, snapshot.state)) forgetCandidate(key);
       return;
@@ -102,7 +100,7 @@ export async function runCandidate(
     }
   } else if (local !== null) {
     // Fingerprint BEFORE evaluating: a CI change landing mid-evaluation must mismatch next time.
-    snapshot = await d.readSnapshot(c.cwd, c.prNumber);
+    snapshot = await d.readSnapshot(c.cwd, c.prNumber, c.repository);
     if (snapshot && (snapshot.state === 'merged' || snapshot.state === 'closed')) {
       if (await d.settle(c, snapshot.state)) forgetCandidate(key);
       return;
@@ -118,7 +116,8 @@ export async function runCandidate(
   }
   if (verdict === 'error') {
     // A failed read may be a merged/closed PR whose merge ref is gone: ask GitHub right away.
-    const state = await d.readState(c.cwd, c.prNumber);
+    // Repo-scoped snapshot, so a same-numbered PR in another repo cannot settle this one.
+    const state = (await d.readSnapshot(c.cwd, c.prNumber, c.repository))?.state;
     if (state === 'merged' || state === 'closed') {
       if (await d.settle(c, state)) {
         forgetCandidate(key);
