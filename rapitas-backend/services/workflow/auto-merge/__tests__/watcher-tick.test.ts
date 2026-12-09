@@ -17,15 +17,21 @@ import { RECHECK_MS } from '../candidate-memo';
 
 installWatcherHarness();
 
+let gate: typeof import('../../github-outage/gate');
+let outageState: typeof import('../../github-outage/state');
+
 type Watcher = { tick: () => Promise<void> };
 let watcher: Watcher;
 
 beforeAll(async () => {
   watcher = (await import('../../auto-merge-watcher')).AutoMergeWatcher.getInstance();
+  gate = await import('../../github-outage/gate');
+  outageState = await import('../../github-outage/state');
 });
 
 beforeEach(() => {
   resetHarness();
+  outageState._resetGithubOutageStateForTests();
   fx.tasks = [{ taskId: 61, prNumber: 601 }];
   fx.completedAt = new Date(); // inside the CI timeout window, so the memo may apply
   spies.readPrSnapshot.mockImplementation(async () => ({ state: 'open', fingerprint: 'fp-1' }));
@@ -79,5 +85,34 @@ describe('real tick memo', () => {
       Date.now = realNow;
     }
     expect(spies.handleGreenPr.mock.calls.length).toBe(2);
+  });
+});
+
+describe('real tick: the outage diagnostic does not add a second gh read', () => {
+  test('2nd tick inside the memo window makes no routine probe; after the window it probes again', async () => {
+    let probes = 0;
+    gate._setGithubOutageDepsForTests({
+      now: () => Date.now(),
+      fetchStatus: async () => ({ components: [], incidents: [] }) as never,
+      probePr: async () => {
+        probes++;
+        return null;
+      },
+    });
+    fx.checks.set(601, 'pending');
+    const realNow = Date.now;
+    let t = realNow();
+    Date.now = () => t;
+    try {
+      await watcher.tick(); // evaluates, remembers the hold; candidates remembered for the next probe
+      await watcher.tick(); // 2nd tick: memo fresh -> no probe
+      expect(probes).toBe(0);
+      t += RECHECK_MS + 1_000; // memo window over -> the routine probe resumes
+      await watcher.tick();
+      expect(probes).toBe(1);
+    } finally {
+      Date.now = realNow;
+      gate._setGithubOutageDepsForTests(null);
+    }
   });
 });

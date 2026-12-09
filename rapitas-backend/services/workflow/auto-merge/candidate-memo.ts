@@ -70,6 +70,25 @@ export function matchesHold(key: string, fingerprint: string): boolean {
   return !!e && e.kind === 'hold' && e.fingerprint === fingerprint;
 }
 
+/**
+ * Whether this PR was evaluated or re-read recently enough that the watcher itself will not call
+ * gh for it yet. Lets the outage gate skip its own routine probe in the same window (one gh read
+ * per PR per RECHECK_MS instead of two sources). Matches on task and PR number because the outage
+ * gate does not know the integration or repository.
+ *
+ * @param taskId - Task id. / タスクID
+ * @param prNumber - PR number. / PR番号
+ * @param now - Epoch ms. / 現在時刻
+ * @returns True while a remembered hold or error is inside its recheck window. / 再照会窓の中なら true
+ */
+export function isMemoFresh(taskId: number, prNumber: number, now: number): boolean {
+  const suffix = `:${taskId}:${prNumber}`;
+  for (const [k, e] of entries) {
+    if (k.endsWith(suffix) && now >= e.checkedAt && now - e.checkedAt < RECHECK_MS) return true;
+  }
+  return false;
+}
+
 /** Record that a probe found nothing new. */
 export function touchChecked(key: string, now: number): void {
   const e = entries.get(key);

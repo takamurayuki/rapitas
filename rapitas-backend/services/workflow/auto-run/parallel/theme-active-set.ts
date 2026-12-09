@@ -7,7 +7,7 @@
  * only its own slot. 単独実行も対象タスクIDを条件に解放する。
  * Not responsible for choosing companions (see companion-selection).
  */
-import { notifyAutoRunWake, notifyAutoRunWakeAfterCommit } from '../wake/auto-run-wake';
+import { notifyAutoRunWake } from '../wake/auto-run-wake';
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 // NOTE: namespace import on purpose — tests mock theme-auto-run-service with
@@ -171,13 +171,14 @@ export async function addCompanion(
 }
 
 /**
- * A Prisma transaction client has no $transaction: a release made through one is not committed
- * yet, so its wake is delayed instead of sent now.
+ * A Prisma transaction client has no $transaction: its write may still roll back, and a timer
+ * cannot tell, so it raises nothing. The committed state is picked up by the execution-finished
+ * wake or the 60 s fallback tick.
  */
 function wakeAfterRelease(prisma: PrismaClient): void {
   if (typeof (prisma as { $transaction?: unknown }).$transaction === 'function') {
     notifyAutoRunWake('slot_released');
-  } else notifyAutoRunWakeAfterCommit('slot_released');
+  }
 }
 
 /** How a task leaves its slot. */
