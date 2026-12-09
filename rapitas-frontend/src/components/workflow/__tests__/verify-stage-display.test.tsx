@@ -55,12 +55,12 @@ describe('stages after the diff review', () => {
 });
 
 describe('VerifyStageNotice', () => {
-  it('row5 failed stage shows name and reason', () => {
-    render(<VerifyStageNotice stop={stopped} />);
-    const notice = screen.getByTestId('verify-stage-notice');
-    expect(notice.textContent).toContain('verifyStop.stopped');
-    expect(notice.textContent).toContain('verifyStop.stage.verification_gate');
-    expect(notice.textContent).toContain('lint failed');
+  // The sentence ran past its frame; the blocked badge and its tooltip say it
+  // (user request, 2026-12-09).
+  it('row5 a failed stage after the diff review shows nothing', () => {
+    const { container } = render(<VerifyStageNotice stop={stopped} />);
+    expect(screen.queryByTestId('verify-stage-notice')).toBeNull();
+    expect(container.textContent).toBe('');
   });
 
   it('row6 an interrupted stage is worded as cut off', () => {
@@ -98,7 +98,7 @@ describe('VerifyStageNotice', () => {
 });
 
 describe('AutoRunProgressStrip', () => {
-  it('names the stop of the shown task', () => {
+  it('does not word the stop of the shown task', () => {
     render(
       <AutoRunProgressStrip
         status="running"
@@ -114,7 +114,8 @@ describe('AutoRunProgressStrip', () => {
         themeId={5}
       />,
     );
-    expect(screen.getByTestId('verify-stage-notice').textContent).toContain('lint failed');
+    expect(screen.queryByTestId('verify-stage-notice')).toBeNull();
+    expect(document.body.textContent).not.toContain('lint failed');
   });
 });
 

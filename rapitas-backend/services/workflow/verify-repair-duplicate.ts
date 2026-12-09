@@ -20,6 +20,7 @@ import {
   foldDuplicateReasons,
   isRepairStopped,
   classifyDuplicate,
+  verifierStartedAfterImplementer,
   implementerActiveSince,
   readPriorDuplicateReasons,
 } from './verify-repair-duplicate-support';
@@ -168,6 +169,10 @@ export async function commitDuplicateRepair(
 
         if (kind === 'late') {
           if (input.workflowStatus === null) return { handled: false };
+          // NOTE: A verifier that started after the implementer judges the repaired code; its
+          // failure is a new bounce even though the uncommitted repair leaves the sha unchanged.
+          if (await verifierStartedAfterImplementer(tx, taskId, base, input.executionId))
+            return { handled: false };
           // NOTE: The implementer owns the task now; touch neither its status, the repair count nor
           // the instruction. The row has no `attempt` key and is not `verify_repair`, so it is never counted.
           await tx.workflowTransition.create({
