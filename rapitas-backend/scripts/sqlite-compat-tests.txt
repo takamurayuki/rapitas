@@ -183,3 +183,5 @@ services/task/publication-stage-card.sqlite.test.ts
 services/workflow/auto-merge-inherited-hold.watcher.test.ts
 services/workflow/ci-repair-round/merged-pr.wiring.test.ts
 services/workflow/ci-repair-round/merged-pr.entry.test.ts
+# Task 1875: post-verify state records on a real database.
+services/workflow/verify-stage/post-verify-state.sqlite.test.ts

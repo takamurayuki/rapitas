@@ -59,10 +59,11 @@ export async function handleGetFiles({
       await import('../../../services/workflow/verify-review-pending');
     const { toVerifyReviewDisplay } =
       await import('../../../services/workflow/verify-review-stage');
-    const verifyReview = toVerifyReviewDisplay(
-      taskId,
-      await readVerifyReviewGate(taskId).catch(() => null),
-    );
+    const { readPostVerify } = await import('../../../services/workflow/verify-review-stage');
+    const gate = await readVerifyReviewGate(taskId).catch(() => null);
+    const verifyReview = toVerifyReviewDisplay(taskId, gate);
+    // Task 1875: the coarse post-verify state (PR 準備中 / CI 待ち / 完了 ...).
+    const postVerify = await readPostVerify(taskId, gate);
 
     // Task 1861: which stage stopped, once nothing is running any more.
     const { readVerifyStop } = await import('../../../services/workflow/verify-stage/stage-query');
@@ -77,6 +78,7 @@ export async function handleGetFiles({
       workflowStatus: task.workflowStatus || null,
       verifyReview,
       verifyStop,
+      postVerify,
       path: { taskId, categoryId, themeId },
     };
   } catch (err) {

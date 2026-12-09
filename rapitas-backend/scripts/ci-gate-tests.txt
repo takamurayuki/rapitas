@@ -344,6 +344,8 @@ services/agents/verification/verifier-material/verifier-material.wiring.test.ts
 services/workflow/auto-run/ci-wait/__tests__/ci-repair-stale-judge.test.ts
 # Task 1850: post-verify stage on the task card and the CI wait on the execution log header.
 services/workflow/verify-stage/card-stage.test.ts
+services/workflow/verify-stage/post-verify-state.test.ts
+services/workflow/verify-stage/post-verify-entry.test.ts
 routes/workflow/workflow-auto-commit.card-stage.test.ts
 routes/workflow/phase-timeline.awaiting-ci.test.ts
 

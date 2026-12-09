@@ -8,6 +8,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { hasTrackedPublication } from '../publish/publication-activity';
+import type { LandingMode } from './delivery-table';
 import { recordedStop, type RecordedStage, type VerifyRecords } from './completion-verdict';
 import { STAGE_INSTANCE_ID, currentVerifyStage } from './stage-recorder';
 import {
@@ -32,7 +33,11 @@ interface Pair extends RecordedStage {
 
 interface TaskRecords extends VerifyRecords {
   stages: Pair[];
-  settles: (VerifyRecords['settles'][number] & { taskId: number })[];
+  settles: (VerifyRecords['settles'][number] & {
+    taskId: number;
+    delivery?: LandingMode;
+    publicationId?: string;
+  })[];
 }
 
 async function readRecords(
@@ -60,8 +65,16 @@ async function readRecords(
       return;
     }
     if (event.eventType === STAGES_SETTLED_EVENT) {
-      const { taskId, executionId, outcome, reason } = payload;
-      settles.push({ taskId, executionId: executionId ?? null, outcome, reason, order });
+      const { taskId, executionId, outcome, reason, delivery, publicationId } = payload;
+      settles.push({
+        taskId,
+        executionId: executionId ?? null,
+        outcome,
+        reason,
+        order,
+        ...(delivery ? { delivery } : {}),
+        ...(publicationId ? { publicationId } : {}),
+      });
       return;
     }
     if (event.eventType === STAGE_STARTED_EVENT) {
