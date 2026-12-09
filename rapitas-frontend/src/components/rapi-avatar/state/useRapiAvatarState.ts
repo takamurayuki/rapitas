@@ -50,17 +50,14 @@ interface PhaseEvent {
 /**
  * Follow rapitas and report what the avatar should be showing.
  *
- * @param interruptedCount - Executions awaiting a resume, which the host
- *   already knows because it owns that hook / 再開待ちの数
  * @returns The current state and comet count / 表示状態と彗星の数
  */
-export function useRapiAvatarState(interruptedCount = 0): ResolvedAvatar {
+export function useRapiAvatarState(): ResolvedAvatar {
   const [signals, setSignals] = useState<AvatarSignals>({
     phases: {},
     errorAt: null,
     doneAt: null,
     activeExecutions: 0,
-    interruptedCount: 0,
   });
   // Re-resolved on a timer as well as on change, because `error` and `done`
   // expire on their own — nothing else would fire to clear them.
@@ -138,5 +135,5 @@ export function useRapiAvatarState(interruptedCount = 0): ResolvedAvatar {
     };
   }, [hidden]);
 
-  return resolveAvatarState({ ...signals, interruptedCount }, Date.now());
+  return resolveAvatarState(signals, Date.now());
 }

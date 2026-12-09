@@ -35,15 +35,6 @@ import { RapiAvatarPanel } from '../../RapiAvatarPanel';
 import { OPEN_SPACE_KEY } from '../useRapiSpaces';
 
 const props = {
-  executions: [],
-  resumingIds: new Set<number>(),
-  dismissingIds: new Set<number>(),
-  runningCount: 0,
-  interruptedCount: 0,
-  onResume: vi.fn(),
-  onResumeAll: vi.fn(),
-  onDismiss: vi.fn(),
-  formatTimeAgo: () => '',
   onClose: vi.fn(),
   placement: {
     side: 'above' as const,
