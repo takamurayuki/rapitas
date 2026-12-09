@@ -217,6 +217,10 @@ services/workflow/workflow-planner-context.entry-point.test.ts
 services/workflow/workflow-implementer-context.entry-point.test.ts
 services/workflow/workflow-verifier-context.entry-point.test.ts
 services/agents/verification/adversarial-diff-review-prompt.entry-point.test.ts
+services/agents/verification/adversarial-diff-review-prompt.report-body.test.ts
+services/agents/verification/adversarial-diff-review.report-wiring.test.ts
+services/agents/verification/report-body-review-section.test.ts
+services/agents/verification/verifier-seat.report-body.test.ts
 services/workflow/auto-run/manifest-merge.git.test.ts
 services/assistant/preferences/preference-candidates.test.ts
 services/assistant/preferences/proposal-outcome.test.ts

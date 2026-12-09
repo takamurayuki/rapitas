@@ -13,6 +13,7 @@ import {
 } from './review-criteria';
 import { boundaryReviewSection } from '../../workflow/boundary-conditions-guidance';
 import { entryPointReviewSection } from '../../workflow/entry-point-guidance';
+import { renderReportBodyReviewSection } from './report-body-review-section';
 
 /** Reason prefixes a juror uses for notes that must NOT drive the verdict. */
 export const NON_VERDICT_REASON_RE = /^\s*(?:要確認|管轄外)\s*[:：]/;
@@ -48,6 +49,8 @@ export function buildDiffReviewPrompt(p: {
   measuredVerification?: string | null;
   /** verify.md's overall verdict LABEL only (extractVerifyClaim), never its reasoning. */
   verifyClaim?: string | null;
+  /** Saved report body (deliverable=report) as reference material; null/blank leaves the prompt unchanged. */
+  reportBody?: string | null;
 }): string {
   const ac =
     p.acceptanceCriteria.length > 0
@@ -77,7 +80,7 @@ ${description}
 ${goals ? `\n### 目的 (goals)\n${goals}\n` : ''}${constraints ? `\n### 制約 (constraints)\n${constraints}\n` : ''}
 ## 計画 (plan.md)
 ${p.planContent.slice(0, 6000) || '(計画なし)'}
-${boundaryBlock}
+${boundaryBlock}${renderReportBodyReviewSection(p.reportBody)}
 ## 受入基準
 ${ac}
 
