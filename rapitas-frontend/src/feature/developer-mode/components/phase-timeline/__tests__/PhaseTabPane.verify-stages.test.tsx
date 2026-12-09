@@ -114,40 +114,43 @@ describe('execution record of the latest verifier run', () => {
     statuses = [status('running', [row('verification_gate', null)])];
     const { container } = pane();
     await screen.findByText(/verifyStage\.started/);
-    expect(text(container)).toContain('verifyStage.verifierRunEnded');
-    expect(text(container)).not.toContain('executionCompleted');
+    expect(text(container)).toContain('executionCompleted - 12.0s');
     expect(text(container)).not.toContain('verifyStage.done');
   });
 
   it('says no completion while no stage has arrived yet', async () => {
     statuses = [status('running', [])];
     const { container } = pane();
-    await screen.findByText(/verifierRunEnded/);
-    expect(text(container)).not.toContain('executionCompleted');
+    await screen.findByText(/executionCompleted/);
+    expect(text(container)).not.toContain('verifyStage.done');
   });
 
   it('does not say 完了前の検査中 while the verifier itself is still running', async () => {
     statuses = [status('running', [])];
     const { container } = pane();
-    await screen.findByText(/verifierRunEnded/);
+    await screen.findByText(/executionCompleted/);
     await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(text(container)).not.toContain('verifyStage.checking');
   });
 
-  it('says 完了前の検査中 once the verifier has ended and nothing is proven', async () => {
+  // 完了前の検査中 is work after the verify phase; the task card says it, not this log.
+  it('does not say 完了前の検査中 once the verifier has ended and nothing is proven', async () => {
     statuses = [status('completed', [])];
     const { container } = pane();
-    await screen.findByText(/verifyStage\.checking/);
+    await screen.findByText(/executionCompleted/);
+    await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(text(container)).not.toContain('verifyStage.checking');
     expect(text(container)).not.toContain('verifyStage.done');
   });
 
   it('says no completion when the status cannot be read', async () => {
     statuses = [null];
     const { container } = pane();
-    await screen.findByText(/verifierRunEnded/);
+    await screen.findByText(/executionCompleted/);
     await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
-    expect(text(container)).not.toContain('executionCompleted');
+    expect(text(container)).not.toContain('verifyStage.done');
   });
 
   it('keeps reading until the work ends, then says 完了 after the stages', async () => {
@@ -179,12 +182,12 @@ describe('execution record of the latest verifier run', () => {
     expect(text(container)).not.toContain('verifyStage.done');
   });
 
-  it('a finished run with no stages is still being checked', async () => {
+  it('a finished run with no stages is not called 完了', async () => {
     statuses = [status('completed', [])];
     const { container } = pane();
-    await screen.findByText(/verifyStage.checking/);
+    await screen.findByText(/executionCompleted/);
     await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
-    expect(text(container)).not.toContain('executionCompleted');
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(text(container)).not.toContain('verifyStage.done');
   });
 
@@ -196,9 +199,9 @@ describe('execution record of the latest verifier run', () => {
       }),
     ];
     const { container } = pane();
-    await screen.findByText(/verifyStage.checking/);
+    await screen.findByText(/executionCompleted/);
     await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
-    expect(text(container)).not.toContain('executionCompleted');
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(text(container)).not.toContain('verifyStage.done');
     expect(text(container)).not.toContain('verifyStage.started');
   });
@@ -222,6 +225,7 @@ describe('execution record of the latest verifier run', () => {
     statuses = [status('running', [row('base_sync', null)])];
     const { container } = render(<PhaseTimeline taskId={7} isRunning={false} liveLogs={[]} />);
     await screen.findByText(/verifyStage\.started/, undefined, { timeout: 5000 });
-    expect(text(container)).not.toContain('executionCompleted');
+    expect(text(container)).toContain('executionCompleted - 12.0s');
+    expect(text(container)).not.toContain('verifyStage.done');
   });
 });

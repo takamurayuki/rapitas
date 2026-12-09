@@ -682,6 +682,13 @@
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
       "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "publicationStage": {
+        "check": "Final checks (checking)",
+        "sync": "Final checks (merging)",
+        "recheck": "Final checks (re-checking)",
+        "publish": "Final checks (opening PR)",
+        "tooltip": "Delivering the verified work: checks, the develop sync and the PR"
+      },
       "nextUpWait": {
         "label": {
           "slot_full": "Slot full",
@@ -4541,6 +4548,7 @@
       "stopped": "Stopped at {stage}: {reason}",
       "interrupted": "Cut off during {stage}",
       "noReason": "no reason recorded",
+      "unknownStage": "the final checks",
       "stage": {
         "diff_review": "diff review",
         "pre_save_check": "the pre-save check",
@@ -5651,11 +5659,10 @@
         "stoppedAt": "Stopped at {stage}: {reason}",
         "stoppedNoReason": "Stopped at {stage}",
         "done": "Completed",
-        "checking": "Running pre-completion checks",
         "cutOff": "Cut off during {stage}",
         "cutOffReason": "Cut off during {stage}: {reason}",
         "awaitingCi": "Waiting for CI to pass and the merge",
-        "verifierRunEnded": "Verifier run ended",
+        "unknownStage": "the final checks",
         "name": {
           "diff_review": "Diff review",
           "pre_save_check": "Pre-save check",
@@ -6615,6 +6622,7 @@
     "prevMatch": "Previous match",
     "nextMatch": "Next match",
     "statusLabel": {
+      "awaitingCi": "Waiting for CI",
       "inProgress": "In progress",
       "blocked": "Blocked",
       "completed": "Completed",

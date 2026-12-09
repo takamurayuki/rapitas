@@ -1,26 +1,13 @@
 /**
  * log-patterns/verify-stage-patterns
  *
- * Words the `[VerifyStage] …` marker lines the poll loop writes, and the result
- * line of a verifier run that still has post-verify stages. The tags are a wire
- * format and are not translated.
+ * Words the `[VerifyStage] …` marker lines the poll loop writes. The tags are a
+ * wire format and are not translated.
  */
 
+import { isVerifyStage } from '@/types/verify-stage.types';
 import type { LogTranslate } from '../log-pattern-rules';
 import type { LogPatternRule } from './types';
-
-const KNOWN_STAGES = new Set([
-  'diff_review',
-  'pre_save_check',
-  'local_commit',
-  'harness_sync',
-  'verification_gate',
-  'base_sync',
-  'base_sync_gate',
-  'reverification_gate',
-  'push',
-  'pr_creation',
-]);
 
 function durationText(ms: number, t: LogTranslate): string {
   const seconds = Math.round(ms / 1000);
@@ -34,20 +21,15 @@ function durationText(ms: number, t: LogTranslate): string {
  */
 export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
   const name = (stage: string) =>
-    KNOWN_STAGES.has(stage) ? t(`verifyStage.name.${stage}`) : stage;
+    t(isVerifyStage(stage) ? `verifyStage.name.${stage}` : 'verifyStage.unknownStage');
 
   return [
     {
-      pattern: /^\[VerifyStage\] (verifier-run|boundary)\b/,
+      // NOTE: `checking` was shown as 「完了前の検査中」. That work starts after the
+      // verify phase has ended, so the phase's log does not announce it; the
+      // task card does (user request, 2026-12-09).
+      pattern: /^\[VerifyStage\] (verifier-run|boundary|checking)\b/,
       transform: () => ({ category: 'hidden', message: '' }),
-    },
-    {
-      pattern: /^\[VerifyStage\] checking\b/,
-      transform: () => ({
-        category: 'progress',
-        message: t('verifyStage.checking'),
-        iconName: 'Loader',
-      }),
     },
     {
       pattern: /^\[VerifyStage\] done\b/,
@@ -112,14 +94,6 @@ export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
         category: 'info',
         message: t('verifyStage.awaitingCi'),
         iconName: 'Clock',
-      }),
-    },
-    {
-      pattern: /^\[VerifierResult:\s*\w+(?:\s*\(([^)]+)\))?/,
-      transform: (_l, m) => ({
-        category: 'info',
-        message: [t('verifyStage.verifierRunEnded'), m[1]].filter(Boolean).join(' - '),
-        iconName: 'Check',
       }),
     },
   ];

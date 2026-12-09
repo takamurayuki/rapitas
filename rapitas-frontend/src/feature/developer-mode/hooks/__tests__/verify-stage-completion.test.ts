@@ -1,8 +1,9 @@
 /**
  * verify-stage-completion tests
  *
- * 完了 is shown only for a verdict that proves this very run; everything else
- * stays 完了前の検査中. Driven from executePoll through the log transform.
+ * 完了 is shown only for a verdict that proves this very run. The verifier's own
+ * result reads 実行完了 - Ns like any phase, and 完了前の検査中 is never logged.
+ * Driven from executePoll through the log transform.
  */
 import { executePoll } from '../execution-poll-loop';
 import type { PollRefs } from '../execution-poll-shared';
@@ -79,7 +80,7 @@ const row = (stage: string, result: string | null) => ({
 });
 const OUTPUT = 'Starting execution\n[Result: completed (12.0s)]\n';
 const completionClaims = (text: string) =>
-  text.split('\n').filter((l) => l === '完了' || /実行完了|実行が完了|検証フェーズが完了/.test(l));
+  text.split('\n').filter((l) => l === '完了' || /実行が完了|検証フェーズが完了/.test(l));
 
 const originalFetch = global.fetch;
 afterEach(() => {
@@ -91,7 +92,8 @@ describe('verifier completion', () => {
     const h = makeHarness();
     await h.poll(run('completed', verdict('checking'), { output: OUTPUT }));
     expect(h.state().status).toBe('running');
-    expect(h.messages()).toContain('完了前の検査中');
+    expect(h.messages()).toContain('実行完了 - 12.0s');
+    expect(h.messages()).not.toContain('完了前の検査中');
     expect(completionClaims(h.text())).toEqual([]);
 
     await h.poll(
@@ -120,7 +122,7 @@ describe('verifier completion', () => {
     const h = makeHarness();
     await h.poll(run('completed', completion, { output: OUTPUT }));
     expect(completionClaims(h.text())).toEqual([]);
-    expect(h.messages()).toContain('完了前の検査中');
+    expect(h.messages()).toEqual(['Starting execution', '実行完了 - 12.0s']);
     expect(h.state().status).toBe('running');
     expect(h.state().isRunning).toBe(true);
   });
@@ -169,7 +171,7 @@ describe('verifier completion', () => {
     expect(h.stop).toHaveBeenCalled();
   });
 
-  it('keeps following while the task is still progressing', async () => {
+  it('keeps following while the task waits for CI', async () => {
     const h = makeHarness();
     await h.poll(
       run('completed', verdict('done'), {
@@ -178,12 +180,13 @@ describe('verifier completion', () => {
         verifyStages: [row('pr_creation', 'passed')],
       }),
     );
-    expect(h.state().status).toBe('running');
+    // No agent works while CI runs: not 'running', but the poller stays on.
+    expect(h.state().status).toBe('completed');
     expect(h.stop).not.toHaveBeenCalled();
     expect(h.text()).toContain('CI の通過とマージを待っています');
   });
 
-  it('switch response with a new success result shows checking', async () => {
+  it('switch response with a new success result reads 実行完了 per run', async () => {
     const h = makeHarness();
     await h.poll({
       executionStatus: 'running',
@@ -199,12 +202,12 @@ describe('verifier completion', () => {
       }),
     );
     expect(h.messages()).toContain('実行完了 - 3.0s');
-    expect(h.messages()).toContain('検証役の実行が終了 - 12.0s');
-    expect(h.messages()).toContain('完了前の検査中');
-    expect(completionClaims(h.text())).toEqual(['実行完了 - 3.0s']);
+    expect(h.messages()).toContain('実行完了 - 12.0s');
+    expect(h.messages()).not.toContain('完了前の検査中');
+    expect(completionClaims(h.text())).toEqual([]);
   });
 
-  it('a second result of the same verifier run is reworded too', async () => {
+  it('a second result of the same verifier run never says 完了', async () => {
     const h = makeHarness();
     await h.poll(run('running', verdict('checking', { live: true }), { output: OUTPUT }));
     await h.poll(

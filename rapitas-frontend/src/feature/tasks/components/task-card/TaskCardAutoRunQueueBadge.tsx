@@ -8,13 +8,16 @@
  * hold still open), vs. eligible and simply waiting behind other tasks
  * (task.autoRunQueued). A third state, waiting for CI (task.autoRunAwaitingCi),
  * takes precedence over both, and a CI repair hold (task.autoRunCiRepairHold)
- * over all of them. Renders nothing while an agent is actually
+ * over all of them. Verified work being delivered (task.publicationStage) comes
+ * right after the repair hold. Renders nothing while an agent is actually
  * executing — the existing running badge/spin-border already covers that,
  * and this badge must never duplicate it.
  */
 import { Layers3, ClockArrowUp, SquarePause } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { Task } from '@/types';
+import { isCardStage } from '@/types/verify-stage.types';
+import TaskCardPublicationStageBadge from './TaskCardPublicationStageBadge';
 import TaskCardNextUpWaitBadge from './TaskCardNextUpWaitBadge';
 
 interface TaskCardAutoRunQueueBadgeProps {
@@ -24,8 +27,8 @@ interface TaskCardAutoRunQueueBadgeProps {
 }
 
 /**
- * Renders the "held for a CI repair", "awaiting CI", "next up" or "queued"
- * auto-run badge for a task card, or nothing when none applies.
+ * Renders the "held for a CI repair", "final checks", "awaiting CI", "next up"
+ * or "queued" auto-run badge for a task card, or nothing when none applies.
  *
  * @param task - Task carrying autoRunCurrent/autoRunQueued (server-computed). / 対象タスク
  * @param isExecuting - Whether an agent is currently running on this task. / 実行中か
@@ -56,6 +59,18 @@ export default function TaskCardAutoRunQueueBadge({
           ? tAutoRun('ciRepairHold.card')
           : tAutoRun('ciRepairHold.cardWithTask', { taskId: repairHold.repairTaskId })}
       </span>
+    );
+  }
+
+  // Ahead of the CI wait: a resumed publication still has that shape.
+  if (isCardStage(task.publicationStage)) {
+    return task.autoRunCurrent ? (
+      <TaskCardNextUpWaitBadge
+        reason={task.autoRunWaitReason ?? null}
+        stage={task.publicationStage}
+      />
+    ) : (
+      <TaskCardPublicationStageBadge stage={task.publicationStage} />
     );
   }
 

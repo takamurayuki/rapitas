@@ -79,6 +79,22 @@ export function hasTrackedPublication(taskId: number): boolean {
   return [...publications].some((node) => node.taskId === taskId);
 }
 
+// A publication counts as abandoned when it or what it was started from is marked.
+function chainAbandoned(from: ActivityNode | null, taskId: number): boolean {
+  for (let node = from; node; node = node.parent) {
+    if (node.taskId === taskId && node.abandoned) return true;
+  }
+  return false;
+}
+
+/**
+ * @param taskId - Task to check / 対象タスクID
+ * @returns True while a publication nobody abandoned is running / 放棄されていない公開が実行中
+ */
+export function hasUnabandonedPublication(taskId: number): boolean {
+  return [...publications].some((node) => node.taskId === taskId && !chainAbandoned(node, taskId));
+}
+
 /**
  * Whether the calling code runs on behalf of an abandoned run or publication of
  * this task. Other tasks in the chain are ignored.
@@ -87,10 +103,7 @@ export function hasTrackedPublication(taskId: number): boolean {
  * @returns True when the caller was abandoned / 放棄済みの処理なら true
  */
 export function isCurrentPublicationAbandoned(taskId: number): boolean {
-  for (let node = storage.getStore() ?? null; node; node = node.parent) {
-    if (node.taskId === taskId && node.abandoned) return true;
-  }
-  return false;
+  return chainAbandoned(storage.getStore() ?? null, taskId);
 }
 
 /** Forget every running publication (tests). */

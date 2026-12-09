@@ -6,11 +6,12 @@
  * completion (the backend does) or wording the lines (log-patterns).
  */
 
+import type { VerifyStage } from '@/types/verify-stage.types';
 import { type ExecutionStreamState, trimLogs } from './execution-stream-types';
 
 /** One stage run as served by the execution-status endpoint. */
 export interface VerifyStageRow {
-  stage: string;
+  stage: VerifyStage;
   stageRunId: string;
   startedAt: string;
   /** Null while the stage is running. */
@@ -33,7 +34,7 @@ export interface VerifyVerdict {
   state: 'done' | 'stopped' | 'checking';
   live: boolean;
   readable: boolean;
-  stop: { stage: string; result: string; reason: string | null } | null;
+  stop: { stage: VerifyStage; result: string; reason: string | null } | null;
 }
 
 type Update = (prev: ExecutionStreamState) => ExecutionStreamState;
@@ -67,8 +68,24 @@ export function readRows(data: Record<string, unknown>): VerifyStageRow[] {
 }
 
 /**
- * Hidden line that makes a verifier's own result read as 「検証役の実行が終了」
- * rather than 「実行完了」 (log-verifier-result).
+ * Checks passed and the PR exists, but CI and the merge are still ahead: the
+ * task is in progress with nobody working on it.
+ *
+ * @param data - Raw status payload / 生のステータスレスポンス
+ * @returns Whether the run only waits for CI / CI の結果待ちか
+ */
+export function isAwaitingCiRun(data: Record<string, unknown>): boolean {
+  return (
+    isVerifierRun(data) &&
+    data.taskStatus === 'in-progress' &&
+    data.workflowStatus === 'verify_done' &&
+    readVerdict(data).state === 'done' &&
+    readRows(data).some((r) => r.stage === 'pr_creation' && r.result === 'passed')
+  );
+}
+
+/**
+ * Hidden line marking the log of a verifier run.
  *
  * @param executionId - The run / 実行ID
  */
@@ -170,8 +187,8 @@ export function runBoundary(
 }
 
 /**
- * Adds a verifier run's hidden mark and stages, and says 完了前の検査中 once its
- * result is in but nothing proves the run is complete.
+ * Adds a verifier run's hidden mark and stages, and the (hidden) `checking`
+ * mark once its result is in but nothing proves the run is complete.
  *
  * @param data - Raw status payload / 生のステータスレスポンス
  * @returns State updater, or null for other roles / 検証役以外はnull

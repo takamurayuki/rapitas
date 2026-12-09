@@ -13,6 +13,7 @@ import {
   Search,
   X,
   CheckCircle2,
+  ClockArrowUp,
   OctagonAlert,
   Square,
   CaseSensitive,
@@ -24,7 +25,7 @@ import {
 import type { SearchOpts } from './PhaseTabPane';
 
 interface PhaseTimelineHeaderProps {
-  /** Normalized task status (done / blocked / cancelled / in_progress …). */
+  /** Normalized task status (done / blocked / cancelled / in_progress …) or awaiting_ci. */
   effectiveStatus: string;
   hasRunningPhase: boolean;
   searchQuery: string;
@@ -68,6 +69,11 @@ export function PhaseTimelineHeader({
       <span className="flex items-center gap-1 rounded bg-green-500/20 px-2 py-0.5 text-xs text-green-400">
         <CheckCircle2 className="h-3 w-3" />
         {t('statusLabel.completed')}
+      </span>
+    ) : effectiveStatus === 'awaiting_ci' ? (
+      <span className="flex items-center gap-1 rounded bg-zinc-500/20 px-2 py-0.5 text-xs text-zinc-300">
+        <ClockArrowUp className="h-3 w-3" />
+        {t('statusLabel.awaitingCi')}
       </span>
     ) : effectiveStatus === 'blocked' ? (
       <span className="flex items-center gap-1 rounded bg-orange-500/20 px-2 py-0.5 text-xs text-orange-400">

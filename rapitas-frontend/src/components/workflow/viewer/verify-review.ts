@@ -5,6 +5,7 @@
  * independent diff review, or held for a person). Display only: the backend
  * (verify-review-pending.ts) decides the value.
  */
+import type { VerifyStage } from '@/types/verify-stage.types';
 
 /**
  * `pending` = diff review running, `checking` = the final checks are running,
@@ -15,7 +16,7 @@ export type VerifyReviewState = 'pending' | 'checking' | 'syncing' | 'publishing
 
 /** The post-verify stage a task stopped in. */
 export interface VerifyStopState {
-  stage: string;
+  stage: VerifyStage;
   result: 'failed' | 'stopped' | 'held' | 'interrupted';
   reason: string | null;
 }
