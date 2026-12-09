@@ -20,6 +20,7 @@ import corePhaseRoutingRoute from './core/phase-routing.routes';
 import executionDashboardRoute from './execution-dashboard.routes';
 import haltReleaseRoute from './halt-release.routes';
 import phaseTimelineRoute from './phase-timeline.routes';
+import planDeclarationFilesRoute from './plan-declaration-files.routes';
 import queueSlotReleaseRoute from './queue-slot-release.routes';
 import resumeConditionRoute from './resume-condition.routes';
 import reviewHoldRoute from './review-hold.routes';
@@ -48,6 +49,7 @@ export const workflowDomainRoutes = new Elysia()
   .use(executionDashboardRoute)
   .use(haltReleaseRoute)
   .use(phaseTimelineRoute)
+  .use(planDeclarationFilesRoute)
   .use(queueSlotReleaseRoute)
   .use(resumeConditionRoute)
   .use(reviewHoldRoute)
