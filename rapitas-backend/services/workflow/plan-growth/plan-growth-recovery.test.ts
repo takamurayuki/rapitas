@@ -14,7 +14,7 @@ import {
   writeWorkflowFile,
   ctl,
 } from './plan-growth-gate.test-setup';
-const { recoverPendingCarveOuts } = await import('./plan-carve-out');
+const { recoverPendingCarveOuts, carveOutGrowth } = await import('./plan-carve-out');
 const { readGrowthState } = await import('./plan-baseline');
 const { eligibleTopLevelTodoWhere } = await import('../auto-run/auto-run-eligibility');
 
@@ -39,12 +39,28 @@ const followUps = (taskId: number) =>
     where: { description: { startsWith: `範囲の切り出し元: #${taskId} / ` } },
   });
 
+// NOTE: The gate no longer carves out (task 1899); records written earlier must still be recovered, so they are filed directly.
+async function legacyCarve(taskId: number): Promise<void> {
+  const task = await db.task.findUniqueOrThrow({ where: { id: taskId } });
+  await carveOutGrowth({
+    taskId,
+    fromStatus: task.workflowStatus ?? 'plan_created',
+    expectedUpdatedAt: task.updatedAt,
+    sha256: 'legacy',
+    baselineFiles: BASE,
+    addedFiles: GROWN.slice(20),
+    origin: { kind: 'none', label: null, text: '' },
+    redispatch: false,
+    language: 'ja',
+  });
+}
+
 test('F1: 作成直後に停止しても依存のない後続は選定できず、回収で依存が付く', async () => {
   const taskId = await seed(plan(GROWN));
   const theme = await db.theme.create({ data: { name: '作成時除外' } });
   await db.task.update({ where: { id: taskId }, data: { themeId: theme.id, workspaceId: 77 } });
   stopAfterCreate = true;
-  expect((await evaluatePlanGrowth(taskId, system)).verdict).toBe('carved');
+  await legacyCarve(taskId).catch(() => {});
   const [followUp] = await followUps(taskId);
   expect(followUp).toBeDefined();
   expect(await db.taskDependency.count({ where: { taskId: followUp.id } })).toBe(0);
@@ -67,7 +83,7 @@ test('F1: 作成直後に停止しても依存のない後続は選定できず�
 test('F4: 回収と別の版のゲートが同時に動いても起票と完了記録は1件', async () => {
   const taskId = await seed(plan(GROWN));
   ctl.failLinkOnce = true;
-  await evaluatePlanGrowth(taskId, system);
+  await legacyCarve(taskId);
   await writeWorkflowFile(taskId, 'plan', plan(BASE));
   await reopen(taskId);
   const [recovered, result] = await Promise.all([
@@ -101,5 +117,5 @@ test('F4: 基準が同じ時刻に2行あっても最古のイベントを使う
     },
   });
   expect((await readGrowthState(taskId)).baseline?.files).toEqual(BASE);
-  expect((await evaluatePlanGrowth(taskId, system)).verdict).toBe('carved');
+  expect((await evaluatePlanGrowth(taskId, system)).verdict).toBe('pass');
 });

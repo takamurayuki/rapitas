@@ -7,8 +7,8 @@
  * it from the UI, a person or the supervisor kept that very version on the
  * plan/decision question (task 1750), a person's or the supervisor's input
  * widened it (task 1776), or the model judged the growth a fix of the task's
- * purpose; otherwise it is carved out, or, after two carve-outs, held for a
- * person. Recording the baseline after an
+ * purpose; otherwise it is kept on the plan and recorded (task 1899), or, once
+ * carve-outs and kept growths total two, held for a person. Recording the baseline after an
  * approval is the caller's (recordPlanBaseline).
  */
 import { prisma } from '../../../config';
@@ -22,12 +22,8 @@ import {
   recordGrowthJudged,
   type RecordedJudgement,
 } from './plan-baseline';
-import {
-  carveOutGrowth,
-  recoverPendingCarveOutsInLock,
-  withGrowthLock,
-  type GrowthOrigin,
-} from './plan-carve-out';
+import { recoverPendingCarveOutsInLock, withGrowthLock, type GrowthOrigin } from './plan-carve-out';
+import { readKeptGrowths, recordGrowthKept } from './plan-growth-kept';
 import { judgePlanGrowth } from './plan-growth-judge';
 import { isKeepSelection, readKeptPlans } from './plan-keep-allowance';
 import { isRequirementEvidenceGrowth } from './requirement-replan-origin';
@@ -168,11 +164,12 @@ async function evaluate(
       return { verdict: 'status_moved' };
     }
     const { readWorkflowFile } = await import('../workflow-file-utils');
-    const [content, state, origin, keptPlans] = await Promise.all([
+    const [content, state, origin, keptPlans, kept] = await Promise.all([
       readWorkflowFile(taskId, 'plan'),
       readGrowthState(taskId),
       readOrigin(taskId),
       readKeptPlans(taskId),
+      readKeptGrowths(taskId),
     ]);
     // 読み取り関数はDB失敗や本文欠落をnullで返す。空の計画として承認しない。
     if (content == null) {
@@ -180,14 +177,14 @@ async function evaluate(
         ? { verdict: 'pass', content: null }
         : { verdict: 'hold', reason: 'unreadable' };
     }
-    read = { task, content, state, origin, keptPlans };
+    read = { task, content, state, origin, keptPlans, kept };
   } catch (err) {
     log.warn({ err, taskId }, '[plan-growth-gate] could not read the growth state');
     // d7: a person's UI approval goes through; anything else waits (d6).
     if (opts.approver === 'ui') return { verdict: 'pass', content: null };
     return { verdict: 'hold', reason: 'unreadable' };
   }
-  const { task, content, state, origin, keptPlans } = read;
+  const { task, content, state, origin, keptPlans, kept } = read;
   if (!state.baseline) return { verdict: 'pass', content };
   const sha256 = planSha(content);
   const growth = judgePlanGrowth({
@@ -221,31 +218,32 @@ async function evaluate(
     await recordGrowthJudged(taskId, { sha256, addedFiles: growth.added, ...judged });
   }
   if (judged.verdict === 'purpose_defect') return allow('purpose_defect', judged.reason);
-  if (state.carveOuts.length >= MAX_CARVE_OUTS) {
+  // NOTE: A grown plan used to be carved into a follow-up task; 17 of 18 carve-outs
+  // were changed by the original task anyway and the follow-ups ended with no change
+  // (task 1899). The growth now stays on the plan and is recorded as plan_growth_kept.
+  if (kept.some((k) => k.sha256 === sha256)) {
+    return allow('growth_kept', 'growth already kept on the plan'); // re-writes a lost allowance
+  }
+  // NOTE: Carve-outs recorded before task 1899 still count, so the limit stops at the same point.
+  if (state.carveOuts.length + kept.length >= MAX_CARVE_OUTS) {
     await recordHold(taskId, sha256, 'replan_limit');
     return { verdict: 'hold', reason: 'replan_limit' };
   }
-  const carved = await carveOutGrowth({
-    taskId,
-    fromStatus: task.workflowStatus ?? 'plan_created',
-    expectedUpdatedAt: task.updatedAt,
-    sha256,
-    baselineFiles: state.baseline.files,
-    addedFiles: growth.added,
-    origin: origin.origin,
-    redispatch: opts.redispatch,
-    language: opts.language ?? 'ja',
-  }).catch((err: unknown) => {
-    log.warn({ err, taskId }, '[plan-growth-gate] carve-out failed before the move');
-    return null;
-  });
-  if (!carved) return { verdict: 'hold', reason: 'unreadable' };
-  if (carved.result === 'status_moved') return { verdict: 'status_moved' };
+  try {
+    await recordGrowthKept(taskId, {
+      sha256,
+      addedFiles: growth.added,
+      baselineFiles: state.baseline.files,
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, '[plan-growth-gate] could not record the kept growth');
+    return { verdict: 'hold', reason: 'unreadable' };
+  }
   log.info(
     { taskId, reasons: growth.reasons, added: growth.added.length },
-    '[plan-growth-gate] grown plan carved out instead of approved',
+    '[plan-growth-gate] grown plan kept on the plan instead of carved out',
   );
-  return { verdict: 'carved', followUpTaskIds: carved.followUpTaskIds };
+  return allow('growth_kept', `kept within the limit: ${growth.reasons.join(',')}`);
 }
 
 /**

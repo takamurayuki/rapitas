@@ -2,7 +2,7 @@
  * requirement-replan-origin.test
  *
  * Task 1894: growth that is only the tests a requirement review asked for is
- * not carved out; unrelated or product growth still is. Real SQLite, through
+ * not counted; unrelated or product growth is kept as plan_growth_kept (task 1899). Real SQLite, through
  * evaluatePlanGrowth.
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
@@ -60,29 +60,29 @@ describe('growth made of requirement-replan evidence', () => {
     expect(JSON.parse(row.payload)).toMatchObject({ basis: 'requirement_replan_evidence' });
   });
 
-  test('still carves out growth unrelated to a requirement replan', async () => {
+  test('keeps growth unrelated to a requirement replan as a kept growth', async () => {
     const id = await seed(plan([...BASE, ...EVIDENCE]));
     await approve(id);
-    expect((await evaluatePlanGrowth(id, system)).verdict).toBe('carved');
+    expect((await evaluatePlanGrowth(id, system)).verdict).toBe('pass');
     const other = await seed(plan(GROWN));
     await approve(other);
     await replan(other);
-    expect((await evaluatePlanGrowth(other, system)).verdict).toBe('carved');
+    expect((await evaluatePlanGrowth(other, system)).verdict).toBe('pass');
   });
 
-  test('carves out when a product file is mixed in', async () => {
+  test('keeps the growth, not as evidence, when a product file is mixed in', async () => {
     const files = [...BASE, ...EVIDENCE.slice(0, 5), 'rapitas-backend/services/w/p.ts'];
     const id = await seed(plan(files));
     await approve(id);
     await replan(id);
-    expect((await evaluatePlanGrowth(id, system)).verdict).toBe('carved');
+    expect((await evaluatePlanGrowth(id, system)).verdict).toBe('pass');
   });
 
   test('ignores a requirement replan older than the last approval', async () => {
     const id = await seed(plan([...BASE, ...EVIDENCE]));
     await replan(id);
     await approve(id);
-    expect((await evaluatePlanGrowth(id, system)).verdict).toBe('carved');
+    expect((await evaluatePlanGrowth(id, system)).verdict).toBe('pass');
   });
 
   test('orders same-instant rows by id', async () => {

@@ -165,7 +165,7 @@ describe('keep allows the kept version', () => {
 });
 
 describe('answers that give no keep allowance', () => {
-  test('a keep under a delegated label is carved out as before', async () => {
+  test('a keep under a delegated label is kept as a growth, not as a keep allowance', async () => {
     const taskId = await pause();
 
     const result = await applyQuestionAnswerByKind({
@@ -176,8 +176,8 @@ describe('answers that give no keep allowance', () => {
       sourceLabel: 'ラピの委任回答',
     });
 
-    expect(result.toStatus).toBe('research_done');
-    expect(await basesOf(taskId)).toEqual([]);
+    expect(result.toStatus).toBe('plan_approved');
+    expect(await basesOf(taskId)).toEqual(['growth_kept']);
   });
 
   const others = [
@@ -211,8 +211,8 @@ describe('answers that give no keep allowance', () => {
       },
     });
 
-    expect((await evaluatePlanGrowth(taskId, system)).verdict).toBe('carved');
-    expect(await basesOf(taskId)).toEqual([]);
+    expect((await evaluatePlanGrowth(taskId, system)).verdict).toBe('pass');
+    expect(await basesOf(taskId)).toEqual(['growth_kept']);
   });
 
   /** Answers `keep`, then records a revision request from `revisionSource`. */
@@ -235,8 +235,8 @@ describe('answers that give no keep allowance', () => {
   test('a revision after keep voids it even for the identical version', async () => {
     const taskId = await reviseAfterKeep('システム（自動採用）');
 
-    expect((await resave(taskId, PLAN)).verdict).toBe('carved');
-    expect(await basesOf(taskId)).toEqual([]);
+    expect((await resave(taskId, PLAN)).verdict).toBe('pass');
+    expect(await basesOf(taskId)).toEqual(['growth_kept']);
   });
 
   test('an operator revision after keep allows as user input, not as keep', async () => {
@@ -255,8 +255,8 @@ describe('a plan rewritten after keep', () => {
 
       const verdict = await resave(taskId, REWRITTEN);
 
-      expect(verdict.verdict).toBe('carved');
-      expect(await basesOf(taskId)).toEqual([]);
+      expect(verdict.verdict).toBe('pass');
+      expect(await basesOf(taskId)).toEqual(['growth_kept']);
     });
   }
 });

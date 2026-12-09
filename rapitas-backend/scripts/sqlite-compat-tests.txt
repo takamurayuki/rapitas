@@ -195,3 +195,5 @@ services/workflow/artifact-reuse-reconciler.decisions.test.ts
 services/workflow/plan-growth/requirement-replan-origin.test.ts
 services/workflow/plan-decision/plan-decision-keep-carry.test.ts
 services/workflow/plan-decision/carve-out-replay.sqlite.test.ts
+# Task 1899: kept growths recorded as transition metadata on a real database.
+services/workflow/plan-growth/plan-growth-kept.test.ts

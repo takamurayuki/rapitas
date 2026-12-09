@@ -145,7 +145,11 @@ export function useWorkflowFiles(taskId: number | null) {
     setVerifyReview(null);
     setVerifyStop(null);
     setPostVerify(null);
-    fetchFiles();
+    // NOTE: Asks for a re-read when a request for this task is already in flight. That
+    // request belongs to the run before this one (React's dev StrictMode runs the effect
+    // twice on mount) and its reply is dropped as stale; without the re-read the files
+    // never arrived and the research and plan tabs stayed empty (task 1871, 2026-12-10).
+    void fetchFiles(true);
     const pending = pendingTasks.current;
     return () => {
       generation.current += 1;
