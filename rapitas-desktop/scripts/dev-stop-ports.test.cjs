@@ -27,13 +27,16 @@ function httpPostStatus(port, route, timeoutMs) {
   return devStop.httpPostStatusSync(port, route, timeoutMs);
 }
 
-/** Start a child that listens on an OS-assigned port and prints the port. */
-function listener() {
+/**
+ * Start a child that listens on an OS-assigned port and prints the port. It
+ * exits by itself after lifetimeMs, so an abandoned one cannot outlive the run.
+ */
+function listener(lifetimeMs = 60_000) {
   const child = spawn(
     process.execPath,
     [
       '-e',
-      "const s=require('net').createServer((c)=>{c.on('error',()=>{});c.end()}).listen(0,'127.0.0.1',()=>console.log(s.address().port));setInterval(()=>{},1e6)",
+      `const s=require('net').createServer((c)=>{c.on('error',()=>{});c.end()}).listen(0,'127.0.0.1',()=>console.log(s.address().port));setTimeout(()=>process.exit(1),${lifetimeMs})`,
     ],
     { stdio: ['ignore', 'pipe', 'ignore'] },
   );
@@ -124,6 +127,13 @@ test('a port held by a process that is not rapitas stays busy and fails the stop
   assert.equal(isListeningSync(mine.port), false);
   assert.equal(isListeningSync(theirs.port), true);
   theirs.child.kill();
+});
+
+test('テスト用の待ち受けは放置しても自分で終了する', { timeout: 10_000 }, async () => {
+  const { child } = await listener(500);
+  // A loaded runner can deliver the exit before the port line is handled.
+  if (child.exitCode === null) await new Promise((resolve) => child.once('exit', resolve));
+  assert.equal(child.exitCode, 1);
 });
 
 test('httpPostStatusSync returns null when nothing listens', async () => {

@@ -706,15 +706,15 @@ jobs:
       - name: Quality gates match the workflows
         run: node scripts/gates/quality-gates.cjs --check
 
-      # rapitas-desktop/scripts/*.test.cjs ran in NO workflow until now
-      # (#1074): dev.js's helpers had tests that nothing executed, so they
-      # could rot green. This is the desktop side of the step above (root
-      # scripts/ — NOTE: an earlier version of this comment claimed the root
-      # tests were already wired; they were not, see #1367). It costs ~1s on
-      # every PR rather than only on a release build.
+      # rapitas-desktop/scripts/*.test.cjs ran in NO workflow until #1074 and
+      # could rot green; they run on every PR, not only on a release build.
+      # Normally ~4s. Once every printed test passed and node never exited (task
+      # 1882), and --test-timeout alone does not end such a process, so
+      # run-checked kills the tree at 3 min and the step limit backs it up.
       - name: Test the desktop dev-server scripts
         working-directory: rapitas-desktop
-        run: node --test scripts/*.test.cjs
+        timeout-minutes: 5
+        run: node ../scripts/run-checked.cjs --timeout-ms 180000 --tail-lines 2000 -- node --test --test-timeout=60000 scripts/*.test.cjs
 
       - name: Install system dependencies
         run: |
