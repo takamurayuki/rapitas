@@ -7,6 +7,7 @@
  * only its own slot. 単独実行も対象タスクIDを条件に解放する。
  * Not responsible for choosing companions (see companion-selection).
  */
+import { notifyAutoRunWake } from '../wake/auto-run-wake';
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 // NOTE: namespace import on purpose — tests mock theme-auto-run-service with
@@ -169,6 +170,17 @@ export async function addCompanion(
   return false;
 }
 
+/**
+ * A Prisma transaction client has no $transaction: its write may still roll back, and a timer
+ * cannot tell, so it raises nothing. The committed state is picked up by the execution-finished
+ * wake or the 60 s fallback tick.
+ */
+function wakeAfterRelease(prisma: PrismaClient): void {
+  if (typeof (prisma as { $transaction?: unknown }).$transaction === 'function') {
+    notifyAutoRunWake('slot_released');
+  }
+}
+
 /** How a task leaves its slot. */
 export type SlotReleaseKind = 'completed' | 'failed' | 'released';
 
@@ -225,11 +237,15 @@ export async function releaseThemeSlot(
           ...(set.readable ? { companionTasksJson: set.raw } : {}),
           ...(expectedStatus ? { status: { in: [expectedStatus] } } : {}),
         };
-        if (await casUpdate(prisma, where, data)) return next ? 'promoted' : 'head_removed';
+        if (await casUpdate(prisma, where, data)) {
+          wakeAfterRelease(prisma);
+          return next ? 'promoted' : 'head_removed';
+        }
       } else if (!expectedStatus && set.companions.some((c) => c.taskId === taskId)) {
         const rest = set.companions.filter((c) => c.taskId !== taskId);
         const data = { companionTasksJson: serializeCompanions(rest), ...bookkeeping(kind, error) };
         if (await casUpdate(prisma, { themeId, companionTasksJson: set.raw }, data)) {
+          wakeAfterRelease(prisma);
           return 'companion_removed';
         }
       } else {

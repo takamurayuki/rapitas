@@ -85,7 +85,7 @@ export type VerifyClaimVerdict =
   | { kind: 'rejected'; code: VerifyClaimRejectCode; message: string };
 
 // Fences are line-anchored so prose that merely names the fence is not a block.
-const FENCE = /^```json:verify-claim[ \t]*\r?\n([\s\S]*?)^```/gm;
+export const FENCE = /^```json:verify-claim[ \t]*\r?\n([\s\S]*?)^```/gm;
 const OPEN_FENCE = /^```json:verify-claim[ \t]*\r?$/gm;
 
 type ParseResult =

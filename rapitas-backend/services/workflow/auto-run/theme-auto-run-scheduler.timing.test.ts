@@ -229,6 +229,21 @@ describe('advanceTheme timing instrumentation', () => {
 
     expect(slowWarns()).toEqual([]);
   });
+
+  // Boundary table: the WARN is for tookMs > 1000, so 1000 is silent and 1001 is the first to log.
+  it.each([
+    [999, 0],
+    [1000, 0],
+    [1001, 1],
+    [1002, 1],
+  ])('an advance of %ims logs %i Slow theme advance WARN(s)', async (elapsedMs, warns) => {
+    await withFakeElapsed(elapsedMs, () => advance(null));
+
+    const logged = slowWarns();
+    expect(logged).toHaveLength(warns);
+    if (warns === 1)
+      expect(logged[0]).toEqual(expect.objectContaining({ themeId: 42, tookMs: elapsedMs }));
+  });
 });
 
 // task 1040 (concern #1040): advanceTheme was invisible to the event-loop-lag

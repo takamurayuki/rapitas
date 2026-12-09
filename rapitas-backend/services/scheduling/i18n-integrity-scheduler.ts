@@ -16,7 +16,7 @@ const logger = createLogger('i18n-integrity-scheduler');
 export class I18nIntegrityScheduler {
   private intervalId: NodeJS.Timeout | null = null;
   private isRunning = false;
-  private readonly defaultIntervalMs = 3 * 60 * 1000; // 3 minutes
+  private readonly defaultIntervalMs = 30 * 60 * 1000; // 30 minutes — the check is skipped without git when nothing changed
 
   /**
    * Start the periodic integrity check.

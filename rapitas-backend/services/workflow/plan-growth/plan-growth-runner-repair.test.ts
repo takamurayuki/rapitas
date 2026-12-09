@@ -63,9 +63,12 @@ test('F2: 初回承認前のユーザー回答を次の拡張許可に流用し�
   await writeWorkflowFile(taskId, 'plan', plan(GROWN));
   await reopen(taskId);
   await step(taskId);
-  expect(await status(taskId)).toBe('research_done');
-  expect(await allowedOf(taskId)).toHaveLength(0);
-  expect(await approvals(taskId)).toHaveLength(1);
+  // NOTE: Not user_input: the earlier answer is before the approval boundary, so the growth is kept (task 1899).
+  expect(await status(taskId)).toBe('plan_approved');
+  expect((await allowedOf(taskId)).map((e) => JSON.parse(e.payload).basis)).toEqual([
+    'growth_kept',
+  ]);
+  expect(await approvals(taskId)).toHaveLength(2);
 });
 
 test('F2: 再承認も境界となり、直前承認より後のユーザー入力だけ許可する', async () => {
@@ -83,9 +86,12 @@ test('F2: 再承認も境界となり、直前承認より後のユーザー入�
   await writeWorkflowFile(taskId, 'plan', plan([...GROWN, 'rapitas-backend/services/c/new.ts']));
   await reopen(taskId);
   await step(taskId);
-  expect(await status(taskId)).toBe('research_done');
-  expect(await allowedOf(taskId)).toHaveLength(1);
-  expect(await approvals(taskId)).toHaveLength(2);
+  expect(await status(taskId)).toBe('plan_approved');
+  expect((await allowedOf(taskId)).map((e) => JSON.parse(e.payload).basis)).toEqual([
+    'user_input',
+    'growth_kept',
+  ]);
+  expect(await approvals(taskId)).toHaveLength(3);
 });
 
 test('F4: 承認後の基準書き込みが失敗しても承認は成功し、承認境界は残る', async () => {

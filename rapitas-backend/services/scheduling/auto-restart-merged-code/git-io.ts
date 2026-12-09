@@ -10,6 +10,7 @@
  */
 import { runGitCommand } from '../../github/git-exec';
 import { createLogger } from '../../../config/logger';
+import { ensureOriginFetched } from '../origin-fetch/origin-fetch-owner';
 
 const log = createLogger('auto-restart-merged-code:git');
 
@@ -35,17 +36,31 @@ export async function captureStartupCommit(): Promise<string | null> {
  *
  * @param startupCommit - Commit the process booted on / 起動時コミット
  * @param branch - Branch name to compare against (e.g. develop) / 比較対象ブランチ名
+ * @param maxFetchAgeMs - Reuse the shared origin fetch younger than this; 0 forces a fresh one / 共有fetchの再利用期限（0で強制取得）
  * @returns Ahead count, or null when fetch/rev-list failed (skip this tick) / 未活性コミット数、失敗時はnull
  */
 export async function fetchAndCountAhead(
   startupCommit: string,
   branch: string,
+  maxFetchAgeMs?: number,
 ): Promise<number | null> {
   try {
-    await runGitCommand(['fetch', 'origin', branch], undefined, {
-      skipLog: true,
-      timeoutMs: 60_000,
-    });
+    // NOTE: The fetch is owned by origin-fetch-owner so the 30s restart-wait loop and the
+    // worktree cleanup reuse one result instead of each spawning git fetch.
+    const fetched = await ensureOriginFetched(
+      process.cwd(),
+      async (args, _cwd, timeoutMs) => {
+        try {
+          await runGitCommand(args, undefined, { skipLog: true, timeoutMs });
+          return { code: 0 };
+        } catch (err) {
+          log.warn({ err }, '[auto-restart] origin fetch failed');
+          return { code: 1 };
+        }
+      },
+      { maxAgeMs: maxFetchAgeMs },
+    );
+    if (!fetched) return null;
     const out = await runGitCommand(
       ['rev-list', '--count', `${startupCommit}..origin/${branch}`],
       undefined,

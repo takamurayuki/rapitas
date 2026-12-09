@@ -27,8 +27,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createLogger } from '../../../../../config/logger';
+import { ensureOriginFetched } from '../../../../scheduling/origin-fetch/origin-fetch-owner';
 import type { PullRequestHead } from '../../../../github/pr-head-lookup';
-import { isWorkPreserved, type GitResult } from './work-preserved';
+import { confirmRemoteTips, isWorkPreserved, type GitResult } from './work-preserved';
 
 const execFileAsync = promisify(execFile);
 const logger = createLogger('git-operations/local-branch-prune');
@@ -41,7 +42,6 @@ const SHARED_UPSTREAMS = new Set(['refs/remotes/origin/develop', 'refs/remotes/o
 const MAX_PR_LOOKUPS_PER_CYCLE = 20;
 const GIT_TIMEOUT_MS = 60_000;
 /** A fetch talks to the network; give it more room than a local read. */
-const FETCH_TIMEOUT_MS = 120_000;
 
 export type { GitResult } from './work-preserved';
 
@@ -109,9 +109,8 @@ export async function pruneMergedLocalBranches(
   const result: LocalBranchPruneResult = { examined: 0, deleted: [], kept: 0 };
 
   // Without a fresh view of origin, "the remote branch is gone" is a guess.
-  if (
-    (await git(['fetch', '--prune', '--quiet', 'origin'], baseDir, FETCH_TIMEOUT_MS)).code !== 0
-  ) {
+  // NOTE: The fetch is owned by origin-fetch-owner; a result younger than 14 min is reused.
+  if (!(await ensureOriginFetched(baseDir, git))) {
     logger.warn('[pruneMergedLocalBranches] git fetch --prune failed; skipping this cycle');
     return { ...result, skipped: 'fetch-failed' };
   }
@@ -131,6 +130,8 @@ export async function pruneMergedLocalBranches(
     [...remoteRefs].map((ref) => ref.split('/').slice(3).join('/')).filter(Boolean),
   );
 
+  // Asked lazily: a cycle with nothing to delete never talks to the remote again.
+  let confirmedRefs: Set<string> | null = null;
   const deletable: Array<{ branch: string; tip: string }> = [];
   let prLookups = 0;
   for (const line of heads.stdout.split(/\r?\n/).filter(Boolean)) {
@@ -152,9 +153,11 @@ export async function pruneMergedLocalBranches(
     // disagree about what is kept. That predicate also counts origin/main:
     // branches cut from the release line were kept forever before.
     const withinBudget = prLookups < MAX_PR_LOOKUPS_PER_CYCLE;
+    confirmedRefs ??= await confirmRemoteTips(git, baseDir, remoteRefs);
     const preserved = await isWorkPreserved(git, baseDir, tip, {
       branch,
       remoteRefs,
+      confirmedRefs,
       ...(withinBudget
         ? {
             lookupPrs: (dir: string, b: string) => {

@@ -15,6 +15,7 @@ import { withTaskLifecycleLock } from '../../task-lifecycle-lock';
 import { isParkedResult, type ParkMark } from './parked-mark';
 import { parkQueueItem, unparkQueueItem } from './parked-item';
 import { releaseThemeSlot } from './theme-active-set';
+import { notifyAutoRunWake } from '../wake/auto-run-wake';
 
 const log = createLogger('park-release');
 
@@ -105,6 +106,9 @@ export async function parkAndReleaseSlot(
       : park(prisma),
   );
   if (outcome !== 'parked') return outcome;
+  // NOTE: the operator path released inside a transaction client, which never wakes (a rollback
+  // must not); the commit has happened here, so wake once. The system path woke via its plain client.
+  if (input.actor === 'user') notifyAutoRunWake('slot_released');
   logCycleEvent('task.deferred', {
     cause: THEME_SLOT_PARKED_CAUSE,
     task: input.taskId,

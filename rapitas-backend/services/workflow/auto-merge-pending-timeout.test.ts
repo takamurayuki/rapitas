@@ -31,12 +31,12 @@ function candidate(waitedMs: number): Candidate {
 function deps(prState: string | null): PendingTimeoutDeps & {
   mark: ReturnType<typeof mock>;
   notify: ReturnType<typeof mock>;
-  syncLocalState: ReturnType<typeof mock>;
+  settle: ReturnType<typeof mock>;
 } {
   return {
     now: () => NOW,
     readPrState: mock(() => Promise.resolve(prState)),
-    syncLocalState: mock(() => Promise.resolve()),
+    settle: mock(() => Promise.resolve(true)),
     mark: mock(() => Promise.resolve()),
     notify: mock(() => Promise.resolve()),
   };
@@ -57,7 +57,7 @@ describe('handlePendingTimeout', () => {
   it('syncs a PR merged outside the app instead of declaring a CI timeout', async () => {
     const d = deps('merged');
     expect(await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d)).toBe('settled');
-    expect(d.syncLocalState).toHaveBeenCalledWith(1528, 26, 'merged', 'C:/repo');
+    expect(d.settle).toHaveBeenCalledWith(expect.anything(), 'merged');
     expect(d.mark).not.toHaveBeenCalled();
     expect(d.notify).not.toHaveBeenCalled();
   });
@@ -65,7 +65,15 @@ describe('handlePendingTimeout', () => {
   it('syncs a PR closed outside the app the same way', async () => {
     const d = deps('closed');
     expect(await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d)).toBe('settled');
-    expect(d.syncLocalState).toHaveBeenCalledWith(1528, 26, 'closed', 'C:/repo');
+    expect(d.settle).toHaveBeenCalledWith(expect.anything(), 'closed');
+    expect(d.notify).not.toHaveBeenCalled();
+  });
+
+  it('keeps waiting, with no timeout record, when settling a merged PR fails', async () => {
+    const d = deps('merged');
+    d.settle = mock(() => Promise.resolve(false));
+    expect(await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d)).toBe('waiting');
+    expect(d.mark).not.toHaveBeenCalled();
     expect(d.notify).not.toHaveBeenCalled();
   });
 
@@ -74,7 +82,7 @@ describe('handlePendingTimeout', () => {
     expect(await handlePendingTimeout(candidate(PENDING_TIMEOUT_MS + 1), d)).toBe('timed_out');
     expect(d.mark).toHaveBeenCalledWith(1528, 'auto_merge_blocked', 'ci timeout');
     expect(d.notify).toHaveBeenCalledTimes(1);
-    expect(d.syncLocalState).not.toHaveBeenCalled();
+    expect(d.settle).not.toHaveBeenCalled();
   });
 
   it('adds what the wait was for to the record', async () => {

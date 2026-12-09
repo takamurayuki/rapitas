@@ -64,9 +64,17 @@ describe('scheduler tick re-entry', () => {
       expect(await requestWait).toBe(READ_COST_MS);
 
       await Bun.sleep(5);
-      poll();
-      expect(mockFindByStatuses).toHaveBeenCalledTimes(2);
-      await Bun.sleep(5);
+      // NOTE: The driver keeps tick starts 12 s apart (task 1581), so the next
+      // one is due only once that gap has passed.
+      const later = Date.now() + 60_000;
+      const clockSpy = spyOn(Date, 'now').mockImplementation(() => later);
+      try {
+        poll();
+        expect(mockFindByStatuses).toHaveBeenCalledTimes(2);
+        await Bun.sleep(5);
+      } finally {
+        clockSpy.mockRestore();
+      }
     } finally {
       scheduler.stop();
     }
