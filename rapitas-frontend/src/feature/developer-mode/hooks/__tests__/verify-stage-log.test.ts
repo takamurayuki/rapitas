@@ -173,11 +173,11 @@ describe('execution log — post-verify stages', () => {
     expect(raw.indexOf('[VerifyStage] end')).toBeLessThan(raw.indexOf('[VerifyStage] done'));
   });
 
-  it('verifier result line is not shown as completed while stages follow', () => {
+  it('verifier result line reads 実行完了 like other phases while stages follow', () => {
     const lines = ['[Result: completed (12.0s)]', '[VerifyStage] start stage=diff_review run=a'];
     const messages = transformLogsToSimple(lines).map((e) => e.message);
-    expect(messages).toContain('検証役の実行が終了 - 12.0s');
-    expect(messages.join('\n')).not.toContain('実行完了');
+    expect(messages).toContain('実行完了 - 12.0s');
+    expect(messages.join('\n')).not.toContain('検証役の実行が終了');
   });
 
   it('a result line with no stages keeps its wording', () => {
@@ -185,43 +185,44 @@ describe('execution log — post-verify stages', () => {
     expect(messages).toEqual(['実行完了 - 12.0s']);
   });
 
-  it('a completed run with no stages is being checked, not 完了', async () => {
+  it('a completed run with no stages logs neither 完了 nor 完了前の検査中', async () => {
     const h = makeHarness();
     await h.poll(verifier('completed', [], done));
-    expect(h.messages()).toEqual(['完了前の検査中']);
+    expect(h.messages()).toEqual([]);
   });
 
   const resultChunk = 'Starting execution\n[Result: completed (12.0s)]\n';
   const withOutput = { output: resultChunk, outputLength: resultChunk.length, executionId: 5 };
 
   // Also what an unreadable stage list looks like: still running, no rows.
-  it('a running verifier with no stage yet never shows 実行完了', async () => {
+  it('a running verifier with no stage yet shows its result and no 完了', async () => {
     const h = makeHarness();
     await h.poll(verifier('running', [], withOutput));
-    expect(h.messages().join('\n')).not.toContain('実行完了');
-    expect(h.messages()).toContain('検証役の実行が終了 - 12.0s');
+    expect(h.messages()).toContain('実行完了 - 12.0s');
+    expect(h.messages()).not.toContain('完了');
   });
 
   // The verification's counter-example: output alone, no length and no run id.
-  it('a result carried by the response itself is enough to reword it', async () => {
+  it('a result carried by the response itself is the only line shown', async () => {
     const h = makeHarness();
     await h.poll(verifier('running', [], { output: '[Result: completed (12.0s)]\n' }));
-    expect(h.messages()).toEqual(['検証役の実行が終了 - 12.0s', '完了前の検査中']);
+    expect(h.messages()).toEqual(['実行完了 - 12.0s']);
   });
 
-  it('a restored log is reworded while the post-verify work runs', async () => {
+  it('a restored log keeps 実行完了 while the post-verify work runs', async () => {
     const h = makeHarness();
     h.seed([resultChunk]);
     await h.poll(verifier('running', [], { outputLength: resultChunk.length, executionId: 5 }));
-    expect(h.messages().join('\n')).not.toContain('実行完了');
+    expect(h.messages()).toContain('実行完了 - 12.0s');
+    expect(h.messages()).not.toContain('完了前の検査中');
   });
 
   it('a restored result of an undecidable run is not called 完了', async () => {
     const h = makeHarness();
     h.seed([resultChunk]);
     await h.poll(verifier('running', [], { outputLength: 0, executionId: 6 }));
-    expect(h.messages().join('\n')).not.toContain('実行完了');
-    expect(h.messages()).toContain('完了前の検査中');
+    expect(h.messages()).not.toContain('完了');
+    expect(h.messages()).not.toContain('完了前の検査中');
   });
 
   it('the poll that switches runs does not reword the previous one', async () => {
@@ -240,23 +241,22 @@ describe('execution log — post-verify stages', () => {
     output: 'Starting execution\n[Result: completed (3.0s)]\n',
   };
 
-  it('the poll that switches runs rewords a result it carries, and only that one', async () => {
+  it('the poll that switches runs shows one 実行完了 per run', async () => {
     const h = makeHarness();
     await h.poll(implementerRun);
     await h.poll(verifier('running', [], withOutput));
     expect(h.messages()).toContain('実行完了 - 3.0s');
-    expect(h.messages()).toContain('検証役の実行が終了 - 12.0s');
-    expect(h.messages()).not.toContain('実行完了 - 12.0s');
+    expect(h.messages()).toContain('実行完了 - 12.0s');
   });
 
   // The switching response is cut at the previous run's offset: no start line.
-  it('a result arriving with the switch without its start line is reworded', async () => {
+  it('a result arriving with the switch without its start line is its own 実行完了', async () => {
     const h = makeHarness();
     await h.poll({ ...implementerRun, output: 'Starting execution\nold run\n' });
     await h.poll(
       verifier('running', [], { executionId: 5, output: '[Result: completed (12.0s)]\n' }),
     );
-    expect(h.messages().join('\n')).not.toContain('実行完了');
+    expect(h.messages()).toContain('実行完了 - 12.0s');
   });
 
   it('later polls of the new run never reword the previous result', async () => {
@@ -268,17 +268,17 @@ describe('execution log — post-verify stages', () => {
     expect(h.messages()).toContain('実行完了 - 3.0s');
   });
 
-  it('a failed read of the switching poll changes nothing and the retry rewords', async () => {
+  it('a failed read of the switching poll changes nothing and the retry shows the result', async () => {
     const h = makeHarness();
     await h.poll(implementerRun);
     const before = h.getState().logs;
     await h.failedPoll();
     expect(h.getState().logs).toBe(before);
     await h.poll(verifier('running', [], withOutput));
-    expect(h.messages()).not.toContain('実行完了 - 12.0s');
+    expect(h.messages()).toContain('実行完了 - 12.0s');
   });
 
-  it('a second verifier run is reworded too, once per run', async () => {
+  it('a second verifier run is marked too, once per run', async () => {
     const h = makeHarness();
     await h.poll(verifier('running', [], withOutput));
     const second = { ...withOutput, executionId: 6, outputLength: resultChunk.length };
@@ -286,7 +286,6 @@ describe('execution log — post-verify stages', () => {
     await h.poll(verifier('running', [], second));
     // A repeat carries no new output past the offset.
     await h.poll(verifier('running', [], { ...second, output: '' }));
-    expect(h.messages().join('\n')).not.toContain('実行完了');
     const markers = h.getState().logs.join('').split('[VerifyStage] verifier-run').length - 1;
     expect(markers).toBe(2);
   });

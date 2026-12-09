@@ -85,8 +85,7 @@ export function isAwaitingCiRun(data: Record<string, unknown>): boolean {
 }
 
 /**
- * Hidden line that makes a verifier's own result read as 「検証役の実行が終了」
- * rather than 「実行完了」 (log-verifier-result).
+ * Hidden line marking the log of a verifier run.
  *
  * @param executionId - The run / 実行ID
  */
@@ -188,8 +187,8 @@ export function runBoundary(
 }
 
 /**
- * Adds a verifier run's hidden mark and stages, and says 完了前の検査中 once its
- * result is in but nothing proves the run is complete.
+ * Adds a verifier run's hidden mark and stages, and the (hidden) `checking`
+ * mark once its result is in but nothing proves the run is complete.
  *
  * @param data - Raw status payload / 生のステータスレスポンス
  * @returns State updater, or null for other roles / 検証役以外はnull

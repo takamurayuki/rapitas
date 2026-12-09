@@ -897,11 +897,9 @@
         "stoppedAt": "Stopped at {stage}: {reason}",
         "stoppedNoReason": "Stopped at {stage}",
         "done": "Completed",
-        "checking": "Running pre-completion checks",
         "cutOff": "Cut off during {stage}",
         "cutOffReason": "Cut off during {stage}: {reason}",
         "awaitingCi": "Waiting for CI to pass and the merge",
-        "verifierRunEnded": "Verifier run ended",
         "unknownStage": "the final checks",
         "name": {
           "diff_review": "Diff review",
