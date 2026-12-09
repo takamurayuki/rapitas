@@ -16,6 +16,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pruneMergedLocalBranches } from './local-branch-prune';
+import { sweepIdleWorktrees } from './worktree-sweep';
+import { resetOriginFetchOwner } from '../../../../scheduling/origin-fetch/origin-fetch-owner';
 import type { PullRequestHead } from '../../../../github/pr-head-lookup';
 
 // Each case spawns a few dozen git processes; on Windows that alone can pass
@@ -210,5 +212,29 @@ describe('pruneMergedLocalBranches', () => {
     expect(result.deleted).toEqual([]);
     expect(result.skipped).toBe('fetch-failed');
     expect(localBranches()).toContain('feature/merged');
+  });
+});
+
+describe('shared origin fetch', () => {
+  test('prune and worktree sweep run one fetch between them; a failure is not reused', async () => {
+    resetOriginFetchOwner();
+    const fetches: string[][] = [];
+    const fake = (ok: boolean) => async (args: string[]) => {
+      if (args[0] === 'fetch') fetches.push(args);
+      return { code: args[0] === 'fetch' && !ok ? 1 : 0, stdout: '' };
+    };
+    const dir = join(root, 'fake-repo-without-dot-git');
+    const pruned = await pruneMergedLocalBranches(dir, { git: fake(true) });
+    const swept = await sweepIdleWorktrees(dir, { git: fake(true) });
+    expect(pruned.skipped).not.toBe('fetch-failed');
+    expect(swept.skipped).not.toBe('fetch-failed');
+    expect(fetches).toHaveLength(1);
+
+    resetOriginFetchOwner();
+    expect((await pruneMergedLocalBranches(dir, { git: fake(false) })).skipped).toBe(
+      'fetch-failed',
+    );
+    expect((await sweepIdleWorktrees(dir, { git: fake(false) })).skipped).toBe('fetch-failed');
+    expect(fetches).toHaveLength(3);
   });
 });

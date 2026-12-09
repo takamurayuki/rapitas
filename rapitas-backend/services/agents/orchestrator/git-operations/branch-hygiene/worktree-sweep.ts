@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { createLogger } from '../../../../../config/logger';
+import { ensureOriginFetched } from '../../../../scheduling/origin-fetch/origin-fetch-owner';
 import { isWorkPreserved, type GitRunner, type PullRequestLookup } from './work-preserved';
 import { detachLinksSafely, unlinkRootEntries } from '../worktree/node-modules-root-entries';
 
@@ -42,7 +43,6 @@ const TASK_WORKTREE = /^task-\d+-/;
 /** auto-merge-premerge-gate.ts names its throwaway worktrees like this. */
 const RATCHET_TEMP = /^rapitas-ratchet-/;
 const GIT_TIMEOUT_MS = 60_000;
-const FETCH_TIMEOUT_MS = 120_000;
 
 /** Why a worktree was kept. */
 export type KeptReason =
@@ -179,9 +179,8 @@ export async function sweepIdleWorktrees(
   const result: WorktreeSweepResult = { examined: 0, removed: [], kept: [] };
 
   // "Preserved on the remote" is only true against a fresh view of it.
-  if (
-    (await git(['fetch', '--prune', '--quiet', 'origin'], baseDir, FETCH_TIMEOUT_MS)).code !== 0
-  ) {
+  // NOTE: The fetch is owned by origin-fetch-owner; a result younger than 14 min is reused.
+  if (!(await ensureOriginFetched(baseDir, git))) {
     return { ...result, skipped: 'fetch-failed' };
   }
   const list = await git(['worktree', 'list', '--porcelain'], baseDir);
