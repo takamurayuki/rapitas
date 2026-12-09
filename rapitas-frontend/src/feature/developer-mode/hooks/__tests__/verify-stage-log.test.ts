@@ -196,10 +196,18 @@ describe('execution log — post-verify stages', () => {
     expect(text.indexOf('[VerifyStage] end')).toBeLessThan(text.indexOf('[VerifyStage] done'));
   });
 
-  it('verifier result line reads 実行完了 like other phases while stages follow', () => {
+  // 実行完了 follows the diff review (user request, 2026-12-09): hidden while it runs.
+  it('verifier result line reads 実行完了 like other phases, after the diff review', () => {
     const lines = ['[Result: completed (12.0s)]', '[VerifyStage] start stage=diff_review run=a'];
-    const messages = transformLogsToSimple(lines).map((e) => e.message);
-    expect(messages).toContain('実行完了 - 12.0s');
+    expect(transformLogsToSimple(lines).map((e) => e.message)).toEqual([
+      '差分レビューを開始しました',
+    ]);
+    const ended = [
+      ...lines,
+      '[VerifyStage] end stage=diff_review run=a result=passed ms=2000 gate=-',
+    ];
+    const messages = transformLogsToSimple(ended).map((e) => e.message);
+    expect(messages[messages.length - 1]).toBe('実行完了 - 12.0s');
     expect(messages.join('\n')).not.toContain('検証役の実行が終了');
   });
 

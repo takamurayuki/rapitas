@@ -115,7 +115,8 @@ describe('execution record of the latest verifier run', () => {
     statuses = [status('running', [row('diff_review', null)])];
     const { container } = pane();
     await screen.findByText(/verifyStage\.started/);
-    expect(text(container)).toContain('executionCompleted - 12.0s');
+    // 実行完了 waits for the review's result (user request, 2026-12-09).
+    expect(text(container)).not.toContain('executionCompleted');
     expect(text(container)).not.toContain('verifyStage.heading');
     expect(text(container)).not.toContain('verifyStage.done');
   });
@@ -128,6 +129,9 @@ describe('execution record of the latest verifier run', () => {
     // Exactly the review's start and end; the gate that follows adds no line.
     expect(text(container).split('verifyStage.started').length - 1).toBe(1);
     expect(text(container).split('verifyStage.endedDetail').length - 1).toBe(1);
+    expect(text(container).indexOf('executionCompleted - 12.0s')).toBeGreaterThan(
+      text(container).indexOf('verifyStage.endedDetail'),
+    );
   });
 
   it('says no completion while no stage has arrived yet', async () => {
@@ -256,7 +260,7 @@ describe('execution record of the latest verifier run', () => {
     statuses = [status('running', [row('diff_review', null)])];
     const { container } = render(<PhaseTimeline taskId={7} isRunning={false} liveLogs={[]} />);
     await screen.findByText(/verifyStage\.started/, undefined, { timeout: 5000 });
-    expect(text(container)).toContain('executionCompleted - 12.0s');
+    expect(text(container)).not.toContain('executionCompleted');
     expect(text(container)).not.toContain('verifyStage.done');
   });
 });

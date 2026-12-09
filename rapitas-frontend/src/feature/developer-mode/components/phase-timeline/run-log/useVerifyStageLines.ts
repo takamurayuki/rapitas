@@ -122,13 +122,31 @@ export function useVerifyStageLines(taskId: number | null, iteration: PhaseItera
   }, [taskId, executionId, key, failed, snapshot]);
 }
 
+const REVIEW_START = /^\[VerifyStage\] start stage=diff_review\b/;
+
 /**
  * @param logs - Log entries, possibly several lines each / ログの配列
  * @param extra - Lines to add / 足す行
- * @returns The log followed by the lines it does not already have / 重複を除いた連結
+ * @param firstJuror - Divider of the first juror run, if the log has one / 最初の審査員の区切り行
+ * @returns The log plus the lines it does not already have: the diff review's
+ *   start goes above its jurors, the rest after the log / 重複を除いた連結
  */
-export function appendMissingLines(logs: string[], extra: string[]): string[] {
+export function appendMissingLines(
+  logs: string[],
+  extra: string[],
+  firstJuror: string | null = null,
+): string[] {
   if (extra.length === 0) return logs;
   const seen = new Set(logs.flatMap((entry) => entry.split('\n')));
-  return [...logs, ...extra.filter((line) => !seen.has(line))];
+  const missing = extra.filter((line) => !seen.has(line));
+  const at = firstJuror === null ? -1 : logs.indexOf(firstJuror);
+  const start = missing.findIndex((line) => REVIEW_START.test(line));
+  // The jurors' verdicts are what the review did, so 開始 reads above them.
+  if (at < 0 || start < 0) return [...logs, ...missing];
+  return [
+    ...logs.slice(0, at),
+    ...missing.slice(0, start + 1),
+    ...logs.slice(at),
+    ...missing.slice(start + 1),
+  ];
 }
