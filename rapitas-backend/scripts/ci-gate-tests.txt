@@ -406,3 +406,5 @@ services/workflow/verify-claim.bulk-unstable.test.ts
 services/workflow/phase-output-validator.repair-reason.test.ts
 routes/workflow/handlers/file-save/status-transition.unverifiable-hold.test.ts
 services/workflow/workflow-cli-executor-verify-gate.infrastructure-hold.test.ts
+services/workflow/plan-declaration-add/__tests__/declaration-addition.test.ts
+routes/workflow/plan-declaration-files.routes.test.ts
