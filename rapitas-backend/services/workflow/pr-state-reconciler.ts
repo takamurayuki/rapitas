@@ -47,6 +47,12 @@ export interface PrStateReconcilerDeps {
   execGh: (command: string) => Promise<string>;
   /** Clock (epoch ms). */
   now: () => number;
+  /**
+   * Rows the auto-merge watcher is handling this tick. Skipped: the watcher re-reads them itself
+   * (and retries a failed terminal settle), so syncing them here would cost a second gh call and
+   * could mark a PR merged before the watcher has written its completion records.
+   */
+  excludePrs?: Array<{ integrationId: number; prNumber: number }>;
 }
 
 const defaultDeps: PrStateReconcilerDeps = {
@@ -102,13 +108,26 @@ export async function reconcilePrStates(
   prisma: PrismaClient,
   deps: Partial<PrStateReconcilerDeps> = {},
 ): Promise<ReconcileResult> {
-  const { execGh, now } = { ...defaultDeps, ...deps };
+  const { execGh, now, excludePrs } = { ...defaultDeps, ...deps };
   const syncedPrNumbers: number[] = [];
   let checked = 0;
 
   const rows = await prisma.gitHubPullRequest
     .findMany({
-      where: { state: 'open', lastSyncedAt: { lt: new Date(now() - RECHECK_INTERVAL_MS) } },
+      where: {
+        state: 'open',
+        lastSyncedAt: { lt: new Date(now() - RECHECK_INTERVAL_MS) },
+        ...(excludePrs?.length
+          ? {
+              NOT: {
+                OR: excludePrs.map((e) => ({
+                  integrationId: e.integrationId,
+                  prNumber: e.prNumber,
+                })),
+              },
+            }
+          : {}),
+      },
       orderBy: { lastSyncedAt: 'asc' },
       take: MAX_CHECKS_PER_TICK,
       select: { id: true, prNumber: true, integrationId: true, linkedTaskId: true },

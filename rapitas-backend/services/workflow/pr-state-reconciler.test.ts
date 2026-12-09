@@ -47,12 +47,21 @@ function makePrisma() {
   return {
     gitHubPullRequest: {
       findMany: async (args: {
-        where: { state: string; lastSyncedAt: { lt: Date } };
+        where: {
+          state: string;
+          lastSyncedAt: { lt: Date };
+          NOT?: { OR: { integrationId: number; prNumber: number }[] };
+        };
         take: number;
       }) =>
         rows
           .filter(
-            (r) => r.state === args.where.state && r.lastSyncedAt < args.where.lastSyncedAt.lt,
+            (r) =>
+              r.state === args.where.state &&
+              r.lastSyncedAt < args.where.lastSyncedAt.lt &&
+              !args.where.NOT?.OR.some(
+                (e) => e.integrationId === r.integrationId && e.prNumber === r.prNumber,
+              ),
           )
           .sort((a, b) => a.lastSyncedAt.valueOf() - b.lastSyncedAt.valueOf())
           .slice(0, args.take),
@@ -204,5 +213,21 @@ describe('reconcilePrStates', () => {
     updateFails = true;
 
     expect((await reconcilePrStates(makePrisma(), deps)).syncedPrNumbers).toEqual([]);
+  });
+
+  // The watcher re-reads and settles its own candidates; syncing them here costs a second gh call
+  // and could mark a PR merged before the watcher's completion records are written.
+  test('除外指定のPR（見張りの候補）は問い合わせも同期もしない', async () => {
+    rows = [row(1, 690, 48), row(2, 691, 47)];
+    ghAnswers[690] = { state: 'MERGED', mergedAt: '2026-12-01T00:00:00Z' };
+    ghAnswers[691] = { state: 'CLOSED', mergedAt: null };
+
+    const result = await reconcilePrStates(makePrisma(), {
+      ...deps,
+      excludePrs: [{ integrationId: 1, prNumber: 690 }],
+    });
+
+    expect(ghCommands.length).toBe(1);
+    expect(result.syncedPrNumbers).toEqual([691]);
   });
 });

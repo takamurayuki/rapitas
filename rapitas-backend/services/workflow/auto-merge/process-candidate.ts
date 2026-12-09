@@ -31,9 +31,10 @@ const tryHandleConflict = (c: Candidate, reason?: string) => handleMergeConflict
 
 /**
  * How an evaluation ended. hold: waiting, nothing to do until GitHub changes;
- * error: a read failed (retry soon); clear: acted on or finished (forget the memo).
+ * error: a read failed (retry soon); clear: acted on or finished without a merge (forget the memo);
+ * merged: the PR really merged / completed (also forget the memo, and refresh fetch + selection).
  */
-export type Verdict = 'hold' | 'error' | 'clear';
+export type Verdict = 'hold' | 'error' | 'clear' | 'merged';
 
 /**
  * Evaluate one candidate.
@@ -51,6 +52,8 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   // only this value means blocking checks actually ran and passed, which is
   // what the draft-promotion decision needs to distinguish.
   const ciVerified = state === 'pass';
+  // A failed merge-state read is not a stable wait: retry on the error clock and re-ask GitHub.
+  let mergeStateUnreadable = false;
 
   // No blocking CI checks reported (e.g. the branch has no CI configured, or only
   // advisory checks ran). 'unknown' would wait for CI that never arrives and then
@@ -60,6 +63,7 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   // keep waiting, so this never merges past a real pending/failed required check.
   if (state === 'unknown') {
     const ghState = await readMergeState(c.cwd, c.prNumber);
+    mergeStateUnreadable = ghState === null;
     if (ghState === 'CLEAN') {
       state = 'pass';
       log.info(
@@ -162,7 +166,7 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   if (state === 'pass') {
     const outcome = await handleGreenPr(c, tryHandleConflict);
     // Only a real completion/merge clears the memo; a hold or failure must not look finished.
-    return outcome === 'completed' ? 'clear' : outcome;
+    return outcome === 'completed' ? 'merged' : outcome;
   }
 
   if (state === 'fail') {
@@ -198,5 +202,5 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   const outcome = await handlePendingTimeout(c, { mark }, waitDetail);
   if (outcome !== 'waiting') return 'clear';
   // A failed gate or draft read is retried on its own clock, not trusted as a stable wait.
-  return readFailed ? 'error' : 'hold';
+  return readFailed || mergeStateUnreadable ? 'error' : 'hold';
 }

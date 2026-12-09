@@ -41,6 +41,7 @@ export const spies = {
   notify: mock(async (..._a: unknown[]) => {}),
   readPrChecks: mock(async (..._a: unknown[]) => {}),
   evaluatePreMergeGate: mock(async (..._a: unknown[]) => {}),
+  reconcilePrStates: mock(async (..._a: unknown[]) => ({})),
   readPrSnapshot: mock(
     async (..._a: unknown[]) => null as { state: string; fingerprint: string } | null,
   ),
@@ -160,7 +161,7 @@ export function installWatcherHarness(): void {
     MAX_REAP_PER_TICK: 3,
   }));
   mock.module('../../pr-state-reconciler', () => ({
-    reconcilePrStates: async () => ({}),
+    reconcilePrStates: (...a: unknown[]) => spies.reconcilePrStates(...a),
     RECHECK_INTERVAL_MS: 1,
     MAX_CHECKS_PER_TICK: 5,
   }));

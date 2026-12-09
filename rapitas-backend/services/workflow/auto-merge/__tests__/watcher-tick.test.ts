@@ -14,6 +14,7 @@ import {
 } from '../../github-outage/__tests__/watcher-harness';
 
 import { RECHECK_MS } from '../candidate-memo';
+import { onAutoRunWake, resetAutoRunWake } from '../../auto-run/wake/auto-run-wake';
 
 installWatcherHarness();
 
@@ -114,5 +115,54 @@ describe('real tick: the outage diagnostic does not add a second gh read', () =>
       Date.now = realNow;
       gate._setGithubOutageDepsForTests(null);
     }
+  });
+});
+
+describe('real tick: contracts with the other PR paths', () => {
+  test('the general PR reconciler is told to skip every PR the watcher handles (no 2nd gh read, no settle race)', async () => {
+    fx.tasks = [
+      { taskId: 61, prNumber: 601 },
+      { taskId: 62, prNumber: 602 },
+    ];
+    fx.checks.set(601, 'pending');
+    fx.checks.set(602, 'pending');
+    await watcher.tick();
+    const deps = spies.reconcilePrStates.mock.calls[0]?.[1] as {
+      excludePrs: { integrationId: number; prNumber: number }[];
+    };
+    expect(deps.excludePrs).toEqual([
+      { integrationId: 1, prNumber: 601 },
+      { integrationId: 1, prNumber: 602 },
+    ]);
+  });
+
+  test('an unreadable merge state is an error: GitHub is asked again at once for a merged/closed PR', async () => {
+    fx.checks.set(601, 'unknown');
+    fx.mergeState = null;
+    await watcher.tick();
+    expect(spies.readPrSnapshot.mock.calls.length).toBe(2); // fingerprint + the post-error re-ask
+  });
+
+  test('a CI timeout (not a merge) does not announce merge_completed', async () => {
+    resetAutoRunWake();
+    const reasons: string[] = [];
+    onAutoRunWake((r) => void reasons.push(r));
+    fx.checks.set(601, 'pending');
+    spies.handlePendingTimeout.mockImplementation(async () => 'timed_out');
+    await watcher.tick();
+    expect(reasons).toEqual([]);
+    spies.handlePendingTimeout.mockImplementation(async () => 'waiting');
+    resetAutoRunWake();
+  });
+
+  test('a real merge announces merge_completed once', async () => {
+    resetAutoRunWake();
+    const reasons: string[] = [];
+    onAutoRunWake((r) => void reasons.push(r));
+    fx.checks.set(601, 'pass');
+    spies.handleGreenPr.mockImplementation(async () => 'completed');
+    await watcher.tick();
+    expect(reasons).toEqual(['merge_completed']);
+    resetAutoRunWake();
   });
 });

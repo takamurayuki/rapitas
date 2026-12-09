@@ -126,9 +126,12 @@ export class AutoMergeWatcher {
       // a deleted base branch) — nothing else syncs those, so 19 tasks kept
       // re-entering the loop above every tick for weeks (2026-09-28). Runs last
       // and bounded: it only ever makes the NEXT tick cheaper.
-      await reconcilePrStates(prisma).catch((err) =>
-        log.warn({ err }, '[auto-merge] PR state reconcile failed'),
-      );
+      await reconcilePrStates(prisma, {
+        excludePrs: candidates.map((c) => ({
+          integrationId: c.integrationId,
+          prNumber: c.prNumber,
+        })),
+      }).catch((err) => log.warn({ err }, '[auto-merge] PR state reconcile failed'));
     } catch (err) {
       log.error({ err }, '[auto-merge] Tick error');
     } finally {

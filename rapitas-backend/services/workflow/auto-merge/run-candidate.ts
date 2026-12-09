@@ -110,6 +110,10 @@ export async function runCandidate(
 
   const verdict = await d.process(c, blocking);
   if (verdict === 'clear') {
+    forgetCandidate(key); // finished without a merge (timeout, blocked, head changed): nothing landed
+    return;
+  }
+  if (verdict === 'merged') {
     forgetCandidate(key);
     invalidateOriginFetch();
     notifyAutoRunWake('merge_completed'); // a landed merge may unblock the next task
