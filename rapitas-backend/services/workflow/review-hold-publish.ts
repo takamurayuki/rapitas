@@ -11,6 +11,11 @@
  * Not responsible for clearing the hold (review-hold-resolve.ts) or for turning
  * the result into the task's next state (publish/publication-settle.ts).
  *
+ * The override waives the review hold, not the verifier check: when the verifier
+ * run is still live and its model unreported, publication first waits for the
+ * run to end (publish/override/verifier-run-end-wait.ts), and it claims the
+ * publication so the run's CLI epilogue yields to it.
+ *
  * The override is bound to the worktree, verify.md version and diff the human
  * looked at. Publication checks them first, and passes the binding to
  * performAutoCommitAndPR, which checks again right before and after it commits
@@ -30,6 +35,10 @@ import {
   settlePublication,
   type OverridePublication,
 } from './publish/publication-settle';
+import { claimOverridePublish } from './publish/override/override-publish-claim';
+import type { OverridePublishClaimHandle } from './publish/override/override-publish-claim';
+import { waitForVerifierRunEnd } from './publish/override/verifier-run-end-wait';
+import type { VerifierRunWaitTiming } from './publish/override/verifier-run-end-wait';
 
 export type { OverridePublication } from './publish/publication-settle';
 
@@ -44,6 +53,7 @@ export type OverrideBinding = PublishBinding;
  * @param ctx.binding - Artifact + diff the override covers / 上書きの対象
  * @param ctx.hold - The hold that was overridden (re-parked on mismatch) / 上書きされた保留
  * @param publisher - Commit/PR operations, injected by the route / commit/PR 処理（route から注入）
+ * @param timing - Limits of the wait for the verifier run (tests) / 検証役の待ちの上限と時計
  * @returns How it ended / 結果
  */
 export async function publishAfterReviewOverride(
@@ -51,15 +61,44 @@ export async function publishAfterReviewOverride(
   verifyContent: string,
   ctx: { binding: OverrideBinding; hold: ReviewHoldDetails },
   publisher: OverridePublisher,
+  timing?: VerifierRunWaitTiming,
+): Promise<OverridePublication> {
+  // Claimed before the first await, so the epilogue cannot slip in between.
+  const claim = claimOverridePublish(taskId);
+  try {
+    return await publishClaimed(taskId, verifyContent, ctx, publisher, claim, timing);
+  } finally {
+    claim.settle();
+  }
+}
+
+async function publishClaimed(
+  taskId: number,
+  verifyContent: string,
+  ctx: { binding: OverrideBinding; hold: ReviewHoldDetails },
+  publisher: OverridePublisher,
+  claim: OverridePublishClaimHandle,
+  timing: VerifierRunWaitTiming | undefined,
 ): Promise<OverridePublication> {
   // Early, cheap refusal; the commit side repeats this check where it commits.
   const mismatch = await publishBindingDrift(taskId, ctx.binding.worktreePath, ctx.binding);
   if (mismatch) return reHoldOverride(taskId, ctx, mismatch);
   // The override waives the hold it resolved, not the verifier check: a jury
   // hold is written before the verifier is judged (common completion check).
-  if (!(await verifierConfirmedForCompletion(taskId, 'override_publish'))) {
-    return 'verifier_unconfirmed';
+  // An ineligible-verifier override already names the verifier it accepts.
+  if (ctx.hold.reason !== 'ineligible_verifier') {
+    const waited = await waitForVerifierRunEnd(taskId, timing);
+    if (waited === 'moved') return 'already_moved';
+    if (waited !== 'not_waited') {
+      // The run that just ended may have changed the diff or verify.md.
+      const drift = await publishBindingDrift(taskId, ctx.binding.worktreePath, ctx.binding);
+      if (drift) return reHoldOverride(taskId, ctx, drift);
+    }
   }
+  const confirmed = await verifierConfirmedForCompletion(taskId, 'override_publish');
+  // Judged: the other completion paths may ask again.
+  claim.setAwaitingVerifierRun(false);
+  if (!confirmed) return 'verifier_unconfirmed';
 
   // NOTE: Injected, not imported — the implementations live in routes/, which
   // services must not import (services-must-not-import-routes).

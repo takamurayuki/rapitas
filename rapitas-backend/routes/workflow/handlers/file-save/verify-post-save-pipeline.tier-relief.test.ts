@@ -76,6 +76,9 @@ const advanceReviewedVerify = mock(async (_db: unknown, r: CompletionReviewRecei
 mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
   advanceReviewedVerify,
 }));
+mock.module('../../../../services/workflow/publish/override/resolution-baseline', () => ({
+  readResolutionBaseline: async () => ({ readable: true, resolvedId: 0, action: null }),
+}));
 mock.module('../../../../services/workflow/transition-recorder', () => ({
   recordTransition: async () => {},
 }));

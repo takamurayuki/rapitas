@@ -85,6 +85,7 @@ const registerVerifyCompletion = mock((_id: number, _w: Promise<unknown>) => {})
 mock.module('./verify-completion-inflight', () => ({ registerVerifyCompletion }));
 
 const { resolveReviewHold } = await import('./review-hold-resolve');
+const claims = await import('./publish/override/override-publish-claim');
 const { computeCriteriaRevision } = await import('../task/task-criteria-revision');
 
 // Stand-in for the route's commit/PR operations; the service only passes it on.
@@ -108,6 +109,7 @@ beforeEach(() => {
   recordJuryGateCompletion.mockClear();
   publishAfterReviewOverride.mockClear();
   registerVerifyCompletion.mockClear();
+  claims.resetOverridePublishClaims();
 });
 
 describe('resolveReviewHold — override', () => {
@@ -296,5 +298,56 @@ describe('resolveReviewHold — override', () => {
         expect.objectContaining({ criteriaRevision: computeCriteriaRevision(criteria) }),
       );
     });
+  });
+});
+
+// Task 1845: the mark that keeps the verifier run's epilogue from publishing.
+describe('resolveReviewHold — 公開の印', () => {
+  const override = () =>
+    resolveReviewHold({ taskId: 5, action: 'override', resolvedBy: 'u', publisher: PUBLISHER });
+
+  test('上書きは保留の解除より前に印を立てる', async () => {
+    let marked = false;
+    clearReviewHold.mockImplementation(async () => {
+      marked = claims.readOverridePublishClaim(5) !== null;
+      return true;
+    });
+    await override();
+    expect(marked).toBe(true);
+    expect(claims.readOverridePublishClaim(5)).not.toBeNull();
+  });
+
+  test('解除に負けた要求は印を残さない', async () => {
+    clearReviewHold.mockResolvedValue(false);
+    expect(await override()).toEqual({ ok: false, reason: 'cas_lost' });
+    expect(claims.readOverridePublishClaim(5)).toBeNull();
+  });
+
+  test('解除に負けた要求は先行の印を消さない', async () => {
+    claims.claimOverridePublish(5);
+    const first = claims.readOverridePublishClaim(5);
+    clearReviewHold.mockResolvedValue(false);
+    await override();
+    expect(claims.readOverridePublishClaim(5)?.settled).toBe(first!.settled);
+  });
+
+  test('先に印を作った要求が負けても、勝った要求の印は残る', async () => {
+    const loser = claims.claimOverridePublish(5);
+    claims.claimOverridePublish(5);
+    loser.cancel();
+    expect(claims.readOverridePublishClaim(5)).not.toBeNull();
+  });
+
+  test('公開の開始前に例外が出たら印を取り消す', async () => {
+    recordJuryGateCompletion.mockImplementationOnce(async () => {
+      throw new Error('db down');
+    });
+    await expect(override()).rejects.toThrow('db down');
+    expect(claims.readOverridePublishClaim(5)).toBeNull();
+  });
+
+  test('accept は印を立てない', async () => {
+    await resolveReviewHold({ taskId: 5, action: 'accept', resolvedBy: 'u', publisher: PUBLISHER });
+    expect(claims.readOverridePublishClaim(5)).toBeNull();
   });
 });

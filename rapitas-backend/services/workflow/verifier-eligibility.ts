@@ -31,6 +31,10 @@ import {
   settleDeferral,
 } from './verifier-eligibility-deferral';
 import { recordEligible, reliefFor } from './verifier-eligibility-relief';
+import {
+  readResolutionBaseline,
+  type ResolutionBaseline,
+} from './publish/override/resolution-baseline';
 
 const log = createLogger('workflow:verifier-eligibility');
 
@@ -192,7 +196,10 @@ export async function holdIfVerifierIneligible(p: {
   sessionId?: number;
   phase?: EligibilityPhase;
   reliefMode?: 'pending' | 'evaluate';
+  /** Newest hold resolution when the caller's inquiry started (read now when absent). */
+  baseline?: ResolutionBaseline;
 }): Promise<{ outcome: EligibilityGateOutcome; judgement: VerifierEligibility }> {
+  const baseline = p.baseline ?? (await readResolutionBaseline(p.taskId));
   const judgement = await judgeVerifierEligibility(p.taskId, p.phase ?? 'after_run');
   // Only the post-jury re-judgement records a pass (plan 12, task 1589).
   if (judgement.status === 'eligible' && p.reliefMode !== 'pending')
@@ -263,6 +270,7 @@ export async function holdIfVerifierIneligible(p: {
     findings: [],
     source: p.source,
     sessionId: p.sessionId,
+    baseline,
     extra: {
       verifierRole: judgement.role,
       verifierModel: judgement.model,

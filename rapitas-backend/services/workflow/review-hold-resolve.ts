@@ -26,6 +26,7 @@ import {
   type ReviewHoldDetails,
 } from './review-hold';
 import { readCurrentOverrideTarget, type OverrideTarget } from './review-hold-records';
+import { claimOverridePublish } from './publish/override/override-publish-claim';
 
 const log = createLogger('workflow:review-hold-resolve');
 
@@ -122,16 +123,26 @@ export async function resolveReviewHold(p: {
     return { ok: false, reason: 'criteria_changed_since' };
   }
   const { publisher, ...resolution } = p;
-  if (
-    !(await clearReviewHold({ ...resolution, hold, ...(bound ? { target: bound.target } : {}) }))
-  ) {
-    return { ok: false, reason: 'cas_lost' };
-  }
+  // Claimed BEFORE the hold is cleared: from then on the verifier run's epilogue
+  // could otherwise publish beside this override (task 1845).
+  const claim = bound ? claimOverridePublish(p.taskId) : null;
+  try {
+    if (
+      !(await clearReviewHold({ ...resolution, hold, ...(bound ? { target: bound.target } : {}) }))
+    ) {
+      claim?.cancel();
+      return { ok: false, reason: 'cas_lost' };
+    }
 
-  const verifyContent = (await readWorkflowFile(p.taskId, 'verify').catch(() => null)) ?? '';
-  return bound
-    ? overrideHold(p.taskId, verifyContent, p.resolvedBy, bound, hold, publisher)
-    : acceptHold(p.taskId, hold, verifyContent);
+    const verifyContent = (await readWorkflowFile(p.taskId, 'verify').catch(() => null)) ?? '';
+    return bound
+      ? await overrideHold(p.taskId, verifyContent, p.resolvedBy, bound, hold, publisher)
+      : await acceptHold(p.taskId, hold, verifyContent);
+  } catch (err) {
+    // Nothing after the publication starts can throw here, so no publication owns the mark.
+    claim?.cancel();
+    throw err;
+  }
 }
 
 /**

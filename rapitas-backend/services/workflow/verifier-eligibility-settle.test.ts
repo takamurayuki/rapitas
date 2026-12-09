@@ -12,7 +12,16 @@ mock.module('../../config/logger', () => ({
 }));
 
 let task: Record<string, unknown> | null = null;
-let latest: { cause: string } | null = null;
+let latest: { cause: string; id: number; createdAt: Date } | null = null;
+let resolved: { id: number; createdAt: Date; metadata: string } | null = null;
+// Every record shares one instant: only the ids say which came first.
+const SAME_MS = new Date('2026-12-07T10:00:00Z');
+const DEFERRED_ID = 10;
+const resolution = (action: string, id: number) => ({
+  id,
+  createdAt: SAME_MS,
+  metadata: JSON.stringify({ action, holdReason: 'unresolved_dispute' }),
+});
 let verifierModel: string | null = 'claude-opus-5-5';
 let dbDown = false;
 mock.module('../../config/database', () => ({
@@ -23,7 +32,10 @@ mock.module('../../config/database', () => ({
         return task;
       },
     },
-    workflowTransition: { findFirst: async () => latest },
+    workflowTransition: {
+      findFirst: async (q: { where: { cause: unknown } }) =>
+        q.where.cause === 'adversarial_review_hold_resolved' ? resolved : latest,
+    },
     agentExecution: {
       findFirst: async () => ({
         modelName: verifierModel,
@@ -44,7 +56,8 @@ const { settleDeferredVerifierEligibility } = await import('./verifier-eligibili
 
 beforeEach(() => {
   task = { workflowStatus: 'verify_done', status: 'in-progress', haltReason: null };
-  latest = { cause: 'verifier_eligibility_deferred' };
+  latest = { cause: 'verifier_eligibility_deferred', id: DEFERRED_ID, createdAt: SAME_MS };
+  resolved = null;
   verifierModel = 'claude-opus-5-5';
   dbDown = false;
   holdForHumanReview.mockReset().mockResolvedValue('held');
@@ -64,7 +77,7 @@ test('先送りされていて実行後に適格と分かっても、自動で�
 });
 
 test('先送りの記録がなければ何もしない', async () => {
-  latest = { cause: 'file_saved:verify' };
+  latest = { cause: 'file_saved:verify', id: DEFERRED_ID, createdAt: SAME_MS };
   expect(await settleDeferredVerifierEligibility(5, 9)).toBe('none');
   expect(holdForHumanReview).not.toHaveBeenCalled();
 });
@@ -116,4 +129,37 @@ test('別の停止理由（保留を含む）が立っていれば上書きし�
   };
   expect(await settleDeferredVerifierEligibility(5, 9)).toBe('none');
   expect(holdForHumanReview).not.toHaveBeenCalled();
+});
+
+// Task 1845: the override a person gave after the deferral must not be undone.
+test('後回しより新しい override があれば再保留しない（同じミリ秒でも id で見分ける）', async () => {
+  resolved = resolution('override', DEFERRED_ID + 1);
+  expect(await settleDeferredVerifierEligibility(5, 9)).toBe('none');
+  expect(holdForHumanReview).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['後回しより古い override', 'override', DEFERRED_ID - 1],
+  ['後回しより新しい accept', 'accept', DEFERRED_ID + 1],
+])('%s では従来どおり保留する', async (_label, action, id) => {
+  resolved = resolution(action, id);
+  expect(await settleDeferredVerifierEligibility(5, 9)).toBe('held');
+});
+
+// The write point refuses a hold whose baseline predates a resolution
+// (review-hold.verifier-override.test.ts); here: the settle hands it the value
+// read BEFORE its review wait.
+test('審査待ちの間の override では書かない: 待つ前の解消記録を書き込み点へ渡す', async () => {
+  const { reserveVerifyReview } = await import('./verify-review-pending');
+  const release = reserveVerifyReview(5)!;
+  const run = settleDeferredVerifierEligibility(5, 9);
+  await new Promise((r) => setTimeout(r, 30));
+  resolved = resolution('accept', DEFERRED_ID + 1);
+  release();
+  await run;
+  expect(holdForHumanReview.mock.calls[0][0].baseline).toEqual({
+    readable: true,
+    resolvedId: 0,
+    action: null,
+  });
 });
