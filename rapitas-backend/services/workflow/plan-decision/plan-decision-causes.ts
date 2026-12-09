@@ -19,3 +19,5 @@ export const PLAN_DECISION_OVERRIDE_CAUSE = 'plan_decision_override';
 export const TASK_DESCRIPTION_UPDATED_CAUSE = 'task_description_updated';
 /** `toStatus` of that record — matches no workflow status on purpose. */
 export const DESCRIPTION_RECORD_STATUS = 'description_record';
+/** Every judgement of a plan against the decisions, with the decisions it was made against. */
+export const PLAN_DECISION_CHECKED_CAUSE = 'plan_decision_checked';

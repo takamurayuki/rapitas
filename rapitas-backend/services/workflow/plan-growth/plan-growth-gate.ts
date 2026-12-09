@@ -30,6 +30,7 @@ import {
 } from './plan-carve-out';
 import { judgePlanGrowth } from './plan-growth-judge';
 import { isKeepSelection, readKeptPlans } from './plan-keep-allowance';
+import { isRequirementEvidenceGrowth } from './requirement-replan-origin';
 import { judgePurposeDefect } from './purpose-defect-judge';
 
 const log = createLogger('plan-growth-gate');
@@ -205,6 +206,9 @@ async function evaluate(
   const keptBy = keptPlans.get(sha256);
   if (keptBy) return allow('plan_decision_keep', `question_answer: ${keptBy}`);
   if (origin.byUser) return allow('user_input', `${origin.origin.kind}: ${origin.origin.label}`);
+  if (await isRequirementEvidenceGrowth(taskId, growth.added)) {
+    return allow('requirement_replan_evidence', 'tests the requirement review asked for');
+  }
   let judged: RecordedJudgement | undefined = state.judged.get(sha256);
   if (!judged) {
     judged = await judgePurposeDefect({
