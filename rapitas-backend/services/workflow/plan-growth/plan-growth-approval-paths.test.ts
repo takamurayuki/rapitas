@@ -93,16 +93,15 @@ async function seedBaseline(taskId: number): Promise<void> {
   });
 }
 
-async function expectCarvedOut(taskId: number): Promise<void> {
-  const task = await db.task.findUnique({ where: { id: taskId } });
-  expect(task?.workflowStatus).toBe('research_done');
-  const deps = await db.taskDependency.findMany({ where: { dependsOnTaskId: taskId } });
-  expect(deps).toHaveLength(1);
-  const followUp = await db.task.findUnique({ where: { id: deps[0].taskId } });
-  expect(followUp?.themeId).toBe(task?.themeId ?? -1);
-  expect(followUp?.priority).toBe('high');
-  for (const f of GROWN_FILES.slice(2)) expect(followUp?.description ?? '').toContain(f);
-  expect(followUp?.autoRunExcluded).toBe(false);
+/** The growth stays on the plan: no follow-up task, the added files are in the kept record (task 1899). */
+async function expectKept(taskId: number): Promise<void> {
+  expect(await db.taskDependency.count({ where: { dependsOnTaskId: taskId } })).toBe(0);
+  const rows = await db.workflowTransition.findMany({
+    where: { taskId, cause: 'plan_growth_kept' },
+  });
+  expect(rows).toHaveLength(1);
+  const meta = JSON.parse(rows[0].metadata ?? '{}') as { addedFiles: string[] };
+  expect(meta.addedFiles).toEqual(GROWN_FILES.slice(2));
 }
 
 beforeEach(async () => {
@@ -111,28 +110,27 @@ beforeEach(async () => {
   await db.userSettings.create({ data: { autoApprovePlan: true } });
 });
 
-describe('a grown re-plan is carved out on every approval path (AC1)', () => {
-  test('auto-approval: not approved, follow-up filed, planner redispatched', async () => {
+describe('a grown re-plan stays on the plan on every approval path (AC1, task 1899)', () => {
+  test('auto-approval: approved, no follow-up filed', async () => {
     const taskId = await seedTask();
     await seedBaseline(taskId);
     await writeWorkflowFile(taskId, 'plan', planOf(GROWN_FILES));
     const result = await maybeAutoApprovePlan(taskId, 'ja', { autoAdvance: false });
-    expect(result.autoApproved).toBe(false);
-    expect(result.newStatus).toBe('research_done');
-    await expectCarvedOut(taskId);
-    expect(redispatched).toEqual([taskId]);
+    expect(result.newStatus).toBe('plan_approved');
+    await expectKept(taskId);
+    expect(redispatched).toEqual([]);
   });
 
-  test("runner's auto-approval: not approved, follow-up filed", async () => {
+  test("runner's auto-approval: no follow-up filed", async () => {
     const taskId = await seedTask();
     await seedBaseline(taskId);
     await writeWorkflowFile(taskId, 'plan', planOf(GROWN_FILES));
     const queue = { updateStatus: async () => null };
     expect(await settlePlanCreated(queue, { id: 1, taskId }, () => {})).toBe('continue');
-    await expectCarvedOut(taskId);
+    await expectKept(taskId);
   });
 
-  test("operator's approve-plan: not approved, follow-up filed", async () => {
+  test("operator's approve-plan: approved, no follow-up filed", async () => {
     const taskId = await seedTask();
     await seedBaseline(taskId);
     await writeWorkflowFile(taskId, 'plan', planOf(GROWN_FILES));
@@ -142,8 +140,8 @@ describe('a grown re-plan is carved out on every approval path (AC1)', () => {
       headers: { 'x-rapitas-source': 'operator' },
       set: { status: 200 },
     })) as { workflowStatus: string };
-    expect(res.workflowStatus).toBe('research_done');
-    await expectCarvedOut(taskId);
+    expect(res.workflowStatus).toBe('plan_approved');
+    await expectKept(taskId);
   });
 
   test('the first auto-approval records the baseline with its declared files', async () => {
