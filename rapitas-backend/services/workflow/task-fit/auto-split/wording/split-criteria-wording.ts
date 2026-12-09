@@ -36,8 +36,14 @@ const strings = (v: unknown): v is string[] =>
 // Scoped as a criteria write scopes it, so a reworded save is the same sentence.
 const keyOf = (text: string) => scopeTestCriteria([text])[0]!.replace(/\s+/g, '');
 
+// Neither side has a sentence the other lacks (reordering, whitespace).
+const sameSentences = (a: string[], b: string[]) =>
+  a.every((k) => b.includes(k)) && b.every((k) => a.includes(k));
+
 /**
- * The rewrite the latest criteria review proposed.
+ * The rewrite the latest criteria review proposed. A proposal made of the same
+ * sentences as the original is none (decided 2026-12-10): no sentence can be
+ * stale, and the record cannot say which side a part copied.
  *
  * @param db - Prisma client or transaction / 読み取り先
  * @param taskId - Task being split / 分割するタスク
@@ -60,6 +66,7 @@ export async function readCriteriaRewrite(
     return null;
   }
   if (meta?.verdict !== 'revise' || !strings(meta.original) || !strings(meta.proposed)) return null;
+  if (sameSentences(meta.original.map(keyOf), meta.proposed.map(keyOf))) return null;
   const replaces = Array.isArray(meta.replaces) ? meta.replaces : [];
   return {
     original: meta.original,
@@ -82,10 +89,8 @@ function wordingOf(keys: string[], original: string[], proposed: string[]): Word
 // A task whose criteria are exactly one wording settled on it, even when the
 // other wording contains all of them.
 function settledWording(now: string[], original: string[], proposed: string[]): Wording | null {
-  const is = (list: string[]) =>
-    now.every((k) => list.includes(k)) && list.every((k) => now.includes(k));
-  const isOriginal = is(original);
-  if (isOriginal !== is(proposed)) return isOriginal ? 'original' : 'proposed';
+  const isOriginal = sameSentences(now, original);
+  if (isOriginal !== sameSentences(now, proposed)) return isOriginal ? 'original' : 'proposed';
   return wordingOf(now, original, proposed);
 }
 

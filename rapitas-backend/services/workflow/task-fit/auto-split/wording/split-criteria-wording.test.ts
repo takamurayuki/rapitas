@@ -77,6 +77,38 @@ describe('reading the rewrite', () => {
   });
 });
 
+// Decided 2026-12-10: the same sentences on both sides are no rewrite, so
+// `replaces` never swaps them — the record cannot say which one a part copied.
+describe('a proposal with the same sentences as the original', () => {
+  // [name, original, proposed, parts as copied, criteria now]
+  type Row = [string, string[], string[], string[][], string[]];
+  const AB = ['A', 'B'];
+  const BA = ['B', 'A'];
+  const spaced = ['A x', 'B y'];
+  const joined = ['By', 'Ax'];
+  const rows: Row[] = [
+    ['reordered and adopted', AB, BA, [['A'], ['B']], BA],
+    ['reordered and kept', AB, BA, [['B'], ['A']], AB],
+    ['reordered with whitespace only, adopted', spaced, joined, [['A x'], ['B y']], joined],
+    ['reordered with whitespace only, kept', spaced, joined, [['Ax'], ['By']], spaced],
+    ['one sentence repeated', AB, ['A', 'A', 'B'], [['A'], ['B']], ['A', 'A', 'B']],
+  ];
+
+  it.each(rows)('%s: no rewrite', async (_name, original, proposed, copied, current) => {
+    const replaces = [[0], [1]];
+    const db = dbOf(record({ verdict: 'revise', original, proposed, replaces }));
+    const rewrite = await readCriteriaRewrite(db, 1);
+    expect(rewrite).toBeNull();
+    const parts = [part('a', copied[0]!), part('b', copied[1]!)];
+    expect(criteriaOf(alignPartsToWording(parts, current, rewrite))).toEqual(copied);
+  });
+
+  it('is still a rewrite when the proposal only adds a sentence', async () => {
+    const added = { verdict: 'revise', original: ['A'], proposed: ['A', 'B'], replaces: [[0], []] };
+    expect(await readCriteriaRewrite(dbOf(record(added)), 1)).not.toBeNull();
+  });
+});
+
 describe('aligning the parts', () => {
   it('follows one-to-many and many-to-one replacements', () => {
     const split: CriteriaRewrite = {
@@ -154,8 +186,6 @@ describe('a sentence both wordings share', () => {
     ['keep, parts copied the original', AB, BC, [['A'], ['B']], false, [['A'], ['B']]],
     ['keep, parts copied the proposal', AB, BC, [['B'], ['C']], false, [['A'], ['B']]],
     ['adopt, the shared one comes first', AB, BC, [['B'], ['A']], true, [['C'], ['B']]],
-    ['adopt, a reordering', AB, ['B', 'A'], [['A'], ['B']], true, [['A'], ['B']]],
-    ['keep, a reordering', AB, ['B', 'A'], [['A'], ['B']], false, [['A'], ['B']]],
     [
       'adopt, shared only by whitespace',
       ['A', 'B x'],
