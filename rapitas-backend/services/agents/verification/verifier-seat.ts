@@ -25,6 +25,7 @@ import type { UnknownReason } from './juror-unknown-reason';
 import { jurorTimeoutMs, recordJurorOutcome } from './juror-call';
 import { coolVendorAfterJurorFailure } from './juror-cli-cooldown';
 import { truncatePlan } from './verifier-material/excerpt';
+import { renderReportBodyReviewSection } from './report-body-review-section';
 
 const log = createLogger('verification:verifier-seat');
 
@@ -43,6 +44,8 @@ export function buildVerifierPrompt(p: {
   disputed: ReviewFinding[];
   /** collectVerifierMaterial() output; absent when nothing was collected. */
   material?: string;
+  /** Saved report body, the same section the reviewers got; null/blank leaves the prompt unchanged. */
+  reportBody?: string | null;
 }): string {
   const ac =
     p.acceptanceCriteria.length > 0
@@ -70,7 +73,7 @@ ${ac}
 
 ## 計画 (plan.md)
 ${truncatePlan(p.planContent)}
-
+${renderReportBodyReviewSection(p.reportBody)}
 ## 最終差分 (git diff)
 \`\`\`diff
 ${p.diffText}

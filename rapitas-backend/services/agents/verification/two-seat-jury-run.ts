@@ -35,6 +35,8 @@ export interface VerifierInputs {
   /** Source of the verifier's code excerpts; without it none are collected. */
   worktreePath?: string;
   changedFiles?: string[];
+  /** Saved report body shown to the verifier seat as reference material. */
+  reportBody?: string | null;
 }
 
 /** The composed result plus which seats were planned (verifier only when needed) and actually asked. */
