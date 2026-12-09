@@ -166,10 +166,20 @@ describe.each([
   });
 });
 
-test('ワークフロー無効モードの指示にも置換で埋めない指示が入る', async () => {
-  const { buildWorkflowDisabledSection } =
-    await import('../../routes/agents/execution/shared/instruction-workflow-disabled');
-  const section = buildWorkflowDisabledSection(1898);
-  expect(section).toContain('で埋めないでください');
-  expect(section).toContain("`$'`、`` $` ``、`$&` が特殊記号として展開され");
+// Goes through buildFullInstruction so that dropping the call, or its return value, fails here.
+test.each([
+  ['既定', {}],
+  ['enforceWorkflow=false', { enforceWorkflow: false }],
+  ['lightweight', { workflowMode: 'lightweight' }],
+] as const)('ワークフロー無効モードの指示にも置換で埋めない指示が入る (%s)', async (_, options) => {
+  const { buildFullInstruction } =
+    await import('../../routes/agents/execution/shared/instruction-builder');
+  const instruction = buildFullInstruction({
+    taskTitle: '置換',
+    taskId: 1898,
+    workflowDisabled: true,
+    ...options,
+  });
+  expect(instruction).toContain('で埋めないでください');
+  expect(instruction).toContain("`$'`、`` $` ``、`$&` が特殊記号として展開され");
 });
