@@ -9,7 +9,9 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 const mockPrisma = {
   workflowTransition: {
-    findFirst: mock(() => Promise.resolve(null as { cause: string; createdAt: Date } | null)),
+    findFirst: mock(() =>
+      Promise.resolve(null as { cause: string; createdAt: Date; metadata?: string } | null),
+    ),
   },
 };
 
@@ -52,5 +54,28 @@ describe('wasVerifyValidationFailureJustRecorded', () => {
 
   test('transition が無ければ false', async () => {
     expect(await wasVerifyValidationFailureJustRecorded(1)).toBe(false);
+  });
+
+  const holdRow = (ageMs: number, metadata: string) => ({
+    cause: 'verification_unverifiable_hold',
+    createdAt: new Date(Date.now() - ageMs),
+    metadata,
+  });
+  const HOLD = JSON.stringify({ holdKind: 'verify_test_count_unreadable' });
+
+  test('基盤の保留行は30分以内なら true（task 1890）', async () => {
+    mockPrisma.workflowTransition.findFirst.mockResolvedValue(holdRow(29 * 60_000, HOLD));
+    expect(await wasVerifyValidationFailureJustRecorded(1)).toBe(true);
+  });
+
+  test('30分を超えた基盤の保留行と、別の理由の未検証保留は false', async () => {
+    for (const row of [
+      holdRow(31 * 60_000, HOLD),
+      holdRow(0, JSON.stringify({ unverifiableChecks: ['runtime'] })),
+      holdRow(0, 'broken'),
+    ]) {
+      mockPrisma.workflowTransition.findFirst.mockResolvedValue(row);
+      expect(await wasVerifyValidationFailureJustRecorded(1)).toBe(false);
+    }
   });
 });

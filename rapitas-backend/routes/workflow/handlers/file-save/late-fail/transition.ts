@@ -24,9 +24,12 @@ const FALLBACK_SUMMARY = '合格の保存後に、不合格の verify.md が提�
 
 /**
  * The summary of the rejection, for the repair feedback: the validator's, or the
- * stated verdict when no claim can be read.
+ * stated verdict when no claim can be read. Carries the validator's hold mark.
  */
-async function rejectionSummary(taskId: number, content: string): Promise<string> {
+async function rejectionSummary(
+  taskId: number,
+  content: string,
+): Promise<{ summary: string; infrastructureHold?: { checks: string[] } }> {
   try {
     // NOTE: such a report was admitted on its wording; the validator would only say
     // "claim missing", and the repair classifier would then drop a real failure.
@@ -38,7 +41,7 @@ async function rejectionSummary(taskId: number, content: string): Promise<string
     if (parseVerifyClaim(own).kind !== 'ok') {
       const { NONPASSING_VERDICT_SUMMARY, quoteNonpassingRows } =
         await import('../../../../../services/workflow/phase-output-validator-sections');
-      return NONPASSING_VERDICT_SUMMARY + quoteNonpassingRows(content);
+      return { summary: NONPASSING_VERDICT_SUMMARY + quoteNonpassingRows(content) };
     }
     const { validateVerify } =
       await import('../../../../../services/workflow/phase-output-validator');
@@ -51,10 +54,10 @@ async function rejectionSummary(taskId: number, content: string): Promise<string
       await loadPlanContentForVerify(taskId),
       await loadMeasuredVerification(taskId, own),
     );
-    return verdict.ok ? FALLBACK_SUMMARY : verdict.summary;
+    return verdict.ok ? { summary: FALLBACK_SUMMARY } : verdict;
   } catch (err) {
     log.warn({ err, taskId }, '[Workflow] Late-fail summary unavailable');
-    return FALLBACK_SUMMARY;
+    return { summary: FALLBACK_SUMMARY };
   }
 }
 
@@ -107,9 +110,7 @@ export async function runLateFailTransition(
       await notifyHeld(taskId, 'レビュー保留中');
       return {};
     }
-    const { attemptVerifyRepair } =
-      await import('../../../../../services/workflow/verify-self-repair');
-    const summary = await rejectionSummary(taskId, savedContent);
+    const { summary, infrastructureHold } = await rejectionSummary(taskId, savedContent);
     // NOTE: The admission may come while the passing save is still under review
     // at in_progress (task 1687), so the bounce starts from the status the
     // admission was recorded at — never the live one: a second, concurrent
@@ -120,6 +121,23 @@ export async function runLateFailTransition(
       select: { toStatus: true },
     });
     const fromStatus = admitted?.toStatus ?? 'verify_done';
+    if (infrastructureHold) {
+      // Task 1890: held, not bounced; the admission row keeps the merge stopped.
+      const { holdForVerifyInfrastructure } =
+        await import('../../../../../services/workflow/verify-infrastructure-hold-write');
+      await holdForVerifyInfrastructure({
+        taskId,
+        expectedWorkflowStatus: fromStatus,
+        summary,
+        checks: infrastructureHold.checks,
+        actor: 'system',
+        source: 'late-fail-transition',
+      });
+      await notifyHeld(taskId, '検証の基盤の問題でテストの成功件数を読めない');
+      return {};
+    }
+    const { attemptVerifyRepair } =
+      await import('../../../../../services/workflow/verify-self-repair');
     const repair = await attemptVerifyRepair(taskId, fromStatus, summary, savedContent);
     if (repair.bounced && repair.newStatus) {
       await requeueLateFailRepair(taskId, repair.newStatus);
