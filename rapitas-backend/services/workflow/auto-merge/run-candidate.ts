@@ -20,6 +20,7 @@ import {
 } from './candidate-memo';
 import { readPrSnapshot, type PrSnapshot } from './pr-snapshot';
 import { invalidateOriginFetch } from '../../scheduling/origin-fetch/origin-fetch-owner';
+import { notifyAutoRunWake } from '../auto-run/wake/auto-run-wake';
 import type { Verdict } from './process-candidate';
 
 /** Injectable collaborators (tests). */
@@ -112,6 +113,7 @@ export async function runCandidate(
   if (verdict === 'clear') {
     forgetCandidate(key);
     invalidateOriginFetch();
+    notifyAutoRunWake('merge_completed'); // a landed merge may unblock the next task
     return;
   }
   if (verdict === 'error') {

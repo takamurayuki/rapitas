@@ -147,6 +147,7 @@ mock.module('../task/task-resolver', () => ({
 }));
 
 const { WorkflowQueueService } = await import('./workflow-queue');
+const { onAutoRunWake, resetAutoRunWake } = await import('./auto-run/wake/auto-run-wake');
 
 function resetPrisma(): void {
   prismaMock.workflowQueueItem.findFirst.mockReset().mockResolvedValue(null);
@@ -344,6 +345,37 @@ describe('WorkflowQueueService.enqueue', () => {
       'Task 10 is already in the queue (status: running)',
     );
     expect(prismaMock.workflowQueueItem.create).not.toHaveBeenCalled();
+  });
+
+  test('enqueue 成功はテーマ選定を起こし、重複エラーでは起こさない', async () => {
+    resetAutoRunWake();
+    const reasons: string[] = [];
+    onAutoRunWake((r) => reasons.push(r));
+    const svc = new WorkflowQueueService();
+    resolveTaskWorkflowStateMock.mockResolvedValueOnce({
+      id: 10,
+      status: 'in-progress',
+      workflowStatus: 'research_done',
+      workflowMode: 'standard',
+      parentId: null,
+    });
+    prismaMock.workflowQueueItem.findFirst.mockResolvedValueOnce(row({ status: 'running' }));
+    await expect(svc.enqueue({ taskId: 10 })).rejects.toThrow();
+    expect(reasons).toEqual([]);
+
+    resolveTaskWorkflowStateMock.mockResolvedValueOnce({
+      id: 10,
+      status: 'in-progress',
+      workflowStatus: 'research_done',
+      workflowMode: 'standard',
+      parentId: null,
+    });
+    prismaMock.workflowQueueItem.create.mockResolvedValueOnce(
+      row({ currentPhase: 'research_done' }),
+    );
+    await svc.enqueue({ taskId: 10 });
+    expect(reasons).toEqual(['queue_changed']);
+    resetAutoRunWake();
   });
 
   test('正常系 → デフォルト priority=50, dependencies=[] で作成すること', async () => {

@@ -124,6 +124,7 @@ mock.module('../task/task-resolver', () => ({
 }));
 
 const { WorkflowQueueService } = await import('./workflow-queue');
+const { onAutoRunWake, resetAutoRunWake } = await import('./auto-run/wake/auto-run-wake');
 
 function resetPrisma(): void {
   prismaMock.workflowQueueItem.findFirst.mockReset().mockResolvedValue(null);
@@ -167,6 +168,19 @@ beforeEach(() => {
 });
 
 describe('WorkflowQueueService.updateStatus', () => {
+  test('状態更新はテーマ選定を起こす（60秒の確認を待たない）', async () => {
+    resetAutoRunWake();
+    const reasons: string[] = [];
+    onAutoRunWake((r) => reasons.push(r));
+    const svc = new WorkflowQueueService();
+    prismaMock.workflowQueueItem.update.mockResolvedValueOnce(row({ status: 'completed' }));
+
+    await svc.updateStatus(1, 'completed');
+
+    expect(reasons).toEqual(['queue_changed']);
+    resetAutoRunWake();
+  });
+
   test('status=completed の場合 → completedAt を設定すること', async () => {
     const svc = new WorkflowQueueService();
     prismaMock.workflowQueueItem.update.mockResolvedValueOnce(row({ status: 'completed' }));

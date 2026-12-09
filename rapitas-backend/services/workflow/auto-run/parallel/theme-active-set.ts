@@ -7,6 +7,7 @@
  * only its own slot. 単独実行も対象タスクIDを条件に解放する。
  * Not responsible for choosing companions (see companion-selection).
  */
+import { notifyAutoRunWake } from '../wake/auto-run-wake';
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 // NOTE: namespace import on purpose — tests mock theme-auto-run-service with
@@ -225,11 +226,15 @@ export async function releaseThemeSlot(
           ...(set.readable ? { companionTasksJson: set.raw } : {}),
           ...(expectedStatus ? { status: { in: [expectedStatus] } } : {}),
         };
-        if (await casUpdate(prisma, where, data)) return next ? 'promoted' : 'head_removed';
+        if (await casUpdate(prisma, where, data)) {
+          notifyAutoRunWake('slot_released');
+          return next ? 'promoted' : 'head_removed';
+        }
       } else if (!expectedStatus && set.companions.some((c) => c.taskId === taskId)) {
         const rest = set.companions.filter((c) => c.taskId !== taskId);
         const data = { companionTasksJson: serializeCompanions(rest), ...bookkeeping(kind, error) };
         if (await casUpdate(prisma, { themeId, companionTasksJson: set.raw }, data)) {
+          notifyAutoRunWake('slot_released');
           return 'companion_removed';
         }
       } else {

@@ -4,6 +4,7 @@
  * Dequeues tasks and executes each workflow phase asynchronously.
  * Uses the existing WorkflowOrchestrator for phase progression.
  */
+import { notifyAutoRunWake } from './auto-run/wake/auto-run-wake';
 import { createLogger } from '../../config/logger';
 import { WorkflowQueueService, type QueueItem } from './workflow-queue';
 import { WorkflowOrchestrator } from './workflow-orchestrator';
@@ -236,6 +237,7 @@ export class WorkflowRunner {
       const key = staleActive.executionKey(execution.queueItemId, execution.claimedAt);
       if (this.activeExecutions.get(key) === execution) this.activeExecutions.delete(key);
       this.processedTotal++;
+      notifyAutoRunWake('execution_finished'); // the theme can pick its next task now, not in 60 s
     }
   }
 

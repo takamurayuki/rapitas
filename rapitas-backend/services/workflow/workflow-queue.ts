@@ -16,6 +16,7 @@ import { mapToQueueItem } from './queue-item-mapper';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { logCycleEvent } from '../observability';
 import type { QueueItem, EnqueueOptions, QueueState } from './workflow-queue.types';
+import { notifyAutoRunWake } from './auto-run/wake/auto-run-wake';
 
 export type { QueueItem, EnqueueOptions, QueueState } from './workflow-queue.types';
 export { isTaskTerminalForQueue } from './queue-terminal-task-guard';
@@ -117,6 +118,7 @@ export class WorkflowQueueService {
     });
 
     log.info(`[WorkflowQueue] Enqueued task ${taskId} with priority ${priority}`);
+    notifyAutoRunWake('queue_changed');
     return mapToQueueItem(item);
   }
 
@@ -198,6 +200,7 @@ export class WorkflowQueueService {
       where: { id: itemId },
       data,
     });
+    notifyAutoRunWake('queue_changed');
     return mapToQueueItem(updated);
   }
 
