@@ -58,6 +58,15 @@ mock.module('../communication/notification-service', () => ({
   notifyTaskCompleted: mock(() => Promise.resolve()),
 }));
 
+// Every runtime export is mirrored (see NOTE above).
+const mockRunBounceWeeklyJob = mock(() => Promise.resolve(1));
+mock.module('../reporting/bounce-weekly/weekly-report-service', () => ({
+  REPORT_TYPE: 'bounce_weekly_report',
+  runBounceWeeklyJob: mockRunBounceWeeklyJob,
+  generateWeeklyReport: mock(() => Promise.resolve(true)),
+  getWeeklyReport: mock(() => Promise.resolve(null)),
+}));
+
 const { runBacklogJobNow } = await import('./backlog-scheduler');
 
 interface NotificationArg {
@@ -178,6 +187,15 @@ describe('runBacklogJobNow (scheduled)', () => {
     );
     expect(mockCreateNotification).not.toHaveBeenCalled();
     expect(mockMarkScheduleRun).not.toHaveBeenCalled();
+  });
+});
+
+describe('bounce_weekly', () => {
+  test('scheduled bounce_weekly calls the weekly job', async () => {
+    const count = await runBacklogJobNow('bounce_weekly', undefined, { source: 'scheduled' });
+
+    expect(count).toBe(1);
+    expect(mockRunBounceWeeklyJob).toHaveBeenCalledTimes(1);
   });
 });
 
