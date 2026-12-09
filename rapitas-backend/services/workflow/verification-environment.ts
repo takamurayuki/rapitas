@@ -195,6 +195,49 @@ export const environmentProbes: Record<
   },
 };
 
+/** What an environment is made of: the overall id and one hash per component. */
+export interface EnvironmentSnapshot {
+  id: string;
+  /** Component name to sha256 of its value; never the raw value (env holds secrets). */
+  parts: Record<string, string>;
+}
+
+/**
+ * Identify the environment a verification of this worktree would run in, and
+ * which components it is made of.
+ *
+ * NOTE: `id` is built from exactly the same input as before the per-component
+ * hashes existed, so every earlier pass stays reusable.
+ *
+ * @param taskId - Task being verified / 対象タスクID
+ * @param worktreePath - The task's worktree / worktreeパス
+ * @returns The id and per-component hashes, or null when any part cannot be identified / 識別子と要素別ハッシュ、取れなければ null
+ */
+export async function computeEnvironmentSnapshot(
+  taskId: number,
+  worktreePath: string,
+): Promise<EnvironmentSnapshot | null> {
+  const parts: Array<[string, string]> = [];
+  const hashes: Record<string, string> = {};
+  let listed: Promise<string[]> | undefined;
+  const projects = () => (listed ??= toolHost.listProjectDirs(worktreePath));
+  for (const [component, probe] of Object.entries(environmentProbes)) {
+    try {
+      const value = await probe(taskId, worktreePath, projects);
+      if (value === null) {
+        log.warn({ taskId, component }, '[verification-environment] component unidentified');
+        return null;
+      }
+      parts.push([component, value]);
+      hashes[component] = sha(value);
+    } catch (err) {
+      log.warn({ err, taskId, component }, '[verification-environment] component unavailable');
+      return null;
+    }
+  }
+  return { id: sha(JSON.stringify(parts)), parts: hashes };
+}
+
 /**
  * Identify the environment a verification of this worktree would run in.
  *
@@ -206,21 +249,5 @@ export async function computeEnvironmentId(
   taskId: number,
   worktreePath: string,
 ): Promise<string | null> {
-  const parts: Array<[string, string]> = [];
-  let listed: Promise<string[]> | undefined;
-  const projects = () => (listed ??= toolHost.listProjectDirs(worktreePath));
-  for (const [component, probe] of Object.entries(environmentProbes)) {
-    try {
-      const value = await probe(taskId, worktreePath, projects);
-      if (value === null) {
-        log.warn({ taskId, component }, '[verification-environment] component unidentified');
-        return null;
-      }
-      parts.push([component, value]);
-    } catch (err) {
-      log.warn({ err, taskId, component }, '[verification-environment] component unavailable');
-      return null;
-    }
-  }
-  return sha(JSON.stringify(parts));
+  return (await computeEnvironmentSnapshot(taskId, worktreePath))?.id ?? null;
 }
