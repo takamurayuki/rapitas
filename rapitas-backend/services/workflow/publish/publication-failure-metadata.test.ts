@@ -111,6 +111,7 @@ mock.module('../verify-gate-finalize', () => ({
   settleBehindHttpReview: async (_id: number, status: string) => ({ proceed: true, status }),
   finalizeReviewedVerify: async () => {},
   asPhaseStatus: (status: string) => status,
+  yieldToOverridePublish: async () => null,
 }));
 mock.module('../verify-self-repair', () => ({ hasFreshVerifyRejection: async () => false }));
 mock.module('../requirement-replan-service', () => ({

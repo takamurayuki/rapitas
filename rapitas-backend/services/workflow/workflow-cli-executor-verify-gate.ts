@@ -62,7 +62,7 @@ export async function resolveVerifyPhaseStatus(params: {
   let phaseStatus: WorkflowAdvanceResult['status'];
   if (params.currentWfStatus === 'completed') return 'completed';
   // Task 1687: wait for an HTTP review of the same verify.md; it owns the outcome unless deferred.
-  const behind = await finalizeStep.settleBehindHttpReview(taskId, params.currentWfStatus);
+  const behind = await finalizeStep.settleBehindHttpReview(taskId, params.currentWfStatus, session);
   if (!behind.proceed) return finalizeStep.asPhaseStatus(behind.status);
   const currentWfStatus = behind.status;
   const stopAt = finalizeStep.asPhaseStatus(currentWfStatus); // holds stay here (task 1687)
@@ -128,6 +128,7 @@ export async function resolveVerifyPhaseStatus(params: {
       source: 'cli_epilogue' as const,
       sessionId: session.id,
       phase: 'after_run' as const,
+      baseline: behind.baseline,
     };
     const receipt = replan.completionReceipt;
     if (receipt?.review?.verdict.kind === 'no_mismatch' || validation.zeroDiffClaim) {
@@ -207,6 +208,8 @@ export async function resolveVerifyPhaseStatus(params: {
         if (!replan.completionReceipt) throw new Error('Missing server completion review receipt');
         const { assertReviewedTaskCurrent } = await import('./requirement-replan-commit');
         await assertReviewedTaskCurrent(prisma, replan.completionReceipt);
+        const taken = await finalizeStep.yieldToOverridePublish(taskId, session, currentWfStatus);
+        if (taken !== null) return finalizeStep.asPhaseStatus(taken);
         const acpr = await performAutoCommitAndPR(
           taskId,
           typeof fileContent === 'string' ? fileContent : '',
