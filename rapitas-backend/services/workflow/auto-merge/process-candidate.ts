@@ -19,6 +19,7 @@ import { canContinueAutoMerge } from '../auto-merge-task-guard';
 import { evaluatePreMergeGate, RATCHET_CHECK_NAME } from '../auto-merge-premerge-gate';
 import { readyPullRequest } from '../../agents/orchestrator/git-operations/pr/pr-draft-ops';
 import { resolveDraftHold } from '../auto-merge-draft-promotion';
+import { forgetHead } from '../auto-merge-head-watch';
 import { handlePendingTimeout } from '../auto-merge-pending-timeout';
 import { handleGreenPr, handleMergeConflict, mark } from '../auto-merge-steps';
 import { recordAutoMergeHold } from '../auto-merge-steps/hold-record';
@@ -164,6 +165,7 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   }
 
   if (state === 'pass') {
+    forgetHead(c.taskId); // the CI wait is over; a later wait starts from a fresh observation
     const outcome = await handleGreenPr(c, tryHandleConflict);
     // Only a real completion/merge clears the memo; a hold or failure must not look finished.
     // PR mode completes the task without merging, so nothing landed to announce or fetch.

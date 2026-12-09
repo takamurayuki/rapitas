@@ -179,6 +179,10 @@ services/workflow/quality-gates-definition.test.ts
 services/workflow/auto-merge-checks.fail-closed.test.ts
 services/workflow/auto-merge-checks.test.ts
 services/workflow/auto-merge-checks.readers.test.ts
+services/workflow/auto-merge-pending-probe.test.ts
+services/workflow/auto-merge-head-watch.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick-conflict-wait.test.ts
+services/workflow/auto-merge-pending-conflict-tick.test.ts
 services/workflow/pre-pr-base-sync-caches.test.ts
 services/workflow/verify-post-save-wait.test.ts
 services/workflow/verify-post-save-wait.loop.test.ts
