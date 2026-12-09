@@ -17,6 +17,7 @@ import { parseCompanions } from '../workflow/auto-run/parallel/companion-json';
 import { AWAITING_REQUIRED_MERGE_CAUSE, isCiWaitTask } from '../workflow/awaiting-ci';
 import { NOT_CI_WAIT_SKIPPED } from '../workflow/record-only-causes';
 import { attachCiRepairHold, type CiRepairHold } from './ci-repair-hold-status';
+import { attachApprovalWaitStatus } from './approval-wait-status';
 import { loadNextUpWaits, type NextUpWaitReason } from './next-up-wait-reason';
 import { attachPublicationStage } from './publication-stage-status';
 import type { CardStage } from '../workflow/verify-stage/card-stage';
@@ -47,7 +48,7 @@ export interface TaskLikeForAutoRunCardStatus {
   autoRunAwaitingCi?: boolean;
   /** Set while parked for a CI repair (task 1554); the three pick flags are then false. */
   autoRunCiRepairHold?: CiRepairHold | null;
-  /** Why a picked task has not started (null unless autoRunCurrent and not executing). */
+  /** Why a picked task has not started; an approval wait is set even without a slot. */
   autoRunWaitReason?: NextUpWaitReason | null;
   /** The post-verify step running right now, or null. */
   publicationStage?: CardStage | null;
@@ -216,7 +217,10 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
   // Before the theme gate: manual and paused-theme publications run too.
   await attachPublicationStage(prisma, tasks);
   const themeIds = [...new Set(collectThemeIds(tasks))];
-  if (themeIds.length === 0) return tasks;
+  if (themeIds.length === 0) {
+    await attachApprovalWaitStatus(prisma, tasks);
+    return tasks;
+  }
 
   // NOTE: no `select` — companionTasksJson (task 1552) is pending client regeneration.
   const autoRuns = (await prisma.themeAutoRun.findMany({
@@ -276,6 +280,8 @@ export async function attachAutoRunCardStatus<T extends TaskLikeForAutoRunCardSt
     }
   };
   apply(tasks);
+  // After apply: a parked approval wait holds no slot, so apply() cleared its reason.
+  await attachApprovalWaitStatus(prisma, tasks);
 
   return tasks;
 }

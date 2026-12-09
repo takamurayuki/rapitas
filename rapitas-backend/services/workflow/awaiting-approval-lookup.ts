@@ -9,15 +9,15 @@
 // route tests mock '../../config' and must not fall through to a real database.
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
-import { parseParkResult } from './auto-run/parallel/parked-mark';
+import {
+  approvalWaitSince,
+  FORBIDDEN_CHANGE_HOLD_CAUSE,
+  GROWTH_HOLD_CAUSE,
+} from './approval-wait-since';
 
 const log = createLogger('awaiting-approval-lookup');
 
-// NOTE: mirror PLAN_GROWTH_HOLD_CAUSE (plan-growth-gate.ts) and PLAN_FORBIDDEN_CHANGE_HOLD_CAUSE
-// (forbidden-change-plan-hold.ts). Not imported: those modules pull in heavy dependencies. The
-// test pins the equality.
-export const GROWTH_HOLD_CAUSE = 'plan_growth_hold';
-export const FORBIDDEN_CHANGE_HOLD_CAUSE = 'plan_forbidden_change_hold';
+export { FORBIDDEN_CHANGE_HOLD_CAUSE, GROWTH_HOLD_CAUSE };
 
 const REJECTED_CAUSE = 'manual_plan_rejected';
 const APPROVED_CAUSE = 'manual_plan_approved';
@@ -85,14 +85,6 @@ function reasonFrom(rows: ReasonRow[]): Pick<AwaitingApprovalEntry, 'cause' | 'd
   return { cause: 'manual_approval', detail: null };
 }
 
-/** When the wait on this item began, or null when the item is not an approval wait. */
-function waitSince(item: OpenItem | undefined): string | null {
-  if (item?.status === 'waiting_approval') return item.updatedAt.toISOString();
-  if (item?.status !== 'queued') return null;
-  const mark = parseParkResult(item.result);
-  return mark?.kind === 'approval' ? mark.since : null;
-}
-
 /**
  * Read the approval waits, oldest first.
  *
@@ -121,7 +113,7 @@ export async function readAwaitingApproval(themeId?: number): Promise<AwaitingAp
   });
   // The newest open item decides, as parkApprovalWait reads it.
   const waiting = tasks.flatMap((task) => {
-    const since = waitSince(items.find((i) => i.taskId === task.id));
+    const since = approvalWaitSince(items.find((i) => i.taskId === task.id));
     return since === null ? [] : [{ taskId: task.id, title: task.title, since }];
   });
   if (waiting.length === 0) return [];

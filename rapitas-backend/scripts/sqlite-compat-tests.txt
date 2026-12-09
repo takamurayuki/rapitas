@@ -199,3 +199,6 @@ services/workflow/plan-decision/carve-out-replay.sqlite.test.ts
 services/workflow/plan-growth/plan-growth-kept.test.ts
 # Task 1886: environment component hashes round-trip through a real TimelineEvent row.
 services/workflow/verification-job-environment.sqlite.test.ts
+
+# Approval waits read amber in GET /tasks with or without a theme slot (task 1896).
+services/task/auto-run-card-status.approval-wait.sqlite.test.ts
