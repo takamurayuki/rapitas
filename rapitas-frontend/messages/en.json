@@ -7633,5 +7633,39 @@
     "changed": "It had changed, so the list was reloaded.",
     "invalid": "This text cannot be saved. Use 1-200 characters and no secrets.",
     "failed": "That did not work. Please try again."
+  },
+  "ciRepairRound": {
+    "heading": "A CI repair round is open",
+    "failedChecks": "Failed checks",
+    "failedUnknown": "The failed checks could not be read from the record",
+    "waitHeading": "Why the round is open",
+    "waitParked": "Parked until the CI repair of task #{taskId} finishes",
+    "waitParkedUnknown": "Parked until another task's CI repair finishes",
+    "waitStalePrMerged": "The reservation was cancelled because the PR is already merged",
+    "waitStaleHeadChanged": "The reservation was cancelled because the PR head changed",
+    "waitStaleUnconfirmed": "The reservation was cancelled because the PR state could not be confirmed",
+    "waitPublishFailed": "Stopped because publishing the fix failed",
+    "waitPublishFailedWith": "Stopped because publishing the fix failed ({outcome})",
+    "cta": "Close the CI repair round",
+    "title": "Close the CI repair round",
+    "intro": "Closing returns the task to the normal merge flow (waiting for merge). The endpoint does not verify the checks.",
+    "reason": "Reason for closing (required)",
+    "reasonPlaceholder": "e.g. Fixed one word in the docs and all required checks are green",
+    "submit": "Close round",
+    "submitting": "Closing...",
+    "closedNotice": "The round was closed. The task is back to waiting for merge.",
+    "error": {
+      "forbidden": "The request was not accepted as a person's action.",
+      "invalidReason": "Enter a reason.",
+      "not_found": "The task was not found.",
+      "not_in_round": "The CI repair round is already closed. Reload the page.",
+      "status_ineligible": "A round cannot be closed in this task's state (for example, already completed).",
+      "task_changed": "The task changed in the meantime. Reload and try again.",
+      "queue_changed": "The run reservation changed in the meantime. Reload and try again.",
+      "round_unreadable": "The round record could not be read. Try again later.",
+      "write_failed": "Writing failed. Try again later.",
+      "unknown": "The round could not be closed.",
+      "network": "The request failed. Check the connection and try again."
+    }
   }
 }

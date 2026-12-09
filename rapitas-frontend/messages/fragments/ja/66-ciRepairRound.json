@@ -1,0 +1,36 @@
+{
+  "ciRepairRound": {
+    "heading": "CI の修正の回が開いています",
+    "failedChecks": "落ちた検査",
+    "failedUnknown": "落ちた検査は記録から読み取れませんでした",
+    "waitHeading": "回が開いている理由",
+    "waitParked": "別タスク #{taskId} の CI 修正の完了を待って駐機中です",
+    "waitParkedUnknown": "別タスクの CI 修正の完了を待って駐機中です",
+    "waitStalePrMerged": "PR がマージ済みのため、予約を取り消しました",
+    "waitStaleHeadChanged": "PR の先頭が変わったため、予約を取り消しました",
+    "waitStaleUnconfirmed": "PR の状態を確認できないため、予約を取り消しました",
+    "waitPublishFailed": "修正の公開に失敗して止まっています",
+    "waitPublishFailedWith": "修正の公開に失敗して止まっています（{outcome}）",
+    "cta": "CI の修正の回を閉じる",
+    "title": "CI の修正の回を閉じる",
+    "intro": "回を閉じると、通常のマージの流れ（マージ待ち）に戻ります。検査の結果は窓口では確かめません。",
+    "reason": "閉じる理由（必須）",
+    "reasonPlaceholder": "例: 文書の1語を直し、必須の検査がすべて緑になった",
+    "submit": "閉じる",
+    "submitting": "閉じています...",
+    "closedNotice": "回を閉じました。マージ待ちに戻りました。",
+    "error": {
+      "forbidden": "人の操作として受け付けられませんでした。",
+      "invalidReason": "理由を入力してください。",
+      "not_found": "タスクが見つかりません。",
+      "not_in_round": "CI の修正の回はすでに閉じています。画面を更新してください。",
+      "status_ineligible": "このタスクの状態では回を閉じられません（完了済みなど）。",
+      "task_changed": "操作の間にタスクの状態が変わりました。画面を更新してやり直してください。",
+      "queue_changed": "操作の間に実行の予約が変わりました。画面を更新してやり直してください。",
+      "round_unreadable": "回の記録を読み取れませんでした。しばらくしてからやり直してください。",
+      "write_failed": "書き込みに失敗しました。しばらくしてからやり直してください。",
+      "unknown": "回を閉じられませんでした。",
+      "network": "通信に失敗しました。接続を確かめてやり直してください。"
+    }
+  }
+}

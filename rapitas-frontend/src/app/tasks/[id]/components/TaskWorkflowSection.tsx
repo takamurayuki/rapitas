@@ -19,7 +19,7 @@ import { useWorkflowDisabledToggle } from '../hooks/useWorkflowDisabledToggle';
 import { useBlockedCauseLabel } from '../hooks/useBlockedCauseLabel';
 import { useCriticRejection } from '../hooks/useCriticRejection';
 import CriticRejectionBanner from './workflow-section/CriticRejectionBanner';
-import CiRepairHoldBanner from './workflow-section/CiRepairHoldBanner';
+import CiRepairRoundPanel from './workflow-section/CiRepairRoundPanel';
 import ProtectedPrApprovalBanner from './workflow-section/ProtectedPrApprovalBanner';
 import WorkflowModeChip from './workflow-section/WorkflowModeChip';
 
@@ -235,7 +235,7 @@ export default function TaskWorkflowSection({
         </div>
       </div>
 
-      <CiRepairHoldBanner key={taskId} taskId={taskId} hold={task?.autoRunCiRepairHold} />
+      <CiRepairRoundPanel key={taskId} taskId={taskId} task={task} onTaskUpdated={onTaskUpdated} />
       <ProtectedPrApprovalBanner key={`pr-approval-${taskId}`} taskId={taskId} />
 
       <WorkflowViewer
