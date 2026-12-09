@@ -15,6 +15,8 @@
  * whose report names two or more independent purposes is split by purpose
  * without a question (#1614, task-fit/auto-split/); after a rewrite or design
  * question the split waits for the answer, so it carries the rewritten criteria.
+ * A PR conflict-resolution task gets no size check or split (#1856): the files
+ * it merges are not its size, and it leaves no diff that could be divided.
  *
  * Every review is recorded as `criteria_reviewed` with its finding kinds,
  * the evidence for moving a kind into the rule layer (criteria-autofix.ts).
@@ -25,6 +27,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { writeWorkflowFile } from './workflow-file-utils';
+import { isConflictResolutionTask } from '../github/conflict-task-identity';
 import { recordTransition } from './transition-recorder';
 import { notifyIntakeQuestionPending } from '../communication/notification-service';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
@@ -43,6 +46,7 @@ import {
 import { judgeAutoSplit } from './task-fit/auto-split/task-fit-split-judge';
 import {
   applyDeferredAnswer,
+  recordTaskFitExempt,
   recordTaskFitJudgement as recordJudgement,
   settleByPurpose,
 } from './task-fit/auto-split/task-fit-settle';
@@ -67,6 +71,7 @@ type Row = {
   acceptanceCriteria: unknown;
   autoCreatedFromBacklog?: boolean | null;
   agentGenerated?: boolean | null;
+  githubPrId?: number | null;
   theme: { isDevelopment: boolean } | null;
 };
 
@@ -103,7 +108,8 @@ export async function settleCriteriaFromResearch(
     const revise = review?.verdict === 'revise' ? review : null;
     const system = row.autoCreatedFromBacklog === true || row.agentGenerated === true;
     const fit = extractTaskFit(researchMd);
-    const auto = fit ? await judgeAutoSplit(taskId, row.description, fit) : null;
+    const exempt = isConflictResolutionTask(row);
+    const auto = fit && !exempt ? await judgeAutoSplit(taskId, row.description, fit) : null;
     if (fit && auto && auto.decision.action !== 'legacy') {
       return await settleByPurpose(
         { taskId, fit, auto, revise: revise !== null, system },
@@ -125,30 +131,37 @@ export async function settleCriteriaFromResearch(
     // without purposes is judged by its declared files here: no plan stage
     // will ever judge it. The older size question then gives way to that check.
     const fileFitMod = await import('./task-fit/file-split/research-file-fit');
-    const fileFit = await fileFitMod.resolveResearchFileFit({
-      researchMd,
-      fit,
-      workflowMode: row.workflowMode,
-    });
+    const fileFit = exempt
+      ? null
+      : await fileFitMod.resolveResearchFileFit({
+          researchMd,
+          fit,
+          workflowMode: row.workflowMode,
+        });
     const byFiles = async () => {
       if (!fileFit) return false;
       const { settleResearchByFiles } = await import('./task-fit/file-split/file-split-settle');
       return settleResearchByFiles(taskId, fileFit);
     };
     const stoppedFit = fit && judgeTaskFit(fit).stop ? fit : null;
+    const note = (when: 'stopped' | 'adopted', unresolved: string[] = []) =>
+      exempt
+        ? recordTaskFitExempt(taskId, fit, unresolved)
+        : recordJudgement(taskId, fit, when, unresolved);
     if (system) {
       if (revise) await adopt(row, criteria, revise);
       const unresolved = stoppedFit ? await adoptTaskFitRecommendations(taskId, stoppedFit) : [];
-      await recordJudgement(taskId, fit, 'adopted', unresolved);
+      await note('adopted', unresolved);
       return await byFiles();
     }
-    await recordJudgement(taskId, fit, 'stopped');
-    const fitAsk = fileFit
-      ? fileFitMod.designOnlyQuestions(stoppedFit)
-      : stoppedFit && {
-          shown: taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit)),
-          stored: { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions },
-        };
+    await note('stopped');
+    const fitAsk =
+      fileFit || exempt
+        ? fileFitMod.designOnlyQuestions(stoppedFit)
+        : stoppedFit && {
+            shown: taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit)),
+            stored: { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions },
+          };
     if (!revise && !fitAsk) return await byFiles();
     const shown = fitAsk?.shown ?? { sections: [], questions: [] };
     await ask(row, criteria, revise, shown, fitAsk?.stored ?? null, listOpenItems(researchMd), {
