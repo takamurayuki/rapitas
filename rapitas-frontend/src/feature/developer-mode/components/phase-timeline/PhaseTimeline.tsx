@@ -24,6 +24,7 @@ import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
 import { ExecutionErrorCard } from './ExecutionErrorCard';
+import { currentRunTail } from './live-tail';
 import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
 const POLL_INTERVAL_MS = 5000;
@@ -50,7 +51,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
   // Localizes machine log lines in the flat fallback views (same translator
   // the pane uses — keeps bubble language uniform).
   const tLog = useTranslations('devMode.logTransformer');
-  const { phases, taskStatus, plannedMode, loading, refetch } = usePhaseTimeline(taskId);
+  const { phases, taskStatus, plannedMode, awaitingCi, loading, refetch } =
+    usePhaseTimeline(taskId);
   const [filterWarnOnly, setFilterWarnOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -115,15 +117,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
     return null;
   }, [phases]);
 
-  // Real-time tail for the CURRENT execution: the raw SSE stream spans the
-  // whole session, so slice from the last start banner (each execution —
-  // including repair retries — emits its own).
-  const liveTail = useMemo(() => {
-    for (let i = liveLogs.length - 1; i >= 0; i--) {
-      if (liveLogs[i].includes('Starting execution')) return liveLogs.slice(i);
-    }
-    return liveLogs;
-  }, [liveLogs]);
+  // Real-time tail for the CURRENT execution.
+  const liveTail = useMemo(() => currentRunTail(liveLogs), [liveLogs]);
 
   // Auto-follow: select the running phase (or the last phase with data) while
   // the user hasn't navigated manually.
@@ -206,7 +201,10 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
 
   // Header badge from TASK status: 進行中 until every flow is done — a phase
   // finishing must not flip the badge to 完了 (operator feedback).
-  const effectiveStatus = taskStatus ? normalizedStatus : runningPhase ? 'in_progress' : 'done';
+  const reported = taskStatus ? normalizedStatus : runningPhase ? 'in_progress' : 'done';
+  // A CI wait stays in-progress with nobody working; say what it waits for.
+  const waitingOnCi = awaitingCi && !runningPhase && reported === 'in_progress';
+  const effectiveStatus = waitingOnCi ? 'awaiting_ci' : reported;
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900">
       <PhaseTimelineHeader

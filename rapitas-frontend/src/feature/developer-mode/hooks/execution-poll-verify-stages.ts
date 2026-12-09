@@ -6,11 +6,12 @@
  * completion (the backend does) or wording the lines (log-patterns).
  */
 
+import type { VerifyStage } from '@/types/verify-stage.types';
 import { type ExecutionStreamState, trimLogs } from './execution-stream-types';
 
 /** One stage run as served by the execution-status endpoint. */
 export interface VerifyStageRow {
-  stage: string;
+  stage: VerifyStage;
   stageRunId: string;
   startedAt: string;
   /** Null while the stage is running. */
@@ -33,7 +34,7 @@ export interface VerifyVerdict {
   state: 'done' | 'stopped' | 'checking';
   live: boolean;
   readable: boolean;
-  stop: { stage: string; result: string; reason: string | null } | null;
+  stop: { stage: VerifyStage; result: string; reason: string | null } | null;
 }
 
 type Update = (prev: ExecutionStreamState) => ExecutionStreamState;
@@ -64,6 +65,23 @@ export function readVerdict(data: Record<string, unknown>): VerifyVerdict {
 /** @returns The payload's stage rows / 段の一覧 */
 export function readRows(data: Record<string, unknown>): VerifyStageRow[] {
   return Array.isArray(data.verifyStages) ? (data.verifyStages as VerifyStageRow[]) : [];
+}
+
+/**
+ * Checks passed and the PR exists, but CI and the merge are still ahead: the
+ * task is in progress with nobody working on it.
+ *
+ * @param data - Raw status payload / 生のステータスレスポンス
+ * @returns Whether the run only waits for CI / CI の結果待ちか
+ */
+export function isAwaitingCiRun(data: Record<string, unknown>): boolean {
+  return (
+    isVerifierRun(data) &&
+    data.taskStatus === 'in-progress' &&
+    data.workflowStatus === 'verify_done' &&
+    readVerdict(data).state === 'done' &&
+    readRows(data).some((r) => r.stage === 'pr_creation' && r.result === 'passed')
+  );
 }
 
 /**

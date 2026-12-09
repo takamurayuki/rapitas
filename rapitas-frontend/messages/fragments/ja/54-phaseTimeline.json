@@ -39,6 +39,7 @@
     "prevMatch": "前の一致項目",
     "nextMatch": "次の一致項目",
     "statusLabel": {
+      "awaitingCi": "CI の結果待ち",
       "inProgress": "進行中",
       "blocked": "ブロック中",
       "completed": "完了",

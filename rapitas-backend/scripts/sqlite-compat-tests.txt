@@ -177,3 +177,5 @@ services/workflow/workflow-reconciler-question-auto-answer-real.test.ts
 services/workflow/__tests__/ci-repair-overlap-park.sqlite.test.ts
 services/workflow/__tests__/ci-repair-stale-reservation.sqlite.test.ts
 services/workflow/plan-decision/plan-decision-question-race.sqlite.test.ts
+# Task 1850: post-verify card stage on the task list and the incremental fetch.
+services/task/publication-stage-card.sqlite.test.ts

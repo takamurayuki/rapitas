@@ -93,6 +93,7 @@ const JA_TEMPLATES: Record<string, string> = {
   'verifyStage.cutOffReason': '{stage}の途中で途切れました: {reason}',
   'verifyStage.awaitingCi': 'CI の通過とマージを待っています',
   'verifyStage.verifierRunEnded': '検証役の実行が終了',
+  'verifyStage.unknownStage': '完了前の検査',
   'verifyStage.name.diff_review': '差分レビュー',
   'verifyStage.name.pre_save_check': '保存前の確認',
   'verifyStage.name.local_commit': 'コミット',

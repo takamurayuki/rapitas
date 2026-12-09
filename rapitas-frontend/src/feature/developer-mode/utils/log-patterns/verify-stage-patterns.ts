@@ -6,21 +6,9 @@
  * format and are not translated.
  */
 
+import { isVerifyStage } from '@/types/verify-stage.types';
 import type { LogTranslate } from '../log-pattern-rules';
 import type { LogPatternRule } from './types';
-
-const KNOWN_STAGES = new Set([
-  'diff_review',
-  'pre_save_check',
-  'local_commit',
-  'harness_sync',
-  'verification_gate',
-  'base_sync',
-  'base_sync_gate',
-  'reverification_gate',
-  'push',
-  'pr_creation',
-]);
 
 function durationText(ms: number, t: LogTranslate): string {
   const seconds = Math.round(ms / 1000);
@@ -34,7 +22,7 @@ function durationText(ms: number, t: LogTranslate): string {
  */
 export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
   const name = (stage: string) =>
-    KNOWN_STAGES.has(stage) ? t(`verifyStage.name.${stage}`) : stage;
+    t(isVerifyStage(stage) ? `verifyStage.name.${stage}` : 'verifyStage.unknownStage');
 
   return [
     {

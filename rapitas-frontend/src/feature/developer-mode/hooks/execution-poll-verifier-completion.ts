@@ -14,6 +14,7 @@ import {
   type PollTranslate,
 } from './execution-poll-completion';
 import {
+  isAwaitingCiRun,
   isVerifierRun,
   readVerdict,
   verdictLines,
@@ -52,7 +53,10 @@ export function handleVerifierCompleted(
   const streak = idle ? (idlePolls.get(refs.lastExecutionIdRef) ?? 0) + 1 : 0;
   idlePolls.set(refs.lastExecutionIdRef, streak);
 
-  const settled = !advancing && verdict.state !== 'checking';
+  // CI wait: nobody is working, so the run reads as over — but a CI repair may
+  // still start, so the poller stays on.
+  const awaitingCi = isAwaitingCiRun(data);
+  const settled = awaitingCi || (!advancing && verdict.state !== 'checking');
   // Giving up leaves the state at running: it is never turned into 完了.
   const status = !settled ? 'running' : verdict.state === 'done' ? 'completed' : 'failed';
 
@@ -63,7 +67,7 @@ export function handleVerifierCompleted(
   }
 
   return {
-    stop: settled || streak >= IDLE_POLL_LIMIT,
+    stop: (settled && !awaitingCi) || streak >= IDLE_POLL_LIMIT,
     update: (prev) => {
       const logs = withNewLines(prev.logs, lines);
       return {
@@ -92,7 +96,9 @@ export function readRestoredRun(data: Record<string, unknown>): {
   isStillAdvancing: boolean;
 } {
   const status = data.executionStatus;
-  if (status !== 'completed') return { status, isStillAdvancing: false };
+  if (status !== 'completed' || isAwaitingCiRun(data)) {
+    return { status, isStillAdvancing: false };
+  }
   if (isPhaseAutoAdvancing(data)) return { status, isStillAdvancing: true };
   if (!isVerifierRun(data)) return { status, isStillAdvancing: false };
   const { state } = readVerdict(data);
