@@ -19,6 +19,7 @@ import { looksLogPolluted } from '../../../../services/workflow/phase-output-val
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import type { WorkflowStatus } from '../../../../services/workflow/workflow-types';
 import { HTTP_STATUS } from '../../../../utils/common/http-status';
+import { refuseUnreadableClaim } from './content-prep-claim-guard';
 import { readPromptLanguage } from '../../../../services/system/prompt-language-store';
 
 const log = createLogger('routes:workflow:handlers:files');
@@ -213,6 +214,14 @@ export async function prepareAndPersistContent(params: {
       await import('../../../../services/workflow/ci-repair-round/no-diff-recovery/question-intercept');
     const intercepted = await interceptCiNoDiffQuestion(taskId, content);
     if (intercepted) return { ok: false, status: HTTP_STATUS.OK, body: intercepted };
+  }
+
+  // A claim block that is closed but not valid JSON is refused before anything is
+  // written, so the same verifier fixes it in its own run instead of being sent back
+  // to the implementer. No transition is recorded (task 1873).
+  if (fileType === 'verify') {
+    const refusal = await refuseUnreadableClaim(taskId, content);
+    if (refusal) return refusal;
   }
 
   await params.beforePersist?.();

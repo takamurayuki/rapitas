@@ -366,6 +366,9 @@ services/workflow/auto-merge-inherited-hold.test.ts
 services/workflow/ci-repair-round/ci-repair-publish.merged.test.ts
 # Task 1888: how a late rejection reason is folded into the repair in flight.
 services/workflow/verify-repair-duplicate.test.ts
+# Task 1873: an unreadable verify-claim is refused before it is saved.
+services/workflow/verify-claim.unreadable-detail.test.ts
+routes/workflow/handlers/file-save/content-prep.claim-malformed.test.ts
 routes/workflow/theme-auto-run.scheduler-wiring.test.ts
 services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
