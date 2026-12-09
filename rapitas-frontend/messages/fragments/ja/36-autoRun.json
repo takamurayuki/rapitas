@@ -71,10 +71,8 @@
     },
     "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
     "verifyStop": {
-      "stopped": "{stage}で停止しました: {reason}",
       "interrupted": "{stage}の途中で途切れました",
       "diffReviewFailed": "差分レビュー失敗",
-      "noReason": "理由は記録されていません",
       "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",
