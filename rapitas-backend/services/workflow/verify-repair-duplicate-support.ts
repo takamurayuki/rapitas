@@ -8,6 +8,7 @@
 import type { Prisma } from '../../generated/prisma-postgres';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import type { TaskExecutionFilter } from './auto-run/task-execution-sessions';
 
 /**
@@ -165,5 +166,42 @@ export async function implementerActiveSince(
     where: { ...NOT_REVIEW_COST_ROW, ...ofTask, createdAt: { gte: base.createdAt } },
     select: { command: true },
   });
-  return executions.some((e) => /implement/i.test(e.command));
+  if (executions.some((e) => /implement/i.test(e.command))) return true;
+  // NOTE: The session mode is the reliable role marker (`workflow-implementer`); the command text is
+  // only a label and is not set that way on every path.
+  const ofImplementer = await taskExecutionFilter(tx, taskId, { mode: 'workflow-implementer' });
+  if (!ofImplementer) return false;
+  const started = await tx.agentExecution.findFirst({
+    where: { ...NOT_REVIEW_COST_ROW, ...ofImplementer, createdAt: { gte: base.createdAt } },
+    select: { id: true },
+  });
+  return started !== null;
+}
+
+/** How a verdict for the same task relates to the repair in flight. */
+export type DuplicateKind = 'duplicate' | 'late' | 'count';
+
+/**
+ * The six-row table of task 1888: who may have worked since the repair (started)
+ * against whether both verdicts name the same commit.
+ *
+ * - not started, same code: `duplicate` (fold into the repair)
+ * - not started, code differs or a sha is unreadable: `count` (the safe side)
+ * - started, same code or a sha is unreadable: `late` (a stale result; change nothing)
+ * - started, code differs: `count` (new code, a real new failure)
+ *
+ * @param input.started - An implementer started since the repair / 修正後に実装役が着手したか
+ * @param input.baseSha - Sha recorded by the repair, or null if unreadable / 基準の sha
+ * @param input.newSha - Sha claimed by this verdict, or null if unreadable / 今回の sha
+ * @returns The treatment / 扱い
+ */
+export function classifyDuplicate(input: {
+  started: boolean;
+  baseSha: string | null;
+  newSha: string | null;
+}): DuplicateKind {
+  const readable = !!input.baseSha && !!input.newSha;
+  if (readable && input.baseSha !== input.newSha) return 'count';
+  if (input.started) return 'late';
+  return readable ? 'duplicate' : 'count';
 }

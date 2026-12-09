@@ -19,6 +19,7 @@ import { parseVerifyClaim } from './verify-claim';
 import {
   foldDuplicateReasons,
   isRepairStopped,
+  classifyDuplicate,
   implementerActiveSince,
   readPriorDuplicateReasons,
 } from './verify-repair-duplicate-support';
@@ -39,9 +40,13 @@ export interface DuplicateRepairInput {
   findings?: unknown[];
 }
 
+/** Transition cause for a stale verdict that arrived after an implementer started. */
+export const VERIFY_REPAIR_LATE_CAUSE = 'verify_repair_late_result';
+
 export type DuplicateRepairResult =
   | { handled: false }
-  | { handled: true; newStatus: string; updatedAt: Date };
+  | { handled: true; kind: 'duplicate'; newStatus: string; updatedAt: Date }
+  | { handled: true; kind: 'late' };
 
 /** SHA a verify.md claims, or null when it has no readable claim. */
 function claimSha(content: unknown): string | null {
@@ -146,23 +151,52 @@ export async function commitDuplicateRepair(
         if (!base) return { handled: false };
         // NOTE: A re-run verifier has a new execution id, so the id cannot tell whether an implementer
         // worked in between; implementerActiveSince reads the implementer's own traces instead.
-        if (!ofTask || (await implementerActiveSince(tx, taskId, ofTask, base)))
-          return { handled: false };
-        let meta: Record<string, unknown>;
+        if (!ofTask) return { handled: false };
+        const started = await implementerActiveSince(tx, taskId, ofTask, base);
+        let meta: Record<string, unknown> = {};
         try {
           meta = JSON.parse(base.metadata ?? '{}') as Record<string, unknown>;
         } catch {
-          return { handled: false };
+          // NOTE: A damaged base row only matters to a duplicate, which needs its attempt and reason.
         }
-        const baseAttempt = Number(meta.attempt);
-        if (!Number.isSafeInteger(baseAttempt) || typeof meta.reason !== 'string')
-          return { handled: false };
-
-        // SHA is only a veto: both sides must name a commit and differ to count as new code.
         const baseSha = claimSha(meta.verifyContent);
         const newSha = claimSha(input.verifyContent);
-        if (baseSha && newSha && baseSha !== newSha) return { handled: false };
+        const kind = classifyDuplicate({ started, baseSha, newSha });
+        if (kind === 'count') return { handled: false };
+        const baseAttempt = Number(meta.attempt);
+        const sha = newSha ?? baseSha;
 
+        if (kind === 'late') {
+          if (input.workflowStatus === null) return { handled: false };
+          // NOTE: The implementer owns the task now; touch neither its status, the repair count nor
+          // the instruction. The row has no `attempt` key and is not `verify_repair`, so it is never counted.
+          await tx.workflowTransition.create({
+            data: {
+              taskId,
+              executionId: input.executionId,
+              fromStatus: input.workflowStatus,
+              toStatus: input.workflowStatus,
+              actor: 'system',
+              phase: 'verify',
+              cause: VERIFY_REPAIR_LATE_CAUSE,
+              metadata: JSON.stringify({
+                ...(Number.isSafeInteger(baseAttempt) ? { repairAttempt: baseAttempt } : {}),
+                duplicateOf: base.id,
+                reason: input.reason,
+                duplicateReason:
+                  'An implementer started after the repair; this verdict is a stale result and changes nothing.',
+                shaReadable: !!(baseSha && newSha),
+                ...(sha ? { sha } : {}),
+                ...(input.findings ? { findings: input.findings } : {}),
+              }),
+            },
+          });
+          log.info({ taskId }, '[verify-repair] Stale verdict after implementer start, recorded');
+          return { handled: true, kind: 'late' };
+        }
+
+        if (!Number.isSafeInteger(baseAttempt) || typeof meta.reason !== 'string')
+          return { handled: false };
         const verify = await tx.workflowFile.findUnique({
           where: { taskId_fileType: { taskId, fileType: 'verify' } },
           select: { content: true, sha256: true, sizeBytes: true },
@@ -220,7 +254,7 @@ export async function commitDuplicateRepair(
           },
         });
         log.info({ taskId, repairAttempt: baseAttempt }, '[verify-repair] Duplicate not counted');
-        return { handled: true, newStatus, updatedAt };
+        return { handled: true, kind: 'duplicate', newStatus, updatedAt };
       },
       { isolationLevel: 'Serializable' },
     ),

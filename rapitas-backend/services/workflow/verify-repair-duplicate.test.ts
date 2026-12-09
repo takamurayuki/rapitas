@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { composeDuplicateReason } from './verify-repair-duplicate';
-import { foldDuplicateReasons } from './verify-repair-duplicate-support';
+import { classifyDuplicate, foldDuplicateReasons } from './verify-repair-duplicate-support';
 
 describe('composeDuplicateReason', () => {
   test('keeps the original reason when the late one is already contained', () => {
@@ -49,4 +49,25 @@ describe('foldDuplicateReasons', () => {
       accumulatedCount: 0,
     });
   });
+});
+
+describe('classifyDuplicate (the six rows of the table)', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const cases: Array<[string, boolean, string | null, string | null, string]> = [
+    ['not started, same code', false, A, A, 'duplicate'],
+    ['not started, code differs', false, A, B, 'count'],
+    ['not started, new sha unreadable', false, A, null, 'count'],
+    ['not started, base sha unreadable', false, null, A, 'count'],
+    ['not started, both unreadable', false, null, null, 'count'],
+    ['started, same code', true, A, A, 'late'],
+    ['started, code differs', true, A, B, 'count'],
+    ['started, new sha unreadable', true, A, null, 'late'],
+    ['started, base sha unreadable', true, null, A, 'late'],
+    ['started, both unreadable', true, null, null, 'late'],
+  ];
+  for (const [name, started, baseSha, newSha, expected] of cases)
+    test(name, () => {
+      expect(classifyDuplicate({ started, baseSha, newSha })).toBe(expected);
+    });
 });

@@ -188,6 +188,7 @@ export async function attemptVerifyRepair(
   } catch (err) {
     log.warn({ err, taskId }, '[verify-repair] Duplicate check failed — counting normally');
   }
+  if (duplicate.handled && duplicate.kind === 'late') return { bounced: false, stale: true };
   if (duplicate.handled) {
     // NOTE: Outside the try above — the duplicate is already committed, so a failed re-queue
     // must not fall through and count the same rejection as a repair.

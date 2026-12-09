@@ -85,6 +85,7 @@ const saveVerify = async (content: string) => {
 };
 const setStatus = (workflowStatus: string) =>
   raw.task.update({ where: { id: taskId }, data: { workflowStatus } });
+const status = async () => (await raw.task.findUnique({ where: { id: taskId } }))?.workflowStatus;
 const count = (cause: string) => raw.workflowTransition.count({ where: { taskId, cause } });
 const verifyBody = async () =>
   (
@@ -177,7 +178,7 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     expect(await count('verify_repair_non_repairable')).toBe(0);
   });
 
-  test('実装役が完了した後の失敗は attempt を増やす', async () => {
+  test('着手済み・異なる SHA は従来どおり数える', async () => {
     await firstBounce(SUCCESS_A, REVIEW);
     await raw.workflowTransition.create({
       data: {
@@ -189,10 +190,11 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
       },
     });
     await execution(30);
-    await saveVerify(FAIL_A);
-    const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
+    await saveVerify(FAIL_B);
+    const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_B);
     expect(r.attempt).toBe(2);
     expect(await count('verify_repair_duplicate')).toBe(0);
+    expect(await count('verify_repair_late_result')).toBe(0);
   });
 
   test('検証役だけが再起動して同じ SHA の失敗を保存しても数えない', async () => {
@@ -222,7 +224,8 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     expect(body).toContain('second rerun miss');
   });
 
-  // Implementer already working: a late verdict about the old code must not rewind the task.
+  // Implementer already started: a late verdict about the same code (or code we cannot read) is
+  // a stale result — it changes no count, no status, no instruction and re-queues nothing.
   const IMPLEMENTER_SIGNS: Array<[string, () => Promise<unknown>]> = [
     [
       'キューの実装フェーズが実行中',
@@ -232,7 +235,7 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
         }),
     ],
     [
-      '修正後に作られた実装役の実行がある',
+      '実装役の実行が開始のみ',
       () =>
         raw.agentExecution.create({
           data: {
@@ -244,22 +247,85 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
           },
         }),
     ],
+    [
+      '実装役が完了済み',
+      () =>
+        raw.workflowTransition.create({
+          data: {
+            taskId,
+            fromStatus: 'plan_approved',
+            toStatus: 'in_progress',
+            actor: 'system',
+            cause: 'phase_completed:implementer',
+          },
+        }),
+    ],
   ];
+  const NO_CLAIM = '# verify\n\n失敗';
+  const BROKEN = '# verify\n\n```json:verify-claim\n{broken\n```';
   const LATE_VERDICTS: Array<[string, string, string]> = [
     ['同じ SHA の失敗を古い検証役が保存', FAIL_A, LATE],
-    ['claim の無い verify.md', '# verify\n\n失敗', LATE],
-    ['壊れた claim の verify.md', '# verify\n\n```json:verify-claim\n{broken\n```', LATE],
+    ['claim の無い verify.md', NO_CLAIM, LATE],
+    ['壊れた claim の verify.md', BROKEN, LATE],
     ['遅れた差分レビューの不合格', FAIL_A, REVIEW],
   ];
   for (const [sign, start] of IMPLEMENTER_SIGNS)
     for (const [verdict, content, reason] of LATE_VERDICTS)
-      test(`実装役が着手済み（${sign}）のとき ${verdict} は重複にせず巻き戻さない`, async () => {
+      test(`着手済み・同じ SHA は何も変えず理由だけ残す（${sign} / ${verdict}）`, async () => {
         await firstBounce(SUCCESS_A, REVIEW);
         await start();
+        await setStatus('in_progress');
         await saveVerify(content);
-        await attemptVerifyRepair(taskId, 'plan_approved', reason, content);
+        const resumes = resumed.length;
+        const r = await attemptVerifyRepair(taskId, 'in_progress', reason, content);
+        expect(r).toEqual({ bounced: false, stale: true });
+        expect(await count('verify_repair')).toBe(1);
         expect(await count('verify_repair_duplicate')).toBe(0);
+        expect(await count('verify_repair_late_result')).toBe(1);
+        expect(await status()).toBe('in_progress');
+        expect(resumed.length).toBe(resumes);
+        expect(await verifyBody()).toBe(content);
+        const late = await raw.workflowTransition.findFirst({
+          where: { taskId, cause: 'verify_repair_late_result' },
+        });
+        expect(late?.metadata).toContain('stale result');
+        expect(late?.metadata ?? '').not.toContain('"attempt"');
       });
+
+  test('着手済みの遅れた結果が続いても冪等で、回数は増えない', async () => {
+    await firstBounce(SUCCESS_A, REVIEW);
+    await IMPLEMENTER_SIGNS[1]![1]();
+    await setStatus('in_progress');
+    for (const reason of [LATE, LATE]) {
+      await saveVerify(FAIL_A);
+      await attemptVerifyRepair(taskId, 'in_progress', reason, FAIL_A);
+    }
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_late_result')).toBe(2);
+    expect(await status()).toBe('in_progress');
+  });
+
+  // Not started + a sha we cannot read: never a duplicate — counted as before (the safe side).
+  for (const [label, content] of [
+    ['今回の claim 無し', NO_CLAIM],
+    ['今回の claim 破損', BROKEN],
+  ] as const)
+    test(`未着手でも SHA が読めなければ従来どおり数える（${label}）`, async () => {
+      await firstBounce(SUCCESS_A, REVIEW);
+      await saveVerify(content);
+      const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, content);
+      expect(r.attempt).toBe(2);
+      expect(await count('verify_repair_duplicate')).toBe(0);
+      expect(await count('verify_repair_late_result')).toBe(0);
+    });
+
+  test('未着手でも基準の差し戻しが SHA を記録していなければ従来どおり数える', async () => {
+    await firstBounce(NO_CLAIM, REVIEW);
+    await saveVerify(FAIL_A);
+    const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
+    expect(r.attempt).toBe(2);
+    expect(await count('verify_repair_duplicate')).toBe(0);
+  });
 
   test('重複の後の再キューが失敗しても差し戻しとして数えない', async () => {
     await firstBounce(SUCCESS_A, REVIEW);

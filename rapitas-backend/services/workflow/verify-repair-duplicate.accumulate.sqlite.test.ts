@@ -181,14 +181,13 @@ describe('accumulating late findings', () => {
 });
 
 describe('claim shapes', () => {
-  test('claim が無い・不正でも未稼働なら重複扱い', async () => {
+  test('claim が無い・不正なら未稼働でも重複にせず従来どおり数える', async () => {
     await firstBounce('# verify without any claim', REVIEW);
-    const none = await lateDuplicate(ONE, '# still no claim');
-    expect(none.stale).toBe(true);
-    const broken = await lateDuplicate(TWO, '# x\n```json:verify-claim\n{not json\n```\n');
-    expect(broken.stale).toBe(true);
-    expect(await count('verify_repair')).toBe(1);
-    expect(await count('verify_repair_duplicate')).toBe(2);
+    await saveVerify('# still no claim');
+    const none = await attemptVerifyRepair(taskId, 'plan_approved', ONE, '# still no claim');
+    expect(none.attempt).toBe(2);
+    expect(await count('verify_repair')).toBe(2);
+    expect(await count('verify_repair_duplicate')).toBe(0);
   });
 });
 
