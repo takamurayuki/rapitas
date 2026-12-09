@@ -75,3 +75,45 @@ describe('mergeChecks failedCount / exitCode (task 1699)', () => {
     expect(merged.exitCode).toBeUndefined();
   });
 });
+
+describe('mergeChecks bulkRun (task 1864)', () => {
+  const bulkRun = {
+    unstable: true as const,
+    exitCode: 3,
+    failedFiles: ['a.test.ts'],
+    outputTail: 'tail',
+  };
+
+  test('mergeChecks: no bulkRun leaves output unchanged', () => {
+    const merged = mergeChecks('test', [part(), part()]);
+    expect('bulkRun' in merged).toBe(false);
+  });
+
+  test('mergeChecks: carries bulkRun to the merged test check', () => {
+    const merged = mergeChecks('test', [
+      part({ bulkRun, exitCode: undefined }),
+      part({
+        bulkRun: { ...bulkRun, exitCode: 9, failedFiles: ['b.test.ts'], outputTail: 'other' },
+      }),
+    ]);
+    expect(merged.bulkRun).toEqual({ ...bulkRun, failedFiles: ['a.test.ts', 'b.test.ts'] });
+    expect(merged).toMatchObject({ ok: true, errorCount: 0, passedCount: 4 });
+    expect(merged.unverifiable).toBeUndefined();
+  });
+});
+
+describe('mergeChecks bulkRun on an unverifiable part (task 1864)', () => {
+  test('the evidence of a part that did not run (unreadable count) reaches the merged check', () => {
+    const merged = mergeChecks('test', [
+      part({
+        ran: false,
+        ok: false,
+        unverifiable: true,
+        passedCount: undefined,
+        bulkRun: { unstable: true, exitCode: 3, failedFiles: [], outputTail: 'ROOTCAUSE' },
+      }),
+    ]);
+    expect(merged.unverifiable).toBe(true);
+    expect(merged.bulkRun?.outputTail).toBe('ROOTCAUSE');
+  });
+});

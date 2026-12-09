@@ -5,81 +5,39 @@
  * changes) or "new" (agent-introduced) by running failing tests against the
  * merge-base worktree. Used by the verification gate to avoid false-blocking
  * on tests that were already red before the agent touched anything.
+ * Also sums the single-file passed counts, so a bulk run that failed but whose
+ * files all pass one by one still yields a count (task 1864).
  *
  * Does not modify database state; concern filing is the caller's responsibility.
  */
-import { runCmd, type CmdResult, type RunCmdOptions } from './verify-command-runner';
 import { existsSync } from 'fs';
 import { join, relative } from 'path';
 import { randomBytes } from 'crypto';
 import { removeWorktree } from '../orchestrator/git-operations/worktree/worktree-ops';
-import { bootstrapProjectDependencies } from '../orchestrator/git-operations/worktree/project-dependency-bootstrap';
 import { createLogger } from '../../../config/logger';
-import { buildFileScopedCommand } from './related-tests';
+import {
+  BASELINE_INFRA_ATTEMPTS,
+  DEFAULT_RETRY_DELAY_MS,
+  clearSetupFailure,
+  defaultCreateWorktree,
+  defaultSetupWorktree,
+  getMainRepoRoot,
+  measureTestFile,
+  resolveBaseCommit,
+  takeSetupFailure,
+  type MeasuredFileResult,
+} from './test-triage-measured';
+
+// NOTE: Re-exported so existing importers of these names keep working after the split (task 1864).
+export {
+  SETUP_SCRIPT_TIMEOUT_MS,
+  defaultSetupWorktree,
+  runTriageTestCommand,
+  takeSetupFailure,
+  type SetupFailureKind,
+} from './test-triage-measured';
 
 const log = createLogger('agents:verification:test-triage');
-
-/** Per-test-file timeout for individual triage runs. */
-const TRIAGE_TEST_TIMEOUT_MS = 120_000;
-const TRIAGE_CMD_TIMEOUT_MS = 10_000;
-/**
- * Budget for a project's own `scripts/setup-worktree.cjs`.
- *
- * Generous because it may install dependencies for a whole baseline worktree.
- * NOTE(#1339): named and injectable rather than an inline `120_000`, because
- * bun's per-test budget is 5000ms — so a test exercising this path could only
- * ever fail on the harness, never reach the timeout branch. Tests pass a small
- * value; nothing in production does.
- */
-export const SETUP_SCRIPT_TIMEOUT_MS = 120_000;
-/**
- * Baseline worktree create/setup attempts (initial + retries). Dozens of
- * worktrees run concurrently, so a transient git lock / I/O hiccup is the
- * common cause; one retry absorbs it without delaying a genuinely broken
- * environment's fall-through to "indeterminate" for long (task 659).
- */
-const BASELINE_INFRA_ATTEMPTS = 2;
-/** Pause between baseline infra attempts — a small wait for the git index lock to clear. */
-const DEFAULT_RETRY_DELAY_MS = 300;
-
-/** Why a baseline worktree could not be prepared (task 1172). */
-export type SetupFailureKind =
-  | 'worktree-add'
-  | 'bootstrap-error'
-  | 'script-exit'
-  | 'script-timeout';
-
-const FAILURE_REASON_MAX_CHARS = 500;
-/** Latest failure per baseline dir; consumed by the final WARN so the log names the cause. */
-const setupFailures = new Map<string, { kind: SetupFailureKind; reason: string }>();
-
-function recordSetupFailure(dir: string, kind: SetupFailureKind, text: string): void {
-  setupFailures.set(dir, { kind, reason: text.trim().slice(-FAILURE_REASON_MAX_CHARS) });
-}
-
-/**
- * Returns and clears the last recorded setup failure for a baseline dir.
- *
- * @param dir - Baseline worktree path / ベースライン worktree のパス
- * @returns The failure, or undefined when none was recorded / 記録された失敗
- */
-export function takeSetupFailure(
-  dir: string,
-): { kind: SetupFailureKind; reason: string } | undefined {
-  const failure = setupFailures.get(dir);
-  setupFailures.delete(dir);
-  return failure;
-}
-
-// NOTE: The git / setup runner now delegates to runCmd (not heavy) so the spawn,
-// capture and timeout logic lives in one place (task 1553 R6).
-function runTriageCmd(
-  command: string,
-  cwd: string,
-  timeoutMs: number = TRIAGE_CMD_TIMEOUT_MS,
-): Promise<CmdResult> {
-  return runCmd(command, cwd, { timeoutMs });
-}
 
 /**
  * Classifies failing test files into pre-existing vs. new failures by comparing
@@ -97,143 +55,14 @@ export function classifyFailures(
   const newFailures = currentFailing.filter((f) => !baselineFailing.has(f));
   return { preExisting, newFailures };
 }
-
-/** Resolves the merge-base commit the worktree branched from. Returns null when undetermined. */
-async function resolveBaseCommit(workdir: string): Promise<string | null> {
-  for (const candidate of ['develop', 'main', 'master']) {
-    const res = await runTriageCmd(`git merge-base HEAD ${candidate}`, workdir);
-    if (res.code === 0 && res.stdout.trim()) return res.stdout.trim();
-  }
-  return null;
-}
-
-/** Gets the main repository root by reading the first `git worktree list` entry. */
-async function getMainRepoRoot(workdir: string): Promise<string | null> {
-  const res = await runTriageCmd('git worktree list --porcelain', workdir);
-  if (res.code !== 0) return null;
-  const match = res.stdout.match(/^worktree (.+)$/m);
-  return match ? match[1]!.trim() : null;
-}
-
-/**
- * Runs a single test file and returns whether it failed.
- * A timeout (exit code 124) is treated as NOT failing to avoid classifying
- * slow baseline tests as "pre-existing" when they actually timed out.
- */
-async function isTestFileFailing(file: string, projectRoot: string): Promise<boolean> {
-  // NOTE: Delegates runner selection to related-tests.ts's buildFileScopedCommand
-  // — this used to hardcode `bun test`, so vitest-only projects (e.g.
-  // rapitas-frontend) always failed here and were misclassified pre-existing (#859).
-  // NOTE: Takes the cross-task heavy slot (task 1553); git calls above do not.
-  // Called only after testProject's own test run released its slot — no nesting.
-  // The slot is released only after the child closes (runCmd), not at timeout.
-  const command = buildFileScopedCommand(projectRoot, [file]);
-  const res = await runTriageTestCommand(command, projectRoot);
-  return res.code !== 0 && res.code !== 124;
-}
-
-/**
- * Runs one triage test command as a heavy check via runCmd, so a timed-out
- * run keeps the cross-task slot until its child really closes (task 1553 R6).
- * The caller still gets code 124 at once on a timeout.
- *
- * @param command - Test command line. / テストのコマンド
- * @param projectRoot - Directory to run in. / 実行するディレクトリ
- * @param overrides - Timeout / spawn / kill overrides, mainly for tests. / テスト用差し替え
- * @returns Exit code and output (124 = timed out). / 終了コードと出力
- */
-export function runTriageTestCommand(
-  command: string,
-  projectRoot: string,
-  overrides: Pick<RunCmdOptions, 'timeoutMs' | 'spawn' | 'killTree' | 'killGraceMs'> = {},
-): Promise<CmdResult> {
-  return runCmd(command, projectRoot, {
-    heavy: true,
-    timeoutMs: TRIAGE_TEST_TIMEOUT_MS,
-    ...overrides,
-  });
-}
-
-/** Creates a detached git worktree at the given commit. Returns true on success. */
-async function defaultCreateWorktree(
-  mainRepoRoot: string,
-  baselineDir: string,
-  baseCommit: string,
-): Promise<boolean> {
-  const res = await runTriageCmd(
-    `git worktree add --detach "${baselineDir}" ${baseCommit}`,
-    mainRepoRoot,
-    30_000,
-  );
-  if (res.code !== 0) {
-    log.warn({ err: res.stderr }, 'test-triage: git worktree add failed');
-    recordSetupFailure(baselineDir, 'worktree-add', res.stderr);
-  }
-  return res.code === 0;
-}
-
-/**
- * Prepares a baseline worktree's dependencies: setup-worktree.cjs when present
- * (rapitas itself), otherwise the generated-project bootstrap.
- *
- * @param baselineDir - Baseline worktree path / ベースライン worktree のパス
- * @param bootstrapFn - Bootstrap for projects without the script / スクリプト不在時の準備関数
- * @returns true when ready, false on a retryable failure, 'no-manifest' when the baseline
- *   has no dependency manifest / 準備完了で true、失敗で false、マニフェスト無しで 'no-manifest'
- */
-export async function defaultSetupWorktree(
-  baselineDir: string,
-  bootstrapFn: typeof bootstrapProjectDependencies = bootstrapProjectDependencies,
-  /** Budget for the project's setup script. */
-  timeoutMs: number = SETUP_SCRIPT_TIMEOUT_MS,
-  /**
-   * How to run the setup script. Injectable so unit tests do not spawn a real
-   * process (#1339).
-   *
-   * Measured reason: these tests created a real `node` through a shell — two
-   * process creations on Windows — and that cost, not the code under test, was
-   * what failed. bun's default 5000ms budget was being exceeded at
-   * 5015-5032ms; raising it to 30s still produced **3/5 green** under two
-   * concurrent typechecks, with the suite taking 122s per run. Process
-   * creation here is pathologically slow under contention, so no budget is
-   * both generous enough to be reliable and tight enough to be a backstop.
-   * The logic is asserted through this seam instead, and one separate test
-   * still spawns for real to pin the command line.
-   */
-  runCmd: typeof runTriageCmd = runTriageCmd,
-): Promise<boolean | 'no-manifest'> {
-  const setupScript = join(baselineDir, 'scripts', 'setup-worktree.cjs');
-  if (!existsSync(setupScript)) {
-    // NOTE: Generated projects never ship this script; returning false here failed every
-    // retry and left the test gate open (task 1161). Same fallback as dependency-installer.ts.
-    try {
-      const res = await bootstrapFn(baselineDir);
-      log.info({ baselineDir, ...res }, 'test-triage: baseline prepared via project bootstrap');
-      // Not success: a dependency-less baseline fails every test, which would
-      // misclassify agent-introduced failures as pre-existing.
-      if (res.action === 'skipped' && res.detail.includes('no manifest')) return 'no-manifest';
-      return true;
-    } catch (err) {
-      log.warn({ err, baselineDir }, 'test-triage: project bootstrap failed in baseline');
-      recordSetupFailure(
-        baselineDir,
-        'bootstrap-error',
-        err instanceof Error ? err.message : String(err),
-      );
-      return false;
-    }
-  }
-  const res = await runCmd(`node "${setupScript}"`, baselineDir, timeoutMs);
-  if (res.code !== 0) {
-    log.warn({ err: res.stderr }, 'test-triage: setup-worktree.cjs failed in baseline');
-    // runTriageCmd reports a timeout as exit 124
-    recordSetupFailure(
-      baselineDir,
-      res.code === 124 ? 'script-timeout' : 'script-exit',
-      res.stderr,
-    );
-  }
-  return res.code === 0;
+/** Triage outcome; the count fields are set once every passing file was measured. */
+export interface TriageResult {
+  preExisting: string[];
+  newFailures: string[];
+  /** Sum of the single-file passed counts of files that passed; undefined when any was unreadable. */
+  passedCount?: number;
+  /** Why `passedCount` is missing (first unreadable file). */
+  unreadableReason?: string;
 }
 
 /**
@@ -243,7 +72,10 @@ export async function defaultSetupWorktree(
 export interface TriageRunnerOpts {
   resolveBaseCommitFn?: (workdir: string) => Promise<string | null>;
   getMainRepoRootFn?: (workdir: string) => Promise<string | null>;
+  /** Failure-only runner (no count); used when `measureFileFn` is absent. */
   isTestFileFailingFn?: (file: string, projectRoot: string) => Promise<boolean>;
+  /** Measured single-file runner: failure plus passed count. */
+  measureFileFn?: (file: string, projectRoot: string) => Promise<MeasuredFileResult>;
   removeWorktreeFn?: (baseDir: string, path: string, deleteBranch: boolean) => Promise<void>;
   createWorktreeFn?: (mainRepoRoot: string, dir: string, commit: string) => Promise<boolean>;
   setupWorktreeFn?: (dir: string) => Promise<boolean | 'no-manifest'>;
@@ -258,6 +90,24 @@ function sleep(ms: number): Promise<void> {
 /** Fresh random baseline dir — a retry never reuses a name that may have left debris. */
 function newBaselineDir(mainRepoRoot: string): string {
   return join(mainRepoRoot, '.worktrees', `triage-${randomBytes(4).toString('hex')}`);
+}
+
+/**
+ * Sums the passed counts of the files that did not fail.
+ *
+ * @param measured - Results of the passing files / 失敗しなかったファイルの結果
+ * @returns Total, or the first unreadable reason / 合計、または読めなかった理由
+ */
+function sumCounts(
+  measured: MeasuredFileResult[],
+): Pick<TriageResult, 'passedCount' | 'unreadableReason'> {
+  if (measured.length === 0) return {};
+  const unreadable = measured.find((m) => m.passedCount === undefined);
+  // A failure-only injected runner never tried to measure and gives no reason: make no claim either way.
+  if (unreadable) {
+    return unreadable.unreadableReason ? { unreadableReason: unreadable.unreadableReason } : {};
+  }
+  return { passedCount: measured.reduce((s, m) => s + (m.passedCount as number), 0) };
 }
 
 /**
@@ -284,12 +134,18 @@ export async function triageTestFailures(
   workdir: string,
   scopedTestFiles: string[],
   opts?: TriageRunnerOpts,
-): Promise<{ preExisting: string[]; newFailures: string[] } | null> {
+): Promise<TriageResult | null> {
   if (scopedTestFiles.length === 0) return { preExisting: [], newFailures: [] };
 
   const resolveBase = opts?.resolveBaseCommitFn ?? resolveBaseCommit;
   const getMainRoot = opts?.getMainRepoRootFn ?? getMainRepoRoot;
-  const isFailing = opts?.isTestFileFailingFn ?? isTestFileFailing;
+  const injectedFailing = opts?.isTestFileFailingFn;
+  const measure: NonNullable<TriageRunnerOpts['measureFileFn']> =
+    opts?.measureFileFn ??
+    (injectedFailing
+      ? async (f, root) => ({ failed: await injectedFailing(f, root) })
+      : measureTestFile);
+  const isFailing = async (f: string, root: string) => (await measure(f, root)).failed;
   const removeWt = opts?.removeWorktreeFn ?? removeWorktree;
   const createWt = opts?.createWorktreeFn ?? defaultCreateWorktree;
   const setupWt = opts?.setupWorktreeFn ?? defaultSetupWorktree;
@@ -297,12 +153,15 @@ export async function triageTestFailures(
 
   // Step 1: determine which scoped files are currently failing (1 file = 1 command)
   const currentFailing: string[] = [];
+  const passing: MeasuredFileResult[] = [];
   for (const file of scopedTestFiles) {
-    if (await isFailing(file, projectRoot)) {
-      currentFailing.push(file);
-    }
+    const m = await measure(file, projectRoot);
+    if (m.failed) currentFailing.push(file);
+    else passing.push(m);
   }
-  if (currentFailing.length === 0) return { preExisting: [], newFailures: [] };
+  if (currentFailing.length === 0) {
+    return { preExisting: [], newFailures: [], ...sumCounts(passing) };
+  }
 
   log.info({ currentFailing }, 'test-triage: found failing tests, starting baseline comparison');
 
@@ -389,12 +248,12 @@ export async function triageTestFailures(
       { preExisting: result.preExisting, newFailures: result.newFailures },
       'test-triage: classification complete',
     );
-    return result;
+    return { ...result, ...sumCounts(passing) };
   } catch (err) {
     log.warn({ err }, 'test-triage: unexpected error during triage, triage indeterminate');
     return null;
   } finally {
-    setupFailures.delete(baselineDir);
+    clearSetupFailure(baselineDir);
     if (baselineCreated) {
       // NOTE: deleteBranch=false — detached HEAD has no branch to delete.
       await removeWt(mainRepoRoot, baselineDir, false).catch((err: unknown) =>
