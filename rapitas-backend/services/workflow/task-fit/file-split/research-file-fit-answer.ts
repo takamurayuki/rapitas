@@ -4,10 +4,12 @@
  * Runs the research-time file check that a criteria or design question held
  * back (#1632), once the answer has settled the criteria, before the task is
  * resumed. Not responsible for applying the criteria or design answer itself
- * (research-criteria-review.ts) or for the resume.
+ * (research-criteria-review.ts) or for the resume. A PR conflict-resolution
+ * task is never judged by its files (#1856).
  */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
+import { isConflictResolutionTask } from '../../../github/conflict-task-identity';
 import { readWorkflowFile } from '../../workflow-file-utils';
 import { extractTaskFit } from '../task-fit';
 import {
@@ -54,9 +56,14 @@ export async function applyPendingResearchFileFit(
   try {
     const task = await prisma.task.findUnique({
       where: { id: taskId },
-      select: { workflowMode: true, theme: { select: { isDevelopment: true } } },
+      select: {
+        title: true,
+        githubPrId: true,
+        workflowMode: true,
+        theme: { select: { isDevelopment: true } },
+      },
     });
-    if (!task?.theme?.isDevelopment) return false;
+    if (!task?.theme?.isDevelopment || isConflictResolutionTask(task)) return false;
     const researchMd = await readWorkflowFile(taskId, 'research').catch(() => null);
     fileFit = researchMd
       ? await resolveResearchFileFit({

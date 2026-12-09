@@ -10,6 +10,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { runGitCommand } from './git-exec';
+import { conflictTaskTitle } from './conflict-task-identity';
 
 const log = createLogger('github:conflict-task');
 
@@ -141,7 +142,7 @@ export async function fileConflictResolutionTask(
     .findFirst({
       where: {
         githubPrId: pr.prNumber,
-        title: { startsWith: `PR #${pr.prNumber} の競合を解消` },
+        title: { startsWith: conflictTaskTitle(pr.prNumber) },
       },
       orderBy: { createdAt: 'desc' },
       select: { id: true, status: true, completedAt: true },
@@ -207,7 +208,7 @@ export async function fileConflictResolutionTask(
   const task = await prisma.task
     .create({
       data: {
-        title: `PR #${pr.prNumber} の競合を解消`,
+        title: conflictTaskTitle(pr.prNumber),
         description: instruction,
         ...spec,
         status: 'todo',
