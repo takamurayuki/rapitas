@@ -165,4 +165,29 @@ describe('real tick: contracts with the other PR paths', () => {
     expect(reasons).toEqual(['merge_completed']);
     resetAutoRunWake();
   });
+
+  test('a PR the guard refused is not excluded: the general reconciler may still sync it', async () => {
+    fx.tasks = [
+      { taskId: 61, prNumber: 601 },
+      { taskId: 62, prNumber: 602 },
+    ];
+    fx.guardOk = false;
+    await watcher.tick();
+    const deps = spies.reconcilePrStates.mock.calls[0]?.[1] as { excludePrs: unknown[] };
+    expect(deps.excludePrs).toEqual([]);
+    expect(spies.readPrChecks.mock.calls.length).toBe(0); // and the watcher itself did nothing
+  });
+
+  test('PR mode completes without a merge: the verdict is clear, not merged', async () => {
+    const { processCandidate } = await import('../process-candidate');
+    fx.checks.set(601, 'pass');
+    spies.handleGreenPr.mockImplementation(async () => 'completed');
+    const base = { taskId: 61, prNumber: 601, cwd: '/r', integrationId: 1, repository: 'o/r' };
+    const pr = await processCandidate({ ...base, mode: 'pr' } as never, new Set(['Lint Code']));
+    const merge = await processCandidate(
+      { ...base, mode: 'merge' } as never,
+      new Set(['Lint Code']),
+    );
+    expect([pr, merge]).toEqual(['clear', 'merged']);
+  });
 });

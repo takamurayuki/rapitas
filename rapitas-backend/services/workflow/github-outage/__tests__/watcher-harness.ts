@@ -20,6 +20,10 @@ export const fx = {
   tasks: [] as { taskId: number; prNumber: number }[],
   checks: new Map<number, CheckState>(),
   mergeState: 'CLEAN' as string | null,
+  /** What canContinueAutoMerge answers (false = stop/guard refusal). */
+  guardOk: true,
+  /** Policy autoMergePR: true = merge mode, false = pr mode (complete on green, no merge). */
+  autoMerge: true,
   recentBlocks: 0,
   totalBlocks: 0,
   notifications: [] as { type: string; title: string; message: string; metadata: string }[],
@@ -54,6 +58,8 @@ export function resetHarness(): void {
   fx.tasks = [];
   fx.checks = new Map();
   fx.mergeState = 'CLEAN';
+  fx.guardOk = true;
+  fx.autoMerge = true;
   fx.recentBlocks = 0;
   fx.totalBlocks = 0;
   fx.notifications = [];
@@ -143,7 +149,9 @@ export function installWatcherHarness(): void {
     CANCELLED_RERUN_CAUSE: 'auto_merge_cancelled_rerun',
     MAX_CANCELLED_RERUNS: 2,
   }));
-  mock.module('../../auto-merge-task-guard', () => ({ canContinueAutoMerge: async () => true }));
+  mock.module('../../auto-merge-task-guard', () => ({
+    canContinueAutoMerge: async () => fx.guardOk,
+  }));
   mock.module('../../auto-merge-recovery', () => ({
     recoverMergedTasks: async () => [],
     isConflictResolutionTaskFor: () => false,
@@ -195,7 +203,7 @@ export function installWatcherHarness(): void {
     readPrFiles: async () => null,
   }));
   mock.module('../../automation-policy', () => ({
-    resolveAutomationPolicy: async () => ({ autoMergePR: true, autoCreatePR: true }),
+    resolveAutomationPolicy: async () => ({ autoMergePR: fx.autoMerge, autoCreatePR: true }),
     isStagedCompletionEnabled: () => true,
     resolveLandingMode: () => 'merge',
     LANDING_MODES: ['merge', 'pr', 'commit', 'none'],

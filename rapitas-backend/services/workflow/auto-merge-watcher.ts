@@ -97,6 +97,9 @@ export class AutoMergeWatcher {
       rememberGithubOutageCandidates(candidates);
       pruneMemo(new Set(candidates.map((c) => memoKey(c))));
       const blocking = blockingChecks(); // null = gates file unreadable: fail closed, merge nothing
+      // Only candidates that really reach runCandidate: a guard- or outage-refused PR is not read
+      // by the watcher, so the general reconciler must still be free to sync it.
+      const handled: Candidate[] = [];
       for (const c of candidates) {
         try {
           if (!blocking) continue;
@@ -109,6 +112,7 @@ export class AutoMergeWatcher {
           // NOTE: task 1731 — during a GitHub outage (or until the re-check after it) nothing in
           // process() may run: no ci_repair, budget, give-up, CI timeout or merge.
           if (await outageHoldsCandidate(c).catch(() => false)) continue;
+          handled.push(c);
           await runCandidate(c, blocking, {
             process: (cand, set) => this.process(cand, set),
             settle: (cand, state, baseRef) => settleTerminalPr(cand, state, {}, baseRef),
@@ -127,7 +131,7 @@ export class AutoMergeWatcher {
       // re-entering the loop above every tick for weeks (2026-09-28). Runs last
       // and bounded: it only ever makes the NEXT tick cheaper.
       await reconcilePrStates(prisma, {
-        excludePrs: candidates.map((c) => ({
+        excludePrs: handled.map((c) => ({
           integrationId: c.integrationId,
           prNumber: c.prNumber,
         })),

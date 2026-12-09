@@ -166,7 +166,9 @@ export async function processCandidate(c: Candidate, blocking: Set<string>): Pro
   if (state === 'pass') {
     const outcome = await handleGreenPr(c, tryHandleConflict);
     // Only a real completion/merge clears the memo; a hold or failure must not look finished.
-    return outcome === 'completed' ? 'merged' : outcome;
+    // PR mode completes the task without merging, so nothing landed to announce or fetch.
+    if (outcome !== 'completed') return outcome;
+    return c.mode === 'merge' ? 'merged' : 'clear';
   }
 
   if (state === 'fail') {
