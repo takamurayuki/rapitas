@@ -682,13 +682,6 @@
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
       "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
-      "publicationStage": {
-        "check": "Final checks (checking)",
-        "sync": "Final checks (merging)",
-        "recheck": "Final checks (re-checking)",
-        "publish": "Final checks (opening PR)",
-        "tooltip": "Delivering the verified work: checks, the develop sync and the PR"
-      },
       "nextUpWait": {
         "label": {
           "slot_full": "Slot full",
@@ -4491,9 +4484,7 @@
     "pillRunning": "Auto-running",
     "awaitingCi": {
       "label": "Awaiting CI",
-      "more": "{count} more",
-      "card": "Awaiting CI",
-      "cardTooltip": "Waiting for CI and the merge without holding a slot"
+      "more": "{count} more"
     },
     "approvalWait": {
       "label": "Awaiting approval",
@@ -4510,17 +4501,25 @@
       "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
       "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
     },
+    "postVerify": {
+      "pr_preparing": "Preparing the PR",
+      "pr_preparingTooltip": "The diff review passed. Running the checks, merging develop and opening the PR",
+      "ci_waiting": "Awaiting CI",
+      "ci_waitingTooltip": "The PR is open. Waiting for CI and the merge",
+      "committing": "Committing",
+      "committingTooltip": "The diff review passed. Committing the change to the task branch",
+      "pr_created_manual_merge": "PR created (merge is manual)",
+      "pr_created_manual_mergeTooltip": "The automatic work ended at the PR. A person merges it",
+      "done": "Done",
+      "doneTooltip": "Everything after the verification is finished",
+      "done_manual_commit": "Automatic work done (commit and PR are off in settings)",
+      "done_manual_commitTooltip": "Auto-commit and auto-PR are off in settings, so nothing automatic follows the verification"
+    },
     "verifyReview": {
       "pending": "Diff review",
-      "checking": "Preparing the PR",
       "held": "Diff review on hold",
       "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to preparing the PR",
-      "checkingTooltip": "The diff review passed. Running the automated checks (lint, type check, tests)",
-      "heldTooltip": "The diff review stopped it; waiting for a person's decision",
-      "syncing": "Preparing the PR",
-      "syncingTooltip": "Merging the latest develop and checking the merged code again",
-      "publishing": "Creating the PR",
-      "publishingTooltip": "Pushing the branch and opening the PR"
+      "heldTooltip": "The diff review stopped it; waiting for a person's decision"
     },
     "progress": {
       "label": "Auto-run progress",

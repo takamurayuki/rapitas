@@ -206,13 +206,6 @@
       "autoRunQueued": "順番待ち",
       "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています",
       "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています",
-      "publicationStage": {
-        "check": "完了前の検査中（検査）",
-        "sync": "完了前の検査中（取り込み）",
-        "recheck": "完了前の検査中（再検査）",
-        "publish": "完了前の検査中（PR 作成）",
-        "tooltip": "検証のあと、PR を出すまでの処理を進めています"
-      },
       "nextUpWait": {
         "label": {
           "slot_full": "枠待ち",

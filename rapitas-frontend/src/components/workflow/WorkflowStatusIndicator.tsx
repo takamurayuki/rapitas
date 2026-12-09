@@ -15,9 +15,16 @@ import {
 } from 'lucide-react';
 import {
   effectiveVerifyReview,
+  postVerifyAfterReview,
   VERIFY_REVIEW_TONE,
   type VerifyReviewState,
 } from './viewer/verify-review';
+import {
+  POST_VERIFY_TABLE,
+  postVerifyLabelKey,
+  postVerifyTooltipKey,
+  type PostVerifyPayload,
+} from '@/types/verify-delivery';
 
 /**
  * Builds the per-status display config. A function (not a module constant)
@@ -137,6 +144,12 @@ interface WorkflowStatusIndicatorProps {
   blockedCause?: string | null;
   /** Independent review of the saved verify.md. / 保存した検証の審査状態 */
   verifyReview?: VerifyReviewState | null;
+  /** Coarse state after the diff review passed (verify-delivery.ts). / 検証後の状態 */
+  postVerify?: PostVerifyPayload;
+  /** A stopped / held post-verify step shows its own notice, which wins over a fallback word. */
+  hasVerifyStop?: boolean;
+  /** The task's own status (done tasks get no "preparing" word). */
+  taskStatus?: string | null;
 }
 
 export default function WorkflowStatusIndicator({
@@ -145,6 +158,9 @@ export default function WorkflowStatusIndicator({
   workflowMode,
   blockedCause,
   verifyReview,
+  postVerify,
+  hasVerifyStop,
+  taskStatus,
 }: WorkflowStatusIndicatorProps) {
   const t = useTranslations('workflow');
   const tAutoRun = useTranslations('autoRun');
@@ -159,14 +175,24 @@ export default function WorkflowStatusIndicator({
   const isLightweightImplement = status === 'research_done' && workflowMode === 'lightweight';
   // A pending or held review replaces 検証中 / 検証完了 (task 1688).
   const review = effectiveVerifyReview(status, verifyReview);
-  const label = review
-    ? tAutoRun(`verifyReview.${review}`)
-    : isLightweightImplement
-      ? t('statusIndicator.implementing')
-      : config.label;
-  const Icon = review ? Hourglass : isLightweightImplement ? Code : config.icon;
-  const tone = review
-    ? VERIFY_REVIEW_TONE[review].pill
+  // After the diff review passed the word comes from the post-verify table, never blank.
+  const after = postVerifyAfterReview(status, verifyReview, postVerify, {
+    hasStop: hasVerifyStop,
+    taskStatus,
+  });
+  const label = after
+    ? tAutoRun(postVerifyLabelKey(after))
+    : review
+      ? tAutoRun(`verifyReview.${review}`)
+      : isLightweightImplement
+        ? t('statusIndicator.implementing')
+        : config.label;
+  // The working mark (hourglass, blue) only while the state is running; a finished
+  // one (PR made, merge manual) keeps the status colors with its own word.
+  const working = after ? POST_VERIFY_TABLE[after].running : !!review;
+  const Icon = working ? Hourglass : isLightweightImplement ? Code : config.icon;
+  const tone = working
+    ? VERIFY_REVIEW_TONE[after ? 'checking' : (review as VerifyReviewState)].pill
     : `${config.bgColor} ${config.color} ${config.borderColor}`;
   const sizeClasses = size === 'sm' ? 'text-xs px-2 py-0.5 gap-1' : 'text-sm px-3 py-1 gap-1.5';
   const iconSize = size === 'sm' ? 'w-3 h-3' : 'w-4 h-4';
@@ -177,9 +203,11 @@ export default function WorkflowStatusIndicator({
   const title =
     status === 'blocked'
       ? (blockedCause ?? t('statusIndicator.blockedGenericHint'))
-      : review
-        ? tAutoRun(`verifyReview.${review}Tooltip`)
-        : undefined;
+      : after
+        ? tAutoRun(postVerifyTooltipKey(after))
+        : review
+          ? tAutoRun(`verifyReview.${review}Tooltip`)
+          : undefined;
 
   return (
     <span

@@ -4,6 +4,7 @@
  * The auto-run fields of a Task, split out of task.types.ts (file size).
  * `Task` includes them by intersection, so its shape is unchanged.
  */
+import type { PostVerifyPayload } from '@/types/verify-delivery';
 import type { CardStage } from './verify-stage.types';
 
 /** A CI repair hold. repairTaskId is the repair task, null when unknown. */
@@ -72,4 +73,6 @@ export type TaskAutoRunFlags = {
   autoRunWaitReason?: NextUpWaitReason | null;
   /** The post-verify step running right now; auto-run need not have picked the task. */
   publicationStage?: CardStage | null;
+  /** The coarse state after the diff review passed (verify-delivery.ts), or null. */
+  postVerify?: PostVerifyPayload;
 };

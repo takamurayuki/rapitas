@@ -77,6 +77,8 @@ export default function TaskWorkflowSection({
 
   // Reported by the viewer, which owns the files fetch (task 1688).
   const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
+  const [postVerify, setPostVerify] = useState<string | null>(null);
+  const [hasVerifyStop, setHasVerifyStop] = useState(false);
 
   // Compute the *effective* auto-approve state by OR-ing the task-level flag
   // with the global UserSettings entries — matches the backend rule in
@@ -142,6 +144,7 @@ export default function TaskWorkflowSection({
               workflowMode={task?.workflowMode}
               blockedCause={isBlocked ? blockedCause : undefined}
               verifyReview={verifyReview}
+              {...{ postVerify, hasVerifyStop, taskStatus: task?.status }}
             />
             {/* Loading spinner lives on the left so the right chips end flush
                 with the card padding (matching the title's left inset). */}
@@ -268,6 +271,7 @@ export default function TaskWorkflowSection({
         criticRejectionPhase={criticRejection?.phase ?? null}
         workflowDisabled={effectiveWorkflowDisabled}
         onVerifyReviewChange={setVerifyReview}
+        {...{ onPostVerifyChange: setPostVerify, onVerifyStopChange: setHasVerifyStop }}
       />
 
       {criticRejection && <CriticRejectionBanner criticRejection={criticRejection} />}
