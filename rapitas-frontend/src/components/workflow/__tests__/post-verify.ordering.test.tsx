@@ -204,16 +204,24 @@ describe('a passed verification is always worded', () => {
 });
 
 describe('stop notice only when halted', () => {
+  // NOTE: The stage-and-reason sentence ran past its frame; the blocked badge and its
+  // tooltip carry a later stage's stop instead (user request, 2026-12-09, e2e76a0d0).
   it.each(['stopped', 'held', 'failed'] as const)(
-    'notice shows stage and reason on %s (a later stage)',
+    'a later stage halted as %s is not worded; the badge says it',
     (result) => {
       const { container } = render(
         <VerifyStageNotice stop={{ stage: 'push', result, reason: 'why-it-stopped' }} />,
       );
-      expect(container.textContent).toContain('verifyStop.stage.push');
-      expect(container.textContent).toContain('why-it-stopped');
+      expect(container.textContent).toBe('');
     },
   );
+
+  it('a failed diff review is the short phrase', () => {
+    const { container } = render(
+      <VerifyStageNotice stop={{ stage: 'diff_review', result: 'failed', reason: 'x' }} />,
+    );
+    expect(container.textContent).toBe('verifyStop.diffReviewFailed');
+  });
 
   it('no stage name on healthy progress', () => {
     const { container } = render(<VerifyStageNotice stop={null} />);
