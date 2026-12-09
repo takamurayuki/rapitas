@@ -31,7 +31,7 @@ export interface OriginFetchOptions {
 const FETCH_ARGS = ['fetch', '--prune', '--quiet', 'origin'];
 
 const lastOk = new Map<string, number>();
-const inflight = new Map<string, Promise<boolean>>();
+const inflight = new Map<string, { generation: number; job: Promise<boolean> }>();
 // Bumped by invalidate so a fetch that was running meanwhile cannot record a stale success.
 let generation = 0;
 
@@ -69,8 +69,10 @@ export async function ensureOriginFetched(
   const last = lastOk.get(key);
   if (maxAge > 0 && last !== undefined && now() - last < maxAge && now() >= last) return true;
 
+  // A fetch started before an invalidation may have missed the merge that caused it: only a
+  // fetch of the current generation can be shared.
   const running = inflight.get(key);
-  if (running) return running;
+  if (running && running.generation === generation) return running.job;
 
   const startedGeneration = generation;
   const job = (async () => {
@@ -82,9 +84,9 @@ export async function ensureOriginFetched(
       return false;
     }
   })().finally(() => {
-    inflight.delete(key);
+    if (inflight.get(key)?.job === job) inflight.delete(key);
   });
-  inflight.set(key, job);
+  inflight.set(key, { generation: startedGeneration, job });
   return job;
 }
 

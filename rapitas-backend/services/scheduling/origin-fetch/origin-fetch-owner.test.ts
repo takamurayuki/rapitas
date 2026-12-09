@@ -97,6 +97,20 @@ describe('ensureOriginFetched', () => {
     expect(next.calls).toHaveLength(1);
   });
 
+  test('a caller arriving after an invalidation never joins the fetch that started before it', async () => {
+    const slow = counter(0, 30);
+    const first = ensureOriginFetched(DIR, slow.run);
+    invalidateOriginFetch(); // our own merge landed while that fetch was running
+    const fresh = counter();
+    expect(await ensureOriginFetched(DIR, fresh.run)).toBe(true);
+    expect(fresh.calls).toHaveLength(1);
+    await first;
+    // the older fetch finishing must not reopen the window either
+    const after = counter();
+    await ensureOriginFetched(DIR, after.run);
+    expect(after.calls).toHaveLength(0);
+  });
+
   test('a clock that moved backwards does not reuse the result', async () => {
     const c = counter();
     await ensureOriginFetched(DIR, c.run, { now: () => 10_000 });

@@ -37,10 +37,11 @@ export interface RunCandidateDeps {
 }
 
 /**
+
  * Default local key: mode, threshold, base, blocking set and the task's latest transition id,
  * so an approval or policy change re-evaluates even though GitHub looks the same.
  */
-async function readLocalKey(c: Candidate, blocking: Set<string>): Promise<string | null> {
+export async function readLocalKey(c: Candidate, blocking: Set<string>): Promise<string | null> {
   try {
     const t = await prisma.workflowTransition.findFirst({
       // The watcher's own hold records must not look like a local change, or every hold would defeat its memo.

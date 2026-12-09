@@ -8,6 +8,7 @@
  * import the watcher dynamically.
  */
 import { mock } from 'bun:test';
+import { resetCandidateMemo } from '../../auto-merge/candidate-memo';
 import { tmpdir } from 'node:os';
 import * as realCandidateLink from '../../auto-merge-candidate-link';
 import type { PrProbe, RunInfo, StatusSummary } from '../classify';
@@ -22,6 +23,8 @@ export const fx = {
   recentBlocks: 0,
   totalBlocks: 0,
   notifications: [] as { type: string; title: string; message: string; metadata: string }[],
+  /** When the task completed; past the CI timeout the watcher always re-evaluates. */
+  completedAt: new Date('2026-12-02T00:00:00Z'),
   priorRows: [] as { taskId: number; cause: string; createdAt: Date }[],
 };
 
@@ -29,15 +32,24 @@ export const spies = {
   handleCiFailure: mock(async (..._a: unknown[]) => {}),
   handleCancelledChecks: mock(async (..._a: unknown[]) => null),
   handlePendingTimeout: mock(async (..._a: unknown[]) => 'waiting'),
-  handleGreenPr: mock(async (..._a: unknown[]) => {}),
+  handleGreenPr: mock(
+    async (..._a: unknown[]): Promise<'completed' | 'hold' | 'error'> => 'completed',
+  ),
   handleMergeConflict: mock(async (..._a: unknown[]) => false),
   mark: mock(async (..._a: unknown[]) => {}),
   recordTransition: mock(async (..._a: unknown[]) => {}),
   notify: mock(async (..._a: unknown[]) => {}),
+  readPrChecks: mock(async (..._a: unknown[]) => {}),
+  evaluatePreMergeGate: mock(async (..._a: unknown[]) => {}),
+  readPrSnapshot: mock(
+    async (..._a: unknown[]) => null as { state: string; fingerprint: string } | null,
+  ),
 };
 
 /** Reset fixture and spies between tests. */
 export function resetHarness(): void {
+  // The watcher memo is module-global: a hold remembered by one test must not skip the next.
+  resetCandidateMemo();
   fx.tasks = [];
   fx.checks = new Map();
   fx.mergeState = 'CLEAN';
@@ -45,6 +57,7 @@ export function resetHarness(): void {
   fx.totalBlocks = 0;
   fx.notifications = [];
   fx.priorRows = [];
+  fx.completedAt = new Date('2026-12-02T00:00:00Z');
   for (const s of Object.values(spies)) s.mockClear();
 }
 
@@ -106,15 +119,21 @@ export function installWatcherHarness(): void {
     blockingChecks: () => new Set(['Lint Code']),
     evaluateAutoMergeChecks: (checks: { pr: number }[]) =>
       fx.checks.get(checks[0]?.pr ?? 0) ?? 'pending',
-    readPrChecks: async (_cwd: string, pr: number) => [
-      { name: 'Lint Code', bucket: 'pending', pr },
-    ],
+    readPrChecks: async (_cwd: string, pr: number) => {
+      spies.readPrChecks();
+      return [{ name: 'Lint Code', bucket: 'pending', pr }];
+    },
     readMergeState: async () => fx.mergeState,
     readPrState: async () => 'open',
     readHeadSha: async () => 'sha-head',
     updatePrBranch: async () => true,
     readIsDraft: async () => false,
     ghPath: () => 'gh',
+  }));
+  // The snapshot is its own gh call; these fakes answer gh by command, so it answers 'unknown'.
+  mock.module('../../auto-merge/pr-snapshot', () => ({
+    readPrSnapshot: (...a: unknown[]) => spies.readPrSnapshot(...a),
+    snapshotFromJson: () => null,
   }));
   mock.module('../../auto-merge-ci-failure', () => ({ handleCiFailure: spies.handleCiFailure }));
   mock.module('../../auto-merge-cancelled-checks', () => ({
@@ -129,7 +148,10 @@ export function installWatcherHarness(): void {
     isConflictResolutionTaskFor: () => false,
   }));
   mock.module('../../auto-merge-premerge-gate', () => ({
-    evaluatePreMergeGate: async () => ({ ok: true }),
+    evaluatePreMergeGate: async () => {
+      spies.evaluatePreMergeGate();
+      return { ok: true };
+    },
     RATCHET_CHECK_NAME: 'ratchet-check',
   }));
   mock.module('../../auto-merge-baseline-drift', () => ({ checkBaselineDrift: async () => false }));
@@ -183,7 +205,7 @@ export function installWatcherHarness(): void {
       title: `task ${id}`,
       status: 'done',
       workflowStatus: 'completed',
-      completedAt: new Date('2026-12-02T00:00:00Z'),
+      completedAt: fx.completedAt,
       workingDirectory: tmpdir(),
       theme: null,
     }),

@@ -10,6 +10,7 @@
  * of HEAD's content, so it can never discard real in-progress edits.
  * Not responsible for scheduling — see i18n-integrity-scheduler.ts.
  */
+import { readHeadOid } from './i18n-head-signature';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { readFile, stat, writeFile } from 'fs/promises';
@@ -94,7 +95,7 @@ export interface I18nIntegrityDeps {
   /** Overwrite the working tree's file content. */
   writeWorkingContent: (cwd: string, relPath: string, content: string) => Promise<void>;
   /**
-   * Cheap fingerprint of everything that can change the outcome (guarded files + HEAD reflog),
+   * Cheap fingerprint of everything that can change the outcome (guarded files + HEAD commit),
    * or null when it cannot be read — then every call re-checks.
    */
   readSignature: (cwd: string) => Promise<string | null>;
@@ -111,17 +112,19 @@ const defaultDeps: I18nIntegrityDeps = {
 };
 
 /**
- * Fingerprint the guarded files and the HEAD reflog by mtime and size, without starting a process.
- * NOTE: .git/logs/HEAD grows on every checkout/commit/reset, so a HEAD move is seen without git.
+ * Fingerprint the guarded files (mtime and size) and the commit HEAD points at, without starting a process.
+ * NOTE: the commit id is read from the .git files, not the reflog: a reflog can be off or rewritten,
+ * and a HEAD move that leaves no trace there must still re-check.
  *
  * @param cwd - Repository root. / リポジトリルート
  * @returns Fingerprint, or null when any part is unreadable. / 指紋。読めなければnull
  */
 async function readStatSignature(cwd: string): Promise<string | null> {
   try {
-    const paths = [...GUARDED_MESSAGE_FILES, '.git/logs/HEAD'];
-    const stats = await Promise.all(paths.map((p) => stat(join(cwd, p))));
-    return stats.map((st) => `${st.mtimeMs}:${st.size}`).join('|');
+    const stats = await Promise.all(GUARDED_MESSAGE_FILES.map((p) => stat(join(cwd, p))));
+    const head = await readHeadOid(cwd);
+    if (head === null) return null; // unknown HEAD: never skip
+    return [...stats.map((st) => `${st.mtimeMs}:${st.size}`), head].join('|');
   } catch {
     return null;
   }
