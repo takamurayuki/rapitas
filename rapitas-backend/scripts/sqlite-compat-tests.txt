@@ -182,3 +182,4 @@ services/task/publication-stage-card.sqlite.test.ts
 # Task 1863: the same paths from their production entry points, on a real database.
 services/workflow/auto-merge-inherited-hold.watcher.test.ts
 services/workflow/ci-repair-round/merged-pr.wiring.test.ts
+services/workflow/ci-repair-round/merged-pr.entry.test.ts
