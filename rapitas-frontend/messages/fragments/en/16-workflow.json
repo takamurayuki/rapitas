@@ -22,7 +22,7 @@
     "rejectPlan": "Reject plan",
     "planApprovalRequired": "Plan approval required",
     "reviewPlanToApprove": "Review the plan and approve to proceed to implementation",
-    "reviewAndApprove": "Review & Approve",
+    "approvePlan": "Approve plan",
     "nextPhase": "Next: {phase}",
     "executing": "Executing...",
     "execute": "Execute",

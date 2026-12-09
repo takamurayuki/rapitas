@@ -2688,7 +2688,6 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
-    "reviewAndApprove": "計画を確認・承認",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
@@ -5650,19 +5649,12 @@
         "success": "成功"
       },
       "verifyStage": {
-        "heading": "完了前の処理を進めています",
         "started": "{stage}を開始しました",
         "ended": "{stage}: {result}",
         "endedDetail": "{stage}: {result}（{detail}）",
         "endedGate": "{stage}: {result}（{duration}、{gate}）",
         "seconds": "{seconds}秒",
         "minutes": "{minutes}分{seconds}秒",
-        "stoppedAt": "{stage}で停止しました: {reason}",
-        "stoppedNoReason": "{stage}で停止しました",
-        "done": "完了",
-        "cutOff": "{stage}の途中で途切れました",
-        "cutOffReason": "{stage}の途中で途切れました: {reason}",
-        "awaitingCi": "CI の通過とマージを待っています",
         "unknownStage": "完了前の検査",
         "name": {
           "diff_review": "差分レビュー",

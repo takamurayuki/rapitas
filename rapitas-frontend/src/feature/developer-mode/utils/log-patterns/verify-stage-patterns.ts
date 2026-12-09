@@ -25,23 +25,17 @@ export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
 
   return [
     {
-      // NOTE: `checking` was shown as 「完了前の検査中」. That work starts after the
-      // verify phase has ended, so the phase's log does not announce it; the
-      // task card does (user request, 2026-12-09).
-      pattern: /^\[VerifyStage\] (verifier-run|boundary|checking)\b/,
+      // NOTE: The verify tab shows the verifier and the diff review only (user request,
+      // 2026-12-09). What follows the review — the heading, the later stages, 完了, the wait
+      // for CI and where a later stage stopped — is told by the task card and the status
+      // badge, so those lines stay in the log as markers and are not shown.
+      pattern:
+        /^\[VerifyStage\] (verifier-run|boundary|checking|heading|done|stopped|awaiting-ci)\b/,
       transform: () => ({ category: 'hidden', message: '' }),
     },
     {
-      pattern: /^\[VerifyStage\] done\b/,
-      transform: () => ({ category: 'success', message: t('verifyStage.done'), iconName: 'Check' }),
-    },
-    {
-      pattern: /^\[VerifyStage\] heading\b/,
-      transform: () => ({
-        category: 'progress',
-        message: t('verifyStage.heading'),
-        iconName: 'Loader',
-      }),
+      pattern: /^\[VerifyStage\] (?:start|end) stage=(?!diff_review\b)\S+/,
+      transform: () => ({ category: 'hidden', message: '' }),
     },
     {
       pattern: /^\[VerifyStage\] start stage=(\S+)/,
@@ -71,30 +65,6 @@ export function getVerifyStagePatterns(t: LogTranslate): LogPatternRule[] {
           iconName: ok ? 'Check' : 'AlertTriangle',
         };
       },
-    },
-    {
-      pattern: /^\[VerifyStage\] stopped(?: exec=\S+)? stage=(\S+) result=(\w+) reason=(.*)$/,
-      transform: (_l, m) => {
-        const [, stage, result, reason] = m;
-        const params = { stage: name(stage), reason };
-        const key =
-          result === 'interrupted'
-            ? reason
-              ? 'verifyStage.cutOffReason'
-              : 'verifyStage.cutOff'
-            : reason
-              ? 'verifyStage.stoppedAt'
-              : 'verifyStage.stoppedNoReason';
-        return { category: 'error', message: t(key, params), iconName: 'XCircle' };
-      },
-    },
-    {
-      pattern: /^\[VerifyStage\] awaiting-ci\b/,
-      transform: () => ({
-        category: 'info',
-        message: t('verifyStage.awaitingCi'),
-        iconName: 'Clock',
-      }),
     },
   ];
 }

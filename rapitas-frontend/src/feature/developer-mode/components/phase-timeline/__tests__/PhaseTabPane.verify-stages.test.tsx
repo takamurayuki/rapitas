@@ -110,12 +110,28 @@ const text = (container: HTMLElement) => container.textContent ?? '';
 const pane = () => render(<PhaseTabPane {...props} verifyTaskId={7} />);
 
 describe('execution record of the latest verifier run', () => {
-  it('shows the running stage and no completion', async () => {
-    statuses = [status('running', [row('verification_gate', null)])];
+  // The verify tab shows the verifier and the diff review only (user request, 2026-12-09).
+  it('shows the running diff review and no completion', async () => {
+    statuses = [status('running', [row('diff_review', null)])];
     const { container } = pane();
     await screen.findByText(/verifyStage\.started/);
-    expect(text(container)).toContain('executionCompleted - 12.0s');
+    // 実行完了 waits for the review's result (user request, 2026-12-09).
+    expect(text(container)).not.toContain('executionCompleted');
+    expect(text(container)).not.toContain('verifyStage.heading');
     expect(text(container)).not.toContain('verifyStage.done');
+  });
+
+  it('does not show a stage after the diff review', async () => {
+    statuses = [status('running', [row('diff_review', 'passed'), row('verification_gate', null)])];
+    const { container } = pane();
+    await screen.findByText(/verifyStage\.endedDetail/);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Exactly the review's start and end; the gate that follows adds no line.
+    expect(text(container).split('verifyStage.started').length - 1).toBe(1);
+    expect(text(container).split('verifyStage.endedDetail').length - 1).toBe(1);
+    expect(text(container).indexOf('executionCompleted - 12.0s')).toBeGreaterThan(
+      text(container).indexOf('verifyStage.endedDetail'),
+    );
   });
 
   it('says no completion while no stage has arrived yet', async () => {
@@ -153,24 +169,36 @@ describe('execution record of the latest verifier run', () => {
     expect(text(container)).not.toContain('verifyStage.done');
   });
 
-  it('keeps reading until the work ends, then says 完了 after the stages', async () => {
+  it('keeps reading until the work ends, and adds neither 完了 nor the wait for CI', async () => {
     statuses = [
-      status('running', [row('pr_creation', null)]),
-      status('completed', [row('pr_creation', 'passed')], {
+      status('running', [row('diff_review', null)]),
+      status('completed', [row('diff_review', 'passed'), row('pr_creation', 'passed')], {
         workflowStatus: 'verify_done',
         verifyCompletion: verdict('done'),
       }),
     ];
     const { container } = pane();
-    await screen.findByText(/verifyStage\.done/, undefined, { timeout: 8000 });
+    await screen.findByText(/verifyStage\.endedDetail/, undefined, { timeout: 8000 });
     const shown = text(container);
-    expect(shown.indexOf('verifyStage.done')).toBeGreaterThan(
-      shown.indexOf('verifyStage.endedDetail'),
-    );
-    expect(shown).toContain('verifyStage.awaitingCi');
+    expect(shown.split('verifyStage.endedDetail').length - 1).toBe(1);
+    expect(shown).not.toContain('verifyStage.done');
+    expect(shown).not.toContain('verifyStage.awaitingCi');
   }, 15_000);
 
-  it('names the stop instead of 完了', async () => {
+  it('a failed diff review shows its result, not a stop sentence nor 完了', async () => {
+    const stop = { stage: 'diff_review', result: 'failed', reason: 'missing test' };
+    statuses = [
+      status('completed', [row('diff_review', 'failed', 'missing test')], {
+        verifyCompletion: verdict('stopped', { stop }),
+      }),
+    ];
+    const { container } = pane();
+    await screen.findByText(/verifyStage\.endedDetail/);
+    expect(text(container)).not.toContain('verifyStage.stoppedAt');
+    expect(text(container)).not.toContain('verifyStage.done');
+  });
+
+  it('a stop at a later stage adds no line', async () => {
     const stop = { stage: 'verification_gate', result: 'failed', reason: 'lint failed' };
     statuses = [
       status('completed', [row('verification_gate', 'failed', 'lint failed')], {
@@ -178,8 +206,10 @@ describe('execution record of the latest verifier run', () => {
       }),
     ];
     const { container } = pane();
-    await screen.findByText(/verifyStage\.stoppedAt/);
-    expect(text(container)).not.toContain('verifyStage.done');
+    await screen.findByText(/executionCompleted/);
+    await waitFor(() => expect(requested.some((u) => u.includes('/execution-status'))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(text(container)).not.toContain('verifyStage.');
   });
 
   it('a finished run with no stages is not called 完了', async () => {
@@ -208,9 +238,14 @@ describe('execution record of the latest verifier run', () => {
 
   it('an older iteration uses the same verdict', async () => {
     // The task has moved on to run 99; the response still judges run 42.
-    statuses = [status('running', [], { executionId: 99, verifyCompletion: verdict('done') })];
+    statuses = [
+      status('running', [row('diff_review', 'passed')], {
+        executionId: 99,
+        verifyCompletion: verdict('done'),
+      }),
+    ];
     render(<PhaseTimeline taskId={7} isRunning={false} liveLogs={[]} />);
-    await screen.findByText(/verifyStage.done/, undefined, { timeout: 5000 });
+    await screen.findByText(/verifyStage\.endedDetail/, undefined, { timeout: 5000 });
     expect(requested.some((u) => u.includes('verifyExecutionId=42'))).toBe(true);
   });
 
@@ -222,10 +257,10 @@ describe('execution record of the latest verifier run', () => {
   });
 
   it('PhaseTimeline hands the verify tab its stages', async () => {
-    statuses = [status('running', [row('base_sync', null)])];
+    statuses = [status('running', [row('diff_review', null)])];
     const { container } = render(<PhaseTimeline taskId={7} isRunning={false} liveLogs={[]} />);
     await screen.findByText(/verifyStage\.started/, undefined, { timeout: 5000 });
-    expect(text(container)).toContain('executionCompleted - 12.0s');
+    expect(text(container)).not.toContain('executionCompleted');
     expect(text(container)).not.toContain('verifyStage.done');
   });
 });

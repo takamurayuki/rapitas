@@ -17,6 +17,7 @@ import {
   isNarrativeProse,
   stripMarkdownDecorations,
 } from './log-display-utils';
+import { orderDiffReviewResult } from './log-diff-review-order';
 import { mergeSuccessResults } from './log-result-merge';
 import { orderSelfVerificationResults } from './log-self-verification-order';
 
@@ -218,9 +219,10 @@ export function transformLogsToSimple(
   // Ordering runs BEFORE the merge so the merged completion lands after the verdict.
   // NOTE: A verifier's result used to be reworded 「検証役の実行が終了」; it now reads
   // 「実行完了 - Ns」 like every other phase (user request, 2026-12-09).
-  const tokens = collapseMarkdownBlocks(
-    mergeSuccessResults(orderSelfVerificationResults(splitLogsIntoLines(logs))),
-  );
+  // NOTE: The verifier's 「実行完了」 also waits for the diff review that follows it
+  // (user request, 2026-12-09).
+  const ordered = orderDiffReviewResult(orderSelfVerificationResults(splitLogsIntoLines(logs)));
+  const tokens = collapseMarkdownBlocks(mergeSuccessResults(ordered));
   const entries: UserFriendlyLogEntry[] = [];
   for (const token of tokens) {
     // NOTE: A markdown dump (research.md / plan.md / verify.md being written)

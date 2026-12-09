@@ -6,23 +6,24 @@ import { useTranslations } from 'next-intl';
 import type { WorkflowStatus, WorkflowRoleConfig } from '@/types';
 import { getStatusToNextRole } from './workflow-viewer-utils';
 import type { WorkflowMode } from './CompactWorkflowSelector';
+import { useWorkflowApproval } from '@/hooks/workflow/useWorkflowApproval';
 
 interface PlanApprovalBannerProps {
-  onNavigateToPlan: () => void;
-  onPlanApprovalRequest: () => void;
+  taskId: number;
+  onApproved: (newStatus: string) => void;
 }
 
 /**
- * Banner shown when a plan is awaiting user approval.
+ * Banner shown when a plan is awaiting user approval. Its button approves the
+ * plan at once (user request, 2026-12-09); the dialog with the plan text and
+ * the reject action stays behind the button under the plan itself.
  *
- * @param onNavigateToPlan - Switches the active tab to 'plan' / タブを計画に切り替える
- * @param onPlanApprovalRequest - Triggers the approval flow / 承認フローを起動する
+ * @param taskId - Task whose plan waits / 承認待ちのタスク
+ * @param onApproved - Receives the status after the approval / 承認後の状態を受け取る
  */
-export function PlanApprovalBanner({
-  onNavigateToPlan,
-  onPlanApprovalRequest,
-}: PlanApprovalBannerProps) {
+export function PlanApprovalBanner({ taskId, onApproved }: PlanApprovalBannerProps) {
   const t = useTranslations('workflow');
+  const { approvePlan, isApproving, error } = useWorkflowApproval(taskId, onApproved);
   return (
     <div className="flex items-center justify-between px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800/50">
       <div className="flex items-center gap-2.5">
@@ -34,17 +35,24 @@ export function PlanApprovalBanner({
             {t('planApprovalRequired')}
           </p>
           <p className="text-xs text-amber-600 dark:text-amber-400">{t('reviewPlanToApprove')}</p>
+          {error && (
+            <p role="alert" className="mt-0.5 text-xs text-red-600 dark:text-red-400">
+              {error}
+            </p>
+          )}
         </div>
       </div>
       <button
-        onClick={() => {
-          onNavigateToPlan();
-          onPlanApprovalRequest();
-        }}
-        className="flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
+        onClick={() => void approvePlan(true)}
+        disabled={isApproving}
+        className="flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap"
       >
-        <ShieldCheck className="h-3.5 w-3.5" />
-        {t('reviewAndApprove')}
+        {isApproving ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <ShieldCheck className="h-3.5 w-3.5" />
+        )}
+        {t('approvePlan')}
       </button>
     </div>
   );

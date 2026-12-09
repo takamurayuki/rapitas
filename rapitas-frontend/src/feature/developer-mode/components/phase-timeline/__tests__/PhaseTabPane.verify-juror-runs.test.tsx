@@ -101,12 +101,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('a verify round that also lists juror runs', () => {
-  it('asks about the verifier run and shows its stages and 完了', async () => {
+  it('asks about the verifier run and shows its diff review, without 完了', async () => {
     const { container } = render(<PhaseTabPane {...props} verifyTaskId={7} />);
-    await screen.findByText(/verifyStage\.done/, undefined, { timeout: 5000 });
-    expect(container.textContent).toContain('verifyStage.endedDetail');
+    await screen.findByText(/verifyStage\.endedDetail/, undefined, { timeout: 5000 });
+    expect(container.textContent).not.toContain('verifyStage.done');
     expect(requested.some((u) => u.includes('verifyExecutionId=11609'))).toBe(true);
     expect(requested.some((u) => u.includes('verifyExecutionId=11614'))).toBe(false);
+  });
+
+  // User report, 2026-12-09: 実行完了 stood above the review, and the jurors read 2/3 and 3/3.
+  it('numbers the jurors among themselves and ends with 実行完了', async () => {
+    const { container } = render(<PhaseTabPane {...props} verifyTaskId={7} />);
+    await screen.findByText(/verifyStage\.endedDetail/, undefined, { timeout: 5000 });
+    const shown = container.textContent ?? '';
+    const at = (text: string) => shown.indexOf(text);
+    expect(at('reviewRunDivider 1 2 reviewer-1')).toBeGreaterThan(-1);
+    expect(at('reviewRunDivider 2 2 reviewer-2')).toBeGreaterThan(-1);
+    expect(at('verifyStage.started')).toBeGreaterThan(-1);
+    expect(at('verifyStage.started')).toBeLessThan(at('reviewRunDivider 1 2'));
+    expect(at('reviewRunDivider 2 2')).toBeLessThan(at('verifyStage.endedDetail'));
+    expect(shown.lastIndexOf('executionCompleted')).toBeGreaterThan(at('verifyStage.endedDetail'));
   });
 
   it('a round without run labels still asks about its latest run', async () => {
