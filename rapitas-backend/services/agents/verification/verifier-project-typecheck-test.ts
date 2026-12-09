@@ -7,18 +7,10 @@
  */
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'fs';
 import { extname, join, relative } from 'path';
-import { isNodeTestCommand, isNodeTestFile } from './node-test-runner';
-import {
-  buildScopedTestCommands,
-  findNotRunTests,
-  findRelatedTestFiles,
-  findUnsafeTestPaths,
-  TEST_FILE_RE,
-} from './related-tests';
-import { isShellSafePath } from './shell-safe-path';
+import { buildScopedTestCommands, findNotRunTests, findUnsafeTestPaths } from './related-tests';
 import { annotateTestCheck } from './test-check-notes';
-import { triageTestFailures } from './test-triage';
-import { buildTriagedTestCheck } from './test-triage-report';
+import type { TriageRunnerOpts } from './test-triage';
+import { triagedTestCheck } from './verifier-project-test-triaged';
 import { attachTiming, runTimedTests, type TimedRun } from './test-timing/test-file-timing';
 import { runCmd } from './verify-command-runner';
 import { resolveBin, unverifiableCheck } from './verifier-project-lint';
@@ -225,7 +217,12 @@ export async function testProject(
   workdir: string,
   relFiles: string[],
   // `timeoutMs` and `run` are overridden by tests only.
-  opts: { skipTriage?: boolean; timeoutMs?: number; run?: TimedRun } = {},
+  opts: {
+    skipTriage?: boolean;
+    timeoutMs?: number;
+    run?: TimedRun;
+    triageOpts?: TriageRunnerOpts;
+  } = {},
 ): Promise<VerificationCheck | null> {
   const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
   const unsafePaths = findUnsafeTestPaths(projectRoot, workdir, relFiles);
@@ -238,11 +235,18 @@ export async function testProject(
   const ok = failures.length === 0;
   const notRunTests = findNotRunTests(projectRoot, workdir, relFiles);
   const failed = new Set(measured.runs.filter((r) => r.res.code !== 0).map((r) => r.command));
-  const annotate = (check: VerificationCheck, isCounted = (c: string) => failed.has(c)) => {
+  const annotate = (
+    check: VerificationCheck,
+    isCounted = (c: string) => failed.has(c),
+    carryBulkMeasure = true,
+  ) => {
     const measuredCheck = {
       ...check,
-      failedCount: measured.failedCount,
-      exitCode: measured.exitCode,
+      // keep the bulk count when triage could not supply one (task 1542 D6); never for an unverifiable check
+      passedCount: check.passedCount ?? (check.unverifiable ? undefined : measured.passedCount),
+      ...(carryBulkMeasure
+        ? { failedCount: measured.failedCount, exitCode: measured.exitCode }
+        : {}),
     };
     const noted = annotateTestCheck(
       measuredCheck,
@@ -257,31 +261,19 @@ export async function testProject(
   // before this change (RAPITAS_TEST_TRIAGE=0|false disables; opts.skipTriage skips it).
   const triageFlag = (process.env.RAPITAS_TEST_TRIAGE ?? '').trim().toLowerCase();
   if (!ok && !opts.skipTriage && triageFlag !== '0' && triageFlag !== 'false') {
-    const projectRel = relFiles.map((f) =>
-      relative(projectRoot, join(workdir, f)).replace(/\\/g, '/'),
+    const triaged = await triagedTestCheck(
+      {
+        projectRoot,
+        workdir,
+        relFiles,
+        commands,
+        failures,
+        bulkExitCode: measured.exitCode,
+        triageOpts: opts.triageOpts,
+      },
+      annotate,
     );
-    const changedTests = projectRel.filter((f) => TEST_FILE_RE.test(f));
-    const related = findRelatedTestFiles(projectRoot, projectRel);
-    const candidates = [...new Set([...changedTests, ...related])].filter(isShellSafePath);
-    // Triage only what ran: non-node files are not run when every command is node.
-    const scopedFiles = commands.every(isNodeTestCommand)
-      ? candidates.filter((f) => isNodeTestFile(projectRoot, f))
-      : candidates;
-    if (scopedFiles.length > 0) {
-      // NOTE: null triage = indeterminate; never fall through to the raw fail-closed return (task 659).
-      const triage = await triageTestFailures(projectRoot, workdir, scopedFiles);
-      const triaged = buildTriagedTestCheck({
-        triage,
-        scopedFiles,
-        rawFailures: failures,
-        commandCount: commands.length,
-        maxDetailChars: MAX_DETAIL_CHARS,
-      });
-      // After triage only new failures are counted (node: one command per file).
-      const isNew = (c: string) => !!triage?.newFailures.some((f) => c.endsWith(` "${f}"`));
-      // keep the count (task 1542 D6)
-      return annotate({ ...triaged, passedCount: measured.passedCount }, isNew);
-    }
+    if (triaged) return triaged;
   }
   return annotate({
     name: 'test',

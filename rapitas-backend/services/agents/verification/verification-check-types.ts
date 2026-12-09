@@ -48,6 +48,18 @@ export type VerificationCheckName =
   // NOTE: separate from no-change, like docs-no-named-tests: a named test must still run.
   | 'no-change-no-named-tests';
 
+/** What the failed bulk run left behind once the one-by-one reruns all passed (task 1864). */
+export interface BulkRunEvidence {
+  /** True when the bulk run failed although every file passed alone; false when a file still fails or the count is unreadable. */
+  unstable: boolean;
+  /** Worst exit code of the bulk commands. */
+  exitCode: number;
+  /** Scoped test files named in the bulk failure output (forward slashes). */
+  failedFiles: string[];
+  /** Last 1,000 characters of the bulk failure output. */
+  outputTail: string;
+}
+
 export interface VerificationCheck {
   name: VerificationCheckName;
   /** Whether the check was applicable and actually executed. */
@@ -73,6 +85,12 @@ export interface VerificationCheck {
   failedCount?: number;
   /** Worst exit code of the test commands that ran (0 = all exited 0). */
   exitCode?: number;
+  /**
+   * Set on a passing `test` check whose bulk run failed but whose files all passed one by one
+   * (task 1864). Kept apart from `exitCode` / `details` so the pass record stays a pass and the
+   * bulk failure's evidence is not cut by the `details` cap.
+   */
+  bulkRun?: BulkRunEvidence;
   /** Per-file times of a timed-out test run (task 1722); also leads `details`. */
   timingNote?: string;
   cause?: RuntimeEnvCause;
