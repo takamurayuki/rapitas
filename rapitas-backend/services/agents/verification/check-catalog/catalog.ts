@@ -129,6 +129,14 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
       '新しく読む環境変数は rapitas-backend/.env.example に足し、文書のパス・スクリプト名・版数はコードに合わせてください。',
   },
   {
+    id: 'docs-style',
+    selfVerify: true,
+    gateMessage:
+      'CI の Check Rust Code（Docs follow the style rules）が文書の絵文字か罫線の図で落ちます。',
+    fixHint:
+      '絵文字や状態記号は言葉（良い例 / 悪い例、対応済み / 未対応）に書き換え、図は mermaid ブロックで描いてください。',
+  },
+  {
     id: 'todos',
     selfVerify: true,
     gateMessage: 'CI の Enforce HACK/FIXME ceilings（ADR-0004）が上限超過で落ちます。',

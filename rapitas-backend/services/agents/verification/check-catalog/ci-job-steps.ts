@@ -67,7 +67,7 @@ export const CI_JOB_STEPS: Record<string, CiJobMapping> = {
       step('Test the root script tools'),
       step('Repo hygiene'),
       step('Docs match the code', 'docs-drift', 'node scripts/docs/check-docs-drift.cjs'),
-      step('Docs follow the style rules'),
+      step('Docs follow the style rules', 'docs-style', 'node scripts/docs/check-docs-style.cjs'),
       step('Quality gates match the workflows'),
       step('Test the desktop dev-server scripts'),
       step('Check Rust formatting'),

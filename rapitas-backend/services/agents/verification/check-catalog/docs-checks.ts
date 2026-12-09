@@ -123,6 +123,35 @@ export async function docsOnlyChecks(
 }
 
 /**
+ * The changed Markdown CI's style step would read: `*.md` only (CI lists
+ * `git ls-files '*.md'`, case-sensitive) and never docs/archive/.
+ *
+ * @param allChanged - Every changed path / 全変更パス
+ * @returns Normalized paths of the documents to check / 検査対象の文書
+ */
+export function styleCheckedDocs(allChanged: string[]): string[] {
+  return allChanged.map(norm).filter((f) => f.endsWith('.md') && !EXEMPT_RE.test(f));
+}
+
+/**
+ * docs-style for a change that carries code as well as Markdown. The
+ * documentation-only path owns the check when every file is a doc, so this
+ * stays empty there and the check is never reported twice (task 1876).
+ *
+ * @param workdir - Worktree root / worktree ルート
+ * @param allChanged - Every changed path / 全変更パス
+ * @returns One docs-style check, or none when no checked Markdown changed or the change is docs-only / 検査結果
+ */
+export async function mixedDocsStyleChecks(
+  workdir: string,
+  allChanged: string[],
+): Promise<VerificationCheck[]> {
+  if (isDocsOnlyChange(allChanged)) return [];
+  const docs = styleCheckedDocs(allChanged);
+  return docs.length ? [await docsStyleCheck(workdir, docs)] : [];
+}
+
+/**
  * CI's "Docs follow the style rules", limited to the changed docs: fails only
  * on a violation in a file this diff changed, so existing debt never blocks.
  *

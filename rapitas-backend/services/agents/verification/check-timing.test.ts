@@ -250,7 +250,7 @@ describe('wiring and retrieval', () => {
     expect(report.checks.map((c) => c.check).join(' ')).toBe(
       'changed-files scope tamper schema-change lint format typecheck test coverage red-state ' +
         'generated-sync file-size generated-sync import-graph docs-drift todos secret ' +
-        'attribution docs-only gitleaks sqlite-compat acceptance',
+        'attribution docs-only docs-style gitleaks sqlite-compat acceptance',
     );
     expect(measured.checks.map((c) => c.name).join(' ')).toBe(
       'lint typecheck test generated-sync import-graph docs-drift todos secret attribution scope',
