@@ -28,7 +28,7 @@ mock.module('../../config', () => ({
 }));
 mock.module('../task/task-resolver', () => ({ resolvePreferredBaseBranch: async () => 'develop' }));
 
-const { computeEnvironmentId, environmentProbes, toolHost } =
+const { computeEnvironmentId, computeEnvironmentSnapshot, environmentProbes, toolHost } =
   await import('./verification-environment');
 const { createCodeIdentity, verificationCodeIdentity } =
   await import('./verification-code-identity');
@@ -134,6 +134,50 @@ describe('computeEnvironmentId', () => {
     expect(first).toMatch(/^[0-9a-f]{64}$/);
     expect(await computeEnvironmentId(1, REPO)).toBe(first);
   }, 60_000);
+});
+
+describe('computeEnvironmentSnapshot', () => {
+  function fakeProbes() {
+    for (const name of COMPONENTS) environmentProbes[name] = async () => `${name}-1`;
+  }
+
+  test('carries one hash per component and the same id as computeEnvironmentId', async () => {
+    fakeProbes();
+    const snapshot = await computeEnvironmentSnapshot(1, 'wt');
+    expect(Object.keys(snapshot!.parts).sort()).toEqual([
+      'base',
+      'code',
+      'dependencies',
+      'env',
+      'settings',
+      'tools',
+    ]);
+    for (const hash of Object.values(snapshot!.parts)) expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(await computeEnvironmentId(1, 'wt')).toBe(snapshot!.id);
+  });
+
+  test.each([...COMPONENTS])('changing only %s changes only that hash', async (name) => {
+    fakeProbes();
+    const before = (await computeEnvironmentSnapshot(1, 'wt'))!.parts;
+    environmentProbes[name] = async () => `${name}-2`;
+    const after = (await computeEnvironmentSnapshot(1, 'wt'))!.parts;
+    const changed = COMPONENTS.filter((c) => before[c] !== after[c]);
+    expect(changed).toEqual([name]);
+  });
+
+  test('returns null when one component is unidentified', async () => {
+    fakeProbes();
+    environmentProbes.tools = async () => null;
+    expect(await computeEnvironmentSnapshot(1, 'wt')).toBeNull();
+  });
+
+  test('never exposes a raw environment value', async () => {
+    fakeProbes();
+    const secret = 'sk-secret-value-1234567890';
+    environmentProbes.env = async () => JSON.stringify([['RAPITAS_SECRET', secret]]);
+    const snapshot = await computeEnvironmentSnapshot(1, 'wt');
+    expect(JSON.stringify(snapshot!.parts)).not.toContain(secret);
+  });
 });
 
 describe('collectors', () => {

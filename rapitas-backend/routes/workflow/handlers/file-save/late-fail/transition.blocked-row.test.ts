@@ -16,14 +16,19 @@ const prisma = liveFakeDb(() => fake.db);
 mock.module('../../../../../config', () => ({ prisma }));
 mock.module('../../../../../config/database', () => ({ prisma }));
 let repair: Record<string, unknown> = { bounced: false };
+let repairCalls = 0;
 mock.module('../../../../../services/workflow/verify-self-repair', () => ({
-  attemptVerifyRepair: async () => repair,
+  attemptVerifyRepair: async () => {
+    repairCalls += 1;
+    return repair;
+  },
 }));
 mock.module('../../../../../services/workflow/review-hold', () => ({
   probeReviewHold: async () => ({ state: 'clear' }),
 }));
+let verdict: Record<string, unknown> = { ok: false, summary: 'F1' };
 mock.module('../../../../../services/workflow/phase-output-validator', () => ({
-  validateVerify: () => ({ ok: false, summary: 'F1' }),
+  validateVerify: () => verdict,
 }));
 mock.module('../../../../../services/workflow/plan-for-verify', () => ({
   loadPlanContentForVerify: async () => null,
@@ -56,6 +61,8 @@ const seed = (causes: string[]) =>
 
 beforeEach(() => {
   repair = { bounced: false };
+  repairCalls = 0;
+  verdict = { ok: false, summary: 'F1' };
   fake = seed([ADMITTED]);
 });
 
@@ -106,5 +113,21 @@ describe('runLateFailTransition hold', () => {
     await runLateFailTransition(1, CLAIMED_FAIL);
     expect(fake.state.tasks[0].status).toBe('in-progress');
     expect(fake.holdRows()).toHaveLength(0);
+  });
+
+  test('件数を読めない不合格提出は保留し差し戻さない', async () => {
+    verdict = { ok: false, summary: 'COUNT', infrastructureHold: { checks: ['test'] } };
+    fake = createBlockedWriteFakeDb({
+      tasks: [{ id: 1, workflowStatus: 'verify_done' }],
+      rows: [{ taskId: 1, cause: ADMITTED, toStatus: 'verify_done' }],
+    });
+    expect(await runLateFailTransition(1, CLAIMED_FAIL)).toEqual({});
+    expect(repairCalls).toBe(0);
+    expect(fake.state.tasks[0].status).toBe('blocked');
+    expect(fake.holdRows().map((r) => r.cause)).toEqual(['verification_unverifiable_hold']);
+    expect(metadataOf(fake.holdRows()[0])).toMatchObject({
+      reason: 'COUNT',
+      unverifiableChecks: ['test'],
+    });
   });
 });

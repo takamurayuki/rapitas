@@ -53,6 +53,10 @@ export interface VerificationJobRecord extends MachineCheckFields {
   checkTiming?: CheckTimingReport;
   /** Environment the verdict was measured in (task 1848); null when unidentified. */
   environmentId?: string | null;
+  /** Hash per environment component (task 1886); absent for older jobs. */
+  environmentParts?: Record<string, string> | null;
+  /** Earlier pass on the same code that was not reused, and the components that differed. */
+  environmentMismatch?: { runId: string; differing: string[] };
   /** Criteria the run was measured against (task 1794); absent for older jobs. */
   acceptanceCriteria?: string[];
   /** Run whose result this job records instead of its own measurement. */
@@ -96,6 +100,8 @@ export interface FinishPayload extends MachineCheckFields {
   /** Set when this job recorded another run on the same code instead of running the gate. */
   reusedFromRunId?: string;
   environmentId?: string | null;
+  environmentParts?: Record<string, string> | null;
+  environmentMismatch?: { runId: string; differing: string[] };
   acceptanceCriteria?: string[];
 }
 
@@ -179,6 +185,8 @@ export function deriveRecord(
       selfReview: finish.selfReview,
       checkTiming: finish.checkTiming,
       environmentId: finish.environmentId,
+      environmentParts: finish.environmentParts,
+      environmentMismatch: finish.environmentMismatch,
       acceptanceCriteria: finish.acceptanceCriteria,
       reusedFromRunId: finish.reusedFromRunId,
     };
@@ -222,6 +230,8 @@ export interface VerificationJobOutcome extends MachineCheckFields {
   reusedFromRunId?: string;
   /** Unchanged environment id across the run; reuse requires it to match. */
   environmentId?: string | null;
+  environmentParts?: Record<string, string> | null;
+  environmentMismatch?: { runId: string; differing: string[] };
   /** Never truncated: the claim template numbers its rows by position. */
   acceptanceCriteria?: string[];
 }
@@ -275,6 +285,8 @@ export function buildFinishPayload(
     checkTiming: outcome.checkTiming && snapshotCheckTiming(outcome.checkTiming),
     reusedFromRunId: outcome.reusedFromRunId,
     environmentId: outcome.environmentId,
+    environmentParts: outcome.environmentParts,
+    environmentMismatch: outcome.environmentMismatch,
     acceptanceCriteria: outcome.acceptanceCriteria,
   };
 }

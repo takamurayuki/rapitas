@@ -107,8 +107,16 @@ function stripTrailingCommas(text: string): string {
  * scope check fell back to the prose section, judging against a different
  * list than the declared one. A trailing comma is the only leniency: any
  * other syntax error still rejects the fence.
+ *
+ * Exported so the declaration rewrite (plan-declaration-add) reads a fence with
+ * exactly the same leniency.
+ *
+ * @param body - Fence body / フェンス本文
+ * @param warnings - Receives a note when a trailing comma was tolerated / 警告の追加先
+ * @returns The parsed value / 解析結果
+ * @throws {SyntaxError} The body is not JSON / JSON でない場合
  */
-function parseFenceJson(body: string, warnings: string[]): unknown {
+export function parseFenceJson(body: string, warnings: string[]): unknown {
   try {
     return JSON.parse(body);
   } catch (strictErr) {

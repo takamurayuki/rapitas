@@ -112,6 +112,81 @@ afterAll(() => {
   Object.assign(toolHost, realHost);
 });
 
+describe('recording what the environment was made of (task 1886)', () => {
+  test('records the six component ids on the finish event', async () => {
+    const { payload } = await verify();
+    expect(Object.keys(payload.environmentParts as object).sort()).toEqual([
+      'base',
+      'code',
+      'dependencies',
+      'env',
+      'settings',
+      'tools',
+    ]);
+    expect(payload.environmentMismatch).toBeUndefined();
+  });
+
+  test('records the differing component when an earlier pass is in another environment', async () => {
+    const first = await verify();
+    restart();
+    values.settings = 'settings-2';
+    const second = await verify();
+    expect(second.payload.reusedFromRunId).toBeUndefined();
+    expect(second.payload.environmentMismatch).toEqual({
+      runId: first.runId,
+      differing: ['settings'],
+    });
+  });
+
+  // Both refusal paths, each from the production entry: a pass and a time-limit failure.
+  const timedOutCheck = { name: 'test', ran: true, ok: false, errorCount: 1, details: 'timeout' };
+  const PATHS = [
+    { path: 'pass', result: PASS, commands: undefined },
+    {
+      path: 'time-limit failure',
+      result: { ...PASS, ok: false, verdict: 'fail', checks: [timedOutCheck] },
+      commands: [{ check: 'test', command: 'bun test', timedOut: true }],
+    },
+  ];
+
+  /** Records the first run of a path; the gate mock runs no command, so its mark is added. */
+  async function earlierRun({ result, commands }: (typeof PATHS)[number]) {
+    gateResult = result;
+    const first = await verify();
+    if (commands) first.payload.commands = commands;
+    restart();
+    return first;
+  }
+
+  test.each(PATHS)('$path: the same environment is reused with its ids', async (path) => {
+    const first = await earlierRun(path);
+    const second = await verify();
+    expect(second.payload.reusedFromRunId).toBe(first.runId);
+    expect(second.payload.environmentParts).toEqual(first.payload.environmentParts);
+    expect(second.payload.environmentMismatch).toBeUndefined();
+  });
+
+  test.each(PATHS)('$path: a changed env is re-measured and named', async (path) => {
+    const first = await earlierRun(path);
+    values.env = 'env-2';
+    const second = await verify();
+    expect(runAutomatedVerification).toHaveBeenCalledTimes(2);
+    expect(second.payload.reusedFromRunId).toBeUndefined();
+    expect(second.payload.environmentMismatch).toEqual({
+      runId: first.runId,
+      differing: ['env'],
+    });
+  });
+
+  test('a reused record keeps the component ids of the run it copied', async () => {
+    const first = await verify();
+    restart();
+    const second = await verify();
+    expect(second.payload.environmentParts).toEqual(first.payload.environmentParts);
+    expect(second.payload.environmentMismatch).toBeUndefined();
+  });
+});
+
 describe('reusing a pass after a restart', () => {
   test('reuses a pass from a previous process with the same environment', async () => {
     const first = await verify();

@@ -10,7 +10,8 @@
 import { createLogger } from '../../config/logger';
 import type { VerificationResult } from '../agents/verification/automated-verifier';
 import { buildCacheInputs, computeVerificationCacheKey } from './verification-cache-key';
-import { computeEnvironmentId } from './verification-environment';
+import { environmentSnapshotOnce, type EnvironmentNow } from './verification-environment-snapshot';
+import type { EnvironmentMismatch } from './verification-environment-mismatch';
 import type { SharedMeasurement } from './verification-job-inflight';
 import {
   failedCheckNamesOf,
@@ -28,12 +29,8 @@ const log = createLogger('services:workflow:verification-job-reuse');
  * @param worktreePath - Task's agent worktree. / worktreeパス
  * @returns A getter for the id. / 識別子を返す関数
  */
-export function environmentIdOnce(
-  taskId: number,
-  worktreePath: string,
-): () => Promise<string | null> {
-  let first: Promise<string | null> | undefined;
-  return () => (first ??= computeEnvironmentId(taskId, worktreePath));
+export function environmentIdOnce(taskId: number, worktreePath: string): EnvironmentNow {
+  return environmentSnapshotOnce(taskId, worktreePath);
 }
 
 /**
@@ -55,12 +52,13 @@ export async function reuseEarlierPass(
   runId: string,
   key: string | null,
   startedAt: number,
-  environmentNow?: () => Promise<string | null>,
+  environmentNow?: EnvironmentNow,
+  report?: (mismatch: EnvironmentMismatch) => void,
 ): Promise<VerificationResult | null> {
   if (!key) return null;
   const store = await import('./verification-job-store');
   if (typeof store.findReusablePassingJob !== 'function') return null;
-  const earlier = await store.findReusablePassingJob(taskId, key, environmentNow);
+  const earlier = await store.findReusablePassingJob(taskId, key, environmentNow, report);
   if (!earlier?.checks) return null;
   const note = `> Reused the passing run ${earlier.runId} on identical code.`;
   return recordCopy(taskId, runId, key, startedAt, earlier, true, note);
@@ -83,12 +81,13 @@ export async function reuseEarlierTimeoutFailure(
   runId: string,
   key: string | null,
   startedAt: number,
-  environmentNow?: () => Promise<string | null>,
+  environmentNow?: EnvironmentNow,
+  report?: (mismatch: EnvironmentMismatch) => void,
 ): Promise<VerificationResult | null> {
   if (!key) return null;
   const store = await import('./verification-job-store');
   if (typeof store.findReusableTimeoutFailure !== 'function') return null;
-  const earlier = await store.findReusableTimeoutFailure(taskId, key, environmentNow);
+  const earlier = await store.findReusableTimeoutFailure(taskId, key, environmentNow, report);
   if (!earlier?.checks) return null;
   const note =
     `> Reused run ${earlier.runId} on identical code: it failed only because of time limits ` +
@@ -132,6 +131,7 @@ async function recordCopy(
     commands: earlier.commands,
     selfReview: earlier.selfReview,
     environmentId: earlier.environmentId,
+    environmentParts: earlier.environmentParts,
     ...(ok ? {} : { acceptanceCriteria: earlier.acceptanceCriteria }),
   });
   log.info({ taskId, runId, reusedFrom: earlier.runId, ok }, '[self-verification] reused a run');

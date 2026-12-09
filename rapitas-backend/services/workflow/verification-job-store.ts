@@ -20,9 +20,10 @@ import {
 } from './verification-job-record';
 import type { ContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
 import { isTimeoutOnlyFailure } from './verification-timeout-verdict';
+import type { EnvironmentNow } from './verification-environment-snapshot';
+import type { EnvironmentMismatch } from './verification-environment-mismatch';
 
-// NOTE: Task 1583 — payload shapes and derivation moved to verification-job-record.ts
-// (line limit). Types only are re-exported, so mock.module of this store is unaffected.
+// NOTE: Task 1583 — payload shapes live in verification-job-record.ts; types only are re-exported.
 export type {
   UnverifiableReason,
   VerificationJobOutcome,
@@ -188,17 +189,20 @@ export async function getLatestJob(taskId: number): Promise<VerificationJobRecor
  * @param taskId - Task to look up. / 対象タスクID
  * @param fingerprint - Verification cache key of the code now. / 現在のコードの指紋
  * @param environmentNow - The caller's environment id, when it also needs it. / 呼び出し側の環境識別子
+ * @param report - Told which components differed when an otherwise reusable pass was skipped (task 1886). / 環境違いの要素の通知先
  * @returns The reusable run's record, or null. / 使い回せる実行、無ければ null
  */
 export async function findReusablePassingJob(
   taskId: number,
   fingerprint: string | null,
-  environmentNow?: () => Promise<string | null>,
+  environmentNow?: EnvironmentNow,
+  report?: (mismatch: EnvironmentMismatch) => void,
 ): Promise<VerificationJobRecord | null> {
   if (!fingerprint) return null;
   try {
     const runs = await readFinishedRuns(taskId);
-    const environmentOf = environmentLookup(taskId, environmentNow);
+    const { environmentLookup } = await import('./verification-environment-snapshot');
+    const sameEnvironment = environmentLookup(taskId, environmentNow, report);
     for (const { start, finish } of runs) {
       if (
         start?.worktreePath &&
@@ -210,7 +214,7 @@ export async function findReusablePassingJob(
         finish.environmentId &&
         !finish.checks?.some((c) => c.indeterminate || c.unverifiable)
       ) {
-        if ((await environmentOf(start.worktreePath)) !== finish.environmentId) continue;
+        if (!(await sameEnvironment(start.worktreePath, finish))) continue;
         return toRecord(taskId, start, finish);
       }
     }
@@ -232,12 +236,14 @@ export const TIMEOUT_REUSE_WINDOW_MS = 60 * 60 * 1000;
  * @param taskId - Task to look up. / 対象タスクID
  * @param fingerprint - Verification cache key of the code now. / 現在のコードの指紋
  * @param environmentNow - The caller's environment id, when it also needs it. / 呼び出し側の環境識別子
+ * @param report - Told which components differed when the failure was not reused (task 1886). / 環境違いの要素の通知先
  * @returns The reusable run's record, or null. / 使い回せる実行、無ければ null
  */
 export async function findReusableTimeoutFailure(
   taskId: number,
   fingerprint: string | null,
-  environmentNow?: () => Promise<string | null>,
+  environmentNow?: EnvironmentNow,
+  report?: (mismatch: EnvironmentMismatch) => void,
 ): Promise<VerificationJobRecord | null> {
   if (!fingerprint) return null;
   try {
@@ -258,8 +264,13 @@ export async function findReusableTimeoutFailure(
     ) {
       return null;
     }
-    const environment = await environmentLookup(taskId, environmentNow)(start.worktreePath!);
-    return environment === finish.environmentId ? toRecord(taskId, start, finish) : null;
+    const { environmentLookup } = await import('./verification-environment-snapshot');
+    const same = await environmentLookup(
+      taskId,
+      environmentNow,
+      report,
+    )(start.worktreePath!, finish);
+    return same ? toRecord(taskId, start, finish) : null;
   } catch {
     return null;
   }
@@ -279,17 +290,6 @@ async function readFinishedRuns(taskId: number) {
     .map((e) => e.payload as FinishPayload)
     .sort((a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime())
     .map((finish) => ({ finish, start: starts.get(finish.runId) }));
-}
-
-/** Environment id, computed once and only when a run qualifies on everything else. */
-function environmentLookup(taskId: number, environmentNow?: () => Promise<string | null>) {
-  let current: Promise<string | null> | undefined;
-  return (worktreePath: string) =>
-    (current ??=
-      environmentNow?.() ??
-      import('./verification-environment').then((m) =>
-        m.computeEnvironmentId(taskId, worktreePath),
-      ));
 }
 
 function toRecord(taskId: number, start: StartPayload, finish: FinishPayload) {

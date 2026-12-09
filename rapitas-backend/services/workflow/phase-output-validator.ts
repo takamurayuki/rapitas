@@ -22,6 +22,7 @@ import {
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
 import { CLAIM_MISSING_REASON, describeMalformedClaim } from './verify-claim-unreadable';
 import { isNonRequiredOnlyFailure } from './nonrequired-failure';
+import { detectInfrastructureHold } from './verify-infrastructure-hold';
 
 export interface ValidationResult {
   ok: boolean;
@@ -31,6 +32,8 @@ export interface ValidationResult {
   severity: number;
   /** Short message for logs / UI. / ログ用要約 */
   summary: string;
+  /** Set when a rejection must be held, not repaired (task 1890). / 差し戻さず保留する印 */
+  infrastructureHold?: { checks: string[] };
 }
 
 // NOTE: '類似機能' is the current template heading; '類似実装' is accepted for backward compatibility.
@@ -157,6 +160,18 @@ export function validateVerify(
   if (claimVerdict.kind === 'none') {
     return { ok: false, missingSections: [], severity: 80, summary: CLAIM_MISSING_REASON };
   }
+  // Task 1890: an unreadable passed count leaves the implementer nothing to repair.
+  const hold =
+    claimVerdict.kind === 'accepted' ? null : detectInfrastructureHold(content, measured);
+  if (hold) {
+    return {
+      ok: false,
+      missingSections: [],
+      severity: 80,
+      summary: hold.reason,
+      infrastructureHold: { checks: hold.checks },
+    };
+  }
   if (claimVerdict.kind === 'rejected') {
     const summary =
       claimVerdict.code === 'claim-malformed'
@@ -166,11 +181,17 @@ export function validateVerify(
   }
   // Task 1729: a failure that rests only on non-required checks has nothing to repair.
   if (claimVerdict.kind === 'failure-claim' && !isNonRequiredOnlyFailure(content, measured)) {
+    // Task 1890: the reason states what was measured; the `verify.md claims failure`
+    // prefix is what the weekly bounce report groups by.
+    const measuredAs =
+      measured?.job?.ok === true
+        ? 'although the measured job passed'
+        : 'and the measured job failed too';
     return {
       ok: false,
       missingSections: [],
       severity: 90,
-      summary: `verify.md claims failure and the measured job failed too; repair is required.${quoteNonpassingRows(content) || ` ${claimVerdict.evidence}`}`,
+      summary: `verify.md claims failure ${measuredAs}; repair is required.${quoteNonpassingRows(content) || ` ${claimVerdict.evidence}`}`,
     };
   }
   return validateSections(content, VERIFY_REQUIRED_SECTIONS, 'verify.md');

@@ -197,3 +197,5 @@ services/workflow/plan-decision/plan-decision-keep-carry.test.ts
 services/workflow/plan-decision/carve-out-replay.sqlite.test.ts
 # Task 1899: kept growths recorded as transition metadata on a real database.
 services/workflow/plan-growth/plan-growth-kept.test.ts
+# Task 1886: environment component hashes round-trip through a real TimelineEvent row.
+services/workflow/verification-job-environment.sqlite.test.ts

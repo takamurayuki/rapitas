@@ -17,6 +17,7 @@ import {
 import type { MeasuredVerification } from './verify-claim';
 import type { ZeroDiffVerifyValidation } from './zero-diff-pr-verify-claim';
 import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
+import { isVerifyInfrastructureHoldRow } from './verify-infrastructure-hold';
 
 const execAsync = promisify(exec);
 
@@ -40,6 +41,9 @@ export async function resolveGitRoot(dir: string): Promise<string | null> {
 
 /** Max age for a validation-failure transition to count as "just recorded by this call". */
 const VALIDATION_FAILURE_RECENCY_WINDOW_MS = 30_000;
+// NOTE: longer than the above — the HTTP save writes the hold while the verifier is
+// still running, and a re-judgement would run the replan review on a blocked task.
+const INFRASTRUCTURE_HOLD_RECENCY_WINDOW_MS = 30 * 60_000;
 
 /**
  * Whether the HTTP file-save gate (status-transition.ts) already recorded its
@@ -55,6 +59,7 @@ const VALIDATION_FAILURE_RECENCY_WINDOW_MS = 30_000;
  * repeat-loop detector (60-minute window, threshold 2) as a false-positive
  * retry loop (task 720). Mirrors wasNonConvergenceCutoffJustRecorded's
  * DB-read pattern (routes/workflow/handlers/file-save/shared.ts).
+ * An infrastructure hold (task 1890) counts the same way, within 30 minutes.
  *
  * @param taskId - Task id / タスクID
  * @returns Whether the failure transition was just recorded / 直近に失敗遷移が記録されたか
@@ -64,11 +69,14 @@ export async function wasVerifyValidationFailureJustRecorded(taskId: number): Pr
     .findFirst({
       where: { taskId, NOT: { cause: { in: RECORD_ONLY_TRANSITION_CAUSES } } },
       orderBy: { createdAt: 'desc' },
-      select: { cause: true, createdAt: true },
+      select: { cause: true, createdAt: true, metadata: true },
     })
     .catch(() => null);
-  if (!last || last.cause !== 'verify_validation_failed') return false;
-  return Date.now() - last.createdAt.getTime() <= VALIDATION_FAILURE_RECENCY_WINDOW_MS;
+  if (!last) return false;
+  const age = Date.now() - last.createdAt.getTime();
+  if (isVerifyInfrastructureHoldRow(last)) return age <= INFRASTRUCTURE_HOLD_RECENCY_WINDOW_MS;
+  if (last.cause !== 'verify_validation_failed') return false;
+  return age <= VALIDATION_FAILURE_RECENCY_WINDOW_MS;
 }
 
 /**
