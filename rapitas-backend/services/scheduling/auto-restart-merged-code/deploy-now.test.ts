@@ -63,6 +63,8 @@ let gatedPaths: readonly string[] | null = null;
 let pulled = false;
 let shutdown: string | null = null;
 let notified = false;
+/** Arguments of every fetchAndCountAhead call (limit 0 = never reuse a cached fetch). */
+const aheadCalls: unknown[][] = [];
 
 // All five exports, not the three used here: `mock.module` replaces the whole
 // module process-wide, and `index.test.ts` in the same run imports
@@ -71,7 +73,10 @@ let notified = false;
 mock.module('./git-io', () => ({
   captureStartupCommit: async () => 'abc1234',
   listChangedPaths: async () => ['rapitas-backend/bun.lock'],
-  fetchAndCountAhead: async () => ahead,
+  fetchAndCountAhead: async (...args: unknown[]) => {
+    aheadCalls.push(args);
+    return ahead;
+  },
   isWorkingTreeClean: async () => clean,
   fastForwardToRemote: async () => {
     pulled = fastForwarded;
@@ -117,6 +122,7 @@ mock.module('../../system/shutdown-sequence', () => ({
 const { deployNow, inspectDeploy } = await import('./deploy-now');
 
 beforeEach(() => {
+  aheadCalls.length = 0;
   ahead = 3;
   clean = true;
   fastForwarded = true;
@@ -288,5 +294,23 @@ describe('deploying on request', () => {
     clean = false;
     await deployNow('abc1234');
     expect(readFileSync(STAMP, 'utf8')).toBe('1000');
+  });
+});
+
+describe('fetch freshness', () => {
+  test('deployNow asks for a fresh fetch: limit 0, never the cached window', async () => {
+    await deployNow('abc1234');
+    expect(aheadCalls).toEqual([['abc1234', 'develop', 0]]);
+  });
+
+  test('inspectDeploy asks for a fresh fetch: limit 0 too', async () => {
+    await inspectDeploy('abc1234');
+    expect(aheadCalls).toEqual([['abc1234', 'develop', 0]]);
+  });
+
+  test('no startup commit: no fetch at all', async () => {
+    await deployNow(null);
+    await inspectDeploy(null);
+    expect(aheadCalls).toEqual([]);
   });
 });
