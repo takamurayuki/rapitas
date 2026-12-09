@@ -69,7 +69,10 @@ export type TaskAutoRunFlags = {
   autoRunAwaitingCi?: boolean;
   /** Set while the task is parked because a CI repair took its slot. */
   autoRunCiRepairHold?: CiRepairHold | null;
-  /** Why the current pick has not started; null while it executes or is not picked. */
+  /**
+   * Why the current pick has not started; null while it executes or is not picked.
+   * An `awaiting_approval` reason is also set on tasks that hold no slot.
+   */
   autoRunWaitReason?: NextUpWaitReason | null;
   /** The post-verify step running right now; auto-run need not have picked the task. */
   publicationStage?: CardStage | null;
