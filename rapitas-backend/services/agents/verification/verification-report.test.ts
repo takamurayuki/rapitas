@@ -154,4 +154,22 @@ describe('renderVerificationMarkdown — indeterminate triage (task 659)', () =>
     expect(md).not.toContain('判定不能');
     expect(md).toContain('- test: ✅ OK');
   });
+  test('a CI-only check that could not run here reads as run by CI, not as an open item', () => {
+    // 2026-12-07: "⚠️ 未実行" for gitleaks was copied into verify.md as an unresolved row and
+    // joined 1824's bounce reasons, although CI's Secret scanning is what runs it.
+    const md = renderVerificationMarkdown(
+      makeResult({
+        checks: [
+          makeCheck({
+            name: 'gitleaks',
+            ran: false,
+            notExecuted: true,
+            details: 'gitleaks の実行ファイルを起動できません',
+          }),
+        ],
+      }),
+    );
+    expect(md).toContain('- gitleaks: ➖ CI で実行（gitleaks の実行ファイルを起動できません）');
+    expect(md).not.toMatch(/gitleaks: ⚠️/);
+  });
 });

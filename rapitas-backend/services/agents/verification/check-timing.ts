@@ -71,6 +71,11 @@ let clock: () => number = Date.now;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
+/** @returns Name of the check running in this async chain, or null. / 実行中の検査名 */
+export function currentCheckName(): string | null {
+  return checkScope.getStore()?.entry.check ?? null;
+}
+
 /** @returns An empty collector for one job. / 1ジョブ分の空の収集先 */
 export function createCheckTimingLog(): CheckTimingLog {
   return { suite: null, checks: [], commands: [] };

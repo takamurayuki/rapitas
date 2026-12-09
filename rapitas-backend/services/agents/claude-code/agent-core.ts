@@ -19,18 +19,20 @@ import type {
 import { createInitialWaitingState } from '../question-detection';
 import type { QuestionWaitingState } from '../question-detection';
 import type { WorkerOutputMessage } from '../../../workers/output-parser-types';
-import { createLogger } from '../../../config/logger';
 import { getProjectRoot } from '../../../config';
-import { prisma } from '../../../config/database';
 import { checkClaudeAvailable } from './cli-utils';
 import { getAgentTimeoutMs } from '../execution-timeouts';
 import { handleWorkerMessage } from './worker-message-handler';
 import type { WorkerResultUsageSnapshot } from './worker-message-handler';
 import { buildResolveAfterParse } from './execution-resolver';
 import { runClaudeExecution } from './claude-execution-runner';
-import { killChildTreeVerified } from '../process-kill/verified-kill';
-
-const logger = createLogger('claude-code-agent');
+import { isLegitimateNoCodePause } from './plan-pause-check';
+import {
+  findSpawnBlocker,
+  killForQuestion,
+  stopProcess,
+  validateClaudeConfig,
+} from './claude-process-control';
 
 export type ClaudeCodeAgentConfig = {
   workingDirectory?: string;
@@ -198,38 +200,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       resolve,
       () => this.workerArtifacts,
       () => this.workerCommits,
-      // A plan saved via the workflow API flips workflowStatus to plan_created;
-      // treat that as "awaiting approval" rather than a do-nothing failure.
-      async () => {
-        if (!taskId) return false;
-        try {
-          const t = await prisma.task.findUnique({
-            where: { id: taskId },
-            select: { workflowStatus: true },
-          });
-          if (
-            t?.workflowStatus === 'plan_created' ||
-            t?.workflowStatus === 'plan_approved' ||
-            // A research phase saved research.md and produced no code on purpose —
-            // a valid pause, not a "planned but didn't implement" failure. The
-            // workflow auto-advances to the next phase (lightweight: implement;
-            // standard: plan). Without this a lightweight research run failed with
-            // "Agent output a plan but no actual code changes were made".
-            t?.workflowStatus === 'research_done'
-          ) {
-            return true;
-          }
-          // A plan that was split into subtasks delegates all implementation
-          // to those subtasks, so the parent's own run legitimately produces
-          // no code — and by then it has already auto-advanced to in_progress.
-          // Without this, a split parent was reported as a "no code changes"
-          // failure even though splitting was the correct outcome.
-          const subtaskCount = await prisma.task.count({ where: { parentId: taskId } });
-          return subtaskCount > 0;
-        } catch {
-          return false;
-        }
-      },
+      () => isLegitimateNoCodePause(taskId, workDir),
       this.config.investigationMode || this.config.investigationOutputType === 'verify',
       resourceStats,
     );
@@ -257,41 +228,13 @@ export class ClaudeCodeAgent extends BaseAgent {
 
     const timeout = this.config.timeout ?? getAgentTimeoutMs();
 
-    const fs = await import('fs/promises');
     const workDir = task.workingDirectory || this.config.workingDirectory || getProjectRoot();
 
-    // Verify working directory exists before spawning
-    try {
-      const stats = await fs.stat(workDir);
-      if (!stats.isDirectory()) {
-        this.status = 'failed';
-        return {
-          success: false,
-          output: '',
-          errorMessage: `Working directory is not a directory: ${workDir}`,
-          executionTimeMs: Date.now() - startTime,
-        };
-      }
-    } catch {
+    const blocker = await findSpawnBlocker(workDir);
+    if (blocker) {
       this.status = 'failed';
-      return {
-        success: false,
-        output: '',
-        errorMessage: `Working directory does not exist: ${workDir}`,
-        executionTimeMs: Date.now() - startTime,
-      };
-    }
-
-    // Verify Claude CLI is available before execution
-    const isClaudeAvailable = await checkClaudeAvailable();
-    if (!isClaudeAvailable) {
-      this.status = 'failed';
-      return {
-        success: false,
-        output: '',
-        errorMessage: `Claude Code CLI not found.`,
-        executionTimeMs: Date.now() - startTime,
-      };
+      const executionTimeMs = Date.now() - startTime;
+      return { success: false, output: '', errorMessage: blocker, executionTimeMs };
     }
 
     return new Promise((resolve) => {
@@ -308,61 +251,17 @@ export class ClaudeCodeAgent extends BaseAgent {
     });
   }
 
-  /**
-   * Gracefully stops the process when a question is detected.
-   * Uses the identity-verified tree kill on Windows, SIGTERM on Unix.
-   * Unlike stop(), does not set status to cancelled (preserves waiting_for_input).
-   */
+  /** Unlike stop(), keeps the status (preserves waiting_for_input). */
   private killProcessForQuestion(): void {
-    if (!this.process || this.process.killed) return;
-
-    if (process.platform === 'win32') {
-      // NOTE: Was `taskkill /PID <pid> /T /F` by PID alone (task 1575). The
-      // shared kill checks the PID is still this child (spawn window) and walks
-      // the tree by birth order; it falls back to the child handle itself.
-      const pid = this.process.pid;
-      killChildTreeVerified(this.process, 'claude-code:question', 'question detected');
-      logger.info(`${this.logPrefix} Process ${pid} stopped (question detected)`);
-    } else {
-      this.process.kill('SIGTERM');
-    }
+    killForQuestion(this.process, this.logPrefix);
   }
 
   async stop(): Promise<void> {
-    if (this.process) {
-      this.status = 'cancelled';
-      this.emitOutput(`\n${this.logPrefix} Stopping execution...\n`);
-
-      if (process.platform === 'win32') {
-        // NOTE: Identity-verified tree kill instead of `taskkill /T /F` by PID (task 1575).
-        const pid = this.process.pid;
-        killChildTreeVerified(this.process, 'claude-code:stop', 'stop requested');
-        logger.info(`${this.logPrefix} Process ${pid} stopped`);
-      } else {
-        // On Unix, send SIGINT for graceful shutdown
-        this.process.kill('SIGINT');
-
-        // Send SIGTERM if still running after 5 seconds
-        await new Promise<void>((resolve) => {
-          const checkInterval = setInterval(() => {
-            if (!this.process || this.process.killed) {
-              clearInterval(checkInterval);
-              resolve();
-            }
-          }, 100);
-
-          setTimeout(() => {
-            if (this.process && !this.process.killed) {
-              this.process.kill('SIGTERM');
-            }
-            clearInterval(checkInterval);
-            resolve();
-          }, 5000);
-        });
-      }
-
-      this.process = null;
-    }
+    if (!this.process) return;
+    this.status = 'cancelled';
+    this.emitOutput(`\n${this.logPrefix} Stopping execution...\n`);
+    await stopProcess(() => this.process, this.logPrefix);
+    this.process = null;
   }
 
   override async pause(): Promise<boolean> {
@@ -390,28 +289,6 @@ export class ClaudeCodeAgent extends BaseAgent {
   }
 
   async validateConfig(): Promise<{ valid: boolean; errors: string[] }> {
-    const errors: string[] = [];
-
-    const available = await this.isAvailable();
-    if (!available) {
-      errors.push('Claude Code CLI is not installed or not available in PATH');
-    }
-
-    if (this.config.workingDirectory) {
-      try {
-        const fs = await import('fs/promises');
-        const stats = await fs.stat(this.config.workingDirectory);
-        if (!stats.isDirectory()) {
-          errors.push(`Working directory is not a directory: ${this.config.workingDirectory}`);
-        }
-      } catch {
-        errors.push(`Working directory does not exist: ${this.config.workingDirectory}`);
-      }
-    }
-
-    return {
-      valid: errors.length === 0,
-      errors,
-    };
+    return validateClaudeConfig(this.config.workingDirectory);
   }
 }

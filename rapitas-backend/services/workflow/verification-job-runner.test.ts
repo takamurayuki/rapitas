@@ -149,6 +149,7 @@ describe('runVerificationGateAndRecord', () => {
     expect(taskId).toBe(2);
     expect(runId).toBe('run-x');
     expect(outcome).toMatchObject({ status: 'completed', ok: true, unverifiable: false });
+    expect(outcome).toHaveProperty('acceptanceCriteria', []);
   });
 
   it('runAutomatedVerification が例外を投げた場合 status:failed で記録する', async () => {
@@ -256,7 +257,8 @@ describe('self-verification activity markers (task 1582)', () => {
     const { cacheInputsBefore, keyBefore } = await beginVerificationRun(5, 'C:/wt/task-5');
     await expect(
       runVerificationGateAndRecord(5, 'run-d', 'C:/wt/task-5', cacheInputsBefore, keyBefore),
-    ).resolves.toBeUndefined();
+      // NOTE: the run now returns its gate result (2026-12-07); resolving is what matters.
+    ).resolves.toMatchObject({ ok: true });
     expect(recordJobFinishMock).toHaveBeenCalledTimes(1);
   });
 });

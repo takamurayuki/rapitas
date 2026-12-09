@@ -117,7 +117,7 @@ it('labels a diff-review juror run and shows its verdict instead of an empty run
       }}
     />,
   );
-  expect(await screen.findByText(/reviewRunDivider 2\/2/)).toBeTruthy();
+  expect(await screen.findByText(/reviewRunDivider 1\/1/)).toBeTruthy();
   expect(screen.getByText(/reviewRunResult/)).toBeTruthy();
   expect(dividers(document.body)).toEqual([]);
 });
@@ -165,7 +165,7 @@ it('keeps the heading of a juror run that has no log lines', async () => {
       { executionId: 2, review: { seatId: null, model: null, verdict: 'pass', findings: 0 } },
     ],
   });
-  await screen.findByText(/reviewRunDivider 2\/2/);
+  await screen.findByText(/reviewRunDivider 1\/1/);
   expect(view.container.textContent).toContain('reviewRunResult');
   expect(dividers(view.container)).toEqual([]);
 });

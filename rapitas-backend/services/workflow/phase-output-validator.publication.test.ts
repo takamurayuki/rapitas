@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { validateVerify } from './phase-output-validator';
+import { validateVerifyByProse as validateVerify } from './phase-output-validator-legacy-prose';
 
 const report = (row: string) => `# 検証レポート
 ## 検証結果サマリ

@@ -3,3 +3,4 @@
  */
 export * from './auto-run-wake';
 export * from './tick-driver';
+export * from './guarded-driver';

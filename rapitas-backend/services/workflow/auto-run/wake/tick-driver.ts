@@ -20,7 +20,8 @@ export interface DriverClock {
 }
 
 const realClock: DriverClock = {
-  now: Date.now,
+  // Read through Date at call time, like the tick guard, so one clock drives both.
+  now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
   setInterval: (fn, ms) => setInterval(fn, ms),
@@ -33,6 +34,8 @@ export interface TickDriverOptions {
   fallbackMs: number;
   /** Minimum time between two run starts (12 s, the former poll period). */
   minGapMs: number;
+  /** Told each time a run is wanted while one is still in flight. */
+  onBusy?: () => void;
   clock?: DriverClock;
 }
 
@@ -80,6 +83,7 @@ export class TickDriver {
     if (!this.started) return;
     if (this.busy) {
       this.pending = true;
+      this.opts.onBusy?.();
       return;
     }
     const wait = this.lastStart + this.opts.minGapMs - this.clock.now();

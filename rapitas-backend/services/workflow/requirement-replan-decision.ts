@@ -19,6 +19,7 @@ import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { recordTaskCompletionTx } from '../notes/deliverables/deliverable-completion';
 import { holdExhaustedReplanInTx, notifyReplanExhausted } from './requirement-replan-exhausted';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 export const REQUIREMENT_REPLAN_CAUSE = 'requirement_evidence_replan';
 const STOP_CAUSES = new Set([
@@ -109,11 +110,16 @@ export async function commitReviewedDecision(
             where: { taskId_fileType: { taskId, fileType: 'verify' } },
             select: { content: true },
           }),
-          tx.agentExecution.findFirst({
-            where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-            orderBy: { id: 'desc' },
-            select: { id: true, status: true, startedAt: true },
-          }),
+          // Session ids first: the relation filter scanned AgentExecution on SQLite.
+          taskExecutionFilter(tx, taskId).then((ofTask) =>
+            ofTask
+              ? tx.agentExecution.findFirst({
+                  where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+                  orderBy: { id: 'desc' },
+                  select: { id: true, status: true, startedAt: true },
+                })
+              : null,
+          ),
           tx.workflowTransition.findFirst({
             // A later unrelated user edit is not a resume and must not hide the stop.
             where: { taskId, cause: { in: [...STOP_CAUSES] } },

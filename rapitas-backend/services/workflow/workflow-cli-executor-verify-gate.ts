@@ -29,7 +29,10 @@ import {
 } from './workflow-cli-executor-helpers';
 import { waitForInFlightPr, PR_CREATION_IN_FLIGHT_ERROR } from './pr-in-flight-wait';
 import * as finalizeStep from './verify-gate-finalize';
+import { holdPublishWait, publicationStateAfter } from './github-outage/publish-wait';
+import type { PublicationState } from './github-outage/publish-wait';
 import { blockVerifyWithoutRequiredPr } from './workflow-cli-executor-pr-missing-block';
+import { publicationFailureMetadata } from './publish/publication-failure-metadata';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -59,7 +62,7 @@ export async function resolveVerifyPhaseStatus(params: {
   let phaseStatus: WorkflowAdvanceResult['status'];
   if (params.currentWfStatus === 'completed') return 'completed';
   // Task 1687: wait for an HTTP review of the same verify.md; it owns the outcome unless deferred.
-  const behind = await finalizeStep.settleBehindHttpReview(taskId, params.currentWfStatus);
+  const behind = await finalizeStep.settleBehindHttpReview(taskId, params.currentWfStatus, session);
   if (!behind.proceed) return finalizeStep.asPhaseStatus(behind.status);
   const currentWfStatus = behind.status;
   const stopAt = finalizeStep.asPhaseStatus(currentWfStatus); // holds stay here (task 1687)
@@ -125,6 +128,7 @@ export async function resolveVerifyPhaseStatus(params: {
       source: 'cli_epilogue' as const,
       sessionId: session.id,
       phase: 'after_run' as const,
+      baseline: behind.baseline,
     };
     const receipt = replan.completionReceipt;
     if (receipt?.review?.verdict.kind === 'no_mismatch' || validation.zeroDiffClaim) {
@@ -176,10 +180,8 @@ export async function resolveVerifyPhaseStatus(params: {
       let prSatisfied = false;
       let prRequested = true;
       let prError: string | undefined;
-      // No-diff / already-implemented classification: PR creation failed because
-      // there is nothing to land, so complete as a no-change result (PR required
-      // ONLY for actual changes). The shared classifier excludes base-branch
-      // errors and real committed changes (task 485). Mirrors the HTTP handler.
+      let failure: ReturnType<typeof publicationFailureMetadata> = {};
+      let publication: PublicationState = 'normal';
       let noChangeCompletion = false;
       if (!prSatisfied) {
         // NOTE: Same jury the HTTP verify.md save runs, BEFORE commit/PR. A
@@ -206,27 +208,34 @@ export async function resolveVerifyPhaseStatus(params: {
         if (!replan.completionReceipt) throw new Error('Missing server completion review receipt');
         const { assertReviewedTaskCurrent } = await import('./requirement-replan-commit');
         await assertReviewedTaskCurrent(prisma, replan.completionReceipt);
+        const taken = await finalizeStep.yieldToOverridePublish(taskId, session, currentWfStatus);
+        if (taken !== null) return finalizeStep.asPhaseStatus(taken);
         const acpr = await performAutoCommitAndPR(
           taskId,
           typeof fileContent === 'string' ? fileContent : '',
+          { outageWait: { source: 'verify_cli' } },
         ).catch(() => ({}) as Awaited<ReturnType<typeof performAutoCommitAndPR>>);
         prRequested = acpr.requested ? acpr.requested.autoCreatePR : true;
-        prSatisfied =
-          !prRequested || acpr.autoPRResult?.success === true || (await taskHasLinkedPr(taskId));
+        prSatisfied = !prRequested || acpr.autoPRResult?.success === true;
         prError = acpr.autoPRResult?.error ?? acpr.error;
+        failure = publicationFailureMetadata(acpr);
         // Lost the PR-creation lock to the HTTP save's epilogue: the PR is
         // being made right now, so wait for it instead of blocking (task 1027).
         if (prRequested && !prSatisfied && prError === PR_CREATION_IN_FLIGHT_ERROR) {
           log.info({ taskId }, '[WorkflowCLIExecutor] PR creation in flight elsewhere — waiting');
           prSatisfied = await waitForInFlightPr(taskId);
         }
-        // An agent that created its own PR (CLAUDE.md step 6) leaves no local
-        // link, so every lookup above reports "no PR" over work that landed.
-        if (prRequested && !prSatisfied) {
-          const { adoptAgentCreatedPr } = await import('../github/agent-created-pr-adoption');
-          prSatisfied = await adoptAgentCreatedPr(taskId);
+        publication = await publicationStateAfter(prisma, taskId, acpr);
+        if (publication !== 'normal') prSatisfied = false;
+        if (publication === 'normal' && prRequested && !prSatisfied) {
+          prSatisfied = await taskHasLinkedPr(taskId);
+          if (!prSatisfied) {
+            const { adoptAgentCreatedPr } = await import('../github/agent-created-pr-adoption');
+            prSatisfied = await adoptAgentCreatedPr(taskId);
+          }
         }
         noChangeCompletion =
+          publication === 'normal' &&
           prRequested &&
           !prSatisfied &&
           isNoChangeCompletion({
@@ -235,7 +244,13 @@ export async function resolveVerifyPhaseStatus(params: {
           });
       }
 
-      if (noChangeCompletion) {
+      if (publication === 'waiting') {
+        // GitHub outage: hold, with no block and no retry count; the resume loop publishes.
+        const actor = transition.role as TransitionActor;
+        const held = { taskId, actor, sessionId: session.id, source: 'verify_cli' };
+        await holdPublishWait(held);
+        phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+      } else if (noChangeCompletion) {
         await finalize('verify_no_change_confirmed');
         phaseStatus = 'completed';
         log.info(
@@ -249,18 +264,12 @@ export async function resolveVerifyPhaseStatus(params: {
           actor: transition.role as TransitionActor,
           sessionId: session.id,
           prError,
+          failure,
         });
         phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-        // Fail CLOSED on an unreadable automation policy: it cannot prove the
-        // merge is NOT required, and a wrong completion is irreversible whereas
-        // holding self-heals on the next tick.
+        // Both policy reads below fail closed so an unreadable policy keeps the task held.
       } else if (await isAwaitingRequiredMerge(taskId).catch(() => true)) {
-        // A PR exists and autoMergePR was REQUESTED — PR creation is not the
-        // completion point. Mirror the HTTP pipeline's `merge` landing mode
-        // (verify-commit-pr-pipeline.ts): hold at verify_done and let the
-        // AutoMergeWatcher complete the task once GitHub reports the PR merged.
-        // Without this, orchestrator/queue-driven runs (auto-run, subtasks)
-        // completed on PR creation alone (task 895).
+        // The watcher completes after the required merge (task 895).
         await holdForRequiredMerge({
           taskId,
           fromStatus: currentWfStatus,
@@ -269,15 +278,8 @@ export async function resolveVerifyPhaseStatus(params: {
           source: 'WorkflowCLIExecutor',
         });
         phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
-        // Fail CLOSED here too: an unreadable staged-completion check cannot
-        // prove CI has gone green, and holding self-heals on the next tick
-        // whereas a wrong completion (task 873) is irreversible.
       } else if (await isAwaitingStagedPrCompletion(taskId).catch(() => true)) {
-        // `pr` mode + staged completion: PR creation is not the completion
-        // point either — mirror the HTTP pipeline's `pr` landing mode
-        // (verify-commit-pr-pipeline.ts). Without this, orchestrator/queue-
-        // driven runs (auto-run, subtasks) completed on PR creation alone
-        // with no CI/merge check at all (task 873/948).
+        // Staged PR completion waits for CI (tasks 873/948).
         await holdForRequiredMerge({
           taskId,
           fromStatus: currentWfStatus,

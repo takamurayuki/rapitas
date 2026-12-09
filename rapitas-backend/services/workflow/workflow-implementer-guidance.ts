@@ -7,6 +7,21 @@
  */
 import { planIdentityLine } from './plan-identity';
 
+// Without this, an unlisted new test surfaces only in PR CI (PRs #1998 / #1999). Appended
+// as item 5 with no heading, so the TDD block stays a single prompt part.
+const TEST_LIST_RULE: Record<'ja' | 'en', string> = {
+  ja:
+    '\n5. `rapitas-backend/scripts/check-unlisted-tests.ts` がある場合、backend に新しく足すテストは `rapitas-backend/scripts/` の一覧のどれか1つに `rapitas-backend/` からの相対パスで載せる（未登録は CI で失敗する）。上から順に判定する。\n' +
+    '   - `generated/prisma-sqlite` を直接またはヘルパー経由で読む: `sqlite-compat-tests.txt` だけに載せる（ファイル名に `.sqlite.` が無くても同じ）\n' +
+    '   - ルートの配線やガードを固定する: `route-regression-tests.txt`\n' +
+    '   - それ以外: `ci-gate-tests.txt`',
+  en:
+    '\n5. If `rapitas-backend/scripts/check-unlisted-tests.ts` exists, list every new backend test in one of the manifests under `rapitas-backend/scripts/`, as a path relative to `rapitas-backend/` (an unlisted test fails CI). Decide top-down.\n' +
+    '   - Loads `generated/prisma-sqlite`, directly or through a helper: `sqlite-compat-tests.txt` only (even without `.sqlite.` in the file name)\n' +
+    '   - Pins route wiring or guards: `route-regression-tests.txt`\n' +
+    '   - Anything else: `ci-gate-tests.txt`',
+};
+
 /**
  * Builds the TDD protocol instruction block appended to the implementer
  * prompt, or `''` for tasks with no testable behavior. Required for all
@@ -36,29 +51,33 @@ export async function buildTddProtocolSection(
     await import('../agents/verification/automated-verifier');
   if (looksLikeTrivialTask(taskText)) return '';
   if (looksLikeBugFixTask(taskText)) {
-    return language === 'ja'
-      ? '\n\n## バグ修正の必須手順（検証ゲートで強制されます）\n' +
+    const bugFixProtocol =
+      language === 'ja'
+        ? '\n\n## バグ修正の必須手順（検証ゲートで強制されます）\n' +
           '1. 修正の**前に**、不具合を再現する失敗テストを書き、現状コードで失敗することを確認する（RED）。\n' +
           '2. 修正を実装し、そのテストが通ることを確認する（GREEN — fail→pass が完了の根拠）。\n' +
           '3. 検証ゲートは (a) 再現テストの追加・更新があること、(b) そのテストが本差分のソース変更なしでは実際に失敗すること、の両方を確認します。後付けで書いた「差分が無くても通る」テストは差し戻されます。\n' +
           '4. UI操作のみで再現するなどテスト化が本当に不可能な場合のみ、その理由を最終サマリに明記してください。'
-      : '\n\n## Bug-fix protocol (enforced by the verification gate)\n' +
+        : '\n\n## Bug-fix protocol (enforced by the verification gate)\n' +
           '1. BEFORE fixing, write a failing test that reproduces the defect and confirm it fails on the current code (RED).\n' +
           '2. Implement the fix and confirm that test now passes (GREEN — the fail→pass transition is the completion evidence).\n' +
           "3. The gate checks BOTH that a reproducing/regression test was added or changed, AND that it genuinely fails without this diff's source changes. A test written after the fact that would pass regardless is bounced.\n" +
           '4. Only when a test is genuinely impossible (e.g. UI-interaction-only repro) state the reason in your final summary.';
+    return bugFixProtocol + TEST_LIST_RULE[language];
   }
-  return language === 'ja'
-    ? '\n\n## TDDの必須手順（検証ゲートで強制されます）\n' +
+  const tddProtocol =
+    language === 'ja'
+      ? '\n\n## TDDの必須手順（検証ゲートで強制されます）\n' +
         '1. 実装の**前に**、受入基準を満たすことを確認するテストを書き、現状コードで失敗することを確認する（RED）。\n' +
         '2. そのテストが通る最小限の実装を行う（GREEN — fail→pass が完了の根拠）。\n' +
         '3. 検証ゲートは (a) テストの追加・更新があること、(b) そのテストが本差分のソース変更なしでは実際に失敗すること、の両方を確認します。実装後にまとめて書いた「差分が無くても通る」テストは差し戻されます。\n' +
         '4. ドキュメントのみ・設定値のみ・依存バージョンのみの変更など、テスト化できる振る舞いが無い場合のみ、その理由を最終サマリに明記してください。'
-    : '\n\n## TDD protocol (enforced by the verification gate)\n' +
+      : '\n\n## TDD protocol (enforced by the verification gate)\n' +
         '1. BEFORE implementing, write a test that encodes the acceptance criteria and confirm it fails on the current code (RED).\n' +
         '2. Implement the minimal change that makes it pass (GREEN — the fail→pass transition is the completion evidence).\n' +
         "3. The gate checks BOTH that a test was added or changed, AND that it genuinely fails without this diff's source changes. A test written after the fact that would pass regardless is bounced.\n" +
         '4. Only when there is no testable behavior (docs-only, config-only, dependency-only) state the reason in your final summary.';
+  return tddProtocol + TEST_LIST_RULE[language];
 }
 
 /**

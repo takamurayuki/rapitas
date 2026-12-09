@@ -40,6 +40,8 @@ import {
 import { buildSupervisorDraft } from '../../services/assistant/supervisor-draft';
 import { createPrismaStatusSource } from '../../services/assistant/status';
 import { assistantTaskCreateRoutes } from './assistant-task-create';
+import { assistantProposalOutcomeRoutes } from './assistant-proposal-outcome';
+import { summarizeTaskProposal } from '../../services/assistant/preferences/proposal-outcome';
 import {
   gatherDecisionEvidence,
   toEvidenceView,
@@ -141,7 +143,7 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
       // Recorded although nothing changed. "ラピ suggested this" belongs in
       // the trail, and a proposal the user walked away from leaves no other
       // trace anywhere.
-      await recordAction({
+      const proposalId = await recordAction({
         capabilityId: 'task.draft',
         status: 'proposed',
         args: { text: body.text },
@@ -150,6 +152,9 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
           title: draft.title,
           themeId: draft.themeId,
           missing: draft.missing,
+          // What the card shows, so the user's edits can be told from ラピ's text
+          // later (task 1806). Kept unmasked like `args.text` above.
+          proposal: summarizeTaskProposal(draft, supervisor),
           criteria: draft.acceptanceCriteria.length,
           criteriaFallback: draft.acceptanceCriteriaFallback,
           criteriaSupplemented: proposed.supplemented,
@@ -166,7 +171,9 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
 
       // The UI says which reader produced this, because a fallback draft is
       // visibly weaker and the user should know why before trusting it.
-      return { success: true, source, draft };
+      // `proposalId` is how the client reports the outcome; absent when the
+      // audit row could not be stored.
+      return { success: true, source, draft: proposalId ? { ...draft, proposalId } : draft };
     },
     {
       body: t.Object({
@@ -177,6 +184,8 @@ export const assistantIntakeRoutes = new Elysia({ prefix: '/assistant' })
 
   // The confirmed create lives in assistant-task-create.ts (task 1604).
   .use(assistantTaskCreateRoutes)
+  // How a draft ended: adopted, edited or declined (task 1806).
+  .use(assistantProposalOutcomeRoutes)
 
   .post(
     '/criteria/review',

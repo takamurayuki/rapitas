@@ -156,6 +156,21 @@ describe('healOrphanedQuestionPause', () => {
     expect(t.metadata).not.toHaveProperty('kind');
   });
 
+  // task 1654 (F2): a question-timeout notice/hold row is not a status, so a
+  // pause it follows is still restored when the status was dropped.
+  test('looks past the question-timeout sentinel rows to the pause', async () => {
+    armHappyPath();
+    transitionFindFirstMock.mockImplementation(((args: { where?: { NOT?: unknown } }) => {
+      const nots = [args?.where?.NOT ?? []].flat() as { toStatus?: string }[];
+      const skipsSentinel = nots.some((n) => n.toStatus === 'question_timeout');
+      return Promise.resolve({
+        toStatus: skipsSentinel ? 'awaiting_question' : 'question_timeout',
+      });
+    }) as never);
+
+    expect(await healOrphanedQuestionPause(NOW)).toBe(1);
+  });
+
   test('returns 0 without querying tasks when nothing is pending', async () => {
     fileFindManyMock.mockResolvedValue([]);
 

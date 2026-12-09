@@ -28,6 +28,8 @@ import { attemptNonConvergenceCutoff } from './verify-self-repair-cutoff';
 import { attemptInvariantCutoff } from './verify-invariant-repair';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { isTamperOnlyVerdict, recordRepairCutoff } from './verify-tamper-verdict';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
+import { commitDuplicateRepair } from './verify-repair-duplicate';
 
 export {
   isTamperOnlyVerdict,
@@ -158,12 +160,48 @@ export async function attemptVerifyRepair(
     (currentStatus !== null && evaluatedTask.workflowStatus !== currentStatus)
   )
     return { bounced: false, stale: true };
-  const evaluatedExecution = await prisma.agentExecution.findFirst({
-    where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    select: { id: true },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  const evaluatedExecution = ofTask
+    ? await prisma.agentExecution.findFirst({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      })
+    : null;
   const caller = resolveRepairCaller();
+
+  // NOTE: tasks 1863/1864 — same code rejected again before any implementer ran: fold it into the
+  // repair in flight. Placed before the budget and cutoffs so a duplicate is never counted by them.
+  // Any failure here falls through to the normal path, which counts it (the safe side).
+  let duplicate: Awaited<ReturnType<typeof commitDuplicateRepair>> = { handled: false };
+  try {
+    duplicate = await commitDuplicateRepair(prisma, {
+      taskId,
+      updatedAt: evaluatedTask.updatedAt,
+      workflowStatus: evaluatedTask.workflowStatus,
+      executionId: evaluatedExecution?.id ?? null,
+      reason,
+      verifyContent,
+      findings: grounds?.findings,
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, '[verify-repair] Duplicate check failed — counting normally');
+  }
+  if (duplicate.handled && duplicate.kind === 'late') return { bounced: false, stale: true };
+  if (duplicate.handled) {
+    // NOTE: Outside the try above — the duplicate is already committed, so a failed re-queue
+    // must not fall through and count the same rejection as a repair.
+    await ensureRunnerResumes(taskId, {
+      updatedAt: duplicate.updatedAt,
+      workflowStatus: duplicate.newStatus,
+      executionId: evaluatedExecution?.id ?? null,
+    }).catch((err) =>
+      log.warn({ err, taskId }, '[verify-repair] Re-queue after a duplicate failed'),
+    );
+    return { bounced: false, stale: true };
+  }
+
   const prior = await countPriorRepairs(taskId);
   if (prior >= max) {
     log.warn(

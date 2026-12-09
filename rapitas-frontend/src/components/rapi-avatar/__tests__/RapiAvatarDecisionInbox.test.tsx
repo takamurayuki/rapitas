@@ -35,9 +35,6 @@ vi.mock('@/components/resumable-executions/useResumableExecutions', () => ({
     formatTimeAgo: () => '1分前',
   }),
 }));
-vi.mock('@/components/resumable-executions/ExecutionItem', () => ({
-  ExecutionItem: () => null,
-}));
 
 import RapiAvatarHost from '../RapiAvatarHost';
 

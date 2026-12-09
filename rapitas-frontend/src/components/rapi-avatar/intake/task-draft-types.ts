@@ -61,6 +61,8 @@ export interface SupervisorSections {
 
 /** A proposed task. Carries no id, because nothing has been created. */
 export interface TaskDraft {
+  /** Audit row of this proposal; the id the outcome is reported under (task 1806). */
+  proposalId?: number;
   title: string;
   description?: string;
   priority?: DraftPriority;

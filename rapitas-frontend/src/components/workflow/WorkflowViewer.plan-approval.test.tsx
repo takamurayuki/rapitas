@@ -5,8 +5,8 @@
  * auto-approve is on: reaching the screen in that state means the backend held
  * the plan for a person (task 1791 sat with no way to approve it, 2026-12-05).
  */
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import WorkflowViewer from './WorkflowViewer';
 
 vi.mock('next-intl', () => ({
@@ -62,6 +62,45 @@ function armHook(effectiveStatus: string) {
     handleAnalysisComplete: vi.fn(),
   } as never);
 }
+
+afterEach(() => vi.unstubAllGlobals());
+
+// User request, 2026-12-09: the banner button approves at once, with no dialog.
+describe('WorkflowViewer — the banner button approves the plan itself', () => {
+  const arm = (response: { ok: boolean; body: unknown }) => {
+    const fetchMock = vi.fn(async () => ({ ok: response.ok, json: async () => response.body }));
+    vi.stubGlobal('fetch', fetchMock);
+    armHook('plan_created');
+    const onPlanApprovalRequest = vi.fn();
+    const onStatusChange = vi.fn();
+    render(
+      <WorkflowViewer
+        taskId={1889}
+        onPlanApprovalRequest={onPlanApprovalRequest}
+        onStatusChange={onStatusChange}
+      />,
+    );
+    return { fetchMock, onPlanApprovalRequest, onStatusChange };
+  };
+
+  it('sends the approval and reports the new status, without opening the dialog', async () => {
+    const h = arm({ ok: true, body: { success: true, workflowStatus: 'plan_approved' } });
+    fireEvent.click(screen.getByRole('button', { name: 'approvePlan' }));
+    await waitFor(() => expect(h.onStatusChange).toHaveBeenCalledWith('plan_approved'));
+    const [url, init] = h.fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    expect(url).toBe('http://test:3001/workflow/tasks/1889/approve-plan');
+    expect(JSON.parse(init.body)).toEqual({ approved: true });
+    expect(h.onPlanApprovalRequest).not.toHaveBeenCalled();
+    expect(screen.queryByText('reviewAndApprove')).toBeNull();
+  });
+
+  it('shows why the approval was refused and leaves the status alone', async () => {
+    const h = arm({ ok: false, body: { error: '計画が広がっています' } });
+    fireEvent.click(screen.getByRole('button', { name: 'approvePlan' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('計画が広がっています');
+    expect(h.onStatusChange).not.toHaveBeenCalled();
+  });
+});
 
 describe('WorkflowViewer — plan approval with auto-approve on', () => {
   it.each([

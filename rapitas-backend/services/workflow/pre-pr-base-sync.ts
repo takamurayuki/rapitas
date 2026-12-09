@@ -11,9 +11,15 @@
  * Not responsible for commit/push/PR execution — see workflow-auto-commit.ts.
  */
 import { createLogger } from '../../config/logger';
+import { runBaseSyncGate } from './verify-stage/staged-gate';
 import { settleGeneratedConflicts, type RunNode } from './pre-pr-base-sync-generated';
 import { resolveConflictsWithAuxCli } from './pre-pr-base-sync-aux-cli';
 import { clearNextBuildCaches } from './pre-pr-base-sync-caches';
+import type { StrategyResult } from './conflict-resolution/resolve-strategies';
+import {
+  resolveByStrategyDefault,
+  strategyStopDetail,
+} from './conflict-resolution/resolve-default-dep';
 
 // NOTE: Re-exported so existing importers keep working after the split.
 export { resolveConflictsWithAuxCli };
@@ -22,7 +28,7 @@ const log = createLogger('workflow:pre-pr-base-sync');
 
 /** Terminal classification of one base-sync attempt. */
 export type BaseSyncStatus =
-  | 'skipped' // infra failure (fetch/merge setup, or conflict-resolver CLI unavailable) — fail-open, PR proceeds
+  | 'skipped' // infra failure (fetch/merge setup) with no conflicts — fail-open, PR proceeds
   | 'clean' // base merged cleanly (or already up to date); re-verify OK when needed
   | 'resolved' // real conflicts resolved by the injected resolver; re-verify OK
   | 'conflict_unresolved' // conflicts remain — merge aborted, PR must be withheld
@@ -53,6 +59,12 @@ export interface BaseSyncDeps {
   runVerify: (taskId: number, gitCwd: string, sessionId?: number) => Promise<boolean>;
   /** Runs `node <args>`; regenerates conflicted generated files (default: real node). */
   runNode?: RunNode;
+  /** Type-based (a)/(b) resolution run before the aux AI (task 1827); absent = skipped. */
+  resolveByStrategy?: (p: {
+    gitCwd: string;
+    taskId: number;
+    sessionId?: number;
+  }) => Promise<StrategyResult>;
 }
 
 /** Build the production deps (lazy imports keep the test module graph light). */
@@ -61,11 +73,8 @@ async function defaultDeps(): Promise<BaseSyncDeps> {
   return {
     runGit: (args, cwd, opts) => runGitCommand(args, cwd, opts),
     resolveConflicts: resolveConflictsWithAuxCli,
-    runVerify: async (taskId, gitCwd, sessionId) => {
-      const { runVerificationGate } = await import('../agents/verification/verification-gate');
-      const gate = await runVerificationGate(taskId, gitCwd, sessionId);
-      return gate.ok;
-    },
+    resolveByStrategy: resolveByStrategyDefault,
+    runVerify: runBaseSyncGate,
   };
 }
 
@@ -168,15 +177,29 @@ export async function syncBaseIntoBranch(p: {
     );
     let resolvedOk = false;
     let infraUnavailableDetail: string | null = null;
+    let strategyResolved = false;
+    let strategyStop: string | null = null;
     try {
       // NOTE: Generated files are rebuilt first — the messages JSON alone exceeds
       // the aux prompt limit and withheld every PR whose conflicts included it.
       const { runGit, runNode } = deps;
       const rest = await settleGeneratedConflicts({ gitCwd: p.gitCwd, conflicts, runGit, runNode });
       const { gitCwd, taskId, baseBranch } = p;
+      // NOTE: resolved = verified + committed; rolled_back / rollback_failed = stop;
+      // not_applicable = untouched, so the aux path below is unchanged.
+      const strategy =
+        rest.length > 0 && deps.resolveByStrategy
+          ? await deps
+              .resolveByStrategy({ gitCwd, taskId, sessionId: p.sessionId })
+              .catch(() => null)
+          : null;
+      strategyResolved = strategy?.status === 'resolved';
+      strategyStop = strategyStopDetail(strategy, conflicts.length);
       resolvedOk =
-        rest.length === 0 ||
-        (await deps.resolveConflicts({ gitCwd, taskId, baseBranch, conflicts: rest }));
+        strategyResolved ||
+        (!strategyStop &&
+          (rest.length === 0 ||
+            (await deps.resolveConflicts({ gitCwd, taskId, baseBranch, conflicts: rest }))));
     } catch (err) {
       if (err instanceof Error && err.name === 'ClaudeCliUnavailableError') {
         infraUnavailableDetail = err.message;
@@ -185,35 +208,38 @@ export async function syncBaseIntoBranch(p: {
     }
 
     if (!resolvedOk) {
+      if (strategyStop) {
+        return { status: 'conflict_unresolved', changedFiles: 0, conflicts, detail: strategyStop };
+      }
       // See the "merge failed without conflicts" branch above for why skipLog
       // is combined with our own warn log on failure.
       await deps.runGit(['merge', '--abort'], p.gitCwd, { skipLog: true }).catch((err) => {
         log.warn({ taskId: p.taskId, err }, '[base-sync] merge --abort itself failed');
       });
 
+      // NOTE: an unavailable resolver is NOT fail-open once conflicts exist (task 1862):
+      // pushing the unmerged branch only failed later in the pre-push hook, with no reason.
+      let cause = '';
       if (infraUnavailableDetail !== null) {
+        cause = `（補助AI CLIが利用できません: ${infraUnavailableDetail}）`;
         log.warn(
           { taskId: p.taskId, conflicts, detail: infraUnavailableDetail },
-          '[base-sync] conflict resolver infra unavailable — failing open',
+          '[base-sync] conflict resolver infra unavailable — withholding publication',
         );
-        return {
-          status: 'skipped',
-          changedFiles: 0,
-          conflicts,
-          detail: `補助AI CLIが一時的に利用できないため base 取り込みをスキップしました（${infraUnavailableDetail}）`,
-        };
       }
 
       return {
         status: 'conflict_unresolved',
         changedFiles: 0,
         conflicts,
-        detail: `origin/${p.baseBranch} とのマージ競合 ${conflicts.length} 件を自動解消できませんでした`,
+        detail: `origin/${p.baseBranch} とのマージ競合 ${conflicts.length} 件を自動解消できませんでした${cause}`,
       };
     }
 
     const changedFiles = await countMergeChangedFiles(deps.runGit, p.gitCwd);
-    const verifyOk = await deps.runVerify(p.taskId, p.gitCwd, p.sessionId).catch(() => false);
+    const verifyOk =
+      strategyResolved ||
+      (await deps.runVerify(p.taskId, p.gitCwd, p.sessionId).catch(() => false));
     if (!verifyOk) {
       return {
         status: 'reverify_failed',

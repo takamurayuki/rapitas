@@ -152,7 +152,8 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
     const { setPrerequisites } = await import('../../task/task-dependencies');
     const linked = await setPrerequisites(filed.id, [taskId]);
     if (!linked.ok) throw new Error(`dependency of #${filed.id} refused`);
-    if (!task.autoRunExcluded) {
+    const { isExcludedByOperator } = await import('../question-timeout/question-hold-record');
+    if (!(await isExcludedByOperator(prisma, taskId, task.autoRunExcluded))) {
       await prisma.task.update({ where: { id: filed.id }, data: { autoRunExcluded: false } });
     }
   }

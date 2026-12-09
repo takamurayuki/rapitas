@@ -2,8 +2,8 @@
  * plan-decision-question.test
  *
  * What each answer to the decision question does, through the real resume path:
- * keep stops re-asking, free text goes back to the planner, nobody but a person
- * can override, and the pause is never auto-answered.
+ * keep stops re-asking, free text returns to the planner, and a time-out
+ * answer requires the documented stop and recommendation.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { createFakeDb } from './plan-decision-test-db';
@@ -125,13 +125,39 @@ describe('question body', () => {
     expect(route('keep')).toBe('resume');
   });
 
-  test('is never eligible for the no-response auto answer', async () => {
-    const source = await Bun.file(
-      new URL('../workflow-reconciler-question-auto-answer.ts', import.meta.url),
-    ).text();
-    const eligible = /ELIGIBLE_CAUSES = new Set\(\[([^\]]*)\]\)/.exec(source)?.[1];
-    expect(eligible).toContain('intake_question');
-    expect(eligible).not.toContain(PLAN_DECISION_QUESTION_CAUSE);
+  test('正規の停止にある推奨 revise は採用し、停止がない場合は待つ', async () => {
+    const { classifyStaleQuestion } = await import('../question-timeout/question-timeout-classify');
+    const input = {
+      content: question,
+      themeAutoRunStopped: false,
+      adoptedCount: 0,
+      overrideHold: false,
+    };
+    const pause = {
+      id: 1,
+      cause: PLAN_DECISION_QUESTION_CAUSE,
+      fromStatus: 'plan_created',
+      metadata: JSON.stringify({
+        previousStatus: 'plan_created',
+        planHash: hashText(PLAN),
+        decisionsHash: hashDecisions([]),
+      }),
+    };
+    expect(classifyStaleQuestion(input)).toEqual({
+      action: 'notify',
+      reason: 'plan_decision_human_required',
+    });
+    expect(classifyStaleQuestion({ ...input, pause })).toMatchObject({
+      action: 'adopt',
+      dedicated: { kind: 'plan_decision', choice: 'revise' },
+    });
+    for (const flag of ['requiresOperatorAction', 'mutatesGate', 'planRevision']) {
+      const content = question.replace('"key": "revise"', `"key": "revise", "${flag}": true`);
+      expect(classifyStaleQuestion({ ...input, pause, content })).toEqual({
+        action: 'notify',
+        reason: 'marked',
+      });
+    }
   });
 });
 
@@ -199,7 +225,7 @@ describe('answering the decision question', () => {
     await pause();
     await resume({});
     await pause();
-    await resume({ actor: 'system', answer: 'keep', selections: keep });
+    await expect(resume({ actor: 'system', answer: 'keep', selections: keep })).rejects.toThrow();
 
     expect(rows('plan_decision_override')).toHaveLength(0);
     expect(rows('plan_revision_requested')).toHaveLength(0);

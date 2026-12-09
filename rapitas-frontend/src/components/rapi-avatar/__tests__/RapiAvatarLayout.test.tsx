@@ -61,11 +61,6 @@ vi.mock('@/components/resumable-executions/useResumableExecutions', () => ({
     formatTimeAgo: () => '1分前',
   }),
 }));
-vi.mock('@/components/resumable-executions/ExecutionItem', () => ({
-  ExecutionItem: ({ exec }: { exec: { id: number; taskTitle: string } }) => (
-    <li data-testid={`exec-${exec.id}`}>{exec.taskTitle}</li>
-  ),
-}));
 
 import RapiAvatarHost from '../RapiAvatarHost';
 

@@ -23,7 +23,7 @@ import { createLogger } from '../../../config/logger';
 import { createNotification } from '../../communication/notification-service';
 import { scheduleShutdownSequence } from '../../system/shutdown-sequence';
 import { getAgentSystemSnapshot } from '../../../routes/agents/system/agent-system-router';
-import { countLiveTrackedProcesses } from '../../agents/agent-process-tracker';
+import { countBlockingAuxChildren } from './aux-children';
 import { AutoMergeWatcher } from '../../workflow/auto-merge-watcher';
 import {
   fetchAndCountAhead,
@@ -138,7 +138,7 @@ export async function inspectDeploy(startupCommit: string | null): Promise<Deplo
   const snapshot = await readRestartSnapshot(getAgentSystemSnapshot);
   const blocker = findBlocker(
     snapshot,
-    countLiveTrackedProcesses('cli-agent'),
+    countBlockingAuxChildren(),
     AutoMergeWatcher.getInstance().isMerging(),
   );
   if (blocker) return { ready: false, reason: blocker, aheadCount };
@@ -172,7 +172,7 @@ export async function deployNow(startupCommit: string | null): Promise<DeployNow
   const snapshot = await readRestartSnapshot(getAgentSystemSnapshot);
   const blocker = findBlocker(
     snapshot,
-    countLiveTrackedProcesses('cli-agent'),
+    countBlockingAuxChildren(),
     AutoMergeWatcher.getInstance().isMerging(),
   );
   if (blocker) {

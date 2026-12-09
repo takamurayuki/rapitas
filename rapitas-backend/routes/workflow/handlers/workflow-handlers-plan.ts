@@ -13,8 +13,7 @@ import { resolveTaskWorkflowState } from '../../../services/task/task-resolver';
 import { HTTP_STATUS } from '../../../utils/common/http-status';
 import { readPromptLanguage } from '../../../services/system/prompt-language-store';
 import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils';
-import { parsePlanFiles } from '../../../services/agents/verification/scope-check';
-import { selectDeclaredSchemaPaths } from '../../../services/workflow/protected-plan-paths';
+import { selectTaskSchemaPaths } from '../../../services/workflow/report-deliverable/report-schema-paths';
 import { humanSourceLabel } from '../../../utils/common/human-source';
 import { gatePlanApproval, runPlanApprovalEffects } from './workflow-handlers-plan-effects';
 
@@ -121,7 +120,7 @@ export async function handleApprovePlan({
     if (parsedBody.approved) {
       const planContent = await readWorkflowFile(taskId, 'plan').catch(() => null);
       const declaresSchemaChange =
-        selectDeclaredSchemaPaths(planContent ?? '', parsePlanFiles).length > 0;
+        (await selectTaskSchemaPaths(taskId, planContent ?? '')).length > 0;
       if (declaresSchemaChange) {
         const overrideReason = parsedBody.overrideReason?.trim();
         if (parsedBody.overrideForbiddenChange !== true || !overrideReason) {

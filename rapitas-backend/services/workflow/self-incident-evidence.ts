@@ -13,6 +13,7 @@ import type { RepeatLoopTransition } from './incident-signature-detectors';
 import { PLAN_HOLD_CAUSE } from './plan-hold-exclusion';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { RECORD_ONLY_TRANSITION_CAUSES } from './record-only-causes';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 /** One workflow transition rendered into the evidence timeline. */
 export interface TransitionEvidenceRow {
@@ -145,11 +146,10 @@ export async function gatherTaskState(
 
   // Status-agnostic twin of liveExec: spans ALL sessions (latestSession only
   // sees the newest one), so a reset task's old executions still count.
-  const anyExec = await prisma.agentExecution
-    .findFirst({
-      where: { session: { config: { taskId: task.id } } },
-      select: { id: true },
-    })
+  const anyExec = await taskExecutionFilter(prisma, task.id)
+    .then((ofTask) =>
+      ofTask ? prisma.agentExecution.findFirst({ where: ofTask, select: { id: true } }) : null,
+    )
     .catch(() => null);
 
   const activeQueueItem = await prisma.workflowQueueItem

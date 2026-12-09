@@ -159,7 +159,7 @@ function stopSilent({ env = {}, nodeArgs = [], fixtureArgs = '' } = {}) {
   // budget-exceeded, no-identity, kill-timeout ...) left the process behind.
   const diagnosis = [
     `status=${result.status} identity=${JSON.stringify(identity)}`,
-    `audit=${JSON.stringify(targets.map(({ spec, pid, result: r, why }) => ({ spec, pid, r, why })))}`,
+    `audit=${JSON.stringify(targets.map(({ spec, pid, result: r, why, protection }) => ({ spec, pid, r, why, protection })))}`,
     `stdout=${String(result.stdout).slice(-1500)}`,
     `stderr=${String(result.stderr).slice(-1500)}`,
   ].join('\n');

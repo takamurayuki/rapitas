@@ -15,6 +15,7 @@ import {
   mockMarkLatestExecutionFailed,
   mockReviewDiffAdversarially,
   mockAttemptVerifyRepair,
+  juryRun,
   runAdversarialDiffReview,
   buildParams,
 } from './verify-adversarial-review.fixture';
@@ -207,5 +208,54 @@ describe('runAdversarialDiffReview — completion record (G2 review item 1)', ()
     const out = await runAdversarialDiffReview(buildParams());
     expect(out.staleVerifyRequest).toBe(true);
     expect(completionRecords()).toEqual([]);
+  });
+});
+
+describe('runAdversarialDiffReview — review gap (task 1878)', () => {
+  const unknown = { verdict: 'unknown', severity: 0, reasons: [] };
+  beforeEach(() => {
+    state.storedVerifySha = 'sha-v1';
+    mockFindUnique
+      .mockReset()
+      .mockResolvedValue({ workflowStatus: 'in_progress', updatedAt: new Date(0) });
+    mockReviewDiffAdversarially.mockReset();
+    juryRun.stillBound = true;
+  });
+
+  test('a disabled review returns a review gap', async () => {
+    mockReviewDiffAdversarially.mockResolvedValueOnce({ ...unknown, unknownReason: 'disabled' });
+    const out = await runAdversarialDiffReview(buildParams());
+    expect(out.verifyGateBlocked).toBe(false);
+    expect(out.reviewGap).toMatchObject({ result: 'unreviewed' });
+  });
+
+  test('an unanswered or thrown review returns an unreviewed gap', async () => {
+    mockReviewDiffAdversarially.mockResolvedValueOnce({ ...unknown, unavailableRisk: {} });
+    const unanswered = await runAdversarialDiffReview(buildParams());
+    expect(unanswered.reviewGap).toMatchObject({ result: 'unreviewed' });
+    mockReviewDiffAdversarially.mockRejectedValueOnce(new Error('jury crashed'));
+    const thrown = await runAdversarialDiffReview(buildParams());
+    expect(thrown.reviewGap).toMatchObject({ result: 'unreviewed' });
+  });
+
+  test('an empty diff returns a skipped gap', async () => {
+    mockReviewDiffAdversarially.mockResolvedValueOnce(unknown);
+    const out = await runAdversarialDiffReview(buildParams());
+    expect(out.reviewGap).toMatchObject({ result: 'skipped' });
+  });
+
+  test('a pass carries no review gap', async () => {
+    mockReviewDiffAdversarially.mockResolvedValueOnce({ ...unknown, verdict: 'pass' });
+    const out = await runAdversarialDiffReview(buildParams());
+    expect(out.reviewGap).toBeUndefined();
+  });
+
+  test('a discarded verdict carries no review gap', async () => {
+    juryRun.stillBound = false;
+    mockReviewDiffAdversarially.mockResolvedValueOnce({ ...unknown, unknownReason: 'error' });
+    const out = await runAdversarialDiffReview(buildParams());
+    juryRun.stillBound = true;
+    expect(out.staleVerifyRequest).toBe(true);
+    expect(out.reviewGap).toBeUndefined();
   });
 });

@@ -15,12 +15,17 @@ const findUnique = mock(async (_a: unknown): Promise<Record<string, unknown> | n
 const transitionFindFirst = mock(
   async (_a: unknown): Promise<{ metadata: unknown } | null> => null,
 );
+/** Resolution records: written inside the release's transaction (task 1845). */
+const transitionCreate = mock(async (_a: { data: Record<string, unknown> }) => ({ id: 1 }));
+const db = {
+  task: { updateMany, findUnique },
+  workflowTransition: { findFirst: transitionFindFirst, create: transitionCreate },
+};
 mock.module('../../config/database', () => ({
-  prisma: {
-    task: { updateMany, findUnique },
-    workflowTransition: { findFirst: transitionFindFirst },
-  },
+  prisma: { ...db, $transaction: async (run: (tx: typeof db) => unknown) => run(db) },
 }));
+const resolutionMetadata = () =>
+  JSON.parse(String(transitionCreate.mock.calls.at(-1)?.[0].data.metadata));
 const recordTransition = mock(async (_t: Record<string, unknown>) => {});
 mock.module('./transition-recorder', () => ({ recordTransition }));
 const appendEvent = mock(async (_e: Record<string, unknown>) => ({ id: 1 }));
@@ -48,6 +53,7 @@ beforeEach(() => {
   findUnique.mockReset().mockResolvedValue(null);
   transitionFindFirst.mockReset().mockResolvedValue(null);
   recordTransition.mockClear();
+  transitionCreate.mockClear();
   appendEvent.mockClear();
 });
 
@@ -228,17 +234,15 @@ describe('clearReviewHold', () => {
       haltReason: REVIEW_HOLD_HALT_REASON,
     });
     expect(arg.data).toEqual({ haltReason: null, haltedAt: null, resumeCondition: null });
-    expect(recordTransition).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cause: REVIEW_HOLD_RESOLVED_CAUSE,
-        actor: 'user',
-        metadata: expect.objectContaining({
-          action: 'override',
-          resolvedBy: 'ユーザー操作',
-          note: '確認済み',
-        }),
-      }),
-    );
+    expect(transitionCreate.mock.calls.at(-1)?.[0].data).toMatchObject({
+      cause: REVIEW_HOLD_RESOLVED_CAUSE,
+      actor: 'user',
+    });
+    expect(resolutionMetadata()).toMatchObject({
+      action: 'override',
+      resolvedBy: 'ユーザー操作',
+      note: '確認済み',
+    });
     expect(appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'review_hold_resolved' }),
     );
@@ -247,9 +251,7 @@ describe('clearReviewHold', () => {
   test('上書きの対象（sha256・tree・worktree）を解消記録に残す', async () => {
     const target = { verifySha256: 'sha-5', treeId: 'tree-5', worktreePath: '/wt/5' };
     await clearReviewHold({ taskId: 5, action: 'override', resolvedBy: 'u', hold, target });
-    expect(recordTransition).toHaveBeenCalledWith(
-      expect.objectContaining({ metadata: expect.objectContaining({ binding: target }) }),
-    );
+    expect(resolutionMetadata()).toMatchObject({ binding: target });
   });
 
   test('既に解除済みなら false で、何も記録しない', async () => {
@@ -257,6 +259,6 @@ describe('clearReviewHold', () => {
     expect(await clearReviewHold({ taskId: 5, action: 'accept', resolvedBy: 'x', hold })).toBe(
       false,
     );
-    expect(recordTransition).not.toHaveBeenCalled();
+    expect(transitionCreate).not.toHaveBeenCalled();
   });
 });

@@ -1,16 +1,18 @@
 /**
  * ci-repair-dependency-release
  *
- * Clears the `dependency` park of a CI repair item once its prerequisites are
- * done (task 1785), before selection checks for pending repairs — a parked
- * repair is invisible to that check, and left to the ordinary candidate order it
- * would wait behind other tasks. Not responsible for ordinary parked items
- * (parked-selection.ts) or for dispatching the repair (ci-repair-admission.ts).
+ * Clears the park of a CI repair item once its wait is over — its prerequisites
+ * are done (task 1785), or its re-check opponent or open PR is gone (task 1877) —
+ * before selection checks for pending repairs: a parked repair is invisible to
+ * that check, and left to the ordinary candidate order it would wait behind other
+ * tasks. Not responsible for ordinary parked items (parked-selection.ts) or for
+ * dispatching the repair (ci-repair-admission.ts).
  */
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import { createLogger } from '../../../../config/logger';
 import { PARK_RESULT_PREFIX, carriedResultKeys, parseParkResult } from '../parallel/parked-mark';
-import { unparkQueueItem } from '../parallel/parked-item';
+import { isParkedItemStillHeld, unparkQueueItem, type ParkedItem } from '../parallel/parked-item';
+import { claimReleasedParked } from '../parallel/parked-selection';
 
 const log = createLogger('ci-repair-dependency-release');
 
@@ -30,9 +32,43 @@ const isRepair = (row: Row) =>
     ['ciRepairAdmission', 'ciRepairYield', 'ciRepairContinuation'].includes(key),
   );
 
+/** Whether the item's wait still holds. Anything unreadable keeps it waiting. */
+async function stillWaits(prisma: PrismaClient, item: ParkedItem): Promise<boolean> {
+  const { kind, until } = item.mark;
+  if (kind === 'dependency') {
+    const open = await (prisma as unknown as ReleaseClient).taskDependency!.count!({
+      where: { taskId: item.taskId, dependsOn: { status: { not: 'done' } } },
+    });
+    // Only a positive "nothing open" ends the wait.
+    return open !== 0;
+  }
+  if (kind !== 'recheck' && kind !== 'overlap') return true;
+  // An unconfirmed PR is read again at `until`, whatever the PR rows say.
+  if (until && item.result.includes('"staleWaitSince"')) return Date.now() < Date.parse(until);
+  return isParkedItemStillHeld(prisma, item);
+}
+
+/** Re-read the PR of a repair that gave its slot back, then clear its mark. */
+async function release(prisma: PrismaClient, item: ParkedItem): Promise<boolean> {
+  let result = item.result;
+  if (result.includes('"slotReturned"')) {
+    // Loaded on demand: the settle path it reaches is not part of selection's graph.
+    const { checkReturnedRepair } = await import('./ci-repair-stale-reservation');
+    const checked = await checkReturnedRepair(prisma, item);
+    if (!checked?.result) return false;
+    result = checked.result;
+  }
+  if (item.mark.kind === 'dependency') return unparkQueueItem(prisma, { id: item.id, result });
+  const task = await prisma.task.findUnique({
+    where: { id: item.taskId },
+    select: { workflowStatus: true },
+  });
+  return claimReleasedParked(prisma, { ...item, result }, task?.workflowStatus ?? null);
+}
+
 /**
- * Unpark the theme's CI repair items whose prerequisite wait has ended. Never
- * throws: a failed read or write leaves the item parked for the next tick.
+ * Unpark the theme's CI repair items whose wait has ended. Never throws: a failed
+ * read or write leaves the item parked for the next tick.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param themeId - Theme being advanced / テーマID
@@ -51,17 +87,23 @@ export async function releaseCiRepairDependencyWaits(
       select: { id: true, taskId: true, priority: true, result: true },
     });
     for (const row of rows ?? []) {
-      if (parseParkResult(row.result)?.kind !== 'dependency' || !isRepair(row)) continue;
-      const open = await db.taskDependency.count({
-        where: { taskId: row.taskId, dependsOn: { status: { not: 'done' } } },
-      });
-      // Only a positive "nothing open" ends the wait.
-      if (open !== 0) continue;
-      if (await unparkQueueItem(prisma, { id: row.id, result: row.result! })) {
-        log.info({ taskId: row.taskId, themeId }, '[ci-repair] prerequisites done — unparked');
+      const mark = parseParkResult(row.result);
+      if (!mark || !isRepair(row)) continue;
+      const item = { id: row.id, taskId: row.taskId, themeId, result: row.result!, mark };
+      try {
+        if (await stillWaits(prisma, item)) continue;
+        if (await release(prisma, item)) {
+          log.info({ taskId: row.taskId, themeId, kind: mark.kind }, '[ci-repair] wait over');
+        }
+      } catch (err) {
+        // One item's failure must not keep the theme's other repairs parked.
+        log.warn(
+          { err, taskId: row.taskId },
+          '[ci-repair] wait release failed — retried next tick',
+        );
       }
     }
   } catch (err) {
-    log.warn({ err, themeId }, '[ci-repair] dependency release failed — retried next tick');
+    log.warn({ err, themeId }, '[ci-repair] wait release failed — retried next tick');
   }
 }

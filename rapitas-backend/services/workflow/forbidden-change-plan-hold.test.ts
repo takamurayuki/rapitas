@@ -23,15 +23,26 @@ const workflowFileFindFirstMock = mock(() => {
   if (planThrows) return Promise.reject(new Error('db down'));
   return Promise.resolve(planContent === null ? null : { content: planContent });
 });
-const taskFindUniqueMock = mock(() =>
-  Promise.resolve(overrideFlag === null ? null : { forbiddenChangeOverride: overrideFlag }),
-);
+type DeclarationRow = { deliverable: string | null; parentId: number | null };
+type FindArgs = { where: { id: number }; select: { deliverable?: boolean } };
+let declarationRows: Record<number, DeclarationRow> = {};
+let declarationThrows = false;
+const taskFindUniqueMock = mock((args: FindArgs) => {
+  // The declaration read is the one that selects `deliverable`.
+  if (args.select.deliverable) {
+    if (declarationThrows) return Promise.reject(new Error('db down'));
+    return Promise.resolve(declarationRows[args.where.id] ?? null);
+  }
+  return Promise.resolve(overrideFlag === null ? null : { forbiddenChangeOverride: overrideFlag });
+});
 
+const mockPrisma = {
+  workflowFile: { findFirst: workflowFileFindFirstMock },
+  task: { findUnique: taskFindUniqueMock },
+};
+mock.module('../../config', () => ({ prisma: mockPrisma }));
 mock.module('../../config/database', () => ({
-  prisma: {
-    workflowFile: { findFirst: workflowFileFindFirstMock },
-    task: { findUnique: taskFindUniqueMock },
-  },
+  prisma: mockPrisma,
   ensureDatabaseConnection: () => Promise.resolve(),
 }));
 
@@ -49,6 +60,8 @@ beforeEach(() => {
   planContent = '';
   overrideFlag = false;
   planThrows = false;
+  declarationRows = {};
+  declarationThrows = false;
   workflowFileFindFirstMock.mockClear();
   taskFindUniqueMock.mockClear();
 });
@@ -155,6 +168,88 @@ describe('resolveForbiddenChangePlanHold: 宣言なしの引用 (task 1764)', ()
     planContent = plan;
 
     expect((await resolveForbiddenChangePlanHold(1764))?.paths).toEqual([SCHEMA]);
+  });
+});
+
+describe('resolveForbiddenChangePlanHold: 報告が成果物のタスク (task 1869)', () => {
+  const OTHER = 'rapitas-backend/prisma/schema/workflow.prisma';
+  const NONE = '## 変更予定ファイル\n\nなし\n';
+  const cited = `## 既存機能チェック\n\n\`${SCHEMA}\`\n\n${NONE}`;
+  const emptyFence = '\n```json:plan-declaration\n{"version":1,"files":[]}\n```\n';
+  const setDeliverable = (deliverable: string | null) => {
+    declarationRows = { 1869: { deliverable, parentId: null } };
+  };
+  const paths = async () => (await resolveForbiddenChangePlanHold(1869))?.paths ?? null;
+
+  beforeEach(() => setDeliverable('report'));
+
+  test('report: 節の外の行番号なしパスでは保留しない', async () => {
+    planContent = cited;
+    expect(await paths()).toBeNull();
+  });
+
+  test('report: files 空の宣言と節の外の引用では保留しない', async () => {
+    planContent = `## 背景\n\n\`${SCHEMA}:175\`\n\n${NONE}${emptyFence}`;
+    expect(await paths()).toBeNull();
+  });
+
+  test('report: 節の無い本文の出典では保留しない', async () => {
+    planContent = `# 計画\n\n出典は \`${SCHEMA}\` です。\n`;
+    expect(await paths()).toBeNull();
+  });
+
+  test.each([
+    ['変更予定の節', planWith([SCHEMA])],
+    ['新規作成の節', `## 新規作成ファイル\n\n- \`${SCHEMA}\`\n`],
+  ])('report: 節に書いたスキーマは保留する: %s', async (_label, plan) => {
+    planContent = plan;
+    expect(await paths()).toEqual([SCHEMA]);
+  });
+
+  test('report: 保留するのは節の中のパスだけ', async () => {
+    planContent = `## 背景\n\n\`${OTHER}\`\n\n${planWith([SCHEMA])}`;
+    expect(await paths()).toEqual([SCHEMA]);
+  });
+
+  test('report: 宣言した files のスキーマは保留する', async () => {
+    planContent = `${NONE}${emptyFence.replace('[]', JSON.stringify([SCHEMA]))}`;
+    expect(await paths()).toEqual([SCHEMA]);
+  });
+
+  test.each(['decision', null])('report 以外の宣言は従来どおり保留する: %s', async (value) => {
+    setDeliverable(value);
+    planContent = cited;
+    expect(await paths()).toEqual([SCHEMA]);
+  });
+
+  test('report: 親の宣言を子が引き継ぐ', async () => {
+    declarationRows = {
+      1869: { deliverable: null, parentId: 1866 },
+      1866: { deliverable: 'report', parentId: null },
+    };
+    planContent = cited;
+    expect(await paths()).toBeNull();
+  });
+
+  test('report: CRLF の計画でも節を区切れる', async () => {
+    planContent = cited.replace(/\n/g, '\r\n');
+    expect(await paths()).toBeNull();
+    planContent = `## 背景\n\n\`${OTHER}\`\n\n${planWith([SCHEMA])}`.replace(/\n/g, '\r\n');
+    expect(await paths()).toEqual([SCHEMA]);
+  });
+
+  test('宣言を読めなければ保留する', async () => {
+    declarationThrows = true;
+    planContent = cited;
+    expect(await paths()).toEqual([SCHEMA]);
+  });
+
+  test.each([
+    ['閉じていないコードブロック', '```'],
+    ['箇条書きの中のコードブロック', '- ```'],
+  ])('report: 節を区切れない計画は保留する: %s', async (_label, fence) => {
+    planContent = `## 背景\n\n\`${SCHEMA}\`\n\n${fence}\n${NONE}`;
+    expect(await paths()).toEqual([SCHEMA]);
   });
 });
 

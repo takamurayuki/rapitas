@@ -91,7 +91,8 @@ test('an empty diff still runs configured runtime verification and preserves its
       expect(commands.filter((command) => !command.startsWith('git '))).toEqual([]);
       expect(commands).toContain('git diff HEAD --name-only --diff-filter=ACMR');
       expect(commands).toContain('git ls-files --others --exclude-standard');
-      expect(runtime).toHaveBeenCalledWith(root, 906);
+      // NOTE: The changed files go to the stage (runtime-scope.ts); an empty list still runs it.
+      expect(runtime).toHaveBeenCalledWith(root, 906, []);
       expect(actual.changedFiles).toEqual([]);
       expect(actual.ok).toBe(verdict?.ok ?? true);
       expect(actual.unverifiable).toBe(verdict?.unverifiable ?? false);

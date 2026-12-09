@@ -34,12 +34,31 @@ export type VerificationCheckName =
   // NOTE: task 1686 — checks only CI ran before (ci-only-checks/).
   | 'gitleaks'
   | 'sqlite-compat'
+  // NOTE: task 1836 — CI's pretest:ci registration check, scoped to the changed tests.
+  | 'unlisted-tests'
   // NOTE: task 1713 — present only when every changed file is documentation; the claim
   // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
   | 'docs-only'
   // NOTE: separate from docs-only: only this proves the plan and criteria name no test.
   | 'docs-no-named-tests'
-  | 'docs-style';
+  | 'docs-style'
+  // NOTE: task 1781 — present only when the plan declares no file AND the diff was read as
+  // empty; the claim reconciliation then asks for no test run (verify-claim.no-change.ts).
+  | 'no-change'
+  // NOTE: separate from no-change, like docs-no-named-tests: a named test must still run.
+  | 'no-change-no-named-tests';
+
+/** What the failed bulk run left behind once the one-by-one reruns all passed (task 1864). */
+export interface BulkRunEvidence {
+  /** True when the bulk run failed although every file passed alone; false when a file still fails or the count is unreadable. */
+  unstable: boolean;
+  /** Worst exit code of the bulk commands. */
+  exitCode: number;
+  /** Scoped test files named in the bulk failure output (forward slashes). */
+  failedFiles: string[];
+  /** Last 1,000 characters of the bulk failure output. */
+  outputTail: string;
+}
 
 export interface VerificationCheck {
   name: VerificationCheckName;
@@ -66,6 +85,12 @@ export interface VerificationCheck {
   failedCount?: number;
   /** Worst exit code of the test commands that ran (0 = all exited 0). */
   exitCode?: number;
+  /**
+   * Set on a passing `test` check whose bulk run failed but whose files all passed one by one
+   * (task 1864). Kept apart from `exitCode` / `details` so the pass record stays a pass and the
+   * bulk failure's evidence is not cut by the `details` cap.
+   */
+  bulkRun?: BulkRunEvidence;
   /** Per-file times of a timed-out test run (task 1722); also leads `details`. */
   timingNote?: string;
   cause?: RuntimeEnvCause;

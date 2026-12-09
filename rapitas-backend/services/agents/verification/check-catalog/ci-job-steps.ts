@@ -87,7 +87,11 @@ export const CI_JOB_STEPS: Record<string, CiJobMapping> = {
     workflow: 'test-lint.yml',
     job: 'test-backend',
     steps: [
-      step('Run backend gate suite with coverage'),
+      // NOTE: partial — only the registration check in pretest:ci runs in self-verify.
+      {
+        ...step('Run backend gate suite with coverage', 'unlisted-tests', 'bun run test:ci'),
+        partial: true,
+      },
       step('Print backend coverage summary'),
       step('Evaluate workflow quality gates'),
       step('Run the tests this PR adds or changes (backend)', 'test'),

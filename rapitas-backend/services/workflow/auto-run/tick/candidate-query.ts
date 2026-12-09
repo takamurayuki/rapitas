@@ -18,6 +18,10 @@ export interface SelectionCandidate {
   priority: string;
   createdAt: Date;
   complexityScore: number | null;
+  /** Stored labels (JSON string array); carries the supervisor pick. */
+  labels?: string | null;
+  /** Tells a lightweight research_done (implementation) from a standard one. */
+  workflowMode?: string | null;
 }
 
 /**
@@ -103,6 +107,8 @@ export async function fetchSelectionCandidates(
         priority: true,
         createdAt: true,
         complexityScore: true,
+        labels: true,
+        workflowMode: true,
       },
       take: 100,
     }),

@@ -15,10 +15,12 @@ import {
   CI_REPAIR_NO_DIFF_CAUSE,
   type CiRepairRoundRecord,
 } from './round-state';
+import type { StrategyResult } from '../conflict-resolution/resolve-strategies';
 import type { GitRunner, PublishTarget } from './publish-target';
 import { pushToPrBranch, revParse } from './ci-repair-push-step';
 import { loadDefaultDeps } from './publish-default-deps';
 import { blockCiRepairRound, transition } from './ci-repair-block';
+import type { MergedSettleResult } from './merged-pr';
 
 export { blockCiRepairRound };
 
@@ -32,6 +34,8 @@ export type CiRepairPublishOutcome =
   | 'no_diff'
   /** No diff, and the branch was updated / the failed jobs re-run (task 1659). */
   | 'recovered'
+  /** GitHub merged the PR: handed to the merge completion, nothing to push or block (task 1863). */
+  | 'pr_merged'
   | 'target_unresolved'
   | 'git_unreadable'
   | 'presave_failed'
@@ -72,6 +76,8 @@ export interface CiRepairPublishDeps {
   }): Promise<{ success: boolean; hash?: string; error?: string }>;
   git: GitRunner;
   push(cwd: string, branch: string): Promise<{ success: boolean; error?: string }>;
+  /** Resolve a conflicted merge of the remote head by type; absent = abort as before. */
+  resolveConflicts?(p: { taskId: number; cwd: string }): Promise<StrategyResult>;
   record(input: RecordTransitionInput): Promise<void>;
   readWorkflowStatus(taskId: number): Promise<string | null>;
   /** Conditional `status: blocked` write with its reason; may throw when it loses the CAS. */
@@ -82,6 +88,12 @@ export interface CiRepairPublishDeps {
   recover?(taskId: number): Promise<boolean>;
   /** True when this round was already recovered; re-asserts its merge hold. */
   resumeRecovery?(taskId: number): Promise<boolean>;
+  /** Task 1732: keep the round waiting when GitHub explains the failure; true when it waits. */
+  holdForOutage?(taskId: number, result: CiRepairPublishResult): Promise<boolean>;
+  /** Close an earlier outage wait once the round's head is on the PR. */
+  closeOutageWait?(taskId: number, reason: string): Promise<void>;
+  /** Hand the round over when GitHub reports its PR merged (task 1863). */
+  settleMergedPr?(taskId: number): Promise<MergedSettleResult>;
 }
 
 const PROCEEDING: ReadonlySet<CiRepairPublishOutcome> = new Set([
@@ -98,6 +110,15 @@ function done(
   return { outcome, proceed: PROCEEDING.has(outcome), ...extra };
 }
 
+/** True once the PR is known merged. An unreadable answer is "not merged": the old path decides. */
+async function settledAsMerged(d: CiRepairPublishDeps, taskId: number): Promise<boolean> {
+  const settled = await d.settleMergedPr?.(taskId).catch((err: unknown) => {
+    log.warn({ err, taskId }, '[ci-repair-publish] merged-PR check crashed');
+    return 'not_merged' as const;
+  });
+  return settled === 'handed_off' || settled === 'incomplete';
+}
+
 /**
  * In a CI-repair round, commit the implementer's fix and push it to the open
  * PR's branch. Outside a round this is a no-op.
@@ -111,6 +132,26 @@ export async function pushCiRepairFixIfDue(
   injected?: CiRepairPublishDeps,
 ): Promise<CiRepairPublishResult> {
   const d = injected ?? (await loadDefaultDeps());
+  let result: CiRepairPublishResult;
+  try {
+    result = await publishRound(taskId, d);
+  } catch (err) {
+    if (await settledAsMerged(d, taskId)) return done('pr_merged');
+    throw err;
+  }
+  if (result.proceed || ['canceled', 'recovered', 'pr_merged'].includes(result.outcome)) {
+    return result;
+  }
+  // The PR may have been merged (and its branch deleted) while the publication ran.
+  return (await settledAsMerged(d, taskId))
+    ? done('pr_merged', { failedHeadSha: result.failedHeadSha })
+    : result;
+}
+
+async function publishRound(
+  taskId: number,
+  d: CiRepairPublishDeps,
+): Promise<CiRepairPublishResult> {
   const round = await d.readRound(taskId);
   if (!round?.inRound) {
     // The question path may have recovered the round during this run: keep the verifier out.
@@ -118,6 +159,8 @@ export async function pushCiRepairFixIfDue(
   }
   const failedHeadSha = round.failedHeadSha;
   if (await d.isCancelled(taskId)) return done('canceled', { failedHeadSha });
+  // Before resolveTarget: a local row already reading merged would block as target_unresolved.
+  if (await settledAsMerged(d, taskId)) return done('pr_merged', { failedHeadSha });
 
   const target = await d.resolveTarget(taskId);
   if (!target) return done('target_unresolved', { failedHeadSha, reason: 'no open PR/worktree' });
@@ -224,10 +267,21 @@ export async function publishCiRepairFixBeforeVerify(
     // NOTE: Task 1599 R1 — a crash is not a success: the fix may be unpublished.
     result = done('publish_crashed', { reason: err instanceof Error ? err.message : String(err) });
   }
+  if (['pushed', 'no_diff', 'recovered'].includes(result.outcome)) {
+    const d = injected ?? (await loadDefaultDeps());
+    // NOTE: Task 1732 — an unclosed wait only holds the merge; it must not lose this round's result.
+    await d.closeOutageWait?.(taskId, result.outcome).catch((err: unknown) => {
+      log.warn({ err, taskId }, '[ci-repair-publish] could not close the outage wait');
+    });
+  }
   // A stop owns its own outcome: neither a publish failure nor a reason to start the verifier.
-  // A recovered round is held for the merge: nothing to verify and nothing to block.
-  if (result.outcome === 'canceled' || result.outcome === 'recovered') return false;
+  // A recovered or merged round is held for the merge: nothing to verify and nothing to block.
+  if (['canceled', 'recovered', 'pr_merged'].includes(result.outcome)) return false;
   if (result.proceed) return true;
+  const waits = await (injected ?? (await loadDefaultDeps()))
+    .holdForOutage?.(taskId, result)
+    .catch(() => false);
+  if (waits) return false;
   await blockCiRepairRound(taskId, result, injected).catch((err: unknown) => {
     log.error({ err, taskId }, '[ci-repair-publish] settling the failed round crashed');
   });

@@ -8,7 +8,14 @@
 'use strict';
 
 const { childProcess, bindChildProcess } = require('./child-process.cjs');
-const { isPersistentReaderEnabled, readWithReader } = require('./persistent-reader.cjs');
+const {
+  isPersistentReaderEnabled,
+  readWithReader,
+  getCoalesceMs,
+} = require('./persistent-reader.cjs');
+const { isIdentityReaderEnabled } = require('./reader-enablement.cjs');
+const { coalesce } = require('./coalesce.cjs');
+const { bump, noteOneShotFailure } = require('./reader-stats.cjs');
 const {
   TICKS_AT_UNIX_EPOCH,
   msToTicks,
@@ -32,6 +39,8 @@ const PS_ENV = { ...process.env, LC_ALL: 'C' };
  * @throws {Error} When the table cannot be read / 取得に失敗したとき
  */
 function readTableSync(opts = {}) {
+  // Counted before the launch, so a failed spawn is counted too.
+  bump(opts.pids && opts.pids.length ? 'syncPid' : 'syncFull');
   const timeout = opts.timeoutMs || 15_000;
   const deadline = Date.now() + timeout;
   if (process.platform === 'win32') {
@@ -40,6 +49,7 @@ function readTableSync(opts = {}) {
       ['-NoProfile', '-NonInteractive', '-Command', windowsTableScript(opts.pids, opts.withPort)],
       { encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 },
     );
+    noteOneShotFailure(r.error);
     if (r.error) throw describeReadError(r.error, 'spawn', r);
     if (r.status !== 0) {
       const failed = new Error(`process table failed: ${String(r.stderr).trim()}`);
@@ -56,6 +66,7 @@ function readTableSync(opts = {}) {
     timeout,
     env: PS_ENV,
   });
+  noteOneShotFailure(r.error);
   if (r.error) throw describeReadError(r.error, 'spawn', r);
   // ps exits 1 when -p names only dead PIDs; that is an empty table, not a failure.
   if (r.status !== 0 && !(opts.pids && r.status === 1))
@@ -107,18 +118,36 @@ function readWindowsOnce(opts, timeout) {
 }
 
 /**
+ * Read through the persistent reader. Overlapping full-table reads with the same
+ * scope and ceiling share one read; the window comes out of that ceiling.
+ *
+ * @param {{pids?: number[], withPort?: boolean, identity?: boolean}} opts - Scope / 取得範囲
+ * @param {number} timeout - Ceiling for the whole call / 呼び出し全体の上限
+ * @returns {Promise<string>} Script output / 出力
+ */
+function readReaderBody(opts, timeout) {
+  const scope = { pids: opts.pids || [], withPort: !!opts.withPort };
+  const read = async (ceiling) => {
+    const request = { kind: 'table', ...scope, port: 3001 };
+    const legacy = (left) => readWindowsOnce(scope, left);
+    return (await readWithReader(request, legacy, ceiling, { identity: opts.identity })).body;
+  };
+  const windowMs = getCoalesceMs();
+  if (scope.pids.length || windowMs <= 0 || timeout <= windowMs * 2) return read(timeout);
+  return coalesce(`${scope.withPort}:${timeout}`, windowMs, () => read(timeout - windowMs));
+}
+
+/**
  * Read the process table without blocking the event loop.
  *
- * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number}} [opts] - Scope / 取得範囲
+ * @param {{pids?: number[], withPort?: boolean, timeoutMs?: number, identity?: boolean}} [opts]
+ *   - Scope; `identity` marks a spawn identity read / 取得範囲と身元の読み取りの指定
  * @returns {Promise<{rows: Array<object>, portOwners: number[]}>} Table / プロセス表
  */
 async function readTable(opts = {}) {
   const timeout = opts.timeoutMs || 15_000;
-  if (isPersistentReaderEnabled()) {
-    const request = { kind: 'table', pids: opts.pids || [], withPort: !!opts.withPort, port: 3001 };
-    const out = await readWithReader(request, (left) => readWindowsOnce(opts, left), timeout);
-    return parseWindowsTable(out.body);
-  }
+  const useReader = opts.identity ? isIdentityReaderEnabled() : isPersistentReaderEnabled();
+  if (useReader) return parseWindowsTable(await readReaderBody(opts, timeout));
   const deadline = Date.now() + timeout;
   const result = await new Promise((resolve, reject) => {
     const done = (parse) => (err, stdout) => {

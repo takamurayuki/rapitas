@@ -5,6 +5,8 @@
     "qaTab": "Q&A",
     "planTab": "計画",
     "implementTab": "実装",
+    "reportTab": "報告",
+    "reportEmpty": "報告タスクの担当が本文を保存すると、ここに表示されます",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",
@@ -20,7 +22,7 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
-    "reviewAndApprove": "計画を確認・承認",
+    "approvePlan": "計画を承認",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
@@ -165,7 +167,10 @@
         "verifyPrNotCreated": "検証は通過しましたがPRが作成されませんでした。GitHub連携やcommit漏れを確認してください。",
         "verifyValidationFailed": "検証内容に自己矛盾・不備があり、自動修復の上限に達しました。verify.mdを確認してください。",
         "verifyNoChanges": "検証は通過しましたが実装による変更が検出されませんでした。",
-        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。"
+        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。",
+        "ciRepairStalePrMerged": "PRはマージ済みのため、CI修正の予約を取り消しました。結果を確認してください。",
+        "ciRepairStaleHeadChanged": "待っている間にPRの先頭が変わり検査が通ったため、CI修正の予約を取り消しました。未検証の変更を確認してください。",
+        "ciRepairStaleUnconfirmed": "PRの状態を60分確認できないため、CI修正の予約を取り消しました。PRを確認してください。"
       },
       "verifyDone": "検証完了"
     },
@@ -193,7 +198,7 @@
       "tableOfContents": "目次",
       "approveToImplementHint": "内容を確認して承認すると実装フェーズに移行します",
       "approveAndImplement": "承認して実装開始",
-      "regenerating": "品質チェックにより再生成中です（内容が失われたわけではありません）"
+      "regenerating": "新しい内容ができると、ここに表示されます"
     },
     "fileEditor": {
       "planSaved": "計画を保存しました",
@@ -303,7 +308,9 @@
           "awaiting": {
             "jury_unavailable_high_risk": "レビューが成立せず、高リスクのため人間の判断を待っています",
             "unresolved_dispute": "判定できない重要な争点があり、人間の判断を待っています",
-            "ineligible_verifier": "検証したモデルがレビューに置けない（ティア表で不適格、または実行役より下位）か、実際に動いたモデルを実行記録で確認できないため、検証として扱わず人間の判断を待っています"
+            "ineligible_verifier": "検証したモデルがレビューに置けない（ティア表で不適格、または実行役より下位）か、実際に動いたモデルを実行記録で確認できないため、検証として扱わず人間の判断を待っています",
+            "jury_wait_unresolved_findings": "直前のレビューの指摘が未解消のまま、レビュー役が応答しません。最長30分、応答を待って再試行しています",
+            "jury_wait_expired": "レビュー役が30分応答せず、直前の指摘を誰も再確認できていません。人間の判断を待っています"
           }
         },
         "reviewHold": {
@@ -434,6 +441,40 @@
         "current_sha_unresolved": "現在のベースブランチのSHAを取得できませんでした",
         "check_failed": "環境変化の確認に失敗しました"
       }
+    },
+    "scenarioTable": {
+      "title": "完了条件ごとの確認結果",
+      "lead": "完了条件ひとつひとつを、6つの場面に当てはめて確かめた結果です。マスを選ぶと、対象のファイルと根拠が出ます。",
+      "summary": "満たす {pass} ／ 未達 {fail} ／ 対象外 {na}",
+      "unknownCount": "判定不明 {count}",
+      "criterion": "完了条件",
+      "perspective": {
+        "main": "正常",
+        "ordering": "順序",
+        "read_failure": "読み取り失敗",
+        "boundary": "境界",
+        "real_call": "実経路",
+        "duplicate": "重複"
+      },
+      "perspectiveHint": {
+        "main": "ふつうの使い方で動くか",
+        "ordering": "操作の順序が変わっても正しいか",
+        "read_failure": "データの読み取りに失敗しても壊れないか",
+        "boundary": "境目の値（ちょうど閾値、1つ手前など）で正しいか",
+        "real_call": "部品単体でなく、本番の経路から呼んで動くか",
+        "duplicate": "同じ操作が2回起きても大丈夫か"
+      },
+      "verdict": {
+        "pass": "満たす",
+        "fail": "未達",
+        "na": "対象外",
+        "unknown": "判定不明"
+      },
+      "empty": "なし",
+      "file": "対象ファイル",
+      "reason": "根拠",
+      "showTable": "元の表を表示",
+      "hideTable": "元の表を隠す"
     }
   }
 }

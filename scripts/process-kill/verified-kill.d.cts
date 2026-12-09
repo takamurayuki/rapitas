@@ -44,6 +44,24 @@ export type KillResult =
   | 'pending'
   | 'observed';
 
+/** One step of the caller's ancestor walk: `from`'s ppid points at `to`. */
+export interface AncestorLink {
+  from: number;
+  to: number;
+  fromBirthKnown: boolean;
+  /** False also when `to` has no row. */
+  toBirthKnown: boolean;
+  /** Null when either birth is unknown. */
+  inOrder: boolean | null;
+  /** Whether the caller's spawn record knew `to`. */
+  spawned: boolean;
+}
+
+/** Why a pid was `protected-pid`; `path` leads from the caller to it. */
+export type ProtectionOrigin =
+  | { source: 'extra' | 'self' }
+  | { source: 'ancestor'; path: AncestorLink[] };
+
 export interface KillOutcome {
   spec: string;
   pid: number;
@@ -51,6 +69,7 @@ export interface KillOutcome {
   birth: string;
   result: KillResult;
   why?: string;
+  protection?: ProtectionOrigin;
 }
 
 export interface KillRequest {
@@ -239,10 +258,16 @@ export function buildOwnedEnv(
   base: Record<string, string | undefined>,
   token: string | null,
 ): Record<string, string | undefined>;
+/** Live ticks per process-table confirmation when an `isAlive` probe is given. */
+export const IDENTITY_CHECK_EVERY: number;
+/** Ask the OS whether a PID exists (signal 0), without spawning anything. */
+export function probePidAlive(pid: number): boolean;
 export function createOwnerWatch(opts: {
   owner: OwnerIdentity;
   readIdentity: (pid: number) => Promise<{ birth: string; exe?: string } | null>;
   onGone: (reason: string) => void | Promise<void>;
+  /** Spawn-free existence probe; the table is then read only every IDENTITY_CHECK_EVERY-th live tick. */
+  isAlive?: (pid: number) => boolean;
   intervalMs?: number;
   missesToGone?: number;
   schedule?: (fn: () => void, ms: number) => () => void;

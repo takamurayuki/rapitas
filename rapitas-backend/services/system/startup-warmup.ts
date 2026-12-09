@@ -9,6 +9,7 @@
 import { createLogger } from '../../config/logger';
 import { isApiRecoveryMode } from './api-recovery-mode';
 import { markWarmupComplete, markWarmupStage } from './startup-readiness';
+import { completeWarmupThenSweep } from './startup-after-ready';
 import { workerManager } from '../core/orchestrator-instance';
 import { AIOrchestra } from '../workflow/ai-orchestra';
 import { AutoMergeWatcher } from '../workflow/auto-merge-watcher';
@@ -32,6 +33,7 @@ import { startEventLoopLagWatchdog } from './event-loop-lag-watchdog';
 import { startResourceTelemetryIfEnabled } from './resource-telemetry';
 import { WorkflowQueueService } from '../workflow/workflow-queue';
 import { startHomeStateWatcher } from '../communication/home-state/home-state-watcher';
+import { startPreferenceCandidateScheduler } from '../assistant/preferences/preference-scheduler';
 
 const log = createLogger('server');
 
@@ -114,8 +116,9 @@ const runStartupWarmup = async (): Promise<void> => {
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
     ['notes-jobs', () => startNotesJobsTask()],
     ['home-state-watcher', () => startHomeStateWatcher()],
+    ['preference-candidate-scheduler', () => startPreferenceCandidateScheduler()],
   ]);
-  markWarmupComplete();
+  void completeWarmupThenSweep();
   log.info('Startup warm-up complete');
 };
 

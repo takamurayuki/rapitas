@@ -24,7 +24,7 @@ import { ThemeAutoRunScheduler } from '../../services/workflow/auto-run/theme-au
 import { describePauseScope } from '../../services/workflow/auto-run/theme-pause-inflight';
 import { loadReworkSummary } from '../../services/workflow/auto-run/auto-run-rework-summary';
 import { parseCompanions } from '../../services/workflow/auto-run/parallel/companion-json';
-import { readVerifyReviewGate } from '../../services/workflow/verify-review-pending';
+import { reviewFields } from './theme-auto-run-review-fields';
 import { logCycleEvent } from '../../services/observability';
 import { isRestartWaitActive } from '../../services/scheduling/auto-restart-merged-code/restart-wait';
 import { HTTP_STATUS } from '../../utils/common/http-status';
@@ -43,13 +43,6 @@ async function readPendingUpdateCount(): Promise<number | null> {
 import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:theme-auto-run');
-
-// Task 1688: added only while a review is pending / held. A failed read leaves it
-// out rather than failing the whole auto-run state.
-async function reviewFields(taskId: number) {
-  const verifyReview = await readVerifyReviewGate(taskId).catch(() => null);
-  return verifyReview ? { verifyReview } : {};
-}
 
 export const themeAutoRunRoutes = new Elysia()
 
@@ -139,6 +132,7 @@ export const themeAutoRunRoutes = new Elysia()
                 title: currentTask.title,
                 role: 'head' as const,
                 ...(currentTask.verifyReview ? { verifyReview: currentTask.verifyReview } : {}),
+                ...(currentTask.verifyStop ? { verifyStop: currentTask.verifyStop } : {}),
               },
             ]
           : []),

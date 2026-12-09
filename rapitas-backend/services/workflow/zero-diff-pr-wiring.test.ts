@@ -3,39 +3,16 @@ import { tmpdir } from 'node:os';
 import { db } from './required-merge-hold.sqlite-fixture';
 import { replanSnapshotDigest } from './requirement-replan-evidence';
 import { mergeChecks } from '../agents/verification/verifier-project-lint';
-import type { MeasuredVerification } from './verify-claim';
+import {
+  executedMeasured,
+  executedReport,
+  head,
+  measured,
+  prHead,
+  report,
+} from './zero-diff-pr-wiring.fixture';
 
-const head = 'a'.repeat(40);
-const prHead = 'b'.repeat(40);
 const title = 'PR #42 の競合を解消';
-const report = [
-  '# 検証レポート',
-  '## 検証結果サマリ',
-  '検証成功。',
-  '## テスト結果',
-  '差分0件のためテストは適用外。',
-  '## チェックリスト',
-  '- 競合解消の状態を確認。',
-  '```json:verify-claim',
-  JSON.stringify({
-    version: 1,
-    overall: 'success',
-    runId: 'zero-diff-run',
-    sha: head,
-    tests: { ran: false, failed: 0, passed: null },
-  }),
-  '```',
-].join('\n');
-
-const measured: MeasuredVerification = {
-  job: {
-    runId: 'zero-diff-run',
-    status: 'completed',
-    ok: true,
-    revision: head,
-    checks: [mergeChecks('test', [])],
-  },
-};
 const lookupMeasurement = mock(async () => measured);
 mock.module('./verify-claim-loader', () => ({ loadMeasuredVerification: lookupMeasurement }));
 
@@ -178,8 +155,6 @@ async function fixture(overrides: { title?: string; githubPrId?: number | null }
   });
   return { task, session, execution };
 }
-
-const passing = report.slice(0, report.indexOf('\n```json:verify-claim'));
 
 async function put(taskId: number, content = report) {
   const set = { status: 200 };
@@ -378,19 +353,24 @@ test.each([
       commits: [],
     });
   }
-  await put(task.id, passing);
+  lookupMeasurement.mockResolvedValueOnce(executedMeasured);
+  await put(task.id, executedReport);
   expect(legacyCompletion).toHaveBeenCalledTimes(1);
   expect(gh).not.toHaveBeenCalled();
 });
 
 test.each([true, false])('API は HTTP 保存と同じ確認結果を返す（取得成功 %s）', async (success) => {
   const { task, session, execution } = await fixture();
-  if (!success) gh.mockRejectedValueOnce(new Error('GitHub 取得失敗'));
+  // 1回目は本文検証の確認。取得失敗は完了直前の確認で起こす。
+  if (!success) {
+    gh.mockImplementationOnce(async () => JSON.stringify(openPr));
+    gh.mockRejectedValueOnce(new Error('GitHub 取得失敗'));
+  }
   const result = await saveAPIVerify({
     taskId: task.id,
     transition,
-    content: passing,
-    output: passing,
+    content: report,
+    output: report,
     language: 'ja',
     modelName: 'claude-opus-5-5',
     executionTimeMs: 1,

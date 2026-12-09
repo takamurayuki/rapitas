@@ -10,13 +10,17 @@
  * Per-section input caps (task 911). The fix there was HOW each section
  * truncates (head+tail, with an explicit marker).
  */
-const TASK_BRIEF_MAX_CHARS = 3000;
+// NOTE: The brief, criteria and artifact caps were raised from 3,000 / 4,000 /
+// 40,000 (task 1884). A cut in any of them downgrades a pass to unknown, and all
+// 34 such downgrades in the 7 days to 2026-12-09 had a brief over 3,000 (max
+// 6,369; 4 also had a plan over 40,000, max 47,303). The criteria cap caused
+// none of them (max 1,605) and was raised for headroom. All sections at their
+// cap stay well under the CLI prompt limit (see phase-critic.input.test.ts).
+const TASK_BRIEF_MAX_CHARS = 20_000;
 const REFERENCE_ARTIFACT_MAX_CHARS = 8000;
-// NOTE: Raised from 16,000 (task 1593): plan.md runs 20k-36k chars, so most plan
-// critiques judged a cut document. All sections at their cap stay well under
-// the CLI prompt limit (see phase-critic.input.test.ts).
-const ARTIFACT_MAX_CHARS = 40_000;
-const ACCEPTANCE_CRITERIA_MAX_CHARS = 4000;
+const ARTIFACT_MAX_CHARS = 100_000;
+const ACCEPTANCE_CRITERIA_MAX_CHARS = 12_000;
+const REPORT_BODY_MAX_CHARS = 8000;
 
 /** Marker inserted where a section's middle was cut. */
 const TRUNCATION_MARKER =
@@ -66,6 +70,8 @@ export interface CriticContext {
   taskBrief?: string;
   /** Prior-phase document the artifact builds on (research.md for plan). / 先行フェーズ文書 */
   referenceArtifact?: string;
+  /** Saved report body of a report task, for the plan critic. / 報告の本文 */
+  reportBody?: string;
   /** Reasons from this phase's previous critic rejection. / 前回の差し戻し理由 */
   priorReasons?: string[];
   /**
@@ -118,6 +124,15 @@ export function buildCriticUserMessage(
     truncated = truncated || t.truncated;
     parts.push(
       `# 先行フェーズ文書（参考資料 — 批評対象ではない。ここに既にある情報の再記載を要求しないこと）\n${t.text}`,
+    );
+  }
+  if (context?.reportBody?.trim()) {
+    // NOTE: Reference material like the prior-phase document, so a cut here does
+    // not count as cut requirements.
+    const t = truncateWithNotice(context.reportBody, REPORT_BODY_MAX_CHARS);
+    truncated = truncated || t.truncated;
+    parts.push(
+      `# 報告の本文（参考資料 — 批評対象ではない。ここに既にある情報の再記載を要求しないこと）\n${t.text}`,
     );
   }
   if (context?.priorReasons?.length) {

@@ -198,6 +198,52 @@ describe('countLiveTrackedProcesses', () => {
     expect(unlinkSyncMock).toHaveBeenCalledWith(join(PID_DIR, 'cli-agent-400.pid'));
   });
 
+  test('with maxAgeMs, a live PID older than the ceiling is not counted, keeps its file and is named once', () => {
+    const now = Date.parse('2026-12-07T14:00:00Z');
+    existsSyncMock.mockImplementation(() => true);
+    readdirSyncMock.mockImplementation(() => ['cli-agent-100.pid', 'cli-agent-101.pid']);
+    readFileSyncMock.mockImplementation((path: string) =>
+      String(path).includes('cli-agent-100')
+        ? JSON.stringify({
+            pid: 100,
+            role: 'cli-agent',
+            taskId: 1843,
+            startedAt: '2026-12-07T13:00:00.000Z',
+            parentPid: 1,
+          })
+        : JSON.stringify({
+            pid: 101,
+            role: 'cli-agent',
+            startedAt: '2026-12-07T13:58:00.000Z',
+            parentPid: 1,
+          }),
+    );
+    tasklistOutcome = 'node.exe 100 Console\nnode.exe 101 Console';
+    const ceiling = { maxAgeMs: 15 * 60_000, now };
+    expect(countLiveTrackedProcesses('cli-agent', ceiling)).toBe(1);
+    expect(countLiveTrackedProcesses('cli-agent', ceiling)).toBe(1);
+    // The reaper owns the file; the gate only stops waiting on it.
+    expect(unlinkSyncMock).not.toHaveBeenCalled();
+    const named = warnMock.mock.calls.filter((c) => String(c[1]).includes('older than'));
+    expect(named).toHaveLength(1);
+    expect(named[0][0]).toMatchObject({ pid: 100, taskId: 1843, ageMinutes: 60 });
+  });
+
+  test('without maxAgeMs an old live PID is still counted', () => {
+    existsSyncMock.mockImplementation(() => true);
+    readdirSyncMock.mockImplementation(() => ['cli-agent-102.pid']);
+    readFileSyncMock.mockImplementation(() =>
+      JSON.stringify({
+        pid: 102,
+        role: 'cli-agent',
+        startedAt: '2026-12-01T00:00:00.000Z',
+        parentPid: 1,
+      }),
+    );
+    makePidAliveNotListening(102);
+    expect(countLiveTrackedProcesses('cli-agent')).toBe(1);
+  });
+
   test('returns 0 (fail-open) and warns when the directory scan fails', () => {
     existsSyncMock.mockImplementation(() => true);
     readdirSyncMock.mockImplementation(() => {

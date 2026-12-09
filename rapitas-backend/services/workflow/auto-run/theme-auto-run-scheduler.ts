@@ -28,7 +28,7 @@ import { resolveTaskThemeId } from '../../task/task-resolver';
 import { WorkflowRunner } from '../workflow-runner';
 import { recordStartupCommit, maybeRestartForUpdate } from './dev-restart-on-dry';
 import { POLL_INTERVAL_MS, getGlobalAutoRunActiveCount } from './auto-run-selection';
-import { FALLBACK_TICK_MS, TickDriver, onAutoRunWake } from './wake';
+import { createGuardedDriver, onAutoRunWake } from './wake';
 import {
   loadThemeAutoRunPriorities,
   resolveAutoRunMaxConcurrency,
@@ -60,10 +60,8 @@ export class ThemeAutoRunScheduler {
   private static instance: ThemeAutoRunScheduler;
   private running = false;
   // NOTE: ONE driver per instance (event-driven, 60 s fallback): a new one per start() ran ticks twice.
-  private readonly driver = new TickDriver(() => this.tick(), {
-    fallbackMs: FALLBACK_TICK_MS,
-    minGapMs: POLL_INTERVAL_MS,
-  });
+  // It carries the hung-tick warning of task 1839 (see guarded-driver).
+  private readonly driver = createGuardedDriver(() => this.tick(), POLL_INTERVAL_MS);
   private unsubscribeWake: (() => void) | null = null;
   // Per-theme epoch ms when the merge-barrier hold began (task 573 C); memory-only on purpose.
   private barrierHoldSince = new Map<number, number>();

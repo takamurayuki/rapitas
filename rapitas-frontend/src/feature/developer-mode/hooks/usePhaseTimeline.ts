@@ -70,6 +70,7 @@ interface PhaseTimelineResponse {
   workflowMode?: WorkflowTimelineMode;
   taskStatus?: string | null;
   plannedMode?: string | null;
+  awaitingCi?: boolean;
   error?: string;
 }
 
@@ -80,6 +81,8 @@ export interface UsePhaseTimelineResult {
   taskStatus: string | null;
   /** Planned workflow mode from complexity staging (lightweight/standard/comprehensive). */
   plannedMode: string | null;
+  /** Parked for CI and the required merge: in progress with nobody working. */
+  awaitingCi: boolean;
   loading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
@@ -96,6 +99,7 @@ const cache = new Map<
     workflowMode: WorkflowTimelineMode;
     taskStatus: string | null;
     plannedMode: string | null;
+    awaitingCi: boolean;
   }
 >();
 
@@ -113,6 +117,7 @@ export function usePhaseTimeline(taskId: number): UsePhaseTimelineResult {
   );
   const [taskStatus, setTaskStatus] = useState<string | null>(cached?.taskStatus ?? null);
   const [plannedMode, setPlannedMode] = useState<string | null>(cached?.plannedMode ?? null);
+  const [awaitingCi, setAwaitingCi] = useState(cached?.awaitingCi ?? false);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
   const taskIdRef = useRef(taskId);
@@ -130,11 +135,13 @@ export function usePhaseTimeline(taskId: number): UsePhaseTimelineResult {
         workflowMode: data.workflowMode,
         taskStatus: data.taskStatus ?? null,
         plannedMode: data.plannedMode ?? null,
+        awaitingCi: data.awaitingCi ?? false,
       });
       setPhases(data.phases);
       setWorkflowMode(data.workflowMode);
       setTaskStatus(data.taskStatus ?? null);
       setPlannedMode(data.plannedMode ?? null);
+      setAwaitingCi(data.awaitingCi ?? false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -152,10 +159,20 @@ export function usePhaseTimeline(taskId: number): UsePhaseTimelineResult {
       setWorkflowMode(next?.workflowMode ?? null);
       setTaskStatus(next?.taskStatus ?? null);
       setPlannedMode(next?.plannedMode ?? null);
+      setAwaitingCi(next?.awaitingCi ?? false);
       setLoading(!next);
     }
     void fetchTimeline();
   }, [taskId, fetchTimeline]);
 
-  return { phases, workflowMode, taskStatus, plannedMode, loading, error, refetch: fetchTimeline };
+  return {
+    phases,
+    workflowMode,
+    taskStatus,
+    plannedMode,
+    awaitingCi,
+    loading,
+    error,
+    refetch: fetchTimeline,
+  };
 }

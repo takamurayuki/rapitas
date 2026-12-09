@@ -15,10 +15,13 @@ import { resolveExecutor } from '../../ai/model-tier-table/executor-model';
 import { resolveConfiguredVendors } from '../../ai/model-tier-table/configured-vendors';
 import { getAuxAiMode } from '../../../utils/ai-client';
 import { askJuror, jurorIsRested } from './juror-call';
+import type { JurorSpec } from './jury-panel';
 import { mapJurors } from './juror-scheduling';
 import { askVerifier, buildVerifierPrompt } from './verifier-seat';
+import { collectVerifierMaterial } from './verifier-material/collect-verifier-material';
 import { compareReviewers, composeTwoSeatResult, type SeatedJuror } from './two-seat-review';
 import { runWithLightSeatPolicy, type LightSeatDiff } from './light-seat/light-seat-run';
+import { startCandidateShadow } from './candidate-shadow/candidate-shadow-run';
 import type { DiffReviewResult } from './adversarial-diff-review-verdict';
 
 const log = createLogger('verification:adversarial-diff-review');
@@ -29,6 +32,9 @@ export interface VerifierInputs {
   acceptanceCriteria: string[];
   planContent: string;
   diffText: string;
+  /** Source of the verifier's code excerpts; without it none are collected. */
+  worktreePath?: string;
+  changedFiles?: string[];
 }
 
 /** The composed result plus which seats were planned (verifier only when needed) and actually asked. */
@@ -180,7 +186,7 @@ export async function runTwoSeatJury(
     recordSeatShortfalls(taskId, heavy);
     return ask(heavy);
   }
-  return runWithLightSeatPolicy({
+  const current = await runWithLightSeatPolicy({
     taskId,
     diff,
     heavy,
@@ -188,6 +194,10 @@ export async function runTwoSeatJury(
     ask,
     recordShortfalls: (seating) => recordSeatShortfalls(taskId, seating),
   });
+  // Started once the verdict is fixed and never awaited (candidate-shadow/).
+  const askCandidate = (seat: JurorSpec) => askJuror(seat, prompt, 'candidate');
+  startCandidateShadow({ taskId, diff, prompt, current, ask: askCandidate });
+  return current;
 }
 
 /** Ask the planned seats and compose their answers. */
@@ -243,10 +253,13 @@ async function askSeats(
     };
   }
 
+  // Collected only now: the disputed findings decide what has to be read.
+  const { disputed } = comparison;
+  const material = await collectVerifierMaterial({ ...inputs, disputed });
   const answer = await askVerifier(
     verifier,
-    buildVerifierPrompt({ ...inputs, disputed: comparison.disputed }),
-    comparison.disputed.length,
+    buildVerifierPrompt({ ...inputs, disputed, material }),
+    disputed.length,
   );
   const verifierSeat = seated(verifier, {
     provider: verifier.provider,

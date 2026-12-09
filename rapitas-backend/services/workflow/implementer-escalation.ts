@@ -14,6 +14,7 @@ import type { VerificationCheck } from '../agents/verification/verification-chec
 import type { ModelTier } from '../ai/model-discovery/types';
 import { executorRefOf } from '../ai/model-tier-table/executor-ref';
 import type { RepairCauseSummary } from './repair-escalation';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('workflow:implementer-escalation');
 
@@ -177,14 +178,14 @@ async function readEscalation(taskId: number): Promise<ImplementerEscalation | n
     correlationId: `task-${taskId}`,
     limit: MEASUREMENT_LIMIT,
   });
-  const runs = await prisma.agentExecution.findMany({
-    where: {
-      ...NOT_REVIEW_COST_ROW,
-      session: { mode: 'workflow-implementer', config: { taskId } },
-    },
-    select: { modelName: true, createdAt: true },
-    orderBy: { createdAt: 'desc' },
-  });
+  const ofTask = await taskExecutionFilter(prisma, taskId, { mode: 'workflow-implementer' });
+  const runs = ofTask
+    ? await prisma.agentExecution.findMany({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        select: { modelName: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      })
+    : [];
   const measurements = events
     .map((e) => e.payload as MeasurementSample | null)
     .filter(

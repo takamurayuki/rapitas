@@ -6,6 +6,24 @@
  */
 import type { BaseSyncResult } from '../pre-pr-base-sync';
 import type { HarnessDriftSyncResult } from '../harness-drift-sync';
+import type { OverrideWaitMeta } from '../github-outage/publish-wait-records';
+import type { PublishBinding } from './workflow-auto-commit-binding';
+
+/** How a caller asks performAutoCommitAndPR to publish. */
+export interface PublishOptions {
+  /** Review-hold override: publish only this worktree + verify.md + diff. */
+  binding?: PublishBinding;
+  /**
+   * Task 1732: set by callers that can resume. A push/PR failure during a GitHub outage is then
+   * recorded as a wait instead of a failure.
+   */
+  outageWait?: {
+    source: string;
+    override?: OverrideWaitMeta;
+    /** Resume only: asked right before the push / PR creation; false publishes nothing. */
+    mayPublish?: () => Promise<boolean>;
+  };
+}
 
 /** Outcome of each step of performAutoCommitAndPR. */
 export type AutoCommitPRResult = {
@@ -21,7 +39,14 @@ export type AutoCommitPRResult = {
     filesChanged?: number;
     error?: string;
   };
-  autoPRResult?: { success: boolean; prUrl?: string; prNumber?: number; error?: string };
+  autoPRResult?: {
+    success: boolean;
+    prUrl?: string;
+    prNumber?: number;
+    error?: string;
+    /** Masked tail of a failed push's output; never merged into `error` (it is classified). */
+    pushOutput?: string;
+  };
   /**
    * Pre-PR base-branch sync outcome (task 573 A). Kept as an INDEPENDENT field —
    * its detail must never be concatenated into the commit/PR error blob, or
@@ -67,5 +92,10 @@ export type AutoCommitPRResult = {
    * longer matched at commit time; nothing past that point was published.
    */
   bindingMismatch?: string;
+  /**
+   * Task 1732: `waiting` — the push/PR failed during a GitHub outage and will be redone.
+   * `record_failed` — the wait could not be written, so nothing may treat this as published.
+   */
+  outageWait?: 'waiting' | 'record_failed';
   error?: string;
 };

@@ -39,6 +39,7 @@
     "prevMatch": "前の一致項目",
     "nextMatch": "次の一致項目",
     "statusLabel": {
+      "awaitingCi": "CI の結果待ち",
       "inProgress": "進行中",
       "blocked": "ブロック中",
       "completed": "完了",
@@ -59,6 +60,15 @@
       "unchanged": "コード修正なし {count}",
       "unknown": "不明 {count}",
       "unchangedHint": "コード修正なしで終わった回"
+    },
+    "errorCard": {
+      "heading": "最後の実行のエラー",
+      "findingCount": "指摘 {count}件",
+      "criterion": "受入基準{n}",
+      "evidence": "根拠",
+      "counterexamples": "同種の反例と修正方針",
+      "showAll": "すべて表示",
+      "showLess": "閉じる"
     }
   }
 }

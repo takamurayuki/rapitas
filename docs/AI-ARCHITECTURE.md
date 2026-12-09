@@ -62,6 +62,13 @@ replaced a three-seat majority vote (owner decision 2026-11-10; background in
 order (`JUDGE_PROVIDERS`, used when more than one vendor is reachable) are in
 `jury-panel.ts`. Per-juror verdicts are written to the timeline.
 
+The verifier seat has no tools, so its material is pasted in
+(`verifier-material/`): the files a disputed finding cites, the definitions of
+the functions it names, and plan.md. Code is capped at 40,000 characters and 24
+excerpts, the plan at 24,000 characters, and every cut or missing file is
+stated. Only files git lists are read; credential file names and known token
+shapes are withheld. A finding it still cannot decide goes to a human.
+
 A FAIL only counts findings inside the task's acceptance criteria
 (`out-of-criteria-findings.ts`). When the task has criteria, an evidenced
 `major` finding that names none of them (no `受入基準N` in `criterion` or as

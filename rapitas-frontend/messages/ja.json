@@ -669,6 +669,8 @@
       "retryAriaLabel": "タスクを再実行",
       "protectedDeleteError": "保護されたタスクは削除できません",
       "elapsedTimeTooltip": "エージェントの実行開始からの経過時間",
+      "supervisorPickLabel": "監督の指名",
+      "supervisorPickTooltip": "監督が先に進めると決めたタスクです。枠が空くと、優先度に関係なく先に選ばれます",
       "executingCannotSelect": "自動実行中のため一括ステータス変更の対象から除外されています",
       "runningLabel": "実行中",
       "waitingForInputLabel": "回答待ち",
@@ -679,7 +681,43 @@
       "autoRunNextUpTooltip": "自動実行がこのタスクを選択済みですが、まだエージェントは起動していません。表示中の時間は最終更新からの経過時間です",
       "autoRunQueued": "順番待ち",
       "autoRunQueuedTooltip": "自動実行の対象ですが、他のタスクの処理中のため順番を待っています",
-      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています"
+      "autoRunWaitingForSlotTooltip": "次に着手するタスクとして選ばれていますが、同時に動かせる枠を他のタスクが使っているため、終わるのを待っています",
+      "publicationStage": {
+        "check": "完了前の検査中（検査）",
+        "sync": "完了前の検査中（取り込み）",
+        "recheck": "完了前の検査中（再検査）",
+        "publish": "完了前の検査中（PR 作成）",
+        "tooltip": "検証のあと、PR を出すまでの処理を進めています"
+      },
+      "nextUpWait": {
+        "label": {
+          "slot_full": "枠待ち",
+          "restart_wait": "再起動待ち",
+          "preparing": "起動の準備中",
+          "between_phases": "次の段階へ",
+          "post_save": "完了前の検査中",
+          "post_save_review": "差分レビュー中",
+          "awaiting_approval": "承認待ち",
+          "dispatch_pending": "着手前の確認中",
+          "unknown": "理由不明"
+        },
+        "tooltip": {
+          "slot_full": "同時に動かせる枠を他のタスクが使っています。そのタスクが終われば始まります",
+          "restart_wait": "develop に入った変更を反映するため、バックエンドの再起動を待っています。再起動の間は新しいタスクを始めません。括弧内のタスクは再起動が終了を待っている実行中のタスクで、このタスクが依存しているわけではありません。それらが終わると再起動し、その後に始まります",
+          "preparing": "枠に入り、エージェントを起動する前の下ごしらえ（作業場所の用意や検査の事前実行）をしています",
+          "between_phases": "エージェントの作業は終わり、検査・コミット・PR の作成などで次の段階に進めています",
+          "post_save": "差分レビューは合格しました。コミット・実行時の検査・develop の取り込み・PR の作成を進めています",
+          "post_save_review": "別のモデルが変更の差分を読んで確かめています。合格すると完了前の検査に進みます",
+          "awaiting_approval": "計画の承認を待っています",
+          "dispatch_pending": "選ばれましたが、まだ枠に入っていません。動いているタスクと作業が重ならないかなどを確かめています",
+          "unknown": "始まらない理由を特定できませんでした"
+        },
+        "blockedBy": "{ids} の終了待ち",
+        "needsAction": "要対応",
+        "needsActionTooltip": "待っても進まない状態です。待っている相手が止まっているか、待ち時間が長すぎます",
+        "waitIsFine": "待てば進みます",
+        "restartBlockedBy": "{ids} の終了後に再起動"
+      }
     },
     "suggestionCard": {
       "category": {
@@ -1628,6 +1666,14 @@
       "offNote": "オフは、これから送る発言でノートを渡さないようにするだけです。これまでの返答に残った内容や出典は消えません。過去の会話の内容を消したい場合は、会話を削除してください。",
       "srLabel": "ラピにノートを渡す",
       "loadError": "設定を読み込めませんでした。表示は既定（オン）です。",
+      "saveError": "保存できませんでした。もう一度お試しください。"
+    },
+    "noteOrganizeSchedule": {
+      "title": "ノートを定期的にフォルダへ整理する",
+      "description": "オンのとき、タスクに紐づいていないノートを1日に1回まで自動でフォルダへ整理します。人が置いたノートやテーマ・カテゴリに置いたノートは動かしません。既定はオフです。",
+      "resultNote": "整理の結果は、次にノート画面を開いたときに「前回の自動整理」として表示します（通知は出しません）。",
+      "srLabel": "ノートを定期的にフォルダへ整理する",
+      "loadError": "設定を読み込めませんでした。表示は既定（オフ）です。",
       "saveError": "保存できませんでした。もう一度お試しください。"
     },
     "userDatabaseCard": {
@@ -2625,6 +2671,8 @@
     "qaTab": "Q&A",
     "planTab": "計画",
     "implementTab": "実装",
+    "reportTab": "報告",
+    "reportEmpty": "報告タスクの担当が本文を保存すると、ここに表示されます",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",
@@ -2640,7 +2688,6 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
-    "reviewAndApprove": "計画を確認・承認",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
@@ -2785,7 +2832,10 @@
         "verifyPrNotCreated": "検証は通過しましたがPRが作成されませんでした。GitHub連携やcommit漏れを確認してください。",
         "verifyValidationFailed": "検証内容に自己矛盾・不備があり、自動修復の上限に達しました。verify.mdを確認してください。",
         "verifyNoChanges": "検証は通過しましたが実装による変更が検出されませんでした。",
-        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。"
+        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。",
+        "ciRepairStalePrMerged": "PRはマージ済みのため、CI修正の予約を取り消しました。結果を確認してください。",
+        "ciRepairStaleHeadChanged": "待っている間にPRの先頭が変わり検査が通ったため、CI修正の予約を取り消しました。未検証の変更を確認してください。",
+        "ciRepairStaleUnconfirmed": "PRの状態を60分確認できないため、CI修正の予約を取り消しました。PRを確認してください。"
       },
       "verifyDone": "検証完了"
     },
@@ -2813,7 +2863,7 @@
       "tableOfContents": "目次",
       "approveToImplementHint": "内容を確認して承認すると実装フェーズに移行します",
       "approveAndImplement": "承認して実装開始",
-      "regenerating": "品質チェックにより再生成中です（内容が失われたわけではありません）"
+      "regenerating": "新しい内容ができると、ここに表示されます"
     },
     "fileEditor": {
       "planSaved": "計画を保存しました",
@@ -2923,7 +2973,9 @@
           "awaiting": {
             "jury_unavailable_high_risk": "レビューが成立せず、高リスクのため人間の判断を待っています",
             "unresolved_dispute": "判定できない重要な争点があり、人間の判断を待っています",
-            "ineligible_verifier": "検証したモデルがレビューに置けない（ティア表で不適格、または実行役より下位）か、実際に動いたモデルを実行記録で確認できないため、検証として扱わず人間の判断を待っています"
+            "ineligible_verifier": "検証したモデルがレビューに置けない（ティア表で不適格、または実行役より下位）か、実際に動いたモデルを実行記録で確認できないため、検証として扱わず人間の判断を待っています",
+            "jury_wait_unresolved_findings": "直前のレビューの指摘が未解消のまま、レビュー役が応答しません。最長30分、応答を待って再試行しています",
+            "jury_wait_expired": "レビュー役が30分応答せず、直前の指摘を誰も再確認できていません。人間の判断を待っています"
           }
         },
         "reviewHold": {
@@ -3054,6 +3106,40 @@
         "current_sha_unresolved": "現在のベースブランチのSHAを取得できませんでした",
         "check_failed": "環境変化の確認に失敗しました"
       }
+    },
+    "scenarioTable": {
+      "title": "完了条件ごとの確認結果",
+      "lead": "完了条件ひとつひとつを、6つの場面に当てはめて確かめた結果です。マスを選ぶと、対象のファイルと根拠が出ます。",
+      "summary": "満たす {pass} ／ 未達 {fail} ／ 対象外 {na}",
+      "unknownCount": "判定不明 {count}",
+      "criterion": "完了条件",
+      "perspective": {
+        "main": "正常",
+        "ordering": "順序",
+        "read_failure": "読み取り失敗",
+        "boundary": "境界",
+        "real_call": "実経路",
+        "duplicate": "重複"
+      },
+      "perspectiveHint": {
+        "main": "ふつうの使い方で動くか",
+        "ordering": "操作の順序が変わっても正しいか",
+        "read_failure": "データの読み取りに失敗しても壊れないか",
+        "boundary": "境目の値（ちょうど閾値、1つ手前など）で正しいか",
+        "real_call": "部品単体でなく、本番の経路から呼んで動くか",
+        "duplicate": "同じ操作が2回起きても大丈夫か"
+      },
+      "verdict": {
+        "pass": "満たす",
+        "fail": "未達",
+        "na": "対象外",
+        "unknown": "判定不明"
+      },
+      "empty": "なし",
+      "file": "対象ファイル",
+      "reason": "根拠",
+      "showTable": "元の表を表示",
+      "hideTable": "元の表を隠す"
     }
   },
   "categories": {
@@ -3554,6 +3640,14 @@
       "question_auto_answered": {
         "title": "質問の推奨案を自動採用しました",
         "message": "タスク「{taskTitle}」の質問で推奨『{recommendedLabel}』を自動採用しました（{elapsedMinutes}分無応答）。変更する場合は基準を訂正して再実行してください。"
+      },
+      "question_held": {
+        "title": "回答の無い質問のタスクを保留にしました",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答が無く、選べる推奨案が無いため保留にしました（{reasonLabel}）。回答すると自動実行に戻ります。"
+      },
+      "question_timeout_waiting": {
+        "title": "人の回答が要る質問が待っています",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答がありません。自動では採用しません（{reasonLabel}）。"
       },
       "pomodoro_completed": {
         "title": "ポモドーロ完了",
@@ -4417,8 +4511,16 @@
       "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
     },
     "verifyReview": {
-      "pending": "審査中",
-      "held": "審査保留"
+      "pending": "差分レビュー中",
+      "checking": "PR 準備中",
+      "held": "差分レビュー保留",
+      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると PR の準備に進みます",
+      "checkingTooltip": "差分レビューは合格しました。機械の検査（lint・型検査・テスト）を進めています",
+      "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています",
+      "syncing": "PR 準備中",
+      "syncingTooltip": "develop の最新を取り込み、取り込んだあとのコードを検査し直しています",
+      "publishing": "PR 作成中",
+      "publishingTooltip": "ブランチを送り、PR を作っています"
     },
     "progress": {
       "label": "自動実行の進み具合",
@@ -4440,7 +4542,26 @@
       },
       "parallel": "並列で {count}件実行中"
     },
-    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。"
+    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
+    "verifyStop": {
+      "stopped": "{stage}で停止しました: {reason}",
+      "interrupted": "{stage}の途中で途切れました",
+      "diffReviewFailed": "差分レビュー失敗",
+      "noReason": "理由は記録されていません",
+      "unknownStage": "完了前の検査",
+      "stage": {
+        "diff_review": "差分レビュー",
+        "pre_save_check": "保存前の確認",
+        "local_commit": "コミット",
+        "harness_sync": "検査の仕組みの更新取り込み",
+        "verification_gate": "完了前の検査",
+        "base_sync": "develop の取り込み",
+        "base_sync_gate": "取り込み後の検査",
+        "reverification_gate": "再検査",
+        "push": "プッシュ",
+        "pr_creation": "PR の作成"
+      }
+    }
   },
   "quickCapture": {
     "modeIdea": "アイデア",
@@ -5526,6 +5647,40 @@
         "todo": "未着手",
         "waiting": "待機中",
         "success": "成功"
+      },
+      "verifyStage": {
+        "started": "{stage}を開始しました",
+        "ended": "{stage}: {result}",
+        "endedDetail": "{stage}: {result}（{detail}）",
+        "endedGate": "{stage}: {result}（{duration}、{gate}）",
+        "seconds": "{seconds}秒",
+        "minutes": "{minutes}分{seconds}秒",
+        "unknownStage": "完了前の検査",
+        "name": {
+          "diff_review": "差分レビュー",
+          "pre_save_check": "保存前の確認",
+          "local_commit": "コミット",
+          "harness_sync": "検査の仕組みの更新取り込み",
+          "verification_gate": "完了前の検査",
+          "base_sync": "develop の取り込み",
+          "base_sync_gate": "取り込み後の検査",
+          "reverification_gate": "再検査",
+          "push": "プッシュ",
+          "pr_creation": "PR の作成"
+        },
+        "result": {
+          "passed": "合格",
+          "failed": "失敗",
+          "stopped": "停止",
+          "held": "保留",
+          "skipped": "対象外",
+          "interrupted": "途切れ",
+          "unreviewed": "未レビュー"
+        },
+        "gate": {
+          "reused": "結果の使い回し",
+          "ran": "走らせ直し"
+        }
       }
     }
   },
@@ -6354,6 +6509,26 @@
       "save": "この内容で保存する",
       "cancel": "やめる",
       "sourceLabel": "変換後の Markdown"
+    },
+    "organize": {
+      "regionLabel": "フォルダへの自動整理",
+      "button": "フォルダに整理",
+      "running": "整理しています…",
+      "result": "{moved}件を移動し、フォルダを{created}件作りました",
+      "movedList": "移動したノート",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(無題)",
+      "leftover": "残りは次回の整理で扱います。",
+      "lastRun": "前回の自動整理（{date}）：{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunFailed": "前回の自動整理（{date}）は完了できませんでした。",
+      "lastRunFailedCounts": "前回の自動整理（{date}）は完了できませんでした（{moved}件を移動し、フォルダを{created}件作りました）。",
+      "aborted": "書き込みの失敗が続いたため、整理を途中で打ち切りました。",
+      "abortedOther": "整理を途中で打ち切りました。",
+      "abortedResult": "打ち切りまでに{moved}件を移動し、フォルダを{created}件作りました。",
+      "lastRunRunning": "自動整理を実行中です（{date} 開始）。",
+      "busy": "自動整理を実行中です。終わってからもう一度お試しください。",
+      "failed": "フォルダに整理できませんでした。",
+      "close": "閉じる"
     }
   },
   "logs": {
@@ -6440,6 +6615,7 @@
     "prevMatch": "前の一致項目",
     "nextMatch": "次の一致項目",
     "statusLabel": {
+      "awaitingCi": "CI の結果待ち",
       "inProgress": "進行中",
       "blocked": "ブロック中",
       "completed": "完了",
@@ -6460,6 +6636,15 @@
       "unchanged": "コード修正なし {count}",
       "unknown": "不明 {count}",
       "unchangedHint": "コード修正なしで終わった回"
+    },
+    "errorCard": {
+      "heading": "最後の実行のエラー",
+      "findingCount": "指摘 {count}件",
+      "criterion": "受入基準{n}",
+      "evidence": "根拠",
+      "counterexamples": "同種の反例と修正方針",
+      "showAll": "すべて表示",
+      "showLess": "閉じる"
     }
   },
   "testCorrelation": {
@@ -7403,6 +7588,16 @@
       "needsHuman": "食い違う知識があり、人の判断が必要です",
       "omitted": "ほか {count} 件のタスクは根拠を省略"
     }
+  },
+  "questionTimeoutSettings": {
+    "toggleLabel": "回答の無い質問を自動で進める",
+    "toggleDescription": "決めた時間を過ぎても回答の無い質問は、推奨案を自動で採用します。推奨案の無い質問はタスクを保留にし、回答されたら自動実行に戻します。保護パスやスキーマを問う質問と、運用者の作業を求める推奨は採用せず、1回だけ通知します。",
+    "minutesLabel": "質問を待つ時間",
+    "minutesDescription": "この時間（5〜240分）を過ぎると、上の切り替えのとおりに処理します。",
+    "minutesSuffix": "分",
+    "envOverride": "環境変数 RAPITAS_QUESTION_AUTO_ANSWER_MS が {value} 分で上書きしています",
+    "rangeError": "{min}〜{max}分の整数を入れてください。保存していません",
+    "savingSuffix": "保存中..."
   },
   "rapiDecisionApproval": {
     "approve": "承認してマージに進める",

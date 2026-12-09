@@ -201,7 +201,27 @@ test.each([
   ['yield の併存', { ciRepairBoundaryPhase: 'plan_approved', ciRepairYield: { id: 1 } }],
   ['continuation', { ciRepairContinuation: { taskId: 1 } }],
 ])(
-  'S4: %s を持つ項目は park しない',
+  'S4: %s を持つ項目も park し、状態を残す（task 1877）',
+  async (_name, state) => {
+    const fixture = await seed();
+    await db.workflowQueueItem.update({
+      where: { id: fixture.item.id },
+      data: { result: JSON.stringify(state) },
+    });
+
+    expect(await settle(fixture)).toBe(true);
+
+    const row = await itemRow(fixture.item.id);
+    expect(row.result?.startsWith('{"parked":')).toBe(true);
+    expect(JSON.parse(row.result!)).toMatchObject(state);
+    expect(await head(fixture.themeId)).toBeNull();
+    expect(await parkedTransitions()).toBe(1);
+  },
+  30_000,
+);
+
+test.each([['未知のキーの併存', { ciRepairBoundaryPhase: 'plan_approved', repairResume: {} }]])(
+  'S4b: %s を持つ項目は park しない',
   async (_name, state) => {
     const fixture = await seed();
     const stored = JSON.stringify(state);

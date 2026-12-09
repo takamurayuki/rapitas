@@ -14,6 +14,7 @@ import {
   FetchErrorBanner,
 } from './WorkflowBanners';
 import { WorkflowTabBar } from './WorkflowTabBar';
+import VerifyStageNotice from './VerifyStageNotice';
 import { WorkflowFileContent } from './WorkflowFileContent';
 import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
 import { useWorkflowQuestionTab } from './viewer/useWorkflowQuestionTab';
@@ -91,6 +92,7 @@ export default function WorkflowViewer({
     tabStatus,
     handleAdvance,
     verifyReview = null,
+    verifyStop = null,
   } = useWorkflowViewer({
     taskId,
     workflowStatus,
@@ -155,10 +157,13 @@ export default function WorkflowViewer({
           provided by useWorkflowViewer for internal use. */}
 
       {/* Approval pending banner (always shown during plan_created) */}
-      {isPlanAwaitingApproval && onPlanApprovalRequest && (
+      {isPlanAwaitingApproval && (
         <PlanApprovalBanner
-          onNavigateToPlan={() => setActiveTab('plan')}
-          onPlanApprovalRequest={onPlanApprovalRequest}
+          taskId={taskId}
+          onApproved={(newStatus) => {
+            onStatusChange?.(newStatus as WorkflowStatus);
+            void refetch();
+          }}
         />
       )}
 
@@ -189,6 +194,8 @@ export default function WorkflowViewer({
 
       {/* Fetch error display */}
       {error && <FetchErrorBanner error={error} isLoading={isLoading} onRefetch={refetch} />}
+
+      <VerifyStageNotice stop={verifyStop} className="mb-2" />
 
       {/* Tab header */}
       <WorkflowTabBar

@@ -20,6 +20,7 @@ the code is right — fix the document.
 | --- | --- |
 | [AI-ARCHITECTURE.md](AI-ARCHITECTURE.md) | Inventory of the live agent-orchestration mechanisms |
 | [deep-dive/safe-agent-execution.md](deep-dive/safe-agent-execution.md) | Worktree isolation, verification gate, bounded self-repair |
+| [verify-claim-legacy-removal.md](verify-claim-legacy-removal.md) | Where the wording-based verify.md verdict remains, and when and how to delete it |
 | [reproducibility.md](reproducibility.md) | What keeps prompt-visible context deterministic |
 | [eval-private-set.md](eval-private-set.md) | Private evaluation set and fault-injection E2E |
 | [PERFORMANCE.md](PERFORMANCE.md) | Known bottlenecks and budgets |

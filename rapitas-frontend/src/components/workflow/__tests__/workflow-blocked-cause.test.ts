@@ -3,6 +3,8 @@
  * resolveBlockedCauseLabel の cause → i18n キー解決ロジックの検証。
  */
 import { describe, it, expect, vi } from 'vitest';
+import en from '../../../../messages/en.json';
+import ja from '../../../../messages/ja.json';
 import {
   blockedCauseFromTransitions,
   resolveBlockedCauseLabel,
@@ -29,6 +31,19 @@ describe('resolveBlockedCauseLabel', () => {
     for (const cause of Object.keys(BLOCKED_CAUSE_I18N_KEYS)) {
       const result = resolveBlockedCauseLabel(t, cause);
       expect(result).toBe(`statusIndicator.blockedCauses.${BLOCKED_CAUSE_I18N_KEYS[cause]}`);
+    }
+  });
+
+  it.each([
+    ['ci_repair_stale_pr_merged', 'ciRepairStalePrMerged'],
+    ['ci_repair_stale_head_changed', 'ciRepairStaleHeadChanged'],
+    ['ci_repair_stale_unconfirmed', 'ciRepairStaleUnconfirmed'],
+  ])('古い予約の停止理由を文章で返す: %s', (cause, key) => {
+    const t = (name: string) => name;
+    expect(resolveBlockedCauseLabel(t, cause)).toBe(`statusIndicator.blockedCauses.${key}`);
+    for (const messages of [ja, en]) {
+      const labels: Record<string, string> = messages.workflow.statusIndicator.blockedCauses;
+      expect(labels[key]).toBeTruthy();
     }
   });
 

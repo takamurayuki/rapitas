@@ -11,6 +11,7 @@ import type { WorkflowQueueService } from './workflow-queue';
 import { CI_WAIT_PHASE } from './awaiting-ci';
 import { hasTransactions, runIfOwned, taskParkedForCi } from './workflow-runner-item-claim';
 import type { ItemClaim } from './workflow-runner.types';
+import type { ClaimTx } from './workflow-runner-item-claim';
 
 const log = createLogger('workflow-runner');
 
@@ -51,6 +52,29 @@ function statusData(
 }
 
 /**
+ * An approval wait for a task that already waits for an answer becomes a requeue (task 1870).
+ * NOTE: Must run inside the claim's transaction: the claim wrote the task row first, so a
+ * question park either committed before this read or moves the item after our write.
+ */
+async function writableData(
+  tx: ClaimTx,
+  taskId: number,
+  status: string,
+  extra?: Parameters<typeof statusData>[1],
+): Promise<Record<string, unknown>> {
+  if (status === 'waiting_approval') {
+    const task = await tx.task.findUnique({
+      where: { id: taskId },
+      select: { workflowStatus: true },
+    });
+    if (task?.workflowStatus === 'awaiting_question') {
+      return statusData('queued', { currentPhase: 'awaiting_question' });
+    }
+  }
+  return statusData(status, extra);
+}
+
+/**
  * Wrap the queue so item writes are skipped after a hand-back or a re-claim.
  *
  * @param queue - The real queue service / キューサービス
@@ -82,7 +106,7 @@ export function guardQueueWrites(
         async (tx) => {
           await tx.workflowQueueItem.update({
             where: { id },
-            data: statusData(status, extra) as never,
+            data: (await writableData(tx, taskId, status, extra)) as never,
           });
           // The advance that just ended may have parked the task for CI while the item was held
           // as `advancing` (the hold could not move it): the runner hands it over itself, in this

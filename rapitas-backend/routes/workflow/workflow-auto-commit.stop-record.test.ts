@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   cleanPreSave,
+  createPrMock,
   gateMock,
   handleVerifyGateBlocked,
   passedGuard,
@@ -165,6 +166,17 @@ describe('post-commit gate stop', () => {
 });
 
 describe('publish guard stop', () => {
+  test('an unresolved conflict never reaches the PR stage', async () => {
+    state.guard = { ...passedGuard, ok: false, verdict: 'fail', error: 'merge conflict' };
+    createPrMock.mockClear();
+
+    const out = await performAutoCommitAndPR(1, 'PASS');
+
+    expect(out.error).toBe('merge conflict');
+    expect(out.autoPRResult).toBeUndefined();
+    expect(createPrMock).not.toHaveBeenCalled();
+  });
+
   const reverifyFailed = {
     ...passedGuard,
     ok: false,

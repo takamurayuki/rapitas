@@ -6,8 +6,10 @@
  * (ci-repair-publish.ts).
  */
 import { prisma as defaultPrisma } from '../../../config';
+import { AWAITING_CI_PHASE } from '../awaiting-ci';
 import type { CiRepairPublishDeps, CiRepairPublishOutcome } from './ci-repair-publish';
 import { CI_REPAIR_PUBLISH_FAILED_CAUSE } from './round-state';
+import { resolveByStrategyDefault } from '../conflict-resolution/resolve-default-dep';
 
 /**
  * Hand back the task's `running` queue item as `failed`, so the WorkflowRunner's
@@ -33,6 +35,19 @@ export async function releaseRunningQueueItem(
 }
 
 /**
+ * Hand the `running` queue item back while the round waits for GitHub (task 1732): completed and
+ * awaiting CI, so the slot is freed and no verifier starts.
+ *
+ * @param taskId - Waiting task / 待っているタスク
+ */
+export async function releaseQueueItemForOutage(taskId: number): Promise<void> {
+  await defaultPrisma.workflowQueueItem.updateMany({
+    where: { taskId, status: 'running' },
+    data: { status: 'completed', currentPhase: AWAITING_CI_PHASE, completedAt: new Date() },
+  });
+}
+
+/**
  * Build the production deps for the CI-repair publication.
  *
  * @returns Deps backed by Prisma, git and the pre-save stage / 本番の依存
@@ -53,6 +68,11 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
       import('../../agents/agent-orchestrator'),
       import('./no-diff-recovery/recovery'),
     ]);
+  const [wait, waitRecords, merged] = await Promise.all([
+    import('../github-outage/publish-wait'),
+    import('../github-outage/publish-wait-records'),
+    import('./merged-pr'),
+  ]);
   return {
     readRound: (id) => round.readCiRepairRound(id),
     isCancelled: (id) => cancel.isLatestExecutionCancelled(id),
@@ -70,6 +90,7 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
       }),
     git: target.defaultGitRunner,
     push: (cwd, branch) => push.pushExistingPrBranch(cwd, branch),
+    resolveConflicts: ({ taskId, cwd }) => resolveByStrategyDefault({ gitCwd: cwd, taskId }),
     record: (input) => recorder.recordTransition(input),
     readWorkflowStatus: async (id) =>
       (await prisma.task.findUnique({ where: { id }, select: { workflowStatus: true } }))
@@ -90,5 +111,9 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
     releaseQueueItem: releaseRunningQueueItem,
     recover: async (id) => (await recovery.recoverCiNoDiff(id)).recovered,
     resumeRecovery: (id) => recovery.resumeRecoveryHold(id),
+    holdForOutage: (id, result) =>
+      wait.holdCiRepairForOutage(prisma, id, result, releaseQueueItemForOutage),
+    closeOutageWait: (id, reason) => waitRecords.closePublishWait(prisma, id, reason),
+    settleMergedPr: (id) => merged.settleMergedCiRepair(id),
   };
 }

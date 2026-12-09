@@ -16,6 +16,7 @@ import {
   type RoleModelCell,
   type TaskOutcome,
 } from './role-model-outcomes-scoring';
+import { taskExecutionFilter } from '../../../../../services/workflow/auto-run/task-execution-sessions';
 
 /** Transition causes that mean the work came back for repair. */
 const BOUNCE_CAUSES = ['verify_repair', 'ci_repair'];
@@ -90,18 +91,22 @@ export async function getRoleModelOutcomes(args: { days: number }): Promise<Role
 
   // Every row of those tasks, not just the in-window rows: a cost chain has to
   // be walked from its start for the increments to be right.
-  const rows = await prisma.agentExecution.findMany({
-    where: { session: { config: { taskId: { in: taskIds } } } },
-    select: {
-      costUsd: true,
-      claudeSessionId: true,
-      startedAt: true,
-      modelName: true,
-      executionTimeMs: true,
-      session: { select: { mode: true, config: { select: { taskId: true } } } },
-    },
-    orderBy: { startedAt: 'asc' },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTasks = await taskExecutionFilter(prisma, taskIds);
+  const rows = ofTasks
+    ? await prisma.agentExecution.findMany({
+        where: ofTasks,
+        select: {
+          costUsd: true,
+          claudeSessionId: true,
+          startedAt: true,
+          modelName: true,
+          executionTimeMs: true,
+          session: { select: { mode: true, config: { select: { taskId: true } } } },
+        },
+        orderBy: { startedAt: 'asc' },
+      })
+    : [];
   const increments = attributeIncrementalCosts(rows);
 
   const executions: ExecutionRow[] = [];

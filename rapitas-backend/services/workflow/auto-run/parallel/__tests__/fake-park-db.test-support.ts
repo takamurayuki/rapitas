@@ -70,6 +70,8 @@ export function fakeParkDb(opts: {
   items: FakeQueueItem[];
   openPrs?: number[];
   slotReadFails?: boolean;
+  /** Stored WorkflowTransition rows findMany answers from (task 1857). */
+  history?: Array<Record<string, unknown>>;
 }) {
   const runs = opts.runs ?? [runningRow({ themeId: 1, companionTasksJson: '[]' })];
   const tar = fakeThemeAutoRun(runs);
@@ -114,7 +116,8 @@ export function fakeParkDb(opts: {
         transitions.push(a.data);
         return a.data;
       },
-      findMany: async () => [],
+      findMany: async (a: { where?: Cond } = {}) =>
+        (opts.history ?? []).filter((t) => matches(t, a.where)),
       findFirst: async () => null,
     },
   };
@@ -145,6 +148,18 @@ interface Candidate {
   id: number;
   priority: string;
   status?: string;
+  /** Task.labels as stored (JSON string array). */
+  labels?: string;
+  /** Default 'plan_approved'; null is a task that never started. */
+  workflowStatus?: string | null;
+  /** Default 'standard'. */
+  workflowMode?: string;
+}
+
+/** Only the selected columns, so a column missing from a production select stays missing. */
+function pickColumns(row: Record<string, unknown>, select?: Cond): Record<string, unknown> {
+  if (!select) return row;
+  return Object.fromEntries(Object.keys(select).map((k) => [k, row[k]]));
 }
 
 export function setupParkedSelection(opts: {
@@ -154,6 +169,7 @@ export function setupParkedSelection(opts: {
   companions?: number[];
   openPrs?: number[];
   peerRuns?: Parameters<typeof runningRow>[0][];
+  history?: Array<Record<string, unknown>>;
 }) {
   const db = fakeParkDb({
     runs: [
@@ -168,7 +184,23 @@ export function setupParkedSelection(opts: {
     ],
     items: opts.items,
     openPrs: opts.openPrs,
+    history: opts.history,
   });
+  const rows = opts.candidates.map((c, i) => ({
+    id: c.id,
+    title: `task ${c.id}`,
+    status: c.status ?? 'in-progress',
+    workflowStatus: c.workflowStatus === undefined ? 'plan_approved' : c.workflowStatus,
+    workflowMode: c.workflowMode ?? 'standard',
+    priority: c.priority,
+    createdAt: new Date(1_000 + i),
+    complexityScore: null,
+    labels: c.labels ?? '[]',
+    autoRunExcluded: false,
+    parentId: null,
+    haltReason: null,
+    githubPrId: null,
+  }));
   const taskWrites: unknown[] = [];
   const prisma = {
     ...db.prisma,
@@ -176,15 +208,17 @@ export function setupParkedSelection(opts: {
       findFirst: async () => ({ autoRunMaxConcurrency: 3, workflowDisabledGlobally: false }),
     },
     task: {
-      findMany: async () =>
-        opts.candidates.map((c, i) => ({
-          id: c.id,
-          status: c.status ?? 'in-progress',
-          workflowStatus: 'plan_approved',
-          priority: c.priority,
-          createdAt: new Date(1_000 + i),
-          complexityScore: null,
-        })),
+      findMany: async (a: { where?: Cond; select?: Cond } = {}) => {
+        // The decision check's fallback-PR read: no candidate has a PR number.
+        if (a.where && 'githubPrId' in a.where) return [];
+        const noQuestions = JSON.stringify(a.where ?? {}).includes('"not":"awaiting_question"');
+        return rows
+          .filter((r) => !noQuestions || r.workflowStatus !== 'awaiting_question')
+          .map((r) => pickColumns(r, a.select));
+      },
+      // Lets a `decision` park be judged released (isTaskDecisionPending).
+      findUnique: async (a: { where: { id: number } }) =>
+        rows.find((r) => r.id === a.where.id) ?? null,
       count: async () => 0,
       update: async (a: unknown) => taskWrites.push(a),
       updateMany: async (a: unknown) => taskWrites.push(a),

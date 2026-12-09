@@ -69,6 +69,8 @@ export type TimelineEventType =
   // (see agents/verification/light-seat/).
   | 'light_seat_shadow'
   | 'light_seat_saved'
+  // NOTE: task 1707 — one candidate-model comparison (agents/verification/candidate-shadow/).
+  | 'candidate_shadow'
   // A review could not be settled and the task was held for a human, and the
   // human's resolution — see workflow/review-hold.ts.
   | 'review_hold'
@@ -93,6 +95,10 @@ export type TimelineEventType =
   // audited against what the pipeline was actually doing at the time.
   | 'verify_pipeline_started'
   | 'verify_pipeline_settled'
+  // NOTE: task 1861 — one post-verify stage's start / end (workflow/verify-stage/).
+  | 'verify_stage_started'
+  | 'verify_stage_finished'
+  | 'verify_stages_settled'
   // NOTE: task 723 — a user-triggered dry-run of the verify gate + jury,
   // recorded so results can be listed/compared without a new table.
   | 'dry_run_executed'

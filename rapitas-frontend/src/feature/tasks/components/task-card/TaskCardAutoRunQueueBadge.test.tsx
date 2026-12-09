@@ -138,18 +138,20 @@ describe('TaskCardAutoRunQueueBadge', () => {
 
   // 2026-11-25: the current pick showed 次に着手 for 30〜65 min while another
   // task held the only slot, and looked stuck. It is waiting its turn.
-  it('選択済みでも他タスクが枠を埋めている → 「順番待ち」と枠待ちの説明を表示する', () => {
+  // NOTE: since 2026-12-06 the badge keeps 「次に着手」 and names the reason
+  // (枠待ち) instead of switching to 「順番待ち」, so every wait reads the same way.
+  it('選択済みでも他タスクが枠を埋めている → 「次に着手」に枠待ちの理由を添える', () => {
     render(
       <TaskCardAutoRunQueueBadge
         task={createMockTask({ autoRunCurrent: true, autoRunWaitingForSlot: true })}
         isExecuting={false}
       />,
     );
-    expect(screen.getByText('taskCard.autoRunQueued')).toBeInTheDocument();
-    expect(screen.queryByText('taskCard.autoRunNextUp')).toBeNull();
-    expect(
-      screen.getByText('taskCard.autoRunQueued').closest('[title]')?.getAttribute('title'),
-    ).toBe('taskCard.autoRunWaitingForSlotTooltip');
+    expect(screen.getByText('taskCard.autoRunNextUp')).toBeInTheDocument();
+    expect(screen.getByText(/taskCard\.nextUpWait\.label\.slot_full/)).toBeInTheDocument();
+    expect(screen.getByTestId('next-up-wait-badge').getAttribute('title')).toContain(
+      'taskCard.nextUpWait.tooltip.slot_full',
+    );
   });
 
   it('どちらのフラグも false → 何も表示しない', () => {
@@ -226,6 +228,8 @@ describe('TaskCardAutoRunQueueBadge', () => {
     expect(badge.closest('[title]')?.getAttribute('title')).toBe(
       ja.autoRun.ciRepairHold.cardTooltip,
     );
+    // Amber is kept for tasks that wait on the user; this hold resolves by itself.
+    expect(badge.closest('[title]')?.className).not.toContain('amber');
     expect(screen.queryByText('taskCard.autoRunNextUp')).toBeNull();
     expect(screen.queryByText('awaitingCi.card')).toBeNull();
   });

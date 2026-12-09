@@ -15,6 +15,11 @@ import {
   type VerificationJobRecord,
 } from '../../../services/workflow/verification-job-store';
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { changedFileCountNote } from '../../../services/workflow/verification-refusal';
+import {
+  resolveClaimTemplate,
+  type ClaimTemplateFields,
+} from '../../../services/workflow/verify-claim-template';
 
 const log = createLogger('routes:workflow:self-verification-status');
 
@@ -30,7 +35,7 @@ interface RunVerificationLatestContext {
 }
 
 /** Shape a derived job record into the status-specific response fields. */
-function toResponse(record: VerificationJobRecord) {
+function toResponse(record: VerificationJobRecord, template: ClaimTemplateFields) {
   switch (record.status) {
     case 'running':
       return {
@@ -67,6 +72,8 @@ function toResponse(record: VerificationJobRecord) {
         machineChecksOk: record.machineChecksOk,
         failedCheckNames: record.failedCheckNames,
         checkTiming: record.checkTiming,
+        // Task 1794: paste-ready claim, or null with `claimTemplateReason`.
+        ...template,
       };
     case 'failed':
       return {
@@ -78,6 +85,7 @@ function toResponse(record: VerificationJobRecord) {
         commands: record.commands,
         status: 'failed',
         error: record.error,
+        changedFileCount: record.changedFileCount,
         finishedAt: record.finishedAt,
         checkTiming: record.checkTiming,
       };
@@ -91,7 +99,13 @@ function toResponse(record: VerificationJobRecord) {
         commands: record.commands,
         status: 'interrupted',
         startedAt: record.startedAt,
-        note: 'サーバープロセス再起動または長時間無応答のため中断と判定されました',
+        changedFileCount: record.changedFileCount,
+        note: [
+          'サーバープロセス再起動または長時間無応答のため中断と判定されました',
+          changedFileCountNote(record.changedFileCount),
+        ]
+          .filter(Boolean)
+          .join('。'),
       };
     default:
       // Exhaustive switch above covers every VerificationJobRecord['status'];
@@ -107,6 +121,11 @@ function toResponse(record: VerificationJobRecord) {
         status: record.status,
       };
   }
+}
+
+/** The response for a job, with the claim template a completed one carries. */
+async function respond(taskId: number, record: VerificationJobRecord) {
+  return toResponse(record, await resolveClaimTemplate(taskId, record, getJobByRunId));
 }
 
 /**
@@ -133,7 +152,7 @@ export async function handleRunVerificationStatus(ctx: RunVerificationStatusCont
       ctx.set.status = 404;
       return { success: false, error: '指定された runId の検証ジョブが見つかりません' };
     }
-    return toResponse(record);
+    return await respond(taskId, record);
   } catch (err) {
     log.warn({ err, taskId, runId: ctx.params.runId }, '[self-verification-status] lookup failed');
     ctx.set.status = 500;
@@ -164,7 +183,7 @@ export async function handleRunVerificationLatest(ctx: RunVerificationLatestCont
       ctx.set.status = 404;
       return { success: false, error: 'このタスクの検証ジョブは存在しません' };
     }
-    return toResponse(record);
+    return await respond(taskId, record);
   } catch (err) {
     log.warn({ err, taskId }, '[self-verification-status] latest lookup failed');
     ctx.set.status = 500;

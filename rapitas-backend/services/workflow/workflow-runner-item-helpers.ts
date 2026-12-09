@@ -10,12 +10,19 @@ import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { resolveTaskWorkflowState, resolveTaskForPlanApproval } from '../task/task-resolver';
 import { isNonRunnableTaskSkip } from './queue-skip-policy';
-import { createRunScope } from './publish/publication-activity';
-import { abandonTimedOutRun } from '../scheduling/auto-restart-merged-code/abandoned/abandoned-run';
 import type { WorkflowRole, WorkflowAdvanceResult } from './workflow-types';
 import type { TaskWorkflowState } from '../task/task-resolver';
 
 const log = createLogger('workflow-runner');
+
+// NOTE: The phase race moved to verify-phase-clock.ts (task 1860, line limit).
+export { raceWorkflowAdvance } from './verify-phase-clock';
+
+/** A plan only a person can decide on. */
+export type BlockedPlan = Extract<
+  import('./plan-decision').PlanDecisionEvaluation,
+  { status: 'conflict' | 'unjudged' }
+>;
 
 // Upper bound for the per-phase role lookup used to pick the timeout backstop
 // (task 546). This is NOT an agent/phase timeout value — it only caps how long
@@ -84,9 +91,13 @@ export async function resolvePhaseTimeoutMs(
  * plan-human-hold) is recorded and answers false.
  *
  * @param taskId - Task sitting at plan_created. / plan_created のタスクID
+ * @param onBlocked - Called when only a person can decide (conflict/unjudged). / 質問が要るとき
  * @returns true when the plan should auto-approve. / 自動承認すべきなら true
  */
-export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
+export async function shouldAutoApprovePlan(
+  taskId: number,
+  onBlocked?: (evaluation: BlockedPlan) => void,
+): Promise<boolean> {
   const taskForApproval = await resolveTaskForPlanApproval(taskId);
   const userSettings = await prisma.userSettings.findFirst();
   const isSubtask = taskForApproval?.parentId != null;
@@ -102,47 +113,11 @@ export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
     await recordPlanHumanHold(taskId, hold);
     return false;
   }
-  // NOTE: Evaluate only, never ask: the runner writes waiting_approval right after
-  // this, so the question is left to maybeAutoApprovePlan (reconciler heal).
+  // Evaluate only; the caller asks, before it writes any waiting_approval (task 1870).
   const { evaluatePlanDecisions } = await import('./plan-decision');
-  return (await evaluatePlanDecisions(taskId)).status === 'pass';
-}
-
-/**
- * Race a phase's advanceWorkflow call against its timeout backstop. The timeout
- * only stops the wait, so the run it leaves behind is marked abandoned.
- *
- * @param orchestrator - Orchestrator exposing advanceWorkflow. / ワークフロー進行を持つオーケストレータ
- * @param taskId - Task whose phase is advancing. / 進行対象タスクID
- * @param phaseTimeoutMs - Timeout backstop in milliseconds. / タイムアウト(ミリ秒)
- * @returns The phase result, or rejects with the timeout error. / フェーズ結果
- */
-export async function raceWorkflowAdvance(
-  orchestrator: { advanceWorkflow(taskId: number): Promise<WorkflowAdvanceResult> },
-  taskId: number,
-  phaseTimeoutMs: number,
-): Promise<WorkflowAdvanceResult> {
-  // NOTE: Breadcrumb for the silent first-advance hang after a restart
-  // (2026-08-30: 16 min with zero log lines). If this line is the last one
-  // before silence, the hang is inside advanceWorkflow — between this log and
-  // the next stage log (preflight done → overlap guard → prepare → probe).
-  log.info({ taskId, phaseTimeoutMs }, '[WorkflowRunner] Advancing workflow (race armed)');
-  const scope = createRunScope(taskId);
-  const executionPromise = scope.run(() => orchestrator.advanceWorkflow(taskId));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      try {
-        abandonTimedOutRun(taskId, scope);
-      } catch (err) {
-        log.warn({ err, taskId }, '[WorkflowRunner] Failed to mark the timed-out run abandoned');
-      }
-      const mins = Math.round(phaseTimeoutMs / 60000);
-      reject(new Error(`Phase execution timeout for task ${taskId} (${mins} minutes)`));
-    }, phaseTimeoutMs);
-  });
-  // A run that settled in time must not be marked later by a timer left armed.
-  return Promise.race([executionPromise, timeoutPromise]).finally(() => clearTimeout(timer));
+  const evaluation = await evaluatePlanDecisions(taskId);
+  if (evaluation.status === 'conflict' || evaluation.status === 'unjudged') onBlocked?.(evaluation);
+  return evaluation.status === 'pass';
 }
 
 /**

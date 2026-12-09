@@ -22,7 +22,8 @@ export type BacklogJobKind =
   | 'knowledge_reuse'
   | 'pr_risk_review'
   | 'outage_simulation'
-  | 'requirement_intake';
+  | 'requirement_intake'
+  | 'bounce_weekly';
 /** How often a job runs. */
 export type BacklogFrequency = 'daily' | 'weekly';
 
@@ -51,6 +52,7 @@ export const BACKLOG_JOB_KINDS: readonly BacklogJobKind[] = [
   'pr_risk_review',
   'outage_simulation',
   'requirement_intake',
+  'bounce_weekly',
 ];
 
 /**
@@ -101,6 +103,9 @@ export const DEFAULTS: Record<
   // Default ON: filing is idempotent (title / [F-NN] match) and a theme without
   // docs/requirements.md is a no-op. 8:00 stays clear of the 7:00 jobs.
   requirement_intake: { enabled: true, frequency: 'daily', hour: 8, weekday: 1 },
+  // Daily, not weekly: a weekly job is due seven days after its last run, so a
+  // manual run would move it off Monday. It is a no-op once the week is stored.
+  bounce_weekly: { enabled: true, frequency: 'daily', hour: 7, weekday: 1 },
 };
 
 /** Coerces an arbitrary value to a valid job kind, or null if unknown. */

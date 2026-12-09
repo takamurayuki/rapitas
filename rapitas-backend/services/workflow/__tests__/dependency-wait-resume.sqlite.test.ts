@@ -27,7 +27,7 @@ import {
 const { selectNextTask } = await import('../auto-run/auto-run-selection');
 const { checkThemeRepairBeforeSelection, pendingRepairs, reserveNormalSelection } =
   await import('../auto-run/ci-wait/ci-repair-admission');
-const { findResumeCandidate } = await import('../auto-run/ci-wait/ci-repair-handoff');
+const { findResumeCandidate } = await import('../auto-run/ci-wait/ci-repair-resume-candidate');
 const { releaseCiRepairDependencyWaits } =
   await import('../auto-run/ci-wait/ci-repair-dependency-release');
 const { getGlobalAutoRunActiveCount } = await import('../auto-run/auto-run-global-active-count');
@@ -96,7 +96,10 @@ describe('B1/B2 依存中は依存先を選定でき、完了後は元の項目�
       if (carried.includes('repairResume')) await writeRepairReceipt(fixture);
 
       const selected = await selectOnce(fixture.themeId);
-      expect(['repair', fixture.taskId]).toContain(selected!);
+      // Task 1877: a continuation that gave its slot back is owed the next one, so ordinary
+      // selection picks nothing and the claim itself takes the slot.
+      if (keys.includes('ciRepairContinuation')) expect(selected).toBeNull();
+      else expect(['repair', fixture.taskId]).toContain(selected!);
       expect((await queue.dequeue())?.id).toBe(fixture.itemId);
       const row = await itemRow(fixture.itemId);
       expect(row).toMatchObject({ status: 'running', retryCount: 0 });

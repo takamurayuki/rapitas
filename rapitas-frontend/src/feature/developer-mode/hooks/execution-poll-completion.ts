@@ -101,7 +101,7 @@ const TERMINAL_TASK_STATUSES = new Set([
  * waiting forever. Reads the task status/workflowStatus the status endpoint now
  * returns.
  */
-function isWorkflowTerminal(data: Record<string, unknown>): boolean {
+export function isWorkflowTerminal(data: Record<string, unknown>): boolean {
   const wf = data.workflowStatus as string | null | undefined;
   const ts = data.taskStatus as string | null | undefined;
   return wf === 'completed' || (!!ts && TERMINAL_TASK_STATUSES.has(ts));

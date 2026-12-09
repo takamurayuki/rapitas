@@ -87,3 +87,18 @@ routes/workflow/handlers/workflow-handlers-dry-run.id-validation.test.ts
 #   不正ID -> 400・DB未到達 / DB失敗 -> 500 / 正常・履歴0件 -> 200 空の履歴
 # 「履歴が空」で 404 にはしない（フロントには「タスクが消えた」と読める）。
 routes/workflow/core/workflow.read-http-contract.test.ts
+# Task 1843: /agents/executing-tasks reads executions by session ids
+routes/agents/execution-management/agent-resume-router.executing.test.ts
+# タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
+services/workflow/github-outage/__tests__/publish-entry.test.ts
+
+# ===== レビュー保留の上書き中の公開（task 1845） =====
+# HTTP の上書きが印を立ててから保留を解き、検証役の実行の終了を待って公開すること。
+routes/workflow/review-hold.routes.override-wiring.test.ts
+# CLI エピローグの入口が、上書きの公開に譲って二重に commit しないこと。
+services/workflow/workflow-cli-executor-epilogue.override-yield.test.ts
+# Task 1822: GET/POST /agents/supervision/bounce-weekly through the router.
+routes/agents/supervision/supervision-bounce-weekly-handler.test.ts
+# Task 1654: auto-answer of unanswered questions
+routes/system/settings/settings-question-timeout.test.ts
+routes/workflow/handlers/workflow-handlers-resume-question-version.test.ts

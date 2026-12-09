@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { TickDriver, type DriverClock } from '../tick-driver';
+import { createGuardedDriver } from '../guarded-driver';
 import { notifyAutoRunWake, onAutoRunWake, resetAutoRunWake } from '../auto-run-wake';
 
 /** Manual clock: timers fire only when advance() passes their due time. */
@@ -177,6 +178,44 @@ describe('auto-run-wake', () => {
     await fc.advance(20_000);
     expect(state.maxActive).toBe(1);
     expect(state.runs).toBe(2); // the restart request is folded into one follow-up
+    driver.stop();
+  });
+});
+
+describe('a run wanted while one is in flight', () => {
+  test('is reported through onBusy each time, and still folded into one follow-up', async () => {
+    const { clock, advance } = fakeClock();
+    let release: () => void = () => {};
+    let runs = 0;
+    let busy = 0;
+    const driver = new TickDriver(
+      () => {
+        runs++;
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+      { fallbackMs: 60_000, minGapMs: 12_000, clock, onBusy: () => busy++ },
+    );
+    driver.start();
+    driver.wake();
+    driver.wake();
+    expect([runs, busy]).toEqual([1, 2]);
+    release();
+    await advance(12_000);
+    expect(runs).toBe(2);
+    driver.stop();
+  });
+
+  test('the guarded driver never starts a second tick on top of a hung one', async () => {
+    let runs = 0;
+    const driver = createGuardedDriver(() => {
+      runs++;
+      return new Promise<void>(() => {});
+    }, 0);
+    driver.start();
+    driver.wake();
+    driver.wake();
+    await Promise.resolve();
+    expect(runs).toBe(1);
     driver.stop();
   });
 });

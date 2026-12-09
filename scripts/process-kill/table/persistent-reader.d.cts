@@ -23,10 +23,16 @@ export interface ReaderOutput {
 /** Timing knobs (tests). */
 export interface ReaderConfig {
   maxReaderWaitMs?: number;
+  /** Timeouts in a row (no answer between) before a slow reader is killed. */
+  timeoutsToKill?: number;
   recycleAfter?: number;
   recycleAfterMs?: number;
   failuresToHold?: number;
   holdMs?: number;
+  /** A reader that has not answered yet is not counted as slow for this long. */
+  startupGraceMs?: number;
+  /** Identical full-table reads arriving within this window share one read. */
+  coalesceMs?: number;
   now?: () => number;
 }
 
@@ -37,12 +43,25 @@ export function enableByDefault(): void;
 export function setPersistentReaderEnabled(value: boolean | null): void;
 export function isPersistentReaderEnabled(): boolean;
 export function configurePersistentReader(opts?: ReaderConfig): void;
-export function getReaderStats(): { spawns: number; staleDropped: number; legacyCalls: number };
+export interface ReaderStats {
+  spawns: number;
+  staleDropped: number;
+  legacyCalls: number;
+  timeouts: number;
+  timeoutKills: number;
+  oneShotTimeouts: number;
+  coalesced: number;
+  syncFull: number;
+  syncPid: number;
+}
+export function getReaderStats(): ReaderStats;
+export function getCoalesceMs(): number;
 export function spawnReaderChild(ownerPid: number): ChildProcess;
 export function readWithReader(
   request: ReaderRequest,
   legacy: (remainingMs: number) => Promise<{ body: string; pid?: number }>,
   timeoutMs: number,
+  opts?: { identity?: boolean },
 ): Promise<ReaderOutput>;
 export function shutdownPersistentReader(): void;
 export function resetPersistentReader(): void;

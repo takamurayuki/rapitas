@@ -44,6 +44,8 @@ mock.module('../../../services/workflow/verification-job-runner', () => ({
 }));
 
 const { handleRunVerification } = await import('./workflow-handlers-verification');
+const { VerificationRefusedError } =
+  await import('../../../services/workflow/verification-refusal');
 
 function ctx(taskId: string) {
   return { params: { taskId }, set: {} as { status?: number | string } };
@@ -125,6 +127,38 @@ describe('handleRunVerification', () => {
     const res2 = await handleRunVerification(ctx('12'));
     expect(res2).toMatchObject({ success: true, status: 'running' });
     expect(beginVerificationRunMock).toHaveBeenCalledTimes(2);
+  });
+
+  describe('取り込みが未コミットの拒否 (task 1853)', () => {
+    const refuse = async () => {
+      throw new VerificationRefusedError('git commit してから', 'refused-1', 783);
+    };
+    const refused = {
+      success: false,
+      error: 'git commit してから',
+      runId: 'refused-1',
+      status: 'failed',
+      pollUrl: '/workflow/tasks/60/run-verification/refused-1',
+    };
+
+    it('取り込みの拒否は 409 で理由と runId を返し、検査を起動しない', async () => {
+      beginVerificationRunMock.mockImplementationOnce(refuse);
+      const c = ctx('60');
+      expect(await handleRunVerification(c)).toEqual(refused);
+      expect(c.set.status).toBe(409);
+      expect(runVerificationGateAndRecordMock).not.toHaveBeenCalled();
+      // Not held as running: the next request after the fix starts a real job.
+      expect(await handleRunVerification(ctx('60'))).toMatchObject({ status: 'running' });
+    });
+
+    it('同時の POST は同じ拒否を返す', async () => {
+      beginVerificationRunMock.mockImplementationOnce(refuse);
+      const contexts = [ctx('60'), ctx('60')];
+      const results = await Promise.all(contexts.map((c) => handleRunVerification(c)));
+      expect(results).toEqual([refused, refused]);
+      expect(contexts.map((c) => c.set.status)).toEqual([409, 409]);
+      expect(beginVerificationRunMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('実行中ジョブへの冪等応答', () => {

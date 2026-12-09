@@ -43,6 +43,12 @@ export type UserSettings = {
   autoRunMaxConcurrencyPerTheme?: number;
   /** 環境変数 AUTO_RUN_THEME_MAX_CONCURRENCY が効いているときの値（null = 設定値が有効）。応答のみ。 */
   autoRunMaxConcurrencyPerThemeEnvOverride?: number | null;
+  /** 回答の無い質問を、決めた時間で推奨により自動採用・保留する機能の切り替え（既定 ON）。 */
+  questionAutoAnswerEnabled?: boolean;
+  /** 質問を待つ時間（分、5〜240、既定 15）。 */
+  questionAutoAnswerMinutes?: number;
+  /** 環境変数 RAPITAS_QUESTION_AUTO_ANSWER_MS が効いているときの分（null = 設定値が有効）。応答のみ。 */
+  questionAutoAnswerMinutesEnvOverride?: number | null;
   /** バックログ自己補充を許可する夜間ウィンドウの開始時刻 "HH:MM"（'' = 自己補充無効）。 */
   selfRefillWindowStart?: string;
   /** マージ済みだが未活性のコード検知時、アイドル時に安全に自動再起動する。 */
@@ -87,6 +93,11 @@ export type UserSettings = {
    * a server that predates it; read as on.
    */
   noteMemoryEnabled?: boolean;
+  /**
+   * Whether the hourly job organizes notes into folders (nav78 §3.4). Absent
+   * from a server that predates it; read as off.
+   */
+  noteOrganizeScheduledEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 };

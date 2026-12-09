@@ -37,6 +37,10 @@ export const flags = {
   awaitingStagedPrCompletion: false,
   liveTask: null as { workflowStatus: string; haltReason: string | null } | null,
   latestVerify: null as { cause: string } | null,
+  /** When the run's session was created; null = the read fails (task 1845). */
+  sessionCreatedAt: null as Date | null,
+  /** Id of the newest hold resolution (task 1845). */
+  resolvedId: 0,
 };
 
 const noopLogger = {
@@ -57,6 +61,12 @@ mock.module('../../config', () => ({
   prisma: {
     task: { update: taskUpdate, findUnique: async () => flags.liveTask },
     workflowTransition: { findFirst: async () => flags.latestVerify },
+    agentSession: {
+      findUnique: async () => {
+        if (!flags.sessionCreatedAt) throw new Error('db down');
+        return { createdAt: flags.sessionCreatedAt };
+      },
+    },
   },
 }));
 
@@ -88,6 +98,8 @@ mock.module('../../routes/workflow/workflow-auto-commit', () => ({
   isNoChangeCompletion: () => false,
 }));
 mock.module('./workflow-cli-executor-helpers', () => ({
+  // Read by the epilogue entry (workflow-cli-executor-epilogue.override-yield.test.ts).
+  WF_STATUS_RANK: {},
   taskHasLinkedPr: linkedPr,
   wasVerifyValidationFailureJustRecorded: () => Promise.resolve(false),
 }));
@@ -116,8 +128,19 @@ export const fallbackJury = mock(
 );
 mock.module('./verify-fallback-jury-gate', () => ({ runFallbackJuryGate: fallbackJury }));
 // Pinned in workflow-cli-executor-verify-gate.verifier-eligibility.test.ts.
+export const eligibility = mock(async (_p: { baseline?: unknown }) => ({
+  outcome: 'ok',
+  judgement: { status: 'eligible' },
+}));
+mock.module('./publish/override/resolution-baseline', () => ({
+  readResolutionBaseline: async () => ({
+    readable: true,
+    resolvedId: flags.resolvedId,
+    action: null,
+  }),
+}));
 mock.module('./verifier-eligibility', () => ({
-  holdIfVerifierIneligible: async () => ({ outcome: 'ok', judgement: { status: 'eligible' } }),
+  holdIfVerifierIneligible: eligibility,
   VERIFIER_ELIGIBILITY_DEFERRED_CAUSE: 'verifier_eligibility_deferred',
   VERIFIER_ELIGIBILITY_SETTLED_CAUSE: 'verifier_eligibility_settled',
 }));
@@ -154,4 +177,7 @@ beforeEach(() => {
   flags.awaitingStagedPrCompletion = false;
   flags.liveTask = null;
   flags.latestVerify = null;
+  flags.sessionCreatedAt = null;
+  flags.resolvedId = 0;
+  eligibility.mockClear();
 });

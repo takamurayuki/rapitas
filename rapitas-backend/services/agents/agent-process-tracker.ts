@@ -89,6 +89,25 @@ export function unregisterProcess(pid: number): void {
   }
 }
 
+const namedPastCeiling = new Set<string>(); // each past-ceiling file is warned once
+
+function isPastCeiling(info: ProcessInfo, ceiling?: { maxAgeMs: number; now?: number }): boolean {
+  if (!ceiling) return false;
+  const startedMs = Date.parse(info.startedAt);
+  if (!Number.isFinite(startedMs)) return false;
+  const ageMs = (ceiling.now ?? Date.now()) - startedMs;
+  if (ageMs <= ceiling.maxAgeMs) return false;
+  const key = `${info.pid}:${info.startedAt}`;
+  if (!namedPastCeiling.has(key)) {
+    namedPastCeiling.add(key);
+    logger.warn(
+      { pid: info.pid, taskId: info.taskId, exe: info.exe, ageMinutes: Math.round(ageMs / 60_000) },
+      '[ProcessTracker] Live tracked process older than the aux ceiling; not waited on',
+    );
+  }
+  return true;
+}
+
 /**
  * Count tracked processes of a role whose PID is still alive. Consumed by the
  * task-boundary restart governance (quiescence condition b: no live auxiliary
@@ -96,10 +115,17 @@ export function unregisterProcess(pid: number): void {
  * removed on the way, so a leaked file can never pin the count above zero
  * forever and permanently block the boundary restart.
  *
+ * With `maxAgeMs`, an older live process is left out and warned once: no aux
+ * call runs that long, so it is an orphan or a reused PID.
+ *
  * @param role - Tracked role to count / 集計対象のロール
+ * @param ceiling - Optional age ceiling and clock / 任意の経過時間の上限と現在時刻
  * @returns Number of live tracked processes for the role / 生存中の追跡プロセス数
  */
-export function countLiveTrackedProcesses(role: ProcessInfo['role']): number {
+export function countLiveTrackedProcesses(
+  role: ProcessInfo['role'],
+  ceiling?: { maxAgeMs: number; now?: number },
+): number {
   try {
     if (!existsSync(PID_DIR)) {
       return 0;
@@ -113,7 +139,7 @@ export function countLiveTrackedProcesses(role: ProcessInfo['role']): number {
       try {
         const info: ProcessInfo = JSON.parse(readFileSync(filepath, 'utf-8'));
         if (isProcessAlive(info.pid)) {
-          live++;
+          if (!isPastCeiling(info, ceiling)) live++;
         } else {
           unlinkSync(filepath);
         }

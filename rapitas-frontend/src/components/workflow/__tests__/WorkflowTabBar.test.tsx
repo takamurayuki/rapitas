@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react';
 import { WorkflowTabBar } from '../WorkflowTabBar';
 import type { WorkflowTab } from '../workflow-viewer-utils';
+import type { VerifyReviewState } from '../viewer/verify-review';
 
 // The mock echoes the translation key back; assertions target key paths, not
 // translated copy.
@@ -74,11 +75,14 @@ const IMPLEMENT_TAB: WorkflowTab = {
 
 /**
  * The implement tab has no artifact file, so its done check follows the status
- * (2026-11-29, user request): checked once verify passed, not while a repair
- * round is reworking the code even though verify.md still exists.
+ * (2026-11-29, user request): not while a repair round is reworking the code
+ * even though verify.md still exists. A repair round is `plan_approved`;
+ * `in_progress` is entered only when the implementer phase completed.
  */
 describe('WorkflowTabBar implement tab done check', () => {
-  const renderImplement = (effectiveStatus: 'in_progress' | 'verify_done' | 'completed') =>
+  const renderImplement = (
+    effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
+  ) =>
     render(
       <WorkflowTabBar
         tabs={[IMPLEMENT_TAB]}
@@ -101,8 +105,19 @@ describe('WorkflowTabBar implement tab done check', () => {
     ).not.toBeNull();
   });
 
-  it('shows no done check while implementation is still in progress, even with a verify.md', () => {
-    expect(renderImplement('in_progress').container.querySelector('svg.text-green-500')).toBeNull();
+  // Reported 2026-12-09: the check was missing during the verify phase. After
+  // the diff review passed, develop is merged in and the files the task touched
+  // change, so the self-verification read as stale (task 1845).
+  it('shows the done check while the verify phase runs, without a fresh self-verification', () => {
+    expect(
+      renderImplement('in_progress').container.querySelector('svg.text-green-500'),
+    ).not.toBeNull();
+  });
+
+  it('shows no done check while a repair round reworks the code, even with a verify.md', () => {
+    expect(
+      renderImplement('plan_approved').container.querySelector('svg.text-green-500'),
+    ).toBeNull();
   });
 });
 
@@ -113,17 +128,17 @@ describe('WorkflowTabBar implement tab and self-verification', () => {
         tabs={[IMPLEMENT_TAB]}
         activeTab="implement"
         tabStatus={{ research: true, question: false, plan: true, verify: false }}
-        effectiveStatus="in_progress"
+        effectiveStatus="plan_approved"
         onTabChange={() => {}}
         implementationVerified={implementationVerified}
       />,
     );
 
-  it('shows the done check while in progress once self-verification passed on the current code', () => {
+  it('shows the done check while implementing once self-verification passed on the current code', () => {
     expect(renderWith(true).container.querySelector('svg.text-green-500')).not.toBeNull();
   });
 
-  it('shows no done check while in progress without a fresh passing self-verification', () => {
+  it('shows no done check while implementing without a fresh passing self-verification', () => {
     expect(renderWith(false).container.querySelector('svg.text-green-500')).toBeNull();
   });
 });
@@ -142,7 +157,7 @@ const VERIFY_TAB: WorkflowTab = {
 describe('WorkflowTabBar verify tab and the independent review', () => {
   const renderVerify = (
     effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
-    verifyReview: 'pending' | 'held' | null,
+    verifyReview: VerifyReviewState | null,
     hasFile = true,
   ) =>
     render(
@@ -168,6 +183,31 @@ describe('WorkflowTabBar verify tab and the independent review', () => {
     const r = renderVerify(status, review);
     expect(badge(r)).toBe(text);
     expect(check(r)).toBeNull();
+  });
+
+  // 「検証成功」の後に理由なく「審査中」と出て、何を待っているか分からなかった (2026-12-08).
+  it.each(['pending', 'held'] as const)('the %s badge says what is being reviewed', (review) => {
+    const r = renderVerify('in_progress', review);
+    expect(r.getByTestId('verify-review-badge').getAttribute('title')).toBe(
+      `verifyReview.${review}Tooltip`,
+    );
+  });
+
+  // The diff review is the last part of verification; what follows (checks, develop
+  // sync, push, PR) is said by the workflow status badge, not on this tab (2026-12-08).
+  it.each([
+    ['in_progress', 'checking'],
+    ['in_progress', 'syncing'],
+    ['in_progress', 'publishing'],
+    ['verify_done', 'publishing'],
+  ] as const)('%s + %s (diff review passed) shows the check and no badge', (status, review) => {
+    const r = renderVerify(status, review);
+    expect(check(r)).not.toBeNull();
+    expect(badge(r)).toBeNull();
+  });
+
+  it('shows no check after the diff review without a verify.md', () => {
+    expect(check(renderVerify('in_progress', 'checking', false))).toBeNull();
   });
 
   it.each(['verify_done', 'completed'] as const)('%s without a review shows the check', (s) => {

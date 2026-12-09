@@ -119,3 +119,34 @@ it('shows the plan deviation timeline after completion (task #1218)', async () =
   expect(await screen.findByText('ambiguous')).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith('http://test:3001/workflow/tasks/894/deviation-timeline');
 });
+
+// 2026-12-07 (asked): the error sat above the log as one clamped 10px line.
+// 2026-12-09 (asked): it is a row of the log itself, not a separate box.
+it('shows a failed execution error as a row of the execution log', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        workflowMode: 'standard',
+        taskStatus: 'in-progress',
+        phases: [{ phaseType: 'verify', iterations: [] }],
+      }),
+    })),
+  );
+  const { container } = render(
+    <ExecutionBody {...base} isFailed executionError="Phase failed: timeout" />,
+  );
+  const row = await screen.findByText('Phase failed: timeout');
+  expect(row.closest('.rounded-lg.border-zinc-700')).not.toBeNull();
+  expect(screen.queryByTestId('execution-error-card')).toBeNull();
+  expect(container.querySelector('p.line-clamp-2')).toBeNull();
+});
+
+it('still shows the error card when the logs are hidden', () => {
+  vi.stubGlobal('fetch', vi.fn());
+  render(<ExecutionBody {...base} isFailed showLogs={false} executionError="Manually stopped" />);
+  expect(screen.getByTestId('execution-error-card').textContent).toContain('Manually stopped');
+});

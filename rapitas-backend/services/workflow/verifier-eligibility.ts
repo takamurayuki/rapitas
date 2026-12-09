@@ -22,9 +22,8 @@
  *    stopped either way) — "could not check" never allows completion.
  */
 import { createLogger } from '../../config/logger';
-import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import type { ExecutorRef } from '../ai/model-tier-table/seat-planner';
-import { REVIEW_ROLES } from './review-floor';
+import { readLatestReviewRun } from './verifier-latest-run';
 import { judgeModelForReview } from './verifier-model-eligibility';
 import type { CompletionCheckSource } from './verifier-completion-check';
 import {
@@ -32,6 +31,10 @@ import {
   settleDeferral,
 } from './verifier-eligibility-deferral';
 import { recordEligible, reliefFor } from './verifier-eligibility-relief';
+import {
+  readResolutionBaseline,
+  type ResolutionBaseline,
+} from './publish/override/resolution-baseline';
 
 const log = createLogger('workflow:verifier-eligibility');
 
@@ -100,18 +103,7 @@ export async function judgeVerifierEligibility(
   phase: EligibilityPhase = 'after_run',
 ): Promise<VerifierEligibility> {
   try {
-    const { prisma } = await import('../../config/database');
-    const run = await prisma.agentExecution.findFirst({
-      where: {
-        ...NOT_REVIEW_COST_ROW,
-        session: {
-          mode: { in: [...REVIEW_ROLES].map((r) => `workflow-${r}`) },
-          config: { taskId },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { modelName: true, status: true, session: { select: { mode: true } } },
-    });
+    const run = await readLatestReviewRun(taskId);
     if (!run) return { status: 'no_verifier_run' };
     const role = (run.session?.mode ?? 'workflow-verifier').replace(/^workflow-/, '');
     const model = run.modelName?.trim();
@@ -204,7 +196,10 @@ export async function holdIfVerifierIneligible(p: {
   sessionId?: number;
   phase?: EligibilityPhase;
   reliefMode?: 'pending' | 'evaluate';
+  /** Newest hold resolution when the caller's inquiry started (read now when absent). */
+  baseline?: ResolutionBaseline;
 }): Promise<{ outcome: EligibilityGateOutcome; judgement: VerifierEligibility }> {
+  const baseline = p.baseline ?? (await readResolutionBaseline(p.taskId));
   const judgement = await judgeVerifierEligibility(p.taskId, p.phase ?? 'after_run');
   // Only the post-jury re-judgement records a pass (plan 12, task 1589).
   if (judgement.status === 'eligible' && p.reliefMode !== 'pending')
@@ -275,6 +270,7 @@ export async function holdIfVerifierIneligible(p: {
     findings: [],
     source: p.source,
     sessionId: p.sessionId,
+    baseline,
     extra: {
       verifierRole: judgement.role,
       verifierModel: judgement.model,

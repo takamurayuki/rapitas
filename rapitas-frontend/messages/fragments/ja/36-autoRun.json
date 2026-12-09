@@ -38,8 +38,16 @@
       "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
     },
     "verifyReview": {
-      "pending": "審査中",
-      "held": "審査保留"
+      "pending": "差分レビュー中",
+      "checking": "PR 準備中",
+      "held": "差分レビュー保留",
+      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると PR の準備に進みます",
+      "checkingTooltip": "差分レビューは合格しました。機械の検査（lint・型検査・テスト）を進めています",
+      "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています",
+      "syncing": "PR 準備中",
+      "syncingTooltip": "develop の最新を取り込み、取り込んだあとのコードを検査し直しています",
+      "publishing": "PR 作成中",
+      "publishingTooltip": "ブランチを送り、PR を作っています"
     },
     "progress": {
       "label": "自動実行の進み具合",
@@ -61,6 +69,25 @@
       },
       "parallel": "並列で {count}件実行中"
     },
-    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。"
+    "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
+    "verifyStop": {
+      "stopped": "{stage}で停止しました: {reason}",
+      "interrupted": "{stage}の途中で途切れました",
+      "diffReviewFailed": "差分レビュー失敗",
+      "noReason": "理由は記録されていません",
+      "unknownStage": "完了前の検査",
+      "stage": {
+        "diff_review": "差分レビュー",
+        "pre_save_check": "保存前の確認",
+        "local_commit": "コミット",
+        "harness_sync": "検査の仕組みの更新取り込み",
+        "verification_gate": "完了前の検査",
+        "base_sync": "develop の取り込み",
+        "base_sync_gate": "取り込み後の検査",
+        "reverification_gate": "再検査",
+        "push": "プッシュ",
+        "pr_creation": "PR の作成"
+      }
+    }
   }
 }

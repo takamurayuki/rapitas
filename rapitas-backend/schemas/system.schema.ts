@@ -28,6 +28,9 @@ export const systemSchemas = {
     autoRunMaxConcurrency: t.Optional(t.Number()),
     // Per-theme auto-run concurrency (task 1552): clamped 1..4 in settings-auto-run-concurrency.ts.
     autoRunMaxConcurrencyPerTheme: t.Optional(t.Number()),
+    // Question auto-answer (task 1654): range 5..240 checked in settings-question-timeout.ts.
+    questionAutoAnswerEnabled: t.Optional(t.Boolean()),
+    questionAutoAnswerMinutes: t.Optional(t.Number()),
     // Nightly self-refill window start: '' (off) or local "HH:MM"; format
     // validated in settings-extra-fields.ts (invalid values are rejected there).
     selfRefillWindowStart: t.Optional(t.String()),
@@ -51,6 +54,8 @@ export const systemSchemas = {
     workflowDisabledGlobally: t.Optional(t.Boolean()),
     // ラピのノート参照 (nav78 §2.7): default ON; see settings-note-memory.ts.
     noteMemoryEnabled: t.Optional(t.Boolean()),
+    // Scheduled folder organize (nav78 §3.4): default OFF; see settings-note-organize.ts.
+    noteOrganizeScheduledEnabled: t.Optional(t.Boolean()),
   }),
 
   aiProviderConfig: t.Object({

@@ -135,17 +135,22 @@ describe('WorkflowRunner — plan_created auto-approve', () => {
     expect(resolveTaskWorkflowStateMock).toHaveBeenCalledTimes(2);
   });
 
-  test('a plan contradicting an operator decision is not approved, and the runner does not ask', async () => {
+  test('a plan contradicting an operator decision is not approved, and the runner asks', async () => {
     fixtures.planApproval = { id: QUEUE_ITEM.taskId, autoApprovePlan: true, parentId: null };
     fixtures.decisionStatus = 'conflict';
     fixtures.states = [state({ workflowStatus: 'plan_created' })];
     await runAndSettle(WorkflowRunner.getInstance());
 
     expect(taskUpdateManyMock).not.toHaveBeenCalled();
-    expect(raiseDecisionQuestionMock).not.toHaveBeenCalled();
-    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'waiting_approval', {
-      currentPhase: 'plan_created',
+    expect(raiseDecisionQuestionMock).toHaveBeenCalledTimes(1);
+    expect(updateStatusMock).toHaveBeenCalledWith(QUEUE_ITEM.id, 'queued', {
+      currentPhase: 'awaiting_question',
     });
+    expect(updateStatusMock).not.toHaveBeenCalledWith(
+      QUEUE_ITEM.id,
+      'waiting_approval',
+      expect.anything(),
+    );
   });
 
   test('no auto-approve flag set waits for manual approval', async () => {
