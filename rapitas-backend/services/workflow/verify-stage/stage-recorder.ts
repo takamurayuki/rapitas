@@ -23,6 +23,7 @@ import {
   type VerifyStage,
 } from './stage-types';
 import { stageOwner } from './stage-owner';
+import { publicationField } from './publication-context';
 
 /** Tells this boot's stages apart from ones a restart cut off. */
 export const STAGE_INSTANCE_ID = randomUUID();
@@ -106,6 +107,7 @@ export async function traceVerifyStage<T>(
     instanceId: STAGE_INSTANCE_ID,
     startedAt: new Date(startedAt).toISOString(),
     executionId,
+    ...publicationField(taskId),
   });
 
   let end: StageEnd = { result: 'failed' };
@@ -122,6 +124,7 @@ export async function traceVerifyStage<T>(
       stage,
       stageRunId,
       executionId,
+      ...publicationField(taskId),
       result: end.result,
       durationMs: clock() - startedAt,
       reason: sanitizeReason(end.reason),
@@ -178,17 +181,21 @@ export async function recordUnreviewedStage(taskId: number, reason: string): Pro
  * @param taskId - Task id / タスクID
  * @param outcome - How the publication ended / 公開の結果
  * @param reason - Why it did not pass / 理由
+ * @param delivery - How the work was delivered, when known / 届け方
  */
 export function recordStagesSettled(
   taskId: number,
   outcome: StagesSettledPayload['outcome'],
   reason?: string | null,
+  delivery?: StagesSettledPayload['delivery'],
 ): void {
   enqueue(STAGES_SETTLED_EVENT, {
     taskId,
     executionId: stageOwner(taskId),
+    ...publicationField(taskId),
     outcome,
     reason: sanitizeReason(reason),
+    ...(delivery ? { delivery } : {}),
   });
 }
 
@@ -252,6 +259,24 @@ export function holdVerifyEpilogue(taskId: number): () => void {
  */
 export function hasVerifyStageWork(taskId: number): boolean {
   return running.has(taskId) || holds.has(taskId) || writes.has(taskId);
+}
+
+/**
+ * Wait for one task's queued records, giving up after a time limit. Never waits
+ * for another task: a stalled write elsewhere must not hold a publication up.
+ *
+ * @param taskId - Task id / タスクID
+ * @param timeoutMs - Longest wait / 待ちの上限
+ */
+export async function flushVerifyStageWritesForTask(
+  taskId: number,
+  timeoutMs = 2000,
+): Promise<void> {
+  const pending = writes.get(taskId);
+  if (!pending) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([pending, new Promise((done) => (timer = setTimeout(done, timeoutMs)))]);
+  clearTimeout(timer);
 }
 
 /**
