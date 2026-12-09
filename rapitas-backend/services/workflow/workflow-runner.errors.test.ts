@@ -116,7 +116,8 @@ mock.module('./workflow-orchestrator', () => ({
 mock.module('../agents/execution-timeouts', () => ({
   DEFAULT_PHASE_TIMEOUT_MS: 30 * 60 * 1000,
   getPhaseTimeoutMs: () => phaseTimeoutMs,
-  getWorkflowLockTtlMs: () => 10000,
+  // Above the real floor (8 min): the verify preparation limit is derived from it (task 1860).
+  getWorkflowLockTtlMs: () => 35 * 60 * 1000,
   getAgentTimeoutMs: () => 4000,
 }));
 
@@ -144,6 +145,7 @@ mock.module('./subtask-completion-handler', () => ({
 }));
 
 const { WorkflowRunner } = await import('./workflow-runner');
+const phaseClock = await import('./phase-clock-signal').catch(() => null);
 
 function resetMocks(): void {
   errorMock.mockClear();
@@ -331,6 +333,11 @@ describe('WorkflowRunner — processQueue dequeue loop', () => {
 test('既存のタイムアウトが B を再試行にすると CI 修正 A を先に取り出せる', async () => {
   phaseTimeoutMs = 80;
   taskRow = { ...taskRow, parentId: null };
+  // The phase limit counts from the verifier's start (task 1860), so the hung run must start.
+  advanceWorkflowImpl = (taskId) => {
+    phaseClock?.notifyAgentStarting(taskId);
+    return new Promise(() => {});
+  };
   const victim = { ...queueItem(90, taskRow.id), themeId: 1, result: null as string | null };
   const repair = {
     ...queueItem(91, 12),

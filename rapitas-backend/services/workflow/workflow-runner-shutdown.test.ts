@@ -121,7 +121,8 @@ mock.module('../../config/database', () => ({
 mock.module('../agents/execution-timeouts', () => ({
   DEFAULT_PHASE_TIMEOUT_MS: 5000,
   getPhaseTimeoutMs: () => 5000, // 5s timeout so tests don't stall
-  getWorkflowLockTtlMs: () => 10000,
+  // Above the real floor (8 min): the verify preparation limit is derived from it (task 1860).
+  getWorkflowLockTtlMs: () => 35 * 60 * 1000,
   getAgentTimeoutMs: () => 4000,
 }));
 
