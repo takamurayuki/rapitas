@@ -369,6 +369,7 @@ services/workflow/verify-repair-duplicate.test.ts
 routes/workflow/theme-auto-run.scheduler-wiring.test.ts
 services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
 services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
+services/scheduling/auto-restart-merged-code/shared-fetch.wait-timer.test.ts
 services/scheduling/origin-fetch/origin-fetch-owner.test.ts
 services/scheduling/worktree-cleanup-scheduler.fetch.test.ts
 services/system/i18n-head-signature.test.ts
