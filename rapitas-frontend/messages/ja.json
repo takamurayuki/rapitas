@@ -2688,7 +2688,6 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
-    "reviewAndApprove": "計画を確認・承認",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
