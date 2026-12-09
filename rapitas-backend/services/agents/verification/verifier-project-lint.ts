@@ -211,15 +211,22 @@ function detailsBody({ details, timingNote }: VerificationCheck): string {
 }
 
 /**
- * Carries the bulk-run evidence of unstable parts into the merged check (task 1864):
- * failed files are concatenated, the first part's exit code and output tail are kept.
+ * Carries the bulk-run evidence of every part into the merged check (task 1864): the worst exit
+ * code, the union of failed files, EVERY part's output tail (labelled apart), and `unstable`
+ * only when every part was unstable — one project that still fails is not instability.
  */
 function mergeBulkRun(parts: VerificationCheck[]): { bulkRun?: BulkRunEvidence } {
   // NOTE: all parts, not only those that ran: an unverifiable part (unreadable count) has ran:false but still holds the evidence.
   const runs = parts.flatMap((p) => p.bulkRun ?? []);
   if (runs.length === 0) return {};
+  const tails = [...new Set(runs.map((r) => r.outputTail))];
   return {
-    bulkRun: { ...runs[0]!, failedFiles: runs.flatMap((r) => r.failedFiles) },
+    bulkRun: {
+      unstable: runs.every((r) => r.unstable),
+      exitCode: Math.max(...runs.map((r) => r.exitCode)),
+      failedFiles: [...new Set(runs.flatMap((r) => r.failedFiles))],
+      outputTail: tails.length === 1 ? tails[0]! : tails.join('\n--- next project ---\n'),
+    },
   };
 }
 
