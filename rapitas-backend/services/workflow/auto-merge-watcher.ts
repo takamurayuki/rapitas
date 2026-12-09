@@ -95,7 +95,7 @@ export class AutoMergeWatcher {
       await import('./ci-repair-round/settle').then((m) => m.settleCiRepairRounds()).catch(() => 0);
       const candidates = (await findCandidates()).filter((c) => !recovered.includes(c.taskId));
       rememberGithubOutageCandidates(candidates);
-      pruneMemo(new Set(candidates.map((c) => memoKey(c.taskId, c.prNumber))));
+      pruneMemo(new Set(candidates.map((c) => memoKey(c))));
       const blocking = blockingChecks(); // null = gates file unreadable: fail closed, merge nothing
       for (const c of candidates) {
         try {

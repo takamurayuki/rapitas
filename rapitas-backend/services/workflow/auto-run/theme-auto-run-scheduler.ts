@@ -59,9 +59,7 @@ const log = createLogger('theme-auto-run-scheduler');
 export class ThemeAutoRunScheduler {
   private static instance: ThemeAutoRunScheduler;
   private running = false;
-  // Event-driven with a 60 s fallback; serialises ticks (task 1581).
-  // NOTE: ONE driver for the instance lifetime — a stop() then start() must reuse it so an
-  // in-flight tick still counts as busy; a fresh driver per start() ran two ticks at once.
+  // NOTE: ONE driver per instance (event-driven, 60 s fallback): a new one per start() ran ticks twice.
   private readonly driver = new TickDriver(() => this.tick(), {
     fallbackMs: FALLBACK_TICK_MS,
     minGapMs: POLL_INTERVAL_MS,
@@ -85,7 +83,6 @@ export class ThemeAutoRunScheduler {
     // never permission to dequeue work.
     if (processQueue) WorkflowRunner.getInstance().startProcessing();
 
-    // Capture the boot commit so the optional dry-restart only fires once new commits land.
     void recordStartupCommit();
 
     if (this.running) {
@@ -122,17 +119,21 @@ export class ThemeAutoRunScheduler {
    * @param taskId - The task whose plan was just approved / 承認されたタスクID
    */
   async onPlanApproved(taskId: number): Promise<void> {
-    this.driver.wake(); // before the status checks: any approval may unblock a theme
-    const task = await resolveTaskThemeId(taskId);
-    if (!task?.themeId) return;
+    try {
+      const task = await resolveTaskThemeId(taskId);
+      if (!task?.themeId) return;
 
-    const state = await getAutoRunState(task.themeId);
-    if (state?.status === 'paused_approval' && state.currentTaskId === taskId) {
-      await resumeAutoRun(task.themeId);
-      log.info(
-        `[ThemeAutoRunScheduler] Theme ${task.themeId} resumed after plan approval for task ${taskId}`,
-      );
-      this.broadcastAutoRunUpdate(task.themeId);
+      const state = await getAutoRunState(task.themeId);
+      if (state?.status === 'paused_approval' && state.currentTaskId === taskId) {
+        await resumeAutoRun(task.themeId);
+        log.info(
+          `[ThemeAutoRunScheduler] Theme ${task.themeId} resumed after plan approval for task ${taskId}`,
+        );
+        this.broadcastAutoRunUpdate(task.themeId);
+      }
+    } finally {
+      // After the resume write: an earlier wake would let the tick read the old state.
+      this.driver.wake();
     }
   }
 

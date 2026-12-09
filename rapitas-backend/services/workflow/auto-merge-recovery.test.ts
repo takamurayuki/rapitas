@@ -223,12 +223,22 @@ describe('recoverMergedTasks — 回収してはいけないケース', () => {
     remoteState = { number: 621, state: 'OPEN', mergedAt: null, baseRefName: 'develop' };
     await recoverMergedTasks();
     expect(readAuthoritativeMergeState).toHaveBeenCalledTimes(1);
-    expect(recoveryMissIsFresh(heldTask.id, 621)).toBe(true);
+    expect(recoveryMissIsFresh(heldTask.id, 621, 'acme/repo')).toBe(true);
+    expect(recoveryMissIsFresh(heldTask.id, 621, 'other/repo')).toBe(false); // keyed by repository
 
     await recoverMergedTasks();
     expect(readAuthoritativeMergeState).toHaveBeenCalledTimes(1);
 
-    expect(recoveryMissIsFresh(heldTask.id, 621, Date.now() + 3 * 60_000)).toBe(false);
+    expect(recoveryMissIsFresh(heldTask.id, 621, 'acme/repo', Date.now() + 3 * 60_000)).toBe(false);
+  });
+
+  test('OPEN 以外の不明な状態や別 PR の応答は記憶せず、次の tick で再確認する', async () => {
+    remoteState = { number: 621, state: 'UNKNOWN', mergedAt: null, baseRefName: 'develop' };
+    await recoverMergedTasks();
+    expect(recoveryMissIsFresh(heldTask.id, 621, 'acme/repo')).toBe(false);
+    remoteState = { number: 999, state: 'OPEN', mergedAt: null, baseRefName: 'develop' };
+    await recoverMergedTasks();
+    expect(recoveryMissIsFresh(heldTask.id, 621, 'acme/repo')).toBe(false);
   });
 
   test('gh が読めない（null）失敗は記憶せず次の tick で再確認する', async () => {

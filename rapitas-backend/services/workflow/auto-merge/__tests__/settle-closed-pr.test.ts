@@ -60,7 +60,15 @@ const { rememberRecoveryMiss, recoveryMissIsFresh, resetRecoveryMemo } =
 type Cand = Parameters<typeof settleTerminalPr>[0];
 
 const cand = (mode: 'merge' | 'pr' = 'merge'): Cand =>
-  ({ taskId: 9, prNumber: 77, integrationId: 5, mode, cwd: '/r', baseBranch: 'develop' }) as Cand;
+  ({
+    taskId: 9,
+    prNumber: 77,
+    integrationId: 5,
+    repository: 'o/r',
+    mode,
+    cwd: '/r',
+    baseBranch: 'develop',
+  }) as Cand;
 
 function deps(over: { complete?: boolean; status?: string } = {}) {
   const calls: string[] = [];
@@ -85,7 +93,7 @@ beforeEach(() => {
 
 describe('settleTerminalPr merged', () => {
   test('completes, then claims the row and writes the transition and notification together', async () => {
-    rememberRecoveryMiss(9, 77);
+    rememberRecoveryMiss(9, 77, 'o/r');
     const { calls, d } = deps();
     expect(await settleTerminalPr(cand(), 'merged', d, 'develop')).toBe(true);
     expect(calls).toEqual(['complete']);
@@ -94,7 +102,7 @@ describe('settleTerminalPr merged', () => {
       'transition:auto_merged',
       'notify:auto_merge_success',
     ]);
-    expect(recoveryMissIsFresh(9, 77)).toBe(false);
+    expect(recoveryMissIsFresh(9, 77, 'o/r')).toBe(false);
   });
 
   test('an unknown base never completes the task: a person is told', async () => {

@@ -50,3 +50,18 @@ export function notifyAutoRunWake(reason: AutoRunWakeReason): void {
 export function resetAutoRunWake(): void {
   listeners.clear();
 }
+
+/** How long a signal raised inside a transaction waits so the commit can land first. */
+export const AFTER_COMMIT_WAKE_DELAY_MS = 1_000;
+
+/**
+ * Signal from code that cannot know whether its transaction commits: delayed, never immediate.
+ * A rolled-back write costs one harmless extra tick; a signal before the commit would let the
+ * tick read the old state and sleep until the 60 s fallback.
+ *
+ * @param reason - What happened. / 出来事
+ */
+export function notifyAutoRunWakeAfterCommit(reason: AutoRunWakeReason): void {
+  const timer = setTimeout(() => notifyAutoRunWake(reason), AFTER_COMMIT_WAKE_DELAY_MS);
+  (timer as { unref?: () => void }).unref?.();
+}

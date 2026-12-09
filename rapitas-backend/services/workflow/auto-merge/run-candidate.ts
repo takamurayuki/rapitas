@@ -81,7 +81,7 @@ export async function runCandidate(
     now: Date.now,
     ...deps,
   };
-  const key = memoKey(c.taskId, c.prNumber);
+  const key = memoKey(c);
   const now = d.now();
   const local = await d.localKey(c, blocking);
   const action =

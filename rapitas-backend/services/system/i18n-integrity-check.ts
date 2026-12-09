@@ -185,6 +185,24 @@ export async function checkAndHealMessagesFile(
     return 'drifted_unsafe';
   }
 
+  // Re-read right before the write: an edit (or a commit that moved HEAD) since the decision
+  // above makes the decision stale, and restoring would overwrite that newer work.
+  try {
+    const [workingNow, headNow] = await Promise.all([
+      d.readWorkingContent(cwd, relPath),
+      d.readHeadContent(cwd, relPath),
+    ]);
+    if (workingNow !== workingContent || headNow !== headContent) {
+      log.warn(
+        { relPath },
+        '[i18n-integrity] file or HEAD changed during the check — not restoring',
+      );
+      return 'error'; // retried next cycle; never remembered as settled
+    }
+  } catch (err) {
+    log.warn({ err, relPath }, '[i18n-integrity] re-reading before restore failed');
+    return 'error';
+  }
   await d.writeWorkingContent(cwd, relPath, headContent);
   log.warn(
     { relPath },

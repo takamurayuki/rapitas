@@ -183,7 +183,7 @@ export async function settleTerminalPr(
     return false;
   }
   if (state === 'merged') {
-    forgetRecoveryMiss(c.taskId, c.prNumber);
+    forgetRecoveryMiss(c.taskId, c.prNumber, c.repository);
     invalidateOriginFetch();
   }
   log.info({ taskId: c.taskId, prNumber: c.prNumber, state }, '[auto-merge] PR settled');

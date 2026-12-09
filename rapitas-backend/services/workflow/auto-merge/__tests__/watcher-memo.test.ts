@@ -158,6 +158,15 @@ describe('runCandidate memo', () => {
   });
 });
 
+describe('runCandidate memo keyed by repository', () => {
+  test('the same task and PR number under another repository is a different candidate', async () => {
+    const { h, deps } = harness();
+    await runCandidate(candidate(), blocking, deps);
+    await runCandidate(candidate({ repository: 'x/y' as never, integrationId: 4 }), blocking, deps);
+    expect(h.processCalls).toBe(2);
+  });
+});
+
 describe('runCandidate terminal PRs', () => {
   test('a merged PR is settled from the snapshot without evaluating', async () => {
     const { h, deps } = harness({ state: 'merged' });

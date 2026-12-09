@@ -30,9 +30,14 @@ export type MemoAction = 'skip' | 'evaluate' | 'probe';
 
 const entries = new Map<string, MemoEntry>();
 
-/** Memo key: one entry per task and PR. */
-export function memoKey(taskId: number, prNumber: number): string {
-  return `${taskId}:${prNumber}`;
+/** Memo key: one entry per task, PR and repository (a PR number is only unique inside its repo). */
+export function memoKey(c: {
+  taskId: number;
+  prNumber: number;
+  integrationId: number;
+  repository: string;
+}): string {
+  return `${c.integrationId}:${c.repository}:${c.taskId}:${c.prNumber}`;
 }
 
 /**

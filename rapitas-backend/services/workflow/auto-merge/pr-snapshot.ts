@@ -66,8 +66,11 @@ export function snapshotFromJson(
     raw.mergeStateStatus,
     rollup,
   ]);
+  const state = raw.state.toLowerCase();
+  // Fail closed: an unknown lifecycle word must never become a fingerprint or settle a PR.
+  if (!['open', 'closed', 'merged'].includes(state)) return null;
   return {
-    state: raw.state.toLowerCase(),
+    state,
     fingerprint,
     baseRef: typeof raw.baseRefName === 'string' ? raw.baseRefName : undefined,
   };
