@@ -94,6 +94,17 @@ describe('check catalog', () => {
   });
 });
 
+describe('docs-style mapping', () => {
+  test('ci step docs style maps to docs-style', () => {
+    expect(CI_JOB_STEPS['Check Rust Code']!.steps).toContainEqual({
+      step: 'Docs follow the style rules',
+      checkId: 'docs-style',
+      command: 'node scripts/docs/check-docs-style.cjs',
+    });
+    expect(CHECK_CATALOG.find((e) => e.id === 'docs-style')?.selfVerify).toBe(true);
+  });
+});
+
 describe('coverage lookups', () => {
   test('a job whose steps are all self-verified is covered', () => {
     expect(ciCoverageOf('Enforce HACK/FIXME ceilings (ADR-0004)').status).toBe('covered');

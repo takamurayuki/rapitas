@@ -56,7 +56,7 @@ const renderRows = (rows: EntryPointRow[]): string =>
   rows.map((r, i) => `${i + 1}. ${r.component} ← ${r.entry} （${r.test || '-'}）`).join('\n');
 
 /**
- * Implementer section: at least one entry-point test with RED confirmed. Always
+ * Implementer section: one entry-point test per table row with RED confirmed. Always
  * non-empty, so a plan without a table (or null) still gets an instruction.
  *
  * @param plan - plan.md content, or null / plan.md の内容
@@ -72,11 +72,11 @@ export function implementerEntryPointSection(
   if (status === 'ok') {
     return en
       ? `# Production entry points (${ENTRY_POINT_HEADING} in the plan)
-Besides the component's unit test, write at least one test that calls the component through the production entry below and shows its effect, and confirm RED for it (it must fail without the component wired in) before implementing.
+Besides the component's unit test, for each row below write a test that calls the component through that row's production entry and shows its effect, and confirm RED for it (it must fail without the component wired in) before implementing. The review checks every row: a test that calls the component directly does not cover a row.
 
 ${renderRows(rows)}`
       : `# 本番の入口（計画の \`${ENTRY_POINT_HEADING}\`）
-部品の単体テストとは別に、次の本番の入口から呼んで部品の効果が出ることを確かめるテストを最低1つ書き、実装の前に RED（部品をつなぐ前は落ちること）を確かめてください。
+部品の単体テストとは別に、次の表の行ごとに、その行の本番の入口から呼んで部品の効果が出ることを確かめるテストを書き、実装の前に RED（部品をつなぐ前は落ちること）を確かめてください。審査は全行を確かめます。部品を直接呼ぶテストは、行を満たしたことになりません。
 
 ${renderRows(rows)}`;
   }

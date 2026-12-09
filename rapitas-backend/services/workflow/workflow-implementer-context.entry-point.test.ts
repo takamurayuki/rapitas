@@ -76,9 +76,9 @@ describe('implementer prompt entry-point section', () => {
     const ctx = await build();
     expect(ctx).toContain('foo() ← routes/x.ts POST /x');
     expect(ctx).toContain('foo reached via POST /x');
-    expect(ctx).toContain('入口から呼んで部品の効果が出ることを確かめるテストを最低1つ');
+    expect(ctx).toContain('入口から呼んで部品の効果が出ることを確かめるテストを書き');
     expect(ctx).toContain('RED');
-    expect(await build('en')).toContain('through the production entry below');
+    expect(await build('en')).toContain("through that row's production entry");
   });
 
   test('plan without the table still builds and tells the implementer to find the entry', async () => {

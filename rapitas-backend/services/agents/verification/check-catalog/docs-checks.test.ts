@@ -208,7 +208,7 @@ describe('runCatalogChecks wiring', () => {
     expect(checks.map((c) => c.name)).not.toContain('docs-no-named-tests');
   });
 
-  test('a change that includes code keeps the original five checks', async () => {
+  test('a change that includes code and markdown adds docs-style to the five checks', async () => {
     repo = repoWithStyle();
     repo.write('docs/new.md', 'fine\n');
     repo.write('rapitas-backend/c.ts', 'export const c = 1;\n');
@@ -219,6 +219,7 @@ describe('runCatalogChecks wiring', () => {
       'todos',
       'secret',
       'attribution',
+      'docs-style',
     ]);
   });
 });
