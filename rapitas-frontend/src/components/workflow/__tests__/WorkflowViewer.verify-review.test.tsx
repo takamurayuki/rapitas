@@ -97,9 +97,12 @@ describe('WorkflowViewer — verify review', () => {
 
   it('without a review there is no badge and no check, and the parent gets null', () => {
     const onChange = vi.fn();
-    const { container } = renderViewer(onChange);
+    renderViewer(onChange);
     expect(screen.queryByTestId('verify-review-badge')).toBeNull();
-    expect(container.querySelector('nav .text-green-500')).toBeNull();
+    // Scoped to the verify tab: the implement tab is checked in `in_progress`.
+    const verifyTab = screen.getByText('verifyTab').closest('button');
+    expect(verifyTab).not.toBeNull();
+    expect(verifyTab?.querySelector('.text-green-500')).toBeNull();
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 });
