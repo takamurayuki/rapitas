@@ -25,6 +25,7 @@ import { runVerifyCompletionGate } from './verify-completion-gate';
 import { runAdversarialDiffReview } from './verify-adversarial-review';
 import { runVerifyCommitPrCompletion, type CommitPrCompletionOutcome } from './verify-commit-pr';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
+import { readResolutionBaseline } from '../../../../services/workflow/publish/override/resolution-baseline';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -108,7 +109,11 @@ async function reviewThenComplete(params: {
   savedContent: string;
 }): Promise<VerifyPostSaveOutcome> {
   const { taskId, fileType, newStatus, savedContent } = params;
+  // Taken before the gate and the diff review: a resolution that lands while
+  // they run outranks both eligibility inquiries of this save (task 1845).
+  const baseline = await readResolutionBaseline(taskId);
   const completionGate = await runVerifyCompletionGate({
+    baseline,
     completionReceipt: params.completionReceipt,
     taskId,
     fileType,
@@ -147,6 +152,7 @@ async function reviewThenComplete(params: {
       source: 'http_save',
       phase: 'in_run',
       reliefMode: 'evaluate',
+      baseline,
     });
     reliefBlocked = relief.outcome !== 'ok';
   }

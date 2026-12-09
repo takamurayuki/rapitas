@@ -19,6 +19,7 @@ import type { WorkflowFileType } from '../../core/workflow-helpers';
 import { evaluateCompletionGate } from '../../../../services/workflow/completion-gate';
 import { blockReviewedEmptyDiff } from '../../../../services/workflow/reviewed-empty-diff';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
+import type { ResolutionBaseline } from '../../../../services/workflow/publish/override/resolution-baseline';
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
 
@@ -73,6 +74,8 @@ export async function runVerifyCompletionGate(params: {
   fileType: WorkflowFileType;
   newStatus: string | undefined;
   savedContent: string;
+  /** Newest hold resolution when the save's review started. */
+  baseline?: ResolutionBaseline;
 }): Promise<VerifyCompletionGateOutcome> {
   const { taskId, fileType, newStatus, savedContent } = params;
 
@@ -154,6 +157,7 @@ export async function runVerifyCompletionGate(params: {
       source: 'http_save',
       phase: 'in_run',
       reliefMode: 'pending',
+      baseline: params.baseline,
     });
     if (eligibility.outcome === 'deferred') completionDeferred = true;
     else if (eligibility.outcome === 'relief_pending') reliefPending = true;

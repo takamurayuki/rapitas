@@ -91,3 +91,9 @@ routes/workflow/core/workflow.read-http-contract.test.ts
 routes/agents/execution-management/agent-resume-router.executing.test.ts
 # タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
 services/workflow/github-outage/__tests__/publish-entry.test.ts
+
+# ===== レビュー保留の上書き中の公開（task 1845） =====
+# HTTP の上書きが印を立ててから保留を解き、検証役の実行の終了を待って公開すること。
+routes/workflow/review-hold.routes.override-wiring.test.ts
+# CLI エピローグの入口が、上書きの公開に譲って二重に commit しないこと。
+services/workflow/workflow-cli-executor-epilogue.override-yield.test.ts

@@ -67,8 +67,17 @@ mock.module('./verify-adversarial-review', () => ({ runAdversarialDiffReview: re
 mock.module('./verify-commit-pr', () => ({ runVerifyCommitPrCompletion: commitPrMock }));
 // Task 1589: the post-jury re-judgement of the verifier. Eligible here, so these
 // tests stay about the in-flight registry (the relief has its own test file).
+export const reliefMock = mock(async (_p: { baseline?: unknown }) => ({
+  outcome: 'ok',
+  judgement: { status: 'eligible' },
+}));
 mock.module('../../../../services/workflow/verifier-eligibility', () => ({
-  holdIfVerifierIneligible: async () => ({ outcome: 'ok', judgement: { status: 'eligible' } }),
+  holdIfVerifierIneligible: reliefMock,
+}));
+// Task 1845: the newest hold resolution the save's inquiries start from.
+export const resolution = { resolvedId: 0 };
+mock.module('../../../../services/workflow/publish/override/resolution-baseline', () => ({
+  readResolutionBaseline: async () => ({ readable: true, ...resolution, action: null }),
 }));
 
 // Task 1687: the in_progress → verify_done advance after the jury, and the records around it.
@@ -143,5 +152,7 @@ export function resetPipelineDoubles(): void {
   advanceMock.mockClear();
   advanceMock.mockImplementation(async () => ADVANCED);
   recordTransitionMock.mockClear();
+  reliefMock.mockClear();
+  resolution.resolvedId = 0;
   live.task = { status: 'in-progress', haltReason: null };
 }

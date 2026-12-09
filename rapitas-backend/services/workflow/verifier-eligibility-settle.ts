@@ -6,7 +6,8 @@
  * no CLI epilogue to judge again. Once the run has ended, the deferral becomes
  * a human hold: ineligible / unverified as such, and an eligible model too,
  * because on this route nothing re-runs the jury → commit/PR stages, and the
- * hold's override is the existing way to let them proceed. Not responsible for
+ * hold's override is the existing way to let them proceed. A deferral a person
+ * already overrode is not held again (task 1845). Not responsible for
  * the CLI path (workflow-cli-executor-verify-gate.ts re-judges there).
  */
 import { createLogger } from '../../config/logger';
@@ -15,6 +16,7 @@ import {
   VERIFIER_ELIGIBILITY_SETTLED_CAUSE,
   holdIfVerifierIneligible,
 } from './verifier-eligibility';
+import { readResolutionBaseline } from './publish/override/resolution-baseline';
 
 const log = createLogger('workflow:verifier-eligibility-settle');
 
@@ -33,6 +35,8 @@ export async function settleDeferredVerifierEligibility(
   taskId: number,
   sessionId?: number,
 ): Promise<'held' | 'none' | 'error'> {
+  // Taken before the review wait: a resolution that lands during it outranks this settle.
+  const baseline = await readResolutionBaseline(taskId);
   try {
     // Task 1687: a deferral now stays at in_progress, and the HTTP review of
     // the same save may still be running when the run ends — let it finish.
@@ -63,9 +67,13 @@ export async function settleDeferredVerifierEligibility(
         },
       },
       orderBy: { createdAt: 'desc' },
-      select: { cause: true },
+      select: { cause: true, id: true },
     });
     if (latest?.cause !== VERIFIER_ELIGIBILITY_DEFERRED_CAUSE) return 'none';
+    // A deferral a person already overrode is that override's to publish. Record
+    // ids, not timestamps: both can land in the same millisecond.
+    if (baseline.readable && baseline.action === 'override' && baseline.resolvedId > latest.id)
+      return 'none';
 
     const gate = await holdIfVerifierIneligible({
       taskId,
@@ -73,6 +81,7 @@ export async function settleDeferredVerifierEligibility(
       source: 'manual_settle',
       sessionId,
       phase: 'after_run',
+      baseline,
     });
     if (gate.outcome !== 'ok') return gate.outcome === 'cas_lost' ? 'error' : 'held';
     const j = gate.judgement;
@@ -86,6 +95,7 @@ export async function settleDeferredVerifierEligibility(
       findings: [],
       source: 'manual_settle',
       sessionId,
+      baseline,
       extra: { verifierModel: j.status === 'eligible' ? j.model : null, settledEligible: true },
     });
     return held === 'held' ? 'held' : 'error';
