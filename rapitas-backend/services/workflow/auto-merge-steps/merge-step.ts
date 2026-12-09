@@ -45,18 +45,25 @@ export async function mark(taskId: number, cause: string, reason: string): Promi
 }
 
 /**
+ * How a green-PR attempt ended. completed: task completed (pr mode) or PR merged;
+ * hold: waiting on a person, a retry or a conflict task; error: a step failed or the merge was blocked.
+ */
+export type GreenOutcome = 'completed' | 'hold' | 'error';
+
+/**
  * Complete or merge a green PR.
  *
  * @param c - The auto-merge candidate. / 自動マージ候補
  * @param tryHandleConflict - DIRTY-conflict handler for a failed merge. / 競合処理
+ * @returns How the attempt ended. / 結果
  */
 export async function handleGreenPr(
   c: Candidate,
   tryHandleConflict: (c: Candidate, reason?: string) => Promise<boolean>,
-): Promise<void> {
+): Promise<GreenOutcome> {
   // PR mode: CI is green and we DO NOT merge — completion is reaching green.
   if (c.mode === 'pr') {
-    if (!(await completeTaskRow(c.taskId))) return;
+    if (!(await completeTaskRow(c.taskId))) return 'error';
     await mark(c.taskId, 'pr_ci_completed', `PR #${c.prNumber} CI green`);
     await notify({
       taskId: c.taskId,
@@ -68,7 +75,7 @@ export async function handleGreenPr(
       { taskId: c.taskId, prNumber: c.prNumber },
       '[auto-merge] PR CI green — task completed (no merge, pr mode)',
     );
-    return;
+    return 'completed';
   }
 
   // A merge cannot be undone, so an unconfirmed verifier must not reach it
@@ -76,7 +83,7 @@ export async function handleGreenPr(
   if (!(await verifierConfirmedForCompletion(c.taskId, 'merge_watcher'))) {
     const detail = 'verifierConfirmedForCompletion refused';
     await recordAutoMergeHold(c, 'verifier_unconfirmed', detail);
-    return;
+    return 'hold';
   }
   // Task 1537: the PR is re-read right before the merge is sent — a protected
   // path still waiting on a person, an exclusion or an unreadable PR holds it.
@@ -104,7 +111,7 @@ export async function handleGreenPr(
       '[auto-merge] Merge held before sending — re-evaluated next tick',
     );
     await recordAutoMergeHold(c, res.error ?? 'held', 'merge held before sending');
-    return;
+    return 'hold';
   }
   // Recorded before the guard below, which returns on the same stop.
   if (res.error?.startsWith('Merge canceled before')) {
@@ -112,12 +119,12 @@ export async function handleGreenPr(
   } else if (res.retriable) {
     await recordAutoMergeHold(c, 'merge_retry', res.error ?? '');
   }
-  if (!(await canContinueAutoMerge(c.taskId))) return;
+  if (!(await canContinueAutoMerge(c.taskId))) return 'hold';
   if (res.success) {
     // Under staged completion the task is still in-progress at verify_done;
     // completing on merge is the merge-mode completion point. Idempotent for
     // the legacy path where the task was already done.
-    if (!(await completeTaskRow(c.taskId))) return;
+    if (!(await completeTaskRow(c.taskId))) return 'error';
     // Sync the LOCAL PR mirror to merged. The watcher merged on GitHub, but
     // nothing else updates the local GitHubPullRequest row (there is no webhook
     // in dev), so it kept showing 'open' even though the PR was merged — the
@@ -145,7 +152,9 @@ export async function handleGreenPr(
       message: `PR #${c.prNumber} をCI通過後に自動マージしました（${res.mergeStrategy}）`,
     });
     log.info({ taskId: c.taskId, prNumber: c.prNumber }, '[auto-merge] Merged after CI pass');
-  } else if (res.retriable) {
+    return 'completed';
+  }
+  if (res.retriable) {
     // Head branch was behind base; mergePullRequest updated it. Do NOT mark
     // terminal — the branch update triggers a fresh CI run; the next tick
     // re-evaluates and merges once checks are green and the branch is current.
@@ -153,19 +162,21 @@ export async function handleGreenPr(
       { taskId: c.taskId, prNumber: c.prNumber, reason: res.error },
       '[auto-merge] Head behind base — updated branch, will retry next tick',
     );
-  } else if (await tryHandleConflict(c, res.error)) {
+    return 'hold';
+  }
+  if (await tryHandleConflict(c, res.error)) {
     // A real merge conflict — handled by auto-filing a resolution task (or
     // waiting on an in-flight one / parking after the bound). Either way the
     // candidate is NOT marked terminal here so a later tick re-merges once the
     // conflict task pushes its fix and the PR goes CLEAN.
-    return;
-  } else {
-    await mark(c.taskId, 'auto_merge_blocked', `merge failed: ${res.error}`);
-    await notify({
-      taskId: c.taskId,
-      type: 'auto_merge_failed',
-      title: '自動マージ失敗',
-      message: `PR #${c.prNumber} はCI通過後のマージに失敗しました。手動で確認してください: ${res.error ?? ''}`,
-    });
+    return 'hold';
   }
+  await mark(c.taskId, 'auto_merge_blocked', `merge failed: ${res.error}`);
+  await notify({
+    taskId: c.taskId,
+    type: 'auto_merge_failed',
+    title: '自動マージ失敗',
+    message: `PR #${c.prNumber} はCI通過後のマージに失敗しました。手動で確認してください: ${res.error ?? ''}`,
+  });
+  return 'error';
 }

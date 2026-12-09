@@ -8,6 +8,7 @@
  * import the watcher dynamically.
  */
 import { mock } from 'bun:test';
+import { resetCandidateMemo } from '../../auto-merge/candidate-memo';
 import { tmpdir } from 'node:os';
 import * as realCandidateLink from '../../auto-merge-candidate-link';
 import type { PrProbe, RunInfo, StatusSummary } from '../classify';
@@ -19,9 +20,15 @@ export const fx = {
   tasks: [] as { taskId: number; prNumber: number }[],
   checks: new Map<number, CheckState>(),
   mergeState: 'CLEAN' as string | null,
+  /** What canContinueAutoMerge answers (false = stop/guard refusal). */
+  guardOk: true,
+  /** Policy autoMergePR: true = merge mode, false = pr mode (complete on green, no merge). */
+  autoMerge: true,
   recentBlocks: 0,
   totalBlocks: 0,
   notifications: [] as { type: string; title: string; message: string; metadata: string }[],
+  /** When the task completed; past the CI timeout the watcher always re-evaluates. */
+  completedAt: new Date('2026-12-02T00:00:00Z'),
   priorRows: [] as { taskId: number; cause: string; createdAt: Date }[],
   /** Task row and wait record the real task guard reads (task 1732). */
   guardTask: null as { status: string; workflowStatus: string; themeId: number | null } | null,
@@ -32,22 +39,35 @@ export const spies = {
   handleCiFailure: mock(async (..._a: unknown[]) => {}),
   handleCancelledChecks: mock(async (..._a: unknown[]) => null),
   handlePendingTimeout: mock(async (..._a: unknown[]) => 'waiting'),
-  handleGreenPr: mock(async (..._a: unknown[]) => {}),
+  handleGreenPr: mock(
+    async (..._a: unknown[]): Promise<'completed' | 'hold' | 'error'> => 'completed',
+  ),
   handleMergeConflict: mock(async (..._a: unknown[]) => false),
   mark: mock(async (..._a: unknown[]) => {}),
   recordTransition: mock(async (..._a: unknown[]) => {}),
   notify: mock(async (..._a: unknown[]) => {}),
+  readPrChecks: mock(async (..._a: unknown[]) => {}),
+  evaluatePreMergeGate: mock(async (..._a: unknown[]) => {}),
+  reconcilePrStates: mock(async (..._a: unknown[]) => ({})),
+  readPrSnapshot: mock(
+    async (..._a: unknown[]) => null as { state: string; fingerprint: string } | null,
+  ),
 };
 
 /** Reset fixture and spies between tests. */
 export function resetHarness(): void {
+  // The watcher memo is module-global: a hold remembered by one test must not skip the next.
+  resetCandidateMemo();
   fx.tasks = [];
   fx.checks = new Map();
   fx.mergeState = 'CLEAN';
+  fx.guardOk = true;
+  fx.autoMerge = true;
   fx.recentBlocks = 0;
   fx.totalBlocks = 0;
   fx.notifications = [];
   fx.priorRows = [];
+  fx.completedAt = new Date('2026-12-02T00:00:00Z');
   fx.guardTask = null;
   fx.waitRow = null;
   for (const s of Object.values(spies)) s.mockClear();
@@ -114,15 +134,21 @@ export function installWatcherHarness(options: { realTaskGuard?: boolean } = {})
     blockingChecks: () => new Set(['Lint Code']),
     evaluateAutoMergeChecks: (checks: { pr: number }[]) =>
       fx.checks.get(checks[0]?.pr ?? 0) ?? 'pending',
-    readPrChecks: async (_cwd: string, pr: number) => [
-      { name: 'Lint Code', bucket: 'pending', pr },
-    ],
+    readPrChecks: async (_cwd: string, pr: number) => {
+      spies.readPrChecks();
+      return [{ name: 'Lint Code', bucket: 'pending', pr }];
+    },
     readMergeState: async () => fx.mergeState,
     readPrState: async () => 'open',
     readHeadSha: async () => 'sha-head',
     updatePrBranch: async () => true,
     readIsDraft: async () => false,
     ghPath: () => 'gh',
+  }));
+  // The snapshot is its own gh call; these fakes answer gh by command, so it answers 'unknown'.
+  mock.module('../../auto-merge/pr-snapshot', () => ({
+    readPrSnapshot: (...a: unknown[]) => spies.readPrSnapshot(...a),
+    snapshotFromJson: () => null,
   }));
   mock.module('../../auto-merge-ci-failure', () => ({ handleCiFailure: spies.handleCiFailure }));
   mock.module('../../auto-merge-cancelled-checks', () => ({
@@ -132,14 +158,19 @@ export function installWatcherHarness(options: { realTaskGuard?: boolean } = {})
     MAX_CANCELLED_RERUNS: 2,
   }));
   if (!options.realTaskGuard) {
-    mock.module('../../auto-merge-task-guard', () => ({ canContinueAutoMerge: async () => true }));
+    mock.module('../../auto-merge-task-guard', () => ({
+      canContinueAutoMerge: async () => fx.guardOk,
+    }));
   }
   mock.module('../../auto-merge-recovery', () => ({
     recoverMergedTasks: async () => [],
     isConflictResolutionTaskFor: () => false,
   }));
   mock.module('../../auto-merge-premerge-gate', () => ({
-    evaluatePreMergeGate: async () => ({ ok: true }),
+    evaluatePreMergeGate: async () => {
+      spies.evaluatePreMergeGate();
+      return { ok: true };
+    },
     RATCHET_CHECK_NAME: 'ratchet-check',
   }));
   mock.module('../../auto-merge-baseline-drift', () => ({ checkBaselineDrift: async () => false }));
@@ -148,7 +179,7 @@ export function installWatcherHarness(options: { realTaskGuard?: boolean } = {})
     MAX_REAP_PER_TICK: 3,
   }));
   mock.module('../../pr-state-reconciler', () => ({
-    reconcilePrStates: async () => ({}),
+    reconcilePrStates: (...a: unknown[]) => spies.reconcilePrStates(...a),
     RECHECK_INTERVAL_MS: 1,
     MAX_CHECKS_PER_TICK: 5,
   }));
@@ -182,7 +213,7 @@ export function installWatcherHarness(options: { realTaskGuard?: boolean } = {})
     readPrFiles: async () => null,
   }));
   mock.module('../../automation-policy', () => ({
-    resolveAutomationPolicy: async () => ({ autoMergePR: true, autoCreatePR: true }),
+    resolveAutomationPolicy: async () => ({ autoMergePR: fx.autoMerge, autoCreatePR: true }),
     isStagedCompletionEnabled: () => true,
     resolveLandingMode: () => 'merge',
     LANDING_MODES: ['merge', 'pr', 'commit', 'none'],
@@ -193,7 +224,7 @@ export function installWatcherHarness(options: { realTaskGuard?: boolean } = {})
       title: `task ${id}`,
       status: 'done',
       workflowStatus: 'completed',
-      completedAt: new Date('2026-12-02T00:00:00Z'),
+      completedAt: fx.completedAt,
       workingDirectory: tmpdir(),
       theme: null,
     }),

@@ -369,3 +369,25 @@ services/workflow/verify-repair-duplicate.test.ts
 # Task 1873: an unreadable verify-claim is refused before it is saved.
 services/workflow/verify-claim.unreadable-detail.test.ts
 routes/workflow/handlers/file-save/content-prep.claim-malformed.test.ts
+routes/workflow/theme-auto-run.scheduler-wiring.test.ts
+services/scheduling/auto-restart-merged-code/deploy-now.fetch-limit.test.ts
+services/scheduling/auto-restart-merged-code/shared-fetch.entries.test.ts
+services/scheduling/auto-restart-merged-code/shared-fetch.wait-timer.test.ts
+services/scheduling/origin-fetch/origin-fetch-owner.test.ts
+services/scheduling/worktree-cleanup-scheduler.fetch.test.ts
+services/system/i18n-head-signature.test.ts
+services/system/i18n-integrity-check.change.test.ts
+services/workflow/auto-merge/__tests__/local-key.test.ts
+services/workflow/auto-merge/__tests__/periodic-work-replay.test.ts
+services/workflow/auto-merge/__tests__/pr-snapshot.test.ts
+services/workflow/auto-merge/__tests__/settle-closed-pr.test.ts
+services/workflow/auto-merge/__tests__/watcher-memo.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick.test.ts
+services/workflow/auto-run/parallel/__tests__/park-release.wake.test.ts
+services/workflow/auto-run/parallel/__tests__/theme-active-set.wake.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.advance-counts.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.wake.test.ts
+services/workflow/auto-run/wake/__tests__/tick-driver.test.ts
+services/workflow/github-outage/__tests__/recovery-episodes.test.ts
+services/workflow/workflow-queue.enqueue.test.ts
+services/workflow/workflow-queue.retry.test.ts

@@ -131,7 +131,7 @@ export async function inspectDeploy(startupCommit: string | null): Promise<Deplo
   if (!startupCommit) return { ready: false, reason: 'no-startup-commit' };
 
   const branch = process.env.RAPITAS_PRIMARY_BRANCH || 'develop';
-  const aheadCount = await fetchAndCountAhead(startupCommit, branch);
+  const aheadCount = await fetchAndCountAhead(startupCommit, branch, 0);
   if (aheadCount === null) return { ready: false, reason: 'ahead-unknown' };
   if (aheadCount <= 0) return { ready: false, reason: 'nothing-to-activate', aheadCount: 0 };
 
@@ -165,7 +165,7 @@ export async function deployNow(startupCommit: string | null): Promise<DeployNow
   if (!startupCommit) return { deployed: false, reason: 'no-startup-commit' };
 
   const branch = process.env.RAPITAS_PRIMARY_BRANCH || 'develop';
-  const aheadCount = await fetchAndCountAhead(startupCommit, branch);
+  const aheadCount = await fetchAndCountAhead(startupCommit, branch, 0);
   if (aheadCount === null) return { deployed: false, reason: 'ahead-unknown' };
   if (aheadCount <= 0) return { deployed: false, reason: 'nothing-to-activate', aheadCount: 0 };
 

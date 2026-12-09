@@ -2,7 +2,7 @@
  * theme-auto-run-scheduler
  *
  * Single global poller that drives per-theme task auto-execution.
- * Each tick (~12 s) it:
+ * Each tick (on an event, at most every 12 s; else every 60 s) it:
  *  1. Finds all running/stopping/paused ThemeAutoRun records.
  *  2. For stopping themes: cancels queue items and stops in-flight executions.
  *  3. For paused themes: checks whether a waiting_approval gate was resolved.
@@ -28,6 +28,7 @@ import { resolveTaskThemeId } from '../../task/task-resolver';
 import { WorkflowRunner } from '../workflow-runner';
 import { recordStartupCommit, maybeRestartForUpdate } from './dev-restart-on-dry';
 import { POLL_INTERVAL_MS, getGlobalAutoRunActiveCount } from './auto-run-selection';
+import { createGuardedDriver, onAutoRunWake } from './wake';
 import {
   loadThemeAutoRunPriorities,
   resolveAutoRunMaxConcurrency,
@@ -52,21 +53,18 @@ import {
 import { advanceThemeOnce } from './tick/advance-theme';
 import { haltIfIterationBudgetExceededImpl } from './tick/iteration-halt';
 import { recoverThemeAutoRunsOnStartup } from './tick/recover-on-startup';
-import { createTickGuard } from './tick/tick-reentry-guard';
 
 const log = createLogger('theme-auto-run-scheduler');
 
 export class ThemeAutoRunScheduler {
   private static instance: ThemeAutoRunScheduler;
   private running = false;
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
-  // NOTE: the former `queue` / `agentWorkerManager` fields were removed (task 628) —
-  // the extracted free functions call the same singletons via getInstance().
-  // Per-theme epoch ms when the merge-barrier hold began (task 573 C). Memory-
-  // only on purpose: a restart simply restarts the hold window.
+  // NOTE: ONE driver per instance (event-driven, 60 s fallback): a new one per start() ran ticks twice.
+  // It carries the hung-tick warning of task 1839 (see guarded-driver).
+  private readonly driver = createGuardedDriver(() => this.tick(), POLL_INTERVAL_MS);
+  private unsubscribeWake: (() => void) | null = null;
+  // Per-theme epoch ms when the merge-barrier hold began (task 573 C); memory-only on purpose.
   private barrierHoldSince = new Map<number, number>();
-  // A slow tick used to overlap the next ones (3 at once, task 1839).
-  private readonly guardedTick = createTickGuard(() => this.tick());
 
   static getInstance(): ThemeAutoRunScheduler {
     if (!ThemeAutoRunScheduler.instance) {
@@ -77,23 +75,21 @@ export class ThemeAutoRunScheduler {
 
   /** Start the scheduler (idempotent). */
   start(processQueue = true): void {
-    // CRITICAL: the WorkflowRunner is what actually DEQUEUES and executes queued
-    // items (via advanceWorkflow → role agent). It is only auto-started by
-    // AIOrchestra.enqueueTask — which this scheduler bypasses by enqueuing
-    // through WorkflowQueueService directly. Without this, auto-run items sit at
-    // 'queued' forever and never run (observed: tasks enqueued but no agent ran).
-    // startProcessing() is idempotent, so calling it on every start() is safe.
-    // Stop recovery needs the polling loop, never permission to dequeue work.
+    // CRITICAL: the WorkflowRunner DEQUEUES and executes queued items, and is only auto-started
+    // by AIOrchestra.enqueueTask, which this scheduler bypasses — without this, auto-run items
+    // sit at 'queued' forever. startProcessing() is idempotent. Stop recovery needs the loop,
+    // never permission to dequeue work.
     if (processQueue) WorkflowRunner.getInstance().startProcessing();
 
-    // Capture the commit this backend booted on so the optional dry-restart only
-    // fires once new commits actually land (avoids restarting on every dry tick).
     void recordStartupCommit();
 
-    if (this.running) return;
+    if (this.running) {
+      this.driver.wake(); // a repeated start() used to do nothing until the next poll
+      return;
+    }
     this.running = true;
-    void this.guardedTick();
-    this.pollTimer = setInterval(() => this.guardedTick(), POLL_INTERVAL_MS);
+    this.unsubscribeWake = onAutoRunWake(() => this.driver.wake());
+    this.driver.start();
     log.info('[ThemeAutoRunScheduler] Started');
   }
 
@@ -101,10 +97,9 @@ export class ThemeAutoRunScheduler {
   stop(): void {
     if (!this.running) return;
     this.running = false;
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
+    this.driver.stop();
+    this.unsubscribeWake?.();
+    this.unsubscribeWake = null;
     log.info('[ThemeAutoRunScheduler] Stopped');
   }
 
@@ -122,16 +117,21 @@ export class ThemeAutoRunScheduler {
    * @param taskId - The task whose plan was just approved / 承認されたタスクID
    */
   async onPlanApproved(taskId: number): Promise<void> {
-    const task = await resolveTaskThemeId(taskId);
-    if (!task?.themeId) return;
+    try {
+      const task = await resolveTaskThemeId(taskId);
+      if (!task?.themeId) return;
 
-    const state = await getAutoRunState(task.themeId);
-    if (state?.status === 'paused_approval' && state.currentTaskId === taskId) {
-      await resumeAutoRun(task.themeId);
-      log.info(
-        `[ThemeAutoRunScheduler] Theme ${task.themeId} resumed after plan approval for task ${taskId}`,
-      );
-      this.broadcastAutoRunUpdate(task.themeId);
+      const state = await getAutoRunState(task.themeId);
+      if (state?.status === 'paused_approval' && state.currentTaskId === taskId) {
+        await resumeAutoRun(task.themeId);
+        log.info(
+          `[ThemeAutoRunScheduler] Theme ${task.themeId} resumed after plan approval for task ${taskId}`,
+        );
+        this.broadcastAutoRunUpdate(task.themeId);
+      }
+    } finally {
+      // After the resume write: an earlier wake would let the tick read the old state.
+      this.driver.wake();
     }
   }
 

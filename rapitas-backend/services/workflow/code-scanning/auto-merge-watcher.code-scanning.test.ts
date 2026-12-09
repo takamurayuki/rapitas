@@ -7,7 +7,7 @@
  *
  * Run this file on its own: bun's mock.module is process-global.
  */
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   HEAD,
   PR,
@@ -19,6 +19,11 @@ import {
   world,
 } from './watcher-harness';
 
+// The snapshot is its own gh call; these fakes answer gh by command, so it is answered 'unknown' here.
+mock.module('../auto-merge/pr-snapshot', () => ({
+  readPrSnapshot: async () => null,
+  snapshotFromJson: () => null,
+}));
 process.env.RAPITAS_AUTOMERGE_CHECKS = 'Test Backend';
 // Imported after the harness so the watcher loads against its mocks.
 const { AutoMergeWatcher } = await import('../auto-merge-watcher');
