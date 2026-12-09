@@ -760,7 +760,7 @@ services/failure-lineage/__tests__/root-cause-scorer.test.ts
 services/github/agent-created-pr-adoption.test.ts
 services/github/concern-bridge.test.ts
 services/github/conflict-resolver.test.ts
-services/github/conflict-task.test.ts
+-services/github/conflict-task.test.ts
 services/github/continue-execution-pr-link.test.ts
 services/github/gh-client.test.ts
 services/github/integration-provisioning.test.ts

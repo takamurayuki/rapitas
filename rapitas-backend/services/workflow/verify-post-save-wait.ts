@@ -1,14 +1,16 @@
 /**
  * verify-post-save-wait
  *
- * Keeps the system-side waiting after an accepted verify.md out of the verify
- * phase's limit (task 1803): the save notification, the timer that switches from
- * the phase limit to a post-save limit, and the hand-off of a run still working
- * when that limit is reached. Not responsible for saving, reviewing or
- * publishing, and it never stops or abandons a run.
+ * Keeps the system-side waiting out of the verify phase's limit: the preparation
+ * before the verifier starts (task 1860) and the waiting after an accepted
+ * verify.md (task 1803). Owns the timer that moves between those limits and the
+ * hand-off of a run still working at the post-save limit. Not responsible for
+ * saving, reviewing or publishing, and it never stops or abandons a run.
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
+import { getWorkflowLockTtlMs } from '../agents/execution-timeouts';
+import { preparationLimitMs } from './workflow-stage-limit';
 import { POST_SAVE_WAIT_PHASE } from './awaiting-ci';
 import { POST_PHASE_GRACE_MS } from './queue-stall-policy';
 import { breakWallClockStreak } from './wall-clock-streak';
@@ -74,43 +76,88 @@ export function notifyVerifySaved(taskId: number): void {
   for (const listener of [...(listeners.get(taskId) ?? [])]) listener();
 }
 
+/** The armed limits of one phase run. */
+export interface PhaseBackstop {
+  /**
+   * The agent is about to start. `started` switches from the preparation limit to
+   * the phase limit (first start only); `refused` means the preparation limit has
+   * already passed; `ignored` changes nothing.
+   */
+  agentStarting(): 'started' | 'refused' | 'ignored';
+  /** Clears the timer and the subscription. */
+  dispose(): void;
+}
+
 /**
- * Arm the limits of one phase run. The phase limit applies until the first save of
- * an `in_progress` run; from then on only the post-save limit does. A save that
- * arrives after the phase limit fired, or after disposal, changes nothing.
+ * Arm the limits of one phase run. An `in_progress` run is first held to the
+ * preparation limit, and the phase limit is counted from the agent's start; other
+ * phases are held to the phase limit from the beginning. From the first save of an
+ * `in_progress` run on, only the post-save limit applies. A save or start that
+ * arrives after a limit fired, or after disposal, changes nothing.
  *
  * @param taskId - Task being advanced. / 進行中のタスク
  * @param phaseTimeoutMs - Phase limit. / 段階の上限
  * @param options - Phase, post-save limit and timers. / 段階・保存後の上限・タイマー
- * @param handlers - What to do when either limit is reached. / 各上限に達した時の処理
- * @returns Clears the timer and the subscription. / タイマーと購読の解除
+ * @param handlers - What to do when a limit is reached. / 各上限に達した時の処理
+ * @returns The armed backstop. / 張った時計
  */
 export function armPhaseBackstop(
   taskId: number,
   phaseTimeoutMs: number,
   options: PostSaveRaceOptions,
-  handlers: { onTimeout: () => void; onPostSaveLimit: () => void },
-): () => void {
+  handlers: {
+    onTimeout: () => void;
+    onPostSaveLimit: () => void;
+    onPreparationTimeout: (limitMs: number) => void;
+  },
+): PhaseBackstop {
   const timers = options.timers ?? realTimers;
+  const verifyPhase = options.phase === VERIFY_PHASE_STATUS;
+  let state: 'preparing' | 'running' | 'saved' | 'overrun' | 'closed' = verifyPhase
+    ? 'preparing'
+    : 'running';
   let unsubscribe = () => {};
-  let timer = timers.setTimeout(() => {
+  const expire = () => {
+    state = 'closed';
     unsubscribe();
     handlers.onTimeout();
-  }, phaseTimeoutMs);
-  if (options.phase === VERIFY_PHASE_STATUS) {
+  };
+  const preparationMs = preparationLimitMs(getWorkflowLockTtlMs());
+  let timer = verifyPhase
+    ? timers.setTimeout(() => {
+        state = 'overrun';
+        unsubscribe();
+        handlers.onPreparationTimeout(preparationMs);
+      }, preparationMs)
+    : timers.setTimeout(expire, phaseTimeoutMs);
+  if (verifyPhase) {
     unsubscribe = subscribeVerifySaved(taskId, () => {
       // Only the first save counts: a re-save must not extend the wait.
       unsubscribe();
       timers.clearTimeout(timer);
+      state = 'saved';
       timer = timers.setTimeout(
         handlers.onPostSaveLimit,
         options.postSaveCapMs ?? POST_PHASE_GRACE_MS,
       );
     });
   }
-  return () => {
-    unsubscribe();
-    timers.clearTimeout(timer);
+  return {
+    agentStarting: () => {
+      if (state === 'overrun') return 'refused';
+      // A second start (provider fallback) must not extend the phase limit.
+      if (state !== 'preparing') return 'ignored';
+      state = 'running';
+      timers.clearTimeout(timer);
+      timer = timers.setTimeout(expire, phaseTimeoutMs);
+      return 'started';
+    },
+    dispose: () => {
+      // An overrun stays refused: the abandoned run may still try to start.
+      if (state !== 'overrun') state = 'closed';
+      unsubscribe();
+      timers.clearTimeout(timer);
+    },
   };
 }
 

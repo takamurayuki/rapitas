@@ -2,7 +2,7 @@
  * Verification Job Reuse
  *
  * Lets a verification job record another run on exactly the same code (an
- * earlier pass, or one it waited for) instead of running lint/typecheck/tests
+ * earlier pass or timeout failure, or one it waited for) instead of running lint/typecheck/tests
  * again. Which earlier runs qualify is decided by findReusablePassingJob, which
  * running ones by verification-job-inflight.ts; this module only turns the
  * other run into this job's finish record.
@@ -12,7 +12,11 @@ import type { VerificationResult } from '../agents/verification/automated-verifi
 import { buildCacheInputs, computeVerificationCacheKey } from './verification-cache-key';
 import { computeEnvironmentId } from './verification-environment';
 import type { SharedMeasurement } from './verification-job-inflight';
-import type { VerificationJobOutcome } from './verification-job-record';
+import {
+  failedCheckNamesOf,
+  type VerificationJobOutcome,
+  type VerificationJobRecord,
+} from './verification-job-record';
 
 const log = createLogger('services:workflow:verification-job-reuse');
 
@@ -58,31 +62,79 @@ export async function reuseEarlierPass(
   if (typeof store.findReusablePassingJob !== 'function') return null;
   const earlier = await store.findReusablePassingJob(taskId, key, environmentNow);
   if (!earlier?.checks) return null;
+  const note = `> Reused the passing run ${earlier.runId} on identical code.`;
+  return recordCopy(taskId, runId, key, startedAt, earlier, true, note);
+}
+
+/**
+ * Record an earlier run that failed only because of time limits as this job's
+ * result, instead of spending the same minutes again (task 1860). The result stays
+ * a failure: nothing here can turn into a pass.
+ *
+ * @param taskId - Task to verify. / 対象タスクID
+ * @param runId - This job's id. / ジョブID
+ * @param key - Fingerprint of the code now. / 現在のコードの指紋
+ * @param startedAt - When this job began (epoch ms). / 開始時刻
+ * @param environmentNow - This job's environment id. / このジョブの環境識別子
+ * @returns The reused failure, or null when the gate must run. / 使い回した結果
+ */
+export async function reuseEarlierTimeoutFailure(
+  taskId: number,
+  runId: string,
+  key: string | null,
+  startedAt: number,
+  environmentNow?: () => Promise<string | null>,
+): Promise<VerificationResult | null> {
+  if (!key) return null;
+  const store = await import('./verification-job-store');
+  if (typeof store.findReusableTimeoutFailure !== 'function') return null;
+  const earlier = await store.findReusableTimeoutFailure(taskId, key, environmentNow);
+  if (!earlier?.checks) return null;
+  const note =
+    `> Reused run ${earlier.runId} on identical code: it failed only because of time limits ` +
+    `(measured ${earlier.finishedAt}). It is measured again after the code changes or in an hour.`;
+  return recordCopy(taskId, runId, key, startedAt, earlier, false, note);
+}
+
+/** Write `earlier`'s verdict as this job's finish record. */
+async function recordCopy(
+  taskId: number,
+  runId: string,
+  key: string,
+  startedAt: number,
+  earlier: VerificationJobRecord,
+  ok: boolean,
+  note: string,
+): Promise<VerificationResult> {
+  const checks = earlier.checks!;
   const result: VerificationResult = {
-    ok: true,
-    verdict: 'pass',
-    checks: earlier.checks,
+    ok,
+    verdict: ok ? 'pass' : 'fail',
+    checks,
     changedFiles: earlier.changedFiles ?? [],
-    summary: typeof earlier.summary === 'string' ? earlier.summary : 'reused earlier pass',
+    summary: typeof earlier.summary === 'string' ? earlier.summary : 'reused earlier run',
+    ...(checks.some((c) => c.unverifiable) ? { unverifiable: true } : {}),
   };
+  const store = await import('./verification-job-store');
   await store.recordJobFinish(taskId, runId, {
     status: 'completed',
-    ok: true,
+    ok,
     unverifiable: false,
-    machineChecksOk: true,
-    failedCheckNames: [],
-    checks: result.checks,
+    machineChecksOk: ok,
+    failedCheckNames: failedCheckNamesOf(checks),
+    checks,
     changedFiles: result.changedFiles,
     summary: earlier.summary,
-    markdown: `> Reused the passing run ${earlier.runId} on identical code.\n\n${earlier.markdown ?? ''}`,
+    markdown: `${note}\n\n${earlier.markdown ?? ''}`,
     durationMs: Date.now() - startedAt,
     fingerprintAtFinish: key,
     reusedFromRunId: earlier.runId,
     commands: earlier.commands,
     selfReview: earlier.selfReview,
     environmentId: earlier.environmentId,
+    ...(ok ? {} : { acceptanceCriteria: earlier.acceptanceCriteria }),
   });
-  log.info({ taskId, runId, reusedFrom: earlier.runId }, '[self-verification] reused passing run');
+  log.info({ taskId, runId, reusedFrom: earlier.runId, ok }, '[self-verification] reused a run');
   return result;
 }
 

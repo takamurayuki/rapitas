@@ -65,14 +65,23 @@ describe('attachFailureHints', () => {
     expect(ig!.failureFiles).toEqual(['rapitas-backend/services/a.ts']);
   });
 
-  test('a passing check gets the gate message but no failure files', () => {
+  test('attachFailureHints: skips passing checks (no gate message, no fix hint, no failure files)', () => {
     const [ok] = attachFailureHints([{ ...failing({}), ok: true, errorCount: 0 }], changed);
     expect(ok!.failureFiles).toBeUndefined();
-    expect(ok!.gateMessage).toBeTruthy();
+    expect(ok!.gateMessage).toBeUndefined();
+    expect(ok!.fixHint).toBeUndefined();
   });
 
   test('an empty diff with a failure leaves an empty file list, not undefined', () => {
     const [lint] = attachFailureHints([failing({ details: 'boom' })], []);
     expect(lint!.failureFiles).toEqual([]);
+  });
+});
+
+describe('attachFailureHints on a failing test check', () => {
+  test('a failing test check still gets the gate message and fix hint', () => {
+    const [t] = attachFailureHints([failing({ name: 'test', details: 'boom' })], changed);
+    expect(t!.gateMessage).toBeTruthy();
+    expect(t!.fixHint).toBeTruthy();
   });
 });

@@ -21,6 +21,7 @@ import type { ItemLoopDeps } from './workflow-runner-item-loop';
 import type { ActiveExecution, ItemClaim } from './workflow-runner.types';
 import { handleWallClockTimeoutFailure, type WallClockHaltDeps } from './wall-clock-repeat-halt';
 import { breakWallClockStreak, isWallClockTimeoutError } from './wall-clock-streak';
+import { handlePreparationTimeout, type PreparationHaltDeps } from './preparation-timeout-halt';
 
 const log = createLogger('workflow-runner');
 
@@ -90,6 +91,42 @@ function requeueStuckItem(
 }
 
 /**
+ * The repeated-overrun check, bounded like the requeue write: a silent database must
+ * not keep the runner slot. An overdue check counts as "not halted".
+ */
+function checkPreparationHalt(
+  taskId: number,
+  phase: string,
+  error: WorkflowStageTimeoutError,
+  deps: PreparationHaltDeps,
+): Promise<{ halted: boolean }> {
+  return new Promise((resolve) => {
+    const overdue = setTimeout(() => resolve({ halted: false }), REQUEUE_ANSWER_WAIT_MS);
+    void handlePreparationTimeout(
+      { taskId, phase, stage: error.stage, elapsedMs: error.elapsedMs },
+      deps,
+    ).then((outcome) => {
+      clearTimeout(overdue);
+      resolve(outcome);
+    });
+  });
+}
+
+/** Cancel a halted item and let a split parent finalize. */
+async function cancelHaltedItem(
+  deps: ItemLoopDeps,
+  queue: ReturnType<typeof guardQueueWrites>,
+  item: QueueItem,
+  currentPhase: string,
+  errorMessage: string,
+): Promise<void> {
+  const applied = await queue.updateStatus(item.id, 'cancelled', { errorMessage, currentPhase });
+  if (!applied) return;
+  deps.broadcastItemUpdate(item.id, item.taskId, 'execution_failed', currentPhase);
+  await notifyParentOnSubtaskFailure(item.taskId);
+}
+
+/**
  * Settle a queue item after its phase loop threw.
  *
  * @param deps - Runner collaborators. / ランナーの協調オブジェクト
@@ -97,6 +134,7 @@ function requeueStuckItem(
  * @param execution - Execution record (current phase for the broadcast). / 実行記録
  * @param error - The thrown value. / 例外
  * @param haltDeps - Test overrides for the repeat-timeout halt. / 時間切れ停止のテスト用差し替え
+ * @param preparationDeps - Test overrides for the preparation halt. / 準備超過停止のテスト用差し替え
  */
 export async function settleItemError(
   deps: ItemLoopDeps,
@@ -104,6 +142,7 @@ export async function settleItemError(
   execution: ActiveExecution,
   error: unknown,
   haltDeps: WallClockHaltDeps = {},
+  preparationDeps: PreparationHaltDeps = {},
 ): Promise<void> {
   const errorMsg = error instanceof Error ? error.message : String(error);
   // Tasks 1568/1618: an item handed back or taken again is never rewritten by the runner that
@@ -140,6 +179,17 @@ export async function settleItemError(
       { taskId: item.taskId, stage: error.stage, elapsedMs: error.elapsedMs },
       `[WorkflowRunner] Preparation stage stuck — requeuing: ${errorMsg}`,
     );
+    // A second overrun in a row of the verify phase halts instead (task 1860).
+    const { halted } = await checkPreparationHalt(
+      item.taskId,
+      execution.currentPhase,
+      error,
+      preparationDeps,
+    );
+    if (halted) {
+      await cancelHaltedItem(deps, queue, item, execution.currentPhase, errorMsg);
+      return;
+    }
     await requeueStuckItem(claim, item.taskId, execution.currentPhase, errorMsg, () =>
       deps.broadcastItemUpdate(item.id, item.taskId, 'execution_error', execution.currentPhase),
     );
@@ -192,19 +242,7 @@ export async function settleItemError(
         haltDeps,
       );
       if (halted) {
-        const applied = await queue.updateStatus(item.id, 'cancelled', {
-          errorMessage: errorMsg,
-          currentPhase: execution.currentPhase,
-        });
-        if (applied) {
-          deps.broadcastItemUpdate(
-            item.id,
-            item.taskId,
-            'execution_failed',
-            execution.currentPhase,
-          );
-          await notifyParentOnSubtaskFailure(item.taskId);
-        }
+        await cancelHaltedItem(deps, queue, item, execution.currentPhase, errorMsg);
         return;
       }
     } else {

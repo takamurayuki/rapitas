@@ -22,10 +22,10 @@ export const BASELINE_SHA256 = '4fb7d4112c1c9056770b46ee3335273455a7bd25432e372d
  * disabled, so this pin is what stops a retired line from being switched back on.
  */
 export const BASELINE_DISABLED_SHA256 =
-  'd8475f9ac817fc292fbb44aa82e2b811f65908df087e41039c210796d39ba455';
+  '894e266b74ca58ea09b16be441d620e9aaf05e4413d652be7cea6834d00eae33';
 
 /** Active baseline entries. Lower it in the same commit that disables a line with '-'. */
-export const BASELINE_ACTIVE_COUNT = 2185;
+export const BASELINE_ACTIVE_COUNT = 2184;
 
 /** Upper bound for ci-gate-unlisted-exclusions.json; raising it is an explicit, reviewed edit. */
 export const MAX_EXCLUSIONS = 0;

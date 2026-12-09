@@ -55,7 +55,10 @@ const LABEL_PRIORITY: readonly PrLabel[] = [
   'chore',
 ];
 
-import { commitSafeTitle } from '../../../../../../utils/common/task-commit-subject';
+import {
+  commitSafeTitle,
+  fitCommitHeader,
+} from '../../../../../../utils/common/task-commit-subject';
 
 const CONVENTIONAL_SUBJECT = /^([a-z]+)(?:\([^()]*\))?!?: \S/;
 
@@ -78,7 +81,8 @@ export function autoCommitSubjectsFor(prTitle: string): string[] {
   const safe = commitSafeTitle(taskTitle);
   const subjects = [`feat(task-${taskId}): ${taskTitle}`, `feat: ${taskTitle}`];
   if (safe !== taskTitle) subjects.push(`feat(task-${taskId}): ${safe}`, `feat: ${safe}`);
-  return subjects;
+  // A long title is committed cut to the header limit (task 1875); match that form too.
+  return [...new Set([...subjects, ...subjects.map(fitCommitHeader)])];
 }
 
 function topLabel(subjects: string[]): PrLabel | null {
