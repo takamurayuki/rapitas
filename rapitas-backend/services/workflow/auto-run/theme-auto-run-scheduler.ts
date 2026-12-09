@@ -60,7 +60,12 @@ export class ThemeAutoRunScheduler {
   private static instance: ThemeAutoRunScheduler;
   private running = false;
   // Event-driven with a 60 s fallback; serialises ticks (task 1581).
-  private driver: TickDriver | null = null;
+  // NOTE: ONE driver for the instance lifetime — a stop() then start() must reuse it so an
+  // in-flight tick still counts as busy; a fresh driver per start() ran two ticks at once.
+  private readonly driver = new TickDriver(() => this.tick(), {
+    fallbackMs: FALLBACK_TICK_MS,
+    minGapMs: POLL_INTERVAL_MS,
+  });
   private unsubscribeWake: (() => void) | null = null;
   // Per-theme epoch ms when the merge-barrier hold began (task 573 C); memory-only on purpose.
   private barrierHoldSince = new Map<number, number>();
@@ -84,15 +89,11 @@ export class ThemeAutoRunScheduler {
     void recordStartupCommit();
 
     if (this.running) {
-      this.driver?.wake(); // a repeated start() used to do nothing until the next poll
+      this.driver.wake(); // a repeated start() used to do nothing until the next poll
       return;
     }
     this.running = true;
-    this.driver = new TickDriver(() => this.tick(), {
-      fallbackMs: FALLBACK_TICK_MS,
-      minGapMs: POLL_INTERVAL_MS,
-    });
-    this.unsubscribeWake = onAutoRunWake(() => this.driver?.wake());
+    this.unsubscribeWake = onAutoRunWake(() => this.driver.wake());
     this.driver.start();
     log.info('[ThemeAutoRunScheduler] Started');
   }
@@ -101,8 +102,7 @@ export class ThemeAutoRunScheduler {
   stop(): void {
     if (!this.running) return;
     this.running = false;
-    this.driver?.stop();
-    this.driver = null;
+    this.driver.stop();
     this.unsubscribeWake?.();
     this.unsubscribeWake = null;
     log.info('[ThemeAutoRunScheduler] Stopped');
@@ -122,7 +122,7 @@ export class ThemeAutoRunScheduler {
    * @param taskId - The task whose plan was just approved / 承認されたタスクID
    */
   async onPlanApproved(taskId: number): Promise<void> {
-    this.driver?.wake(); // before the status checks: any approval may unblock a theme
+    this.driver.wake(); // before the status checks: any approval may unblock a theme
     const task = await resolveTaskThemeId(taskId);
     if (!task?.themeId) return;
 

@@ -164,4 +164,19 @@ describe('auto-run-wake', () => {
     expect(seen).toEqual(['queue_changed']);
     resetAutoRunWake();
   });
+
+  test('stop() then start() while a run is in flight starts no second run', async () => {
+    const { fc, state, driver } = setup(-1);
+    driver.start();
+    expect(state.runs).toBe(1);
+    driver.stop();
+    driver.start();
+    await fc.advance(100_000);
+    expect([state.runs, state.maxActive]).toEqual([1, 1]);
+    state.release?.();
+    await fc.advance(20_000);
+    expect(state.maxActive).toBe(1);
+    expect(state.runs).toBe(2); // the restart request is folded into one follow-up
+    driver.stop();
+  });
 });

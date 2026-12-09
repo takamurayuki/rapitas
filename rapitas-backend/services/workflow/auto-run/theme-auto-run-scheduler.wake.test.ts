@@ -16,7 +16,7 @@ import {
 import { notifyAutoRunWake, resetAutoRunWake } from './wake/auto-run-wake';
 import { FALLBACK_TICK_MS } from './wake/tick-driver';
 
-type WithDriver = { driver: { wake: () => void } | null; unsubscribeWake: (() => void) | null };
+type WithDriver = { driver: { wake: () => void }; unsubscribeWake: (() => void) | null };
 const parts = (s: ThemeAutoRunScheduler) => s as unknown as WithDriver;
 
 beforeEach(() => {
@@ -81,7 +81,30 @@ describe('scheduler wake wiring', () => {
     scheduler.stop();
     notifyAutoRunWake('queue_changed');
     expect(wakes).toBe(0);
-    expect(parts(scheduler).driver).toBeNull();
     expect(parts(scheduler).unsubscribeWake).toBeNull();
+  });
+
+  it('stop() then start() while a tick is in flight never runs two ticks at once', async () => {
+    const scheduler = ThemeAutoRunScheduler.getInstance();
+    let active = 0;
+    let maxActive = 0;
+    let runs = 0;
+    let release: () => void = () => {};
+    (internal(scheduler) as unknown as { tick: () => Promise<void> }).tick = async () => {
+      runs++;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise<void>((r) => (release = r));
+      active--;
+    };
+    scheduler.start(false);
+    scheduler.stop();
+    scheduler.start(false); // the first tick is still running
+    await Promise.resolve();
+    expect([runs, maxActive]).toEqual([1, 1]);
+    release();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(maxActive).toBe(1);
+    scheduler.stop();
   });
 });
