@@ -34,6 +34,7 @@ import { runPrRiskReviewJob } from '../self-improvement/pr-risk';
 import { runOutageSimulationJob } from '../outage-guidance/outage-simulation-job';
 import { BACKLOG_JOB_LABELS } from './backlog-job-labels';
 import { runRequirementIntakeJob } from './requirement-intake-job';
+import { runBounceWeeklyJob } from '../reporting/bounce-weekly/weekly-report-service';
 import { pickDueJob } from './backlog-schedule-due';
 
 // Re-exported so existing importers of the pure due-check keep their path.
@@ -58,6 +59,7 @@ const HANDLERS: Record<BacklogJobKind, () => Promise<number>> = {
   pr_risk_review: runPrRiskReviewJob,
   outage_simulation: runOutageSimulationJob,
   requirement_intake: () => runRequirementIntakeJob(),
+  bounce_weekly: () => runBounceWeeklyJob(),
 };
 
 // Caps notification body length — raw Error.message can carry stack-trace-like

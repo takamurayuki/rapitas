@@ -91,6 +91,8 @@ routes/workflow/core/workflow.read-http-contract.test.ts
 routes/agents/execution-management/agent-resume-router.executing.test.ts
 # タスク1732: verify 保存と CLI の公開経路で障害待ちを適用する。
 services/workflow/github-outage/__tests__/publish-entry.test.ts
+# Task 1822: GET/POST /agents/supervision/bounce-weekly through the router.
+routes/agents/supervision/supervision-bounce-weekly-handler.test.ts
 # Task 1654: auto-answer of unanswered questions
 routes/system/settings/settings-question-timeout.test.ts
 routes/workflow/handlers/workflow-handlers-resume-question-version.test.ts

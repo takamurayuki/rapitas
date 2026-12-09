@@ -23,4 +23,5 @@ export const BACKLOG_JOB_LABELS: Record<BacklogJobKind, string> = {
   pr_risk_review: 'PR リスク予測の精度レビュー',
   outage_simulation: '障害影響判定シミュレーション',
   requirement_intake: '要件定義からのタスク起票',
+  bounce_weekly: '差し戻し週次レポート',
 };
