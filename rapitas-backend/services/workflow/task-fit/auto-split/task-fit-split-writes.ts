@@ -17,6 +17,12 @@ import {
 import { isSplitChild, SPLIT_MARKER_PREFIX } from './task-fit-split-judge';
 import { assignLeftoverCriteria, withCommonCriteria, type SplitPart } from './task-fit-split-parts';
 import type { TaskFitSplitOptions } from './task-fit-split';
+import {
+  alignPartsToWording,
+  ownShareCriterion,
+  readCriteriaRewrite,
+  type CriteriaRewrite,
+} from './wording';
 
 export const DECISION_SUMMARY = '分割';
 
@@ -43,7 +49,8 @@ export async function writeSplitInTransaction(
     throw new Error('この分割案を適用できません');
   }
   const before = parseSpecArray(current.acceptanceCriteria);
-  const { parts, unassigned } = prepareParts(proposal, before);
+  const rewrite = await readCriteriaRewrite(tx, taskId);
+  const { parts, unassigned } = prepareParts(proposal, before, rewrite);
   const followUpTaskIds: number[] = [];
   const created: { id: number; input: CreateTaskInput }[] = [];
   const { insertParentTask } = await import('../../../task/task-create-helpers');
@@ -169,15 +176,25 @@ export async function fileFollowUps(
   return task;
 }
 
-export function prepareParts(input: SplitPart[], before: string[]) {
+export function prepareParts(
+  input: SplitPart[],
+  before: string[],
+  rewrite: CriteriaRewrite | null = null,
+) {
   const byPurpose = input.length > 0 && input.every((p) => p.purposeIds.length > 0);
   const leftover = byPurpose
-    ? assignLeftoverCriteria(input, before)
+    ? assignLeftoverCriteria(alignPartsToWording(input, before, rewrite), before)
     : { parts: input, unassigned: [] };
-  const parts = leftover.parts.map((p) => ({
-    ...p,
-    acceptanceCriteria: withCommonCriteria(p.acceptanceCriteria),
-  }));
+  const parts = leftover.parts.map((p, i) => {
+    // A part whose every sentence was dropped as stale must still say its job.
+    const emptied = p.acceptanceCriteria.length === 0 && input[i].acceptanceCriteria.length > 0;
+    return {
+      ...p,
+      acceptanceCriteria: withCommonCriteria(
+        emptied ? [ownShareCriterion(p.title)] : p.acceptanceCriteria,
+      ),
+    };
+  });
   return { parts, unassigned: leftover.unassigned };
 }
 

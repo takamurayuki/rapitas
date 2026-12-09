@@ -402,6 +402,8 @@ services/workflow/auto-run/wake/__tests__/tick-driver.test.ts
 services/workflow/github-outage/__tests__/recovery-episodes.test.ts
 services/workflow/workflow-queue.enqueue.test.ts
 services/workflow/workflow-queue.retry.test.ts
+services/workflow/task-fit/auto-split/wording/split-criteria-wording.test.ts
+services/workflow/task-fit/auto-split/wording/split-rewrite-answer.test.ts
 services/workflow/verify-claim.bulk-unstable.test.ts
 services/workflow/phase-output-validator.repair-reason.test.ts
 routes/workflow/handlers/file-save/status-transition.unverifiable-hold.test.ts
