@@ -172,10 +172,13 @@ export default function WorkflowViewer({
           provided by useWorkflowViewer for internal use. */}
 
       {/* Approval pending banner (always shown during plan_created) */}
-      {isPlanAwaitingApproval && onPlanApprovalRequest && (
+      {isPlanAwaitingApproval && (
         <PlanApprovalBanner
-          onNavigateToPlan={() => setActiveTab('plan')}
-          onPlanApprovalRequest={onPlanApprovalRequest}
+          taskId={taskId}
+          onApproved={(newStatus) => {
+            onStatusChange?.(newStatus as WorkflowStatus);
+            void refetch();
+          }}
         />
       )}
 

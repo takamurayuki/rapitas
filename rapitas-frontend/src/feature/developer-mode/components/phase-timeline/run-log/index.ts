@@ -3,5 +3,5 @@
  *
  * Public entry of the per-run log line assembly and the post-verify lines.
  */
-export { buildRunLogLines } from './build-run-log-lines';
+export { buildRunLogLines, reviewDividerLine } from './build-run-log-lines';
 export { appendMissingLines, useVerifyStageLines } from './useVerifyStageLines';

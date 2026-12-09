@@ -2681,7 +2681,6 @@
     "rejectPlan": "計画を却下",
     "planApprovalRequired": "計画の承認が必要です",
     "reviewPlanToApprove": "計画タブで内容を確認し、承認すると実装フェーズに移行します",
-    "reviewAndApprove": "計画を確認・承認",
     "nextPhase": "次: {phase}",
     "executing": "実行中...",
     "execute": "実行",
@@ -4544,10 +4543,8 @@
     },
     "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
     "verifyStop": {
-      "stopped": "{stage}で停止しました: {reason}",
       "interrupted": "{stage}の途中で途切れました",
       "diffReviewFailed": "差分レビュー失敗",
-      "noReason": "理由は記録されていません",
       "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",

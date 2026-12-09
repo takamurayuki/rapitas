@@ -31,7 +31,12 @@ import {
 } from './phase-log-search';
 import type { LogScrollControls, LogScrollPosition } from './LogJumpButtons';
 import { fetchExecutionLogLines } from './phase-log-fetch';
-import { appendMissingLines, buildRunLogLines, useVerifyStageLines } from './run-log';
+import {
+  appendMissingLines,
+  buildRunLogLines,
+  reviewDividerLine,
+  useVerifyStageLines,
+} from './run-log';
 
 // Re-exported: callers imported these from this file before the split.
 export { buildSearchMatcher, type SearchOpts } from './phase-log-search';
@@ -178,9 +183,11 @@ export function PhaseTabPane({
   }, [fetchedLogs, isLive, liveLogLines, iteration.modelName, iteration.runs, t]);
   const verifyLines = useVerifyStageLines(verifyTaskId, iteration);
   const entries = useMemo(() => {
-    const rows = transformLogsToSimple(appendMissingLines(rawLogs, verifyLines), tLog);
+    const juror = (iteration.runs ?? []).findIndex((run) => run.review);
+    const firstJuror = juror < 0 ? null : reviewDividerLine(iteration.runs, juror, t);
+    const rows = transformLogsToSimple(appendMissingLines(rawLogs, verifyLines, firstJuror), tLog);
     return errorMessage ? [...rows, executionErrorEntry(errorMessage, t)] : rows;
-  }, [rawLogs, verifyLines, tLog, errorMessage, t]);
+  }, [rawLogs, verifyLines, iteration.runs, tLog, errorMessage, t]);
 
   const matcher = useMemo(
     () => buildSearchMatcher(searchQuery, searchOpts),

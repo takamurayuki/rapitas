@@ -109,6 +109,20 @@ describe('a verify round that also lists juror runs', () => {
     expect(requested.some((u) => u.includes('verifyExecutionId=11614'))).toBe(false);
   });
 
+  // User report, 2026-12-09: 実行完了 stood above the review, and the jurors read 2/3 and 3/3.
+  it('numbers the jurors among themselves and ends with 実行完了', async () => {
+    const { container } = render(<PhaseTabPane {...props} verifyTaskId={7} />);
+    await screen.findByText(/verifyStage\.endedDetail/, undefined, { timeout: 5000 });
+    const shown = container.textContent ?? '';
+    const at = (text: string) => shown.indexOf(text);
+    expect(at('reviewRunDivider 1 2 reviewer-1')).toBeGreaterThan(-1);
+    expect(at('reviewRunDivider 2 2 reviewer-2')).toBeGreaterThan(-1);
+    expect(at('verifyStage.started')).toBeGreaterThan(-1);
+    expect(at('verifyStage.started')).toBeLessThan(at('reviewRunDivider 1 2'));
+    expect(at('reviewRunDivider 2 2')).toBeLessThan(at('verifyStage.endedDetail'));
+    expect(shown.lastIndexOf('executionCompleted')).toBeGreaterThan(at('verifyStage.endedDetail'));
+  });
+
   it('a round without run labels still asks about its latest run', async () => {
     const plain = { ...iteration, runs: undefined };
     render(<PhaseTabPane {...props} iteration={plain} verifyTaskId={7} />);
