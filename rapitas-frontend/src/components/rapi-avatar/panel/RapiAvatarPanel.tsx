@@ -3,23 +3,18 @@
  * RapiAvatarPanel
  *
  * What the avatar opens: a conversation with her — laid out after the
- * mobile app's ラピ screen — above the box you write in, and the running
- * and interrupted executions with the actions that were on the
- * resumable-executions banner.
+ * mobile app's ラピ screen — above the box you write in.
  *
- * That banner used to sit in the corner permanently, saying the same thing
- * the avatar now says and taking the same space. The card is gone; its
- * contents live here, one click away, so nothing it could do was lost —
- * resuming an interrupted execution is reachable nowhere else in the app.
- *
- * The executions come from `useResumableExecutions`, which the host owns so
- * it runs once; the conversation from `useRapiConversation`.
+ * NOTE: Only the conversation. The interrupted-execution cards, the
+ * "resume all" bar and the running/resumable counts that the old banner left
+ * here were removed (2026-12-09): the state of auto-run tasks is followed on
+ * the workflow cards of the task list, and after a restart the cards offered
+ * to resume a run auto-run had already picked up again. What is running is
+ * asked of her in words.
  */
 import { useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { Columns2, X } from 'lucide-react';
-import { ExecutionItem } from '../../resumable-executions/ExecutionItem';
-import type { ResumableExecution } from '../../resumable-executions/types';
 import { taskIdFromLocation } from '../intake';
 import type { PanelPlacement } from '../avatar/drag';
 import { RapiPanelFrame } from './RapiPanelFrame';
@@ -31,15 +26,6 @@ import { JumpToLatestButton, useChatFollow } from '@/components/ui/chat';
 import { useRapiEnvironment, useRapiLocation } from '../float/rapi-environment';
 
 interface RapiAvatarPanelProps {
-  executions: ResumableExecution[];
-  resumingIds: Set<number>;
-  dismissingIds: Set<number>;
-  runningCount: number;
-  interruptedCount: number;
-  onResume: (id: number) => void;
-  onResumeAll: () => void;
-  onDismiss: (id: number) => void;
-  formatTimeAgo: (dateString: string) => string;
   onClose: () => void;
   /**
    * Where to draw it relative to ラピ, wherever she has been carried, and
@@ -68,18 +54,9 @@ interface RapiAvatarPanelProps {
 }
 
 /**
- * @param props - The executions to show and what can be done with them
+ * @param props - Where and how the conversation is drawn. / 会話の表示位置と状態
  */
 export function RapiAvatarPanel({
-  executions,
-  resumingIds,
-  dismissingIds,
-  runningCount,
-  interruptedCount,
-  onResume,
-  onResumeAll,
-  onDismiss,
-  formatTimeAgo,
   onClose,
   placement,
   dark,
@@ -135,22 +112,6 @@ export function RapiAvatarPanel({
     replace([]);
   };
 
-  // With nothing running there is no list to head, so the panel is simply
-  // ラピ. Repeating the intake's own heading here would say it twice.
-  const heading =
-    runningCount > 0
-      ? t('inProgressWork')
-      : interruptedCount > 0
-        ? t('interruptedWork')
-        : ta('name');
-
-  // NOTE: Running executions are no longer cards in the chat: ラピ's status
-  // bubble names them and their phase (reported 2026-11-20). Only the ones
-  // that need a hand — interrupted, to resume or dismiss — stay here.
-  const actionable = executions.filter(
-    (e) => e.status !== 'running' && e.status !== 'waiting_for_input',
-  );
-
   const bubble = useRef<HTMLDivElement>(null);
   // The pane stays until switched back, so a click elsewhere does not close it.
   usePanelPresence(bubble, open && !split, onClose, !!useRapiEnvironment()?.floating);
@@ -176,7 +137,7 @@ export function RapiAvatarPanel({
       open={open}
       placement={placement}
       dark={dark}
-      heading={heading}
+      heading={ta('name')}
       innerRef={bubble}
     >
       {/* No name here any more. A bar reading 「ラピ」 above her own speech
@@ -191,13 +152,6 @@ export function RapiAvatarPanel({
           onPick={(id) => void openSpace(id)}
           onNew={startNew}
         />
-        {(runningCount > 0 || interruptedCount > 0) && (
-          <span className="shrink-0 text-[11px] text-zinc-400">
-            {runningCount > 0 && t('runningCount', { count: runningCount })}
-            {runningCount > 0 && interruptedCount > 0 && ' / '}
-            {interruptedCount > 0 && t('resumableCount', { count: interruptedCount })}
-          </span>
-        )}
         {onToggleSplit && (
           <button
             type="button"
@@ -245,21 +199,6 @@ export function RapiAvatarPanel({
           onScroll={follow.onScroll}
           className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
         >
-          {actionable.length > 0 && (
-            <div className="space-y-2 border-b border-zinc-200 p-2 dark:border-zinc-700">
-              {actionable.map((exec) => (
-                <ExecutionItem
-                  key={exec.id}
-                  exec={exec}
-                  isResuming={resumingIds.has(exec.id)}
-                  isDismissing={dismissingIds.has(exec.id)}
-                  onResume={onResume}
-                  onDismiss={onDismiss}
-                  formatTimeAgo={formatTimeAgo}
-                />
-              ))}
-            </div>
-          )}
           <RapiThread
             messages={talk.messages}
             sending={talk.sending}
@@ -278,20 +217,6 @@ export function RapiAvatarPanel({
         onSend={() => void talk.send()}
         onCancel={talk.cancel}
       />
-
-      {/* Only offered when there is something to resume — everything
-          running is already on its way. */}
-      {interruptedCount > 0 && (
-        <div className="shrink-0 border-t border-zinc-200 p-2 dark:border-zinc-700">
-          <button
-            type="button"
-            onClick={onResumeAll}
-            className="w-full rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-700"
-          >
-            {t('resumeAll')}
-          </button>
-        </div>
-      )}
     </RapiPanelFrame>
   );
 }

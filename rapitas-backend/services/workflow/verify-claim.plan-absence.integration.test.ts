@@ -12,7 +12,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, tes
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claimBlock, job } from '../../tests/helpers/verify-claim-fixtures';
+import {
+  claimBlock,
+  job,
+  ACCEPTED_WITHOUT_SNAPSHOT,
+} from '../../tests/helpers/verify-claim-fixtures';
 import {
   makeDocsClaimRepo,
   useUntrackedSpawn,
@@ -148,12 +152,12 @@ describe('docs exemption through the production plan read', () => {
     planRow = { content: NO_NAMES };
     const { measured } = await runJob();
     expect(proofOf(measured)).toMatchObject({ ran: true, ok: true });
-    expect(checkVerifyClaim(notRunClaim, measured)).toEqual({ kind: 'accepted' });
+    expect(checkVerifyClaim(notRunClaim, measured)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
   }, 90000);
 
   test('計画が正常に無い・完了条件に名指し無し・文書だけは受理する', async () => {
     const { measured } = await runJob();
-    expect(checkVerifyClaim(notRunClaim, measured)).toEqual({ kind: 'accepted' });
+    expect(checkVerifyClaim(notRunClaim, measured)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
     expect(proofOf(measured)).toMatchObject({ ran: true, ok: true });
   }, 90000);
 
@@ -168,7 +172,7 @@ describe('docs exemption through the production plan read', () => {
     });
     expect(checkVerifyClaim(notRunClaim, measured).kind).toBe('rejected');
     const ranClaim = claimBlock({ tests: { ran: true, failed: 0, passed: 2 } });
-    expect(checkVerifyClaim(ranClaim, measured)).toEqual({ kind: 'accepted' });
+    expect(checkVerifyClaim(ranClaim, measured)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
   }, 90000);
 
   test.each([

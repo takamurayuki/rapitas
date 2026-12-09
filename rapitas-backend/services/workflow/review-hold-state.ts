@@ -61,6 +61,22 @@ export type ReviewHoldProbe =
   | { state: 'clear' }
   | { state: 'unknown' };
 
+// A Record so a new ReviewHoldReason cannot be added without being listed here.
+const KNOWN_HOLD_REASONS: Record<ReviewHoldReason, true> = {
+  jury_unavailable_high_risk: true,
+  unresolved_dispute: true,
+  ineligible_verifier: true,
+  jury_wait_unresolved_findings: true,
+  jury_wait_expired: true,
+};
+
+function readHoldReason(value: unknown): ReviewHoldReason {
+  return typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(KNOWN_HOLD_REASONS, value)
+    ? (value as ReviewHoldReason)
+    : 'jury_unavailable_high_risk';
+}
+
 function isHeldStatus(s: string | null | undefined): s is HeldWorkflowStatus {
   return s === 'in_progress' || s === 'verify_done';
 }
@@ -88,10 +104,7 @@ export async function probeReviewHold(taskId: number): Promise<ReviewHoldProbe> 
     });
     const m = parseHoldMetadata(row?.metadata);
     const hold: ReviewHoldDetails = {
-      reason:
-        m.holdReason === 'unresolved_dispute' || m.holdReason === 'ineligible_verifier'
-          ? m.holdReason
-          : 'jury_unavailable_high_risk',
+      reason: readHoldReason(m.holdReason),
       detail: typeof m.detail === 'string' ? m.detail : '',
       findings: Array.isArray(m.findings) ? (m.findings as ReviewFinding[]) : [],
       ...(typeof m.severity === 'number' ? { severity: m.severity } : {}),

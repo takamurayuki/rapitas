@@ -15,7 +15,6 @@ import {
 import {
   admissionOf,
   canResumeYield,
-  findResumeCandidate,
   logRepairWaiting,
   replaceableReservation,
   readDedicatedWorktree,
@@ -23,6 +22,7 @@ import {
   withQueueResult,
   yieldOf,
 } from './ci-repair-handoff';
+import { findResumeCandidate } from './ci-repair-resume-candidate';
 import { logRepairParked, type Parked } from './ci-repair-notify';
 
 type Tx = Prisma.TransactionClient;

@@ -10,6 +10,7 @@ import { buildMemoryContext } from './workflow-memory-context';
 import { snapshotSection } from './workflow-context-snapshot';
 import { buildHypothesisContext } from './workflow-hypothesis-context';
 import { buildPlaybookContext } from '../memory/playbook/playbook-inject';
+import { buildReportBodySection } from './report-deliverable/report-body';
 import { buildCriticFeedback, buildCriticLessonsSection } from './phase-critic';
 import { recordContextMetrics } from './workflow-context-metrics';
 import { buildRepairRiskTacticSection } from './learning/repair-risk-tactic-section';
@@ -79,7 +80,9 @@ export async function buildResearcherContext(
     buildPlaybookContext(taskId, task, language),
   );
   const playbookBlock = playbook ? `\n\n${playbook}` : '';
+  const report = await buildReportBodySection(taskId, language);
+  const reportBlock = report ? `\n\n${report}` : '';
   // prettier-ignore
   void recordContextMetrics(taskId, 'researcher', mode, { taskInfo, critic: criticBlock, lessons: lessonsBlock, repairRisk: repairRiskBlock, mode: modeBlock, memory: memoryBlock, playbook: playbookBlock, hypothesis: hypothesisBlock, styleRule });
-  return `${taskInfo}${criticBlock}${lessonsBlock}${repairRiskBlock}${modeBlock}${memoryBlock}${playbookBlock}${hypothesisBlock}\n\n${texts.instruction}\n\n${texts.premiseAudit}\n\n${texts.items}\n\n${TASK_FIT_INSTRUCTION[language]}\n\n${texts.output}\n\n${questionFormat}\n\n${styleRule}`;
+  return `${taskInfo}${criticBlock}${lessonsBlock}${repairRiskBlock}${modeBlock}${memoryBlock}${playbookBlock}${hypothesisBlock}${reportBlock}\n\n${texts.instruction}\n\n${texts.premiseAudit}\n\n${texts.items}\n\n${TASK_FIT_INSTRUCTION[language]}\n\n${texts.output}\n\n${questionFormat}\n\n${styleRule}`;
 }

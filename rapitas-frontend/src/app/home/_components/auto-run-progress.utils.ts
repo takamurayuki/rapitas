@@ -7,6 +7,7 @@
  */
 import {
   effectiveVerifyReview,
+  isPastDiffReview,
   type VerifyReviewState,
 } from '@/components/workflow/viewer/verify-review';
 
@@ -128,6 +129,11 @@ export function progressFromWorkflowStatus(
 
   // NOTE: Before the verify_done branch: a held review can sit at verify_done.
   const review = effectiveVerifyReview(workflowStatus, verifyReview);
+  // NOTE: Verification is over once the diff review passed, so every step is done
+  // and the strip names the stage that follows beside the steps (2026-12-08).
+  if (review && isPastDiffReview(review)) {
+    return { steps: build(order.length, null), waitingFor: null, review };
+  }
   if (review) {
     const state = review === 'held' ? 'waiting' : 'current';
     return { steps: build(indexOf('verify'), state), waitingFor: null, review };

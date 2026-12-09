@@ -166,3 +166,14 @@ config/execution-session-index.sqlite.test.ts
 tests/setup/sqlite-schema-skew.sqlite.test.ts
 # Task 1845: no eligibility inquiry parks a task over a newer hold resolution (real SQLite)
 services/workflow/review-hold.verifier-override.test.ts
+# Task 1654: auto-answer of unanswered questions
+services/workflow/question-timeout/question-hold-writers.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-dedicated.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-file-split-choices.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-file-split.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-real.test.ts
+
+# Task 1877: a CI repair held for an overlap gives its slot back, and stale reservations never run.
+services/workflow/__tests__/ci-repair-overlap-park.sqlite.test.ts
+services/workflow/__tests__/ci-repair-stale-reservation.sqlite.test.ts
+services/workflow/plan-decision/plan-decision-question-race.sqlite.test.ts

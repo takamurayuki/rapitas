@@ -50,13 +50,14 @@ export async function isIdleDependencyWait(db: unknown, taskId: number): Promise
 }
 
 /**
- * Whether a CI repair item is itself waiting on a prerequisite, so a task that
- * yielded its slot to the repair must not keep waiting for it — the yielding
- * task may be the very prerequisite.
+ * Whether a CI repair item is itself waiting — on a prerequisite, a re-check
+ * opponent or an open PR (task 1877) — so a task that yielded its slot to the
+ * repair must not keep waiting for it: the yielding task may be the very thing
+ * the repair waits on.
  *
  * @param db - Prisma client or transaction / Prismaクライアントかトランザクション
  * @param item - The repair's queue item / 修正のキュー項目
- * @returns True while the repair cannot be claimed for a dependency / 依存待ちなら true
+ * @returns True while the repair cannot be claimed for a wait / 待ちで取得できなければ true
  * @throws When the prerequisites cannot be read / 依存が読めないとき
  */
 export async function isRepairHeldByDependency(
@@ -64,6 +65,7 @@ export async function isRepairHeldByDependency(
   item: { taskId: number; status: string; result?: string | null },
 ): Promise<boolean> {
   if (item.status !== 'queued') return false;
-  if (parseParkResult(item.result)?.kind === 'dependency') return true;
+  const kind = parseParkResult(item.result)?.kind;
+  if (kind === 'dependency' || kind === 'recheck' || kind === 'overlap') return true;
   return isIdleDependencyWait(db, item.taskId);
 }

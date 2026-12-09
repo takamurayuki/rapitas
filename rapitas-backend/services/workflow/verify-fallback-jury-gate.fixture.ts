@@ -34,7 +34,11 @@ const workflowFileFindFirst = mock(
     content: state.verifyContent,
   }),
 );
-const sessionFindFirst = mock(async (_a: unknown) => ({ worktreePath: '/wt/from-session' }));
+const sessionFindFirst = mock(
+  async (_a: unknown): Promise<{ worktreePath: string } | null> => ({
+    worktreePath: '/wt/from-session',
+  }),
+);
 // A hold runs through the real aggregate writer: `writeBlockedTask` is its task update and the
 // row it writes reaches `recordTransition` like the other rows.
 const writeBlockedTask = mock(async (_a: unknown) => ({}));
@@ -100,6 +104,8 @@ type Review = {
   findings?: unknown[];
   diffFingerprint?: string | null;
   followUp?: unknown;
+  unknownReason?: string;
+  unavailableRisk?: unknown;
 };
 const review = mock(
   async (_p: unknown): Promise<Review> => ({
@@ -185,6 +191,7 @@ beforeEach(() => {
 export {
   state,
   taskFindUnique,
+  sessionFindFirst,
   review,
   repair,
   recordTransition,

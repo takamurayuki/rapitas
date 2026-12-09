@@ -39,11 +39,15 @@
     },
     "verifyReview": {
       "pending": "Diff review",
-      "checking": "Final checks",
+      "checking": "Preparing the PR",
       "held": "Diff review on hold",
-      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to the final checks",
-      "checkingTooltip": "The diff review passed. The machine checks (lint, types, tests) and the develop sync are running; the PR opens when all pass",
-      "heldTooltip": "The diff review stopped it; waiting for a person's decision"
+      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to preparing the PR",
+      "checkingTooltip": "The diff review passed. Running the automated checks (lint, type check, tests)",
+      "heldTooltip": "The diff review stopped it; waiting for a person's decision",
+      "syncing": "Preparing the PR",
+      "syncingTooltip": "Merging the latest develop and checking the merged code again",
+      "publishing": "Creating the PR",
+      "publishingTooltip": "Pushing the branch and opening the PR"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -65,6 +69,23 @@
       },
       "parallel": "{count} running in parallel"
     },
-    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards.",
+    "verifyStop": {
+      "stopped": "Stopped at {stage}: {reason}",
+      "interrupted": "Cut off during {stage}",
+      "noReason": "no reason recorded",
+      "stage": {
+        "diff_review": "diff review",
+        "pre_save_check": "the pre-save check",
+        "local_commit": "commit",
+        "harness_sync": "harness sync",
+        "verification_gate": "the pre-completion checks",
+        "base_sync": "the develop sync",
+        "base_sync_gate": "the checks after the sync",
+        "reverification_gate": "the re-check",
+        "push": "push",
+        "pr_creation": "PR creation"
+      }
+    }
   }
 }

@@ -18,6 +18,7 @@ import { askJuror, jurorIsRested } from './juror-call';
 import type { JurorSpec } from './jury-panel';
 import { mapJurors } from './juror-scheduling';
 import { askVerifier, buildVerifierPrompt } from './verifier-seat';
+import { collectVerifierMaterial } from './verifier-material/collect-verifier-material';
 import { compareReviewers, composeTwoSeatResult, type SeatedJuror } from './two-seat-review';
 import { runWithLightSeatPolicy, type LightSeatDiff } from './light-seat/light-seat-run';
 import { startCandidateShadow } from './candidate-shadow/candidate-shadow-run';
@@ -31,6 +32,9 @@ export interface VerifierInputs {
   acceptanceCriteria: string[];
   planContent: string;
   diffText: string;
+  /** Source of the verifier's code excerpts; without it none are collected. */
+  worktreePath?: string;
+  changedFiles?: string[];
 }
 
 /** The composed result plus which seats were planned (verifier only when needed) and actually asked. */
@@ -249,10 +253,13 @@ async function askSeats(
     };
   }
 
+  // Collected only now: the disputed findings decide what has to be read.
+  const { disputed } = comparison;
+  const material = await collectVerifierMaterial({ ...inputs, disputed });
   const answer = await askVerifier(
     verifier,
-    buildVerifierPrompt({ ...inputs, disputed: comparison.disputed }),
-    comparison.disputed.length,
+    buildVerifierPrompt({ ...inputs, disputed, material }),
+    disputed.length,
   );
   const verifierSeat = seated(verifier, {
     provider: verifier.provider,

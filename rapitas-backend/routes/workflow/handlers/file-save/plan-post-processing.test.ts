@@ -8,8 +8,20 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 const taskUpdates: Array<Record<string, unknown>> = [];
-let taskRow: { forbiddenChangeOverride: boolean } | null = { forbiddenChangeOverride: false };
+type TaskRow = { forbiddenChangeOverride: boolean; deliverable?: string; parentId?: number | null };
+let taskRow: TaskRow | null = { forbiddenChangeOverride: false };
 let savedPlan: string | null = null;
+
+// `config` is mocked too: the declaration reader imports prisma from the barrel.
+let declarationFails = false;
+mock.module('../../../../config', () => ({
+  prisma: {
+    task: {
+      findUnique: () =>
+        declarationFails ? Promise.reject(new Error('db down')) : Promise.resolve(taskRow),
+    },
+  },
+}));
 
 mock.module('../../../../config/database', () => ({
   prisma: {
@@ -77,6 +89,7 @@ mock.module('../../../../services/workflow/task-fit/task-fit-plan-split', () => 
 }));
 
 const { runPlanPostProcessing } = await import('./plan-post-processing');
+const { resolvePlanHumanHold } = await import('../../../../services/workflow/plan-human-hold');
 
 beforeEach(() => {
   taskUpdates.length = 0;
@@ -86,6 +99,7 @@ beforeEach(() => {
   splitEnabled = false;
   taskRow = { forbiddenChangeOverride: false };
   savedPlan = null;
+  declarationFails = false;
 });
 
 const baseParams = {
@@ -191,6 +205,49 @@ describe('runPlanPostProcessing — 行番号付きの引用だけのplan（task
 
     expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
     expect(recorded).toHaveLength(0);
+  });
+});
+
+describe('runPlanPostProcessing — 報告が成果物のタスク（task 1869）', () => {
+  const CITED = 'rapitas-backend/prisma/schema/workflow.prisma';
+  const IN_SECTION = 'rapitas-backend/prisma/schema/pause.prisma';
+  const plan = (section: string) =>
+    `## 既存機能チェック\n\n\`${CITED}\`\n\n## 変更予定ファイル\n\n${section}\n`;
+
+  beforeEach(() => {
+    taskRow = { forbiddenChangeOverride: false, deliverable: 'report', parentId: null };
+  });
+
+  test('report: 節の外の出典は自動承認へ進む', async () => {
+    savedPlan = plan('なし');
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).toHaveBeenCalledTimes(1);
+    expect(recorded).toHaveLength(0);
+  });
+
+  test('report: 節のスキーマは保存時に記録する', async () => {
+    savedPlan = plan(`- \`${IN_SECTION}\``);
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_blocked_forbidden_change']);
+    expect(recorded[0]?.metadata).toEqual({ declaredSchemaFiles: [IN_SECTION] });
+  });
+
+  test('report: 節の外の出典では人の保留にならない', async () => {
+    savedPlan = plan('なし');
+
+    expect(await resolvePlanHumanHold(1869)).toBeNull();
+  });
+
+  test('report: 宣言を読めなければ保存時も保留を記録する', async () => {
+    declarationFails = true;
+    savedPlan = plan('なし');
+    await runPlanPostProcessing({ ...baseParams, content: savedPlan });
+
+    expect(maybeAutoApprovePlan).not.toHaveBeenCalled();
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_blocked_forbidden_change']);
   });
 });
 

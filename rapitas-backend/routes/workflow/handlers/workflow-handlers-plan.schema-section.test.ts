@@ -100,9 +100,11 @@ const afterFence = (...fence: string[]) =>
     '\n',
   );
 
-function approve(plan: string) {
+function approve(plan: string, declaration?: { deliverable: string; parentId: null }) {
   planContentForApproval = plan;
   mockFindUnique.mockResolvedValueOnce({ id: 1, workflowStatus: 'plan_created' });
+  // The declaration read follows the workflow-state read.
+  if (declaration) mockFindUnique.mockResolvedValueOnce(declaration);
   return handleApprovePlan({
     params: { taskId: '1' },
     body: { approved: true },
@@ -182,5 +184,43 @@ describe('handleApprovePlan — schema check without a declaration (task 1764)',
       '## 完了条件\n\n- [ ] 対象テストが通る\n',
     ].join('\n');
     await expectApprovedWithoutOverride(plan);
+  });
+});
+
+describe('handleApprovePlan — report deliverable (task 1869)', () => {
+  const report = { deliverable: 'report', parentId: null };
+  const cite = `## 既存機能チェック\n\n\`${SCHEMA}\`\n\n`;
+
+  test('report: 節の外の出典は上書きなしで承認できる', async () => {
+    const plan = `${cite}## 変更予定ファイル\n\nなし\n`;
+    expect(await approve(plan, report)).toMatchObject({ success: true });
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.not.objectContaining({ forbiddenChangeOverride: true }),
+      }),
+    );
+  });
+
+  test('report: 節のスキーマは上書きを要求する', async () => {
+    await expect(approve(cite + changed(SCHEMA), report)).rejects.toThrow(
+      /overrideForbiddenChange/,
+    );
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  test('report: 宣言を読めなければ上書きを要求する', async () => {
+    planContentForApproval = `${cite}## 変更予定ファイル\n\nなし\n`;
+    mockFindUnique
+      .mockResolvedValueOnce({ id: 1, workflowStatus: 'plan_created' })
+      .mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      handleApprovePlan({
+        params: { taskId: '1' },
+        body: { approved: true },
+        headers: { 'x-rapitas-source': 'ui' },
+        set: { status: 200 },
+      }),
+    ).rejects.toThrow(/overrideForbiddenChange/);
+    expect(mockUpdate).not.toHaveBeenCalled();
   });
 });

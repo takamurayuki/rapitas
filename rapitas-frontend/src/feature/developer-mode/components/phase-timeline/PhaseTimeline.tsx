@@ -272,6 +272,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
           onMatchCount={handleMatchCount}
           isLive={paneIsLive === true}
           liveLogLines={paneIsLive ? liveTail : null}
+          verifyTaskId={selectedPhase === 'verify' ? taskId : null}
           scrollControlsRef={scrollControls}
           onScrollPosition={handleScrollPosition}
         />

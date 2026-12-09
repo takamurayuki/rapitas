@@ -7,6 +7,7 @@
  */
 import { CheckCircle2, Circle, Hourglass } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { isPastDiffReview } from '@/components/workflow/viewer/verify-review';
 import type { ProgressStepState, ProgressView } from './auto-run-progress.utils';
 
 const STEP_TEXT: Record<ProgressStepState, string> = {
@@ -42,6 +43,7 @@ function StepIcon({ state }: { state: ProgressStepState }) {
  */
 export function AutoRunPhaseSteps({ view }: { view: ProgressView }) {
   const t = useTranslations('autoRun');
+  const afterReview = isPastDiffReview(view.review);
   return (
     <>
       <ol className="flex items-center gap-1.5">
@@ -56,7 +58,7 @@ export function AutoRunPhaseSteps({ view }: { view: ProgressView }) {
               className={`inline-flex items-center gap-1 text-xs whitespace-nowrap ${STEP_TEXT[state]}`}
             >
               <StepIcon state={state} />
-              {step === 'verify' && view.review
+              {step === 'verify' && view.review && !afterReview
                 ? t(`verifyReview.${view.review}`)
                 : state === 'waiting' && view.waitingFor === 'approval'
                   ? t('awaitingApproval')
@@ -65,6 +67,18 @@ export function AutoRunPhaseSteps({ view }: { view: ProgressView }) {
           </li>
         ))}
       </ol>
+
+      {/* Every step is checked by now; this says what the task still does (2026-12-08). */}
+      {afterReview && view.review && (
+        <span
+          data-testid="post-verify-stage"
+          title={t(`verifyReview.${view.review}Tooltip`)}
+          className="inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap text-zinc-900 dark:text-zinc-50"
+        >
+          <StepIcon state="current" />
+          {t(`verifyReview.${view.review}`)}
+        </span>
+      )}
 
       {view.waitingFor === 'answer' && (
         <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400">

@@ -6,6 +6,7 @@
  * split directive). Does not build contexts for other roles.
  */
 import { plannerInterleavingGuidance } from './planner-interleaving-guidance';
+import { buildReportBodySection } from './report-deliverable/report-body';
 import { plannerBoundaryGuidance } from './boundary-conditions-guidance';
 import { plannerEntryPointGuidance } from './entry-point-guidance';
 import { plannerRedEvidenceGuidance } from './red-evidence-guidance';
@@ -167,6 +168,8 @@ ${decisions}`;
   if (plannerPlaybook) {
     ctx += `\n\n${plannerPlaybook}`;
   }
+  const report = await buildReportBodySection(taskId, language);
+  if (report) ctx += `\n\n${report}`;
   if (research) {
     ctx += `\n\n${texts.researchHeader}\n\n${research}`;
   }

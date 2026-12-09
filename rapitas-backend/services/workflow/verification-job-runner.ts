@@ -199,6 +199,8 @@ export async function runVerificationGateAndRecord(
       selfReview,
       checkTiming: snapshotCheckTiming(timing),
       environmentId: environmentBefore === environmentAfter ? environmentBefore : null,
+      // Start-time criteria: the claim template numbers what this run measured.
+      acceptanceCriteria: cacheInputsBefore.acceptanceCriteria ?? [],
     };
     await recordJobFinish(taskId, runId, recorded);
     lease?.publish({ runId, result, recorded });

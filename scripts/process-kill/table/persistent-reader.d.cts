@@ -61,6 +61,7 @@ export function readWithReader(
   request: ReaderRequest,
   legacy: (remainingMs: number) => Promise<{ body: string; pid?: number }>,
   timeoutMs: number,
+  opts?: { identity?: boolean },
 ): Promise<ReaderOutput>;
 export function shutdownPersistentReader(): void;
 export function resetPersistentReader(): void;

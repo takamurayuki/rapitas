@@ -88,8 +88,9 @@ export const TASK_TOOL_DEFINITIONS: MCPTool[] = [
         taskId: { type: 'string', description: 'Task ID' },
         fileType: {
           type: 'string',
-          description: 'File type',
-          enum: ['research', 'plan', 'verify', 'question'],
+          description:
+            'File type. report is the deliverable body of a deliverable=report task; each save replaces the whole body.',
+          enum: ['research', 'plan', 'verify', 'question', 'report'],
         },
         content: { type: 'string', description: 'File content in markdown' },
       },

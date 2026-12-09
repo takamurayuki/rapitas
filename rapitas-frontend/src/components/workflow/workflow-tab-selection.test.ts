@@ -192,3 +192,35 @@ describe('selectWorkflowTabs — implement tab once an implementer ran (task 173
     }
   });
 });
+
+describe('selectWorkflowTabs — report tab (task 1868)', () => {
+  const t = ((key: string) => key) as unknown as Parameters<typeof getWorkflowTabs>[1];
+  const shown = (mode: string, report: boolean | undefined, workflowDisabled = false) =>
+    ids(
+      selectWorkflowTabs(getWorkflowTabs(mode, t), {
+        workflowDisabled,
+        hasPendingQuestion: false,
+        tabHasContent: report === undefined ? undefined : { report },
+      }),
+    ).includes('report');
+
+  it.each(['lightweight', 'standard', 'comprehensive'])(
+    'shows the report tab only when there is a body (%s)',
+    (mode) => {
+      expect(shown(mode, true)).toBe(true);
+      expect(shown(mode, false)).toBe(false);
+      expect(shown(mode, undefined)).toBe(false);
+    },
+  );
+
+  it('hides the report tab for blank content', () => {
+    // The viewer reports a blank body as no content.
+    expect(shown('comprehensive', true)).toBe(true);
+    expect(shown('comprehensive', false)).toBe(false);
+    expect(shown('comprehensive', false, true)).toBe(false);
+  });
+
+  it('keeps a saved report on a workflow-disabled task', () => {
+    expect(shown('comprehensive', true, true)).toBe(true);
+  });
+});

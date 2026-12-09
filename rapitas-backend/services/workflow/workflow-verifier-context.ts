@@ -25,6 +25,8 @@ import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
 import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 import { buildGroundTruthBlock } from './verifier-ground-truth';
+import { buildReportBodySection } from './report-deliverable/report-body';
+import { claimTemplateGapSection } from './verifier-claim-template-section';
 import { PromptSections } from './resume-prompt/prompt-sections';
 import { buildDiffSubstitute } from './resume-prompt/resume-prompt-body';
 
@@ -126,6 +128,8 @@ Preserve command exit codes before formatting output: piping a command into tail
   if (plan) {
     ctx += sections.add('plan', `\n\n${texts.planHeader}\n\n${plan}`);
   }
+  const report = await buildReportBodySection(taskId, language);
+  if (report) ctx += sections.add('reportBody', `\n\n${report}`);
   // Append the branch diff so the verifier reviews ACTUAL changes, using the
   // agent's worktree and getDiff's merge-base. (The old `git diff HEAD~1` at
   // process.cwd() was wrong: it diffed the main checkout, not the worktree,
@@ -195,6 +199,12 @@ Preserve command exit codes before formatting output: piping a command into tail
     if (groundTruthBlock) {
       ctx += sections.add('groundTruth', `\n\n${groundTruthBlock}`, { policy: 'always' });
     }
+  }
+  // The claim block is required, so say why no template came with this context.
+  if (!groundTruthBlock) {
+    const kind = diffSession?.worktreePath ? 'measurement-failed' : 'no-worktree';
+    const gap = claimTemplateGapSection(language, { kind });
+    ctx += sections.add('claimTemplate', `\n\n${gap}`, { policy: 'always' });
   }
   // Lightweight workflow has no plan.md — verify against the task/research
   // requirements instead of a plan checklist that doesn't exist.

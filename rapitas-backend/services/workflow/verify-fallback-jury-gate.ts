@@ -32,6 +32,10 @@ import {
 } from './jury-review-run';
 import { completionSeats } from './jury-completion-seats';
 import { applyFallbackFail } from './verify-fallback-jury-fail';
+import { recordUnreviewedStage, traceVerifyStage } from './verify-stage/stage-recorder';
+import { cliDiffReviewEnd, diffReviewGap } from './verify-stage/stage-ends';
+import type { StageEnd } from './verify-stage/stage-types';
+import { markVerifyReviewDecided } from './verify-review-stage';
 
 /** Same title shape verify-completion-gate.ts uses to skip the jury for conflict fixes. */
 const CONFLICT_RESOLUTION_TITLE_RE = /^PR #\d+ の競合を解消/;
@@ -96,6 +100,7 @@ async function runGateLocked(params: {
     .findUnique({ where: { id: taskId }, select: { title: true, githubPrId: true } })
     .catch(() => null);
   if (task?.githubPrId != null && CONFLICT_RESOLUTION_TITLE_RE.test(task.title ?? '')) {
+    markVerifyReviewDecided(taskId);
     return { stop: false, skipped: 'conflict_resolution' };
   }
 
@@ -115,7 +120,10 @@ async function runGateLocked(params: {
       .catch(() => null);
     worktreePath = s?.worktreePath ?? null;
   }
-  if (!worktreePath) return { stop: false, skipped: 'no_worktree' };
+  if (!worktreePath) {
+    await recordUnreviewedStage(taskId, 'worktree がないためレビューしていません');
+    return { stop: false, skipped: 'no_worktree' };
+  }
 
   // The artifact version is read BEFORE the review: a verify.md saved while
   // the jury runs must not inherit this verdict. Reuse also needs the same
@@ -139,7 +147,10 @@ async function runGateLocked(params: {
           criteriaRevision,
         })))
       : null;
-  if (done?.outcome === 'passed') return { stop: false, skipped: 'already_reviewed' };
+  if (done?.outcome === 'passed') {
+    markVerifyReviewDecided(taskId);
+    return { stop: false, skipped: 'already_reviewed' };
+  }
   if (done?.outcome === 'stopped') {
     // This exact artifact + diff was already rejected and the rejection was
     // acted on; it owns the next step. Report the live status, never commit.
@@ -155,7 +166,14 @@ async function runGateLocked(params: {
   // design 4.5.1); the identifiers the run records are read after the lock.
   return withJuryRun(
     { taskId, source: 'cli_epilogue' },
-    (run) => reviewAndApplyLocked({ ...params, worktreePath }, run),
+    (run) =>
+      traceVerifyStage(
+        taskId,
+        'diff_review',
+        () => reviewAndApplyLocked({ ...params, worktreePath }, run),
+        // A null outcome is a verdict that was discarded as stale.
+        ({ seen, gap }) => cliDiffReviewEnd(seen.outcome, gap),
+      ),
     async () => ({
       stop: true,
       phaseStatus: await liveStatus(taskId, currentWfStatus),
@@ -184,7 +202,7 @@ async function reviewAndApplyLocked(
     sessionId: number;
   },
   run: JuryRunHandle,
-): Promise<{ result: FallbackJuryOutcome; seen: JuryRunSeen }> {
+): Promise<{ result: FallbackJuryOutcome; seen: JuryRunSeen; gap?: StageEnd | null }> {
   const { taskId, currentWfStatus, verifyContent, actor, sessionId, worktreePath } = params;
   const { reviewDiffAdversarially } =
     await import('../agents/verification/adversarial-diff-review');
@@ -251,7 +269,7 @@ async function reviewAndApplyLocked(
   }
   if (!review || review.verdict !== 'fail') {
     await complete('passed', currentWfStatus);
-    return { result: { stop: false }, seen: seen('passed') };
+    return { result: { stop: false }, seen: seen('passed'), gap: diffReviewGap(review) };
   }
 
   // Extracted to verify-fallback-jury-fail.ts (file-size split); unchanged.

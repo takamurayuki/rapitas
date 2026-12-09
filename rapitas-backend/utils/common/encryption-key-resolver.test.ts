@@ -10,6 +10,13 @@ import { closeSync, mkdtempSync, openSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { KEYRING_FD_LIMIT } from './keyring-guard';
+import {
+  RESULT_MARK,
+  readChildResult,
+  spawnChild,
+  type ChildResult,
+  type ChildRun,
+} from '../../tests/helpers/key-resolver-child';
 
 // CRITICAL: route any keychain interaction this file triggers into a
 // throw-away service. Without this override, a test run with no
@@ -28,90 +35,7 @@ const { resolveEncryptionKey, getKeySource, __resetKeyCache } =
 
 const originalKey = process.env.ENCRYPTION_KEY;
 const RESOLVER_PATH = join(import.meta.dir, 'encryption-key-resolver.ts');
-
-/** Prefix of the child's result line; the resolver's log lines share its stdout. */
-const RESULT_MARK = 'RESOLVED_KEY_RESULT ';
-
-/** What a finished child process left behind. */
-interface ChildRun {
-  exitCode: number | null;
-  signal: string | null;
-  stdout: string;
-  stderr: string;
-}
-
-/** Payload of the marked line; `home` is the child's os.homedir(). */
-interface ChildResult {
-  key: string;
-  source: string | null;
-  home?: string;
-}
-
-/**
- * Hide key values before child output reaches a test log.
- *
- * @param text - Text that may carry a key / 鍵を含みうる文字列
- * @returns The text with key values replaced, no lines removed / 鍵の値だけ伏せた文字列
- */
-function redactKeys(text: string): string {
-  return (
-    text
-      // A `key` field cut off mid-value is shorter than 64 digits but still secret.
-      .replace(/("key"\s*:\s*")[0-9a-fA-F]+/g, '$1<redacted-key>')
-      .replace(/[0-9a-fA-F]{64,}/g, '<redacted-key>')
-  );
-}
-
-/**
- * Read the marked result line from a child run. Not the last line: the logger
- * writes asynchronously, so a log line can be flushed after the result.
- *
- * @param run - The finished child process / 終了した子プロセス
- * @returns The payload of the first marked line / 最初の目印の行の内容
- * @throws {Error} On abnormal exit, no marked line, or a marked line that is not
- * JSON; carries both streams, redacted / 異常終了・目印なし・JSON でないとき
- */
-function readChildResult(run: ChildRun): ChildResult {
-  const fail = (reason: string): Error =>
-    new Error(
-      redactKeys(
-        `${reason}\nexitCode: ${run.exitCode}\nsignal: ${run.signal}\n` +
-          `--- stdout ---\n${run.stdout}\n--- stderr ---\n${run.stderr}`,
-      ),
-    );
-  if (run.exitCode !== 0) throw fail('child exited abnormally');
-  const line = run.stdout.split('\n').find((l) => l.startsWith(RESULT_MARK));
-  if (!line) throw fail('no result line in child stdout');
-  try {
-    return JSON.parse(line.slice(RESULT_MARK.length));
-  } catch {
-    // The parser's message is dropped on purpose: it can quote part of the key.
-    throw fail('result line is not JSON');
-  }
-}
-
-/**
- * Run a script in a fresh Bun process and capture both streams.
- *
- * @param script - Source passed to `bun -e` / 子で実行するソース
- * @param env - The child's whole environment / 子の環境変数
- * @returns Exit status and output / 終了状態と出力
- */
-function spawnChild(script: string, env: Record<string, string | undefined>): ChildRun {
-  // NOTE: No exit-code assertion here — it failed without showing the child's
-  // output. readChildResult judges the exit code and reports both streams.
-  const run = Bun.spawnSync([process.execPath, '-e', script], {
-    env,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  return {
-    exitCode: run.exitCode,
-    signal: run.signalCode ?? null,
-    stdout: run.stdout.toString(),
-    stderr: run.stderr.toString(),
-  };
-}
+const LOGGER_PATH = join(import.meta.dir, '..', '..', 'config', 'logger.ts');
 
 /**
  * Resolve the key in a fresh process, so the keyring guard sees that process's
@@ -122,11 +46,16 @@ function spawnChild(script: string, env: Record<string, string | undefined>): Ch
  * @returns The child's result and the home it was given / 子の結果と渡したホーム
  * @throws {Error} When the child's result cannot be read / 子の結果が読めないとき
  */
-function resolveInFreshProcess(envKey: string | undefined): ChildResult & { isolatedHome: string } {
+function resolveInFreshProcess(
+  envKey: string | undefined,
+): ChildResult & { isolatedHome: string; otherLines: number } {
   // The leading newline keeps the mark at the start of a line even after unterminated output.
   const script = `const { resolveEncryptionKey, getKeySource } = await import(${JSON.stringify(RESOLVER_PATH)});
 const { writeSync } = await import('fs');
 const { homedir } = await import('os');
+const { createLogger } = await import(${JSON.stringify(LOGGER_PATH)});
+// The resolver logs only on some paths; this line makes every run exercise the shared stdout.
+createLogger('key-resolver-child').info('resolving');
 const key = resolveEncryptionKey();
 const result = { key, source: getKeySource(), home: homedir() };
 writeSync(1, '\\n' + ${JSON.stringify(RESULT_MARK)} + JSON.stringify(result) + '\\n');`;
@@ -137,6 +66,8 @@ writeSync(1, '\\n' + ${JSON.stringify(RESULT_MARK)} + JSON.stringify(result) + '
     USERPROFILE: isolatedHome,
     RAPITAS_KEYCHAIN_SERVICE: 'rapitas-test',
     ENCRYPTION_KEY: envKey,
+    // The logger writes to stdout asynchronously and can overwrite the result line.
+    LOG_LEVEL: 'silent',
   };
   if (envKey === undefined) delete env.ENCRYPTION_KEY;
   // Reproduces the gate suite's descriptor pressure in this process; the child must not see it.
@@ -145,7 +76,11 @@ writeSync(1, '\\n' + ${JSON.stringify(RESULT_MARK)} + JSON.stringify(result) + '
     if (process.platform === 'linux') {
       for (let i = 0; i < KEYRING_FD_LIMIT; i += 1) held.push(openSync('/dev/null', 'r'));
     }
-    return { ...readChildResult(spawnChild(script, env)), isolatedHome };
+    const run = spawnChild(script, env);
+    const result = readChildResult(run);
+    const lines = run.stdout.split('\n');
+    const otherLines = lines.filter((l) => l && !l.startsWith(RESULT_MARK)).length;
+    return { ...result, isolatedHome, otherLines };
   } finally {
     for (const fd of held) closeSync(fd);
     rmSync(isolatedHome, { recursive: true, force: true });
@@ -216,8 +151,10 @@ describe('resolveEncryptionKey / getKeySource', () => {
   });
 
   test('always resolves to a 64-hex-char key even with no env override', () => {
-    const { key, home, isolatedHome } = resolveInFreshProcess(undefined);
+    const { key, home, isolatedHome, otherLines } = resolveInFreshProcess(undefined);
     expect(/^[0-9a-f]{64}$/.test(key)).toBe(true);
+    // A log line on the same stdout once overwrote the head of the result line (PR #2036 CI).
+    expect(otherLines).toBe(0);
     expect(home).toBe(isolatedHome);
   });
 });

@@ -108,6 +108,12 @@ async function readHistory(
 
 async function record(taskId: number, inputs: Inputs, verdict: JudgeVerdict): Promise<void> {
   const conflicts = verdict.result === 'conflict' ? verdict.conflicts : [];
+  const notes = verdict.notes ?? [];
+  const clip = <T extends { decisionQuote: string; planQuote: string }>(item: T) => ({
+    ...item,
+    decisionQuote: item.decisionQuote.slice(0, 300),
+    planQuote: item.planQuote.slice(0, 300),
+  });
   // 承認と再試行上限の根拠なので、保存失敗を握りつぶさず評価側へ返す。
   await prisma.workflowTransition.create({
     data: {
@@ -125,15 +131,21 @@ async function record(taskId: number, inputs: Inputs, verdict: JudgeVerdict): Pr
           id: d.id,
           source: d.source,
           text: d.text.slice(0, 500),
+          decidedAt: d.decidedAt,
+          ...(d.estimated ? { estimated: true } : {}),
+          ...(d.reason ? { reason: d.reason.slice(0, 500) } : {}),
         })),
-        conflicts: conflicts.map((c) => ({
-          ...c,
-          decisionQuote: c.decisionQuote.slice(0, 300),
-          planQuote: c.planQuote.slice(0, 300),
-        })),
+        conflicts: conflicts.map(clip),
+        ...(notes.length > 0 ? { notes: notes.map(clip) } : {}),
       }),
     },
   });
+  if (notes.length > 0) {
+    log.info(
+      { taskId, notes: notes.map((n) => ({ kind: n.kind, decisionId: n.decisionId })) },
+      '[plan-decision-gate] noted for the approver',
+    );
+  }
 }
 
 // The HTTP save and the CLI epilogue can ask about the same plan at once.

@@ -147,7 +147,7 @@ const TaskCard = memo(function TaskCard({
 
               {task.isProtected && (
                 <span title={t('taskCard.protectedBadge')}>
-                  <Lock size={14} className="text-amber-500 dark:text-amber-400 shrink-0" />
+                  <Lock size={14} className="text-zinc-400 dark:text-zinc-500 shrink-0" />
                 </span>
               )}
 

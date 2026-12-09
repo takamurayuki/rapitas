@@ -10,6 +10,7 @@ import type { LogTranslate } from '../log-pattern-rules';
 import { getLifecyclePatterns } from './lifecycle-patterns';
 import { getToolPatterns } from './tool-patterns';
 import { getStatusPatterns } from './status-patterns';
+import { getVerifyStagePatterns } from './verify-stage-patterns';
 import type { LogPatternRule } from './types';
 
 /**
@@ -20,7 +21,13 @@ import type { LogPatternRule } from './types';
  * @returns Ordered classification rules (most specific first). / 分類ルール（詳細な順）
  */
 export function getLogPatterns(t: LogTranslate): LogPatternRule[] {
-  return [...getLifecyclePatterns(t), ...getToolPatterns(t), ...getStatusPatterns(t)];
+  return [
+    // First: a stage reason is free text that the broader rules would claim.
+    ...getVerifyStagePatterns(t),
+    ...getLifecyclePatterns(t),
+    ...getToolPatterns(t),
+    ...getStatusPatterns(t),
+  ];
 }
 
 export { HIDDEN_PATTERNS } from './hidden-patterns';

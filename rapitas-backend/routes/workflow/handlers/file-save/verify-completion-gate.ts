@@ -22,6 +22,7 @@ import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier
 import type { ResolutionBaseline } from '../../../../services/workflow/publish/override/resolution-baseline';
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
+import { resolveReportVerdict } from '../../../../services/workflow/report-deliverable/report-declaration';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -124,12 +125,24 @@ export async function runVerifyCompletionGate(params: {
     // empty for the autonomous pipeline) — see resolvePreferredBaseBranch's
     // doc comment. This call site was missed when the other five were fixed.
     preferredBaseBranchForVerify = await resolvePreferredBaseBranch(taskId);
-    const completionGate = await evaluateCompletionGate(
-      gateSession?.worktreePath ?? null,
-      savedContent,
-      preferredBaseBranchForVerify,
+    // Task 1866: a declared report owes no code change, and must not carry one.
+    // `unknown` and `not_declared` are judged as before.
+    const report = await resolveReportVerdict(
       taskId,
+      gateSession?.worktreePath ?? null,
+      preferredBaseBranchForVerify,
     );
+    const completionGate =
+      report.kind === 'exempt'
+        ? { allow: true, reason: 'report_without_changes' }
+        : report.kind === 'violation'
+          ? { allow: false, reason: 'report_declared_with_changes' }
+          : await evaluateCompletionGate(
+              gateSession?.worktreePath ?? null,
+              savedContent,
+              preferredBaseBranchForVerify,
+              taskId,
+            );
     if (!completionGate.allow) {
       verifyGateBlocked = true;
       // Repeated empty diffs are not evidence that the requirements are met.
@@ -139,7 +152,7 @@ export async function runVerifyCompletionGate(params: {
       await blockReviewedEmptyDiff(prisma, receipt, completionGate.reason, VERIFY_REVIEW_STATUS);
       log.warn(
         { taskId, reason: completionGate.reason },
-        '[Workflow] verify passed but no code changes and no justification — blocking until implementation or explicit justification is provided',
+        '[Workflow] verify passed but the diff does not match the deliverable — blocking',
       );
     }
   }

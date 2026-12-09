@@ -34,6 +34,7 @@ import {
 import { PromptSections } from './resume-prompt/prompt-sections';
 import { implementerBoundarySection } from './boundary-conditions-guidance';
 import { implementerEntryPointSection } from './entry-point-guidance';
+import { buildReportBodySection } from './report-deliverable/report-body';
 
 export {
   buildDependencyChangeGuidance,
@@ -168,6 +169,8 @@ export async function buildImplementerContext(
   if (question) {
     ctx += sections.add('question', `\n\n${texts.reviewHeader}\n\n${question}`);
   }
+  const report = await buildReportBodySection(taskId, language);
+  if (report) ctx += sections.add('reportBody', `\n\n${report}`);
   const feedbackBody = verifyFeedback
     ? budgetSection(budgetMode, 'implementer.verifyFeedback', verifyFeedback)
     : verifyFeedback;

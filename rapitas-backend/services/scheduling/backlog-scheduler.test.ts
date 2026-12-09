@@ -231,3 +231,38 @@ describe('pickDueJob — 同時発火によるイベントループ停止の回�
     expect(pickDueJob(schedules, at(6), () => false).start).toBeNull();
   });
 });
+
+describe('bounce_weekly registration', () => {
+  // 2024-01-14 is a Sunday, 2024-01-15 a Monday.
+  const schedule = () =>
+    makeSchedule({
+      kind: 'bounce_weekly',
+      ...DEFAULTS.bounce_weekly,
+      lastRunAt: new Date(2024, 0, 14, 7, 5, 0),
+    });
+
+  it('is a daily job at 7:00 with a label', () => {
+    expect(BACKLOG_JOB_KINDS).toContain('bounce_weekly');
+    expect(normalizeJobKind('bounce_weekly')).toBe('bounce_weekly');
+    expect(DEFAULTS.bounce_weekly).toEqual({
+      enabled: true,
+      frequency: 'daily',
+      hour: 7,
+      weekday: 1,
+    });
+    expect(BACKLOG_JOB_LABELS.bounce_weekly).toBe('差し戻し週次レポート');
+  });
+
+  it('bounce_weekly is due on Monday at 7:00', () => {
+    expect(isJobDue(schedule(), new Date(2024, 0, 15, 6, 59, 0))).toBe(false);
+    expect(isJobDue(schedule(), new Date(2024, 0, 15, 7, 0, 0))).toBe(true);
+  });
+
+  it('is still picked up on Monday after a manual run on Sunday night', () => {
+    const ran = { ...schedule(), lastRunAt: new Date(2024, 0, 14, 23, 59, 0) };
+
+    expect(pickDueJob([ran], new Date(2024, 0, 15, 7, 0, 0), () => false).start?.kind).toBe(
+      'bounce_weekly',
+    );
+  });
+});

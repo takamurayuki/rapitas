@@ -688,6 +688,8 @@
           "restart_wait": "Restart wait",
           "preparing": "Getting ready to start",
           "between_phases": "Moving to the next phase",
+          "post_save": "Final checks",
+          "post_save_review": "Diff review",
           "awaiting_approval": "Awaiting approval",
           "dispatch_pending": "Checking before start",
           "unknown": "Reason unknown"
@@ -697,6 +699,8 @@
           "restart_wait": "The backend is waiting to restart so merged changes take effect, and no new work starts until it does. The tasks in brackets are running tasks the restart waits for; this task does not depend on them. It starts after they finish and the restart completes",
           "preparing": "It has a slot and is getting ready before the agent starts (workspace setup, checks run ahead)",
           "between_phases": "The agent's work is done; checks, the commit and the PR are moving it to the next phase",
+          "post_save": "The diff review passed. The commit, the runtime checks, the develop sync and the PR are in progress",
+          "post_save_review": "Another model is reading the change's diff; a pass moves on to the final checks",
           "awaiting_approval": "Waiting for the plan to be approved",
           "dispatch_pending": "Picked, but not in a slot yet. Checking that its work does not collide with running tasks",
           "unknown": "Could not determine why it has not started"
@@ -2660,6 +2664,8 @@
     "qaTab": "Q&A",
     "planTab": "Plan",
     "implementTab": "Implementation",
+    "reportTab": "Report",
+    "reportEmpty": "The report body appears here once the agent saves it",
     "verifyTab": "Verify",
     "researchEmpty": "AI agent will generate research.md when research is executed",
     "questionEmpty": "AI agent will generate question.md if there are unclear points",
@@ -2820,7 +2826,10 @@
         "verifyPrNotCreated": "Verify passed but no PR was created. Check the GitHub integration and for missing commits.",
         "verifyValidationFailed": "The verify content was self-contradictory or incomplete and hit the auto-repair limit. Check verify.md.",
         "verifyNoChanges": "Verify passed but no code changes were detected from the implementation.",
-        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked."
+        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked.",
+        "ciRepairStalePrMerged": "The PR is already merged, so the queued CI repair was cancelled. Check the result.",
+        "ciRepairStaleHeadChanged": "The PR head changed and its checks passed while the CI repair waited, so the repair was cancelled. Review the unverified changes.",
+        "ciRepairStaleUnconfirmed": "The PR state could not be confirmed for 60 minutes, so the queued CI repair was cancelled. Check the PR."
       },
       "verifyDone": "Verified"
     },
@@ -2958,7 +2967,9 @@
           "awaiting": {
             "jury_unavailable_high_risk": "The review could not run and the change is high-risk; waiting for a human decision",
             "unresolved_dispute": "A serious dispute could not be decided; waiting for a human decision",
-            "ineligible_verifier": "The verify verdict came from a model that may not review (not allowed by the tier table, or below the implementer), or the model that actually ran could not be confirmed from the run record, so it is not counted as a verification; waiting for a human decision"
+            "ineligible_verifier": "The verify verdict came from a model that may not review (not allowed by the tier table, or below the implementer), or the model that actually ran could not be confirmed from the run record, so it is not counted as a verification; waiting for a human decision",
+            "jury_wait_unresolved_findings": "The reviewers are not answering while the previous review still has open findings; retrying for up to 30 minutes",
+            "jury_wait_expired": "The reviewers did not answer for 30 minutes, so nobody has re-checked the previous findings; waiting for a human decision"
           }
         },
         "reviewHold": {
@@ -3623,6 +3634,14 @@
       "question_auto_answered": {
         "title": "Auto-adopted the recommended answer",
         "message": "Auto-adopted the recommendation '{recommendedLabel}' for task \"{taskTitle}\"'s question ({elapsedMinutes} min unanswered). Correct the criteria and re-run if you want a different answer."
+      },
+      "question_held": {
+        "title": "Held a task whose question has no answer",
+        "message": "Task \"{taskTitle}\"'s question has been unanswered for {minutes} min and has no option to choose, so the task is held ({reasonLabelEn}). Answering returns it to auto-run."
+      },
+      "question_timeout_waiting": {
+        "title": "A question is waiting for a human answer",
+        "message": "Task \"{taskTitle}\"'s question has been unanswered for {minutes} min. It is not adopted automatically ({reasonLabelEn})."
       },
       "pomodoro_completed": {
         "title": "Pomodoro complete",
@@ -4487,11 +4506,15 @@
     },
     "verifyReview": {
       "pending": "Diff review",
-      "checking": "Final checks",
+      "checking": "Preparing the PR",
       "held": "Diff review on hold",
-      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to the final checks",
-      "checkingTooltip": "The diff review passed. The machine checks (lint, types, tests) and the develop sync are running; the PR opens when all pass",
-      "heldTooltip": "The diff review stopped it; waiting for a person's decision"
+      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to preparing the PR",
+      "checkingTooltip": "The diff review passed. Running the automated checks (lint, type check, tests)",
+      "heldTooltip": "The diff review stopped it; waiting for a person's decision",
+      "syncing": "Preparing the PR",
+      "syncingTooltip": "Merging the latest develop and checking the merged code again",
+      "publishing": "Creating the PR",
+      "publishingTooltip": "Pushing the branch and opening the PR"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -4513,7 +4536,24 @@
       },
       "parallel": "{count} running in parallel"
     },
-    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards.",
+    "verifyStop": {
+      "stopped": "Stopped at {stage}: {reason}",
+      "interrupted": "Cut off during {stage}",
+      "noReason": "no reason recorded",
+      "stage": {
+        "diff_review": "diff review",
+        "pre_save_check": "the pre-save check",
+        "local_commit": "commit",
+        "harness_sync": "harness sync",
+        "verification_gate": "the pre-completion checks",
+        "base_sync": "the develop sync",
+        "base_sync_gate": "the checks after the sync",
+        "reverification_gate": "the re-check",
+        "push": "push",
+        "pr_creation": "PR creation"
+      }
+    }
   },
   "quickCapture": {
     "modeIdea": "Idea",
@@ -5599,6 +5639,48 @@
         "todo": "Not started",
         "waiting": "Waiting",
         "success": "Success"
+      },
+      "verifyStage": {
+        "heading": "Running the steps before completion",
+        "started": "Started: {stage}",
+        "ended": "{stage}: {result}",
+        "endedDetail": "{stage}: {result} ({detail})",
+        "endedGate": "{stage}: {result} ({duration}, {gate})",
+        "seconds": "{seconds}s",
+        "minutes": "{minutes}m {seconds}s",
+        "stoppedAt": "Stopped at {stage}: {reason}",
+        "stoppedNoReason": "Stopped at {stage}",
+        "done": "Completed",
+        "checking": "Running pre-completion checks",
+        "cutOff": "Cut off during {stage}",
+        "cutOffReason": "Cut off during {stage}: {reason}",
+        "awaitingCi": "Waiting for CI to pass and the merge",
+        "verifierRunEnded": "Verifier run ended",
+        "name": {
+          "diff_review": "Diff review",
+          "pre_save_check": "Pre-save check",
+          "local_commit": "Commit",
+          "harness_sync": "Harness sync",
+          "verification_gate": "Pre-completion checks",
+          "base_sync": "Syncing develop",
+          "base_sync_gate": "Checks after the sync",
+          "reverification_gate": "Re-check",
+          "push": "Push",
+          "pr_creation": "PR creation"
+        },
+        "result": {
+          "passed": "passed",
+          "failed": "failed",
+          "stopped": "stopped",
+          "held": "held",
+          "skipped": "skipped",
+          "interrupted": "cut off",
+          "unreviewed": "not reviewed"
+        },
+        "gate": {
+          "reused": "reused result",
+          "ran": "ran again"
+        }
       }
     }
   },
@@ -7505,6 +7587,16 @@
       "needsHuman": "Conflicting knowledge: a person needs to decide",
       "omitted": "Evidence omitted for {count} more tasks"
     }
+  },
+  "questionTimeoutSettings": {
+    "toggleLabel": "Move unanswered questions forward",
+    "toggleDescription": "A question still unanswered after the set time takes its recommended option. A question without one holds the task, which returns to auto-run once answered. Questions about protected paths or the schema, and recommendations that need operator work, are not adopted; you are notified once.",
+    "minutesLabel": "Wait for an answer",
+    "minutesDescription": "After this time (5 to 240 minutes) the question is handled as set above.",
+    "minutesSuffix": "min",
+    "envOverride": "RAPITAS_QUESTION_AUTO_ANSWER_MS overrides this with {value} min",
+    "rangeError": "Enter a whole number from {min} to {max} minutes. Not saved",
+    "savingSuffix": "Saving..."
   },
   "rapiDecisionApproval": {
     "approve": "Approve for merge",

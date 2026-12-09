@@ -7,7 +7,13 @@
 import { describe, expect, test } from 'bun:test';
 import { checkNoChangeClaim } from './verify-claim.no-change';
 import { checkVerifyClaim, type MeasuredJob, type VerifyClaim } from './verify-claim';
-import { claimBlock, job, RUN, SHA } from '../../tests/helpers/verify-claim-fixtures';
+import {
+  claimBlock,
+  job,
+  RUN,
+  SHA,
+  ACCEPTED_WITHOUT_SNAPSHOT,
+} from '../../tests/helpers/verify-claim-fixtures';
 
 type Check = NonNullable<MeasuredJob['checks']>[number];
 
@@ -61,7 +67,7 @@ describe('checkNoChangeClaim', () => {
     const notRun = claimBlock({ tests: { ran: false, failed: 0, passed: null } });
     const measured = job({ checks: CHECKS, runId: RUN });
     for (let attempt = 0; attempt < 2; attempt++) {
-      expect(checkVerifyClaim(notRun, measured)).toEqual({ kind: 'accepted' });
+      expect(checkVerifyClaim(notRun, measured)).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
     }
     expect(checkVerifyClaim(notRun, job({ checks: CHECKS, runId: 'another-run' }))).toMatchObject({
       code: 'run-id-mismatch',

@@ -244,10 +244,10 @@ export async function reconcileOnce(): Promise<{
       const { healOrphanedQuestionPause } = await import('./workflow-reconciler-question-pause');
       return healOrphanedQuestionPause(nowMs);
     });
-    // Auto-adopt a stale question's recommended option once it has sat
-    // unattended past RAPITAS_QUESTION_AUTO_ANSWER_MS (default 60m) — an
-    // absent operator (nights, incident response) must not stall a task
-    // indefinitely at awaiting_question.
+    // Adopt (or hold / notify once) a question unanswered past the wait set on
+    // the settings screen (default 15m; RAPITAS_QUESTION_AUTO_ANSWER_MS wins) —
+    // an absent operator must not stall a task at awaiting_question (task
+    // 1654). Holds are lifted here too once their question is resolved.
     const questionAutoAnswered = await runHealPass('healStaleQuestionAutoAnswer', async () => {
       const { healStaleQuestionAutoAnswer } =
         await import('./workflow-reconciler-question-auto-answer');

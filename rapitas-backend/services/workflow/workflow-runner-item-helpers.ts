@@ -22,6 +22,12 @@ import type { TaskWorkflowState } from '../task/task-resolver';
 
 const log = createLogger('workflow-runner');
 
+/** A plan only a person can decide on. */
+export type BlockedPlan = Extract<
+  import('./plan-decision').PlanDecisionEvaluation,
+  { status: 'conflict' | 'unjudged' }
+>;
+
 // Upper bound for the per-phase role lookup used to pick the timeout backstop
 // (task 546). This is NOT an agent/phase timeout value — it only caps how long
 // the runner waits for the (normally memory-cached) mode-config read before
@@ -89,9 +95,13 @@ export async function resolvePhaseTimeoutMs(
  * plan-human-hold) is recorded and answers false.
  *
  * @param taskId - Task sitting at plan_created. / plan_created のタスクID
+ * @param onBlocked - Called when only a person can decide (conflict/unjudged). / 質問が要るとき
  * @returns true when the plan should auto-approve. / 自動承認すべきなら true
  */
-export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
+export async function shouldAutoApprovePlan(
+  taskId: number,
+  onBlocked?: (evaluation: BlockedPlan) => void,
+): Promise<boolean> {
   const taskForApproval = await resolveTaskForPlanApproval(taskId);
   const userSettings = await prisma.userSettings.findFirst();
   const isSubtask = taskForApproval?.parentId != null;
@@ -107,10 +117,11 @@ export async function shouldAutoApprovePlan(taskId: number): Promise<boolean> {
     await recordPlanHumanHold(taskId, hold);
     return false;
   }
-  // NOTE: Evaluate only, never ask: the runner writes waiting_approval right after
-  // this, so the question is left to maybeAutoApprovePlan (reconciler heal).
+  // Evaluate only; the caller asks, before it writes any waiting_approval (task 1870).
   const { evaluatePlanDecisions } = await import('./plan-decision');
-  return (await evaluatePlanDecisions(taskId)).status === 'pass';
+  const evaluation = await evaluatePlanDecisions(taskId);
+  if (evaluation.status === 'conflict' || evaluation.status === 'unjudged') onBlocked?.(evaluation);
+  return evaluation.status === 'pass';
 }
 
 /**
