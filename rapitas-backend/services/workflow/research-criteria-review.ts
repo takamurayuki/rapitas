@@ -32,7 +32,12 @@ import { recordTransition } from './transition-recorder';
 import { notifyIntakeQuestionPending } from '../communication/notification-service';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
 import { parseSpecArray } from '../intake/spec-quality-checker';
-import { extractResearchCriteriaReview, type CriteriaReview } from './criteria-review';
+import {
+  CRITERIA_REVIEWED_CAUSE,
+  extractResearchCriteriaReview,
+  reviewWording,
+  type CriteriaReview,
+} from './criteria-review';
 import { listOpenItems } from './mode-escalation';
 import { reviewQuestion, taskFitOnlyQuestion } from './research-criteria-question';
 import { adoptChosenRewrite } from './research-criteria-adopt';
@@ -57,7 +62,7 @@ const log = createLogger('research-criteria-review');
 
 /** Transition causes this records. */
 export const RESEARCH_CRITERIA_CAUSES = {
-  reviewed: 'criteria_reviewed',
+  reviewed: CRITERIA_REVIEWED_CAUSE,
   adopted: 'criteria_review_adopted',
   question: 'criteria_review_question',
 } as const;
@@ -101,6 +106,8 @@ export async function settleCriteriaFromResearch(
       await record(taskId, RESEARCH_CRITERIA_CAUSES.reviewed, {
         verdict: review.verdict,
         findings: review.findings.map((f) => ({ index: f.index, kind: f.kind })),
+        // #1891: read back by a split to put its parts in the settled wording.
+        ...reviewWording(criteria, review),
       });
     } else if (criteria.length > 0) {
       log.info({ taskId }, '[research-criteria] research.md carries no criteria review');
