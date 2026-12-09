@@ -75,6 +75,10 @@ const HALT_SIDE_CAUSES = new Set([
   'wall_clock_timeout',
   'wall_clock_streak_reset',
   'wall_clock_repeat_halted',
+  // NOTE: Task 1860's preparation overrun records, same-status rows for the same reason.
+  'preparation_timeout',
+  'preparation_streak_reset',
+  'preparation_repeat_halted',
 ]);
 
 /**

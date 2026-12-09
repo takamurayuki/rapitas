@@ -133,6 +133,14 @@ function harness() {
   return { calls, settle, fail, throwError };
 }
 
+// Absent on the base commit (see the file header), hence the guarded import.
+const phaseClock = await import('./phase-clock-signal').catch(() => null);
+/** A verifier that started (task 1860: the phase limit counts from there) and never ends. */
+function startedAndHung(taskId: number): Promise<never> {
+  phaseClock?.notifyAgentStarting(taskId);
+  return new Promise<never>(() => {});
+}
+
 /** Race timers on a hand-advanced clock counted in minutes. */
 function minuteClock() {
   let now = 0;
@@ -218,7 +226,7 @@ describe('two timeouts in a row halt the task, per role', () => {
     const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
     const race = raceWorkflowAdvance as (...args: unknown[]) => Promise<unknown>;
     for (let run = 0; run < 2; run++) {
-      const hung = { advanceWorkflow: () => new Promise<never>(() => {}) };
+      const hung = { advanceWorkflow: startedAndHung };
       const error = await race(hung, 1, 5, { phase: 'in_progress' }).catch((err: Error) => err);
       expect(error).toBeInstanceOf(Error);
       await throwError('in_progress', (error as Error).message);
@@ -235,7 +243,7 @@ describe('two timeouts in a row halt the task, per role', () => {
       const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
       const race = raceWorkflowAdvance as (...args: unknown[]) => Promise<object>;
       const clock = minuteClock();
-      const hung = { advanceWorkflow: () => new Promise<never>(() => {}) };
+      const hung = { advanceWorkflow: startedAndHung };
       const outcome = race(hung, 1, 30 * 60_000, { phase: 'in_progress', timers: clock.timers })
         // What the runner does with each end of the race.
         .then(
