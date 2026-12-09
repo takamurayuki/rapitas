@@ -4,7 +4,7 @@
  * VerifyStageNotice
  *
  * Names the post-verify stage a task stopped in, and why. Display only: the
- * backend decides whether there is a stop.
+ * backend decides whether there is a stop. A diff-review stop is one short phrase.
  */
 import { TriangleAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -28,10 +28,15 @@ export default function VerifyStageNotice({
   const stage = t(
     isVerifyStage(stop.stage) ? `verifyStop.stage.${stop.stage}` : 'verifyStop.unknownStage',
   );
+  // NOTE: A diff-review stop's reason is only 「差分レビューがこの検証を止めました」,
+  // which repeats the stage name; the findings are in the execution log
+  // (user request, 2026-12-09).
   const text =
-    stop.result === 'interrupted'
-      ? t('verifyStop.interrupted', { stage })
-      : t('verifyStop.stopped', { stage, reason: stop.reason ?? t('verifyStop.noReason') });
+    stop.stage === 'diff_review' && stop.result !== 'interrupted'
+      ? t('verifyStop.diffReviewFailed')
+      : stop.result === 'interrupted'
+        ? t('verifyStop.interrupted', { stage })
+        : t('verifyStop.stopped', { stage, reason: stop.reason ?? t('verifyStop.noReason') });
   return (
     <p
       data-testid="verify-stage-notice"

@@ -21,6 +21,7 @@ import {
 } from '../execution-log-viewer/useResizableLogHeight';
 
 import { SimpleLogEntryList } from '../simple-log-entry/simple-log-entry';
+import { executionErrorEntry } from './execution-error-entry';
 import {
   ACTIVE_MARK_CLASSES,
   MARK_CLASS,
@@ -61,6 +62,8 @@ export interface PhaseTabPaneProps {
   liveLogLines: string[] | null;
   /** Set on a verifier iteration, whose post-verify stages follow its log. */
   verifyTaskId?: number | null;
+  /** The last execution's error, shown as the log's last row. */
+  errorMessage?: string | null;
   /** Receives the pane's scroll actions for the tab-row jump buttons. */
   scrollControlsRef?: React.MutableRefObject<LogScrollControls | null>;
   /** Reports whether the pane is at its top / bottom. */
@@ -77,6 +80,7 @@ export interface PhaseTabPaneProps {
  * @param isLive - Whether this iteration is running / 実行中かどうか
  * @param liveLogLines - Real-time lines while running / ライブログ行
  * @param verifyTaskId - Task of a verifier iteration / 検証の反復ならタスクID
+ * @param errorMessage - Last execution's error, the log's last row / 最後の実行のエラー
  */
 export function PhaseTabPane({
   iteration,
@@ -88,6 +92,7 @@ export function PhaseTabPane({
   isLive,
   liveLogLines,
   verifyTaskId = null,
+  errorMessage = null,
   scrollControlsRef,
   onScrollPosition,
 }: PhaseTabPaneProps) {
@@ -172,10 +177,10 @@ export function PhaseTabPane({
     return [...logs.slice(0, at), `Model: ${iteration.modelName}`, ...logs.slice(at)];
   }, [fetchedLogs, isLive, liveLogLines, iteration.modelName, iteration.runs, t]);
   const verifyLines = useVerifyStageLines(verifyTaskId, iteration);
-  const entries = useMemo(
-    () => transformLogsToSimple(appendMissingLines(rawLogs, verifyLines), tLog),
-    [rawLogs, verifyLines, tLog],
-  );
+  const entries = useMemo(() => {
+    const rows = transformLogsToSimple(appendMissingLines(rawLogs, verifyLines), tLog);
+    return errorMessage ? [...rows, executionErrorEntry(errorMessage, t)] : rows;
+  }, [rawLogs, verifyLines, tLog, errorMessage, t]);
 
   const matcher = useMemo(
     () => buildSearchMatcher(searchQuery, searchOpts),

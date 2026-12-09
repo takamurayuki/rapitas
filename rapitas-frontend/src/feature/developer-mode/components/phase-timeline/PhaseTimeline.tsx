@@ -23,7 +23,7 @@ import { PhaseIterationChips } from './code-change';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
-import { ExecutionErrorCard } from './ExecutionErrorCard';
+import { executionErrorEntry } from './execution-error-entry';
 import { currentRunTail } from './live-tail';
 import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
@@ -35,7 +35,7 @@ export interface PhaseTimelineProps {
   isRunning: boolean;
   /** Raw flat live log lines from useExecutionManager, fed to the running iteration's pane. */
   liveLogs: string[];
-  /** The last execution's error, shown as a card inside the log. */
+  /** The last execution's error, shown as the log's last row. */
   errorMessage?: string | null;
 }
 
@@ -46,8 +46,10 @@ export interface PhaseTimelineProps {
  * @param errorMessage - Last execution's error, shown inside the log / 最後の実行のエラー
  */
 export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: PhaseTimelineProps) {
-  const errorCard = errorMessage ? <ExecutionErrorCard message={errorMessage} /> : null;
   const t = useTranslations('phaseTimeline');
+  // NOTE: Was a card above the log; it is now a row of the log, opened on click
+  // (user request, 2026-12-09).
+  const errorRows = errorMessage ? [executionErrorEntry(errorMessage, t)] : [];
   // Localizes machine log lines in the flat fallback views (same translator
   // the pane uses — keeps bubble language uniform).
   const tLog = useTranslations('devMode.logTransformer');
@@ -184,19 +186,14 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
   // runs). While running, the tab strip renders from the planned mode instead
   // and the pane shows the live stream in real time.
   if (phases.length === 0 && !isRunning) {
-    const entries = transformLogsToSimple(liveLogs, tLog);
+    const entries = [...transformLogsToSimple(liveLogs, tLog), ...errorRows];
     // Nothing at all when there is nothing to show. A spinner used to stand
     // here promising an arrival that was never coming, and the replacement
     // line ("まだ実行していません") was redundant: the execution button and
     // the instruction box are already on screen saying exactly that
     // (operator feedback, 2026-10-23). The absence is the message.
-    if (entries.length === 0) return errorCard;
-    return (
-      <>
-        {errorCard}
-        <SimpleLogEntryList entries={entries} />
-      </>
-    );
+    if (entries.length === 0) return null;
+    return <SimpleLogEntryList entries={entries} />;
   }
 
   // Header badge from TASK status: 進行中 until every flow is done — a phase
@@ -256,10 +253,6 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
         codeChangeCounts={tabs.find((tab) => tab.phaseType === selectedPhase)?.codeChangeCounts}
       />
 
-      {/* NOTE: Inside the log box (2026-12-07, asked) — the error used to sit above the log
-          as one clamped 10px line. */}
-      {errorCard}
-
       {activeIteration ? (
         <PhaseTabPane
           iteration={activeIteration}
@@ -271,6 +264,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
           isLive={paneIsLive === true}
           liveLogLines={paneIsLive ? liveTail : null}
           verifyTaskId={selectedPhase === 'verify' ? taskId : null}
+          errorMessage={errorMessage}
           scrollControlsRef={scrollControls}
           onScrollPosition={handleScrollPosition}
         />
@@ -282,6 +276,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
             <div className="max-h-[340px] overflow-y-auto px-1 py-1">
               <SimpleLogEntryList entries={transformLogsToSimple(liveTail, tLog)} />
             </div>
+          ) : errorRows.length > 0 ? (
+            <SimpleLogEntryList entries={errorRows} />
           ) : (
             <div className="px-3 py-4 text-xs text-zinc-500">{t('noLogsYet')}</div>
           )}

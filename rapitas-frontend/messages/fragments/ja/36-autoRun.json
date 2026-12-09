@@ -73,6 +73,7 @@
     "verifyStop": {
       "stopped": "{stage}で停止しました: {reason}",
       "interrupted": "{stage}の途中で途切れました",
+      "diffReviewFailed": "差分レビュー失敗",
       "noReason": "理由は記録されていません",
       "unknownStage": "完了前の検査",
       "stage": {
