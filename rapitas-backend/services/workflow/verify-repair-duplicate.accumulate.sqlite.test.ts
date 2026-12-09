@@ -6,6 +6,7 @@
  * never touched, and a lost race or a failed save leaves nothing behind.
  */
 import { afterAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import {
   raw,
   setAfterOperation,
@@ -19,6 +20,36 @@ mock.module('./verify-self-repair-resume', () => ({
     resumed.push(receipt);
   },
 }));
+// Production entries run for real; only what they read from outside the repair is stubbed.
+// NOTE: Real modules are loaded first (top-level await) because bun does not await an async factory.
+const stub = async (path: string, over: Record<string, unknown>) => {
+  const real = { ...(await import(path)) };
+  mock.module(path, () => ({ ...real, ...over }));
+};
+await stub('./requirement-replan-service', {
+  attemptRequirementReplan: async () => ({ committed: false, reason: 'no_mismatch' }),
+});
+await stub('./phase-output-validator', {
+  validateVerify: () => ({ ok: false, severity: 90, summary: 'gate: verify claims failure' }),
+});
+await stub('./plan-for-verify', { loadPlanContentForVerify: async () => 'plan' });
+await stub('./verify-claim-loader', { loadMeasuredVerification: async () => ({ job: null }) });
+await stub('./verify-draft/verify-draft-gate', {
+  observeDraftShadow: async () => null,
+  applyDraftRejections: async (v: unknown) => v,
+});
+await stub('./zero-diff-pr-verify-claim', {
+  allowZeroDiffTestsNotRun: async (
+    _t: unknown,
+    _c: unknown,
+    _p: unknown,
+    _m: unknown,
+    v: unknown,
+  ) => v,
+});
+await stub('./worktree-rebuild-recovery', {
+  tryRecoverFromHistoryContamination: async () => ({ recovered: false }),
+});
 const { attemptVerifyRepair } = await import('./verify-self-repair');
 
 const claim = (overall: 'success' | 'failure', sha: string) =>
@@ -227,6 +258,66 @@ describe('interruptions and failures', () => {
     expect(await count('verify_repair')).toBe(1);
   });
 
+  // NOTE: The second AgentExecution read of a call is the one inside the duplicate transaction
+  // (the first is the evaluation read in attemptVerifyRepair), i.e. after the transaction has read
+  // the task and the latest execution but before it writes. The client has one connection, so the
+  // interruption comes from a second SQLite connection (a write through the client would wait for
+  // the transaction itself).
+  const interruptInsideTransaction = async (interrupt: (db: Database) => void) => {
+    const file = (await raw.$queryRawUnsafe<{ file: string }[]>('PRAGMA database_list'))[0]!.file;
+    let reads = 0;
+    const outcome = { fired: false, refused: false };
+    setAfterOperation(async ({ model, operation }) => {
+      if (model !== 'AgentExecution' || operation !== 'findFirst') return;
+      reads += 1;
+      if (reads !== 2) return;
+      outcome.fired = true;
+      const other = new Database(file);
+      other.exec('PRAGMA busy_timeout=200');
+      try {
+        interrupt(other);
+      } catch {
+        // The transaction holds the write lock, so the interrupting write is turned away.
+        outcome.refused = true;
+      } finally {
+        other.close();
+      }
+    });
+    return outcome;
+  };
+
+  test('トランザクション内の確認後の updatedAt 変更は書き込みロックで拒否され、重複は一貫して記録される', async () => {
+    await firstBounce(SUCCESS_A, REVIEW);
+    await saveVerify(FAIL_A);
+    const outcome = await interruptInsideTransaction((other) =>
+      other.run('UPDATE Task SET updatedAt = ? WHERE id = ?', [Date.now() + 5_000, taskId]),
+    );
+    const r = await attemptVerifyRepair(taskId, 'plan_approved', ONE, FAIL_A);
+    setAfterOperation(null);
+    expect(outcome).toEqual({ fired: true, refused: true });
+    expect(r).toEqual({ bounced: false, stale: true });
+    expect(await count('verify_repair_duplicate')).toBe(1);
+    expect(await count('verify_repair')).toBe(1);
+    expect(await status()).toBe('plan_approved');
+  });
+
+  test('トランザクション内の確認後に実装役を始めようとしても拒否され、重複は一貫して記録される', async () => {
+    await firstBounce(SUCCESS_A, REVIEW);
+    await saveVerify(FAIL_A);
+    const outcome = await interruptInsideTransaction((other) =>
+      other.run(
+        'INSERT INTO AgentExecution (sessionId, command, startedAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)',
+        [sessionId, 'implement', Date.now() + 9_000, Date.now() + 9_000, Date.now() + 9_000],
+      ),
+    );
+    await attemptVerifyRepair(taskId, 'plan_approved', ONE, FAIL_A);
+    setAfterOperation(null);
+    expect(outcome).toEqual({ fired: true, refused: true });
+    expect(await count('verify_repair_duplicate')).toBe(1);
+    expect(await count('verify_repair')).toBe(1);
+    expect(await raw.agentExecution.count()).toBe(1);
+  });
+
   test('指示の保存が失敗したら状態も遷移も戻る', async () => {
     await firstBounce(SUCCESS_A, REVIEW);
     await saveVerify(FAIL_A);
@@ -236,5 +327,54 @@ describe('interruptions and failures', () => {
     expect(await raw.workflowTransition.count({ where: { taskId } })).toBe(transitions);
     expect(await status()).toBe('plan_approved');
     expect(await verifyBody()).toBe(FAIL_A);
+  });
+});
+
+describe('production entries', () => {
+  test('保存ゲート経由の失敗保存でも attempt が 1 のまま', async () => {
+    const { runVerifySaveGate } =
+      await import('../../routes/workflow/handlers/file-save/status-transition-verify-gate');
+    await firstBounce(SUCCESS_A, REVIEW);
+    await saveVerify(FAIL_A);
+    const r = await runVerifySaveGate({
+      taskId,
+      currentStatus: 'plan_approved',
+      savedContent: FAIL_A,
+    });
+    expect(r).toMatchObject({ replanned: false, verifyRepairBounced: true });
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_duplicate')).toBe(1);
+    expect(await status()).toBe('plan_approved');
+    expect(await verifyBody()).toContain('gate: verify claims failure');
+  });
+
+  test('差分レビュー経由の不合格でも attempt が 1 で plan_approved', async () => {
+    const { applyFailVerdict } =
+      await import('../../routes/workflow/handlers/file-save/verify-adversarial-review-fail');
+    await firstBounce(FAIL_A, 'verify claims failure');
+    await saveVerify(FAIL_A);
+    await raw.task.update({ where: { id: taskId }, data: { workflowStatus: 'in_progress' } });
+    const executionId = (await raw.agentExecution.findFirst({ orderBy: { id: 'desc' } }))?.id;
+    const out = await applyFailVerdict({
+      params: {
+        taskId,
+        executionId,
+        fileType: 'verify',
+        newStatus: 'verify_done',
+        verifyGateBlocked: false,
+        isConflictResolutionTask: false,
+        savedContent: FAIL_A,
+        preferredBaseBranchForVerify: null,
+      },
+      review: { verdict: 'fail', severity: 90, reasons: [REVIEW], judged: true, findings: [] },
+      reviewSession: null,
+      canApply: async () => true,
+      state: { newStatus: 'verify_done', verifyGateBlocked: false, staleVerifyRequest: false },
+    });
+    expect(out.outcome.staleVerifyRequest).toBe(true);
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_duplicate')).toBe(1);
+    expect(await status()).toBe('plan_approved');
+    expect(await verifyBody()).toContain(REVIEW);
   });
 });
