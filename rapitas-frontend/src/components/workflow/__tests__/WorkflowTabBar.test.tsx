@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react';
 import { WorkflowTabBar } from '../WorkflowTabBar';
 import type { WorkflowTab } from '../workflow-viewer-utils';
+import type { VerifyReviewState } from '../viewer/verify-review';
 
 // The mock echoes the translation key back; assertions target key paths, not
 // translated copy.
@@ -142,7 +143,7 @@ const VERIFY_TAB: WorkflowTab = {
 describe('WorkflowTabBar verify tab and the independent review', () => {
   const renderVerify = (
     effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
-    verifyReview: 'pending' | 'held' | null,
+    verifyReview: VerifyReviewState | null,
     hasFile = true,
   ) =>
     render(
@@ -176,6 +177,23 @@ describe('WorkflowTabBar verify tab and the independent review', () => {
     expect(r.getByTestId('verify-review-badge').getAttribute('title')).toBe(
       `verifyReview.${review}Tooltip`,
     );
+  });
+
+  // The diff review is the last part of verification; what follows (checks, develop
+  // sync, push, PR) is said by the workflow status badge, not on this tab (2026-12-08).
+  it.each([
+    ['in_progress', 'checking'],
+    ['in_progress', 'syncing'],
+    ['in_progress', 'publishing'],
+    ['verify_done', 'publishing'],
+  ] as const)('%s + %s (diff review passed) shows the check and no badge', (status, review) => {
+    const r = renderVerify(status, review);
+    expect(check(r)).not.toBeNull();
+    expect(badge(r)).toBeNull();
+  });
+
+  it('shows no check after the diff review without a verify.md', () => {
+    expect(check(renderVerify('in_progress', 'checking', false))).toBeNull();
   });
 
   it.each(['verify_done', 'completed'] as const)('%s without a review shows the check', (s) => {

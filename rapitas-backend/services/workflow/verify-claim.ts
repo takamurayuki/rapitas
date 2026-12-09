@@ -12,8 +12,9 @@
 import { quoteEvidenceLine } from './verify-repeat-evidence';
 import { checkDocsOnlyClaim } from './verify-claim.docs-only';
 import { checkNoChangeClaim } from './verify-claim.no-change';
+import * as claimCriteria from './verify-claim-criteria';
 
-export interface VerifyClaim {
+export interface VerifyClaim extends claimCriteria.CriteriaClaimFields {
   version: 1;
   overall: 'success' | 'failure';
   runId: string;
@@ -23,7 +24,7 @@ export interface VerifyClaim {
 }
 
 /** The subset of a verification job that the reconciliation reads. / 照合に使う実測の最小形 */
-export interface MeasuredJob {
+export interface MeasuredJob extends claimCriteria.CriteriaSnapshotFields {
   runId?: string;
   status: string;
   ok?: boolean;
@@ -72,12 +73,13 @@ export type VerifyClaimRejectCode =
   | 'docs-checks-not-run'
   | 'sha-mismatch'
   | 'count-mismatch'
-  | 'claim-contradicts-job';
+  | 'claim-contradicts-job'
+  | claimCriteria.CriteriaRejectCode;
 
 /** Outcome of checking a report against the measured job. / 照合結果 */
 export type VerifyClaimVerdict =
   | { kind: 'none' }
-  | { kind: 'accepted' }
+  | { kind: 'accepted'; note?: string }
   // A failure claim backed by a failing job: the report itself is a failed verdict.
   | { kind: 'failure-claim'; evidence: string }
   | { kind: 'rejected'; code: VerifyClaimRejectCode; message: string };
@@ -147,6 +149,7 @@ export function parseVerifyClaim(content: string): ParseResult {
       runId: c.runId.trim(),
       sha: c.sha.trim(),
       tests: { ran: t.ran, failed: t.failed, passed: t.passed },
+      criteria: c.criteria,
     },
   };
 }
@@ -209,6 +212,8 @@ export function checkVerifyClaim(
   ) {
     return reject('count-mismatch', 'test check contains invalid measured counts');
   }
+  const checked = claimCriteria.judgeClaimCriteria(claim, job);
+  if (checked.kind === 'rejected') return reject(checked.code, checked.message);
   if (claim.overall === 'failure') {
     if (
       claim.tests.ran !== measuredRan ||
@@ -222,14 +227,14 @@ export function checkVerifyClaim(
     }
     // A failure claim is the report's own failed verdict: it goes to the repair path
     // whether the job passed (an extra check outside the job failed) or not.
-    const measuredText = `test ran=${test?.ran ?? false} failed=${test?.errorCount ?? 0} passed=${test?.passedCount ?? 'unmeasured'}; job status=${job.status} ok=${String(job.ok)} unverifiable=${job.unverifiable === true}`;
+    const measuredText = `${claimCriteria.unmetMarker(checked.unmet)}test ran=${test?.ran ?? false} failed=${test?.errorCount ?? 0} passed=${test?.passedCount ?? 'unmeasured'}; job status=${job.status} ok=${String(job.ok)} unverifiable=${job.unverifiable === true}`;
     // 本文に未達行がなくても、主張と構造化された実測を反復検知の証拠にする。
     return {
       kind: 'failure-claim',
       evidence: quoteEvidenceLine(`overall=failure; ${measuredText}`),
     };
   }
-  return reconcileSuccessClaim(claim, job);
+  return claimCriteria.withNote(reconcileSuccessClaim(claim, job), checked.note);
 }
 
 /**
@@ -254,7 +259,8 @@ export function reconcileSuccessClaim(claim: VerifyClaim, job: MeasuredJob): Ver
     );
   }
   // A documentation-only change, or no change at all, has no test to run (the job proves which).
-  const exempt = checkDocsOnlyClaim(claim, job) ?? checkNoChangeClaim(claim, job);
+  const testless = test?.errorCount ? { ...job, checks: [] } : job; // a failure closes both
+  const exempt = checkDocsOnlyClaim(claim, testless) ?? checkNoChangeClaim(claim, testless);
   if (exempt?.kind === 'accepted') return exempt;
   if (exempt) return reject(exempt.code, exempt.message);
   // Success needs evidence that tests really ran and were counted — a job that is ok
@@ -277,7 +283,7 @@ export function reconcileSuccessClaim(claim: VerifyClaim, job: MeasuredJob): Ver
       `job ${claim.runId} recorded no passed-test count; re-measure on the last commit`,
     );
   }
-  if (claim.tests.failed !== test.errorCount) {
+  if (test.errorCount > 0 || claim.tests.failed !== test.errorCount) {
     return reject(
       'count-mismatch',
       `tests.failed claimed ${claim.tests.failed}, measured ${test.errorCount}`,

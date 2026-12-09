@@ -173,10 +173,8 @@ export async function createSubtask(
  * @param data - Remaining create fields / 残りの作成フィールド
  * @returns Created task with full includes / フルインクルード付きの作成タスク
  */
-export async function createParentTask(
-  prisma: PrismaInstance,
+function parentTaskData(
   title: string,
-  labelIds: number[] | undefined,
   input: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
 ) {
   const data = withScopedCriteria(title, input);
@@ -212,7 +210,27 @@ export async function createParentTask(
     ...scopeFieldsForWrite(createScope(data)), // 範囲外・成果物 (#1555)
   };
 
-  const companion = data.companion;
+  return taskData;
+}
+
+type ParentTaskCreateDb = Pick<PrismaInstance, 'task'>;
+
+/** 自動分割の後続を通常のトップレベル起票と同じ規則で挿入する。 */
+export function insertParentTask(
+  db: ParentTaskCreateDb,
+  input: Omit<CreateTaskInput, 'parentId' | 'labelIds' | 'companion'>,
+) {
+  return db.task.create({ data: parentTaskData(input.title, input) });
+}
+
+export async function createParentTask(
+  prisma: PrismaInstance,
+  title: string,
+  labelIds: number[] | undefined,
+  input: Omit<CreateTaskInput, 'title' | 'parentId' | 'labelIds'>,
+) {
+  const taskData = parentTaskData(title, input);
+  const companion = input.companion;
   const task = companion
     ? // NOTE: One transaction holding exactly the two inserts, so a task ラピ
       // accompanies never exists without its TaskCompanion row (design 4.3).
@@ -242,11 +260,20 @@ export async function createParentTask(
     include: TASK_FULL_INCLUDE,
   });
 
-  if (createdTask && !isApiRecoveryMode()) {
+  if (createdTask)
+    await finishParentTaskCreation(prisma, createdTask, title, withScopedCriteria(title, input));
+  return createdTask;
+}
+
+export async function finishParentTaskCreation(
+  prisma: PrismaInstance,
+  createdTask: Prisma.TaskGetPayload<{ include: typeof TASK_FULL_INCLUDE }>,
+  title: string,
+  data: Omit<CreateTaskInput, 'title'>,
+) {
+  if (!isApiRecoveryMode()) {
     await UserBehaviorService.recordTaskCreated(createdTask.id, createdTask);
 
     await assignInitialWorkflowMode(prisma, createdTask, title, data);
   }
-
-  return createdTask;
 }

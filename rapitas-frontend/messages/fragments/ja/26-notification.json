@@ -65,6 +65,14 @@
         "title": "質問の推奨案を自動採用しました",
         "message": "タスク「{taskTitle}」の質問で推奨『{recommendedLabel}』を自動採用しました（{elapsedMinutes}分無応答）。変更する場合は基準を訂正して再実行してください。"
       },
+      "question_held": {
+        "title": "回答の無い質問のタスクを保留にしました",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答が無く、選べる推奨案が無いため保留にしました（{reasonLabel}）。回答すると自動実行に戻ります。"
+      },
+      "question_timeout_waiting": {
+        "title": "人の回答が要る質問が待っています",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答がありません。自動では採用しません（{reasonLabel}）。"
+      },
       "pomodoro_completed": {
         "title": "ポモドーロ完了",
         "message": "「{taskTitle}」のポモドーロ #{completedCount} が完了しました"

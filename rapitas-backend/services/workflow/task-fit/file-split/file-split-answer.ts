@@ -1,10 +1,4 @@
-/**
- * file-split-answer
- *
- * Applies a person's answer to the question about a split by file count
- * (#1632). Not responsible for asking (file-split-question.ts) or for the
- * competing-answer guards (the resume dispatch).
- */
+/** ファイル件数の質問への回答に応じて、元の段階への復帰や分割を行う。 */
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import { readWorkflowFile, writeWorkflowFile } from '../../workflow-file-utils';
@@ -16,6 +10,13 @@ import { toSplitParts, type SplitPart } from '../auto-split/task-fit-split-parts
 import { FILE_SPLIT_BASIS } from './file-split-causes';
 import { FILE_SPLIT_QUESTION_ID, type FileSplitAsk } from './file-split-question';
 import { splitAfterPlan } from './plan-rollback';
+import {
+  applyTimeoutFileSplitEffects,
+  revisionInstruction,
+  pinDedicatedAnswer,
+  recordDedicatedAdoption,
+  type DedicatedAnswerWrite,
+} from './file-split-timeout-keep';
 
 const log = createLogger('task-fit-file-split-answer');
 
@@ -46,21 +47,85 @@ export function readFileSplitChoice(input: {
   return key === 'keep' || key === offered ? (key as FileSplitChoice) : null;
 }
 
-const resolvedRow = (taskId: number, toStatus: string, metadata: Record<string, unknown>) => ({
+const resolvedRow = (
+  taskId: number,
+  toStatus: string,
+  metadata: Record<string, unknown>,
+  actor = 'user',
+) => ({
   taskId,
   fromStatus: 'awaiting_question',
   toStatus,
-  actor: 'user',
+  actor,
   cause: 'question_resolved',
   phase: toStatus === 'plan_created' ? 'plan' : 'research',
   metadata: JSON.stringify(metadata),
 });
 
-/**
- * Leave the pause, recording the answer (and a "keep", and any task fields
- * such as a revise instruction) in the same transaction: a failed record
- * leaves the question waiting to be answered again.
- */
+async function applyTimeoutChoice(
+  taskId: number,
+  choice: FileSplitChoice,
+  previousStatus: 'plan_created' | 'research_done',
+  stored: ReturnType<typeof storedOf>,
+  metadata: Record<string, unknown>,
+  write: DedicatedAnswerWrite,
+) {
+  const fromPlan = previousStatus === 'plan_created';
+  const toStatus = choice === 'keep' ? previousStatus : 'research_done';
+  const { serializeTaskFitSplit } = await import('../auto-split/task-fit-split');
+  return serializeTaskFitSplit(taskId, async () => {
+    const plan =
+      choice === 'split' && fromPlan
+        ? await prisma.workflowFile.findUniqueOrThrow({
+            where: { taskId_fileType: { taskId, fileType: 'plan' } },
+          })
+        : null;
+    const split = await prisma.$transaction(async (tx) => {
+      await pinDedicatedAnswer(tx, taskId, write);
+      const split = await applyTimeoutFileSplitEffects(tx, {
+        taskId,
+        choice,
+        toStatus,
+        fromPlan,
+        plan,
+        stored,
+        answer: write.answer,
+      });
+      if (choice === 'keep')
+        await tx.workflowTransition.create({ data: declinedRow(taskId, toStatus, 'system') });
+      await tx.workflowTransition.create({
+        data: resolvedRow(
+          taskId,
+          toStatus,
+          {
+            ...metadata,
+            ...(split && { followUpTaskIds: split.followUpTaskIds }),
+          },
+          'system',
+        ),
+      });
+      await recordDedicatedAdoption(tx, taskId, toStatus, write, FILE_SPLIT_QUESTION_ID, choice);
+      return split;
+    });
+    if (split?.created.length) {
+      const { finishSplitTaskCreation } = await import('../../../task/task-mutations');
+      for (const { id, input } of split.created) {
+        await finishSplitTaskCreation(prisma, id, input).catch((err) =>
+          log.warn({ err, taskId, id }, '[task-fit] 後続タスク作成の配信に失敗'),
+        );
+      }
+    }
+    return toStatus;
+  });
+}
+
+const declinedRow = (taskId: number, toStatus: string, actor: 'user' | 'system') => ({
+  ...resolvedRow(taskId, toStatus, { basis: FILE_SPLIT_BASIS }, actor),
+  fromStatus: toStatus,
+  cause: TASK_FIT_CAUSES.splitDeclined,
+});
+
+/** 回答と復帰先を同時に確定する。 */
 function leavePause(
   taskId: number,
   toStatus: 'plan_created' | 'research_done',
@@ -68,6 +133,7 @@ function leavePause(
   declined = false,
   data: { description?: string } = {},
 ) {
+  const actor = 'user';
   return prisma.$transaction(async (tx) => {
     const moved = await tx.task.updateMany({
       where: { id: taskId, workflowStatus: 'awaiting_question' },
@@ -75,19 +141,9 @@ function leavePause(
     });
     if (moved.count !== 1) return null;
     if (declined) {
-      await tx.workflowTransition.create({
-        data: {
-          taskId,
-          fromStatus: toStatus,
-          toStatus,
-          actor: 'user',
-          cause: TASK_FIT_CAUSES.splitDeclined,
-          phase: toStatus === 'plan_created' ? 'plan' : 'research',
-          metadata: JSON.stringify({ basis: FILE_SPLIT_BASIS }),
-        },
-      });
+      await tx.workflowTransition.create({ data: declinedRow(taskId, toStatus, actor) });
     }
-    await tx.workflowTransition.create({ data: resolvedRow(taskId, toStatus, metadata) });
+    await tx.workflowTransition.create({ data: resolvedRow(taskId, toStatus, metadata, actor) });
     return toStatus;
   });
 }
@@ -105,7 +161,7 @@ async function revise(
   answer: string | undefined,
   metadata: Record<string, unknown>,
 ): Promise<'research_done' | null> {
-  const instruction = `大きさの確認への回答により、範囲と分け方の見直しが要求されました。回答本文: ${answer?.trim() || 'なし'}`;
+  const instruction = revisionInstruction(answer);
   if (previousStatus === 'research_done') {
     // No planner comes next: every later role reads the description.
     const task = await prisma.task.findUnique({
@@ -142,6 +198,7 @@ export interface ApplyFileSplitAnswerInput {
   meta: Meta;
   /** Merged into the `question_resolved` metadata. */
   extraMetadata?: Record<string, unknown>;
+  timeoutAnswer?: DedicatedAnswerWrite;
 }
 
 /**
@@ -155,11 +212,13 @@ export interface ApplyFileSplitAnswerInput {
 export async function applyFileSplitAnswer(
   input: ApplyFileSplitAnswerInput,
 ): Promise<'plan_created' | 'research_done' | null> {
-  const { taskId, choice, answer, meta } = input;
+  const { taskId, choice, answer, meta, timeoutAnswer } = input;
   const previousStatus =
     meta?.previousStatus === 'research_done' ? 'research_done' : 'plan_created';
-  const metadata = { choice, ...(input.extraMetadata ?? {}) };
+  const metadata = { ...(input.extraMetadata ?? {}), choice };
   const stored = storedOf(meta);
+  if (timeoutAnswer)
+    return applyTimeoutChoice(taskId, choice, previousStatus, stored, metadata, timeoutAnswer);
   if (answer) {
     const question = await readWorkflowFile(taskId, 'question');
     if (question != null) {

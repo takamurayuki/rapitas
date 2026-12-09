@@ -14,22 +14,14 @@
  * misses (no "設計判断の根拠" in plan.md) without rejecting cosmetic variation.
  */
 import { PLAN_FILES_SECTION_HEADINGS } from './plan-declared-files';
-import { findTestCountContradiction } from './verify-test-counts';
-import { hasNonpassingVerifyVerdict } from './nonpassing-verify-verdict';
-import { isPublicationOnlyPartial } from './publication-only-partial';
-import { stripNonEvidenceRegions, collectNonpassingRows } from './verify-scan-text';
-import { quoteEvidenceLine } from './verify-repeat-evidence';
-import { validateSections } from './phase-output-validator-sections';
 import {
-  collectFailureSignals,
-  hasExplicitFailureVerdictLine,
-} from './phase-output-validator-failure-signals';
+  VERIFY_REQUIRED_SECTIONS,
+  quoteNonpassingRows,
+  validateSections,
+} from './phase-output-validator-sections';
 import { checkVerifyClaim, type MeasuredVerification } from './verify-claim';
+import { CLAIM_MISSING_REASON, describeMalformedClaim } from './verify-claim-unreadable';
 import { isNonRequiredOnlyFailure } from './nonrequired-failure';
-import {
-  parseOutOfScopeCriteria,
-  isDeclaredScopeReductionOnly,
-} from './plan-out-of-scope-criteria';
 
 export interface ValidationResult {
   ok: boolean;
@@ -64,13 +56,6 @@ const PLAN_REQUIRED_SECTIONS: (string | string[])[] = [
   [...PLAN_FILES_SECTION_HEADINGS],
   'リスク',
   ['完了条件', '完了の定義', '完了基準', 'definition of done'],
-];
-
-// OR-group: any of the listed headings satisfies the 検証結果サマリ requirement
-const VERIFY_REQUIRED_SECTIONS: (string | string[])[] = [
-  'テスト結果',
-  'チェックリスト',
-  ['検証結果サマリ', '検証結果', '検証サマリ', '総合評価', '実装結果検証', '検証レポート'],
 ];
 
 /**
@@ -148,49 +133,36 @@ export function validatePlan(content: string): ValidationResult {
 }
 
 /**
- * Quote the verifier's first two non-passing rows into a rejection summary so
- * the repair loop (verify-repeat-evidence.ts) can recognise the SAME finding
- * coming back round after round, and so the implementer's feedback names the
- * row instead of a generic verdict.
- *
- * @param content - verify.md body / verify.md 本文
- * @returns ' 未達: «row» / «row»' or '' when no rows were found / 引用付き末尾
- */
-function quoteNonpassingRows(content: string): string {
-  const quoted = collectNonpassingRows(content).slice(0, 2).map(quoteEvidenceLine).filter(Boolean);
-  return quoted.length > 0 ? ` 未達: ${quoted.join(' / ')}` : '';
-}
-
-/**
  * Validate verify.md content.
  *
- * In addition to the structural section check, look for the contradiction
- * pattern where the report says "全テスト通過 / all tests pass" but the
- * embedded test summary indicates `failed` / `exit 1` / `× N tests`. The
- * agent has been observed hallucinating a "全12テスト通過" claim while
- * the implementer's changes actually broke 10 tests (gemini-2.5-flash
- * verifier, observed in production). When that contradiction is
- * detected, return `ok=false` with severity=80 so the orchestrator's
- * existing "treat as failed when validation fails" branch fires.
+ * The verdict comes from the `json:verify-claim` block reconciled with the
+ * measured self-verification job (tasks 1542, 1799). A report without a
+ * readable block is rejected; the wording of a claimed report is not judged.
  *
  * @param content - verify.md body / verify.md 本文
- * @param planContent - plan.md body; criteria it declares out of scope are not held against the report / plan.md 本文（非対象宣言の基準は不合格にしない）
- * @param measured - Job the report's `json:verify-claim` cites, looked up by the caller; ignored when the report has no claim block / 主張ブロックが引く自己検証ジョブの実測
- * @returns Validation result with contradiction details when applicable
+ * @param _planContent - plan.md body; unused since the wording verdict moved out, kept for the callers' signature / 未使用（呼び出し側の形を保つ）
+ * @param measured - Job the report's `json:verify-claim` cites, looked up by the caller / 主張ブロックが引く自己検証ジョブの実測
+ * @returns Validation result / 判定結果
  */
 export function validateVerify(
   content: string,
-  planContent?: string,
+  _planContent?: string,
   measured?: MeasuredVerification,
 ): ValidationResult {
   if (looksLogPolluted(content)) return pollutedResult('verify.md');
-  // A `json:verify-claim` block moves the honesty judgement from the prose to the
-  // measured self-verification job (task 1542). Reports without one keep the
-  // wording-based detection below (migration period). A claim backed by the job
-  // frees the prose to narrate RED checks, first failures and environment limits.
+  // NOTE: the claim is required since task 1799, so no wording scan runs here. The
+  // old scans live in phase-output-validator-legacy-prose.ts for the zero-diff path.
+  // A claim backed by the job frees the prose to narrate RED checks and first failures.
   const claimVerdict = checkVerifyClaim(content, measured);
+  if (claimVerdict.kind === 'none') {
+    return { ok: false, missingSections: [], severity: 80, summary: CLAIM_MISSING_REASON };
+  }
   if (claimVerdict.kind === 'rejected') {
-    return { ok: false, missingSections: [], severity: 80, summary: claimVerdict.message };
+    const summary =
+      claimVerdict.code === 'claim-malformed'
+        ? describeMalformedClaim(claimVerdict.message)
+        : claimVerdict.message;
+    return { ok: false, missingSections: [], severity: 80, summary };
   }
   // Task 1729: a failure that rests only on non-required checks has nothing to repair.
   if (claimVerdict.kind === 'failure-claim' && !isNonRequiredOnlyFailure(content, measured)) {
@@ -201,62 +173,7 @@ export function validateVerify(
       summary: `verify.md claims failure and the measured job failed too; repair is required.${quoteNonpassingRows(content) || ` ${claimVerdict.evidence}`}`,
     };
   }
-  // An exempted failure claim passed the success reconciliation, so the prose scans
-  // below must not bounce it again on the same ❌ rows.
-  const trustedClaim = claimVerdict.kind === 'accepted' || claimVerdict.kind === 'failure-claim';
-  // A `⚠️ 一部失敗` explained only by push/PR/CI/merge still pending is not a
-  // failed implementation: those steps run AFTER this report. 94 of 96 such
-  // bounces in the week to 2026-09-20 stated the technical checks passed.
-  // Likewise when the plan itself declared every remaining criterion out of scope.
-  if (
-    !trustedClaim &&
-    hasNonpassingVerifyVerdict(content) &&
-    !isPublicationOnlyPartial(content) &&
-    !isDeclaredScopeReductionOnly(content, parseOutOfScopeCriteria(planContent))
-  ) {
-    return {
-      ok: false,
-      missingSections: [],
-      severity: 90,
-      summary:
-        'verify.md explicitly reports a failed or partial overall verdict; repair is required.' +
-        quoteNonpassingRows(content),
-    };
-  }
-  const sectionResult = validateSections(content, VERIFY_REQUIRED_SECTIONS, 'verify.md');
-  if (!sectionResult.ok) return sectionResult;
-
-  // Contradiction scanning runs on the stripped text so repair-feedback quotes
-  // and ```text (deliberate-RED evidence) fences cannot fake a failure signal.
-  const scanText = stripNonEvidenceRegions(content);
-  const countContradiction = findTestCountContradiction(scanText);
-  if (countContradiction && !trustedClaim) {
-    return { ok: false, missingSections: [], severity: 80, summary: countContradiction };
-  }
-  const { claimsAllPass, failureHits } = collectFailureSignals(scanText);
-
-  if (!trustedClaim && claimsAllPass && failureHits.length > 0) {
-    const evidence = failureHits.slice(0, 3).join(' | ');
-    return {
-      ok: false,
-      missingSections: [],
-      severity: 80,
-      summary:
-        `verify.md self-contradicts: claims all tests pass while body contains failure signals (${evidence}). ` +
-        `Verifier likely hallucinated success — re-run with stricter test-honesty prompt.`,
-    };
-  }
-
-  if (hasExplicitFailureVerdictLine(scanText) && !trustedClaim) {
-    return {
-      ok: false,
-      missingSections: [],
-      severity: 90,
-      summary: 'verify.md explicitly marks the verification as failed.',
-    };
-  }
-
-  return sectionResult;
+  return validateSections(content, VERIFY_REQUIRED_SECTIONS, 'verify.md');
 }
 
 /**

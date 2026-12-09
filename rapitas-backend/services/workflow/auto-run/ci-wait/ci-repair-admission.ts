@@ -21,10 +21,10 @@ import {
   readQueueResult,
   withQueueResult,
   yieldOf,
-  findResumeCandidate,
   logRepairWaiting,
   replaceableReservation,
 } from './ci-repair-handoff';
+import { findResumeCandidate } from './ci-repair-resume-candidate';
 import { NOT_RECORD_ONLY } from '../../record-only-causes';
 
 export { ReservationChanged, withReservationTransaction } from '../../repair-queue-acquire';

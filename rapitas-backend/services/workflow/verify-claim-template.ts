@@ -95,8 +95,14 @@ export function renderClaimTemplate(template: ClaimTemplate): string {
  * The criteria snapshot of a job, or of the run it recorded: a reused result
  * carries no snapshot of its own, and its fingerprint (which covers the
  * criteria) equals the source's.
+ *
+ * @param taskId - Task the job belongs to / タスクID
+ * @param record - The job to start from / 起点のジョブ
+ * @param lookup - Reads another job of the same task / 同じタスクのジョブを引く関数
+ * @returns The criteria, or null when no run in reach recorded them / 完了条件。辿れなければ null
+ * @throws Whatever `lookup` throws / 参照の失敗はそのまま投げる
  */
-async function findCriteria(
+export async function findCriteria(
   taskId: number,
   record: VerificationJobRecord,
   lookup: (taskId: number, runId: string) => Promise<VerificationJobRecord | null>,

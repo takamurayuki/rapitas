@@ -28,7 +28,9 @@ export type VerifyStageResult =
   | 'stopped'
   | 'held'
   | 'skipped'
-  | 'interrupted';
+  | 'interrupted'
+  /** Went through although nobody read the diff; never the same as passed. */
+  | 'unreviewed';
 
 /** What the UI shows while a stage runs. */
 export type VerifyStageDisplay = 'pending' | 'checking' | 'syncing' | 'publishing';

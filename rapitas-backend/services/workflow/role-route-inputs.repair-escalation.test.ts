@@ -58,6 +58,7 @@ mock.module('../ai/model-route-stability', () => ({ getStableSmartRoute }));
 
 const { routeModelForRole } = await import('./role-route-inputs');
 const { summarizeRepairCauses } = await import('./repair-escalation');
+const { validateVerify } = await import('./phase-output-validator');
 
 const TASK = { title: 'Rename a label', description: null, labels: '[]', themeId: null };
 const optionsOfLastCall = () => getStableSmartRoute.mock.calls.at(-1)![2];
@@ -115,6 +116,14 @@ describe('差し戻しの原因は記録に残し、段は上げない', () => {
     const r = await route();
     expect(optionsOfLastCall().minTier).toBe('standard');
     expect(r.details.repairCauses).toMatchObject({ capability: 1 });
+  });
+
+  test('申告だけの差し戻しは実装役を上げない', async () => {
+    const unclaimed = '# 検証レポート\n\n## テスト結果\n| unit | 3 passed |';
+    transitions = [bounce(validateVerify(unclaimed).summary, 1, unclaimed)];
+    const r = await route();
+    expect(optionsOfLastCall().minTier).toBe('standard');
+    expect(r.details.repairCauses).toMatchObject({ capability: 0, unfounded: 1 });
   });
 
   test('根拠つきの陪審指摘の差し戻しでも段は上げない', async () => {

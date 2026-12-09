@@ -4,11 +4,12 @@
 import { Clock, RefreshCw, CheckCircle2, HelpCircle, Hourglass } from 'lucide-react';
 import { PlanRevisionRequest } from './PlanRevisionRequest';
 import { useTranslations } from 'next-intl';
-import type { WorkflowFileType, WorkflowStatus } from '@/types';
-import type { WorkflowTab, WorkflowTabId } from './workflow-viewer-utils';
+import type { WorkflowStatus } from '@/types';
+import type { WorkflowTab, WorkflowTabId, WorkflowTabStatus } from './workflow-viewer-utils';
 import { formatDateTime } from '@/utils/date';
 import {
   effectiveVerifyReview,
+  isPastDiffReview,
   VERIFY_REVIEW_TONE,
   type VerifyReviewState,
 } from './viewer/verify-review';
@@ -19,7 +20,7 @@ interface WorkflowTabBarProps {
   /** Currently selected tab id */
   activeTab: WorkflowTabId;
   /** Whether each tab has a corresponding file */
-  tabStatus: Record<WorkflowFileType, boolean>;
+  tabStatus: WorkflowTabStatus;
   /** Resolved effective status used to determine badge visibility */
   effectiveStatus: WorkflowStatus | null;
   /** Number of pending Q&A questions (badged on the Q&A tab). / Q&A質問数 */
@@ -93,11 +94,18 @@ export function WorkflowTabBar({
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           // NOTE: A saved verify.md is not a pass (task 1688): the check needs
-          // verify_done / completed and no pending or held review.
-          const review =
-            tab.id === 'verify' ? effectiveVerifyReview(effectiveStatus, verifyReview) : null;
+          // verify_done / completed and no pending or held review. A report body
+          // is saved while work goes on, so its check waits for the same pass.
+          const needsPass = tab.id === 'verify' || tab.id === 'report';
+          const review = needsPass ? effectiveVerifyReview(effectiveStatus, verifyReview) : null;
+          // NOTE: Verification ends when the diff review passes. The stages after it
+          // (final checks, develop sync, push and PR) deliver the verified work; the
+          // workflow status badge names them, and this tab shows its check (2026-12-08).
+          const pastReview = isPastDiffReview(review);
+          const reviewBadge = tab.id === 'verify' && review && !pastReview ? review : null;
           const verifyPassed =
-            !review && (effectiveStatus === 'verify_done' || effectiveStatus === 'completed');
+            pastReview ||
+            (!review && (effectiveStatus === 'verify_done' || effectiveStatus === 'completed'));
           // The implement tab has no artifact. It is done once the implementer's own
           // self-verification passed on the current code, or once verify passed. NOT
           // verify.md's existence — that stays during a repair round while the code
@@ -108,7 +116,7 @@ export function WorkflowTabBar({
                 effectiveStatus === 'verify_done' ||
                 effectiveStatus === 'completed'
               : tabStatus[tab.id];
-          const isDone = hasContent && (tab.id !== 'verify' || verifyPassed);
+          const isDone = hasContent && (!needsPass || verifyPassed);
           const TabIcon = tab.icon;
           // Attention badges: a plan awaiting approval, or a question awaiting the
           // user's answer. While awaiting an answer the Q&A tab must NOT show the
@@ -158,14 +166,14 @@ export function WorkflowTabBar({
                     )}
                     {questionNeedsAnswer ? t('tabBar.answerNeeded') : tAutoRun('awaitingApproval')}
                   </span>
-                ) : review ? (
+                ) : reviewBadge ? (
                   <span
                     data-testid="verify-review-badge"
-                    title={tAutoRun(`verifyReview.${review}Tooltip`)}
-                    className={`flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-full ${VERIFY_REVIEW_TONE[review].badge}`}
+                    title={tAutoRun(`verifyReview.${reviewBadge}Tooltip`)}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-full ${VERIFY_REVIEW_TONE[reviewBadge].badge}`}
                   >
                     <Hourglass className="h-2.5 w-2.5" />
-                    {tAutoRun(`verifyReview.${review}`)}
+                    {tAutoRun(`verifyReview.${reviewBadge}`)}
                   </span>
                 ) : isDone ? (
                   // A filled check reads as "this phase is done" — the previous

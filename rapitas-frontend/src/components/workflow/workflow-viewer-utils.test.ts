@@ -14,7 +14,7 @@ const t = ((key: string) => key) as unknown as Parameters<typeof getWorkflowTabs
 describe('getWorkflowTabs', () => {
   it('keeps the Q&A tab in lightweight mode (intake questions ignore the mode)', () => {
     const ids = getWorkflowTabs('lightweight', t).map((tab) => tab.id);
-    expect(ids).toEqual(['research', 'question', 'implement', 'verify']);
+    expect(ids).toEqual(['research', 'question', 'implement', 'report', 'verify']);
   });
 
   it('lists all tabs in standard and comprehensive modes', () => {
@@ -23,6 +23,7 @@ describe('getWorkflowTabs', () => {
       'question',
       'plan',
       'implement',
+      'report',
       'verify',
     ]);
     expect(getWorkflowTabs('comprehensive', t).map((tab) => tab.id)).toEqual([
@@ -30,6 +31,7 @@ describe('getWorkflowTabs', () => {
       'question',
       'plan',
       'implement',
+      'report',
       'verify',
     ]);
   });

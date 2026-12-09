@@ -2664,6 +2664,8 @@
     "qaTab": "Q&A",
     "planTab": "計画",
     "implementTab": "実装",
+    "reportTab": "報告",
+    "reportEmpty": "報告タスクの担当が本文を保存すると、ここに表示されます",
     "verifyTab": "検証",
     "researchEmpty": "AIエージェントが調査を実行するとresearch.mdが生成されます",
     "questionEmpty": "不明点がある場合、AIエージェントがquestion.mdを生成します",
@@ -2824,7 +2826,10 @@
         "verifyPrNotCreated": "検証は通過しましたがPRが作成されませんでした。GitHub連携やcommit漏れを確認してください。",
         "verifyValidationFailed": "検証内容に自己矛盾・不備があり、自動修復の上限に達しました。verify.mdを確認してください。",
         "verifyNoChanges": "検証は通過しましたが実装による変更が検出されませんでした。",
-        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。"
+        "subtaskFailed": "一部のサブタスクが失敗したため、親タスクをブロックしました。",
+        "ciRepairStalePrMerged": "PRはマージ済みのため、CI修正の予約を取り消しました。結果を確認してください。",
+        "ciRepairStaleHeadChanged": "待っている間にPRの先頭が変わり検査が通ったため、CI修正の予約を取り消しました。未検証の変更を確認してください。",
+        "ciRepairStaleUnconfirmed": "PRの状態を60分確認できないため、CI修正の予約を取り消しました。PRを確認してください。"
       },
       "verifyDone": "検証完了"
     },
@@ -2962,7 +2967,9 @@
           "awaiting": {
             "jury_unavailable_high_risk": "レビューが成立せず、高リスクのため人間の判断を待っています",
             "unresolved_dispute": "判定できない重要な争点があり、人間の判断を待っています",
-            "ineligible_verifier": "検証したモデルがレビューに置けない（ティア表で不適格、または実行役より下位）か、実際に動いたモデルを実行記録で確認できないため、検証として扱わず人間の判断を待っています"
+            "ineligible_verifier": "検証したモデルがレビューに置けない（ティア表で不適格、または実行役より下位）か、実際に動いたモデルを実行記録で確認できないため、検証として扱わず人間の判断を待っています",
+            "jury_wait_unresolved_findings": "直前のレビューの指摘が未解消のまま、レビュー役が応答しません。最長30分、応答を待って再試行しています",
+            "jury_wait_expired": "レビュー役が30分応答せず、直前の指摘を誰も再確認できていません。人間の判断を待っています"
           }
         },
         "reviewHold": {
@@ -3627,6 +3634,14 @@
       "question_auto_answered": {
         "title": "質問の推奨案を自動採用しました",
         "message": "タスク「{taskTitle}」の質問で推奨『{recommendedLabel}』を自動採用しました（{elapsedMinutes}分無応答）。変更する場合は基準を訂正して再実行してください。"
+      },
+      "question_held": {
+        "title": "回答の無い質問のタスクを保留にしました",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答が無く、選べる推奨案が無いため保留にしました（{reasonLabel}）。回答すると自動実行に戻ります。"
+      },
+      "question_timeout_waiting": {
+        "title": "人の回答が要る質問が待っています",
+        "message": "タスク「{taskTitle}」の質問に{minutes}分回答がありません。自動では採用しません（{reasonLabel}）。"
       },
       "pomodoro_completed": {
         "title": "ポモドーロ完了",
@@ -4491,14 +4506,14 @@
     },
     "verifyReview": {
       "pending": "差分レビュー中",
-      "checking": "完了前の検査中",
+      "checking": "PR 準備中",
       "held": "差分レビュー保留",
-      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると完了前の検査に進みます",
+      "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると PR の準備に進みます",
       "checkingTooltip": "差分レビューは合格しました。機械の検査（lint・型検査・テスト）を進めています",
       "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています",
-      "syncing": "develop の取り込みと再検査中",
+      "syncing": "PR 準備中",
       "syncingTooltip": "develop の最新を取り込み、取り込んだあとのコードを検査し直しています",
-      "publishing": "PR の作成中",
+      "publishing": "PR 作成中",
       "publishingTooltip": "ブランチを送り、PR を作っています"
     },
     "progress": {
@@ -5659,7 +5674,8 @@
           "stopped": "停止",
           "held": "保留",
           "skipped": "対象外",
-          "interrupted": "途切れ"
+          "interrupted": "途切れ",
+          "unreviewed": "未レビュー"
         },
         "gate": {
           "reused": "結果の使い回し",
@@ -7571,6 +7587,16 @@
       "needsHuman": "食い違う知識があり、人の判断が必要です",
       "omitted": "ほか {count} 件のタスクは根拠を省略"
     }
+  },
+  "questionTimeoutSettings": {
+    "toggleLabel": "回答の無い質問を自動で進める",
+    "toggleDescription": "決めた時間を過ぎても回答の無い質問は、推奨案を自動で採用します。推奨案の無い質問はタスクを保留にし、回答されたら自動実行に戻します。保護パスやスキーマを問う質問と、運用者の作業を求める推奨は採用せず、1回だけ通知します。",
+    "minutesLabel": "質問を待つ時間",
+    "minutesDescription": "この時間（5〜240分）を過ぎると、上の切り替えのとおりに処理します。",
+    "minutesSuffix": "分",
+    "envOverride": "環境変数 RAPITAS_QUESTION_AUTO_ANSWER_MS が {value} 分で上書きしています",
+    "rangeError": "{min}〜{max}分の整数を入れてください。保存していません",
+    "savingSuffix": "保存中..."
   },
   "rapiDecisionApproval": {
     "approve": "承認してマージに進める",

@@ -39,12 +39,12 @@
     },
     "verifyReview": {
       "pending": "Diff review",
-      "checking": "Final checks",
+      "checking": "Preparing the PR",
       "held": "Diff review on hold",
-      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to the final checks",
+      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to preparing the PR",
       "checkingTooltip": "The diff review passed. Running the automated checks (lint, type check, tests)",
       "heldTooltip": "The diff review stopped it; waiting for a person's decision",
-      "syncing": "Syncing develop and re-checking",
+      "syncing": "Preparing the PR",
       "syncingTooltip": "Merging the latest develop and checking the merged code again",
       "publishing": "Creating the PR",
       "publishingTooltip": "Pushing the branch and opening the PR"

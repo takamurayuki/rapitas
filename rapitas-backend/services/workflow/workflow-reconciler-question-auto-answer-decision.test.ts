@@ -9,7 +9,15 @@
  * question is still auto-adopted, and the dispatcher receives the snapshot
  * it re-checks inside its lock.
  */
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import {
+  createFakeDb,
+  seedWaitingTask,
+  type FakeDb,
+} from './question-timeout/question-timeout.test-helpers';
 
 const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop };
@@ -52,37 +60,24 @@ const SECURITY_INTAKE = body(
   '# 仕様の確認\n\n案内文です。\n\n## 質問1: 公開範囲\n認証なしで外部公開しますか',
 );
 
-let questionContent = PLAIN;
-const prisma = {
-  task: {
-    findMany: async () => [
-      {
-        id: 1,
-        title: 't',
-        status: 'todo',
-        workflowStatus: 'awaiting_question',
-        themeId: null,
-        updatedAt: OLD,
-      },
-    ],
-  },
-  workflowFile: {
-    findFirst: async () => ({ id: 11, sha256: 'v1', content: questionContent, updatedAt: OLD }),
-  },
-  workflowTransition: {
-    findFirst: async (args: { where?: { toStatus?: string; metadata?: unknown } }) => {
-      if (args.where?.metadata) return null;
-      if (args.where?.toStatus === 'awaiting_question')
-        return { id: 99, cause: 'file_saved:question' };
-      return { createdAt: OLD };
-    },
-  },
-  themeAutoRun: { findFirst: async () => null },
-};
-mock.module('../../config/logger', () => ({ createLogger: () => logger, logger }));
-mock.module('../../config/database', () => ({ prisma }));
+let db: FakeDb;
+const prisma = new Proxy({}, { get: (_t, key) => db[key as keyof FakeDb] });
+mock.module('../../config/logger', () => ({
+  createLogger: () => logger,
+  logger,
+  getBackendLogFilePath: () => '/tmp/backend.log',
+}));
+mock.module('../../config/database', () => ({ prisma, ensureDatabaseConnection: async () => {} }));
 const writes = mock(async () => '');
 mock.module('./workflow-file-utils', () => ({ writeWorkflowFile: writes }));
+const waiting = mock(async () => {});
+mock.module('../communication/question-timeout-notifications', () => ({
+  notifyQuestionHeld: async () => {},
+  notifyQuestionWaitingHuman: waiting,
+}));
+mock.module('./auto-run/parallel/theme-active-set', () => ({
+  releaseThemeSlot: async () => 'head_removed',
+}));
 const answers = mock(async (_p: Record<string, unknown>) => ({
   taskId: 1,
   ok: true,
@@ -102,11 +97,40 @@ mock.module('./question-auto-answer-override-gate', () => ({
 
 const { healStaleQuestionAutoAnswer } = await import('./workflow-reconciler-question-auto-answer');
 
+let dir: string;
+const savedDir = process.env.RAPITAS_DATA_DIR;
+const savedEnvMs = process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'qt-decision-'));
+  process.env.RAPITAS_DATA_DIR = dir;
+  delete process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS;
+  writeFileSync(
+    join(dir, '.question-auto-answer.json'),
+    JSON.stringify({ enabled: true, minutes: 15, enabledAt: 0 }),
+  );
+});
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+  if (savedDir === undefined) delete process.env.RAPITAS_DATA_DIR;
+  else process.env.RAPITAS_DATA_DIR = savedDir;
+  if (savedEnvMs !== undefined) process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS = savedEnvMs;
+});
 beforeEach(() => {
   writes.mockClear();
   answers.mockClear();
   notices.mockClear();
+  waiting.mockClear();
 });
+
+/** One task waiting since OLD on the given question.md. */
+function seed(content: string) {
+  db = createFakeDb(() => new Date(NOW));
+  const seeded = seedWaitingTask(db, { themeId: null, updatedAt: OLD }, OLD);
+  const file = { id: 11, sha256: 'v1', taskId: 1, fileType: 'question', content, updatedAt: OLD };
+  db.files.push(file);
+  return seeded;
+}
 
 describe('no-reply auto-answer and the decision inbox', () => {
   test.each([
@@ -117,17 +141,18 @@ describe('no-reply auto-answer and the decision inbox', () => {
       'a heavy recommendation held past the question budget',
       `${PLAIN}\n<!-- rapitas:human-hold {"questionIds":["Q1"]} -->`,
     ],
-  ])('%s: no answer, no note, no notice — the question waits for a person', async (_n, content) => {
-    questionContent = content;
+  ])('%s: no answer, no note — the question waits for a person', async (_n, content) => {
+    seed(content);
     const r = await healStaleQuestionAutoAnswer(new Date(NOW));
-    expect(r).toEqual({ scanned: 1, autoAnswered: 0, skipped: 1 });
+    expect(r).toMatchObject({ scanned: 1, autoAnswered: 0, notified: 1, held: 0 });
     expect(answers).not.toHaveBeenCalled();
     expect(writes).not.toHaveBeenCalled();
     expect(notices).not.toHaveBeenCalled();
+    expect(waiting).toHaveBeenCalledTimes(1);
   });
 
   test('a plain question is still auto-adopted, handing the dispatcher its snapshot', async () => {
-    questionContent = PLAIN;
+    const { pause } = seed(PLAIN);
     const r = await healStaleQuestionAutoAnswer(new Date(NOW));
     expect(r.autoAnswered).toBe(1);
     expect(answers).toHaveBeenCalledTimes(1);
@@ -137,7 +162,7 @@ describe('no-reply auto-answer and the decision inbox', () => {
     };
     expect(params.actor).toBe('system');
     expect(params.autoAnswer).toMatchObject({
-      pauseTransitionId: 99,
+      pauseTransitionId: pause.id,
       file: { id: 11, sha256: 'v1' },
       taskUpdatedAt: OLD,
     });
@@ -148,12 +173,12 @@ describe('no-reply auto-answer and the decision inbox', () => {
   });
 
   test('a dispatcher conflict (question replaced, or a person answered first) is a skip', async () => {
-    questionContent = PLAIN;
+    seed(PLAIN);
     answers.mockImplementationOnce(async () => {
       throw Object.assign(new Error('stale'), { code: 'auto_answer_stale' });
     });
     const r = await healStaleQuestionAutoAnswer(new Date(NOW));
-    expect(r).toEqual({ scanned: 1, autoAnswered: 0, skipped: 1 });
+    expect(r).toMatchObject({ scanned: 1, autoAnswered: 0, skipped: 1 });
     expect(notices).not.toHaveBeenCalled();
   });
 });

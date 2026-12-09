@@ -27,12 +27,16 @@ const unique = <T>(xs: T[]) => [...new Set(xs)];
  * The design decisions the researcher left open, from research.md.
  *
  * @param taskId - Task being split / 分割するタスク
+ * @param db - A transaction client when the split runs inside one / 読み取り先
  * @returns The decisions; empty without a report / 判断の一覧
  * @throws Whatever the read throws: a split must not silently carry every
  *   decision into every part. / 読み取り失敗
  */
-export async function readFitDecisions(taskId: number): Promise<FitDecision[]> {
-  const row = await prisma.workflowFile.findFirst({
+export async function readFitDecisions(
+  taskId: number,
+  db: Pick<typeof prisma, 'workflowFile'> = prisma,
+): Promise<FitDecision[]> {
+  const row = await db.workflowFile.findFirst({
     where: { taskId, fileType: 'research' },
     orderBy: { updatedAt: 'desc' },
     select: { content: true },

@@ -30,6 +30,8 @@ export type WorkflowFilesData = {
   question: WorkflowFile;
   plan: WorkflowFile;
   verify: WorkflowFile;
+  /** Body of a report task; optional so a response without it still reads. */
+  report?: WorkflowFile;
 };
 
 function fileContentEqual(a: WorkflowFile, b: WorkflowFile): boolean {
@@ -52,7 +54,8 @@ function filesDataEqual(a: WorkflowFilesData, b: WorkflowFilesData): boolean {
     fileContentEqual(a.research, b.research) &&
     fileContentEqual(a.question, b.question) &&
     fileContentEqual(a.plan, b.plan) &&
-    fileContentEqual(a.verify, b.verify)
+    fileContentEqual(a.verify, b.verify) &&
+    (a.report && b.report ? fileContentEqual(a.report, b.report) : a.report === b.report)
   );
 }
 
@@ -100,6 +103,7 @@ export function useWorkflowFiles(taskId: number | null) {
           question: data.question,
           plan: data.plan,
           verify: data.verify,
+          report: data.report,
         };
         setFiles((prev) => (prev && filesDataEqual(prev, nextFiles) ? prev : nextFiles));
         setWorkflowStatus(data.workflowStatus || null);
@@ -175,7 +179,11 @@ export function useWorkflowFiles(taskId: number | null) {
   const hasAnyFile = useMemo(() => {
     if (!files) return false;
     return (
-      files.research.exists || files.question.exists || files.plan.exists || files.verify.exists
+      files.research.exists ||
+      files.question.exists ||
+      files.plan.exists ||
+      files.verify.exists ||
+      !!files.report?.exists
     );
   }, [files]);
 

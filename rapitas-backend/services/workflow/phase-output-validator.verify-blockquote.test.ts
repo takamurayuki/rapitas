@@ -5,7 +5,7 @@
  * changed-files table cell that merely NAMES a failed verdict is not a failure.
  */
 import { expect, test } from 'bun:test';
-import { validateVerify } from './phase-output-validator';
+import { validateVerifyByProse as validateVerify } from './phase-output-validator-legacy-prose';
 
 const report = (body: string) => `# 検証レポート
 ## 検証結果サマリ

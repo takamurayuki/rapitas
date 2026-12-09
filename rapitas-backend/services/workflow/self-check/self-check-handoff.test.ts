@@ -240,6 +240,8 @@ describe('countPriorQuestions', () => {
 });
 
 describe('buildHoldQuestion', () => {
+  const currentCycle = ['self_check_hold', 'phase_completed:implementer'];
+  const answered = ['question_auto_adopted', 'question_resolved', 'self_check_question'];
   const decision = decideHandoff(input({ record: null }));
   const block = (md: string) =>
     JSON.parse(md.split('```json:options')[1]!.split('```')[0]!) as {
@@ -252,7 +254,9 @@ describe('buildHoldQuestion', () => {
     };
 
   test('first question recommends going back to the implementer', () => {
-    const q = block(buildHoldQuestion({ taskTitle: 't', decision, priorQuestions: 0 }));
+    const priorQuestions = countPriorQuestions([...currentCycle, 'verify_repair', ...answered]);
+    expect(priorQuestions).toBe(0);
+    const q = block(buildHoldQuestion({ taskTitle: 't', decision, priorQuestions }));
     expect(q.kind).toBe('execution_continuation');
     expect(q.questions[0]!.recommended).toBe('A');
     expect(q.questions[0]!.freeTextRequired).toBe(false);
@@ -260,7 +264,9 @@ describe('buildHoldQuestion', () => {
   });
 
   test('a later question asks a person without a recommendation', () => {
-    const q = block(buildHoldQuestion({ taskTitle: 't', decision, priorQuestions: 1 }));
+    const priorQuestions = countPriorQuestions([...currentCycle, ...answered]);
+    expect(priorQuestions).toBe(1);
+    const q = block(buildHoldQuestion({ taskTitle: 't', decision, priorQuestions }));
     expect(q.questions[0]!.recommended).toBe('');
     expect(q.questions[0]!.freeTextRequired).toBe(true);
   });

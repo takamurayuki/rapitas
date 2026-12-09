@@ -72,7 +72,8 @@ export async function prepareAndPersistContent(params: {
   // (e.g. "これで必要な調査が完了しました。以下がresearch.mdです。"). The .md
   // should begin with its report heading; slice from there. No-op when a heading
   // already leads or none is present.
-  content = sliceFromReportHeading(content, fileType);
+  // NOTE: Not for a report body (task 1868): its opening text and ledgers are content.
+  if (fileType !== 'report') content = sliceFromReportHeading(content, fileType);
 
   // Reject irreversible UTF-8 → '?' replacement mojibake. The original bytes are
   // gone, so there is nothing to "sanitise" — saving it would silently persist

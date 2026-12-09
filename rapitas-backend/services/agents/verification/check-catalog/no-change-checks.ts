@@ -34,6 +34,11 @@ export interface NoChangeInput {
   /** From namedTestMentions; null when unknown. */
   namedTests: readonly string[] | null;
   preferredBaseBranch?: string | null;
+  /**
+   * The task declares its deliverable is a report (task 1866). The declaration
+   * replaces the plan-text and named-test conditions, never the diff condition.
+   */
+  reportDeclared?: boolean;
 }
 
 /**
@@ -69,15 +74,29 @@ export function planDeclaresNoFile(planContent: string | null | undefined): bool
   return extractPlanDeclaredFiles(planContent).length === 0;
 }
 
-/** True only when every git read succeeded and showed nothing. */
-async function diffIsEmpty(
+/** What git showed for the worktree; `unknown` is never treated as empty. */
+export type DiffState =
+  | { state: 'empty' }
+  | { state: 'changed'; files: string[] }
+  | { state: 'unknown' };
+
+/**
+ * Read the worktree's difference from its fork point, stopping at the first
+ * read that fails or shows something.
+ *
+ * @param workdir - Worktree root / worktree ルート
+ * @param preferredBaseBranch - Branch the worktree was cut from / 分岐元ブランチ
+ * @param run - Command runner / コマンド実行
+ * @returns `empty` only when every read succeeded and showed nothing / 全読み取りが空のときだけ empty
+ */
+export async function readDiffState(
   workdir: string,
   preferredBaseBranch: string | null | undefined,
-  run: GitRunner,
-): Promise<boolean> {
+  run: GitRunner = runCmd,
+): Promise<DiffState> {
   const base = await diffBaseRef(workdir, preferredBaseBranch);
   // 'HEAD' means no fork point was found, so committed changes would be invisible.
-  if (base === 'HEAD') return false;
+  if (base === 'HEAD') return { state: 'unknown' };
   const reads = [
     // No --diff-filter: a type change counts too.
     `diff --name-only ${base}`,
@@ -88,14 +107,18 @@ async function diffIsEmpty(
   ];
   for (const args of reads) {
     const res = await run(`git ${args}`, workdir);
-    if (res.code !== 0 || res.stdout !== '') return false;
+    if (res.code !== 0) return { state: 'unknown' };
+    if (res.stdout === '') continue;
+    const files = res.stdout.split(/\r?\n/).filter((line) => line.trim());
+    return files.length > 0 ? { state: 'changed', files } : { state: 'unknown' };
   }
-  return true;
+  return { state: 'empty' };
 }
 
 /**
- * The proofs for one job; empty unless both the plan and the diff are confirmed
- * to hold no change. git is only started once the plan side already holds.
+ * The proofs for one job; empty unless both the plan (or the report
+ * declaration) and the diff are confirmed to hold no change. git is only started
+ * once the first side already holds.
  *
  * @param workdir - Worktree root / worktree ルート
  * @param input - What the job measured / ジョブの入力
@@ -107,9 +130,9 @@ export async function noChangeChecks(
   input: NoChangeInput,
   run: GitRunner = runCmd,
 ): Promise<VerificationCheck[]> {
-  const { allChanged, planContent, namedTests, preferredBaseBranch } = input;
-  if (allChanged.length > 0 || !planDeclaresNoFile(planContent)) return [];
-  if (!(await diffIsEmpty(workdir, preferredBaseBranch, run))) return [];
+  const { allChanged, planContent, namedTests, preferredBaseBranch, reportDeclared } = input;
+  if (allChanged.length > 0 || !(reportDeclared || planDeclaresNoFile(planContent))) return [];
+  if ((await readDiffState(workdir, preferredBaseBranch, run)).state !== 'empty') return [];
   const proof = (name: VerificationCheck['name'], details: string): VerificationCheck => ({
     name,
     ran: true,
@@ -117,7 +140,9 @@ export async function noChangeChecks(
     errorCount: 0,
     details,
   });
-  const mark = proof('no-change', 'no-change: the plan declares no file and the diff is empty');
-  if (namedTests === null || namedTests.length > 0) return [mark];
+  const why = reportDeclared ? 'deliverable=report' : 'the plan declares no file';
+  const mark = proof('no-change', `no-change: ${why} and the diff is empty`);
+  // A report with an empty diff has nothing a named test could measure.
+  if (!reportDeclared && (namedTests === null || namedTests.length > 0)) return [mark];
   return [mark, proof('no-change-no-named-tests', 'no-change-no-named-tests: no test is named')];
 }

@@ -60,7 +60,7 @@ export function TaskCardMetaRow({ task, tc }: TaskCardMetaRowProps) {
         </span>
       )}
       <TaskCardAutoRunQueueBadge task={task} isExecuting={Boolean(tc.executionElapsed)} />
-      <TaskCardSupervisorPickBadge labels={task.labels} />
+      <TaskCardSupervisorPickBadge labels={task.labels} status={task.status} />
       {tc.localSubtasks.length > 0 && (
         <TaskCardSubtaskProgress
           subtasks={tc.localSubtasks}

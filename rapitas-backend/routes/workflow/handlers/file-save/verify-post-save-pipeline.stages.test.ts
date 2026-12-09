@@ -71,6 +71,24 @@ describe('runVerifyPostSaveAutomation — diff review stage', () => {
     await run;
   });
 
+  test('http save records an unreviewed diff review', async () => {
+    const run = runVerifyPostSaveAutomation(params(808));
+    stages.gate.resolve(GATE_OPEN);
+    await tick();
+    const gapped = { ...PASS, reviewGap: { result: 'unreviewed' as const, reason: 'no jury' } };
+    stages.review.resolve(gapped);
+    await tick();
+
+    expect(commitPrMock).toHaveBeenCalledTimes(1);
+    expect(stageRows()[1]).toMatchObject({
+      stage: 'diff_review',
+      result: 'unreviewed',
+      reason: 'no jury',
+    });
+    stages.commitPr.resolve(DONE);
+    await run;
+  });
+
   test('a review that stops the save ends the stage as stopped', async () => {
     const run = runVerifyPostSaveAutomation(params(803));
     stages.gate.resolve(GATE_OPEN);

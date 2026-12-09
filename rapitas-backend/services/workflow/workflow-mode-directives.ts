@@ -73,6 +73,17 @@ const VERIFIER_WITH_PLAN_DIRECTIVE = `## 実行モード: 計画あり（plan.md
 
 このタスクには **plan.md** があります。plan.md のチェックリストと実装結果を照合して検証してください。`;
 
+// Overrides the "your deliverable is a code change" wording above (task 1866).
+const REPORT_DELIVERABLE_DIRECTIVE = `## このタスクの成果物は報告 — 他のどの指示よりも優先
+
+このタスクは「成果物は報告（リポジトリの変更0件）」と宣言されています。上の指示や下のロール説明が「コードの変更」を求めていても、次を優先してください:
+- **リポジトリのファイルを変更しないこと。** 変更（未追跡ファイルを含む）があると検証で止まります。一時ファイルは \`.wf-\` で始まる名前にしてください。
+- **報告の本文と途中結果（表・台帳）は種別 report に保存すること。** \`PUT http://127.0.0.1:3001/workflow/tasks/{taskId}/files/report\`（UTF-8 のファイルを \`--data-binary\` で送る）。この保存は、ワークフロー API を呼ばないという指示の例外です。
+- 保存は全文の置き換えです。追記するときは、同じ URL を GET で読んでから全文を送ってください。
+- 差分のレビューは本文を読まないため、結論と根拠は verify.md にも書いてください。直す必要がなければ「## 結論: 修正不要」と根拠を書きます。
+- 自己検証の記録、runtime、テストの実行は求められません。
+- 検証役の申告の tests は \`{"ran":false,"failed":0,"passed":null}\` とし、runId には自己検証ジョブのものを使ってください。`;
+
 /**
  * Prepend a plan-mode directive to the implementer/verifier system prompt.
  *
@@ -83,12 +94,14 @@ const VERIFIER_WITH_PLAN_DIRECTIVE = `## 実行モード: 計画あり（plan.md
  * @param role - The workflow role whose system prompt is being prepared. / 対象ロール
  * @param systemPrompt - The role's system prompt content (from DB). / DB由来のシステムプロンプト
  * @param hasPlan - Whether plan.md exists for this task. / plan.md の有無
+ * @param opts - `reportDeliverable` when the task declares a report. / 報告タスクの宣言
  * @returns The system prompt with the mode directive prepended (or unchanged). / モード指示を付加したプロンプト
  */
 export function applyPlanModeDirective(
   role: string,
   systemPrompt: string,
   hasPlan: boolean,
+  opts: { reportDeliverable?: boolean } = {},
 ): string {
   let directive: string | null = null;
   if (role === 'implementer') {
@@ -96,5 +109,7 @@ export function applyPlanModeDirective(
   } else if (role === 'verifier') {
     directive = hasPlan ? VERIFIER_WITH_PLAN_DIRECTIVE : VERIFIER_NO_PLAN_DIRECTIVE;
   }
-  return directive ? `${directive}\n\n${systemPrompt}` : systemPrompt;
+  if (!directive) return systemPrompt;
+  if (opts.reportDeliverable) directive = `${directive}\n\n${REPORT_DELIVERABLE_DIRECTIVE}`;
+  return `${directive}\n\n${systemPrompt}`;
 }

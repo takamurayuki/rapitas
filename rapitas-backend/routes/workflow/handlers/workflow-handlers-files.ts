@@ -1,7 +1,7 @@
 /**
  * Workflow File Handlers
  *
- * Route handlers for reading and writing workflow files (research, question, plan, verify).
+ * Route handlers for reading and writing workflow files (research, question, plan, verify, report).
  * handleSaveFile runs the guards, then the save pipeline
  * (./file-save/save-pipeline.ts: content prep → status transition → critic gate
  * → plan post-processing → verify post-save automation → response).
@@ -49,8 +49,8 @@ export async function handleGetFiles({
 
     const { task, categoryId, themeId } = resolved;
 
-    // Parallel retrieval of 4 file information
-    const [research, question, plan, verify] = await Promise.all(
+    // Parallel retrieval of every file type, in WORKFLOW_FILE_TYPES order
+    const [research, question, plan, verify, report] = await Promise.all(
       VALID_FILE_TYPES.map((type) => getFileInfo(taskId, type)),
     );
 
@@ -73,6 +73,7 @@ export async function handleGetFiles({
       question,
       plan,
       verify,
+      report,
       workflowStatus: task.workflowStatus || null,
       verifyReview,
       verifyStop,
