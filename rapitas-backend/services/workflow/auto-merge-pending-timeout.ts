@@ -53,7 +53,7 @@ async function syncLocalStateInDb(
   }
   await prisma.gitHubPullRequest
     .updateMany({
-      where: { integrationId, linkedTaskId: taskId, prNumber, state: 'open' },
+      where: { integrationId, prNumber, state: 'open' },
       data: { state, lastSyncedAt: new Date() },
     })
     .catch((err) => log.warn({ err, taskId, prNumber }, '[auto-merge] local PR state sync failed'));

@@ -1,0 +1,80 @@
+/**
+ * pr-snapshot
+ *
+ * One `gh pr view` that returns everything that can change an auto-merge verdict
+ * (state, head, base, draft, merge state, CI rollup) as a fingerprint.
+ * NOT responsible for deciding anything from it — see candidate-memo.ts.
+ */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { ghPath } from '../auto-merge-checks';
+
+const execFileAsync = promisify(execFile);
+
+/** Fields that together decide merge / hold / fail for a PR. */
+const SNAPSHOT_FIELDS =
+  'state,headRefOid,baseRefName,baseRefOid,isDraft,mergeStateStatus,statusCheckRollup';
+
+/** What one snapshot tells the watcher. */
+export interface PrSnapshot {
+  /** Lower-cased GitHub state: open | closed | merged. */
+  state: string;
+  /** Stable text; equal fingerprints mean nothing GitHub-side changed. */
+  fingerprint: string;
+}
+
+interface RollupEntry {
+  name?: string;
+  context?: string;
+  status?: string;
+  state?: string;
+  conclusion?: string;
+}
+
+/**
+ * Build the fingerprint from a parsed `gh pr view` payload; CI rollup entries are
+ * sorted so a reordered list does not look like a change.
+ *
+ * @param raw - Parsed gh JSON. / gh の JSON
+ * @returns The snapshot, or null when the payload has no state. / 状態が無ければ null
+ */
+export function snapshotFromJson(raw: Record<string, unknown>): PrSnapshot | null {
+  if (typeof raw.state !== 'string') return null;
+  const rollup = Array.isArray(raw.statusCheckRollup)
+    ? (raw.statusCheckRollup as RollupEntry[])
+        .map(
+          (e) => `${e.name ?? e.context ?? ''}=${e.status ?? e.state ?? ''}/${e.conclusion ?? ''}`,
+        )
+        .sort()
+    : [];
+  const fingerprint = JSON.stringify([
+    raw.headRefOid,
+    raw.baseRefName,
+    raw.baseRefOid,
+    raw.isDraft,
+    raw.mergeStateStatus,
+    rollup,
+  ]);
+  return { state: raw.state.toLowerCase(), fingerprint };
+}
+
+/**
+ * Read one PR's snapshot with a single gh call and no shell.
+ *
+ * @param cwd - Repo working directory. / リポジトリ作業ディレクトリ
+ * @param prNumber - PR number. / PR番号
+ * @returns The snapshot, or null on any gh/parse failure. / 失敗時は null
+ */
+export async function readPrSnapshot(cwd: string, prNumber: number): Promise<PrSnapshot | null> {
+  try {
+    // NOTE: ghPath() is quoted for shell use on Windows; execFile needs the bare path.
+    const { stdout } = await execFileAsync(
+      ghPath().replace(/^"|"$/g, ''),
+      ['pr', 'view', String(prNumber), '--json', SNAPSHOT_FIELDS],
+      { cwd, encoding: 'utf8', timeout: 30_000, windowsHide: true },
+    );
+    return snapshotFromJson(JSON.parse(stdout) as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}

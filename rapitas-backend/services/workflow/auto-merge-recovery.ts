@@ -19,6 +19,7 @@ import { notify } from './auto-merge-notify';
 import { verifierConfirmedForCompletion } from './verifier-completion-check';
 import { completeWithRecord } from '../notes/deliverables/deliverable-completion';
 import { resolveIntegrationId } from '../github/pr-link';
+import { recoveryMissIsFresh, rememberRecoveryMiss } from './auto-merge/recovery-memo';
 import { readAuthoritativeMergeState } from '../agents/orchestrator/git-operations/pr/pr-merge-ops';
 
 const log = createLogger('workflow:auto-merge-recovery');
@@ -84,6 +85,8 @@ function resolveCwd(t: HeldTask): string | null {
 async function recoverOne(t: HeldTask): Promise<boolean> {
   const prNumber = t.githubPrId;
   if (prNumber == null) return false;
+  // NOTE: A not-merged answer is reused for 3 min; the watcher drops it when it sees the PR merged.
+  if (recoveryMissIsFresh(t.id, prNumber)) return false;
 
   // Only a REQUESTED merge is recoverable this way. Without autoMergePR the
   // task's completion point is elsewhere and a merged PR proves nothing here.
@@ -141,6 +144,7 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
     typeof remote.mergedAt !== 'string' ||
     !Number.isFinite(Date.parse(remote.mergedAt))
   ) {
+    if (remote && remote.state !== 'MERGED') rememberRecoveryMiss(t.id, prNumber);
     return false;
   }
 
