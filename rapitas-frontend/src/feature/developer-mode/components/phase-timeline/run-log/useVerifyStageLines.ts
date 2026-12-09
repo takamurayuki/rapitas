@@ -59,12 +59,28 @@ function linesFor(data: Record<string, unknown>, executionId: number, failed: bo
 }
 
 /**
+ * The verifier's own run of a round. A round also lists its diff-review juror
+ * runs, which start later; the post-verify stages are recorded against the
+ * verifier, so asking about the latest id found nothing (task 1863, 2026-12-09).
+ *
+ * @param iteration - The shown iteration / 表示中の反復
+ * @returns The latest run that is not a juror's; the latest of all without labels / 検証役の実行ID
+ */
+export function verifierExecutionId(iteration: PhaseIteration): number {
+  const jurors = new Set(
+    (iteration.runs ?? []).filter((run) => run.review).map((run) => run.executionId),
+  );
+  const own = iteration.executionIds.filter((id) => !jurors.has(id));
+  return Math.max(0, ...(own.length > 0 ? own : iteration.executionIds));
+}
+
+/**
  * @param taskId - Task of a verifier iteration, null for other phases / 対象でなければnull
  * @param iteration - The shown iteration / 表示中の反復
  * @returns Lines to add after the stored log / 保存ログの後に足す行
  */
 export function useVerifyStageLines(taskId: number | null, iteration: PhaseIteration): string[] {
-  const executionId = Math.max(0, ...iteration.executionIds);
+  const executionId = verifierExecutionId(iteration);
   const failed = iteration.status === 'failed';
   const key = `${taskId}:${executionId}`;
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
