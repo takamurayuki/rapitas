@@ -236,6 +236,18 @@ describe('a proposal that only reorders the criteria', () => {
   });
 });
 
+describe('parts that copied only a sentence both wordings have', () => {
+  const original = [ORIG[0]!, 'B を 直す'];
+  const proposed = ['Bを直す', 'C を直す'];
+
+  it('the original spelling shows which wording was copied', async () => {
+    await research({ ...TWO, original, proposed, parts: [[original[1]!], [original[1]!]] });
+    await answer([['criteria', 'adopt']]);
+    expect(followUp()).toEqual([proposed[1]]);
+    expect(kept()).toEqual([proposed[1], proposed[0]]);
+  });
+});
+
 describe('task 1864', () => {
   it('task 1864 shape leaves no pre-rewrite sentence', async () => {
     const original = ['表の5行を固定する', '入口を直す', '記録を残す', '画面を直す', '行数を守る'];

@@ -109,6 +109,43 @@ describe('a proposal with the same sentences as the original', () => {
   });
 });
 
+// Decided 2026-12-10: when no sentence of the split shows which wording it was
+// copied from, a sentence both wordings have is used as it is. The spelling,
+// whitespace included, shows it when only one wording writes it that way.
+describe('a split of sentences both wordings have', () => {
+  // [name, original, proposed, parts as copied, adopted?, expected per part]
+  type Row = [string, string[], string[], string[][], boolean, string[][]];
+  const AB = ['A', 'B'];
+  const BC = ['B', 'C'];
+  const spaced = ['A', 'B x'];
+  const joined = ['Bx', 'C'];
+  const BB = [['B'], ['B']];
+  const rows: Row[] = [
+    // Out of scope: the same input is right or wrong by what was copied, so
+    // `replaces` is not followed.
+    ['out of scope, adopted: stays as it is', AB, BC, BB, true, BB],
+    ['out of scope, kept: stays as it is', AB, BC, BB, false, BB],
+    ['out of scope, one empty part: stays', AB, BC, [[], ['B']], true, [[], ['B']]],
+    // The spelling shows the wording.
+    ['original spelling, adopted', spaced, joined, [['B x'], ['B x']], true, [['C'], ['C']]],
+    ['original spelling, kept', spaced, joined, [['B x'], ['B x']], false, [['B x'], ['B x']]],
+    ['proposed spelling, adopted', spaced, joined, [['Bx'], ['Bx']], true, [['Bx'], ['Bx']]],
+    ['proposed spelling, kept', spaced, joined, [['Bx'], ['Bx']], false, [['A'], ['A']]],
+    ['spelling in one part only', spaced, joined, [[], ['B x']], true, [[], ['C']]],
+    // Neither wording spells it so: nothing shows which was copied.
+    ['third spelling, adopted', spaced, joined, [['B  x'], ['B  x']], true, [['Bx'], ['Bx']]],
+  ];
+
+  it.each(rows)('%s', (_name, original, proposed, copied, adopted, expected) => {
+    const aligned = alignPartsToWording(
+      [part('a', copied[0]!), part('b', copied[1]!)],
+      adopted ? proposed : original,
+      { original, proposed, replaces: [[0], [1]] },
+    );
+    expect(criteriaOf(aligned)).toEqual(expected);
+  });
+});
+
 describe('aligning the parts', () => {
   it('follows one-to-many and many-to-one replacements', () => {
     const split: CriteriaRewrite = {
