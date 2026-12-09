@@ -11,6 +11,7 @@ import { withTaskLifecycleLock } from '../task-lifecycle-lock';
 import { PLAN_DECISION_OVERRIDE_CAUSE, type PlanDecisionEvaluation } from './plan-decision-gate';
 import type { DecisionConflict } from './plan-decision-judge';
 import { PLAN_DECISION_QUESTION_ID } from './plan-decision-causes';
+import { readConflictedDecisionIds } from './plan-decision-keep-carry';
 import { parkForDecisionQuestion, type ParkResult } from './plan-decision-park';
 
 const log = createLogger('workflow:plan-decision-question');
@@ -187,6 +188,13 @@ export async function applyPlanDecisionAnswer(input: {
 
   const { planHash, decisionsHash } = questionMeta ?? {};
   if (typeof planHash !== 'string' || typeof decisionsHash !== 'string') return 'none';
+  // Which decisions this keep answers, so a re-saved plan is not asked again (task 1894).
+  const conflictDecisionIds = await readConflictedDecisionIds(
+    timeoutDb ?? prisma,
+    taskId,
+    planHash,
+    decisionsHash,
+  ).catch(() => []);
   const transition = {
     taskId,
     fromStatus: 'awaiting_question',
@@ -195,7 +203,12 @@ export async function applyPlanDecisionAnswer(input: {
     actor,
     cause: PLAN_DECISION_OVERRIDE_CAUSE,
     phase: 'plan',
-    metadata: { planHash, decisionsHash, ...(sourceLabel ? { sourceLabel } : {}) },
+    metadata: {
+      planHash,
+      decisionsHash,
+      ...(conflictDecisionIds.length > 0 ? { conflictDecisionIds } : {}),
+      ...(sourceLabel ? { sourceLabel } : {}),
+    },
   };
   if (timeoutDb) {
     await timeoutDb.workflowTransition.create({

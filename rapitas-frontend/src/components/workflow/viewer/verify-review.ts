@@ -6,6 +6,7 @@
  * (verify-review-pending.ts) decides the value.
  */
 import type { VerifyStage } from '@/types/verify-stage.types';
+import { resolvePostVerifyDisplay, type PostVerifyState } from '@/types/verify-delivery';
 
 /**
  * `pending` = diff review running, `checking` = the final checks are running,
@@ -46,6 +47,35 @@ export function effectiveVerifyReview(
  */
 export function isPastDiffReview(review: VerifyReviewState | null | undefined): boolean {
   return review === 'checking' || review === 'syncing' || review === 'publishing';
+}
+
+/**
+ * The post-verify state to word once the diff review has passed. The verification
+ * check hangs on this being non-null, so a failing push or a CI wait never takes it back.
+ *
+ * @param status - Workflow status being drawn / 表示中のワークフロー状態
+ * @param review - Review state from the backend / 審査状態
+ * @param postVerify - Coarse state from the backend, any shape / backendの値
+ * @param extra - Whether a stop notice shows, and the task's own status / 停止通知の有無とタスクの状態
+ * @returns The state, or null while verification is still going or sent back / 検証中・差し戻し中はnull
+ */
+export function postVerifyAfterReview(
+  status: string | null | undefined,
+  review: VerifyReviewState | null | undefined,
+  postVerify: unknown,
+  extra: { hasStop?: boolean; taskStatus?: string | null } = {},
+): PostVerifyState | null {
+  const effective = effectiveVerifyReview(status, review);
+  if (effective === 'pending' || effective === 'held') return null;
+  if (status !== 'in_progress' && status !== 'verify_done') return null;
+  // `in_progress` is also the verifier running: only a real signal counts there.
+  return resolvePostVerifyDisplay({
+    postVerify,
+    review: effective,
+    workflowStatus: status,
+    hasStop: extra.hasStop,
+    taskStatus: extra.taskStatus,
+  });
 }
 
 // Every automatic stage shares the running hue.

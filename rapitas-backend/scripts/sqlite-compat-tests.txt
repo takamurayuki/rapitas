@@ -187,5 +187,11 @@ services/workflow/ci-repair-round/merged-pr.entry.test.ts
 services/workflow/verify-repair-duplicate.sqlite.test.ts
 # Task 1888: late findings accumulate in the repair instruction; a stopped execution is left alone.
 services/workflow/verify-repair-duplicate.accumulate.sqlite.test.ts
+services/workflow/verify-repair-duplicate.new-verifier.sqlite.test.ts
 # Task 1875: post-verify state records on a real database.
 services/workflow/verify-stage/post-verify-state.sqlite.test.ts
+# Task 1894: carve-out follow-ups — reuse after decisions change, replan-evidence growth, kept conflicts.
+services/workflow/artifact-reuse-reconciler.decisions.test.ts
+services/workflow/plan-growth/requirement-replan-origin.test.ts
+services/workflow/plan-decision/plan-decision-keep-carry.test.ts
+services/workflow/plan-decision/carve-out-replay.sqlite.test.ts

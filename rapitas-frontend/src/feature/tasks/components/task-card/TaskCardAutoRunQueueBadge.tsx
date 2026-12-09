@@ -13,9 +13,10 @@
  * executing — the existing running badge/spin-border already covers that,
  * and this badge must never duplicate it.
  */
-import { Layers3, ClockArrowUp, SquarePause } from 'lucide-react';
+import { Layers3, SquarePause } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { Task } from '@/types';
+import { resolvePostVerifyDisplay } from '@/types/verify-delivery';
 import { isCardStage } from '@/types/verify-stage.types';
 import TaskCardPublicationStageBadge from './TaskCardPublicationStageBadge';
 import TaskCardNextUpWaitBadge from './TaskCardNextUpWaitBadge';
@@ -62,27 +63,22 @@ export default function TaskCardAutoRunQueueBadge({
     );
   }
 
-  // Ahead of the CI wait: a resumed publication still has that shape.
-  if (isCardStage(task.publicationStage)) {
-    return task.autoRunCurrent ? (
-      <TaskCardNextUpWaitBadge
-        reason={task.autoRunWaitReason ?? null}
-        stage={task.publicationStage}
-      />
+  // Ahead of the queue badges: the work after the diff review has one coarse word,
+  // read from the verify-delivery table. A missing or unreadable record still gives
+  // one (PR 準備中) while a publication runs, so the card is never wordless.
+  const afterReview = resolvePostVerifyDisplay({
+    postVerify: task.postVerify,
+    cardStage: isCardStage(task.publicationStage) ? task.publicationStage : null,
+    awaitingCi,
+    workflowStatus: task.workflowStatus,
+    taskStatus: task.status,
+  });
+  if (afterReview && afterReview !== 'done') {
+    // NOTE: A CI wait never reads as 「次に着手」 (it holds no slot); only a running step does.
+    return task.autoRunCurrent && isCardStage(task.publicationStage) ? (
+      <TaskCardNextUpWaitBadge reason={task.autoRunWaitReason ?? null} stage={afterReview} />
     ) : (
-      <TaskCardPublicationStageBadge stage={task.publicationStage} />
-    );
-  }
-
-  if (awaitingCi) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300"
-        title={tAutoRun('awaitingCi.cardTooltip')}
-      >
-        <ClockArrowUp className="w-3 h-3" aria-hidden="true" />
-        {tAutoRun('awaitingCi.card')}
-      </span>
+      <TaskCardPublicationStageBadge state={afterReview} />
     );
   }
 

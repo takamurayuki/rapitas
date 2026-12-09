@@ -22,6 +22,7 @@ import { buildPhaseTabs } from './build-phase-tabs';
 import { PhaseIterationChips } from './code-change';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
+import { usePostVerifyStore } from '@/stores/post-verify-store';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
 import { executionErrorEntry } from './execution-error-entry';
 import { currentRunTail } from './live-tail';
@@ -53,6 +54,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
   // Localizes machine log lines in the flat fallback views (same translator
   // the pane uses — keeps bubble language uniform).
   const tLog = useTranslations('devMode.logTransformer');
+  const postVerify = usePostVerifyStore((s) => s.byTask[taskId] ?? null);
   const { phases, taskStatus, plannedMode, awaitingCi, loading, refetch } =
     usePhaseTimeline(taskId);
   const [filterWarnOnly, setFilterWarnOnly] = useState(false);
@@ -206,6 +208,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: Pha
     <div className="overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900">
       <PhaseTimelineHeader
         effectiveStatus={effectiveStatus}
+        postVerify={postVerify}
         hasRunningPhase={!!runningPhase}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}

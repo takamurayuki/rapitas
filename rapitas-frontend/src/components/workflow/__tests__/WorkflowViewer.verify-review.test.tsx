@@ -113,7 +113,8 @@ describe('WorkflowStatusIndicator — verify review', () => {
     ['in_progress', 'held', 'verifyReview.held'],
     ['verify_done', 'held', 'verifyReview.held'],
     ['in_progress', null, 'statusIndicator.verifying'],
-    ['verify_done', null, 'statusIndicator.verifyDone'],
+    // NOTE: A passed verification with no other signal is still preparing the PR (task 1889).
+    ['verify_done', null, 'postVerify.pr_preparing'],
     ['plan_approved', 'pending', 'statusIndicator.implementing'],
     ['blocked', 'held', 'statusIndicator.blocked'],
   ] as const)('%s + %s reads %s', (status, review, label) => {

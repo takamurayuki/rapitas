@@ -12,6 +12,10 @@ import { useWorkflowFiles } from '@/hooks/workflow/useWorkflowFiles';
 import WorkflowStatusIndicator from '../WorkflowStatusIndicator';
 import VerifyStageNotice from '../VerifyStageNotice';
 import { VERIFY_REVIEW_TONE, effectiveVerifyReview } from '../viewer/verify-review';
+import { usePostVerifyStore } from '@/stores/post-verify-store';
+import { POST_VERIFY_STATES, readPostVerify } from '@/types/verify-delivery';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import jaAutoRun from '../../../../messages/fragments/ja/36-autoRun.json';
 
 vi.mock('next-intl', () => {
@@ -37,30 +41,96 @@ afterEach(() => {
 const stopped = { stage: 'verification_gate', result: 'failed', reason: 'lint failed' } as const;
 
 describe('stages after the diff review', () => {
+  const messages = jaAutoRun.autoRun.postVerify as Record<string, string>;
+
   it.each(['checking', 'syncing', 'publishing'] as const)(
-    '%s is not worded as the diff review',
+    'falls back to pr_preparing when postVerify is null (review %s)',
     (state) => {
       expect(effectiveVerifyReview('verify_done', state)).toBe(state);
       expect(VERIFY_REVIEW_TONE[state].badge).toContain('blue');
       const { container } = render(
-        <WorkflowStatusIndicator status="verify_done" verifyReview={state} />,
+        <WorkflowStatusIndicator status="verify_done" verifyReview={state} postVerify={null} />,
       );
-      expect(container.textContent).toBe(`verifyReview.${state}`);
-      const messages = jaAutoRun.autoRun.verifyReview as Record<string, string>;
-      expect(messages[state]).toBeTruthy();
-      expect(messages[state]).not.toContain('差分レビュー中');
-      expect(messages[`${state}Tooltip`]).toBeTruthy();
+      expect(container.textContent).toBe('postVerify.pr_preparing');
     },
   );
+
+  it('unknown postVerify falls back to default', () => {
+    const { container } = render(
+      <WorkflowStatusIndicator status="in_progress" verifyReview="checking" postVerify="mystery" />,
+    );
+    expect(container.textContent).toBe('postVerify.pr_preparing');
+  });
+
+  it.each(POST_VERIFY_STATES)('badge renders label from table for postVerify=%s', (state) => {
+    const { container } = render(
+      <WorkflowStatusIndicator status="in_progress" postVerify={state} />,
+    );
+    expect(container.textContent).toBe(`postVerify.${state}`);
+    expect(messages[state]).toBeTruthy();
+    expect(messages[`${state}Tooltip`]).toBeTruthy();
+  });
+
+  // From the passed diff review to the end, no moment gives an empty word.
+  it.each([
+    ['in_progress', null, 'checking'],
+    ['in_progress', 'pr_preparing', 'checking'],
+    ['in_progress', 'ci_waiting', null],
+    ['verify_done', 'pr_created_manual_merge', null],
+    ['verify_done', 'done_manual_commit', null],
+    ['completed', 'done', null],
+    ['in_progress', undefined, 'publishing'],
+  ] as const)(
+    'badge text is non-empty at %s / %s / %s (zero or unreadable records)',
+    (status, pv, review) => {
+      const { container } = render(
+        <WorkflowStatusIndicator status={status} verifyReview={review} postVerify={pv} />,
+      );
+      expect(container.textContent).not.toBe('');
+    },
+  );
+
+  it('rework resets the badge to running: a send-back ignores a stale postVerify', () => {
+    const { container } = render(
+      <WorkflowStatusIndicator status="plan_approved" postVerify="ci_waiting" />,
+    );
+    expect(container.textContent).not.toContain('postVerify');
+  });
+
+  it('a pending diff review keeps its own word', () => {
+    const { container } = render(
+      <WorkflowStatusIndicator
+        status="in_progress"
+        verifyReview="pending"
+        postVerify="ci_waiting"
+      />,
+    );
+    expect(container.textContent).toBe('verifyReview.pending');
+  });
+});
+
+describe('all six states mirror the backend table', () => {
+  it('has exactly the states of the backend delivery table', () => {
+    const src = readFileSync(
+      resolve(
+        __dirname,
+        '../../../../../rapitas-backend/services/workflow/verify-stage/delivery-table.ts',
+      ),
+      'utf-8',
+    );
+    const block = src.slice(src.indexOf('POST_VERIFY_STATES = ['), src.indexOf('] as const'));
+    const backend = [...block.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+    expect([...POST_VERIFY_STATES]).toEqual(backend);
+  });
 });
 
 describe('VerifyStageNotice', () => {
-  it('row5 failed stage shows name and reason', () => {
-    render(<VerifyStageNotice stop={stopped} />);
-    const notice = screen.getByTestId('verify-stage-notice');
-    expect(notice.textContent).toContain('verifyStop.stopped');
-    expect(notice.textContent).toContain('verifyStop.stage.verification_gate');
-    expect(notice.textContent).toContain('lint failed');
+  // The sentence ran past its frame; the blocked badge and its tooltip say it
+  // (user request, 2026-12-09).
+  it('row5 a failed stage after the diff review shows nothing', () => {
+    const { container } = render(<VerifyStageNotice stop={stopped} />);
+    expect(screen.queryByTestId('verify-stage-notice')).toBeNull();
+    expect(container.textContent).toBe('');
   });
 
   it('row6 an interrupted stage is worded as cut off', () => {
@@ -98,7 +168,7 @@ describe('VerifyStageNotice', () => {
 });
 
 describe('AutoRunProgressStrip', () => {
-  it('names the stop of the shown task', () => {
+  it('does not word the stop of the shown task', () => {
     render(
       <AutoRunProgressStrip
         status="running"
@@ -114,7 +184,8 @@ describe('AutoRunProgressStrip', () => {
         themeId={5}
       />,
     );
-    expect(screen.getByTestId('verify-stage-notice').textContent).toContain('lint failed');
+    expect(screen.queryByTestId('verify-stage-notice')).toBeNull();
+    expect(document.body.textContent).not.toContain('lint failed');
   });
 });
 
@@ -148,5 +219,44 @@ describe('useWorkflowFiles', () => {
     expect(result.current.verifyStop).toEqual(stopped);
     expect(result.current.verifyReview).toBeNull();
     unmount();
+  });
+
+  it('useWorkflowFiles exposes postVerify without extra fetch', async () => {
+    stub({
+      workflowStatus: 'in_progress',
+      postVerify: { state: 'ci_waiting', running: true },
+    });
+    const { result, unmount } = renderHook(() => useWorkflowFiles(7));
+    await act(async () => {});
+    expect(result.current.postVerify).toBe('ci_waiting');
+    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+    unmount();
+  });
+
+  it('reads the real API object {state, running} and a bare string alike', () => {
+    expect(readPostVerify({ state: 'ci_waiting', running: true })).toBe('ci_waiting');
+    expect(readPostVerify('done')).toBe('done');
+    expect(readPostVerify({ state: 'mystery' })).toBeNull();
+    expect(readPostVerify(null)).toBeNull();
+  });
+
+  it('a malformed postVerify becomes null', async () => {
+    stub({ workflowStatus: 'in_progress', postVerify: { x: 1 } });
+    const { result, unmount } = renderHook(() => useWorkflowFiles(8));
+    await act(async () => {});
+    expect(result.current.postVerify).toBeNull();
+    unmount();
+  });
+
+  it('clears the shared post-verify word when the viewer goes away', async () => {
+    stub({
+      workflowStatus: 'in_progress',
+      postVerify: { state: 'ci_waiting', running: true },
+    });
+    const { unmount } = renderHook(() => useWorkflowFiles(9));
+    await act(async () => {});
+    expect(usePostVerifyStore.getState().byTask[9]).toBe('ci_waiting');
+    unmount();
+    expect(usePostVerifyStore.getState().byTask[9]).toBeNull();
   });
 });

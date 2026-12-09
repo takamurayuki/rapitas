@@ -159,6 +159,7 @@ describe('WorkflowTabBar verify tab and the independent review', () => {
     effectiveStatus: 'plan_approved' | 'in_progress' | 'verify_done' | 'completed',
     verifyReview: VerifyReviewState | null,
     hasFile = true,
+    postVerify: string | null = null,
   ) =>
     render(
       <WorkflowTabBar
@@ -167,6 +168,7 @@ describe('WorkflowTabBar verify tab and the independent review', () => {
         tabStatus={{ research: true, question: false, plan: true, verify: hasFile }}
         effectiveStatus={effectiveStatus}
         verifyReview={verifyReview}
+        postVerify={postVerify}
         onTabChange={() => {}}
       />,
     );
@@ -204,6 +206,30 @@ describe('WorkflowTabBar verify tab and the independent review', () => {
     const r = renderVerify(status, review);
     expect(check(r)).not.toBeNull();
     expect(badge(r)).toBeNull();
+  });
+
+  // check stays after diff review pass: whatever the delivery does next.
+  it.each([
+    'pr_preparing',
+    'ci_waiting',
+    'committing',
+    'pr_created_manual_merge',
+    'done',
+    'done_manual_commit',
+  ])('check stays after diff review pass (postVerify %s, no review state)', (postVerify) => {
+    const r = renderVerify('in_progress', null, true, postVerify);
+    expect(check(r)).not.toBeNull();
+    expect(badge(r)).toBeNull();
+  });
+
+  it('rework resets check to running: a send-back drops the check despite postVerify', () => {
+    expect(check(renderVerify('plan_approved', null, true, 'ci_waiting'))).toBeNull();
+  });
+
+  it('a pending review beats a stale postVerify', () => {
+    const r = renderVerify('in_progress', 'pending', true, 'ci_waiting');
+    expect(check(r)).toBeNull();
+    expect(badge(r)).toBe('verifyReview.pending');
   });
 
   it('shows no check after the diff review without a verify.md', () => {

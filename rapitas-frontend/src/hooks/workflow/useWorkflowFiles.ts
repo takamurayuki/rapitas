@@ -1,5 +1,7 @@
 'use client';
 
+import { readPostVerify } from '@/types/verify-delivery';
+import { usePostVerifyStore } from '@/stores/post-verify-store';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import type { WorkflowFile, WorkflowStatus, WorkflowPathInfo } from '@/types';
@@ -66,11 +68,14 @@ export function useWorkflowFiles(taskId: number | null) {
   const [workflowPath, setWorkflowPath] = useState<WorkflowPathInfo | null>(null);
   const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
   const [verifyStop, setVerifyStop] = useState<VerifyStopState | null>(null);
+  const [postVerify, setPostVerify] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isInitialFetch = useRef(true);
   const inFlightTasks = useRef(new Set<number>());
   const pendingTasks = useRef(new Set<number>());
+  // Bumped on task change and unmount: a response that started before is dropped.
+  const generation = useRef(0);
 
   const fetchFiles = useCallback(
     async function readFiles(refreshAfterFlight = false): Promise<void> {
@@ -81,6 +86,7 @@ export function useWorkflowFiles(taskId: number | null) {
         return;
       }
       inFlightTasks.current.add(taskId);
+      const startedIn = generation.current;
 
       // NOTE: Show loading only on initial fetch (keep previous data during refetch)
       if (isInitialFetch.current) {
@@ -98,6 +104,8 @@ export function useWorkflowFiles(taskId: number | null) {
           throw new Error(`HTTP ${res.status}`);
         }
         const data = await res.json();
+        // NOTE: A reply for a task we left (or an unmounted viewer) must not write state or the shared store.
+        if (startedIn !== generation.current) return;
         const nextFiles: WorkflowFilesData = {
           research: data.research,
           question: data.question,
@@ -110,7 +118,12 @@ export function useWorkflowFiles(taskId: number | null) {
         setWorkflowPath(data.path || null);
         setVerifyReview(data.verifyReview ?? null);
         setVerifyStop(data.verifyStop ?? null);
+        // NOTE: Read from the same response: no extra request for the post-verify word.
+        const nextPostVerify = readPostVerify(data.postVerify);
+        setPostVerify(nextPostVerify);
+        usePostVerifyStore.getState().set(taskId, nextPostVerify);
       } catch (err) {
+        if (startedIn !== generation.current) return;
         setError(err instanceof Error ? err.message : t('useWorkflowFiles.fetchFailed'));
       } finally {
         inFlightTasks.current.delete(taskId);
@@ -124,16 +137,21 @@ export function useWorkflowFiles(taskId: number | null) {
 
   // Reset to initial fetch when taskId changes
   useEffect(() => {
+    generation.current += 1;
     isInitialFetch.current = true;
     setFiles(null);
     setWorkflowStatus(null);
     setWorkflowPath(null);
     setVerifyReview(null);
     setVerifyStop(null);
+    setPostVerify(null);
     fetchFiles();
     const pending = pendingTasks.current;
     return () => {
+      generation.current += 1;
       if (taskId) pending.delete(taskId);
+      // NOTE: A word kept after the viewer is gone would stay in a later run-log header.
+      if (taskId) usePostVerifyStore.getState().set(taskId, null);
     };
   }, [fetchFiles, taskId]);
 
@@ -193,6 +211,7 @@ export function useWorkflowFiles(taskId: number | null) {
     workflowPath,
     verifyReview,
     verifyStop,
+    postVerify,
     isLoading,
     error,
     refetch: fetchFiles,

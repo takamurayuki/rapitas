@@ -171,6 +171,47 @@ export async function implementerActiveSince(
   return started !== null;
 }
 
+/**
+ * Whether the verdict comes from a verifier that started after the implementer
+ * took the repair, i.e. it judges the repaired code and is not a stale result.
+ *
+ * NOTE: The sha cannot tell this. The implementer leaves its repair uncommitted
+ * (the commit is a post-verify stage), so the verdict before and after the repair
+ * name the same commit. Without this check every failure after a repair was
+ * recorded as a stale result and the verifier ran again without end (task 1894,
+ * 2026-12-09).
+ *
+ * @param tx - Transaction client / トランザクション
+ * @param taskId - Task id / タスクID
+ * @param base - The repair in flight (creation time) / 進行中の差し戻し
+ * @param executionId - The task's latest execution, which saved the verdict / 判定を保存した最新の実行
+ * @returns True when a verifier started at or after the implementer's start / 実装役の着手以降に始まった検証役か
+ */
+export async function verifierStartedAfterImplementer(
+  tx: Prisma.TransactionClient,
+  taskId: number,
+  base: { createdAt: Date },
+  executionId: number,
+): Promise<boolean> {
+  const ofImplementer = await taskExecutionFilter(tx, taskId, { mode: 'workflow-implementer' });
+  if (!ofImplementer) return false;
+  const implementer = await tx.agentExecution.findFirst({
+    where: { ...NOT_REVIEW_COST_ROW, ...ofImplementer, startedAt: { gte: base.createdAt } },
+    orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+    select: { startedAt: true },
+  });
+  if (!implementer?.startedAt) return false;
+  const saver = await tx.agentExecution.findUnique({
+    where: { id: executionId },
+    select: { startedAt: true, session: { select: { mode: true } } },
+  });
+  return (
+    saver?.session?.mode === 'workflow-verifier' &&
+    saver.startedAt != null &&
+    saver.startedAt >= implementer.startedAt
+  );
+}
+
 /** How a verdict for the same task relates to the repair in flight. */
 export type DuplicateKind = 'duplicate' | 'late' | 'count';
 
@@ -180,7 +221,8 @@ export type DuplicateKind = 'duplicate' | 'late' | 'count';
  *
  * - not started, same code: `duplicate` (fold into the repair)
  * - not started, code differs or a sha is unreadable: `count` (the safe side)
- * - started, same code or a sha is unreadable: `late` (a stale result; change nothing)
+ * - started, same code or a sha is unreadable: `late` (a stale result; change nothing),
+ *   unless a verifier started after the implementer (verifierStartedAfterImplementer): then it counts
  * - started, code differs: `count` (new code, a real new failure)
  *
  * @param input.started - An implementer started since the repair / 修正後に実装役が着手したか

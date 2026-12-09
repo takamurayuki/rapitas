@@ -18,9 +18,7 @@
     "pillRunning": "自動実行中",
     "awaitingCi": {
       "label": "CI 待ち",
-      "more": "ほか {count} 件",
-      "card": "CI 待ち",
-      "cardTooltip": "枠を空けて、CI の結果とマージを待っています"
+      "more": "ほか {count} 件"
     },
     "approvalWait": {
       "label": "承認待ち",
@@ -37,17 +35,25 @@
       "cardWithTask": "CIの修正の割り込みで保留中（#{taskId} の修正を待っています）",
       "cardTooltip": "CI の修正を先に進めています。修正の後に自動で再開します"
     },
+    "postVerify": {
+      "pr_preparing": "PR 準備中",
+      "pr_preparingTooltip": "差分レビューは合格しました。PR を出すまでの処理（検査、develop の取り込み、PR の作成）を進めています",
+      "ci_waiting": "CI 待ち",
+      "ci_waitingTooltip": "PR を作りました。CI の結果とマージを待っています",
+      "committing": "コミット中",
+      "committingTooltip": "差分レビューは合格しました。変更をタスクのブランチへコミットしています",
+      "pr_created_manual_merge": "PR 作成済み（マージは手動）",
+      "pr_created_manual_mergeTooltip": "自動の処理は PR の作成で終わりました。マージは人が行います",
+      "done": "完了",
+      "doneTooltip": "検証のあとの処理まで終わりました",
+      "done_manual_commit": "自動の処理は完了（コミット・PR は設定でオフ）",
+      "done_manual_commitTooltip": "自動コミット・自動の PR 作成が設定でオフのため、検証のあとの自動の処理はありません"
+    },
     "verifyReview": {
       "pending": "差分レビュー中",
-      "checking": "PR 準備中",
       "held": "差分レビュー保留",
       "pendingTooltip": "検証役の判定は出ました。別のモデルが変更の差分を読んで確かめています。合格すると PR の準備に進みます",
-      "checkingTooltip": "差分レビューは合格しました。機械の検査（lint・型検査・テスト）を進めています",
-      "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています",
-      "syncing": "PR 準備中",
-      "syncingTooltip": "develop の最新を取り込み、取り込んだあとのコードを検査し直しています",
-      "publishing": "PR 作成中",
-      "publishingTooltip": "ブランチを送り、PR を作っています"
+      "heldTooltip": "差分レビューの判定で止まり、人の判断を待っています"
     },
     "progress": {
       "label": "自動実行の進み具合",
@@ -71,10 +77,8 @@
     },
     "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
     "verifyStop": {
-      "stopped": "{stage}で停止しました: {reason}",
       "interrupted": "{stage}の途中で途切れました",
       "diffReviewFailed": "差分レビュー失敗",
-      "noReason": "理由は記録されていません",
       "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",

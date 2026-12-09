@@ -183,8 +183,8 @@ describe('TaskCardAutoRunQueueBadge', () => {
         isExecuting={false}
       />,
     );
-    expect(screen.getByText('awaitingCi.card')).toBeInTheDocument();
-    expect(screen.getByTitle('awaitingCi.cardTooltip')).toBeInTheDocument();
+    expect(screen.getByText('postVerify.ci_waiting')).toBeInTheDocument();
+    expect(screen.getByTitle('postVerify.ci_waitingTooltip')).toBeInTheDocument();
     expect(screen.queryByText('taskCard.autoRunNextUp')).toBeNull();
     expect(screen.queryByText('taskCard.autoRunQueued')).toBeNull();
   });
