@@ -87,6 +87,36 @@ describe.each([
     expect(context).toContain('`claimTemplate`');
   });
 
+  const forbidPhrase = language === 'ja' ? 'で埋めないでください' : 'by string replacement';
+  const symbolsPhrase =
+    language === 'ja'
+      ? "`$'`、`` $` ``、`$&` が特殊記号として展開され"
+      : "`$'`, `` $` `` and `$&` inside `evidence`";
+
+  test('ひな形を置換で埋めず JSON として組み立てることを述べる', () => {
+    for (const part of [
+      '`String.replace`',
+      '`-replace`',
+      forbidPhrase,
+      language === 'ja' ? 'JSON として書き出します' : 'serialize it as JSON',
+      symbolsPhrase,
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+
+  test('検証担当の文脈に置換で埋めない指示が記号のまま入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      1898,
+      'verifier',
+      { title: '置換', description: null },
+      language,
+    );
+    expect(context).toContain(forbidPhrase);
+    expect(context).toContain(symbolsPhrase);
+  });
+
   test('names passedCount as the source of tests.passed', () => {
     expect(text).toContain('passedCount');
     expect(text).toContain('errorCount');
@@ -134,4 +164,12 @@ describe.each([
         : /do NOT write numeric summary lines|summary count lines removed/;
     expect(text).not.toMatch(concealCounts);
   });
+});
+
+test('ワークフロー無効モードの指示にも置換で埋めない指示が入る', async () => {
+  const { buildWorkflowDisabledSection } =
+    await import('../../routes/agents/execution/shared/instruction-workflow-disabled');
+  const section = buildWorkflowDisabledSection(1898);
+  expect(section).toContain('で埋めないでください');
+  expect(section).toContain("`$'`、`` $` ``、`$&` が特殊記号として展開され");
 });
