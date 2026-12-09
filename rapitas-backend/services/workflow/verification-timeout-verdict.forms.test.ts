@@ -6,7 +6,7 @@
  * of the command limits and worktree removal are replaced.
  */
 import { describe, expect, mock, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   BUN_TEST,
@@ -91,7 +91,17 @@ async function cutTestRun(kind: 'node' | 'bun', label: string, form: Form = {}) 
     const git = triageGit(dir, line, [file]);
     if (git) return git;
     if (cwd.includes('triage-')) return form.baseline ?? { code: 0 };
-    return ++runs === 1 ? (form.first ?? 'hang') : (form.rerun ?? { code: 0 });
+    const behaviour = ++runs === 1 ? (form.first ?? 'hang') : (form.rerun ?? { code: 0 });
+    // A real bun run writes its junit report; the triage re-run is now measured (task 1864), so a
+    // passing re-run without a report would read as an unreadable count.
+    const outFile = /--reporter-outfile=("?)([^"\s]+)\1/.exec(line)?.[2];
+    if (kind === 'bun' && runs > 1 && outFile && typeof behaviour === 'object' && !behaviour.code) {
+      writeFileSync(
+        outFile,
+        `<testsuites tests="1" failures="0" errors="0" skipped="0"><testsuite name="s"><testcase name="a" file="${file}"/></testsuite></testsuites>`,
+      );
+    }
+    return behaviour;
   };
   return measure('test', () => testProject(dir, dir, [file]));
 }
