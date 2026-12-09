@@ -6,6 +6,8 @@
  * caller's own child. That child must not be protected as an "ancestor".
  * Birth order alone never lifts a protection: a clock step makes a real parent
  * look younger than its child, so the caller's own spawn record is required.
+ * Task 1887: an unreadable birth and a grandchild reusing the PID led to the
+ * same refusal, and the audit could not say which link protected the root.
  * No real process is killed: the table, the executor and the audit are injected.
  */
 'use strict';
@@ -19,12 +21,14 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 // Loaded through the public module so the reproduction exercises the shipped entry.
 const vk = require('../verified-kill.cjs');
+const { ancestorsOf } = require('./protection.cjs');
 
 const SCRIPT = path.join(__dirname, '..', '..', 'run-checked.cjs');
 const T0 = Date.parse('2026-12-08T00:00:00Z');
 // Requests carry no selfPid, as in production, so the caller is this process.
 const SELF = process.pid;
 const [GRAND, MID, PARENT, SHELL, NODE] = [4_000_100, 4_000_150, 4_000_200, 4_000_824, 4_000_708];
+const DEEP = 4_000_600;
 
 const row = (pid, ppid, order, exe = 'bash.exe') => ({
   pid,
@@ -72,6 +76,21 @@ function assertRefused(rows, pid, extra) {
   assert.equal(calls.executed.includes(pid), false, `pid ${pid} was executed`);
 }
 
+const ancestorsFor = (rows, ...children) => [
+  ...ancestorsOf(new Map(rows.map((r) => [r.pid, r])), SELF, (pid) => children.includes(pid)),
+];
+
+/** PARENT's dead parent PID was reused by NODE, a child of our SHELL. */
+const grandchildTable = ({ parent = 1, shell = 3, grandchild = 4 } = {}) => [
+  row(PARENT, NODE, parent),
+  row(SELF, PARENT, 2, 'node.exe'),
+  row(SHELL, SELF, shell, 'cmd.exe'),
+  row(NODE, SHELL, grandchild, 'node.exe'),
+];
+
+/** The CI shape: our SHELL reused the PID of an ancestor whose birth is unreadable. */
+const undatedTable = () => [row(PARENT, SHELL, null), ...reusedTable().slice(1)];
+
 /** PARENT's own parent exited and our SHELL reused that PID. */
 const reusedTable = (shell = 'cmd.exe') => [
   row(PARENT, SHELL, 1),
@@ -92,14 +111,18 @@ test('stale ancestor ppid reused by our child no longer protects it', async (t) 
   const { deps } = harness(rows);
   const asyncResult = await vk.verifiedKill({ targets: [rows[2]], tree: true }, deps);
   assert.deepEqual(asyncResult.killed, [SHELL, NODE]);
+  const deeper = grandchildTable();
+  const viaGrandchild = await vk.verifiedKill(
+    { targets: [deeper[2]], tree: true },
+    harness(deeper).deps,
+  );
+  assert.deepEqual(viaGrandchild.killed, [SHELL, NODE]);
   // The real parent below the stale link is still protected.
   assertRefused(rows, PARENT);
 });
 
-test('run-checked killTree stops a root whose pid was reused from a dead ancestor', (t) => {
-  // main() records the spawn right after spawn(); killTree is what runs at the stop.
-  const child = spawned(t, SHELL);
-  const rows = reusedTable();
+/** Run run-checked's own killTree on SHELL against an injected table. */
+function runKillTree(child, rows) {
   const { deps, calls } = harness(rows);
   const shared = {
     getSpawnIdentity: () => ({ identity: rows[2] }),
@@ -113,7 +136,32 @@ test('run-checked killTree stops a root whose pid was reused from a dead ancesto
   });
   // The deadline is measured against the injected clock, not the real one.
   killTree(child, [], T0 + 90_000);
-  assert.deepEqual(calls.executed, [SHELL, NODE], JSON.stringify(calls.audits[0]?.targets));
+  return calls;
+}
+
+test('run-checked killTree stops a root whose pid was reused from a dead ancestor', (t) => {
+  // main() records the spawn right after spawn(); killTree is what runs at the stop.
+  const child = spawned(t, SHELL);
+  for (const rows of [reusedTable(), undatedTable(), grandchildTable()]) {
+    const calls = runKillTree(child, rows);
+    assert.deepEqual(calls.executed, [SHELL, NODE], JSON.stringify(calls.audits[0]?.targets));
+  }
+});
+
+test('run-checked killTree audits why a root was protected', () => {
+  // No spawn record, so the root is refused and the audit has to say why.
+  const calls = runKillTree({ pid: SHELL }, reusedTable());
+  assert.deepEqual(calls.executed, []);
+  const [root] = calls.audits[0].targets;
+  assert.equal(root.why, 'protected-pid');
+  assert.equal(root.protection?.source, 'ancestor', JSON.stringify(root));
+  assert.deepEqual(
+    root.protection.path.map(({ from, to }) => [from, to]),
+    [
+      [SELF, PARENT],
+      [PARENT, SHELL],
+    ],
+  );
 });
 
 // Real ancestors whose births look inverted. None is a child this process spawned.
@@ -157,8 +205,118 @@ test('the spawn record proves nothing about another caller', (t) => {
 });
 
 test('a child that has exited no longer counts as spawned', (t) => {
+  // The PID may now belong to a real ancestor, so the record's removal protects it again.
   spawned(t, SHELL).emit('exit');
   assertRefused(reusedTable(), SHELL);
+  assertRefused(reusedTable(), PARENT);
+});
+
+test('an unreadable ancestor birth does not protect our reused child', (t) => {
+  spawned(t, SHELL);
+  const { calls, result } = stop(undatedTable(), SHELL);
+  assert.deepEqual(calls.executed, [SHELL, NODE], JSON.stringify(result.targets));
+});
+
+test('an unreadable child birth keeps the child out of ancestorsOf', () => {
+  // A stop cannot show this: an undated target is refused as birth-mismatch anyway.
+  const rows = [row(PARENT, SHELL, 1), row(SELF, PARENT, 2), row(SHELL, SELF, null)];
+  assert.deepEqual(ancestorsFor(rows, SHELL), [PARENT]);
+});
+
+test('without a spawn record the link stays protected', () => {
+  for (const rows of [reusedTable(), undatedTable()]) assertRefused(rows, SHELL);
+  assertRefused(reusedTable(), PARENT);
+});
+
+test('a grandchild reusing a dead ancestor pid is stopped with its root', (t) => {
+  spawned(t, SHELL);
+  const { calls, result } = stop(grandchildTable(), SHELL);
+  assert.deepEqual(calls.executed, [SHELL, NODE], JSON.stringify(result.targets));
+  assertRefused(grandchildTable(), PARENT);
+});
+
+test('verified descendants are dropped at any depth', (t) => {
+  spawned(t, SHELL);
+  const deep = [
+    row(PARENT, DEEP, 1),
+    row(SELF, PARENT, 2),
+    row(SHELL, SELF, 3, 'cmd.exe'),
+    row(NODE, SHELL, 4, 'node.exe'),
+    row(DEEP, NODE, 5, 'node.exe'),
+  ];
+  assert.deepEqual(stop(deep, SHELL).calls.executed, [SHELL, NODE, DEEP]);
+  assertRefused(deep, PARENT);
+  // Our direct parent exited and the grandchild took its PID.
+  const direct = [row(SELF, NODE, 2), row(SHELL, SELF, 3), row(NODE, SHELL, 4, 'node.exe')];
+  assert.deepEqual(stop(direct, SHELL).calls.executed, [SHELL, NODE]);
+});
+
+test('an equal birth counts as a verified descendant link', (t) => {
+  spawned(t, SHELL);
+  const rows = grandchildTable({ shell: 3, grandchild: 3 });
+  assert.deepEqual(stop(rows, SHELL).calls.executed, [SHELL, NODE]);
+});
+
+test('a row older than the caller is never dropped as a descendant', (t) => {
+  // A clock step: NODE follows our child in birth order but predates the caller.
+  spawned(t, SHELL);
+  const rows = grandchildTable({ parent: 1, shell: 0, grandchild: 1 });
+  // SELF is listed because the table loops back to it through SHELL.
+  assert.deepEqual(ancestorsFor(rows, SHELL), [PARENT, NODE, SHELL, SELF]);
+  for (const pid of [PARENT, NODE, SHELL]) assertRefused(rows, pid);
+});
+
+test('an undated grandchild stays protected while the root stops', (t) => {
+  spawned(t, SHELL);
+  const rows = grandchildTable({ grandchild: null });
+  assert.deepEqual(stop(rows, SHELL).calls.executed, [SHELL]);
+  assert.deepEqual(ancestorsFor(rows, SHELL), [PARENT, NODE]);
+});
+
+test('a protected-pid refusal records where the protection came from', () => {
+  // The CI shape without a spawn record: an undated MID sits on the way to SHELL.
+  const rows = [
+    row(PARENT, MID, 1),
+    row(MID, SHELL, null),
+    row(SELF, PARENT, 2),
+    row(SHELL, SELF, 3, 'cmd.exe'),
+  ];
+  const originOf = (pid, extra) => {
+    const { outcome, calls } = stop(rows, pid, extra);
+    assert.deepEqual(calls.audits[0].targets[0].protection, outcome.protection);
+    return outcome.protection;
+  };
+  assert.deepEqual(originOf(SHELL, { protectedPids: [SHELL] }), { source: 'extra' });
+  assert.deepEqual(originOf(SELF), { source: 'self' });
+  // An explicit protection is reported first when several reasons apply.
+  assert.deepEqual(originOf(SELF, { protectedPids: [SELF] }), { source: 'extra' });
+  const link = (from, to, fromBirthKnown, toBirthKnown, inOrder) => ({
+    from,
+    to,
+    fromBirthKnown,
+    toBirthKnown,
+    inOrder,
+    spawned: false,
+  });
+  assert.deepEqual(originOf(SHELL), {
+    source: 'ancestor',
+    path: [
+      link(SELF, PARENT, true, true, true),
+      link(PARENT, MID, true, false, null),
+      link(MID, SHELL, false, true, null),
+    ],
+  });
+  // The path ends at the refused pid, and an inverted link is reported as such.
+  const inverted = [row(PARENT, GRAND, 9), row(SELF, PARENT, 2)];
+  assert.deepEqual(stop(inverted, PARENT).outcome.protection, {
+    source: 'ancestor',
+    path: [link(SELF, PARENT, true, true, false)],
+  });
+  // A descendant refusal carries the same field, and other refusals carry none.
+  const tree = [row(SHELL, 1, 3, 'cmd.exe'), row(NODE, SHELL, 4, 'node.exe')];
+  const { result } = stop(tree, SHELL, { protectedPids: [NODE] });
+  assert.deepEqual(result.targets[1].protection, { source: 'extra' });
+  assert.equal('protection' in stop(tree, SHELL, { sparePids: [SHELL] }).outcome, false);
 });
 
 test('caller, real parents and explicit protections stay refused', (t) => {
@@ -182,10 +340,17 @@ test('a parent born at the same instant stays protected', (t) => {
   assertRefused([row(PARENT, 1, 2), row(SELF, PARENT, 2)], PARENT);
 });
 
-test('an ancestor with an unknown birth stays protected', (t) => {
-  // GRAND looks younger, but the link through PARENT cannot be dated.
-  spawned(t, GRAND);
-  assertRefused([row(GRAND, 1, 9), row(PARENT, GRAND, null), row(SELF, PARENT, 2)], GRAND);
+test('an unknown birth on the link into our own child ends the walk', (t) => {
+  // MID cannot be dated, but a live ancestor never holds a PID we spawned.
+  spawned(t, SHELL);
+  const rows = [
+    row(MID, SHELL, null),
+    row(PARENT, MID, 1),
+    row(SELF, PARENT, 2),
+    row(SHELL, SELF, 3, 'cmd.exe'),
+  ];
+  assert.deepEqual(stop(rows, SHELL).calls.executed, [SHELL]);
+  assertRefused(rows, PARENT);
 });
 
 test('a missing caller row keeps only the explicit protections', () => {

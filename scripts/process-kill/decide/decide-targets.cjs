@@ -8,7 +8,7 @@
 
 const backendPolicy = require('../backend-policy.cjs');
 const { normExe, identityMismatch, bornNotBefore } = require('./identity.cjs');
-const { ancestorsOf, protectionReason } = require('./protection.cjs');
+const { ancestorLinksOf, protectionOrigin, protectionReason } = require('./protection.cjs');
 
 /**
  * One audit outcome for a target.
@@ -18,9 +18,10 @@ const { ancestorsOf, protectionReason } = require('./protection.cjs');
  * @param {object | null} row - Table row / 行
  * @param {string} result - Result / 結果
  * @param {string} [why] - Reason / 理由
+ * @param {object} [protection] - Origin of a `protected-pid` refusal / 保護の出どころ
  * @returns {object} Outcome / 結果の1件
  */
-function outcomeOf(spec, pid, row, result, why) {
+function outcomeOf(spec, pid, row, result, why, protection) {
   return {
     spec,
     pid,
@@ -28,6 +29,7 @@ function outcomeOf(spec, pid, row, result, why) {
     birth: row ? row.birth : '',
     result,
     ...(why ? { why } : {}),
+    ...(protection ? { protection } : {}),
   };
 }
 
@@ -97,8 +99,10 @@ function decideKillTargets(
     return r.cmd ? backendPolicy.notOwnBackend(r) : 'not-own-backend';
   };
   const selfPid = request.selfPid ?? process.pid;
-  const ancestors = ancestorsOf(byPid, selfPid, spawnedByCaller);
-  const prot = new Set([...protectedPids, selfPid, ...ancestors]);
+  const links = ancestorLinksOf(byPid, selfPid, spawnedByCaller);
+  const prot = new Set([...protectedPids, selfPid, ...links.keys()]);
+  const originOf = (pid, why) =>
+    why === 'protected-pid' ? protectionOrigin(pid, protectedPids, selfPid, links) : undefined;
   const spare = new Set(request.sparePids || []);
   const kill = [];
   const outcomes = [];
@@ -126,6 +130,7 @@ function decideKillTargets(
           row,
           protectedWhy ? 'refused' : unverified,
           protectedWhy || mismatch,
+          originOf(t.pid, protectedWhy),
         ),
       );
       continue;
@@ -153,7 +158,8 @@ function decideKillTargets(
         if (!bornNotBefore(child, parent) || !normExe(child.exe)) continue;
         const why = protectionReason(child, byPid, prot, spare) || backendReason(child);
         if (why) {
-          outcomes.push(outcomeOf('descendant', child.pid, child, 'refused', why));
+          const origin = originOf(child.pid, why);
+          outcomes.push(outcomeOf('descendant', child.pid, child, 'refused', why, origin));
           continue;
         }
         visited.add(child.pid);

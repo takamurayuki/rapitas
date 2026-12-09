@@ -44,6 +44,24 @@ export type KillResult =
   | 'pending'
   | 'observed';
 
+/** One step of the caller's ancestor walk: `from`'s ppid points at `to`. */
+export interface AncestorLink {
+  from: number;
+  to: number;
+  fromBirthKnown: boolean;
+  /** False also when `to` has no row. */
+  toBirthKnown: boolean;
+  /** Null when either birth is unknown. */
+  inOrder: boolean | null;
+  /** Whether the caller's spawn record knew `to`. */
+  spawned: boolean;
+}
+
+/** Why a pid was `protected-pid`; `path` leads from the caller to it. */
+export type ProtectionOrigin =
+  | { source: 'extra' | 'self' }
+  | { source: 'ancestor'; path: AncestorLink[] };
+
 export interface KillOutcome {
   spec: string;
   pid: number;
@@ -51,6 +69,7 @@ export interface KillOutcome {
   birth: string;
   result: KillResult;
   why?: string;
+  protection?: ProtectionOrigin;
 }
 
 export interface KillRequest {
