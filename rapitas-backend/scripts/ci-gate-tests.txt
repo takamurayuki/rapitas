@@ -360,3 +360,5 @@ services/workflow/verification-job-runner.timeout-reuse.test.ts
 # Task 1863: a head held for a red base is re-checked, and a merged CI repair is not blocked.
 services/workflow/auto-merge-inherited-hold.test.ts
 services/workflow/ci-repair-round/ci-repair-publish.merged.test.ts
+# Task 1888: how a late rejection reason is folded into the repair in flight.
+services/workflow/verify-repair-duplicate.test.ts

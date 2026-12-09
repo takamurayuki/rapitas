@@ -29,6 +29,7 @@ import { attemptInvariantCutoff } from './verify-invariant-repair';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { isTamperOnlyVerdict, recordRepairCutoff } from './verify-tamper-verdict';
 import { taskExecutionFilter } from './auto-run/task-execution-sessions';
+import { commitDuplicateRepair } from './verify-repair-duplicate';
 
 export {
   isTamperOnlyVerdict,
@@ -169,6 +170,32 @@ export async function attemptVerifyRepair(
       })
     : null;
   const caller = resolveRepairCaller();
+
+  // NOTE: tasks 1863/1864 — same code rejected again before any implementer ran: fold it into the
+  // repair in flight. Placed before the budget and cutoffs so a duplicate is never counted by them.
+  // Any failure here falls through to the normal path, which counts it (the safe side).
+  try {
+    const duplicate = await commitDuplicateRepair(prisma, {
+      taskId,
+      updatedAt: evaluatedTask.updatedAt,
+      workflowStatus: evaluatedTask.workflowStatus,
+      executionId: evaluatedExecution?.id ?? null,
+      reason,
+      verifyContent,
+      findings: grounds?.findings,
+    });
+    if (duplicate.handled) {
+      await ensureRunnerResumes(taskId, {
+        updatedAt: duplicate.updatedAt,
+        workflowStatus: duplicate.newStatus,
+        executionId: evaluatedExecution?.id ?? null,
+      });
+      return { bounced: false, stale: true };
+    }
+  } catch (err) {
+    log.warn({ err, taskId }, '[verify-repair] Duplicate check failed — counting normally');
+  }
+
   const prior = await countPriorRepairs(taskId);
   if (prior >= max) {
     log.warn(
