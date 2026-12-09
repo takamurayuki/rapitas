@@ -120,9 +120,9 @@ it('shows the plan deviation timeline after completion (task #1218)', async () =
   expect(fetchMock).toHaveBeenCalledWith('http://test:3001/workflow/tasks/894/deviation-timeline');
 });
 
-// 2026-12-07 (asked): the error sat above the log as one clamped 10px line; it is now
-// a card inside the log box.
-it('shows a failed execution error as a card inside the execution log', async () => {
+// 2026-12-07 (asked): the error sat above the log as one clamped 10px line.
+// 2026-12-09 (asked): it is a row of the log itself, not a separate box.
+it('shows a failed execution error as a row of the execution log', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({
@@ -139,9 +139,9 @@ it('shows a failed execution error as a card inside the execution log', async ()
   const { container } = render(
     <ExecutionBody {...base} isFailed executionError="Phase failed: timeout" />,
   );
-  const card = await screen.findByTestId('execution-error-card');
-  expect(card.textContent).toContain('Phase failed: timeout');
-  expect(card.closest('.rounded-lg.border-zinc-700')).not.toBeNull();
+  const row = await screen.findByText('Phase failed: timeout');
+  expect(row.closest('.rounded-lg.border-zinc-700')).not.toBeNull();
+  expect(screen.queryByTestId('execution-error-card')).toBeNull();
   expect(container.querySelector('p.line-clamp-2')).toBeNull();
 });
 

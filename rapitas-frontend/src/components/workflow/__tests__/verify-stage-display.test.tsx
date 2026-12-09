@@ -72,6 +72,25 @@ describe('VerifyStageNotice', () => {
     );
   });
 
+  // The reason is only 「差分レビューがこの検証を止めました」; the findings are in the log.
+  it('a diff-review stop is the short phrase, without the stage sentence or reason', () => {
+    render(
+      <VerifyStageNotice
+        stop={{
+          stage: 'diff_review',
+          result: 'stopped',
+          reason: '差分レビューがこの検証を止めました',
+        }}
+      />,
+    );
+    expect(screen.getByTestId('verify-stage-notice').textContent).toBe(
+      'verifyStop.diffReviewFailed',
+    );
+    expect((jaAutoRun.autoRun.verifyStop as Record<string, unknown>).diffReviewFailed).toBe(
+      '差分レビュー失敗',
+    );
+  });
+
   it('renders nothing without a stop', () => {
     const { container } = render(<VerifyStageNotice stop={null} />);
     expect(container.textContent).toBe('');
