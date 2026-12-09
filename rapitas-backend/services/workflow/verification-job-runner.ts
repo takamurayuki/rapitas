@@ -47,6 +47,7 @@ import {
 } from './verification-job-reuse';
 import { acquireMeasurement, type MeasurementLease } from './verification-job-inflight';
 import { computeEnvironmentId } from './verification-environment';
+import type { EnvironmentMismatch } from './verification-environment-mismatch';
 import { safeMark } from './verification-job-begin';
 import type { SelfReviewResult } from './self-check/self-review-runner';
 
@@ -110,7 +111,16 @@ export async function runVerificationGateAndRecord(
       return result;
     }
     const environmentAtStart = environmentIdOnce(taskId, worktreePath);
-    const reuseArgs = [taskId, runId, keyBefore, startedAt, environmentAtStart] as const;
+    let mismatch: EnvironmentMismatch | undefined;
+    const noteMismatch = (m: EnvironmentMismatch) => (mismatch ??= m);
+    const reuseArgs = [
+      taskId,
+      runId,
+      keyBefore,
+      startedAt,
+      environmentAtStart,
+      noteMismatch,
+    ] as const;
     const reused =
       (await reuseEarlierPass(...reuseArgs)) ?? (await reuseEarlierTimeoutFailure(...reuseArgs));
     if (reused) {
@@ -191,6 +201,7 @@ export async function runVerificationGateAndRecord(
     const environmentAfter = environmentBefore
       ? await computeEnvironmentId(taskId, worktreePath)
       : null;
+    const unchanged = environmentBefore === environmentAfter;
     const recorded: VerificationJobOutcome = {
       status: 'completed',
       ok: result.ok,
@@ -205,7 +216,11 @@ export async function runVerificationGateAndRecord(
       commands,
       selfReview,
       checkTiming: snapshotCheckTiming(timing),
-      environmentId: environmentBefore === environmentAfter ? environmentBefore : null,
+      environmentId: unchanged ? environmentBefore : null,
+      environmentParts: unchanged
+        ? ((await environmentAtStart.parts?.().catch(() => null)) ?? undefined)
+        : undefined,
+      environmentMismatch: mismatch,
       // Start-time criteria: the claim template numbers what this run measured.
       acceptanceCriteria: cacheInputsBefore.acceptanceCriteria ?? [],
     };

@@ -19,6 +19,7 @@ services/workflow/verification-job-runner.reuse.test.ts
 services/workflow/verification-job-runner.inflight.test.ts
 services/workflow/verification-job-runner.restart.test.ts
 services/workflow/verification-environment.test.ts
+services/workflow/verification-environment-mismatch.test.ts
 services/workflow/verifier-ground-truth.job.test.ts
 services/agents/verification/automated-verifier.test.ts
 services/agents/verification/automated-verifier.report.test.ts
