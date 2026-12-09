@@ -219,3 +219,21 @@ describe('a run wanted while one is in flight', () => {
     driver.stop();
   });
 });
+
+describe('a wake right after a guarded tick ends', () => {
+  // The guard lets go of the tick a few microtasks before the driver does. A wake in that
+  // window reached the guard through onBusy, found it free and started a tick at once.
+  test('waits for the minimum gap like any other wake', async () => {
+    let runs = 0;
+    const driver = createGuardedDriver(async () => {
+      runs++;
+      // One wake in every microtask slot after the tick returns, so some land in the window.
+      let hop = Promise.resolve();
+      for (let i = 0; i < 8; i++) hop = hop.then(() => driver.wake());
+    }, 12_000);
+    driver.start();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(runs).toBe(1);
+    driver.stop();
+  });
+});
