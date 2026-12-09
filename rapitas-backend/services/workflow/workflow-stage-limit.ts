@@ -38,6 +38,19 @@ export function contextStageLimitMs(role: string): number {
   return role === 'verifier' ? VERIFIER_CONTEXT_LIMIT_MS : shortStageLimitMs();
 }
 
+/** Everything the verify phase does before its agent starts, in total (task 1860). */
+export const PREPARATION_LIMIT_MS = 25 * 60_000;
+/** The preparation must end this long before the execution lock expires. */
+const PREPARATION_LOCK_MARGIN_MS = 5 * 60_000;
+
+/**
+ * @param lockTtlMs - Execution lock TTL / 実行ロックの有効期限
+ * @returns Preparation limit that always ends while the lock is still held / 準備の上限
+ */
+export function preparationLimitMs(lockTtlMs: number): number {
+  return Math.min(PREPARATION_LIMIT_MS, Math.max(0, lockTtlMs - PREPARATION_LOCK_MARGIN_MS));
+}
+
 /** A preparation stage did not settle within its limit; the item goes back to the queue. */
 export class WorkflowStageTimeoutError extends Error {
   override readonly name = 'WorkflowStageTimeoutError';

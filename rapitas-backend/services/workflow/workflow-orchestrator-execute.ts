@@ -14,6 +14,8 @@ import {
 } from './workflow-agent-executor';
 import { RequirementReplanHeldError } from '../../middleware/error-handler';
 import { isShutdownError } from '../agents/orchestrator/shutdown-error';
+import { ExecutionCancelledError } from '../agents/execution-cancelled-error';
+import { notifyAgentStarting } from './phase-clock-signal';
 import { tryProviderFallback, hasProviderErrorInOutput } from './workflow-provider-fallback';
 import type { RoleTransition, WorkflowStatus } from './workflow-types';
 import { resolveExecutableAgentConfig } from './workflow-orchestrator-agent-config';
@@ -74,6 +76,9 @@ export async function executeAgentWithFallback(params: {
 
   const runAgent = async (cfg: typeof agentConfig): Promise<WorkflowAdvanceResult> => {
     params.assertOwnership?.();
+    // The phase limit counts from here (task 1860). No await may come between the
+    // ownership check and this call: the preparation limit revokes both.
+    notifyAgentStarting(taskId);
     if (CLI_AGENT_TYPES.has(cfg.agentType)) {
       return await executeCLIAgent(
         taskId,
@@ -143,6 +148,8 @@ export async function executeAgentWithFallback(params: {
   } catch (error: unknown) {
     // A stop during asynchronous setup must not become a provider fallback.
     params.assertOwnership?.();
+    // A refused start is not a provider failure either.
+    if (error instanceof ExecutionCancelledError) throw error;
     // NOTE: Shutdown errors are not agent failures — skip fallback and re-throw so the runner
     // can requeue the item without consuming retry budget.
     if (isShutdownError(error)) {

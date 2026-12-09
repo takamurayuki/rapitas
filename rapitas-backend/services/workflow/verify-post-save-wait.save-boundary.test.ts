@@ -85,6 +85,7 @@ mock.module('./plan-auto-approve', () => ({ maybeAutoApprovePlan: async () => nu
 await import('./phase-critic/critic-rejection-guard');
 
 const wait = await import('./verify-post-save-wait');
+const { notifyAgentStarting } = await import('./phase-clock-signal');
 const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
 const { harvestInvestigationOutput, loadPhaseArtifact } =
   await import('./workflow-cli-executor-epilogue-artifact');
@@ -206,6 +207,8 @@ function startRace(body: () => Promise<void>, startAt = 29) {
   const seen: { outcome: Outcome } = { outcome: 'pending' };
   const advanceWorkflow = () =>
     trackPublication(TASK, async () => {
+      // What the real dispatch does first: the phase limit counts from here (task 1860).
+      notifyAgentStarting(TASK);
       await new Promise<void>((resolve) => void clock.timers.setTimeout(resolve, startAt * MIN));
       await body();
       return { success: true, role: 'verifier', status: 'completed' } as never;
