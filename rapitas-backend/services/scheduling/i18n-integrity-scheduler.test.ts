@@ -49,3 +49,22 @@ describe('I18nIntegrityScheduler.runCheck', () => {
     expect(calls.every((c) => c.level === 'debug')).toBe(true);
   });
 });
+
+describe('I18nIntegrityScheduler.start default interval', () => {
+  test('defaults to 30 minutes', () => {
+    const intervals: unknown[] = [];
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = ((_fn: unknown, ms: unknown) => {
+      intervals.push(ms);
+      return 0 as unknown as NodeJS.Timeout;
+    }) as unknown as typeof setInterval;
+    try {
+      outcome = {};
+      const s = new I18nIntegrityScheduler();
+      s.start(undefined, '/tmp/x');
+      expect(intervals).toEqual([30 * 60 * 1000]);
+    } finally {
+      globalThis.setInterval = realSetInterval;
+    }
+  });
+});

@@ -178,8 +178,8 @@ describe('concurrency waiter ledger', () => {
   it('記録は有効期間を過ぎると失効する', async () => {
     const prisma = prismaWith({ priorities: { 35: 10, 1: 0 } });
     await noteConcurrencyWaiter(prisma, 35, 1_000);
-    expect(CONCURRENCY_WAITER_TTL_MS).toBe(30_000);
-    expect(await shouldYieldToHigherPriorityTheme(prisma, 1, 1_000 + 31_000)).toEqual({
+    expect(CONCURRENCY_WAITER_TTL_MS).toBe(126_000);
+    expect(await shouldYieldToHigherPriorityTheme(prisma, 1, 1_000 + 127_000)).toEqual({
       yield: false,
     });
   });

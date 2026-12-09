@@ -19,6 +19,7 @@ import { notify } from './auto-merge-notify';
 import { verifierConfirmedForCompletion } from './verifier-completion-check';
 import { completeWithRecord } from '../notes/deliverables/deliverable-completion';
 import { resolveIntegrationId } from '../github/pr-link';
+import { recoveryMissIsFresh, rememberRecoveryMiss } from './auto-merge/recovery-memo';
 import { readAuthoritativeMergeState } from '../agents/orchestrator/git-operations/pr/pr-merge-ops';
 
 const log = createLogger('workflow:auto-merge-recovery');
@@ -95,6 +96,7 @@ async function mergedDuringCiRepair(taskId: number, prNumber: number): Promise<b
 async function recoverOne(t: HeldTask): Promise<boolean> {
   const prNumber = t.githubPrId;
   if (prNumber == null) return false;
+  // NOTE: A not-merged answer is reused for 3 min; the watcher drops it when it sees the PR merged.
 
   // Only a REQUESTED merge is recoverable this way. Without autoMergePR the
   // task's completion point is elsewhere and a merged PR proves nothing here —
@@ -141,6 +143,8 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
   )
     return false;
   const repository = `${scopedPr.integration.ownerName}/${scopedPr.integration.repositoryName}`;
+  // Only after the repository is known: the memo is keyed by it, never by the bare PR number.
+  if (recoveryMissIsFresh(t.id, prNumber, repository)) return false;
 
   // GitHub is the ONLY authority for "merged". A local row, a log line, or a
   // saved verify.md are not evidence (task 895).
@@ -153,6 +157,9 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
     typeof remote.mergedAt !== 'string' ||
     !Number.isFinite(Date.parse(remote.mergedAt))
   ) {
+    // Only a valid answer for THIS PR that says OPEN is a stable miss; anything else is retried.
+    if (remote && remote.number === prNumber && remote.state === 'OPEN')
+      rememberRecoveryMiss(t.id, prNumber, repository);
     return false;
   }
 

@@ -16,6 +16,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pruneMergedLocalBranches } from './local-branch-prune';
+import { sweepIdleWorktrees } from './worktree-sweep';
+import {
+  ensureOriginFetched,
+  resetOriginFetchOwner,
+} from '../../../../scheduling/origin-fetch/origin-fetch-owner';
 import type { PullRequestHead } from '../../../../github/pr-head-lookup';
 
 // Each case spawns a few dozen git processes; on Windows that alone can pass
@@ -210,5 +215,55 @@ describe('pruneMergedLocalBranches', () => {
     expect(result.deleted).toEqual([]);
     expect(result.skipped).toBe('fetch-failed');
     expect(localBranches()).toContain('feature/merged');
+  });
+});
+
+describe('a shared fetch older than the remote', () => {
+  test('the remote was rewound after the fetch: a branch kept only by the stale origin/develop survives', async () => {
+    resetOriginFetchOwner();
+    const base = git(repo, 'rev-parse', 'develop');
+    branchWithCommit('feature/only-tip', true);
+    mergeOnOriginAndDelete('feature/only-tip');
+    // One fetch is taken and shared (fresh for 14 min) ...
+    const run = async (args: string[], cwd: string) => {
+      try {
+        execFileSync('git', args, { cwd });
+        return { code: 0 };
+      } catch {
+        return { code: 1 };
+      }
+    };
+    expect(await ensureOriginFetched(repo, run)).toBe(true);
+    // ... then the remote loses the merge (force-push back to the old develop).
+    git(repo, 'push', '-q', '--force', 'origin', `${base}:develop`);
+
+    const result = await pruneMergedLocalBranches(repo, { listPullRequestsForHead });
+
+    expect(result.deleted).toEqual([]);
+    expect(localBranches()).toContain('feature/only-tip');
+  });
+});
+
+describe('shared origin fetch', () => {
+  test('prune and worktree sweep run one fetch between them; a failure is not reused', async () => {
+    resetOriginFetchOwner();
+    const fetches: string[][] = [];
+    const fake = (ok: boolean) => async (args: string[]) => {
+      if (args[0] === 'fetch') fetches.push(args);
+      return { code: args[0] === 'fetch' && !ok ? 1 : 0, stdout: '' };
+    };
+    const dir = join(root, 'fake-repo-without-dot-git');
+    const pruned = await pruneMergedLocalBranches(dir, { git: fake(true) });
+    const swept = await sweepIdleWorktrees(dir, { git: fake(true) });
+    expect(pruned.skipped).not.toBe('fetch-failed');
+    expect(swept.skipped).not.toBe('fetch-failed');
+    expect(fetches).toHaveLength(1);
+
+    resetOriginFetchOwner();
+    expect((await pruneMergedLocalBranches(dir, { git: fake(false) })).skipped).toBe(
+      'fetch-failed',
+    );
+    expect((await sweepIdleWorktrees(dir, { git: fake(false) })).skipped).toBe('fetch-failed');
+    expect(fetches).toHaveLength(3);
   });
 });

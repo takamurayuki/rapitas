@@ -27,8 +27,10 @@ const {
   fastForwardToRemote,
   listChangedPaths,
 } = await import('./git-io');
+const { resetOriginFetchOwner } = await import('../origin-fetch/origin-fetch-owner');
 
 beforeEach(() => {
+  resetOriginFetchOwner();
   runGitCommandMock.mockClear();
   gitHandler = () => Promise.resolve('');
 });
@@ -54,14 +56,14 @@ describe('captureStartupCommit', () => {
 });
 
 describe('fetchAndCountAhead', () => {
-  test('fetches origin/<branch> then counts startupCommit..origin/<branch>', async () => {
+  test('fetches origin (shared owner) then counts startupCommit..origin/<branch>', async () => {
     const calls: string[][] = [];
     gitHandler = (args) => {
       calls.push(args);
       return Promise.resolve(args[0] === 'rev-list' ? '4' : '');
     };
     expect(await fetchAndCountAhead('abc123', 'develop')).toBe(4);
-    expect(calls[0]).toEqual(['fetch', 'origin', 'develop']);
+    expect(calls[0]).toEqual(['fetch', '--prune', '--quiet', 'origin']);
     expect(calls[1]).toEqual(['rev-list', '--count', 'abc123..origin/develop']);
   });
 
@@ -87,6 +89,32 @@ describe('fetchAndCountAhead', () => {
   test('returns 0 when origin has no new commits', async () => {
     gitHandler = (args) => Promise.resolve(args[0] === 'rev-list' ? '0' : '');
     expect(await fetchAndCountAhead('abc123', 'develop')).toBe(0);
+  });
+});
+
+describe('fetchAndCountAhead shared fetch', () => {
+  const setup = () => {
+    const calls: string[][] = [];
+    gitHandler = (args) => {
+      calls.push(args);
+      return Promise.resolve(args[0] === 'rev-list' ? '1' : '');
+    };
+    return calls;
+  };
+
+  test('reuses a fresh fetch on the second call (rev-list only)', async () => {
+    const calls = setup();
+    await fetchAndCountAhead('abc123', 'develop');
+    await fetchAndCountAhead('abc123', 'develop');
+    expect(calls.filter((a) => a[0] === 'fetch')).toHaveLength(1);
+    expect(calls.filter((a) => a[0] === 'rev-list')).toHaveLength(2);
+  });
+
+  test('maxFetchAgeMs=0 forces a fresh fetch', async () => {
+    const calls = setup();
+    await fetchAndCountAhead('abc123', 'develop');
+    await fetchAndCountAhead('abc123', 'develop', 0);
+    expect(calls.filter((a) => a[0] === 'fetch')).toHaveLength(2);
   });
 });
 
