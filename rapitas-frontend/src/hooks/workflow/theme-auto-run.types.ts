@@ -4,6 +4,7 @@
  * Response shapes of GET /themes/:id/auto-run, split out of useThemeAutoRun.ts
  * (file size). The hook re-exports them, so existing imports are unchanged.
  */
+import type { PostVerifyPayload } from '@/types/verify-delivery';
 import type {
   VerifyReviewState,
   VerifyStopState,
@@ -44,6 +45,8 @@ export interface CurrentTask {
   verifyReview?: VerifyReviewState;
   /** Set when the post-verify work stopped partway. */
   verifyStop?: VerifyStopState;
+  /** The coarse state after the diff review passed. */
+  postVerify?: PostVerifyPayload;
 }
 
 /** One running task of the theme, head first (task 1552). */
@@ -56,6 +59,8 @@ export interface ActiveTask {
   verifyReview?: VerifyReviewState;
   /** This task's own post-verify stop. */
   verifyStop?: VerifyStopState;
+  /** This task's own coarse post-verify state. */
+  postVerify?: PostVerifyPayload;
 }
 
 /** How often the task was sent back, and the most recent send-back. */

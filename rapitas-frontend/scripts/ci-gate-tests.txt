@@ -103,3 +103,6 @@ src/app/claude-md-generator/_hooks/__tests__/useWizard-contract.test.ts
 src/app/claude-md-generator/_utils/__tests__/review-rounds.test.ts
 src/__tests__/static-export-routes.test.ts
 src/feature/settings/components/rapi-profile/RapiLearnedCard.test.tsx
+src/app/home/_components/__tests__/auto-run-progress.post-verify.test.ts
+src/components/workflow/__tests__/post-verify.ordering.test.tsx
+src/feature/developer-mode/components/phase-timeline/__tests__/PhaseTimelineHeader.post-verify.test.tsx

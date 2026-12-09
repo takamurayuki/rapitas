@@ -59,6 +59,10 @@ export interface WorkflowViewerProps {
   workflowDisabled?: boolean;
   /** Reports the review state so the section header can word its badge. */
   onVerifyReviewChange?: (review: VerifyReviewState | null) => void;
+  /** Reports the coarse post-verify state of the same response (for the header badge). */
+  onPostVerifyChange?: (postVerify: string | null) => void;
+  /** Reports whether a stopped post-verify step shows its notice (the badge then stays quiet). */
+  onVerifyStopChange?: (hasStop: boolean) => void;
 }
 
 export default function WorkflowViewer({
@@ -73,6 +77,8 @@ export default function WorkflowViewer({
   criticRejectionPhase = null,
   workflowDisabled = false,
   onVerifyReviewChange,
+  onPostVerifyChange,
+  onVerifyStopChange,
 }: WorkflowViewerProps) {
   const {
     activeTab,
@@ -93,6 +99,7 @@ export default function WorkflowViewer({
     handleAdvance,
     verifyReview = null,
     verifyStop = null,
+    postVerify = null,
   } = useWorkflowViewer({
     taskId,
     workflowStatus,
@@ -139,6 +146,14 @@ export default function WorkflowViewer({
   useEffect(() => {
     onVerifyReviewChange?.(verifyReview);
   }, [verifyReview, onVerifyReviewChange]);
+
+  useEffect(() => {
+    onPostVerifyChange?.(postVerify);
+  }, [postVerify, onPostVerifyChange]);
+
+  useEffect(() => {
+    onVerifyStopChange?.(!!verifyStop);
+  }, [verifyStop, onVerifyStopChange]);
 
   // NOTE: Shown even with auto-approve on. An auto-approved plan leaves
   // plan_created at once, so a plan still here was held for a person (protected
@@ -211,6 +226,7 @@ export default function WorkflowViewer({
           implementation.summary?.verification,
         )}
         verifyReview={verifyReview}
+        postVerify={postVerify}
       />
 
       {/* Content area */}

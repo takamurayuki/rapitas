@@ -303,7 +303,7 @@ describe('AutoRunProgressStrip — verify review', () => {
         'autoRun.progress.steps.verify',
       );
       expect(document.querySelector('[data-testid="post-verify-stage"]')?.textContent).toBe(
-        `autoRun.verifyReview.${verifyReview}`,
+        'autoRun.postVerify.pr_preparing',
       );
     },
   );

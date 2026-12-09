@@ -9,7 +9,7 @@ import type { WorkflowTab, WorkflowTabId, WorkflowTabStatus } from './workflow-v
 import { formatDateTime } from '@/utils/date';
 import {
   effectiveVerifyReview,
-  isPastDiffReview,
+  postVerifyAfterReview,
   VERIFY_REVIEW_TONE,
   type VerifyReviewState,
 } from './viewer/verify-review';
@@ -50,6 +50,8 @@ interface WorkflowTabBarProps {
   implementationVerified?: boolean;
   /** Independent review of the saved verify.md. / 保存した検証の審査状態 */
   verifyReview?: VerifyReviewState | null;
+  /** Coarse state after the diff review passed; keeps the verify check on. / 検証後の状態 */
+  postVerify?: string | null;
 }
 
 /**
@@ -75,6 +77,7 @@ export function WorkflowTabBar({
   taskId,
   implementationVerified = false,
   verifyReview = null,
+  postVerify = null,
 }: WorkflowTabBarProps) {
   const t = useTranslations('workflow');
   const tAutoRun = useTranslations('autoRun');
@@ -101,7 +104,9 @@ export function WorkflowTabBar({
           // NOTE: Verification ends when the diff review passes. The stages after it
           // (final checks, develop sync, push and PR) deliver the verified work; the
           // workflow status badge names them, and this tab shows its check (2026-12-08).
-          const pastReview = isPastDiffReview(review);
+          // NOTE: Judged from postVerify too, so a failing push or a CI wait cannot take the check back.
+          const pastReview =
+            needsPass && !!postVerifyAfterReview(effectiveStatus, verifyReview, postVerify);
           const reviewBadge = tab.id === 'verify' && review && !pastReview ? review : null;
           const verifyPassed =
             pastReview ||

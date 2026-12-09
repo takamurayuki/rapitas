@@ -23,6 +23,13 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import type { SearchOpts } from './PhaseTabPane';
+import {
+  POST_VERIFY_TABLE,
+  postVerifyLabelKey,
+  readPostVerify,
+  type PostVerifyPayload,
+  type PostVerifyState,
+} from '@/types/verify-delivery';
 
 interface PhaseTimelineHeaderProps {
   /** Normalized task status (done / blocked / cancelled / in_progress …) or awaiting_ci. */
@@ -41,6 +48,8 @@ interface PhaseTimelineHeaderProps {
   onJumpToRunning: (() => void) | null;
   filterWarnOnly: boolean;
   onFilterWarnOnlyChange: (warnOnly: boolean) => void;
+  /** Coarse state after the diff review passed; words the in-progress badge. */
+  postVerify?: PostVerifyPayload;
 }
 
 export function PhaseTimelineHeader({
@@ -58,17 +67,31 @@ export function PhaseTimelineHeader({
   onJumpToRunning,
   filterWarnOnly,
   onFilterWarnOnlyChange,
+  postVerify,
 }: PhaseTimelineHeaderProps) {
   const t = useTranslations('phaseTimeline');
   // Reuse the original log-viewer header title (実行ログ) so the tabbed view
   // keeps the pre-#785 header composition.
   const tHeader = useTranslations('devMode.logViewerHeader');
+  const tAutoRun = useTranslations('autoRun');
+  // The same word as the status badge (verify-delivery table) once the diff review passed.
+  const after: PostVerifyState | null =
+    readPostVerify(postVerify) !== 'done' ? readPostVerify(postVerify) : null;
 
   const statusBadge =
     effectiveStatus === 'done' || effectiveStatus === 'completed' ? (
       <span className="flex items-center gap-1 rounded bg-green-500/20 px-2 py-0.5 text-xs text-green-400">
         <CheckCircle2 className="h-3 w-3" />
         {t('statusLabel.completed')}
+      </span>
+    ) : after && effectiveStatus !== 'blocked' && effectiveStatus !== 'cancelled' ? (
+      <span className="flex items-center gap-1.5 rounded bg-blue-500/20 px-2 py-0.5 text-xs text-blue-400">
+        {POST_VERIFY_TABLE[after].running && (
+          <span
+            className={`h-1.5 w-1.5 rounded-full bg-blue-400 ${hasRunningPhase ? 'animate-pulse' : ''}`}
+          />
+        )}
+        {tAutoRun(postVerifyLabelKey(after))}
       </span>
     ) : effectiveStatus === 'awaiting_ci' ? (
       <span className="flex items-center gap-1 rounded bg-zinc-500/20 px-2 py-0.5 text-xs text-zinc-300">

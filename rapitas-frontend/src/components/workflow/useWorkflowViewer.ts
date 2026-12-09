@@ -67,6 +67,7 @@ export function useWorkflowViewer({
     workflowStatus: fetchedStatus,
     verifyReview = null,
     verifyStop = null,
+    postVerify = null,
   } = useWorkflowFiles(taskId);
   const [isAdvancing, setIsAdvancing] = useState(false);
   const [advanceError, setAdvanceError] = useState<string | null>(null);
@@ -187,6 +188,7 @@ export function useWorkflowViewer({
     workflowPath,
     verifyReview,
     verifyStop,
+    postVerify,
     effectiveStatus,
     applyResolvedQuestionStatus,
     isAdvancing,

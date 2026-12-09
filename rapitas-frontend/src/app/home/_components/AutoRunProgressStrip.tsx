@@ -136,6 +136,7 @@ export function AutoRunProgressStrip({
           workflowMode: otherStatus?.workflowMode ?? null,
           verifyReview: other.verifyReview,
           verifyStop: other.verifyStop,
+          postVerify: other.postVerify,
         }
       : currentTask;
   // 未取得は実際の workflowStatus=null（調査中）と区別する。
@@ -146,7 +147,12 @@ export function AutoRunProgressStrip({
           waitingFor: null,
         }
       : shown
-        ? progressFromWorkflowStatus(shown.workflowStatus, shown.workflowMode, shown.verifyReview)
+        ? progressFromWorkflowStatus(
+            shown.workflowStatus,
+            shown.workflowMode,
+            shown.verifyReview,
+            shown.postVerify,
+          )
         : null;
 
   // "検証 → 実装": the phase the latest send-back left and the one it redoes.
