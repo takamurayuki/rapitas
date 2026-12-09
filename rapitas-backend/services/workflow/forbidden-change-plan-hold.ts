@@ -15,8 +15,7 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { parsePlanFiles } from '../agents/verification/scope-check';
-import { selectDeclaredSchemaPaths } from './protected-plan-paths';
+import { selectTaskSchemaPaths } from './report-deliverable/report-schema-paths';
 
 const log = createLogger('workflow:forbidden-change-plan-hold');
 
@@ -84,7 +83,7 @@ export async function resolveForbiddenChangePlanHold(
   if (!plan?.content || !task) return null;
   if (task.forbiddenChangeOverride === true) return null;
 
-  const paths = selectDeclaredSchemaPaths(plan.content, parsePlanFiles);
+  const paths = await selectTaskSchemaPaths(taskId, plan.content);
   if (paths.length === 0) return null;
 
   const instruction = buildOverrideInstruction(taskId, paths);
