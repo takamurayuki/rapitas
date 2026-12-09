@@ -25,6 +25,7 @@ import {
   splitRecord,
   writeDecisionLine,
 } from './task-fit-split-writes';
+import { readCriteriaRewrite } from './wording';
 
 const log = createLogger('task-fit-split');
 
@@ -83,7 +84,8 @@ async function split(
     before = parseSpecArray(current.acceptanceCriteria);
     // Read before filing: a failed read must not leave follow-ups behind.
     const decisions = await readFitDecisions(taskId);
-    const { parts, unassigned } = prepareParts(input, before);
+    const rewrite = await readCriteriaRewrite(prisma, taskId);
+    const { parts, unassigned } = prepareParts(input, before, rewrite);
     const { createTask } = await import('../../../task/task-mutations');
     const task = await fileFollowUps(prisma, taskId, parts, followUps, decisions, (input) =>
       createTask(prisma, input),
