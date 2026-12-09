@@ -5,6 +5,7 @@
  * TimelineEvent and the value each stage shows in the UI. Not responsible for
  * writing or reading the records.
  */
+import type { LandingMode } from './delivery-table';
 
 /** Stages between a saved verify.md and the published PR, in pipeline order. */
 export const VERIFY_STAGES = [
@@ -70,6 +71,8 @@ export interface StageStartedPayload {
   startedAt: string;
   /** Verifier execution the stage belongs to; null when it cannot be told. */
   executionId?: number | null;
+  /** The publication the stage ran in; absent in old records. */
+  publicationId?: string;
 }
 
 export interface StageFinishedPayload {
@@ -83,6 +86,7 @@ export interface StageFinishedPayload {
   gate?: 'reused' | 'ran';
   reusedFromRunId?: string;
   executionId?: number | null;
+  publicationId?: string;
 }
 
 export interface StagesSettledPayload {
@@ -90,6 +94,10 @@ export interface StagesSettledPayload {
   executionId: number | null;
   outcome: VerifySettleOutcome;
   reason: string | null;
+  /** How the work was delivered, from what actually took effect. Absent in old records. */
+  delivery?: LandingMode;
+  /** The publication this record ends; absent in old records. */
+  publicationId?: string;
 }
 
 /** Whether a verifier run may be called 完了 (completion-verdict.ts). */

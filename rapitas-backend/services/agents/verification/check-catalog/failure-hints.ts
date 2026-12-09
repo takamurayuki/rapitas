@@ -51,8 +51,8 @@ export function extractFailureFiles(
 }
 
 /**
- * Attach `gateMessage` / `fixHint` to every check and `failureFiles` to every
- * failing one. Mutates and returns the same array.
+ * Attach `gateMessage` / `fixHint` and `failureFiles` to every failing check (none to a passing one).
+ * Mutates and returns the same array.
  *
  * @param checks - Checks of one verification run / 1回の検証の検査
  * @param allChanged - Every changed path / 全変更パス
@@ -66,7 +66,9 @@ export function attachFailureHints(
 ): VerificationCheck[] {
   for (const check of checks) {
     const entry = catalogEntry(check.name);
-    if (entry) {
+    // NOTE: A passing check carries no failure guidance — gateMessage/fixHint on an ok
+    // check made the 1854 pass read as a failure (task 1864).
+    if (entry && !check.ok) {
       check.gateMessage = entry.gateMessage;
       check.fixHint = entry.fixHint;
     }

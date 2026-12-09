@@ -128,3 +128,25 @@ describe('pickCardStage', () => {
     expect(pick([['deploy' as VerifyStage, 0, null]])).toBeNull();
   });
 });
+
+describe('post-verify state for each running stage (task 1875)', () => {
+  test('each stage running yields a preparing word; diff_review yields none', async () => {
+    const { derivePostVerifyState } = await import('./post-verify-state');
+    for (const stage of VERIFY_STAGES) {
+      const got = derivePostVerifyState({
+        taskStatus: 'in-progress',
+        haltReason: null,
+        gate: null,
+        decided: true,
+        live: true,
+        records: {
+          stages: [{ stage, result: null, startedOrder: 0, finishedOrder: -1 }],
+          settles: [],
+        },
+        delivery: null,
+        awaitingCi: false,
+      });
+      expect(got?.state ?? null).toBe(stage === 'diff_review' ? null : 'pr_preparing');
+    }
+  });
+});

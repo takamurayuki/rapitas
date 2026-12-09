@@ -159,3 +159,88 @@ describe('settlePublication', () => {
     expect(settles()).toMatchObject([{ outcome: 'failed', reason: 'boom' }]);
   });
 });
+
+describe('settlePublication delivery', () => {
+  const flagsFor = {
+    merge: { autoCommit: true, autoCreatePR: true, autoMergePR: true },
+    pr: ALL,
+    commit: { autoCommit: true, autoCreatePR: false, autoMergePR: false },
+    none: { autoCommit: false, autoCreatePR: false, autoMergePR: false },
+  } as const;
+
+  for (const [mode, requested] of Object.entries(flagsFor)) {
+    test(`the settle record carries delivery ${mode} from what took effect`, async () => {
+      await publish({
+        requested,
+        autoCommitResult: { success: true },
+        autoPRResult: { success: true },
+      });
+      expect(settles()).toMatchObject([{ delivery: mode }]);
+    });
+  }
+
+  test('the requested flags win over the early policy read', async () => {
+    await settlePublication(
+      4,
+      async () => OK,
+      noChange,
+      async () => 'none',
+    );
+    await flushVerifyStageWrites();
+    expect(settles()).toMatchObject([{ delivery: 'pr' }]);
+  });
+});
+
+describe('settlePublication ownership', () => {
+  test('classifier throw clears memory', async () => {
+    const { readDeliveryDecided } = await import('./delivery-decided');
+    await expect(
+      settlePublication(
+        4,
+        async () => ({ requested: ALL, autoCommitResult: { success: false } }),
+        () => {
+          throw new Error('classifier broke');
+        },
+        async () => 'pr',
+      ),
+    ).rejects.toThrow('classifier broke');
+    expect(readDeliveryDecided(4)).toBeUndefined();
+    await flushVerifyStageWrites();
+    expect(settles()).toMatchObject([{ outcome: 'failed' }]);
+  });
+
+  test('double publish keeps live delivery', async () => {
+    const { readDeliveryDecided } = await import('./delivery-decided');
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let seenInside: string | null | undefined;
+    const b = settlePublication(
+      4,
+      async () => {
+        await held;
+        seenInside = readDeliveryDecided(4)?.mode;
+        return OK;
+      },
+      noChange,
+      async () => 'commit',
+    );
+    await publish(OK); // another publication of the same task ends first
+    release();
+    await b;
+    expect(seenInside).toBe('commit');
+    expect(readDeliveryDecided(4)).toBeUndefined();
+  });
+
+  test('policy resolve failure falls back', async () => {
+    await settlePublication(
+      4,
+      async () => OK,
+      noChange,
+      async () => {
+        throw new Error('policy down');
+      },
+    );
+    await flushVerifyStageWrites();
+    expect(settles()).toMatchObject([{ outcome: 'passed', delivery: 'pr' }]);
+  });
+});

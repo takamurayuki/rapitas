@@ -7,6 +7,8 @@
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { hasUnabandonedPublication } from '../workflow/publish/publication-activity';
+import { readPostVerify } from '../workflow/verify-review-stage';
+import type { PostVerify } from '../workflow/verify-stage/post-verify-state';
 import { pickCardStage, type CardStage } from '../workflow/verify-stage/card-stage';
 import { readTaskStageRecords } from '../workflow/verify-stage/stage-query';
 
@@ -15,6 +17,7 @@ export interface TaskLikeForPublicationStage {
   id: number;
   status: string;
   publicationStage?: CardStage | null;
+  postVerify?: PostVerify | null;
   subtasks?: TaskLikeForPublicationStage[];
 }
 
@@ -47,6 +50,11 @@ export async function attachPublicationStage(
 ): Promise<void> {
   for (const task of tasks) {
     task.publicationStage = await stageOf(prisma, task);
+    // Only while the publication is live: the list must not read the CI wait per row.
+    task.postVerify =
+      task.status !== 'done' && task.status !== 'cancelled' && hasUnabandonedPublication(task.id)
+        ? await readPostVerify(task.id, null, false)
+        : null;
     if (task.subtasks?.length) await attachPublicationStage(prisma, task.subtasks);
   }
 }

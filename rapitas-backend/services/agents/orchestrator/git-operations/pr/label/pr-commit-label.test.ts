@@ -72,6 +72,17 @@ describe('autoCommitSubjectsFor', () => {
     ]);
   });
 
+  test('見出しが100文字を超えるタイトルは、切り詰めた件名も返すこと（task 1875）', () => {
+    const title = 'あ'.repeat(120);
+    const subjects = autoCommitSubjectsFor(`[Task-1875] ${title}`);
+    const cut = `feat(task-1875): ${'あ'.repeat(82)}…`;
+    expect(cut.length).toBe(100);
+    expect(subjects).toContain(`feat(task-1875): ${title}`);
+    expect(subjects).toContain(cut);
+    // The system's own cut commit must not decide the label over a real fix commit.
+    expect(decidePrLabel([cut, 'fix: x'], subjects)).toBe('bug');
+  });
+
   test('形式外のタイトルは空配列を返すこと', () => {
     expect(autoCommitSubjectsFor('feat: a')).toEqual([]);
     expect(autoCommitSubjectsFor('')).toEqual([]);

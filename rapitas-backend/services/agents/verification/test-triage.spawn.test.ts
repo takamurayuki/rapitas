@@ -148,9 +148,12 @@ describe('test-triage internal defaults (spawn mocked, fs real)', () => {
       },
       { match: (c) => c.includes('git worktree add --detach'), code: 0 },
       {
-        // The worker cap (task 1553) may sit between --isolate and the file on small hosts.
+        // The worker cap (task 1553) may sit between --isolate and the file on small hosts;
+        // the measured run (task 1864) appends reporter flags after the file.
         match: (c) =>
-          /^bun test --isolate( --max-concurrency=\d+)? "automated-verifier\.test\.ts"$/.test(c),
+          /^bun test --isolate( --max-concurrency=\d+)? "automated-verifier\.test\.ts"( --reporter\S*)*$/.test(
+            c,
+          ),
         code: 1, // fails both in the current worktree and in the baseline
       },
     ];
