@@ -107,12 +107,17 @@ export function WorkflowTabBar({
             pastReview ||
             (!review && (effectiveStatus === 'verify_done' || effectiveStatus === 'completed'));
           // The implement tab has no artifact. It is done once the implementer's own
-          // self-verification passed on the current code, or once verify passed. NOT
-          // verify.md's existence — that stays during a repair round while the code
-          // is being reworked.
+          // self-verification passed on the current code, or once the task is past the
+          // implementer phase. NOT verify.md's existence — that stays during a repair
+          // round (`plan_approved`) while the code is being reworked.
+          // NOTE: `in_progress` counts (2026-12-09). It is entered only when the
+          // implementer phase completed, and the self-verification alone lost the
+          // check there: merging develop in after the diff review changes the files
+          // the task touched, and a job still running is not a pass yet.
           const hasContent =
             tab.id === 'implement'
               ? implementationVerified ||
+                effectiveStatus === 'in_progress' ||
                 effectiveStatus === 'verify_done' ||
                 effectiveStatus === 'completed'
               : tabStatus[tab.id];
