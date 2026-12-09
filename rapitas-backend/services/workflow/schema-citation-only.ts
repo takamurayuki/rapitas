@@ -2,7 +2,8 @@
  * schema-citation-only
  *
  * Decides whether every Prisma schema mention in a plan.md without a declaration
- * is a line-numbered citation outside its changed-files sections.
+ * is a line-numbered citation outside its changed-files sections, and exposes
+ * the text of those sections.
  * Not responsible for finding schema paths — the caller reads them; this only
  * says when they may be ignored.
  */
@@ -73,6 +74,17 @@ function sectionLines(lines: string[]): string[] | null {
   }
   // An unclosed block would have hidden every heading after it.
   return open ? null : found;
+}
+
+/**
+ * Text of the plan's changed-files / new-files sections, heading lines included.
+ *
+ * @param content - plan.md text. / plan.md の内容
+ * @returns The sections, '' when there is none, or null when they cannot be
+ *   delimited. / 節の本文(無ければ空、区切れなければ null)
+ */
+export function readChangedSections(content: string): string | null {
+  return sectionLines(content.split(/\r?\n/))?.join('\n') ?? null;
 }
 
 /** Whether, for any citation in a table row, another cell describes a change. */
