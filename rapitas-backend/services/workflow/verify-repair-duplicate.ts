@@ -16,6 +16,11 @@ import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer
 import { saveCommittedRepairFeedback } from './verify-repair-feedback-save';
 import { sanitizeRepairReason } from './verify-repair-feedback-content';
 import { parseVerifyClaim } from './verify-claim';
+import {
+  foldDuplicateReasons,
+  isRepairStopped,
+  readPriorDuplicateReasons,
+} from './verify-repair-duplicate-support';
 
 const log = createLogger('workflow:verify-repair-duplicate');
 
@@ -103,6 +108,8 @@ export async function commitDuplicateRepair(
             })
           : null;
         if (latest?.id !== input.executionId) return { handled: false };
+        // NOTE: The normal path refuses a stopped execution (execution_stopped); do not touch it here.
+        if (await isRepairStopped(tx, taskId, input.executionId)) return { handled: false };
 
         // NOTE: Same window boundary as the budget — a reset makes older bounces irrelevant.
         const activity = await tx.activityLog.findFirst({
@@ -157,7 +164,12 @@ export async function commitDuplicateRepair(
         });
         if (verify && verify.content !== input.verifyContent) return { handled: false };
 
-        const composed = composeDuplicateReason(meta.reason, input.reason);
+        const composed = foldDuplicateReasons(
+          meta.reason,
+          await readPriorDuplicateReasons(tx, taskId, base.id),
+          input.reason,
+          composeDuplicateReason,
+        );
         const newStatus = base.toStatus;
         const updatedAt = new Date(Math.max(Date.now(), input.updatedAt.getTime() + 1));
         const changed = await tx.task.updateMany({
@@ -196,6 +208,7 @@ export async function commitDuplicateRepair(
               duplicateReason:
                 'Same code as the repair in flight and no implementer ran since; not counted as another repair.',
               appendedToFeedback: composed.appended,
+              accumulatedCount: composed.accumulatedCount,
               ...(newSha ? { sha: newSha } : {}),
               ...(input.findings ? { findings: input.findings } : {}),
             }),

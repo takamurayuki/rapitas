@@ -185,3 +185,5 @@ services/workflow/ci-repair-round/merged-pr.wiring.test.ts
 services/workflow/ci-repair-round/merged-pr.entry.test.ts
 # Task 1888: a rejection of the same code before any implementer ran is not a second repair.
 services/workflow/verify-repair-duplicate.sqlite.test.ts
+# Task 1888: late findings accumulate in the repair instruction; a stopped execution is left alone.
+services/workflow/verify-repair-duplicate.accumulate.sqlite.test.ts

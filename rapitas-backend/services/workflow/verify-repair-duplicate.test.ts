@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { composeDuplicateReason } from './verify-repair-duplicate';
+import { foldDuplicateReasons } from './verify-repair-duplicate-support';
 
 describe('composeDuplicateReason', () => {
   test('keeps the original reason when the late one is already contained', () => {
@@ -21,5 +22,31 @@ describe('composeDuplicateReason', () => {
 
   test('an empty late reason adds nothing', () => {
     expect(composeDuplicateReason('A', '  ')).toEqual({ reason: 'A', appended: false });
+  });
+});
+
+describe('foldDuplicateReasons', () => {
+  const fold = (base: string, prior: string[], next: string) =>
+    foldDuplicateReasons(base, prior, next, composeDuplicateReason);
+
+  test('keeps the base, every earlier extra and the new one', () => {
+    const r = fold('BASE', ['ONE'], 'TWO');
+    for (const part of ['BASE', 'ONE', 'TWO']) expect(r.reason).toContain(part);
+    expect(r.appended).toBe(true);
+    expect(r.accumulatedCount).toBe(2);
+  });
+
+  test('a resent extra changes nothing', () => {
+    const r = fold('BASE', ['ONE', 'TWO'], 'ONE');
+    expect(r.appended).toBe(false);
+    expect(r.accumulatedCount).toBe(2);
+  });
+
+  test('without earlier duplicates it is the single-step result', () => {
+    expect(fold('BASE', [], 'BASE')).toEqual({
+      reason: 'BASE',
+      appended: false,
+      accumulatedCount: 0,
+    });
   });
 });
