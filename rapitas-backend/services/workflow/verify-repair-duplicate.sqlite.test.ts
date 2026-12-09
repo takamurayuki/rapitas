@@ -13,9 +13,11 @@ import {
 } from './task-iteration-budget.sqlite.test-support';
 
 const resumed: unknown[] = [];
+let failResume = false;
 mock.module('./verify-self-repair-resume', () => ({
   resolveRepairCaller: () => 'http_save',
   ensureRunnerResumes: async (_id: number, receipt: unknown) => {
+    if (failResume) throw new Error('queue down');
     resumed.push(receipt);
   },
 }));
@@ -39,6 +41,7 @@ let taskId = 0;
 let sessionId = 0;
 beforeEach(async () => {
   resumed.length = 0;
+  failResume = false;
   setAfterOperation(null);
   for (const m of [
     'workflowTransition',
@@ -181,6 +184,16 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
     expect(r.attempt).toBe(2);
     expect(await count('verify_repair_duplicate')).toBe(0);
+  });
+
+  test('重複の後の再キューが失敗しても差し戻しとして数えない', async () => {
+    await firstBounce(SUCCESS_A, REVIEW);
+    await saveVerify(FAIL_A);
+    failResume = true;
+    const r = await attemptVerifyRepair(taskId, 'plan_approved', LATE, FAIL_A);
+    expect(r).toEqual({ bounced: false, stale: true });
+    expect(await count('verify_repair')).toBe(1);
+    expect(await count('verify_repair_duplicate')).toBe(1);
   });
 
   test('SHA が異なれば重複にしない', async () => {

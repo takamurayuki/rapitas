@@ -174,8 +174,9 @@ export async function attemptVerifyRepair(
   // NOTE: tasks 1863/1864 — same code rejected again before any implementer ran: fold it into the
   // repair in flight. Placed before the budget and cutoffs so a duplicate is never counted by them.
   // Any failure here falls through to the normal path, which counts it (the safe side).
+  let duplicate: Awaited<ReturnType<typeof commitDuplicateRepair>> = { handled: false };
   try {
-    const duplicate = await commitDuplicateRepair(prisma, {
+    duplicate = await commitDuplicateRepair(prisma, {
       taskId,
       updatedAt: evaluatedTask.updatedAt,
       workflowStatus: evaluatedTask.workflowStatus,
@@ -184,16 +185,20 @@ export async function attemptVerifyRepair(
       verifyContent,
       findings: grounds?.findings,
     });
-    if (duplicate.handled) {
-      await ensureRunnerResumes(taskId, {
-        updatedAt: duplicate.updatedAt,
-        workflowStatus: duplicate.newStatus,
-        executionId: evaluatedExecution?.id ?? null,
-      });
-      return { bounced: false, stale: true };
-    }
   } catch (err) {
     log.warn({ err, taskId }, '[verify-repair] Duplicate check failed — counting normally');
+  }
+  if (duplicate.handled) {
+    // NOTE: Outside the try above — the duplicate is already committed, so a failed re-queue
+    // must not fall through and count the same rejection as a repair.
+    await ensureRunnerResumes(taskId, {
+      updatedAt: duplicate.updatedAt,
+      workflowStatus: duplicate.newStatus,
+      executionId: evaluatedExecution?.id ?? null,
+    }).catch((err) =>
+      log.warn({ err, taskId }, '[verify-repair] Re-queue after a duplicate failed'),
+    );
+    return { bounced: false, stale: true };
   }
 
   const prior = await countPriorRepairs(taskId);

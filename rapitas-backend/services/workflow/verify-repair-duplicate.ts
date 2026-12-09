@@ -60,7 +60,7 @@ export function composeDuplicateReason(
   if (!extra || sanitizeRepairReason(baseReason).includes(extra))
     return { reason: baseReason, appended: false };
   return {
-    reason: `${baseReason}\n\n追加の未達（実装役の着手前に届いた指摘）: ${reason}`,
+    reason: `${baseReason}\n\n追加の未達（実装役の着手前に届いた指摘）：${extra}`,
     appended: true,
   };
 }
