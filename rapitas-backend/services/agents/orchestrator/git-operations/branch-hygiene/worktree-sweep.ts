@@ -28,7 +28,12 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { createLogger } from '../../../../../config/logger';
 import { ensureOriginFetched } from '../../../../scheduling/origin-fetch/origin-fetch-owner';
-import { isWorkPreserved, type GitRunner, type PullRequestLookup } from './work-preserved';
+import {
+  confirmRemoteTips,
+  isWorkPreserved,
+  type GitRunner,
+  type PullRequestLookup,
+} from './work-preserved';
 import { detachLinksSafely, unlinkRootEntries } from '../worktree/node-modules-root-entries';
 
 const execFileAsync = promisify(execFile);
@@ -189,6 +194,8 @@ export async function sweepIdleWorktrees(
   const remoteRefs = new Set(remotes.stdout.split(/\r?\n/).filter(Boolean));
 
   // The first entry is always the main checkout.
+  // Asked lazily, once: a sweep with no candidate never asks the remote again.
+  let confirmedRefs: Set<string> | null = null;
   for (const entry of parseWorktrees(list.stdout).slice(1)) {
     result.examined++;
     const keep = (reason: KeptReason) => result.kept.push({ path: entry.path, reason });
@@ -214,10 +221,12 @@ export async function sweepIdleWorktrees(
       keep('dirty');
       continue;
     }
+    confirmedRefs ??= await confirmRemoteTips(git, baseDir, remoteRefs);
     const preserved =
       !!entry.head &&
       (await isWorkPreserved(git, baseDir, entry.head, {
         remoteRefs,
+        confirmedRefs,
         ...(entry.branch ? { branch: entry.branch, lookupPrs } : {}),
       }));
     if (!preserved) {

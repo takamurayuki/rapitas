@@ -29,7 +29,7 @@ import { promisify } from 'node:util';
 import { createLogger } from '../../../../../config/logger';
 import { ensureOriginFetched } from '../../../../scheduling/origin-fetch/origin-fetch-owner';
 import type { PullRequestHead } from '../../../../github/pr-head-lookup';
-import { isWorkPreserved, type GitResult } from './work-preserved';
+import { confirmRemoteTips, isWorkPreserved, type GitResult } from './work-preserved';
 
 const execFileAsync = promisify(execFile);
 const logger = createLogger('git-operations/local-branch-prune');
@@ -130,6 +130,8 @@ export async function pruneMergedLocalBranches(
     [...remoteRefs].map((ref) => ref.split('/').slice(3).join('/')).filter(Boolean),
   );
 
+  // Asked lazily: a cycle with nothing to delete never talks to the remote again.
+  let confirmedRefs: Set<string> | null = null;
   const deletable: Array<{ branch: string; tip: string }> = [];
   let prLookups = 0;
   for (const line of heads.stdout.split(/\r?\n/).filter(Boolean)) {
@@ -151,9 +153,11 @@ export async function pruneMergedLocalBranches(
     // disagree about what is kept. That predicate also counts origin/main:
     // branches cut from the release line were kept forever before.
     const withinBudget = prLookups < MAX_PR_LOOKUPS_PER_CYCLE;
+    confirmedRefs ??= await confirmRemoteTips(git, baseDir, remoteRefs);
     const preserved = await isWorkPreserved(git, baseDir, tip, {
       branch,
       remoteRefs,
+      confirmedRefs,
       ...(withinBudget
         ? {
             lookupPrs: (dir: string, b: string) => {

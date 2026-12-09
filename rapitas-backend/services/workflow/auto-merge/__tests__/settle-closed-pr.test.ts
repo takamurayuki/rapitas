@@ -1,15 +1,54 @@
 /**
  * settle-closed-pr.test
  *
- * A PR GitHub reports merged or closed leaves the candidate list only after the task's own records
- * exist: a merged PR completes the task (or notifies), a closed PR is marked and notified, the PR row
- * is synced LAST, and any failure keeps the PR a candidate so the next tick repeats it.
+ * A PR GitHub reports merged or closed is settled by completion first, then ONE transaction that
+ * claims the PR row and writes the transition and notification: any failure rolls everything back
+ * (the PR stays a candidate), a concurrent second settle writes nothing, and an unknown base never
+ * completes the task.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
-const updateMany = mock(async (_a: unknown) => ({ count: 1 }));
+type Fake = {
+  claimCount: number;
+  failOn: 'notify' | 'transition' | null;
+  log: string[];
+};
+const fake: Fake = { claimCount: 1, failOn: null, log: [] };
+
+const tx = {
+  gitHubPullRequest: {
+    updateMany: async (a: { where: Record<string, unknown>; data: { state: string } }) => {
+      fake.log.push(`claim:${JSON.stringify(a.where)}:${a.data.state}`);
+      return { count: fake.claimCount };
+    },
+  },
+  workflowTransition: {
+    create: async (a: { data: { cause: string } }) => {
+      if (fake.failOn === 'transition') throw new Error('transition down');
+      fake.log.push(`transition:${a.data.cause}`);
+    },
+  },
+  notification: {
+    findFirst: async () => null,
+    create: async (a: { data: { type: string } }) => {
+      if (fake.failOn === 'notify') throw new Error('notify down');
+      fake.log.push(`notify:${a.data.type}`);
+    },
+  },
+};
 mock.module('../../../../config/database', () => ({
-  prisma: { gitHubPullRequest: { updateMany } },
+  prisma: {
+    // A real transaction rolls back on throw; the fake records that the callback threw.
+    $transaction: async (cb: (t: typeof tx) => Promise<boolean>) => {
+      const before = fake.log.length;
+      try {
+        return await cb(tx);
+      } catch (err) {
+        fake.log.splice(before); // rolled back
+        throw err;
+      }
+    },
+  },
 }));
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
@@ -23,123 +62,115 @@ type Cand = Parameters<typeof settleTerminalPr>[0];
 const cand = (mode: 'merge' | 'pr' = 'merge'): Cand =>
   ({ taskId: 9, prNumber: 77, integrationId: 5, mode, cwd: '/r', baseBranch: 'develop' }) as Cand;
 
-function deps(
-  over: {
-    sync?: boolean;
-    mark?: boolean;
-    notify?: boolean;
-    complete?: boolean;
-    status?: string;
-  } = {},
-) {
-  const log: string[] = [];
+function deps(over: { complete?: boolean; status?: string } = {}) {
+  const calls: string[] = [];
   return {
-    log,
+    calls,
     d: {
-      syncRow: async (i: number, p: number, s: string) => {
-        if (over.sync) throw new Error('db down');
-        log.push(`sync:${i}:${p}:${s}`);
-      },
-      mark: async (_id: number, cause: string) => {
-        if (over.mark) throw new Error('mark failed');
-        log.push(`mark:${cause}`);
-      },
-      notify: async (p: { type: string }) => {
-        if (over.notify) throw new Error('notify failed');
-        log.push(`notify:${p.type}`);
-      },
       completeTask: async () => {
-        log.push('complete');
+        calls.push('complete');
         return over.complete ?? true;
       },
-      readStatus: async () => over.status ?? 'verify_done',
+      readStatus: async () => over.status ?? 'completed',
     },
   };
 }
 
-beforeEach(() => resetRecoveryMemo());
+beforeEach(() => {
+  resetRecoveryMemo();
+  fake.claimCount = 1;
+  fake.failOn = null;
+  fake.log = [];
+});
 
 describe('settleTerminalPr merged', () => {
-  test('merge mode: completes, marks, notifies, then syncs the row last', async () => {
+  test('completes, then claims the row and writes the transition and notification together', async () => {
     rememberRecoveryMiss(9, 77);
-    const { log, d } = deps();
-    expect(await settleTerminalPr(cand(), 'merged', d)).toBe(true);
-    expect(log).toEqual([
-      'complete',
-      'mark:auto_merged',
+    const { calls, d } = deps();
+    expect(await settleTerminalPr(cand(), 'merged', d, 'develop')).toBe(true);
+    expect(calls).toEqual(['complete']);
+    expect(fake.log).toEqual([
+      'claim:{"integrationId":5,"prNumber":77,"state":"open"}:merged',
+      'transition:auto_merged',
       'notify:auto_merge_success',
-      'sync:5:77:merged',
     ]);
     expect(recoveryMissIsFresh(9, 77)).toBe(false);
   });
 
-  test('pr mode is only notified: completion happens on green, never through a merge', async () => {
-    const { log, d } = deps();
-    await settleTerminalPr(cand('pr'), 'merged', d);
-    expect(log).toEqual(['notify:auto_merge_failed', 'sync:5:77:merged']);
+  test('an unknown base never completes the task: a person is told', async () => {
+    const { calls, d } = deps({ status: 'verify_done' });
+    await settleTerminalPr(cand(), 'merged', d);
+    expect(calls).toEqual([]);
+    expect(fake.log.filter((l) => !l.startsWith('claim'))).toEqual(['notify:auto_merge_failed']);
   });
 
-  test('a base that differs from the candidate base is not completed, a person is told', async () => {
-    const { log, d } = deps();
+  test('a different base is not completed either', async () => {
+    const { calls, d } = deps({ status: 'verify_done' });
     await settleTerminalPr(cand(), 'merged', d, 'main');
-    expect(log).toEqual(['notify:auto_merge_failed', 'sync:5:77:merged']);
+    expect(calls).toEqual([]);
+    expect(fake.log).toContain('notify:auto_merge_failed');
+  });
+
+  test('pr mode is only notified: completion happens on green, never through a merge', async () => {
+    const { calls, d } = deps({ status: 'verify_done' });
+    await settleTerminalPr(cand('pr'), 'merged', d, 'develop');
+    expect(calls).toEqual([]);
+    expect(fake.log).toContain('notify:auto_merge_failed');
   });
 
   test('completion refused (stopped / unconfirmed verifier) notifies instead of dropping silently', async () => {
-    const { log, d } = deps({ complete: false });
-    await settleTerminalPr(cand(), 'merged', d);
-    expect(log).toEqual(['complete', 'notify:auto_merge_failed', 'sync:5:77:merged']);
+    const { d } = deps({ complete: false, status: 'verify_done' });
+    await settleTerminalPr(cand(), 'merged', d, 'develop');
+    expect(fake.log).toContain('notify:auto_merge_failed');
+    expect(fake.log).not.toContain('transition:auto_merged');
   });
 
-  test('a task another path already completed is synced without a notification', async () => {
-    const { log, d } = deps({ complete: false, status: 'completed' });
-    await settleTerminalPr(cand(), 'merged', d);
-    expect(log).toEqual(['complete', 'sync:5:77:merged']);
+  test('a notification failure rolls the row claim back: nothing is recorded, the PR stays a candidate', async () => {
+    fake.failOn = 'notify';
+    const { d } = deps();
+    expect(await settleTerminalPr(cand(), 'merged', d, 'develop')).toBe(false);
+    expect(fake.log).toEqual([]);
   });
 
-  test('a notification failure propagates: the row is NOT synced, so the next tick retries', async () => {
-    const { log, d } = deps({ notify: true });
-    expect(await settleTerminalPr(cand(), 'merged', d)).toBe(false);
-    expect(log.some((l) => l.startsWith('sync'))).toBe(false);
+  test('a transition failure rolls back too (no PR row synced without its record)', async () => {
+    fake.failOn = 'transition';
+    const { d } = deps();
+    expect(await settleTerminalPr(cand(), 'merged', d, 'develop')).toBe(false);
+    expect(fake.log).toEqual([]);
   });
 
-  test('a mark failure propagates before any notification or row sync', async () => {
-    const { log, d } = deps({ mark: true });
-    expect(await settleTerminalPr(cand(), 'merged', d)).toBe(false);
-    expect(log).toEqual(['complete']);
+  test('a retry after the first attempt failed still writes the record (task already completed)', async () => {
+    fake.failOn = 'transition';
+    const first = deps();
+    await settleTerminalPr(cand(), 'merged', first.d, 'develop');
+    fake.failOn = null;
+    const second = deps({ complete: false }); // completeTask is a no-op the second time
+    expect(await settleTerminalPr(cand(), 'merged', second.d, 'develop')).toBe(true);
+    expect(fake.log).toContain('transition:auto_merged');
   });
 
-  test('settling again after a sync failure repeats the records and then syncs', async () => {
-    const first = deps({ sync: true });
-    expect(await settleTerminalPr(cand(), 'merged', first.d)).toBe(false);
-    const second = deps();
-    expect(await settleTerminalPr(cand(), 'merged', second.d)).toBe(true);
-    expect(second.log.at(-1)).toBe('sync:5:77:merged');
+  test('a concurrent second settle (row no longer open) writes no second record', async () => {
+    fake.claimCount = 0;
+    const { d } = deps();
+    expect(await settleTerminalPr(cand(), 'merged', d, 'develop')).toBe(true);
+    expect(fake.log.filter((l) => !l.startsWith('claim'))).toEqual([]);
   });
 });
 
 describe('settleTerminalPr closed', () => {
-  test('marked auto_merge_pr_closed and notified before the row is synced', async () => {
-    const { log, d } = deps();
+  test('marked auto_merge_pr_closed and notified in the same transaction as the row claim', async () => {
+    const { d } = deps({ status: 'verify_done' });
     expect(await settleTerminalPr(cand(), 'closed', d)).toBe(true);
-    expect(log).toEqual([
-      'mark:auto_merge_pr_closed',
+    expect(fake.log).toEqual([
+      'claim:{"integrationId":5,"prNumber":77,"state":"open"}:closed',
+      'transition:auto_merge_pr_closed',
       'notify:auto_merge_failed',
-      'sync:5:77:closed',
     ]);
   });
 
-  test('a failed sync reports false so the candidate stays', async () => {
-    const { d } = deps({ sync: true });
-    expect(await settleTerminalPr(cand(), 'closed', d)).toBe(false);
-  });
-
-  test('the default row sync is keyed by integration + PR number, not linkedTaskId', async () => {
-    updateMany.mockClear();
-    const { d } = deps();
-    const { syncRow: _unused, ...rest } = d;
-    await settleTerminalPr(cand(), 'closed', rest);
-    const arg = updateMany.mock.calls[0][0] as { where: Record<string, unknown> };
-    expect(arg.where).toEqual({ integrationId: 5, prNumber: 77, state: 'open' });
+  test('the row claim is keyed by integration + PR number, not linkedTaskId', async () => {
+    const { d } = deps({ status: 'verify_done' });
+    await settleTerminalPr(cand(), 'closed', d);
+    expect(fake.log[0]).not.toContain('linkedTaskId');
   });
 });

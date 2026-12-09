@@ -11,6 +11,7 @@
  * from that branch — the second case covers squash merges, whose commits
  * never become ancestors of develop.
  */
+import { invalidateOriginFetch } from '../../../../scheduling/origin-fetch/origin-fetch-owner';
 import type { PullRequestHead } from '../../../../github/pr-head-lookup';
 
 /** Outcome of one git invocation; never thrown, so "unknown" is always explicit. */
@@ -54,6 +55,51 @@ export async function isAncestor(
 }
 
 /**
+ * Which preserving refs still point where the REMOTE says they do right now. The fetch behind
+ * remoteRefs may be up to 14 minutes old and shared by several callers; if the remote was rewound
+ * since (force-push, revert of main), a tip that is an ancestor of the stale local ref is no
+ * longer provably kept. Only refs whose local oid equals `git ls-remote` count.
+ *
+ * @param git - Git runner / git 実行関数
+ * @param baseDir - Repository root / リポジトリのルート
+ * @param remoteRefs - Remote refs that exist locally / ローカルにあるリモート参照
+ * @returns Confirmed refs; empty when the remote cannot be asked / 確認できた参照。照会不能なら空
+ */
+export async function confirmRemoteTips(
+  git: GitRunner,
+  baseDir: string,
+  remoteRefs: Set<string>,
+): Promise<Set<string>> {
+  const confirmed = new Set<string>();
+  const present = PRESERVING_REFS.filter((ref) => remoteRefs.has(ref));
+  if (present.length === 0) return confirmed;
+  const remote = await git(
+    [
+      'ls-remote',
+      '--refs',
+      'origin',
+      ...present.map((r) => r.replace('refs/remotes/origin/', 'refs/heads/')),
+    ],
+    baseDir,
+    60_000,
+  );
+  if (remote.code !== 0) return confirmed;
+  const oids = new Map<string, string>();
+  for (const line of remote.stdout.split(/\r?\n/)) {
+    const [oid, name] = line.split(/\s+/);
+    if (oid && name) oids.set(name, oid);
+  }
+  for (const ref of present) {
+    const local = await git(['rev-parse', '--verify', '--quiet', ref], baseDir);
+    const want = oids.get(ref.replace('refs/remotes/origin/', 'refs/heads/'));
+    if (local.code === 0 && want && local.stdout.trim() === want) confirmed.add(ref);
+  }
+  // The shared fetch is stale for this repo: have the next cycle fetch again.
+  if (confirmed.size < present.length) invalidateOriginFetch();
+  return confirmed;
+}
+
+/**
  * Whether a commit's work is preserved on the remote.
  *
  * @param git - Git runner / git 実行関数
@@ -61,6 +107,7 @@ export async function isAncestor(
  * @param tip - The commit / 対象コミット
  * @param options.branch - Branch name, for the pull-request check; omit for a detached HEAD / ブランチ名
  * @param options.remoteRefs - Remote refs that exist after the last fetch / fetch 後に存在するリモート参照
+ * @param options.confirmedRefs - Refs confirmed against the live remote (confirmRemoteTips); only these count for the ancestor check / 実リモートで確認済みの参照
  * @param options.lookupPrs - Pull-request lookup; omit to skip that check / PR 検索
  * @returns true only when provably preserved; false when unknown / 保存済みと証明できたときだけ true
  */
@@ -68,10 +115,19 @@ export async function isWorkPreserved(
   git: GitRunner,
   baseDir: string,
   tip: string,
-  options: { branch?: string; remoteRefs: Set<string>; lookupPrs?: PullRequestLookup },
+  options: {
+    branch?: string;
+    remoteRefs: Set<string>;
+    confirmedRefs: Set<string>;
+    lookupPrs?: PullRequestLookup;
+  },
 ): Promise<boolean> {
   for (const ref of PRESERVING_REFS) {
-    if (options.remoteRefs.has(ref) && (await isAncestor(git, baseDir, tip, ref)) === true) {
+    if (
+      options.remoteRefs.has(ref) &&
+      options.confirmedRefs.has(ref) &&
+      (await isAncestor(git, baseDir, tip, ref)) === true
+    ) {
       return true;
     }
   }

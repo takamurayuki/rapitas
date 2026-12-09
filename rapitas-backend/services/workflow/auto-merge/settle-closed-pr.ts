@@ -7,90 +7,146 @@
  */
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
-import { notify as defaultNotify } from '../auto-merge-notify';
+import { buildNotificationI18n } from '../../communication/notification-i18n';
 import { completeTaskRow } from '../auto-merge-completion';
 import { readHoldStatus } from '../auto-merge-steps/hold-status';
-import { recordTransition } from '../transition-recorder';
 import { forgetRecoveryMiss } from './recovery-memo';
 import { invalidateOriginFetch } from '../../scheduling/origin-fetch/origin-fetch-owner';
 import type { Candidate } from '../auto-merge-candidates';
 
 const log = createLogger('workflow:auto-merge-settle');
 
+/** The records one settle writes together with the PR row. */
+export interface SettleRecords {
+  /** WorkflowTransition cause, or null for no transition. */
+  cause: string | null;
+  reason: string;
+  /** Status the transition carries (read before the transaction). */
+  status: string;
+  /** Notification, or null when nobody needs to look. */
+  notice: { type: string; title: string; message: string } | null;
+}
+
 /** Injectable side effects (tests). Every one may throw; a throw keeps the PR a candidate. */
 export interface SettleDeps {
-  /** Move the PR row off 'open'; scoped by integration so other repos' same number is untouched. */
-  syncRow: (integrationId: number, prNumber: number, state: 'merged' | 'closed') => Promise<void>;
-  /** Record a terminal outcome for the task (must throw on failure). */
-  mark: (taskId: number, cause: string, reason: string) => Promise<void>;
-  /** Send a notification (must throw on failure). */
-  notify: typeof defaultNotify;
+  /**
+   * ONE transaction: claim the PR row (open → state), write the transition and the notification.
+   * Returns false when the row was no longer open (another settle already did it): nothing is written.
+   * Any failure rolls the row claim back too, so the next tick repeats the whole settle.
+   */
+  commit: (c: Candidate, state: 'merged' | 'closed', rec: SettleRecords) => Promise<boolean>;
   /** Complete the held task (conditional, idempotent); false when stopped, unconfirmed or already done. */
   completeTask: (taskId: number) => Promise<boolean>;
   /** The task's current workflowStatus. */
   readStatus: (taskId: number) => Promise<string>;
 }
 
-async function syncRowInDb(
-  integrationId: number,
-  prNumber: number,
+const NOTIFY_COOLDOWN_MS = 4 * 60 * 60 * 1000; // same window as auto-merge-notify
+
+async function commitInDb(
+  c: Candidate,
   state: 'merged' | 'closed',
-): Promise<void> {
+  rec: SettleRecords,
+): Promise<boolean> {
   // NOTE: Keyed by integrationId + prNumber, NOT linkedTaskId — a candidate selected through
   // githubPrId has a row whose linkedTaskId differs, and would otherwise stay a candidate forever.
-  await prisma.gitHubPullRequest.updateMany({
-    where: { integrationId, prNumber, state: 'open' },
-    data: { state, lastSyncedAt: new Date() },
-  });
-}
-
-/** Unlike the watcher's own mark, a failed write is NOT swallowed: the row sync must not follow it. */
-async function markInDb(taskId: number, cause: string, reason: string): Promise<void> {
-  const status = cause === 'auto_merged' ? 'completed' : await readHoldStatus(taskId);
-  await recordTransition({
-    taskId,
-    fromStatus: status,
-    toStatus: status,
-    actor: 'system',
-    cause,
-    phase: 'verify',
-    metadata: { reason },
-  });
-}
-
-/** Records and notifications for a merged PR; throws on failure. */
-async function settleMerged(c: Candidate, d: SettleDeps, baseRef: string | undefined) {
-  const baseMatches = !baseRef || !c.baseBranch || baseRef === c.baseBranch;
-  if (c.mode === 'merge' && baseMatches && (await d.completeTask(c.taskId))) {
-    await d.mark(c.taskId, 'auto_merged', `PR #${c.prNumber} was merged outside the watcher`);
-    await d.notify({
-      taskId: c.taskId,
-      type: 'auto_merge_success',
-      title: '自動マージ完了',
-      message: `PR #${c.prNumber} は GitHub 上でマージ済みのため、タスクを完了にしました。`,
+  return prisma.$transaction(async (tx) => {
+    const claimed = await tx.gitHubPullRequest.updateMany({
+      where: { integrationId: c.integrationId, prNumber: c.prNumber, state: 'open' },
+      data: { state, lastSyncedAt: new Date() },
     });
-    return;
-  }
-  // Already completed by another path: nothing for a person to look at.
-  if ((await d.readStatus(c.taskId)) === 'completed') return;
-  // pr mode, a different base, a stop or an unconfirmed verifier: a person must look.
-  await d.notify({
-    taskId: c.taskId,
-    type: 'auto_merge_failed',
-    title: '自動マージ候補のPRがマージ済み',
-    message: `PR #${c.prNumber} は GitHub 上でマージ済みです。タスクの完了状態を確認してください。`,
+    if (claimed.count === 0) return false;
+    if (rec.cause) {
+      await tx.workflowTransition.create({
+        data: {
+          taskId: c.taskId,
+          fromStatus: rec.status,
+          toStatus: rec.status,
+          actor: 'system',
+          cause: rec.cause,
+          phase: 'verify',
+          metadata: JSON.stringify({ reason: rec.reason }),
+          invariantViolation: false,
+        },
+      });
+    }
+    if (rec.notice) {
+      const link = `/tasks/${c.taskId}`;
+      const recent = await tx.notification.findFirst({
+        where: {
+          type: rec.notice.type,
+          link,
+          createdAt: { gte: new Date(Date.now() - NOTIFY_COOLDOWN_MS) },
+        },
+      });
+      if (!recent) {
+        await tx.notification.create({
+          data: {
+            type: rec.notice.type,
+            title: rec.notice.title,
+            message: rec.notice.message,
+            link,
+            metadata: JSON.stringify({
+              taskId: c.taskId,
+              i18n: buildNotificationI18n(rec.notice.type, { message: rec.notice.message }),
+            }),
+          },
+        });
+      }
+    }
+    return true;
   });
+}
+
+/** Decide what a merged PR needs: completion (only with a known matching base) or a human look. */
+async function mergedRecords(
+  c: Candidate,
+  d: SettleDeps,
+  baseRef: string | undefined,
+): Promise<SettleRecords> {
+  // Fail closed: an unknown base is not a matching base.
+  const baseMatches = !!baseRef && !!c.baseBranch && baseRef === c.baseBranch;
+  if (c.mode === 'merge' && baseMatches) {
+    await d.completeTask(c.taskId); // false on a retry: it is already completed, the record still follows
+    const status = await d.readStatus(c.taskId);
+    if (status === 'completed') {
+      return {
+        cause: 'auto_merged',
+        reason: `PR #${c.prNumber} was merged outside the watcher`,
+        status,
+        notice: {
+          type: 'auto_merge_success',
+          title: '自動マージ完了',
+          message: `PR #${c.prNumber} は GitHub 上でマージ済みのため、タスクを完了にしました。`,
+        },
+      };
+    }
+  }
+  const status = await d.readStatus(c.taskId);
+  if (status === 'completed') return { cause: null, reason: '', status, notice: null };
+  // pr mode, another base, a stop or an unconfirmed verifier: a person must look.
+  return {
+    cause: null,
+    reason: '',
+    status,
+    notice: {
+      type: 'auto_merge_failed',
+      title: '自動マージ候補のPRがマージ済み',
+      message: `PR #${c.prNumber} は GitHub 上でマージ済みです。タスクの完了状態を確認してください。`,
+    },
+  };
 }
 
 /**
- * Settle a candidate whose PR is no longer open: task records first, the PR row last, so a
- * failure anywhere leaves the PR a candidate and the next tick repeats the whole thing.
+ * Settle a candidate whose PR is no longer open: completion first (conditional, idempotent), then
+ * ONE transaction for the PR row, the transition and the notification, so a failure anywhere leaves
+ * the PR a candidate and a concurrent settle writes the records only once.
  *
  * @param c - The candidate. / 候補
  * @param state - merged or closed, as GitHub reports it. / GitHub の状態
  * @param deps - Side effects (tests). / 依存
  * @param baseRef - Base branch GitHub reports for the PR, when known. / GitHub の base
- * @returns True when everything was recorded and the row synced. / 全て記録できたら true
+ * @returns True when the PR is settled (by this call or an earlier one). / 済みなら true
  */
 export async function settleTerminalPr(
   c: Candidate,
@@ -99,30 +155,26 @@ export async function settleTerminalPr(
   baseRef?: string,
 ): Promise<boolean> {
   const d: SettleDeps = {
-    syncRow: syncRowInDb,
-    mark: markInDb,
-    notify: defaultNotify,
+    commit: commitInDb,
     completeTask: completeTaskRow,
     readStatus: readHoldStatus,
     ...deps,
   };
   try {
-    if (state === 'merged') {
-      await settleMerged(c, d, baseRef);
-    } else {
-      await d.mark(
-        c.taskId,
-        'auto_merge_pr_closed',
-        `PR #${c.prNumber} was closed without merging`,
-      );
-      await d.notify({
-        taskId: c.taskId,
-        type: 'auto_merge_failed',
-        title: '自動マージ候補のPRが閉じられました',
-        message: `PR #${c.prNumber} はマージされずに閉じられました。自動マージの対象から外しました。`,
-      });
-    }
-    await d.syncRow(c.integrationId, c.prNumber, state);
+    const rec: SettleRecords =
+      state === 'merged'
+        ? await mergedRecords(c, d, baseRef)
+        : {
+            cause: 'auto_merge_pr_closed',
+            reason: `PR #${c.prNumber} was closed without merging`,
+            status: await d.readStatus(c.taskId),
+            notice: {
+              type: 'auto_merge_failed',
+              title: '自動マージ候補のPRが閉じられました',
+              message: `PR #${c.prNumber} はマージされずに閉じられました。自動マージの対象から外しました。`,
+            },
+          };
+    await d.commit(c, state, rec); // false = already settled elsewhere; the candidate is gone either way
   } catch (err) {
     log.warn(
       { err, taskId: c.taskId, prNumber: c.prNumber },
