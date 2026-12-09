@@ -19,6 +19,7 @@ import { parseVerifyClaim } from './verify-claim';
 import {
   foldDuplicateReasons,
   isRepairStopped,
+  implementerActiveSince,
   readPriorDuplicateReasons,
 } from './verify-repair-duplicate-support';
 
@@ -144,16 +145,9 @@ export async function commitDuplicateRepair(
         });
         if (!base) return { handled: false };
         // NOTE: A re-run verifier has a new execution id, so the id cannot tell whether an implementer
-        // worked in between; its completion row can. The latest-execution check above covers one still running.
-        const implemented = await tx.workflowTransition.findFirst({
-          where: {
-            taskId,
-            id: { gt: base.id },
-            cause: { startsWith: 'phase_completed:implementer' },
-          },
-          select: { id: true },
-        });
-        if (implemented) return { handled: false };
+        // worked in between; implementerActiveSince reads the implementer's own traces instead.
+        if (!ofTask || (await implementerActiveSince(tx, taskId, ofTask, base)))
+          return { handled: false };
         let meta: Record<string, unknown>;
         try {
           meta = JSON.parse(base.metadata ?? '{}') as Record<string, unknown>;

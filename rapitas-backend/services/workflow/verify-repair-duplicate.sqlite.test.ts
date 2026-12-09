@@ -222,6 +222,45 @@ describe('1863: success → diff review fails → same-SHA failure save', () => 
     expect(body).toContain('second rerun miss');
   });
 
+  // Implementer already working: a late verdict about the old code must not rewind the task.
+  const IMPLEMENTER_SIGNS: Array<[string, () => Promise<unknown>]> = [
+    [
+      'キューの実装フェーズが実行中',
+      () =>
+        raw.workflowQueueItem.create({
+          data: { taskId, status: 'running', currentPhase: 'implement', startedAt: new Date() },
+        }),
+    ],
+    [
+      '修正後に作られた実装役の実行がある',
+      () =>
+        raw.agentExecution.create({
+          data: {
+            sessionId,
+            command: '[workflow-implementer] task',
+            status: 'running',
+            startedAt: new Date(Date.now() + 5_000),
+            createdAt: new Date(Date.now() + 5_000),
+          },
+        }),
+    ],
+  ];
+  const LATE_VERDICTS: Array<[string, string, string]> = [
+    ['同じ SHA の失敗を古い検証役が保存', FAIL_A, LATE],
+    ['claim の無い verify.md', '# verify\n\n失敗', LATE],
+    ['壊れた claim の verify.md', '# verify\n\n```json:verify-claim\n{broken\n```', LATE],
+    ['遅れた差分レビューの不合格', FAIL_A, REVIEW],
+  ];
+  for (const [sign, start] of IMPLEMENTER_SIGNS)
+    for (const [verdict, content, reason] of LATE_VERDICTS)
+      test(`実装役が着手済み（${sign}）のとき ${verdict} は重複にせず巻き戻さない`, async () => {
+        await firstBounce(SUCCESS_A, REVIEW);
+        await start();
+        await saveVerify(content);
+        await attemptVerifyRepair(taskId, 'plan_approved', reason, content);
+        expect(await count('verify_repair_duplicate')).toBe(0);
+      });
+
   test('重複の後の再キューが失敗しても差し戻しとして数えない', async () => {
     await firstBounce(SUCCESS_A, REVIEW);
     await saveVerify(FAIL_A);

@@ -7,6 +7,8 @@
  */
 import type { Prisma } from '../../generated/prisma-postgres';
 import { THEME_STOP_INTENT } from '../agents/theme-stop-intent';
+import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import type { TaskExecutionFilter } from './auto-run/task-execution-sessions';
 
 /**
  * Fold the reasons of the duplicates already recorded for a repair, then the new
@@ -116,4 +118,52 @@ export async function isRepairStopped(
     select: { status: true },
   });
   return !!theme && ['stopping', 'paused'].includes(theme.status);
+}
+
+/**
+ * Whether an implementer has started, is running, or finished since the repair
+ * was made. Any sign counts, because a started implementer owns the task and a
+ * verdict about the old code must not rewind it.
+ *
+ * NOTE: Three independent signs, since no single row marks an implementer start:
+ * its completion transition, a running/just-started queue item in the implement
+ * phase, and an execution created after the repair whose command names the
+ * implementer. A verifier that is still running does not trip any of them.
+ *
+ * @param tx - Transaction client / トランザクション
+ * @param taskId - Task id / タスクID
+ * @param ofTask - Session filter of the task's executions / タスクの実行の絞り込み
+ * @param base - The repair in flight (id and creation time) / 進行中の差し戻し
+ * @returns True when an implementer has been active since the repair / 修正後に実装役が動いたか
+ */
+export async function implementerActiveSince(
+  tx: Prisma.TransactionClient,
+  taskId: number,
+  ofTask: TaskExecutionFilter,
+  base: { id: number; createdAt: Date },
+): Promise<boolean> {
+  const completed = await tx.workflowTransition.findFirst({
+    where: {
+      taskId,
+      id: { gt: base.id },
+      cause: { startsWith: 'phase_completed:implementer' },
+    },
+    select: { id: true },
+  });
+  if (completed) return true;
+  const items = await tx.workflowQueueItem.findMany({
+    where: { taskId, currentPhase: 'implement' },
+    select: { status: true, startedAt: true },
+  });
+  if (
+    items.some(
+      (i) => i.status === 'running' || (i.startedAt != null && i.startedAt >= base.createdAt),
+    )
+  )
+    return true;
+  const executions = await tx.agentExecution.findMany({
+    where: { ...NOT_REVIEW_COST_ROW, ...ofTask, createdAt: { gte: base.createdAt } },
+    select: { command: true },
+  });
+  return executions.some((e) => /implement/i.test(e.command));
 }
