@@ -20,6 +20,7 @@ import type { GitRunner, PublishTarget } from './publish-target';
 import { pushToPrBranch, revParse } from './ci-repair-push-step';
 import { loadDefaultDeps } from './publish-default-deps';
 import { blockCiRepairRound, transition } from './ci-repair-block';
+import type { MergedSettleResult } from './merged-pr';
 
 export { blockCiRepairRound };
 
@@ -33,6 +34,8 @@ export type CiRepairPublishOutcome =
   | 'no_diff'
   /** No diff, and the branch was updated / the failed jobs re-run (task 1659). */
   | 'recovered'
+  /** GitHub merged the PR: handed to the merge completion, nothing to push or block (task 1863). */
+  | 'pr_merged'
   | 'target_unresolved'
   | 'git_unreadable'
   | 'presave_failed'
@@ -89,6 +92,8 @@ export interface CiRepairPublishDeps {
   holdForOutage?(taskId: number, result: CiRepairPublishResult): Promise<boolean>;
   /** Close an earlier outage wait once the round's head is on the PR. */
   closeOutageWait?(taskId: number, reason: string): Promise<void>;
+  /** Hand the round over when GitHub reports its PR merged (task 1863). */
+  settleMergedPr?(taskId: number): Promise<MergedSettleResult>;
 }
 
 const PROCEEDING: ReadonlySet<CiRepairPublishOutcome> = new Set([
@@ -105,6 +110,15 @@ function done(
   return { outcome, proceed: PROCEEDING.has(outcome), ...extra };
 }
 
+/** True once the PR is known merged. An unreadable answer is "not merged": the old path decides. */
+async function settledAsMerged(d: CiRepairPublishDeps, taskId: number): Promise<boolean> {
+  const settled = await d.settleMergedPr?.(taskId).catch((err: unknown) => {
+    log.warn({ err, taskId }, '[ci-repair-publish] merged-PR check crashed');
+    return 'not_merged' as const;
+  });
+  return settled === 'handed_off' || settled === 'incomplete';
+}
+
 /**
  * In a CI-repair round, commit the implementer's fix and push it to the open
  * PR's branch. Outside a round this is a no-op.
@@ -118,6 +132,26 @@ export async function pushCiRepairFixIfDue(
   injected?: CiRepairPublishDeps,
 ): Promise<CiRepairPublishResult> {
   const d = injected ?? (await loadDefaultDeps());
+  let result: CiRepairPublishResult;
+  try {
+    result = await publishRound(taskId, d);
+  } catch (err) {
+    if (await settledAsMerged(d, taskId)) return done('pr_merged');
+    throw err;
+  }
+  if (result.proceed || ['canceled', 'recovered', 'pr_merged'].includes(result.outcome)) {
+    return result;
+  }
+  // The PR may have been merged (and its branch deleted) while the publication ran.
+  return (await settledAsMerged(d, taskId))
+    ? done('pr_merged', { failedHeadSha: result.failedHeadSha })
+    : result;
+}
+
+async function publishRound(
+  taskId: number,
+  d: CiRepairPublishDeps,
+): Promise<CiRepairPublishResult> {
   const round = await d.readRound(taskId);
   if (!round?.inRound) {
     // The question path may have recovered the round during this run: keep the verifier out.
@@ -125,6 +159,8 @@ export async function pushCiRepairFixIfDue(
   }
   const failedHeadSha = round.failedHeadSha;
   if (await d.isCancelled(taskId)) return done('canceled', { failedHeadSha });
+  // Before resolveTarget: a local row already reading merged would block as target_unresolved.
+  if (await settledAsMerged(d, taskId)) return done('pr_merged', { failedHeadSha });
 
   const target = await d.resolveTarget(taskId);
   if (!target) return done('target_unresolved', { failedHeadSha, reason: 'no open PR/worktree' });
@@ -239,8 +275,8 @@ export async function publishCiRepairFixBeforeVerify(
     });
   }
   // A stop owns its own outcome: neither a publish failure nor a reason to start the verifier.
-  // A recovered round is held for the merge: nothing to verify and nothing to block.
-  if (result.outcome === 'canceled' || result.outcome === 'recovered') return false;
+  // A recovered or merged round is held for the merge: nothing to verify and nothing to block.
+  if (['canceled', 'recovered', 'pr_merged'].includes(result.outcome)) return false;
   if (result.proceed) return true;
   const waits = await (injected ?? (await loadDefaultDeps()))
     .holdForOutage?.(taskId, result)

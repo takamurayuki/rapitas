@@ -1,7 +1,8 @@
 /**
  * auto-merge-ci-failure
  *
- * Orchestrates the AutoMergeWatcher's response to a CI-red PR: try a cheap
+ * Orchestrates the AutoMergeWatcher's response to a CI-red PR: wait out or
+ * re-check a failure inherited from the base (auto-merge-inherited-hold), try a cheap
  * base update first (BEHIND → `gh pr update-branch`, once per head SHA),
  * delegate real conflicts (DIRTY) back to the watcher's conflict handler,
  * treat a repair re-run that pushed nothing (head unchanged) as void, and
@@ -19,6 +20,12 @@ import { readMergeState, readHeadSha, updatePrBranch } from './auto-merge-checks
 import type { Candidate } from './auto-merge-candidates';
 import { readBaseFailingJobs, splitInheritedFailures } from './auto-merge-ci-attribution';
 import { handleEnvFailureRerun } from './auto-merge-env-rerun';
+import {
+  CI_INHERITED_HOLD_CAUSE,
+  UPDATE_BRANCH_ATTEMPTED_CAUSE,
+  handleHeldInheritedFailure,
+  holdForInheritedFailures,
+} from './auto-merge-inherited-hold';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
 import {
   UPDATE_SPENDING_CAUSES,
@@ -27,10 +34,7 @@ import {
 
 const log = createLogger('workflow:auto-merge-ci-failure');
 
-/** WorkflowTransition.cause recording one update-branch attempt per head SHA. */
-export const UPDATE_BRANCH_ATTEMPTED_CAUSE = 'auto_merge_update_branch_attempted';
-/** Transition cause recorded when every failing check is inherited from the base branch. */
-export const CI_INHERITED_HOLD_CAUSE = 'auto_merge_ci_inherited_hold';
+export { UPDATE_BRANCH_ATTEMPTED_CAUSE, CI_INHERITED_HOLD_CAUSE };
 
 /** Read the headSha recorded in a transition's metadata JSON. */
 function parseHeadShaFromMetadata(metadata: string | null): string | null {
@@ -94,48 +98,6 @@ async function attemptUpdateBranchIfBehind(c: Candidate): Promise<boolean> {
 }
 
 /** The head SHA recorded by the most recent ci_repair bounce, if any. */
-async function hasInheritedHoldFor(taskId: number, headSha: string): Promise<boolean> {
-  const rows = await prisma.workflowTransition
-    .findMany({
-      where: { taskId, cause: CI_INHERITED_HOLD_CAUSE },
-      select: { metadata: true },
-    })
-    .catch(() => []);
-  return rows.some((r) => parseHeadShaFromMetadata(r.metadata) === headSha);
-}
-
-/**
- * Park a PR whose failing checks ALL fail on the base branch too. Nothing
- * inside the PR can turn them green, so a repair bounce would only burn an
- * implementer run and a budget slot (task 847, 2026-09-05: three bounces
- * against a grown line-limit baseline and red tests on develop). Recorded
- * once per head SHA; the BEHIND path re-evaluates once the base moves on.
- */
-async function holdForInheritedFailures(c: Candidate, inherited: string[]): Promise<void> {
-  const headSha = (await readHeadSha(c.cwd, c.prNumber)) ?? 'unknown';
-  if (await hasInheritedHoldFor(c.taskId, headSha)) return;
-  const status = await readHoldStatus(c.taskId);
-  await recordTransition({
-    taskId: c.taskId,
-    fromStatus: status,
-    toStatus: status,
-    actor: 'system',
-    cause: CI_INHERITED_HOLD_CAUSE,
-    phase: 'verify',
-    metadata: { headSha, prNumber: c.prNumber, baseBranch: c.baseBranch, inherited },
-  });
-  await notify({
-    taskId: c.taskId,
-    type: 'auto_merge_ci_inherited',
-    title: '自動マージ保留（本線由来のCI失敗）',
-    message: `PR #${c.prNumber} の失敗チェック（${inherited.join(', ')}）は本線 ${c.baseBranch} でも失敗しており、このPRの変更では直せません。本線が緑になった後にブランチを更新して再評価します。`,
-  });
-  log.info(
-    { taskId: c.taskId, prNumber: c.prNumber, inherited, headSha },
-    '[auto-merge] CI failures inherited from base — holding instead of bouncing ci_repair',
-  );
-}
-
 async function lastCiRepairHeadSha(taskId: number): Promise<string | null> {
   const row = await prisma.workflowTransition
     .findFirst({
@@ -196,6 +158,10 @@ export async function handleCiFailure(
 ): Promise<void> {
   // Task 1659: a failure read before CI answered a no-diff recovery must not park the PR.
   if (await isRecoveryResultPending(c, failedChecks)) return;
+
+  // Task 1863: before any other path — a head held for a base failure must not be
+  // updated while the base is red, nor repaired for the leftover once it is green.
+  if (await handleHeldInheritedFailure(c, failedChecks)) return;
 
   // Cheapest first: a BEHIND branch often fails CI purely from base drift —
   // pull base in and let the fresh CI run decide before spending anything.

@@ -68,9 +68,10 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
       import('../../agents/agent-orchestrator'),
       import('./no-diff-recovery/recovery'),
     ]);
-  const [wait, waitRecords] = await Promise.all([
+  const [wait, waitRecords, merged] = await Promise.all([
     import('../github-outage/publish-wait'),
     import('../github-outage/publish-wait-records'),
+    import('./merged-pr'),
   ]);
   return {
     readRound: (id) => round.readCiRepairRound(id),
@@ -113,5 +114,6 @@ export async function loadDefaultDeps(): Promise<CiRepairPublishDeps> {
     holdForOutage: (id, result) =>
       wait.holdCiRepairForOutage(prisma, id, result, releaseQueueItemForOutage),
     closeOutageWait: (id, reason) => waitRecords.closePublishWait(prisma, id, reason),
+    settleMergedPr: (id) => merged.settleMergedCiRepair(id),
   };
 }

@@ -343,6 +343,7 @@ describe('CI 修理の待ちの再開', () => {
     mergeFails: false,
     preSaveFails: false,
     inRound: true,
+    prMerged: false,
   };
   let onTarget = (): void => {};
   mock.module('../../ci-repair-round/publish-default-deps', () => ({
@@ -374,6 +375,7 @@ describe('CI 修理の待ちの再開', () => {
       },
       record: async (i: { cause: string }) => seedTransition(i.cause),
       readWorkflowStatus: async () => 'in_progress',
+      settleMergedPr: async () => (git.prMerged ? 'handed_off' : 'not_merged'),
       block: async () => {
         world.task.status = 'blocked';
       },
@@ -386,6 +388,7 @@ describe('CI 修理の待ちの再開', () => {
     git.mergeFails = false;
     git.preSaveFails = false;
     git.inRound = true;
+    git.prMerged = false;
     onTarget = () => {};
     world.task.workflowStatus = 'in_progress';
     await records.recordPublishWait(prisma, TASK_ID, {
@@ -423,6 +426,14 @@ describe('CI 修理の待ちの再開', () => {
     expect(await parked()).toBe(true);
     expect(startVerifier).not.toHaveBeenCalled();
     expect(world.task.status).toBe('in-progress');
+  });
+
+  test('再開時にマージ済みならブロックしない', async () => {
+    git.fetchFails = true;
+    git.prMerged = true;
+    await resume.resumePublishWaits();
+    expect(world.task.status).toBe('in-progress');
+    expect(startVerifier).not.toHaveBeenCalled();
   });
 
   test('障害でないのに git が読めなければ blocked にする', async () => {

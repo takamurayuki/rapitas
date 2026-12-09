@@ -357,3 +357,6 @@ services/workflow/verify-phase-clock.test.ts
 services/workflow/preparation-timeout-halt.test.ts
 services/workflow/verification-timeout-verdict.forms.test.ts
 services/workflow/verification-job-runner.timeout-reuse.test.ts
+# Task 1863: a head held for a red base is re-checked, and a merged CI repair is not blocked.
+services/workflow/auto-merge-inherited-hold.test.ts
+services/workflow/ci-repair-round/ci-repair-publish.merged.test.ts

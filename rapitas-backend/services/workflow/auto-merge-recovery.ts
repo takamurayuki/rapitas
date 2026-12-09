@@ -75,6 +75,17 @@ function resolveCwd(t: HeldTask): string | null {
   );
 }
 
+/** Whether the merge of this PR was recorded by a CI-repair round; unreadable is "no". */
+async function mergedDuringCiRepair(taskId: number, prNumber: number): Promise<boolean> {
+  try {
+    const { hasCiRepairMergeRecord } = await import('./ci-repair-round/merged-pr');
+    return await hasCiRepairMergeRecord(taskId, prNumber);
+  } catch (err) {
+    log.warn({ err, taskId }, '[auto-merge-recovery] CI-repair merge record unreadable');
+    return false;
+  }
+}
+
 /**
  * Complete one held task when — and only when — GitHub reports its PR merged.
  *
@@ -86,9 +97,10 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
   if (prNumber == null) return false;
 
   // Only a REQUESTED merge is recoverable this way. Without autoMergePR the
-  // task's completion point is elsewhere and a merged PR proves nothing here.
+  // task's completion point is elsewhere and a merged PR proves nothing here —
+  // except for a CI-repair round recorded as merged (task 1863).
   const policy = await resolveAutomationPolicy(prisma, t.id).catch(() => null);
-  if (policy?.autoMergePR !== true) return false;
+  if (policy?.autoMergePR !== true && !(await mergedDuringCiRepair(t.id, prNumber))) return false;
 
   const cwd = resolveCwd(t);
   if (!cwd) return false;
@@ -211,6 +223,14 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
  * @returns IDs of the tasks completed by this pass. / 今回完了させたタスクID
  */
 export async function recoverMergedTasks(): Promise<number[]> {
+  // Task 1863: first, so a round handed over here is completed by this same pass.
+  try {
+    const sweep = await import('./ci-repair-round/merged-pr-sweep');
+    await sweep.resumeMergedCiRepairHandoffs();
+  } catch (err) {
+    log.warn({ err }, '[auto-merge-recovery] Merged CI-repair sweep failed');
+  }
+
   const held = await prisma.task
     .findMany({
       where: {
