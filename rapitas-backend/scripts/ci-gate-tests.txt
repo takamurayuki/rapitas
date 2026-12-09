@@ -352,6 +352,11 @@ services/workflow/auto-run/answered-resume-priority.test.ts
 # Task 1856: conflict-resolution tasks skip the size check
 services/github/conflict-task-identity.test.ts
 services/workflow/task-fit/file-split/__tests__/conflict-task-size-check.test.ts
+# Task 1860: preparation time stays out of the verify limit; timeout failures are measured once.
+services/workflow/verify-phase-clock.test.ts
+services/workflow/preparation-timeout-halt.test.ts
+services/workflow/verification-timeout-verdict.forms.test.ts
+services/workflow/verification-job-runner.timeout-reuse.test.ts
 # Task 1863: a head held for a red base is re-checked, and a merged CI repair is not blocked.
 services/workflow/auto-merge-inherited-hold.test.ts
 services/workflow/ci-repair-round/ci-repair-publish.merged.test.ts

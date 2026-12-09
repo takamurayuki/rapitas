@@ -53,6 +53,7 @@ mock.module('./blocked-task-escalation', () => ({ countEscalatedBlocked: unused 
 mock.module('./auto-run/auto-run-lifecycle', () => ({ broadcastAutoRunUpdateImpl: () => {} }));
 mock.module('./auto-run/parallel/decision-wait', () => ({ hasDecisionParkedWork: unused }));
 const wait = await import('./verify-post-save-wait');
+const { notifyAgentStarting } = await import('./phase-clock-signal');
 const { raceWorkflowAdvance } = await import('./workflow-runner-item-helpers');
 const { publicationAborted } = await import('./publication-cancellation-guard');
 const { trackPublication, resetPublicationActivity } =
@@ -96,6 +97,12 @@ function fakeClock() {
   return { timers, advanceTo };
 }
 
+/** What the real dispatch does first: the phase limit counts from here (task 1860). */
+function startAgent<T>(execution: Promise<T>): Promise<T> {
+  notifyAgentStarting(TASK);
+  return execution;
+}
+
 type Outcome = 'pending' | 'result' | 'released' | 'timeout' | 'run_error';
 
 /** Start the real race; `saves` and `end` are minutes on the fake clock. */
@@ -115,7 +122,7 @@ function startRace(opts: { phase: string; saves: number[]; end?: number; reject?
   }
   const seen: { outcome: Outcome } = { outcome: 'pending' };
   registerExecution(TASK);
-  void raceWorkflowAdvance({ advanceWorkflow: () => execution }, TASK, PHASE_LIMIT, {
+  void raceWorkflowAdvance({ advanceWorkflow: () => startAgent(execution) }, TASK, PHASE_LIMIT, {
     phase: opts.phase,
     timers: clock.timers,
   }).then(

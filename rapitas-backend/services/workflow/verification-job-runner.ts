@@ -39,7 +39,12 @@ import {
 import type { VerificationResult } from '../agents/verification/automated-verifier';
 import { getActivityStore, type ActivityOutcome } from './self-verification-activity';
 import { runSelfReviewForJob } from './self-check/self-review-once';
-import { environmentIdOnce, recordJoinedResult, reuseEarlierPass } from './verification-job-reuse';
+import {
+  environmentIdOnce,
+  recordJoinedResult,
+  reuseEarlierPass,
+  reuseEarlierTimeoutFailure,
+} from './verification-job-reuse';
 import { acquireMeasurement, type MeasurementLease } from './verification-job-inflight';
 import { computeEnvironmentId } from './verification-environment';
 import { safeMark } from './verification-job-begin';
@@ -105,9 +110,11 @@ export async function runVerificationGateAndRecord(
       return result;
     }
     const environmentAtStart = environmentIdOnce(taskId, worktreePath);
-    const reused = await reuseEarlierPass(taskId, runId, keyBefore, startedAt, environmentAtStart);
+    const reuseArgs = [taskId, runId, keyBefore, startedAt, environmentAtStart] as const;
+    const reused =
+      (await reuseEarlierPass(...reuseArgs)) ?? (await reuseEarlierTimeoutFailure(...reuseArgs));
     if (reused) {
-      outcome = { ok: true, unverifiable: false, ...countChecks(reused.checks) };
+      outcome = { ok: reused.ok, unverifiable: false, ...countChecks(reused.checks) };
       return reused;
     }
     const verificationOptions = {
