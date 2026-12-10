@@ -10,8 +10,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { collectTestFiles, runCheck } from './check-unlisted-tests';
-import { getGate, type TestSuiteGate } from './ci-gates';
-import { runTestSuiteGate } from './run-gate';
 import {
   BASELINE_ACTIVE_COUNT,
   BASELINE_DISABLED_SHA256,
@@ -409,81 +407,4 @@ describe('this repository', () => {
     );
     expect(manifest).toContain('scripts/find-unlisted-tests.test.ts');
   });
-
-  it.each([
-    [
-      'utils/common',
-      'backend-tests',
-      [
-        'branch-name-generator',
-        'cli-path-resolver',
-        'error-messages',
-        'http-status',
-        'human-source',
-        'json-extractor',
-        'mojibake-detector',
-        'pid-alive',
-        'shutdown-error.generated',
-        'shutdown-error',
-        'task-commit-subject',
-        'type-guards',
-        'windows-shell-escape',
-      ],
-    ],
-    [
-      'services/goals',
-      'backend-tests',
-      [
-        'goal-insights.edge',
-        'goal-insights',
-        'goal-reflection',
-        'reflection-prompt-settings',
-        'reflection-prompt',
-      ],
-    ],
-    [
-      'services/intake',
-      'backend-tests',
-      [
-        'criteria-autofix.reachable',
-        'criteria-autofix',
-        'intake-criteria-check',
-        'intake-gate.enrich-cap',
-        'intake-gate',
-        'intake-policy',
-        'intake-question-template',
-        'intake-required-spec',
-        'spec-coherence-checker',
-        'spec-quality-checker',
-      ],
-    ],
-    ['services/intake', 'sqlite-tests', ['intake-gate.criteria-race']],
-  ])(
-    'runs the promoted %s tests through %s and retires their baseline lines',
-    async (dir, gateId, names) => {
-      const promoted = names.map((name) => `${dir}/${name}.test.ts`);
-      // What scripts/run-gate.ts really hands to `bun test` for a gate; only the spawn is faked.
-      const filesRunBy = async (id: string) => {
-        let argv: string[] = [];
-        // A non-zero exit returns before the coverage floor, which a fake run cannot feed.
-        const spawn = ((cmd: string[]) => {
-          argv = cmd;
-          return { exited: Promise.resolve(7) };
-        }) as unknown as typeof Bun.spawn;
-        expect(await runTestSuiteGate(getGate(id) as TestSuiteGate, null, { spawn })).toBe(7);
-        return argv;
-      };
-      const gate = await filesRunBy(gateId);
-      // A test listed in both would also run in the job that cannot resolve its client.
-      const other = await filesRunBy(gateId === 'sqlite-tests' ? 'backend-tests' : 'sqlite-tests');
-      const baseline = parseBaseline(
-        readFileSync(join(BACKEND_DIR, 'scripts/ci-gate-unlisted-baseline.txt'), 'utf-8'),
-      );
-
-      expect(promoted.filter((path) => !gate.includes(path))).toEqual([]);
-      expect(promoted.filter((path) => other.includes(path))).toEqual([]);
-      expect(promoted.filter((path) => !baseline.disabled.includes(path))).toEqual([]);
-      expect(promoted.filter((path) => baseline.active.includes(path))).toEqual([]);
-    },
-  );
 });

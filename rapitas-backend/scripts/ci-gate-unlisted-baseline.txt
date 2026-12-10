@@ -792,11 +792,11 @@ services/github/webhook-handlers.decision-inbox.test.ts
 -services/intake/intake-required-spec.test.ts
 -services/intake/spec-coherence-checker.test.ts
 -services/intake/spec-quality-checker.test.ts
-services/mcp/concern-tools.test.ts
-services/mcp/insight-tools.test.ts
-services/mcp/knowledge-tools.test.ts
-services/mcp/mcp-server.test.ts
-services/mcp/task-tool-status-block.sqlite.test.ts
+-services/mcp/concern-tools.test.ts
+-services/mcp/insight-tools.test.ts
+-services/mcp/knowledge-tools.test.ts
+-services/mcp/mcp-server.test.ts
+-services/mcp/task-tool-status-block.sqlite.test.ts
 services/memory/concern-backlog-service.test.ts
 services/memory/concern-recurrence-candidates.test.ts
 services/memory/concern-recurrence-policy.test.ts
