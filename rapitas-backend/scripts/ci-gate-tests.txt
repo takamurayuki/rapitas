@@ -414,3 +414,16 @@ routes/workflow/handlers/file-save/status-transition.unverifiable-hold.test.ts
 services/workflow/workflow-cli-executor-verify-gate.infrastructure-hold.test.ts
 services/workflow/plan-declaration-add/__tests__/declaration-addition.test.ts
 routes/workflow/plan-declaration-files.routes.test.ts
+utils/common/branch-name-generator.test.ts
+utils/common/cli-path-resolver.test.ts
+utils/common/error-messages.test.ts
+utils/common/http-status.test.ts
+utils/common/human-source.test.ts
+utils/common/json-extractor.test.ts
+utils/common/mojibake-detector.test.ts
+utils/common/pid-alive.test.ts
+utils/common/shutdown-error.generated.test.ts
+utils/common/shutdown-error.test.ts
+utils/common/task-commit-subject.test.ts
+utils/common/type-guards.test.ts
+utils/common/windows-shell-escape.test.ts
