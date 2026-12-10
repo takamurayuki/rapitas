@@ -2,12 +2,32 @@
  * CiRepairRoundClose entry — the real TaskWorkflowSection (the /tasks/[id] page part)
  * shows the close control for an open, acceptable round and reports a close upward.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TaskWorkflowSection from '../TaskWorkflowSection';
 import type { Task, WorkflowStatus } from '@/types';
+import ja from '../../../../../../messages/ja.json';
 
-vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
+// Resolves against the generated ja bundle and throws on a miss, so a wrong namespace fails here.
+// The factory imports it itself because vi.mock is hoisted above the file's imports.
+vi.mock('next-intl', async () => {
+  const messages: unknown = (await import('../../../../../../messages/ja.json')).default;
+  return {
+    useTranslations: (namespace?: string) => (key: string, values?: Record<string, unknown>) => {
+      const path = namespace ? `${namespace}.${key}` : key;
+      const message = path
+        .split('.')
+        .reduce<unknown>(
+          (node, part) => (node as Record<string, unknown> | undefined)?.[part],
+          messages,
+        );
+      if (typeof message !== 'string') throw new Error(`Missing ja message: ${path}`);
+      return message.replace(/\{(\w+)\}/g, (all, name: string) =>
+        values && name in values ? String(values[name]) : all,
+      );
+    },
+  };
+});
 vi.mock('@/utils/api', () => ({ API_BASE_URL: 'http://test:3001' }));
 vi.mock('@/components/workflow/WorkflowViewer', () => ({
   default: () => <div data-testid="workflow-viewer" />,
@@ -71,13 +91,15 @@ afterEach(() => vi.unstubAllGlobals());
 describe('TaskWorkflowSection: close control entry', () => {
   it('renders the close control through CiRepairRoundPanel for an open eligible round', async () => {
     renderSection();
-    expect(await screen.findByRole('button', { name: 'cta' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: ja.ciRepairRound.cta })).toBeTruthy();
+    expect(screen.getByText(ja.ciRepairRound.heading)).toBeTruthy();
+    expect(screen.getByText(ja.ciRepairRound.failedChecks)).toBeTruthy();
     expect(screen.getByText('Docs Style')).toBeTruthy();
   });
 
   it('adds no ci-status request of its own to the section', async () => {
     renderSection();
-    fireEvent.click(await screen.findByRole('button', { name: 'cta' }));
+    fireEvent.click(await screen.findByRole('button', { name: ja.ciRepairRound.cta }));
     await act(async () => {});
     expect(mockFetch.mock.calls.filter(([u]) => String(u).includes('ci-status'))).toHaveLength(0);
   });
@@ -85,18 +107,33 @@ describe('TaskWorkflowSection: close control entry', () => {
   it('does not render the control for a completed workflow', async () => {
     renderSection({ workflowStatus: 'completed' });
     await act(async () => {});
-    expect(screen.queryByRole('button', { name: 'cta' })).toBeNull();
+    expect(screen.queryByRole('button', { name: ja.ciRepairRound.cta })).toBeNull();
   });
 
   it('notifies onTaskUpdated after a successful close', async () => {
     const onTaskUpdated = renderSection();
-    fireEvent.click(await screen.findByRole('button', { name: 'cta' }));
-    fireEvent.change(screen.getByLabelText('reason'), { target: { value: 'fixed docs' } });
+    fireEvent.click(await screen.findByRole('button', { name: ja.ciRepairRound.cta }));
+    fireEvent.change(screen.getByLabelText(ja.ciRepairRound.reason), {
+      target: { value: 'fixed docs' },
+    });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'submit' }));
+      // The modal's close icon has the same accessible name; only the footer button has this text.
+      const dialog = within(screen.getByRole('dialog'));
+      fireEvent.click(dialog.getByText(ja.ciRepairRound.submit, { selector: 'button' }));
     });
     expect(onTaskUpdated).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('closedNotice')).toBeTruthy();
+    expect(await screen.findByText(ja.ciRepairRound.closedNotice)).toBeTruthy();
+  });
+});
+
+describe('next-intl mock backed by messages/ja.json', () => {
+  it('throws for a namespace or key that ja.json does not carry', async () => {
+    const { useTranslations: translatorFor } = await import('next-intl');
+    const t = translatorFor('ciRepairRound');
+    expect(() => translatorFor('common')('heading')).toThrow('Missing ja message: common.heading');
+    expect(() => t('error')).toThrow('Missing ja message: ciRepairRound.error');
+    expect(t('waitParked', { taskId: 7 })).toContain('#7');
+    expect(t('waitParked', { taskId: 7 })).not.toContain('{taskId}');
   });
 });
 
