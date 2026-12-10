@@ -23,6 +23,7 @@ import { buildGoalAnchor } from './workflow-goal-anchor';
 import type { ImplementerTexts } from './workflow-role-prompts';
 import { liveProcessGuidance } from './live-process-guidance';
 import { buildSelfCheckHoldSection } from './self-check/self-check-record';
+import { buildEntryPointHoldSection } from './entry-point-check/entry-point-hold';
 import { buildPlanQuestionBlockSection } from './plan-question-block-record';
 import { buildConflictReentrySection } from './conflict-resolution/conflict-reentry';
 import { withReviewViewpoints } from '../self-improvement/review-viewpoints';
@@ -185,6 +186,8 @@ export async function buildImplementerContext(
   }
   const hold = await buildSelfCheckHoldSection(taskId, language).catch(() => ''); // 1583: why the last self-check was held
   if (hold) ctx += sections.add('selfCheckHold', `\n\n${hold}`, { policy: 'always' });
+  const entryHold = await buildEntryPointHoldSection(taskId, language); // 1902: rows sent back
+  if (entryHold) ctx += sections.add('entryPointHold', `\n\n${entryHold}`, { policy: 'always' });
   const questionBlock = await buildPlanQuestionBlockSection(taskId, language); // 1596: stop at the question limit
   ctx += sections.add('planQuestionBlock', questionBlock, { policy: 'always' });
   // Task 1897: a retry after a base-sync conflict must start by resolving it.

@@ -413,3 +413,8 @@ routes/workflow/handlers/file-save/status-transition.unverifiable-hold.test.ts
 services/workflow/workflow-cli-executor-verify-gate.infrastructure-hold.test.ts
 services/workflow/plan-declaration-add/__tests__/declaration-addition.test.ts
 routes/workflow/plan-declaration-files.routes.test.ts
+services/workflow/entry-point-check/entry-point-match.test.ts
+services/workflow/entry-point-check/entry-point-hold.test.ts
+services/workflow/entry-point-check/entry-point-check.wiring.test.ts
+services/workflow/entry-point-check/entry-point-check.api-wiring.test.ts
+services/workflow/entry-point-check/entry-point-past-tasks.test.ts

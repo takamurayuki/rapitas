@@ -54,6 +54,8 @@ export type TimelineEventType =
   | 'memory_retrieval'
   | 'knowledge_effectiveness'
   | 'adversarial_review'
+  // Task 1902: rows the production-entry check did not judge, and why.
+  | 'entry_point_check_skipped'
   // Raw automated-verifier result measured for the verifier — see
   // verification/verification-measurement-record.ts.
   | 'verification_measured'
