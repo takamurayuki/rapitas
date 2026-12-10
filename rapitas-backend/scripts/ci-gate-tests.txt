@@ -210,6 +210,7 @@ eslint-rules/no-direct-blocked-write.test.mjs
 services/assistant/lessons-source.test.ts
 services/assistant/capabilities.decisions.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.startable.test.ts
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.limit.test.ts
 services/assistant/preferences/preference-budget.test.ts
 services/workflow/boundary-conditions-table.test.ts
 services/workflow/boundary-conditions-guidance.test.ts
