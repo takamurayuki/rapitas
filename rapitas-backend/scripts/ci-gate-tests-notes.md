@@ -258,3 +258,15 @@ Supervisor 2026-12-07: skip the runtime smoke when no change reaches the launche
 ## `services/workflow/auto-run/parallel/__tests__/no-repo-change.test.ts`
 
 Task 1830: a plan declaring no repository change is not held by the parallel judgements
+
+## `services/workflow/conflict-resolution/conflict-reentry.test.ts`
+
+Task 1897: which stop row makes a retry re-enter at conflict resolution, and when the prompt section ends
+
+## `services/workflow/conflict-resolution/conflict-reentry.git.test.ts`
+
+Task 1897: the merge-tree conflict probe against real git repositories
+
+## `routes/tasks/task-retry-handler.conflict-reentry.test.ts`
+
+Task 1897: task 1581's history through retryTask resumes with the implementer, not the verifier

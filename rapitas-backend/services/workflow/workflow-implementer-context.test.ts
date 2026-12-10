@@ -154,6 +154,38 @@ describe('buildImplementerContext', () => {
     },
   );
 
+  // Task 1581: the retried run was not told which files conflicted.
+  test.each([
+    ['ja', '取り込みの競合の解消'],
+    ['en', 'resolve the base-merge conflict'],
+  ] as const)('hands the conflicted files to the resumed implementer (%s)', async (lang, title) => {
+    const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C' };
+    stopRow = {
+      cause: 'task_retried',
+      metadata: JSON.stringify({
+        from: 'blocked',
+        conflictReentry: { baseBranch: 'develop', files: ['services/a.ts', 'docs/競合 b.md'] },
+      }),
+    };
+    try {
+      const ctx = await buildImplementerContext(
+        987654321,
+        { title: 'docs', description: null },
+        lang,
+        'lightweight',
+        'INFO',
+        texts as never,
+        'Q',
+        'S',
+      );
+      for (const w of [title, 'services/a.ts', 'docs/競合 b.md', 'git merge origin/develop']) {
+        expect(ctx).toContain(w);
+      }
+    } finally {
+      stopRow = null;
+    }
+  });
+
   test.each(['ja', 'en'] as const)(
     'includes the prisma guidance block for %s',
     async (language) => {

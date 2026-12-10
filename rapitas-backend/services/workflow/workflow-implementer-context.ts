@@ -24,6 +24,7 @@ import type { ImplementerTexts } from './workflow-role-prompts';
 import { liveProcessGuidance } from './live-process-guidance';
 import { buildSelfCheckHoldSection } from './self-check/self-check-record';
 import { buildPlanQuestionBlockSection } from './plan-question-block-record';
+import { buildConflictReentrySection } from './conflict-resolution/conflict-reentry';
 import { withReviewViewpoints } from '../self-improvement/review-viewpoints';
 import {
   buildDependencyChangeGuidance,
@@ -186,6 +187,9 @@ export async function buildImplementerContext(
   if (hold) ctx += sections.add('selfCheckHold', `\n\n${hold}`, { policy: 'always' });
   const questionBlock = await buildPlanQuestionBlockSection(taskId, language); // 1596: stop at the question limit
   ctx += sections.add('planQuestionBlock', questionBlock, { policy: 'always' });
+  // Task 1897: a retry after a base-sync conflict must start by resolving it.
+  const conflict = await buildConflictReentrySection(taskId, language);
+  if (conflict) ctx += sections.add('conflictReentry', `\n\n${conflict}`, { policy: 'always' });
   const implementerLead = plan ? texts.leadWithPlan : texts.leadNoPlan;
   // Task 1586: past findings related to the change scope, rebuilt on every dispatch.
   const scoped = { plan, research };
