@@ -433,3 +433,8 @@ utils/common/shutdown-error.test.ts
 utils/common/task-commit-subject.test.ts
 utils/common/type-guards.test.ts
 utils/common/windows-shell-escape.test.ts
+services/goals/goal-insights.edge.test.ts
+services/goals/goal-insights.test.ts
+services/goals/goal-reflection.test.ts
+services/goals/reflection-prompt-settings.test.ts
+services/goals/reflection-prompt.test.ts
