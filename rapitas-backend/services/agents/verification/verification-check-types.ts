@@ -36,6 +36,8 @@ export type VerificationCheckName =
   | 'sqlite-compat'
   // NOTE: task 1836 — CI's pretest:ci registration check, scoped to the changed tests.
   | 'unlisted-tests'
+  // NOTE: task 1851 — CI's Markdownlint workflow, scoped to the changed .md files.
+  | 'markdownlint'
   // NOTE: task 1713 — present only when every changed file is documentation; the claim
   // reconciliation then asks for these instead of a test run (verify-claim.docs-only.ts).
   | 'docs-only'

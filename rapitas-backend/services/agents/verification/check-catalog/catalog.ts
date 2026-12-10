@@ -173,6 +173,13 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
       'details が示す一覧（rapitas-backend/scripts/ci-gate-tests.txt、route-regression-tests.txt、sqlite-compat-tests.txt）にテストを登録してください。SQLite の生成物を読むテストは sqlite-compat-tests.txt だけに載せます。ベースラインや除外に足して回避しないでください。',
   },
   {
+    id: 'markdownlint',
+    selfVerify: true,
+    gateMessage: 'CI の Lint Markdown files（参考扱い）が Markdown の書式の誤りで失敗します。',
+    fixHint:
+      'リポジトリの直下で npx --yes markdownlint-cli2 --no-globs ":<file>" を実行して直してください。変えたファイルに以前からある誤りも直します。規則の無効化や除外の追加で回避しないでください。',
+  },
+  {
     id: 'attribution',
     selfVerify: true,
     presaveName: 'attribution',
