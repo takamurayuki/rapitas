@@ -96,6 +96,30 @@ describe('isSelfDetectConcernStillRelevant', () => {
     expect(r).toBe(true);
   });
 
+  // Tasks 1909 and 1910 (2026-12-10): the alarm was about #1876, whose implementer phase
+  // fired again after the alarm (so the count said "still looping"), but #1876 had finished.
+  test('反復ループ: 再発していても、対象のタスクが完了・取り消し済みなら false', async () => {
+    const concern = {
+      title:
+        '[Bug] [自己検出] 反復ループ: cause=phase_completed:implementer が短時間に繰り返される',
+      detail:
+        '## 対象タスク\n- #1876「文書の書き方の検査」\n- タスク最終更新: 2026-12-09T16:59:33.187Z',
+      createdAt: created,
+    };
+    for (const status of ['done', 'cancelled']) {
+      const r = await isSelfDetectConcernStillRelevant(concern, {
+        getTaskState: async () => ({ status, workflowStatus: 'completed' }),
+        countCauseSince: async () => 2,
+      });
+      expect(r).toBe(false);
+    }
+    const running = await isSelfDetectConcernStillRelevant(concern, {
+      getTaskState: async () => ({ status: 'in-progress', workflowStatus: 'in_progress' }),
+      countCauseSince: async () => 2,
+    });
+    expect(running).toBe(true);
+  });
+
   test('アンカー無し・照会失敗・回顧は null（fail open）', async () => {
     expect(
       await isSelfDetectConcernStillRelevant({
