@@ -438,3 +438,13 @@ services/goals/goal-insights.test.ts
 services/goals/goal-reflection.test.ts
 services/goals/reflection-prompt-settings.test.ts
 services/goals/reflection-prompt.test.ts
+services/intake/criteria-autofix.reachable.test.ts
+services/intake/criteria-autofix.test.ts
+services/intake/intake-criteria-check.test.ts
+services/intake/intake-gate.enrich-cap.test.ts
+services/intake/intake-gate.test.ts
+services/intake/intake-policy.test.ts
+services/intake/intake-question-template.test.ts
+services/intake/intake-required-spec.test.ts
+services/intake/spec-coherence-checker.test.ts
+services/intake/spec-quality-checker.test.ts

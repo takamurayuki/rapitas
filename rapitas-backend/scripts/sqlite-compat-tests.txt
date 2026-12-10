@@ -206,3 +206,5 @@ services/workflow/entry-point-check/entry-point-hold.sqlite.test.ts
 
 # A solo wait holds new work back only up to its limit (task 1901).
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.limit.sqlite.test.ts
+# Task 1904: reads generated/prisma-sqlite through a helper, so it cannot run in the Postgres gate.
+services/intake/intake-gate.criteria-race.test.ts
