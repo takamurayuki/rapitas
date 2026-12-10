@@ -208,3 +208,5 @@ services/workflow/entry-point-check/entry-point-hold.sqlite.test.ts
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.limit.sqlite.test.ts
 # Task 1904: reads generated/prisma-sqlite through a helper, so it cannot run in the Postgres gate.
 services/intake/intake-gate.criteria-race.test.ts
+# Task 1905: reads generated/prisma-sqlite through a helper, so it cannot run in the Postgres gate.
+services/mcp/task-tool-status-block.sqlite.test.ts

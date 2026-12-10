@@ -450,3 +450,9 @@ services/intake/intake-question-template.test.ts
 services/intake/intake-required-spec.test.ts
 services/intake/spec-coherence-checker.test.ts
 services/intake/spec-quality-checker.test.ts
+# Task 1905: services/mcp promotions and the file that pins promoted batches.
+services/mcp/concern-tools.test.ts
+services/mcp/insight-tools.test.ts
+services/mcp/knowledge-tools.test.ts
+services/mcp/mcp-server.test.ts
+scripts/find-unlisted-tests.promotions.test.ts
