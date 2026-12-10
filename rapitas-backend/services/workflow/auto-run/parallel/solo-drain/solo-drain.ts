@@ -2,7 +2,8 @@
  * solo-drain
  *
  * Task 1777: an any-scoped task refused for 30 minutes stops new work on its
- * repository and starts alone once the running tasks end. Validates the open
+ * repository and starts alone once the running tasks end. Task 1901: that hold
+ * is limited, after which the wait is postponed and holds again later. Validates the open
  * waits, decides what a selection may pick from, and observes its outcome.
  * Never stops a running task. Any failure leaves selection as it was (safety is the filter's job).
  */
@@ -13,11 +14,21 @@ import * as concurrency from '../../auto-run-concurrency';
 import type { ScopeOverlapContext, SelectionResult } from '../../auto-run-selection-types';
 import { PARKED_CLAIM_LOST, PARKED_READ_FAILED } from '../parked-selection';
 import { loadRecheckPeerTaskIds, type ParkInputDeps } from '../parked-item';
-import { clearDrainedClock, drainedTooLong, hasStalledBlocker } from './solo-drain-release';
+import {
+  clearDrainedClock,
+  decideDrain,
+  drainedTooLong,
+  hasStalledBlocker,
+} from './solo-drain-release';
 import { findSoloBlocker, type SoloBlocker } from './solo-startable';
 import { repositoryThemeIds } from '../repository-peers';
 import { activeTaskIds, readThemeActiveSet } from '../theme-active-set';
-import { readOpenSoloWaits, writeSoloWait, type SoloWait } from './solo-wait-state';
+import {
+  readSoloWaitHistory,
+  SOLO_LIMIT_REASON,
+  writeSoloWait,
+  type SoloWait,
+} from './solo-wait-state';
 import {
   createPlanReader,
   isAnyScopedPlan,
@@ -28,8 +39,7 @@ import {
 
 const log = createLogger('solo-drain');
 
-/** A refusal this long old holds new work back. */
-export const SOLO_DRAIN_AFTER_MS = 30 * 60_000;
+export { SOLO_DRAIN_AFTER_MS } from './solo-drain-release';
 
 const TRANSIENT_REFUSALS: ReadonlySet<string> = new Set([
   'filter_error',
@@ -128,7 +138,7 @@ async function buildPlan<T extends { id: number }>(
   if (!setup) return null;
   const now = (options.now ?? (() => new Date()))();
   const plans = createPlanReader(prisma);
-  const open = await readOpenSoloWaits(prisma, setup.themeIds);
+  const { open, lastLimitedAt } = await readSoloWaitHistory(prisma, setup.themeIds);
   // NOTE: lazy — a tick with no open wait and no any-scoped candidate must add no task reads.
   let runningRead: Promise<RunningTasks> | undefined;
   const loadRunning = () =>
@@ -141,9 +151,8 @@ async function buildPlan<T extends { id: number }>(
       ? []
       : await validateWaits(prisma, open, (await loadRunning()).running, plans, options, now);
 
-  const target = waits
-    .filter((w) => now.getTime() - w.since.getTime() >= SOLO_DRAIN_AFTER_MS)
-    .sort((a, b) => a.since.getTime() - b.since.getTime() || a.taskId - b.taskId)[0];
+  const decision = decideDrain(waits, now.getTime(), lastLimitedAt);
+  const target = decision.alone;
 
   const observe = async (result: SelectionResult) => {
     await observeSoloWaits({
@@ -165,7 +174,7 @@ async function buildPlan<T extends { id: number }>(
   if (!target) return normal;
   const { running } = await loadRunning();
 
-  const refuse: SoloPlan<T> = {
+  const refuse = (waiting: SoloWait): SoloPlan<T> => ({
     pool: [],
     settle: async (result) => result,
     refusal: {
@@ -174,18 +183,23 @@ async function buildPlan<T extends { id: number }>(
       rejected: eligible.map((c) => ({
         taskId: c.id,
         reason: 'solo_wait_drain',
-        detail: `waiting for task ${target.taskId} to start alone`,
+        detail: `waiting for task ${waiting.taskId} to start alone`,
       })),
     },
-  };
+  });
   if (running.size > 0) {
     clearDrainedClock(prisma, target.taskId);
-    if (!(await hasStalledBlocker(prisma, running))) return refuse;
-    await endWait(prisma, target, 'blocker_stalled', now);
+    // NOTE: The limit applies only while something runs — a drained repository starts the
+    // target below, however old its wait is.
+    for (const wait of decision.expired) await endWait(prisma, wait, SOLO_LIMIT_REASON, now);
+    const { holding } = decision;
+    if (!holding) return normal;
+    if (!(await hasStalledBlocker(prisma, running))) return refuse(holding);
+    await endWait(prisma, holding, 'blocker_stalled', now);
     return normal;
   }
   if (themeId !== target.themeId) {
-    if (!drainedTooLong(prisma, target.taskId, now.getTime())) return refuse;
+    if (!drainedTooLong(prisma, target.taskId, now.getTime())) return refuse(target);
     await endWait(prisma, target, 'drained_not_started', now);
     return normal;
   }
