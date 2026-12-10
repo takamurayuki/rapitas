@@ -30,10 +30,10 @@ import { getDiff } from '../orchestrator/git-operations/core/diff-structured';
 import { fingerprintDiff } from './review-diff-fingerprint';
 import { buildJuryDiffText } from './jury-diff-text';
 import { loadJuryMeasurementInputs } from './jury-measurement-inputs';
-import { summarisePanel } from './juror-unknown-reason';
 import { runTwoSeatJury } from './two-seat-jury-run';
+// NOTE: The review's event payload and cost write moved to this sibling (file-size split).
+import { recordAdversarialReview } from './adversarial-review-record';
 import { readWorkflowFile } from '../../workflow/workflow-file-utils';
-import { appendEvent } from '../../memory/timeline';
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { resolvePreferredBaseBranch } from '../../task/task-resolver';
@@ -205,60 +205,7 @@ export async function reviewDiffAdversarially(params: {
     // Durable per-seat record for judge-reliability calibration; skipped for
     // dry runs (suppressEventLog) — a dry-run verdict isn't a realized outcome.
     if (!suppressEventLog) {
-      void appendEvent({
-        eventType: 'adversarial_review',
-        actorType: 'system',
-        payload: {
-          taskId,
-          form: 'two_seat',
-          verdict: result.verdict,
-          severity: result.severity,
-          jurors: jurors.map((j) => ({
-            provider: j.provider,
-            model: j.model,
-            seatId: (j as { seatId?: string }).seatId,
-            role: (j as { role?: string }).role,
-            verdict: j.verdict,
-            severity: j.severity,
-            reasons: j.reasons,
-            unknownReason: j.unknownReason,
-            findings: j.findings,
-            costUsd: j.usage?.costUsd,
-            tokensUsed: j.usage?.tokensUsed,
-          })),
-          seats: result.seats ?? [],
-          seating: run.seating, // who sat where and why, incl. unmet seats (追補5)
-          // Findings of both reviewers, kept on PASS too (minor → recorded
-          // only), with the verifier's check on the disputed ones.
-          findings: result.findings ?? [],
-          dispute: result.dispute,
-          // Findings deferred to follow-up concerns (count, reasons, verdict changed).
-          followUp: result.followUp,
-          awaitingHuman: result.awaitingHuman,
-          unavailableRisk: result.unavailableRisk,
-          // Whether the jury saw a measured verification (independence audit),
-          // and whether one existed but was about another diff/worktree.
-          measuredInput: measured.measuredVerification != null,
-          measurementStale: measured.stale,
-          diffFingerprint,
-          // Seats planned vs seats asked, so a review that ran on one reviewer
-          // never reads as a full panel.
-          panel: summarisePanel({
-            planned: run.planned.map((seat) => ({ label: seat.seatId })),
-            asked: run.asked.map((seat) => ({ label: seat.seatId })),
-            jurors: jurors.map((j) => ({
-              label: (j as { seatId?: string }).seatId ?? `${j.provider}:${j.model ?? ''}`,
-              verdict: j.verdict,
-              unknownReason: j.unknownReason,
-            })),
-          }),
-        },
-        correlationId: `task-${taskId}`,
-      }).catch(() => {});
-      // Spend of this review (verifier included), as AgentExecution rows under
-      // the task's newest session (dry runs skip it with the event).
-      const { recordReviewCost } = await import('./review-cost-record');
-      await recordReviewCost({ taskId, jurors, verdict: result.verdict });
+      await recordAdversarialReview({ taskId, result, jurors, run, measured, diffFingerprint });
     }
 
     log.info(
