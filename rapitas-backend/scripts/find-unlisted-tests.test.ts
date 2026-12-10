@@ -407,4 +407,29 @@ describe('this repository', () => {
     );
     expect(manifest).toContain('scripts/find-unlisted-tests.test.ts');
   });
+
+  it('runs the promoted utils/common tests in the required gate and retires their baseline lines', () => {
+    const promoted: string[] = [
+      'branch-name-generator',
+      'cli-path-resolver',
+      'error-messages',
+      'http-status',
+      'human-source',
+      'json-extractor',
+      'mojibake-detector',
+      'pid-alive',
+      'shutdown-error.generated',
+      'shutdown-error',
+      'task-commit-subject',
+      'type-guards',
+      'windows-shell-escape',
+    ].map((name) => `utils/common/${name}.test.ts`);
+    const read = (name: string) => readFileSync(join(BACKEND_DIR, 'scripts', name), 'utf-8');
+    const gate = parseGateManifest(read('ci-gate-tests.txt'));
+    const baseline = parseBaseline(read('ci-gate-unlisted-baseline.txt'));
+
+    expect(promoted.filter((path) => !gate.includes(path))).toEqual([]);
+    expect(promoted.filter((path) => !baseline.disabled.includes(path))).toEqual([]);
+    expect(promoted.filter((path) => baseline.active.includes(path))).toEqual([]);
+  });
 });
