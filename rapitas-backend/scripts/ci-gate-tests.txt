@@ -258,6 +258,8 @@ services/workflow/pre-pr-base-sync.entry.git.test.ts
 services/workflow/ci-repair-round/ci-repair-push-step.strategy.test.ts
 services/workflow/auto-run/task-execution-sessions.test.ts
 services/agents/verification/ci-only-checks/unlisted-tests-check.test.ts
+services/agents/verification/ci-only-checks/markdownlint-check.test.ts
+services/agents/verification/ci-only-checks/markdownlint-check.real.test.ts
 services/agents/session-cost-sweep.test-helpers.test.ts
 services/agents/verification/runtime-smoke/runtime-scope.test.ts
 services/agents/verification/runtime-verification-stage.scope.test.ts
