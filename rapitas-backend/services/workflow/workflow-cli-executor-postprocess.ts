@@ -12,6 +12,12 @@ import { createLogger } from '../../config/logger';
 import { cleanupRootWorkflowFiles } from './workflow-file-utils';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import {
+  entryPointHandoffDefault,
+  publishCiRepairFixDefault,
+  selfCheckFailClosedDefault,
+  selfCheckHandoffDefault,
+} from './implementer-handoff/handoff-defaults';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -37,41 +43,6 @@ export async function findCompletionEventExecution(
       select: { id: true, agentConfig: { select: { agentType: true } } },
     })
     .catch(() => null);
-}
-
-/**
- * Publish a CI-repair fix before the verifier (no-op outside a round). An
- * unexpected error stops the round: the fix may be unpublished, and a verifier
- * started anyway would judge the stale failed head (1585).
- *
- * @param taskId - Task whose implementer succeeded / 実装担当が終わったタスク
- * @returns True when the next phase may start / 次の段階へ進んでよければ true
- */
-async function publishCiRepairFixDefault(taskId: number): Promise<boolean> {
-  try {
-    const { publishCiRepairFixBeforeVerify } = await import('./ci-repair-round');
-    return await publishCiRepairFixBeforeVerify(taskId);
-  } catch (err) {
-    log.error({ err, taskId }, '[WorkflowCLIExecutor] CI-repair publication crashed');
-    // NOTE: Task 1599 R1 — was `return true`, which let a crash start the verifier.
-    return false;
-  }
-}
-
-/** The implementer's self-check handoff (task 1583); a crash is failed closed by the caller. */
-async function selfCheckHandoffDefault(taskId: number): Promise<'proceed' | 'stop'> {
-  const { applySelfCheckHandoff } = await import('./self-check/self-check-apply');
-  return applySelfCheckHandoff(taskId);
-}
-
-/** Fail closed after a handoff crash (task 1583 F1): release + block. Never throws. */
-async function selfCheckFailClosedDefault(taskId: number, err: unknown): Promise<void> {
-  try {
-    const { failClosedHandoff } = await import('./self-check/self-check-block');
-    await failClosedHandoff(taskId, 'postprocess', err);
-  } catch (closeErr) {
-    log.error({ err: closeErr, taskId }, '[WorkflowCLIExecutor] Self-check fail-closed crashed');
-  }
 }
 
 /**
@@ -221,6 +192,9 @@ export async function runPostProcessing(params: {
       return 'stop' as const;
     });
     if (verdict === 'stop') return;
+    // NOTE: Task 1902 — a plan entry no changed test mentions goes back before the
+    // publication and the verifier, not after a round of diff review.
+    if ((await entryPointHandoffDefault(taskId)) === 'stop') return;
   }
 
   if (effectiveSuccess && transition.role === 'implementer') {
