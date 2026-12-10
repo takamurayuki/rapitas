@@ -776,11 +776,11 @@ services/github/repo-bootstrap.test.ts
 services/github/resource-guard.test.ts
 services/github/task-publication-metadata.test.ts
 services/github/webhook-handlers.decision-inbox.test.ts
-services/goals/goal-insights.edge.test.ts
-services/goals/goal-insights.test.ts
-services/goals/goal-reflection.test.ts
-services/goals/reflection-prompt-settings.test.ts
-services/goals/reflection-prompt.test.ts
+-services/goals/goal-insights.edge.test.ts
+-services/goals/goal-insights.test.ts
+-services/goals/goal-reflection.test.ts
+-services/goals/reflection-prompt-settings.test.ts
+-services/goals/reflection-prompt.test.ts
 services/intake/criteria-autofix.reachable.test.ts
 services/intake/criteria-autofix.test.ts
 services/intake/intake-criteria-check.test.ts

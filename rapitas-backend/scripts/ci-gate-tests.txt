@@ -417,6 +417,11 @@ routes/workflow/handlers/file-save/status-transition.unverifiable-hold.test.ts
 services/workflow/workflow-cli-executor-verify-gate.infrastructure-hold.test.ts
 services/workflow/plan-declaration-add/__tests__/declaration-addition.test.ts
 routes/workflow/plan-declaration-files.routes.test.ts
+services/workflow/entry-point-check/entry-point-match.test.ts
+services/workflow/entry-point-check/entry-point-hold.test.ts
+services/workflow/entry-point-check/entry-point-check.wiring.test.ts
+services/workflow/entry-point-check/entry-point-check.api-wiring.test.ts
+services/workflow/entry-point-check/entry-point-past-tasks.test.ts
 utils/common/branch-name-generator.test.ts
 utils/common/cli-path-resolver.test.ts
 utils/common/error-messages.test.ts
@@ -430,3 +435,8 @@ utils/common/shutdown-error.test.ts
 utils/common/task-commit-subject.test.ts
 utils/common/type-guards.test.ts
 utils/common/windows-shell-escape.test.ts
+services/goals/goal-insights.edge.test.ts
+services/goals/goal-insights.test.ts
+services/goals/goal-reflection.test.ts
+services/goals/reflection-prompt-settings.test.ts
+services/goals/reflection-prompt.test.ts

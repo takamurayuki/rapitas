@@ -11,8 +11,9 @@ const files: Record<string, string | undefined> = {};
 mock.module('./workflow-file-utils', () => ({
   readWorkflowFile: async (_taskId: number, fileType: string) => files[fileType] ?? null,
 }));
+const holdRows: Array<{ cause: string; toStatus: string; metadata: string }> = [];
 mock.module('../../config/database', () => ({
-  prisma: {},
+  prisma: { workflowTransition: { findMany: async () => holdRows } },
   ensureDatabaseConnection: async () => {},
 }));
 mock.module('./workflow-stage-timing', () => ({
@@ -89,4 +90,19 @@ describe('implementer prompt entry-point section', () => {
       expect(ctx).toContain('最低1つ書いて RED');
     }
   });
+});
+
+test('戻した行を次の実装役へ名指しする', async () => {
+  files.plan = `# 計画\n\n${TABLE}`;
+  expect(await build()).not.toContain('検証に進めなかった行');
+  holdRows.push({
+    cause: 'entry_point_hold',
+    toStatus: 'plan_approved',
+    metadata: JSON.stringify({
+      rows: [{ component: 'HELD_PART', entry: 'HELD_ENTRY', test: 'HELD_TEST' }],
+    }),
+  });
+  const ctx = await build();
+  expect(ctx).toContain('部品: HELD_PART / 本番の入口: HELD_ENTRY / テスト名: HELD_TEST');
+  holdRows.length = 0;
 });

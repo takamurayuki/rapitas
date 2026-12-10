@@ -202,6 +202,7 @@ services/workflow/verification-job-environment.sqlite.test.ts
 
 # Approval waits read amber in GET /tasks with or without a theme slot (task 1896).
 services/task/auto-run-card-status.approval-wait.sqlite.test.ts
+services/workflow/entry-point-check/entry-point-hold.sqlite.test.ts
 
 # A solo wait holds new work back only up to its limit (task 1901).
 services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.limit.sqlite.test.ts
