@@ -54,8 +54,18 @@ export function resolveDbProvider(): DbProvider {
  * @param signalCode - Signal name if the process was killed, otherwise null / プロセスが終了シグナルで停止した場合のシグナル名
  * @returns Normalized exit code; 0 = success, non-zero = failure / 正規化された終了コード（0は成功、非0は失敗）
  */
-export function normalizeExitCode(exitCode: number | null, _signalCode?: string | null): number {
+// NOTE: signalCode accepts numbers too — newer @types/bun types `Subprocess.signalCode`
+// as `number | Signals | null`, while older ones use a string-only union. The value is only
+// logged; it never changes the returned code, so every signal kill stays a failure.
+export function normalizeExitCode(
+  exitCode: number | null,
+  signalCode?: string | number | null,
+): number {
   if (exitCode !== null) return exitCode;
+  // Logged here (not in the caller) so the signal passed by run() is observable in tests.
+  if (signalCode !== null && signalCode !== undefined) {
+    log.warn(`prisma subprocess killed by signal: ${signalCode}`);
+  }
   // NOTE: null means the process was killed or timed out — treat as failure (1).
   // Returning 0 here would silently swallow prisma schema errors / OOM kills.
   return 1;
@@ -82,9 +92,6 @@ async function run(cmd: string[], provider: DbProvider): Promise<number> {
     env: { ...process.env, RAPITAS_DB_PROVIDER: provider },
   });
   await proc.exited;
-  if (proc.signalCode) {
-    log.warn(`prisma subprocess killed by signal: ${proc.signalCode}`);
-  }
   return normalizeExitCode(proc.exitCode, proc.signalCode);
 }
 
