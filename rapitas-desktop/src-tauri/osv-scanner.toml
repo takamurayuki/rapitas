@@ -70,3 +70,10 @@ id = "RUSTSEC-2026-0372"
 effectiveUntil = 2027-02-03
 reason = """zvariant_derive 5.13.1 is unmaintained (no fixed version exists). \
 Proc-macro of zvariant, same zbus path (Linux only); compile time only."""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-02-03
+reason = """chrono 0.4.43 is unmaintained (no fixed version exists). Path: \
+tauri > tauri-utils > serde_with 3.24 > chrono. Nothing in src-tauri/src uses \
+chrono directly. Clears when tauri's dependency tree moves off chrono."""
