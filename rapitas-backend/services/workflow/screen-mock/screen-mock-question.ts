@@ -234,7 +234,12 @@ export function buildMockPrompt(input: MockPromptInput): string {
 ## 守ること
 - 1つの HTML 文書にする。外部の読み込み（link・script・画像の URL・フォント）は使わない。スクリプトは書かない。
 - 使える要素は div span section header footer main nav aside article h1-h6 p ul ol li button input label select option textarea table thead tbody tfoot tr th td img strong em small br hr a style だけ。a に href は付けない。
-- CSS は style 要素か style 属性に書く。url() と @import は使わない。
+- 上に無い要素は使えない（iframe・svg・form・dialog・figure・video・canvas など）。図やアイコンは文字か CSS の図形で表す。
+- 使える属性は class id style title alt type placeholder value disabled checked selected colspan rowspan role lang dir for name tabindex hidden readonly required multiple rows cols min max step maxlength width height scope と、aria- と data- で始まるものだけ。href と on で始まる属性（onclick など）は使えない。
+- meta は charset と viewport だけ。img の src は data:image/png などの base64 だけ。
+- 文字参照は &amp; &lt; &gt; &quot; &apos; &nbsp; &times; &copy; &hellip; &middot; &bull; &mdash; &ndash; &larr; &rarr; &uarr; &darr; &check; だけ。数値の文字参照（&#…）は使えない。ほかの記号は文字そのものを書く。
+- コメントは <!-- と --> で囲み、中に < > と -- を書かない。
+- CSS は style 要素か style 属性に書く。url() と @import、バックスラッシュ（content の \\2715 など）は使わない。
 - ${MOCK_HTML_MAX_BYTES} バイト以下。次のデザインの決まりに従う。
 - 出力は、次の形のフェンス1つだけ（JSON は1つ、html は文字列として書く）:
 \`\`\`json screen-mock
