@@ -15,7 +15,11 @@ const ELEMENTS = new Set(
   (
     'html head body title style meta div span section header footer main nav aside article ' +
     'h1 h2 h3 h4 h5 h6 p ul ol li a button input label select option textarea table thead tbody ' +
-    'tfoot tr th td img strong em small br hr'
+    'tfoot tr th td img strong em small br hr ' +
+    // NOTE: Inert text and structure: none loads, runs or submits anything. Two of three real
+    // mocks were refused for one <kbd> (task 1938), so the list follows what a mock uses.
+    'kbd code pre b i u s mark sub sup abbr time blockquote figure figcaption dl dt dd ' +
+    'details summary fieldset legend caption progress'
   ).split(' '),
 );
 // NOTE: lang, for, name, tabindex and the like load and run nothing. A model writes them by
@@ -24,7 +28,7 @@ const ATTRS = new Set(
   (
     'class id style title alt type placeholder value disabled checked selected colspan rowspan role ' +
     'lang dir for name tabindex hidden readonly required multiple rows cols min max step maxlength ' +
-    'width height scope'
+    'width height scope open'
   ).split(' '),
 );
 // NOTE: A fixed list, never a pattern: inside a style attribute an entity is decoded, so

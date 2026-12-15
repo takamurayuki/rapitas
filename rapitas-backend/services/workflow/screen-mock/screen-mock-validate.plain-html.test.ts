@@ -26,6 +26,14 @@ describe('html a model writes by default', () => {
     ['form field states', '<textarea rows="3" cols="20" readonly required></textarea>'],
     ['table scope', '<table><tr><th scope="col">a</th></tr></table>'],
     ['image size', '<img alt="" width="16" height="16" src="data:image/png;base64,AAAA">'],
+    [
+      'inert text elements',
+      '<p><kbd>Esc</kbd> <code>a</code> <b>b</b> <i>i</i> <u>u</u> <mark>m</mark> <sub>1</sub><sup>2</sup> <abbr title="x">x</abbr> <time>9:00</time></p><pre>a</pre><blockquote>q</blockquote>',
+    ],
+    [
+      'inert structure elements',
+      '<figure><img alt=""><figcaption>c</figcaption></figure><dl><dt>a</dt><dd>b</dd></dl><details open><summary>s</summary>d</details><fieldset><legend>l</legend></fieldset><table><caption>c</caption></table><progress value="1" max="3"></progress>',
+    ],
     ['a comment between tags', '<div><!-- 見出し --><p>a</p></div>'],
     [
       'common symbol entities',
@@ -113,7 +121,7 @@ describe('the prompt tells the model the rules the check applies', () => {
     rejections: [],
   });
 
-  it.each(['lang', 'aria-', 'href', 'iframe', 'svg', '&times;', 'コメント'])(
+  it.each(['lang', 'aria-', 'href', 'iframe', 'svg', 'kbd', '&times;', 'コメント'])(
     'mentions %s',
     (word) => {
       expect(prompt).toContain(word);
