@@ -64,7 +64,10 @@ export async function readAnswerRequest(
     await recordTransition({
       taskId,
       fromStatus: null,
-      toStatus: 'awaiting_question',
+      // NOTE: Not 'awaiting_question'. The answer handlers take the latest row with that status
+      // as the pending question, so this audit row replaced the real pause: the next answer lost
+      // its cause and was applied as a plain resume (task 1938 left its mock question unanswered).
+      toStatus: 'answer_blocked',
       actor: 'system',
       cause: 'spec_answer_blocked',
       metadata: { reason: 'missing X-Rapitas-Source header', source: rawSource ?? null },
