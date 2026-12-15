@@ -26,6 +26,16 @@ describe('snapshotFromJson', () => {
     expect(snapshotFromJson(base, want)?.baseRef).toBe('develop');
   });
 
+  test('mergeStateStatus is carried as mergeState (undefined when absent or not a string)', () => {
+    expect(snapshotFromJson({ ...base, mergeStateStatus: 'DIRTY' }, want)?.mergeState).toBe(
+      'DIRTY',
+    );
+    expect(snapshotFromJson({ ...base, mergeStateStatus: undefined }, want)?.mergeState).toBe(
+      undefined,
+    );
+    expect(snapshotFromJson({ ...base, mergeStateStatus: 5 }, want)?.mergeState).toBe(undefined);
+  });
+
   test('another PR number or another repository is null', () => {
     expect(snapshotFromJson({ ...base, number: 6 }, want)).toBeNull();
     expect(snapshotFromJson(base, { ...want, repository: 'acme/other' })).toBeNull();
