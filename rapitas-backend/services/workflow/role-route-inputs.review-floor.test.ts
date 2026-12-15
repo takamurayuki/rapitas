@@ -8,10 +8,15 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 
 const noopLogger = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
-mock.module('../../config/logger', () => ({ createLogger: () => noopLogger }));
+// NOTE: `logger` must be exported too — a module reached through the route
+// imports it, and without it the route throws and falls back to `sonnet`.
+mock.module('../../config/logger', () => ({ createLogger: () => noopLogger, logger: noopLogger }));
 
 /** Models the implementer's runs reported, newest first. */
 let implementerRuns: string[] = [];
+const IMPLEMENTER_SESSION_ID = 71;
+const OTHER_SESSION_ID = 72;
+type SessionSelect = { where?: { mode?: string } };
 const stubModel = () => ({
   findMany: () => Promise.resolve([]),
   findFirst: () => Promise.resolve(null),
@@ -27,17 +32,28 @@ mock.module('../../config/database', () => ({
         if (name === 'agentExecution') {
           return {
             ...stubModel(),
-            findMany: async () => implementerRuns.map((modelName) => ({ modelName })),
+            // NOTE: Only the implementer's session sees implementerRuns, so a query
+            // scoped to the wrong session reads nothing instead of passing anyway.
+            findMany: async (args: { where?: { sessionId?: { in?: number[] } } }) =>
+              args?.where?.sessionId?.in?.includes(IMPLEMENTER_SESSION_ID)
+                ? implementerRuns.map((modelName) => ({ modelName }))
+                : [],
           };
         }
         // NOTE: resolveExecutor reads executions through the task's session ids
         // (c060c23ee); with no session it reads none and treats the executor as
-        // unverified, so the task needs one for implementerRuns to be seen.
+        // unverified. The implementer's session is the one resolved with mode
+        // 'workflow-implementer'; any other filter gets a different session.
         if (name === 'developerModeConfig') {
           return {
             ...stubModel(),
-            findUnique: async (args: { select?: { agentSessions?: unknown } }) =>
-              args?.select?.agentSessions ? { agentSessions: [{ id: 1 }] } : null,
+            findUnique: async (args: { select?: { agentSessions?: SessionSelect } }) => {
+              const sessions = args?.select?.agentSessions;
+              if (!sessions) return null;
+              const implementer = sessions.where?.mode === 'workflow-implementer';
+              const id = implementer ? IMPLEMENTER_SESSION_ID : OTHER_SESSION_ID;
+              return { agentSessions: [{ id }] };
+            },
           };
         }
         return stubModel();
