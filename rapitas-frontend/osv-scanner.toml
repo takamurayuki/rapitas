@@ -16,3 +16,13 @@ The fix is minimatch 11.0.1, outside typescript-estree's declared ^10.2.2 \
 (still ^10.2.2 in its latest release, 8.72.2), so a pnpm override would run it \
 on a major it does not declare. Re-check when typescript-eslint accepts \
 minimatch 11."""
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-03
+reason = """minimatch 10.2.5 via @typescript-eslint/typescript-estree 8.59.1 (dev \
+only, lint); a second minimatch advisory, same situation as \
+GHSA-g3hv-75wg-m249 above. It matches globs from our own tsconfig/eslint \
+config, so no external input reaches it. The fix is in minimatch 11, a major \
+outside typescript-estree's declared ^10.2.2. Re-check when typescript-eslint \
+accepts minimatch 11."""
