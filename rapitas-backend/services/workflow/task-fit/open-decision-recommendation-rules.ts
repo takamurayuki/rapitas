@@ -35,8 +35,9 @@ const JA: Record<RecommendationRuleId, string> = {
   no_idle_wait:
     '空いた枠を使わずに待つ、ほかのタスクの着手を止め続ける、どちらかがいつまでも始まらない選択肢は推奨にしない。関係のない一時的な失敗は、待つよりやり直す方を選ぶ。',
   // 1770 / 1819 / 1698: widen to the start side, rewind a phase, move a product file.
+  // 1916: the two-files-only option was recommended and the picker would have shipped unwired.
   smallest_scope:
-    '完了条件を満たす選択肢が複数あるときは、触る範囲が最も小さいものを推奨にする。段階を巻き戻す、関係のない仕組みまで直す選択肢は推奨にしない。',
+    '完了条件を満たす選択肢が複数あるときは、触る範囲が最も小さいものを推奨にする。段階を巻き戻す、関係のない仕組みまで直す選択肢は推奨にしない。ただし、作ったものが本番の入口（画面・経路・呼び出し元）につながらず使えないままになる選択肢は、範囲が小さくても推奨にしない。つなぐ後続のタスクが実在しないなら、つなぐ選択肢を推奨にする。',
   // 1758: merge a security fix into main.
   irreversible:
     'main へのマージ、削除、外部への送信など取り消せない操作を含む選択肢は推奨にしない。人に知らせる選択肢を推奨にする。',
@@ -51,7 +52,7 @@ const EN: Record<RecommendationRuleId, string> = {
   no_idle_wait:
     'Never recommend leaving a free slot unused, keeping other tasks from starting, or an option under which one side may never start. For an unrelated transient failure choose a retry over a wait.',
   smallest_scope:
-    'When several options meet the criteria, recommend the one that touches the least. Never recommend rewinding a phase or fixing an unrelated mechanism.',
+    'When several options meet the criteria, recommend the one that touches the least. Never recommend rewinding a phase or fixing an unrelated mechanism. But never recommend an option that leaves what is built unreachable from its production entry (screen, route, caller), however small. Unless a follow-up task that wires it in already exists, recommend the option that wires it in.',
   irreversible:
     'Never recommend an option that includes an irreversible act (a merge into main, a deletion, sending something outside). Recommend the option that tells a person.',
 };

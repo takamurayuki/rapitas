@@ -46,6 +46,9 @@ describe('recommendation rules for open decisions', () => {
     expect(ja).toContain('完了条件を緩める');
     // 1901 / 1820 / 1777: an idle slot, a task that never starts.
     expect(ja).toContain('空いた枠');
+    // 1916: the smallest option left a screen component wired to nothing.
+    expect(ja).toContain('本番の入口');
+    expect(RECOMMENDATION_RULES.en).toContain('production entry');
     // 1758: a merge into main.
     expect(ja).toContain('main');
   });
