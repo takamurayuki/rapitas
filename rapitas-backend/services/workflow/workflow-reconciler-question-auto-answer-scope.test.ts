@@ -7,7 +7,8 @@
  * a stopped theme are never adopted. Split out of the main test file.
  */
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { createHash } from 'crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
@@ -16,6 +17,8 @@ import {
   seedWaitingTask,
   type FakeDb,
 } from './question-timeout/question-timeout.test-helpers';
+import { parseQuestionOptionsBlock } from './question-options-parser';
+import { classifyStaleQuestion } from './question-timeout/question-timeout-classify';
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 const MIN = 60_000;
@@ -110,6 +113,100 @@ afterEach(() => {
   else process.env.RAPITAS_DATA_DIR = savedDir;
 });
 
+/** What {@link adoptionReport} reads when an adoption happened. / 採用時に読む判定材料 */
+interface AdoptionFacts {
+  caseName: string;
+  content: string;
+  settingsText: string | null;
+  selections: unknown;
+  causes: string[];
+  dataDir: string | undefined;
+}
+
+/**
+ * Describe an unexpected adoption of a marked question, or null when none happened.
+ * NOTE: Task 1920 — PR #2102 CI adopted all five marked rows once and never again; the
+ * values below tell a lost mark (content/parse) from another path (selections, causes).
+ *
+ * @param autoAnswered - healStaleQuestionAutoAnswer's autoAnswered / 採用件数
+ * @param facts - Inputs read at the time / その時点の入力
+ * @returns JSON text for the failure message, or null / 失敗メッセージ用 JSON
+ */
+function adoptionReport(autoAnswered: number, facts: AdoptionFacts): string | null {
+  if (autoAnswered === 0) return null;
+  const block = parseQuestionOptionsBlock(facts.content);
+  const recommended = (block?.questions ?? []).map((q) => {
+    const option = q.options.find((o) => o.key === q.recommended);
+    return {
+      recommended: q.recommended,
+      options: q.options.length,
+      requiresOperatorAction: option?.requiresOperatorAction ?? null,
+      mutatesGate: option?.mutatesGate ?? null,
+      planRevision: option?.planRevision ?? null,
+      planImpact: option?.planImpact ?? null,
+    };
+  });
+  const decision = classifyStaleQuestion({
+    pause: undefined,
+    content: facts.content,
+    themeAutoRunStopped: false,
+    adoptedCount: 0,
+    overrideHold: false,
+  });
+  return JSON.stringify({
+    caseName: facts.caseName,
+    autoAnswered,
+    recommended,
+    classifierAlone: decision.action,
+    contentSha256: createHash('sha256').update(facts.content).digest('hex'),
+    contentHead: facts.content.slice(0, 120),
+    settings: facts.settingsText,
+    selections: facts.selections,
+    causes: facts.causes,
+    dataDir: facts.dataDir,
+  });
+}
+
+/** Settings file text, `null` when absent, a marker when unreadable (the report must still be built). */
+function readSettingsText(path: string): string | null {
+  if (!existsSync(path)) return null;
+  try {
+    return readFileSync(path, 'utf-8');
+  } catch (err) {
+    return `unreadable: ${String(err)}`;
+  }
+}
+
+/** Fail with {@link adoptionReport} before the plain expect can hide the facts. */
+function assertNotAdopted(caseName: string, autoAnswered: number) {
+  const settingsPath = join(dir, '.question-auto-answer.json');
+  const call = applyMock.mock.calls[0]?.[0] as { selections?: unknown } | undefined;
+  const report = adoptionReport(autoAnswered, {
+    caseName,
+    content: db.files[0]?.content ?? '',
+    settingsText: readSettingsText(settingsPath),
+    selections: call?.selections ?? null,
+    causes: db.transitions.map((t) => t.cause),
+    dataDir: process.env.RAPITAS_DATA_DIR,
+  });
+  if (report) throw new Error(`marked question was adopted: ${report}`);
+}
+
+/**
+ * One marked-recommendation row: seed, run the real pass, then the diagnostic, then the plain
+ * expectations. Shared by the five rows so a test can drive the same path with an unmarked
+ * option and see the diagnostic fire (task 1920 wiring check).
+ */
+async function markedCase(name: string, flag: Record<string, unknown>) {
+  seed(question({ options: [{ key: 'B', label: '推奨', ...flag }] }));
+  const result = await run(16);
+  assertNotAdopted(name, result.autoAnswered);
+  expect(result.autoAnswered).toBe(0);
+  expect(result.notified).toBe(1);
+  expect(applyMock).not.toHaveBeenCalled();
+  expect(db.tasks[0].autoRunExcluded).toBe(false);
+}
+
 const pauseCause = (cause: string) => {
   db.transitions[0].cause = cause;
 };
@@ -135,14 +232,7 @@ describe('healStaleQuestionAutoAnswer — scope', () => {
     ['planRevision', { planRevision: true }],
     ['planImpact criteria', { planImpact: 'criteria' }],
     ['planImpact approach', { planImpact: 'approach' }],
-  ])('推奨に %s が付いた質問は採用せず保留もしない', async (_n, flag) => {
-    seed(question({ options: [{ key: 'B', label: '推奨', ...flag }] }));
-    const result = await run(16);
-    expect(result.autoAnswered).toBe(0);
-    expect(result.notified).toBe(1);
-    expect(applyMock).not.toHaveBeenCalled();
-    expect(db.tasks[0].autoRunExcluded).toBe(false);
-  });
+  ])('推奨に %s が付いた質問は採用せず保留もしない', (name, flag) => markedCase(name, flag));
 
   test.each([
     ['保護パス', '`.github/workflows/ci.yml` を変更してよいか'],
@@ -286,5 +376,95 @@ describe('healStaleQuestionAutoAnswer — notice vs adoption, replaced question'
     expect((await run(16)).autoAnswered).toBe(0);
     expect(rows('question_auto_adopted')).toHaveLength(0);
     expect(notifyAdoptedMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('adoptionReport — task 1920 diagnostic', () => {
+  const facts = (over: Partial<AdoptionFacts> = {}): AdoptionFacts => ({
+    caseName: 'c',
+    content: question({
+      options: [{ key: 'B', label: '推奨', requiresOperatorAction: true }],
+    }),
+    settingsText: '{"enabled":true}',
+    selections: [{ questionId: 'Q1', selectedKey: 'B' }],
+    causes: ['intake_question'],
+    dataDir: '/tmp/x',
+    ...over,
+  });
+
+  test('診断は採用が起きていないとき何も投げない', () => {
+    expect(adoptionReport(0, facts())).toBeNull();
+  });
+
+  test('診断は採用が起きたとき判定材料を例外に含める', () => {
+    const report = JSON.parse(adoptionReport(1, facts()) as string);
+    expect(report).toMatchObject({
+      caseName: 'c',
+      autoAnswered: 1,
+      classifierAlone: 'notify',
+      settings: '{"enabled":true}',
+      selections: [{ questionId: 'Q1', selectedKey: 'B' }],
+      causes: ['intake_question'],
+      dataDir: '/tmp/x',
+    });
+    expect(report.contentSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(report.contentHead.length).toBeLessThanOrEqual(120);
+  });
+
+  test('診断は印 4 種を例外に含める', () => {
+    const flags = { requiresOperatorAction: true, mutatesGate: true, planRevision: true };
+    const content = question({
+      options: [{ key: 'B', label: '推奨', ...flags, planImpact: 'criteria' }],
+    });
+    const report = JSON.parse(adoptionReport(1, facts({ content })) as string);
+    expect(report.recommended[0]).toMatchObject({ ...flags, planImpact: 'criteria' });
+  });
+
+  test('診断は設定ファイル不在でも投げない', () => {
+    const report = JSON.parse(adoptionReport(1, facts({ settingsText: null })) as string);
+    expect(report.settings).toBeNull();
+  });
+
+  test('診断は選択肢が空でも投げない', () => {
+    const content = question({ options: [] });
+    const report = JSON.parse(adoptionReport(1, facts({ content })) as string);
+    expect(report.recommended).toEqual([]);
+  });
+});
+
+describe('assertNotAdopted — wired to healStaleQuestionAutoAnswer', () => {
+  test('採用が起きた実行では判定材料つきで投げる', async () => {
+    seed();
+    const result = await run(16);
+    expect(result.autoAnswered).toBe(1);
+    expect(() => assertNotAdopted('wired', result.autoAnswered)).toThrow(
+      /marked question was adopted: .*"caseName":"wired".*"selections"/,
+    );
+  });
+
+  test('印付きで採用されなかった実行では投げない', async () => {
+    seed(question({ options: [{ key: 'B', label: '推奨', mutatesGate: true }] }));
+    const result = await run(16);
+    expect(() => assertNotAdopted('wired', result.autoAnswered)).not.toThrow();
+  });
+
+  test('設定ファイルが読めなくても判定材料を残す', async () => {
+    seed();
+    const result = await run(16);
+    rmSync(join(dir, '.question-auto-answer.json'), { force: true });
+    mkdirSync(join(dir, '.question-auto-answer.json'));
+    expect(() => assertNotAdopted('unreadable', result.autoAnswered)).toThrow(/unreadable/);
+  });
+});
+
+describe('markedCase — the five marked rows reach the diagnostic', () => {
+  test('印のない推奨が採用されると、5行と同じ経路が判定材料つきで失敗する', async () => {
+    await expect(markedCase('wired-row', {})).rejects.toThrow(
+      /marked question was adopted: .*"caseName":"wired-row","autoAnswered":1/,
+    );
+  });
+
+  test('印付きの推奨では同じ経路が通る', async () => {
+    await markedCase('wired-row', { planRevision: true });
   });
 });
