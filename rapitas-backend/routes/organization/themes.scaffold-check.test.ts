@@ -31,6 +31,15 @@ mock.module('../../config/database', () => ({
   },
 }));
 
+// NOTE: git is replaced here. The handler's git init/commit is not what this file pins, and on CI
+// (Linux runner, shared process.env across files in one gate run) the real commit made the POST
+// answer 400 before the check was ever launched. The spread keeps every other child_process export.
+const realChildProcess = await import('child_process');
+mock.module('child_process', () => ({
+  ...realChildProcess,
+  execSync: () => Buffer.from(''),
+}));
+
 const mockRunCheck = mock(
   (_projectPath: string): Promise<ScaffoldCheckRecord> => Promise.resolve(undefined as never),
 );
@@ -82,13 +91,18 @@ function post() {
   );
 }
 
+/** Fails with the response body, so a non-200 names its cause instead of only the status. */
+async function expectOk(res: Response) {
+  if (res.status !== 200) throw new Error(`status ${res.status}: ${await res.text()}`);
+}
+
 const recordPath = () => path.join(base, 'demo-app', '.git', 'rapitas', 'scaffold-check.json');
 
 describe('POST /themes/setup-from-claude-md — 雛形の検査', () => {
   it('setup-from-claude-md は検査を projectPath で呼ぶ', async () => {
     mockRunCheck.mockResolvedValue({ version: 1, status: 'passed', startedAt: 1, steps: [] });
     const res = await post();
-    expect(res.status).toBe(200);
+    await expectOk(res);
     expect(mockRunCheck).toHaveBeenCalledTimes(1);
     expect(mockRunCheck.mock.calls[0][0]).toBe(path.join(base, 'demo-app'));
   });
@@ -97,7 +111,7 @@ describe('POST /themes/setup-from-claude-md — 雛形の検査', () => {
     mockRunCheck.mockRejectedValue(new Error('boom'));
     const res = await post();
     const json = (await res.json()) as { success: boolean };
-    expect(res.status).toBe(200);
+    await expectOk(res);
     expect(json.success).toBe(true);
     expect(mockThemeCreate).toHaveBeenCalledTimes(1);
   });
@@ -107,13 +121,13 @@ describe('POST /themes/setup-from-claude-md — 雛形の検査', () => {
       throw new Error('sync boom');
     });
     const res = await post();
-    expect(res.status).toBe(200);
+    await expectOk(res);
   });
 
   it('検査が終わらなくても入口は応答を返し running の記録が残る', async () => {
     mockRunCheck.mockImplementation(() => new Promise<ScaffoldCheckRecord>(() => {}));
     const res = await post();
-    expect(res.status).toBe(200);
+    await expectOk(res);
     const rec = JSON.parse(fs.readFileSync(recordPath(), 'utf8')) as ScaffoldCheckRecord;
     expect(rec.status).toBe('running');
   });
