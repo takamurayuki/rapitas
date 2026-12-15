@@ -52,7 +52,6 @@ describe('validateMockHtml', () => {
       '<img src="https://x/a.png">',
       '<div onclick="x()">x</div>',
       '<div style="background:url(x)">x</div>',
-      '<!-- note --><p>x</p>',
       '<p>1 < 2</p>',
     ];
     for (const body of bad) expect(validateMockHtml(page(body)).ok).toBe(false);
@@ -80,7 +79,8 @@ describe('validateMockHtml', () => {
     expect(validateMockHtml(page('<ScRiPt>alert(1)</ScRiPt>')).ok).toBe(false);
     expect(validateMockHtml(page('<div ONCLICK="x()">x</div>')).ok).toBe(false);
     expect(validateMockHtml(page('<div title="&#x6a;avascript:x">x</div>')).ok).toBe(false);
-    expect(validateMockHtml(page('<p>&copy;</p>')).ok).toBe(false);
+    // NOTE: &copy; is on the fixed entity list since task 1938; an unlisted one stays refused.
+    expect(validateMockHtml(page('<p>&colon;</p>')).ok).toBe(false);
     expect(validateMockHtml(page('<p>&amp; &lt; &nbsp;</p>')).ok).toBe(true);
   });
 

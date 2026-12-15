@@ -26,7 +26,7 @@ import {
   type ScreenMock,
   type ScreenMockMeta,
 } from './screen-mock-question';
-import { parseGeneratedMock } from './screen-mock-validate';
+import { explainGeneratedMock } from './screen-mock-validate';
 import {
   alreadyChosen,
   isCurrentRound,
@@ -128,10 +128,17 @@ async function generate(
       failure: rejected.reason instanceof MockTimeoutError ? 'timeout' : 'generation_failed',
     };
   }
-  const parsed = outputs.map((o) =>
-    o.status === 'fulfilled' ? parseGeneratedMock(o.value ?? '') : null,
+  const reads = outputs.map((o) =>
+    explainGeneratedMock(o.status === 'fulfilled' ? (o.value ?? '') : ''),
   );
+  const parsed = reads.map((r) => (r.ok ? r.mock : null));
   if (parsed.length !== MOCK_COUNT || parsed.some((p) => p === null)) {
+    // NOTE: Without the reason a refused mock could not be told from a broken model answer:
+    // every real generation failed on `<html lang>` and nothing recorded why (task 1938).
+    log.warn(
+      { taskId: task.id, reasons: reads.map((r) => (r.ok ? 'ok' : r.reason)) },
+      '[screen-mock] generated mock refused',
+    );
     return { failure: 'invalid_mock' };
   }
   return {
