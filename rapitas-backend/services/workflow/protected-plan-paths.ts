@@ -23,6 +23,8 @@ const TOKEN = String.raw`(?:[\w.@\-/\\*]|\{[\w.@\-/*,]*\})+(?::\d+(?::\d+)?)?`;
 const ATOM = '`?' + TOKEN + '`?';
 const LIST = `${ATOM}(?:\\s*(?:、|，|・|と|および|及び)\\s*${ATOM})*`;
 const TOKEN_RE = new RegExp(TOKEN, 'g');
+/** Longest line the negation predicates are tried on; longer lines are judged without exclusion. */
+const MAX_PREDICATE_LINE = 1000;
 
 /** "Not changed", in plain and polite forms. */
 const NEG =
@@ -135,7 +137,15 @@ function judgeLine(line: string, out: Set<string>): void {
   if (LABEL_RE.test(trimmed)) return;
   // Both strings are tried: a parenthetical can be the predicate itself. `trimmed`
   // is a prefix of `line`, so the match offsets hold for either.
-  const predicate = PREDICATE_RES.flatMap((re) => [re.exec(line), re.exec(trimmed)]).find(Boolean);
+  // NOTE: The predicates start anywhere and end at `$`, so each start position rescans to the
+  // end of the line: quadratic or worse. A 6 KB base64 line in a question.md held the event
+  // loop ~44 s and the watchdog restarted the backend in a loop (task 1938, 2026-12-16). No
+  // sentence that leaves a path alone is this long, so a long line gets no exclusion: its
+  // paths are all judged, which is the stricter reading.
+  const predicate =
+    line.length > MAX_PREDICATE_LINE
+      ? undefined
+      : PREDICATE_RES.flatMap((re) => [re.exec(line), re.exec(trimmed)]).find(Boolean);
   const skipFrom = predicate?.index ?? -1;
   const skipTo = predicate ? predicate.index + predicate[1].length : -1;
   const bullet = BULLET_RE.exec(line);
