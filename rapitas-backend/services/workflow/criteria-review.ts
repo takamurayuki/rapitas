@@ -143,20 +143,64 @@ export function parseCriteriaReview(text: string, count: number): CriteriaReview
 }
 
 /**
+ * Fill a rewrite that lists only the changed criteria back out to the whole set.
+ *
+ * NOTE: The prompt asks for the whole set, but a reviewer sometimes returns only
+ * what it changed. Written as-is, that shrank tasks 1920 and 1921 from four
+ * criteria to one. A criterion no `replaces` entry names is kept in its place,
+ * unless a finding calls it unrelated; without `replaces` nothing can be told
+ * apart, so the rewrite is left alone.
+ *
+ * @param original - The criteria reviewed / 点検した完了条件
+ * @param review - The parsed review / 読み取った点検結果
+ * @returns The review with a whole-set rewrite / 全体を持つ点検結果
+ */
+export function completeRewrite(original: string[], review: CriteriaReview): CriteriaReview {
+  const pairs = review.replaces;
+  if (review.verdict !== 'revise' || !pairs) return review;
+  const named = new Set(pairs.flat());
+  const dropped = new Set(
+    review.findings.flatMap((f) => (f.kind === 'unrelated' && f.index !== null ? [f.index] : [])),
+  );
+  if (original.every((_, i) => named.has(i) || dropped.has(i))) return review;
+  const proposed: string[] = [];
+  const replaces: number[][] = [];
+  const placed = new Set<number>();
+  const place = (j: number) => {
+    if (placed.has(j)) return;
+    placed.add(j);
+    proposed.push(review.proposed[j]);
+    replaces.push(pairs[j] ?? []);
+  };
+  original.forEach((text, i) => {
+    if (named.has(i)) pairs.forEach((of, j) => of.includes(i) && place(j));
+    else if (!dropped.has(i)) {
+      proposed.push(text);
+      replaces.push([i]);
+    }
+  });
+  review.proposed.forEach((_, j) => place(j));
+  return { ...review, proposed, replaces };
+}
+
+/**
  * The researcher's review block in research.md, or null when there is none.
  *
  * @param researchMd - research.md / 調査結果
- * @param count - How many acceptance criteria the task has / 受入条件の数
+ * @param criteria - The task's acceptance criteria, or only how many there are (a count cannot complete a partial rewrite) / 受入条件、または件数
  * @returns The review, or null / 点検結果
  */
 export function extractResearchCriteriaReview(
   researchMd: string,
-  count: number,
+  criteria: number | string[],
 ): CriteriaReview | null {
   const fence = new RegExp(
     '```json[ \\t]+' + REVIEW_BLOCK_LABEL + '[^\\n]*\\n([\\s\\S]*?)```',
     'i',
   );
   const m = researchMd.match(fence);
-  return m ? parseCriteriaReview(m[1], count) : null;
+  if (!m) return null;
+  if (typeof criteria === 'number') return parseCriteriaReview(m[1], criteria);
+  const review = parseCriteriaReview(m[1], criteria.length);
+  return review && completeRewrite(criteria, review);
 }

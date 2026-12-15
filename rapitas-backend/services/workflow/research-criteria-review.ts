@@ -108,8 +108,7 @@ async function settleCriteria(taskId: number, researchMd: string): Promise<boole
     })) as unknown as Row | null;
     if (!row?.theme?.isDevelopment || row.workflowStatus !== 'research_done') return false;
     const criteria = parseSpecArray(row.acceptanceCriteria);
-    const review =
-      criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria.length) : null;
+    const review = criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria) : null;
     if (review) {
       await record(taskId, RESEARCH_CRITERIA_CAUSES.reviewed, {
         verdict: review.verdict,

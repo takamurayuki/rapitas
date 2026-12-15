@@ -18,6 +18,7 @@ mock.module('../../config/database', () => ({
     agentSession: { findFirst: async () => (hasWorktree ? { worktreePath: '/wt' } : null) },
     agentExecution: { findFirst: async () => ({ id: 5 }) },
     task: { findUnique: async () => ({ acceptanceCriteria: null }) },
+    workflowTransition: { findFirst: async () => null },
   },
 }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));

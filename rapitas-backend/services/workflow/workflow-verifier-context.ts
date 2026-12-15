@@ -25,6 +25,7 @@ import { verifierRedEvidenceGuidance } from './red-evidence-guidance';
 import { liveProcessGuidance } from './live-process-guidance';
 import { loadCiRepairJudgeSection } from './ci-repair-round/judge-section';
 import { buildGroundTruthBlock } from './verifier-ground-truth';
+import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
 import { claimTemplateGapSection } from './verifier-claim-template-section';
 import { PromptSections } from './resume-prompt/prompt-sections';
@@ -128,6 +129,8 @@ Preserve command exit codes before formatting output: piping a command into tail
   if (plan) {
     ctx += sections.add('plan', `\n\n${texts.planHeader}\n\n${plan}`);
   }
+  const chosenMock = await buildChosenMockSection(taskId, 'verifier', language); // 1914
+  if (chosenMock) ctx += sections.add('chosenMock', `\n\n${chosenMock}`);
   const report = await buildReportBodySection(taskId, language);
   if (report) ctx += sections.add('reportBody', `\n\n${report}`);
   // Append the branch diff so the verifier reviews ACTUAL changes, using the

@@ -49,6 +49,7 @@ mock.module('../../../../config/database', () => ({
         notifications.push(data),
     },
     workflowTransition: {
+      findFirst: async () => null,
       findMany: async () => {
         if (priorReadFailures > 0) {
           priorReadFailures -= 1;
