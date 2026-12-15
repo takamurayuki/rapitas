@@ -18,7 +18,7 @@ mock.module('./workflow-file-utils', () => ({
 }));
 // No real database: importing the assembler must not open a connection.
 mock.module('../../config/database', () => ({
-  prisma: {},
+  prisma: { workflowTransition: { findFirst: async () => null } },
   ensureDatabaseConnection: async () => {},
 }));
 mock.module('./workflow-stage-timing', () => ({
