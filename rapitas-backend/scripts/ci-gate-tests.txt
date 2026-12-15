@@ -478,3 +478,5 @@ services/workflow/criteria-review.partial-rewrite.test.ts
 services/self-improvement/security-alert-tasks.test.ts
 services/self-improvement/security-alert-task-job.test.ts
 services/self-improvement/security-alert-parse.test.ts
+services/workflow/blocked-retry-dispatch.resume-condition.test.ts
+services/workflow/resume-condition/release-causes.test.ts
