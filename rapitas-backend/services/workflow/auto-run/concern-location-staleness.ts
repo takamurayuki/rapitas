@@ -6,8 +6,9 @@
  * agent phases on a finding about code that no longer exists. NOT responsible
  * for judging whether a finding about an existing file still holds.
  *
- * Measured 2026-12-15: 25 of the 191 open concerns with a file location pointed
- * at a file that exists nowhere in the repository.
+ * NOTE: Measured 2026-12-15 on the deployed check: 2 of 269 open concerns were
+ * retired. An earlier count of 25 was wrong: it treated a bare file name (no
+ * directory) as missing. Bare names stay unchecked here for that reason.
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
