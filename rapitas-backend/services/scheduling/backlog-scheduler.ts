@@ -35,6 +35,7 @@ import { runOutageSimulationJob } from '../outage-guidance/outage-simulation-job
 import { BACKLOG_JOB_LABELS } from './backlog-job-labels';
 import { runRequirementIntakeJob } from './requirement-intake-job';
 import { runBounceWeeklyJob } from '../reporting/bounce-weekly/weekly-report-service';
+import { runSecurityAlertTaskJobHandler } from '../self-improvement/security-alert-task-job';
 import { pickDueJob } from './backlog-schedule-due';
 
 // Re-exported so existing importers of the pure due-check keep their path.
@@ -60,6 +61,8 @@ const HANDLERS: Record<BacklogJobKind, () => Promise<number>> = {
   outage_simulation: runOutageSimulationJob,
   requirement_intake: () => runRequirementIntakeJob(),
   bounce_weekly: () => runBounceWeeklyJob(),
+  // NOTE: The wrapper throws when gh fails, so a failure is not recorded as "0 filed".
+  security_alert_tasks: () => runSecurityAlertTaskJobHandler(),
 };
 
 // Caps notification body length — raw Error.message can carry stack-trace-like

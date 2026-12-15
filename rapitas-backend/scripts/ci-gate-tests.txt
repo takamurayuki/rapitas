@@ -470,3 +470,6 @@ services/workflow/screen-mock/screen-mock-validate.test.ts
 services/memory/concern-task-spec-fallback.test.ts
 services/workflow/plan-auto-approve.held-entrance.test.ts
 services/workflow/criteria-review.partial-rewrite.test.ts
+services/self-improvement/security-alert-tasks.test.ts
+services/self-improvement/security-alert-task-job.test.ts
+services/self-improvement/security-alert-parse.test.ts
