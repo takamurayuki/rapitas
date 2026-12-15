@@ -9,6 +9,13 @@ import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { WorkflowQuestionPanel } from '../WorkflowQuestionPanel';
 import { IntakeQuestionFlow } from '../IntakeQuestionFlow';
 import { StructuredQuestionFlow } from '../StructuredQuestionFlow';
+import { ScreenMockChooser } from '../ScreenMockChooser';
+import { MarkdownView } from '../../markdown/MarkdownView';
+import {
+  hasScreenMocksBlock,
+  parseScreenMocks,
+  stripScreenMocksBlock,
+} from '../screen-mock-payload';
 import {
   splitIntakeQuestion,
   parseIntakeQuestions,
@@ -117,6 +124,29 @@ export function WorkflowQuestionContent({
   };
 
   const renderIntake = (content: string) => {
+    // A screen-mock question (#1913) gets the three-mock chooser. A block that
+    // cannot be read is NOT handed to the generic flow: the chooser shows why
+    // nothing can be chosen, so no default mock is ever picked.
+    if (hasScreenMocksBlock(content)) {
+      const parsed = parseScreenMocks(content);
+      const prose = stripScreenMocksBlock(stripOptionsBlock(content));
+      return (
+        <div className="mb-4 flex flex-col gap-3">
+          {prose && (
+            <div data-testid="screen-mock-body">
+              <MarkdownView content={prose} />
+            </div>
+          )}
+          <ScreenMockChooser
+            questionId={parsed.ok ? parsed.payload.questionId : ''}
+            mocks={parsed.ok ? parsed.payload.mocks : []}
+            blockedReason={parsed.ok ? undefined : parsed.reason}
+            submitting={submittingAnswer}
+            onSubmit={handleAnswerIntakeQuestion}
+          />
+        </div>
+      );
+    }
     // Machine-readable `json:options` questions take priority — see
     // plan.md's "パーサのフォールバック契約". Only a successfully
     // parsed, non-empty block short-circuits to the new UI; a

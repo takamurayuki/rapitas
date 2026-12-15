@@ -90,6 +90,29 @@
     "viewer": {
       "advanceFailed": "Failed to run the phase"
     },
+    "screenMock": {
+      "heading": "Choose a screen mock",
+      "roundLabel": "Round {round}",
+      "mockLabel": "Option {n}",
+      "iframeTitle": "Mock of option {n}",
+      "chooseMock": "Choose this option",
+      "noneOfThese": "None of these",
+      "reasonLabel": "Tell us how they differ (three new mocks will be made)",
+      "reasonPlaceholder": "e.g. Put the list higher. Keep the current colors.",
+      "reasonRequired": "Write a reason to enable sending",
+      "submitMock": "Proceed with this option",
+      "submitNone": "Send the reason and regenerate",
+      "chosenAnswer": "{id}: {summary}",
+      "blockedTitle": "The mocks cannot be shown, so nothing can be chosen",
+      "blocked": {
+        "invalid_json": "The mock data could not be read.",
+        "count": "The three mocks are not all present.",
+        "decode": "The HTML of a mock could not be read.",
+        "empty_html": "A mock has empty HTML.",
+        "round_mismatch": "The round of the question and of the mocks do not match.",
+        "missing": "There is no mock data."
+      }
+    },
     "questionPanel": {
       "title": "Question from the AI agent",
       "confirmed": "Confirmed",
