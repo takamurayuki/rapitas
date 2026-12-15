@@ -16,13 +16,6 @@ import {
 } from '../worktree/worktree-guard';
 import { isHeadBehindError, isAlreadyUpToDate } from '../../../../github/gh-retry';
 import { ghPath } from './gh-cli-path';
-import { classifyMergeFailure, readHeadAndMergeState } from './merge-failure-classify';
-import { readAuthoritativeMergeState } from './authoritative-merge-state';
-
-export {
-  readAuthoritativeMergeState,
-  type AuthoritativeMergeState,
-} from './authoritative-merge-state';
 
 // NOTE: execFile (array-args, no shell) instead of exec (shell string) — branch
 // names, base branches, and other caller-controlled values are passed as
@@ -44,6 +37,69 @@ export interface MergeTarget {
   repository: string;
   /** Re-reads the PR; ok carries the head the merge is pinned to. */
   confirm: () => Promise<{ ok: true; headSha: string } | { ok: false; reason: string }>;
+}
+
+/** gh's refusal when `--match-head-commit` no longer matches the PR head. */
+const HEAD_MOVED_RE = /head branch was modified|match-head-commit|expected head|head sha/i;
+
+/** GitHub's authoritative view of one PR, as read (never mutated) by the recovery path. */
+export interface AuthoritativeMergeState {
+  /** PR number GitHub echoed back — compare against the requested number. / GitHubが返したPR番号 */
+  number: number;
+  /** `MERGED` / `OPEN` / `CLOSED`. / PRの状態 */
+  state: string;
+  /** ISO timestamp of the merge, or null when not merged. / マージ時刻（未マージなら null） */
+  mergedAt: string | null;
+  /** Base branch the PR targets. / PRのベースブランチ */
+  baseRefName: string | null;
+}
+
+/**
+ * Read GitHub's authoritative state for a PR WITHOUT merging anything.
+ *
+ * The merge path confirms its own merge inline (see {@link mergePullRequest});
+ * this is the separate read-only use case — "is this PR already merged?" — that
+ * the auto-merge recovery path needs before it may complete a task whose local
+ * completion write was lost. Local DB rows and logs are not evidence of a merge;
+ * this call is.
+ *
+ * @param workingDirectory - A checkout of the PR's repository (scopes the gh call). / 対象リポジトリのチェックアウト
+ * @param prNumber - PR number to read. / 読み取るPR番号
+ * @returns GitHub's state, or null when gh failed or the payload was unusable. / 取得結果（失敗時 null）
+ */
+export async function readAuthoritativeMergeState(
+  workingDirectory: string,
+  prNumber: number,
+  repository?: string,
+): Promise<AuthoritativeMergeState | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      ghPath(),
+      [
+        'pr',
+        'view',
+        String(prNumber),
+        '--json',
+        'number,state,mergedAt,baseRefName',
+        ...(repository ? ['--repo', repository] : []),
+      ],
+      { cwd: workingDirectory, encoding: 'utf8', timeout: GIT_SLOW_OP_TIMEOUT_MS },
+    );
+    const parsed = JSON.parse(stdout) as Partial<AuthoritativeMergeState>;
+    if (typeof parsed.number !== 'number' || typeof parsed.state !== 'string') return null;
+    return {
+      number: parsed.number,
+      state: parsed.state,
+      mergedAt: typeof parsed.mergedAt === 'string' ? parsed.mergedAt : null,
+      baseRefName: typeof parsed.baseRefName === 'string' ? parsed.baseRefName : null,
+    };
+  } catch (err) {
+    logger.warn(
+      { err, workingDirectory, prNumber },
+      '[readAuthoritativeMergeState] Could not read the PR state from GitHub',
+    );
+    return null;
+  }
 }
 
 /**
@@ -73,11 +129,6 @@ export async function mergePullRequest(
    * the caller re-evaluates on a later tick.
    */
   held?: boolean;
-  /**
-   * Task 1939: the merge failed with the head unchanged and GitHub reporting DIRTY. A real
-   * conflict — never a hold; the caller hands it to the conflict path.
-   */
-  conflict?: boolean;
   mergeStrategy?: 'squash' | 'merge';
   error?: string;
   /**
@@ -113,11 +164,9 @@ export async function mergePullRequest(
     // Task 1537: the decision is read at the send boundary, and the merge is
     // pinned to the head it judged — a commit pushed after the check is not merged.
     let headArgs: string[] = [];
-    let pinnedHead: string | null = null;
     if (target) {
       const verdict = await target.confirm();
       if (!verdict.ok) return { success: false, held: true, error: verdict.reason };
-      pinnedHead = verdict.headSha;
       headArgs = ['--match-head-commit', verdict.headSha];
     }
 
@@ -146,22 +195,8 @@ export async function mergePullRequest(
       );
       if (landed?.state !== 'MERGED') {
         const msg = mergeErr instanceof Error ? mergeErr.message : String(mergeErr);
-        if (target && pinnedHead) {
-          // NOTE: Task 1939 — classified from a re-read of GitHub, not from `msg`: the message embeds
-          // the command line (`--match-head-commit <sha>`), so any text match held every failure.
-          const kind = await classifyMergeFailure(pinnedHead, () =>
-            readHeadAndMergeState(workingDirectory, prNumber, target.repository),
-          );
-          if (kind === 'head_moved')
-            return { success: false, held: true, error: 'head changed after the pre-merge check' };
-          if (kind === 'conflict') return { success: false, conflict: true, error: msg };
-          if (kind === 'indeterminate')
-            return {
-              success: false,
-              held: true,
-              error: 'merge failure unclassified: head or merge state unreadable (判定不能)',
-            };
-        }
+        if (target && HEAD_MOVED_RE.test(msg))
+          return { success: false, held: true, error: 'head changed after the pre-merge check' };
         throw mergeErr;
       }
       logger.warn(

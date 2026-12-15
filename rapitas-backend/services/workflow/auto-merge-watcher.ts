@@ -29,7 +29,6 @@ import { observeGithubOutageAndResume } from './github-outage/tick';
 import { processCandidate, type Verdict } from './auto-merge/process-candidate';
 import { runCandidate } from './auto-merge/run-candidate';
 import { settleTerminalPr } from './auto-merge/settle-closed-pr';
-import { handleMergeConflict, mark } from './auto-merge-steps';
 import { memoKey, pruneMemo } from './auto-merge/candidate-memo';
 
 const log = createLogger('workflow:auto-merge-watcher');
@@ -114,9 +113,6 @@ export class AutoMergeWatcher {
           await runCandidate(c, blocking, {
             process: (cand, set) => this.process(cand, set),
             settle: (cand, state, baseRef) => settleTerminalPr(cand, state, {}, baseRef),
-            onDirtyHold: async (cand) => {
-              await handleMergeConflict(cand, 'held PR is DIRTY', mark);
-            },
           });
         } catch (err) {
           log.warn({ err, taskId: c.taskId }, '[auto-merge] Candidate failed');

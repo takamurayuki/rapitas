@@ -21,8 +21,6 @@ export interface PrSnapshot {
   state: string;
   /** Base branch GitHub reports, when present. */
   baseRef?: string;
-  /** Raw `mergeStateStatus` (e.g. DIRTY); undefined when GitHub did not return it. */
-  mergeState?: string;
   /** Stable text; equal fingerprints mean nothing GitHub-side changed. */
   fingerprint: string;
 }
@@ -75,7 +73,6 @@ export function snapshotFromJson(
     state,
     fingerprint,
     baseRef: typeof raw.baseRefName === 'string' ? raw.baseRefName : undefined,
-    mergeState: typeof raw.mergeStateStatus === 'string' ? raw.mergeStateStatus : undefined,
   };
 }
 

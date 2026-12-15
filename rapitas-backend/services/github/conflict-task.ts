@@ -11,7 +11,6 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { runGitCommand } from './git-exec';
 import { conflictTaskTitle } from './conflict-task-identity';
-import { buildConflictInstruction } from './conflict-instruction';
 
 const log = createLogger('github:conflict-task');
 
@@ -97,7 +96,28 @@ export async function fileConflictResolutionTask(
     return { taskId: null, created: false };
   }
 
-  const instruction = buildConflictInstruction(pr);
+  const instruction = [
+    `PR #${pr.prNumber}「${pr.title}」のマージ競合を解消してください。`,
+    `- マージ先(base): ${pr.baseBranch}`,
+    `- PRブランチ(head): ${pr.headBranch}`,
+    '',
+    '手順:',
+    `1. git fetch origin ${pr.baseBranch} ${pr.headBranch}`,
+    `2. git checkout ${pr.headBranch}（無ければ git checkout -b ${pr.headBranch} origin/${pr.headBranch}）`,
+    `3. git merge origin/${pr.baseBranch} を実行`,
+    '4. 競合を両者の意図を保ちつつ解消し、競合マーカー(<<<<<<< など)を残さない',
+    '5. 変更を commit',
+    `6. git push origin ${pr.headBranch} でPRブランチを更新`,
+    '7. 型検査と、変更ファイルを直接 import するテストを手元で実行し、通ったら終える',
+    '',
+    'CI の結果は待たず、push と手元確認が済んだらそこで終えてください。',
+    'push のあと sleep や gh pr view で CI・mergeable を繰り返し確認しないこと。',
+    'CI の結果の確認とマージは自動マージの見張り（auto-merge-watcher）の役目です。',
+    '',
+    '重要: 解消は PR ブランチへの push で完結し、このタスクの worktree には差分が残らないため、',
+    'verify.md に必ず「変更不要: 競合解消は PR ブランチへ push 済み」と明記してください',
+    '（空diffで誤ブロックされるのを防ぐため）。新規 PR は作成不要です。',
+  ].join('\n');
   // Seed the structured spec the intake gate scores. Without it the task
   // arrived spec-less, the gate raised an intake question, and — being
   // system-filed, not backlog-promoted — nothing auto-adopted it: resolver
