@@ -101,4 +101,14 @@ describe('body', () => {
       expect(t.constraints.join('\n')).not.toContain(title);
     },
   );
+  test('body: both HTML comment end forms are neutralized in body and title', () => {
+    const t = buildTaskFromIssue({
+      ...base,
+      title: 'a --!> b',
+      body: '<!-- x --!> y\n<!-- z --> w',
+    });
+    expect(t.description).not.toContain('--!>');
+    expect(t.description).not.toContain('<!-- x');
+    expect(t.goals.join('')).not.toContain('--!>');
+  });
 });

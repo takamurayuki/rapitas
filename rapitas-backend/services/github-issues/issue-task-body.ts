@@ -58,7 +58,13 @@ export function descriptionHasMarker(description: string | null, issueNumber: nu
  * code fences (they could break out of our own formatting).
  */
 function neutralize(text: string): string {
-  return text.replace(/<!--|-->/g, ' ').replace(/`{3,}/g, "'''");
+  // Repeated until stable so removing one delimiter can never splice a new one together.
+  let out = text;
+  for (let prev = ''; prev !== out; ) {
+    prev = out;
+    out = out.replace(/<!--|--!?>/g, ' ');
+  }
+  return out.replace(/`{3,}/g, "'''");
 }
 
 /**
