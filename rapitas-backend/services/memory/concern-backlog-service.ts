@@ -532,7 +532,6 @@ const TYPE_PREFIX: Record<ConcernType, string> = {
   bug: '[Bug]',
   refactor: '[Refactor]',
   security: '[Security]',
-  perf: '[Perf]',
   other: '[Concern]',
 };
 

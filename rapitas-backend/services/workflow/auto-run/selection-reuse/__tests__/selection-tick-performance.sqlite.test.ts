@@ -139,9 +139,12 @@ describe('段階計測の境界', () => {
     const theme = await seedTheme('pr');
     await seedAutoRun(theme, null);
     const pr = ['src/pr/c.ts'];
-    const first = await seedTask(theme, { plan: smallPlan(pr) });
+    // NOTE: The PR belongs to a finished task, not to a candidate: a candidate is no longer
+    // compared with its own PR (bb467ae14), which left one comparison here instead of two.
+    const owner = await seedTask(theme, { status: 'done', workflowStatus: 'completed' });
     await seedTask(theme, { plan: smallPlan(pr) });
-    openPrs.push({ prNumber: 5, linkedTaskId: first, files: pr });
+    await seedTask(theme, { plan: smallPlan(pr) });
+    openPrs.push({ prNumber: 5, linkedTaskId: owner, files: pr });
     reports.length = 0;
     await measureTickStages(theme, () =>
       selectAndEnqueueNextTask(db as never, theme, 'priority', 1, new Map()),

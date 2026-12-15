@@ -5,6 +5,11 @@
  * remaining filters (theme, status, ...) stay in the route.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma-postgres';
+import {
+  STAGE_FINISHED_EVENT,
+  STAGE_STARTED_EVENT,
+  STAGES_SETTLED_EVENT,
+} from '../workflow/verify-stage/stage-types';
 
 /**
  * Surface a parent when EITHER it changed OR any of its subtasks changed. A
@@ -16,10 +21,14 @@ import type { Prisma, PrismaClient } from '../../generated/prisma-postgres';
  * repair yield and cancelling on stop write only WorkflowQueueItem, so the
  * card's hold badge would otherwise never appear or never go away.
  *
+ * So do the post-verify stage records: they only write TimelineEvent rows.
+ * NOTE: A restart needs no extra resend — the startup sweep writes an
+ * interrupted record for every stage the restart cut off.
+ *
  * @param prisma - Prisma client. / Prismaクライアント
  * @param since - Boundary of the previous fetch. / 前回取得の境界
  * @returns Conditions to pass as `where.OR`, and `complete: false` when the queue
- *   could not be read — the caller must then keep the old boundary. / where.OR の
+ *   or the stage records could not be read — the caller must then keep the old boundary. / where.OR の
  *   条件と、キューを読めたか(false なら境界を進めない)
  */
 export async function buildTaskSinceConditions(
@@ -36,7 +45,19 @@ export async function buildTaskSinceConditions(
       where: { updatedAt: { gt: since } },
       select: { taskId: true },
     });
-    const ids = [...new Set(items.map((item) => item.taskId))];
+    const events = await prisma.timelineEvent.findMany({
+      where: {
+        eventType: { in: [STAGE_STARTED_EVENT, STAGE_FINISHED_EVENT, STAGES_SETTLED_EVENT] },
+        createdAt: { gt: since },
+      },
+      select: { correlationId: true },
+    });
+    // stageCorrelationId's shape.
+    const staged = events.flatMap(({ correlationId }) => {
+      const id = Number(correlationId?.replace(/^task-/, ''));
+      return Number.isSafeInteger(id) && id > 0 ? [id] : [];
+    });
+    const ids = [...new Set([...items.map((item) => item.taskId), ...staged])];
     if (ids.length === 0) return { conditions: base, complete: true };
     const queued = [{ id: { in: ids } }, { subtasks: { some: { id: { in: ids } } } }];
     return { conditions: [...base, ...queued], complete: true };

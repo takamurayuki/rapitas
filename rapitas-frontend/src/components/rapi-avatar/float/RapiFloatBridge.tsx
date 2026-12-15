@@ -6,7 +6,7 @@
  * window of her own laid over this one (#1535).
  *
  * Tells her window where the app is and which theme it shows, opens in-app
- * links she was asked to follow, and decides when she may be shown: never
+ * links and notes she was asked to open, and decides when she may be shown: never
  * on the pages without the app shell, and not while a dialog of this window
  * is open — it is drawn here, under her window, and she would sit on top of
  * it. Menus leave her be; the restart overlay leaves her in sight but out of
@@ -27,11 +27,13 @@ import {
   HELLO_EVENT,
   LOCATION_EVENT,
   NAVIGATE_EVENT,
+  OPEN_NOTE_EVENT,
   RAPI_FLOAT_LABEL,
   VISIBILITY_EVENT,
   type MainLocation,
 } from './rapi-float-protocol';
 import { onTauriEvent, sendToWindow } from './tauri-bus';
+import { useNoteStore } from '@/stores/note-store';
 import { SPLIT_WIDTH_EVENT, applySplitWidth } from '../split/rapi-split-layout';
 import { useMeasuredChromeBottom } from '../split/useChromeBottom';
 import { useMeasuredCutouts } from '../split/rapi-cutouts';
@@ -104,6 +106,12 @@ export function RapiFloatBridge() {
     const offNavigate = onTauriEvent<string>(NAVIGATE_EVENT, (path) => {
       if (typeof path === 'string' && path.startsWith('/')) routerRef.current.push(path);
     });
+    // A note chip under her reply: chosen in this window's store, then shown.
+    const offOpenNote = onTauriEvent<string>(OPEN_NOTE_EVENT, (noteId) => {
+      if (typeof noteId !== 'string' || noteId === '') return;
+      useNoteStore.getState().setCurrentNote(noteId);
+      routerRef.current.push('/notes');
+    });
     // Her split pane is drawn in her window over this one; the page here
     // leaves it the room, or the pane would cover the page's right side.
     const offSplit = onTauriEvent<number>(SPLIT_WIDTH_EVENT, (width) => {
@@ -112,6 +120,7 @@ export function RapiFloatBridge() {
     return () => {
       offHello();
       offNavigate();
+      offOpenNote();
       offSplit();
       applySplitWidth(0);
     };

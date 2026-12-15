@@ -11,6 +11,10 @@
  */
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
+import {
+  CONFLICT_TASK_EXEMPT_REASON,
+  isConflictResolutionTask,
+} from '../../github/conflict-task-identity';
 import { readWorkflowFile } from '../workflow-file-utils';
 import { parsePlanDeclaration } from '../plan-deviation/declaration-parser';
 import { extractTaskFit, type TaskFit } from './task-fit';
@@ -77,7 +81,13 @@ async function settle(
 ): Promise<PlanFitOutcome> {
   const task = await prisma.task.findUnique({
     where: { id: taskId },
-    select: { description: true, workflowStatus: true, theme: { select: { isDevelopment: true } } },
+    select: {
+      title: true,
+      githubPrId: true,
+      description: true,
+      workflowStatus: true,
+      theme: { select: { isDevelopment: true } },
+    },
   });
   if (!task?.theme?.isDevelopment || task.workflowStatus !== 'plan_created') return SKIPPED;
   // d3: one check per task, on the first plan that passed the critic.
@@ -90,6 +100,12 @@ async function settle(
     await recordJudged(taskId, 'plan_created', { result, metrics, ...extra });
     return { result, rolledBack: false, asked: false, metrics };
   };
+  // NOTE: #1856 — the files a conflict resolution merges are not its size.
+  if (isConflictResolutionTask(task)) {
+    return outcome('exempt', measureTaskFit({ plannedFiles: [], purposes: [] }), {
+      reasons: [CONFLICT_TASK_EXEMPT_REASON],
+    });
+  }
   if (planFiles.length === 0) {
     return outcome('unjudged', measureTaskFit({ plannedFiles: [], purposes: [] }), {
       reasons: ['no_plan_files'],

@@ -28,6 +28,9 @@ import { prepareAuxCli } from './aux-cli-launch';
 import { createClaudeCliStream } from './claude-cli-stream';
 import { ClaudeCliUnavailableError } from './cli-errors';
 import { guardPromptSize } from './prompt-size-guard';
+// NOTE: combinePrompt moved to cli-prompt.ts so the copilot can measure the exact
+// text the guard trims without loading this provider.
+import { combinePrompt } from './cli-prompt';
 import {
   DEFAULT_CLI_TIMEOUT_MS,
   launcherDeadlineMs,
@@ -158,19 +161,6 @@ function buildCliEnv(): NodeJS.ProcessEnv {
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   return env;
-}
-
-/**
- * Fold system prompt + conversation into a single stdin prompt. Passing text via
- * stdin (not CLI args) avoids all cross-platform shell-quoting hazards.
- */
-function combinePrompt(messages: AIMessage[], systemPrompt?: string): string {
-  const system = systemPrompt || messages.find((m) => m.role === 'system')?.content || '';
-  const convo = messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => (m.role === 'assistant' ? `Assistant: ${m.content}` : m.content))
-    .join('\n\n');
-  return system ? `${system}\n\n${convo}` : convo;
 }
 
 /**

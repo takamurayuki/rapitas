@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Spinner } from '@/components/ui/spinner';
 import { FilesSection, PlanSection, CommitsSection } from './ImplementationSections';
 import { ImplementationVerificationSection } from './ImplementationVerificationSection';
+import { ImplementationConflictSection } from './ImplementationConflictSection';
 import type { ImplementationSummary } from './implementation-summary.types';
 
 interface ImplementationTabProps {
@@ -39,6 +40,7 @@ export function ImplementationTab({ summary, error, isLoading }: ImplementationT
       )}
       {summary && (
         <>
+          {summary.conflict && <ImplementationConflictSection conflict={summary.conflict} />}
           <FilesSection files={summary.files} />
           <PlanSection plan={summary.plan} />
           <CommitsSection summary={summary} />

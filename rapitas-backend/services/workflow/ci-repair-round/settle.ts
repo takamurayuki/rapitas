@@ -157,6 +157,8 @@ async function writeSettle({ taskId, task, evidence }: SettleWrite): Promise<voi
       data: { status: 'in-progress', workflowStatus: 'verify_done', updatedAt: new Date() },
     });
     if (cas.count !== 1) throw new SettleAbort('task_changed');
+    const round = await readCiRepairRound(taskId, tx as unknown as RoundDb);
+    if (!round?.inRound) throw new SettleAbort('round_already_closed'); // another caller won
     if ((await countBusy(tx, taskId)) > 0) throw new SettleAbort('agent_active');
     const queued = await tx.workflowQueueItem.findMany({
       where: { taskId, status: 'queued' },
@@ -198,7 +200,7 @@ async function writeSettle({ taskId, task, evidence }: SettleWrite): Promise<voi
  *
  * @returns The reason it stayed open, or null when it was closed / 閉じなかった理由、閉じたら null
  */
-async function settleOne(
+export async function settleOne(
   taskId: number,
   failedHead: string | null,
   p: SettleProbe,

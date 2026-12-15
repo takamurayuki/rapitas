@@ -105,9 +105,21 @@ describe('transformLogToUserFriendly', () => {
     expect(r.category).toBe('tool-result');
   });
 
-  test('execution start translated', () => {
-    const r = transformLogToUserFriendly('[実行開始] タスクの実行を開始します...');
-    expect(r.category).toBe('phase-transition');
+  // The CLI's own "[Codex] Starting execution" / "Model:" lines name the agent on
+  // every path; this backend banner appeared only on direct runs, so it is hidden
+  // to keep one start format (2026-12-04).
+  test('the direct-run start banner and its agent line are hidden', () => {
+    expect(transformLogToUserFriendly('[実行開始] タスクの実行を開始します...').category).toBe(
+      'hidden',
+    );
+    expect(
+      transformLogToUserFriendly(
+        '[エージェント] Claude Code (claude-code, model: claude-sonnet-5-5)',
+      ).category,
+    ).toBe('hidden');
+    expect(transformLogToUserFriendly('[Codex] Starting execution...').category).toBe(
+      'phase-transition',
+    );
   });
 
   test('empty line is hidden', () => {
@@ -145,10 +157,7 @@ describe('transformLogsToSimple', () => {
   });
 
   test('consecutive identical entries deduplicated', () => {
-    const logs = [
-      '[実行開始] タスクの実行を開始します...',
-      '[実行開始] タスクの実行を開始します...',
-    ];
+    const logs = ['[Codex] Starting execution...', '[Codex] Starting execution...'];
     const result = transformLogsToSimple(logs);
     expect(result.length).toBe(1);
   });

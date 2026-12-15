@@ -75,6 +75,13 @@ export interface PrMemory {
   pendingRerun?: number;
 }
 
+/** One publication wait as shown to the user. */
+export interface PublishWaitDisplay {
+  taskId: number;
+  stage: 'verify' | 'ci_repair';
+  since: number;
+}
+
 export interface CandidateRef {
   taskId: number;
   prNumber: number;
@@ -82,6 +89,8 @@ export interface CandidateRef {
 }
 
 export interface OutageState {
+  /** Tasks whose publication waits (task 1732). Display only — the DB record decides. */
+  publishWaits: Record<string, PublishWaitDisplay>;
   episode: Episode | null;
   waiting: Record<string, WaitEntry>;
   prs: Record<string, PrMemory>;
@@ -95,6 +104,7 @@ export interface OutageState {
 }
 
 const emptyState = (): OutageState => ({
+  publishWaits: {},
   episode: null,
   waiting: {},
   prs: {},
@@ -184,11 +194,37 @@ export function isGithubOutageHoldActive(taskId: number): boolean {
   return isRepoSuspected(repoOfTask(taskId));
 }
 
+/**
+ * Show a task as waiting to publish. A repeat keeps the first start time.
+ *
+ * @param taskId - Waiting task / 待っているタスク
+ * @param stage - Which publication waits / どの公開が待つか
+ */
+export function setPublishWaitDisplay(taskId: number, stage: PublishWaitDisplay['stage']): void {
+  const s = getOutageState();
+  const since = s.publishWaits[String(taskId)]?.since ?? Date.now();
+  s.publishWaits[String(taskId)] = { taskId, stage, since };
+  saveOutageState();
+}
+
+/**
+ * Stop showing a task as waiting to publish.
+ *
+ * @param taskId - Task whose wait ended / 待ちが終わったタスク
+ */
+export function clearPublishWaitDisplay(taskId: number): void {
+  const s = getOutageState();
+  if (!s.publishWaits[String(taskId)]) return;
+  delete s.publishWaits[String(taskId)];
+  saveOutageState();
+}
+
 /** What the supervisor and Rapi read about the current outage. */
 export interface GithubOutageSnapshot {
   kind: OutageKind;
   startedAt: number | null;
   reasons: string[];
+  publishWaits: PublishWaitDisplay[];
   waiting: {
     taskId: number;
     prNumber: number;
@@ -210,6 +246,7 @@ export function getGithubOutageSnapshot(): GithubOutageSnapshot {
     kind: s.episode?.kind ?? 'none',
     startedAt: s.episode?.startedAt ?? null,
     reasons: [...(s.episode?.reasons ?? [])],
+    publishWaits: Object.values(s.publishWaits).map((w) => ({ ...w })),
     waiting: Object.values(s.waiting).map((w) => ({
       taskId: w.taskId,
       prNumber: w.prNumber,

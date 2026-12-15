@@ -10,6 +10,32 @@ import { transformLogsToSimple } from '../../../utils/log-message-transformer';
 import type { LogTranslate } from '../../../utils/log-pattern-rules';
 
 /**
+ * The divider of a diff-review juror run. Jurors are numbered among themselves:
+ * counting the verifier's run made two jurors read 2/3 and 3/3, as if three
+ * reviews had run (user report, 2026-12-09).
+ *
+ * @param runs - Run metadata of the iteration / 実行ごとの情報
+ * @param index - Position of the run in `runs` / 実行の位置
+ * @param t - Translator scoped to `phaseTimeline` / 区切りの翻訳関数
+ * @returns The divider line, null when the run is not a juror's / 区切り行
+ */
+export function reviewDividerLine(
+  runs: PhaseIteration['runs'],
+  index: number,
+  t: LogTranslate,
+): string | null {
+  const review = runs?.[index]?.review;
+  if (!review) return null;
+  const unknown = t('reviewRunUnknown');
+  return t('reviewRunDivider', {
+    n: (runs ?? []).slice(0, index + 1).filter((run) => run.review).length,
+    total: (runs ?? []).filter((run) => run.review).length,
+    seat: review.seatId ?? unknown,
+    model: review.model ?? unknown,
+  });
+}
+
+/**
  * Concatenates per-run log lines with a divider before each later run that
  * has something to show.
  *
@@ -31,14 +57,9 @@ export function buildRunLogLines(
     // NOTE: A diff-review juror run writes no log lines (its result is one JSON
     // line in `output`), so its divider names the seat and model and the
     // verdict follows, instead of an empty 「実行 2/3」 (2026-11-26).
-    if (review) {
+    const header = reviewDividerLine(runs, i, t);
+    if (review && header !== null) {
       const unknown = t('reviewRunUnknown');
-      const header = t('reviewRunDivider', {
-        n: i + 1,
-        total,
-        seat: review.seatId ?? unknown,
-        model: review.model ?? unknown,
-      });
       const result = t('reviewRunResult', {
         verdict: review.verdict ?? unknown,
         findings: review.findings ?? unknown,

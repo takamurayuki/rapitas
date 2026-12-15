@@ -28,6 +28,13 @@ export const ADVANCING_PHASE = 'advancing';
 export const AWAITING_CI_PHASE = 'awaiting_ci';
 
 /**
+ * `currentPhase` of a queue item handed back while the work after its verify.md save is still
+ * running past the post-save limit (task 1803). Like an awaiting_ci item it is stored as
+ * `completed` although the task has not finished — see verify-post-save-wait.ts.
+ */
+export const POST_SAVE_WAIT_PHASE = 'post_save_wait';
+
+/**
  * Transition cause recorded whenever a completion path defers to the merge
  * watcher. Distinct from `verify_passed` (completed) and
  * `verify_pr_not_created` (blocked, no PR): here the PR exists and verification
@@ -38,18 +45,22 @@ export const AWAITING_CI_PHASE = 'awaiting_ci';
 export const AWAITING_REQUIRED_MERGE_CAUSE = 'verify_awaiting_required_merge';
 
 /**
- * Whether a queue item counts as completed work. A hand-back for a CI wait is
- * stored as `completed` but its task has not finished, so it never counts —
- * not even after CI later passes (task 1570).
+ * Whether a queue item counts as completed work. A hand-back for a CI wait or a
+ * post-save wait is stored as `completed` but its task has not finished, so it
+ * never counts — not even after CI later passes (task 1570).
  *
  * @param item - Queue item. / キュー項目
- * @returns True for `completed` items that are not CI-wait hand-backs. / 完了として数える項目なら true
+ * @returns True for `completed` items that are not hand-backs. / 完了として数える項目なら true
  */
 export function isCountedAsCompleted(item: {
   status: string;
   currentPhase?: string | null;
 }): boolean {
-  return item.status === 'completed' && !isAwaitingCiItem(item);
+  return (
+    item.status === 'completed' &&
+    !isAwaitingCiItem(item) &&
+    item.currentPhase !== POST_SAVE_WAIT_PHASE
+  );
 }
 
 /**

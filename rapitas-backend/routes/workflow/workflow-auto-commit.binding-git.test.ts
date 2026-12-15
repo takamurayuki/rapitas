@@ -8,11 +8,15 @@
  * (G2 re-review 2, item 1: a `++` line, a dropped final newline, and a
  * tracked new binary all slipped through the patch-based identity).
  */
-import { describe, expect, test, mock, beforeEach, afterEach } from 'bun:test';
+import { describe, expect, test, mock, beforeEach, afterEach, setDefaultTimeout } from 'bun:test';
 import { execFileSync } from 'child_process';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+
+// NOTE: Each case spawns dozens of real git processes (3-4 s per case on Windows, before
+// task 1789 as well), so bun's 5 s default timed out the hooks and cases under load.
+setDefaultTimeout(60_000);
 
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../config/logger', () => ({ createLogger: () => noop, logger: noop }));

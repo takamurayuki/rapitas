@@ -1,6 +1,7 @@
 /** A durable answer starts a new run budget; heartbeats do not reset its hard ceiling. */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { taskExecutionFilter } from './task-execution-sessions';
 
 export async function resolveResumedTenureStart(
   prisma: PrismaClient,
@@ -65,15 +66,19 @@ export async function resolveProgressTenureStart(
     // an absent model throws synchronously in partial test mocks; keep the other signal
   }
   try {
-    const run = await prisma.agentExecution.findFirst({
-      where: {
-        ...NOT_REVIEW_COST_ROW,
-        session: { config: { taskId } },
-        startedAt: { gt: new Date(original) },
-      },
-      orderBy: { startedAt: 'desc' },
-      select: { startedAt: true },
-    });
+    // NOTE: Through the sessionId index; the relation filter scanned the table (task-execution-sessions.ts).
+    const byTask = await taskExecutionFilter(prisma, taskId);
+    const run = byTask
+      ? await prisma.agentExecution.findFirst({
+          where: {
+            ...NOT_REVIEW_COST_ROW,
+            ...byTask,
+            startedAt: { gt: new Date(original) },
+          },
+          orderBy: { startedAt: 'desc' },
+          select: { startedAt: true },
+        })
+      : null;
     take(run?.startedAt);
   } catch {
     // fail open: the original start stands

@@ -183,7 +183,7 @@ describe('createPullRequest — headBranch 明示解決', () => {
     expect(args[headFlag + 1]).toBe('feature/t594-add-accessible-stall-recovery');
   });
 
-  test('git push には長めのタイムアウト(120秒)が設定されること (#809)', async () => {
+  test('git push には長めのタイムアウト(600秒)が設定されること (#809)', async () => {
     ghWithBodyResult = 'https://github.com/x/y/pull/20';
     script = [
       { match: /git branch --list develop/, result: 'develop\n' },
@@ -196,7 +196,7 @@ describe('createPullRequest — headBranch 明示解決', () => {
     const pushCall = callOpts.find((c) =>
       /^git push -u origin feature\/timeout-check$/.test(c.cmd),
     );
-    expect(pushCall?.opts.timeout).toBe(120_000);
+    expect(pushCall?.opts.timeout).toBe(600_000);
   });
 
   test('headBranch === base のときは push/gh を一切呼ばず明示エラーを返すこと', async () => {

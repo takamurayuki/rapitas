@@ -34,6 +34,7 @@ import {
 } from './blocked-task-policy';
 import { resolveBlockedTaskEvidence } from './blocked-task-evidence';
 import { loadResumeReleases } from './resume-condition';
+import { escalationForPrRepeat } from './pr-failure-repeat';
 import { escalateBlockedTask, reescalateIfOverdue } from './blocked-task-escalation';
 import {
   findBlockedCandidates,
@@ -236,7 +237,7 @@ export async function escalateAbandonedBlocked(nowMs: number): Promise<number> {
       { id: t.id, status: 'blocked', workflowStatus: t.workflowStatus },
       nowMs,
     );
-    const classification = classifyBlockedExclusion({
+    const classified = classifyBlockedExclusion({
       workflowStatus: t.workflowStatus,
       ageMs: nowMs - t.updatedAt.getTime(),
       repairs,
@@ -248,6 +249,13 @@ export async function escalateAbandonedBlocked(nowMs: number): Promise<number> {
       prNotCreatedCount,
       resumeReleases,
     });
+    // Task 1862: requeue leaves a repeated PR failure alone, so it is raised here.
+    const { classification, detail, options } = await escalationForPrRepeat(prisma, {
+      taskId: t.id,
+      classification: classified,
+      prNotCreatedCount,
+      releases: resumeReleases,
+    });
     if (classification === 'retryable') continue; // requeueBlockedTasks owns it
 
     const did = await escalateBlockedTask(
@@ -255,8 +263,9 @@ export async function escalateAbandonedBlocked(nowMs: number): Promise<number> {
       { id: t.id, title: t.title, themeId: t.themeId },
       classification,
       nowMs,
-      undefined,
+      detail,
       t.workflowStatus,
+      ...options,
     );
     if (did) {
       escalated++;

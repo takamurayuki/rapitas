@@ -14,6 +14,8 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
+import { isCurrentPublicationAbandoned } from './publish/publication-activity';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('workflow:publication-cancellation-guard');
 
@@ -37,11 +39,16 @@ const CANCELLED_EXECUTION_STATUSES = new Set(['cancelled', 'canceled', 'cancelin
  */
 export async function isLatestExecutionCancelled(taskId: number): Promise<boolean> {
   try {
-    const latest = await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { id: true, status: true, startedAt: true },
-    });
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    // A failed id lookup throws into this try, so publication is still withheld.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    const latest = ofTask
+      ? await prisma.agentExecution.findFirst({
+          where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { id: true, status: true, startedAt: true },
+        })
+      : null;
     const stop = await prisma.workflowTransition.findFirst({
       where: {
         taskId,
@@ -92,11 +99,17 @@ export const PUBLICATION_CANCELLED_ERROR = 'タスクが停止されたため、
  * @param taskId - Task being published. / 公開対象タスクID
  * @param step - Boundary name, for the log line. / 判定地点の名前
  * An unresolved late verification failure (task 1663) stops publication the
- * same way, and so does failing to read it.
+ * same way, and so does failing to read it. Work left behind by a phase timeout
+ * (task 1789) is withheld from memory alone: no stop intent is recorded, so the
+ * retry is not stopped with it.
  *
  * @returns True when publication must stop here. / 中断すべきなら true
  */
 export async function publicationAborted(taskId: number, step: string): Promise<boolean> {
+  if (isCurrentPublicationAbandoned(taskId)) {
+    log.warn({ taskId, step }, '[publication-guard] Run timed out — withholding this step');
+    return true;
+  }
   if (await isLatestExecutionCancelled(taskId)) {
     log.warn({ taskId, step }, '[publication-guard] Task was stopped — withholding this step');
     return true;

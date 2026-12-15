@@ -19,7 +19,9 @@ class SavedMessage {
   final int? taskId;
   final bool inHistory;
 
-  /// カードのスナップショット（{"v":1,"kind":...}）。本文だけの行は null
+  /// カードのスナップショット（{"v":1,"kind":...}）。本文だけの行は null。
+  /// ただし出典（回答時に渡したノート）のある本文だけの返答は、kind 'text' の封筒で出典を持つ
+  /// （nav78 §2.5。形は rapi_note_reference.dart）
   final String? payload;
   final DateTime? clientCreatedAt;
 

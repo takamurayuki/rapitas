@@ -13,6 +13,7 @@ import {
   type MeasuredVerification,
   type VerifyExemptionContext,
 } from './verify-claim';
+import { judgeCriteria } from './verify-claim-criteria';
 import { collectNonpassingRows, stripNonEvidenceRegions } from './verify-scan-text';
 import { isResolvedFailureLine } from './verify-resolved-failure';
 
@@ -173,7 +174,8 @@ function everyFindingExempt(content: string, context: VerifyExemptionContext): b
 
 /**
  * Whether a `failure` claim may pass: the cited job meets every condition a
- * success claim would need, and every non-passing row is exempt.
+ * success claim would need, no criterion is unmet, and every non-passing row is
+ * exempt.
  *
  * @param content - verify.md body. / verify.md 本文
  * @param measured - Measured job and exemption context. / 実測と免除の判定材料
@@ -189,6 +191,9 @@ export function isNonRequiredOnlyFailure(
   if (checkVerifyClaim(content, measured).kind !== 'failure-claim') return false;
   const parsed = parseVerifyClaim(content);
   if (parsed.kind !== 'ok') return false;
+  // An unmet criterion is this task's own failure, whatever the failing rows say.
+  const criteria = judgeCriteria('failure', parsed.claim.criteria, job.acceptanceCriteria);
+  if (criteria.kind !== 'ok' || criteria.unmet.length > 0) return false;
   const asSuccess = { ...parsed.claim, overall: 'success' as const };
   if (reconcileSuccessClaim(asSuccess, job).kind !== 'accepted') return false;
   return everyFindingExempt(content, context);

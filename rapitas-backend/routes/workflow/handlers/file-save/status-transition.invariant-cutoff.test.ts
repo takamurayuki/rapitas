@@ -31,15 +31,24 @@ mock.module('../../../../config/logger', () => ({
 }));
 
 const mockTaskUpdate = mock(() => Promise.resolve({})) as any;
+const mockTransitionUpdate = mock(async (_a: unknown) => ({}));
+const mockTransitionFindFirst = mock(async (): Promise<unknown> => null);
+const mockTransitionCreate = mock(async (_a: unknown) => ({}));
 const mockPrisma = {
+  $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma),
   task: {
     update: mockTaskUpdate,
     updateMany: mock(() => Promise.resolve({ count: 1 })),
     findUnique: mock(() => Promise.resolve({ updatedAt: new Date(0) })),
   },
-  workflowTransition: { findFirst: mock(() => Promise.resolve(null)) },
+  workflowTransition: {
+    findFirst: mockTransitionFindFirst,
+    create: mockTransitionCreate,
+    update: mockTransitionUpdate,
+  },
 };
 mock.module('../../../../config', () => ({ prisma: mockPrisma }));
+mock.module('../../../../config/database', () => ({ prisma: mockPrisma }));
 
 mock.module('../../../../services/workflow/completion-gate', () => ({
   researchConcludesNoChange: () => false,
@@ -153,12 +162,23 @@ describe('computeAndApplyStatusTransition — 不変条件カットオフの配�
       { code: 'missing_file', message: 'workflowStatus="verify_done" but plan.md is missing' },
     ]);
     mockAttemptInvariantCutoff.mockResolvedValue(true);
+    mockTransitionFindFirst.mockResolvedValue({
+      id: 1,
+      cause: 'verify_invariant_no_convergence',
+      metadata: '{}',
+      createdAt: new Date(),
+    });
 
     const result = await computeAndApplyStatusTransition(buildParams());
 
     // 二重記録防止: カットオフが自前で終端遷移を記録済みなので、この汎用
     // recordTransition (cause: file_saved:verify) は一切呼ばれない。
     expect(mockRecordTransition).not.toHaveBeenCalled();
+    // The cutoff row is completed with the reason; no second row (task 1669).
+    expect(mockTransitionCreate).not.toHaveBeenCalled();
+    expect(mockTransitionUpdate).toHaveBeenCalledTimes(1);
+    const completed = mockTransitionUpdate.mock.calls[0][0] as { data: { metadata: string } };
+    expect(JSON.parse(completed.data.metadata).taskStatusTo).toBe('blocked');
     expect(mockTaskUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 572, updatedAt: new Date(0) },

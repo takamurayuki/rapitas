@@ -16,6 +16,7 @@ import { evaluateHeadUnchangedHold } from './ci-repair-round/head-unchanged';
 import { AUTO_MERGE_HELD_CAUSE } from './record-only-causes';
 import { recordTransition } from './transition-recorder';
 import { readHoldStatus } from './auto-merge-steps/hold-status';
+import { isPublishWaitOpen } from './github-outage/publish-wait-records';
 
 const log = createLogger('workflow:auto-merge-task-guard');
 
@@ -157,6 +158,8 @@ export interface PreMergeDeps {
   }) => Promise<PrDecisionSnapshot>;
   /** In-app approval records (task 1742); omitted = the production read. */
   hasAppApproval?: AppApprovalReader;
+  /** Whether plan auto-approve stands in for the person; omitted = the production read. */
+  autoApprovesProtected?: (taskId: number) => Promise<boolean>;
 }
 
 const defaultPreMergeDeps: PreMergeDeps = {
@@ -168,11 +171,8 @@ const defaultPreMergeDeps: PreMergeDeps = {
 };
 
 /**
- * The last check before a merge is sent: an open PR that changes a protected
- * path needs a person's approval of its current head — on GitHub, or in the app
- * (task 1742) — with the PR read fresh from GitHub (not the inbox's 60-second
- * sync). Then the task/theme/stop guard and the
- * task's current `autoRunExcluded`. Fails closed on any read failure.
+ * Before sending a merge, read the current PR head and its approvals from GitHub and the app.
+ * Then check the task, theme, stop, and exclusion state. Read failures withhold the merge.
  *
  * @param target - The selected PR / 選定済みのPR
  * @param deps - Injectable GitHub read (tests) / テスト用注入
@@ -186,10 +186,10 @@ export async function checkPreMergeDecision(
   try {
     const state = await deps.fetchState(target);
     if (state.state !== 'OPEN' || !state.headSha) return { ok: false, reason: 'lookup_failed' };
-    const { protectedFilesStillAwaiting, hasAppApproval } =
-      await import('../supervision/decision-inbox-pr-approval');
+    const { hasAppApproval } = await import('../supervision/decision-inbox-pr-approval');
     const read = deps.hasAppApproval ?? ((key) => hasAppApproval(prisma, key));
-    if ((await protectedFilesStillAwaiting(state, target, read)).length > 0)
+    const { protectedPrHeld } = await import('./auto-merge-protected-auto-approve');
+    if (await protectedPrHeld(state, target, read, deps.autoApprovesProtected))
       return { ok: false, reason: 'awaiting_human_approval' };
     headSha = state.headSha;
   } catch {
@@ -254,7 +254,8 @@ async function evaluate(taskId: number, opts: { mergeLanded?: boolean }): Promis
   }
   // Task 1663: also for a landed merge — a failed verification is not completion.
   if (await hasUnresolvedLateFailVerify(taskId)) return 'late_fail_verify';
-  return null;
+  // Task 1732: the PR head is behind the verified work until the publication succeeds.
+  return (await isPublishWaitOpen(prisma, taskId)) ? 'publish_outage_wait' : null;
 }
 
 /**

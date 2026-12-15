@@ -23,6 +23,9 @@ import {
   mockSetAutoRunConcurrency,
 } from './theme-auto-run-scheduler.test-support';
 import { __resetConcurrencyWaitersForTests } from './auto-run-concurrency';
+import { useNonTransactionalClient } from './theme-auto-run-scheduler.test-support.prisma-mocks';
+
+useNonTransactionalClient();
 
 let scheduler: ThemeAutoRunScheduler;
 const savedEnv = process.env.AUTO_RUN_GLOBAL_MAX_CONCURRENCY;

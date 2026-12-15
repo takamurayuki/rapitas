@@ -8,10 +8,15 @@
  * running tests or the triage itself.
  */
 import type { VerificationCheck } from './automated-verifier';
+import type { TriageResult } from './test-triage';
+import type { BulkRunEvidence } from './verification-check-types';
+
+/** Tail of the bulk failure output kept in `bulkRun.outputTail` (task 1864). */
+export const BULK_OUTPUT_TAIL_CHARS = 1000;
 
 export interface TriagedTestCheckInput {
   /** Triage classification, or null when the baseline comparison was indeterminate. */
-  triage: { preExisting: string[]; newFailures: string[] } | null;
+  triage: TriageResult | null;
   /** Test files that were in scope for the triage (project-relative). */
   scopedFiles: string[];
   /** Raw per-command failure output from the scoped test run. */
@@ -20,6 +25,8 @@ export interface TriagedTestCheckInput {
   commandCount: number;
   /** Cap on the `details` field length. */
   maxDetailChars: number;
+  /** Worst exit code of the bulk commands; kept in `bulkRun`, never on a passing record. */
+  bulkExitCode?: number;
 }
 
 /**
@@ -35,6 +42,19 @@ export interface TriagedTestCheckInput {
 export function buildTriagedTestCheck(input: TriagedTestCheckInput): VerificationCheck {
   const { triage, scopedFiles, rawFailures, commandCount, maxDetailChars } = input;
   const rawDetail = rawFailures.join('\n\n');
+  // NOTE: Kept on EVERY outcome of a failed bulk run (pass, unverifiable, new or pre-existing
+  // failures, indeterminate): the tail of the output is the diagnosis, and `details` is cut at the head.
+  const bulk = (unstable: boolean): { bulkRun?: BulkRunEvidence } =>
+    rawFailures.length === 0
+      ? {}
+      : {
+          bulkRun: {
+            unstable,
+            exitCode: input.bulkExitCode ?? 1,
+            failedFiles: scopedFiles.filter((f) => rawDetail.replace(/\\/g, '/').includes(f)),
+            outputTail: rawDetail.slice(-BULK_OUTPUT_TAIL_CHARS),
+          },
+        };
   if (triage === null) {
     return {
       name: 'test',
@@ -53,18 +73,43 @@ export function buildTriagedTestCheck(input: TriagedTestCheckInput): Verificatio
         .slice(0, maxDetailChars),
       indeterminate: true,
       indeterminateFailures: scopedFiles,
+      ...bulk(false),
     };
   }
   const { preExisting, newFailures } = triage;
   const newOk = newFailures.length === 0;
+  // Every file passed alone: the bulk failure was instability, not a defect (task 1864).
+  const unstable = newOk && preExisting.length === 0;
+  if (newOk && triage.unreadableReason) {
+    // NOTE: a pass without a readable count would only move the 1854 mismatch elsewhere;
+    // unverifiable stops the job instead of bouncing it to the implementer.
+    return {
+      name: 'test',
+      ran: false,
+      ok: false,
+      errorCount: 0,
+      unverifiable: true,
+      details:
+        `test: the passed-case count could not be read after triage — ${triage.unreadableReason}`.slice(
+          0,
+          maxDetailChars,
+        ),
+      ...bulk(unstable),
+    };
+  }
+  const base = newOk
+    ? `${commandCount} test command(s): passed (${preExisting.length} pre-existing failure(s) excluded)`
+    : rawDetail.slice(0, maxDetailChars);
   return {
     name: 'test',
     ran: true,
     ok: newOk,
     errorCount: newFailures.length,
-    details: newOk
-      ? `${commandCount} test command(s): passed (${preExisting.length} pre-existing failure(s) excluded)`
-      : rawDetail.slice(0, maxDetailChars),
+    ...(newOk && triage.passedCount !== undefined ? { passedCount: triage.passedCount } : {}),
+    details: unstable
+      ? `${base}\nThe bulk run failed but every file passed alone (see bulkRun).`
+      : base,
     preExistingFailures: preExisting.length > 0 ? preExisting : undefined,
+    ...bulk(unstable),
   };
 }

@@ -31,6 +31,7 @@ const SCENARIOS = [
   require('./scenario-task-edit.cjs'),
   require('./scenario-stop-failure.cjs'),
   require('./scenario-failed-save.cjs'),
+  require('./scenario-implement-tab-conflict.cjs'),
 ];
 const SCENARIO_TIMEOUT_MS = 120_000;
 
@@ -149,7 +150,15 @@ async function main() {
     browser = await chromium.launch();
     log(`chromium ${browser.version()} launched`);
 
-    const shared = { api, apiBase, frontendBase, s: loadStrings(), sabotage, themeId: theme.id };
+    const shared = {
+      api,
+      apiBase,
+      frontendBase,
+      s: loadStrings(),
+      sabotage,
+      themeId: theme.id,
+      artifacts,
+    };
     for (const scenario of SCENARIOS) {
       const r = await runScenario(scenario, { browser, shared, reservedHits, sabotage, artifacts });
       log(

@@ -2,8 +2,7 @@
 // use-generation-history
 
 import { useState } from 'react';
-import type { GenerateResult } from '../_types/types';
-import type { ReviewSpecResult } from '../../api/review-spec/review-prompt';
+import type { GenerateResult, ReviewSpecResult } from '../_types/types';
 
 /**
  * One generated document package, kept so the user can go back to it.

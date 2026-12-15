@@ -19,6 +19,7 @@ import { notify } from './auto-merge-notify';
 import { verifierConfirmedForCompletion } from './verifier-completion-check';
 import { completeWithRecord } from '../notes/deliverables/deliverable-completion';
 import { resolveIntegrationId } from '../github/pr-link';
+import { recoveryMissIsFresh, rememberRecoveryMiss } from './auto-merge/recovery-memo';
 import { readAuthoritativeMergeState } from '../agents/orchestrator/git-operations/pr/pr-merge-ops';
 
 const log = createLogger('workflow:auto-merge-recovery');
@@ -75,6 +76,17 @@ function resolveCwd(t: HeldTask): string | null {
   );
 }
 
+/** Whether the merge of this PR was recorded by a CI-repair round; unreadable is "no". */
+async function mergedDuringCiRepair(taskId: number, prNumber: number): Promise<boolean> {
+  try {
+    const { hasCiRepairMergeRecord } = await import('./ci-repair-round/merged-pr');
+    return await hasCiRepairMergeRecord(taskId, prNumber);
+  } catch (err) {
+    log.warn({ err, taskId }, '[auto-merge-recovery] CI-repair merge record unreadable');
+    return false;
+  }
+}
+
 /**
  * Complete one held task when — and only when — GitHub reports its PR merged.
  *
@@ -84,11 +96,13 @@ function resolveCwd(t: HeldTask): string | null {
 async function recoverOne(t: HeldTask): Promise<boolean> {
   const prNumber = t.githubPrId;
   if (prNumber == null) return false;
+  // NOTE: A not-merged answer is reused for 3 min; the watcher drops it when it sees the PR merged.
 
   // Only a REQUESTED merge is recoverable this way. Without autoMergePR the
-  // task's completion point is elsewhere and a merged PR proves nothing here.
+  // task's completion point is elsewhere and a merged PR proves nothing here —
+  // except for a CI-repair round recorded as merged (task 1863).
   const policy = await resolveAutomationPolicy(prisma, t.id).catch(() => null);
-  if (policy?.autoMergePR !== true) return false;
+  if (policy?.autoMergePR !== true && !(await mergedDuringCiRepair(t.id, prNumber))) return false;
 
   const cwd = resolveCwd(t);
   if (!cwd) return false;
@@ -129,6 +143,8 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
   )
     return false;
   const repository = `${scopedPr.integration.ownerName}/${scopedPr.integration.repositoryName}`;
+  // Only after the repository is known: the memo is keyed by it, never by the bare PR number.
+  if (recoveryMissIsFresh(t.id, prNumber, repository)) return false;
 
   // GitHub is the ONLY authority for "merged". A local row, a log line, or a
   // saved verify.md are not evidence (task 895).
@@ -141,6 +157,9 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
     typeof remote.mergedAt !== 'string' ||
     !Number.isFinite(Date.parse(remote.mergedAt))
   ) {
+    // Only a valid answer for THIS PR that says OPEN is a stable miss; anything else is retried.
+    if (remote && remote.number === prNumber && remote.state === 'OPEN')
+      rememberRecoveryMiss(t.id, prNumber, repository);
     return false;
   }
 
@@ -211,6 +230,14 @@ async function recoverOne(t: HeldTask): Promise<boolean> {
  * @returns IDs of the tasks completed by this pass. / 今回完了させたタスクID
  */
 export async function recoverMergedTasks(): Promise<number[]> {
+  // Task 1863: first, so a round handed over here is completed by this same pass.
+  try {
+    const sweep = await import('./ci-repair-round/merged-pr-sweep');
+    await sweep.resumeMergedCiRepairHandoffs();
+  } catch (err) {
+    log.warn({ err }, '[auto-merge-recovery] Merged CI-repair sweep failed');
+  }
+
   const held = await prisma.task
     .findMany({
       where: {

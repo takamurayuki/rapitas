@@ -31,6 +31,7 @@ import {
   type MeasurementTransition,
   type TaskMeasurement,
 } from './task-measurement';
+import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('task-measurement-snapshot');
 
@@ -80,18 +81,23 @@ export async function snapshotTaskMeasurements(
     if (!task) return null;
 
     const [executions, transitions] = await Promise.all([
-      db.agentExecution.findMany({
-        where: { session: { config: { taskId } } },
-        select: {
-          costUsd: true,
-          claudeSessionId: true,
-          startedAt: true,
-          inputTokens: true,
-          outputTokens: true,
-          cacheReadInputTokens: true,
-          cacheCreationInputTokens: true,
-        },
-      }),
+      // Session ids first: the relation filter scanned AgentExecution on SQLite.
+      taskExecutionFilter(db, taskId).then((ofTask) =>
+        ofTask
+          ? db.agentExecution.findMany({
+              where: ofTask,
+              select: {
+                costUsd: true,
+                claudeSessionId: true,
+                startedAt: true,
+                inputTokens: true,
+                outputTokens: true,
+                cacheReadInputTokens: true,
+                cacheCreationInputTokens: true,
+              },
+            })
+          : [],
+      ),
       db.workflowTransition.findMany({
         where: { taskId },
         select: { cause: true, toStatus: true },

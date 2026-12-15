@@ -16,6 +16,11 @@ export const HIDDEN_PATTERNS = [
   // echo of the instruction, not something the user acts on; shown, its
   // system-prompt text read as agent speech (operator decision 2026-09-06).
   /^\[(?:Codex|Gemini|Claude(?: Code)?)\]\s*Prompt:/i,
+  // NOTE: The direct-run start banner duplicated the CLI's own "Starting
+  // execution" / "Model:" lines and appeared only on that path, so the log
+  // start read two ways; hidden to keep one format (operator request 2026-12-04).
+  /^\[実行開始\]\s*タスクの実行を開始します/,
+  /^\[エージェント\]\s/,
   /^\[codex\] hidden \d+ noisy line\(s\)/i,
   /^\[gemini\] hidden \d+ noisy line\(s\)/i,
   /codex_core::session: failed to record rollout/i,

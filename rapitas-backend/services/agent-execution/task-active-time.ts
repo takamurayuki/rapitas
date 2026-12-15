@@ -6,6 +6,7 @@
  * Not responsible for recording execution time (see execution-persistence).
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
+import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
 
 /** Per-role aggregation entry for the phase breakdown. */
 export interface PhaseBreakdownEntry {
@@ -137,15 +138,19 @@ export async function computeTaskActiveTime(
   prisma: PrismaClient,
   taskId: number,
 ): Promise<TaskActiveTime> {
-  const rows = await prisma.agentExecution.findMany({
-    where: { session: { config: { taskId } } },
-    select: {
-      startedAt: true,
-      completedAt: true,
-      status: true,
-      session: { select: { mode: true } },
-    },
-    orderBy: { startedAt: 'asc' },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  const rows = ofTask
+    ? await prisma.agentExecution.findMany({
+        where: ofTask,
+        select: {
+          startedAt: true,
+          completedAt: true,
+          status: true,
+          session: { select: { mode: true } },
+        },
+        orderBy: { startedAt: 'asc' },
+      })
+    : [];
   return aggregateTaskActiveTime(rows, new Date());
 }

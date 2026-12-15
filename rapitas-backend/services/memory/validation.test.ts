@@ -8,6 +8,7 @@
  * queued validate task ran. Own file — mock.module is process-global.
  */
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { notLearnedPreference } from '../assistant/preferences/preference-guard';
 
 const noopLogger = { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} };
 mock.module('../../config/logger', () => ({ createLogger: () => noopLogger }));
@@ -139,6 +140,8 @@ describe('revalidatePendingBacklog', () => {
     expect(findManyArgs[0].where).toEqual({
       validationStatus: 'pending',
       forgettingStage: { not: 'archived' },
+      // Learned preferences wait for the user, never for this sweep (task 1802).
+      AND: [notLearnedPreference()],
     });
   });
 

@@ -8,7 +8,8 @@
  * into an answer, so every number comes from the database. She can be asked
  * the wrong thing; she cannot be confidently wrong about how many there are.
  *
- * Reads only — nothing here writes anything but its own audit row.
+ * Reads only — nothing here writes anything but its own audit row (and, when
+ * RAPITAS_AUX_SHADOW_LOCAL=1, the shadow log the intent router appends to).
  */
 import { Elysia, t } from 'elysia';
 import { prisma } from '../../config/database';
@@ -24,6 +25,8 @@ import {
 import { getDecisionList } from '../../services/supervision/decision-inbox-service';
 import { MAX_TEXT_LENGTH, collectEvidence } from './assistant-intake.routes';
 import type { EvidenceView } from '../../services/assistant/evidence';
+import { isIntentShadowEnabled } from '../../services/assistant/shadow/intent-shadow';
+import { readIntentShadowStats } from '../../services/assistant/shadow/intent-shadow-records';
 
 /** Tasks in the supervision survey that get evidence (each costs a recall). */
 const SUPERVISION_EVIDENCE_TASKS = 5;
@@ -169,6 +172,14 @@ export const assistantQueryRoutes = new Elysia({ prefix: '/assistant' })
       }),
     },
   )
+
+  /** How often the local model's intent label matched the CLI's (shadow run). */
+  .get('/shadow/intent', async () => ({
+    success: true,
+    enabled: isIntentShadowEnabled(),
+    denominator: 'compared',
+    ...(await readIntentShadowStats()),
+  }))
 
   .get('/capabilities', () => ({ success: true, capabilities: ASSISTANT_CAPABILITIES }))
 

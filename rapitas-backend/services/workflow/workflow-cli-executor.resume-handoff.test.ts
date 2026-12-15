@@ -96,7 +96,7 @@ describe('executeCLIAgent — resume/cold-start handoff (task 900)', () => {
     expect(callArgs.description).toBe('COLDSTART_HANDOFF_PROMPT_MARKER');
   });
 
-  test('coldStartReason=resumed → sends the full-context prompt', async () => {
+  test('coldStartReason=resumed with no recorded parts → sends the full-context prompt', async () => {
     resumeDecisionResult = { sessionId: 'session-abc', coldStartReason: 'resumed' };
 
     await run();

@@ -18,6 +18,7 @@ import type { WorkflowStatus } from './workflow-types';
 import { TASK_NOT_FOUND } from '../../utils/common/error-messages';
 import { resolveEffectiveWorkflowDisabled } from './workflow-disabled';
 import { refuseWhilePrerequisitesOpen } from './workflow-prerequisites-gate';
+import { isPublishWaitParked } from './github-outage/publish-wait-records';
 import { computeMetadataComplexity } from './workflow-orchestrator-metadata-complexity';
 
 const log = createLogger('workflow-orchestrator');
@@ -60,6 +61,18 @@ export async function runPreflight(taskId: number) {
     return { done: true as const, result };
   }
 
+  // Task 1732: nothing may run while the verified work still waits to be published.
+  if (await isPublishWaitParked(prisma, taskId)) {
+    const result: WorkflowAdvanceResult = {
+      success: false,
+      skipped: true,
+      role: 'researcher',
+      status: narrowWorkflowStatus(task.workflowStatus),
+      error: 'GitHub の障害による公開待ちのため自動実行をスキップしました',
+    };
+    return { done: true as const, result };
+  }
+
   // Workflow-disabled tasks (see workflow-disabled.ts — task-level or global
   // off-switch) run as a single direct-implementation pass via the manual
   // "実行" execute-route path, not this per-phase orchestrator dispatch —
@@ -74,6 +87,17 @@ export async function runPreflight(taskId: number) {
         'このタスクはワークフロー無効モードのため自動実行(フェーズ進行)の対象外です。手動実行してください。',
     };
     return { done: true as const, result };
+  }
+
+  // Task 1796: a conflict task whose PR is already merged/closed is settled
+  // before every phase. Imported lazily — only tasks carrying a PR need it.
+  if (task.githubPrId != null) {
+    const { closeSettledConflictPrTask } = await import('./conflict-pr-precheck');
+    const settled = await closeSettledConflictPrTask(
+      task,
+      narrowWorkflowStatus(task.workflowStatus),
+    );
+    if (settled) return { done: true as const, result: settled };
   }
 
   // Build the transition table from the (DB-backed, UI-editable) mode config.

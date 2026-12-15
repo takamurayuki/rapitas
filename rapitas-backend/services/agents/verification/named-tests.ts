@@ -10,6 +10,7 @@ import { existsSync, realpathSync, statSync } from 'fs';
 import { join, relative, sep } from 'path';
 import { runCmd } from './verify-command-runner';
 import { isShellSafePath } from './shell-safe-path';
+import { stripMachineReadableFences } from './named-tests-fence';
 import { buildScopedTestCommands } from './related-tests';
 import { groupByProjectRoot } from './verifier-changed-files';
 import { mergeChecks } from './verifier-project-lint';
@@ -78,7 +79,8 @@ export function scanNamedTests(texts: Array<string | null | undefined>): {
   const rejected = new Set<string>();
   const separated: SeparatedName[] = [];
   for (const text of texts) {
-    const body = text ?? '';
+    // NOTE: declared files are a forecast, not a request to run them (task 1833).
+    const body = stripMachineReadableFences(text ?? '');
     // NOTE: a quoted span is never split on Japanese — that is how a name got shortened.
     for (const span of body.matchAll(BACKTICK_SPAN_RE)) {
       for (const raw of span[1]!.split(/\s+/)) classifyToken(raw, names, rejected);

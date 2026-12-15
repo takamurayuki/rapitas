@@ -9,7 +9,7 @@
 import { prisma as defaultPrisma } from '../../config/database';
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { findDbPendingKinds, type DecisionDbReader } from './decision-inbox-db-check';
-import { hasAppApproval, protectedFilesStillAwaiting } from './decision-inbox-pr-approval';
+import { hasAppApproval, protectedFilesAwaitingPerson } from './decision-inbox-pr-approval';
 import { findOpenPrCandidates } from './decision-inbox-prisma-store';
 import { ghPrStateFetcher } from './decision-inbox-service';
 import type { DecisionKind, PrStateFetcher } from './decision-inbox-types';
@@ -43,7 +43,7 @@ export async function findPendingDecisionKinds(
   );
   for (const pr of await findOpenPrCandidates(db, taskId)) {
     try {
-      const waiting = await protectedFilesStillAwaiting(await deps.fetchState(pr), pr, (key) =>
+      const waiting = await protectedFilesAwaitingPerson(await deps.fetchState(pr), pr, (key) =>
         hasAppApproval(db, key),
       );
       if (waiting.length > 0) kinds.add('protectedPathPr');

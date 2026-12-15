@@ -14,6 +14,7 @@
  * re-dispatches the verifier, which never yields `verify_done` by itself.
  */
 import { hasVerifyCompletionInFlight } from './verify-completion-inflight';
+import { clearVerifyReviewDecided } from './verify-review-stage';
 
 /** Workflow status a task holds while its saved verify.md is under review. */
 export const VERIFY_REVIEW_STATUS = 'in_progress';
@@ -46,6 +47,8 @@ export function reserveVerifyReview(taskId: number): (() => void) | null {
   let resolve: () => void = () => {};
   const entry: Reservation = { settled: new Promise<void>((r) => (resolve = r)) };
   reservations.set(taskId, entry);
+  // A new verify.md is reviewed from the start; drop the last one's "review passed".
+  clearVerifyReviewDecided(taskId);
   let released = false;
   return () => {
     if (released) return;

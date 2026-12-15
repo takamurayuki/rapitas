@@ -75,6 +75,22 @@ mock.module('./auto-run-lifecycle', () => ({
   broadcastAutoRunUpdateImpl: mock(() => {}),
 }));
 
+// Records the order of the two pre-selection steps (task 1785).
+const preSelection: string[] = [];
+mock.module('./ci-wait/ci-repair-dependency-release', () => ({
+  releaseCiRepairDependencyWaits: mock(async (_db: unknown, themeId: number) => {
+    preSelection.push(`release:${themeId}`);
+  }),
+}));
+const admission = await import('./ci-wait/ci-repair-admission');
+mock.module('./ci-wait/ci-repair-admission', () => ({
+  ...admission,
+  checkThemeRepairBeforeSelection: mock(async (_db: unknown, themeId: number) => {
+    preSelection.push(`repair:${themeId}`);
+    return false;
+  }),
+}));
+
 const { selectAndEnqueueNextTask } = await import('./auto-run-advance-select');
 
 describe('selectAndEnqueueNextTask — task.deferred prNumbers', () => {
@@ -242,5 +258,21 @@ describe('selectAndEnqueueNextTask — restart wait', () => {
       else process.env.RAPITAS_DATA_DIR = previous;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('selectAndEnqueueNextTask — prerequisite release (task 1785)', () => {
+  it('unparks finished CI repair waits before checking for pending repairs', async () => {
+    preSelection.length = 0;
+    const prisma = {
+      task: {
+        findMany: mock(async () => []),
+        findUnique: mock(async () => ({ workflowStatus: 'todo' })),
+      },
+    } as unknown as import('../../../generated/prisma-postgres').PrismaClient;
+
+    await selectAndEnqueueNextTask(prisma, 7, 'priority', 0, new Map());
+
+    expect(preSelection).toEqual(['release:7', 'repair:7']);
   });
 });

@@ -29,10 +29,11 @@ import { parseAcceptanceCriteria } from './review-acceptance-criteria';
 import { getDiff } from '../orchestrator/git-operations/core/diff-structured';
 import { fingerprintDiff } from './review-diff-fingerprint';
 import { buildJuryDiffText } from './jury-diff-text';
-import { summarisePanel } from './juror-unknown-reason';
+import { loadJuryMeasurementInputs } from './jury-measurement-inputs';
 import { runTwoSeatJury } from './two-seat-jury-run';
+// NOTE: The review's event payload and cost write moved to this sibling (file-size split).
+import { recordAdversarialReview } from './adversarial-review-record';
 import { readWorkflowFile } from '../../workflow/workflow-file-utils';
-import { appendEvent } from '../../memory/timeline';
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { resolvePreferredBaseBranch } from '../../task/task-resolver';
@@ -76,37 +77,6 @@ export {
   jurorIsRested,
   recordJurorOutcome,
 } from './juror-call';
-
-/**
- * The measured verification and verify.md's claim for the jury prompt.
- * Only a measurement taken on THIS worktree and THIS diff is shown; an older
- * one is history, never counter-evidence against the current claim.
- * Never throws: a missing measurement just means the jury is told so.
- *
- * @param taskId - Task under review / 対象タスク
- * @param target - Worktree and diff fingerprint being reviewed / 審査対象の worktree と差分
- * @returns Rendered measurement and claim (null when absent), and whether a non-matching one was skipped / 実測と自己申告
- */
-async function loadJuryMeasurementInputs(
-  taskId: number,
-  target: { worktreePath: string; diffFingerprint: string | null },
-): Promise<{ measuredVerification: string | null; verifyClaim: string | null; stale: boolean }> {
-  try {
-    const { loadMeasurementForTarget, renderMeasurementForJury, extractVerifyClaim } =
-      await import('./verification-measurement-record');
-    const [m, verify] = await Promise.all([
-      loadMeasurementForTarget(taskId, target),
-      readWorkflowFile(taskId, 'verify').catch(() => null),
-    ]);
-    return {
-      measuredVerification: m.current ? renderMeasurementForJury(m.current) : null,
-      verifyClaim: extractVerifyClaim(verify),
-      stale: m.stale,
-    };
-  } catch {
-    return { measuredVerification: null, verifyClaim: null, stale: false };
-  }
-}
 
 /**
  * Run the adversarial diff review for a task with the two-reviewer jury.
@@ -163,6 +133,9 @@ export async function reviewDiffAdversarially(params: {
 
     const planContent = (await readWorkflowFile(taskId, 'plan')) ?? '';
     seen.planContent = planContent;
+    // NOTE: Read once so the reviewers and the verifier seat get the same text; readReportBody fails open to null.
+    const { readReportBody } = await import('../../workflow/report-deliverable/report-body');
+    const reportBody = await readReportBody(taskId).catch(() => null);
     const task = await prisma.task
       .findUnique({
         where: { id: taskId },
@@ -193,14 +166,25 @@ export async function reviewDiffAdversarially(params: {
       diffText,
       measuredVerification: measured.measuredVerification,
       verifyClaim: measured.verifyClaim,
+      reportBody,
     });
 
     // Two blind reviewers (same prompt, separate calls); the verifier seat
     // only on a disagreement, shown only the disputed findings.
     const run = await runTwoSeatJury(
       prompt,
-      { taskTitle, acceptanceCriteria, planContent, diffText },
-      { taskId },
+      // worktreePath and the file list feed the verifier's code excerpts.
+      {
+        taskTitle,
+        acceptanceCriteria,
+        planContent,
+        diffText,
+        worktreePath,
+        changedFiles: seen.changedFiles,
+        reportBody,
+      },
+      // A dry run records nothing, so it never enters the light-seat route.
+      { taskId, ...(suppressEventLog ? {} : { diff: { files: diff, diffFingerprint } }) },
     );
     const jurors = run.result.jurors ?? [];
     seen.jurors = jurors;
@@ -221,60 +205,7 @@ export async function reviewDiffAdversarially(params: {
     // Durable per-seat record for judge-reliability calibration; skipped for
     // dry runs (suppressEventLog) — a dry-run verdict isn't a realized outcome.
     if (!suppressEventLog) {
-      void appendEvent({
-        eventType: 'adversarial_review',
-        actorType: 'system',
-        payload: {
-          taskId,
-          form: 'two_seat',
-          verdict: result.verdict,
-          severity: result.severity,
-          jurors: jurors.map((j) => ({
-            provider: j.provider,
-            model: j.model,
-            seatId: (j as { seatId?: string }).seatId,
-            role: (j as { role?: string }).role,
-            verdict: j.verdict,
-            severity: j.severity,
-            reasons: j.reasons,
-            unknownReason: j.unknownReason,
-            findings: j.findings,
-            costUsd: j.usage?.costUsd,
-            tokensUsed: j.usage?.tokensUsed,
-          })),
-          seats: result.seats ?? [],
-          seating: run.seating, // who sat where and why, incl. unmet seats (追補5)
-          // Findings of both reviewers, kept on PASS too (minor → recorded
-          // only), with the verifier's check on the disputed ones.
-          findings: result.findings ?? [],
-          dispute: result.dispute,
-          // Findings deferred to follow-up concerns (count, reasons, verdict changed).
-          followUp: result.followUp,
-          awaitingHuman: result.awaitingHuman,
-          unavailableRisk: result.unavailableRisk,
-          // Whether the jury saw a measured verification (independence audit),
-          // and whether one existed but was about another diff/worktree.
-          measuredInput: measured.measuredVerification != null,
-          measurementStale: measured.stale,
-          diffFingerprint,
-          // Seats planned vs seats asked, so a review that ran on one reviewer
-          // never reads as a full panel.
-          panel: summarisePanel({
-            planned: run.planned.map((seat) => ({ label: seat.seatId })),
-            asked: run.asked.map((seat) => ({ label: seat.seatId })),
-            jurors: jurors.map((j) => ({
-              label: (j as { seatId?: string }).seatId ?? `${j.provider}:${j.model ?? ''}`,
-              verdict: j.verdict,
-              unknownReason: j.unknownReason,
-            })),
-          }),
-        },
-        correlationId: `task-${taskId}`,
-      }).catch(() => {});
-      // Spend of this review (verifier included), as AgentExecution rows under
-      // the task's newest session (dry runs skip it with the event).
-      const { recordReviewCost } = await import('./review-cost-record');
-      await recordReviewCost({ taskId, jurors, verdict: result.verdict });
+      await recordAdversarialReview({ taskId, result, jurors, run, measured, diffFingerprint });
     }
 
     log.info(

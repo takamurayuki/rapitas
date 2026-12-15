@@ -8,6 +8,7 @@
  * recovery each held PR is re-checked (recheck.ts) before going back to the normal verdict.
  * Not responsible for the verdict (classify.ts) or for persistence (state.ts).
  */
+import { isMemoFresh } from '../auto-merge/candidate-memo';
 import { createLogger } from '../../../config/logger';
 import { logCycleEvent } from '../../observability';
 import type { Candidate } from '../auto-merge-candidates';
@@ -123,6 +124,9 @@ export async function observeGithubOutage(): Promise<void> {
       const due = s.lastCandidates
         .map((r) => memoryOf(s, r, now))
         .filter((m) => now - m.lastProbeAt >= PROBE_INTERVAL_MS)
+        // NOTE: routine probe only — an episode (suspicion or outage) or a PR without a fresh
+        // watcher memo keeps the old cadence. The watcher already read this PR within RECHECK_MS.
+        .filter((m) => s.episode || !isMemoFresh(m.taskId, m.prNumber, Date.now()))
         .slice(0, MAX_PROBES_PER_TICK);
       for (const m of due) {
         const p = await probe(s, m, now);

@@ -21,6 +21,7 @@ import { buildResearcherContext } from './workflow-researcher-context';
 import { buildPlannerContext } from './workflow-planner-context';
 import { buildImplementerContext } from './workflow-implementer-context';
 import { buildVerifierContext } from './workflow-verifier-context';
+import type { PromptSections } from './resume-prompt/prompt-sections';
 
 export { researchModeDirective, applyPlanModeDirective } from './workflow-mode-directives';
 
@@ -34,6 +35,7 @@ export { researchModeDirective, applyPlanModeDirective } from './workflow-mode-d
  * @param role - The workflow role about to execute. / 実行するワークフロールール
  * @param task - Task title and description. / タスクのタイトルと説明
  * @param language - Output language for instructions. / 指示の出力言語
+ * @param sections - Collects the parts of implementer / verifier contexts. / 部分の収集先
  * @returns Assembled context string ready to be appended to the agent prompt. / エージェントプロンプトに付加するコンテキスト文字列
  */
 export async function buildRoleContext(
@@ -42,6 +44,7 @@ export async function buildRoleContext(
   task: { title: string; description: string | null; acceptanceCriteria?: string | null },
   language: 'ja' | 'en' = 'ja',
   mode: 'lightweight' | 'standard' | 'comprehensive' = 'comprehensive',
+  sections?: PromptSections,
 ): Promise<string> {
   const t = buildRoleTexts(taskId, task, language);
   const taskInfo = t.taskInfo;
@@ -82,6 +85,7 @@ export async function buildRoleContext(
         t.implementer,
         t.questionFormat,
         styleRule,
+        sections,
       );
 
     // NOTE: auto_verifier shares the verifier context — the shared builder
@@ -99,6 +103,7 @@ export async function buildRoleContext(
         taskInfo,
         t.verifier,
         styleRule,
+        sections,
       );
 
     default:

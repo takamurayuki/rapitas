@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma-postgres';
+import type { Prisma, PrismaClient } from '../../generated/prisma-postgres';
 import { PLAN_REVISION_CAUSE } from './workflow-plan-revision-context';
 
 /** Input to {@link persistPlanRevisionCore}. */
@@ -10,6 +10,7 @@ export interface PersistPlanRevisionCoreParams {
   expectedWorkflowStatus: string | null;
   instruction: string;
   source: string;
+  actor?: 'user' | 'system';
   /** Extra fields merged into the transition metadata (e.g. routing reason). / 追加メタデータ */
   extraMetadata?: Record<string, unknown>;
 }
@@ -33,27 +34,31 @@ export async function persistPlanRevisionCore(
   db: PrismaClient,
   params: PersistPlanRevisionCoreParams,
 ): Promise<void> {
+  await db.$transaction((tx) => persistPlanRevisionInTransaction(tx, params));
+}
+
+/** 改訂の状態と実行指示を、呼び出し元のトランザクションに保存する。 */
+export async function persistPlanRevisionInTransaction(
+  tx: Prisma.TransactionClient,
+  params: PersistPlanRevisionCoreParams,
+): Promise<void> {
   const { taskId, expectedUpdatedAt, expectedWorkflowStatus, instruction, source, extraMetadata } =
     params;
-  // The instruction is execution input, not best-effort telemetry. Persist it
-  // with the rollback state, or leave both unchanged. Reject stale requests.
-  await db.$transaction(async (tx) => {
-    await tx.task.update({
-      where: { id: taskId, updatedAt: expectedUpdatedAt, workflowStatus: expectedWorkflowStatus },
-      data: { workflowStatus: 'research_done', status: 'in-progress', updatedAt: new Date() },
-      select: { id: true },
-    });
-    await tx.workflowTransition.create({
-      data: {
-        taskId,
-        fromStatus: expectedWorkflowStatus,
-        toStatus: 'research_done',
-        actor: 'user',
-        cause: PLAN_REVISION_CAUSE,
-        phase: 'plan',
-        metadata: JSON.stringify({ instruction, source, ...(extraMetadata ?? {}) }),
-      },
-    });
+  await tx.task.update({
+    where: { id: taskId, updatedAt: expectedUpdatedAt, workflowStatus: expectedWorkflowStatus },
+    data: { workflowStatus: 'research_done', status: 'in-progress', updatedAt: new Date() },
+    select: { id: true },
+  });
+  await tx.workflowTransition.create({
+    data: {
+      taskId,
+      fromStatus: expectedWorkflowStatus,
+      toStatus: 'research_done',
+      actor: params.actor ?? 'user',
+      cause: PLAN_REVISION_CAUSE,
+      phase: 'plan',
+      metadata: JSON.stringify({ instruction, source, ...(extraMetadata ?? {}) }),
+    },
   });
 }
 

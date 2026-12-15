@@ -12,6 +12,10 @@ import {
   handleListInterventions,
   handleRecordIntervention,
 } from './supervision-handlers';
+import {
+  handleGetBounceWeekly,
+  handleRebuildBounceWeekly,
+} from './supervision-bounce-weekly-handler';
 import { handleGetUsage } from './supervision-usage-handler';
 
 export const supervisionRouter = new Elysia({ prefix: '/agents/supervision' })
@@ -19,5 +23,7 @@ export const supervisionRouter = new Elysia({ prefix: '/agents/supervision' })
   .get('/interventions', (ctx) => handleListInterventions(ctx))
   .get('/gaps', (ctx) => handleListGaps(ctx))
   .get('/usage', (ctx) => handleGetUsage(ctx))
+  .get('/bounce-weekly', (ctx) => handleGetBounceWeekly(ctx))
+  .post('/bounce-weekly', (ctx) => handleRebuildBounceWeekly(ctx))
   .post('/interventions', (ctx) => handleRecordIntervention(ctx))
   .post('/heartbeat', (ctx) => handleExternalHeartbeat(ctx));

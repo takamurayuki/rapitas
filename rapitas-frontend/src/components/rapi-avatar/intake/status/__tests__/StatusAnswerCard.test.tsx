@@ -45,6 +45,7 @@ beforeEach(() => {
           },
           { key: 'awaitingCi', lines: ['取得に失敗しました'], failed: true },
           { key: 'awaitingApproval', lines: ['承認待ちのタスクはありません'] },
+          { key: 'agent', lines: ['いま動いている担当はいません'] },
           {
             key: 'bounceRate',
             lines: ['判定: 減っている'],
@@ -72,6 +73,13 @@ describe('StatusAnswerCard', () => {
     render(<StatusAnswerCard handedOver="いま何が動いている？" />);
     await waitFor(() =>
       expect(screen.getByText('rapiSupervisor.status.section.awaitingApproval')).toBeTruthy(),
+    );
+  });
+
+  it('titles the agent-activity section', async () => {
+    render(<StatusAnswerCard handedOver="1600 は何してる？" />);
+    await waitFor(() =>
+      expect(screen.getByText('rapiSupervisor.status.section.agent')).toBeTruthy(),
     );
   });
 

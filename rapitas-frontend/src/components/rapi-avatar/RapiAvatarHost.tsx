@@ -5,19 +5,15 @@
  * Mounts ラピ (Rapi) once, in the app shell, so it is there on every
  * page and survives navigation.
  *
- * It joins what the avatar draws to what rapitas is doing, to the theme,
- * and to the executions that can be resumed — which it owns so the hook
- * runs once. The panel opens whenever ラピ is clicked — it holds the intake
- * as well as the executions, so there is always something there. That hook
- * used to belong to the resumable-executions banner,
- * a card parked in this same corner saying what the avatar says; the card
- * is gone and its contents open from the avatar instead.
+ * It joins what the avatar draws to what rapitas is doing and to the theme.
+ * The panel opens whenever ラピ is clicked and holds her conversation.
+ * Not responsible for the state of auto-run tasks or for resuming interrupted
+ * executions: those are followed on the task list's workflow cards.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useDarkMode } from '@/hooks/useDarkMode';
-import { useResumableExecutions } from '@/components/resumable-executions/useResumableExecutions';
 import { RapiAvatarDock } from './avatar/RapiAvatarDock';
 import { RapiAvatarPanel } from './panel/RapiAvatarPanel';
 import { placePanel, useRapiDrag } from './avatar/drag';
@@ -82,19 +78,10 @@ export function RapiAvatarResident() {
     setOpen((prev) => !prev);
   }, []);
 
-  const {
-    executions,
-    resumingIds,
-    dismissingIds,
-    runningCount,
-    interruptedCount,
-    handleResume,
-    handleResumeAll,
-    handleDismiss,
-    formatTimeAgo,
-  } = useResumableExecutions();
-
-  const { state, agents } = useRapiAvatarState(interruptedCount);
+  // NOTE: No longer reads the resumable executions (2026-12-09). They only fed
+  // the cards removed from her chat and a wait she showed for interrupted runs
+  // that auto-run resumes by itself; the hook polled for nothing drawn.
+  const { state, agents } = useRapiAvatarState();
   const drag = useRapiDrag();
   const placement = useMemo(
     () => placePanel(drag.position, drag.viewport, PANEL_WIDTH_PX),
@@ -123,7 +110,7 @@ export function RapiAvatarResident() {
   // NOTE: Also silent while agents run or think (2026-11-21). The home page's
   // auto-run strip names the task and its phase, so the bubble that listed
   // the running tasks (2026-11-20) only repeated it. She still speaks when
-  // something needs the user: approval, an error, interrupted work, done.
+  // something needs the user: approval, an error, done.
   const quiet = state === 'idle' || state === 'running' || state === 'thinking';
   const message = quiet ? undefined : t(`message.${state}`, { count: agents });
 
@@ -144,15 +131,6 @@ export function RapiAvatarResident() {
           split={split}
           onToggleSplit={toggleSplit}
           open={open || split}
-          executions={executions}
-          resumingIds={resumingIds}
-          dismissingIds={dismissingIds}
-          runningCount={runningCount}
-          interruptedCount={interruptedCount}
-          onResume={handleResume}
-          onResumeAll={handleResumeAll}
-          onDismiss={handleDismiss}
-          formatTimeAgo={formatTimeAgo}
           onClose={close}
           placement={placement}
           dark={isDarkMode}
@@ -179,17 +157,17 @@ export function RapiAvatarResident() {
  * Keeps ラピ out of the pages that are not the app.
  *
  * A separate component rather than an early return inside the one above,
- * because the gate has to sit AHEAD of the hooks: `useResumableExecutions`
- * costs a request, and nothing she offers — resuming an execution, filing a
- * task, the survey — is reachable before signing in. Returning early inside
- * that component would also change its hook count when the route changes.
+ * because the gate has to sit AHEAD of the hooks: they subscribe and read
+ * `/health`, and nothing she offers — filing a task, the survey — is
+ * reachable before signing in. Returning early inside that component would
+ * also change its hook count when the route changes.
  */
 export default function RapiAvatarHost() {
   const pathname = usePathname();
   // Decided after mount: the server render has no Tauri, and choosing on the
   // first render would make the two disagree. Nothing until then, rather
   // than a guess: guessing "browser" would mount her here on the desktop
-  // for one render, and that render alone fetches the executions.
+  // for one render.
   const [where, setWhere] = useState<'pending' | 'desktop' | 'browser'>('pending');
   useEffect(() => setWhere(isTauriDesktop() ? 'desktop' : 'browser'), []);
 

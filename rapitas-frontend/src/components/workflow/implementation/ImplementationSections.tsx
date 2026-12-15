@@ -3,7 +3,7 @@
 
 import type { ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
-import type { ImplementationSummary } from './implementation-summary.types';
+import type { ImplementationFile, ImplementationSummary } from './implementation-summary.types';
 
 const MUTED = 'text-zinc-500 dark:text-zinc-400';
 const WARN = 'text-amber-600 dark:text-amber-400';
@@ -26,6 +26,34 @@ export function Section({
   );
 }
 
+/** One row per changed file: path, status and line counts. */
+export function FileList({ files }: { files: ImplementationFile[] }) {
+  const t = useTranslations('workflowImplementation');
+  return (
+    <ul className="space-y-1">
+      {files.map((file) => (
+        <li key={file.path} className="flex flex-wrap items-baseline gap-2">
+          <span className="break-all font-mono text-xs">{file.path}</span>
+          <span className={`text-xs ${MUTED}`}>{t(`fileStatus.${file.status}`)}</span>
+          {file.additions !== null && (
+            <span className="font-mono text-xs text-green-600 dark:text-green-400">
+              +{file.additions}
+            </span>
+          )}
+          {file.deletions !== null && (
+            <span className="font-mono text-xs text-red-600 dark:text-red-400">
+              -{file.deletions}
+            </span>
+          )}
+          {file.additions === null && file.deletions === null && (
+            <span className={`text-xs ${MUTED}`}>{t('linesUnknown')}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Changed files with their line counts. */
 export function FilesSection({ files }: { files: ImplementationSummary['files'] }) {
   const t = useTranslations('workflowImplementation');
@@ -37,27 +65,7 @@ export function FilesSection({ files }: { files: ImplementationSummary['files'] 
       {files.error && <p className={WARN}>{t(`errors.${files.error}`)}</p>}
       {/* A failed read has no files either, and must not read as "no change". */}
       {!files.error && files.items.length === 0 && <p className={MUTED}>{t('noFiles')}</p>}
-      <ul className="space-y-1">
-        {files.items.map((file) => (
-          <li key={file.path} className="flex flex-wrap items-baseline gap-2">
-            <span className="break-all font-mono text-xs">{file.path}</span>
-            <span className={`text-xs ${MUTED}`}>{t(`fileStatus.${file.status}`)}</span>
-            {file.additions !== null && (
-              <span className="font-mono text-xs text-green-600 dark:text-green-400">
-                +{file.additions}
-              </span>
-            )}
-            {file.deletions !== null && (
-              <span className="font-mono text-xs text-red-600 dark:text-red-400">
-                -{file.deletions}
-              </span>
-            )}
-            {file.additions === null && file.deletions === null && (
-              <span className={`text-xs ${MUTED}`}>{t('linesUnknown')}</span>
-            )}
-          </li>
-        ))}
-      </ul>
+      <FileList files={files.items} />
     </Section>
   );
 }

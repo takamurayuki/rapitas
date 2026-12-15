@@ -20,6 +20,7 @@ import notesMigrationRoute from './notes-migration.routes';
 import notesRoute from './notes.routes';
 import notesNoteFoldersRoute from './notes/note-folders.routes';
 import notesNotesBatchRoute from './notes/notes-batch.routes';
+import notesNotesOrganizeRoute from './notes/notes-organize.routes';
 import notesNotesStage1Route from './notes/notes-stage1.routes';
 
 export { knowledgeRoutes } from './knowledge';
@@ -47,4 +48,5 @@ export const memoryDomainRoutes = new Elysia()
   .use(notesRoute)
   .use(notesNoteFoldersRoute)
   .use(notesNotesBatchRoute)
+  .use(notesNotesOrganizeRoute)
   .use(notesNotesStage1Route);

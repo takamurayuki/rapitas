@@ -363,7 +363,10 @@ describe('createPullRequest — push 分岐耐性', () => {
     expect(create!.baseArgs[baseIdx + 1]).toBe('release');
   });
 
-  test('git push には長めのタイムアウトが設定されること (#809)', async () => {
+  // NOTE: 10 minutes, not 2 — the pre-push hook typechecks both packages; under
+  // load it outran 120s and the kill reported a push that had landed as failed
+  // (task 1800, 2026-12-06).
+  test('git push には pre-push の型検査が収まるタイムアウトが設定されること (#809)', async () => {
     ghWithBodyResult = 'https://github.com/x/y/pull/8';
     script = [
       { match: /git branch --list develop/, result: 'develop\n' },
@@ -375,7 +378,7 @@ describe('createPullRequest — push 分岐耐性', () => {
     await createPullRequest('/repo', 't', 'b');
 
     const pushCall = callOpts.find((c) => /^git push -u origin/.test(c.cmd));
-    expect(pushCall?.opts.timeout).toBe(120_000);
+    expect(pushCall?.opts.timeout).toBe(600_000);
   });
 
   test('分岐以外の push 失敗 (認証等) は PR 失敗として返すこと', async () => {

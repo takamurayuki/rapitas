@@ -67,7 +67,7 @@ export const CI_JOB_STEPS: Record<string, CiJobMapping> = {
       step('Test the root script tools'),
       step('Repo hygiene'),
       step('Docs match the code', 'docs-drift', 'node scripts/docs/check-docs-drift.cjs'),
-      step('Docs follow the style rules'),
+      step('Docs follow the style rules', 'docs-style', 'node scripts/docs/check-docs-style.cjs'),
       step('Quality gates match the workflows'),
       step('Test the desktop dev-server scripts'),
       step('Check Rust formatting'),
@@ -87,7 +87,11 @@ export const CI_JOB_STEPS: Record<string, CiJobMapping> = {
     workflow: 'test-lint.yml',
     job: 'test-backend',
     steps: [
-      step('Run backend gate suite with coverage'),
+      // NOTE: partial — only the registration check in pretest:ci runs in self-verify.
+      {
+        ...step('Run backend gate suite with coverage', 'unlisted-tests', 'bun run test:ci'),
+        partial: true,
+      },
       step('Print backend coverage summary'),
       step('Evaluate workflow quality gates'),
       step('Run the tests this PR adds or changes (backend)', 'test'),

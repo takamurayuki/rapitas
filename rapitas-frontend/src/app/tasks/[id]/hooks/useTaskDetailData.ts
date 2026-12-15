@@ -94,7 +94,11 @@ export function useTaskDetailData({
       });
       setTask(data);
     } catch (err) {
-      logger.error('Failed to refresh task:', err);
+      // NOTE: transientError, not error — under auto-run load every API response
+      // can slow to 5–30 s and this poll gives up after its retries (2026-12-07).
+      // The next poll recovers, so a timeout is a warning; console.error made the
+      // dev overlay show it as an application error. Real failures stay errors.
+      logger.transientError('Failed to refresh task:', err);
     }
   };
 

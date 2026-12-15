@@ -8,6 +8,8 @@ const fs = require('fs');
 const path = require('path');
 const sharedOwner = require('../dev-owner.cjs');
 const portQuery = require('./port-query.cjs');
+const vk = require('../../../scripts/process-kill/verified-kill.cjs');
+const OWNER_FILE = 'dev.pid';
 
 /**
  * @param {object} deps - own, log, sleepSync, isRapitasOwnedProcess, agentPidDir,
@@ -20,6 +22,84 @@ function createPidFiles(deps) {
   const { backendPidFile: BACKEND_PID_FILE, frontendPidFile: FRONTEND_PID_FILE } = deps;
   const devOwner = deps.owner || sharedOwner;
   const { isProcessRunning } = deps.query || portQuery;
+  const stopFs = deps.fs || fs;
+  let ownerRecord;
+
+  function withOwnerLock(operation) {
+    const lockDir = path.join(DESKTOP_DATA_DIR, OWNER_FILE + '.lock');
+    try {
+      stopFs.mkdirSync(lockDir);
+    } catch (err) {
+      throw new Error(OWNER_FILE + ' のロック取得失敗 (' + (err.code || err.message) + ')', {
+        cause: err,
+      });
+    }
+    try {
+      return operation();
+    } finally {
+      stopFs.rmdirSync(lockDir);
+    }
+  }
+
+  /** 明示停止では、実際に存在しないファイルだけを不在として扱う。 */
+  function readStopPidFile(name) {
+    let body;
+    try {
+      body = stopFs.readFileSync(path.join(DESKTOP_DATA_DIR, name), 'utf8');
+    } catch (err) {
+      if (err.code === 'ENOENT') return null;
+      throw new Error(name + ' の読み取り失敗 (' + (err.code || err.message) + ')', { cause: err });
+    }
+    try {
+      const info = JSON.parse(body);
+      if (!info || Array.isArray(info) || !Number.isSafeInteger(info.pid) || info.pid <= 0) {
+        throw new Error('無効な PID 記録');
+      }
+      return info;
+    } catch (err) {
+      throw new Error(name + ' の解析失敗 (' + err.message + ')', { cause: err });
+    }
+  }
+
+  function writeOwnerFile() {
+    const pid = process.pid;
+    let identity;
+    try {
+      identity = vk.readIdentitySync(pid);
+    } catch (err) {
+      log.warn(OWNER_FILE + ' の身元取得失敗 (' + err.message + ')');
+    }
+    // 身元取得に失敗した起動も記録し、停止側が不在として扱うのを防ぐ。
+    const { birth, exe } = identity || {};
+    const record = { pid, birth, exe, startedAt: new Date().toISOString() };
+    try {
+      stopFs.mkdirSync(DESKTOP_DATA_DIR, { recursive: true });
+      withOwnerLock(() => {
+        stopFs.writeFileSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE), JSON.stringify(record));
+        ownerRecord = record;
+      });
+    } catch (err) {
+      throw new Error(OWNER_FILE + ' の書き込み失敗 (' + (err.code || err.message) + ')', {
+        cause: err,
+      });
+    }
+  }
+
+  function removeOwnerFileIfMine() {
+    if (!ownerRecord) return;
+    try {
+      withOwnerLock(() => {
+        const current = readStopPidFile(OWNER_FILE);
+        const { pid, startedAt, birth } = ownerRecord;
+        if (current?.pid !== pid || current.startedAt !== startedAt || current.birth !== birth)
+          return;
+        stopFs.unlinkSync(path.join(DESKTOP_DATA_DIR, OWNER_FILE));
+        ownerRecord = undefined;
+      });
+    } catch (err) {
+      log.warn(OWNER_FILE + ' の通常終了処理に失敗 (' + (err.code || err.message) + ')');
+    }
+  }
 
   /**
    * .agent-pids/ ディレクトリを走査し、前回クラッシュ時の残存エージェントプロセスをkillする。
@@ -202,6 +282,9 @@ function createPidFiles(deps) {
   }
 
   return {
+    readStopPidFile,
+    writeOwnerFile,
+    removeOwnerFileIfMine,
     cleanupAgentPidFiles,
     writeBackendPidFile,
     removeBackendPidFile,

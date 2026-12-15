@@ -48,6 +48,9 @@ import {
 
 const log = createLogger('ai:model-route-stability');
 
+/** Router options plus a note the pinned decision's reason must carry. */
+export type StableRouteOptions = SmartRouteOptions & { reasonNote?: string };
+
 /** One in-memory pin and when it was first pinned (persisted pins keep their original age). */
 interface CachedPin {
   decision: RoutingDecision;
@@ -83,7 +86,7 @@ const correlation = (taskId: number, role: string) => `route_${taskId}_${role}`;
 async function readPin(
   taskId: number,
   role: string,
-  options: SmartRouteOptions,
+  options: StableRouteOptions,
 ): Promise<CachedPin | null> {
   const { minTier, capTier, hardCapTier } = options;
   try {
@@ -152,7 +155,9 @@ const isKnownTier = (tier: unknown): tier is AnyTier =>
  * the floor — without importing it (that module pulls in the decision
  * trace, which this fail-open cache must not depend on).
  */
-function satisfiesConstraints(decision: RoutingDecision, options: SmartRouteOptions): boolean {
+function satisfiesConstraints(decision: RoutingDecision, options: StableRouteOptions): boolean {
+  // A pin without the note was decided under other grounds: route fresh.
+  if (options.reasonNote && !decision.reason?.includes(options.reasonNote)) return false;
   if (fromExcludedProvider(decision, options)) return false;
   const { minTier, hardCapTier } = options;
   if (!minTier && !hardCapTier) return true;
@@ -211,7 +216,7 @@ function cacheKey(
 export async function getStableSmartRoute(
   taskId: number,
   role: string,
-  options: SmartRouteOptions = {},
+  options: StableRouteOptions = {},
 ): Promise<RoutingDecision> {
   const key = cacheKey(taskId, role, options.minTier, options.capTier, options.hardCapTier);
   const cached = routeCache.get(key);
@@ -233,7 +238,14 @@ export async function getStableSmartRoute(
 
   // The role is known here and nowhere below, so pass it down for the audit
   // trail rather than making every caller remember to repeat it.
-  const route = await getSmartRoute(taskId, { role, ...options });
+  const fresh = await getSmartRoute(taskId, { role, ...options });
+  // The router's reason names the rule that set the tier, which is not always
+  // the caller's ground (a complexity-driven premium hides the measurements).
+  const note = options.reasonNote;
+  const route =
+    note && !fresh.reason?.includes(note)
+      ? { ...fresh, reason: `${fresh.reason ?? ''}（${note}）` }
+      : fresh;
   routeCache.set(key, { decision: route, pinnedAt: Date.now() });
   // Not awaited: this process already holds the pin in memory, and the
   // persisted copy only matters after a restart. Blocking a route on a

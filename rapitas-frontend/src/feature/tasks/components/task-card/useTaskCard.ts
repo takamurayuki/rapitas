@@ -204,7 +204,14 @@ export function useTaskCard(
         label: t('waitingForInput'),
       }
     : getExecutionClasses();
-  const isWaitingForInput = executionStatus === 'waiting_for_input' || isAwaitingQuestion;
+  // NOTE: An approval wait is the same "a person is needed" state. The card says it
+  // with amber alone, because its next-up badge is hidden while waiting (2026-12-08).
+  const isAwaitingApproval =
+    task.autoRunWaitReason?.kind === 'awaiting_approval' &&
+    task.status !== 'done' &&
+    !executionStatus;
+  const isWaitingForInput =
+    executionStatus === 'waiting_for_input' || isAwaitingQuestion || isAwaitingApproval;
 
   const waitingAmberConfig: WaitingAmberConfig = {
     color: 'text-amber-700 dark:text-amber-300',

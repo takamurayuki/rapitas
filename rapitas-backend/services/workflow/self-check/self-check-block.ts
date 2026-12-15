@@ -26,8 +26,8 @@ export interface FailClosedDeps {
   readWorkflowStatus(taskId: number): Promise<string | null>;
   record(input: RecordTransitionInput): Promise<void>;
   releaseQueueItem(taskId: number, stage: FailClosedStage): Promise<void>;
-  /** Conditional blocked write (re-reads updatedAt each call). */
-  block(taskId: number): Promise<void>;
+  /** Conditional blocked write with its reason (re-reads updatedAt each call). */
+  block(taskId: number, reason: string): Promise<void>;
 }
 
 /** Production collaborators (lazy imports keep this module out of test graphs). */
@@ -53,8 +53,17 @@ export async function defaultFailClosedDeps(): Promise<FailClosedDeps> {
         },
       });
     },
-    block: async (id) => {
-      await blocked.writeBlockedTask(prisma, id);
+    // Completes the row failClosedHandoff recorded just before.
+    block: async (id, reason) => {
+      await blocked.writeBlockedTaskWithReason(prisma, {
+        taskId: id,
+        cause: SELF_CHECK_UNAVAILABLE_CAUSE,
+        alreadyRecordedCause: SELF_CHECK_UNAVAILABLE_CAUSE,
+        reason,
+        actor: 'system',
+        phase: 'implement',
+        source: 'self-check-block',
+      });
     },
   };
 }
@@ -117,7 +126,7 @@ export async function failClosedHandoff(
   // 5. Block; a lost updatedAt CAS is retried once (block re-reads the row).
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      await d.block(taskId);
+      await d.block(taskId, `実装の引き渡しを判定できないため停止しました（${stage}）`);
       break;
     } catch (blockErr) {
       log.warn({ err: blockErr, taskId, stage, attempt }, '[self-check] could not write blocked');

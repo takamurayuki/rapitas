@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'api_client.dart';
 import '../models/note.dart';
+import '../models/note_organize.dart';
 
 /// 保存前のノートの中身（POST /notes/draft-from-reply が返すタイトルと Markdown の本文）
 class NoteDraft {
@@ -20,6 +21,8 @@ class NoteDraft {
 /// - PUT /notes/:id → {success, note}。送ったフィールドだけを書く upsert（作成と更新を兼ねる）
 /// - DELETE /notes/:id → {success}。紐づけもまとめて消える。無ければ 404
 /// - POST /notes/:id/links {taskId(数値), meta?} → {success}。既にあれば meta を上書き
+/// - POST /notes/organize → 自動フォルダ整理を今すぐ実行（nav78 §3.4）。実行中は 409 organize_running
+/// - GET /notes/organize/runs → {success, run}。前回の自動整理（無ければ null）
 /// - POST /notes/draft-from-reply {answer} → {success, title, content}。ラピの回答からノートの下書きを作るだけで、保存はしない。
 ///   answer が空なら 400、下書きを作れなければ 502
 ///
@@ -155,5 +158,37 @@ class NoteService {
       if (e.response?.statusCode == 404) return;
       rethrow;
     }
+  }
+
+  /// 整理はノートの数だけ時間がかかりうるので、受信の待ち時間を通常より長くする
+  static const organizeReceiveTimeout = Duration(minutes: 3);
+
+  /// ノートを自動でフォルダに整理する（このワークスペース）。
+  ///
+  /// @returns 移動したノート・作ったフォルダ・残りの件数
+  /// @throws OrganizeRunningException 同じワークスペースの整理が実行中（409）
+  /// @throws DioException そのほかの通信・サーバーの失敗
+  Future<OrganizeResult> organizeNotes() async {
+    try {
+      final response = await _client.post('/notes/organize', receiveTimeout: organizeReceiveTimeout);
+      final body = response.data;
+      return OrganizeResult.fromJson(body is Map ? Map<String, dynamic>.from(body) : const {});
+    } on DioException catch (e) {
+      final body = e.response?.data;
+      if (e.response?.statusCode == 409 && body is Map && body['error'] == 'organize_running') {
+        throw OrganizeRunningException();
+      }
+      rethrow;
+    }
+  }
+
+  /// 前回の自動整理。まだ一度も無ければ null。
+  ///
+  /// @returns 最新の実行の記録
+  Future<OrganizeRun?> getLatestOrganizeRun() async {
+    final response = await _client.get('/notes/organize/runs');
+    final body = response.data;
+    final run = body is Map ? body['run'] : null;
+    return run is Map ? OrganizeRun.fromJson(Map<String, dynamic>.from(run)) : null;
   }
 }

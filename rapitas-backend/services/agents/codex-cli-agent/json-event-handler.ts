@@ -55,6 +55,7 @@ export function processJsonEvent(
       break;
 
     case 'turn.started':
+      state.codexTurnStartedAt = Date.now();
       break;
 
     case 'error':
@@ -79,11 +80,18 @@ export function processJsonEvent(
       break;
     }
 
-    case 'turn.completed':
-      displayOutput += `\n[Result: completed]\n`;
+    case 'turn.completed': {
+      // NOTE: Codex's turn.completed carries no duration, so the log read 「実行完了」
+      // where every other CLI reads 「実行完了 - 187.1s」. Timed here from turn.started.
+      const startedAt = state.codexTurnStartedAt;
+      state.codexTurnStartedAt = undefined;
+      const duration =
+        startedAt === undefined ? '' : ` (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`;
+      displayOutput += `\n[Result: completed${duration}]\n`;
       // NOTE: usage is summed per turn; a missing or malformed usage is ignored, never thrown.
       state.codexUsage = addTurnUsage(state.codexUsage, json.usage);
       break;
+    }
 
     case 'item.started': {
       const item = json.item as CodexItemPayload | undefined;

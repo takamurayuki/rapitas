@@ -20,6 +20,7 @@ the code is right — fix the document.
 | --- | --- |
 | [AI-ARCHITECTURE.md](AI-ARCHITECTURE.md) | Inventory of the live agent-orchestration mechanisms |
 | [deep-dive/safe-agent-execution.md](deep-dive/safe-agent-execution.md) | Worktree isolation, verification gate, bounded self-repair |
+| [verify-claim-legacy-removal.md](verify-claim-legacy-removal.md) | Where the wording-based verify.md verdict remains, and when and how to delete it |
 | [reproducibility.md](reproducibility.md) | What keeps prompt-visible context deterministic |
 | [eval-private-set.md](eval-private-set.md) | Private evaluation set and fault-injection E2E |
 | [PERFORMANCE.md](PERFORMANCE.md) | Known bottlenecks and budgets |
@@ -39,6 +40,7 @@ the code is right — fix the document.
 | [design/dev-schema-sync.md](design/dev-schema-sync.md) | Provider-aware dev schema sync |
 | [design/global-error-reporter-filter.md](design/global-error-reporter-filter.md) | Benign-error filter for the global error reporter |
 | [design/note-markdown-format.md](design/note-markdown-format.md) | Note body Markdown range shared by PC and phone, and the prompts that use it |
+| [design/rapi-mid-run-questions.md](design/rapi-mid-run-questions.md) | A running implementer asks Rapi first and continues in place when Rapi answers a delegated kind |
 | [design/rapi-supervisor.md](design/rapi-supervisor.md) | Handing auto-run supervision to Rapi in stages, gated by agreement with past operator decisions |
 | [research/autonomous-os-improvement-roadmap.md](research/autonomous-os-improvement-roadmap.md) | Research-based improvement proposals (2026-07) |
 

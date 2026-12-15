@@ -60,6 +60,10 @@ export interface ConvergenceVerdict {
   repeatedEvidence?: string;
   /** Normalized 残課題 items identical across two consecutive rounds (when cutoff came from verify-unresolved-issues.ts). */
   unchangedUnresolved?: string[];
+  /** Reason handed back several times in a row (verify-repeat-reason.ts); may accompany others. */
+  repeatedReason?: string;
+  /** Length of that consecutive run, current included. */
+  repeatedReasonCount?: number;
 }
 
 /**

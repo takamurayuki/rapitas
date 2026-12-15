@@ -34,6 +34,8 @@ const { routeIntent, ROUTABLE_INTENTS } = await import('./intent-router');
 const says = (intent: string, reason = 'なんとなく') => JSON.stringify({ intent, reason });
 
 beforeEach(() => {
+  // Bun loads .env: a developer's opt-in must not make this file call a real local model.
+  delete process.env.RAPITAS_AUX_SHADOW_LOCAL;
   sent = [];
   reply = says('create');
 });

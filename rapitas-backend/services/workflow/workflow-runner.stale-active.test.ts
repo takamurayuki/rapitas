@@ -104,7 +104,8 @@ mock.module('./workflow-orchestrator', () => ({
 mock.module('../agents/execution-timeouts', () => ({
   DEFAULT_PHASE_TIMEOUT_MS: 30 * 60 * 1000,
   getPhaseTimeoutMs: () => 5000,
-  getWorkflowLockTtlMs: () => 10000,
+  // Above the real floor (8 min): the verify preparation limit is derived from it (task 1860).
+  getWorkflowLockTtlMs: () => 35 * 60 * 1000,
   getAgentTimeoutMs: () => 4000,
 }));
 

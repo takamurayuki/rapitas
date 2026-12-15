@@ -23,7 +23,7 @@ import { createLogger } from '../../../config/logger';
 import { createNotification } from '../../communication/notification-service';
 import { scheduleShutdownSequence } from '../../system/shutdown-sequence';
 import { getAgentSystemSnapshot } from '../../../routes/agents/system/agent-system-router';
-import { countLiveTrackedProcesses } from '../../agents/agent-process-tracker';
+import { countBlockingAuxChildren } from './aux-children';
 import { AutoMergeWatcher } from '../../workflow/auto-merge-watcher';
 import {
   fetchAndCountAhead,
@@ -34,6 +34,7 @@ import {
 import { dependencyGate } from './dependency-preflight';
 import { writeLastRestartAt } from './settings-store';
 import { restartQueueDepth } from './boundary-policy';
+import { readRestartSnapshot } from './restart-snapshot';
 
 const logger = createLogger('deploy-now');
 
@@ -130,14 +131,14 @@ export async function inspectDeploy(startupCommit: string | null): Promise<Deplo
   if (!startupCommit) return { ready: false, reason: 'no-startup-commit' };
 
   const branch = process.env.RAPITAS_PRIMARY_BRANCH || 'develop';
-  const aheadCount = await fetchAndCountAhead(startupCommit, branch);
+  const aheadCount = await fetchAndCountAhead(startupCommit, branch, 0);
   if (aheadCount === null) return { ready: false, reason: 'ahead-unknown' };
   if (aheadCount <= 0) return { ready: false, reason: 'nothing-to-activate', aheadCount: 0 };
 
-  const snapshot = await getAgentSystemSnapshot();
+  const snapshot = await readRestartSnapshot(getAgentSystemSnapshot);
   const blocker = findBlocker(
     snapshot,
-    countLiveTrackedProcesses('cli-agent'),
+    countBlockingAuxChildren(),
     AutoMergeWatcher.getInstance().isMerging(),
   );
   if (blocker) return { ready: false, reason: blocker, aheadCount };
@@ -164,14 +165,14 @@ export async function deployNow(startupCommit: string | null): Promise<DeployNow
   if (!startupCommit) return { deployed: false, reason: 'no-startup-commit' };
 
   const branch = process.env.RAPITAS_PRIMARY_BRANCH || 'develop';
-  const aheadCount = await fetchAndCountAhead(startupCommit, branch);
+  const aheadCount = await fetchAndCountAhead(startupCommit, branch, 0);
   if (aheadCount === null) return { deployed: false, reason: 'ahead-unknown' };
   if (aheadCount <= 0) return { deployed: false, reason: 'nothing-to-activate', aheadCount: 0 };
 
-  const snapshot = await getAgentSystemSnapshot();
+  const snapshot = await readRestartSnapshot(getAgentSystemSnapshot);
   const blocker = findBlocker(
     snapshot,
-    countLiveTrackedProcesses('cli-agent'),
+    countBlockingAuxChildren(),
     AutoMergeWatcher.getInstance().isMerging(),
   );
   if (blocker) {

@@ -31,7 +31,8 @@ mock.module('../../config/database', () => ({
       findFirst: () => Promise.resolve(userSettings),
     },
     agentExecution: {
-      findFirst: () => Promise.resolve(recentExecution),
+      findMany: () =>
+        Promise.resolve(recentExecution ? [{ ...recentExecution, status: 'completed' }] : []),
     },
     aIAgentConfig: {
       findFirst: () => Promise.resolve(defaultAgent),

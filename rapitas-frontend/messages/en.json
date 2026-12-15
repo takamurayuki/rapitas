@@ -658,6 +658,9 @@
       "blocked": "Blocked"
     },
     "taskCard": {
+      "copyTaskId": "Copy task ID",
+      "taskIdCopied": "Copied",
+      "taskIdLabel": "Task ID",
       "retryFailed": "Failed to switch to retry",
       "protectedBadge": "Protected task (cannot delete)",
       "recurringBadge": "Recurring task",
@@ -666,6 +669,8 @@
       "retryAriaLabel": "Retry task",
       "protectedDeleteError": "Protected tasks cannot be deleted",
       "elapsedTimeTooltip": "Elapsed time since the agent started executing",
+      "supervisorPickLabel": "Supervisor pick",
+      "supervisorPickTooltip": "The supervisor chose this task to run first. It is selected ahead of priority when a slot frees.",
       "executingCannotSelect": "Excluded from bulk status change while auto-executing",
       "runningLabel": "Running",
       "waitingForInputLabel": "Awaiting answer",
@@ -676,7 +681,36 @@
       "autoRunNextUpTooltip": "Auto-run has picked this task, but no agent has started yet. The time shown is elapsed since the last update.",
       "autoRunQueued": "Queued",
       "autoRunQueuedTooltip": "Eligible for auto-run, but waiting its turn behind another task",
-      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes"
+      "autoRunWaitingForSlotTooltip": "Picked as the next task, but every run slot is in use by another task; it starts when one finishes",
+      "nextUpWait": {
+        "label": {
+          "slot_full": "Slot full",
+          "restart_wait": "Restart wait",
+          "preparing": "Getting ready to start",
+          "between_phases": "Moving to the next phase",
+          "post_save": "Final checks",
+          "post_save_review": "Diff review",
+          "awaiting_approval": "Awaiting approval",
+          "dispatch_pending": "Checking before start",
+          "unknown": "Reason unknown"
+        },
+        "tooltip": {
+          "slot_full": "Other tasks are using every run slot. It starts when one of them finishes",
+          "restart_wait": "The backend is waiting to restart so merged changes take effect, and no new work starts until it does. The tasks in brackets are running tasks the restart waits for; this task does not depend on them. It starts after they finish and the restart completes",
+          "preparing": "It has a slot and is getting ready before the agent starts (workspace setup, checks run ahead)",
+          "between_phases": "The agent's work is done; checks, the commit and the PR are moving it to the next phase",
+          "post_save": "The diff review passed. The commit, the runtime checks, the develop sync and the PR are in progress",
+          "post_save_review": "Another model is reading the change's diff; a pass moves on to the final checks",
+          "awaiting_approval": "Waiting for the plan to be approved",
+          "dispatch_pending": "Picked, but not in a slot yet. Checking that its work does not collide with running tasks",
+          "unknown": "Could not determine why it has not started"
+        },
+        "blockedBy": "waiting for {ids}",
+        "needsAction": "Needs action",
+        "needsActionTooltip": "Waiting will not resolve this: what it waits on is stuck, or the wait is too long",
+        "waitIsFine": "It will proceed on its own",
+        "restartBlockedBy": "restart after {ids} finish"
+      }
     },
     "suggestionCard": {
       "category": {
@@ -1618,6 +1652,22 @@
         "unavailable": "ラピ could not be reached. Check that the local LLM is running.",
         "failed": "The request failed. Please try again."
       }
+    },
+    "noteMemory": {
+      "title": "Give ラピ your notes",
+      "description": "When on, ラピ is given the notes linked to the task and notes related to what you say, and answers with them. The notes given are listed under the reply as \"Notes given for this answer\".",
+      "offNote": "Turning this off only stops notes being given from now on. Earlier replies and their sources stay; to remove what past conversations contain, delete the conversation.",
+      "srLabel": "Give ラピ your notes",
+      "loadError": "Could not load the setting; showing the default (on).",
+      "saveError": "Could not save. Please try again."
+    },
+    "noteOrganizeSchedule": {
+      "title": "Organize notes into folders regularly",
+      "description": "When on, notes not linked to a task are sorted into folders automatically, at most once a day. Notes a person placed, or placed on a theme or category, are not moved. Off by default.",
+      "resultNote": "The result shows as \"Last organize\" the next time you open the notes screen (no notification).",
+      "srLabel": "Organize notes into folders regularly",
+      "loadError": "Could not load the setting; showing the default (off).",
+      "saveError": "Could not save. Please try again."
     },
     "userDatabaseCard": {
       "title": "Use your own database",
@@ -2614,6 +2664,8 @@
     "qaTab": "Q&A",
     "planTab": "Plan",
     "implementTab": "Implementation",
+    "reportTab": "Report",
+    "reportEmpty": "The report body appears here once the agent saves it",
     "verifyTab": "Verify",
     "researchEmpty": "AI agent will generate research.md when research is executed",
     "questionEmpty": "AI agent will generate question.md if there are unclear points",
@@ -2629,7 +2681,6 @@
     "rejectPlan": "Reject plan",
     "planApprovalRequired": "Plan approval required",
     "reviewPlanToApprove": "Review the plan and approve to proceed to implementation",
-    "reviewAndApprove": "Review & Approve",
     "nextPhase": "Next: {phase}",
     "executing": "Executing...",
     "execute": "Execute",
@@ -2697,6 +2748,29 @@
     },
     "viewer": {
       "advanceFailed": "Failed to run the phase"
+    },
+    "screenMock": {
+      "heading": "Choose a screen mock",
+      "roundLabel": "Round {round}",
+      "mockLabel": "Option {n}",
+      "iframeTitle": "Mock of option {n}",
+      "chooseMock": "Choose this option",
+      "noneOfThese": "None of these",
+      "reasonLabel": "Tell us how they differ (three new mocks will be made)",
+      "reasonPlaceholder": "e.g. Put the list higher. Keep the current colors.",
+      "reasonRequired": "Write a reason to enable sending",
+      "submitMock": "Proceed with this option",
+      "submitNone": "Send the reason and regenerate",
+      "chosenAnswer": "{id}: {summary}",
+      "blockedTitle": "The mocks cannot be shown, so nothing can be chosen",
+      "blocked": {
+        "invalid_json": "The mock data could not be read.",
+        "count": "The three mocks are not all present.",
+        "decode": "The HTML of a mock could not be read.",
+        "empty_html": "A mock has empty HTML.",
+        "round_mismatch": "The round of the question and of the mocks do not match.",
+        "missing": "There is no mock data."
+      }
     },
     "questionPanel": {
       "title": "Question from the AI agent",
@@ -2774,7 +2848,10 @@
         "verifyPrNotCreated": "Verify passed but no PR was created. Check the GitHub integration and for missing commits.",
         "verifyValidationFailed": "The verify content was self-contradictory or incomplete and hit the auto-repair limit. Check verify.md.",
         "verifyNoChanges": "Verify passed but no code changes were detected from the implementation.",
-        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked."
+        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked.",
+        "ciRepairStalePrMerged": "The PR is already merged, so the queued CI repair was cancelled. Check the result.",
+        "ciRepairStaleHeadChanged": "The PR head changed and its checks passed while the CI repair waited, so the repair was cancelled. Review the unverified changes.",
+        "ciRepairStaleUnconfirmed": "The PR state could not be confirmed for 60 minutes, so the queued CI repair was cancelled. Check the PR."
       },
       "verifyDone": "Verified"
     },
@@ -2802,7 +2879,7 @@
       "tableOfContents": "Contents",
       "approveToImplementHint": "Review the content and approve to move to the implementation phase",
       "approveAndImplement": "Approve & start implementation",
-      "regenerating": "Regenerating after a quality check — nothing was lost."
+      "regenerating": "The new content will appear here when it is ready."
     },
     "fileEditor": {
       "planSaved": "Plan saved",
@@ -2912,7 +2989,9 @@
           "awaiting": {
             "jury_unavailable_high_risk": "The review could not run and the change is high-risk; waiting for a human decision",
             "unresolved_dispute": "A serious dispute could not be decided; waiting for a human decision",
-            "ineligible_verifier": "The verify verdict came from a model that may not review (not allowed by the tier table, or below the implementer), or the model that actually ran could not be confirmed from the run record, so it is not counted as a verification; waiting for a human decision"
+            "ineligible_verifier": "The verify verdict came from a model that may not review (not allowed by the tier table, or below the implementer), or the model that actually ran could not be confirmed from the run record, so it is not counted as a verification; waiting for a human decision",
+            "jury_wait_unresolved_findings": "The reviewers are not answering while the previous review still has open findings; retrying for up to 30 minutes",
+            "jury_wait_expired": "The reviewers did not answer for 30 minutes, so nobody has re-checked the previous findings; waiting for a human decision"
           }
         },
         "reviewHold": {
@@ -3043,6 +3122,40 @@
         "current_sha_unresolved": "Could not resolve the current base branch SHA",
         "check_failed": "Failed to check for drift"
       }
+    },
+    "scenarioTable": {
+      "title": "Check results per acceptance criterion",
+      "lead": "Each acceptance criterion checked against six scenarios. Select a cell to see the file and the reason.",
+      "summary": "Met {pass} / Not met {fail} / N/A {na}",
+      "unknownCount": "Unclear {count}",
+      "criterion": "Criterion",
+      "perspective": {
+        "main": "Normal",
+        "ordering": "Order",
+        "read_failure": "Read failure",
+        "boundary": "Boundary",
+        "real_call": "Real path",
+        "duplicate": "Duplicate"
+      },
+      "perspectiveHint": {
+        "main": "Works in normal use",
+        "ordering": "Correct when operations happen in another order",
+        "read_failure": "Does not break when reading data fails",
+        "boundary": "Correct at the edge values (exactly the threshold, one before)",
+        "real_call": "Works when called through the production path, not only as a unit",
+        "duplicate": "Safe when the same operation happens twice"
+      },
+      "verdict": {
+        "pass": "Met",
+        "fail": "Not met",
+        "na": "N/A",
+        "unknown": "Unclear"
+      },
+      "empty": "none",
+      "file": "File",
+      "reason": "Reason",
+      "showTable": "Show the original table",
+      "hideTable": "Hide the original table"
     }
   },
   "categories": {
@@ -3543,6 +3656,14 @@
       "question_auto_answered": {
         "title": "Auto-adopted the recommended answer",
         "message": "Auto-adopted the recommendation '{recommendedLabel}' for task \"{taskTitle}\"'s question ({elapsedMinutes} min unanswered). Correct the criteria and re-run if you want a different answer."
+      },
+      "question_held": {
+        "title": "Held a task whose question has no answer",
+        "message": "Task \"{taskTitle}\"'s question has been unanswered for {minutes} min and has no option to choose, so the task is held ({reasonLabelEn}). Answering returns it to auto-run."
+      },
+      "question_timeout_waiting": {
+        "title": "A question is waiting for a human answer",
+        "message": "Task \"{taskTitle}\"'s question has been unanswered for {minutes} min. It is not adopted automatically ({reasonLabelEn})."
       },
       "pomodoro_completed": {
         "title": "Pomodoro complete",
@@ -4386,9 +4507,7 @@
     "pillRunning": "Auto-running",
     "awaitingCi": {
       "label": "Awaiting CI",
-      "more": "{count} more",
-      "card": "Awaiting CI",
-      "cardTooltip": "Waiting for CI and the merge without holding a slot"
+      "more": "{count} more"
     },
     "approvalWait": {
       "label": "Awaiting approval",
@@ -4405,9 +4524,25 @@
       "cardWithTask": "On hold for a CI fix (waiting for #{taskId})",
       "cardTooltip": "A CI fix is running first. This task resumes automatically after it"
     },
+    "postVerify": {
+      "pr_preparing": "Preparing the PR",
+      "pr_preparingTooltip": "The diff review passed. Running the checks, merging develop and opening the PR",
+      "ci_waiting": "Awaiting CI",
+      "ci_waitingTooltip": "The PR is open. Waiting for CI and the merge",
+      "committing": "Committing",
+      "committingTooltip": "The diff review passed. Committing the change to the task branch",
+      "pr_created_manual_merge": "PR created (merge is manual)",
+      "pr_created_manual_mergeTooltip": "The automatic work ended at the PR. A person merges it",
+      "done": "Done",
+      "doneTooltip": "Everything after the verification is finished",
+      "done_manual_commit": "Automatic work done (commit and PR are off in settings)",
+      "done_manual_commitTooltip": "Auto-commit and auto-PR are off in settings, so nothing automatic follows the verification"
+    },
     "verifyReview": {
-      "pending": "In review",
-      "held": "Review on hold"
+      "pending": "Diff review",
+      "held": "Diff review on hold",
+      "pendingTooltip": "The verifier has reported. Another model is reading the change's diff; a pass moves on to preparing the PR",
+      "heldTooltip": "The diff review stopped it; waiting for a person's decision"
     },
     "progress": {
       "label": "Auto-run progress",
@@ -4429,7 +4564,24 @@
       },
       "parallel": "{count} running in parallel"
     },
-    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards."
+    "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards.",
+    "verifyStop": {
+      "interrupted": "Cut off during {stage}",
+      "diffReviewFailed": "Diff review failed",
+      "unknownStage": "the final checks",
+      "stage": {
+        "diff_review": "diff review",
+        "pre_save_check": "the pre-save check",
+        "local_commit": "commit",
+        "harness_sync": "harness sync",
+        "verification_gate": "the pre-completion checks",
+        "base_sync": "the develop sync",
+        "base_sync_gate": "the checks after the sync",
+        "reverification_gate": "the re-check",
+        "push": "push",
+        "pr_creation": "PR creation"
+      }
+    }
   },
   "quickCapture": {
     "modeIdea": "Idea",
@@ -4546,7 +4698,6 @@
     "typeBug": "Bug",
     "typeRefactor": "Refactor",
     "typeSecurity": "Security",
-    "typePerf": "Performance",
     "typeOther": "Other",
     "severityUrgent": "Urgent",
     "severityHigh": "High",
@@ -5516,6 +5667,40 @@
         "todo": "Not started",
         "waiting": "Waiting",
         "success": "Success"
+      },
+      "verifyStage": {
+        "started": "Started: {stage}",
+        "ended": "{stage}: {result}",
+        "endedDetail": "{stage}: {result} ({detail})",
+        "endedGate": "{stage}: {result} ({duration}, {gate})",
+        "seconds": "{seconds}s",
+        "minutes": "{minutes}m {seconds}s",
+        "unknownStage": "the final checks",
+        "name": {
+          "diff_review": "Diff review",
+          "pre_save_check": "Pre-save check",
+          "local_commit": "Commit",
+          "harness_sync": "Harness sync",
+          "verification_gate": "Pre-completion checks",
+          "base_sync": "Syncing develop",
+          "base_sync_gate": "Checks after the sync",
+          "reverification_gate": "Re-check",
+          "push": "Push",
+          "pr_creation": "PR creation"
+        },
+        "result": {
+          "passed": "passed",
+          "failed": "failed",
+          "stopped": "stopped",
+          "held": "held",
+          "skipped": "skipped",
+          "interrupted": "cut off",
+          "unreviewed": "not reviewed"
+        },
+        "gate": {
+          "reused": "reused result",
+          "ran": "ran again"
+        }
       }
     }
   },
@@ -5895,6 +6080,11 @@
     "copyReply": {
       "copy": "Copy reply",
       "copied": "Copied"
+    },
+    "noteRefs": {
+      "heading": "Notes given for this answer",
+      "unavailable": "Unavailable note",
+      "untitled": "(Untitled note)"
     }
   },
   "intelligence": {
@@ -6339,6 +6529,26 @@
       "save": "Save this",
       "cancel": "Cancel",
       "sourceLabel": "Converted Markdown"
+    },
+    "organize": {
+      "regionLabel": "Automatic folder organizing",
+      "button": "Organize into folders",
+      "running": "Organizing…",
+      "result": "Moved {moved} notes and created {created} folders",
+      "movedList": "Moved notes",
+      "movedItem": "{title} → {folder}",
+      "untitled": "(Untitled)",
+      "leftover": "The rest will be handled in the next run.",
+      "lastRun": "Last organize ({date}): moved {moved} notes and created {created} folders.",
+      "lastRunFailed": "The last organize ({date}) did not complete.",
+      "lastRunFailedCounts": "The last organize ({date}) did not complete (moved {moved} notes and created {created} folders).",
+      "aborted": "Organizing stopped partway because writes kept failing.",
+      "abortedOther": "Organizing stopped partway.",
+      "abortedResult": "Before it stopped, {moved} notes were moved and {created} folders created.",
+      "lastRunRunning": "Organizing is in progress (started {date}).",
+      "busy": "Organizing is already in progress. Please try again when it finishes.",
+      "failed": "Could not organize into folders.",
+      "close": "Close"
     }
   },
   "logs": {
@@ -6425,6 +6635,7 @@
     "prevMatch": "Previous match",
     "nextMatch": "Next match",
     "statusLabel": {
+      "awaitingCi": "Waiting for CI",
       "inProgress": "In progress",
       "blocked": "Blocked",
       "completed": "Completed",
@@ -6439,7 +6650,22 @@
     "reviewRunDivider": "─────── diff review {seat} ({model}) {n}/{total} ───────",
     "reviewRunResult": "verdict: {verdict}, {findings} findings",
     "reviewRunUnknown": "unknown",
-    "scrollToTop": "Jump to start"
+    "scrollToTop": "Jump to start",
+    "codeChange": {
+      "changed": "Code changed {count}",
+      "unchanged": "No code change {count}",
+      "unknown": "Unknown {count}",
+      "unchangedHint": "Ended without a code change"
+    },
+    "errorCard": {
+      "heading": "Error of the last run",
+      "findingCount": "{count} finding(s)",
+      "criterion": "Criterion {n}",
+      "evidence": "Evidence",
+      "counterexamples": "Counterexamples of the same kind and how to fix them",
+      "showAll": "Show all",
+      "showLess": "Show less"
+    }
   },
   "testCorrelation": {
     "pageTitle": "Test Failure Correlation Heatmap",
@@ -6948,7 +7174,7 @@
         "interrupted": "Interrupted"
       },
       "unverifiable": "The verification is unconfirmed",
-      "stale": "Stale result (HEAD has moved since)",
+      "stale": "Stale result (the code has changed since)",
       "checkCounts": "Checks: {passed} passed, {failed} failed, {unknown} undecided",
       "testPassed": "Test cases passed: {count}",
       "testPassedUnrecorded": "Test cases passed: not recorded",
@@ -6978,6 +7204,15 @@
         "backend": "backend",
         "frontend": "frontend"
       }
+    },
+    "conflict": {
+      "title": "Worked on another pull request",
+      "titleNoLink": "Worked on another pull request, #{number}",
+      "commitsTitle": "Commits made while the implementation ran",
+      "commitsNote": "May include other pushes from the same period",
+      "filesTitle": "Files changed to resolve (difference from the automatic merge)",
+      "noFiles": "No difference from the automatic merge",
+      "filesError": "The resolution changes could not be read"
     }
   },
   "rapiAvatar": {
@@ -7281,6 +7516,7 @@
         "awaitingCi": "Waiting for CI",
         "awaitingApproval": "Awaiting approval",
         "task": "Task",
+        "agent": "Agent activity",
         "hold": "Why it is stopped",
         "questions": "Waiting questions",
         "ci": "CI results",
@@ -7373,6 +7609,16 @@
       "omitted": "Evidence omitted for {count} more tasks"
     }
   },
+  "questionTimeoutSettings": {
+    "toggleLabel": "Move unanswered questions forward",
+    "toggleDescription": "A question still unanswered after the set time takes its recommended option. A question without one holds the task, which returns to auto-run once answered. Questions about protected paths or the schema, and recommendations that need operator work, are not adopted; you are notified once.",
+    "minutesLabel": "Wait for an answer",
+    "minutesDescription": "After this time (3 to 240 minutes) the question is handled as set above.",
+    "minutesSuffix": "min",
+    "envOverride": "RAPITAS_QUESTION_AUTO_ANSWER_MS overrides this with {value} min",
+    "rangeError": "Enter a whole number from {min} to {max} minutes. Not saved",
+    "savingSuffix": "Saving..."
+  },
   "rapiDecisionApproval": {
     "approve": "Approve for merge",
     "confirmTitle": "You are approving this head commit. A merge cannot be undone.",
@@ -7392,6 +7638,57 @@
       "head_changed": "The PR head changed. Review it again.",
       "changes_requested": "The GitHub change request has not been lifted.",
       "unknown": "Could not record the approval."
+    }
+  },
+  "rapiLearned": {
+    "title": "What Rapi learned",
+    "description": "Preferences Rapi noticed from what you did. She only uses the ones you mark as right or fix yourself.",
+    "empty": "Nothing yet.",
+    "loadFailed": "Could not load.",
+    "pending": "Not confirmed",
+    "confirmed": "Confirmed",
+    "confirm": "That's right",
+    "edit": "Fix",
+    "remove": "Remove",
+    "save": "Save",
+    "cancel": "Cancel",
+    "editLabel": "Corrected text",
+    "changed": "It had changed, so the list was reloaded.",
+    "invalid": "This text cannot be saved. Use 1-200 characters and no secrets.",
+    "failed": "That did not work. Please try again."
+  },
+  "ciRepairRound": {
+    "heading": "A CI repair round is open",
+    "failedChecks": "Failed checks",
+    "failedUnknown": "The failed checks could not be read from the record",
+    "waitHeading": "Why the round is open",
+    "waitParked": "Parked until the CI repair of task #{taskId} finishes",
+    "waitParkedUnknown": "Parked until another task's CI repair finishes",
+    "waitStalePrMerged": "The reservation was cancelled because the PR is already merged",
+    "waitStaleHeadChanged": "The reservation was cancelled because the PR head changed",
+    "waitStaleUnconfirmed": "The reservation was cancelled because the PR state could not be confirmed",
+    "waitPublishFailed": "Stopped because publishing the fix failed",
+    "waitPublishFailedWith": "Stopped because publishing the fix failed ({outcome})",
+    "cta": "Close the CI repair round",
+    "title": "Close the CI repair round",
+    "intro": "Closing returns the task to the normal merge flow (waiting for merge). The endpoint does not verify the checks.",
+    "reason": "Reason for closing (required)",
+    "reasonPlaceholder": "e.g. Fixed one word in the docs and all required checks are green",
+    "submit": "Close round",
+    "submitting": "Closing...",
+    "closedNotice": "The round was closed. The task is back to waiting for merge.",
+    "error": {
+      "forbidden": "The request was not accepted as a person's action.",
+      "invalidReason": "Enter a reason.",
+      "not_found": "The task was not found.",
+      "not_in_round": "The CI repair round is already closed. Reload the page.",
+      "status_ineligible": "A round cannot be closed in this task's state (for example, already completed).",
+      "task_changed": "The task changed in the meantime. Reload and try again.",
+      "queue_changed": "The run reservation changed in the meantime. Reload and try again.",
+      "round_unreadable": "The round record could not be read. Try again later.",
+      "write_failed": "Writing failed. Try again later.",
+      "unknown": "The round could not be closed.",
+      "network": "The request failed. Check the connection and try again."
     }
   }
 }

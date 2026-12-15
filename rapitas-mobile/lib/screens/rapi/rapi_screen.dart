@@ -21,6 +21,7 @@ import 'rapi_criteria_change_card.dart';
 import 'rapi_digest_card.dart';
 import 'rapi_digest_visibility.dart';
 import 'rapi_jump_to_latest.dart';
+import 'rapi_note_refs.dart';
 import 'rapi_reply_note_button.dart';
 import 'rapi_roadmap_card.dart';
 import 'rapi_space_widgets.dart';
@@ -712,7 +713,7 @@ class _RapiScreenState extends ConsumerState<RapiScreen> {
         // ラピが読み取った発言（振り分けの結果が返った発言）にだけスタンプ。送信中・失敗した発言には無い
         return _spaced(RapiUserMessage(text: m.text, readAs: m.readAs));
       case RapiRole.assistant:
-        return _spaced(RapiReplyMessage(text: m.text, footer: rapiReplyNoteFooter(m)));
+        return _spaced(RapiReplyMessage(text: m.text, footer: rapiReplyFooter(m)));
       case RapiRole.system:
         final taskId = m.taskId;
         final draftId = m.externalDraftId;

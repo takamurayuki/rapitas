@@ -17,7 +17,9 @@ import {
 } from './verify-convergence';
 import { DEFAULT_VERIFY_REPAIR_LIMIT } from './blocked-task-policy';
 import { detectRepeatedEvidence, extractRepeatKey } from './verify-repeat-evidence';
+import { detectRepeatedReason, normalizeRepairReason } from './verify-repeat-reason';
 import { compareUnresolvedIssues, extractUnresolvedIssues } from './verify-unresolved-issues';
+import { notDelegatedActivity, notDelegatedTransition } from './delegated-answer-marker';
 
 const log = createLogger('workflow:verify-self-repair');
 
@@ -56,14 +58,24 @@ export async function resolveRepairWindowStart(taskId: number): Promise<Date | n
   const [activityRow, transitionRow] = await Promise.all([
     prisma.activityLog
       .findFirst({
-        where: { taskId, action: { in: ['task_retried', 'acceptance_criteria_changed'] } },
+        // NOTE: A delegated answer of ラピ (task 1746) is not new work, so its
+        // criteria change and its question_resolved never open a new window.
+        where: {
+          taskId,
+          action: { in: ['task_retried', 'acceptance_criteria_changed'] },
+          AND: [notDelegatedActivity],
+        },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       })
       .catch(() => null),
     prisma.workflowTransition
       .findFirst({
-        where: { taskId, cause: { in: ['question_resolved', 'plan_invalid_replan'] } },
+        where: {
+          taskId,
+          cause: { in: ['question_resolved', 'plan_invalid_replan'] },
+          AND: [notDelegatedTransition],
+        },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       })
@@ -140,6 +152,9 @@ export async function countLifetimeRepairs(taskId: number): Promise<number> {
  * verifier keeps writing the same ❌ / ⚠️ row and the implementer keeps
  * being bounced for it (task 914: 16 rounds on one plan item whose test file
  * cannot exist on Windows).
+ * A fourth signal (verify-repeat-reason.ts, task 1797) fires when the whole
+ * reason, per-run values aside, comes back several times in a row. It only adds
+ * a stop: the other three verdicts are unchanged.
  * FAIL OPEN — unlike countPriorRepairs' fail-closed budget, an unidentifiable
  * reason / missing criteria / DB error must never stop a progressing task.
  *
@@ -160,8 +175,9 @@ export async function detectRepairNonConvergence(
     const criteria = parseAcceptanceCriteria(task?.acceptanceCriteria ?? null);
     const threshold = resolveNonConvergenceThreshold();
     // Short-circuit BEFORE any transition query when no signal can fire: no
-    // criteria, no quoted evidence, and no verify.md to compare 残課題 from.
+    // criteria, no quoted evidence, no verify.md to compare 残課題 from, and an empty reason.
     if (
+      normalizeRepairReason(currentReason) === null &&
       criteria.length === 0 &&
       extractRepeatKey(currentReason) === null &&
       !(currentVerifyContent && extractUnresolvedIssues(currentVerifyContent).length > 0)
@@ -180,52 +196,44 @@ export async function detectRepairNonConvergence(
         ...(windowStart ? { createdAt: { gt: windowStart } } : {}),
       },
       select: { metadata: true },
-      orderBy: { createdAt: 'asc' },
+      // id breaks createdAt ties: the consecutive-run signal depends on the exact order.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
 
     const priorReasons: string[] = [];
+    // One entry per row, so an unreadable row breaks a consecutive run instead of vanishing.
+    const reasonSequence: (string | null)[] = [];
     let previousVerify: string | null = null;
     for (const row of rows as { metadata: string | null }[]) {
       // Malformed metadata rows are skipped (retro-evidence pattern), never thrown.
+      let reason: string | null = null;
       try {
         const meta = JSON.parse(row.metadata ?? '{}') as {
           reason?: unknown;
           verifyContent?: unknown;
         };
-        if (typeof meta.reason === 'string' && meta.reason) priorReasons.push(meta.reason);
+        if (typeof meta.reason === 'string' && meta.reason) reason = meta.reason;
         previousVerify = typeof meta.verifyContent === 'string' ? meta.verifyContent : null;
       } catch {}
+      reasonSequence.push(reason);
+      if (reason !== null) priorReasons.push(reason);
     }
-    const repeated = detectRepeatedEvidence(currentReason, priorReasons, threshold);
-    if (repeated.cutoff) {
-      return { cutoff: true, repeatedEvidence: repeated.repeatedEvidence, count: repeated.count };
-    }
-    // Third signal: the 残課題 list itself is identical to the previous round's.
-    // Evaluated after the two existing signals so their reasons keep priority.
-    if (currentVerifyContent) {
-      const unresolved = compareUnresolvedIssues(previousVerify, currentVerifyContent);
-      if (unresolved.unchanged) {
-        return { cutoff: true, unchangedUnresolved: unresolved.items, count: 2 };
-      }
-    }
-    if (criteria.length === 0) return { cutoff: false };
-    const verdict = detectNonConvergence(currentReason, priorReasons, criteria, threshold);
-
-    // Make the fail-open audible: a no-cutoff verdict looks the same whether
-    // a task is genuinely converging or the detector simply can't read the
-    // criteria — task 666 burned ten bounces in the latter state unnoticed.
-    if (!verdict.cutoff && priorReasons.length >= 2) {
-      const everIdentified = [...priorReasons, currentReason].some(
-        (r) => identifyIndictedCriteria(r, criteria).length > 0,
-      );
-      if (!everIdentified) {
-        log.warn(
-          { taskId, bounces: priorReasons.length + 1, criteria: criteria.length },
-          '[verify-repair] Non-convergence detector matched NOTHING across the whole repair window — the cutoff cannot fire for this task',
-        );
-      }
-    }
-    return verdict;
+    const verdict = judgeAccumulatedSignals(taskId, {
+      currentReason,
+      priorReasons,
+      criteria,
+      threshold,
+      previousVerify,
+      currentVerifyContent,
+    });
+    const repeat = detectRepeatedReason(currentReason, reasonSequence);
+    if (!repeat.cutoff) return verdict;
+    return {
+      ...verdict,
+      cutoff: true,
+      repeatedReason: repeat.repeatedReason,
+      repeatedReasonCount: repeat.count,
+    };
   } catch (err) {
     log.warn(
       { err, taskId },
@@ -233,4 +241,49 @@ export async function detectRepairNonConvergence(
     );
     return { cutoff: false };
   }
+}
+
+/** The three older signals, in priority order: quoted evidence, 残課題, criterion. */
+function judgeAccumulatedSignals(
+  taskId: number,
+  input: {
+    currentReason: string;
+    priorReasons: string[];
+    criteria: string[];
+    threshold: number;
+    previousVerify: string | null;
+    currentVerifyContent?: string;
+  },
+): ConvergenceVerdict {
+  const { currentReason, priorReasons, criteria, threshold, previousVerify } = input;
+  const repeated = detectRepeatedEvidence(currentReason, priorReasons, threshold);
+  if (repeated.cutoff) {
+    return { cutoff: true, repeatedEvidence: repeated.repeatedEvidence, count: repeated.count };
+  }
+  // Third signal: the 残課題 list itself is identical to the previous round's.
+  // Evaluated after the two existing signals so their reasons keep priority.
+  if (input.currentVerifyContent) {
+    const unresolved = compareUnresolvedIssues(previousVerify, input.currentVerifyContent);
+    if (unresolved.unchanged) {
+      return { cutoff: true, unchangedUnresolved: unresolved.items, count: 2 };
+    }
+  }
+  if (criteria.length === 0) return { cutoff: false };
+  const verdict = detectNonConvergence(currentReason, priorReasons, criteria, threshold);
+
+  // Make the fail-open audible: a no-cutoff verdict looks the same whether
+  // a task is genuinely converging or the detector simply can't read the
+  // criteria — task 666 burned ten bounces in the latter state unnoticed.
+  if (!verdict.cutoff && priorReasons.length >= 2) {
+    const everIdentified = [...priorReasons, currentReason].some(
+      (r) => identifyIndictedCriteria(r, criteria).length > 0,
+    );
+    if (!everIdentified) {
+      log.warn(
+        { taskId, bounces: priorReasons.length + 1, criteria: criteria.length },
+        '[verify-repair] Non-convergence detector matched NOTHING across the whole repair window — the cutoff cannot fire for this task',
+      );
+    }
+  }
+  return verdict;
 }

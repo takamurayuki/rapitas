@@ -30,11 +30,6 @@ let reply: () => Promise<string> = async () => '{"conflicts": []}';
 const sendAIMessage = mock(async () => ({ content: await reply(), tokensUsed: 1 }));
 mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage }));
 
-const writeWorkflowFile = mock(async (_t: number, _f: string, content: string) => content);
-mock.module('../workflow-file-utils', () => ({
-  readWorkflowFile: async () => null,
-  writeWorkflowFile,
-}));
 mock.module('../../communication/notification-service', () => ({
   notifyIntakeQuestionPending: async () => {
     throw new Error('notify failed');
@@ -45,7 +40,6 @@ const { evaluatePlanDecisions } = await import('./plan-decision-gate');
 const { raiseDecisionQuestion } = await import('./plan-decision-question');
 
 const rows = (cause: string) => db.state.transitions.filter((t) => t.cause === cause);
-const snapshot = () => ({ updatedAt: db.state.task.updatedAt as Date });
 
 async function blocked() {
   const evaluation = await evaluatePlanDecisions(1);
@@ -60,7 +54,6 @@ beforeEach(() => {
   db.state.plan = `# 計画\n${PLAN_QUOTE}\n`;
   reply = async () => '{"conflicts": []}';
   sendAIMessage.mockClear();
-  writeWorkflowFile.mockClear();
 });
 
 describe('evaluatePlanDecisions', () => {
@@ -125,7 +118,7 @@ describe('evaluatePlanDecisions', () => {
     expect(evaluation.status).toBe('unjudged');
     expect(rows('plan_decision_checked')).toHaveLength(3);
     expect(sendAIMessage).toHaveBeenCalledTimes(3);
-    expect(await raiseDecisionQuestion(1, evaluation, snapshot())).toBe(true);
+    expect(await raiseDecisionQuestion(1, evaluation)).toBe(true);
     expect(db.state.task.workflowStatus).toBe('awaiting_question');
   });
 
@@ -199,7 +192,7 @@ describe('raiseDecisionQuestion', () => {
     db.state.queueItems = [{ status: 'waiting_approval' }];
     const evaluation = await blocked();
 
-    expect(await raiseDecisionQuestion(1, evaluation, snapshot())).toBe(true);
+    expect(await raiseDecisionQuestion(1, evaluation)).toBe(true);
 
     expect(db.state.task.workflowStatus).toBe('awaiting_question');
     expect(db.state.queueItems[0].status).toBe('queued');
@@ -210,22 +203,25 @@ describe('raiseDecisionQuestion', () => {
       kind: 'execution_continuation',
     });
     // A second attempt on the parked task asks nothing again.
-    expect(await raiseDecisionQuestion(1, evaluation, snapshot())).toBe(false);
+    expect(await raiseDecisionQuestion(1, evaluation)).toBe(false);
     expect(rows('plan_decision_conflict_question')).toHaveLength(1);
   });
 
-  test('does nothing after a stop, a newer task update or an override', async () => {
+  test('does nothing after a stop, a changed plan or an override', async () => {
     const evaluation = await blocked();
-    expect(await raiseDecisionQuestion(1, evaluation, snapshot(), () => true)).toBe(false);
-    expect(await raiseDecisionQuestion(1, evaluation, { updatedAt: new Date(1) })).toBe(false);
+    expect(await raiseDecisionQuestion(1, evaluation, () => true)).toBe(false);
+    const judged = db.state.plan;
+    db.state.plan = `${judged}書き直し`;
+    expect(await raiseDecisionQuestion(1, evaluation)).toBe(false);
+    db.state.plan = judged;
     if (evaluation.status !== 'conflict') throw new Error('expected conflict');
     const { planHash, decisionsHash } = evaluation;
     db.add({
       cause: 'plan_decision_override',
       metadata: JSON.stringify({ planHash, decisionsHash }),
     });
-    expect(await raiseDecisionQuestion(1, evaluation, snapshot())).toBe(false);
-    expect(writeWorkflowFile).not.toHaveBeenCalled();
+    expect(await raiseDecisionQuestion(1, evaluation)).toBe(false);
+    expect(db.state.questions).toHaveLength(0);
     expect(db.state.task.workflowStatus).toBe('plan_created');
     expect(rows('plan_decision_conflict_question')).toHaveLength(0);
   });
@@ -249,17 +245,19 @@ describe('interruptions while judging or raising', () => {
     expect(sendAIMessage).toHaveBeenCalledTimes(2);
   });
 
-  test('a task updated between the check and the write gets no pause transition', async () => {
+  test('a task updated between the check and the write is read again and asked', async () => {
     reply = async () => CONFLICT;
     const evaluation = await blocked();
-    const taken = snapshot();
-    writeWorkflowFile.mockImplementationOnce(async (_t: number, _f: string, content: string) => {
+    const updateMany = db.prisma.task.updateMany;
+    db.prisma.task.updateMany = async (args) => {
+      db.prisma.task.updateMany = updateMany;
       db.state.task.updatedAt = new Date(9999);
-      return content;
-    });
+      return updateMany(args);
+    };
 
-    expect(await raiseDecisionQuestion(1, evaluation, taken)).toBe(false);
-    expect(db.state.task.workflowStatus).toBe('plan_created');
-    expect(rows('plan_decision_conflict_question')).toHaveLength(0);
+    expect(await raiseDecisionQuestion(1, evaluation)).toBe(true);
+    expect(db.state.task.workflowStatus).toBe('awaiting_question');
+    expect(db.state.questions).toHaveLength(1);
+    expect(rows('plan_decision_conflict_question')).toHaveLength(1);
   });
 });

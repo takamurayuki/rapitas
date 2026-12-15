@@ -157,7 +157,15 @@ export const LEDGER_PAGE_SIZE = 1000;
 /** Task ids per IN (...) query: keeps SQLite under its bound-variable limit. */
 const TASK_ID_CHUNK = 500;
 
-async function loadProblems(taskIds: number[], now: Date): Promise<TierProblem[]> {
+/**
+ * The problems found on tasks, from every source this ledger reads. Shared with
+ * the light-seat ledger so bounces are read one way.
+ *
+ * @param taskIds - Tasks to look up / 対象タスク
+ * @param now - Reference time for "blocked now" / 「いまブロック中」の基準時刻
+ * @returns Problems in no particular order / 見つかった問題
+ */
+export async function loadProblems(taskIds: number[], now: Date): Promise<TierProblem[]> {
   const out: TierProblem[] = [];
   for (let i = 0; i < taskIds.length; i += TASK_ID_CHUNK) {
     out.push(...(await loadProblemsChunk(taskIds.slice(i, i + TASK_ID_CHUNK), now)));

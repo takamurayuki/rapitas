@@ -14,6 +14,8 @@ const {
   mockUpdateMany,
   mockExecutionUpdateMany,
   mockWorkflowTransitionFindFirst,
+  mockTransitionCreate,
+  mockTransitionUpdate,
 } = await import('./save-file-core-mocks.test-helpers');
 const {
   mockResolveWorkflowDir,
@@ -162,6 +164,13 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
         data: expect.objectContaining({ status: 'blocked' }),
       }),
     );
+    expect(mockTransitionCreate).toHaveBeenCalledTimes(1);
+    expect(mockTransitionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        cause: 'adversarial_review_failed',
+        metadata: expect.stringContaining('"taskStatusTo":"blocked"'),
+      }),
+    });
   });
 
   // Regression (task 674): matches the timeline observed on task 674 —
@@ -193,9 +202,12 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
     // The only workflowTransition.findFirst call on this path is
     // wasNonConvergenceCutoffJustRecorded's own read (validateVerify defaults
     // to ok:true here, so status-transition.ts's priorVerifyPass check never runs).
-    mockWorkflowTransitionFindFirst.mockResolvedValueOnce({
+    // The latest row stays the cutoff row for every read, as in the real table.
+    mockWorkflowTransitionFindFirst.mockResolvedValue({
+      id: 7,
       cause: 'verify_repair_non_convergence',
       createdAt: new Date(),
+      metadata: '{}',
     });
 
     await handleSaveFile({
@@ -212,6 +224,15 @@ describe('handleSaveFile — adversarial review FAIL with repairs exhausted', ()
     );
     expect(mockRecordTransition).not.toHaveBeenCalledWith(
       expect.objectContaining({ cause: 'adversarial_review_failed' }),
+    );
+    // ...the cutoff row is completed with the hold instead of a second row.
+    expect(mockTransitionCreate).not.toHaveBeenCalled();
+    expect(mockTransitionUpdate).toHaveBeenCalledTimes(1);
+    expect(mockTransitionUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 7 },
+        data: { metadata: expect.stringContaining('"taskStatusTo":"blocked"') },
+      }),
     );
   });
 });

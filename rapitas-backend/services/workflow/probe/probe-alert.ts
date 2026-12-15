@@ -1,4 +1,5 @@
-import { writeBlockedTask } from '../blocked-task-write';
+import { writeBlockedTaskWithReason } from '../blocked-task-write';
+import { PROBE_PERMANENT_FAILURE_CAUSE } from '../blocked-write-causes';
 /**
  * probe-alert
  *
@@ -44,7 +45,14 @@ export async function alertPermanentProbeFailure(
       source: 'agent',
       dedupKey: `probe-permanent-fail:${taskId}:${targetId}`,
     });
-    await writeBlockedTask(prisma, taskId);
+    await writeBlockedTaskWithReason(prisma, {
+      taskId,
+      cause: PROBE_PERMANENT_FAILURE_CAUSE,
+      reason: `実行前の確認（${targetId}）が永続的に失敗したため停止しました`,
+      actor: 'system',
+      source: 'probe-alert',
+      metadata: { targetId, role, errorMessage },
+    });
   } catch (err) {
     log.warn(
       { err, taskId, targetId },

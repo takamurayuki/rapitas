@@ -15,12 +15,9 @@ import { maybeAutoApprovePlan } from '../../../../services/workflow/plan-auto-ap
 // NOTE: Moved to the shared policy module so the planner instruction builders
 // and this auto-split trigger read the SAME flag logic (task 545).
 import { isSubtaskSplitEnabled } from '../../../../services/workflow/subtask-split-policy';
-import { parsePlanFiles } from '../../../../services/agents/verification/scope-check';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
-import {
-  findProtectedPlanPaths,
-  selectDeclaredSchemaPaths,
-} from '../../../../services/workflow/protected-plan-paths';
+import { findProtectedPlanPaths } from '../../../../services/workflow/protected-plan-paths';
+import { selectTaskSchemaPaths } from '../../../../services/workflow/report-deliverable/report-schema-paths';
 import {
   resolvePlanHumanHold,
   recordPlanHumanHold,
@@ -169,7 +166,7 @@ export async function runPlanPostProcessing(params: {
     } catch (warnErr) {
       log.warn({ err: warnErr }, `[Workflow] Plan size warning failed for task ${taskId}`);
     }
-    const declaredSchemaFiles = selectDeclaredSchemaPaths(content, parsePlanFiles);
+    const declaredSchemaFiles = await selectTaskSchemaPaths(taskId, content);
     if (declaredSchemaFiles.length > 0) {
       await prisma.task.update({
         where: { id: taskId },

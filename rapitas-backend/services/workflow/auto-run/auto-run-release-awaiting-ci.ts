@@ -4,7 +4,8 @@
  * Scheduler-tick hand-back of a theme slot held by a task that only waits for CI / its required
  * merge (task 1568): the task's queue items are marked `completed` + `awaiting_ci` in ONE
  * transaction (awaiting-ci-release-txn.ts), the slot is released WITHOUT counting a finished task,
- * and the theme selects its next task. A lost race or failed write keeps the slot. Not
+ * and the theme selects its next task. A lost race or failed write keeps the slot. An ownerless
+ * `running` item is first parked for CI (awaiting-ci-orphan-item.ts) and released next tick. Not
  * responsible for completing the task (AutoMergeWatcher) or repairing a red CI (ci-self-repair).
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
@@ -13,6 +14,7 @@ import { logCycleEvent } from '../../observability';
 import { isTaskAwaitingCi } from '../awaiting-ci-lookup';
 import { CI_WAIT_PHASE } from '../awaiting-ci';
 import { handBackAwaitingCiItems } from './awaiting-ci-release-txn';
+import { parkOrphanedItems } from './awaiting-ci-orphan-item';
 import { liveOrQueuedBehind } from './queue-wait-exemption';
 import { releaseThemeSlot } from './parallel/theme-active-set';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
@@ -74,7 +76,12 @@ export async function releaseAwaitingCiSlot(
     where: { taskId, status: { in: ['queued', 'running'] }, currentPhase: { not: CI_WAIT_PHASE } },
     select: { id: true },
   });
-  if (owner) return true;
+  if (owner) {
+    // Task 1766: that "owner" may be a leftover of a restart. A proven orphan is only moved to
+    // the CI-wait phase here; the NEXT tick releases it through the unchanged judgement above.
+    await parkOrphanedItems(prisma, taskId);
+    return true;
+  }
 
   await hooks.afterRead?.();
 

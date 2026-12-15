@@ -99,8 +99,9 @@ export const gateMock = mock(async (): Promise<Gate> => passingGate);
 mock.module('../../services/agents/verification/verification-gate', () => ({
   runVerificationGate: gateMock,
 }));
+export const createPrMock = mock(async () => ({}));
 mock.module('../../services/agents/agent-orchestrator', () => ({
-  AgentOrchestrator: { getInstance: () => ({ createPullRequest: async () => ({}) }) },
+  AgentOrchestrator: { getInstance: () => ({ createPullRequest: createPrMock }) },
 }));
 mock.module('./workflow-activity-logger', () => ({
   logAutoCommit: async () => {},

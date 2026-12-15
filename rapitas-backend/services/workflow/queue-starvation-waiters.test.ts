@@ -20,6 +20,8 @@ let queuedTaskIds: number[] = [];
 let resultByTaskId = new Map<number, string>();
 let liveTaskIds = new Set<number>();
 let taskReadFails = false;
+let dependencyReadFails = false;
+let waitingTaskIds = new Set<number>();
 let queueReadFails = false;
 let taskRows: Array<{
   id: number;
@@ -37,7 +39,14 @@ mock.module('../../config/database', () => ({
           .map((taskId) => ({ taskId, result: resultByTaskId.get(taskId) ?? null }));
       },
     },
+    taskDependency: {
+      count: async (args: { where: { taskId: number } }) => {
+        if (dependencyReadFails) throw new Error('db unavailable');
+        return waitingTaskIds.has(args.where.taskId) ? 1 : 0;
+      },
+    },
     task: {
+      findUnique: async () => ({ workflowStatus: 'draft' }),
       findMany: async () => {
         if (taskReadFails) throw new Error('db unavailable');
         return taskRows;
@@ -74,6 +83,8 @@ beforeEach(() => {
   resultByTaskId = new Map<number, string>();
   liveTaskIds = new Set<number>();
   taskReadFails = false;
+  dependencyReadFails = false;
+  waitingTaskIds = new Set<number>();
   queueReadFails = false;
   taskRows = [];
   heldTaskIds = new Set<number>();
@@ -191,5 +202,24 @@ describe('resolveQueuedWaiters — parked items (task 1690)', () => {
   test('キュー行が0件なら呼び出し側の件数を返す（既存の挙動）', async () => {
     queue([], 0);
     expect(await resolveQueuedWaiters(3)).toEqual({ working: false, dispatchable: 3 });
+  });
+});
+
+describe('resolveQueuedWaiters — prerequisite wait without a slot (task 1785)', () => {
+  const ready = { ...base, status: 'in-progress', workflowStatus: 'draft' };
+
+  test('依存待ちで枠の無い項目は発行可能に数えない', async () => {
+    queuedTaskIds = [1, 2];
+    taskRows = [1, 2].map((id) => ({ id, ...ready }));
+    waitingTaskIds = new Set([1]);
+    expect(await resolveQueuedWaiters(2)).toEqual({ working: false, dispatchable: 1 });
+  });
+
+  test('依存が読めない項目は数える（通知を消さない）', async () => {
+    queuedTaskIds = [1];
+    taskRows = [{ id: 1, ...ready }];
+    waitingTaskIds = new Set([1]);
+    dependencyReadFails = true;
+    expect(await resolveQueuedWaiters(1)).toEqual({ working: false, dispatchable: 1 });
   });
 });

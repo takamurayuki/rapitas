@@ -14,6 +14,7 @@ import {
   reservationMembers,
   writeThemeReservation,
 } from '../parallel/theme-active-set-reservation';
+import { isRepairHeldByDependency } from '../parallel/slot/dependency-wait';
 
 export type RepairAdmission = {
   transitionId: number;
@@ -101,7 +102,8 @@ export async function canResumeYield(
 ): Promise<boolean> {
   const repair = await tx.workflowQueueItem.findUnique({ where: { id: entry.repairItemId } });
   if (!repair) return false;
-  if (!isOpenItem(repair)) return true;
+  // A repair waiting on a prerequisite (maybe this very task) must not hold the yielder.
+  if (!isOpenItem(repair) || (await isRepairHeldByDependency(tx, repair))) return true;
   const admission = admissionOf(repair);
   if (admission) return admission.transitionId !== entry.transitionId;
   const continuation = readQueueResult(repair.result).ciRepairContinuation as
@@ -260,30 +262,6 @@ export async function finishRepairImplementation(
     throw new Error('CI 修正終了時にテーマ枠が変更されました');
   }
   return true;
-}
-
-export async function findResumeCandidate(tx: Prisma.TransactionClient, themeId: number) {
-  const items = await tx.workflowQueueItem.findMany({
-    where: { themeId, status: 'queued', result: { contains: '"ciRepairYield"' } },
-    orderBy: [{ queuedAt: 'asc' }, { id: 'asc' }],
-  });
-  for (const item of items) {
-    const entry = yieldOf(item);
-    if (!entry || !(await canResumeYield(tx, entry))) continue;
-    const { dependenciesReady } = await import('../../queue-dequeue-candidate');
-    const task = await tx.task.findUnique({ where: { id: item.taskId } });
-    if (
-      !task ||
-      !['todo', 'in-progress'].includes(task.status) ||
-      task.workflowDisabled ||
-      task.haltReason ||
-      (task.workflowStatus ?? 'draft') !== entry.phase ||
-      !(await dependenciesReady(tx, item, task.parentId))
-    )
-      continue;
-    return item;
-  }
-  return null;
 }
 
 export function replaceableReservation(capacity: Capacity, taskId: number) {

@@ -10,6 +10,7 @@
 import type { ChildProcess, SpawnOptions } from 'child_process';
 import { createLogger } from '../../../config/logger';
 import { spawnQuiet } from './quiet-verification';
+import { markCommandTimedOut } from './command-evidence';
 import { killChildTreeVerifiedAsync } from '../process-kill/verified-kill';
 import {
   acquireHeavyCheckSlot,
@@ -151,6 +152,7 @@ export async function runCmd(
     }
     const stop = (failure: 'timeout' | 'output-limit' | 'child-error') => {
       if (settled) return;
+      if (failure === 'timeout') markCommandTimedOut(child);
       finish(failure === 'timeout' ? 124 : 1, failure);
       graceTimer = setTimeout(() => {
         log.warn(

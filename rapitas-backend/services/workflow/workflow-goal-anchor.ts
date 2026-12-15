@@ -14,7 +14,7 @@ const DELIVERABLE_JA: Record<Deliverable, string> = {
   pr: 'PR（コードの変更）。調べた結果、変更が不要と分かったら、無理に変更せず verify.md に「## 結論: 修正不要」と根拠を書いて完了してよい',
   note: 'ノート（作業の結果をノートにまとめる）',
   report:
-    '報告（verify.md に結果を書く。直す必要がなければ「## 結論: 修正不要」と根拠を書く。書かないと完了の判定で止まる）',
+    '報告（本文と途中結果は種別 report に保存し、結論と根拠は verify.md にも書く。直す必要がなければ「## 結論: 修正不要」と根拠を書く。書かないと完了の判定で止まる）',
   decision:
     '判断（選択肢と推奨を verify.md に書く。コードの変更は求めない。変更しないときは「## 結論: 修正不要」と、判断が成果物であることを書く。書かないと完了の判定で止まる）',
 };
@@ -23,7 +23,7 @@ const DELIVERABLE_EN: Record<Deliverable, string> = {
   pr: 'a PR (code change); if the work shows no change is needed, do not force one — write "## 結論: 修正不要" with the reasons in verify.md',
   note: 'a note summarising the result',
   report:
-    'a report in verify.md; if nothing needs changing, write "## 結論: 修正不要" with the reasons',
+    'a report: save the body and interim results as fileType report, and put the conclusion with its reasons in verify.md; if nothing needs changing, write "## 結論: 修正不要" with the reasons',
   decision:
     'a decision: options and a recommendation in verify.md, no code change required; without a change, write "## 結論: 修正不要" stating the decision is the deliverable, or the completion check stops it',
 };

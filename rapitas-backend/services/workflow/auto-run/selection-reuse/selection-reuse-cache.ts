@@ -11,6 +11,7 @@
 import type { PrismaClient } from '../../../../generated/prisma-postgres';
 import type { SelectionResult } from '../auto-run-selection-types';
 import { timeStage } from '../tick/tick-stage-timer';
+import { consumeNewlyAged } from '../auto-run-wait-aging';
 import {
   readSelectionFingerprint,
   type FingerprintInput,
@@ -89,7 +90,9 @@ export async function selectWithReuse(
     return args.run();
   }
   const entry = entries.get(key);
-  if (entry && entry.fingerprint === before.key && (await stillValid(prisma, entry))) {
+  // Task 1820: a candidate that just aged must be judged again; the fingerprint has no clock.
+  const agedNow = consumeNewlyAged(args.input.themeId, args.input.role);
+  if (!agedNow && entry && entry.fingerprint === before.key && (await stillValid(prisma, entry))) {
     return structuredClone(entry.result);
   }
   entries.delete(key);
@@ -138,6 +141,8 @@ function isStorable(
   // Task 1600: a parked wait can end by time (operator hold, overlap ceiling) or by a PR or mark
   // the fingerprint does not read, so a refusal that names one is judged again every tick.
   if (result.rejected?.some((r) => r.reason.startsWith('parked_'))) return false;
+  // Task 1777: a solo wait ends by elapsed time, which the fingerprint does not read.
+  if (result.rejected?.some((r) => r.reason.startsWith('solo_wait'))) return false;
   if (context.facts.degraded) return false;
   // readWorkflowFile turns a failed query into null: a plan row that exists
   // but was read as null means the judgement used a missing plan by mistake.

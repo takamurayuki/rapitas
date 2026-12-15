@@ -30,6 +30,7 @@ import {
 } from '../scheduling/theme-backlog-override-service';
 import { parseLogEntries, type ParsedLogEntry } from './log-format-parser';
 import { pruneOldLogs } from './log-health-prune';
+import { selectGroupsToFile } from './log-health-filing-threshold';
 import { fileCausalSuggestions } from '../workflow/causal-analysis/causal-suggestion-filer';
 
 const log = createLogger('system:log-health-check');
@@ -261,8 +262,7 @@ async function fileGroupedConcerns(
   groups: Grouped[],
   opts: { themeId?: number; projectLabel?: string },
 ): Promise<number> {
-  groups.sort((a, b) => b.level - a.level || b.count - a.count);
-  const top = groups.slice(0, MAX_CONCERNS);
+  const top = selectGroupsToFile(groups, MAX_CONCERNS);
 
   let filed = 0;
   for (const g of top) {

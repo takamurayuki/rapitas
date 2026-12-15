@@ -48,6 +48,9 @@ services/workflow/requirement-replan-policy.test.ts
 services/workflow/requirement-replan-inflight.test.ts
 services/workflow/requirement-replan-evidence.test.ts
 services/workflow/requirement-replan-commit.test.ts
+services/workflow/requirement-replan-commit.review.test.ts
+services/workflow/requirement-replan-commit.completion.test.ts
+services/workflow/requirement-replan-commit.empty-diff.test.ts
 services/workflow/plan-revision-persistence.test.ts
 services/workflow/verify-self-repair.test.ts
 services/workflow/verify-self-repair.cas.test.ts
@@ -123,3 +126,87 @@ services/workflow/verify-repair-recovery.test.ts
 services/tenancy/workspace-scoping.integration.test.ts
 services/tenancy/workspace-request.integration.test.ts
 services/tenancy/workspace-backfill.integration.test.ts
+config/database.request-timing.sqlite.test.ts
+
+# Task 1795: jury bounce over a real SQLite file (loads generated/prisma-sqlite,
+# so it cannot go in ci-gate-tests.txt); it broke unnoticed outside this gate.
+routes/workflow/handlers/file-save/verify-adversarial-review.repair-evidence.test.ts
+
+# Task 1802: only user-confirmed, unchanged preferences reach the prompt, removed
+# ones are never stored again, and automatic processing leaves them alone (real
+# SQLite via generated/prisma-sqlite, so not in ci-gate-tests.txt)
+services/assistant/preferences/preference-store.sqlite.test.ts
+services/assistant/preferences/preference-injection.test.ts
+services/assistant/preferences/preference-guard.sqlite.test.ts
+services/assistant/preferences/preference-operations.sqlite.test.ts
+routes/ai/assistant-preferences.routes.test.ts
+
+# Task 1806: the preference scan's database side on real SQLite
+services/assistant/preferences/preference-sources.sqlite.test.ts
+routes/ai/assistant-proposal-outcome.sqlite.test.ts
+
+# Task 1820: priority aging on real SQLite rows (needs the generated SQLite client)
+services/workflow/auto-run/auto-run-advance-select.aging.test.ts
+services/workflow/auto-run/parallel/companion-selection.aging.test.ts
+# Task 1823: CI-wait judgement (slot scheduling, claim, card display) on real SQLite
+services/workflow/awaiting-ci-lookup.sqlite.test.ts
+services/task/auto-run-card-status.awaiting-ci.shared-cases.test.ts
+# Supervisor 2026-12-07: AgentExecution.claudeSessionId index created at startup and used
+tests/config/desktop-sqlite-chain-index.test.ts
+tests/config/desktop-sqlite-activity-log-index.test.ts
+# Task 1824: the stage-limit integration tests drive the real runner on a temporary SQLite client
+services/workflow/workflow-stage-limit.integration.test.ts
+services/workflow/workflow-stage-limit.requeue.integration.test.ts
+tests/services/candidate-shadow-reservation.sqlite.test.ts
+services/workflow/workflow-stage-limit.verifier.integration.test.ts
+# Task 1843: query plans of the task-scoped AgentExecution reads on a temporary SQLite database
+services/workflow/auto-run/task-execution-sessions.query-plan.sqlite.test.ts
+config/execution-session-index.sqlite.test.ts
+# Task 1852: task 1732 reproduction with the real shared client in child processes
+tests/setup/sqlite-schema-skew.sqlite.test.ts
+# Task 1845: no eligibility inquiry parks a task over a newer hold resolution (real SQLite)
+services/workflow/review-hold.verifier-override.test.ts
+# Task 1654: auto-answer of unanswered questions
+services/workflow/question-timeout/question-hold-writers.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-dedicated.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-file-split-choices.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-file-split.sqlite.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-real.test.ts
+
+# Task 1877: a CI repair held for an overlap gives its slot back, and stale reservations never run.
+services/workflow/__tests__/ci-repair-overlap-park.sqlite.test.ts
+services/workflow/__tests__/ci-repair-stale-reservation.sqlite.test.ts
+services/workflow/plan-decision/plan-decision-question-race.sqlite.test.ts
+# Task 1850: post-verify card stage on the task list and the incremental fetch.
+services/task/publication-stage-card.sqlite.test.ts
+# Task 1863: the same paths from their production entry points, on a real database.
+services/workflow/auto-merge-inherited-hold.watcher.test.ts
+services/workflow/ci-repair-round/merged-pr.wiring.test.ts
+services/workflow/ci-repair-round/merged-pr.entry.test.ts
+# Task 1888: a rejection of the same code before any implementer ran is not a second repair.
+services/workflow/verify-repair-duplicate.sqlite.test.ts
+# Task 1888: late findings accumulate in the repair instruction; a stopped execution is left alone.
+services/workflow/verify-repair-duplicate.accumulate.sqlite.test.ts
+services/workflow/verify-repair-duplicate.new-verifier.sqlite.test.ts
+# Task 1875: post-verify state records on a real database.
+services/workflow/verify-stage/post-verify-state.sqlite.test.ts
+# Task 1894: carve-out follow-ups — reuse after decisions change, replan-evidence growth, kept conflicts.
+services/workflow/artifact-reuse-reconciler.decisions.test.ts
+services/workflow/plan-growth/requirement-replan-origin.test.ts
+services/workflow/plan-decision/plan-decision-keep-carry.test.ts
+services/workflow/plan-decision/carve-out-replay.sqlite.test.ts
+# Task 1899: kept growths recorded as transition metadata on a real database.
+services/workflow/plan-growth/plan-growth-kept.test.ts
+# Task 1886: environment component hashes round-trip through a real TimelineEvent row.
+services/workflow/verification-job-environment.sqlite.test.ts
+
+# Approval waits read amber in GET /tasks with or without a theme slot (task 1896).
+services/task/auto-run-card-status.approval-wait.sqlite.test.ts
+services/workflow/entry-point-check/entry-point-hold.sqlite.test.ts
+
+# A solo wait holds new work back only up to its limit (task 1901).
+services/workflow/auto-run/parallel/solo-drain/__tests__/solo-drain.limit.sqlite.test.ts
+# Task 1904: reads generated/prisma-sqlite through a helper, so it cannot run in the Postgres gate.
+services/intake/intake-gate.criteria-race.test.ts
+# Task 1905: reads generated/prisma-sqlite through a helper, so it cannot run in the Postgres gate.
+services/mcp/task-tool-status-block.sqlite.test.ts

@@ -9,7 +9,9 @@
 //   rapitas-backend/routes/tasks/task-trash.routes.ts（task-trash/:id/restore）
 // ID はバックエンドでは Int。アプリ内では Task と同じく文字列で持つ。
 
+import 'rapi_chat/rapi_note_reference.dart';
 import 'rapi_companion.dart';
+export 'rapi_chat/rapi_note_reference.dart';
 export 'rapi_companion.dart';
 export 'rapi_criteria_edit.dart';
 export 'rapi_criteria_change.dart';
@@ -344,11 +346,15 @@ class CopilotReply {
   final String? tier;
   final bool cached;
 
+  /// 回答時にラピへ渡したノート（nav78 §2.5）。旧版のサーバー・渡していない返答は空
+  final List<RapiNoteReference> references;
+
   const CopilotReply({
     required this.content,
     this.model,
     this.tier,
     this.cached = false,
+    this.references = const [],
   });
 
   factory CopilotReply.fromJson(Map<String, dynamic> json) => CopilotReply(
@@ -356,6 +362,7 @@ class CopilotReply {
         model: _string(json['model']),
         tier: _string(json['tier']),
         cached: json['cached'] == true,
+        references: parseNoteReferences(json['references']),
       );
 }
 
@@ -368,11 +375,15 @@ class CopilotHistoryMessage {
   final String content;
   final DateTime? createdAt;
 
+  /// 行の metadata（`{"references":[...]}`）にある、回答時に渡したノート。読めなければ空
+  final List<RapiNoteReference> references;
+
   const CopilotHistoryMessage({
     required this.id,
     required this.fromUser,
     required this.content,
     this.createdAt,
+    this.references = const [],
   });
 
   factory CopilotHistoryMessage.fromJson(Map<String, dynamic> json) => CopilotHistoryMessage(
@@ -382,6 +393,7 @@ class CopilotHistoryMessage {
         createdAt: json['createdAt'] is String
             ? DateTime.tryParse(json['createdAt'] as String)
             : null,
+        references: parseNoteReferencesFromMetadata(json['metadata']),
       );
 }
 

@@ -14,6 +14,9 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { overrideTargetDrift, parseHoldMetadata, readOverrideTarget } from './review-hold-records';
 import { hasUnresolvedLateFailVerify } from './late-fail-verify/state';
+import { isPublishWaitOpen } from './github-outage/publish-wait-records';
+import { isOverrideAwaitingVerifierRun } from './publish/override/override-publish-claim';
+import { readResolutionBaseline } from './publish/override/resolution-baseline';
 
 const log = createLogger('workflow:verifier-completion-check');
 
@@ -65,6 +68,9 @@ async function overrideStillCovers(
  *  - a current review hold (without a second hold write — tick-driven callers
  *    ask every minute). The current hold wins over any earlier override;
  *  - an unresolved late verification failure (task 1663);
+ *  - an override publication that has not judged the verifier yet (task 1845):
+ *    completion only — the hold write itself is guarded in review-hold.ts;
+ *  - an open publication wait (task 1732), except for the paths that publish first;
  *  - then, unless the newest record is a human override of the ineligible-
  *    verifier hold whose bound target is still current, a verifier that is
  *    not confirmed eligible (held for a human, best-effort).
@@ -81,6 +87,8 @@ export async function verifierConfirmedForCompletion(
   source: CompletionCheckSource,
   opts: { fromStatus?: string } = {},
 ): Promise<boolean> {
+  // Taken first: a resolution that lands during this inquiry outranks it.
+  const baseline = await readResolutionBaseline(taskId);
   try {
     const {
       VERIFIER_ELIGIBILITY_DEFERRED_CAUSE,
@@ -129,6 +137,15 @@ export async function verifierConfirmedForCompletion(
       log.warn({ taskId, source }, '[completion-check] Late verify failure unresolved — refusing');
       return false;
     }
+    if (source !== 'override_publish' && isOverrideAwaitingVerifierRun(taskId)) {
+      log.warn({ taskId, source }, '[completion-check] Override awaits the verifier — refusing');
+      return false;
+    }
+    const publishesFirst = source === 'blocked_pr_retry' || source === 'override_publish';
+    if (!publishesFirst && (await isPublishWaitOpen(prisma, taskId))) {
+      log.warn({ taskId, source }, '[completion-check] Publication outstanding — refusing');
+      return false;
+    }
     if (
       latest?.cause === REVIEW_HOLD_RESOLVED_CAUSE &&
       (await overrideStillCovers(taskId, source, latest.metadata))
@@ -139,6 +156,7 @@ export async function verifierConfirmedForCompletion(
       taskId,
       source,
       phase: 'after_run',
+      baseline,
       ...(opts.fromStatus ? { fromStatus: opts.fromStatus } : {}),
     });
     if (gate.outcome === 'ok') return true;

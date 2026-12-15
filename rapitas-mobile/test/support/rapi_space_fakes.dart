@@ -251,6 +251,9 @@ class FakeAssistant extends AssistantService {
   bool offline = false;
   String reply = 'はい';
 
+  /// chat の応答に付ける出典（回答時に渡したノート。nav78 §2.5）
+  List<RapiNoteReference> references = const [];
+
   /// 完了するまで chat の応答を止める（応答待ちの間の切り替えの確認用）
   Completer<void>? chatGate;
 
@@ -264,7 +267,7 @@ class FakeAssistant extends AssistantService {
   Future<CopilotReply> chat(String message, {List<Map<String, String>> history = const []}) async {
     histories.add(history);
     if (chatGate != null) await chatGate!.future;
-    return CopilotReply(content: '$reply（$message）');
+    return CopilotReply(content: '$reply（$message）', references: references);
   }
 
   @override

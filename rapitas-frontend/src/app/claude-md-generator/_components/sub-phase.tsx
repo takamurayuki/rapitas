@@ -3,14 +3,13 @@
 
 import React, { useState } from 'react';
 import type { DynamicItem } from '../_types/types';
-import { SUB_GENRES } from '../_utils/constants';
+import { SUB_GENRES, PROPOSED_ID_PREFIX } from '../_utils/constants';
 import { PageWrap } from './page-wrap';
 import { CheckIcon } from './icons';
 import { CustomOptionInput } from './custom-option-input';
 import { WizardIcon } from './wizard-icons';
 import { ProposedOptions } from './proposed-options';
 import { ConceptChip } from './concept-chip';
-import { PROPOSED_ID_PREFIX } from '../../api/generate-option-candidates/candidates';
 
 interface SubPhaseProps {
   topRef: React.RefObject<HTMLDivElement | null>;

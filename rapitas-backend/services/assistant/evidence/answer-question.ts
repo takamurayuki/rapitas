@@ -18,6 +18,13 @@ import {
   type ParsedQuestionBlock,
 } from '../../workflow/question-options-parser';
 import { gatherDecisionEvidence } from './gather-decision-evidence';
+import {
+  buildSystemPrompt,
+  invalidChoiceOf,
+  parseChoices,
+  type ChoiceSelection,
+  type InvalidChoice,
+} from './choice-format';
 import { EVIDENCE_NONE_TEXT, toEvidenceView, wrapEvidenceForPrompt } from './evidence-render';
 import type { DecisionTarget, EvidenceBundle } from './evidence-types';
 import {
@@ -45,6 +52,8 @@ export interface AnswerQuestionInput {
   bodyMaxChars?: number;
   asOf?: Date;
   excludeTransitionId?: number;
+  /** `false` leaves no recall record of the evidence search (read-only comparisons). */
+  recordEvidence?: boolean;
   chooser?: AnswerChooser;
   lessonsReader?: LessonsReader;
   now?: Date;
@@ -60,18 +69,14 @@ export interface RapiAnswer {
     | 'evidence_unavailable'
     | 'model_unavailable'
     | 'invalid_choice';
-  selections: Array<{ questionId: string; selectedKey: string; reason: string }>;
+  selections: ChoiceSelection[];
   /** Human-readable decision with its evidence (refs, dates, relevance) or `根拠なし`. */
   decisionText: string;
   evidence: EvidenceBundle | null;
   usedKnowledge: boolean;
+  /** Set only with `invalid_choice`: why the output was refused and its head. */
+  invalidChoice?: InvalidChoice;
 }
-
-const SYSTEM_PROMPT = [
-  'あなたは開発タスクの監督「ラピ」です。question.md の各質問に対し、選択肢の key を1つ選びます。',
-  '出力は JSON のみ: {"selections":[{"questionId":"Q1","selectedKey":"A","reason":"1〜2文","refs":["K-12"]}]}',
-  '根拠に使った過去の記録の番号を refs に入れ、使わなかったら空配列にする。',
-].join('\n');
 
 /**
  * Strip the parts of a question.md that already contain the answer: the
@@ -118,31 +123,6 @@ const defaultChooser: AnswerChooser = async ({ systemPrompt, prompt }) => {
   });
   return res.content;
 };
-
-function parseChoices(raw: string, block: ParsedQuestionBlock): RapiAnswer['selections'] | null {
-  const m = raw.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try {
-    const parsed = JSON.parse(m[0]) as { selections?: unknown };
-    if (!Array.isArray(parsed.selections)) return null;
-    const out: RapiAnswer['selections'] = [];
-    for (const q of block.questions) {
-      const s = (parsed.selections as Record<string, unknown>[]).find(
-        (x) => x?.questionId === q.id,
-      );
-      const key = typeof s?.selectedKey === 'string' ? s.selectedKey : null;
-      if (!key || !q.options.some((o) => o.key === key)) return null;
-      out.push({
-        questionId: q.id,
-        selectedKey: key,
-        reason: typeof s?.reason === 'string' ? s.reason.slice(0, 300) : '',
-      });
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
 
 function evidenceSection(evidence: EvidenceBundle | null, now: Date): string {
   if (!evidence) return `根拠: ${EVIDENCE_NONE_TEXT}（知識を引かない回答）`;
@@ -213,7 +193,7 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
           asOf: input.asOf,
           excludeTransitionId: input.excludeTransitionId,
         },
-        { now },
+        { now, record: input.recordEvidence },
       )
     : null;
   const evidenceText = evidenceSection(evidence, now);
@@ -253,7 +233,10 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
     .join('\n\n');
   let raw: string;
   try {
-    raw = await (input.chooser ?? defaultChooser)({ systemPrompt: SYSTEM_PROMPT, prompt });
+    raw = await (input.chooser ?? defaultChooser)({
+      systemPrompt: buildSystemPrompt(block),
+      prompt,
+    });
   } catch (err) {
     log.info({ err }, '[answer-question] model unavailable — escalating');
     return {
@@ -265,8 +248,10 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
       usedKnowledge,
     };
   }
-  const selections = parseChoices(raw, block);
-  if (!selections) {
+  const parsed = parseChoices(raw, block);
+  if ('failure' in parsed) {
+    // The output itself is not logged: it can quote the question and the evidence.
+    log.info({ kind: parsed.failure }, '[answer-question] unreadable choice — escalating');
     return {
       outcome: 'escalate',
       reason: 'invalid_choice',
@@ -274,8 +259,10 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
       decisionText: `選択肢にない回答だったため人に回す。\n${evidenceText}`,
       evidence,
       usedKnowledge,
+      invalidChoice: invalidChoiceOf(parsed.failure, raw),
     };
   }
+  const { selections } = parsed;
   const chosen = selections.map(
     (s) => `${s.questionId}: ${s.selectedKey}${s.reason ? `（${s.reason}）` : ''}`,
   );

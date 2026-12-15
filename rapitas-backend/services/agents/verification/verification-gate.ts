@@ -22,6 +22,7 @@ import { parseSpecArray } from '../../../utils/common/spec-array';
 import { submitConcern } from '../../memory/concern-backlog-service';
 import { blockTaskForVerification } from './verification-gate-block';
 import { resolvePreferredBaseBranch } from '../../task/task-resolver';
+import { findReusableGatePass } from '../../workflow/verification-gate-reuse';
 
 const log = createLogger('agents:verification-gate');
 
@@ -69,6 +70,8 @@ export interface GateOutcome {
    * `verificationCrashResult`.
    */
   verdict: 'pass' | 'fail' | 'unknown';
+  /** Run id of the earlier passing run adopted instead of re-running the checks. */
+  reusedFromRunId?: string;
 }
 
 /** Tooling failures cannot establish correctness or justify code-repair retries. */
@@ -197,16 +200,21 @@ export async function runVerificationGate(
   // (task 511: that table is empty for the autonomous pipeline) — see
   // resolvePreferredBaseBranch's doc comment.
   const preferredBaseBranch = await resolvePreferredBaseBranch(taskId);
-  const result = await runAutomatedVerification(worktreePath, {
-    planContent,
-    tamperAllowlist,
-    requireTests,
-    preferredBaseBranch,
-    taskId,
-  }).catch((err): VerificationResult => {
-    log.error({ err, taskId }, 'Automated verification crashed — blocking gate');
-    return verificationCrashResult();
-  });
+  // NOTE: Same lint/typecheck/tests ran up to three times per verify round on
+  // unchanged code (task 1829). Only a passing run on an identical fingerprint is adopted.
+  const reused = await findReusableGatePass(taskId, worktreePath, planContent, tamperAllowlist);
+  const result =
+    reused?.result ??
+    (await runAutomatedVerification(worktreePath, {
+      planContent,
+      tamperAllowlist,
+      requireTests,
+      preferredBaseBranch,
+      taskId,
+    }).catch((err): VerificationResult => {
+      log.error({ err, taskId }, 'Automated verification crashed — blocking gate');
+      return verificationCrashResult();
+    }));
 
   // Report pre-existing / indeterminate failures as concerns before the gate
   // verdict is applied. Runs regardless of ok/NG so concerns are filed even
@@ -215,8 +223,16 @@ export async function runVerificationGate(
   await reportIndeterminateTriage(taskId, result);
 
   if (result.ok) {
-    log.info({ taskId, summary: result.summary }, 'Automated verification passed');
-    return { ok: true, result, verdict: result.verdict };
+    log.info(
+      { taskId, summary: result.summary, reusedFrom: reused?.runId },
+      'Automated verification passed',
+    );
+    return {
+      ok: true,
+      result,
+      verdict: result.verdict,
+      ...(reused ? { reusedFromRunId: reused.runId } : {}),
+    };
   }
 
   await blockTaskForVerification(taskId, result, sessionId);

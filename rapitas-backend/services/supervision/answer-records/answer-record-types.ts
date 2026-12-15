@@ -115,3 +115,89 @@ export interface AnswerRecord {
   /** Why each of {@link unknownFields} is unknown. */
   unknownReasons: Record<string, UnknownReason>;
 }
+
+// ---------------------------------------------------------------------------
+// Mid-run questions to ラピ (task 1605). Stored under the same capability with
+// the key `ask:<askId>`, so the answer records of 1603 read them as well. Kept
+// apart from ANSWER_CAUSES: an ask is not a pause and no transition carries it.
+// ---------------------------------------------------------------------------
+
+/** Key prefix of a mid-run question record. */
+export const ASK_RAPI_KEY_PREFIX = 'ask:';
+
+/** Where one mid-run question ended; `pending` only until it is settled. */
+export const ASK_RAPI_OUTCOMES = [
+  'pending',
+  'answered',
+  'refused',
+  'timed_out',
+  'unavailable',
+] as const;
+export type AskRapiOutcome = (typeof ASK_RAPI_OUTCOMES)[number];
+
+/** Why a mid-run question was not answered (eligibility, answer check, deadline, failure). */
+export const ASK_RAPI_REASONS = [
+  'unparseable',
+  'kind_not_delegable',
+  'kind_disabled',
+  'cause_not_allowed',
+  'no_recommendation',
+  'flagged_option',
+  'needs_human',
+  'excluded',
+  'theme_paused',
+  'stopping',
+  'revision_route',
+  'schema',
+  'protected_path',
+  'new_dependency',
+  'review_override',
+  'irreversible',
+  'undecided',
+  'not_implementer_phase',
+  'no_running_execution',
+  'ask_limit_reached',
+  'model_unavailable',
+  'lessons_unavailable',
+  'evidence_unavailable',
+  'no_options_block',
+  'invalid_choice',
+  'answer_incomplete',
+  'answer_invalid_choice',
+  'task_state_changed',
+  'deadline_passed',
+  'record_failed',
+  'state_unreadable',
+] as const;
+export type AskRapiReason = (typeof ASK_RAPI_REASONS)[number];
+
+/** One mid-run question to ラピ and how it ended. */
+export interface AskRapiRecord {
+  version: 1;
+  kind: 'ask_rapi';
+  /** `ask:<askId>`. */
+  key: string;
+  taskId: number;
+  /** The running `AgentExecution` the question came from; null when none was running. */
+  executionId: number | null;
+  /** 1-based order among the questions of the execution (refusals included). */
+  askIndex: number;
+  askedAt: string;
+  deadlineAt: string;
+  /** Null while pending. */
+  finishedAt: string | null;
+  questionSha256: string;
+  questionKind: string | null;
+  category: RecordCategory | null;
+  /** The questions with `selectedKey` filled when answered; null when unreadable. */
+  questions: AnswerRecordQuestion[] | null;
+  outcome: AskRapiOutcome;
+  reason: AskRapiReason | null;
+  answeredBy: 'rapi';
+  /** ラピ's decision text with its evidence; null unless answered. */
+  answerText: string | null;
+  /** Every choice equals the recommendation; null unless answered. */
+  matchedRecommendation: boolean | null;
+  /** Largest transition id of the task when asked: where the outcome window starts. */
+  lastTransitionIdAtAsk: number | null;
+}

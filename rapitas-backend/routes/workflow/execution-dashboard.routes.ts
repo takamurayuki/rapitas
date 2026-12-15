@@ -20,7 +20,7 @@ import {
   FREQUENT_FAILURE_THRESHOLD,
 } from '../../services/workflow/execution-dashboard-service';
 import { isValidEntityId } from '../../utils/common/id-validation';
-
+import { NOT_RECORD_ONLY } from '../../services/workflow/record-only-causes';
 const log = createLogger('routes:execution-dashboard');
 
 /** Upper bound on tasks returned by the list endpoint — see plan.md エッジケースの方針. */
@@ -166,7 +166,7 @@ export const executionDashboardRoutes = new Elysia({ prefix: '/workflow' })
           Promise.all(
             taskIds.map((taskId) =>
               prisma.workflowTransition.findFirst({
-                where: { taskId },
+                where: { taskId, ...NOT_RECORD_ONLY },
                 orderBy: { createdAt: 'desc' },
                 select: { cause: true },
               }),

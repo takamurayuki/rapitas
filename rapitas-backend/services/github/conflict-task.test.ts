@@ -17,6 +17,7 @@ interface PriorTask {
 let mockPrior: PriorTask | null = null;
 const calls = { findFirst: 0, update: 0, create: 0 };
 let lastUpdateData: Record<string, unknown> | null = null;
+let lastCreateData: Record<string, unknown> | null = null;
 
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -46,8 +47,9 @@ mock.module('../../config/database', () => ({
         lastUpdateData = data;
         return Promise.resolve({ id: mockPrior?.id ?? -1 });
       },
-      create: () => {
+      create: ({ data }: { data: Record<string, unknown> }) => {
         calls.create += 1;
+        lastCreateData = data;
         return Promise.resolve({ id: 999 });
       },
     },
@@ -64,6 +66,7 @@ function reset(prior: PriorTask | null) {
   calls.update = 0;
   calls.create = 0;
   lastUpdateData = null;
+  lastCreateData = null;
   remoteBranchCheckResult = 'abc123\trefs/heads/feat/x-t1';
 }
 
@@ -131,5 +134,44 @@ describe('fileConflictResolutionTask — ブランチ存在確認ガード', () 
     const r = await fileConflictResolutionTask(PR, '/cwd', 1);
     expect(calls.create).toBe(0);
     expect(r).toEqual({ taskId: null, created: false });
+  });
+});
+
+describe('fileConflictResolutionTask — push 後は CI を待たずに終える指示', () => {
+  test('create の指示に CI を待たず終える旨が入る', async () => {
+    reset(null);
+    await fileConflictResolutionTask(PR, '/cwd', 1);
+    const description = String(lastCreateData?.description);
+    expect(description).toContain('CI の結果は待たず');
+    expect(description).toContain('auto-merge-watcher');
+    expect(description).toContain('sleep');
+    expect(description).toContain('gh pr view');
+    expect(String(lastCreateData?.constraints)).toContain('CI の結果を待たずに終える');
+  });
+
+  test('再キューの指示にも同文言が入る', async () => {
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    reset({ id: 335, status: 'done', completedAt: old });
+    await fileConflictResolutionTask(PR, '/cwd', 1);
+    const description = String(lastUpdateData?.description);
+    expect(description).toContain('CI の結果は待たず');
+    expect(String(lastUpdateData?.constraints)).toContain('CI の結果を待たずに終える');
+  });
+
+  test('手元確認を省かせない文言を含む', async () => {
+    reset(null);
+    await fileConflictResolutionTask(PR, '/cwd', 1);
+    const description = String(lastCreateData?.description);
+    expect(description).toContain('型検査');
+    expect(description).toContain('直接 import するテスト');
+  });
+
+  test('完了条件が push 基準である', async () => {
+    reset(null);
+    await fileConflictResolutionTask(PR, '/cwd', 1);
+    const criteria = String(lastCreateData?.acceptanceCriteria);
+    expect(criteria).not.toContain('DIRTY から解放');
+    expect(criteria).not.toContain('競合状態（DIRTY）から解放');
+    expect(criteria).toContain('push 済み');
   });
 });

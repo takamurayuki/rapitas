@@ -10,6 +10,7 @@ import { orchestrator } from '../core/orchestrator-instance';
 import type { AgentExecutionWithExtras } from '../../types/agent-execution-types';
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('agent-execution-service');
 
@@ -47,15 +48,11 @@ export async function getLatestExecution(
   prisma: PrismaClient,
   taskId: number,
 ): Promise<AgentExecutionWithExtras | null> {
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  if (!ofTask) return null;
   return await prisma.agentExecution.findFirst({
-    where: {
-      ...NOT_REVIEW_COST_ROW,
-      session: {
-        config: {
-          taskId: taskId,
-        },
-      },
-    },
+    where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
     orderBy: { startedAt: 'desc' },
     include: {
       agentConfig: true,
@@ -95,17 +92,13 @@ export async function getExecutingTasks(prisma: PrismaClient): Promise<AgentExec
  * @throws {Error} When no execution is found for the task
  */
 export async function resetExecutionState(prisma: PrismaClient, taskId: number): Promise<void> {
-  const latestExecution = await prisma.agentExecution.findFirst({
-    where: {
-      ...NOT_REVIEW_COST_ROW,
-      session: {
-        config: {
-          taskId: taskId,
-        },
-      },
-    },
-    orderBy: { startedAt: 'desc' },
-  });
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  const latestExecution = ofTask
+    ? await prisma.agentExecution.findFirst({
+        where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+        orderBy: { startedAt: 'desc' },
+      })
+    : null;
 
   if (!latestExecution) {
     throw new Error('リセット対象の実行が見つかりません');

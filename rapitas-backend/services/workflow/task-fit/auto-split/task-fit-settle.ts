@@ -7,6 +7,7 @@
  * and the criteria rewrite stay with research-criteria-review.ts, which passes
  * them in as hooks.
  */
+import { CONFLICT_TASK_EXEMPT_REASON } from '../../../github/conflict-task-identity';
 import { judgeTaskFit, type TaskFit } from '../task-fit';
 import { taskFitQuestions, type TaskFitQuestions } from '../task-fit-question';
 import {
@@ -58,6 +59,32 @@ export async function recordTaskFitJudgement(
     ...(decision?.keepReason
       ? { keepReason: decision.keepReason, keepReasonText: decision.keepReasonText }
       : {}),
+    ...(unresolvedDecisions.length > 0 ? { unresolvedDecisions } : {}),
+  });
+}
+
+/**
+ * Record a task left out of the size check (#1856), apart from passed and
+ * unjudged ones so they can be counted.
+ *
+ * @param taskId - Task id / タスクID
+ * @param fit - The report, or null when unreadable / 申告（読めなければ null）
+ * @param unresolvedDecisions - Design decisions left without a recommendation / 未解決の判断
+ */
+export async function recordTaskFitExempt(
+  taskId: number,
+  fit: TaskFit | null,
+  unresolvedDecisions: string[] = [],
+): Promise<void> {
+  await recordTaskFit(taskId, TASK_FIT_CAUSES.judged, {
+    stage: 'research',
+    result: 'exempt',
+    reasons: [CONFLICT_TASK_EXEMPT_REASON],
+    plannedFileCount: fit?.plannedFiles.length ?? null,
+    kinds: fit?.kinds ?? [],
+    openDecisionCount: fit?.openDecisions.length ?? 0,
+    splitProposal: null,
+    metrics: null,
     ...(unresolvedDecisions.length > 0 ? { unresolvedDecisions } : {}),
   });
 }

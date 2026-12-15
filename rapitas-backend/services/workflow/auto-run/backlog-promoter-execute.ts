@@ -20,6 +20,7 @@ import {
 import { isLogConcernStillRecurring, fragmentFromLogConcernTitle } from './log-concern-recurrence';
 import { isSelfDetectConcernStillRelevant } from './self-detect-relevance';
 import { retireIfRejected } from './concern-promotion-guard';
+import { retireConcernIfLocationGone } from './concern-location-staleness';
 import { listIdeas, markIdeaAsUsed } from '../../memory/idea-box-service';
 import { concernNeedsPlanForProtectedPath } from '../../memory/concern-task-spec';
 import { createTask } from '../../task/task-mutations';
@@ -152,6 +153,7 @@ export async function promoteConcern(
         return false;
       }
     }
+    if (full && (await retireConcernIfLocationGone(themeId, full))) return false;
     const taskId = await convertConcernToTask(concern.id);
     if (!taskId) return false;
     await markAutoCreated(taskId);

@@ -13,7 +13,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { recordTransition, type TransitionActor } from './transition-recorder';
-import { writeBlockedTask } from './blocked-task-write';
+import { blockTaskOrRecordReason, resolveHoldCause } from './blocked-write-support';
 import type { WorkflowAdvanceResult } from './workflow-types';
 import type { JuryRunSeen } from './jury-review-run';
 import { capFindingsForStorage } from '../agents/verification/review-findings';
@@ -73,37 +73,52 @@ export async function applyFallbackFail(p: {
   const { markLatestExecutionFailed } = await import('./publish/mark-latest-execution-failed');
   await markLatestExecutionFailed(taskId, reason);
   let phaseStatus = currentWfStatus as WorkflowAdvanceResult['status'];
+  const row = {
+    actor,
+    phase: 'verify',
+    sessionId,
+    metadata: {
+      severity: review.severity,
+      reasons: review.reasons.slice(0, 5),
+      findings: capFindingsForStorage(review.findings),
+    },
+    invariantViolation: true,
+    invariantMessage: reason,
+  };
   if (repair.bounced && repair.newStatus) {
     phaseStatus = repair.newStatus as WorkflowAdvanceResult['status'];
     log.warn(
       { taskId, attempt: repair.attempt, severity: review.severity },
       '[WorkflowCLIExecutor] Adversarial review FAILED on the epilogue path — bounced to implementer',
     );
+    if (!repair.cutoffRecorded) {
+      await recordTransition({
+        taskId,
+        fromStatus: currentWfStatus,
+        toStatus: phaseStatus,
+        cause: 'adversarial_review_failed',
+        ...row,
+        metadata: { ...row.metadata, source: 'cli_epilogue' },
+      }).catch(() => {});
+    }
   } else {
-    await writeBlockedTask(prisma, taskId).catch(() => {});
+    // NOTE: `source` stays 'cli_epilogue' — the same value readers see on bounce rows.
+    await blockTaskOrRecordReason(
+      prisma,
+      {
+        taskId,
+        ...(await resolveHoldCause(taskId, repair.cutoffRecorded, 'adversarial_review_failed')),
+        ...row,
+        reason: reason || '差分レビューが不合格のため停止しました',
+        source: 'cli_epilogue',
+        rowStatus: { fromStatus: currentWfStatus, toStatus: phaseStatus },
+      },
+      log,
+    );
     log.warn(
       { taskId, severity: review.severity },
       '[WorkflowCLIExecutor] Adversarial review FAILED on the epilogue path and repairs exhausted — blocked',
     );
-  }
-  if (!repair.cutoffRecorded) {
-    await recordTransition({
-      taskId,
-      fromStatus: currentWfStatus,
-      toStatus: phaseStatus,
-      actor,
-      cause: 'adversarial_review_failed',
-      phase: 'verify',
-      sessionId,
-      metadata: {
-        severity: review.severity,
-        reasons: review.reasons.slice(0, 5),
-        findings: capFindingsForStorage(review.findings),
-        source: 'cli_epilogue',
-      },
-      invariantViolation: true,
-      invariantMessage: reason,
-    }).catch(() => {});
   }
   await complete('stopped', phaseStatus);
   return { result: { stop: true, phaseStatus }, seen: seen('stopped') };

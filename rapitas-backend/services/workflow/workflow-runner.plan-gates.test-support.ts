@@ -10,7 +10,7 @@ import { mock } from 'bun:test';
 /** Transitions the plan-hold gates recorded during the current test. */
 export const recordedTransitions: Array<{ cause: string; metadata: Record<string, unknown> }> = [];
 
-/** The question the runner must never raise by itself. */
+/** The question the runner raises for a conflicting plan (task 1870). */
 export const raiseDecisionQuestionMock = mock(() => Promise.resolve(true));
 
 /** The growth gate passes without content, so no plan baseline is recorded. */

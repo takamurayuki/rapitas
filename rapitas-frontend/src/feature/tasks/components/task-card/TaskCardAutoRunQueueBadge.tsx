@@ -8,14 +8,18 @@
  * hold still open), vs. eligible and simply waiting behind other tasks
  * (task.autoRunQueued). A third state, waiting for CI (task.autoRunAwaitingCi),
  * takes precedence over both, and a CI repair hold (task.autoRunCiRepairHold)
- * over all of them. Renders nothing while an agent is actually
+ * over all of them. Verified work being delivered (task.publicationStage) comes
+ * right after the repair hold. Renders nothing while an agent is actually
  * executing — the existing running badge/spin-border already covers that,
  * and this badge must never duplicate it.
  */
-import { Layers3, CircleArrowRight, ClockArrowUp, SquarePause } from 'lucide-react';
+import { Layers3, SquarePause } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { Task } from '@/types';
-import { useElapsedTime } from '@/hooks/common/useElapsedTime';
+import { resolvePostVerifyDisplay } from '@/types/verify-delivery';
+import { isCardStage } from '@/types/verify-stage.types';
+import TaskCardPublicationStageBadge from './TaskCardPublicationStageBadge';
+import TaskCardNextUpWaitBadge from './TaskCardNextUpWaitBadge';
 
 interface TaskCardAutoRunQueueBadgeProps {
   task: Task;
@@ -24,8 +28,8 @@ interface TaskCardAutoRunQueueBadgeProps {
 }
 
 /**
- * Renders the "held for a CI repair", "awaiting CI", "next up" or "queued"
- * auto-run badge for a task card, or nothing when none applies.
+ * Renders the "held for a CI repair", "final checks", "awaiting CI", "next up"
+ * or "queued" auto-run badge for a task card, or nothing when none applies.
  *
  * @param task - Task carrying autoRunCurrent/autoRunQueued (server-computed). / 対象タスク
  * @param isExecuting - Whether an agent is currently running on this task. / 実行中か
@@ -42,19 +46,13 @@ export default function TaskCardAutoRunQueueBadge({
   // slot is "waiting its turn", not "about to start" — showing 次に着手 for
   // 30〜65 minutes made it look stuck (2026-11-25).
   const waitingForSlot = Boolean(task.autoRunCurrent && task.autoRunWaitingForSlot);
-  const nextUpActive =
-    Boolean(task.autoRunCurrent) && !isExecuting && !waitingForSlot && !awaitingCi && !repairHold;
-  // task.updatedAt approximates "since the last real progress" — the same
-  // timestamp this session's supervisor kept checking by hand to tell a
-  // stuck overlap-guard hold apart from normal dispatch latency.
-  const waitingElapsed = useElapsedTime(nextUpActive ? task.updatedAt : null, nextUpActive);
 
   if (isExecuting) return null;
 
   if (repairHold) {
     return (
       <span
-        className="inline-flex min-w-0 items-center gap-1 rounded-full border border-amber-300 dark:border-amber-600 px-1.5 py-0.5 text-amber-700 dark:text-amber-300"
+        className="inline-flex min-w-0 items-center gap-1 rounded-full border border-zinc-300 dark:border-zinc-600 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300"
         title={tAutoRun('ciRepairHold.cardTooltip')}
       >
         <SquarePause className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -65,41 +63,39 @@ export default function TaskCardAutoRunQueueBadge({
     );
   }
 
-  if (awaitingCi) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-300"
-        title={tAutoRun('awaitingCi.cardTooltip')}
-      >
-        <ClockArrowUp className="w-3 h-3" aria-hidden="true" />
-        {tAutoRun('awaitingCi.card')}
-      </span>
-    );
-  }
-
-  if (waitingForSlot) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 shrink-0 rounded-full border border-zinc-200 dark:border-zinc-700 px-1.5 py-0.5 text-zinc-500 dark:text-zinc-400"
-        title={t('taskCard.autoRunWaitingForSlotTooltip')}
-      >
-        <Layers3 className="w-3 h-3" aria-hidden="true" />
-        {t('taskCard.autoRunQueued')}
-      </span>
+  // Ahead of the queue badges: the work after the diff review has one coarse word,
+  // read from the verify-delivery table. A missing or unreadable record still gives
+  // one (PR 準備中) while a publication runs, so the card is never wordless.
+  const afterReview = resolvePostVerifyDisplay({
+    postVerify: task.postVerify,
+    cardStage: isCardStage(task.publicationStage) ? task.publicationStage : null,
+    awaitingCi,
+    workflowStatus: task.workflowStatus,
+    taskStatus: task.status,
+  });
+  if (afterReview && afterReview !== 'done') {
+    // NOTE: A CI wait never reads as 「次に着手」 (it holds no slot); only a running step does.
+    return task.autoRunCurrent && isCardStage(task.publicationStage) ? (
+      <TaskCardNextUpWaitBadge reason={task.autoRunWaitReason ?? null} stage={afterReview} />
+    ) : (
+      <TaskCardPublicationStageBadge state={afterReview} />
     );
   }
 
   if (task.autoRunCurrent) {
-    return (
-      <span
-        className="inline-flex items-center gap-1 shrink-0 rounded-full border border-zinc-300 dark:border-zinc-600 px-1.5 py-0.5 font-medium text-zinc-600 dark:text-zinc-300"
-        title={t('taskCard.autoRunNextUpTooltip')}
-      >
-        <CircleArrowRight className="w-3 h-3" aria-hidden="true" />
-        {t('taskCard.autoRunNextUp')}
-        {waitingElapsed && <span>{waitingElapsed}</span>}
-      </span>
-    );
+    // NOTE: the old waiting-for-slot / bare 「次に着手」 branches are folded into
+    // the reason badge, which also says what else the pick may wait for (2026-12-06).
+    const reason =
+      task.autoRunWaitReason ??
+      (waitingForSlot
+        ? { kind: 'slot_full' as const, blockingTaskIds: [], since: null, needsAction: false }
+        : null);
+    // NOTE: A task that waits for an answer or an approval already reads as waiting
+    // (amber card, see useTaskCard); a 「次に着手」 badge beside it, often with
+    // 「理由不明」, only added noise (user decision, 2026-12-08).
+    const awaitingAnswer = task.workflowStatus === 'awaiting_question' && task.status !== 'done';
+    if (awaitingAnswer || reason?.kind === 'awaiting_approval') return null;
+    return <TaskCardNextUpWaitBadge reason={reason} />;
   }
 
   if (task.autoRunQueued) {

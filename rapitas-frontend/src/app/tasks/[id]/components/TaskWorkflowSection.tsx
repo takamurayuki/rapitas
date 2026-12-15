@@ -19,7 +19,8 @@ import { useWorkflowDisabledToggle } from '../hooks/useWorkflowDisabledToggle';
 import { useBlockedCauseLabel } from '../hooks/useBlockedCauseLabel';
 import { useCriticRejection } from '../hooks/useCriticRejection';
 import CriticRejectionBanner from './workflow-section/CriticRejectionBanner';
-import CiRepairHoldBanner from './workflow-section/CiRepairHoldBanner';
+import CiRepairRoundPanel from './workflow-section/CiRepairRoundPanel';
+import ProtectedPrApprovalBanner from './workflow-section/ProtectedPrApprovalBanner';
 import WorkflowModeChip from './workflow-section/WorkflowModeChip';
 
 // Statuses where a worktree is likely to exist — DryRunPanel is not shown
@@ -76,6 +77,8 @@ export default function TaskWorkflowSection({
 
   // Reported by the viewer, which owns the files fetch (task 1688).
   const [verifyReview, setVerifyReview] = useState<VerifyReviewState | null>(null);
+  const [postVerify, setPostVerify] = useState<string | null>(null);
+  const [hasVerifyStop, setHasVerifyStop] = useState(false);
 
   // Compute the *effective* auto-approve state by OR-ing the task-level flag
   // with the global UserSettings entries — matches the backend rule in
@@ -141,6 +144,7 @@ export default function TaskWorkflowSection({
               workflowMode={task?.workflowMode}
               blockedCause={isBlocked ? blockedCause : undefined}
               verifyReview={verifyReview}
+              {...{ postVerify, hasVerifyStop, taskStatus: task?.status }}
             />
             {/* Loading spinner lives on the left so the right chips end flush
                 with the card padding (matching the title's left inset). */}
@@ -231,7 +235,8 @@ export default function TaskWorkflowSection({
         </div>
       </div>
 
-      <CiRepairHoldBanner key={taskId} taskId={taskId} hold={task?.autoRunCiRepairHold} />
+      <CiRepairRoundPanel key={taskId} taskId={taskId} task={task} onTaskUpdated={onTaskUpdated} />
+      <ProtectedPrApprovalBanner key={`pr-approval-${taskId}`} taskId={taskId} />
 
       <WorkflowViewer
         taskId={taskId}
@@ -266,6 +271,7 @@ export default function TaskWorkflowSection({
         criticRejectionPhase={criticRejection?.phase ?? null}
         workflowDisabled={effectiveWorkflowDisabled}
         onVerifyReviewChange={setVerifyReview}
+        {...{ onPostVerifyChange: setPostVerify, onVerifyStopChange: setHasVerifyStop }}
       />
 
       {criticRejection && <CriticRejectionBanner criticRejection={criticRejection} />}

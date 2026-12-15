@@ -13,8 +13,7 @@
  * handler is not moved down: verify-self-repair-resume.ts attributes repair
  * telemetry by the `file-save/verify-commit-pr-gate-blocked` path in the stack.
  */
-import type { PublishBinding } from './workflow-auto-commit-binding';
-import type { AutoCommitPRResult } from './workflow-auto-commit-types';
+import type { AutoCommitPRResult, PublishOptions } from './workflow-auto-commit-types';
 
 /** Commit/PR operations a human override publishes with. */
 export interface OverridePublisher {
@@ -22,7 +21,7 @@ export interface OverridePublisher {
   performAutoCommitAndPR(
     taskId: number,
     verifyContent: string,
-    opts: { binding: PublishBinding },
+    opts: PublishOptions,
   ): Promise<AutoCommitPRResult>;
   /** Whether a step's own error confirms there was nothing to publish. */
   isNoChangeCompletion(p: { errorBlob: string; filesChanged: number | undefined }): boolean;

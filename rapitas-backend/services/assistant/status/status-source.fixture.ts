@@ -8,6 +8,8 @@ import type { ImplementerRun } from '../../workflow/code-change-record/bounce-at
 import type {
   AwaitingApprovalTask,
   CycleEvent,
+  RunningAgent,
+  StatusInquiryRecord,
   StatusSource,
   StatusTask,
   StatusTransition,
@@ -46,6 +48,10 @@ export interface Fixture {
   failImplementerRuns?: boolean;
   awaitingApproval?: AwaitingApprovalTask[];
   failAwaitingApproval?: boolean;
+  runningAgents?: Record<number, RunningAgent>;
+  /** Receives every recorded status inquiry. */
+  inquiries?: StatusInquiryRecord[];
+  failRecordInquiry?: boolean;
 }
 
 export function source(f: Fixture = {}): StatusSource {
@@ -88,6 +94,11 @@ export function source(f: Fixture = {}): StatusSource {
     readCycleEvents: async () => (f.events === undefined ? [] : f.events),
     isOverlapHeld: async (id) => (f.overlapHeld ?? []).includes(id),
     listOpenTasksSince: async () => [],
+    readRunningAgent: async (id) => f.runningAgents?.[id] ?? null,
+    recordStatusInquiry: async (record) => {
+      if (f.failRecordInquiry) throw new Error('db down');
+      f.inquiries?.push(record);
+    },
   };
 }
 

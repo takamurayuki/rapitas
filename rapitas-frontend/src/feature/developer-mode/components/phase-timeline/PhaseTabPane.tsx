@@ -21,6 +21,7 @@ import {
 } from '../execution-log-viewer/useResizableLogHeight';
 
 import { SimpleLogEntryList } from '../simple-log-entry/simple-log-entry';
+import { executionErrorEntry } from './execution-error-entry';
 import {
   ACTIVE_MARK_CLASSES,
   MARK_CLASS,
@@ -30,7 +31,12 @@ import {
 } from './phase-log-search';
 import type { LogScrollControls, LogScrollPosition } from './LogJumpButtons';
 import { fetchExecutionLogLines } from './phase-log-fetch';
-import { buildRunLogLines } from './run-log';
+import {
+  appendMissingLines,
+  buildRunLogLines,
+  reviewDividerLine,
+  useVerifyStageLines,
+} from './run-log';
 
 // Re-exported: callers imported these from this file before the split.
 export { buildSearchMatcher, type SearchOpts } from './phase-log-search';
@@ -59,6 +65,10 @@ export interface PhaseTabPaneProps {
   /** Real-time SSE lines for the CURRENT execution (sliced from its start
    * banner by the parent) — null when this iteration is not live. */
   liveLogLines: string[] | null;
+  /** Set on a verifier iteration, whose post-verify stages follow its log. */
+  verifyTaskId?: number | null;
+  /** The last execution's error, shown as the log's last row. */
+  errorMessage?: string | null;
   /** Receives the pane's scroll actions for the tab-row jump buttons. */
   scrollControlsRef?: React.MutableRefObject<LogScrollControls | null>;
   /** Reports whether the pane is at its top / bottom. */
@@ -74,6 +84,8 @@ export interface PhaseTabPaneProps {
  * @param onMatchCount - Occurrence-count reporter for the header / ヒット数通知
  * @param isLive - Whether this iteration is running / 実行中かどうか
  * @param liveLogLines - Real-time lines while running / ライブログ行
+ * @param verifyTaskId - Task of a verifier iteration / 検証の反復ならタスクID
+ * @param errorMessage - Last execution's error, the log's last row / 最後の実行のエラー
  */
 export function PhaseTabPane({
   iteration,
@@ -84,6 +96,8 @@ export function PhaseTabPane({
   onMatchCount,
   isLive,
   liveLogLines,
+  verifyTaskId = null,
+  errorMessage = null,
   scrollControlsRef,
   onScrollPosition,
 }: PhaseTabPaneProps) {
@@ -167,7 +181,13 @@ export function PhaseTabPane({
     const at = startIdx >= 0 ? startIdx + 1 : 0;
     return [...logs.slice(0, at), `Model: ${iteration.modelName}`, ...logs.slice(at)];
   }, [fetchedLogs, isLive, liveLogLines, iteration.modelName, iteration.runs, t]);
-  const entries = useMemo(() => transformLogsToSimple(rawLogs, tLog), [rawLogs, tLog]);
+  const verifyLines = useVerifyStageLines(verifyTaskId, iteration);
+  const entries = useMemo(() => {
+    const juror = (iteration.runs ?? []).findIndex((run) => run.review);
+    const firstJuror = juror < 0 ? null : reviewDividerLine(iteration.runs, juror, t);
+    const rows = transformLogsToSimple(appendMissingLines(rawLogs, verifyLines, firstJuror), tLog);
+    return errorMessage ? [...rows, executionErrorEntry(errorMessage, t)] : rows;
+  }, [rawLogs, verifyLines, iteration.runs, tLog, errorMessage, t]);
 
   const matcher = useMemo(
     () => buildSearchMatcher(searchQuery, searchOpts),

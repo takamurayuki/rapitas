@@ -10,25 +10,24 @@ import { join } from 'path';
 import { prisma, getProjectRoot } from '../../config';
 import { AgentOrchestrator } from '../../services/agents/agent-orchestrator';
 import { createLogger } from '../../config/logger';
-import { runVerificationGate } from '../../services/agents/verification/verification-gate';
 import { resolveAutomationPolicy } from '../../services/workflow/automation-policy';
 import { resolveCommitCwd } from './commit-cwd';
+import { resolveAutoCommitGitTarget } from '../../services/workflow/publish/auto-commit-git-target';
+import { trackPublication } from '../../services/workflow/publish/publication-activity';
 import { syncHarnessIfDrifted } from '../../services/workflow/harness-drift-sync';
-import type { AutoCommitPRResult } from '../../services/workflow/publish/workflow-auto-commit-types';
-import type { PublishBinding } from '../../services/workflow/publish/workflow-auto-commit-binding';
+import type {
+  AutoCommitPRResult,
+  PublishOptions,
+} from '../../services/workflow/publish/workflow-auto-commit-types';
 import { runLocalSaveStage } from '../../services/workflow/publish/auto-commit-local-save-stage';
 import { runPrCreationStage } from '../../services/workflow/publish/auto-commit-pr-stage';
-import {
-  readHeadRevision,
-  runPreSaveChecks,
-  saveTaskWorkLocally,
-} from './workflow-auto-commit-presave';
+import { runPreSaveChecks, saveTaskWorkLocally } from './workflow-auto-commit-presave';
 import { logAutoCommit, logAutoPR } from './workflow-activity-logger';
 import { countCommitsAhead, isNoChangeCompletion } from './workflow-auto-commit-classify';
 import { pushExistingPrBranch } from './workflow-auto-commit-reuse-push';
+import { runGateStage } from './workflow-auto-commit-gate-stage';
 import { syncAndReverifyBeforePublish } from './workflow-auto-commit-publish-guard';
 import {
-  recordGateStop,
   recordPreSaveStop,
   recordPublishGuardStop,
 } from '../../services/workflow/publish/verification-stop-record';
@@ -36,6 +35,12 @@ import {
   PUBLICATION_CANCELLED_ERROR,
   publicationAborted,
 } from '../../services/workflow/publication-cancellation-guard';
+import {
+  recordStoppedStage,
+  traceVerifyStage,
+} from '../../services/workflow/verify-stage/stage-recorder';
+import * as ends from '../../services/workflow/verify-stage/stage-ends';
+import { settlePublication } from '../../services/workflow/verify-stage/publication-settle';
 
 const log = createLogger('routes:workflow:auto-commit');
 
@@ -51,13 +56,22 @@ export { countCommitsAhead, isNoChangeCompletion } from './workflow-auto-commit-
  *
  * @param taskId - Task ID that was completed / 完了したタスクID
  * @param verifyContent - Content of verify.md for PR body / PRボディ用verify.mdの内容
- * @param opts.binding - Review-hold override: publish only this worktree + verify.md + diff / 上書きの対象
+ * @param opts - Override binding and outage-wait request (PublishOptions) / 上書きの対象と障害待ち
  * @returns Result object containing outcomes of each step / 各ステップの結果オブジェクト
  */
-export async function performAutoCommitAndPR(
+export function performAutoCommitAndPR(
   taskId: number,
   verifyContent: string,
-  opts: { binding?: PublishBinding } = {},
+  opts: PublishOptions = {},
+): Promise<AutoCommitPRResult> {
+  const run = () => runAutoCommitAndPR(taskId, verifyContent, opts);
+  return trackPublication(taskId, () => settlePublication(taskId, run, isNoChangeCompletion));
+}
+
+async function runAutoCommitAndPR(
+  taskId: number,
+  verifyContent: string,
+  opts: PublishOptions,
 ): Promise<AutoCommitPRResult> {
   const result: AutoCommitPRResult = {};
 
@@ -80,8 +94,10 @@ export async function performAutoCommitAndPR(
 
     // Boundary 1/5 — entry. A stop recorded before this call must not produce a
     // commit or PR at all.
-    if (await publicationAborted(taskId, 'entry'))
+    if (await publicationAborted(taskId, 'entry')) {
+      await recordStoppedStage(taskId, 'pre_save_check', PUBLICATION_CANCELLED_ERROR);
       return { ...result, error: PUBLICATION_CANCELLED_ERROR };
+    }
 
     const task = await prisma.task.findUnique({
       where: { id: taskId },
@@ -116,39 +132,22 @@ export async function performAutoCommitAndPR(
       );
     }
 
-    const latestSession = task.developerModeConfig?.agentSessions?.[0];
-    const branchName = latestSession?.branchName;
-    const targetBranch =
-      ((execConfig as Record<string, unknown> | null)?.targetBranch as string) ||
-      task.theme?.defaultBranch ||
-      'develop';
-
-    // CRITICAL: git commit / push / PR commands MUST run inside the
-    // per-task worktree, not the dev project root. Earlier code passed
-    // `workingDirectory` (project root) to all git commands, which:
-    //   - committed against whatever branch was checked out at the root
-    //   - never touched the agent's actual changes (those live in the
-    //     worktree on the task branch)
-    //   - silently produced "no diff" or no-op commits
-    // Fall back to `workingDirectory` only when no worktree exists, so
-    // callers that already work without isolation keep functioning.
-    const gitCwd = latestSession?.worktreePath || workingDirectory;
-    if (latestSession?.worktreePath) {
-      log.info(
-        { taskId, worktreePath: latestSession.worktreePath, branchName },
-        '[Workflow] Running git operations inside per-task worktree',
-      );
-    } else {
-      log.warn(
-        { taskId, workingDirectory, branchName },
-        '[Workflow] No worktree on session — git operations will run on the dev project root (NOT isolated)',
-      );
-    }
+    const { latestSession, branchName, targetBranch, gitCwd } = resolveAutoCommitGitTarget({
+      taskId,
+      task,
+      execConfig,
+      workingDirectory,
+    });
 
     // Ordering (2026-09-13): pre-save checks → local save on the task branch →
     // base sync → gate on the synced code → push/PR only after the gate passes.
     // The merge needs a clean tree; a failed gate keeps commit + diagnosis.
-    const preSave = await runPreSaveChecks({ taskId, gitCwd, preferredBaseBranch: targetBranch });
+    const preSave = await traceVerifyStage(
+      taskId,
+      'pre_save_check',
+      () => runPreSaveChecks({ taskId, gitCwd, preferredBaseBranch: targetBranch }),
+      ends.preSaveEnd,
+    );
     result.preSaveResult = preSave.record;
     if (!preSave.ok) {
       log.error({ taskId, summary: preSave.summary }, '[Workflow] Pre-save check failed');
@@ -159,64 +158,47 @@ export async function performAutoCommitAndPR(
 
     const orchestrator = AgentOrchestrator.getInstance(prisma);
     if (autoCommit) {
-      const stopped = await runLocalSaveStage({
-        taskId,
-        taskTitle: task.title,
-        orchestrator,
-        gitCwd,
-        branchName,
-        targetBranch,
-        binding: opts.binding,
-        result,
-        deps: { saveTaskWorkLocally, logAutoCommit },
-      });
+      const save = () =>
+        runLocalSaveStage({
+          taskId,
+          taskTitle: task.title,
+          orchestrator,
+          gitCwd,
+          branchName,
+          targetBranch,
+          binding: opts.binding,
+          result,
+          deps: { saveTaskWorkLocally, logAutoCommit },
+        });
+      const stopped = await traceVerifyStage(taskId, 'local_commit', save, ends.localSaveEnd);
       if (stopped) return stopped;
     }
 
     // Harness drift remediation (2026-09-13, tasks 901/905): a branch cut before
     // the runtime harness holds as UNVERIFIED; merge origin/<base> in (the tree
     // is committed now, so the merge can land). Never a pass by itself.
-    const harnessSync = await syncHarnessIfDrifted({
+    const harness = { taskId, gitCwd, baseBranch: targetBranch, sessionId: latestSession?.id };
+    const harnessSync = await traceVerifyStage(
       taskId,
-      gitCwd,
-      baseBranch: targetBranch,
-      sessionId: latestSession?.id,
-    }).catch((err): null => {
+      'harness_sync',
+      () => syncHarnessIfDrifted(harness),
+      ends.harnessSyncEnd,
+    ).catch((err): null => {
       log.warn({ err, taskId }, '[Workflow] harness sync threw — leaving the gate to decide');
       return null;
     });
     if (harnessSync) result.harnessSyncResult = harnessSync;
 
-    // Automated verification gate — do NOT auto-commit/PR if the agent
-    // introduced new lint/type errors. Mirrors the post-execution-review gate so
-    // BOTH auto-PR paths are protected (closes the verify.md-triggered gap).
-    const gate = await runVerificationGate(taskId, gitCwd, latestSession?.id);
-    result.verdict = gate.verdict;
-    if (!gate.ok) {
-      // The local commit above is kept on the task branch together with this
-      // diagnosis; nothing is pushed or published.
-      log.error(
-        { taskId, summary: gate.result?.summary, savedCommit: result.autoCommitResult?.hash },
-        '[Workflow] Automated verification failed — holding the local commit, no push/PR',
-      );
-      const error = `自動検証に失敗しました（${gate.result?.summary ?? 'lint/型エラー'}）。ローカルコミットは保持し、push/PR を中止してタスクをブロックしました。`;
-      await recordGateStop(taskId, gate, error);
-      return {
-        ...result,
-        verificationBlocked: true,
-        verificationUnverifiable: gate.result?.unverifiable === true || gate.result === null,
-        error,
-      };
-    }
-
-    // The revision the gate verified. Publication must ship exactly this HEAD
-    // (or a re-verified one) — see workflow-auto-commit-publish-guard.ts.
-    result.verifiedRevision = await readHeadRevision(gitCwd);
+    const gated = await runGateStage({ taskId, gitCwd, sessionId: latestSession?.id, result });
+    if (gated) return gated;
 
     // Boundary 3/5 — the verification gate above runs lint/type/tests and can
     // take minutes; a stop during it must not fall through into push/PR.
-    if (await publicationAborted(taskId, 'after_verification_gate'))
+    if (await publicationAborted(taskId, 'after_verification_gate')) {
+      if (autoCreatePR && result.autoCommitResult?.success)
+        await recordStoppedStage(taskId, 'base_sync', PUBLICATION_CANCELLED_ERROR);
       return { ...result, error: PUBLICATION_CANCELLED_ERROR };
+    }
 
     // Pre-PR base sync (task 573 A) + re-verification of the final code when
     // the merge moved HEAD. Runs BEFORE the PR-creation lock — the aux
@@ -228,8 +210,9 @@ export async function performAutoCommitAndPR(
         gitCwd,
         baseBranch: targetBranch,
         sessionId: latestSession?.id,
-        verifiedRevision: result.verifiedRevision,
+        verifiedRevision: result.verifiedRevision ?? null,
         verdict: result.verdict ?? 'fail',
+        branchName: branchName ?? result.autoCommitResult.branch,
       });
       result.baseSyncResult = guard.baseSync;
       result.verifiedRevision = guard.verifiedRevision;
@@ -254,17 +237,29 @@ export async function performAutoCommitAndPR(
       };
     }
     if (autoCreatePR && result.autoCommitResult?.success) {
-      const stopped = await runPrCreationStage({
-        taskId,
-        task,
-        verifyContent,
-        orchestrator,
-        gitCwd,
-        branchName,
-        targetBranch,
-        result,
-        deps: { countCommitsAhead, isNoChangeCompletion, pushExistingPrBranch, logAutoPR },
-      });
+      const pushToOpenPr = (cwd: string, branch: string) =>
+        traceVerifyStage(taskId, 'push', () => pushExistingPrBranch(cwd, branch), ends.pushEnd);
+      const publish = async () =>
+        await runPrCreationStage({
+          taskId,
+          task,
+          verifyContent,
+          orchestrator,
+          gitCwd,
+          branchName,
+          targetBranch,
+          result,
+          outageWait: opts.outageWait,
+          deps: {
+            countCommitsAhead,
+            isNoChangeCompletion,
+            pushExistingPrBranch: pushToOpenPr,
+            logAutoPR,
+          },
+        });
+      const stopped = await traceVerifyStage(taskId, 'pr_creation', publish, (early) =>
+        ends.prCreationEnd(early, result, isNoChangeCompletion),
+      );
       if (stopped) return stopped;
     }
 

@@ -25,11 +25,13 @@ import { countEscalatedBlocked } from '../../blocked-task-escalation';
 import { broadcastAutoRunUpdateImpl } from '../auto-run-lifecycle';
 import { recordTransition } from '../../transition-recorder';
 import { hasDecisionParkedWork } from '../parallel/decision-wait';
+import { detachedPostSaveTaskIds } from '../../verify-post-save-wait';
 
 const log = createLogger('theme-auto-run-scheduler');
 
 /**
- * Tasks the head selection never picks this tick: blocked ones, and ones
+ * Tasks the head selection never picks this tick: blocked ones, ones still
+ * publishing after a post-save release (task 1803), and ones
  * halted by the iteration budget (task 881) — a halt carries a haltReason but
  * is NOT necessarily 'blocked' (an automatic budget decision, distinct from
  * the blocked-task lifecycle). No resume-condition evaluation here:
@@ -48,7 +50,12 @@ export async function collectHeadSkipIds(prisma: PrismaClient, themeId: number):
     where: { themeId, haltReason: { not: null } },
     select: { id: true },
   });
-  return [...blockedTasks.map((t) => t.id), ...haltedTasks.map((t) => t.id)];
+  // Task 1803: a task whose released run is still publishing must not be started again.
+  return [
+    ...blockedTasks.map((t) => t.id),
+    ...haltedTasks.map((t) => t.id),
+    ...detachedPostSaveTaskIds(),
+  ];
 }
 
 /**

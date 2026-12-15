@@ -6,6 +6,7 @@
  * Split out of use-roadmap so the hook stays under the file-size limit.
  */
 import { API_BASE_URL } from '@/utils/api';
+import { reportProposalOutcome } from '../proposal-outcome-request';
 import type { Committed, Draft } from './roadmap.types';
 
 /**
@@ -30,5 +31,11 @@ export async function postRoadmapCommit(draft: Draft): Promise<Committed> {
     }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as Committed;
+  const made = (await res.json()) as Committed;
+  // Not awaited: the adoption is judged by the server from what it stored.
+  // A partly failed commit (failedAfter set) is not an adoption of the plan.
+  if (draft.proposalId && made.failedAfter === null && made.taskIds?.length) {
+    void reportProposalOutcome(draft.proposalId, 'adopted', made.taskIds);
+  }
+  return made;
 }

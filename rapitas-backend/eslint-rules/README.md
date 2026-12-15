@@ -12,6 +12,7 @@
 | `no-raw-prisma-insensitive.mjs` | `no-raw-prisma-insensitive` | Prisma クエリ内の生 `mode: 'insensitive'` を禁止。SQLite は非サポートのため `getInsensitiveMode()` を使う必要がある |
 | `no-icon-collision.mjs` | `no-icon-collision` | `lucide-react` アイコンの ICON_POLICY 違反を検知（`warn`）。既知衝突グリフ（`KNOWN_COLLISIONS`、現在は空）と所有グリフの許可パス外使用（`Lightbulb` など）を報告する |
 | `no-unguarded-task-delete.mjs` | `no-unguarded-task-delete` | `<obj>.task.delete` / `deleteMany` を削除の集約点 `services/task/task-deletion.ts` 以外で書くことを禁止（`error`）。保護フラグ・worktree 掃除・ゴミ箱コピー・計測値退避を飛ばさないため |
+| `no-direct-blocked-write.mjs` | `no-direct-blocked-write` | `<obj>.task` の書き込みに `status: 'blocked'` を入れること（同じファイル内の変数・そのプロパティ参照・enum を経由する場合を含む。追跡は `no-direct-blocked-write-trace.mjs`）と、削除した `writeBlockedTask` の利用を、集約関数 `services/workflow/blocked-task-write.ts` 以外で禁止（`error`）。停止理由の行が残らないブロックを作らないため |
 | `require-validated-id-param.mjs` | `require-validated-id-param` | パスパラメータを検証せずに `parseInt` / `Number` / `+` で数値化することを禁止（`error`）。`parseInt` は途中までの数字を返すため別の行を指してしまう |
 | `prefer-test-each-for-similar.mjs` | `prefer-test-each-for-similar` | 同じ describe 内で長い共通接頭辞を持つ `it` / `test` を `test.each` にまとめるよう促す（テストファイルのみ、`warn`） |
 | `no-unscoped-pr-number-lookup.mjs` | `no-unscoped-pr-number-lookup` | `gitHubPullRequest` クエリの `where` で `integrationId` を伴わない `prNumber` 単独指定を禁止（リポジトリ間PR取り違え防止）。正典 `services/github/pr-lookup.ts` のみ除外 |

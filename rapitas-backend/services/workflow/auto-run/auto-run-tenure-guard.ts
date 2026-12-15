@@ -3,8 +3,8 @@
  *
  * The hang backstop of the auto-run scheduler's advance step: a task that has been the theme's
  * current task longer than MAX_TASK_WALL_MS is force-stopped and skipped — unless it is waiting
- * for a user answer, held by the overlap/calendar guard, waiting for CI, parked with an exhausted
- * merge, or still making progress. Split out of auto-run-active-decision.ts (file-size limit).
+ * for a user answer, held by the overlap/calendar guard or a restart wait, waiting for CI, parked
+ * with an exhausted merge, or still making progress. Split out of auto-run-active-decision.ts (file-size limit).
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
@@ -34,6 +34,7 @@ import {
   backendBootAt,
   clampToBackendBoot,
 } from './resume-tenure';
+import { clampToRestartHold, isWaitingOnRestart } from './restart-wait-exemption';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -78,6 +79,7 @@ export async function applyTenureWall(
   }
   // Time the backend was down is not time the task was hung — see clampToBackendBoot.
   tenureStart = clampToBackendBoot(tenureStart, backendBootAt());
+  tenureStart = clampToRestartHold(currentTaskId, tenureStart);
   const tenureMs = Date.now() - tenureStart;
   if (lastRunAt && tenureMs >= MAX_TASK_WALL_MS) {
     if (await isAwaitingUserAnswer(prisma, currentTaskId)) {
@@ -108,6 +110,13 @@ export async function applyTenureWall(
     if (heldBy) {
       log.info(
         `[ThemeAutoRunScheduler] Task ${currentTaskId} over tenure wall but held by ${heldBy} — deferring hang backstop (theme ${themeId})`,
+      );
+      return true;
+    }
+    // Task 1780: dispatch is stopped for a restart and nothing of this task is running.
+    if (await isWaitingOnRestart(prisma, currentTaskId)) {
+      log.info(
+        `[ThemeAutoRunScheduler] Task ${currentTaskId} over tenure wall but waiting on a restart wait — deferring hang backstop (theme ${themeId})`,
       );
       return true;
     }

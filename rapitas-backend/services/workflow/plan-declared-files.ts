@@ -66,6 +66,24 @@ function toPathToken(raw: string): string | null {
 }
 
 /**
+ * Whether a plan has a changed-files section at all, so "declares no file" can
+ * be told from "says nothing about files". Same headings and fence handling as
+ * extractPlanDeclaredFiles; non-goal headings do not count.
+ *
+ * @param planContent - plan.md text. / plan.md の内容
+ * @returns True when a declaration heading exists. / 変更予定ファイルの節があれば true
+ */
+export function hasPlanDeclaredSection(planContent: string): boolean {
+  return planContent
+    .replace(FENCED_BLOCK_RE, '')
+    .split(/\r?\n/)
+    .some((line) => {
+      const heading = HEADING_RE.exec(line);
+      return heading !== null && isDeclarationHeading(heading[2]);
+    });
+}
+
+/**
  * Collect the paths a plan declares it will change.
  *
  * A declaration section starts at a `#`–`####` heading whose title contains one

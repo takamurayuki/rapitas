@@ -81,7 +81,7 @@ export async function blockCiRepairRound(
   // Lost the updatedAt CAS: another path rewrote the task. block re-reads the row, so retry once.
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      await d.block?.(taskId);
+      await d.block?.(taskId, `CI修正を公開できなかったため停止しました（${result.outcome}）`);
       break;
     } catch (err) {
       log.warn({ err, taskId, attempt }, '[ci-repair-publish] could not write blocked');

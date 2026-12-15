@@ -5,9 +5,10 @@
  * opponent, an open auto-PR or an unfinished prerequisite — gives its theme slot
  * back (head and companion alike), and its queue item stays `queued` with a
  * parked mark. Before the fix the runner only re-queued the item, so the slot
- * stayed taken. Holds that cannot tell when they end, and CI repair items, keep
- * the legacy re-queue. The task row is never written (the fake has no `task`
- * model, so a write would throw).
+ * stayed taken. Holds that cannot tell when they end keep the legacy re-queue. CI
+ * repair items park like any other (task 1877). A prerequisite refusal never
+ * spends a retry (task 1785). The task row is never written (the fake has no
+ * `task` model, so a write would throw).
  */
 import { describe, expect, test } from 'bun:test';
 import type { PrismaClient } from '../../generated/prisma-postgres';
@@ -214,15 +215,8 @@ describe('settleHeldOrFailedAdvance — the legacy re-queue stays where a park c
     expect(run(db).currentTaskId).toBe(99);
   });
 
-  test('a CI repair item (priority 60) is never parked', async () => {
-    const { db, settle, writes } = setup({ head: 20, item: { priority: 60 } });
-    await settle(recheckHeld, queueItem(60));
-    expect(writes[0]?.status).toBe('queued');
-    expect(run(db).currentTaskId).toBe(20);
-  });
-
-  test('an item carrying other state in result (repair continuation) is never parked', async () => {
-    const carried = JSON.stringify({ ciRepairContinuation: { phase: 'implement' } });
+  test('an item carrying unknown state in result is never parked', async () => {
+    const carried = JSON.stringify({ repairResume: {} });
     const { db, settle } = setup({ head: 20, item: { result: carried } });
     await settle(recheckHeld);
     expect(db.items[0]!.result).toBe(carried);
@@ -258,5 +252,91 @@ describe('settleHeldOrFailedAdvance — the legacy re-queue stays where a park c
   test('a successful advance is not handled here', async () => {
     const { settle } = setup({ head: 20 });
     expect(await settle({ success: true, role: 'implementer', status: 'in_progress' })).toBe(false);
+  });
+});
+
+describe('settleHeldOrFailedAdvance — a held CI repair gives its slot back (task 1877)', () => {
+  test.each([
+    ['priority 60', { priority: 60 }, 60],
+    [
+      'CI 修正の受付',
+      { priority: 60, result: JSON.stringify({ ciRepairAdmission: { transitionId: 1 } }) },
+      60,
+    ],
+    ['譲りの印', { result: JSON.stringify({ ciRepairYield: { repairItemId: 1 } }) }, 50],
+    ['継続の印', { result: JSON.stringify({ ciRepairContinuation: { transitionId: 1 } }) }, 50],
+  ])('%s: parks on a re-check hold, keeping the stored state', async (_name, item, priority) => {
+    const { db, settle, writes } = setup({ head: 20, item });
+    expect(await settle(recheckHeld, queueItem(priority))).toBe(true);
+    expect(writes).toEqual([]);
+    expect(parseParkResult(db.items[0]!.result)?.kind).toBe('recheck');
+    const before = 'result' in item ? JSON.parse(item.result as string) : {};
+    expect(JSON.parse(db.items[0]!.result!)).toMatchObject(before);
+    expect(run(db).currentTaskId).toBeNull();
+  });
+});
+
+describe('settleHeldOrFailedAdvance — a prerequisite refusal never spends a retry', () => {
+  const refused: WorkflowAdvanceResult = {
+    success: false,
+    role: 'implementer',
+    status: 'plan_approved',
+    error: '前提タスクが未完了',
+    holdKind: 'dependency',
+  };
+  const admission = JSON.stringify({ ciRepairAdmission: { transitionId: 1, attempt: 1 } });
+
+  test.each([
+    ['priority 60', { priority: 60 }, 60],
+    ['CI 修正の受付', { priority: 60, result: admission }, 60],
+    ['譲りの印', { result: JSON.stringify({ ciRepairYield: { repairItemId: 1 } }) }, 50],
+    ['継続の印', { result: JSON.stringify({ ciRepairContinuation: { transitionId: 1 } }) }, 50],
+  ])('%s: parks, keeping the stored state', async (_name, item, priority) => {
+    const { db, settle, retries } = setup({ head: 20, item });
+    expect(await settle(refused, queueItem(priority))).toBe(true);
+    expect(retries).toEqual([]);
+    expect(parseParkResult(db.items[0]!.result)?.kind).toBe('dependency');
+    const before = 'result' in item ? JSON.parse(item.result as string) : {};
+    expect(JSON.parse(db.items[0]!.result!)).toMatchObject(before);
+    expect(run(db).currentTaskId).toBeNull();
+  });
+
+  test.each([
+    ['themeId の無い項目', { themeId: null }],
+    ['別のキーを持つ項目', { result: JSON.stringify({ repairResume: {} }) }],
+  ])('%s: re-queued without a mark or a retry', async (_name, item) => {
+    const { db, settle, writes, retries, events } = setup({ head: 20, item });
+    expect(await settle(refused)).toBe(true);
+    expect(retries).toEqual([]);
+    expect(writes).toEqual([{ status: 'queued', extra: { currentPhase: 'plan_approved' } }]);
+    expect(events).toEqual(['execution_requeued']);
+    expect(isParkedResult(db.items[0]!.result)).toBe(false);
+  });
+
+  test('a task that holds no slot: re-queued, the other head is left alone', async () => {
+    const { db, settle, retries } = setup({ head: 99 });
+    expect(await settle(refused)).toBe(true);
+    expect(retries).toEqual([]);
+    expect(run(db).currentTaskId).toBe(99);
+  });
+
+  test('an unreadable item row still spends no retry', async () => {
+    const { db, settle, writes, retries } = setup({ head: 20 });
+    (db.prisma.workflowQueueItem as { findFirst: unknown }).findFirst = async () => {
+      throw new Error('db down');
+    };
+    expect(await settle(refused)).toBe(true);
+    expect(retries).toEqual([]);
+    expect(writes[0]?.status).toBe('queued');
+  });
+
+  test('settling the same refusal twice parks once', async () => {
+    const { db, settle, retries } = setup({ head: 20 });
+    await settle(refused);
+    const parked = db.items[0]!.result;
+    expect(await settle(refused)).toBe(true);
+    expect(retries).toEqual([]);
+    expect(db.items[0]!.result).toBe(parked);
+    expect(db.transitions).toHaveLength(1);
   });
 });

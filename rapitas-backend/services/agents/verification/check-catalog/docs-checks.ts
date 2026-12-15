@@ -62,18 +62,22 @@ export function docsOnlyCheck(allChanged: string[]): VerificationCheck | null {
  * Every test the plan and criteria mention, unsafe mentions included: a name
  * that cannot be resolved still forbids the exemption.
  *
- * NOTE: Without plan content the answer is "unknown", not "none": the input
- * cannot tell a missing plan from a failed read, so no exemption is granted.
+ * NOTE: Without plan content the answer is "unknown", not "none", unless the
+ * caller confirmed the plan is absent (task 1728). An empty string is an
+ * existing plan row, so it stays "unknown" even then.
  *
  * @param planContent - Plan body, undefined when it could not be obtained / 計画本文
  * @param criteria - Acceptance criteria / 完了条件
+ * @param planConfirmedAbsent - True only when no plan was confirmed to exist / 計画が無いと確認済み
  * @returns The mentions, or null when it cannot be told / 名指し。確かめられない場合は null
  */
 export function namedTestMentions(
   planContent: string | null | undefined,
   criteria: readonly string[] | undefined,
+  planConfirmedAbsent = false,
 ): readonly string[] | null {
-  if (!planContent) return null;
+  const absent = planConfirmedAbsent && (planContent === null || planContent === undefined);
+  if (!planContent && !absent) return null;
   const { names, rejected } = scanNamedTests([planContent, ...(criteria ?? [])]);
   return [...names, ...rejected];
 }
@@ -116,6 +120,35 @@ export async function docsOnlyChecks(
   if (!mark) return [];
   const proof = docsNoNamedTestsCheck(allChanged, namedTests);
   return [mark, ...(proof ? [proof] : []), await docsStyleCheck(workdir, allChanged)];
+}
+
+/**
+ * The changed Markdown CI's style step would read: `*.md` only (CI lists
+ * `git ls-files '*.md'`, case-sensitive) and never docs/archive/.
+ *
+ * @param allChanged - Every changed path / 全変更パス
+ * @returns Normalized paths of the documents to check / 検査対象の文書
+ */
+export function styleCheckedDocs(allChanged: string[]): string[] {
+  return allChanged.map(norm).filter((f) => f.endsWith('.md') && !EXEMPT_RE.test(f));
+}
+
+/**
+ * docs-style for a change that carries code as well as Markdown. The
+ * documentation-only path owns the check when every file is a doc, so this
+ * stays empty there and the check is never reported twice (task 1876).
+ *
+ * @param workdir - Worktree root / worktree ルート
+ * @param allChanged - Every changed path / 全変更パス
+ * @returns One docs-style check, or none when no checked Markdown changed or the change is docs-only / 検査結果
+ */
+export async function mixedDocsStyleChecks(
+  workdir: string,
+  allChanged: string[],
+): Promise<VerificationCheck[]> {
+  if (isDocsOnlyChange(allChanged)) return [];
+  const docs = styleCheckedDocs(allChanged);
+  return docs.length ? [await docsStyleCheck(workdir, docs)] : [];
 }
 
 /**

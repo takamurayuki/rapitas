@@ -111,12 +111,16 @@ describe('一度判定した後の変化は次の判定に現れる', () => {
     expect((await judge(taskId)).haltReason).toBe('budget_cost_exceeded');
   });
 
-  test('既存行の startedAt の更新で時間の予算を超える', async () => {
+  test('既存行の executionTimeMs の更新で時間の予算を超える', async () => {
     const { taskId, sessionId } = await newTask();
-    const run = await addRun(sessionId, { startedAt: ago(23) });
-    await addRun(sessionId, { startedAt: ago(10) });
+    const run = await addRun(sessionId, { startedAt: ago(30) });
+    const done = { status: 'completed', completedAt: ago(1), executionTimeMs: 23 * HOUR };
+    await raw.agentExecution.update({ where: { id: run.id }, data: done });
     expect((await judge(taskId)).shouldHalt).toBe(false);
-    await raw.agentExecution.update({ where: { id: run.id }, data: { startedAt: ago(30) } });
+    await raw.agentExecution.update({
+      where: { id: run.id },
+      data: { executionTimeMs: 24 * HOUR },
+    });
     expect((await judge(taskId)).haltReason).toBe('budget_time_exceeded');
   });
 
@@ -142,7 +146,6 @@ describe('一度判定した後の変化は次の判定に現れる', () => {
   test('データが同じでも時間が経過すれば超過する', async () => {
     const { taskId, sessionId } = await newTask();
     await addRun(sessionId, { startedAt: ago(23) });
-    await addRun(sessionId, { startedAt: ago(1) });
     expect((await judge(taskId)).shouldHalt).toBe(false);
     expect((await judge(taskId, NOW + 2 * HOUR)).haltReason).toBe('budget_time_exceeded');
   });
@@ -223,8 +226,51 @@ describe('行の数え方は変更前と同じ', () => {
       spentUsd: 0,
       lifetimeSpentUsd: 0,
       attemptsInWindow: 0,
-      executionStartsMs: [],
+      timedRows: [],
     });
+  });
+});
+
+describe('時間の軸の配線', () => {
+  /** 再開して実行中の行: 区間の記録が無ければ 1h、あれば 1h + 23h。 */
+  async function resumedRun() {
+    const { taskId, sessionId } = await newTask();
+    const run = await addRun(sessionId, { startedAt: ago(63) });
+    await raw.agentExecution.update({
+      where: { id: run.id },
+      data: { status: 'running', executionTimeMs: HOUR, heartbeatAt: ago(0) },
+    });
+    return { taskId, executionId: run.id };
+  }
+
+  test('区間の記録が停止判定まで届く', async () => {
+    const { taskId, executionId } = await resumedRun();
+    expect((await judge(taskId)).shouldHalt).toBe(false);
+    await raw.activityLog.create({
+      data: {
+        taskId,
+        action: 'agent_execution.segment_started',
+        metadata: JSON.stringify({
+          executionId,
+          segmentStartMs: ago(23).getTime(),
+          carriedMs: HOUR,
+          baseMs: HOUR,
+        }),
+      },
+    });
+    expect((await judge(taskId)).haltReason).toBe('budget_time_exceeded');
+  });
+
+  test('上限値が予算未満なら区間を読まない', async () => {
+    const { taskId, sessionId } = await newTask();
+    await addRun(sessionId, { startedAt: ago(2) });
+    takeOperations();
+    await resolveIterationBudgetForTask(taskId, GUARDS, NOW);
+    await settleNotices();
+    const segmentReads = takeOperations().filter(
+      (o) => o.model === 'ActivityLog' && JSON.stringify(o.args).includes('segment_started'),
+    );
+    expect(segmentReads).toHaveLength(0);
   });
 });
 

@@ -69,8 +69,14 @@ export async function resolveThemeSlot(prisma: unknown, taskId: number): Promise
   }
 }
 
-/** Whether the task's next phase is the implementer. */
-async function isNextRoleImplementer(prisma: unknown, taskId: number): Promise<boolean> {
+/**
+ * Whether the task's next phase is the implementer.
+ *
+ * @param prisma - Prisma client / Prismaクライアント
+ * @param taskId - Task / タスクID
+ * @returns True when the implementer comes next / 次が実装なら true
+ */
+export async function isNextRoleImplementer(prisma: unknown, taskId: number): Promise<boolean> {
   const db = prisma as { task: { findUnique: FindUnique } };
   const task = await db.task.findUnique({
     where: { id: taskId },
@@ -112,8 +118,8 @@ export async function isAwaitingThemeSlot(prisma: unknown, taskId: number): Prom
 }
 
 /**
- * Number of queue items matching `where` that only wait for a theme slot.
- * Returns 0 when the lookup fails, so a limit is never under-reported.
+ * Number of queue items matching `where` that only wait for a theme slot or,
+ * without a slot of their own, for a prerequisite (task 1785). Returns 0 when the lookup fails, so a limit is never under-reported.
  *
  * @param prisma - Prisma client / Prismaクライアント
  * @param where - WorkflowQueueItem filter (queued items) / 待機項目の条件
@@ -123,9 +129,18 @@ export async function countAwaitingThemeSlotItems(prisma: unknown, where: object
   try {
     const db = prisma as SlotClient;
     const items = await db.workflowQueueItem?.findMany?.({ where, select: { taskId: true } });
+    // Dynamic: dependency-wait imports this module.
+    const { isIdleDependencyWait } = await import('./dependency-wait');
     let count = 0;
     for (const item of items ?? []) {
-      if (await isAwaitingThemeSlot(prisma, item.taskId)) count++;
+      // One `||` so an item waiting on both is counted once. A failed dependency read counts the
+      // item as active (the safe side) without discarding the rest of the tally.
+      if (
+        (await isAwaitingThemeSlot(prisma, item.taskId)) ||
+        (await isIdleDependencyWait(prisma, item.taskId).catch(() => false))
+      ) {
+        count++;
+      }
     }
     return count;
   } catch {

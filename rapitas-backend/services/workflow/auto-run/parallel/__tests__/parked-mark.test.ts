@@ -172,3 +172,37 @@ describe('decision (task 1595): a selected task waiting on a human gives its slo
     expect(isParkStillHeld(decision, { now: NOW, decisionPending })).toBe(held);
   });
 });
+
+describe('isParkableResult — CI repair state (task 1785)', () => {
+  test.each(['ciRepairAdmission', 'ciRepairYield', 'ciRepairContinuation'])(
+    '%s may stay beside a dependency, recheck or overlap mark only',
+    (key) => {
+      const stored = JSON.stringify({ [key]: {}, ciRepairBoundaryPhase: 'plan_approved' });
+      for (const kind of ['dependency', 'recheck', 'overlap'] as const) {
+        expect(isParkableResult(stored, kind)).toBe(true);
+      }
+      expect(isParkableResult(stored)).toBe(false);
+      for (const kind of ['approval', 'decision', 'operator'] as const) {
+        expect(isParkableResult(stored, kind)).toBe(false);
+      }
+    },
+  );
+
+  test.each([
+    ['ciRepairAdmission', true],
+    ['ciRepairContinuation', true],
+    ['ciRepairYield', false],
+  ])('%s: slotReturned stamped %p when parked', (key, stamped) => {
+    const raw = buildParkResult(mark({}), { [key]: { transitionId: 1 } });
+    expect(JSON.parse(raw)[key]).toEqual(
+      stamped ? { transitionId: 1, slotReturned: true } : { transitionId: 1 },
+    );
+  });
+
+  test('other keys and unreadable values stay unparkable even for a dependency', () => {
+    expect(isParkableResult(JSON.stringify({ repairResume: {} }), 'dependency')).toBe(false);
+    expect(isParkableResult('not json', 'dependency')).toBe(false);
+    expect(isParkableResult('{}', 'dependency')).toBe(false);
+    expect(isParkableResult(null, 'dependency')).toBe(true);
+  });
+});

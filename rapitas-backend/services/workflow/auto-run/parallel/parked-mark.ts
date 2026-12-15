@@ -33,6 +33,22 @@ export const PARK_RESULT_PREFIX = '{"parked":';
  */
 const CARRIED_KEYS: ReadonlyArray<string> = ['ciRepairBoundaryPhase'];
 
+/**
+ * Keys a CI repair park may also keep, so the same repair round resumes (task 1785;
+ * overlap waits since task 1877). Every reader of these keys skips a parked item.
+ */
+const CI_REPAIR_CARRIED_KEYS: ReadonlyArray<string> = [
+  'ciRepairAdmission',
+  'ciRepairYield',
+  'ciRepairContinuation',
+];
+
+/** Waits that end without a human, so a CI repair may sit them out. */
+const CI_REPAIR_PARK_KINDS: ReadonlyArray<ParkKind> = ['dependency', 'recheck', 'overlap'];
+
+/** Repair entries stamped when parked: the item gave its slot back (task 1877). */
+const SLOT_RETURNING_KEYS: ReadonlyArray<string> = ['ciRepairAdmission', 'ciRepairContinuation'];
+
 /** Facts needed to decide when the wait ends. */
 export interface ParkMark {
   kind: ParkKind;
@@ -95,12 +111,18 @@ export function carriedResultKeys(result: string | null | undefined): Record<str
  * Whether a mark may be written over this result without losing state.
  *
  * @param result - WorkflowQueueItem.result / 保存値
+ * @param kind - Kind of the mark to be written; dependency and overlap waits also keep CI repair
+ *   state / 印の種類
  * @returns True for null, or an object holding only `parked` and carried keys / park 可なら true
  */
-export function isParkableResult(result: string | null): boolean {
+export function isParkableResult(result: string | null, kind?: ParkKind): boolean {
   if (result === null) return true;
   const keys = Object.keys(resultObject(result) ?? {});
-  return keys.length > 0 && keys.every((k) => k === 'parked' || CARRIED_KEYS.includes(k));
+  const allowed =
+    kind && CI_REPAIR_PARK_KINDS.includes(kind)
+      ? [...CARRIED_KEYS, ...CI_REPAIR_CARRIED_KEYS]
+      : CARRIED_KEYS;
+  return keys.length > 0 && keys.every((k) => k === 'parked' || allowed.includes(k));
 }
 
 /**
@@ -113,6 +135,11 @@ export function isParkableResult(result: string | null): boolean {
 export function buildParkResult(mark: ParkMark, carried: Record<string, unknown> = {}): string {
   const rest = { ...carried };
   delete rest.parked;
+  for (const key of SLOT_RETURNING_KEYS) {
+    const entry = rest[key];
+    // Written here so it survives whichever path later clears the mark.
+    if (entry && typeof entry === 'object') rest[key] = { ...entry, slotReturned: true };
+  }
   // `parked` must stay the first key: readers match PARK_RESULT_PREFIX.
   return JSON.stringify({ parked: mark, ...rest });
 }

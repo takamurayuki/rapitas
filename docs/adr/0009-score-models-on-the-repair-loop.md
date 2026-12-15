@@ -150,3 +150,14 @@ refuted/undetermined by the verifier seat) do not escalate.
 A `verify-claim tests-not-run` rejection whose `verify.md` has no row marked as
 failed or partial that shows a work failure does not escalate either: it says no
 test run was measured, not that the work failed.
+
+## Addendum (2026-12-04): the implementer escalates on measurements only
+
+The preceding addendum's rule — a bounce classified as a capability gap raises
+the floor — is superseded for the implementer (task 1757). The classification
+reads prose, and any unrecognised wording counted as a capability gap. The
+implementer now starts on standard and moves to premium only on recorded
+verification results (`services/workflow/implementer-escalation.ts`); its
+queue retries and risk verdict no longer raise it either. The bounce counts
+stay in the routing record (`details.repairCauses`) for audit. Other roles'
+floors are unchanged.

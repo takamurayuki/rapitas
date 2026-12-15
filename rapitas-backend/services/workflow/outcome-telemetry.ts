@@ -11,6 +11,8 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { appendEvent } from '../memory/timeline';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
+import { recordIdeationCalibration } from './outcome-ideation-calibration';
 
 const log = createLogger('workflow:outcome-telemetry');
 
@@ -40,12 +42,17 @@ const MIN_SAMPLES = 3;
  * @returns Model name, or null / モデル名（無ければ null）
  */
 export async function findOutcomeModel(taskId: number): Promise<string | null> {
-  const exec = await prisma.agentExecution
-    .findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
-      orderBy: { createdAt: 'desc' },
-      select: { modelName: true },
-    })
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const exec = await taskExecutionFilter(prisma, taskId)
+    .then((ofTask) =>
+      ofTask
+        ? prisma.agentExecution.findFirst({
+            where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+            orderBy: { createdAt: 'desc' },
+            select: { modelName: true },
+          })
+        : null,
+    )
     .catch(() => null);
   return exec?.modelName ?? null;
 }
@@ -227,61 +234,6 @@ export async function readWorkflowArtifacts(taskId: number): Promise<string[]> {
     ),
   );
   return bodies.filter((b): b is string => !!b?.trim());
-}
-
-/**
- * Record the ideation-vs-execution calibration event for a backlog-promoted
- * task: what the origin concern/idea PREDICTED (priority, confidence) against
- * what actually HAPPENED. No-op when the task has no backlog origin.
- *
- * @param taskId - Terminal task. / 終了タスク
- * @param finalStatus - Terminal status. / 最終状態
- * @param firstTrySuccess - Completed without repair bounces. / 一発成功か
- * @param troubleCount - Repair/bounce transition count. / 修復回数
- */
-async function recordIdeationCalibration(
-  taskId: number,
-  finalStatus: string,
-  firstTrySuccess: boolean,
-  troubleCount: number,
-): Promise<void> {
-  const origin = await prisma.knowledgeEntry
-    .findFirst({
-      where: {
-        OR: [
-          { sourceType: 'concern', sourceId: `task_${taskId}` },
-          { sourceType: 'idea_box', sourceId: `used_task_${taskId}` },
-        ],
-      },
-      select: { id: true, sourceType: true, confidence: true, tags: true },
-    })
-    .catch(() => null);
-  if (!origin) return;
-
-  const task = await prisma.task
-    .findUnique({ where: { id: taskId }, select: { priority: true, themeId: true } })
-    .catch(() => null);
-
-  await appendEvent({
-    eventType: 'ideation_calibration',
-    actorType: 'system',
-    payload: {
-      taskId,
-      themeId: task?.themeId ?? null,
-      origin: origin.sourceType === 'concern' ? 'concern' : 'idea',
-      entryId: origin.id,
-      predictedPriority: task?.priority ?? null,
-      predictedConfidence: origin.confidence,
-      realizedStatus: finalStatus,
-      firstTrySuccess,
-      troubleCount,
-    },
-    correlationId: `task_${taskId}`,
-  });
-  log.info(
-    { taskId, origin: origin.sourceType, entryId: origin.id, finalStatus, firstTrySuccess },
-    '[telemetry] Ideation calibration recorded',
-  );
 }
 
 /**

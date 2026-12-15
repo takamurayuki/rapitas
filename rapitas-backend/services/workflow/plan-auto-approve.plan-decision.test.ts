@@ -21,13 +21,9 @@ let aiReply = '{"conflicts": []}';
 const sendAIMessage = mock(async () => ({ content: aiReply, tokensUsed: 1 }));
 mock.module('../../utils/ai-client', () => aiClientStub({ sendAIMessage }));
 
-const questions: string[] = [];
 mock.module('./workflow-file-utils', () => ({
   readWorkflowFile: async () => null,
-  writeWorkflowFile: async (_taskId: number, type: string, content: string) => {
-    if (type === 'question') questions.push(content);
-    return content;
-  },
+  writeWorkflowFile: async (_taskId: number, _type: string, content: string) => content,
 }));
 mock.module('../communication/notification-service', () => ({
   notifyIntakeQuestionPending: async () => null,
@@ -68,7 +64,6 @@ function replyWithConflict(kind: string, planQuote: string): void {
 
 beforeEach(() => {
   db.reset();
-  questions.length = 0;
   sendAIMessage.mockClear();
   aiReply = '{"conflicts": []}';
 });
@@ -84,8 +79,8 @@ describe('a plan contradicting an operator decision', () => {
       expect(result.autoApproved).toBe(false);
       expect(result.newStatus).toBe('awaiting_question');
       expect(db.state.task.workflowStatus).toBe('awaiting_question');
-      expect(questions[0]).toContain(planQuote);
-      expect(questions[0]).toContain(DECISION_QUOTE);
+      expect(db.state.questions[0]).toContain(planQuote);
+      expect(db.state.questions[0]).toContain(DECISION_QUOTE);
       expect(causes()).toContain('plan_decision_checked');
       expect(causes()).toContain('plan_decision_conflict_question');
       expect(causes()).not.toContain('auto_approve_plan');
@@ -124,7 +119,7 @@ ${planQuote}
 
     expect(result).toMatchObject({ autoApproved: false, newStatus: 'plan_created' });
     expect(db.state.task.workflowStatus).toBe('plan_created');
-    expect(questions).toHaveLength(0);
+    expect(db.state.questions).toHaveLength(0);
     expect(causes()).not.toContain('plan_decision_conflict_question');
   });
 });
@@ -138,7 +133,7 @@ describe('plans that stay auto-approved', () => {
     expect(result.autoApproved).toBe(true);
     expect(db.state.task.workflowStatus).toBe('plan_approved');
     expect(sendAIMessage).toHaveBeenCalledTimes(1);
-    expect(questions).toHaveLength(0);
+    expect(db.state.questions).toHaveLength(0);
   });
 
   test('a task with no operator decision, without calling the model', async () => {

@@ -5,7 +5,9 @@
  * answered, or the review errored): the evidence-based risk
  * (jury-unavailable-risk.ts) decides between proceeding with the gap recorded
  * (low risk, verdict 'unknown') and parking the task for a human (high risk,
- * verdict 'hold'). Not responsible for writing the hold itself.
+ * verdict 'hold'). Low risk does not proceed while the previous review's
+ * findings are open (unresolved-review-findings.ts): that is a 'hold' which
+ * jury-wait-resume.ts retries. Not responsible for writing the hold itself.
  *
  * NOTE: High risk used to fail CLOSED with a synthetic 'fail', which the
  * callers then bounced to the implementer as "repair this" — for a diff nobody
@@ -17,6 +19,8 @@ import {
   resolveJuryUnavailableRisk,
   type JuryUnavailableRisk,
 } from '../../workflow/jury-unavailable-risk';
+import { JURY_WAIT_LIMIT_MS } from '../../workflow/jury-wait/jury-wait-resume';
+import { readUnresolvedReviewFindings } from './unresolved-review-findings';
 import type { DiffReviewResult, JurorVerdict } from './adversarial-diff-review-verdict';
 
 /** Japanese label for where the high-risk decision came from (shown to the human). */
@@ -31,6 +35,31 @@ const RISK_SOURCE_LABELS: Record<JuryUnavailableRisk['source'], string> = {
 function riskDetail(risk: JuryUnavailableRisk): string {
   const files = risk.files?.length ? `（${risk.files.slice(0, 3).join(', ')}）` : '';
   return `リスクの根拠: ${RISK_SOURCE_LABELS[risk.source]}${files}`;
+}
+
+// An unreadable history counts as open: nothing proves the findings were re-read.
+async function waitWhileFindingsOpen(
+  taskId: number,
+  recorded: DiffReviewResult,
+): Promise<DiffReviewResult> {
+  const prior = await readUnresolvedReviewFindings(taskId);
+  if (prior.state !== 'unresolved' && prior.state !== 'unknown') return recorded;
+  const findings = prior.state === 'unresolved' ? prior.findings : [];
+  const what =
+    prior.state === 'unresolved'
+      ? `直前のレビューが合格にしていません（合格を止める指摘 ${findings.length}件）`
+      : '直前のレビューの記録を確認できません';
+  return {
+    ...recorded,
+    verdict: 'hold',
+    severity: 70,
+    findings,
+    reasons: ['差分レビューが成立せず、直前の指摘を誰も再確認していないため、先へ進めません。'],
+    awaitingHuman: {
+      reason: 'jury_wait_unresolved_findings',
+      detail: `${what}。レビュー役の応答を最長${JURY_WAIT_LIMIT_MS / 60_000}分待って再試行します。`,
+    },
+  };
 }
 
 /** What the review had read before it found itself undecided. */
@@ -50,7 +79,7 @@ export interface UnavailableContext {
  *
  * @param ctx - What the review had already read / 既に読んだ情報
  * @param base - The undecided result (verdict 'unknown') / 未決の結果
- * @returns 'unknown' with the risk recorded, or 'hold' for high risk / 判定
+ * @returns 'unknown' with the risk recorded, or 'hold' (high risk, or open findings) / 判定
  */
 export async function decideUnavailableJury(
   ctx: UnavailableContext,
@@ -80,7 +109,7 @@ export async function decideUnavailableJury(
     ...(ctx.diffFingerprint !== undefined ? { diffFingerprint: ctx.diffFingerprint } : {}),
     unavailableRisk: risk,
   };
-  if (!risk.high) return recorded;
+  if (!risk.high) return waitWhileFindingsOpen(ctx.taskId, recorded);
   return {
     ...recorded,
     verdict: 'hold',

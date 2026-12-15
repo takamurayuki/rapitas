@@ -2,7 +2,8 @@
  * Verification Cache Key
  *
  * Fingerprints a task worktree plus the task's DB-sourced verification inputs
- * so a self-verification run can detect inputs that changed while it ran.
+ * so a self-verification run can detect inputs that changed while it ran and
+ * identify runs on the same code.
  * Moved unchanged out of verification-job-runner.ts to keep that file under
  * the 300-line split threshold; not responsible for running the gate.
  */
@@ -14,6 +15,8 @@ import { createLogger } from '../../config/logger';
 import { requiresTestsForTask } from '../agents/verification/automated-verifier';
 import { resolveAcceptanceCriteria } from '../agents/verification/acceptance-self-check';
 import { readWorkflowFile } from './workflow-file-utils';
+import { isPlanConfirmedAbsent } from './workflow-files/plan-absence';
+import { readReportDeclared } from './report-deliverable/report-declaration';
 import { resolvePreferredBaseBranch } from '../task/task-resolver';
 import { runGitCommand } from '../github/git-exec';
 
@@ -28,6 +31,10 @@ const DEFAULT_MAX_UNTRACKED_FILES = 500;
 export interface VerificationCacheInputs {
   worktreePath: string;
   planContent?: string;
+  /** Set only when the task was confirmed to have no plan (not a failed read). */
+  planConfirmedAbsent?: boolean;
+  /** Set only when the task declares a report: that changes which checks run. */
+  reportDeclared?: boolean;
   acceptanceCriteria?: string[];
   requireTests: boolean;
   preferredBaseBranch?: string | null;
@@ -36,8 +43,10 @@ export interface VerificationCacheInputs {
 
 /**
  * Fingerprint Git content and the supplied task inputs to detect changes
- * during verification. This is not a complete identity for external state
- * and must never authorize reuse of a completed verification result.
+ * during verification. This is not a complete identity for external state:
+ * on its own it only lets a request wait for a run in progress, and reusing a
+ * completed pass additionally requires the environment id to match
+ * (verification-environment.ts).
  * Structured path/content-digest pairs avoid ambiguous binary boundaries.
  *
  * @param inputs - Worktree and task inputs observed for this run.
@@ -121,6 +130,16 @@ export async function computeVerificationCacheKey(
     hash.update(inputs.preferredBaseBranch ?? '');
     hash.update(sep);
     hash.update(inputs.taskText ?? '');
+    // NOTE: Absent and unknown both hash as an empty plan above; this mark makes a
+    // change between them mid-run visible. Added only when true, so other keys keep.
+    if (inputs.planConfirmedAbsent) {
+      hash.update(sep);
+      hash.update('plan-confirmed-absent');
+    }
+    if (inputs.reportDeclared) {
+      hash.update(sep);
+      hash.update('report-declared');
+    }
     return hash.digest('hex');
   } catch (err) {
     log.warn(
@@ -157,11 +176,16 @@ export async function buildCacheInputs(
     }),
   ]);
   if (!taskRow) throw new Error('Verification task inputs are unavailable');
+  // readWorkflowFile answers null for "absent" and "read failed" alike, so ask again.
+  const planConfirmedAbsent = planContent === null && (await isPlanConfirmedAbsent(taskId));
+  const reportDeclared = await readReportDeclared(taskId);
   const taskText = `${taskRow.title}\n${taskRow.description ?? ''}`;
   const acceptanceCriteria = resolveAcceptanceCriteria(taskRow);
   return {
     worktreePath,
     planContent: planContent ?? undefined,
+    ...(planConfirmedAbsent ? { planConfirmedAbsent } : {}),
+    ...(reportDeclared ? { reportDeclared } : {}),
     acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
     requireTests: requiresTestsForTask(taskText),
     preferredBaseBranch,

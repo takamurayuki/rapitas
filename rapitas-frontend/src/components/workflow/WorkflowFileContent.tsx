@@ -6,7 +6,8 @@ import { List, ChevronDown, RefreshCw } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslations } from 'next-intl';
 import type { WorkflowTab } from './workflow-viewer-utils';
-import { MarkdownView } from '../markdown/MarkdownView';
+import WorkflowMarkdownBody from './WorkflowMarkdownBody';
+import { withScenarioTitle } from './scenario-table';
 import { stripRepairFeedback } from './strip-repair-feedback';
 
 /** A heading extracted from markdown for the in-file table of contents. */
@@ -134,7 +135,12 @@ export function WorkflowFileContent({
     () => stripRepairFeedback(activeFile?.content ?? ''),
     [activeFile?.content],
   );
-  const headings = useMemo(() => extractHeadings(displayContent), [displayContent]);
+  // The scenario table is shown under its clearer title (WorkflowMarkdownBody); the TOC follows.
+  const scenarioTitle = t('scenarioTable.title');
+  const headings = useMemo(
+    () => extractHeadings(withScenarioTitle(displayContent, scenarioTitle)),
+    [displayContent, scenarioTitle],
+  );
 
   // The TOC is sticky and vertical, so its height varies with the heading count.
   // Measure it and feed the value into each <h2>'s scroll-margin-top so clicked
@@ -255,7 +261,7 @@ export function WorkflowFileContent({
 
       {/* Markdown body — shared renderer (see MarkdownView); getHeadingId +
           scroll margin wire this viewer's in-file table of contents. */}
-      <MarkdownView
+      <WorkflowMarkdownBody
         content={displayContent}
         getHeadingId={headingId}
         headingScrollMarginTop={scrollMarginTop}

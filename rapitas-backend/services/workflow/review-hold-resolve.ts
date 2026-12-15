@@ -14,7 +14,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
-import { writeBlockedTask } from './blocked-task-write';
+import { blockTaskOrRecordReason, resolveHoldCause } from './blocked-write-support';
 import { readWorkflowFile } from './workflow-file-utils';
 import type { OverrideBinding } from './review-hold-publish';
 import type { OverridePublisher } from './publish/override-publisher';
@@ -26,6 +26,7 @@ import {
   type ReviewHoldDetails,
 } from './review-hold';
 import { readCurrentOverrideTarget, type OverrideTarget } from './review-hold-records';
+import { claimOverridePublish } from './publish/override/override-publish-claim';
 
 const log = createLogger('workflow:review-hold-resolve');
 
@@ -122,16 +123,26 @@ export async function resolveReviewHold(p: {
     return { ok: false, reason: 'criteria_changed_since' };
   }
   const { publisher, ...resolution } = p;
-  if (
-    !(await clearReviewHold({ ...resolution, hold, ...(bound ? { target: bound.target } : {}) }))
-  ) {
-    return { ok: false, reason: 'cas_lost' };
-  }
+  // Claimed BEFORE the hold is cleared: from then on the verifier run's epilogue
+  // could otherwise publish beside this override (task 1845).
+  const claim = bound ? claimOverridePublish(p.taskId) : null;
+  try {
+    if (
+      !(await clearReviewHold({ ...resolution, hold, ...(bound ? { target: bound.target } : {}) }))
+    ) {
+      claim?.cancel();
+      return { ok: false, reason: 'cas_lost' };
+    }
 
-  const verifyContent = (await readWorkflowFile(p.taskId, 'verify').catch(() => null)) ?? '';
-  return bound
-    ? overrideHold(p.taskId, verifyContent, p.resolvedBy, bound, hold, publisher)
-    : acceptHold(p.taskId, hold, verifyContent);
+    const verifyContent = (await readWorkflowFile(p.taskId, 'verify').catch(() => null)) ?? '';
+    return bound
+      ? await overrideHold(p.taskId, verifyContent, p.resolvedBy, bound, hold, publisher)
+      : await acceptHold(p.taskId, hold, verifyContent);
+  } catch (err) {
+    // Nothing after the publication starts can throw here, so no publication owns the mark.
+    claim?.cancel();
+    throw err;
+  }
 }
 
 /**
@@ -171,24 +182,40 @@ async function acceptHold(
   const { markLatestExecutionFailed } = await import('./publish/mark-latest-execution-failed');
   await markLatestExecutionFailed(taskId, reason).catch(() => {});
   const bounced = repair.bounced && !!repair.newStatus;
-  if (!bounced) await writeBlockedTask(prisma, taskId).catch(() => {});
-  if (!repair.cutoffRecorded) {
+  const row = {
+    actor: 'user' as const,
+    phase: 'verify',
+    metadata: {
+      holdReason: hold.reason,
+      severity: hold.severity,
+      reasons: [reason],
+      findings: capFindingsForStorage(hold.findings),
+    },
+    invariantViolation: true,
+    invariantMessage: reason,
+  };
+  // NOTE: `source` stays 'review_hold_accept' — viewpoint-sources reads it off the row.
+  if (!bounced) {
+    await blockTaskOrRecordReason(
+      prisma,
+      {
+        taskId,
+        ...(await resolveHoldCause(taskId, repair.cutoffRecorded, 'adversarial_review_failed')),
+        ...row,
+        reason,
+        source: 'review_hold_accept',
+        rowStatus: { fromStatus: heldAt, toStatus: heldAt },
+      },
+      log,
+    );
+  } else if (!repair.cutoffRecorded) {
     await recordTransition({
       taskId,
       fromStatus: heldAt,
-      toStatus: bounced ? repair.newStatus! : heldAt,
-      actor: 'user',
+      toStatus: repair.newStatus!,
       cause: 'adversarial_review_failed',
-      phase: 'verify',
-      metadata: {
-        source: 'review_hold_accept',
-        holdReason: hold.reason,
-        severity: hold.severity,
-        reasons: [reason],
-        findings: capFindingsForStorage(hold.findings),
-      },
-      invariantViolation: true,
-      invariantMessage: reason,
+      ...row,
+      metadata: { source: 'review_hold_accept', ...row.metadata },
     }).catch(() => {});
   }
   log.info({ taskId, bounced }, '[review-hold] Hold accepted — findings sent to repair');

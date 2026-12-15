@@ -11,6 +11,18 @@ import type { PhaseTabInfo } from './PhaseTabBar';
 
 type Timeline = ReturnType<typeof usePhaseTimeline>;
 
+/** Rounds by code change; a running round has not ended, so it is not counted. */
+function countCodeChanges(phase: Timeline['phases'][number]): PhaseTabInfo['codeChangeCounts'] {
+  if (phase.phaseType !== 'implement') return undefined;
+  const ended = phase.iterations.flatMap((it) =>
+    it.status !== 'running' && it.codeChange ? [it.codeChange] : [],
+  );
+  if (ended.length === 0) return undefined;
+  const counts = { changed: 0, unchanged: 0, unknown: 0 };
+  for (const kind of ended) counts[kind]++;
+  return counts;
+}
+
 /**
  * Full expected tab strip from the planned mode (complexity staging): phases
  * that haven't run yet appear as pending tabs while the task is still active,
@@ -36,6 +48,7 @@ export function buildPhaseTabs(
     phaseType: p.phaseType,
     latestStatus: p.iterations[p.iterations.length - 1]?.status ?? 'completed',
     iterationCount: p.iterations.length,
+    codeChangeCounts: countCodeChanges(p),
   });
   for (const phaseType of expected) {
     const seg = actual.get(phaseType);

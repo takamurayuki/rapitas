@@ -94,6 +94,17 @@ describe('check catalog', () => {
   });
 });
 
+describe('docs-style mapping', () => {
+  test('ci step docs style maps to docs-style', () => {
+    expect(CI_JOB_STEPS['Check Rust Code']!.steps).toContainEqual({
+      step: 'Docs follow the style rules',
+      checkId: 'docs-style',
+      command: 'node scripts/docs/check-docs-style.cjs',
+    });
+    expect(CHECK_CATALOG.find((e) => e.id === 'docs-style')?.selfVerify).toBe(true);
+  });
+});
+
 describe('coverage lookups', () => {
   test('a job whose steps are all self-verified is covered', () => {
     expect(ciCoverageOf('Enforce HACK/FIXME ceilings (ADR-0004)').status).toBe('covered');
@@ -126,6 +137,20 @@ describe('coverage lookups', () => {
     for (const id of ['gitleaks', 'sqlite-compat']) {
       expect(CHECK_CATALOG.find((e) => e.id === id)?.selfVerify).toBe(true);
     }
+  });
+
+  // task 1836: only the pretest:ci registration check of that step runs in self-verify.
+  test('the backend gate suite step maps to unlisted-tests, but only in part', () => {
+    expect(CI_JOB_STEPS['Test Backend']!.steps).toContainEqual({
+      step: 'Run backend gate suite with coverage',
+      checkId: 'unlisted-tests',
+      command: 'bun run test:ci',
+      partial: true,
+    });
+    const backend = ciCoverageOf('Test Backend');
+    expect(backend.status).toBe('partial');
+    expect(backend.uncoveredSteps).toContain('Run backend gate suite with coverage');
+    expect(CHECK_CATALOG.find((e) => e.id === 'unlisted-tests')?.selfVerify).toBe(true);
   });
 
   test('a job outside the table is missing', () => {

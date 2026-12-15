@@ -5,10 +5,16 @@
  * pending past the timeout: report a CI timeout, or — when GitHub says the PR is
  * no longer open — sync the local row instead. It does not read checks or merge.
  */
-import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { readPrState } from './auto-merge-checks';
-import { resolveIntegrationId } from '../github/pr-link';
+import {
+  decidePendingWait,
+  readConflictFiledAt,
+  readPrWaitProbe,
+  type PrWaitProbe,
+} from './auto-merge-pending-probe';
+import { forgetHead, observeHead } from './auto-merge-head-watch';
+import { settleTerminalPr } from './auto-merge/settle-closed-pr';
 import { notify as defaultNotify } from './auto-merge-notify';
 import type { Candidate } from './auto-merge-candidates';
 
@@ -26,37 +32,16 @@ export interface PendingTimeoutDeps {
   now: () => number;
   /** The PR's lifecycle state on GitHub ('open' | 'closed' | 'merged'), or null when unreadable. */
   readPrState: (cwd: string, prNumber: number) => Promise<string | null>;
-  /** Move the task's local PR row off 'open'; `cwd` scopes the row to its repo. */
-  syncLocalState: (
-    taskId: number,
-    prNumber: number,
-    state: 'merged' | 'closed',
-    cwd: string,
-  ) => Promise<void>;
+  /** One GitHub read of state, merge state and head commit date; null when unreadable. */
+  readWaitProbe: (cwd: string, prNumber: number) => Promise<PrWaitProbe | null>;
+  /** Latest conflict-filed time after `since` (epoch ms), or null. */
+  readConflictFiledAt: (taskId: number, since: number) => Promise<number | null>;
+  /** Settle a merged/closed PR (records first, row last); false = stays a candidate. */
+  settle: (c: Candidate, state: 'merged' | 'closed') => Promise<boolean>;
   /** Record a terminal auto-merge outcome (the watcher's `mark`). */
   mark: (taskId: number, cause: string, reason: string) => Promise<void>;
   /** Send a notification. */
   notify: typeof defaultNotify;
-}
-
-async function syncLocalStateInDb(
-  taskId: number,
-  prNumber: number,
-  state: 'merged' | 'closed',
-  cwd: string,
-): Promise<void> {
-  // prNumber is unique only within a repo, so the row is scoped by integration.
-  const integrationId = await resolveIntegrationId(prisma, null, cwd).catch(() => null);
-  if (integrationId == null) {
-    log.warn({ taskId, prNumber, cwd }, '[auto-merge] integration unresolved — local PR row left');
-    return;
-  }
-  await prisma.gitHubPullRequest
-    .updateMany({
-      where: { integrationId, linkedTaskId: taskId, prNumber, state: 'open' },
-      data: { state, lastSyncedAt: new Date() },
-    })
-    .catch((err) => log.warn({ err, taskId, prNumber }, '[auto-merge] local PR state sync failed'));
 }
 
 /**
@@ -82,16 +67,25 @@ export async function handlePendingTimeout(
   const d: PendingTimeoutDeps = {
     now: Date.now,
     readPrState,
-    syncLocalState: syncLocalStateInDb,
+    readWaitProbe: readPrWaitProbe,
+    readConflictFiledAt,
+    settle: (cand, state) => settleTerminalPr(cand, state),
     notify: defaultNotify,
     ...deps,
   };
   const since = (c.waitSince ?? c.completedAt)?.getTime() ?? d.now();
   if (d.now() - since <= PENDING_TIMEOUT_MS) return 'waiting';
 
-  const ghState = await d.readPrState(c.cwd, c.prNumber);
+  // At most one GitHub read per pass past the window: the probe, or — when a caller
+  // injected only readPrState (the legacy contract) — that single read. A failed
+  // probe is not retried through readPrState; it times out as before.
+  const legacy = deps.readPrState !== undefined && deps.readWaitProbe === undefined;
+  const probe = legacy ? null : await d.readWaitProbe(c.cwd, c.prNumber);
+  const ghState = legacy ? await d.readPrState(c.cwd, c.prNumber) : (probe?.state ?? null);
   if (ghState === 'merged' || ghState === 'closed') {
-    await d.syncLocalState(c.taskId, c.prNumber, ghState, c.cwd);
+    // A failed settle leaves the PR a candidate; report no timeout for a PR that is not open.
+    if (!(await d.settle(c, ghState))) return 'waiting';
+    forgetHead(c.taskId);
     log.info(
       { taskId: c.taskId, prNumber: c.prNumber, state: ghState },
       '[auto-merge] PR is no longer open on GitHub — synced instead of reporting a CI timeout',
@@ -99,6 +93,22 @@ export async function handlePendingTimeout(
     return 'settled';
   }
 
+  if (probe) {
+    // Observed on every pass past the window so a push during a DIRTY wait is seen.
+    const headChangedAt = observeHead(c.taskId, probe.headSha, d.now());
+    const conflictFiledAt = await d.readConflictFiledAt(c.taskId, since);
+    const decision = decidePendingWait({
+      now: d.now(),
+      since,
+      mergeState: probe.mergeState,
+      headCommittedAt: probe.headCommittedAt,
+      headChangedAt,
+      conflictFiledAt,
+    });
+    if (decision === 'waiting') return 'waiting';
+  }
+
+  forgetHead(c.taskId);
   const reason = waitDetail ? `ci timeout (${waitDetail})` : 'ci timeout';
   await d.mark(c.taskId, 'auto_merge_blocked', reason);
   await d.notify({

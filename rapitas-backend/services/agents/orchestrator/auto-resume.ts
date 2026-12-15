@@ -15,8 +15,8 @@
 import { prisma } from '../../../config/database';
 import { createLogger } from '../../../config/logger';
 import { isTaskExecutionLocked } from '../task-execution-lock';
-import { NOT_REVIEW_COST_ROW } from '../review-cost-rows';
 import { RECORD_ONLY_TRANSITION_CAUSES } from '../../workflow/record-only-causes';
+import { hasNewerExecution } from './auto-resume-newer-execution';
 
 const log = createLogger('orchestrator:auto-resume');
 
@@ -223,15 +223,7 @@ export async function autoResumeInterruptedExecutions(executionIds: number[]): P
         continue;
       }
 
-      const newer = await prisma.agentExecution.findFirst({
-        where: {
-          ...NOT_REVIEW_COST_ROW,
-          id: { gt: execution.id },
-          status: { in: ['running', 'pending', 'waiting_for_input', 'completed'] },
-          session: { config: { taskId: task.id } },
-        },
-        select: { id: true },
-      });
+      const newer = await hasNewerExecution(prisma, task.id, execution.id);
 
       const themeRun =
         task.themeId == null
@@ -242,7 +234,7 @@ export async function autoResumeInterruptedExecutions(executionIds: number[]): P
             });
       const decision = decideAutoResume(execution, {
         now: new Date(),
-        hasNewerExecution: !!newer,
+        hasNewerExecution: newer,
         workflowMovedOn: await workflowMovedOnSince(task.id, execution.completedAt),
         taskStatus: task.status,
         hasWorkingDirectory: !!task.theme?.workingDirectory,

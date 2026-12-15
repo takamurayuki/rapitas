@@ -97,7 +97,7 @@ async function seed(db: PrismaClient, withPlan: boolean): Promise<void> {
     "CREATE TABLE AgentExecution (workspaceId INTEGER, id INTEGER PRIMARY KEY, command TEXT NOT NULL DEFAULT 'execute', sessionId INTEGER, status TEXT, startedAt DATETIME, createdAt DATETIME, errorMessage TEXT, completedAt DATETIME)",
     'CREATE TABLE ThemeAutoRun (workspaceId INTEGER, id INTEGER PRIMARY KEY, themeId INTEGER UNIQUE, status TEXT)',
     'CREATE TABLE WorkflowFileVersion (workspaceId INTEGER, id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER, fileType TEXT, content TEXT, sha256 TEXT, sizeBytes INTEGER, archivedAt DATETIME DEFAULT CURRENT_TIMESTAMP)',
-    'CREATE TABLE ActivityLog (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER, action TEXT, createdAt DATETIME)',
+    'CREATE TABLE ActivityLog (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER, action TEXT, createdAt DATETIME, metadata TEXT)',
     'CREATE TABLE WorkflowTransition (workspaceId INTEGER, id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER, fromStatus TEXT, toStatus TEXT, actor TEXT, cause TEXT, phase TEXT, executionId INTEGER, sessionId INTEGER, metadata TEXT DEFAULT "{}", invariantViolation BOOLEAN DEFAULT 0, invariantMessage TEXT, createdAt DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'INSERT INTO DeveloperModeConfig (id, taskId) VALUES (1,1)',
     "INSERT INTO AgentSession (id, configId, worktreePath, status) VALUES (1,1,'/wt/1','completed')",

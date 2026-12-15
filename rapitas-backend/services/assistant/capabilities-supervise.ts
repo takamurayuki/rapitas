@@ -84,8 +84,9 @@ export const SUPERVISE_CAPABILITIES = [
 
   {
     // Answers "いま何が動いている？", "<id> はなぜ止まっている？", "回答待ちの質問は？",
-    // the bounce rate and CI, from the database and the cycle log. No model
-    // and nothing written (services/assistant/status/status-answer.ts).
+    // the bounce rate and CI, from the database and the cycle log. No model.
+    // Changes no user data; a numbered question adds its inquiry record
+    // (services/assistant/status/status-inquiry.ts).
     id: 'task.status',
     writes: false,
     requiresConfirmation: false,

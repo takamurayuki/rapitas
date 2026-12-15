@@ -46,9 +46,10 @@ vi.mock('./useWorkflowViewer', () => ({
 import { useWorkflowViewer } from './useWorkflowViewer';
 
 // Stubbed so the summary request never mixes into this file's fetch assertions.
+const summaryStub = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('./implementation/useImplementationSummary', () => ({
   useImplementationSummary: () => ({
-    summary: null,
+    summary: summaryStub.current,
     error: false,
     isLoading: true,
     refetch: vi.fn(),
@@ -277,5 +278,38 @@ describe('WorkflowViewer — implement tab (task 1608)', () => {
     expect(screen.getByText('loading')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /implementTab/ })).toBeInTheDocument();
     expect(screen.queryByText('implementEmpty')).toBeNull();
+  });
+});
+
+describe('WorkflowViewer — implement tab from the summary (task 1739)', () => {
+  afterEach(() => {
+    summaryStub.current = null;
+  });
+
+  const empty = { files: { source: 'none', items: [], error: null } };
+  const bare = {
+    ...empty,
+    plan: { status: 'no_plan', untouched: [], unplanned: [] },
+    commits: { source: 'none', items: [], error: null },
+    branch: null,
+    pullRequest: null,
+    verification: null,
+  };
+
+  it.each([
+    ['an implementer ran', { ...bare, implementerRan: true }, true],
+    [
+      'resolving commits were found',
+      { ...bare, implementerRan: null, conflict: { commits: [{ sha: 'a' }] } },
+      true,
+    ],
+    ['nothing ran', { ...bare, implementerRan: false, conflict: { commits: [] } }, false],
+  ])('at research_done, %s', (_name, summary, shown) => {
+    summaryStub.current = summary;
+    armHook('research_done', QUESTION_MD);
+
+    render(<WorkflowViewer taskId={1} workflowStatus="research_done" />);
+
+    expect(!!screen.queryByRole('button', { name: /implementTab/ })).toBe(shown);
   });
 });

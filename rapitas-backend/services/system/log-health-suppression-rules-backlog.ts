@@ -1,12 +1,13 @@
 /**
  * log-health-suppression-rules-backlog
  *
- * Suppression rules for backlog-scheduler timing diagnostics. Split from
- * log-health-suppression-rules.ts, which sits at the line-count ratchet.
+ * Suppression rules for timing diagnostics (backlog scheduler, event-loop
+ * stalls). Split from log-health-suppression-rules.ts, which sits at the
+ * line-count ratchet.
  */
 import type { Suppression } from './log-health-suppressions-types';
 
-/** Backlog scheduler diagnostics that report duration, not a defect. */
+/** Diagnostics that report duration, not a defect. */
 export const BACKLOG_SUPPRESSIONS: Suppression[] = [
   {
     // ログ出力箇所: backlog-scheduler.ts:171 の log.warn（tookMs > 3000 の時のみ）。
@@ -19,5 +20,13 @@ export const BACKLOG_SUPPRESSIONS: Suppression[] = [
     logger: /^scheduling:backlog$/i,
     because:
       '3秒超の実行時間を記録しただけの計装 — ジョブは重い処理を含み所要は負荷依存、失敗は例外経路で別途可視、病的スタールはSelf-healing(ERROR)が検知し、tookMs等は構造化フィールドに残る',
+  },
+  {
+    // ログ出力箇所: middleware/request-timing-loop-lag.ts（50ms超の止まり1回につき1行）。
+    // 遅い要求の原因を読み分けるための計装で、下限が低く日常的に出る。
+    test: /^Event loop held$/,
+    logger: /^request-timing-loop-lag$/,
+    because:
+      'イベントループの止まりを数える計装 — 病的な停止は event-loop-lag の watchdog が検知し、stallMs と requestsAfter はログファイルに残る',
   },
 ];

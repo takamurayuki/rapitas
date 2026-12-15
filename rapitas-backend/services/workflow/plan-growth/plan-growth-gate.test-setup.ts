@@ -19,6 +19,7 @@ export const ctl = {
   failLinkOnce: false,
   failPlanRead: false,
   failBaselineWrite: false,
+  failKeptWrite: false,
 };
 
 const timelineEvent = new Proxy(db.timelineEvent, {
@@ -37,6 +38,19 @@ const timelineEvent = new Proxy(db.timelineEvent, {
     return Reflect.get(target, prop, receiver);
   },
 });
+// NOTE: Built per access: tests replace db.workflowTransition, so a delegate captured at load would hide their double.
+const failingTransition = () =>
+  new Proxy(db.workflowTransition, {
+    get(target, prop, receiver) {
+      if (prop === 'create') {
+        return async (args: Parameters<typeof db.workflowTransition.create>[0]) => {
+          if (args.data.cause === 'plan_growth_kept') throw new Error('kept write failed');
+          return target.create(args);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 const workflowFile = new Proxy(db.workflowFile, {
   get(target, prop, receiver) {
     if (prop === 'findUnique') {
@@ -54,7 +68,9 @@ const prisma = new Proxy(db, {
       ? timelineEvent
       : prop === 'workflowFile'
         ? workflowFile
-        : Reflect.get(target, prop, receiver),
+        : prop === 'workflowTransition' && ctl.failKeptWrite
+          ? failingTransition()
+          : Reflect.get(target, prop, receiver),
 });
 const noop = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 mock.module('../../../config', () => ({
@@ -148,6 +164,11 @@ export const allowedOf = (taskId: number) =>
     where: { eventType: 'plan_growth_allowed', correlationId: `task_${taskId}` },
   });
 
+export const keptOf = (taskId: number) =>
+  db.workflowTransition.findMany({ where: { taskId, cause: 'plan_growth_kept' } });
+export const carvedTasksOf = (taskId: number) =>
+  db.task.count({ where: { description: { startsWith: `範囲の切り出し元: #${taskId} / ` } } });
+
 /** Reset the switches before each test. */
 export function resetCtl(): void {
   ctl.verdict = 'not_purpose_defect';
@@ -156,4 +177,5 @@ export function resetCtl(): void {
   ctl.failLinkOnce = false;
   ctl.failPlanRead = false;
   ctl.failBaselineWrite = false;
+  ctl.failKeptWrite = false;
 }

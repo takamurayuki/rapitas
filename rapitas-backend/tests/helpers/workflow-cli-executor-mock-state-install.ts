@@ -249,14 +249,24 @@ const prismaMock: Record<string, unknown> = {
   // one transaction; run the callback against this same mock.
   $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(prismaMock),
   // Ordinary phase fixtures have no committed requirement replan.
-  workflowTransition: { findFirst: () => Promise.resolve(null) },
+  workflowTransition: {
+    findFirst: () => Promise.resolve(null),
+    // A hold writes its row with the task (task 1669); it shows up with the recorded ones.
+    create: ({ data }: { data: Record<string, unknown> }) =>
+      (spies.recordTransition as (row: unknown) => Promise<void>)(data),
+  },
   task: {
     update: spies.taskUpdate,
     updateMany: spies.taskUpdateMany,
     findUnique: (args: any) =>
-      args.select?.updatedAt && Object.keys(args.select).length === 1
-        ? Promise.resolve({ updatedAt: new Date(0) })
-        : spies.taskFindUnique(args),
+      // The blocked writer reads the revision (and stage) before its conditional update.
+      args.select?.updatedAt && Object.keys(args.select).length <= 3
+        ? Promise.resolve({
+            updatedAt: new Date(0),
+            status: 'in-progress',
+            workflowStatus: 'in_progress',
+          })
+        : (spies.taskFindUnique as (a: unknown) => Promise<unknown>)(args),
   },
   agentSession: { create: spies.agentSessionCreate, updateMany: spies.agentSessionUpdate },
   gitHubPullRequest: { findFirst: spies.gitHubPrFindFirst },

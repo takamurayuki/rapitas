@@ -4,7 +4,7 @@
  * 実失敗（未実装の ❌、runner の exit 1、検証不能）は従来どおり落ちることも確認する。
  */
 import { describe, expect, test } from 'bun:test';
-import { validateVerify } from './phase-output-validator';
+import { validateVerifyByProse as validateVerify } from './phase-output-validator-legacy-prose';
 import { isRunnerExitFailureLine } from './verify-exit-signal';
 import { collectNonpassingRows } from './verify-scan-text';
 

@@ -116,6 +116,8 @@ const ask = async (text: string) => {
 };
 
 beforeEach(() => {
+  // Bun loads .env: a developer's opt-in must not make this file call a real local model.
+  delete process.env.RAPITAS_AUX_SHADOW_LOCAL;
   audited = [];
   taskCount = 7;
   taskRows = [{ id: 1, title: 'ブロック中のタスク', status: 'blocked' }];

@@ -251,6 +251,20 @@ describe('the main window side', () => {
     expect(push).toHaveBeenCalledWith('/tasks/7?showHeader=true');
   });
 
+  it("opens the note a chip in her window asked for, on this window's notes page", async () => {
+    const { useNoteStore } = await import('@/stores/note-store');
+    const setCurrentNote = vi.spyOn(useNoteStore.getState(), 'setCurrentNote');
+    render(<RapiFloatBridge />);
+    await flush();
+    fire('rapi-float://open-note', 'note-9');
+    expect(setCurrentNote).toHaveBeenCalledWith('note-9');
+    expect(push).toHaveBeenCalledWith('/notes');
+    push.mockClear();
+    fire('rapi-float://open-note', 42);
+    expect(push).not.toHaveBeenCalled();
+    setCurrentNote.mockRestore();
+  });
+
   it('answers her hello with where it is', async () => {
     render(<RapiFloatBridge />);
     await flush();

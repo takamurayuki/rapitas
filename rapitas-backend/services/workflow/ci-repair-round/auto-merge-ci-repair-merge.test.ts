@@ -161,6 +161,11 @@ mock.module('../../github/pr-link', () => ({
 }));
 mock.module('../auto-merge-notify', () => ({ notify: async () => {} }));
 // Task 1537: a candidate needs a checkout of the PR's repository; this reads the git remote.
+// The snapshot is its own gh call; these fakes answer gh by command, so it is answered 'unknown' here.
+mock.module('../auto-merge/pr-snapshot', () => ({
+  readPrSnapshot: async () => null,
+  snapshotFromJson: () => null,
+}));
 const candidateLink = await import('../auto-merge-candidate-link');
 mock.module('../auto-merge-candidate-link', () => ({
   ...candidateLink,

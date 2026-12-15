@@ -25,7 +25,10 @@ import { questionAlreadyAnswered } from '../workflow-handlers-resume-guards';
  * @param answer - The raw answer body, if any. / 回答本文
  * @returns The instruction text persisted onto the transition. / 合成した指示文
  */
-function composePlanRevisionInstruction(match: SelectedOption, answer: string | undefined): string {
+export function composePlanRevisionInstruction(
+  match: SelectedOption,
+  answer: string | undefined,
+): string {
   const consequencePart = match.option.consequence ? `（${match.option.consequence}）` : '';
   const answerBody = answer && answer.trim() ? answer.trim() : 'なし';
   return (

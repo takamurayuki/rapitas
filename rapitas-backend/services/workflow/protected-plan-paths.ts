@@ -9,29 +9,14 @@
 import { isSchemaFilePath } from '../agents/verification/schema-change-gate';
 import { PLAN_FILES_SECTION_HEADINGS } from './plan-declared-files';
 import { parsePlanDeclaration } from './plan-deviation/declaration-parser';
-
-/** Directories protected as a whole. */
-const DIR_RE =
-  /(^|\/)(services\/agents\/verification|\.github\/workflows|\.husky|prisma\/schema)(\/|$)/;
-
-/** Name prefixes protected inside a directory. */
-const PREFIX_RE =
-  /(^|\/)(services\/workflow\/(completion-gate|phase-output-validator|verify-self-repair|phase-critic)|scripts\/(pre-commit-check|auto-fix-commit|primary-guard-hook))/;
-
-/** What a glob or parent directory is compared against. */
-const TARGETS = [
-  'services/agents/verification/',
-  '.github/workflows/',
-  '.husky/',
-  'prisma/schema/',
-  'services/workflow/completion-gate',
-  'services/workflow/phase-output-validator',
-  'services/workflow/verify-self-repair',
-  'services/workflow/phase-critic',
-  'scripts/pre-commit-check',
-  'scripts/auto-fix-commit',
-  'scripts/primary-guard-hook',
-];
+import { normalizePath } from './plan-deviation/glob-match';
+import {
+  coversProtectedTarget,
+  isParentOfProtectedTarget,
+  namesOneFile,
+} from './protected-declaration-scope';
+import { PROTECTED_DIR_RE, PROTECTED_PREFIX_RE } from './protected-path-patterns';
+import { isCitationOnlySchemaMention } from './schema-citation-only';
 
 /** Path-like run, with or without backticks around it; Japanese text ends it. */
 const TOKEN = String.raw`(?:[\w.@\-/\\*]|\{[\w.@\-/*,]*\})+(?::\d+(?::\d+)?)?`;
@@ -113,20 +98,12 @@ function normalize(raw: string): string {
     .replace(/^(\.\/)+/, '');
 }
 
-/** Whether a glob / directory token could cover a protected target. */
-function covers(path: string): boolean {
-  // 裸の ** も階層をまたぐため、スラッシュのない再帰 glob を除外しない。
-  if (!path.includes('/') && !path.includes('**')) return false;
-  if (!(/[*{]/.test(path) || path.endsWith('/'))) return false;
-  const prefix = path.split(/[*{]/)[0].replace(/^rapitas-backend\//, '');
-  return TARGETS.some((target) => target.startsWith(prefix));
-}
-
 /** Record `raw` when it names (or, with `broad`, covers) a protected path. */
 function judge(raw: string, broad: boolean, out: Set<string>): void {
   const path = normalize(raw);
-  const lower = path.toLowerCase();
-  if (DIR_RE.test(lower) || PREFIX_RE.test(lower) || (broad && covers(lower))) out.add(path);
+  const lower = normalizePath(path);
+  const hit = PROTECTED_DIR_RE.test(lower) || PROTECTED_PREFIX_RE.test(lower);
+  if (hit || (broad && coversProtectedTarget(lower))) out.add(path);
 }
 
 const plain = (cell: string) => cell.replace(/[*_`~]/g, '').trim();
@@ -229,19 +206,25 @@ function declaredFiles(planContent: string): string[] | null {
  *
  * NOTE: With a declaration, prose such as "no schema change needed" is ignored.
  * A schema file left out of it is not held here; the verify-time schema-change
- * gate still refuses it without a human override.
+ * gate still refuses it without a human override. Without a declaration, the
+ * body result is dropped only when every schema mention is a line-numbered
+ * citation (see isCitationOnlySchemaMention).
  *
  * @param planContent - plan.md text. / plan.md の内容
  * @param readBody - How the caller reads paths from the body. / 本文の読み方
  * @returns Declared prisma/schema entries (directories and globs included), or
- *   the schema files readBody finds. / スキーマのパス一覧
+ *   the schema files readBody finds, [] when those are only cited.
+ *   / スキーマのパス一覧(引用だけなら空)
  */
 export function selectDeclaredSchemaPaths(
   planContent: string,
   readBody: (content: string) => string[],
 ): string[] {
   const files = declaredFiles(planContent);
-  if (!files) return readBody(planContent).filter(isSchemaFilePath);
+  if (!files) {
+    const found = readBody(planContent).filter(isSchemaFilePath);
+    return found.length > 0 && isCitationOnlySchemaMention(planContent) ? [] : found;
+  }
   // Bounded by `/` or the end, so the generated schema.desktop never matches.
   return files.filter((file) => /(^|\/)prisma\/schema(\/|$)/.test(normalize(file).toLowerCase()));
 }
@@ -259,15 +242,47 @@ export function findProtectedPlanPaths(planContent: string | null | undefined): 
   if (!planContent) return [];
   // NOTE: A fence with files is the plan's own statement of its change set; prose
   // such as "no change to <path> is needed" cannot be told apart reliably, so the
-  // body is not read (same rule as overlap-plan-files). Limit: a protected path
-  // left out of the fence is not held here, and the tamper check, which accepts
-  // body mentions, may not stop it either.
+  // body is not read (same rule as overlap-plan-files). A protected path left
+  // out of the fence is not held here; the verify-time tamper check reads the
+  // same fence and fails it.
   const files = declaredFiles(planContent);
   if (files) {
     // Every entry is a file to add or modify, so none is ever excluded.
-    for (const file of files) judge(file, true, out);
+    for (const file of files) {
+      judge(file, true, out);
+      if (isParentOfProtectedTarget(file)) out.add(normalize(file));
+    }
     return [...out];
   }
   judgeBody(planContent, out);
   return [...out];
+}
+
+/**
+ * Protected paths mentioned ANYWHERE in a text, for documents that ask whether
+ * a path may be touched (a question.md, task 1654). Unlike
+ * {@link findProtectedPlanPaths}, no section, heading, table column or
+ * negation ("not changed") narrows it: a question about a protected path is a
+ * human's decision either way. Only globs are judged broadly, so a bare
+ * directory such as `services/` does not hold every question.
+ *
+ * @param text - Text to scan / 走査する文字列
+ * @returns Unique forward-slash paths as written; [] when none / 保護パス一覧
+ */
+export function findProtectedPathMentions(text: string | null | undefined): string[] {
+  const out = new Set<string>();
+  for (const m of (text ?? '').matchAll(TOKEN_RE)) judge(m[0], /[*{]/.test(m[0]), out);
+  return [...out];
+}
+
+/**
+ * Protected entries of the declaration that name no single file (a glob or a
+ * directory), so the approver cannot tell which protected files will change.
+ *
+ * @param planContent - plan.md text. / plan.md の内容
+ * @returns Those entries; [] without a usable declaration. / 名指しでない保護項目
+ */
+export function findUnnamedProtectedDeclarations(planContent: string | null | undefined): string[] {
+  if (!planContent || !declaredFiles(planContent)) return [];
+  return findProtectedPlanPaths(planContent).filter((path) => !namesOneFile(path));
 }

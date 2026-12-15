@@ -22,6 +22,7 @@ import {
 // Imported apart from the barrel: tests that replace the barrel with a fixed
 // export list must not be broken by this gate's extra dependency.
 import { getAuxAiMode } from '../../../utils/ai-client/aux-ai-mode';
+import { keptPromptChars } from '../../../utils/ai-client/prompt-size-guard';
 import { aggregateCritiques } from './critique-aggregator';
 import type { CriticPhase, CriticVerdict, PhaseCritiqueResult } from './phase-critic-types';
 import { buildCriticUserMessage, type CriticContext } from './phase-critic.input';
@@ -33,6 +34,9 @@ export {
 } from './phase-critic.input';
 
 const log = createLogger('workflow:phase-critic');
+
+/** Room for the preamble and separators a CLI wraps around the two prompts. */
+const CLI_OVERHEAD_CHARS = 1000;
 
 /** A single critic lens: a name and the angle it judges from. */
 interface Lens {
@@ -167,9 +171,17 @@ export async function critiquePhase(
   const lenses = LENSES[phase];
   const {
     message: userMessage,
-    truncated: inputTruncated,
+    truncated: sectionTruncated,
     requirementsOrArtifactTruncated,
   } = buildCriticUserMessage(content, context);
+  // The CLI path silently drops the tail of an oversized prompt, and the artifact
+  // sits at the tail: such a pass was not a reading of the whole document.
+  const longestSystemPrompt = Math.max(
+    ...lenses.map((lens) => lensSystemPrompt(phase, lens).length),
+  );
+  const exceedsPromptLimit =
+    longestSystemPrompt + userMessage.length + CLI_OVERHEAD_CHARS > keptPromptChars();
+  const inputTruncated = sectionTruncated || exceedsPromptLimit;
   const verdicts = await Promise.all(
     lenses.map(async (lens): Promise<CriticVerdict | null> => {
       try {
@@ -191,7 +203,8 @@ export async function critiquePhase(
 
   const aggregated = aggregateCritiques(verdicts.filter((v): v is CriticVerdict => v !== null));
   const evaluationComplete = verdicts.every((v) => v !== null);
-  const downgradedByTruncation = requirementsOrArtifactTruncated && aggregated.verdict === 'pass';
+  const downgradedByTruncation =
+    (requirementsOrArtifactTruncated || exceedsPromptLimit) && aggregated.verdict === 'pass';
   const result: PhaseCritiqueResult = {
     ...aggregated,
     // A partial document cannot establish that the whole artifact passed.

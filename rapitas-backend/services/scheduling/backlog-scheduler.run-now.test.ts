@@ -37,6 +37,12 @@ mock.module('../memory/vulnerability-scan', () => ({
 mock.module('../system/log-health-check', () => ({
   runLogHealthCheck: mockRunLogHealthCheck,
 }));
+const mockExpireStaleAutoConcerns = mock(() => Promise.resolve(0));
+mock.module('../memory/concern-source-hygiene', () => ({
+  expireStaleAutoConcerns: mockExpireStaleAutoConcerns,
+  getConcernSourceStats: mock(() => Promise.resolve([])),
+  CONCERN_EXPIRY_DAYS: 14,
+}));
 mock.module('../self-improvement/loop-watcher', () => ({
   runLoopReview: mockRunLoopReview,
 }));
@@ -50,6 +56,15 @@ mock.module('../communication/notification-service', () => ({
   // concern-backlog-service -> task-mutations, and bun's mock.module replaces
   // the whole module (see NOTE above).
   notifyTaskCompleted: mock(() => Promise.resolve()),
+}));
+
+// Every runtime export is mirrored (see NOTE above).
+const mockRunBounceWeeklyJob = mock(() => Promise.resolve(1));
+mock.module('../reporting/bounce-weekly/weekly-report-service', () => ({
+  REPORT_TYPE: 'bounce_weekly_report',
+  runBounceWeeklyJob: mockRunBounceWeeklyJob,
+  generateWeeklyReport: mock(() => Promise.resolve(true)),
+  getWeeklyReport: mock(() => Promise.resolve(null)),
 }));
 
 const { runBacklogJobNow } = await import('./backlog-scheduler');
@@ -172,5 +187,32 @@ describe('runBacklogJobNow (scheduled)', () => {
     );
     expect(mockCreateNotification).not.toHaveBeenCalled();
     expect(mockMarkScheduleRun).not.toHaveBeenCalled();
+  });
+});
+
+describe('bounce_weekly', () => {
+  test('scheduled bounce_weekly calls the weekly job', async () => {
+    const count = await runBacklogJobNow('bounce_weekly', undefined, { source: 'scheduled' });
+
+    expect(count).toBe(1);
+    expect(mockRunBounceWeeklyJob).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('health_check also expires stale automatic concerns', () => {
+  test('runs the expiry after the log health check', async () => {
+    mockExpireStaleAutoConcerns.mockReset().mockResolvedValue(3);
+
+    await runBacklogJobNow('health_check', undefined, { source: 'scheduled' });
+
+    expect(mockRunLogHealthCheck).toHaveBeenCalled();
+    expect(mockExpireStaleAutoConcerns).toHaveBeenCalledTimes(1);
+  });
+
+  test('an expiry failure does not fail the health check', async () => {
+    mockExpireStaleAutoConcerns.mockReset().mockRejectedValue(new Error('db'));
+    mockRunLogHealthCheck.mockReset().mockResolvedValue(2);
+
+    expect(await runBacklogJobNow('health_check', undefined, { source: 'scheduled' })).toBe(2);
   });
 });

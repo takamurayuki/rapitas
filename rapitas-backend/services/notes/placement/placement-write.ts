@@ -8,7 +8,8 @@
  *
  * What a client may never do here: write `source` other than manual / chat,
  * `sourceTaskId`, `followsTask` or `sourceRef` (they are not even accepted as
- * input), create a note under a reserved fixed-id prefix, move a deliverable
+ * input), write `organizeExempt` (refused outright, nav78 §3.2), create a
+ * note under a reserved fixed-id prefix, move a deliverable
  * outside the Q7 range (theme / category only), or turn a deliverable back
  * into a manual note through `source`.
  *
@@ -33,7 +34,8 @@ export class NotePlacementError extends Error {
       | 'invalid_placement'
       | 'placement_out_of_range'
       | 'reserved_note_id'
-      | 'source_not_writable',
+      | 'source_not_writable'
+      | 'server_only_field',
     readonly status: 400 | 404,
   ) {
     super(code);
@@ -83,19 +85,31 @@ export interface GuardedRow {
 }
 
 /**
+ * Columns only the server writes that a client input object must not carry.
+ * `organizeExempt` is set by the server on a person's move (nav78 §3.2); a
+ * client sending it — true or false — is refused, never silently applied.
+ */
+export const SERVER_ONLY_NOTE_FIELDS = ['organizeExempt'] as const;
+
+/**
  * Refuse what a client write may not do to this row (or to this id, when
  * there is no row yet).
  *
  * @param id - The note id / ノートID
  * @param current - The row as read, or null when creating / 読んだ行（作成時は null）
  * @param input - The placement-related input / 置き場所関連の入力
- * @throws {NotePlacementError} reserved_note_id, placement_out_of_range or source_not_writable (400)
+ * @throws {NotePlacementError} server_only_field, reserved_note_id, placement_out_of_range or source_not_writable (400)
  */
 export function guardPlacementWrite(
   id: string,
   current: GuardedRow | null,
   input: PlacementInput,
 ): void {
+  for (const field of SERVER_ONLY_NOTE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(input, field)) {
+      throw new NotePlacementError('server_only_field', 400);
+    }
+  }
   if (!current) {
     // Contract 8: the deliverable path must be the first to create these ids.
     if (isReservedNoteId(id)) throw new NotePlacementError('reserved_note_id', 400);

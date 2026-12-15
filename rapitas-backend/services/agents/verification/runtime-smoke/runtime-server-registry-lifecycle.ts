@@ -54,6 +54,14 @@ import {
 
 const log = createLogger('runtime-smoke:registry');
 
+/**
+ * Poll period of the startup ownership tracker. Was 2.5 s: a full WMI snapshot
+ * each time held a core during every dev-server startup (2026-12-07). Long-lived
+ * descendants are still caught, and the ready snapshot extends the tree once
+ * more. Mutable only so timer-driven tests can shorten it.
+ */
+export const startupTracking = { intervalMs: 10_000 };
+
 export function scheduleIdleStop(entry: RegistryEntry): void {
   cancelIdleTimer(entry);
   const timer = setTimeout(() => {
@@ -235,7 +243,11 @@ export async function spawnNewEntry(
       tracking = (async () => {
         let current: Awaited<ReturnType<typeof readRuntimeProcessSnapshot>>;
         try {
-          current = await readRuntimeProcessSnapshot();
+          // NOTE: process-only — the listener table costs ~1 s CPU per read and the
+          // launch snapshot's protected PIDs still apply (merged below); the ready
+          // check re-reads listeners before anything is trusted (2026-12-07).
+          current = await readRuntimeProcessSnapshot({ listeners: false });
+          for (const pid of snapshot.protectedPids) current.protectedPids.add(pid);
           consecutiveSnapshotFailures = 0;
         } catch (error) {
           consecutiveSnapshotFailures++;
@@ -270,7 +282,7 @@ export async function spawnNewEntry(
         .finally(() => {
           tracking = undefined;
         });
-    }, 2500);
+    }, startupTracking.intervalMs);
     tracker.unref?.();
     try {
       reachedReady = await waitForHealthy(

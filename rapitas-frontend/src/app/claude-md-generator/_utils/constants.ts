@@ -226,3 +226,15 @@ export const AGENT_TARGETS: AgentTarget[] = [
   { id: 'cursor', label: 'Cursor', path: '.cursorrules' },
   { id: 'copilot', label: 'GitHub Copilot', path: '.github/copilot-instructions.md' },
 ];
+
+/**
+ * Prefix every proposed id carries.
+ *
+ * Two jobs: a proposal can never collide with a static catalog id and silently
+ * replace a built-in option, and the screens can tell the two sources apart to
+ * render them under separate headings while keeping one selection list.
+ *
+ * NOTE: The backend assigns this prefix when it parses candidates; the two
+ * values must stay equal.
+ */
+export const PROPOSED_ID_PREFIX = 'ai_';

@@ -138,6 +138,7 @@ describe('sendCopilotMessage — Step 0 deterministic intent shortcut', () => {
       model: 'template',
       tier: 'free',
       cached: false,
+      references: [],
     });
     expect(mockSendAIMessage).not.toHaveBeenCalled();
     expect(mockGetCachedResponse).not.toHaveBeenCalled();

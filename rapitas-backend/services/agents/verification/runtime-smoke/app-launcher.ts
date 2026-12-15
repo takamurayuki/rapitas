@@ -14,6 +14,7 @@ import { killProcessTreeSafely } from '../../agent-process-tracker';
 import { getSpawnIdentity } from '../../../../../scripts/process-kill/verified-kill.cjs';
 import { buildSanitizedSpawnEnv } from '../../../../utils/agent/sanitize-cli-env';
 import { spawnLowPriorityUntracked } from '../../process-priority';
+import { recordTimedOutWait } from '../command-evidence';
 
 const log = createLogger('runtime-smoke:launcher');
 
@@ -261,6 +262,8 @@ export async function waitForHealthy(
     }
     await new Promise((r) => setTimeout(r, 1_500));
   }
+  // An app that answered (with server errors) failed on its own, not for lack of time.
+  if (lastStatus === undefined) recordTimedOutWait(`health check ${url}`);
   log.warn(
     {
       url,

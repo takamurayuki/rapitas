@@ -39,7 +39,11 @@ const prisma = {
   },
   workflowFile: { findFirst: async () => null },
 };
-mock.module('../../../../../config', () => ({ prisma }));
+mock.module('../../../../../config', () => ({
+  prisma,
+  // named-tests pulls in modules that take their logger from config
+  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
+}));
 mock.module('../../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));

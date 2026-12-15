@@ -12,7 +12,9 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 
 const findManyMock = mock(() => Promise.resolve([] as { metadata: unknown }[]));
+const TASK = { status: 'in-progress', workflowStatus: 'plan_approved', updatedAt: new Date(0) };
 const mockPrisma = {
+  task: { findUnique: mock(() => Promise.resolve(TASK)) },
   workflowTransition: {
     findMany: findManyMock,
   },
@@ -22,7 +24,7 @@ mock.module('../../config', () => ({
   prisma: mockPrisma,
 }));
 
-const writeBlockedStatusDurableMock = mock(() => Promise.resolve(true));
+const writeBlockedStatusDurableMock = mock((_o: unknown) => Promise.resolve(true));
 mock.module('./durable-blocked-write', () => ({
   writeBlockedStatusDurable: writeBlockedStatusDurableMock,
 }));
@@ -50,6 +52,14 @@ mock.module('./plan-question-block-record', () => ({
 
 const { checkPlanQuestionBudget, blockPlanQuestionOverBudget } =
   await import('./workflow-plan-question-guard');
+
+/** The row the durable write was asked to store together with the hold. */
+function heldRow(): Record<string, unknown> {
+  const [options] = writeBlockedStatusDurableMock.mock.calls[0] as [
+    { taskId: number; reason: Record<string, unknown> },
+  ];
+  return { taskId: options.taskId, ...options.reason };
+}
 
 /** n rounds recorded before the operatorWait key existed (metadata has no flag). */
 const agentRounds = (n: number) =>
@@ -147,15 +157,16 @@ describe('blockPlanQuestionOverBudget', () => {
     createNotificationMock.mockClear();
   });
 
-  test('writes blocked status, records an invariant transition, and notifies once each', async () => {
+  test('writes the hold with its invariant row once and notifies once', async () => {
     await blockPlanQuestionOverBudget(7, 3, 3);
 
     expect(writeBlockedStatusDurableMock).toHaveBeenCalledTimes(1);
-    expect(recordTransitionMock).toHaveBeenCalledTimes(1);
-    const [transitionArgs] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
-    expect(transitionArgs).toMatchObject({
+    // The row travels with the hold: no second, separate record.
+    expect(recordTransitionMock).not.toHaveBeenCalled();
+    expect(heldRow()).toMatchObject({
       taskId: 7,
       cause: 'plan_question_budget_exhausted',
+      reason: expect.any(String),
       phase: 'plan',
       invariantViolation: true,
     });
@@ -172,8 +183,7 @@ describe('blockPlanQuestionOverBudget', () => {
   test('records the refused question and the implementation changes', async () => {
     await blockPlanQuestionOverBudget(7, 5, 3, 'agent', '# 出そうとした質問');
 
-    const [transitionArgs] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
-    expect(transitionArgs.metadata).toMatchObject({
+    expect(heldRow().metadata).toMatchObject({
       count: 5,
       limit: 3,
       axis: 'agent',
@@ -202,9 +212,8 @@ describe('blockPlanQuestionOverBudget', () => {
       collectFails = false;
     }
     expect(writeBlockedStatusDurableMock).toHaveBeenCalledTimes(1);
-    expect(recordTransitionMock).toHaveBeenCalledTimes(1);
-    const [transition] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
-    expect(transition).toMatchObject({
+    expect(recordTransitionMock).not.toHaveBeenCalled();
+    expect(heldRow()).toMatchObject({
       cause: axis === 'agent' ? 'plan_question_budget_exhausted' : 'operator_action_wait_exhausted',
       metadata: {
         count: 5,
@@ -230,8 +239,7 @@ describe('blockPlanQuestionOverBudget', () => {
   test('人の作業待ちで止めたときは別の cause と理由を記録する', async () => {
     await blockPlanQuestionOverBudget(7, 3, 3, 'operator');
 
-    const [transitionArgs] = recordTransitionMock.mock.calls[0] as [Record<string, unknown>];
-    expect(transitionArgs).toMatchObject({
+    expect(heldRow()).toMatchObject({
       taskId: 7,
       cause: 'operator_action_wait_exhausted',
       invariantViolation: true,

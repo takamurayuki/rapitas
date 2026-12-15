@@ -1,4 +1,7 @@
-import { writeBlockedTask } from '../../../../services/workflow/blocked-task-write';
+import {
+  blockTaskOrRecordReason,
+  resolveHoldCause,
+} from '../../../../services/workflow/blocked-write-support';
 import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
 /**
  * FileSave Verify Commit/PR Completion
@@ -14,7 +17,6 @@ import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
 import type { WorkflowFileType } from '../../core/workflow-helpers';
 import type { performAutoCommitAndPR } from '../../workflow-auto-commit';
-import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import {
   runVerifyCommitPrPipeline,
   type CommitPrCompletionOutcome,
@@ -112,16 +114,20 @@ export async function runVerifyCommitPrCompletion(params: {
           { taskId, prNumber },
           '[Workflow] Conflict-resolution PR still DIRTY on GitHub and repairs exhausted — blocking task',
         );
-        await writeBlockedTask(prisma, taskId).catch(() => {});
-        await recordTransition({
-          taskId,
-          fromStatus: 'verify_done',
-          toStatus: 'blocked',
-          actor: 'system',
-          cause: 'conflict_pr_still_dirty',
-          phase: 'verify',
-          metadata: { prNumber, state: prVerdict.state },
-        });
+        await blockTaskOrRecordReason(
+          prisma,
+          {
+            taskId,
+            ...(await resolveHoldCause(taskId, repair.cutoffRecorded, 'conflict_pr_still_dirty')),
+            reason,
+            actor: 'system',
+            phase: 'verify',
+            source: 'verify-commit-pr',
+            rowStatus: { fromStatus: 'verify_done', toStatus: 'blocked' },
+            metadata: { prNumber, state: prVerdict.state },
+          },
+          log,
+        );
       }
       return { newStatus, taskMarkedDone, autoCommitPRResult };
     }

@@ -115,6 +115,11 @@ export interface InboxStore {
   /** Whether a person approved this PR head in the app (task 1742). */
   hasAppApproval(key: PrApprovalKey): Promise<boolean>;
   /**
+   * Whether plan auto-approve stands in for the person (2026-12-05). Omitted =
+   * never, so a store that cannot tell keeps the PR waiting.
+   */
+  autoApprovesPlan?(taskId: number): Promise<boolean>;
+  /**
    * DB counts of the records the collectors classified (task 1537 verify, F4/F5):
    * the count is taken over the classified ids, so a DB filter that differs from
    * the in-code rule (SQLite's case-insensitive LIKE) can never inflate it.

@@ -13,7 +13,7 @@ import type { ImplementationVerification } from './implementation-summary.types'
  * from before a repair round must not mark the rework as done.
  *
  * @param verification - Latest self-verification, or null / 最新の自己検証
- * @returns True when it completed, passed and ran on the current HEAD / 現在のコードで合格したとき true
+ * @returns True when it completed, passed and ran on the current code / 現在のコードで合格したとき true
  */
 export function isSelfVerificationPassedOnCurrentCode(
   verification: ImplementationVerification | null | undefined,

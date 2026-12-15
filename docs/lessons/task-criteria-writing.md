@@ -74,3 +74,35 @@ called it a weakening, and blocked the task (1683, 2026-12-01).
 > If an answer changes what the task must deliver, update the acceptance
 > criteria in the same step (`PATCH /tasks/:id` with
 > `expectedCriteriaRevision`). An answer only feeds the next plan.
+
+## Name each test file in its own backticks
+
+Task 1724's criterion listed five test files separated only by Japanese
+commas (`、`). The named-test parser
+(`services/agents/verification/named-tests.ts`) rejects a name that has path
+text before it in the same word, so it rejected every name after the first and
+failed the whole check. Self-verification ran no tests at all, on a task whose
+code diff was empty, and the implementer had to stop and ask (2026-12-05).
+
+> Write each test path in its own backticks and separate them with ` / `:
+> `` `scripts/a.test.ts` / `scripts/b.test.ts` ``.
+
+## A RED check must be reachable on the machine that runs it
+
+Task 1787's first criteria asked for a test that fails before the fix in a
+real Linux process. The agents run on Windows, and CI only runs the code after
+the fix, so nobody could ever observe that RED. The researcher had to stop and
+propose a rewrite (2026-12-05).
+
+> Put the RED on a test that does not depend on the OS (a pure decision
+> function, with the OS facts passed in). Keep the real-process test as well,
+> but say it is checked in CI and may be reported as unverified locally.
+
+## Verify against the head that CI checked
+
+Task 1628's verifier kept judging an older local commit whose CI had been
+cancelled, while the PR head (with develop merged in) was already green. Every
+repair round failed for the same reason (2026-12-05).
+
+> When the supervisor updates a PR branch on GitHub, tell the task to
+> fast-forward its worktree to the PR head before verifying again.

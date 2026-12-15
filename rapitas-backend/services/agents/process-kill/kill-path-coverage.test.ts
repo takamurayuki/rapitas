@@ -207,7 +207,7 @@ describe('every force-kill goes through the verified kill (task 1575)', () => {
       /process-kill\/verified-kill|process-kill\/(index|kill-command-audit|phase-residue-sweep)|dev-owner\.cjs|from '\.\.\/process-kill'/;
     const PATHS = [
       'rapitas-backend/services/agents/agent-process-tracker.ts', // B1, B2
-      'rapitas-backend/services/agents/claude-code/agent-core.ts', // B3
+      'rapitas-backend/services/agents/claude-code/claude-process-control.ts', // B3
       'rapitas-backend/services/agents/claude-code/idle-monitor.ts', // B4
       'rapitas-backend/services/agents/codex-cli-agent/index.ts', // B5
       'rapitas-backend/services/agents/gemini-cli-agent/process-manager.ts', // B6

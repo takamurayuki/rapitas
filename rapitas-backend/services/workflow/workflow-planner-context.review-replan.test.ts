@@ -8,7 +8,9 @@
 import { describe, expect, mock, test } from 'bun:test';
 
 const none = async () => '';
-mock.module('../../config/database', () => ({ prisma: {} }));
+mock.module('../../config/database', () => ({
+  prisma: { workflowTransition: { findFirst: async () => null } },
+}));
 mock.module('./workflow-stage-timing', () => ({
   observeWorkflowStage: (_t: number, _s: string, fn: () => unknown) => fn(),
 }));

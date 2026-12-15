@@ -25,6 +25,13 @@ export const HELLO_EVENT = 'rapi-float://hello';
 export const NAVIGATE_EVENT = 'rapi-float://navigate';
 
 /**
+ * her → main: open one note on the main window's notes page (payload: note
+ * id). The notes page shows the note store's current note, and each window
+ * has its own store, so a path alone cannot carry which note (nav78 §2.5).
+ */
+export const OPEN_NOTE_EVENT = 'rapi-float://open-note';
+
+/**
  * → her: shown or hidden (Rust, `VISIBILITY_EVENT` in `rapi_float.rs`), or the
  * main window has just loaded (the bridge). Either may mean a new frontend.
  */

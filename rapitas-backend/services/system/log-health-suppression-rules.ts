@@ -11,7 +11,7 @@ import { BACKLOG_SUPPRESSIONS } from './log-health-suppression-rules-backlog';
 import { WORKTREE_SUPPRESSIONS } from './log-health-suppression-rules-worktree';
 import { STALE_ACTIVE_SUPPRESSIONS } from './log-health-suppression-rules-stale-active';
 import { RUNTIME_SUPPRESSIONS } from './log-health-suppression-rules.runtime';
-
+import { AGENT_OUTPUT_SUPPRESSIONS } from './log-health-suppression-rules-agent-output';
 /**
  * Lines that report a guard, a recovery, or an expected condition.
  *
@@ -364,9 +364,9 @@ export const SUPPRESSIONS: Suppression[] = [
     because:
       'waitForHealthyのタイムアウトは呼び出し元(検証ゲート/ライブプレビュー)が既存の別シグネチャで結果を追随記録する — ポーリング過程のtelemetryであり単体では壊れた状態を示さない',
   },
-  // Runtime / execution-path rules live in their own module so this file stays
-  // under the line limit; order is preserved (first match wins).
+  // Split rule modules keep this file under the line limit; first match wins.
   ...RUNTIME_SUPPRESSIONS,
+  ...AGENT_OUTPUT_SUPPRESSIONS,
   ...WORKTREE_SUPPRESSIONS,
   ...BACKLOG_SUPPRESSIONS,
   ...STALE_ACTIVE_SUPPRESSIONS,

@@ -4,9 +4,43 @@
  * The verifier prompt (ja/en) teaches the `json:verify-claim` block and states
  * that failure history and RED checks may be written honestly (task 1542).
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { buildRoleTexts } from './workflow-role-prompts';
 import { parseVerifyClaim } from './verify-claim';
+
+const setupPlan = '# テスト用の計画\n\n## 変更予定ファイル\n\nなし';
+const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
+mock.module('../../config/database', () => ({
+  prisma: {
+    agentSession: { findFirst: async () => null },
+    workflowTransition: { findFirst: async () => null },
+  },
+}));
+mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => setupPlan }));
+mock.module('./workflow-researcher-context', () => ({ buildResearcherContext: async () => '' }));
+mock.module('./workflow-planner-context', () => ({ buildPlannerContext: async () => '' }));
+mock.module('./workflow-implementer-context', () => ({ buildImplementerContext: async () => '' }));
+mock.module('./workflow-stage-timing', () => ({ observeWorkflowStage: passThrough }));
+mock.module('./workflow-context-snapshot', () => ({ snapshotSection: passThrough }));
+mock.module('./workflow-memory-context', () => ({ buildMemoryContext: async () => '' }));
+mock.module('./workflow-hypothesis-context', () => ({ buildHypothesisContext: async () => '' }));
+mock.module('./phase-critic', () => ({ buildCriticLessonsSection: async () => '' }));
+mock.module('./workflow-gate-precision-context', () => ({
+  buildGatePrecisionContext: async () => '',
+}));
+mock.module('./workflow-context-metrics', () => ({ recordContextMetrics: async () => {} }));
+mock.module('./learning/repair-risk-tactic-section', () => ({
+  buildRepairRiskTacticSection: async () => '',
+}));
+mock.module('./verify-round', () => ({ buildVerifyRoundContext: async () => '' }));
+mock.module('./verifier-ground-truth', () => ({ buildGroundTruthBlock: async () => '' }));
+mock.module('./ci-repair-round/judge-section', () => ({
+  loadCiRepairJudgeSection: async () => '',
+}));
+mock.module('./plan-growth/plan-carve-out', () => ({
+  buildCarveOutVerifierSection: async () => '',
+}));
+mock.module('./github-outage/verify-hold', () => ({ buildOutageVerifierNotice: async () => '' }));
 
 describe.each([
   ['ja', '正直に書いてかまいません', 'RED の確認'],
@@ -24,9 +58,101 @@ describe.each([
     expect(parseVerifyClaim(text).kind).toBe('ok');
   });
 
+  test('claimTemplate を貼り、criteria の status の語と unverifiable の理由を述べる', () => {
+    for (const part of [
+      '`claimTemplate`',
+      '`claimTemplateReason`',
+      '`met` / `unmet` / `unverifiable`',
+      '`json:verify-criteria`',
+      language === 'ja'
+        ? '`unverifiable` は `evidence` に理由'
+        : '`unverifiable` requires a reason in `evidence`',
+      language === 'ja'
+        ? '`unmet` が1件でもあれば `overall` は `failure`'
+        : 'any `unmet` row requires `overall` to be `failure`',
+    ]) {
+      expect(text).toContain(part);
+    }
+    const parsed = parseVerifyClaim(text);
+    expect(parsed.kind === 'ok' && parsed.claim.criteria).toMatchObject([
+      { index: 1, status: 'met' },
+    ]);
+  });
+
+  test('検証担当の文脈に claimTemplate の案内が入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      1798,
+      'verifier',
+      { title: '申告', description: null },
+      language,
+    );
+    expect(context).toContain('`claimTemplate`');
+  });
+
+  const forbidPhrase = language === 'ja' ? 'で埋めないでください' : 'by string replacement';
+  const symbolsPhrase =
+    language === 'ja'
+      ? "`$'`、`` $` ``、`$&` が特殊記号として展開され"
+      : "`$'`, `` $` `` and `$&` inside `evidence`";
+
+  test('ひな形を置換で埋めず JSON として組み立てることを述べる', () => {
+    for (const part of [
+      '`String.replace`',
+      '`-replace`',
+      forbidPhrase,
+      language === 'ja' ? 'JSON として書き出します' : 'serialize it as JSON',
+      symbolsPhrase,
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+
+  test('検証担当の文脈に置換で埋めない指示が記号のまま入る', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      1898,
+      'verifier',
+      { title: '置換', description: null },
+      language,
+    );
+    expect(context).toContain(forbidPhrase);
+    expect(context).toContain(symbolsPhrase);
+  });
+
   test('names passedCount as the source of tests.passed', () => {
     expect(text).toContain('passedCount');
     expect(text).toContain('errorCount');
+  });
+
+  test('teaches the claim shape of a job that proved there was no change', () => {
+    for (const part of [
+      '`no-change`',
+      '`no-change-no-named-tests`',
+      '`{"ran":false,"failed":0,"passed":null}`',
+      '`ran=false`',
+      '`ok=true`',
+      '`unverifiable`',
+      '`indeterminate`',
+      language === 'ja' ? 'この例外を除いて' : 'except for this exception',
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+
+  test('includes the no-change claim guidance in the verifier context', async () => {
+    const { buildRoleContext } = await import('./workflow-context-builder');
+    const context = await buildRoleContext(
+      1781,
+      'verifier',
+      { title: '修正不要', description: null },
+      language,
+    );
+    expect(context).toContain(setupPlan);
+    expect(context).toContain('`no-change-no-named-tests`');
+    expect(context).toContain('`{"ran":false,"failed":0,"passed":null}`');
+    expect(context).toContain('`indeterminate`');
+    expect(context).toContain(language === 'ja' ? 'この例外を除いて' : 'except for this exception');
   });
 
   test('says failure history and RED checks may be written honestly', () => {
@@ -41,4 +167,22 @@ describe.each([
         : /do NOT write numeric summary lines|summary count lines removed/;
     expect(text).not.toMatch(concealCounts);
   });
+});
+
+// Goes through buildFullInstruction so that dropping the call, or its return value, fails here.
+test.each([
+  ['既定', {}],
+  ['enforceWorkflow=false', { enforceWorkflow: false }],
+  ['lightweight', { workflowMode: 'lightweight' }],
+] as const)('ワークフロー無効モードの指示にも置換で埋めない指示が入る (%s)', async (_, options) => {
+  const { buildFullInstruction } =
+    await import('../../routes/agents/execution/shared/instruction-builder');
+  const instruction = buildFullInstruction({
+    taskTitle: '置換',
+    taskId: 1898,
+    workflowDisabled: true,
+    ...options,
+  });
+  expect(instruction).toContain('で埋めないでください');
+  expect(instruction).toContain("`$'`、`` $` ``、`$&` が特殊記号として展開され");
 });

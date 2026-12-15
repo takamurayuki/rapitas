@@ -9,7 +9,6 @@
 
 import { prisma } from '../../../../config';
 import { createLogger } from '../../../../config/logger';
-import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import { markLatestExecutionFailed } from './shared';
 
 const log = createLogger('routes:workflow:handlers:files');
@@ -64,6 +63,17 @@ export async function findRepeatedGateFailure(
   return { attempt: typeof meta.attempt === 'number' ? meta.attempt : null, at: prior.createdAt };
 }
 
+/** The row fields both gate holds share. */
+function gateHoldRow(gateReason: string) {
+  return {
+    reason: gateReason || '自動検証に失敗しました',
+    actor: 'system' as const,
+    phase: 'verify',
+    source: 'verify-commit-pr-gate-blocked',
+    rowStatus: { fromStatus: 'verify_done', toStatus: 'verify_done' },
+  };
+}
+
 /**
  * Handles a verification-gate failure for a verify.md save: block directly when
  * contamination recovery is unavailable, otherwise bounce to self-repair.
@@ -100,26 +110,21 @@ export async function handleVerifyGateBlocked(params: {
       log,
       source: 'Workflow',
       notification: { title: blockedTitle, message: blockedMessage },
+      reason: {
+        cause: 'verification_gate_failed',
+        ...gateHoldRow(gateReason),
+        metadata: {
+          recoveryOutcome: gateRecoveryBlocked,
+          recoveryExhausted: gateRecoveryBlocked === 'recovery_already_used',
+        },
+        invariantViolation: true,
+        invariantMessage: gateReason,
+      },
     });
     const { notifyRecoveryFallbackBlocked } =
       await import('../../../../services/workflow/worktree-rebuild-recovery');
     await notifyRecoveryFallbackBlocked(taskId, blockedTitle, blockedMessage);
     await markLatestExecutionFailed(taskId, gateReason);
-    await recordTransition({
-      taskId,
-      fromStatus: 'verify_done',
-      toStatus: 'verify_done',
-      actor: 'system',
-      cause: 'verification_gate_failed',
-      phase: 'verify',
-      metadata: {
-        reason: gateReason,
-        recoveryOutcome: gateRecoveryBlocked,
-        recoveryExhausted: gateRecoveryBlocked === 'recovery_already_used',
-      },
-      invariantViolation: true,
-      invariantMessage: gateReason,
-    }).catch(() => {});
     log.warn(
       { taskId, recoveryReason: gateRecoveryBlocked, reason: gateReason },
       '[Workflow] History-contamination recovery unavailable — task blocked, no commit/PR',
@@ -141,17 +146,13 @@ export async function handleVerifyGateBlocked(params: {
         title: '自動検証が同じ理由で再度失敗したため保留にしました',
         message: `タスク #${taskId}: 前回の差し戻し（attempt ${repeated.attempt ?? '?'}）と同じ検証失敗です。ローカルコミットと診断を保持し、実装者の再実行は行いません。${gateReason}`,
       },
+      reason: {
+        cause: VERIFY_GATE_REPEAT_HOLD_CAUSE,
+        ...gateHoldRow(gateReason),
+        metadata: { priorAttempt: repeated.attempt, priorAt: repeated.at },
+      },
     });
     await markLatestExecutionFailed(taskId, gateReason);
-    await recordTransition({
-      taskId,
-      fromStatus: 'verify_done',
-      toStatus: 'verify_done',
-      actor: 'system',
-      cause: VERIFY_GATE_REPEAT_HOLD_CAUSE,
-      phase: 'verify',
-      metadata: { reason: gateReason, priorAttempt: repeated.attempt, priorAt: repeated.at },
-    }).catch(() => {});
     log.warn(
       { taskId, priorAttempt: repeated.attempt, reason: gateReason },
       '[Workflow] Verification gate failed with the same signature as the last bounce — holding, no implementer re-run',
@@ -196,6 +197,22 @@ export async function handleVerifyGateBlocked(params: {
       '[Workflow] stale verification-gate failure — workflow moved on; neither bouncing nor blocking',
     );
     return {};
+  }
+  // The other exhaustion paths leave the hold to their callers; the repeated-reason stop
+  // (task 1797) must land as blocked here too.
+  if (repair.repeatedReasonCutoff) {
+    const { blockTaskOrRecordReason, resolveHoldCause } =
+      await import('../../../../services/workflow/blocked-write-support');
+    const { prisma: db } = await import('../../../../config/database');
+    await blockTaskOrRecordReason(
+      db,
+      {
+        taskId,
+        ...gateHoldRow(gateReason),
+        ...(await resolveHoldCause(taskId, true, 'verification_gate_failed')),
+      },
+      log,
+    );
   }
   await markLatestExecutionFailed(taskId, gateReason);
   log.warn(

@@ -19,6 +19,7 @@ import { createLogger } from '../../config/logger';
 import { resolveWorkflowDir, readWorkflowFile } from './workflow-file-utils';
 import { getTaskWorkflowDir } from './workflow-paths';
 import { isReusableArtifact } from './phase-output-validator';
+import { decisionsChangedSinceCheck } from './artifact-reuse-decisions';
 import { recordTransition } from './transition-recorder';
 import type { WorkflowStatus } from './workflow-types';
 
@@ -129,7 +130,9 @@ export async function predictStatusFromExistingArtifacts(
       !revisionPending &&
       !!plan &&
       isReusableArtifact('plan', plan) &&
-      !(await planRejectedByRequirementReview(taskId));
+      !(await planRejectedByRequirementReview(taskId)) &&
+      // A carve-out adds a decision after the check; that plan must be rewritten (task 1894).
+      !(await decisionsChangedSinceCheck(taskId, plan));
     if (planReusable) target = 'plan_created';
   }
 

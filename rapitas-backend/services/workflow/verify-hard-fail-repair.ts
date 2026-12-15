@@ -3,7 +3,7 @@
  *
  * The CLI/orchestrator verify epilogue's handling of a HARD validation failure
  * of verify.md: bounce into the bounded verify→implement self-repair loop, or
- * block durably when repairs are exhausted. Extracted unchanged from
+ * block durably when repairs are exhausted or the failure is an infrastructure hold. Extracted unchanged from
  * workflow-cli-executor-verify-gate.ts (file-size split). Not responsible for
  * the passing-verify completion path.
  */
@@ -11,7 +11,8 @@ import { createLogger } from '../../config/logger';
 import type { readWorkflowFile } from './workflow-file-utils';
 import type { ValidationResult } from './phase-output-validator';
 import type { RoleTransition, WorkflowAdvanceResult } from './workflow-types';
-import { recordTransition, type TransitionActor } from './transition-recorder';
+import type { TransitionActor } from './transition-recorder';
+import { resolveHoldCause } from './blocked-write-support';
 import { writeBlockedStatusDurable } from './durable-blocked-write';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
@@ -33,6 +34,20 @@ export async function resolveHardFailVerify(params: {
   validation: ValidationResult;
 }): Promise<WorkflowAdvanceResult['status']> {
   const { taskId, transition, session, currentWfStatus, fileContent, validation } = params;
+  // Task 1890: an unreadable passed count is held, never bounced to the implementer.
+  if (validation.infrastructureHold) {
+    const { holdForVerifyInfrastructure } = await import('./verify-infrastructure-hold-write');
+    await holdForVerifyInfrastructure({
+      taskId,
+      expectedWorkflowStatus: currentWfStatus,
+      summary: validation.summary,
+      checks: validation.infrastructureHold.checks,
+      actor: transition.role as TransitionActor,
+      source: 'verify-hard-fail-repair',
+      sessionId: session.id,
+    });
+    return currentWfStatus as WorkflowAdvanceResult['status'];
+  }
   // Give the CLI/orchestrator-driven epilogue the same self-repair chance
   // as the HTTP save path (status-transition.ts) — previously this branch
   // blocked directly, so every hard-fail evaluated here consumed a blind
@@ -70,24 +85,20 @@ export async function resolveHardFailVerify(params: {
         title: 'ブロック処理の書き込みに失敗',
         message: `タスク #${taskId} を blocked にする更新が2回失敗しました（検証バリデーション不合格）。手動確認が必要です。`,
       },
-    });
-    // Skip when attemptVerifyRepair() already recorded its own terminal
-    // transition (non-convergence cutoff) — avoids double-recording one
-    // verify failure as two transitions (task 705).
-    if (!repair.cutoffRecorded) {
-      await recordTransition({
-        taskId,
-        fromStatus: currentWfStatus,
-        toStatus: currentWfStatus,
+      // A cutoff recorded by attemptVerifyRepair() is completed instead of adding a second
+      // row for one verify failure (task 705).
+      reason: {
+        ...(await resolveHoldCause(taskId, repair.cutoffRecorded, 'verify_validation_failed')),
+        reason: validation.summary || 'verify.md が検証を通過しませんでした',
         actor: transition.role as TransitionActor,
-        cause: 'verify_validation_failed',
         phase: 'verify',
+        source: 'verify-hard-fail-repair',
         sessionId: session.id,
-        metadata: { reason: validation.summary },
+        rowStatus: { fromStatus: currentWfStatus, toStatus: currentWfStatus },
         invariantViolation: true,
         invariantMessage: validation.summary,
-      });
-    }
+      },
+    });
     return currentWfStatus as WorkflowAdvanceResult['status'];
   }
 }

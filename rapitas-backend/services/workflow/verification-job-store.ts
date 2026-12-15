@@ -18,9 +18,12 @@ import {
   type VerificationJobOutcome,
   type VerificationJobRecord,
 } from './verification-job-record';
+import type { ContentSnapshot } from './implementation-summary/verification-view/content-snapshot';
+import { isTimeoutOnlyFailure } from './verification-timeout-verdict';
+import type { EnvironmentNow } from './verification-environment-snapshot';
+import type { EnvironmentMismatch } from './verification-environment-mismatch';
 
-// NOTE: Task 1583 — payload shapes and derivation moved to verification-job-record.ts
-// (line limit). Types only are re-exported, so mock.module of this store is unaffected.
+// NOTE: Task 1583 — payload shapes live in verification-job-record.ts; types only are re-exported.
 export type {
   UnverifiableReason,
   VerificationJobOutcome,
@@ -28,10 +31,9 @@ export type {
 } from './verification-job-record';
 
 /**
- * Generated once per process boot — doubles as the "executionCodeVersion"
- * identifier. No build-version concept (git SHA / package version) existed
- * for this purpose, and a process restart is the closest available proxy for
- * "the running code may have changed" in this project's dev workflow.
+ * Generated once per process boot — tells a still-running job apart from one
+ * that a restart interrupted. Reuse of a pass does not depend on it: that is
+ * decided by the environment id (verification-environment.ts).
  */
 export const PROCESS_INSTANCE_ID = randomUUID();
 
@@ -52,6 +54,10 @@ export interface VerificationJobContext {
   operation: string;
   worktreePath: string;
   revision: string | null;
+  /** Content of the task's changed files at start; null when not recorded. */
+  contentSnapshot?: ContentSnapshot | null;
+  /** Files the task changed at start; absent when they could not be counted. */
+  changedFileCount?: number;
 }
 
 /** Correlation id shared by every TimelineEvent of one task's verification jobs. */
@@ -89,6 +95,8 @@ export async function recordJobStart(
       operation: context.operation,
       worktreePath: context.worktreePath,
       revision: context.revision,
+      contentSnapshot: context.contentSnapshot,
+      changedFileCount: context.changedFileCount,
     },
   });
 }
@@ -164,4 +172,129 @@ export async function getLatestJob(taskId: number): Promise<VerificationJobRecor
       : newest,
   );
   return getJobByRunId(taskId, (latestStart.payload as StartPayload).runId);
+}
+
+/**
+ * The newest passing run on exactly this fingerprint in the same verification
+ * environment, so a caller can reuse it instead of running the gate again.
+ *
+ * NOTE: the same lint/typecheck/test gate ran up to three times per verify
+ * round on unchanged code (task 1828 follow-up, 2026-12-07). Only a passing,
+ * confirmed run is reused here: a failure may be flaky (but see findReusableTimeoutFailure).
+ * NOTE: the "same process" condition was removed (task 1848) — it discarded
+ * every pass at each restart. The environment id covers what a deploy can
+ * change, and is compared within one process too (settings and dependencies
+ * move without a restart). Any read failure means "nothing reusable".
+ *
+ * @param taskId - Task to look up. / 対象タスクID
+ * @param fingerprint - Verification cache key of the code now. / 現在のコードの指紋
+ * @param environmentNow - The caller's environment id, when it also needs it. / 呼び出し側の環境識別子
+ * @param report - Told which components differed when an otherwise reusable pass was skipped (task 1886). / 環境違いの要素の通知先
+ * @returns The reusable run's record, or null. / 使い回せる実行、無ければ null
+ */
+export async function findReusablePassingJob(
+  taskId: number,
+  fingerprint: string | null,
+  environmentNow?: EnvironmentNow,
+  report?: (mismatch: EnvironmentMismatch) => void,
+): Promise<VerificationJobRecord | null> {
+  if (!fingerprint) return null;
+  try {
+    const runs = await readFinishedRuns(taskId);
+    const { environmentLookup } = await import('./verification-environment-snapshot');
+    const sameEnvironment = environmentLookup(taskId, environmentNow, report);
+    for (const { start, finish } of runs) {
+      if (
+        start?.worktreePath &&
+        start.fingerprint === fingerprint &&
+        finish.fingerprintAtFinish === fingerprint &&
+        finish.status === 'completed' &&
+        finish.ok === true &&
+        finish.unverifiable !== true &&
+        finish.environmentId &&
+        !finish.checks?.some((c) => c.indeterminate || c.unverifiable)
+      ) {
+        if (!(await sameEnvironment(start.worktreePath, finish))) continue;
+        return toRecord(taskId, start, finish);
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** How long a failure caused only by time limits is not measured again. */
+export const TIMEOUT_REUSE_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * The newest MEASUREMENT of exactly this fingerprint, when it failed only because
+ * of time limits, in the same environment and less than an hour ago (task 1860).
+ * Copies of another run are skipped: reuse never extends the hour, and a newer real
+ * failure is never hidden by an older timeout. A read failure means "nothing".
+ *
+ * @param taskId - Task to look up. / 対象タスクID
+ * @param fingerprint - Verification cache key of the code now. / 現在のコードの指紋
+ * @param environmentNow - The caller's environment id, when it also needs it. / 呼び出し側の環境識別子
+ * @param report - Told which components differed when the failure was not reused (task 1886). / 環境違いの要素の通知先
+ * @returns The reusable run's record, or null. / 使い回せる実行、無ければ null
+ */
+export async function findReusableTimeoutFailure(
+  taskId: number,
+  fingerprint: string | null,
+  environmentNow?: EnvironmentNow,
+  report?: (mismatch: EnvironmentMismatch) => void,
+): Promise<VerificationJobRecord | null> {
+  if (!fingerprint) return null;
+  try {
+    const latest = (await readFinishedRuns(taskId)).find(
+      ({ start, finish }) => start?.fingerprint === fingerprint && !finish.reusedFromRunId,
+    );
+    if (!latest?.start?.worktreePath) return null;
+    const { start, finish } = latest;
+    const age = Date.now() - new Date(finish.finishedAt).getTime();
+    if (
+      finish.fingerprintAtFinish !== fingerprint ||
+      finish.status !== 'completed' ||
+      finish.ok !== false ||
+      finish.unverifiable === true ||
+      !finish.environmentId ||
+      !(age < TIMEOUT_REUSE_WINDOW_MS) ||
+      !isTimeoutOnlyFailure(finish.checks, finish.commands)
+    ) {
+      return null;
+    }
+    const { environmentLookup } = await import('./verification-environment-snapshot');
+    const same = await environmentLookup(
+      taskId,
+      environmentNow,
+      report,
+    )(start.worktreePath!, finish);
+    return same ? toRecord(taskId, start, finish) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Finished runs of a task, newest first, each with its start event when present. */
+async function readFinishedRuns(taskId: number) {
+  const { events } = await queryEvents({ correlationId: correlationIdFor(taskId), limit: 200 });
+  const starts = new Map<string, StartPayload>();
+  for (const e of events) {
+    if (e.eventType !== 'verification_job_started') continue;
+    const p = e.payload as StartPayload;
+    starts.set(p.runId, p);
+  }
+  return events
+    .filter((e) => e.eventType === 'verification_job_finished')
+    .map((e) => e.payload as FinishPayload)
+    .sort((a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime())
+    .map((finish) => ({ finish, start: starts.get(finish.runId) }));
+}
+
+function toRecord(taskId: number, start: StartPayload, finish: FinishPayload) {
+  return deriveRecord(taskId, finish.runId, start, finish, {
+    processInstanceId: PROCESS_INSTANCE_ID,
+    staleRunningMs: STALE_RUNNING_MS,
+  });
 }

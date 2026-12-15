@@ -16,6 +16,7 @@ import { createLogger } from '@/lib/logger';
 import { RULE_DESTINATIONS, type PromptDestination } from '../RapiPrompt';
 import type { RapiMessage } from './conversation-types';
 import { READ_AS_CHAT } from '@/components/ui/chat';
+import { parseNoteReferences } from '@/components/note-references';
 
 const logger = createLogger('rapi-conversation');
 
@@ -89,7 +90,7 @@ export interface RapiConversation {
 }
 
 type RouteAnswer = { routed?: boolean; intent?: PromptDestination; reason?: string };
-type ChatAnswer = { success?: boolean; content?: string; error?: string };
+type ChatAnswer = { success?: boolean; content?: string; error?: string; references?: unknown };
 
 /**
  * @param options - Whether a task is open, and the two lines she says herself
@@ -209,7 +210,15 @@ export function useRapiConversation({
       if (!chatRes.ok || reply.success !== true || !reply.content) {
         throw new Error(reply.error ?? `HTTP ${chatRes.status}`);
       }
-      add({ role: 'assistant', text: reply.content, inHistory: true });
+      // The notes she was given show under the reply while the panel is open;
+      // they are not saved with the line, so a reopened space has none (nav78 §2.5).
+      const references = parseNoteReferences(reply.references);
+      add({
+        role: 'assistant',
+        text: reply.content,
+        inHistory: true,
+        ...(references.length > 0 ? { references } : {}),
+      });
     } catch (err) {
       // Called off by the user: `cancel` has already given the sentence
       // back, and nothing is said about failing.

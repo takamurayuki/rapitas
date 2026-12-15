@@ -5,6 +5,7 @@
  * question pause, never applied) and the DB slices the shadow modules use.
  * Types and constants only; no I/O.
  */
+import type { InvalidChoice } from '../../assistant/evidence/choice-format';
 import type { AnswerRecordReadDb, TransitionRow } from '../answer-records/answer-record-collect';
 import type { AnswerRecordTx } from '../answer-records/answer-record-store';
 import type { RecordCategory } from '../answer-records/answer-record-types';
@@ -48,6 +49,8 @@ export interface ShadowVariant {
   selections: { questionId: string; selectedKey: string; reason: string }[];
   /** The decision text or free-text draft, at most {@link SHADOW_TEXT_MAX_CHARS}. */
   text: string;
+  /** Only with `invalid_choice`; rows stored before task 1793 lack it. */
+  invalidChoice?: InvalidChoice;
 }
 
 export interface ShadowVerdict {

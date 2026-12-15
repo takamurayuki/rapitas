@@ -187,7 +187,10 @@ mock.module('../../../../config/logger', () => ({
   }),
 }));
 
-const { spawnNewEntry, stopOwnedAndVerify } = await import('./runtime-server-registry-lifecycle');
+const { spawnNewEntry, stopOwnedAndVerify, startupTracking } =
+  await import('./runtime-server-registry-lifecycle');
+// The timer-driven cases below were written against the former 2.5 s period.
+startupTracking.intervalMs = 2_500;
 const { registry, nextGeneration: _unused } = await import('./runtime-server-registry-types');
 const { acquireRuntimeServer, _resetForTests } = await import('./worktree-server-registry');
 const { runRuntimeSmokeCheck } = await import('./runtime-check');

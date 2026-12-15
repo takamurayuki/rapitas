@@ -12,6 +12,7 @@
  */
 import type { Prisma } from '../../../generated/prisma-postgres';
 import { UNMET_DEPENDENCIES_EXCLUDED } from '../../task/task-dependencies';
+import { detachedPostSaveTaskIds } from '../verify-post-save-wait';
 
 /**
  * Where-fragment for a top-level (parentId:null) 'todo' task that
@@ -28,6 +29,8 @@ export function eligibleTopLevelTodoWhere(
   themeId: number,
   extra?: Prisma.TaskWhereInput,
 ): Prisma.TaskWhereInput {
+  // Task 1803: selection skips these, so counting them would flap the theme idle/running.
+  const detached = detachedPostSaveTaskIds();
   return {
     themeId,
     // selectNextTask also picks 'in-progress' rows whose workflow is not
@@ -53,6 +56,8 @@ export function eligibleTopLevelTodoWhere(
         ],
       },
       { OR: [{ workflowStatus: null }, { workflowStatus: { not: 'awaiting_question' } }] },
+      // Inside AND so a caller's own `id` filter in `extra` cannot replace it.
+      ...(detached.length > 0 ? [{ id: { notIn: detached } }] : []),
     ],
     ...extra,
   };

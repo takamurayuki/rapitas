@@ -6,6 +6,7 @@
  * fixed form, without a person, before any tokens are spent.
  */
 import { describe, it, expect } from 'bun:test';
+import { scanNamedTests } from '../agents/verification/named-tests';
 import { findCriterionIssues } from '../assistant/criteria-rules';
 import { autoFixCriteria, UNCHANGED_ROUTE_CRITERION } from './criteria-autofix';
 
@@ -13,6 +14,7 @@ const spec = (acceptanceCriteria: string[], title = 'ログに理由を残す') 
   title,
   description: null,
   acceptanceCriteria,
+  scanNamedTests,
 });
 
 // Per kind of result the agent cannot get, the check it runs instead.
@@ -122,5 +124,71 @@ describe('what is left alone', () => {
     );
     const twice = autoFixCriteria({ ...spec(once.acceptanceCriteria, '依存を監査する') });
     expect(twice.changes).toEqual([]);
+  });
+});
+
+// #1724: names listed with 、 were refused after the first, so no test ran.
+describe('test file names listed in one word (#1724)', () => {
+  const fixed = (text: string) => autoFixCriteria(spec([text]));
+
+  it('quotes each of three comma-listed names, once', () => {
+    const before = 'services/intake/a.test.ts、services/intake/b.test.ts、c.test.ts が通る';
+    expect(scanNamedTests([before]).rejected).toHaveLength(1);
+    const after = '`services/intake/a.test.ts` / `services/intake/b.test.ts` / `c.test.ts` が通る';
+    const once = fixed(before);
+    expect(once.acceptanceCriteria).toEqual([after]);
+    expect(once.changes).toEqual([{ rule: 'unquoted_test_names', before, after }]);
+    expect(scanNamedTests([after]).rejected).toEqual([]);
+    expect(scanNamedTests([after]).names).toEqual([
+      'services/intake/a.test.ts',
+      'services/intake/b.test.ts',
+      'c.test.ts',
+    ]);
+    expect(fixed(after).changes).toEqual([]);
+  });
+
+  it.each([
+    ['already quoted one by one', '`a.test.ts` / `b.test.ts` が通る'],
+    ['no test file name', '一覧、詳細、設定の画面が開く'],
+    ['one name with nothing refused', 'a.test.ts が通る'],
+    ['a name that would be shortened', 'bad,ok.test.cjs が通る'],
+    ['a path that would be shortened', 't/bad,ok.test.cjs が通る'],
+    ['a name joined to Japanese', 'テストa.test.ts が通る'],
+    ['a shortened name after a sound one', 'a.test.ts、bad,ok.test.cjs が通る'],
+    ['one part of the list cannot be fixed', 'a.test.ts、b.test.ts、テストc.test.ts が通る'],
+    ['a relative prefix', './a.test.ts、b.test.ts が通る'],
+    ['an unpaired backtick', '`a.test.ts、b.test.ts が通る'],
+    ['quoted with 「」', '「a.test.ts、b.test.ts」と書くと拒まれる'],
+    ['quoted with 『』', '『a.test.ts、b.test.ts』と書くと拒まれる'],
+    ['joined with と', 'a.test.tsとb.test.ts が通る'],
+    ['joined with ・', 'a.test.ts・b.test.ts が通る'],
+    ['an empty criterion', ''],
+  ])('leaves a criterion alone: %s', (_case, text) => {
+    const out = fixed(text);
+    expect(out.acceptanceCriteria).toEqual([text]);
+    expect(out.changes).toEqual([]);
+  });
+
+  it.each([
+    ['`a.test.ts`、b.test.ts、c.test.ts が通る', '`a.test.ts` / `b.test.ts` / `c.test.ts` が通る'],
+    ['（a.test.ts、b.test.ts）が通る', '（`a.test.ts` / `b.test.ts`）が通る'],
+    ['`a.test.ts、b.test.ts` が通る', '`a.test.ts` / `b.test.ts` が通る'],
+    ['a.test.ts， b.test.ts,c.test.ts が通る', '`a.test.ts` / `b.test.ts` / `c.test.ts` が通る'],
+    [
+      '「x.test.ts、y.test.ts」ではなく a.test.ts、b.test.ts が通る',
+      '「x.test.ts、y.test.ts」ではなく `a.test.ts` / `b.test.ts` が通る',
+    ],
+  ])('rewrites %s', (before, after) => {
+    expect(fixed(before).acceptanceCriteria).toEqual([after]);
+    expect(fixed(after).changes).toEqual([]);
+  });
+
+  it('runs after the whole-suite rule and keeps the other commas', () => {
+    const out = fixed('services/a.test.ts、services/b.test.ts を直し、全テストが通る');
+    expect(out.changes.map((c) => c.rule)).toEqual(['whole_suite', 'unquoted_test_names']);
+    expect(out.acceptanceCriteria[0]).toStartWith(
+      '`services/a.test.ts` / `services/b.test.ts` を直し、',
+    );
+    expect(fixed(out.acceptanceCriteria[0]).changes).toEqual([]);
   });
 });

@@ -154,6 +154,8 @@ mixin _RapiConsultOps on _RapiChatBase {
             inHistory: true,
             consultTaskId: task.id,
             readAs: readAs[i],
+            // 相談の履歴の再表示：CopilotMessage.metadata の出典（nav78 §2.5）
+            noteReferences: p.references,
           ));
     }
   }
@@ -170,6 +172,7 @@ mixin _RapiConsultOps on _RapiChatBase {
           text: reply.content,
           inHistory: true,
           consultTaskId: task.id,
+          noteReferences: reply.references,
         ));
   }
 

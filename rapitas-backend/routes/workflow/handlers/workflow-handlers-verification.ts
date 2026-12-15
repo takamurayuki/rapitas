@@ -22,6 +22,7 @@ import {
 import { prisma } from '../../../config';
 import { isVerificationWorktreeRoot } from '../../../services/workflow/verification-worktree';
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { VerificationRefusedError } from '../../../services/workflow/verification-refusal';
 
 const log = createLogger('routes:workflow:self-verification');
 
@@ -149,6 +150,16 @@ async function launchVerification(ctx: RunVerificationContext) {
     };
   } catch (err) {
     runningJobs.delete(taskId);
+    if (err instanceof VerificationRefusedError) {
+      ctx.set.status = 409;
+      return {
+        success: false,
+        error: err.message,
+        runId: err.runId,
+        status: 'failed',
+        pollUrl: buildPollUrl(taskId, err.runId),
+      };
+    }
     log.warn({ err, taskId }, '[self-verification] failed to start verification job');
     ctx.set.status = 500;
     return {

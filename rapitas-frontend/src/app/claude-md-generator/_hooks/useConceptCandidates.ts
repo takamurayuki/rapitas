@@ -3,11 +3,7 @@
 
 import { useState } from 'react';
 import { API_BASE_URL } from '@/utils/api';
-import type { DynamicItem } from '../_types/types';
-import type {
-  CandidateLevel,
-  OptionCandidate,
-} from '../../api/generate-option-candidates/candidates';
+import type { CandidateLevel, DynamicItem, OptionCandidate } from '../_types/types';
 
 /** lucide glyph for AI-proposed options. */
 // NOTE: `Sparkles` already means 「AI生成/おすすめ操作」 in ICON_POLICY, so this

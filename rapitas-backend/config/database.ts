@@ -5,12 +5,14 @@
  * selected by DATABASE_URL.
  */
 import { createLogger } from './logger';
+import { requestTimingExtension } from '../middleware/request-timing';
 import { dbProvider, resolvePrismaClientCtor } from './prisma-client-resolver';
 import { getOwnedModels } from '../services/tenancy/owned-models';
 import {
   createWorkspaceExtension,
   type BaseClientLike,
 } from '../services/tenancy/workspace-extension';
+import { createExecutionSessionIndexExtension } from './execution-session-index';
 
 const log = createLogger('database');
 log.info(`Connecting to ${dbProvider}`);
@@ -27,6 +29,11 @@ const baseClient = new PrismaClient();
  * than later means the chokepoint is in the live path before anything depends
  * on it, instead of arriving as a "built but never connected" layer.
  *
+ * NOTE: request timing is registered FIRST, which makes it the outermost hook.
+ * The workspace extension re-issues some calls on `baseClient`; a timing hook
+ * placed inside it would never see those, under-counting every signed-in
+ * request's database time (pinned by database.request-timing.sqlite.test.ts).
+ *
  * `baseClient` is handed to the extension so a unique read can be re-issued as
  * findFirst without re-entering the hook — see workspace-extension.
  *
@@ -37,9 +44,22 @@ const baseClient = new PrismaClient();
  * so the delegates are the same at runtime. Revisit if an extension ever adds
  * a method callers need to see.
  */
-export const prisma = baseClient.$extends(
-  createWorkspaceExtension(getOwnedModels(), baseClient as unknown as BaseClientLike),
-) as unknown as typeof baseClient;
+export const prisma = baseClient
+  .$extends(requestTimingExtension)
+  .$extends(createWorkspaceExtension(getOwnedModels(), baseClient as unknown as BaseClientLike))
+  // AgentExecution reads filtered through their session go through the sessionId index
+  // (config/execution-session-index.ts). The session ids are read through this same scoped client.
+  .$extends(
+    createExecutionSessionIndexExtension(async (filter, take) =>
+      (
+        await prisma.agentSession.findMany({
+          where: filter as never,
+          select: { id: true },
+          take,
+        })
+      ).map((s) => s.id),
+    ),
+  ) as unknown as typeof baseClient;
 
 /**
  * Verify DB connection and retry until successful.

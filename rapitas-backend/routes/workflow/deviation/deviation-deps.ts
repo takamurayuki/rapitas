@@ -12,6 +12,7 @@ import {
   type LogContextSource,
   type OperationRecord,
 } from '../../../services/workflow/plan-deviation';
+import { taskExecutionFilter } from '../../../services/workflow/auto-run/task-execution-sessions';
 
 /** How many recent executions are scanned for recorded operations. */
 const RECENT_EXECUTION_SCAN = 20;
@@ -79,11 +80,11 @@ export function createDefaultDeviationDeps(): DeviationDeps {
     },
     async findExecutions(taskId, executionId) {
       const prisma = await db();
+      // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+      const ofTask = await taskExecutionFilter(prisma, taskId);
+      if (!ofTask) return [];
       const rows = await prisma.agentExecution.findMany({
-        where: {
-          session: { config: { taskId } },
-          ...(executionId !== undefined ? { id: executionId } : {}),
-        },
+        where: { ...ofTask, ...(executionId !== undefined ? { id: executionId } : {}) },
         orderBy: { createdAt: 'desc' },
         take: executionId !== undefined ? 1 : RECENT_EXECUTION_SCAN,
         select: {

@@ -26,6 +26,7 @@ src/hooks/__tests__/useTaskSearch.test.ts
 src/hooks/__tests__/useTaskSorting.test.ts
 src/hooks/__tests__/useWindowResize.test.ts
 src/hooks/__tests__/useWorkflowFiles.test.ts
+src/hooks/__tests__/useWorkflowFiles.remount.test.ts
 src/lib/__tests__/cache-utils.test.ts
 src/lib/__tests__/cache-warmup.test.ts
 src/lib/__tests__/logger.test.ts
@@ -63,9 +64,6 @@ src/feature/developer-mode/components/deviation-timeline/deviation-groups.test.t
 src/feature/developer-mode/components/deviation-timeline/DeviationContextDialog.test.tsx
 src/feature/developer-mode/components/deviation-timeline/useDeviationTimeline.test.ts
 src/feature/tasks/components/gantt/gantt-utils.test.ts
-src/app/api/generate-claude-md/fallback-package.test.ts
-src/app/api/generate-claude-md/__tests__/context-rendering.test.ts
-src/app/api/review-spec/__tests__/review-prompt.test.ts
 src/app/backlog/settings/_components/__tests__/backlog-job-meta.test.ts
 src/stores/__tests__/link-library-store.test.ts
 src/stores/__tests__/link-view-store.test.ts
@@ -100,3 +98,12 @@ src/__tests__/frame-ancestors-config.test.ts
 src/app/goals/_components/detail/__tests__/ConfirmAchievementDialog.test.tsx
 src/app/goals/_hooks/__tests__/goals-api.test.ts
 src/components/rapi-avatar/intake/roadmap/__tests__/TaskRoadmap.milestones.test.tsx
+src/app/claude-md-generator/_hooks/__tests__/useProposalGeneration.test.ts
+src/app/claude-md-generator/_hooks/__tests__/useSpecReview.test.ts
+src/app/claude-md-generator/_hooks/__tests__/useWizard-contract.test.ts
+src/app/claude-md-generator/_utils/__tests__/review-rounds.test.ts
+src/__tests__/static-export-routes.test.ts
+src/feature/settings/components/rapi-profile/RapiLearnedCard.test.tsx
+src/app/home/_components/__tests__/auto-run-progress.post-verify.test.ts
+src/components/workflow/__tests__/post-verify.ordering.test.tsx
+src/feature/developer-mode/components/phase-timeline/__tests__/PhaseTimelineHeader.post-verify.test.tsx

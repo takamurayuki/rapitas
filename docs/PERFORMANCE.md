@@ -14,9 +14,9 @@ you measure something interesting or apply a fix that survives review.
 | Surface                         | Metric                | Target   | Current (2026-04-28) | Measurement Command                |
 | ------------------------------- | --------------------- | -------- | -------------------- | ---------------------------------- |
 | Backend cold start (Bun)        | time to first request | < 500 ms | ~200 ms              | `time curl localhost:3001/agents/health` |
-| Backend p95 task list endpoint  | latency               | < 150 ms | ~80 ms               | `npm run perf`                     |
-| Backend p95 settings endpoint   | latency               | < 100 ms | ~30 ms               | `npm run perf`                     |
-| Frontend static JS bundle       | total size            | < 500 KB | ~350 KB              | `npm run perf`                     |
+| Backend p95 task list endpoint  | latency               | < 150 ms | ~80 ms               | `curl -w "%{time_total}" localhost:3001/tasks` |
+| Backend p95 settings endpoint   | latency               | < 100 ms | ~30 ms               | `curl -w "%{time_total}" localhost:3001/settings` |
+| Frontend static JS bundle       | total size            | < 500 KB | ~350 KB              | `pnpm build` and the size of `.next/static/chunks/` |
 | Frontend `/home` LCP (dev)      | local Lighthouse      | < 2.5 s  | ~1.8 s               | `lighthouse http://localhost:3000` |
 | Tauri cold launch               | window paint          | < 1.5 s  | not measured         | manual stopwatch                   |
 | Tauri installer size            | per platform          | < 30 MB  | ~25 MB               | file size check                    |
@@ -24,10 +24,10 @@ you measure something interesting or apply a fix that survives review.
 
 **Measurement commands:**
 
-```bash
-# Run full performance measurement
-npm run perf
+The repository-wide perf script and the Performance workflow were retired on
+2026-12-05: they measured nothing that any decision used. Measure by hand:
 
+```bash
 # API-only measurement (requires backend running)
 curl -w "@curl-format.txt" -o /dev/null -s http://localhost:3001/tasks
 

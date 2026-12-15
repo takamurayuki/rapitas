@@ -17,6 +17,7 @@ import {
   type PublishBinding,
 } from './workflow-auto-commit-binding';
 import type { AutoCommitPRResult } from './workflow-auto-commit-types';
+import { taskCommitSubject } from '../../../utils/common/task-commit-subject';
 
 const log = createLogger('routes:workflow:auto-commit');
 
@@ -75,7 +76,8 @@ export async function runLocalSaveStage(p: {
     orchestrator: p.orchestrator,
     gitCwd,
     branchName: p.branchName,
-    message: `feat(task-${taskId}): ${p.taskTitle}`,
+    // commitlint refuses a capitalised subject (task 1792, "Tauri …").
+    message: taskCommitSubject(taskId, p.taskTitle),
     targetBranch: p.targetBranch,
   });
   result.autoCommitResult = saved;

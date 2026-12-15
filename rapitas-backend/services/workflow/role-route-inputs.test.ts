@@ -109,9 +109,10 @@ describe('routeModelForRole', () => {
       unknown,
       Record<string, unknown>,
     ];
-    // capTier stays undefined — an unknown spend lookup must not be read as
-    // "no ceiling" nor invent a new one; it just defers to the existing floor.
-    expect(options.hardCapTier).toBeUndefined();
+    // An unknown spend lookup must not invent a budget ceiling: the only
+    // ceiling left is the implementer's own standard start (task 1757).
+    expect(options.hardCapTier).toBe('standard');
+    expect(r.details.budgetCapTier).toBeNull();
     expect(r.details.budgetSpendUnknown).toBe(true);
     expect(r.details.budgetUnknownReason).toContain('db down');
   });

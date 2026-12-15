@@ -5,6 +5,7 @@
  * reset; real failures / legacy rows / capped / halted keep the old path.
  */
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { createBlockedWriteFakeDb } from '../../tests/helpers/blocked-write-fake-db';
 
 const mockRecordTransition = mock((_i: unknown) => Promise.resolve());
 mock.module('./transition-recorder', () => ({ recordTransition: mockRecordTransition }));
@@ -100,18 +101,16 @@ describe('restoreBlockedUnstartedTask', () => {
   it('restores from the exact metadata the backstop writer produces (key sharing)', async () => {
     const { recordHangBackstopBlock } =
       await import('./auto-run/auto-run-hang-backstop-transition');
-    mockRecordTransition.mockClear();
+    const fake = createBlockedWriteFakeDb({ tasks: [{ id: 1153 }] });
     await recordHangBackstopBlock(
+      fake.db as never,
       1153,
       { status: 'in_progress', workflowStatus: 'in_progress' },
       45,
       true,
     );
-    const written = mockRecordTransition.mock.calls[0]?.[0] as {
-      cause: string;
-      metadata: Record<string, unknown>;
-    };
-    latest = { cause: written.cause, metadata: JSON.stringify(written.metadata) };
+    expect(fake.state.rows).toHaveLength(1);
+    latest = fake.state.rows[0] as { cause: string; metadata: string };
     expect(await restoreBlockedUnstartedTask(prisma, task)).toBe('restored');
   });
 });

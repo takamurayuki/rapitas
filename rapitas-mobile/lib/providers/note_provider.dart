@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/note.dart';
+import '../models/note_organize.dart';
 import 'service_providers.dart';
 
 /// タスクに紐づくノート（タスク詳細の「資料」節）。引数はタスクの id。
@@ -17,6 +18,11 @@ final noteDetailProvider = FutureProvider.autoDispose.family<Note?, String>((ref
 /// 全ノート（ノート一覧画面）。並びはサーバーのまま（ピン留め優先・更新の新しい順）。
 final noteListProvider = FutureProvider.autoDispose<List<Note>>((ref) {
   return ref.watch(noteServiceProvider).getNotes();
+});
+
+/// 前回の自動フォルダ整理（ノート一覧の上に出す。nav78 §3.7）
+final noteOrganizeLastRunProvider = FutureProvider.autoDispose<OrganizeRun?>((ref) {
+  return ref.watch(noteServiceProvider).getLatestOrganizeRun();
 });
 
 /// ノートを作成・編集・削除した後に、そのノートが出ている画面の読み込みをやり直させる。

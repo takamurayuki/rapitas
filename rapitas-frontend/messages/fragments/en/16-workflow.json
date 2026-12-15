@@ -5,6 +5,8 @@
     "qaTab": "Q&A",
     "planTab": "Plan",
     "implementTab": "Implementation",
+    "reportTab": "Report",
+    "reportEmpty": "The report body appears here once the agent saves it",
     "verifyTab": "Verify",
     "researchEmpty": "AI agent will generate research.md when research is executed",
     "questionEmpty": "AI agent will generate question.md if there are unclear points",
@@ -20,7 +22,6 @@
     "rejectPlan": "Reject plan",
     "planApprovalRequired": "Plan approval required",
     "reviewPlanToApprove": "Review the plan and approve to proceed to implementation",
-    "reviewAndApprove": "Review & Approve",
     "nextPhase": "Next: {phase}",
     "executing": "Executing...",
     "execute": "Execute",
@@ -88,6 +89,29 @@
     },
     "viewer": {
       "advanceFailed": "Failed to run the phase"
+    },
+    "screenMock": {
+      "heading": "Choose a screen mock",
+      "roundLabel": "Round {round}",
+      "mockLabel": "Option {n}",
+      "iframeTitle": "Mock of option {n}",
+      "chooseMock": "Choose this option",
+      "noneOfThese": "None of these",
+      "reasonLabel": "Tell us how they differ (three new mocks will be made)",
+      "reasonPlaceholder": "e.g. Put the list higher. Keep the current colors.",
+      "reasonRequired": "Write a reason to enable sending",
+      "submitMock": "Proceed with this option",
+      "submitNone": "Send the reason and regenerate",
+      "chosenAnswer": "{id}: {summary}",
+      "blockedTitle": "The mocks cannot be shown, so nothing can be chosen",
+      "blocked": {
+        "invalid_json": "The mock data could not be read.",
+        "count": "The three mocks are not all present.",
+        "decode": "The HTML of a mock could not be read.",
+        "empty_html": "A mock has empty HTML.",
+        "round_mismatch": "The round of the question and of the mocks do not match.",
+        "missing": "There is no mock data."
+      }
     },
     "questionPanel": {
       "title": "Question from the AI agent",
@@ -165,7 +189,10 @@
         "verifyPrNotCreated": "Verify passed but no PR was created. Check the GitHub integration and for missing commits.",
         "verifyValidationFailed": "The verify content was self-contradictory or incomplete and hit the auto-repair limit. Check verify.md.",
         "verifyNoChanges": "Verify passed but no code changes were detected from the implementation.",
-        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked."
+        "subtaskFailed": "One or more subtasks failed, so the parent task was blocked.",
+        "ciRepairStalePrMerged": "The PR is already merged, so the queued CI repair was cancelled. Check the result.",
+        "ciRepairStaleHeadChanged": "The PR head changed and its checks passed while the CI repair waited, so the repair was cancelled. Review the unverified changes.",
+        "ciRepairStaleUnconfirmed": "The PR state could not be confirmed for 60 minutes, so the queued CI repair was cancelled. Check the PR."
       },
       "verifyDone": "Verified"
     },
@@ -193,7 +220,7 @@
       "tableOfContents": "Contents",
       "approveToImplementHint": "Review the content and approve to move to the implementation phase",
       "approveAndImplement": "Approve & start implementation",
-      "regenerating": "Regenerating after a quality check — nothing was lost."
+      "regenerating": "The new content will appear here when it is ready."
     },
     "fileEditor": {
       "planSaved": "Plan saved",
@@ -303,7 +330,9 @@
           "awaiting": {
             "jury_unavailable_high_risk": "The review could not run and the change is high-risk; waiting for a human decision",
             "unresolved_dispute": "A serious dispute could not be decided; waiting for a human decision",
-            "ineligible_verifier": "The verify verdict came from a model that may not review (not allowed by the tier table, or below the implementer), or the model that actually ran could not be confirmed from the run record, so it is not counted as a verification; waiting for a human decision"
+            "ineligible_verifier": "The verify verdict came from a model that may not review (not allowed by the tier table, or below the implementer), or the model that actually ran could not be confirmed from the run record, so it is not counted as a verification; waiting for a human decision",
+            "jury_wait_unresolved_findings": "The reviewers are not answering while the previous review still has open findings; retrying for up to 30 minutes",
+            "jury_wait_expired": "The reviewers did not answer for 30 minutes, so nobody has re-checked the previous findings; waiting for a human decision"
           }
         },
         "reviewHold": {
@@ -434,6 +463,40 @@
         "current_sha_unresolved": "Could not resolve the current base branch SHA",
         "check_failed": "Failed to check for drift"
       }
+    },
+    "scenarioTable": {
+      "title": "Check results per acceptance criterion",
+      "lead": "Each acceptance criterion checked against six scenarios. Select a cell to see the file and the reason.",
+      "summary": "Met {pass} / Not met {fail} / N/A {na}",
+      "unknownCount": "Unclear {count}",
+      "criterion": "Criterion",
+      "perspective": {
+        "main": "Normal",
+        "ordering": "Order",
+        "read_failure": "Read failure",
+        "boundary": "Boundary",
+        "real_call": "Real path",
+        "duplicate": "Duplicate"
+      },
+      "perspectiveHint": {
+        "main": "Works in normal use",
+        "ordering": "Correct when operations happen in another order",
+        "read_failure": "Does not break when reading data fails",
+        "boundary": "Correct at the edge values (exactly the threshold, one before)",
+        "real_call": "Works when called through the production path, not only as a unit",
+        "duplicate": "Safe when the same operation happens twice"
+      },
+      "verdict": {
+        "pass": "Met",
+        "fail": "Not met",
+        "na": "N/A",
+        "unknown": "Unclear"
+      },
+      "empty": "none",
+      "file": "File",
+      "reason": "Reason",
+      "showTable": "Show the original table",
+      "hideTable": "Hide the original table"
     }
   }
 }

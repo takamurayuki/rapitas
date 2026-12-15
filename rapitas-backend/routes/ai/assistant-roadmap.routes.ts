@@ -44,6 +44,7 @@ import {
   MAX_CRITERIA,
   MAX_CRITERION_LENGTH,
 } from '../../services/assistant/criteria-proposal';
+import { summarizeRoadmapSteps } from '../../services/assistant/preferences/proposal-outcome';
 import { linkCompanionSource, type CompanionDb } from '../../services/companion';
 
 /** A placement as the payload states it, before it is trusted as a plan. */
@@ -76,19 +77,30 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
         { themes, projects },
         answers.length > 0 ? { answers } : {},
       );
-      await recordAction({
+      const proposalId = await recordAction({
         capabilityId: 'roadmap.draft',
         status: draft ? 'executed' : 'failed',
         args: { text: body.text, answers: answers.length },
         ...(draft
-          ? { result: { goal: draft.goal, steps: draft.steps.length } }
+          ? {
+              result: {
+                goal: draft.goal,
+                steps: draft.steps.length,
+                // What the card shows, to tell the user's edits from ラピ's (task 1806).
+                proposal: { steps: summarizeRoadmapSteps(draft.steps) },
+              },
+            }
           : { errorMessage: 'could not draft' }),
       });
 
       // Said plainly rather than answered with an empty plan, which would
       // read as "there is nothing to do".
       if (!draft) return { success: true, available: false };
-      return { success: true, available: true, draft };
+      return {
+        success: true,
+        available: true,
+        draft: proposalId ? { ...draft, proposalId } : draft,
+      };
     },
     {
       body: t.Object({
@@ -183,7 +195,12 @@ export const assistantRoadmapRoutes = new Elysia({ prefix: '/assistant/roadmap' 
       const actionId = await recordAction({
         capabilityId: 'roadmap.commit',
         status: result.failedAfter === null ? 'executed' : 'failed',
-        args: { goal: body.goal, steps: body.steps.length },
+        // `sentSteps` is what the proposal is compared with (task 1806).
+        args: {
+          goal: body.goal,
+          steps: body.steps.length,
+          sentSteps: summarizeRoadmapSteps(body.steps),
+        },
         result,
         ...(result.failedAfter === null
           ? {}

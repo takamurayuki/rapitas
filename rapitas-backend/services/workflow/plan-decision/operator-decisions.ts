@@ -43,10 +43,13 @@ export interface OperatorDecision extends UnnumberedDecision {
  * @throws Whatever the database read throws — a caller deciding approval must
  *   not read a failed lookup as "no decisions". / DB読み取り失敗
  */
-export async function collectOperatorDecisions(taskId: number): Promise<OperatorDecision[]> {
+export async function collectOperatorDecisions(
+  taskId: number,
+  db: Pick<typeof prisma, 'task' | 'workflowTransition'> = prisma,
+): Promise<OperatorDecision[]> {
   const [task, rows] = await Promise.all([
-    prisma.task.findUnique({ where: { id: taskId }, select: { description: true } }),
-    prisma.workflowTransition.findMany({
+    db.task.findUnique({ where: { id: taskId }, select: { description: true, createdAt: true } }),
+    db.workflowTransition.findMany({
       where: {
         taskId,
         cause: {
@@ -68,7 +71,8 @@ export async function collectOperatorDecisions(taskId: number): Promise<Operator
   // Decisions a split did not carry into this task are not its constraints (#1661).
   const excluded = readExcludedSummaries(description);
   const sections = listDescriptionSections(dropExcludedDecisionLines(description));
-  return orderDecisions(sections, filterExcludedAnswers(rows, excluded)).map((decision, index) => ({
+  const answers = filterExcludedAnswers(rows, excluded);
+  return orderDecisions(sections, answers, task?.createdAt).map((decision, index) => ({
     id: `D${index + 1}`,
     ...decision,
   }));

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  buildWindowsRuntimeScript,
   ownsRuntimePort,
   parseWindowsRuntimeSnapshot,
   parseLinuxRuntimeStat,
@@ -89,4 +90,33 @@ test('Linux listener parsing handles IPv6, shared sockets and unidentified owner
     { port: 3001, pid: 0 },
   ]);
   expect(() => parseLinuxRuntimeListeners('unexpected output')).toThrow();
+});
+
+test('a process-only Windows read skips the listener table and narrows the CIM properties', () => {
+  // Get-NetTCPConnection alone cost ~1 s CPU per read (2026-12-07), and the
+  // startup tracker read the whole snapshot every 2.5 s.
+  const processOnly = buildWindowsRuntimeScript({ listeners: false });
+  expect(processOnly).not.toContain('Get-NetTCPConnection');
+  expect(processOnly).toContain(
+    '-Property ProcessId,ParentProcessId,CreationDate,Name,CommandLine',
+  );
+  expect(buildWindowsRuntimeScript({ listeners: true })).toContain('Get-NetTCPConnection');
+});
+
+test('a process-only snapshot has no listeners and still protects this process', () => {
+  const snapshot = parseWindowsRuntimeSnapshot(
+    JSON.stringify({
+      processes: [{ pid: 12, parentPid: 1, birth: '639245658220001234', command: 'server' }],
+      protectedPids: [],
+      listeners: null,
+    }),
+    { listeners: false },
+  );
+  expect(snapshot.listeners).toBeUndefined();
+  expect(snapshot.protectedPids.has(process.pid)).toBe(true);
+  expect(() =>
+    parseWindowsRuntimeSnapshot(
+      JSON.stringify({ processes: [], protectedPids: [], listeners: null }),
+    ),
+  ).toThrow();
 });

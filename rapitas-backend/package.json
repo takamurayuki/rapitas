@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "pretest": "node scripts/check-test-isolation.cjs",
-    "pretest:ci": "node scripts/check-test-isolation.cjs",
+    "pretest:ci": "node scripts/check-test-isolation.cjs && bun scripts/check-unlisted-tests.ts",
     "dev": "bun run scripts/dev.ts",
     "dev:simple": "bun --watch index.ts",
     "dev:stable": "bun server-entry.ts",

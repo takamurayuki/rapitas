@@ -4,7 +4,6 @@
     "typeBug": "バグ",
     "typeRefactor": "リファクタ",
     "typeSecurity": "セキュリティ",
-    "typePerf": "パフォーマンス",
     "typeOther": "その他",
     "severityUrgent": "緊急",
     "severityHigh": "高",

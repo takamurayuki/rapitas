@@ -20,6 +20,7 @@ import {
   wrapInlineStyles,
   type InlineStyles,
 } from './inline-html/inline-style';
+import { escapeTableCellPipes } from './table-cell-escape';
 
 const BLOCK_TAGS = new Set([
   'P',
@@ -195,7 +196,7 @@ function list(el: Element, depth: number): string[] {
 
 function table(el: Element): string {
   const rows = Array.from(el.querySelectorAll('tr')).map((tr) =>
-    Array.from(tr.children).map((cell) => inline(cell).trim().replace(/\|/g, '\\|')),
+    Array.from(tr.children).map((cell) => escapeTableCellPipes(inline(cell).trim())),
   );
   if (rows.length === 0) return '';
   const width = Math.max(...rows.map((r) => r.length));

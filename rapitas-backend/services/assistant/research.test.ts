@@ -15,6 +15,15 @@
  */
 import { describe, expect, test, beforeEach, mock } from 'bun:test';
 
+// Keeps the companion context off the real database.
+mock.module('../../config/database', () => ({
+  ensureDatabaseConnection: () => Promise.resolve(),
+  prisma: {
+    userSettings: { findFirst: async () => null },
+    project: { findMany: async () => [] },
+  },
+}));
+
 let reply: string | Error = '{}';
 let sent: { systemPrompt?: string; content: string; tools?: string; timeoutMs?: number }[] = [];
 
@@ -57,6 +66,14 @@ const found = (patch: Record<string, unknown> = {}) =>
 
 const run = (axes: string[] = AXES) =>
   researchCandidates({ goal: 'SESから自社開発のWeb系に転職する', axes });
+
+describe('keeping what is known about the user out of searches', () => {
+  test('adds no such rule when nothing is known', async () => {
+    reply = found();
+    await run();
+    expect(sent[0]?.systemPrompt).not.toContain('利用者の前提についてのルール');
+  });
+});
 
 beforeEach(() => {
   sent = [];

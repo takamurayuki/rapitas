@@ -8,7 +8,11 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { checkVerifyClaim, type MeasuredJob, type MeasuredVerification } from './verify-claim';
-import { claimBlock, job as codeJob } from '../../tests/helpers/verify-claim-fixtures';
+import {
+  claimBlock,
+  job as codeJob,
+  ACCEPTED_WITHOUT_SNAPSHOT,
+} from '../../tests/helpers/verify-claim-fixtures';
 
 type Check = NonNullable<MeasuredJob['checks']>[number];
 
@@ -32,7 +36,7 @@ const verdictOf = (measured: MeasuredVerification, claim = docsClaim()) =>
 
 describe('docs-only success claim (AC1)', () => {
   test('is accepted when docs-only, docs-style and docs-drift ran and passed', () => {
-    expect(verdictOf(docsJob())).toEqual({ kind: 'accepted' });
+    expect(verdictOf(docsJob())).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
   });
 
   test('a job with no test check at all is not read as "the test did not run"', () => {
@@ -125,7 +129,7 @@ describe('a change that includes code keeps the test requirement (AC3)', () => {
   });
 
   test('passing tests with a measured count are accepted as before', () => {
-    expect(checkVerifyClaim(claimBlock(), codeJob())).toEqual({ kind: 'accepted' });
+    expect(checkVerifyClaim(claimBlock(), codeJob())).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
   });
 
   test('a docs-only mark does not skip a test that really ran: its counts are read', () => {
@@ -133,9 +137,7 @@ describe('a change that includes code keeps the test requirement (AC3)', () => {
     const measured = codeJob({ checks: [ran, docsOnly, docsStyle, docsDrift] });
     expect(
       checkVerifyClaim(claimBlock({ tests: { ran: true, failed: 0, passed: 5 } }), measured),
-    ).toEqual({
-      kind: 'accepted',
-    });
+    ).toEqual(ACCEPTED_WITHOUT_SNAPSHOT);
     // Claiming ran=false against a measured run is still a mismatch.
     expect(verdictOf(measured)).toMatchObject({ code: 'count-mismatch' });
   });

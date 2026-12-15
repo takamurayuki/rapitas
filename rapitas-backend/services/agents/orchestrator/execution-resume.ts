@@ -30,6 +30,7 @@ import { classifySessionFailureReason } from '../claude-code/failure-reason-mark
 import { buildShutdownErrorMessage } from './shutdown-error';
 import { ExecutionCancelledError } from '../execution-cancelled-error';
 import { transitionResumedExecution } from './resume-state-transition';
+import { startExecutionHeartbeat, stopExecutionHeartbeat } from './execution-heartbeat';
 import { withLlmCallScope, getLlmCallCount } from '../../../utils/llm-call-context';
 import {
   acquireTaskExecutionLock,
@@ -310,6 +311,8 @@ export async function resumeInterruptedExecution(
         assertOwnership,
       );
       assertOwnership();
+      // Awaited so the stretch (without the interruption) is recorded before any result is saved.
+      await startExecutionHeartbeat(ctx.prisma, execution.id, { resumed: true });
 
       ctx.emitEvent({
         type: 'execution_started',
@@ -380,6 +383,9 @@ export async function resumeInterruptedExecution(
       );
       throw error;
     } finally {
+      // A superseding run owns the timer once it has replaced this state.
+      const registered = ctx.activeExecutions.get(execution.id);
+      if (!registered || registered === state) stopExecutionHeartbeat(execution.id);
       try {
         await cleanupLogHandler?.();
       } finally {

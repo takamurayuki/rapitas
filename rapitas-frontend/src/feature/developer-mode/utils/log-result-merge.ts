@@ -10,7 +10,8 @@ const SUCCESS_RESULT = /^\[Result:\s*(completed|success)(?:\s*\(([\d.]+)s\))?(\s
 
 // Every agent runner opens a run with this banner; a log round can hold
 // several runs (repairs, jurors), and each keeps its own completion.
-const RUN_START = /\bStarting execution\b/;
+// The poller's verifier boundary separates runs too (a switch can lose the banner).
+const RUN_START = /\bStarting execution\b|^\[VerifyStage\] boundary\b/;
 
 /**
  * Merges the success result lines of one run (no run-start banner inside).

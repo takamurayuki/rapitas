@@ -12,6 +12,8 @@ let row: Row | null = null;
 const taskUpdate = mock(async (_a: unknown) => ({}));
 mock.module('../../config', () => ({
   prisma: { task: { findUnique: async () => row, update: taskUpdate } },
+  // named-tests pulls in modules that take their logger from config
+  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
 mock.module('../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
@@ -55,6 +57,19 @@ describe('the rule layer before start', () => {
     expect(next.acceptanceCriteria[1]).toStartWith('CI が通る（確かめ方:');
     expect(taskUpdate).not.toHaveBeenCalled();
     expect(recordTransition.mock.calls[0][0].cause).toBe(CRITERIA_AUTO_FIXED_CAUSE);
+  });
+
+  // #1724: the names after the first were refused, so no test ran at all.
+  it('quotes comma-listed test names and records the rule', async () => {
+    const before = 'a.test.ts、b.test.ts が通る';
+    const after = '`a.test.ts` / `b.test.ts` が通る';
+    row = task({ acceptanceCriteria: JSON.stringify([before]) });
+    expect(await applyCriteriaRuleFixes(7)).toEqual(['unquoted_test_names']);
+    expect(writeTaskCriteria.mock.calls[0][1].next).toEqual({ acceptanceCriteria: [after] });
+    expect(recordTransition.mock.calls[0][0]).toMatchObject({
+      cause: CRITERIA_AUTO_FIXED_CAUSE,
+      metadata: { changes: [{ rule: 'unquoted_test_names', before, after }] },
+    });
   });
 
   it('touches nothing in a sound spec', async () => {

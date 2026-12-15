@@ -58,6 +58,10 @@ SavedMessage? encodeRapiMessage(RapiMessage m, {required String clientId, DateTi
       payload = null;
       savedKind = 'text';
     }
+  } else {
+    // 本文だけの返答の出典（nav78 §2.5。形は rapi_note_reference.dart）。カードの行には付けない
+    payload = encodeNoteRefsPayload(m.noteReferences);
+    if (payload != null && _bytes(payload) > rapiSnapshotMaxBytes) payload = null;
   }
   return SavedMessage(
     clientId: clientId,

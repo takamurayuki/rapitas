@@ -11,8 +11,8 @@
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
-import { writeBlockedTask } from './blocked-task-write';
-import { recordTransition, type TransitionActor } from './transition-recorder';
+import { writeBlockedTaskWithReason } from './blocked-task-write';
+import type { TransitionActor } from './transition-recorder';
 import type { WorkflowAdvanceResult } from './workflow-types';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
@@ -36,19 +36,20 @@ export async function blockVerifyWithoutChanges(p: {
   sessionId: number;
   reason: string | undefined;
 }): Promise<WorkflowAdvanceResult['status']> {
-  await writeBlockedTask(prisma, p.taskId);
-  await recordTransition({
+  const message =
+    '検証は通過しましたが、実装による変更がありません（verify.md に「変更不要の理由」の明記もなし）。暗黙的な完了を防ぐためタスクをブロックしました。';
+  // A failed write propagates, as before: neither the hold nor a row is left behind.
+  await writeBlockedTaskWithReason(prisma, {
     taskId: p.taskId,
-    fromStatus: p.currentWfStatus,
-    toStatus: p.currentWfStatus,
-    actor: p.actor,
     cause: 'verify_no_changes',
+    reason: p.reason || message,
+    actor: p.actor,
     phase: 'verify',
+    source: 'workflow-cli-executor-no-change-block',
     sessionId: p.sessionId,
-    metadata: { reason: p.reason },
+    rowStatus: { fromStatus: p.currentWfStatus, toStatus: p.currentWfStatus },
     invariantViolation: true,
-    invariantMessage:
-      '検証は通過しましたが、実装による変更がありません（verify.md に「変更不要の理由」の明記もなし）。暗黙的な完了を防ぐためタスクをブロックしました。',
+    invariantMessage: message,
   });
   log.warn(
     { taskId: p.taskId, reason: p.reason },

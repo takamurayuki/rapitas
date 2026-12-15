@@ -1,10 +1,10 @@
 /**
  * RapiAvatarHost.test
  *
- * The avatar absorbed the resumable-executions banner, which used to sit
- * in this corner permanently. What has to hold afterwards: the corner is
- * quiet until asked, and nothing the banner could do was lost — resuming
- * an interrupted execution is reachable nowhere else in the app.
+ * The avatar replaced the resumable-executions banner, which used to sit
+ * in this corner permanently. What has to hold: the corner is quiet until
+ * asked, and what she opens is a conversation — the state of auto-run tasks
+ * belongs to the workflow cards on the task list, not to her chat.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -45,9 +45,13 @@ vi.mock('next/navigation', () => ({
   usePathname: () => pathname,
   useSearchParams: () => new URLSearchParams(search),
 }));
+/** What the avatar is showing; replaced per test. */
+let avatarState = 'running';
+// The `interrupted` branch is what the host used to pass in: kept so that
+// passing it again turns these tests red.
 vi.mock('../state/useRapiAvatarState', () => ({
-  useRapiAvatarState: (interrupted: number) => ({
-    state: interrupted > 0 ? 'waiting' : 'running',
+  useRapiAvatarState: (interrupted?: number) => ({
+    state: interrupted && interrupted > 0 ? 'waiting' : avatarState,
     agents: 1,
   }),
 }));
@@ -67,11 +71,6 @@ vi.mock('@/components/resumable-executions/useResumableExecutions', () => ({
     };
   },
 }));
-vi.mock('@/components/resumable-executions/ExecutionItem', () => ({
-  ExecutionItem: ({ exec }: { exec: { id: number; taskTitle: string } }) => (
-    <li data-testid={`exec-${exec.id}`}>{exec.taskTitle}</li>
-  ),
-}));
 
 import RapiAvatarHost from '../RapiAvatarHost';
 
@@ -90,6 +89,7 @@ beforeEach(() => {
   handleDismiss.mockReset();
   executionState = { executions: [exec(1, 'running')], runningCount: 1, interruptedCount: 0 };
   resumableCalls = 0;
+  avatarState = 'running';
 });
 
 /**
@@ -130,16 +130,12 @@ describe('the corner', () => {
   it('holds only the avatar until it is asked', () => {
     render(<RapiAvatarHost />);
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByTestId('exec-1')).toBeNull();
   });
 
   it('opens the panel when the avatar is clicked', () => {
     render(<RapiAvatarHost />);
     fireEvent.click(avatarButton());
     expect(screen.getByRole('dialog')).toBeTruthy();
-    // A running execution is named in her bubble, not carded in the chat
-    // (reported 2026-11-20).
-    expect(screen.queryByTestId('exec-1')).toBeNull();
   });
 
   it('closes again on a second click', () => {
@@ -160,7 +156,6 @@ describe('the corner', () => {
     expect(document.querySelector('[data-rapi-line="assistant"]')?.textContent).toBe(
       'rapiAvatar.greeting',
     );
-    expect(screen.queryByTestId('exec-1')).toBeNull();
   });
 
   // Asked for 2026-11-14: natural language instead of choosing from tabs.
@@ -220,9 +215,9 @@ describe('the corner', () => {
   });
 
   // Two things talking at once in one corner is what this removed.
-  // Uses interrupted work: running agents no longer speak (2026-11-21).
+  // Uses a wait for the user: running agents no longer speak (2026-11-21).
   it('hushes the bubble while the panel is up', () => {
-    executionState = { executions: [exec(1, 'interrupted')], runningCount: 0, interruptedCount: 1 };
+    avatarState = 'waiting';
     render(<RapiAvatarHost />);
     expect(screen.getByText('rapiAvatar.message.waiting:1')).toBeTruthy();
     fireEvent.click(avatarButton());
@@ -437,41 +432,51 @@ describe('closing and reopening', () => {
   });
 });
 
-/** The banner's unique job: it exists nowhere else, so it had to survive. */
-describe('resuming interrupted work', () => {
+/**
+ * Reported 2026-12-09: after a restart her chat carried a card for an
+ * interrupted run with a resume button, a "resume all" bar and a count of
+ * running tasks, and she showed a wait — for a task auto-run had already
+ * picked up again. Auto-run tasks are followed on the workflow cards.
+ */
+describe('interrupted and running work', () => {
   beforeEach(() => {
     executionState = {
-      executions: [exec(1, 'interrupted'), exec(2, 'interrupted')],
-      runningCount: 0,
+      executions: [exec(1, 'interrupted'), exec(2, 'interrupted'), exec(3, 'running')],
+      runningCount: 1,
       interruptedCount: 2,
     };
   });
 
-  it('offers resume-all when something can be resumed', () => {
+  it('names no execution in her chat', () => {
     render(<RapiAvatarHost />);
     fireEvent.click(avatarButton());
-    fireEvent.click(screen.getByText('banner.resumeAll'));
-    expect(handleResumeAll).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('task 1')).toBeNull();
+    expect(screen.queryByText('task 2')).toBeNull();
   });
 
-  it('lists every interrupted execution', () => {
-    render(<RapiAvatarHost />);
-    fireEvent.click(avatarButton());
-    expect(screen.getByTestId('exec-1')).toBeTruthy();
-    expect(screen.getByTestId('exec-2')).toBeTruthy();
-  });
-
-  it('does not offer resume-all when everything is already running', () => {
-    executionState = { executions: [exec(1, 'running')], runningCount: 1, interruptedCount: 0 };
+  it('offers no resume-all and counts nothing in the header', () => {
     render(<RapiAvatarHost />);
     fireEvent.click(avatarButton());
     expect(screen.queryByText('banner.resumeAll')).toBeNull();
+    expect(screen.queryByText(/banner\.(runningCount|resumableCount)/)).toBeNull();
   });
 
-  // The avatar is now the only sign that interrupted work exists.
-  it('shows it as something the user has to deal with', () => {
+  it('is named after her, not after the work', () => {
     render(<RapiAvatarHost />);
-    expect(screen.getByText('rapiAvatar.message.waiting:1')).toBeTruthy();
+    fireEvent.click(avatarButton());
+    expect(screen.getByRole('dialog').getAttribute('aria-label')).toBe('rapiAvatar.name');
+  });
+
+  it('does not show a wait for it', () => {
+    render(<RapiAvatarHost />);
+    expect(screen.queryByText('rapiAvatar.message.waiting:1')).toBeNull();
+  });
+
+  // The hook polls; with nothing of it drawn the request would be pure cost.
+  it('does not ask what can be resumed', () => {
+    render(<RapiAvatarHost />);
+    fireEvent.click(avatarButton());
+    expect(resumableCalls).toBe(0);
   });
 });
 
@@ -479,10 +484,8 @@ describe('resuming interrupted work', () => {
  * Where ラピ is not.
  *
  * Reported 2026-10-29: she stood in the corner of the sign-in page. Nothing
- * she offers is reachable before signing in — resuming an execution, filing a
- * task, the survey — and the corner is the app's, not the login form's. Gated
- * ahead of her hooks, so the page does not spend a request fetching
- * executions no one can act on.
+ * she offers is reachable before signing in — filing a task, the survey —
+ * and the corner is the app's, not the login form's.
  */
 describe('the sign-in page', () => {
   it('renders nothing on /auth/login', () => {
@@ -491,15 +494,8 @@ describe('the sign-in page', () => {
     expect(avatarButton()).toBeNull();
   });
 
-  it('does not even ask what can be resumed there', () => {
-    pathname = '/auth/login';
-    render(<RapiAvatarHost />);
-    expect(resumableCalls).toBe(0);
-  });
-
   it('is still there on an app page', () => {
     render(<RapiAvatarHost />);
     expect(avatarButton()).toBeTruthy();
-    expect(resumableCalls).toBeGreaterThan(0);
   });
 });

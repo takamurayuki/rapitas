@@ -14,6 +14,7 @@ import {
   FetchErrorBanner,
 } from './WorkflowBanners';
 import { WorkflowTabBar } from './WorkflowTabBar';
+import VerifyStageNotice from './VerifyStageNotice';
 import { WorkflowFileContent } from './WorkflowFileContent';
 import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
 import { useWorkflowQuestionTab } from './viewer/useWorkflowQuestionTab';
@@ -28,7 +29,10 @@ export interface WorkflowViewerProps {
   workflowMode?: WorkflowMode | null;
   complexityScore?: number | null;
   workflowModeOverride?: boolean;
-  /** Effective state — already OR'd with global UserSettings by the caller. */
+  /**
+   * Effective state — already OR'd with global UserSettings by the caller.
+   * No longer hides the approve action (see isPlanAwaitingApproval).
+   */
   autoApprovePlan?: boolean;
   /** Where the effective ON state originates. Optional informational hint. */
   autoApprovePlanSource?: 'task' | 'global' | 'subtask-global';
@@ -55,6 +59,10 @@ export interface WorkflowViewerProps {
   workflowDisabled?: boolean;
   /** Reports the review state so the section header can word its badge. */
   onVerifyReviewChange?: (review: VerifyReviewState | null) => void;
+  /** Reports the coarse post-verify state of the same response (for the header badge). */
+  onPostVerifyChange?: (postVerify: string | null) => void;
+  /** Reports whether a stopped post-verify step shows its notice (the badge then stays quiet). */
+  onVerifyStopChange?: (hasStop: boolean) => void;
 }
 
 export default function WorkflowViewer({
@@ -65,11 +73,12 @@ export default function WorkflowViewer({
   onPlanApprovalRequest,
   onStatusChange,
   onWorkflowModeChange,
-  autoApprovePlan = false,
   className = '',
   criticRejectionPhase = null,
   workflowDisabled = false,
   onVerifyReviewChange,
+  onPostVerifyChange,
+  onVerifyStopChange,
 }: WorkflowViewerProps) {
   const {
     activeTab,
@@ -89,6 +98,8 @@ export default function WorkflowViewer({
     tabStatus,
     handleAdvance,
     verifyReview = null,
+    verifyStop = null,
+    postVerify = null,
   } = useWorkflowViewer({
     taskId,
     workflowStatus,
@@ -123,6 +134,8 @@ export default function WorkflowViewer({
     workflowDisabled,
     effectiveStatus,
     changedFileCount: implementation.summary?.files.items.length ?? 0,
+    implementerRan: implementation.summary?.implementerRan,
+    hasConflictWork: !!implementation.summary?.conflict?.commits.length,
     files,
     tabStatus,
     activeTab,
@@ -134,14 +147,20 @@ export default function WorkflowViewer({
     onVerifyReviewChange?.(verifyReview);
   }, [verifyReview, onVerifyReviewChange]);
 
-  // Show the approval banner/button during plan_created — UNLESS auto-approve is
-  // effective, in which case the plan is approved automatically and no manual
-  // approval prompt should appear.
+  useEffect(() => {
+    onPostVerifyChange?.(postVerify);
+  }, [postVerify, onPostVerifyChange]);
+
+  useEffect(() => {
+    onVerifyStopChange?.(!!verifyStop);
+  }, [verifyStop, onVerifyStopChange]);
+
+  // NOTE: Shown even with auto-approve on. An auto-approved plan leaves
+  // plan_created at once, so a plan still here was held for a person (protected
+  // glob, schema change, broad declaration…) — hiding the button left task 1791
+  // with no way to approve it (2026-12-05).
   const isPlanAwaitingApproval =
-    tabStatus.plan &&
-    effectiveStatus === 'plan_created' &&
-    !!onPlanApprovalRequest &&
-    !autoApprovePlan;
+    tabStatus.plan && effectiveStatus === 'plan_created' && !!onPlanApprovalRequest;
 
   // Approval button within plan tab
   const showApprovalButton = activeTab === 'plan' && isPlanAwaitingApproval;
@@ -153,10 +172,13 @@ export default function WorkflowViewer({
           provided by useWorkflowViewer for internal use. */}
 
       {/* Approval pending banner (always shown during plan_created) */}
-      {isPlanAwaitingApproval && onPlanApprovalRequest && (
+      {isPlanAwaitingApproval && (
         <PlanApprovalBanner
-          onNavigateToPlan={() => setActiveTab('plan')}
-          onPlanApprovalRequest={onPlanApprovalRequest}
+          taskId={taskId}
+          onApproved={(newStatus) => {
+            onStatusChange?.(newStatus as WorkflowStatus);
+            void refetch();
+          }}
         />
       )}
 
@@ -188,6 +210,8 @@ export default function WorkflowViewer({
       {/* Fetch error display */}
       {error && <FetchErrorBanner error={error} isLoading={isLoading} onRefetch={refetch} />}
 
+      <VerifyStageNotice stop={verifyStop} className="mb-2" />
+
       {/* Tab header */}
       <WorkflowTabBar
         tabs={workflowTabs}
@@ -205,6 +229,7 @@ export default function WorkflowViewer({
           implementation.summary?.verification,
         )}
         verifyReview={verifyReview}
+        postVerify={postVerify}
       />
 
       {/* Content area */}

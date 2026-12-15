@@ -1,116 +1,29 @@
 /**
  * workflow-reconciler-question-auto-answer.test
  *
- * Covers healStaleQuestionAutoAnswer: timeout boundary, settle window,
- * freeTextRequired/mutatesGate exclusion, once-per-task cap, terminal-status
- * exclusion, cause-based branching (intake_question vs file_saved:question vs
- * unknown), and per-task fault isolation.
+ * Time-advanced cases of healStaleQuestionAutoAnswer (task 1654): the 15-minute
+ * default and the configured wait, the answer carrying the recommendation's
+ * reason, the `question_auto_adopted` record, and once per question round.
+ * Holds and notices are in the -hold test file; which questions are in scope
+ * is in the -scope test file.
  */
-import { describe, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import {
+  createFakeDb,
+  questionMd,
+  SAMPLE_REASON,
+  seedWaitingTask,
+  type FakeDb,
+} from './question-timeout/question-timeout.test-helpers';
 
 const noopLogger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
-
-const NOW_MS = 1_800_000_000_000;
-const ONE_HOUR_MS = 60 * 60 * 1000;
-
-const ELIGIBLE_QUESTION_MD =
-  '# 仕様確認\n\n```json:options\n' +
-  JSON.stringify({
-    questions: [
-      {
-        id: 'Q1',
-        summary: '達成すべきゴール',
-        options: [
-          { key: 'A', label: '速度を優先する', consequence: '実装は最小限にする' },
-          { key: 'B', label: '品質を優先する', consequence: 'テストを手厚くする' },
-        ],
-        freeTextRequired: false,
-        recommended: 'B',
-        recommendedReason: 'plan.md §テスト戦略の実測値に基づき品質優先が妥当',
-      },
-    ],
-  }) +
-  '\n```';
-
-const FREE_TEXT_QUESTION_MD =
-  '```json:options\n' +
-  JSON.stringify({
-    questions: [
-      {
-        id: 'Q1',
-        summary: 'APIキー',
-        options: [],
-        freeTextRequired: true,
-        freeTextReason: '秘匿情報',
-      },
-    ],
-  }) +
-  '\n```';
-
-const MUTATES_GATE_QUESTION_MD =
-  '```json:options\n' +
-  JSON.stringify({
-    questions: [
-      {
-        id: 'Q1',
-        summary: '検出しきい値変更',
-        options: [{ key: 'A', label: '検出しきい値を緩める', mutatesGate: true }],
-        freeTextRequired: false,
-        recommended: 'A',
-        recommendedReason: '検出漏れを減らすため',
-      },
-    ],
-  }) +
-  '\n```';
-
-// task 933: a planRevision:true recommended option — with no mutatesGate — must
-// still be auto-answerable (routing to plan revision is the point of the
-// flag, not a reason to withhold the timeout auto-adopt).
-const PLAN_REVISION_QUESTION_MD =
-  '```json:options\n' +
-  JSON.stringify({
-    questions: [
-      {
-        id: 'Q1',
-        summary: '完了条件が実装者の権限で達成不能',
-        options: [{ key: 'A', label: '計画を改訂する', planRevision: true }],
-        freeTextRequired: false,
-        recommended: 'A',
-        recommendedReason: '実装者に禁止された操作を要求しているため',
-      },
-    ],
-  }) +
-  '\n```';
-
-const taskFindManyMock = mock(() => Promise.resolve<Record<string, unknown>[]>([]));
-const fileFindFirstMock = mock(() => Promise.resolve<Record<string, unknown> | null>(null));
-const transitionFindFirstMock = mock(() => Promise.resolve<Record<string, unknown> | null>(null));
-
-const themeAutoRunFindUniqueMock = mock(() =>
-  Promise.resolve<{ enabled: boolean } | null>({ enabled: true }),
-);
-
-const mockPrisma = {
-  task: { findMany: taskFindManyMock },
-  workflowFile: { findFirst: fileFindFirstMock },
-  workflowTransition: { findFirst: transitionFindFirstMock },
-  themeAutoRun: { findFirst: themeAutoRunFindUniqueMock },
-};
-
-/** Shared discriminator for the 3 distinct `workflowTransition.findFirst` call shapes SUT makes. */
-function defaultTransitionFindFirstImpl(args: unknown) {
-  const where = (args as { where?: { toStatus?: string; metadata?: { contains?: string } } })
-    ?.where;
-  if (where?.metadata) {
-    // Lifetime prior-auto-answer check (once-per-task cap) — none by default.
-    return Promise.resolve(null);
-  }
-  if (where?.toStatus === 'awaiting_question') {
-    return Promise.resolve({ cause: 'intake_question' });
-  }
-  // "latest transition" lookup (no toStatus/metadata filter) — settle window check
-  return Promise.resolve({ createdAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000) });
-}
+const MIN = 60_000;
+const T0 = 1_800_000_000_000;
+let db: FakeDb;
+const prismaProxy = new Proxy({}, { get: (_t, key) => db[key as keyof FakeDb] });
 
 mock.module('../../config/logger', () => ({
   getBackendLogFilePath: () => '/tmp/backend.log',
@@ -118,313 +31,198 @@ mock.module('../../config/logger', () => ({
   createLogger: () => noopLogger,
 }));
 mock.module('../../config/database', () => ({
-  prisma: mockPrisma,
+  prisma: prismaProxy,
   ensureDatabaseConnection: async () => {},
 }));
-
 const writeWorkflowFileMock = mock(() => Promise.resolve(''));
 mock.module('./workflow-file-utils', () => ({ writeWorkflowFile: writeWorkflowFileMock }));
-
-// task 902: the reconciler no longer branches between the intake/resume
-// appliers itself — it delegates to the single kind-based dispatcher, which
-// has its own dedicated unit tests (workflow-handlers-resume-dispatch.test.ts)
-// covering the intake-vs-resume branching. Mocked as one boundary here.
-const applyQuestionAnswerByKindMock = mock(() =>
+const applyMock = mock((_p: Record<string, unknown>) =>
   Promise.resolve({
     taskId: 1,
-    ok: true as const,
-    toStatus: 'draft' as const,
-    kind: 'spec_change' as const,
+    ok: true,
+    toStatus: 'plan_created',
+    kind: 'execution_continuation',
   }),
 );
 mock.module('../../routes/workflow/handlers/workflow-handlers-resume-dispatch', () => ({
-  applyQuestionAnswerByKind: applyQuestionAnswerByKindMock,
+  applyQuestionAnswerByKind: applyMock,
 }));
-
-const notifyQuestionAutoAnsweredMock = mock(() => Promise.resolve());
+const notifyAdoptedMock = mock(() => Promise.resolve());
 mock.module('../communication/notification-service', () => ({
-  notifyQuestionAutoAnswered: notifyQuestionAutoAnsweredMock,
+  notifyQuestionAutoAnswered: notifyAdoptedMock,
 }));
-
-// task 1103: a failing human-override-only gate withholds the auto-adopt. The
-// gate has its own unit tests (question-auto-answer-override-gate.test.ts);
-// mocked as one boundary here so these cases control it directly.
-const resolveHumanOverrideHoldMock = mock(() =>
-  Promise.resolve<{ hold: boolean; check?: string }>({ hold: false }),
-);
+const notifyHeldMock = mock(() => Promise.resolve());
+const notifyWaitingMock = mock(() => Promise.resolve());
+mock.module('../communication/question-timeout-notifications', () => ({
+  notifyQuestionHeld: notifyHeldMock,
+  notifyQuestionWaitingHuman: notifyWaitingMock,
+}));
 mock.module('./question-auto-answer-override-gate', () => ({
-  resolveHumanOverrideHold: resolveHumanOverrideHoldMock,
+  resolveHumanOverrideHold: () => Promise.resolve({ hold: false }),
+}));
+mock.module('./auto-run/parallel/theme-active-set', () => ({
+  releaseThemeSlot: () => Promise.resolve('head_removed'),
 }));
 
 const { healStaleQuestionAutoAnswer } = await import('./workflow-reconciler-question-auto-answer');
 
-function baseTask(overrides: Partial<Record<string, unknown>> = {}) {
-  return {
-    id: 1,
-    title: 'テストタスク',
-    status: 'todo',
-    workflowStatus: 'awaiting_question',
-    ...overrides,
-  };
+const REASON = SAMPLE_REASON;
+const question = questionMd;
+
+let dir: string;
+const savedDir = process.env.RAPITAS_DATA_DIR;
+const savedEnvMs = process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS;
+function settings(s: { enabled?: boolean; minutes?: number; enabledAt?: number }) {
+  writeFileSync(
+    join(dir, '.question-auto-answer.json'),
+    JSON.stringify({ enabled: true, enabledAt: 0, ...s }),
+  );
 }
 
+/** Seed one task paused at T0 with the given question.md. */
+function seed(content = question()) {
+  const seeded = seedWaitingTask(db, {}, new Date(T0));
+  db.files.push({ taskId: 1, fileType: 'question', content, updatedAt: new Date(T0) });
+  return seeded;
+}
+const run = (minutesAfter: number) =>
+  healStaleQuestionAutoAnswer(new Date(T0 + minutesAfter * MIN));
+const rows = (cause: string) => db.transitions.filter((t) => t.cause === cause);
+
 beforeEach(() => {
-  taskFindManyMock.mockReset().mockResolvedValue([baseTask()]);
-  fileFindFirstMock.mockReset().mockResolvedValue({
-    content: ELIGIBLE_QUESTION_MD,
-    updatedAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000),
-  });
-  transitionFindFirstMock.mockReset().mockImplementation(defaultTransitionFindFirstImpl);
-  writeWorkflowFileMock.mockReset().mockResolvedValue('');
-  applyQuestionAnswerByKindMock
-    .mockReset()
-    .mockResolvedValue({ taskId: 1, ok: true, toStatus: 'draft', kind: 'spec_change' });
-  notifyQuestionAutoAnsweredMock.mockReset().mockResolvedValue(undefined);
-  themeAutoRunFindUniqueMock.mockReset().mockResolvedValue({ enabled: true });
-  resolveHumanOverrideHoldMock.mockReset().mockResolvedValue({ hold: false });
+  db = createFakeDb(() => new Date(T0));
+  dir = mkdtempSync(join(tmpdir(), 'qt-reconciler-'));
+  process.env.RAPITAS_DATA_DIR = dir;
   delete process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS;
+  settings({});
+  for (const m of [writeWorkflowFileMock, notifyAdoptedMock, notifyHeldMock, notifyWaitingMock]) {
+    m.mockClear();
+  }
+  applyMock.mockReset().mockResolvedValue({
+    taskId: 1,
+    ok: true,
+    toStatus: 'plan_created',
+    kind: 'execution_continuation',
+  });
+});
+afterEach(() => {
+  if (savedEnvMs === undefined) delete process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS;
+  else process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS = savedEnvMs;
+  rmSync(dir, { recursive: true, force: true });
+  if (savedDir === undefined) delete process.env.RAPITAS_DATA_DIR;
+  else process.env.RAPITAS_DATA_DIR = savedDir;
 });
 
-describe('healStaleQuestionAutoAnswer', () => {
-  test('skips when a human-override-only gate is failing (task 1103)', async () => {
-    resolveHumanOverrideHoldMock.mockResolvedValue({ hold: true, check: 'schema-change' });
+describe('healStaleQuestionAutoAnswer — adoption', () => {
+  test('既定15分: 14分では何もせず、16分で推奨を採用して question_auto_adopted を残す', async () => {
+    const { pause } = seed();
 
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
+    expect((await run(14)).autoAnswered).toBe(0);
+    expect(applyMock).not.toHaveBeenCalled();
 
-    expect(result).toEqual({ scanned: 1, autoAnswered: 0, skipped: 1 });
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-    // The question is left untouched — no auto-adopt note is appended.
-    expect(writeWorkflowFileMock).not.toHaveBeenCalled();
-    expect(notifyQuestionAutoAnsweredMock).not.toHaveBeenCalled();
-  });
-
-  test('skips when the theme auto-run is stopped (nothing continues on its own)', async () => {
-    taskFindManyMock.mockResolvedValue([baseTask({ themeId: 1 })]);
-    themeAutoRunFindUniqueMock.mockResolvedValue({ enabled: false });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result).toEqual({ scanned: 1, autoAnswered: 0, skipped: 1 });
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-    expect(themeAutoRunFindUniqueMock).toHaveBeenCalledWith({
-      where: { themeId: 1 },
-      select: { enabled: true },
-    });
-  });
-
-  test('auto-adopts when the theme auto-run is enabled, and for an unthemed task', async () => {
-    taskFindManyMock.mockResolvedValue([baseTask({ themeId: 1 })]);
-    themeAutoRunFindUniqueMock.mockResolvedValue({ enabled: true });
-    expect(await healStaleQuestionAutoAnswer(new Date(NOW_MS))).toEqual({
-      scanned: 1,
-      autoAnswered: 1,
-      skipped: 0,
-    });
-
-    taskFindManyMock.mockResolvedValue([baseTask({ themeId: null })]);
-    themeAutoRunFindUniqueMock.mockClear();
-    expect(await healStaleQuestionAutoAnswer(new Date(NOW_MS))).toEqual({
-      scanned: 1,
-      autoAnswered: 1,
-      skipped: 0,
-    });
-    expect(themeAutoRunFindUniqueMock).not.toHaveBeenCalled();
-  });
-  test('skips when 59 minutes 59 seconds have elapsed (below the default 60m timeout)', async () => {
-    fileFindFirstMock.mockResolvedValue({
-      content: ELIGIBLE_QUESTION_MD,
-      updatedAt: new Date(NOW_MS - (ONE_HOUR_MS - 1000)),
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result).toEqual({ scanned: 1, autoAnswered: 0, skipped: 1 });
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-  });
-
-  test('auto-adopts when 60 minutes 1 second have elapsed', async () => {
-    fileFindFirstMock.mockResolvedValue({
-      content: ELIGIBLE_QUESTION_MD,
-      updatedAt: new Date(NOW_MS - (ONE_HOUR_MS + 1000)),
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result).toEqual({ scanned: 1, autoAnswered: 1, skipped: 0 });
-    expect(applyQuestionAnswerByKindMock).toHaveBeenCalledTimes(1);
-  });
-
-  test('skips inside the settle window (a transition landed in the last 2 minutes)', async () => {
-    transitionFindFirstMock.mockImplementation((args: unknown) => {
-      const where = (args as { where?: { toStatus?: string; metadata?: { contains?: string } } })
-        ?.where;
-      if (where?.metadata) return Promise.resolve(null);
-      if (where?.toStatus === 'awaiting_question') {
-        return Promise.resolve({ cause: 'intake_question' });
-      }
-      return Promise.resolve({ createdAt: new Date(NOW_MS - 30_000) });
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.autoAnswered).toBe(0);
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-  });
-
-  test('skips a freeTextRequired question', async () => {
-    fileFindFirstMock.mockResolvedValue({
-      content: FREE_TEXT_QUESTION_MD,
-      updatedAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000),
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.autoAnswered).toBe(0);
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-  });
-
-  test('skips a mutatesGate recommended option', async () => {
-    fileFindFirstMock.mockResolvedValue({
-      content: MUTATES_GATE_QUESTION_MD,
-      updatedAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000),
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.autoAnswered).toBe(0);
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-  });
-
-  test('skips when this task was already auto-answered once (1-per-task, lifetime cap)', async () => {
-    transitionFindFirstMock.mockImplementation((args: unknown) => {
-      const where = (args as { where?: { toStatus?: string; metadata?: { contains?: string } } })
-        ?.where;
-      if (where?.metadata) return Promise.resolve({ id: 999 });
-      if (where?.toStatus === 'awaiting_question') {
-        return Promise.resolve({ cause: 'intake_question' });
-      }
-      return Promise.resolve({ createdAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000) });
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.autoAnswered).toBe(0);
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-  });
-
-  test('the once-per-task lookup is unbounded (no take/window) — queries by metadata contains, not recency', async () => {
-    await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    const metadataCall = transitionFindFirstMock.mock.calls.find(
-      (c) => (c[0] as { where?: { metadata?: unknown } })?.where?.metadata,
-    );
-    expect(metadataCall).toBeDefined();
-    const args = metadataCall![0] as {
-      where: { taskId: number; metadata: { contains: string } };
-    };
-    expect(args.where.taskId).toBe(1);
-    expect(args.where.metadata.contains).toContain('auto_recommended');
-    expect(args).not.toHaveProperty('take');
-  });
-
-  test('skips a terminal task.status', async () => {
-    taskFindManyMock.mockResolvedValue([baseTask({ status: 'done' })]);
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.autoAnswered).toBe(0);
-    expect(fileFindFirstMock).not.toHaveBeenCalled();
-  });
-
-  test('calls applyQuestionAnswerByKind (as system) when cause is intake_question', async () => {
-    await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(applyQuestionAnswerByKindMock).toHaveBeenCalledTimes(1);
-    const call = applyQuestionAnswerByKindMock.mock.calls[0][0] as {
-      actor: string;
-      taskId: number;
-    };
-    expect(call.actor).toBe('system');
-    expect(call.taskId).toBe(1);
-  });
-
-  // task 902: the intake-vs-resume branching moved into applyQuestionAnswerByKind
-  // itself — the reconciler now delegates identically for both eligible causes.
-  test('calls applyQuestionAnswerByKind identically when cause is file_saved:question', async () => {
-    transitionFindFirstMock.mockImplementation((args: unknown) => {
-      const where = (args as { where?: { toStatus?: string; metadata?: { contains?: string } } })
-        ?.where;
-      if (where?.metadata) return Promise.resolve(null);
-      if (where?.toStatus === 'awaiting_question') {
-        return Promise.resolve({ cause: 'file_saved:question' });
-      }
-      return Promise.resolve({ createdAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000) });
-    });
-
-    await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(applyQuestionAnswerByKindMock).toHaveBeenCalledTimes(1);
-    const call = applyQuestionAnswerByKindMock.mock.calls[0][0] as { actor: string };
-    expect(call.actor).toBe('system');
-  });
-
-  test('skips when the pause cause is unrecognized', async () => {
-    transitionFindFirstMock.mockImplementation((args: unknown) => {
-      const where = (args as { where?: { toStatus?: string; metadata?: { contains?: string } } })
-        ?.where;
-      if (where?.metadata) return Promise.resolve(null);
-      if (where?.toStatus === 'awaiting_question') {
-        return Promise.resolve({ cause: 'some_other_cause' });
-      }
-      return Promise.resolve({ createdAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000) });
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.autoAnswered).toBe(0);
-    expect(applyQuestionAnswerByKindMock).not.toHaveBeenCalled();
-  });
-
-  // task 933: the recommended option's planRevision flag is not eligibility
-  // logic (isQuestionBlockEligibleForAutoAnswer never inspects it) — it is
-  // routing logic inside applyQuestionAnswerByKind, which this suite mocks as
-  // a boundary (see the task-902 note above). This only confirms the
-  // reconciler still forwards `selections` unchanged so that routing can see
-  // which option was auto-adopted (workflow-handlers-resume-dispatch.test.ts
-  // covers the routing itself).
-  test('auto-adopts a planRevision:true recommended option and forwards its key via selections', async () => {
-    fileFindFirstMock.mockResolvedValue({
-      content: PLAN_REVISION_QUESTION_MD,
-      updatedAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000),
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result).toEqual({ scanned: 1, autoAnswered: 1, skipped: 0 });
-    expect(applyQuestionAnswerByKindMock).toHaveBeenCalledTimes(1);
-    const call = applyQuestionAnswerByKindMock.mock.calls[0][0] as {
-      selections?: { questionId: string; selectedKey: string }[];
-      sourceLabel?: string;
-    };
-    expect(call.selections).toEqual([{ questionId: 'Q1', selectedKey: 'A' }]);
-    expect(call.sourceLabel).toContain('自動採用');
-  });
-
-  test('one task throwing does not stop the others from being processed', async () => {
-    taskFindManyMock.mockResolvedValue([baseTask({ id: 1 }), baseTask({ id: 2 })]);
-    fileFindFirstMock.mockImplementation((args: unknown) => {
-      const where = (args as { where?: { taskId?: number } })?.where;
-      if (where?.taskId === 1) throw new Error('boom');
-      return Promise.resolve({
-        content: ELIGIBLE_QUESTION_MD,
-        updatedAt: new Date(NOW_MS - ONE_HOUR_MS - 60_000),
-      });
-    });
-
-    const result = await healStaleQuestionAutoAnswer(new Date(NOW_MS));
-
-    expect(result.scanned).toBe(2);
+    const result = await run(16);
     expect(result.autoAnswered).toBe(1);
-    expect(result.skipped).toBe(1);
+    expect(applyMock).toHaveBeenCalledTimes(1);
+    const adopted = rows('question_auto_adopted');
+    expect(adopted).toHaveLength(1);
+    // toStatus is where the answer moved the task: back to the status before the question.
+    expect(adopted[0].toStatus).toBe('plan_created');
+    expect(adopted[0].fromStatus).toBe('awaiting_question');
+    const meta = JSON.parse(adopted[0].metadata);
+    expect(meta.pauseTransitionId).toBe(pause.id);
+    expect(meta.recommended).toEqual([{ questionId: 'Q1', key: 'B' }]);
+    expect(meta.recommendedReasons).toEqual([{ questionId: 'Q1', reason: REASON }]);
+    expect(notifyAdoptedMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('人の回答と同じ入口・同じ選択の形で送り、回答に推奨の理由が入る', async () => {
+    seed();
+    await run(16);
+    const call = applyMock.mock.calls[0][0] as {
+      actor: string;
+      selections: unknown;
+      answer: string;
+      stopOverride?: unknown;
+    };
+    expect(call.actor).toBe('system');
+    expect(call.selections).toEqual([{ questionId: 'Q1', selectedKey: 'B' }]);
+    expect(call.answer).toContain('選択: 品質を優先する');
+    expect(call.answer).toContain(`推奨の理由: Q1: ${REASON}`);
+    expect(call.answer).toContain('無応答 15 分');
+    expect(call.stopOverride).toBeUndefined();
+  });
+
+  test('設定した30分: 16分では採用せず、31分で採用する', async () => {
+    settings({ minutes: 30 });
+    seed();
+    expect((await run(16)).autoAnswered).toBe(0);
+    expect((await run(31)).autoAnswered).toBe(1);
+  });
+
+  test('環境変数があれば設定より優先する', async () => {
+    settings({ minutes: 240 });
+    process.env.RAPITAS_QUESTION_AUTO_ANSWER_MS = String(10 * MIN);
+    seed();
+    expect((await run(11)).autoAnswered).toBe(1);
+  });
+
+  test('起点は有効にした時刻より前にならない（導入時の一斉処理を避ける）', async () => {
+    settings({ enabledAt: T0 + 60 * MIN });
+    seed();
+    expect((await run(70)).autoAnswered).toBe(0);
+    expect((await run(76)).autoAnswered).toBe(1);
+  });
+
+  test('猶予の2分の内に遷移があれば見送る（見張り用の記録は数えない）', async () => {
+    seed();
+    const near = new Date(T0 + 15 * MIN);
+    db.transitions.push({
+      ...db.transitions[0],
+      id: 50,
+      toStatus: 'question_timeout',
+      cause: 'question_timeout_notified',
+      metadata: '{}',
+      createdAt: near,
+    });
+    // Only the sentinel row is inside the window: it does not hold the pass back.
+    expect((await run(16)).autoAnswered).toBe(1);
+
+    db = createFakeDb(() => new Date(T0));
+    seed();
+    db.transitions.push({
+      ...db.transitions[0],
+      id: 51,
+      toStatus: 'awaiting_question',
+      cause: 'description_note',
+      metadata: '{}',
+      createdAt: near,
+    });
+    db.transitions[1].toStatus = 'plan_created';
+    expect((await run(16)).autoAnswered).toBe(0);
+  });
+
+  test('同じ質問の回では1回だけ採用し、新しい質問の回ではまた採用する', async () => {
+    seed();
+    await run(16);
+    await run(40);
+    expect(applyMock).toHaveBeenCalledTimes(1);
+
+    db.transitions.push({
+      ...db.transitions[0],
+      id: 60,
+      createdAt: new Date(T0 + 50 * MIN),
+    });
+    db.files[0].updatedAt = new Date(T0 + 50 * MIN);
+    await run(66);
+    expect(applyMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('回答が409（人が先に回答）なら記録も通知もしない', async () => {
+    seed();
+    applyMock.mockRejectedValue(Object.assign(new Error('already answered'), { statusCode: 409 }));
+    const result = await run(16);
+    expect(result.autoAnswered).toBe(0);
+    expect(rows('question_auto_adopted')).toHaveLength(0);
+    expect(notifyAdoptedMock).not.toHaveBeenCalled();
   });
 });

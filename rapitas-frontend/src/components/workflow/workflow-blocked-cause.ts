@@ -22,6 +22,9 @@ export const BLOCKED_CAUSE_I18N_KEYS: Record<string, string> = {
   verify_validation_failed: 'verifyValidationFailed',
   verify_no_changes: 'verifyNoChanges',
   subtask_failed: 'subtaskFailed',
+  ci_repair_stale_pr_merged: 'ciRepairStalePrMerged',
+  ci_repair_stale_head_changed: 'ciRepairStaleHeadChanged',
+  ci_repair_stale_unconfirmed: 'ciRepairStaleUnconfirmed',
 };
 
 /** Stop records and the metadata key naming their checks. */

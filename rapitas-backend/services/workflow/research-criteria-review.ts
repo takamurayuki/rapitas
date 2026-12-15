@@ -15,28 +15,34 @@
  * whose report names two or more independent purposes is split by purpose
  * without a question (#1614, task-fit/auto-split/); after a rewrite or design
  * question the split waits for the answer, so it carries the rewritten criteria.
+ * A PR conflict-resolution task gets no size check or split (#1856): the files
+ * it merges are not its size, and it leaves no diff that could be divided.
  *
  * Every review is recorded as `criteria_reviewed` with its finding kinds,
  * the evidence for moving a kind into the rule layer (criteria-autofix.ts).
  * Runs only on a task just settled at research_done, so a resumed task is
  * not asked again and the HTTP save and the CLI epilogue cannot both ask.
- * Fails open: a missing block or a refused write lets the task go on.
+ * Fails open: a missing block or a refused write lets the task go on. The
+ * screen-mock stop (#1913) is the exception: it fails closed.
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { writeWorkflowFile } from './workflow-file-utils';
+import { isConflictResolutionTask } from '../github/conflict-task-identity';
 import { recordTransition } from './transition-recorder';
 import { notifyIntakeQuestionPending } from '../communication/notification-service';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
 import { parseSpecArray } from '../intake/spec-quality-checker';
-import { extractResearchCriteriaReview, type CriteriaReview } from './criteria-review';
-import { listOpenItems } from './mode-escalation';
 import {
-  CRITERIA_OPTION,
-  CRITERIA_QUESTION_ID,
-  reviewQuestion,
-  taskFitOnlyQuestion,
-} from './research-criteria-question';
+  CRITERIA_REVIEWED_CAUSE,
+  extractResearchCriteriaReview,
+  reviewWording,
+  type CriteriaReview,
+} from './criteria-review';
+import { settleScreenMockFromResearch } from './screen-mock/screen-mock-settle';
+import { listOpenItems } from './mode-escalation';
+import { reviewQuestion, taskFitOnlyQuestion } from './research-criteria-question';
+import { adoptChosenRewrite } from './research-criteria-adopt';
 import { extractTaskFit, judgeTaskFit } from './task-fit/task-fit';
 import { taskFitQuestions, type TaskFitQuestions } from './task-fit/task-fit-question';
 import {
@@ -47,6 +53,7 @@ import {
 import { judgeAutoSplit } from './task-fit/auto-split/task-fit-split-judge';
 import {
   applyDeferredAnswer,
+  recordTaskFitExempt,
   recordTaskFitJudgement as recordJudgement,
   settleByPurpose,
 } from './task-fit/auto-split/task-fit-settle';
@@ -57,7 +64,7 @@ const log = createLogger('research-criteria-review');
 
 /** Transition causes this records. */
 export const RESEARCH_CRITERIA_CAUSES = {
-  reviewed: 'criteria_reviewed',
+  reviewed: CRITERIA_REVIEWED_CAUSE,
   adopted: 'criteria_review_adopted',
   question: 'criteria_review_question',
 } as const;
@@ -71,6 +78,7 @@ type Row = {
   acceptanceCriteria: unknown;
   autoCreatedFromBacklog?: boolean | null;
   agentGenerated?: boolean | null;
+  githubPrId?: number | null;
   theme: { isDevelopment: boolean } | null;
 };
 
@@ -87,6 +95,12 @@ export async function settleCriteriaFromResearch(
   taskId: number,
   researchMd: string,
 ): Promise<boolean> {
+  if (await settleCriteria(taskId, researchMd)) return true;
+  // #1913: a screen change is shown as mocks before the plan, after the other questions.
+  return settleScreenMockFromResearch(taskId, researchMd);
+}
+
+async function settleCriteria(taskId: number, researchMd: string): Promise<boolean> {
   try {
     const row = (await prisma.task.findUnique({
       where: { id: taskId },
@@ -94,12 +108,13 @@ export async function settleCriteriaFromResearch(
     })) as unknown as Row | null;
     if (!row?.theme?.isDevelopment || row.workflowStatus !== 'research_done') return false;
     const criteria = parseSpecArray(row.acceptanceCriteria);
-    const review =
-      criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria.length) : null;
+    const review = criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria) : null;
     if (review) {
       await record(taskId, RESEARCH_CRITERIA_CAUSES.reviewed, {
         verdict: review.verdict,
         findings: review.findings.map((f) => ({ index: f.index, kind: f.kind })),
+        // #1891: read back by a split to put its parts in the settled wording.
+        ...reviewWording(criteria, review),
       });
     } else if (criteria.length > 0) {
       log.info({ taskId }, '[research-criteria] research.md carries no criteria review');
@@ -107,7 +122,8 @@ export async function settleCriteriaFromResearch(
     const revise = review?.verdict === 'revise' ? review : null;
     const system = row.autoCreatedFromBacklog === true || row.agentGenerated === true;
     const fit = extractTaskFit(researchMd);
-    const auto = fit ? await judgeAutoSplit(taskId, row.description, fit) : null;
+    const exempt = isConflictResolutionTask(row);
+    const auto = fit && !exempt ? await judgeAutoSplit(taskId, row.description, fit) : null;
     if (fit && auto && auto.decision.action !== 'legacy') {
       return await settleByPurpose(
         { taskId, fit, auto, revise: revise !== null, system },
@@ -129,30 +145,37 @@ export async function settleCriteriaFromResearch(
     // without purposes is judged by its declared files here: no plan stage
     // will ever judge it. The older size question then gives way to that check.
     const fileFitMod = await import('./task-fit/file-split/research-file-fit');
-    const fileFit = await fileFitMod.resolveResearchFileFit({
-      researchMd,
-      fit,
-      workflowMode: row.workflowMode,
-    });
+    const fileFit = exempt
+      ? null
+      : await fileFitMod.resolveResearchFileFit({
+          researchMd,
+          fit,
+          workflowMode: row.workflowMode,
+        });
     const byFiles = async () => {
       if (!fileFit) return false;
       const { settleResearchByFiles } = await import('./task-fit/file-split/file-split-settle');
       return settleResearchByFiles(taskId, fileFit);
     };
     const stoppedFit = fit && judgeTaskFit(fit).stop ? fit : null;
+    const note = (when: 'stopped' | 'adopted', unresolved: string[] = []) =>
+      exempt
+        ? recordTaskFitExempt(taskId, fit, unresolved)
+        : recordJudgement(taskId, fit, when, unresolved);
     if (system) {
       if (revise) await adopt(row, criteria, revise);
       const unresolved = stoppedFit ? await adoptTaskFitRecommendations(taskId, stoppedFit) : [];
-      await recordJudgement(taskId, fit, 'adopted', unresolved);
+      await note('adopted', unresolved);
       return await byFiles();
     }
-    await recordJudgement(taskId, fit, 'stopped');
-    const fitAsk = fileFit
-      ? fileFitMod.designOnlyQuestions(stoppedFit)
-      : stoppedFit && {
-          shown: taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit)),
-          stored: { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions },
-        };
+    await note('stopped');
+    const fitAsk =
+      fileFit || exempt
+        ? fileFitMod.designOnlyQuestions(stoppedFit)
+        : stoppedFit && {
+            shown: taskFitQuestions(stoppedFit, judgeTaskFit(stoppedFit)),
+            stored: { split: stoppedFit.split, openDecisions: stoppedFit.openDecisions },
+          };
     if (!revise && !fitAsk) return await byFiles();
     const shown = fitAsk?.shown ?? { sections: [], questions: [] };
     await ask(row, criteria, revise, shown, fitAsk?.stored ?? null, listOpenItems(researchMd), {
@@ -165,9 +188,6 @@ export async function settleCriteriaFromResearch(
     return false;
   }
 }
-
-// NOTE: recordJudgement moved to task-fit/auto-split/task-fit-settle.ts
-// (#1614), where the purpose split records its four measures the same way.
 
 async function adopt(row: Row, before: string[], review: CriteriaReview) {
   const written = await writeTaskCriteria(db, {
@@ -239,44 +259,26 @@ async function ask(
  * @param taskId - Task being answered / 回答対象のタスク
  * @param questionMeta - Metadata of the criteria_review_question transition / 質問の遷移メタデータ
  * @param selections - The person's choices / 選択結果
+ * @param answerMeta - Extra metadata of the answer; omitted means a person answered / 回答の追加メタデータ
  * @returns True when the criteria were rewritten / 書き換えた場合 true
  */
 export async function applyCriteriaReviewSelection(
   taskId: number,
   questionMeta: Record<string, unknown> | null | undefined,
   selections: { questionId: string; selectedKey: string | null }[] | undefined,
+  answerMeta?: Record<string, unknown>,
 ): Promise<boolean> {
   const stored = questionMeta?.taskFit as StoredTaskFit | undefined;
-  const rewrite = () => adoptChosenRewrite(taskId, questionMeta, selections);
+  const rewrite = () =>
+    adoptChosenRewrite(taskId, questionMeta, selections, answerMeta, (id, metadata) =>
+      record(id, RESEARCH_CRITERIA_CAUSES.adopted, metadata),
+    );
   if (stored?.mode === 'deferred') return applyDeferredAnswer(taskId, stored, selections, rewrite);
   if (await applyTaskFitSelections(taskId, stored, selections)) return true;
   return rewrite();
 }
 
-async function adoptChosenRewrite(
-  taskId: number,
-  questionMeta: Record<string, unknown> | null | undefined,
-  selections: { questionId: string; selectedKey: string | null }[] | undefined,
-): Promise<boolean> {
-  const picked = selections?.find((s) => s.questionId === CRITERIA_QUESTION_ID);
-  if (picked?.selectedKey !== CRITERIA_OPTION.adopt) return false;
-  const proposed = parseSpecArray(questionMeta?.proposedCriteria);
-  if (proposed.length === 0) {
-    log.warn({ taskId }, '[research-criteria] adopt chosen but the question kept no rewrite');
-    return false;
-  }
-  const written = await writeTaskCriteria(db, {
-    taskId,
-    next: { acceptanceCriteria: proposed },
-    actor: 'user:research-criteria-review',
-  });
-  if (!written.ok) {
-    log.warn({ taskId, reason: written.reason }, '[research-criteria] chosen rewrite refused');
-    return false;
-  }
-  await record(taskId, RESEARCH_CRITERIA_CAUSES.adopted, { after: proposed, chosenBy: 'person' });
-  return true;
-}
+// NOTE: recordJudgement moved to task-fit-settle.ts (#1614), adoptChosenRewrite to research-criteria-adopt.ts (1746).
 
 async function record(
   taskId: number,

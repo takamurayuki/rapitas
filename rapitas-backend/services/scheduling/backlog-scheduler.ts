@@ -21,6 +21,7 @@ import { startGuardIncidentFiler, stopGuardIncidentFiler } from '../workflow/gua
 import { runInnovationSession } from '../memory/innovation-session';
 import { runVulnerabilityScan } from '../memory/vulnerability-scan';
 import { runLogHealthCheck } from '../system/log-health-check';
+import { expireStaleAutoConcerns } from '../memory/concern-source-hygiene';
 import { markEventLoopSection } from '../system/event-loop-lag-watchdog';
 import { runLoopReview } from '../self-improvement/loop-watcher';
 import { runCiWatch } from '../self-improvement/ci-green-keeper';
@@ -33,6 +34,7 @@ import { runPrRiskReviewJob } from '../self-improvement/pr-risk';
 import { runOutageSimulationJob } from '../outage-guidance/outage-simulation-job';
 import { BACKLOG_JOB_LABELS } from './backlog-job-labels';
 import { runRequirementIntakeJob } from './requirement-intake-job';
+import { runBounceWeeklyJob } from '../reporting/bounce-weekly/weekly-report-service';
 import { pickDueJob } from './backlog-schedule-due';
 
 // Re-exported so existing importers of the pure due-check keep their path.
@@ -57,6 +59,7 @@ const HANDLERS: Record<BacklogJobKind, () => Promise<number>> = {
   pr_risk_review: runPrRiskReviewJob,
   outage_simulation: runOutageSimulationJob,
   requirement_intake: () => runRequirementIntakeJob(),
+  bounce_weekly: () => runBounceWeeklyJob(),
 };
 
 // Caps notification body length — raw Error.message can carry stack-trace-like
@@ -165,6 +168,9 @@ export async function runBacklogJobNow(
   const releaseSection = markEventLoopSection(`backlog-job:${kind}`);
   try {
     const count = kind === 'health_check' ? await runLogHealthCheck(since) : await HANDLERS[kind]();
+    // Daily concern hygiene rides on the health check; a failure must not fail it.
+    if (kind === 'health_check')
+      await expireStaleAutoConcerns().catch((err) => log.warn({ err }, 'Concern expiry failed'));
     // Instrumentation for the daily ~06:00 event-loop stalls (concern #514). A
     // slow run is not a defect (the jobs call LLMs and scan logs), so it goes to
     // the cycle log, not the warning log; a stall itself is event-loop-lag's warn.

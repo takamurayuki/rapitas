@@ -21,6 +21,7 @@ import {
   type CycleEventFields,
   type CycleEventName,
 } from '../../observability/cycle-event-logger';
+import { openSlotWait } from './check-timing';
 
 const log = createLogger('agents:heavy-check-slot');
 
@@ -57,6 +58,8 @@ interface Waiter {
   cancelTimer: () => void;
   grant: () => void;
 }
+
+type SlotTiming = ReturnType<typeof openSlotWait>;
 
 let active = 0;
 const queue: Waiter[] = [];
@@ -131,11 +134,13 @@ function resolveWaitMs(override?: number): number {
   return Number.isSafeInteger(n) ? Math.max(n, DEFAULT_HEAVY_WAIT_MS) : DEFAULT_HEAVY_WAIT_MS;
 }
 
-function makeRelease(counted: boolean): ReleaseHeavySlot {
+function makeRelease(counted: boolean, timing: SlotTiming): ReleaseHeavySlot {
+  timing.granted();
   let done = false;
   return () => {
     if (done) return;
     done = true;
+    timing.released();
     if (!counted) return;
     active = Math.max(0, active - 1);
     drain();
@@ -173,9 +178,11 @@ export function acquireHeavyCheckSlot(
   label: string,
   opts: HeavySlotOptions = {},
 ): Promise<ReleaseHeavySlot> {
+  // Captured here so a grant fired by another check's release is not credited to it.
+  const timing = openSlotWait(label);
   if (active < resolveHeavyConcurrency() && queue.length === 0) {
     active++;
-    return Promise.resolve(makeRelease(true));
+    return Promise.resolve(makeRelease(true, timing));
   }
   const waitMs = resolveWaitMs(opts.waitMs);
   const schedule = opts.schedule ?? defaultSchedule;
@@ -185,7 +192,7 @@ export function acquireHeavyCheckSlot(
       enqueuedAt: Date.now(),
       settled: false,
       cancelTimer: () => {},
-      grant: () => resolve(makeRelease(true)),
+      grant: () => resolve(makeRelease(true, timing)),
     };
     waiter.cancelTimer = schedule(() => {
       if (waiter.settled) return;
@@ -204,7 +211,7 @@ export function acquireHeavyCheckSlot(
         active,
         msg: 'heavy slot wait limit exceeded; ran without a slot',
       });
-      resolve(makeRelease(false));
+      resolve(makeRelease(false, timing));
     }, waitMs);
     queue.push(waiter);
   });

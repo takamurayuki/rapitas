@@ -11,9 +11,10 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmd, type CmdResult } from '../verify-command-runner';
+import { timeCheck } from '../check-timing';
 import { MAX_DETAIL_CHARS, type VerificationCheck } from '../verification-check-types';
 import { TODO_CEILINGS } from './catalog';
-import { docsOnlyChecks } from './docs-checks';
+import { docsOnlyChecks, mixedDocsStyleChecks } from './docs-checks';
 import { attributeWorkingTree, scanForSecrets } from './presave-scan';
 
 /** Each script walks the whole repository; a minute is far above the measured run time. */
@@ -280,11 +281,12 @@ export async function runCatalogChecks(
   namedTests: readonly string[] | null = null,
 ): Promise<VerificationCheck[]> {
   return [
-    await importGraphCheck(workdir, allChanged),
-    await docsDriftCheck(workdir, allChanged),
-    await todosCheck(workdir, allChanged),
-    await secretCheck(workdir, allChanged),
-    await attributionCheck(workdir, allChanged, taskId),
-    ...(await docsOnlyChecks(workdir, allChanged, namedTests)),
+    await timeCheck('import-graph', () => importGraphCheck(workdir, allChanged)),
+    await timeCheck('docs-drift', () => docsDriftCheck(workdir, allChanged)),
+    await timeCheck('todos', () => todosCheck(workdir, allChanged)),
+    await timeCheck('secret', () => secretCheck(workdir, allChanged)),
+    await timeCheck('attribution', () => attributionCheck(workdir, allChanged, taskId)),
+    ...(await timeCheck('docs-only', () => docsOnlyChecks(workdir, allChanged, namedTests))),
+    ...(await timeCheck('docs-style', () => mixedDocsStyleChecks(workdir, allChanged))),
   ];
 }

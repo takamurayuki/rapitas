@@ -1,4 +1,3 @@
-import { writeBlockedTask } from './blocked-task-write';
 /**
  * SubtaskCompletionHandler
  *
@@ -12,6 +11,7 @@ import { createLogger } from '../../config/logger';
 import { realtimeService } from '../communication/realtime-service';
 import { writeWorkflowFile } from './workflow-file-utils';
 import { recordTransition } from './transition-recorder';
+import { blockTaskOrRecordReason } from './blocked-write-support';
 import { resolveTaskSubtaskInfo, resolveTaskWithThemeAndCategory } from '../task/task-resolver';
 import { resolveAutomationPolicy, resolveLandingMode } from './automation-policy';
 import { isAwaitingRequiredMerge } from './verify-settle-artifact-recovery';
@@ -212,28 +212,40 @@ export async function onSubtaskCompleted(completedSubtaskId: number): Promise<vo
 
     // Finalize parent status. allPassed → done/completed; otherwise leave the
     // task blocked for the user to inspect the failed subtask(s).
+    const counts = { subtaskCount: siblings.length, doneCount, failedCount };
     if (allPassed) {
       await prisma.task.update({
         where: { id: parentTask.id },
         data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
       });
+      await recordTransition({
+        taskId: parentTask.id,
+        fromStatus: fromWorkflowStatus,
+        toStatus: 'completed',
+        actor: 'system',
+        cause: 'all_subtasks_completed',
+        phase: 'verify',
+        metadata: counts,
+      }).catch(() => {});
     } else {
-      await writeBlockedTask(prisma, parentTask.id, { workflowStatus: 'verify_done' });
+      const held = await blockTaskOrRecordReason(
+        prisma,
+        {
+          taskId: parentTask.id,
+          cause: 'subtask_failed',
+          reason: `サブタスク ${siblings.length} 件中 ${failedCount} 件が失敗したため停止しました`,
+          actor: 'system',
+          phase: 'verify',
+          source: 'subtask-completion-handler',
+          data: { workflowStatus: 'verify_done' },
+          rowStatus: { fromStatus: fromWorkflowStatus, toStatus: 'verify_done' },
+          metadata: counts,
+        },
+        log,
+      );
+      // Nothing changed, so there is no blocked state to announce.
+      if (!held) return;
     }
-
-    await recordTransition({
-      taskId: parentTask.id,
-      fromStatus: fromWorkflowStatus,
-      toStatus: allPassed ? 'completed' : 'verify_done',
-      actor: 'system',
-      cause: allPassed ? 'all_subtasks_completed' : 'subtask_failed',
-      phase: 'verify',
-      metadata: {
-        subtaskCount: siblings.length,
-        doneCount,
-        failedCount,
-      },
-    }).catch(() => {});
 
     realtimeService.broadcast('tasks', allPassed ? 'task_completed' : 'task_updated', {
       taskId: parentTask.id,

@@ -11,6 +11,7 @@ import { ValidationError } from '../../middleware/error-handler';
 import { resolveImplementEntryStatus } from '../../services/workflow/verify-self-repair';
 import { recordTransition } from '../../services/workflow/transition-recorder';
 import { recordRequirementReviewRetryRequest } from '../../services/workflow/requirement-review-claim';
+import { detectConflictReentry } from '../../services/workflow/conflict-resolution/conflict-reentry';
 
 /** Statuses a retry is allowed to act on. */
 const RETRYABLE_STATUSES = new Set(['blocked', 'failed']);
@@ -37,6 +38,30 @@ async function resolveRollbackTarget(
   // Same target the self-repair bounce uses — plan_approved when a plan exists,
   // else research_done. Both permit saving verify.
   return resolveImplementEntryStatus(taskId);
+}
+
+/** Stages a conflict re-entry may act on; anything earlier still needs research or approval. */
+const REENTRY_STATUSES = new Set(['in_progress', 'verify_done', 'plan_approved', 'research_done']);
+
+/**
+ * Send a task whose branch still conflicts with its base to the implementer.
+ * Resuming `in_progress` would run the verifier, which cannot resolve the merge
+ * and stops on the same conflict again (task 1581).
+ *
+ * @param taskId - Task being retried. / 再実行するタスク
+ * @param workflowStatus - Its current workflowStatus. / 現在のworkflowStatus
+ * @returns The rollback (null = stay) and conflicts, or null to resume as before. / 競合の再開内容
+ */
+async function resolveConflictResume(taskId: number, workflowStatus: string | null) {
+  if (!workflowStatus || !REENTRY_STATUSES.has(workflowStatus)) return null;
+  const reentry = await detectConflictReentry(taskId);
+  if (!reentry) return null;
+  const entry = await resolveImplementEntryStatus(taskId).catch(() => null);
+  if (!entry) return null;
+  if (workflowStatus === entry) return { rollbackTo: null, reentry };
+  // research_done with a plan (or plan_approved without one) is not ours to advance.
+  if (workflowStatus !== 'in_progress' && workflowStatus !== 'verify_done') return null;
+  return { rollbackTo: entry, reentry };
 }
 
 /**
@@ -73,7 +98,10 @@ export async function retryTask(
     }
   }
 
-  const rolledBackTo = await resolveRollbackTarget(id, task.workflowStatus);
+  const conflict = await resolveConflictResume(id, task.workflowStatus);
+  const rolledBackTo = conflict
+    ? conflict.rollbackTo
+    : await resolveRollbackTarget(id, task.workflowStatus);
   const updated = await prisma.task.update({
     where: { id },
     data: {
@@ -97,7 +125,8 @@ export async function retryTask(
     toStatus: rolledBackTo ?? task.workflowStatus ?? 'draft',
     actor: 'user',
     cause: 'task_retried',
-    metadata: { from: task.status },
+    // The implementer prompt reads the conflicted files from here.
+    metadata: { from: task.status, ...(conflict ? { conflictReentry: conflict.reentry } : {}) },
   }).catch(() => {});
 
   // A retry is a decision that the previous attempt's view of the world was

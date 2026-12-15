@@ -37,14 +37,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     eprintln!("[Tray] {e}");
                 }
             }
-            "quit" => {
-                // Kill all integrated-terminal PTYs so no shell (and its
-                // children) is orphaned when the app exits.
-                crate::terminal::kill_all(app);
-                #[cfg(not(debug_assertions))]
-                crate::release::kill_backend(app);
-                app.exit(0);
-            }
+            "quit" => crate::quit::request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

@@ -21,6 +21,7 @@
 import { createLogger } from '../../config/logger';
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { ROLE_TROUBLE_CAUSES } from '../workflow/role-evidence';
+import { readRoleExecutions } from './role-executions-read';
 
 const log = createLogger('self-learning:prompt-evolution-runner');
 
@@ -143,21 +144,7 @@ export async function evaluateRole(
   since: Date,
   scopeTaskIds?: number[],
 ): Promise<RoleEvaluation> {
-  // NOTE: status で DB 側を絞らない — 除外理由（未終端/取消/未知）ごとの件数を
-  // 出すには、除外された行そのものを数える必要があるため。
-  const executions = await prisma.agentExecution.findMany({
-    where: {
-      createdAt: { gte: since },
-      session: {
-        mode: `workflow-${role}`,
-        // Limits the post-approval measurement to a candidate's staged tasks
-        // (prompt-comparison / stagedTaskIds) instead of the whole role. When
-        // scopeTaskIds is undefined, the where clause is unchanged from before.
-        ...(scopeTaskIds ? { config: { taskId: { in: scopeTaskIds } } } : {}),
-      },
-    },
-    select: { status: true, session: { select: { config: { select: { taskId: true } } } } },
-  });
+  const executions = await readRoleExecutions(prisma, role, since, scopeTaskIds);
 
   // Gate-rejection lookup: tasks whose transitions indict this role's output.
   // Missing outcome evidence must skip evaluation, not become successful training data.

@@ -70,3 +70,47 @@ describe('the visual editor round trip', () => {
     expect(markdownToEditableHtml('')).toBe('');
   });
 });
+
+// Task 1761: GFM drops surplus body cells, so a split cell is only visible in
+// the contents of the second cell — counting cells is not enough.
+describe('table cells with a backslash before a pipe', () => {
+  function write(cell: string): string {
+    const root = document.createElement('div');
+    root.innerHTML = `<table><tr><th>A</th><th>B</th></tr><tr><td>${cell}</td><td>x</td></tr></table>`;
+    return domToMarkdown(root);
+  }
+
+  function bodyCells(markdown: string): Array<string | null> {
+    const root = document.createElement('div');
+    root.innerHTML = markdownToEditableHtml(markdown);
+    return Array.from(root.querySelectorAll('tbody td'), (td) => td.textContent);
+  }
+
+  it.each([
+    ['code', String.raw`<code>a\|b</code>`],
+    ['an href', String.raw`<a href="https://example.com/a\|b">t</a>`],
+    ['an alt', String.raw`<img src="p.png" alt="a\|b">`],
+  ])('keeps two columns for %s', (_name, cell) => {
+    const cells = bodyCells(write(cell));
+    expect(cells).toHaveLength(2);
+    expect(cells[1]).toBe('x');
+  });
+
+  it('stays the same from the second write of a code cell on', () => {
+    const first = write(String.raw`<code>a\|b</code>`);
+    expect(bodyCells(first)).toEqual([String.raw`a\\|b`, 'x']);
+    expect(roundTrip(first)).toBe(first);
+  });
+
+  it('leaves a table with a pipe typed as words unchanged', () => {
+    const markdown = write('a|b');
+    expect(bodyCells(markdown)).toEqual(['a|b', 'x']);
+    expect(roundTrip(markdown)).toBe(markdown);
+  });
+
+  it('leaves code outside a table as it is', () => {
+    const root = document.createElement('div');
+    root.innerHTML = String.raw`<p><code>a\|b</code></p>`;
+    expect(domToMarkdown(root)).toBe(String.raw`${'`'}a\|b${'`'}`);
+  });
+});

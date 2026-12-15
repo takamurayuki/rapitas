@@ -18,6 +18,7 @@ import {
 import type { RoleTransition } from './workflow-types';
 import { validateOutputWithMeasured } from './workflow-cli-executor-helpers';
 import { requirementReplannedSince } from './requirement-replan-guard';
+import { notifyVerifySaved } from './verify-post-save-wait';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -94,6 +95,9 @@ export async function harvestInvestigationOutput(params: {
   }
   try {
     await writeWorkflowFile(taskId, transition.outputFile, cleaned);
+    // Task 1803: this save never passes the HTTP route. Announced before anything else
+    // is awaited, so the checks that follow cannot run into the phase limit.
+    if (transition.outputFile === 'verify') notifyVerifySaved(taskId);
     log.info(
       {
         taskId,
@@ -178,6 +182,8 @@ export async function loadPhaseArtifact(params: {
   if (!extractedContent) return null;
   try {
     await writeWorkflowFile(taskId, transition.outputFile, extractedContent);
+    // Task 1803: same as the harvest above — the extracted report is saved from here.
+    if (transition.outputFile === 'verify') notifyVerifySaved(taskId);
     log.info(`[WorkflowCLIExecutor] Saved extracted content (${extractedContent.length} chars)`);
     return extractedContent;
   } catch (fallbackErr) {

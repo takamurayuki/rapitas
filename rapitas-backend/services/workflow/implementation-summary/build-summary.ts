@@ -13,8 +13,11 @@ import {
   type WorktreeChanges,
 } from './worktree-changes';
 import { correspondPlan, type PlanCorrespondence } from './plan-correspondence';
+import type { ConflictView } from './conflict-source';
+import type { ImplementerRuns } from './implementer-run';
 import type { CiStatus, PullRequestRef } from './pull-request-source';
 import { buildVerificationView, redactPaths, type VerificationView } from './verification-view';
+import type { ContentSnapshot, CurrentContent } from './verification-view/content-snapshot';
 import type { VerificationJobRecord } from '../verification-job-store';
 
 /** I/O the summary needs. */
@@ -26,12 +29,20 @@ export interface SummaryDeps {
   preferredBaseBranch: (taskId: number) => Promise<string | null>;
   readWorktree: (path: string, preferredBaseBranch: string | null) => Promise<WorktreeChanges>;
   readPlan: (taskId: number) => Promise<string | null>;
+  hashContent: (worktreePath: string, paths: string[]) => Promise<ContentSnapshot>;
   findPullRequest: (taskId: number) => Promise<PullRequestRef | null>;
   readPrFiles: (pr: PullRequestRef) => Promise<ChangedFile[]>;
   readPrCommits: (pr: PullRequestRef) => Promise<CommitEntry[]>;
   readCiStatus: (taskId: number, pr: PullRequestRef) => Promise<CiStatus>;
   latestJob: (taskId: number) => Promise<VerificationJobRecord | null>;
   recordedCommits: (taskId: number) => Promise<CommitEntry[]>;
+  implementerRuns: (taskId: number) => Promise<ImplementerRuns>;
+  /** `onPartial` receives what to answer when the deadline passes. / 時間切れ時の代替 */
+  conflictWork: (
+    taskId: number,
+    runs: ImplementerRuns | null,
+    onPartial: (view: ConflictView) => void,
+  ) => Promise<ConflictView | null>;
   /** Deadline per section; below Bun's 30s request timeout. / 区分ごとの締め切り */
   sectionTimeoutMs?: number;
 }
@@ -53,6 +64,10 @@ export interface ImplementationSummary {
   branch: string | null;
   pullRequest: { number: number; url: string; state: string; ciStatus: CiStatus } | null;
   verification: VerificationView | null;
+  /** Whether an implementer ever ran; null when unreadable. / 実装が走ったか */
+  implementerRan: boolean | null;
+  /** Null unless the task resolves another PR's conflict. / 競合解消タスクのみ */
+  conflict: ConflictView | null;
 }
 
 const SECTION_TIMEOUT_MS = 20_000;
@@ -174,14 +189,45 @@ export async function buildImplementationSummary(
     return { number: pr.number, url: pr.url, state: pr.state, ciStatus };
   };
 
-  const [read, pullRequest, job, plan] = await Promise.all([
-    readChanges(),
+  const runsPromise = bounded(() => deps.implementerRuns(taskId)).catch(() => null);
+  const readConflict = async (): Promise<ConflictView | null> => {
+    const runs = await runsPromise;
+    let partial: ConflictView | null = null;
+    return bounded(
+      () =>
+        deps.conflictWork(taskId, runs, (view) => {
+          partial = view;
+        }),
+      sectionMs,
+    ).catch(() => partial);
+  };
+
+  const changesPromise = readChanges();
+  const jobPromise = bounded(() => deps.latestJob(taskId), sectionMs).catch(() => null);
+  // Only a live worktree can be compared with the job's content record.
+  const readCurrentContent = async (): Promise<CurrentContent | null> => {
+    const [{ changes }, job] = await Promise.all([changesPromise, jobPromise]);
+    const path = (await sessionPromise)?.worktreePath;
+    const recorded = job?.contentSnapshot;
+    if (!recorded || !changes || !path) return null;
+    return bounded(async () => {
+      const hashes = await deps.hashContent(path, Object.keys(recorded));
+      // A worktree removed meanwhile would read every file as deleted.
+      if (!(await deps.isWorktreeRoot(path))) return null;
+      return { changedPaths: changes.files.map((f) => f.path), hashes };
+    }).catch(() => null);
+  };
+
+  const [read, pullRequest, job, plan, conflict, currentContent] = await Promise.all([
+    changesPromise,
     readPr(),
-    bounded(() => deps.latestJob(taskId), sectionMs).catch(() => null),
+    jobPromise,
     bounded(() => deps.readPlan(taskId)).then(
       (content) => ({ content, failed: false }),
       () => ({ content: null, failed: true }),
     ),
+    readConflict(),
+    readCurrentContent(),
   ]);
   const session = await sessionPromise;
   const { pr } = await prPromise;
@@ -191,24 +237,23 @@ export async function buildImplementationSummary(
     homeDirs: [homedir()],
     tmpDirs: [tmpdir()],
   };
+  const redactSubjects = <T extends CommitEntry>(items: T[]): T[] =>
+    items.map((c) => ({ ...c, subject: redactPaths(c.subject, roots) }));
   const changed = read.known && !plan.failed ? read.files.items.map((f) => f.path) : null;
 
   return {
     taskId,
     files: read.files,
     plan: correspondPlan(plan.content, changed),
-    commits: {
-      ...read.commits,
-      items: read.commits.items.map((c) => ({
-        sha: c.sha,
-        subject: redactPaths(c.subject, roots),
-      })),
-    },
+    commits: { ...read.commits, items: redactSubjects(read.commits.items) },
     branch: read.changes?.branch ?? session?.branchName ?? pr?.headBranch ?? null,
     pullRequest,
     verification: buildVerificationView(job, {
       currentHead: read.changes?.head ?? null,
+      currentContent,
       worktreePaths,
     }),
+    implementerRan: (await runsPromise)?.ran ?? null,
+    conflict: conflict && { ...conflict, commits: redactSubjects(conflict.commits) },
   };
 }

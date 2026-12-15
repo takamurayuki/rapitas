@@ -1,0 +1,85 @@
+/**
+ * keyring-guard.linux.test
+ *
+ * Linux only: a real child process holds 1100 open descriptors and calls both
+ * keyring paths, which must return within the time limit. Returning alone is not
+ * proof (without a session bus the keyring fails fast anyway), so the child also
+ * has to report the guard's own error.
+ */
+import { describe, it, expect } from 'bun:test';
+import { spawnSync } from 'child_process';
+import { existsSync, mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+const BACKEND_DIR = join(import.meta.dir, '..', '..');
+const LEGACY_KEY_PATH = join(import.meta.dir, '..', '.encryption-key');
+const OPEN_COUNT = 1100;
+const CHILD_TIMEOUT_MS = 20_000;
+const MARKER = '__KEYRING_GUARD_RESULT__';
+
+const CHILD_SCRIPT = `
+const fs = require('fs');
+const { resolveStoredSecret } = await import(${JSON.stringify(join(import.meta.dir, 'secret-store.ts'))});
+const resolver = await import(${JSON.stringify(join(import.meta.dir, 'encryption-key-resolver.ts'))});
+let maxFd = 0;
+for (let i = 0; i < ${OPEN_COUNT}; i += 1) maxFd = Math.max(maxFd, fs.openSync('/dev/null', 'r'));
+const secret = resolveStoredSecret('keychain:x');
+delete process.env.ENCRYPTION_KEY;
+resolver.__resetKeyCache();
+let error = null;
+try {
+  resolver.resolveEncryptionKey();
+} catch (e) {
+  error = e.message;
+}
+fs.writeSync(1, '\\n${MARKER}' + JSON.stringify({ maxFd, secret, error }) + '\\n');
+process.exit(0);
+`;
+
+describe.skipIf(process.platform !== 'linux')('keyring paths with 1100 open descriptors', () => {
+  it('return within the time limit without calling the keyring', () => {
+    // A legacy key file would satisfy the resolver before the guard's error.
+    expect({ legacyKeyFileExists: existsSync(LEGACY_KEY_PATH) }).toEqual({
+      legacyKeyFileExists: false,
+    });
+
+    const home = mkdtempSync(join(tmpdir(), 'keyring-guard-'));
+    try {
+      const child = spawnSync(
+        'bash',
+        ['-c', 'ulimit -n 4096 && exec "$0" "$@"', process.execPath, '-e', CHILD_SCRIPT],
+        {
+          cwd: BACKEND_DIR,
+          env: {
+            ...process.env,
+            HOME: home,
+            NODE_ENV: 'test',
+            RAPITAS_KEYCHAIN_SERVICE: `rapitas-test-fd-${process.pid}`,
+            ENCRYPTION_KEY: '0'.repeat(64),
+          },
+          encoding: 'utf8',
+          timeout: CHILD_TIMEOUT_MS,
+          killSignal: 'SIGKILL',
+        },
+      );
+
+      expect({ status: child.status, signal: child.signal, stderr: child.stderr }).toMatchObject({
+        status: 0,
+        signal: null,
+      });
+      const line = child.stdout.split('\n').find((l) => l.startsWith(MARKER));
+      expect(line).toBeDefined();
+      const result = JSON.parse(line!.slice(MARKER.length)) as {
+        maxFd: number;
+        secret: string | null;
+        error: string | null;
+      };
+      expect(result.maxFd).toBeGreaterThanOrEqual(OPEN_COUNT);
+      expect(result.secret).toBeNull();
+      expect(result.error).toMatch(/file descriptor \d+ is at or above 1024/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

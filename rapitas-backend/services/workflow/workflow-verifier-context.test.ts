@@ -8,14 +8,17 @@
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
 
+let hasWorktree = true;
+let jobAvailable = false;
 const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
 mock.module('./workflow-stage-timing', () => ({ observeWorkflowStage: passThrough }));
 mock.module('./workflow-context-snapshot', () => ({ snapshotSection: passThrough }));
 mock.module('../../config/database', () => ({
   prisma: {
-    agentSession: { findFirst: async () => ({ worktreePath: '/wt' }) },
+    agentSession: { findFirst: async () => (hasWorktree ? { worktreePath: '/wt' } : null) },
     agentExecution: { findFirst: async () => ({ id: 5 }) },
     task: { findUnique: async () => ({ acceptanceCriteria: null }) },
+    workflowTransition: { findFirst: async () => null },
   },
 }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => null }));
@@ -36,8 +39,12 @@ mock.module('./planner-interleaving-guidance', () => ({
 }));
 mock.module('./red-evidence-guidance', () => ({ verifierRedEvidenceGuidance: () => '' }));
 mock.module('./live-process-guidance', () => ({ liveProcessGuidance: () => '' }));
+let diffRecords: Array<Record<string, unknown>> = [];
 mock.module('../agents/orchestrator/git-operations/core/diff-structured', () => ({
-  getDiff: async () => [],
+  getDiff: async () => diffRecords,
+}));
+mock.module('./verify-round', () => ({
+  buildVerifyRoundContext: async () => '## 場面の表 SCENARIO_TABLE_ROUND',
 }));
 mock.module('../agents/verification/review-diff-fingerprint', () => ({
   fingerprintDiff: () => 'fp-1',
@@ -61,7 +68,7 @@ const runAutomatedVerification = mock(async (_wt: string, _opts: Record<string, 
 }));
 mock.module('../agents/verification/automated-verifier', () => ({
   runAutomatedVerification,
-  renderVerificationMarkdown: () => '',
+  renderVerificationMarkdown: () => 'MEASURED_RESULT',
   requiresTestsForTask,
 }));
 
@@ -75,12 +82,53 @@ mock.module('./plan-growth/plan-carve-out', () => ({
   buildCarveOutVerifierSection: () => carveOutSection(),
 }));
 
+// NOTE: the ground truth now measures through a verification job first
+// (verifier-ground-truth.job.test.ts); unavailable here so these cases keep
+// pinning the direct run's inputs. Mirrors every value export.
+mock.module('./verification-job-runner', () => ({
+  beginVerificationRun: async () => {
+    if (!jobAvailable) throw new Error('job path not under test here');
+    return { runId: 'run-1', cacheInputsBefore: {}, keyBefore: 'k' };
+  },
+  runVerificationGateAndRecord: async () => ({
+    ok: true,
+    verdict: 'pass',
+    summary: '',
+    changedFiles: [],
+    checks: [],
+  }),
+  buildCacheInputs: async () => ({}),
+  computeVerificationCacheKey: async () => null,
+}));
+
+// Mirrors every value export of the module.
+mock.module('./verification-job-store', () => ({
+  PROCESS_INSTANCE_ID: 'proc',
+  STALE_RUNNING_MS: 1,
+  correlationIdFor: (id: number) => `verification-${id}`,
+  recordJobStart: async () => {},
+  recordJobFinish: async () => {},
+  getJobByRunId: async () => {
+    return {
+      runId: 'run-1',
+      status: 'completed',
+      revision: 'abc123',
+      acceptanceCriteria: ['c1', 'c2'],
+      checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42 }],
+    };
+  },
+  getLatestJob: async () => null,
+  findReusablePassingJob: async () => null,
+}));
+
 const { buildVerifierContext } = await import('./workflow-verifier-context');
+const { PromptSections, splitIntoSections } = await import('./resume-prompt/prompt-sections');
+const { buildResumeBody, hashSections } = await import('./resume-prompt/resume-prompt-body');
 
 const texts = { planHeader: '', diffHeader: '', instruction: '' } as unknown as Parameters<
   typeof buildVerifierContext
 >[6];
-const build = () =>
+const build = (sections?: InstanceType<typeof PromptSections>) =>
   buildVerifierContext(
     1589,
     'verifier',
@@ -90,11 +138,15 @@ const build = () =>
     '',
     texts,
     '',
+    sections,
   );
 
 beforeEach(() => {
   carveOutSection = async () => '';
   testsRequired = true;
+  hasWorktree = true;
+  jobAvailable = false;
+  diffRecords = [];
   runAutomatedVerification.mockClear();
   requiresTestsForTask.mockClear();
 });
@@ -127,4 +179,71 @@ test('task 1622: no carve-out, no section; a failing section never breaks the co
     throw new Error('db down');
   };
   expect(await build()).not.toContain('範囲の切り出し');
+});
+
+test('task 1779: the short verifier body carries this run measurement and scenario table, not the diff', async () => {
+  diffRecords = [
+    {
+      filename: 'services/a.ts',
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+      patch: 'PATCH_BODY',
+    },
+  ];
+  const sections = new PromptSections();
+  const ctx = await build(sections);
+  expect(ctx).toContain('PATCH_BODY');
+  const parts = splitIntoSections(ctx, sections.list());
+  expect(parts).not.toBeNull();
+
+  const body = buildResumeBody({
+    sections: parts!,
+    previous: hashSections(parts!),
+    role: 'verifier',
+    language: 'ja',
+  });
+  expect(body).toContain('MEASURED_RESULT');
+  expect(body).toContain('SCENARIO_TABLE_ROUND');
+  expect(body).not.toContain('PATCH_BODY');
+  expect(body).toMatch(/modified\s+services\/a\.ts/);
+  expect(body).toContain('git merge-base HEAD origin/develop');
+  expect(body).toContain('git status');
+  expect(body).toContain('前回の diff と実測は判定に使わない');
+});
+
+test('task 1779: with no diff the verifier is still told not to judge on the previous one', async () => {
+  const sections = new PromptSections();
+  const parts = splitIntoSections(await build(sections), sections.list())!;
+  const body = buildResumeBody({
+    sections: parts,
+    previous: hashSections(parts),
+    role: 'verifier',
+    language: 'ja',
+  });
+  expect(body).toContain('前回の diff と実測は判定に使わない');
+  expect(body).toContain('git diff');
+});
+
+test('実測が無くても作れない理由が入る', async () => {
+  hasWorktree = false;
+  const sections = new PromptSections();
+  const ctx = await build(sections);
+  expect(ctx).toContain('申告ひな形は作れませんでした');
+  expect(ctx).toContain('理由: 作業ツリー（worktree）が無いため実測していない');
+  expect(splitIntoSections(ctx, sections.list())).not.toBeNull();
+});
+
+test('worktree があって測定に失敗したときは、その理由が入る', async () => {
+  runAutomatedVerification.mockRejectedValueOnce(new Error('boom'));
+  const ctx = await build();
+  expect(ctx).toContain('理由: worktree の実測に失敗した');
+});
+
+test('ひな形が文脈に入る', async () => {
+  jobAvailable = true;
+  const ctx = await build();
+  expect(ctx).toContain('\n```json:verify-claim\n');
+  expect(ctx).toContain('"runId": "run-1"');
+  expect(ctx).not.toContain('申告ひな形は作れませんでした');
 });

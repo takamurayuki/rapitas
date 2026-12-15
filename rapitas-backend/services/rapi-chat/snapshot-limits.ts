@@ -20,6 +20,7 @@ import {
   type RejectCode,
   type ValidItem,
 } from './rapi-chat-types';
+import { isTextReferencesPayload } from './text-references-payload';
 
 /** Characters a title keeps before the ellipsis (design §7.1: 20 → 19 + 「…」). */
 const TITLE_GRAPHEMES = 20;
@@ -204,7 +205,16 @@ export function validateItem(
 
   const payload = item.payload === undefined ? null : item.payload;
   if (kind === 'text') {
-    if (payload !== null) return { ok: false, code: 'invalid_payload' };
+    // NOTE: A text reply may carry the notes passed for it (nav78 §2.5):
+    // `{"v":1,"kind":"text","text":{"references":[...]}}`, held to the same
+    // envelope and size checks as a card and then to that exact form
+    // (text-references-payload.ts). A plain text row stays NULL.
+    if (payload !== null) {
+      if (typeof payload !== 'string') return { ok: false, code: 'invalid_payload' };
+      const code = checkPayload(payload, 'text');
+      if (code) return { ok: false, code };
+      if (!isTextReferencesPayload(payload)) return { ok: false, code: 'invalid_payload' };
+    }
   } else {
     if (typeof payload !== 'string') return { ok: false, code: 'invalid_payload' };
     const code = checkPayload(payload, kind as MessageKind);

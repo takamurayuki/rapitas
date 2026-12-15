@@ -9,7 +9,9 @@ import { describe, it, expect, mock } from 'bun:test';
 
 const none = async () => '';
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
-mock.module('../../../config', () => ({ prisma: {} }));
+mock.module('../../../config', () => ({
+  prisma: { workflowTransition: { findFirst: async () => null } },
+}));
 mock.module('../../../config/logger', () => ({ createLogger: () => logger, logger }));
 const SPLIT_META = JSON.stringify({
   kept: { title: '残す目的', scope: '残す範囲', files: ['kept.ts'] },
@@ -20,9 +22,11 @@ mock.module('../../../config/database', () => ({
     workflowTransition: {
       // The split context asks by cause; the answer context by toStatus.
       findFirst: async (a: { where: { cause?: string } }) =>
-        a.where.cause === 'task_fit_split_applied'
-          ? { cause: 'task_fit_split_applied', metadata: SPLIT_META }
-          : { cause: 'criteria_review_question', metadata: '{"taskFit":{}}' },
+        a.where.cause === 'screen_mock_chosen'
+          ? null
+          : a.where.cause === 'task_fit_split_applied'
+            ? { cause: 'task_fit_split_applied', metadata: SPLIT_META }
+            : { cause: 'criteria_review_question', metadata: '{"taskFit":{}}' },
     },
   },
 }));

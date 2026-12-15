@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { API_BASE_URL } from '@/utils/api';
 import { markRead, toHistoryMessages } from './copilot-read-marks';
+import { parseNoteReferences, type NoteReference } from '@/components/note-references';
 
 export interface CopilotMessage {
   id: string;
@@ -19,6 +20,11 @@ export interface CopilotMessage {
   }>;
   failed?: boolean; // A send that failed: shown, but never stamped.
   readAs?: string; // Set once her answer came back: the stamp goes on (copilot-read-marks).
+  /**
+   * The notes ラピ was given for this reply (nav78 §2.5), from the response or
+   * the history row's metadata. Shown as chips under the reply.
+   */
+  references?: NoteReference[];
   /** Structured data from action results (analysis, execution status, etc.). */
   actionData?: {
     type: string;
@@ -46,7 +52,13 @@ export function useCopilotChat(taskId?: number) {
         const res = await fetch(`${API_BASE_URL}/copilot/chat/${taskId}/history`);
         if (!res.ok) return;
         const data = (await res.json()) as {
-          messages?: Array<{ id: number; role: string; content: string; createdAt: string }>;
+          messages?: Array<{
+            id: number;
+            role: string;
+            content: string;
+            createdAt: string;
+            metadata?: string;
+          }>;
         };
         if (cancelled || !Array.isArray(data.messages) || data.messages.length === 0) return;
         setMessages((prev) => (prev.length === 0 ? toHistoryMessages(data.messages!) : prev));
@@ -100,8 +112,10 @@ export function useCopilotChat(taskId?: number) {
           model: string;
           tier: string;
           cached: boolean;
+          references?: unknown;
         };
 
+        const references = parseNoteReferences(data.references);
         const assistantMsg: CopilotMessage = {
           id: `ai-${Date.now()}`,
           role: 'assistant',
@@ -109,6 +123,7 @@ export function useCopilotChat(taskId?: number) {
           model: data.model,
           tier: data.tier,
           cached: data.cached,
+          ...(references.length > 0 ? { references } : {}),
           createdAt: new Date().toISOString(),
         };
         // NOTE: the stamp goes on with her answer, not when the words are sent (nav63).

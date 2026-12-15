@@ -13,6 +13,7 @@
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from '../workflow/transition-recorder';
+import { scanNamedTests } from '../agents/verification/named-tests';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../task/task-criteria-write';
 import { parseSpecArray } from './spec-quality-checker';
 import { autoFixCriteria } from './criteria-autofix';
@@ -54,6 +55,7 @@ export async function applyCriteriaRuleFixes(taskId: number): Promise<string[]> 
     description: row.description,
     acceptanceCriteria: criteria,
     deliverable: row.deliverable,
+    scanNamedTests,
   });
   if (fix.changes.length === 0) return [];
   const written = await writeTaskCriteria(db, {

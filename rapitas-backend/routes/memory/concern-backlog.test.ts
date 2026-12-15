@@ -32,6 +32,13 @@ mock.module('../../services/memory/concern-backlog-service', () => ({
   normalizeConcernSeverity: (v: unknown) => v ?? 'medium',
 }));
 
+const mockGetConcernSourceStats = mock(() => Promise.resolve([])) as ReturnType<typeof mock>;
+mock.module('../../services/memory/concern-source-hygiene', () => ({
+  getConcernSourceStats: mockGetConcernSourceStats,
+  expireStaleAutoConcerns: mock(() => Promise.resolve(0)),
+  CONCERN_EXPIRY_DAYS: 14,
+}));
+
 const mockCloseIssueForConcern = mock(() => Promise.resolve()) as ReturnType<typeof mock>;
 mock.module('../../services/github/concern-bridge', () => ({
   closeIssueForConcern: mockCloseIssueForConcern,
@@ -79,6 +86,29 @@ describe('POST /concerns', () => {
       reason: 'new',
       stored: true,
     });
+  });
+
+  // NOTE: Agents file with originTaskId and no source; they were all labelled
+  // 'user', so a person's concerns and an agent's could not be told apart (2026-12-05).
+  it.each([
+    {
+      name: 'originTaskId あり・source 省略 → agent',
+      body: { originTaskId: 1790 },
+      source: 'agent',
+    },
+    { name: 'originTaskId なし・source 省略 → user', body: {}, source: 'user' },
+    {
+      name: 'source 明示はそのまま',
+      body: { originTaskId: 1790, source: 'supervisor' },
+      source: 'supervisor',
+    },
+  ])('出どころ: $name', async ({ body, source }) => {
+    mockSubmitConcern.mockResolvedValue({ id: 1, outcome: 'created', reason: 'new', stored: true });
+
+    await postConcern({ title: 'タイトル', detail: '詳細', ...body });
+
+    const input = (mockSubmitConcern.mock.calls[0] as unknown as [{ source: string }])[0];
+    expect(input.source).toBe(source);
   });
 
   it('theme-saturation で抑制された場合、outcome:suppressed を返し新規行は作られない', async () => {
@@ -142,50 +172,24 @@ describe('POST /concerns', () => {
   });
 });
 
-describe('GET /concerns/search', () => {
-  beforeEach(resetMocks);
+describe('GET /concerns/stats/by-source', () => {
+  it('returns the per-source outcome counts', async () => {
+    const stats = [
+      {
+        source: 'agent',
+        total: 2,
+        open: 1,
+        taskCreated: 1,
+        dismissed: 0,
+        resolved: 0,
+        promotedRate: 0.5,
+      },
+    ];
+    mockGetConcernSourceStats.mockResolvedValue(stats);
 
-  const searchConcern = {
-    id: 9,
-    title: 'Slow query',
-    detail: 'd',
-    location: null,
-    type: 'perf',
-    severity: 'urgent',
-    originTaskId: 3,
-    createdTaskId: null,
-  };
-
-  it('returns scored JSON with impactScore/relatedTasks/priority/pattern', async () => {
-    mockListConcerns.mockResolvedValue({ concerns: [searchConcern], total: 1 });
-
-    const q = encodeURIComponent('Show me PERF-related blocking concerns');
-    const res = await concernBacklogRoutes.handle(new Request(`${BASE}/search?q=${q}`));
-    const body = await res.json();
+    const res = await concernBacklogRoutes.handle(new Request(`${BASE}/stats/by-source`));
 
     expect(res.status).toBe(200);
-    expect(body.total).toBe(1);
-    expect(body.items[0]).toEqual({
-      id: 9,
-      title: 'Slow query',
-      impactScore: 8.8,
-      relatedTasks: 1,
-      priority: 'Critical',
-      pattern: '⬛⬛⬛',
-    });
-    expect(body.parsed).toEqual({ type: 'perf', severities: ['urgent', 'high'], keywords: [] });
-    expect(mockListConcerns.mock.calls[0][0]).toMatchObject({ type: 'perf' });
-  });
-
-  it('falls back to defaults for a non-numeric limit instead of returning 400', async () => {
-    const res = await concernBacklogRoutes.handle(new Request(`${BASE}/search?limit=abc`));
-    expect(res.status).toBe(200);
-  });
-
-  it('leaves GET /concerns untouched (no scoring fields)', async () => {
-    mockListConcerns.mockResolvedValue({ concerns: [searchConcern], total: 1 });
-    const res = await concernBacklogRoutes.handle(new Request(BASE));
-    const body = await res.json();
-    expect(body.concerns[0].impactScore).toBeUndefined();
+    expect(await res.json()).toEqual(stats);
   });
 });

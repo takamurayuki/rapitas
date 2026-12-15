@@ -5,7 +5,7 @@
  * 読み手の例外）がすべて `unavailable` になること。例外は投げない。
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -36,17 +36,30 @@ afterAll(() => {
 });
 
 describe('readSupervisorLessons', () => {
-  test('実ファイルを読み、4つの見出しを返す', async () => {
+  test('実ファイルを読み、文書の ## 見出しをすべて返す', async () => {
     const lessons = await readSupervisorLessons();
     expect(SUPERVISOR_LESSON_FILES).toEqual(['docs/lessons/task-criteria-writing.md']);
     expect(lessons.status).toBe('ok');
     if (lessons.status !== 'ok') return;
-    expect(lessons.headings).toEqual([
-      'Define success by what was confirmed, not by what did not fail',
-      'A criterion that reaches production must say what it may not touch',
-      'Repeated runs must fit inside the phase time limit',
-      "A question's answer does not change the criteria",
-    ]);
+    // Read the document by lines, not with the production regex: a broken
+    // extraction would otherwise agree with its own expectation.
+    const documentHeadings = readFileSync(
+      path.resolve(import.meta.dir, '..', '..', '..', SUPERVISOR_LESSON_FILES[0]),
+      'utf8',
+    )
+      .split('\n')
+      .filter((line) => line.startsWith('## '))
+      .map((line) => line.slice(3).trim());
+    expect(lessons.headings).toEqual(documentHeadings);
+    // Sections are added over time; these four must not disappear.
+    expect(lessons.headings).toEqual(
+      expect.arrayContaining([
+        'Define success by what was confirmed, not by what did not fail',
+        'A criterion that reaches production must say what it may not touch',
+        'Repeated runs must fit inside the phase time limit',
+        "A question's answer does not change the criteria",
+      ]),
+    );
     expect(lessons.text).toContain('anything that could not be confirmed is a');
   });
 

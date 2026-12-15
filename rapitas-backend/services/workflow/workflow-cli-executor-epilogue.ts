@@ -215,7 +215,10 @@ export async function runPhaseEpilogue(params: {
         // A person decides the split first (#1632); nothing approves meanwhile.
         phaseStatus = 'awaiting_question' as WorkflowAdvanceResult['status'];
       } else if (!criticRejected && transition.nextStatus === 'plan_created') {
-        const approval = await maybeAutoApprovePlan(taskId, language).catch(() => null);
+        const approval = await maybeAutoApprovePlan(taskId, language).catch((err) => {
+          log.warn({ err, taskId }, '[WorkflowCLIExecutor] Plan auto-approval threw');
+          return null;
+        });
         if (approval?.autoApproved) {
           log.info(
             { taskId, reason: approval.reason },

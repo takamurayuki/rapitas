@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createBlockedWriteFakeDb, metadataOf } from '../../tests/helpers/blocked-write-fake-db';
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import {
   claimRequirementReview,
@@ -203,16 +204,19 @@ test('a non-owner cannot save a review result', async () => {
 });
 
 test('intervention update is conditional so a concurrent stop is never overwritten', async () => {
-  const { db } = fakeDb();
-  let received: any;
-  (db as any).task.updateMany = async (args: any) => {
-    received = args;
-    return { count: 0 }; // stop already changed status/revision
-  };
-  const revision = new Date('2026-09-11T00:00:00Z');
-  expect(await parkRequirementReviewForIntervention(db, 1, revision)).toBe(false);
-  expect(received).toEqual({
-    where: { id: 1, status: 'in-progress', updatedAt: revision },
-    data: { status: 'blocked' },
-  });
+  const fake = createBlockedWriteFakeDb({ tasks: [{ id: 1, status: 'todo' }] }); // stopped
+  const revision = fake.state.tasks[0].updatedAt as Date;
+  expect(await parkRequirementReviewForIntervention(fake.db as never, 1, revision)).toBe(false);
+  expect(fake.state.tasks[0].status).toBe('todo');
+  expect(fake.state.rows).toHaveLength(0);
+});
+
+test('intervention hold leaves exactly one reason row', async () => {
+  const fake = createBlockedWriteFakeDb({ tasks: [{ id: 1 }] });
+  const revision = fake.state.tasks[0].updatedAt as Date;
+  expect(await parkRequirementReviewForIntervention(fake.db as never, 1, revision)).toBe(true);
+  expect(fake.state.rows).toHaveLength(1);
+  expect(fake.state.rows[0].cause).toBe('requirement_review_intervention');
+  expect(metadataOf(fake.state.rows[0])).toMatchObject({ taskStatusTo: 'blocked' });
+  expect(metadataOf(fake.state.rows[0]).reason).toBeTruthy();
 });

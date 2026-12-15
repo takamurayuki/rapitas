@@ -100,6 +100,8 @@ const fakePrisma = {
   activityLog: { findFirst: () => Promise.resolve(null) },
   workflowTransition: {
     findFirst: () => Promise.resolve(null),
+    // The repeat judgement (task 1862) reads the history; unreadable would leave the row alone.
+    findMany: () => Promise.resolve([]),
     // Drive requeueBlockedTasks past its verify_pr_not_created gate (task 673/
     // 681's lightweight-recovery trigger) and into attemptPrOnlyRecovery for
     // every scenario here — every OTHER cutoff count (verify_repair,

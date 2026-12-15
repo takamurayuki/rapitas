@@ -24,7 +24,9 @@ export function renderVerificationMarkdown(result: VerificationResult): string {
     const status = c.unverifiable
       ? '⚠️ 未検証（ツール実行不可）'
       : c.notExecuted
-        ? `⚠️ 未実行（${c.details}）`
+        ? // NOTE: No ⚠️ — CI runs these checks; a warning sign was copied into verify.md as an
+          // unresolved row and joined bounce reasons (1824, 2026-12-07).
+          `➖ CI で実行（${c.details}）`
         : !c.ran
           ? '対象外'
           : c.indeterminate

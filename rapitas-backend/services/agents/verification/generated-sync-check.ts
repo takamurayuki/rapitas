@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileLowPriority, spawnLowPriority } from '../process-priority';
 import { CMD_TIMEOUT_MS, runCmd } from './verify-command-runner';
+import { timeCheck } from './check-timing';
 import type { VerificationCheck } from './automated-verifier';
 
 const execFileAsync = execFileLowPriority;
@@ -150,16 +151,17 @@ export async function ciParityChecks(
   allChanged: string[],
 ): Promise<VerificationCheck[]> {
   const checks: VerificationCheck[] = [];
-  const ratchet = await fileSizeRatchetCheck(workdir, allChanged);
+  const ratchet = await timeCheck('file-size', () => fileSizeRatchetCheck(workdir, allChanged));
   if (ratchet) checks.push(ratchet);
   const backendDir = join(workdir, 'rapitas-backend');
   const touchesBackend = allChanged.some((f) =>
     /^rapitas-backend[\\/].*\.(ts|tsx)$/.test(f.replace(/\\/g, '/')),
   );
   if (!touchesBackend || !existsSync(join(backendDir, 'package.json'))) return checks;
-  const failures = (
-    await Promise.all(DRIFT_SCRIPTS.map((entry) => runDriftScript(backendDir, entry)))
-  ).filter((f): f is string => f !== null);
+  const drift = await timeCheck('generated-sync', () =>
+    Promise.all(DRIFT_SCRIPTS.map((entry) => runDriftScript(backendDir, entry))),
+  );
+  const failures = drift.filter((f): f is string => f !== null);
   checks.push({
     name: 'generated-sync',
     ran: true,

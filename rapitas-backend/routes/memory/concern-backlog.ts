@@ -7,6 +7,7 @@
  */
 import { Elysia, t } from 'elysia';
 import { createLogger } from '../../config/logger';
+import { getConcernSourceStats } from '../../services/memory/concern-source-hygiene';
 import {
   submitConcern,
   listConcerns,
@@ -19,7 +20,6 @@ import {
   type ConcernStatus,
   type ConcernType,
 } from '../../services/memory/concern-backlog-service';
-import { searchConcerns } from '../../services/memory/concern-search-service';
 import { closeIssueForConcern } from '../../services/github/concern-bridge';
 import { isValidEntityId } from '../../utils/common/id-validation';
 
@@ -52,34 +52,10 @@ export const concernBacklogRoutes = new Elysia()
     },
   )
 
-  /** Voice/text search returning scored hits (impactScore/relatedTasks/priority/pattern). */
-  .get(
-    '/concerns/search',
-    async ({ query }) => {
-      const limit = parseInt(query.limit ?? '');
-      const offset = parseInt(query.offset ?? '');
-      return searchConcerns({
-        q: query.q,
-        type: query.type ? normalizeConcernType(query.type) : undefined,
-        status: (query.status as ConcernStatus | 'all' | undefined) ?? 'open',
-        // NOTE: invalid numbers fall back to defaults (no 400), matching GET /concerns leniency.
-        limit: Number.isFinite(limit) && limit > 0 ? limit : 20,
-        offset: Number.isFinite(offset) && offset > 0 ? offset : 0,
-      });
-    },
-    {
-      query: t.Object({
-        q: t.Optional(t.String()),
-        type: t.Optional(t.String()),
-        status: t.Optional(t.String()),
-        limit: t.Optional(t.String()),
-        offset: t.Optional(t.String()),
-      }),
-    },
-  )
-
-  /** Concern statistics (counts by status / type). */
   .get('/concerns/stats', async () => getConcernStats())
+
+  /** Outcome counts per filing source, to find which sources are noise. */
+  .get('/concerns/stats/by-source', async () => getConcernSourceStats())
 
   /** File a new concern (agents + users). */
   .post(
@@ -98,7 +74,9 @@ export const concernBacklogRoutes = new Elysia()
           location: body.location?.trim() || undefined,
           originTaskId: body.originTaskId ?? undefined,
           themeId: body.themeId ?? undefined,
-          source: body.source ?? 'user',
+          // Agents send originTaskId without a source; labelling them 'user' hid
+          // whose concerns were noise (2026-12-05).
+          source: body.source ?? (body.originTaskId != null ? 'agent' : 'user'),
         });
         return {
           success: true,

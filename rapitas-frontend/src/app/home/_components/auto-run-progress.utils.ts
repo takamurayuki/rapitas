@@ -7,8 +7,10 @@
  */
 import {
   effectiveVerifyReview,
+  postVerifyAfterReview,
   type VerifyReviewState,
 } from '@/components/workflow/viewer/verify-review';
+import type { PostVerifyState } from '@/types/verify-delivery';
 
 export type ProgressStep = 'research' | 'plan' | 'implement' | 'verify';
 export type ProgressStepState = 'done' | 'current' | 'waiting' | 'pending';
@@ -21,6 +23,8 @@ export interface ProgressView {
   waitingFor: 'approval' | 'answer' | null;
   /** Set while the verify result is under review or held. / 審査中・審査保留 */
   review?: VerifyReviewState;
+  /** The word for the work after the diff review passed; set only then. */
+  postVerify?: PostVerifyState;
 }
 
 const FULL: ProgressStep[] = ['research', 'plan', 'implement', 'verify'];
@@ -107,12 +111,14 @@ export function phaseSendBackLeft(
  * @param workflowStatus - The task's workflowStatus, or null before research / ワークフロー状態
  * @param workflowMode - The task's workflowMode / ワークフローのモード
  * @param verifyReview - Review state reported by the backend / 審査状態
+ * @param postVerify - Coarse post-verify state from the backend, any shape / 検証後の状態
  * @returns Phase states and what the task waits on / 各工程の状態と待ちの種類
  */
 export function progressFromWorkflowStatus(
   workflowStatus: string | null,
   workflowMode?: string | null,
   verifyReview?: VerifyReviewState | null,
+  postVerify?: unknown,
 ): ProgressView {
   const order = stepsForMode(workflowMode);
   const build = (doneCount: number, next: ProgressStepState | null) =>
@@ -128,6 +134,18 @@ export function progressFromWorkflowStatus(
 
   // NOTE: Before the verify_done branch: a held review can sit at verify_done.
   const review = effectiveVerifyReview(workflowStatus, verifyReview);
+  // NOTE: Verification is over once the diff review passed, so every step is done
+  // and the strip names the stage that follows beside the steps (2026-12-08).
+  // NOTE: The check stays whatever the delivery does next (running, failed, CI wait).
+  const after = postVerifyAfterReview(workflowStatus, verifyReview, postVerify);
+  if (after) {
+    return {
+      steps: build(order.length, null),
+      waitingFor: null,
+      review: review ?? undefined,
+      postVerify: after,
+    };
+  }
   if (review) {
     const state = review === 'held' ? 'waiting' : 'current';
     return { steps: build(indexOf('verify'), state), waitingFor: null, review };

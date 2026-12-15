@@ -1,10 +1,38 @@
 /**
  * phase-output-validator-sections
  *
- * Heading-presence check shared by the research / plan / verify validators.
+ * Heading-presence check shared by the research / plan / verify validators, and
+ * the verify.md pieces both the claim and the wording verdicts use.
  * Not responsible for content-level honesty checks (see phase-output-validator.ts).
  */
 import type { ValidationResult } from './phase-output-validator';
+import { collectNonpassingRows } from './verify-scan-text';
+import { quoteEvidenceLine } from './verify-repeat-evidence';
+
+// OR-group: any of the listed headings satisfies the 検証結果サマリ requirement
+export const VERIFY_REQUIRED_SECTIONS: (string | string[])[] = [
+  'テスト結果',
+  'チェックリスト',
+  ['検証結果サマリ', '検証結果', '検証サマリ', '総合評価', '実装結果検証', '検証レポート'],
+];
+
+/** Summary of a report whose own verdict is failed or partial. / 不合格判定の要約 */
+export const NONPASSING_VERDICT_SUMMARY =
+  'verify.md explicitly reports a failed or partial overall verdict; repair is required.';
+
+/**
+ * Quote the verifier's first two non-passing rows into a rejection summary so
+ * the repair loop (verify-repeat-evidence.ts) can recognise the SAME finding
+ * coming back round after round, and so the implementer's feedback names the
+ * row instead of a generic verdict.
+ *
+ * @param content - verify.md body / verify.md 本文
+ * @returns ' 未達: «row» / «row»' or '' when no rows were found / 引用付き末尾
+ */
+export function quoteNonpassingRows(content: string): string {
+  const quoted = collectNonpassingRows(content).slice(0, 2).map(quoteEvidenceLine).filter(Boolean);
+  return quoted.length > 0 ? ` 未達: ${quoted.join(' / ')}` : '';
+}
 
 /**
  * Detect which heading texts are present in a markdown document. Looks at

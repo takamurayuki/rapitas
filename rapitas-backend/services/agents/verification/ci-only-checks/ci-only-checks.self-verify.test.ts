@@ -111,9 +111,11 @@ describe('secret scanning without a usable binary', () => {
       repo.write('src/a.ts', 'export const a = 1;\n');
       const result = await runAutomatedVerification(repo.dir);
       expect(result.ok).toBe(true);
-      expect(result.summary).toContain('gitleaks=未実行');
+      expect(result.summary).toContain('gitleaks=CIで実行');
       expect(find(result, 'gitleaks')).toMatchObject({ ran: false, notExecuted: true });
-      expect(renderVerificationMarkdown(result)).toMatch(/- gitleaks: ⚠️ 未実行（.*起動できません/);
+      expect(renderVerificationMarkdown(result)).toMatch(
+        /- gitleaks: ➖ CI で実行（.*起動できません/,
+      );
     } finally {
       spy.mockRestore();
     }

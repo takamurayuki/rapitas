@@ -8,9 +8,11 @@
  * (routes/workflow/workflow-auto-commit-presave.ts) imports them from here.
  * Not responsible for staging, committing, or the tamper/scope checks.
  */
-import { readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { prisma } from '../../../../config';
+import { containsSecretToken, isSecretPath } from './secret-patterns';
 
 /** Grace for clock skew between the DB session stamp and file mtimes. */
 const ATTRIBUTION_GRACE_MS = 60_000;
@@ -59,13 +61,6 @@ export async function attributeWorkingTree(p: {
   return { ok: unattributed.length === 0, unattributed, windowStart };
 }
 
-/** File names that must never be bulk-staged from an agent worktree. */
-const SECRET_PATH_RE =
-  /(^|[\\/])(\.env(\.[^\\/]+)?|\.npmrc|\.netrc|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|[^\\/]*credentials[^\\/]*\.(json|ya?ml|txt))$|\.(pem|key|p12|pfx|jks|keystore)$/i;
-const SECRET_PATH_ALLOW_RE = /(^|[\\/])\.env\.(example|sample|template)$/i;
-/** Token shapes that identify a leaked credential in changed text files. */
-const SECRET_CONTENT_RE =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk-ant-[A-Za-z0-9_-]{20,}|\bghp_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bAKIA[0-9A-Z]{16}\b|\bxox[abp]-[A-Za-z0-9-]{20,}/;
 const SECRET_SCAN_MAX_BYTES = 512 * 1024;
 const TEXT_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs|json|ya?ml|toml|env|txt|md|sh|ps1|ini|cfg|conf|rs)$/i;
 
@@ -81,18 +76,26 @@ const TEXT_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs|json|ya?ml|toml|env|txt|md|sh|ps1|
 export async function scanForSecrets(gitCwd: string, files: string[]): Promise<string[]> {
   const hits: string[] = [];
   for (const rel of files) {
-    if (SECRET_PATH_RE.test(rel) && !SECRET_PATH_ALLOW_RE.test(rel)) {
+    if (isSecretPath(rel)) {
       hits.push(rel);
       continue;
     }
     if (!TEXT_EXT_RE.test(rel)) continue;
     const abs = join(gitCwd, rel);
+    let handle: FileHandle | undefined;
     try {
-      const info = await stat(abs);
+      // Check and read through one handle, so the file cannot be swapped in between.
+      // O_NONBLOCK: open now precedes the type check and must not hang on a FIFO
+      // (the constant is undefined on Windows).
+      handle = await open(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+      const info = await handle.stat();
       if (!info.isFile() || info.size > SECRET_SCAN_MAX_BYTES) continue;
-      if (SECRET_CONTENT_RE.test(await readFile(abs, 'utf8'))) hits.push(rel);
+      if (containsSecretToken(await handle.readFile('utf8'))) hits.push(rel);
     } catch {
       // Deleted or unreadable paths carry nothing to leak.
+    } finally {
+      // A failed close must not turn a finished scan into an error.
+      await handle?.close().catch(() => {});
     }
   }
   return hits;

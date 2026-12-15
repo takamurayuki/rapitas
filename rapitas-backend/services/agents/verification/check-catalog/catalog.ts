@@ -129,6 +129,14 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
       '新しく読む環境変数は rapitas-backend/.env.example に足し、文書のパス・スクリプト名・版数はコードに合わせてください。',
   },
   {
+    id: 'docs-style',
+    selfVerify: true,
+    gateMessage:
+      'CI の Check Rust Code（Docs follow the style rules）が文書の絵文字か罫線の図で落ちます。',
+    fixHint:
+      '絵文字や状態記号は言葉（良い例 / 悪い例、対応済み / 未対応）に書き換え、図は mermaid ブロックで描いてください。',
+  },
+  {
     id: 'todos',
     selfVerify: true,
     gateMessage: 'CI の Enforce HACK/FIXME ceilings（ADR-0004）が上限超過で落ちます。',
@@ -155,6 +163,21 @@ export const CHECK_CATALOG: readonly CheckCatalogEntry[] = [
     gateMessage: 'CI の Test SQLite Compatible Suite が落ちます。',
     fixHint:
       'rapitas-backend で RAPITAS_DB_PROVIDER=sqlite、DATABASE_URL=file:./rapitas-ci.db を指定して bun test --isolate <file> を実行し、原因を直してください。一覧から外して回避しないでください。',
+  },
+  {
+    id: 'unlisted-tests',
+    selfVerify: true,
+    gateMessage:
+      'CI の Test Backend の pretest:ci（scripts/check-unlisted-tests.ts）が、一覧に無いテストで落ちます。',
+    fixHint:
+      'details が示す一覧（rapitas-backend/scripts/ci-gate-tests.txt、route-regression-tests.txt、sqlite-compat-tests.txt）にテストを登録してください。SQLite の生成物を読むテストは sqlite-compat-tests.txt だけに載せます。ベースラインや除外に足して回避しないでください。',
+  },
+  {
+    id: 'markdownlint',
+    selfVerify: true,
+    gateMessage: 'CI の Lint Markdown files（参考扱い）が Markdown の書式の誤りで失敗します。',
+    fixHint:
+      'リポジトリの直下で npx --yes markdownlint-cli2 --no-globs ":<file>" を実行して直してください。変えたファイルに以前からある誤りも直します。規則の無効化や除外の追加で回避しないでください。',
   },
   {
     id: 'attribution',

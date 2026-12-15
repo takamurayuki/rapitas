@@ -7,6 +7,9 @@
  * kept under separate conditions (F2): the row is compared with the newest
  * stored row, so a failed write is retried on the next evaluation; the log is
  * compared with the in-memory logged signature, so it appears once per reason.
+ * A hold that keeps being re-evaluated also logs its reason and age every five
+ * minutes (task 1831), to the cycle log only: a transition row would count as
+ * progress and postpone the hang backstop.
  * Not responsible for deciding whether to hold.
  */
 import { createLogger } from '../../../../../config/logger';
@@ -33,6 +36,11 @@ export interface HoldInput {
   exempt: boolean;
   /** What the task lacks to start at all (task 1574). / 開始に欠けているもの */
   missing?: 'slot' | 'running_item';
+  /**
+   * Tasks it was being compared with when no single opponent is named; reported
+   * by the periodic record only, never part of the signature. / 比較していたタスク
+   */
+  comparedTaskIds?: number[];
 }
 
 /** Facts of the advance being held. */
@@ -58,6 +66,41 @@ export function noOpponent(reason: string, detail: string): HoldInput {
 
 type CreateModel = { create?: (a: unknown) => Promise<unknown> };
 
+const SIGNAL_INTERVAL_MS = 5 * 60 * 1000;
+const signals = new Map<number, { startedAt: number; lastSignalAt: number }>();
+
+/**
+ * Refresh the hold table and, once per interval, log that the task is still held.
+ *
+ * NOTE: stays synchronous so two evaluations of one task cannot both pass the
+ * interval check.
+ */
+function refreshHold(ctx: HoldContext, h: HoldInput): void {
+  const now = ctx.now();
+  const prev = getRecheckHold(ctx.taskId); // before setRecheckHold overwrites lastEvaluatedAt
+  setRecheckHold(ctx.taskId, h.exempt, now);
+  const signal = signals.get(ctx.taskId);
+  // The hold entry outlives a run that stopped being evaluated, so a long gap is a new hold.
+  if (!prev || !signal || now - prev.lastEvaluatedAt > 2 * SIGNAL_INTERVAL_MS) {
+    signals.set(ctx.taskId, { startedAt: now, lastSignalAt: now });
+    return;
+  }
+  if (now - signal.lastSignalAt < SIGNAL_INTERVAL_MS) return;
+  signal.lastSignalAt = now;
+  logCycleEvent('task.deferred', {
+    cause: 'parallel_recheck_still_held',
+    task: ctx.taskId,
+    theme: ctx.themeId ?? undefined,
+    opponent: h.opponentTaskId,
+    comparedTaskIds: h.comparedTaskIds ?? [],
+    reason: h.reason,
+    holdMs: now - signal.startedAt,
+    files: h.files.slice(0, 20),
+    ...(h.missing ? { missing: h.missing } : {}),
+    msg: 'implementer still held',
+  });
+}
+
 /**
  * Hold the implementer: record the reason (row and log, see the file header)
  * and return the skipped result.
@@ -74,7 +117,7 @@ export async function holdImplementer(
 ): Promise<{ done: true; result: WorkflowAdvanceResult; hold: HoldInput }> {
   const { taskId, prisma } = ctx;
   const signature = heldSignature(h.opponentTaskId, h.reason, h.files);
-  setRecheckHold(taskId, h.exempt, ctx.now());
+  refreshHold(ctx, h);
 
   let stored: string | null = null;
   let storedRead = true;

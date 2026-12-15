@@ -15,6 +15,7 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		FA1C106A9408FBA20E18BB92 /* RapiHomeScreenChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973A80AABB418BCC1DCDA44C /* RapiHomeScreenChannel.swift */; };
+		5CE11A0F2F6B4D0300A1B2C3 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE11A0E2F6B4D0300A1B2C3 /* SceneDelegate.swift */; };
 		FDC822F52D2F3D6F754B5F69 /* RapiRequestIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C341A77C7A2C848C1E0E85DF /* RapiRequestIntent.swift */; };
 		532ADAAFA2B9F5E422143026 /* RapiNativeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B6B87F59A7F6F8C2E2DC5E2 /* RapiNativeClient.swift */; };
 		492F2FA7EC6A38BE0638C799 /* RapiConnectionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64590F623CF5A17EEAD2D160 /* RapiConnectionStore.swift */; };
@@ -89,6 +90,7 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5D12C8FEA7EE19362E9DE53F /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		973A80AABB418BCC1DCDA44C /* RapiHomeScreenChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RapiHomeScreenChannel.swift; sourceTree = "<group>"; };
+		5CE11A0E2F6B4D0300A1B2C3 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		C341A77C7A2C848C1E0E85DF /* RapiRequestIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RapiRequestIntent.swift; sourceTree = "<group>"; };
 		3B6B87F59A7F6F8C2E2DC5E2 /* RapiNativeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RapiNativeClient.swift; sourceTree = "<group>"; };
 		64590F623CF5A17EEAD2D160 /* RapiConnectionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RapiConnectionStore.swift; sourceTree = "<group>"; };
@@ -177,6 +179,7 @@
 				1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */,
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
+				5CE11A0E2F6B4D0300A1B2C3 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				973A80AABB418BCC1DCDA44C /* RapiHomeScreenChannel.swift */,
 				62B40CBF940F1C748DAED599 /* Intents */,
@@ -405,6 +408,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				5CE11A0F2F6B4D0300A1B2C3 /* SceneDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				FA1C106A9408FBA20E18BB92 /* RapiHomeScreenChannel.swift in Sources */,
 				FDC822F52D2F3D6F754B5F69 /* RapiRequestIntent.swift in Sources */,

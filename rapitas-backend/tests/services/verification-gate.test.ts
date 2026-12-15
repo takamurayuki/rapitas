@@ -154,6 +154,7 @@ describe('runVerificationGate', () => {
     expect(mockPrisma.task.update).toHaveBeenCalledWith({
       where: { id: 1, updatedAt: new Date(0) },
       data: expect.objectContaining({ status: 'blocked' }),
+      select: { id: true, title: true, status: true },
     });
     expect(mockPrisma.agentSession.update).toHaveBeenCalledWith({
       where: { id: 10 },
@@ -174,6 +175,7 @@ describe('runVerificationGate', () => {
     expect(mockPrisma.task.update).toHaveBeenCalledWith({
       where: { id: 1, updatedAt: new Date(0) },
       data: expect.objectContaining({ status: 'blocked' }),
+      select: { id: true, title: true, status: true },
     });
     expect(mockPrisma.agentSession.update).toHaveBeenCalledWith({
       where: { id: 10 },

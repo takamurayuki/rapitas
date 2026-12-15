@@ -43,6 +43,14 @@ mock.module('./handlers/file-save/verify-commit-pr-gate-blocked', () => ({
   handleVerifyGateBlocked,
 }));
 
+// Task 1732: the outage resume publishes through the operations this route registers.
+const registerPublishResumePublisher = mock((_p: unknown) => {});
+mock.module('../../services/workflow/github-outage/publish-resume', () => ({
+  registerPublishResumePublisher,
+  resumePublishWaits: async () => {},
+  _setPublishResumeDepsForTests: () => {},
+}));
+
 const { default: routes, overridePublisher } = await import('./review-hold.routes');
 const { isNoChangeCompletion } = await import('./workflow-auto-commit-classify');
 
@@ -61,6 +69,10 @@ beforeEach(() => {
 });
 
 describe('review-hold routes', () => {
+  test('読み込むと、障害の復旧後の再公開にも同じ公開処理を登録する', () => {
+    expect(registerPublishResumePublisher).toHaveBeenCalledWith(overridePublisher);
+  });
+
   test('GET は現在の保留を返す', async () => {
     const res = await routes.handle(new Request('http://localhost/workflow/tasks/5/review-hold'));
     expect(await res.json()).toMatchObject({

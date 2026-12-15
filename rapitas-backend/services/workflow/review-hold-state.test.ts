@@ -151,6 +151,26 @@ describe('review hold at the evaluated status (task 1687)', () => {
     expect(await causes('verify_review_override_advanced')).toBe(1);
   });
 
+  test.each(['in_progress', 'verify_done'])(
+    '解消記録を書けなければ解除しない（%s）',
+    async (status) => {
+      await seed(status);
+      await hold(status);
+      const read = (await readReviewHold(TASK))!;
+      await db.$executeRawUnsafe(
+        "CREATE TRIGGER no_resolution BEFORE INSERT ON WorkflowTransition WHEN NEW.cause = 'adversarial_review_hold_resolved' BEGIN SELECT RAISE(ABORT, 'down'); END",
+      );
+      expect(
+        await clearReviewHold({ taskId: TASK, action: 'override', resolvedBy: 'u', hold: read }),
+      ).toBe(false);
+      expect(await live()).toEqual({
+        workflowStatus: status,
+        haltReason: 'awaiting_review_decision',
+      });
+      expect(await causes('verify_review_override_advanced')).toBe(0);
+    },
+  );
+
   test('a hold that moved on (status changed) is not cleared', async () => {
     await seed('in_progress');
     await hold('in_progress');

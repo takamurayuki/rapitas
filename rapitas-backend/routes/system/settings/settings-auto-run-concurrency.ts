@@ -15,6 +15,10 @@ import {
   parseEnvAutoRunMaxConcurrencyPerTheme,
 } from '../../../services/workflow/auto-run/auto-run-concurrency';
 import type { UserSettingsUpdateBody } from './settings-types';
+import {
+  applyQuestionTimeoutEnvInfo,
+  applyQuestionTimeoutSettings,
+} from './settings-question-timeout';
 
 const log = createLogger('routes:settings');
 
@@ -52,6 +56,8 @@ export async function applyAutoRunMaxConcurrency(
       });
     if (saved) settingsRef[field] = clamped;
   }
+  // NOTE: Called from here so settings-routes.ts (at the line limit) needs no new call (task 1654).
+  applyQuestionTimeoutSettings(body, settingsRef);
 }
 
 /**
@@ -75,4 +81,6 @@ export function applyAutoRunConcurrencyEnvInfo(
     settingsRef.autoRunMaxConcurrencyPerTheme,
   );
   settingsRef.autoRunMaxConcurrencyPerThemeEnvOverride = parseEnvAutoRunMaxConcurrencyPerTheme(env);
+  // Task 1654: the question auto-answer wait and switch, shown on the same card.
+  applyQuestionTimeoutEnvInfo(settingsRef, env);
 }

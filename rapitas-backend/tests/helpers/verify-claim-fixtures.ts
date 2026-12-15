@@ -5,6 +5,7 @@
  * measured job used by verify-claim.test.
  */
 import type { MeasuredJob, MeasuredVerification } from '../../services/workflow/verify-claim';
+import { NO_SNAPSHOT_NOTE } from '../../services/workflow/verify-claim-criteria';
 
 export const SHA = 'a1b2c3d4e5f6';
 export const RUN = 'run-1542';
@@ -61,3 +62,13 @@ export const job = (over: Partial<MeasuredJob> = {}): MeasuredVerification => ({
     ...over,
   },
 });
+
+/** One `criteria` row of a claim. / 完了条件1件分の申告行 */
+export const criterion = (index: number, status = 'met', evidence = 'テストで確認') => ({
+  index,
+  status,
+  evidence,
+});
+
+/** Accepted verdict of a job with no criteria snapshot: the skipped count check is recorded. */
+export const ACCEPTED_WITHOUT_SNAPSHOT = { kind: 'accepted' as const, note: NO_SNAPSHOT_NOTE };

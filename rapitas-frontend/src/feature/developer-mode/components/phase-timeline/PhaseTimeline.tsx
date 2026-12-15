@@ -19,9 +19,13 @@ import { usePhaseTimeline } from '../../hooks/usePhaseTimeline';
 import type { PhaseType } from '../../utils/phase-selector';
 import { PhaseTabBar } from './PhaseTabBar';
 import { buildPhaseTabs } from './build-phase-tabs';
+import { PhaseIterationChips } from './code-change';
 import { PhaseTabPane, type SearchOpts } from './PhaseTabPane';
 import { LogJumpButtons, useLogJumpState } from './LogJumpButtons';
+import { usePostVerifyStore } from '@/stores/post-verify-store';
 import { PhaseTimelineHeader } from './PhaseTimelineHeader';
+import { executionErrorEntry } from './execution-error-entry';
+import { currentRunTail } from './live-tail';
 import { resolvePollInterval, usePollHidden } from '@/hooks/common/poll-interval';
 
 const POLL_INTERVAL_MS = 5000;
@@ -32,19 +36,27 @@ export interface PhaseTimelineProps {
   isRunning: boolean;
   /** Raw flat live log lines from useExecutionManager, fed to the running iteration's pane. */
   liveLogs: string[];
+  /** The last execution's error, shown as the log's last row. */
+  errorMessage?: string | null;
 }
 
 /**
  * @param taskId - Task whose execution log to render / タスクID
  * @param isRunning - Whether the task's agent is currently executing (drives polling + live tail) / 実行中かどうか
  * @param liveLogs - Raw live log lines forwarded to the running pane / ライブログ行
+ * @param errorMessage - Last execution's error, shown inside the log / 最後の実行のエラー
  */
-export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProps) {
+export function PhaseTimeline({ taskId, isRunning, liveLogs, errorMessage }: PhaseTimelineProps) {
   const t = useTranslations('phaseTimeline');
+  // NOTE: Was a card above the log; it is now a row of the log, opened on click
+  // (user request, 2026-12-09).
+  const errorRows = errorMessage ? [executionErrorEntry(errorMessage, t)] : [];
   // Localizes machine log lines in the flat fallback views (same translator
   // the pane uses — keeps bubble language uniform).
   const tLog = useTranslations('devMode.logTransformer');
-  const { phases, taskStatus, plannedMode, loading, refetch } = usePhaseTimeline(taskId);
+  const postVerify = usePostVerifyStore((s) => s.byTask[taskId] ?? null);
+  const { phases, taskStatus, plannedMode, awaitingCi, loading, refetch } =
+    usePhaseTimeline(taskId);
   const [filterWarnOnly, setFilterWarnOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -109,15 +121,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
     return null;
   }, [phases]);
 
-  // Real-time tail for the CURRENT execution: the raw SSE stream spans the
-  // whole session, so slice from the last start banner (each execution —
-  // including repair retries — emits its own).
-  const liveTail = useMemo(() => {
-    for (let i = liveLogs.length - 1; i >= 0; i--) {
-      if (liveLogs[i].includes('Starting execution')) return liveLogs.slice(i);
-    }
-    return liveLogs;
-  }, [liveLogs]);
+  // Real-time tail for the CURRENT execution.
+  const liveTail = useMemo(() => currentRunTail(liveLogs), [liveLogs]);
 
   // Auto-follow: select the running phase (or the last phase with data) while
   // the user hasn't navigated manually.
@@ -183,7 +188,7 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
   // runs). While running, the tab strip renders from the planned mode instead
   // and the pane shows the live stream in real time.
   if (phases.length === 0 && !isRunning) {
-    const entries = transformLogsToSimple(liveLogs, tLog);
+    const entries = [...transformLogsToSimple(liveLogs, tLog), ...errorRows];
     // Nothing at all when there is nothing to show. A spinner used to stand
     // here promising an arrival that was never coming, and the replacement
     // line ("まだ実行していません") was redundant: the execution button and
@@ -195,11 +200,15 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
 
   // Header badge from TASK status: 進行中 until every flow is done — a phase
   // finishing must not flip the badge to 完了 (operator feedback).
-  const effectiveStatus = taskStatus ? normalizedStatus : runningPhase ? 'in_progress' : 'done';
+  const reported = taskStatus ? normalizedStatus : runningPhase ? 'in_progress' : 'done';
+  // A CI wait stays in-progress with nobody working; say what it waits for.
+  const waitingOnCi = awaitingCi && !runningPhase && reported === 'in_progress';
+  const effectiveStatus = waitingOnCi ? 'awaiting_ci' : reported;
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900">
       <PhaseTimelineHeader
         effectiveStatus={effectiveStatus}
+        postVerify={postVerify}
         hasRunningPhase={!!runningPhase}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
@@ -240,25 +249,12 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
         )}
       </div>
 
-      {iterations.length > 1 && (
-        <div className="flex items-center gap-1 border-b border-zinc-800 bg-zinc-950 px-3 py-1">
-          {iterations.map((it) => (
-            <button
-              key={it.iterationNumber}
-              type="button"
-              onClick={() => setSelectedIteration(it.iterationNumber)}
-              aria-pressed={it.iterationNumber === activeIterationNumber}
-              className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                it.iterationNumber === activeIterationNumber
-                  ? 'bg-zinc-700 text-zinc-100'
-                  : 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300'
-              }`}
-            >
-              {t('iterationChip', { n: it.iterationNumber })}
-            </button>
-          ))}
-        </div>
-      )}
+      <PhaseIterationChips
+        iterations={iterations}
+        activeIterationNumber={activeIterationNumber}
+        onSelect={setSelectedIteration}
+        codeChangeCounts={tabs.find((tab) => tab.phaseType === selectedPhase)?.codeChangeCounts}
+      />
 
       {activeIteration ? (
         <PhaseTabPane
@@ -270,6 +266,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
           onMatchCount={handleMatchCount}
           isLive={paneIsLive === true}
           liveLogLines={paneIsLive ? liveTail : null}
+          verifyTaskId={selectedPhase === 'verify' ? taskId : null}
+          errorMessage={errorMessage}
           scrollControlsRef={scrollControls}
           onScrollPosition={handleScrollPosition}
         />
@@ -281,6 +279,8 @@ export function PhaseTimeline({ taskId, isRunning, liveLogs }: PhaseTimelineProp
             <div className="max-h-[340px] overflow-y-auto px-1 py-1">
               <SimpleLogEntryList entries={transformLogsToSimple(liveTail, tLog)} />
             </div>
+          ) : errorRows.length > 0 ? (
+            <SimpleLogEntryList entries={errorRows} />
           ) : (
             <div className="px-3 py-4 text-xs text-zinc-500">{t('noLogsYet')}</div>
           )}

@@ -18,6 +18,10 @@ import {
   mockEnqueue,
   mockRecordTransition,
 } from './theme-auto-run-scheduler.test-support';
+import { useNonTransactionalClient } from './theme-auto-run-scheduler.test-support.prisma-mocks';
+
+// The expectations below are for the selection path of a client without `$transaction`.
+useNonTransactionalClient();
 
 let scheduler: ThemeAutoRunScheduler;
 

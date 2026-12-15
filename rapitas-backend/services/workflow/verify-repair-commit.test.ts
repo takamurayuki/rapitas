@@ -39,7 +39,8 @@ beforeEach(async () => {
     'CREATE TABLE ThemeAutoRun (workspaceId INTEGER, id INTEGER PRIMARY KEY, themeId INTEGER UNIQUE, status TEXT)',
     'CREATE TABLE WorkflowQueueItem (workspaceId INTEGER, id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER, orchestraSessionId INTEGER, themeId INTEGER, status TEXT, currentPhase TEXT, priority INTEGER, dependencies TEXT, retryCount INTEGER DEFAULT 0, maxRetries INTEGER DEFAULT 3, errorMessage TEXT, result TEXT, queuedAt DATETIME DEFAULT CURRENT_TIMESTAMP, startedAt DATETIME, completedAt DATETIME, createdAt DATETIME DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME)',
     'CREATE TABLE WorkflowFileVersion (workspaceId INTEGER, id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER, fileType TEXT, content TEXT, sha256 TEXT, sizeBytes INTEGER, archivedAt DATETIME DEFAULT CURRENT_TIMESTAMP)',
-    'CREATE TABLE ActivityLog (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER, action TEXT, createdAt DATETIME)',
+    // metadata: the window reader skips ラピ's delegated criteria changes by it (task 1746).
+    'CREATE TABLE ActivityLog (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER, action TEXT, metadata TEXT, createdAt DATETIME)',
     'CREATE TABLE WorkflowTransition (workspaceId INTEGER, id INTEGER PRIMARY KEY AUTOINCREMENT, taskId INTEGER, fromStatus TEXT, toStatus TEXT, actor TEXT, cause TEXT, phase TEXT, executionId INTEGER, sessionId INTEGER, metadata TEXT DEFAULT "{}", invariantViolation BOOLEAN DEFAULT 0, invariantMessage TEXT, createdAt DATETIME DEFAULT CURRENT_TIMESTAMP)',
     "INSERT INTO WorkflowFile (id,taskId,fileType) VALUES (1,1,'plan')",
     'INSERT INTO DeveloperModeConfig (id, taskId) VALUES (1,1)',

@@ -11,10 +11,12 @@ import { hasUsableProvider } from './queue-provider-gate';
 import { retryQueueItem, type RetryClaim } from './queue/queue-retry';
 import { isCountedAsCompleted } from './awaiting-ci';
 import { tryDequeueCandidate } from './queue-dequeue-candidate';
+import { orderByTaskPriority } from './queue-dequeue-order';
 import { mapToQueueItem } from './queue-item-mapper';
 import { isOverlapHeld } from './workflow-orchestrator-overlap-guard';
 import { logCycleEvent } from '../observability';
 import type { QueueItem, EnqueueOptions, QueueState } from './workflow-queue.types';
+import { notifyAutoRunWake } from './auto-run/wake/auto-run-wake';
 
 export type { QueueItem, EnqueueOptions, QueueState } from './workflow-queue.types';
 export { isTaskTerminalForQueue } from './queue-terminal-task-guard';
@@ -111,10 +113,12 @@ export class WorkflowQueueService {
         status: 'queued',
         currentPhase: narrowWorkflowStatus(task.workflowStatus),
         dependencies: JSON.stringify(dependencies),
+        ...(options.parkResult ? { result: options.parkResult } : {}),
       },
     });
 
     log.info(`[WorkflowQueue] Enqueued task ${taskId} with priority ${priority}`);
+    notifyAutoRunWake('queue_changed');
     return mapToQueueItem(item);
   }
 
@@ -145,7 +149,7 @@ export class WorkflowQueueService {
       orderBy: [{ priority: 'desc' }, { queuedAt: 'asc' }],
     });
 
-    for (const candidate of candidates) {
+    for (const candidate of await orderByTaskPriority(candidates)) {
       try {
         const result = await tryDequeueCandidate(candidate, this.getMaxConcurrency());
         if (result) return result;
@@ -196,6 +200,7 @@ export class WorkflowQueueService {
       where: { id: itemId },
       data,
     });
+    notifyAutoRunWake('queue_changed');
     return mapToQueueItem(updated);
   }
 

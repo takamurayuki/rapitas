@@ -39,6 +39,17 @@ describe('createFileSweepCursorStore', () => {
     expect(store.read()).toBe(0);
   });
 
+  // NOTE: The sweep skips a new lap for a day after a finished one (2026-12-07,
+  // a lap per boot held a core for ~1 h), so the finish time must survive a restart.
+  test('a restart reads when the last lap finished; never finished reads 0', () => {
+    const file = join(dir, 'done', 'cursor');
+    expect(createFileSweepCursorStore(file).completedAt()).toBe(0);
+    createFileSweepCursorStore(file).markCompleted(1_796_620_000_000);
+    expect(createFileSweepCursorStore(file).completedAt()).toBe(1_796_620_000_000);
+    // The finish time does not move the position.
+    expect(createFileSweepCursorStore(file).read()).toBe(0);
+  });
+
   test('defaults to RAPITAS_DATA_DIR', () => {
     const prev = process.env.RAPITAS_DATA_DIR;
     process.env.RAPITAS_DATA_DIR = join(dir, 'data');

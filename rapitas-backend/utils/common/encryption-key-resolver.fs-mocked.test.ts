@@ -26,11 +26,22 @@ function makeFsMock() {
     files.set(p, v);
   };
   const mkdirSync = () => undefined;
+  // keyring-guard probes descriptor numbers on Linux; report a low one.
+  const openSync = () => 3;
+  const closeSync = () => undefined;
   // Only referenced by config/logger's daily warn-sink, which is never
   // invoked in test mode (NODE_ENV=test) — a no-op stub is enough to satisfy
   // logger.ts's static `import { createWriteStream } from 'fs'`.
   const createWriteStream = () => ({ end: () => {}, write: () => {} });
-  const impl = { existsSync, readFileSync, writeFileSync, mkdirSync, createWriteStream };
+  const impl = {
+    existsSync,
+    readFileSync,
+    writeFileSync,
+    mkdirSync,
+    openSync,
+    closeSync,
+    createWriteStream,
+  };
   // encryption-key-resolver.ts uses `import fs from 'fs'` (default import),
   // so both the named exports AND a `default` mirroring them are required.
   return { ...impl, default: impl };

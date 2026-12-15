@@ -1,6 +1,6 @@
 # 検証役のプロバイダーとプランの比較
 
-調べた日: 2026-12-02。料金と上限は頻繁に変わるため、比較表の各行の末尾列に、調べた日と出典 URL を書いた。取得できなかった値は「不明」、出典は「未取得」と書き、推測では埋めていない。
+調べた日: 2026-12-02（Gemini CLI の提供終了と Antigravity CLI の記述は 2026-12-08）。料金と上限は頻繁に変わるため、比較表の各行の末尾列に、調べた日と出典 URL を書いた。取得できなかった値は「不明」、出典は「未取得」と書き、推測では埋めていない。
 
 > [!NOTE]
 > 本書は調査であり、組み込みは行わない。置き換えの可否は、影の実行（最小 50 件、判定の一致率 98% 以上、差し戻し率が今以下、見逃した欠陥の数が今以下（欠陥単位で数え、定義上 0 件）の 4 条件。詳細は第 8 節）で決める。前の 3 条件は 1627 と同じ基準である。
@@ -9,8 +9,8 @@
 
 結論は次の 4 点である。
 
-- 実装（Claude）と別の会社で、rapitas の部品が既にあるのは Codex CLI（OpenAI）と Gemini CLI（Google）である。Gemini は `agentType` に登録済みで、能力定義では検証役（`verifier`）が得意な役割に入っている。残る不足は、認証、検証役としての役割設定、精度の実測である。
-- 費用削減の候補は、ChatGPT のプラン変更、低単価モデル、Gemini CLI の併用である。同一モデルの API 化も、キャッシュ量と出力量次第で比較結果が変わるため除外しない。現行契約との総額比較は未確定である。
+- 実装（Claude）と別の会社で、rapitas の部品が既にあるのは Codex CLI（OpenAI）と Gemini CLI（Google）である。Gemini は `agentType` に登録済みで、能力定義では検証役（`verifier`）が得意な役割に入っている。残る不足は、認証、検証役としての役割設定、精度の実測である。Gemini CLI は 2026-06-18 に個人アカウント（無料、Google AI Pro、Ultra）への提供を終え、有料の API キーだけで使える（https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ）。影の実行での Gemini の比較には、後継の Antigravity CLI（`agy:<model>`、API キー認証）を使う。
+- 費用削減の候補は、ChatGPT のプラン変更、低単価モデル、Gemini の有料 API の併用である。同一モデルの API 化も、キャッシュ量と出力量次第で比較結果が変わるため除外しない。現行契約との総額比較は未確定である。
 - DeepSeek の公式プライバシーポリシーには、情報を機械学習モデルの訓練に使うことと、中華人民共和国のサーバーに保存することが書かれている。API 入力にそのまま当たるかは原文から判断できない。社内コードを送る可否が決まるまで、推薦に入れない。
 - 手元の PC でオープンモデルを動かす案は採らない。この PC は 64 GB のメモリと内蔵 GPU（Intel HD 630、1 GB）のみで、4 コアの CPU を常時使えない方針とも合わない。
 
@@ -71,14 +71,13 @@
 | ChatGPT Pro 100 | 月 100 ドル | 5 時間窓の上限は現在なし。週や総量の値は不明。文書上、Pro 200 より総量が小さい | Codex CLI | Plus と同じ（不明） | 動く | 別（OpenAI） | 2026-12-02 https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans |
 | ChatGPT Pro 200 | 月 200 ドル | 5 時間窓の上限は現在なし。週や総量の値は不明。Ultrafast は GPT-6.2 Sol の Codex のみ | Codex CLI | Plus と同じ（不明） | 動く | 別（OpenAI） | 2026-12-02 https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans |
 | ChatGPT Pro 500 | 月 500 ドル | 5 時間窓の上限は現在なし。最も総量が大きい（値は不明）。Ultrafast を含む | Codex CLI | Plus と同じ（不明） | 動く | 別（OpenAI） | 2026-12-02 https://help.openai.com/en/articles/9793128-about-chatgpt-pro-plans |
-| Google AI Pro | 月額は不明（取得したページに金額が出ない） | Gemini CLI で 1 日 1,500 リクエスト | Gemini CLI | 規約は Google 利用規約、Google One の追加規約、プライバシーポリシーが適用（Gemini CLI の文書）。自動実行の可否は不明 | 登録済み（`agent-factory.ts` の `gemini`）。認証と精度は未確認 | 別（Google） | 2026-12-02 https://geminicli.com/docs/resources/quota-and-pricing/ |
-| Google AI Ultra | 月額は不明 | Gemini CLI で 1 日 2,000 リクエスト | Gemini CLI | Google AI Pro と同じ（不明） | 同上 | 別（Google） | 2026-12-02 https://geminicli.com/docs/resources/tos-privacy/ |
 | GitHub Copilot Pro | 月 10 ドル | 月 15 ドル分のクレジット。短期窓は不明 | Copilot固有CLI。ファイル・許可したコマンドを扱うProgrammatic modeあり | 公式がCI・自動実行を案内。個人版はGitHub規約J節（第5節） | 専用部品なし。Codexのプロセス実行が参考 | Anthropic のモデルも選べるため、許可リストで除く前提 | 2026-12-02 https://github.com/features/copilot/plans ; https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference |
 | GitHub Copilot Pro+ | 月 39 ドル | 月 70 ドル分のクレジット。短期窓は不明 | 同上 | 同上 | 同上 | 同上 | 2026-12-02 https://github.com/features/copilot/plans |
 | GitHub Copilot Max | 月 100 ドル | 月 200 ドル分のクレジット。短期窓は不明 | 同上 | 同上 | 同上 | 同上 | 2026-12-02 https://github.com/features/copilot/plans |
 
 > [!NOTE]
 > 公式文書の数値は取得時点のものである。以前の検証では、GPT-6 Astra の値や Ultrafast の対象プランの記述が本書と違って見えたとの報告があった。本書は今回取得した原文のまま、GPT-6 Astra 5〜45、GPT-6.2 Astra 6〜50 と書いた。ChatGPT のプランページは更新が速いため、契約前に再確認が要る。
+> Google AI Pro と Ultra のログインで Gemini CLI を使う経路は、2026-06-18 の提供終了により使えないため、表から外した（2026-12-08 https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ）。
 
 ### 3-2. 従量課金型の API
 
@@ -211,7 +210,7 @@
 | OpenAI API キー（Codex CLI） | 確認できた | 公式が CI などのプログラム的な Codex 利用に API キー認証を案内（https://developers.openai.com/codex/auth.md、2026-12-02） |
 | ChatGPT Plus、Pro のログイン | 確認できない（不明） | 文書は非対話の自動化に API キーか、Enterprise のアクセストークンを案内する。Plus と Pro のログインでの自動実行は明記なし |
 | Gemini API キー（Gemini CLI） | 公式が自動実行を案内。API規約の遵守が前提 | APIキー利用時はGemini API規約が適用。開発者の業務利用を扱い、競合モデル開発・制限回避等は禁止。2026-12-02 https://geminicli.com/docs/resources/tos-privacy/ ; https://geminicli.com/docs/cli/headless/ ; https://ai.google.dev/gemini-api/terms |
-| Google AI Pro、Ultra のログイン | 確認できない（不明） | 適用される規約は列挙されるが、自動実行の可否の記述なし |
+| Google AI Pro、Ultra のログインで Gemini CLI | 使えない | 2026-06-18 に提供終了。2026-12-08 https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ |
 | GitHub Copilot固有CLI | 公式が自動実行を案内。利用規約の遵守が前提 | 個人版の適用規約はGitHub規約J節。プログラムモードをCI・自動ワークフローで使う公式手順あり。2026-12-02 https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/run-cli-programmatically ; https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#github-copilot |
 | OpenRouter共通 | API利用の根拠は確認。経路一律の許諾は判断しない | §1はAPIアクセス、§3.2はAPI認証情報、§5.1は各モデルの適用規約の事前確認と遵守を要求。2026-12-02 https://openrouter.ai/terms |
 | OpenRouter → Fireworks → GLM / DeepSeek | 規約未確認のため対象外 | モデルライセンスだけでは提供元規約の確認を代替できない。現行PDFは取得を試みたが本文未確認。旧Web規約の自動アクセス制限の適用範囲も不明。2026-12-02 https://fireworks.ai/terms-of-service |
@@ -289,7 +288,6 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 | 案 | S1 差分レビュー（月 約 2,743 万入力） | S2 その他（月 約 2,785 万入力、外挿） |
 | --- | --- | --- |
 | 現状 | ChatGPT Pro | ChatGPT Pro |
-| A | Gemini CLI（Google AI Pro のログイン） | ChatGPT Plus |
 | B | DeepSeek V4 Pro の API（Codex CLI の向き先変更） | ChatGPT Plus |
 | C | OpenRouter経由のDeepSeek V4.1 Flash（Fireworks通常経路） | 同じ経路 |
 | C0（比較用） | DeepSeek V4 Pro の直接API | DeepSeek V4 Pro の直接API |
@@ -320,7 +318,6 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 | 案 | 月額の見込み | 計算 | 上限に収まるか |
 | --- | --- | --- | --- |
 | 現状 | 約 3 万円（契約の値、プランは未確認） | 契約の値 | 5 時間窓の上限なし。週の上限は不明 |
-| A | 20 ドル + Google AI Pro の月額（不明）。合計は不明 | Plus 20 ドル + 不明 | 換算不明。Gemini CLI の 1 日 1,500 リクエストと S1 の 1 日あたり約 37 回は単位が違う。Plus の 5 時間あたりメッセージ数と S2 の実行回数も換算が公式にない |
 | B | 41〜78 ドル（オフピーク 21〜29 + 20、ピーク 42〜58 + 20） | Plus 20 ドル + 6-2 の S1 の値 | Plus 側は換算不明。DeepSeek 側は同時実行 500 の上限があるが、rapitas の同時検証数に対する十分性は未確認 |
 | C | 約20、23、30ドル（出力5%、10%、20%）。購入手数料・税は別 | (27.428571 + 27.853821) × (0.30 + 出力率 × 1.20) | 上限と時間窓は不明。規約未確認のため費用比較のみ、推薦対象外 |
 | C0 | 42〜117 ドル | 6-2 の S1 + S2 のオフピークからピークの範囲 | 同時実行500に対する十分性は未確認。データの扱い（5-5）も未解決 |
@@ -333,7 +330,7 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 - gpt-6-astra の S1 は基準ケースで約343、411、549ドルとなるが、最低料金ではない。第6-0a節の T3・T4 では S1 の金額が下がり、T5 では別計上のキャッシュ料金が加わる。同一モデルの API 化で安くなるかは、入力の定義・キャッシュ量・出力量・全席の配分・現行契約を確定するまで不明である。
 - モデル変更やサブスクの枠に収める案に加え、同一モデルの API 化も比較対象に残す。T7 は一定の仮定では全席の計算額が200ドルを下回る反例だが、実際にそのキャッシュ率を達成できる証拠ではない。モデルを変えた場合の判定精度も、本書では評価できない。
 - 案 B と C0 の直接API、案 C の集約経路は、第5節の規約・データ条件が未解決のため推薦に含めない。
-- 案 A は Google AI Pro の月額が不明のため、合計を出せない。
+- 案 A（S1 を Google AI Pro のログインの Gemini CLI にする案）は、2026-06-18 の提供終了により取り下げた（https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ）。
 - OpenRouterの低価格例はflex・spot限定。GLM 5.3（0.70 / 2.20）のS1は約22〜31ドル、DeepSeek V4.1 Flash（0.15 / 0.60）のS1は約5〜7ドル。案Cは通常経路を使い、同じ単価・配分ならS1の約10〜15ドルとS2の約10〜15ドルの合計が約20〜30ドルになる。いずれも基準ケースで、キャッシュは第6-0節の補正が必要。購入手数料・税も含まず、総支払額は未確定。
 - 基準ケースのオフピーク・出力率5%では、案Bは20 + 27.428571 × (0.66 + 0.05 × 1.98) = 約40.82ドル、C0は55.282392 × (0.66 + 0.05 × 1.98) = 約41.96ドルとなる。実料金の最小値ではない。サブスク配分が違うので一致しないが、BのS2を同じAPIに置き換えるとC0と一致する。キャッシュ補正後も各席の定義・量・単価をそろえて比較する。
 
@@ -356,7 +353,7 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 | 候補 | 使える形 | 近い既存の部品 | 手間 | 理由 |
 | --- | --- | --- | --- | --- |
 | Codex CLI（Plus、Pro、API キー） | CLI（読み取りとコマンド実行が可能） | `rapitas-backend/services/agents/codex-cli-agent/process-runner.ts` | 小（動作中） | 追加の作業はプランや API キーの切り替えのみ |
-| Gemini CLI（API キーまたは Google AI Pro / Ultra のログイン） | CLI | `rapitas-backend/services/agents/providers/gemini-cli-agent.ts` | 小 | 登録と生成経路は既にある。残るのは (a) 認証の設定（API キーまたは OAuth）、(b) 検証役としての役割設定、(c) 精度の影響実測。実機での認証と精度は未確認 |
+| Gemini CLI（有料の API キーのみ） | CLI | `rapitas-backend/services/agents/providers/gemini-cli-agent.ts` | 小 | 登録と生成経路は既にある。残るのは (a) 認証の設定（有料の API キー。個人アカウントのログインは 2026-06-18 に終了）、(b) 検証役としての役割設定、(c) 精度の影響実測。実機での認証と精度は未確認 |
 | Codex CLI の向き先変更（OpenRouter、DeepSeek） | CLI | `rapitas-backend/services/agents/codex-cli-agent/process-runner.ts` | 中 | モデル・URL・認証の指定に加え、Responses互換性、道具呼出し、配送先の固定、ZDR条件、停止・出力解析の確認が必要。現行の引数生成は推論設定中心であり、そのまま使えるとは判定しない |
 | OpenRouter を API で直接呼ぶ | API のみ | `rapitas-backend/services/agents/providers/openai-provider.ts`（スタブ） | 大 | 道具ループ（ファイル読み取り、テスト実行）を新規に書く必要がある。Anthropic の API の部品にも道具ループはなく、流用できない。新しい種別を足すなら、`agent-factory.ts` の `AGENT_TYPES` と生成の分岐、`agent-capabilities.ts` などの波及確認が要る（件数は今回再確認していない） |
 | Gemini API を API で直接呼ぶ | API のみ | `rapitas-backend/services/agents/providers/gemini-provider.ts`（道具なし） | 大 | 同上。Gemini CLI がある以上、直接呼ぶ利点は小さい |
@@ -378,7 +375,7 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 | GitHub Copilot固有CLI | 不明（固定費は低いが超過量不明） | 不明（モデルと道具の組み合わせで測定） | 中(2) | 高(3、非Anthropic固定が前提) | 第5節の公式自動実行と個人版規約を確認 | 3 位。JSONL対応の独立したCLI経路 |
 | Codex CLIのOpenRouter接続 / OpenCode＋OpenRouter | 高(3、参考単価) | 不明（対象版とハーネスで再測定） | 中〜低 | 設定次第 | Fireworks経由の現行規約が未確認 | 規約未確認のため対象外 |
 | Codex CLI の向き先変更（DeepSeek 直結） | 高 | 高 | 中 | 高 | データの扱いが未確定 | 対象外 |
-| Gemini CLI（Google AI Pro のログイン） | 不明 | 中 | 高 | 高 | 自動利用が不明 | 対象外 |
+| Gemini CLI（Google AI Pro のログイン） | 該当せず | 該当せず | 該当せず | 該当せず | 2026-06-18 に提供終了（https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ ） | 対象外（使えない） |
 | ChatGPT のログインでの自動実行 | 中 | 高 | 高 | 高 | 自動利用が不明 | 対象外（現行運用は継続） |
 | Qwen API | 不明 | 不明 | 低 | 高 | 不明 | 規約未確認のため対象外 |
 | OpenRouter を API で直接呼ぶ | 高 | 不明 | 低 | 設定次第 | 個別モデル・提供元の確認未完了 | 規約未確認のため対象外 |
@@ -388,9 +385,8 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 
 | 未確認の項目 | 理由 | 次の一手 |
 | --- | --- | --- |
-| Google AI Pro と Ultra の月額 | 取得したページに金額が出なかった | 契約画面で確認 |
 | Plus と Pro の週の上限 | 文書に値がない（利用状況の画面で確認とだけ記載） | 契約中のアカウントの利用状況で確認 |
-| サブスクのログインでの自動実行の可否 | Plus、Pro、Google AI Pro / Ultraは不明。Copilot固有CLIは公式の自動実行案内を確認済み | 未確認経路は推薦対象外。アカウント共有や上限回避を前提にしない |
+| サブスクのログインでの自動実行の可否 | Plus、Proは不明。Copilot固有CLIは公式の自動実行案内を確認済み | 未確認経路は推薦対象外。アカウント共有や上限回避を前提にしない |
 | DeepSeek API の入力データの扱い | プライバシーポリシーが API 入力に当たるか判断できない | 運用者の判断、または提供元への確認 |
 | 推薦先の契約別データ条件 | OpenAIの保持方針とCopilotの学習オプトアウトは確認済み。各契約の所在地・実設定、Geminiの保持期間は不明 | 送信許可を確認し、未確認の間は機密コードを送らない |
 | Together、Groq、Fireworks の直接料金と適用規約 | 直接価格は不明。Fireworksは旧規約と現行PDFを照合できず、OpenRouter経由も許諾未確認 | 現行規約を取得して個別経路を確認。解決までは推薦対象外 |
@@ -401,7 +397,7 @@ T1〜T6 は M=6.4 × 30 ÷ 7、T7 は M=(6.4 × 30 ÷ 7) × 520 ÷ 258 を使い
 | OpenRouterのZDR only設定伝播 | 設定方法・保持例外は確認済み。利用者アカウント・CLI経路は未検証 | 第5節の条件を設定し、配送先と不許可時の送信中止を実証 |
 | Qwen 3.8 27B の CPU での速度 | 実測していない | 必要なら 1 回だけ実測 |
 | 席ごとの出力トークンとキャッシュ量 | 記録期間が短く、監督の640万がキャッシュ込みか除外か不明 | 集計元の定義を照合し、通常入力・キャッシュ入力・出力を席別に記録。移行先のキャッシュ実績と追加料金、現行契約を確認し、第6-0節の式で総額を再計算 |
-| Gemini CLI の実機での認証と検証精度 | 実機で動かしていない | 1707 の影の実行で測る |
+| Antigravity CLI の実機での認証と検証精度 | `agy` と API キーが無く、実機で動かしていない | `agy` と有料の Gemini API キーを用意し、1707 の影の実行の候補に `agy:<model>` を指定して測る |
 
 置き換えの可否は、1707 の影の実行で決める。次の 4 条件をすべて満たすときだけ置き換える。本書の見積もりは料金の調査であり、精度の根拠にはならない。
 

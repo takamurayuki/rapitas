@@ -70,7 +70,8 @@ export async function resolveImplementEntryStatus(
  * Recorded LAST so it is the latest transition: hasFreshVerifyRejection reads
  * only the newest row, and the cutoff must veto the executor epilogue.
  *
- * @param p - Task, status, escalation text, cause and metadata / 打ち切りの内容
+ * @param p - Task, status, escalation text, cause and metadata; `notifyEveryTime` notifies even
+ *          when the task was escalated before / 打ち切りの内容
  */
 export async function recordRepairCutoff(p: {
   taskId: number;
@@ -78,6 +79,7 @@ export async function recordRepairCutoff(p: {
   detail: string;
   cause: string;
   metadata: Record<string, unknown>;
+  notifyEveryTime?: boolean;
 }): Promise<void> {
   const { taskId, currentStatus } = p;
   const taskRow = await prisma.task
@@ -93,6 +95,7 @@ export async function recordRepairCutoff(p: {
       Date.now(),
       p.detail,
       currentStatus ?? null,
+      p.notifyEveryTime ? { repeatable: true } : undefined,
     );
   } catch (err) {
     log.warn({ err, taskId, cause: p.cause }, '[verify-repair] Cutoff escalation failed');

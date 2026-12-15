@@ -21,6 +21,7 @@ import {
   type EditableDraft,
   type TaskDraft,
 } from './task-draft-types';
+import { reportProposalOutcome } from './proposal-outcome-request';
 
 const logger = createLogger('rapi-intake');
 
@@ -98,8 +99,28 @@ export function useTaskDraft(): UseTaskDraft {
   // A ref, not `filing`: two presses in one frame both still see filing=false,
   // and the second would file the same draft again (task 1604, verify R5).
   const filingNow = useRef(false);
+  // The proposal still open on the card. Cleared once the task is filed, so
+  // clearing the card after a successful create is never read as a decline.
+  const openProposal = useRef<number | null>(null);
+  // Set when the card is discarded while a create is in flight: if that create
+  // then fails, the discard stands and is reported as a decline.
+  const discardedWhileFiling = useRef(false);
+  // The proposal the create in flight belongs to: a new draft can replace the
+  // open one while that create is pending, and its result must not be booked
+  // under the newer proposal.
+  const filingProposal = useRef<number | null>(null);
 
   const reset = useCallback(() => {
+    // Only a discard of a card still open counts as declining it; a card being
+    // filed right now is about to be adopted.
+    if (openProposal.current !== null) {
+      if (filingNow.current && openProposal.current === filingProposal.current) {
+        discardedWhileFiling.current = true;
+      } else {
+        void reportProposalOutcome(openProposal.current, 'declined');
+        openProposal.current = null;
+      }
+    }
     setDraft(null);
     setSource(null);
     setEdited(null);
@@ -122,12 +143,15 @@ export function useTaskDraft(): UseTaskDraft {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { draft: TaskDraft; source?: DraftSource };
       setDraft(data.draft);
+      // A new draft replacing an open one is a retry, not a decline.
+      openProposal.current = data.draft.proposalId ?? null;
       setSource(data.source ?? null);
       setEdited(toEditable(data.draft));
     } catch (err) {
       // Nothing was created, so there is nothing to undo — say so and stop.
       logger.warn({ err }, 'task draft failed');
       setDraft(null);
+      openProposal.current = null;
       setSource(null);
       setEdited(null);
       setError(true);
@@ -147,6 +171,8 @@ export function useTaskDraft(): UseTaskDraft {
     // become a task with a guessed one, whatever path reaches this.
     if (!edited || !isFileable(edited) || filingNow.current) return;
     filingNow.current = true;
+    const proposalAtStart = openProposal.current;
+    filingProposal.current = proposalAtStart;
     setFiling(true);
     setError(false);
     try {
@@ -174,15 +200,25 @@ export function useTaskDraft(): UseTaskDraft {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const created = (await res.json()) as { id?: number; dependencyError?: string };
+      if (proposalAtStart !== null && created.id) {
+        void reportProposalOutcome(proposalAtStart, 'adopted', [created.id]);
+        if (openProposal.current === proposalAtStart) openProposal.current = null;
+      }
       setFiledTaskId(created.id ?? null);
       setDependencyError(created.dependencyError ?? null);
       setDraft(null);
       setEdited(null);
     } catch (err) {
       logger.warn({ err }, 'filing the draft failed');
+      if (discardedWhileFiling.current && proposalAtStart !== null) {
+        void reportProposalOutcome(proposalAtStart, 'declined');
+        if (openProposal.current === proposalAtStart) openProposal.current = null;
+      }
       setError(true);
     } finally {
       filingNow.current = false;
+      discardedWhileFiling.current = false;
+      filingProposal.current = null;
       setFiling(false);
     }
   }, [draft, edited]);

@@ -30,7 +30,7 @@ function toConcern(c: RootCauseCandidate, logSignals: number, themeId?: number) 
       '',
       '提案: タスクを手動で一時保留(autoRunExcluded)して原因を調査してください。自動では隔離しません。',
     ].join('\n'),
-    type: 'perf' as const,
+    type: 'other' as const,
     severity: 'medium' as const,
     themeId,
     source: 'log_health',

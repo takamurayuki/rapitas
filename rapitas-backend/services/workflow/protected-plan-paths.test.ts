@@ -37,6 +37,65 @@ describe('全体 glob の宣言境界', () => {
   });
 });
 
+describe('宣言の親ディレクトリと glob の境界', () => {
+  const declaring = (file: string) =>
+    ['```json:plan-declaration', JSON.stringify({ version: 1, files: [file] }), '```'].join('\n');
+
+  test.each([
+    'services',
+    'services/agents',
+    'services/workflow',
+    'rapitas-backend',
+    'rapitas-backend/services/agents',
+    'scripts',
+    'prisma',
+    '.github',
+    '.husky',
+  ])('親ディレクトリ %s は保護対象として検出する', (path) => {
+    expect(findProtectedPlanPaths(declaring(path))).toEqual([path]);
+  });
+
+  test.each([
+    'rapitas-*/services/**',
+    '/services/**',
+    'services/agents/verificatio?/x.ts',
+    'services/{agents,workflow}/x.ts',
+  ])('接頭辞の glob も保護対象を覆うと判定する: %s', (path) => {
+    expect(findProtectedPlanPaths(declaring(path))).toEqual([path]);
+  });
+
+  test('バックスラッシュ区切りでも同じ判定になる', () => {
+    expect(findProtectedPlanPaths(declaring('services\\agents'))).toEqual(['services/agents']);
+  });
+
+  test('大文字小文字の違いは同じパスとして扱う', () => {
+    expect(findProtectedPlanPaths(declaring('Services/Agents'))).toEqual(['Services/Agents']);
+  });
+
+  test('区切りが重なる名指しのファイルも検出する', () => {
+    const path = 'services//agents/verification/x.ts';
+    expect(findProtectedPlanPaths(declaring(path))).toEqual([path]);
+  });
+
+  test.each([
+    'rapitas-frontend',
+    'rapitas-backend-other',
+    'src/lib/',
+    'services/agent',
+    'prisma/schema.desktop',
+    '?',
+  ])('保護対象を含まないディレクトリは検出しない: %s', (path) => {
+    expect(findProtectedPlanPaths(declaring(path))).toEqual([]);
+  });
+
+  test.each(['- `rapitas-backend`', '- `prisma` を使う', '- `services/agents`'])(
+    '本文の親ディレクトリは今までどおり数えない: %s',
+    (row) => {
+      expect(findProtectedPlanPaths(section(row))).toEqual([]);
+    },
+  );
+});
+
 describe('findProtectedPlanPaths — 保護パスを変える行は検出する', () => {
   const detected: Array<[string, string, string]> = [
     ['目的欄の対象外', `| ${CRITIC} | 変更 | テストファイルを対象外にする |`, CRITIC],
@@ -274,5 +333,15 @@ describe('selectDeclaredSchemaPaths', () => {
   test('宣言がなければ readBody の結果をスキーマに絞る', () => {
     expect(selectDeclaredSchemaPaths('本文', () => ['src/foo.ts', SCHEMA])).toEqual([SCHEMA]);
     expect(selectDeclaredSchemaPaths('', () => [])).toEqual([]);
+  });
+
+  test('宣言がなく引用だけなら、readBody が拾ったスキーマも返さない（task 1764）', () => {
+    const cited = `${section('- `src/foo.ts`')}\n## 調査\n\n\`${SCHEMA}:175\`\n`;
+    expect(selectDeclaredSchemaPaths(cited, () => [SCHEMA])).toEqual([]);
+  });
+
+  test('行番号の無い出現が混ざれば、readBody の結果をそのまま返す（task 1764）', () => {
+    const mixed = `${section('- `src/foo.ts`')}\n## 調査\n\n\`${SCHEMA}:175\` \`${SCHEMA}\`\n`;
+    expect(selectDeclaredSchemaPaths(mixed, () => [SCHEMA])).toEqual([SCHEMA]);
   });
 });

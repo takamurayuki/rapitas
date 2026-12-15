@@ -9,8 +9,15 @@ import type { PageResult } from './page-fetcher';
 
 const DO_NOT_GUESS = 'このページの内容は分かりません。推測して述べないでください。';
 
-/** Strip anything that could pass for a delimiter. */
-function neutralize(text: string, nonce: string): string {
+/**
+ * Strip anything that could pass for a delimiter. Also used for note data
+ * (copilot-note-context) so both kinds of data are neutralised the same way.
+ *
+ * @param text - Untrusted text going between delimiters / 区切りの内側に入れる文字列
+ * @param nonce - This request's nonce / 要求ごとの乱数
+ * @returns The text with delimiter look-alikes and the nonce removed / 無害化した文字列
+ */
+export function neutralize(text: string, nonce: string): string {
   return text.replace(/<{3,}/g, '‹‹‹').replace(/>{3,}/g, '›››').split(nonce).join('');
 }
 

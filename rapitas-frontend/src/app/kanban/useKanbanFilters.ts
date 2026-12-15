@@ -4,6 +4,7 @@
 import { useState, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import type { Label } from '@/types';
+import { matchesTaskQuery } from '@/feature/tasks/utils/task-id-query';
 
 type Priority = 'low' | 'medium' | 'high' | 'urgent';
 
@@ -69,7 +70,8 @@ export function useKanbanFilters({ tasks, weekStart, weekEnd }: UseKanbanFilters
       // Search filter
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
-        const matchesTitle = task.title.toLowerCase().includes(query);
+        // NOTE: Also matches "1781" / "#1781" by task ID, as the task list does.
+        const matchesTitle = matchesTaskQuery(task, searchQuery);
         const matchesDescription = task.description?.toLowerCase().includes(query);
         if (!matchesTitle && !matchesDescription) return false;
       }

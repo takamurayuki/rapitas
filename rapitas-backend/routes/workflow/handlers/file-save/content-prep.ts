@@ -13,11 +13,13 @@ import {
   writeWorkflowFile,
   sliceFromReportHeading,
 } from '../../../../services/workflow/workflow-file-utils';
+import { notifyVerifySaved } from '../../../../services/workflow/verify-post-save-wait';
 import { detectReplacementLoss } from '../../../../utils/common/mojibake-detector';
 import { looksLogPolluted } from '../../../../services/workflow/phase-output-validator';
 import { recordTransition } from '../../../../services/workflow/transition-recorder';
 import type { WorkflowStatus } from '../../../../services/workflow/workflow-types';
 import { HTTP_STATUS } from '../../../../utils/common/http-status';
+import { refuseUnreadableClaim } from './content-prep-claim-guard';
 import { readPromptLanguage } from '../../../../services/system/prompt-language-store';
 
 const log = createLogger('routes:workflow:handlers:files');
@@ -71,7 +73,8 @@ export async function prepareAndPersistContent(params: {
   // (e.g. "これで必要な調査が完了しました。以下がresearch.mdです。"). The .md
   // should begin with its report heading; slice from there. No-op when a heading
   // already leads or none is present.
-  content = sliceFromReportHeading(content, fileType);
+  // NOTE: Not for a report body (task 1868): its opening text and ledgers are content.
+  if (fileType !== 'report') content = sliceFromReportHeading(content, fileType);
 
   // Reject irreversible UTF-8 → '?' replacement mojibake. The original bytes are
   // gone, so there is nothing to "sanitise" — saving it would silently persist
@@ -213,6 +216,14 @@ export async function prepareAndPersistContent(params: {
     if (intercepted) return { ok: false, status: HTTP_STATUS.OK, body: intercepted };
   }
 
+  // A claim block that is closed but not valid JSON is refused before anything is
+  // written, so the same verifier fixes it in its own run instead of being sent back
+  // to the implementer. No transition is recorded (task 1873).
+  if (fileType === 'verify') {
+    const refusal = await refuseUnreadableClaim(taskId, content);
+    if (refusal) return refusal;
+  }
+
   await params.beforePersist?.();
 
   // A heavy recommendation past the question budget must reach disk already
@@ -225,6 +236,9 @@ export async function prepareAndPersistContent(params: {
   // Delegate to writeWorkflowFile so the previous version is archived to
   // WorkflowFileVersion. Mojibake sanitisation runs inside writeWorkflowFile.
   const savedContent = await writeWorkflowFile(taskId, fileType, content);
+  // Task 1803: the post-save limit starts at the write itself; an await before this
+  // would let the phase limit abandon a publication whose report is already saved.
+  if (fileType === 'verify') notifyVerifySaved(taskId);
 
   // Code-grounded complexity: when research.md is saved, apply the score the
   // research agent embedded and re-select the workflow mode (both directions).

@@ -10,6 +10,7 @@
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { runGitCommand } from './git-exec';
+import { conflictTaskTitle } from './conflict-task-identity';
 
 const log = createLogger('github:conflict-task');
 
@@ -107,6 +108,11 @@ export async function fileConflictResolutionTask(
     '4. 競合を両者の意図を保ちつつ解消し、競合マーカー(<<<<<<< など)を残さない',
     '5. 変更を commit',
     `6. git push origin ${pr.headBranch} でPRブランチを更新`,
+    '7. 型検査と、変更ファイルを直接 import するテストを手元で実行し、通ったら終える',
+    '',
+    'CI の結果は待たず、push と手元確認が済んだらそこで終えてください。',
+    'push のあと sleep や gh pr view で CI・mergeable を繰り返し確認しないこと。',
+    'CI の結果の確認とマージは自動マージの見張り（auto-merge-watcher）の役目です。',
     '',
     '重要: 解消は PR ブランチへの push で完結し、このタスクの worktree には差分が残らないため、',
     'verify.md に必ず「変更不要: 競合解消は PR ブランチへ push 済み」と明記してください',
@@ -123,10 +129,11 @@ export async function fileConflictResolutionTask(
       `${pr.baseBranch} への逆マージや push は行わず、PR ブランチ ${pr.headBranch} の更新だけで完結する`,
       '新規 PR は作成しない（既存 PR を更新する）',
       '競合は両者の意図を保って解消し、片側の変更を機械的に捨てない',
+      'push と手元確認（型検査・直接 import するテスト）のあと CI の結果を待たずに終える（CI とマージは auto-merge-watcher が見る）',
     ]),
     acceptanceCriteria: JSON.stringify([
       '競合マーカー（<<<<<<< / ======= / >>>>>>>）が PR ブランチに残っていない',
-      `PR #${pr.prNumber} が GitHub 上で競合状態（DIRTY）から解放されている`,
+      `PR ブランチ ${pr.headBranch} へ解消コミットが push 済みである（CI と競合解消の確認は仕組みが行う）`,
       'verify.md に「変更不要: 競合解消は PR ブランチへ push 済み」が記載されている',
     ]),
   };
@@ -141,7 +148,7 @@ export async function fileConflictResolutionTask(
     .findFirst({
       where: {
         githubPrId: pr.prNumber,
-        title: { startsWith: `PR #${pr.prNumber} の競合を解消` },
+        title: { startsWith: conflictTaskTitle(pr.prNumber) },
       },
       orderBy: { createdAt: 'desc' },
       select: { id: true, status: true, completedAt: true },
@@ -207,7 +214,7 @@ export async function fileConflictResolutionTask(
   const task = await prisma.task
     .create({
       data: {
-        title: `PR #${pr.prNumber} の競合を解消`,
+        title: conflictTaskTitle(pr.prNumber),
         description: instruction,
         ...spec,
         status: 'todo',

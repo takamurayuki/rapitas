@@ -11,6 +11,7 @@ import { appendEvent } from './timeline';
 import { createContentHash, parseTagsAsStrings } from './utils';
 import { chunkEntries, estimateChunkTokens, formatEntryLine } from './consolidation-chunking';
 import type { ChunkableEntry } from './consolidation-chunking';
+import { notLearnedPreference } from '../assistant/preferences/preference-guard';
 
 const log = createLogger('memory:consolidation');
 
@@ -149,24 +150,17 @@ export async function runConsolidation(): Promise<{
     const since = new Date(Date.now() - CONSOLIDATION_WINDOW_MS);
     const alreadyMerged = await loadMergedSourceIds(since);
 
-    // Fetch active entries from the window. Excludes 'hypothesis' as
-    // well as 'consolidated': the hypothesis ledger overloads this same
-    // KnowledgeEntry.tags column to store `{evidence:[...]}` (see
-    // hypothesis-service.ts's file header — a deliberate storage hack, no
-    // schema change), not a string[] like every other sourceType. Mixing a
-    // hypothesis entry into a consolidation group fed that object straight
-    // into the flatMap below, corrupting the merged tags array with a raw
-    // object element that later crashed the frontend
-    // ("Objects are not valid as a React child... {evidence}").
+    // Fetch active entries from the window, besides 'consolidated' excluding:
+    // - hypothesis: its tags hold `{evidence:[...]}`, which broke the merged tags and the UI.
+    // - playbook: a merged procedure loses its file list and step order.
+    // - supervisor_lesson (task 1606): loses origin and date, and could not be revoked.
+    // - learned preferences (task 1802): unconfirmed wording would enter a validated summary.
     const fetched = await prisma.knowledgeEntry.findMany({
       where: {
         createdAt: { gte: since },
         forgettingStage: 'active',
-        // NOTE: 'playbook' is excluded for semantic separation (a merged procedure
-        // loses its file list and step order). 'supervisor_lesson' (task 1606) would
-        // lose its origin and date in a summary and could no longer be revoked.
-        // Both keep plain string[] tags; the exclusion is about meaning, not shape.
         sourceType: { notIn: ['consolidated', 'hypothesis', 'playbook', 'supervisor_lesson'] },
+        AND: [notLearnedPreference()],
       },
       orderBy: { createdAt: 'asc' },
     });

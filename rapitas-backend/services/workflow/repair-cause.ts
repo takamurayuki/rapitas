@@ -11,6 +11,7 @@
  */
 import { isCapabilityAttributableFailure } from './routing-policy';
 import { collectNonpassingRows, stripNonEvidenceRegions } from './verify-scan-text';
+import { isClaimUnreadableOnlyReason } from './verify-claim-unreadable';
 
 /**
  * Why a bounce happened.
@@ -20,7 +21,8 @@ import { collectNonpassingRows, stripNonEvidenceRegions } from './verify-scan-te
  *   a broken environment). A stronger model would hit the same wall.
  * - requirements: the requirement or plan is at fault, not the code.
  * - unfounded: a review rejection whose grounds are missing or refuted, or a
- *   tests-not-run claim rejection with no work failure beside it.
+ *   rejection of the claim itself (tests-not-run, missing or unreadable block)
+ *   with no work failure beside it.
  */
 export type RepairCauseKind = 'capability' | 'infrastructure' | 'requirements' | 'unfounded';
 
@@ -183,7 +185,8 @@ function classifyVerdictText(reason: string, verifyContent?: string | null): Rep
   // NOTE: A tests-not-run rejection is about the claim, not the work (task 1712, a docs
   // change, was raised to premium by it). Only marked rows are read: the claim block's
   // `"failed":0` and RED-run prose are not failures, and the reason's job id is no cause.
-  if (TESTS_NOT_RUN_ONLY_RE.test(reason)) {
+  // A missing or unreadable claim block is a format error of the report (task 1799).
+  if (TESTS_NOT_RUN_ONLY_RE.test(reason) || isClaimUnreadableOnlyReason(reason)) {
     return judgeStatements(collectNonpassingRows(verifyContent ?? '')) ?? 'unfounded';
   }
   const content = verifyContent?.trim() ? stripNonEvidenceRegions(verifyContent) : '';
@@ -202,9 +205,9 @@ function classifyVerdictText(reason: string, verifyContent?: string | null): Rep
  * - Any other verdict (machine gates included) is judged statement by
  *   statement over the reason AND the stored verify.md, because the
  *   validator's summary may be generic.
- * - A reason that is only a verify-claim tests-not-run rejection is judged on
- *   the verify.md's ❌ / ⚠️ rows alone, and is `unfounded` when they name no
- *   cause.
+ * - A reason that is only a verify-claim tests-not-run, claim-missing or
+ *   claim-malformed rejection is judged on the verify.md's ❌ / ⚠️ rows alone,
+ *   and is `unfounded` when they name no cause.
  * Failure names that are only the subject of code behaviour never count as
  * an infrastructure fault.
  *

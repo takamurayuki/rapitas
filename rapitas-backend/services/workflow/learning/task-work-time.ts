@@ -12,6 +12,7 @@
 
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
+import { taskExecutionFilter } from '../auto-run/task-execution-sessions';
 
 const log = createLogger('task-work-time');
 
@@ -27,8 +28,11 @@ const log = createLogger('task-work-time');
  */
 export async function sumTaskWorkMinutes(taskId: number): Promise<number | null> {
   try {
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    if (!ofTask) return null;
     const executions = await prisma.agentExecution.findMany({
-      where: { session: { config: { taskId } } },
+      where: ofTask,
       select: { executionTimeMs: true },
     });
     const totalMs = executions.reduce((sum, e) => sum + (e.executionTimeMs ?? 0), 0);

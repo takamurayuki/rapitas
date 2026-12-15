@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import type { UserSettings } from '@/types';
 import { AutoRunConcurrencyField } from './AutoRunConcurrencyField';
 import { AutoRunToggleRow } from './AutoRunToggleRow';
+import { QuestionTimeoutField } from './QuestionTimeoutField';
 
 interface AutoRunSettingsCardProps {
   settings: UserSettings | null;
@@ -110,6 +111,11 @@ export function AutoRunSettingsCard({
       <div className="space-y-6 p-6">
         {/* Global auto-run concurrency across themes (task 1543). */}
         <AutoRunConcurrencyField
+          settings={settings}
+          isSaving={isSaving}
+          onUpdateSettings={onUpdateSettings}
+        />
+        <QuestionTimeoutField
           settings={settings}
           isSaving={isSaving}
           onUpdateSettings={onUpdateSettings}

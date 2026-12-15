@@ -5,9 +5,10 @@
  * 1622): auto-approval, the runner's auto-approval and the approve-plan button.
  * A version grown past its baseline is not approved unless a person approved
  * it from the UI, a person or the supervisor kept that very version on the
- * plan/decision question (task 1750), a person's own input widened it, or the
- * model judged the growth a fix of the task's purpose; otherwise it is carved out, or,
- * after two carve-outs, held for a person. Recording the baseline after an
+ * plan/decision question (task 1750), a person's or the supervisor's input
+ * widened it (task 1776), or the model judged the growth a fix of the task's
+ * purpose; otherwise it is kept on the plan and recorded (task 1899), or, once
+ * carve-outs and kept growths total two, held for a person. Recording the baseline after an
  * approval is the caller's (recordPlanBaseline).
  */
 import { prisma } from '../../../config';
@@ -21,14 +22,11 @@ import {
   recordGrowthJudged,
   type RecordedJudgement,
 } from './plan-baseline';
-import {
-  carveOutGrowth,
-  recoverPendingCarveOutsInLock,
-  withGrowthLock,
-  type GrowthOrigin,
-} from './plan-carve-out';
+import { recoverPendingCarveOutsInLock, withGrowthLock, type GrowthOrigin } from './plan-carve-out';
+import { readKeptGrowths, recordGrowthKept } from './plan-growth-kept';
 import { judgePlanGrowth } from './plan-growth-judge';
 import { isKeepSelection, readKeptPlans } from './plan-keep-allowance';
+import { isRequirementEvidenceGrowth } from './requirement-replan-origin';
 import { judgePurposeDefect } from './purpose-defect-judge';
 
 const log = createLogger('plan-growth-gate');
@@ -64,9 +62,14 @@ function parse(raw: string | null): Record<string, unknown> {
   }
 }
 
+// NOTE: Strict allow-lists: only a person or the supervisor (task 1776) may
+// widen a plan. Delegated (Rapi) and auto-adopted inputs are deliberately absent.
+const SCOPE_ANSWER_LABELS: ReadonlySet<string> = new Set(['ユーザー選択', 'オペレーター代理回答']);
+const SCOPE_REVISION_SOURCES: ReadonlySet<string> = new Set(['ユーザー', 'オペレーター']);
+
 /**
  * The latest scope-changing input since the last approval (d2), and whether a
- * person gave it. Strict allow-list: an unknown label is not a person.
+ * person or the supervisor gave it (`byUser`). An unknown label is neither.
  */
 async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUser: boolean }> {
   const approved = await prisma.workflowTransition.findFirst({
@@ -88,14 +91,16 @@ async function readOrigin(taskId: number): Promise<{ origin: GrowthOrigin; byUse
   if (row.cause === REVISION_CAUSE) {
     const label = typeof meta.source === 'string' ? meta.source : null;
     const text = typeof meta.instruction === 'string' ? meta.instruction : '';
-    return { origin: { kind: 'revision', label, text }, byUser: label === 'ユーザー' };
+    const byUser = label !== null && SCOPE_REVISION_SOURCES.has(label);
+    return { origin: { kind: 'revision', label, text }, byUser };
   }
   const label = typeof meta.sourceLabel === 'string' ? meta.sourceLabel : null;
   const answer = meta.operatorAnswer as { answer?: unknown } | undefined;
   const text = typeof answer?.answer === 'string' ? answer.answer : '';
   // NOTE: A `keep` allows only the version it kept (readKeptPlans), never as
   // user input: otherwise it would also allow a later rewrite.
-  const byUser = label === 'ユーザー選択' && !isKeepSelection(meta.selections);
+  const byUser =
+    label !== null && SCOPE_ANSWER_LABELS.has(label) && !isKeepSelection(meta.selections);
   return { origin: { kind: 'question_answer', label, text }, byUser };
 }
 
@@ -159,11 +164,12 @@ async function evaluate(
       return { verdict: 'status_moved' };
     }
     const { readWorkflowFile } = await import('../workflow-file-utils');
-    const [content, state, origin, keptPlans] = await Promise.all([
+    const [content, state, origin, keptPlans, kept] = await Promise.all([
       readWorkflowFile(taskId, 'plan'),
       readGrowthState(taskId),
       readOrigin(taskId),
       readKeptPlans(taskId),
+      readKeptGrowths(taskId),
     ]);
     // 読み取り関数はDB失敗や本文欠落をnullで返す。空の計画として承認しない。
     if (content == null) {
@@ -171,14 +177,14 @@ async function evaluate(
         ? { verdict: 'pass', content: null }
         : { verdict: 'hold', reason: 'unreadable' };
     }
-    read = { task, content, state, origin, keptPlans };
+    read = { task, content, state, origin, keptPlans, kept };
   } catch (err) {
     log.warn({ err, taskId }, '[plan-growth-gate] could not read the growth state');
     // d7: a person's UI approval goes through; anything else waits (d6).
     if (opts.approver === 'ui') return { verdict: 'pass', content: null };
     return { verdict: 'hold', reason: 'unreadable' };
   }
-  const { task, content, state, origin, keptPlans } = read;
+  const { task, content, state, origin, keptPlans, kept } = read;
   if (!state.baseline) return { verdict: 'pass', content };
   const sha256 = planSha(content);
   const growth = judgePlanGrowth({
@@ -197,6 +203,9 @@ async function evaluate(
   const keptBy = keptPlans.get(sha256);
   if (keptBy) return allow('plan_decision_keep', `question_answer: ${keptBy}`);
   if (origin.byUser) return allow('user_input', `${origin.origin.kind}: ${origin.origin.label}`);
+  if (await isRequirementEvidenceGrowth(taskId, growth.added)) {
+    return allow('requirement_replan_evidence', 'tests the requirement review asked for');
+  }
   let judged: RecordedJudgement | undefined = state.judged.get(sha256);
   if (!judged) {
     judged = await judgePurposeDefect({
@@ -209,31 +218,32 @@ async function evaluate(
     await recordGrowthJudged(taskId, { sha256, addedFiles: growth.added, ...judged });
   }
   if (judged.verdict === 'purpose_defect') return allow('purpose_defect', judged.reason);
-  if (state.carveOuts.length >= MAX_CARVE_OUTS) {
+  // NOTE: A grown plan used to be carved into a follow-up task; 17 of 18 carve-outs
+  // were changed by the original task anyway and the follow-ups ended with no change
+  // (task 1899). The growth now stays on the plan and is recorded as plan_growth_kept.
+  if (kept.some((k) => k.sha256 === sha256)) {
+    return allow('growth_kept', 'growth already kept on the plan'); // re-writes a lost allowance
+  }
+  // NOTE: Carve-outs recorded before task 1899 still count, so the limit stops at the same point.
+  if (state.carveOuts.length + kept.length >= MAX_CARVE_OUTS) {
     await recordHold(taskId, sha256, 'replan_limit');
     return { verdict: 'hold', reason: 'replan_limit' };
   }
-  const carved = await carveOutGrowth({
-    taskId,
-    fromStatus: task.workflowStatus ?? 'plan_created',
-    expectedUpdatedAt: task.updatedAt,
-    sha256,
-    baselineFiles: state.baseline.files,
-    addedFiles: growth.added,
-    origin: origin.origin,
-    redispatch: opts.redispatch,
-    language: opts.language ?? 'ja',
-  }).catch((err: unknown) => {
-    log.warn({ err, taskId }, '[plan-growth-gate] carve-out failed before the move');
-    return null;
-  });
-  if (!carved) return { verdict: 'hold', reason: 'unreadable' };
-  if (carved.result === 'status_moved') return { verdict: 'status_moved' };
+  try {
+    await recordGrowthKept(taskId, {
+      sha256,
+      addedFiles: growth.added,
+      baselineFiles: state.baseline.files,
+    });
+  } catch (err) {
+    log.warn({ err, taskId }, '[plan-growth-gate] could not record the kept growth');
+    return { verdict: 'hold', reason: 'unreadable' };
+  }
   log.info(
     { taskId, reasons: growth.reasons, added: growth.added.length },
-    '[plan-growth-gate] grown plan carved out instead of approved',
+    '[plan-growth-gate] grown plan kept on the plan instead of carved out',
   );
-  return { verdict: 'carved', followUpTaskIds: carved.followUpTaskIds };
+  return allow('growth_kept', `kept within the limit: ${growth.reasons.join(',')}`);
 }
 
 /**

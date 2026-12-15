@@ -109,7 +109,12 @@ describe('buildImplementerContext', () => {
   let stopRow: { cause: string; metadata: string } | null = null;
   mock.module('../../config/database', () => ({
     prisma: {
-      workflowTransition: { findFirst: async () => stopRow, findMany: async () => [] },
+      workflowTransition: {
+        // A chosen screen mock is a different row: this suite has none.
+        findFirst: async (a: { where: { cause?: string } }) =>
+          a.where.cause === 'screen_mock_chosen' ? null : stopRow,
+        findMany: async () => [],
+      },
     },
     ensureDatabaseConnection: async () => {},
   }));
@@ -154,6 +159,38 @@ describe('buildImplementerContext', () => {
     },
   );
 
+  // Task 1581: the retried run was not told which files conflicted.
+  test.each([
+    ['ja', '取り込みの競合の解消'],
+    ['en', 'resolve the base-merge conflict'],
+  ] as const)('hands the conflicted files to the resumed implementer (%s)', async (lang, title) => {
+    const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C' };
+    stopRow = {
+      cause: 'task_retried',
+      metadata: JSON.stringify({
+        from: 'blocked',
+        conflictReentry: { baseBranch: 'develop', files: ['services/a.ts', 'docs/競合 b.md'] },
+      }),
+    };
+    try {
+      const ctx = await buildImplementerContext(
+        987654321,
+        { title: 'docs', description: null },
+        lang,
+        'lightweight',
+        'INFO',
+        texts as never,
+        'Q',
+        'S',
+      );
+      for (const w of [title, 'services/a.ts', 'docs/競合 b.md', 'git merge origin/develop']) {
+        expect(ctx).toContain(w);
+      }
+    } finally {
+      stopRow = null;
+    }
+  });
+
   test.each(['ja', 'en'] as const)(
     'includes the prisma guidance block for %s',
     async (language) => {
@@ -172,6 +209,29 @@ describe('buildImplementerContext', () => {
       expect(ctx.indexOf(buildDependencyChangeGuidance(language))).toBeLessThan(
         ctx.indexOf(buildPrismaOperationGuidance(language)),
       );
+    },
+  );
+
+  test.each(['ja', 'en'] as const)(
+    'carries the test list rule into the implementer prompt (%s)',
+    async (language) => {
+      const texts = { leadWithPlan: 'LEAD', leadNoPlan: 'LEAD', constraints: 'C' };
+      const ctx = await buildImplementerContext(
+        987654321,
+        { title: '新しいエクスポートAPIエンドポイントを追加する', description: null },
+        language,
+        'lightweight',
+        'INFO',
+        texts as never,
+        'Q',
+        'S',
+      );
+      const section = await buildTddProtocolSection(
+        '新しいエクスポートAPIエンドポイントを追加する',
+        language,
+      );
+      expect(section).toContain('sqlite-compat-tests.txt');
+      expect(ctx).toContain(section);
     },
   );
 
@@ -237,6 +297,45 @@ describe('buildTddProtocolSection', () => {
       );
     },
   );
+
+  // PRs #1998 / #1999: unlisted new tests were only caught by CI. SQLite is decided
+  // first because jobs running the other manifests never generate that client.
+  test.each([
+    ['ja', 'bug-fix', 'ログイン後にクラッシュするバグを修正する'],
+    ['en', 'bug-fix', 'ログイン後にクラッシュするバグを修正する'],
+    ['ja', 'feature', '新しいエクスポートAPIエンドポイントを追加する'],
+    ['en', 'feature', '新しいエクスポートAPIエンドポイントを追加する'],
+  ] as const)('states where to list a new test (%s, %s)', async (language, kind, taskText) => {
+    const section = await buildTddProtocolSection(taskText, language);
+    const headings = {
+      ja: { 'bug-fix': 'バグ修正の必須手順', feature: 'TDDの必須手順' },
+      en: { 'bug-fix': 'Bug-fix protocol', feature: 'TDD protocol' },
+    };
+    expect(section).toContain(headings[language][kind]);
+    expect(section).toContain(language === 'ja' ? '上から順に判定する' : 'Decide top-down');
+    expect(section).toContain('`rapitas-backend/scripts/check-unlisted-tests.ts`');
+    expect(section).toContain('generated/prisma-sqlite');
+    const sqlite = section.indexOf('sqlite-compat-tests.txt');
+    const route = section.indexOf('route-regression-tests.txt');
+    const gate = section.indexOf('ci-gate-tests.txt');
+    expect(sqlite).toBeGreaterThanOrEqual(0);
+    expect(route).toBeGreaterThan(sqlite);
+    expect(gate).toBeGreaterThan(route);
+    expect(section).toContain(
+      language === 'ja' ? 'だけに載せる' : '`sqlite-compat-tests.txt` only',
+    );
+    // A second heading would split the block out of its prompt-part bucket.
+    expect(section.match(/^## /gm)).toHaveLength(1);
+  });
+
+  // An empty task text is not "trivial", so it still gets the protocol and the rule.
+  test.each(['', '  \n '])('keeps the test list rule for a blank task text %j', async (blank) => {
+    for (const language of ['ja', 'en'] as const) {
+      const section = await buildTddProtocolSection(blank, language);
+      expect(section).toContain('sqlite-compat-tests.txt');
+      expect(section).toContain('ci-gate-tests.txt');
+    }
+  });
 
   test.each(['ja', 'en'] as const)('returns empty for a docs-only task in %s', async (language) => {
     const section = await buildTddProtocolSection('READMEのみ更新する', language);

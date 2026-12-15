@@ -87,9 +87,13 @@ mock.module('./plan-approval-queue-sync', () => ({
   syncAfterPlanApprovalAndNotifyTheme: async () => ({ released: 0 }),
 }));
 mock.module('../memory/decision-journal', () => ({ recordPlanDecision: async () => {} }));
+// The runner path reads `prisma` from the config barrel; give it the same double.
+const { prisma: prismaDouble } = await import('../../config/database');
+mock.module('../../config', () => ({ prisma: prismaDouble }));
 
 const { maybeAutoApprovePlan, resolveEffectiveAutoApprovePlan } =
   await import('./plan-auto-approve');
+const { shouldAutoApprovePlan } = await import('./workflow-runner-item-helpers');
 
 const plan = (...rows: string[]) => ['## 変更予定ファイル', '', ...rows, ''].join('\n');
 const PROTECTED = 'rapitas-backend/services/workflow/phase-critic/phase-critic.ts';
@@ -122,19 +126,16 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
     expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(false);
   });
 
-  test('holds a plan that changes a protected path despite the global setting', async () => {
+  // NOTE: Changed 2026-12-05 (user decision, task 1791 sat with no way to approve
+  // it): with auto-approve on, a plan naming protected files is approved. A
+  // person still approves the PR itself — auto-merge waits for that
+  // (auto-merge-task-guard.ts checkPreMergeDecision).
+  test('approves a plan that changes a protected path when auto-approve is on', async () => {
     planContent = plan('| ファイル | 変更内容 |', '| --- | --- |', `| ${PROTECTED} | 変更 |`);
-    expect(await run()).toEqual({ newStatus: 'plan_created', autoApproved: false });
-    expect(approvals).toHaveLength(0);
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0].cause).toBe('plan_forbidden_change_hold');
-    expect(recorded[0].metadata.protectedPaths).toEqual([PROTECTED]);
-    expect(recorded[0].metadata.paths).toEqual([PROTECTED]);
-    expect(notifications).toHaveLength(1);
-    expect(notifications[0].themeId).toBe(7);
-    expect(notifications[0].title).toBe('計画の承認待ち（保護パスの変更）');
-    expect(notifications[0].message).toContain(PROTECTED);
-    expect(notifications[0].message).not.toContain('overrideForbiddenChange');
+    expect((await run()).autoApproved).toBe(true);
+    expect(approvals).toHaveLength(1);
+    expect(recorded.map((r) => r.cause)).toEqual(['auto_approve_plan']);
+    expect(notifications).toHaveLength(0);
   });
 
   test('holds a schema plan and records the schema path', async () => {
@@ -146,7 +147,7 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
 
   test('does not notify again when the newest cause is already the hold', async () => {
     latestCause = 'plan_forbidden_change_hold';
-    planContent = plan('- `.husky/pre-commit`');
+    planContent = declared(['**']);
     await run();
     expect(recorded).toHaveLength(1);
     expect(notifications).toHaveLength(0);
@@ -204,9 +205,101 @@ describe('maybeAutoApprovePlan: protected paths (task 1601)', () => {
   });
 });
 
+/** Declarations that name no file yet reach a protected path. */
+const UNNAMED = {
+  parent: ['services/agents', 'rapitas-backend', 'prisma', '.github', '.husky'],
+  directory: ['services/agents/verification/', 'services/agents/verification'],
+  glob: [
+    'services/agents/verificatio?/x.ts',
+    'services/{agents,workflow}/**',
+    'services/{agents,workflow}/x.ts',
+    'rapitas-*/services/**',
+    '/services/**',
+    'services\\agents',
+  ],
+};
+const BROAD = [...UNNAMED.parent, ...UNNAMED.directory, ...UNNAMED.glob];
+
+/** Both automatic approval entry points, answering "was it approved". */
+const ROUTES: Array<[string, () => Promise<boolean>]> = [
+  ['保存時', async () => (await run()).autoApproved],
+  ['runner ', () => shouldAutoApprovePlan(1601)],
+];
+
+describe.each(ROUTES)('%sの自動承認は広い宣言を保留する', (_route, approve) => {
+  const expectHeld = async (file: string) => {
+    planContent = declared([file]);
+    expect(await approve()).toBe(false);
+    expect(approvals).toHaveLength(0);
+    expect(recorded.map((r) => r.cause)).toEqual(['plan_forbidden_change_hold']);
+    expect(recorded[0].metadata.protectedPaths).toHaveLength(1);
+  };
+
+  test.each([...UNNAMED.parent, ...UNNAMED.directory])(
+    '親と保護ディレクトリは保留し名指しは承認する: %s',
+    expectHeld,
+  );
+
+  test.each(UNNAMED.glob)('? と波括弧の glob は保留する: %s', expectHeld);
+
+  // A leading dot is not an extension, and a trailing `/` always means directory.
+  test.each([
+    '.github',
+    '.husky',
+    '.husky/_',
+    'services/agents/verification',
+    'services/agents/verification/generated.v1/',
+  ])('ファイル名の形でない項目と末尾 / の項目は保留する: %s', expectHeld);
+
+  // The string alone cannot tell a file from a directory (AC3); what is under
+  // such a name is refused by the tamper check instead.
+  test.each([
+    'services/agents/verification/fixtures.ts',
+    'services/agents/verification/data.json',
+    'services/agents/verification/generated.v1',
+    'services/agents/verification/cache.d',
+    'services/agents/verification/x.d.ts',
+    '.github/workflows/ci.yml',
+    '.github/workflows/generated.v1',
+    'scripts/primary-guard-hook.test.cjs',
+    '.husky/hooks.d',
+    '.husky/pre-push',
+  ])('ファイル名の形の項目は名指しとして承認する: %s', async (file) => {
+    planContent = declared([file]);
+    expect(await approve()).toBe(true);
+    expect(recorded.map((r) => r.cause)).not.toContain('plan_forbidden_change_hold');
+  });
+
+  test.each([PROTECTED, '.husky/pre-commit', 'rapitas-backend/.husky/commit-msg'])(
+    '拡張子の無いフックは名指しとして扱う: %s',
+    async (file) => {
+      planContent = declared([file]);
+      expect(await approve()).toBe(true);
+      expect(recorded.map((r) => r.cause)).not.toContain('plan_forbidden_change_hold');
+    },
+  );
+
+  test.each(['rapitas-frontend', 'src/lib/', 'src/foo.ts'])(
+    '保護対象を含まないディレクトリは検出しない: %s',
+    async (file) => {
+      planContent = declared([file]);
+      expect(await approve()).toBe(true);
+    },
+  );
+});
+
+test('広い宣言の計画はマージ前の判定でも自動承認にしない', async () => {
+  for (const file of BROAD) {
+    planContent = declared([file]);
+    expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(false);
+  }
+});
+
 describe('resolveEffectiveAutoApprovePlan: protected paths (task 1601)', () => {
-  test('is false for a protected-path plan and true without a plan yet', async () => {
+  test('is true for a protected-path plan, false for a whole-repo glob, true without a plan', async () => {
     planContent = plan('- `scripts/pre-commit-check.cjs`');
+    expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(true);
+    planContent = declared(['**']);
     expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(false);
     planContent = null;
     expect(await resolveEffectiveAutoApprovePlan(1601)).toBe(true);

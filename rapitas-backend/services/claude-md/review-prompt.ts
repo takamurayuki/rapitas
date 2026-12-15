@@ -6,9 +6,9 @@
  * NOT responsible for the mechanical completeness checks — those come from the
  * spec-consistency service, which review-spec-service merges in.
  *
- * NOTE: Copied unchanged from rapitas-frontend/src/app/api/review-spec/
- * review-prompt.ts. The screen-only helpers stayed there; that file is removed
- * by the last task of the migration.
+ * NOTE: Moved here from the frontend's former route handlers. The screen-only
+ * helpers live in rapitas-frontend/src/app/claude-md-generator/_utils/
+ * review-rounds.ts.
  */
 
 /** One thing the specification leaves open. */

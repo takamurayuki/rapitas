@@ -51,9 +51,17 @@ export interface DisplaySeat {
   unknownReason: string | null;
 }
 
+const HOLD_REASONS = [
+  'jury_unavailable_high_risk',
+  'unresolved_dispute',
+  'ineligible_verifier',
+  'jury_wait_unresolved_findings',
+  'jury_wait_expired',
+] as const;
+
 /** Why a review waits for a human (review hold). */
 export interface AwaitingHuman {
-  reason: 'jury_unavailable_high_risk' | 'unresolved_dispute' | 'ineligible_verifier';
+  reason: (typeof HOLD_REASONS)[number];
   detail: string;
 }
 
@@ -135,15 +143,15 @@ function toSeat(raw: unknown): DisplaySeat | null {
   };
 }
 
+/** The hold reason, or null for a value this screen does not know. / 保留理由の判別 */
+export function toHoldReason(value: unknown): AwaitingHuman['reason'] | null {
+  return HOLD_REASONS.find((r) => r === value) ?? null;
+}
+
 function toAwaitingHuman(raw: unknown): AwaitingHuman | null {
   const o = asRecord(raw);
   if (!o) return null;
-  const reason =
-    o.reason === 'unresolved_dispute' ||
-    o.reason === 'jury_unavailable_high_risk' ||
-    o.reason === 'ineligible_verifier'
-      ? o.reason
-      : null;
+  const reason = toHoldReason(o.reason);
   return reason ? { reason, detail: str(o.detail) ?? '' } : null;
 }
 

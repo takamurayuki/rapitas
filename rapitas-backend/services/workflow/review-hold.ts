@@ -28,6 +28,13 @@ import { capFindingsForStorage, type ReviewFinding } from '../agents/verificatio
 import type { ReviewHoldReason } from '../agents/verification/jury-seat-types';
 import { appendHoldEvent } from './review-hold-records';
 import { REVIEW_HOLD_HALT_REASON, REVIEW_HOLD_CAUSE } from './review-hold-state';
+import type { Prisma } from '../../generated/prisma-postgres';
+import type { CriteriaRevisionDb } from '../task/task-criteria-revision';
+import { writeEligibilityHold } from './publish/override/override-hold-guard';
+import {
+  readResolutionBaseline,
+  type ResolutionBaseline,
+} from './publish/override/resolution-baseline';
 
 const log = createLogger('workflow:review-hold');
 
@@ -67,7 +74,12 @@ const HOLDABLE_STATUSES = ['in-progress', 'in_progress'];
  * @param p.severity - Highest severity among them / 最大重大度
  * @param p.source - Caller, for the record / 呼び出し元
  * @param p.extra - Extra transition metadata (risk decision etc.) / 追加メタデータ
- * @returns 'held' when parked now or already parked; 'cas_lost' when the task moved on or carries another halt / 結果
+ * @param p.baseline - Newest resolution when an eligibility inquiry started (ineligible_verifier only; read now when absent) / 照会開始時の解消記録
+ * An ineligible-verifier hold is also refused when a person resolved a hold
+ * since that baseline or an override took the task over
+ * (publish/override/override-hold-guard.ts) — decided here, at the write, so no
+ * caller can park over a decision it did not see (task 1845).
+ * @returns 'held' when parked now or already parked; 'cas_lost' when the task moved on, was resolved or carries another halt / 結果
  */
 export async function holdForHumanReview(p: {
   taskId: number;
@@ -80,57 +92,85 @@ export async function holdForHumanReview(p: {
   actor?: TransitionActor;
   sessionId?: number;
   extra?: Record<string, unknown>;
+  baseline?: ResolutionBaseline;
 }): Promise<'held' | 'cas_lost'> {
+  const baseline =
+    p.reason === 'ineligible_verifier'
+      ? (p.baseline ?? (await readResolutionBaseline(p.taskId)))
+      : null;
   const fromStatus = p.fromStatus ?? 'verify_done';
-  const written = await prisma.task
-    .updateMany({
-      where: {
-        id: p.taskId,
-        workflowStatus: fromStatus,
-        status: { in: HOLDABLE_STATUSES },
-        OR: [{ haltReason: null }, { haltReason: '' }, { haltReason: REVIEW_HOLD_HALT_REASON }],
+  const where: Prisma.TaskWhereInput = {
+    id: p.taskId,
+    workflowStatus: fromStatus,
+    status: { in: HOLDABLE_STATUSES },
+    OR: [{ haltReason: null }, { haltReason: '' }, { haltReason: REVIEW_HOLD_HALT_REASON }],
+  };
+  const data = {
+    haltReason: REVIEW_HOLD_HALT_REASON,
+    haltedAt: new Date(),
+    resumeCondition: `${p.detail} 解消: 指摘を受け入れて修復へ回す、または上書きして先へ進める。`,
+  };
+  // The yardstick the held review was judged against: an override is refused
+  // once it differs (review-hold-resolve.ts). The gate holds the jury lock
+  // here, so no criteria write can land in between.
+  const holdRecord = async (client: CriteriaRevisionDb) => {
+    const { readCriteriaRevision } = await import('../task/task-criteria-revision');
+    const criteriaRevision = await readCriteriaRevision(client, p.taskId);
+    return {
+      taskId: p.taskId,
+      fromStatus,
+      toStatus: fromStatus,
+      actor: p.actor ?? 'system',
+      cause: REVIEW_HOLD_CAUSE,
+      phase: 'verify',
+      sessionId: p.sessionId,
+      metadata: {
+        source: p.source,
+        holdReason: p.reason,
+        detail: p.detail,
+        findings: p.findings,
+        ...(p.severity != null ? { severity: p.severity } : {}),
+        ...(p.extra ?? {}),
+        ...(criteriaRevision ? { criteriaRevision } : {}),
       },
-      data: {
-        haltReason: REVIEW_HOLD_HALT_REASON,
-        haltedAt: new Date(),
-        resumeCondition: `${p.detail} 解消: 指摘を受け入れて修復へ回す、または上書きして先へ進める。`,
+    };
+  };
+  const notHeld = (): 'cas_lost' => {
+    log.warn(
+      { taskId: p.taskId, source: p.source },
+      '[review-hold] Task moved on, was resolved or carries another halt — review hold not written',
+    );
+    return 'cas_lost';
+  };
+
+  // NOTE: The override publication's re-park is not an eligibility inquiry, so
+  // it writes like every other reason.
+  if (baseline && p.source !== 'review_override_binding') {
+    const written = await writeEligibilityHold({
+      taskId: p.taskId,
+      source: p.source,
+      fromStatus,
+      baseline,
+      write: async (tx, unresolved) => {
+        const changed = await tx.task.updateMany({ where: { ...where, ...unresolved }, data });
+        if (changed.count > 0) {
+          const row = await holdRecord(tx);
+          await tx.workflowTransition.create({
+            data: { ...row, metadata: JSON.stringify(row.metadata) },
+          });
+        }
+        return changed;
       },
-    })
-    .catch((err) => {
+    });
+    if (written.count === 0) return notHeld();
+  } else {
+    const written = await prisma.task.updateMany({ where, data }).catch((err) => {
       log.warn({ err, taskId: p.taskId }, '[review-hold] Hold write failed');
       return { count: 0 };
     });
-  if (written.count === 0) {
-    log.warn(
-      { taskId: p.taskId, source: p.source },
-      '[review-hold] Task left the evaluated status or carries another halt — review hold not written',
-    );
-    return 'cas_lost';
+    if (written.count === 0) return notHeld();
+    await recordTransition(await holdRecord(prisma)).catch(() => {});
   }
-
-  // The yardstick the held review was judged against: an override is refused
-  // once it differs (review-hold-resolve.ts). Read after the hold write — the
-  // gate holds the jury lock here, so no criteria write can land in between.
-  const { readCriteriaRevision } = await import('../task/task-criteria-revision');
-  const criteriaRevision = await readCriteriaRevision(prisma, p.taskId);
-  await recordTransition({
-    taskId: p.taskId,
-    fromStatus,
-    toStatus: fromStatus,
-    actor: p.actor ?? 'system',
-    cause: REVIEW_HOLD_CAUSE,
-    phase: 'verify',
-    sessionId: p.sessionId,
-    metadata: {
-      source: p.source,
-      holdReason: p.reason,
-      detail: p.detail,
-      findings: p.findings,
-      ...(p.severity != null ? { severity: p.severity } : {}),
-      ...(p.extra ?? {}),
-      ...(criteriaRevision ? { criteriaRevision } : {}),
-    },
-  }).catch(() => {});
   await appendHoldEvent('review_hold', p.taskId, {
     holdReason: p.reason,
     detail: p.detail,

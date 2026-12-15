@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { Task, Theme, Priority } from '@/types';
+import { matchesTaskQuery } from '@/feature/tasks/utils/task-id-query';
 
 interface UseFilteredTasksProps {
   tasks: Task[];
@@ -58,7 +59,8 @@ export function useFilteredTasks({
       const labelMatch =
         labelFilter === null ||
         (t.taskLabels?.some((tl) => (tl.labelId ?? tl.label?.id) === labelFilter) ?? false);
-      const searchMatch = !searchQuery || t.title.toLowerCase().includes(searchQuery.toLowerCase());
+      // NOTE: Also matches "1781" / "#1781" by task ID, now that the ID is shown on every card.
+      const searchMatch = !searchQuery || matchesTaskQuery(t, searchQuery);
 
       // Check if all conditions match
       const matches =

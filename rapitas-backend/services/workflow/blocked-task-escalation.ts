@@ -15,12 +15,11 @@
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
 import { recordTransition } from './transition-recorder';
-import { submitConcern } from '../memory/concern-backlog-service';
-import { resolveSelfDevelopmentThemeId } from './self-development-theme';
 import type { BlockedExclusionReason } from './blocked-task-policy';
 import { BLOCKED_REESCALATION_INTERVAL_MS } from './blocked-task-policy';
 import { buildResumeQuestion, loadConditionState } from './resume-condition';
 import { buildNotificationI18n } from '../communication/notification-i18n';
+import { REASON_COPY } from './blocked-task-escalation-copy';
 
 type PrismaClientInstance = InstanceType<typeof PrismaClient>;
 
@@ -37,71 +36,20 @@ export const BLOCKED_ESCALATED_CAUSE = 'blocked_escalated';
  */
 export const BLOCKED_REESCALATED_CAUSE = 'blocked_reescalated';
 
-/** Per-reason copy: what the human/system must do next. */
-const REASON_COPY: Record<BlockedExclusionReason, { needs: string; notificationType: string }> = {
-  awaiting_question: {
-    needs: '質問への回答が必要です。回答するまでこのタスクは再開されません。',
-    notificationType: 'blocked_escalation_needs_answer',
-  },
-  verify_repair_exhausted: {
-    needs: '検証修復の予算を使い切りました。タスクの分割が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  verification_unverifiable: {
-    needs:
-      '検証環境の問題で正しさを確認できないため保留中です（自動再試行はしません）。検証環境（runtime ハーネス／base 同期）を復旧し、検証の再実行またはタスクの手動再試行で再開してください。',
-    notificationType: 'blocked_escalation',
-  },
-  verify_no_convergence: {
-    needs:
-      '差し戻しが収束していません（同一の受入基準が繰り返し未対応）。タスク分割または仕様の見直しが必要です。' +
-      '再計画はエージェントからは実行できません — タスク詳細ページの「計画の修正を依頼」（POST /workflow/tasks/:id/revise-plan）から人が依頼してください。',
-    notificationType: 'blocked_escalation',
-  },
-  retry_cap_exhausted: {
-    needs: '自動再試行の上限に達しました。手動での調査が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  pr_recovery_exhausted: {
-    needs:
-      'PR作成の自動復旧（軽量リトライ）を繰り返しても PR を作成できませんでした。GitHub 連携・権限・リポジトリ状態の手動確認が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  abandoned_old: {
-    needs: '長期間放置されています（自動再試行の対象期間外）。手動での調査が必要です。',
-    notificationType: 'blocked_escalation',
-  },
-  manual_correction_pending: {
-    needs:
-      'PRが着地していないことが手動/システムにより判定済みです（自動再試行はしません）。' +
-      '再実装タスクとの重複作業がないか確認した上で、再挑戦するか本タスクをクローズしてください。',
-    notificationType: 'blocked_escalation',
-  },
-};
-
-const ESCALATION_CONCERN_TITLE_RE = /blocked タスク #\d+ が自動再試行の対象外のまま滞留/;
-
-/** True when the title is one {@link escalateBlockedTask} itself generated for a concern. / 自動起票懸念の題名か */
-function isEscalationConcernTitle(title: string): boolean {
-  return ESCALATION_CONCERN_TITLE_RE.test(title);
-}
-
 /**
- * Escalate one excluded blocked task, exactly once per task.
+ * Escalate one excluded blocked task, exactly once per task unless `repeatable`.
  *
- * Path by reason: `awaiting_question` → notification only (a human answer is
- * required; a concern would file a task no agent can resolve — mirrors
- * self-incident-watcher's policy). All other reasons → self-development
- * concern (dedupKey-permanent) + notification. Ends by recording the
- * `blocked_escalated` transition that gates every later call.
+ * Sends one notification saying what the task needs (an answer, a split or a
+ * manual look), then records the `blocked_escalated` transition that gates
+ * every later call. No concern is filed.
  *
  * @param prisma - Prisma client. / Prismaクライアント
  * @param task - Blocked task (id/title/themeId). / 対象タスク
  * @param reason - Exclusion classification. / 除外理由
  * @param nowMs - Current time (ms). / 現在時刻
  * @param detail - Case-specific evidence appended to the notification message
- *          and the concern detail (e.g. which criterion was flagged how many
- *          times — the static REASON_COPY cannot carry that). / 個別根拠文
+ *          (e.g. which criterion was flagged how many times — the static
+ *          REASON_COPY cannot carry that). / 個別根拠文
  * @param workflowStatus - The task's actual workflowStatus at escalation time,
  *          when the caller has it on hand. Recorded as the transition's
  *          fromStatus/toStatus instead of the hardcoded `'blocked'` literal,
@@ -109,6 +57,8 @@ function isEscalationConcernTitle(title: string): boolean {
  *          workflowStatus are distinct columns) and misled a prior incident
  *          investigation (task 770). Omitted callers keep the old behavior. /
  *          エスカレーション時点の実際の workflowStatus（省略時は従来通り）
+ * @param options - `repeatable` skips the one-per-task gate: a stop the implementer
+ *          cannot fix (task 1797) must reach the person every time. / 毎回通知するか
  * @returns true when escalated now; false when already escalated (or the
  *          idempotency check failed — fail-closed against duplicates). / 実施有無
  */
@@ -119,27 +69,29 @@ export async function escalateBlockedTask(
   nowMs: number,
   detail?: string,
   workflowStatus?: string | null,
+  options?: { repeatable?: boolean },
 ): Promise<boolean> {
   // Permanent idempotency gate. A count failure escalates NOTHING — repeating
   // a notification is worse than deferring it to the next cycle.
-  let already: number;
-  try {
-    already = await prisma.workflowTransition.count({
-      where: { taskId: task.id, cause: BLOCKED_ESCALATED_CAUSE },
-    });
-  } catch {
-    return false;
+  if (!options?.repeatable) {
+    let already: number;
+    try {
+      already = await prisma.workflowTransition.count({
+        where: { taskId: task.id, cause: BLOCKED_ESCALATED_CAUSE },
+      });
+    } catch {
+      return false;
+    }
+    if (already >= 1) return false;
   }
-  if (already >= 1) return false;
 
   const copy = REASON_COPY[reason];
   // Task 1290: the ONE structured question that can release this stop (none for non-resumable reasons).
   const rq = buildResumeQuestion(reason);
   const resumeQuestion = rq.kind === 'question' ? rq : null;
 
-  // Best-effort side effects: a notification/concern failure must not abort
-  // the escalation — the transition below still marks it handled, and the
-  // concern path has its own permanent dedupKey. The row is created directly
+  // Best-effort side effect: a notification failure must not abort the
+  // escalation — the transition below still marks it handled. The row is created directly
   // (auto-run-notifications pattern): createNotification's NotificationType
   // union doesn't carry these escalation-specific types.
   try {
@@ -170,33 +122,9 @@ export async function escalateBlockedTask(
     log.warn({ err, taskId: task.id, reason }, '[blocked-escalation] notification failed');
   }
 
-  // NOTE: A concern filed by this very function stalling again must not file another
-  // concern about itself — that produced the #1283 → #1291 → #1305 chain. The
-  // notification above still tells the operator; only the concern cascade stops.
-  // Detection is by the filed title (no origin column is readable here).
-  if (reason !== 'awaiting_question' && !isEscalationConcernTitle(task.title)) {
-    try {
-      const selfThemeId = await resolveSelfDevelopmentThemeId();
-      await submitConcern({
-        ...(selfThemeId != null ? { themeId: selfThemeId } : {}),
-        title: `blocked タスク #${task.id} が自動再試行の対象外のまま滞留`,
-        detail: [
-          `タスク #${task.id}「${task.title}」が status=blocked のまま自動再試行から除外されています。`,
-          `除外理由: ${reason} — ${copy.needs}`,
-          ...(detail ? [detail] : []),
-          `検出時刻: ${new Date(nowMs).toISOString()}`,
-          '成功証拠（PR実在）は確認できなかったため、done への自動是正は行っていません。',
-        ].join('\n'),
-        type: 'other',
-        severity: 'medium',
-        originTaskId: task.id,
-        source: 'blocked_escalation',
-        dedupKey: `blocked-escalation:${reason}:${task.id}`,
-      });
-    } catch (err) {
-      log.warn({ err, taskId: task.id, reason }, '[blocked-escalation] concern filing failed');
-    }
-  }
+  // NOTE: This used to also file a concern ("blocked タスク #N が自動再試行の対象外のまま
+  // 滞留"). Retired 2026-12-05: 88 of 99 sat open — the task's own blocked status
+  // and this notification already say it, so the concern was only backlog noise.
 
   await recordTransition({
     taskId: task.id,
@@ -206,7 +134,7 @@ export async function escalateBlockedTask(
     cause: BLOCKED_ESCALATED_CAUSE,
     metadata: { reason },
   }).catch(() => {});
-  log.info({ taskId: task.id, reason }, '[blocked-escalation] escalated blocked task (once)');
+  log.info({ taskId: task.id, reason }, '[blocked-escalation] escalated blocked task');
   return true;
 }
 

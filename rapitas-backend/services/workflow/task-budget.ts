@@ -24,6 +24,7 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import type { ModelTier } from '../ai/model-discovery';
 import { rollUpTaskSpend } from './task-spend-rollup';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('task-budget');
 
@@ -129,10 +130,14 @@ function coerceCost(v: unknown): number {
  * @throws Propagates the underlying Prisma error on a failed read. / DB読み取り失敗時に例外を伝播
  */
 async function readTaskSpendUsd(taskId: number, since: Date | null): Promise<number> {
-  const rows = await prisma.agentExecution.findMany({
-    where: { session: { config: { taskId } } },
-    select: { costUsd: true, claudeSessionId: true, startedAt: true },
-  });
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  const rows = ofTask
+    ? await prisma.agentExecution.findMany({
+        where: ofTask,
+        select: { costUsd: true, claudeSessionId: true, startedAt: true },
+      })
+    : [];
   return rollUpTaskSpend(
     rows.map((r) => ({
       costUsd: coerceCost(r.costUsd),

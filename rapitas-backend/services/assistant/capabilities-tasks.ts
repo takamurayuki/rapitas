@@ -16,6 +16,14 @@ export const TASK_CAPABILITIES = [
     undo: 'nothing-to-undo',
   },
   {
+    // How a draft card ended (adopted as is, edited, declined), told by the
+    // client and judged against the stored proposal. Writes only its own row.
+    id: 'proposal.outcome',
+    writes: false,
+    requiresConfirmation: false,
+    undo: 'nothing-to-undo',
+  },
+  {
     id: 'task.create',
     writes: true,
     requiresConfirmation: true,

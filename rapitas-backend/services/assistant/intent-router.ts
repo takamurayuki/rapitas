@@ -26,6 +26,7 @@ import { sendAIMessage } from '../../utils/ai-client';
 import { createLogger } from '../../config/logger';
 import { classifyByRule } from './status/status-intent';
 import { replaceUrls, stripUrls } from '../ai/page-reading/url-extraction';
+import { startIntentShadow } from './shadow/intent-shadow';
 
 const logger = createLogger('assistant-router');
 
@@ -230,21 +231,33 @@ export async function routeIntent(
     ? 'いまタスクが開かれています。consult を選べますが、文がそのタスクを指している場合だけです。'
     : 'いまタスクは開かれていません。consult は選べません。';
 
+  const userContent = `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}`;
   let raw: RawRoute | null = null;
+  let primaryMs = 0;
   try {
+    const startedAt = performance.now();
     const response = await sendAIMessage({
       provider: 'ollama',
       systemPrompt: SYSTEM_PROMPT,
       maxTokens: 256,
-      messages: [
-        { role: 'user', content: `${context}\n\n入力:\n${replaceUrls(utterance, '(リンク)')}` },
-      ],
+      messages: [{ role: 'user', content: userContent }],
     });
+    primaryMs = performance.now() - startedAt;
     raw = extractJson(response.content);
   } catch (err) {
     logger.info({ err }, 'routing unavailable');
     return null;
   }
+  // Not awaited and records only: the local model's answer never decides (task 1628).
+  startIntentShadow({
+    systemPrompt: SYSTEM_PROMPT,
+    userContent,
+    primaryRaw: raw,
+    primaryMs,
+    hasOpenTask,
+    allowed: ROUTABLE_INTENTS,
+    parse: extractJson,
+  });
   if (!raw) return null;
 
   const intent = raw.intent;

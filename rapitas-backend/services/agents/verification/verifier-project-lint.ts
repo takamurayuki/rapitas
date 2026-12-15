@@ -12,7 +12,11 @@ import { dirname, extname, join, relative, resolve } from 'path';
 import { buildFileCommands } from './command-batches';
 import { runCmd } from './verify-command-runner';
 import { sumPassedCounts } from './verification-test-measurement';
-import { MAX_DETAIL_CHARS, type VerificationCheck } from './verification-check-types';
+import {
+  MAX_DETAIL_CHARS,
+  type BulkRunEvidence,
+  type VerificationCheck,
+} from './verification-check-types';
 
 /**
  * Resolves a runnable local CLI binary in a project's node_modules/.bin, or
@@ -206,6 +210,26 @@ function detailsBody({ details, timingNote }: VerificationCheck): string {
   return lead.startsWith(details) ? '' : details;
 }
 
+/**
+ * Carries the bulk-run evidence of every part into the merged check (task 1864): the worst exit
+ * code, the union of failed files, EVERY part's output tail (labelled apart), and `unstable`
+ * only when every part was unstable — one project that still fails is not instability.
+ */
+function mergeBulkRun(parts: VerificationCheck[]): { bulkRun?: BulkRunEvidence } {
+  // NOTE: all parts, not only those that ran: an unverifiable part (unreadable count) has ran:false but still holds the evidence.
+  const runs = parts.flatMap((p) => p.bulkRun ?? []);
+  if (runs.length === 0) return {};
+  const tails = [...new Set(runs.map((r) => r.outputTail))];
+  return {
+    bulkRun: {
+      unstable: runs.every((r) => r.unstable),
+      exitCode: Math.max(...runs.map((r) => r.exitCode)),
+      failedFiles: [...new Set(runs.flatMap((r) => r.failedFiles))],
+      outputTail: tails.length === 1 ? tails[0]! : tails.join('\n--- next project ---\n'),
+    },
+  };
+}
+
 /** Merges per-project checks of the same kind into one aggregate check. Exported for tests. */
 export function mergeChecks(
   name: 'lint' | 'typecheck' | 'test' | 'format',
@@ -252,6 +276,7 @@ export function mergeChecks(
     preExistingFailures: allPreExisting.length > 0 ? allPreExisting : undefined,
     indeterminate: parts.some((p) => p.indeterminate) || undefined,
     indeterminateFailures: allIndeterminate.length > 0 ? allIndeterminate : undefined,
+    ...(name === 'test' ? mergeBulkRun(parts) : {}),
     notRunTests: notRunTests.length > 0 ? notRunTests : undefined,
     ...(timingNote ? { timingNote } : {}),
   };

@@ -191,6 +191,17 @@ export async function executeAPIAgent(
       data: { status: 'completed', completedAt: new Date() },
     });
 
+    // Task 1902: same return as the CLI path, before the verifier is scheduled.
+    let returned = false;
+    if (transition.role === 'implementer') {
+      const { runEntryPointCheck } = await import('./entry-point-check/entry-point-hold');
+      const check = await runEntryPointCheck(taskId);
+      if (check.verdict === 'stop') {
+        returned = true;
+        repairEntryStatus = check.entryStatus;
+      }
+    }
+
     const finalResult: WorkflowAdvanceResult = {
       success: true,
       role: transition.role,
@@ -199,7 +210,7 @@ export async function executeAPIAgent(
       executionId: execution.id,
     };
 
-    if (transition.role === 'implementer') {
+    if (transition.role === 'implementer' && !returned) {
       log.info('[WorkflowAPIExecutor] Implementer done, auto-starting verifier...');
       // NOTE: 1s delay to ensure DB updates have committed before the next phase reads them.
       // The rejection handler lives INSIDE the callback — a try/catch around

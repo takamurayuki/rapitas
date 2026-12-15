@@ -7,11 +7,10 @@
  * interval — callers schedule and stop it.
  */
 
-import {
-  type ExecutionStreamState,
-  type QuestionTimeoutInfo,
-  trimLogs,
-} from './execution-stream-types';
+import { type ExecutionStreamState, trimLogs } from './execution-stream-types';
+import { appendVerifyStageLines, isVerifierRun, runBoundary } from './execution-poll-verify-stages';
+import { handleVerifierCompleted, resetVerifierIdle } from './execution-poll-verifier-completion';
+import { handleWaitingForInput } from './execution-poll-waiting';
 import { API_BASE_URL } from '@/utils/api';
 import { logger, type PollRefs } from './execution-poll-shared';
 import {
@@ -88,11 +87,11 @@ export async function executePoll(
     // task's history in one scroll).
     const newExecutionId =
       typeof data.executionId === 'number' ? (data.executionId as number) : null;
-    if (
+    const rolledOver =
       newExecutionId !== null &&
       refs.lastExecutionIdRef.current !== null &&
-      newExecutionId !== refs.lastExecutionIdRef.current
-    ) {
+      newExecutionId !== refs.lastExecutionIdRef.current;
+    if (rolledOver) {
       logger.info(
         'Phase rollover detected: new executionId',
         newExecutionId,
@@ -149,6 +148,10 @@ export async function executePoll(
       setState((prev) => (prev.sessionMode === mode ? prev : { ...prev, sessionMode: mode }));
     }
 
+    // Before the output diff, so a new run's lines never join its neighbour's.
+    const addBoundary = runBoundary(refs.lastExecutionIdRef, rolledOver, data);
+    if (addBoundary) setState(addBoundary);
+
     // Append new output diff
     if (typeof data.outputLength === 'number') {
       const nextOutputLength = Math.max(0, data.outputLength as number);
@@ -177,6 +180,11 @@ export async function executePoll(
       }
     }
 
+    // After the output diff and before the status dispatch, so the stages land
+    // between the agent's last words and the completion line.
+    const addStageLines = appendVerifyStageLines(data);
+    if (addStageLines) setState(addStageLines);
+
     // NOTE: Absorb race after continuation: temporarily ignore terminal status
     if (
       refs.terminalStatusGraceUntilRef.current > 0 &&
@@ -196,7 +204,12 @@ export async function executePoll(
     }
 
     // Dispatch by status
-    if (data.executionStatus === 'completed') {
+    if (data.executionStatus !== 'completed') resetVerifierIdle(refs);
+    if (data.executionStatus === 'completed' && isVerifierRun(data)) {
+      const { update, stop } = handleVerifierCompleted(data, refs, t);
+      setState(update);
+      if (stop) stopPolling();
+    } else if (data.executionStatus === 'completed') {
       const updater = handleCompleted(data, refs, t);
       if (updater) {
         setState(updater);
@@ -226,62 +239,8 @@ export async function executePoll(
         stopPolling();
       }
     } else if (data.executionStatus === 'waiting_for_input' || data.waitingForInput) {
-      if (refs.lastProcessedStatusRef.current === 'cancelled') return;
-
-      // NOTE: Ignore waiting_for_input during grace period after answer submission
-      const currentQuestion = (data.question as string) || '';
-      const isInGracePeriod = Date.now() < refs.responseGraceUntilRef.current;
-      if (
-        isInGracePeriod &&
-        (refs.lastProcessedStatusRef.current === 'responding' ||
-          refs.lastProcessedStatusRef.current === 'running')
-      ) {
-        if (!currentQuestion || refs.clearedQuestionRef.current === currentQuestion) {
-          logger.debug('Ignoring stale waiting_for_input during grace period');
-          return;
-        }
-        logger.debug('New question detected during grace period, allowing through');
-      }
-
-      const isNewQuestion =
-        refs.lastProcessedStatusRef.current !== 'waiting_for_input' ||
-        refs.lastProcessedQuestionRef.current !== currentQuestion;
-
-      const timeoutInfo: QuestionTimeoutInfo | undefined = data.questionTimeout
-        ? {
-            remainingSeconds: (data.questionTimeout as { remainingSeconds: number })
-              .remainingSeconds,
-            deadline: (data.questionTimeout as { deadline: string }).deadline,
-            totalSeconds: (data.questionTimeout as { totalSeconds: number }).totalSeconds,
-          }
-        : undefined;
-
-      if (isNewQuestion) {
-        logger.debug(
-          'Waiting for input:',
-          currentQuestion,
-          'questionType:',
-          data.questionType,
-          'timeout:',
-          timeoutInfo,
-        );
-        refs.lastProcessedStatusRef.current = 'waiting_for_input';
-        refs.lastProcessedQuestionRef.current = currentQuestion;
-        refs.responseGraceUntilRef.current = 0;
-        refs.clearedQuestionRef.current = null;
-      }
-
-      setState((prev) => ({
-        ...prev,
-        isRunning: true,
-        status: 'waiting_for_input',
-        waitingForInput: true,
-        question: currentQuestion,
-        // NOTE: questionType uses API value only (pattern_match fallback removed)
-        questionType: data.questionType === 'tool_call' ? 'tool_call' : 'none',
-        questionTimeout: timeoutInfo,
-        questionDetails: (data.questionDetails as ExecutionStreamState['questionDetails']) || null,
-      }));
+      const updater = handleWaitingForInput(data, refs);
+      if (updater) setState(updater);
     } else if (data.executionStatus === 'running') {
       if (refs.lastProcessedStatusRef.current === 'cancelled') return;
       if (refs.lastProcessedStatusRef.current === 'responding') {

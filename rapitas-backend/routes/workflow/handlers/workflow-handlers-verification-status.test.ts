@@ -8,7 +8,8 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import type { VerificationJobRecord } from '../../../services/workflow/verification-job-store';
 
-const getJobByRunIdMock = mock(async (): Promise<VerificationJobRecord | null> => null);
+type Found = Promise<VerificationJobRecord | null>;
+const getJobByRunIdMock = mock(async (_taskId?: number, _runId?: string): Found => null);
 const getLatestJobMock = mock(async (): Promise<VerificationJobRecord | null> => null);
 
 mock.module('../../../services/workflow/verification-job-store', () => ({
@@ -246,5 +247,54 @@ describe('completed carries the unconfirmed reason and the machine-check verdict
     }));
     const res = JSON.parse(JSON.stringify(await handleRunVerificationStatus(statusCtx('7', 'r9'))));
     expect(Object.keys(res)).not.toContain('machineChecksOk');
+  });
+});
+
+describe('completed carries a prefilled claim template (task 1794)', () => {
+  const measured: VerificationJobRecord = {
+    runId: 'r-t',
+    taskId: 7,
+    status: 'completed',
+    startedAt: '2026-12-08T00:00:00.000Z',
+    ok: true,
+    revision: 'abc123',
+    checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42, details: '' }],
+    acceptanceCriteria: ['a'],
+  };
+  const get = async (record: VerificationJobRecord) => {
+    getJobByRunIdMock.mockImplementation(async () => record);
+    const res = await handleRunVerificationStatus(statusCtx('7', record.runId));
+    return res as { claimTemplate?: string | null };
+  };
+
+  it('completed job returns claimTemplate matching the measured job via runId and latest', async () => {
+    getLatestJobMock.mockImplementation(async () => measured);
+    const byId = (await get(measured)).claimTemplate ?? '';
+    const latest = await handleRunVerificationLatest(latestCtx('7'));
+    expect((latest as { claimTemplate?: string }).claimTemplate).toBe(byId);
+    expect(JSON.parse(byId.split('\n').slice(1, -1).join('\n'))).toMatchObject({
+      runId: 'r-t',
+      sha: 'abc123',
+      tests: { ran: true, failed: 0, passed: 42 },
+      criteria: [{ index: 1, status: '', evidence: '' }],
+    });
+  });
+
+  it('unverifiable returns claimTemplate null; running and failed responses carry no key', async () => {
+    const res = await get({ ...measured, ok: false, unverifiable: true });
+    expect(res).toMatchObject({ claimTemplate: null, claimTemplateReason: 'unverifiable' });
+    for (const status of ['running', 'failed', 'interrupted'] as const)
+      expect(Object.keys(await get({ ...measured, status }))).not.toContain('claimTemplate');
+  });
+
+  it('reused job resolves criteria from the earlier run', async () => {
+    getJobByRunIdMock.mockImplementation(async (_taskId, runId) =>
+      runId === 'r-new'
+        ? { ...measured, runId, acceptanceCriteria: undefined, reusedFromRunId: 'r-t' }
+        : measured,
+    );
+    const res = await handleRunVerificationStatus(statusCtx('7', 'r-new'));
+    expect((res as { claimTemplate?: string }).claimTemplate).toContain('"runId": "r-new"');
+    expect(getJobByRunIdMock).toHaveBeenLastCalledWith(7, 'r-t');
   });
 });

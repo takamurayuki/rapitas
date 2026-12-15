@@ -222,6 +222,14 @@ describe('useDeveloperMode - restoreExecutionState executionResult.success', () 
           sessionMode: 'workflow-verifier',
           taskStatus: 'done',
           workflowStatus: 'completed',
+          executionId: 9,
+          verifyCompletion: {
+            executionId: 9,
+            state: 'done',
+            live: false,
+            readable: true,
+            stop: null,
+          },
         }),
       ),
     );
@@ -234,5 +242,32 @@ describe('useDeveloperMode - restoreExecutionState executionResult.success', () 
 
     expect(result.current.executionResult?.success).toBe(true);
     expect(result.current.executionStatus).toBe('completed');
+  });
+
+  it('restoring a checking verifier is not completed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockStatusResponse({
+          executionStatus: 'completed',
+          executionId: 9,
+          sessionMode: 'workflow-verifier',
+          taskStatus: 'done',
+          workflowStatus: 'completed',
+          output: '[Result: completed (12.0s)]\n',
+        }),
+      ),
+    );
+
+    const { result } = renderHook(() => useDeveloperMode(204));
+
+    await waitFor(() => {
+      expect(result.current.isRestoringState).toBe(false);
+    });
+
+    expect(result.current.executionResult?.success).toBeUndefined();
+    expect(result.current.executionStatus).toBe('running');
+    expect(result.current.executionResult?.output).toContain('[VerifyStage] verifier-run exec=9');
+    expect(useExecutionStateStore.getState().getExecutingTaskStatus(204)).toBeNull();
   });
 });

@@ -23,6 +23,7 @@ import type { Provider } from '../ai/model-discovery';
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import type { PhaseProviders } from './phase-providers';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 
 const log = createLogger('role-provider-resolver');
 
@@ -78,18 +79,16 @@ export async function resolveRoleProviderPreferences(
  * exclusion, falling back to whatever the preference dictates.
  */
 async function getUpstreamProvider(taskId: number): Promise<Provider | null> {
-  const recent = await prisma.agentExecution.findFirst({
-    where: {
-      ...NOT_REVIEW_COST_ROW,
-      session: {
-        config: { taskId },
-      },
-      status: 'completed',
-      modelName: { not: null },
-    },
-    select: { modelName: true },
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  if (!ofTask) return null;
+  // The status test runs here: with it SQLite picked the status index.
+  const rows = await prisma.agentExecution.findMany({
+    where: { ...NOT_REVIEW_COST_ROW, ...ofTask, modelName: { not: null } },
+    select: { modelName: true, status: true },
     orderBy: { completedAt: 'desc' },
   });
+  const recent = rows.find((row) => row.status === 'completed');
   if (!recent?.modelName) return null;
   return inferProviderFromModelId(recent.modelName);
 }

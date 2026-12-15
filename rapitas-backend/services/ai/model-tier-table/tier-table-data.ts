@@ -11,46 +11,20 @@
  * changes only through an approved table update (追補3). Do not "correct" a
  * tier here from a benchmark or a news article.
  */
-import type { ModelTierEntry, RoleSuitability } from './tier-table-types';
-
-const CHECKED_AT = '2026-11-10';
+import { OPENAI_TIER_ROWS } from './tier-table-data-openai';
+import { ALL_ROLES, CHECKED_AT, ECONOMY_ROLES } from './tier-table-row-presets';
+import type { ModelTierEntry } from './tier-table-types';
 
 const ANTHROPIC_SOURCES = [
   'https://platform.claude.com/docs/en/about-claude/models/overview',
   'https://platform.claude.com/docs/en/about-claude/pricing',
 ] as const;
 
-const openAiSources = (modelId: string): readonly string[] => [
-  'https://platform.openai.com/docs/models',
-  `https://developers.openai.com/api/docs/models/${modelId}`,
-  'https://developers.openai.com/api/docs/pricing',
-  'https://developers.openai.com/codex/models',
-];
-
 const googleSources = (modelId: string): readonly string[] => [
   'https://ai.google.dev/gemini-api/docs/models',
   `https://ai.google.dev/gemini-api/docs/models/${modelId}`,
   'https://ai.google.dev/gemini-api/docs/pricing',
 ];
-
-/** Premium and standard rows may fill every role. */
-const ALL_ROLES: RoleSuitability = {
-  execute: true,
-  review: true,
-  orchestrate: true,
-  research: true,
-};
-
-/**
- * Economy rows never judge someone else's work: a reviewer must be at least
- * as capable as the usual implementer, and economy sits below it.
- */
-const ECONOMY_ROLES: RoleSuitability = {
-  execute: true,
-  review: false,
-  orchestrate: false,
-  research: true,
-};
 
 /**
  * NOTE: The Claude Code CLI aliases (opus / sonnet / haiku) resolve on the
@@ -142,100 +116,7 @@ export const MODEL_TIER_TABLE: readonly ModelTierEntry[] = [
     sources: ANTHROPIC_SOURCES,
     unverified: [CLI_ALIAS_UNVERIFIED],
   },
-  {
-    modelId: 'gpt-6-astra',
-    aliases: [],
-    cliAlias: null,
-    codexCliModel: 'gpt-6-astra',
-    displayName: 'GPT-6 Astra',
-    vendor: 'openai',
-    tier: 'premium',
-    price: { input: 10, output: 50 },
-    contextTokens: 1_050_000,
-    speed: 'Fast',
-    roles: ALL_ROLES,
-    notes:
-      'OpenAI の旗艦（「Our most capable model for the most demanding work」）。Codex では `codex -m gpt-6-astra`。',
-    status: 'current',
-    checkedAt: CHECKED_AT,
-    sources: openAiSources('gpt-6-astra'),
-    unverified: [],
-  },
-  {
-    modelId: 'gpt-6.1-sol',
-    aliases: [],
-    cliAlias: null,
-    codexCliModel: 'gpt-6.1-sol',
-    displayName: 'GPT-6.1 Sol',
-    vendor: 'openai',
-    tier: 'standard',
-    price: { input: 2, output: 10 },
-    contextTokens: 1_050_000,
-    speed: 'Fast',
-    roles: ALL_ROLES,
-    notes:
-      '「Near-Astra performance for complex work at a lower cost」。Codex の推奨既定（config.toml の例）で、Codex の既定コンテキストは 500,000。',
-    status: 'current',
-    checkedAt: CHECKED_AT,
-    sources: openAiSources('gpt-6.1-sol'),
-    unverified: [],
-  },
-  {
-    modelId: 'gpt-6.1-terra',
-    aliases: [],
-    cliAlias: null,
-    codexCliModel: 'gpt-6.1-terra',
-    displayName: 'GPT-6.1 Terra',
-    vendor: 'openai',
-    tier: 'economy',
-    price: { input: 1, output: 5 },
-    contextTokens: 1_050_000,
-    speed: 'Fast',
-    roles: ECONOMY_ROLES,
-    notes:
-      '「A fast, efficient model for visual reasoning, precise computer use, and clear, natural writing」。コーディング向けとは案内されていない。Codex CLI 0.159.0 以降。',
-    status: 'current',
-    checkedAt: CHECKED_AT,
-    sources: openAiSources('gpt-6.1-terra'),
-    unverified: [],
-  },
-  {
-    modelId: 'gpt-6-luna',
-    aliases: [],
-    cliAlias: null,
-    codexCliModel: 'gpt-6-luna',
-    displayName: 'GPT-6 Luna',
-    vendor: 'openai',
-    tier: 'economy',
-    price: { input: 0.1, output: 0.5 },
-    contextTokens: 1_050_000,
-    speed: 'Fast',
-    roles: ECONOMY_ROLES,
-    notes: '「Our most efficient model for focused, high-volume tasks」。',
-    status: 'current',
-    checkedAt: CHECKED_AT,
-    sources: openAiSources('gpt-6-luna'),
-    unverified: [],
-  },
-  {
-    modelId: 'gpt-5.3-codex',
-    aliases: [],
-    cliAlias: null,
-    codexCliModel: null,
-    displayName: 'GPT-5.3-Codex',
-    vendor: 'openai',
-    tier: 'standard',
-    price: { input: 1.75, output: 14 },
-    contextTokens: 400_000,
-    speed: 'Medium',
-    roles: { execute: true, review: false, orchestrate: false, research: false },
-    notes:
-      '公式で Deprecated（ChatGPT サインインの Codex では非推奨、API キー経由は利用可）。分類用に残し、席には置かない。',
-    status: 'deprecated',
-    checkedAt: CHECKED_AT,
-    sources: openAiSources('gpt-5.3-codex'),
-    unverified: [],
-  },
+  ...OPENAI_TIER_ROWS,
   {
     modelId: 'gemini-4-argon',
     aliases: [],

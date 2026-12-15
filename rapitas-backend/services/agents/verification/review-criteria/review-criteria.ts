@@ -205,7 +205,9 @@ export function renderPerspectiveList(language: 'ja' | 'en'): string {
  */
 export function renderScenarioTable(rows: readonly ScenarioRow[]): string {
   if (rows.length === 0) return '';
-  const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').slice(0, 120);
+  // Cut before escaping so the cap never splits an escape sequence.
+  const esc = (s: string) =>
+    s.replace(/\r?\n/g, ' ').slice(0, 120).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
   return [
     '| 場面ID | 受入条件 | 観点 |',
     '| --- | --- | --- |',

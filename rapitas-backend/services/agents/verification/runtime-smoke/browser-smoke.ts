@@ -13,6 +13,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { createLogger } from '../../../../config/logger';
 import { spawnPlaywrightWorker } from './playwright-worker-client';
+import { recordTimedOutWait } from '../command-evidence';
 
 const log = createLogger('runtime-smoke:browser');
 
@@ -45,6 +46,8 @@ export interface SmokeRunResult {
 const NAV_TIMEOUT_MS = 25_000;
 /** Post-load settle time so async errors surface. */
 const SETTLE_MS = 2_000;
+/** Playwright's own page limit, or the worker call limit. */
+const PAGE_TIMEOUT_RE = /Timeout \d+ms exceeded|timed out after \d+ms/;
 
 /**
  * Run the browser smoke pass over the given paths.
@@ -114,6 +117,12 @@ export async function runBrowserSmoke(
     }
   } finally {
     await worker.close();
+  }
+
+  for (const finding of findings) {
+    if (finding.navigationError && PAGE_TIMEOUT_RE.test(finding.navigationError)) {
+      recordTimedOutWait(`browser check ${baseUrl}${finding.path}`);
+    }
   }
 
   log.info(

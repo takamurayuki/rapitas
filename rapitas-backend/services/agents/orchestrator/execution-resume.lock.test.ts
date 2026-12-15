@@ -122,6 +122,15 @@ mock.module('./execution-helpers', () => ({
   extractIdeaMarkers: () => [],
 }));
 
+const startHeartbeatMock = mock(async (..._args: unknown[]) => {});
+const stopHeartbeatMock = mock((..._args: unknown[]) => {});
+mock.module('./execution-heartbeat', () => ({
+  startExecutionHeartbeat: startHeartbeatMock,
+  stopExecutionHeartbeat: stopHeartbeatMock,
+  HEARTBEAT_INTERVAL_MS: 15_000,
+  LEASE_STALE_MS: 90_000,
+}));
+
 // ── 動的 import（全 mock.module 宣言後） ──────────────────────────────────────
 
 const { resumeInterruptedExecution, ResumeLockConflictError } = await import('./execution-resume');
@@ -233,6 +242,8 @@ beforeEach(() => {
   saveExecutionResultMock.mockClear();
   emitResultEventMock.mockClear();
   handleExecutionErrorMock.mockClear();
+  startHeartbeatMock.mockClear();
+  stopHeartbeatMock.mockClear();
   releaseTaskExecutionLock(TASK_ID);
 });
 
@@ -269,6 +280,40 @@ describe('resumeInterruptedExecution() — task-execution-lock', () => {
     await expect(resumeInterruptedExecution(ctx, 10)).rejects.toThrow();
 
     expect(prisma.agentExecution.updateMany).not.toHaveBeenCalled();
+  });
+
+  test('ロック競合時は heartbeat を開始しない', async () => {
+    const { ctx } = makeCtx(makeExecutionRecord());
+    acquireTaskExecutionLock(TASK_ID, 60_000);
+
+    await expect(resumeInterruptedExecution(ctx, 10)).rejects.toThrow();
+
+    expect(startHeartbeatMock).not.toHaveBeenCalled();
+  });
+
+  test('正常系は resumed で heartbeat を開始して止める', async () => {
+    const { ctx } = makeCtx(makeExecutionRecord());
+
+    await resumeInterruptedExecution(ctx, 10);
+
+    expect(startHeartbeatMock.mock.calls[0]?.slice(1)).toEqual([10, { resumed: true }]);
+    expect(stopHeartbeatMock).toHaveBeenCalledWith(10);
+  });
+
+  test('agent が失敗しても heartbeat を止める', async () => {
+    createAgentMock.mockImplementationOnce((config: { type: string; name: string }) => ({
+      id: 'agent-fail',
+      type: config.type,
+      name: config.name,
+      execute: mock(async () => {
+        throw new Error('agent crashed');
+      }),
+    }));
+    const { ctx } = makeCtx(makeExecutionRecord());
+
+    await expect(resumeInterruptedExecution(ctx, 10)).rejects.toThrow('agent crashed');
+
+    expect(stopHeartbeatMock).toHaveBeenCalledWith(10);
   });
 
   test('正常系の resume 完了後、ロックは解放される', async () => {

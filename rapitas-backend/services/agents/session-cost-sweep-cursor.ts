@@ -17,6 +17,10 @@ import { dirname, join } from 'path';
 export interface SweepCursorStore {
   read(): number;
   write(cursor: number): void;
+  /** When the last whole lap finished (epoch ms), or 0 when never. */
+  completedAt(): number;
+  /** Record that a whole lap finished at `at` (epoch ms). */
+  markCompleted(at: number): void;
 }
 
 /** A finite, non-negative integer id; anything else restarts the ring at 0. */
@@ -40,22 +44,26 @@ export function createFileSweepCursorStore(file?: string): SweepCursorStore {
       process.env.RAPITAS_DATA_DIR?.trim() || join(homedir(), '.rapitas'),
       '.session-cost-sweep-cursor',
     );
+  const readNumber = (p: string) => {
+    try {
+      return asCursor(Number(readFileSync(p, 'utf8').trim()));
+    } catch {
+      return 0;
+    }
+  };
+  const writeNumber = (p: string, n: number) => {
+    try {
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, String(asCursor(n)));
+    } catch {
+      // Losing the position only repeats some sessions on the next boot.
+    }
+  };
   return {
-    read() {
-      try {
-        return asCursor(Number(readFileSync(path(), 'utf8').trim()));
-      } catch {
-        return 0;
-      }
-    },
-    write(cursor) {
-      try {
-        mkdirSync(dirname(path()), { recursive: true });
-        writeFileSync(path(), String(asCursor(cursor)));
-      } catch {
-        // Losing the position only repeats some sessions on the next boot.
-      }
-    },
+    read: () => readNumber(path()),
+    write: (cursor) => writeNumber(path(), cursor),
+    completedAt: () => readNumber(`${path()}-done`),
+    markCompleted: (at) => writeNumber(`${path()}-done`, at),
   };
 }
 
@@ -67,10 +75,15 @@ export function createFileSweepCursorStore(file?: string): SweepCursorStore {
  */
 export function createMemorySweepCursorStore(initial = 0): SweepCursorStore {
   let cursor = asCursor(initial);
+  let doneAt = 0;
   return {
     read: () => cursor,
     write: (c) => {
       cursor = asCursor(c);
+    },
+    completedAt: () => doneAt,
+    markCompleted: (at) => {
+      doneAt = asCursor(at);
     },
   };
 }

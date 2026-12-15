@@ -82,7 +82,15 @@ mixin _RapiDraftOps on _RapiChatBase {
     }
   }
 
+  /// 利用者の「破棄」。作成前のカードを下げるので、提案の断りとして記録する。
   void discardDraft() {
+    final id = proposalIdOf(state.draft);
+    if (id != null) notifyProposal(ref.read(assistantServiceProvider), id, 'declined');
+    _clearDraft();
+  }
+
+  /// 下書きの片付け。断りではない（作成後の後始末にも使う）。
+  void _clearDraft() {
     state = state.copyWith(
       messages: state.messages.where((m) => !m.draftSlot).toList(),
       draft: null,
@@ -117,7 +125,14 @@ mixin _RapiDraftOps on _RapiChatBase {
           );
       ref.invalidate(taskListProvider);
       // 作成中に別の下書きへ置き換わっていたら、そちらは消さない
-      if (identical(state.draft, draft)) discardDraft();
+      final proposalId = proposalIdOf(draft);
+      final taskId = int.tryParse('$id');
+      // 作成後の消去は断りに数えない。採用として伝え、書き換えの有無はサーバーが判定する
+      if (proposalId != null && taskId != null) {
+        notifyProposal(ref.read(assistantServiceProvider), proposalId, 'adopted',
+            taskIds: [taskId]);
+      }
+      if (identical(state.draft, draft)) _clearDraft();
       _system('「$title」を起票しました', taskId: id);
     } catch (_) {
       _system('起票に失敗しました。もう一度試してください。');

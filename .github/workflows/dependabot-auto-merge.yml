@@ -1,0 +1,62 @@
+# Merges Dependabot patch and minor pull requests into develop once every blocking
+# check is green. Without it nobody handled them: the open-pull-request limit
+# filled up and no further update was proposed (2026-12-04, task 1758).
+#
+# NOT merged: semver-major or unreadable updates, anything aimed at main (a
+# person is warned instead), commits that are not Dependabot's verified ones, and
+# changes beyond manifests, lockfiles and action references. The rules are in
+# scripts/github/dependabot-merge-judgment.cjs.
+#
+# NOTE: pull_request, not pull_request_target or schedule: dependabot/fetch-metadata
+# needs the pull_request payload, and only the base commit is checked out.
+# NOTE: A merge made with GITHUB_TOKEN does not start push workflows.
+name: Dependabot Auto Merge
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Merge Dependabot update
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # The runner waits up to 105 minutes for the other checks.
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      # Rules that silently allowed everything would merge unreviewed code.
+      - name: Test the merge rules
+        run: node --test scripts/github/dependabot-merge-judgment.test.cjs scripts/github/dependabot-auto-merge.test.cjs
+
+      - name: Read Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2.5.0
+
+      - name: Merge when every condition holds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UPDATED_DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: node scripts/github/dependabot-auto-merge.cjs

@@ -54,8 +54,15 @@ model Note {
   source      String   @default("manual")
   /// JSON provenance, e.g. {"taskId":1,"fileType":"verify","sha256":"…","generatedAt":"…"}
   sourceRef   String?
+  /// Server-only (nav78 §3.2). True once a person's move — or a theme /
+  /// category / folder delete that sent the note to 未分類 — overrode where
+  /// the note sits; the automatic folder organizer never moves it again.
+  /// Never accepted from a client write.
+  organizeExempt Boolean @default(false)
 
   taskLinks  NoteTaskLink[]
+  autoOrganization  NoteAutoOrganization?
+  organizeCarryover NoteOrganizeCarryover?
   theme      Theme?      @relation(fields: [themeId], references: [id], onDelete: SetNull)
   category   Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   folder     NoteFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
@@ -70,8 +77,11 @@ model Note {
   @@index([sourceTaskId])
 }
 
-// A memo folder (design §2.3, Q3: one level). Only people create these; no
-// automatic path ever places a note in one. Same-name folders are refused in
+// A memo folder (design §2.3, Q3: one level). People create these, and so
+// does the automatic folder organizer (nav78 §3), through the same
+// createNoteFolder path. The organizer is the only automatic path that places
+// a note in a folder, and only a note with no task behind it (§3.1); what it
+// placed is recorded in NoteAutoOrganization. Same-name folders are refused in
 // the service layer, not by a unique index, because rows with a NULL
 // workspaceId never collide in one (the RapiChatSpace.clientKey reasoning).
 model NoteFolder {
@@ -125,6 +135,84 @@ model NoteMigrationMarker {
   detail      String?
 
   @@index([workspaceId])
+}
+
+// What the automatic folder organizer placed (nav78 §3.2). The record is the
+// source of truth for "the organizer put this note here": a note in a folder
+// is the organizer's to move only while this row exists and names that same
+// folder. Every person's move (and a folder / theme / category delete) drops
+// the row in the same transaction as the move.
+model NoteAutoOrganization {
+  /// The note this record is about. One row per note.
+  noteId        String   @id
+  /// Owning workspace; NULL = the default one.
+  workspaceId   Int?
+  /// The folder the organizer placed the note in.
+  folderId      Int
+  /// True when the organizer created that folder for this note's group.
+  folderCreated Boolean  @default(false)
+  /// The run that made this placement (see NoteOrganizeRun).
+  runId         Int
+  organizedAt   DateTime @default(now())
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([folderId])
+}
+
+// One row per run of the automatic folder organizer (nav78 §3.5): the last
+// result the notes screen shows, and the failure summary. No note content.
+model NoteOrganizeRun {
+  id              Int       @id @default(autoincrement())
+  /// Owning workspace; NULL = the default one.
+  workspaceId     Int?
+  /// 'manual' or 'scheduled'.
+  trigger         String
+  /// 'running' | 'succeeded' | 'partial' | 'failed'.
+  status          String    @default("running")
+  movedCount      Int       @default(0)
+  createdFolders  Int       @default(0)
+  /// Moves not written because a condition no longer held at write time.
+  skippedCount    Int       @default(0)
+  /// Moves that threw.
+  failedCount     Int       @default(0)
+  /// Notes left for a later run; always the sum of deferredReasons.
+  deferredCount   Int       @default(0)
+  /// JSON object: carry-over reason -> note count. Keys are the fixed reasons.
+  deferredReasons String    @default("{}")
+  /// Short failure summary (error kinds and counts); no note content.
+  errorSummary    String?
+  startedAt       DateTime  @default(now())
+  finishedAt      DateTime?
+
+  @@index([workspaceId, trigger, startedAt])
+}
+
+// Per-note carry-over of the organizer (nav78 §3.5): the destination of a
+// split group's remainder and the note's write-failure history. Not a scan
+// cursor. Every run re-validates every row before it plans.
+model NoteOrganizeCarryover {
+  /// The note this row is about. One row per note.
+  noteId          String    @id
+  /// Owning workspace; NULL = the default one.
+  workspaceId     Int?
+  /// Destination folder of a split group's remainder; NULL when the row only keeps failure history.
+  folderId        Int?
+  /// Seed note of that group; the continuation is re-checked against it.
+  seedNoteId      String?
+  /// Consecutive runs in which this note's move threw, or (as a new group's seed) was skipped because updateMany matched 0 rows.
+  failCount       Int       @default(0)
+  lastFailedAt    DateTime?
+  /// The note's version mark (version, or updatedAt when version is NULL) when failCount was last raised.
+  failedAtVersion String?
+  /// The run that last wrote this row.
+  runId           Int
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([folderId])
 }
 
 // A note attached to a task.

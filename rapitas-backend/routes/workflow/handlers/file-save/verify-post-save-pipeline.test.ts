@@ -28,7 +28,9 @@ import {
   live,
   params,
   recordTransitionMock,
+  reliefMock,
   resetPipelineDoubles,
+  resolution,
   reviewMock,
   runVerifyPostSaveAutomation,
   stages,
@@ -69,6 +71,7 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     // Registered synchronously, before the gate has even resolved — this is
     // the window in which task 658 was wrongly judged stuck.
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
+    await tick();
     expect(gateMock).toHaveBeenCalledTimes(1);
     expect(reviewMock).not.toHaveBeenCalled();
 
@@ -263,6 +266,7 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     const run = runVerifyPostSaveAutomation(params(taskId));
     expect(hasVerifyCompletionInFlight(taskId)).toBe(true);
 
+    await tick(); // the gate must be awaiting its stage before the stage rejects
     stages.gate.reject(new Error('gate threw'));
     await expect(run).rejects.toThrow('gate threw');
     await tick();
@@ -273,6 +277,30 @@ describe('runVerifyPostSaveAutomation — in-flight は完了ゲート〜commit/
     expect(recordTransitionMock.mock.calls.map((c) => c[0].cause)).toEqual([
       'verify_review_aborted',
     ]);
+  });
+
+  test('差分審査中の override では書かない: 審査前に読んだ解消記録を両方の照会へ渡す（task 1845）', async () => {
+    resolution.resolvedId = 3;
+    const run = runVerifyPostSaveAutomation(params(609));
+    await tick();
+    stages.gate.resolve(GATE_OPEN);
+    await tick();
+    resolution.resolvedId = 8; // a person overrides while the jury deliberates
+    stages.review.resolve({
+      newStatus: 'verify_done',
+      verifyGateBlocked: false,
+      staleVerifyRequest: false,
+    });
+    await tick();
+    stages.commitPr.resolve({
+      newStatus: 'completed',
+      taskMarkedDone: true,
+      autoCommitPRResult: {},
+    });
+    await run;
+    const atStart = { baseline: { readable: true, resolvedId: 3, action: null } };
+    expect(gateMock.mock.calls[0][0]).toMatchObject(atStart);
+    expect(reliefMock.mock.calls[0][0]).toMatchObject(atStart);
   });
 
   test('verify 以外の保存 / verify_done 以外の遷移では段階を呼ばず登録もしない', async () => {

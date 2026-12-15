@@ -7,6 +7,7 @@
  */
 import { prisma } from '../../../config/database';
 import { resolveAcceptanceCriteria } from '../../agents/verification/acceptance-self-check';
+import { readReportBody } from '../report-deliverable/report-body';
 import type { CriticContext } from './phase-critic.input';
 import type { CriticPhase } from './phase-critic-types';
 
@@ -14,8 +15,8 @@ import type { CriticPhase } from './phase-critic-types';
  * Collect best-effort grounding for the critic: the task's title/description,
  * its acceptance criteria (task 911 — previously never sent, so the gate had
  * no way to see requirements the artifact failed to address), the prior-phase
- * document (research.md when critiquing a plan), and the reasons of this
- * phase's previous critic rejection. Every lookup fails open — a DB hiccup
+ * document (research.md when critiquing a plan), the saved report body (plan
+ * only, task 1868), and the reasons of this phase's previous critic rejection. Every lookup fails open — a DB hiccup
  * degrades to the old artifact-only critique instead of blocking.
  *
  * @param taskId - Task being critiqued. / 対象タスク
@@ -48,6 +49,7 @@ export async function gatherCriticContext(
       });
       referenceArtifact = research?.content || undefined;
     }
+    const reportBody = phase === 'plan' ? ((await readReportBody(taskId)) ?? undefined) : undefined;
 
     let priorReasons: string[] | undefined;
     const last = await prisma.workflowTransition.findFirst({
@@ -69,6 +71,7 @@ export async function gatherCriticContext(
     if (
       !taskBrief &&
       !referenceArtifact &&
+      !reportBody &&
       !priorReasons?.length &&
       acceptanceCriteria.length === 0
     )
@@ -76,6 +79,7 @@ export async function gatherCriticContext(
     return {
       taskBrief,
       referenceArtifact,
+      reportBody,
       priorReasons,
       acceptanceCriteria: acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
     };

@@ -37,6 +37,7 @@ import {
 } from './auto-run-progress.utils';
 import { FilterScopeLabel, ShowFilterButton, type FilterScope } from './HomeFilterSummary';
 import { HOME_CARD_FRAME } from './home-card-frame';
+import VerifyStageNotice from '@/components/workflow/VerifyStageNotice';
 import { AutoRunPhaseSteps } from './AutoRunPhaseSteps';
 import { AutoRunTaskSelect } from './AutoRunTaskSelect';
 import { useAutoRunTaskSelection } from './useAutoRunTaskSelection';
@@ -134,6 +135,8 @@ export function AutoRunProgressStrip({
           workflowStatus: otherStatus?.workflowStatus ?? null,
           workflowMode: otherStatus?.workflowMode ?? null,
           verifyReview: other.verifyReview,
+          verifyStop: other.verifyStop,
+          postVerify: other.postVerify,
         }
       : currentTask;
   // 未取得は実際の workflowStatus=null（調査中）と区別する。
@@ -144,7 +147,12 @@ export function AutoRunProgressStrip({
           waitingFor: null,
         }
       : shown
-        ? progressFromWorkflowStatus(shown.workflowStatus, shown.workflowMode, shown.verifyReview)
+        ? progressFromWorkflowStatus(
+            shown.workflowStatus,
+            shown.workflowMode,
+            shown.verifyReview,
+            shown.postVerify,
+          )
         : null;
 
   // "検証 → 実装": the phase the latest send-back left and the one it redoes.
@@ -207,6 +215,7 @@ export function AutoRunProgressStrip({
           )}
 
           <AutoRunPhaseSteps view={view} />
+          <VerifyStageNotice stop={shown.verifyStop} />
 
           {!showSelect && currentTask.companions && currentTask.companions.length > 0 && (
             // Task 1552: other tasks of the theme run alongside the head. No new

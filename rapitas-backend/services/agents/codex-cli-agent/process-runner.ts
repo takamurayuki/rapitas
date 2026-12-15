@@ -62,6 +62,8 @@ export type ProcessRunnerState = {
   turnFailureMessage: string | null;
   activeCodexCommands: Map<string, { command: string; startedAt: number }>;
   seenAgentMessageIds: Set<string>;
+  /** When the running turn started (epoch ms); undefined between turns. */
+  codexTurnStartedAt?: number;
   /** Summed turn.completed usage; undefined until the first turn reports one. */
   codexUsage?: CodexUsageTotals;
 };

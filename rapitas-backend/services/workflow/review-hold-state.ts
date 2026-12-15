@@ -11,7 +11,6 @@
  */
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
-import { recordTransition } from './transition-recorder';
 import type { ReviewFinding } from '../agents/verification/review-findings';
 import type { ReviewHoldReason } from '../agents/verification/jury-seat-types';
 import { appendHoldEvent, parseHoldMetadata, type OverrideTarget } from './review-hold-records';
@@ -62,6 +61,22 @@ export type ReviewHoldProbe =
   | { state: 'clear' }
   | { state: 'unknown' };
 
+// A Record so a new ReviewHoldReason cannot be added without being listed here.
+const KNOWN_HOLD_REASONS: Record<ReviewHoldReason, true> = {
+  jury_unavailable_high_risk: true,
+  unresolved_dispute: true,
+  ineligible_verifier: true,
+  jury_wait_unresolved_findings: true,
+  jury_wait_expired: true,
+};
+
+function readHoldReason(value: unknown): ReviewHoldReason {
+  return typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(KNOWN_HOLD_REASONS, value)
+    ? (value as ReviewHoldReason)
+    : 'jury_unavailable_high_risk';
+}
+
 function isHeldStatus(s: string | null | undefined): s is HeldWorkflowStatus {
   return s === 'in_progress' || s === 'verify_done';
 }
@@ -89,10 +104,7 @@ export async function probeReviewHold(taskId: number): Promise<ReviewHoldProbe> 
     });
     const m = parseHoldMetadata(row?.metadata);
     const hold: ReviewHoldDetails = {
-      reason:
-        m.holdReason === 'unresolved_dispute' || m.holdReason === 'ineligible_verifier'
-          ? m.holdReason
-          : 'jury_unavailable_high_risk',
+      reason: readHoldReason(m.holdReason),
       detail: typeof m.detail === 'string' ? m.detail : '',
       findings: Array.isArray(m.findings) ? (m.findings as ReviewFinding[]) : [],
       ...(typeof m.severity === 'number' ? { severity: m.severity } : {}),
@@ -121,8 +133,10 @@ export async function readReviewHold(taskId: number): Promise<ReviewHoldDetails 
 /**
  * Clear the review hold (CAS on the hold itself) and record who resolved it
  * and how. Only the review hold is cleared — a different halt is untouched.
- * An override of a hold at `in_progress` moves the task to `verify_done` in
- * the same transaction and records {@link REVIEW_OVERRIDE_ADVANCED_CAUSE}.
+ * The release and the resolution record share one transaction; when the record
+ * cannot be written the hold stays. An override of a hold at `in_progress` also
+ * moves the task to `verify_done` there and records
+ * {@link REVIEW_OVERRIDE_ADVANCED_CAUSE}.
  *
  * @param p.taskId - Held task / 保留中のタスク
  * @param p.action - accept | override / 解消操作
@@ -144,49 +158,53 @@ export async function clearReviewHold(p: {
   const advance = p.action === 'override' && heldAt === 'in_progress';
   const where = { id: p.taskId, workflowStatus: heldAt, haltReason: REVIEW_HOLD_HALT_REASON };
   const release = { haltReason: null, haltedAt: null, resumeCondition: null };
-  const write = advance
-    ? prisma.$transaction(async (tx) => {
-        const changed = await tx.task.updateMany({
-          where,
-          data: { ...release, workflowStatus: 'verify_done' },
-        });
-        if (changed.count === 1) {
-          await tx.workflowTransition.create({
-            data: {
-              taskId: p.taskId,
-              fromStatus: heldAt,
-              toStatus: 'verify_done',
-              actor: 'user',
-              cause: REVIEW_OVERRIDE_ADVANCED_CAUSE,
-              phase: 'verify',
-              metadata: JSON.stringify({ resolvedBy: p.resolvedBy, holdReason: p.hold.reason }),
-            },
-          });
-        }
-        return changed;
-      })
-    : prisma.task.updateMany({ where, data: release });
-  const cleared = await write.catch((err: unknown) => {
-    log.warn({ err, taskId: p.taskId }, '[review-hold] Clear write failed');
-    return { count: 0 };
-  });
-  if (cleared.count === 0) return false;
   const toStatus = advance ? 'verify_done' : heldAt;
-  await recordTransition({
+  const resolution = (cause: string, from: string, metadata: Record<string, unknown>) => ({
     taskId: p.taskId,
-    fromStatus: toStatus,
+    fromStatus: from,
     toStatus,
     actor: 'user',
-    cause: REVIEW_HOLD_RESOLVED_CAUSE,
+    cause,
     phase: 'verify',
-    metadata: {
-      action: p.action,
-      resolvedBy: p.resolvedBy,
-      holdReason: p.hold.reason,
-      ...(p.note ? { note: p.note } : {}),
-      ...(p.target ? { binding: p.target } : {}),
-    },
-  }).catch(() => {});
+    metadata: JSON.stringify(metadata),
+  });
+  // NOTE: The release and its resolution record commit together (task 1845):
+  // an eligibility inquiry detects a release by that record's id, so a release
+  // without one would let a stale inquiry park the task again.
+  const cleared = await prisma
+    .$transaction(
+      async (tx) => {
+        const changed = await tx.task.updateMany({
+          where,
+          data: advance ? { ...release, workflowStatus: 'verify_done' } : release,
+        });
+        if (changed.count !== 1) return changed;
+        if (advance) {
+          await tx.workflowTransition.create({
+            data: resolution(REVIEW_OVERRIDE_ADVANCED_CAUSE, heldAt, {
+              resolvedBy: p.resolvedBy,
+              holdReason: p.hold.reason,
+            }),
+          });
+        }
+        await tx.workflowTransition.create({
+          data: resolution(REVIEW_HOLD_RESOLVED_CAUSE, toStatus, {
+            action: p.action,
+            resolvedBy: p.resolvedBy,
+            holdReason: p.hold.reason,
+            ...(p.note ? { note: p.note } : {}),
+            ...(p.target ? { binding: p.target } : {}),
+          }),
+        });
+        return changed;
+      },
+      { isolationLevel: 'Serializable' },
+    )
+    .catch((err: unknown) => {
+      log.warn({ err, taskId: p.taskId }, '[review-hold] Clear write failed');
+      return { count: 0 };
+    });
+  if (cleared.count === 0) return false;
   await appendHoldEvent('review_hold_resolved', p.taskId, {
     action: p.action,
     resolvedBy: p.resolvedBy,

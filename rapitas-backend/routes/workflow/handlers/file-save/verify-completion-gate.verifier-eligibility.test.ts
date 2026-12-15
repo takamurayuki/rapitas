@@ -12,6 +12,7 @@
  *  - 競合解消タスク（既存 PR あり）でも判定を通す。
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { tmpdir } from 'node:os';
 
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
@@ -23,7 +24,7 @@ let taskRow: { title: string; githubPrId: number | null } = {
 mock.module('../../../../config', () => ({
   prisma: {
     task: { findUnique: async () => taskRow },
-    agentSession: { findFirst: async () => ({ worktreePath: '/task' }) },
+    agentSession: { findFirst: async () => ({ worktreePath: tmpdir() }) },
   },
 }));
 let verifierModel: string | null = 'claude-opus-5-5';
@@ -32,6 +33,7 @@ let implementerModel = 'claude-opus-5-5';
 let dbDown = false;
 mock.module('../../../../config/database', () => ({
   prisma: {
+    agentSession: { findFirst: async () => ({ worktreePath: tmpdir() }) },
     agentExecution: {
       findFirst: async () => {
         if (dbDown) throw new Error('db down');
@@ -55,6 +57,17 @@ mock.module('../../../../services/workflow/completion-gate', () => ({
 }));
 mock.module('../../../../services/task/task-resolver', () => ({
   resolvePreferredBaseBranch: async () => 'develop',
+}));
+mock.module('../../../../services/workflow/verification-worktree', () => ({
+  isVerificationWorktreeRoot: async () => true,
+}));
+const readWorktreeChanges = mock(async () => ({
+  files: [{ path: 'conflict.ts' }],
+  head: 'a'.repeat(40),
+  branch: 'conflict-task',
+}));
+mock.module('../../../../services/workflow/implementation-summary/worktree-changes', () => ({
+  readWorktreeChanges,
 }));
 const holdForHumanReview = mock(async (_p: Record<string, unknown>) => 'held' as const);
 mock.module('../../../../services/workflow/review-hold', () => ({ holdForHumanReview }));
@@ -132,5 +145,7 @@ test('競合解消タスク（既存 PR あり）でも適格性判定を通す'
   const out = await runVerifyCompletionGate(params);
   expect(out.isConflictResolutionTask).toBe(true);
   expect(out.verifyGateBlocked).toBe(true);
+  expect(out.zeroDiffTarget).toBeUndefined();
+  expect(readWorktreeChanges).toHaveBeenCalledTimes(1);
   expect(holdForHumanReview).toHaveBeenCalledTimes(1);
 });

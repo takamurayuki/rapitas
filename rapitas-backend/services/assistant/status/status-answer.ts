@@ -10,6 +10,9 @@
  * Every section is read on its own: a read that fails marks that section
  * failed and leaves the others, so "取得に失敗しました" and "ありません" are
  * never the same line.
+ *
+ * A numbered question also asks about the task's running agent, which records
+ * the conversation (status-inquiry.ts) — the one write an answer makes.
  */
 import { toBounceItem } from '../../self-improvement/bounce-breakdown';
 import { BOUNCE_NUMERATOR_CAUSES } from './bounce-rate';
@@ -22,6 +25,7 @@ import {
 } from './status-hold';
 import { digestQuestion, questionLines } from './status-questions';
 import { bounces, ci } from './status-answer-metrics';
+import { inquireStatus } from './status-inquiry';
 import {
   CYCLE_LOG_UNAVAILABLE,
   DAY_MS,
@@ -90,6 +94,7 @@ async function oneTask(
   source: StatusSource,
   id: number,
   events: CycleEvent[] | null,
+  question: string,
 ): Promise<StatusSection[]> {
   let found: StatusTask | null = null;
   const head = await section('task', async () => {
@@ -101,6 +106,7 @@ async function oneTask(
   const now = source.now();
   return [
     head,
+    await section('agent', () => inquireStatus(source, { taskId: t.id, question })),
     await section('hold', async () => {
       const report = await describeHolds(source, t, events);
       const notes = [
@@ -173,12 +179,13 @@ async function questions(source: StatusSource): Promise<StatusSection[]> {
  * Answer one status question.
  *
  * @param source - Where to read from / 読み取り元
- * @param route - What the question is about, and the task when it names one / 問いの対象
+ * @param route - What the question is about, the task when it names one, and the
+ *   sentence asked (kept on the inquiry record) / 問いの対象と入力文
  * @returns The answer, section by section / 節ごとの回答
  */
 export async function answerStatus(
   source: StatusSource,
-  route: { focus: StatusFocus; taskId: number | null },
+  route: { focus: StatusFocus; taskId: number | null; question?: string },
 ): Promise<StatusAnswer> {
   const now = source.now();
   const needsLog = route.focus === 'running' || route.focus === 'task';
@@ -189,7 +196,7 @@ export async function answerStatus(
     : [];
   let sections: StatusSection[];
   if (route.focus === 'task' && route.taskId !== null)
-    sections = await oneTask(source, route.taskId, events);
+    sections = await oneTask(source, route.taskId, events, route.question ?? '');
   else if (route.focus === 'questions') sections = await questions(source);
   else if (route.focus === 'bounces') sections = await bounces(source);
   else if (route.focus === 'ci') sections = await ci(source);

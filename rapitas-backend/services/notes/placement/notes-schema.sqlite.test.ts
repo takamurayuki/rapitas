@@ -23,6 +23,8 @@ const NEW_NOTE_COLUMNS = [
   'followsTask',
   'source',
   'sourceRef',
+  // nav78 stage 2 (§3.2): the folder organizer's server-only exempt mark.
+  'organizeExempt',
 ];
 
 function fresh(): Database {

@@ -13,6 +13,7 @@
 
 import { createLogger } from '../../config/logger';
 import { getWorkflowLockTtlMs } from './execution-timeouts';
+import { notifyLockAcquired } from '../workflow/phase-clock-signal';
 import { prisma } from '../../config/database';
 
 const log = createLogger('task-execution-lock');
@@ -117,11 +118,25 @@ export function acquireTaskExecutionLock(
     }
     log.warn(`[TaskExecutionLock] Stale lock released for task ${taskId}`);
   }
-  taskExecutionLocks.set(taskId, {
-    lockedAt: new Date(),
-    expiresAt: Date.now() + ttlMs,
-    owner: Symbol(),
-  });
+  const owner = Symbol();
+  taskExecutionLocks.set(taskId, { lockedAt: new Date(), expiresAt: Date.now() + ttlMs, owner });
+  notifyLockAcquired(taskId, owner);
+  return true;
+}
+
+/**
+ * Push a held lock's expiry out. Only the current, unexpired owner may do it, so a
+ * stopped or replaced run can never revive its lease.
+ *
+ * @param taskId - Locked task / ロック中のタスクID
+ * @param owner - Lease identity captured at acquisition / 取得時の所有者
+ * @param ttlMs - New time-to-live counted from now / 現在からの有効期限
+ * @returns true when the lease was extended / 延長できたか
+ */
+export function extendTaskExecutionLock(taskId: number, owner: symbol, ttlMs: number): boolean {
+  const existing = taskExecutionLocks.get(taskId);
+  if (!existing || existing.owner !== owner || Date.now() >= existing.expiresAt) return false;
+  existing.expiresAt = Math.max(existing.expiresAt, Date.now() + ttlMs);
   return true;
 }
 

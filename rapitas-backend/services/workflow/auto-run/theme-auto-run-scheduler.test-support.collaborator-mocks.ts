@@ -2,7 +2,8 @@
  * theme-auto-run-scheduler.test-support.collaborator-mocks
  *
  * bun:test mock.module() definitions for theme-auto-run-scheduler's
- * data/infrastructure collaborators: prisma (config), task-resolver,
+ * data/infrastructure collaborators: prisma (config, re-exported from
+ * theme-auto-run-scheduler.test-support.prisma-mocks), task-resolver,
  * workflow-queue, workflow-runner, agent-worker-manager, realtime-service,
  * backlog-task-promoter, dev-restart-on-dry, observability, transition-recorder,
  * and stop-task-agents. Split out of theme-auto-run-scheduler.test-support.ts
@@ -14,6 +15,28 @@
  * merge barrier) — see theme-auto-run-scheduler.test-support.decision-mocks.ts.
  */
 import { mock } from 'bun:test';
+import { observeTransitionRows } from './theme-auto-run-scheduler.test-support.prisma-mocks';
+
+// Config/prisma doubles live in their own module (file-size limit); registered on import.
+export {
+  mockLogWarn,
+  mockTaskCount,
+  mockTaskFindMany,
+  mockTaskUpdate,
+  mockTaskFindUnique,
+  mockQueueItemFindMany,
+  mockAgentExecutionFindMany,
+  mockThemeAutoRunUpdateMany,
+  mockThemeAutoRunCount,
+  mockQueueItemFindFirst,
+  mockQueueItemUpdateMany,
+  mockResumeTransition,
+  mockTransitionCount,
+  mockWorkflowFileFindFirst,
+  mockActivityLogCreate,
+  mockUserSettingsFindFirst,
+  mockThemeFindMany,
+} from './theme-auto-run-scheduler.test-support.prisma-mocks';
 
 // ---------------------------------------------------------------------------
 // resume-tenure: only the backend boot time is replaced (default 0 = booted
@@ -27,17 +50,6 @@ mock.module('./resume-tenure', () => ({
 }));
 
 // ---------------------------------------------------------------------------
-// Silent logger (mirrors the shape used elsewhere: info/warn/error/debug)
-// ---------------------------------------------------------------------------
-export const mockLogWarn = mock(() => {});
-const silentLogger = {
-  info: () => {},
-  warn: mockLogWarn,
-  error: () => {},
-  debug: () => {},
-};
-
-// ---------------------------------------------------------------------------
 // event-loop-lag-watchdog mock (task 1040 — advanceTheme section registration)
 // ---------------------------------------------------------------------------
 export const mockMarkEventLoopSectionCalls: string[] = [];
@@ -49,105 +61,6 @@ export const mockMarkEventLoopSection = mock((name: string) => {
 
 mock.module('../../system/event-loop-lag-watchdog', () => ({
   markEventLoopSection: mockMarkEventLoopSection,
-}));
-
-// ---------------------------------------------------------------------------
-// prisma (config) mocks
-// ---------------------------------------------------------------------------
-export const mockTaskCount = mock(() => Promise.resolve(0));
-export const mockTaskFindMany = mock(() => Promise.resolve([] as Array<{ id: number }>));
-export const mockTaskUpdate = mock(() => Promise.resolve({}));
-export const mockTaskFindUnique = mock(() =>
-  Promise.resolve(null as { workflowStatus: string } | null),
-);
-export const mockQueueItemFindMany = mock(() => Promise.resolve([] as Array<{ id: number }>));
-export const mockAgentExecutionFindMany = mock(() => Promise.resolve([] as Array<{ id: number }>));
-export const mockThemeAutoRunUpdateMany = mock(() => Promise.resolve({ count: 0 }));
-export const mockThemeAutoRunCount = mock(() => Promise.resolve(0));
-export const mockQueueItemFindFirst = mock(() =>
-  Promise.resolve(null as { id: number; status: string; errorMessage: string | null } | null),
-);
-export const mockQueueItemUpdateMany = mock(() => Promise.resolve({ count: 0 }));
-/** Counts `actor:'user'` transitions after a failure — the revival check. */
-export const mockResumeTransition = mock(() => Promise.resolve<{ createdAt: Date } | null>(null));
-export const mockTransitionCount = mock(() => Promise.resolve(0));
-/** 承認保留判定の計画読取。既定では計画ファイルなし。 */
-export const mockWorkflowFileFindFirst = mock(() =>
-  Promise.resolve(null as { content: string | null } | null),
-);
-/** Resource-contention gate hold record (task 725) — default unused (gate off in tests). */
-export const mockActivityLogCreate = mock(() => Promise.resolve({}));
-/** UserSettings row for the idle-stop timer (task 784) — null → defaults (60 min armed). */
-export const mockUserSettingsFindFirst = mock(() =>
-  Promise.resolve(
-    null as { idleStopMinutes?: number | null; selfRefillWindowStart?: string | null } | null,
-  ),
-);
-
-/** Theme priorities read by the tick's ordering (task 1543) — [] → every theme is 0. */
-export const mockThemeFindMany = mock((_args: { where: { id: { in: number[] } } }) =>
-  Promise.resolve([] as Array<{ id: number; autoRunPriority: number }>),
-);
-
-const configMock = {
-  prisma: {
-    userSettings: {
-      findFirst: mockUserSettingsFindFirst,
-    },
-    theme: {
-      findMany: mockThemeFindMany,
-    },
-    task: {
-      count: mockTaskCount,
-      findMany: mockTaskFindMany,
-      update: mockTaskUpdate,
-      findUnique: (args: { select?: Record<string, unknown> }) =>
-        args.select?.updatedAt && Object.keys(args.select).length === 1
-          ? Promise.resolve({ updatedAt: new Date(0) })
-          : mockTaskFindUnique(),
-    },
-    themeAutoRun: {
-      updateMany: mockThemeAutoRunUpdateMany,
-      count: mockThemeAutoRunCount,
-    },
-    workflowQueueItem: {
-      findFirst: mockQueueItemFindFirst,
-      findMany: mockQueueItemFindMany,
-      updateMany: mockQueueItemUpdateMany,
-    },
-    agentExecution: {
-      findMany: mockAgentExecutionFindMany,
-    },
-    workflowTransition: {
-      count: mockTransitionCount,
-      findFirst: mockResumeTransition,
-    },
-    workflowFile: {
-      findFirst: mockWorkflowFileFindFirst,
-    },
-    activityLog: {
-      create: mockActivityLogCreate,
-    },
-  },
-  ensureDatabaseConnection: () => Promise.resolve(),
-  getDbProvider: () => 'postgresql',
-  getInsensitiveMode: () => ({}),
-  getProjectRoot: () => '/tmp/rapitas-test',
-  logger: silentLogger,
-  createLogger: () => silentLogger,
-};
-
-mock.module('../../../config', () => configMock);
-// 承認保留ヘルパーの直接importも同じDBモックに接続し、実DBへの読取を防ぐ。
-mock.module('../../../config/database', () => ({
-  prisma: configMock.prisma,
-  ensureDatabaseConnection: configMock.ensureDatabaseConnection,
-}));
-
-mock.module('../../../config/logger', () => ({
-  getBackendLogFilePath: () => '/tmp/rapitas-test/backend.log',
-  logger: silentLogger,
-  createLogger: () => silentLogger,
 }));
 
 // ---------------------------------------------------------------------------
@@ -268,6 +181,7 @@ mock.module('./dev-restart-on-dry', () => ({
 }));
 
 export const mockRecordTransition = mock(() => Promise.resolve());
+observeTransitionRows(mockRecordTransition);
 mock.module('../transition-recorder', () => ({ recordTransition: mockRecordTransition }));
 
 /** Iteration-budget halt decision (task 881) — default within-budget so existing suites are unaffected. */

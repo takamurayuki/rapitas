@@ -17,6 +17,7 @@ import { toJsonString } from '../../../utils/database/db-helpers';
 import { handleResumeCompletion } from '../../../services/agents/orchestrator/resume-completion';
 import { selectExecutingRows } from './executing-tasks-filter';
 import { toExecutingTaskResponse } from './executing-tasks-response';
+import { sumFinishedActiveMsByTask } from './executing-active-time';
 import { parseId } from '../../../middleware/error-handler';
 
 const log = createLogger('routes:agent-resume');
@@ -276,32 +277,7 @@ export const agentResumeRouter = new Elysia()
         for (const row of taskRows) parentById.set(row.id, row.parentId);
       }
 
-      // Cumulative finished active time per executing task (task #560). The FE
-      // timer renders this as a base offset + the live elapsed of the current
-      // row, so a new phase (= new execution row) no longer resets the display
-      // to 0. Scoped to the executing tasks only and 3 fields per row to keep
-      // this 5s-polled endpoint cheap.
-      const activeMsByTask = new Map<number, number>();
-      if (execTaskIds.length > 0) {
-        const finishedRows = await prisma.agentExecution.findMany({
-          where: {
-            session: { config: { taskId: { in: execTaskIds } } },
-            startedAt: { not: null },
-            completedAt: { not: null },
-          },
-          select: {
-            startedAt: true,
-            completedAt: true,
-            session: { select: { config: { select: { taskId: true } } } },
-          },
-        });
-        for (const row of finishedRows) {
-          const tid = row.session.config.taskId;
-          if (typeof tid !== 'number' || !row.startedAt || !row.completedAt) continue;
-          const ms = row.completedAt.getTime() - row.startedAt.getTime();
-          if (ms > 0) activeMsByTask.set(tid, (activeMsByTask.get(tid) ?? 0) + ms);
-        }
-      }
+      const activeMsByTask = await sumFinishedActiveMsByTask(execTaskIds);
 
       return executingTasks.map((execution: (typeof executingTasks)[number]) =>
         toExecutingTaskResponse(execution, parentById, activeMsByTask),

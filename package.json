@@ -1,6 +1,6 @@
 {
   "name": "rapitas",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "階層型タスク管理システム",
   "private": true,
   "scripts": {
@@ -48,8 +48,6 @@
     "worktree:setup": "node scripts/setup-worktree.cjs",
     "worktree:check": "node scripts/setup-worktree.cjs --check",
     "worktree:teardown": "node scripts/setup-worktree.cjs --teardown",
-    "perf": "node scripts/measure-performance.cjs",
-    "perf:ci": "node scripts/measure-performance.cjs --ci",
     "prepare": "husky"
   },
   "devDependencies": {

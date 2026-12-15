@@ -4,25 +4,65 @@
  * Runs the automated lint/typecheck/test gate on the agent's worktree, records
  * the measurement and renders the GROUND TRUTH block for the verifier prompt.
  * When the verify draft is enabled it appends the machine-filled draft after
- * the block. It does not assemble the rest of the verifier context.
+ * the block, and ends with the job's claim template (or why there is none). It
+ * does not assemble the rest of the verifier context.
  */
 import { prisma } from '../../config/database';
 import { readWorkflowFile } from './workflow-file-utils';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import { isVerifyDraftEnabled } from './verify-draft/verify-draft-config';
 import { buildVerifyDraft, fromVerificationResult } from './verify-draft/verify-draft-build';
+import {
+  VerificationRefusedError,
+  refusedGroundTruthBlock,
+  refusedMeasurement,
+} from './verification-refusal';
+import {
+  claimTemplateGapSection,
+  jobClaimTemplateSection,
+} from './verifier-claim-template-section';
 
 /** Newest real run of the task (the one whose output is being measured), for audit. */
 async function latestRunExecutionId(taskId: number): Promise<number | null> {
   try {
+    // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+    const ofTask = await taskExecutionFilter(prisma, taskId);
+    if (!ofTask) return null;
     const row = await prisma.agentExecution.findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } } },
+      where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
       orderBy: { createdAt: 'desc' },
       select: { id: true },
     });
     return row?.id ?? null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Run the gate as a recorded verification job (same inputs and record as the
+ * verifier's own run-verification), with its runId; null when the job path is unavailable.
+ * A refusal is returned, not swallowed: the direct fallback would measure the
+ * very merge the job refused to measure.
+ */
+async function measureThroughJob(taskId: number, worktreePath: string) {
+  try {
+    const runner = await import('./verification-job-runner');
+    const { runId, cacheInputsBefore, keyBefore } = await runner.beginVerificationRun(
+      taskId,
+      worktreePath,
+    );
+    const result = await runner.runVerificationGateAndRecord(
+      taskId,
+      runId,
+      worktreePath,
+      cacheInputsBefore,
+      keyBefore,
+    );
+    return result ? { runId, result } : null;
+  } catch (err) {
+    return err instanceof VerificationRefusedError ? err : null;
   }
 }
 
@@ -66,17 +106,25 @@ export async function buildGroundTruthBlock(p: {
       acceptanceCriteria: taskRowForGate?.acceptanceCriteria ?? null,
       description: task.description,
     });
-    const measured = await runAutomatedVerification(worktreePath, {
-      planContent: planForGate ?? undefined,
-      preferredBaseBranch: p.preferredBaseBranch,
-      taskId,
-      acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
-      taskText: `${task.title}\n${task.description ?? ''}`,
-      // NOTE: Same expression as the enforced gate (verification-gate.ts), so
-      // coverage / red-state are measured here too and a below-tier relief
-      // (task 1589) rests on the same check set the gate would run.
-      requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
-    }).catch(() => null);
+    // NOTE: measured as a recorded verification job, so the verifier's own run on
+    // the same code reuses it instead of running the gate again (2026-12-07).
+    const viaJob = await measureThroughJob(taskId, worktreePath);
+    const refusal = viaJob instanceof VerificationRefusedError ? viaJob.message : null;
+    const measured =
+      (viaJob instanceof VerificationRefusedError
+        ? refusedMeasurement(viaJob.message)
+        : viaJob?.result) ??
+      (await runAutomatedVerification(worktreePath, {
+        planContent: planForGate ?? undefined,
+        preferredBaseBranch: p.preferredBaseBranch,
+        taskId,
+        acceptanceCriteria: gateCriteria.length > 0 ? gateCriteria : undefined,
+        taskText: `${task.title}\n${task.description ?? ''}`,
+        // NOTE: Same expression as the enforced gate (verification-gate.ts), so
+        // coverage / red-state are measured here too and a below-tier relief
+        // (task 1589) rests on the same check set the gate would run.
+        requireTests: requiresTestsForTask(`${task.title}\n${task.description ?? ''}`),
+      }).catch(() => null));
     if (!measured) return '';
     // NOTE: Kept server-side as raw data so the adversarial jury can read
     // the measurement without the verifier's own prose (independence).
@@ -87,6 +135,11 @@ export async function buildGroundTruthBlock(p: {
       diffFingerprint: p.diffFingerprint,
       executionId: await latestRunExecutionId(taskId),
     }).catch(() => {});
+    // No verify draft either: there is nothing measured to fill it with.
+    if (refusal) {
+      const gap = claimTemplateGapSection(language, { kind: 'refused', detail: refusal });
+      return `${refusedGroundTruthBlock(language, refusal)}\n\n${gap}`;
+    }
     const header =
       language === 'ja'
         ? '# 自動検証の実測結果（worktree で実行済み・GROUND TRUTH）'
@@ -96,9 +149,16 @@ export async function buildGroundTruthBlock(p: {
         ? `> **これは worktree に対し実際に実行した lint/型/テストの結果です（総合: ${measured.ok ? '✅ 合格' : '❌ 失敗'}）。** verify.md の「テスト結果」「品質メトリクス」「総合判定」はこの実測と矛盾してはならない。実測が ❌ なら verify.md も ❌ 検証失敗 とし、合格を捏造しないこと。実測が ✅ なら自信を持って合格と記載してよい。`
         : `> **These are lint/type/test results actually RUN on the worktree (overall: ${measured.ok ? '✅ pass' : '❌ fail'}).** verify.md's test-results / quality-metrics / overall verdict MUST NOT contradict this. If measured ❌, mark verify.md ❌ Fail — never fabricate a pass. If measured ✅, you may confidently report pass.`;
     const block = `${header}\n\n${rule}\n\n${renderVerificationMarkdown(measured)}`;
-    // Default off: the block is then byte-identical to the pre-draft output.
-    if (!isVerifyDraftEnabled()) return block;
-    return `${block}\n\n${buildVerifyDraft(fromVerificationResult(measured))}`;
+    // Default off: no draft section between the measurement and the claim template.
+    const body = isVerifyDraftEnabled()
+      ? `${block}\n\n${buildVerifyDraft(fromVerificationResult(measured))}`
+      : block;
+    // NOTE: an API verifier cannot GET the job, so the template travels in its context.
+    const claim =
+      viaJob && !(viaJob instanceof VerificationRefusedError)
+        ? await jobClaimTemplateSection(taskId, viaJob.runId, language)
+        : claimTemplateGapSection(language, { kind: 'job-unavailable' });
+    return `${body}\n\n${claim}`;
   } catch {
     // Fail-soft — verify.md can still be written from the agent's own checks.
     return '';

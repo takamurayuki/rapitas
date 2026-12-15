@@ -6,6 +6,7 @@
  * API agents (anthropic-api, openai, etc.) call APIs directly and save output files on their behalf.
  */
 import { observeWorkflowStage } from './workflow-stage-timing';
+import { contextStageLimitMs, shortStageLimitMs } from './workflow-stage-limit';
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
 import { ownedPhase, resumedPhase } from './auto-run/ci-wait/ci-repair-handoff';
@@ -187,7 +188,12 @@ export class WorkflowOrchestrator {
     assertOwnership: () => void = () => {},
     advanceFn = this.advanceWorkflow.bind(this),
   ): Promise<WorkflowAdvanceResult> {
-    const preflight = await observeWorkflowStage(taskId, 'preflight', () => runPreflight(taskId));
+    const preflight = await observeWorkflowStage(
+      taskId,
+      'preflight',
+      () => runPreflight(taskId),
+      shortStageLimitMs(),
+    );
     if (preflight.done) return preflight.result;
     const { task, workflowMode, currentStatus, transition } = preflight;
 
@@ -202,8 +208,11 @@ export class WorkflowOrchestrator {
     // implementer overlap hold (which can wait up to 30 min) rather than after
     // it — otherwise detection is delayed by however long the hold lasts
     // (task 800: 45.1 min plan_approved stay before plan_invalid_replan fired).
-    const guard = await observeWorkflowStage(taskId, 'plan-guard', () =>
-      guardPlanValidity(taskId, transition, workflowMode, language),
+    const guard = await observeWorkflowStage(
+      taskId,
+      'plan-guard',
+      () => guardPlanValidity(taskId, transition, workflowMode, language),
+      shortStageLimitMs(),
     );
     if (guard.done) return guard.result;
 
@@ -239,8 +248,11 @@ export class WorkflowOrchestrator {
     );
     if (probe.done) return probe.result;
 
-    const context = await observeWorkflowStage(taskId, 'context', () =>
-      buildExecutionContext(taskId, transition, task, language, workflowMode),
+    const context = await observeWorkflowStage(
+      taskId,
+      'context',
+      () => buildExecutionContext(taskId, transition, task, language, workflowMode),
+      contextStageLimitMs(transition.role), // verifier context runs the measured checks
     );
     const effectiveModelId = await resolveEffectiveModel(
       taskId,

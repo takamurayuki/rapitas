@@ -2,13 +2,14 @@
  * task-iteration-budget-reads
  *
  * The one read of a task's executions behind an iteration-budget judgement:
- * windowed and lifetime spend, attempts and execution starts all come from the
+ * windowed and lifetime spend, attempts and execution timings all come from the
  * same rows (task 1694: they used to be four separate scans every 12s). Reads
  * only; it neither caches nor judges.
  */
 import { prisma } from '../../config/database';
 import { REVIEW_COST_COMMAND } from '../agents/review-cost-rows';
 import { rollUpTaskSpend } from './task-spend-rollup';
+import type { TimedExecutionRow } from './task-iteration-budget-active-clock';
 
 /** What the budget needs to know about a task's executions. */
 export interface BudgetExecutionFacts {
@@ -18,8 +19,8 @@ export interface BudgetExecutionFacts {
   lifetimeSpentUsd: number;
   /** Runs inside the window, review cost rows excluded. */
   attemptsInWindow: number;
-  /** startedAt (ms) of the rows inside the window; undefined when not started. */
-  executionStartsMs: Array<number | undefined>;
+  /** Timing columns of every row; the time axis applies the window itself. */
+  timedRows: TimedExecutionRow[];
 }
 
 /**
@@ -34,7 +35,7 @@ export interface BudgetExecutionFacts {
  *
  * @param taskId - Task to read / 対象タスクID
  * @param windowStart - Iteration window start / 反復窓の起点
- * @returns Spend, attempts and execution starts / 費用・試行数・開始時刻
+ * @returns Spend, attempts and execution timings / 費用・試行数・実行時間の列
  * @throws Propagates the Prisma error on a failed read. / DB読み取り失敗時に例外を伝播
  */
 export async function readBudgetExecutionFacts(
@@ -47,11 +48,20 @@ export async function readBudgetExecutionFacts(
   });
   const sessionIds = config?.agentSessions.map((s) => s.id) ?? [];
   if (sessionIds.length === 0) {
-    return { spentUsd: 0, lifetimeSpentUsd: 0, attemptsInWindow: 0, executionStartsMs: [] };
+    return { spentUsd: 0, lifetimeSpentUsd: 0, attemptsInWindow: 0, timedRows: [] };
   }
   const rows = await prisma.agentExecution.findMany({
     where: { sessionId: { in: sessionIds } },
-    select: { id: true, costUsd: true, claudeSessionId: true, startedAt: true },
+    select: {
+      id: true,
+      costUsd: true,
+      claudeSessionId: true,
+      startedAt: true,
+      status: true,
+      completedAt: true,
+      heartbeatAt: true,
+      executionTimeMs: true,
+    },
   });
   const reviewRows = await prisma.agentExecution.findMany({
     where: { sessionId: { in: sessionIds }, command: REVIEW_COST_COMMAND },
@@ -69,6 +79,13 @@ export async function readBudgetExecutionFacts(
     spentUsd: rollUpTaskSpend(ordered, windowStart),
     lifetimeSpentUsd: rollUpTaskSpend(ordered, null),
     attemptsInWindow: inWindow.filter((r) => !reviewIds.has(r.id)).length,
-    executionStartsMs: inWindow.map((r) => r.startedAt?.getTime()),
+    timedRows: ordered.map((r) => ({
+      id: r.id,
+      status: r.status,
+      startedAtMs: r.startedAt?.getTime() ?? null,
+      completedAtMs: r.completedAt?.getTime() ?? null,
+      heartbeatAtMs: r.heartbeatAt?.getTime() ?? null,
+      executionTimeMs: r.executionTimeMs ?? null,
+    })),
   };
 }

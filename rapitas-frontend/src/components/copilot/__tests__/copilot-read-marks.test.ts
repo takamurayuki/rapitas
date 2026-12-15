@@ -18,6 +18,32 @@ describe('toHistoryMessages', () => {
   });
 });
 
+describe('toHistoryMessages — note references (nav78 §2.5)', () => {
+  const REF = { noteId: 'n1', title: 'メモ', updatedAt: '2026-12-06T00:00:00.000Z' };
+
+  it('gives a reply the references saved in its metadata', () => {
+    const lines = toHistoryMessages([
+      { id: 1, role: 'user', content: 'q', createdAt: '', metadata: '{}' },
+      {
+        id: 2,
+        role: 'assistant',
+        content: 'a',
+        createdAt: '',
+        metadata: JSON.stringify({ references: [REF] }),
+      },
+    ]);
+    expect(lines[0].references).toBeUndefined();
+    expect(lines[1].references).toEqual([REF]);
+  });
+
+  it.each(['{}', 'broken', undefined])('shows no chips for metadata %p', (metadata) => {
+    const [line] = toHistoryMessages([
+      { id: 2, role: 'assistant', content: 'a', createdAt: '', metadata },
+    ]);
+    expect(line.references).toBeUndefined();
+  });
+});
+
 describe('markRead', () => {
   it('marks only that line', () => {
     const out = markRead(

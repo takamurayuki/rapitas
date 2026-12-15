@@ -10,6 +10,7 @@ import { orchestrator } from '../core/orchestrator-instance';
 import type { ExecutionResult } from '../../types/agent-execution-types';
 import { createLogger } from '../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
+import { taskExecutionFilter } from '../workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('agent-execution-service');
 
@@ -40,19 +41,19 @@ export async function continueExecution(
     throw new Error('タスクが見つかりません');
   }
 
-  const previousExecution = await prisma.agentExecution.findFirst({
-    where: {
-      ...NOT_REVIEW_COST_ROW,
-      ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
-      session: {
-        config: {
-          taskId: taskId,
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  const ofTask = await taskExecutionFilter(prisma, taskId);
+  // AND, not spread: the requested session must also belong to this task.
+  const previousExecution = ofTask
+    ? await prisma.agentExecution.findFirst({
+        where: {
+          ...NOT_REVIEW_COST_ROW,
+          AND: [ofTask, ...(options?.sessionId ? [{ sessionId: options.sessionId }] : [])],
         },
-      },
-    },
-    orderBy: { startedAt: 'desc' },
-    include: { agentConfig: true },
-  });
+        orderBy: { startedAt: 'desc' },
+        include: { agentConfig: true },
+      })
+    : null;
 
   if (!previousExecution) {
     throw new Error('継続可能な実行が見つかりません');

@@ -10,6 +10,7 @@
  * - claude-provider.ts: Claude API calls
  * - chatgpt-provider.ts: OpenAI API calls
  * - gemini-provider.ts: Gemini API calls
+ * - paid-provider-dispatch.ts: Key/model resolution for the paid APIs
  */
 
 // --- Re-exports ---
@@ -35,19 +36,17 @@ export { callGemini, callGeminiStream } from './gemini-provider';
 export { callOllama, callOllamaStream, checkOllamaConnection } from './ollama-provider';
 
 // --- Unified API ---
-import { type AIRequestOptions, type AIResponse, PROVIDER_NAMES } from './types';
-import { getApiKeyForProvider, getDefaultModel, getDefaultProvider } from './credentials';
-import { handleApiError } from './error-handler';
-import { callClaude } from './claude-provider';
-import { callClaudeCli, callClaudeCliStream } from './claude-cli-provider';
-import { callChatGPT } from './chatgpt-provider';
-import { callGemini } from './gemini-provider';
-import { callOllama } from './ollama-provider';
-import { callClaudeStream } from './claude-provider';
-import { callChatGPTStream } from './chatgpt-provider';
-import { callGeminiStream } from './gemini-provider';
-import { callOllamaStream } from './ollama-provider';
+import type { AIRequestOptions, AIResponse } from './types';
 import { getOllamaUrl } from './credentials';
+import { handleApiError } from './error-handler';
+import { callClaudeCli, callClaudeCliStream } from './claude-cli-provider';
+import { callOllama, callOllamaStream } from './ollama-provider';
+import {
+  preparePaidCall,
+  sendStreamWithPaidProvider,
+  sendWithPaidProvider,
+  streamWithProvider,
+} from './paid-provider-dispatch';
 import { ensureLocalLLM, isLocalLLMEnabled } from '../../services/local-llm';
 import { createLogger } from '../../config';
 import { buildRAGContext } from '../../services/memory/rag/context-builder';
@@ -59,62 +58,6 @@ import {
 } from '../../services/local-llm/response-cache';
 
 const log = createLogger('ai-client');
-
-/**
- * Execute with a paid API provider (fallback target when Ollama fails).
- */
-async function sendWithPaidProvider(options: AIRequestOptions): Promise<AIResponse> {
-  const provider = await getDefaultProvider();
-  const apiKey = await getApiKeyForProvider(provider);
-
-  if (!apiKey) {
-    throw new Error(
-      `${PROVIDER_NAMES[provider]} APIキーが設定されていません。設定画面でAPIキーを設定してください。`,
-    );
-  }
-
-  const model = options.model || (await getDefaultModel(provider));
-  const maxTokens = options.maxTokens || 2048;
-
-  switch (provider) {
-    case 'claude':
-      return await callClaude(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    case 'chatgpt':
-      return await callChatGPT(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    case 'gemini':
-      return await callGemini(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    default:
-      throw new Error(`未対応のプロバイダーです: ${provider}`);
-  }
-}
-
-/**
- * Execute streaming with a paid API provider (fallback target when Ollama fails).
- */
-async function sendStreamWithPaidProvider(options: AIRequestOptions): Promise<ReadableStream> {
-  const provider = await getDefaultProvider();
-  const apiKey = await getApiKeyForProvider(provider);
-
-  if (!apiKey) {
-    throw new Error(
-      `${PROVIDER_NAMES[provider]} APIキーが設定されていません。設定画面でAPIキーを設定してください。`,
-    );
-  }
-
-  const model = options.model || (await getDefaultModel(provider));
-  const maxTokens = options.maxTokens || 2048;
-
-  switch (provider) {
-    case 'claude':
-      return callClaudeStream(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    case 'chatgpt':
-      return callChatGPTStream(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    case 'gemini':
-      return callGeminiStream(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    default:
-      throw new Error(`未対応のプロバイダーです: ${provider}`);
-  }
-}
 
 // Lives in its own module so barrel-free consumers (phase-critic) can read the
 // mode without loading — or being blocked by a test's fixed mock of — this file.
@@ -267,6 +210,12 @@ export async function sendAIMessage(options: AIRequestOptions): Promise<AIRespon
       incrementLlmCall();
       return codexResult;
     }
+    if (options.cliRoute === 'agy') {
+      const { callAgyCli } = await import('./agy-cli-provider');
+      const agyResult = await callAgyCli(options.model, options.messages, options.systemPrompt);
+      incrementLlmCall();
+      return agyResult;
+    }
     const result = await callClaudeCli(
       options.model,
       options.messages,
@@ -282,50 +231,9 @@ export async function sendAIMessage(options: AIRequestOptions): Promise<AIRespon
     return result;
   }
 
-  const apiKey = await getApiKeyForProvider(provider);
-
-  if (!apiKey) {
-    throw new Error(
-      `${PROVIDER_NAMES[provider]} APIキーが設定されていません。設定画面でAPIキーを設定してください。`,
-    );
-  }
-
-  const model = options.model || (await getDefaultModel(provider));
-  const maxTokens = options.maxTokens || 2048;
-
+  const paidCall = await preparePaidCall(provider, options);
   try {
-    let paidResult: Awaited<ReturnType<typeof callClaude>>;
-    switch (provider) {
-      case 'claude':
-        paidResult = await callClaude(
-          apiKey,
-          model,
-          options.messages,
-          options.systemPrompt,
-          maxTokens,
-        );
-        break;
-      case 'chatgpt':
-        paidResult = await callChatGPT(
-          apiKey,
-          model,
-          options.messages,
-          options.systemPrompt,
-          maxTokens,
-        );
-        break;
-      case 'gemini':
-        paidResult = await callGemini(
-          apiKey,
-          model,
-          options.messages,
-          options.systemPrompt,
-          maxTokens,
-        );
-        break;
-      default:
-        throw new Error(`未対応のプロバイダーです: ${provider}`);
-    }
+    const paidResult = await paidCall();
     incrementLlmCall();
     return paidResult;
   } catch (error) {
@@ -378,25 +286,5 @@ export async function sendAIMessageStream(options: AIRequestOptions): Promise<Re
     );
   }
 
-  const apiKey = await getApiKeyForProvider(provider);
-
-  if (!apiKey) {
-    throw new Error(
-      `${PROVIDER_NAMES[provider]} APIキーが設定されていません。設定画面でAPIキーを設定してください。`,
-    );
-  }
-
-  const model = options.model || (await getDefaultModel(provider));
-  const maxTokens = options.maxTokens || 2048;
-
-  switch (provider) {
-    case 'claude':
-      return callClaudeStream(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    case 'chatgpt':
-      return callChatGPTStream(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    case 'gemini':
-      return callGeminiStream(apiKey, model, options.messages, options.systemPrompt, maxTokens);
-    default:
-      throw new Error(`未対応のプロバイダーです: ${provider}`);
-  }
+  return streamWithProvider(provider, options);
 }

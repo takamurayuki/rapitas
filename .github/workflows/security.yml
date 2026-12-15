@@ -9,13 +9,9 @@
 #
 # 各チェックは with: の enable-* で無効化できる（デフォルトはすべて有効）。
 #
-# CodeQL について: 公開リポジトリでは追加設定なしで使える。非公開（private / internal）リポジトリで
-# Code scanning を使うには、GitHub Code Security（旧 GitHub Advanced Security）のライセンスと
-# リポジトリでの有効化が必要。使えない場合は with: で enable-codeql: false にすること
+# CodeQL について: このリポジトリでは CodeQL は security-scan.yml 側で1回だけ走らせるため、
+# ここでは with: の enable-codeql: false で無効にしている。
 # （false にしても、下の permissions 3 つは付けたままにする。README を参照）。
-#
-# fork からの PR や Dependabot の PR では、GITHUB_TOKEN が読み取り専用に制限されるため、
-# CodeQL は結果を Code scanning にアップロードできず失敗することがある（README を参照）。
 name: security
 
 "on":
@@ -30,21 +26,14 @@ jobs:
     # 統合 workflow 自体は permissions を持たないため、必要な権限はここで付与する。
     permissions:
       contents: read
-      security-events: write # CodeQL の結果を Code scanning にアップロードするため
-      actions: read # CodeQL 用
+      security-events: write # CodeQL が無効でもキットの呼び出しに付けたままにする
+      actions: read # 同上
     # zizmor: ignore[unpinned-uses] は、タグ参照（@v1）のままでも workflow-lint（zizmor）が
     # このファイル自体を失敗させないためのもの。コミット SHA でピン留めした場合は、この ignore を外すこと。
     uses: takamurayuki/security-ci/.github/workflows/security.yml@v1 # zizmor: ignore[unpinned-uses]
     # secrets は不要（secrets: inherit も付けなくてよい）。
-    # with:
-    #   enable-codeql: false
-    #   codeql-languages: "javascript-typescript,python"
+    # 見本（任意の指定）:
     #   gitleaks-config-path: ".github/gitleaks.toml"
     with:
-      # CodeQL の解析対象を TypeScript/JavaScript に限定する。理由は 2 つ:
-      #   (1) Swift（iOS 側）は macOS ランナーでしか解析できず、自動判定に含まれると
-      #       ubuntu ランナーではジョブ全体が開始できない。
-      #   (2) Rust は autobuild に Tauri のシステム依存（webkit2gtk 等）が必要で、
-      #       現行ランナーでは失敗するため当面外す。
-      # どちらも将来の課題。macOS ジョブの追加や依存の導入で対象を広げる余地がある。
-      codeql-languages: "javascript-typescript"
+      # CodeQL は security-scan.yml 側で1回だけ走らせる（同じ解析を二重に走らせない）。
+      enable-codeql: false

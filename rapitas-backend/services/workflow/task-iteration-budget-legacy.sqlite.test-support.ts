@@ -2,14 +2,16 @@
  * task-iteration-budget-legacy.sqlite.test-support
  *
  * Test-only: the budget judgement as of base commit 8c40c8121, with its reads
- * and their arguments unchanged (task 1694). The comparison baseline for the
- * identity and performance tests; production code never imports it.
+ * and their arguments unchanged (task 1694) except the time axis, which follows
+ * task 1774. The comparison baseline for the identity and performance tests;
+ * production code never imports it.
  */
 import { prisma } from '../../config/database';
 import { getTaskSpendUsdSince, resolveTaskBudgetUsd } from './task-budget';
 import { reportLifetimeSpendNotice } from './task-spend-notice';
 import { detectRepeatLoop, REPEAT_LOOP_WINDOW_MS } from './incident-signature-repeat-loop';
-import { activeClockStartMs } from './task-iteration-budget-active-clock';
+import { totalWorkedMs, workedUpperBoundMs } from './task-iteration-budget-active-clock';
+import { readExecutionSegments } from '../agents/execution-segment-store';
 import { countNonAdvancingTransitions } from './task-iteration-budget-status';
 import { isAwaitingMergeWithPr, sliceAfterLastSuccess } from './task-iteration-budget-success';
 import type { IterationBudgetState } from './task-iteration-budget.types';
@@ -45,7 +47,7 @@ export async function resolveIterationBudgetForTaskLegacy(
   const windowStart = (await resolveIterationWindowStart(taskId)) ?? task.createdAt;
   const windowStartMs = windowStart.getTime();
 
-  const [spentUsd, attemptsInWindow, executionStarts, transitionsInWindow, budget] =
+  const [spentUsd, attemptsInWindow, executionRows, transitionsInWindow, budget] =
     await Promise.all([
       getTaskSpendUsdSince(taskId, windowStart),
       prisma.agentExecution.count({
@@ -56,11 +58,15 @@ export async function resolveIterationBudgetForTaskLegacy(
         },
       }),
       prisma.agentExecution.findMany({
-        where: {
-          session: { config: { taskId } },
-          OR: [{ startedAt: null }, { startedAt: { gte: windowStart } }],
+        where: { session: { config: { taskId } } },
+        select: {
+          id: true,
+          status: true,
+          startedAt: true,
+          completedAt: true,
+          heartbeatAt: true,
+          executionTimeMs: true,
         },
-        select: { startedAt: true },
       }),
       prisma.workflowTransition.findMany({
         where: {
@@ -107,16 +113,25 @@ export async function resolveIterationBudgetForTaskLegacy(
     isHaltSideTransitionCause,
   );
 
+  const timedRows = executionRows.map((r) => ({
+    id: r.id,
+    status: r.status,
+    startedAtMs: r.startedAt?.getTime() ?? null,
+    completedAtMs: r.completedAt?.getTime() ?? null,
+    heartbeatAtMs: r.heartbeatAt?.getTime() ?? null,
+    executionTimeMs: r.executionTimeMs,
+  }));
+  let workedMs = workedUpperBoundMs(timedRows, nowMs, windowStartMs);
+  if (workedMs >= iterationTimeBudgetMs()) {
+    const segments = await readExecutionSegments(prisma, taskId);
+    workedMs = totalWorkedMs(timedRows, segments, nowMs, windowStartMs);
+  }
+
   void reportLifetimeSpendNotice(taskId, task.workflowStatus);
   return resolveIterationBudgetState({
     nowMs,
     windowStartMs,
-    activeClockStartMs: activeClockStartMs(
-      executionStarts.map((e) => e.startedAt?.getTime()),
-      windowStartMs,
-      nowMs,
-      iterationTimeBudgetMs(),
-    ),
+    activeClockStartMs: nowMs - workedMs,
     spentUsd,
     costBudgetUsd: budget.budgetUsd,
     attemptsInWindow,

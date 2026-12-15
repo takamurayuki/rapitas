@@ -1,10 +1,9 @@
 /**
  * Late-fail verify admission
  *
- * Decides whether a verify.md saved at verify_done is an explicit failure from
- * the verifier or the operator, and records its admission. Only this one
- * direction (pass → fail) is ever admitted. Not responsible for the bounce
- * (./transition.ts) or for holding the merge (services/workflow/late-fail-verify).
+ * Decides whether a verify.md saved at verify_done is an explicit failure from the
+ * verifier or the operator, and records its admission. Only pass → fail is admitted.
+ * Not responsible for the bounce (./transition.ts) or the merge hold (late-fail-verify).
  *
  * NOTE: phase-output-validator is deliberately not imported here — guards.ts
  * loads this module and its tests replace that validator without these exports.
@@ -18,6 +17,7 @@ import { withTaskLifecycleLock } from '../../../../../services/workflow/task-lif
 import { LATE_FAIL_VERIFY_CAUSE } from '../../../../../services/workflow/late-fail-verify/state';
 import { parseVerifyClaim } from '../../../../../services/workflow/verify-claim';
 import { isNonRequiredOnlyFailure } from '../../../../../services/workflow/nonrequired-failure';
+import { stripRepairFeedback } from '../../../../../services/workflow/verify-scan-text';
 import { hasNonpassingVerifyVerdict } from '../../../../../services/workflow/nonpassing-verify-verdict';
 import { isPublicationOnlyPartial } from '../../../../../services/workflow/publication-only-partial';
 import {
@@ -65,13 +65,11 @@ async function statesFailure(taskId: number, content: string): Promise<boolean> 
     await import('../../../../../services/workflow/workflow-file-utils');
   const report = sliceFromReportHeading(content, 'verify');
   // Quoted repair feedback is the previous round's verdict, not this report's.
-  const own = report.replace(
-    /<!--\s*repair-feedback:start\s*-->[\s\S]*?<!--\s*repair-feedback:end\s*-->/gi,
-    '',
-  );
+  const own = stripRepairFeedback(report);
   const claim = parseVerifyClaim(own);
-  if (claim.kind === 'ok' && claim.claim.overall === 'failure') {
-    // Same exemption as the save gate, or a late save would bounce what the gate passes.
+  if (claim.kind === 'ok') {
+    // Task 1799: wording is read only without a readable claim. Exemption as in the save gate.
+    if (claim.claim.overall === 'success') return false;
     const { loadMeasuredVerification } =
       await import('../../../../../services/workflow/verify-claim-loader');
     return !isNonRequiredOnlyFailure(own, await loadMeasuredVerification(taskId, own));

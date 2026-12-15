@@ -13,7 +13,9 @@ let reservation: { id: number; taskId: number; status: string } | null = null;
 let occupied = false;
 let releaseObserved: () => void = () => {};
 const mockPrisma = {
-  task: { findUnique: async () => ({ themeId: 35, workflowStatus: 'draft' }) },
+  task: {
+    findUnique: async () => ({ themeId: 35, workflowStatus: 'draft', status: 'in-progress' }),
+  },
   themeAutoRun: { findFirst: async () => ({ status: 'paused_user' }) },
   workflowQueueItem: {
     findFirst: async () => reservation,
@@ -105,6 +107,17 @@ beforeEach(() => {
 afterAll(() => {
   global.fetch = originalFetch;
 });
+
+/** Task 1788: a busy head gets exactly one enqueue that carries the parked mark. */
+function expectParkedEnqueue(taskId: number, themeId: number): void {
+  expect(mockEnqueue).toHaveBeenCalledTimes(1);
+  expect(mockEnqueue).toHaveBeenCalledWith({
+    taskId,
+    themeId,
+    priority: 50,
+    parkResult: expect.stringContaining('"kind":"decision"'),
+  });
+}
 
 describe('triggerReExecutionAfterAnswer', () => {
   test.each(['成功', '失敗', '例外'])('回答ハンドラ経由の%sで実予約を解放する', async (outcome) => {
@@ -201,8 +214,42 @@ describe('triggerRedispatchAfterResume', () => {
 
     await triggerRedispatchAfterResume(829);
 
+    expectParkedEnqueue(829, 42);
+    expect(mockClaimHead).not.toHaveBeenCalled();
+  });
+
+  test('task 1788: a busy head and a failing parked enqueue stay silent', async () => {
+    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 999 });
+    mockEnqueue.mockRejectedValue(new Error('Task 829 is already in the queue'));
+
+    await expect(triggerRedispatchAfterResume(829)).resolves.toBeUndefined();
+
+    expect(mockClaimHead).not.toHaveBeenCalled();
+  });
+
+  test('task 1788: a busy head with an unreadable task row creates nothing and stays silent', async () => {
+    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 999 });
+    const read = mockPrisma.task.findUnique;
+    mockPrisma.task.findUnique = async () => {
+      throw new Error('db locked');
+    };
+    try {
+      await expect(triggerRedispatchAfterResume(829)).resolves.toBeUndefined();
+    } finally {
+      mockPrisma.task.findUnique = read;
+    }
+
     expect(mockEnqueue).not.toHaveBeenCalled();
     expect(mockClaimHead).not.toHaveBeenCalled();
+  });
+
+  test('task 1788: a busy head does not enqueue a task still waiting on a decision', async () => {
+    mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 999 });
+    decisionHeld.mockResolvedValueOnce(true);
+
+    await triggerRedispatchAfterResume(829);
+
+    expect(mockEnqueue).not.toHaveBeenCalled();
   });
 
   test('does nothing when the theme has no auto-run state', async () => {
@@ -287,7 +334,7 @@ describe('intake answer under AutoRun', () => {
     mockResolveTaskThemeId.mockResolvedValue({ id: 894, themeId: 1 });
     mockGetAutoRunState.mockResolvedValue({ enabled: true, status: 'running', currentTaskId: 999 });
     await triggerReExecutionAfterAnswer(894);
-    expect(mockEnqueue).not.toHaveBeenCalled();
+    expectParkedEnqueue(894, 1);
     expect(mockClaimHead).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });

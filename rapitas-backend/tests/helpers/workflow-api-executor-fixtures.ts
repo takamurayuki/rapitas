@@ -31,6 +31,8 @@ mock.module('../../config', () => ({
     },
     agentExecution: { create: mockExecutionCreate, update: mockExecutionUpdate },
     task: { update: mockTaskUpdate, findUnique: mockTaskFindUnique },
+    // The entry-point check reads the plan after an implementer run (task 1902).
+    workflowFile: { findUnique: () => Promise.resolve(null) },
   },
   ensureDatabaseConnection: () => Promise.resolve(),
   logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
@@ -82,6 +84,7 @@ export const mockResolveTaskWithTheme = mock(() =>
 );
 mock.module('../../services/task/task-resolver', () => ({
   resolveTaskWithTheme: mockResolveTaskWithTheme,
+  resolvePreferredBaseBranch: () => Promise.resolve(null),
 }));
 
 export const mockAssessComplexity = mock(() => ({

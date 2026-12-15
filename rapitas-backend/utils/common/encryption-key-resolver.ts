@@ -14,6 +14,10 @@
  *   4. Legacy file rapitas-backend/utils/.encryption-key (auto-migrated)
  *   5. Generate new key → write to (2) if available, else (3)
  *
+ * When keyring-guard denies keyring access (Linux descriptor numbers at or above
+ * 1024), (2) is skipped and (5) throws: the real key may live in the keychain,
+ * and a second key would make existing ciphertext unreadable.
+ *
  * The resolver is designed to be safe to call multiple times; it caches the
  * resolved key and the source it came from for diagnostics.
  */
@@ -23,6 +27,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createLogger } from '../../config/logger';
+import { checkKeyringAccess } from './keyring-guard';
 
 const logger = createLogger('encryption-key-resolver');
 
@@ -106,7 +111,10 @@ export function resolveEncryptionKey(): string {
     return cached.value;
   }
 
-  const keyring = tryLoadKeyring();
+  // NOTE: must stay synchronous up to the keyring calls; see keyring-guard.ts.
+  const access = checkKeyringAccess();
+  if (!access.allowed) logger.warn(access.reason);
+  const keyring = access.allowed ? tryLoadKeyring() : null;
 
   // 2. OS keychain
   if (keyring) {
@@ -163,6 +171,12 @@ export function resolveEncryptionKey(): string {
   }
 
   // 5. Generate
+  // NOTE: `cached` stays unset so a later call succeeds once descriptors are freed.
+  if (!access.allowed) {
+    const message = `Encryption key not found outside the OS keyring, and no new key is generated. ${access.reason}`;
+    logger.error(message);
+    throw new Error(message);
+  }
   const generated = crypto.randomBytes(32).toString('hex');
   if (keyring) {
     try {

@@ -5,8 +5,10 @@
  * (design §2.2 contract 6, §3.3 「取りこぼしの点検」).
  *
  * Order of one run: the one-time initial placement (a no-op once done), the
- * placement consistency check, then the deliverable check (whose first run
- * writes the baseline before anything else can be created from old tasks).
+ * placement consistency check, the deliverable check (whose first run
+ * writes the baseline before anything else can be created from old tasks),
+ * then the scheduled folder organize (nav78 §3.4 定期; off unless a
+ * workspace turned it on, and at most once a day per workspace).
  * Runs never overlap; a run that is still going when the next tick comes
  * makes that tick a no-op.
  *
@@ -17,6 +19,10 @@ import type { PrismaInstance } from '../note-record';
 import { runPlacementInitialMigration } from '../placement/placement-initial';
 import { runPlacementConsistencyCheck } from '../placement/placement-consistency-job';
 import { runDeliverableCheck } from '../deliverables/deliverable-check';
+import {
+  runScheduledNoteOrganize,
+  type ScheduledOrganizeOptions,
+} from '../organize/organize-scheduled';
 
 const logger = createLogger('notes-jobs');
 
@@ -30,14 +36,19 @@ let running: Promise<void> | null = null;
  * One run of every notes job, each isolated from the others' failures.
  *
  * @param db - The client, used without a workspace scope / スコープなしのクライアント
+ * @param organize - The scheduled organize step's clock and namer (tests) / 定期整理の時計・命名
  */
-export async function runNotesJobsOnce(db: PrismaInstance): Promise<void> {
+export async function runNotesJobsOnce(
+  db: PrismaInstance,
+  organize: ScheduledOrganizeOptions = {},
+): Promise<void> {
   if (running) return running;
   running = (async () => {
     const steps: [string, () => Promise<unknown>][] = [
       ['placement-initial', () => runPlacementInitialMigration(db)],
       ['placement-consistency', () => runPlacementConsistencyCheck(db)],
       ['deliverable-check', () => runDeliverableCheck(db)],
+      ['note-organize-scheduled', () => runScheduledNoteOrganize(db, organize)],
     ];
     for (const [label, step] of steps) {
       try {

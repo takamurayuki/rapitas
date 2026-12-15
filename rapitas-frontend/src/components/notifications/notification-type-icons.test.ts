@@ -34,8 +34,8 @@ describe('resolveNotificationIcon', () => {
   });
 
   // RotateCw already means 「サーバー再起動」 and 「画像の回転」. Resuming an
-  // execution is drawn with Play everywhere else (ExecutionItem's resume
-  // button, MilestoneCard), so the notification reuses that.
+  // execution is drawn with Play everywhere else (MilestoneCard), so the
+  // notification reuses that.
   it('draws a resumed execution as resume (Play), not as restart', () => {
     const { Icon } = resolveNotificationIcon('agent_execution_resumed');
     expect(Icon).toBe(Play);

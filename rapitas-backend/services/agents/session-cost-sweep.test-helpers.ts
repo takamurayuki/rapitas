@@ -127,13 +127,30 @@ export const asSweepDb = (f: Fake) =>
 /** Sweep options that make a test run without waiting. */
 export const FAST = { batchSize: 2, pauseMs: 0, retryBaseMs: 1 };
 
+/** Default deadline of {@link until}; the sweep tests settle in milliseconds. */
+const UNTIL_TIMEOUT_MS = 5_000;
+
 /**
- * Resolve once `cond` holds, polling every millisecond.
+ * Resolve once `cond` holds, polling every millisecond; reject at the deadline.
+ *
+ * NOTE: Without a deadline a condition that never held kept these test files
+ * spinning at ~0.8 core with no output until an outer timeout (2026-12-07).
  *
  * @param cond - Condition to wait for / 待つ条件
+ * @param opts - Deadline and a label naming the wait / 期限と待ちの名前
+ * @throws {Error} When `cond` does not hold within the deadline / 期限内に条件が成り立たないとき
  */
-export const until = async (cond: () => boolean) => {
-  while (!cond()) await new Promise((r) => setTimeout(r, 1));
+export const until = async (
+  cond: () => boolean,
+  opts: { timeoutMs?: number; label?: string } = {},
+) => {
+  const deadline = Date.now() + (opts.timeoutMs ?? UNTIL_TIMEOUT_MS);
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      throw new Error(`until: condition did not hold in time (${opts.label ?? cond.toString()})`);
+    }
+    await new Promise((r) => setTimeout(r, 1));
+  }
 };
 
 /**

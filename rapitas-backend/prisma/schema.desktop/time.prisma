@@ -57,6 +57,9 @@ model ActivityLog {
   createdAt DateTime @default(now())
 
   @@index([workspaceId])
+  // The iteration budget reads a task's rows by action every scheduler tick;
+  // without this each read scanned the whole table (~66k rows, 2026-12-07).
+  @@index([taskId, action, createdAt])
 }
 
 model DailyScheduleBlock {

@@ -1,17 +1,56 @@
 /**
  * verify-gate-finalize
  *
- * Two steps of the CLI epilogue's verify gate (workflow-cli-executor-verify-gate.ts),
+ * Steps of the CLI epilogue's verify gate (workflow-cli-executor-verify-gate.ts),
  * split out for the file-size limit: settling behind an HTTP verify.md review
- * of the same task (task 1687), and the reviewed completion itself.
+ * of the same task (task 1687), yielding to an override's publication (task
+ * 1845), and the reviewed completion itself.
  * Not responsible for the gate's decisions in between.
  */
 import { prisma } from '../../config';
 import type { CompletionReviewReceipt } from './requirement-replan-commit';
 import type { WorkflowAdvanceResult } from './workflow-types';
-import { awaitHttpVerifyReview } from './verify-review-pending';
+import { awaitHttpVerifyReview, HTTP_VERIFY_REVIEW_MAX_WAIT_MS } from './verify-review-pending';
+import { readOverridePublishClaim } from './publish/override/override-publish-claim';
+import {
+  readResolutionBaseline,
+  type ResolutionBaseline,
+} from './publish/override/resolution-baseline';
 
 type PhaseStatus = WorkflowAdvanceResult['status'];
+
+/**
+ * Leave the publication to a review-hold override that claimed this run's work:
+ * wait for it and report where the task ended. A run that started after the
+ * override is not covered. Yields too when the session cannot be read, and when
+ * the publication outlasts the wait — never publish beside it.
+ *
+ * @param taskId - Task id / タスクID
+ * @param session - Session of this run / この実行のセッション
+ * @param fallbackStatus - Reported when the task cannot be read / 読めないときの状態
+ * @param maxWaitMs - Upper bound of the wait / 待ちの上限
+ * @returns The status to report, or null when the epilogue goes on / 譲るなら状態、進むなら null
+ */
+export async function yieldToOverridePublish(
+  taskId: number,
+  session: { id: number },
+  fallbackStatus: string,
+  maxWaitMs: number = HTTP_VERIFY_REVIEW_MAX_WAIT_MS,
+): Promise<string | null> {
+  const claim = readOverridePublishClaim(taskId);
+  if (!claim) return null;
+  const row = await prisma.agentSession
+    .findUnique({ where: { id: session.id }, select: { createdAt: true } })
+    .catch(() => null);
+  if (row && row.createdAt.getTime() > claim.claimedAt) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([claim.settled, new Promise<void>((r) => (timer = setTimeout(r, maxWaitMs)))]);
+  clearTimeout(timer);
+  const task = await prisma.task
+    .findUnique({ where: { id: taskId }, select: { workflowStatus: true } })
+    .catch(() => null);
+  return task?.workflowStatus ?? fallbackStatus;
+}
 
 /**
  * Wait for an HTTP save's review of this task's verify.md, so the epilogue
@@ -21,13 +60,25 @@ type PhaseStatus = WorkflowAdvanceResult['status'];
  *
  * @param taskId - Task id / タスクID
  * @param currentWfStatus - Status the epilogue read / エピローグが読んだ状態
- * @returns proceed with the live status, or stop with the status to report / 続行か終了か
+ * @param session - Session of this run, for the override check / この実行のセッション
+ * @returns proceed with the live status, or stop with the status to report, plus the resolution baseline taken at entry / 続行か終了かと開始時の解消記録
  */
 export async function settleBehindHttpReview(
   taskId: number,
   currentWfStatus: string,
-): Promise<{ proceed: boolean; status: string }> {
-  if (!(await awaitHttpVerifyReview(taskId))) return { proceed: true, status: currentWfStatus };
+  session: { id: number },
+): Promise<{ proceed: boolean; status: string; baseline: ResolutionBaseline }> {
+  // Taken before any wait: the epilogue's later eligibility inquiries are
+  // outranked by a resolution that lands from here on (task 1845).
+  // NOTE: Both start together — awaiting the read first would let a review end
+  // before it is seen as pending, and the epilogue would run its own beside it.
+  const [baseline, waited] = await Promise.all([
+    readResolutionBaseline(taskId),
+    awaitHttpVerifyReview(taskId),
+  ]);
+  const yielded = await yieldToOverridePublish(taskId, session, currentWfStatus);
+  if (yielded !== null) return { proceed: false, status: yielded, baseline };
+  if (!waited) return { proceed: true, status: currentWfStatus, baseline };
   try {
     const { VERIFIER_ELIGIBILITY_DEFERRED_CAUSE, VERIFIER_ELIGIBILITY_SETTLED_CAUSE } =
       await import('./verifier-eligibility');
@@ -53,10 +104,10 @@ export async function settleBehindHttpReview(
     ]);
     const status = task?.workflowStatus ?? currentWfStatus;
     const deferred = latest?.cause === VERIFIER_ELIGIBILITY_DEFERRED_CAUSE && !task?.haltReason;
-    return { proceed: deferred, status };
+    return { proceed: deferred, status, baseline };
   } catch {
     // Unreadable: never run a second review beside the HTTP one.
-    return { proceed: false, status: currentWfStatus };
+    return { proceed: false, status: currentWfStatus, baseline };
   }
 }
 

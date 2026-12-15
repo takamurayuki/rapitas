@@ -117,6 +117,10 @@ class RapiMessage {
   /// （rapi_read_mark.dart）。保存はしない：読み込んだ記録は後ろの応答から戻す
   final String? readAs;
 
+  /// copilot/chat の返答で、回答時にラピへ渡したノート（出典のチップ。nav78 §2.5）。無ければ空。
+  /// 会話スペースには本文だけの行の payload として保存する（rapi_note_reference.dart）
+  final List<RapiNoteReference> noteReferences;
+
   const RapiMessage({
     required this.id,
     required this.role,
@@ -139,6 +143,7 @@ class RapiMessage {
     this.unsupported = false,
     this.localOnly = false,
     this.readAs,
+    this.noteReferences = const [],
   });
 
   RapiMessage _copy({
@@ -174,6 +179,7 @@ class RapiMessage {
         unsupported: unsupported,
         localOnly: localOnly,
         readAs: identical(readAs, _unset) ? this.readAs : readAs as String?,
+        noteReferences: noteReferences,
       );
 
   /// 同じ中身で端末内の id だけを [newId] にした行（読み込んだ記録に新しい id を振るとき）

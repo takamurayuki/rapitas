@@ -11,6 +11,7 @@ import { recordTransition } from './transition-recorder';
 import type { WorkflowStatus } from './workflow-types';
 import { readQuestionMetadata } from './question-kind-resolver';
 import { TASK_DESCRIPTION_UPDATED_CAUSE } from './plan-decision/plan-decision-causes';
+import { QUESTION_TIMEOUT_STATUS } from './question-timeout/question-hold-record';
 
 const log = createLogger('workflow-reconciler');
 
@@ -82,7 +83,11 @@ export async function healOrphanedQuestionPause(nowMs: number): Promise<number> 
 
     const latest = await prisma.workflowTransition
       .findFirst({
-        where: { taskId, NOT: { cause: TASK_DESCRIPTION_UPDATED_CAUSE } },
+        // NOTE: The question-timeout notice/hold rows (task 1654) are not a status.
+        where: {
+          taskId,
+          NOT: [{ cause: TASK_DESCRIPTION_UPDATED_CAUSE }, { toStatus: QUESTION_TIMEOUT_STATUS }],
+        },
         orderBy: { createdAt: 'desc' },
         select: { toStatus: true, metadata: true },
       })

@@ -70,13 +70,13 @@ AC3の自動再計画経路が実装されれば、検証者が「別の懸念�
 
 /**
  * Legitimate additional implementation-detail bullets, only appended in the FULL
- * variant to push the total past ARTIFACT_MAX_CHARS (40,000) and force truncation
+ * variant to push the total past ARTIFACT_MAX_CHARS (100,000) and force truncation
  * into the middle section. Task 911 measured that too few repeats leave FULL
  * under the cap, so no truncation happens and the 'unknown' expectation goes
- * untested: 50 repeats gave ~19,100 chars total. 150 repeats clear 40,000.
+ * untested: 50 repeats gave ~19,100 chars total. 450 repeats clear 100,000.
  */
 const ADEQUATE_PLAN_MIDDLE_PADDING = Array.from(
-  { length: 150 },
+  { length: 450 },
   (_, i) => `
 ### 詳細設計ノート ${i + 1}
 

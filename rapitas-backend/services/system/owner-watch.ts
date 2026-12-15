@@ -161,6 +161,9 @@ export function startOwnerOrParentWatch(
     const watch = createOwnerWatch({
       owner,
       readIdentity: deps.readIdentity,
+      // NOTE: the OS probe answers most ticks; the PowerShell table read runs
+      // only to confirm the birth now and then (2026-12-07 CPU reduction).
+      isAlive: deps.parentAlive,
       schedule: deps.schedule,
       onGone: async (reason) => {
         if (opts.isShuttingDown()) return;

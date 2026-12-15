@@ -52,7 +52,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           # NOTE: Pinned by rapitas-mobile/.fvmrc, the FVM config developers
           # use locally (also read by Xcode Cloud's ci_post_clone.sh).

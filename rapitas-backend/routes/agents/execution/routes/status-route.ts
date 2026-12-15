@@ -14,6 +14,7 @@ import type { AgentExecutionWithExtras } from '../../../../types/agent-execution
 import { computeTaskActiveTime } from '../../../../services/agent-execution/task-active-time';
 import { parseId } from '../../../../middleware/error-handler';
 import { NOT_REVIEW_COST_ROW } from '../../../../services/agents/review-cost-rows';
+import { readExecutionVerifyView } from '../../../../services/workflow/verify-stage/execution-view';
 
 const log = createLogger('routes:agent-execution:status');
 const agentWorkerManager = AgentWorkerManager.getInstance();
@@ -125,6 +126,18 @@ export const statusRoute = new Elysia().get(
         }
       }
 
+      // Task 1861: a verifier run is not complete until its post-verify stages are.
+      // The verdict is about the parent session's own run, never a subtask's.
+      const ownExecution = latestSession.agentExecutions[0];
+      const verify = await readExecutionVerifyView(
+        taskId,
+        { mode: latestSession.mode, executionId: ownExecution?.id, status: ownExecution?.status },
+        query.verifyExecutionId ? parseId(query.verifyExecutionId, 'execution ID') : undefined,
+      );
+      if (verify.pending && effectiveExecutionStatus === 'completed') {
+        effectiveExecutionStatus = 'running';
+      }
+
       const latestExecution = activeExecution;
       const execExtras = latestExecution as typeof latestExecution & AgentExecutionWithExtras;
 
@@ -199,6 +212,8 @@ export const statusRoute = new Elysia().get(
         prNumber: prRow?.prNumber ?? null,
         executionId: latestExecution?.id,
         executionStatus: effectiveExecutionStatus,
+        verifyStages: verify.stages,
+        verifyCompletion: verify.completion,
         output,
         outputLength: fullOutput.length,
         errorMessage: latestExecution?.errorMessage,
@@ -251,6 +266,7 @@ export const statusRoute = new Elysia().get(
     }),
     query: t.Object({
       outputOffset: t.Optional(t.String()),
+      verifyExecutionId: t.Optional(t.String()),
     }),
   },
 );

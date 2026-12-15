@@ -18,6 +18,7 @@ import { readReviewHold, type ReviewHoldAction } from '../../services/workflow/r
 import { resolveReviewHold } from '../../services/workflow/review-hold-resolve';
 import { isNoChangeCompletion } from './workflow-auto-commit-classify';
 import type { OverridePublisher } from '../../services/workflow/publish/override-publisher';
+import { registerPublishResumePublisher } from '../../services/workflow/github-outage/publish-resume';
 
 const log = createLogger('routes:review-hold');
 
@@ -48,6 +49,9 @@ export const overridePublisher: OverridePublisher = {
       params,
     ),
 };
+
+// Task 1732: the outage resume publishes through the same operations (services cannot import them).
+registerPublishResumePublisher(overridePublisher);
 
 const reviewHoldRoutes = new Elysia({ prefix: '/workflow' })
   .get('/tasks/:taskId/review-hold', async (ctx) => {

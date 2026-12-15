@@ -18,14 +18,14 @@ export const MIN_THEME_AUTO_RUN_PRIORITY = -100;
 export const MAX_THEME_AUTO_RUN_PRIORITY = 100;
 
 /**
- * How long a "refused for want of a slot" record stays valid: two ticks
- * (POLL_INTERVAL_MS = 12 s) plus slack, so the record survives until the next
+ * How long a "refused for want of a slot" record stays valid: two fallback ticks
+ * (60 s, see wake/tick-driver) plus slack, so the record survives until the next
  * tick re-registers it, and a paused or stopped theme stops holding others
- * back within 30 s.
+ * back within about two minutes.
  */
 // NOTE: written as a literal rather than importing POLL_INTERVAL_MS —
 // auto-run-selection imports this module, and the import would be circular.
-export const CONCURRENCY_WAITER_TTL_MS = 2 * 12_000 + 6_000;
+export const CONCURRENCY_WAITER_TTL_MS = 2 * 60_000 + 6_000;
 
 /** Where the effective limit came from — shown to the user when env wins. */
 export type AutoRunConcurrencySource = 'env' | 'settings';

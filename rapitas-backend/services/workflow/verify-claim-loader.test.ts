@@ -178,4 +178,68 @@ describe('loadMeasuredVerification', () => {
     expect(verdict.ok).toBe(false);
     expect(verdict.summary).toContain('job-not-ok');
   });
+
+  const finishWith = async (
+    taskId: number,
+    runId: string,
+    extra: { acceptanceCriteria?: string[]; reusedFromRunId?: string },
+  ) => {
+    await recordJobStart(taskId, runId, 'fingerprint', {
+      operation: `POST /workflow/tasks/${taskId}/run-verification`,
+      worktreePath: '/test/worktree',
+      revision: SHA,
+    });
+    await recordJobFinish(taskId, runId, {
+      status: 'completed',
+      ok: true,
+      unverifiable: false,
+      checks: [{ name: 'test', ran: true, ok: true, errorCount: 0, passedCount: 42, details: '' }],
+      ...extra,
+    });
+  };
+  const withRows = (runId: string, ...indexes: number[]) => {
+    const criteria = indexes.map((index) => ({ index, status: 'met', evidence: 'x' }));
+    return report(runId).replace(
+      '"version":1,',
+      `"version":1,"criteria":${JSON.stringify(criteria)},`,
+    );
+  };
+
+  test('再利用ジョブでも末尾の抜けを検出する', async () => {
+    await finishWith(7, 'run-source', { acceptanceCriteria: ['a', 'b', 'c'] });
+    await finishWith(7, 'run-reused', { reusedFromRunId: 'run-source' });
+    const judge = async (content: string) =>
+      validateVerify(content, undefined, await loadMeasuredVerification(7, content));
+    const partial = await judge(withRows('run-reused', 1, 2));
+    expect(partial.ok).toBe(false);
+    expect(partial.summary).toContain('criteria[3].index');
+    expect((await judge(withRows('run-reused', 1, 2, 3))).ok).toBe(true);
+  });
+
+  test('再利用元を読めなければ差し戻す', async () => {
+    await finishWith(7, 'run-reused', { reusedFromRunId: 'run-source' });
+    const real = findMany.getMockImplementation()!;
+    findMany.mockImplementationOnce(real).mockImplementationOnce(async () => {
+      throw new Error('source unreadable');
+    });
+    const content = withRows('run-reused', 1);
+    const measured = await loadMeasuredVerification(7, content);
+    expect(measured).toEqual({ job: null, fetchError: 'source unreadable' });
+    expect(validateVerify(content, undefined, measured).summary).toContain('job-missing');
+  });
+
+  test('辿れない再利用ジョブは記録なし扱い', async () => {
+    await finishWith(7, 'run-loop-a', { reusedFromRunId: 'run-loop-b' });
+    await finishWith(7, 'run-loop-b', { reusedFromRunId: 'run-loop-a' });
+    await finishWith(7, 'run-deep-0', { acceptanceCriteria: ['a', 'b'] });
+    for (let i = 1; i <= 4; i += 1) {
+      await finishWith(7, `run-deep-${i}`, { reusedFromRunId: `run-deep-${i - 1}` });
+    }
+    for (const runId of ['run-loop-a', 'run-deep-4']) {
+      const content = withRows(runId, 1);
+      const measured = await loadMeasuredVerification(7, content);
+      expect(measured?.job?.acceptanceCriteria).toBeUndefined();
+      expect(validateVerify(content, undefined, measured).ok).toBe(true);
+    }
+  });
 });

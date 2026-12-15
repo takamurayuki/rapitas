@@ -11,6 +11,7 @@ import { readFile } from 'fs/promises';
 import { createHash } from 'crypto';
 import { join } from 'path';
 import { prisma } from '../../config';
+import type { Prisma } from '../../generated/prisma-postgres';
 import { sanitizeMarkdownContent } from '../../utils/common/mojibake-detector';
 import { createLogger } from '../../config/logger';
 import { getTaskWorkflowDir } from './workflow-paths';
@@ -32,6 +33,12 @@ export {
   extractMarkdownFromOutput,
 } from './workflow-files/report-extract';
 export { cleanupRootWorkflowFiles } from './workflow-files/root-cleanup';
+import {
+  OpenSubtasksError,
+  WorkflowFileVersionConflictError,
+  type WorkflowFileExpectedVersion,
+} from './workflow-files/write-errors';
+export { OpenSubtasksError, WorkflowFileVersionConflictError, type WorkflowFileExpectedVersion };
 
 /**
  * Resolve a task's identity (task row + category/theme ids) for workflow-file
@@ -112,32 +119,6 @@ export async function readWorkflowFile(
  * @param content - Markdown content to write. / 書き込むMarkdownコンテンツ
  * @returns The sanitized content actually saved. / 実際に保存したサニタイズ済みコンテンツ
  */
-/** Error thrown when a split parent's verify.md is saved with open subtasks. */
-export class OpenSubtasksError extends Error {
-  constructor(openIds: number[]) {
-    super(
-      `verify.md rejected: parent task has non-terminal subtasks (#${openIds.join(', #')}). ` +
-        `Parent completion is driven by subtask-completion-handler once every subtask is terminal.`,
-    );
-    this.name = 'OpenSubtasksError';
-  }
-}
-
-/** Error thrown when a versioned write finds the file changed since the caller read it. */
-export class WorkflowFileVersionConflictError extends Error {
-  constructor(taskId: number, fileType: string) {
-    super(`${fileType}.md of task ${taskId} changed since it was read — write refused`);
-    this.name = 'WorkflowFileVersionConflictError';
-  }
-}
-
-/** The version a caller read, for {@link writeWorkflowFile}'s optional compare-and-swap. */
-export interface WorkflowFileExpectedVersion {
-  id: number;
-  sha256: string;
-  updatedAt: Date;
-}
-
 export async function writeWorkflowFile(
   taskId: number,
   fileType: WorkflowFileType,
@@ -281,25 +262,34 @@ export async function archiveWorkflowFile(
   fileType: WorkflowFileType,
 ): Promise<boolean> {
   try {
-    return await prisma.$transaction(async (tx) => {
-      const existing = await tx.workflowFile.findUnique({
-        where: { taskId_fileType: { taskId, fileType } },
-      });
-      if (!existing) return false;
-      await tx.workflowFileVersion.create({
-        data: {
-          taskId,
-          fileType,
-          content: existing.content,
-          sha256: existing.sha256,
-          sizeBytes: existing.sizeBytes,
-        },
-      });
-      await tx.workflowFile.delete({ where: { taskId_fileType: { taskId, fileType } } });
-      return true;
-    });
+    return await prisma.$transaction((tx) =>
+      archiveWorkflowFileInTransaction(tx, taskId, fileType),
+    );
   } catch (err) {
     log.warn({ err, taskId, fileType }, '[WorkflowFileUtils] Failed to archive workflow file');
     return false;
   }
+}
+
+/** 観測した版だけを退避する。失敗時は呼び出し元の保存も取り消される。 */
+export async function archiveWorkflowFileInTransaction(
+  tx: Prisma.TransactionClient,
+  taskId: number,
+  fileType: WorkflowFileType,
+  observed?: { content: string; updatedAt: Date },
+): Promise<boolean> {
+  const existing = await tx.workflowFile.findUnique({
+    where: { taskId_fileType: { taskId, fileType } },
+  });
+  if (!existing) return false;
+  if (observed) {
+    const deleted = await tx.workflowFile.deleteMany({
+      where: { taskId, fileType, content: observed.content, updatedAt: observed.updatedAt },
+    });
+    if (deleted.count !== 1) return false;
+  }
+  const { content, sha256, sizeBytes } = existing;
+  await tx.workflowFileVersion.create({ data: { taskId, fileType, content, sha256, sizeBytes } });
+  if (!observed) await tx.workflowFile.delete({ where: { taskId_fileType: { taskId, fileType } } });
+  return true;
 }

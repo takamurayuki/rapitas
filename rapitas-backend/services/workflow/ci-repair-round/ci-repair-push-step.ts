@@ -61,6 +61,9 @@ export async function pushToPrBranch(
       .git(['merge', '--no-edit', `origin/${branch}`], cwd)
       .then(() => true)
       .catch(async (err: unknown) => {
+        // Type-based resolution (task 1827) goes first; it commits on success and resets on failure.
+        const s = await d.resolveConflicts?.({ taskId, cwd }).catch(() => null);
+        if (s?.status === 'resolved') return true;
         await d.git(['merge', '--abort'], cwd).catch(() => '');
         log.warn(
           { err, taskId, branch },

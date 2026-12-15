@@ -10,6 +10,7 @@
  * cache/local-LLM/API cascade.
  */
 import { prisma } from '../../config/database';
+import { NOT_RECORD_ONLY } from '../workflow/record-only-causes';
 
 /** Recognized factual-question intents that can be answered without an LLM. */
 export type CopilotIntentType =
@@ -94,7 +95,7 @@ async function respondBlockedReason(taskId: number): Promise<string | null> {
   if (task.status !== 'blocked') return 'このタスクは現在ブロックされていません。';
 
   const latest = await prisma.workflowTransition.findFirst({
-    where: { taskId },
+    where: { taskId, ...NOT_RECORD_ONLY },
     orderBy: { createdAt: 'desc' },
     select: { cause: true },
   });

@@ -108,6 +108,8 @@ mock.module('../../../services/system/prompt-language-store', () => ({
 }));
 
 import { handleUpdateStatus, handleApprovePlan } from './workflow-handlers-plan';
+import { parsePlanFiles } from '../../../services/agents/verification/scope-check';
+import { isSchemaFilePath } from '../../../services/agents/verification/schema-change-gate';
 
 const UI_HEADERS = { 'x-rapitas-source': 'ui' };
 const makeSet = () => ({ status: 200 as number });
@@ -386,6 +388,79 @@ describe('handleApprovePlan — forbiddenChangeOverride (task 1059)', () => {
     expect(mockRecordTransition).toHaveBeenCalledWith(
       expect.objectContaining({ cause: 'manual_plan_rejected' }),
     );
+  });
+});
+
+describe('handleApprovePlan — schema check follows the declaration (task 1718)', () => {
+  const SCHEMA = 'rapitas-backend/prisma/schema/pause.prisma';
+  const MENTION = `| \`${SCHEMA}\` | 既存の保存を利用する。スキーマ変更は不要 |`;
+  const planWith = (files: string[], body: string = MENTION) =>
+    `${body}\n\n\`\`\`json:plan-declaration\n${JSON.stringify({ version: 1, files })}\n\`\`\`\n`;
+  const approve = (planContent: string, extra: Record<string, unknown> = {}) => {
+    mockFindUnique.mockResolvedValueOnce({ id: 1, workflowStatus: 'plan_created' });
+    planContentForApproval = planContent;
+    return handleApprovePlan({
+      params: { taskId: '1' },
+      body: { approved: true, ...extra },
+      headers: UI_HEADERS,
+      set: makeSet(),
+    });
+  };
+  const expectApprovedWithoutOverride = () =>
+    expect(mockUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.not.objectContaining({ forbiddenChangeOverride: true }),
+      }),
+    );
+  const expectRefused = async (planContent: string) => {
+    await expect(approve(planContent)).rejects.toThrow(/overrideForbiddenChange/);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  };
+
+  test('approves when only the prose names a schema path', async () => {
+    const plan = planWith(['src/foo.ts']);
+    // Control: the body-only reading (the previous check) does see a schema change.
+    expect(parsePlanFiles(plan).some(isSchemaFilePath)).toBe(true);
+    expect(await approve(plan)).toMatchObject({ success: true });
+    expectApprovedWithoutOverride();
+  });
+
+  // The second body has no mention: the declaration alone must be enough.
+  test.each([MENTION, 'body'])('refuses a declared schema file (body: %s)', async (body) => {
+    await expectRefused(planWith(['src/foo.ts', SCHEMA], body));
+  });
+
+  test('refuses a declared glob under prisma/schema', async () => {
+    await expectRefused(planWith(['rapitas-backend/prisma/schema/*.prisma']));
+  });
+
+  test('reads the body without a declaration, ignoring a "not changed" wording', async () => {
+    await expectRefused(`\`${SCHEMA}\` は変更しない`);
+  });
+
+  test('reads the body when the declaration lists no file', async () => {
+    await expectRefused(planWith([]));
+  });
+
+  test('ignores an override sent for a plan with no detected schema change', async () => {
+    const result = await approve(planWith(['src/foo.ts']), {
+      overrideForbiddenChange: true,
+      overrideReason: '念のため',
+    });
+    expect(result).toMatchObject({ success: true });
+    expectApprovedWithoutOverride();
+    expect(mockRecordTransition).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cause: 'manual_plan_approved',
+        metadata: expect.not.objectContaining({ overrideForbiddenChange: true }),
+      }),
+    );
+  });
+
+  // Broad entries are left to the verify-time schema-change gate (decision d2).
+  test.each(['prisma/**', 'prisma/'])('approves the broad declaration %s', async (entry) => {
+    expect(await approve(planWith([entry]))).toMatchObject({ success: true });
+    expectApprovedWithoutOverride();
   });
 });
 

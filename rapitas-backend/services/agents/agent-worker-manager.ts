@@ -6,28 +6,29 @@
  *
  * Provides the same interface as AgentOrchestrator,
  * transparently delegating calls from agent-execution-router to the worker.
- * Implementation details are split across agent-worker/*.ts sub-modules.
+ * Implementation details are split across agent-worker/*.ts sub-modules;
+ * read-only queries live in agent-worker-manager-queries.ts.
  */
 
 import { createLogger } from '../../config/logger';
 import { isApiRecoveryMode } from '../system/api-recovery-mode';
 import type { AgentTask, AgentExecutionResult } from './base-agent';
-import type { ExecutionOptions, ExecutionState } from './orchestrator/types';
-import type { QuestionKey } from './question-detection';
+import type { ExecutionOptions } from './orchestrator/types';
 import { getProjectRoot } from '../../config';
 import { sendIPCRequest, type PendingRequest } from './agent-worker/ipc';
 import { type WorkerState } from './agent-worker/lifecycle';
 import { initializeWorker, gracefulShutdown } from './agent-worker/worker-shutdown';
 import * as api from './agent-worker/public-api';
 import * as git from './agent-worker/git-api';
+import { AgentWorkerManagerQueries } from './agent-worker-manager-queries';
 
 const logger = createLogger('agent-worker-manager');
 
-export class AgentWorkerManager {
+export class AgentWorkerManager extends AgentWorkerManagerQueries {
   private static instance: AgentWorkerManager;
 
   // NOTE: state is a single mutable object so sub-modules can mutate it by reference
-  private state: WorkerState = {
+  protected state: WorkerState = {
     workerProcess: null,
     pendingRequests: new Map<string, PendingRequest>(),
     isWorkerReady: false,
@@ -39,7 +40,9 @@ export class AgentWorkerManager {
     cachedActiveCount: 0,
   };
 
-  private constructor() {}
+  private constructor() {
+    super();
+  }
 
   public static getInstance(): AgentWorkerManager {
     if (!AgentWorkerManager.instance) {
@@ -52,7 +55,7 @@ export class AgentWorkerManager {
     return `req_${Date.now()}_${++this.state.requestIdCounter}`;
   }
 
-  private ipc(
+  protected ipc(
     type: string,
     data: Record<string, unknown>,
     timeoutMs: number = 60000,
@@ -107,23 +110,6 @@ export class AgentWorkerManager {
     return this.ipc('stop-execution', { executionId }, 10000) as Promise<boolean>;
   }
 
-  /** Retrieves active executions within a session (async). */
-  async getSessionExecutionsAsync(sessionId: number): Promise<ExecutionState[]> {
-    return api.getSessionExecutionsAsync(this.ipc.bind(this), sessionId);
-  }
-
-  /** Retrieves the active execution count (async). */
-  async getActiveExecutionCountAsync(): Promise<number> {
-    const count = (await this.ipc('get-active-count', {}, 5000)) as number;
-    this.state.cachedActiveCount = count;
-    return count;
-  }
-
-  /** Retrieves the active execution count synchronously (cached value). */
-  getActiveExecutionCount(): number {
-    return this.state.cachedActiveCount;
-  }
-
   /** Async version of lock acquisition. */
   async tryAcquireContinuationLockAsync(
     executionId: number,
@@ -136,13 +122,6 @@ export class AgentWorkerManager {
     this.ipc('cancel-timeout', { executionId }, 5000).catch((err) => {
       logger.error({ err }, '[AgentWorkerManager] Failed to cancel timeout');
     });
-  }
-
-  /** Async retrieval of question timeout info. */
-  async getQuestionTimeoutInfoAsync(
-    executionId: number,
-  ): Promise<{ remainingSeconds: number; deadline: Date; questionKey?: QuestionKey } | null> {
-    return api.getQuestionTimeoutInfoAsync(this.ipc.bind(this), executionId);
   }
 
   async resumeInterruptedExecution(
@@ -302,76 +281,7 @@ export class AgentWorkerManager {
     return git.revertChanges(this.ipc.bind(this), workingDirectory);
   }
 
-  // ==================== Sync Compatibility Methods ====================
-
-  /**
-   * Sync version of getSessionExecutions (for compatibility).
-   * Worker communication is async, so this always returns an empty array.
-   * Use getSessionExecutionsAsync() when accurate values are needed.
-   */
-  getSessionExecutions(_sessionId: number): ExecutionState[] {
-    return [];
-  }
-
-  getActiveAgentInfos(): Array<{
-    executionId: number;
-    sessionId: number;
-    taskId: number;
-    startedAt: Date;
-    lastOutput: string;
-  }> {
-    return [];
-  }
-
-  getActiveExecutions(): ExecutionState[] {
-    return [];
-  }
-
-  /**
-   * Asynchronously retrieves the list of active execution IDs from the worker process.
-   * Used by the resumable-executions API for accurate active execution detection.
-   * Returns an empty array immediately when the worker is not ready or shutting down,
-   * matching the early-return pattern in lifecycle.ts:198.
-   *
-   * @returns Array of active execution IDs / アクティブ実行IDリスト（未準備時は空配列）
-   */
-  async getActiveExecutionIdsAsync(): Promise<number[]> {
-    // Guard matches lifecycle.ts:198 — skip IPC when worker is not ready or shutting down.
-    if (!this.state.isWorkerReady || this.state.isShuttingDown) {
-      return [];
-    }
-    return api.getActiveExecutionIdsAsync(this.ipc.bind(this));
-  }
-
-  getExecutionState(_executionId: number): ExecutionState | undefined {
-    return undefined;
-  }
-
-  // ==================== Stub Methods (Orchestrator-compatible) ====================
-
-  addEventListener(_listener: (event: unknown) => void): void {
-    // Events are already bridged to SSE via handleOrchestratorEvent
-  }
-
-  removeEventListener(_listener: (event: unknown) => void): void {}
-
-  isInShutdown(): boolean {
-    return this.state.isShuttingDown;
-  }
-
-  setServerStopCallback(_callback: () => Promise<void> | void): void {
-    // Worker does not stop the server
-  }
-
-  async stopServer(): Promise<void> {
-    // Handled directly in the main process index.ts
-  }
-
   // ==================== Lifecycle ====================
-
-  public getIsWorkerReady(): boolean {
-    return this.state.isWorkerReady;
-  }
 
   public async gracefulShutdown(_options?: { skipServerStop?: boolean }): Promise<void> {
     await gracefulShutdown(this.state);

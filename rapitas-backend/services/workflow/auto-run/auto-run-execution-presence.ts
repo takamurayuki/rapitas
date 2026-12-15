@@ -9,6 +9,7 @@
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
 import { NOT_REVIEW_COST_ROW } from '../../agents/review-cost-rows';
+import { taskExecutionFilter } from './task-execution-sessions';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -29,10 +30,13 @@ export async function hasAnyExecution(
   taskId: number,
   since?: Date,
 ): Promise<boolean> {
+  // NOTE: Through the sessionId index; the relation filter scanned the table (task-execution-sessions.ts).
+  const byTask = await taskExecutionFilter(prisma, taskId);
+  if (!byTask) return false;
   const row = await prisma.agentExecution.findFirst({
     where: {
       ...NOT_REVIEW_COST_ROW,
-      session: { config: { taskId } },
+      ...byTask,
       // A 'running' execution that predates `since` is still work in flight, not a queue wait.
       ...(since ? { OR: [{ createdAt: { gte: since } }, { status: 'running' }] } : {}),
     },

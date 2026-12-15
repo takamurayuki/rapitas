@@ -21,6 +21,7 @@ import { computeNoteVersion } from '../note-version';
 import { resolveEffectiveTheme } from './effective-theme';
 import type { ScopedTask } from './placement-scope';
 import type { PlacementColumns } from './placement-types';
+import { invalidateNoteLexicalIndex } from '../memory/note-lexical-index';
 
 /** Everything a server-created note is made of. */
 export interface LinkedNoteSpec {
@@ -68,6 +69,8 @@ export async function createLinkedNoteTx(tx: PrismaTx, spec: LinkedNoteSpec): Pr
       ...spec.placement,
     },
   });
+  // A new note is searchable by ラピ only after its index is rebuilt (nav78 §2.3).
+  invalidateNoteLexicalIndex(ws);
   await addMissingLinksTx(tx, spec.id, spec.taskIds, spec.meta);
 }
 

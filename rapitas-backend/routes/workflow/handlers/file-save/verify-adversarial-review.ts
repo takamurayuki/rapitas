@@ -22,6 +22,8 @@ import {
 import { completionSeats } from '../../../../services/workflow/jury-completion-seats';
 import { applyFailVerdict } from './verify-adversarial-review-fail';
 import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
+import { diffReviewGap } from '../../../../services/workflow/verify-stage/stage-ends';
+import type { StageEnd } from '../../../../services/workflow/verify-stage/stage-types';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -38,6 +40,8 @@ export interface AdversarialReviewOutcome {
   newStatus?: string;
   verifyGateBlocked: boolean;
   staleVerifyRequest: boolean;
+  /** Set when the save went on without a verdict on the diff. */
+  reviewGap?: StageEnd;
 }
 
 export type ReviewParams = {
@@ -56,6 +60,8 @@ export type ReviewParams = {
 /** The jury verdict that decided the outcome, for the completion record. */
 export type DecidingReview = {
   verdict: string;
+  unknownReason?: string;
+  unavailableRisk?: unknown;
   diffFingerprint?: string | null;
   /** Seats of that review, copied into the completion record (task 1589). */
   seats?: unknown;
@@ -144,8 +150,11 @@ export async function runAdversarialDiffReview(
           const seen = deciding
             ? { diffFingerprint: deciding.diffFingerprint, verdict: deciding.verdict }
             : {};
+          // `deciding` is also null for a discarded verdict, which is stale, not a gap.
+          const wentOn = !outcome.staleVerifyRequest && !outcome.verifyGateBlocked;
+          const gap = wentOn ? diffReviewGap(deciding) : null;
           return {
-            result: outcome,
+            result: gap ? { ...outcome, reviewGap: gap } : outcome,
             seen: { ...seen, outcome: outcome.staleVerifyRequest ? null : judged },
           };
         },

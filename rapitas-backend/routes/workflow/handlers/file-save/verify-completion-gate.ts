@@ -1,4 +1,9 @@
-import type { CompletionReviewReceipt } from '../../../../services/workflow/requirement-replan-commit';
+import {
+  inspectZeroDiffTarget,
+  zeroDiffPrNumber,
+  type ZeroDiffReviewReceipt,
+  type ZeroDiffTarget,
+} from '../../../../services/workflow/zero-diff-pr-completion';
 /**
  * FileSave Verify Completion Gate
  *
@@ -14,8 +19,10 @@ import type { WorkflowFileType } from '../../core/workflow-helpers';
 import { evaluateCompletionGate } from '../../../../services/workflow/completion-gate';
 import { blockReviewedEmptyDiff } from '../../../../services/workflow/reviewed-empty-diff';
 import { holdIfVerifierIneligible } from '../../../../services/workflow/verifier-eligibility';
+import type { ResolutionBaseline } from '../../../../services/workflow/publish/override/resolution-baseline';
 import { resolvePreferredBaseBranch } from '../../../../services/task/task-resolver';
 import { VERIFY_REVIEW_STATUS } from '../../../../services/workflow/verify-review-pending';
+import { resolveReportVerdict } from '../../../../services/workflow/report-deliverable/report-declaration';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -38,6 +45,7 @@ export interface VerifyCompletionGateOutcome {
   conflictTask: { title: string | null; githubPrId: number | null } | null;
   isConflictResolutionTask: boolean;
   preferredBaseBranchForVerify: string | null;
+  zeroDiffTarget?: ZeroDiffTarget;
 }
 
 /**
@@ -62,11 +70,13 @@ export interface VerifyCompletionGateOutcome {
  * @returns Gate outcome + conflict-task classification + resolved base branch
  */
 export async function runVerifyCompletionGate(params: {
-  completionReceipt?: CompletionReviewReceipt;
+  completionReceipt?: ZeroDiffReviewReceipt;
   taskId: number;
   fileType: WorkflowFileType;
   newStatus: string | undefined;
   savedContent: string;
+  /** Newest hold resolution when the save's review started. */
+  baseline?: ResolutionBaseline;
 }): Promise<VerifyCompletionGateOutcome> {
   const { taskId, fileType, newStatus, savedContent } = params;
 
@@ -76,20 +86,32 @@ export async function runVerifyCompletionGate(params: {
 
   const conflictTask =
     fileType === 'verify' && newStatus === 'verify_done'
-      ? await prisma.task
-          .findUnique({ where: { id: taskId }, select: { title: true, githubPrId: true } })
-          .catch(() => null)
+      ? await prisma.task.findUnique({
+          where: { id: taskId },
+          select: { title: true, githubPrId: true },
+        })
       : null;
   const isConflictResolutionTask =
     !!conflictTask &&
     conflictTask.githubPrId != null &&
     /^PR #\d+ の競合を解消/.test(conflictTask.title ?? '');
+  const claim = params.completionReceipt?.zeroDiffClaim;
+  const target =
+    claim || (await zeroDiffPrNumber(conflictTask?.title)) !== null
+      ? await inspectZeroDiffTarget(taskId)
+      : undefined;
+  const zeroDiffTarget = claim || target?.kind !== 'not_applicable' ? target : undefined;
 
   // Resolved once, shared by the completion gate and BOTH history-contamination
   // recovery call sites downstream (adversarial review / verification gate) — see
   // plan.md 申し送り: avoid recomputing resolvePreferredBaseBranch per branch.
   let preferredBaseBranchForVerify: string | null = null;
-  if (fileType === 'verify' && newStatus === 'verify_done' && !isConflictResolutionTask) {
+  if (
+    fileType === 'verify' &&
+    newStatus === 'verify_done' &&
+    !isConflictResolutionTask &&
+    !zeroDiffTarget
+  ) {
     const gateSession = await prisma.agentSession
       .findFirst({
         where: { config: { taskId }, worktreePath: { not: null } },
@@ -103,12 +125,24 @@ export async function runVerifyCompletionGate(params: {
     // empty for the autonomous pipeline) — see resolvePreferredBaseBranch's
     // doc comment. This call site was missed when the other five were fixed.
     preferredBaseBranchForVerify = await resolvePreferredBaseBranch(taskId);
-    const completionGate = await evaluateCompletionGate(
-      gateSession?.worktreePath ?? null,
-      savedContent,
-      preferredBaseBranchForVerify,
+    // Task 1866: a declared report owes no code change, and must not carry one.
+    // `unknown` and `not_declared` are judged as before.
+    const report = await resolveReportVerdict(
       taskId,
+      gateSession?.worktreePath ?? null,
+      preferredBaseBranchForVerify,
     );
+    const completionGate =
+      report.kind === 'exempt'
+        ? { allow: true, reason: 'report_without_changes' }
+        : report.kind === 'violation'
+          ? { allow: false, reason: 'report_declared_with_changes' }
+          : await evaluateCompletionGate(
+              gateSession?.worktreePath ?? null,
+              savedContent,
+              preferredBaseBranchForVerify,
+              taskId,
+            );
     if (!completionGate.allow) {
       verifyGateBlocked = true;
       // Repeated empty diffs are not evidence that the requirements are met.
@@ -118,7 +152,7 @@ export async function runVerifyCompletionGate(params: {
       await blockReviewedEmptyDiff(prisma, receipt, completionGate.reason, VERIFY_REVIEW_STATUS);
       log.warn(
         { taskId, reason: completionGate.reason },
-        '[Workflow] verify passed but no code changes and no justification — blocking until implementation or explicit justification is provided',
+        '[Workflow] verify passed but the diff does not match the deliverable — blocking',
       );
     }
   }
@@ -136,6 +170,7 @@ export async function runVerifyCompletionGate(params: {
       source: 'http_save',
       phase: 'in_run',
       reliefMode: 'pending',
+      baseline: params.baseline,
     });
     if (eligibility.outcome === 'deferred') completionDeferred = true;
     else if (eligibility.outcome === 'relief_pending') reliefPending = true;
@@ -149,5 +184,6 @@ export async function runVerifyCompletionGate(params: {
     conflictTask,
     isConflictResolutionTask,
     preferredBaseBranchForVerify,
+    ...(zeroDiffTarget ? { zeroDiffTarget } : {}),
   };
 }

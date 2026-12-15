@@ -131,6 +131,40 @@ test('protected path outside the plan is a hard failure (no save)', async () => 
   expect(r.summary).toContain('tamper=NG(1)');
 });
 
+test.each([
+  ['src/foo.ts', false],
+  ['.husky/pre-commit', true],
+])('保存前検査が宣言に無い保護ファイルを落とす: 宣言 %s → ok=%p', async (declared, ok) => {
+  changedFixture = ['.husky/pre-commit'];
+  planFixture = [
+    '- `.husky/` は変更しません',
+    '```json:plan-declaration',
+    JSON.stringify({ version: 1, files: [declared] }),
+    '```',
+  ].join('\n');
+  const r = await runPreSaveChecks({ taskId: 1, gitCwd: dir, preferredBaseBranch: 'develop' });
+  expect(r.tamper?.ok).toBe(ok);
+});
+
+test.each(['generated.v1', 'cache.d', 'fixtures.ts'])(
+  '保存前検査は名指しの宣言の配下を落とす: %s',
+  async (name) => {
+    const entry = `services/agents/verification/${name}`;
+    planFixture = [
+      '```json:plan-declaration',
+      JSON.stringify({ version: 1, files: [entry] }),
+      '```',
+    ].join('\n');
+    const input = { taskId: 1, gitCwd: dir, preferredBaseBranch: 'develop' };
+    changedFixture = [`rapitas-backend/${entry}/x.ts`];
+    const below = await runPreSaveChecks(input);
+    expect(below.tamper?.ok).toBe(false);
+    expect(below.ok).toBe(false);
+    changedFixture = [`rapitas-backend/${entry}`];
+    expect((await runPreSaveChecks(input)).tamper?.ok).toBe(true);
+  },
+);
+
 test('secret material by name or content is a hard failure; .env.example is allowed', async () => {
   changedFixture = ['.env', '.env.example', 'src/leak.ts', 'src/a.ts'];
   planFixture = null;

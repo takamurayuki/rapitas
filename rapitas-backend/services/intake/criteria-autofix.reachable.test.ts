@@ -12,12 +12,14 @@
  * suite" (1542). The rewrite now names the narrow scope.
  */
 import { describe, expect, it } from 'bun:test';
+import { scanNamedTests } from '../agents/verification/named-tests';
 import { autoFixCriteria } from './criteria-autofix';
 
 const spec = (acceptanceCriteria: string[]) => ({
   title: 'CI の修正の流れを直す',
   description: null,
   acceptanceCriteria,
+  scanNamedTests,
 });
 
 describe('a criterion checked by a test is kept, even when it mentions CI or merge', () => {

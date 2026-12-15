@@ -11,6 +11,7 @@ import { createLogger } from '../../../../config/logger';
 import { recordWorkflowCompletion } from '../../../../services/workflow/learning/workflow-learning-optimizer';
 import { extractKnowledgeFromTask } from '../../../../services/memory/task-knowledge-extractor';
 import { NOT_REVIEW_COST_ROW } from '../../../../services/agents/review-cost-rows';
+import { taskExecutionFilter } from '../../../../services/workflow/auto-run/task-execution-sessions';
 
 const log = createLogger('routes:workflow:handlers:files');
 
@@ -23,14 +24,20 @@ const log = createLogger('routes:workflow:handlers:files');
  * @returns Execution id, or null / 実行ID（無ければ null）
  */
 export async function findReasoningTraceExecutionId(taskId: number): Promise<number | null> {
-  const exec = await prisma.agentExecution
-    .findFirst({
-      where: { ...NOT_REVIEW_COST_ROW, session: { config: { taskId } }, status: 'completed' },
-      orderBy: { completedAt: 'desc' },
-      select: { id: true },
-    })
-    .catch(() => null);
-  return exec?.id ?? null;
+  // NOTE: Session ids first — the relation filter scanned AgentExecution on SQLite.
+  // The status test runs here: with it SQLite picked the status index.
+  const rows = await taskExecutionFilter(prisma, taskId)
+    .then((ofTask) =>
+      ofTask
+        ? prisma.agentExecution.findMany({
+            where: { ...NOT_REVIEW_COST_ROW, ...ofTask },
+            orderBy: { completedAt: 'desc' },
+            select: { id: true, status: true },
+          })
+        : [],
+    )
+    .catch(() => []);
+  return rows.find((row) => row.status === 'completed')?.id ?? null;
 }
 
 /**

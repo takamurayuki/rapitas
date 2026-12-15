@@ -6,10 +6,12 @@
  * signal). Instead be safe by default and let EVIDENCE raise capability:
  *  - role floor      — capability-critical phases never drop below 'standard'
  *  - risk override   — a high-risk verdict from risk-detection.ts forces 'premium'
- *  - failure escalate — each queue retry, and each repair bounce verified as a
- *                       capability gap (repair-cause.ts), bumps the floor to
- *                       'premium' (a weak model that already failed should not
- *                       run again)
+ *  - failure escalate — each queue retry bumps the floor to 'premium' for every
+ *                       role EXCEPT the implementer
+ *  - measured escalate — the implementer reaches 'premium' only when recorded
+ *                       verification results show a capability gap
+ *                       (implementer-escalation.ts); retries, risk and bounce
+ *                       wording never raise it
  *
  * Not responsible for detecting risk itself (schema/auth/payment/security
  * signal matching) — see risk-detection.ts, whose `detectHighRisk` result
@@ -114,7 +116,7 @@ export function isCapabilityRole(role: string): boolean {
  * @param opts.themeEscalation - Theme-level trouble signal 0-2 (recentThemeEscalation). / テーマ困難度
  * @param opts.riskHigh - Whether detectHighRisk flagged the work. / 高リスクか
  * @param opts.provenTier - Evidence-proven cheaper tier for this role, if any. / 実証済みティア
- * @param opts.capabilityRepairs - Repair bounces of THIS task verified as capability gaps. / 能力不足と判定された差し戻し回数
+ * @param opts.measuredEscalation - Implementer only: the measured capability gap, used as the reason. / 実装役の能力不足の実測
  * @returns The floor tier, the rule that set it, and whether the suspended premium suppression would have fired. / 下限ティア・適用理由・抑制停止の有無
  */
 export function computeMinTierWithReason(opts: {
@@ -131,11 +133,10 @@ export function computeMinTierWithReason(opts: {
    */
   premiumJustified?: boolean;
   /**
-   * Repair bounces of THIS task classified as a verified capability gap
-   * (repair-escalation.ts). The repair loop does not bump the queue's
-   * retryCount, so this is how a bounce counts as a retry.
+   * Evidence of a measured capability gap (implementer-escalation.ts). The only
+   * signal that raises the implementer to premium; ignored for other roles.
    */
-  capabilityRepairs?: number;
+  measuredEscalation?: string | null;
 }): { tier: ModelTier | undefined; reason?: string; premiumSuppressionSuspended?: true } {
   let roleFloor: ModelTier | undefined = isCapabilityRole(opts.role) ? 'standard' : undefined;
   if (
@@ -149,14 +150,16 @@ export function computeMinTierWithReason(opts: {
   // when the failure is something a stronger model could actually fix. A run
   // that died on a provider spend limit, a timeout, or an un-runnable workflow
   // status proves nothing about capability (see NON_CAPABILITY_FAILURE_RE).
+  // NOTE: The implementer is excluded (task 1757): over 14 days, starting on
+  // premium showed no fewer bounces than starting on standard, so it moves up
+  // only on measured results, never on a retry whose cause is read from prose.
+  const isImplementer = opts.role === 'implementer';
   const retryFloor: ModelTier | undefined =
-    opts.taskRetries >= 1 && isCapabilityAttributableFailure(opts.retryCause)
+    !isImplementer && opts.taskRetries >= 1 && isCapabilityAttributableFailure(opts.retryCause)
       ? 'premium'
       : undefined;
-  // A verify/jury bounce already proved the cause (repair-cause.ts), so it
-  // needs no retryCause check: only capability gaps are counted here.
-  const capabilityRepairs = opts.capabilityRepairs ?? 0;
-  const repairFloor: ModelTier | undefined = capabilityRepairs >= 1 ? 'premium' : undefined;
+  const measuredFloor: ModelTier | undefined =
+    isImplementer && opts.measuredEscalation ? 'premium' : undefined;
   const theme = opts.themeEscalation ?? 0;
   // NOTE: Level 2 no longer forces premium — see the doc comment above. Both
   // levels cap at 'standard'; the level is kept in the signature because it
@@ -173,11 +176,11 @@ export function computeMinTierWithReason(opts: {
   // old pay-up-front behaviour.
   const predictiveRisk = (process.env.RAPITAS_RISK_FLOOR_PREDICTIVE ?? '').trim() === '1';
   const riskFloor: ModelTier | undefined = opts.riskHigh
-    ? predictiveRisk || opts.taskRetries >= 1
+    ? !isImplementer && (predictiveRisk || opts.taskRetries >= 1)
       ? 'premium'
       : 'standard'
     : undefined;
-  const rawTier = highestTier(roleFloor, retryFloor, repairFloor, themeFloor, riskFloor);
+  const rawTier = highestTier(roleFloor, retryFloor, measuredFloor, themeFloor, riskFloor);
 
   // Name the STRONGEST contributor — the one that actually set the floor. Ties
   // resolve to the most specific signal (risk > this task's retry > theme >
@@ -185,7 +188,7 @@ export function computeMinTierWithReason(opts: {
   const candidates: Array<[ModelTier | undefined, string]> = [
     [riskFloor, '高リスク領域(スキーマ/認証/決済/セキュリティ)'],
     [retryFloor, 'このタスクの再試行'],
-    [repairFloor, `検証された能力不足による差し戻し(${capabilityRepairs}回)`],
+    [measuredFloor, opts.measuredEscalation ?? ''],
     [themeFloor, 'テーマの困難度'],
     [roleFloor, `ロール下限(${opts.role})`],
   ];
@@ -198,7 +201,7 @@ export function computeMinTierWithReason(opts: {
   // checker marks a failed decision "consistent" whenever its reason text
   // mentions risk — so the verdict depends on wording, not outcomes. It was
   // capping the risk and retry floors to standard, including the retry that
-  // follows a verified capability bounce. The verdict is still computed and
+  // followed a capability bounce. The verdict is still computed and
   // reported so its would-be effect stays visible in the decision trace.
   // Re-introduce only with BOTH (see ADR-0009 addendum):
   //  1. outcomes stratified by role × tier × complexity-score band, and

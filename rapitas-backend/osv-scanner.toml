@@ -36,3 +36,24 @@ attacker-controlled pattern). The fix is minimatch 11.0.1: outside every \
 dependent's declared range (^10.2.x, including their latest releases) and it \
 needs brace-expansion ^5, which conflicts with `overrides.brace-expansion: \
 ^2.1.5`. Re-check when eslint / typescript-eslint accept minimatch 11."""
+
+[[IgnoredVulns]]
+id = "GHSA-7589-6fvf-x4pw"
+effectiveUntil = 2027-02-03
+reason = """effect 3.21.0 via prisma > @prisma/config 6.19.3, which pins effect \
+"3.21.0" exactly; the fix is effect 3.22.1, outside that exact pin, so no \
+in-range update exists. The advisory is a ReDoS. @prisma/config only parses \
+this project's own Prisma config when the CLI/client loads, so the input is our \
+own config file, never external or attacker-supplied data. Re-check when Prisma \
+7 lands or @prisma/config stops pinning effect exactly."""
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-03
+reason = """minimatch 9.0.9, forced by this package's `overrides.minimatch: ^9.0.7`; \
+a second minimatch advisory, same situation as GHSA-g3hv-75wg-m249 above. Its \
+only dependents are dev lint tooling (eslint, @eslint/config-array, \
+@typescript-eslint/typescript-estree), matching globs from our own eslint and \
+tsconfig files, so no external input reaches it. The fix is in minimatch 11, a \
+major outside every dependent's declared range. Re-check when eslint / \
+typescript-eslint accept minimatch 11."""
