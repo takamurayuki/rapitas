@@ -112,10 +112,13 @@ describe('settlePlanCreated', () => {
       await held;
       return '{"pass":false,"severity":20,"issues":["軽い指摘"]}';
     };
+    // NOTE: The plan must still be cut, so its one minor finding comes back as a
+    // truncation bounce. 45,000 stopped being cut when 5f73a40fb raised
+    // ARTIFACT_MAX_CHARS in phase-critic.input.ts from 40,000 to 100,000.
     const gate = applyPhaseCriticGate({
       taskId: 1,
       phase: 'plan',
-      content: 'a'.repeat(45_000),
+      content: 'a'.repeat(105_000),
       currentStatus: 'plan_created',
     });
     let outcome: string | undefined;

@@ -62,8 +62,16 @@ mock.module('../../../../services/workflow/plan-for-verify', () => ({
 mock.module('../../../../services/workflow/verify-claim-loader', () => ({
   loadMeasuredVerification: async () => null,
 }));
+// NOTE: Every runtime export is stubbed: other modules in the graph import
+// validatePlan and the rest, and a mock with validateVerify alone made the file
+// fail to load with zero tests run.
+const validOutput = () => ({ ok: true, missingSections: [], severity: 0, summary: '' });
 mock.module('../../../../services/workflow/phase-output-validator', () => ({
-  validateVerify: () => ({ ok: true, missingSections: [], severity: 0, summary: '' }),
+  looksLogPolluted: () => false,
+  validateResearch: validOutput,
+  validatePlan: validOutput,
+  isReusableArtifact: () => false,
+  validateVerify: validOutput,
 }));
 mock.module('../../../../services/workflow/completion-gate', () => ({
   evaluateCompletionGate: async () => ({ allow: true }),
