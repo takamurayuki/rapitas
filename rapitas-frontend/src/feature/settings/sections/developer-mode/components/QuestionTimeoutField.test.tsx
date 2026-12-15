@@ -2,7 +2,7 @@
  * QuestionTimeoutField.test
  *
  * Task 1654: the switch sends questionAutoAnswerEnabled, the minutes input
- * saves 5..240 on blur and refuses 4 and 241 without sending anything, and the
+ * saves 3..240 on blur and refuses 2 and 241 without sending anything, and the
  * input is disabled with a note while RAPITAS_QUESTION_AUTO_ANSWER_MS wins.
  */
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -52,15 +52,15 @@ describe('QuestionTimeoutField', () => {
     expect(onUpdate).toHaveBeenLastCalledWith({ questionAutoAnswerEnabled: true });
   });
 
-  it('saves 5 and 240 on blur', () => {
+  it('saves 3 and 240 on blur', () => {
     const onUpdate = renderField({ questionAutoAnswerMinutes: 15 });
-    enter('5');
-    expect(onUpdate).toHaveBeenLastCalledWith({ questionAutoAnswerMinutes: 5 });
+    enter('3');
+    expect(onUpdate).toHaveBeenLastCalledWith({ questionAutoAnswerMinutes: 3 });
     enter('240');
     expect(onUpdate).toHaveBeenLastCalledWith({ questionAutoAnswerMinutes: 240 });
   });
 
-  it.each(['4', '241', '', '12.5'])(
+  it.each(['2', '241', '', '12.5'])(
     'refuses %s: nothing is sent, an error shows, the value returns',
     (bad) => {
       const onUpdate = renderField({ questionAutoAnswerMinutes: 30 });

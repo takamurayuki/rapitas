@@ -3,7 +3,7 @@
  *
  * PATCH /settings saves questionAutoAnswerEnabled / questionAutoAnswerMinutes
  * through the real Elysia body schema (undeclared fields would be stripped),
- * refuses minutes outside 5..240 without failing the request, keeps the value
+ * refuses minutes outside 3..240 without failing the request, keeps the value
  * across a re-read, and GET reports the env override (task 1654).
  */
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
@@ -94,12 +94,12 @@ describe('PATCH /settings — question auto-answer', () => {
     expect((await get()).questionAutoAnswerMinutes).toBe(30);
   });
 
-  test('5 と 240 は保存し、4 と 241 は保存しない（他の項目は保存を続ける）', async () => {
-    expect((await patch({ questionAutoAnswerMinutes: 5 })).body.questionAutoAnswerMinutes).toBe(5);
+  test('3 と 240 は保存し、2 と 241 は保存しない（他の項目は保存を続ける）', async () => {
+    expect((await patch({ questionAutoAnswerMinutes: 3 })).body.questionAutoAnswerMinutes).toBe(3);
     expect((await patch({ questionAutoAnswerMinutes: 240 })).body.questionAutoAnswerMinutes).toBe(
       240,
     );
-    for (const bad of [4, 241]) {
+    for (const bad of [2, 241]) {
       const { status, body } = await patch({
         questionAutoAnswerMinutes: bad,
         questionAutoAnswerEnabled: false,

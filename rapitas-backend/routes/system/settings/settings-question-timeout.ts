@@ -19,7 +19,7 @@ const log = createLogger('routes:settings');
 
 /**
  * Save questionAutoAnswerEnabled / questionAutoAnswerMinutes when the request
- * carries them. Minutes outside 5..240 are not saved (no 400: the other
+ * carries them. Minutes outside 3..240 are not saved (no 400: the other
  * fields of the request are still saved) and the response keeps the old value.
  *
  * @param body - PATCH body / 更新リクエスト本文
@@ -38,7 +38,7 @@ export function applyQuestionTimeoutSettings(
     if (minutes === null) {
       log.warn(
         { value: body.questionAutoAnswerMinutes },
-        'questionAutoAnswerMinutes outside 5..240 — not saved',
+        'questionAutoAnswerMinutes outside 3..240 — not saved',
       );
     } else {
       patch.minutes = minutes;

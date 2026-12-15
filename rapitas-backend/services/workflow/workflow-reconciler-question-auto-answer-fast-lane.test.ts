@@ -58,7 +58,8 @@ mock.module('./auto-run/parallel/theme-active-set', () => ({
 }));
 
 const { healStaleQuestionAutoAnswer } = await import('./workflow-reconciler-question-auto-answer');
-const { FAST_LANE_WAIT_MS, questionWaitMs } = await import('./question-timeout/question-fast-lane');
+const { FAST_LANE_WAIT_MS, PLAN_DECISION_WAIT_MS, questionWaitMs } =
+  await import('./question-timeout/question-fast-lane');
 
 const CRITERIA = {
   id: 'criteria',
@@ -112,6 +113,31 @@ describe('questionWaitMs', () => {
 
   test('a configured wait shorter than the short wait is kept', () => {
     expect(questionWaitMs(block(CRITERIA), 2 * MIN)).toBe(2 * MIN);
+  });
+});
+
+// The recommendation of this question is a fixed 'revise'; 23 of 34 answers chose keep.
+describe('questionWaitMs — plan-decision question', () => {
+  const PD = {
+    id: 'PD1',
+    summary: '計画をどうするか',
+    options: [
+      { key: 'revise', label: '作り直す' },
+      { key: 'keep', label: 'そのまま' },
+    ],
+    recommended: 'revise',
+    recommendedReason: '食い違いがあるため。',
+  };
+  test('keeps the long wait when the configured wait is shorter', () => {
+    expect(PLAN_DECISION_WAIT_MS).toBe(15 * MIN);
+    expect(questionWaitMs(block(PD), 3 * MIN)).toBe(15 * MIN);
+    expect(questionWaitMs(block(PD, DESIGN), 3 * MIN)).toBe(15 * MIN);
+  });
+  test('a longer configured wait is kept', () => {
+    expect(questionWaitMs(block(PD), 30 * MIN)).toBe(30 * MIN);
+  });
+  test('other questions follow a 3-minute setting', () => {
+    expect(questionWaitMs(block(DESIGN), 3 * MIN)).toBe(3 * MIN);
   });
 });
 

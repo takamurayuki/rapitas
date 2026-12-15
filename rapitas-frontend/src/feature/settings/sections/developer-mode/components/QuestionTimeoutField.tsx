@@ -4,7 +4,7 @@
  *
  * The auto-run settings rows for unanswered questions (task 1654): a switch
  * that stops the automatic adoption / hold / notice, and the minutes a
- * question waits (5..240, saved on blur). The minutes input is disabled with
+ * question waits (3..240, saved on blur). The minutes input is disabled with
  * a note while RAPITAS_QUESTION_AUTO_ANSWER_MS overrides it.
  */
 import { useEffect, useState } from 'react';
@@ -12,7 +12,7 @@ import { useTranslations } from 'next-intl';
 import type { UserSettings } from '@/types';
 import { AutoRunToggleRow } from './AutoRunToggleRow';
 
-const MIN_MINUTES = 5;
+const MIN_MINUTES = 3;
 const MAX_MINUTES = 240;
 const DEFAULT_MINUTES = 15;
 

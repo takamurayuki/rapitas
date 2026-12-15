@@ -13,20 +13,33 @@
  */
 import { parseQuestionOptionsBlock } from '../question-options-parser';
 import { CRITERIA_OPTION, CRITERIA_QUESTION_ID } from '../research-criteria-question';
+import { PLAN_DECISION_QUESTION_ID } from '../plan-decision/plan-decision-causes';
 
 /** Wait for a criteria-only question; above the reconciler's two-minute settle window. */
 export const FAST_LANE_WAIT_MS = 3 * 60_000;
+
+/**
+ * Wait for the plan-decision question, however short the configured wait is.
+ *
+ * NOTE: Its recommendation is a fixed "revise" and 23 of 34 answers chose "keep"
+ * (2026-12-02 to 12-10). Adopting it quickly would redo plans that were fine.
+ * TODO: Remove once the judge picks the recommendation from its evidence (task 1915).
+ */
+export const PLAN_DECISION_WAIT_MS = 15 * 60_000;
 
 /**
  * The wait that applies to one question.md.
  *
  * @param content - question.md body. / 質問の本文
  * @param configuredMs - The configured wait. / 設定された待ち時間
- * @returns The short wait or the configured one, whichever is smaller. / 適用する待ち時間
+ * @returns The wait to apply to this question. / 適用する待ち時間
  */
 export function questionWaitMs(content: string, configuredMs: number): number {
   const block = parseQuestionOptionsBlock(content);
   const questions = block?.questions ?? [];
+  if (questions.some((q) => q.id === PLAN_DECISION_QUESTION_ID)) {
+    return Math.max(configuredMs, PLAN_DECISION_WAIT_MS);
+  }
   const criteriaOnly =
     questions.length > 0 &&
     questions.every((q) => {

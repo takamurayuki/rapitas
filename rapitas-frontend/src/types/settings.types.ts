@@ -45,7 +45,7 @@ export type UserSettings = {
   autoRunMaxConcurrencyPerThemeEnvOverride?: number | null;
   /** 回答の無い質問を、決めた時間で推奨により自動採用・保留する機能の切り替え（既定 ON）。 */
   questionAutoAnswerEnabled?: boolean;
-  /** 質問を待つ時間（分、5〜240、既定 15）。 */
+  /** 質問を待つ時間（分、3〜240、既定 15）。 */
   questionAutoAnswerMinutes?: number;
   /** 環境変数 RAPITAS_QUESTION_AUTO_ANSWER_MS が効いているときの分（null = 設定値が有効）。応答のみ。 */
   questionAutoAnswerMinutesEnvOverride?: number | null;

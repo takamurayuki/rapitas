@@ -14,7 +14,9 @@ import { dirname, join } from 'path';
 /** Default wait before a question is handled (the user asked for 15 minutes). */
 export const DEFAULT_QUESTION_AUTO_ANSWER_MINUTES = 15;
 /** Lowest wait the settings screen may save. */
-export const MIN_QUESTION_AUTO_ANSWER_MINUTES = 5;
+// NOTE: Lowered from 5 on 2026-12-15: the operator judged 15 minutes too long and asked
+// for 3. Not lower: the reconciler leaves a fresh pause alone for two minutes.
+export const MIN_QUESTION_AUTO_ANSWER_MINUTES = 3;
 /** Highest wait the settings screen may save. */
 export const MAX_QUESTION_AUTO_ANSWER_MINUTES = 240;
 
@@ -54,7 +56,7 @@ function persist(settings: QuestionTimeoutSettings): boolean {
  * Validate a minutes value from the settings screen.
  *
  * @param value - Raw value / 入力値
- * @returns The integer when it is within 5..240, otherwise null / 範囲内の整数、範囲外は null
+ * @returns The integer when it is within 3..240, otherwise null / 範囲内の整数、範囲外は null
  */
 export function normalizeQuestionAutoAnswerMinutes(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isInteger(value)) return null;

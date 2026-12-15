@@ -1,7 +1,7 @@
 /**
  * question-timeout-settings-store.test
  *
- * Range checks (4/5/240/241), defaults, persistence across a re-read, the
+ * Range checks (2/3/240/241), defaults, persistence across a re-read, the
  * enabledAt rule and the env override (task 1654).
  */
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
@@ -30,10 +30,10 @@ afterEach(() => {
 });
 
 describe('normalizeQuestionAutoAnswerMinutes', () => {
-  test('accepts 5 and 240, rejects 4, 241, fractions and non-numbers', () => {
-    expect(normalizeQuestionAutoAnswerMinutes(5)).toBe(5);
+  test('accepts 3 and 240, rejects 2, 241, fractions and non-numbers', () => {
+    expect(normalizeQuestionAutoAnswerMinutes(3)).toBe(3);
     expect(normalizeQuestionAutoAnswerMinutes(240)).toBe(240);
-    expect(normalizeQuestionAutoAnswerMinutes(4)).toBeNull();
+    expect(normalizeQuestionAutoAnswerMinutes(2)).toBeNull();
     expect(normalizeQuestionAutoAnswerMinutes(241)).toBeNull();
     expect(normalizeQuestionAutoAnswerMinutes(15.5)).toBeNull();
     expect(normalizeQuestionAutoAnswerMinutes('15')).toBeNull();
