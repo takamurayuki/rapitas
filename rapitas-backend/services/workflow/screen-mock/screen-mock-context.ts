@@ -7,8 +7,8 @@
  * choice that cannot be read throws.
  * Not responsible for asking the person or for judging the finished screen.
  */
-import { MOCK_HTML_MAX_BYTES } from './screen-mock-question';
-import { readChosenMock, type ChosenMock } from './screen-mock-store';
+import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
+import { readChosenMock, readLatestFixReason, type ChosenMock } from './screen-mock-store';
 
 /** Roles that read the chosen mock. */
 export type ChosenMockRole = 'planner' | 'implementer' | 'verifier';
@@ -35,16 +35,14 @@ const GUIDE = {
       '計画の完了条件に「選ばれた案のとおりであること」を加え、変更予定の画面をこの案に対応づけること。',
     implementer:
       '実装はこの案の配置・要素・文言に従うこと。変えたい点があれば、黙って変えずに質問すること。',
-    verifier:
-      '実装した画面を撮り、この案と並べて verify.md に載せ、配置・要素の有無・文言の違いを列挙すること。画面を撮れなかった場合は完了としないこと。撮れなかったことを verify.md に記録し、人へ知らせること。',
+    verifier: `実装した画面を撮り、この案と並べて verify.md に載せ、配置・要素の有無・文言の違いを列挙すること。画面を撮れなかった場合は完了としないこと。画面は ${RESULT_SCREENSHOT_PATH}（worktree 直下）へ保存すること（サーバーはこのファイルの有無と大きさを見る）。撮れなかったことを verify.md に記録し、人へ知らせること。`,
   },
   en: {
     planner:
       'Add "matches the chosen mock" to the plan completion criteria and map each changed screen to this mock.',
     implementer:
       'Follow this mock for layout, elements and wording. If you want to change a point, ask instead of changing it silently.',
-    verifier:
-      'Screenshot the implemented screen, put it next to this mock in verify.md and list the differences in layout, missing or extra elements, and wording. If the screen could not be captured, do not mark the task complete; record that it was not captured in verify.md and tell the person.',
+    verifier: `Screenshot the implemented screen, put it next to this mock in verify.md and list the differences in layout, missing or extra elements, and wording. Save the screenshot to ${RESULT_SCREENSHOT_PATH} in the worktree (the server checks that this file exists and is not empty). If the screen could not be captured, do not mark the task complete; record that it was not captured in verify.md and tell the person.`,
   },
 } as const;
 
@@ -91,5 +89,16 @@ export async function buildChosenMockSection(
   language: 'ja' | 'en',
 ): Promise<string> {
   const mock = await readChosenMock(taskId);
-  return mock ? formatChosenMockSection(mock, role, language) : '';
+  if (!mock) return '';
+  const section = formatChosenMockSection(mock, role, language);
+  if (role !== 'implementer') return section;
+  // #1919: the person's reason for 「直してほしい」 reaches the implementer through the one
+  // section it always reads, not through the answer text it has no reason to open.
+  const reason = await readLatestFixReason(taskId);
+  if (!reason) return section;
+  const head =
+    language === 'ja'
+      ? '# 前回の出来上がりへの指摘（直すこと）'
+      : '# Fix requested on the last result';
+  return `${section}\n\n${head}\n\n${reason}`;
 }

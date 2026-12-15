@@ -17,6 +17,10 @@ mock.module('../../../../services/workflow/requirement-replan-commit', () => ({
   assertReviewedTaskCurrent: async () => undefined,
   completeReviewedTask: async () => ({ committed: true, reason: 'verify_passed' }),
 }));
+// #1919: these tests use a prisma without workflowTransition; the result-question gate has its own tests.
+mock.module('../../../../services/workflow/screen-mock/screen-mock-result-question', () => ({
+  gateScreenMockResult: async () => 'pass',
+}));
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));

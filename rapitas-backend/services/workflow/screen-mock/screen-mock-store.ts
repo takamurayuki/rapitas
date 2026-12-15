@@ -144,6 +144,32 @@ export async function readChosenMock(taskId: number): Promise<ChosenMock | null>
   return { round, mockId, summary, html };
 }
 
+/**
+ * The reason a person gave with 「直してほしい」, while it is still unanswered by a newer ask.
+ *
+ * @param taskId - Task / タスク
+ * @returns The reason, or null when the newest result row is not a fix / 理由。直し待ちでなければ null
+ */
+export async function readLatestFixReason(taskId: number): Promise<string | null> {
+  const row = await prisma.workflowTransition.findFirst({
+    where: {
+      taskId,
+      cause: {
+        in: [
+          SCREEN_MOCK_CAUSES.resultQuestion,
+          SCREEN_MOCK_CAUSES.resultConfirmed,
+          SCREEN_MOCK_CAUSES.resultFix,
+        ],
+      },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { cause: true, metadata: true },
+  });
+  if (row?.cause !== SCREEN_MOCK_CAUSES.resultFix) return null;
+  const { reason } = readQuestionMetadata(row.metadata);
+  return typeof reason === 'string' && reason.trim() ? reason.trim() : null;
+}
+
 const locks = new Map<number, Promise<unknown>>();
 
 /**
