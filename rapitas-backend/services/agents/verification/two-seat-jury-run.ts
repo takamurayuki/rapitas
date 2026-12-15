@@ -37,6 +37,8 @@ export interface VerifierInputs {
   changedFiles?: string[];
   /** Saved report body shown to the verifier seat as reference material. */
   reportBody?: string | null;
+  /** Task constraints shown to the verifier seat (same values the reviewers got). */
+  constraints?: string[];
 }
 
 /** The composed result plus which seats were planned (verifier only when needed) and actually asked. */

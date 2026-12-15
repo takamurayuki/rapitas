@@ -155,12 +155,13 @@ export async function reviewDiffAdversarially(params: {
     const measured = await loadJuryMeasurementInputs(taskId, { worktreePath, diffFingerprint });
 
     const taskTitle = task?.title ?? `task-${taskId}`;
+    const constraints = parseAcceptanceCriteria(task?.constraints);
     const prompt = buildDiffReviewPrompt({
       taskTitle,
       taskDescription: task?.description,
       // Same JSON-string-array encoding as acceptanceCriteria.
       goals: parseAcceptanceCriteria(task?.goals),
-      constraints: parseAcceptanceCriteria(task?.constraints),
+      constraints,
       planContent,
       acceptanceCriteria,
       diffText,
@@ -182,6 +183,7 @@ export async function reviewDiffAdversarially(params: {
         worktreePath,
         changedFiles: seen.changedFiles,
         reportBody,
+        constraints,
       },
       // A dry run records nothing, so it never enters the light-seat route.
       { taskId, ...(suppressEventLog ? {} : { diff: { files: diff, diffFingerprint } }) },
