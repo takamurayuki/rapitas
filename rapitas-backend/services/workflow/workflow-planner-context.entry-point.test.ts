@@ -10,7 +10,9 @@ const none = async () => '';
 const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop };
 mock.module('../../config/logger', () => ({ createLogger: () => logger, logger }));
-mock.module('../../config/database', () => ({ prisma: {} }));
+mock.module('../../config/database', () => ({
+  prisma: { workflowTransition: { findFirst: async () => null } },
+}));
 mock.module('./workflow-stage-timing', () => ({
   observeWorkflowStage: (_t: number, _s: string, fn: () => unknown) => fn(),
 }));

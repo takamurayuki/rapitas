@@ -109,11 +109,20 @@ export interface ChosenMock {
   html: string;
 }
 
+/** Thrown when a mock was chosen but its record cannot be used. */
+export class ChosenMockUnreadableError extends Error {
+  constructor(taskId: number, reason: string) {
+    super(`The chosen mock of task ${taskId} cannot be used: ${reason}`);
+    this.name = 'ChosenMockUnreadableError';
+  }
+}
+
 /**
  * Read the newest mock the person chose for the task.
  *
  * @param taskId - Task / タスク
- * @returns The chosen mock, or null when none was chosen or the row is unusable / 選ばれた案。無い・壊れていれば null
+ * @returns The chosen mock, or null when no mock was chosen / 選ばれた案。選ばれていなければ null
+ * @throws {ChosenMockUnreadableError} When a choice is recorded but its row is unusable / 記録はあるが使えない場合
  * @throws The database error when the read fails / 読み出しに失敗した場合
  */
 export async function readChosenMock(taskId: number): Promise<ChosenMock | null> {
@@ -123,16 +132,16 @@ export async function readChosenMock(taskId: number): Promise<ChosenMock | null>
     select: { metadata: true },
   });
   if (!row) return null;
-  const meta = readQuestionMetadata(row.metadata);
-  const { html, summary, mockId, round } = meta;
-  // An empty html would make the implementer match a blank screen.
-  if (typeof html !== 'string' || html.trim() === '') return null;
-  return {
-    round: typeof round === 'number' ? round : 0,
-    mockId: typeof mockId === 'string' ? mockId : '',
-    summary: typeof summary === 'string' ? summary : '',
-    html,
-  };
+  const { html, summary, mockId, round } = readQuestionMetadata(row.metadata);
+  // NOTE: A recorded choice that cannot be read must stop the flow. Treating it as "no
+  // mock" would let the implementer build a screen the person never approved.
+  if (typeof html !== 'string' || html.trim() === '') {
+    throw new ChosenMockUnreadableError(taskId, 'html is missing or empty');
+  }
+  if (typeof round !== 'number' || typeof mockId !== 'string' || typeof summary !== 'string') {
+    throw new ChosenMockUnreadableError(taskId, 'round, mockId or summary is missing');
+  }
+  return { round, mockId, summary, html };
 }
 
 const locks = new Map<number, Promise<unknown>>();

@@ -43,12 +43,6 @@ const prisma = new Proxy(base, {
     };
   },
 });
-const warnings: unknown[][] = [];
-const noop = () => {};
-const logger = new Proxy({} as Record<string, unknown>, {
-  get: (_t, name: string) => (name === 'warn' ? (...a: unknown[]) => warnings.push(a) : noop),
-});
-mock.module('../../../config/logger', () => ({ createLogger: () => logger }));
 const fakeModule = () => ({ prisma, ensureDatabaseConnection: async () => {} });
 
 mock.module('../../../config/database', fakeModule);
@@ -88,7 +82,6 @@ beforeEach(() => {
   addTask(ID);
   state.rows = [];
   state.failRead = false;
-  warnings.length = 0;
   nextId = 1;
 });
 
@@ -177,24 +170,28 @@ describe('screen mock hand-off', () => {
     expect(again.split(HTML).length - 1).toBe(1);
   });
 
-  test('読み出しに失敗しても文脈の組み立ては止まらない', async () => {
+  test('読み出しに失敗したら案なしで進まず文脈の組み立てを止める', async () => {
     choose(chosen());
     state.failRead = true;
-    for (const role of ROLES) {
-      const ctx = await build(role);
-      expect(ctx.length).toBeGreaterThan(0);
-      expect(ctx).not.toContain(HTML);
-    }
-    const ours = warnings.filter((w) => String(w[1]).includes('chosen mock'));
-    expect(ours.length).toBe(ROLES.length);
+    for (const role of ROLES) await expect(build(role)).rejects.toThrow('db down');
   });
 
-  test('壊れた案は案なしとして扱う', async () => {
-    for (const bad of ['not json', chosen({ html: '' }), chosen({ html: '  ' }), '[]', null]) {
+  test('記録された案が壊れていたら案なしで進まず止める', async () => {
+    const broken = [
+      'not json',
+      chosen({ html: '' }),
+      chosen({ html: '  ' }),
+      chosen({ html: 5 }),
+      chosen({ summary: undefined }),
+      chosen({ round: 'x' }),
+      chosen({ mockId: null }),
+      '[]',
+      null,
+    ];
+    for (const bad of broken) {
       state.rows = [];
       choose(bad);
-      const ctx = await build('implementer');
-      expect(ctx).not.toContain('選ばれた案');
+      for (const role of ROLES) await expect(build(role)).rejects.toThrow('cannot be used');
     }
   });
 

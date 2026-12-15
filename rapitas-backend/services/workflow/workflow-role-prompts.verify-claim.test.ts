@@ -11,7 +11,10 @@ import { parseVerifyClaim } from './verify-claim';
 const setupPlan = '# テスト用の計画\n\n## 変更予定ファイル\n\nなし';
 const passThrough = async (...args: unknown[]) => (args[args.length - 1] as () => unknown)();
 mock.module('../../config/database', () => ({
-  prisma: { agentSession: { findFirst: async () => null } },
+  prisma: {
+    agentSession: { findFirst: async () => null },
+    workflowTransition: { findFirst: async () => null },
+  },
 }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => setupPlan }));
 mock.module('./workflow-researcher-context', () => ({ buildResearcherContext: async () => '' }));

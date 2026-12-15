@@ -3,14 +3,12 @@
  *
  * Turns the mock a person chose (#1913) into the section the planner, implementer
  * and verifier read, so the choice reaches the built screen (#1914). Returns an
- * empty string when no mock was chosen, which leaves the context byte-identical.
+ * empty string only when no mock was chosen, which leaves the context byte-identical; a
+ * choice that cannot be read throws.
  * Not responsible for asking the person or for judging the finished screen.
  */
-import { createLogger } from '../../../config/logger';
 import { MOCK_HTML_MAX_BYTES } from './screen-mock-question';
 import { readChosenMock, type ChosenMock } from './screen-mock-store';
-
-const log = createLogger('screen-mock-context');
 
 /** Roles that read the chosen mock. */
 export type ChosenMockRole = 'planner' | 'implementer' | 'verifier';
@@ -79,24 +77,19 @@ export function formatChosenMockSection(
 }
 
 /**
- * Read the chosen mock and format it. Never throws.
+ * Read the chosen mock and format it.
  *
  * @param taskId - Task / タスク
  * @param role - Which role reads it / 読む役
  * @param language - Output language / 出力言語
- * @returns The section, or '' when no mock was chosen or the read failed / 節。案が無い・読めないときは空文字
+ * @returns The section, or '' only when no mock was chosen / 節。案が選ばれていないときだけ空文字
+ * @throws When a chosen mock cannot be read, so the role does not start without it / 選ばれた案を読めないとき（案なしで役を始めない）
  */
 export async function buildChosenMockSection(
   taskId: number,
   role: ChosenMockRole,
   language: 'ja' | 'en',
 ): Promise<string> {
-  try {
-    const mock = await readChosenMock(taskId);
-    return mock ? formatChosenMockSection(mock, role, language) : '';
-  } catch (err) {
-    // A failed read must not stop the context; the log tells it apart from "no mock".
-    log.warn({ err, taskId }, 'could not read the chosen mock');
-    return '';
-  }
+  const mock = await readChosenMock(taskId);
+  return mock ? formatChosenMockSection(mock, role, language) : '';
 }

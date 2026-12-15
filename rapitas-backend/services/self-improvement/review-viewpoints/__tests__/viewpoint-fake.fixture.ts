@@ -46,6 +46,8 @@ type Where = {
 
 const prisma = {
   workflowTransition: {
+    // No screen mock was chosen in these suites.
+    findFirst: async () => null,
     findMany: async ({ where }: { where?: Where } = {}) => {
       if (fakeFailure.transitions) throw new Error('db down');
       return transitions.filter(
