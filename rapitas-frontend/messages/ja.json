@@ -2749,6 +2749,29 @@
     "viewer": {
       "advanceFailed": "フェーズの実行に失敗しました"
     },
+    "screenMock": {
+      "heading": "画面のモックを選んでください",
+      "roundLabel": "{round} 回目",
+      "mockLabel": "案{n}",
+      "iframeTitle": "案{n}のモック",
+      "chooseMock": "この案を選ぶ",
+      "noneOfThese": "どれも違う",
+      "reasonLabel": "どう違うかを書いてください（3案を作り直します）",
+      "reasonPlaceholder": "例: 一覧をもっと上に置きたい。色は今のままがよい。",
+      "reasonRequired": "理由を書くと送信できます",
+      "submitMock": "この案で進む",
+      "submitNone": "理由を送って作り直す",
+      "chosenAnswer": "{id}: {summary}",
+      "blockedTitle": "モックを表示できないため、選べません",
+      "blocked": {
+        "invalid_json": "モックのデータを読めませんでした。",
+        "count": "モックが3案そろっていません。",
+        "decode": "モックのHTMLを読み取れませんでした。",
+        "empty_html": "HTMLが空の案があります。",
+        "round_mismatch": "質問の回とモックの回が一致しません。",
+        "missing": "モックのデータがありません。"
+      }
+    },
     "questionPanel": {
       "title": "AIエージェントからの質問",
       "confirmed": "確認済み",
