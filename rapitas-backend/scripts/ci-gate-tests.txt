@@ -491,3 +491,7 @@ services/workflow/blocked-retry-dispatch.resume-condition.test.ts
 services/workflow/resume-condition/release-causes.test.ts
 services/workflow/screen-mock/screen-mock-validate.plain-html.test.ts
 services/workflow/protected-plan-paths.long-line.test.ts
+services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
+services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
+services/workflow/auto-merge-steps/conflict-union.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick-held-conflict.test.ts

@@ -164,6 +164,14 @@ export async function handleGreenPr(
     );
     return 'hold';
   }
+  if (res.conflict) {
+    // NOTE: Task 1939 — classified as DIRTY from a fresh read, so the handler returning false
+    // (its own re-read or the filing failed) is treated as transient: hold and retry next tick
+    // rather than block a PR that really conflicts. Per the approved plan this is not bounded here.
+    if (!(await tryHandleConflict(c, res.error)))
+      await recordAutoMergeHold(c, 'conflict_unconfirmed', res.error ?? 'conflict');
+    return 'hold';
+  }
   if (await tryHandleConflict(c, res.error)) {
     // A real merge conflict — handled by auto-filing a resolution task (or
     // waiting on an in-flight one / parking after the bound). Either way the
