@@ -464,3 +464,4 @@ services/workflow/screen-mock/screen-mock-answer.test.ts
 services/workflow/screen-mock/screen-mock-settle.test.ts
 services/workflow/screen-mock/screen-mock-timeout.test.ts
 services/workflow/screen-mock/screen-mock-validate.test.ts
+services/memory/concern-task-spec-fallback.test.ts
