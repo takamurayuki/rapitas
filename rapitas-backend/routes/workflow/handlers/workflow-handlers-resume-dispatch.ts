@@ -39,10 +39,14 @@ import {
 } from '../../../services/workflow/question-answer-routing';
 import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
 import { PLAN_DECISION_QUESTION_CAUSE } from '../../../services/workflow/plan-decision/plan-decision-causes';
-import { SCREEN_MOCK_CAUSES } from '../../../services/workflow/screen-mock/screen-mock-question';
+import {
+  isMockQuestionCause,
+  loadMockAnswerModule,
+} from '../../../services/workflow/screen-mock/screen-mock-question';
 import type { ApplyQuestionAnswerByKindParams, QuestionAnswerKind } from './resume/answer-params';
 // NOTE: The revision routing moved out for file size (#1632).
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
+import { resumeResultPipeline } from './resume/result-pipeline-resume';
 import { approveKeptPlan, isPlanDecisionKeep } from './resume/keep-plan-approval';
 
 // NOTE: The guards moved out for file size (task 1584); callers still import them from here.
@@ -146,7 +150,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     kind === 'spec_change' ||
     target.cause === 'criteria_review_question' ||
     target.cause === FILE_SPLIT_CAUSES.question ||
-    target.cause === SCREEN_MOCK_CAUSES.question;
+    isMockQuestionCause(target.cause);
   const selected =
     !dedicated && selections?.length
       ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
@@ -189,10 +193,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     );
   }
   // NOTE: #1913 — checked before the slot is claimed, so a refused answer changes nothing.
-  const mockModule =
-    target.cause === SCREEN_MOCK_CAUSES.question
-      ? await import('../../../services/workflow/screen-mock/screen-mock-answer')
-      : null;
+  const mockModule = await loadMockAnswerModule(target.cause);
   const mockAnswer = { taskId, actor, answer, selections, meta, pauseId: target.id };
   mockModule?.assertScreenMockAnswer(mockAnswer);
   await claimQuestionAnswerSlot(
@@ -201,8 +202,11 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     params.requireThemeRunning,
   );
   if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
-  if (mockModule && (await mockModule.applyScreenMockAnswer(mockAnswer)) === 'asked') {
-    return { taskId, ok: true, toStatus: 'awaiting_question', kind };
+  const withRun = { ...mockAnswer, resumePipeline: resumeResultPipeline };
+  const mockNext = mockModule ? await mockModule.applyScreenMockAnswer(withRun) : 'resume';
+  if (mockNext !== 'resume') {
+    const toStatus = mockNext === 'asked' ? 'awaiting_question' : 'verify_done';
+    return { taskId, ok: true, toStatus, kind };
   }
 
   // NOTE: The criteria question's 「推奨の完了条件に書き換える」 writes the
