@@ -34,6 +34,11 @@ export interface RunCandidateDeps {
   /** Local conditions that leave no GitHub trace; null = unknown (never memoize). */
   localKey: (c: Candidate, blocking: Set<string>) => Promise<string | null>;
   now: () => number;
+  /**
+   * Task 1939: a remembered hold whose PR is now DIRTY goes to the conflict path every probe,
+   * not only on a full evaluation. Optional so existing callers keep their behaviour.
+   */
+  onDirtyHold?: (c: Candidate) => Promise<void>;
 }
 
 /**
@@ -97,6 +102,9 @@ export async function runCandidate(
     }
     if (snapshot && matchesHold(key, snapshot.fingerprint)) {
       touchChecked(key, now);
+      // The hold record is written once, but a conflict must be judged on every probe.
+      if (snapshot.mergeState === 'DIRTY' && c.mode === 'merge' && d.onDirtyHold)
+        await d.onDirtyHold(c);
       return;
     }
   } else if (local !== null) {
