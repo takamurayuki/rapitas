@@ -67,6 +67,13 @@ mock.module('../reporting/bounce-weekly/weekly-report-service', () => ({
   getWeeklyReport: mock(() => Promise.resolve(null)),
 }));
 
+// Every runtime export is mirrored (see NOTE above).
+const mockSecurityAlertHandler = mock(() => Promise.resolve(2));
+mock.module('../self-improvement/security-alert-task-job', () => ({
+  runSecurityAlertTaskJobHandler: mockSecurityAlertHandler,
+  runSecurityAlertTaskJob: mock(() => Promise.resolve({ filed: 0, skipped: [], failure: null })),
+}));
+
 const { runBacklogJobNow } = await import('./backlog-scheduler');
 
 interface NotificationArg {
@@ -196,6 +203,25 @@ describe('bounce_weekly', () => {
 
     expect(count).toBe(1);
     expect(mockRunBounceWeeklyJob).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('security_alert_tasks', () => {
+  test('HANDLERS registers security_alert_tasks', async () => {
+    const count = await runBacklogJobNow('security_alert_tasks', undefined, {
+      source: 'scheduled',
+    });
+
+    expect(count).toBe(2);
+    expect(mockSecurityAlertHandler).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failing handler is rethrown, not recorded as zero filed', async () => {
+    mockSecurityAlertHandler.mockReset().mockRejectedValue(new Error('gh down'));
+
+    await expect(
+      runBacklogJobNow('security_alert_tasks', undefined, { source: 'scheduled' }),
+    ).rejects.toThrow('gh down');
   });
 });
 
