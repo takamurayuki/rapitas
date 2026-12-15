@@ -10,7 +10,24 @@
 export const SCREEN_MOCK_CAUSES = {
   question: 'screen_mock_question',
   chosen: 'screen_mock_chosen',
+  // #1919: the check of the finished screen, asked before the PR is made.
+  resultQuestion: 'screen_result_question',
+  resultConfirmed: 'screen_result_confirmed',
+  resultFix: 'screen_result_fix',
+  resultResumed: 'screen_result_resumed',
+  resultCaptureMissing: 'screen_result_capture_missing',
 } as const;
+
+/**
+ * Where the verifier saves the screenshot, relative to the worktree (#1919). `.wf-*` is never
+ * committed, so the image does not reach the PR. The server checks only that a non-empty
+ * file is there, not what it shows.
+ */
+export const RESULT_SCREENSHOT_PATH = '.wf-screens/result.png';
+
+/** Whether a pause cause is one of the two screen-mock questions (choice or result). */
+export const isMockQuestionCause = (cause: string | null | undefined): boolean =>
+  cause === SCREEN_MOCK_CAUSES.question || cause === SCREEN_MOCK_CAUSES.resultQuestion;
 
 /** Mocks shown per round. */
 export const MOCK_COUNT = 3;
@@ -236,4 +253,16 @@ ${input.researchExcerpt}
 ## デザインの決まり
 ${input.designDoc}
 ${prev}${rej}`;
+}
+
+/**
+ * Load the module that answers a screen-mock pause.
+ *
+ * @param cause - The pause's cause / 停止の cause
+ * @returns The answer module of the mock-choice or the result question, or null for any other cause / 回答のモジュール
+ */
+export async function loadMockAnswerModule(cause: string | null | undefined) {
+  if (cause === SCREEN_MOCK_CAUSES.question) return import('./screen-mock-answer');
+  if (cause === SCREEN_MOCK_CAUSES.resultQuestion) return import('./screen-mock-result-answer');
+  return null;
 }

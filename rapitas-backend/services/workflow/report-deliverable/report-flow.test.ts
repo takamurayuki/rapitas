@@ -41,6 +41,10 @@ let worktreePath = '';
 let workflowStatus = 'in_progress';
 
 const holdAttempt = mock(async () => ({ count: 0 }));
+// #1919: this test's prisma has no workflowTransition; the result-question gate has its own tests.
+mock.module('../screen-mock/screen-mock-result-question', () => ({
+  gateScreenMockResult: async () => 'pass',
+}));
 mock.module('../../../config/logger', () => ({
   logger: { info() {}, warn() {}, error() {}, debug() {}, child: () => ({}) },
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),

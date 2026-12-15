@@ -10,6 +10,10 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 const silent = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 const warnings: Array<Record<string, unknown>> = [];
 const logger = { ...silent, warn: (fields: Record<string, unknown>) => warnings.push(fields) };
+// #1919: this test's prisma has no workflowTransition; the result-question gate has its own tests.
+mock.module('../screen-mock/screen-mock-result-question', () => ({
+  gateScreenMockResult: async () => 'pass',
+}));
 mock.module('../../../config/logger', () => ({ createLogger: () => logger, logger }));
 
 const prismaDouble = {
