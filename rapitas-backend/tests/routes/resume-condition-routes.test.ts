@@ -114,6 +114,22 @@ describe('POST preview / approve', () => {
     expect(fakeDb.workflowTransition.create).not.toHaveBeenCalled();
   });
 
+  test('プレビューの説明は理由ごとに実際の再開の動きと一致する', async () => {
+    const r = await handlePreviewResumeCondition(ctx(answer), deps);
+    // retry_cap_exhausted は上限を外すだけで、再開は許可リストの停止理由に限る
+    expect(r).toMatchObject({
+      preview: { effect: expect.stringContaining('許可リストにあるタスクだけが再開') },
+    });
+    rows[0].metadata = JSON.stringify({ reason: 'verify_no_convergence' });
+    const r2 = await handlePreviewResumeCondition(
+      ctx({ questionId: 'rq-5-verify_no_convergence-1', answer: 'src/fixed.ts' }),
+      deps,
+    );
+    expect(r2).toMatchObject({
+      preview: { effect: expect.stringContaining('verify_repair_non_convergence') },
+    });
+  });
+
   test('X-Rapitas-Source が無ければ 403 で何も書かない', async () => {
     const c = ctx(answer);
     const r = await handleApproveResumeCondition(c, deps);
