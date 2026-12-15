@@ -9,6 +9,7 @@
  */
 import { PLAN_MAX_CHANGED_FILES } from '../plan-size-policy';
 import { parsePurposes, type FitPurpose } from './auto-split/task-fit-measure';
+import { RECOMMENDATION_RULES } from './open-decision-recommendation-rules';
 
 /** The fence label of the researcher's machine-readable block. */
 export const TASK_FIT_BLOCK_LABEL = 'task-fit';
@@ -233,6 +234,7 @@ research.md に \`## 決めていない設計\` の節を作り、実装の担�
 - mechanicalChange: 目的が1つで、同じ種類の機械的な変更を多くのファイルに当てるときだけ {"reason": ".."}。それ以外は null。
 - split: 古い形式です。purposes を書いたときは空配列。
 - openDecisions: 上の判断のうち、**選び方で振る舞いが変わり、かつタスクの説明に書かれていないもの**だけ。各件に2〜${MAX_OPTIONS}個の options と recommended、recommendedReason を付けます。説明に書かれている判断や実装の細部は入れません。無ければ空配列。関係する目的の id を purposeIds に書きます（複数可）。書かない判断は、分割したどの部にも引き継がれません。
+${RECOMMENDATION_RULES.ja}
 ${EXAMPLE}`,
   en: `## Size and undecided design (required)
 Add a \`## 決めていない設計\` section to research.md listing the decisions the implementer would have to make mid-work (who writes what, the condition of each write, what happens when the order changes). End with this \`json ${TASK_FIT_BLOCK_LABEL}\` block.
@@ -243,5 +245,6 @@ Add a \`## 決めていない設計\` section to research.md listing the decisio
 - mechanicalChange: only for one purpose applying one kind of mechanical change to many files, {"reason": ".."}; otherwise null.
 - split: the older form; an empty array when purposes are given.
 - openDecisions: only decisions that **change behaviour and are not stated in the task description**, each with 2 to ${MAX_OPTIONS} options, recommended and recommendedReason. Leave out stated decisions and implementation details. Empty array when none. Put the ids of the purposes a decision concerns in purposeIds (several are allowed); a decision without them is carried into no part of a split.
+${RECOMMENDATION_RULES.en}
 ${EXAMPLE}`,
 };

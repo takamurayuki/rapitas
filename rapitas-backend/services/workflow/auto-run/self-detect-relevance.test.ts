@@ -120,6 +120,32 @@ describe('isSelfDetectConcernStillRelevant', () => {
     expect(running).toBe(true);
   });
 
+  // The 停滞 alarm (a non-terminal task with no run and no queue item) had no check at all.
+  test('停滞: 対象のタスクが完了・取り消し済みなら false、まだ開いていれば null', async () => {
+    const concern = {
+      title: '[自己検出] 停滞: 実行もキューも無いまま非終端タスクが放置される',
+      detail: '## 対象タスク\n- #1685「検証の打ち切り」',
+      createdAt: created,
+    };
+    for (const status of ['done', 'cancelled']) {
+      const r = await isSelfDetectConcernStillRelevant(concern, {
+        getTaskState: async () => ({ status, workflowStatus: 'completed' }),
+        countCauseSince: async () => 0,
+      });
+      expect(r).toBe(false);
+    }
+    const open = await isSelfDetectConcernStillRelevant(concern, {
+      getTaskState: async () => ({ status: 'in-progress', workflowStatus: 'in_progress' }),
+      countCauseSince: async () => 0,
+    });
+    expect(open).toBeNull();
+    const missing = await isSelfDetectConcernStillRelevant(concern, {
+      getTaskState: async () => null,
+      countCauseSince: async () => 0,
+    });
+    expect(missing).toBe(false);
+  });
+
   test('アンカー無し・照会失敗・回顧は null（fail open）', async () => {
     expect(
       await isSelfDetectConcernStillRelevant({

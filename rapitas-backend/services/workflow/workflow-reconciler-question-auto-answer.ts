@@ -15,6 +15,7 @@ import {
   TERMINAL_WORKFLOW_STATUSES,
 } from './workflow-reconciler-question-pause';
 import { resolveHumanOverrideHold } from './question-auto-answer-override-gate';
+import { questionWaitMs } from './question-timeout/question-fast-lane';
 import {
   classifyStaleQuestion,
   isPlanDecisionTimeoutQuestion,
@@ -177,7 +178,9 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
     questionFile.updatedAt.getTime(),
     ctx.enabledAt,
   );
-  if (ctx.nowMs - startMs < ctx.timeoutMs) return 'skipped';
+  // NOTE: A criteria-only question takes the short wait (question-fast-lane.ts).
+  const waitMs = questionWaitMs(questionFile.content, ctx.timeoutMs);
+  if (ctx.nowMs - startMs < waitMs) return 'skipped';
 
   const latest = await prisma.workflowTransition.findFirst({
     where: { taskId: task.id, NOT: { toStatus: QUESTION_TIMEOUT_STATUS } },
@@ -211,7 +214,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
     adoptedCount: records.adoptedCount,
     overrideHold,
   });
-  const minutes = Math.round(ctx.timeoutMs / 60_000);
+  const minutes = Math.round(waitMs / 60_000);
   const elapsedMinutes = Math.round((ctx.nowMs - startMs) / 60_000);
 
   const notify = async (reason: QuestionNotifyReason): Promise<Outcome> => {
@@ -249,7 +252,7 @@ async function handleOne(task: CandidateTask, ctx: PassContext): Promise<Outcome
         questionFile,
         block: decision.block,
         dedicated: Boolean(decision.dedicated),
-        timeoutMs: ctx.timeoutMs,
+        timeoutMs: waitMs,
         elapsedMinutes,
       },
       ANSWER_DEPS,
