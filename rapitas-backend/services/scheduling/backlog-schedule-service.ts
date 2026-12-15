@@ -23,7 +23,8 @@ export type BacklogJobKind =
   | 'pr_risk_review'
   | 'outage_simulation'
   | 'requirement_intake'
-  | 'bounce_weekly';
+  | 'bounce_weekly'
+  | 'security_alert_tasks';
 /** How often a job runs. */
 export type BacklogFrequency = 'daily' | 'weekly';
 
@@ -53,6 +54,7 @@ export const BACKLOG_JOB_KINDS: readonly BacklogJobKind[] = [
   'outage_simulation',
   'requirement_intake',
   'bounce_weekly',
+  'security_alert_tasks',
 ];
 
 /**
@@ -106,6 +108,11 @@ export const DEFAULTS: Record<
   // Daily, not weekly: a weekly job is due seven days after its last run, so a
   // manual run would move it off Monday. It is a no-op once the week is stored.
   bounce_weekly: { enabled: true, frequency: 'daily', hour: 7, weekday: 1 },
+  // Default ON: an overdue alert that nobody files is exactly what this job
+  // exists to prevent. Daily at 9:00, after the alert-backlog-watch workflow
+  // has refreshed #1948. Files at most 3 open tasks and only into a theme
+  // whose auto-run is enabled, so it cannot flood the shared slot.
+  security_alert_tasks: { enabled: true, frequency: 'daily', hour: 9, weekday: 1 },
 };
 
 /** Coerces an arbitrary value to a valid job kind, or null if unknown. */

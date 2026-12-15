@@ -237,7 +237,7 @@ export async function requeueBlockedTasks(nowMs: number): Promise<number> {
 
     // NOTE (task 1238): the bare draft reset left no execution and no queue item;
     // resetBlockedTaskForRetry also attempts re-dispatch and records why it did not take.
-    await resetBlockedTaskForRetry(prisma, t, attempts + 1);
+    await resetBlockedTaskForRetry(prisma, t, attempts + 1, {}, releases);
     retried++;
   }
   // NOTE (task 1262): drafts whose post-reset re-dispatch failed have no other owner;
