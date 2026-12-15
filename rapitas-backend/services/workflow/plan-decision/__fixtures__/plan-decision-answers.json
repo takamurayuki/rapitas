@@ -1,0 +1,753 @@
+{
+  "note": "Supervisor answers to the plan-decision question, exported from the live answer records (2026-12-02 to 2026-12-10). Plans and decisions are not included; restore them per taskId.",
+  "answers": [
+    {
+      "taskId": 1664,
+      "answeredAt": "2026-12-02T23:23:19.541Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 決定 D4 どおりに直す。切り出した fixture・refused.test.ts・reply-to-record.test.ts などは計画から外す。operator-only-verified-route.test.ts（405行）は分割しない: テストファイルは500行まで良い決まり（.claude/COMPONENT_SPLITTING_POLICY.md §2-1）で、監督が完了条件の行数の項を『300行（テストは500行）』に直した。宣言のファイルを基準の範囲に戻して計画し直すこと。\n\n決定どおりに直す。405行のテストは分割不要（テストは500行まで）。"
+    },
+    {
+      "taskId": 1595,
+      "answeredAt": "2026-12-03T05:22:40.717Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 監督の判断: この計画のまま進めてよい。最初の決定（実データで0件なら修正不要）は、そのあと監督が完了条件を書き直した（判断が済んだら再開する、判断が残る間は選ばれない、をテストで示す）ことで置き換わった。経路がコードに実在する以上、今0件でも起きうるので直す。実データの件数は、決定どおり verify.md に書くこと（0件でも書く）。\n\nこの計画のまま。件数は verify.md に書く。"
+    },
+    {
+      "taskId": 1603,
+      "answeredAt": "2026-12-03T09:30:22.073Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 監督の判断: この計画のまま進めてよい。D5 の切り出し（1749）は自動の範囲の切り出しで、D4 で監督が許した workflow-handlers-resume.ts と、行数の上限を守るためにこのタスクの新しいモジュールを分けたファイルまで外していた。これらはこのタスクの変更と切り離せないので、1603 に残す。reply-to-record.test.ts のスタブの直しも 1603 で行い、同じ内容の 1737 と 1749 は監督が取り消した。計画外のファイルは、理由とともに verify.md の変更ファイルの表に書くこと。\n\nこの計画のまま。1749 と 1737 は取り消し。"
+    },
+    {
+      "taskId": 1740,
+      "answeredAt": "2026-12-03T10:57:51.618Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 決定どおりに直す。existsSync で有無を見るのをやめ、ファイルを読んで ENOENT（ファイルが無い）のときだけ toolProfile を null にする。それ以外のエラー（権限など）は、決定 d4 のとおり要求全体を失敗（500）にしてログに残す。ENOENT と権限エラーを分けることを、ケースの表のテストで示すこと。記録を書く側の処理は変えない。\n\n決定どおりに直す。ENOENT だけを記録なしにする。"
+    },
+    {
+      "taskId": 1714,
+      "answeredAt": "2026-12-03T13:14:16.119Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 監督の判断: この計画のまま承認する。計画はコードを変えずに「修正不要」で完了する案で、分割は実装に進んだ場合の仮の設計にすぎず、実際には何も変えないので決定と食い違わない。効き目は有利に見積もっても週の使用量の約2%で、約14ファイルを変えて指示の順序に頼る危険を負う価値が無いと判断する。verify.md には、上限の計算と仮定、実測していない点（実行の間隔と cache_read）を書くこと。\n\nこの計画のまま。修正不要で完了してよい。"
+    },
+    {
+      "taskId": 1768,
+      "answeredAt": "2026-12-03T22:55:37.784Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 決定の中身は「self_check_hold の経路で登録が解放されるかを確かめ、書き残すこと」で、書く場所は本質ではない。計画は経路をコードの位置付きで確かめ、4つの登録すべてで解放されると結論しているので、決定の目的は満たしている。verify.md への転記でよい。また、計画の推測（hang backstop が activeAgents を消した直後に0件に戻った）は、04:02 に 1757 の researcher（実行 10069）が execution-heartbeat の agentExecution.update で SQLite の Socket timeout になり Phase failed になった件と符合する。これはまさに計画が直す「try/finally の外での失敗で登録が残る経路」なので、この計画のまま進めてよい。verify.md には、この 04:02 の失敗が今回の修正で解放される経路に当たるかどうかも書くこと。"
+    },
+    {
+      "taskId": 1605,
+      "answeredAt": "2026-12-04T01:02:04.255Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: D4 は計画の広がりを機械的に切り出したもので、中身を見ると切り出すべきでないものだった。切り出された8件は、(1) このタスクの受入条件（回数の上限と時間切れで question.md に戻ること）を確かめる自分のテスト（limits・races の sqlite テストとその fixture）、(2) 300行の制約を守るための分割（ask-rapi-state.ts）、(3) 設計の文書と索引で、どれもこのタスク自身の成果物。テストを後続へ回すと、テストの無いコードを出すことになる。「mock.module」はファイルではなく、判定の読み違い。監督の判断で D4 を取り消し、この計画のまま承認する。切り出し先の 1772 は、監督が取り下げる。"
+    },
+    {
+      "taskId": 1698,
+      "answeredAt": "2026-12-04T03:56:13.483Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: D5 は計画の広がりを機械的に切り出したもので、取り消す。tsconfig.json の変更は、監督が直前の質問の回答で「この計画に加える」と決めたもの。この変更を後続に回すと、このタスクが app/api を消した時点で、next dev を走らせた作業コピーの型検査が落ちる。完了条件の「型検査0件」を満たせなくなる。この計画のまま承認する。切り出し先の 1775 は、監督が取り下げる。"
+    },
+    {
+      "taskId": 1774,
+      "answeredAt": "2026-12-04T09:13:46.312Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 監督(代理回答): revise。再開して実行中の行（executionTimeMs > 0）も、今動いている区間を数えること。終わらない再開を時間で止められないと、予算の役目（暴走を止める）が欠ける。再開した時刻が記録に無い場合は、heartbeatAt が途切れずに続いている区間（15秒間隔。たとえば60秒を超える空きで区切る）の始まりから heartbeatAt（無ければ現在）までを、今動いている区間として足す。新しい列は足さない（スキーマ変更をしない）。これもケースの表のテストに1行足すこと。"
+    },
+    {
+      "taskId": 1780,
+      "answeredAt": "2026-12-04T11:56:07.509Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 監督(代理回答): revise。私の決定は「WorkflowRunner の印が原因だった場合は」という条件付き。計画が、コードを読んで「この印はポーリングの重なりを防ぐだけで、再起動待ちの数には入らない」と判断したなら、それで構わない。ただし、当日の記録（タスクのコメント #13 に貼った cycle ログ・backend ログ・DB）と突き合わせて確かめること。計画の最初の手順として、(1) 19:06〜19:40 に再起動待ちが running-executions と数えた実体（boundary-restart.ts:67 の runningExecutions が何から来ていたか）を記録とコードで特定し、(2) それが WorkflowRunner の印なら印を実体の有無で照合して直す、別のものならそれを直し、印を対象外とする根拠を verify.md に書く、という分岐を入れること。d2（30分の猶予）は保険としてそのまま残す。"
+    },
+    {
+      "taskId": 1628,
+      "answeredAt": "2026-12-04T12:05:07.472Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 監督(代理回答): keep。埋め込み専用のモデルは分類に答えられないので、候補から外してから「qwen を優先、なければ先頭」を当てるのは、私の決定の意図どおり（決定は埋め込みモデルを想定していなかっただけ）。埋め込みモデルしか無い場合は、影の実行を飛ばして理由別の件数に数えること。"
+    },
+    {
+      "taskId": 1576,
+      "answeredAt": "2026-12-04T14:59:17.557Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 監督(代理回答): revise。決定 D6 の「自分の記録を消す」は維持する。計画の懸念（後発の起動の記録を消してしまう）にも合わせて、方式はこう決める: dev.js の通常終了時に dev.pid を読み、記録された PID と起動時刻（身元）が自分のものと一致するときだけ消す。一致しない（後発が上書きした）、または読めないときは消さずに残す。--stop は残った記録を今までどおり身元照合してから扱う。この3つ（自分の記録は消える／後発の記録は残る／読めないときは残る）をテストの表で固定すること。"
+    },
+    {
+      "taskId": 1781,
+      "answeredAt": "2026-12-04T15:10:41.696Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 監督(代理回答): revise。食い違いの元は監督の落ち度: タスクの制約に「保護パスは触らない」と書いたまま、保護パス4件を変える計画を承認したため、要件の見直しが計画を保護パスの外へ移し、増えた14件が切り出された。制約は「監督が承認した計画の保護パス4件に限る」に書き換えた。計画は 22:33 に承認した元の計画（no-change-checks.ts/test、automated-verifier.ts、verification-check-types.ts と workflow 側のファイル）に戻すこと。no-change-proof.ts への移し替えはしない。切り出し先の 1786 は監督が取り下げる。実装はすでに元の計画で済んでいるので、作業コピーの差分をそのまま使う。"
+    },
+    {
+      "taskId": 1654,
+      "answeredAt": "2026-12-05T00:20:37.157Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 監督(代理回答・決定を出した本人として): keep。食い違っているのは監督の以前の決定のほうで、計画の扱いを正とし、決定をこの範囲に狭める。ファイル分割の質問で自動で採用してよいのは、分割を辞退して元の段階に戻る keep だけとする。split は後続タスクの起票、revise は計画の作り直しを起こし、既存の分割の回答経路は人限定の契約になっている。無人で起票や計画変更まで進めるのは、このタスクの目的(回答待ちの長い停止を減らす)より広い。受入条件にも split・revise の自動採用は含まれていない(条件2は planRevision の印が付いた推奨を除外している)。split・revise は今の計画どおり人の回答待ちとし、時間を過ぎたら待ちの通知を1回出す。このタスクは計画の作り直しが重なっているので、範囲をこれ以上広げない。"
+    },
+    {
+      "taskId": 1654,
+      "answeredAt": "2026-12-05T09:39:35.698Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 決定（完了条件の見直し・ファイル分割・計画の決定事項・自己点検も専用の回答経路で推奨を採る。除外は選択肢の印と保護パス・スキーマだけ）に計画を合わせる。split と revise を一律に人の回答待ちにすると、このタスクの目的（答えの無い質問で止まらない）の大半が満たせない。今回は直す範囲をこの食い違いの点だけに絞り、ほかの計画の内容は変えないこと。"
+    },
+    {
+      "taskId": 1764,
+      "answeredAt": "2026-12-05T12:15:01.392Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 食い違いの相手は 12-04 16:25 の監督の回答（節だけを読む、「変えない」を除外する、書き直し例の6項目を条件にする）だが、その後に完了条件が書き換えられ、今の受入条件1は「行番号付きの引用だけを免除し、行番号の無い出現は今までどおり止める。『変更しない』『変えない』の文言を理由に除外しない」と明記している。今の完了条件が優先で、古い回答はそれに置き換えられた。計画は今の受入条件どおりで、しかもスキーマ変更を見逃さない側（安全側）に倒れているので、このまま承認する。"
+    },
+    {
+      "taskId": 1804,
+      "answeredAt": "2026-12-05T18:17:41.136Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 3ファイルの追加は必要。これらの中でまとめて呼ばれている検査を1つずつ測らないと、「各検査の所要時間」という完了条件を満たせない。外から個別の関数を呼ぶ案を退けた理由（検査の一覧が2か所になり合否が変わる）も正しい。変更は各呼び出しを計時で包むだけで、検査を弱めない。保護パスの変更は計画に書かれており、起票時の制約に沿っている。計時で包んだ後も各検査の合否と順序が変わらないことを、テストで確かめること。"
+    },
+    {
+      "taskId": 1813,
+      "answeredAt": "2026-12-06T04:49:25.132Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 決定どおり、ci-gate-tests.txt の整理（空行とコメントを詰めて300行以下にする）はこの計画から外す。テストの一覧ファイルは行数の上限の対象外として扱っており、今は多くのタスクがこのファイルに1行ずつ足しているので、全体を詰めると並行するタスクの取り込みがすべてぶつかる。このタスクは .gitattributes の merge=union と、手元の取り込みで両方の行が残ることの実 git のテストに絞る。新しいテストの登録で1行足すのは構わない。"
+    },
+    {
+      "taskId": 1818,
+      "answeredAt": "2026-12-06T07:14:40.426Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 計画は決定の意図どおり。1816 の決定 d1=A は「取得関数を注入できる形にしてテストを安定させる」までで、回答の理由に「本番では gh で取る関数を必ず接続し、未接続のままにしない」と書いた。1818 の完了条件 2 もそれを求めている（未接続のまま信号 (a) が判定不能になる経路が無いことを、本番の入口を通すテストで固定する）。テストでは取得関数を差し替え、本番の既定は gh の実装、という計画のままでよい。上限超えと取得失敗は判定不能として件数と理由を返すこと。"
+    },
+    {
+      "taskId": 1818,
+      "answeredAt": "2026-12-06T08:38:11.060Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 計画は決定の意図どおり。1816 の決定 d1=A は「取得関数を注入できる形にしてテストを安定させる」までで、回答の理由に「本番では gh で取る関数を必ず接続し、未接続のままにしない」と書いた。1818 の完了条件 2 もそれを求めている（未接続のまま信号 (a) が判定不能になる経路が無いことを、本番の入口を通すテストで固定する）。テストでは取得関数を差し替え、本番の既定は gh の実装、という計画のままでよい。上限超えと取得失敗は判定不能として件数と理由を返すこと。"
+    },
+    {
+      "taskId": 1821,
+      "answeredAt": "2026-12-06T23:22:21.463Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: D4 の決定どおりにする。published-head.test.ts と workflow-auto-commit-publish-guard.test.ts は 500 行の上限に近く、このタスクで100件・51件のケースを足すと分割が要って範囲が広がるため後続タスクに切り出した。計画からこの2ファイルの変更を外し、そのケースは後続タスクで扱うと計画に書くこと。このタスクのテストは新しいテストファイルに置く。"
+    },
+    {
+      "taskId": 1827,
+      "answeredAt": "2026-12-07T04:14:18.744Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 計画は決定と食い違っていない。決定 d2=A の意味は「補助 AI が解いた結果は巻き戻しの対象にしない（補助 AI の経路の中身を変えない）」こと。計画は not_applicable のとき従来どおり補助 AI の経路へ進めており、その経路の中身は変えていない。型別解消を試して検証に落ちた（rolled_back）ときに止めるのは、完了条件3の「解消前の HEAD の SHA へ reset --hard で戻して今どおり止める」そのもの。rollback_failed のときに補助 AI へ渡さないのは、作業ツリーの状態が確かでないまま次の処理へ進めないための安全側で、検査を弱めていない。"
+    },
+    {
+      "taskId": 1834,
+      "answeredAt": "2026-12-07T05:30:01.001Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 完了条件は「再試行が一定の数と間隔を超えて積まれない」こと。同時実行の上限（20）だけでは、順番待ちに積まれる数に上限がなく、条件を満たさない。直し方: 待ち数と回数の上限は残す。前回の検証で見つかった割り込み（照会中に別経路が登録して上限を超える）は、登録の直前に待ち数を確かめ直し、確かめてから登録までに await を挟まないことで塞ぐ。上限で登録しなかったセッションは捨てず、走査のカーソルを進めないことで次の周回で拾い直す（決定 d1=A のとおり）。走査以外の経路（終了処理など捨てられない登録）は、上限に数えたうえで、超える分を拒まずに記録だけ残す形でよい。その経路が上限を超えうることと理由を「状態と割り込み」の表に書くこと。同時実行の上限や枠の譲り合いは足してよいが、待ち数の上限の代わりにはしない。"
+    },
+    {
+      "taskId": 1819,
+      "answeredAt": "2026-12-07T16:21:46.683Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "revise",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: revise。理由: 決定どおり、rapitas-desktop/.data/rapitas-dev.db を読み取り専用（bun:sqlite の readonly）で開いて WorkflowTransition を読んでよい。このファイルの読み取りは主チェックアウトの変更に当たらず、監督も同じ方法で読んでいる。読めた範囲を実測で埋め、読めなかった場合だけその事実を書く。書き込みと、主チェックアウトのソースへのアクセスはしない。"
+    },
+    {
+      "taskId": 1848,
+      "answeredAt": "2026-12-07T19:05:12.310Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 「10プロセス以下」は上限ではなく目安として書いた。狙いは、計算1回あたり約20回の起動を、1回の測定あたり最大3回くり返していた形を減らすこと。計画は、同じ実行ファイルを1回にまとめ、計算を2回までに絞っているので、狙いは満たしている。Windows でシェル経由の起動は1回につき cmd.exe と本体の2つのプロセスになるので、OS のプロセス数が呼び出し回数を少し上回るのは仕方がない。OS のプロセス数と所要時間の両方を verify.md に実測して書くこと。計画のやり直しで1周増やすより、このまま進める方が得。"
+    },
+    {
+      "taskId": 1861,
+      "answeredAt": "2026-12-08T06:38:25.888Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 決定を出した監督として、範囲を広げることを認める。先の決定（起動時は未終了の段の行に終了を書き足すだけ）は、起動時の書き込みを小さく保つためのものだった。その後に受入条件4を「完了前の処理が終わった記録を確かめられたときだけ完了。それ以外はすべて完了前の検査中」と書き換えたので、段と段の間でプロセスが落ちた並び（全段が終了済みだが、全体の終了記録が無い）に何も書かないと、その実行は永久に「完了前の検査中」のまま残り、止まって見える。これは今回のタスクの目的に反する。したがって、同じ掃き出しで、終了記録の無い旧プロセスの段の並びに interrupted の終了記録を1件足すことを認める。条件: (1) 書き込みは起動時の暖機が終わったあとに行う（/health が healthy でも暖機中は書かない）。(2) 対象は、今のプロセスより前のプロセスが残した並びだけ。今のプロセスが処理中の並びには書かない。(3) 問い合わせを段の行の掃き出しと別に増やさない。(4) interrupted は「完了」と表示しない。中断として、理由つきで表示する。(5) 終了記録は、どの実行のものかを区別できる形で持つ（計画の査読の指摘どおり）。"
+    },
+    {
+      "taskId": 1845,
+      "answeredAt": "2026-12-08T08:18:21.760Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 2つの決定は対象が違い、食い違っていない。先の決定（解消の記録が古い、または無いときは、これまでどおり保留する）は、解消のあとに始まった照会の話。今回の追記（照会の開始後に入った解消があれば保留を書かない）は、解消より前に始まった照会の話。解消より前に始まった照会は、人が決める前の古い情報で判定しているので、その結果で人の決定（override でも accept でも）を上書きしてはいけない。解消のあとに後回しの記録ができた場合は、その後回しに対応する新しい照会が自分の基準で判定し、必要なら保留を書く。そこには先の決定がそのまま効く。条件：(1) 解消のあとに始まった照会については、先の決定どおり、解消の記録が古いか無ければ保留することをテストで残す。(2) 「照会の開始 → override → 新しい後回し → 古い照会は書かない → 新しい照会は自分の基準で判定する」の順番をテストに入れる。(3) 古い照会が書かなかったことは、理由付きで記録に残す（黙って捨てない）。"
+    },
+    {
+      "taskId": 1854,
+      "answeredAt": "2026-12-08T09:41:25.813Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 計画が正しい。今朝の回答の「製品コードの変更なし」は、監督がこのブランチのコードを読まずに書いた誤りで、同じ回答で書き直した受入条件3・9（generated.v1 と cache.d を名指しの例に挙げた）とも食い違っていた。優先するのは受入条件のほう。FILE_NAME_RE はこのブランチで新しく足したファイルのもので、develop の検査を緩める変更ではない。任意の拡張子を名指しとして扱っても、名指しは完全一致だけで通し配下を覆わない（受入条件9）ので、名指しを広げても守りは弱まらない。条件：(1) 最後の部分が先頭のドットだけで始まり拡張子の無い名前（.github、.husky）と、ドットの無い名前（services/agents/verification、.husky/_）は、これまでどおりディレクトリの宣言として保留になることを、同じ表のテストで固定する。(2) 末尾が / の項目は、拡張子の形でも保留のまま（例: generated.v1/）。(3) HOOK_FILE_RE と declarationCovers は変えない。(4) 拡張子の一覧をやめた理由を verify.md に書く。"
+    },
+    {
+      "taskId": 1799,
+      "answeredAt": "2026-12-08T11:00:43.656Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "PD1: keep。理由: 食い違いではない。引用された決定（例外は文書のみと差分0件の競合解消の2つ）は 1794 の時点のもの。変更0件の例外（verify-claim.no-change.ts、task 1781）は、その後に別のタスクとして承認され、develop に入っている。計画は例外のモジュールに触れず、どちらも増やさず減らさない。このタスクで 1781 の例外を消すと、範囲外の変更になり、差分0件のタスクが止まる。監督が計画を読み、検査が緩くなるのは完了条件4と7が指定した2点だけであること、保護パスのファイルが計画に列挙されていることを確かめた。保護パスに触れる計画として承認する。"
+    },
+    {
+      "taskId": 1875,
+      "answeredAt": "2026-12-09T04:52:00.852Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "監督（代理回答）: 計画を維持する。\n食い違いではない。「順調な間は3状態だけ」は、PR を作って自動でマージする届け方（PR 準備中 → CI 待ち → 完了）についての決定。完了条件は、ほかの届け方にそれぞれの語を定めている: PR を作らない場合は「コミット中」→「完了」、自動マージがオフなら「PR 作成済み（マージは手動）」、自動コミットもオフなら「完了（コミットは手動）」。計画の6値はこの完了条件どおりで、1つの届け方の中で出る状態は3つ以内に収まっている。\n前回の回答で B を退けた理由の「状態の外の語を1つ増やす」は、届け方が不明なときの4つ目の語（例: 完了前の処理中）を指しており、届け方ごとの語を禁じたものではない。"
+    },
+    {
+      "taskId": 1888,
+      "answeredAt": "2026-12-09T06:42:39.224Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "監督（代理回答）: この計画を維持する。切り出し（#1893）は取り消す。\n理由: 足された6件（verify-repair-duplicate-support.ts、verify-repair-duplicate.accumulate.sqlite.test.ts、verify-repair-commit.ts、ci-gate-tests.txt、sqlite-compat-tests.txt）は、検証役が見つけたこのタスク自身の欠陥2件（追記を重ねると先の指摘が消える、停止済みの実行に状態と遷移を書く）を直すためのもの。完了条件1・3・4を満たすのに必要で、範囲の広がりではない。後続へ回すと、このタスクは自分の完了条件を満たせなくなる。\n範囲はこれ以上広げない。直すのは上の2件と、そのテスト・テスト一覧への登録だけ。"
+    },
+    {
+      "taskId": 1888,
+      "answeredAt": "2026-12-09T07:11:31.882Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "監督（代理回答）: この計画を維持する（15:42 の回答と同じ）。\n切り出しの決定（D3: 6件を後続 #1893 へ）は、15:42 に監督が取り消している。#1893 は自動実行の対象から外してあり、実行されない。この6件は、検証役が見つけたこのタスク自身の未達2件を直すためのもので、このタスクで扱う。以後、D3 を理由に計画を止めないこと。"
+    },
+    {
+      "taskId": 1888,
+      "answeredAt": "2026-12-09T09:36:55.704Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "監督（代理回答）。この計画を維持して承認します。\n- 1件目: 完了条件の先頭に 2026-12-09 18:15 に足した6行の表が、以前の決定 D2 の「実装役が動き出している場合のための分岐は作らない」を上書きします。差分レビューが、分岐が無いと実行中のタスクを巻き戻すと指摘したためです。実装役が着手済みで同じコードの場合は、表のとおり、回数・状態・指示・実行に触れません。D2 のうち「実装役が未着手なら新しい未達を進行中の指示に足す」はそのまま有効です。\n- 2件目: verify-repair-duplicate.accumulate.sqlite.test.ts はこのブランチに既にあるファイルで、表に合わせて期待を直すのはこのタスクの範囲です。D3 が後続へ回したのは新しい機能の追加分で、既存の期待の修正を禁じるものではありません（前回・前々回の回答と同じ）。\nこの回答は上の2点だけの判断で、ほかの決定は変えません。"
+    },
+    {
+      "taskId": 1882,
+      "answeredAt": "2026-12-09T21:28:40.526Z",
+      "questionId": "PD1",
+      "recommended": "revise",
+      "selectedKey": "keep",
+      "options": [
+        {
+          "key": "keep",
+          "label": "この計画を維持して承認する",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        },
+        {
+          "key": "revise",
+          "label": "決定どおりに計画を直す",
+          "mutatesGate": false,
+          "requiresOperatorAction": false
+        }
+      ],
+      "answerText": "監督（代理回答）。この計画を維持して承認します。保護パス（.github/workflows/test-lint.yml）の変更も承認します。私の決定の意図は「package.json を変えない」ことで、コマンドの形を1つに固定することではありません。分岐 B（内側の --test-timeout が終了しないプロセスを止められないと実測で分かった場合に、run-checked.cjs で外側の上限を足す）は、決定のコマンドを変えずに外側を足すだけで、実際に起きた止まり方（テストは全件通過したのにプロセスが終わらない）に効くのはこちらの可能性が高い。実測で分岐を決め、結果を verify.md に書いてください。"
+    }
+  ]
+}
