@@ -70,6 +70,7 @@ mock.module('../../../../services/workflow/auto-merge-checks', () => ({
 }));
 
 const files = await import('../../../../services/workflow/workflow-file-utils');
+const { judgeOperatorOnlyAnswer } = await import('./operator-only-verified-route');
 const { applyResumeFromQuestionAnswerLocked } =
   await import('../workflow-handlers-resume-continuation');
 const { readTaskAwaitingCi } = await import('../../../../services/workflow/awaiting-ci-lookup');
@@ -344,6 +345,8 @@ const refused: Array<[string, (s: Scenario) => void | Promise<void>]> = [
   ['a policy the watcher does not follow', () => setPolicy(false)],
   ['a question asked before implementation', (s) => void (s.previousStatus = 'research_done')],
   ['a dedicated question', (s) => void (s.pauseCause = 'criteria_review_question')],
+  // #1913: the screen-mock question has its own answer; never resumed to verify_done.
+  ['the screen mock question', (s) => void (s.pauseCause = 'screen_mock_question')],
   [
     'a verify_repair arriving during the gh read',
     () => {
@@ -405,5 +408,27 @@ describe('the hand-over itself', () => {
       }),
     ).toBe(2);
     expect(redispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('judgeOperatorOnlyAnswer — screen mock question (#1913)', () => {
+  const judge = async (pauseCause: string) => {
+    const s = scenario();
+    s.pauseCause = pauseCause;
+    const taskId = await seed(s);
+    return judgeOperatorOnlyAnswer({
+      taskId,
+      previousStatus: 'plan_approved',
+      selections: s.selections,
+      pause: { cause: pauseCause, createdAt: at(s.pauseAt) },
+    });
+  };
+
+  test('proves the same pause when it is an ordinary question', async () => {
+    expect(await judge('file_saved:question')).not.toBeNull();
+  });
+
+  test('keeps the old route for screen_mock_question', async () => {
+    expect(await judge('screen_mock_question')).toBeNull();
   });
 });
