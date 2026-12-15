@@ -25,12 +25,27 @@ import {
   type ResumableReason,
   type ResumeConditionSpec,
 } from '../../services/workflow/resume-condition';
+import { RELEASE_BLOCK_CAUSES } from '../../services/workflow/resume-condition/release-causes';
 import { isValidEntityId } from '../../utils/common/id-validation';
 
 const log = createLogger('routes:resume-condition');
 
 /** Callers allowed to approve — same set as approve-plan / release-halt. */
 const APPROVE_SOURCES = new Set(['ui', 'operator']);
+
+/**
+ * Preview wording that matches what the auto-retry really does for each reason (task 1922).
+ *
+ * @param reason - Approved stop reason. / 承認する停止理由
+ * @returns Operator-facing effect sentence. / 動作の説明
+ */
+function describeEffect(reason: ResumableReason): string {
+  if (reason === 'retry_cap_exhausted') {
+    return '承認すると、次回の自動再試行判定で再試行回数の上限が1回だけ解除されます（24時間で失効）。停止理由が自動再開の許可リストにあるタスクだけが再開されます。';
+  }
+  const causes = RELEASE_BLOCK_CAUSES[reason].join(' / ');
+  return `承認すると、次回の自動再試行判定で停止理由 ${reason}（停止の cause: ${causes}）で止まったタスクだけが1回だけ再開されます（24時間で失効）。`;
+}
 
 type Db = typeof prisma;
 
@@ -187,7 +202,7 @@ export async function handlePreviewResumeCondition(
       reason: value.reason,
       spec: value.spec,
       expiresAt: deps.now() + RESUME_CONDITION_TTL_MS,
-      effect: `承認すると、次回の自動再試行判定で停止理由 ${value.reason} の除外が1回だけ解除されます（24時間で失効）。`,
+      effect: describeEffect(value.reason),
     },
   };
 }

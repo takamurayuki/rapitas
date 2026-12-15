@@ -480,3 +480,8 @@ services/organization/scaffold-check-runner.test.ts
 routes/organization/themes.scaffold-check.test.ts
 services/organization/scaffold-check-exec.test.ts
 services/organization/project-bootstrap-task.scaffold-check.test.ts
+services/self-improvement/security-alert-tasks.test.ts
+services/self-improvement/security-alert-task-job.test.ts
+services/self-improvement/security-alert-parse.test.ts
+services/workflow/blocked-retry-dispatch.resume-condition.test.ts
+services/workflow/resume-condition/release-causes.test.ts
