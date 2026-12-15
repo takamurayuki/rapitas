@@ -36,6 +36,7 @@ import {
 import { PromptSections } from './resume-prompt/prompt-sections';
 import { implementerBoundarySection } from './boundary-conditions-guidance';
 import { implementerEntryPointSection } from './entry-point-guidance';
+import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildReportBodySection } from './report-deliverable/report-body';
 
 export {
@@ -161,6 +162,8 @@ export async function buildImplementerContext(
   if (iconPolicy) {
     ctx += sections.add('iconPolicy', `\n\n${iconPolicy}`);
   }
+  const chosenMock = await buildChosenMockSection(taskId, 'implementer', language); // 1914
+  if (chosenMock) ctx += sections.add('chosenMock', `\n\n${chosenMock}`);
   if (plan) {
     ctx += sections.add('plan', buildPlanSection(texts.planHeader, plan, language));
   }

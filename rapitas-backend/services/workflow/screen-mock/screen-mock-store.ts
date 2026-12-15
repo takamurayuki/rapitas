@@ -101,6 +101,40 @@ export async function alreadyChosen(taskId: number): Promise<boolean> {
   return row !== null;
 }
 
+/** The mock a person chose, as saved by the answer step. */
+export interface ChosenMock {
+  round: number;
+  mockId: string;
+  summary: string;
+  html: string;
+}
+
+/**
+ * Read the newest mock the person chose for the task.
+ *
+ * @param taskId - Task / タスク
+ * @returns The chosen mock, or null when none was chosen or the row is unusable / 選ばれた案。無い・壊れていれば null
+ * @throws The database error when the read fails / 読み出しに失敗した場合
+ */
+export async function readChosenMock(taskId: number): Promise<ChosenMock | null> {
+  const row = await prisma.workflowTransition.findFirst({
+    where: { taskId, cause: SCREEN_MOCK_CAUSES.chosen },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { metadata: true },
+  });
+  if (!row) return null;
+  const meta = readQuestionMetadata(row.metadata);
+  const { html, summary, mockId, round } = meta;
+  // An empty html would make the implementer match a blank screen.
+  if (typeof html !== 'string' || html.trim() === '') return null;
+  return {
+    round: typeof round === 'number' ? round : 0,
+    mockId: typeof mockId === 'string' ? mockId : '',
+    summary: typeof summary === 'string' ? summary : '',
+    html,
+  };
+}
+
 const locks = new Map<number, Promise<unknown>>();
 
 /**

@@ -18,6 +18,7 @@ import { snapshotSection } from './workflow-context-snapshot';
 import { buildRejectedPlanContext } from './workflow-rejected-plan-context';
 import { buildPlanRevisionContext } from './workflow-plan-revision-context';
 import { buildOperatorDecisionSection } from './plan-decision/operator-decisions';
+import { buildChosenMockSection } from './screen-mock/screen-mock-context';
 import { buildPlanBreadthContext } from './plan-breadth/plan-breadth-records';
 import { buildCaseContext } from './workflow-case-context';
 import { buildPlaybookContext } from '../memory/playbook/playbook-inject';
@@ -107,6 +108,9 @@ ${planRevision}`;
     ctx += `
 
 ${decisions}`;
+  // The mock the person chose must reach the plan's completion criteria (task 1914).
+  const chosenMock = await buildChosenMockSection(taskId, 'planner', language);
+  if (chosenMock) ctx += `\n\n${chosenMock}`;
   // The previous plan declared too many files (task 1679).
   const breadth = await buildPlanBreadthContext(taskId, language);
   if (breadth) ctx += `\n\n${breadth}`;
