@@ -39,6 +39,7 @@ import {
 } from '../../../services/workflow/question-answer-routing';
 import { FILE_SPLIT_CAUSES } from '../../../services/workflow/task-fit/file-split/file-split-causes';
 import { PLAN_DECISION_QUESTION_CAUSE } from '../../../services/workflow/plan-decision/plan-decision-causes';
+import { SCREEN_MOCK_CAUSES } from '../../../services/workflow/screen-mock/screen-mock-question';
 import type { ApplyQuestionAnswerByKindParams, QuestionAnswerKind } from './resume/answer-params';
 // NOTE: The revision routing moved out for file size (#1632).
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
@@ -144,7 +145,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   const dedicated =
     kind === 'spec_change' ||
     target.cause === 'criteria_review_question' ||
-    target.cause === FILE_SPLIT_CAUSES.question;
+    target.cause === FILE_SPLIT_CAUSES.question ||
+    target.cause === SCREEN_MOCK_CAUSES.question;
   const selected =
     !dedicated && selections?.length
       ? matchQuestionSelections(await readWorkflowFile(taskId, 'question'), selections)
@@ -186,12 +188,22 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       target,
     );
   }
+  // NOTE: #1913 — checked before the slot is claimed, so a refused answer changes nothing.
+  const mockModule =
+    target.cause === SCREEN_MOCK_CAUSES.question
+      ? await import('../../../services/workflow/screen-mock/screen-mock-answer')
+      : null;
+  const mockAnswer = { taskId, actor, answer, selections, meta, pauseId: target.id };
+  mockModule?.assertScreenMockAnswer(mockAnswer);
   await claimQuestionAnswerSlot(
     taskId,
     params.autoAnswer?.taskUpdatedAt,
     params.requireThemeRunning,
   );
   if (params.autoAnswer) await appendAutoAnswerNote(taskId, params.autoAnswer);
+  if (mockModule && (await mockModule.applyScreenMockAnswer(mockAnswer)) === 'asked') {
+    return { taskId, ok: true, toStatus: 'awaiting_question', kind };
+  }
 
   // NOTE: The criteria question's 「推奨の完了条件に書き換える」 writes the
   // rewrite here, before the resume: the planner that runs next must read the
@@ -214,7 +226,12 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
         ...(stopOverridden ? { stopOverridden: true } : {}),
       },
     });
-    if (switched) return { taskId, ok: true, toStatus: 'awaiting_question', kind };
+    // #1913: a screen change still owes the person its mocks, before the plan.
+    const { raiseScreenMockAfterAnswer } =
+      await import('../../../services/workflow/screen-mock/screen-mock-settle');
+    if (switched || (await raiseScreenMockAfterAnswer(taskId))) {
+      return { taskId, ok: true, toStatus: 'awaiting_question', kind };
+    }
   }
   const decision = decideAnswerRouting(selected, {
     human: actor === 'user',

@@ -1,0 +1,279 @@
+/**
+ * screen-mock-settle.test
+ *
+ * A task whose research says it changes a screen stops before its plan with
+ * three mocks (#1913), through the existing entry settleCriteriaFromResearch
+ * (called by the HTTP save and the CLI epilogue). Boundary-table rows 1, 2, 7.
+ *
+ * NOTE: Inputs are inline so the file also runs against the code before the
+ * change: there the import of the entry still works and the verdicts differ.
+ */
+import { describe, it, expect, mock, beforeEach } from 'bun:test';
+
+type Row = Record<string, unknown>;
+let row: Row = {};
+let claimCount = 1;
+let latestPauseCause: string | null = null;
+let chosenRow: Row | null = null;
+let failCreate = false;
+let holdReady: { reached: () => void; wait: Promise<void> } | null = null;
+let findUniqueError: Error | null = null;
+const transitions: { cause: string; toStatus: string; metadata: Row }[] = [];
+const updateMany = mock(async (_a: { data: Row }) => ({ count: claimCount }));
+mock.module('../../../config', () => ({
+  prisma: {
+    task: {
+      findUnique: async () => {
+        if (findUniqueError) throw findUniqueError;
+        return row;
+      },
+      update: async () => ({}),
+      updateMany,
+    },
+    workflowTransition: {
+      findFirst: async (a: { where: { cause?: string } }) => {
+        if (a.where.cause) return chosenRow;
+        if (latestPauseCause) return { cause: latestPauseCause, metadata: '{}' };
+        const last = [...transitions].reverse().find((t) => t.toStatus === 'awaiting_question');
+        return last ? { cause: last.cause, metadata: JSON.stringify(last.metadata) } : null;
+      },
+      create: async (a: { data: { cause: string; toStatus: string; metadata: string } }) => {
+        if (failCreate) throw new Error('write failed');
+        const meta = JSON.parse(a.data.metadata);
+        if (holdReady && meta.state === 'ready' && meta.round === 1) {
+          holdReady.reached();
+          await holdReady.wait;
+        }
+        transitions.push({
+          cause: a.data.cause,
+          toStatus: a.data.toStatus,
+          metadata: JSON.parse(a.data.metadata),
+        });
+        return {};
+      },
+    },
+  },
+}));
+mock.module('../../../config/logger', () => ({
+  createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
+}));
+const written: string[] = [];
+mock.module('../workflow-file-utils', () => ({
+  writeWorkflowFile: async (_id: number, _type: string, body: string) => void written.push(body),
+  readWorkflowFile: async () => null,
+}));
+mock.module('../transition-recorder', () => ({ recordTransition: async () => undefined }));
+const notify = mock(async () => undefined);
+mock.module('../../communication/notification-service', () => ({
+  notifyIntakeQuestionPending: notify,
+}));
+mock.module('../../task/task-criteria-write', () => ({
+  writeTaskCriteria: async () => ({ ok: true }),
+}));
+// The mode settings read the settings store, which costs seconds per call under this mock set.
+mock.module('../workflow-mode-config', () => ({
+  getModeSettings: async () => ({ mode: 'standard', includePlan: true }),
+}));
+let aiBehavior: (n: number) => Promise<{ content: string }> = async () => ({ content: '' });
+const sendAIMessage = mock((_o: unknown) => aiBehavior(sendAIMessage.mock.calls.length));
+mock.module('../../../utils/ai-client', () => ({ sendAIMessage }));
+
+const { settleCriteriaFromResearch } = await import('../research-criteria-review');
+const { parseQuestionOptionsBlock } = await import('../question-options-parser');
+
+const fitBlock = (extra: string) =>
+  `調査\n\`\`\`json task-fit\n{"plannedFiles":["rapitas-frontend/src/a.tsx"],"kinds":["screen"]${extra}}\n\`\`\``;
+const goodMock = (n: number) =>
+  '```json screen-mock\n' +
+  JSON.stringify({
+    summary: `案${n}の狙い`,
+    html: `<!doctype html><html><body><p>案${n}</p></body></html>`,
+  }) +
+  '\n```';
+
+beforeEach(() => {
+  row = {
+    id: 1913,
+    title: '画面を変える',
+    description: '説明',
+    workflowStatus: 'research_done',
+    acceptanceCriteria: ['条件1'],
+    theme: { isDevelopment: true },
+  };
+  claimCount = 1;
+  latestPauseCause = null;
+  chosenRow = null;
+  failCreate = false;
+  holdReady = null;
+  findUniqueError = null;
+  written.length = 0;
+  transitions.length = 0;
+  for (const m of [updateMany, notify, sendAIMessage]) m.mockClear();
+  aiBehavior = async (n) => ({ content: goodMock(n) });
+});
+
+describe('settleCriteriaFromResearch — screen mocks', () => {
+  it('changesScreen true stops before the plan with three mocks', async () => {
+    const stopped = await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'));
+    expect(stopped).toBe(true);
+    expect(sendAIMessage).toHaveBeenCalledTimes(3);
+    expect(updateMany.mock.calls[0][0].data.workflowStatus).toBe('awaiting_question');
+    const ready = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(ready?.metadata.state).toBe('ready');
+    expect((ready?.metadata.mocks as unknown[]).length).toBe(3);
+    // The question a person sees: three mocks and 「どれも違う」, every option marked.
+    const block = parseQuestionOptionsBlock(written[written.length - 1]);
+    const options = block?.questions[0].options ?? [];
+    expect(options.map((o) => o.key)).toEqual(['mock-1', 'mock-2', 'mock-3', 'none']);
+    expect(options.every((o) => o.requiresOperatorAction === true)).toBe(true);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('changesScreen false or missing goes on without mocks', async () => {
+    for (const md of [
+      fitBlock(',"changesScreen":false'),
+      fitBlock(',"changesScreen":"true"'),
+      fitBlock(''),
+      '調査だけ。task-fit ブロックなし',
+    ]) {
+      expect(await settleCriteriaFromResearch(1913, md)).toBe(false);
+    }
+    expect(sendAIMessage).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(written).toHaveLength(0);
+    expect(transitions.filter((t) => t.cause.startsWith('screen_mock'))).toHaveLength(0);
+  });
+
+  it('stops a task of a non-development theme too', async () => {
+    row.theme = { isDevelopment: false };
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+  });
+
+  it('does not ask again once a mock was chosen, or when the task is not at research_done', async () => {
+    chosenRow = { id: 5 };
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(false);
+    chosenRow = null;
+    row.workflowStatus = 'plan_created';
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(false);
+    expect(sendAIMessage).not.toHaveBeenCalled();
+  });
+
+  it('second settle while generating returns true without generating', async () => {
+    claimCount = 0;
+    latestPauseCause = 'screen_mock_question';
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    expect(sendAIMessage).not.toHaveBeenCalled();
+    expect(written).toHaveLength(0);
+  });
+
+  it('generation throws leaves a failed question with regenerate', async () => {
+    aiBehavior = async () => {
+      throw new Error('boom');
+    };
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    const failed = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(failed?.metadata.state).toBe('failed');
+    expect(failed?.metadata.failureReason).toBe('generation_failed');
+    const options = parseQuestionOptionsBlock(written[written.length - 1])?.questions[0].options;
+    expect(options?.map((o) => o.key)).toEqual(['regenerate']);
+    expect(options?.[0].requiresOperatorAction).toBe(true);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('two valid mocks is a failure', async () => {
+    aiBehavior = async (n) => ({ content: n === 3 ? 'no fence' : goodMock(n) });
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(last?.metadata.state).toBe('failed');
+    expect(last?.metadata.failureReason).toBe('invalid_mock');
+    expect(last?.metadata.mocks).toEqual([]);
+  });
+
+  it('an unsafe mock is a failure', async () => {
+    aiBehavior = async (n) => ({
+      content: n === 1 ? goodMock(n).replace('<p>', '<script>x</script><p>') : goodMock(n),
+    });
+    await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'));
+    expect(
+      transitions.filter((t) => t.cause === 'screen_mock_question').pop()?.metadata.state,
+    ).toBe('failed');
+  });
+
+  it('a generation timeout is a failure', async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    // The 120 s cap is shortened so the test does not wait; the model never answers.
+    globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
+    aiBehavior = () => new Promise(() => {});
+    try {
+      expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    const last = transitions.filter((t) => t.cause === 'screen_mock_question').pop();
+    expect(last?.metadata.failureReason).toBe('timeout');
+  });
+
+  it('stops when the task cannot be read (changesScreen true)', async () => {
+    findUniqueError = new Error('db down');
+    // The flag is true, so reading the task fails closed: the caller must not go on to the plan.
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    expect(sendAIMessage).not.toHaveBeenCalled();
+  });
+
+  it('a failed save of the ready round leaves the generating question, not a ready one', async () => {
+    aiBehavior = async (n) => {
+      // The generating row is saved before generation; every later save fails.
+      failCreate = true;
+      return { content: goodMock(n) };
+    };
+    expect(await settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'))).toBe(true);
+    expect(transitions.map((t) => t.metadata.state)).toEqual(['generating']);
+    expect(written).toHaveLength(1);
+    expect(written[0]).toContain('作成中');
+  });
+
+  it('a result of an older round is dropped when a newer round took over', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    aiBehavior = async (n) => {
+      await gate;
+      return { content: goodMock(n) };
+    };
+    const first = settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'));
+    await new Promise((r) => setTimeout(r, 20));
+    // The person asked for round 2 while round 1 was still generating.
+    transitions.push({
+      cause: 'screen_mock_question',
+      toStatus: 'awaiting_question',
+      metadata: { round: 2, state: 'ready', questionId: 'screen-mock-r2', mocks: [] },
+    });
+    release();
+    expect(await first).toBe(true);
+    expect(transitions.map((t) => [t.metadata.round, t.metadata.state])).toEqual([
+      [1, 'generating'],
+      [2, 'ready'],
+    ]);
+    expect(written).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a newer round that finishes between the check and the save is not overwritten', async () => {
+    let reached: () => void = () => {};
+    const atSave = new Promise<void>((r) => (reached = r));
+    let release: () => void = () => {};
+    holdReady = { reached, wait: new Promise<void>((r) => (release = r)) };
+    const { askScreenMock } = await import('./screen-mock-settle');
+    const first = settleCriteriaFromResearch(1913, fitBlock(',"changesScreen":true'));
+    await atSave; // round 1 passed its check and waits to save
+    const second = askScreenMock(
+      { id: 1913, title: '画面を変える', description: '説明', acceptanceCriteria: ['条件1'] },
+      { round: 2, fromStatus: 'awaiting_question', rejections: [], previous: [], researchMd: '' },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await Promise.all([first, second]);
+    const last = transitions[transitions.length - 1];
+    expect([last.metadata.round, last.metadata.state]).toEqual([2, 'ready']);
+    expect(written[written.length - 1]).toContain('screen-mock-r2');
+  });
+});

@@ -1,0 +1,239 @@
+/**
+ * screen-mock-question
+ *
+ * Constants, types and the pure builders for the screen-mock question (#1913):
+ * the question.md the person answers and the prompt that asks for one mock.
+ * Not responsible for touching the database or calling a model.
+ */
+
+/** Transition causes the mock flow records. */
+export const SCREEN_MOCK_CAUSES = {
+  question: 'screen_mock_question',
+  chosen: 'screen_mock_chosen',
+} as const;
+
+/** Mocks shown per round. */
+export const MOCK_COUNT = 3;
+/** Largest html of one mock, in UTF-8 bytes. */
+export const MOCK_HTML_MAX_BYTES = 24576;
+/** Longest one-line summary of a mock, in characters. */
+export const MOCK_SUMMARY_MAX = 120;
+/** Wall-clock cap of one generation call. */
+export const MOCK_GENERATION_TIMEOUT_MS = 120_000;
+
+/** Answer keys. `mock-N` picks a mock; the others are fixed. */
+export const SCREEN_MOCK_KEYS = {
+  none: 'none',
+  regenerate: 'regenerate',
+  mock: (n: number) => `mock-${n}`,
+} as const;
+
+/** One mock: a single self-contained html and the one-line aim of it. */
+export interface ScreenMock {
+  id: string;
+  summary: string;
+  html: string;
+}
+
+/** What the question transition's metadata carries. */
+export interface ScreenMockMeta {
+  round: number;
+  state: 'generating' | 'ready' | 'failed';
+  questionId: string;
+  mocks: ScreenMock[];
+  rejections: { round: number; reason: string }[];
+  failureReason?: string;
+}
+
+/** The question id of a round. */
+export const screenMockQuestionId = (round: number) => `screen-mock-r${round}`;
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Read the stored metadata of a screen-mock question defensively.
+ *
+ * @param raw - Decoded transition metadata / 遷移のメタデータ
+ * @returns The typed metadata; unreadable parts become empty / 型付きのメタデータ
+ */
+export function readScreenMockMeta(
+  raw: Record<string, unknown> | null | undefined,
+): ScreenMockMeta {
+  const round = typeof raw?.round === 'number' && raw.round >= 1 ? Math.floor(raw.round) : 1;
+  const state =
+    raw?.state === 'ready' || raw?.state === 'failed' || raw?.state === 'generating'
+      ? raw.state
+      : 'failed';
+  const mocks = (Array.isArray(raw?.mocks) ? raw.mocks : []).flatMap((m): ScreenMock[] =>
+    isObj(m) && typeof m.id === 'string' && typeof m.html === 'string'
+      ? [{ id: m.id, summary: typeof m.summary === 'string' ? m.summary : '', html: m.html }]
+      : [],
+  );
+  const rejections = (Array.isArray(raw?.rejections) ? raw.rejections : []).flatMap(
+    (r): { round: number; reason: string }[] =>
+      isObj(r) && typeof r.round === 'number' && typeof r.reason === 'string'
+        ? [{ round: r.round, reason: r.reason }]
+        : [],
+  );
+  return {
+    round,
+    state,
+    questionId: typeof raw?.questionId === 'string' ? raw.questionId : screenMockQuestionId(round),
+    mocks,
+    rejections,
+    ...(typeof raw?.failureReason === 'string' ? { failureReason: raw.failureReason } : {}),
+  };
+}
+
+// NOTE: Every option carries requiresOperatorAction. The stale-question heal adopts
+// nothing for a question with one marked option, so no timeout can pick a mock.
+const operatorOption = (key: string, label: string, consequence: string) => ({
+  key,
+  label,
+  consequence,
+  requiresOperatorAction: true,
+});
+
+function render(title: string, heading: string, body: string, question: object, extra = '') {
+  const options = JSON.stringify({ kind: 'execution_continuation', questions: [question] });
+  return `# ${heading}\n\n対象タスク: ${title}\n\n${body}\n${extra}\n\`\`\`json:options\n${options}\n\`\`\`\n`;
+}
+
+/**
+ * The question that shows three mocks.
+ *
+ * @param meta - A ready round / 完成した回
+ * @param title - Task title / タスクの題名
+ * @returns question.md body / 質問の本文
+ */
+export function buildScreenMockQuestion(meta: ScreenMockMeta, title: string): string {
+  const payload = {
+    round: meta.round,
+    mocks: meta.mocks.map((m) => ({
+      id: m.id,
+      summary: m.summary,
+      htmlBase64: Buffer.from(m.html, 'utf-8').toString('base64'),
+    })),
+  };
+  const lines = meta.mocks.map((m, i) => `- 案${i + 1}: ${m.summary}`).join('\n');
+  const question = {
+    id: meta.questionId,
+    summary: '画面のモックを選んでください',
+    options: [
+      ...meta.mocks.map((m, i) =>
+        operatorOption(m.id, `案${i + 1}: ${m.summary}`, 'この案で計画へ進む'),
+      ),
+      operatorOption(SCREEN_MOCK_KEYS.none, 'どれも違う', '理由を書いて、3案を作り直す'),
+    ],
+    freeTextRequired: false,
+  };
+  return render(
+    title,
+    `画面モックの選択（${meta.round} 回目）`,
+    `この変更は画面の見た目か操作を変えます。計画の前に、3案から選んでください。\n\n${lines}`,
+    question,
+    `\n\`\`\`json:screen-mocks\n${JSON.stringify(payload)}\n\`\`\`\n`,
+  );
+}
+
+/**
+ * The question shown while mocks are being made.
+ *
+ * @param round - Round number / 回
+ * @param title - Task title / タスクの題名
+ * @returns question.md body / 質問の本文
+ */
+export function buildGeneratingQuestion(round: number, title: string): string {
+  const question = {
+    id: screenMockQuestionId(round),
+    summary: 'モックを作っています',
+    options: [
+      operatorOption(SCREEN_MOCK_KEYS.regenerate, '作り直す', '作成が止まっているときに作り直す'),
+    ],
+    freeTextRequired: false,
+  };
+  return render(title, `画面モックを作成中（${round} 回目）`, 'しばらくお待ちください。', question);
+}
+
+/**
+ * The question shown when mocks could not be made.
+ *
+ * @param round - Round number / 回
+ * @param reason - Failure reason code / 失敗の理由コード
+ * @param title - Task title / タスクの題名
+ * @returns question.md body / 質問の本文
+ */
+export function buildFailureQuestion(round: number, reason: string, title: string): string {
+  const question = {
+    id: screenMockQuestionId(round),
+    summary: 'モックを作れませんでした',
+    options: [operatorOption(SCREEN_MOCK_KEYS.regenerate, '作り直す', 'もう一度3案を作る')],
+    freeTextRequired: false,
+  };
+  return render(
+    title,
+    `画面モックを作れませんでした（${round} 回目）`,
+    `理由: ${reason}\n\nモックなしでは計画へ進みません。作り直してください。`,
+    question,
+  );
+}
+
+/** Inputs of {@link buildMockPrompt}. */
+export interface MockPromptInput {
+  title: string;
+  description: string;
+  criteria: string[];
+  researchExcerpt: string;
+  designDoc: string;
+  variant: 1 | 2 | 3;
+  previous: ScreenMock[];
+  rejections: { round: number; reason: string }[];
+}
+
+const AIMS: Record<1 | 2 | 3, string> = {
+  1: '今の配置を最小限に変える案',
+  2: '情報の並べ方を変える案',
+  3: '操作の流れを変える案',
+};
+
+/**
+ * The instruction that asks for one mock.
+ *
+ * @param input - Task, research, design rules and earlier rounds / 入力
+ * @returns The user message / モデルへの指示
+ */
+export function buildMockPrompt(input: MockPromptInput): string {
+  const prev = input.previous.length
+    ? `\n## 前の回の案（全部、作り直しで避けること）\n${input.previous
+        .map((m) => `### ${m.id}: ${m.summary}\n${m.html}`)
+        .join('\n\n')}`
+    : '';
+  const rej = input.rejections.length
+    ? `\n## 却下された理由（全回）\n${input.rejections.map((r) => `- ${r.round} 回目: ${r.reason}`).join('\n')}`
+    : '';
+  return `画面の変更の「モック」を1つ作ってください。この案の狙い: ${AIMS[input.variant]}。
+
+## 守ること
+- 1つの HTML 文書にする。外部の読み込み（link・script・画像の URL・フォント）は使わない。スクリプトは書かない。
+- 使える要素は div span section header footer main nav aside article h1-h6 p ul ol li button input label select option textarea table thead tbody tfoot tr th td img strong em small br hr a style だけ。a に href は付けない。
+- CSS は style 要素か style 属性に書く。url() と @import は使わない。
+- ${MOCK_HTML_MAX_BYTES} バイト以下。次のデザインの決まりに従う。
+- 出力は、次の形のフェンス1つだけ（JSON は1つ、html は文字列として書く）:
+\`\`\`json screen-mock
+{"summary":"案の狙いを1行（${MOCK_SUMMARY_MAX}字以内）","html":"<!doctype html>..."}
+\`\`\`
+
+## タスク
+題名: ${input.title}
+説明: ${input.description}
+完了条件:
+${input.criteria.map((c) => `- ${c}`).join('\n')}
+
+## 調査の抜粋
+${input.researchExcerpt}
+
+## デザインの決まり
+${input.designDoc}
+${prev}${rej}`;
+}
