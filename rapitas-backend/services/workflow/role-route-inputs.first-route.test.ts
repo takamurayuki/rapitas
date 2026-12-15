@@ -18,6 +18,9 @@ let retryCount = 0;
 let preferred: Provider = 'claude';
 let budgetState: Record<string, unknown> | null = null;
 let implementerRuns: Array<{ modelName: string; createdAt: Date }> = [];
+const IMPLEMENTER_SESSION_ID = 71;
+const OTHER_SESSION_ID = 72;
+type SessionSelect = { where?: { mode?: string } };
 
 const stubModel = () => ({
   findMany: () => Promise.resolve([]),
@@ -37,11 +40,26 @@ mock.module('../../config/database', () => ({
             findUnique: async () => ({ complexityScore: complexity, title: 'T', priority }),
           };
         }
+        // NOTE: Executions are read through the task's session ids, not the
+        // session relation (c060c23ee). The implementer's session is the one
+        // resolved with mode 'workflow-implementer'.
+        if (name === 'developerModeConfig') {
+          return {
+            ...stubModel(),
+            findUnique: async (args: { select?: { agentSessions?: SessionSelect } }) => {
+              const sessions = args?.select?.agentSessions;
+              if (!sessions) return null;
+              const implementer = sessions.where?.mode === 'workflow-implementer';
+              const id = implementer ? IMPLEMENTER_SESSION_ID : OTHER_SESSION_ID;
+              return { agentSessions: [{ id }] };
+            },
+          };
+        }
         if (name === 'agentExecution') {
           return {
             ...stubModel(),
-            findMany: async (args: { where?: { session?: { mode?: string } } }) =>
-              args?.where?.session?.mode === 'workflow-implementer' ? implementerRuns : [],
+            findMany: async (args: { where?: { sessionId?: { in?: number[] } } }) =>
+              args?.where?.sessionId?.in?.includes(IMPLEMENTER_SESSION_ID) ? implementerRuns : [],
           };
         }
         return stubModel();

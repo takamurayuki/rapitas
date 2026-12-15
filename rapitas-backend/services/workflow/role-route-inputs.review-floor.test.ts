@@ -23,13 +23,25 @@ mock.module('../../config/database', () => ({
   prisma: new Proxy(
     {},
     {
-      get: (_t, name) =>
-        name === 'agentExecution'
-          ? {
-              ...stubModel(),
-              findMany: async () => implementerRuns.map((modelName) => ({ modelName })),
-            }
-          : stubModel(),
+      get: (_t, name) => {
+        if (name === 'agentExecution') {
+          return {
+            ...stubModel(),
+            findMany: async () => implementerRuns.map((modelName) => ({ modelName })),
+          };
+        }
+        // NOTE: resolveExecutor reads executions through the task's session ids
+        // (c060c23ee); with no session it reads none and treats the executor as
+        // unverified, so the task needs one for implementerRuns to be seen.
+        if (name === 'developerModeConfig') {
+          return {
+            ...stubModel(),
+            findUnique: async (args: { select?: { agentSessions?: unknown } }) =>
+              args?.select?.agentSessions ? { agentSessions: [{ id: 1 }] } : null,
+          };
+        }
+        return stubModel();
+      },
     },
   ),
   ensureDatabaseConnection: () => Promise.resolve(),
