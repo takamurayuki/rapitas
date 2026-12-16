@@ -190,12 +190,12 @@ export function useTaskCard(
   };
 
   // A workflow paused on question.md (`awaiting_question`) has NO live
-  // execution row — the agent exited after writing the question — so the
-  // execution-store status alone never turned the card amber for the current
-  // file-based question flow (only the legacy in-CLI AskUserQuestion did).
-  // Treat both as "waiting for the user" so the card reads amber either way.
+  // execution row (the agent exited after writing the question), so the store status
+  // alone never turned the card amber. A cancelled/done task is not waiting.
   const isAwaitingQuestion =
-    task.workflowStatus === 'awaiting_question' && task.status !== 'done' && !executionStatus;
+    task.workflowStatus === 'awaiting_question' &&
+    !['done', 'cancelled'].includes(task.status) &&
+    !executionStatus;
   const executionClasses: ExecutionClasses | null = isAwaitingQuestion
     ? {
         borderColor: 'amber',
