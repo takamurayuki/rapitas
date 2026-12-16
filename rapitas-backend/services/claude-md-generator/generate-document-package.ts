@@ -17,6 +17,7 @@ import {
   systemPrompt,
 } from './document-package-prompt';
 import { buildFallbackResponse } from './fallback-package';
+import { scoreDocumentPackage } from './spec-score';
 
 const log = createLogger('claude-md-generator:document-package');
 
@@ -120,16 +121,27 @@ function parseAIResponse(content: string): GenerateResult | null {
 
   const accept = (parsed: Record<string, unknown>): GenerateResult | null => {
     if (typeof parsed.claude_md !== 'string' || !parsed.claude_md) return null;
+    const requirements = typeof parsed.requirements === 'string' ? parsed.requirements : '';
+    const design = typeof parsed.design === 'string' ? parsed.design : '';
+    // Missing `adr` is tolerated rather than rejected: a model that produced
+    // three good documents and dropped the fourth is still worth shipping,
+    // and the empty tab is visible in the wizard.
+    const adr = typeof parsed.adr === 'string' ? parsed.adr : '';
+    const scaffold = acceptScaffold(parsed.scaffold);
+    // NOTE: parsed.score is deliberately ignored — the score comes from the
+    // consistency check, not the model's self-assessment.
+    const { score, scoreCheckError } = scoreDocumentPackage(
+      { requirements, design, adr },
+      scaffold.length,
+    );
     return {
       tech_rationale: typeof parsed.tech_rationale === 'string' ? parsed.tech_rationale : '',
-      score: typeof parsed.score === 'number' ? parsed.score : 95,
-      requirements: typeof parsed.requirements === 'string' ? parsed.requirements : '',
-      design: typeof parsed.design === 'string' ? parsed.design : '',
-      // Missing `adr` is tolerated rather than rejected: a model that produced
-      // three good documents and dropped the fourth is still worth shipping,
-      // and the empty tab is visible in the wizard.
-      adr: typeof parsed.adr === 'string' ? parsed.adr : '',
-      scaffold: acceptScaffold(parsed.scaffold),
+      score,
+      ...(scoreCheckError !== undefined ? { scoreCheckError } : {}),
+      requirements,
+      design,
+      adr,
+      scaffold,
       claude_md: parsed.claude_md,
     };
   };

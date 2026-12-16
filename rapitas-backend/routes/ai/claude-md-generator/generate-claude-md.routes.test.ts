@@ -20,6 +20,9 @@ const documents = {
   scaffold: [{ path: 'package.json', content: '{}' }],
   claude_md: '# CLAUDE.md',
 };
+// The model claims 90, but the served score is derived from the consistency check:
+// 'req' has no features / criteria / reachability section (3 errors) -> 100 - 45.
+const served = { ...documents, score: 55 };
 const replyWith = (content: string) => async (): Promise<AIResponse> => ({
   content,
   tokensUsed: 0,
@@ -79,8 +82,8 @@ describe(`POST ${PATH}`, () => {
     const prose = await post(input);
 
     expect(fenced.status).toBe(200);
-    expect(fenced.json).toEqual(documents);
-    expect(prose.json).toEqual(documents);
+    expect(fenced.json).toEqual(served);
+    expect(prose.json).toEqual(served);
   });
 
   it('passes every input field to the model', async () => {
@@ -207,7 +210,7 @@ describe(`POST ${PATH}`, () => {
       }),
     );
 
-    expect(await response.json()).toEqual(documents);
+    expect(await response.json()).toEqual(served);
   });
 
   it('is mounted once through the ai domain barrel', () => {

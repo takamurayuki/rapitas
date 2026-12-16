@@ -499,3 +499,4 @@ services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
 services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
 services/workflow/auto-merge-steps/conflict-union.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick-held-conflict.test.ts
+services/claude-md-generator/spec-score.test.ts

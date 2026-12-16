@@ -60,6 +60,7 @@ export interface ScaffoldFile {
 /** The generated package as the wizard consumes it. */
 export interface GenerateResult {
   tech_rationale: string;
+  /** Derived from the consistency check, never from the model. / 整合の検査から算出 */
   score: number;
   requirements: string;
   design: string;
@@ -80,6 +81,8 @@ export interface GenerateResult {
   degraded?: boolean;
   /** Why generation fell back, surfaced so the wizard can show it. */
   degradedReason?: string;
+  /** Set (with score 0) when the consistency check itself threw. */
+  scoreCheckError?: string;
 }
 
 // NOTE: The wizard produces a 4-document implementation package — a
@@ -93,7 +96,6 @@ export const systemPrompt = `あなたはシニアプロダクトマネージャ
 出力形式（JSONのみ・他の文字列は一切含めない）:
 {
   "tech_rationale": "技術選定理由（非技術者向けの平易な日本語・3〜4文）",
-  "score": 数値,
   "requirements": "要件定義書の全文（マークダウン）",
   "design": "設計書の全文（マークダウン）",
   "adr": "技術選定記録(ADR)の全文（マークダウン）",
@@ -255,8 +257,5 @@ export const systemPrompt = `あなたはシニアプロダクトマネージャ
 - ファイル数は**40個以内**、1ファイル 64KB 以内。機能実装・画面実装は含めない（土台のみ）。
 - ネイティブビルドが必要な依存（prisma / argon2 等）を使う場合、pnpm なら
   \`onlyBuiltDependencies\` に明示する。
-
-### スコア基準
-4点セット＋雛形全体が「AIエージェントが即実装着手できる」完成度を100点満点で自己採点（95点以上を目標）。
 
 JSONのみ出力。`;
