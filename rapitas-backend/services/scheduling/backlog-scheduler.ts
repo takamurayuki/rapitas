@@ -36,6 +36,7 @@ import { BACKLOG_JOB_LABELS } from './backlog-job-labels';
 import { runRequirementIntakeJob } from './requirement-intake-job';
 import { runBounceWeeklyJob } from '../reporting/bounce-weekly/weekly-report-service';
 import { runSecurityAlertTaskJobHandler } from '../self-improvement/security-alert-task-job';
+import { runDependencyPrFixTaskJobHandler } from '../self-improvement/dependency-pr-fix-task-job';
 import { pickDueJob } from './backlog-schedule-due';
 
 // Re-exported so existing importers of the pure due-check keep their path.
@@ -63,6 +64,8 @@ const HANDLERS: Record<BacklogJobKind, () => Promise<number>> = {
   bounce_weekly: () => runBounceWeeklyJob(),
   // NOTE: The wrapper throws when gh fails, so a failure is not recorded as "0 filed".
   security_alert_tasks: () => runSecurityAlertTaskJobHandler(),
+  // NOTE: Throws on a gh or gate-file failure, like security_alert_tasks.
+  dependency_pr_fix_tasks: () => runDependencyPrFixTaskJobHandler(),
 };
 
 // Caps notification body length — raw Error.message can carry stack-trace-like

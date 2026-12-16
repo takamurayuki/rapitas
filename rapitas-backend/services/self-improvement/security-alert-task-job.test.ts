@@ -178,6 +178,35 @@ describe('runSecurityAlertTaskJob', () => {
     expect(created[0].themeId).toBe(3);
   });
 
+  it('a theme whose repo cannot be resolved is skipped when another theme matches (as before)', async () => {
+    const { deps, created } = setup({
+      listEnabledThemes: async () => [
+        { id: 1, workingDirectory: '/bad' },
+        { id: 3, workingDirectory: '/b' },
+      ],
+      resolveRepo: async (dir) => {
+        if (dir === '/bad') throw new Error('gh timed out');
+        return 'owner/repo';
+      },
+    });
+    const result = await runSecurityAlertTaskJob(deps);
+    expect(result.failure).toBeNull();
+    expect(created[0].themeId).toBe(3);
+    expect(result.themeFailures).toEqual([{ themeId: 1, reason: 'gh timed out' }]);
+  });
+
+  it('every theme failing to resolve fails the run with the reasons', async () => {
+    const { deps, created } = setup({
+      resolveRepo: async (dir) => {
+        if (dir) throw new Error('gh timed out');
+        return 'owner/repo';
+      },
+    });
+    const result = await runSecurityAlertTaskJob(deps);
+    expect(result.failure).toContain('gh timed out');
+    expect(created).toHaveLength(0);
+  });
+
   it('keeps going when one createTask fails and reports it', async () => {
     let calls = 0;
     const { deps } = setup(

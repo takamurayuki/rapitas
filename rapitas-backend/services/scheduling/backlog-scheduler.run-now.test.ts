@@ -69,6 +69,14 @@ mock.module('../reporting/bounce-weekly/weekly-report-service', () => ({
 
 // Every runtime export is mirrored (see NOTE above).
 const mockSecurityAlertHandler = mock(() => Promise.resolve(2));
+const mockDependencyPrHandler = mock(() => Promise.resolve(1));
+mock.module('../self-improvement/dependency-pr-fix-task-job', () => ({
+  runDependencyPrFixTaskJobHandler: mockDependencyPrHandler,
+  runDependencyPrFixTaskJob: mock(() =>
+    Promise.resolve({ filed: 0, cancelled: 0, skipped: [], failure: null }),
+  ),
+  createGhFetchPullRequests: mock(() => () => Promise.resolve([])),
+}));
 mock.module('../self-improvement/security-alert-task-job', () => ({
   runSecurityAlertTaskJobHandler: mockSecurityAlertHandler,
   runSecurityAlertTaskJob: mock(() => Promise.resolve({ filed: 0, skipped: [], failure: null })),
@@ -203,6 +211,25 @@ describe('bounce_weekly', () => {
 
     expect(count).toBe(1);
     expect(mockRunBounceWeeklyJob).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('dependency_pr_fix_tasks', () => {
+  test('登録: HANDLERS 経由で入口が呼ばれる', async () => {
+    const count = await runBacklogJobNow('dependency_pr_fix_tasks', undefined, {
+      source: 'scheduled',
+    });
+
+    expect(count).toBe(1);
+    expect(mockDependencyPrHandler).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failing handler is rethrown, not recorded as zero filed', async () => {
+    mockDependencyPrHandler.mockReset().mockRejectedValue(new Error('gh down'));
+
+    await expect(
+      runBacklogJobNow('dependency_pr_fix_tasks', undefined, { source: 'scheduled' }),
+    ).rejects.toThrow('gh down');
   });
 });
 

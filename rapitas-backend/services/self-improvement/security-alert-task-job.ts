@@ -12,7 +12,12 @@ import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { createTask } from '../task/task-mutations';
 import type { CreateTaskInput } from '../task/task-mutation.types';
-import { getDisabledThemeIds } from '../scheduling/theme-backlog-override-service';
+import {
+  chooseTargetTheme,
+  describeThemeFailures,
+  listAutoRunThemes,
+  type ThemeResolveFailure,
+} from './repo-theme-selection';
 import { buildSecurityTaskPayload } from './security-alert-task-payload';
 import {
   MARKER_PREFIX,
@@ -23,7 +28,6 @@ import {
   parseAlerts,
   parseGhPaginated,
   parseMarker,
-  pickTargetTheme,
   type AlertSource,
   type ExistingSecurityTask,
   type SecurityAlert,
@@ -63,6 +67,8 @@ export interface SecurityAlertJobResult {
   filed: number;
   skipped: { key: string; reason: SkipReason }[];
   failure: string | null;
+  /** Themes skipped because their repo could not be resolved (another theme was used). */
+  themeFailures?: ThemeResolveFailure[];
 }
 
 function fail(failure: string): SecurityAlertJobResult {
@@ -112,17 +118,6 @@ function toExisting(rows: StoredSecurityTask[]): ExistingSecurityTask[] {
   return out;
 }
 
-async function chooseTheme(deps: SecurityAlertJobDeps, repo: string): Promise<number | null> {
-  // Ascending id and first match wins, so the smallest qualifying id is found
-  // without a cap on the number of themes and without resolving the rest.
-  const themes = [...(await deps.listEnabledThemes())].sort((a, b) => a.id - b.id);
-  for (const t of themes) {
-    const themeRepo = await deps.resolveRepo(t.workingDirectory).catch(() => null);
-    if (pickTargetTheme([{ id: t.id, repo: themeRepo, enabled: true }], repo) !== null) return t.id;
-  }
-  return null;
-}
-
 /**
  * Files fix tasks for overdue security alerts.
  *
@@ -147,13 +142,21 @@ export async function runSecurityAlertTaskJob(
   if (groups.length === 0) return { filed: 0, skipped: [], failure: null };
 
   let existing: ExistingSecurityTask[];
-  let themeId: number | null;
+  let selection: Awaited<ReturnType<typeof chooseTargetTheme>>;
   try {
     existing = toExisting(await deps.listSecurityTasks());
-    themeId = await chooseTheme(deps, repo);
+    selection = await chooseTargetTheme(deps, repo);
   } catch (err) {
     // A failed lookup must not look like "nothing exists" — that would refile duplicates.
     return fail(`lookup failed: ${describeError(err)}`);
+  }
+  const { themeId, failures: themeFailures } = selection;
+  if (themeFailures.length > 0) {
+    log.warn({ repo, themeFailures }, 'Some themes could not be resolved');
+  }
+  if (themeId === null && themeFailures.length > 0) {
+    // A failed theme might have been the target, so "no theme" would be a guess.
+    return fail(`theme repository could not be resolved: ${describeThemeFailures(themeFailures)}`);
   }
   if (themeId === null) {
     log.info(
@@ -175,7 +178,7 @@ export async function runSecurityAlertTaskJob(
       skipped.push({ key: group.key, reason: 'create_failed' });
     }
   }
-  return { filed, skipped, failure: null };
+  return { filed, skipped, failure: null, themeFailures };
 }
 
 /**
@@ -233,21 +236,7 @@ function defaultDeps(): SecurityAlertJobDeps {
       );
       return out.trim() || null;
     },
-    listEnabledThemes: async () => {
-      const [runs, disabled] = await Promise.all([
-        prisma.themeAutoRun.findMany({ where: { enabled: true }, select: { themeId: true } }),
-        getDisabledThemeIds('security_alert_tasks'),
-      ]);
-      const ids = runs.map((r) => r.themeId).filter((id) => !disabled.has(id));
-      if (ids.length === 0) return [];
-      const themes = await prisma.theme.findMany({
-        where: { id: { in: ids }, workingDirectory: { not: null } },
-        select: { id: true, workingDirectory: true },
-      });
-      return themes.flatMap((t) =>
-        t.workingDirectory ? [{ id: t.id, workingDirectory: t.workingDirectory }] : [],
-      );
-    },
+    listEnabledThemes: () => listAutoRunThemes('security_alert_tasks'),
     fetchAlerts: createGhFetchAlerts((args) => gh(args)),
     listSecurityTasks: () =>
       prisma.task.findMany({
