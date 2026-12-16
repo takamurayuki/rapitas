@@ -433,4 +433,15 @@ describe('a pending draft is judged after the answer', () => {
       verdicts: { withKnowledge: { verdict: 'match' } },
     });
   });
+
+  test('missed 行の判定でも deviations が保存される', async () => {
+    const id = await task('awaiting_question');
+    await current(id, PLAIN);
+    await pause(id, 10);
+    await answerContinuation(id, PLAIN, 15);
+    await pass(1000);
+    const [row] = await shadows();
+    expect(row).toMatchObject({ state: 'judged', backfilled: true });
+    expect(row.deviations.withKnowledge.map((d: { kind: string }) => d.kind)).toEqual(['match']);
+  });
 });

@@ -58,6 +58,26 @@ export interface ShadowVerdict {
   reason: string | null;
 }
 
+/** Who moved off the recommended option on one question. */
+export type DeviationKind =
+  | 'match'
+  | 'operator_deviated'
+  | 'rapi_deviated'
+  | 'both_deviated'
+  | 'no_recommendation';
+
+/** One question of a judged draft: both choices, the recommendation and the kind. */
+export interface QuestionDeviation {
+  questionId: string;
+  /** ラピ's key; null when the draft escalated. */
+  rapi: string | null;
+  /** The operator's key. */
+  actual: string;
+  /** Recommended key; null when the question had none. */
+  recommended: string | null;
+  kind: DeviationKind;
+}
+
 /** Stored as `AssistantAction.resultJson`, one row per question pause. */
 export interface ShadowRow {
   version: 1;
@@ -78,6 +98,8 @@ export interface ShadowRow {
   closedReason: ShadowClosedReason | null;
   answeredAt: string | null;
   judgedAt: string | null;
+  /** Per question kinds of a judged row; absent on rows judged before task 1933. */
+  deviations?: Record<ShadowVariantName, QuestionDeviation[]>;
   /** True when the drafts were made after the operator's answer. */
   backfilled?: boolean;
   /** Set on a missed row that will never be drafted. */
