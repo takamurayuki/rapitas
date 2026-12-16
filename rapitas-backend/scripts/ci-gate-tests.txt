@@ -519,3 +519,9 @@ services/claude-md-generator/generate-document-package-stages.test.ts
 services/claude-md-generator/document-package-stage-prompts.test.ts
 services/supervision/shadow/shadow-deviation.test.ts
 scripts/supervisor-shadow-deviation-scoring.test.ts
+services/task/cancelled-question-close.test.ts
+services/task/cancelled-question-repair.test.ts
+services/task/task-status-write.cancelled-question.test.ts
+services/workflow/workflow-reconciler-question-auto-answer-cancelled.test.ts
+services/system/startup-backfills.cancelled-question.test.ts
+services/system/startup-warmup.cancelled-question.test.ts

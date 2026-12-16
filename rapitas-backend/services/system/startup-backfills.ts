@@ -20,6 +20,7 @@
 import { backfillWorkflowFilesToDatabase } from '../workflow/workflow-db-backfill';
 import { backfillRapiProfileToDatabase } from './rapi-profile-backfill';
 import { backfillLabelCategories } from './label-category-backfill';
+import { repairCancelledQuestions } from '../task/cancelled-question-repair';
 import { recoverSessionTotalsOnBoot } from '../agents/session-cost-recovery';
 
 /**
@@ -40,6 +41,8 @@ export async function runStartupBackfills(): Promise<Record<string, number>> {
     // session totals whose in-memory retry the previous process took with it.
     // Only the recent window is awaited here; the scan of every session runs
     // later in the background (session-cost-sweep), so the warm-up stays short.
+    // Cancelled tasks left on awaiting_question (task 1928); same function as the cancel write.
+    cancelledQuestions: await repairCancelledQuestions(),
     sessionTotals: await recoverSessionTotalsOnBoot(),
   };
 }
