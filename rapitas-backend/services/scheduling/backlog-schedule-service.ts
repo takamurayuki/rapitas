@@ -24,7 +24,8 @@ export type BacklogJobKind =
   | 'outage_simulation'
   | 'requirement_intake'
   | 'bounce_weekly'
-  | 'security_alert_tasks';
+  | 'security_alert_tasks'
+  | 'dependency_pr_fix_tasks';
 /** How often a job runs. */
 export type BacklogFrequency = 'daily' | 'weekly';
 
@@ -55,6 +56,7 @@ export const BACKLOG_JOB_KINDS: readonly BacklogJobKind[] = [
   'requirement_intake',
   'bounce_weekly',
   'security_alert_tasks',
+  'dependency_pr_fix_tasks',
 ];
 
 /**
@@ -113,6 +115,10 @@ export const DEFAULTS: Record<
   // has refreshed #1948. Files at most 3 open tasks and only into a theme
   // whose auto-run is enabled, so it cannot flood the shared slot.
   security_alert_tasks: { enabled: true, frequency: 'daily', hour: 9, weekday: 1 },
+  // Default ON: a Dependabot PR that failed its required checks is skipped by the
+  // auto-merge and then nobody picks it up. 10:00 keeps clear of the 9:00 job above;
+  // files at most 2 open tasks, only into a theme whose auto-run is enabled.
+  dependency_pr_fix_tasks: { enabled: true, frequency: 'daily', hour: 10, weekday: 1 },
 };
 
 /** Coerces an arbitrary value to a valid job kind, or null if unknown. */
