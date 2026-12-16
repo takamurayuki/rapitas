@@ -68,3 +68,21 @@ describe('detectNonConvergence — one grace bounce for the method review (R2)',
     expect(detectNonConvergence(fake, [HEADLINE, HEADLINE], CRITERIA).cutoff).toBe(true);
   });
 });
+
+describe('detectNonConvergence — same-round review section (task 1955)', () => {
+  const section = (n: number) =>
+    `\n\n【差分レビューの指摘（同じ周回）】\n- [major] 受入基準${n} と bounce-breakdown.ts の指摘（根拠: a.ts:${n}）`;
+  const reason = '受入基準1 が未達';
+
+  test('treats reasons differing only in the review section as the same', () => {
+    const plain = detectNonConvergence(reason, [reason, reason], CRITERIA);
+    const withSection = detectNonConvergence(
+      `${reason}${section(3)}`,
+      [`${reason}${section(2)}`, `${reason}${section(3)}`],
+      CRITERIA,
+    );
+    expect(withSection).toEqual(plain);
+    expect(withSection.cutoff).toBe(true);
+    expect(withSection.currentCriteria).toEqual([1]);
+  });
+});

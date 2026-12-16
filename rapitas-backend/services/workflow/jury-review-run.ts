@@ -38,8 +38,11 @@ export const JURY_RESULT_DISCARDED_RESUME =
 
 export { JURY_RESULT_DISCARDED_HALT_REASON };
 
-/** Which gate runs the review (JuryGateSource without human_override). */
-export type JuryRunSource = 'http_save' | 'cli_epilogue';
+/**
+ * Which gate runs the review (JuryGateSource without human_override).
+ * `verifier_fail_round` (task 1955) is the review run on a verifier-fail round; it never feeds a receipt.
+ */
+export type JuryRunSource = 'http_save' | 'cli_epilogue' | 'verifier_fail_round';
 
 /** A run that holds the task's jury lock. */
 export interface JuryRunHandle {
