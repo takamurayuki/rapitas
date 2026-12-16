@@ -106,7 +106,6 @@
       "nextMock": "次の案",
       "viewerLabel": "モックを1案ずつ大きく見る",
       "switcherLabel": "案の切り替え",
-      "keysHint": "← → 案を切り替え / Tab 選ぶボタンへ / Enter 選ぶ / Esc 一覧に戻る",
       "noneOfThese": "どれも違う",
       "reasonLabel": "どう違うかを書いてください（3案を作り直します）",
       "reasonPlaceholder": "例: 一覧をもっと上に置きたい。色は今のままがよい。",

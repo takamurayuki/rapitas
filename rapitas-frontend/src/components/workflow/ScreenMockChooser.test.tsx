@@ -31,6 +31,7 @@ async function setup(over: Partial<React.ComponentProps<typeof ScreenMockChooser
       mocks={MOCKS}
       submitting={false}
       onSubmit={onSubmit}
+      startInList
       {...over}
     />,
   );
@@ -124,14 +125,8 @@ describe('ScreenMockChooser', () => {
     const { rerender } = await setup();
     fireEvent.click(screen.getByTestId('screen-mock-choice-none'));
     fireEvent.change(screen.getByTestId('screen-mock-reason'), { target: { value: '理由' } });
-    rerender(
-      <ScreenMockChooser
-        questionId="screen-mock-r2"
-        mocks={MOCKS}
-        submitting={false}
-        onSubmit={vi.fn()}
-      />,
-    );
+    const next = { questionId: 'screen-mock-r2', mocks: MOCKS, submitting: false };
+    rerender(<ScreenMockChooser {...next} onSubmit={vi.fn()} startInList />);
     await flush();
     expect(screen.queryByTestId('screen-mock-reason')).toBeNull();
     expect(submitButton().disabled).toBe(true);

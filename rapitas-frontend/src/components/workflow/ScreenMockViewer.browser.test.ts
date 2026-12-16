@@ -72,7 +72,7 @@ async function buildBundle(): Promise<string> {
         + '</body>' }));
     window.__sent = [];
     createRoot(document.getElementById('root')).render(
-      <ScreenMockChooser questionId="screen-mock-r1" mocks={mocks} submitting={false}
+      <ScreenMockChooser questionId="screen-mock-r1" mocks={mocks} submitting={false} startInList
         onSubmit={(a, s) => window.__sent.push([a, s])} />);
   `;
   const result = await esbuild.build({
