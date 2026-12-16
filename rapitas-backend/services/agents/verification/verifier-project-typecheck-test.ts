@@ -7,8 +7,13 @@
  */
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'fs';
 import { extname, join, relative } from 'path';
-import { buildScopedTestCommands, findNotRunTests, findUnsafeTestPaths } from './related-tests';
-import { annotateTestCheck } from './test-check-notes';
+import {
+  buildScopedTestCommands,
+  findMissingMappedTests,
+  findNotRunTests,
+  findUnsafeTestPaths,
+} from './related-tests';
+import { annotateTestCheck, missingMappedOnlyCheck } from './test-check-notes';
 import type { TriageRunnerOpts } from './test-triage';
 import { triagedTestCheck } from './verifier-project-test-triaged';
 import { attachTiming, runTimedTests, type TimedRun } from './test-timing/test-file-timing';
@@ -226,7 +231,11 @@ export async function testProject(
 ): Promise<VerificationCheck | null> {
   const commands = buildScopedTestCommands(projectRoot, workdir, relFiles) ?? [];
   const unsafePaths = findUnsafeTestPaths(projectRoot, workdir, relFiles);
-  if (commands.length === 0 && unsafePaths.length === 0) return null;
+  const missingMappedTests = findMissingMappedTests(projectRoot, workdir, relFiles);
+  if (commands.length === 0 && unsafePaths.length === 0) {
+    // A stale map row must not vanish with the run: record it on a check that ran nothing.
+    return missingMappedTests.length > 0 ? missingMappedOnlyCheck(missingMappedTests) : null;
+  }
   // One `--isolate` run per command gives every file its own module registry (no mock leaks).
   const { measured, failures, timingNote } = await runTimedTests(commands, projectRoot, {
     timeoutMs: opts.timeoutMs ?? TEST_TIMEOUT_MS,
@@ -254,6 +263,7 @@ export async function testProject(
       notRunTests,
       isCounted,
       unsafePaths,
+      missingMappedTests,
     );
     return attachTiming(noted, timingNote);
   };

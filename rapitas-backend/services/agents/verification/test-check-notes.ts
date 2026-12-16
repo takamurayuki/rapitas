@@ -24,6 +24,7 @@ interface NotedRun {
  * @param notRunTests - Tests in scope that had no command / 走らせなかったテスト
  * @param isCounted - Whether `check.errorCount` already includes this command / 集計済みか
  * @param unsafePaths - Tests whose path cannot be passed to a shell / 安全に渡せないテスト
+ * @param missingMappedTests - Tests the related-test map names that do not exist; recorded only / 存在しない対応テスト
  * @returns The annotated check / 注記を付けた検査
  */
 export function annotateTestCheck(
@@ -32,6 +33,7 @@ export function annotateTestCheck(
   notRunTests: string[],
   isCounted: (command: string) => boolean,
   unsafePaths: string[] = [],
+  missingMappedTests: string[] = [],
 ): VerificationCheck {
   const unreadable = runs.flatMap(({ command, res, unreadableReason }) =>
     unreadableReason
@@ -42,7 +44,7 @@ export function annotateTestCheck(
       : [],
   );
   const failing = unreadable.length + unsafePaths.length;
-  if (failing === 0 && notRunTests.length === 0) return check;
+  if (failing === 0 && notRunTests.length === 0 && missingMappedTests.length === 0) return check;
   // JSON.stringify keeps a newline or quote in a name from breaking the line.
   const unsafe = unsafePaths.map(
     (file) =>
@@ -51,6 +53,10 @@ export function annotateTestCheck(
   const notRun = notRunTests.map(
     (file) =>
       `${file}: 実行していません — ランナーがファイル単位に対応していない(成功には数えない)`,
+  );
+  // A stale map row must be visible, but it never changes the verdict.
+  const missingMapped = missingMappedTests.map(
+    (file) => `${file}: 対応表のテストが存在しないため走らせていない(失敗には数えない)`,
   );
   return {
     ...check,
@@ -64,9 +70,27 @@ export function annotateTestCheck(
       unsafePaths.length +
       runs.filter((r) => r.unreadableReason && !isCounted(r.command)).length,
     // Unsafe and not-run lines go first so truncation cannot drop them.
-    details: [...unsafe, ...notRun, ...unreadable, check.details]
+    details: [...unsafe, ...notRun, ...missingMapped, ...unreadable, check.details]
       .join('\n\n')
       .slice(0, MAX_DETAIL_CHARS),
     notRunTests: notRunTests.length > 0 ? notRunTests : undefined,
   };
+}
+
+/**
+ * The `test` check for a change whose only in-scope tests are missing mapped ones: nothing
+ * ran, nothing failed, and the absence is recorded in `details`.
+ *
+ * @param missingMappedTests - Mapped tests that do not exist / 存在しない対応テスト
+ * @returns A passing check with `ran: false` / 走らせていない成功の検査
+ */
+export function missingMappedOnlyCheck(missingMappedTests: string[]): VerificationCheck {
+  return annotateTestCheck(
+    { name: 'test', ran: false, ok: true, errorCount: 0, details: 'no test command in scope' },
+    [],
+    [],
+    () => false,
+    [],
+    missingMappedTests,
+  );
 }
