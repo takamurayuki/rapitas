@@ -228,6 +228,14 @@ describe('detectRepeatedReason', () => {
     expect(REPEATED_REASON_LIMIT).toBe(3);
   });
 
+  test('treats reasons differing only in the review section as the same (task 1955)', () => {
+    const withSection = (n: number) =>
+      `${A}\n\n【差分レビューの指摘（同じ周回）】\n- [major] 指摘${n}（根拠: a.ts:${n}）`;
+    const verdict = detectRepeatedReason(withSection(3), [withSection(1), withSection(2)]);
+    expect(verdict.cutoff).toBe(true);
+    expect(verdict.repeatedReason).toBe(A);
+  });
+
   test.each<[string, string, (string | null)[], number | null]>([
     ['過去なし', A, [], null],
     ['2回目はまだ', A, [A], null],

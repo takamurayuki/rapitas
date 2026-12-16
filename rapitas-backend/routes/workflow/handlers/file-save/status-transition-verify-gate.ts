@@ -40,6 +40,8 @@ export async function runVerifySaveGate(params: {
   currentStatus: string | null | undefined;
   savedContent: string;
   assertOwnership?: () => void;
+  /** Test hook: shortens the fail-round review wait (default 5 min). */
+  failRoundReviewTimeoutMs?: number;
 }): Promise<VerifySaveGateResult> {
   const { taskId, currentStatus, savedContent, assertOwnership } = params;
   let newStatus: string | undefined;
@@ -144,11 +146,21 @@ export async function runVerifySaveGate(params: {
       // repair attempts are exhausted.
       const { attemptVerifyRepair } =
         await import('../../../../services/workflow/verify-self-repair');
+      // NOTE: Task 1955 — review the diff now so its blocker/major findings ride on this bounce
+      // instead of costing a second round. Skipped where the bounce would not happen.
+      const { wouldCutOffThisRound, reviewFailRound } = await import('./verify-fail-round-review');
+      const reviewSection = (await wouldCutOffThisRound(
+        taskId,
+        verifyValidation.summary,
+        savedContent,
+      ))
+        ? ''
+        : await reviewFailRound(taskId, params.failRoundReviewTimeoutMs);
       assertOwnership?.();
       const repair = await attemptVerifyRepair(
         taskId,
         currentStatus ?? null,
-        verifyValidation.summary,
+        `${verifyValidation.summary}${reviewSection}`,
         savedContent,
       );
 
