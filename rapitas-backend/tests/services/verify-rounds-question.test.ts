@@ -21,6 +21,14 @@ describe('renderVerifyRoundsQuestion', () => {
   });
 });
 
+describe('reason table backslashes', () => {
+  test('a backslash is escaped before the pipe, so the cell cannot be broken out of', () => {
+    const text = renderVerifyRoundsQuestion(['C:\\dir\\ | x', 'ends with \\']);
+    expect(text).toContain('| 1回目 | C:\\\\dir\\\\ \\| x |');
+    expect(text).toContain('| 2回目 | ends with \\\\ |');
+  });
+});
+
 describe('time-out of the many-rounds question', () => {
   const pause = {
     id: 1,

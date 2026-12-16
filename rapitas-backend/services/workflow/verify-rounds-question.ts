@@ -43,7 +43,8 @@ function cell(reason: string): string {
   if (!text) return '（理由なし）';
   const cut = text.length > MAX_REASON_CHARS ? `${text.slice(0, MAX_REASON_CHARS)}…` : text;
   // A pipe would split the table row.
-  return cut.replace(/\|/g, '\\|');
+  // Backslashes first: otherwise a reason ending in one would swallow the escape added for a pipe.
+  return cut.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 }
 
 /**
