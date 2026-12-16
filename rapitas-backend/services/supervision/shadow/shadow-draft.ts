@@ -14,6 +14,10 @@ import {
   type RapiAnswer,
 } from '../../assistant/evidence/answer-question';
 import { invalidChoiceOf } from '../../assistant/evidence/choice-format';
+import {
+  settleDraftAgainstRecommendation,
+  type ShadowGuard,
+} from '../../assistant/evidence/recommendation-guard';
 import { wrapEvidenceForPrompt } from '../../assistant/evidence/evidence-render';
 import { gatherDecisionEvidence } from '../../assistant/evidence/gather-decision-evidence';
 import {
@@ -21,6 +25,7 @@ import {
   wrapLessonsForPrompt,
   wrapQuestionBodyForPrompt,
 } from '../../assistant/lessons-source';
+import { loadOperationalFacts } from '../../assistant/operational-facts-source';
 import {
   parseQuestionOptionsBlock,
   type ParsedQuestionBlock,
@@ -139,14 +144,48 @@ async function draftFreeText(input: DraftInput, deps: ShadowAnswerDeps): Promise
   };
 }
 
+/**
+ * Settle a choice draft against the recommendations (task 1934) and record what was
+ * done. Escalations and drafts without a block are returned as they are.
+ */
+function settled(
+  answer: RapiAnswer,
+  block: ParsedQuestionBlock | null,
+  factsUnavailable: string | null,
+): ShadowVariant {
+  const base = variantOf(answer);
+  const withNote = factsUnavailable
+    ? { ...base, operationalFactsUnavailable: factsUnavailable }
+    : base;
+  if (answer.outcome !== 'answered' || !block) return withNote;
+  const r = settleDraftAgainstRecommendation({ block, selections: answer.selections });
+  const replaced = r.replacements.map((x) => `${x.questionId}: ${x.fromKey} → ${x.toKey}`);
+  return {
+    ...withNote,
+    selections: r.selections,
+    ...(replaced.length > 0
+      ? {
+          text: `${base.text}\n推奨に置き換え（出どころなし）: ${replaced.join(', ')}`.slice(
+            0,
+            SHADOW_TEXT_MAX_CHARS,
+          ),
+        }
+      : {}),
+    ...(r.sources.length > 0 ? { deviationSources: r.sources } : {}),
+    ...(r.replacements.length > 0 ? { deviationReplacements: r.replacements } : {}),
+  };
+}
+
 async function draft(
   input: DraftInput,
   freeText: boolean,
   deps: ShadowAnswerDeps,
+  facts: { guard: ShadowGuard; unavailable: string | null } | null,
 ): Promise<ShadowVariant> {
-  if (freeText) return draftFreeText(input, deps);
-  return variantOf(
+  if (freeText || !facts) return draftFreeText(input, deps);
+  return settled(
     await answerQuestionWithEvidence({
+      shadowGuard: facts.guard,
       questionMarkdown: input.content,
       taskId: input.taskId,
       themeId: input.themeId,
@@ -157,6 +196,8 @@ async function draft(
       lessonsReader: deps.lessonsReader,
       now: deps.now,
     }),
+    input.block,
+    facts.unavailable,
   );
 }
 
@@ -206,10 +247,18 @@ export async function draftShadow(
     }),
   );
   const input = { content, taskId, themeId, asOf: pause.createdAt, block, questionKind };
+  // NOTE: read once for both drafts; unreadable facts leave the draft with its old material.
+  const loaded = freeText ? null : await loadOperationalFacts(deps.factsReader);
+  const facts = loaded
+    ? {
+        guard: { facts: loaded.status === 'ok' ? loaded.text : null },
+        unavailable: loaded.status === 'ok' ? null : loaded.reason,
+      }
+    : null;
   const abandoned = (v: ShadowVariant) => v.reason !== null && giveUpOn.has(v.reason);
-  const withKnowledge = await draft({ ...input, useKnowledge: true }, freeText, deps);
+  const withKnowledge = await draft({ ...input, useKnowledge: true }, freeText, deps, facts);
   if (abandoned(withKnowledge)) return null;
-  const withoutKnowledge = await draft({ ...input, useKnowledge: false }, freeText, deps);
+  const withoutKnowledge = await draft({ ...input, useKnowledge: false }, freeText, deps, facts);
   if (abandoned(withoutKnowledge)) return null;
   return {
     questionSha256: sha256(content),

@@ -8,6 +8,7 @@
  */
 import type { AnswerChooser } from '../../assistant/evidence/answer-question';
 import type { LessonsReader } from '../../assistant/lessons-source';
+import type { OperationalFactsReader } from '../../assistant/operational-facts-source';
 import { isAnswerRow } from '../answer-records/answer-record-group';
 import type { TransitionRow } from '../answer-records/answer-record-collect';
 import { draftShadow, sha256 } from './shadow-draft';
@@ -18,6 +19,8 @@ import { ANSWER_HEADING, type ShadowDb, type ShadowTx } from './shadow-types';
 export interface ShadowAnswerDeps {
   chooser?: AnswerChooser;
   lessonsReader?: LessonsReader;
+  /** Reads the operational facts given to a choice draft; the real page when absent. */
+  factsReader?: OperationalFactsReader;
   now?: Date;
   /** Called once an eligible pause starts drafting (the pass counts model use). */
   onDraftStart?: () => void;
