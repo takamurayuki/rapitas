@@ -142,9 +142,10 @@ describe('VerifyStageNotice', () => {
     );
   });
 
-  // The reason is only 「差分レビューがこの検証を止めました」; the findings are in the log.
-  it('a diff-review stop is the short phrase, without the stage sentence or reason', () => {
-    render(
+  // NOTE: 「差分レビュー失敗」 stayed on the card after the bounce it described; the
+  // rework count and the execution log carry it (user request, 2026-12-16).
+  it('a diff-review stop shows nothing and has no message left behind', () => {
+    const { container } = render(
       <VerifyStageNotice
         stop={{
           stage: 'diff_review',
@@ -153,11 +154,19 @@ describe('VerifyStageNotice', () => {
         }}
       />,
     );
-    expect(screen.getByTestId('verify-stage-notice').textContent).toBe(
-      'verifyStop.diffReviewFailed',
+    expect(container.textContent).toBe('');
+    expect(screen.queryByTestId('verify-stage-notice')).toBeNull();
+    expect(jaAutoRun.autoRun.verifyStop as Record<string, unknown>).not.toHaveProperty(
+      'diffReviewFailed',
     );
-    expect((jaAutoRun.autoRun.verifyStop as Record<string, unknown>).diffReviewFailed).toBe(
-      '差分レビュー失敗',
+  });
+
+  it('a diff review cut off midway is still worded', () => {
+    render(
+      <VerifyStageNotice stop={{ stage: 'diff_review', result: 'interrupted', reason: '' }} />,
+    );
+    expect(screen.getByTestId('verify-stage-notice').textContent).toContain(
+      'verifyStop.interrupted',
     );
   });
 
