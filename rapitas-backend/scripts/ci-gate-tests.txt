@@ -503,3 +503,4 @@ services/self-improvement/dependency-pr-fix-tasks.test.ts
 services/self-improvement/dependency-pr-fix-task-job.test.ts
 services/scheduling/backlog-scheduler.dependency-pr.test.ts
 services/self-improvement/repo-theme-selection.test.ts
+services/claude-md-generator/spec-score.test.ts
