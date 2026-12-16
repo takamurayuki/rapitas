@@ -35,6 +35,21 @@ import type {
 } from '../../../../scripts/process-kill/verified-kill.cjs';
 
 const WINDOWS = process.platform === 'win32';
+
+/**
+ * Read the process table for test observation, retrying once when the PowerShell read is killed by its
+ * own 8 s limit.
+ *
+ * NOTE: A loaded Windows host killed one such read with SIGTERM (task 1912). That read is only the test's
+ * view of the process, not the kill under test, so one retry (same limit) keeps it from failing the test.
+ */
+async function readTableRetry(pids: number[]): Promise<Awaited<ReturnType<typeof readTable>>> {
+  try {
+    return await readTable({ pids, timeoutMs: 8_000 });
+  } catch {
+    return readTable({ pids, timeoutMs: 8_000 });
+  }
+}
 const auditDir = mkdtempSync(join(tmpdir(), 'kill-audit-'));
 const originalAuditDir = process.env.RAPITAS_KILL_AUDIT_DIR;
 beforeAll(() => {
@@ -248,7 +263,7 @@ describe('verification command kill (task 1575)', () => {
                 reject(new Error('PID を取得できません'));
                 return;
               }
-              void readTable({ pids: [pid, child.pid], timeoutMs: 8_000 }).then((table) => {
+              void readTableRetry([pid, child.pid]).then((table) => {
                 const root = table.rows.find((row) => row.pid === child.pid);
                 const leaf = table.rows.find((row) => row.pid === pid);
                 if (
@@ -282,11 +297,16 @@ describe('verification command kill (task 1575)', () => {
           .filter(Boolean)
           .map((l) => JSON.parse(l) as KillAuditEntry)
           .filter((e) => e.source === 'verify-command-runner')
-          .flatMap((e) => e.targets)
-          .filter((t) => t.result === 'killed');
+          .flatMap((e) => e.targets);
+      // NOTE: The shared kill stops the deepest process first (kill.cjs), so the cmd.exe root
+      // exits on its own once its grandchild dies and is audited as 'gone', not 'killed'.
+      // Requiring 'killed' for the root made this test fail on Windows (task 1912). The leaf
+      // must still be 'killed': it is the one process that would otherwise survive.
       const killed = (row: ProcessRow) =>
         auditTargets().some(
           (target) =>
+            (target.result === 'killed' ||
+              (target.result === 'gone' && row.pid === owned[0].pid)) &&
             target.pid === row.pid &&
             target.birth === row.birth &&
             normExe(target.name) === normExe(row.exe),
@@ -295,7 +315,7 @@ describe('verification command kill (task 1575)', () => {
         await new Promise((r) => setTimeout(r, 250));
       }
       expect(owned.every(killed)).toBe(true);
-      const after = await readTable({ pids: owned.map((row) => row.pid), timeoutMs: 8_000 });
+      const after = await readTableRetry(owned.map((row) => row.pid));
       for (const row of owned) {
         const candidates = after.rows.filter((current) => current.pid === row.pid);
         expect(
