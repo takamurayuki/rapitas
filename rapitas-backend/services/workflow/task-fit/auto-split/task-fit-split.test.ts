@@ -141,6 +141,18 @@ describe('building the parts', () => {
     expect(LINE_LIMIT_CRITERION).toContain('テストファイルは500行以内');
   });
 
+  // NOTE: "file a split-only task and make this task depend on it" put the split first. The
+  // work had already been done without growing the file, so the order stalled both tasks
+  // (1957 for 80 minutes, 1961 behind 1966, 2026-12-16). The split now comes after.
+  it('asks a file already over the limit not to grow, and its split to come after', () => {
+    expect(LINE_LIMIT_CRITERION).toContain('新しく作る製品のファイルは300行以内');
+    expect(LINE_LIMIT_CRITERION).toContain(
+      '既に300行を超えている製品のファイルは、このタスクで行数を増やさない',
+    );
+    expect(LINE_LIMIT_CRITERION).toContain('このタスクの後に行う');
+    expect(LINE_LIMIT_CRITERION).not.toContain('このタスクを依存させ');
+  });
+
   // NOTE: 1827 was bounced (2026-12-07) because registering its new tests grew
   // ci-gate-tests.txt past 300 lines; a registry must grow by the tests a task adds.
   it('lets the test registries grow by the tests a task adds', () => {

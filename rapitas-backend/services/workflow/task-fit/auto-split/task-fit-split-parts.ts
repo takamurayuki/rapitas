@@ -18,9 +18,12 @@ export const TEST_SCOPE_CRITERION =
 // verifiers reject tests the policy allows (COMPONENT_SPLITTING_POLICY §2-1),
 // forcing replans (1827, 1813, 1808 on 2026-12-07). Keep "300行" in it:
 // withCommonCriteria dedupes on that substring.
+// NOTE: A file already over the limit must not grow, and its split comes AFTER this task
+// (user decision, 2026-12-16). The earlier "this task depends on the split" order stalled
+// 1957 and 1961: the work was done first, then waited for a split that would conflict with it.
 /** The line-limit criterion every split task carries. */
 export const LINE_LIMIT_CRITERION =
-  '変更する製品のファイルは300行以内、テストファイルは500行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
+  '新しく作る製品のファイルは300行以内、テストファイルは500行以内に収める。既に300行を超えている製品のファイルは、このタスクで行数を増やさない（先に分割することは求めない）。そのファイルの分割は、分割だけのタスクを起票し、そのタスクをこのタスクに依存させて、このタスクの後に行う。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
 
 /** One part a split files; part 0 stays in the task. */
 export interface SplitPart {
