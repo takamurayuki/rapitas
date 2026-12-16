@@ -216,11 +216,11 @@ describe('stop notice only when halted', () => {
     },
   );
 
-  it('a failed diff review is the short phrase', () => {
+  it('a failed diff review is not worded either', () => {
     const { container } = render(
       <VerifyStageNotice stop={{ stage: 'diff_review', result: 'failed', reason: 'x' }} />,
     );
-    expect(container.textContent).toBe('verifyStop.diffReviewFailed');
+    expect(container.textContent).toBe('');
   });
 
   it('no stage name on healthy progress', () => {

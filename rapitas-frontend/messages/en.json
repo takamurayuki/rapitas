@@ -4578,7 +4578,6 @@
     "restartWaitStartTitle": "New work is held until the running work finishes so merged updates can activate. Auto-run resumes on its own afterwards.",
     "verifyStop": {
       "interrupted": "Cut off during {stage}",
-      "diffReviewFailed": "Diff review failed",
       "unknownStage": "the final checks",
       "stage": {
         "diff_review": "diff review",
