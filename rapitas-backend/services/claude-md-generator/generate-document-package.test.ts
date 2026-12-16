@@ -177,6 +177,32 @@ describe('generateDocumentPackage', () => {
       }
     });
 
+    it('keeps the former 65/85 scores for a one-error document set', async () => {
+      // A readable stage-1 answer with exactly one consistency error (no
+      // assumptions section): 100 - 15 = 85, and 65 without a scaffold.
+      const requirements = [
+        '# 機能要件',
+        '- [F-01] 機能',
+        '# 受け入れ基準',
+        '- [F-01] Given a When b Then c',
+        '- [F-01] Given a When b Then d',
+        '- [F-01] Given a When b Then e',
+        '# 画面導線',
+        '- [F-01] `/x` の ボタンを押す → 結果',
+      ].join('\n');
+      overrides = {
+        requirements: { requirements },
+        design: { design: 'F-01 を満たす', adr: 'F-01' },
+      };
+      const withScaffold = await generateDocumentPackage(body, allow);
+      overrides = { ...overrides, scaffold: { scaffold: [] } };
+      const noScaffold = await generateDocumentPackage(body, allow);
+
+      expect(withScaffold.score).toBe(85);
+      expect(noScaffold.score).toBe(65);
+      expect(withScaffold.degraded).toBeUndefined();
+    });
+
     it('keeps independent fixed scores for known documents', async () => {
       // NOTE: The former fixed 65/85 came from an empty requirements document, which
       // stage 1 now rejects as unreadable. 'R'/'D'/'A' carry three consistency
