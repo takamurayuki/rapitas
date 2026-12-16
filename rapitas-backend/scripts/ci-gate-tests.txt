@@ -516,3 +516,5 @@ routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.te
 
 services/claude-md-generator/generate-document-package-stages.test.ts
 services/claude-md-generator/document-package-stage-prompts.test.ts
+services/supervision/shadow/shadow-deviation.test.ts
+scripts/supervisor-shadow-deviation-scoring.test.ts
