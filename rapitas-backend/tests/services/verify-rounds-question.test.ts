@@ -59,10 +59,11 @@ describe('wait before the time-out pass may adopt', () => {
     const { questionWaitMs, FAST_LANE_WAIT_MS } =
       await import('../../services/workflow/question-timeout/question-fast-lane');
     const content = renderVerifyRoundsQuestion(['a', 'b', 'c', 'd']);
-    expect(questionWaitMs(content, 15 * 60_000)).toBe(FAST_LANE_WAIT_MS);
     expect(FAST_LANE_WAIT_MS).toBe(180_000);
-    // A shorter configured wait is kept, never lengthened.
-    expect(questionWaitMs(content, 60_000)).toBe(60_000);
+    // Counterexample table: shorter, equal and longer configured waits all give exactly 3 minutes.
+    for (const configured of [0, 60_000, 120_000, 179_999, 180_000, 15 * 60_000]) {
+      expect(questionWaitMs(content, configured)).toBe(FAST_LANE_WAIT_MS);
+    }
   });
 });
 

@@ -41,10 +41,11 @@ export function questionWaitMs(content: string, configuredMs: number): number {
   if (questions.some((q) => q.id === PLAN_DECISION_QUESTION_ID)) {
     return Math.max(configuredMs, PLAN_DECISION_WAIT_MS);
   }
-  // NOTE: task 1953 — the many-rounds question only records a milestone; it is adopted after the
-  // fast-lane wait whatever the configured wait is.
+  // NOTE: task 1953 — the many-rounds question is adopted after exactly three minutes, however
+  // short or long the configured wait is. A shorter configured wait would not leave a person
+  // the three minutes the spec promises.
   if (questions.length > 0 && questions.every((q) => q.id === VERIFY_ROUNDS_QUESTION_ID)) {
-    return Math.min(configuredMs, FAST_LANE_WAIT_MS);
+    return FAST_LANE_WAIT_MS;
   }
   const criteriaOnly =
     questions.length > 0 &&
