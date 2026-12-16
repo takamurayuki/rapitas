@@ -1,21 +1,36 @@
 /**
  * generate-document-package.test
  *
- * Pins what is handed to the model and the outer deadline. The HTTP contract of
- * every other path is pinned in routes/ai/claude-md-generator.
+ * Pins what is handed to the model, the first stage's cap and the score. The four
+ * stages' boundaries are pinned in generate-document-package-stages.test.ts; the
+ * HTTP contract of every other path is pinned in routes/ai/claude-md-generator.
  */
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { aiClientStub } from '../../tests/helpers/ai-client-stub';
 import type { AIRequestOptions, AIResponse } from '../../utils/ai-client/types';
 import type { ClaudeMdRequest } from './document-package-prompt';
+import { STAGE_PROMPTS, type StageKey } from './document-package-stage-prompts';
 import { buildFallbackResponse } from './fallback-package';
+import { scoreDocumentPackage } from './spec-score';
 
-const send = mock(
-  async (_options: AIRequestOptions): Promise<AIResponse> => ({
-    content: '{"claude_md":"# C"}',
-    tokensUsed: 0,
-  }),
-);
+const DOCS = { requirements: 'R', design: 'D', adr: 'A' };
+
+/** What each stage answers unless a test overrides fields. */
+const STAGE_DEFAULTS: Record<StageKey, Record<string, unknown>> = {
+  requirements: { requirements: 'R' },
+  design: { design: 'D', adr: 'A', tech_rationale: 'T' },
+  claude_md: { claude_md: '# C' },
+  scaffold: { scaffold: [{ path: 'a.ts', content: 'x' }] },
+};
+let overrides: Partial<Record<StageKey, Record<string, unknown>>> = {};
+const stageOf = (o: AIRequestOptions): StageKey =>
+  (Object.keys(STAGE_PROMPTS) as StageKey[]).find((k) => STAGE_PROMPTS[k] === o.systemPrompt)!;
+const defaultReply = async (o: AIRequestOptions): Promise<AIResponse> => {
+  const k = stageOf(o);
+  return { content: JSON.stringify({ ...STAGE_DEFAULTS[k], ...overrides[k] }), tokensUsed: 0 };
+};
+
+const send = mock(defaultReply);
 mock.module('../../utils/ai-client', () => aiClientStub({ sendAIMessage: send }));
 
 // Delegates to the real check unless a test flips the switch, so only the throwing
@@ -33,7 +48,6 @@ mock.module('../organization/spec-consistency', () => ({
 }));
 
 const { generateDocumentPackage, renderContext } = await import('./generate-document-package');
-const { systemPrompt } = await import('./document-package-prompt');
 
 const body: ClaudeMdRequest = {
   genre: 'ゲーム',
@@ -55,12 +69,14 @@ const body: ClaudeMdRequest = {
 const allow = { allowAiCall: () => true };
 
 beforeEach(() => {
-  send.mockClear();
+  send.mockReset();
+  send.mockImplementation(defaultReply);
+  overrides = {};
   checkThrows = false;
 });
 
 describe('generateDocumentPackage', () => {
-  it('hands the model the same message, prompt, model and CLI cap as before', async () => {
+  it('hands stage 1 the same message, model and CLI cap as before, with its own prompt', async () => {
     await generateDocumentPackage(body, allow);
 
     const userMessage = [
@@ -77,16 +93,15 @@ describe('generateDocumentPackage', () => {
     ]
       .join('\n')
       .trim();
-    expect(send.mock.calls).toEqual([
-      [
-        {
-          provider: 'claude',
-          model: 'claude-sonnet-5',
-          messages: [{ role: 'user', content: userMessage }],
-          systemPrompt,
-          timeoutMs: 600_000,
-        },
-      ],
+    expect(send.mock.calls).toHaveLength(4);
+    expect(send.mock.calls[0]).toEqual([
+      {
+        provider: 'claude',
+        model: 'claude-sonnet-5',
+        messages: [{ role: 'user', content: userMessage }],
+        systemPrompt: STAGE_PROMPTS.requirements,
+        timeoutMs: 600_000,
+      },
     ]);
   });
 
@@ -107,7 +122,7 @@ describe('generateDocumentPackage', () => {
   });
 
   it('uses the generic reason when the provider throws a non-Error', async () => {
-    send.mockImplementationOnce(async () => {
+    send.mockImplementation(async () => {
       throw 'boom';
     });
 
@@ -143,23 +158,17 @@ describe('generateDocumentPackage', () => {
   });
 
   describe('score', () => {
-    const reply = (extra: Record<string, unknown>) => async (): Promise<AIResponse> => ({
-      content: JSON.stringify({ claude_md: '# C', ...extra }),
-      tokensUsed: 0,
-    });
-
-    it('generateDocumentPackage never returns AI score for empty requirements', async () => {
+    it('generateDocumentPackage never returns AI score for requirements without features', async () => {
       // Replaced input: the model claims 99 and the requirements hold zero features.
-      send.mockImplementationOnce(reply({ score: 99, requirements: '' }));
+      overrides = { requirements: { score: 99 }, scaffold: { scaffold: [] } };
       const noScaffold = await generateDocumentPackage(body, allow);
-      send.mockImplementationOnce(
-        reply({ score: 99, requirements: '', scaffold: [{ path: 'a.ts', content: 'x' }] }),
-      );
+      overrides = { requirements: { score: 99 } };
       const withScaffold = await generateDocumentPackage(body, allow);
 
-      // no_requirements is one error: 100 - 15 (- 20 without scaffold).
-      expect(noScaffold.score).toBe(65);
-      expect(withScaffold.score).toBe(85);
+      // Same check, same documents: the model's claimed 99 plays no part (-20 without scaffold).
+      expect(noScaffold.score).toBe(scoreDocumentPackage(DOCS, 0).score);
+      expect(withScaffold.score).toBe(scoreDocumentPackage(DOCS, 1).score);
+      expect(withScaffold.score - noScaffold.score).toBe(20);
       for (const r of [noScaffold, withScaffold]) {
         expect(r.score).not.toBe(99);
         expect(r.score).not.toBe(95);
@@ -168,14 +177,53 @@ describe('generateDocumentPackage', () => {
       }
     });
 
+    it('keeps the former 65/85 scores for a one-error document set', async () => {
+      // A readable stage-1 answer with exactly one consistency error (no
+      // assumptions section): 100 - 15 = 85, and 65 without a scaffold.
+      const requirements = [
+        '# 機能要件',
+        '- [F-01] 機能',
+        '# 受け入れ基準',
+        '- [F-01] Given a When b Then c',
+        '- [F-01] Given a When b Then d',
+        '- [F-01] Given a When b Then e',
+        '# 画面導線',
+        '- [F-01] `/x` の ボタンを押す → 結果',
+      ].join('\n');
+      overrides = {
+        requirements: { requirements },
+        design: { design: 'F-01 を満たす', adr: 'F-01' },
+      };
+      const withScaffold = await generateDocumentPackage(body, allow);
+      overrides = { ...overrides, scaffold: { scaffold: [] } };
+      const noScaffold = await generateDocumentPackage(body, allow);
+
+      expect(withScaffold.score).toBe(85);
+      expect(noScaffold.score).toBe(65);
+      expect(withScaffold.degraded).toBeUndefined();
+    });
+
+    it('keeps independent fixed scores for known documents', async () => {
+      // NOTE: The former fixed 65/85 came from an empty requirements document, which
+      // stage 1 now rejects as unreadable. 'R'/'D'/'A' carry three consistency
+      // errors (100 - 45), and the empty scaffold costs a further 20.
+      const full = await generateDocumentPackage(body, allow);
+      overrides = { scaffold: { scaffold: [] } };
+      const empty = await generateDocumentPackage(body, allow);
+
+      expect(full.score).toBe(55);
+      expect(empty.score).toBe(35);
+    });
+
     it('generateDocumentPackage does not default a missing AI score to 95', async () => {
       const result = await generateDocumentPackage(body, allow);
 
-      expect(result.score).toBe(65);
+      expect(result.score).toBe(scoreDocumentPackage(DOCS, 1).score);
+      expect(result.score).not.toBe(95);
     });
 
     it('generateDocumentPackage keeps fallback score 20 on AI failure', async () => {
-      send.mockImplementationOnce(async () => {
+      send.mockImplementation(async () => {
         throw new Error('down');
       });
 
@@ -189,7 +237,6 @@ describe('generateDocumentPackage', () => {
 
     it('generateDocumentPackage reports scoreCheckError when the check throws', async () => {
       checkThrows = true;
-      send.mockImplementationOnce(reply({ score: 99, requirements: '' }));
 
       const result = await generateDocumentPackage(body, allow);
 
@@ -200,8 +247,10 @@ describe('generateDocumentPackage', () => {
     });
 
     it('does not ask the model to grade itself', () => {
-      expect(systemPrompt).not.toContain('95点以上');
-      expect(systemPrompt).not.toContain('"score"');
+      for (const prompt of Object.values(STAGE_PROMPTS)) {
+        expect(prompt).not.toContain('95点以上');
+        expect(prompt).not.toContain('"score"');
+      }
     });
   });
 
@@ -211,6 +260,6 @@ describe('generateDocumentPackage', () => {
 
     await generateDocumentPackage({ ...body, reviewAnswers: 'x'.repeat(100_000 - base) }, allow);
 
-    expect(send.mock.calls[1][0].messages[0].content).toHaveLength(100_000);
+    expect(send.mock.calls[4][0].messages[0].content).toHaveLength(100_000);
   });
 });

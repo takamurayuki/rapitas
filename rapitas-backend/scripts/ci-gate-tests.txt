@@ -512,3 +512,6 @@ routes/workflow/handlers/workflow-handlers-resume-dispatch.verify-rounds.test.ts
 tests/services/verify-rounds-auto-adopt.test.ts
 services/claude-md-generator/spec-score.test.ts
 tests/services/blocked-task-causes.test.ts
+
+services/claude-md-generator/generate-document-package-stages.test.ts
+services/claude-md-generator/document-package-stage-prompts.test.ts
