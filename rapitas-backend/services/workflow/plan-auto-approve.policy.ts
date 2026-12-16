@@ -33,6 +33,43 @@ export async function isManualPlanApprovalHeld(taskId: number): Promise<boolean>
   }
 }
 
+/** Transition causes that record plan.md being saved (again). */
+const PLAN_SAVE_CAUSES = ['file_saved:plan', 'phase_completed:planner'] as const;
+
+/**
+ * Read-only check: was the current plan.md rejected by a person and not re-saved
+ * since? Unlike isManualPlanApprovalHeld, a later plan save lifts the hold, so the
+ * runner may judge the re-made plan again. A later manual approval lifts it too.
+ *
+ * NOTE: Kept separate from isManualPlanApprovalHeld on purpose — its other callers
+ * (guards, approval-pause-release, resolveEffectiveAutoApprovePlan) rely on the
+ * hold lasting until a human approves (task 1952).
+ *
+ * @param taskId - Task to check. / 対象タスク
+ * @param db - Client to read with; pass the open transaction to check inside it. / 読み取り用クライアント
+ * @returns True while the newest plan-related record is a manual rejection; also
+ * true when the records cannot be read (fail closed). / 差し戻し後に未保存なら true
+ */
+export async function isPlanRejectedSinceLastSave(
+  taskId: number,
+  db: Pick<typeof prisma, 'workflowTransition'> = prisma,
+): Promise<boolean> {
+  try {
+    const latest = await db.workflowTransition.findFirst({
+      where: {
+        taskId,
+        cause: { in: ['manual_plan_rejected', 'manual_plan_approved', ...PLAN_SAVE_CAUSES] },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { cause: true },
+    });
+    return latest?.cause === 'manual_plan_rejected';
+  } catch (err) {
+    log.warn({ err, taskId }, '[plan-auto-approve] Cannot read plan rejection; holding');
+    return true;
+  }
+}
+
 /**
  * Resolves whether the plan WILL be auto-approved for this task: task-level flag
  * OR the global userSettings flag OR (for subtasks) the subtask flag — the SAME
