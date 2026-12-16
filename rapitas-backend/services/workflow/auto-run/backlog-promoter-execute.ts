@@ -155,7 +155,7 @@ export async function promoteConcern(
       }
     }
     if (full && (await retireConcernIfLocationGone(themeId, full))) return false;
-    const taskId = await convertConcernToTask(concern.id, ...userConcernSpec(full?.source));
+    const taskId = await convertConcernToTask(concern.id, ...userConcernSpec(full));
     if (!taskId) return false;
     await markAutoCreated(taskId);
     await forceStandardModeForProtectedPath(taskId, full);

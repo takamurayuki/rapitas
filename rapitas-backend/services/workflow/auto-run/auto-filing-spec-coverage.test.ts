@@ -21,6 +21,7 @@ type Idea = {
 };
 let ideas: Idea[] = [];
 let concernIds: number[] = [];
+let failConcernRead = false;
 
 mock.module('../../observability', () => ({ logCycleEvent: () => {} }));
 mock.module('../../decision-ledger', () => ({ recordFilingDecision: async () => {} }));
@@ -42,8 +43,12 @@ mock.module('../../task/task-dependencies', () => ({
   },
 }));
 const realBacklog = await import('../../memory/concern-backlog-service');
+// Captured now: after mock.module the namespace points at the mock itself.
+const realGetConcern = realBacklog.getConcern;
 mock.module('../../memory/concern-backlog-service', () => ({
   ...realBacklog,
+  getConcern: (id: number) =>
+    failConcernRead ? Promise.reject(new Error('db down')) : realGetConcern(id),
   listConcerns: async () => ({
     concerns: concernIds.map((id) => ({ id, severity: 'medium', title: `c${id}` })),
     total: concernIds.length,
@@ -102,6 +107,7 @@ async function seedConcern(themeId: number, source: string, location?: string) {
 beforeEach(() => {
   ideas = [];
   concernIds = [];
+  failConcernRead = false;
 });
 
 describe('idea and concern auto-promotion (promoteBacklogForTheme)', () => {
@@ -127,6 +133,25 @@ describe('idea and concern auto-promotion (promoteBacklogForTheme)', () => {
     expect(await promoteBacklogForTheme(themeId)).toBe(1);
     const [t] = await filedIn(themeId);
     expectFull(t); // auto-promoted user concern has goals constraints criteria
+  });
+
+  test('a user concern whose read failed still gets a full spec', async () => {
+    const themeId = await themeWithLimit();
+    concernIds = [await seedConcern(themeId, 'user')];
+    failConcernRead = true;
+    expect(await promoteBacklogForTheme(themeId)).toBe(1);
+    expectFull((await filedIn(themeId))[0]);
+  });
+
+  test('a ci_watch concern whose read failed keeps its own template', async () => {
+    const themeId = await themeWithLimit();
+    concernIds = [await seedConcern(themeId, 'ci_watch', 'services/x/foo.test.ts:10')];
+    failConcernRead = true;
+    expect(await promoteBacklogForTheme(themeId)).toBe(1);
+    const t = (await filedIn(themeId))[0];
+    expect(
+      list(t.acceptanceCriteria).some((c) => c.includes('`services/x/foo.test.ts` が通る')),
+    ).toBe(true);
   });
 
   test('manual conversion of user concern stays empty', async () => {

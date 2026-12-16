@@ -540,7 +540,7 @@ const TYPE_PREFIX: Record<ConcernType, string> = {
  * marks the concern as task_created.
  *
  * @param concernId - Concern id / 懸念ID
- * @param specOverride - Spec used in place of the origin's own (auto-promotion of a user concern) / 出所の仕様に代える仕様
+ * @param specOverride - Spec used only when the origin has none of its own (auto-promotion) / 出所に仕様が無いときだけ使う仕様
  * @returns Created task id, or null on failure / 作成タスクID
  */
 export async function convertConcernToTask(
@@ -572,7 +572,7 @@ export async function convertConcernToTask(
   }
 
   // Without a spec the intake gate stops and asks an operator (tasks 700/702).
-  const spec = specOverride ?? specForConcernSource(concern.source, concern.location);
+  const spec = specForConcernSource(concern.source, concern.location) ?? specOverride;
 
   const task = await createTask(prisma, {
     title: `${TYPE_PREFIX[concern.type]} ${concern.title}`.slice(0, 200),

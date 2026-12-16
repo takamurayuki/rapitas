@@ -66,15 +66,19 @@ export function carveOutSpec(taskId: number, files: string[]) {
 }
 
 /**
- * The spec an auto-promotion gives a concern a person filed.
+ * The spec an auto-promotion offers a concern that has no origin template.
  *
  * NOTE: A user concern has no origin template, so promoting it unaided files it
- * empty; the manual conversion path is left as it was (task 1957).
+ * empty. convertConcernToTask uses the offer only when the origin has no spec of
+ * its own, so offering it when the read failed (concern null) is safe; the
+ * manual conversion path offers nothing and stays as it was (task 1957).
  *
- * @param source - The concern's origin label / 懸念の出所ラベル
- * @returns Argument list: the generic spec for `user`, else empty so the call keeps its
- *   one-argument shape (the origin's own spec applies) / 追加引数
+ * @param concern - The concern as read, or null when the read failed / 読み取った懸念（失敗時は null）
+ * @returns Argument list: the generic spec for `user` or an unread concern, else empty so the
+ *   call keeps its one-argument shape / 追加引数
  */
-export function userConcernSpec(source: string | null | undefined): [ConcernTaskSpec] | [] {
-  return source === 'user' ? [generalSpec()] : [];
+export function userConcernSpec(
+  concern: { source?: string | null } | null,
+): [ConcernTaskSpec] | [] {
+  return concern == null || concern.source === 'user' ? [generalSpec()] : [];
 }
