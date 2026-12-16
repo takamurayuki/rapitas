@@ -2765,7 +2765,6 @@
       "nextMock": "Next option",
       "viewerLabel": "View one mock at a time, large",
       "switcherLabel": "Switch option",
-      "keysHint": "← → switch option / Tab to the choose button / Enter to choose / Esc back to list",
       "noneOfThese": "None of these",
       "reasonLabel": "Tell us how they differ (three new mocks will be made)",
       "reasonPlaceholder": "e.g. Put the list higher. Keep the current colors.",

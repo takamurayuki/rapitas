@@ -71,11 +71,14 @@ function renderLocalized(locale: 'ja' | 'en', content: string) {
 }
 
 const ready = () => act(async () => {});
+// The chooser opens on one mock shown large; the three-up list is one "back" away.
+const toList = () => fireEvent.click(screen.getByTestId('screen-mock-viewer-back'));
 
 describe('screen-mock chooser translations (real next-intl)', () => {
   it('shows the Japanese catalog text through the production component', async () => {
     const { container } = renderLocalized('ja', question());
     await ready();
+    toList();
     expect(screen.getByText('どれも違う')).toBeTruthy();
     expect(screen.getByText('案2')).toBeTruthy();
     expect(screen.getByTestId('screen-mock-submit').textContent).toBe('この案で進む');
@@ -88,6 +91,7 @@ describe('screen-mock chooser translations (real next-intl)', () => {
   it('shows the English catalog text through the production component', async () => {
     renderLocalized('en', question());
     await ready();
+    toList();
     expect(screen.getByText('None of these')).toBeTruthy();
     expect(screen.getByText('Option 3')).toBeTruthy();
     expect(screen.getByTestId('screen-mock-submit').textContent).toBe('Proceed with this option');

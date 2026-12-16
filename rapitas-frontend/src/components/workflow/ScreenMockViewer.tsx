@@ -17,6 +17,8 @@ export { MOCK_SANDBOX };
 
 const BTN_CLASS =
   'rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700';
+const INPUT_CLASS =
+  'w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100';
 const PRIMARY_CLASS =
   'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
 
@@ -27,14 +29,22 @@ interface ScreenMockViewerProps {
   /** Currently chosen id (a mock id or `none`), or null. */
   choice: string | null;
   submitting: boolean;
+  /** Move focus to the heading on mount. Off when the viewer opened without a key press or click. */
+  focusOnMount?: boolean;
   onNavigate: (id: string) => void;
   onBack: () => void;
   /** Called when the person presses the choose button for the current mock. */
   onSelect: (id: string) => void;
+  /** What the person wants changed; shared with the list's "none of these" reason. */
+  reason: string;
+  onReasonChange: (value: string) => void;
+  /** Called when the person sends the reason to have all mocks redone. */
+  onReject: () => void;
 }
 
 /**
- * One-mock-at-a-time viewer. Moves focus to its heading on mount so key presses reach it.
+ * One-mock-at-a-time viewer. Moves focus to its heading on mount, unless told not to, so
+ * key presses reach it.
  *
  * @param props - See {@link ScreenMockViewerProps}.
  */
@@ -43,9 +53,13 @@ export function ScreenMockViewer({
   currentId,
   choice,
   submitting,
+  focusOnMount = true,
   onNavigate,
   onBack,
   onSelect,
+  reason,
+  onReasonChange,
+  onReject,
 }: ScreenMockViewerProps) {
   const t = useTranslations('workflow.screenMock');
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -58,8 +72,10 @@ export function ScreenMockViewer({
   const hasNext = index < mocks.length - 1;
   const chosenIndex = mocks.findIndex((m) => m.id === choice);
 
+  // Mount only: a later change of the flag must not move focus mid-use.
+  const focusFirst = useRef(focusOnMount);
   useEffect(() => {
-    headingRef.current?.focus();
+    if (focusFirst.current) headingRef.current?.focus();
   }, []);
 
   const go = (to: number) => {
@@ -68,6 +84,8 @@ export function ScreenMockViewer({
   };
 
   const onKeyDown = (e: globalThis.KeyboardEvent) => {
+    // Arrows move the caret while writing the reason; they must not switch the mock there.
+    if (e.target instanceof HTMLTextAreaElement && e.key !== 'Escape') return;
     if (e.key === 'Escape') {
       e.preventDefault();
       onBack();
@@ -155,9 +173,9 @@ export function ScreenMockViewer({
             html={mock.html}
           />
           <p className="text-sm text-zinc-700 dark:text-zinc-300">{mock.summary}</p>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-3 dark:border-zinc-700">
-            <span className="text-xs text-zinc-600 dark:text-zinc-400">{t('keysHint')}</span>
-            <span className="flex items-center gap-2">
+          {/* NOTE: The key-hint line was removed and the buttons right-aligned (user request, 2026-12-16). The keys themselves still work. */}
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-zinc-200 pt-3 dark:border-zinc-700">
+            <span className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 data-testid="screen-mock-viewer-prev"
@@ -193,6 +211,36 @@ export function ScreenMockViewer({
                 {t('selectThis')}
               </button>
             </span>
+          </div>
+          <div className="flex flex-col gap-1 border-t border-zinc-200 pt-3 dark:border-zinc-700">
+            <label
+              htmlFor="screen-mock-viewer-reason"
+              className="text-sm text-zinc-700 dark:text-zinc-300"
+            >
+              {t('reasonLabel')}
+            </label>
+            <textarea
+              id="screen-mock-viewer-reason"
+              data-testid="screen-mock-viewer-reason"
+              aria-label={t('reasonLabel')}
+              rows={3}
+              value={reason}
+              disabled={submitting}
+              placeholder={t('reasonPlaceholder')}
+              onChange={(e) => onReasonChange(e.target.value)}
+              className={INPUT_CLASS}
+            />
+            <div className="flex justify-end">
+              <button
+                type="button"
+                data-testid="screen-mock-viewer-reject"
+                disabled={submitting || reason.trim().length === 0}
+                onClick={onReject}
+                className={BTN_CLASS}
+              >
+                {t('submitNone')}
+              </button>
+            </div>
           </div>
         </div>
       </div>

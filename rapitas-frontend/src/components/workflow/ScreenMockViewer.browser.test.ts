@@ -69,10 +69,11 @@ async function buildBundle(): Promise<string> {
     const mocks = [1, 2, 3].map((n) => ({ id: 'mock-' + n, summary: '狙い' + n,
       html: '<!doctype html><body style="margin:0"><input id="x"><a href="#">link</a><p>案 ' + n + '</p>'
         + '<div style="height:' + [0, 1150, 3000][n - 1] + 'px"></div><button id="end" style="height:40px">end</button>'
+        + '<script>document.body.insertAdjacentHTML("beforeend", "<div style=height:5000px></div>")</' + 'script>'
         + '</body>' }));
     window.__sent = [];
     createRoot(document.getElementById('root')).render(
-      <ScreenMockChooser questionId="screen-mock-r1" mocks={mocks} submitting={false}
+      <ScreenMockChooser questionId="screen-mock-r1" mocks={mocks} submitting={false} startInList
         onSubmit={(a, s) => window.__sent.push([a, s])} />);
   `;
   const result = await esbuild.build({
@@ -298,12 +299,47 @@ describe.skipIf(SKIP_BROWSER)('ScreenMockViewer in a real browser', () => {
         reached = await onScreen();
       }
       expect(reached).toBe(true);
-      // No iframe in the viewer is looser than the list: every sandbox attribute is empty.
+      // The one viewer frame runs scripts and nothing else: never same-origin.
       expect(
         await page.evaluate(
           `JSON.stringify(Array.from(document.querySelectorAll('iframe')).map((f) => f.getAttribute('sandbox')))`,
         ),
-      ).toBe('[""]');
+      ).toBe('["allow-scripts"]');
+    },
+    90_000,
+  );
+
+  // The frame is as tall as the mock: scrolling stops at the end instead of running on into
+  // blank pages. Every mock here carries a script that would add 5000px if it ran, so these
+  // bounds also prove the policy stops a script written inside the mock (checked by loosening
+  // script-src to 'unsafe-inline': both rows fail).
+  it.each([
+    { id: 'mock-1', min: 40, max: 400 },
+    { id: 'mock-3', min: 3040, max: 3400 },
+  ])(
+    'the frame of $id ends where the mock ends, however far the box is scrolled',
+    async ({ id, min, max }) => {
+      const page = await openPage();
+      await page.click(TID(`screen-mock-open-${id}`));
+      await page.waitForSelector(TID('screen-mock-viewer'));
+      const height = async () =>
+        (await page.evaluate(
+          `document.querySelector('[data-testid="screen-mock-viewer-frame"]').getBoundingClientRect().height`,
+        )) as number;
+      let h = await height();
+      for (let i = 0; i < 50 && (h < min || h > max); i++) {
+        await page.waitForTimeout(100);
+        h = await height();
+      }
+      expect(h).toBeGreaterThanOrEqual(min);
+      expect(h).toBeLessThanOrEqual(max);
+      for (let i = 0; i < 30; i++) {
+        await page.evaluate(
+          `document.querySelector('[data-testid="screen-mock-viewer-scroll"]').scrollBy(0, 600)`,
+        );
+        await page.waitForTimeout(30);
+      }
+      expect(await height()).toBe(h);
     },
     90_000,
   );

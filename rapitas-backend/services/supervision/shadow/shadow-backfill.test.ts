@@ -71,7 +71,11 @@ const prompts: string[] = [];
 const chooser = mock(async ({ prompt }: { systemPrompt: string; prompt: string }) => {
   prompts.push(prompt);
   const key = prompt.includes('K-1') ? 'A' : 'B';
-  return JSON.stringify({ selections: [{ questionId: 'Q1', selectedKey: key, reason: 'r' }] });
+  // A departure from the recommendation (A) carries a source, as task 1934 requires.
+  const source = key === 'B' ? { kind: 'question', quote: '本文' } : undefined;
+  return JSON.stringify({
+    selections: [{ questionId: 'Q1', selectedKey: key, reason: 'r', source }],
+  });
 });
 const okLessons = async () => ({ status: 'ok' as const, text: '教訓', headings: [] });
 type Deps = NonNullable<Parameters<typeof runShadowPass>[1]>;

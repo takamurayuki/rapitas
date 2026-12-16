@@ -64,6 +64,8 @@ function renderContent(intakeContent: string) {
 }
 
 const ready = () => act(async () => {});
+// The chooser opens on one mock shown large; the three-up list is one "back" away.
+const toList = () => fireEvent.click(screen.getByTestId('screen-mock-viewer-back'));
 
 describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
   const fetchMock = vi.fn();
@@ -76,15 +78,20 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
 
   it('renders three mock iframes for a screen-mock question via WorkflowQuestionContent', () => {
     const { container } = renderContent(mockQuestion());
+    // First view: the first mock alone, shown large.
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
+    toList();
     const frames = container.querySelectorAll('iframe');
     expect(frames).toHaveLength(3);
     expect(frames[0].getAttribute('sandbox')).toBe('');
     expect(frames[2].getAttribute('srcdoc')).toBe('<p>案3</p>');
+    frames.forEach((f) => expect(f.getAttribute('sandbox')).toBe(''));
   });
 
   it('strips the screen-mocks block from the body', () => {
     // Entry: renderIntake's branch decision and block removal, via the rendered component.
     const { container } = renderContent(mockQuestion());
+    toList();
     expect(container.querySelectorAll('iframe')).toHaveLength(3);
     const body = screen.getByTestId('screen-mock-body').textContent ?? '';
     expect(body).toContain('本文の説明');
@@ -95,6 +102,7 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
   it('posts the chosen mock as a selection to answer-question', async () => {
     renderContent(mockQuestion(2));
     await ready();
+    toList();
     fireEvent.click(screen.getByTestId('screen-mock-choice-mock-3'));
     fireEvent.click(screen.getByTestId('screen-mock-submit'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
@@ -109,6 +117,7 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
   it('posts none with the reason alone as the answer', async () => {
     renderContent(mockQuestion());
     await ready();
+    toList();
     fireEvent.click(screen.getByTestId('screen-mock-choice-none'));
     fireEvent.change(screen.getByTestId('screen-mock-reason'), { target: { value: ' 違う ' } });
     fireEvent.click(screen.getByTestId('screen-mock-submit'));

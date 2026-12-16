@@ -279,3 +279,39 @@ describe('the carve-out as a decision and for the verifier', () => {
     expect(await buildCarveOutVerifierSection(t.id, 'ja')).toBe('');
   });
 });
+
+describe('carved child inherits the parent boundary table (#1936)', () => {
+  const TABLE = '## 境界の表\n| 場合 | 結果 |\n| --- | --- |\n| A行 | a結果 |\n| B行 | b結果 |';
+
+  test('entry E5: settle copies all rows into the carved child', async () => {
+    const task = await seedTask({ description: `元の説明\n\n${TABLE}` });
+    await carve(task.id);
+    const [f] = await followUpsOf(task.id);
+    expect(f.description).toContain('## 境界の表（元のタスク');
+    expect(f.description).toContain('| A行 | a結果 |');
+    expect(f.description).toContain('| B行 | b結果 |');
+    expect(f.acceptanceCriteria).toContain('境界の表の各行をテストで固定する');
+    const parent = await db.task.findUniqueOrThrow({ where: { id: task.id } });
+    expect(parent.description).toContain(TABLE);
+  });
+
+  test('a carved child that is carved again still carries the table and criterion', async () => {
+    const task = await seedTask({ description: `元の説明\n\n${TABLE}` });
+    await carve(task.id);
+    const [child] = await followUpsOf(task.id);
+    await db.task.update({ where: { id: child.id }, data: { workflowStatus: 'plan_created' } });
+    const next = await carve(child.id, ['d.ts']);
+    expect(next.result).toBe('carved');
+    const [grandchild] = await followUpsOf(child.id);
+    expect(grandchild.description).toContain('| A行 | a結果 |');
+    expect(grandchild.acceptanceCriteria).toContain('境界の表の各行をテストで固定する');
+  });
+
+  test('a parent without a table files the child as before', async () => {
+    const task = await seedTask({ description: '表の無い説明' });
+    await carve(task.id);
+    const [f] = await followUpsOf(task.id);
+    expect(f.description).not.toContain('境界の表');
+    expect(f.acceptanceCriteria).not.toContain('境界の表の各行');
+  });
+});

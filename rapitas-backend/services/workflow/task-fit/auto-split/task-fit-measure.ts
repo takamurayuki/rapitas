@@ -33,6 +33,8 @@ export interface FitPurpose {
   acceptanceCriteria: string[];
   /** Ids of purposes that must be done first. */
   dependsOn: string[];
+  /** 1-based rows of the parent's boundary table this purpose covers; absent copies all. */
+  boundaryRows?: number[];
 }
 
 /** The four measures recorded after research. */
@@ -113,6 +115,13 @@ export function subsystemOf(path: string): string {
   return seg[0] ?? '';
 }
 
+/** Integers only; anything else is not a row number and is not carried. */
+function boundaryRowsOf(raw: unknown): { boundaryRows?: number[] } {
+  if (!Array.isArray(raw)) return {};
+  const rows = raw.filter((n): n is number => typeof n === 'number' && Number.isInteger(n));
+  return rows.length > 0 ? { boundaryRows: rows } : {};
+}
+
 /**
  * The researcher's purposes. An id is given when missing and made unique;
  * a purpose without files or criteria cannot be split off and is dropped.
@@ -140,6 +149,7 @@ export function parsePurposes(raw: unknown): FitPurpose[] {
         files: [...new Set(files)],
         acceptanceCriteria,
         dependsOn: strings(o.dependsOn),
+        ...boundaryRowsOf(o.boundaryRows),
       },
     ];
   });
