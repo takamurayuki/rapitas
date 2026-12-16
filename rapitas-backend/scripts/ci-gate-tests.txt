@@ -499,3 +499,9 @@ services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
 services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
 services/workflow/auto-merge-steps/conflict-union.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick-held-conflict.test.ts
+tests/services/verify-self-repair.rounds.test.ts
+tests/services/verify-rounds-count.test.ts
+tests/services/verify-rounds-question.test.ts
+tests/services/verify-rounds-answer.test.ts
+routes/workflow/handlers/workflow-handlers-resume-dispatch.verify-rounds.test.ts
+tests/services/verify-rounds-auto-adopt.test.ts

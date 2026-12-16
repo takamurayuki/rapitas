@@ -46,6 +46,7 @@ import {
 } from '../../../services/workflow/screen-mock/screen-mock-question';
 import type { ApplyQuestionAnswerByKindParams, QuestionAnswerKind } from './resume/answer-params';
 // NOTE: The revision routing moved out for file size (#1632).
+import { answerDedicatedPause } from './resume/dedicated-pause-route';
 import { tryRoutePlanRevision } from './resume/plan-revision-route';
 import { resumeResultPipeline } from './resume/result-pipeline-resume';
 import { approveKeptPlan, isPlanDecisionKeep } from './resume/keep-plan-approval';
@@ -94,9 +95,11 @@ export async function applyQuestionAnswerByKind(params: ApplyQuestionAnswerByKin
   /** Set when a paused theme had no free slot for the resume (task 1535). / 枠待ち */
   waitingForSlot?: true;
 }> {
-  const { keptPlan, ...result } = await withTaskLifecycleLock(params.taskId, () =>
+  const { keptPlan, afterLock, ...result } = await withTaskLifecycleLock(params.taskId, () =>
     applyQuestionAnswerByKindLocked(params),
   );
+  // NOTE: task 1953 — 「続ける」 re-enters the repair, which takes the same non-reentrant lock.
+  if (afterLock) return { ...result, toStatus: await afterLock() };
   // NOTE: Outside the lock on purpose — the judgement may re-raise the question,
   // which takes the same non-reentrant lock (task 1720).
   if (!keptPlan) return result;
@@ -112,6 +115,8 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   waitingForSlot?: true;
   /** A person kept the plan; the caller judges approval after the lock. / 承認判定の要求 */
   keptPlan?: true;
+  /** Step to run after the lock is released (task 1953). / ロック外で行う処理 */
+  afterLock?: () => Promise<WorkflowStatus>;
 }> {
   const { taskId, answer, actor, sourceLabel, selections, extraMetadata } = params;
 
@@ -180,19 +185,9 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     // NOTE: Only `keep` lands on plan_created; judged like a person's keep (task 1720).
     return timedOut.toStatus === 'plan_created' ? { ...timedOut, keptPlan: true } : timedOut;
   }
-  // The size question (#1632) has its own answer: split withdraws the plan first.
-  if (target.cause === FILE_SPLIT_CAUSES.question) {
-    const { answerFileSplitQuestion } = await import('./resume/file-split-route');
-    return answerFileSplitQuestion(
-      params,
-      meta,
-      {
-        kind,
-        ...(stopOverridden ? { stopOverridden: true } : {}),
-      },
-      target,
-    );
-  }
+  // The size question (#1632) and the many-rounds question (task 1953) have their own answers.
+  const dedicatedAnswer = await answerDedicatedPause(params, meta, kind, stopOverridden, target);
+  if (dedicatedAnswer) return dedicatedAnswer;
   const chosen = await resolveTaskSelections(taskId, kind === 'spec_change' ? selections : []);
   // NOTE: #1913 — checked before the slot is claimed, so a refused answer changes nothing.
   const mockModule = await loadMockAnswerModule(target.cause);

@@ -14,7 +14,7 @@
  * (attemptVerifyRepair) and re-exports what external callers import.
  */
 import { prisma } from '../../config/database';
-import { commitVerifyRepair, type RepairRoute } from './verify-repair-commit';
+import { commitVerifyRepair } from './verify-repair-commit';
 import { createLogger } from '../../config/logger';
 import { VERIFY_REPAIR_LIFETIME_CAUSE, MAX_VERIFY_REPAIR_LIFETIME } from './blocked-task-policy';
 import {
@@ -30,6 +30,8 @@ import { NOT_REVIEW_COST_ROW } from '../agents/review-cost-rows';
 import { isTamperOnlyVerdict, recordRepairCutoff } from './verify-tamper-verdict';
 import { taskExecutionFilter } from './auto-run/task-execution-sessions';
 import { commitDuplicateRepair } from './verify-repair-duplicate';
+import { askAtManyRounds } from './verify-rounds-question';
+import type { VerifyRepairGrounds, VerifyRepairResult } from './verify-repair-result-types';
 
 export {
   isTamperOnlyVerdict,
@@ -42,32 +44,7 @@ const log = createLogger('workflow:verify-self-repair');
 /** Transition cause recorded when a verdict is cut off as not repairable by the implementer. */
 export const VERIFY_NON_REPAIRABLE_CAUSE = 'verify_repair_non_repairable';
 
-export interface VerifyRepairResult {
-  /** True when the workflow was bounced back to implement (caller must NOT block). */
-  bounced: boolean;
-  /** The workflowStatus to set so the implementer re-runs (when bounced). */
-  newStatus?: string;
-  /** 1-based attempt number for this bounce. */
-  attempt?: number;
-  /**
-   * True when the bounce was skipped because the workflow already moved past
-   * the evaluated status (stale verdict — e.g. a re-verify passed meanwhile).
-   * Callers must treat this as "do nothing": neither bounce NOR block.
-   */
-  stale?: boolean;
-  /** True when this call already recorded its own terminal transition (non-convergence cutoff) — callers must skip their own `verify_validation_failed` record to avoid double-recording (task 705). */
-  cutoffRecorded?: boolean;
-  /** True when the cutoff fired because one reason came back several times in a row (task 1797). */
-  repeatedReasonCutoff?: boolean;
-}
-
-/** Grounds stored with the bounce, plus how the self-verify miss is filed. */
-export interface VerifyRepairGrounds {
-  findings?: unknown[];
-  route?: RepairRoute;
-  /** 'none': this rejection is not a self-verify miss (e.g. a GitHub merge conflict). */
-  missGate?: 'none';
-}
+export type { VerifyRepairResult, VerifyRepairGrounds } from './verify-repair-result-types';
 
 /**
  * File the rejection as a self-verify miss when a passing self-verify run
@@ -258,6 +235,16 @@ export async function attemptVerifyRepair(
   const invariantWindow = await resolveRepairWindowStart(taskId);
   if (await attemptInvariantCutoff(taskId, currentStatus, reason, invariantWindow))
     return { bounced: false, cutoffRecorded: true };
+
+  // NOTE: task 1953 — the fourth bounce after a plan approval asks first. After every cutoff above, so a
+  // cutoff that already decided to stop wins; any failure inside falls through to the plain bounce.
+  if (
+    await askAtManyRounds(
+      { taskId, task: evaluatedTask, currentStatus, verifyContent, grounds },
+      reason,
+    )
+  )
+    return { bounced: false, stale: true, questionHeld: true };
 
   const committed = await commitVerifyRepair(prisma, {
     taskId,

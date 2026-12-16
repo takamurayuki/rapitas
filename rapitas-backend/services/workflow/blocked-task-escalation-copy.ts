@@ -30,6 +30,11 @@ export const REASON_COPY: Record<
       '再計画はエージェントからは実行できません — タスク詳細ページの「計画の修正を依頼」（POST /workflow/tasks/:id/revise-plan）から人が依頼してください。',
     notificationType: 'blocked_escalation',
   },
+  verify_many_rounds: {
+    needs:
+      '承認の後の検証の差し戻しが4回続き、人が止めると答えました。範囲を締める・直し方を決める・手で直す、のいずれかで進めてください。',
+    notificationType: 'blocked_escalation',
+  },
   retry_cap_exhausted: {
     needs: '自動再試行の上限に達しました。手動での調査が必要です。',
     notificationType: 'blocked_escalation',

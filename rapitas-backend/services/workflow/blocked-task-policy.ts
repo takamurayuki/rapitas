@@ -232,6 +232,7 @@ export type BlockedExclusionReason =
   | 'awaiting_question'
   | 'verification_unverifiable'
   | 'verify_no_convergence'
+  | 'verify_many_rounds'
   | 'manual_correction_pending'
   | 'abandoned_old'
   | 'verify_repair_exhausted'
