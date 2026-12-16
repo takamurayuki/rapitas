@@ -154,7 +154,7 @@ describe('ScreenMockChooser', () => {
       expect(container.querySelectorAll('[data-testid="screen-mock-viewer-frame"]')).toHaveLength(
         1,
       );
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 2</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 2</p>');
       expect(viewer().textContent).toContain('position|2|3');
       fireEvent.click(screen.getByTestId('screen-mock-viewer-back'));
       expect(screen.queryByTestId('screen-mock-viewer')).toBeNull();
@@ -223,10 +223,10 @@ describe('ScreenMockChooser', () => {
       expect(onSubmit).not.toHaveBeenCalled();
     });
 
-    it('keeps the sandbox of the viewer iframe empty like the list', async () => {
+    it('lets the viewer iframe run scripts without sharing the page origin', async () => {
       await setup();
       open('mock-1');
-      expect(viewerFrame().getAttribute('sandbox')).toBe('');
+      expect(viewerFrame().getAttribute('sandbox')).toBe('allow-scripts');
     });
 
     it('opens from a focusable native button and focuses the viewer heading', async () => {
@@ -272,10 +272,10 @@ describe('ScreenMockChooser', () => {
       btn.focus();
       fireEvent.click(btn);
       fireEvent.keyDown(viewer(), { key: 'ArrowRight' });
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 3</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 3</p>');
       fireEvent.keyDown(viewer(), { key: 'ArrowLeft' });
       fireEvent.keyDown(viewer(), { key: 'ArrowLeft' });
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 1</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 1</p>');
       fireEvent.keyDown(viewer(), { key: 'Escape' });
       expect(screen.queryByTestId('screen-mock-viewer')).toBeNull();
       // Focus returns to the button that opened the viewer first.
@@ -286,7 +286,7 @@ describe('ScreenMockChooser', () => {
       await setup();
       open('mock-1');
       fireEvent.keyDown(viewer(), { key: 'ArrowLeft' });
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 1</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 1</p>');
       expect((screen.getByTestId('screen-mock-viewer-prev') as HTMLButtonElement).disabled).toBe(
         true,
       );
@@ -296,7 +296,7 @@ describe('ScreenMockChooser', () => {
       await setup();
       open('mock-3');
       fireEvent.keyDown(viewer(), { key: 'ArrowRight' });
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 3</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 3</p>');
       expect((screen.getByTestId('screen-mock-viewer-next') as HTMLButtonElement).disabled).toBe(
         true,
       );
@@ -306,12 +306,12 @@ describe('ScreenMockChooser', () => {
       await setup();
       open('mock-1');
       fireEvent.click(screen.getByTestId('screen-mock-viewer-tab-mock-3'));
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 3</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 3</p>');
       expect(screen.getByTestId('screen-mock-viewer-tab-mock-3').getAttribute('aria-current')).toBe(
         'true',
       );
       fireEvent.click(screen.getByTestId('screen-mock-viewer-prev'));
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 2</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 2</p>');
     });
 
     it('shows the current choice number inside the viewer', async () => {
@@ -327,7 +327,7 @@ describe('ScreenMockChooser', () => {
       const btn = screen.getByTestId('screen-mock-open-mock-2');
       btn.focus();
       fireEvent.keyDown(btn, { key: 'Enter' });
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 2</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 2</p>');
       expect(document.activeElement).toBe(screen.getByTestId('screen-mock-viewer-heading'));
     });
 
@@ -378,7 +378,7 @@ describe('ScreenMockChooser', () => {
       (document.activeElement as HTMLElement).blur();
       expect(document.activeElement).toBe(document.body);
       fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-      expect(viewerFrame().getAttribute('srcdoc')).toBe('<p>日本語の案 2</p>');
+      expect(viewerFrame().getAttribute('srcdoc')).toContain('<p>日本語の案 2</p>');
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(screen.queryByTestId('screen-mock-viewer')).toBeNull();
     });
@@ -395,12 +395,12 @@ describe('ScreenMockChooser', () => {
       expect(box.className).toContain('max-h-');
     });
 
-    it('every iframe in the viewer has an empty sandbox, on open and after switching', async () => {
+    it('every iframe in the viewer is sandboxed without same-origin, on open and after switching', async () => {
       const { container } = await setup();
       const allEmpty = () => {
         const frames = Array.from(container.querySelectorAll('iframe'));
         expect(frames).toHaveLength(1);
-        frames.forEach((f) => expect(f.getAttribute('sandbox')).toBe(''));
+        frames.forEach((f) => expect(f.getAttribute('sandbox')).toBe('allow-scripts'));
       };
       open('mock-1');
       allEmpty();

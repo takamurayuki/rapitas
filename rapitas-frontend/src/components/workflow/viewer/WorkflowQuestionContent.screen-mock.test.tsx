@@ -85,6 +85,7 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
     expect(frames).toHaveLength(3);
     expect(frames[0].getAttribute('sandbox')).toBe('');
     expect(frames[2].getAttribute('srcdoc')).toBe('<p>案3</p>');
+    frames.forEach((f) => expect(f.getAttribute('sandbox')).toBe(''));
   });
 
   it('strips the screen-mocks block from the body', () => {
