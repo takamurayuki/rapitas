@@ -70,6 +70,31 @@ describe('promoted tests', () => {
       ['concern-tools', 'insight-tools', 'knowledge-tools', 'mcp-server'],
     ],
     ['services/mcp', 'sqlite-tests', ['task-tool-status-block.sqlite']],
+    [
+      'services/memory/recall',
+      'backend-tests',
+      [
+        'facet-index',
+        'hybrid-search',
+        'lexical-index',
+        'rank-fusion',
+        'recall-config',
+        'recall-eval-runner',
+        'recall-eval-scoring',
+        'recall-metrics',
+      ],
+    ],
+    [
+      'services/memory/sleep',
+      'backend-tests',
+      [
+        'outcome-reconsolidation.edge',
+        'outcome-reconsolidation',
+        'similar-merge',
+        'sleep-recovery',
+        'stale-reference',
+      ],
+    ],
   ])(
     'runs the promoted %s tests through %s and retires their baseline lines',
     async (dir, gateId, names) => {
