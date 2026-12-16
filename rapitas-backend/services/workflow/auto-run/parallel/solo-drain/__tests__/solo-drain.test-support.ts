@@ -112,6 +112,8 @@ export interface SoloDbOptions {
   globalLimit?: number;
   perThemeLimit?: number;
   transitions?: FakeTransition[];
+  /** Dependency table rows: `taskId` waits for `dependsOnTaskId`. */
+  waits?: Array<{ taskId: number; dependsOnTaskId: number }>;
 }
 
 /**
@@ -194,7 +196,16 @@ export function soloDb(opts: SoloDbOptions) {
       findMany: async (a: { where: { taskId: { in: number[] } } }) =>
         tasks.filter((t) => t.plan && a.where.taskId.in.includes(t.id)).map(planRow),
     },
-    taskDependency: { findFirst: async () => null },
+    taskDependency: {
+      findFirst: async () => null,
+      findMany: async (a: { where: { taskId: { in: number[] }; dependsOnTaskId: number } }) =>
+        (opts.waits ?? [])
+          .filter(
+            (w) =>
+              a.where.taskId.in.includes(w.taskId) && w.dependsOnTaskId === a.where.dependsOnTaskId,
+          )
+          .map((w) => ({ taskId: w.taskId })),
+    },
     gitHubPullRequest: {
       findMany: async () => openPrs.map((prNumber) => ({ prNumber })),
     },

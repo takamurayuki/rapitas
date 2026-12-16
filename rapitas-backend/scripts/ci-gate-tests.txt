@@ -551,3 +551,4 @@ services/memory/sleep/outcome-reconsolidation.test.ts
 services/memory/sleep/similar-merge.test.ts
 services/memory/sleep/sleep-recovery.test.ts
 services/memory/sleep/stale-reference.test.ts
+services/workflow/auto-run/parallel/__tests__/dependency-refs-table.test.ts

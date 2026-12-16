@@ -47,6 +47,8 @@ let plans: Record<number, string | null>;
 let dependencyLinked: boolean;
 let importRelated: boolean;
 let markFails: boolean;
+/** Tasks the dependency table says wait for task 20. */
+let waitingOn20: number[];
 const enqueued: number[] = [];
 const marks: Array<{ taskId: number; themeId: number; workflowStatus: string | null }> = [];
 /** companionTasksJson at the moment each mark was written (order check). */
@@ -66,7 +68,13 @@ function prisma(): PrismaClient {
       findUnique: async () => ({ id: 1, workingDirectory: 'C:/Projects/rapitas' }),
       findMany: async () => [{ id: 1, workingDirectory: 'C:/Projects/rapitas' }],
     },
-    taskDependency: { findFirst: async () => (dependencyLinked ? { id: 1 } : null) },
+    taskDependency: {
+      findFirst: async () => (dependencyLinked ? { id: 1 } : null),
+      findMany: async (a: { where: { taskId: { in: number[] }; dependsOnTaskId: number } }) =>
+        a.where.dependsOnTaskId === 20
+          ? waitingOn20.filter((id) => a.where.taskId.in.includes(id)).map((taskId) => ({ taskId }))
+          : [],
+    },
     agentExecution: { findMany: async () => [] },
     task: {
       findUnique: async (a: { where: { id: number } }) => {
@@ -134,6 +142,7 @@ beforeEach(() => {
   dependencyLinked = false;
   importRelated = false;
   markFails = false;
+  waitingOn20 = [];
   rows = [runningRow({ themeId: 1, currentTaskId: 10 })];
   tasks = [
     { id: 10, themeId: 1, status: 'in-progress', workflowStatus: 'in_progress' },
@@ -203,6 +212,13 @@ describe('task 1572 — a candidate without a plan', () => {
 
     test('a plan sent back for rewriting does not keep the task out', async () => {
       arrange('research_done');
+      expect(await select()).toEqual({ selected: 20 });
+      expect(rejectedReasons()).toEqual([]);
+    });
+
+    test('a named task that already waits for the candidate is not a prerequisite', async () => {
+      arrange('plan_approved');
+      waitingOn20 = [77];
       expect(await select()).toEqual({ selected: 20 });
       expect(rejectedReasons()).toEqual([]);
     });

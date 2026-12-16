@@ -16,6 +16,7 @@ import {
   type PairSide,
 } from './parallel-safety-rules';
 import { dependencyRefsOf } from './dependency-refs';
+import { dropRefsWaitingOnSelf } from './dependency-refs-table';
 import { isPlanlessCandidate } from './recheck/recheck-state';
 import { createBroadDirectoryCheck } from './shared-directories';
 import { findImportRelation } from './import-relation';
@@ -129,7 +130,7 @@ export function buildParallelFilter(
 
   const filter: ReusableFilter = async (candidate) => {
     const cand = await side(candidate.id);
-    const refs = dependencyRefsOf(cand);
+    const refs = await dropRefsWaitingOnSelf(prisma, cand.taskId, dependencyRefsOf(cand));
     const incomplete = new Set<number>();
     if (refs.length > 0) {
       const rows = await prisma.task

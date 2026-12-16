@@ -207,6 +207,17 @@ describe('a startable target is still waited for', () => {
     ['an open PR that does not overlap', { scope: { files: ['docs/readme.txt'], strict: false } }],
     ['a re-check mark', { db: { items: [mark('recheck')] } }],
     [
+      // The plan it follows names 99, but 99 waits for it in the table: a cycle, not a prerequisite.
+      'a named task that already waits for it',
+      {
+        target: {
+          workflowStatus: 'plan_approved',
+          plan: `${planOf(ANY_FILE)}\n20 を 99 に依存させると循環する`,
+        },
+        db: { waits: [{ taskId: 99, dependsOnTaskId: 20 }] },
+      },
+    ],
+    [
       // Task 1957 (2026-12-16): the plan was sent back, and its sentence kept the task out for 80 minutes.
       'a prerequisite named only in a plan sent back for rewriting',
       {
