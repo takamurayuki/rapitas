@@ -176,6 +176,30 @@ export async function raiseVerifyRoundsQuestion(
 }
 
 /**
+ * Whether the history says the next bounce must ask (shared by the bounce and by the read-only
+ * pre-check, so the two cannot drift apart).
+ *
+ * @param history - Rounds since the last approval / 承認後の回の履歴
+ * @returns True when the fourth bounce must ask / 次の差し戻しで質問するなら true
+ */
+export function isManyRoundsHistory(history: {
+  reasons: readonly string[];
+  continued: boolean;
+}): boolean {
+  return !history.continued && history.reasons.length >= VERIFY_ROUNDS_ASK_AFTER;
+}
+
+/**
+ * Read-only: would the next bounce ask the many-rounds question? Throws on a read failure.
+ *
+ * @param taskId - Task id / タスクID
+ * @returns True when askAtManyRounds would ask / 質問するなら true
+ */
+export async function wouldAskAtManyRounds(taskId: number): Promise<boolean> {
+  return isManyRoundsHistory(await countRoundsSinceApproval(taskId));
+}
+
+/**
  * The entry-point step: when this would be the fourth bounce since the last plan approval and
  * nobody answered 「続ける」 yet, ask instead of bouncing. Never throws — any failure means the
  * plain bounce goes ahead, so this guard cannot stop a task by failing.
@@ -200,7 +224,7 @@ export async function askAtManyRounds(
   const ask = { ...rest, workflowStatus: task.workflowStatus, updatedAt: task.updatedAt };
   try {
     const history = await countRoundsSinceApproval(ask.taskId);
-    if (history.continued || history.reasons.length < VERIFY_ROUNDS_ASK_AFTER) return false;
+    if (!isManyRoundsHistory(history)) return false;
     return (
       (await raiseVerifyRoundsQuestion({ ...ask, reasons: [...history.reasons, reason] })) ===
       'asked'
