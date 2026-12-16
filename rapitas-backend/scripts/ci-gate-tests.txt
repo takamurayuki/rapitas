@@ -537,6 +537,7 @@ services/agents/verification/viewpoint-shadow/viewpoint-shadow-prompt.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-run.test.ts
 services/agents/verification/viewpoint-shadow/viewpoint-shadow-wiring.test.ts
 services/workflow/auto-run/parallel/__tests__/dependency-refs.test.ts
+scripts/analysis/viewpoint-shadow-report.test.ts
 services/memory/recall/facet-index.test.ts
 services/memory/recall/hybrid-search.test.ts
 services/memory/recall/lexical-index.test.ts
@@ -550,3 +551,4 @@ services/memory/sleep/outcome-reconsolidation.test.ts
 services/memory/sleep/similar-merge.test.ts
 services/memory/sleep/sleep-recovery.test.ts
 services/memory/sleep/stale-reference.test.ts
+services/workflow/auto-run/parallel/__tests__/dependency-refs-table.test.ts

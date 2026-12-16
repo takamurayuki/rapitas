@@ -11,6 +11,7 @@ import type { ScopeOverlapContext } from '../../auto-run-selection-types';
 import { hasScopeOverlap, openPrFilesExcept, overlappingFiles } from '../../auto-run-scope-overlap';
 import { fetchSelectionCandidates } from '../../tick/candidate-query';
 import { dependencyRefsOf } from '../dependency-refs';
+import { dropRefsWaitingOnSelf } from '../dependency-refs-table';
 import { isParkedItemStillHeld, readParkedItems, type ParkInputDeps } from '../parked-item';
 import type { PlanReader } from './solo-wait-observe';
 
@@ -101,12 +102,16 @@ export async function findSoloBlocker(
   if (!candidates.some((c) => c.id === taskId)) return { condition: 'not_candidate' };
 
   const plan = (await ctx.plans([taskId])).get(taskId);
-  const refs = dependencyRefsOf({
+  const refs = await dropRefsWaitingOnSelf(
+    prisma,
     taskId,
-    plan,
-    description: task.description,
-    workflowStatus: task.workflowStatus,
-  });
+    dependencyRefsOf({
+      taskId,
+      plan,
+      description: task.description,
+      workflowStatus: task.workflowStatus,
+    }),
+  );
   if (refs.length > 0) {
     const rows = await prisma.task.findMany({
       where: { id: { in: refs } },
