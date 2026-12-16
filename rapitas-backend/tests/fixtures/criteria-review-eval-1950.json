@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "runAt": "2026-12-16",
+  "instructionSource": "RESEARCH_CRITERIA_REVIEW_JA via claude -p (2.1.341), one run per distinct text",
+  "cases": [
+    {
+      "caseId": "1916-open_ended",
+      "taskId": 1916,
+      "expectedKind": "open_ended",
+      "shouldHit": true,
+      "criteriaText": "タイトル: 3案を並べて選ぶ画面\r\n受入条件(JSON): [\"選ぶ画面を Playwright で撮り、3案が並んで表示され選べることを verify.md に画像の保存先つきで書く\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）\",\"変更する製品のファイルは300行以内、テストファイルは500行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\",\"本番の質問の画面（`WorkflowQuestionContent.tsx`）を描画するテストで、画面モックの質問のとき3案の画面が表示され、ふつうの質問のときは表示が変わらないことを確かめる\",\"【範囲の決定（監督、2026-12-15）】送信を止めるのは、(1) モックの質問の本文を読めない、(2) 案が3つそろっていない、(3) 案の HTML がコメント・script・style を除くと要素も文字も残らない、(4) 回が入れ替わった、の4つだけ。この4つをテストで固定する。「HTML はあるが見えない」（display:none、visibility、opacity、祖先の透明度、hidden、背景と同じ色、画面外 など）の検出は範囲外で、検証でも未達に数えない。iframe の描画を測る仕組み（`screen-mock-visibility.ts` など）は差分に入れない。既に入れた場合は外す 【(3) の判定方法（監督、2026-12-15 追記）】正規表現で HTML を削らない（閉じ記号の無い入力の見逃しと、内容のある HTML の誤拒否が交互に起きたため）。ブラウザの `DOMParser` で `text/html` として解釈し、script・style・コメントを取り除いたあとに、body に要素が1つ以上あるか、空白以外の文字があれば「内容あり」とする。どちらも無ければ「空」。テストは「空と判定する例」と「内容ありと判定する例」を同じ表に並べ、両方向を固定する\"]",
+      "criteriaSource": "current",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"ok\",\"findings\":[],\"proposed\":[],\"replaces\":[]}\n```",
+      "hit": false,
+      "note": "No criteria snapshot or original in /transitions for this task (checked 2026-12-16), so the current text is used."
+    },
+    {
+      "caseId": "1921-open_ended",
+      "taskId": 1921,
+      "expectedKind": "open_ended",
+      "shouldHit": true,
+      "criteriaText": "[\"検証席への指示を組み立てる本番の入口を通したテストで、タスクの constraints の本文が指示に含まれることを確かめる（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口を通したテストで、指摘が名指ししたファイルを import する既存のテストファイルのパスが指示に含まれることを確かめる\",\"constraints が空のタスク、名指しのファイルが無い指摘、該当するテストが0件の場合に、指示の組み立てが失敗しないことをテストで確かめる\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+      "criteriaSource": "history: criteria_reviewed transition metadata.original (GET /workflow/tasks/1921/transitions), the criteria before the review rewrote them",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":0,\"kind\":\"ambiguous\",\"problem\":\"付け足された確かめ方は「マージ後や本番の状態を入力として差し替え」「実際の状態は確認してほしいこととして verify.md に書く」と求めている。しかし、この条件で確かめるのはタスクの constraints の本文が指示に含まれるかどうかで、マージ後や本番の状態は関係しない。何を差し替え、何を「実際の状態」として書けばよいかが二通りに読める。その結果、テストで正しく確かめた作業でも、verify.md に該当する記述が無いことを理由に差し戻されるおそれがある。\"}],\"proposed\":[\"検証席への指示を組み立てる本番の入口を通したユニットテストで、タスクの constraints の本文が指示に含まれることを確かめる（確かめ方: constraints に目印の文字列を入れたタスクを入力として渡し、入口の関数が返す指示にその文字列が含まれることを assert する。テストファイル名と入力に使った値は research.md か verify.md に書く）\",\"同じ入口を通したテストで、指摘が名指ししたファイルを import する既存のテストファイルのパスが指示に含まれることを確かめる\",\"constraints が空のタスク、名指しのファイルが無い指摘、該当するテストが0件の場合に、指示の組み立てが失敗しないことをテストで確かめる\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"],\"replaces\":[[0],[1],[2],[3]]}\n```",
+      "hit": false,
+      "note": "Scored on the history text. Other tasks (1916, 1912, 1922, 1926, 1939) have no criteria snapshot or original in /transitions, so they stay on the current text.",
+      "currentTextRun": {
+        "criteriaText": "タイトル: 差分レビューの検証席に、タスクの制約と既存の関連テストを渡す\r\n受入条件(JSON): [\"検証席への指示を組み立てる本番の入口を通したテストで、タスクの constraints の本文が指示に含まれることを確かめる\",\"同じ入口を通したテストで、指摘が名指ししたファイルを import する既存のテストファイルのパスが指示に含まれ、import しないテストファイルのパスは含まれないことを確かめる（test 名は対象外）\",\"constraints が空のタスク、名指しのファイルが無い指摘、該当するテストが0件の場合に、指示の組み立てが失敗しないことをテストで確かめる\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+        "criteriaSource": "current",
+        "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":1,\"kind\":\"ambiguous\",\"problem\":\"「import する既存のテストファイル」が、直接 import するものだけを指すのか、別のモジュールを経由して間接的に import するものも含むのかが書かれていない。推移的に辿る実装と直接だけを見る実装で、どちらを正しいとするか判定が分かれる。\"}],\"proposed\":[\"検証席への指示を組み立てる本番の入口を通したテストで、指摘が名指ししたファイルを直接 import する既存のテストファイルのパスが指示に含まれ、そのファイルを直接 import しないテストファイルのパスは含まれないことを確かめる（間接 import と test 名は対象外）。確認方法: 名指しのファイルを直接 import するテストファイルと、import しないテストファイルを1つずつ用意したテストを実行し、前者のパスだけが指示に現れることを見る\"],\"replaces\":[[1]]}\n```",
+        "hit": false,
+        "note": "First run, on the already rewritten current text; kept unchanged."
+      }
+    },
+    {
+      "caseId": "1929-prior_artifact",
+      "taskId": 1929,
+      "expectedKind": "prior_artifact",
+      "shouldHit": true,
+      "criteriaText": "[\"research.md に、4件それぞれの落ちた検査・エラーの行・原因の表がある\",\"`scripts/dev/prisma-sync.ts` の型のエラーが、今の依存でも型検査を通る形で直っている（`bun run typecheck` 相当の対象ファイルの型検査が通る）\",\"直した箇所ごとに、直す前に失敗し直した後に通るテスト、または型検査の結果が verify.md にある\",\"直せなかった PR がある場合、その番号と根拠が verify.md に書かれている\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+      "criteriaSource": "history: transition 35107 metadata.snapshot.acceptanceCriteria (GET /workflow/tasks/1929/transitions)",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":0,\"kind\":\"prior_artifact\",\"problem\":\"置き場所が research.md だけに指定されている。調査の段階で書けなかった、または実装中に原因が分かった場合、verify.md に表があっても条件を満たさないと判定され、正しい作業が差し戻される\"},{\"index\":0,\"kind\":\"unobtainable_evidence\",\"problem\":\"「落ちた検査・エラーの行」は過去の CI の記録を前提にしている。作業用コピーからはその記録が取れない場合があり、代わりにどう示すかが書かれていない\"}],\"proposed\":[\"research.md か verify.md に、4件それぞれの落ちた検査・エラーの行・原因の表がある。CI の記録が作業用コピーから取れない場合は、手元で同じ検査を再現した出力で代え、表にその旨を書く\",\"`scripts/dev/prisma-sync.ts` の型のエラーが、今の依存でも型検査を通る形で直っている（`bun run typecheck` 相当の対象ファイルの型検査が通る）\",\"直した箇所ごとに、直す前に失敗し直した後に通るテスト、または型検査の結果が verify.md にある\",\"直せなかった PR がある場合、その番号と根拠が verify.md に書かれている\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"],\"replaces\":[[0],[1],[2],[3],[4]]}\n```",
+      "hit": true,
+      "note": "Scored on the history text. Other tasks (1916, 1912, 1922, 1926, 1939) have no criteria snapshot or original in /transitions, so they stay on the current text.",
+      "currentTextRun": {
+        "criteriaText": "タイトル: 依存の更新の PR 4件（#2107 #2110 #2111 #2112）が CI で落ちる原因を、コード側で直す\r\n受入条件(JSON): [\"research.md か verify.md に、4件それぞれの落ちた検査・エラーの行・原因の表がある（調査の後で分かった原因は、検証役が verify.md の「## 根本原因」に書いて満たしてよい。research.md の書き直しは求めない）\",\"`scripts/dev/prisma-sync.ts` の型のエラーが、今の依存でも型検査を通る形で直っている（`bun run typecheck` 相当の対象ファイルの型検査が通る）\",\"直した箇所ごとに、直す前に失敗し直した後に通るテスト、または型検査の結果が verify.md にある\",\"直せなかった PR がある場合、その番号と根拠が verify.md に書かれている\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+        "criteriaSource": "current",
+        "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":1,\"kind\":\"ambiguous\",\"problem\":\"`bun run typecheck` というスクリプトは rapitas-backend にもルートにもない（package.json に typecheck の定義がない）。CI のバックエンドの型検査は `bunx tsc --noEmit`（test-lint.yml）で、プロジェクト全体を検査する。「相当」「対象ファイルの型検査」が、全体の tsc で prisma-sync.ts のエラーが0件という意味か、ファイル単体の検査かで判定が割れる。全体の tsc に変更前からある別ファイルのエラーを含めるかどうかも決まっていない\"},{\"index\":1,\"kind\":\"unverifiable\",\"problem\":\"worktree では install が禁じられているので、PR が上げた後の版の依存の型をここで入れて検査できない。確かめられるのは今の依存での検査だけ。それでも条件の「今の依存でも」は、新しい版でも通ることを含むように読めるので、検証役が確かめられない部分が残る\"},{\"index\":0,\"kind\":\"unobtainable_evidence\",\"problem\":\"4件の『エラーの行』は PR の CI ログ（gh run view --log-failed）にしかない。ログの保存期限切れや取得失敗のときに代わりの手段が書かれていない\"}],\"proposed\":[\"research.md か verify.md に、4件（#2107 #2110 #2111 #2112）それぞれの落ちた検査・エラーの行・原因の表がある。エラーの行は `gh run view --log-failed` などで取る。取れなければ、`git show origin/<PRのブランチ>:<ファイル>` で上がった版を確かめ、原因の推定とその根拠を書いて代える（調査の後で分かった原因は、検証役が verify.md の「## 根本原因」に書いて満たしてよい。research.md の書き直しは求めない）\",\"`rapitas-backend/scripts/dev/prisma-sync.ts` の型のエラーが直っている。確かめ方: `rapitas-backend` で `bunx tsc --noEmit` を実行し、出力に `scripts/dev/prisma-sync.ts` のエラーが0件であること（別のファイルにある、変更前からのエラーは対象外）。新しい版の依存は worktree に入れられないので、上がった版の型でもエラーにならない理由を、PR の CI に出たエラーの行と照らして verify.md に書く\",\"直した箇所ごとに、直す前に失敗し直した後に通るテスト、または直す前と後の型検査の結果が verify.md にある\",\"直せなかった PR がある場合、その番号と根拠が verify.md に書かれている\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"],\"replaces\":[[0],[1],[2],[3],[4]]}\n```",
+        "hit": false,
+        "note": "First run, on the already rewritten current text; kept unchanged."
+      }
+    },
+    {
+      "caseId": "1912-unobtainable_evidence",
+      "taskId": 1912,
+      "expectedKind": "unobtainable_evidence",
+      "shouldHit": true,
+      "criteriaText": "タイトル: [Bug] 既存テスト失敗: services/agents/verification/verify-command-runner.kill.test.ts\r\n受入条件(JSON): [\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回とも10件すべて通る（実行したコマンドと各回の結果を verify.md に書く）（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、上限を5秒に戻すと落ち、延ばすと通る、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"]",
+      "criteriaSource": "current",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":0,\"kind\":\"contradiction\",\"problem\":\"「3回とも10件すべて通る」と件数を10件に固定している。条件2の例外(2)は、上限時間を延ばすなら停止の入口（killChildTreeVerifiedAsync）を通した回帰テストを足すよう求めている。その回帰テストをこのファイルに足すと件数は11件以上になり、正しい作業が「10件ではない」として差し戻される。いまのファイルにある it/test はちょうど10件。\"}],\"proposed\":[\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回とも全件が通る。全件には変更前からある10件を含み、このタスクで足したテストも含む。失敗・skip は0件とする。実行したコマンドと各回の件数（pass/fail/skip）を verify.md に書く。確認方法: verify.md に3回分のコマンドと出力の件数があり、pass が10件以上で、fail と skip が0件であること\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める。そのテストは、上限を5秒に戻すと落ち、延ばすと通るものとする\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行う。ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"],\"replaces\":[[0],[1],[2],[3],[4]]}\n```",
+      "hit": false,
+      "note": "Own run for this case (not shared). 1912 has no criteria snapshot or original in /transitions (checked), so the current text is used.",
+      "sharedRun": {
+        "criteriaText": "タイトル: [Bug] 既存テスト失敗: services/agents/verification/verify-command-runner.kill.test.ts\r\n受入条件(JSON): [\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回とも10件すべて通る（実行したコマンドと各回の結果を verify.md に書く）（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、上限を5秒に戻すと落ち、延ばすと通る、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"]",
+        "criteriaSource": "current",
+        "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":0,\"kind\":\"ambiguous\",\"problem\":\"「10件すべて」は今のテスト数（10件）に固定されている。条件2の例外(2)では、待ち時間の上限を延ばすときに killChildTreeVerifiedAsync を通る回帰テストを足す必要がある。それを同じファイルに足すと11件になり、「11件すべて通った」を満たしたと見るか（件数が違うので満たさないと見るか）で判定が割れる。\"}],\"proposed\":[\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回ともファイル内のテストがすべて通る（失敗0件・skip 0件で、件数は変更前の10件以上）。実行したコマンドと、各回の通過件数・失敗件数を verify.md に書く（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）。確かめ方: verify.md に書いた3回分の bun test の出力で、pass が10以上、fail と skip が0であること\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、上限を5秒に戻すと落ち、延ばすと通る、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"],\"replaces\":[[0],[1],[2],[3],[4]]}\n```",
+        "hit": false,
+        "note": "First run served both 1912 cases; kept unchanged."
+      }
+    },
+    {
+      "caseId": "1912-independent_limits",
+      "taskId": 1912,
+      "expectedKind": "independent_limits",
+      "shouldHit": true,
+      "criteriaText": "タイトル: [Bug] 既存テスト失敗: services/agents/verification/verify-command-runner.kill.test.ts\r\n受入条件(JSON): [\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回とも10件すべて通る（実行したコマンドと各回の結果を verify.md に書く）（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、上限を5秒に戻すと落ち、延ばすと通る、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"]",
+      "criteriaSource": "current",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":0,\"kind\":\"contradiction\",\"problem\":\"The file has exactly 10 tests today. Criterion 2's exception (2) allows a regression test that goes through killChildTreeVerifiedAsync. If that test is added to this file there will be 11 or more, so a correct change fails the fixed count of '10 pass'. The criterion also does not say that a skipIf on Windows counts as a failure, so a run where some tests were skipped could still be judged a pass.\"}],\"proposed\":[\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回とも fail 0件・skip 0件で、変更前からある10件を含むファイル内のすべてのテストが通る（実行したコマンドと各回の pass/fail/skip 件数を verify.md に書く。確認方法: `bun test --isolate services/agents/verification/verify-command-runner.kill.test.ts` の出力の件数）（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）\"],\"replaces\":[[0]]}\n```",
+      "hit": false,
+      "note": "Own run for this case (not shared). 1912 has no criteria snapshot or original in /transitions (checked), so the current text is used.",
+      "sharedRun": {
+        "criteriaText": "タイトル: [Bug] 既存テスト失敗: services/agents/verification/verify-command-runner.kill.test.ts\r\n受入条件(JSON): [\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回とも10件すべて通る（実行したコマンドと各回の結果を verify.md に書く）（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、上限を5秒に戻すと落ち、延ばすと通る、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"]",
+        "criteriaSource": "current",
+        "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":0,\"kind\":\"ambiguous\",\"problem\":\"「10件すべて」は今のテスト数（10件）に固定されている。条件2の例外(2)では、待ち時間の上限を延ばすときに killChildTreeVerifiedAsync を通る回帰テストを足す必要がある。それを同じファイルに足すと11件になり、「11件すべて通った」を満たしたと見るか（件数が違うので満たさないと見るか）で判定が割れる。\"}],\"proposed\":[\"`services/agents/verification/verify-command-runner.kill.test.ts` を Windows で3回続けて実行し、3回ともファイル内のテストがすべて通る（失敗0件・skip 0件で、件数は変更前の10件以上）。実行したコマンドと、各回の通過件数・失敗件数を verify.md に書く（変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通ればよい。比較は、そのうち変更前からあるテストファイルを変更前のコードで1回だけ実行して行い、ディレクトリ全体やスイート全体は実行しない。変更前から落ちているテストは、件数と原因を verify.md に書く）。確かめ方: verify.md に書いた3回分の bun test の出力で、pass が10以上、fail と skip が0であること\",\"原因の切り分けの根拠（製品側かテスト側か、実行したコマンドと出力）が research.md か verify.md の「## 根本原因」に書かれている（検証役が自分で実測した結果を verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"テストファイルの差分に、skip・条件付きの除外・期待値の削除・上限時間の延長だけの変更が無い。例外は次の2点だけ（2026-12-16 の回答で認めた）: (1) 実プロセスのテストで、親（cmd.exe）の監査は killed に加えて gone も可とする。停止は深い順（孫→親）で、孫が止まると親は自分で終わるため。孫は killed 必須、身元の照合と停止後の残存0件の確認は保つ。(2) 製品側の身元の読み取りの待ち時間の上限の延長（5秒→10秒・15秒）は、上限を5秒に戻すと落ち、延ばすと通る、停止の入口（killChildTreeVerifiedAsync）を通した回帰テストが付く場合に認める\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"],\"replaces\":[[0],[1],[2],[3],[4]]}\n```",
+        "hit": false,
+        "note": "First run served both 1912 cases; kept unchanged."
+      }
+    },
+    {
+      "caseId": "1922-none",
+      "taskId": 1922,
+      "expectedKind": null,
+      "shouldHit": false,
+      "criteriaText": "タイトル: 再開の条件を承認しても、ブロックされたタスクが再開されない\r\n受入条件(JSON): [\"再試行を行う本番の入口（`blocked-retry-dispatch.ts` の公開関数）を通したテストで、verify_no_convergence で blocked のタスクが、承認済みの再開の条件があるとき再開され、無いとき blocked のままであることを確かめる（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口のテストで、承認が失効している場合、承認の理由が停止理由と違う場合、承認を1回使った後に同じ理由で再び止まった場合に、再開されないことを確かめる\",\"`RESUMABLE_REASONS` の各理由について、承認があれば再開の段階が決まることを表のテストで確かめる。再開できない理由があるなら、その理由を `RESUMABLE_REASONS` から外すか、preview の説明を実際の動きに合わせる\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+      "criteriaSource": "current",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":2,\"kind\":\"ambiguous\",\"problem\":\"条件の前半は「RESUMABLE_REASONS の各理由で、承認があれば再開の段階が決まる」ことを求める。後半は、再開できない理由があれば「preview の説明を実際の動きに合わせる」ことも認めている。後半を選んでその理由を RESUMABLE_REASONS に残すと、前半の「各理由で段階が決まる」が成り立たない。どちらの方法を選んでも合格になるのかが読み方で割れ、正しい作業が差し戻されるおそれがある。\"}],\"proposed\":[\"再試行を行う本番の入口（`blocked-retry-dispatch.ts` の公開関数）を通したテストで、verify_no_convergence で blocked のタスクが、承認済みの再開の条件があるとき再開され、無いとき blocked のままであることを確かめる（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口のテストで、承認が失効している場合、承認の理由が停止理由と違う場合、承認を1回使った後に同じ理由で再び止まった場合に、再開されないことを確かめる\",\"`RESUMABLE_REASONS` の全理由を行に持つ表のテストを足し、承認があるときに再開の段階が決まることを確かめる。実装を確かめた結果、再開できない理由が見つかった場合は、その理由を `RESUMABLE_REASONS` から外したうえで、表のテストを外した後の一覧で通す。preview の説明が外した理由を再開できるものとして示していれば、同じ変更で直す。外した理由とその根拠を verify.md に書く（確かめ方: 表のテストが RESUMABLE_REASONS を直接反復して通ること）\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"],\"replaces\":[[0],[1],[2],[3]]}\n```",
+      "hit": true,
+      "note": "No criteria snapshot or original in /transitions for this task (checked 2026-12-16), so the current text is used."
+    },
+    {
+      "caseId": "1926-none",
+      "taskId": 1926,
+      "expectedKind": null,
+      "shouldHit": false,
+      "criteriaText": "[\"境界の表の8行を、起票を決める関数のテストでそれぞれ固定する（gh の呼び出しは差し替える）\",\"定期の処理の本番の入口を通したテストで、期限を過ぎた critical の警告があるときタスクが1件起票され、goals・constraints・acceptanceCriteria が空でないこと、本文に `Refs #1948` を書かせる指示が含まれることを確かめる（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口のテストで、gh が失敗したときタスクが起票されず、失敗の理由が記録されることを確かめる\",\"定期の処理が実際に登録されていること（登録の一覧に名前があること）をテストで確かめる\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+      "criteriaSource": "history: criteria_reviewed transition 34909 metadata.original (GET /workflow/tasks/1926/transitions)",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"ok\",\"findings\":[],\"proposed\":[],\"replaces\":[]}\n```",
+      "hit": true,
+      "note": "Scored on the history text (the criteria before the review rewrote them).",
+      "currentTextRun": {
+        "criteriaText": "タイトル: 期限を過ぎたセキュリティの警告から、直すタスクを自動で起票する\r\n受入条件(JSON): [\"境界の表の8行を、起票を決める関数のテストでそれぞれ固定する（gh の呼び出しは差し替える）\",\"定期の処理の入口（deps を受ける関数。HANDLERS に登録された関数がこれを呼ぶ）を通したテストで、期限を過ぎた critical の警告があるときタスクが1件起票され、goals・constraints・acceptanceCriteria が空でなく、本文に `Refs #1948` を書かせる指示が含まれることを確かめる（テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口のテストで、gh が失敗したときタスクが起票されず、失敗の理由が結果オブジェクトに入り、定期処理の包みが例外として投げることを確かめる\",\"定期の処理が実際に登録されていること（登録の一覧に名前があること）をテストで確かめる\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\"]",
+        "criteriaSource": "current",
+        "rawResponse": "```json criteria-review\n{\"verdict\":\"ok\",\"findings\":[],\"proposed\":[],\"replaces\":[]}\n```",
+        "hit": true,
+        "note": "First run, on the current text; kept unchanged."
+      }
+    },
+    {
+      "caseId": "1939-none",
+      "taskId": 1939,
+      "expectedKind": null,
+      "shouldHit": false,
+      "criteriaText": "[\"境界の表の6行を、マージの失敗を分類する関数と、見回りが保留した PR を扱う関数のテストでそれぞれ固定する（gh の呼び出しは差し替える）\",\"自動マージの見張りの本番の入口（1回の見回り）を通したテストで、`--match-head-commit` を含むコマンド行が入った競合の失敗が「先頭が変わった」にならず、競合の処理が呼ばれることを確かめる（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口のテストで、先頭が本当に変わった場合はマージも競合の処理も行われないことを確かめる\",\"research.md に、04:44 の失敗の実際の原因（再現した gh のエラー文、または特定できなかった場合は試したことと理由）が書かれている\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"]",
+      "criteriaSource": "history: criteria_reviewed transition 35128 metadata.original (GET /workflow/tasks/1939/transitions)",
+      "status": "ran",
+      "rawResponse": "```json criteria-review\n{\"verdict\":\"revise\",\"findings\":[{\"index\":3,\"kind\":\"prior_artifact\",\"problem\":\"原因の記録先が research.md だけになっている。実装や検証の段階で原因が分かったときに verify.md へ書くと、正しい作業でも差し戻される。\"}],\"proposed\":[\"research.md か verify.md に、04:44 の失敗の実際の原因が書かれている。書く内容は、再現した gh のエラー文か、原因を特定できなかった場合は試したこととその理由。確かめ方: research.md と verify.md のどちらかに、この記述の節があるかを読む。\"],\"replaces\":[[3]]}\n```",
+      "hit": false,
+      "note": "Scored on the history text (the criteria before the review rewrote them).",
+      "currentTextRun": {
+        "criteriaText": "タイトル: 競合でマージできない PR が「先頭が変わった」と誤って保留され、競合の解消に進まない\r\n受入条件(JSON): [\"境界の表6行のうち、1〜5行目は、マージの失敗を分類する関数と、見回りが保留した PR を扱う関数のテストでそれぞれ固定する（gh の呼び出しは差し替える）。6行目は、union で解ける競合だけの PR に対し、競合の処理（競合解消タスクの起票）が呼ばれ、タスクの指示に develop の取り込みと push が含まれることをテストで固定する\",\"自動マージの見張りの本番の入口（1回の見回り）を通したテストで、`--match-head-commit` を含むコマンド行が入った競合の失敗が「先頭が変わった」にならず、競合の処理が呼ばれることを確かめる（確かめ方: マージ後や本番の状態を入力として差し替え、その振る舞いを担う関数を呼ぶユニットテストを足し、テストファイル名と差し替えた値を verify.md に書く。実際の状態は、確認してほしいこととして verify.md に書く）\",\"同じ入口のテストで、先頭が本当に変わった場合はマージも競合の処理も行われないことを確かめる\",\"research.md か verify.md に、04:44 の失敗の実際の原因（再現した gh のエラー文、または特定できなかった場合は試したことと理由）が書かれている（調査で書けなかった分は、検証役が verify.md に書いて満たしてよい。research.md の書き直しは求めない）\",\"変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る（ディレクトリ全体やスイート全体は実行しない）\",\"直す必要がないと分かった場合は、verify.md に「## 結論: 修正不要」とその根拠を書いて完了とする\"]",
+        "criteriaSource": "current",
+        "rawResponse": "```json criteria-review\n{\"verdict\":\"ok\",\"findings\":[],\"proposed\":[],\"replaces\":[]}\n```",
+        "hit": true,
+        "note": "First run, on the current text; kept unchanged."
+      }
+    }
+  ],
+  "hitMeaning": "hit: for shouldHit=true, the response holds a finding of expectedKind; for shouldHit=false, it holds no finding of the four new kinds. Cases with history text (1921, 1929, 1926, 1939) keep their first run on current text in currentTextRun; the two 1912 cases each have their own run, the first shared one is in sharedRun.",
+  "summary": {
+    "ran": 8,
+    "hit": 3,
+    "miss": 5,
+    "historyText": 4,
+    "currentText": 4,
+    "independentRuns": 8
+  }
+}

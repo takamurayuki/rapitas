@@ -475,6 +475,7 @@ services/workflow/screen-mock/screen-mock-validate.test.ts
 services/memory/concern-task-spec-fallback.test.ts
 services/workflow/plan-auto-approve.held-entrance.test.ts
 services/workflow/criteria-review.partial-rewrite.test.ts
+services/workflow/criteria-review.new-kinds.test.ts
 services/organization/scaffold-check-record.test.ts
 services/organization/scaffold-check-runner.test.ts
 routes/organization/themes.scaffold-check.test.ts
@@ -489,4 +490,10 @@ services/self-improvement/security-alert-task-job.test.ts
 services/self-improvement/security-alert-parse.test.ts
 services/workflow/blocked-retry-dispatch.resume-condition.test.ts
 services/workflow/resume-condition/release-causes.test.ts
+services/agents/verification/verify-command-runner.kill-regression.test.ts
 services/workflow/screen-mock/screen-mock-validate.plain-html.test.ts
+services/workflow/protected-plan-paths.long-line.test.ts
+services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
+services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
+services/workflow/auto-merge-steps/conflict-union.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick-held-conflict.test.ts
