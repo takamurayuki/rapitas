@@ -23,6 +23,10 @@ import { isValidEntityId } from '../../../utils/common/id-validation';
 import type { AnswerSelection } from './answer-selections';
 import { readAnswerRequest } from './workflow-handlers-resume-answer-request';
 import { persistIntakeAnswer } from './workflow-handlers-resume-intake-writes';
+import {
+  resolveTaskSelections,
+  type IntakeSelectedFields,
+} from '../../../services/intake/intake-selection-resolver';
 import { releaseHaltOnHumanAnswer } from '../../../services/workflow/halt-release';
 
 const log = createLogger('routes:workflow:resume');
@@ -47,6 +51,8 @@ export interface ApplyIntakeAnswerParams {
   /** Label folded into the description/question.md answer headings (e.g. 'ユーザー選択'). / 回答元ラベル */
   sourceLabel: string;
   selections?: AnswerSelection[];
+  /** Labels already resolved from selections by the dispatcher; read here when absent. / 解決済みの選択 */
+  chosen?: IntakeSelectedFields;
   /** Extra fields merged into the recorded transition's metadata. / 追加メタデータ */
   extraMetadata?: Record<string, unknown>;
 }
@@ -95,7 +101,9 @@ export async function applyIntakeQuestionAnswerLocked(params: ApplyIntakeAnswerP
     throw new NotFoundError('Task not found');
   }
 
-  await persistIntakeAnswer(taskId, task, answer, sourceLabel);
+  // NOTE: Resolved before any write — question.md is archived by the persist below.
+  const chosen = params.chosen ?? (await resolveTaskSelections(taskId, selections));
+  await persistIntakeAnswer(taskId, task, answer, sourceLabel, chosen);
 
   await recordTransition({
     taskId,

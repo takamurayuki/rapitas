@@ -449,6 +449,8 @@ services/intake/intake-gate.enrich-cap.test.ts
 services/intake/intake-gate.test.ts
 services/intake/intake-policy.test.ts
 services/intake/intake-question-template.test.ts
+services/intake/intake-selection-resolver.test.ts
+routes/workflow/handlers/workflow-handlers-resume-intake.selections.test.ts
 services/intake/intake-required-spec.test.ts
 services/intake/spec-coherence-checker.test.ts
 services/intake/spec-quality-checker.test.ts
