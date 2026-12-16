@@ -60,7 +60,12 @@ export const taskUpdate = mock(() => Promise.resolve({}));
 mock.module('../../config', () => ({
   prisma: {
     task: { update: taskUpdate, findUnique: async () => flags.liveTask },
-    workflowTransition: { findFirst: async () => flags.latestVerify },
+    // NOTE: Screen-mock rows live in screen-mock-store reads, which these tests do not seed; answering
+    // them with the verify row would look like a chosen mock with no html (task 1954).
+    workflowTransition: {
+      findFirst: async (a?: { where?: { cause?: unknown } }) =>
+        JSON.stringify(a?.where?.cause ?? '').includes('screen_') ? null : flags.latestVerify,
+    },
     agentSession: {
       findUnique: async () => {
         if (!flags.sessionCreatedAt) throw new Error('db down');
@@ -73,8 +78,11 @@ mock.module('../../config', () => ({
 export const recordTransition = mock(() => Promise.resolve());
 mock.module('./transition-recorder', () => ({ recordTransition }));
 
+// NOTE: writeWorkflowFile is read by the screen-mock result gate the epilogue now loads; a mock
+// without it makes that module fail to link and every test through the gate vanish.
 mock.module('./workflow-file-utils', () => ({
   readWorkflowFile: mock(() => Promise.resolve('# verify')),
+  writeWorkflowFile: mock(() => Promise.resolve()),
 }));
 
 mock.module('./completion-gate', () => ({
