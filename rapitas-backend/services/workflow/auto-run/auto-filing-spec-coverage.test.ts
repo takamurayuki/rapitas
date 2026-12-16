@@ -120,6 +120,14 @@ describe('idea and concern auto-promotion (promoteBacklogForTheme)', () => {
     expect(t.description).toContain('idea #1');
   });
 
+  test('idea child acceptance criteria include the 300-line rule', async () => {
+    const themeId = await themeWithLimit();
+    ideas = [{ id: 3, title: '行数', content: '本文', priority: 'medium', themeId }];
+    expect(await promoteBacklogForTheme(themeId)).toBe(1);
+    const [t] = await filedIn(themeId);
+    expect(list(t.acceptanceCriteria).some((c) => c.includes('300行'))).toBe(true);
+  });
+
   test('skips an idea with no theme', async () => {
     const themeId = await themeWithLimit();
     ideas = [{ id: 2, title: 'テーマ無し', content: '本文', priority: 'low', themeId: null }];

@@ -41,6 +41,7 @@ export function ideaTaskSpec(idea: { id: number; title: string; content: string 
     acceptanceCriteria: [
       'アイデアの効果が得られることを示すテストが差分にあり、直す前は落ちて直したあとは通る',
       NARROW_TESTS,
+      FILE_SIZE,
       NO_FIX_NEEDED,
     ],
   };
