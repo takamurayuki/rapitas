@@ -480,3 +480,4 @@ services/self-improvement/security-alert-task-job.test.ts
 services/self-improvement/security-alert-parse.test.ts
 services/workflow/blocked-retry-dispatch.resume-condition.test.ts
 services/workflow/resume-condition/release-causes.test.ts
+services/agents/verification/verify-command-runner.kill-regression.test.ts
