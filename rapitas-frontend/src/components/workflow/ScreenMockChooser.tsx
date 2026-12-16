@@ -2,8 +2,9 @@
 /**
  * ScreenMockChooser
  *
- * Shows the three screen mocks side by side in script-less sandboxed iframes
- * and lets a person pick one, or say "none of these" with a mandatory reason.
+ * Shows the screen mocks in script-less sandboxed iframes — one large at first,
+ * the three side by side on request — and lets a person pick one, or say
+ * "none of these" with a mandatory reason.
  * Not responsible for fetching the question or posting the answer.
  */
 
@@ -33,13 +34,19 @@ interface ScreenMockChooserProps {
   onSubmit: (answer: string, selections: StructuredSelection[]) => void;
   /** Set by the caller when the payload could not be read; nothing is offered then. */
   blockedReason?: ScreenMockBlockReason;
+  /** Start on the three-up list instead of the first mock shown large. */
+  startInList?: boolean;
 }
 
-function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserProps) {
+function Chooser({ questionId, mocks, submitting, onSubmit, startInList }: ScreenMockChooserProps) {
   const t = useTranslations('workflow.screenMock');
   const [choice, setChoice] = useState<string | null>(null);
   const [reason, setReason] = useState('');
-  const [viewing, setViewing] = useState<string | null>(null);
+  // NOTE: Opens on one mock shown large. Three side by side squeeze each mock too narrow to
+  // judge, so the list is the second step, reached through "back" (user request, 2026-12-16).
+  const [viewing, setViewing] = useState<string | null>(
+    startInList ? null : (mocks[0]?.id ?? null),
+  );
   // Button that opened the viewer first: focus goes back to it on close.
   const openerId = useRef<string | null>(null);
   const openers = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -91,6 +98,13 @@ function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserP
     setViewing(null);
     restoreFocus.current = true;
   };
+  // The large view is where a person lands, so "none of these" must be reachable from it too.
+  const rejectFromViewer = () => {
+    if (sent.current || submitting || trimmed.length === 0) return;
+    setChoice(NONE_KEY);
+    sent.current = true;
+    onSubmit(trimmed, [{ questionId, selectedKey: NONE_KEY }]);
+  };
   const selectFromViewer = (id: string) => {
     if (sent.current) return;
     setChoice(id);
@@ -105,9 +119,14 @@ function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserP
           currentId={viewing}
           choice={choice}
           submitting={submitting}
+          // Opened by itself on arrival: taking focus then would scroll the page to the viewer.
+          focusOnMount={openerId.current !== null}
           onNavigate={setViewing}
           onBack={closeViewer}
           onSelect={selectFromViewer}
+          reason={reason}
+          onReasonChange={setReason}
+          onReject={rejectFromViewer}
         />
       </div>
     );
