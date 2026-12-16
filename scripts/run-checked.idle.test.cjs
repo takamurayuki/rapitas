@@ -84,8 +84,9 @@ test('a transient failure of the fixture identity read does not end it early', (
 });
 
 test('a command that keeps printing is not stopped by the idle limit', () => {
-  const chatty = `${NODE} -e "setInterval(()=>console.log(Date.now()),200),setTimeout(()=>process.exit(0),1500)"`;
-  const { status, stdout } = run(['--idle-timeout-ms', '600', '--', chatty]);
+  // NOTE: Limit is 100x the print interval so a slow runner cannot reach it; the boundary itself is pinned with a fake clock in run-checked.idle-decisions.test.cjs.
+  const chatty = `${NODE} -e "setInterval(()=>console.log(Date.now()),100),setTimeout(()=>process.exit(0),1500)"`;
+  const { status, stdout } = run(['--idle-timeout-ms', '10000', '--', chatty]);
   assert.equal(status, 0);
   assert.match(stdout, /exitCode=0/);
 });
