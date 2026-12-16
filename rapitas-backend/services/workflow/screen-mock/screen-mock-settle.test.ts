@@ -129,6 +129,23 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the screen as it is today and the task constraints to the model', async () => {
+    // A real screen of this repository, so the read goes through the real path.
+    const screen = 'rapitas-frontend/src/app/claude-md-generator/_components/result-phase.tsx';
+    row.constraints = ['画面の配置・色・部品の追加はしない'];
+    const md = `調査\n\`\`\`json task-fit\n{"plannedFiles":["${screen}"],"kinds":["screen"],"changesScreen":true}\n\`\`\``;
+    expect(await settleCriteriaFromResearch(1913, md)).toBe(true);
+    const sent = sendAIMessage.mock.calls.map(
+      (c) => (c[0] as { messages: { content: string }[] }).messages[0].content,
+    );
+    expect(sent).toHaveLength(3);
+    for (const prompt of sent) {
+      expect(prompt).toContain(screen);
+      expect(prompt).toContain('AGENT_TARGETS');
+      expect(prompt).toContain('画面の配置・色・部品の追加はしない');
+    }
+  });
+
   it('changesScreen false or missing goes on without mocks', async () => {
     for (const md of [
       fitBlock(',"changesScreen":false'),

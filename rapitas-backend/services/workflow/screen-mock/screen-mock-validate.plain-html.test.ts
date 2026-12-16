@@ -114,6 +114,8 @@ describe('the prompt tells the model the rules the check applies', () => {
     title: 't',
     description: 'd',
     criteria: [],
+    constraints: [],
+    currentScreenSection: '',
     researchExcerpt: '',
     designDoc: '',
     variant: 1,

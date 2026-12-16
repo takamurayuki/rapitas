@@ -553,3 +553,4 @@ services/memory/sleep/similar-merge.test.ts
 services/memory/sleep/sleep-recovery.test.ts
 services/memory/sleep/stale-reference.test.ts
 services/workflow/auto-run/parallel/__tests__/dependency-refs-table.test.ts
+services/workflow/screen-mock/screen-mock-current-screen.test.ts

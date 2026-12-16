@@ -201,6 +201,10 @@ export interface MockPromptInput {
   title: string;
   description: string;
   criteria: string[];
+  /** The task's constraints; a mock must not show a change they forbid. */
+  constraints: string[];
+  /** The screen as it is today, from formatCurrentScreenSection. */
+  currentScreenSection: string;
   researchExcerpt: string;
   designDoc: string;
   variant: 1 | 2 | 3;
@@ -232,6 +236,7 @@ export function buildMockPrompt(input: MockPromptInput): string {
   return `画面の変更の「モック」を1つ作ってください。この案の狙い: ${AIMS[input.variant]}。
 
 ## 守ること
+- タスクの制約が禁じている変更（配置・色・部品の追加など）は、どの案にも入れない。案の狙いと制約がぶつかるときは制約を優先し、制約の範囲でできる違いだけを示す。
 - 1つの HTML 文書にする。外部の読み込み（link・script・画像の URL・フォント）は使わない。スクリプトは書かない。
 - 使える要素は div span section header footer main nav aside article h1-h6 p ul ol li button input label select option textarea table thead tbody tfoot tr th td img strong em small br hr a style と、kbd code pre b i u s mark sub sup abbr time blockquote figure figcaption dl dt dd details summary fieldset legend caption progress だけ。a に href は付けない。
 - 上に無い要素は使えない（iframe・svg・form・dialog・video・canvas など）。図やアイコンは文字か CSS の図形で表す。
@@ -251,6 +256,10 @@ export function buildMockPrompt(input: MockPromptInput): string {
 説明: ${input.description}
 完了条件:
 ${input.criteria.map((c) => `- ${c}`).join('\n')}
+制約:
+${input.constraints.map((c) => `- ${c}`).join('\n') || '- （なし）'}
+
+${input.currentScreenSection}
 
 ## 調査の抜粋
 ${input.researchExcerpt}

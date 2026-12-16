@@ -27,6 +27,7 @@ import {
   type ScreenMockMeta,
 } from './screen-mock-question';
 import { explainGeneratedMock } from './screen-mock-validate';
+import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
 import {
   alreadyChosen,
   isCurrentRound,
@@ -47,6 +48,7 @@ export interface MockTask {
   title: string;
   description?: string | null;
   acceptanceCriteria?: unknown;
+  constraints?: unknown;
   workflowStatus?: string | null;
 }
 
@@ -105,6 +107,9 @@ async function generate(
   } catch {
     return { failure: 'design_doc_unreadable' };
   }
+  // NOTE: The model has no tools; without the source it draws the screen from the feature name.
+  const planned = extractTaskFit(researchMd)?.plannedFiles ?? [];
+  const currentScreenSection = formatCurrentScreenSection(await readCurrentScreen(planned));
   const outputs = await Promise.allSettled(
     ([1, 2, 3] as const).map((variant) =>
       generateOne(
@@ -112,6 +117,8 @@ async function generate(
           title: task.title,
           description: task.description ?? '',
           criteria: parseSpecArray(task.acceptanceCriteria),
+          constraints: parseSpecArray(task.constraints),
+          currentScreenSection,
           researchExcerpt: researchMd.slice(0, RESEARCH_CHARS),
           designDoc,
           variant,
@@ -237,6 +244,7 @@ export async function settleScreenMockFromResearch(
         title: true,
         description: true,
         acceptanceCriteria: true,
+        constraints: true,
         workflowStatus: true,
       },
     })) as MockTask | null;
@@ -276,6 +284,7 @@ export async function raiseScreenMockAfterAnswer(taskId: number): Promise<boolea
       title: true,
       description: true,
       acceptanceCriteria: true,
+      constraints: true,
       workflowStatus: true,
     },
   })) as MockTask | null;
