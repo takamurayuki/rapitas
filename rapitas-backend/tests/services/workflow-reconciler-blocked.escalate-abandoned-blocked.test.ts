@@ -137,6 +137,26 @@ describe('escalateAbandonedBlocked（受入基準5まわり・プレモーテム
     expect(call[2]).toBe('verify_no_convergence');
   });
 
+  test('classify blocked exclusion through workflow-reconciler-blocked reads the relocated cause constants (task 1953)', async () => {
+    // NOTE: the causes now live in blocked-task-causes.ts; the reconciler must still query by them.
+    const { VERIFY_NON_CONVERGENCE_CAUSE, VERIFICATION_UNVERIFIABLE_HOLD_CAUSE } =
+      await import('../../services/workflow/blocked-task-causes');
+    for (const [cause, reason] of [
+      [VERIFY_NON_CONVERGENCE_CAUSE, 'verify_no_convergence'],
+      [VERIFICATION_UNVERIFIABLE_HOLD_CAUSE, 'verification_unverifiable'],
+    ] as const) {
+      escalateBlockedTask.mockClear();
+      mockPrisma.task.findMany.mockResolvedValue([blockedTask({ id: 1953 })]);
+      mockPrisma.workflowTransition.count.mockImplementation((args: unknown) => {
+        const where = (args as { where: { cause: string } }).where;
+        return Promise.resolve(where.cause === cause ? 1 : 0);
+      });
+
+      expect(await escalateAbandonedBlocked(NOW)).toBe(1);
+      expect((escalateBlockedTask.mock.calls[0] as unknown[])[2]).toBe(reason);
+    }
+  });
+
   test('成功証拠のあるタスクはエスカレーションしない（是正パスの担当）', async () => {
     mockPrisma.task.findMany.mockResolvedValue([
       blockedTask({ workflowStatus: 'awaiting_question' }),
