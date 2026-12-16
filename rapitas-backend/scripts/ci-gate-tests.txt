@@ -500,6 +500,10 @@ services/agents/orchestrator/git-operations/pr/merge-failure-classify.test.ts
 services/agents/orchestrator/git-operations/pr/pr-merge-ops-failure.test.ts
 services/workflow/auto-merge-steps/conflict-union.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick-held-conflict.test.ts
+services/self-improvement/dependency-pr-fix-tasks.test.ts
+services/self-improvement/dependency-pr-fix-task-job.test.ts
+services/scheduling/backlog-scheduler.dependency-pr.test.ts
+services/self-improvement/repo-theme-selection.test.ts
 tests/services/verify-self-repair.rounds.test.ts
 tests/services/verify-rounds-count.test.ts
 tests/services/verify-rounds-question.test.ts
