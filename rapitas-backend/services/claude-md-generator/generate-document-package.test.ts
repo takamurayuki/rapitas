@@ -177,6 +177,18 @@ describe('generateDocumentPackage', () => {
       }
     });
 
+    it('keeps independent fixed scores for known documents', async () => {
+      // NOTE: The former fixed 65/85 came from an empty requirements document, which
+      // stage 1 now rejects as unreadable. 'R'/'D'/'A' carry three consistency
+      // errors (100 - 45), and the empty scaffold costs a further 20.
+      const full = await generateDocumentPackage(body, allow);
+      overrides = { scaffold: { scaffold: [] } };
+      const empty = await generateDocumentPackage(body, allow);
+
+      expect(full.score).toBe(55);
+      expect(empty.score).toBe(35);
+    });
+
     it('generateDocumentPackage does not default a missing AI score to 95', async () => {
       const result = await generateDocumentPackage(body, allow);
 
