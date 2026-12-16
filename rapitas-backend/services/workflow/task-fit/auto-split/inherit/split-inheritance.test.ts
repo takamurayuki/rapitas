@@ -235,3 +235,21 @@ describe('what each part inherits', () => {
     expect(exclusion.description(original, keep)).toBe(original);
   });
 });
+
+describe('childDescription includes the inherited boundary section', () => {
+  const table = '## 境界の表\n| 場合 | 結果 |\n| --- | --- |\n| A行 | a |\n| B行 | b |';
+
+  it('childDescription includes the inherited boundary section', () => {
+    const text = childDescription(7, 1, part('p1'), `本文\n\n${table}`, [], [2]);
+    expect(text).toContain('## 境界の表（元のタスク #7 から引き継ぎ）\n| 場合 | 結果 |');
+    const [own] = text.split('## 元のタスク #7');
+    expect(own).toContain('| B行 | b |');
+    expect(own).not.toContain('A行');
+  });
+
+  it('boundary table row 3: no table leaves output unchanged', () => {
+    const text = childDescription(7, 1, part('p1'), '本文', [], [1]);
+    expect(text).toBe(childDescription(7, 1, part('p1'), '本文', []));
+    expect(text).not.toContain('境界の表');
+  });
+});

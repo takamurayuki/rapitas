@@ -10,6 +10,8 @@ import { TASK_FIT_CAUSES, withDecisions } from '../task-fit-apply';
 import {
   childDescription,
   decisionText,
+  droppedBoundaryRows,
+  withBoundaryCriterion,
   parentExclusion,
   readFitDecisions,
   type ParentExclusion,
@@ -86,7 +88,15 @@ export async function writeSplitInTransaction(
       cause: TASK_FIT_CAUSES.splitApplied,
       phase: 'research',
       metadata: JSON.stringify(
-        splitRecord(opts, parts, before, followUpTaskIds, unassigned, excluded),
+        splitRecord(
+          opts,
+          parts,
+          before,
+          followUpTaskIds,
+          unassigned,
+          excluded,
+          current.description,
+        ),
       ),
     },
   });
@@ -151,7 +161,14 @@ export async function fileFollowUps(
       existing ??
       (await create({
         title: part.title,
-        description: childDescription(taskId, i + 1, part, task.description ?? '', decisions),
+        description: childDescription(
+          taskId,
+          i + 1,
+          part,
+          task.description ?? '',
+          decisions,
+          part.boundaryRows,
+        ),
         // With goals and criteria, intake derives nothing from the embedded
         // parent text, which would bring in the other parts' criteria (#1661).
         goals: [part.scope],
@@ -160,7 +177,7 @@ export async function fileFollowUps(
         projectId: task.projectId ?? undefined,
         constraints: constraints.length > 0 ? constraints : undefined,
         outOfScope: outOfScope.length > 0 ? outOfScope : undefined,
-        acceptanceCriteria: part.acceptanceCriteria,
+        acceptanceCriteria: withBoundaryCriterion(part.acceptanceCriteria, task.description, part),
       }));
     if (!filed) throw new Error(`could not file part ${i + 2}`);
     followUps.push(filed.id);
@@ -265,6 +282,7 @@ export function splitRecord(
   followUps: number[],
   unassigned: string[],
   excludedDecisions: ParentExclusion['excluded'],
+  parentDescription?: string | null,
 ) {
   return {
     stage: opts.stage ?? 'research',
@@ -276,5 +294,6 @@ export function splitRecord(
     unassignedCriteria: unassigned,
     excludedDecisions,
     droppedDependencies: opts.droppedDependencies ?? [],
+    droppedBoundaryRows: droppedBoundaryRows(parentDescription, parts.slice(1)),
   };
 }
