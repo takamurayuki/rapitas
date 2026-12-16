@@ -190,7 +190,7 @@ export async function runDelegationPass(
     stored.filter((s) => s.row.state === 'pending').map((s) => [s.row.key, s]),
   );
   const waiting = await extra.task.findMany({
-    where: { workflowStatus: 'awaiting_question' },
+    where: { workflowStatus: 'awaiting_question', status: { notIn: ['done', 'cancelled'] } },
     select: { id: true, themeId: true, updatedAt: true, autoRunExcluded: true },
     orderBy: { id: 'asc' },
   });

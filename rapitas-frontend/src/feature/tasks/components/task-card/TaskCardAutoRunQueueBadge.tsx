@@ -93,7 +93,8 @@ export default function TaskCardAutoRunQueueBadge({
     // NOTE: A task that waits for an answer or an approval already reads as waiting
     // (amber card, see useTaskCard); a 「次に着手」 badge beside it, often with
     // 「理由不明」, only added noise (user decision, 2026-12-08).
-    const awaitingAnswer = task.workflowStatus === 'awaiting_question' && task.status !== 'done';
+    const awaitingAnswer =
+      task.workflowStatus === 'awaiting_question' && !['done', 'cancelled'].includes(task.status);
     if (awaitingAnswer || reason?.kind === 'awaiting_approval') return null;
     return <TaskCardNextUpWaitBadge reason={reason} />;
   }

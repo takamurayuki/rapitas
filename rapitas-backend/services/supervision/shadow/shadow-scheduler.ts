@@ -157,7 +157,7 @@ export async function runShadowPass(db: ShadowDb, deps: ShadowPassDeps = {}): Pr
   }
 
   const waiting = await db.task.findMany({
-    where: { workflowStatus: 'awaiting_question' },
+    where: { workflowStatus: 'awaiting_question', status: { notIn: ['done', 'cancelled'] } },
     select: { id: true, workflowStatus: true, themeId: true },
     orderBy: { id: 'asc' },
   });
