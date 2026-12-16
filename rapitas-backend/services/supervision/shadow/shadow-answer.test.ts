@@ -24,7 +24,6 @@ import {
   tr,
   version,
 } from '../answer-records/answer-record.fixture';
-
 const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop, fatal: noop };
 mock.module('../../../config/logger', () => ({
@@ -77,7 +76,9 @@ const prompts: string[] = [];
 const chooser = mock(async ({ prompt }: { systemPrompt: string; prompt: string }) => {
   prompts.push(prompt);
   const key = prompt.includes('K-1') ? 'A' : 'B';
-  return JSON.stringify({ selections: [{ questionId: 'Q1', selectedKey: key, reason: 'r' }] });
+  const sel = { questionId: 'Q1', selectedKey: key, reason: 'r' };
+  const src = { kind: 'question', quote: '本文' };
+  return JSON.stringify({ selections: [key === 'B' ? { ...sel, source: src } : sel] });
 });
 const lessonsReader = async () => ({ status: 'ok' as const, text: '教訓', headings: [] });
 const deps = (s: number) => ({ chooser, lessonsReader, now: at(s) });
