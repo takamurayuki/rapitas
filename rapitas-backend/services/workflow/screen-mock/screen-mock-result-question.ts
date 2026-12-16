@@ -119,11 +119,11 @@ export async function latestResultRow(taskId: number) {
   });
 }
 
-async function hold(taskId: number, title: string) {
+async function hold(taskId: number, title: string, status: string) {
   await writeTransitionStrict({
     taskId,
-    fromStatus: 'verify_done',
-    toStatus: 'verify_done',
+    fromStatus: status,
+    toStatus: status,
     actor: 'system',
     cause: SCREEN_MOCK_CAUSES.resultCaptureMissing,
     metadata: { screenshotPath: RESULT_SCREENSHOT_PATH },
@@ -140,7 +140,9 @@ async function hold(taskId: number, title: string) {
 /**
  * Decide, before the PR is made, whether the person must check the finished screen.
  *
- * @param input - Task and the pipeline inputs kept for the answer / タスクと回答後の再開に要る入力
+ * @param input - Task and the pipeline inputs kept for the answer; `fromStatus` is the status the
+ *   task must be at for the question to be raised (default `verify_done`, the HTTP path; the CLI
+ *   epilogue passes its live status) / タスクと回答後の再開に要る入力。`fromStatus` は質問を出せる元の状態
  * @returns `pass` for a task with no chosen mock or one already confirmed; `asked` when the
  *   question is open or was just raised; `held` when no screenshot was taken / 判定
  */
@@ -148,8 +150,10 @@ export async function gateScreenMockResult(input: {
   taskId: number;
   completionReceipt?: CompletionReviewReceipt;
   preferredBaseBranchForVerify?: string | null;
+  fromStatus?: string;
 }): Promise<ResultGate> {
   const { taskId } = input;
+  const fromStatus = input.fromStatus ?? 'verify_done';
   const mock = await readChosenMock(taskId);
   if (!mock) return 'pass';
   return withRoundLock(taskId, async () => {
@@ -170,7 +174,7 @@ export async function gateScreenMockResult(input: {
     });
     const title = task?.title ?? '';
     if (!(await hasResultScreenshot(await worktreeOf(taskId)))) {
-      await hold(taskId, title);
+      await hold(taskId, title, fromStatus);
       return 'held';
     }
     const round =
@@ -178,7 +182,7 @@ export async function gateScreenMockResult(input: {
         where: { taskId, cause: SCREEN_MOCK_CAUSES.resultQuestion },
       })) + 1;
     const claimed = await prisma.task.updateMany({
-      where: { id: taskId, workflowStatus: 'verify_done' },
+      where: { id: taskId, workflowStatus: fromStatus },
       data: { workflowStatus: 'awaiting_question', updatedAt: new Date() },
     });
     // A superseded question may still have the task at awaiting_question: that is already claimed.
@@ -190,7 +194,7 @@ export async function gateScreenMockResult(input: {
       await writeWorkflowFile(taskId, 'question', buildResultQuestion(round, title, mock.summary));
       await writeTransitionStrict({
         taskId,
-        fromStatus: 'verify_done',
+        fromStatus,
         toStatus: 'awaiting_question',
         actor: 'system',
         cause: SCREEN_MOCK_CAUSES.resultQuestion,
@@ -209,7 +213,7 @@ export async function gateScreenMockResult(input: {
     } catch (err) {
       await prisma.task.updateMany({
         where: { id: taskId, workflowStatus: 'awaiting_question' },
-        data: { workflowStatus: 'verify_done', updatedAt: new Date() },
+        data: { workflowStatus: fromStatus, updatedAt: new Date() },
       });
       throw err;
     }

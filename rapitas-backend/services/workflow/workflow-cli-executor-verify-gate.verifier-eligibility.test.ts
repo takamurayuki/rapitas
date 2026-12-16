@@ -41,6 +41,11 @@ mock.module('./requirement-replan-commit', () => ({
 mock.module('../../config', () => ({ prisma: { task: { update: async () => ({}) } } }));
 mock.module('./transition-recorder', () => ({ recordTransition: async () => undefined }));
 mock.module('./workflow-file-utils', () => ({ readWorkflowFile: async () => '# verify' }));
+// Task 1954: the finished-screen gate is pinned in workflow-cli-executor-verify-gate.screen-mock.test.ts;
+// here it owes no check, and the real one would read the minimal prisma double above.
+mock.module('./workflow-cli-executor-screen-mock-gate', () => ({
+  gateScreenMockBeforeCliPr: async () => null,
+}));
 mock.module('./completion-gate', () => ({
   evaluateCompletionGate: async () => ({ allow: true, reason: 'real diff' }),
 }));
