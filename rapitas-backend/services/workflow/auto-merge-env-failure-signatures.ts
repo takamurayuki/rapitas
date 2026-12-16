@@ -51,8 +51,68 @@ const APT_INSTALL_TIMEOUT: EnvFailureSignature = {
   },
 };
 
+/**
+ * `bun install --frozen-lockfile` failing to unpack a package tarball (PR
+ * #2122, 2026-12-16): a registry/network flake, not a lockfile problem. Scoped
+ * to the Backend step by decision; Frontend/Desktop use pnpm, whose messages
+ * differ. A lockfile-drift error in the same step is the PR's own fault and
+ * must not match.
+ */
+const FROZEN_INSTALL_TARBALL_EXTRACT: EnvFailureSignature = {
+  id: 'frozen-install-tarball-extract',
+  // NOTE: the dash in the step name is an em dash (U+2014), as in test-lint.yml.
+  matches: (log) =>
+    linesOfStep(log, 'Backend \u2014 frozen install').some((l) =>
+      l.includes('error: Fail extracting tarball'),
+    ),
+};
+
+const IDLE_TEST_NAME = 'a command that keeps printing is not stopped by the idle limit';
+
+/**
+ * The root-script idle test failing alone on the Windows runner (PR #2114,
+ * 2026-12-16): it depends on wall-clock timing and flakes on slow machines.
+ * Only a run where exactly one test failed AND it is that test counts; the
+ * count is read from `ℹ fail N` (spec) or `# fail N` (TAP). If either cannot
+ * be read the signature does not match, so the failure goes to ci_repair.
+ * NOTE: renaming the test disables this signature (safe side: ci_repair).
+ */
+const ROOT_SCRIPT_IDLE_TEST_FLAKE: EnvFailureSignature = {
+  id: 'root-script-idle-test-flake',
+  matches: (log) => {
+    // Exact Windows step: a Linux/macOS step or the bare name must not match.
+    const lines = linesOfStep(log, 'Test the root script tools (Windows)').map((l) =>
+      l.replace(/^\S+\s/, '').trim(),
+    );
+    const failing: string[] = [];
+    const counts: string[] = [];
+    for (const l of lines) {
+      const f = /^(?:\u2716 |not ok \d+ - )(.+)$/.exec(l);
+      // "failing tests:" is the spec reporter's summary header, not a test.
+      if (f && f[1] !== 'failing tests:') {
+        failing.push(f[1].replace(/\s*\(\d+(?:\.\d+)?ms\)$/, ''));
+      }
+      const c = /^(?:\u2139|#) fail (\d+)$/.exec(l);
+      if (c) counts.push(c[1]);
+    }
+    // Every reported failure must be exactly the idle test and every fail
+    // count must be 1: a second run or another failing test means a real
+    // problem, so anything unreadable or mixed falls through to ci_repair.
+    return (
+      failing.length > 0 &&
+      failing.every((n) => n === IDLE_TEST_NAME) &&
+      counts.length > 0 &&
+      counts.every((n) => n === '1')
+    );
+  },
+};
+
 /** Known environmental failure signatures; extend by appending. */
-export const ENV_FAILURE_SIGNATURES: EnvFailureSignature[] = [APT_INSTALL_TIMEOUT];
+export const ENV_FAILURE_SIGNATURES: EnvFailureSignature[] = [
+  APT_INSTALL_TIMEOUT,
+  FROZEN_INSTALL_TARBALL_EXTRACT,
+  ROOT_SCRIPT_IDLE_TEST_FLAKE,
+];
 
 /**
  * Find the first known signature that the log matches.

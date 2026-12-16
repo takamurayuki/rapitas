@@ -39,21 +39,30 @@ let sendDelayMs = 0;
 let sendError: Error | null = null;
 let activeSends = 0;
 let maxActiveSends = 0;
+let capMs = 10;
+/** When set, a send ends only when the test releases it — never by the clock. */
+let sendGate: Promise<void> | null = null;
+/** Every send started, so a test can wait for the late ones before the next test begins. */
+let sends: Array<Promise<unknown>> = [];
 mock.module('../../../../utils/ai-client', () => ({
   getAuxAiMode: () => 'cli',
-  sendAIMessage: async () => {
-    activeSends += 1;
-    maxActiveSends = Math.max(maxActiveSends, activeSends);
-    try {
-      await new Promise((r) => setTimeout(r, sendDelayMs));
-      if (sendError) throw sendError;
-      return { content: '[]' };
-    } finally {
-      activeSends -= 1;
-    }
+  sendAIMessage: () => {
+    const send = (async () => {
+      activeSends += 1;
+      maxActiveSends = Math.max(maxActiveSends, activeSends);
+      try {
+        await (sendGate ?? new Promise((r) => setTimeout(r, sendDelayMs)));
+        if (sendError) throw sendError;
+        return { content: '[]' };
+      } finally {
+        activeSends -= 1;
+      }
+    })();
+    sends.push(send);
+    return send;
   },
 }));
-mock.module('../juror-call', () => ({ jurorTimeoutMs: () => 10 }));
+mock.module('../juror-call', () => ({ jurorTimeoutMs: () => capMs }));
 mock.module('../../../../config/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }));
@@ -280,23 +289,40 @@ describe('the real model call', () => {
     activeSends = 0;
     maxActiveSends = 0;
     sendError = null;
+    capMs = 10;
+    sendGate = null;
+    sends = [];
     useRealAsk();
   });
+  // The module keeps the last call until it ends; a late one must not reach the next test.
+  afterEach(async () => {
+    await Promise.allSettled(sends);
+    await new Promise((r) => setTimeout(r, 0));
+  });
 
+  // NOTE: The late call is held by a gate, not a delay. With an 80ms delay against three 10ms
+  // caps, a slow runner let the call end before the third seat and the test failed (PR #2139).
   test('a timed-out call never overlaps the next seat', async () => {
-    sendDelayMs = 80;
-    await run();
-    expect(maxActiveSends).toBe(1);
-    expect(records.map((r) => [r.seat, r.outcome, r.reason])).toEqual([
-      ['logic', 'failed', 'timeout'],
-      ['tests', 'failed', 'previous-call-still-running'],
-      ['failure', 'failed', 'previous-call-still-running'],
-    ]);
-    await new Promise((r) => setTimeout(r, 100));
+    let release = () => {};
+    sendGate = new Promise<void>((r) => (release = r));
+    try {
+      await run();
+      expect(maxActiveSends).toBe(1);
+      expect(records.map((r) => [r.seat, r.outcome, r.reason])).toEqual([
+        ['logic', 'failed', 'timeout'],
+        ['tests', 'failed', 'previous-call-still-running'],
+        ['failure', 'failed', 'previous-call-still-running'],
+      ]);
+    } finally {
+      // Released on failure too: afterEach waits for every send.
+      release();
+    }
   });
 
   test('the next seat runs once the late call has ended within one more cap', async () => {
-    sendDelayMs = 15;
+    // The call must end between one cap and two: 50ms of slack on each side.
+    capMs = 100;
+    sendDelayMs = 150;
     await run();
     expect(maxActiveSends).toBe(1);
     expect(records[0]).toMatchObject({ outcome: 'failed', reason: 'timeout' });
