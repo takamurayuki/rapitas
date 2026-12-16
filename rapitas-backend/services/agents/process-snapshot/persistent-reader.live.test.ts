@@ -4,7 +4,7 @@
  * Task 1682: on a real Windows machine, the persistent reader returns the same
  * rows as the one-shot PowerShell reads (pid, ppid, birth, exe, cmd, CPU time,
  * memory, port listeners), and it exits by itself when stdin closes or its
- * owner exits. Children started here end by themselves (20 s, 1.5 s).
+ * owner exits. Children started here end by themselves (60 s, 1.5 s).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawn, execFile, type ChildProcess } from 'child_process';
@@ -53,7 +53,9 @@ const keysOf = (rows: ResourceSnapshotEntry[]) =>
 describe.skipIf(!WIN)('persistent reader on a real machine', () => {
   beforeAll(async () => {
     reader.resetPersistentReader();
-    target = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)', 'テスト引数'], {
+    // NOTE: The target must outlive every test in this file. On a loaded host the earlier reads take
+    // over 25 s, so the old 20 s lifetime ended it before the cpu test and its row was missing (task 1912).
+    target = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', 'テスト引数'], {
       stdio: 'ignore',
       windowsHide: true,
     });

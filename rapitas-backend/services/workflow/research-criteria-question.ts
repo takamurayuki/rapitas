@@ -22,6 +22,10 @@ const KIND_JA: Record<string, string> = {
   insufficient: '満たしてもゴールに届かない',
   ambiguous: '読み方が割れる',
   unrelated: 'このタスクと関係がない',
+  open_ended: '確かめる場面が列挙されていない',
+  prior_artifact: '前の段階の成果物だけを置き場所にしている',
+  unobtainable_evidence: '手に入るか分からない記録を求めている',
+  independent_limits: '関係する上限を別々の数字で決めている',
 };
 
 /** Finding kinds that mean the criterion does not say what the person wants. */

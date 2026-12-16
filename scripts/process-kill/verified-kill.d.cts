@@ -219,6 +219,8 @@ export function spawnIdentity(childOrPid: object | number): ExactIdentity | null
 export function spawnRecordForPid(
   pid: number,
 ): (SpawnRecord & { promise: Promise<ExactIdentity | null> | null }) | null;
+export const READ_ASYNC_TIMEOUT_MS: number;
+export const READ_BATCH_MS: number;
 export function readIdentityBatched(
   pid: number,
   deps?: { readTable?: KillDeps['readTable'] },
