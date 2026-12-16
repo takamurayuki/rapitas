@@ -5,7 +5,7 @@
  * Real-Chromium regression tests for the screen-mock viewer: the real component is bundled with
  * esbuild and driven with real clicks and real Tab / Escape key presses, which jsdom cannot do.
  * NOTE: never skips silently. If Chromium, playwright-core or the bundler cannot be prepared the
- * suite FAILS with the reason; the only opt-out is RAPITAS_SKIP_BROWSER_TESTS=1, which shows the
+ * suite FAILS with the reason; the only opt-outs are RAPITAS_SKIP_BROWSER_TESTS=1 and GitHub Actions (no Chromium there), which show the
  * tests as skipped (not passed).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -134,7 +134,10 @@ async function prepareBrowser(steps: BrowserSteps): Promise<{ browser: Browser; 
   }
 }
 
-const SKIP_BROWSER = process.env.RAPITAS_SKIP_BROWSER_TESTS === '1';
+// NOTE: the GitHub 'Check Frontend' job installs only frontend deps (no backend playwright-core, no
+// Chromium), so the real-browser suite is shown as skipped there. Locally it still fails when unavailable.
+const SKIP_BROWSER =
+  process.env.RAPITAS_SKIP_BROWSER_TESTS === '1' || process.env.GITHUB_ACTIONS === 'true';
 
 describe('prepareBrowser failure table', () => {
   const ok = { chromium: { launch: async () => ({ close: async () => undefined }) } };
