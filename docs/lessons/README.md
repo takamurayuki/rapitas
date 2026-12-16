@@ -14,6 +14,7 @@ nothing tell us", and each entry ends in a check that would have caught it.
 | [measurement-discipline.md](measurement-discipline.md)       | Numbers reported before they were measured, and how each was wrong                          |
 | [dev-loop-hazards.md](dev-loop-hazards.md)                   | Environment traps: stale primary checkout, shell encoding, PowerShell, route prefixes       |
 | [task-criteria-writing.md](task-criteria-writing.md)         | Acceptance criteria that let a wrong implementation pass or kept a right one from finishing |
+| [operational-facts.md](operational-facts.md)                 | How tasks actually run, for drafts that chose the option that only looked safe              |
 
 ---
 

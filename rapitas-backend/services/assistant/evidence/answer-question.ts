@@ -25,6 +25,7 @@ import {
   type ChoiceSelection,
   type InvalidChoice,
 } from './choice-format';
+import type { ShadowGuard } from './recommendation-guard';
 import { EVIDENCE_NONE_TEXT, toEvidenceView, wrapEvidenceForPrompt } from './evidence-render';
 import type { DecisionTarget, EvidenceBundle } from './evidence-types';
 import {
@@ -57,6 +58,8 @@ export interface AnswerQuestionInput {
   chooser?: AnswerChooser;
   lessonsReader?: LessonsReader;
   now?: Date;
+  /** Shadow drafts only: adds the departure procedure to the instruction; absent leaves it unchanged. */
+  shadowGuard?: ShadowGuard;
 }
 
 /** Outcome of one ラピ answer. */
@@ -234,7 +237,7 @@ export async function answerQuestionWithEvidence(input: AnswerQuestionInput): Pr
   let raw: string;
   try {
     raw = await (input.chooser ?? defaultChooser)({
-      systemPrompt: buildSystemPrompt(block),
+      systemPrompt: buildSystemPrompt(block, input.shadowGuard),
       prompt,
     });
   } catch (err) {

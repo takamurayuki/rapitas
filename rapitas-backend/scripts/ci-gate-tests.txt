@@ -525,3 +525,5 @@ services/task/task-status-write.cancelled-question.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-cancelled.test.ts
 services/system/startup-backfills.cancelled-question.test.ts
 services/system/startup-warmup.cancelled-question.test.ts
+services/assistant/evidence/recommendation-guard.test.ts
+services/assistant/operational-facts-source.test.ts
