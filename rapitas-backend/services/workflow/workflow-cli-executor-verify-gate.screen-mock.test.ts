@@ -141,6 +141,16 @@ describe('resolveVerifyPhaseStatus — screen-mock result gate', () => {
     expect(autoCommit).toHaveBeenCalledTimes(0);
   });
 
+  it('a failed read of the records blocks publish and leaves the status alone', async () => {
+    shoot();
+    db.prisma.workflowTransition.findFirst = async () => {
+      throw new Error('db down');
+    };
+    await expect(resolveVerifyPhaseStatus(input())).rejects.toThrow('db down');
+    expect(autoCommit).toHaveBeenCalledTimes(0);
+    expect(db.state.task.workflowStatus).toBe('in_progress');
+  });
+
   it('open question is not asked twice', async () => {
     shoot();
     await resolveVerifyPhaseStatus(input());
