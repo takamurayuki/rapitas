@@ -6,7 +6,7 @@
  * a hard-coded key name fails here (a mocked useTranslations could not tell).
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { WorkflowQuestionContent } from './WorkflowQuestionContent';
 import jaCatalog from '../../../../messages/ja.json';
@@ -71,30 +71,27 @@ function renderLocalized(locale: 'ja' | 'en', content: string) {
 }
 
 const ready = () => act(async () => {});
-// The chooser opens on one mock shown large; the three-up list is one "back" away.
-const toList = () => fireEvent.click(screen.getByTestId('screen-mock-viewer-back'));
 
 describe('screen-mock chooser translations (real next-intl)', () => {
   it('shows the Japanese catalog text through the production component', async () => {
     const { container } = renderLocalized('ja', question());
     await ready();
-    toList();
-    expect(screen.getByText('どれも違う')).toBeTruthy();
     expect(screen.getByText('案2')).toBeTruthy();
-    expect(screen.getByTestId('screen-mock-submit').textContent).toBe('この案で進む');
+    expect(screen.getByTestId('screen-mock-viewer-select').textContent).toBe('この案を選ぶ');
     expect(container.querySelector('iframe')?.getAttribute('title')).toBe('案1のモック');
-    fireEvent.click(screen.getByTestId('screen-mock-choice-none'));
-    expect(screen.getByText('理由を書くと送信できます')).toBeTruthy();
-    expect(screen.getByTestId('screen-mock-submit').textContent).toBe('理由を送って作り直す');
+    expect(screen.getByTestId('screen-mock-viewer-reject').textContent).toBe(
+      '理由を送って作り直す',
+    );
   });
 
   it('shows the English catalog text through the production component', async () => {
     renderLocalized('en', question());
     await ready();
-    toList();
-    expect(screen.getByText('None of these')).toBeTruthy();
     expect(screen.getByText('Option 3')).toBeTruthy();
-    expect(screen.getByTestId('screen-mock-submit').textContent).toBe('Proceed with this option');
+    expect(screen.getByTestId('screen-mock-viewer-select').textContent).toBe('Choose this option');
+    expect(screen.getByTestId('screen-mock-viewer-reject').textContent).toBe(
+      'Send the reason and regenerate',
+    );
   });
 
   it.each(['ja', 'en'] as const)('shows the blocked message from the %s catalog', (locale) => {

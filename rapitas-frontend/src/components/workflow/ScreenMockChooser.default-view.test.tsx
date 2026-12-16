@@ -1,8 +1,9 @@
 /**
  * ScreenMockChooser.default-view.test
  *
- * Pins what a person sees first: one mock shown large (the three-up list squeezes
- * each mock too narrow to judge), without the key-hint line, and without taking focus.
+ * Pins what a person sees: one mock shown large (the three-up list squeezed each mock
+ * too narrow to judge and was removed), without the key-hint line, without taking focus,
+ * and the reason field that asks for a redo.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -61,8 +62,6 @@ describe('ScreenMockChooser default view', () => {
     expect(row.className).toContain('justify-end');
   });
 
-  // NOTE: Replaces the test that went back to the list — the person asked that the large
-  // view offer no way back to the three-up list (2026-12-17).
   it('offers no way back to the three-up list: no back button, and Escape stays', async () => {
     await setup();
     expect(screen.queryByTestId('screen-mock-viewer-back')).toBeNull();

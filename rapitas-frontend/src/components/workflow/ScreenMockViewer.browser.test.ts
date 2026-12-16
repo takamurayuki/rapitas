@@ -3,7 +3,7 @@
  * ScreenMockViewer.browser.test
  *
  * Real-Chromium regression tests for the screen-mock viewer: the real component is bundled with
- * esbuild and driven with real clicks and real Tab / Escape key presses, which jsdom cannot do.
+ * esbuild and driven with real clicks and real Tab / arrow key presses, which jsdom cannot do.
  * NOTE: never skips silently. If Chromium, playwright-core or the bundler cannot be prepared the
  * suite FAILS with the reason; the only opt-outs are RAPITAS_SKIP_BROWSER_TESTS=1 and GitHub Actions (no Chromium there), which show the
  * tests as skipped (not passed).
@@ -73,7 +73,7 @@ async function buildBundle(): Promise<string> {
         + '</body>' }));
     window.__sent = [];
     createRoot(document.getElementById('root')).render(
-      <ScreenMockChooser questionId="screen-mock-r1" mocks={mocks} submitting={false} startInList
+      <ScreenMockChooser questionId="screen-mock-r1" mocks={mocks} submitting={false}
         onSubmit={(a, s) => window.__sent.push([a, s])} />);
   `;
   const result = await esbuild.build({
@@ -211,21 +211,21 @@ async function openPage(): Promise<Page> {
 }
 
 describe.skipIf(SKIP_BROWSER)('ScreenMockViewer in a real browser', () => {
-  it('Escape returns to the three mocks after clicking the mock', async () => {
+  // NOTE: Replaces the test of Escape returning to the three-up list, which was removed
+  // (user request, 2026-12-17): there is one frame, and Escape leaves it in place.
+  it('shows one frame, and Escape after clicking the mock leaves the viewer in place', async () => {
     const page = await openPage();
-    await page.click(TID('screen-mock-open-mock-2'));
-    await page.waitForSelector(TID('screen-mock-viewer'));
-    // Real click in the middle of the mock area (the iframe), then Esc.
+    await page.click(TID('screen-mock-viewer-tab-mock-2'));
     await page.click(TID('screen-mock-viewer-scroll'), { position: { x: 60, y: 40 } });
     await page.keyboard.press('Escape');
-    expect(await page.locator(TID('screen-mock-viewer')).count()).toBe(0);
-    expect(await page.locator('iframe').count()).toBe(3);
-    expect(await page.evaluate(ACTIVE)).toBe('screen-mock-open-mock-2');
+    expect(await page.locator(TID('screen-mock-viewer')).count()).toBe(1);
+    expect(await page.locator('iframe').count()).toBe(1);
+    expect(await page.locator(TID('screen-mock-open-mock-2')).count()).toBe(0);
   }, 60_000);
 
   it('Tab never enters the iframe and reaches the choose button, Enter sends once', async () => {
     const page = await openPage();
-    await page.click(TID('screen-mock-open-mock-3'));
+    await page.click(TID('screen-mock-viewer-tab-mock-3'));
     await page.waitForSelector(TID('screen-mock-viewer'));
     const seen: unknown[] = [];
     for (let i = 0; i < 12; i++) {
@@ -245,7 +245,7 @@ describe.skipIf(SKIP_BROWSER)('ScreenMockViewer in a real browser', () => {
 
   it('arrow keys switch mocks after clicking the mock', async () => {
     const page = await openPage();
-    await page.click(TID('screen-mock-open-mock-1'));
+    await page.click(TID('screen-mock-viewer-tab-mock-1'));
     await page.waitForSelector(TID('screen-mock-viewer'));
     await page.click(TID('screen-mock-viewer-scroll'), { position: { x: 60, y: 40 } });
     await page.keyboard.press('ArrowRight');
@@ -267,7 +267,7 @@ describe.skipIf(SKIP_BROWSER)('ScreenMockViewer in a real browser', () => {
     'the end of a $spacer px mock ($id) can be reached and is on screen',
     async ({ id, needsScroll }) => {
       const page = await openPage();
-      await page.click(TID(`screen-mock-open-${id}`));
+      await page.click(TID(`screen-mock-viewer-tab-${id}`));
       await page.waitForSelector(TID('screen-mock-viewer'));
       const BOX = '[data-testid="screen-mock-viewer-scroll"]';
       // End button must be inside the scroll box AND inside the browser viewport.
@@ -320,7 +320,7 @@ describe.skipIf(SKIP_BROWSER)('ScreenMockViewer in a real browser', () => {
     'the frame of $id ends where the mock ends, however far the box is scrolled',
     async ({ id, min, max }) => {
       const page = await openPage();
-      await page.click(TID(`screen-mock-open-${id}`));
+      await page.click(TID(`screen-mock-viewer-tab-${id}`));
       await page.waitForSelector(TID('screen-mock-viewer'));
       const height = async () =>
         (await page.evaluate(

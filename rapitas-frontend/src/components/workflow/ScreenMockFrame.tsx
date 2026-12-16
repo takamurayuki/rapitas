@@ -10,9 +10,6 @@
 import { useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { buildMockFrameDoc, readMockHeight } from './screen-mock-frame-doc';
 
-/** sandbox="" blocks scripts, forms and same-origin access: used by the three-up list. */
-export const MOCK_SANDBOX = '';
-
 /**
  * Sandbox of the large frame. NOTE: `allow-scripts` alone — the document keeps an opaque origin,
  * so it cannot read the page, its storage or its cookies. Never add `allow-same-origin`: with
