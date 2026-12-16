@@ -31,6 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const vk = require('./process-kill/verified-kill.cjs');
+const { shouldStopForIdle, idleTickMs } = require('./run-checked/idle.cjs');
 
 const {
   parseArgs,
@@ -209,18 +210,20 @@ function main() {
   };
   const idleTimer =
     opts.idleTimeoutMs > 0
-      ? setInterval(
-          () => {
-            if (timedOut || idledOut || Date.now() - lastOutputAt < opts.idleTimeoutMs) return;
-            idledOut = true;
-            const line = `[RUN-CHECKED] no output for ${opts.idleTimeoutMs}ms — stopping the command
+      ? setInterval(() => {
+          if (
+            timedOut ||
+            idledOut ||
+            !shouldStopForIdle(Date.now(), lastOutputAt, opts.idleTimeoutMs)
+          )
+            return;
+          idledOut = true;
+          const line = `[RUN-CHECKED] no output for ${opts.idleTimeoutMs}ms — stopping the command
 `;
-            write(line);
-            process.stdout.write(line);
-            void stopChild();
-          },
-          Math.min(1000, Math.max(50, Math.floor(opts.idleTimeoutMs / 4))),
-        )
+          write(line);
+          process.stdout.write(line);
+          void stopChild();
+        }, idleTickMs(opts.idleTimeoutMs))
       : null;
   const timeoutTimer =
     opts.timeoutMs > 0
