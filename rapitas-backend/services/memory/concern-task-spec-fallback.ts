@@ -12,6 +12,7 @@
  * of the 269 open concerns came from an origin with no template.
  */
 import type { ConcernTaskSpec } from './concern-task-spec';
+import { isCoverageTestFile } from '../agents/verification/coverage-test-files';
 
 /** Origins a person files from; the fallback never speaks for them. */
 const HUMAN_SOURCES = new Set(['user']);
@@ -26,19 +27,42 @@ const NO_FIX_NEEDED =
 const NARROW_TESTS =
   '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る' +
   '（ディレクトリ全体やスイート全体は実行しない）';
+/** Most test files named in the criteria; a longer list is noise. */
+const MAX_LISTED_TESTS = 5;
+
+/**
+ * The test files named in a failing-test concern's location.
+ *
+ * NOTE: location is `path:line(:col)` and may list several; a non-test value
+ * (a CI workflow name) is skipped so the criterion is never unsatisfiable.
+ */
+function testPathsIn(location: string | null | undefined): string[] {
+  if (!location) return [];
+  const paths: string[] = [];
+  for (const token of location.split(/[\s,;]+/)) {
+    const path = token.replace(/(:\d+){1,2}$/, '');
+    if (path && isCoverageTestFile(path) && !paths.includes(path)) paths.push(path);
+  }
+  return paths.slice(0, MAX_LISTED_TESTS);
+}
+
 const FILE_SIZE = '製品のコードは1ファイル300行、テストは500行まで。超えるなら分割する';
 
-function failingTestSpec(): ConcernTaskSpec {
+function failingTestSpec(location?: string | null): ConcernTaskSpec {
   return {
     goals: ['報告された失敗テストを、原因ごとに分けて直す。赤が見えないまま残らないようにする'],
     constraints: [
-      '失敗しているテストを消したり skip にしたりして緑にしない。' +
+      '失敗しているテストを消したり skip にしたり、実行から除外したりして緑にしない。' +
+        '期待値の削除や、上限時間の延長だけで通すこともしない（テストを弱めて通さない）。' +
         'テスト側が古い場合だけ、その根拠を verify.md に書いてテストを直す',
       '手元で再現しないテストを推測で直さない',
       '既存の挙動・出力を変えない',
       FILE_SIZE,
     ],
     acceptanceCriteria: [
+      ...testPathsIn(location).map(
+        (p) => `\`${p}\` が通る（単体で実行して通る。ディレクトリ全体やスイート全体は実行しない）`,
+      ),
       '報告された失敗テストを、テスト名ごとに「製品の欠陥」「テストが古い」「環境依存」「現在は通る」に分けて verify.md に表で書く',
       '直した各テストファイルを単体で実行して通る（ディレクトリ全体やスイート全体は実行しない）',
       '手元で再現しないテストは、再現しなかったことと実行したコマンドを verify.md に書く',
@@ -71,11 +95,13 @@ function generalSpec(): ConcernTaskSpec {
  * The spec for a concern whose origin has no template of its own.
  *
  * @param source - The concern's origin label. / 懸念の出所ラベル
+ * @param location - The concern's location; test files in it become criteria. / 懸念の場所
  * @returns The spec, or null for a missing origin or one a person files from. / 仕様、無ければ null
  */
 export function fallbackSpecForConcernSource(
   source: string | null | undefined,
+  location?: string | null,
 ): ConcernTaskSpec | null {
   if (!source || HUMAN_SOURCES.has(source)) return null;
-  return FAILING_TEST_SOURCES.has(source) ? failingTestSpec() : generalSpec();
+  return FAILING_TEST_SOURCES.has(source) ? failingTestSpec(location) : generalSpec();
 }
