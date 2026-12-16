@@ -514,6 +514,7 @@ tests/services/verify-rounds-auto-adopt.test.ts
 services/claude-md-generator/spec-score.test.ts
 tests/services/blocked-task-causes.test.ts
 services/memory/concern-backlog-spec-seed.test.ts
+services/memory/concern-backlog-split.test.ts
 routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.test.ts
 
 services/claude-md-generator/generate-document-package-stages.test.ts
