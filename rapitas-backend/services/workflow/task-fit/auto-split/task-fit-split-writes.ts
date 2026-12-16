@@ -1,6 +1,7 @@
 /** 分割の起票、依存と親の更新を通常の分割と専用回答で共有する。 */
 
 import type { Prisma } from '../../../../generated/prisma-postgres';
+import { DEFAULT_SPLIT_CONSTRAINTS } from '../../../memory/idea-task-spec';
 import { parseSpecArray } from '../../../intake/spec-quality-checker';
 import { writeTaskCriteria, type CriteriaWriteDb } from '../../../task/task-criteria-write';
 import type { CreateTaskInput } from '../../../task/task-mutations';
@@ -175,7 +176,7 @@ export async function fileFollowUps(
         themeId: task.themeId ?? undefined,
         priority: task.priority ?? undefined,
         projectId: task.projectId ?? undefined,
-        constraints: constraints.length > 0 ? constraints : undefined,
+        constraints: constraints.length > 0 ? constraints : DEFAULT_SPLIT_CONSTRAINTS,
         outOfScope: outOfScope.length > 0 ? outOfScope : undefined,
         acceptanceCriteria: withBoundaryCriterion(part.acceptanceCriteria, task.description, part),
       }));

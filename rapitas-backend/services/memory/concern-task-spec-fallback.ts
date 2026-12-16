@@ -21,10 +21,10 @@ const FAILING_TEST_SOURCES = new Set(['ci_watch', 'verification-triage']);
 
 // The backlog holds findings about code that has since changed (tasks 1906,
 // 1909, 1910): a task must be able to end without a change.
-const NO_FIX_NEEDED =
+export const NO_FIX_NEEDED =
   '直す必要がないと分かった場合（現在のコードでは起きない、既に直っている）は、' +
   'verify.md に「## 結論: 修正不要」とその根拠（確かめたファイル・行・実行したコマンド）を書いて完了とする';
-const NARROW_TESTS =
+export const NARROW_TESTS =
   '変更したファイルのテストと、変更したファイルを直接 import しているテストファイルが通る' +
   '（ディレクトリ全体やスイート全体は実行しない）';
 /** Most test files named in the criteria; a longer list is noise. */
@@ -46,7 +46,7 @@ function testPathsIn(location: string | null | undefined): string[] {
   return paths.slice(0, MAX_LISTED_TESTS);
 }
 
-const FILE_SIZE = '製品のコードは1ファイル300行、テストは500行まで。超えるなら分割する';
+export const FILE_SIZE = '製品のコードは1ファイル300行、テストは500行まで。超えるなら分割する';
 
 function failingTestSpec(location?: string | null): ConcernTaskSpec {
   return {
@@ -71,7 +71,8 @@ function failingTestSpec(location?: string | null): ConcernTaskSpec {
   };
 }
 
-function generalSpec(): ConcernTaskSpec {
+/** The generic spec; also handed to an auto-promoted user concern (task 1957). */
+export function generalSpec(): ConcernTaskSpec {
   return {
     goals: [
       '指摘された問題が現在のコードでも起きるかを確かめる',

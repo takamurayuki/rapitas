@@ -23,6 +23,7 @@ import { retireIfRejected } from './concern-promotion-guard';
 import { retireConcernIfLocationGone } from './concern-location-staleness';
 import { listIdeas, markIdeaAsUsed } from '../../memory/idea-box-service';
 import { concernNeedsPlanForProtectedPath } from '../../memory/concern-task-spec';
+import { ideaTaskSpec, userConcernSpec } from '../../memory/idea-task-spec';
 import { createTask } from '../../task/task-mutations';
 import { logCycleEvent } from '../../observability';
 import {
@@ -154,7 +155,7 @@ export async function promoteConcern(
       }
     }
     if (full && (await retireConcernIfLocationGone(themeId, full))) return false;
-    const taskId = await convertConcernToTask(concern.id);
+    const taskId = await convertConcernToTask(concern.id, ...userConcernSpec(full?.source));
     if (!taskId) return false;
     await markAutoCreated(taskId);
     await forceStandardModeForProtectedPath(taskId, full);
@@ -200,12 +201,9 @@ async function promoteIdea(
     return false;
   }
   try {
-    const description = [idea.content, '', `アイデアボックスから自動起票 (idea #${idea.id})`].join(
-      '\n',
-    );
     const task = await createTask(prisma, {
       title: `[Idea] ${idea.title}`.slice(0, 200),
-      description,
+      ...ideaTaskSpec(idea),
       priority: idea.priority,
       status: 'todo',
       themeId: idea.themeId,
