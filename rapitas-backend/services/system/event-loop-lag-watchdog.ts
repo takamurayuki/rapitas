@@ -7,27 +7,18 @@
  * concern #514/#868): a WARN with the lag size next to the surrounding job
  * logs names the culprit.
  *
- * Also self-heals a pathological stall (2026-09-18 incident): a runaway
- * verify-repair loop starved the event loop badly enough that /health never
- * responded for 90+ minutes across three restarts. The operator's only
- * remaining lever was an external OS-level kill of the hung process — which
- * bypasses this app's own graceful shutdown (close listening socket → close
- * SSE → stop agents) and is exactly how port 3001 accumulated orphaned
- * "ghost" LISTEN sockets that never got cleaned up, on top of the original
- * problem. A process that is still ticking (this watchdog's own interval
- * still fires) can always call its OWN graceful shutdown — releasing the
- * port itself is strictly safer than requiring anyone outside the process to
- * force-kill it. Only a FULLY deadlocked event loop (this watchdog's own
- * timer never fires again) is outside what this can catch; that case has no
- * pure-JS remedy and still needs an external actor.
+ * Also self-heals a pathological stall (2026-09-18 incident: a runaway
+ * verify-repair loop starved /health for 90+ minutes). A still-ticking process
+ * can call its OWN graceful shutdown, which is safer than an external OS kill
+ * (that bypassed port cleanup and left orphaned LISTEN sockets on 3001). A FULLY
+ * deadlocked loop is out of reach and still needs an external actor.
  *
- * NOTE: A single stall is only restart-worthy when the process was burning CPU
- * (2026-10-08..12: five daily restarts, 4 of them at ~06:00 JST, each logged with
- * no section named). The timer only fires after the loop has recovered, so a stall
- * during which the process used almost no CPU ("not-scheduled": OS suspension, AV
- * scan, I/O wait) is already over and a restart fixes nothing while SIGTERMing
- * running agents. Such a stall is logged with stallKind/cpuRatio instead; the
- * cumulative trigger still catches a process that keeps stalling.
+ * NOTE: A stall is only restart-worthy when the process was burning CPU
+ * (2026-10-08..12: five daily restarts at ~06:00 JST). The timer fires after the
+ * loop has recovered, so a "not-scheduled" stall (OS suspension, AV scan, I/O wait)
+ * is already over and a restart fixes nothing while SIGTERMing running agents.
+ * Both the single and cumulative triggers skip it (2026-12-15: 23 restarts in 34
+ * min from cumulative idle stalls); it is logged with stallKind/cpuRatio instead.
  */
 import { createLogger } from '../../config/logger';
 
@@ -35,11 +26,7 @@ const log = createLogger('event-loop-lag');
 
 const CHECK_INTERVAL_MS = 500;
 const REPORT_THRESHOLD_MS = 2000;
-/**
- * A single stall at least this long is pathological on its own — a normal
- * GC pause or heavy-but-legitimate synchronous burst does not run this long
- * in one shot. Self-heal immediately rather than waiting for more evidence.
- */
+/** A single stall this long is pathological on its own (not a normal GC pause); heal at once. */
 const CATASTROPHIC_STALL_MS = 15_000;
 /** Sliding window for the cumulative-degradation trigger. */
 const CUMULATIVE_WINDOW_MS = 120_000;
@@ -196,7 +183,7 @@ function diagnoseStall(
 }
 
 let handle: ReturnType<typeof setInterval> | null = null;
-let recentStalls: Array<{ atMs: number; lagMs: number }> = [];
+let recentStalls: Array<{ atMs: number; lagMs: number; stallKind: StallKind }> = [];
 let healingTriggered = false;
 
 /**
@@ -251,20 +238,29 @@ export function startEventLoopLagWatchdog(selfHeal: SelfHealAction = defaultSelf
         }));
       const skipSingleStallHeal =
         lagMs >= CATASTROPHIC_STALL_MS && diagnosis.stallKind === 'not-scheduled';
+      recentStalls.push({ atMs: now, lagMs, stallKind: diagnosis.stallKind });
+      recentStalls = recentStalls.filter((stall) => now - stall.atMs <= CUMULATIVE_WINDOW_MS);
+      const totalMs = recentStalls.reduce((sum, stall) => sum + stall.lagMs, 0);
+      const cumulativeMs = recentStalls
+        .filter((stall) => stall.stallKind === 'cpu-bound')
+        .reduce((sum, stall) => sum + stall.lagMs, 0);
+      const skipCumulativeHeal =
+        !skipSingleStallHeal &&
+        totalMs >= CUMULATIVE_TRIGGER_MS &&
+        cumulativeMs < CUMULATIVE_TRIGGER_MS;
       log.warn(
         {
           lagMs,
           stallKind: diagnosis.stallKind,
           cpuRatio: diagnosis.cpuRatio,
           ...(skipSingleStallHeal ? { selfHealSkipped: 'not-scheduled-single-stall' } : {}),
+          ...(skipCumulativeHeal ? { selfHealSkipped: 'not-scheduled-cumulative' } : {}),
           ...(sections.length > 0 ? { activeSections: sections } : {}),
           ...(released.length > 0 ? { recentSections: released } : {}),
           ...processMetrics(),
         },
         formatEventLoopLagMessage(lagMs),
       );
-      recentStalls.push({ atMs: now, lagMs });
-      recentStalls = recentStalls.filter((stall) => now - stall.atMs <= CUMULATIVE_WINDOW_MS);
       if (!healingTriggered) {
         if (lagMs >= CATASTROPHIC_STALL_MS && !skipSingleStallHeal) {
           healingTriggered = true;
@@ -275,7 +271,6 @@ export function startEventLoopLagWatchdog(selfHeal: SelfHealAction = defaultSelf
             diagnosis,
           );
         } else {
-          const cumulativeMs = recentStalls.reduce((sum, stall) => sum + stall.lagMs, 0);
           if (cumulativeMs >= CUMULATIVE_TRIGGER_MS) {
             healingTriggered = true;
             selfHeal(
