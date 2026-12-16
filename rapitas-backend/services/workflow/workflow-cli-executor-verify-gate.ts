@@ -33,6 +33,7 @@ import { holdPublishWait, publicationStateAfter } from './github-outage/publish-
 import type { PublicationState } from './github-outage/publish-wait';
 import { blockVerifyWithoutRequiredPr } from './workflow-cli-executor-pr-missing-block';
 import { publicationFailureMetadata } from './publish/publication-failure-metadata';
+import { gateScreenMockBeforeCliPr } from './workflow-cli-executor-screen-mock-gate';
 
 // NOTE: Same logger name as the executor body — keeps the observed log `name`
 // field identical after the file split.
@@ -201,15 +202,16 @@ export async function resolveVerifyPhaseStatus(params: {
           return jury.phaseStatus ?? (currentWfStatus as WorkflowAdvanceResult['status']);
         const after = { ...eligibilityInput, reliefMode: 'evaluate' as const };
         if ((await holdIfVerifierIneligible(after)).outcome !== 'ok') return stopAt;
-        // Shared commit/PR flow (pushes to an existing PR); a pre-existing PR is
-        // re-confirmed via taskHasLinkedPr. Dynamic import avoids an import cycle.
+        // Shared commit/PR flow (pushes to an existing PR); dynamic import avoids an import cycle.
         const { performAutoCommitAndPR, isNoChangeCompletion } =
           await import('../../routes/workflow/workflow-auto-commit');
         if (!replan.completionReceipt) throw new Error('Missing server completion review receipt');
         const { assertReviewedTaskCurrent } = await import('./requirement-replan-commit');
         await assertReviewedTaskCurrent(prisma, replan.completionReceipt);
-        const taken = await finalizeStep.yieldToOverridePublish(taskId, session, currentWfStatus);
-        if (taken !== null) return finalizeStep.asPhaseStatus(taken);
+        const stopped =
+          (await finalizeStep.yieldToOverridePublish(taskId, session, currentWfStatus)) ??
+          (await gateScreenMockBeforeCliPr(taskId, replan.completionReceipt, currentWfStatus));
+        if (stopped !== null) return finalizeStep.asPhaseStatus(stopped);
         const acpr = await performAutoCommitAndPR(
           taskId,
           typeof fileContent === 'string' ? fileContent : '',
@@ -243,7 +245,6 @@ export async function resolveVerifyPhaseStatus(params: {
             filesChanged: acpr.autoCommitResult?.filesChanged,
           });
       }
-
       if (publication === 'waiting') {
         // GitHub outage: hold, with no block and no retry count; the resume loop publishes.
         const actor = transition.role as TransitionActor;

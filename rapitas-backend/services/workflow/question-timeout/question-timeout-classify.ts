@@ -19,6 +19,7 @@ import {
 } from '../question-options-parser';
 import type { QuestionHoldReason } from './question-hold-record';
 import { readQuestionMetadata } from '../question-kind-resolver';
+import { VERIFY_ROUNDS_QUESTION_CAUSE } from '../verify-rounds-causes';
 import {
   PLAN_DECISION_QUESTION_CAUSE,
   PLAN_DECISION_QUESTION_ID,
@@ -152,7 +153,13 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
   // Protected paths and prisma/schema/ are decided by a human, even when the
   // question could not be adopted anyway (d3: such a question keeps waiting).
   const block = parseQuestionOptionsBlock(input.content);
-  const paths = protectedPathsOf(input.content, block);
+  // NOTE: task 1953 — the many-rounds question quotes earlier rejection reasons, which name files
+  // (often protected ones) the person is not being asked to approve; only its options are read.
+  const scanned =
+    input.pause?.cause === VERIFY_ROUNDS_QUESTION_CAUSE
+      ? input.content.slice(Math.max(0, input.content.indexOf('```json:options')))
+      : input.content;
+  const paths = protectedPathsOf(scanned, block);
   if (paths.length > 0) return { action: 'notify', reason: 'protected_path', paths };
 
   if (!block) return { action: 'hold', reason: 'unparsable' };
@@ -165,7 +172,7 @@ export function classifyStaleQuestion(input: ClassifyStaleQuestionInput): StaleQ
   // Task 1537: what the decision inbox leaves to a person (a marker on ANY option, a human
   // hold, a security intake question) is never closed by a timeout either.
   if (
-    questionNeedsHuman(input.content) ||
+    questionNeedsHuman(scanned) ||
     block.questions.some((q) => isMarked(recommendedOption(q) as ParsedQuestionOption))
   ) {
     return { action: 'notify', reason: 'marked' };

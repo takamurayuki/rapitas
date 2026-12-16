@@ -13,6 +13,7 @@
  */
 import { parseQuestionOptionsBlock } from '../question-options-parser';
 import { CRITERIA_OPTION, CRITERIA_QUESTION_ID } from '../research-criteria-question';
+import { VERIFY_ROUNDS_QUESTION_ID } from '../verify-rounds-causes';
 import { PLAN_DECISION_QUESTION_ID } from '../plan-decision/plan-decision-causes';
 
 /** Wait for a criteria-only question; above the reconciler's two-minute settle window. */
@@ -39,6 +40,12 @@ export function questionWaitMs(content: string, configuredMs: number): number {
   const questions = block?.questions ?? [];
   if (questions.some((q) => q.id === PLAN_DECISION_QUESTION_ID)) {
     return Math.max(configuredMs, PLAN_DECISION_WAIT_MS);
+  }
+  // NOTE: task 1953 — the many-rounds question is adopted after exactly three minutes, however
+  // short or long the configured wait is. A shorter configured wait would not leave a person
+  // the three minutes the spec promises.
+  if (questions.length > 0 && questions.every((q) => q.id === VERIFY_ROUNDS_QUESTION_ID)) {
+    return FAST_LANE_WAIT_MS;
   }
   const criteriaOnly =
     questions.length > 0 &&
