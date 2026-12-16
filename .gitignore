@@ -81,3 +81,6 @@ rapitas-desktop/.data/
 /*.log
 /rapitas-backend/result.json
 /rapitas-backend/*.log
+
+# tauri-build regenerates these on every build; tracking them dirties the checkout after a Tauri update
+rapitas-desktop/src-tauri/gen/schemas/
