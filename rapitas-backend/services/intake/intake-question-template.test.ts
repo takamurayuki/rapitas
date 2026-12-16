@@ -60,10 +60,14 @@ describe('buildIntakeQuestion autoAdopt (2026-09-23: auto-filed Ideas run at min
     expect(md.indexOf('## 回答方法')).toBeLessThan(md.indexOf('```json:options'));
   });
 
-  it('emits no block for human-filed tasks (autoAdopt unset)', () => {
+  it('emits a block without a recommendation for human-filed tasks (autoAdopt unset)', () => {
     const md = buildIntakeQuestion({ title: 'T', missing: ['goals'], reasons: [], questions });
-    expect(md).not.toContain('json:options');
-    expect(parseQuestionOptionsBlock(md)).toBeNull();
+    const block = parseQuestionOptionsBlock(md)!;
+    expect(block.questions[0].id).toBe('Q1');
+    expect(block.questions[0].options.map((o) => o.key)).toEqual(['A', 'B', 'C']);
+    expect(block.questions[0].recommended).toBe('');
+    // No recommendedReason keeps the auto-answer pass away from a human's question.
+    expect(isQuestionBlockEligibleForAutoAnswer(block).eligible).toBe(false);
   });
 
   it('clamps an out-of-range recommendedIndex and defaults to the first option', () => {

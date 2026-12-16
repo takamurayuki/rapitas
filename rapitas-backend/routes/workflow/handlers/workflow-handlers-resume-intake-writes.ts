@@ -17,6 +17,8 @@ import {
 } from '../../../services/task/task-criteria-write';
 import { computeCriteriaRevision } from '../../../services/task/task-criteria-revision';
 import { buildDescriptionRecord } from '../../../services/workflow/plan-decision/description-record';
+import { parseSpecArray } from '../../../services/intake/spec-quality-checker';
+import type { IntakeSelectedFields } from '../../../services/intake/intake-selection-resolver';
 
 // NOTE: Logger name unchanged from before the split.
 const log = createLogger('routes:workflow:resume');
@@ -38,6 +40,7 @@ export interface IntakeTask {
  * @param task - Values read before the write. / 更新前の値
  * @param answer - Answer text. / 回答本文
  * @param sourceLabel - Label folded into the answer headings. / 回答元ラベル
+ * @param chosen - Option labels the answer picked, per field; empty keeps the free-text path. / 選択済みの文言
  * @throws Whatever the task update throws. / タスク更新の失敗
  */
 export async function persistIntakeAnswer(
@@ -45,17 +48,24 @@ export async function persistIntakeAnswer(
   task: IntakeTask,
   answer: string,
   sourceLabel: string,
+  chosen: IntakeSelectedFields = {},
 ): Promise<void> {
   // Seed the structured goals so the intake gate sees a non-empty spec (else it
   // re-asks the same question on the re-run).
-  let goals: string[] = [];
-  try {
-    const parsed = JSON.parse(task.goals ?? '[]');
-    if (Array.isArray(parsed)) goals = parsed.filter((g): g is string => typeof g === 'string');
-  } catch {
-    /* malformed goals JSON — start fresh */
-  }
-  if (!goals.includes(answer)) goals.push(answer);
+  const merge = (current: unknown, add: string[]): string[] => {
+    const list = parseSpecArray(current);
+    for (const v of add) if (!list.includes(v)) list.push(v);
+    return list;
+  };
+  // NOTE: A picked goal replaces the free text as the goal; the text stays in the
+  // description only. A field with no pick keeps the old behaviour (task 1931).
+  const goals = merge(task.goals, chosen.goals ?? [answer]);
+  const picked = {
+    ...(chosen.constraints ? { constraints: merge(task.constraints, chosen.constraints) } : {}),
+    ...(chosen.acceptanceCriteria
+      ? { acceptanceCriteria: merge(task.acceptanceCriteria, chosen.acceptanceCriteria) }
+      : {}),
+  };
 
   const clarified = `${task.description ?? ''}\n\n## 仕様補足（${sourceLabel}）\n${answer}`.trim();
 
@@ -79,7 +89,7 @@ export async function persistIntakeAnswer(
   // answer itself still lands in the description below.
   const seeded = await writeTaskCriteria(prisma as unknown as CriteriaWriteDb, {
     taskId,
-    next: { goals },
+    next: { goals, ...picked },
     expectedCriteriaRevision: computeCriteriaRevision(task),
     actor: 'user:answer_question',
     recordActivity: false,

@@ -29,6 +29,7 @@ import type { WorkflowStatus } from '../../../services/workflow/workflow-types';
 import { applyIntakeQuestionAnswerLocked } from './workflow-handlers-resume';
 import { applyResumeFromQuestionAnswerLocked } from './workflow-handlers-resume-continuation';
 import { readWorkflowFile } from '../../../services/workflow/workflow-file-utils';
+import { resolveTaskSelections } from '../../../services/intake/intake-selection-resolver';
 import {
   appendAutoAnswerNote,
   assertAutoAnswerStillCurrent,
@@ -192,6 +193,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       target,
     );
   }
+  const chosen = await resolveTaskSelections(taskId, kind === 'spec_change' ? selections : []);
   // NOTE: #1913 — checked before the slot is claimed, so a refused answer changes nothing.
   const mockModule = await loadMockAnswerModule(target.cause);
   const mockAnswer = { taskId, actor, answer, selections, meta, pauseId: target.id };
@@ -245,8 +247,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
     return tryRoutePlanRevision(taskId, decision.trigger, decision.reason, answer, sourceLabel);
   }
 
-  // Audit trail: the escape hatch (a stop still on record), and which way the
-  // answer was routed and why (task 1546).
+  // Audit trail: the stop escape hatch, and how the answer was routed and why (task 1546).
   const overrideMetadata = {
     ...(stopOverridden ? { stopOverridden: true } : {}),
     routing: 'resume',
@@ -263,6 +264,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
       actor,
       sourceLabel: sourceLabel ?? 'answer-question',
       selections,
+      chosen,
       // Intake answers reset to draft; the plan-routing audit does not apply.
       extraMetadata: {
         ...(extraMetadata ?? {}),
