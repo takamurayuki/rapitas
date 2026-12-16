@@ -61,11 +61,14 @@ describe('ScreenMockChooser default view', () => {
     expect(row.className).toContain('justify-end');
   });
 
-  it('still reaches the list, with none-of-these, through back', async () => {
+  // NOTE: Replaces the test that went back to the list — the person asked that the large
+  // view offer no way back to the three-up list (2026-12-17).
+  it('offers no way back to the three-up list: no back button, and Escape stays', async () => {
     await setup();
-    fireEvent.click(screen.getByTestId('screen-mock-viewer-back'));
-    expect(screen.getByTestId('screen-mock-choice-none')).toBeTruthy();
-    expect(screen.getAllByTestId(/^screen-mock-choice-mock-/)).toHaveLength(3);
+    expect(screen.queryByTestId('screen-mock-viewer-back')).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByTestId('screen-mock-viewer')).toBeTruthy();
+    expect(screen.queryAllByTestId(/^screen-mock-choice-mock-/)).toHaveLength(0);
   });
 
   it('chooses from the default view with the usual answer shape', async () => {
@@ -99,16 +102,6 @@ describe('ScreenMockChooser default view', () => {
       expect(onSubmit).toHaveBeenCalledWith('一覧を上に', [
         { questionId: 'screen-mock-r1', selectedKey: 'none' },
       ]);
-    });
-
-    it('keeps the written reason when the reader goes to the list', async () => {
-      await setup();
-      fireEvent.change(reason(), { target: { value: '色は今のまま' } });
-      fireEvent.click(screen.getByTestId('screen-mock-viewer-back'));
-      fireEvent.click(screen.getByTestId('screen-mock-choice-none'));
-      expect((screen.getByTestId('screen-mock-reason') as HTMLTextAreaElement).value).toBe(
-        '色は今のまま',
-      );
     });
 
     it('arrow keys typed in the reason field do not switch the mock', async () => {

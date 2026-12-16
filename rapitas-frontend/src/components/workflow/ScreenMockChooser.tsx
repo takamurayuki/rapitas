@@ -2,8 +2,8 @@
 /**
  * ScreenMockChooser
  *
- * Shows the screen mocks in script-less sandboxed iframes — one large at first,
- * the three side by side on request — and lets a person pick one, or say
+ * Shows the screen mocks in script-less sandboxed iframes — one large, switched with
+ * tabs; the three side by side only when the caller starts in the list — and lets a person pick one, or say
  * "none of these" with a mandatory reason.
  * Not responsible for fetching the question or posting the answer.
  */
@@ -43,7 +43,8 @@ function Chooser({ questionId, mocks, submitting, onSubmit, startInList }: Scree
   const [choice, setChoice] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   // NOTE: Opens on one mock shown large. Three side by side squeeze each mock too narrow to
-  // judge, so the list is the second step, reached through "back" (user request, 2026-12-16).
+  // judge (user request, 2026-12-16), and the large view offers no way back to that list
+  // unless the person opened it from the list (user request, 2026-12-17).
   const [viewing, setViewing] = useState<string | null>(
     startInList ? null : (mocks[0]?.id ?? null),
   );
@@ -122,7 +123,7 @@ function Chooser({ questionId, mocks, submitting, onSubmit, startInList }: Scree
           // Opened by itself on arrival: taking focus then would scroll the page to the viewer.
           focusOnMount={openerId.current !== null}
           onNavigate={setViewing}
-          onBack={closeViewer}
+          onBack={openerId.current !== null ? closeViewer : undefined}
           onSelect={selectFromViewer}
           reason={reason}
           onReasonChange={setReason}

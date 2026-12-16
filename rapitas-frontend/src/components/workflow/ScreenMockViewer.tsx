@@ -3,7 +3,8 @@
  * ScreenMockViewer
  *
  * Shows one screen mock large, in place of the three-up list, with tabs, previous/next
- * buttons, arrow-key switching and a choose button. Not responsible for sending the
+ * buttons, arrow-key switching and a choose button. The way back to the list (button and
+ * Escape) exists only when the caller passes `onBack`. Not responsible for sending the
  * answer: choosing is reported to the caller, which owns the submit path.
  */
 
@@ -32,7 +33,8 @@ interface ScreenMockViewerProps {
   /** Move focus to the heading on mount. Off when the viewer opened without a key press or click. */
   focusOnMount?: boolean;
   onNavigate: (id: string) => void;
-  onBack: () => void;
+  /** Return to the three-up list. Omitted when the person did not come from the list. */
+  onBack?: () => void;
   /** Called when the person presses the choose button for the current mock. */
   onSelect: (id: string) => void;
   /** What the person wants changed; shared with the list's "none of these" reason. */
@@ -87,6 +89,7 @@ export function ScreenMockViewer({
     // Arrows move the caret while writing the reason; they must not switch the mock there.
     if (e.target instanceof HTMLTextAreaElement && e.key !== 'Escape') return;
     if (e.key === 'Escape') {
+      if (!onBack) return;
       e.preventDefault();
       onBack();
     } else if (e.key === 'ArrowLeft' && hasPrev) {
@@ -118,14 +121,16 @@ export function ScreenMockViewer({
       className="flex flex-col gap-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-2 dark:border-zinc-700">
-        <button
-          type="button"
-          data-testid="screen-mock-viewer-back"
-          onClick={onBack}
-          className={BTN_CLASS}
-        >
-          {t('backToList')}
-        </button>
+        {onBack && (
+          <button
+            type="button"
+            data-testid="screen-mock-viewer-back"
+            onClick={onBack}
+            className={BTN_CLASS}
+          >
+            {t('backToList')}
+          </button>
+        )}
         <h3
           ref={headingRef}
           tabIndex={-1}
