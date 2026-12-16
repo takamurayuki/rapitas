@@ -61,6 +61,8 @@ export function groupRounds(
 /** One table cell: no pipes or line breaks, cut at CELL_MAX characters. */
 function cell(value: unknown): string {
   const text = String(value ?? '')
+    // NOTE: Backslash first — otherwise a literal `\|` in the input would un-escape the pipe that follows.
+    .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|')
     .replace(/\s+/g, ' ')
     .trim();

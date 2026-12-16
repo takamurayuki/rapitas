@@ -187,6 +187,16 @@ describe('groupRounds / renderReport', () => {
     expect(text).not.toContain('y'.repeat(201));
   });
 
+  test('セルの縦線とバックスラッシュはエスケープされ、表の列が増えない', () => {
+    const rounds = groupRounds(
+      [seatPayload({ rows: [issue('AC1', 'a\\|b | c', 'p\\q')] })] as never,
+      new Map(),
+    );
+    const text = renderReport(7, rounds, { unreadable: 0, juryNote: null });
+    expect(text).toContain('a\\\\\\|b \\| c');
+    expect(text).toContain('p\\\\q');
+  });
+
   test('不完全な席は注記になる', () => {
     const rounds = groupRounds(
       [
