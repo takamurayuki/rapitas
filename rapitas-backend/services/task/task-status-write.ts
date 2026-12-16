@@ -8,6 +8,7 @@
  *
  * Not responsible for deciding the update's fields — task-mutations builds them.
  */
+import { createLogger } from '../../config/logger';
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import {
   releaseCompanionSlotsOf,
@@ -19,7 +20,10 @@ import {
   completionRecordBatchOps,
   onTaskCompleted,
 } from '../notes/deliverables/deliverable-completion';
+import { closeQuestionForCancelledTask } from './cancelled-question-close';
 import { buildInboxInvalidation } from '../supervision/decision-inbox-ownership';
+
+const log = createLogger('task-status-write');
 
 type PrismaInstance = InstanceType<typeof PrismaClient>;
 
@@ -72,6 +76,8 @@ export async function writeTaskStatusUpdate(
         // this interactive branch became the real client's path.
         if (invalidation) await tx.assistantAction.create(invalidation);
         await releaseCurrentTaskIfMatches(tx, taskId, status === 'done' ? 'completed' : 'released');
+        // A cancelled task must not stay on awaiting_question; same transaction as the status.
+        if (status === 'cancelled') await closeQuestionForCancelledTask(tx, taskId);
         const ops =
           completing && tx.taskDeliverableCompletion
             ? completionRecordBatchOps(
@@ -105,6 +111,9 @@ export async function writeTaskStatusUpdate(
     // Task 1552: a companion slot lives in JSON, which a batch transaction
     // cannot edit by value; freed right after (best effort, never throws).
     await releaseCompanionSlotsOf(prisma, taskId);
+    // NOTE: A batch cannot hold a conditional read-then-archive, so this runs right after it
+    // (best effort); the boot repair picks up anything this misses.
+    if (status === 'cancelled') await closeCancelledQuestionBestEffort(prisma, taskId);
     if (completing) {
       onTaskCompleted(taskId, 'manual', {
         recorded: recordOps.length > 0,
@@ -123,5 +132,16 @@ export async function writeTaskStatusUpdate(
   await releaseThemeCurrentOnTerminal(prisma, taskId, status);
   if (completing) {
     onTaskCompleted(taskId, 'manual', { recorded: false, completedAt: completionAt, db: prisma });
+  }
+}
+
+async function closeCancelledQuestionBestEffort(
+  prisma: PrismaInstance,
+  taskId: number,
+): Promise<void> {
+  try {
+    await prisma.$transaction((tx) => closeQuestionForCancelledTask(tx, taskId));
+  } catch (err) {
+    log.warn({ err, taskId }, 'Failed to close the question of a cancelled task');
   }
 }
