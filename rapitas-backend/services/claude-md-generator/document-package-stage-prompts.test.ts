@@ -12,6 +12,9 @@ const ALL: StageKey[] = ['requirements', 'design', 'claude_md', 'scaffold'];
 
 /** [item as written in the former prompt, stages that must carry it] */
 const INVENTORY: [string, StageKey[]][] = [
+  // Output-format instruction: every stage must still demand bare JSON.
+  ['出力形式（JSONのみ・他の文字列は一切含めない）:', ALL],
+  ['JSONのみ出力。', ALL],
   // Shared rules and elicited-facts handling: every stage.
   ['## 共通ルール（厳守）', ALL],
   ['技術は必ず1つに確定する。', ALL],
