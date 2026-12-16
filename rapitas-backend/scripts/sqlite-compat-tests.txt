@@ -213,3 +213,5 @@ services/mcp/task-tool-status-block.sqlite.test.ts
 routes/workflow/handlers/file-save/status-transition.verify-fail-round-review.sqlite.test.ts
 # Task 1934: shadow pass on the SQLite fixture (reads generated/prisma-sqlite through a helper).
 services/supervision/shadow/shadow-answer-recommendation.test.ts
+# Task 1957: every auto-filing path files goals/constraints/criteria (real SQLite via the jury harness).
+services/workflow/auto-run/auto-filing-spec-coverage.test.ts

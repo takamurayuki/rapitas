@@ -10,6 +10,7 @@
  */
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
+import { carveOutSpec } from '../../memory/idea-task-spec';
 import { CARVE_OUT_CAUSE } from '../plan-decision/decision-timeline';
 import { inheritBoundaryTable, withBoundaryCriterion } from '../task-fit/auto-split/inherit';
 import { withCommonCriteria } from '../task-fit/auto-split/task-fit-split-parts';
@@ -140,6 +141,7 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
         themeId: task.themeId ?? undefined,
         priority: task.priority ?? undefined,
         projectId: task.projectId ?? undefined,
+        ...carveOutSpec(taskId, newFiles),
         acceptanceCriteria: withBoundaryCriterion(
           withCommonCriteria([
             `切り出したファイル（${newFiles.join('、')}）に必要な変更を行い、元のタスク #${taskId} の完了後の状態で関連テストが通る`,

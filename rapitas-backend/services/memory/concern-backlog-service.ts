@@ -11,7 +11,7 @@ import { createHash } from 'crypto';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { createTask } from '../task/task-mutations';
-import { specForConcernSource } from './concern-task-spec';
+import { specForConcernSource, type ConcernTaskSpec } from './concern-task-spec';
 import { sanitizeMarkdownContent } from '../../utils/common/mojibake-detector';
 import { findSaturatedTheme, findNearDuplicate } from './theme-saturation';
 import { resolveTaskThemeId, resolveDefaultThemeId } from './theme-resolution';
@@ -540,9 +540,13 @@ const TYPE_PREFIX: Record<ConcernType, string> = {
  * marks the concern as task_created.
  *
  * @param concernId - Concern id / 懸念ID
+ * @param specOverride - Spec used only when the origin has none of its own (auto-promotion) / 出所に仕様が無いときだけ使う仕様
  * @returns Created task id, or null on failure / 作成タスクID
  */
-export async function convertConcernToTask(concernId: number): Promise<number | null> {
+export async function convertConcernToTask(
+  concernId: number,
+  specOverride?: ConcernTaskSpec,
+): Promise<number | null> {
   if (!isValidConcernId(concernId)) return null;
   const row = await prisma.knowledgeEntry.findFirst({
     where: { id: concernId, sourceType: 'concern' },
@@ -559,8 +563,6 @@ export async function convertConcernToTask(concernId: number): Promise<number | 
   if (concern.originTaskId) descriptionParts.push(`発見元タスク: #${concern.originTaskId}`);
   descriptionParts.push(`種別: ${concern.type} / 重大度: ${concern.severity}`);
 
-  // Fall back to the default theme so the task is never theme-less (and thus
-  // hidden from the category-filtered home task list). See resolveDefaultThemeId.
   const themeId = concern.themeId ?? (await resolveDefaultThemeId()) ?? undefined;
   if (concern.themeId == null && themeId != null) {
     log.info(
@@ -569,10 +571,8 @@ export async function convertConcernToTask(concernId: number): Promise<number | 
     );
   }
 
-  // A log-derived concern carries a logger name and a stack sample but no
-  // spec, so the intake gate stops and asks an operator before anything runs
-  // (tasks 700/702). Seed the spec its origin implies instead.
-  const spec = specForConcernSource(concern.source, concern.location);
+  // Without a spec the intake gate stops and asks an operator (tasks 700/702).
+  const spec = specForConcernSource(concern.source, concern.location) ?? specOverride;
 
   const task = await createTask(prisma, {
     title: `${TYPE_PREFIX[concern.type]} ${concern.title}`.slice(0, 200),
