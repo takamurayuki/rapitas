@@ -22,6 +22,7 @@ import { collectVerifierMaterial } from './verifier-material/collect-verifier-ma
 import { compareReviewers, composeTwoSeatResult, type SeatedJuror } from './two-seat-review';
 import { runWithLightSeatPolicy, type LightSeatDiff } from './light-seat/light-seat-run';
 import { startCandidateShadow } from './candidate-shadow/candidate-shadow-run';
+import { startViewpointShadow } from './viewpoint-shadow/viewpoint-shadow-run';
 import type { DiffReviewResult } from './adversarial-diff-review-verdict';
 
 const log = createLogger('verification:adversarial-diff-review');
@@ -201,6 +202,7 @@ export async function runTwoSeatJury(
   // Started once the verdict is fixed and never awaited (candidate-shadow/).
   const askCandidate = (seat: JurorSpec) => askJuror(seat, prompt, 'candidate');
   startCandidateShadow({ taskId, diff, prompt, current, ask: askCandidate });
+  startViewpointShadow({ taskId, diff, prompt, inputs, current });
   return current;
 }
 

@@ -73,6 +73,8 @@ export type TimelineEventType =
   | 'light_seat_saved'
   // NOTE: task 1707 — one candidate-model comparison (agents/verification/candidate-shadow/).
   | 'candidate_shadow'
+  // NOTE: task 1960 — one viewpoint-shadow seat record (agents/verification/viewpoint-shadow/).
+  | 'viewpoint_shadow'
   // A review could not be settled and the task was held for a human, and the
   // human's resolution — see workflow/review-hold.ts.
   | 'review_hold'
