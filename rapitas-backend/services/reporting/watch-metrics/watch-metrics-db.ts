@@ -274,7 +274,7 @@ export async function loadHumanWait(now: Date): Promise<HumanWaitSummary> {
     select: TRANSITION_SELECT,
   });
   const waiting = await prisma.task.findMany({
-    where: { workflowStatus: 'awaiting_question' },
+    where: { workflowStatus: 'awaiting_question', status: { notIn: ['done', 'cancelled'] } },
     select: { id: true, workflowStatus: true },
   });
   const ids = waiting.filter((t) => t.workflowStatus === 'awaiting_question').map((t) => t.id);

@@ -186,6 +186,23 @@ describe('useTaskCard', () => {
       expect(result.current.cardBorderColor).toBe(result.current.waitingAmberConfig.borderColor);
     });
 
+    it.each(['cancelled', 'done'])(
+      '%s で awaiting_question が残っていても質問待ちとして扱わないこと',
+      (status) => {
+        mockStoreState.status = null;
+        const task = createMockTask({
+          status: status as Task['status'],
+          workflowStatus: 'awaiting_question',
+        });
+        const { result } = renderHook(() => useTaskCard(task, onStatusChange, onTaskUpdated));
+
+        expect(result.current.isWaitingForInput).toBe(false);
+        expect(result.current.cardBorderColor).not.toBe(
+          result.current.waitingAmberConfig.borderColor,
+        );
+      },
+    );
+
     it('承認待ち（待ちの理由が awaiting_approval）でもカードボーダーがamberになること', () => {
       mockStoreState.status = null;
       const task = createMockTask({
