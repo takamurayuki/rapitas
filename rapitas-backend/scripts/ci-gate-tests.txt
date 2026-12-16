@@ -525,3 +525,6 @@ services/task/task-status-write.cancelled-question.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-cancelled.test.ts
 services/system/startup-backfills.cancelled-question.test.ts
 services/system/startup-warmup.cancelled-question.test.ts
+services/workflow/task-fit/auto-split/inherit/boundary-table.test.ts
+services/workflow/task-fit/auto-split/task-fit-split-boundary-entry.test.ts
+services/workflow/subtask-splitter-boundary.test.ts

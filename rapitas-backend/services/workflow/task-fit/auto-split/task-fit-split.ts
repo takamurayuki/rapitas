@@ -105,7 +105,7 @@ async function split(
     await recordTaskFit(
       taskId,
       TASK_FIT_CAUSES.splitApplied,
-      splitRecord(opts, parts, before, followUps, unassigned, excluded),
+      splitRecord(opts, parts, before, followUps, unassigned, excluded, current.description),
     );
     return { ok: true, followUpTaskIds: followUps, decision: { summary: DECISION_SUMMARY, text } };
   } catch (err) {

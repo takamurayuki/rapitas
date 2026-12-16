@@ -233,7 +233,7 @@ export const TASK_FIT_INSTRUCTION: Readonly<Record<'ja' | 'en', string>> = {
 research.md に \`## 決めていない設計\` の節を作り、実装の担当が途中で決めることになる判断を列挙してください（誰が何を書くか、書き込みの条件、順序が入れ替わったときの挙動など）。最後に次の \`json ${TASK_FIT_BLOCK_LABEL}\` ブロックを必ず付けてください。
 - plannedFiles: 変更・新規作成するファイルのパス全部（テストを含む）。
 - kinds: ${TASK_FIT_KINDS.join(' / ')} のうち当てはまるもの。
-- purposes: 完了条件の独立した目的ごとに1件。id、title、scope、files（その目的で触るファイル。テストを含む）、acceptanceCriteria（担当する元の完了条件を**一字一句そのまま**写す。完了条件の点検で proposed を出すときは proposed の文言で写す）、dependsOn（先に終わる必要がある目的の id）。依存される側を先に並べ、1件目がこのタスクに残ります。触る製品コードのファイルが重ならない目的が2つ以上あると、質問せずに目的ごとのタスクに分けます。
+- purposes: 完了条件の独立した目的ごとに1件。id、title、scope、files（その目的で触るファイル。テストを含む）、acceptanceCriteria（担当する元の完了条件を**一字一句そのまま**写す。完了条件の点検で proposed を出すときは proposed の文言で写す）、dependsOn（先に終わる必要がある目的の id）、boundaryRows（説明に \`## 境界の表\` があるときだけ。この目的の完了に当たる行の番号を、ヘッダを除く1始まりの整数の配列で。無ければ省く）。依存される側を先に並べ、1件目がこのタスクに残ります。触る製品コードのファイルが重ならない目的が2つ以上あると、質問せずに目的ごとのタスクに分けます。
 - indivisibleReason: 分けると片方が単独で動かないときだけ、その理由。それ以外は空文字。ファイルが25件を超えると、この理由があっても分けます。
 - mechanicalChange: 目的が1つで、同じ種類の機械的な変更を多くのファイルに当てるときだけ {"reason": ".."}。それ以外は null。
 - changesScreen: \`rapitas-frontend/src\` の .tsx / .css の変更で、画面の見た目か操作が変わるときだけ true（真偽値）。型の変更や、文言を伴わない内部の直しは false。
@@ -245,7 +245,7 @@ ${EXAMPLE}`,
 Add a \`## 決めていない設計\` section to research.md listing the decisions the implementer would have to make mid-work (who writes what, the condition of each write, what happens when the order changes). End with this \`json ${TASK_FIT_BLOCK_LABEL}\` block.
 - plannedFiles: every path you expect to change or create, tests included.
 - kinds: those that apply among ${TASK_FIT_KINDS.join(' / ')}.
-- purposes: one entry per independent purpose of the completion criteria: id, title, scope, files (the files that purpose touches, tests included), acceptanceCriteria (the task's criteria it covers, **copied word for word**; when the criteria review proposes a rewrite, copy the proposed wording) and dependsOn (ids of purposes that must finish first). List depended-on purposes first; the first stays in this task. Two or more purposes whose product files do not overlap are split into separate tasks without a question.
+- purposes: one entry per independent purpose of the completion criteria: id, title, scope, files (the files that purpose touches, tests included), acceptanceCriteria (the task's criteria it covers, **copied word for word**; when the criteria review proposes a rewrite, copy the proposed wording), dependsOn (ids of purposes that must finish first) and boundaryRows (only when the description has a \`## 境界の表\` table: the 1-based data-row numbers, header excluded, that this purpose covers; omit otherwise). List depended-on purposes first; the first stays in this task. Two or more purposes whose product files do not overlap are split into separate tasks without a question.
 - indivisibleReason: only when a part could not work alone after splitting, the reason; otherwise ''. Over 25 files the task is split anyway.
 - mechanicalChange: only for one purpose applying one kind of mechanical change to many files, {"reason": ".."}; otherwise null.
 - changesScreen: boolean; true only when a .tsx / .css change under \`rapitas-frontend/src\` changes what a screen shows or how it is operated. Type-only changes and internal fixes with no wording change are false.

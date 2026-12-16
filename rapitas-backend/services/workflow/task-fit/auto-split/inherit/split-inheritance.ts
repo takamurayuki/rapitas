@@ -18,6 +18,7 @@ import {
 import { extractTaskFit, type FitDecision } from '../../task-fit';
 import { SPLIT_MARKER_PREFIX } from '../task-fit-split-judge';
 import type { SplitPart } from '../task-fit-split-parts';
+import { inheritBoundaryTable, type BoundarySpec } from './boundary-table';
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 const fileList = (files: string[]) => (files.length > 0 ? files.join('、') : 'なし');
@@ -74,6 +75,7 @@ function decisionLines(description: string, summaries: string[]): string[] {
  * @param part - The part / 部
  * @param original - The task's description / 元の説明
  * @param decisions - Open decisions of the report / 調査の判断
+ * @param boundaryRows - Parent boundary-table rows the part inherits; omitted copies all / 引き継ぐ境界の表の行
  * @returns The description / 後続の説明
  */
 export function childDescription(
@@ -82,8 +84,10 @@ export function childDescription(
   part: SplitPart,
   original: string,
   decisions: FitDecision[],
+  boundaryRows?: BoundarySpec,
 ): string {
   original = rewriteLegacyDecisions(original, decisions);
+  const boundary = inheritBoundaryTable(taskId, original, boundaryRows);
   const inherited = decisionLines(original, summariesFor(decisions, part));
   return [
     `${SPLIT_MARKER_PREFIX}${taskId} / ${index + 1}`,
@@ -94,6 +98,8 @@ export function childDescription(
     `- 対象ファイル: ${fileList(part.files)}`,
     '',
     ...(inherited.length > 0 ? [INVESTIGATION_DECISION_HEADING, ...inherited, ''] : []),
+    // Before the reference section so the two copies of the table read as different things.
+    ...(boundary ? [boundary.section, ''] : []),
     `## 元のタスク #${taskId} の説明（参考）`,
     stripInvestigationLines(
       original,

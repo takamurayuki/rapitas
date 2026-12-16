@@ -11,6 +11,7 @@
 import { prisma } from '../../../config';
 import { createLogger } from '../../../config/logger';
 import { CARVE_OUT_CAUSE } from '../plan-decision/decision-timeline';
+import { inheritBoundaryTable, withBoundaryCriterion } from '../task-fit/auto-split/inherit';
 import { withCommonCriteria } from '../task-fit/auto-split/task-fit-split-parts';
 import { scheduleWorkflowRedispatch } from '../workflow-redispatch';
 import { PLAN_GROWTH_EVENTS, readGrowthState } from './plan-baseline';
@@ -99,6 +100,7 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
     where: { id: taskId },
     select: {
       title: true,
+      description: true,
       themeId: true,
       priority: true,
       projectId: true,
@@ -129,15 +131,22 @@ async function settle(taskId: number, seq: number, newFiles: string[], origin?: 
         },
       }) as typeof prisma;
       const reason = origin?.text.trim() ? `\n\n## 範囲を広げた入力\n${origin.text.trim()}` : '';
+      // Every row: this path has no plan that names the rows a carve-out covers (#1936).
+      const boundary = inheritBoundaryTable(taskId, task.description);
+      const table = boundary ? `\n\n${boundary.section}` : '';
       filed = await createTask(filingDb, {
         title: `範囲の切り出し: #${taskId} の増分（${newFiles.length}件）`,
-        description: `${marker}\n\n元のタスク #${taskId}「${task.title}」の計画の作り直しで増えた範囲を切り出した。\n\n## 追加しようとしたファイル\n${newFiles.map((f) => `- ${f}`).join('\n')}${reason}`,
+        description: `${marker}\n\n元のタスク #${taskId}「${task.title}」の計画の作り直しで増えた範囲を切り出した。\n\n## 追加しようとしたファイル\n${newFiles.map((f) => `- ${f}`).join('\n')}${reason}${table}`,
         themeId: task.themeId ?? undefined,
         priority: task.priority ?? undefined,
         projectId: task.projectId ?? undefined,
-        acceptanceCriteria: withCommonCriteria([
-          `切り出したファイル（${newFiles.join('、')}）に必要な変更を行い、元のタスク #${taskId} の完了後の状態で関連テストが通る`,
-        ]),
+        acceptanceCriteria: withBoundaryCriterion(
+          withCommonCriteria([
+            `切り出したファイル（${newFiles.join('、')}）に必要な変更を行い、元のタスク #${taskId} の完了後の状態で関連テストが通る`,
+          ]),
+          task.description,
+          {},
+        ),
       });
       if (!filed) throw new Error('could not file the follow-up');
     }

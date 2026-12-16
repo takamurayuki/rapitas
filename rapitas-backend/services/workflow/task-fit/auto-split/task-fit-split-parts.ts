@@ -6,6 +6,7 @@
  * criteria every task carries. Pure — filing lives in task-fit-split.ts.
  */
 import { TASK_FIT_MAX_PARTS as MAX_PARTS, type FitSplitPart, type TaskFit } from '../task-fit';
+import type { BoundarySpec } from './inherit/boundary-table';
 import { allFitFiles, normalizeFitPath, type FitPurpose } from './task-fit-measure';
 
 // NOTE: Same sentence as SCOPED_EXAMPLE (services/assistant/criteria-rules.ts:127),
@@ -30,6 +31,8 @@ export interface SplitPart {
   acceptanceCriteria: string[];
   /** Indexes of earlier parts this one waits for; 0 is the original task. */
   dependsOn: number[];
+  /** 1-based rows of the parent's boundary table this part inherits; absent copies all. */
+  boundaryRows?: BoundarySpec;
 }
 
 /** A dependency dropped because it closed a cycle. */
@@ -79,8 +82,18 @@ export function assignLeftoverCriteria(
   };
 }
 
+// NOTE: Specs are kept per purpose (`number[][]`), not united: whether a spec names a
+// real row is only known against the parent's table, where a missed spec means "all".
+const mergeRows = (specs: Array<BoundarySpec | undefined>): { boundaryRows?: number[][] } => {
+  const sets = specs.flatMap((s): number[][] =>
+    !s || s.length === 0 ? [[]] : s.every(Array.isArray) ? (s as number[][]) : [s as number[]],
+  );
+  return sets.every((s) => s.length === 0) ? {} : { boundaryRows: sets };
+};
+
 function mergeGroup(group: FitPurpose[]): Omit<SplitPart, 'dependsOn'> {
   return {
+    ...mergeRows(group.map((p) => p.boundaryRows)),
     title: group[0].title,
     scope: group.map((p) => p.scope).join(' / '),
     files: unique(group.flatMap((p) => p.files)),
@@ -178,6 +191,7 @@ export function buildSplitParts(
       purposeIds: [...existing.purposeIds, ...merged.purposeIds],
       acceptanceCriteria: unique([...existing.acceptanceCriteria, ...merged.acceptanceCriteria]),
       dependsOn: unique([...existing.dependsOn, ...waits]).sort((a, b) => a - b),
+      ...mergeRows([existing.boundaryRows, merged.boundaryRows]),
     };
   });
   const named = new Set(parts.flatMap((p) => p.files));
@@ -206,6 +220,7 @@ export function toSplitParts(stored: Array<FitSplitPart | SplitPart>): SplitPart
       purposeIds: Array.isArray(s.purposeIds) ? s.purposeIds : [],
       acceptanceCriteria: Array.isArray(s.acceptanceCriteria) ? s.acceptanceCriteria : [],
       dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : i > 0 ? [0] : [],
+      ...(Array.isArray(s.boundaryRows) ? { boundaryRows: s.boundaryRows } : {}),
     };
   });
 }
