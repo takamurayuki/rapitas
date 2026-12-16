@@ -531,3 +531,4 @@ services/workflow/task-fit/auto-split/task-fit-split-boundary-entry.test.ts
 services/workflow/subtask-splitter-boundary.test.ts
 services/assistant/evidence/recommendation-guard.test.ts
 services/assistant/operational-facts-source.test.ts
+services/workflow/auto-merge-env-rerun.signatures.test.ts
