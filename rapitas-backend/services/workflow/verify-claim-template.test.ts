@@ -179,7 +179,7 @@ describe('resolveClaimTemplate', () => {
     });
   });
 
-  it('follows reusedFromRunId up to three hops', async () => {
+  it('follows reusedFromRunId to the run that recorded the criteria', async () => {
     const { asked, lookup } = chain([
       reused('b', 'c'),
       reused('c', 'd'),
@@ -191,20 +191,34 @@ describe('resolveClaimTemplate', () => {
     expect(asked).toEqual(['7:b', '7:c', '7:d']);
   });
 
-  it('stops after three hops and on a cycle', async () => {
-    const long = chain([
-      reused('b', 'c'),
-      reused('c', 'd'),
-      reused('d', 'e'),
-      reused('e', undefined, ['x']),
-    ]);
-    expect((await resolveClaimTemplate(7, reused('a', 'b'), long.lookup)).claimTemplate).toBeNull();
-    expect(long.asked).toHaveLength(3);
+  // Task 1971 (2026-12-17): nine passing runs reused one another on unchanged code. The
+  // snapshot sat ten links back, the template came back null, and the verifier could not
+  // write the claim the gate demands — two rounds were spent on it.
+  it('still finds the criteria behind a long chain of reuses', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `r${i}`);
+    const long = chain(
+      ids.map((id, i) =>
+        i === ids.length - 1 ? reused(id, undefined, ['x']) : reused(id, ids[i + 1]),
+      ),
+    );
+    const result = await resolveClaimTemplate(7, reused('a', 'r0'), long.lookup);
+    expect(result.claimTemplate).toContain('"index": 1');
+    expect(long.asked).toHaveLength(10);
+  });
+
+  it('stops on a cycle and at the hop limit', async () => {
     const cycle = chain([reused('b', 'a')]);
     expect(
       (await resolveClaimTemplate(7, reused('a', 'b'), cycle.lookup)).claimTemplate,
     ).toBeNull();
     expect(cycle.asked).toEqual(['7:b']);
+    let asked = 0;
+    const endless = async (_taskId: number, runId: string) => {
+      asked += 1;
+      return reused(runId, `${runId}x`);
+    };
+    expect((await resolveClaimTemplate(7, reused('a', 'b'), endless)).claimTemplate).toBeNull();
+    expect(asked).toBe(50);
   });
 
   it('lookup failure yields null instead of throwing', async () => {

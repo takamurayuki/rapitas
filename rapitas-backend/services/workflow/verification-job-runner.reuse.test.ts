@@ -37,10 +37,12 @@ mock.module('../task/task-resolver', () => ({ resolvePreferredBaseBranch: async 
 
 const recordJobFinishMock = mock(async (..._args: unknown[]) => {});
 let reusable: unknown = null;
+let jobsById: Record<string, unknown> = {};
 mock.module('./verification-job-store', () => ({
   recordJobStart: async () => {},
   recordJobFinish: recordJobFinishMock,
   findReusablePassingJob: async () => reusable,
+  getJobByRunId: async (_taskId: number, runId: string) => jobsById[runId] ?? null,
 }));
 mock.module('./implementation-summary/verification-view/content-snapshot', () => ({
   captureContentSnapshot: async () => ({}),
@@ -63,6 +65,7 @@ const passingCheck = { name: 'typecheck', ran: true, ok: true, details: 'clean' 
 
 beforeEach(() => {
   reusable = null;
+  jobsById = {};
   recordJobFinishMock.mockClear();
   runAutomatedVerificationMock.mockClear();
 });
@@ -112,6 +115,36 @@ describe('runVerificationGateAndRecord reuse', () => {
       checks: [passingCheck],
       changedFiles: ['a.ts'],
     });
+  });
+
+  // Task 1971 (2026-12-17): a pass reused nine times lost its criteria snapshot, so the
+  // claim template came back null and the verifier could not write the required claim.
+  it.each([
+    ['its own snapshot', { acceptanceCriteria: ['kept'] }, {}],
+    [
+      'the snapshot of the run it reused',
+      { reusedFromRunId: 'origin' },
+      { origin: { runId: 'origin', status: 'completed', acceptanceCriteria: ['kept'] } },
+    ],
+  ])('a reused pass carries the criteria from %s', async (_name, extra, others) => {
+    reusable = {
+      runId: 'earlier',
+      status: 'completed',
+      ok: true,
+      unverifiable: false,
+      checks: [passingCheck],
+      changedFiles: ['a.ts'],
+      summary: 'earlier pass',
+      markdown: '# earlier',
+      ...extra,
+    };
+    jobsById = others;
+    const { runId, cacheInputsBefore, keyBefore } = await beginVerificationRun(1, 'C:/wt/1');
+    await runVerificationGateAndRecord(1, runId, 'C:/wt/1', cacheInputsBefore, keyBefore);
+
+    const outcome = recordJobFinishMock.mock.calls[0][2] as Record<string, unknown>;
+    expect(outcome.reusedFromRunId).toBe('earlier');
+    expect(outcome.acceptanceCriteria).toEqual(['kept']);
   });
 
   it('runs the gate when nothing reusable exists', async () => {
