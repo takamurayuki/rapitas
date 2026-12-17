@@ -194,6 +194,48 @@ describe('attachAutoRunCardStatus — publicationStage', () => {
   });
 });
 
+// The list and the task's own page must say the same word once the PR exists (task 1965,
+// 2026-12-17: the page said CI待ち, the card fell back to PR 準備中 after the publication ended).
+describe('attachAutoRunCardStatus — postVerify after the publication ended', () => {
+  const settled = (taskId: number, outcome: string) =>
+    db.timelineEvent.create({
+      data: {
+        eventType: 'verify_stages_settled',
+        correlationId: `task-${taskId}`,
+        payload: JSON.stringify({ taskId, executionId: 1, outcome }),
+      },
+    });
+  const listPostVerify = async () => {
+    const rows = await db.task.findMany({ where: { parentId: null }, include: { subtasks: true } });
+    const tasks = await attachAutoRunCardStatus(client, rows as never[]);
+    return (tasks as unknown as Array<{ postVerify?: { state: string } | null }>).map(
+      (t) => t.postVerify?.state ?? null,
+    );
+  };
+  const verifyDone = () =>
+    db.task.create({
+      data: { title: 't', status: 'in-progress', workflowStatus: 'verify_done', createdAt: OLD },
+    });
+
+  test('a passed publication of a verify_done task reads as the CI wait', async () => {
+    const task = await verifyDone();
+    await settled(task.id, 'passed');
+    expect(await listPostVerify()).toEqual(['ci_waiting']);
+  });
+
+  test('a publication that did not pass claims nothing', async () => {
+    const task = await verifyDone();
+    await settled(task.id, 'failed');
+    expect(await listPostVerify()).toEqual([null]);
+  });
+
+  test('a task before verify_done is not read', async () => {
+    const task = await oldTask();
+    await settled(task.id, 'passed');
+    expect(await listPostVerify()).toEqual([null]);
+  });
+});
+
 describe('buildTaskSinceConditions — stage records', () => {
   test('段の記録だけの変化で行が返る', async () => {
     const task = await oldTask();
