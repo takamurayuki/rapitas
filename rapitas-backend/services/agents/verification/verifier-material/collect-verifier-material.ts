@@ -26,6 +26,7 @@ import {
   type Wanted,
 } from './finding-references';
 import * as ex from './excerpt';
+import { renderRelatedTests, type ImportScanner } from './related-tests-material';
 
 const execFileAsync = promisify(execFile);
 const MAX_NOTES = 40;
@@ -39,6 +40,8 @@ const CODE_FILE_RE = /\.(tsx?|jsx?|mjs|cjs|rs|dart|py|go|java|kt|swift|prisma|sq
 export interface MaterialDeps {
   git?: (args: string[], cwd: string) => Promise<string>;
   openFile?: (path: string, flags: number) => Promise<FileHandle>;
+  /** Import scanner loader; tests inject a failing one to prove the degraded path. */
+  loadScanner?: () => ImportScanner | null;
 }
 
 type FileText = { lines: string[]; size: number } | { refused: string };
@@ -96,7 +99,11 @@ async function collect(
   root: string,
   refs: FindingReferences[],
   changed: string[],
-  { git, openFile }: Required<MaterialDeps>,
+  {
+    git,
+    openFile,
+    loadScanner,
+  }: Required<Pick<MaterialDeps, 'git' | 'openFile'>> & Pick<MaterialDeps, 'loadScanner'>,
   note: (finding: number, text: string) => void,
 ): Promise<string> {
   const files = (await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root))
@@ -130,6 +137,8 @@ async function collect(
   candidates.sort((a, b) => Number(isChanged(b)) - Number(isChanged(a)));
 
   const perFinding: Wanted[][] = [];
+  // First finding that names each file, so a related-tests note points at a finding.
+  const namedBy = new Map<string, number>();
   for (const [i, ref] of refs.entries()) {
     const no = i + 1;
     const mine: Wanted[] = [];
@@ -148,6 +157,9 @@ async function collect(
         note(no, `${path} ${file.refused}`);
         continue;
       }
+      // NOTE: Only files that could be read count as named — `ls-files --cached` also lists
+      // deleted tracked files, and a missing target must not be treated as existing.
+      if (!namedBy.has(path)) namedBy.set(path, no);
       if (file.size <= ex.WHOLE_FILE_CHARS) {
         const focus = cites.map((c) => c.start).filter((n) => n <= file.lines.length);
         want(path, { start: 1, end: file.lines.length, focus });
@@ -217,7 +229,16 @@ async function collect(
   const blocks = bodies.map(
     (b, i) => `${headers[i]}\n${ex.renderRange(b.lines, b.range, budgets[i]!)}`,
   );
-  return [...blocks, tail].filter(Boolean).join('\n\n');
+  // NOTE: Appended to the excerpts (not a separate prompt argument) so the seat sees the
+  // notes and the test list in one block; the section never throws, failures are notes.
+  const related = await renderRelatedTests(root, [...namedBy.keys()], {
+    git,
+    read: read as (rel: string) => Promise<{ lines: string[] } | { refused: string }>,
+    listed,
+    loadScanner,
+  });
+  related.notes.forEach((text) => note([...namedBy.values()][0] ?? 1, text));
+  return [...blocks, tail, related.section].filter(Boolean).join('\n\n');
 }
 
 /**
@@ -248,7 +269,11 @@ export async function collectVerifierMaterial(
         p.worktreePath,
         p.disputed.map(extractFindingReferences),
         (p.changedFiles ?? []).map((f) => f.replace(/\\/g, '/')),
-        { git: deps.git ?? defaultGit, openFile: deps.openFile ?? open },
+        {
+          git: deps.git ?? defaultGit,
+          openFile: deps.openFile ?? open,
+          loadScanner: deps.loadScanner,
+        },
         note,
       );
     }

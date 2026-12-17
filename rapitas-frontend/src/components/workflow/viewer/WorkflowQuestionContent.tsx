@@ -9,6 +9,14 @@ import { useExecutionStateStore } from '@/stores/execution-state-store';
 import { WorkflowQuestionPanel } from '../WorkflowQuestionPanel';
 import { IntakeQuestionFlow } from '../IntakeQuestionFlow';
 import { StructuredQuestionFlow } from '../StructuredQuestionFlow';
+import { ScreenMockChooser } from '../ScreenMockChooser';
+import type { MockComment } from '../screen-mock-frame-answer';
+import { MarkdownView } from '../../markdown/MarkdownView';
+import {
+  hasScreenMocksBlock,
+  parseScreenMocks,
+  stripScreenMocksBlock,
+} from '../screen-mock-payload';
 import {
   splitIntakeQuestion,
   parseIntakeQuestions,
@@ -81,7 +89,11 @@ export function WorkflowQuestionContent({
    * `json:options` question (see StructuredQuestionFlow) — omitted for legacy
    * intake/free-text answers, which existing callers pass as a single string.
    */
-  const handleAnswerIntakeQuestion = async (answer: string, selections?: StructuredSelection[]) => {
+  const handleAnswerIntakeQuestion = async (
+    answer: string,
+    selections?: StructuredSelection[],
+    comments?: MockComment[],
+  ) => {
     setSubmittingAnswer(true);
     try {
       const res = await fetch(`${API_BASE_URL}/workflow/tasks/${taskId}/answer-question`, {
@@ -90,7 +102,13 @@ export function WorkflowQuestionContent({
         // rejects this call without the source header so an agent cannot answer
         // its own question through a shell curl (task 662).
         headers: { 'Content-Type': 'application/json', 'X-Rapitas-Source': 'ui' },
-        body: JSON.stringify(selections ? { answer, selections } : { answer }),
+        // NOTE: `comments` is its own item, sent only when there are some, so an answer
+        // without comments is byte-for-byte what it was before (#1965).
+        body: JSON.stringify({
+          answer,
+          ...(selections ? { selections } : {}),
+          ...(comments && comments.length > 0 ? { comments } : {}),
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         toStatus?: WorkflowStatus;
@@ -117,6 +135,31 @@ export function WorkflowQuestionContent({
   };
 
   const renderIntake = (content: string) => {
+    // A screen-mock question (#1913) gets the three-mock chooser. A block that
+    // cannot be read is NOT handed to the generic flow: the chooser shows why
+    // nothing can be chosen, so no default mock is ever picked.
+    if (hasScreenMocksBlock(content)) {
+      const parsed = parseScreenMocks(content);
+      const prose = stripScreenMocksBlock(stripOptionsBlock(content));
+      return (
+        <div className="mb-4 flex flex-col gap-3">
+          {prose && (
+            <div data-testid="screen-mock-body">
+              <MarkdownView content={prose} />
+            </div>
+          )}
+          <ScreenMockChooser
+            questionId={parsed.ok ? parsed.payload.questionId : ''}
+            mocks={parsed.ok ? parsed.payload.mocks : []}
+            blockedReason={parsed.ok ? undefined : parsed.reason}
+            submitting={submittingAnswer}
+            onSubmit={handleAnswerIntakeQuestion}
+            single={parsed.ok ? parsed.payload.single : false}
+            priorComments={parsed.ok ? parsed.payload.priorComments : []}
+          />
+        </div>
+      );
+    }
     // Machine-readable `json:options` questions take priority — see
     // plan.md's "パーサのフォールバック契約". Only a successfully
     // parsed, non-empty block short-circuits to the new UI; a

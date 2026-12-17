@@ -22,7 +22,11 @@ import {
 } from './verify-verdict-scope-guidance';
 import { PLAN_DECLARATION_GUIDANCE } from './plan-deviation/declaration-parser';
 import { PLAN_SIZE_GUIDANCE } from './plan-size-policy';
-import { buildAcceptanceBlock } from './workflow-role-prompt-acceptance';
+import {
+  buildAcceptanceBlock,
+  buildGoalsAndConstraintsBlock,
+  type RolePromptTask,
+} from './workflow-role-prompt-acceptance';
 import { RESEARCH_CRITERIA_REVIEW_EN, RESEARCH_CRITERIA_REVIEW_JA } from './criteria-review';
 import { VERIFY_CLAIM_GUIDANCE_JA, VERIFY_CLAIM_GUIDANCE_EN } from './workflow-verify-claim-prompt';
 
@@ -39,10 +43,11 @@ import type { RoleContextTexts } from './workflow-role-prompt-types';
  */
 export function buildRoleTexts(
   taskId: number,
-  task: { title: string; description: string | null; acceptanceCriteria?: string | null },
+  task: RolePromptTask,
   language: 'ja' | 'en',
 ): RoleContextTexts {
-  const acceptanceBlock = buildAcceptanceBlock(task, language);
+  const acceptanceBlock =
+    buildGoalsAndConstraintsBlock(task, language) + buildAcceptanceBlock(task, language);
   const texts = {
     ja: {
       taskInfo: `# タスク情報\n- **タイトル**: ${task.title}\n- **説明**: ${task.description || '(なし)'}\n- **タスクID**: ${taskId}${acceptanceBlock}`,

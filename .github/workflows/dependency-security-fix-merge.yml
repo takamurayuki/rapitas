@@ -1,0 +1,56 @@
+# Merges the daily dependency-fix pull request into develop once every blocking
+# check is green. Same idea as dependabot-auto-merge.yml, kept apart so Dependabot's
+# own conditions stay as they are. The rules are in
+# scripts/security/dependency-fix-merge-judgment.cjs.
+#
+# NOT merged: any author other than the repository variable DEPENDENCY_FIX_ACTOR (an
+# empty variable matches nothing), forks, other branch names, changes beyond manifests
+# and lockfiles.
+#
+# NOTE: pull_request, never pull_request_target; only the base commit is checked out.
+name: Dependency Security Fix Merge
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-security-fix-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge:
+    name: Merge the dependency fix
+    if: vars.DEPENDENCY_FIX_ACTOR != '' && github.event.pull_request.user.login == vars.DEPENDENCY_FIX_ACTOR && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # The runner waits up to 105 minutes for the other checks.
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      # Rules that silently allowed everything would merge unreviewed code.
+      - name: Test the merge rules
+        run: node --test scripts/security/dependency-fix-merge.test.cjs
+
+      - name: Merge when every condition holds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DEPENDENCY_FIX_ACTOR: ${{ vars.DEPENDENCY_FIX_ACTOR }}
+        run: node scripts/security/dependency-fix-merge.cjs

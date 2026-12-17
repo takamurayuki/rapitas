@@ -2749,6 +2749,56 @@
     "viewer": {
       "advanceFailed": "フェーズの実行に失敗しました"
     },
+    "screenMock": {
+      "heading": "画面のモックを選んでください",
+      "roundLabel": "{round} 回目",
+      "mockLabel": "案{n}",
+      "iframeTitle": "案{n}のモック",
+      "chooseMock": "この案を選ぶ",
+      "selectThis": "この案を選ぶ",
+      "position": "案 {n} / {total}",
+      "currentChoice": "現在の選択: 案{n}",
+      "currentChoiceNone": "現在の選択: なし",
+      "prevMock": "前の案",
+      "nextMock": "次の案",
+      "viewerLabel": "モックを1案ずつ大きく見る",
+      "switcherLabel": "案の切り替え",
+      "reasonLabel": "どう違うかを書いてください（3案を作り直します）",
+      "reasonPlaceholder": "例: 一覧をもっと上に置きたい。色は今のままがよい。",
+      "submitNone": "理由を送って作り直す",
+      "chosenAnswer": "{id}: {summary}",
+      "blockedTitle": "モックを表示できないため、選べません",
+      "commentPlaceholder": "この場所へのコメント",
+      "commentSave": "保存",
+      "commentDelete": "削除",
+      "commentCounter": "{n} / {max}",
+      "commentCap": "コメントは{max}件までです。",
+      "commentTooLong": "コメントは{max}文字までです。",
+      "commentNumber": "コメント{n}",
+      "unreadable": "場所を読み取れませんでした",
+      "headingElement": "{tag} · 「{text}」",
+      "headingMany": "{n}個の要素（{tags}）",
+      "headingPartial": "この要素の一部: {label}",
+      "headingMore": "ほか {n} 個",
+      "selectWithComments": "コメント {n} 件を付けて、この案を作り直す",
+      "singleHeading": "作り直した1枚の確認",
+      "singleProceed": "この案で進む",
+      "singleSend": "コメントを送って作り直す",
+      "singleBack": "3案に戻る",
+      "singleAnswerProceed": "この案で進む",
+      "singleAnswerSend": "コメントを送って、この1枚を作り直す",
+      "singleAnswerBack": "3案に戻る",
+      "priorTitle": "これまでのコメント",
+      "priorWhole": "案の全体",
+      "blocked": {
+        "invalid_json": "モックのデータを読めませんでした。",
+        "count": "モックが3案そろっていません。",
+        "decode": "モックのHTMLを読み取れませんでした。",
+        "empty_html": "HTMLが空の案があります。",
+        "round_mismatch": "質問の回とモックの回が一致しません。",
+        "missing": "モックのデータがありません。"
+      }
+    },
     "questionPanel": {
       "title": "AIエージェントからの質問",
       "confirmed": "確認済み",
@@ -4544,7 +4594,6 @@
     "restartWaitStartTitle": "取り込んだ更新を反映するため、いま動いている作業が終わるまで新しいタスクを始めません。反映が済むと自動で再開します。",
     "verifyStop": {
       "interrupted": "{stage}の途中で途切れました",
-      "diffReviewFailed": "差分レビュー失敗",
       "unknownStage": "完了前の検査",
       "stage": {
         "diff_review": "差分レビュー",
@@ -5705,6 +5754,14 @@
         "ci_watch": {
           "label": "CI 監視（本線）",
           "desc": "各プロジェクトの本線ブランチの最新 CI 実行を確認し、失敗しているワークフローを失敗ジョブ・ステップ名つきで懸念バックログに自動起票します（PR の CI 修復ループとは別に、本線の赤を放置しないための番人です）。"
+        },
+        "security_alert_tasks": {
+          "label": "セキュリティ警告からのタスク起票",
+          "desc": "期限（critical/high 7日、medium 30日、low 60日）を過ぎたコード検査と Dependabot の警告を GitHub から読み、規則・パッケージごとに直すタスクを自動起票します（未完了は最大3件、自動実行が有効なテーマにだけ起票します）。"
+        },
+        "dependency_pr_fix_tasks": {
+          "label": "失敗した依存 PR を直すタスクの起票",
+          "desc": "Dependabot が作者の開いている PR のうち、必須の検査が失敗で確定して自動マージされなかったものを GitHub から読み、PR ごとに直すタスクを自動起票します（検査が実行中の PR は待ちます。未完了は最大2件、自動実行が有効なテーマにだけ起票し、閉じた PR の未着手タスクは取り消します）。"
         },
         "daily_report": {
           "label": "デイリーレポート",

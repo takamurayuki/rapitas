@@ -24,6 +24,7 @@
  */
 
 import { sectionLines } from './requirements-task-plan';
+import type { ScaffoldCheckRecord } from './scaffold-check-record';
 import { PORT_PLACEHOLDER, REQUIRED_HOST, RESERVED_PORTS } from './runtime-config-contract';
 
 /** Title prefix so the task is recognisable and idempotent by title match. */
@@ -81,6 +82,12 @@ export interface BootstrapContext {
    * / manifest が既にあるか
    */
   hasManifest?: boolean;
+  /**
+   * Install/check result recorded when the project was generated. Absent means no record,
+   * and the body is then exactly what it was before this field existed.
+   * / 生成時に記録された検査結果（無ければ本文は従来どおり）
+   */
+  scaffoldCheck?: ScaffoldCheckRecord | null;
 }
 
 /** The task fields the workflow reads. Mirrors RequirementTaskPayload. */
@@ -113,6 +120,41 @@ export function stackLines(design: string | null | undefined): string[] {
     if (lines.length > 0) return lines;
   }
   return [];
+}
+
+/**
+ * Body section for a recorded install/check result.
+ *
+ * `running` is stated as undecided and never as passed: the task can be filed while the check
+ * is still going, and a green-looking line there would send the agent past a real failure.
+ *
+ * @param rec - Record read from the project / プロジェクトから読んだ記録
+ * @returns Markdown section / 本文の節
+ */
+export function scaffoldCheckSection(rec: ScaffoldCheckRecord): string {
+  const head = '\n\n## 雛形の検査結果（install → lint → typecheck → test → build）\n\n';
+  if (rec.status === 'running') {
+    return `${head}検査は実行中で結果は未確定です。この時点では passed とも failed とも判断できません。\n`;
+  }
+  if (rec.status === 'not_run') {
+    return `${head}検査は実行されませんでした（理由: ${rec.reason ?? '不明'}）。\n`;
+  }
+  const lines = rec.steps.map((s) => {
+    const mark = s.status === 'passed' ? 'passed' : s.status === 'skipped' ? 'skipped' : 'failed';
+    const code = s.status === 'failed' ? `、終了コード ${s.exitCode ?? '不明'}` : '';
+    return `- ${s.name}: ${mark}（\`${s.command}\`、${s.durationMs}ms${code}）`;
+  });
+  const failed = rec.steps.find((s) => s.status === 'failed');
+  if (rec.status === 'passed') {
+    return `${head}結果: passed\n\n${lines.join('\n')}\n`;
+  }
+  const tail = failed?.outputTail
+    ? `\n\n落ちた手順の出力の末尾:\n\n\`\`\`\n${failed.outputTail.replace(/```/g, "'''")}\n\`\`\``
+    : '';
+  const where = failed
+    ? `落ちた手順: ${failed.name}（${failed.reason ?? '失敗'}）`
+    : `理由: ${rec.reason ?? '不明'}`;
+  return `${head}結果: failed。${where}。以降の手順は実行していません。\n\n${lines.join('\n')}${tail}\n`;
 }
 
 /**
@@ -162,7 +204,8 @@ export function toBootstrapTaskPayload(ctx: BootstrapContext): BootstrapTaskPayl
       `Next.js が既定の 3000 を試し、rapitas のフロントエンドに塞がれていたため自動で` +
       `インクリメントし、\`[::]:${RESERVED_PORTS[1]}\` — rapitas バックエンドのポート — を掴みました。` +
       `\`url\` のホストも ${REQUIRED_HOST} にしてください。localhost は環境によって ::1 に解決され、` +
-      `IPv6 側で待ち受けている別プロセスへ接続が横取りされます。`,
+      `IPv6 側で待ち受けている別プロセスへ接続が横取りされます。` +
+      (ctx.scaffoldCheck ? scaffoldCheckSection(ctx.scaffoldCheck) : ''),
     themeId: ctx.themeId,
     goals: [
       ctx.hasManifest

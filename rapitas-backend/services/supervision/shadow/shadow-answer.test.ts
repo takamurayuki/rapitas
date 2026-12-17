@@ -24,7 +24,6 @@ import {
   tr,
   version,
 } from '../answer-records/answer-record.fixture';
-
 const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop, fatal: noop };
 mock.module('../../../config/logger', () => ({
@@ -77,7 +76,9 @@ const prompts: string[] = [];
 const chooser = mock(async ({ prompt }: { systemPrompt: string; prompt: string }) => {
   prompts.push(prompt);
   const key = prompt.includes('K-1') ? 'A' : 'B';
-  return JSON.stringify({ selections: [{ questionId: 'Q1', selectedKey: key, reason: 'r' }] });
+  const sel = { questionId: 'Q1', selectedKey: key, reason: 'r' };
+  const src = { kind: 'question', quote: '本文' };
+  return JSON.stringify({ selections: [key === 'B' ? { ...sel, source: src } : sel] });
 });
 const lessonsReader = async () => ({ status: 'ok' as const, text: '教訓', headings: [] });
 const deps = (s: number) => ({ chooser, lessonsReader, now: at(s) });
@@ -370,6 +371,19 @@ describe('judging after the operator answers', () => {
     const section = formatAnswerDelegationSection(summary);
     expect(section).toContain('| あり | 100.0%（1/1） |');
     expect(section).toContain('| なし | 0.0%（0/1） |');
+  });
+
+  test('判定した行の deviations に問いごとの種類が保存される', async () => {
+    const { id } = await waiting();
+    await pass(20);
+    await answer(id, PLAIN, 100, 'A');
+    await pass(1000);
+    const [row] = await shadows();
+    const q = { questionId: 'Q1', actual: 'A', recommended: 'A' };
+    expect(row.deviations).toEqual({
+      withKnowledge: [{ ...q, rapi: 'A', kind: 'match' }],
+      withoutKnowledge: [{ ...q, rapi: 'B', kind: 'rapi_deviated' }],
+    });
   });
 
   test('a question that needs a person is judged but kept out of the rates', async () => {

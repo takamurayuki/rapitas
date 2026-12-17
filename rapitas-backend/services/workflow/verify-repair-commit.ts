@@ -1,4 +1,5 @@
 import { saveCommittedRepairFeedback } from './verify-repair-feedback-save';
+import { modeIncludesPlanFromDb } from './implement-entry-status';
 /** Atomic repair admission, feedback, and audit. Dispatch happens after commit. */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { withTaskLifecycleLock } from './task-lifecycle-lock';
@@ -38,15 +39,31 @@ export type RepairCommit =
   | { committed: false; reason: string }
   | { committed: true; attempt: number; newStatus: string; updatedAt: Date };
 
-/** State and budget-bearing evidence either both persist or neither persists. */
+/**
+ * State and budget-bearing evidence either both persist or neither persists.
+ *
+ * @param db - Database client / DBクライアント
+ * @param input - The bounce to admit / 差し戻しの内容
+ * @param modeIncludesPlan - Whether a mode has a plan phase / モードに計画の段階があるか
+ * @returns Whether the bounce was committed, and where it sent the task / 確定の結果
+ */
 export async function commitVerifyRepair(
   db: PrismaClient,
   input: RepairAdmission,
+  modeIncludesPlan: (mode: string | null) => Promise<boolean> = modeIncludesPlanFromDb,
 ): Promise<RepairCommit> {
   if (!Number.isSafeInteger(input.max) || input.max < 1)
     return { committed: false, reason: 'repair_disabled' };
-  return withTaskLifecycleLock(input.taskId, () =>
-    db.$transaction(
+  return withTaskLifecycleLock(input.taskId, async () => {
+    // NOTE: Read before the transaction: the mode settings come through the shared client,
+    // which must not be awaited while this client holds an interactive transaction. An
+    // unreadable mode keeps the plan-based answer (implement-entry-status.ts).
+    const hasPlanPhase = await db.task
+      .findUnique({ where: { id: input.taskId }, select: { workflowMode: true } })
+      // A task without a mode has never been re-scored: the plan-based answer holds.
+      .then((row) => (row?.workflowMode ? modeIncludesPlan(row.workflowMode) : true))
+      .catch(() => true);
+    return db.$transaction(
       async (tx) => {
         const taskId = input.taskId;
         const task = await tx.task.findUnique({
@@ -149,10 +166,13 @@ export async function commitVerifyRepair(
         });
         if (verify && verify.content !== input.verifyContent)
           return { committed: false, reason: 'stale_verification' };
-        // A replan without plan.md has no planner to go to (lightweight mode:
+        // A replan without a plan phase has no planner to go to (lightweight mode:
         // research_done IS the implementer entry), so it degrades to implement.
-        const route: RepairRoute = input.route === 'replan' && plan ? 'replan' : 'implement';
-        const newStatus = route === 'replan' || !plan ? 'research_done' : 'plan_approved';
+        // NOTE: A plan.md row alone is not a plan phase: a task re-scored as lightweight keeps
+        // its old plan.md, and plan_approved is a status its mode cannot dispatch from (1951).
+        const planPhase = !!plan && hasPlanPhase;
+        const route: RepairRoute = input.route === 'replan' && planPhase ? 'replan' : 'implement';
+        const newStatus = route === 'replan' || !planPhase ? 'research_done' : 'plan_approved';
         const updatedAt = new Date(Math.max(Date.now(), input.updatedAt.getTime() + 1));
         const changed = await tx.task.updateMany({
           where: {
@@ -204,6 +224,6 @@ export async function commitVerifyRepair(
         return { committed: true, attempt, newStatus, updatedAt };
       },
       { isolationLevel: 'Serializable' },
-    ),
-  );
+    );
+  });
 }

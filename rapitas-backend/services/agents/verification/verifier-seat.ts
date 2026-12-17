@@ -46,11 +46,17 @@ export function buildVerifierPrompt(p: {
   material?: string;
   /** Saved report body, the same section the reviewers got; null/blank leaves the prompt unchanged. */
   reportBody?: string | null;
+  /** Task constraints, shown right after the criteria; empty/absent leaves the prompt unchanged. */
+  constraints?: string[];
 }): string {
   const ac =
     p.acceptanceCriteria.length > 0
       ? p.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')
       : '(明示的な受入基準なし)';
+  const constraintsSection =
+    p.constraints && p.constraints.length > 0
+      ? `\n## 制約 (constraints)\n${p.constraints.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n`
+      : '';
   const items = p.disputed
     .map((f, i) =>
       [
@@ -70,7 +76,7 @@ ${p.taskTitle}
 
 ## 受入基準
 ${ac}
-
+${constraintsSection}
 ## 計画 (plan.md)
 ${truncatePlan(p.planContent)}
 ${renderReportBodyReviewSection(p.reportBody)}

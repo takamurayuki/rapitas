@@ -1,0 +1,229 @@
+/**
+ * blocked-task-causes
+ *
+ * Dependency-free constants (thresholds and WorkflowTransition causes) shared by the blocked-task
+ * policy, its writers and its readers. Not responsible for classification logic, which stays in
+ * blocked-task-policy.ts; that module re-exports everything here so import paths do not change.
+ *
+ * NOTE: Split out of blocked-task-policy.ts to keep it under the 300-line limit (task 1953).
+ * This file must import nothing, to avoid circular imports.
+ */
+
+/**
+ * Auto-retry a BLOCKED task at most this many times before leaving it blocked
+ * for the user. Blocked auto-created tasks otherwise sit forever, holding the
+ * backlog promotion cap and starving the loop (observed: 5 blocked tasks =
+ * cap 5 → idle with 20 open concerns un-promoted). A bounded retry re-runs
+ * them — most were blocked by a since-fixed bug and now pass; genuine failures
+ * exhaust the budget and stay blocked. / blocked タスクの自動再試行上限。
+ */
+export const MAX_BLOCKED_RETRY = 2;
+
+/**
+ * Wait this long after a task was blocked before auto-retrying — let the dust
+ * settle (don't race the run that just blocked it) and avoid hammering a task
+ * that re-blocks instantly. / blocked 後この時間待ってから再試行。
+ */
+export const BLOCKED_RETRY_SETTLE_MS = 3 * 60 * 1000;
+
+/**
+ * Don't re-queue orphans/blocked tasks older than this — ancient ones are
+ * likely abandoned. NOTE: this bounds the RETRY query only. Old blocked tasks
+ * must still be visible to evidence correction and escalation (task 615) —
+ * excluding them there turns "no retry" into permanent abandonment.
+ */
+export const MAX_ORPHAN_REQUEUE_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+
+/**
+ * Interval between re-escalation notifications for a blocked task that stays
+ * unresolved past its first (permanent, one-shot) escalation. Far longer than
+ * the minute/settle-order thresholds above to avoid notification fatigue, but
+ * short enough to bound task 666's observed 39-hour silent stall to roughly
+ * this length. / 再エスカレーション間隔（初回エスカレーション後も未解決の場合）。
+ */
+export const BLOCKED_REESCALATION_INTERVAL_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * WorkflowTransition.cause recorded when a verify-repair loop is cut off for
+ * NON-CONVERGENCE (task 619): the same acceptance criterion was flagged
+ * unaddressed by 2+ repair bounces. Lives here (dependency-free policy module)
+ * so verify-self-repair (writer) and both reconciler passes (readers) share
+ * one constant without a circular import.
+ */
+export const VERIFY_NON_CONVERGENCE_CAUSE = 'verify_repair_non_convergence';
+
+/**
+ * WorkflowTransition.cause recorded when a lightweight PR-only recovery
+ * attempt (task 681) fails for a task blocked by `verify_pr_not_created`.
+ * Lives here (dependency-free policy module) so blocked-pr-retry-recovery
+ * (writer) and workflow-reconciler-requeue (reader, gating a single attempt
+ * per blocked window) share one constant without a circular import. NOT part
+ * of {@link classifyBlockedExclusion}'s exclusion set by design — the
+ * lightweight retry runs BEFORE the blind-retry/escalation split and either
+ * completes the task or falls through unchanged to that existing logic (see
+ * plan.md §実装者への申し送り事項 #3).
+ */
+export const PR_RETRY_LIGHTWEIGHT_CAUSE = 'verify_pr_retry_lightweight';
+
+/**
+ * WorkflowTransition.cause recorded when the LIFETIME `verify_repair` count
+ * (task 946) crosses {@link MAX_VERIFY_REPAIR_LIFETIME}, independent of the
+ * windowed repair budget in verify-self-repair-budget.ts. Distinct from
+ * {@link VERIFY_NON_CONVERGENCE_CAUSE} so it stays possible to tell apart
+ * "same acceptance criterion flagged twice" cutoffs from "the windowed budget
+ * kept getting reset (question_resolved etc.) and repairs accumulated across
+ * windows without ever tripping a single window's limit" cutoffs after the
+ * fact.
+ */
+export const VERIFY_REPAIR_LIFETIME_CAUSE = 'verify_repair_lifetime_exceeded';
+
+/**
+ * Total `verify_repair` transitions allowed for a task across ALL repair
+ * budget windows (task 946). The windowed budget in
+ * verify-self-repair-budget.ts resets on `question_resolved` /
+ * `task_retried` / `acceptance_criteria_changed` / `plan_invalid_replan`, so
+ * a task that hits several of those resets can accumulate far more than any
+ * single window's limit without ever tripping it (observed: task 907, 18
+ * bounces across 3 windows of 7/3/8). Set well above the UI-configurable
+ * windowed max (10, see verifyRepairLimit) as a 1.5x safety margin so this
+ * only fires when the windowed budget's reset mechanism itself is the
+ * problem, not a single legitimate long-running window.
+ */
+export const MAX_VERIFY_REPAIR_LIFETIME = Math.max(
+  0,
+  parseInt(process.env.RAPITAS_MAX_VERIFY_REPAIR_LIFETIME ?? '15', 10) || 15,
+);
+
+/**
+ * Escalate a task blocked by repeated PR-creation failures
+ * (`verify_pr_not_created`) after this many total occurrences, independent of
+ * `MAX_BLOCKED_RETRY` (task 713).
+ *
+ * Before this constant existed, "escalate after 3 PR-creation failures" was
+ * only an EMERGENT property of two independently-tuned budgets interacting:
+ * one lightweight PR-only retry (blocked-pr-retry-recovery.ts) precedes each
+ * full reset, and `MAX_BLOCKED_RETRY` full resets are allowed, so exhaustion
+ * happened to land on the 3rd `verify_pr_not_created` (1 lightweight retry +
+ * 2 full-reset rounds). That alignment was never guaranteed by any single
+ * piece of code — changing `MAX_BLOCKED_RETRY` alone would silently shift it.
+ * This constant makes "escalate within 3 PR-creation failures" a direct,
+ * testable criterion on the actual failure count, so it holds regardless of
+ * `MAX_BLOCKED_RETRY`'s value. / PR作成失敗の直接的な早期エスカレーション基準
+ */
+export const MAX_PR_RECOVERY_ATTEMPTS = 3;
+
+/**
+ * Default verify→implement repair budget when UserSettings.verifyRepairLimit
+ * is unset. Single source of truth shared by verify-self-repair's
+ * resolveMaxRepairs and {@link resolveVerifyRepairLimit} below — the two
+ * previously hardcoded different fallbacks (2 vs 3), which only diverged when
+ * no UserSettings row existed (task 705). / 修復予算の既定値（単一ソース）
+ *
+ * NOTE (task 727): task#710 observed 4 `verify_repair` bounces in one window
+ * despite this default being 2 — unconfirmed whether the live UserSettings
+ * row had `verifyRepairLimit` set above the default (UI-configurable, see
+ * {@link resolveVerifyRepairLimit}) or the count/limit comparison itself has
+ * a gap. `blocked-task-policy.test.ts` pins this default and exercises the
+ * UserSettings override at 2/3/4 so a future regression here is caught.
+ */
+export const DEFAULT_VERIFY_REPAIR_LIMIT = Math.max(
+  0,
+  parseInt(process.env.RAPITAS_MAX_VERIFY_REPAIRS ?? '2', 10) || 2,
+);
+
+/**
+ * Default CI-failure -> implement repair budget (task 837). Single source of
+ * truth shared by ci-self-repair's attemptCiRepair and
+ * self-incident-watcher's dynamic repeat-loop threshold — previously defined
+ * only inside ci-self-repair.ts, which self-incident-watcher.ts cannot safely
+ * import from (it re-exports prisma via workflow-queue.ts from a different
+ * module path than the one self-incident-watcher.test.ts mocks).
+ */
+export const DEFAULT_MAX_CI_REPAIRS = Math.max(
+  0,
+  parseInt(process.env.RAPITAS_MAX_CI_REPAIRS ?? '2', 10) || 2,
+);
+
+/**
+ * `Task.workflowStatus` values that count as "a human already advanced this
+ * task past its blocked point" for {@link healBlockedStatusDesync}-style
+ * checks (task 802). `draft`/`research_done` are excluded — the plan has not
+ * been approved yet, so there is no evidence a human reviewed and pushed the
+ * task forward; `awaiting_question` is excluded because it is a dedicated
+ * pause state owned by the existing escalation pass, not a desync.
+ */
+export const HUMAN_ADVANCED_WORKFLOW_STATUSES: readonly string[] = [
+  'plan_created',
+  'plan_approved',
+  'in_progress',
+  'verify_done',
+];
+
+/**
+ * `WorkflowTransition.cause` values that count as an explicit human decision to
+ * resume a task out of its CURRENT blocked hold, for
+ * {@link healBlockedStatusDesync}-style checks (task 905). A bare `actor:'user'`
+ * row is not enough on its own — task894 showed a stale, unrelated user
+ * transition (`intake_question_answered`, a spec-question answer that resets
+ * `workflowStatus` to `draft` and carries no resume intent) being accepted as
+ * proof that a LATER, separately re-applied block was meant to be lifted.
+ * Add a new cause here only when it represents a deliberate, gate-passing
+ * human action taken with the task's blocked/failed status already in view
+ * (e.g. a new resume API) — do not add causes that merely happen to carry
+ * `actor:'user'` for unrelated reasons.
+ */
+export const EXPLICIT_RESUME_CAUSES: readonly string[] = [
+  'task_retried',
+  'manual_status_change',
+  'manual_plan_approved',
+  'manual_plan_rejected',
+  'question_resolved',
+];
+
+/**
+ * WorkflowTransition.cause recorded by the verification gate when it blocks a
+ * task because a configured check could NOT run (runtime harness drift /
+ * quarantine — `VerificationResult.unverifiable` with a check-level
+ * unverifiable flag). The infrastructure, not the code, is what stops the
+ * task, so a blind full reset only replays the same hold (2026-09-13, task
+ * 912: reset → opus implementer → same UNVERIFIED hold). Windowed by the
+ * manual retry like the repair budget, so an explicit retry still resumes.
+ */
+export const VERIFICATION_UNVERIFIABLE_HOLD_CAUSE = 'verification_unverifiable_hold';
+
+/**
+ * WorkflowTransition.cause recorded when a task's `blocked` status is set (or
+ * re-set) by a manual/system correction that determined its landed PR did NOT
+ * actually merge (task 873/948) — e.g. the PR was closed unmerged and
+ * superseded by a re-implementation task. A blind full reset would discard
+ * this determination and either re-run stale work or race a duplicate task.
+ * Windowed by the same explicit-retry convention as the other exclusion
+ * causes (an explicit human retry resumes normal blind-retry eligibility).
+ */
+export const MANUAL_CORRECTION_PENDING_CAUSE = 'manual_correction_pr_not_landed';
+
+/**
+ * WorkflowTransition.cause recorded when `requeueOrphanTasks` (task 977)
+ * hits `MAX_ORPHAN_REQUEUE` retry attempts for an in-progress orphan task and
+ * moves it to `blocked` instead of leaving it stuck in `in-progress` forever.
+ * Lives here (dependency-free policy module) so workflow-reconciler-requeue
+ * (writer) shares one constant with the rest of the blocked-task evidence /
+ * escalation causes above.
+ */
+export const ORPHAN_REQUEUE_EXHAUSTED_CAUSE = 'orphan_requeue_exhausted';
+
+/**
+ * WorkflowTransition.cause for a todo/draft task left stranded by a failed
+ * `blocked_auto_retry` re-dispatch and handed back to `blocked` (task 1262).
+ * Deliberately distinct from `blocked_auto_retry`, which MAX_BLOCKED_RETRY counts.
+ */
+export const BLOCKED_RETRY_HANDOFF_CAUSE = 'blocked_retry_handoff';
+
+/** Cause for each extra re-dispatch attempt of a stranded draft (not budget-counted). */
+export const BLOCKED_RETRY_REDISPATCH_CAUSE = 'blocked_retry_redispatch';
+
+/** Unselected re-dispatch attempts tolerated before the handoff to blocked. */
+export const MAX_RETRY_REDISPATCH = 3;
+
+/** Wait after a draft reset before re-dispatching, so the theme tick gets first pick. */
+export const RETRY_REDISPATCH_GRACE_MS = 10 * 60_000;

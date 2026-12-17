@@ -12,6 +12,7 @@
  * without `--dry-run`, from rapitas-backend/.
  */
 import type { ParsedQuestionBlock } from '../../workflow/question-options-parser';
+import { buildDeviationProcedureSection, type ShadowGuard } from './recommendation-guard';
 
 /** Stored length of an unreadable model output. */
 export const INVALID_OUTPUT_MAX_CHARS = 2_000;
@@ -21,6 +22,11 @@ export interface ChoiceSelection {
   questionId: string;
   selectedKey: string;
   reason: string;
+  /**
+   * Raw `source` the model gave for leaving the recommendation (shadow drafts only);
+   * unchecked here, settled by recommendation-guard.
+   */
+  source?: unknown;
 }
 
 /** Why a model output could not be used as an answer. */
@@ -59,9 +65,10 @@ export function invalidChoiceOf(kind: InvalidChoiceKind, raw: string): InvalidCh
  * The system prompt of a choice question, listing the real ids and keys.
  *
  * @param block - Parsed options block. / 選択肢のブロック
+ * @param guard - Shadow drafts only: adds the departure procedure and facts. / 影の下書きだけ
  * @returns The instruction. / 指示
  */
-export function buildSystemPrompt(block: ParsedQuestionBlock): string {
+export function buildSystemPrompt(block: ParsedQuestionBlock, guard?: ShadowGuard): string {
   const allowed = block.questions.map(
     (q) =>
       `- questionId ${JSON.stringify(q.id)}: selectedKey は ${q.options.map((o) => JSON.stringify(o.key)).join(' | ')}`,
@@ -74,6 +81,7 @@ export function buildSystemPrompt(block: ParsedQuestionBlock): string {
     '全問に1件ずつ答え、questionId と selectedKey は次の引用符の中の文字をそのまま写す。',
     ...allowed,
     '根拠に使った過去の記録の番号を refs に入れ、使わなかったら空配列にする。',
+    ...(guard ? [buildDeviationProcedureSection(guard, block)] : []),
   ].join('\n');
 }
 
@@ -130,13 +138,14 @@ function readSelections(list: unknown[], block: ParsedQuestionBlock): ParsedChoi
   }
   const selections: ChoiceSelection[] = [];
   for (const [i, q] of block.questions.entries()) {
-    const { selectedKey: key, reason } = answers[i]!;
+    const { selectedKey: key, reason, source } = answers[i]!;
     if (typeof key !== 'string') return { failure: 'missing_key' };
     if (!q.options.some((o) => o.key === key)) return { failure: 'unknown_key' };
     selections.push({
       questionId: q.id,
       selectedKey: key,
       reason: typeof reason === 'string' ? reason.slice(0, 300) : '',
+      ...(source === undefined ? {} : { source }),
     });
   }
   return { selections };

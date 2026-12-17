@@ -17,8 +17,14 @@ const table = require('./process-table.cjs');
 
 /** Reads requested within this window share one process-table read. */
 const READ_BATCH_MS = 200;
-/** Ceiling on one batched read. */
+/** Ceiling on one blocking (sync) read. */
 const READ_TIMEOUT_MS = 5_000;
+// NOTE: A one-shot PowerShell table read takes ~3.5 s on a Windows host with Defender active, and the
+// persistent reader gets at most half the ceiling before the one-shot fallback gets the rest. At 5 s the
+// fallback had ~2.5 s, the read failed (identity-read-failed) and a timeout kill left the grandchild
+// unresolved (task 1912). Async reads do not block the caller, so the ceiling can be generous; the kill
+// waits at most IDENTITY_WAIT_MS for it.
+const READ_ASYNC_TIMEOUT_MS = 15_000;
 
 const records = new WeakMap();
 const byPid = new Map();
@@ -41,7 +47,7 @@ function readIdentityBatched(pid, deps = {}) {
     const timer = setTimeout(() => {
       if (batch === current) batch = null;
       const pids = [...current.pids];
-      read({ pids, timeoutMs: READ_TIMEOUT_MS, identity: true }).then(
+      read({ pids, timeoutMs: READ_ASYNC_TIMEOUT_MS, identity: true }).then(
         (t) => {
           const rows = new Map((t.rows || []).map((r) => [r.pid, r]));
           for (const w of current.waiters) {
@@ -228,6 +234,7 @@ function spawnIdentity(childOrPid) {
 module.exports = {
   READ_BATCH_MS,
   READ_TIMEOUT_MS,
+  READ_ASYNC_TIMEOUT_MS,
   readIdentityBatched,
   recordSpawnIdentity,
   recordSpawnIdentitySync,

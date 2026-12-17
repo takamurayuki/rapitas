@@ -39,7 +39,11 @@ const RESUMABLE = ['verify_done', 'plan_approved', 'in_progress'];
 const HOLDABLE_TASK_STATUSES = ['todo', 'in-progress', 'in_progress'];
 // NOTE: Dedicated questions have their own answer handling. Literal because
 // importing split-exclusion for the constant pulls in its whole chain.
-const DEDICATED_CAUSES = [PLAN_DECISION_QUESTION_CAUSE, 'criteria_review_question'];
+const DEDICATED_CAUSES = [
+  PLAN_DECISION_QUESTION_CAUSE,
+  'criteria_review_question',
+  'screen_mock_question',
+];
 const PASS_CAUSES = ['verify_passed_awaiting_ci', 'verify_awaiting_required_merge'];
 const REPLAN_CAUSES = [
   'plan_revision_requested',

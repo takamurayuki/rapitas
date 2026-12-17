@@ -12,6 +12,8 @@
  */
 import type { PrismaClient } from '../../generated/prisma-postgres';
 import { createLogger } from '../../config/logger';
+import type { BlockedExclusionReason } from './blocked-task-policy';
+import { releasedReasonForCause } from './resume-condition/release-causes';
 import { recordTransition } from './transition-recorder';
 import { logCycleEvent } from '../observability/cycle-event-logger';
 import { annotateRetryRow, completeMergedTask } from './blocked-retry-writes';
@@ -60,6 +62,8 @@ export type { RetryDispatchOutcome, EnsureDispatchDeps };
  * @param task - Blocked task (id, theme, current workflowStatus). / blockedタスク
  * @param attempt - 1-based retry attempt number. / 試行番号
  * @param deps - Optional overrides for tests. / テスト用差し替え
+ * @param releases - Reasons released by an approved resume condition (same value the candidate
+ *   selection used). / 承認済み再開条件で解除された理由
  * @returns Dispatch outcome; `not_needed` when nothing needed dispatching or the task moved on. / 再投入結果
  */
 export async function resetBlockedTaskForRetry(
@@ -67,6 +71,7 @@ export async function resetBlockedTaskForRetry(
   task: { id: number; themeId: number | null; workflowStatus: string | null },
   attempt: number,
   deps: RetryDispatchDeps = {},
+  releases: readonly BlockedExclusionReason[] = [],
 ): Promise<RetryDispatchOutcome> {
   /** 停止・保留は書き込みも試行回数の消費もせず、サイクルログだけに残す。 */
   const leave = (reason: ResumeReason): RetryDispatchOutcome => {
@@ -89,7 +94,11 @@ export async function resetBlockedTaskForRetry(
     deps.canRevive ?? (await import('./blocked-pr-retry-recovery')).canReviveBlockedPrRetry;
   if (!(await canRevive(task.id))) return leave('left_blocked_stop_guard');
   const facts = await (deps.facts ? deps.facts(task) : loadResumeFacts(prisma, task));
-  if (!isResumableBlockCause(facts.blockedCause)) return leave('left_blocked_cause_not_allowed');
+  // An approved condition opens the gate only for the causes its reason maps to (task 1922).
+  const releasedBy = releasedReasonForCause(facts.blockedCause, releases);
+  if (!isResumableBlockCause(facts.blockedCause) && !releasedBy) {
+    return leave('left_blocked_cause_not_allowed');
+  }
   const decision = decideResumeStage(facts);
   if (decision.kind === 'leave') return leave(decision.reason);
   const meta: Record<string, unknown> = {
@@ -100,6 +109,7 @@ export async function resetBlockedTaskForRetry(
     stageSource: facts.stageSource ?? 'unknown',
     blockedCause: facts.blockedCause ?? null,
     unpushedCommits: facts.unpushedCommits,
+    ...(releasedBy ? { releasedBy } : {}),
   };
   const record = (toStatus: string) =>
     recordTransition({

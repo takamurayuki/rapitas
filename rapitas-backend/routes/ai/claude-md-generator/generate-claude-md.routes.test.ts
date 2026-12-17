@@ -20,6 +20,9 @@ const documents = {
   scaffold: [{ path: 'package.json', content: '{}' }],
   claude_md: '# CLAUDE.md',
 };
+// The model claims 90, but the served score is derived from the consistency check:
+// 'req' has no features / criteria / reachability section (3 errors) -> 100 - 45.
+const served = { ...documents, score: 55 };
 const replyWith = (content: string) => async (): Promise<AIResponse> => ({
   content,
   tokensUsed: 0,
@@ -69,18 +72,24 @@ async function post(body: unknown, headers: Record<string, string> = {}) {
   return { status: response.status, headers: response.headers, json: await response.json() };
 }
 
-beforeEach(() => send.mockClear());
+// NOTE: Each generation now asks the model four times (one per stage), and every
+// stage reads its own keys out of the same JSON, so a reply that replaces the
+// default must hold for all of them: mockImplementation, not Once.
+beforeEach(() => {
+  send.mockReset();
+  send.mockImplementation(() => replyWith(JSON.stringify(documents))());
+});
 
 describe(`POST ${PATH}`, () => {
   it('returns the documents from a fenced reply surrounded by prose', async () => {
-    send.mockImplementationOnce(replyWith(`\`\`\`json\n${JSON.stringify(documents)}\n\`\`\``));
+    send.mockImplementation(replyWith(`\`\`\`json\n${JSON.stringify(documents)}\n\`\`\``));
     const fenced = await post(input);
-    send.mockImplementationOnce(replyWith(`以下です。${JSON.stringify(documents)}以上`));
+    send.mockImplementation(replyWith(`以下です。${JSON.stringify(documents)}以上`));
     const prose = await post(input);
 
     expect(fenced.status).toBe(200);
-    expect(fenced.json).toEqual(documents);
-    expect(prose.json).toEqual(documents);
+    expect(fenced.json).toEqual(served);
+    expect(prose.json).toEqual(served);
   });
 
   it('passes every input field to the model', async () => {
@@ -118,7 +127,7 @@ describe(`POST ${PATH}`, () => {
       null,
       { content: 'no path' },
     ];
-    send.mockImplementationOnce(replyWith(JSON.stringify({ ...documents, scaffold })));
+    send.mockImplementation(replyWith(JSON.stringify({ ...documents, scaffold })));
 
     const { json } = await post(input);
 
@@ -127,10 +136,10 @@ describe(`POST ${PATH}`, () => {
 
   const degraded = (json: Record<string, unknown>) => [json.degraded, json.degradedReason];
 
-  it.each([['分かりません'], ['{"requirements":"x"}'], ['{"claude_md":""}']])(
+  it.each([['分かりません'], ['{"claude_md":"# C"}'], ['{"claude_md":""}']])(
     'answers 200 with the fallback when the reply is unreadable: %p',
     async (reply) => {
-      send.mockImplementationOnce(replyWith(reply));
+      send.mockImplementation(replyWith(reply));
 
       const { status, json } = await post(input);
 
@@ -142,7 +151,7 @@ describe(`POST ${PATH}`, () => {
   );
 
   it('answers 200 with "unknown" for an empty reply', async () => {
-    send.mockImplementationOnce(replyWith(''));
+    send.mockImplementation(replyWith(''));
 
     const { status, json } = await post(input);
 
@@ -151,7 +160,7 @@ describe(`POST ${PATH}`, () => {
   });
 
   it('answers 200 with the provider message when the model call fails', async () => {
-    send.mockImplementationOnce(async () => {
+    send.mockImplementation(async () => {
       throw new Error('Claude CLI timed out');
     });
 
@@ -176,7 +185,8 @@ describe(`POST ${PATH}`, () => {
       true,
       'バックエンドがエラーを返しました: リクエストが多すぎます。しばらくしてから再試行してください。',
     ]);
-    expect(send).toHaveBeenCalledTimes(20);
+    // 20 generations x 4 stages; the limiter slot is taken once per generation.
+    expect(send).toHaveBeenCalledTimes(80);
   });
 
   it('answers 200 with "Validation error" past 100,000 characters', async () => {
@@ -207,7 +217,7 @@ describe(`POST ${PATH}`, () => {
       }),
     );
 
-    expect(await response.json()).toEqual(documents);
+    expect(await response.json()).toEqual(served);
   });
 
   it('is mounted once through the ai domain barrel', () => {

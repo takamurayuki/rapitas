@@ -11,7 +11,7 @@ mock.module('./workflow-file-utils', () => ({
   readWorkflowFile: async (_taskId: number, fileType: string) => files[fileType] ?? null,
 }));
 mock.module('../../config/database', () => ({
-  prisma: {},
+  prisma: { workflowTransition: { findFirst: async () => null } },
   ensureDatabaseConnection: async () => {},
 }));
 mock.module('./workflow-stage-timing', () => ({

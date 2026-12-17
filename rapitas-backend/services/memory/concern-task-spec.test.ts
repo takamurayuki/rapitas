@@ -123,9 +123,9 @@ describe('specForConcernSource', () => {
     expect(criteria).toContain('#');
   });
 
-  test('他の出所には仕様を与えない', () => {
-    expect(specForConcernSource('agent')).toBeNull();
-    expect(specForConcernSource('vuln_scan')).toBeNull();
+  // NOTE: Machine-filed origins without a template now get the fallback
+  // (concern-task-spec-fallback.test.ts); only a missing origin gets none.
+  test('出所の無い懸念には仕様を与えない', () => {
     expect(specForConcernSource(null)).toBeNull();
     expect(specForConcernSource(undefined)).toBeNull();
   });
@@ -179,8 +179,8 @@ describe('specForConcernSource — guard-incident', () => {
     expect(constraints).toMatch(/緩め|緩和/);
   });
 
-  test('無関係なソースには仕様を与えない', () => {
-    expect(specForConcernSource('other')).toBeNull();
+  test('人が起票した懸念には仕様を与えない', () => {
+    expect(specForConcernSource('user')).toBeNull();
   });
 });
 

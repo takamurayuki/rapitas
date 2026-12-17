@@ -110,3 +110,6 @@
 - name: ci
   color: 333333
   description: Affects CI/CD
+- name: dependency-security-fix
+  color: b60205
+  description: Tracking issue of the daily dependency security fix (scripts/security/dependency-fix-run.cjs)

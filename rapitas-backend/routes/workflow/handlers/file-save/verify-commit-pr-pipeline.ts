@@ -79,6 +79,19 @@ export async function runVerifyCommitPrPipeline(params: {
     await assertReviewedTaskCurrent(prisma, params.completionReceipt);
   };
   await assertCurrent();
+  // #1919: a screen-changing task is checked by a person before its PR; the question is
+  // raised and this returns at once (never waits, so the verify-settle window is not held).
+  const { gateScreenMockResult } =
+    await import('../../../../services/workflow/screen-mock/screen-mock-result-question');
+  const resultGate = await gateScreenMockResult({
+    taskId,
+    completionReceipt: params.completionReceipt,
+    preferredBaseBranchForVerify,
+  });
+  if (resultGate !== 'pass') {
+    const stopped = resultGate === 'asked' ? 'awaiting_question' : newStatus;
+    return { newStatus: stopped, taskMarkedDone: false, autoCommitPRResult: {} };
+  }
   // Task 1732: this path can resume, so a push/PR failure during a GitHub outage waits.
   const publishOptions = { outageWait: { source: 'verify_http' } };
   const commitPrWork = performAutoCommitAndPR(taskId, savedContent, publishOptions).catch((err) => {

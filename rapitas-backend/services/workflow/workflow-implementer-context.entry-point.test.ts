@@ -13,7 +13,7 @@ mock.module('./workflow-file-utils', () => ({
 }));
 const holdRows: Array<{ cause: string; toStatus: string; metadata: string }> = [];
 mock.module('../../config/database', () => ({
-  prisma: { workflowTransition: { findMany: async () => holdRows } },
+  prisma: { workflowTransition: { findMany: async () => holdRows, findFirst: async () => null } },
   ensureDatabaseConnection: async () => {},
 }));
 mock.module('./workflow-stage-timing', () => ({

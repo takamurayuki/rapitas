@@ -39,7 +39,7 @@ interface HealCall {
  * fraction of each tick's wall time the stubbed process.cpuUsage() reports as
  * busy; `'throw'` makes cpuUsage() throw.
  */
-function run(lagMsList: number[], cpuRatio: number | 'throw'): HealCall[] {
+function run(lagMsList: number[], cpuRatio: number | number[] | 'throw'): HealCall[] {
   const realNow = Date.now;
   const realInterval = globalThis.setInterval;
   const realClear = globalThis.clearInterval;
@@ -64,10 +64,13 @@ function run(lagMsList: number[], cpuRatio: number | 'throw'): HealCall[] {
     startEventLoopLagWatchdog((reason, _sections, _recent, diagnosis) => {
       heals.push({ reason, diagnosis });
     });
-    for (const lagMs of lagMsList) {
+    for (const [index, lagMs] of lagMsList.entries()) {
       const elapsed = intervalMs + lagMs;
       clockMs += elapsed;
-      if (cpuRatio !== 'throw') cpuMicros += elapsed * cpuRatio * 1000;
+      if (cpuRatio !== 'throw') {
+        const ratio = Array.isArray(cpuRatio) ? cpuRatio[index] : cpuRatio;
+        cpuMicros += elapsed * ratio * 1000;
+      }
       tick!();
     }
   } finally {
@@ -108,18 +111,41 @@ describe('event-loop-lag-watchdog stall kind', () => {
     expect(heals[0].diagnosis.stallKind).toBe('cpu-bound');
   });
 
-  test('not-scheduled の累積は 29_999ms で不発、30_000ms で発火する', () => {
-    expect(run([15_000, 14_999], 0.05)).toHaveLength(0);
-    const heals = run([15_000, 15_000], 0.05);
-    expect(heals).toHaveLength(1);
-    expect(heals[0].reason).toContain('cumulative stall');
+  test('not-scheduled cumulative stalls do not trigger self-heal', () => {
+    const heals = run([15_000, 14_999, 3_000], 0.05);
+    expect(heals).toHaveLength(0);
+    const skipped = warnCalls.filter(([f]) => f.selfHealSkipped === 'not-scheduled-cumulative');
+    expect(skipped.length).toBeGreaterThan(0);
   });
 
-  test('抑止は healingTriggered を立てない（同一run内の後続停止でも判定が生きる）', () => {
-    // 1st idle 16s is skipped; 2nd idle 16s pushes the window to 32s and must restart.
-    const heals = run([16_000, 16_000], 0.05);
+  test('not-scheduled の停止を重ねても healingTriggered は立たず、後続の cpu-bound 累積は判定される', () => {
+    const heals = run([16_000, 16_000, 10_000, 10_000, 10_000], [0.05, 0.05, 1, 1, 1]);
     expect(heals).toHaveLength(1);
-    expect(heals[0].reason).toContain('cumulative stall');
+    expect(heals[0].reason).toContain('cumulative stall of 30000ms');
+  });
+
+  test('mixed stalls count only cpu-bound toward the cumulative trigger', () => {
+    // 20s idle + 12s busy = 32s total, but only 12s counts.
+    expect(run([10_000, 10_000, 6_000, 6_000], [0.05, 0.05, 1, 1])).toHaveLength(0);
+  });
+
+  test('cpu-bound cumulative exactly at the threshold heals', () => {
+    const heals = run([10_000, 10_000, 10_000], 1);
+    expect(heals).toHaveLength(1);
+    expect(heals[0].reason).toContain('cumulative stall of 30000ms');
+  });
+
+  test('cpu-bound cumulative just below the threshold does not heal', () => {
+    expect(run([10_000, 10_000, 9_999], 1)).toHaveLength(0);
+  });
+
+  test('unmeasurable cpu is counted as cpu-bound', () => {
+    expect(run([10_000, 10_000, 10_000], 'throw')).toHaveLength(1);
+  });
+
+  test('stalls outside the window are not summed', () => {
+    // 260 quiet 500ms ticks (130s) push the first two stalls out of the 120s window.
+    expect(run([14_000, 14_000, ...Array(260).fill(0), 14_000], 1)).toHaveLength(0);
   });
 
   test('メッセージ本文は不変で署名は ~#.#s のまま', () => {

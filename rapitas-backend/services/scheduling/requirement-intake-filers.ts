@@ -22,6 +22,10 @@ import { toScreenTaskPayload, screenTaskTitle } from '../organization/screen-tas
 import type { SpecFinding } from '../organization/spec-consistency';
 import type { ScreenTaskSpec } from '../organization/screen-task-plan';
 import type { RequirementIntakeDeps } from './requirement-intake-types';
+import {
+  readScaffoldCheckRecord,
+  type ScaffoldCheckRecord,
+} from '../organization/scaffold-check-record';
 
 const log = createLogger('scheduling:requirement-intake');
 
@@ -43,6 +47,20 @@ export function hasBootstrapTaskFiled(existing: readonly string[]): boolean {
 export function projectNameOf(workingDirectory: string): string {
   const parts = workingDirectory.replace(/[\\/]+$/, '').split(/[\\/]/);
   return parts[parts.length - 1] || workingDirectory;
+}
+
+/**
+ * Reads the install/check record; any failure means "no record" so filing is never blocked.
+ *
+ * @param workingDirectory - Project root / プロジェクトルート
+ * @returns The record, or null / 記録、無ければ null
+ */
+function readScaffoldCheckSafely(workingDirectory: string): ScaffoldCheckRecord | null {
+  try {
+    return readScaffoldCheckRecord(workingDirectory);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -85,6 +103,7 @@ export async function fileBootstrapTask(
     projectName: projectNameOf(workingDirectory),
     design,
     hasManifest: state.hasManifest,
+    scaffoldCheck: readScaffoldCheckSafely(workingDirectory),
   });
   try {
     const task = await deps.createTask(payload);

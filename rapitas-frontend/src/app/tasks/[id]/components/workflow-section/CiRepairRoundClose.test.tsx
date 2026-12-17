@@ -72,11 +72,17 @@ const reasonBox = () => screen.getByLabelText('reason') as HTMLTextAreaElement;
 const submitBtn = () => screen.getByRole('button', { name: 'submit' });
 
 describe('CiRepairRoundClose: derives open round from fetched transitions', () => {
-  it('shows the control and the failed checks for an open round', async () => {
-    renderIt();
-    expect(await screen.findByText('Docs Style')).toBeTruthy();
+  it('shows only the control for an open round; the failed checks are in its tooltip and dialog', async () => {
+    const { container } = renderIt();
+    const cta = await screen.findByRole('button', { name: 'cta' });
+    // Nothing but the button: no card, list or heading under the card title.
+    expect(container.children).toHaveLength(1);
+    expect(container.firstElementChild).toBe(cta);
+    expect(screen.queryByText('Docs Style')).toBeNull();
+    expect(cta.getAttribute('title')).toBe('heading\nfailedChecks: Docs Style, Lint');
+    await openDialog();
+    expect(screen.getByText('Docs Style')).toBeTruthy();
     expect(screen.getByText('Lint')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'cta' })).toBeTruthy();
   });
 
   it('shows control only for closable statuses', async () => {
@@ -109,8 +115,10 @@ describe('CiRepairRoundClose: derives open round from fetched transitions', () =
   it('falls back when failedChecks is malformed', async () => {
     transitions = [{ id: 1, cause: 'ci_repair', createdAt: '2026-12-08T01:00:00.000Z' }];
     renderIt();
-    expect(await screen.findByText('failedUnknown')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'cta' })).toBeTruthy();
+    const cta = await screen.findByRole('button', { name: 'cta' });
+    expect(cta.getAttribute('title')).toBe('heading\nfailedChecks: failedUnknown');
+    await openDialog();
+    expect(screen.getByText('failedUnknown')).toBeTruthy();
   });
 
   it('shows the three waits: parked, stale and publish failed', async () => {
@@ -125,6 +133,7 @@ describe('CiRepairRoundClose: derives open round from fetched transitions', () =
       },
     ];
     renderIt({ hold: { repairTaskId: 1850 } });
+    await openDialog();
     expect(await screen.findByText('waitParked|{"taskId":1850}')).toBeTruthy();
     expect(screen.getByText('waitStaleHeadChanged')).toBeTruthy();
     expect(screen.getByText('waitPublishFailedWith|{"outcome":"merge_conflict"}')).toBeTruthy();
@@ -234,7 +243,9 @@ describe('CiRepairRoundClose: posts reason with X-Rapitas-Source ui', () => {
     ];
     rerender(<CiRepairRoundClose taskId={1799} status="done" workflowStatus="verify_done" />);
     rerender(<CiRepairRoundClose taskId={1799} status="blocked" workflowStatus="verify_done" />);
-    expect(await screen.findByText('Again')).toBeTruthy();
+    expect((await screen.findByRole('button', { name: 'cta' })).getAttribute('title')).toContain(
+      'Again',
+    );
     expect(screen.queryByText('closedNotice')).toBeNull();
   });
 
@@ -248,6 +259,7 @@ describe('CiRepairRoundClose: posts reason with X-Rapitas-Source ui', () => {
       },
     ];
     renderIt();
+    await openDialog();
     expect(await screen.findByText('Lint')).toBeTruthy();
     expect(screen.getAllByRole('listitem').filter((li) => li.textContent === '  ')).toHaveLength(0);
   });
@@ -358,7 +370,7 @@ describe('CiRepairRoundClose: follows task updates', () => {
       <CiRepairRoundClose taskId={1799} status="in_progress" workflowStatus="plan_approved" />,
     );
     expect(await screen.findByRole('button', { name: 'cta' })).toBeTruthy();
-    expect(screen.getByText('Again')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'cta' }).getAttribute('title')).toContain('Again');
   });
 
   it('refetches on a new updatedAt and drops the control once the round was closed elsewhere', async () => {
@@ -443,15 +455,17 @@ describe('CiRepairRoundClose: asks no check status', () => {
   });
 });
 
-describe('CiRepairRoundPanel: still renders the hold banner', () => {
-  it('renders the hold banner and the close control through the panel', async () => {
+describe('CiRepairRoundPanel: renders the close control only', () => {
+  // The hold is a pill beside the status (WorkflowHeaderStatus), not a banner next to the control.
+  it('renders the close control, whose tooltip names the hold, and no banner', async () => {
     const task = {
       status: 'in_progress',
       workflowStatus: 'verify_done',
       autoRunCiRepairHold: { repairTaskId: 1850 },
     };
     render(<CiRepairRoundPanel taskId={1799} task={task as never} />);
-    expect(await screen.findByRole('button', { name: 'cta' })).toBeTruthy();
-    expect(screen.getByText('ciRepairHold.cardTooltip')).toBeTruthy();
+    const cta = await screen.findByRole('button', { name: 'cta' });
+    expect(cta.getAttribute('title')).toContain('waitParked|{"taskId":1850}');
+    expect(screen.queryByText('ciRepairHold.cardTooltip')).toBeNull();
   });
 });

@@ -12,6 +12,8 @@
  * 700 and 702, both 2026-08-27).
  */
 
+import { fallbackSpecForConcernSource } from './concern-task-spec-fallback';
+
 /** The spec fields a task can be seeded with. */
 export interface ConcernTaskSpec {
   goals: string[];
@@ -197,14 +199,18 @@ function loopReviewSpec(): ConcernTaskSpec {
  * The spec a concern-derived task should be seeded with, if any.
  *
  * @param source - The concern's origin label. / 懸念の出所ラベル
- * @returns The spec, or null when the origin has no template. / 仕様、無ければ null
+ * @param location - The concern's location, used by failing-test origins. / 懸念の場所
+ * @returns The spec; null only for a missing origin or one a person files from. / 仕様、無ければ null
  */
-export function specForConcernSource(source: string | null | undefined): ConcernTaskSpec | null {
+export function specForConcernSource(
+  source: string | null | undefined,
+  location?: string | null,
+): ConcernTaskSpec | null {
   if (source === 'log_health') return logHealthSpec();
   if (source === 'guard-incident') return guardIncidentSpec();
   if (source === 'self_incident_watch') return selfIncidentSpec();
   if (source === 'loop_review') return loopReviewSpec();
-  return null;
+  return fallbackSpecForConcernSource(source, location);
 }
 
 /**

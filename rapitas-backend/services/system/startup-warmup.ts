@@ -25,6 +25,7 @@ import { startAutoRestartMergedCodeScheduler } from '../scheduling/auto-restart-
 import { startBacklogScheduler } from '../scheduling/backlog-scheduler';
 import { startDecisionTraceConsistencyScheduler } from '../scheduling/decision-trace-consistency-scheduler';
 import { startI18nIntegrityScheduler } from '../scheduling/i18n-integrity-scheduler';
+import { startIssueTaskScheduler } from '../scheduling/issue-task-scheduler';
 import { startWorktreeCleanupScheduler } from '../scheduling/worktree-cleanup-scheduler';
 import { runStartupBackfills } from './startup-backfills';
 import { startBackupScheduler } from './backup-scheduler';
@@ -114,6 +115,7 @@ const runStartupWarmup = async (): Promise<void> => {
     ['decision-inbox-scheduler', () => startDecisionInboxScheduler()],
     ['shadow-answer-scheduler', () => startShadowAnswerScheduler()],
     ['i18n-integrity-scheduler', () => startI18nIntegrityScheduler()],
+    ['issue-task-scheduler', () => startIssueTaskScheduler()],
     ['notes-jobs', () => startNotesJobsTask()],
     ['home-state-watcher', () => startHomeStateWatcher()],
     ['preference-candidate-scheduler', () => startPreferenceCandidateScheduler()],

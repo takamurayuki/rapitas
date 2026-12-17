@@ -17,6 +17,9 @@ import type { ReviewFinding } from '../agents/verification/review-findings';
 /** Where the appendix starts. Detectors strip from here (stripJuryRepairAppendix). */
 export const JURY_REPAIR_APPENDIX_MARKER = '\n\n【同種の反例と修正方針】';
 
+/** Where the verifier-fail-round review section starts (task 1955). Detectors strip from here too. */
+export const FAIL_ROUND_REVIEW_MARKER = '\n\n【差分レビューの指摘（同じ周回）】';
+
 /** How the method-review sentence starts (hasMethodReviewDirective looks for it). */
 export const METHOD_REVIEW_PREFIX = '方式の見直し: ';
 
@@ -176,6 +179,10 @@ export function isFirstMethodReview(current: string, prior: ReadonlyArray<string
  * @returns The reason without its appendix / 付録を除いた理由
  */
 export function stripJuryRepairAppendix(reason: string): string {
-  const at = reason.indexOf(JURY_REPAIR_APPENDIX_MARKER);
-  return at >= 0 ? reason.slice(0, at) : reason;
+  // NOTE: Task 1955 — the same-round review section differs every round, so it must not reach the
+  // "same reason again" comparison; cut at whichever marker comes first.
+  const cuts = [JURY_REPAIR_APPENDIX_MARKER, FAIL_ROUND_REVIEW_MARKER]
+    .map((m) => reason.indexOf(m))
+    .filter((i) => i >= 0);
+  return cuts.length ? reason.slice(0, Math.min(...cuts)) : reason;
 }

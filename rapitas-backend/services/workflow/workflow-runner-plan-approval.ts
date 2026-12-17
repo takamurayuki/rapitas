@@ -112,6 +112,13 @@ export async function settlePlanCreated(
   const onBlocked = (evaluation: BlockedPlan) => {
     blocked = evaluation;
   };
+  // NOTE: A plan a person rejected stays at plan_created, the same status as a plan
+  // awaiting approval; without this check the runner approved it seconds later
+  // (task 1937 → 1952). A re-saved plan is judged again.
+  const { isPlanRejectedSinceLastSave } = await import('./plan-auto-approve.policy');
+  if (judged && (await isPlanRejectedSinceLastSave(item.taskId))) {
+    return waitForApproval(queue, item, broadcast);
+  }
   if (!judged || !(await shouldAutoApprovePlan(item.taskId, onBlocked))) {
     return judged && blocked
       ? askAboutBlockedPlan(queue, item, broadcast, blocked, judged, version)
@@ -149,6 +156,9 @@ export async function settlePlanCreated(
   // Keep task.status in sync with the workflow phase so the subtask-completion handler
   // (which reads both fields) never sees a stale status and strands the parent.
   const approved = await prisma.$transaction(async (tx) => {
+    // NOTE: A person may reject while the judgments above were awaited; the early check
+    // cannot see that, so read again inside the transaction, right before the write.
+    if (await isPlanRejectedSinceLastSave(item.taskId, tx)) return { count: 0 };
     const result = await tx.task.updateMany({
       where: { id: item.taskId, workflowStatus: 'plan_created', updatedAt: judged.updatedAt },
       data: { workflowStatus: 'plan_approved', status: 'in-progress' },

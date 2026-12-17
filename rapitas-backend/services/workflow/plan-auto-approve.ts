@@ -18,7 +18,7 @@ import { recordTransition } from './transition-recorder';
 import { getTaskExecutionCancellationVersion } from '../agents/task-execution-lock';
 import { awaitCriticSettled, hasCritiqueInFlight } from './phase-critic/critic-inflight';
 import { resolvePlanHumanHold, recordPlanHumanHold } from './plan-human-hold';
-import { isManualPlanApprovalHeld } from './plan-auto-approve.policy';
+import { isManualPlanApprovalHeld, isPlanRejectedSinceLastSave } from './plan-auto-approve.policy';
 import { evaluatePlanDecisions, raiseDecisionQuestion } from './plan-decision';
 
 export {
@@ -94,7 +94,9 @@ export async function maybeAutoApprovePlan(
   if (!taskLevel && !globalLevel && !subtaskLevel) {
     return { newStatus: 'plan_created', autoApproved: false };
   }
-  if (await isManualPlanApprovalHeld(taskId)) {
+  // NOTE: Both entrances call the same rejected-since-save judgment (task 1952); the
+  // older hold is stricter (lasts until a human approves), so it stays too.
+  if ((await isManualPlanApprovalHeld(taskId)) || (await isPlanRejectedSinceLastSave(taskId))) {
     return { newStatus: 'plan_created', autoApproved: false };
   }
   // NOTE: The save handler stops waiting for the plan critique after 90s. Approving

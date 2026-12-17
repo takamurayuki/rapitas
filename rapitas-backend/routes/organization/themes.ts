@@ -16,6 +16,7 @@ import type { ScaffoldFile } from './scaffold-project-writer';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { deleteThemeWithNotes } from '../../services/notes/placement/theme-delete';
 import { persistThemeAutoRunPriority } from './theme-auto-run-priority';
+import { launchScaffoldCheck } from '../../services/organization/scaffold-check-launcher';
 
 /**
  * Validate a runtimeConfigJson value before it's persisted — a broken value
@@ -360,10 +361,7 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
         }
 
         // Determine base path (default to user home Projects folder)
-        const defaultBasePath =
-          process.platform === 'win32'
-            ? path.join(require('os').homedir(), 'Projects')
-            : path.join(require('os').homedir(), 'Projects');
+        const defaultBasePath = path.join(require('os').homedir(), 'Projects');
 
         const projectBasePath = basePath || defaultBasePath;
         const projectPath = path.join(projectBasePath, sanitizedAppName);
@@ -434,6 +432,8 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
           },
           include: { category: true },
         });
+
+        launchScaffoldCheck(projectPath); // not awaited: the response must not wait for install
 
         return {
           success: true,

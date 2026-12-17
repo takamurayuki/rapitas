@@ -20,7 +20,7 @@ let repo = {} as FakeRepo;
 
 const db = {
   workflowQueueItem: { findFirst: async () => queueOwner },
-  workflowTransition: { findMany: async () => [...rows] },
+  workflowTransition: { findMany: async () => [...rows], findFirst: async () => null },
   agentSession: { findFirst: async () => null },
   agentExecution: {
     findFirst: async () => null,

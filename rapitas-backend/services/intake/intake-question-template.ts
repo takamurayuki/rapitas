@@ -43,14 +43,16 @@ export const INTAKE_AUTO_ADOPT_REASON =
 
 /**
  * Machine-readable `json:options` block for intake questions, shaped the way
- * question-options-parser.ts expects (id / summary / options[key,label] /
- * recommended / recommendedReason). Questions without options are skipped —
- * they cannot be auto-adopted anyway.
+ * question-options-parser.ts expects (id / summary / options[key,label], plus
+ * recommended / recommendedReason when auto-adopting). Always emitted so a
+ * picked key can be resolved to its label on the server (task 1931). Questions
+ * without options are skipped.
  *
  * @param questions - Rendered intake questions. / 出力した質問
+ * @param autoAdopt - Add the narrowest-scope recommendation. / 推奨を付けるか
  * @returns Fenced block text, or '' when no question has options. / ブロック文字列
  */
-function autoAdoptOptionsBlock(questions: IntakeQuestion[]): string {
+function optionsBlock(questions: IntakeQuestion[], autoAdopt: boolean): string {
   const keys = 'ABCD';
   const items = questions
     .map((q, i) => ({ q, i }))
@@ -61,8 +63,14 @@ function autoAdoptOptionsBlock(questions: IntakeQuestion[]): string {
         id: `Q${i + 1}`,
         summary: q.question,
         options: q.options.map((label, j) => ({ key: keys[j] ?? String(j + 1), label })),
-        recommended: keys[idx] ?? String(idx + 1),
-        recommendedReason: INTAKE_AUTO_ADOPT_REASON,
+        // NOTE: Without a recommendedReason the auto-answer pass skips the block, so a
+        // human-filed task's question still waits for the human (task 1931).
+        ...(autoAdopt
+          ? {
+              recommended: keys[idx] ?? String(idx + 1),
+              recommendedReason: INTAKE_AUTO_ADOPT_REASON,
+            }
+          : {}),
       };
     });
   if (items.length === 0) return '';
@@ -183,10 +191,8 @@ export function buildIntakeQuestion(input: IntakeQuestionInput): string {
 
   // Last, after the human-readable blocks: the intake UI parses `## 質問N` /
   // `### 選択肢` headings by prefix and must keep seeing them unchanged.
-  if (input.autoAdopt) {
-    const block = autoAdoptOptionsBlock(questions);
-    if (block) lines.push(block);
-  }
+  const block = optionsBlock(questions, input.autoAdopt === true);
+  if (block) lines.push(block);
 
   return lines.join('\n');
 }

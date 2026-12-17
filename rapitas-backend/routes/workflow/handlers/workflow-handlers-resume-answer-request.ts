@@ -24,6 +24,8 @@ export interface AnswerRequest {
   answer: string;
   sourceLabel: string;
   selections: AnswerSelection[] | undefined;
+  /** The `comments` item as sent (#1965); its shape is checked where it is used. */
+  comments: unknown;
 }
 
 /**
@@ -64,7 +66,10 @@ export async function readAnswerRequest(
     await recordTransition({
       taskId,
       fromStatus: null,
-      toStatus: 'awaiting_question',
+      // NOTE: Not 'awaiting_question'. The answer handlers take the latest row with that status
+      // as the pending question, so this audit row replaced the real pause: the next answer lost
+      // its cause and was applied as a plain resume (task 1938 left its mock question unanswered).
+      toStatus: 'answer_blocked',
       actor: 'system',
       cause: 'spec_answer_blocked',
       metadata: { reason: 'missing X-Rapitas-Source header', source: rawSource ?? null },
@@ -97,5 +102,6 @@ export async function readAnswerRequest(
   }
   const selections = parseSelections(rawSelections);
 
-  return { answer, sourceLabel, selections };
+  // NOTE: Comments are their own item; the answer text is never read for them (#1965).
+  return { answer, sourceLabel, selections, comments: (body as { comments?: unknown })?.comments };
 }

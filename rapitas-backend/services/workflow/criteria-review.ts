@@ -22,6 +22,10 @@ export const REVIEW_FINDING_KINDS = [
   'insufficient', // met, the goals could still be unmet
   'ambiguous', // could be read two ways, so a reviewer may judge it either way
   'unrelated', // about something other than this task
+  'open_ended', // a negative or "all" criterion whose scenes to check are not listed
+  'prior_artifact', // names only an earlier phase's artifact as where to look
+  'unobtainable_evidence', // asks for a past record the working copy may not have
+  'independent_limits', // two or more related limits or waits fixed as separate numbers
 ] as const;
 
 /** One of {@link REVIEW_FINDING_KINDS}. */
@@ -74,6 +78,10 @@ export const RESEARCH_CRITERIA_REVIEW_JA = `## 完了条件の点検（必須）
 - insufficient: すべて満たしても、ゴールを満たしたとは言えない
 - ambiguous: 読み方が二通りあり、判定が割れる
 - unrelated: このタスクと関係がない
+- open_ended: 否定形や「すべての」で書かれ、確かめる場面が列挙されていない。書き直しは場面を表で列挙し「表の行で確かめる。表に無い場面は範囲外」とする。例: 「表示できない案は選べない」。場面が表で列挙済みなら当たらない
+- prior_artifact: 前の段階の成果物だけを置き場所に指定している。書き直しは「research.md か verify.md に」とする。例: 「research.md に原因の表がある」。置き場所が両方書かれていれば当たらない
+- unobtainable_evidence: 作業場所から手に入るか分からない過去の記録を証拠に求めている。書き直しは「取れなければ、今回の再現で代える」を足す。例: 「失敗時の監査ファイルを示す」。代わりの手段が書かれていれば当たらない
+- independent_limits: 互いに関係する上限や待ち時間を、別々の数字で2つ以上決めている。書き直しは片方をもう片方から計算で決める。例: 読み取りの上限15秒と停止側の待ち10秒。計算で決めた値や無関係な数字は当たらない
 正しい作業が差し戻される、または誤った作業が通る原因になるものだけを指摘し、言い回しの好みは指摘しないでください。最後に次のブロックを必ず付けてください（index は受入条件の0始まりの番号、条件の組全体なら null）。見直しが必要なら proposed に受入条件の全体の書き直しを、確認方法を添えて入れてください。そのとき replaces は必須です。replaces[j] は proposed[j] が置き換える受入条件の番号（0始まり）の配列で、proposed と同じ件数にし、新しく足した条件は [] と書いてください。問題がなければ verdict を "ok"、proposed を空にしてください。
 \`\`\`json ${REVIEW_BLOCK_LABEL}
 {"verdict":"ok"|"revise","findings":[{"index":0,"kind":"unverifiable","problem":"..."}],"proposed":["..."],"replaces":[[0]]}
@@ -87,6 +95,10 @@ At the end of research, check the task's explicit acceptance criteria against th
 - insufficient: all met, the goals could still be unmet
 - ambiguous: can be read two ways, so a verdict may go either way
 - unrelated: not about this task
+- open_ended: a negative or "all" criterion whose scenes to check are not listed. Rewrite: list the scenes in a table and say "check the table rows; scenes not in the table are out of scope". e.g. "an option that cannot be shown cannot be chosen". Not flagged when the scenes are already tabled
+- prior_artifact: names only an earlier phase's artifact as where to look. Rewrite: "in research.md or verify.md". e.g. "research.md has a table of causes". Not flagged when both places are named
+- unobtainable_evidence: asks for a past record that may not be reachable from the working copy. Rewrite: add "if it cannot be fetched, reproduce it in this run instead". e.g. "show the audit file from the failure". Not flagged when a substitute is given
+- independent_limits: fixes two or more related limits or waits as separate numbers. Rewrite: derive one from the other by calculation. e.g. a 15 s read limit and a separate 10 s stop wait. Not flagged when one is computed from the other or they are unrelated
 Flag only what would send correct work back or let wrong work pass, not wording preferences. End with this block (index is the 0-based criterion number, null for the set as a whole). When a revision is needed, put the whole rewritten set, each with how to check it, in proposed. replaces is then required: replaces[j] lists the 0-based criterion numbers proposed[j] takes the place of, one entry per proposed item, [] for a newly added one. Otherwise verdict "ok" and an empty proposed.
 \`\`\`json ${REVIEW_BLOCK_LABEL}
 {"verdict":"ok"|"revise","findings":[{"index":0,"kind":"unverifiable","problem":"..."}],"proposed":["..."],"replaces":[[0]]}
@@ -143,20 +155,64 @@ export function parseCriteriaReview(text: string, count: number): CriteriaReview
 }
 
 /**
+ * Fill a rewrite that lists only the changed criteria back out to the whole set.
+ *
+ * NOTE: The prompt asks for the whole set, but a reviewer sometimes returns only
+ * what it changed. Written as-is, that shrank tasks 1920 and 1921 from four
+ * criteria to one. A criterion no `replaces` entry names is kept in its place,
+ * unless a finding calls it unrelated; without `replaces` nothing can be told
+ * apart, so the rewrite is left alone.
+ *
+ * @param original - The criteria reviewed / 点検した完了条件
+ * @param review - The parsed review / 読み取った点検結果
+ * @returns The review with a whole-set rewrite / 全体を持つ点検結果
+ */
+export function completeRewrite(original: string[], review: CriteriaReview): CriteriaReview {
+  const pairs = review.replaces;
+  if (review.verdict !== 'revise' || !pairs) return review;
+  const named = new Set(pairs.flat());
+  const dropped = new Set(
+    review.findings.flatMap((f) => (f.kind === 'unrelated' && f.index !== null ? [f.index] : [])),
+  );
+  if (original.every((_, i) => named.has(i) || dropped.has(i))) return review;
+  const proposed: string[] = [];
+  const replaces: number[][] = [];
+  const placed = new Set<number>();
+  const place = (j: number) => {
+    if (placed.has(j)) return;
+    placed.add(j);
+    proposed.push(review.proposed[j]);
+    replaces.push(pairs[j] ?? []);
+  };
+  original.forEach((text, i) => {
+    if (named.has(i)) pairs.forEach((of, j) => of.includes(i) && place(j));
+    else if (!dropped.has(i)) {
+      proposed.push(text);
+      replaces.push([i]);
+    }
+  });
+  review.proposed.forEach((_, j) => place(j));
+  return { ...review, proposed, replaces };
+}
+
+/**
  * The researcher's review block in research.md, or null when there is none.
  *
  * @param researchMd - research.md / 調査結果
- * @param count - How many acceptance criteria the task has / 受入条件の数
+ * @param criteria - The task's acceptance criteria, or only how many there are (a count cannot complete a partial rewrite) / 受入条件、または件数
  * @returns The review, or null / 点検結果
  */
 export function extractResearchCriteriaReview(
   researchMd: string,
-  count: number,
+  criteria: number | string[],
 ): CriteriaReview | null {
   const fence = new RegExp(
     '```json[ \\t]+' + REVIEW_BLOCK_LABEL + '[^\\n]*\\n([\\s\\S]*?)```',
     'i',
   );
   const m = researchMd.match(fence);
-  return m ? parseCriteriaReview(m[1], count) : null;
+  if (!m) return null;
+  if (typeof criteria === 'number') return parseCriteriaReview(m[1], criteria);
+  const review = parseCriteriaReview(m[1], criteria.length);
+  return review && completeRewrite(criteria, review);
 }

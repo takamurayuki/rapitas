@@ -22,7 +22,8 @@
  * the evidence for moving a kind into the rule layer (criteria-autofix.ts).
  * Runs only on a task just settled at research_done, so a resumed task is
  * not asked again and the HTTP save and the CLI epilogue cannot both ask.
- * Fails open: a missing block or a refused write lets the task go on.
+ * Fails open: a missing block or a refused write lets the task go on. The
+ * screen-mock stop (#1913) is the exception: it fails closed.
  */
 import { prisma } from '../../config';
 import { createLogger } from '../../config/logger';
@@ -38,6 +39,7 @@ import {
   reviewWording,
   type CriteriaReview,
 } from './criteria-review';
+import { settleScreenMockFromResearch } from './screen-mock/screen-mock-settle';
 import { listOpenItems } from './mode-escalation';
 import { reviewQuestion, taskFitOnlyQuestion } from './research-criteria-question';
 import { adoptChosenRewrite } from './research-criteria-adopt';
@@ -93,6 +95,12 @@ export async function settleCriteriaFromResearch(
   taskId: number,
   researchMd: string,
 ): Promise<boolean> {
+  if (await settleCriteria(taskId, researchMd)) return true;
+  // #1913: a screen change is shown as mocks before the plan, after the other questions.
+  return settleScreenMockFromResearch(taskId, researchMd);
+}
+
+async function settleCriteria(taskId: number, researchMd: string): Promise<boolean> {
   try {
     const row = (await prisma.task.findUnique({
       where: { id: taskId },
@@ -100,8 +108,7 @@ export async function settleCriteriaFromResearch(
     })) as unknown as Row | null;
     if (!row?.theme?.isDevelopment || row.workflowStatus !== 'research_done') return false;
     const criteria = parseSpecArray(row.acceptanceCriteria);
-    const review =
-      criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria.length) : null;
+    const review = criteria.length > 0 ? extractResearchCriteriaReview(researchMd, criteria) : null;
     if (review) {
       await record(taskId, RESEARCH_CRITERIA_CAUSES.reviewed, {
         verdict: review.verdict,
@@ -181,9 +188,6 @@ export async function settleCriteriaFromResearch(
     return false;
   }
 }
-
-// NOTE: recordJudgement moved to task-fit/auto-split/task-fit-settle.ts
-// (#1614), where the purpose split records its four measures the same way.
 
 async function adopt(row: Row, before: string[], review: CriteriaReview) {
   const written = await writeTaskCriteria(db, {
@@ -274,7 +278,7 @@ export async function applyCriteriaReviewSelection(
   return rewrite();
 }
 
-// NOTE: adoptChosenRewrite moved to research-criteria-adopt.ts (task 1746, file size).
+// NOTE: recordJudgement moved to task-fit-settle.ts (#1614), adoptChosenRewrite to research-criteria-adopt.ts (1746).
 
 async function record(
   taskId: number,

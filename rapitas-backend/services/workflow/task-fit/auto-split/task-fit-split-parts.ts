@@ -6,6 +6,7 @@
  * criteria every task carries. Pure — filing lives in task-fit-split.ts.
  */
 import { TASK_FIT_MAX_PARTS as MAX_PARTS, type FitSplitPart, type TaskFit } from '../task-fit';
+import type { BoundarySpec } from './inherit/boundary-table';
 import { allFitFiles, normalizeFitPath, type FitPurpose } from './task-fit-measure';
 
 // NOTE: Same sentence as SCOPED_EXAMPLE (services/assistant/criteria-rules.ts:127),
@@ -17,9 +18,12 @@ export const TEST_SCOPE_CRITERION =
 // verifiers reject tests the policy allows (COMPONENT_SPLITTING_POLICY §2-1),
 // forcing replans (1827, 1813, 1808 on 2026-12-07). Keep "300行" in it:
 // withCommonCriteria dedupes on that substring.
+// NOTE: A file already over the limit must not grow, and its split comes AFTER this task
+// (user decision, 2026-12-16). The earlier "this task depends on the split" order stalled
+// 1957 and 1961: the work was done first, then waited for a split that would conflict with it.
 /** The line-limit criterion every split task carries. */
 export const LINE_LIMIT_CRITERION =
-  '変更する製品のファイルは300行以内、テストファイルは500行以内に収める。このタスクの中で分割するには大きすぎるファイルは、分割だけのタスクを起票してこのタスクを依存させ、そのファイルの行数を増やさない。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
+  '新しく作る製品のファイルは300行以内、テストファイルは500行以内に収める。既に300行を超えている製品のファイルは、このタスクで行数を増やさない（先に分割することは求めない）。そのファイルの分割は、分割だけのタスクを起票し、そのタスクをこのタスクに依存させて、このタスクの後に行う。例外: テストの登録簿（rapitas-backend/scripts/ の *-tests.txt）は新しいテストの登録が必須のため、このタスクで足したテストの行数ぶんだけ増えてよい';
 
 /** One part a split files; part 0 stays in the task. */
 export interface SplitPart {
@@ -30,6 +34,8 @@ export interface SplitPart {
   acceptanceCriteria: string[];
   /** Indexes of earlier parts this one waits for; 0 is the original task. */
   dependsOn: number[];
+  /** 1-based rows of the parent's boundary table this part inherits; absent copies all. */
+  boundaryRows?: BoundarySpec;
 }
 
 /** A dependency dropped because it closed a cycle. */
@@ -79,8 +85,18 @@ export function assignLeftoverCriteria(
   };
 }
 
+// NOTE: Specs are kept per purpose (`number[][]`), not united: whether a spec names a
+// real row is only known against the parent's table, where a missed spec means "all".
+const mergeRows = (specs: Array<BoundarySpec | undefined>): { boundaryRows?: number[][] } => {
+  const sets = specs.flatMap((s): number[][] =>
+    !s || s.length === 0 ? [[]] : s.every(Array.isArray) ? (s as number[][]) : [s as number[]],
+  );
+  return sets.every((s) => s.length === 0) ? {} : { boundaryRows: sets };
+};
+
 function mergeGroup(group: FitPurpose[]): Omit<SplitPart, 'dependsOn'> {
   return {
+    ...mergeRows(group.map((p) => p.boundaryRows)),
     title: group[0].title,
     scope: group.map((p) => p.scope).join(' / '),
     files: unique(group.flatMap((p) => p.files)),
@@ -178,6 +194,7 @@ export function buildSplitParts(
       purposeIds: [...existing.purposeIds, ...merged.purposeIds],
       acceptanceCriteria: unique([...existing.acceptanceCriteria, ...merged.acceptanceCriteria]),
       dependsOn: unique([...existing.dependsOn, ...waits]).sort((a, b) => a - b),
+      ...mergeRows([existing.boundaryRows, merged.boundaryRows]),
     };
   });
   const named = new Set(parts.flatMap((p) => p.files));
@@ -206,6 +223,7 @@ export function toSplitParts(stored: Array<FitSplitPart | SplitPart>): SplitPart
       purposeIds: Array.isArray(s.purposeIds) ? s.purposeIds : [],
       acceptanceCriteria: Array.isArray(s.acceptanceCriteria) ? s.acceptanceCriteria : [],
       dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : i > 0 ? [0] : [],
+      ...(Array.isArray(s.boundaryRows) ? { boundaryRows: s.boundaryRows } : {}),
     };
   });
 }

@@ -137,6 +137,11 @@ describe('stripJuryRepairAppendix', () => {
     expect(stripJuryRepairAppendix(reason)).toBe('差分レビュー不合格: x');
     expect(stripJuryRepairAppendix('差分レビュー不合格: x')).toBe('差分レビュー不合格: x');
   });
+
+  test('also cuts the same-round review section (task 1955)', () => {
+    const section = '\n\n【差分レビューの指摘（同じ周回）】\n- [major] 何か（根拠: a.ts:1）';
+    expect(stripJuryRepairAppendix(`検証役の理由${section}`)).toBe('検証役の理由');
+  });
 });
 
 describe('loadPriorJuryFindingRounds', () => {
