@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { WorkflowQuestionContent } from './WorkflowQuestionContent';
+import { addComment } from '../screen-mock-comment-test-helpers';
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string, values?: Record<string, string | number>) =>
@@ -191,5 +192,51 @@ describe('WorkflowQuestionContent.renderIntake screen-mock wiring', () => {
       expect(fetchMock).not.toHaveBeenCalled();
       unmount();
     }
+  });
+
+  it('posts the comments as their own item, and nothing extra without them', async () => {
+    renderContent(mockQuestion(2));
+    await ready();
+    await addComment('ここを直す');
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-select'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.selections).toEqual([{ questionId: 'screen-mock-r2', selectedKey: 'mock-1' }]);
+    expect(sent.comments).toHaveLength(1);
+    expect(sent.comments[0].text).toBe('ここを直す');
+    expect(sent.comments[0].target.elements[0].tag).toBe('div');
+    // The answer text is never where the comments live.
+    expect(sent.answer).not.toContain('ここを直す');
+  });
+
+  it('shows the check of one re-drawn mock and answers it', async () => {
+    const prior = {
+      comments: [
+        {
+          text: '前の指摘',
+          target: {
+            rect: { x: 1, y: 2, w: 3, h: 4 },
+            doc: { w: 10, h: 20 },
+            partial: false,
+            more: 0,
+            elements: [{ path: [0], tag: 'div', text: 't', outer: '<div>' }],
+          },
+        },
+      ],
+    };
+    const md =
+      mockQuestion(3, [{ id: 'mock-1', summary: '作り直し', htmlBase64: b64('<p>一枚</p>') }]) +
+      `\n\`\`\`json:screen-mock-comments\n${JSON.stringify(prior)}\n\`\`\`\n`;
+    const { container } = renderContent(md);
+    await ready();
+    expect(container.querySelectorAll('iframe')).toHaveLength(1);
+    expect(screen.getByTestId('screen-mock-prior-comments').textContent).toContain('前の指摘');
+    expect(document.body.textContent).not.toContain('"comments"');
+    fireEvent.click(screen.getByTestId('screen-mock-viewer-select'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      answer: 'singleAnswerProceed',
+      selections: [{ questionId: 'screen-mock-r3', selectedKey: 'proceed' }],
+    });
   });
 });

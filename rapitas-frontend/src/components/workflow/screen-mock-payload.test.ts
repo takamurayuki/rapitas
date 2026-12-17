@@ -191,3 +191,71 @@ describe('screen-mock-payload', () => {
     expect(out).toContain('本文');
   });
 });
+
+describe('the check of one re-drawn mock', () => {
+  const one = [{ id: 'mock-1', summary: '作り直し', htmlBase64: b64('<p>一枚</p>') }];
+  const target = {
+    rect: { x: 1, y: 2, w: 3, h: 4 },
+    doc: { w: 10, h: 20 },
+    partial: false,
+    more: 0,
+    elements: [{ path: [0], tag: 'div', text: 't', outer: '<div>' }],
+  };
+  const withComments = (comments: unknown, mocks: unknown[] = one) =>
+    body({ mocks }) +
+    `\n\`\`\`json:screen-mock-comments\n${JSON.stringify({ comments })}\n\`\`\`\n`;
+
+  it('reads one mock together with the earlier comments', () => {
+    const r = parseScreenMocks(
+      withComments([
+        { text: 'a', target },
+        { text: 'b', target: null },
+      ]),
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.payload.single).toBe(true);
+      expect(r.payload.mocks).toHaveLength(1);
+      expect(r.payload.priorComments.map((c) => c.text)).toEqual(['a', 'b']);
+    }
+  });
+
+  it('reads an empty history', () => {
+    const r = parseScreenMocks(withComments([]));
+    expect(r.ok && r.payload.single && r.payload.priorComments).toEqual([]);
+  });
+
+  it('does not take one mock without the comments block', () => {
+    expect(parseScreenMocks(body({ mocks: one }))).toEqual({ ok: false, reason: 'count' });
+  });
+
+  it.each([
+    ['a comment text that is not a string', [{ text: 1, target: null }]],
+    ['a place outside the agreed shape', [{ text: 'a', target: { ...target, elements: [] } }]],
+    ['a missing target', [{ text: 'a' }]],
+    ['a non-array history', 'x'],
+  ])('refuses %s', (_name, comments) => {
+    expect(parseScreenMocks(withComments(comments))).toEqual({ ok: false, reason: 'count' });
+  });
+
+  it('keeps three mocks three even when a comments block is present', () => {
+    const three = [1, 2, 3].map((n) => ({
+      id: `mock-${n}`,
+      summary: 's',
+      htmlBase64: b64(`<p>${n}</p>`),
+    }));
+    const r = parseScreenMocks(withComments([{ text: 'a', target: null }], three));
+    expect(r.ok && r.payload.single).toBe(false);
+  });
+
+  it('strips the comments block from the body, closed or not', () => {
+    const closed = stripScreenMocksBlock(withComments([{ text: 'SECRET-COMMENT', target: null }]));
+    expect(closed).not.toContain('SECRET-COMMENT');
+    expect(closed).not.toContain('screen-mock-comments');
+    const open = stripScreenMocksBlock(
+      body({ mocks: one }) + '\n```json:screen-mock-comments\n{"comm',
+    );
+    expect(open).not.toContain('screen-mock-comments');
+    expect(open).toContain('json:options');
+  });
+});

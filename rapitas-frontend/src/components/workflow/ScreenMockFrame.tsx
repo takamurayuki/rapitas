@@ -7,8 +7,10 @@
  * the choice.
  */
 
-import { useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
-import { buildMockFrameDoc, readMockHeight } from './screen-mock-frame-doc';
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react';
+import { buildMockFrameDoc, MOCK_QUERY_MESSAGE, readMockHeight } from './screen-mock-frame-doc';
+import { readFrameAnswer, type AskFrame, type AskResult } from './screen-mock-frame-answer';
+import { ScreenMockCommentLayer, type CommentLayerApi } from './ScreenMockCommentLayer';
 
 /**
  * Sandbox of the large frame. NOTE: `allow-scripts` alone — the document keeps an opaque origin,
@@ -27,10 +29,20 @@ const NEAR_BOTTOM_PX = 80;
 // A mock sized in viewport units grows each time the frame does. A handful of reports settles an
 // ordinary mock (load, fonts); past that the height is kept, so the loop cannot run away.
 const MAX_REPORTS = 5;
+// How long a query waits for the frame's answer before the place counts as unreadable.
+const ASK_TIMEOUT_MS = 500;
+
+interface PendingAsk {
+  id: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (r: AskResult) => void;
+}
 
 interface ScreenMockFrameProps {
   title: string;
   html: string;
+  /** When given, a transparent layer over the frame takes clicks and draws the comments. */
+  commenting?: CommentLayerApi;
 }
 
 /**
@@ -38,18 +50,63 @@ interface ScreenMockFrameProps {
  *
  * @param props.title - Accessible title of the iframe / iframeのタイトル
  * @param props.html - Untrusted mock document / 信頼しないモックのHTML
+ * @param props.commenting - Comment state for the layer; omit for a plain view / コメントの状態
  */
-export function ScreenMockFrame({ title, html }: ScreenMockFrameProps) {
+export function ScreenMockFrame({ title, html, commenting }: ScreenMockFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [pages, setPages] = useState(1);
   const [reported, setReported] = useState<{ height: number; count: number } | null>(null);
   const doc = useMemo(() => buildMockFrameDoc(html), [html]);
+  const pending = useRef<PendingAsk | null>(null);
+  const nextId = useRef(0);
+
+  const settle = useCallback((r: AskResult) => {
+    const p = pending.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pending.current = null;
+    p.resolve(r);
+  }, []);
+
+  // One query at a time: a newer one makes the older answer stale, so a late reply to a
+  // click that was already replaced cannot move the rectangle.
+  const ask = useCallback<AskFrame>(
+    (query) =>
+      new Promise<AskResult>((resolve) => {
+        settle({ status: 'stale' });
+        const win = frameRef.current?.contentWindow;
+        if (!win) {
+          resolve({ status: 'unreadable' });
+          return;
+        }
+        const id = (nextId.current += 1);
+        const timer = setTimeout(() => {
+          if (pending.current?.id === id) settle({ status: 'unreadable' });
+        }, ASK_TIMEOUT_MS);
+        pending.current = { id, timer, resolve };
+        // '*': a sandboxed frame without allow-same-origin has an opaque origin to target.
+        win.postMessage({ type: MOCK_QUERY_MESSAGE, id, ...query }, '*');
+      }),
+    [settle],
+  );
+
+  useEffect(
+    () => () => {
+      const p = pending.current;
+      if (p) clearTimeout(p.timer);
+    },
+    [],
+  );
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       // Only this frame's own window is believed: any page or frame can post a message here.
       const own = frameRef.current?.contentWindow;
       if (!own || e.source !== own) return;
+      if (pending.current) {
+        const target = readFrameAnswer(e, own, pending.current.id);
+        if (target) settle({ status: 'ok', target });
+      }
       const height = readMockHeight(e.data);
       if (height === null) return;
       setReported((prev) =>
@@ -58,7 +115,7 @@ export function ScreenMockFrame({ title, html }: ScreenMockFrameProps) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [settle]);
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     // NOTE: With a known height the frame ends where the mock ends. Growing here regardless is
@@ -78,17 +135,22 @@ export function ScreenMockFrame({ title, html }: ScreenMockFrameProps) {
       data-testid="screen-mock-viewer-scroll"
       className="max-h-[32rem] overflow-auto rounded border border-zinc-300 bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-zinc-600"
     >
-      <iframe
-        ref={frameRef}
-        data-testid="screen-mock-viewer-frame"
-        title={title}
-        tabIndex={-1}
-        inert
-        sandbox={VIEWER_SANDBOX}
-        srcDoc={doc}
-        style={{ height: reported ? reported.height : pages * PAGE_PX }}
-        className="block w-full bg-white"
-      />
+      <div className="relative">
+        <iframe
+          ref={frameRef}
+          data-testid="screen-mock-viewer-frame"
+          title={title}
+          tabIndex={-1}
+          inert
+          sandbox={VIEWER_SANDBOX}
+          srcDoc={doc}
+          style={{ height: reported ? reported.height : pages * PAGE_PX }}
+          className="block w-full bg-white"
+        />
+        {commenting && (
+          <ScreenMockCommentLayer ready={reported !== null} ask={ask} {...commenting} />
+        )}
+      </div>
     </div>
   );
 }

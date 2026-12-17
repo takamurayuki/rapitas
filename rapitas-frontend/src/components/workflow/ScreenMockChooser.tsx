@@ -17,26 +17,47 @@ import {
   type ScreenMockItem,
 } from './screen-mock-payload';
 import type { StructuredSelection } from './workflow-question-utils';
+import type { MockComment } from './screen-mock-frame-answer';
+import { useScreenMockComments } from './use-screen-mock-comments';
 import { ScreenMockViewer } from './ScreenMockViewer';
 
 const NONE_KEY = 'none';
+// NOTE: Must equal SCREEN_MOCK_KEYS in rapitas-backend screen-mock-question.ts.
+const PROCEED_KEY = 'proceed';
+const SEND_COMMENTS_KEY = 'send-comments';
+const BACK_TO_THREE_KEY = 'back-to-three';
 
 interface ScreenMockChooserProps {
   /** `screen-mock-r<round>`, sent back as the selection's questionId. */
   questionId: string;
   mocks: ScreenMockItem[];
   submitting: boolean;
-  /** Called with the answer text and the single selection. */
-  onSubmit: (answer: string, selections: StructuredSelection[]) => void;
+  /**
+   * Called with the answer text and the single selection; the third argument is passed only
+   * when there are comments, so an answer without them is exactly what it always was.
+   */
+  onSubmit: (answer: string, selections: StructuredSelection[], comments?: MockComment[]) => void;
+  /** The check of one re-drawn mock rather than the choice of three. */
+  single?: boolean;
+  /** Comments of the earlier rounds (single only). */
+  priorComments?: MockComment[];
   /** Set by the caller when the payload could not be read; nothing is offered then. */
   blockedReason?: ScreenMockBlockReason;
 }
 
-function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserProps) {
+function Chooser({
+  questionId,
+  mocks,
+  submitting,
+  onSubmit,
+  single,
+  priorComments,
+}: ScreenMockChooserProps) {
   const t = useTranslations('workflow.screenMock');
   const [choice, setChoice] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [viewing, setViewing] = useState<string>(mocks[0]?.id ?? '');
+  const comments = useScreenMockComments();
   // Blocks any second send before the parent flips `submitting`. NOTE: only a
   // `submitting` true->false change clears it; switching mocks must not.
   const sent = useRef(false);
@@ -59,11 +80,23 @@ function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserP
   const select = (id: string) => {
     const mock = mocks.find((m) => m.id === id);
     if (sent.current || submitting || !mock) return;
+    const mine = comments.of(id);
     setChoice(id);
     sent.current = true;
-    onSubmit(t('chosenAnswer', { id: mock.id, summary: mock.summary }), [
-      { questionId, selectedKey: mock.id },
-    ]);
+    let answer = t('chosenAnswer', { id: mock.id, summary: mock.summary });
+    let key = mock.id;
+    if (single) {
+      key = mine.length > 0 ? SEND_COMMENTS_KEY : PROCEED_KEY;
+      answer = t(mine.length > 0 ? 'singleAnswerSend' : 'singleAnswerProceed');
+    }
+    const selections = [{ questionId, selectedKey: key }];
+    if (mine.length > 0) onSubmit(answer, selections, mine);
+    else onSubmit(answer, selections);
+  };
+  const back = () => {
+    if (sent.current || submitting) return;
+    sent.current = true;
+    onSubmit(t('singleAnswerBack'), [{ questionId, selectedKey: BACK_TO_THREE_KEY }]);
   };
 
   return (
@@ -78,6 +111,8 @@ function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserP
         reason={reason}
         onReasonChange={setReason}
         onReject={reject}
+        comments={comments}
+        single={single ? { prior: priorComments ?? [], onBack: back } : undefined}
       />
     </div>
   );
@@ -92,7 +127,8 @@ function Chooser({ questionId, mocks, submitting, onSubmit }: ScreenMockChooserP
 export function ScreenMockChooser(props: ScreenMockChooserProps) {
   const t = useTranslations('workflow.screenMock');
   const blocked =
-    props.blockedReason ?? (props.mocks.length !== SCREEN_MOCK_COUNT ? 'count' : null);
+    props.blockedReason ??
+    (props.mocks.length !== (props.single ? 1 : SCREEN_MOCK_COUNT) ? 'count' : null);
   if (blocked) {
     return (
       <div
