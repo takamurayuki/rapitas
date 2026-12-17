@@ -47,7 +47,7 @@ function readSnapshot({ repo, number, gh }) {
  *
  * @param {Record<string,string|undefined>} env - Environment / 環境変数
  * @param {{gh:Function, gates:object|null, wait?:Function, now?:Function}} deps - Injected IO / 注入する入出力
- * @returns {Promise<number>} Exit code: 0 for merged or refused, 1 when GitHub could not be read / 終了コード
+ * @returns {Promise<number>} Exit code: 0 for merged or refused, 1 when GitHub could not be read or no verdict came before the timeout / 終了コード
  */
 async function main(env, deps) {
   const actor = (env.DEPENDENCY_FIX_ACTOR ?? '').trim();
@@ -83,8 +83,9 @@ async function main(env, deps) {
         return 0;
       }
       if (now() - started >= TIMEOUT_MS) {
-        console.log(`::notice::PR #${number} not merged: timed out: ${current.verdict.reason}`);
-        return 0;
+        console.error(`::error::PR #${number} not merged: timed out: ${current.verdict.reason}`);
+        // A timeout is a failure to reach a verdict, so the job is red and can be re-run.
+        return 1;
       }
       wait(INTERVAL_MS);
       current = evaluate();

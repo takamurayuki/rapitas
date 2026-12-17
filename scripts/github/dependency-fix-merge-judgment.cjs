@@ -36,6 +36,7 @@ function checkVerdict(checkRuns, gates) {
     return unreadable('the check-run list is unreadable or truncated');
   }
   let pending = null;
+  let failed = null;
   for (const name of new Set([...required, ...namesOf('conditional'), ...EXTRA_BLOCKING_CHECKS])) {
     const same = runs.filter((r) => r.name === name && r.app?.slug === 'github-actions');
     if (same.length === 0) {
@@ -44,12 +45,14 @@ function checkVerdict(checkRuns, gates) {
     }
     // A re-run of the same check supersedes the earlier one: only the newest decides.
     const latest = same.reduce((a, b) => ((b.id ?? 0) > (a.id ?? 0) ? b : a));
+    // NOTE: a failed or cancelled check is waited on, not refused for good: re-running just
+    // that check does not start this workflow again, so the poll must see the new result.
     if (latest.status === 'completed' && latest.conclusion !== 'success') {
-      return no(`"${name}" finished with ${latest.conclusion}`);
+      failed = failed || `"${name}" finished with ${latest.conclusion}`;
     }
     if (latest.status !== 'completed') pending = pending || `"${name}" is running`;
   }
-  return pending ? wait(pending) : null;
+  return failed || pending ? wait(failed || pending) : null;
 }
 
 /**

@@ -148,7 +148,7 @@ test('merge waits for green blocking checks', () => {
   const red = { total_count: 1, check_runs: [run('Lint', 'failure')] };
   const verdict = judgeFixPr(input({ checkRuns: red }));
   assert.equal(verdict.merge, false);
-  assert.ok(!verdict.wait);
+  assert.equal(verdict.wait, true); // a failed check may be re-run, so it is waited on
   const extra = {
     total_count: 2,
     check_runs: [run('Lint'), run('Review dependency changes', 'failure')],
@@ -176,7 +176,8 @@ function fakeGh({ prValue = pr(), fail, checkRuns = greenRuns } = {}) {
     if (fail && args[1].includes(fail)) throw new Error('boom');
     const url = args[1];
     if (url.endsWith('/files?per_page=100')) return JSON.stringify(files);
-    if (url.includes('/check-runs')) return JSON.stringify(checkRuns);
+    if (url.includes('/check-runs'))
+      return JSON.stringify(typeof checkRuns === 'function' ? checkRuns() : checkRuns);
     if (url.includes('quality-gates.json')) {
       return JSON.stringify({ content: Buffer.from(JSON.stringify(gates)).toString('base64') });
     }
@@ -231,6 +232,56 @@ test('an unreadable check-run list fails the job without merging', async () => {
     assert.equal(code, 1, label);
     assert.ok(!calls.some((c) => c.includes('-X PUT')), label);
   }
+});
+
+// Counterexample table: a check that fails and is then re-run must let the merge resume.
+const RERUN_CASES = {
+  'network failure then success': ['failure', 'success'],
+  'cancelled then success': ['cancelled', 'success'],
+  'timed out then success': ['timed_out', 'success'],
+};
+
+test('a re-run of a failed blocking check resumes the merge', async () => {
+  for (const [label, [first, second]] of Object.entries(RERUN_CASES)) {
+    for (const name of ['Lint', 'Review dependency changes']) {
+      const reply = (conclusion) => ({
+        total_count: 3,
+        check_runs: [
+          ...greenRuns.check_runs.filter((r) => r.name !== name),
+          { ...run(name, conclusion), id: conclusion === first ? 1 : 2 },
+        ],
+      });
+      let checkRuns = reply(first);
+      const { gh, calls } = fakeGh({ checkRuns: () => checkRuns });
+      let waits = 0;
+      const code = await merge.main(env, {
+        gh,
+        gates,
+        wait: () => {
+          waits += 1;
+          checkRuns = reply(second); // the re-run finishes while the job is polling
+        },
+      });
+      assert.equal(code, 0, `${label}/${name}`);
+      assert.equal(waits, 1, `${label}/${name}`);
+      assert.ok(
+        calls.some((c) => c.includes('-X PUT')),
+        `${label}/${name}`,
+      );
+    }
+  }
+});
+
+test('a check that stays failed ends red at the timeout without merging', async () => {
+  const bad = {
+    total_count: 3,
+    check_runs: [run('Lint', 'failure'), ...greenRuns.check_runs.slice(1)],
+  };
+  const { gh, calls } = fakeGh({ checkRuns: bad });
+  let t = 0;
+  const code = await merge.main(env, { gh, gates, wait: () => {}, now: () => (t += 60 * 60_000) });
+  assert.equal(code, 1);
+  assert.ok(!calls.some((c) => c.includes('-X PUT')));
 });
 
 test('a rejected judgment ends successfully without merging', async () => {
