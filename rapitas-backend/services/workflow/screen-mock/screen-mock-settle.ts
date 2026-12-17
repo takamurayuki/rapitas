@@ -65,7 +65,7 @@ export interface AskScreenMockInput {
   researchMd?: string;
 }
 
-class MockTimeoutError extends Error {}
+export class MockTimeoutError extends Error {}
 
 // NOTE: Imported on use — many tests mock workflow-file-utils with only the
 // writer, and a static import of the reader would stop all of them.
@@ -74,7 +74,7 @@ async function readResearch(taskId: number): Promise<string | null> {
   return readWorkflowFile(taskId, 'research');
 }
 
-async function generateOne(prompt: string): Promise<ScreenMock['html'] | null> {
+export async function generateOne(prompt: string): Promise<ScreenMock['html'] | null> {
   const { sendAIMessage } = await import('../../../utils/ai-client');
   const { DEFAULT_MODELS } = await import('../../../utils/ai-client/types');
   let timer: ReturnType<typeof setTimeout> | undefined;

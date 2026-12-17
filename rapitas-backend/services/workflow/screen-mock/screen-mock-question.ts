@@ -5,6 +5,7 @@
  * the question.md the person answers and the prompt that asks for one mock.
  * Not responsible for touching the database or calling a model.
  */
+import { readSingleFields, type SingleMockFields } from './screen-mock-comments';
 
 /** Transition causes the mock flow records. */
 export const SCREEN_MOCK_CAUSES = {
@@ -42,6 +43,10 @@ export const MOCK_GENERATION_TIMEOUT_MS = 120_000;
 export const SCREEN_MOCK_KEYS = {
   none: 'none',
   regenerate: 'regenerate',
+  // #1965: the answers of the one-mock check.
+  proceed: 'proceed',
+  sendComments: 'send-comments',
+  backToThree: 'back-to-three',
   mock: (n: number) => `mock-${n}`,
 } as const;
 
@@ -53,7 +58,7 @@ export interface ScreenMock {
 }
 
 /** What the question transition's metadata carries. */
-export interface ScreenMockMeta {
+export interface ScreenMockMeta extends SingleMockFields {
   round: number;
   state: 'generating' | 'ready' | 'failed';
   questionId: string;
@@ -100,19 +105,20 @@ export function readScreenMockMeta(
     mocks,
     rejections,
     ...(typeof raw?.failureReason === 'string' ? { failureReason: raw.failureReason } : {}),
+    ...readSingleFields(raw),
   };
 }
 
 // NOTE: Every option carries requiresOperatorAction. The stale-question heal adopts
 // nothing for a question with one marked option, so no timeout can pick a mock.
-const operatorOption = (key: string, label: string, consequence: string) => ({
+export const operatorOption = (key: string, label: string, consequence: string) => ({
   key,
   label,
   consequence,
   requiresOperatorAction: true,
 });
 
-function render(title: string, heading: string, body: string, question: object, extra = '') {
+export function render(title: string, heading: string, body: string, question: object, extra = '') {
   const options = JSON.stringify({ kind: 'execution_continuation', questions: [question] });
   return `# ${heading}\n\n対象タスク: ${title}\n\n${body}\n${extra}\n\`\`\`json:options\n${options}\n\`\`\`\n`;
 }

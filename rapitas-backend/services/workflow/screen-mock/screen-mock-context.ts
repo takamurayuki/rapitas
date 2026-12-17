@@ -8,6 +8,7 @@
  * Not responsible for asking the person or for judging the finished screen.
  */
 import { MOCK_HTML_MAX_BYTES, RESULT_SCREENSHOT_PATH } from './screen-mock-question';
+import { formatCommentsForPrompt } from './screen-mock-comments';
 import { readChosenMock, readLatestFixReason, type ChosenMock } from './screen-mock-store';
 
 /** Roles that read the chosen mock. */
@@ -71,7 +72,11 @@ export function formatChosenMockSection(
       ? `\n注意: HTML は ${MOCK_HTML_MAX_BYTES} バイトで切り詰めてある。`
       : `\nNote: the HTML was cut at ${MOCK_HTML_MAX_BYTES} bytes.`
     : '';
-  return `${title}\n\n${lead}${clip}\n\n${fence}html\n${html}\n${fence}\n\n${GUIDE[language][role]}`;
+  // #1965: the comments left while this mock was re-drawn, with the place each one pointed at.
+  const notes = mock.comments?.length
+    ? `${ja ? '## この案へのコメントの全部（位置は、その回の案に対する割合）' : '## All comments left on this mock (places are relative to the mock of that round)'}\n\n${formatCommentsForPrompt(mock.comments ?? [])}\n\n`
+    : '';
+  return `${title}\n\n${lead}${clip}\n\n${fence}html\n${html}\n${fence}\n\n${notes}${GUIDE[language][role]}`;
 }
 
 /**

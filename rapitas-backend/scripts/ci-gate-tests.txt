@@ -467,6 +467,7 @@ services/workflow/auto-run/concern-location-staleness.test.ts
 services/workflow/task-fit/open-decision-recommendation-rules.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-fast-lane.test.ts
 services/workflow/screen-mock/screen-mock-answer.test.ts
+services/workflow/screen-mock/screen-mock-comments.test.ts
 services/workflow/screen-mock/screen-mock-context.test.ts
 services/workflow/screen-mock/screen-mock-result-context.test.ts
 services/workflow/screen-mock/screen-mock-result-dispatch.test.ts
@@ -474,6 +475,8 @@ services/workflow/screen-mock/screen-mock-result-pipeline.test.ts
 services/workflow/screen-mock/screen-mock-result-question.test.ts
 services/workflow/screen-mock/screen-mock-result-timeout.test.ts
 services/workflow/screen-mock/screen-mock-settle.test.ts
+services/workflow/screen-mock/screen-mock-single-flow.test.ts
+services/workflow/screen-mock/screen-mock-single-answer.test.ts
 services/workflow/screen-mock/screen-mock-timeout.test.ts
 services/workflow/screen-mock/screen-mock-validate.test.ts
 services/memory/concern-task-spec-fallback.test.ts
@@ -557,3 +560,4 @@ services/workflow/screen-mock/screen-mock-current-screen.test.ts
 services/workflow/auto-merge-steps/conflict-resolved.test.ts
 services/workflow/auto-merge/__tests__/watcher-tick-conflict-resolved.test.ts
 services/workflow/auto-merge-steps/index.barrel.test.ts
+services/workflow/workflow-role-prompts.spec-block.test.ts

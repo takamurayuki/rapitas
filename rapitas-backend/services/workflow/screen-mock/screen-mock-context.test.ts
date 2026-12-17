@@ -237,6 +237,45 @@ describe('screen mock hand-off', () => {
     }
   });
 
+  test('context includes last single html and all comments', async () => {
+    const place = {
+      rect: { x: 10, y: 20, w: 50, h: 40 },
+      doc: { w: 100, h: 200 },
+      partial: true,
+      more: 2,
+      elements: [{ path: [0, 1], tag: 'button', text: '保存', outer: '<button>保存</button>' }],
+    };
+    choose(
+      chosen({
+        variant: 'single',
+        html: '<main><h1>最後の1枚</h1></main>',
+        comments: [
+          { text: 'ボタンを大きく', target: place },
+          { text: '全体に余白を```含めて', target: null },
+        ],
+      }),
+    );
+    for (const role of ['planner', 'implementer'] as const) {
+      const ctx = await build(role);
+      expect(ctx).toContain('最後の1枚');
+      expect(ctx).toContain('ボタンを大きく');
+      expect(ctx).toContain('button');
+      expect(ctx).toContain('x=10%');
+      expect(ctx).toContain('y=10%');
+      expect(ctx).toContain('対象: なし');
+      expect(ctx).toContain('````');
+    }
+  });
+
+  test('legacy chosen rows read the same', async () => {
+    choose(chosen());
+    const { readChosenMock } = await import('./screen-mock-store');
+    expect(await readChosenMock(ID)).toMatchObject({ mockId: 'b', comments: [] });
+    const ctx = await build('implementer');
+    expect(ctx).not.toContain('コメントの全部');
+    expect(ctx).toContain('案B見出し');
+  });
+
   test('登録簿の整合検査(check-unlisted-tests)がこのテストの登録を認める', async () => {
     const { runCheck, MANIFESTS } = await import('../../../scripts/check-unlisted-tests');
     const { readFileSync } = await import('node:fs');

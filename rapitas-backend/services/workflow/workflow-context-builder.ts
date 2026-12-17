@@ -17,6 +17,7 @@ import type { WorkflowRole } from './workflow-types';
 // the role instructions below stays byte-identical.
 import { REPORT_STYLE_RULE } from './workflow-style-rule';
 import { buildRoleTexts } from './workflow-role-prompts';
+import type { RolePromptTask } from './workflow-role-prompt-acceptance';
 import { buildResearcherContext } from './workflow-researcher-context';
 import { buildPlannerContext } from './workflow-planner-context';
 import { buildImplementerContext } from './workflow-implementer-context';
@@ -41,7 +42,7 @@ export { researchModeDirective, applyPlanModeDirective } from './workflow-mode-d
 export async function buildRoleContext(
   taskId: number,
   role: WorkflowRole,
-  task: { title: string; description: string | null; acceptanceCriteria?: string | null },
+  task: RolePromptTask,
   language: 'ja' | 'en' = 'ja',
   mode: 'lightweight' | 'standard' | 'comprehensive' = 'comprehensive',
   sections?: PromptSections,
