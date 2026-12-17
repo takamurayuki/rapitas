@@ -7,6 +7,9 @@
  * figures of the rejected fix are not pinned here (they are recorded in verify.md).
  */
 import { describe, test, expect, mock } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { aiClientStub } from '../../../tests/helpers/ai-client-stub';
 import { hashText } from './description-sections';
 import {
@@ -33,6 +36,73 @@ mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage }));
 const MODEL = 'claude-sonnet-4-5-20250929';
 const cases = loadEvalCases();
 const replies = loadAfterReplies();
+
+describe('取得スクリプトの保存先の排他制御', () => {
+  test('別の取得が進行中なら CLI は検証用の応答を読む前に拒否する', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'rapitas-capture-'));
+    try {
+      const dir = join(cwd, 'services/workflow/plan-decision/__fixtures__');
+      const out = join(dir, 'plan-decision-eval-replies.json');
+      mkdirSync(`${out}.lock`, { recursive: true });
+      writeFileSync(out, '['); // 読み取りに進んだ場合は解析エラー。モデルは呼ばれない。
+      const script = join(
+        import.meta.dir,
+        '../../../scripts/plan-decision/capture-judge-replies.ts',
+      );
+      const result = Bun.spawnSync(
+        [process.execPath, script, '--model', MODEL, '--phase', 'after', '--split', 'validation'],
+        { cwd },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr.toString()).toContain('EEXIST');
+      expect(readFileSync(out, 'utf8')).toBe('[');
+      expect(readdirSync(`${out}.lock`)).toEqual([]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test('初回取得中の二重実行と保存後の再取得を拒否し、先行の応答だけを残す', async () => {
+    const { captureReplies } = await import('../../../scripts/plan-decision/capture-judge-replies');
+    const dir = mkdtempSync(join(tmpdir(), 'rapitas-capture-'));
+    try {
+      const out = join(dir, 'replies.json');
+      const rows = [cases.find((c) => c.split === 'validation')!];
+      const args = parseCaptureArgs({ model: MODEL, phase: 'after', split: 'validation' });
+      const second = mock(async () => '二重取得');
+      const retry = () => captureReplies(out, rows, args, second);
+      await captureReplies(out, rows, args, async () => {
+        await expect(retry()).rejects.toThrow('EEXIST');
+        return '先行の応答';
+      });
+      await expect(retry()).rejects.toThrow('already captured');
+      expect(second).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual([
+        expect.objectContaining({ taskId: rows[0].taskId, phase: 'after', reply: '先行の応答' }),
+      ]);
+      expect(readdirSync(dir)).toEqual(['replies.json']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('破損した保存データを空扱いせず、読み取り失敗後もロックを解放する', async () => {
+    const { captureReplies } = await import('../../../scripts/plan-decision/capture-judge-replies');
+    const dir = mkdtempSync(join(tmpdir(), 'rapitas-capture-'));
+    try {
+      const out = join(dir, 'replies.json');
+      writeFileSync(out, '[');
+      const request = mock(async () => '応答');
+      const args = parseCaptureArgs({ model: MODEL, phase: 'baseline' });
+      await expect(captureReplies(out, [cases[0]], args, request)).rejects.toThrow(SyntaxError);
+      expect(request).not.toHaveBeenCalled();
+      expect(readFileSync(out, 'utf8')).toBe('[');
+      expect(readdirSync(dir)).toEqual(['replies.json']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('plan-decision evaluation data', () => {
   test('34 cases, 23 keep and 11 revise, each with plan, decisions, answer and reason', () => {
