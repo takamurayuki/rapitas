@@ -554,3 +554,6 @@ services/memory/sleep/sleep-recovery.test.ts
 services/memory/sleep/stale-reference.test.ts
 services/workflow/auto-run/parallel/__tests__/dependency-refs-table.test.ts
 services/workflow/screen-mock/screen-mock-current-screen.test.ts
+services/workflow/auto-merge-steps/conflict-resolved.test.ts
+services/workflow/auto-merge/__tests__/watcher-tick-conflict-resolved.test.ts
+services/workflow/auto-merge-steps/index.barrel.test.ts
