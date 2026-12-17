@@ -125,3 +125,51 @@ test('a genuinely clean report is still accepted', () => {
   assert.deepEqual(parseAudit('frontend', 'pnpm', { advisories: {}, metadata: {} }), []);
   assert.deepEqual(parseAudit('backend', 'bun', {}), []);
 });
+
+// #1973: the fix planner needs the installed version and the fixed range.
+const VITE = {
+  advisories: {
+    9: {
+      module_name: 'vite',
+      severity: 'high',
+      github_advisory_id: 'GHSA-p4f5-76q4-ffq7',
+      title: 'x',
+      patched_versions: '>=7.3.8',
+      findings: [{ version: '7.3.7', paths: ['.>vite'] }],
+    },
+  },
+};
+
+test('pnpm findings carry the installed version and the patched range', () => {
+  const [f] = parseAudit('frontend', 'pnpm', VITE);
+  assert.equal(f.installedVersion, '7.3.7');
+  assert.deepEqual(f.installedVersions, ['7.3.7']);
+  assert.equal(f.patchedRange, '>=7.3.8');
+});
+
+test('missing version fields become null instead of throwing; bun has none', () => {
+  const [a] = parseAudit('desktop', 'pnpm', PNPM);
+  assert.equal(a.installedVersion, null);
+  assert.equal(a.patchedRange, null);
+  const [b] = parseAudit('backend', 'bun', BUN);
+  assert.equal(b.installedVersion, null);
+  assert.equal(b.patchedRange, null);
+});
+
+test('main still exits 1 on blocking findings with enriched fields', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-gate-'));
+  const file = path.join(dir, 'fe.json');
+  fs.writeFileSync(file, JSON.stringify(VITE));
+  const gate = path.join(__dirname, 'audit-gate.cjs');
+  const r = spawnSync(process.execPath, [gate, `frontend=${file}:pnpm`], { encoding: 'utf8' });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /GHSA-p4f5-76q4-ffq7/);
+  // The summary carries the version fields, so dropping them from parseAudit fails here.
+  assert.match(r.stdout, /7\.3\.7/);
+  assert.match(r.stdout, />=7\.3\.8/);
+});
