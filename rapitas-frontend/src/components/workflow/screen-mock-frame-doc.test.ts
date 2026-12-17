@@ -11,6 +11,7 @@ import {
   MOCK_FRAME_MAX_PX,
   MOCK_FRAME_SCRIPT,
   MOCK_FRAME_SCRIPT_SHA256,
+  MOCK_QUERY_MESSAGE,
   readMockHeight,
 } from './screen-mock-frame-doc';
 
@@ -37,6 +38,25 @@ describe('buildMockFrameDoc', () => {
     expect(doc).toContain(`script-src 'sha256-${MOCK_FRAME_SCRIPT_SHA256}'`);
     expect(doc).not.toContain("'unsafe-eval'");
     expect(doc).not.toMatch(/script-src[^;"]*'unsafe-inline'/);
+  });
+});
+
+describe('the frame script', () => {
+  it('is one script that cannot close itself early', () => {
+    const doc = buildMockFrameDoc('<p>x</p>');
+    expect(doc.match(/<script[\s>]/gi)).toHaveLength(1);
+    expect(MOCK_FRAME_SCRIPT).not.toContain('</script');
+    expect(() => new Function(MOCK_FRAME_SCRIPT)).not.toThrow();
+  });
+
+  it('answers only its parent, only to the agreed queries, and draws nothing', () => {
+    expect(MOCK_QUERY_MESSAGE).toBe('rapitas-mock-query');
+    expect(MOCK_FRAME_SCRIPT).toContain('e.source!==parent');
+    expect(MOCK_FRAME_SCRIPT).toContain("d.kind==='point'");
+    expect(MOCK_FRAME_SCRIPT).toContain("d.kind==='rect'");
+    expect(MOCK_FRAME_SCRIPT).not.toMatch(
+      /createElement|appendChild|innerHTML\s*=|fetch\(|XMLHttpRequest/,
+    );
   });
 });
 

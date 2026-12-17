@@ -16,6 +16,7 @@ import { readWorkflowFile } from '../workflow-file-utils';
 import type { TransitionActor } from '../transition-recorder';
 import { readQuestionMetadata } from '../question-kind-resolver';
 import { SCREEN_MOCK_CAUSES } from './screen-mock-question';
+import { confirmOverrideResult } from './screen-mock-result-override';
 import { writeTransitionStrict } from './screen-mock-store';
 import {
   RESULT_KEYS,
@@ -108,6 +109,8 @@ export async function applyScreenMockAnswer(
   // before it leaves the task answerable, so the resent answer is not refused as already answered
   // and still runs the pipeline; the move itself (count === 1) is what keeps the run to once.
   const inputs = await readResultResumeInputs(taskId);
+  // An override's question stored no receipt; it publishes with the binding it stored instead.
+  if (!inputs && (await confirmOverrideResult(taskId, base))) return 'confirmed';
   const run = input.resumePipeline;
   if (!inputs || !run) {
     // Refused before any change: guessing a review verdict would let an unreviewed result through.

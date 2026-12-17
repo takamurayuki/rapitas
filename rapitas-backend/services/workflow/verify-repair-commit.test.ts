@@ -31,7 +31,7 @@ beforeEach(async () => {
     datasources: { db: { url: `file:${join(dir, 'test.db').replaceAll('\\', '/')}` } },
   });
   for (const sql of [
-    'CREATE TABLE Task (workspaceId INTEGER, id INTEGER PRIMARY KEY, status TEXT, workflowStatus TEXT, updatedAt DATETIME, themeId INTEGER, parentId INTEGER)',
+    'CREATE TABLE Task (workspaceId INTEGER, id INTEGER PRIMARY KEY, status TEXT, workflowStatus TEXT, workflowMode TEXT, updatedAt DATETIME, themeId INTEGER, parentId INTEGER)',
     'CREATE TABLE WorkflowFile (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER, fileType TEXT, content TEXT, sha256 TEXT, sizeBytes INTEGER, absolutePath TEXT, createdAt DATETIME DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME, UNIQUE(taskId,fileType))',
     'CREATE TABLE DeveloperModeConfig (workspaceId INTEGER, id INTEGER PRIMARY KEY, taskId INTEGER)',
     'CREATE TABLE AgentSession (workspaceId INTEGER, id INTEGER PRIMARY KEY, configId INTEGER)',
@@ -371,4 +371,35 @@ test('periodic recovery waits for the agent, then delivers and wakes processing'
   );
   expect(wakes).toBe(1);
   expect(await db.workflowTransition.count({ where: { cause: 'verify_repair' } })).toBe(1);
+});
+
+// Task 1951: a task re-scored as lightweight keeps its old plan.md row. plan_approved is a
+// status a mode without a plan phase cannot dispatch from, so the bounce must not go there.
+test.each([
+  ['a mode with a plan phase', true, undefined, 'plan_approved'],
+  ['a mode without a plan phase', false, undefined, 'research_done'],
+  ['a replan in a mode with a plan phase', true, 'replan', 'research_done'],
+  ['a replan in a mode without a plan phase', false, 'replan', 'research_done'],
+] as const)('%s bounces to the entry it can run from', async (_name, hasPhase, route, expected) => {
+  await db.$executeRawUnsafe("UPDATE Task SET workflowMode='probe' WHERE id=1");
+  const seen: Array<string | null> = [];
+  const result = await commitVerifyRepair(
+    db as unknown as PostgresClient,
+    { ...input, ...(route ? { route } : {}) },
+    async (mode) => {
+      seen.push(mode);
+      return hasPhase;
+    },
+  );
+  expect(result).toMatchObject({ committed: true, newStatus: expected });
+  expect(seen).toEqual(['probe']);
+  const row = await db.task.findUnique({ where: { id: 1 }, select: { workflowStatus: true } });
+  expect(row?.workflowStatus).toBe(expected);
+});
+
+test('an unreadable mode keeps the plan-based entry', async () => {
+  const result = await commitVerifyRepair(db as unknown as PostgresClient, input, async () => {
+    throw new Error('mode settings unreadable');
+  });
+  expect(result).toMatchObject({ committed: true, newStatus: 'plan_approved' });
 });

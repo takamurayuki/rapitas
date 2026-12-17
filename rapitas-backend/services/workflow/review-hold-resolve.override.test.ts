@@ -84,6 +84,11 @@ mock.module('./review-hold-publish', () => ({ publishAfterReviewOverride }));
 const registerVerifyCompletion = mock((_id: number, _w: Promise<unknown>) => {});
 mock.module('./verify-completion-inflight', () => ({ registerVerifyCompletion }));
 
+// The finished-screen check is covered by review-hold-resolve.screen-result.test.ts; here no mock was chosen.
+mock.module('./screen-mock/screen-mock-result-question', () => ({
+  gateScreenMockResult: async () => 'pass',
+}));
+
 const { resolveReviewHold } = await import('./review-hold-resolve');
 const claims = await import('./publish/override/override-publish-claim');
 const { computeCriteriaRevision } = await import('../task/task-criteria-revision');

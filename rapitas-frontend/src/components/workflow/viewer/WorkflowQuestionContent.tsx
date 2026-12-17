@@ -10,6 +10,7 @@ import { WorkflowQuestionPanel } from '../WorkflowQuestionPanel';
 import { IntakeQuestionFlow } from '../IntakeQuestionFlow';
 import { StructuredQuestionFlow } from '../StructuredQuestionFlow';
 import { ScreenMockChooser } from '../ScreenMockChooser';
+import type { MockComment } from '../screen-mock-frame-answer';
 import { MarkdownView } from '../../markdown/MarkdownView';
 import {
   hasScreenMocksBlock,
@@ -88,7 +89,11 @@ export function WorkflowQuestionContent({
    * `json:options` question (see StructuredQuestionFlow) — omitted for legacy
    * intake/free-text answers, which existing callers pass as a single string.
    */
-  const handleAnswerIntakeQuestion = async (answer: string, selections?: StructuredSelection[]) => {
+  const handleAnswerIntakeQuestion = async (
+    answer: string,
+    selections?: StructuredSelection[],
+    comments?: MockComment[],
+  ) => {
     setSubmittingAnswer(true);
     try {
       const res = await fetch(`${API_BASE_URL}/workflow/tasks/${taskId}/answer-question`, {
@@ -97,7 +102,13 @@ export function WorkflowQuestionContent({
         // rejects this call without the source header so an agent cannot answer
         // its own question through a shell curl (task 662).
         headers: { 'Content-Type': 'application/json', 'X-Rapitas-Source': 'ui' },
-        body: JSON.stringify(selections ? { answer, selections } : { answer }),
+        // NOTE: `comments` is its own item, sent only when there are some, so an answer
+        // without comments is byte-for-byte what it was before (#1965).
+        body: JSON.stringify({
+          answer,
+          ...(selections ? { selections } : {}),
+          ...(comments && comments.length > 0 ? { comments } : {}),
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         toStatus?: WorkflowStatus;
@@ -143,6 +154,8 @@ export function WorkflowQuestionContent({
             blockedReason={parsed.ok ? undefined : parsed.reason}
             submitting={submittingAnswer}
             onSubmit={handleAnswerIntakeQuestion}
+            single={parsed.ok ? parsed.payload.single : false}
+            priorComments={parsed.ok ? parsed.payload.priorComments : []}
           />
         </div>
       );

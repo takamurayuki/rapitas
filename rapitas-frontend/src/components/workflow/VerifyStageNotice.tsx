@@ -13,16 +13,12 @@ import { isVerifyStage } from '@/types/verify-stage.types';
 import type { VerifyStopState } from './viewer/verify-review';
 
 /**
+ * Words a post-verify stage that was cut off midway.
+ *
  * @param stop - The stop from the backend, or null / backendが返した停止
- * @param className - Extra layout classes / 追加の配置クラス
+ * @returns The sentence, or null when there is nothing to word / 文、または null
  */
-export default function VerifyStageNotice({
-  stop,
-  className = '',
-}: {
-  stop: VerifyStopState | null | undefined;
-  className?: string;
-}) {
+export function useVerifyStopText(stop: VerifyStopState | null | undefined): string | null {
   const t = useTranslations('autoRun');
   if (!stop) return null;
   // NOTE: Only a stage cut off midway is worded. 「develop の取り込みで停止しました: …」 ran
@@ -34,7 +30,22 @@ export default function VerifyStageNotice({
   const stage = t(
     isVerifyStage(stop.stage) ? `verifyStop.stage.${stop.stage}` : 'verifyStop.unknownStage',
   );
-  const text = t('verifyStop.interrupted', { stage });
+  return t('verifyStop.interrupted', { stage });
+}
+
+/**
+ * @param stop - The stop from the backend, or null / backendが返した停止
+ * @param className - Extra layout classes / 追加の配置クラス
+ */
+export default function VerifyStageNotice({
+  stop,
+  className = '',
+}: {
+  stop: VerifyStopState | null | undefined;
+  className?: string;
+}) {
+  const text = useVerifyStopText(stop);
+  if (text === null) return null;
   return (
     <p
       data-testid="verify-stage-notice"

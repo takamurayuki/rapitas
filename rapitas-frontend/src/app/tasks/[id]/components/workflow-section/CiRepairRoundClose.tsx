@@ -2,15 +2,16 @@
 /**
  * CiRepairRoundClose
  *
- * On the task page, shows an open CI-repair round (failed checks, what it waits
- * for) and lets a person close it with a reason, which returns
- * the task to waiting for merge. Whether a round is open is derived from the
+ * In the workflow card's header, offers to close an open CI-repair round with a
+ * reason, which returns the task to waiting for merge. The round's details (failed
+ * checks, what it waits for) are in the dialog and the button's tooltip: the header
+ * pill is the only status shown under the card title (user request, 2026-12-17). Whether a round is open is derived from the
  * transition log (ci-repair-round-state.ts); the close route stays the final judge.
  * Not responsible for the PR's check status: the detail card on the same page shows it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { GitPullRequestClosed } from 'lucide-react';
+import { Check, GitPullRequestClosed } from 'lucide-react';
 import { Modal } from '@/components/ui/modal/Modal';
 import type { CiRepairHold } from '@/types/task-auto-run.types';
 import { API_BASE_URL } from '@/utils/api';
@@ -144,14 +145,14 @@ export default function CiRepairRoundClose({
 
   if (closedKey !== null && (!round || round.key === closedKey)) {
     return (
-      <div className="px-4 pt-4">
-        <div
-          role="status"
-          className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700 dark:border-green-800 dark:bg-green-900/20 dark:text-green-300"
-        >
-          {t('closedNotice')}
-        </div>
-      </div>
+      <span
+        role="status"
+        title={t('closedNotice')}
+        className="inline-flex shrink-0 items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-300"
+      >
+        <Check className="h-3 w-3" aria-hidden="true" />
+        <span className="sr-only">{t('closedNotice')}</span>
+      </span>
     );
   }
   if (!round) return null;
@@ -169,41 +170,25 @@ export default function CiRepairRoundClose({
     return w.outcome ? t('waitPublishFailedWith', { outcome: w.outcome }) : t('waitPublishFailed');
   };
 
+  const checks =
+    round.failedChecks.length === 0 ? t('failedUnknown') : round.failedChecks.join(', ');
+  const tooltip = [t('heading'), `${t('failedChecks')}: ${checks}`, ...waits.map(waitText)].join(
+    '\n',
+  );
+
   return (
-    <div className="px-4 pt-4">
-      <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-700 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
-        <p className="text-sm font-medium">{t('heading')}</p>
-        <div className="text-xs">
-          <p className="font-medium">{t('failedChecks')}</p>
-          {round.failedChecks.length === 0 ? (
-            <p>{t('failedUnknown')}</p>
-          ) : (
-            <ul className="list-disc pl-4">
-              {round.failedChecks.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-        {waits.length > 0 && (
-          <div className="text-xs">
-            <p className="font-medium">{t('waitHeading')}</p>
-            <ul className="list-disc pl-4">
-              {waits.map((w, i) => (
-                <li key={`${w.kind}-${i}`}>{waitText(w)}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500"
-        >
-          <GitPullRequestClosed className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('cta')}
-        </button>
-      </div>
+    <>
+      {/* NOTE: Zinc, not amber: the repair runs by itself and waits on nobody (amber is for a
+          stop that waits on the person). */}
+      <button
+        type="button"
+        onClick={() => setIsOpen(true)}
+        title={tooltip}
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-300 px-2 py-0.5 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
+      >
+        <GitPullRequestClosed className="h-3.5 w-3.5" aria-hidden="true" />
+        {t('cta')}
+      </button>
 
       <Modal
         open={isOpen}
@@ -232,6 +217,28 @@ export default function CiRepairRoundClose({
         }
       >
         <div className="space-y-3 text-xs text-zinc-500 dark:text-zinc-400">
+          <div>
+            <p className="font-medium">{t('failedChecks')}</p>
+            {round.failedChecks.length === 0 ? (
+              <p>{t('failedUnknown')}</p>
+            ) : (
+              <ul className="list-disc pl-4">
+                {round.failedChecks.map((name) => (
+                  <li key={name}>{name}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {waits.length > 0 && (
+            <div>
+              <p className="font-medium">{t('waitHeading')}</p>
+              <ul className="list-disc pl-4">
+                {waits.map((w, i) => (
+                  <li key={`${w.kind}-${i}`}>{waitText(w)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p>{t('intro')}</p>
           <label className="block">
             {t('reason')}
@@ -253,6 +260,6 @@ export default function CiRepairRoundClose({
           )}
         </div>
       </Modal>
-    </div>
+    </>
   );
 }

@@ -107,6 +107,11 @@ mock.module('../../services/workflow/github-outage/publish-resume', () => ({
   resumePublishWaits: async () => {},
   _setPublishResumeDepsForTests: () => {},
 }));
+// The finished-screen check on the override path is covered by review-hold-resolve.screen-result.test.ts.
+mock.module('../../services/workflow/screen-mock/screen-mock-result-question', () => ({
+  gateScreenMockResult: async () => 'pass',
+  latestResultRow: async () => null,
+}));
 const performAutoCommitAndPR = mock(async (..._a: unknown[]) => ({
   requested: { autoCommit: true, autoCreatePR: true, autoMergePR: false },
   autoCommitResult: { success: true, filesChanged: 1 },
