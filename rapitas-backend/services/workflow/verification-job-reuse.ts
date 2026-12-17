@@ -95,6 +95,24 @@ export async function reuseEarlierTimeoutFailure(
   return recordCopy(taskId, runId, key, startedAt, earlier, false, note);
 }
 
+/** The criteria snapshot `earlier` was judged against, or undefined when none is in reach. */
+async function carriedCriteria(
+  taskId: number,
+  earlier: VerificationJobRecord,
+): Promise<string[] | undefined> {
+  if (Array.isArray(earlier.acceptanceCriteria)) return earlier.acceptanceCriteria;
+  try {
+    const [{ findCriteria }, { getJobByRunId }] = await Promise.all([
+      import('./verify-claim-template'),
+      import('./verification-job-store'),
+    ]);
+    return (await findCriteria(taskId, earlier, getJobByRunId)) ?? undefined;
+  } catch {
+    // The reuse itself must not fail on a snapshot that cannot be read.
+    return undefined;
+  }
+}
+
 /** Write `earlier`'s verdict as this job's finish record. */
 async function recordCopy(
   taskId: number,
@@ -132,7 +150,10 @@ async function recordCopy(
     selfReview: earlier.selfReview,
     environmentId: earlier.environmentId,
     environmentParts: earlier.environmentParts,
-    ...(ok ? {} : { acceptanceCriteria: earlier.acceptanceCriteria }),
+    // NOTE: The snapshot is carried on a pass too, resolved through the chain when
+    // `earlier` is itself a reuse. Without it every reuse added one link between the
+    // claim template and the criteria (task 1971, 2026-12-17: nine links, no template).
+    acceptanceCriteria: await carriedCriteria(taskId, earlier),
   });
   log.info({ taskId, runId, reusedFrom: earlier.runId, ok }, '[self-verification] reused a run');
   return result;
