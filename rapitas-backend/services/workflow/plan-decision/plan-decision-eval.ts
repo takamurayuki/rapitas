@@ -63,9 +63,14 @@ export function assignSplits(
   return out;
 }
 
-/** Cases whose plan or decisions could not be restored are listed with a reason. */
-export function loadEvalCases(): EvalCase[] {
-  const raw = JSON.parse(readFileSync(join(DIR, 'plan-decision-cases.json'), 'utf8')) as {
+/**
+ * 測定時に保存した split をそのまま読み込む。assignSplits は照合にだけ使う。
+ * @param read - 評価データの JSON を返す読み取り処理
+ */
+export function loadEvalCases(
+  read = () => readFileSync(join(DIR, 'plan-decision-cases.json'), 'utf8'),
+): EvalCase[] {
+  const raw = JSON.parse(read()) as {
     cases: (Omit<EvalCase, 'decisions'> & {
       decisions: (Omit<OperatorDecision, 'decidedAt'> & { decidedAt?: string })[];
     })[];

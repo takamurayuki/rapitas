@@ -3,10 +3,12 @@
  *
  * Replays the 34 stored supervisor answers against the judge as it is. No model
  * is called: replies were captured by scripts/plan-decision/capture-judge-replies.ts
- * with the production model. Only the judge that stays in the code is replayed; the
+ * with the requested model ID. Only the judge that stays in the code is replayed; the
  * figures of the rejected fix are not pinned here (they are recorded in verify.md).
  */
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, mock } from 'bun:test';
+import { aiClientStub } from '../../../tests/helpers/ai-client-stub';
+import { hashText } from './description-sections';
 import {
   assertValidationAfterNotTaken,
   assignSplits,
@@ -20,7 +22,13 @@ import {
   loadAfterReplies,
   loadEvalCases,
   measure,
+  replay,
 } from './plan-decision-eval';
+
+const sendAIMessage = mock(async () => {
+  throw new Error('保存応答の再生中にモデルを呼び出しました');
+});
+mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage }));
 
 const MODEL = 'claude-sonnet-4-5-20250929';
 const cases = loadEvalCases();
@@ -33,6 +41,7 @@ describe('plan-decision evaluation data', () => {
     expect(cases.filter((c) => c.selectedKey === 'revise')).toHaveLength(11);
     for (const c of cases) {
       expect(c.plan.length).toBeGreaterThan(0);
+      expect(hashText(c.plan)).toBe(c.planHash);
       expect(c.decisions.length).toBeGreaterThan(0);
       expect(c.answerText.length).toBeGreaterThan(0); // the answer carries its reason inline
       expect(c.recordedConflicts.length).toBeGreaterThan(0);
@@ -50,7 +59,7 @@ describe('plan-decision evaluation data', () => {
   ];
   const VALIDATION = [2, 3, 7, 9, 10, 14, 15, 17, 18, 20, 21, 24, 25, 28, 31, 33];
 
-  test('eval case order and split are fixed by a literal table', () => {
+  test('eval stored split matches per-kind alternation', () => {
     expect(cases.map((c) => c.taskId)).toEqual(TASK_IDS);
     expect(cases.flatMap((c, i) => (c.split === 'validation' ? [i] : []))).toEqual(VALIDATION);
     expect(cases.filter((c) => c.split === 'tune')).toHaveLength(18);
@@ -58,8 +67,45 @@ describe('plan-decision evaluation data', () => {
     expect(
       cases.filter((c) => c.split === 'validation' && c.selectedKey === 'revise'),
     ).toHaveLength(5);
-    expect(assignSplits(cases)).toEqual(cases.map((c) => c.split)); // stored values follow the rule
+    expect(assignSplits(cases)).toEqual(cases.map((c) => c.split));
+  });
+
+  test('eval split alternates per kind by task id', () => {
+    const rows = [
+      { taskId: 20, selectedKey: 'keep' },
+      { taskId: 10, selectedKey: 'revise' },
+      { taskId: 10, selectedKey: 'keep' },
+      { taskId: 20, selectedKey: 'revise' },
+    ].map((row) => ({ ...row, answeredAt: cases[0].answeredAt }));
+    expect(assignSplits(rows)).toEqual(['validation', 'tune', 'tune', 'validation']);
     expect(assignSplits([])).toEqual([]);
+  });
+
+  test('eval split orders duplicate task ids by answeredAt', () => {
+    // 時刻順は元の位置で 1 → 2 → 3 → 0。同時刻の 1 と 2 は入力順を保つ。
+    const rows = [3, 1, 1, 2].map((time) => ({
+      taskId: 1888,
+      selectedKey: 'keep',
+      answeredAt: new Date(time).toISOString(),
+    }));
+    expect(assignSplits(rows)).toEqual(['validation', 'tune', 'validation', 'tune']);
+  });
+
+  test('eval loader keeps stored split', () => {
+    // 1件なら規則上は必ず調整用。検証用として保存した入力で再計算を検出する。
+    const stored = { ...cases[0], split: 'validation' };
+    const loaded = loadEvalCases(() => JSON.stringify({ cases: [stored] }));
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].split).toBe('validation');
+    expect(assignSplits(loaded)).toEqual(['tune']);
+  });
+
+  test('評価データの読み取りに失敗した場合は空の測定結果にしない', () => {
+    const read = () => {
+      throw new Error('評価データを読み取れません');
+    };
+    expect(() => loadEvalCases(read)).toThrow('評価データを読み取れません');
+    expect(() => loadEvalCases(() => '{"cases":[')).toThrow(SyntaxError);
   });
 
   test('every stored reply names the case and split at its index', () => {
@@ -103,15 +149,47 @@ describe('plan-decision evaluation data', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  test('replay never calls the model: stored replies only', () => {
+  test('eval replay never calls the model', () => {
     expect(heldJudge(cases[0], replies.find((r) => r.index === 0 && r.phase === 'baseline')!)).toBe(
       'conflict',
     );
+    for (const phase of ['baseline', 'after'] as const) {
+      const verdicts = replay(cases, replies, phase, heldJudge);
+      expect(replay(cases, [...replies].reverse(), phase, heldJudge)).toEqual(verdicts);
+    }
+    expect(sendAIMessage).not.toHaveBeenCalled();
   });
 });
 
 describe('plan-decision evaluation numbers (judge as it is)', () => {
   const m = measure(cases, replies);
+
+  test('保存応答の両段階を同じ判定で集計し、検証用の見逃しを抽出する', () => {
+    const missed = validationReviseMissed(cases, replies, heldJudge);
+    for (const phase of ['baseline', 'after'] as const) {
+      const verdicts = replay(cases, replies, phase, heldJudge);
+      for (const split of ['tune', 'validation'] as const) {
+        for (const key of ['keep', 'revise'] as const) {
+          const rows = cases
+            .map((c, i) => ({ ...c, verdict: verdicts[i] }))
+            .filter((c) => c.split === split && c.selectedKey === key);
+          const conflicts = rows.filter((c) => c.verdict === 'conflict').length;
+          const failed = rows.filter((c) => c.verdict === 'capture_failed').length;
+          if (phase === 'baseline') {
+            expect(conflicts).toBe(m[split][`${key}BaselineConflict`]);
+          } else if (split === 'validation' && key === 'revise') {
+            expect(missed).toEqual(
+              rows.filter((c) => c.verdict !== 'conflict').map((c) => c.taskId),
+            );
+          }
+          console.info(
+            `${phase} ${split} ${key} 食い違い ${conflicts}/${rows.length} 取得失敗 ${failed}`,
+          );
+        }
+      }
+    }
+    console.info(`再生日時 ${new Date().toISOString()} 検証用 revise 見逃し ${missed.join(', ')}`);
+  });
 
   test('eval counts capture_failed separately', () => {
     expect(m.baselineFailed).toBe(8);
@@ -173,6 +251,9 @@ describe('plan-decision evaluation numbers (judge as it is)', () => {
     };
     expect(decideAdoption(f)).toBe('hold');
     expect(decideAdoption({ ...f, keepBaselineConflict: 2, keepAfterConflict: 1 })).toBe('adopt');
+    expect(decideAdoption({ ...f, keepBaselineConflict: 2, validationReviseMissed: 1 })).toBe(
+      'hold',
+    );
     expect(decideAdoption({ ...f, keepBaselineConflict: 2, keepAfterConflict: 2 })).toBe('hold');
   });
 
@@ -261,6 +342,13 @@ describe('plan-decision evaluation numbers (judge as it is)', () => {
   });
 
   test('eval fixtures load with CRLF', () => {
+    const json = JSON.stringify({ cases }, null, 2).replace(/\n/g, '\r\n');
+    expect(
+      measure(
+        loadEvalCases(() => json),
+        replies,
+      ),
+    ).toEqual(m);
     const c = { ...cases[0], plan: cases[0].plan.replace(/\r?\n/g, '\r\n') };
     expect(heldJudge(c, quoteReply(cases[0], cases[0].plan.slice(10, 40)))).toBe('conflict');
   });

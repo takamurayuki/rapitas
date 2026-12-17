@@ -15,6 +15,9 @@ const noop = () => {};
 const logger = { info: noop, warn: noop, error: noop, debug: noop };
 mock.module('../../../config/logger', () => ({ createLogger: () => logger, logger }));
 mock.module('../../../config/database', () => ({ prisma: db.prisma }));
+mock.module('../../communication/notification-service', () => ({
+  notifyIntakeQuestionPending: async () => null,
+}));
 
 const D1 = 'まず実データで残りの待ちを数えて確かめる';
 const D2 = '完了条件を書き直した。件数が零でも実装は続けます';
@@ -26,6 +29,7 @@ mock.module('../../../utils/ai-client', () => aiClientStub({ sendAIMessage }));
 const { evaluatePlanDecisions } = await import('./plan-decision-gate');
 const { parseJudgeReply } = await import('./plan-decision-judge');
 const { renderDecisionQuestion } = await import('./plan-decision-question');
+const { maybeAutoApprovePlan } = await import('../plan-auto-approve');
 
 const entry = (kind: string, extra: Record<string, unknown> = {}) => ({
   decisionId: 'D1',
@@ -52,6 +56,19 @@ beforeEach(() => {
 });
 
 describe('held judge: production entrances', () => {
+  test('自動承認の入口で食い違いを検出し、再実行しても revise 推奨の質問は1件だけ残る', async () => {
+    reply = JSON.stringify({ conflicts: [entry('different_approach')] });
+    const approve = () => maybeAutoApprovePlan(1, 'ja', { autoAdvance: false });
+    expect(await approve()).toEqual({ autoApproved: false, newStatus: 'awaiting_question' });
+    expect(await approve()).toEqual({ autoApproved: false, newStatus: 'awaiting_question' });
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    expect(db.state.questions).toHaveLength(1);
+    expect(db.state.questions[0]).toContain('"id": "PD1"');
+    expect(db.state.questions[0]).toContain('"recommended": "revise"');
+    expect(db.state.questions[0]).toContain('件数が零でも実装は続けます');
+    expect(db.state.transitions.map((t) => t.cause)).not.toContain('auto_approve_plan');
+  });
+
   test('parseJudgeReply keeps a replaced decision as a conflict (no superseded kind)', () => {
     const decisions = [
       { id: 'D1', source: 'question_answer' as const, text: D1, decidedAt: new Date(1000) },
