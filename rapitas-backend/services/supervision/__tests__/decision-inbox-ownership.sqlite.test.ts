@@ -387,3 +387,40 @@ describe('findPendingDecisionKinds (the claim-time check)', () => {
     expect(await check(done)).toEqual([]);
   });
 });
+
+// A `[Security]` task stays in the inbox until it is done, so "decided" can only be said by the
+// person clearing the flag. The next pass used to put the exclusion straight back (1946-1948).
+describe('a person releasing a [Security] task', () => {
+  const securityTask = async () =>
+    (await db.task.create({ data: { title: '[Security] fix the alert', themeId } })).id;
+
+  test('the release stands over later passes', async () => {
+    const id = await securityTask();
+    await sync();
+    expect(await flag(id)).toBe(true);
+    await updateTask(asDb, id, { autoRunExcluded: false });
+    expect((await sync()).excluded).toEqual([]);
+    await sync();
+    expect(await flag(id)).toBe(false);
+    expect(await marks(id)).toEqual(['exclude', 'invalidate']);
+  });
+
+  test('a [Security] task nobody released is excluded again after an inbox release', async () => {
+    const id = await securityTask();
+    await sync();
+    await db.assistantAction.create({
+      data: { taskId: id, capabilityId: 'decision-inbox.release', status: 'executed' },
+    });
+    await db.task.update({ where: { id }, data: { autoRunExcluded: false } });
+    await sync();
+    expect(await flag(id)).toBe(true);
+  });
+
+  test('a question that needs a person is still excluded after the person cleared the flag', async () => {
+    const id = await askedTask();
+    await sync();
+    await updateTask(asDb, id, { autoRunExcluded: false });
+    await sync();
+    expect(await flag(id)).toBe(true);
+  });
+});

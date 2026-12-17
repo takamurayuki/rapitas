@@ -49,6 +49,23 @@ export function activeInboxExcludes(rows: InboxMarkRow[]): Map<number, number> {
 }
 
 /**
+ * Whether a mark records a person explicitly clearing `autoRunExcluded`.
+ *
+ * @param mark - The task's newest inbox mark, if any / タスクの最新の記録
+ * @returns True only for an invalidation whose value is false / 人が除外を外した記録なら true
+ */
+export function personClearedFlag(
+  mark: { capabilityId: string; resultJson: string | null } | null,
+): boolean {
+  if (mark?.capabilityId !== INBOX_INVALIDATE_CAPABILITY) return false;
+  try {
+    return (JSON.parse(mark.resultJson ?? '{}') as { value?: unknown }).value === false;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The `AssistantAction.create` arguments recording that a person explicitly
  * set `autoRunExcluded`. The caller writes it in the same transaction as the
  * task update. Written even when the inbox owns nothing yet: a sync that
