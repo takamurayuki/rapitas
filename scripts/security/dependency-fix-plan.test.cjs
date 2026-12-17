@@ -72,8 +72,8 @@ test('prerelease is never a fix target', () => {
   assert.equal(pickSameMajorFix('7.3.7-rc.1', '>=7.3.8').ok, false);
 });
 test('picks same-major candidate from union range', () => {
-  assert.equal(pickSameMajorFix('6.4.0', '>=6.4.2 <7 || >=7.3.8').minVersion, '6.4.2');
-  assert.equal(pickSameMajorFix('7.3.0', '>=6.4.2 <7 || >=7.3.8').minVersion, '7.3.8');
+  assert.equal(pickSameMajorFix('6.4.0', '>=6.4.2 <7.0.0 || >=7.3.8').minVersion, '6.4.2');
+  assert.equal(pickSameMajorFix('7.3.0', '>=6.4.2 <7.0.0 || >=7.3.8').minVersion, '7.3.8');
 });
 
 test('scene A: no findings succeeds without PR', () => {
@@ -243,10 +243,19 @@ test('planFromReports end to end from raw report text', () => {
   assert.equal(p.createPr, true);
 });
 
-test('same package in two buckets is planned per installed version', () => {
+test('same package in two buckets: another advisory not covering a copy keeps it out of B', () => {
   const p = plan([
     f('vite', '0.5.1', '>=0.5.9'),
     f('vite', '0.6.0', '>=0.6.2', { ghsa: 'GHSA-vvvv-aaaa-bbbb' }),
+  ]);
+  assert.deepEqual(p.bumps, []);
+  assert.equal(p.issueRows.length, 2);
+  assert.equal(p.issueRows[0].reason, 'no-single-version-fixes-all');
+});
+
+test('one advisory on two copies whose range covers both buckets is bumped per copy', () => {
+  const p = plan([
+    f('vite', '0.5.1', '>=0.5.9 || >=0.6.2', { installedVersions: ['0.5.1', '0.6.0'] }),
   ]);
   assert.deepEqual(p.bumps.map((b) => `${b.installedVersion}->${b.minVersion}`).sort(), [
     '0.5.1->0.5.9',
@@ -372,4 +381,52 @@ test('a range with a prerelease bound is unreadable, never a B candidate', () =>
     assert.equal(p.createPr, false, r);
     assert.equal(p.issueRows.length, 1, r);
   }
+});
+
+test('unreadable inputs are never B: table of versions, ranges and mixed copies', () => {
+  const rangeOk = '>=7.3.8';
+  const cases = [
+    ['prerelease installed', { installedVersions: ['7.3.7-rc.1'] }, rangeOk],
+    ['build metadata installed', { installedVersions: ['7.3.7+build'] }, rangeOk],
+    ['padded installed', { installedVersions: [' 7.3.7'] }, rangeOk],
+    ['caret range', { installedVersions: ['7.3.7'] }, '^7.3.8'],
+    ['tilde range', { installedVersions: ['7.3.7'] }, '~7.3.8'],
+    ['partial upper bound', { installedVersions: ['6.4.0'] }, '>=6.4.2 <7'],
+    ['prerelease range', { installedVersions: ['7.3.7'] }, '>=7.3.8-beta.1'],
+    ['missing copy mixed in', { installedVersions: ['7.3.7', undefined] }, rangeOk],
+    ['null copy mixed in', { installedVersions: ['7.3.7', null] }, rangeOk],
+    ['number copy mixed in', { installedVersions: ['7.3.7', 7] }, rangeOk],
+    ['object copy mixed in', { installedVersions: ['7.3.7', {}] }, rangeOk],
+    ['only a number copy', { installedVersions: [7] }, rangeOk],
+    ['no copies at all', { installedVersions: [], installedVersion: null }, rangeOk],
+    ['number range', { installedVersions: ['7.3.7'] }, 7],
+  ];
+  for (const [name, over, range] of cases) {
+    const p = plan([f('vite', '7.3.7', range, over)]);
+    assert.deepEqual(p.bumps, [], name);
+    assert.equal(p.createPr, false, name);
+    assert.ok(p.issueRows.length >= 1, name);
+  }
+});
+
+test('raw pnpm report with one copy missing its version goes to the issue', () => {
+  const text = JSON.stringify({
+    advisories: {
+      1: {
+        module_name: 'vite',
+        severity: 'high',
+        github_advisory_id: 'GHSA-p4f5-76q4-ffq7',
+        patched_versions: '>=7.3.8',
+        findings: [{ version: '7.3.7' }, {}],
+      },
+    },
+  });
+  const p = planFromReports({
+    reports: [{ scope: 'frontend', format: 'pnpm', text }],
+    exceptions: [],
+    now: NOW,
+  });
+  assert.deepEqual(p.bumps, []);
+  assert.equal(p.createPr, false);
+  assert.equal(p.issueRows.length, 2);
 });

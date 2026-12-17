@@ -6,7 +6,7 @@
  * picking the lowest fixing version. Not responsible for scene decisions;
  * those live in dependency-fix-plan.cjs.
  */
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
 
 /**
  * Parse a plain semver string.
@@ -15,7 +15,8 @@ const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$
  * @returns {{major:number, minor:number, patch:number, pre:boolean}|null} Parsed or null / 解析結果
  */
 function parseVersion(v) {
-  const m = VERSION_RE.exec(String(v ?? '').trim());
+  // Strict: a string of exactly X.Y.Z[-pre]; no trim, no coercion, no build metadata.
+  const m = typeof v === 'string' ? VERSION_RE.exec(v) : null;
   if (!m) return null;
   return { major: +m[1], minor: +m[2], patch: +m[3], pre: Boolean(m[4]) };
 }
@@ -50,19 +51,15 @@ function bucketOf(v) {
  * @returns {{op:string, v:NonNullable<ReturnType<typeof parseVersion>>, text:string}[][]|null} Alternatives or null / 解析結果
  */
 function parseRange(range) {
+  if (typeof range !== 'string') return null;
   const alts = [];
-  for (const part of String(range).split('||')) {
+  for (const part of range.split('||')) {
     const tokens = part.trim().split(/\s+/).filter(Boolean);
     if (!tokens.length) return null;
     const alt = [];
     for (const t of tokens) {
       const m = /^(>=|<=|<)(.+)$/.exec(t);
-      // `<7` / `<7.4` are common upper bounds; pad them. `>=` must be a full version.
-      const raw =
-        m && m[1] === '<' && /^\d+(\.\d+)?$/.test(m[2])
-          ? `${m[2]}${'.0'.repeat(m[2].split('.').length === 1 ? 2 : 1)}`
-          : m && m[2];
-      const v = m ? parseVersion(raw) : null;
+      const v = m ? parseVersion(m[2]) : null;
       // NOTE: a prerelease bound sorts below its release but compareVersions ignores the
       // tag, so such ranges cannot be evaluated safely; treat them as unreadable (-> issue).
       if (!m || !v || v.pre) return null;

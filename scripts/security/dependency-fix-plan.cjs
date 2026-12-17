@@ -72,7 +72,7 @@ function planDependencyFixes({ findings, exceptions, now, openPrs = [], residual
           scope: e.f.scope,
           pkg: e.f.pkg,
           ghsa: e.f.ghsa,
-          installedVersion: e.installed,
+          installedVersion: typeof e.installed === 'string' ? e.installed : null,
           fixedVersion: e.fix.ok ? e.fix.minVersion : e.fix.knownFix,
           reason: stuck
             ? e.fix.ok
@@ -89,16 +89,17 @@ function planDependencyFixes({ findings, exceptions, now, openPrs = [], residual
     const joint = [...byInstalled.entries()].map(([installed, es]) => ({
       installed,
       es,
-      min: pickJointFix(installed, [...new Set(es.map((e) => e.f.patchedRange))]),
+      min: pickJointFix(installed, [...new Set(list.map((e) => e.f.patchedRange))]),
     }));
-    // Each advisory fixable alone is not enough: the one version we bump to must fix all of them.
+    // Each advisory fixable alone is not enough: every installed copy is checked against the
+    // ranges of ALL advisories on the package (conservative: a copy may not be affected by all).
     if (joint.some((j) => j.min === null)) {
       for (const e of list) {
         issueRows.push({
           scope: e.f.scope,
           pkg: e.f.pkg,
           ghsa: e.f.ghsa,
-          installedVersion: e.installed,
+          installedVersion: typeof e.installed === 'string' ? e.installed : null,
           fixedVersion: e.fix.minVersion,
           reason: 'no-single-version-fixes-all',
         });
