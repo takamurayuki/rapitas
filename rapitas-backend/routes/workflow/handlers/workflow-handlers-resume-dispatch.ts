@@ -118,7 +118,7 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   /** Step to run after the lock is released (task 1953). / ロック外で行う処理 */
   afterLock?: () => Promise<WorkflowStatus>;
 }> {
-  const { taskId, answer, actor, sourceLabel, selections, extraMetadata } = params;
+  const { taskId, answer, actor, sourceLabel, selections, extraMetadata, comments } = params;
 
   let stopOverridden = await assertTaskNotStopping(taskId, params);
 
@@ -191,8 +191,12 @@ async function applyQuestionAnswerByKindLocked(params: ApplyQuestionAnswerByKind
   const chosen = await resolveTaskSelections(taskId, kind === 'spec_change' ? selections : []);
   // NOTE: #1913 — checked before the slot is claimed, so a refused answer changes nothing.
   const mockModule = await loadMockAnswerModule(target.cause);
-  const mockAnswer = { taskId, actor, answer, selections, meta, pauseId: target.id };
+  const mockAnswer = { taskId, actor, answer, selections, meta, comments, pauseId: target.id };
   mockModule?.assertScreenMockAnswer(mockAnswer);
+  // NOTE: Comments belong to a mock question only; elsewhere they would be dropped unseen.
+  if (!mockModule && Array.isArray(comments) && comments.length > 0) {
+    throw new ValidationError('この質問にはコメントを付けられません。');
+  }
   await claimQuestionAnswerSlot(
     taskId,
     params.autoAnswer?.taskUpdatedAt,

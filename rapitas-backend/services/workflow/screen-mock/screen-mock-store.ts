@@ -8,6 +8,7 @@
  */
 import { prisma } from '../../../config';
 import { readQuestionMetadata } from '../question-kind-resolver';
+import { readStoredComments, type MockComment } from './screen-mock-comments';
 import {
   SCREEN_MOCK_CAUSES,
   readScreenMockMeta,
@@ -107,6 +108,10 @@ export interface ChosenMock {
   mockId: string;
   summary: string;
   html: string;
+  /** Every comment left on the mock up to the choice (#1965); empty for a plain choice. */
+  comments: MockComment[];
+  /** 'single' when the choice was made on a one-mock re-draw. */
+  variant?: 'single';
 }
 
 /** Thrown when a mock was chosen but its record cannot be used. */
@@ -132,7 +137,7 @@ export async function readChosenMock(taskId: number): Promise<ChosenMock | null>
     select: { metadata: true },
   });
   if (!row) return null;
-  const { html, summary, mockId, round } = readQuestionMetadata(row.metadata);
+  const { html, summary, mockId, round, comments, variant } = readQuestionMetadata(row.metadata);
   // NOTE: A recorded choice that cannot be read must stop the flow. Treating it as "no
   // mock" would let the implementer build a screen the person never approved.
   if (typeof html !== 'string' || html.trim() === '') {
@@ -141,7 +146,38 @@ export async function readChosenMock(taskId: number): Promise<ChosenMock | null>
   if (typeof round !== 'number' || typeof mockId !== 'string' || typeof summary !== 'string') {
     throw new ChosenMockUnreadableError(taskId, 'round, mockId or summary is missing');
   }
-  return { round, mockId, summary, html };
+  return {
+    round,
+    mockId,
+    summary,
+    html,
+    comments: readStoredComments(comments),
+    ...(variant === 'single' ? { variant: 'single' as const } : {}),
+  };
+}
+
+/**
+ * The newest saved row of the three-mock question for a round, ready to be shown again.
+ *
+ * @param taskId - Task / タスク
+ * @param round - The round whose three mocks are wanted / 取り出す回
+ * @returns The row's metadata, or null when there is no ready three-mock row for that round / 該当する行のメタ
+ * @throws The database error when the read fails / 読み出しに失敗した場合
+ */
+export async function readThreeMockRound(
+  taskId: number,
+  round: number,
+): Promise<ScreenMockMeta | null> {
+  const rows = await prisma.workflowTransition.findMany({
+    where: { taskId, cause: SCREEN_MOCK_CAUSES.question },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { metadata: true },
+  });
+  for (const row of rows) {
+    const meta = readScreenMockMeta(readQuestionMetadata(row.metadata));
+    if (meta.round === round && meta.state === 'ready' && !meta.variant) return meta;
+  }
+  return null;
 }
 
 /**

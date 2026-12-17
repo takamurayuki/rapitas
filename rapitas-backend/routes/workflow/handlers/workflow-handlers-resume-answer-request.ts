@@ -24,6 +24,8 @@ export interface AnswerRequest {
   answer: string;
   sourceLabel: string;
   selections: AnswerSelection[] | undefined;
+  /** The `comments` item as sent (#1965); its shape is checked where it is used. */
+  comments: unknown;
 }
 
 /**
@@ -100,5 +102,6 @@ export async function readAnswerRequest(
   }
   const selections = parseSelections(rawSelections);
 
-  return { answer, sourceLabel, selections };
+  // NOTE: Comments are their own item; the answer text is never read for them (#1965).
+  return { answer, sourceLabel, selections, comments: (body as { comments?: unknown })?.comments };
 }

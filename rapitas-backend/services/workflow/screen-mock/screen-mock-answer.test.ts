@@ -287,3 +287,81 @@ describe('applyQuestionAnswerByKind — mocks after an earlier question', () => 
     expect(sendAIMessage).not.toHaveBeenCalled();
   });
 });
+
+describe('comments on a mock (#1965)', () => {
+  const whole = { text: '全体に余白を', target: null };
+  const single = (over: Row = {}) => ({
+    previousStatus: 'research_done',
+    kind: 'execution_continuation',
+    round: 2,
+    state: 'ready',
+    questionId: 'screen-mock-r2',
+    mocks: [{ id: 'mock-1', summary: '1枚', html: round1Mocks[0].html }],
+    rejections: [],
+    variant: 'single',
+    baseRound: 1,
+    sourceKey: 'mock-1',
+    comments: [whole],
+    ...over,
+  });
+
+  it('A3 A4 A5 A7 through applyScreenMockAnswer', async () => {
+    const { applyScreenMockAnswer } = await import('./screen-mock-answer');
+    const input = (key: string, comments: unknown[]) => ({
+      taskId: 1913,
+      actor: 'user' as const,
+      answer: '回答',
+      selections: [{ questionId: 'screen-mock-r2', selectedKey: key }],
+      meta: single(),
+      comments,
+      pauseId: 77,
+    });
+    expect(await applyScreenMockAnswer(input('proceed', []))).toBe('resume');
+    expect(recorded.filter((r) => r.cause === 'screen_mock_chosen')).toHaveLength(1);
+    expect(sendAIMessage).not.toHaveBeenCalled();
+    pause = {
+      id: 77,
+      cause: 'screen_mock_question',
+      fromStatus: 'research_done',
+      metadata: JSON.stringify(single()),
+    };
+    expect(await applyScreenMockAnswer(input('send-comments', [whole]))).toBe('asked');
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    // A7: a failed single re-draw is retried from the input it kept, still as a single mock.
+    const failed = single({
+      state: 'failed',
+      mocks: [],
+      retry: { baseHtml: '<p>x</p>', comments: [whole] },
+    });
+    recorded.length = 0;
+    pause = {
+      id: 78,
+      cause: 'screen_mock_question',
+      fromStatus: 'awaiting_question',
+      metadata: JSON.stringify(failed),
+    };
+    const retry = { ...input('regenerate', []), meta: failed };
+    expect(await applyScreenMockAnswer(retry)).toBe('asked');
+    expect(sendAIMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('comments reach mockAnswer through the request reader', async () => {
+    const { readAnswerRequest } =
+      await import('../../../routes/workflow/handlers/workflow-handlers-resume-answer-request');
+    const request = await readAnswerRequest(1913, {
+      body: { answer: 'x', comments: [whole] },
+      set: {},
+      headers: { 'x-rapitas-source': 'ui' },
+    });
+    expect(request.comments).toEqual([whole]);
+    await applyQuestionAnswerByKind({
+      taskId: 1913,
+      actor: 'user',
+      answer: request.answer,
+      selections: [{ questionId: 'screen-mock-r1', selectedKey: 'mock-1' }],
+      comments: request.comments,
+    });
+    expect(sendAIMessage).toHaveBeenCalledTimes(1);
+    expect(mockRows().pop()?.metadata).toMatchObject({ variant: 'single', round: 2 });
+  });
+});
