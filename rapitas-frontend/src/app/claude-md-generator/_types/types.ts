@@ -73,6 +73,7 @@ export interface ScaffoldFile {
 
 export interface GenerateResult {
   tech_rationale: string;
+  /** 0 is a valid score and must be shown as 0, never replaced by a default / 0 は有効値 */
   score: number;
   /** 要件定義書（機能要件・画面・受け入れ基準）のマークダウン全文 / Requirements doc markdown */
   requirements?: string;
