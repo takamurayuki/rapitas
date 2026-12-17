@@ -27,8 +27,10 @@ function checkDiffAllowed(files) {
   return offending.length ? { ok: false, offending } : { ok: true };
 }
 
+// NOTE: backslashes are escaped first so an input `\|` cannot cancel the pipe escape.
 const cell = (v) =>
   String(v ?? '—')
+    .replace(/\\/g, '\\\\')
     .replace(/\|/g, '\\|')
     .replace(/[\r\n]+/g, ' ');
 

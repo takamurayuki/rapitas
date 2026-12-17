@@ -155,3 +155,18 @@ test('unrelatedChanges: unreadable content is not confirmed as limited', () => {
     ['pnpm-workspace.yaml'],
   );
 });
+
+test('issue body escapes backslashes before pipes', () => {
+  const body = run.renderIssueBody([
+    {
+      ghsa: 'G',
+      pkg: 'a\\|b',
+      installedVersion: '1.0.0',
+      fixedVersion: '2.0.0',
+      scope: 'frontend',
+      reason: 'x',
+    },
+  ]);
+  // Input `a\|b` must become `a\\\|b`: the backslash is doubled, then the pipe is escaped.
+  assert.ok(body.includes('a\\\\\\|b'));
+});
