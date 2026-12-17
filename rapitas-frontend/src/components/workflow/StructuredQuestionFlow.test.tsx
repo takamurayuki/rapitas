@@ -67,8 +67,7 @@ describe('StructuredQuestionFlow', () => {
     confirmMock.mockReset();
   });
 
-  it('selecting the last question option shows confirm and calls onSubmitAll on confirm', async () => {
-    confirmMock.mockResolvedValue(true);
+  it('a lone question sends on option press without the confirm dialog (B8)', async () => {
     const onSubmitAll = vi.fn();
     render(
       <StructuredQuestionFlow
@@ -78,10 +77,9 @@ describe('StructuredQuestionFlow', () => {
       />,
     );
     fireEvent.click(screen.getByText('品質を優先する'));
-    fireEvent.click(screen.getByText('intakeQuestionFlow.submitAll'));
 
-    await waitFor(() => expect(confirmMock).toHaveBeenCalled());
     await waitFor(() => expect(onSubmitAll).toHaveBeenCalled());
+    expect(confirmMock).not.toHaveBeenCalled();
     const [answerText, selections] = onSubmitAll.mock.calls[0];
     expect(answerText).toContain('選択: 品質を優先する（影響: テストを手厚くする）');
     expect(selections).toEqual([{ questionId: 'Q1', selectedKey: 'B' }]);
@@ -92,11 +90,13 @@ describe('StructuredQuestionFlow', () => {
     const onSubmitAll = vi.fn();
     render(
       <StructuredQuestionFlow
-        questions={[QUESTIONS[0]]}
+        questions={[QUESTIONS[0], { ...QUESTIONS[0], id: 'Q3' }]}
         submitting={false}
         onSubmitAll={onSubmitAll}
       />,
     );
+    fireEvent.click(screen.getByText('速度を優先する'));
+    fireEvent.click(screen.getByText('intakeQuestionFlow.nextQuestion'));
     fireEvent.click(screen.getByText('速度を優先する'));
     fireEvent.click(screen.getByText('intakeQuestionFlow.submitAll'));
 

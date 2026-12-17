@@ -1,0 +1,221 @@
+'use client';
+/**
+ * ScreenMockResultCheck
+ *
+ * Result check (#1978): shows the chosen mock beside the image of the finished screen and sends
+ * 「このとおりでよい」 or 「直してほしい」+reason straight away, with no confirm dialog.
+ * Not responsible for reading the question (screen-mock-result-payload) or for posting the answer.
+ * NOTE: The image is a plain <img> OUTSIDE the mock frame; the frame itself is never changed.
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { API_BASE_URL } from '@/utils/api';
+import { ScreenMockFrame } from './ScreenMockFrame';
+import type { ScreenResultBlockReason, ScreenResultView } from './screen-mock-result-payload';
+import type { StructuredSelection } from './workflow-question-utils';
+
+// NOTE: Must equal RESULT_KEYS in rapitas-backend screen-mock-result-question.ts.
+const OK_KEY = 'ok';
+const FIX_KEY = 'fix';
+
+type ImageStatus = 'loading' | 'ok' | 'error';
+
+interface ScreenMockResultCheckProps {
+  /** The decoded view, or null when the block could not be read (see blockedReason). */
+  view: ScreenResultView | null;
+  blockedReason?: ScreenResultBlockReason;
+  /** Whether the answer is being posted. */
+  submitting: boolean;
+  /** Why the last send failed; shown while the typed reason is kept. */
+  error?: string | null;
+  /** Sends the answer text and the single selection. */
+  onSubmit: (answer: string, selections: StructuredSelection[]) => void;
+}
+
+const BTN =
+  'rounded-lg border-2 px-4 py-3 text-left text-sm transition-all disabled:cursor-not-allowed disabled:opacity-50';
+const ALERT =
+  'rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200';
+const TAB = 'rounded-md border px-2 py-0.5 text-xs';
+
+function Check({
+  view,
+  submitting,
+  error,
+  onSubmit,
+}: Omit<ScreenMockResultCheckProps, 'view'> & { view: ScreenResultView }) {
+  const t = useTranslations('screenMockResult');
+  const [reason, setReason] = useState('');
+  const [fixing, setFixing] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [status, setStatus] = useState<Record<string, ImageStatus>>({});
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  // Blocks a second send before the parent flips `submitting`; a failed send clears it again.
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!submitting) sent.current = false;
+  }, [submitting]);
+
+  // NOTE: String.prototype.trim also strips U+3000, which the backend trim() treats as blank.
+  const trimmed = reason.trim();
+  const lightStatus = status[view.imageUrl] ?? 'loading';
+  // Not "ok" until the image has actually loaded: a person must not approve what they never saw.
+  const canOk = lightStatus === 'ok' && !submitting;
+  const canFix = trimmed.length > 0 && !submitting;
+
+  const send = (answer: string, key: string) => {
+    if (sent.current || submitting) return;
+    sent.current = true;
+    onSubmit(answer, [{ questionId: view.questionId, selectedKey: key }]);
+  };
+  const setImg = (url: string, s: ImageStatus) => setStatus((p) => ({ ...p, [url]: s }));
+  const src = (url: string) => `${API_BASE_URL}${url}`;
+  const activeUrl = dark && view.darkImageUrl ? view.darkImageUrl : view.imageUrl;
+  const activeStatus = status[activeUrl] ?? 'loading';
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="screen-mock-result-check">
+      <section className="grid gap-3 sm:grid-cols-2">
+        <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+          <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+            {t('mockTitle')}
+          </h3>
+          <ScreenMockFrame title={t('mockTitle')} html={view.html} />
+        </article>
+        <article className="rounded-lg border border-zinc-200 p-2 dark:border-zinc-700">
+          <h3 className="mb-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+            {t('imageTitle')}
+          </h3>
+          {view.darkImageUrl && (
+            <div className="mb-1.5 flex gap-1" role="group" aria-label={t('imageTitle')}>
+              {[false, true].map((isDark) => (
+                <button
+                  key={String(isDark)}
+                  type="button"
+                  aria-pressed={dark === isDark}
+                  onClick={() => setDark(isDark)}
+                  className={`${TAB} ${
+                    dark === isDark
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200'
+                      : 'border-zinc-300 bg-white text-zinc-700 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200'
+                  }`}
+                >
+                  {t(isDark ? 'dark' : 'light')}
+                </button>
+              ))}
+            </div>
+          )}
+          {/* The light image stays mounted while the dark tab is open so its load state is kept. */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot, not a static asset */}
+          <img
+            src={src(view.imageUrl)}
+            alt={t('imageAlt')}
+            hidden={activeUrl !== view.imageUrl || lightStatus === 'error'}
+            onLoad={() => setImg(view.imageUrl, 'ok')}
+            onError={() => setImg(view.imageUrl, 'error')}
+            className="max-h-[70vh] w-full rounded border border-zinc-200 object-contain dark:border-zinc-700"
+          />
+          {dark && view.darkImageUrl && status[view.darkImageUrl] !== 'error' && (
+            // eslint-disable-next-line @next/next/no-img-element -- backend-served screenshot
+            <img
+              src={src(view.darkImageUrl)}
+              alt={t('imageAltDark')}
+              onLoad={() => setImg(view.darkImageUrl as string, 'ok')}
+              onError={() => setImg(view.darkImageUrl as string, 'error')}
+              className="max-h-[70vh] w-full rounded border border-zinc-200 object-contain dark:border-zinc-700"
+            />
+          )}
+          {activeStatus === 'error' && (
+            <p role="alert" className={ALERT}>
+              {t('imageMissing')}
+            </p>
+          )}
+        </article>
+      </section>
+
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          disabled={!canOk}
+          onClick={() => send(t('ok'), OK_KEY)}
+          className={`${BTN} border-zinc-200 bg-white text-zinc-800 hover:border-indigo-300 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100`}
+        >
+          {t('ok')}
+        </button>
+        <button
+          type="button"
+          aria-pressed={fixing}
+          disabled={submitting}
+          onClick={() => {
+            setFixing(true);
+            reasonRef.current?.focus();
+          }}
+          className={`${BTN} ${
+            fixing
+              ? 'border-indigo-500 bg-indigo-50 text-indigo-900 dark:bg-indigo-900/40 dark:text-indigo-100'
+              : 'border-zinc-200 bg-white text-zinc-800 hover:border-indigo-300 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100'
+          }`}
+        >
+          {t('fix')}
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <label
+          htmlFor="screen-result-reason"
+          className="text-xs font-semibold text-zinc-600 dark:text-zinc-300"
+        >
+          {t('reasonLabel')}
+        </label>
+        <textarea
+          id="screen-result-reason"
+          ref={reasonRef}
+          rows={3}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder={t('reasonPlaceholder')}
+          className="w-full rounded-lg border border-zinc-300 bg-white p-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+        />
+      </div>
+      <button
+        type="button"
+        disabled={!canFix}
+        // The answer is the reason alone: the backend stores the whole answer as the reason.
+        onClick={() => send(trimmed, FIX_KEY)}
+        className="self-start rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {t('send')}
+      </button>
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('note')}</p>
+      {error && (
+        <p role="alert" className={ALERT}>
+          {t('sendFailed', { reason: error })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Result check, or the reason it cannot be shown. A new round remounts it so an earlier round's
+ * reason and image state are never carried over.
+ *
+ * @param props - See {@link ScreenMockResultCheckProps}.
+ */
+export function ScreenMockResultCheck({
+  view,
+  blockedReason,
+  ...rest
+}: ScreenMockResultCheckProps) {
+  const t = useTranslations('screenMockResult');
+  if (!view) {
+    return (
+      <div role="alert" className={ALERT}>
+        <p className="font-medium">{t('blockedTitle')}</p>
+        <p>{t(`blocked.${blockedReason ?? 'invalid_json'}`)}</p>
+      </div>
+    );
+  }
+  return <Check key={view.questionId} view={view} {...rest} />;
+}
