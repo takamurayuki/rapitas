@@ -16,6 +16,12 @@ import { createNotification } from '../../communication/notification-service';
 import type { CompletionReviewReceipt } from '../requirement-replan-commit';
 import { readQuestionMetadata } from '../question-kind-resolver';
 import { RESULT_SCREENSHOT_PATH, SCREEN_MOCK_CAUSES } from './screen-mock-question';
+import {
+  buildResultViewBlock,
+  hasDarkResultImage,
+  type ResultViewInput,
+} from './screen-mock-result-view';
+import type { ResultOverride } from './screen-mock-result-override';
 import { readChosenMock, withRoundLock, writeTransitionStrict } from './screen-mock-store';
 
 const log = createLogger('screen-mock-result');
@@ -51,9 +57,15 @@ const option = (key: string, label: string, consequence: string) => ({
  * @param round - Round, 1 for the first ask / 回
  * @param title - Task title / タスクの題名
  * @param summary - One line of the chosen mock / 選ばれた案の一行
+ * @param view - Mock HTML and image facts for the screen; omitted = no `json:screen-result` block / 画面用の情報
  * @returns question.md body / 質問の本文
  */
-export function buildResultQuestion(round: number, title: string, summary: string): string {
+export function buildResultQuestion(
+  round: number,
+  title: string,
+  summary: string,
+  view?: ResultViewInput,
+): string {
   const question = {
     id: resultQuestionId(round),
     summary: '出来上がりの画面を確かめてください',
@@ -68,7 +80,8 @@ export function buildResultQuestion(round: number, title: string, summary: strin
     `# 出来上がりの確認（${round} 回目）\n\n対象タスク: ${title}\n\n` +
     `選んだ案（${summary}）と、出来上がった画面（verify.md に並べてあります）を見比べてください。` +
     `「直してほしい」のときは、直す点を理由に書いてください。\n\n` +
-    `\`\`\`json:options\n${options}\n\`\`\`\n`
+    `\`\`\`json:options\n${options}\n\`\`\`\n` +
+    (view ? buildResultViewBlock(view) : '')
   );
 }
 
@@ -151,6 +164,8 @@ export async function gateScreenMockResult(input: {
   completionReceipt?: CompletionReviewReceipt;
   preferredBaseBranchForVerify?: string | null;
   fromStatus?: string;
+  /** Set by a review-hold override: kept on the question so 「このとおりでよい」 can publish it. */
+  override?: ResultOverride;
 }): Promise<ResultGate> {
   const { taskId } = input;
   const fromStatus = input.fromStatus ?? 'verify_done';
@@ -173,7 +188,8 @@ export async function gateScreenMockResult(input: {
       select: { title: true, workflowStatus: true },
     });
     const title = task?.title ?? '';
-    if (!(await hasResultScreenshot(await worktreeOf(taskId)))) {
+    const worktree = await worktreeOf(taskId);
+    if (!(await hasResultScreenshot(worktree))) {
       await hold(taskId, title, fromStatus);
       return 'held';
     }
@@ -191,7 +207,16 @@ export async function gateScreenMockResult(input: {
     try {
       // NOTE: The body is written before the row. A failed body write leaves no row, so the next
       // gate asks again; a row written first would make that retry look already asked.
-      await writeWorkflowFile(taskId, 'question', buildResultQuestion(round, title, mock.summary));
+      await writeWorkflowFile(
+        taskId,
+        'question',
+        buildResultQuestion(round, title, mock.summary, {
+          taskId,
+          round,
+          html: mock.html,
+          hasDark: await hasDarkResultImage(worktree),
+        }),
+      );
       await writeTransitionStrict({
         taskId,
         fromStatus,
@@ -208,6 +233,7 @@ export async function gateScreenMockResult(input: {
           // and the pipeline cannot run without the review receipt that let it reach this gate.
           receipt: input.completionReceipt ?? null,
           preferredBaseBranchForVerify: input.preferredBaseBranchForVerify ?? null,
+          ...(input.override ? { override: input.override } : {}),
         },
       });
     } catch (err) {

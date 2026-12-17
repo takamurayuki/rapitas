@@ -51,6 +51,12 @@ mock.module('../../services/workflow/github-outage/publish-resume', () => ({
   _setPublishResumeDepsForTests: () => {},
 }));
 
+// #1977: an override's finished-screen check publishes through the operations this route registers.
+const registerResultOverridePublisher = mock((_p: unknown) => {});
+mock.module('../../services/workflow/screen-mock/screen-mock-result-override', () => ({
+  registerResultOverridePublisher,
+}));
+
 const { default: routes, overridePublisher } = await import('./review-hold.routes');
 const { isNoChangeCompletion } = await import('./workflow-auto-commit-classify');
 
@@ -66,6 +72,12 @@ const post = (body: unknown, headers: Record<string, string> = { 'x-rapitas-sour
 beforeEach(() => {
   resolveReviewHold.mockClear();
   resolveReviewHold.mockResolvedValue({ ok: true, action: 'override', outcome: 'publishing' });
+});
+
+test('registered publisher is used by override publication', () => {
+  // The registration runs when the route module loads; this fails if the call is removed.
+  expect(registerResultOverridePublisher).toHaveBeenCalledTimes(1);
+  expect(registerResultOverridePublisher.mock.calls[0]?.[0]).toBe(overridePublisher);
 });
 
 describe('review-hold routes', () => {

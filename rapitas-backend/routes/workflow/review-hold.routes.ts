@@ -19,6 +19,7 @@ import { resolveReviewHold } from '../../services/workflow/review-hold-resolve';
 import { isNoChangeCompletion } from './workflow-auto-commit-classify';
 import type { OverridePublisher } from '../../services/workflow/publish/override-publisher';
 import { registerPublishResumePublisher } from '../../services/workflow/github-outage/publish-resume';
+import { registerResultOverridePublisher } from '../../services/workflow/screen-mock/screen-mock-result-override';
 
 const log = createLogger('routes:review-hold');
 
@@ -52,6 +53,8 @@ export const overridePublisher: OverridePublisher = {
 
 // Task 1732: the outage resume publishes through the same operations (services cannot import them).
 registerPublishResumePublisher(overridePublisher);
+// #1977: answering 「このとおりでよい」 on an override's finished-screen check publishes through the same operations.
+registerResultOverridePublisher(overridePublisher);
 
 const reviewHoldRoutes = new Elysia({ prefix: '/workflow' })
   .get('/tasks/:taskId/review-hold', async (ctx) => {
