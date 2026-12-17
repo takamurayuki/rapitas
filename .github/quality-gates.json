@@ -275,6 +275,13 @@
       "job": "auto-merge",
       "mode": "advisory",
       "reason": "The job that merges Dependabot updates, not a check of the change; blocking on it would wait on itself."
+    },
+    {
+      "name": "Merge the dependency fix",
+      "workflow": "dependency-security-fix-merge.yml",
+      "job": "merge",
+      "mode": "advisory",
+      "reason": "The job that merges the daily dependency-fix PR, not a check of the change; blocking on it would wait on itself."
     }
   ]
 }
