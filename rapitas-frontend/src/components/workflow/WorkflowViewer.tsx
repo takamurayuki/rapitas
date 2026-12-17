@@ -14,11 +14,10 @@ import {
   FetchErrorBanner,
 } from './WorkflowBanners';
 import { WorkflowTabBar } from './WorkflowTabBar';
-import VerifyStageNotice from './VerifyStageNotice';
 import { WorkflowFileContent } from './WorkflowFileContent';
 import { WorkflowQuestionContent } from './viewer/WorkflowQuestionContent';
 import { useWorkflowQuestionTab } from './viewer/useWorkflowQuestionTab';
-import type { VerifyReviewState } from './viewer/verify-review';
+import type { VerifyReviewState, VerifyStopState } from './viewer/verify-review';
 import { ImplementationTab } from './implementation/ImplementationTab';
 import { useImplementationSummary } from './implementation/useImplementationSummary';
 import { isSelfVerificationPassedOnCurrentCode } from './implementation/implementation-done';
@@ -62,7 +61,7 @@ export interface WorkflowViewerProps {
   /** Reports the coarse post-verify state of the same response (for the header badge). */
   onPostVerifyChange?: (postVerify: string | null) => void;
   /** Reports whether a stopped post-verify step shows its notice (the badge then stays quiet). */
-  onVerifyStopChange?: (hasStop: boolean) => void;
+  onVerifyStopChange?: (stop: VerifyStopState | null) => void;
 }
 
 export default function WorkflowViewer({
@@ -152,7 +151,7 @@ export default function WorkflowViewer({
   }, [postVerify, onPostVerifyChange]);
 
   useEffect(() => {
-    onVerifyStopChange?.(!!verifyStop);
+    onVerifyStopChange?.(verifyStop ?? null);
   }, [verifyStop, onVerifyStopChange]);
 
   // NOTE: Shown even with auto-approve on. An auto-approved plan leaves
@@ -210,7 +209,8 @@ export default function WorkflowViewer({
       {/* Fetch error display */}
       {error && <FetchErrorBanner error={error} isLoading={isLoading} onRefetch={refetch} />}
 
-      <VerifyStageNotice stop={verifyStop} className="mb-2" />
+      {/* NOTE: The post-verify stop is not worded here: the card shows its status only in
+          the pill beside the title, whose tooltip carries it (user request, 2026-12-17). */}
 
       {/* Tab header */}
       <WorkflowTabBar

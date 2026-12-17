@@ -563,3 +563,5 @@ services/workflow/auto-merge-steps/index.barrel.test.ts
 services/workflow/workflow-role-prompts.spec-block.test.ts
 services/workflow/screen-mock/screen-mock-result-image.test.ts
 services/workflow/review-hold-resolve.screen-result.test.ts
+services/workflow/implement-entry-status.test.ts
+services/workflow/verify-tamper-verdict.entry.test.ts

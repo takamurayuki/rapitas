@@ -2,8 +2,8 @@
 /**
  * CiRepairHoldBanner
  *
- * Shows in the task detail that the task is parked for a CI repair, and which
- * repair it waits for. While shown, it refetches the task so the banner goes
+ * A pill beside the workflow card's status that says the task is parked for a CI
+ * repair, and which repair it waits for. While shown, it refetches the task so the banner goes
  * away after the resume. Not responsible for parking or resuming.
  */
 import { useEffect, useState } from 'react';
@@ -96,25 +96,21 @@ export default function CiRepairHoldBanner({
   const { repairTaskId } = shown;
 
   return (
-    <div className="px-4 pt-4">
-      <div
-        role="status"
-        className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 text-amber-700 dark:text-amber-300"
-      >
-        <SquarePause className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <div className="min-w-0">
-          <p className="text-sm font-medium">
-            {repairTaskId == null ? (
-              t('ciRepairHold.card')
-            ) : (
-              <Link href={`/tasks/${repairTaskId}?showHeader=true`} className="hover:underline">
-                {t('ciRepairHold.cardWithTask', { taskId: repairTaskId })}
-              </Link>
-            )}
-          </p>
-          <p className="text-xs">{t('ciRepairHold.cardTooltip')}</p>
-        </div>
-      </div>
-    </div>
+    // NOTE: Zinc, not amber: the hold ends by itself and waits on nobody (amber is for a
+    // stop that waits on the person). A pill, not a card under the title (user request, 2026-12-17).
+    <span
+      role="status"
+      title={t('ciRepairHold.cardTooltip')}
+      className="inline-flex min-w-0 items-center gap-1 rounded-full border border-zinc-300 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:border-zinc-600 dark:text-zinc-300"
+    >
+      <SquarePause className="h-3 w-3 shrink-0" aria-hidden="true" />
+      {repairTaskId == null ? (
+        t('ciRepairHold.card')
+      ) : (
+        <Link href={`/tasks/${repairTaskId}?showHeader=true`} className="hover:underline">
+          {t('ciRepairHold.cardWithTask', { taskId: repairTaskId })}
+        </Link>
+      )}
+    </span>
   );
 }

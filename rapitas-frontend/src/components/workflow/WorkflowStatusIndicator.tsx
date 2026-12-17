@@ -150,6 +150,8 @@ interface WorkflowStatusIndicatorProps {
   hasVerifyStop?: boolean;
   /** The task's own status (done tasks get no "preparing" word). */
   taskStatus?: string | null;
+  /** A further line for the tooltip (the card shows no status line of its own). */
+  extraTitle?: string | null;
 }
 
 export default function WorkflowStatusIndicator({
@@ -161,6 +163,7 @@ export default function WorkflowStatusIndicator({
   postVerify,
   hasVerifyStop,
   taskStatus,
+  extraTitle,
 }: WorkflowStatusIndicatorProps) {
   const t = useTranslations('workflow');
   const tAutoRun = useTranslations('autoRun');
@@ -212,7 +215,7 @@ export default function WorkflowStatusIndicator({
   return (
     <span
       className={`inline-flex items-center font-medium rounded-full border ${tone} ${sizeClasses}`}
-      title={title}
+      title={[title, extraTitle].filter(Boolean).join('\n') || undefined}
     >
       <Icon className={iconSize} />
       {label}
