@@ -15,7 +15,12 @@ vi.mock('lucide-react', async (importOriginal) => {
 vi.mock('../setup-target-fields', () => ({ SetupTargetFields: () => null }));
 vi.mock('../generation-history', () => ({ GenerationHistory: () => null }));
 
+// The page reads everything from useWizard; the test feeds it a result-phase state.
+const wizardState = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('../../_hooks/useWizard', () => ({ useWizard: () => wizardState.current }));
+
 const { ResultPhase } = await import('../result-phase');
+const { default: ClaudeMdGeneratorPage } = await import('../../page');
 
 /** Builds a minimal valid result with the given score. */
 function makeResult(score: number): GenerateResult {
@@ -109,6 +114,41 @@ describe('ResultPhase layout', () => {
     const save = screen.getByRole('button', { name: 'createTheme' });
     const following = Node.DOCUMENT_POSITION_FOLLOWING;
     expect(band.compareDocumentPosition(files) & following).toBeTruthy();
+    expect(files.compareDocumentPosition(save) & following).toBeTruthy();
+  });
+});
+
+describe('ClaudeMdGeneratorPage production entry', () => {
+  it('renders score 0 as 0 through page.tsx in the result phase', () => {
+    wizardState.current = {
+      phase: 'result',
+      topRef: { current: null },
+      t: (key: string) => key,
+      pickedProp: null,
+      result: makeResult(0),
+      setupPhase: 'idle',
+      agentTargetId: 'claude',
+      categoryId: null,
+      basePath: '',
+      createdThemePath: null,
+      setupError: null,
+      history: [],
+      setAgentTargetId: vi.fn(),
+      setCategoryId: vi.fn(),
+      setBasePath: vi.fn(),
+      handleRestart: vi.fn(),
+      handleCreateTheme: vi.fn(),
+      handleResetSetup: vi.fn(),
+      selectGeneration: vi.fn(),
+    };
+    render(<ClaudeMdGeneratorPage />);
+    expect(valueText().textContent).toBe('0');
+    expect(valueText().getAttribute('fill')).toBe('var(--red)');
+    expect(screen.queryByText('95')).toBeNull();
+    const files = screen.getByRole('button', { name: 'tabRequirements' });
+    const save = screen.getByRole('button', { name: 'createTheme' });
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(ring().compareDocumentPosition(files) & following).toBeTruthy();
     expect(files.compareDocumentPosition(save) & following).toBeTruthy();
   });
 });
