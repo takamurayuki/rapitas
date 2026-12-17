@@ -16,6 +16,8 @@ const MERGEABLE_STATES = new Set(['clean', 'unstable', 'has_hooks']);
 
 const no = (reason) => ({ merge: false, wait: false, reason });
 const wait = (reason) => ({ merge: false, wait: true, reason });
+// NOTE: unreadable input is not a refusal on the merits; the runner must fail the job on it.
+const unreadable = (reason) => ({ merge: false, wait: false, unreadable: true, reason });
 
 function allowedFile(file) {
   if (file?.status !== 'modified' || typeof file.filename !== 'string') return false;
@@ -27,10 +29,11 @@ function checkVerdict(checkRuns, gates) {
   const entries = Array.isArray(gates?.checks) ? gates.checks : [];
   const namesOf = (mode) => entries.filter((c) => c.mode === mode).map((c) => c.name);
   const required = namesOf('required');
-  if (required.length === 0) return no('no required check is readable from quality-gates.json');
+  if (required.length === 0)
+    return unreadable('no required check is readable from quality-gates.json');
   const runs = checkRuns?.check_runs;
   if (!Array.isArray(runs) || !(checkRuns.total_count <= runs.length)) {
-    return no('the check-run list is unreadable or truncated');
+    return unreadable('the check-run list is unreadable or truncated');
   }
   let pending = null;
   for (const name of new Set([...required, ...namesOf('conditional'), ...EXTRA_BLOCKING_CHECKS])) {
@@ -53,7 +56,7 @@ function checkVerdict(checkRuns, gates) {
  * Decide whether one fix PR may be merged; the first condition that fails decides.
  *
  * @param {{repo:string, pr:object, files:object[], checkRuns:object, gates:object, actor:unknown}} input - REST values and the configured author / REST の値と作成者
- * @returns {{merge:boolean, wait:boolean, reason:string}} Decision / 判定
+ * @returns {{merge:boolean, wait:boolean, unreadable?:boolean, reason:string}} Decision / 判定
  */
 function judgeFixPr({ repo, pr, files, checkRuns, gates, actor }) {
   // An empty variable must never equal an empty login: nothing is merged without an author.

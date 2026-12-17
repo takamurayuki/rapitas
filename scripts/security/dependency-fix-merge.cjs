@@ -76,6 +76,8 @@ async function main(env, deps) {
       // Read again right before merging: head and checks may have moved.
       if (current.verdict.merge) current = evaluate();
       if (current.verdict.merge) break;
+      // An unreadable check list is a failure to look, not a verdict: fail the job.
+      if (current.verdict.unreadable) throw new Error(current.verdict.reason);
       if (!current.verdict.wait) {
         console.log(`::notice::PR #${number} not merged: ${current.verdict.reason}`);
         return 0;

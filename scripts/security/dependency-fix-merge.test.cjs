@@ -169,14 +169,14 @@ test('merge waits for green blocking checks', () => {
 });
 
 const env = { GITHUB_REPOSITORY: REPO, PR_NUMBER: '5', DEPENDENCY_FIX_ACTOR: ACTOR };
-function fakeGh({ prValue = pr(), fail } = {}) {
+function fakeGh({ prValue = pr(), fail, checkRuns = greenRuns } = {}) {
   const calls = [];
   const gh = (args) => {
     calls.push(args.join(' '));
     if (fail && args[1].includes(fail)) throw new Error('boom');
     const url = args[1];
     if (url.endsWith('/files?per_page=100')) return JSON.stringify(files);
-    if (url.includes('/check-runs')) return JSON.stringify(greenRuns);
+    if (url.includes('/check-runs')) return JSON.stringify(checkRuns);
     if (url.includes('quality-gates.json')) {
       return JSON.stringify({ content: Buffer.from(JSON.stringify(gates)).toString('base64') });
     }
@@ -202,6 +202,34 @@ test('unreadable merge input fails without merging', async () => {
     const code = await merge.main(env, { gh, gates, wait: () => {} });
     assert.equal(code, 1, fail);
     assert.ok(!calls.some((c) => c.includes('-X PUT')), fail);
+  }
+});
+
+// Counterexample table: every way the check-run list can be unreadable.
+const UNREADABLE_RUNS = {
+  'check_runs is null': { total_count: 1, check_runs: null },
+  'check_runs is missing': { total_count: 1 },
+  'total_count exceeds the fetched runs': { total_count: 5, check_runs: [run('Lint')] },
+  'the whole response is null': null,
+};
+
+test('an unreadable check-run list is flagged, never a plain refusal', () => {
+  for (const [label, checkRuns] of Object.entries(UNREADABLE_RUNS)) {
+    const verdict = judgeFixPr(input({ checkRuns }));
+    assert.equal(verdict.merge, false, label);
+    assert.equal(verdict.unreadable, true, label);
+  }
+  // A red check is a genuine refusal, not an unreadable input.
+  const red = { total_count: 1, check_runs: [run('Lint', 'failure')] };
+  assert.ok(!judgeFixPr(input({ checkRuns: red })).unreadable);
+});
+
+test('an unreadable check-run list fails the job without merging', async () => {
+  for (const [label, checkRuns] of Object.entries(UNREADABLE_RUNS)) {
+    const { gh, calls } = fakeGh({ checkRuns });
+    const code = await merge.main(env, { gh, gates, wait: () => {} });
+    assert.equal(code, 1, label);
+    assert.ok(!calls.some((c) => c.includes('-X PUT')), label);
   }
 });
 
