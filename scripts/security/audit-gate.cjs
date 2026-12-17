@@ -30,7 +30,7 @@ const EXCEPTIONS_PATH = path.join(__dirname, '..', '..', '.github', 'audit-excep
  * @param {string} scope - Package label, e.g. "frontend" / パッケージ名
  * @param {'pnpm'|'bun'} format - Which tool wrote the JSON / 出力元ツール
  * @param {unknown} json - Parsed audit JSON / 監査JSON
- * @returns {{scope:string, pkg:string, ghsa:string, severity:string, title:string}[]} Findings / 検出一覧
+ * @returns {{scope:string, pkg:string, ghsa:string, severity:string, title:string, installedVersion:string|null, installedVersions:unknown[], patchedRange:string|null}[]} Findings / 検出一覧
  */
 function parseAudit(scope, format, json) {
   // NOTE(#1410): a FAILED audit (network error, registry 5xx) still prints
@@ -48,19 +48,39 @@ function parseAudit(scope, format, json) {
       throw notResult('no "advisories" object');
     }
     for (const a of Object.values(json.advisories)) {
+      // NOTE: version fields are null when absent so the fix planner falls back to
+      // "leave it to a human" instead of guessing. (#1973)
+      // NOTE: entries are kept raw (missing / null / non-string included) so the planner can
+      // see that a copy is unreadable instead of silently judging only the readable ones.
+      const installedVersions = (Array.isArray(a.findings) ? a.findings : []).map(
+        (x) => x && x.version,
+      );
       out.push({
         scope,
         pkg: a.module_name,
         ghsa: a.github_advisory_id || ghsaFromUrl(a.url),
         severity: a.severity,
         title: a.title,
+        installedVersion: typeof installedVersions[0] === 'string' ? installedVersions[0] : null,
+        installedVersions,
+        patchedRange: typeof a.patched_versions === 'string' ? a.patched_versions : null,
       });
     }
   } else if (format === 'bun') {
     for (const [pkg, list] of Object.entries(json)) {
       if (!Array.isArray(list)) throw notResult(`"${pkg}" is not an advisory list`);
       for (const a of list) {
-        out.push({ scope, pkg, ghsa: ghsaFromUrl(a.url), severity: a.severity, title: a.title });
+        // bun's JSON carries neither the installed version nor the fixed range.
+        out.push({
+          scope,
+          pkg,
+          ghsa: ghsaFromUrl(a.url),
+          severity: a.severity,
+          title: a.title,
+          installedVersion: null,
+          installedVersions: [],
+          patchedRange: null,
+        });
       }
     }
   } else {
@@ -110,15 +130,20 @@ function evaluate(findings, exceptions, now) {
  * @returns {string} Markdown / Markdown
  */
 function renderSummary(v) {
-  const row = (f) => `| ${f.scope} | ${f.pkg} | ${f.severity} | ${f.ghsa} | ${f.title || ''} |`;
+  const row = (f) =>
+    `| ${f.scope} | ${f.pkg} | ${f.severity} | ${f.ghsa} | ${f.installedVersion ?? '-'} | ${f.patchedRange ?? '-'} | ${f.title || ''} |`;
   const lines = ['## 依存監査ゲート (high 以上)', ''];
   lines.push(
     v.blocking.length || v.expired.length || v.invalid.length ? '**❌ 要対応**' : '**✅ 通過**',
     '',
   );
   if (v.blocking.length) {
-    lines.push('### 例外の無い high 以上', '', '| scope | package | severity | advisory | title |');
-    lines.push('|---|---|---|---|---|', ...v.blocking.map(row), '');
+    lines.push(
+      '### 例外の無い high 以上',
+      '',
+      '| scope | package | severity | advisory | installed | patched | title |',
+    );
+    lines.push('|---|---|---|---|---|---|---|', ...v.blocking.map(row), '');
   }
   if (v.expired.length) {
     lines.push('### 期限切れの例外 (再評価して延長か修正を)', '');
