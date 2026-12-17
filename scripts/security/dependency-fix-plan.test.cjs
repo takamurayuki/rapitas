@@ -430,3 +430,23 @@ test('raw pnpm report with one copy missing its version goes to the issue', () =
   assert.equal(p.createPr, false);
   assert.equal(p.issueRows.length, 2);
 });
+
+test('versions whose numbers exceed the safe integer range are never B: table', () => {
+  const cases = [
+    ['9007199254740992.0.0', '>=9007199254740993.0.1'],
+    ['9007199254740995.0.0', '>=9007199254740996.0.1'],
+    ['0.9007199254740992.0', '>=0.9007199254740993.1'],
+    ['1.0.9007199254740992', '>=1.0.9007199254740993'],
+    ['7.3.7', '>=7.3.9007199254740993'],
+    ['01.2.3', '>=1.2.4'],
+    ['7.3.7', '>=07.3.8'],
+  ];
+  for (const [inst, range] of cases) {
+    assert.equal(pickSameMajorFix(inst, range).ok, false, `${inst} ${range}`);
+    const p = plan([f('vite', inst, range, { installedVersions: [inst] })]);
+    assert.deepEqual(p.bumps, [], `${inst} ${range}`);
+    assert.equal(p.createPr, false);
+    assert.equal(p.issueRows.length, 1);
+  }
+  assert.equal(pickSameMajorFix('9007199254740991.0.0', '>=9007199254740991.0.1').ok, true);
+});

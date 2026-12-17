@@ -6,7 +6,8 @@
  * picking the lowest fixing version. Not responsible for scene decisions;
  * those live in dependency-fix-plan.cjs.
  */
-const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
+// No leading zeros: '01' and '1' would otherwise be the same number but different text.
+const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/;
 
 /**
  * Parse a plain semver string.
@@ -18,6 +19,8 @@ function parseVersion(v) {
   // Strict: a string of exactly X.Y.Z[-pre]; no trim, no coercion, no build metadata.
   const m = typeof v === 'string' ? VERSION_RE.exec(v) : null;
   if (!m) return null;
+  // Components beyond 2^53-1 round in Number and would make distinct majors look equal.
+  if (![m[1], m[2], m[3]].every((x) => Number.isSafeInteger(+x))) return null;
   return { major: +m[1], minor: +m[2], patch: +m[3], pre: Boolean(m[4]) };
 }
 
