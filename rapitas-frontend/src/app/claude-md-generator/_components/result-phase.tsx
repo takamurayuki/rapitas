@@ -190,7 +190,7 @@ export function ResultPhase({
 
         {result?.degraded && <DegradedNotice reason={result.degradedReason} />}
 
-        <ScoreRing score={result?.score || 95} label={t('scoreLabel')} />
+        <ScoreRing score={result?.score ?? 0} label={t('scoreLabel')} />
 
         {result?.tech_rationale && (
           <div
