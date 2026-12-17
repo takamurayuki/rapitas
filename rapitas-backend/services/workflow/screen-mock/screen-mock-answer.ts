@@ -105,7 +105,13 @@ export async function applyScreenMockAnswer(
       : meta.rejections;
   const task = (await prisma.task.findUnique({
     where: { id: taskId },
-    select: { id: true, title: true, description: true, acceptanceCriteria: true, constraints: true },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      acceptanceCriteria: true,
+      constraints: true,
+    },
   })) as MockTask | null;
   if (!task) throw new ValidationError('タスクが見つかりません。');
   await askScreenMock(task, {
