@@ -44,6 +44,18 @@ export async function resolveImplementEntry(
 }
 
 /**
+ * Whether a workflow mode has a plan phase, from the stored mode settings.
+ *
+ * @param mode - The task's workflowMode / タスクのモード
+ * @returns true when the mode dispatches the implementer from plan_approved / 計画の段階があるか
+ */
+export async function modeIncludesPlanFromDb(mode: string | null): Promise<boolean> {
+  const { getModeSettings } = await import('./workflow-mode-config');
+  const { narrowWorkflowMode } = await import('./workflow-types.guards.generated');
+  return (await getModeSettings(narrowWorkflowMode(mode))).includePlan;
+}
+
+/**
  * The same decision with the database-backed readers.
  *
  * @param taskId - Task id / タスクID
@@ -62,10 +74,6 @@ export async function resolveImplementEntryFromDb(
     readMode: async (id) =>
       (await prisma.task.findUnique({ where: { id }, select: { workflowMode: true } }))
         ?.workflowMode ?? null,
-    modeIncludesPlan: async (mode) => {
-      const { getModeSettings } = await import('./workflow-mode-config');
-      const { narrowWorkflowMode } = await import('./workflow-types.guards.generated');
-      return (await getModeSettings(narrowWorkflowMode(mode))).includePlan;
-    },
+    modeIncludesPlan: modeIncludesPlanFromDb,
   });
 }
