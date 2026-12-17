@@ -460,3 +460,5 @@ services/workflow/auto-run/backlog-promoter-execute.stale-location.test.ts
 services/workflow/auto-run/concern-location-staleness.test.ts
 services/workflow/task-fit/open-decision-recommendation-rules.test.ts
 services/workflow/workflow-reconciler-question-auto-answer-fast-lane.test.ts
+services/workflow/plan-decision/plan-decision-eval.test.ts
+services/workflow/plan-decision/plan-decision-held-entrances.test.ts
