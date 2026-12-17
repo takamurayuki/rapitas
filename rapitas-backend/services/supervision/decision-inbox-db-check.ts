@@ -11,6 +11,7 @@
 import { questionNeedsHuman } from './decision-inbox-question';
 import { SECURITY_TITLE_PREFIX } from './decision-inbox-security';
 import { BUDGET_COST_HALT_REASON, type DecisionKind } from './decision-inbox-types';
+import { INBOX_MARK_CAPABILITIES, personClearedFlag } from './decision-inbox-ownership';
 
 /** The delegates the checks read; satisfied by the Prisma client and by a transaction. */
 export interface DecisionDbReader {
@@ -40,6 +41,14 @@ export interface DecisionDbReader {
       select: { content: true };
     }): Promise<{ content: string } | null>;
   };
+  /** Optional: a stand-in client without it has no marks, so nothing was released. */
+  assistantAction?: {
+    findFirst(args: {
+      where: { taskId: number; capabilityId: { in: string[] } };
+      orderBy: { id: 'desc' };
+      select: { capabilityId: true; resultJson: true };
+    }): Promise<{ capabilityId: string; resultJson: string | null } | null>;
+  };
   gitHubPullRequest: {
     findMany(args: {
       where: { state: 'open'; OR: Array<{ linkedTaskId: number } | { prNumber: number }> };
@@ -58,6 +67,17 @@ const TASK_SELECT = {
   githubPrId: true,
 } as const;
 
+/** Whether the task's newest inbox mark is a person clearing the exclusion. */
+async function securityReleasedByPerson(db: DecisionDbReader, taskId: number): Promise<boolean> {
+  if (!db.assistantAction) return false;
+  const last = await db.assistantAction.findFirst({
+    where: { taskId, capabilityId: { in: INBOX_MARK_CAPABILITIES } },
+    orderBy: { id: 'desc' },
+    select: { capabilityId: true, resultJson: true },
+  });
+  return personClearedFlag(last);
+}
+
 /**
  * The decisions the database alone shows a task waiting on. A PR decision is
  * not judged here (it needs GitHub).
@@ -74,7 +94,12 @@ export async function findDbPendingKinds(
   if (!task || task.status === 'done' || task.status === 'cancelled') return [];
   const kinds = new Set<DecisionKind>();
   if (task.parentId == null && task.haltReason === BUDGET_COST_HALT_REASON) kinds.add('budgetHalt');
-  if (task.title.startsWith(SECURITY_TITLE_PREFIX)) kinds.add('securitySpec');
+  // NOTE: A `[Security]` title waits on a person until a person says "run it". The only record
+  // of that is the person clearing autoRunExcluded (a human-sourced mark, newest for the task).
+  // Without it nothing could ever start such a task: the claim gate refused it every pass and
+  // a hand-started run held no slot (1946-1948, 2026-12-18).
+  if (task.title.startsWith(SECURITY_TITLE_PREFIX) && !(await securityReleasedByPerson(db, taskId)))
+    kinds.add('securitySpec');
   if (task.workflowStatus === 'awaiting_question') {
     const file = await db.workflowFile.findFirst({
       where: { taskId, fileType: 'question' },
