@@ -195,14 +195,16 @@ export default function CiRepairRoundClose({
             </ul>
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500"
-        >
-          <GitPullRequestClosed className="h-3.5 w-3.5" aria-hidden="true" />
-          {t('cta')}
-        </button>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-500"
+          >
+            <GitPullRequestClosed className="h-3.5 w-3.5" aria-hidden="true" />
+            {t('cta')}
+          </button>
+        </div>
       </div>
 
       <Modal
