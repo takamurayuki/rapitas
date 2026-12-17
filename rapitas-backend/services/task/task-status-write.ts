@@ -41,6 +41,8 @@ export interface ManualCompletion {
    * so the flag never changes without the record that a person took it over.
    */
   explicitAutoRunExcluded?: boolean;
+  /** Label of the human source that sent the update, when the route resolved one. */
+  humanSource?: string;
 }
 
 /**
@@ -59,11 +61,18 @@ export async function writeTaskStatusUpdate(
   status: string | undefined,
   completion: ManualCompletion,
 ): Promise<void> {
-  const { completing, completionAt, workspaceId, explicitAutoRunExcluded } = completion;
+  const { completing, completionAt, workspaceId, explicitAutoRunExcluded, humanSource } =
+    completion;
   const invalidation =
     explicitAutoRunExcluded === undefined
       ? null
-      : await buildInboxInvalidation(prisma, taskId, explicitAutoRunExcluded, 'PATCH /tasks/:id');
+      : await buildInboxInvalidation(
+          prisma,
+          taskId,
+          explicitAutoRunExcluded,
+          'PATCH /tasks/:id',
+          humanSource,
+        );
   const invalidationOps = invalidation ? [prisma.assistantAction.create(invalidation)] : [];
   // NOTE: atomic by design (acceptance 1) — a failed release also fails the status update.
   // Terminal status: release the theme's currentTaskId in the SAME transaction (task 1009).

@@ -74,7 +74,8 @@ function reconcileIssue({ repo, plan, gh }) {
       '--json',
       'number,title',
     ]),
-  ).filter((i) => i.title === TITLE);
+  );
+  // NOTE: Identified by LABEL alone — a title match would orphan the issue once a person edits the title.
   const existing = list[0];
   if (!plan.issueRows.length) {
     if (!existing || !plan.closeIssue) return 'clear';

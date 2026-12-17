@@ -15,6 +15,7 @@ import { AppError, ValidationError } from '../../../middleware/error-handler';
 // returned it as id 1474, so anything holding the old id
 // (KnowledgeEntry.taskId is not a foreign key) was left dangling.
 import { isValidEntityId } from '../../../utils/common/id-validation';
+import { humanSourceLabel } from '../../../utils/common/human-source';
 import { createLogger } from '../../../config/logger';
 import { deleteTaskWithTrash } from '../../../services/task/task-deletion';
 import { createTask, updateTask } from '../../../services/task/task-service';
@@ -24,6 +25,12 @@ import { retryTask } from '../task-retry-handler';
 import { CREATE_SPEC_FIELDS, UPDATE_SPEC_FIELDS } from '../task-spec-body';
 
 const logger = createLogger('tasks');
+
+/** Human sources of PATCH /tasks/:id and the label recorded for each. */
+const PATCH_HUMAN_SOURCES: Record<string, string> = {
+  ui: 'ユーザー操作',
+  operator: 'オペレーター代理',
+};
 
 /** Task create, update, retry and delete routes. */
 export const taskMutationRoutes = new Elysia()
@@ -76,12 +83,17 @@ export const taskMutationRoutes = new Elysia()
   .patch(
     '/:id',
     async (context) => {
-      const { params, body } = context;
+      const { params, body, headers } = context;
       if (!isValidEntityId(params.id)) {
         throw new ValidationError(INVALID_ID);
       }
       const taskId = Number(params.id);
-      return await updateTask(prisma, taskId, body as Parameters<typeof updateTask>[2]);
+      // NOTE: Recorded with an autoRunExcluded change, so the decision inbox can tell a
+      // person's release of a `[Security]` task from an agent's PATCH.
+      const humanSource = humanSourceLabel(headers?.['x-rapitas-source'], PATCH_HUMAN_SOURCES);
+      return await updateTask(prisma, taskId, body as Parameters<typeof updateTask>[2], {
+        humanSource,
+      });
     },
     {
       // NOTE: Length caps on free-text fields prevent an unbounded-payload DoS

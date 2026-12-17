@@ -387,3 +387,62 @@ describe('findPendingDecisionKinds (the claim-time check)', () => {
     expect(await check(done)).toEqual([]);
   });
 });
+
+// A `[Security]` task stays in the inbox until it is done, so "decided" can only be said by the
+// person clearing the flag. The next pass used to put the exclusion straight back (1946-1948).
+describe('a person releasing a [Security] task', () => {
+  const securityTask = async () =>
+    (await db.task.create({ data: { title: '[Security] fix the alert', themeId } })).id;
+
+  const pending = (id: number) => findPendingDecisionKinds(id, { db: asDb, fetchState });
+
+  test('the release stands over later passes', async () => {
+    const id = await securityTask();
+    await sync();
+    expect(await flag(id)).toBe(true);
+    expect(await pending(id)).toEqual(['securitySpec']);
+    await updateTask(asDb, id, { autoRunExcluded: false }, { humanSource: 'operator' });
+    // The claim gate reads this: a released task no longer waits on a person.
+    expect(await pending(id)).toEqual([]);
+    expect((await sync()).excluded).toEqual([]);
+    await sync();
+    expect(await flag(id)).toBe(false);
+    expect(await marks(id)).toEqual(['exclude', 'invalidate']);
+  });
+
+  test('clearing the flag without a human source decides nothing', async () => {
+    const id = await securityTask();
+    await sync();
+    await updateTask(asDb, id, { autoRunExcluded: false });
+    expect(await pending(id)).toEqual(['securitySpec']);
+    await sync();
+    expect(await flag(id)).toBe(true);
+  });
+
+  test('a person excluding it again takes the release back', async () => {
+    const id = await securityTask();
+    await sync();
+    await updateTask(asDb, id, { autoRunExcluded: false }, { humanSource: 'operator' });
+    await updateTask(asDb, id, { autoRunExcluded: true }, { humanSource: 'operator' });
+    expect(await pending(id)).toEqual(['securitySpec']);
+  });
+
+  test('a [Security] task nobody released is excluded again after an inbox release', async () => {
+    const id = await securityTask();
+    await sync();
+    await db.assistantAction.create({
+      data: { taskId: id, capabilityId: 'decision-inbox.release', status: 'executed' },
+    });
+    await db.task.update({ where: { id }, data: { autoRunExcluded: false } });
+    await sync();
+    expect(await flag(id)).toBe(true);
+  });
+
+  test('a question that needs a person is still excluded after the person cleared the flag', async () => {
+    const id = await askedTask();
+    await sync();
+    await updateTask(asDb, id, { autoRunExcluded: false }, { humanSource: 'operator' });
+    await sync();
+    expect(await flag(id)).toBe(true);
+  });
+});
