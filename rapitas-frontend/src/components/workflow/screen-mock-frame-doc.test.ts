@@ -44,7 +44,7 @@ describe('buildMockFrameDoc', () => {
 describe('the frame script', () => {
   it('is one script that cannot close itself early', () => {
     const doc = buildMockFrameDoc('<p>x</p>');
-    expect(doc.match(/<script>/g)).toHaveLength(1);
+    expect(doc.match(/<script[\s>]/gi)).toHaveLength(1);
     expect(MOCK_FRAME_SCRIPT).not.toContain('</script');
     expect(() => new Function(MOCK_FRAME_SCRIPT)).not.toThrow();
   });
