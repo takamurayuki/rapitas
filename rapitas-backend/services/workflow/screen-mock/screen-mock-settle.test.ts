@@ -18,6 +18,8 @@ let chosenRow: Row | null = null;
 let failCreate = false;
 let holdReady: { reached: () => void; wait: Promise<void> } | null = null;
 let findUniqueError: Error | null = null;
+let splitRow: Row | null = null;
+let researchFile: string | null = null;
 const transitions: { cause: string; toStatus: string; metadata: Row }[] = [];
 const updateMany = mock(async (_a: { data: Row }) => ({ count: claimCount }));
 mock.module('../../../config', () => ({
@@ -32,6 +34,7 @@ mock.module('../../../config', () => ({
     },
     workflowTransition: {
       findFirst: async (a: { where: { cause?: string } }) => {
+        if (a.where.cause === 'task_fit_split_applied') return splitRow;
         if (a.where.cause) return chosenRow;
         if (latestPauseCause) return { cause: latestPauseCause, metadata: '{}' };
         const last = [...transitions].reverse().find((t) => t.toStatus === 'awaiting_question');
@@ -60,7 +63,7 @@ mock.module('../../../config/logger', () => ({
 const written: string[] = [];
 mock.module('../workflow-file-utils', () => ({
   writeWorkflowFile: async (_id: number, _type: string, body: string) => void written.push(body),
-  readWorkflowFile: async () => null,
+  readWorkflowFile: async () => researchFile,
 }));
 mock.module('../transition-recorder', () => ({ recordTransition: async () => undefined }));
 const notify = mock(async () => undefined);
@@ -106,6 +109,8 @@ beforeEach(() => {
   failCreate = false;
   holdReady = null;
   findUniqueError = null;
+  splitRow = null;
+  researchFile = null;
   written.length = 0;
   transitions.length = 0;
   for (const m of [updateMany, notify, sendAIMessage]) m.mockClear();
@@ -144,6 +149,46 @@ describe('settleCriteriaFromResearch — screen mocks', () => {
       expect(prompt).toContain('AGENT_TARGETS');
       expect(prompt).toContain('画面の配置・色・部品の追加はしない');
     }
+  });
+
+  // The research still says the whole task changes a screen after a split by purpose; the
+  // part kept here decides (task 1965: the receiving half was asked for mocks, 2026-12-17).
+  describe('after a split by purpose', () => {
+    const kept = (files: unknown) => ({ metadata: JSON.stringify({ kept: { files }, moved: [] }) });
+    const screenResearch = fitBlock(',"changesScreen":true');
+
+    it('asks for no mocks when the kept part has no screen file', async () => {
+      splitRow = kept(['rapitas-backend/services/workflow/screen-mock/screen-mock-answer.ts']);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(false);
+      expect(sendAIMessage).not.toHaveBeenCalled();
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it('asks for no mocks after an answer either', async () => {
+      const { raiseScreenMockAfterAnswer } = await import('./screen-mock-settle');
+      researchFile = screenResearch;
+      splitRow = kept(['rapitas-backend/routes/workflow/handlers/resume/answer-params.ts']);
+      expect(await raiseScreenMockAfterAnswer(1913)).toBe(false);
+      expect(sendAIMessage).not.toHaveBeenCalled();
+      splitRow = null;
+      expect(await raiseScreenMockAfterAnswer(1913)).toBe(true);
+    });
+
+    it.each([
+      ['a screen file is kept', ['rapitas-backend/a.ts', 'rapitas-frontend/src/app/x/page.tsx']],
+      ['the kept files are missing', undefined],
+      ['the kept files are empty', []],
+    ])('still asks when %s', async (_name, files) => {
+      splitRow = kept(files);
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+    });
+
+    it('still asks when the split record cannot be read', async () => {
+      splitRow = { metadata: '{not json' };
+      expect(await settleCriteriaFromResearch(1913, screenResearch)).toBe(true);
+      expect(sendAIMessage).toHaveBeenCalledTimes(3);
+    });
   });
 
   it('changesScreen false or missing goes on without mocks', async () => {

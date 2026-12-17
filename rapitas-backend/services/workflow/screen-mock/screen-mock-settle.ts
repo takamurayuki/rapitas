@@ -28,6 +28,7 @@ import {
 } from './screen-mock-question';
 import { explainGeneratedMock } from './screen-mock-validate';
 import { formatCurrentScreenSection, readCurrentScreen } from './screen-mock-current-screen';
+import { keptPartHasScreen } from './screen-mock-split-scope';
 import {
   alreadyChosen,
   isCurrentRound,
@@ -249,7 +250,7 @@ export async function settleScreenMockFromResearch(
       },
     })) as MockTask | null;
     if (!task || task.workflowStatus !== 'research_done') return false;
-    if (await alreadyChosen(taskId)) return false;
+    if ((await alreadyChosen(taskId)) || !(await keptPartHasScreen(taskId))) return false;
     return await askScreenMock(task, {
       round: 1,
       fromStatus: 'research_done',
@@ -276,7 +277,7 @@ export async function settleScreenMockFromResearch(
 export async function raiseScreenMockAfterAnswer(taskId: number): Promise<boolean> {
   const researchMd = await readResearch(taskId);
   if (!researchMd || extractTaskFit(researchMd)?.changesScreen !== true) return false;
-  if (await alreadyChosen(taskId)) return false;
+  if ((await alreadyChosen(taskId)) || !(await keptPartHasScreen(taskId))) return false;
   const task = (await prisma.task.findUnique({
     where: { id: taskId },
     select: {
