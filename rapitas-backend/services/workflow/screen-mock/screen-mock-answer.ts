@@ -7,7 +7,6 @@
  * rounds in their transitions. Not responsible for the HTTP request or for the
  * resume that follows a chosen mock.
  */
-import { prisma } from '../../../config';
 import { ValidationError } from '../../../middleware/error-handler';
 import { readWorkflowFile } from '../workflow-file-utils';
 import type { TransitionActor } from '../transition-recorder';
@@ -18,7 +17,14 @@ import {
   readScreenMockMeta,
   type ScreenMockMeta,
 } from './screen-mock-question';
-import { askScreenMock, type MockTask } from './screen-mock-settle';
+import { askScreenMock } from './screen-mock-settle';
+import { MAX_COMMENTS_TOTAL, assertMockComments, type MockComment } from './screen-mock-comments';
+import {
+  applySingleAnswer,
+  loadMockTask,
+  singleAllowedKeys,
+  startSingleFromThree,
+} from './screen-mock-single-answer';
 
 type Selections = { questionId: string; selectedKey: string | null }[] | undefined;
 
@@ -28,6 +34,8 @@ export interface ScreenMockAnswerInput {
   answer?: string;
   selections: Selections;
   meta: Record<string, unknown> | null | undefined;
+  /** The `comments` item of the request, unchecked (#1965). */
+  comments?: unknown;
 }
 
 function chosenKey(input: ScreenMockAnswerInput, meta: ScreenMockMeta): string {
@@ -38,13 +46,28 @@ function chosenKey(input: ScreenMockAnswerInput, meta: ScreenMockMeta): string {
   if (questionId !== meta.questionId)
     throw new ValidationError('この質問は新しい回に置き換わりました。');
   const allowed =
-    meta.state === 'ready'
-      ? [...meta.mocks.map((m) => m.id), SCREEN_MOCK_KEYS.none]
-      : [SCREEN_MOCK_KEYS.regenerate];
+    meta.variant === 'single'
+      ? singleAllowedKeys(meta)
+      : meta.state === 'ready'
+        ? [...meta.mocks.map((m) => m.id), SCREEN_MOCK_KEYS.none]
+        : [SCREEN_MOCK_KEYS.regenerate];
   if (!selectedKey || !allowed.includes(selectedKey)) {
     throw new ValidationError('選べない案です。');
   }
   return selectedKey;
+}
+
+/** Which answers take comments, and how many: a plain choice may have none or some. */
+function checkComments(key: string, meta: ScreenMockMeta, comments: MockComment[]): void {
+  const n = comments.length;
+  const takes = key.startsWith('mock-') || key === SCREEN_MOCK_KEYS.sendComments;
+  if (!takes && n > 0) throw new ValidationError('この回答にはコメントを付けられません。');
+  if (key === SCREEN_MOCK_KEYS.sendComments) {
+    if (n === 0) throw new ValidationError('送るコメントがありません。');
+    if ((meta.comments?.length ?? 0) + n > MAX_COMMENTS_TOTAL) {
+      throw new ValidationError(`コメントは全部で${MAX_COMMENTS_TOTAL}件までです。`);
+    }
+  }
 }
 
 /**
@@ -57,6 +80,7 @@ function chosenKey(input: ScreenMockAnswerInput, meta: ScreenMockMeta): string {
 export function assertScreenMockAnswer(input: ScreenMockAnswerInput): string {
   const meta = readScreenMockMeta(input.meta);
   const key = chosenKey(input, meta);
+  checkComments(key, meta, assertMockComments(input.comments));
   // trim() also removes the full-width space, so a reason of spaces only is empty.
   if (key === SCREEN_MOCK_KEYS.none && !(input.answer ?? '').trim()) {
     throw new ValidationError('「どれも違う」を選ぶときは、理由を書いてください。');
@@ -76,7 +100,16 @@ export async function applyScreenMockAnswer(
   const meta = readScreenMockMeta(input.meta);
   const key = assertScreenMockAnswer(input);
   const taskId = input.taskId;
+  const comments = assertMockComments(input.comments);
+  if (meta.variant === 'single') {
+    return applySingleAnswer(key, { taskId, pauseId: input.pauseId, meta, comments });
+  }
   const mock = meta.mocks.find((m) => m.id === key);
+  // A2: comments on a picked mock re-draw that mock alone instead of choosing it.
+  if (mock && comments.length > 0) {
+    await startSingleFromThree({ taskId, pauseId: input.pauseId, meta, comments }, mock);
+    return 'asked';
+  }
   if (mock) {
     // NOTE: Strict on purpose: if the choice is not saved the answer fails and the
     // question stays open, instead of resuming with no chosen mock on record.
@@ -103,12 +136,7 @@ export async function applyScreenMockAnswer(
     key === SCREEN_MOCK_KEYS.none
       ? [...meta.rejections, { round: meta.round, reason }]
       : meta.rejections;
-  const task = (await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { id: true, title: true, description: true, acceptanceCriteria: true, constraints: true },
-  })) as MockTask | null;
-  if (!task) throw new ValidationError('タスクが見つかりません。');
-  await askScreenMock(task, {
+  await askScreenMock(await loadMockTask(taskId), {
     round: meta.round + 1,
     fromStatus: 'awaiting_question',
     rejections,

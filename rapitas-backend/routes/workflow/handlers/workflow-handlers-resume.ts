@@ -173,7 +173,7 @@ export async function handleAnswerWorkflowQuestion({
   }
   const taskId = Number(params.taskId);
 
-  const { answer, sourceLabel, selections } = await readAnswerRequest(taskId, {
+  const { answer, sourceLabel, selections, comments } = await readAnswerRequest(taskId, {
     body,
     set,
     headers,
@@ -186,6 +186,7 @@ export async function handleAnswerWorkflowQuestion({
       actor: 'user',
       sourceLabel,
       selections,
+      comments,
       // The X-Rapitas-Source check above has already proven this answer is a
       // human decision, which is what entitles it to supersede a stop that
       // sealed the pause shut (task 944). No other caller may pass this.
