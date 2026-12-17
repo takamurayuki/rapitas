@@ -1,0 +1,24 @@
+{
+  "screenMockResult": {
+    "mockTitle": "Chosen mock",
+    "imageTitle": "Finished screen",
+    "imageAlt": "Finished screen (light)",
+    "imageAltDark": "Finished screen (dark)",
+    "light": "Light",
+    "dark": "Dark",
+    "imageMissing": "No image available",
+    "ok": "Looks right",
+    "fix": "Needs changes",
+    "reasonLabel": "What to fix",
+    "reasonPlaceholder": "Describe what to fix",
+    "send": "Send what to fix",
+    "note": "No confirmation dialog: the answer is sent right away. It cannot be sent while the text is empty or only spaces.",
+    "sendFailed": "Could not send: {reason}  Your text is kept; you can send it again.",
+    "blockedTitle": "The result check cannot be shown",
+    "blocked": {
+      "invalid_json": "The check data could not be read.",
+      "decode": "The mock HTML could not be read.",
+      "round_mismatch": "The question round and the check round do not match."
+    }
+  }
+}

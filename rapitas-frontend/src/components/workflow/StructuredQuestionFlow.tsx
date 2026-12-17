@@ -11,7 +11,7 @@
  * differs (key/label/consequence vs plain option strings) — see plan.md's
  * "実装者への申し送り事項" #3.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { MarkdownView } from '../markdown/MarkdownView';
@@ -58,8 +58,17 @@ export function StructuredQuestionFlow({
     questions.map(() => ({ key: null, freeText: '' })),
   );
   const [confirming, setConfirming] = useState(false);
+  // Blocks a second send before the parent flips `submitting`; a failed send clears it again.
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!submitting) sent.current = false;
+  }, [submitting]);
 
   const current = questions[Math.min(idx, total - 1)];
+  // B8: only a lone CHOICE question sends on press with no modal. A free-text one (and any
+  // multi-question flow, B9) keeps the confirm dialog — constraint 6. One predicate feeds both
+  // the panel prop and handleAnswer so the two can never disagree.
+  const sendsOnSelect = total === 1 && !current.freeTextRequired;
   const isLast = idx >= total - 1;
   // Recommended option (if any) is surfaced first so the user's first glance
   // lands on it; the underlying option/key order is untouched (composeStructuredAnswer
@@ -89,6 +98,12 @@ export function StructuredQuestionFlow({
       questions,
       nextAnswers,
     );
+    if (sendsOnSelect) {
+      if (sent.current || submitting) return;
+      sent.current = true;
+      onSubmitAll(composedText, selections);
+      return;
+    }
     const summaryLines = questions
       .map((q, i) => {
         const a = nextAnswers[i];
@@ -175,6 +190,7 @@ export function StructuredQuestionFlow({
         freeTextReason={current.freeTextRequired ? current.freeTextReason : null}
         recommendedLabel={recommendedOption?.label ?? null}
         recommendedReason={recommendedOption ? current.recommendedReason : null}
+        submitOnSelect={sendsOnSelect}
         submitLabel={
           isLast ? t('intakeQuestionFlow.submitAll') : t('intakeQuestionFlow.nextQuestion')
         }
