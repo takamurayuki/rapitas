@@ -91,8 +91,12 @@ afterEach(() => vi.unstubAllGlobals());
 describe('TaskWorkflowSection: close control entry', () => {
   it('renders the close control through CiRepairRoundPanel for an open eligible round', async () => {
     renderSection();
-    expect(await screen.findByRole('button', { name: ja.ciRepairRound.cta })).toBeTruthy();
-    expect(screen.getByText(ja.ciRepairRound.heading)).toBeTruthy();
+    const cta = await screen.findByRole('button', { name: ja.ciRepairRound.cta });
+    // In the header row beside the title, not in a card under it.
+    expect(cta.closest('div.border-b')?.querySelector('h3')).toBeTruthy();
+    expect(screen.queryByText(ja.ciRepairRound.heading)).toBeNull();
+    expect(cta.getAttribute('title')).toContain('Docs Style');
+    fireEvent.click(cta);
     expect(screen.getByText(ja.ciRepairRound.failedChecks)).toBeTruthy();
     expect(screen.getByText('Docs Style')).toBeTruthy();
   });
