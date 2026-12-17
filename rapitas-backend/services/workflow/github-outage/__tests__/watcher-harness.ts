@@ -43,6 +43,7 @@ export const spies = {
     async (..._a: unknown[]): Promise<'completed' | 'hold' | 'error'> => 'completed',
   ),
   handleMergeConflict: mock(async (..._a: unknown[]) => false),
+  markConflictResolved: mock(async (..._a: unknown[]) => false),
   mark: mock(async (..._a: unknown[]) => {}),
   recordTransition: mock(async (..._a: unknown[]) => {}),
   notify: mock(async (..._a: unknown[]) => {}),
@@ -197,6 +198,7 @@ export function installWatcherHarness(options: { realTaskGuard?: boolean } = {})
   mock.module('../../auto-merge-steps', () => ({
     handleGreenPr: spies.handleGreenPr,
     handleMergeConflict: spies.handleMergeConflict,
+    markConflictResolved: spies.markConflictResolved,
     mark: spies.mark,
   }));
   mock.module('../../auto-merge-steps/hold-status', () => ({
