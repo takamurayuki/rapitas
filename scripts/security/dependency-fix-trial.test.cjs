@@ -247,3 +247,108 @@ test('a bump dirtying only its own scope leaves the other scope in the PR', asyn
   );
   assert.equal(r.plan.issueRows.length, 1);
 });
+
+const rows = (...r) => workspace(r.map((x) => `  ${x}`).join('\n'));
+// NOTE: every negative case below also raises one ranged row, so it cannot pass on a
+// matcher that simply never touches ranged keys.
+const CONTROL = "'vite@<7.3.8': ^7.3.7";
+const RAISED = "'vite@<7.3.8': ^7.3.8";
+
+test('R4: every ranged row in the same bucket is raised and keys stay', () => {
+  const keys = ['postcss@<8.5.10', 'postcss@<=8.5.11', 'postcss@<=8.5.17'];
+  const at = (v) => rows(...keys.map((k) => `'${k}': ^${v}`));
+  assert.equal(raiseOverride(at('8.5.10'), 'postcss', '8.5.18'), at('8.5.18'));
+});
+
+test('R4: other majors and other 0.x minors stay', () => {
+  const major = (v) =>
+    rows("'brace-expansion@<1.1.12': ^1.1.11", `'brace-expansion@>=5.0.0 <5.0.5': ^${v}`);
+  assert.equal(raiseOverride(major('5.0.4'), 'brace-expansion', '5.0.5'), major('5.0.5'));
+  const zero = (v) => rows("'esbuild@<0.24.3': ^0.24.0", `'esbuild@<0.25.1': ^${v}`);
+  assert.equal(raiseOverride(zero('0.25.0'), 'esbuild', '0.25.1'), zero('0.25.1'));
+});
+
+test('R4: look-alike names and parent selectors stay', () => {
+  const others = [
+    "'vite-node@<8': ^7.0.0",
+    "'vite-plugin': ^7.0.0",
+    "'vite>esbuild': ^7.0.0",
+    "'vite@7>esbuild': ^7.0.0",
+    "'rollup>vite': ^7.0.0",
+  ];
+  const text = (control) => rows(control, ...others);
+  assert.equal(raiseOverride(text(CONTROL), 'vite', '7.3.8'), text(RAISED));
+  const css = (v) => rows(`postcss@<8.5.10: ^${v}`, 'postcss-selector-parser@<9: ^8.0.0');
+  assert.equal(raiseOverride(css('8.5.9'), 'postcss', '8.5.10'), css('8.5.10'));
+});
+
+test('R4: quoted, scoped and CRLF rows keep their quoting and line endings', () => {
+  const at = (v) =>
+    rows(`js-yaml@>=4.0.0 <4.3.2: ^${v}`, `"js-yaml@>4.0.0 <=4.3.1": "^${v}"`).replace(
+      /\n/g,
+      '\r\n',
+    );
+  assert.equal(raiseOverride(at('4.3.2'), 'js-yaml', '4.3.3'), at('4.3.3'));
+  const scoped = (v) => rows(`'@babel/core@<7.29.0': '^${v}'`).replace(/\n/g, '\r\n');
+  assert.equal(raiseOverride(scoped('7.28.0'), '@babel/core', '7.29.0'), scoped('7.29.0'));
+});
+
+test('R4: rows at or above the floor stay', () => {
+  const stay = ["'vite@<7.0.1': ^7.3.8", "'vite@<7.0.2': ^7.4.0"];
+  assert.equal(raiseOverride(rows(CONTROL, ...stay), 'vite', '7.3.8'), rows(RAISED, ...stay));
+});
+
+test('R4: a bare key keeps raising regardless of the bucket', () => {
+  assert.equal(
+    raiseOverride(rows("vite: '^6.4.0'", CONTROL), 'vite', '7.3.8'),
+    rows("vite: '^7.3.8'", RAISED),
+  );
+});
+
+test('R4: empty text and an unreadable floor change nothing', () => {
+  assert.equal(raiseOverride(rows(CONTROL), 'vite', '7.3.8'), rows(RAISED));
+  assert.equal(raiseOverride('', 'vite', '7.3.8'), '');
+  for (const floor of ['', 'latest', '7.3', undefined]) {
+    assert.equal(raiseOverride(rows(CONTROL), 'vite', floor), rows(CONTROL));
+  }
+});
+
+test('R4: prepare raises a ranged override row and keeps the PR', async () => {
+  const writes = [];
+  const at = (v) => workspace(`  'vite@>=7.0.0 <7.3.8': ^${v}`);
+  const f = fake({
+    names: `${WS}\n${LOCK}\n`,
+    before: { [WS]: at('7.3.7'), [LOCK]: lock('vite@7.3.7') },
+    after: { [WS]: at('7.3.8'), [LOCK]: lock('vite@7.3.8') },
+    writes,
+  });
+  const r = await prep(f);
+  assert.equal(r.plan.createPr, true);
+  assert.deepEqual(
+    writes.map((w) => w[1]),
+    [at('7.3.8')],
+  );
+});
+
+test('R4: digit-leading children of parent selectors stay', () => {
+  const children = [
+    "'vite@7>3d-engine': ^7.3.7",
+    "'vite@7.3.0>2fa': ^7.3.7",
+    "'vite@>=7>3d-engine': ^7.3.7",
+  ];
+  assert.equal(
+    raiseOverride(rows(CONTROL, ...children), 'vite', '7.3.8'),
+    rows(RAISED, ...children),
+  );
+});
+
+test('R4: applyBump leaves a digit-leading child row unwritten', () => {
+  const writes = [];
+  const bump = { scope: 'frontend', pkg: 'vite', minVersion: '7.3.8' };
+  const files = {
+    read: () => rows("'vite@7>3d-engine': ^7.3.7"),
+    write: (p, t) => writes.push(t),
+  };
+  run.applyBump(bump, () => ({ status: 0, stdout: '' }), files);
+  assert.deepEqual(writes, []);
+});

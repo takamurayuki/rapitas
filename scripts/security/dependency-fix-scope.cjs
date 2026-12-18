@@ -9,7 +9,7 @@
 'use strict';
 
 const path = require('node:path');
-const { parseVersion, compareVersions } = require('./dependency-fix-version.cjs');
+const { parseVersion, compareVersions, bucketOf } = require('./dependency-fix-version.cjs');
 
 const ROOT = path.join(__dirname, '..', '..');
 const SCOPES = [
@@ -165,6 +165,11 @@ function unrelatedChanges({ file, before, after, allowed }) {
  * workspace file, package.json and the lockfile stay consistent (decision 4).
  * Never adds a row.
  *
+ * Ranged keys (`name@range`) are raised too: every row in the floor's compatibility
+ * bucket, so whichever range applies never resolves to the old floor. Only the value
+ * moves; a rewritten key would read as a removed and an added row to the change check.
+ * The bucket limit keeps another major's row where it is. A bare key has no such limit.
+ *
  * @param {string} text - pnpm-workspace.yaml / ワークスペース設定
  * @param {string} pkg - Bumped package / 更新対象
  * @param {string} minVersion - New floor, `x.y.z` / 新しい下限
@@ -173,15 +178,20 @@ function unrelatedChanges({ file, before, after, allowed }) {
 function raiseOverride(text, pkg, minVersion) {
   const floor = parseVersion(minVersion);
   const re = new RegExp(
-    `^(\\s+['"]?${pkg.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}['"]?:\\s*)(['"]?)\\^(\\d+\\.\\d+\\.\\d+)(['"]?)\\s*$`,
+    `^(\\s+['"]?${pkg.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(@(?:[^'":>]|(?<=[ |@])>)+)?['"]?:\\s*)(['"]?)\\^(\\d+\\.\\d+\\.\\d+)(['"]?)\\s*$`,
   );
   return text
     .split(/(\r?\n)/)
     .map((line) => {
       const m = re.exec(line);
-      const cur = m && parseVersion(m[3]);
-      return cur && floor && compareVersions(cur, floor) < 0
-        ? `${m[1]}${m[2]}^${minVersion}${m[4]}`
+      const cur = m && parseVersion(m[4]);
+      // m[2] is the range of a `name@range` key. `>` is a comparator only after `@`, a space or
+      // `|`: a child name may start with a digit (`a@7>3d-engine`), so the next char cannot tell.
+      return cur &&
+        floor &&
+        compareVersions(cur, floor) < 0 &&
+        (!m[2] || bucketOf(cur) === bucketOf(floor))
+        ? `${m[1]}${m[3]}^${minVersion}${m[5]}`
         : line;
     })
     .join('');
