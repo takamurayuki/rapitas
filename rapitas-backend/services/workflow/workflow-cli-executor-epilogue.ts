@@ -114,6 +114,10 @@ export async function runPhaseEpilogue(params: {
 
   if (!transition.outputFile) {
     await advanceNoOutputPhase({ taskId, transition, session, currentWfStatus, effectiveSuccess });
+    // NOTE: Task 2015 — a successful run that paused on a question did not reach nextStatus.
+    if (effectiveSuccess && currentWfStatus === 'awaiting_question') {
+      phaseStatus = 'awaiting_question' as WorkflowAdvanceResult['status'];
+    }
     return { effectiveSuccess, phaseStatus, phaseError };
   }
   const withFile = { ...transition, outputFile: transition.outputFile };
