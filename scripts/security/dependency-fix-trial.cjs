@@ -74,7 +74,8 @@ const scopeOfFile = (file) => SCOPES.find((s) => file.startsWith(`${s.dir}/`))?.
  *
  * @param {{bumps:object[]}} plan - Plan whose bumps are applied / 適用済みの計画
  * @param {Function} exec - Runner / 実行関数
- * @returns {string[]} Scopes to leave to the issue instead of the PR / issue に回す scope
+ * @returns {string[]} Scopes to leave to the issue instead of the PR; every bumped scope when
+ *   a change lands in a scope without a bump / issue に回す scope（更新の無い scope に変更があれば全件）
  * @throws {Error} When git cannot list the changes / 変更一覧を読めない場合
  */
 function verifyTrial(plan, exec) {
@@ -116,7 +117,9 @@ function verifyTrial(plan, exec) {
       evict.add(scope);
     }
   }
-  return [...evict];
+  // NOTE: a scope without a bump cannot be evicted, so returning it alone would replan the
+  // same bumps until MAX_ROUNDS. Whoever wrote there is unknown: leave every bump to the issue.
+  return [...evict].some((s) => !scopes.includes(s)) ? scopes : [...evict];
 }
 
 module.exports = { resetTree, git, applyBump, verifyTrial };
