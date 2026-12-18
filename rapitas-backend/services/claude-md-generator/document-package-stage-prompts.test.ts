@@ -75,10 +75,8 @@ const INVENTORY: [string, StageKey[]][] = [
   // CLAUDE.md: six sections, five Claude Behavior items.
   ['## claude_md（CLAUDE.md / エージェント行動規範）に必ず含めるセクション', ['claude_md']],
   ['1. # Project Overview', ['claude_md']],
-  ['2. # Development Commands', ['claude_md']],
   ['3. # Coding Rules', ['claude_md']],
   ['4. # Testing Policy', ['claude_md']],
-  ['5. # Git Policy', ['claude_md']],
   ['6. # Claude Behavior', ['claude_md']],
   ['実装前に設計提案が必要なケース', ['claude_md']],
   ['**ADRに記録された技術を別の技術に置き換える実装は禁止**。', ['claude_md']],
@@ -271,10 +269,8 @@ const FORMER_DESIGN_ADR = `
 const FORMER_CLAUDE_MD = `
 ## claude_md（CLAUDE.md / エージェント行動規範）に必ず含めるセクション
 1. # Project Overview（アプリ名・1行コンセプト・関連ドキュメントへの参照: docs/requirements.md, docs/design.md, docs/adr/0001-architecture-decisions.md）
-2. # Development Commands（実際のコマンドをコードブロックで全列挙）
 3. # Coding Rules（命名規則・禁止パターン・❌NG例付き）
 4. # Testing Policy（レイヤー別・ツール・カバレッジ目標）
-5. # Git Policy（ブランチ戦略・コミット規約・PRルール）
 6. # Claude Behavior（最重要・最も詳細に）:
    - 実装前に設計提案が必要なケース（DBスキーマ変更・新API・認証フロー変更）
    - **ADRに記録された技術を別の技術に置き換える実装は禁止**。必要な場合は新しいADRを
@@ -318,6 +314,13 @@ const FORMER: [string, StageKey[]][] = [
   [FORMER_CLAUDE_MD, ['claude_md']],
   [FORMER_SCAFFOLD, ['scaffold']],
 ];
+
+describe('the sections the system writes are not asked for', () => {
+  it('drops the two CLAUDE.md items', () => {
+    expect(STAGE_PROMPTS.claude_md).not.toContain('2. # Development Commands');
+    expect(STAGE_PROMPTS.claude_md).not.toContain('5. # Git Policy');
+  });
+});
 
 describe('every line of the former prompt survives in its stage', () => {
   it.each(FORMER)('%#', (text, stages) => {

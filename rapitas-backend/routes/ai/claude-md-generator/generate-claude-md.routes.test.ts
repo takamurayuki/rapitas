@@ -22,7 +22,24 @@ const documents = {
 };
 // The model claims 90, but the served score is derived from the consistency check:
 // 'req' has no features / criteria / reachability section (3 errors) -> 100 - 45.
-const served = { ...documents, score: 55 };
+const served = {
+  ...documents,
+  score: 55,
+  // The system appends its two sections after whatever the model wrote.
+  claude_md: [
+    '# CLAUDE.md',
+    '',
+    '# Development Commands',
+    '',
+    '依存は rapitas が用意する。担当は install を実行しない。',
+    '',
+    '# Git Policy',
+    '',
+    '- ブランチの基点は `develop`。PR は `develop` 向けに作る。',
+    '- マージは検査の通過後に rapitas が行う。',
+    '- コミット規約: feat / fix / docs / refactor / test / chore（imperative mood・英語）',
+  ].join('\n'),
+};
 const replyWith = (content: string) => async (): Promise<AIResponse> => ({
   content,
   tokensUsed: 0,

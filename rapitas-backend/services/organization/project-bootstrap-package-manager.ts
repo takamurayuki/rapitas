@@ -29,16 +29,34 @@ const RULES: ReadonlyArray<{ name: BootstrapPackageManager; lockfiles: string[] 
   { name: 'bun', lockfiles: ['bun.lock', 'bun.lockb'] },
 ];
 
-/** `packageManager` of package.json, or '' when it cannot be read. */
-function declaredPackageManager(workingDirectory: string): string {
+/** `packageManager` of a package.json text, or '' when it cannot be read. */
+function declaredPackageManager(manifest: string | null): string {
+  if (manifest === null) return '';
   try {
-    const raw = fs.readFileSync(path.join(workingDirectory, 'package.json'), 'utf-8');
-    const value: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''))?.packageManager;
+    const value: unknown = JSON.parse(manifest.replace(/^\uFEFF/, ''))?.packageManager;
     return typeof value === 'string' ? value : '';
   } catch {
-    // Missing or broken manifest: the lockfiles still decide, and filing must not stop.
+    // Broken manifest: the lockfiles still decide, and filing must not stop.
     return '';
   }
+}
+
+/**
+ * The package manager rule, for a project that need not exist on disk yet.
+ *
+ * @param manifest - Root package.json text, null when there is none / 無ければ null
+ * @param hasFile - Whether the project root has a file of this name / ルートにファイルがあるか
+ * @returns The first rule that matches, else npm / 最初に当たった判定、無ければ npm
+ */
+export function resolvePackageManager(
+  manifest: string | null,
+  hasFile: (name: string) => boolean,
+): BootstrapPackageManager {
+  const declared = declaredPackageManager(manifest);
+  const rule = RULES.find(
+    ({ name, lockfiles }) => declared.startsWith(`${name}@`) || lockfiles.some(hasFile),
+  );
+  return rule?.name ?? 'npm';
 }
 
 /**
@@ -48,13 +66,15 @@ function declaredPackageManager(workingDirectory: string): string {
  * @returns The first rule that matches, else npm / 最初に当たった判定、無ければ npm
  */
 export function detectBootstrapPackageManager(workingDirectory: string): BootstrapPackageManager {
-  const declared = declaredPackageManager(workingDirectory);
-  const rule = RULES.find(
-    ({ name, lockfiles }) =>
-      declared.startsWith(`${name}@`) ||
-      lockfiles.some((file) => fs.existsSync(path.join(workingDirectory, file))),
+  let manifest: string | null = null;
+  try {
+    manifest = fs.readFileSync(path.join(workingDirectory, 'package.json'), 'utf-8');
+  } catch {
+    // Missing or unreadable manifest: the lockfiles alone decide.
+  }
+  return resolvePackageManager(manifest, (file) =>
+    fs.existsSync(path.join(workingDirectory, file)),
   );
-  return rule?.name ?? 'npm';
 }
 
 /**

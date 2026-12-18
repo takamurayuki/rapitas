@@ -19,6 +19,20 @@ const GOOD: Record<StageKey, string> = {
   scaffold: JSON.stringify({ scaffold: [{ path: 'package.json', content: '{}' }] }),
 };
 const BAD = 'これはJSONではありません';
+/** CLAUDE-FULL with the two sections the system appends for a scriptless scaffold. */
+const CLAUDE_OUT = [
+  'CLAUDE-FULL',
+  '',
+  '# Development Commands',
+  '',
+  '依存は rapitas が用意する。担当は install を実行しない。',
+  '',
+  '# Git Policy',
+  '',
+  '- ブランチの基点は `develop`。PR は `develop` 向けに作る。',
+  '- マージは検査の通過後に rapitas が行う。',
+  '- コミット規約: feat / fix / docs / refactor / test / chore（imperative mood・英語）',
+].join('\n');
 
 /** Per-stage queues of answers; an empty queue answers well. */
 let script: Partial<Record<StageKey, Step[]>> = {};
@@ -83,7 +97,7 @@ describe('generateDocumentPackage: 境界の表', () => {
       design: 'DESIGN-FULL\n行2',
       adr: 'ADR-FULL',
       tech_rationale: 'TR',
-      claude_md: 'CLAUDE-FULL',
+      claude_md: CLAUDE_OUT,
       scaffold: [{ path: 'package.json', content: '{}' }],
     });
   });
@@ -124,7 +138,7 @@ describe('generateDocumentPackage: 境界の表', () => {
       adr: template.adr,
       tech_rationale: template.tech_rationale,
       requirements: 'REQ-FULL\n- [F-01] 機能\n行2',
-      claude_md: 'CLAUDE-FULL',
+      claude_md: CLAUDE_OUT,
       degraded: true,
     });
     expect(r.degradedReason).toContain('設計書・ADR');
@@ -165,7 +179,7 @@ describe('generateDocumentPackage: 境界の表', () => {
     expect(r.scaffold).toEqual([]);
     expect(r).toMatchObject({
       requirements: 'REQ-FULL\n- [F-01] 機能\n行2',
-      claude_md: 'CLAUDE-FULL',
+      claude_md: CLAUDE_OUT,
     });
     expect(r.degraded).toBe(true);
     expect(r.degradedReason).toContain('雛形（0ファイル。');
