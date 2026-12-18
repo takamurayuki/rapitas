@@ -179,3 +179,71 @@ test('R2: an unreadable HEAD tree keeps the update out of the PR', async () => {
   assert.equal(broken.plan.createPr, false);
   assert.equal(fs.readFileSync(path.join(broken.out, 'fix.patch'), 'utf8'), '');
 });
+
+const ZED =
+  '{"advisories":{"2":{"module_name":"zed","severity":"high","github_advisory_id":"GHSA-zzzz-zzzz-zzzz","patched_versions":">=1.2.4","findings":[{"version":"1.2.3"}]}}}';
+const DESKTOP_SRC = 'rapitas-desktop/src/app.ts';
+
+/** Runner where each scope's bump writes its own file list, and `git reset` undoes them all. */
+function crossScope(audits, writesBy) {
+  const applied = new Set();
+  const exec = (cmd, args, opts = {}) => {
+    const dir = opts.cwd && path.basename(opts.cwd);
+    if (args[0] === 'audit') {
+      const clean = dir === 'rapitas-backend' ? '{}' : CLEAN;
+      return { status: 1, stdout: applied.has(dir) ? clean : (audits[dir] ?? clean) };
+    }
+    if (args[0] === 'update') return (applied.add(dir), { status: 0, stdout: '' });
+    if (cmd === 'git' && args[0] === 'reset') return (applied.clear(), { status: 0, stdout: '' });
+    if (cmd === 'git' && args.includes('--name-only')) {
+      return { status: 0, stdout: [...applied].flatMap((d) => writesBy[d] ?? []).join('\n') };
+    }
+    if (cmd === 'git' && args[0] === 'diff') return { status: 0, stdout: 'PATCH' };
+    return { status: 0, stdout: '' };
+  };
+  return { exec, files: { read: () => null, write: () => {} } };
+}
+
+const onlyIssue = (r, rows) => {
+  assert.equal(r.exitCode, 0);
+  assert.equal(r.plan.createPr, false);
+  assert.equal(r.plan.issueRows.length, rows);
+  assert.equal(fs.readFileSync(path.join(r.out, 'fix.patch'), 'utf8'), '');
+};
+
+test('a write outside the allow-list in a scope without bumps goes to the issue', async () => {
+  onlyIssue(await prep(fake({ names: `${DESKTOP_SRC}\n` })), 1);
+});
+
+test('an unrelated change in a manifest of a scope without bumps goes to the issue', async () => {
+  const manifest = 'rapitas-desktop/package.json';
+  const f = fake({
+    names: `${manifest}\n`,
+    before: { [manifest]: '{"dependencies":{"other":"^1.0.0"}}' },
+    after: { [manifest]: '{"dependencies":{"other":"^2.0.0"}}' },
+  });
+  onlyIssue(await prep(f), 1);
+});
+
+test('a bump that keeps writing into another scope ends in the issue, not in a failed run', async () => {
+  const f = crossScope(
+    { 'rapitas-frontend': VITE, 'rapitas-desktop': ZED },
+    { 'rapitas-frontend': [DESKTOP_SRC] },
+  );
+  onlyIssue(await prep(f), 2);
+});
+
+test('a bump dirtying only its own scope leaves the other scope in the PR', async () => {
+  const f = crossScope(
+    { 'rapitas-frontend': VITE, 'rapitas-desktop': ZED },
+    { 'rapitas-frontend': ['rapitas-frontend/src/app.ts'] },
+  );
+  const r = await prep(f);
+  assert.equal(r.exitCode, 0);
+  assert.equal(r.plan.createPr, true);
+  assert.deepEqual(
+    r.plan.bumps.map((b) => b.scope),
+    ['desktop'],
+  );
+  assert.equal(r.plan.issueRows.length, 1);
+});
