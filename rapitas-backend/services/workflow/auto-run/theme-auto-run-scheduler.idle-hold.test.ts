@@ -82,7 +82,7 @@ describe('tick — idle themes waiting for an answer (task 1991)', () => {
     await tick();
 
     expect(mockThemeAutoRunUpdateMany).toHaveBeenCalledWith({
-      where: { themeId: 7, enabled: true, status: 'idle' },
+      where: { themeId: 7, enabled: true, status: 'idle', idleStoppedAt: null },
       data: expect.objectContaining({ status: 'running', idleSince: null, lastError: null }),
     });
   });
