@@ -1,5 +1,6 @@
 /** Pure repair feedback formatting; no database or workflow side effects. */
 import { REPAIR_SCOPE_LINE } from './repair-scope-guidance';
+import { stripRepairFeedback } from './verify-scan-text';
 
 /** Markers delimiting the appended feedback so the validator can skip it. */
 export const REPAIR_FEEDBACK_START = '<!-- repair-feedback:start -->';
@@ -63,6 +64,103 @@ function isFailingLocation(lines: string[], i: number): boolean {
   return false;
 }
 
+/** Explicit wording for a deliberate RED; a bare 「対照」 also names real control tests. */
+const RED_MARK = [
+  String.raw`意図的\s*(?:な\s*)?RED`,
+  String.raw`意図的\s*な\s*失敗`,
+  String.raw`意図的に[^。、，．,.!?！？]{0,20}?(?:RED|失敗させ)`,
+  String.raw`RED\s*対照`,
+  String.raw`対照\s*RED`,
+  String.raw`intentional\s+RED`,
+  String.raw`intentionally\s+fail`,
+].join('|');
+const RED_MARK_RE = new RegExp(RED_MARK, 'i');
+const NEGATION_PREFIX = String.raw`(?:非|不|\bnot\s+|\bnon-)\s*`;
+const NEGATION_SUFFIX = String.raw`\s*(?:は\s*)?(?:ではない|ではなく|でない|以外|なし|未実施)`;
+const NEGATED_RED_MARK_RE = new RegExp(
+  `${NEGATION_PREFIX}(?:${RED_MARK})|(?:${RED_MARK})${NEGATION_SUFFIX}`,
+  'gi',
+);
+const FENCE_RE = /^\s*(\`{3,}|~{3,})/;
+const HEADING_RE = /^\s{0,3}#{1,6}\s/;
+const TABLE_ROW_RE = /^\s*\|/;
+const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
+
+/** Maps each fence-opening line to its closing line (the last line when unclosed). */
+function findFences(lines: string[]): Map<number, number> {
+  const fences = new Map<number, number>();
+  for (let i = 0; i < lines.length; i++) {
+    const open = FENCE_RE.exec(lines[i])?.[1];
+    if (!open) continue;
+    let end = i + 1;
+    while (end < lines.length - 1) {
+      const close = lines[end].trim();
+      if (close.startsWith(open) && close === close[0].repeat(close.length)) break;
+      end++;
+    }
+    fences.set(i, Math.min(end, lines.length - 1));
+    i = end;
+  }
+  return fences;
+}
+
+/** Index of the last line belonging to the marked line \`i\`. */
+function intentionalRedEnd(lines: string[], i: number, fences: Map<number, number>): number {
+  const line = lines[i];
+  if (HEADING_RE.test(line)) {
+    for (let j = i + 1; j < lines.length; j++) {
+      // A '#' inside a fence is log output, not a heading.
+      j = fences.get(j) ?? j;
+      if (HEADING_RE.test(lines[j])) return j - 1;
+    }
+    return lines.length - 1;
+  }
+  if (TABLE_ROW_RE.test(line)) return i;
+  let end = i;
+  if (LIST_ITEM_RE.test(line)) {
+    const indent = line.search(/\S/);
+    for (let j = i + 1; j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      if (lines[j].search(/\S/) <= indent) break;
+      j = fences.get(j) ?? j;
+      end = j;
+    }
+    return end;
+  }
+  if (!/[:：][*_\s]*$/.test(line)) return i;
+  const start = lines[i + 1]?.trim() ? i + 1 : i + 2;
+  const fenceEnd = fences.get(start);
+  if (fenceEnd !== undefined) return fenceEnd;
+  for (let j = start; j < lines.length; j++) {
+    const next = lines[j];
+    if (!next.trim() || fences.has(j) || HEADING_RE.test(next) || TABLE_ROW_RE.test(next)) break;
+    end = j;
+  }
+  return end;
+}
+
+/**
+ * Blanks the lines a report explicitly presents as a deliberate RED (task 2018),
+ * so their locations are not handed back as failures. Blanked rather than removed
+ * to keep line adjacency; markers inside fences are log output and are ignored.
+ */
+function maskIntentionalRed(lines: string[]): string[] {
+  const fences = findFences(lines);
+  const masked = [...lines];
+  for (let i = 0; i < lines.length; i++) {
+    const fenceEnd = fences.get(i);
+    if (fenceEnd !== undefined) {
+      i = fenceEnd;
+      continue;
+    }
+    if (!RED_MARK_RE.test(lines[i].replace(NEGATED_RED_MARK_RE, ''))) continue;
+    const end = intentionalRedEnd(lines, i, fences);
+    masked.fill('', i, end + 1);
+    i = end;
+  }
+  return masked;
+}
+
 /**
  * Up to 3 distinct failing-test file:line pointers extracted from verify.md,
  * paired with detail text pulled from trailing/FOLLOWING lines (task 727) —
@@ -73,7 +171,8 @@ function extractFailureDetails(text: string): { shown: string[]; more: number } 
   const seen = new Set<string>();
   const shown: string[] = [];
   let more = 0;
-  const lines = text.split(/\r?\n/);
+  // The previous round's block quotes locations next to "Failed", which would re-extract them.
+  const lines = maskIntentionalRed(stripRepairFeedback(text).split(/\r?\n/));
   for (let i = 0; i < lines.length; i++) {
     const m = FAILURE_LOCATION_RE.exec(lines[i]);
     if (!m || seen.has(`${m[1]}:${m[2]}`) || !isFailingLocation(lines, i)) continue;
