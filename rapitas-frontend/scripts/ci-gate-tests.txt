@@ -107,3 +107,7 @@ src/feature/settings/components/rapi-profile/RapiLearnedCard.test.tsx
 src/app/home/_components/__tests__/auto-run-progress.post-verify.test.ts
 src/components/workflow/__tests__/post-verify.ordering.test.tsx
 src/feature/developer-mode/components/phase-timeline/__tests__/PhaseTimelineHeader.post-verify.test.tsx
+src/components/workflow/screen-mock-result-payload.test.ts
+src/components/workflow/ScreenMockResultCheck.test.tsx
+src/components/workflow/StructuredQuestionFlow.single.test.tsx
+src/components/workflow/viewer/WorkflowQuestionContent.screen-result.test.tsx

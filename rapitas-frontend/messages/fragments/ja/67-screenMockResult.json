@@ -1,0 +1,24 @@
+{
+  "screenMockResult": {
+    "mockTitle": "選んだモック",
+    "imageTitle": "出来上がりの画像",
+    "imageAlt": "出来上がりの画面（明るい表示）",
+    "imageAltDark": "出来上がりの画面（暗い表示）",
+    "light": "明るい",
+    "dark": "暗い",
+    "imageMissing": "画像がありません",
+    "ok": "このとおりでよい",
+    "fix": "直してほしい",
+    "reasonLabel": "直す点",
+    "reasonPlaceholder": "直す点を書いてください",
+    "send": "直す点を送る",
+    "note": "確認のモーダルは出さず、その場で送ります。直す点が空、または空白だけの間は送れません。",
+    "sendFailed": "送れませんでした: {reason}　書いた文章は残したまま、もう一度送れます。",
+    "blockedTitle": "出来上がりの確認を表示できません",
+    "blocked": {
+      "invalid_json": "確認のデータを読めませんでした。",
+      "decode": "モックのHTMLを読み取れませんでした。",
+      "round_mismatch": "質問の回と確認の回が一致しません。"
+    }
+  }
+}
