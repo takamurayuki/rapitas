@@ -153,9 +153,9 @@ export default function TaskWorkflowSection({
             )}
           </div>
           <div className="flex items-center gap-2">
-            <CiRepairRoundPanel key={taskId} {...{ taskId, task, onTaskUpdated }} />
+            <CiRepairRoundPanel key={`ci-repair-${taskId}`} {...{ taskId, task, onTaskUpdated }} />
             <WorkflowStatusChange
-              key={taskId}
+              key={`status-change-${taskId}`}
               taskId={taskId}
               currentStatus={currentWorkflowStatus}
               onChanged={(newStatus) => {
