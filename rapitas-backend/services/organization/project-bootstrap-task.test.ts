@@ -9,7 +9,13 @@
  * draft に戻り以後 blocked のまま。差は記述の具体性だったので、設計書の技術スタックを
  * タスクに引き写すことをテストで固定する。
  */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test, afterEach } from 'bun:test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { detectBootstrapPackageManager } from './project-bootstrap-package-manager';
+import { fileBootstrapTask } from '../scheduling/requirement-intake-filers';
+import type { RequirementIntakeDeps } from '../scheduling/requirement-intake-types';
 import {
   needsEnvironmentBootstrap,
   toBootstrapTaskPayload,
@@ -223,7 +229,12 @@ describe('toBootstrapTaskPayload', () => {
   // ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH で起動を拒否し、runtime 検証が一度も
   // 走らず 11 件がブロックされた。言っておかなければ同じ start が書かれる。
   test('start で pnpm のワークスペースタスク実行を使わないよう制約する', () => {
-    const p = toBootstrapTaskPayload({ themeId: 34, projectName: 'X', design });
+    const p = toBootstrapTaskPayload({
+      themeId: 34,
+      projectName: 'X',
+      design,
+      packageManager: 'pnpm',
+    });
     const c = p.constraints.find((x) => x.includes('ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH'));
     expect(c).toBeDefined();
     expect(c).toContain('--filter');
@@ -234,5 +245,213 @@ describe('toBootstrapTaskPayload', () => {
   test('機能実装をしないことが制約に入る（環境構築タスクが機能を作り始めないため）', () => {
     const p = toBootstrapTaskPayload({ themeId: 34, projectName: 'X', design });
     expect(p.constraints.some((c) => c.includes('機能の実装はしない'))).toBe(true);
+  });
+});
+
+describe('環境構築タスクの定型文は人の手なしで通る形になる (#1988)', () => {
+  const build = (hasManifest: boolean) =>
+    toBootstrapTaskPayload({ themeId: 1, projectName: 'x', design: null, hasManifest });
+  const criteria = (hasManifest: boolean) => build(hasManifest).acceptanceCriteria.join('\n');
+  const constraints = (hasManifest: boolean) => build(hasManifest).constraints.join('\n');
+
+  for (const hasManifest of [true, false]) {
+    describe(`hasManifest=${hasManifest}`, () => {
+      test('起動確認は 200 を取得できない場合の記録方法を持つ (T1)', () => {
+        const all = criteria(hasManifest);
+        expect(all).toContain('結果が取得できた場合は HTTP 200 を記録する');
+        expect(all).toContain(
+          '取得できない場合は、start に渡した {port} が開発サーバーに届く構成の根拠と、未実施である事実を記録する',
+        );
+        expect(all).not.toContain('HTTP 200 を得たことが verify.md に記録されている');
+      });
+
+      test('バイナリの直接実行は判定した書き方にする (T2)', () => {
+        const all = constraints(hasManifest);
+        expect(all).toContain('`npx --no-install` でバイナリを直接使う');
+        expect(all).not.toContain('`pnpm exec` / `npx`');
+      });
+
+      test('readySelector の条件と制約がある (T4, T5)', () => {
+        expect(criteria(hasManifest)).toContain('`readySelector` があり、空でない文字列である');
+        expect(constraints(hasManifest)).toContain(
+          '`readySelector` の値は雛形の文言や見出しに頼らない（例: `#root > *`）。機能の実装で変わる要素を目印にしない',
+        );
+      });
+
+      test('設定を確かめるテスト 1 ファイルを要求する (T6, T7)', () => {
+        expect(criteria(hasManifest)).toContain(
+          '`rapitas.runtime.json` を確かめるテストを 1 ファイル足し、差分に含まれ、exit 0 で通る',
+        );
+        expect(criteria(hasManifest)).toContain(
+          '`start` と `url` の両方に {port} がある / `url` のホストが 127.0.0.1 / ' +
+            '`start` に 3000 と 3001 が現れない / `start` に `--host 127.0.0.1` 相当の指定がある / ' +
+            '`readySelector` が空でない文字列',
+        );
+        expect(constraints(hasManifest)).toContain(
+          'このテストは環境設定の検査で、機能の実装には当たらない',
+        );
+        expect(constraints(hasManifest)).toContain('依存を足さずに `node --test` を使って');
+      });
+
+      test('ポートの伝達は起動せずに確かめられる (T8)', () => {
+        const all = constraints(hasManifest);
+        expect(all).toContain(
+          'ハーネスの起動確認の結果、または {port} が開発サーバーまで届く構成の根拠（start の引数の受け渡しの静的な照合と、設定を確かめるテスト）で確かめる',
+        );
+        expect(all).not.toContain('そのポートで応答する');
+      });
+
+      test('テスト 0 件を認める括弧書きが無い (T9)', () => {
+        expect(criteria(hasManifest)).not.toContain('テストが0件の場合');
+      });
+    });
+  }
+
+  test('manifest が無いときは lockfile 名を示す (T10)', () => {
+    expect(criteria(false)).toContain(
+      'プロジェクトルートに依存関係の manifest と lockfile（`package-lock.json`）が差分に含まれている',
+    );
+  });
+
+  test('manifest があり lockfile が追跡済みなら作り直さない (T11)', () => {
+    expect(criteria(true)).toContain(
+      '依存を解決した lockfile（`package-lock.json`）が差分に含まれている。すでにリポジトリにあり manifest と一致する場合は変更せず、その事実を verify.md に記録する',
+    );
+  });
+
+  test('判定が npm のとき定型文に pnpm が現れない', () => {
+    for (const hasManifest of [true, false]) {
+      expect(JSON.stringify(build(hasManifest))).not.toContain('pnpm');
+    }
+  });
+});
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** Temporary project root holding exactly the given files. */
+function project(files: Record<string, string> = {}): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-pm-'));
+  tempDirs.push(dir);
+  for (const [name, content] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, name), content);
+  }
+  return dir;
+}
+
+const manifest = (packageManager: unknown) => JSON.stringify({ packageManager });
+const detect = (files: Record<string, string>) => detectBootstrapPackageManager(project(files));
+
+describe('パッケージ管理の判定と定型文の表記 (#1988)', () => {
+  const rows = [
+    ['pnpm', 'pnpm-lock.yaml', '`pnpm exec`'],
+    ['yarn', 'yarn.lock', '`yarn run`'],
+    ['bun', 'bun.lock', '`bunx`'],
+    ['npm', 'package-lock.json', '`npx --no-install`'],
+  ] as const;
+
+  for (const [pm, lockfile, exec] of rows) {
+    test(`判定表: ${pm} は ${exec} と ${lockfile}`, () => {
+      expect(detect({ [lockfile]: '' })).toBe(pm);
+      for (const hasManifest of [true, false]) {
+        const p = toBootstrapTaskPayload({
+          themeId: 1,
+          projectName: 'x',
+          hasManifest,
+          packageManager: pm,
+        });
+        expect(p.constraints.join('\n')).toContain(`${exec} でバイナリを直接使う`);
+        expect(p.acceptanceCriteria.join('\n')).toContain(`lockfile（\`${lockfile}\`）`);
+      }
+    });
+  }
+
+  test('判定: 手がかりが無ければ npm', () => {
+    expect(detect({})).toBe('npm');
+    expect(detect({ 'package.json': '{}' })).toBe('npm');
+  });
+
+  test('判定: 読めない package.json は lockfile で決める', () => {
+    for (const raw of ['', '{broken', 'null', '[]', manifest(9), manifest(null)]) {
+      expect(detect({ 'package.json': raw })).toBe('npm');
+      expect(detect({ 'package.json': raw, 'yarn.lock': '' })).toBe('yarn');
+    }
+  });
+
+  test('判定: packageManager だけで決まる', () => {
+    for (const pm of ['pnpm', 'yarn', 'bun'] as const) {
+      expect(detect({ 'package.json': manifest(`${pm}@1.0.0`) })).toBe(pm);
+    }
+  });
+
+  test('判定: lockfile だけで決まる', () => {
+    expect(detect({ 'pnpm-lock.yaml': '' })).toBe('pnpm');
+    expect(detect({ 'yarn.lock': '' })).toBe('yarn');
+    expect(detect({ 'bun.lock': '' })).toBe('bun');
+    expect(detect({ 'bun.lockb': '' })).toBe('bun');
+  });
+
+  test('判定: package-lock.json は npm', () => {
+    expect(detect({ 'package-lock.json': '{}' })).toBe('npm');
+  });
+
+  test('判定: 複数の手がかりは表の順で決まる', () => {
+    expect(detect({ 'package.json': manifest('yarn@4'), 'pnpm-lock.yaml': '' })).toBe('pnpm');
+    expect(detect({ 'package.json': manifest('pnpm@9'), 'yarn.lock': '' })).toBe('pnpm');
+    expect(detect({ 'package.json': manifest('bun@1'), 'yarn.lock': '' })).toBe('yarn');
+    expect(detect({ 'bun.lock': '', 'package-lock.json': '{}' })).toBe('bun');
+  });
+
+  test('判定: BOM 付きの package.json を読む', () => {
+    expect(detect({ 'package.json': `\uFEFF${manifest('yarn@4')}` })).toBe('yarn');
+  });
+
+  test('判定: 大文字の packageManager は一致しない', () => {
+    expect(detect({ 'package.json': manifest('PNPM@9') })).toBe('npm');
+  });
+
+  test('判定: 存在しないディレクトリは npm', () => {
+    expect(detectBootstrapPackageManager(path.join(project(), 'missing'))).toBe('npm');
+  });
+});
+
+describe('fileBootstrapTask — 本番の入口から判定が本文に届く (#1988)', () => {
+  type Payload = ReturnType<typeof toBootstrapTaskPayload>;
+
+  async function file(files: Record<string, string>): Promise<Payload> {
+    const created: Payload[] = [];
+    const deps = {
+      readDesign: async () => null,
+      createTask: async (payload: Payload) => {
+        created.push(payload);
+        return { id: 1 };
+      },
+    } as unknown as RequirementIntakeDeps;
+    expect(await fileBootstrapTask(34, project(files), 'develop', [], deps)).toBe(1);
+    return created[0];
+  }
+
+  test('fileBootstrapTask: yarn.lock のプロジェクトは yarn の文で起票する', async () => {
+    const p = await file({ 'yarn.lock': '' });
+    expect(p.constraints.join('\n')).toContain('`yarn run` でバイナリを直接使う');
+    expect(p.acceptanceCriteria.join('\n')).toContain('lockfile（`yarn.lock`）');
+  });
+
+  test('fileBootstrapTask: 起票する本文は新しい定型文になる', async () => {
+    const p = await file({});
+    const criteria = p.acceptanceCriteria.join('\n');
+    expect(criteria).toContain('結果が取得できた場合は HTTP 200 を記録する');
+    expect(criteria).toContain('`readySelector` があり、空でない文字列である');
+    expect(criteria).toContain('確かめるテストを 1 ファイル足し');
+  });
+
+  test('fileBootstrapTask: pnpm のときだけワークスペースの注意が入る', async () => {
+    const warns = async (files: Record<string, string>) =>
+      (await file(files)).constraints.some((c) => c.includes('pnpm --filter'));
+    expect(await warns({ 'pnpm-lock.yaml': '' })).toBe(true);
+    expect(await warns({ 'yarn.lock': '' })).toBe(false);
+    expect(await warns({})).toBe(false);
   });
 });
