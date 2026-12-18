@@ -25,6 +25,12 @@
 
 import { sectionLines } from './requirements-task-plan';
 import type { ScaffoldCheckRecord } from './scaffold-check-record';
+import { scaffoldCheckSection } from './project-bootstrap-scaffold-section';
+import {
+  PACKAGE_MANAGER_WORDING,
+  workspaceConstraints,
+  type BootstrapPackageManager,
+} from './project-bootstrap-package-manager';
 import { PORT_PLACEHOLDER, REQUIRED_HOST, RESERVED_PORTS } from './runtime-config-contract';
 
 /** Title prefix so the task is recognisable and idempotent by title match. */
@@ -88,6 +94,8 @@ export interface BootstrapContext {
    * / 生成時に記録された検査結果（無ければ本文は従来どおり）
    */
   scaffoldCheck?: ScaffoldCheckRecord | null;
+  /** Detected package manager; npm when absent. / 判定済みのパッケージ管理（未指定は npm） */
+  packageManager?: BootstrapPackageManager;
 }
 
 /** The task fields the workflow reads. Mirrors RequirementTaskPayload. */
@@ -123,41 +131,6 @@ export function stackLines(design: string | null | undefined): string[] {
 }
 
 /**
- * Body section for a recorded install/check result.
- *
- * `running` is stated as undecided and never as passed: the task can be filed while the check
- * is still going, and a green-looking line there would send the agent past a real failure.
- *
- * @param rec - Record read from the project / プロジェクトから読んだ記録
- * @returns Markdown section / 本文の節
- */
-export function scaffoldCheckSection(rec: ScaffoldCheckRecord): string {
-  const head = '\n\n## 雛形の検査結果（install → lint → typecheck → test → build）\n\n';
-  if (rec.status === 'running') {
-    return `${head}検査は実行中で結果は未確定です。この時点では passed とも failed とも判断できません。\n`;
-  }
-  if (rec.status === 'not_run') {
-    return `${head}検査は実行されませんでした（理由: ${rec.reason ?? '不明'}）。\n`;
-  }
-  const lines = rec.steps.map((s) => {
-    const mark = s.status === 'passed' ? 'passed' : s.status === 'skipped' ? 'skipped' : 'failed';
-    const code = s.status === 'failed' ? `、終了コード ${s.exitCode ?? '不明'}` : '';
-    return `- ${s.name}: ${mark}（\`${s.command}\`、${s.durationMs}ms${code}）`;
-  });
-  const failed = rec.steps.find((s) => s.status === 'failed');
-  if (rec.status === 'passed') {
-    return `${head}結果: passed\n\n${lines.join('\n')}\n`;
-  }
-  const tail = failed?.outputTail
-    ? `\n\n落ちた手順の出力の末尾:\n\n\`\`\`\n${failed.outputTail.replace(/```/g, "'''")}\n\`\`\``
-    : '';
-  const where = failed
-    ? `落ちた手順: ${failed.name}（${failed.reason ?? '失敗'}）`
-    : `理由: ${rec.reason ?? '不明'}`;
-  return `${head}結果: failed。${where}。以降の手順は実行していません。\n\n${lines.join('\n')}${tail}\n`;
-}
-
-/**
  * Build the environment-setup task for a documents-only project.
  *
  * The criteria are deliberately command-shaped: each one is a command whose
@@ -169,6 +142,8 @@ export function scaffoldCheckSection(rec: ScaffoldCheckRecord): string {
  */
 export function toBootstrapTaskPayload(ctx: BootstrapContext): BootstrapTaskPayload {
   const stack = stackLines(ctx.design);
+  const pm = ctx.packageManager ?? 'npm';
+  const { exec, lockfile } = PACKAGE_MANAGER_WORDING[pm];
   const stackBlock =
     stack.length > 0
       ? `## 設計書が指定している技術スタック\n\n${stack.join('\n')}\n`
@@ -224,7 +199,7 @@ export function toBootstrapTaskPayload(ctx: BootstrapContext): BootstrapTaskPayl
       // プロジェクトのルート自体でも install を拒否する。「その場合はルートで
       // 用意する」と書くと、実装者は逃げ道があると思ってそちらでも拒否されるまで試す。
       '依存インストールは実行しない。worktree でもプロジェクトルートでも実行ガードに拒否される。' +
-        '既存の node_modules は用意済みなので `pnpm exec` / `npx` でバイナリを直接使う。' +
+        `既存の node_modules は用意済みなので \`${exec}\` でバイナリを直接使う。` +
         '本当に足りないパッケージがある場合は、その名前と理由を verify.md に事実として書く',
       `${RUNTIME_CONFIG_FILE} でポートを固定しない。ポートは ${PORT_PLACEHOLDER} で受け取り、` +
         `${RESERVED_PORTS.join(' / ')} は rapitas 自身（フロントエンド・バックエンド）が使うため絶対に指定しない`,
@@ -236,21 +211,15 @@ export function toBootstrapTaskPayload(ctx: BootstrapContext): BootstrapTaskPayl
       // 実測 2026-10-18 (#1058, pnpm 12.9.1): `pnpm run <script> -- --port N` は
       // `--` ごと script に渡り、`$ vite -- --port N` となってポートが無視される。
       // `--` 無しなら `$ vite --port N` で正しく転送される。古い pnpm と逆なので
-      // 思い込みで書かず、必ず実機で確かめること。
+      // 思い込みで書かないこと。
+      // NOTE: 「起動して応答を確かめる」は手動起動の禁止と矛盾し、#1983 で担当が
+      // 動けなくなったため、起動せずに示せる根拠も認める (#1988)。
       `\`start\` はハーネスから渡されたポートを dev サーバー本体まで届ける形にする。` +
-        '渡っているかは「ポートを指定して起動し、そのポートで応答する」まで確かめる。' +
+        `渡っていることは、ハーネスの起動確認の結果、または ${PORT_PLACEHOLDER} が開発サーバーまで届く` +
+        '構成の根拠（start の引数の受け渡しの静的な照合と、設定を確かめるテスト）で確かめる。' +
         '引数が落ちると dev サーバーは既定ポートで起動し、起動確認は別プロセスを' +
         '見るか EADDRINUSE で倒れる',
-      // 実測 2026-10-18 (#1058): タスク worktree の node_modules はメインへの
-      // ジャンクションで、pnpm 12 はそれを task run state に使うのを拒否する
-      // (ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH)。TempoRaid は start が
-      // `pnpm --filter web dev` だったため runtime 検証が一度も起動できず、
-      // 11 件が runtime=UNVERIFIED でブロックされた。`pnpm -C <dir> run <script>`
-      // と `pnpm exec` は同じ worktree で動くことを実測済み。
-      '`start` で `pnpm --filter` や `pnpm -r` を使わない。タスク worktree の node_modules は' +
-        'ジャンクションなので、pnpm のワークスペースタスク実行は' +
-        'ERR_PNPM_UNSAFE_TASK_RUN_STATE_PATH で必ず失敗する。' +
-        'モノレポなら `pnpm -C <パッケージのパス> run <script>` を使う',
+      ...workspaceConstraints(pm),
       // 実測 2026-10-18 (#1058): vite は既定で `localhost` に bind するが、Windows では
       // それが ::1 (IPv6) に解決される。ハーネスは 127.0.0.1 を叩くため、
       // 起動ログに `ready in 917 ms` と出ていても 120s タイムアウトする。
@@ -258,11 +227,18 @@ export function toBootstrapTaskPayload(ctx: BootstrapContext): BootstrapTaskPayl
       `dev サーバーを ${REQUIRED_HOST} に bind させる（vite なら \`--host ${REQUIRED_HOST}\`）。` +
         '既定の localhost は Windows で ::1 に解決され、IPv4 を叩く起動確認からは' +
         '「起動していない」と見える',
+      '`readySelector` の値は雛形の文言や見出しに頼らない（例: `#root > *`）。' +
+        '機能の実装で変わる要素を目印にしない',
+      'このテストは環境設定の検査で、機能の実装には当たらない。' +
+        'テストはプロジェクトに既にある実行手段を使い、無ければ依存を足さずに ' +
+        '`node --test` を使って、test スクリプトから実行される形にする',
     ],
     acceptanceCriteria: [
+      // NOTE: 追跡済みの lockfile を差分に含める要求は「作り直さない」と両立しない (#1988)。
       ctx.hasManifest
-        ? 'プロジェクトルートの manifest から依存を解決した lockfile が差分に含まれている'
-        : 'プロジェクトルートに依存関係の manifest と lockfile が差分に含まれている',
+        ? `プロジェクトルートの manifest から依存を解決した lockfile（\`${lockfile}\`）が差分に含まれている。` +
+          'すでにリポジトリにあり manifest と一致する場合は変更せず、その事実を verify.md に記録する'
+        : `プロジェクトルートに依存関係の manifest と lockfile（\`${lockfile}\`）が差分に含まれている`,
       // 実測 2026-10-18 (#1050): 旧文「依存インストールが exit 0」は同じペイロードの
       // 制約と矛盾しており、誰にも満たせなかった（#1331 はここで質問を出して停止）。
       // 代わりに、worktree 内で実行できて、かつコピーした lockfile では通らない照合を要求する。
@@ -271,14 +247,19 @@ export function toBootstrapTaskPayload(ctx: BootstrapContext): BootstrapTaskPayl
         'ともに verify.md に記録する',
       'lockfile を manifest の解決以外の手段で用意した場合、その入手元' +
         '（コピー元のパス等）を verify.md に明記する',
-      'typecheck・lint・test の各コマンドが exit 0 で完了したことが verify.md に記録されている' +
-        '（テストが0件の場合は、0件であることと理由を明記する）',
+      'typecheck・lint・test の各コマンドが exit 0 で完了したことが verify.md に記録されている',
       `${RUNTIME_CONFIG_FILE} が差分に含まれ、\`start\` と \`url\` の両方に ${PORT_PLACEHOLDER} があり、` +
         `\`url\` のホストが ${REQUIRED_HOST} である（例: \`"url": "http://${REQUIRED_HOST}:${PORT_PLACEHOLDER}"\`）`,
       `${RESERVED_PORTS.join(' / ')} が ${RUNTIME_CONFIG_FILE} の差分に含まれていない` +
         '（この2つは rapitas 自身が使うため、生成プロジェクトが掴むと rapitas 側が壊れる）',
-      `起動確認(runtime-smoke)がこの設定で HTTP 200 を得たことが verify.md に記録されている` +
-        '（dev サーバーは自分で起動しない — 起動確認はハーネスが行う）',
+      '起動確認(runtime-smoke)について verify.md に記録する。結果が取得できた場合は HTTP 200 を記録する。' +
+        `取得できない場合は、start に渡した ${PORT_PLACEHOLDER} が開発サーバーに届く構成の根拠と、` +
+        '未実施である事実を記録する（dev サーバーは自分で起動しない — 起動確認はハーネスが行う）',
+      `\`${RUNTIME_CONFIG_FILE}\` が差分に含まれ、\`readySelector\` があり、空でない文字列である`,
+      `\`${RUNTIME_CONFIG_FILE}\` を確かめるテストを 1 ファイル足し、差分に含まれ、exit 0 で通る。` +
+        `確かめるのは次の5点: \`start\` と \`url\` の両方に ${PORT_PLACEHOLDER} がある / ` +
+        `\`url\` のホストが ${REQUIRED_HOST} / \`start\` に ${RESERVED_PORTS.join(' と ')} が現れない / ` +
+        `\`start\` に \`--host ${REQUIRED_HOST}\` 相当の指定がある / \`readySelector\` が空でない文字列`,
     ],
   };
 }
