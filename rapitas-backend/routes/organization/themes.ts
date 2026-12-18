@@ -6,28 +6,12 @@ import { Elysia, t } from 'elysia';
 import { prisma } from '../../config/database';
 import { themeSchema } from '../../schemas/theme.schema';
 import { NotFoundError, ValidationError, parseId } from '../../middleware/error-handler';
-import { parseRuntimeConfig } from '../../services/agents/verification/runtime-smoke/runtime-config';
-import { execFileSync } from 'child_process';
 import { themeSetupRoute } from './theme-setup-route';
+import { themeBranchesRoute } from './theme-branches-route';
+import { validateRuntimeConfigJsonOrThrow } from './theme-runtime-config-validation';
 import { isValidEntityId } from '../../utils/common/id-validation';
 import { deleteThemeWithNotes } from '../../services/notes/placement/theme-delete';
 import { persistThemeAutoRunPriority } from './theme-auto-run-priority';
-
-/**
- * Validate a runtimeConfigJson value before it's persisted — a broken value
- * would otherwise silently fail later, at preview/verify time, far from
- * where the mistake was made.
- *
- * @param runtimeConfigJson - Raw JSON string from the request body, or undefined/empty to skip. / リクエストの生JSON文字列
- * @throws {ValidationError} When the JSON is malformed or fails shape validation. / 不正な場合
- */
-function validateRuntimeConfigJsonOrThrow(runtimeConfigJson: string | null | undefined): void {
-  if (!runtimeConfigJson || !runtimeConfigJson.trim()) return; // absent/empty = not opted in (or clearing it)
-  const { error } = parseRuntimeConfig(runtimeConfigJson);
-  if (error) {
-    throw new ValidationError(`runtimeConfigJson が不正です: ${error}`);
-  }
-}
 
 export const themesRoutes = new Elysia({ prefix: '/themes' })
   // Get all themes
@@ -298,76 +282,4 @@ export const themesRoutes = new Elysia({ prefix: '/themes' })
   .use(themeSetupRoute)
 
   // Get branches from a repository URL
-  .get('/branches', async (context) => {
-    const { query } = context;
-    const repositoryUrl = query.repositoryUrl as string | undefined;
-
-    if (!repositoryUrl) {
-      throw new ValidationError('repositoryUrl パラメータが必要です');
-    }
-
-    // Validate URL format. The trailing `.+` used to allow shell metacharacters
-    // (" ; ` $ | &) through to a shell-string git command — a command-injection
-    // sink reachable cross-site (GET bypasses the CSRF guard). Reject any
-    // metacharacter, and run git via execFile (array args, no shell) below.
-    if (
-      !repositoryUrl.match(/^https?:\/\/.+\/.+\.git$|^https?:\/\/.+\/.+$/) ||
-      /["'`;$|&<>\\\s]/.test(repositoryUrl)
-    ) {
-      throw new ValidationError('無効なリポジトリURLです');
-    }
-
-    try {
-      // execFile (no shell): repositoryUrl is passed as a discrete argv element,
-      // so metacharacters can never be interpreted even if the regex is loosened.
-      const output = execFileSync('git', ['ls-remote', '--heads', repositoryUrl], {
-        encoding: 'utf8',
-        timeout: 10000, // 10 second timeout
-        maxBuffer: 1024 * 1024, // 1MB buffer
-      });
-
-      // Parse output: format is "hash\trefs/heads/branch-name"
-      const branches = output
-        .trim()
-        .split('\n')
-        .filter((line) => line)
-        .map((line) => {
-          const match = line.match(/refs\/heads\/(.+)$/);
-          return match ? match[1] : null;
-        })
-        .filter((branch): branch is string => branch !== null)
-        .sort((a, b) => {
-          // Sort: develop first, main second, master third, then alphabetically
-          if (a === 'develop') return -1;
-          if (b === 'develop') return 1;
-          if (a === 'main') return -1;
-          if (b === 'main') return 1;
-          if (a === 'master') return -1;
-          if (b === 'master') return 1;
-          return a.localeCompare(b);
-        });
-
-      return {
-        success: true,
-        branches,
-        count: branches.length,
-      };
-    } catch (error) {
-      if (error instanceof Error) {
-        // Check for common errors
-        if (error.message.includes('not found') || error.message.includes('does not exist')) {
-          throw new NotFoundError('リポジトリが見つかりません');
-        }
-        if (error.message.includes('timeout')) {
-          throw new ValidationError('リポジトリへの接続がタイムアウトしました');
-        }
-        if (error.message.includes('Authentication failed')) {
-          throw new ValidationError(
-            '認証に失敗しました。プライベートリポジトリの場合は、SSH認証が必要です',
-          );
-        }
-        throw new ValidationError(`ブランチ取得中にエラーが発生しました: ${error.message}`);
-      }
-      throw new ValidationError('ブランチ取得中に不明なエラーが発生しました');
-    }
-  });
+  .use(themeBranchesRoute);
