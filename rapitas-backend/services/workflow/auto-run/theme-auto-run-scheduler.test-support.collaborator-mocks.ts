@@ -27,6 +27,7 @@ export {
   mockQueueItemFindMany,
   mockAgentExecutionFindMany,
   mockThemeAutoRunUpdateMany,
+  resumedThemes,
   mockThemeAutoRunCount,
   mockQueueItemFindFirst,
   mockQueueItemUpdateMany,

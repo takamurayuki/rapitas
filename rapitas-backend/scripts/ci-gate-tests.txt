@@ -568,3 +568,7 @@ services/workflow/review-hold-resolve.screen-result.test.ts
 services/workflow/implement-entry-status.test.ts
 services/workflow/verify-tamper-verdict.entry.test.ts
 scripts/capture-jury-reply-1541-fixture.test.ts
+services/workflow/auto-run/auto-run-idle-stop.test.ts
+services/workflow/auto-run/auto-run-idle-themes.test.ts
+services/workflow/auto-run/theme-auto-run-scheduler.idle-hold.test.ts
+services/workflow/auto-run/auto-run-idle-resume-race.test.ts

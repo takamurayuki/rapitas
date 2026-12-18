@@ -37,6 +37,12 @@ export const mockTaskFindUnique = mock(() =>
 export const mockQueueItemFindMany = mock(() => Promise.resolve([] as Array<{ id: number }>));
 export const mockAgentExecutionFindMany = mock(() => Promise.resolve([] as Array<{ id: number }>));
 export const mockThemeAutoRunUpdateMany = mock(() => Promise.resolve({ count: 0 }));
+/** Themes the idle side resumed: the ids of its `status: 'running'` writes (task 1991). */
+export const resumedThemes = (): number[] =>
+  (mockThemeAutoRunUpdateMany.mock.calls as unknown[][])
+    .map((call) => call[0] as { where: { themeId: number }; data: { status?: string } })
+    .filter((write) => write.data.status === 'running')
+    .map((write) => write.where.themeId);
 export const mockThemeAutoRunCount = mock(() => Promise.resolve(0));
 export const mockQueueItemFindFirst = mock(() =>
   Promise.resolve(null as { id: number; status: string; errorMessage: string | null } | null),
