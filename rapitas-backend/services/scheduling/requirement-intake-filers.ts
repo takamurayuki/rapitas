@@ -17,6 +17,7 @@ import {
   toBootstrapTaskPayload,
   BOOTSTRAP_TASK_PREFIX,
 } from '../organization/project-bootstrap-task';
+import { detectBootstrapPackageManager } from '../organization/project-bootstrap-package-manager';
 import { toSpecGateTaskPayload, SPEC_GATE_TASK_PREFIX } from '../organization/spec-gate-task';
 import { toScreenTaskPayload, screenTaskTitle } from '../organization/screen-task-payload';
 import type { SpecFinding } from '../organization/spec-consistency';
@@ -104,6 +105,7 @@ export async function fileBootstrapTask(
     design,
     hasManifest: state.hasManifest,
     scaffoldCheck: readScaffoldCheckSafely(workingDirectory),
+    packageManager: detectBootstrapPackageManager(workingDirectory),
   });
   try {
     const task = await deps.createTask(payload);

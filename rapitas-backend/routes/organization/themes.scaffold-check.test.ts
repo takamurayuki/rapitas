@@ -47,6 +47,12 @@ mock.module('../../services/organization/scaffold-check-runner', () => ({
   runScaffoldCheck: mockRunCheck,
 }));
 
+const mockLaunchIntake = mock((_themeId: number) => {});
+mock.module('../../services/scheduling/requirement-intake-theme-trigger', () => ({
+  runRequirementIntakeForTheme: () => Promise.resolve(null),
+  launchRequirementIntakeForTheme: mockLaunchIntake,
+}));
+
 const { themesRoutes } = await import('./themes');
 const app = new Elysia().use(errorHandler).use(themesRoutes);
 
@@ -105,6 +111,7 @@ describe('POST /themes/setup-from-claude-md — 雛形の検査', () => {
     await expectOk(res);
     expect(mockRunCheck).toHaveBeenCalledTimes(1);
     expect(mockRunCheck.mock.calls[0][0]).toBe(path.join(base, 'demo-app'));
+    expect(mockLaunchIntake).toHaveBeenLastCalledWith(7);
   });
 
   it('検査が例外を投げてもテーマ作成は成功を返す', async () => {

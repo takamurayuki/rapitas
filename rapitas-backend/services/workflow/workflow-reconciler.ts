@@ -174,16 +174,9 @@ export async function reconcileOnce(): Promise<{
   inFlight = true;
   const nowMs = Date.now();
   try {
-    // NOTE: Each heal pass is isolated in its own try/catch (via `runHealPass`)
-    // rather than sharing one try/catch around the whole sequence. These
-    // passes fix UNRELATED kinds of divergence (zombie sessions, phantom
-    // worktrees, completed-status desync, orphan requeue, blocked-task
-    // correct/retry/escalate, undispatchable todos, orphan flagging, stale
-    // queue items) — a non-DB
-    // throw in one (e.g. a bad row shape) must not starve the others for
-    // this whole cycle. Without
-    // this, a deterministically-throwing row in an EARLY pass would
-    // permanently prevent every LATER pass from ever running again.
+    // NOTE: Each heal pass is isolated via `runHealPass` rather than sharing one try/catch:
+    // the passes fix UNRELATED divergences, and a deterministically-throwing row in an early
+    // pass would otherwise keep every later pass from ever running again.
     const zombieSessions = await runHealPass('healZombieSessions', () => healZombieSessions(nowMs));
     const phantomWorktrees = await runHealPass('clearPhantomWorktrees', () =>
       clearPhantomWorktrees(nowMs),
@@ -350,11 +343,15 @@ export async function runHealPass(name: string, fn: () => Promise<number>): Prom
   }
 }
 
-/** Start the periodic reconciler (idempotent). */
-export function startWorkflowReconciler(): void {
+/** Start the periodic reconciler (idempotent); `companion` runs on the same ticks. */
+export function startWorkflowReconciler(companion?: () => Promise<unknown>): void {
   if (timer) return;
-  setTimeout(() => void reconcileOnce(), STARTUP_DELAY_MS);
-  timer = setInterval(() => void reconcileOnce(), RECONCILE_INTERVAL_MS);
+  const cycle = () => {
+    void reconcileOnce();
+    void companion?.().catch((err) => log.warn({ err }, '[reconciler] companion failed'));
+  };
+  setTimeout(cycle, STARTUP_DELAY_MS);
+  timer = setInterval(cycle, RECONCILE_INTERVAL_MS);
   log.info('[reconciler] started');
 }
 
