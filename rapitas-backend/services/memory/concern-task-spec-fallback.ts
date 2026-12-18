@@ -66,6 +66,11 @@ function failingTestSpec(location?: string | null): ConcernTaskSpec {
       '報告された失敗テストを、テスト名ごとに「製品の欠陥」「テストが古い」「環境依存」「現在は通る」に分けて verify.md に表で書く',
       '直した各テストファイルを単体で実行して通る（ディレクトリ全体やスイート全体は実行しない）',
       '手元で再現しないテストは、再現しなかったことと実行したコマンドを verify.md に書く',
+      // NOTE: Repeated from constraints on purpose — the verifier passes or fails on criteria.
+      // The old-test exception must stay, or a correct fix allowed above gets bounced.
+      'テストを弱めて通さない（テストを消す・skip にする・実行から除外することで緑にせず、' +
+        '期待値の削除や上限時間の延長だけでも通さない。' +
+        'テスト側が古い場合だけ、その根拠を verify.md に書いてテストを直してよい）',
       NO_FIX_NEEDED,
     ],
   };

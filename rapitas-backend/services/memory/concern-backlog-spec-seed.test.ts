@@ -59,6 +59,14 @@ describe('convertConcernToTask', () => {
     for (const word of ['skip', '除外', '期待値の削除', '上限時間の延長だけ']) {
       expect(constraints).toContain(word);
     }
+    // The verifier judges the criteria, so the ban must arrive there as well.
+    const bans = (input.acceptanceCriteria as string[]).filter((c) =>
+      c.includes('テストを弱めて通さない'),
+    );
+    expect(bans).toHaveLength(1);
+    for (const word of ['skip', '除外', '期待値の削除', '上限時間の延長だけ']) {
+      expect(bans[0]).toContain(word);
+    }
     // The intake judges, fed what createTask was actually given.
     const stored = {
       goals: JSON.stringify(input.goals),
