@@ -8,6 +8,7 @@
  * NOT responsible for HTTP wiring (routes/ai/claude-md-generator).
  */
 import { createLogger } from '../../config/logger';
+import { applyFixedSections } from './claude-md-fixed-sections';
 import {
   parseClaudeMd,
   parseDesign,
@@ -186,7 +187,8 @@ export async function generateDocumentPackage(
     design: designFields.design,
     adr: designFields.adr,
     scaffold,
-    claude_md: claudeMd,
+    // Needs the scaffold, so it runs last; the template CLAUDE.md goes through it too.
+    claude_md: applyFixedSections(claudeMd, scaffold),
   };
   if (replaced.length === 0) return result;
 

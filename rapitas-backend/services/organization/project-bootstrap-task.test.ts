@@ -454,4 +454,16 @@ describe('fileBootstrapTask — 本番の入口から判定が本文に届く (#
     expect(await warns({ 'yarn.lock': '' })).toBe(false);
     expect(await warns({})).toBe(false);
   });
+
+  // #2002: the rule moved into resolvePackageManager, which the filer reaches only
+  // through detectBootstrapPackageManager.
+  test('fileBootstrapTask: BOM 付きの packageManager と壊れた package.json も判定が届く', async () => {
+    const text = async (files: Record<string, string>) =>
+      (await file(files)).constraints.join('\n');
+    const declared = `\uFEFF${manifest('pnpm@9')}`;
+    expect(await text({ 'package.json': declared })).toContain('`pnpm exec` でバイナリを直接使う');
+    expect(await text({ 'package.json': '{broken', 'bun.lockb': '' })).toContain(
+      '`bunx` でバイナリを直接使う',
+    );
+  });
 });

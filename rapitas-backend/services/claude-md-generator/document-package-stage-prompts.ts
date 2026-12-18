@@ -135,11 +135,10 @@ const ADR_SECTION = `
 
 const CLAUDE_MD_SECTION = `
 ## claude_md（CLAUDE.md / エージェント行動規範）に必ず含めるセクション
+\`# Development Commands\` と \`# Git Policy\` はシステムが書くので出力しない（番号の欠けは埋めない）。
 1. # Project Overview（アプリ名・1行コンセプト・関連ドキュメントへの参照: docs/requirements.md, docs/design.md, docs/adr/0001-architecture-decisions.md）
-2. # Development Commands（実際のコマンドをコードブロックで全列挙）
 3. # Coding Rules（命名規則・禁止パターン・❌NG例付き）
 4. # Testing Policy（レイヤー別・ツール・カバレッジ目標）
-5. # Git Policy（ブランチ戦略・コミット規約・PRルール）
 6. # Claude Behavior（最重要・最も詳細に）:
    - 実装前に設計提案が必要なケース（DBスキーマ変更・新API・認証フロー変更）
    - **ADRに記録された技術を別の技術に置き換える実装は禁止**。必要な場合は新しいADRを
