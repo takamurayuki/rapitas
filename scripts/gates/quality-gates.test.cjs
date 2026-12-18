@@ -199,13 +199,16 @@ test('real tree: the committed gates file passes --check', () => {
 // green on the last 25 merged develop PRs); branch protection updated to match.
 // 2026-12-02: Build (macos-latest) became conditional (push and tags only).
 // 2026-12-05: CodeQL Analysis (typescript) removed (same analysis as javascript).
-test('real tree: the required entries are exactly these 15 contexts', () => {
+// 2026-12-18: Browser E2E added — branch protection already required it on develop and
+// main, and the stale advisory entry's expiry turned every PR red on 2026-12-17.
+test('real tree: the required entries are exactly these 16 contexts', () => {
   const gates = JSON.parse(fs.readFileSync(REAL_GATES, 'utf8'));
   const required = gates.checks
     .filter((c) => c.mode === 'required')
     .map((c) => c.name)
     .sort();
   assert.deepEqual(required, [
+    'Browser E2E',
     'Build (ubuntu-latest)',
     'Build (windows-latest)',
     'Check Frontend',
