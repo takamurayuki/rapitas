@@ -568,5 +568,7 @@ services/workflow/review-hold-resolve.screen-result.test.ts
 services/workflow/implement-entry-status.test.ts
 services/workflow/verify-tamper-verdict.entry.test.ts
 scripts/capture-jury-reply-1541-fixture.test.ts
+services/scheduling/requirement-intake-theme-trigger.test.ts
+services/workflow/workflow-reconciler-companion.test.ts
 # Task 1989: a generated project's worktree gets the root lockfile and harness excludes.
 services/agents/orchestrator/git-operations/worktree/project-worktree-prepare.test.ts
