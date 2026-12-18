@@ -8,12 +8,13 @@
  * element, several, only the outer of nested ones, and "part of" an element when none fits),
  * and that through all of it the frame stays inert, sandboxed to allow-scripts, and a script
  * written inside the mock does not run.
- * NOTE: Skipped only by RAPITAS_SKIP_BROWSER_TESTS=1 or on GitHub Actions (no Chromium there),
- * as in ScreenMockViewer.browser.test.ts; otherwise a missing browser FAILS the suite.
+ * NOTE: Skipped only on GitHub Actions (no Chromium there), as in
+ * ScreenMockViewer.browser.test.ts; everywhere else a missing browser FAILS the suite.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { shouldSkipBrowserTests } from '../../__tests__/browser-test-skip';
 
 const req = createRequire(import.meta.url);
 const SRC = path.resolve(__dirname, '../..');
@@ -116,8 +117,7 @@ async function buildBundle(): Promise<string> {
   return result.outputFiles[0].text;
 }
 
-const SKIP_BROWSER =
-  process.env.RAPITAS_SKIP_BROWSER_TESTS === '1' || process.env.GITHUB_ACTIONS === 'true';
+const SKIP_BROWSER = shouldSkipBrowserTests(process.env);
 
 beforeAll(async () => {
   if (SKIP_BROWSER) return;
