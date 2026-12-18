@@ -18,7 +18,7 @@
  * ascending themeId), re-counting the active items per theme (task 1543).
  *
  * The class is a thin delegation layer (task 628): the per-branch bodies live
- * in auto-run-lifecycle.ts, auto-run-advance-active.ts,
+ * in auto-run-lifecycle.ts, auto-run-idle-themes.ts, auto-run-advance-active.ts,
  * auto-run-advance-select.ts and tick/ (task 1673) as free functions.
  */
 import { prisma } from '../../../config';
@@ -45,11 +45,11 @@ import {
 } from './theme-auto-run-service';
 import {
   processStoppingThemesImpl,
-  processIdleThemesImpl,
   processPausedThemesImpl,
   stopThemeExecutionImpl,
   broadcastAutoRunUpdateImpl,
 } from './auto-run-lifecycle';
+import { processIdleThemesImpl } from './auto-run-idle-themes';
 import { advanceThemeOnce } from './tick/advance-theme';
 import { haltIfIterationBudgetExceededImpl } from './tick/iteration-halt';
 import { recoverThemeAutoRunsOnStartup } from './tick/recover-on-startup';
@@ -182,7 +182,7 @@ export class ThemeAutoRunScheduler {
 
   /**
    * Auto-resume idle-but-armed themes once new work appears, run the idle-stop
-   * timer, and re-arm idle-stopped themes (see auto-run-lifecycle).
+   * timer, and re-arm idle-stopped themes (see auto-run-idle-themes).
    *
    * @returns true when this tick idle-stopped at least one theme. / この tick でタイムアウト停止したテーマがあれば true
    */

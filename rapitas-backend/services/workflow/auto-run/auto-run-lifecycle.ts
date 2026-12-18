@@ -1,18 +1,18 @@
 /**
  * auto-run-lifecycle
  *
- * Theme lifecycle handling for the auto-run scheduler: stopping/idle/paused
+ * Theme lifecycle handling for the auto-run scheduler: stopping/paused
  * theme processing, in-flight execution teardown, and SSE broadcast. Extracted
  * verbatim from ThemeAutoRunScheduler (task 628) as prisma-injected free
  * functions; the scheduler class delegates to these. Not responsible for the
- * running-theme advance logic (see auto-run-advance-active / -select).
+ * running-theme advance logic (see auto-run-advance-active / -select), nor for
+ * idle themes and the idle-stop timer (see auto-run-idle-themes).
  */
 import type { PrismaClient } from '../../../generated/prisma-postgres';
 import { createLogger } from '../../../config/logger';
 import { resolveTaskWorkingDirectory } from '../../task/task-resolver';
 import { AgentWorkerManager } from '../../agents/agent-worker-manager';
 import { realtimeService } from '../../communication/realtime-service';
-import { hasPromotableBacklog, promoteBacklogForTheme } from './backlog-task-promoter';
 import { logCycleEvent } from '../../observability';
 import { getThemeActiveQueueItems, hasItemAwaitingApproval } from './auto-run-selection';
 import { isTaskPlanApproved, syncQueueAfterPlanApproval } from '../plan-approval-queue-sync';
@@ -21,26 +21,14 @@ import {
   releaseApprovalPause,
   resolveApprovalPauseFacts,
 } from './approval-pause-release';
-import { eligibleTopLevelTodoWhere } from './auto-run-eligibility';
 import { clearCompanions } from './parallel/theme-active-set-cleanup';
 import { advancePausedCompanions } from './parallel/companion-entry';
 import {
   resumeAutoRun,
   finalizeStop,
-  startAutoRun,
   isAutoResumablePauseStatus,
   type ThemeAutoRunState,
 } from './theme-auto-run-service';
-import {
-  getIdleStopMinutes,
-  isIdleTimerActivelyCounting,
-  isIdleTimerExpired,
-  countHumanOriginTodo,
-  attemptCriticalConcernBypass,
-  stopThemeForIdleTimeout,
-  shouldRefillBacklogNow,
-  markSelfRefillSucceeded,
-} from './auto-run-idle-timer';
 
 const log = createLogger('theme-auto-run-scheduler');
 
@@ -74,216 +62,6 @@ export async function processStoppingThemesImpl(
       log.error({ err }, `[ThemeAutoRunScheduler] Error stopping theme ${state.themeId}`);
     }
   }
-}
-
-/** Cause codes for an idle theme resuming (mirrors the `theme.resumed` event). */
-type ResumeCause =
-  | 'new_todo'
-  | 'backlog_promotable'
-  | 'concern_bypass'
-  | 'manual_task_rearm'
-  | 'concern_rearm';
-
-/** Start an idle theme and record why (log + cycle event + SSE). */
-async function resumeIdleTheme(themeId: number, cause: ResumeCause, todo: number): Promise<void> {
-  await startAutoRun(themeId);
-  broadcastAutoRunUpdateImpl(themeId);
-  log.info(
-    { themeId, todo, cause },
-    '[ThemeAutoRunScheduler] new work appeared — auto-resumed idle theme',
-  );
-  logCycleEvent('theme.resumed', {
-    theme: themeId,
-    todo,
-    cause,
-    msg: 'idle theme auto-resumed (new work appeared)',
-  });
-}
-
-/**
- * Handle a single ARMED (enabled:true) idle theme: resume on human-filed work
- * or a promotable backlog, otherwise run the idle-stop timer (task 784).
- *
- * @returns true when this pass stopped the theme (timer expired). / タイマー満了で停止したら true
- */
-async function processArmedIdleTheme(
-  prisma: PrismaClient,
-  state: ThemeAutoRunState,
-  idleStopMinutes: number,
-  now: Date,
-): Promise<boolean> {
-  // Mirror selectNextTask's eligibility via eligibleTopLevelTodoWhere
-  // (parentId:null — the scheduler only drives TOP-LEVEL tasks; subtasks are
-  // run by AIOrchestra — plus workflowDisabled/awaiting_question exclusion).
-  // Counting a task selectNextTask would refuse (subtask, workflowDisabled,
-  // or awaiting_question) resumes the theme, which then goes straight back to
-  // idle/all_done because selection skips it — a 12s idle⇄running flap that
-  // never made progress (task 635, task 884).
-  const todo = await prisma.task
-    .count({ where: eligibleTopLevelTodoWhere(state.themeId) })
-    .catch(() => 0);
-
-  if (!state.idleSince) {
-    // A row that went idle before the timer existed (or before this write
-    // path started stamping idleSince): check for immediate work first —
-    // same as the timer-disabled legacy path — then start the timer.
-    if (todo > 0) {
-      await resumeIdleTheme(state.themeId, 'new_todo', todo);
-      return false;
-    }
-    if (await hasPromotableBacklog(state.themeId, now)) {
-      await resumeIdleTheme(state.themeId, 'backlog_promotable', 0);
-      return false;
-    }
-    if (idleStopMinutes > 0) {
-      await prisma.themeAutoRun
-        .updateMany({
-          where: { themeId: state.themeId },
-          data: { idleSince: now } as unknown as Parameters<
-            typeof prisma.themeAutoRun.updateMany
-          >[0]['data'],
-        })
-        .catch(() => {});
-    }
-    return false;
-  }
-
-  const activelyCounting = isIdleTimerActivelyCounting(
-    { enabled: state.enabled, status: state.status, idleSince: state.idleSince },
-    idleStopMinutes,
-    now,
-  );
-
-  if (activelyCounting) {
-    // Countdown running (task 784, design points 2 & 3): a human filing or a
-    // high/urgent concern returns the theme to normal operation immediately;
-    // an ordinary backlog refill stays HELD until the countdown ends.
-    const humanTodo = await countHumanOriginTodo(state.themeId);
-    if (humanTodo > 0) {
-      await resumeIdleTheme(state.themeId, 'new_todo', humanTodo);
-      return false;
-    }
-    if (await attemptCriticalConcernBypass(state.themeId)) {
-      await resumeIdleTheme(state.themeId, 'concern_bypass', 0);
-      return false;
-    }
-    return false; // still counting down, nothing to do this pass
-  }
-
-  if (idleStopMinutes > 0) {
-    // Not counting down and the timer is armed → it has expired.
-    if (!isIdleTimerExpired(state.idleSince, idleStopMinutes, now)) return false;
-    await stopThemeForIdleTimeout(state.themeId);
-    broadcastAutoRunUpdateImpl(state.themeId);
-    return true;
-  }
-
-  // Timer disabled (idleStopMinutes=0): legacy resume — a fresh todo short-
-  // circuits the (gated) backlog check, matching the pre-784 behaviour.
-  if (todo > 0) {
-    await resumeIdleTheme(state.themeId, 'new_todo', todo);
-    return false;
-  }
-  if (await hasPromotableBacklog(state.themeId, now)) {
-    await resumeIdleTheme(state.themeId, 'backlog_promotable', 0);
-  }
-  return false;
-}
-
-/**
- * Handle a single STOPPED (enabled:false) idle theme (task 784): a USER stop
- * (idleStoppedAt null) stays stopped forever. A TIMER stop re-arms on a
- * human-filed task (design point 5 — "手動でタスクが起票されたら…自動再アーム")
- * or, since #952, on an urgent/high concern — the same signal that already
- * bypasses the countdown before the stop. The nightly self-refill still does
- * NOT re-arm it: the theme learns (self-refills in place) but ordinary
- * backlog alone does not wake it.
- */
-async function processStoppedIdleTheme(
-  prisma: PrismaClient,
-  state: ThemeAutoRunState,
-  now: Date,
-): Promise<void> {
-  if (!state.idleStoppedAt) return; // user stop → stay stopped
-
-  // Same reason as processArmedIdleTheme (task 884): count only tasks
-  // selectNextTask would also accept, or a re-arm here just bounces straight
-  // back to idle once the auto-run loop rejects the same task.
-  const manualTodo = await prisma.task
-    .count({ where: eligibleTopLevelTodoWhere(state.themeId, { autoCreatedFromBacklog: false }) })
-    .catch(() => 0);
-  if (manualTodo > 0) {
-    await resumeIdleTheme(state.themeId, 'manual_task_rearm', manualTodo);
-    return;
-  }
-
-  // An urgent/high concern re-arms a TIMER stop too (#952, option 1). It
-  // already returned the theme to work while the countdown ran; one minute
-  // after the stop the same concern could not, so the system's reaction to
-  // its own urgent findings depended on which side of the boundary they fell.
-  if (await attemptCriticalConcernBypass(state.themeId)) {
-    await resumeIdleTheme(state.themeId, 'concern_rearm', 0);
-    return;
-  }
-
-  // Learning loop maintained while stopped (design point 6): self-refill may
-  // still run in place, but it does NOT re-arm auto-run (design point 5).
-  if (await shouldRefillBacklogNow(state.themeId, now)) {
-    const created = await promoteBacklogForTheme(state.themeId).catch((err) => {
-      log.warn(
-        { err, themeId: state.themeId },
-        '[ThemeAutoRunScheduler] Backlog self-refill while stopped failed',
-      );
-      return 0;
-    });
-    logCycleEvent('backlog.refill_while_stopped', {
-      theme: state.themeId,
-      created,
-      msg: 'nightly self-refill ran while auto-run is idle-stopped (not re-armed)',
-    });
-    if (created > 0) await markSelfRefillSucceeded(state.themeId, now);
-  }
-}
-
-/**
- * Auto-resume themes that completed all work and went idle-but-ARMED
- * (enabled:true) once new work appears — a fresh todo task, or a backlog item
- * that can now be promoted. This is what makes auto-run self-sustaining
- * instead of dying at the first dry. A USER stop leaves enabled:false and is
- * never auto-resumed by this loop.
- *
- * Idle-stop timer (task 784): an armed idle theme with no work for
- * idleStopMinutes is stopped (enabled:false, notification, cycle event). A
- * TIMER stop is re-armed only by a manual task filing after the stop; a USER
- * stop never is. See processArmedIdleTheme / processStoppedIdleTheme.
- *
- * @param prisma - Prisma client / Prismaクライアント
- * @param idle - Themes currently in 'idle' status / アイドル状態のテーマ一覧
- * @param now - Decision time (injectable for tests) / 判定時刻
- * @returns true when this pass idle-stopped at least one theme. / この回でタイムアウト停止したテーマがあれば true
- */
-export async function processIdleThemesImpl(
-  prisma: PrismaClient,
-  idle: ThemeAutoRunState[],
-  now: Date = new Date(),
-): Promise<boolean> {
-  if (idle.length === 0) return false;
-  const idleStopMinutes = await getIdleStopMinutes();
-  let idleTimedOut = false;
-  for (const state of idle) {
-    try {
-      if (!state.enabled) {
-        await processStoppedIdleTheme(prisma, state, now);
-        continue;
-      }
-      if (await processArmedIdleTheme(prisma, state, idleStopMinutes, now)) {
-        idleTimedOut = true;
-      }
-    } catch (err) {
-      log.warn({ err, themeId: state.themeId }, '[ThemeAutoRunScheduler] idle auto-resume failed');
-    }
-  }
-  return idleTimedOut;
 }
 
 /**
