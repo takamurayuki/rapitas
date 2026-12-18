@@ -28,6 +28,17 @@ installWorkflowCliExecutorMocks();
 const recordExecutionOutcome = mock(() => Promise.resolve());
 mock.module('../self-learning/workflow-learning-recorder', () => ({ recordExecutionOutcome }));
 
+// Task 2015: observe which implementer handoffs the post-processing starts.
+const selfCheckHandoff = mock(async () => 'proceed' as const);
+const publishCiRepairFix = mock(async () => true);
+const entryPointHandoff = mock(async () => 'proceed' as const);
+mock.module('./implementer-handoff/handoff-defaults', () => ({
+  selfCheckHandoffDefault: selfCheckHandoff,
+  publishCiRepairFixDefault: publishCiRepairFix,
+  entryPointHandoffDefault: entryPointHandoff,
+  selfCheckFailClosedDefault: async () => {},
+}));
+
 const { executeCLIAgent } = await import('./workflow-cli-executor');
 
 const getOrCreateDevConfig = (): Promise<{ id: number }> => Promise.resolve({ id: 42 });
@@ -140,6 +151,45 @@ describe('executeCLIAgent — cleanup + AgentExecution completion flip', () => {
     const result = await run(researchTransition(), noopAdvance);
 
     expect(result.success).toBe(true);
+  });
+});
+
+// Task 2015: the production entry of the implementer branch in runPhaseEpilogue
+// and of the early return in runPostProcessing.
+describe('executeCLIAgent — implementer question pause', () => {
+  const handoffs = [selfCheckHandoff, publishCiRepairFix, entryPointHandoff];
+  beforeEach(() => {
+    resetWfMockState();
+    for (const handoff of handoffs) handoff.mockClear();
+  });
+
+  test('質問停止の実装段階は awaiting_question を返す', async () => {
+    wf.taskWorkflowState = { ...wf.taskWorkflowState!, workflowStatus: 'awaiting_question' };
+    const advance = mock(noopAdvance);
+
+    const result = await run(implementerTransition(), advance);
+
+    expect(result.success).toBe(true);
+    expect(result.status).toBe('awaiting_question');
+    expect(spies.taskUpdate).not.toHaveBeenCalled();
+    expect(advance).not.toHaveBeenCalled();
+  });
+
+  test('質問停止の実装段階は検証側の処理を始めない', async () => {
+    wf.taskWorkflowState = { ...wf.taskWorkflowState!, workflowStatus: 'awaiting_question' };
+
+    await run(implementerTransition(), noopAdvance);
+
+    for (const handoff of handoffs) expect(handoff).not.toHaveBeenCalled();
+  });
+
+  // Control: without the pause the same entry starts all three.
+  test('通常の実装完了は従来どおり引き継ぐ', async () => {
+    wf.taskWorkflowState = { ...wf.taskWorkflowState!, workflowStatus: 'plan_approved' };
+
+    await run(implementerTransition(), noopAdvance);
+
+    for (const handoff of handoffs) expect(handoff).toHaveBeenCalledWith(1);
   });
 });
 

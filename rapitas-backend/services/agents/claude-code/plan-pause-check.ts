@@ -7,7 +7,26 @@
  * the run itself (git-diff-checker.ts).
  */
 import { prisma } from '../../../config/database';
+import { readNoRepoChange } from '../../workflow/auto-run/parallel/no-repo-change';
 import { resolveReportVerdict } from '../../workflow/report-deliverable/report-declaration';
+
+/**
+ * Whether the task's latest plan declares that it changes no repository file.
+ * A failed read counts as no declaration, so the later checks still run.
+ */
+async function planDeclaresNoRepoChange(taskId: number): Promise<boolean> {
+  try {
+    // NOTE: Read the row directly — readWorkflowFile backfills legacy files, and
+    // a judgement must not write.
+    const plan = await prisma.workflowFile.findUnique({
+      where: { taskId_fileType: { taskId, fileType: 'plan' } },
+      select: { content: true },
+    });
+    return readNoRepoChange(plan?.content).exempt;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Judge a run that changed no code.
@@ -36,7 +55,9 @@ export async function isLegitimateNoCodePause(
       // workflow auto-advances to the next phase (lightweight: implement;
       // standard: plan). Without this a lightweight research run failed with
       // "Agent output a plan but no actual code changes were made".
-      t?.workflowStatus === 'research_done'
+      t?.workflowStatus === 'research_done' ||
+      // Task 2015: the run saved a question and stopped for the user's answer.
+      t?.workflowStatus === 'awaiting_question'
     ) {
       return true;
     }
@@ -47,6 +68,9 @@ export async function isLegitimateNoCodePause(
     // failure even though splitting was the correct outcome.
     const subtaskCount = await prisma.task.count({ where: { parentId: taskId } });
     if (subtaskCount > 0) return true;
+    // Task 2015: a plan declaring zero file changes owes no code. Deliberately
+    // not tied to a status: a re-run judges it after moving on to in_progress.
+    if (await planDeclaresNoRepoChange(taskId)) return true;
     // Task 1866: a declared report with a confirmed empty diff owes no code.
     return (await resolveReportVerdict(taskId, workDir)).kind === 'exempt';
   } catch {

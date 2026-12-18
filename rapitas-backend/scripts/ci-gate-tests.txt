@@ -579,3 +579,6 @@ services/scheduling/requirement-intake-theme-trigger.test.ts
 services/workflow/workflow-reconciler-companion.test.ts
 # Task 1989: a generated project's worktree gets the root lockfile and harness excludes.
 services/agents/orchestrator/git-operations/worktree/project-worktree-prepare.test.ts
+# Task 2015: a question pause or a declared no-change plan is not a failed implementation.
+services/agents/claude-code/plan-pause-check.test.ts
+services/workflow/workflow-cli-executor-epilogue.question-pause.test.ts
