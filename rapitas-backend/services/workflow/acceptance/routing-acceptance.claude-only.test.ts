@@ -14,6 +14,7 @@ import {
   juryCalls,
   mockCommitSideEffect,
   script,
+  seatOfPrompt,
 } from './routing-acceptance.test-helpers';
 import { readOutcome, runPostSave, seedVerifiedTask } from './routing-acceptance-flow.test-helpers';
 import { failExecutorAndFallback } from './routing-acceptance-executor.test-helpers';
@@ -26,6 +27,8 @@ const { runVerifyPostSaveAutomation } =
 const { __resetCooldowns, listActiveCooldowns } = await import('../../ai/provider-cooldown');
 const { resetJurorHealth } = await import('../../agents/verification/juror-call');
 const { invalidateModelDiscoveryCache } = await import('../../ai/model-discovery');
+const { buildSeatPrompt } =
+  await import('../../agents/verification/viewpoint-shadow/viewpoint-shadow-prompt');
 
 const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 
@@ -48,6 +51,14 @@ const seed = (executor: string, verifier = 'claude-opus-5-5') =>
   seedVerifiedTask(db, { executorModels: [executor], verifierModel: verifier });
 
 describe('パターン1 Claude だけ', () => {
+  // The viewpoint shadow resends the whole production prompt, so it carries the
+  // reviewer's opening line without being a jury seat.
+  test('影実行の席の本文は陪審の席に数えない', () => {
+    const base = 'あなたはシニアコードレビュアーです';
+    expect(seatOfPrompt(base)).toBe('reviewer');
+    expect(seatOfPrompt(buildSeatPrompt(base, 'logic', ['AC1']))).toBe('other');
+  });
+
   test('ケース1 通常完了: sonnet で実装 → opus で検証 → opus／sonnet が合格 → completed', async () => {
     const taskId = await seed('claude-sonnet-5-5');
     const result = await runPostSave(runVerifyPostSaveAutomation, db, taskId);
