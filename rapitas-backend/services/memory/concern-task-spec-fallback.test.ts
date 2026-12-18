@@ -115,6 +115,35 @@ describe('failing-test concerns — path in the completion criteria', () => {
       expect(text).toContain(word);
     }
   });
+
+  // The verifier judges acceptanceCriteria, so the ban in constraints alone is not enough.
+  // One element must carry every word: spread across criteria it would not be one rule.
+  test.each(
+    FAILING.flatMap((source) =>
+      ['foo/bar.test.ts:42', null, '', '   '].map((loc) => [source, loc] as const),
+    ),
+  )(
+    '%s: the completion criteria forbid passing by weakening the test (location %p)',
+    (source, location) => {
+      const bans = specForConcernSource(source, location)!.acceptanceCriteria.filter((c) =>
+        c.includes('テストを弱めて通さない'),
+      );
+      expect(bans).toHaveLength(1);
+      for (const word of [
+        'skip',
+        '除外',
+        '期待値の削除',
+        '上限時間の延長だけ',
+        'テスト側が古い場合だけ',
+      ]) {
+        expect(bans[0]).toContain(word);
+      }
+    },
+  );
+
+  test('the weakening ban is added to failing-test origins only', () => {
+    expect(criteriaOf('agent', 'foo/bar.test.ts:42')).not.toContain('テストを弱めて通さない');
+  });
 });
 
 describe('failing-test concerns — the intake judges find nothing missing', () => {
