@@ -184,6 +184,9 @@ function Wired() {
   );
 }
 
+/** The whole success line: the translation key (identity translator) followed by the URL. */
+const CREATED_LINE = 'repositoryCreatedhttps://github.com/me/app';
+
 const respond = (repository?: Record<string, unknown>) =>
   vi.spyOn(globalThis, 'fetch').mockImplementation(
     async () =>
@@ -221,12 +224,12 @@ describe('ResultPhase private repository option', () => {
     render(<Wired />);
     await click(choice());
     await click(createButton());
-    expect(screen.getByText(/github\.com\/me\/app/)).toBeTruthy();
+    expect(screen.getByText(CREATED_LINE)).toBeTruthy();
 
     await click(screen.getByRole('button', { name: 'createAnother' }));
 
     expect((choice() as HTMLInputElement).checked).toBe(false);
-    expect(screen.queryByText(/github\.com\/me\/app/)).toBeNull();
+    expect(screen.queryByText(CREATED_LINE)).toBeNull();
   });
 
   it.each([
@@ -308,6 +311,6 @@ describe('ResultPhase private repository option', () => {
       repositoryResult: { status: 'created', url: 'https://github.com/me/app' },
     };
     rerender(<ClaudeMdGeneratorPage />);
-    expect(screen.getByText(/github\.com\/me\/app/)).toBeTruthy();
+    expect(screen.getByText(CREATED_LINE)).toBeTruthy();
   });
 });
