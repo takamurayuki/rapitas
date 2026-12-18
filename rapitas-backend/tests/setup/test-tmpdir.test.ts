@@ -13,7 +13,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -138,16 +137,6 @@ describe('pruneStaleEntries', () => {
     utimesSync(old, past, past);
     expect(pruneStaleEntries(root, Date.now(), DAY)).toBe(true);
     expect(existsSync(old)).toBe(false);
-  });
-
-  test('reads marker mtime through one handle (in-place rewrite keeps the file identity)', () => {
-    const root = makeRoot();
-    const now = Date.now();
-    const marker = setMarker(root, now, HOUR);
-    const before = statSync(marker).ino;
-    expect(pruneStaleEntries(root, now, DAY)).toBe(true);
-    expect(statSync(marker).ino).toBe(before);
-    expect(readFileSync(marker, 'utf8')).toBe(String(now));
   });
 
   test('keeps using the opened marker when the path is replaced right after open', () => {

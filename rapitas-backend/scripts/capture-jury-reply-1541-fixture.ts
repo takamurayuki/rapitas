@@ -43,7 +43,7 @@ export function writeFileAtomic(
   // to someone else (a planted file or symlink) and must be left alone.
   let created = false;
   try {
-    const fd = openSync(tmp, 'wx');
+    const fd = openSync(tmp, 'wx', 0o600);
     created = true;
     try {
       writeFileSync(fd, content);

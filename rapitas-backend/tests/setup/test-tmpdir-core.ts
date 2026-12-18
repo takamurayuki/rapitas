@@ -12,6 +12,7 @@
  */
 import {
   closeSync,
+  constants,
   fstatSync,
   ftruncateSync,
   mkdirSync,
@@ -75,16 +76,12 @@ export function pruneStaleEntries(
 ): boolean {
   const marker = join(root, PRUNE_MARKER);
   // One handle covers the freshness check and the later rewrite, so the path is resolved once.
-  // A just-created marker is empty, which means "never pruned". Append-mode handles cannot
-  // be truncated on Windows (EPERM), so existing markers open as 'r+' and new ones as 'wx'.
+  // O_CREAT without O_EXCL opens or creates in a single call (no open-then-create fallback), and
+  // a just-created marker is empty, which means "never pruned". Not O_APPEND: Windows cannot
+  // truncate an append handle (EPERM). Mode 0600 keeps the marker private in a shared temp dir.
   let fd: number | undefined;
   try {
-    try {
-      fd = openSync(marker, 'r+');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      fd = openSync(marker, 'wx');
-    }
+    fd = openSync(marker, constants.O_RDWR | constants.O_CREAT, 0o600);
     afterOpen?.();
     const st = fstatSync(fd);
     if (st.size > 0 && now - st.mtimeMs < PRUNE_INTERVAL_MS) {
