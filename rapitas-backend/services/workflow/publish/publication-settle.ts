@@ -23,6 +23,7 @@ import {
 } from '../verify-settle-artifact-recovery';
 import { holdPublishWait, publicationStateAfter } from '../github-outage/publish-wait';
 import { publicationFailureMetadata } from './publication-failure-metadata';
+import { beginNoChangeClosure, closeConcernsForNoChangeTask } from '../../memory/concern-no-change';
 import type { PublishBinding } from './workflow-auto-commit-binding';
 import type { AutoCommitPRResult } from './workflow-auto-commit-types';
 import type { OverridePublisher } from './override-publisher';
@@ -216,22 +217,29 @@ export async function settlePublication(p: {
   if (!(await verifierConfirmedForCompletion(taskId, 'override_publish'))) {
     return 'verifier_unconfirmed';
   }
-  const completed = await prisma.task
-    .updateMany({
-      where: { id: taskId, workflowStatus: 'verify_done' },
-      data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
-    })
-    .catch(() => ({ count: 0 }));
-  if (completed.count === 0) return 'already_moved';
-  await recordTransition({
-    taskId,
-    fromStatus: 'verify_done',
-    toStatus: 'completed',
-    actor: 'system',
-    cause,
-    phase: 'verify',
-    metadata,
-  }).catch(() => {});
+  // Announced before the write so a promotion cycle waits for the concern closure.
+  const release = noChange ? beginNoChangeClosure() : undefined;
+  try {
+    const completed = await prisma.task
+      .updateMany({
+        where: { id: taskId, workflowStatus: 'verify_done' },
+        data: { status: 'done', workflowStatus: 'completed', completedAt: new Date() },
+      })
+      .catch(() => ({ count: 0 }));
+    if (completed.count === 0) return 'already_moved';
+    await recordTransition({
+      taskId,
+      fromStatus: 'verify_done',
+      toStatus: 'completed',
+      actor: 'system',
+      cause,
+      phase: 'verify',
+      metadata,
+    }).catch(() => {});
+    if (noChange) await closeConcernsForNoChangeTask(prisma, taskId);
+  } finally {
+    release?.();
+  }
   log.info({ taskId, cause }, '[review-hold] Overridden review published and completed');
   return 'completed';
 }

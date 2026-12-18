@@ -12,6 +12,39 @@
  */
 import { prisma } from '../../config/database';
 
+/** Shortest title that carries enough signal to be judged a near-duplicate. */
+const NEARDUP_MIN_TITLE_LEN = 6;
+
+/**
+ * Near-duplicate threshold (character-bigram Jaccard) of the concern backlog,
+ * shared by the filing gate and the promotion check. 0.45 catches clones
+ * (≥0.49) without touching distinct facets of one theme.
+ */
+export const CONCERN_NEARDUP_JACCARD = (() => {
+  const v = parseFloat(process.env.RAPITAS_CONCERN_NEARDUP_JACCARD ?? '0.45');
+  return Number.isFinite(v) && v > 0 && v <= 1 ? v : 0.45;
+})();
+
+/**
+ * Whether a candidate is a near-duplicate of an existing entry.
+ *
+ * @param candidate - New or unpromoted entry. / 判定する側
+ * @param existing - Entry it is compared against. / 比較先の既存行
+ * @param threshold - Min bigram-Jaccard (inclusive). / 最小Jaccard（以上）
+ * @returns True when the titles nearly match and the details are related. / 近重複なら true
+ */
+export function isNearDuplicate(
+  candidate: { title: string; detail?: string },
+  existing: { title: string; content?: string },
+  threshold: number,
+): boolean {
+  if (candidate.title.trim().length < NEARDUP_MIN_TITLE_LEN) return false;
+  return (
+    bigramJaccard(candidate.title, existing.title) >= threshold &&
+    isContentRelated(candidate.detail, existing.content)
+  );
+}
+
 /** Longest common substring length between two strings (small inputs only). */
 export function lcsLen(a: string, b: string): number {
   if (!a || !b) return 0;
@@ -74,7 +107,8 @@ export async function findNearDuplicate(
   opts: Pick<SaturationOptions, 'sourceType' | 'openConcernOnly' | 'newDetail'>,
   threshold: number,
 ): Promise<number | null> {
-  if (title.trim().length < 6) return null;
+  // Skip the query altogether for a title isNearDuplicate would never match.
+  if (title.trim().length < NEARDUP_MIN_TITLE_LEN) return null;
   const where: { sourceType: string; sourceId?: string; forgettingStage?: string } = {
     sourceType: opts.sourceType,
   };
@@ -86,8 +120,7 @@ export async function findNearDuplicate(
     .findMany({ where, select: { id: true, title: true, content: true }, take: 600 })
     .catch(() => [] as { id: number; title: string; content?: string }[]);
   for (const e of rows) {
-    if (bigramJaccard(title, e.title) >= threshold && isContentRelated(opts.newDetail, e.content))
-      return e.id;
+    if (isNearDuplicate({ title, detail: opts.newDetail }, e, threshold)) return e.id;
   }
   return null;
 }

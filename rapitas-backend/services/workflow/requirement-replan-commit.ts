@@ -71,15 +71,29 @@ export async function completeReviewedTask(
 ): Promise<{ committed: boolean; reason: string }> {
   if (receipt.review.verdict.kind !== 'no_mismatch')
     return { committed: false, reason: 'review_not_passing' };
-  const result = await commitReviewedDecision(
-    db,
-    receipt.taskId,
-    receipt.evaluatedUpdatedAt,
-    receipt.review,
-    { ...completion, executionId: receipt.executionId },
-  );
-  if (result.committed) onTaskCompleted(receipt.taskId, 'workflow_verify', { recorded: true, db });
-  return result;
+  // Dynamic import: a static one would pull config/database into every importer of this module.
+  const noChange =
+    completion.cause === 'verify_no_change_confirmed'
+      ? await import('../memory/concern-no-change')
+      : null;
+  // Announced BEFORE the commit so a promotion cycle cannot slip between it and the closure.
+  const release = noChange?.beginNoChangeClosure();
+  try {
+    const result = await commitReviewedDecision(
+      db,
+      receipt.taskId,
+      receipt.evaluatedUpdatedAt,
+      receipt.review,
+      { ...completion, executionId: receipt.executionId },
+    );
+    if (result.committed) {
+      onTaskCompleted(receipt.taskId, 'workflow_verify', { recorded: true, db });
+      await noChange?.closeConcernsForNoChangeTask(db, receipt.taskId);
+    }
+    return result;
+  } finally {
+    release?.();
+  }
 }
 
 /** Read-only admission immediately before external work; final completion must recheck. */
