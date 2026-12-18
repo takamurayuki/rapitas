@@ -331,6 +331,18 @@ describe('ClaudeCodeAgent — private buildResolveAfterParse ラッパー（chec
     expect(created).toBe(true);
   });
 
+  test('checkPlanCreated: workflowStatus=awaiting_question → true', async () => {
+    findUniqueMock.mockClear();
+    findUniqueMock.mockImplementation(() =>
+      Promise.resolve({ workflowStatus: 'awaiting_question' }),
+    );
+    const run = await captureBuildResolveAfterParse(107);
+    run.buildResolveAfterParse(0, tmpdir(), Date.now(), () => {});
+
+    const created = await capturedResolverArgs!.checkPlanCreated!();
+    expect(created).toBe(true);
+  });
+
   test('checkPlanCreated: 他の workflowStatus かつ subtaskCount=0 → false', async () => {
     findUniqueMock.mockClear();
     countMock.mockClear();

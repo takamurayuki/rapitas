@@ -176,6 +176,10 @@ export async function runPostProcessing(params: {
     );
   }
 
+  // NOTE: Task 2015 — an implementer waiting for an answer is unfinished: no handoff,
+  // CI-repair publication or verifier, whatever the self-check setting says.
+  if (transition.role === 'implementer' && phaseStatus === 'awaiting_question') return;
+
   // NOTE: Task 1599 — in a CI-repair round the fix must be on the PR head BEFORE the
   // verifier starts, else it judges the stale failed head and bounces (1585). Placed
   // before the queue-owner return: the runner starts the verifier as soon as we return.
