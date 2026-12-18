@@ -3,13 +3,47 @@
 
 import { CheckCircle2, XCircle } from 'lucide-react';
 import type { SetupPhase } from '../_hooks/useWizard';
+import type { RepositoryResult } from '../_hooks/useThemeSetup';
 
 interface ResultSetupStatusProps {
   t: (key: string) => string;
   setupPhase: SetupPhase;
   createdThemePath: string | null;
   setupError: string | null;
+  repositoryResult?: RepositoryResult | null;
   onResetSetup: () => void;
+}
+
+// NOTE: The backend's `reason` is Japanese prose, so the screen translates the code instead.
+const REASON_KEYS = {
+  name_exists: 'repositoryExists',
+  invalid_name: 'repositoryReasonInvalidName',
+  gh_unavailable: 'repositoryReasonGhUnavailable',
+  gh_unauthenticated: 'repositoryReasonGhUnauthenticated',
+  lookup_failed: 'repositoryReasonLookupFailed',
+  create_failed: 'repositoryReasonCreateFailed',
+  push_failed: 'repositoryReasonPushFailed',
+  url_save_failed: 'repositoryReasonUrlSaveFailed',
+} as const;
+
+/** One line telling what happened to the private repository. */
+function RepositoryLine({ t, result }: { t: (key: string) => string; result: RepositoryResult }) {
+  let color = 'var(--green)';
+  let text: string;
+  if (result.status === 'created') {
+    text = `${t('repositoryCreated')}${result.url}`;
+  } else {
+    const reason = `${t(REASON_KEYS[result.code])}${result.detail ? ` (${result.detail})` : ''}`;
+    color = result.status === 'exists' ? 'var(--amber)' : 'var(--red)';
+    if (result.status === 'exists') text = reason;
+    else if (result.status === 'failed') text = `${t('repositoryFailed')}${reason}`;
+    else text = `${reason}${t('repositoryLeftover')}`;
+  }
+  return (
+    <p style={{ color, fontSize: 13, lineHeight: 1.6, marginBottom: 12, overflowWrap: 'anywhere' }}>
+      {text}
+    </p>
+  );
 }
 
 /**
@@ -23,6 +57,7 @@ export function ResultSetupStatus({
   setupPhase,
   createdThemePath,
   setupError,
+  repositoryResult,
   onResetSetup,
 }: ResultSetupStatusProps) {
   return (
@@ -67,13 +102,16 @@ export function ResultSetupStatus({
               {createdThemePath}
             </div>
           )}
-          <button
-            className="btn btn-outline"
-            onClick={onResetSetup}
-            style={{ fontSize: 12, padding: '8px 16px' }}
-          >
-            {t('createAnother')}
-          </button>
+          {repositoryResult && <RepositoryLine t={t} result={repositoryResult} />}
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              className="btn btn-outline"
+              onClick={onResetSetup}
+              style={{ fontSize: 12, padding: '8px 16px' }}
+            >
+              {t('createAnother')}
+            </button>
+          </div>
         </div>
       )}
 

@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import type { AppProposal, GenerateResult } from '../_types/types';
 import type { SetupPhase } from '../_hooks/useWizard';
+import type { RepositoryResult } from '../_hooks/useThemeSetup';
 import { GLOBAL_CSS } from '../_utils/styles';
 import { AGENT_TARGETS } from '../_utils/constants';
 import { GenerationHistory } from './generation-history';
@@ -31,8 +32,10 @@ interface ResultPhaseProps {
   onSetBasePath: (v: string) => void;
   createdThemePath: string | null;
   setupError: string | null;
+  /** Outcome of the private repository step; null when it was not chosen. / リポジトリ作成の結果 */
+  repositoryResult?: RepositoryResult | null;
   onRestart: () => void;
-  onCreateTheme: () => void;
+  onCreateTheme: (createRepository: boolean) => void;
   onResetSetup: () => void;
   /** Packages generated this session, oldest first. / 今回の生成履歴 */
   history?: readonly GenerationEntry[];
@@ -61,6 +64,7 @@ export function ResultPhase({
   onSetBasePath,
   createdThemePath,
   setupError,
+  repositoryResult,
   onRestart,
   onCreateTheme,
   onResetSetup,
@@ -151,6 +155,7 @@ export function ResultPhase({
           onSetBasePath={onSetBasePath}
           createdThemePath={createdThemePath}
           setupError={setupError}
+          repositoryResult={repositoryResult}
           onCreateTheme={onCreateTheme}
           onResetSetup={onResetSetup}
         />

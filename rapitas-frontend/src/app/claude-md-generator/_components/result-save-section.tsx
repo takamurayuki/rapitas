@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import type { GenerateResult } from '../_types/types';
 import type { SetupPhase } from '../_hooks/useWizard';
+import type { RepositoryResult } from '../_hooks/useThemeSetup';
 import { AGENT_TARGETS } from '../_utils/constants';
 import { SetupTargetFields } from './setup-target-fields';
 import { ResultSetupStatus } from './result-setup-status';
@@ -23,13 +24,14 @@ interface ResultSaveSectionProps {
   onSetBasePath: (v: string) => void;
   createdThemePath: string | null;
   setupError: string | null;
-  onCreateTheme: () => void;
+  repositoryResult?: RepositoryResult | null;
+  onCreateTheme: (createRepository: boolean) => void;
   onResetSetup: () => void;
 }
 
 /**
- * Theme-creation (save) section: target agent, output fields, the degraded
- * acknowledgement and the create button, or the progress/result states.
+ * Theme-creation (save) section: target agent, output fields, the private repository choice, the
+ * degraded acknowledgement and the create button, or the progress/result states.
  *
  * @param props - ResultSaveSectionProps / ResultSaveSectionProps参照
  */
@@ -46,11 +48,14 @@ export function ResultSaveSection({
   onSetBasePath,
   createdThemePath,
   setupError,
+  repositoryResult,
   onCreateTheme,
   onResetSetup,
 }: ResultSaveSectionProps) {
   /** Explicit consent to scaffold a template-only (degraded) package. */
   const [degradedAck, setDegradedAck] = useState(false);
+  // An outward-facing action: off by default and cleared after every run, never persisted.
+  const [createRepository, setCreateRepository] = useState(false);
 
   return (
     <div
@@ -132,6 +137,28 @@ export function ResultSaveSection({
             onSetBasePath={onSetBasePath}
           />
 
+          <label
+            htmlFor="create-repository"
+            style={{
+              display: 'flex',
+              gap: 8,
+              alignItems: 'flex-start',
+              fontSize: 13,
+              lineHeight: 1.6,
+              marginBottom: 12,
+            }}
+          >
+            <input
+              id="create-repository"
+              type="checkbox"
+              checked={createRepository}
+              onChange={(e) => setCreateRepository(e.target.checked)}
+              aria-labelledby="create-repository-text"
+              style={{ marginTop: 3 }}
+            />
+            <span id="create-repository-text">{t('createRepositoryLabel')}</span>
+          </label>
+
           {/* NOTE: A degraded result is a template scaffold whose every
               figure is invented. Scaffolding it creates a real project whose
               docs then become the source of auto-filed implementation tasks,
@@ -159,21 +186,26 @@ export function ResultSaveSection({
               <span id="degraded-ack-text">{t('degradedAck')}</span>
             </label>
           )}
-          <button
-            className="btn btn-p"
-            onClick={onCreateTheme}
-            disabled={!!result?.degraded && !degradedAck}
-            title={result?.degraded && !degradedAck ? t('degradedBlocked') : undefined}
-            style={{
-              background: 'var(--green)',
-              fontSize: 14,
-              padding: '12px 24px',
-              opacity: result?.degraded && !degradedAck ? 0.5 : undefined,
-              cursor: result?.degraded && !degradedAck ? 'not-allowed' : undefined,
-            }}
-          >
-            {t('createTheme')}
-          </button>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              className="btn btn-p"
+              onClick={() => {
+                onCreateTheme(createRepository);
+                setCreateRepository(false);
+              }}
+              disabled={!!result?.degraded && !degradedAck}
+              title={result?.degraded && !degradedAck ? t('degradedBlocked') : undefined}
+              style={{
+                background: 'var(--green)',
+                fontSize: 14,
+                padding: '12px 24px',
+                opacity: result?.degraded && !degradedAck ? 0.5 : undefined,
+                cursor: result?.degraded && !degradedAck ? 'not-allowed' : undefined,
+              }}
+            >
+              {t('createTheme')}
+            </button>
+          </div>
         </>
       )}
 
@@ -182,6 +214,7 @@ export function ResultSaveSection({
         setupPhase={setupPhase}
         createdThemePath={createdThemePath}
         setupError={setupError}
+        repositoryResult={repositoryResult}
         onResetSetup={onResetSetup}
       />
     </div>

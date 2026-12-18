@@ -71,6 +71,23 @@ describe('setupTheme', () => {
     timeout.mockRestore();
   });
 
+  it('選んだときだけ上限を延ばす', async () => {
+    const timeout = spyOn(AbortSignal, 'timeout');
+    const off = backend({ success: true });
+    await run({ ...forwarded, createRepository: false }, off);
+    expect(off.mock.calls[0]![1].body).toBe(JSON.stringify(forwarded));
+    expect(timeout).toHaveBeenLastCalledWith(30_000);
+
+    const on = backend({ success: true });
+    await run({ ...forwarded, createRepository: true }, on);
+    const init = on.mock.calls[0]![1] as RequestInit & { timeout?: boolean };
+    expect(init.body).toBe(JSON.stringify({ ...forwarded, createRepository: true }));
+    expect(timeout).toHaveBeenLastCalledWith(630_000);
+    // Bun's own fetch deadline (about 5 minutes) would fire before the signal does.
+    expect(init.timeout).toBe(false);
+    timeout.mockRestore();
+  });
+
   it('returns the backend body unchanged on success', async () => {
     const data = { success: true, projectPath: 'D:/work/x', theme: { id: 9 } };
 

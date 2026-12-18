@@ -160,6 +160,7 @@ export default function ClaudeMdGeneratorPage() {
         onSetBasePath={w.setBasePath}
         createdThemePath={w.createdThemePath}
         setupError={w.setupError}
+        repositoryResult={w.repositoryResult}
         onRestart={w.handleRestart}
         onCreateTheme={w.handleCreateTheme}
         onResetSetup={w.handleResetSetup}

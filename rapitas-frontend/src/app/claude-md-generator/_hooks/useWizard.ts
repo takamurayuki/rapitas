@@ -242,6 +242,7 @@ export function useWizard() {
     setBasePath: setup.setBasePath,
     createdThemePath: setup.createdThemePath,
     setupError: setup.setupError,
+    repositoryResult: setup.repositoryResult,
     topRef,
     dynamicSubs,
     dynamicElements,
@@ -259,7 +260,8 @@ export function useWizard() {
     handlePlatformGenerate,
     handleRegenerateProposals,
     handleGenerateClaudeMd: spec.handleGenerateClaudeMd,
-    handleCreateTheme: () => setup.createTheme(pickedProp, spec.result),
+    handleCreateTheme: (createRepository?: boolean) =>
+      setup.createTheme(pickedProp, spec.result, createRepository),
     handleRestart,
     handleResetSetup: setup.resetSetup,
     toggleSub,
