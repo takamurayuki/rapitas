@@ -100,7 +100,8 @@ export function realizedReward(status: string, hadTrouble: boolean): number {
 /**
  * Measure recent realized rewards per arm for a theme, attributing each
  * terminal auto-created task back to its origin:
- *  - concern-promoted: KnowledgeEntry(sourceType='concern', sourceId='task_<id>')
+ *  - concern-promoted: KnowledgeEntry(sourceType='concern', sourceId='task_<id>'),
+ *    or tag `no-change-origin:<id>` once closed as "no change needed"
  *  - idea-promoted:    KnowledgeEntry(sourceType='idea_box', sourceId='used_task_<id>')
  * Unattributable tasks (manual, or created before this feature) are ignored.
  * Best-effort: DB errors return empty stats (bandit then explores both arms).
@@ -131,8 +132,14 @@ export async function getBacklogArmStats(
     const ids = recent.map((t) => t.id);
     const [concernRows, ideaRows, troubleRows] = await Promise.all([
       prisma.knowledgeEntry.findMany({
-        where: { sourceType: 'concern', sourceId: { in: ids.map((id) => `task_${id}`) } },
-        select: { sourceId: true },
+        where: {
+          sourceType: 'concern',
+          OR: [
+            { sourceId: { in: ids.map((id) => `task_${id}`) } },
+            ...ids.map((id) => ({ tags: { contains: `"no-change-origin:${id}"` } })),
+          ],
+        },
+        select: { sourceId: true, tags: true },
       }),
       prisma.knowledgeEntry.findMany({
         where: { sourceType: 'idea_box', sourceId: { in: ids.map((id) => `used_task_${id}`) } },
@@ -144,9 +151,10 @@ export async function getBacklogArmStats(
         distinct: ['taskId'],
       }),
     ]);
-    const concernTaskIds = new Set(
-      concernRows.map((r) => parseInt((r.sourceId ?? '').replace('task_', ''), 10)),
-    );
+    const concernTaskIds = new Set([
+      ...concernRows.map((r) => parseInt((r.sourceId ?? '').replace('task_', ''), 10)),
+      ...ids.filter((id) => concernRows.some((r) => r.tags?.includes(`"no-change-origin:${id}"`))),
+    ]);
     const ideaTaskIds = new Set(
       ideaRows.map((r) => parseInt((r.sourceId ?? '').replace('used_task_', ''), 10)),
     );

@@ -10,7 +10,7 @@ import { createHash } from 'crypto';
 import { prisma } from '../../config/database';
 import { createLogger } from '../../config/logger';
 import { sanitizeMarkdownContent } from '../../utils/common/mojibake-detector';
-import { findSaturatedTheme, findNearDuplicate } from './theme-saturation';
+import { findSaturatedTheme, findNearDuplicate, CONCERN_NEARDUP_JACCARD } from './theme-saturation';
 import { resolveTaskThemeId, resolveDefaultThemeId } from './theme-resolution';
 import { resolveFiling } from './concern-recurrence-policy';
 import { checkConcernStillRelevant } from './concern-relevance-check';
@@ -21,15 +21,6 @@ import {
   type SubmitConcernInput,
   type ConcernFilingResult,
 } from './concern-backlog-types';
-
-// Near-duplicate gate threshold (character-bigram Jaccard). Mirrors the idea box:
-// rejects an almost-identical OPEN concern re-file (e.g. the gen/Prettier-drift
-// concern filed twice) that the substring saturation gate misses when only 1-2
-// copies exist. 0.45 catches clones (≥0.49) without touching distinct facets.
-const CONCERN_NEARDUP_JACCARD = (() => {
-  const v = parseFloat(process.env.RAPITAS_CONCERN_NEARDUP_JACCARD ?? '0.45');
-  return Number.isFinite(v) && v > 0 && v <= 1 ? v : 0.45;
-})();
 
 // Theme-saturation additionally requires this whole-title bigram similarity so
 // a single short shared token (e.g. "Codex") can no longer anchor an
