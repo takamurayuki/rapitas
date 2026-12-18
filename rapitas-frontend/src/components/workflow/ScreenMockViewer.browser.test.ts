@@ -8,7 +8,8 @@
  * suite FAILS with the reason; the only opt-outs are RAPITAS_SKIP_BROWSER_TESTS=1 and GitHub Actions (no Chromium there), which show the
  * tests as skipped (not passed).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { appendFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -137,8 +138,30 @@ async function prepareBrowser(steps: BrowserSteps): Promise<{ browser: Browser; 
 
 // NOTE: the GitHub 'Check Frontend' job installs only frontend deps (no backend playwright-core, no
 // Chromium), so the real-browser suite is shown as skipped there. Locally it still fails when unavailable.
-const SKIP_BROWSER =
-  process.env.RAPITAS_SKIP_BROWSER_TESTS === '1' || process.env.GITHUB_ACTIONS === 'true';
+/**
+ * Decides whether the real-browser suite is skipped in the given environment.
+ *
+ * @param env - Environment variables to judge / 判定する環境変数
+ * @returns true when the suite must be skipped / スキップする場合は true
+ */
+function shouldSkipBrowser(env: Record<string, string | undefined>): boolean {
+  return env.RAPITAS_SKIP_BROWSER_TESTS === '1' || env.GITHUB_ACTIONS === 'true';
+}
+
+/**
+ * Prepares the browser unless the environment opts out of the real-browser suite.
+ *
+ * @param env - Environment variables to judge / 判定する環境変数
+ * @param steps - Loader and bundler / 読み込みとバンドルの手順
+ * @returns null when skipped, else the prepared browser and bundle / スキップ時は null
+ * @throws {Error} when not skipped and a step fails / スキップせず手順が失敗した場合
+ */
+async function prepareUnlessSkipped(
+  env: Record<string, string | undefined>,
+  steps: BrowserSteps,
+): Promise<{ browser: Browser; bundle: string } | null> {
+  return shouldSkipBrowser(env) ? null : prepareBrowser(steps);
+}
 
 describe('prepareBrowser failure table', () => {
   const ok = { chromium: { launch: async () => ({ close: async () => undefined }) } };
@@ -182,13 +205,56 @@ describe('prepareBrowser failure table', () => {
   });
 });
 
-beforeAll(async () => {
-  if (SKIP_BROWSER) return;
-  const prepared = await prepareBrowser({
-    loadPlaywright: () =>
-      req(path.resolve(SRC, '../../rapitas-backend/node_modules/playwright-core')),
-    build: buildBundle,
+describe('browser skip branch', () => {
+  const unloadable = () => ({
+    loadPlaywright: vi.fn((): ReturnType<BrowserSteps['loadPlaywright']> => {
+      throw new Error('Cannot find module');
+    }),
+    build: async () => '',
   });
+
+  it('skips without preparing the browser when GITHUB_ACTIONS is true', async () => {
+    const steps = unloadable();
+    await expect(prepareUnlessSkipped({ GITHUB_ACTIONS: 'true' }, steps)).resolves.toBeNull();
+    expect(steps.loadPlaywright).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'unset', env: {} },
+    { label: 'empty', env: { GITHUB_ACTIONS: '' } },
+    { label: 'false', env: { GITHUB_ACTIONS: 'false' } },
+    { label: 'TRUE', env: { GITHUB_ACTIONS: 'TRUE' } },
+  ])('fails instead of skipping when GITHUB_ACTIONS is $label', async ({ env }) => {
+    await expect(prepareUnlessSkipped(env, unloadable())).rejects.toThrow(
+      'playwright-core could not be loaded',
+    );
+  });
+});
+
+/** Stand-in steps for ScreenMockViewer.browser-entry.test: records the launch, opens no page. */
+function probeSteps(marker: string): BrowserSteps {
+  const launch = async () => {
+    appendFileSync(marker, 'launched');
+    return {
+      newPage: async () => Promise.reject(new Error('entry probe has no page')),
+      close: async () => undefined,
+    };
+  };
+  return { loadPlaywright: () => ({ chromium: { launch } }), build: async () => '' };
+}
+
+beforeAll(async () => {
+  // NOTE: the probe variable is set only by the entry test's child run, to observe this hook.
+  const marker = process.env.RAPITAS_BROWSER_ENTRY_PROBE;
+  const steps: BrowserSteps = marker
+    ? probeSteps(marker)
+    : {
+        loadPlaywright: () =>
+          req(path.resolve(SRC, '../../rapitas-backend/node_modules/playwright-core')),
+        build: buildBundle,
+      };
+  const prepared = await prepareUnlessSkipped(process.env, steps);
+  if (!prepared) return;
   browser = prepared.browser;
   bundle = prepared.bundle;
 }, 120_000);
@@ -210,7 +276,7 @@ async function openPage(): Promise<Page> {
   return page;
 }
 
-describe.skipIf(SKIP_BROWSER)('ScreenMockViewer in a real browser', () => {
+describe.skipIf(shouldSkipBrowser(process.env))('ScreenMockViewer in a real browser', () => {
   // NOTE: Replaces the test of Escape returning to the three-up list, which was removed
   // (user request, 2026-12-17): there is one frame, and Escape leaves it in place.
   it('shows one frame, and Escape after clicking the mock leaves the viewer in place', async () => {
