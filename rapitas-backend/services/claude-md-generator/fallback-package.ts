@@ -7,6 +7,7 @@
  * one-paragraph proposal.
  */
 
+import { renderCommandsSection, renderGitPolicySection } from './claude-md-fixed-sections';
 import type { ClaudeMdRequest, GenerateResult } from './document-package-prompt';
 
 // NOTE: This package carries no more information than the original idea. On
@@ -190,13 +191,7 @@ NEXT_PUBLIC_APP_NAME=${proposal.name}
 **コンセプト**: ${proposal.concept}
 **関連ドキュメント**: \`docs/requirements.md\`（要件定義） / \`docs/design.md\`（設計） / \`docs/adr/0001-architecture-decisions.md\`（技術選定記録）
 
-# Development Commands
-
-\`\`\`bash
-npm run dev    # 開発サーバー起動
-npm run build  # ビルド
-npm test       # テスト実行
-\`\`\`
+${renderCommandsSection([])}
 
 # Coding Rules
 
@@ -209,9 +204,7 @@ npm test       # テスト実行
 - ユニット: ユーティリティ・hooks（80%カバレッジ）
 - 結合: 主要コンポーネント / E2E: 重要ユーザーフロー
 
-# Git Policy
-
-- feat / fix / docs / refactor / test / chore（imperative mood・英語）
+${renderGitPolicySection()}
 
 # Claude Behavior
 
