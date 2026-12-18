@@ -160,10 +160,14 @@ export async function handleVerifyGateBlocked(params: {
     return {};
   }
 
-  const { attemptVerifyRepair } = await import('../../../../services/workflow/verify-self-repair');
-  const repair = await attemptVerifyRepair(taskId, 'verify_done', gateReason, savedContent).catch(
-    () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepair>>,
-  );
+  const { attemptVerifyRepairOrWithdraw } =
+    await import('../../../../services/workflow/no-change-shortcut/repair-or-withdraw');
+  const repair = await attemptVerifyRepairOrWithdraw(
+    taskId,
+    'verify_done',
+    gateReason,
+    savedContent,
+  ).catch(() => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepairOrWithdraw>>);
 
   if (repair.bounced && repair.newStatus) {
     // Compare-and-swap: performAutoCommitAndPR ran real git/lint/test

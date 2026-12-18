@@ -146,6 +146,16 @@ export async function attemptRequirementReplan(
       verdict: { kind: 'no_mismatch', reason: `review_inconclusive: ${result.verdict.reason}` },
     };
   }
+  // Task 2023: inside the "no change" shortcut a mismatch is not a replan — there is no
+  // planner output to revise, so the shortcut is withdrawn.
+  if (result.verdict.kind !== 'no_mismatch') {
+    const { readShortcutState } = await import('./no-change-shortcut/state');
+    if (await readShortcutState(db, taskId)) {
+      const { withdrawShortcut } = await import('./no-change-shortcut/withdraw');
+      if (await withdrawShortcut(taskId, 'replan_mismatch'))
+        return { committed: true, reason: 'no_change_shortcut_withdrawn' };
+    }
+  }
   if (result.verdict.kind === 'no_mismatch') {
     const fresh = await readSource();
     if (!fresh || fresh.updatedAt.getTime() !== source.updatedAt.getTime()) {

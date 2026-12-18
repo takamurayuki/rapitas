@@ -220,3 +220,8 @@ services/workflow/auto-run/idle-theme-resume.sqlite.test.ts
 # Task 2001: a "no change needed" outcome closes its concern (real SQLite via the jury harness).
 services/workflow/concern-no-change-completion.test.ts
 services/workflow/auto-run/backlog-promoter-no-change.test.ts
+services/workflow/no-change-shortcut/no-change-shortcut.entry.test.ts
+services/workflow/no-change-shortcut/no-change-shortcut.withdraw.test.ts
+services/workflow/no-change-shortcut/no-change-shortcut.completion.test.ts
+services/workflow/no-change-shortcut/no-change-shortcut.runner.test.ts
+services/workflow/no-change-shortcut/no-change-shortcut.faults.test.ts

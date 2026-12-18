@@ -35,6 +35,7 @@ import {
   settlePublication,
   type OverridePublication,
 } from './publish/publication-settle';
+import { withdrawIfWorktreeChanged } from './no-change-shortcut/completion';
 import { claimOverridePublish } from './publish/override/override-publish-claim';
 import type { OverridePublishClaimHandle } from './publish/override/override-publish-claim';
 import { waitForVerifierRunEnd } from './publish/override/verifier-run-end-wait';
@@ -99,6 +100,12 @@ async function publishClaimed(
   // Judged: the other completion paths may ask again.
   claim.setAwaitingVerifierRun(false);
   if (!confirmed) return 'verifier_unconfirmed';
+  // Task 2023: a "no change" verifier that left a change behind publishes nothing.
+  try {
+    if (await withdrawIfWorktreeChanged(taskId)) return 'already_moved';
+  } catch {
+    return reHoldOverride(taskId, ctx, '修正不要の近道の差分を確認できません');
+  }
 
   // NOTE: Injected, not imported — the implementations live in routes/, which
   // services must not import (services-must-not-import-routes).

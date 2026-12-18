@@ -10,7 +10,8 @@ import { createLogger } from '../../config/logger';
 import { escalateBlockedTask } from './blocked-task-escalation';
 import { writeBlockedTaskWithReason } from './blocked-task-write';
 import { recordTransition, type TransitionActor } from './transition-recorder';
-import { attemptVerifyRepair, type VerifyRepairGrounds } from './verify-self-repair';
+import { attemptVerifyRepairOrWithdraw } from './no-change-shortcut/repair-or-withdraw';
+import type { VerifyRepairGrounds } from './verify-self-repair';
 import {
   VERIFY_MANY_ROUNDS_REASON,
   VERIFY_ROUNDS_ANSWERED_CAUSE,
@@ -158,7 +159,7 @@ export async function applyVerifyRoundsAnswer(
         missGate: 'none',
         roundsAnswered: true,
       };
-      const result = await attemptVerifyRepair(
+      const result = await attemptVerifyRepairOrWithdraw(
         taskId,
         held.currentStatus,
         held.reason,

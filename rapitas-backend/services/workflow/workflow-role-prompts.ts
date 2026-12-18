@@ -27,7 +27,7 @@ import {
   buildGoalsAndConstraintsBlock,
   type RolePromptTask,
 } from './workflow-role-prompt-acceptance';
-import { RESEARCH_CRITERIA_REVIEW_EN, RESEARCH_CRITERIA_REVIEW_JA } from './criteria-review';
+import { RESEARCH_CLOSING_EN, RESEARCH_CLOSING_JA } from './no-change-shortcut/declaration-guide';
 import { VERIFY_CLAIM_GUIDANCE_JA, VERIFY_CLAIM_GUIDANCE_EN } from './workflow-verify-claim-prompt';
 
 export type * from './workflow-role-prompt-types'; // NOTE: moved out for the 300-line split
@@ -74,7 +74,7 @@ export function buildRoleTexts(
           '**重要**: 既存コードで修正が不要なら research.md に `## 結論: 修正不要` と根拠を記載してください。これはコード変更の要否の判断であり、タスク完了の証拠ではありません。未実施のテスト・運用確認・受入条件を明記し、通常の検証と必要な完了ゲートを維持してください。不要な実装や重複PRは作らず、既存成果の確認を後続作業として示してください。' +
           // Criteria before the plan (#1561): reviewed by whoever read the code.
           '\n\n' +
-          RESEARCH_CRITERIA_REVIEW_JA,
+          RESEARCH_CLOSING_JA,
       },
       planner: {
         researchHeader: '# リサーチャーの調査結果 (research.md)',
@@ -195,7 +195,7 @@ export function buildRoleTexts(
           'Formatting: keep headings in their template form (e.g. `## 影響範囲分析`) — never leave `[...]` placeholder notes in headings or body (a heading like `## 影響範囲: [list of affected files]` is invalid). Use 「類似機能」 as the similar-code section heading (not 「類似実装」).\n\n' +
           '**Important**: If existing code needs no change, include `## Conclusion: No change needed` with justification. This is a code-change assessment, not completion evidence. List outstanding tests, operational verification, and acceptance criteria; preserve normal verification and required completion gates. Avoid unnecessary implementation or duplicate PRs and identify verification of existing work as the next step.' +
           '\n\n' +
-          RESEARCH_CRITERIA_REVIEW_EN,
+          RESEARCH_CLOSING_EN,
       },
       planner: {
         researchHeader: '# Research Results (research.md)',

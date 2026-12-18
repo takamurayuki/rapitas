@@ -200,6 +200,12 @@ export async function settleHeldOrFailedAdvance(
     return true;
   }
 
+  // Task 2023: a failure inside the "no change" shortcut hands the task to the planner.
+  const { requeueShortcutFailure } = await import('./no-change-shortcut/withdraw');
+  const requeued = () => ctx.broadcast(item.id, item.taskId, 'execution_requeued', 'research_done');
+  const held = () => ctx.broadcast(item.id, item.taskId, 'execution_failed', currentStatus);
+  if (await requeueShortcutFailure(queue, item, currentStatus, requeued, held)) return true;
+
   // Surface WHY the phase failed. This used to be swallowed — only the
   // generic "Max retries (3) exceeded" surfaced — which hid root causes
   // like "role has no agent assigned" behind a silent retry loop.

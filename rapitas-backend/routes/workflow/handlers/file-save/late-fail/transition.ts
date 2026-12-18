@@ -136,9 +136,9 @@ export async function runLateFailTransition(
       await notifyHeld(taskId, '検証の基盤の問題でテストの成功件数を読めない');
       return {};
     }
-    const { attemptVerifyRepair } =
-      await import('../../../../../services/workflow/verify-self-repair');
-    const repair = await attemptVerifyRepair(taskId, fromStatus, summary, savedContent);
+    const { attemptVerifyRepairOrWithdraw } =
+      await import('../../../../../services/workflow/no-change-shortcut/repair-or-withdraw');
+    const repair = await attemptVerifyRepairOrWithdraw(taskId, fromStatus, summary, savedContent);
     if (repair.bounced && repair.newStatus) {
       await requeueLateFailRepair(taskId, repair.newStatus);
       return { newStatus: repair.newStatus };

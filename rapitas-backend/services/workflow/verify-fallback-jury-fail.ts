@@ -50,10 +50,10 @@ export async function applyFallbackFail(p: {
   // Same reason builder as the HTTP path (verify-adversarial-review.ts, task 1547).
   const { buildJuryRepairReasonForTask } = await import('./jury-repair-history');
   const reason = await buildJuryRepairReasonForTask(taskId, review);
-  const { attemptVerifyRepair } = await import('./verify-self-repair');
+  const { attemptVerifyRepairOrWithdraw } = await import('./no-change-shortcut/repair-or-withdraw');
   const { juryBounceGrounds } = await import('./repair-cause');
   // Grounds ride on the bounce row (see verify-adversarial-review.ts).
-  const repair = await attemptVerifyRepair(
+  const repair = await attemptVerifyRepairOrWithdraw(
     taskId,
     currentWfStatus,
     reason,
