@@ -10,7 +10,17 @@
  * minutes (Get-MpPerformanceReport, 2026-12-07). One fixed folder can be
  * excluded once instead.
  */
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 /** Marker whose mtime records the last prune, so a run of many files prunes once. */
@@ -54,19 +64,43 @@ export function applyTestTmpdir(env: Record<string, string | undefined>, root: s
  * @param root - Scratch root / 作り先
  * @param now - Current time in ms / 現在時刻
  * @param maxAgeMs - Age after which an entry is left over from a finished run / 残骸とみなす経過時間
+ * @param afterOpen - Test seam run right after the marker handle is opened / マーカーを開いた直後に呼ぶテスト用フック
  * @returns Whether a prune ran / 掃除を実行したか
  */
-export function pruneStaleEntries(root: string, now: number, maxAgeMs: number): boolean {
+export function pruneStaleEntries(
+  root: string,
+  now: number,
+  maxAgeMs: number,
+  afterOpen?: () => void,
+): boolean {
   const marker = join(root, PRUNE_MARKER);
+  // One handle covers the freshness check and the later rewrite, so the path is resolved once.
+  // A just-created marker is empty, which means "never pruned". Append-mode handles cannot
+  // be truncated on Windows (EPERM), so existing markers open as 'r+' and new ones as 'wx'.
+  let fd: number | undefined;
   try {
-    if (now - statSync(marker).mtimeMs < PRUNE_INTERVAL_MS) return false;
+    try {
+      fd = openSync(marker, 'r+');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      fd = openSync(marker, 'wx');
+    }
+    afterOpen?.();
+    const st = fstatSync(fd);
+    if (st.size > 0 && now - st.mtimeMs < PRUNE_INTERVAL_MS) {
+      closeSync(fd);
+      return false;
+    }
   } catch {
-    // No marker yet: prune now.
+    // Marker cannot be opened (or checked): prune now and skip the rewrite.
+    if (fd !== undefined) closeSync(fd);
+    fd = undefined;
   }
   let names: string[];
   try {
     names = readdirSync(root);
   } catch {
+    if (fd !== undefined) closeSync(fd);
     return false;
   }
   for (const name of names) {
@@ -79,10 +113,15 @@ export function pruneStaleEntries(root: string, now: number, maxAgeMs: number): 
       // Locked or already gone: leave it for the next prune.
     }
   }
-  try {
-    writeFileSync(marker, String(now));
-  } catch {
-    // Unwritable marker only means the next run prunes again.
+  if (fd !== undefined) {
+    try {
+      ftruncateSync(fd, 0);
+      writeSync(fd, String(now), 0);
+    } catch {
+      // Unwritable marker only means the next run prunes again.
+    } finally {
+      closeSync(fd);
+    }
   }
   return true;
 }
