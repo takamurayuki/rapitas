@@ -61,7 +61,12 @@ const updateMany = mock(async (_args: { where: { themeId: number } }) => ({ coun
 const prisma = { task: { count: async () => 0 }, themeAutoRun: { updateMany } } as never;
 /** The only write on this path: the conditional re-arm of a timer-stopped theme. */
 const rearm = {
-  where: { themeId: 7, enabled: false, status: 'idle', idleStoppedAt: { not: null } },
+  where: {
+    themeId: 7,
+    enabled: false,
+    status: 'idle',
+    idleStoppedAt: new Date('2026-11-01T01:00:00Z'),
+  },
   data: expect.objectContaining({ enabled: true, status: 'running' }),
 };
 const stopped = (idleStoppedAt: Date | null) =>

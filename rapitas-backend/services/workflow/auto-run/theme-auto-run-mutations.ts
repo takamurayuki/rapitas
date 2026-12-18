@@ -212,23 +212,25 @@ export async function stopAutoRun(themeId: number): Promise<ThemeAutoRunState> {
  * @param themeId - Theme ID / テーマID
  */
 export async function finalizeStop(themeId: number): Promise<void> {
-  await underRestartGate(themeId, () =>
-    prisma.themeAutoRun.updateMany({
+  // NOTE (task 1994): both writes share one gate section, so an idle resume cannot
+  // land between them while the row still looks like a timer stop.
+  await underRestartGate(themeId, async () => {
+    await prisma.themeAutoRun.updateMany({
       where: { themeId },
       data: { status: 'idle', enabled: false, currentTaskId: null },
-    }),
-  );
-  log.info(
-    { themeId },
-    `[ThemeAutoRunService] Finalized USER stop for theme ${themeId} (enabled=false)`,
-  );
-  // A USER stop is never auto re-armed: clear the idle-stop marker so it can
-  // never be mistaken for a timer stop (task 784).
-  await writeIdleTimerColumns(
-    themeId,
-    { idleSince: null, idleStoppedAt: null },
-    'user-stop idle-timer clear',
-  );
+    });
+    log.info(
+      { themeId },
+      `[ThemeAutoRunService] Finalized USER stop for theme ${themeId} (enabled=false)`,
+    );
+    // A USER stop is never auto re-armed: clear the idle-stop marker so it can
+    // never be mistaken for a timer stop (task 784).
+    await writeIdleTimerColumns(
+      themeId,
+      { idleSince: null, idleStoppedAt: null },
+      'user-stop idle-timer clear',
+    );
+  });
 }
 
 /**

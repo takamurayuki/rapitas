@@ -216,3 +216,4 @@ services/supervision/shadow/shadow-answer-recommendation.test.ts
 # Task 1957: every auto-filing path files goals/constraints/criteria (real SQLite via the jury harness).
 services/workflow/auto-run/auto-filing-spec-coverage.test.ts
 services/workflow/auto-merge-steps/conflict-resolved.sqlite.test.ts
+services/workflow/auto-run/idle-theme-resume.sqlite.test.ts

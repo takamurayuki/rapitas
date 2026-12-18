@@ -23,6 +23,7 @@ import {
   markSelfRefillSucceeded,
 } from './auto-run-idle-timer';
 import { judgeIdleTheme } from './auto-run-idle-stop';
+import { resumeIdleThemeIfUnchanged } from './idle-theme-resume';
 import { broadcastAutoRunUpdateImpl } from './auto-run-lifecycle';
 
 const log = createLogger('theme-auto-run-scheduler');
@@ -37,43 +38,20 @@ type ResumeCause =
   | 'question_answered'
   | 'eligible_at_expiry';
 
-/** The row each resume expects to still find; a user stop or pause breaks the match. */
-const EXPECTED_ROW = {
-  armed: { enabled: true, status: 'idle' },
-  timer_stopped: { enabled: false, status: 'idle', idleStoppedAt: { not: null } },
-} as const;
-
-/**
- * The only way this module starts a theme, and why it records it. Every caller
- * decides across awaits, so the write is conditional: an unconditional start
- * (startAutoRun) would override a user stop or pause made in the meantime.
- */
-async function resumeIfUnchanged(
+/** Resume via the conditional write; announce it only when the write took. */
+async function resumeIdleTheme(
   prisma: PrismaClient,
-  themeId: number,
+  state: ThemeAutoRunState,
   cause: ResumeCause,
   todo: number,
   now: Date,
-  expected: keyof typeof EXPECTED_ROW = 'armed',
 ): Promise<void> {
-  const { count } = await prisma.themeAutoRun.updateMany({
-    where: { themeId, ...EXPECTED_ROW[expected] } as unknown as Parameters<
-      typeof prisma.themeAutoRun.updateMany
-    >[0]['where'],
-    data: {
-      enabled: true,
-      status: 'running',
-      startedAt: now,
-      lastError: null,
-      idleSince: null,
-      idleStoppedAt: null,
-    } as unknown as Parameters<typeof prisma.themeAutoRun.updateMany>[0]['data'],
-  });
-  if (count === 0) return;
+  if (!(await resumeIdleThemeIfUnchanged(prisma, state, now))) return;
+  const { themeId } = state;
   broadcastAutoRunUpdateImpl(themeId);
   // previousEnabled keeps every enabled flip visible (silent-flip incident, task 784).
   log.info(
-    { themeId, todo, cause, previousEnabled: expected === 'armed' },
+    { themeId, todo, cause, previousEnabled: state.enabled },
     '[ThemeAutoRunScheduler] new work appeared — auto-resumed idle theme',
   );
   logCycleEvent('theme.resumed', {
@@ -88,7 +66,12 @@ async function resumeIfUnchanged(
  * Resume on a runnable task, else on a promotable backlog item. A fresh todo
  * short-circuits the (gated) backlog check.
  */
-async function resumeOnNewWork(prisma: PrismaClient, themeId: number, now: Date): Promise<boolean> {
+async function resumeOnNewWork(
+  prisma: PrismaClient,
+  state: ThemeAutoRunState,
+  now: Date,
+): Promise<boolean> {
+  const { themeId } = state;
   // Mirror selectNextTask's eligibility via eligibleTopLevelTodoWhere
   // (parentId:null — the scheduler only drives TOP-LEVEL tasks; subtasks are
   // run by AIOrchestra — plus workflowDisabled/awaiting_question exclusion).
@@ -100,11 +83,11 @@ async function resumeOnNewWork(prisma: PrismaClient, themeId: number, now: Date)
     .count({ where: eligibleTopLevelTodoWhere(themeId) })
     .catch(() => 0);
   if (todo > 0) {
-    await resumeIfUnchanged(prisma, themeId, 'new_todo', todo, now);
+    await resumeIdleTheme(prisma, state, 'new_todo', todo, now);
     return true;
   }
   if (await hasPromotableBacklog(themeId, now)) {
-    await resumeIfUnchanged(prisma, themeId, 'backlog_promotable', 0, now);
+    await resumeIdleTheme(prisma, state, 'backlog_promotable', 0, now);
     return true;
   }
   return false;
@@ -113,11 +96,11 @@ async function resumeOnNewWork(prisma: PrismaClient, themeId: number, now: Date)
 /** Resume when an urgent/high concern could be promoted right now. */
 async function resumeOnCriticalConcern(
   prisma: PrismaClient,
-  themeId: number,
+  state: ThemeAutoRunState,
   now: Date,
 ): Promise<void> {
-  if (await attemptCriticalConcernBypass(themeId)) {
-    await resumeIfUnchanged(prisma, themeId, 'concern_bypass', 0, now);
+  if (await attemptCriticalConcernBypass(state.themeId)) {
+    await resumeIdleTheme(prisma, state, 'concern_bypass', 0, now);
   }
 }
 
@@ -139,7 +122,7 @@ async function processArmedIdleTheme(
     // A row that went idle before the timer existed (or before this write
     // path started stamping idleSince): check for immediate work first —
     // same as the timer-disabled legacy path — then start the timer.
-    if (await resumeOnNewWork(prisma, state.themeId, now)) return false;
+    if (await resumeOnNewWork(prisma, state, now)) return false;
     if (idleStopMinutes > 0) {
       await prisma.themeAutoRun
         .updateMany({
@@ -166,14 +149,14 @@ async function processArmedIdleTheme(
     // countdown ends.
     const humanTodo = await countHumanOriginTodo(state.themeId);
     if (humanTodo > 0) {
-      await resumeIfUnchanged(prisma, state.themeId, 'new_todo', humanTodo, now);
+      await resumeIdleTheme(prisma, state, 'new_todo', humanTodo, now);
       return false;
     }
     const verdict = await judgeIdleTheme(prisma, state.themeId, state.idleSince, false);
     if (verdict.action === 'resume') {
-      await resumeIfUnchanged(prisma, state.themeId, 'question_answered', verdict.todo, now);
+      await resumeIdleTheme(prisma, state, 'question_answered', verdict.todo, now);
     } else if (verdict.action === 'wait') {
-      await resumeOnCriticalConcern(prisma, state.themeId, now);
+      await resumeOnCriticalConcern(prisma, state, now);
     }
     return false;
   }
@@ -183,10 +166,10 @@ async function processArmedIdleTheme(
     if (!isIdleTimerExpired(state.idleSince, idleStopMinutes, now)) return false;
     const verdict = await judgeIdleTheme(prisma, state.themeId, state.idleSince, true);
     if (verdict.action === 'resume') {
-      await resumeIfUnchanged(prisma, state.themeId, 'eligible_at_expiry', verdict.todo, now);
+      await resumeIdleTheme(prisma, state, 'eligible_at_expiry', verdict.todo, now);
     } else if (verdict.action === 'hold') {
       // Waiting for a person: urgent concerns still wake it, no nightly refill.
-      await resumeOnCriticalConcern(prisma, state.themeId, now);
+      await resumeOnCriticalConcern(prisma, state, now);
     } else if (verdict.action === 'stop') {
       await stopThemeForIdleTimeout(state.themeId);
       broadcastAutoRunUpdateImpl(state.themeId);
@@ -196,7 +179,7 @@ async function processArmedIdleTheme(
   }
 
   // Timer disabled (idleStopMinutes=0): legacy resume.
-  await resumeOnNewWork(prisma, state.themeId, now);
+  await resumeOnNewWork(prisma, state, now);
   return false;
 }
 
@@ -223,8 +206,7 @@ async function processStoppedIdleTheme(
     .count({ where: eligibleTopLevelTodoWhere(state.themeId, { autoCreatedFromBacklog: false }) })
     .catch(() => 0);
   if (manualTodo > 0) {
-    const cause = 'manual_task_rearm';
-    await resumeIfUnchanged(prisma, state.themeId, cause, manualTodo, now, 'timer_stopped');
+    await resumeIdleTheme(prisma, state, 'manual_task_rearm', manualTodo, now);
     return;
   }
 
@@ -233,7 +215,7 @@ async function processStoppedIdleTheme(
   // after the stop the same concern could not, so the system's reaction to
   // its own urgent findings depended on which side of the boundary they fell.
   if (await attemptCriticalConcernBypass(state.themeId)) {
-    await resumeIfUnchanged(prisma, state.themeId, 'concern_rearm', 0, now, 'timer_stopped');
+    await resumeIdleTheme(prisma, state, 'concern_rearm', 0, now);
     return;
   }
 
