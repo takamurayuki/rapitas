@@ -202,6 +202,9 @@ async function resumeVerifyPublication(wait: OpenPublishWait): Promise<void> {
       import('../publication-cancellation-guard'),
       import('../pr-in-flight-wait'),
     ]);
+  // Task 2023: same rule as the first publication. A failed read throws and retries later.
+  const shortcut = await import('../no-change-shortcut/completion');
+  if (await shortcut.withdrawIfWorktreeChanged(taskId)) return;
   const verifyContent = (await readWorkflowFile(taskId, 'verify')) ?? '';
   const previousHoldId = await readLatestMergeHoldId(taskId);
   // NOTE: No binding — the commit already exists, so the pre-commit diff check cannot match.

@@ -175,10 +175,10 @@ async function acceptHold(
 ): Promise<ReviewHoldResolution> {
   const reason = acceptedHoldReason(hold);
   const heldAt = hold.heldAt ?? 'verify_done';
-  const { attemptVerifyRepair } = await import('./verify-self-repair');
+  const { attemptVerifyRepairOrWithdraw } = await import('./no-change-shortcut/repair-or-withdraw');
   // The bounce starts where the hold sat (task 1687: in_progress for a review never passed).
-  const repair = await attemptVerifyRepair(taskId, heldAt, reason, verifyContent).catch(
-    () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepair>>,
+  const repair = await attemptVerifyRepairOrWithdraw(taskId, heldAt, reason, verifyContent).catch(
+    () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepairOrWithdraw>>,
   );
   if (repair.stale) return { ok: true, action: 'accept', outcome: 'stale' };
 

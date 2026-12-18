@@ -97,10 +97,10 @@ export async function runVerifyCommitPrCompletion(params: {
     }
     if (prVerdict?.dirty) {
       const reason = `PR #${prNumber} は GitHub 上でまだ競合状態です（mergeStateStatus=DIRTY）。base ブランチの最新を取り込んで競合を解消し、PR ブランチへ push してから再検証してください。`;
-      const { attemptVerifyRepair } =
-        await import('../../../../services/workflow/verify-self-repair');
+      const { attemptVerifyRepairOrWithdraw } =
+        await import('../../../../services/workflow/no-change-shortcut/repair-or-withdraw');
       // A GitHub merge conflict is not something self-verify could catch (task 1602).
-      const repair = await attemptVerifyRepair(taskId, newStatus, reason, savedContent, {
+      const repair = await attemptVerifyRepairOrWithdraw(taskId, newStatus, reason, savedContent, {
         missGate: 'none',
       });
       if (repair.bounced && repair.newStatus) {

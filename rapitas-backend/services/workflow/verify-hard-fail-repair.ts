@@ -54,8 +54,8 @@ export async function resolveHardFailVerify(params: {
   // blocked_auto_retry instead of the bounded verify→implement repair
   // budget, delaying escalation to the existing verify_repair_exhausted /
   // verify_no_convergence classification (task 705, task #684 timeline).
-  const { attemptVerifyRepair } = await import('./verify-self-repair');
-  const repair = await attemptVerifyRepair(
+  const { attemptVerifyRepairOrWithdraw } = await import('./no-change-shortcut/repair-or-withdraw');
+  const repair = await attemptVerifyRepairOrWithdraw(
     taskId,
     currentWfStatus,
     validation.summary,
@@ -85,7 +85,7 @@ export async function resolveHardFailVerify(params: {
         title: 'ブロック処理の書き込みに失敗',
         message: `タスク #${taskId} を blocked にする更新が2回失敗しました（検証バリデーション不合格）。手動確認が必要です。`,
       },
-      // A cutoff recorded by attemptVerifyRepair() is completed instead of adding a second
+      // A cutoff recorded by attemptVerifyRepairOrWithdraw() is completed instead of adding a second
       // row for one verify failure (task 705).
       reason: {
         ...(await resolveHoldCause(taskId, repair.cutoffRecorded, 'verify_validation_failed')),

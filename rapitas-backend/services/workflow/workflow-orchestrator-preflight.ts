@@ -107,6 +107,10 @@ export async function runPreflight(taskId: number) {
   const modeSettings = await getModeSettings(workflowMode);
   const modeTransitions = buildTransitions(modeSettings);
 
+  // Task 2023: a "no change needed" shortcut left unfinished is settled first.
+  const shortcut = await import('./no-change-shortcut/preflight-sweep');
+  await shortcut.settleShortcutAtPreflight(task, modeTransitions);
+
   let currentStatus = narrowWorkflowStatus(task.workflowStatus);
   const reviewedTransition = await reviewedReplanTransition(prisma, taskId, currentStatus);
   if (reviewedTransition) {
@@ -128,6 +132,20 @@ export async function runPreflight(taskId: number) {
       error: `ステータス "${currentStatus}" では次のフェーズを実行できません`,
     };
     return { done: true as const, result };
+  }
+
+  // Task 2023: research declared "no change needed" — straight to the verifier.
+  if (currentStatus === 'research_done') {
+    const entry = await shortcut.enterShortcutIfEligible(task, modeTransitions);
+    if (entry?.kind === 'entered') {
+      const next = { done: false as const, task, workflowMode, transition: entry.transition };
+      return { ...next, currentStatus: 'in_progress' as WorkflowStatus };
+    }
+    if (entry?.kind === 'lost') {
+      const error = '判定中にタスクが変化したため、次の回で選び直します';
+      const held = { success: false, skipped: true, role: transition.role, status: currentStatus };
+      return { done: true as const, result: { ...held, error } as WorkflowAdvanceResult };
+    }
   }
 
   // 開始条件 (#1559): never start while a prerequisite task is unfinished.

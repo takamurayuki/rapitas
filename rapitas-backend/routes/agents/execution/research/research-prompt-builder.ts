@@ -9,6 +9,7 @@
  * stdout to write the markdown file itself. codex never gets file-write
  * permission for any path.
  */
+import { NO_CHANGE_DECLARATION_GUIDE_JA } from '../../../../services/workflow/no-change-shortcut/declaration-guide';
 
 /**
  * Build a research-only prompt for codex / claude-code / gemini.
@@ -109,12 +110,14 @@ ${taskDescription ? `- **詳細**: ${taskDescription}` : ''}
 - [ ] ...
 \`\`\`
 
-## 既に要件を満たしている場合（修正不要での完了）
-調査の結果、**既存実装で全要件が満たされておりコード変更が一切不要**だと判断したら、レポート末尾に次の結論行をこの形式で記載してください（タスクが自動完了します。少しでも変更余地があれば書かないこと）:
+## 既に要件を満たしている場合（修正不要）
+調査の結果、**既存実装で全要件が満たされておりコード変更が一切不要**だと判断したら、レポート末尾に次の結論行と根拠を記載してください:
 
 \`\`\`markdown
 ## 結論: 修正不要
 - 各要件がどの既存実装で充足されているかを列挙し、変更不要である理由を述べる
 \`\`\`
+
+${NO_CHANGE_DECLARATION_GUIDE_JA}
 `;
 }

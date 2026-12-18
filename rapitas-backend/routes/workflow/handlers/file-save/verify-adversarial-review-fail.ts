@@ -197,18 +197,20 @@ export async function applyFailVerdict(p: {
       );
     }
   } else if (reviewStillFailing) {
-    const { attemptVerifyRepair } =
-      await import('../../../../services/workflow/verify-self-repair');
+    const { attemptVerifyRepairOrWithdraw } =
+      await import('../../../../services/workflow/no-change-shortcut/repair-or-withdraw');
     const { juryBounceGrounds } = await import('../../../../services/workflow/repair-cause');
     // 差し戻しでは、状態変更と根拠付きの verify_repair 遷移が同時に確定する。
     // NOTE: 審査中は in_progress のまま（task 1687）。verify_done を経ずに差し戻す。
-    const repair = await attemptVerifyRepair(
+    const repair = await attemptVerifyRepairOrWithdraw(
       taskId,
       VERIFY_REVIEW_STATUS,
       reason,
       savedContent,
       juryBounceGrounds(reason, capFindingsForStorage(activeReview.findings)),
-    ).catch(() => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepair>>);
+    ).catch(
+      () => ({ bounced: false }) as Awaited<ReturnType<typeof attemptVerifyRepairOrWithdraw>>,
+    );
     if (!repair.stale && repair.bounced && repair.newStatus) {
       // 再キュー後に新しい実行が始まっても、承認情報が指す実行だけを更新する。
       if (executionId != null) {

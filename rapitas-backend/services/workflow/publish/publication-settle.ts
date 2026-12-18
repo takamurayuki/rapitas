@@ -23,6 +23,10 @@ import {
 } from '../verify-settle-artifact-recovery';
 import { holdPublishWait, publicationStateAfter } from '../github-outage/publish-wait';
 import { publicationFailureMetadata } from './publication-failure-metadata';
+import {
+  shortcutConfirmsNoChange,
+  withdrawIfWorktreeChanged,
+} from '../no-change-shortcut/completion';
 import { beginNoChangeClosure, closeConcernsForNoChangeTask } from '../../memory/concern-no-change';
 import type { PublishBinding } from './workflow-auto-commit-binding';
 import type { AutoCommitPRResult } from './workflow-auto-commit-types';
@@ -104,6 +108,9 @@ export async function settlePublication(p: {
     return 'gate_blocked';
   }
 
+  // Task 2023: the diff can change while publishing; a changed worktree never completes.
+  if (await withdrawIfWorktreeChanged(taskId)) return 'already_moved';
+
   // Task 1732: a push/PR failure during a GitHub outage waits instead of failing.
   const publication = await publicationStateAfter(prisma, taskId, acpr);
   if (publication === 'waiting') {
@@ -124,13 +131,16 @@ export async function settlePublication(p: {
   // failed PR step (auth, network) still means work was never published. It
   // is passed only to veto (a commit that changed files is never "no change").
   const filesChanged = acpr.autoCommitResult?.filesChanged;
-  const noChange =
+  const classified =
     publication === 'normal' &&
     ((prRequested && !prSatisfied) || !commitSatisfied) &&
     isNoChangeCompletion({
       errorBlob: `${acpr.autoPRResult?.error ?? ''} ${acpr.autoCommitResult?.error ?? ''} ${acpr.error ?? ''}`,
       filesChanged: typeof filesChanged === 'number' && filesChanged > 0 ? filesChanged : undefined,
     });
+  // Task 2023: inside the shortcut a confirmation holds whatever the PR setting.
+  const noChange =
+    classified || (await shortcutConfirmsNoChange(taskId, publication, filesChanged));
 
   const hold = (cause: string, reason: string, invariantMessage: string) =>
     blockTaskOrRecordReason(

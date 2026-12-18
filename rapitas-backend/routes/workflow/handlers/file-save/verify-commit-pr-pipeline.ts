@@ -79,6 +79,10 @@ export async function runVerifyCommitPrPipeline(params: {
     await assertReviewedTaskCurrent(prisma, params.completionReceipt);
   };
   await assertCurrent();
+  // Task 2023: a verifier that left a change behind did not confirm "no change".
+  const shortcut = await import('../../../../services/workflow/no-change-shortcut/completion');
+  if (await shortcut.withdrawIfWorktreeChanged(taskId))
+    return { newStatus: 'research_done', taskMarkedDone: false, autoCommitPRResult: {} };
   // #1919: a screen-changing task is checked by a person before its PR; the question is
   // raised and this returns at once (never waits, so the verify-settle window is not held).
   const { gateScreenMockResult } =
@@ -200,13 +204,14 @@ export async function runVerifyCommitPrPipeline(params: {
     // (mirrors research "## 結論: 修正不要"). Classifier excludes base-branch
     // errors and real committed changes (task 485).
     const noChangeCompletion =
-      publication.state === 'normal' &&
-      prRequested &&
-      !prSatisfied &&
-      isNoChangeCompletion({
-        errorBlob: `${pr?.error ?? ''} ${commit?.error ?? ''} ${autoCommitPRResult.error ?? ''}`,
-        filesChanged: commit?.filesChanged,
-      });
+      (publication.state === 'normal' &&
+        prRequested &&
+        !prSatisfied &&
+        isNoChangeCompletion({
+          errorBlob: `${pr?.error ?? ''} ${commit?.error ?? ''} ${autoCommitPRResult.error ?? ''}`,
+          filesChanged: commit?.filesChanged,
+        })) ||
+      (await shortcut.shortcutConfirmsNoChange(taskId, publication.state, commit?.filesChanged));
 
     if (publication.state === 'waiting') {
       // GitHub outage: hold, with no block and no retry count; the resume loop publishes.
