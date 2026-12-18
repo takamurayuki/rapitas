@@ -141,4 +141,4 @@ function pickJointFix(installed, ranges) {
   return best ? best.text : null;
 }
 
-module.exports = { parseVersion, compareVersions, pickSameMajorFix, pickJointFix };
+module.exports = { parseVersion, compareVersions, bucketOf, pickSameMajorFix, pickJointFix };
