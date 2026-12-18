@@ -4,14 +4,15 @@
  *
  * Real-Chromium regression tests for the screen-mock viewer: the real component is bundled with
  * esbuild and driven with real clicks and real Tab / arrow key presses, which jsdom cannot do.
- * NOTE: never skips silently. If Chromium, playwright-core or the bundler cannot be prepared the
- * suite FAILS with the reason; the only opt-outs are RAPITAS_SKIP_BROWSER_TESTS=1 and GitHub Actions (no Chromium there), which show the
- * tests as skipped (not passed).
+ * NOTE: never skips silently. The only skip is on GitHub Actions (no Chromium there), which shows
+ * the tests as skipped (not passed). Everywhere else, if Chromium, playwright-core or the bundler
+ * cannot be prepared the suite FAILS with the reason.
  */
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { appendFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { shouldSkipBrowserTests } from '../../__tests__/browser-test-skip';
 
 const req = createRequire(import.meta.url);
 const SRC = path.resolve(__dirname, '../..');
@@ -139,17 +140,7 @@ async function prepareBrowser(steps: BrowserSteps): Promise<{ browser: Browser; 
 // NOTE: the GitHub 'Check Frontend' job installs only frontend deps (no backend playwright-core, no
 // Chromium), so the real-browser suite is shown as skipped there. Locally it still fails when unavailable.
 /**
- * Decides whether the real-browser suite is skipped in the given environment.
- *
- * @param env - Environment variables to judge / 判定する環境変数
- * @returns true when the suite must be skipped / スキップする場合は true
- */
-function shouldSkipBrowser(env: Record<string, string | undefined>): boolean {
-  return env.RAPITAS_SKIP_BROWSER_TESTS === '1' || env.GITHUB_ACTIONS === 'true';
-}
-
-/**
- * Prepares the browser unless the environment opts out of the real-browser suite.
+ * Prepares the browser unless the real-browser suite is skipped in this environment.
  *
  * @param env - Environment variables to judge / 判定する環境変数
  * @param steps - Loader and bundler / 読み込みとバンドルの手順
@@ -160,7 +151,7 @@ async function prepareUnlessSkipped(
   env: Record<string, string | undefined>,
   steps: BrowserSteps,
 ): Promise<{ browser: Browser; bundle: string } | null> {
-  return shouldSkipBrowser(env) ? null : prepareBrowser(steps);
+  return shouldSkipBrowserTests(env) ? null : prepareBrowser(steps);
 }
 
 describe('prepareBrowser failure table', () => {
@@ -276,7 +267,7 @@ async function openPage(): Promise<Page> {
   return page;
 }
 
-describe.skipIf(shouldSkipBrowser(process.env))('ScreenMockViewer in a real browser', () => {
+describe.skipIf(shouldSkipBrowserTests(process.env))('ScreenMockViewer in a real browser', () => {
   // NOTE: Replaces the test of Escape returning to the three-up list, which was removed
   // (user request, 2026-12-17): there is one frame, and Escape leaves it in place.
   it('shows one frame, and Escape after clicking the mock leaves the viewer in place', async () => {
