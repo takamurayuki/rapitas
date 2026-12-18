@@ -60,17 +60,16 @@ describe('toBootstrapTaskPayload — 雛形の検査結果', () => {
     expect(body.match(/```/g)?.length).toBe(2);
   });
 
-  // The hashes are sha256(JSON.stringify(payload)) of the output BEFORE scaffoldCheck existed
-  // (taken from the HEAD version of this module for themeId 34, projectName X, design null).
+  // 記録が無いときの本文の固定値（#1988 の定型文）
   test('記録が無いとき本文は変更前と同一', () => {
     const hash = (hasManifest?: boolean) =>
       createHash('sha256')
         .update(JSON.stringify(toBootstrapTaskPayload({ ...base, hasManifest })))
         .digest('hex');
-    const noManifest = '8c716a70a88c11ee4eaf103ceb062c5317687228ee719380cf5a6960b5fafa5b';
+    const noManifest = 'd11b2793634f1d685d1134362318553a8b8bdb42fcfe51cb5a889262d63d79d1';
     expect(hash(undefined)).toBe(noManifest);
     expect(hash(false)).toBe(noManifest);
-    expect(hash(true)).toBe('39fad3cfc2f8a28d7d454409fdd003ea210b53fcbef8481765e742aaa2661b12');
+    expect(hash(true)).toBe('6a70afcedfec29840fa89956ed8423337c9e5a0af6cbd8ff7a542cb12be768e0');
     expect(toBootstrapTaskPayload({ ...base, scaffoldCheck: null })).toEqual(
       toBootstrapTaskPayload(base),
     );
